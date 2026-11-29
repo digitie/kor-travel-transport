@@ -13,17 +13,8 @@
 - [x] **FUEL-HISTORY / P1** — 수집 완료 시 일별 지역 통계를 좁은 표(`fuel_statistics_history`, 0049)에 같은 transaction으로 저장·영구 보존,
   `GET /v1/transport/fuel/statistics/history`(일·주·월·auto, 유종당 400점, ETag), 관리 `/fuel/statistics` 기간 30일·90일·1년·전체.
   시군구 통계 페이지 2~3초는 0050 인덱스로 공개일 항목만 읽게 했다([유가 통계](fuel-statistics.md#장기-추이)).
-- [ ] **FUEL-HISTORY-VERIFY / P1** — 2026-11-28 348048d 배포 뒤 공개 GET: 장기 추이 200·첫 날짜 2026-10-26(일별 기록 첫날, 33일) 통과.
-  시군구는 ZZZZ만 2.6~3.0→0.27초이고 실제 유종(B027·D047·K015)은 3~5초(TTFB) 그대로였다 — ZZZZ 확인 기준이 원인을 가렸다.
-  운영 읽기 전용 진단(Codex): SQL 92~96%·pool 10~35ms, EXPLAIN 3.5초인데 shared hit 351·인덱스 스캔 수 ms·상위 Sort→Unique 1.8초.
-  로컬 PG18 같은 문장은 2.3ms, JIT 강제 318ms(JIT 201ms) → 앱 연결 `jit=off`(PR JIT-OFF). 재배포 뒤 **실제 유종**
-  `/v1/transport/fuel/statistics?scope=sigungu&product_code=B027&include_history=false` TTFB 0.5초 안팎인지, backend `slow_request
-  route=/transport/fuel/statistics`가 사라지는지 확인한다. 여전하면 같은 진단 SQL의 EXPLAIN 끝 `JIT:` 절 유무를 본다.
-  2026-11-28 b96e40e(JIT-OFF) 배포 뒤 공개 GET 5회: 시군구 B027 1.40~1.77초·D047 1.02~1.48초·K015 0.87~1.32초, 시도 B027 0.17~0.24초.
-  JIT A/B(Codex): 계획 비용 약 204 < `jit_above_cost` 100000이라 `JIT:` 절 자체가 없다 — JIT 가설 기각. collation 진단에서 한글
-  `scope_key` 230개 정렬 노드가 기본 `en_US.utf8` 0.56~1.96초, `COLLATE "C"`는 쿼리 전체 43ms → PR FUEL-SIGUNGU-COLLATION. 배포 뒤 같은 공개 GET을 다시 잰다.
-  운영 collation 진단(2026-11-28, 직접 읽기 전용): 한글 키 정렬 기본 11.7초 대 C 0.44초로 원인 재확인. 다른 느린 유가 문장 2개는
-  진단 시점 0.14·0.43초 — 큰 평균의 원인(부하 겹침·캐시·generic plan)은 미확인([점검](audits/2026-11-28-hangul-collation.md#6-운영-결과2026-11-28-읽기-전용)).
+- [ ] **FUEL-STATIONS-EXPORT-SLOW / P2** — 2026-11-28 ea1c871d 배포 이후 backend `slow_request`의 대부분(342건 중 285건)이
+  `/service/exports/fuel-stations`이며 건당 약 5초(예: duration_ms 5290, sql_count 5)다. 소비자 호출 주기·응답 크기·SQL 계획을 확인한다.
 - [x] **FUEL-HISTORY-P2 / P2** — PR #300 보류 P2 정리(2026-11-27): 주·월 툴팁에 기록 범위·일수(James#6), 장기 추이 표 60행 쪽 나눔
   (James#12, 표준 `OffsetPager`·터치 44px), 동시 상한(Popper#10: backend 줄별 공개 6·내부 2 + 12307 BFF·직접 합계 4, 12301 2, 429 + Retry-After 2
   problem+json, probe 확장), 0047·0050 오프라인 `--sql`(Popper#9, transaction 밖 DROP/CREATE CONCURRENTLY, PG 시험), 휴게소 1억 이상
