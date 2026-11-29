@@ -1,3 +1,9 @@
+## 2026-11-29 — fuel-stations export 느린 요청(FUEL-STATIONS-EXPORT-SLOW)
+
+- [ ] **FUEL-STATIONS-EXPORT-SLOW / P2** — ea1c871d 배포 이후 backend `slow_request` 342건 중 285건이 `/service/exports/fuel-stations`다
+  (2026-11-29 23:25 UTC까지, 소요 최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건처럼 몰린다). 소비자 호출 주기·응답 크기·SQL
+  계획을 확인한다.
+
 ## 2026-11-28 — 주변 유가 MCP UI 운영 수용
 
 - [ ] **FUEL-MCP-APPS-UI-VERIFY** — 개인 플러그인 UI 게시·기존 공개 범위 유지, 별도 새 API 이미지 뒤 native 목록/리소스와 fuel web 이미지 뒤 공유 상세를 확인한다. Android/iOS 마이현대의 실제 위치 수신은 실기기 후속이다. [구현 경계](reports/2026-11-28-fuel-mcp-app-ui.md).
@@ -13,8 +19,6 @@
 - [x] **FUEL-HISTORY / P1** — 수집 완료 시 일별 지역 통계를 좁은 표(`fuel_statistics_history`, 0049)에 같은 transaction으로 저장·영구 보존,
   `GET /v1/transport/fuel/statistics/history`(일·주·월·auto, 유종당 400점, ETag), 관리 `/fuel/statistics` 기간 30일·90일·1년·전체.
   시군구 통계 페이지 2~3초는 0050 인덱스로 공개일 항목만 읽게 했다([유가 통계](fuel-statistics.md#장기-추이)).
-- [ ] **FUEL-STATIONS-EXPORT-SLOW / P2** — 2026-11-28 ea1c871d 배포 이후 backend `slow_request`의 대부분(342건 중 285건)이
-  `/service/exports/fuel-stations`이며 건당 약 5초(예: duration_ms 5290, sql_count 5)다. 소비자 호출 주기·응답 크기·SQL 계획을 확인한다.
 - [x] **FUEL-HISTORY-P2 / P2** — PR #300 보류 P2 정리(2026-11-27): 주·월 툴팁에 기록 범위·일수(James#6), 장기 추이 표 60행 쪽 나눔
   (James#12, 표준 `OffsetPager`·터치 44px), 동시 상한(Popper#10: backend 줄별 공개 6·내부 2 + 12307 BFF·직접 합계 4, 12301 2, 429 + Retry-After 2
   problem+json, probe 확장), 0047·0050 오프라인 `--sql`(Popper#9, transaction 밖 DROP/CREATE CONCURRENTLY, PG 시험), 휴게소 1억 이상

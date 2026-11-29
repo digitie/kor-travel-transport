@@ -10,7 +10,7 @@
 ## 현재 상태 — 2026-11-29 FUEL-HISTORY-VERIFY 완료
 
 - 시군구 통계(실제 유종) 공개 GET 중앙값 0.5~0.6초, 배포 뒤 유가 통계 `slow_request` 2건(기동 직후·첫 회).
-- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW(`/service/exports/fuel-stations` 건당 약 5초, slow_request 대부분).
+- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW(`/service/exports/fuel-stations` 중앙 2.7초·최대 11.8초, slow_request 285/342건).
 
 ## 현재 상태 — 2026-11-28 공개 유가 시군구 통계: 한글 키 정렬 collation(FUEL-SIGUNGU-COLLATION)
 
