@@ -1,3 +1,12 @@
+## 2026-12-01 — 주차 보관 적재 매일 실행(PARKING-ARCHIVE-SCHEDULE)
+
+- [x] LIVE-E2E-FRESHNESS-20261201 — 완료(결정·spec) — 소유자 결정(12-01, 추천안): 공항 관측·마지막 run 나이 상한을 5분 → 20분(운영 관측
+  평소 2~12분, 유가 수집과 겹친 23:00 UTC에는 공항 run 8.5분·대기 6분으로 약 18분), 실행 중으로 본 고속도로 run의 종료 상태로 `partial_success`도 정상(#263·#269). 그 밖의
+  "최근 run success" 검사는 그대로 둔다. `frontend/e2e/live-dashboard.spec.ts`, #320.
+- [x] PARKING-ARCHIVE-SCHEDULE-20261124 — 완료(결정·코드) — 첫 주간 run(11-30)이 배치 2개 뒤 `time_budget`으로 멈춰 매주 약 5.5일씩
+  밀렸다. 소유자 결정(12-01): 1회 수동 backfill + 매일 실행. #320에서 cron `10 5 * * 1` → `10 5 * * *`, 문서에 backfill 절차.
+  실행·수용은 tasks.md PARKING-ARCHIVE-BACKFILL-20261201.
+
 ## 2026-12-01 — 배포 뒤 확인 1차(읽기 전용)
 
 운영(Odroid, backend·code-server 이미지 2a55e08b, 11-30 12:51 UTC 시작)을 SSH 읽기 전용(Dagster GraphQL, PostgreSQL 로그,

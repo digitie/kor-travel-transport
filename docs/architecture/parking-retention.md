@@ -2,14 +2,14 @@
 
 ## 확정 정책과 현재 구현 범위
 
-사용자 요청으로 주차 원본은 최근 48시간, 집계 통계는 영구 보존한다. 이 문서의 목표 정책을 이미 운영에 적용한 것으로 읽지 않는다. 첫 단계는 영구 통계 저장·검산·backfill만 추가한다. 적재(backfill)는 2026-11-24 소유자 결정으로 **주 1회 자동 schedule**을 켰다(아래 "1단계 의도와 주 1회 자동 적재"). 원본·원천 응답 삭제, 기존 조회 결과 변경, 정리 자동화는 모두 수행하지 않는다. `prune_parking_raw`는 항상 예외로 차단된다. TTL 캐시를 영구 보관하는 방식으로 대체하지 않는다.
+사용자 요청으로 주차 원본은 최근 48시간, 집계 통계는 영구 보존한다. 이 문서의 목표 정책을 이미 운영에 적용한 것으로 읽지 않는다. 첫 단계는 영구 통계 저장·검산·backfill만 추가한다. 적재(backfill)는 2026-11-24 소유자 결정으로 자동 schedule을 켰고 2026-12-01 주 1회에서 **매일**로 바꿨다(아래 "1단계 의도와 자동 적재"). 원본·원천 응답 삭제, 기존 조회 결과 변경, 정리 자동화는 모두 수행하지 않는다. `prune_parking_raw`는 항상 예외로 차단된다. TTL 캐시를 영구 보관하는 방식으로 대체하지 않는다.
 
 | 단계 | 구현·수용 기준 | 현재 상태 |
 |---|---|---|
 | 1 | 추가 전용 통계 모델·migration·멱등 backfill·삭제 및 legacy 덮어쓰기 차단 | PR156 main8bc 머지, 운영 미적용. c7/관측 증분·CI/두 리뷰는 해당 고정 소스 범위로 수용 |
 | 2A | 전국 동시각 충분통계·coverage/seal/보류·작은 최신 상태와 backfill P2 해소 | PR161 c763 CI/두 SOURCE 리뷰 수용. 새 main3f 통합·결합 검증/리뷰·운영 수용은 별도 |
 | 2B | 모든 분석/전망/현재/내부 export 읽기 전환, API 해상도·coverage·48시간 history 계약 | PR162 pure reader/163 단일snapshot 입력 후보·CI/집중 성공, 실제 API/cache/outlook 전환·두 리뷰 미완 |
-| 3 | 기존 원본 backfill·공항/주차장별 수량·hash·값·이벤트 대조 후 48시간 정리와 운영 상태 표시 | 미구현. 적재(backfill)만 2026-11-24부터 주 1회 정기 실행 — 정리는 미구현 |
+| 3 | 기존 원본 backfill·공항/주차장별 수량·hash·값·이벤트 대조 후 48시간 정리와 운영 상태 표시 | 미구현. 적재(backfill)만 2026-11-24부터 정기 실행(12-01부터 매일) — 정리는 미구현 |
 
 2A의 구체 모델은 [전국 통계·보류·현재 요약](parking-archive-coverage.md), 실제 파일·함수·소비 경로와
 18개 반례 수용 항목은 [읽기 전환 조사](../reports/2026-10-28-parking-reader-transition-review.md)에 둔다.
@@ -67,13 +67,13 @@ metadata는 이 scalar 필드만 허용하며 원문이나 provider 비밀값을
 실행 전체 합계를 `batches`·`total_archived_buckets`·`total_global_buckets`·`busy_retries_used`·`max_batch_seconds`·`stop_reason`으로 더 싣는다.
 가장 오래된 보류의 후속 날짜 정체와 비10분 offset UTC floor P2는 별도2A의 고정 d2/c763에서 해소했다. 원 c7 증거는 보존하며 이 수용은 실제 reader/삭제 활성화를 뜻하지 않는다.
 
-`parking_statistics_archive_job`은 provider 호출 없는 Dagster job이다(주 1회 정기 실행 + 수동). 공항 수집과 같은 PostgreSQL transaction advisory lock을 즉시 시도하고 경합 시 `busy`/변경0을 반환한다. 48시간보다 오래된 **완결 버킷**만 후보로 잡고, 배치 하나는 최대 하루 범위·공항 버킷 상한(수동 기본 144, 정기 2016 = 공항 14곳의 하루)으로 제한한다. `observed_at`이 오래돼도 최근 48시간에 `collected_at`이 들어온 표본이 있으면 그 버킷은 보류한다. 현재 상태/최신값을 억지로 변경하지 않는다.
+`parking_statistics_archive_job`은 provider 호출 없는 Dagster job이다(매일 정기 실행 + 수동). 공항 수집과 같은 PostgreSQL transaction advisory lock을 즉시 시도하고 경합 시 `busy`/변경0을 반환한다. 48시간보다 오래된 **완결 버킷**만 후보로 잡고, 배치 하나는 최대 하루 범위·공항 버킷 상한(수동 기본 144, 정기 2016 = 공항 14곳의 하루)으로 제한한다. `observed_at`이 오래돼도 최근 48시간에 `collected_at`이 들어온 표본이 있으면 그 버킷은 보류한다. 현재 상태/최신값을 억지로 변경하지 않는다.
 
-### 1단계 의도와 주 1회 자동 적재 (2026-11-24 소유자 결정)
+### 1단계 의도와 자동 적재 (2026-11-24 소유자 결정, 2026-12-01 매일로 변경)
 
 수집 실패 감사(2026-11-23, Map 저장소 `docs/reports/2026-11-23-collection-failure-audit.md` §2.2)가
 "`parking_statistics_archive_job`이 코드에 있으나 40일간 실행 0"을 지적했다. 처음(#259)에는 첫 단계를 수동 backfill까지로
-보고 schedule을 두지 않았다. 소유자 결정(2026-11-24): **보관 적재만 주 1회 자동**으로 켜고, 정리·원본 삭제는 수동으로 둔다
+보고 schedule을 두지 않았다. 소유자 결정(2026-11-24): **보관 적재만 주 1회 자동**으로 켜고(2026-12-01 매일로 변경), 정리·원본 삭제는 수동으로 둔다
 (`prune_parking_raw`는 계속 항상 예외 — 정리 자동화는 reader 전환·후속 수용 목록 1~6 뒤의 별개 소유자 결정이다).
 영구 통계를 읽는 화면·API는 아직 없지만(후속 수용 목록 1~3), 적재를 미리 쌓아 두면 reader 전환 때 수십 일치를 한꺼번에
 따라잡을 필요가 없다.
@@ -84,15 +84,15 @@ metadata는 이 scalar 필드만 허용하며 원문이나 provider 비밀값을
 
 정기 실행의 모양(`backend/app/dagster/definitions.py`의 `PARKING_ARCHIVE_*`):
 
-- 시각: 매주 월요일 05:10 KST(`coalescing_schedule`, `default_status=RUNNING`). 유가 브라우저 수집(00:00 시작, 보통 1~2시간·
+- 시각: 매일 05:10 KST(2026-12-01까지는 매주 월요일. `coalescing_schedule`, `default_status=RUNNING`). 유가 브라우저 수집(00:00 시작, 보통 1~2시간·
   최대 3.5시간)과 새벽 기준정보 job(02:30~04:45)이 끝난 뒤다. 그 시각에도 5분 공항·고속도로와 매시 정각 KRIC 시간표는 돈다.
 - `dagster/priority` 0(실시간 공항·고속도로 10 뒤), `dagster/max_runtime` 900초.
 - run group: 공항 수집과 같은 `parking`(상한 1, standalone·운영 Manager 공용 설정 모두)이다. Dagster가 둘을 직렬화하므로 보관 run
   동안 공항 run은 대기열에서 기다린다. 그래서 정기 실행은 **새 배치를 240초 안에서만** 시작한다(`time_budget_seconds`, 공항 5분
   주기 한 번 안). 보관 run이 5분 안에 끝나면 공항 run은 늦어지기만 한다. 예산은 배치의 시작만 막으므로 마지막 배치가 길어 run이
-  5분을 넘기면 그동안의 공항 tick은 대기 중인 공항 run에 합쳐진다(주 1회, 최악 약 3개의 실시간 관측 공백 — KAC 실시간 자료는
+  5분을 넘기면 그동안의 공항 tick은 대기 중인 공항 run에 합쳐진다(하루 한 번, 최악 약 3개의 실시간 관측 공백 — KAC 실시간 자료는
   다시 받을 수 없다). DB 쪽 직렬화는 예전처럼 같은 advisory lease다. 공항 수집 코드는 바꾸지 않았다.
-- 배치: 하루 공항 수집은 2,016 버킷(공항 14곳 x 10분 144)이라 수동 기본값(144)으로는 한 주 분량의 1/14도 못 한다. 정기 실행은
+- 배치: 하루 공항 수집은 2,016 버킷(공항 14곳 x 10분 144)이라 수동 기본값(144)으로는 하루 분량도 못 한다. 정기 실행은
   배치 하나에 하루 범위를 끝내고(`max_buckets=2016`) 최대 50배치를 잇는다. 같은 하루를 144씩 나누면 배치마다 그날의 기존 버킷을
   다시 검산하므로 2016이 전체 비용도 작다(공항이 14곳보다 늘면 하루가 배치 둘 이상으로 나뉠 뿐 결과는 같다). 배치의 취소 시한은
   run 기록의 `dagster/max_runtime` 태그와 run 시작 시각으로 잰 남은 상한이다. lease 경합(`busy`, HTTP 수동 수집 등)은 10초 간격 3회까지
@@ -102,6 +102,16 @@ metadata는 이 scalar 필드만 허용하며 원문이나 provider 비밀값을
   `dagster/max_runtime` 태그를 늘리고(예: 7200) 설정에 `max_batches`·`max_buckets: 2016`을 준다 — 시간 예산 기본 0이라 그 상한까지
   배치를 잇고, 배치 시한도 그 태그를 따른다. 같은 run group이라 그동안 공항 수집은 대기열에서 기다리고 tick이 합쳐진다(실시간 관측
   공백) — 수집 부하가 낮은 새벽에 돌린다.
+- 매일로 바꾼 근거(2026-12-01): 첫 주간 run(11-30 05:10 KST)은 공용 대기열 31분 뒤 시작해 배치 2개(하루치 1,469·896 버킷,
+  166·117초)에서 `time_budget`으로 멈췄다. 남은 가장 오래된 대상 10-15 — 밀린 약 43일에 주 약 1.5일 적재라 매주 약 5.5일씩 늘었다.
+  하루 새 분량은 배치 하나라 매일 실행은 예산 안에서 따라간다. 밀린 분량은 아래 1회 수동 backfill로 없앤다.
+- 1회 수동 backfill(소유자 결정 2026-12-01, 운영 담당이 실행): 수집 부하가 낮은 새벽(예: 01:30~04:30 KST — 유가 00:00 run이
+  끝난 것을 Dagster에서 먼저 확인)에 Dagster launchpad에서 `parking_statistics_archive_job`을 태그 `dagster/max_runtime: 10800`과
+  설정 `{"ops": {"archive_airport_parking_statistics": {"config": {"max_batches": 60, "max_buckets": 2016, "busy_retries": 3}}}}`로
+  한 번 실행한다(시간 예산 0 = 없음). 예상: 하루치 배치 약 2~3분 x 약 45일 = 약 1.5~2.5시간. 그동안 공항 수집은 대기열에서 기다리고 tick이
+  합쳐져 **그 시간 공항 실시간 관측이 비는 것을 감수한다**(KAC 자료는 다시 받을 수 없다). 결과 metadata의 `stop_reason`이
+  `no_new_rows`/`deferred`면 끝, `max_batches`·`time_budget`이면 남은 `oldest_pending_at`부터 다음 새벽에 같은 설정으로 한 번 더,
+  `blocked`면 멈추고 검산 보류 원인을 본다. 공백을 줄이려면 `max_batches`를 15~20으로 나눠 며칠 새벽에 돌려도 결과는 같다.
 - 끝남(`stop_reason`): `no_new_rows`(따라잡음)·`deferred`(남은 가장 오래된 대상이 아직 늦은 수신 보류)는 녹색이다.
   `time_budget`·`max_batches`·`busy`로 멈추면 남은 보관분이 있다는 뜻이라 run은 성공이지만 **부분 완료 태그**
   (`kortravel/collection-outcome=partial`, 관리 콘솔 "자료 확인 필요 · 부분 완료")와 경고 로그(남은 `oldest_pending_at`)를 남긴다.
@@ -109,17 +119,16 @@ metadata는 이 scalar 필드만 허용하며 원문이나 provider 비밀값을
   이 태그를 읽지 않는다(경보 없음, 콘솔에서만 보인다).
   `blocked`(검산 보류)는 run 실패다.
 
-처리량은 아직 측정하지 않았다. 첫 월요일 run의 `batches`·`max_batch_seconds`·`stop_reason`·`oldest_pending_at`이 기준이다.
-손익분기: 주마다 7일치가 새로 쌓이므로 배치 하나(하루치)가 평균 약 34초(240초 ÷ 7, 마지막 배치 포함하면 약 34~40초)를 넘으면
-주 1회·240초 예산으로는 밀린 양이 줄지 않는다. 첫 run의 `max_batch_seconds`가 이보다 크면 바로 주기를 매일로 바꾸는 것을 검토한다.
+처리량: 첫 월요일 run(11-30)의 배치는 하루치 166·117초였다 — 주 1회 손익분기(배치 평균 약 34초)를 크게 넘어 매일로 바꿨다(위).
+매일이면 하루치 배치 하나(약 2~3분)가 240초 예산 안에 들어간다. 하루치 배치가 240초를 자주 넘으면 매일도 밀리기 시작한다.
 배치당 비용에는 "가장 오래된 미보관 행" 탐색(공항·전국 각 두 번)이 들어가고, 이 탐색은 보관한 이력에 비례해 늘어난다
-(원본 정리가 막혀 있으므로). 매주 `time_budget`·부분 완료로 끝나고 `oldest_pending_at`이 앞으로 가지 않으면 주 1회 예산이 쌓이는
+(원본 정리가 막혀 있으므로). backfill 뒤에도 매일 `time_budget`·부분 완료로 끝나고 `oldest_pending_at`이 앞으로 가지 않으면 예산이 쌓이는
 양을 따라가지 못하는 것이다 — 주기(예: 매일)나 탐색 시작점(연속 보관 완료 watermark)을 다시 정한다(tasks.md
 PARKING-ARCHIVE-SCHEDULE-20261124). 탐색이 수집 엔진의 문장 상한(60초)을 넘으면 배치가 예외로 끝나 run이 실패로 보인다.
 
-`blocked` 경보 경로: 검산 보류는 보류 상태 commit 뒤 run **실패**로 끝난다(마지막 배치 metadata + 합계). 주 1회라 매 tick 실패 run이
-쌓이지 않는다. 지금 이 실패를 보는 곳은 관리 콘솔 Dagster 실행 목록과 Manager watchdog의 `schedule_no_success`인데, 주 1회
-schedule은 마지막 tick 뒤 하루 정도만 활성으로 잡혀 그 경보가 다음 날 저절로 풀린다(Manager 규칙 후속). 보류를 운영자가 보고
+`blocked` 경보 경로: 검산 보류는 보류 상태 commit 뒤 run **실패**로 끝난다(마지막 배치 metadata + 합계). 하루 한 번이라 실패 run이
+하루 하나씩만 쌓인다. 지금 이 실패를 보는 곳은 관리 콘솔 Dagster 실행 목록과 Manager watchdog의 `schedule_no_success`다(주 1회일 때는 하루 뒤 경보가
+저절로 풀렸다 — 매일 schedule에서의 동작은 Manager 규칙 후속에서 확인). 보류를 운영자가 보고
 푸는 절차(후속 수용 목록 4)는 아직 없다 — 그때까지 `parking_archive_issues`를 직접 확인한다. 정기 seal이 생기면 이미 seal된 범위
 (48시간 이전)에 새 원본 id가 들어올 때 `late_source_rows` 보류가 실제로 걸릴 수 있다(대량 이관·옛 시각 재수신).
 

@@ -104,14 +104,18 @@ test.describe("live parking-radar dashboard", () => {
     expect(Number.isFinite(lastRunFinishedAt)).toBe(true);
     const lastRunAge = Date.now() - lastRunFinishedAt;
     expect(lastRunAge).toBeGreaterThanOrEqual(0);
-    expect(lastRunAge).toBeLessThanOrEqual(300_000);
+    // 공항 schedule은 5분이지만 run 약 3~4분과 공용 Dagster 대기열 때문에 tick이 합쳐져 운영 관측 나이가 평소 2~12분이고,
+    // 유가 수집(KST 00·08·16시 시작)과 겹치면 공항 run이 약 8분·대기 약 6분으로 늘어 약 18분까지 간다(2026-12-01 운영 실측).
+    // 2026-12-01 소유자 결정: 5분 목표 대신 운영 실측에 맞춘 20분.
+    const AIRPORT_FRESHNESS_MS = 1_200_000;
+    expect(lastRunAge).toBeLessThanOrEqual(AIRPORT_FRESHNESS_MS);
     const latestObservedAt = Date.parse(
       collectorPayload.latest_snapshot_observed_at,
     );
     expect(Number.isFinite(latestObservedAt)).toBe(true);
     const latestAge = Date.now() - latestObservedAt;
     expect(latestAge).toBeGreaterThanOrEqual(0);
-    expect(latestAge).toBeLessThanOrEqual(300_000);
+    expect(latestAge).toBeLessThanOrEqual(AIRPORT_FRESHNESS_MS);
 
     const airportSelect = page.getByRole("combobox", { name: "공항 선택" });
     await expect
@@ -281,8 +285,8 @@ test.describe("live parking-radar dashboard", () => {
       }
     }).toPass({ timeout: 120_000, intervals: [2_000, 5_000] });
 
-    // 고속도로 작업은 정상 상한이 짧다. 처음 관측한 각 실행이 실제 success로
-    // 끝나야 한다. 정상 유가 작업은 최대 2시간이므로 여기서 강제 종료를 기다리지 않는다.
+    // 고속도로 작업은 정상 상한이 짧다. 처음 관측한 각 실행이 실패 없이 끝나야 한다 — 격리·일부 원천 실패로 저장분이 있는
+    // `partial_success`(#263·#269)는 정상 종료로 받는다(2026-12-01 소유자 결정). 정상 유가 작업은 최대 2시간이므로 여기서 강제 종료를 기다리지 않는다.
     if (runningHighwayRunIds.length > 0) {
       await expect(async () => {
         const response = await getJsonWithTransientRetry(page.request, "/api/backend/v1/transport/collector-status");
@@ -291,7 +295,7 @@ test.describe("live parking-radar dashboard", () => {
         for (const id of runningHighwayRunIds) {
           const run = status.recent_runs.find((item: { id: number }) => item.id === id);
           expect(run, `수집 실행 ${id}이 완료 전 목록에서 사라짐`).toBeTruthy();
-          expect(run.status, `수집 실행 ${id}이 정상 종료되지 않음`).toBe("success");
+          expect(["success", "partial_success"], `수집 실행 ${id}이 정상 종료되지 않음`).toContain(run.status);
         }
       }).toPass({ timeout: 900_000, intervals: [5_000] });
     }
