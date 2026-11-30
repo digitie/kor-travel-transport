@@ -1,3 +1,13 @@
+## 2026-11-30 — 배포 전후 Transport pause·drain·restore 스크립트(T-DEPLOY-02)
+
+- 소유자 결정: pause/restore·drain을 스크립트로 옮긴다. 관리자 UI 비밀번호는 바꾸지 않는다(T-SEC-UIPW-01 종료).
+- Manager 최신 main 확인: `apply-core-candidate`는 Transport STOPPED·active run(QUEUED 포함, 출처 불명 포함)·worker 0을 검사만 한다.
+- `scripts/dagster-transport-quiesce.py`: snapshot(덮어쓰기·이미 pause된 상태 거절, 0600) → pause(snapshot 뒤 변화 있으면 무변경 거절,
+  재실행 가능, 사후 재확인) → drain(상한 넘으면 pause 유지·종료 3) → restore(기본값 추종은 reset, 명시 RUNNING은 start, 재실행 안전).
+  Dagster 1.13.24 GraphQL 시그니처(`stopRunningSchedule(id)`·`stopSensor(id)`·`start*/reset*` selector, `canReset`)를 맞췄다.
+- 검증: 가짜 공용 instance로 시험 11개, 운영에서 읽기 전용 `status` 실행(Transport 23개 모두 명시 RUNNING, active run 3·worker 4).
+  실제 pause/restore는 다음 배포에서 배포 담당이 처음 쓴다.
+
 ## 2026-11-30 — 운영 compose 정렬 확인(DEPLOY-COMPOSE-DRIFT 완료)
 
 - 배포 담당의 08:58 UTC 재배포(backend·code-server 재생성, frontend는 재생성 없이 384m 반영) 뒤 읽기 전용 확인: backend·code-server·frontend 메모리 상한이 main 값, 빠졌던 키 8개 존재(키 이름만),

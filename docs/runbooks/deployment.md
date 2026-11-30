@@ -192,6 +192,37 @@ receipt의 세 image ID·전체 release·운영 schema·원본 CS CID·복사 �
 [ARM 관리자 번들 수용](../audits/2026-10-19-admin-bundle-acceptance.md)을 따른다.
 ADR accepted 여부는 별도 증거 정산 후 표시한다.
 
+## Odroid 배포 전후 Transport pause·drain·restore(T-DEPLOY-02, 2026-11-30)
+
+Manager `apply-core-candidate transport`는 receipt의 `instigators`와 비교해 Transport schedule·sensor가 모두 STOPPED이고
+나머지 테넌트는 그대로인지, Transport active run(`NOT_STARTED`·`QUEUED`·`STARTING`·`STARTED`·`CANCELING`, 출처 불명 포함)과
+code-server worker가 0인지 **검사만** 한다. 멈추고 되돌리는 일은 배포 담당이
+[`scripts/dagster-transport-quiesce.py`](../../scripts/dagster-transport-quiesce.py)로 한다(소유자 결정 2026-11-30).
+운영 호스트의 `python3`(표준 라이브러리)로 돌고 공용 webserver loopback GraphQL(`127.0.0.1:11002`)만 쓴다.
+공용 daemon은 RUNNING 그대로 둔다.
+
+```bash
+S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
+python3 scripts/dagster-transport-quiesce.py status
+python3 scripts/dagster-transport-quiesce.py snapshot --out "$S"   # 원래 상태. 이미 있으면 거절
+python3 scripts/dagster-transport-quiesce.py pause --snapshot "$S"
+python3 scripts/dagster-transport-quiesce.py drain --snapshot "$S"  # 기본 상한 1800초, 15초 간격
+#   → "$S"의 instigators 배열이 receipt의 instigators 값이다. apply-core-candidate --dry-run / --confirm
+python3 scripts/dagster-transport-quiesce.py restore --snapshot "$S"
+```
+
+- `snapshot`은 Transport가 모두 STOPPED면 거절한다(이미 pause된 뒤 찍으면 restore가 원래 상태를 잃는다). 정말 모두 멈춘
+  운영이면 `--allow-all-stopped`.
+- `pause`는 snapshot 뒤 다른 테넌트나 Transport 상태가 바뀌었으면 아무것도 바꾸지 않고 멈춘다(Manager 검사도 거절한다).
+  일부만 멈춘 뒤 다시 실행해도 된다. 끝나면 다시 읽어 기대 상태인지 확인한다.
+- `drain`은 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** — 원인을 본 뒤 다시 `drain`하거나 배포를 접고
+  `restore`한다. QUEUED run도 기다린다(공용 daemon이 꺼내 실행하고 끝낸다). 유가 run은 길어질 수 있으니 시간대는 위 Dagster
+  실행 시각을 본다.
+- `restore`는 원래 코드 기본값을 따르던 instigator는 reset으로 기본값 추종에 돌리고(새 release의 기본값이 바뀌었으면 알림),
+  명시 RUNNING은 start, 명시 STOPPED는 그대로 둔다. 새 release에서 사라진 것·새로 생긴 것은 목록만 출력한다. 다시 실행해도 안전하다.
+- `check`는 Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과). 모든 명령은 오류면 종료 코드 2.
+- snapshot 파일에는 비밀이 없다(instigator 이름·상태). 배포 기록과 함께 두고 git에는 넣지 않는다.
+
 ## Odroid Transport Dagster compute 로그 보존
 
 Odroid의 `transport.override.yml`은 `dagster-code-server`에만 기존 Docker local 볼륨
