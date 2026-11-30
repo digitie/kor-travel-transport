@@ -8,14 +8,16 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## P0/P1 — 지금 할 일
 
-- [ ] **INCIDENT-EMPTY-SET-20261124 / P0 / Map** — Transport 쪽은 12-01 확인(아래 tasks-done): 빈 집합 실패 8일 6건(고속도로 run 약
-  1,250개 중), export `EXPORT_EMPTY_SET` 0건 — python-krex-api로 넘길 빈도가 아니다. 남은 것: Map `transport_state_highway_incidents`에서
+- [ ] **INCIDENT-EMPTY-SET-20261124 / P0 / Map** — Transport 쪽은 12-01 확인(아래 tasks-done): 빈 집합 실패 8일 6건(`collection_runs`, 같은
+  기간 Dagster 고속도로 run은 7일 1,244개), export `EXPORT_EMPTY_SET` 0건 — python-krex-api로 넘길 빈도가 아니다. 남은 것: Map `transport_state_highway_incidents`에서
   0건 집합 교체가 사라졌는지(Map 저장소). [journal](journal.md) 2026-11-24.
 - [ ] **COLLECTION-STATE-LOCK-20261124 / P0 / Transport** — 0048 배포(11-28) 뒤 1주가 차는 **12-05**에 PostgreSQL 로그를 한 번 더 본다.
   12-01 중간 확인: 11-23 22:40~12-01 로그 lock timeout 6건이 모두 weather 표(`weather_export_*`·`weather_source_records`), Transport
   (`transport_collection_states`·`kt_places_revision`·`reference_export_input_revisions`) 0건. [journal](journal.md) 2026-11-24.
-- [ ] **REST-AREA-FOOD-DEPLOY / P1 / Transport** — 12-01 확인: 첫 성공 11-30 19:32 UTC, 현재 집합 표준 코드 586·메뉴 7,293행,
-  export 11-28~30 200 24건(내부 소비자 한 곳 — Map으로 추정). 남은 것: `backend/app/deploy/export_smoke.py` T1_ROUTES에 `/rest-area-food` 추가.
+- [ ] **REST-AREA-FOOD-DEPLOY / P1 / 배포 담당·Map** — 12-01 확인: `rest_area_food_collection_job` 첫 성공 11-28 00:40 UTC(이후 매일 성공,
+  최근 11-30 18:50 UTC), 현재 집합 표준 코드 586·메뉴 7,293행, gateway 로그 export 200 24건(11-28~30 UTC, 내부 소비자 한 곳 — Map으로 추정).
+  T1 smoke 추가는 #319에서 했다 — 원래 조건 "Map 소비 PR 머지·배포 뒤"는 Map 쪽 확인 없이 완화했다(조건의 이유였던 첫 성공 전
+  EXPORT_NO_HISTORY가 사라졌고 smoke 실패는 경고뿐이다). 남은 것: 다음 배포 smoke 줄 `GET .../rest-area-food 200`, Map 소비 PR 확인.
 - [ ] **MAP-CALL-BASELINE / P1 / Transport** — odroid 운영 기준선([보고서](reports/2026-11-24-map-call-performance-reliability.md) §4.4):
   T1·T3 첫·warm 지연, places `proxy_margin_ms`, 통계 재대조·장기 복구 시간, 이력 재구성 `peak_rss_kib`(512MiB 한도 판단, §9 #4).
   함께: Map 상태 job의 export 503 code 분류 1~2주기(#277, MAP-CALL-DEPLOY-HOLD 해제 조건).
@@ -30,8 +32,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.
+- [ ] **HISTORY-DOUBLE-GZIP-20261124 / P1** — 압축 부분은 12-01 통과(공개 30일 이력 `content-encoding: gzip` 한 겹,
+  `full-history-encoding.spec.ts` 5/5, 브라우저 1.9초). 남은 것: 원래 수용 조건인 `live-dashboard.spec.ts` 전체 통과 — 20개 중 2개 실패라
+  아래 LIVE-E2E-FRESHNESS-20261201 결정 뒤 다시 돌린다.
 - [ ] **LIVE-E2E-FRESHNESS-20261201 / P2 / Transport+소유자** — 12-01 운영 live E2E(`live-dashboard.spec.ts`) 20개 중 2개 실패:
-  ① 공항 마지막 run 종료 나이 433초 > 300초 — 공개 collector-status 표본에서 관측 나이가 118~703초(5분 schedule이지만 run 약 3~4분 +
+  ① 마지막 수집 run(`last_run`) 종료 나이 432.6초 > 300초 — 공개 collector-status 표본에서 관측 나이가 118~703초(5분 schedule이지만 run 약 3~4분 +
   공용 대기열로 tick이 합쳐진다), ② 고속도로 run이 `partial_success`(격리, #263·#269에서 수용한 상태)로 끝났는데 spec은 `success`만
   받아 15분을 기다린 뒤 실패. 결정: 관측 신선도 목표(5분 유지 → 수집 쪽 과제, 완화 → spec 수정)와 spec이 `partial_success`를 받을지.
 - [ ] **ISOLATION-FOLLOWUP-20261124 / P1** — #269. 관리 화면에서 격리만 있는 공항·고속도로가 "부분 성공(격리 N건)"으로 보이는지,
@@ -42,15 +47,17 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **DAGSTER-RUNTIME-PRIORITY-20261124 / P1** — 12-05(배포 뒤 1주)에 다시 본다. 12-01 중간: 최근 7일 `max_runtime` 종료 0건
   (공항 p95 371·최대 672초, 고속도로 p95 376·최대 705초 — 상한 1,800·1,200초), 고속도로 run 하루 약 180개(실효 주기 약 8분, 이전 약 9분).
   남은 것: 고속도로 `skipped` 수의 원천별 집계(이전 14일 498).
-- [ ] **FUEL-RETRY-20261123 / P2** — 12-01 확인: 최근 7일 유가 run 20개에 `resource policy failed` 0건, PostgreSQL
-  `reference_export_input_revisions` lock timeout 0건. 남은 것: 재시도 run이 체크포인트에서 이어 하는지 — 7일 동안 재시도 run이 없어
-  관찰하지 못했다. 다음 재시도가 생기면 확인한다. [journal](journal.md) 2026-11-23.
-- [ ] **COLLECTION-AUDIT-20261123-§2.5-P2 / P2** — #262. KAC 429 시 `last_error`가 `HTTP 429: Retry-After Ns`이고 그 전에는 KAC를
-  부르지 않는지. 유가 run metadata `fuel_statistics_cleanup`·`fuel_statistics_pruned_rows`는 12-01 확인(최근 20 run 모두 기록).
+- [ ] **FUEL-RETRY-20261123 / P1** — 12-01 확인: 최근 7일 유가 run 20개에 `resource policy failed` 0건, PostgreSQL
+  `reference_export_input_revisions` lock timeout 0건. 남은 것: 같은 run 안 step 재시도(`FUEL_RETRY_POLICY`)가 체크포인트에서 이어 하는지 —
+  7일 동안 step 재시도 요청은 11-27 23:00 UTC run의 1건뿐이고 배포 중 run 취소로 생긴 것이라 재시도 전에 run이 끝났다(관찰 못 함).
+  [journal](journal.md) 2026-11-23.
+- [ ] **COLLECTION-AUDIT-20261123-§2.5-P2 / P2** — #262. KAC 429 시 `airport_kac_quota.last_error`가 `HTTP 429: Retry-After Ns`이고
+  그 전에는 KAC를 부르지 않는지, 휴게소 유가 run metadata의 `fuel_statistics_cleanup`·`fuel_statistics_pruned_rows`, 실패 시 경고 안내.
+  유가(opinet) run metadata 두 키는 12-01 확인(최근 20 run 모두 기록).
 - [ ] **PARKING-ARCHIVE-SCHEDULE-20261124 / P2 / 소유자 결정** — 첫 정기 run(11-30 05:10 KST) 결과 매주 부분 완료가 확정적이라
   주기·예산 결정이 필요하다(아래 tasks-done 12-01). 배치 2개(하루치씩, 166·117초), `stop_reason=time_budget`, 남은 가장 오래된 대상
   10-15 — 밀린 양 약 43일인데 주 1회 약 1.5일만 적재해 매주 약 5.5일씩 늘어난다. 선택지: ① 조용한 시간에 수동 일괄 적재(lease·예산
-  없이) 뒤 매일 실행, ② 매일 실행만(주 약 10일 적재 — 따라잡는 데 약 10주), ③ 예산 확대(공항 run이 그만큼 대기). 추천 ①.
+  없이) 뒤 매일 실행, ② 매일 실행만(주 약 10.5일 적재 − 새 자료 7일 = 주 약 3.5일 회수, 43일을 따라잡는 데 약 12주 — 결정 전까지 밀린 양은 계속 는다), ③ 예산 확대(공항 run이 그만큼 대기). 추천 ①.
   [parking-retention](architecture/parking-retention.md). 후속 경보·원본 정리 자동화는 소유자·Manager.
 - [ ] **ANALYTICS-REFRESH-ALERT-20261124 / P2** — #283 배포 뒤 확인(공항 run 태그·metadata, 관리 홈 경보, providers
   `airport_analytics_cache.alerting`). Manager 경보 규칙은 아래 Manager 의존 항목.

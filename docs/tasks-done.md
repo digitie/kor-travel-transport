@@ -9,12 +9,9 @@ gateway 로그, 앱 DB read-only transaction)과 공개 GET으로 확인했다. 
   정체 추적이 시작됐다가 경보 전(900초) 풀렸다. daemon·code-server 로그 `transport_worker_recovery.stalled` 0줄. tick 실패 2건은 배포 중
   `DagsterUserCodeUnreachableError`.
 - [x] FUEL-HISTORY-P2-VERIFY — 완료 — fuel gateway 로그(컨테이너 시작 뒤 약 2일)에 `limiting connections by zone "fuel_history` 0줄.
-- [x] HISTORY-DOUBLE-GZIP-20261124 — 완료 — 공개 `/api/backend/v1/parking/history?days=30`이 `Accept-Encoding: br, gzip`에 `content-encoding: gzip`
-  한 겹(1.46 MB → 한 번 풀면 JSON 27 MB, 1.35초). `full-history-encoding.spec.ts` 5개 모두 통과(브라우저 3초 기준 1.9초).
-  `live-dashboard.spec.ts`는 20개 중 18개 통과. 실패 2개는 압축과 무관한 신선도·`partial_success` 기준이라 tasks.md LIVE-E2E-FRESHNESS-20261201로 옮겼다.
 - 중간 확인(tasks.md 유지): COLLECTION-STATE-LOCK(Transport lock timeout 0, 12-05 재확인), INCIDENT-EMPTY-SET(Transport 쪽 끝, Map 확인만),
-  DAGSTER-RUNTIME-PRIORITY(`max_runtime` 0), FUEL-RETRY(재시도 run 미발생), REST-AREA-FOOD-DEPLOY(첫 성공 — smoke 추가는 이 PR),
-  PARKING-ARCHIVE-SCHEDULE(첫 run 결과 — 소유자 결정 필요).
+  DAGSTER-RUNTIME-PRIORITY(`max_runtime` 0), FUEL-RETRY(step 재시도 관찰 못 함), REST-AREA-FOOD-DEPLOY(첫 성공 11-28 — smoke 추가는 #319, Map 소비 확인 남음),
+  PARKING-ARCHIVE-SCHEDULE(첫 run 결과 — 소유자 결정 필요), HISTORY-DOUBLE-GZIP(압축 통과, live-dashboard 18/20).
 - EXPORT-SLOW-THRESHOLD(#314) 효과: 배포 뒤 약 10시간 `slow_request` 9줄(그중 fuel-stations 3). 같은 경로 gateway n=86, p50 2.49·p90 4.08·최대 6.93초 —
   소비 형태는 그대로다(FUEL-STATIONS-EXPORT-SLOW의 Map 쪽 후속 유지).
 

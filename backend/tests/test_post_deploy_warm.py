@@ -35,6 +35,15 @@ def test_smoke_constants_match_the_export_router():
     assert export_smoke.MIN_TOKEN_LENGTH == service_exports.MIN_SERVICE_TOKEN_LENGTH
 
 
+def test_smoke_t1_routes_are_pinned():
+    # 아래 시험들의 줄 수는 이 tuple에서 계산하므로, 경로가 실수로 빠지는 것은 여기서만 잡힌다.
+    assert export_smoke.T1_ROUTES == (
+        "/fuel-stations?limit=1", "/rest-areas?limit=1", "/rest-area-fuel-prices?limit=1", "/rest-area-food?limit=1",
+        "/highway-incidents/active", "/airports",
+    )
+    assert export_smoke.T3_ROUTES == ("/rail-stations?limit=1", "/ferry-ports?limit=1")
+
+
 def test_smoke_routes_exist_in_the_application(test_settings):
     from app.main import create_app
     registered = set(create_app(test_settings).openapi()["paths"])

@@ -9,9 +9,9 @@
 
 ## 현재 상태 — 2026-12-01 배포 뒤 확인 1차
 
-- 읽기 전용 확인으로 4개 완료(FUEL-PRUNE-BACKLOG·RECOVERY-SENSOR-STALL·FUEL-HISTORY-P2-VERIFY·HISTORY-DOUBLE-GZIP), 나머지는 중간 결과를 tasks.md에 적었다.
-- 배포(Codex 담당): backend 이미지만 — `export_smoke.py` T1에 `/rest-area-food`가 들어간다. 휴게소 음식 수집이 실패·stale이면 이 경로가
-  503이고 smoke가 T1 미가용(5)을 낸다. migration·gateway·frontend 없음.
+- 읽기 전용 확인으로 3개 완료(FUEL-PRUNE-BACKLOG·RECOVERY-SENSOR-STALL·FUEL-HISTORY-P2-VERIFY), 나머지는 중간 결과를 tasks.md에 적었다.
+- 배포(Codex 담당): backend 이미지만 — `export_smoke.py` T1에 `/rest-area-food`가 들어간다. 휴게소 먹거리 수집이 실패·stale이면 이 경로가
+  503이고 smoke가 T1 미가용(5) 경고를 낸다(배포 성공·롤백과 무관). migration·gateway·frontend 없음.
 - 소유자 결정 대기: PARKING-ARCHIVE-SCHEDULE(밀린 보관 적재 방식), LIVE-E2E-FRESHNESS(관측 신선도 5분 목표).
 - 다음 한 작업: 12-05 COLLECTION-STATE-LOCK·DAGSTER-RUNTIME-PRIORITY 1주 재확인, P1 MAP-CALL-BASELINE·DASHBOARD-STATS-OFFLOAD 측정.
 
