@@ -32,9 +32,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.
-- [ ] **HISTORY-DOUBLE-GZIP-20261124 / P1** — 압축 부분은 12-01 통과(공개 30일 이력 `content-encoding: gzip` 한 겹,
-  `full-history-encoding.spec.ts` 5/5, 브라우저 1.9초). 남은 것: 원래 수용 조건인 `live-dashboard.spec.ts` 전체 통과 — 20개 중 2개 실패라
-  LIVE-E2E-FRESHNESS-20261201(#320에서 spec 수정) 머지 뒤 다시 돌린다.
 - [ ] **ISOLATION-FOLLOWUP-20261124 / P1** — #269. 관리 화면에서 격리만 있는 공항·고속도로가 "부분 성공(격리 N건)"으로 보이는지,
   같은 주차장이 계속 격리되는지.
 - [ ] **COLLECTION-PARTIAL-20261124 / P1** — #263. 격리 건수 metadata·실패율 운영 수용.
