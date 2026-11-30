@@ -192,6 +192,49 @@ receipt의 세 image ID·전체 release·운영 schema·원본 CS CID·복사 �
 [ARM 관리자 번들 수용](../audits/2026-10-19-admin-bundle-acceptance.md)을 따른다.
 ADR accepted 여부는 별도 증거 정산 후 표시한다.
 
+## Odroid 배포 전후 Transport pause·drain·restore(T-DEPLOY-02, 2026-11-30)
+
+Manager `apply-core-candidate transport`는 receipt의 `instigators`와 비교해 Transport schedule·sensor가 모두 STOPPED이고
+나머지 테넌트는 그대로인지, Transport active run(`NOT_STARTED`·`QUEUED`·`STARTING`·`STARTED`·`CANCELING`, 출처 불명 포함)과
+code-server worker가 0인지 **검사만** 한다(교체 전과 새 code-server 기동 뒤 두 번). 멈추고 되돌리는 일은 배포 담당이
+[`scripts/dagster-transport-quiesce.py`](../../scripts/dagster-transport-quiesce.py)로 한다(소유자 결정 2026-11-30).
+운영 호스트에서 `digitie`로(빌드 폴더 0700·`docker exec` 필요, 권한을 넓히지 않는다) `python3`(표준 라이브러리)로 돌리고 공용
+webserver loopback GraphQL(`127.0.0.1:11002`)만 쓴다. 공용 daemon은 RUNNING 그대로 둔다. 스크립트는 승인된 release source
+clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을 쓴다.
+
+**쓸 수 있는 조건**: 새 release의 Transport schedule·sensor **집합이 운영과 같아야** 한다. Manager 사후 검사는 receipt와 키 집합을
+그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
+시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
+
+```bash
+SRC=<승인된 release source clone>
+S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
+ls /mnt/media/kor-travel/build/transport/quiesce-*.json   # 앞선 배포가 남긴 snapshot이 있으면 그것으로 restore부터
+python3 "$SRC/scripts/dagster-transport-quiesce.py" status
+python3 "$SRC/scripts/dagster-transport-quiesce.py" snapshot --out "$S"   # 원래 상태. $S 경로를 배포 기록에 바로 적는다
+python3 "$SRC/scripts/dagster-transport-quiesce.py" pause --snapshot "$S"
+python3 "$SRC/scripts/dagster-transport-quiesce.py" drain --snapshot "$S"  # 기본 상한 1800초, 15초 간격
+#   receipt의 instigators 값: python3 -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["instigators"]))' "$S"
+#   apply-core-candidate --dry-run → --confirm
+python3 "$SRC/scripts/dagster-transport-quiesce.py" restore --snapshot "$S"
+```
+
+- `snapshot`은 이미 파일이 있거나, STOPPED인 Transport instigator가 하나라도 있으면 거절한다. 명시 STOPPED는 앞선 배포의
+  pause 잔재일 수 있고(새 snapshot이 그것을 원래 상태로 굳힌다), 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돌기
+  시작한다. 의도한 정지임을 확인했을 때만 `--allow-stopped`.
+- `pause`는 snapshot 뒤 다른 테넌트나 Transport 상태가 바뀌었으면 아무것도 바꾸지 않고 멈춘다(Manager 검사도 거절한다).
+  일부만 멈춘 뒤 다시 실행해도 된다. 끝나면 다시 읽어 기대 상태인지 확인한다.
+- `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —
+  원인을 본 뒤 다시 `drain`하거나 배포를 접고 `restore`한다. QUEUED run도 기다린다(공용 daemon이 꺼내 실행하고 끝낸다).
+- `restore`는 원래 코드 기본값을 따르던 instigator는 reset으로 기본값 추종에 돌리고, 명시 RUNNING은 start, 명시 STOPPED는 그대로
+  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고
+  2로 끝난다. 다시 실행해도 안전하다.
+- **실패 처리**: `--confirm`까지 간 apply는 성공이든 rollback이든 끝난 뒤 반드시 `restore`한다. Manager가
+  `rollbackDeferredForQuiet=true`로 rollback을 미뤘으면 run·worker가 스스로 끝나 rollback이 마무리될 때까지 pause를 유지하고,
+  그 뒤 `restore`한다. 배포를 시작하지 않고 접을 때도 `restore`한다.
+- `check`는 Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과, 2 오류).
+- snapshot 파일에는 비밀이 없다(instigator 이름·상태). 배포 기록과 함께 두고 git에는 넣지 않는다.
+
 ## Odroid Transport Dagster compute 로그 보존
 
 Odroid의 `transport.override.yml`은 `dagster-code-server`에만 기존 Docker local 볼륨

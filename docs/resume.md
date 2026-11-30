@@ -7,6 +7,12 @@
 
 네 유종 UI(등유 제외), 위치 동의·반경·가격/거리 정렬·지도/목록·지역 비교와 목적지 링크·공유를 구현했다. 로그인 없는 주유소 상세는 기존 fuel web의 고정 BFF 읽기와 저장 행 검증을 사용한다. 마이현대는 OS 장소 공유이며 차량 API·임의 deep link는 없고 실제 앱 수신은 미검증이다. WSL/Docker 집중시험과 두 독립 리뷰 수정·재확인, n150 PC/모바일 캡처를 마쳤다. [계약·검증·제한](reports/2026-11-28-fuel-mcp-app-ui.md). 다음은 최종 CI·소스 머지와 기존 개인 플러그인 게시 정산이다. Transport 운영 이미지·DB·수집·환경은 바꾸지 않았다.
 
+## 현재 상태 — 2026-11-30 배포 전후 pause·drain·restore 스크립트(T-DEPLOY-02)
+
+- 배포 담당은 Odroid 배포 때 `scripts/dagster-transport-quiesce.py` snapshot→pause→drain→apply→restore를 쓴다(`deployment.md`).
+  snapshot의 `instigators`가 Manager receipt 값이다. 첫 실사용 결과는 T-DEPLOY-02-FIRST-USE로 받는다.
+- 관리자 UI 비밀번호는 바꾸지 않는다(소유자 위험 수용, T-SEC-UIPW-01 종료). 이 절차는 release의 instigator 집합이 운영과 같을 때만 쓴다.
+
 ## 현재 상태 — 2026-11-30 DEPLOY-COMPOSE-DRIFT 해소
 
 - 08:58 UTC 재배포(frontend는 재생성 없이 상한만) 뒤 운영 컨테이너 메모리 상한(512m·2560m·384m)과 빠졌던 환경 키 8개가 main과 같다. 호스트 앱 폴더 compose도 main과
