@@ -7,6 +7,13 @@
 
 네 유종 UI(등유 제외), 위치 동의·반경·가격/거리 정렬·지도/목록·지역 비교와 목적지 링크·공유를 구현했다. 로그인 없는 주유소 상세는 기존 fuel web의 고정 BFF 읽기와 저장 행 검증을 사용한다. 마이현대는 OS 장소 공유이며 차량 API·임의 deep link는 없고 실제 앱 수신은 미검증이다. WSL/Docker 집중시험과 두 독립 리뷰 수정·재확인, n150 PC/모바일 캡처를 마쳤다. [계약·검증·제한](reports/2026-11-28-fuel-mcp-app-ui.md). 다음은 최종 CI·소스 머지와 기존 개인 플러그인 게시 정산이다. Transport 운영 이미지·DB·수집·환경은 바꾸지 않았다.
 
+## 현재 상태 — 2026-11-30 export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
+
+- backend `ReadTimingMiddleware`: `/v1/service/exports/*`는 `SLOW_EXPORT_THRESHOLD_MS`(기본 5000) 이상만 `slow_request`. 화면 경로는 1000 그대로.
+- 배포(Codex 담당): backend 이미지와 `docker-compose.shared.yml` 동기화(`deploy-prod.sh` 소스 동기화 포함). 운영 `.env.prod`에 값이 없어도
+  기본 5000이 쓰인다. 값을 바꾸려면 새 compose가 호스트에 있어야 env가 컨테이너에 닿는다. migration·gateway·frontend 없음.
+- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW의 소비자 쪽 후속(Map으로 추정, 수집 세대가 바뀔 때만 전수 — 수집 시각 대조 미확인).
+
 ## 현재 상태 — 2026-11-29 FUEL-HISTORY-VERIFY 완료
 
 - 시군구 통계(실제 유종) 공개 GET 중앙값 0.5~0.6초, 배포 뒤 유가 통계 `slow_request` 2건(기동 직후·첫 회).

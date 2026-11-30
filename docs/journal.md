@@ -1,3 +1,13 @@
+## 2026-11-30 — export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
+
+- FUEL-STATIONS-EXPORT-SLOW 조사: `/v1/service/exports/fuel-stations`는 배치 소비(매시 1건 + 하루 약 8번 24쪽 연속, 쪽당 500행 약
+  1.7MB)라 화면 응답 문제가 아니다. 소비자가 Map이라는 것은 요청 모양에서의 추정이다. 1초 화면 기준 때문에 정상 쪽이 2026-11-28 09:44~
+  11-29 23:25 UTC `slow_request`의 83%(285/342)를 채워 화면 쪽 느린 요청을 가렸다.
+- 변경: `SLOW_EXPORT_THRESHOLD_MS`(기본 5000)를 export 경로에만 적용. export는 전부 `export_request`로 남으므로 분포 정보는 그대로다.
+  설정·compose·`.env.prod.example`·런북·성능 문서·시험(`test_export_uses_its_own_slow_threshold`).
+- 남은 일: 소비자(Map으로 추정)가 수집 세대가 바뀔 때만 전수하도록(다른 저장소, 수집 시각 대조 미확인), 쪽 ETag는 선택.
+  이 변경 전후의 `slow_request` 건수는 비교할 수 없다.
+
 ## 2026-11-29 — 공개 유가 시군구 통계 0.5초대 확인(FUEL-HISTORY-VERIFY 완료)
 
 - 시각은 UTC(측정 2026-11-29 23:15 UTC = 11-30 08:15 KST).

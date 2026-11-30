@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 #: 느린 요청 로그의 기본 임계(ms). 운영 값은 Settings `slow_request_threshold_ms`
 #: (env `SLOW_REQUEST_THRESHOLD_MS`)로 바꾼다.
 DEFAULT_SLOW_REQUEST_THRESHOLD_MS = 1000
+#: export 경로(`ALWAYS_LOGGED_PATH_PREFIXES`)의 느린 요청 임계(ms). 운영 값은 Settings `slow_export_threshold_ms`
+#: (env `SLOW_EXPORT_THRESHOLD_MS`). export는 쪽당 수백 행을 내는 배치 읽기라 화면 요청 기준(1초)이면
+#: 정상 쪽(fuel-stations 500행 약 1.7MB, 운영 중앙 2.7초)이 `slow_request`를 채워 화면 쪽 느린 요청을 가린다
+#: (2026-11-29 배포 뒤 342건 중 285건). export는 어차피 모든 요청이 `export_request`로 남는다.
+DEFAULT_SLOW_EXPORT_THRESHOLD_MS = 5000
 #: 지연과 무관하게 모든 요청을 한 줄씩 남기는 경로 접두어. Map 소비자 export(ADR-013)는 하루 수백 건
 #: 규모라 1초 미만 요청까지 남겨야 서버 쪽 지연 분포(p50/p95)와 cold/warm 구분을 만들 수 있다.
 ALWAYS_LOGGED_PATH_PREFIXES = ("/v1/service/exports/",)
@@ -152,11 +157,15 @@ def _route_label(scope) -> str:
 
 
 class ReadTimingMiddleware:
-    def __init__(self, app, slow_threshold_ms: float = DEFAULT_SLOW_REQUEST_THRESHOLD_MS):
+    def __init__(self, app, slow_threshold_ms: float = DEFAULT_SLOW_REQUEST_THRESHOLD_MS,
+                 slow_export_threshold_ms: float = DEFAULT_SLOW_EXPORT_THRESHOLD_MS):
         if slow_threshold_ms < 0:
             raise ValueError("slow_threshold_ms는 0 이상이어야 합니다.")
+        if slow_export_threshold_ms < 0:
+            raise ValueError("slow_export_threshold_ms는 0 이상이어야 합니다.")
         self.app = app
         self.slow_threshold_ms = slow_threshold_ms
+        self.slow_export_threshold_ms = slow_export_threshold_ms
 
     async def __call__(self, scope, receive, send):
         global _inflight
@@ -205,8 +214,9 @@ class ReadTimingMiddleware:
         finally:
             _inflight -= 1
             duration = (perf_counter()-started)*1000
-            slow = duration >= self.slow_threshold_ms
-            if slow or scope.get("path", "").startswith(ALWAYS_LOGGED_PATH_PREFIXES):
+            export = scope.get("path", "").startswith(ALWAYS_LOGGED_PATH_PREFIXES)
+            slow = duration >= (self.slow_export_threshold_ms if export else self.slow_threshold_ms)
+            if slow or export:
                 route = _route_label(scope)
                 # 운영 uvicorn은 app logger에 handler를 두지 않아 WARNING 미만은 버려지고(logging.lastResort),
                 # 시각도 붙지 않는다. 주차 이력 재구성 로그와 같이 WARNING으로 남기고 시작 시각을 start에 싣는다.

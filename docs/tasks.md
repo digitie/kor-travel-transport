@@ -1,8 +1,15 @@
 ## 2026-11-29 — fuel-stations export 느린 요청(FUEL-STATIONS-EXPORT-SLOW)
 
 - [ ] **FUEL-STATIONS-EXPORT-SLOW / P2** — ea1c871d 배포 이후 backend `slow_request` 342건 중 285건이 `/service/exports/fuel-stations`다
-  (2026-11-29 23:25 UTC까지, 소요 최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건처럼 몰린다). 소비자 호출 주기·응답 크기·SQL
-  계획을 확인한다.
+  (`slow_request` 285건, 2026-11-28 09:44~11-29 23:25 UTC: 최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건처럼 몰린다).
+  조사(2026-11-30, 운영 로그 읽기 전용, 같은 경로 전체 요청 n=342 — `slow_request`+`export_request`): 최소 0.68·중앙 2.74·p90 4.58·
+  최대 11.8초, 중앙 SQL 0.86·CPU 0.78초. 매시 1건 + 하루 몇 차례(약 8번) 24쪽 연속(쪽당 500행 약 1.7MB, `raw` 포함), 한 차례 약 1분
+  (24 × 2.7초 추정). 화면 문제가 아니라 배치 소비로 보인다 — 소비자가 Map이라는 것은 요청 모양에서의 추정이다.
+  휴게소·고속도로 사고 export 중앙 0.51·0.52초.
+  - [x] export 전용 `slow_request` 임계 `SLOW_EXPORT_THRESHOLD_MS`(기본 5000) — PR EXPORT-SLOW-THRESHOLD. 1~5초는 `export_request`로 본다.
+  - [ ] Map 쪽: 응답 `collection`(마지막 성공·세대)이 바뀔 때만 전수를 받는다(유가 수집 하루 약 3회 대 전수 약 8회 — 수집 시각
+    대조는 미확인). Map 저장소 작업이며 이 저장소 계약은 바꾸지 않는다.
+  - [ ] (선택) 쪽 ETag/304. 가격이 수집 밖(refresh)에서도 바뀌므로 기준 설계가 먼저다.
 
 ## 2026-11-28 — 주변 유가 MCP UI 운영 수용
 
