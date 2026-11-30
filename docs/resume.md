@@ -7,12 +7,11 @@
 
 네 유종 UI(등유 제외), 위치 동의·반경·가격/거리 정렬·지도/목록·지역 비교와 목적지 링크·공유를 구현했다. 로그인 없는 주유소 상세는 기존 fuel web의 고정 BFF 읽기와 저장 행 검증을 사용한다. 마이현대는 OS 장소 공유이며 차량 API·임의 deep link는 없고 실제 앱 수신은 미검증이다. WSL/Docker 집중시험과 두 독립 리뷰 수정·재확인, n150 PC/모바일 캡처를 마쳤다. [계약·검증·제한](reports/2026-11-28-fuel-mcp-app-ui.md). 다음은 최종 CI·소스 머지와 기존 개인 플러그인 게시 정산이다. Transport 운영 이미지·DB·수집·환경은 바꾸지 않았다.
 
-## 현재 상태 — 2026-11-30 운영 compose 갱신 누락(DEPLOY-COMPOSE-DRIFT P1, 문서만)
+## 현재 상태 — 2026-11-30 DEPLOY-COMPOSE-DRIFT 해소
 
-- #314 배포 확인: 새 export 임계는 코드 기본값으로 동작한다. 운영 배포가 main compose를 렌더하지 않아 `SLOW_*`·`PLACES_*` 등 키가
-  컨테이너에 없다(동작 차이 없음, `.env.prod` 조정 불가). 메모리 상한도 0(무제한, P1 — 결정 11은 상한을 건다).
-  Odroid에서 런북 `force-recreate`는 쓰지 않는다(켜진 키까지 빠짐).
-- 다음 한 작업: 배포 담당이 Manager 등록 compose를 release와 맞춤(DEPLOY-COMPOSE-DRIFT). 그다음 FUEL-STATIONS-EXPORT-SLOW 소비자 쪽 후속.
+- 08:58 UTC 재배포 뒤 운영 컨테이너 메모리 상한(512m·2560m·384m)과 빠졌던 환경 키 8개가 main과 같다. 호스트 앱 폴더 compose도 main과
+  같아 Odroid `force-recreate` 금지를 풀었다(`.release-sha`만 10-27 값).
+- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW 소비자 쪽 후속(Map 저장소), 하루 뒤 fuel-stations `slow_request` 비율 재확인.
 
 ## 현재 상태 — 2026-11-30 export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
 

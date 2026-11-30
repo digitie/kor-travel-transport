@@ -1,3 +1,9 @@
+## 2026-11-30 — 운영 compose 정렬 확인(DEPLOY-COMPOSE-DRIFT 완료)
+
+- 배포 담당의 08:58 UTC 재배포 뒤 읽기 전용 확인: backend·code-server·frontend 메모리 상한이 main 값, 빠졌던 키 8개 존재(키 이름만),
+  backend 실제 설정 export 5000·화면 1000ms, healthy·재시작 0·최근 30분 에러 없음, 공개 health 3곳 200.
+- 호스트 앱 폴더 compose 두 파일의 sha256이 main과 같다 → 런북의 Odroid `force-recreate` 금지를 "재생성 전 호스트 compose 확인"으로 바꿨다.
+
 ## 2026-11-30 — 운영 compose 갱신 누락 확인(DEPLOY-COMPOSE-DRIFT)
 
 - #314(37ebfcf3) 배포 확인 중, backend 컨테이너에 `SLOW_*`·`PLACES_*` 환경 키가 없음을 발견했다(키 이름만 확인). 새 임계는 코드 기본값으로
