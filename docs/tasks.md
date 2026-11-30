@@ -1,18 +1,24 @@
 ## 2026-11-30 — 운영 compose 갱신 누락(DEPLOY-COMPOSE-DRIFT)
 
-- [ ] **DEPLOY-COMPOSE-DRIFT / P2** — Odroid 운영 컨테이너가 main의 compose 환경을 받지 않는다(2026-11-30 읽기 전용 확인, 값은 보지 않고 키 이름만).
+- [ ] **DEPLOY-COMPOSE-DRIFT / P1** — Odroid 운영 컨테이너가 main의 compose 환경을 받지 않는다(2026-11-30 읽기 전용 확인, 값은 보지 않고 키 이름만).
   - 증거: backend·code-server 컨테이너(37ebfcf3, 2026-11-30 04:23 UTC 생성)의 compose 라벨 `config_files=-`(렌더된 설정을 stdin으로 받음).
     앱 폴더 `/home/digitie/apps/kor-travel-transport`의 `docker-compose.shared.yml`은 2026-10-27(`.release-sha` 3f5160a0) 그대로이고
     `docker-compose.yml`은 11-21에 따로 바뀌었다. main과 비교해 backend 환경에 `PLACES_MAX_RUNNING`·`PLACES_MAX_WAITING`·
     `PLACES_DEADLINE_SECONDS`·`PLACES_ADMIN_RESERVED_RUNNING`·`PLACES_ADMIN_MAX_WAITING`·`SLOW_REQUEST_THRESHOLD_MS`·
     `SLOW_EXPORT_THRESHOLD_MS`가, code-server에 `TRANSPORT_TRAFFIC_STATISTICS_REPAIR_HORIZON_HOURS`가 없다. 반대로 호스트 파일에 없는
-    `TRANSPORT_FUEL_MCP_ENABLED`·`PUBLIC_PARKING_*`는 컨테이너에 있다 — 렌더 원천이 호스트 파일만도, main만도 아니다(배포 도구 쪽 확인 필요).
-  - 영향: 빠진 키의 코드 기본값이 compose 기본값과 같아 지금 동작 차이는 없다. 대신 `.env.prod`에 값을 넣어도 컨테이너에 닿지 않아
-    런북의 조정 절차(동시 상한·느린 요청 임계)가 운영에서 듣지 않는다. 메모리 상한도 backend·code-server·frontend 모두 0(무제한)이다 —
-    ADR-014 결정 11의 미결 drift와 같은 현상이다.
-  - 할 일(배포 담당): 운영 배포가 렌더하는 compose 원천을 확인하고 release의 `docker-compose.yml`·`docker-compose.shared.yml`·
-    `transport.override.yml`을 쓰게 한다. 확인은 `docker inspect <c> --format '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1`로
-    키 이름만 본다. 메모리 상한을 실제로 걸지는 ADR-014 결정 11 소유자 결정을 따른다.
+    `TRANSPORT_FUEL_MCP_ENABLED`·`PUBLIC_PARKING_*`는 컨테이너에 있다 — 렌더 원천은 호스트 앱 폴더 파일이 아니다. 컨테이너 키 구성은
+    main의 a3fbb4e9(11-08, FUEL_MCP 추가)와 11-24 커밋들(7f5d09b3·8a5498e0·02ecc8b9: `PLACES_*`·`SLOW_REQUEST_*`·REPAIR_HORIZON 추가)
+    사이와 같다 — Manager 쪽에 등록된 compose 사본이 그 무렵에서 멈춘 것으로 보인다(`deployment.md` apply-core-candidate 절).
+  - 영향 1(P1, 메모리): `docker inspect` `HostConfig.Memory`가 backend·code-server(37ebfcf3)·frontend(ea1c871d) 모두 0(무제한)이다.
+    main `docker-compose.shared.yml`은 512m·2560m·384m을 건다. ADR-014 결정 11은 상한을 거는 것이 결정이고 *값*(설계 예산과의 차이)만
+    소유자 결정으로 열려 있다 — 지금은 상한 자체가 없어 호스트 OOM이 공용 PG를 고를 수 있다(ADR-014 결과(부정)).
+  - 영향 2: 빠진 키 8개의 코드 기본값이 compose 기본값과 같아 지금 동작 차이는 없다. 대신 `.env.prod`에 값을 넣어도 닿지 않는다.
+  - 영향 3: Odroid에서 런북의 `up -d --no-build --no-deps --force-recreate backend`는 호스트 앱 폴더 파일로 렌더하므로 지금 켜진
+    `TRANSPORT_FUEL_MCP_ENABLED`·`PUBLIC_PARKING_*`까지 빠진다. 해결 전에는 그 경로로 재생성하지 않는다.
+  - 할 일(배포 담당, Manager 저장소 작업일 수 있음): `ktdctl service-release apply-core-candidate transport`가 쓰는 Manager 등록 compose를
+    release의 `docker-compose.yml`·`docker-compose.shared.yml`·`transport.override.yml`과 맞춘다(`deployment.md`: 운영자는 Manager
+    등록 overlay를 승인된 소스와 맞게 유지한다). 확인은 `docker inspect <c> --format '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1`
+    (키 이름만)과 `--format '{{.HostConfig.Memory}}'`가 512m·2560m·384m인지. 호스트 앱 폴더 compose도 release와 맞춘다.
 
 ## 2026-11-29 — fuel-stations export 느린 요청(FUEL-STATIONS-EXPORT-SLOW)
 
