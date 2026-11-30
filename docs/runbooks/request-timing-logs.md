@@ -67,10 +67,12 @@ docker logs --since 24h kor-travel-transport-transport-api-gateway-1 2>/dev/null
 `logging.lastResort`(stderr, 메시지만)로 나가고 시각이 붙지 않는다. 그래서 줄 안에 `start`(요청 시작 UTC)를 싣는다.
 `docker logs kor-travel-transport-backend-1 2>&1 | grep -E '^(slow|export)_request '`로 읽는다.
 
-- `export_request` — `/v1/service/exports/*` 요청이 임계 미만으로 끝났다(이 경로는 모두 남긴다).
-- `slow_request` — 경로와 무관하게 `SLOW_REQUEST_THRESHOLD_MS`(기본 1000) 이상 걸렸다.
+- `export_request` — `/v1/service/exports/*` 요청이 export 임계 미만으로 끝났다(이 경로는 모두 남긴다).
+- `slow_request` — export 경로는 `SLOW_EXPORT_THRESHOLD_MS`(기본 5000), 그 밖은 `SLOW_REQUEST_THRESHOLD_MS`(기본 1000)
+  이상 걸렸다. export는 쪽당 수백 행을 내는 배치 읽기라 기준을 따로 둔다(2026-11-29: 1초 기준에서 정상 fuel-stations 쪽이
+  `slow_request` 342건 중 285건을 채웠다). export의 1~5초 분포는 `export_request` 줄로 본다.
 
-임계 바꾸기: 운영 호스트의 추적하지 않는 `.env.prod`에 `SLOW_REQUEST_THRESHOLD_MS=<ms>`를 두고 backend만
+임계 바꾸기: 운영 호스트의 추적하지 않는 `.env.prod`에 `SLOW_REQUEST_THRESHOLD_MS=<ms>`·`SLOW_EXPORT_THRESHOLD_MS=<ms>`를 두고 backend만
 재생성한다(배포 런북의 `up -d --no-build --no-deps --force-recreate backend` 절차). 값은 기동 때 한 번 읽는다.
 `0`이면 Docker healthcheck의 `/health`(45초마다)와 공개 지도·유가 조회까지 **모든 요청**이 한 줄씩 남으므로
 짧은 진단에만 쓰고 원래 값으로 되돌린다. 음수는 기동 시 설정 검증에서 거절된다.

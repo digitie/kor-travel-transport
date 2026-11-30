@@ -1,9 +1,13 @@
 ## 2026-11-29 — fuel-stations export 느린 요청(FUEL-STATIONS-EXPORT-SLOW)
 
 - [ ] **FUEL-STATIONS-EXPORT-SLOW / P2** — ea1c871d 배포 이후 backend `slow_request` 342건 중 285건이 `/service/exports/fuel-stations`다
-  (2026-11-29 23:25 UTC까지, 소요 최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건처럼 몰린다). 소비자 호출 주기·응답 크기·SQL
-  계획을 확인한다.
-
+  (2026-11-29 23:25 UTC까지, 소요 최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건처럼 몰린다).
+  조사(2026-11-30, 운영 로그 읽기 전용): 화면 문제가 아니라 Map 배치 소비다. 매시 1건 + 하루 약 8번 24쪽(500행·쪽당 약 1.7MB, `raw` 포함)
+  전수, 한 번 약 1분. 중앙 SQL 0.86·CPU 0.78초. 휴게소·고속도로 사고 export 중앙 0.51·0.52초.
+  - [x] export 전용 `slow_request` 임계 `SLOW_EXPORT_THRESHOLD_MS`(기본 5000) — PR EXPORT-SLOW-THRESHOLD. 1~5초는 `export_request`로 본다.
+  - [ ] Map 쪽: 응답 `collection`(마지막 성공·세대)이 바뀔 때만 전수를 받는다(유가 수집 하루 약 3회 대 전수 약 8회 — 수집 시각
+    대조는 미확인). Map 저장소 작업이며 이 저장소 계약은 바꾸지 않는다.
+  - [ ] (선택) 쪽 ETag/304. 가격이 수집 밖(refresh)에서도 바뀌므로 기준 설계가 먼저다.
 ## 2026-11-28 — 주변 유가 MCP UI 운영 수용
 
 - [ ] **FUEL-MCP-APPS-UI-VERIFY** — 개인 플러그인 UI 게시·기존 공개 범위 유지, 별도 새 API 이미지 뒤 native 목록/리소스와 fuel web 이미지 뒤 공유 상세를 확인한다. Android/iOS 마이현대의 실제 위치 수신은 실기기 후속이다. [구현 경계](reports/2026-11-28-fuel-mcp-app-ui.md).
