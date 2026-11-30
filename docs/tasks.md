@@ -15,7 +15,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   `UPDATE transport_collection_states`·`kt_places_revision` 문맥 lock timeout 0건 확인. [journal](journal.md) 2026-11-24.
 - [ ] **REST-AREA-FOOD-DEPLOY / P1 / 배포 담당** — 0051 배포됨(#304). `rest_area_food_collection_job` 수동 1회 →
   `GET /v1/service/exports/rest-area-food` 200·표준 코드 약 585행·메뉴 약 7,291행 확인 → Map 소비 PR 머지·배포 → 그 뒤에만
-  `app/deploy/export_smoke.py` T1_ROUTES에 `/rest-area-food` 추가(첫 성공 전에는 EXPORT_NO_HISTORY 503으로 smoke 실패).
+  `backend/app/deploy/export_smoke.py` T1_ROUTES에 `/rest-area-food` 추가(첫 성공 전에는 EXPORT_NO_HISTORY 503으로 smoke 실패).
 - [ ] **MAP-CALL-BASELINE / P1 / Transport** — odroid 운영 기준선([보고서](reports/2026-11-24-map-call-performance-reliability.md) §4.4):
   T1·T3 첫·warm 지연, places `proxy_margin_ms`, 통계 재대조·장기 복구 시간, 이력 재구성 `peak_rss_kib`(512MiB 한도 판단, §9 #4).
   함께: Map 상태 job의 export 503 code 분류 1~2주기(#277, MAP-CALL-DEPLOY-HOLD 해제 조건).
@@ -63,6 +63,13 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   실제 성공으로 소급하지 않는다). [근거](reports/2026-11-15-dagster-admin-resilience.md).
 - [ ] **COLLECTOR-RELIABILITY-RUNTIME-20261115 / P2** — 정규 고속도로 수집과 관리자 상세의 실제 수용. 공식 터미널 첨부 metadata 부재는
   공급자 규격 과제로 둔다.
+- [ ] **RECOVERY-SENSOR-STALL / P2** — 회수 sensor tick 예산·정체 경보·서버 statement_timeout(#100 머지 2026-10-21, 이후 배포에 포함).
+  수용 조건: odroid sensor tick 로그에 `transport_worker_recovery.stalled`가 없고 cursor가 `stall:null`인지 확인(기록 없음).
+- [ ] **T-UI-FUEL-FEE-01 / P2** — 브랜드·개별 주유소 최근 168시간 차트와 공개 API/BFF/gateway, 주차장 요금 수집/선택·무료 회차/24시간 경계·
+  미지원 사유. 코드는 main 19dc35e4(2026-10-28). 남은 수용: 형제 SDK typed 필드·정확 pin 확인, CI·두 리뷰, 375/1440 Firefox 실제 화면.
+  이전 후보 UI 실패를 통과로 바꾸지 않는다. [설계·범위](design/2026-10-28-fuel-history-fee-completion.md).
+- [ ] **ADMIN-UI-RESPONSIVE-ACCEPT / P2** — 2026-10-24 UI 선행 반영(#127 머지, 관리자 웹 배포)의 운영 반응형 수용(375/1440) 기록이 없다.
+  실제 운영 관리자 UI에서 확인한다. [범위](reports/2026-10-24-ui-first-release.md).
 
 ## 소유자 결정 대기
 
@@ -94,9 +101,15 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   `%20` 경로 차이 먼저 결정), `T-482b`(인프라 재시도 sensor 3개 → 1개). Common 뒤: `T-435`(admin-kit, `T-221` 뒤), `T-482a`(`T-313` 뒤).
   `T-436`(guard 호출 SHA)은 #209로 반영. 범위·수용 기준 정본은 Common `docs/tasks/`.
 - [ ] **C-MAP-01 / P2 / Common** — Map 기준 외곽/가용 높이·상세 슬롯·프로젝트 테마 계약과 Map 회귀·패키지 인계(원래 P0, 2026-10-25 설계).
+  우선순위 조정(근거: 공통 작업면·상세 슬롯은 PR131·PR132로 Transport에 적용됐고 남은 것은 Common 쪽 계약·인계라 지금 막힌 일이 없다), 착수 전 소유자 재평가.
 - [ ] **COMMON-UI-SMALL / P3 / Common** — reverse_address keep 규칙, MapReadout 좌표 live region.
 - [ ] **PG-PREWARM / P3 / Manager·소유자** — 공용 PostgreSQL `pg_prewarm` preload·`autoprewarm=on`·`shared_buffers` 크기. instance 재시작이 필요하다.
 - [ ] **DEPLOY-PRECHECK-COST / P3 / Manager** — Manager CLI 약 28초 startup/검증 비용과 30초 제한의 여유 계측(검증 우회 금지).
+- [ ] **MAP-T1-FUEL-ACCEPT / P2 / Map·Transport** — Map service T1 유가: 오래된 OpiNet 시기의 T1 fuel 200/admin 정상 자료·최신 수집·
+  Map 소비자 수용이 미완으로 남았다. 운영 `/service/exports/fuel-stations` 요청(11-28~29 n=342)은 소비가 있다는 것만 보여 준다.
+  [Map 인계](map-service-exports-handoff.md).
+- [ ] **DAGSTER-INSTANCE-CONSUMERS / P3 / Manager** — T-DAGSTER-INSTANCE-01 남은 부분: Odroid Transport CS의 정본 a7 소비·공용 plane 수렴은
+  수용됐다. 다른 소비자의 effective instance 전체 일치는 별도 미완(원문 "다른 소비자/호스트" — n150 호스트는 퇴역). [범위](reports/2026-10-27-integrated-production-rollout.md).
 - [ ] **MAP-T4-PRICE-HISTORY-CONSUMER / P3 / Map** — PR110 운영 수용 완료. Map 소비자 수용 확인만 남음. [계약](map-service-price-history.md).
 - [ ] **FUEL-EX-B00067 / P3 / 공급자** — EX `B00067` 사천(부산)주유소 휘발유 184원(원본 `"184원"`). 공급자 정정 확인 뒤 최저가·절감액 재대조.
   임의 보정·근거 없는 제외는 하지 않는다.
@@ -126,17 +139,20 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).
 - [ ] **T-OPINET-30 / P2** — 전국 오피넷 수집 약 62분(2026-10-25)의 추가 병목 확인과 30분 목표 검증. [원장](reports/2026-10-24-vadahub-ferry.md).
 - [ ] **T-RAIL-04 / P3** — 퇴역한 `rail_station_references` 행의 현재 집합 정의·수동 매핑 의미·FK 재계산·Map 철도 export 정합(별도 PR).
-- [ ] **T-RAIL-GUIDE-LINK-B / P3** — 단계 A(안내 의도→실제 후보 명시 확인)는 구현됨. 단계 B: 비재진입 lock·총 deadline·API 확정 ID/city
-  검증·시설 범위/미확인 상태. 이름·거리 자동 매핑 금지. [설계](design/2026-10-28-rail-guide-timetable-connection.md),
+- [ ] **T-RAIL-GUIDE-LINK-A/B / P3** — 단계 A(Guide 출발/도착 의도→이름 hint→TAGO 실제 후보 명시 확인): 원장은 WSL/Docker 14·타입·린트·
+  빌드·375/1440 Next/Firefox 대역 32항목 통과라 적었으나 main에서 구현 커밋은 확인되지 않았다(시험 파일 `general-rail-station-intent.test.tsx`만 있음).
+  남은 것: 구현 위치 확인, 독립 두 리뷰·최종 CI·실제 VWorld/운영 데이터 수용. 단계 B: 비재진입 lock·총 deadline·API 확정 ID/city
+  검증·시설 범위/미확인 상태. KRIC 시설 대입·이름·거리 자동 매핑 금지. [설계](design/2026-10-28-rail-guide-timetable-connection.md),
   [조사](research/2026-10-28-rail-guide-connection.md), [검증 원장](reports/2026-10-28-rail-guide-station-intent.md).
 - [ ] **MOBILITY-20261025 / P3(원래 P0~P2) / 착수 전 재평가** — [설계](design/2026-10-25-mobility-improvements.md)·[조사](research/2026-10-25-mobility-ux.md)의
-  상위 범위. 2026-11 철도·유가·공항 작업으로 일부 진행됐고 남은 범위는 착수 때 다시 정한다.
+  상위 범위. 우선순위 조정(근거: P0의 직접 장애였던 철도 시간표 초도 조회·KRIC 일반철도·주차 분석 단절은 T-RAIL-CATALOG-FILL-01(11-02)·
+  T-KRIC-GENERAL-LIVE-20261109·#134/#196으로 해소됐고, 남은 것은 이용 흐름 개선 범위다), 착수 전 소유자 재평가.
   - T-MAP-01: Map 본체 소비자·실기기 수용([4d 수용](reports/2026-10-27-flight4d-production-acceptance.md), [치수](reports/2026-10-25-map-workspace-layout.md)).
   - T-RAIL-01~03: 일반/도시철도 시간표 실패 분리·역→시간표 연결·도시철도 매핑/방향([10-27 조사](reports/2026-10-27-rail-flow-audit.md),
     [자동 재계산 후보](reports/2026-10-27-rail-automatic-refresh.md)). 초도 조회 정산(T-RAIL-CATALOG-FILL-01)·KRIC 일반철도(11-09)는 완료.
   - T-FUEL-01(bbox 요약·compact 상세), T-FUEL-03(품질/시설 flag·필터·선호 저장), T-FUEL-04(브랜드/관심 후보 추이, 운영비 계산 후순위).
-  - T-HWY-01(krits 방향·구간·사고/CCTV), T-BUS-01(양방향 연결·고속/시외 시간표), T-AIR-01(마중/출국 항공편·터미널 주차·공항 마커 ±1시간
-    비행편), T-ACCESS-01(역/휴게소/항구 접근·시설 자료).
+  - T-HWY-01(krits 방향·구간·사고/CCTV), T-BUS-01(양방향 연결·고속/시외 시간표), T-AIR-01(마중/출국 항공편·터미널 주차 연결과 관측 패턴·상태/시각·요금,
+    공항 마커에 주차 현황과 현재 기준 ±10분~±1시간 출도착/비행편 표시), T-ACCESS-01(역/휴게소/항구 접근·시설 자료).
 - [ ] **FUEL-REGIONAL-SCHEDULING / P3** — [준비 메모](plans/fuel-regional-scheduling.md)의 시군구별 무작위 간격(주간 30분~2시간·최하위 2~90초,
   20:00~06:00 KST 60~180분·10~120초, 순서 무작위), 진행 위치·다음 허용 시각 영속화. 아직 운영 미적용, 호출 제한 우회 금지.
 - [ ] **T-PARKING-MOBILE-AXIS-20261113 / P3** — 11-13 실제 터치 375에서 차트 shell 1180px/scrollLeft 0. 이후 화면 변경(#191 등)으로
@@ -147,7 +163,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **COMBOBOX-REST / P3** — 철도역 picker는 combobox로 전환됨. 배편·고속/시외버스(출발지 선택 시 실제 연결된 도착지만)·나머지 select 전환.
 - [ ] **MAP-UI-SMALL / P3** — 선택한 주유소/충전소 이름이 주변 마커에 가려짐(PR #52 운영 점검), 고속도로 노선별 돌발 지도 마커,
   예정 열차 마커 301역 절단·늦은 응답 취소·숨김 탭·클러스터 왕복 자동 검증, map event seam으로 zoom 8·10 종류당 200/300개 예산과
-  타일 오류 회복 E2E, `NEXT_PUBLIC_VWORLD_API_KEY` 없는 fallback의 장소 목록 문구, PR #46 Popper P2(내장 지도 이전 겹침 선택 목록 정리).
+  타일 오류 회복 E2E, `NEXT_PUBLIC_VWORLD_API_KEY` 없는 fallback의 장소 목록 문구, PR #46 Popper P2(내장 지도 이전 겹침 선택 목록 정리),
+  지도 목록의 일부 조회 상한 안내(옛 #128, CLOSED), 휴게소 marker의 장소별 아이콘·주유소 유종/가격 label·viewport cache 확인(옛 n150 검증 항목의 남은 부분).
 - [ ] **PLACES-API-SMALL / P3** — fuel/rail 좌표 bbox 복합 index(`EXPLAIN (ANALYZE, BUFFERS)` 측정 뒤), `kind` 없는 legacy 장소 목록의 작은
   `limit` 공정성.
 - [ ] **COLLECTION-POLICY-SMALL / P3** — provider 인증/영구 파싱 오류의 장기 backoff·fail-stop 정책, KREX `FlowDirection` 노출과 소통 대량 저장

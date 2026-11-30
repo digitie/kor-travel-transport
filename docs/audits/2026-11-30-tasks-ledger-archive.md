@@ -1,6 +1,6 @@
 # tasks.md 보관본(2026-11-30 정리 직전)
 
-> 2026-11-30 `docs/tasks.md` 정리 직전 원문을 그대로 옮겼다(아래 줄부터 수정 없음). 판정 목록은 [tasks-done.md](../tasks-done.md) "2026-11-30 — tasks.md 정리", 현재 원장은 [tasks.md](../tasks.md). 아래 본문 안의 상대 링크는 `docs/` 기준이다.
+> 2026-11-30 `docs/tasks.md` 정리 직전 원문이다. `docs/audits/`에서 열리도록 본문 상대 링크 앞에 `../`만 붙였다(링크 경로만 보정, 나머지는 원문 그대로). 판정 목록은 [tasks-done.md](../tasks-done.md) "2026-11-30 — tasks.md 정리", 현재 원장은 [tasks.md](../tasks.md).
 
 ---
 
@@ -26,7 +26,7 @@
 
 ## 2026-11-28 — 주변 유가 MCP UI 운영 수용
 
-- [ ] **FUEL-MCP-APPS-UI-VERIFY** — 개인 플러그인 UI 게시·기존 공개 범위 유지, 별도 새 API 이미지 뒤 native 목록/리소스와 fuel web 이미지 뒤 공유 상세를 확인한다. Android/iOS 마이현대의 실제 위치 수신은 실기기 후속이다. [구현 경계](reports/2026-11-28-fuel-mcp-app-ui.md).
+- [ ] **FUEL-MCP-APPS-UI-VERIFY** — 개인 플러그인 UI 게시·기존 공개 범위 유지, 별도 새 API 이미지 뒤 native 목록/리소스와 fuel web 이미지 뒤 공유 상세를 확인한다. Android/iOS 마이현대의 실제 위치 수신은 실기기 후속이다. [구현 경계](../reports/2026-11-28-fuel-mcp-app-ui.md).
 
 ## 2026-11-27 — 휴게소 먹거리(REST-AREA-FOOD)
 
@@ -38,7 +38,7 @@
 
 - [x] **FUEL-HISTORY / P1** — 수집 완료 시 일별 지역 통계를 좁은 표(`fuel_statistics_history`, 0049)에 같은 transaction으로 저장·영구 보존,
   `GET /v1/transport/fuel/statistics/history`(일·주·월·auto, 유종당 400점, ETag), 관리 `/fuel/statistics` 기간 30일·90일·1년·전체.
-  시군구 통계 페이지 2~3초는 0050 인덱스로 공개일 항목만 읽게 했다([유가 통계](fuel-statistics.md#장기-추이)).
+  시군구 통계 페이지 2~3초는 0050 인덱스로 공개일 항목만 읽게 했다([유가 통계](../fuel-statistics.md#장기-추이)).
 - [x] **FUEL-HISTORY-P2 / P2** — PR #300 보류 P2 정리(2026-11-27): 주·월 툴팁에 기록 범위·일수(James#6), 장기 추이 표 60행 쪽 나눔
   (James#12, 표준 `OffsetPager`·터치 44px), 동시 상한(Popper#10: backend 줄별 공개 6·내부 2 + 12307 BFF·직접 합계 4, 12301 2, 429 + Retry-After 2
   problem+json, probe 확장), 0047·0050 오프라인 `--sql`(Popper#9, transaction 밖 DROP/CREATE CONCURRENTLY, PG 시험), 휴게소 1억 이상
@@ -48,15 +48,15 @@
 - [x] **FUEL-HISTORY-PUBLIC-UI / P3** — 2026-11-27 공개 유가 웹 `/statistics`(지역별 유가 통계): 전국·시도·시군구·고속도로(노선),
   유종, 현재 평균·최저·최고·주유소 수·최저가 주유소(공개 지도 링크)·통계 기준 시각·반영 대기·오래됨, 30일·90일·1년·전체 추이와 기간 요약,
   혼잡(429·503 Retry-After) 자동 1회·대기 후 다시 조회, 이상 최저·최고 제외, 없는 지역 안내, 1분 재사용·ETag 재검증,
-  backend `statistics?include_history=false`. 지도 왼쪽 아래 "통계" 단추가 입구다([공개 유가 서비스](design/2026-11-20-public-fuel-service.md#지역별-유가-통계-statistics)).
+  backend `statistics?include_history=false`. 지도 왼쪽 아래 "통계" 단추가 입구다([공개 유가 서비스](../design/2026-11-20-public-fuel-service.md#지역별-유가-통계-statistics)).
 - [x] **FUEL-PUBLIC-MAP-RETRY-E2E / P2** — 2026-11-27 해결. 제품 배치 회귀가 아니라 시험 격리 문제였다: 외부 요청을 모두 막아
   VWorld 키로 빌드한 서버에서는 지도 첫 idle 뒤 "지도 타일 오류" 알림이 요약 위 줄(34.5px)에 생겨 재조회 전후 측정 사이에 요약을 밀었다
   (키 없이 빌드하면 "지도 키 없음"이 처음부터 있어 통과). `e2e/public-fuel-isolation.ts`가 타일만 성공 이미지로 채운다. 부하 중
   public-fuel-ui2 "가격 아이콘 하나"의 34.5px도 같은 원인이었고, 공개 지도 알림의 없는 "· 목록 보기" 안내를 지웠다
-  ([testing.md](runbooks/testing.md#공개-유가-격리-e2e-e2e_public_fueltrue)).
+  ([testing.md](../runbooks/testing.md#공개-유가-격리-e2e-e2e_public_fueltrue)).
 - [x] **FUEL-PUBLIC-MAP-PRODUCT-LINK / P2** — 2026-11-27 통계 화면 "지도에서 보기"(그 가격의 유종)·"유가 지도"(링크가 정했거나 고른 유종)가
   그 유종으로 지도를 연다(`/?product=`). 저장한 유종 선택은 덮어쓰지 않고(트리거 "링크" 표시·"저장한 유종으로 보기"), 지도에서 유종을 고르면
-  저장하고 주소의 `product`를 지운다([공개 유가 서비스](design/2026-11-20-public-fuel-service.md#지역별-유가-통계-statistics)).
+  저장하고 주소의 `product`를 지운다([공개 유가 서비스](../design/2026-11-20-public-fuel-service.md#지역별-유가-통계-statistics)).
 - [ ] **FUEL-HISTORY-PUBLIC-UI-VERIFY / P2** — (2026-11-28 1440px 통과: 시군구 서울 강남구 LPG 전체 33일, "지도에서 보기"→`/?product=K015`·"통계" 표시·LPG 고정. 390px 남음) fuel web 이미지 배포 뒤 https://fuel.digitie.mywire.org/statistics 를 390·1440px에서 열어
   전국·시군구·고속도로 LPG와 1년·전체 추이가 보이는지, 지도 아이콘·"지도에서 보기"가 지도로 돌아가는지(통계에서 고른 유종으로 열리는지) 확인.
 
@@ -84,7 +84,7 @@
   모바일 NAT를 감안한 넉넉한 IP별 `limit_conn`을 places location **안에만** 두고 gateway-probe에 XFF 위조·다른 peer 시험을 더한다.
   server 단위에 두면 `$remote_addr`가 모든 location에서 바뀌어 `/mcp`(`192.168.1.1/32` 허용)·export allow-list가 깨진다.
   12307의 공개 지도 BFF 몫(127.0.0.1)은 fuel-web BFF가 브라우저 주소를 넘기지 않으므로 IP별로 나누려면 BFF도 바꿔야 한다.
-  [journal](journal.md) 2026-11-25.
+  [journal](../journal.md) 2026-11-25.
 
 ## 2026-11-24 — 수집 실패 감사 후속
 
@@ -96,45 +96,45 @@
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — 30일 주차 이력 읽기 캐시를 증분 갱신(새 행이 닿은 키만, 날짜 조각·gzip 조각 재사용)으로 바꿨다.
   코드 머지됨(로컬 0.25 CPU: 갱신 66~104초 → 0.4~1.1초, 다른 공항 p95 6.8~9.1 → 0.42초). **남은 것**: backend 배포 뒤 odroid 로그의
   `parking_history_rebuild` `mode=incremental` 시간과 수집 직후 ICN·GMP p95·504 운영 측정. 공개 전체 이력이 br 대신 gzip(약 1.7배 크기)인 것 소유자 확인.
-  [journal](journal.md) 2026-11-24.
+  [journal](../journal.md) 2026-11-24.
 - [ ] **ANALYTICS-REFRESH-ALERT-20261124 / P2** — 공항 job의 사전집계 갱신이 연속 실패(`cache_refresh_failed`)하거나 lock 경합으로 건너뛰면(경고 로그) 경보.
   40분을 넘기면 대시보드가 다시 원본 계산(운영 25~30초)으로 떨어진다. 코드 머지됨(미반영 적재 15분 → 공항 run 태그·metadata·로그, 관리 화면 홈 경보,
   providers `airport_analytics_cache.alerting`; run은 SUCCESS). **남은 것**: 배포 뒤 확인, Manager 경보 규칙(태그 또는 providers 필드를 읽기)은
-  소유자·Manager 후속. [journal](journal.md) 2026-11-24.
+  소유자·Manager 후속. [journal](../journal.md) 2026-11-24.
 - [ ] **HISTORY-DOUBLE-GZIP-20261124 / P1** — 전체 이력 프록시 이중 gzip 수정(pages API가 backend 압축 본문을 그대로 넘김). **남은 것**: frontend 배포 뒤
   운영에서 `curl -H 'Accept-Encoding: br, gzip' .../api/backend/v1/parking/history?days=30`이 한 겹 압축(PARKING-HISTORY-INCREMENTAL 뒤로는 `content-encoding: gzip`, br 2.7MB의 약 1.7배 추정)이고,
   `E2E_BASE_URL=<공개 URL> npx playwright test e2e/full-history-encoding.spec.ts e2e/live-dashboard.spec.ts`가 통과(전체 이력 3초 포함)하는지 확인.
 - [ ] **ISOLATION-FOLLOWUP-20261124 / P1** — #263 사후 리뷰 후속(격리 상태 표시 일관화, 일시적 파싱 오류 재조회, 주차 넘김 식별자 기준).
   **남은 것**: 배포 뒤 관리 화면에서 격리만 있는 공항·고속도로가 "부분 성공(격리 N건)"으로 보이는지, 같은 주차장이 계속 격리되는지 확인.
-  [journal](journal.md) 2026-11-24.
+  [journal](../journal.md) 2026-11-24.
 
 - [ ] **COLLECTION-PARTIAL-20261124 / P1** — 고속도로·공항 수집의 무효 행 격리·부분 성공, 결정적 파싱 오류 재호출 제거(감사 §2.5 P1 #4·P2).
-  코드 머지됨. **남은 것**: Codex 배포 뒤 운영 수용(격리 건수 metadata, 실패율). [journal](journal.md) 2026-11-24.
+  코드 머지됨. **남은 것**: Codex 배포 뒤 운영 수용(격리 건수 metadata, 실패율). [journal](../journal.md) 2026-11-24.
 
 - [ ] **POSTMERGE-REVIEW-20261124 / P1** — #262·#260 사후 리뷰 P1 수정(KAC 429 뒤 요금 호출 중단, 공개 인천 조회 대기 상한, 키 전체·장애
   실패를 대상 지수 대기에서 제외). #260 P1-3은 소유자 결정(2026-11-24: 호출 전량 실패 = 건수와 무관하게 FAILURE)으로
   ALL-FAILED-IS-FAILURE-20261124에서 반영.
-  [journal](journal.md) 2026-11-24.
+  [journal](../journal.md) 2026-11-24.
 
 - [ ] **INCIDENT-EMPTY-SET-20261124 / P0** — 돌발 0건(완결 증거 포함)을 성공으로 받지 않고 export는 503. **남은 것**: 배포 뒤
   Map `transport_state_highway_incidents`에서 0건 집합 교체가 사라졌는지, 0건 응답이 얼마나 자주 오는지(`empty incident set after one re-fetch` 실패 수)
-  확인 — 잦으면 KREX 측 원인(python-krex-api)으로 넘긴다. [journal](journal.md) 2026-11-24.
+  확인 — 잦으면 KREX 측 원인(python-krex-api)으로 넘긴다. [journal](../journal.md) 2026-11-24.
 
 - [ ] **BUS-REF-PARTIAL-20261124 / P1** — 좌표 보강(VWorld·카카오)의 일부 호출 실패를 부분 성공으로, VWorld 수집이 실패 대상 하나에
   멈추지 않게, 실패 대상 지수 대기, 철도 주소 첫 줄 검색(감사 2026-11-23 §2.2 bus_reference). **남은 것**: 배포 뒤 운영에서
   bus_reference run SUCCESS·export 준비 실행, 철도역 1096 영수증 성공 수용. (2026-11-24부터 그날 호출이 그 대상 하나뿐이고 실패하면
-  run은 FAILURE다 — ALL-FAILED-IS-FAILURE-20261124.) [journal](journal.md) 2026-11-24.
+  run은 FAILURE다 — ALL-FAILED-IS-FAILURE-20261124.) [journal](../journal.md) 2026-11-24.
 
 - [ ] **DAGSTER-RUNTIME-PRIORITY-20261124 / P1** — 5분 job 실행 상한 주기 비례(공항 1,800·고속도로 1,200초, run 시작 기준 deadline),
   `dagster/priority`(실시간 10·유가 5·나머지 0), 고속도로 성공 예약을 tick 시각 기준으로. **남은 것**: 배포 뒤 odroid에서 고속도로 `skipped` run 수(이전 14일 498)와 실효 주기(이전 약 9분)를
-  다시 재고, 공항·고속도로 run이 새 상한에 걸려 끊기는 일이 없는지(`max_runtime` 실패) 1주 확인. [journal](journal.md) 2026-11-24.
+  다시 재고, 공항·고속도로 run이 새 상한에 걸려 끊기는 일이 없는지(`max_runtime` 실패) 1주 확인. [journal](../journal.md) 2026-11-24.
 
 - [ ] **COLLECTION-STATE-LOCK-20261124 / P0** — 0045 문장 trigger가 만든 상태 행 쓰기의 전역 직렬화를 0048로 제거(상태 표는
   캐시가 내용 digest로 본다). **남은 것**: 배포(migrate one-shot이 0048 적용) 뒤 odroid PostgreSQL 로그·Dagster에서
-  `UPDATE transport_collection_states`와 `kt_places_revision` 문맥의 lock timeout이 0건인지 1주 확인. [journal](journal.md) 2026-11-24.
+  `UPDATE transport_collection_states`와 `kt_places_revision` 문맥의 lock timeout이 0건인지 1주 확인. [journal](../journal.md) 2026-11-24.
 
 - [ ] **PARKING-ARCHIVE-SCHEDULE-20261124 / 배포 뒤 확인** — 소유자 결정(2026-11-24)으로 보관 **적재만** 주 1회(월 05:10 KST) 자동,
-  정리·원본 삭제는 수동. [parking-retention](architecture/parking-retention.md) "1단계 의도와 주 1회 자동 적재". **남은 것**: 배포 뒤
+  정리·원본 삭제는 수동. [parking-retention](../architecture/parking-retention.md) "1단계 의도와 주 1회 자동 적재". **남은 것**: 배포 뒤
   첫 월요일 run의 `stop_reason`·`batches`·`max_batch_seconds`·`oldest_pending_at`(밀린 분량을 몇 주에 따라잡는지)과 그 시간 공항 run
   지연·관측 공백 확인. 배치(하루치)가 평균 약 34초를 넘거나 매주 부분 완료면 주기(매일)나 미보관 탐색 시작점 watermark(탐색 비용이
   보관 이력에 비례)를 정한다. 후속(소유자·Manager):
@@ -144,20 +144,20 @@
 
 - [ ] **COLLECTION-AUDIT-20261123 §2.5 P2(krairport 429·prune 가시화)** — 배포 뒤 수용: (1) KAC 429가 나면 quota 상태
   `airport_kac_quota.last_error`가 `HTTP 429: Retry-After Ns`이고 그 시각 전에는 KAC를 부르지 않는지, (2) 유가·휴게소 유가 run 결과
-  metadata에 `fuel_statistics_cleanup`·`fuel_statistics_pruned_rows`가 실리는지, 실패 시 관리자 실행 상세의 경고 안내. [journal](journal.md) 2026-11-24.
+  metadata에 `fuel_statistics_cleanup`·`fuel_statistics_pruned_rows`가 실리는지, 실패 시 관리자 실행 상세의 경고 안내. [journal](../journal.md) 2026-11-24.
 
 - [ ] **FUEL-RETRY-20261123 / P1** — 유가 수집 실패(11-11~23 정기 run 36건 중 15건)의 두 원인 수정과 자동 재시도. 오피넷 CDP
   `Invalid InterceptionId`는 python-opinet-api에서 고치고 핀을 올렸고, 상태 claim `lock_timeout`은 고속도로 성공 표시를 commit 직전으로
   옮겼다. 유가·휴게소 유가 op에 일시 오류 한정 RetryPolicy, 관리자 재시도 태그는 실패 직후에만 예약을 앞당긴다. **남은 것**: 배포 뒤
   운영에서 (1) 유가 run이 `resource policy failed` 없이 끝나는지(남으면 실패 문장의 `reason=`), (2) PostgreSQL 로그의
-  `reference_export_input_revisions` lock timeout이 사라지는지, (3) 재시도 run이 체크포인트에서 이어 하는지 수용. [journal](journal.md) 2026-11-23.
+  `reference_export_input_revisions` lock timeout이 사라지는지, (3) 재시도 run이 체크포인트에서 이어 하는지 수용. [journal](../journal.md) 2026-11-23.
 
 - [ ] **FUEL-PRUNE-BACKLOG-20261123 / P2** — `prune_fuel_statistics`(15초·2,000행 배치)가 오피넷 세대 생성(세대당 약 3만 행)을 못 따라가
   운영 `fuel_statistics_points`에 지난 세대 54개(1.56M 행, 461 MB)가 남았다(2026-11-23 읽기 전용 측정). 원인: 키 2,000개를 다시 보내는
   `(4열) IN ((...), ...)` DELETE의 계획만 3.2초(ARM)라 첫 배치가 15초 예산을 거의 다 써 수집마다 1배치만 지웠다(pg_stat_statements:
   11-17 이후 오피넷 정리 SELECT·DELETE가 수집마다 1회씩). 수정 PR: 후보 선택+삭제 한 문장(하위 질의 IN, 계획 88 ms), 5,000행 배치,
   수집당 60초 예산, 일회 따라잡기 `scripts/prune-fuel-statistics.py`. **남은 것**: 배포 뒤 운영에서 세대 수가 1(공개 세대)로 줄어드는지
-  수용. [유가 통계](fuel-statistics.md) "이전 세대 정리".
+  수용. [유가 통계](../fuel-statistics.md) "이전 세대 정리".
 
 - [ ] **ADMIN-EXPANDED-ANCHOR-20261123 / P2** — 관리 지도 명시 확장 중 필터의 시간표·비교 anchor(`/rail`·`/rail/metro`·`/bus/express`·
   `/ferry`)를 누르면 대상이 고정 작업면 뒤에 깔리고 스크롤되지 않는다(`html{overflow:hidden}`, 공용 셸 #220 이후 main 스크롤 없음).
@@ -171,7 +171,7 @@
 
 ## 2026-11-18 — 읽기 성능 구현·운영 수용
 
-- [ ] **T-READ-TRN-01** — 요청 시간·SQL 수/시간·프로세스 CPU와 안전한 route template 로그/Server-Timing 구현. draft 검증 중. [증거](reports/2026-11-18-read-performance.md).
+- [ ] **T-READ-TRN-01** — 요청 시간·SQL 수/시간·프로세스 CPU와 안전한 route template 로그/Server-Timing 구현. draft 검증 중. [증거](../reports/2026-11-18-read-performance.md).
 - [ ] **T-READ-TRN-02** — 다중 종류 조회 SQL 26→6·CPU 697→166ms와 본문 동등성 확인. 기존 저장 데이터 API 1초 backlog와 통합하며 운영 수용 대기.
 - [ ] **T-READ-TRN-03** — payload 조회 전 304와 0043 입력별 transactional revision 구현. 무관 DB commit 뒤 fingerprint 0, head/source 변경 뒤 1→0. 합성 42.5ms·페이지 읽기 0. 새 exact CI와 운영 300ms 검증 대기.
 - [ ] **T-READ-TRN-04** — 합성 52만 행 재구성 간섭 측정. 운영 p95 2배 조건의 확인 전에는 구조를 변경하지 않는다. 부모의 bounded 관측·배포 순서 대기.
@@ -190,7 +190,7 @@
 
 ## 2026-11-13 — 신고된 운영 회귀 마감
 
-- T-REPORTED-REGRESSIONS-DEPLOY-20261113은 11월13일 당시 PR196 머지·신규 API/CS/관리자·정규44개 수집2회·DB/API/실제 PC/모바일 날짜와 유가 Top10·원20/Manager/실제 부모종료까지 수용해 [완료 목록](tasks-done.md)으로 옮겼다. 기존 실패·미제공 자료·항공편 오류는 보존한다. [근거](reports/2026-11-13-reported-runtime-regressions.md).
+- T-REPORTED-REGRESSIONS-DEPLOY-20261113은 11월13일 당시 PR196 머지·신규 API/CS/관리자·정규44개 수집2회·DB/API/실제 PC/모바일 날짜와 유가 Top10·원20/Manager/실제 부모종료까지 수용해 [완료 목록](../tasks-done.md)으로 옮겼다. 기존 실패·미제공 자료·항공편 오류는 보존한다. [근거](../reports/2026-11-13-reported-runtime-regressions.md).
 - [ ] **T-PARKING-MOBILE-AXIS-20261113** — 11월13일 최신 날짜 복구 후 별도 실제 터치375 문맥에서 차트 shell1180px/자체 scrollLeft0을 관측했다. 이후 화면 변경에서 해결됐는지는 별도 확인한다. 문서 overflow0과 구분해 조상 폭·축/컨트롤 가시성·스크롤을 보정한다. 원문은 Git 밖 `live-fixed-parking-mobile-detail/results.json`이며 새 날짜 수용을 되돌리거나 데이터 재수집하지 않는다.
 
 ## 현재 정산 — 2026-11-13 CI 최적화 main 반영과 PR191 마감
@@ -214,7 +214,7 @@
 
 ## 2026-11-13 — 주차 line 차트 후속
 
-- [ ] **T-PARKING-LINES-MERGE-20261113** — history/daily line 전환의 부모 CI/두 독립 리뷰/머지. 6e0의 코드·양 앱 정적 검사·순차 WSL/Docker각21·1440/375 fixture를 보존한다. 22888 통합과 공통 표2곳 보정은 새 공통 guard/타입·변경 검사·WSL/Docker각2로 확인했으며 부모 우선 작업 완료 뒤 CI/리뷰/머지가 남았다. 운영 수용은 별도다. [근거](reports/2026-11-13-parking-lines.md).
+- [ ] **T-PARKING-LINES-MERGE-20261113** — history/daily line 전환의 부모 CI/두 독립 리뷰/머지. 6e0의 코드·양 앱 정적 검사·순차 WSL/Docker각21·1440/375 fixture를 보존한다. 22888 통합과 공통 표2곳 보정은 새 공통 guard/타입·변경 검사·WSL/Docker각2로 확인했으며 부모 우선 작업 완료 뒤 CI/리뷰/머지가 남았다. 운영 수용은 별도다. [근거](../reports/2026-11-13-parking-lines.md).
 
 ## 2026-11-13 — 통합 상태 정정
 
@@ -227,7 +227,7 @@
 ## 2026-11-13 — 두 차트 후보의 소스 통합
 
 - PR189의 공항 파이/히트맵·고속도로 화면 갱신과 PR190의 유가30일·전체 유종 코드를 정상 병합했다. 제품 파일 충돌0이며 문서4개에서 양쪽 이력과 미완 과제를 보존했다. 각 원 시험·리뷰는 그대로이고 조합 CI는 별도 정산한다.
-- PR189/190 실제 CI·main 머지는 아직 대기다. 운영 배포·수집 검증과 주차 history/daily line 후속은 별도다. [공항](reports/2026-11-13-airport-charts-flow.md), [유가](reports/2026-11-13-fuel30-evilcharts.md).
+- PR189/190 실제 CI·main 머지는 아직 대기다. 운영 배포·수집 검증과 주차 history/daily line 후속은 별도다. [공항](../reports/2026-11-13-airport-charts-flow.md), [유가](../reports/2026-11-13-fuel30-evilcharts.md).
 - 0037 보호는 #188과 별도 WSL/Docker각6PASS 완료다. 다른0038/0039/0041/0042 downgrade 위험은 미완이며 이번 소스 통합은 downgrade/DB rollback을 실행하지 않는다.
 
 ## 2026-11-13 — 유가 차트 후속
@@ -236,7 +236,7 @@
 ## 2026-11-13 — main PR187 소스 반영·별도 운영 수용 gate
 
 - [ ] **T-BUILD-ECOSYSTEM-20261113 / 소스 main 반영·실제 수용 별도** — B1~B6 후보를
-  [정상 이미지 빌드 계약](design/2026-11-13-normal-image-build.md)과 연결한다.
+  [정상 이미지 빌드 계약](../design/2026-11-13-normal-image-build.md)과 연결한다.
   - B1: Node22.23.1/npm12.0.1 metadata·selector·strict install·Make 구현.
     Common guard ref의 소스 연결은 main에 반영됐다. fresh Linux full gate의 원문 수용은 별도 빌드 담당 범위다.
   - B2: clean HEAD/tree archive·gitlink·COPY/input hash·이동/변조 차단 구현.
@@ -245,7 +245,7 @@
     C11 bytes·native worker/ABI·entrypoint 검증은 미실행이다.
   - B4: 공개·관리자 production runner/USER node·이미지 내부 cache 소유권을 구현했다.
     full node_modules/start 계약과 backend/CS/gateway의 기존 UID는 역할별로 보존한다.
-    [ADR-017](adr/017-web-production-runner-non-root.md). 실제 새 이미지의 기본 사용자·
+    [ADR-017](../adr/017-web-production-runner-non-root.md). 실제 새 이미지의 기본 사용자·
     config/cache·start·로그인fixture·worker·routes·SSR/readiness 수용은 미실행, 적용 전 필수다.
   - B5: 기존 prebuilt validator 재사용·normal build 의미·원본 receipt hash 연결 구현.
     기존 handoff가 live-state 정본이며 새 build receipt는 적용 권한을 주지 않는다.
@@ -264,80 +264,80 @@
   이 build patch의 DDL 수정·DB 시험·downgrade 실행은0이다.
   정상 merged-source build/controller도 downgrade를 호출하지 않는다.
   기존 prebuilt revision drift 차단을 유지한다.
-  [스키마 인계 계약](design/2026-10-27-prebuilt-deploy-handoff.md).
+  [스키마 인계 계약](../design/2026-10-27-prebuilt-deploy-handoff.md).
 
 ## 2026-11-12 — 우선순위
 
 - [ ] 유가·철도0037 downgrade 보호의 실행 검증. source PR188/e88f5b73는 main 반영됐고 코드·회귀 시험 작성과 두 독립 정적 리뷰는 완료했다. 빌드·시험 실행은 사용자 지시로 외부에서 수행한다. Alembic 버전/부분 DDL rollback·빈 검사 이후 writer 경합의 별도 실행 검증은 미완이다.
 - [ ] 유가 통계0037 downgrade 경합은 위 T-DOWNGRADE-GUARDS-20261113 P2 OPEN으로 추적한다. 정상 배포/이번 운영에서는 downgrade0.
 - [ ] 이후 Weather/Transport EvilCharts·날씨 상세·지역 대표/반경/경계·주차/유가 차트·수집/통계 누락·전반 조회/수집 성능과 Odroid eMMC 캐시의 NVMe 이전 요청21항목 진행.
-- 근거와 보존할 실패: [장기 PR 정리](reports/2026-11-12-pr-consolidation.md).
+- 근거와 보존할 실패: [장기 PR 정리](../reports/2026-11-12-pr-consolidation.md).
 
 ## 2026-11-10 — #179 남은 원천 자료
 
-- [ ] **T-RAIL-COORD-179-SOURCE-GAPS** — 새 이미지·120개 보강·DB/Map export 수용은 완료했다. 남은53개는 주소 부족14·미제공/불일치36·제공자 응답 오류1·까치산 부분 좌표1·한대앞 범위 오류1이다. 원천 보완·제공자 정상화 없이 추정 좌표나 즉시 재조회로 채우지 않는다. [원장](reports/2026-11-10-rail-address-coordinates-179.md).
+- [ ] **T-RAIL-COORD-179-SOURCE-GAPS** — 새 이미지·120개 보강·DB/Map export 수용은 완료했다. 남은53개는 주소 부족14·미제공/불일치36·제공자 응답 오류1·까치산 부분 좌표1·한대앞 범위 오류1이다. 원천 보완·제공자 정상화 없이 추정 좌표나 즉시 재조회로 채우지 않는다. [원장](../reports/2026-11-10-rail-address-coordinates-179.md).
 
 ## 2026-11-10 — 본문 개선 실제 수용 후 CI 정산
 
 - [ ] **T-REFERENCE-ARTIFACT-CI-20261110** — 제품7a5d0c4의 CI42753661307 backend 결과를 읽어 정산한다.
   04:44UTC는 진행 중이며 frontend/관리자는 성공, live-e2e는 생략이다. 새 전수 시험·이미지·배포를 반복하지 않는다.
-  본문 개선의 구현/집중 검증/운영 수용 T-REFERENCE-COLD-FIX-20261110은 [완료 목록](tasks-done.md)으로 옮겼다.
+  본문 개선의 구현/집중 검증/운영 수용 T-REFERENCE-COLD-FIX-20261110은 [완료 목록](../tasks-done.md)으로 옮겼다.
 
 T-PERF-PR210-CI-20261110은 backend1813통과와 전체 CI 성공을 확인해 완료 목록에 정산했다.
 
 ## 2026-11-10 — PR177 최신 이미지 완료
 
 T-PR177-IMAGE-20261110은 새 API/수집기·원20복원·Manager/최종 부모 실제 종료를 확인해
-[완료 목록](tasks-done.md)으로 정산했다. 기존 공항/고속도로 수집 실패는 이미지 수용과 구분한다.
+[완료 목록](../tasks-done.md)으로 정산했다. 기존 공항/고속도로 수집 실패는 이미지 수용과 구분한다.
 
 ## 2026-11-10 — PR177 후속 CI 완료
 
 수정7ff7b52의 CI42604663260이 backend/frontend/관리자 모두 성공해 T-PR177-CI-20261109를
-[완료 목록](tasks-done.md)으로 옮겼다. 이 후속에서 필요한 추가 코드·배포 작업은 없다.
+[완료 목록](../tasks-done.md)으로 옮겼다. 이 후속에서 필요한 추가 코드·배포 작업은 없다.
 
 ## 2026-11-09 — KRIC 일반철도·KTX 보강 완료
 
-T-KRIC-GENERAL-LIVE-20261109는 신규358건/Map1466건 실제 수용으로 [완료 목록](tasks-done.md)에 이동했다.
+T-KRIC-GENERAL-LIVE-20261109는 신규358건/Map1466건 실제 수용으로 [완료 목록](../tasks-done.md)에 이동했다.
 좌표 미제공160건은 추정하지 않으며 Map 적재/예약은 담당 후속이다.
 
 ## 2026-11-09 — Map 철도·해운 기준정보 준비
 
 운영map flag·수집 활성화와 철도1108/항구753건의 실제 Map 호스트 완결200/304를
-[완료 목록](tasks-done.md)에 정산했다. 해운 후속 위치 보충은 실행 중이며 Map 적재·주간 예약은 Map 담당 후속이다.
+[완료 목록](../tasks-done.md)에 정산했다. 해운 후속 위치 보충은 실행 중이며 Map 적재·주간 예약은 Map 담당 후속이다.
 
 ## 2026-11-08 — 유가 검색 MCP 병행
 
-소스·집중 검증·같은 API 실제 반영과 공개 HTTPS 경로 수용을 [완료 목록](tasks-done.md)에 기록했다. [Draft PR175](https://github.com/digitie/kor-travel-transport/pull/175), [연결법과 계약](fuel-mcp.md).
+소스·집중 검증·같은 API 실제 반영과 공개 HTTPS 경로 수용을 [완료 목록](../tasks-done.md)에 기록했다. [Draft PR175](https://github.com/digitie/kor-travel-transport/pull/175), [연결법과 계약](../fuel-mcp.md).
 
 
 
 ## 2026-11-07 — 조회 성능 세 회차 완료
 
-T-READ-MAX-01·02·03은 실제 배포·원20복원·부모 종료까지 수용해 [완료 목록](tasks-done.md)으로 이동했다. 1초 목표 미달·갱신 지연 등 [한계](reports/2026-11-07-read-max-optimization.md)는 유지한다. 완료된 회차를 새 시험/배포 게이트로 반복하지 않는다.
+T-READ-MAX-01·02·03은 실제 배포·원20복원·부모 종료까지 수용해 [완료 목록](../tasks-done.md)으로 이동했다. 1초 목표 미달·갱신 지연 등 [한계](../reports/2026-11-07-read-max-optimization.md)는 유지한다. 완료된 회차를 새 시험/배포 게이트로 반복하지 않는다.
 
 ## 2026-11-03 — 주차장 소유권·읽기 비용 개선 완료
 
-T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동했다. 공식 키 없는 파일 수집61213dad/앱5730 SUCCESS·18992시설 저장·DB/API/export·실제 PC/모바일 목록/상세/지도 수용을 확인했다. 키 등록 입력 요구는 철회했으며 원 OpenAPI403과 실패 이력은 보존한다. 이 항목을 이유로 재배포·재수집·새 리뷰·백업/복원 게이트를 반복하지 않는다.
+T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](../tasks-done.md)에 이동했다. 공식 키 없는 파일 수집61213dad/앱5730 SUCCESS·18992시설 저장·DB/API/export·실제 PC/모바일 목록/상세/지도 수용을 확인했다. 키 등록 입력 요구는 철회했으며 원 OpenAPI403과 실패 이력은 보존한다. 이 항목을 이유로 재배포·재수집·새 리뷰·백업/복원 게이트를 반복하지 않는다.
 
 ## 2026-11-03 — 전체 PR 새 이미지 반영 정산
 
-새 이미지 반영·원 일정 복원·Manager 표식·PC/모바일 실제 검사는 [완료 목록](tasks-done.md)과 [배포 기록](reports/2026-11-02-all-pr-images-release.md)에 기록했다. 아래 미제공 자료·주차 보존 등의 별도 기능 과제를 이번 배포 성공으로 완료 처리하지 않는다.
+새 이미지 반영·원 일정 복원·Manager 표식·PC/모바일 실제 검사는 [완료 목록](../tasks-done.md)과 [배포 기록](../reports/2026-11-02-all-pr-images-release.md)에 기록했다. 아래 미제공 자료·주차 보존 등의 별도 기능 과제를 이번 배포 성공으로 완료 처리하지 않는다.
 
-철도 초도 조회·이번 수집분 유가 통계·양 앱 VWorld 키 반영과 실제 화면 수용은 [완료 목록](tasks-done.md)에 기록했다. 아래 과거 백업/복원 요구를 새 게이트로 재적용하지 않는다. 사용자가 생략을 명시했다.
+철도 초도 조회·이번 수집분 유가 통계·양 앱 VWorld 키 반영과 실제 화면 수용은 [완료 목록](../tasks-done.md)에 기록했다. 아래 과거 백업/복원 요구를 새 게이트로 재적용하지 않는다. 사용자가 생략을 명시했다.
 
 ## 2026-10-31 — 운영 화면 관측 후속
 
 - [ ] **T-FUEL-REGION-ALLOWLIST-01 / P2** — backend에 없는 `fuel/regions`의 불필요한 BFF/gateway 허용 항목과
   mock 시험을 정리한다. 실제 지역 평균 경로는 `features/places`의 `fuel_regions`다.
 
-운영 반영·실제 역 상세/유가 지도 검사는 [완료 목록](tasks-done.md)과
-[실측 원장](reports/2026-10-31-ui-live-deployment.md)에 기록했다. 아래의 다른 주차·수집 과제는 완료로 바꾸지 않는다.
+운영 반영·실제 역 상세/유가 지도 검사는 [완료 목록](../tasks-done.md)과
+[실측 원장](../reports/2026-10-31-ui-live-deployment.md)에 기록했다. 아래의 다른 주차·수집 과제는 완료로 바꾸지 않는다.
 
 ## 2026-10-31 — 역 상세의 미제공 자료
 
 공식 코드의 역명·저장 시간표 조회는 구현했다. 실시간 도착과 세부 편의시설 위치·이용시간은 아직 수집/저장 자료가 없다. 노선도는 사용자 요청으로 표시 범위에서 제외했다.
 명시된 긍정 시설은 저장 파일의 기존 SDK 파서로 연결했다. 별도 시설 계약과 원 코드를 검증해 세부 자료를 수집·저장한 뒤 확장한다.
-[현재 API와 구현 범위](design/2026-10-31-metro-code-detail.md).
+[현재 API와 구현 범위](../design/2026-10-31-metro-code-detail.md).
 ## 2026-11-11 — 공통 UI 소비자 통합 후보
 
 - [ ] **T-COMMON-UI-20261111** — 공개·공유 parking-ui·관리자 Radix/VirtualTable/버전/상태/폼/폰트 이관 후보를 검증한다.
@@ -345,25 +345,25 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   runtime/CSS가 같은 c8의 WSL/Docker unit164/356·타입/lint/Doctor0/0·native/Alpine build와 각 browser4/18을 연결한다.
   backend WSL1511PASS/39SKIP·Docker1508PASS/42SKIP·각 exit0도 확인했다.
   Transport 독립2리뷰·CI·PRmerge·부모go·새 image 배포는 남아 태스크는 열어 둔다.
-  [검증·배포 계획](reports/2026-11-11-common-ui-validation.md), [Doctor 진단](reports/2026-11-11-react-doctor-findings.md).
+  [검증·배포 계획](../reports/2026-11-11-common-ui-validation.md), [Doctor 진단](../reports/2026-11-11-react-doctor-findings.md).
 
 ## 2026-10-28 — 전체 UI 보완 후 새 릴리스
 
 - [ ] **T-UI-FUEL-FEE-01** — 브랜드·개별 주유소 최근168시간 차트와 공개 API/BFF/gateway,
   실제 주차장 요금 수집/선택·무료 회차/24시간 경계·미지원 사유를 완성한다.
   형제 SDK의 typed 필드·정확 pin, WSL/Docker·CI·두 리뷰·375/1440 Firefox를 새 소스에 결합한다.
-  이전 후보 UI 실패를 통과로 바꾸지 않는다. [설계·범위](design/2026-10-28-fuel-history-fee-completion.md).
+  이전 후보 UI 실패를 통과로 바꾸지 않는다. [설계·범위](../design/2026-10-28-fuel-history-fee-completion.md).
 - [ ] **T-RELEASE-FULL-UI-01** — 새 릴리스 운영 반영 후 전체 UI와 자연 주차 관측 두 번,
   정기 `airport_collection_job SUCCESS`, 순수 요금 계산 및 PG18 앱 내부 백업 한 번을 검증한다.
   수집 플래그 OFF 안내와 실제 계산 성공은 별개다. 주차 원본 삭제는 보존 정책의 선행 게이트 전까지 차단한다.
 
 ## 2026-10-28 — 철도 안내와 시간표의 확정 참조 연결
 
-- [ ] **T-RAIL-GUIDE-LINK-A/B** — [고정source·공식 앱 조사](research/2026-10-28-rail-guide-connection.md)와
-  [최소 설계](design/2026-10-28-rail-guide-timetable-connection.md)의 독립 문서 리뷰 후,
+- [ ] **T-RAIL-GUIDE-LINK-A/B** — [고정source·공식 앱 조사](../research/2026-10-28-rail-guide-connection.md)와
+  [최소 설계](../design/2026-10-28-rail-guide-timetable-connection.md)의 독립 문서 리뷰 후,
   Guide의 출발/도착 의도→TAGO 실제 후보 명시 확인→API확정ID/city 검증을 작은 단계로 구현한다.
   단계 A의 안내 의도→이름 hint→실제 후보 명시 확인은 구현했고 WSL/Docker14와 타입·린트·빌드가 통과했다.
-  [검증 원장](reports/2026-10-28-rail-guide-station-intent.md)의375/1440 실제 Next/Firefox 대역 미리보기32항목은 통과했다.
+  [검증 원장](../reports/2026-10-28-rail-guide-station-intent.md)의375/1440 실제 Next/Firefox 대역 미리보기32항목은 통과했다.
   독립 두 리뷰·최종 CI·실제 VWorld/운영 데이터 수용 전이므로 체크는 유지한다.
   단계 B의 비재진입lock·총deadline·API 확정ID/city 검증·시설범위/미확인상태는 별도 미완이며 운영 변경0이다.
   KRIC 시설을 일반철도/SRT에 대입하거나 이름·거리 자동 매핑을 추가하지 않는다.
@@ -374,12 +374,12 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   독립 리뷰의0037 downgrade 경쟁 P1은 실제 RED2 3FAIL→최소 잠금 보완의 WSL12/Docker12PASS로 확인했다.
   d733 CI는 SUCCESS였으나 RR/SERIALIZABLE의 추가P1을 실제6건으로 재현해 최소 격리 guard를 보완했다.
   새 WSL21/Docker21 PASS와 이전 결과를 분리하며 새 정확 head CI·두 증분 리뷰와 결합 리뷰는 남는다.
-  [격리 보완](reports/2026-10-28-parking-0037-isolation-guard.md). 162/163 내부 reader/DB 입력은
+  [격리 보완](../reports/2026-10-28-parking-0037-isolation-guard.md). 162/163 내부 reader/DB 입력은
   실제 API/cold/cache/bundle/outlook/history/current/Map export에 미연결이다.
-  [0037 경합·검증 경계](reports/2026-10-28-parking-0037-downgrade-lock.md).
+  [0037 경합·검증 경계](../reports/2026-10-28-parking-0037-downgrade-lock.md).
 - [ ] 운영 backfill/완전 coverage·동일schema 구dump 복원 보호·raw48h/cursor410·해상도·검산 후
   bounded prune와 자연 실행 수용을 마치기 전 원본48시간·통계영구 완료로 옮기지 않는다.
-  prune OFF·운영 삭제 0이다(적재 job은 2026-11-24부터 주 1회 정기 실행 — PARKING-ARCHIVE-SCHEDULE-20261124). [현행 감사](reports/2026-10-28-parking-retention-resume.md).
+  prune OFF·운영 삭제 0이다(적재 job은 2026-11-24부터 주 1회 정기 실행 — PARKING-ARCHIVE-SCHEDULE-20261124). [현행 감사](../reports/2026-10-28-parking-retention-resume.md).
 
 아래 항목의 과거 “회수 중/리뷰 미완”은 작성 당시 이력이며 현재 수용은 이 절과 감사 보고서가 정본이다.
 
@@ -392,7 +392,7 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
 - [ ] T-OPS-3F-SMOKE — 기존 필수 수집/백업 smoke를 실제 결과로 수용한다. 이미지 내용 검증·소스 리뷰로 대체하지 않는다.
 - [ ] T-OPS-3F-ARM — 자연 수집과 비교 가능한 ARM 전체 job CPU·메모리/PG 전후를 측정한다. PR155의 약 93% 저장 CPU 감소·약 3 MiB RSS 증가와 별도다.
 
-[완료된 main3f 동등 tree의 CI·fresh39·Manager와 남은 운영 경계](reports/2026-10-28-production-3f-rollout.md)를 구분한다. 아래 기존 미완 task도 이번 체크포인트로 자동 완료하지 않는다.
+[완료된 main3f 동등 tree의 CI·fresh39·Manager와 남은 운영 경계](../reports/2026-10-28-production-3f-rollout.md)를 구분한다. 아래 기존 미완 task도 이번 체크포인트로 자동 완료하지 않는다.
 
 ## 2026-10-27 — 지난 10일 Codex PR 리뷰 후속
 
@@ -426,16 +426,16 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   첫2B 내부 pattern reader의 DB 없는11순수 회귀는 WSL/Docker actual0·독립wait0이다. 실제 API/cache/bundle·DB 조회·리뷰는 미완이다.
   모든 분석/전망/현재/Map export 읽기 전환, 원본 history48시간·커서/해상도/coverage,
   원본 검산 후 정리·보류 상태·백업/참조·자연 실행 수용 전에는 완료로 옮기지 않는다.
-  [설계와 단계](architecture/parking-retention.md), [검증 원장](reports/2026-10-27-parking-statistics-archive.md).
-  [2A 저장 보완](architecture/parking-archive-coverage.md), [실제 경로와 반례18개](reports/2026-10-28-parking-reader-transition-review.md).
+  [설계와 단계](../architecture/parking-retention.md), [검증 원장](../reports/2026-10-27-parking-statistics-archive.md).
+  [2A 저장 보완](../architecture/parking-archive-coverage.md), [실제 경로와 반례18개](../reports/2026-10-28-parking-reader-transition-review.md).
 
 ## 2026-10-27 — 공식 배포 자식 handoff
 
 - [ ] **T-DEPLOY-PREBUILT-01** — 공식 backend/admin의 strict 사전 빌드 경로 구현과
   WSL158·Docker157/rsync부재1skip을 확인했다. 정확 head CI·독립 두 리뷰·새 controller
   receipt/종료/복구 소비와 운영 수용은 미완이므로 완료 목록으로 옮기지 않는다.
-  [설계](design/2026-10-27-prebuilt-deploy-handoff.md),
-  [검증·고정 소스·경계](reports/2026-10-27-prebuilt-deploy-handoff.md).
+  [설계](../design/2026-10-27-prebuilt-deploy-handoff.md),
+  [검증·고정 소스·경계](../reports/2026-10-27-prebuilt-deploy-handoff.md).
 
 ## 원본 JSON 변환 국소 CPU 후속
 
@@ -443,19 +443,19 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   보존하고 scalar/중첩 bulk CPU·RSS·bytes를 대조한다. 정확 builtin6줄과 원본/후보31회귀·
   국소 합성 계량을 확인한 PR #138은 최종 CI·두 독립 리뷰·머지와3691 운영 소스·공개 UI32를 수용했다.
   전체 수집 CPU/RSS 효과의 실제 비교는 남아 있어 후속 과제는 열어 둔다.
-  [설계·검증 원장](reports/2026-10-26-plain-json-scalar-cpu.md).
+  [설계·검증 원장](../reports/2026-10-26-plain-json-scalar-cpu.md).
 
 # tasks.md — parking-radar 백로그
 
 
 ## 2026-10-26 — Manager instance 정본 전달
 
-- [ ] **T-DAGSTER-INSTANCE-01** — #139의 CI·두 리뷰·머지와 Odroid Transport CS의 정본 a7 read-only 소비·운영 복구 계약은 수용했다. 이후 Odroid 공용 plane c444→a7 공식 수렴은 두 healthy·drift0/보호 대상 보존으로 수용했다. 다른 소비자/호스트의 effective 전체 일치는 별도 미완이다. [소비·복구 범위](reports/2026-10-27-integrated-production-rollout.md).
+- [ ] **T-DAGSTER-INSTANCE-01** — #139의 CI·두 리뷰·머지와 Odroid Transport CS의 정본 a7 read-only 소비·운영 복구 계약은 수용했다. 이후 Odroid 공용 plane c444→a7 공식 수렴은 두 healthy·drift0/보호 대상 보존으로 수용했다. 다른 소비자/호스트의 effective 전체 일치는 별도 미완이다. [소비·복구 범위](../reports/2026-10-27-integrated-production-rollout.md).
 
 
 ## 2026-10-25 — 조사 기반 지도·이용 흐름 후속
 
-[사전 조사](research/2026-10-25-mobility-ux.md)와 [설계·선행 관계·수용 조건](design/2026-10-25-mobility-improvements.md)을 따른다.
+[사전 조사](../research/2026-10-25-mobility-ux.md)와 [설계·선행 관계·수용 조건](../design/2026-10-25-mobility-improvements.md)을 따른다.
 아래는 문서 PR에서 구현 완료로 세지 않는다. 과거 10/12지표 목록보다 이번의 이용 결정·실제 동작 수용을 우선한다.
 
 - [ ] **C-MAP-01 / P0** — Common 담당: Map 기준 외곽/가용 높이·상세 슬롯·프로젝트 테마 계약과 Map 회귀·패키지 인계.
@@ -468,20 +468,20 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   초기 유가 로딩 중30px 변화·고속도로roads429는 보존하고, 모든 지도 데이터/전체 소비자 성공으로 확대하지 않는다.
   4d 운영의 Firefox375 map/fuel은 실제 타일18/18·38/38·565px stage와 핵심 조작을 수용했다.
   map401 원인·map 상세 NOT_RUN·fuel 명시 선택 후 PNG 조회 중과 실기기/다른 소비자 한계는 남긴다.
-  [4d 수용 범위](reports/2026-10-27-flight4d-production-acceptance.md).
-  [전후 치수·검증 원장](reports/2026-10-25-map-workspace-layout.md). 최종 모든 소비자 수용 전까지 완료 처리하지 않는다.
+  [4d 수용 범위](../reports/2026-10-27-flight4d-production-acceptance.md).
+  [전후 치수·검증 원장](../reports/2026-10-25-map-workspace-layout.md). 최종 모든 소비자 수용 전까지 완료 처리하지 않는다.
 - [ ] **T-RAIL-01 / P0** — 일반/도시철도 실제 시간표 실패를 코드 연결·권한·참조·수집·요일·신선도로 분리 재현.
 - [ ] **T-RAIL-02 / P0** — 일반철도 참조 준비/정상 ID 조회와 지도 역→시간표 선택 연결, 실제 지원 구간·차종 수용.
-  [10월27일 읽기 조사](reports/2026-10-27-rail-flow-audit.md)는 기존 구현·당시89편 성공과 현재 cold 참조/선택 연결 단절을 구분했다. 운영 재현·복구 완료가 아니다.
+  [10월27일 읽기 조사](../reports/2026-10-27-rail-flow-audit.md)는 기존 구현·당시89편 성공과 현재 cold 참조/선택 연결 단절을 구분했다. 운영 재현·복구 완료가 아니다.
   별도 자동 참조 갱신의 provider 없는 preview/apply는 설계·순수 core 개발 중이며 운영0이다.
   참조 준비·일반철도 실제 시간표 전체 수용을 이번4d 운영으로 완료 처리하지 않는다.
 - [ ] **T-RAIL-03 / P0** — 도시철도 매핑·달력·저장/이후 편·방향 복구 및 실제 두 노선/기관 수용.
-  KR/K4 복합 이름의 표기 차이만 정규화하는 [작은 수정](reports/2026-10-27-rail-composite-alias.md)은
+  KR/K4 복합 이름의 표기 차이만 정규화하는 [작은 수정](../reports/2026-10-27-rail-composite-alias.md)은
   실제 FK·요일별 저장 시간표 수용과 분리한다. 직접1251↔P313 공식 대응 행은 없으며 task는 계속 열어 둔다.
   PR149 exact536a328은 전체 WSL1314통과/2건너뜀·Docker1310통과/6건너뜀·794파일 불일치0·CI6개·두 SOURCE
   재확인 뒤10:14 UTC main ca59458에 머지했다. 150도 포함한 이 main은 운영4d와 다르며149·150은 미배포다.
-  [최종 소스/운영 경계](reports/2026-10-27-flight4d-production-acceptance.md). 초기93%/머지 미완 기록은 당시 이력이다.
-  별도 [저장 자동 재계산 API 후보](reports/2026-10-27-rail-automatic-refresh.md)는875의 집중56개·CI와
+  [최종 소스/운영 경계](../reports/2026-10-27-flight4d-production-acceptance.md). 초기93%/머지 미완 기록은 당시 이력이다.
+  별도 [저장 자동 재계산 API 후보](../reports/2026-10-27-rail-automatic-refresh.md)는875의 집중56개·CI와
   UI153/d36의317개·실제 로컬 통합3개를 확보했다. 기존875/e746 전체R2의WSL1344/2skip·Docker1340/6skip는
   실제 exit0을 회수했다. 최신main/c289 통합 위에는 없는 저장 target을503으로 거절하는P2 보강과4회귀를
   추가했다. 새 후보 집중60/health·전체R3·수정 delta 리뷰·CI·운영 적용·FK/시간표 수용은 미완이다.
@@ -490,24 +490,24 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   기존 Dagster 경로에서 current5/cache80 불일치를 정상·부분 성공으로 재현하고 원본 commit 뒤 갱신·신선도 검증을
   적용한 PR134는 main `f5f96ef`에 머지했다. 소스별 전체/집중 검증·CI·두 코드 리뷰는 완료했으나 운영 자연5분 tick의
   원본/run/cache/API 시각·값 대조는 미완이다. 성능·공식 요금·Firefox 첫 opening UNKNOWN/실기기 확인도
-  [통합 인계](reports/2026-10-26-parking-admin-integration-acceptance.md)에 남겼다. [복구 검증 원장](reports/2026-10-25-parking-analytics-refresh.md).
+  [통합 인계](../reports/2026-10-26-parking-admin-integration-acceptance.md)에 남겼다. [복구 검증 원장](../reports/2026-10-25-parking-analytics-refresh.md).
   10월27일 자연 job SUCCESS와14공항44개·김포 기본 캐시0→24행을 확인했으나,
   분석 순차 계산 약9분이5분 주기를 넘고 최초 모바일 분석은504였다. 새 관측·신선도·성능 수용 뒤 닫는다.
   이후 엄격한 두 관측에서는 자연 run3023·새 적재·기본 캐시24행의 시각과 watermark 갱신이 통과했다.
   파생 구간 약395초로5분 주기 초과가 남아 이 task 전체를 닫지 않는다.
-  [실제 배포·수용 기록](reports/2026-10-26-parking-production-rollout.md).
+  [실제 배포·수용 기록](../reports/2026-10-26-parking-production-rollout.md).
   #144/3691에서는 baseline 뒤 자연 두 실행과 새 김포10개·기본24cache·6범위 갱신을 수용했다.
   실제 cron은5분이다. 첫 모바일 주차 UI·HTTP 값/응답 성능과 CPU/RSS 효과는 별도 미완이며,
-  analytics ready와 flight 대기 분리 후보를 남긴다. [최신 수용](reports/2026-10-27-integrated-production-rollout.md).
+  analytics ready와 flight 대기 분리 후보를 남긴다. [최신 수용](../reports/2026-10-27-integrated-production-rollout.md).
   별도 최초 모바일200/12.971초·후속Firefox0.876초, 이후 네 run의 원본 저장→종료105.370/86.421/95.672/87.484초와
   전공항14/58범위/232행의 최신 원본 반영도 확인했다. 콜드 지연과 늦은 비행편 응답 UI 후속이 남아 전체 task는 열어 둔다.
-  [추가 검증·현재 한계](reports/2026-10-27-parking-cache-rollout.md).
+  [추가 검증·현재 한계](../reports/2026-10-27-parking-cache-rollout.md).
   앞 문단들은 PR134/144 당시의 수용·미완 이력이다. 이후 PR147/4d 운영 뒤 자연 예약 SUCCESS3개·
   김포 새15행/6범위24cache 갱신, 최종14공항/58범위/232행의
   TTL과 최신 원본 반영을 함께 수용했다. 중간 TTL유효·3181세대 반영 상태에서 최신3182세대를 반영한 공항0/14도 보존했다.
   원본 finish→job end74.552/75.936/83.055초는 정확 캐시 commit 시각이 아니다.
   Native/Firefox 네 화면의 늦은 항공편 성공 복구와 최초 주차 분석 콜드12.971초/CPU 한계는 별개다.
-  [4d 배포·실제 화면·자연 갱신 정본](reports/2026-10-27-flight4d-production-acceptance.md). 상위 task는 계속 열어 둔다.
+  [4d 배포·실제 화면·자연 갱신 정본](../reports/2026-10-27-flight4d-production-acceptance.md). 상위 task는 계속 열어 둔다.
 
 - [ ] **T-FUEL-01 / P1** — 지도 상부 작은 bbox 요약·compact 주유소 상세·주소/출처 i·동일 필터 집계.
 - [ ] **T-FUEL-02 / P1** — 기존 저장 이력 기반 7일 여러 유종 차트·최신 가격 직접 표시·결측/효력/모바일 표, 휴게소 이력 공백 별도 수용.
@@ -516,7 +516,7 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   PR150 exact19e35fd의 저장 history 비교일·평균 변화 UI는 WSL/Docker291·fixture375/1440·두 SOURCE 리뷰와
   PR CI를 수용해 main a15에 머지했다. 별도 push workflow backend pending 이력과 실제 운영 미포함을 구분한다.
   브랜드/관심 후보·운영 가격 수용은 남아 전체 task를 닫지 않는다.
-  [비교 계약](reports/2026-10-27-fuel-history-comparison.md), [main/운영 구분](reports/2026-10-27-flight4d-production-acceptance.md).
+  [비교 계약](../reports/2026-10-27-fuel-history-comparison.md), [main/운영 구분](../reports/2026-10-27-flight4d-production-acceptance.md).
 - [ ] **T-HWY-01 / P1** — krits SDK 우선 도로 방향·구간·사고/CCTV 연결과 실제 범위/시점 수용.
 - [ ] **T-BUS-01 / P1** — 양방향 연결 후보·미조회/전체 검색·고속/시외 실제 시간표 및 경쟁 응답 수용.
 - [ ] **T-AIR-01 / P1** — 마중/출국의 항공편·터미널 주차 연결과 관측 패턴·상태/시각·요금 수용.
@@ -524,11 +524,11 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
   outlook은 현재 화면에 없어 NOT_APPLICABLE이며 구현/수용 완료가 아니다. 연결·패턴·요금 상위 범위는 미완이다.
 - [ ] **T-ACCESS-01 / P2** — 확보된 역/휴게소/항구 접근·시설 자료의 시점/범위와 공식 안내 연결.
 
-- [ ] **T-OPINET-30** — 클릭150~850ms 적용 후 전국 수집 약62분(2026-10-25 08:03~09:05 KST)의 추가 병목을 확인하고30분 목표를 검증한다. [관측·운영 원장](reports/2026-10-24-vadahub-ferry.md).
+- [ ] **T-OPINET-30** — 클릭150~850ms 적용 후 전국 수집 약62분(2026-10-25 08:03~09:05 KST)의 추가 병목을 확인하고30분 목표를 검증한다. [관측·운영 원장](../reports/2026-10-24-vadahub-ferry.md).
 
 진행 중/예정(`[ ]`) task만 두는 백로그다. 완료 항목은
-[`docs/tasks-done.md`](tasks-done.md)에 이동하고, 현재 진척과 다음 작업은
-[`docs/resume.md`](resume.md)에 기록한다. 작성 규칙은 [`docs/tasks-rule.md`](tasks-rule.md)를
+[`docs/tasks-done.md`](../tasks-done.md)에 이동하고, 현재 진척과 다음 작업은
+[`docs/resume.md`](../resume.md)에 기록한다. 작성 규칙은 [`docs/tasks-rule.md`](../tasks-rule.md)를
 따른다. 2026-09-06에 사용자 요청으로 shadcn/ui 전환 + 과거 자료 조회 + Hallmark
 재감사/재설계 initiative(T-033~T-038)가 추가됐고, 2026-09-07 `T-038`(마지막 phase)
 완료로 이 initiative 전체가 끝났다. 계획 전체는
@@ -536,19 +536,19 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
 
 ## 진행 중인 작업 인덱스
 
-- [ ] 이용 목적 중심 관리자 7~11번 수용: 홈/분류 메뉴·12지표·일반/도시철도·버스·공항·정보 버튼/모바일 지도·ITS 선택 노선 선형 지도 구현의 최종 PG/Compose/CI/독립 리뷰를 마감한다. 전국 버스 전체 연결·미확인 터미널 좌표는 별도 미완료다. 순수 UI 호환분은 PR127로 main34f8fab에 머지했고 빌드·배포는 다른 담당이 진행한다. API/schema/ITS는 PR126에서 별도 검증한다. [검증 원장](reports/2026-10-24-transport-user-journeys.md).
+- [ ] 이용 목적 중심 관리자 7~11번 수용: 홈/분류 메뉴·12지표·일반/도시철도·버스·공항·정보 버튼/모바일 지도·ITS 선택 노선 선형 지도 구현의 최종 PG/Compose/CI/독립 리뷰를 마감한다. 전국 버스 전체 연결·미확인 터미널 좌표는 별도 미완료다. 순수 UI 호환분은 PR127로 main34f8fab에 머지했고 빌드·배포는 다른 담당이 진행한다. API/schema/ITS는 PR126에서 별도 검증한다. [검증 원장](../reports/2026-10-24-transport-user-journeys.md).
 
 
-- [ ] 오피넷 수집·저장 복구: 지역별 체크포인트·완료 결과 저장 재개·최신 가격 SQL 병목·실패 뒤 예약·진행 로그 필터를 검증한다. 배포는 사용자 지시로 대기하고 다른 에이전트의 일괄 배포에 [인계](reports/2026-10-24-opinet-deployment-handoff.md)한다. 새 후보의 실제 최신 source·export200·전국30분 실측은 운영 수용 후 정산한다. [상세 점검](reports/2026-10-24-opinet-resume-review.md).
+- [ ] 오피넷 수집·저장 복구: 지역별 체크포인트·완료 결과 저장 재개·최신 가격 SQL 병목·실패 뒤 예약·진행 로그 필터를 검증한다. 배포는 사용자 지시로 대기하고 다른 에이전트의 일괄 배포에 [인계](../reports/2026-10-24-opinet-deployment-handoff.md)한다. 새 후보의 실제 최신 source·export200·전국30분 실측은 운영 수용 후 정산한다. [상세 점검](../reports/2026-10-24-opinet-resume-review.md).
 
 - [ ] 오피넷 작업 완료 뒤 Dagster 공통 개선: 사용자 2026-10-24 지시에 따라 진행 로그 필터·가림·op 범위 복구를 공통 라이브러리/Manager 계약으로 옮기고 모든 프로젝트 소비를 검증한다. 공용 daemon과 다른 실행은 유지한다.
 
-- [ ] Map T2/T3 운영 수용: schema0030~0033와 API/CS를 승인된 drain 뒤 배포하고 source별 정상 성공 head를 준비한다. API·CS의 단일 defaultOFF flag를 일치시켜 활성화하고 승인된 수집 순서로 bootstrap한 뒤 실제 HTTPS·Map 새 frozen reader·UI·TTL/실패 복구를 검증한다. KAC quota PR119를 배포에 포함하며 원래 deadline 만료 뒤 재시도를 확인한다. [구현·검증 정산](reports/2026-10-23-map-t2-t3-acceptance.md).
+- [ ] Map T2/T3 운영 수용: schema0030~0033와 API/CS를 승인된 drain 뒤 배포하고 source별 정상 성공 head를 준비한다. API·CS의 단일 defaultOFF flag를 일치시켜 활성화하고 승인된 수집 순서로 bootstrap한 뒤 실제 HTTPS·Map 새 frozen reader·UI·TTL/실패 복구를 검증한다. KAC quota PR119를 배포에 포함하며 원래 deadline 만료 뒤 재시도를 확인한다. [구현·검증 정산](../reports/2026-10-23-map-t2-t3-acceptance.md).
 
 
 
 
-- [ ] Map service API 후속: T1/T4/T5 PR108~110은 운영 배포·계약7/기존UI16 수용을 마쳤다. 오래된 OpiNet의 T1 fuel200/admin·최신 수집·Map 소비자 수용은 별도 미완이다. T2/T3 제품 구현은 PR112/114~118로 정산하고, 운영 수용은 위 별도 task에서 추적한다. [Map 인계](map-service-exports-handoff.md).
+- [ ] Map service API 후속: T1/T4/T5 PR108~110은 운영 배포·계약7/기존UI16 수용을 마쳤다. 오래된 OpiNet의 T1 fuel200/admin·최신 수집·Map 소비자 수용은 별도 미완이다. T2/T3 제품 구현은 PR112/114~118로 정산하고, 운영 수용은 위 별도 task에서 추적한다. [Map 인계](../map-service-exports-handoff.md).
 
 
 - [ ] 수집 CPU/RAM 후속: 기존 Track 1·2 수용 뒤 동일 입력으로 fetch/raw 변환/traffic 저장/통계/commit을 계측한다. 현재 traffic 8,300개에 약16,600개 SELECT·write 문장이 필요한 구조와 매번 최근2시간 재집계는 코드 조사 결과이며 실측 기여율은 미확인이다. bounded 배치 저장→변경 bucket만 재집계→incident 배치 저장을 각각 작은 PR로 검증하고, 원본·정정·삽입 수·소유권·통계 동등성을 보존한다. 단일 op executor의 프로세스 절감과 draft PR93 메모리 수용도 실제 run 증거 전에는 완료 처리하지 않는다.
@@ -574,10 +574,10 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
       테스트·CI·두 독립 적대 리뷰·live UI E2E·배포로 검증한다.
 
 2026-10-19 PR90의 포트/NVMe/project/export 정본과 실제 gateway 전환·Map GET·UI34는
-수용했다. 실패·수정 집중검증은 [기록](reviews/2026-10-19-track2-runtime-contract.md)을 따른다.
+수용했다. 실패·수정 집중검증은 [기록](../reviews/2026-10-19-track2-runtime-contract.md)을 따른다.
 전체 T-TRN-01~05를 일괄 완료 처리하지 않으며 03/04 문서·legacy와05 메모리 수용은 후속이다.
 
-> **2026-10-17 당시 정산:** [Transport 남은 작업 감사](audits/2026-10-17-remaining-work.md)가 source 완료·실환경 잔여·낡은 체크박스를 구분한다. PR84는 main d1593ecc로 머지됐고 기존 UI34/호스트 효과/Docker95는 수용됐다. 전체 ARM build·새 URL bundle·첫 전체 cutover/T05는 별개라 T-TRN-01/02 전체 체크는 유지한다. 당시 daemon OFF 기록은 현재 지시가 아니다. 현재 사용자 정책은 공용 daemon RUNNING이며 배포 시 Transport instigator만 일시 pause/drain/원상 복원한다. T-040/041/043의 오래된 묶음 체크는 새 제품 구현 목록으로 그대로 재실행하지 않는다.
+> **2026-10-17 당시 정산:** [Transport 남은 작업 감사](../audits/2026-10-17-remaining-work.md)가 source 완료·실환경 잔여·낡은 체크박스를 구분한다. PR84는 main d1593ecc로 머지됐고 기존 UI34/호스트 효과/Docker95는 수용됐다. 전체 ARM build·새 URL bundle·첫 전체 cutover/T05는 별개라 T-TRN-01/02 전체 체크는 유지한다. 당시 daemon OFF 기록은 현재 지시가 아니다. 현재 사용자 정책은 공용 daemon RUNNING이며 배포 시 Transport instigator만 일시 pause/drain/원상 복원한다. T-040/041/043의 오래된 묶음 체크는 새 제품 구현 목록으로 그대로 재실행하지 않는다.
 
 - [ ] 통합 교통 통계 캐시 미적중 지연 조사: n150 운영에서
       `/v1/transport/statistics?days=2` 공개 요청이 간헐적으로 10초 프록시
@@ -615,7 +615,7 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
       원자료와 실제 승선/승차 시설을 대조한다. 동명 장소에 섬 중심점·항로
       안내 점을 넣지 않는다. 실좌표의 지도 마커 표시·클릭은 아직 전용 live E2E로
       검증하지 않았으므로 별도로 확인한다. 2026-09-30 운영 재수집 뒤의
-      [미확보 시설별 CSV](reports/unlocated-port-terminals-2026-09-30.csv)를
+      [미확보 시설별 CSV](../reports/unlocated-port-terminals-2026-09-30.csv)를
       검증 대상 목록으로 사용한다. 해당 재수집은 정상 완료됐으나 캐시 보호로
       신규 외부 호출·좌표 증가가 없었다.
       전국 버스정류장 파일은 정류장 독립 좌표 원천으로 검토하되 터미널 ID와
@@ -630,13 +630,13 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
       전국 완료로 표시하지 않는다.
       PR #54의 운영 관리자·지도 브라우저 E2E 447개와 실제 Kakao 장소 목록·상세
       1개는 통과했다. PR #52 당시 미완료였다는 기록은 이 검증으로 갱신한다.
-      [진행 기록](runbooks/pr52-journey-fixes.md).
+      [진행 기록](../runbooks/pr52-journey-fixes.md).
 
 - [ ] 통계 deadline 후속(P2): 동시 대기 테스트의 전체 `calls == 1` 가정은
       PR #56에서 최대 동시 집계 1·슬롯/lock 반환 검증으로 교체했다. 남은 일은
       요청별 예산과 이미 만료된 예산으로 handler가 진입하는 경계를 별도 보강하는 것이다.
       PR #52 최초 CI·독립 재현 근거는
-      [검증 기록](runbooks/pr52-validation.md)에 남겼다. 지도 변경과 분리한다.
+      [검증 기록](../runbooks/pr52-validation.md)에 남겼다. 지도 변경과 분리한다.
 
 - [ ] provider 브라우저 진단 후속(P2): 비숫자 지역은 안전한 순번으로 구분하고,
       응답 이후 DOM/파싱 및 초기 navigation 오류의 안전 진단도 별도로 보강한다.
@@ -644,7 +644,7 @@ T-PARKING-OWNER-01·T-READ-PERF-01은 [완료 목록](tasks-done.md)에 이동�
 
 ### 후속: 유가 지역 분산 수집 (현재 모든 작업 머지 후 별도 PR)
 
-- [ ] [준비 메모](plans/fuel-regional-scheduling.md)의 지역별 재수집 계약으로 처리량을
+- [ ] [준비 메모](../plans/fuel-regional-scheduling.md)의 지역별 재수집 계약으로 처리량을
       검증한다. 사용자가 1번을 선택했으므로 같은 시군구의 수집 완료 후 재수집까지의
       간격이다. 다른 시군구는 그 사이 분산 처리하며 전역 이동 대기로 구현하지 않는다.
       요청한 지도·검색 UI 후속 작업과 분리하며, 아직 운영에 적용하지 않았다.
@@ -683,7 +683,7 @@ Hallmark 재감사/재설계 + UI 밀도 개선) 전체가 완료돼 `docs/tasks
 
 ### T-046 odroid 호스트 이전(ADR-014, 교차 저장소 Track 2 설계 2026-10-13의 T-TRN-01~04 + 저장소 추가 T-TRN-05)
 
-정본은 [ADR-014](adr/014-odroid-host-and-deploy-host-flag.md)(accepted, 현재 운영 수용)와 Manager ADR-58. T-TRN-03a 외에는 **코드 T**이며 이
+정본은 [ADR-014](../adr/014-odroid-host-and-deploy-host-flag.md)(accepted, 현재 운영 수용)와 Manager ADR-58. T-TRN-03a 외에는 **코드 T**이며 이
 문서 PR(`docs/adr-014-odroid-host-move`)에서는 하지 않았다. 의존: T-TRN-01만 Manager T-MGR-01a(`hosts:`·`ktdctl targets validate
 --json` — 출력에 `targets.<id>.host`(hosts **키**, `host:` 생략 target도 resolve된 키)와 **`hosts.<키>.addr`**가 함께 실려야 한다,
 ADR-014 "후속" 교차 저장소 계약) 머지 뒤; T-TRN-02·05는 소유자 확인(변수명 이탈·한도 값) 뒤 바로; T-TRN-03a는 소유자 §14-2
@@ -748,8 +748,8 @@ Hallmark 재감사/재설계 + UI 밀도 개선) 전체가 완료돼 `docs/tasks
 
 ### T-041 KRIC provider와 교통정보 확장 조사
 
-- [ ] [KRIC 신청 목록·구현 계획](research/kric-api-applications.md) 및
-      [교통정보 확장 조사](research/transport-data-gaps.md)를 리뷰하고 반영한다.
+- [ ] [KRIC 신청 목록·구현 계획](../research/kric-api-applications.md) 및
+      [교통정보 확장 조사](../research/transport-data-gaps.md)를 리뷰하고 반영한다.
 - [ ] `F:/dev/python-kric-api`에 작업 문서·패키지 구조, 파일/API 파서, 테스트를 구현한다.
       현재 GitHub 저장소를 clone했으며 원래 내용은 README/LICENSE뿐이다.
 - [ ] 사용자의 KRIC 신청 후 키를 안전하게 설정하고 최소 live 검증을 수행한다.
@@ -933,11 +933,11 @@ dark-mode 차트/톤 팔레트 미토큰화, `globals.css` 전반의 desktop-fir
 - 백업/복원 API에는 별도 인증이 없다. 인터넷에 직접 노출하지 않고 내부망 또는 외부
   게이트웨이에서 접근을 제한해야 한다.
 
-- [ ] Map T4 가격 이력: PR110 구현·검증·머지 완료(주유소 bounded 조회·공통meta·ETag/gzip·cursor/revision, 휴게소501). 운영배포·stale 이력/304/gzip/페이지 계약·기존UI16 수용은 완료다. Map 예시 인계 댓글은 게시했고 소비자 수용·실수집 최신성 회복 뒤 추가 확인이 남았다. T1fuel200/admin 정상자료도 별도 미완이다. [계약](map-service-price-history.md).
+- [ ] Map T4 가격 이력: PR110 구현·검증·머지 완료(주유소 bounded 조회·공통meta·ETag/gzip·cursor/revision, 휴게소501). 운영배포·stale 이력/304/gzip/페이지 계약·기존UI16 수용은 완료다. Map 예시 인계 댓글은 게시했고 소비자 수용·실수집 최신성 회복 뒤 추가 확인이 남았다. T1fuel200/admin 정상자료도 별도 미완이다. [계약](../map-service-price-history.md).
 
 ## UI 선행 반영(2026-10-24)
 
-- [ ] 기존 API 호환 관리자 UI의 검증·두 독립 리뷰·관리자 웹 단독 배포와 운영 반응형 수용. [범위](reports/2026-10-24-ui-first-release.md).
+- [ ] 기존 API 호환 관리자 UI의 검증·두 독립 리뷰·관리자 웹 단독 배포와 운영 반응형 수용. [범위](../reports/2026-10-24-ui-first-release.md).
 
 ## 2026-11-01 철도·유가 후속
 
@@ -946,7 +946,7 @@ dark-mode 차트/톤 팔레트 미토큰화, `globals.css` 전반의 desktop-fir
 - [ ] **T-RAIL-COVERAGE-01** — 운영 반영된 도시철도 일일 원장·이어받기의 초기사전 채움 커버리지를
   실제 저장·자료 없음·실패로 정산한다. 일반철도 일일 SUCCESS와 도시철도 전체 저장 완료를 구분한다.
   최초 실행 `926afc53-817a-49ee-be7d-b63c34f013b3`를 중복 실행하거나 중단하지 않는다.
-  [운영 결과와 범위](reports/2026-11-01-rail-daily-fuel-deployment.md).
+  [운영 결과와 범위](../reports/2026-11-01-rail-daily-fuel-deployment.md).
 ## 공통 UI 통합 (2026-11-11)
 
 - [ ] 공통 Radix·VirtualTable·LoginForm·상태/폼/폰트 실사용·Doctor 개선과 c8 native/Docker runtime·c9 checker 검증을 통과했다. 통합·리뷰·CI·머지·배포까지 열어 둔다. 검증 원장은 journal과 reports에 기록한다.
