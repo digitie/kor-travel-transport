@@ -93,7 +93,7 @@ def _run(dagster, *argv):
 def test_full_cycle_pauses_only_transport_and_restores_original_mode(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    assert _run(fake, "snapshot", "--out", str(snap)) == 0
+    assert _run(fake, "snapshot", "--out", str(snap), "--allow-stopped") == 0
     data = json.loads(snap.read_text(encoding="utf-8"))
     assert {"location", "repository", "kind", "name", "status"} == set(data["instigators"][0])
     assert (snap.stat().st_mode & 0o777) in (0o600, 0o666)  # Windows는 권한 비트를 무시한다
@@ -119,20 +119,20 @@ def test_full_cycle_pauses_only_transport_and_restores_original_mode(tmp_path):
 def test_snapshot_never_overwrites_and_refuses_already_paused_state(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    assert _run(fake, "snapshot", "--out", str(snap)) == 0
+    assert _run(fake, "snapshot", "--out", str(snap), "--allow-stopped") == 0
     original = snap.read_text(encoding="utf-8")
-    assert "이미 있다" in _run(fake, "snapshot", "--out", str(snap))
+    assert "이미 있다" in _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
     assert snap.read_text(encoding="utf-8") == original
 
     _run(fake, "pause", "--snapshot", str(snap))
-    assert "모두 STOPPED" in _run(fake, "snapshot", "--out", str(tmp_path / "late.json"))
+    assert "STOPPED인 Transport" in _run(fake, "snapshot", "--out", str(tmp_path / "late.json"))
     assert not (tmp_path / "late.json").exists()
 
 
 def test_pause_refuses_when_another_tenant_changed_since_snapshot(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap))
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
     fake.items[("kor-travel-weather", "weather", "schedule", "forecast")]["stored"] = "STOPPED"
     assert "바뀐 instigator" in _run(fake, "pause", "--snapshot", str(snap))
     assert fake.mutations == []
@@ -141,7 +141,7 @@ def test_pause_refuses_when_another_tenant_changed_since_snapshot(tmp_path):
 def test_pause_is_rerunnable_after_partial_pause(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap))
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
     fake.items[(LOC, "transport", "schedule", "airport")]["stored"] = "STOPPED"
     assert _run(fake, "pause", "--snapshot", str(snap)) == 0
     assert ("stopRunningSchedule", "airport") not in fake.mutations
@@ -159,7 +159,7 @@ def test_pause_is_rerunnable_after_partial_pause(tmp_path):
 def test_drain_blocks_on_transport_or_unclear_runs_and_keeps_pause_on_timeout(tmp_path, run, blocks):
     fake = FakeDagster(_items(), runs=[run])
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap))
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
     _run(fake, "pause", "--snapshot", str(snap))
     code = _run(fake, "drain", "--snapshot", str(snap), "--timeout", "0", "--interval", "0")
     assert code == (3 if blocks else 0)
@@ -169,21 +169,82 @@ def test_drain_blocks_on_transport_or_unclear_runs_and_keeps_pause_on_timeout(tm
 def test_drain_waits_for_code_server_workers(tmp_path):
     fake = FakeDagster(_items(), workers=[101])
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap))
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
     _run(fake, "pause", "--snapshot", str(snap))
     assert _run(fake, "check", "--snapshot", str(snap)) == 1
     fake.worker_pids = []
     assert _run(fake, "drain", "--snapshot", str(snap), "--timeout", "0") == 0
 
 
+def test_snapshot_refuses_any_stopped_transport_instigator_without_flag(tmp_path):
+    # 명시 STOPPED(manual_only)는 앞선 배포의 pause 잔재일 수 있다.
+    fake = FakeDagster(_items())
+    assert "manual_only" in _run(fake, "snapshot", "--out", str(tmp_path / "s.json"))
+    assert not (tmp_path / "s.json").exists()
+
+
+def test_restore_continues_past_a_failed_mutation_and_exits_nonzero(tmp_path):
+    fake = FakeDagster(_items())
+    snap = tmp_path / "snap.json"
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "pause", "--snapshot", str(snap))
+    original = fake.graphql
+
+    def flaky(query, variables=None):
+        if "startSchedule(" in query and variables["s"]["scheduleName"] == "airport":
+            return {"startSchedule": {"__typename": "PythonError", "message": "boom"}}
+        return original(query, variables)
+
+    fake.graphql = flaky
+    result = _run(fake, "restore", "--snapshot", str(snap))
+    assert "startSchedule airport" in result
+    # 실패한 것 뒤의 instigator도 되돌렸다.
+    assert fake.status((LOC, "transport", "sensor", "recovery")) == "RUNNING"
+    assert fake.items[(LOC, "transport", "schedule", "fuel")]["stored"] is None
+
+
+def test_drain_retries_transient_failures_within_timeout(tmp_path):
+    fake = FakeDagster(_items())
+    snap = tmp_path / "snap.json"
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "pause", "--snapshot", str(snap))
+    calls = {"n": 0}
+
+    def workers():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise q.TransientError("docker exec timeout")
+        return []
+
+    fake.workers = workers
+    assert _run(fake, "drain", "--snapshot", str(snap), "--timeout", "5", "--interval", "0") == 0
+    assert calls["n"] == 2
+
+
+def test_queries_validate_against_the_pinned_dagster_graphql_schema():
+    graphql = pytest.importorskip("graphql")
+    schema_module = pytest.importorskip("dagster_graphql.schema")
+    schema = schema_module.create_schema().graphql_schema
+    documents = [q.CATALOG_QUERY, q.RUNS_QUERY,
+                 "mutation($id:String){stopRunningSchedule(id:$id){__typename ... on PythonError{message}}}",
+                 "mutation($id:String){stopSensor(id:$id){__typename ... on PythonError{message}}}"]
+    for field, selector_kind, input_type in (
+        ("startSchedule", "scheduleSelector", "ScheduleSelector"), ("resetSchedule", "scheduleSelector", "ScheduleSelector"),
+        ("startSensor", "sensorSelector", "SensorSelector"), ("resetSensor", "sensorSelector", "SensorSelector"),
+    ):
+        documents.append(f"mutation($s:{input_type}!){{{field}({selector_kind}:$s){{__typename ... on PythonError{{message}}}}}}")
+    for document in documents:
+        assert graphql.validate(schema, graphql.parse(document)) == [], document
+
+
 def test_restore_reports_removed_and_new_instigators(tmp_path, capsys):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap))
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
     _run(fake, "pause", "--snapshot", str(snap))
     del fake.items[(LOC, "transport", "sensor", "recovery")]
     fake.items[(LOC, "transport", "schedule", "brand_new")] = {"stored": None, "default": "RUNNING"}
-    assert _run(fake, "restore", "--snapshot", str(snap)) == 0
+    assert "집합이 snapshot과 다르다" in _run(fake, "restore", "--snapshot", str(snap))
     out = capsys.readouterr().out
     assert "sensor recovery" in out and "schedule brand_new" in out
     assert fake.items[(LOC, "transport", "schedule", "brand_new")]["stored"] is None

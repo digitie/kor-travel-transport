@@ -6,8 +6,9 @@
   loopback GraphQL)가 snapshot·pause·drain·check·restore·status를 맡는다. active 상태·출처 불명 run·worker probe는 Manager와 같다.
   restore는 코드 기본값을 따르던 것은 reset, 명시 RUNNING은 start. 절차는 `deployment.md` "Odroid 배포 전후 Transport pause·drain·restore".
   첫 실사용은 T-DEPLOY-02-FIRST-USE, 포트 정리는 T-DEPLOY-03으로 남겼다.
-- [x] **T-SEC-UIPW-01** — 소유자 결정(2026-11-30): 운영 관리자 UI 비밀번호를 바꾸지 않는다. 회전 없이 저장소 리터럴을 secret
-  참조로 바꾸거나 history를 정리해도 노출된 값은 그대로라 함께 보류한다. 값은 문서·로그에 옮기지 않는다.
+- [x] **T-SEC-UIPW-01** — 위험 수용(소유자, 2026-11-30): 운영 관리자 UI 비밀번호를 바꾸지 않는다 — 공개 저장소에 노출된 리터럴이
+  그대로 유효하다. 저장소 리터럴의 secret 참조 전환·history 정리는 회전 없이는 노출을 줄이지 못해 그 결과로 하지 않는다(소유자가
+  따로 정한 것이 아니라 이 결정에서 따라온 판단). 값은 문서·로그에 옮기지 않는다.
 
 ## 2026-11-30 — 운영 compose 갱신 누락(DEPLOY-COMPOSE-DRIFT)
 

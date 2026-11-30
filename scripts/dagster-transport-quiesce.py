@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -63,6 +64,10 @@ class QuiesceError(RuntimeError):
     pass
 
 
+class TransientError(QuiesceError):
+    """webserver·docker 일시 실패. drain은 상한 안에서 다시 시도한다."""
+
+
 class Dagster:
     def __init__(self, url: str, code_server: str) -> None:
         parts = urlsplit(url)
@@ -76,23 +81,38 @@ class Dagster:
         request = urllib.request.Request(
             self.url, data=body, headers={"Content-Type": "application/json"}, method="POST"
         )
-        with urllib.request.urlopen(request, timeout=20) as response:
-            raw = response.read(RESPONSE_LIMIT + 1)
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                raw = response.read(RESPONSE_LIMIT + 1)
+        except urllib.error.HTTPError as exc:
+            # Dagster는 질의 오류를 HTTP 400으로 돌려준다.
+            raise QuiesceError(f"GraphQL HTTP {exc.code}: {exc.read(500).decode(errors='replace')}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise TransientError(f"GraphQL 연결 실패: {exc}") from None
         if len(raw) > RESPONSE_LIMIT:
             raise QuiesceError("GraphQL 응답 상한을 넘었다")
-        payload = json.loads(raw)
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            raise QuiesceError("GraphQL 응답이 JSON이 아니다") from None
         if payload.get("errors") or not isinstance(payload.get("data"), dict):
             raise QuiesceError(f"GraphQL 오류: {json.dumps(payload.get('errors'), ensure_ascii=False)[:500]}")
         return payload["data"]
 
     def workers(self) -> list[int]:
-        completed = subprocess.run(
-            ["docker", "exec", self.code_server, "python", "-I", "-c", WORKER_PROBE],
-            capture_output=True, text=True, timeout=60, check=False,
-        )
+        try:
+            completed = subprocess.run(
+                ["docker", "exec", self.code_server, "python", "-I", "-c", WORKER_PROBE],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise TransientError(f"worker probe 실행 실패: {exc}") from None
         if completed.returncode:
-            raise QuiesceError(f"worker probe 실패(exit {completed.returncode}): {completed.stderr.strip()[:300]}")
-        rows = json.loads(completed.stdout)
+            raise TransientError(f"worker probe 실패(exit {completed.returncode}): {completed.stderr.strip()[:300]}")
+        try:
+            rows = json.loads(completed.stdout)
+        except json.JSONDecodeError:
+            raise QuiesceError("worker probe 응답이 JSON이 아니다") from None
         if not isinstance(rows, list):
             raise QuiesceError("worker probe 응답이 목록이 아니다")
         return rows
@@ -103,6 +123,8 @@ def catalog(dagster: Dagster) -> list[dict]:
     repos = dagster.graphql(CATALOG_QUERY)["repositoriesOrError"]
     if repos.get("__typename") != "RepositoryConnection":
         raise QuiesceError("instigator catalog 조회 실패")
+    if len([r for r in repos["nodes"] if r["location"]["name"] == LOCATION]) != 1:
+        raise QuiesceError("Transport repository가 없거나 둘 이상이다")
     rows: list[dict] = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
@@ -120,8 +142,6 @@ def catalog(dagster: Dagster) -> list[dict]:
     keys = [_key(r) for r in rows]
     if len(keys) != len(set(keys)) or any(r["status"] not in {"RUNNING", "STOPPED"} for r in rows):
         raise QuiesceError("instigator catalog가 올바르지 않다(중복 또는 알 수 없는 상태)")
-    if len({r["repository"] for r in rows if r["location"] == LOCATION}) != 1:
-        raise QuiesceError("Transport repository가 없거나 둘 이상이다")
     return rows
 
 
@@ -195,8 +215,14 @@ def write_new(path: Path, data: dict) -> None:
 def cmd_snapshot(dagster: Dagster, args) -> int:
     rows = catalog(dagster)
     transport = [r for r in rows if r["location"] == LOCATION]
-    if not any(r["status"] == "RUNNING" for r in transport) and not args.allow_all_stopped:
-        raise QuiesceError("Transport instigator가 모두 STOPPED다 — 이미 pause된 뒤의 snapshot일 수 있다. 원래 snapshot을 쓰거나 --allow-all-stopped")
+    stopped = [f"{r['kind']} {r['name']}" for r in transport if r["status"] == "STOPPED"]
+    if stopped and not args.allow_stopped:
+        # 명시 STOPPED는 앞선 배포의 pause가 남은 것일 수 있다(restore가 영영 켜지 않는다). 저장 상태 없이 기본값 STOPPED인 것은
+        # 새 release가 기본값을 RUNNING으로 바꾸면 code-server 교체 직후 돌기 시작해 Manager 사후 검사가 거절한다.
+        raise QuiesceError(
+            "STOPPED인 Transport instigator가 있다: " + ", ".join(stopped)
+            + " — 앞선 배포의 quiesce-*.json이 있으면 그것으로 restore부터 한다. 의도한 정지라면 --allow-stopped"
+        )
     data = {
         "location": LOCATION,
         "taken_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -258,7 +284,10 @@ def cmd_drain(dagster: Dagster, args) -> int:
     snapshot = load_snapshot(args.snapshot)
     deadline = time.monotonic() + args.timeout
     while True:
-        problems = quiet_problems(dagster, snapshot)
+        try:
+            problems = quiet_problems(dagster, snapshot)
+        except TransientError as exc:
+            problems = [f"일시 실패, 다시 본다: {exc}"]
         if not problems:
             print("drain: Transport active run·worker 0, instigator는 기대대로 멈춰 있다 — 배포해도 된다.")
             return 0
@@ -274,7 +303,7 @@ def cmd_drain(dagster: Dagster, args) -> int:
 def cmd_restore(dagster: Dagster, args) -> int:
     snapshot = load_snapshot(args.snapshot)
     current = {(r["kind"], r["name"]): r for r in catalog(dagster) if r["location"] == LOCATION}
-    changed, missing, notes = 0, [], []
+    changed, missing, notes, failures = 0, [], [], []
     for saved in snapshot["transport"]:
         row = current.get((saved["kind"], saved["name"]))
         if row is None:
@@ -297,14 +326,16 @@ def cmd_restore(dagster: Dagster, args) -> int:
         else:
             if row["status"] == "STOPPED" and row["explicit"]:
                 continue
-            raise QuiesceError(f"{saved['kind']} {saved['name']}: 원래 명시 STOPPED인데 현재 다르다 — 손으로 확인한다")
+            failures.append(f"{saved['kind']} {saved['name']}: 원래 명시 STOPPED인데 현재 다르다 — 손으로 확인한다")
+            continue
         input_type = "ScheduleSelector" if saved["kind"] == "schedule" else "SensorSelector"
         result = dagster.graphql(
             f"mutation($s:{input_type}!){{{field}({selector_kind}:$s){{__typename ... on PythonError{{message}}}}}}",
             {"s": selector},
         )[field]
         if result["__typename"] not in {"ScheduleStateResult", "Sensor"}:
-            raise QuiesceError(f"{field} {saved['name']} 실패: {json.dumps(result, ensure_ascii=False)[:300]}")
+            failures.append(f"{field} {saved['name']} 실패: {json.dumps(result, ensure_ascii=False)[:300]}")
+            continue
         changed += 1
     after = {(r["kind"], r["name"]): r for r in catalog(dagster) if r["location"] == LOCATION}
     wrong = []
@@ -322,8 +353,11 @@ def cmd_restore(dagster: Dagster, args) -> int:
     added = sorted(set(after) - {(s["kind"], s["name"]) for s in snapshot["transport"]})
     if added:
         print("snapshot에 없던 새 instigator(코드 기본값 그대로): " + ", ".join(f"{k} {n}" for k, n in added))
-    if wrong:
-        raise QuiesceError("restore 뒤 상태가 다르다: " + "; ".join(wrong))
+    problems = failures + [f"restore 뒤 다름: {w}" for w in wrong]
+    if missing or added:
+        problems.append("instigator 집합이 snapshot과 다르다 — Manager 사후 검사도 거절하는 경우다. 남은 것은 되돌렸고 차이는 손으로 정산한다")
+    if problems:
+        raise QuiesceError("; ".join(problems))
     print(f"restore: {changed}개를 되돌렸다. Transport instigator가 snapshot과 같다.")
     return 0
 
@@ -344,7 +378,7 @@ def parse(argv: list[str]):
     sub = parser.add_subparsers(dest="command", required=True)
     snap = sub.add_parser("snapshot")
     snap.add_argument("--out", type=Path, required=True)
-    snap.add_argument("--allow-all-stopped", action="store_true")
+    snap.add_argument("--allow-stopped", action="store_true")
     for name in ("pause", "check", "restore"):
         sub.add_parser(name).add_argument("--snapshot", type=Path, required=True)
     drain = sub.add_parser("drain")
