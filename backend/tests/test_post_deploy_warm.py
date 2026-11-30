@@ -35,6 +35,15 @@ def test_smoke_constants_match_the_export_router():
     assert export_smoke.MIN_TOKEN_LENGTH == service_exports.MIN_SERVICE_TOKEN_LENGTH
 
 
+def test_smoke_t1_routes_are_pinned():
+    # 아래 시험들의 줄 수는 이 tuple에서 계산하므로, 경로가 실수로 빠지는 것은 여기서만 잡힌다.
+    assert export_smoke.T1_ROUTES == (
+        "/fuel-stations?limit=1", "/rest-areas?limit=1", "/rest-area-fuel-prices?limit=1", "/rest-area-food?limit=1",
+        "/highway-incidents/active", "/airports",
+    )
+    assert export_smoke.T3_ROUTES == ("/rail-stations?limit=1", "/ferry-ports?limit=1")
+
+
 def test_smoke_routes_exist_in_the_application(test_settings):
     from app.main import create_app
     registered = set(create_app(test_settings).openapi()["paths"])
@@ -92,9 +101,9 @@ def test_smoke_calls_map_routes_with_the_env_token_and_prints_no_secret(server, 
     ]
     assert all(token == TOKEN for _, token in _Handler.seen)
     lines = out.out.strip().splitlines()
-    assert len(lines) == 8
+    assert len(lines) == len(export_smoke.T1_ROUTES) + len(export_smoke.T3_ROUTES) + 1  # 경로마다 한 줄 + 요약
     assert lines[0].startswith("GET /v1/service/exports/fuel-stations 200 ") and lines[0].endswith("ms")
-    assert lines[-1] == "export smoke summary: ok=7 not_found=0 unreachable=0 t3_failed=0 t1_unavailable=0"
+    assert lines[-1] == f"export smoke summary: ok={len(export_smoke.T1_ROUTES) + len(export_smoke.T3_ROUTES)} not_found=0 unreachable=0 t3_failed=0 t1_unavailable=0"
     assert TOKEN not in out.out + out.err
 
 
@@ -147,7 +156,7 @@ def test_smoke_connection_failure_is_a_warning(monkeypatch, capsys):
     # Linux는 즉시 거절, Windows는 SYN 재시도로 시간 초과가 된다. 어느 쪽이든 도달 불가(1)다(T1 원천 문제와 다르다).
     out = capsys.readouterr().out
     assert "ConnectionRefusedError" in out or " timeout " in out
-    assert "unreachable=5" in out
+    assert f"unreachable={len(export_smoke.T1_ROUTES)}" in out
 
 
 FINGERPRINT = "0123456789abcdef" * 4

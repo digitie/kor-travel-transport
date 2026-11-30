@@ -364,7 +364,7 @@ Manager 자동 warm의 결과가 `clean: true`면 이 수동 절차는 필요 �
    bus·parking/current는 5분 공항 수집의 준비가 맡는다. 전체 예산은 120초이고 준비 뒤 제한 정리도 한다. stdout은 종류별
    결과 JSON 한 줄(kind·status·duration_ms·error_type·sqlstate)이며 DSN·토큰은 없다.
 2. **loopback smoke+warm** — backend 컨테이너 안에서 `python -I -B -m app.deploy.export_smoke --port <API 포트>`가
-   T1 다섯 종(`limit=1`)과 `TRANSPORT_MAP_CURRENT_ENABLED`일 때 rail·ferry 첫 페이지를 한 번씩 부른다. `-B`는 런타임처럼
+   T1 여섯 종(`limit=1`, rest-area-food는 2026-12-01 운영 성공 확인 뒤 추가)과 `TRANSPORT_MAP_CURRENT_ENABLED`일 때 rail·ferry 첫 페이지를 한 번씩 부른다. `-B`는 런타임처럼
    pyc를 쓰지 않게 한다. 운영 backend는 host network로 `PUBLIC_API_PORT`에서 들으므로 컨테이너 안 127.0.0.1:<그 포트>가
    서빙 프로세스다. bridge network compose라면 `--api-port 8000`을 넘긴다. 토큰은 컨테이너 env
    (`TRANSPORT_SERVICE_EXPORT_TOKEN`)에서만 읽고 argv·출력에 넣지 않는다. 출력은 경로·상태·(2xx가 아니면) problem
