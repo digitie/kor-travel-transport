@@ -84,7 +84,15 @@ for (const width of [320, 390, 1440]) {
     for (const other of ["보은군", "영동군", "금산군", "중구", "청주시"]) await expect(chips).not.toContainText(other);
     const chip = chips.getByRole("button", { name: /^충북 옥천군 휘발유 가격 통계 · 지도 안 29개 주유소$/ });
     await expect.poll(() => centerRequests.some(Boolean)).toBe(true);
-    expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // 보이는 칩은 32px로 낮추고(패널 세로 공간 절약), 누르는 영역은 위아래 투명 6px을 더해 44px를 지킨다.
+    const chipBox = (await chip.boundingBox())!;
+    expect(chipBox.height).toBeGreaterThanOrEqual(30);
+    expect(chipBox.height).toBeLessThanOrEqual(34);
+    const hitTop = { x: chipBox.x + chipBox.width / 2, y: chipBox.y - 5 };
+    const hitBottom = { x: hitTop.x, y: chipBox.y + chipBox.height + 5 };
+    for (const point of [hitTop, hitBottom]) {
+      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fuel-sigungu-chip:not(.fuel-sigungu-clear)") != null, point)).toBe(true);
+    }
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `fuel-stats-chips-${width}.png`, testInfo);
     await chip.click();
