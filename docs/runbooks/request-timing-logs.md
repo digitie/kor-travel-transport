@@ -73,12 +73,12 @@ docker logs --since 24h kor-travel-transport-transport-api-gateway-1 2>/dev/null
   fuel-stations 쪽이 `slow_request` 342건 중 285건을 채웠다). export의 1~5초 분포는 `export_request` 줄로 본다. 이 변경(2026-11-30) 전후의
   `slow_request` 건수는 비교할 수 없다 — export 분포는 두 종류 줄을 합쳐 본다.
 
-임계 바꾸기: 운영 호스트의 추적하지 않는 `.env.prod`에 `SLOW_REQUEST_THRESHOLD_MS=<ms>`·`SLOW_EXPORT_THRESHOLD_MS=<ms>`를 두고 backend만
-재생성한다(배포 런북의 `up -d --no-build --no-deps --force-recreate backend` 절차). 값은 기동 때 한 번 읽는다.
-**주의(2026-11-30)**: 현재 Odroid 운영 배포는 이 두 키를 backend 컨테이너에 넣지 않는다(`docs/tasks.md` DEPLOY-COMPOSE-DRIFT).
-`docker exec kor-travel-transport-backend-1 printenv SLOW_REQUEST_THRESHOLD_MS`가 비어 있으면 코드 기본값(1000·5000)이 쓰이고 있다.
-**Odroid에서는 DEPLOY-COMPOSE-DRIFT가 풀릴 때까지 위 `force-recreate` 경로를 쓰지 않는다** — 호스트 앱 폴더의 오래된 compose로 다시
-렌더되어 지금 켜진 `TRANSPORT_FUEL_MCP_ENABLED`·`PUBLIC_PARKING_*`까지 빠진다.
+임계 바꾸기: 운영 호스트의 추적하지 않는 `.env.prod`에 `SLOW_REQUEST_THRESHOLD_MS=<ms>`·`SLOW_EXPORT_THRESHOLD_MS=<ms>`를 두고 backend를
+재생성한다. 값은 기동 때 한 번 읽는다. Odroid의 재생성 경로는 Manager `ktdctl service-release apply-core-candidate transport`다
+(`deployment.md` "Odroid core" 절 — 렌더된 compose를 stdin으로 받아 컨테이너 라벨 `config_files=-`). 호스트 앱 폴더 compose로 직접
+재생성하는 절차는 런북에 없다. 2026-11-30 DEPLOY-COMPOSE-DRIFT 때 그 파일이 오래되어 직접 재생성하면 켜진 `TRANSPORT_FUEL_MCP_ENABLED`·
+`PUBLIC_PARKING_*`가 빠질 수 있었다(같은 날 파일은 main과 같아졌지만 값 출처인 `.env.prod`는 대조하지 않았다, `docs/tasks-done.md`).
+적용 확인은 `docker exec kor-travel-transport-backend-1 printenv SLOW_REQUEST_THRESHOLD_MS`로 한다(비어 있으면 코드 기본값 1000·5000).
 `SLOW_REQUEST_THRESHOLD_MS=0`이면 Docker healthcheck의 `/health`(45초마다)와 공개 지도·유가 조회까지 **모든 요청**이 한 줄씩 남으므로
 짧은 진단에만 쓰고 원래 값으로 되돌린다. 이 값은 export 임계를 낮추지 않는다(export는 원래 모두 남고, `slow_request` 여부만
 `SLOW_EXPORT_THRESHOLD_MS`로 정한다). 음수는 기동 시 설정 검증에서 거절된다.

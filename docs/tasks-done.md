@@ -1,3 +1,31 @@
+## 2026-11-30 — 운영 compose 갱신 누락(DEPLOY-COMPOSE-DRIFT)
+
+- [x] **DEPLOY-COMPOSE-DRIFT / P1** — Odroid 운영 컨테이너가 main의 compose 환경을 받지 않는다(2026-11-30 읽기 전용 확인, 값은 보지 않고 키 이름만).
+  - 증거: backend·code-server 컨테이너(37ebfcf3, 2026-11-30 04:23 UTC 생성)의 compose 라벨 `config_files=-`(렌더된 설정을 stdin으로 받음).
+    앱 폴더 `/home/digitie/apps/kor-travel-transport`의 `docker-compose.shared.yml`은 2026-10-27(`.release-sha` 3f5160a0) 그대로이고
+    `docker-compose.yml`은 11-21에 따로 바뀌었다. main과 비교해 backend 환경에 `PLACES_MAX_RUNNING`·`PLACES_MAX_WAITING`·
+    `PLACES_DEADLINE_SECONDS`·`PLACES_ADMIN_RESERVED_RUNNING`·`PLACES_ADMIN_MAX_WAITING`·`SLOW_REQUEST_THRESHOLD_MS`·
+    `SLOW_EXPORT_THRESHOLD_MS`가, code-server에 `TRANSPORT_TRAFFIC_STATISTICS_REPAIR_HORIZON_HOURS`가 없다. 반대로 호스트 파일에 없는
+    `TRANSPORT_FUEL_MCP_ENABLED`·`PUBLIC_PARKING_*`는 컨테이너에 있다 — 렌더 원천은 호스트 앱 폴더 파일이 아니다. 컨테이너 키 구성은
+    main의 a3fbb4e9(11-08, FUEL_MCP 추가)와 11-24 커밋들(7f5d09b3·8a5498e0·02ecc8b9: `PLACES_*`·`SLOW_REQUEST_*`·REPAIR_HORIZON 추가)
+    사이와 같다 — Manager 쪽에 등록된 compose 사본이 그 무렵에서 멈춘 것으로 보인다(`deployment.md` apply-core-candidate 절).
+  - 영향 1(P1, 메모리): `docker inspect` `HostConfig.Memory`가 backend·code-server(37ebfcf3)·frontend(ea1c871d) 모두 0(무제한)이다.
+    main `docker-compose.shared.yml`은 512m·2560m·384m을 건다. ADR-014 결정 11은 상한을 거는 것이 결정이고 *값*(설계 예산과의 차이)만
+    소유자 결정으로 열려 있다 — 지금은 상한 자체가 없어 호스트 OOM이 공용 PG를 고를 수 있다(ADR-014 결과(부정)).
+  - 영향 2: 빠진 키 8개의 코드 기본값이 compose 기본값과 같아 지금 동작 차이는 없다. 대신 `.env.prod`에 값을 넣어도 닿지 않는다.
+  - 영향 3: Odroid에서 런북의 `up -d --no-build --no-deps --force-recreate backend`는 호스트 앱 폴더 파일로 렌더하므로 지금 켜진
+    `TRANSPORT_FUEL_MCP_ENABLED`·`PUBLIC_PARKING_*`까지 빠진다. 해결 전에는 그 경로로 재생성하지 않는다.
+  - 할 일(배포 담당, Manager 저장소 작업일 수 있음): `ktdctl service-release apply-core-candidate transport`가 쓰는 Manager 등록 compose를
+    release의 `docker-compose.yml`·`docker-compose.shared.yml`·`transport.override.yml`과 맞춘다(`deployment.md`: 운영자는 Manager
+    등록 overlay를 승인된 소스와 맞게 유지한다). 확인은 `docker inspect <c> --format '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1`
+    (키 이름만)과 `--format '{{.HostConfig.Memory}}'`가 512m·2560m·384m인지. 호스트 앱 폴더 compose도 release와 맞춘다.
+  - **완료(2026-11-30)**: 08:58 UTC 재배포(backend·code-server 재생성, frontend는 11-28 컨테이너 그대로 상한만 반영) 뒤 읽기 전용 확인 —
+    `HostConfig.Memory` backend 512m·code-server 2560m·frontend 384m,
+    빠졌던 키 8개 모두 있음(키 이름만), backend 설정 `slow_export_threshold_ms=5000`·`slow_request_threshold_ms=1000`, 둘 다 healthy·재시작 0.
+    호스트 앱 폴더 `docker-compose.yml`·`docker-compose.shared.yml`(11-30 07:28)의 sha256이 main 6aefaa2d와 같다. 재생성은
+    여전히 Manager stdin 렌더(`config_files=-`)이고 `.env.prod` 값은 대조하지 않았다 — 런북의 force-recreate 금지는 "Manager 경로가 기본,
+    호스트 compose 직접 재생성 절차는 없음"으로 완화했다. 남은 사소한 것: 앱 폴더 `.release-sha`는 아직 10-27 값(3f5160a0)이다.
+
 ## 2026-11-29 — 공개 유가 시군구 통계 확인(FUEL-HISTORY-VERIFY)
 
 - [x] **FUEL-HISTORY-VERIFY / P1** — 2026-11-28 348048d 배포 뒤 공개 GET: 장기 추이 200·첫 날짜 2026-10-26(일별 기록 첫날, 33일) 통과.
