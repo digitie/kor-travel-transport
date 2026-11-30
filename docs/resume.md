@@ -10,8 +10,9 @@
 ## 현재 상태 — 2026-11-30 export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
 
 - backend `ReadTimingMiddleware`: `/v1/service/exports/*`는 `SLOW_EXPORT_THRESHOLD_MS`(기본 5000) 이상만 `slow_request`. 화면 경로는 1000 그대로.
-- 배포(Codex 담당): backend 이미지. 운영 `.env.prod`에 값이 없어도 기본 5000이 쓰인다. migration·gateway·frontend 없음.
-- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW의 Map 쪽 후속(수집 세대가 바뀔 때만 전수).
+- 배포(Codex 담당): backend 이미지와 `docker-compose.shared.yml` 동기화(`deploy-prod.sh` 소스 동기화 포함). 운영 `.env.prod`에 값이 없어도
+  기본 5000이 쓰인다. 값을 바꾸려면 새 compose가 호스트에 있어야 env가 컨테이너에 닿는다. migration·gateway·frontend 없음.
+- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW의 소비자 쪽 후속(Map으로 추정, 수집 세대가 바뀔 때만 전수 — 수집 시각 대조 미확인).
 
 ## 현재 상태 — 2026-11-29 FUEL-HISTORY-VERIFY 완료
 

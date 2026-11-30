@@ -69,13 +69,15 @@ docker logs --since 24h kor-travel-transport-transport-api-gateway-1 2>/dev/null
 
 - `export_request` — `/v1/service/exports/*` 요청이 export 임계 미만으로 끝났다(이 경로는 모두 남긴다).
 - `slow_request` — export 경로는 `SLOW_EXPORT_THRESHOLD_MS`(기본 5000), 그 밖은 `SLOW_REQUEST_THRESHOLD_MS`(기본 1000)
-  이상 걸렸다. export는 쪽당 수백 행을 내는 배치 읽기라 기준을 따로 둔다(2026-11-29: 1초 기준에서 정상 fuel-stations 쪽이
-  `slow_request` 342건 중 285건을 채웠다). export의 1~5초 분포는 `export_request` 줄로 본다.
+  이상 걸렸다. export는 쪽당 수백 행을 내는 배치 읽기라 기준을 따로 둔다(2026-11-28 09:44~11-29 23:25 UTC: 1초 기준에서 정상
+  fuel-stations 쪽이 `slow_request` 342건 중 285건을 채웠다). export의 1~5초 분포는 `export_request` 줄로 본다. 이 변경(2026-11-30) 전후의
+  `slow_request` 건수는 비교할 수 없다 — export 분포는 두 종류 줄을 합쳐 본다.
 
 임계 바꾸기: 운영 호스트의 추적하지 않는 `.env.prod`에 `SLOW_REQUEST_THRESHOLD_MS=<ms>`·`SLOW_EXPORT_THRESHOLD_MS=<ms>`를 두고 backend만
 재생성한다(배포 런북의 `up -d --no-build --no-deps --force-recreate backend` 절차). 값은 기동 때 한 번 읽는다.
-`0`이면 Docker healthcheck의 `/health`(45초마다)와 공개 지도·유가 조회까지 **모든 요청**이 한 줄씩 남으므로
-짧은 진단에만 쓰고 원래 값으로 되돌린다. 음수는 기동 시 설정 검증에서 거절된다.
+`SLOW_REQUEST_THRESHOLD_MS=0`이면 Docker healthcheck의 `/health`(45초마다)와 공개 지도·유가 조회까지 **모든 요청**이 한 줄씩 남으므로
+짧은 진단에만 쓰고 원래 값으로 되돌린다. 이 값은 export 임계를 낮추지 않는다(export는 원래 모두 남고, `slow_request` 여부만
+`SLOW_EXPORT_THRESHOLD_MS`로 정한다). 음수는 기동 시 설정 검증에서 거절된다.
 
 ```text
 export_request route=/v1/service/exports/rail-stations method=GET status=200 start=2026-11-24T04:10:00.123Z duration_ms=84.210 sql_count=4 sql_ms=12.402 cpu_ms=61.000 loop_cpu_ms=58.000 page_builds=1 fingerprint_calculations=0 pool_ms=0.091 pool_checkouts=1 pool_connects=0 pool_checkedout=2 inflight_start=1 inflight_end=0 error=none
@@ -123,7 +125,8 @@ export_request route=/v1/service/exports/rail-stations method=GET status=200 sta
 
 한계: 503의 원인(현재 집합 없음·예산 초과·lock·T1 구성 slot·요청 상한)은 이 로그에 상태 코드로만 남고 사유 코드는 없다
 (T1 503의 `Retry-After` 10/60과 응답 본문으로 구분한다, ADR-013 개정 2026-11-24). 오래 걸린 503은
-`duration_ms`로만 구분한다. 일일 로그 양은 export 하루 약 800줄(Map T1 매시 약 32~33건 기준)과 임계 이상 요청 수다.
+`duration_ms`로만 구분한다. 일일 로그 양은 export 요청 수와 임계 이상 요청 수다. export 양은 소비 방식에 따라 다르다(2026-11-24 기준 Map T1 매시 약 32~33건,
+하루 약 800줄. 2026-11-28~29 fuel-stations는 매시 1건과 하루 몇 차례의 24쪽 연속 요청으로 약 38시간에 342건).
 
 ### 30일 이력 캐시 갱신 로그(`event=parking_history_rebuild`)
 
