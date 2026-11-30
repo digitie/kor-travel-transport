@@ -47,10 +47,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **COLLECTION-AUDIT-20261123-§2.5-P2 / P2** — #262. KAC 429 시 `airport_kac_quota.last_error`가 `HTTP 429: Retry-After Ns`이고
   그 전에는 KAC를 부르지 않는지, 휴게소 유가 run metadata의 `fuel_statistics_cleanup`·`fuel_statistics_pruned_rows`, 실패 시 경고 안내.
   유가(opinet) run metadata 두 키는 12-01 확인(최근 20 run 모두 기록).
-- [ ] **PARKING-ARCHIVE-BACKFILL-20261201 / P2 / 운영 담당** — 소유자 결정(12-01): 밀린 보관분(10-15부터 약 45일)을 새벽에 1회 수동 backfill하고
+- [ ] **PARKING-ARCHIVE-BACKFILL-20261201 / P2 / 운영 담당** — 소유자 결정(12-01): 밀린 보관분(10-15부터, 12-01 기준 약 45일)을 새벽에 1회 수동 backfill하고
   정기 적재는 매일(05:10 KST, #320)로 바꾼다. 실행 설정·예상 시간(약 1.5~2.5시간, 그동안 공항 실시간 관측 공백 감수)·결과 판정은
-  [parking-retention](architecture/parking-retention.md) "1회 수동 backfill". 수용: 그 run의 `stop_reason`이 `no_new_rows`/`deferred`, 이후 매일 run이
-  배치 1~2개로 `time_budget` 없이 끝나는지 1주. 후속 경보·원본 정리 자동화는 소유자·Manager.
+  [parking-retention](architecture/parking-retention.md) "1회 수동 backfill". 수용: 그 run의 `stop_reason`이 `no_new_rows`/`deferred`, 이후 1주 동안 매일 run의
+  `oldest_pending_at`(없으면 따라잡음)이 그날 기준 약 3일 안에 머무는지 — 대기 시간 차이로 작은 둘째 배치가 생겨 `time_budget`·부분 완료로
+  끝나는 날은 남은 양이 없으면 정상이다. backfill 전까지 매일 run은 부분 완료 태그·경고를 남긴다(예상된 것). 후속 경보·원본 정리 자동화는 소유자·Manager.
 - [ ] **ANALYTICS-REFRESH-ALERT-20261124 / P2** — #283 배포 뒤 확인(공항 run 태그·metadata, 관리 홈 경보, providers
   `airport_analytics_cache.alerting`). Manager 경보 규칙은 아래 Manager 의존 항목.
 - [ ] **FUEL-HISTORY-PUBLIC-UI-VERIFY / P2** — 1440px는 11-28 통과. 남은 것: https://fuel.digitie.mywire.org/statistics 390px에서
@@ -89,7 +90,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   - [ ] (선택) 쪽 ETag/304. 가격이 수집 밖(refresh)에서도 바뀌므로 기준 설계가 먼저다.
 - [ ] **T-DEPLOY-03 / P2 / Manager** — code-server 정본 포트 14005→12306 정리(옛 T-DEPLOY-02 후반). Manager의 odroid override 소비 확인 뒤.
 - [ ] **ANALYTICS-REFRESH-ALERT-MANAGER / P2 / Manager** — `cache_refresh_failed`·lock 경합 건너뜀 경보 규칙(run 태그 또는 providers 필드를
-  읽기), PARKING-ARCHIVE `blocked` 경보(주 1회 schedule은 `schedule_no_success`가 하루 뒤 풀림)와 해소 절차.
+  읽기), PARKING-ARCHIVE `blocked` 경보(12-01부터 매일 schedule — `schedule_no_success`가 다음 성공까지 남는다)와 해소 절차.
 - [ ] **MAP-CALL-FOLLOWUPS-PER-CLIENT / P2 / 운영자(OPNsense)** — 공개 places per-client 제한은 운영 확인 선행(코드 보류). 확인 3가지:
   ① HAProxy `transport-api.`·`fuel-api.`의 `option forwardfor`·XFF 제거·`send-proxy`, ② gateway peer가 `192.168.1.1`·`127.0.0.1`뿐인지,
   ③ XFF 없는 `192.168.1.1` 트래픽 없음. 셋 다 맞으면 places location 안에만 `real_ip`+IP별 `limit_conn`(server 단위 금지 — `/mcp`·
@@ -131,7 +132,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   `features/places`의 `fuel_regions`.
 - [ ] **READ-1S / P2** — 저장 데이터 API 1초 목표(무제한 주차 이력만 3초): 유가 목록·지도 최대 `limit`, 유종 필터, 주차 통합 분석·30일 이력·
   90일 시계열의 odroid 냉·온 측정. 초과 경로는 원인 분석 없이 완료하지 않는다. T-READ-TRN-02와 한 작업.
-- [ ] **T-PARK-RET-01 / P2** — 주차 원본 48시간·통계 영구. 지금은 적재만 주 1회, prune OFF·운영 삭제 0. reader 전환(분석/전망/현재/Map export),
+- [ ] **T-PARK-RET-01 / P2** — 주차 원본 48시간·통계 영구. 지금은 적재만 매일(12-01부터), prune OFF·운영 삭제 0. reader 전환(분석/전망/현재/Map export),
   raw 48h·커서·해상도·coverage, 검산 후 bounded prune·자연 실행 수용 전에는 완료로 옮기지 않는다.
   [설계](architecture/parking-retention.md), [검증 원장](reports/2026-10-27-parking-statistics-archive.md),
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).

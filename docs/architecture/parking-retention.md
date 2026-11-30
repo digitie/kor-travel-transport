@@ -99,19 +99,26 @@ metadata는 이 scalar 필드만 허용하며 원문이나 provider 비밀값을
   다시 본다.
 - 수동 실행: 설정 기본값(배치 1개·144·busy 즉시 종료·시간 예산 없음)은 예전과 같다. 달라진 것은 job의 실행 상한 태그 기본값
   (14,400 → 900초)과 결과 metadata에 합계 필드가 붙은 것이다. 밀린 분량을 한 번에 따라잡는 긴 수동 backfill은 실행할 때
-  `dagster/max_runtime` 태그를 늘리고(예: 7200) 설정에 `max_batches`·`max_buckets: 2016`을 준다 — 시간 예산 기본 0이라 그 상한까지
+  `dagster/max_runtime` 태그를 늘리고(예: 7200 — 2026-12-01 1회 backfill은 아래처럼 10800) 설정에 `max_batches`·`max_buckets: 2016`을 준다 — 시간 예산 기본 0이라 그 상한까지
   배치를 잇고, 배치 시한도 그 태그를 따른다. 같은 run group이라 그동안 공항 수집은 대기열에서 기다리고 tick이 합쳐진다(실시간 관측
   공백) — 수집 부하가 낮은 새벽에 돌린다.
 - 매일로 바꾼 근거(2026-12-01): 첫 주간 run(11-30 05:10 KST)은 공용 대기열 31분 뒤 시작해 배치 2개(하루치 1,469·896 버킷,
-  166·117초)에서 `time_budget`으로 멈췄다. 남은 가장 오래된 대상 10-15 — 밀린 약 43일에 주 약 1.5일 적재라 매주 약 5.5일씩 늘었다.
+  166·117초)에서 `time_budget`으로 멈췄다. 남은 가장 오래된 대상 10-15 — 11-30 기준 밀린 약 43일(12-01 기준 약 45일)에 주 약 1.5일 적재라 매주 약 5.5일씩 늘었다.
   하루 새 분량은 배치 하나라 매일 실행은 예산 안에서 따라간다. 밀린 분량은 아래 1회 수동 backfill로 없앤다.
-- 1회 수동 backfill(소유자 결정 2026-12-01, 운영 담당이 실행): 수집 부하가 낮은 새벽(예: 01:30~04:30 KST — 유가 00:00 run이
-  끝난 것을 Dagster에서 먼저 확인)에 Dagster launchpad에서 `parking_statistics_archive_job`을 태그 `dagster/max_runtime: 10800`과
+- 1회 수동 backfill(소유자 결정 2026-12-01, 운영 담당이 실행): 수집 부하가 낮은 새벽(예: 유가 00:00 KST run이 끝난 것을 Dagster에서 확인한 뒤 바로 — 보통 01:30 전후. 02:30~04:45 기준정보 job과
+  공용 동시 실행 slot을 나눠 쓰므로 그 job들이 늦어질 수 있다)에 Dagster launchpad에서 `parking_statistics_archive_job`을 태그 `dagster/max_runtime: 10800`과
   설정 `{"ops": {"archive_airport_parking_statistics": {"config": {"max_batches": 60, "max_buckets": 2016, "busy_retries": 3}}}}`로
   한 번 실행한다(시간 예산 0 = 없음). 예상: 하루치 배치 약 2~3분 x 약 45일 = 약 1.5~2.5시간. 그동안 공항 수집은 대기열에서 기다리고 tick이
   합쳐져 **그 시간 공항 실시간 관측이 비는 것을 감수한다**(KAC 자료는 다시 받을 수 없다). 결과 metadata의 `stop_reason`이
   `no_new_rows`/`deferred`면 끝, `max_batches`·`time_budget`이면 남은 `oldest_pending_at`부터 다음 새벽에 같은 설정으로 한 번 더,
   `blocked`면 멈추고 검산 보류 원인을 본다. 공백을 줄이려면 `max_batches`를 15~20으로 나눠 며칠 새벽에 돌려도 결과는 같다.
+  backfill 동안 예상되는 부수 효과: 공항 run이 시작하지 못하므로 `COLLECTION_STALE_AFTER`가 지나면 `transport_worker_recovery` sensor가
+  매 tick `transport_worker_recovery.stalled` 정체 경보를 낸다(`backend/app/dagster/recovery.py`의 5분 trigger 정체 판정). 그 창에 돈
+  live E2E는 공항 신선도(20분)에서 실패한다. 둘 다 backfill이 끝나 공항 run이 돌면 풀린다 — 실행 전 관계자에게 알린다.
+  공항 schedule을 멈추면(STOPPED는 정체 판정에서 빠진다) 경보는 없지만 끝나고 되돌리는 단계가 늘어난다.
+- backfill 전까지 매일 run은 예산에 걸려 부분 완료 태그(관리 콘솔 "자료 확인 필요 · 부분 완료")와 경고를 남긴다 — 예상된 것이다.
+  따라잡은 뒤에도 그날 대기 시간이 전날보다 길면 하루 범위 밖 몇 분이 작은 둘째 배치가 되어 `time_budget`으로 끝날 수 있다. 이때
+  `oldest_pending_at`이 최근이면 정상이다.
 - 끝남(`stop_reason`): `no_new_rows`(따라잡음)·`deferred`(남은 가장 오래된 대상이 아직 늦은 수신 보류)는 녹색이다.
   `time_budget`·`max_batches`·`busy`로 멈추면 남은 보관분이 있다는 뜻이라 run은 성공이지만 **부분 완료 태그**
   (`kortravel/collection-outcome=partial`, 관리 콘솔 "자료 확인 필요 · 부분 완료")와 경고 로그(남은 `oldest_pending_at`)를 남긴다.
@@ -123,7 +130,7 @@ metadata는 이 scalar 필드만 허용하며 원문이나 provider 비밀값을
 매일이면 하루치 배치 하나(약 2~3분)가 240초 예산 안에 들어간다. 하루치 배치가 240초를 자주 넘으면 매일도 밀리기 시작한다.
 배치당 비용에는 "가장 오래된 미보관 행" 탐색(공항·전국 각 두 번)이 들어가고, 이 탐색은 보관한 이력에 비례해 늘어난다
 (원본 정리가 막혀 있으므로). backfill 뒤에도 매일 `time_budget`·부분 완료로 끝나고 `oldest_pending_at`이 앞으로 가지 않으면 예산이 쌓이는
-양을 따라가지 못하는 것이다 — 주기(예: 매일)나 탐색 시작점(연속 보관 완료 watermark)을 다시 정한다(tasks.md
+양을 따라가지 못하는 것이다 — 예산이나 탐색 시작점(연속 보관 완료 watermark)을 다시 정한다(tasks.md
 PARKING-ARCHIVE-SCHEDULE-20261124). 탐색이 수집 엔진의 문장 상한(60초)을 넘으면 배치가 예외로 끝나 run이 실패로 보인다.
 
 `blocked` 경보 경로: 검산 보류는 보류 상태 commit 뒤 run **실패**로 끝난다(마지막 배치 metadata + 합계). 하루 한 번이라 실패 run이

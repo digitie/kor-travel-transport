@@ -1614,7 +1614,7 @@ def archive_airport_parking_statistics(context) -> dict[str, Any]:
     context.add_output_metadata({**{key: value for key, value in result.items()
                                     if key in PARKING_ARCHIVE_METADATA_FIELDS}, **totals})
     if max_batches > 1 and totals["stop_reason"] in PARKING_ARCHIVE_BACKLOG_STOPS:
-        # 실패는 아니다(적재한 배치는 commit했다). 남은 보관분이 있다는 것을 부분 완료 태그와 경고로 보인다 — 매주 이러면
+        # 실패는 아니다(적재한 배치는 commit했다). 남은 보관분이 있다는 것을 부분 완료 태그와 경고로 보인다 — 매일 이러면
         # 수동 backfill 전이거나 예산이 쌓이는 양을 따라가지 못하는 것이다(docs/architecture/parking-retention.md).
         context.log.warning(
             f"주차 통계 보관을 {totals['stop_reason']}로 멈췄습니다(배치 {totals['batches']}개, 공항 버킷 "
