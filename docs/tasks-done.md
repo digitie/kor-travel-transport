@@ -1,3 +1,20 @@
+## 2026-11-29 — 공개 유가 시군구 통계 확인(FUEL-HISTORY-VERIFY)
+
+- [x] **FUEL-HISTORY-VERIFY / P1** — 2026-11-28 348048d 배포 뒤 공개 GET: 장기 추이 200·첫 날짜 2026-10-26(일별 기록 첫날, 33일) 통과.
+  시군구는 ZZZZ만 2.6~3.0→0.27초이고 실제 유종(B027·D047·K015)은 3~5초(TTFB) 그대로였다 — ZZZZ 확인 기준이 원인을 가렸다.
+  운영 읽기 전용 진단(Codex): SQL 92~96%·pool 10~35ms, EXPLAIN 3.5초인데 shared hit 351·인덱스 스캔 수 ms·상위 Sort→Unique 1.8초.
+  로컬 PG18 같은 문장은 2.3ms, JIT 강제 318ms(JIT 201ms) → 앱 연결 `jit=off`(PR JIT-OFF). 재배포 뒤 **실제 유종**
+  `/v1/transport/fuel/statistics?scope=sigungu&product_code=B027&include_history=false` TTFB 0.5초 안팎인지, backend `slow_request
+  route=/transport/fuel/statistics`가 사라지는지 확인한다. 여전하면 같은 진단 SQL의 EXPLAIN 끝 `JIT:` 절 유무를 본다.
+  2026-11-28 b96e40e(JIT-OFF) 배포 뒤 공개 GET 5회: 시군구 B027 1.40~1.77초·D047 1.02~1.48초·K015 0.87~1.32초, 시도 B027 0.17~0.24초.
+  JIT A/B(Codex): 계획 비용 약 204 < `jit_above_cost` 100000이라 `JIT:` 절 자체가 없다 — JIT 가설 기각. collation 진단에서 한글
+  `scope_key` 230개 정렬 노드가 기본 `en_US.utf8` 0.56~1.96초, `COLLATE "C"`는 쿼리 전체 43ms → PR FUEL-SIGUNGU-COLLATION. 배포 뒤 같은 공개 GET을 다시 잰다.
+  운영 collation 진단(2026-11-28, 직접 읽기 전용): 한글 키 정렬 기본 11.7초 대 C 0.44초로 원인 재확인. 다른 느린 유가 문장 2개는
+  진단 시점 0.14·0.43초 — 큰 평균의 원인(부하 겹침·캐시·generic plan)은 미확인([점검](audits/2026-11-28-hangul-collation.md#6-운영-결과2026-11-28-읽기-전용)).
+  **완료(2026-11-29)**: ea1c871d(#311 COLLATE "C") 배포 뒤 공개 GET 5회 — 시군구 B027 0.56~0.93초(첫 회 1.85초)·D047 0.51~0.67초·
+  K015 0.44~0.75초(중앙값 0.61·0.59·0.50초), 시도 0.23~0.63초. 기본 범주 "강원특별자치도 강릉시", 230개 코드포인트 순. 배포 뒤 backend
+  `slow_request route=/transport/fuel/statistics`는 2건(기동 직후 3.9초, 측정 첫 회 1.2초)뿐이다.
+
 ## 2026-11-28 — ADR 범위 정리(ADR-SCOPE)
 
 - [x] **ADR-SCOPE-1** — `docs/adr/README.md` 작성 기준·담는 것/담지 않는 것·개정 규칙·목록 정정, CLAUDE.md 운영 PG 16(#308 — 틀림, 실제 18.6이라 #311에서 정정).

@@ -1,3 +1,13 @@
+## 2026-11-29 — 공개 유가 시군구 통계 0.5초대 확인(FUEL-HISTORY-VERIFY 완료)
+
+- 시각은 UTC(측정 2026-11-29 23:15 UTC = 11-30 08:15 KST).
+
+- ea1c871d(#311) 배포 확인: 운영 backend 이미지 revision 라벨 ea1c871d, 컨테이너 코드에 `by_bytes`.
+- 공개 GET 5회(`include_history=false`): 시군구 B027 0.56~0.93초(첫 회 1.85초), D047 0.51~0.67초, K015 0.44~0.75초. 배포 전
+  0.9~1.8초, JIT-OFF 전 3~5초. 목록·기본 범주는 코드포인트(가나다)순이 됐다.
+- backend `slow_request`(배포 후 342건) 중 유가 통계는 2건(기동 직후·측정 첫 회). 대부분은 `/service/exports/fuel-stations`
+  285건(소요 최소 1.08·중앙 2.72·p90 4.62·최대 11.8초)이라 FUEL-STATIONS-EXPORT-SLOW로 남긴다.
+
 ## 2026-11-28 — 한글 collation 운영 진단(읽기 전용, 직접 실행)
 
 - WSL SSH로 Odroid 공용 instance(`kor-travel-shared-postgres`, 11000)에 붙어 `scripts/diagnostics/collation-hangul-readonly.sql`과
