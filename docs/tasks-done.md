@@ -1,3 +1,94 @@
+## 2026-11-30 — tasks.md 정리
+
+tasks.md의 열린 체크박스 163개를 판정했다(완료 31·폐기 43·유지 89 → 새 원장에서 묶어 줄임). 근거가 없으면 유지했다.
+옛 본문 원문은 [보관본](audits/2026-11-30-tasks-ledger-archive.md)에 있다. 한 줄 = ID/제목 — 판정 — 근거.
+
+이미 `[x]`였으나 tasks-done에 없던 항목(이동만):
+
+- [x] FUEL-HISTORY(장기 추이·0049·0050) — 완료 — #300 머지, 11-28 배포 뒤 FUEL-HISTORY-VERIFY(아래 11-29 절).
+- [x] FUEL-HISTORY-P2(PR #300 보류 P2) — 완료 — #302 머지. 남은 운영 확인은 tasks.md FUEL-HISTORY-P2-VERIFY.
+- [x] FUEL-HISTORY-PUBLIC-UI(공개 `/statistics`) — 완료 — #301 머지. 390px 확인은 tasks.md FUEL-HISTORY-PUBLIC-UI-VERIFY.
+- [x] FUEL-PUBLIC-MAP-RETRY-E2E·FUEL-PUBLIC-MAP-PRODUCT-LINK — 완료 — #303 머지(`e2e/public-fuel-isolation.ts`, `/?product=`).
+- [x] MAP-CALL-DEPLOY-HOLD — 완료 — 2026-11-25 소유자 해제, #292. Map 503 code 분류 확인은 tasks.md MAP-CALL-BASELINE에 붙였다.
+- [x] 2026-09~10 옛 `[x]` 항목(교통/유가 페이지 분리, Map Feature 레이아웃 반영, weather admin 경계 복제 등 T-042 하위 7개, T-043 저장소 준비,
+  VWorld `mapId` 대조·지도 엔진 되돌림 2026-10-09, "완료 조건" 10개) — 완료 — 원문 체크 그대로, 보관본 참고.
+
+열린 항목 판정(완료):
+
+- [x] POSTMERGE-REVIEW-20261124 — 완료 — #268 머지(2026-11-24), 남은 확인 항목 없음, 이후 배포(348048d~37ebfcf3)에 포함. #260 P1-3은 ALL-FAILED-IS-FAILURE-20261124.
+- [x] T-READ-TRN-01(요청 시간·SQL·CPU 로그/Server-Timing) — 완료 — #208 머지(11-17). 운영 `slow_request`·`export_request` 로그를 FUEL-STATIONS-EXPORT-SLOW 조사에서 실제로 썼다.
+- [x] T-PARKING-LINES-MERGE-20261113 — 완료 — #191 머지(2026-11-13).
+- [x] T-REFERENCE-ARTIFACT-CI-20261110 — 완료 — CI 42753661307(7a5d0c4) backend·frontend·transport-admin success, live-e2e skipped.
+- [x] T-COMMON-UI-20261111 + "공통 UI 통합(2026-11-11)" 중복 항목(2) — 완료 — #181 머지(11-11), 이후 Common UI 0.2.5·0.2.6(#249·#254) 채택.
+- [x] T-UI-FUEL-FEE-01 — 완료(확인 필요) — main 19dc35e4 "complete fuel brand history UI and airport parking fee rules"(2026-10-28). 375/1440 Firefox 원장은 따로 찾지 않았다.
+- [x] T-PARK-01(주차 수집→분석 단절 재현) — 완료 — #134 머지(f5f96ef)에서 current5/cache80 불일치 재현·복구, #196 공항 주차 수집·분석 갱신 복구.
+- [x] 이용 목적 중심 관리자 7~11번 수용 — 완료 — #127·#126 머지(10-24). 터미널 좌표는 tasks.md PORT-TERMINAL-COORDS.
+- [x] UI 선행 반영(2026-10-24, 관리자 웹 단독 배포) — 완료 — #127 머지, 이후 관리자 웹 배포(11-02 전체 PR 새 이미지 반영).
+- [x] 오피넷 뒤 Dagster 공통 개선(진행 로그 필터 공통화) — 완료(Transport 몫) — #310 Common 0.2.8, 관리 Dagster 실행 상세가 공통 오류 로그 필터를 쓴다. 다른 프로젝트 소비는 Common 몫.
+- [x] Map T2/T3 운영 수용 — 완료 — 10-23 PR112/114~118 머지(아래 2026-10-23 절), 11-09 MAP-REF-ENABLE-20261109 Map 호스트 200/304.
+- [x] Map service API 후속(T1 fuel 200) — 완료 — 운영 `/service/exports/fuel-stations` 소비 중(11-28~29 요청 n=342, FUEL-STATIONS-EXPORT-SLOW). T4는 tasks.md MAP-T4-PRICE-HISTORY-CONSUMER.
+- [x] 회수 sensor tick 예산·정체 경보·statement_timeout — 완료 — #100 머지(2026-10-21), 이후 모든 배포에 포함. 배포 뒤 `stall:null` 확인 기록은 없다.
+- [x] KRIC 도시철도 역 이름·코드 JSON 카탈로그·수동 연결 UI — 완료 — #99 머지(31942bf0).
+- [x] n150 배포 전 Dagster 작업 드레인 — 완료 — T-DEPLOY-02(아래 2026-11-30 절, `scripts/dagster-transport-quiesce.py`). 첫 실사용은 T-DEPLOY-02-FIRST-USE.
+- [x] 유가 마커 브랜드별 아이콘 — 완료 — `fuel-brand-icon.tsx`(19dc35e4)·공개 유가 가격 아이콘(journal 2026-11-23).
+- [x] 열차/도시철도 역 검색 combobox — 완료 — `rail-station-picker.tsx`·`filter-combobox.tsx`. 배편·버스·나머지는 tasks.md COMBOBOX-REST.
+- [x] T-TRN-01(배포 스크립트 개명·`--host` 필수) — 완료 — PR84 머지(10-17), `scripts/deploy-prod.sh`·`deploy-transport-admin-prod.sh`.
+- [x] T-TRN-05(compose 메모리·swap 한도) — 완료 — main compose `mem_limit == memswap_limit`, 11-30 DEPLOY-COMPOSE-DRIFT로 운영 512m·2560m·384m 확인. 값은 소유자 결정(MAP-CALL-OWNER).
+- [x] python-kric-api 구현 — 완료 — KRIC provider c006c8b(T-KRIC-GENERAL-SOURCE-20261109).
+- [x] KRIC 키 설정·live 검증 — 완료 — T-KRIC-GENERAL-LIVE-20261109.
+- [x] KRIC 48시간 보호 뒤 첫 시간표 적재·달력 — 완료 — T-RAIL-CATALOG-FILL-01(2026-11-02, 1108역×3: 저장 2357·자료 없음 967·미시도 0).
+- [x] T-RAIL-COVERAGE-01 — 완료 — 같은 T-RAIL-CATALOG-FILL-01 정산.
+- [x] npm audit Next.js/AVIF·sharp — 완료 — #124 Next.js 16.4.3(아래 2026-10-24 절).
+- [x] 공용 PostgreSQL app/Dagster DB·role provision — 완료 — 2026-09-28 "T-042 parking-radar 공용 DB 운영 확인", ADR-018.
+- [x] FastAPI in-process scheduler 끄기·Dagster 분리 — 완료 — ADR-018(Manager Dagster plane).
+- [x] KRIC XLSX 철도역·여객항구 기준정보 정기 job — 완료 — MAP-REF-ENABLE-20261109(철도 1108·항구 753 승인).
+- [x] Map/PinVi contract REST·항구 시간표 API — 완료 — 10-23 PR112/114~118, Map service exports T1~T5.
+- [x] VWorld `mapId` 대조 중복 미완 항목 — 완료 — 같은 절 `[x]`(2026-10-09 `feat/admin-map-maplibre-vworld-react`)와 중복.
+- [x] T-042 관리 UI Draft PR 머지 — 완료 — #46 머지(2026-09-28).
+
+열린 항목 판정(폐기):
+
+- T-READ-TRN-04(52만 행 재구성 간섭 측정) — 폐기 — 이력 재구성이 #281·#284(증분)·#295로 바뀌었다.
+- T-READ-PLAN-20261117(Map 계획 포인터) — 폐기 — 항목이 T-READ-TRN-01~03(#208)과 READ-1S로 옮겨졌다.
+- T-BUILD-ECOSYSTEM-20261113(B1~B6 수용 gate) — 폐기(확인 필요) — #187 머지, 이후 정상 이미지 빌드·Manager 배포(11-13 PR196, 11-28~11-30)와 #286 arm64 교차 빌드가 운영 경로다.
+- 0037 downgrade 보호 실행 검증(11-12) — 폐기 — T-DOWNGRADE-GUARDS-20261113과 중복.
+- 0037 downgrade 경합(11-12) — 폐기 — 같은 중복.
+- 11-12 "요청 21항목 진행" 묶음 — 폐기 — EvilCharts #189~#191 머지, NVMe는 ADR-014 운영, 나머지는 개별 task.
+- T-RELEASE-FULL-UI-01 — 폐기 — 11-02 전체 PR 새 이미지 반영·11-13 T-REPORTED-REGRESSIONS-DEPLOY-20261113(정규 수집·PC/모바일)으로 대체.
+- T-PARK-RET-CURRENT — 폐기 — PR161 CLOSED(#180으로 통합), 남은 범위는 T-PARK-RET-01.
+- 주차 보존 운영 backfill/coverage(10-28 무제목) — 폐기 — T-PARK-RET-01과 중복.
+- T-OPS-3F-CUTOVER·T-OPS-3F-PUBLIC35·T-OPS-3F-SMOKE·T-OPS-3F-ARM(4) — 폐기 — 10-28 3f cutover는 이후 배포(11-02, 11-10 PR177, 11-13 PR196, 11-28~30)로 대체. ARM 측정은 MAP-CALL-BASELINE.
+- T-REVIEW-10D-01 — 폐기 — 리뷰 통합 PR은 머지됐고 배포가 Manager `apply-core-candidate` 경로로 바뀌어 옛 rollback 조건 확인 대상이 아니다. 보류 결정 표는 OWNER-DECISIONS-20261027.
+- T-PARK-03 — 폐기 — DASHBOARD-STATS-OFFLOAD-20261124(사전집계·계산 thread)·ANALYTICS-REFRESH-ALERT-20261124로 대체.
+- T-DEPLOY-PREBUILT-01 — 폐기 — 정상 이미지 빌드(#187)·Manager 배포 경로로 대체.
+- T-DAGSTER-INSTANCE-01 — 폐기 — Odroid 수렴은 수용됐고 남은 "다른 호스트"는 퇴역한 n150.
+- T-PARK-02 — 폐기 — #196(공항 주차 수집·분석 갱신 복구)·11-24 DASHBOARD-STATS-OFFLOAD·PARKING-HISTORY-INCREMENTAL로 대체.
+- T-FUEL-02(7일 여러 유종 차트) — 폐기 — T-FUEL30(PR190, 30일·전체 유종 EvilCharts)으로 대체.
+- 오피넷 수집·저장 복구(10-24) — 폐기 — FUEL-RETRY-20261123(체크포인트 이어 하기)·T-OPINET-30으로 대체.
+- 수집 CPU/RAM 후속 — 폐기 — #155(소통 배치 조회)·#285(차이 기반 재대조)·11-30 메모리 상한으로 대체, PR93 CLOSED.
+- 통합 교통 통계 캐시 미적중(n150) — 폐기(확인 필요) — n150 측정, odroid 기준선은 MAP-CALL-BASELINE.
+- 대량 전체 주차 이력 부하 시 3초 초과 — 폐기 — PARKING-HISTORY-INCREMENTAL(#284)·HISTORY-DOUBLE-GZIP로 대체(e2e 3초 확인은 그쪽).
+- PR #52 배포 후 확인(배편 280회 상한, n150) — 폐기 — 배편은 VadaHub(T-VADAHUB-01, 10-25)로 바뀌었다.
+- Weather Dagster 정보 페이지 구조 반영 — 폐기(확인 필요) — 공통 관리자 셸 #220·Dagster 콘솔(11-15)로 대체.
+- KRIC 신청 목록·확장 조사 리뷰 — 폐기 — KRIC 구현·운영 완료(11-09).
+- KREX run13623 자연 회복 — 폐기 — 2026-09 단회 run, drain은 T-DEPLOY-02.
+- 통계 API 운영 지연·proxy timeout(9월, n150) — 폐기(확인 필요) — n150 측정, 기준선은 MAP-CALL-BASELINE.
+- T-041 n150 live E2E·shared DB cutover 뒤 머지 — 폐기 — n150 퇴역, 공용 DB는 ADR-018.
+- PR #44 머지 후 오피넷 수집 성공 확인 — 폐기 — 11-02 "성공 수집분의 유가 통계" 이후 정기 수집 운영.
+- 공용 PostgreSQL 09-28 내부 프로세스 종료 원인 — 폐기(확인 필요) — n150 시절 instance, 운영 PG 18.6으로 이전.
+- 일반철도 운행·버스터미널 좌표 연결 뒤 지도 확장 — 폐기 — 일반철도 시간표 #126, 터미널 좌표는 PORT-TERMINAL-COORDS.
+- 운영 호스트 UI 빌드 I/O 분리(n150) — 폐기 — #286 WSL arm64 교차 빌드·사전 빌드 이미지.
+- 9월 27일 오피넷 timeout 뒤 정기 수집 확인 — 폐기 — FUEL-RETRY-20261123로 대체.
+- 오피넷 PR #19 대기 정책 반영 — 폐기 — FUEL-RETRY-20261123에서 python-opinet-api 핀 갱신.
+- 휴게소 기준정보 3일 job n150 검증 — 폐기 — n150 퇴역, 휴게소 유가·먹거리 수집은 운영 중(FUEL-RETRY, #304).
+- transport deploy script stale middleware — 폐기 — 배포는 Manager 경로.
+- cAdvisor·Prometheus·Grafana 포트 전환 뒤 n150 배포 — 폐기 — n150 퇴역.
+- T-043 개명 브랜치 rebase·머지 — 폐기 — ADR-011로 `kor-travel-transport` 개명, n150 창 퇴역.
+- T-043 Manager `chore/retire-dedicated-postgres` — 폐기 — ADR-018 공용 PostgreSQL.
+- T-043 n150 cutover — 폐기 — n150 퇴역.
+- T-043 72시간 관찰 뒤 정리 — 폐기 — 같은 이유.
+- 초기 dashboard bootstrap 간헐 504(9월) — 폐기 — DASHBOARD-STATS-OFFLOAD-20261124로 대체.
+
 ## 2026-11-30 — 배포 전후 Transport pause·drain·restore 스크립트(T-DEPLOY-02)
 
 - [x] **T-DEPLOY-02** — 소유자 결정(2026-11-30): 배포 중 Transport instigator pause/restore·QUEUED drain을 스크립트로 옮긴다.
