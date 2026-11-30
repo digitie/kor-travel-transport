@@ -1,3 +1,23 @@
+## 2026-12-01 — 배포 뒤 확인 1차(읽기 전용)
+
+운영(Odroid, backend·code-server 이미지 2a55e08b, 11-30 12:51 UTC 시작)을 SSH 읽기 전용(Dagster GraphQL, PostgreSQL 로그,
+gateway 로그, 앱 DB read-only transaction)과 공개 GET으로 확인했다. 한 줄 = ID — 판정 — 근거.
+
+- [x] FUEL-PRUNE-BACKLOG-20261123 — 완료 — `fuel_statistics_points` 세대가 원천마다 1개(opinet 30,270행·휴게소 583행, 표 215 MB — 11-23 461 MB).
+  최근 유가 run 20개 모두 `fuel_statistics_cleanup=done`, 회당 약 3만 행 정리(11-24~25는 `budget_exhausted`로 밀린 분 정리).
+- [x] RECOVERY-SENSOR-STALL — 완료 — `transport_worker_recovery` tick 2,743개(11-17~11-30), 현재 cursor `stall:null`. 11-30에 두 번(04:27·08:59 UTC)
+  정체 추적이 시작됐다가 경보 전(900초) 풀렸다. daemon·code-server 로그 `transport_worker_recovery.stalled` 0줄. tick 실패 2건은 배포 중
+  `DagsterUserCodeUnreachableError`.
+- [x] FUEL-HISTORY-P2-VERIFY — 완료 — fuel gateway 로그(컨테이너 시작 뒤 약 2일)에 `limiting connections by zone "fuel_history` 0줄.
+- [x] HISTORY-DOUBLE-GZIP-20261124 — 완료 — 공개 `/api/backend/v1/parking/history?days=30`이 `Accept-Encoding: br, gzip`에 `content-encoding: gzip`
+  한 겹(1.46 MB → 한 번 풀면 JSON 27 MB, 1.35초). `full-history-encoding.spec.ts` 5개 모두 통과(브라우저 3초 기준 1.9초).
+  `live-dashboard.spec.ts`는 20개 중 18개 통과. 실패 2개는 압축과 무관한 신선도·`partial_success` 기준이라 tasks.md LIVE-E2E-FRESHNESS-20261201로 옮겼다.
+- 중간 확인(tasks.md 유지): COLLECTION-STATE-LOCK(Transport lock timeout 0, 12-05 재확인), INCIDENT-EMPTY-SET(Transport 쪽 끝, Map 확인만),
+  DAGSTER-RUNTIME-PRIORITY(`max_runtime` 0), FUEL-RETRY(재시도 run 미발생), REST-AREA-FOOD-DEPLOY(첫 성공 — smoke 추가는 이 PR),
+  PARKING-ARCHIVE-SCHEDULE(첫 run 결과 — 소유자 결정 필요).
+- EXPORT-SLOW-THRESHOLD(#314) 효과: 배포 뒤 약 10시간 `slow_request` 9줄(그중 fuel-stations 3). 같은 경로 gateway n=86, p50 2.49·p90 4.08·최대 6.93초 —
+  소비 형태는 그대로다(FUEL-STATIONS-EXPORT-SLOW의 Map 쪽 후속 유지).
+
 ## 2026-11-30 — tasks.md 정리
 
 tasks.md의 열린 체크박스 163개를 판정했다(완료 26·폐기 43·유지 94 → 새 원장에서 묶어 줄임). 근거가 없으면 유지했다.

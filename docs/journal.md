@@ -1,3 +1,15 @@
+## 2026-12-01 — 배포 뒤 확인 1차와 휴게소 음식 export smoke
+
+- 주차 보관 첫 정기 run(11-30 05:10 KST): 공용 대기열에서 31분 기다린 뒤 336초 실행, 배치 2개(하루치 1,469·896 버킷, 166·117초)에서
+  `time_budget`(240초)로 멈췄다. 남은 가장 오래된 대상 10-15. 매주 약 1.5일 적재로는 밀린 약 43일을 따라잡지 못하고 매주 약 5.5일씩 늘어난다 —
+  소유자 결정으로 넘겼다. 그 시간 공항 run은 433초 대기·253초 실행, tick 두 개(20:46·20:51 UTC)가 합쳐졌다.
+- PostgreSQL lock timeout 7일 6건은 모두 weather 표였다. Transport 0건.
+- 돌발 빈 집합은 8일 6건, export `EXPORT_EMPTY_SET` 0건. 돌발 export 503은 하루 약 8건(약 6%), 모두 `EXPORT_INCIDENTS_NOT_CURRENT` —
+  DNS 실패 등 직전 수집 실패로 `last_error`가 남은 5분 창이다.
+- 휴게소 음식 첫 성공(11-30 19:32 UTC, 표준 코드 586·메뉴 7,293)을 확인하고 `export_smoke.py` T1에 `/rest-area-food`를 넣었다.
+  smoke 시험의 경로 수 상수는 `T1_ROUTES` 길이에서 계산하게 바꿨다.
+- live E2E 20개 중 2개 실패(공항 관측 나이 5분 초과, 고속도로 `partial_success`)를 LIVE-E2E-FRESHNESS-20261201로 남겼다.
+
 ## 2026-11-30 — 배포 전후 Transport pause·drain·restore 스크립트(T-DEPLOY-02)
 
 - 소유자 결정: pause/restore·drain을 스크립트로 옮긴다. 관리자 UI 비밀번호는 바꾸지 않는다(T-SEC-UIPW-01 위험 수용으로 종료).
