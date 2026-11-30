@@ -19,10 +19,12 @@
     release의 `docker-compose.yml`·`docker-compose.shared.yml`·`transport.override.yml`과 맞춘다(`deployment.md`: 운영자는 Manager
     등록 overlay를 승인된 소스와 맞게 유지한다). 확인은 `docker inspect <c> --format '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1`
     (키 이름만)과 `--format '{{.HostConfig.Memory}}'`가 512m·2560m·384m인지. 호스트 앱 폴더 compose도 release와 맞춘다.
-  - **완료(2026-11-30)**: 08:58 UTC 재배포 뒤 읽기 전용 확인 — `HostConfig.Memory` backend 512m·code-server 2560m·frontend 384m,
+  - **완료(2026-11-30)**: 08:58 UTC 재배포(backend·code-server 재생성, frontend는 11-28 컨테이너 그대로 상한만 반영) 뒤 읽기 전용 확인 —
+    `HostConfig.Memory` backend 512m·code-server 2560m·frontend 384m,
     빠졌던 키 8개 모두 있음(키 이름만), backend 설정 `slow_export_threshold_ms=5000`·`slow_request_threshold_ms=1000`, 둘 다 healthy·재시작 0.
-    호스트 앱 폴더 `docker-compose.yml`·`docker-compose.shared.yml`(11-30 07:28)의 sha256이 main 6aefaa2d와 같다 — Odroid
-    `force-recreate` 금지를 풀었다. 남은 사소한 것: 앱 폴더 `.release-sha`는 아직 10-27 값(3f5160a0)이다.
+    호스트 앱 폴더 `docker-compose.yml`·`docker-compose.shared.yml`(11-30 07:28)의 sha256이 main 6aefaa2d와 같다. 재생성은
+    여전히 Manager stdin 렌더(`config_files=-`)이고 `.env.prod` 값은 대조하지 않았다 — 런북의 force-recreate 금지는 "Manager 경로가 기본,
+    호스트 compose 직접 재생성 절차는 없음"으로 완화했다. 남은 사소한 것: 앱 폴더 `.release-sha`는 아직 10-27 값(3f5160a0)이다.
 
 ## 2026-11-29 — 공개 유가 시군구 통계 확인(FUEL-HISTORY-VERIFY)
 

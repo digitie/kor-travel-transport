@@ -1,8 +1,9 @@
 ## 2026-11-30 — 운영 compose 정렬 확인(DEPLOY-COMPOSE-DRIFT 완료)
 
-- 배포 담당의 08:58 UTC 재배포 뒤 읽기 전용 확인: backend·code-server·frontend 메모리 상한이 main 값, 빠졌던 키 8개 존재(키 이름만),
+- 배포 담당의 08:58 UTC 재배포(backend·code-server 재생성, frontend는 재생성 없이 384m 반영) 뒤 읽기 전용 확인: backend·code-server·frontend 메모리 상한이 main 값, 빠졌던 키 8개 존재(키 이름만),
   backend 실제 설정 export 5000·화면 1000ms, healthy·재시작 0·최근 30분 에러 없음, 공개 health 3곳 200.
-- 호스트 앱 폴더 compose 두 파일의 sha256이 main과 같다 → 런북의 Odroid `force-recreate` 금지를 "재생성 전 호스트 compose 확인"으로 바꿨다.
+- 호스트 앱 폴더 compose 두 파일의 sha256이 main과 같다. 다만 재생성은 여전히 Manager stdin 렌더(`config_files=-`)이고
+  `.env.prod` 값은 보지 않았으므로, 런북의 금지는 "Manager `apply-core-candidate`가 기본, 호스트 compose 직접 재생성 절차는 없음"으로 완화했다(리뷰 반영).
 
 ## 2026-11-30 — 운영 compose 갱신 누락 확인(DEPLOY-COMPOSE-DRIFT)
 

@@ -9,8 +9,8 @@
 
 ## 현재 상태 — 2026-11-30 DEPLOY-COMPOSE-DRIFT 해소
 
-- 08:58 UTC 재배포 뒤 운영 컨테이너 메모리 상한(512m·2560m·384m)과 빠졌던 환경 키 8개가 main과 같다. 호스트 앱 폴더 compose도 main과
-  같아 Odroid `force-recreate` 금지를 풀었다(`.release-sha`만 10-27 값).
+- 08:58 UTC 재배포(frontend는 재생성 없이 상한만) 뒤 운영 컨테이너 메모리 상한(512m·2560m·384m)과 빠졌던 환경 키 8개가 main과 같다. 호스트 앱 폴더 compose도 main과
+  같다. 재생성은 계속 Manager stdin 렌더(`config_files=-`)라 런북 금지는 "Manager 경로가 기본"으로 완화했다(`.release-sha`만 10-27 값).
 - 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW 소비자 쪽 후속(Map 저장소), 하루 뒤 fuel-stations `slow_request` 비율 재확인.
 
 ## 현재 상태 — 2026-11-30 export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
