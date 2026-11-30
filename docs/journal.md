@@ -1,3 +1,12 @@
+## 2026-11-30 — 운영 compose 갱신 누락 확인(DEPLOY-COMPOSE-DRIFT)
+
+- #314(37ebfcf3) 배포 확인 중, backend 컨테이너에 `SLOW_*`·`PLACES_*` 환경 키가 없음을 발견했다(키 이름만 확인). 새 임계는 코드 기본값으로
+  동작한다(기동 뒤 fuel-stations 8.2초 → `slow_request`, 5초 미만 export → `export_request`).
+- 원인 조사: 컨테이너는 렌더된 compose를 stdin으로 받는다(`config_files=-`). 호스트 앱 폴더 compose는 10-27(3f5160a0)·11-21 상태다.
+  main 대비 backend 7개·code-server 1개 키가 없고, 호스트 파일에 없는 키 일부는 들어와 있어 렌더 원천은 배포 도구 쪽에서 확인해야 한다.
+  빠진 키는 코드 기본값과 같아 동작 차이는 없지만 `.env.prod` 조정이 듣지 않는다. 메모리 상한 0은 ADR-014 결정 11 미결 drift와 같다.
+- 기록: tasks DEPLOY-COMPOSE-DRIFT, 요청 로그 런북에 조정 전 `printenv` 확인 주의.
+
 ## 2026-11-30 — export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
 
 - FUEL-STATIONS-EXPORT-SLOW 조사: `/v1/service/exports/fuel-stations`는 배치 소비(매시 1건 + 하루 약 8번 24쪽 연속, 쪽당 500행 약

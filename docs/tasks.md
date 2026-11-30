@@ -1,3 +1,19 @@
+## 2026-11-30 — 운영 compose 갱신 누락(DEPLOY-COMPOSE-DRIFT)
+
+- [ ] **DEPLOY-COMPOSE-DRIFT / P2** — Odroid 운영 컨테이너가 main의 compose 환경을 받지 않는다(2026-11-30 읽기 전용 확인, 값은 보지 않고 키 이름만).
+  - 증거: backend·code-server 컨테이너(37ebfcf3, 2026-11-30 04:23 UTC 생성)의 compose 라벨 `config_files=-`(렌더된 설정을 stdin으로 받음).
+    앱 폴더 `/home/digitie/apps/kor-travel-transport`의 `docker-compose.shared.yml`은 2026-10-27(`.release-sha` 3f5160a0) 그대로이고
+    `docker-compose.yml`은 11-21에 따로 바뀌었다. main과 비교해 backend 환경에 `PLACES_MAX_RUNNING`·`PLACES_MAX_WAITING`·
+    `PLACES_DEADLINE_SECONDS`·`PLACES_ADMIN_RESERVED_RUNNING`·`PLACES_ADMIN_MAX_WAITING`·`SLOW_REQUEST_THRESHOLD_MS`·
+    `SLOW_EXPORT_THRESHOLD_MS`가, code-server에 `TRANSPORT_TRAFFIC_STATISTICS_REPAIR_HORIZON_HOURS`가 없다. 반대로 호스트 파일에 없는
+    `TRANSPORT_FUEL_MCP_ENABLED`·`PUBLIC_PARKING_*`는 컨테이너에 있다 — 렌더 원천이 호스트 파일만도, main만도 아니다(배포 도구 쪽 확인 필요).
+  - 영향: 빠진 키의 코드 기본값이 compose 기본값과 같아 지금 동작 차이는 없다. 대신 `.env.prod`에 값을 넣어도 컨테이너에 닿지 않아
+    런북의 조정 절차(동시 상한·느린 요청 임계)가 운영에서 듣지 않는다. 메모리 상한도 backend·code-server·frontend 모두 0(무제한)이다 —
+    ADR-014 결정 11의 미결 drift와 같은 현상이다.
+  - 할 일(배포 담당): 운영 배포가 렌더하는 compose 원천을 확인하고 release의 `docker-compose.yml`·`docker-compose.shared.yml`·
+    `transport.override.yml`을 쓰게 한다. 확인은 `docker inspect <c> --format '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1`로
+    키 이름만 본다. 메모리 상한을 실제로 걸지는 ADR-014 결정 11 소유자 결정을 따른다.
+
 ## 2026-11-29 — fuel-stations export 느린 요청(FUEL-STATIONS-EXPORT-SLOW)
 
 - [ ] **FUEL-STATIONS-EXPORT-SLOW / P2** — ea1c871d 배포 이후 backend `slow_request` 342건 중 285건이 `/service/exports/fuel-stations`다
