@@ -1,4 +1,4 @@
-"""Map 요청 프록시용 주유소 가격 등급·지역 비교·시군구 분포(T4, ADR-013).
+"""주유소 상세용 가격 등급·지역 비교·시군구 분포(T4, ADR-013). service export 토큰을 가진 소비자(Map, PinVi 직접 호출)가 쓴다.
 
 공개 `GET /v1/transport/fuel/price-distribution?station_id=`와 **같은 계산**(`price_distribution`)을 오피넷 자연키
 (`station_key` = uni_id, 가격 이력 export와 같은 키)로 부른다. 계산·등급 규칙·응답 모양을 다시 만들지 않는다 —
@@ -28,7 +28,9 @@ from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import ProblemCode, problem_body, unavailable
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import FuelStation, FuelStatisticsPoint, FuelStatisticsState
-from app.schemas import FuelPriceDistributionExport, FuelPriceDistributionResponse, ServiceExportMeta
+from app.schemas import (
+    ExportFuelStationSummary, FuelPriceDistributionExport, FuelPriceDistributionResponse, ServiceExportMeta,
+)
 from app.services.export_price_history import _response, history_statement_deadline, station_lookup_statement
 from app.services.fuel_price_distribution import OPINET, price_distribution
 from app.services.fuel_station_filters import FuelStationFilters
@@ -93,8 +95,10 @@ async def read_station_distribution(
     if session.bind.dialect.name == "postgresql":
         await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         await session.execute(text(f"SET LOCAL statement_timeout = {int(DISTRIBUTION_STATEMENT_TIMEOUT_MS)}"))
+    # 유니크 인덱스 1행 조회 하나로 비교에 쓸 지역과 시트 머리 요약(이름·상표·전산보고·품질인증)을 함께 읽는다.
     station = (await session.execute(station_lookup_statement(station_key).add_columns(
-        FuelStation.sido_value, FuelStation.sigungu_value))).one_or_none()
+        FuelStation.sido_value, FuelStation.sigungu_value, FuelStation.name, FuelStation.is_electronic,
+        FuelStation.is_kpetro))).one_or_none()
     if station is None:
         raise StationNotComparable(STATION_NOT_FOUND)
     if not station.sido_value or not station.sigungu_value:
@@ -124,7 +128,12 @@ async def read_station_distribution(
             source_status="stale" if now - generated_at > FUEL_STALE_AFTER else "ok",
             item_count=len(grades),
         ),
-        station_key=station_key, distribution=distribution,
+        station_key=station_key,
+        station=ExportFuelStationSummary(
+            name=station.name, brand_code=station.brand_code, brand_name=station.brand_name,
+            is_electronic=station.is_electronic, is_kpetro=station.is_kpetro,
+        ),
+        distribution=distribution,
     )
 
 
@@ -157,7 +166,10 @@ def build_price_distribution_router(get_db: Callable[..., AsyncIterator[AsyncSes
                         "그 밖의 값(소문자·빈 값 포함)은 422"),
         session: AsyncSession = Depends(get_db),
     ) -> Response:
-        """주유소 자연키의 유종별 시군구 등급과 고른 유종의 시군구·시도·전국 비교·시군구 가격 분포.
+        """주유소 자연키의 요약·유종별 시군구 등급과 고른 유종의 시군구·시도·전국 비교·시군구 가격 분포.
+
+        `station`은 같은 주유소 행에서 읽은 이름·상표·`is_electronic`(전산보고)·`is_kpetro`(품질인증)이다(주유소 export와
+        같은 뜻, 확인되지 않으면 null). 30일 차트는 같은 자연키의 `/price-history`로 받는다.
 
         `distribution`은 공개 `/v1/transport/fuel/price-distribution?station_id=` 응답과 같은 schema·같은 계산이다.
         `distribution.station.product_grades[]`는 파는 모든 유종의 같은 시군구 안 등급이고(고른 유종이 먼저),

@@ -1681,30 +1681,6 @@
             ],
             "title": "Is 24H"
           },
-          "is_electronic": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "오피넷 석유 거래상황 전산보고 주유소 표시(KPETRO_DP_YN). 원천에서 확인되지 않으면 null(가산 필드)",
-            "title": "Is Electronic"
-          },
-          "is_kpetro": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "한국석유관리원(KPETRO) 품질인증 프로그램 협약 표시(오피넷 KPETRO_YN). 원천에서 확인되지 않으면 null(가산 필드)",
-            "title": "Is Kpetro"
-          },
           "is_self": {
             "anyOf": [
               {
@@ -1796,6 +1772,66 @@
           "prices"
         ],
         "title": "ExportFuelStation",
+        "type": "object"
+      },
+      "ExportFuelStationSummary": {
+        "description": "상세 시트 머리용 주유소 요약. 필드 뜻은 주유소 export(`ExportFuelStation`)와 같다.",
+        "properties": {
+          "brand_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Code"
+          },
+          "brand_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Name"
+          },
+          "is_electronic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "오피넷 석유 거래상황 전산보고 주유소 표시(KPETRO_DP_YN). 원천에서 확인되지 않으면 null",
+            "title": "Is Electronic"
+          },
+          "is_kpetro": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "한국석유관리원(KPETRO) 품질인증 프로그램 협약 표시(오피넷 KPETRO_YN). 원천에서 확인되지 않으면 null",
+            "title": "Is Kpetro"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ExportFuelStationSummary",
         "type": "object"
       },
       "ExportHighwayIncident": {
@@ -4057,6 +4093,10 @@
             "$ref": "#/components/schemas/ServiceExportMeta",
             "description": "source_collected_at = 계산에 쓴 공개 유가 통계 세대(distribution.generated_at). source_status는 그 세대가 24시간을 넘으면 stale. item_count = distribution.station.product_grades 개수"
           },
+          "station": {
+            "$ref": "#/components/schemas/ExportFuelStationSummary",
+            "description": "같은 주유소 행 조회에서 읽은 요약(전산보고·품질인증 배지 포함)"
+          },
           "station_key": {
             "description": "요청한 오피넷 주유소 ID(uni_id)",
             "title": "Station Key",
@@ -4066,6 +4106,7 @@
         "required": [
           "meta",
           "station_key",
+          "station",
           "distribution"
         ],
         "title": "FuelPriceDistributionExport",
@@ -13893,7 +13934,7 @@
     },
     "/v1/service/exports/fuel-stations/{station_key}/price-distribution": {
       "get": {
-        "description": "주유소 자연키의 유종별 시군구 등급과 고른 유종의 시군구·시도·전국 비교·시군구 가격 분포.\n\n`distribution`은 공개 `/v1/transport/fuel/price-distribution?station_id=` 응답과 같은 schema·같은 계산이다.\n`distribution.station.product_grades[]`는 파는 모든 유종의 같은 시군구 안 등급이고(고른 유종이 먼저),\n`comparisons[]`(시군구·시도·전국)와 `sigungu`(histogram·quantiles)는 실제로 계산한 유종\n`distribution.product_code` 하나다. 표본이 `minimum_sample`(3) 미만인 범위는 `sufficient=false`, `grade=null`이고\n시군구 분포도 `sufficient=false`(그래프를 그리지 않는다)다 — 이것은 200이다. 명시한 유종을 팔지 않으면\n`station.sells_product=false`, `price=null`, `comparisons=[]`다.\n404 problem의 `code`: `STATION_NOT_FOUND`(모르는 자연키), `STATION_REGION_UNKNOWN`(지역 정보 없음),\n`STATION_NOT_PRICED`(현재 공개 세대에 가격 없음). 인증 실패 404에는 code가 없다. 공개 통계 세대가 없으면 503\n`EXPORT_NO_PUBLISHED_STATISTICS`, 문장 상한(12초) 초과는 503 `EXPORT_QUERY_TIMEOUT`이며 둘 다 `meta`가 없다.",
+        "description": "주유소 자연키의 요약·유종별 시군구 등급과 고른 유종의 시군구·시도·전국 비교·시군구 가격 분포.\n\n`station`은 같은 주유소 행에서 읽은 이름·상표·`is_electronic`(전산보고)·`is_kpetro`(품질인증)이다(주유소 export와\n같은 뜻, 확인되지 않으면 null). 30일 차트는 같은 자연키의 `/price-history`로 받는다.\n\n`distribution`은 공개 `/v1/transport/fuel/price-distribution?station_id=` 응답과 같은 schema·같은 계산이다.\n`distribution.station.product_grades[]`는 파는 모든 유종의 같은 시군구 안 등급이고(고른 유종이 먼저),\n`comparisons[]`(시군구·시도·전국)와 `sigungu`(histogram·quantiles)는 실제로 계산한 유종\n`distribution.product_code` 하나다. 표본이 `minimum_sample`(3) 미만인 범위는 `sufficient=false`, `grade=null`이고\n시군구 분포도 `sufficient=false`(그래프를 그리지 않는다)다 — 이것은 200이다. 명시한 유종을 팔지 않으면\n`station.sells_product=false`, `price=null`, `comparisons=[]`다.\n404 problem의 `code`: `STATION_NOT_FOUND`(모르는 자연키), `STATION_REGION_UNKNOWN`(지역 정보 없음),\n`STATION_NOT_PRICED`(현재 공개 세대에 가격 없음). 인증 실패 404에는 code가 없다. 공개 통계 세대가 없으면 503\n`EXPORT_NO_PUBLISHED_STATISTICS`, 문장 상한(12초) 초과는 503 `EXPORT_QUERY_TIMEOUT`이며 둘 다 `meta`가 없다.",
         "operationId": "price_distribution_export_v1_service_exports_fuel_stations__station_key__price_distribution_get",
         "parameters": [
           {

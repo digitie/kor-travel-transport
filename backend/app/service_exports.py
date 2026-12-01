@@ -168,8 +168,8 @@ _FUEL_STATION_COLUMNS = (
     FuelStation.id, FuelStation.source_station_id, FuelStation.source, FuelStation.name, FuelStation.brand_code,
     FuelStation.brand_name, FuelStation.phone, FuelStation.address, FuelStation.longitude, FuelStation.latitude,
     FuelStation.is_self, FuelStation.is_24h, FuelStation.has_carwash, FuelStation.has_maintenance,
-    FuelStation.has_cvs, FuelStation.is_electronic, FuelStation.is_kpetro, FuelStation.first_seen_at,
-    FuelStation.last_seen_at, _raw_text(FuelStation.raw_item_json),
+    FuelStation.has_cvs, FuelStation.first_seen_at, FuelStation.last_seen_at,
+    _raw_text(FuelStation.raw_item_json),
 )
 _FUEL_PRICE_COLUMNS = (
     FuelLatestPrice.fuel_station_id, FuelLatestPrice.product_code, FuelLatestPrice.price,
@@ -676,7 +676,6 @@ def _fuel_station_page(
         brand_code=row.brand_code, brand_name=row.brand_name, phone=row.phone, address=row.address,
         longitude=row.longitude, latitude=row.latitude, is_self=row.is_self, is_24h=row.is_24h,
         has_carwash=row.has_carwash, has_maintenance=row.has_maintenance, has_cvs=row.has_cvs,
-        is_electronic=row.is_electronic, is_kpetro=row.is_kpetro,
         first_seen_at=serialize_utc(row.first_seen_at), last_seen_at=serialize_utc(row.last_seen_at),
         prices=prices.get(row.id, []), admin=addresses.get(row.id), raw=_loads(row.raw_item_json),
     ) for row in page]

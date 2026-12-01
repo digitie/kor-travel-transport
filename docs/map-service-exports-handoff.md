@@ -72,9 +72,9 @@ limit은 전체 페이지 행수, cursor revision/만료는409다. 위 T2/T3의4
 휴게소 가격 이력은501이며 이력 표를 새로 만들지 않는다. Map의 기존 T4 query/parser와
 producer 응답 사이 호환 수정은 Map 소유 후속이다.
 
-2026-12-02: 같은 자연키로 유종별 등급·시군구/시도/전국 비교·시군구 분포를 주는
-`/fuel-stations/{station_key}/price-distribution`(T4)과 주유소 export item의 가산 nullable 필드
-`is_electronic`(전산보고)·`is_kpetro`(품질인증)를 더했다 — [가격 분포 계약](map-service-price-distribution.md).
+2026-12-02: 같은 자연키로 주유소 요약·유종별 등급·시군구/시도/전국 비교·시군구 분포를 주는
+`/fuel-stations/{station_key}/price-distribution`(T4)을 더했다. 첫 소비자는 PinVi 서버(직접 호출)이고 Map은 지금 쓰지
+않는다 — [주유소 상세 계약](service-fuel-station-detail.md).
 
 ## Map reader 처리 순서
 

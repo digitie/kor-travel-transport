@@ -5,11 +5,16 @@
   `price_distribution()`을 자연키(가격 이력과 같은 `station_lookup_statement`)로 부르고, 본문 `distribution`은 공개 schema 그대로다.
 - 유종은 하나만 고른다(`product_grades[]`가 이미 파는 모든 유종 등급을 담아 전 유종 반환은 비교·분포만 중복). 생략 시 B027, 휘발유를
   안 팔면 화면 유종 순서로 첫 판매 유종. 표본 부족은 200(`sufficient=false`, `grade=null`), 공개 세대 없음은 503 `EXPORT_NO_HISTORY`.
-- 주유소 export item에 `is_electronic`(전산보고)·`is_kpetro`(품질인증) nullable 가산 필드. 계약: `map-service-price-distribution.md`.
+- (첫 커밋의 일괄 주유소 export `is_electronic`·`is_kpetro` 가산 필드는 마지막에 뺐다 — 아래.) 계약: `service-fuel-station-detail.md`.
 - 적대 리뷰 2인(APPROVE_WITH_CHANGES) 반영: 유종 다섯 값 enum(그 밖·소문자·빈 값 422), 이 경로 전용 문장 상한 12초(→503
   `EXPORT_QUERY_TIMEOUT`, Map read timeout 30초 권장), 기본 유종을 계산 전에 골라 계산 1회, 세대 없음은 새 code
   `EXPORT_NO_PUBLISHED_STATISTICS`(meta 없음), 404에 `STATION_NOT_FOUND`·`STATION_REGION_UNKNOWN`·`STATION_NOT_PRICED` code,
   현재 세대 가격 없는 주유소는 200 빈 등급 대신 404 `STATION_NOT_PRICED`. 세대 교체 ETag·stale 시험 추가.
+- 소유자 결정: PinVi가 주유소 상세를 transport service export에 직접 부른다(Map 경유 아님). 가격 분포 응답에 최상위 `station`
+  요약(이름·상표·`is_electronic`·`is_kpetro`, 같은 행 조회)을 더해 가격 분포 1회 + 가격 이력 1회로 시트를 채운다. 계약 문서를
+  소비자 중립 이름 `service-fuel-station-detail.md`로 옮기고 가격 이력 사용법(최신순·`product` 선택·기본 30일)과 PinVi
+  allowlist·토큰 전제를 적었다. 공개 유가 API(12307)로 돌리는 안은 검토 뒤 버렸다 — 그 gateway 동시 상한은 브라우저용이고 fuel web과
+  나눠 쓴다. Map이 쓰지 않으므로 일괄 주유소 export의 `is_electronic`·`is_kpetro` 추가는 되돌렸다(배포 전이라 소비자 없음). 공개 경로·gateway 무변경.
 
 ## 2026-12-01 — 공개 유가 지역 칩 높이 32px
 

@@ -1616,12 +1616,6 @@ class ExportFuelStation(BaseModel):
     has_carwash: bool | None = None
     has_maintenance: bool | None = None
     has_cvs: bool | None = None
-    is_electronic: bool | None = Field(
-        default=None,
-        description="오피넷 석유 거래상황 전산보고 주유소 표시(KPETRO_DP_YN). 원천에서 확인되지 않으면 null(가산 필드)")
-    is_kpetro: bool | None = Field(
-        default=None,
-        description="한국석유관리원(KPETRO) 품질인증 프로그램 협약 표시(오피넷 KPETRO_YN). 원천에서 확인되지 않으면 null(가산 필드)")
     first_seen_at: datetime
     last_seen_at: datetime
     prices: list[ExportFuelPrice]
@@ -1814,6 +1808,18 @@ class FuelPriceHistoryExportPage(BaseModel):
     has_more: bool
 
 
+class ExportFuelStationSummary(BaseModel):
+    """상세 시트 머리용 주유소 요약. 필드 뜻은 주유소 export(`ExportFuelStation`)와 같다."""
+
+    name: str
+    brand_code: str | None = None
+    brand_name: str | None = None
+    is_electronic: bool | None = Field(
+        default=None, description="오피넷 석유 거래상황 전산보고 주유소 표시(KPETRO_DP_YN). 원천에서 확인되지 않으면 null")
+    is_kpetro: bool | None = Field(
+        default=None, description="한국석유관리원(KPETRO) 품질인증 프로그램 협약 표시(오피넷 KPETRO_YN). 원천에서 확인되지 않으면 null")
+
+
 class FuelPriceDistributionExport(BaseModel):
     """주유소 자연키의 가격 등급·지역 비교·시군구 분포(T4). `distribution`은 공개 가격 분포 응답과 같은 schema다."""
 
@@ -1821,6 +1827,7 @@ class FuelPriceDistributionExport(BaseModel):
         "source_collected_at = 계산에 쓴 공개 유가 통계 세대(distribution.generated_at). source_status는 그 세대가 "
         "24시간을 넘으면 stale. item_count = distribution.station.product_grades 개수"))
     station_key: str = Field(description="요청한 오피넷 주유소 ID(uni_id)")
+    station: ExportFuelStationSummary = Field(description="같은 주유소 행 조회에서 읽은 요약(전산보고·품질인증 배지 포함)")
     distribution: FuelPriceDistributionResponse = Field(description=(
         "공개 GET /v1/transport/fuel/price-distribution?station_id= 와 같은 계산(필터 없음). product_code는 실제로 "
         "계산한 유종이다"))

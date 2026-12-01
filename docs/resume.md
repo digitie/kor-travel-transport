@@ -9,9 +9,9 @@
 
 ## 현재 상태 — 2026-12-02 Map용 주유소 가격 등급·지역 비교 export
 
-- `/v1/service/exports/fuel-stations/{station_key}/price-distribution`(T4) + 주유소 export `is_electronic`·`is_kpetro`(가산).
-  계약 [map-service-price-distribution.md](map-service-price-distribution.md). migration·gateway(접두어 location 그대로)·frontend 없음.
-- 다음 한 작업: Draft PR·CI·적대 리뷰 2인 → backend 이미지 배포 → Map 쪽 프록시·PinVi 시트 소비(Map 소유).
+- `/v1/service/exports/fuel-stations/{station_key}/price-distribution`(T4, 주유소 요약 포함). 첫 소비자 PinVi 서버(직접).
+  계약 [service-fuel-station-detail.md](service-fuel-station-detail.md)(PinVi 직접 호출 포함). migration·gateway(접두어 location 그대로)·frontend 없음.
+- 다음 한 작업: PR #322 CI·머지 → backend 이미지 배포 → PinVi 서버 호출(allowlist·토큰 배포는 운영, 호출 구현은 PinVi 소유).
 
 ## 현재 상태 — 2026-12-01 주차 보관 적재 매일 실행
 

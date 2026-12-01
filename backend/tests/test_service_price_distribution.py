@@ -13,7 +13,9 @@ from app.services.export_price_distribution import EXPORT_PRODUCT_CODES, _fallba
 from app.services.fuel_price_distribution import MINIMUM_SAMPLE
 from app.services.fuel_statistics import _PRODUCT_ORDER, OPINET, publish_fuel_statistics
 from app.services.transport_collection import upsert_latest_fuel_prices
-from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
+from app.core.time_utils import now_utc
+from app.services.transport_collection import OPINET_SOURCE
+from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run, _set_state
 
 PATH = "/v1/service/exports/fuel-stations/{key}/price-distribution"
 PUBLIC = "/v1/transport/fuel/price-distribution"
@@ -41,7 +43,9 @@ async def _seed(session, stamp, *, publish: bool) -> None:
             id=station_id, source=OPINET, identity_key=f"station:U{station_id}", source_station_id=f"U{station_id}",
             name=f"주유소{station_id}", address=f"{sido_name} {sigungu_name}", query_level="sigungu", source_kinds=[],
             sido_value=sido, sido_name=sido_name, sigungu_value=sigungu, sigungu_name=sigungu_name,
-            longitude=127.0 + station_id / 1000, latitude=37.5, first_seen_at=stamp, last_seen_at=stamp))
+            longitude=127.0 + station_id / 1000, latitude=37.5, first_seen_at=stamp, last_seen_at=stamp,
+            **({"brand_code": "SKE", "brand_name": "SK에너지", "is_electronic": True, "is_kpetro": False}
+               if station_id == 104 else {})))
     await session.flush()
     await _seed_generation(session, stamp, publish=publish)
 
@@ -82,6 +86,12 @@ def test_export_matches_public_distribution_for_the_same_station(published):
     assert response.status_code == 200
     body = response.json()
     assert body["station_key"] == "U104"
+    # 시트 머리 요약: 같은 주유소 행. false(확인된 아님)와 null(미확인)을 구분한다.
+    assert body["station"] == {"name": "주유소104", "brand_code": "SKE", "brand_name": "SK에너지",
+                               "is_electronic": True, "is_kpetro": False}
+    unknown = published.get(PATH.format(key="U101"), headers=HEADERS).json()["station"]
+    assert unknown == {"name": "주유소101", "brand_code": None, "brand_name": None,
+                       "is_electronic": None, "is_kpetro": None}
     distribution = body["distribution"]
     # 같은 계산·같은 schema다(공개 경로는 내부 정수 id, export는 자연키로 찾는다).
     public = published.get(PUBLIC, params={"station_id": 104, "product_code": "B027"}).json()
@@ -239,3 +249,17 @@ def test_export_requires_service_token_and_allowed_peer(published):
     # 같은 토큰이라도 허용 대역 밖 peer는 경로 자체가 없다(lifespan은 이미 위 client가 열었다).
     remote = TestClient(published.app, client=("192.168.1.50", 40000))
     assert remote.get(path, headers=HEADERS).status_code == 404
+
+
+def test_sheet_flow_uses_the_same_uni_id_for_price_history(published):
+    """상세 시트 = 가격 분포 1회 + 가격 이력 1회. 둘 다 같은 오피넷 uni_id를 경로에 그대로 쓴다."""
+    # 가격 이력은 성공한 유가 수집 상태가 있어야 200이다(없으면 503 EXPORT_NO_HISTORY + meta).
+    _run(published, lambda session: _set_state(session, OPINET_SOURCE, last_success_at=now_utc()))
+    history = published.get("/v1/service/exports/fuel-stations/U104/price-history", headers=HEADERS)
+    assert history.status_code == 200
+    body = history.json()
+    assert body["station_key"] == "U104" and {row["product_code"] for row in body["items"]} == {"B027", "D047"}
+    assert body["items"] == sorted(body["items"], key=lambda row: row["observed_at"], reverse=True)
+    gasoline = published.get("/v1/service/exports/fuel-stations/U104/price-history", headers=HEADERS,
+                             params={"product": "B027"}).json()
+    assert [row["price"] for row in gasoline["items"]] == [1700]

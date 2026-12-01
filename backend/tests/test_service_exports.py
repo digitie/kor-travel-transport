@@ -165,7 +165,6 @@ def test_fuel_station_export_pages_stable_ids_with_latest_prices(export_client: 
                 name=f"주유소{index}", query_level="sigungu", sido_value="11", sido_name="서울",
                 sigungu_value="110", sigungu_name="종로", source_kinds=["station"], latitude=37.5,
                 longitude=127.0, first_seen_at=now, last_seen_at=now, raw_item_json={"UNI_ID": station_id},
-                is_electronic=(True, None, None)[index], is_kpetro=(False, None, None)[index],
             )
             session.add(station)
             await session.flush()
@@ -181,13 +180,10 @@ def test_fuel_station_export_pages_stable_ids_with_latest_prices(export_client: 
     assert [item["natural_key"] for item in first["items"]] == ["A0000001"]
     assert first["items"][0]["prices"][0] == {**first["items"][0]["prices"][0], "product_code": "B027", "price": 1700.0}
     assert first["items"][0]["raw"] == {"UNI_ID": "A0000001"}
-    # 전산보고(KPETRO_DP_YN)·품질인증(KPETRO_YN)은 가산 nullable 필드다. false와 미확인(null)을 구분한다.
-    assert (first["items"][0]["is_electronic"], first["items"][0]["is_kpetro"]) == (True, False)
     second = export_client.get("/v1/service/exports/fuel-stations",
                                params={"limit": 1, "cursor": first["next_cursor"]}, headers=HEADERS).json()
     # 안정 ID가 없는 행(fallback identity)은 자연키가 될 수 없어 내보내지 않는다.
     assert [item["natural_key"] for item in second["items"]] == ["A0000002"]
-    assert (second["items"][0]["is_electronic"], second["items"][0]["is_kpetro"]) == (None, None)
     assert second["has_more"] is False and second["next_cursor"] is None
     bad = export_client.get("/v1/service/exports/fuel-stations", params={"cursor": "abc"}, headers=HEADERS)
     assert bad.status_code == 422
