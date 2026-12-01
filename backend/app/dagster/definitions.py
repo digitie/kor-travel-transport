@@ -1460,20 +1460,22 @@ def airport_collection_job() -> None:
     prepare_reference_exports(collect_airport_parking())
 
 
-#: 주차 통계 보관 적재의 정기 실행(소유자 결정 2026-11-24: **적재만** 주 1회 자동, 정리·원본 삭제는 수동 유지 —
-#: `prune_parking_raw`는 계속 항상 거부). 매주 월요일 05:10 KST: 유가 브라우저 수집(00:00 시작, 보통 1~2시간·최대 3.5시간)과
+#: 주차 통계 보관 적재의 정기 실행(소유자 결정 2026-11-24: **적재만** 자동, 정리·원본 삭제는 수동 유지 —
+#: `prune_parking_raw`는 계속 항상 거부). 2026-12-01 소유자 결정으로 주 1회 → **매일**: 첫 주간 run(11-30)이 240초 예산에 약 1.5일만
+#: 적재해 매주 약 5.5일씩 밀렸다. 하루 새 분량은 배치 하나(약 2~3분)라 매일이면 예산 안에서 따라간다. 밀린 분량은 수동 backfill 한 번으로
+#: 따라잡는다(docs/architecture/parking-retention.md). 매일 05:10 KST: 유가 브라우저 수집(00:00 시작, 보통 1~2시간·최대 3.5시간)과
 #: 새벽 기준정보 job(02:30~04:45)이 끝난 뒤다. 늘 도는 것은 5분 공항·고속도로와 매시 정각 KRIC 시간표뿐이다.
-PARKING_ARCHIVE_SCHEDULE_CRON = "10 5 * * 1"
+PARKING_ARCHIVE_SCHEDULE_CRON = "10 5 * * *"
 #: 수동 실행 기본값(예전 동작: 배치 1개, 공항 버킷 144, busy면 바로 끝냄).
 PARKING_ARCHIVE_DEFAULT_BUCKETS = 144
-#: 정기 실행 설정. 하루 공항 수집은 2,016 버킷(공항 14곳 x 10분 144)이라 기본값(144)으로는 한 주 분량의 1/14도 못 한다.
+#: 정기 실행 설정. 하루 공항 수집은 2,016 버킷(공항 14곳 x 10분 144)이라 기본값(144)으로는 하루 분량도 못 한다.
 #: 배치 하나에 하루 범위를 끝내고(`max_buckets=2016` — 같은 하루를 144씩 나누면 배치마다 그날 기존 버킷을 다시 검산한다)
 #: 시간 예산 안에서 배치를 잇는다. busy(같은 lease를 HTTP 수동 수집 등이 쥠)는 짧게 몇 번만 다시 본다.
 PARKING_ARCHIVE_SCHEDULED_CONFIG = {"max_batches": 50, "max_buckets": 2016, "busy_retries": 3, "time_budget_seconds": 240}
 #: 정기 실행의 시간 예산(`time_budget_seconds`): 이 시간이 지나면 새 배치를 시작하지 않는다. 보관 job은 공항 수집과 같은
 #: run group(`parking`, 상한 1)이라 보관 run 동안 공항 run은 Dagster 대기열에서 기다린다 — 보통 5분 수집 한 주기 안에서 끝내
 #: 공항 run은 늦어지기만 한다. 예산은 배치의 **시작**만 막으므로, 배치 하나가 길면 run이 5분을 넘고 그 사이 공항 tick 하나가
-#: coalescing에 합쳐질 수 있다(주 1회 1~2 tick, 첫 run의 `max_batch_seconds`로 확인한다).
+#: coalescing에 합쳐질 수 있다(하루 1~2 tick — 11-30 첫 run의 `max_batch_seconds`는 166초).
 #: 수동 실행 기본값 0 = 예산 없음(실행 상한 `dagster/max_runtime`까지).
 PARKING_ARCHIVE_SCHEDULED_TIME_BUDGET_SECONDS = PARKING_ARCHIVE_SCHEDULED_CONFIG["time_budget_seconds"]
 #: lease 경합(`busy`) 뒤 다시 시도하는 간격(초).
@@ -1612,8 +1614,8 @@ def archive_airport_parking_statistics(context) -> dict[str, Any]:
     context.add_output_metadata({**{key: value for key, value in result.items()
                                     if key in PARKING_ARCHIVE_METADATA_FIELDS}, **totals})
     if max_batches > 1 and totals["stop_reason"] in PARKING_ARCHIVE_BACKLOG_STOPS:
-        # 실패는 아니다(적재한 배치는 commit했다). 남은 보관분이 있다는 것을 부분 완료 태그와 경고로 보인다 — 매주 이러면
-        # 주 1회 예산이 쌓이는 양을 따라가지 못하는 것이다(주기·예산을 다시 정한다, docs/architecture/parking-retention.md).
+        # 실패는 아니다(적재한 배치는 commit했다). 남은 보관분이 있다는 것을 부분 완료 태그와 경고로 보인다 — 매일 이러면
+        # 수동 backfill 전이거나 예산이 쌓이는 양을 따라가지 못하는 것이다(docs/architecture/parking-retention.md).
         context.log.warning(
             f"주차 통계 보관을 {totals['stop_reason']}로 멈췄습니다(배치 {totals['batches']}개, 공항 버킷 "
             f"{totals['total_archived_buckets']}·전국 {totals['total_global_buckets']}, 가장 긴 배치 "
@@ -1893,7 +1895,7 @@ definitions = Definitions(
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=airport_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=1), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=highway_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=3), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=fuel_collection_job, cron_schedule="0 */8 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        # 주차 통계 보관 적재만 주 1회(정리·원본 삭제는 수동). 설정·시각 근거는 `PARKING_ARCHIVE_*` 주석.
+        # 주차 통계 보관 적재만 매일(정리·원본 삭제는 수동). 설정·시각 근거는 `PARKING_ARCHIVE_*` 주석.
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=parking_statistics_archive_job,
                             cron_schedule=PARKING_ARCHIVE_SCHEDULE_CRON, execution_timezone="Asia/Seoul",
                             default_status=DefaultScheduleStatus.RUNNING,

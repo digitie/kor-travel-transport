@@ -32,13 +32,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.
-- [ ] **HISTORY-DOUBLE-GZIP-20261124 / P1** — 압축 부분은 12-01 통과(공개 30일 이력 `content-encoding: gzip` 한 겹,
-  `full-history-encoding.spec.ts` 5/5, 브라우저 1.9초). 남은 것: 원래 수용 조건인 `live-dashboard.spec.ts` 전체 통과 — 20개 중 2개 실패라
-  아래 LIVE-E2E-FRESHNESS-20261201 결정 뒤 다시 돌린다.
-- [ ] **LIVE-E2E-FRESHNESS-20261201 / P2 / Transport+소유자** — 12-01 운영 live E2E(`live-dashboard.spec.ts`) 20개 중 2개 실패:
-  ① 마지막 수집 run(`last_run`) 종료 나이 432.6초 > 300초 — 공개 collector-status 표본에서 관측 나이가 118~703초(5분 schedule이지만 run 약 3~4분 +
-  공용 대기열로 tick이 합쳐진다), ② 고속도로 run이 `partial_success`(격리, #263·#269에서 수용한 상태)로 끝났는데 spec은 `success`만
-  받아 15분을 기다린 뒤 실패. 결정: 관측 신선도 목표(5분 유지 → 수집 쪽 과제, 완화 → spec 수정)와 spec이 `partial_success`를 받을지.
 - [ ] **ISOLATION-FOLLOWUP-20261124 / P1** — #269. 관리 화면에서 격리만 있는 공항·고속도로가 "부분 성공(격리 N건)"으로 보이는지,
   같은 주차장이 계속 격리되는지.
 - [ ] **COLLECTION-PARTIAL-20261124 / P1** — #263. 격리 건수 metadata·실패율 운영 수용.
@@ -54,11 +47,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **COLLECTION-AUDIT-20261123-§2.5-P2 / P2** — #262. KAC 429 시 `airport_kac_quota.last_error`가 `HTTP 429: Retry-After Ns`이고
   그 전에는 KAC를 부르지 않는지, 휴게소 유가 run metadata의 `fuel_statistics_cleanup`·`fuel_statistics_pruned_rows`, 실패 시 경고 안내.
   유가(opinet) run metadata 두 키는 12-01 확인(최근 20 run 모두 기록).
-- [ ] **PARKING-ARCHIVE-SCHEDULE-20261124 / P2 / 소유자 결정** — 첫 정기 run(11-30 05:10 KST) 결과 매주 부분 완료가 확정적이라
-  주기·예산 결정이 필요하다(아래 tasks-done 12-01). 배치 2개(하루치씩, 166·117초), `stop_reason=time_budget`, 남은 가장 오래된 대상
-  10-15 — 밀린 양 약 43일인데 주 1회 약 1.5일만 적재해 매주 약 5.5일씩 늘어난다. 선택지: ① 조용한 시간에 수동 일괄 적재(lease·예산
-  없이) 뒤 매일 실행, ② 매일 실행만(주 약 10.5일 적재 − 새 자료 7일 = 주 약 3.5일 회수, 43일을 따라잡는 데 약 12주 — 결정 전까지 밀린 양은 계속 는다), ③ 예산 확대(공항 run이 그만큼 대기). 추천 ①.
-  [parking-retention](architecture/parking-retention.md). 후속 경보·원본 정리 자동화는 소유자·Manager.
+- [ ] **PARKING-ARCHIVE-BACKFILL-20261201 / P2 / 운영 담당** — 소유자 결정(12-01): 밀린 보관분(10-15부터, 12-01 기준 약 45일)을 새벽에 1회 수동 backfill하고
+  정기 적재는 매일(05:10 KST, #320)로 바꾼다. 실행 설정·예상 시간(약 1.5~2.5시간, 그동안 공항 실시간 관측 공백 감수)·결과 판정은
+  [parking-retention](architecture/parking-retention.md) "1회 수동 backfill". 수용: 그 run의 `stop_reason`이 `no_new_rows`/`deferred`, 이후 1주 동안 매일 run의
+  `oldest_pending_at`(없으면 따라잡음)이 그날 기준 약 3일 안에 머무는지 — 대기 시간 차이로 작은 둘째 배치가 생겨 `time_budget`·부분 완료로
+  끝나는 날은 남은 양이 없으면 정상이다. backfill 전까지 매일 run은 부분 완료 태그·경고를 남긴다(예상된 것). 후속 경보·원본 정리 자동화는 소유자·Manager.
 - [ ] **ANALYTICS-REFRESH-ALERT-20261124 / P2** — #283 배포 뒤 확인(공항 run 태그·metadata, 관리 홈 경보, providers
   `airport_analytics_cache.alerting`). Manager 경보 규칙은 아래 Manager 의존 항목.
 - [ ] **FUEL-HISTORY-PUBLIC-UI-VERIFY / P2** — 1440px는 11-28 통과. 남은 것: https://fuel.digitie.mywire.org/statistics 390px에서
@@ -97,7 +90,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   - [ ] (선택) 쪽 ETag/304. 가격이 수집 밖(refresh)에서도 바뀌므로 기준 설계가 먼저다.
 - [ ] **T-DEPLOY-03 / P2 / Manager** — code-server 정본 포트 14005→12306 정리(옛 T-DEPLOY-02 후반). Manager의 odroid override 소비 확인 뒤.
 - [ ] **ANALYTICS-REFRESH-ALERT-MANAGER / P2 / Manager** — `cache_refresh_failed`·lock 경합 건너뜀 경보 규칙(run 태그 또는 providers 필드를
-  읽기), PARKING-ARCHIVE `blocked` 경보(주 1회 schedule은 `schedule_no_success`가 하루 뒤 풀림)와 해소 절차.
+  읽기), PARKING-ARCHIVE `blocked` 경보(12-01부터 매일 schedule — `schedule_no_success`가 다음 성공까지 남는다)와 해소 절차.
 - [ ] **MAP-CALL-FOLLOWUPS-PER-CLIENT / P2 / 운영자(OPNsense)** — 공개 places per-client 제한은 운영 확인 선행(코드 보류). 확인 3가지:
   ① HAProxy `transport-api.`·`fuel-api.`의 `option forwardfor`·XFF 제거·`send-proxy`, ② gateway peer가 `192.168.1.1`·`127.0.0.1`뿐인지,
   ③ XFF 없는 `192.168.1.1` 트래픽 없음. 셋 다 맞으면 places location 안에만 `real_ip`+IP별 `limit_conn`(server 단위 금지 — `/mcp`·
@@ -139,7 +132,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   `features/places`의 `fuel_regions`.
 - [ ] **READ-1S / P2** — 저장 데이터 API 1초 목표(무제한 주차 이력만 3초): 유가 목록·지도 최대 `limit`, 유종 필터, 주차 통합 분석·30일 이력·
   90일 시계열의 odroid 냉·온 측정. 초과 경로는 원인 분석 없이 완료하지 않는다. T-READ-TRN-02와 한 작업.
-- [ ] **T-PARK-RET-01 / P2** — 주차 원본 48시간·통계 영구. 지금은 적재만 주 1회, prune OFF·운영 삭제 0. reader 전환(분석/전망/현재/Map export),
+- [ ] **T-PARK-RET-01 / P2** — 주차 원본 48시간·통계 영구. 지금은 적재만 매일(12-01부터), prune OFF·운영 삭제 0. reader 전환(분석/전망/현재/Map export),
   raw 48h·커서·해상도·coverage, 검산 후 bounded prune·자연 실행 수용 전에는 완료로 옮기지 않는다.
   [설계](architecture/parking-retention.md), [검증 원장](reports/2026-10-27-parking-statistics-archive.md),
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).
