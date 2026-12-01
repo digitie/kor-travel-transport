@@ -26,6 +26,9 @@ class ProblemCode(StrEnum):
     EXPORT_SOURCE_NOT_CURRENT = "EXPORT_SOURCE_NOT_CURRENT"
     #: 근거 수집이 한 번도 성공하지 않았다(T2/T3는 설정에 활성인 scope의 승인 head가 아직 없다).
     EXPORT_NO_HISTORY = "EXPORT_NO_HISTORY"
+    #: T4 가격 분포: 공개 유가 통계 세대(`fuel_statistics_states`)가 아직 없다. 수집 이력 없음(`EXPORT_NO_HISTORY`, T4 가격
+    #: 이력 503은 meta를 싣는다)과 달리 meta가 없다. 다음 수집 뒤 공개가 끝나면 풀린다.
+    EXPORT_NO_PUBLISHED_STATISTICS = "EXPORT_NO_PUBLISHED_STATISTICS"
     #: 고속도로 돌발 활성 집합이 "지금"이 아니다(마지막 시도 실패·30분 초과). #265 뒤 0건 수집도 실패(last_error)로
     #: 남으므로 0건은 대부분 이 code로 나온다.
     EXPORT_INCIDENTS_NOT_CURRENT = "EXPORT_INCIDENTS_NOT_CURRENT"
@@ -59,6 +62,7 @@ class ProblemCode(StrEnum):
 RETRY_AFTER_SECONDS: dict[ProblemCode, int] = {
     ProblemCode.EXPORT_SOURCE_NOT_CURRENT: 1800,
     ProblemCode.EXPORT_NO_HISTORY: 3600,
+    ProblemCode.EXPORT_NO_PUBLISHED_STATISTICS: 3600,
     ProblemCode.EXPORT_INCIDENTS_NOT_CURRENT: 300,
     ProblemCode.EXPORT_EMPTY_SET: 300,
     ProblemCode.EXPORT_BUSY: 10,
