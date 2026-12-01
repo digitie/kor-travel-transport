@@ -6,6 +6,10 @@
 - 유종은 하나만 고른다(`product_grades[]`가 이미 파는 모든 유종 등급을 담아 전 유종 반환은 비교·분포만 중복). 생략 시 B027, 휘발유를
   안 팔면 화면 유종 순서로 첫 판매 유종. 표본 부족은 200(`sufficient=false`, `grade=null`), 공개 세대 없음은 503 `EXPORT_NO_HISTORY`.
 - 주유소 export item에 `is_electronic`(전산보고)·`is_kpetro`(품질인증) nullable 가산 필드. 계약: `map-service-price-distribution.md`.
+- 적대 리뷰 2인(APPROVE_WITH_CHANGES) 반영: 유종 다섯 값 enum(그 밖·소문자·빈 값 422), 이 경로 전용 문장 상한 12초(→503
+  `EXPORT_QUERY_TIMEOUT`, Map read timeout 30초 권장), 기본 유종을 계산 전에 골라 계산 1회, 세대 없음은 새 code
+  `EXPORT_NO_PUBLISHED_STATISTICS`(meta 없음), 404에 `STATION_NOT_FOUND`·`STATION_REGION_UNKNOWN`·`STATION_NOT_PRICED` code,
+  현재 세대 가격 없는 주유소는 200 빈 등급 대신 404 `STATION_NOT_PRICED`. 세대 교체 ETag·stale 시험 추가.
 
 ## 2026-12-01 — 공개 유가 지역 칩 높이 32px
 

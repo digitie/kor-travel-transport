@@ -1,16 +1,17 @@
 """T4 가격 분포 export: 자연키로 공개 가격 분포 계산을 그대로 내고, 인증·404·표본 부족·세대 없음을 가른다."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.models import FuelPriceSnapshot, FuelStation
-from app.services.export_price_distribution import _fallback_product
+from app.services import export_price_distribution
+from app.services.export_price_distribution import EXPORT_PRODUCT_CODES, _fallback_product
 from app.services.fuel_price_distribution import MINIMUM_SAMPLE
-from app.services.fuel_statistics import OPINET, publish_fuel_statistics
+from app.services.fuel_statistics import _PRODUCT_ORDER, OPINET, publish_fuel_statistics
 from app.services.transport_collection import upsert_latest_fuel_prices
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
 
@@ -29,6 +30,8 @@ STATIONS = [
     # 휘발유를 팔지 않는 주유소(경유만).
     (108, "01", "서울", "0101", "종로구", {"D047": 1450}),
     (109, "15", "충북", "1501", "옥천군", {"B027": 1500}),
+    # 현재 공개 세대에 가격이 없는 주유소(폐업·미수집).
+    (110, "01", "서울", "0101", "종로구", {}),
 ]
 
 
@@ -39,10 +42,17 @@ async def _seed(session, stamp, *, publish: bool) -> None:
             name=f"주유소{station_id}", address=f"{sido_name} {sigungu_name}", query_level="sigungu", source_kinds=[],
             sido_value=sido, sido_name=sido_name, sigungu_value=sigungu, sigungu_name=sigungu_name,
             longitude=127.0 + station_id / 1000, latitude=37.5, first_seen_at=stamp, last_seen_at=stamp))
-        await session.flush()
+    await session.flush()
+    await _seed_generation(session, stamp, publish=publish)
+
+
+async def _seed_generation(session, stamp, *, publish: bool = True, overrides: dict | None = None) -> None:
+    """모든 주유소의 한 수집 세대 가격(overrides로 (id, 유종) 가격을 바꾼다)과 그 공개."""
+    for station_id, *_, prices in STATIONS:
         for product, price in prices.items():
             session.add(FuelPriceSnapshot(fuel_station_id=station_id, source=OPINET, product_code=product,
-                                          price=price, observed_at=stamp, collected_at=stamp))
+                                          price=(overrides or {}).get((station_id, product), price),
+                                          observed_at=stamp, collected_at=stamp))
     await session.flush()
     await upsert_latest_fuel_prices(session, collected_at=stamp)
     if publish:
@@ -136,23 +146,88 @@ def test_export_etag_revalidates_and_gzip(published):
     assert zipped.json()["distribution"] == first.json()["distribution"]
 
 
-def test_export_unknown_station_key_is_404_problem(published):
-    response = published.get(PATH.format(key="NO-SUCH"), headers=HEADERS)
+def _not_found(response, code):
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/problem+json")
-    assert response.json()["detail"] == "주유소 자연키를 찾을 수 없습니다."
+    assert response.headers["cache-control"] == "private, no-cache"
+    assert response.json()["code"] == code
+    return response.json()
 
 
-@pytest.mark.parametrize("params", [{"product_code": ""}, {"product_code": "x" * 21}])
-def test_export_invalid_product_is_422(published, params):
-    assert published.get(PATH.format(key="U104"), headers=HEADERS, params=params).status_code == 422
+def test_export_unknown_station_key_is_coded_404(published):
+    body = _not_found(published.get(PATH.format(key="NO-SUCH"), headers=HEADERS), "STATION_NOT_FOUND")
+    assert body["detail"] == "주유소 자연키를 찾을 수 없습니다."
+
+
+def test_export_station_without_region_is_a_distinct_404(published):
+    from sqlalchemy import update
+
+    async def clear(session):
+        await session.execute(update(FuelStation).where(FuelStation.id == 104).values(sigungu_value=""))
+    _run(published, clear)
+    _not_found(published.get(PATH.format(key="U104"), headers=HEADERS), "STATION_REGION_UNKNOWN")
+
+
+@pytest.mark.parametrize("params", [{}, {"product_code": "B027"}])
+def test_export_station_without_current_prices_is_404_not_an_empty_grade(published, params):
+    """폐업·이번 세대 미수집 주유소는 캐시될 200 "등급 없음" 대신 404 STATION_NOT_PRICED다."""
+    _not_found(published.get(PATH.format(key="U110"), headers=HEADERS, params=params), "STATION_NOT_PRICED")
+
+
+@pytest.mark.parametrize("value", ["", "   ", "b027", "B099", "x" * 21, " B027"])
+def test_export_rejects_unknown_blank_and_lowercase_products(published, value):
+    """다섯 유종 밖(빈 값·공백·소문자 포함)은 422다. 빈 값을 생략으로 보지 않는다 — 기본 유종은 매개변수를 빼서 받는다."""
+    response = published.get(PATH.format(key="U104"), headers=HEADERS, params={"product_code": value})
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+def test_export_product_codes_match_screen_order():
+    assert set(EXPORT_PRODUCT_CODES) == set(_PRODUCT_ORDER)
+
+
+def test_export_default_fuel_is_chosen_before_a_single_computation(published, monkeypatch):
+    calls = []
+    original = export_price_distribution.price_distribution
+
+    async def counted(session, **kwargs):
+        calls.append(kwargs["product_code"])
+        return await original(session, **kwargs)
+    monkeypatch.setattr(export_price_distribution, "price_distribution", counted)
+    assert published.get(PATH.format(key="U108"), headers=HEADERS).status_code == 200
+    assert published.get(PATH.format(key="U104"), headers=HEADERS).status_code == 200
+    assert calls == ["D047", "B027"]
+
+
+def test_export_etag_changes_with_a_new_published_generation(published):
+    first = published.get(PATH.format(key="U104"), headers=HEADERS)
+    later = datetime.fromisoformat(first.json()["distribution"]["generated_at"]) + timedelta(minutes=5)
+    _run(published, lambda session: _seed_generation(session, later, overrides={(104, "B027"): 1650}))
+    renewed = published.get(PATH.format(key="U104"), headers={**HEADERS, "If-None-Match": first.headers["etag"]})
+    assert renewed.status_code == 200 and renewed.headers["etag"] != first.headers["etag"]
+    body = renewed.json()
+    assert datetime.fromisoformat(body["distribution"]["generated_at"]) == later
+    assert body["distribution"]["station"]["price"] == 1650
+    assert published.get(PATH.format(key="U104"), headers={
+        **HEADERS, "If-None-Match": renewed.headers["etag"]}).status_code == 304
+
+
+def test_export_marks_an_old_generation_stale(published, monkeypatch):
+    fresh = published.get(PATH.format(key="U104"), headers=HEADERS)
+    assert fresh.json()["meta"]["source_status"] == "ok"
+    monkeypatch.setattr(export_price_distribution, "now_utc", lambda: datetime.now(timezone.utc) + timedelta(hours=25))
+    stale = published.get(PATH.format(key="U104"), headers={**HEADERS, "If-None-Match": fresh.headers["etag"]})
+    # 상태 변화는 304로 숨기지 않는다.
+    assert stale.status_code == 200 and stale.json()["meta"]["source_status"] == "stale"
+    assert stale.json()["distribution"] == fresh.json()["distribution"]
 
 
 def test_export_without_a_published_generation_is_coded_503(unpublished):
     response = unpublished.get(PATH.format(key="U104"), headers=HEADERS)
     assert response.status_code == 503
     body = response.json()
-    assert body["code"] == "EXPORT_NO_HISTORY" and body["detail"] == "공개된 유가 통계 세대가 없습니다."
+    assert body["code"] == "EXPORT_NO_PUBLISHED_STATISTICS" and body["detail"] == "공개된 유가 통계 세대가 없습니다."
+    assert "meta" not in body and response.headers["retry-after"] == "3600"
     assert int(response.headers["retry-after"]) >= 1
     assert "etag" not in response.headers
 

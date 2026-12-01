@@ -8884,7 +8884,7 @@
       "ProblemDetails": {
         "properties": {
           "code": {
-            "description": "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·EXPORT_NO_HISTORY·EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·TRANSIENT_DB이며 Retry-After(초) 헤더를 함께 준다.",
+            "description": "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·TRANSIENT_DB이며 Retry-After(초) 헤더를 함께 준다.",
             "pattern": "^[A-Z][A-Z0-9_]*$",
             "type": "string"
           },
@@ -13893,7 +13893,7 @@
     },
     "/v1/service/exports/fuel-stations/{station_key}/price-distribution": {
       "get": {
-        "description": "주유소 자연키의 유종별 시군구 등급과 고른 유종의 시군구·시도·전국 비교·시군구 가격 분포.\n\n`distribution`은 공개 `/v1/transport/fuel/price-distribution?station_id=` 응답과 같은 schema·같은 계산이다.\n`distribution.station.product_grades[]`는 파는 모든 유종의 같은 시군구 안 등급이고(고른 유종이 먼저),\n`comparisons[]`(시군구·시도·전국)와 `sigungu`(histogram·quantiles)는 실제로 계산한 유종\n`distribution.product_code` 하나다. 표본이 `minimum_sample`(3) 미만인 범위는 `sufficient=false`, `grade=null`이고\n시군구 분포도 `sufficient=false`(그래프를 그리지 않는다)다 — 이것은 200이다. 고른 유종을 팔지 않으면\n`station.sells_product=false`, `price=null`, `comparisons=[]`다.\n모르는 자연키·지역 정보 없는 주유소는 404, 공개 통계 세대가 아직 없으면 503 `EXPORT_NO_HISTORY`다.",
+        "description": "주유소 자연키의 유종별 시군구 등급과 고른 유종의 시군구·시도·전국 비교·시군구 가격 분포.\n\n`distribution`은 공개 `/v1/transport/fuel/price-distribution?station_id=` 응답과 같은 schema·같은 계산이다.\n`distribution.station.product_grades[]`는 파는 모든 유종의 같은 시군구 안 등급이고(고른 유종이 먼저),\n`comparisons[]`(시군구·시도·전국)와 `sigungu`(histogram·quantiles)는 실제로 계산한 유종\n`distribution.product_code` 하나다. 표본이 `minimum_sample`(3) 미만인 범위는 `sufficient=false`, `grade=null`이고\n시군구 분포도 `sufficient=false`(그래프를 그리지 않는다)다 — 이것은 200이다. 명시한 유종을 팔지 않으면\n`station.sells_product=false`, `price=null`, `comparisons=[]`다.\n404 problem의 `code`: `STATION_NOT_FOUND`(모르는 자연키), `STATION_REGION_UNKNOWN`(지역 정보 없음),\n`STATION_NOT_PRICED`(현재 공개 세대에 가격 없음). 인증 실패 404에는 code가 없다. 공개 통계 세대가 없으면 503\n`EXPORT_NO_PUBLISHED_STATISTICS`, 문장 상한(12초) 초과는 503 `EXPORT_QUERY_TIMEOUT`이며 둘 다 `meta`가 없다.",
         "operationId": "price_distribution_export_v1_service_exports_fuel_stations__station_key__price_distribution_get",
         "parameters": [
           {
@@ -13910,22 +13910,27 @@
             }
           },
           {
-            "description": "비교·분포를 계산할 유종 하나(B027 휘발유, D047 경유, B034 고급휘발유, K015 LPG, C004 등유). 생략하면 B027, 휘발유를 팔지 않으면 경유→고급휘발유→LPG→등유 순으로 처음 파는 유종",
+            "description": "비교·분포를 계산할 유종 하나(B027 휘발유, D047 경유, B034 고급휘발유, K015 LPG, C004 등유). 생략하면 B027, 휘발유를 팔지 않으면 경유→고급휘발유→LPG→등유 순으로 처음 파는 유종. 그 밖의 값(소문자·빈 값 포함)은 422",
             "in": "query",
             "name": "product_code",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 20,
-                  "minLength": 1,
+                  "enum": [
+                    "B027",
+                    "D047",
+                    "B034",
+                    "K015",
+                    "C004"
+                  ],
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "비교·분포를 계산할 유종 하나(B027 휘발유, D047 경유, B034 고급휘발유, K015 LPG, C004 등유). 생략하면 B027, 휘발유를 팔지 않으면 경유→고급휘발유→LPG→등유 순으로 처음 파는 유종",
+              "description": "비교·분포를 계산할 유종 하나(B027 휘발유, D047 경유, B034 고급휘발유, K015 LPG, C004 등유). 생략하면 B027, 휘발유를 팔지 않으면 경유→고급휘발유→LPG→등유 순으로 처음 파는 유종. 그 밖의 값(소문자·빈 값 포함)은 422",
               "title": "Product Code"
             }
           }
@@ -13956,7 +13961,7 @@
             }
           },
           "304": {
-            "description": "공개 세대·계산 결과가 동일함"
+            "description": "공개 세대·계산 결과가 동일함(계산은 매번 한다)"
           },
           "404": {
             "content": {

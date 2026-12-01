@@ -873,7 +873,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "description": (
                         "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 "
                         "예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·"
-                        "EXPORT_NO_HISTORY·EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·"
+                        "EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·"
+                        "EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·"
                         "EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·"
                         "TRANSIENT_DB이며 Retry-After(초) 헤더를 함께 준다."
                     ),
