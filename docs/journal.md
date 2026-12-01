@@ -1,3 +1,12 @@
+## 2026-12-02 — Map용 주유소 가격 등급·지역 비교 export와 인증 표시 필드
+
+- PinVi 주유소 상세가 fuel web과 같은 등급 배지·링 게이지·시군구 분포를 보이도록 T4
+  `GET /v1/service/exports/fuel-stations/{station_key}/price-distribution?product_code=`를 더했다. 공개 `price-distribution`의
+  `price_distribution()`을 자연키(가격 이력과 같은 `station_lookup_statement`)로 부르고, 본문 `distribution`은 공개 schema 그대로다.
+- 유종은 하나만 고른다(`product_grades[]`가 이미 파는 모든 유종 등급을 담아 전 유종 반환은 비교·분포만 중복). 생략 시 B027, 휘발유를
+  안 팔면 화면 유종 순서로 첫 판매 유종. 표본 부족은 200(`sufficient=false`, `grade=null`), 공개 세대 없음은 503 `EXPORT_NO_HISTORY`.
+- 주유소 export item에 `is_electronic`(전산보고)·`is_kpetro`(품질인증) nullable 가산 필드. 계약: `map-service-price-distribution.md`.
+
 ## 2026-12-01 — 공개 유가 지역 칩 높이 32px
 
 - 소유자 지시로 요약 패널의 지역 칩(예: "경기 용인시 1")과 해제(×) 칩의 보이는 높이를 44px → 32px로 줄였다(패널 12px 낮아짐).

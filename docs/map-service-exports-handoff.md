@@ -72,6 +72,10 @@ limit은 전체 페이지 행수, cursor revision/만료는409다. 위 T2/T3의4
 휴게소 가격 이력은501이며 이력 표를 새로 만들지 않는다. Map의 기존 T4 query/parser와
 producer 응답 사이 호환 수정은 Map 소유 후속이다.
 
+2026-12-02: 같은 자연키로 유종별 등급·시군구/시도/전국 비교·시군구 분포를 주는
+`/fuel-stations/{station_key}/price-distribution`(T4)과 주유소 export item의 가산 nullable 필드
+`is_electronic`(전산보고)·`is_kpetro`(품질인증)를 더했다 — [가격 분포 계약](map-service-price-distribution.md).
+
 ## Map reader 처리 순서
 
 1. 같은 token/peer로 첫 페이지를 요청하고 gzip을 해제한다. limit은1~5000이며 작업 동안 고정한다.

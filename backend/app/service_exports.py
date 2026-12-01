@@ -81,6 +81,7 @@ from app.services.export_addresses import build_admin_addresses, fetch_admin_add
 from app.public_parking_routes import build_public_parking_export_router
 from app.services.export_current import build_current_export_router
 from app.services.export_references import build_reference_export_router
+from app.services.export_price_distribution import build_price_distribution_router
 from app.services.export_price_history import build_price_history_router
 from app.services.parking_history_cache import accepts_gzip
 from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE, REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE
@@ -167,8 +168,8 @@ _FUEL_STATION_COLUMNS = (
     FuelStation.id, FuelStation.source_station_id, FuelStation.source, FuelStation.name, FuelStation.brand_code,
     FuelStation.brand_name, FuelStation.phone, FuelStation.address, FuelStation.longitude, FuelStation.latitude,
     FuelStation.is_self, FuelStation.is_24h, FuelStation.has_carwash, FuelStation.has_maintenance,
-    FuelStation.has_cvs, FuelStation.first_seen_at, FuelStation.last_seen_at,
-    _raw_text(FuelStation.raw_item_json),
+    FuelStation.has_cvs, FuelStation.is_electronic, FuelStation.is_kpetro, FuelStation.first_seen_at,
+    FuelStation.last_seen_at, _raw_text(FuelStation.raw_item_json),
 )
 _FUEL_PRICE_COLUMNS = (
     FuelLatestPrice.fuel_station_id, FuelLatestPrice.product_code, FuelLatestPrice.price,
@@ -402,6 +403,7 @@ def build_service_export_router(
     router.include_router(build_current_export_router(settings, get_db))
     router.include_router(build_reference_export_router(settings, get_db))
     router.include_router(build_price_history_router(settings, get_db))
+    router.include_router(build_price_distribution_router(get_db))
     return router
 
 
@@ -674,6 +676,7 @@ def _fuel_station_page(
         brand_code=row.brand_code, brand_name=row.brand_name, phone=row.phone, address=row.address,
         longitude=row.longitude, latitude=row.latitude, is_self=row.is_self, is_24h=row.is_24h,
         has_carwash=row.has_carwash, has_maintenance=row.has_maintenance, has_cvs=row.has_cvs,
+        is_electronic=row.is_electronic, is_kpetro=row.is_kpetro,
         first_seen_at=serialize_utc(row.first_seen_at), last_seen_at=serialize_utc(row.last_seen_at),
         prices=prices.get(row.id, []), admin=addresses.get(row.id), raw=_loads(row.raw_item_json),
     ) for row in page]

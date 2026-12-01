@@ -26,7 +26,10 @@ from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import RETRY_AFTER_SECONDS, SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, ProblemCode
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import FuelPriceSnapshot, FuelStation, TransportCollectionState
-from app.schemas import ExportPriceHistoryItem, FuelPriceHistoryExportPage, FuelStationPriceHistoryResponse, ServiceExportMeta
+from app.schemas import (
+    ExportPriceHistoryItem, FuelPriceDistributionExport, FuelPriceHistoryExportPage, FuelStationPriceHistoryResponse,
+    ServiceExportMeta,
+)
 from app.services.parking_history_cache import accepts_gzip
 from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE
 
@@ -129,15 +132,16 @@ def _decode_cursor(value: str, key: bytes) -> dict:
 
 
 def _response(
-    page: FuelPriceHistoryExportPage | FuelStationPriceHistoryResponse, request: Request, *, cursor_epoch: int | None,
+    page: FuelPriceHistoryExportPage | FuelStationPriceHistoryResponse | FuelPriceDistributionExport,
+    request: Request, *, cursor_epoch: int | None,
     cursor_revision: str | None, etag_override: str | None = None,
 ) -> Response:
     payload = page.model_dump(mode="json")
     etag = etag_override
     if etag is None:
         semantic = {**payload, "meta": {k: v for k, v in payload["meta"].items() if k != "generated_at"}}
-        # cursor는 같은 집합/페이지의 다른 발급시각이어도 같은 탐색을 제공한다.
-        semantic.pop("next_cursor")
+        # cursor는 같은 집합/페이지의 다른 발급시각이어도 같은 탐색을 제공한다. 가격 분포 export는 cursor가 없다.
+        semantic.pop("next_cursor", None)
         # TTL보다 먼저 바뀌는 고정 bucket을 ETag에 넣어 304가 만료 cursor만
         # 영구 재사용하게 만들지 않는다. 같은 bucket 안의 cursor는 모두 유효하다.
         semantic["cursor_epoch"] = cursor_epoch
