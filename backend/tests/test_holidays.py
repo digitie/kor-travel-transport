@@ -54,7 +54,7 @@ def _service() -> HolidayService:
 
 @pytest.mark.asyncio
 async def test_kasi_holiday_client_maps_recorded_month(monkeypatch: pytest.MonkeyPatch) -> None:
-    rows = [*MAY_2026_ROWS, {"dateName": "기념일", "isHoliday": "N", "locdate": "20260509"}]
+    rows = [*MAY_2026_ROWS, {"dateKind": "", "dateName": "기념일", "isHoliday": "N", "locdate": "20260509", "seq": ""}]
     _kasi_http(monkeypatch, _body(rows))
 
     items = await KasiHolidayClient(Settings(data_go_kr_service_key="fake")).fetch_month(2026, 5)
@@ -70,7 +70,7 @@ async def test_kasi_holiday_client_maps_recorded_month(monkeypatch: pytest.Monke
 
 @pytest.mark.asyncio
 async def test_service_returns_only_holidays_in_range(monkeypatch: pytest.MonkeyPatch) -> None:
-    rows = [*MAY_2026_ROWS, {"dateName": "기념일", "isHoliday": "N", "locdate": "20260509"}]
+    rows = [*MAY_2026_ROWS, {"dateKind": "", "dateName": "기념일", "isHoliday": "N", "locdate": "20260509", "seq": ""}]
     _kasi_http(monkeypatch, _body(rows))
 
     result = await _service().get_holidays(date(2026, 5, 2), date(2026, 5, 24))
@@ -91,19 +91,26 @@ async def test_explicitly_empty_month_is_success(monkeypatch: pytest.MonkeyPatch
     assert (result.status, result.items, result.error_message) == ("success", [], None)
 
 
+def _row(**overrides: Any) -> dict[str, Any]:
+    # 원천의 다섯 키를 모두 둔다. 키 자체가 빠진 응답은 kasi schema-drift 검사 몫이고,
+    # 여기서는 값이 어긋난 행이 그 달 전체를 실패시키는지만 본다.
+    return {"dateKind": "01", "dateName": "휴일", "isHoliday": "Y", "locdate": "20260928", "seq": 1, **overrides}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rows,total", [
     # 행 형식 오류는 조용히 버려지지 않고 그 달 전체가 실패한다.
-    ([{"locdate": "20260928", "isHoliday": "Y"}], "auto"),
-    ([{"locdate": "20260928", "dateName": "휴일"}], "auto"),
-    ([{"locdate": "20260928", "dateName": "휴일", "isHoliday": "unknown"}], "auto"),
-    ([{"locdate": "20260999", "dateName": "휴일", "isHoliday": "Y"}], "auto"),
-    ([{"locdate": "20261001", "dateName": "휴일", "isHoliday": "Y"}], "auto"),  # 요청 월 밖
-    ([{"locdate": "20260928", "dateName": "휴일", "isHoliday": "Y"}, None], 2),
+    ([_row(dateName="")], "auto"),
+    ([_row(isHoliday="")], "auto"),
+    ([_row(isHoliday="unknown")], "auto"),
+    ([_row(locdate="20260999")], "auto"),
+    ([_row(locdate="20261001")], "auto"),  # 요청 월 밖
+    ([_row(), _row(dateName="")], "auto"),  # 정상 행이 있어도 남기지 않는다
+    ([_row(), None], 2),
     # 완전성을 확인할 수 없는 달은 공휴일 없는 달이 아니다.
     ([], None),
-    ([{"locdate": "20260928", "dateName": "휴일", "isHoliday": "Y"}], None),
-    ([{"locdate": "20260928", "dateName": "휴일", "isHoliday": "Y"}], 0),
+    ([_row()], None),
+    ([_row()], 0),
     ([], 51),
 ])
 async def test_unverifiable_month_is_upstream_error_without_partial_rows(

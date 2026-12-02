@@ -515,9 +515,10 @@ async def test_incomplete_calendar_cannot_overwrite_saved_holiday(test_settings,
     now = datetime(2026, 9, 28, 3, tzinfo=UTC)
     old = now - timedelta(days=3)
     monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: now)
-    # dateName 없는 행: 실제 kasi holiday_month()가 KasiParseError로 그 달 전체를 거부해야 한다.
+    # dateName이 빈 행: 실제 kasi holiday_month()가 KasiParseError로 그 달 전체를 거부해야 한다.
+    row = {"dateKind": "01", "dateName": "", "isHoliday": "Y", "locdate": "20260928", "seq": 1}
     monkeypatch.setattr("kasi._http.KasiHttp.get_result", AsyncMock(return_value=KasiHttpResult(
-        body={"items": {"item": {"locdate": "20260928", "isHoliday": "Y"}}, "pageNo": 1, "numOfRows": 50, "totalCount": 1},
+        body={"items": {"item": row}, "pageNo": 1, "numOfRows": 50, "totalCount": 1},
         request={}, response={"status_code": 200},
     )))
     settings = test_settings.model_copy(update={"data_go_kr_service_key": "fake"})
