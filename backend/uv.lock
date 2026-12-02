@@ -1343,7 +1343,7 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.4,<2.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.1,<8.0" },
     { name = "python-datagokr-api", git = "https://github.com/digitie/python-datagokr-api?rev=18864a3aa3314bcd4cbefb6fabcd589c5847f750" },
-    { name = "python-kasi-api", git = "https://github.com/digitie/python-kasi-api?rev=05ecf0cb3f2caf6803a9d8ce9b85064242fea282" },
+    { name = "python-kasi-api", git = "https://github.com/digitie/python-kasi-api?rev=c0564ddfb4bea3aeab90d6ded3ac94dab9c27392" },
     { name = "python-krairport-api", git = "https://github.com/digitie/python-krairport-api?rev=9ea20ef40455320e4933d01aef21079c1a63ba81" },
     { name = "python-krex-api", git = "https://github.com/digitie/python-krex-api?rev=989dfebfea38c6da35c491b8d728c94a5258c3b1" },
     { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=c006c8be64edfa4dc73cc3dd087c92cdeb9fba84" },
@@ -2271,7 +2271,7 @@ wheels = [
 [[package]]
 name = "python-kasi-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-kasi-api?rev=05ecf0cb3f2caf6803a9d8ce9b85064242fea282#05ecf0cb3f2caf6803a9d8ce9b85064242fea282" }
+source = { git = "https://github.com/digitie/python-kasi-api?rev=c0564ddfb4bea3aeab90d6ded3ac94dab9c27392#c0564ddfb4bea3aeab90d6ded3ac94dab9c27392" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },

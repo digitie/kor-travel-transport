@@ -23,7 +23,7 @@ dependencies = [
   "httpx==0.28.1",
   "mcp==2.3.0",
   "python-datagokr-api @ git+https://github.com/digitie/python-datagokr-api@18864a3aa3314bcd4cbefb6fabcd589c5847f750",
-  "python-kasi-api @ git+https://github.com/digitie/python-kasi-api@05ecf0cb3f2caf6803a9d8ce9b85064242fea282",
+  "python-kasi-api @ git+https://github.com/digitie/python-kasi-api@c0564ddfb4bea3aeab90d6ded3ac94dab9c27392",
   "python-krairport-api @ git+https://github.com/digitie/python-krairport-api@9ea20ef40455320e4933d01aef21079c1a63ba81",
   "python-krits-api @ git+https://github.com/digitie/python-krits-api@417e3d5dc1a897f770e9c832eb39d8ff9c40e92a",
   "python-kric-api @ git+https://github.com/digitie/python-kric-api@c006c8be64edfa4dc73cc3dd087c92cdeb9fba84",
