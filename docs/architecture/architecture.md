@@ -210,10 +210,10 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
     IIAC는 `iiac_raw_items("StatusOfPassengerFlightsDeOdp", ...)`와 기존 파싱을 유지한다.
 - `backend/app/services/holidays.py`
   - 한국천문연구원(KASI) 특일 정보(`15012690`) 조회, 월별 캐시
-  - `KasiHolidayClient`가 형제 라이브러리 `python-kasi-api`(`kasi`)의 `AsyncKasiClient.holidays()`를
-    통해 fetch를 수행한다([ADR-006](../adr/006-kasi-provider-library.md)).
-    파싱은 kasi가 반환하는 item의 `raw` mapping을 `parse_holiday_response`로 넘겨 기존
-    로직을 그대로 재사용한다.
+  - `KasiHolidayClient`가 형제 라이브러리 `python-kasi-api`(`kasi`)의 `KasiClient.holiday_month()`로
+    한 달을 조회한다([ADR-006](../adr/006-kasi-provider-library.md)). HTTP·결과코드·페이지 순회·
+    `totalCount` 완전성·행 형식 검증은 kasi가 맡고, transport는 `Holiday`를 `HolidayItem`으로 옮긴다.
+    `KasiError`(형식 어긋남 `KasiParseError` 포함)는 그 달을 `upstream_error`로 기록한다.
 
 ## 분석 API
 

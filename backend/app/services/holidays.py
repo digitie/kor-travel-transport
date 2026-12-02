@@ -1,20 +1,14 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
-from xml.etree import ElementTree
 
-import httpx
 from kasi import KasiClient
 from kasi.exceptions import KasiError
 
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 
-HOLIDAY_ENDPOINT = "http://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/getRestDeInfo"
-SUCCESS_RESULT_CODES = {"00", "0"}
 WEEKDAY_LABELS = ["월", "화", "수", "목", "금", "토", "일"]
 
 SAMPLE_HOLIDAYS = [
@@ -42,15 +36,6 @@ class HolidayItem:
 
 
 @dataclass(frozen=True, slots=True)
-class HolidaySourceResponse:
-    source: str
-    endpoint: str
-    request_params: dict[str, Any]
-    status_code: int
-    body_text: str
-
-
-@dataclass(frozen=True, slots=True)
 class HolidayLookupResult:
     source: str
     status: str
@@ -59,49 +44,46 @@ class HolidayLookupResult:
 
 
 class HolidayClient:
-    async def fetch_month(self, year: int, month: int) -> HolidaySourceResponse:
+    source: str
+
+    async def fetch_month(self, year: int, month: int) -> list[HolidayItem]:
         raise NotImplementedError
 
 
 class FixtureHolidayClient(HolidayClient):
-    async def fetch_month(self, year: int, month: int) -> HolidaySourceResponse:
-        return HolidaySourceResponse(
-            source="sample_holiday_info",
-            endpoint=HOLIDAY_ENDPOINT,
-            request_params={"solYear": year, "solMonth": f"{month:02d}"},
-            status_code=200,
-            body_text=_build_sample_holiday_xml(year, month),
-        )
+    source = "sample_holiday_info"
+
+    async def fetch_month(self, year: int, month: int) -> list[HolidayItem]:
+        return [
+            HolidayItem(local_date=local_date, name=name)
+            for local_date, name in SAMPLE_HOLIDAYS
+            if (local_date.year, local_date.month) == (year, month)
+        ]
 
 
 class KasiHolidayClient(HolidayClient):
-    """`python-kasi-api`(`kasi`)의 `holidays()`(`SpcdeInfoService/getRestDeInfo`)를
-    통해 공휴일을 조회한다. HTTP 호출과 응답 파싱은 kasi가 대신하고, 이 클라이언트는
-    kasi의 정규화된 `raw` item mapping을 기존 `parse_holiday_response` 경로로 넘긴다
-    (ADR-004의 provider 라이브러리 원칙 적용)."""
+    """`python-kasi-api`(`kasi`)의 `holiday_month()`(`SpcdeInfoService/getRestDeInfo`)로
+    한 달의 공휴일을 조회한다. HTTP 호출, 응답 envelope·결과코드 처리, 페이지 순회,
+    총건수 완전성과 행 형식 검증은 모두 kasi가 맡고, 어긋나면 `KasiError`를 던진다
+    (ADR-006: provider 라이브러리 원칙). 이 클라이언트는 결과를 `HolidayItem`으로 옮길 뿐이다."""
+
+    source = "kasi_holiday_info"
 
     def __init__(self, settings: Settings) -> None:
         if not settings.data_go_kr_service_key:
             raise ValueError("공공데이터 서비스키가 필요합니다.")
         self.settings = settings
 
-    async def fetch_month(self, year: int, month: int) -> HolidaySourceResponse:
-        params = {"solYear": str(year), "solMonth": f"{month:02d}"}
+    async def fetch_month(self, year: int, month: int) -> list[HolidayItem]:
         async with KasiClient(
             service_key=self.settings.data_go_kr_service_key,
             timeout=self.settings.api_timeout_seconds,
         ) as client:
-            page = await client.holidays(sol_year=year, sol_month=month, num_of_rows=50)
-        if page.total_count is None or page.total_count != len(page.items):
-            raise ValueError("공휴일 월별 응답의 완전성을 확인할 수 없습니다.")
-        raw_items = [dict(item.raw) for item in page.items]
-        return HolidaySourceResponse(
-            source="kasi_holiday_info",
-            endpoint=HOLIDAY_ENDPOINT,
-            request_params=params,
-            status_code=200,
-            body_text=json.dumps(raw_items, ensure_ascii=False),
-        )
+            holidays = await client.holiday_month(sol_year=year, sol_month=month)
+        return [
+            HolidayItem(local_date=holiday.solar_date, name=holiday.name, is_holiday=holiday.is_holiday)
+            for holiday in holidays
+        ]
 
 
 class HolidayService:
@@ -126,7 +108,7 @@ class HolidayService:
         sources: set[str] = set()
 
         for year, month in _iter_months(start_date, end_date):
-            result = await self._get_month(year, month)
+            result = await self._get_month(self.client, year, month)
             sources.add(result.source)
             if result.error_message:
                 errors.append(result.error_message)
@@ -161,7 +143,7 @@ class HolidayService:
             items=sorted(by_date, key=lambda item: item.local_date, reverse=True)[:limit],
         )
 
-    async def _get_month(self, year: int, month: int) -> HolidayLookupResult:
+    async def _get_month(self, client: HolidayClient, year: int, month: int) -> HolidayLookupResult:
         cache_key = (year, month)
         current_time = now_utc()
         cached = self._cache.get(cache_key)
@@ -169,19 +151,16 @@ class HolidayService:
             return cached[1]
 
         try:
-            response = await self.client.fetch_month(year, month) if self.client else None
-            if response is None:
-                raise ValueError("공휴일 API 클라이언트가 설정되지 않았습니다.")
-            items, error_message = parse_holiday_response(response.body_text)
-            if any((item.local_date.year, item.local_date.month) != (year, month) for item in items):
-                error_message = "holiday API error: response month mismatch"
+            items = await client.fetch_month(year, month)
             result = HolidayLookupResult(
-                source=response.source,
-                status="upstream_error" if error_message else "success",
-                error_message=error_message,
-                items=items,
+                source=client.source,
+                status="success",
+                error_message=None,
+                items=_deduplicate_holidays(items),
             )
-        except (httpx.HTTPError, ElementTree.ParseError, ValueError, json.JSONDecodeError, KasiError) as exc:
+        except (KasiError, ValueError) as exc:
+            # kasi의 인증·한도·서버 오류와 불완전한 달·형식이 어긋난 행(KasiParseError)을 모두
+            # 같은 상위 실패로 기록한다. 일부 행만 남겨 확인된 달처럼 보이게 하지 않는다.
             result = HolidayLookupResult(
                 source="kasi_holiday_info",
                 status="upstream_error",
@@ -192,36 +171,6 @@ class HolidayService:
         expires_at = current_time + timedelta(seconds=max(self.settings.holiday_cache_seconds, 0))
         self._cache[cache_key] = (expires_at, result)
         return result
-
-
-def parse_holiday_response(body_text: str) -> tuple[list[HolidayItem], str | None]:
-    stripped = body_text.strip()
-    if not stripped:
-        return [], "holiday API error: empty response"
-    if stripped.startswith("["):
-        return _parse_holiday_raw_items(stripped)
-    if stripped.startswith("{"):
-        return _parse_holiday_json(stripped)
-    return _parse_holiday_xml(stripped)
-
-
-def _parse_holiday_raw_items(body_text: str) -> tuple[list[HolidayItem], str | None]:
-    # kasi already validated the response envelope (result code, auth, rate
-    # limit) and raises KasiError on failure, so a raw item list here is
-    # already a success response — no envelope/result_code check needed.
-    raw_items = json.loads(body_text)
-    items = []
-    incomplete = False
-    for raw_item in raw_items:
-        if not isinstance(raw_item, dict):
-            incomplete = True
-            continue
-        parsed = _parse_holiday_fields(raw_item)
-        if parsed is not None:
-            items.append(parsed)
-        else:
-            incomplete = True
-    return _deduplicate_holidays(items), "holiday API error: incomplete calendar rows" if incomplete else None
 
 
 def collapse_holidays_by_date(items: list[HolidayItem]) -> list[HolidayItem]:
@@ -242,83 +191,6 @@ def format_holiday_sentence(items: list[HolidayItem]) -> str:
         for item in items
     ]
     return f"{', '.join(labels)} 입니다."
-
-
-def _parse_holiday_xml(body_text: str) -> tuple[list[HolidayItem], str | None]:
-    root = ElementTree.fromstring(body_text)
-    result_code = _find_text(root, "resultCode")
-    result_message = _find_text(root, "resultMsg")
-    if result_code and result_code not in SUCCESS_RESULT_CODES:
-        return [], f"holiday API error {result_code}: {result_message or 'UNKNOWN ERROR'}"
-
-    items: list[HolidayItem] = []
-    incomplete = False
-    for element in root.findall(".//item"):
-        parsed = _parse_holiday_fields(
-            {
-                "dateName": _find_text(element, "dateName"),
-                "isHoliday": _find_text(element, "isHoliday"),
-                "locdate": _find_text(element, "locdate"),
-            }
-        )
-        if parsed is not None:
-            items.append(parsed)
-        else:
-            incomplete = True
-    return _deduplicate_holidays(items), "holiday API error: incomplete calendar rows" if incomplete else None
-
-
-def _parse_holiday_json(body_text: str) -> tuple[list[HolidayItem], str | None]:
-    document = json.loads(body_text)
-    response = document.get("response", {})
-    header = response.get("header", {})
-    result_code = str(header.get("resultCode") or "").strip()
-    result_message = str(header.get("resultMsg") or "").strip()
-    if result_code and result_code not in SUCCESS_RESULT_CODES:
-        return [], f"holiday API error {result_code}: {result_message or 'UNKNOWN ERROR'}"
-
-    raw_items = response.get("body", {}).get("items", {})
-    if isinstance(raw_items, dict):
-        raw_items = raw_items.get("item", [])
-    if isinstance(raw_items, dict):
-        raw_items = [raw_items]
-    if not isinstance(raw_items, list):
-        raw_items = []
-
-    items = []
-    incomplete = False
-    for raw_item in raw_items:
-        if not isinstance(raw_item, dict):
-            incomplete = True
-            continue
-        parsed = _parse_holiday_fields(raw_item)
-        if parsed is not None:
-            items.append(parsed)
-        else:
-            incomplete = True
-    return _deduplicate_holidays(items), "holiday API error: incomplete calendar rows" if incomplete else None
-
-
-def _parse_holiday_fields(item: dict[str, Any]) -> HolidayItem | None:
-    name = str(item.get("dateName") or item.get("date_name") or "").strip()
-    locdate = str(item.get("locdate") or "").strip()
-    holiday_flag = str(item.get("isHoliday") or "").strip().upper()
-    is_holiday = holiday_flag == "Y"
-    if not name or len(locdate) != 8 or not locdate.isascii() or not locdate.isdecimal() or holiday_flag not in {"Y", "N"}:
-        return None
-    try:
-        local_date = datetime.strptime(locdate, "%Y%m%d").date()
-    except ValueError:
-        return None
-    return HolidayItem(local_date=local_date, name=name, is_holiday=is_holiday)
-
-
-def _find_text(root: ElementTree.Element, tag_name: str) -> str | None:
-    element = root.find(f".//{tag_name}")
-    if element is None or element.text is None:
-        return None
-    value = element.text.strip()
-    return value or None
 
 
 def _iter_months(start_date: date, end_date: date) -> list[tuple[int, int]]:
@@ -352,29 +224,3 @@ def _build_client(settings: Settings) -> HolidayClient | None:
     if settings.use_sample_client_when_no_key:
         return FixtureHolidayClient()
     return None
-
-
-def _build_sample_holiday_xml(year: int, month: int) -> str:
-    item_xml = []
-    for local_date, name in SAMPLE_HOLIDAYS:
-        if local_date.year == year and local_date.month == month:
-            item_xml.append(
-                "<item>"
-                f"<dateName>{name}</dateName>"
-                "<isHoliday>Y</isHoliday>"
-                f"<locdate>{local_date:%Y%m%d}</locdate>"
-                "</item>"
-            )
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<response>
-  <header>
-    <resultCode>00</resultCode>
-    <resultMsg>NORMAL SERVICE.</resultMsg>
-  </header>
-  <body>
-    <items>
-      {"".join(item_xml)}
-    </items>
-  </body>
-</response>
-"""
