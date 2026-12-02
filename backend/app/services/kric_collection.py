@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from kric import HUMETRO_PARSER_REVISION, HumetroClient, KricClient, KricFileClient, KricNetworkError, KricNoDataError, KricServerError, RustfsObjectStore, StationCodeInfo, StoredObject
+from kric import HUMETRO_PARSER_REVISION, HumetroAuthError, HumetroClient, HumetroRateLimitError, KricAuthError, KricRateLimitError, KricClient, KricFileClient, KricNetworkError, KricNoDataError, KricServerError, RustfsObjectStore, StationCodeInfo, StoredObject
 from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,8 +26,15 @@ from app.services.rail_station_mapping import (
     station_catalog,
 )
 from app.services.holidays import HolidayService
+from app.services.schema_drift import classified_error_name, is_schema_drift_error, run_error_message
 
 TRIGGER = "dagster_kric_timetable"
+#: 원천 전체를 24시간 쉬게 하는 실패. 실행 기록에는 기반 클래스 이름으로 남긴다(하위 클래스도 같은 대기).
+KRIC_SOURCE_WIDE_ERRORS = (KricAuthError, KricRateLimitError, HumetroAuthError, HumetroRateLimitError)
+#: 역 시간표 행에서 스냅샷에 옮기는 SDK 필드. 이름을 직접 읽는다 — SDK가 필드 이름을 바꾸면 조용히 null이 되지 않고
+#: 실패한다. 열차별 시간표(`trainUseInfo/subwayTimetable`, `SubwayTimetableEntry`)에는 기·종점 코드가 원래 없다.
+KRIC_TIMETABLE_FIELDS = ("arrival_time", "departure_time", "origin_station_code", "terminal_station_code", "train_number")
+KRIC_SUBWAY_TIMETABLE_ABSENT_FIELDS = frozenset({"origin_station_code", "terminal_station_code"})
 
 
 def aware(value: datetime) -> datetime:
@@ -70,7 +77,7 @@ class KricTimetableCollectionService:
             latest = await session.scalar(select(CollectionRun).where(CollectionRun.trigger == TRIGGER).order_by(CollectionRun.started_at.desc()).limit(1))
             if latest:
                 # 공통 인증/할당량 오류는 원천 전체 보호, 그 외에는 다음 시간에 미수집분을 계속한다.
-                delay = 24 if latest.error_message in {"KricAuthError", "KricRateLimitError", "HumetroAuthError", "HumetroRateLimitError"} else 1
+                delay = 24 if latest.error_message in {error.__name__ for error in KRIC_SOURCE_WIDE_ERRORS} else 1
                 # 다음 정시 실행이 몇 초 빨리 시작해도 한 시간 전체를 건너뛰지 않는다.
                 same_hour = now_utc().replace(minute=0, second=0, microsecond=0) == aware(latest.started_at).replace(minute=0, second=0, microsecond=0)
                 if delay == 24 and now_utc() - aware(latest.started_at) < timedelta(hours=24):
@@ -225,6 +232,8 @@ class KricTimetableCollectionService:
                                 await session.commit()
                                 consecutive_failures = 0
                             except (KricNetworkError, KricServerError) as exc:
+                                if is_schema_drift_error(exc):
+                                    raise  # 원천 형식 변경은 역 하나의 실패가 아니다(실행 실패).
                                 failures += len(days)
                                 consecutive_failures += 1
                                 for value in days:
@@ -280,6 +289,8 @@ class KricTimetableCollectionService:
                             await session.commit()  # 마지막 정상 저장본을 빈 응답으로 덮어쓰지 않는다.
                             continue
                         except (KricNetworkError, KricServerError) as exc:
+                            if is_schema_drift_error(exc):
+                                raise  # 원천 형식 변경은 역 하나의 실패가 아니다(실행 실패).
                             # 개별 역의 서버/스키마 실패가 뒤의 모든 역을 48시간 막지 않게 한다.
                             # 인증·할당량 오류와 응답 정체 불일치는 기존처럼 배치를 즉시 중단한다.
                             failures += 1
@@ -301,7 +312,10 @@ class KricTimetableCollectionService:
                             raise ValueError("KRIC timetable response identity does not match requested station/day")
                         # 열차별 API에는 기·종점이 없다. SDK의 실제 typed 시각/열차번호만
                         # 저장하고 행선지를 열차번호나 역 순서로 추정하지 않는다.
-                        items = [{**{name: getattr(row, name, None) for name in ("arrival_time", "departure_time", "origin_station_code", "terminal_station_code", "train_number")},
+                        absent = (KRIC_SUBWAY_TIMETABLE_ABSENT_FIELDS
+                                  if endpoint == "trainUseInfo/subwayTimetable" else frozenset())
+                        items = [{**{name: None if name in absent else getattr(row, name)
+                                     for name in KRIC_TIMETABLE_FIELDS},
                                   "provider_operation": endpoint} for row in rows]
                         if endpoint == "trainUseInfo/subwayTimetable":
                             alternate_stored += 1
@@ -336,7 +350,8 @@ class KricTimetableCollectionService:
                 await session.rollback()
                 stored_run = await session.get(CollectionRun, run_id)
                 if stored_run:
-                    stored_run.status, stored_run.finished_at, stored_run.error_message = "failed", now_utc(), type(exc).__name__
+                    stored_run.status, stored_run.finished_at, stored_run.error_message = "failed", now_utc(), (
+                        classified_error_name(exc, KRIC_SOURCE_WIDE_ERRORS) or run_error_message(exc))
                     await session.commit()
                 if isinstance(exc, asyncio.CancelledError):
                     raise asyncio.CancelledError() from None

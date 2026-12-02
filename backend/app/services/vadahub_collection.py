@@ -9,11 +9,13 @@ from tempfile import TemporaryDirectory
 
 from fastapi.encoders import jsonable_encoder
 from filelock import FileLock, Timeout
-from vadahub import LocalArchiveStore, OfficialTerminalClient, VadaHubFileClient, ports_from_features, route_endpoints, terminal_to_port
+from pydantic import ValidationError
+from vadahub import LocalArchiveStore, OfficialTerminalClient, SchemaError, VadaHubFileClient, ports_from_features, route_endpoints, terminal_to_port
 
 from app.core.time_utils import now_utc
 from app.models import CollectionRun, FerryReferenceSnapshot
 from app.schemas import FerryReferenceData, FerryReferenceRow
+from app.services.schema_drift import is_schema_drift_error, run_error_message
 
 # 카탈로그의 현재 이력을 찾되 서로 다른 원천을 이름으로 합치지 않는다.
 SOURCES = {
@@ -120,6 +122,8 @@ class VadaHubCollectionService:
             run_id = run.id
             failures = []
             failure_details = []
+            # 원천 형식 변경 메시지(사라진 필드·키 이름뿐)는 실행 기록에만 남긴다.
+            drift_messages: list[str] = []
             counts = {}
             try:
                 for key in SOURCES:
@@ -145,8 +149,13 @@ class VadaHubCollectionService:
                         data = self._validate(FerryReferenceData.model_validate(value), key)
                     except Exception as exc:
                         failures.append(key)
+                        if is_schema_drift_error(exc):
+                            drift_messages.append(f"{key}: {run_error_message(exc)}")
                         kind = type(exc).__name__
-                        schema_error = kind in {"SchemaError", "ValidationError", "ValueError"}
+                        # 이름 비교가 아니라 `isinstance` — 라이브러리 하위 클래스(`SchemaDriftError(SchemaError)` 등)도
+                        # 형식 변경으로 분류한다. pydantic `ValidationError`는 `ValueError` 하위다.
+                        schema_error = (isinstance(exc, (SchemaError, ValidationError, ValueError))
+                                        or is_schema_drift_error(exc))
                         if schema_error and stage == "provider_fetch":
                             stage = "provider_parse"
                         retryable = isinstance(exc, TimeoutError) or kind == "TimeoutError"
@@ -176,7 +185,7 @@ class VadaHubCollectionService:
                 run = await session.get(CollectionRun, run_id)
                 run.status = "partial_success" if failures else "success"
                 run.finished_at = now_utc()
-                run.error_message = ", ".join(failures) or None
+                run.error_message = "\n".join([", ".join(failures), *drift_messages]) if failures else None
                 await session.commit()
             except BaseException:
                 try:

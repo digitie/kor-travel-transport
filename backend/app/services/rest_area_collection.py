@@ -39,6 +39,7 @@ from app.models import (
     RestAreaFuelPrice,
     RestAreaReference,
 )
+from app.services.schema_drift import run_error_message
 from app.services.transport_collection import (
     _collect_krex_pages,
     _plain_json,
@@ -70,6 +71,20 @@ FOOD_KEEP_RATIO_MAX_AGE = timedelta(hours=36)
 _FACILITY_CLASSES = {"0": "rest_area", "1": "gas_station"}
 _DIRECTIONS = {"0": "up", "1": "down"}
 _SEASONS = {"4": "all_year", "S": "summer", "W": "winter"}
+
+
+def _code_label(labels: dict[str, str], code: Any, field: str) -> str | None:
+    """SDK 코드값을 저장 라벨로 옮긴다. 값이 없으면 None이고, 표에 없는 코드는 조용히 None으로 바꾸지 않고 실패한다.
+
+    krex `Direction`은 다른 엔드포인트와 공유해 0615에 오지 않는 방위(E·W·S·N)도 가진다. 그런 값이나 SDK에 새로
+    늘어난 코드를 NULL로 저장하면 방향·분류가 빠진 행이 오류 없이 쌓인다(2026-12 휴게소 필드 개명 사고와 같은 부류).
+    """
+    if code is None:
+        return None
+    value = str(getattr(code, "value", code))
+    if value not in labels:
+        raise ValueError(f"휴게소 {field} 코드 {value!r}를 저장 라벨로 옮길 수 없습니다(표에 없는 SDK 코드)")
+    return labels[value]
 
 
 def rest_area_identity(name: str | None, route_name: str | None, direction: str | None) -> str:
@@ -252,8 +267,10 @@ class RestAreaCollectionService:
             return {"status": "success", "run_id": run_id, **summary}
         except (Exception, asyncio.CancelledError) as exc:
             await session.rollback()
-            # provider 예외 문자열에는 요청 URL·인증정보가 들어갈 수 있으므로 유형만 보존한다.
-            message = type(exc).__name__
+            # provider 예외 문자열에는 요청 URL·인증정보가 들어갈 수 있으므로 유형만 보존한다. 원천 형식 변경
+            # (`*SchemaDriftError`)만 사라진 필드를 알 수 있게 메시지까지 남긴다(키 이름뿐, 값 없음).
+            message = run_error_message(exc, secrets=(self.settings.data_go_kr_service_key,
+                                                      self.settings.kex_ex_api_key))
             stored_run = await session.get(CollectionRun, run_id)
             if stored_run is not None:
                 stored_run.status = "partial_success" if raw_committed else "failed"
@@ -379,8 +396,8 @@ class RestAreaCollectionService:
                 continue
             code_values[code] = {
                 "name": item.name.strip()[:160],
-                "facility_class": _FACILITY_CLASSES.get(getattr(item.facility_class, "value", "")),
-                "direction": _DIRECTIONS.get(getattr(item.direction, "value", "")),
+                "facility_class": _code_label(_FACILITY_CLASSES, item.facility_class, "facility_class"),
+                "direction": _code_label(_DIRECTIONS, item.direction, "direction"),
                 "route_code": item.route_code,
                 "route_name": item.route_name,
                 "service_area_code": item.service_area_code,
@@ -400,7 +417,7 @@ class RestAreaCollectionService:
                 "is_best": item.is_best,
                 "is_premium": item.is_premium,
                 "is_recommended": item.is_recommended,
-                "season": _SEASONS.get(getattr(item.season, "value", "")),
+                "season": _code_label(_SEASONS, item.season, "season"),
                 "app_listed": item.app_listed,
                 "menu_updated_on": item.menu_updated_on,
                 "last_seen_at": collected_at,

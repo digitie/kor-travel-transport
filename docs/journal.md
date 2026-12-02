@@ -1,3 +1,21 @@
+## 2026-12-02 — 원천 형식 변경(schema drift) 감지: transport 직접 파싱·SDK→DB 매핑
+
+- 계기: 휴게소 표준데이터 필드 개명(`routeNm`→`roadRouteNm` 등)을 python-krex-api가 옛 이름으로만 읽어 215건 노선·방향·주유소 여부가
+  오류 없이 None이 됐고 휴게소 유가가 약 6주간 붙지 않았다(python-krex-api#22). 라이브러리 파싱은 라이브러리별 PR이 맡고, 이 저장소는
+  transport가 직접 읽는 원천과 SDK 모델 → DB 행 매핑을 맡았다. 공항 주차·요금, 비행편, 공휴일, 카카오 장소 검색 파싱은 각 라이브러리로
+  옮기는 별도 작업이라 건드리지 않았다.
+- `app/services/schema_drift.py`: 응답 전체에서 선언 필드 키가 없으면 `SourceSchemaDriftError`(값 없음·처음 보는 키 최대 10개),
+  라이브러리 `*SchemaDriftError` 판별, 수집 실행 기록용 `run_error_message`(drift만 메시지, 그 밖은 지금처럼 이름만).
+- VWorld 장소 검색·주소 좌표 변환 응답 키 검사(`place_locations`), drift는 대상 하나의 실패가 아니라 실행 실패.
+- KRIC 역 시간표 `getattr(row, name, None)` 제거(열차별 시간표의 기·종점만 명시적 null), 역 단위 격리에서 drift 제외.
+- 휴게소 코드 분류·방향·계절: 표에 없는 SDK 코드를 null로 저장하지 않고 실패.
+- 실행 기록에 drift 메시지: 휴게소·공영주차장·버스·일반철도·KRIC 일반철도 역·KRIC 시간표·VadaHub(실행 기록에만).
+- 예외 분류를 이름 비교에서 `isinstance`로: VadaHub 형식 오류(라이브러리 `SchemaDriftError(SchemaError)` 대비), 저장 이름으로
+  대기를 정하는 KRIC·VWorld·KOMSA는 저장 때 기반 클래스 이름(`classified_error_name`).
+- drift는 원천 전체 문제: VWorld 대상별 지수 대기에서 drift 영수증 제외, KOMSA 항구 좌표 보충은 drift를 실행 실패로,
+  TAGO 버스·일반철도 요청 경로 로그에 drift 메시지.
+- 문서: `architecture/collection.md` "원천 형식 변경 감지".
+
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
 - 소유자 정책(Map ADR-135 / PinVi ADR-086): transport 원천 상세는 PinVi 서버가 service export를 직접 읽는다. 다음 상세 둘을 더했다.

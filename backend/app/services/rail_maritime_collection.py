@@ -17,6 +17,7 @@ from kric import (
     FileStationInfo,
     KricFileClient,
     KricNetworkError,
+    KricRateLimitError,
     PortCall,
     PortGuidelineFileClient,
     PortGuidelineLocation,
@@ -41,6 +42,7 @@ from app.models import (
     ReferenceExportState,
 )
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
+from app.services.schema_drift import classified_error_name, is_schema_drift_error, run_error_message
 from app.services.reference_exports import mark_reference_failure, promote_reference
 
 logger = logging.getLogger(__name__)
@@ -546,8 +548,12 @@ class RailMaritimeCollectionService:
         except Exception as exc:
             # 기본 항구/시간표 수집은 계속한다. 서비스키가 들어간 예외 문자열은 저장하지 않는다.
             reservation.parse_status = "failed"
-            reservation.parse_error = type(exc).__name__
+            # 한도 대기 조회는 `KricRateLimitError` 이름으로 찾는다 — 하위 클래스도 기반 이름으로 남긴다.
+            reservation.parse_error = classified_error_name(exc, (KricRateLimitError,)) or run_error_message(exc)
             await session.commit()
+            if is_schema_drift_error(exc):
+                # 원천 형식 변경은 항구 하나의 좌표 보충 실패가 아니다 — 부분 성공으로 삼키지 않고 실행 실패로 올린다.
+                raise
             logger.warning("port call lookup failed port_id=%s error_type=%s", port_id, type(exc).__name__)
             return None, False
 

@@ -417,3 +417,31 @@ cutover 동안 HTTP read-only source로 유지하며 Docker를 조작하지 않�
 - 고속도로(`collect_highway_transport`): 이미 보장된다 — 소통·돌발이 모두 실패하면 `raw_count=0`이라 `status=failed`, 소통 응답의 무효 행이
   전부면 격리 대상이 아니다(`highway_invalid_rows_acceptable`의 `invalid_rows < received_rows`). 주차 원천 응답의 무효 행이 전부면
   `유효한 행이 없습니다`로 원천 거부다.
+
+### 원천 형식 변경 감지(2026-12-02)
+
+2026-09 data.go.kr 휴게소 표준데이터가 필드 이름을 바꿨는데(`routeNm`→`roadRouteNm` 등) 옛 이름만 읽던 파서가 값을 None으로 채워,
+오류 없이 약 6주간 휴게소 유가가 붙지 않았다. 같은 부류를 구조적으로 잡는다.
+
+- **라이브러리가 파싱하는 원천**: 각 provider 라이브러리의 `<Lib>SchemaDriftError`가 잡는다(라이브러리별 PR). transport는 그 예외를
+  수집 실패로 드러낸다 — 실행 기록(`collection_runs.error_message`)에 예외 이름과 메시지(사라진 필드·alias·처음 보는 키 이름, 값 없음)를
+  남긴다(`app/services/schema_drift.py`의 `run_error_message`). 다른 예외는 URL·키가 섞일 수 있어 지금처럼 이름만 남긴다. 적용:
+  휴게소(`rest_area_collection`), 공영주차장, 버스 기준정보, 일반철도 시간표·KRIC 일반철도 역, KRIC 도시철도 시간표, VadaHub
+  (실행 기록에만, 공개 `/transport/ferry/reference`의 `last_error`는 이름 그대로). 고속도로·유가(`transport_collection`)와 철도·해양
+  (`rail_maritime_collection`)은 원래 메시지를 남긴다. KRIC 시간표의 역 단위 실패 격리(`KricServerError` 등)는 drift 예외를 격리하지 않고
+  실행 실패로 올린다.
+- **transport가 원천 dict를 직접 읽는 곳**: VWorld 장소 검색·주소 좌표 변환(`place_locations`, 라이브러리는 dict 그대로 넘긴다).
+  응답 행이 1개 이상일 때 선언 필드의 키가 **모든 행에서** 없으면 `SourceSchemaDriftError`(`ValueError` 하위)다. 키는 있는데 값이 빈 것,
+  일부 행에만 없는 것(희소 필드)은 정상이고, 처음 보는 키만으로는 실패하지 않는다(메시지에만 싣는다). 대상 하나의 실패로 넘기지 않고
+  실행 실패로 올린다(예전에는 모든 후보가 "불일치"로 빠져 unmatched만 쌓였다).
+- **라이브러리 모델 → DB 행**: SDK 필드는 속성으로 직접 읽어 이름이 바뀌면 `AttributeError`로 실패한다. KRIC 역 시간표의
+  `getattr(row, name, None)`(SDK가 이름을 바꾸면 null 저장)을 없애고, 열차별 시간표에 원래 없는 기·종점 코드만 명시적으로 null로 둔다.
+  휴게소 코드의 분류·방향·계절은 표에 없는 SDK 코드(예: krex `Direction`의 방위값)를 null로 저장하지 않고 실패한다.
+- **예외 분류는 이름이 아니라 계층으로**: 라이브러리가 하위 예외(예: python-vadahub-api#21 `SchemaDriftError(SchemaError)`)를 더해도
+  분류가 바뀌지 않게, VadaHub 형식 오류 판정은 `isinstance(exc, (SchemaError, ValidationError, ValueError))`다(예전 정확한 이름
+  비교였다면 `VADAHUB_SOURCE_FAILED`·`provider_fetch`로 잘못 분류됐다). 저장한 이름을 다시 읽어 대기를 정하는 곳(KRIC 시간표 24시간
+  대기, VWorld 키 전체 실패, KOMSA 항구 조회 한도)은 저장할 때 `classified_error_name`으로 기반 클래스 이름에 맞춘다.
+- **형식 변경은 원천 전체의 문제다**: 대상별 실패 대기·캐시에 세지 않는다. VWorld 좌표 보강은 drift 실패 영수증(`*SchemaDriftError…`)을
+  인증·한도처럼 대상 실패 연속 수에서 뺀다(`is_schema_drift_record`) — 세면 원천이 고쳐진 뒤에도 그 대상이 최대 30일 불리지 않는다.
+  KOMSA 항구 좌표 보충은 drift를 항구 하나의 실패(부분 성공)로 삼키지 않고 실행 실패로 올린다. 요청 경로의 TAGO 버스·일반철도 시간표는
+  원래 실패를 캐시하지 않고(일반철도는 원천 전체 15분 보호), 로그에 drift 메시지를 남긴다.

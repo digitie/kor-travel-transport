@@ -17,6 +17,7 @@ from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import BusTerminalReference, CollectionRun, RawApiResponse, ReferenceExportState
 from app.services.reference_exports import MAX_REFERENCE_MEMBERS, mark_reference_failure, promote_reference
+from app.services.schema_drift import run_error_message
 
 TAGO_BUS_SOURCE = "data_go_kr_tago"
 
@@ -278,5 +279,5 @@ class BusReferenceCollectionService:
             stored_run.status = "failed"
             stored_run.finished_at = now_utc()
             # provider 예외 문자열에는 요청 URL·인증정보가 들어갈 수 있으므로 유형만 보존한다.
-            stored_run.error_message = type(exc).__name__
+            stored_run.error_message = run_error_message(exc)
             await session.commit()

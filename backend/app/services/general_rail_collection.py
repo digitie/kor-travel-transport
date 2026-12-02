@@ -9,6 +9,7 @@ from app.core.time_utils import now_utc, serialize_utc, to_seoul
 from app.models import CollectionRun, GeneralRailQuerySnapshot
 from app.schemas import GeneralRailTimetableResponse, GeneralRailTrip
 from app.services.general_rail_storage import save_general_rail
+from app.services.schema_drift import run_error_message
 
 TRIGGER = "dagster_general_rail_timetable"
 
@@ -79,7 +80,7 @@ class GeneralRailCollectionService:
         except Exception as exc:
             await session.rollback()
             run = await session.get(CollectionRun, run_id)
-            run.status, run.error_message = "failed", type(exc).__name__
+            run.status, run.error_message = "failed", run_error_message(exc)
             # 이미 정상 저장한 시간표는 보존하고 URL·키를 예외에 포함하지 않는다.
         run.finished_at = now_utc()
         await session.commit()
