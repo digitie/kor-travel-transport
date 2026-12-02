@@ -8,7 +8,8 @@
   라이브러리 `*SchemaDriftError` 판별, 수집 실행 기록용 `run_error_message`(drift만 메시지, 그 밖은 지금처럼 이름만).
 - VWorld 장소 검색·주소 좌표 변환 응답 키 검사(`place_locations`), drift는 대상 하나의 실패가 아니라 실행 실패.
 - KRIC 역 시간표 `getattr(row, name, None)` 제거(열차별 시간표의 기·종점만 명시적 null), 역 단위 격리에서 drift 제외.
-- 휴게소 코드 분류·방향·계절: 표에 없는 SDK 코드를 null로 저장하지 않고 실패.
+- 휴게소 코드 분류·방향·계절: 표에 없는 SDK 코드는 컬럼을 비우고 `raw_item_json._unmapped_codes`에 원천 코드를 남기며
+  `unmapped_code_count`(수집 결과·Dagster metadata·경고 로그)로 센다. 수집은 계속한다(소유자 결정).
 - 실행 기록에 drift 메시지: 휴게소·공영주차장·버스·일반철도·KRIC 일반철도 역·KRIC 시간표·VadaHub(실행 기록에만).
 - 예외 분류를 이름 비교에서 `isinstance`로: VadaHub 형식 오류(라이브러리 `SchemaDriftError(SchemaError)` 대비), 저장 이름으로
   대기를 정하는 KRIC·VWorld·KOMSA는 저장 때 기반 클래스 이름(`classified_error_name`).

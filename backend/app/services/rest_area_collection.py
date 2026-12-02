@@ -73,18 +73,32 @@ _DIRECTIONS = {"0": "up", "1": "down"}
 _SEASONS = {"4": "all_year", "S": "summer", "W": "winter"}
 
 
-def _code_label(labels: dict[str, str], code: Any, field: str) -> str | None:
-    """SDK 코드값을 저장 라벨로 옮긴다. 값이 없으면 None이고, 표에 없는 코드는 조용히 None으로 바꾸지 않고 실패한다.
+#: 행 `raw_item_json` 안에서 표에 없는 코드를 남기는 키(`{필드: 원천 코드}`).
+UNMAPPED_CODES_KEY = "_unmapped_codes"
 
+
+def _code_label(labels: dict[str, str], code: Any, field: str, unmapped: dict[str, str]) -> str | None:
+    """SDK 코드값을 저장 라벨로 옮긴다. 값이 없으면 None이다.
+
+    표에 없는 코드는 컬럼을 None으로 두되 조용히 버리지 않는다 — `unmapped[field]`에 원천 코드를 남겨 행의
+    `raw_item_json[UNMAPPED_CODES_KEY]`에 싣고, 수집 결과의 `unmapped_code_count`로 센다(수집은 계속한다).
     krex `Direction`은 다른 엔드포인트와 공유해 0615에 오지 않는 방위(E·W·S·N)도 가진다. 그런 값이나 SDK에 새로
-    늘어난 코드를 NULL로 저장하면 방향·분류가 빠진 행이 오류 없이 쌓인다(2026-12 휴게소 필드 개명 사고와 같은 부류).
+    늘어난 코드가 흔적 없이 NULL이 되면 방향·분류가 빠진 행이 오류 없이 쌓인다(2026-12 휴게소 필드 개명 사고와 같은 부류).
+    컬럼에 원천 코드를 그대로 넣지 않는 것은 컬럼 어휘(`up`·`down` 등)를 소비자가 그대로 읽기 때문이다.
     """
     if code is None:
         return None
     value = str(getattr(code, "value", code))
     if value not in labels:
-        raise ValueError(f"휴게소 {field} 코드 {value!r}를 저장 라벨로 옮길 수 없습니다(표에 없는 SDK 코드)")
+        unmapped[field] = value
+        return None
     return labels[value]
+
+
+def _flag_unmapped(raw: Any, unmapped: dict[str, str]) -> Any:
+    if not unmapped:
+        return raw
+    return {**(raw or {}), UNMAPPED_CODES_KEY: dict(unmapped)}
 
 
 def rest_area_identity(name: str | None, route_name: str | None, direction: str | None) -> str:
@@ -242,6 +256,9 @@ class RestAreaCollectionService:
             if stored == 0:
                 raise EmptyRestAreaCollectionError(f"{source}: received {len(items)}, stored 0")
             summary = {"received": len(items), "stored": stored}
+            if source == REST_AREA_FOOD_SOURCE:
+                # 표에 없는 분류·방향·계절 코드(행 `raw_item_json._unmapped_codes`). 0이 아니면 매핑 표를 늘려야 한다.
+                summary["unmapped_code_count"] = getattr(self, "_food_unmapped_codes", 0)
             session.add(RawApiResponse(
                 collection_run_id=run_id, source=source, endpoint=endpoint, request_params_json=None,
                 status_code=200, body_text=json.dumps(summary, sort_keys=True), received_at=collected_at,
@@ -390,39 +407,44 @@ class RestAreaCollectionService:
         await self._refuse_shrunk_food_set(session, len({item.std_rest_code for item in codes}),
                                            len({(item.std_rest_code, item.seq) for item in menus}))
         code_values: dict[str, dict[str, Any]] = {}
+        unmapped_count = 0
         for item in codes:
             code = item.std_rest_code.strip()
             if not code or code in code_values:
                 continue
+            unmapped: dict[str, str] = {}
             code_values[code] = {
                 "name": item.name.strip()[:160],
-                "facility_class": _code_label(_FACILITY_CLASSES, item.facility_class, "facility_class"),
-                "direction": _code_label(_DIRECTIONS, item.direction, "direction"),
+                "facility_class": _code_label(_FACILITY_CLASSES, item.facility_class, "facility_class", unmapped),
+                "direction": _code_label(_DIRECTIONS, item.direction, "direction", unmapped),
                 "route_code": item.route_code,
                 "route_name": item.route_name,
                 "service_area_code": item.service_area_code,
                 "address": item.address,
                 "phone_number": item.phone_number,
                 "last_seen_at": collected_at,
-                "raw_item_json": _plain_json(dict(item.raw)),
+                "raw_item_json": _flag_unmapped(_plain_json(dict(item.raw)), unmapped),
             }
+            unmapped_count += len(unmapped)
         menu_values: dict[tuple[str, str], dict[str, Any]] = {}
         for item in menus:
             key = (item.std_rest_code.strip(), item.seq.strip())
             if not key[0] or not key[1] or key in menu_values:
                 continue
+            unmapped = {}
             menu_values[key] = {
                 "food_name": item.food_name.strip()[:200],
                 "price": item.price if item.price is not None and 0 <= item.price < 2**31 else None,
                 "is_best": item.is_best,
                 "is_premium": item.is_premium,
                 "is_recommended": item.is_recommended,
-                "season": _code_label(_SEASONS, item.season, "season"),
+                "season": _code_label(_SEASONS, item.season, "season", unmapped),
                 "app_listed": item.app_listed,
                 "menu_updated_on": item.menu_updated_on,
                 "last_seen_at": collected_at,
-                "raw_item_json": _plain_json(dict(item.raw)),
+                "raw_item_json": _flag_unmapped(_plain_json(dict(item.raw)), unmapped),
             }
+            unmapped_count += len(unmapped)
             # 0615에는 노선명이 비어 오는 행이 있다. 같은 휴게소 메뉴의 노선명으로 채우고, 0615에 없는 휴게소
             # 코드(2026-11-27 함양 2곳)는 메뉴 행에서 코드 행을 만든다(분류·방향은 모른다).
             values = code_values.get(key[0])
@@ -456,6 +478,9 @@ class RestAreaCollectionService:
                 for key, value in values.items():
                     setattr(row, key, value)
         await session.flush()
+        self._food_unmapped_codes = unmapped_count
+        if unmapped_count:
+            logger.warning("rest_area_food_unmapped_codes count=%d (raw_item_json.%s)", unmapped_count, UNMAPPED_CODES_KEY)
         logger.info("rest_area_food_stored codes=%d menus=%d invalid_rows=%d", len(code_values), len(menu_values),
                     getattr(self, "_food_invalid_rows", 0))
         return len(code_values) + len(menu_values)

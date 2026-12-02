@@ -9,7 +9,7 @@
 
 ## 현재 상태 — 2026-12-02 원천 형식 변경(schema drift) 감지
 
-- transport가 직접 읽는 VWorld 응답 키 검사, SDK 모델 → DB 매핑의 조용한 null 제거(KRIC 시간표·휴게소 코드), 수집 실행 기록에
+- transport가 직접 읽는 VWorld 응답 키 검사, SDK 모델 → DB 매핑의 조용한 null 제거(KRIC 시간표 실패, 휴게소 미매핑 코드는 표시·집계), 수집 실행 기록에
   라이브러리 `*SchemaDriftError` 메시지. migration·API·frontend 없음. **PR 열림**(`fix/parser-schema-drift`).
 - 다음 한 작업: PR CI·리뷰 → 머지. 라이브러리별 drift PR이 머지되면 핀 올림 때 수집 실패 메시지 확인.
 

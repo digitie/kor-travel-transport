@@ -436,7 +436,9 @@ cutover 동안 HTTP read-only source로 유지하며 Docker를 조작하지 않�
   실행 실패로 올린다(예전에는 모든 후보가 "불일치"로 빠져 unmatched만 쌓였다).
 - **라이브러리 모델 → DB 행**: SDK 필드는 속성으로 직접 읽어 이름이 바뀌면 `AttributeError`로 실패한다. KRIC 역 시간표의
   `getattr(row, name, None)`(SDK가 이름을 바꾸면 null 저장)을 없애고, 열차별 시간표에 원래 없는 기·종점 코드만 명시적으로 null로 둔다.
-  휴게소 코드의 분류·방향·계절은 표에 없는 SDK 코드(예: krex `Direction`의 방위값)를 null로 저장하지 않고 실패한다.
+  휴게소 코드의 분류·방향·계절은 표에 없는 SDK 코드(예: krex `Direction`의 방위값 E·W)를 흔적 없이 null로 두지 않는다(2026-12-02
+  소유자 결정: 수집은 계속한다). 컬럼은 비우고(컬럼 어휘 `up`·`down` 등을 소비자가 그대로 읽는다) 행 `raw_item_json._unmapped_codes`에
+  `{필드: 원천 코드}`를 남기며, 수집 결과·Dagster output metadata `unmapped_code_count`로 세고 0이 아니면 경고 로그를 낸다 — 표 확장 신호다.
 - **예외 분류는 이름이 아니라 계층으로**: 라이브러리가 하위 예외(예: python-vadahub-api#21 `SchemaDriftError(SchemaError)`)를 더해도
   분류가 바뀌지 않게, VadaHub 형식 오류 판정은 `isinstance(exc, (SchemaError, ValidationError, ValueError))`다(예전 정확한 이름
   비교였다면 `VADAHUB_SOURCE_FAILED`·`provider_fetch`로 잘못 분류됐다). 저장한 이름을 다시 읽어 대기를 정하는 곳(KRIC 시간표 24시간

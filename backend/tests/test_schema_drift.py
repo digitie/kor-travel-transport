@@ -68,13 +68,15 @@ def test_run_error_message_keeps_drift_detail_only_and_redacts_secrets() -> None
     assert len(run_error_message(SourceSchemaDriftError("s", "e" * 1000, {"a": ("a",)}, ()))) == 500
 
 
-def test_rest_area_code_mapping_refuses_codes_outside_its_table() -> None:
-    assert _code_label(_DIRECTIONS, Direction.UP, "direction") == "up"
-    assert _code_label(_FACILITY_CLASSES, ServiceAreaClass.GAS_STATION, "facility_class") == "gas_station"
-    assert _code_label(_DIRECTIONS, None, "direction") is None
-    # krex Direction은 다른 엔드포인트와 공유해 방위값도 가진다. 조용히 NULL로 저장하지 않는다.
-    with pytest.raises(ValueError, match="direction 코드 'E'"):
-        _code_label(_DIRECTIONS, Direction.EAST, "direction")
+def test_rest_area_code_mapping_keeps_codes_outside_its_table_as_flags() -> None:
+    unmapped: dict[str, str] = {}
+    assert _code_label(_DIRECTIONS, Direction.UP, "direction", unmapped) == "up"
+    assert _code_label(_FACILITY_CLASSES, ServiceAreaClass.GAS_STATION, "facility_class", unmapped) == "gas_station"
+    assert _code_label(_DIRECTIONS, None, "direction", unmapped) is None
+    assert unmapped == {}
+    # krex Direction은 다른 엔드포인트와 공유해 방위값도 가진다. 컬럼은 비우되 원천 코드를 흔적으로 남긴다.
+    assert _code_label(_DIRECTIONS, Direction.EAST, "direction", unmapped) is None
+    assert unmapped == {"direction": "E"}
 
 
 def test_vworld_geocode_drift_is_checked_only_on_ok_response() -> None:

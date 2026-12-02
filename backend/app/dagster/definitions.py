@@ -1281,7 +1281,14 @@ def collect_rest_area_fuel_prices(context) -> dict[str, Any]:
 def collect_rest_area_food(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
-        return asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_food))
+        result = asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_food))
+        unmapped = result.get("unmapped_code_count")
+        if unmapped is not None:
+            context.add_output_metadata({"unmapped_code_count": unmapped})
+            if unmapped:
+                # 수집은 성공이다. 표에 없는 원천 코드는 행 raw_item_json._unmapped_codes에 남았다.
+                context.log.warning(f"휴게소 코드 중 매핑 표에 없는 값 {unmapped}건 — 분류·방향·계절 표 확장 필요")
+        return result
 
 
 @job(tags=_job_tags("reference", "rest_area_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
