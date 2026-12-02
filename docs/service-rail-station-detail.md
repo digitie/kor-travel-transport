@@ -9,10 +9,15 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 
 - **PinVi 서버**(첫 소비자, 2026-12-02 소유자 결정 — Map ADR-135 / PinVi ADR-086)가 서버 대 서버로 직접 부른다. 인증·allowlist·
   code 없는 인증 404·ETag/304·gzip·`Cache-Control: private, no-cache`는 [공항 상세 계약](service-airport-detail.md#소비자와-인증)과 같다.
-- 키는 Map이 준 transport 철도역 키 — `/v1/service/exports/rail-stations`의 `natural_key`(= `rail_station_references.identity_key`)다.
+- 키는 Map이 준 transport 철도역 키 **`identity_key`**다(= `/v1/service/exports/rail-stations` item의 `natural_key` 값,
+  `rail_station_references.identity_key`). 응답도 같은 이름 `identity_key`로 되돌려 준다.
   - 도시철도(KRIC 공개 파일 `kric_public_file`): `운영기관|노선|역번호|역명`, 예: `서울교통공사|2호선|222|강남`.
   - 일반철도·KTX(`kric_general_portal`): `kric_general_portal:<역 id>`.
 - 키는 경로 한 마디로 **URL 인코딩**해서 넣는다(`encodeURIComponent`). `|`는 인코딩하지 않아도 되고 한글·공백·`/`는 인코딩한다.
+- **`kric_general_portal:`로 시작하는 키(일반철도·KTX)는 부르지 않는다** — 접두어만으로 시간표가 없다고 정해진다(아래 "일반철도").
+  불러도 404 `RAIL_STATION_TIMETABLE_UNSUPPORTED`이고 gateway 상세 몫만 쓴다.
+- 키는 철도역 export가 **지금 내는 집합**(승인 head의 membership)에 있어야 한다. 저장돼 있어도 membership에서 빠진 역은
+  404 `RAIL_STATION_NOT_FOUND`다(소비자는 그 역을 Map에서 사라진 것처럼 다룬다).
 
 ## 시간표
 
@@ -38,17 +43,19 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
   false면 `next_departures`는 모두 빈 목록이고 전체 시간표만 참고한다.
 - 시간표가 없는 경우도 **200**이다: `status=not_collected`(아직 수집 전), `unlinked`(공식 역 코드와 연결 안 됨), `day_unresolved`.
   `collection_status=no_data`는 "제공기관이 시간표를 주지 않음"이지 운행 없음이 아니다.
-- `meta`: `source_collected_at` = 시간표 저장 시각, `source_status` = `ok`(stored, 24시간 이내)·`stale`(stored, 24시간 초과)·
-  `failed`(시간표 없음), `item_count` = `groups` 안 `departures` 합.
+- `meta`: `source_collected_at` = 시간표 저장 시각(없으면 null), `source_status` = 저장본이 24시간을 넘었으면 `stale`, 그 밖은 `ok`
+  — 시간표가 없는 상태(`not_collected`·`unlinked`·`day_unresolved`)는 원천 실패가 아니라 `status`가 이유를 말한다. `item_count` = `groups`
+  안 `departures` 합.
 
 | 상태 | 뜻 |
 | --- | --- |
 | 200 | 위 본문(시간표 없음 포함) |
-| 404 `RAIL_STATION_NOT_FOUND` | 모르는 키 |
+| 404 `RAIL_STATION_NOT_FOUND` | 모르는 키, 또는 철도역 export membership에 없는 역 |
 | 404 `RAIL_STATION_TIMETABLE_UNSUPPORTED` | 일반철도·KTX 키 — 아래 "일반철도" |
 | 422 | `date` 형식·범위, `direction` 길이 |
 | 503 `EXPORT_QUERY_TIMEOUT` | 문장 상한 5초 초과(Retry-After 5, `meta` 없음) |
 | 503 `TRANSIENT_DB` | 일시 DB 불가·handler 상한 25초 초과 |
+| 503 `EXPORT_BUSY` | gateway 상세 몫 동시 상한(8, 공항·주유소 상세와 공유) 초과. Retry-After 10 — 짧게 유한 재시도 |
 
 - **권장 read timeout 10초**(역 1곳 유니크 인덱스 조회 + 저장 시간표 1행, 평소 수십 ms). ETag는 다음 열차가 지나가면 바뀐다.
 
@@ -69,7 +76,8 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 departure_date)`). 역 하나의 출발 안내판 API가 없고, 이 경로는 요청 때 제공기관을 부르며 일일 96회 상한으로 보호된다. 키의 역 id
 (`kric_general_portal:` 뒤, KRIC 일반철도 역 목록의 id)가 TAGO 역 id(`NAT…`)와 같은 체계라는 연결도 저장돼 있지 않다. KRIC 일반철도 역 목록
 (`KricGeneralStationClient`)과 코레일 공개 역 안내(`KorailPublicClient`)는 역 기준정보뿐이다. 그래서 싼 역별 출발 원천이 없어
-일반철도 키는 404 `RAIL_STATION_TIMETABLE_UNSUPPORTED`다(키 자체를 모르면 `RAIL_STATION_NOT_FOUND`). 소비자는 시간표 영역을 숨긴다.
+일반철도 키는 404 `RAIL_STATION_TIMETABLE_UNSUPPORTED`다(키 자체를 모르면 `RAIL_STATION_NOT_FOUND`). 소비자는 접두어로 미리 가려
+부르지 않고 시간표 영역을 숨긴다.
 
 검증: `backend/tests/test_service_rail_timetable.py`(행선지 묶음·다음 열차 3개·도착 전용 묶음·공개 시간표와 같은 행·`|` 원문/인코딩 키·
-direction 필터·미래 날짜 달력/달력 없음·날짜 범위 422·수집 전 200·stale·404 code 둘·ETag/gzip·인증).
+direction 필터·미래 날짜 달력/달력 없음·날짜 범위 422·수집 전 200(`source_status=ok`)·stale·404 code 둘·membership 밖 404·ETag/gzip·인증).

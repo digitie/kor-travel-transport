@@ -406,7 +406,7 @@ def build_service_export_router(
     router.include_router(build_reference_export_router(settings, get_db))
     router.include_router(build_price_history_router(settings, get_db))
     router.include_router(build_price_distribution_router(get_db))
-    router.include_router(build_airport_detail_router(settings, get_db))
+    router.include_router(build_airport_detail_router(get_db))
     router.include_router(build_rail_timetable_router(get_db))
     return router
 

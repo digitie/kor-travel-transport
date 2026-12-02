@@ -17,10 +17,15 @@ from app.main import create_app
 from app.models import Airport, ParkingLot, ParkingSnapshot
 from app.schemas import ParkingOutlookLot, ParkingStatus
 from app.services import export_airport_detail
+from app.services.analytics_cache import refresh_default_analytics_cache
 from app.services.export_airport_detail import (
-    COMPARISON_THRESHOLD_POINTS, FLIGHT_FAILURE_HOLD_SECONDS, FlightFetches, build_parking_page,
+    COMPARISON_THRESHOLD_POINTS, FLIGHT_FAILURE_HOLD_SECONDS, FlightHolds, build_parking_page, fetch_flights,
 )
-from app.services.flight_status import FlightStatusClient
+from app.core.config import Settings
+from app.services.flight_status import (
+    FlightSourceResponse, FlightStatusClient, FlightStatusService, _build_sample_flight_xml,
+)
+from fastapi import HTTPException
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
 
 FLIGHTS = "/v1/service/exports/airports/{iata}/flights"
@@ -131,39 +136,98 @@ def test_flights_rate_limited_and_disabled_codes(detail_client):
     assert disabled.headers["retry-after"] == "3600"
 
 
-def test_flight_fetches_single_flight_and_wait_limit(monkeypatch):
-    """동시 요청은 한 조회를 기다리고, 대기 상한을 넘겨도 조회는 계속돼 다음 요청이 결과를 받는다."""
+class GatedClient(FlightStatusClient):
+    """gate가 열릴 때까지 제공기관 응답을 붙잡는 가짜 client."""
+
+    def __init__(self) -> None:
+        self.gate = asyncio.Event()
+        self.calls = 0
+
+    async def fetch_status(self, airport_code, local_date):
+        self.calls += 1
+        await self.gate.wait()
+        return FlightSourceResponse(source="sample_flight_status", endpoint="x", request_params={}, status_code=200,
+                                    body_text=_build_sample_flight_xml(airport_code))
+
+
+def _service(**overrides):
+    return FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=False,
+                                        flight_status_cache_seconds=300, **overrides))
+
+
+def test_flight_service_single_flight_is_shared_and_survives_a_cancelled_waiter(monkeypatch):
+    """공개 경로와 export가 쓰는 서비스: 동시 요청은 한 조회를 기다리고, export 대기 상한으로 끊긴 대기는 조회를 취소하지
+    않아 다음 요청이 그 결과(캐시)를 받는다."""
     async def scenario():
-        gate = asyncio.Event()
-        calls = []
-
-        class Service:
-            async def get_status(self, code, day):
-                calls.append((code, day))
-                await gate.wait()
-                return {"status": "success", "items": [], "generated_at": now_utc(), "source": "x"}
-
-        fetches, service, day = FlightFetches(), Service(), to_seoul(now_utc()).date()
-        waiters = [asyncio.create_task(fetches.get(service, "GMP", day)) for _ in range(3)]
+        service, client = _service(), GatedClient()
+        service.client = client
+        day = to_seoul(now_utc()).date()
+        waiters = [asyncio.create_task(service.get_status("GMP", day)) for _ in range(3)]
         await asyncio.sleep(0)
-        gate.set()
+        client.gate.set()
         results = await asyncio.gather(*waiters)
-        assert len(calls) == 1 and all(result["status"] == "success" for result in results)
+        assert client.calls == 1 and all(result["items"] for result in results)
 
-        gate.clear()
+        client.gate.clear()
+        holds = FlightHolds()
         monkeypatch.setattr(export_airport_detail, "FLIGHT_WAIT_SECONDS", 0.01)
-        with pytest.raises(Exception) as caught:
-            await fetches.get(service, "PUS", day)
+        with pytest.raises(HTTPException) as caught:
+            await fetch_flights(service, holds, "PUS", day)
         assert caught.value.code == "FLIGHTS_UPSTREAM_UNAVAILABLE" and caught.value.retry_after == 15
-        # 끊긴 대기는 조회를 취소하지 않는다. 같은 키의 다음 요청은 진행 중인 그 조회를 기다린다.
-        monkeypatch.setattr(export_airport_detail, "FLIGHT_WAIT_SECONDS", 5)
-        follower = asyncio.create_task(fetches.get(service, "PUS", day))
+        # 대기 초과는 실패가 아니다(보류하지 않는다). 조회는 계속 돌아 끝나면 캐시를 채운다.
+        assert holds.held_seconds(("PUS", day)) is None
+        client.gate.set()
+        await asyncio.sleep(0.05)
+        assert service.peek("PUS", day) is not None
+        assert (await fetch_flights(service, holds, "PUS", day))["items"] and client.calls == 2
+
+        # 앱 종료: 진행 중인 조회를 취소한다.
+        client.gate.clear()
+        pending = asyncio.create_task(service.get_status("CJU", day))
         await asyncio.sleep(0)
-        gate.set()
-        assert (await follower)["status"] == "success"
-        assert [code for code, _ in calls] == ["GMP", "PUS"]
+        await service.aclose()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
 
     asyncio.run(scenario())
+
+
+def test_non_today_dates_are_cached_longer():
+    async def scenario():
+        service = _service()
+        service.client = GatedClient()
+        service.client.gate.set()
+        today = to_seoul(now_utc()).date()
+        for day, minimum in ((today, 290), (today + timedelta(days=1), 1790)):
+            await service.get_status("GMP", day)
+            assert (service.cached_until("GMP", day) - now_utc()).total_seconds() > minimum
+        assert (service.cached_until("GMP", today) - now_utc()).total_seconds() < 400
+
+    asyncio.run(scenario())
+
+
+def test_unexpected_provider_exception_is_503_and_held(detail_client):
+    fake = CountingClient(RuntimeError("boom"))
+    detail_client.app.state.flight_status_service.client = fake
+    response = _problem(detail_client.get(FLIGHTS.format(iata="GMP"), headers=HEADERS), 503,
+                        "FLIGHTS_UPSTREAM_UNAVAILABLE")
+    assert response.headers["retry-after"] == str(FLIGHT_FAILURE_HOLD_SECONDS) and "boom" not in response.text
+    _problem(detail_client.get(FLIGHTS.format(iata="GMP"), headers=HEADERS), 503, "FLIGHTS_UPSTREAM_UNAVAILABLE")
+    assert fake.calls == 1
+
+
+def test_held_failure_serves_a_cache_refilled_by_the_public_route(detail_client):
+    service = detail_client.app.state.flight_status_service
+    service.client = CountingClient(httpx.ConnectError("down"))
+    _problem(detail_client.get(FLIGHTS.format(iata="PUS"), headers=HEADERS), 503, "FLIGHTS_UPSTREAM_UNAVAILABLE")
+    # 보류 중에 공개 경로가 제공기관 회복 뒤 캐시를 채웠다.
+    service.client = GatedClient()
+    service.client.gate.set()
+    today = to_seoul(now_utc()).date().isoformat()
+    public = detail_client.get("/v1/flights/status", params={"airport_code": "PUS", "local_date": today}).json()
+    assert public["items"]
+    exported = detail_client.get(FLIGHTS.format(iata="PUS"), headers=HEADERS)
+    assert exported.status_code == 200 and exported.json()["items"] == public["items"]
 
 
 def test_flights_export_requires_service_token_and_allowed_peer(detail_client):
@@ -199,8 +263,9 @@ def test_parking_export_matches_public_current_outlook_and_weekday_hour(detail_c
     assert response.status_code == 200, response.text
     body = response.json()
     current = detail_client.get("/v1/parking/current", params={"airport_code": "GMP"}).json()["items"]
-    assert [(lot["parking_lot_id"], lot["available_spaces"], lot["total_spaces"]) for lot in body["lots"]] == [
-        (item["parking_lot_id"], item["available_spaces"], item["total_spaces"]) for item in current]
+    assert [(lot["parking_lot_id"], lot["parking_lot_name"], lot["available_spaces"], lot["total_spaces"])
+            for lot in body["lots"]] == [(item["parking_lot_id"], item["parking_lot_name"], item["available_spaces"],
+                                          item["total_spaces"]) for item in current]
     assert body["airport_code"] == "GMP" and body["airport_name"] and body["meta"]["item_count"] == len(current)
     assert body["meta"]["source_status"] == "ok" and all(lot["fresh"] for lot in body["lots"])
     totals = body["totals"]
@@ -218,15 +283,39 @@ def test_parking_export_matches_public_current_outlook_and_weekday_hour(detail_c
     assert all(lot["comparison"] == "insufficient" for lot in body["lots"])
 
 
+def _refresh_analytics(client):
+    async def refresh(session):
+        await refresh_default_analytics_cache(session, client.app.state.settings)
+    _run(client, refresh)
+
+
 def test_parking_weekday_hour_matches_the_public_heatmap(detail_client):
-    """요일×시 칸은 대시보드 히트맵(`by-weekday-hour`, 14일)과 같은 값이다(사전집계든 계산이든)."""
+    """요일×시 칸은 대시보드 히트맵(`by-weekday-hour`, 14일)의 사전집계 그대로다."""
+    _refresh_analytics(detail_client)
     body = detail_client.get(PARKING.format(iata="GMP"), headers=HEADERS).json()
+    assert body["weekday_hour_available"] is True
     grid = detail_client.get("/v1/parking/analytics/by-weekday-hour", params={"airport_code": "GMP"}).json()
     assert body["weekday_hour"]["history_days"] == 14 and len(grid) == 7
     assert [row["weekday"] for row in body["weekday_hour"]["rows"]] == [row["weekday"] for row in grid]
     for row, public in zip(body["weekday_hour"]["rows"], grid, strict=True):
         assert row["average_available_spaces"] == [bucket["average_available_spaces"] for bucket in public["hourly_buckets"]]
         assert len(row["average_available_spaces"]) == 24 and row["observations"] == public["observations"]
+
+
+def test_parking_weekday_hour_is_null_without_precompute_and_never_computed_on_request(detail_client, monkeypatch):
+    """사전집계가 없으면 요청 경로에서 14일 원본을 다시 계산하지 않고 null + weekday_hour_available=false다."""
+    async def missing(*args, **kwargs):
+        return None
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("요청 경로에서 요일×시를 계산했다")
+    monkeypatch.setattr(export_airport_detail, "load_cached_analytics", missing)
+    monkeypatch.setattr("app.services.analytics.build_weekday_hour_patterns", forbidden)
+    monkeypatch.setattr("app.services.analytics_cache.load_compact_analytics_snapshots", forbidden)
+    response = detail_client.get(PARKING.format(iata="GMP"), headers=HEADERS)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["weekday_hour_available"] is False and body["weekday_hour"] is None and body["lots"]
 
 
 def test_parking_export_compares_with_the_same_weekday_hour(detail_client):
@@ -298,6 +387,18 @@ def test_parking_comparison_thresholds(available, expected, label):
     assert page.totals.lot_count == 2 and page.totals.total_spaces == 200
     assert page.totals.available_spaces == available + 10
     assert page.meta.source_status == "ok" and page.meta.item_count == 3
+
+
+def test_typical_occupancy_uses_the_current_total_spaces():
+    """일부 구역이 닫혀 총면이 줄면(100 → 50) 평소 점유율도 지금 총면으로 본다 — 평소를 한가하게 보는 치우침이 없다."""
+    now = datetime(2026, 12, 2, 3, tzinfo=timezone.utc)
+    page = build_parking_page(SimpleNamespace(code="TST", name_ko="시험"), [_status(1, 25, 50, now)],
+                              [_outlook(1, 25, 100)], 2, 12, None, now)
+    lot = page.lots[0]
+    assert lot.typical.capacity == 100 and lot.typical.occupancy_ratio == 50.0
+    assert lot.occupancy_ratio == 50.0 and lot.comparison == "usual"
+    assert page.typical_now.typical_occupancy_ratio == 50.0 and page.typical_now.difference_points == 0.0
+    assert page.weekday_hour is None and page.weekday_hour_available is False
 
 
 def test_parking_page_is_stale_when_no_lot_is_current():

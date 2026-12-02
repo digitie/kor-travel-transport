@@ -1855,13 +1855,14 @@ class ExportParkingLotTypical(BaseModel):
     minimum_available_spaces: int
     maximum_available_spaces: int
     full_day_ratio: float = Field(description="표본일 중 그 시간대에 만차(잔여 0)가 한 번이라도 있던 날의 비율(%)")
-    capacity: int = Field(description="표본 기간 최대 총면수")
-    occupancy_ratio: float = Field(description="평소 점유율(%) = 100 × (1 − 평균 잔여 / capacity)")
+    capacity: int = Field(description="표본 기간 최대 총면수(참고값)")
+    occupancy_ratio: float = Field(description=(
+        "평소 점유율(%) = 100 × (1 − 평균 잔여 / 지금의 total_spaces). 지금 총면이 0이면 capacity를 분모로 쓴다"))
 
 
 class ExportParkingLot(BaseModel):
     parking_lot_id: int = Field(description="transport 내부 주차장 id(같은 공항 안에서 안정)")
-    name: str
+    parking_lot_name: str = Field(description="공개 /v1/parking/current의 parking_lot_name과 같은 값")
     terminal: str | None = None
     category: str | None = None
     available_spaces: int
@@ -1931,7 +1932,9 @@ class AirportParkingExport(BaseModel):
     totals: ExportParkingTotals
     lots: list[ExportParkingLot]
     typical_now: ExportParkingTypicalNow
-    weekday_hour: ExportParkingWeekdayHour
+    weekday_hour_available: bool = Field(description=(
+        "요일×시 사전집계가 있는가. false면 weekday_hour는 null이다(요청 경로에서 다시 계산하지 않는다)"))
+    weekday_hour: ExportParkingWeekdayHour | None
 
 
 class ExportRailDestinationGroup(BaseModel):
@@ -1950,9 +1953,10 @@ class RailStationTimetableExport(BaseModel):
     """도시철도 역 하루 예정 시간표(service export). 공개 `/v1/transport/rail/timetables`와 같은 저장 시간표·같은 계산이다."""
 
     meta: ServiceExportMeta = Field(description=(
-        "source_collected_at = 시간표 저장 시각(없으면 null). source_status: status=stored이고 24시간 이내면 ok, "
-        "저장본이 24시간을 넘었으면 stale, 시간표가 없으면(status≠stored) failed. item_count = groups 안 departures 합"))
-    identity_key: str = Field(description="요청한 철도역 export natural_key")
+        "source_collected_at = 시간표 저장 시각(없으면 null). source_status: 저장본이 24시간을 넘었으면 stale, 그 밖은 ok "
+        "(시간표가 없는 이유는 status가 말한다 — 원천 실패가 아니다). item_count = groups 안 departures 합"))
+    identity_key: str = Field(description=(
+        "요청한 철도역 키 identity_key(= /rail-stations export item의 natural_key 값)"))
     station_name: str
     line_name: str | None = None
     service_date: date = Field(description="조회한 한국(KST) 운행 날짜")

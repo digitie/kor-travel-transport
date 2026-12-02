@@ -8,8 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.models import KricStationCode, KricTimetableSnapshot, RailServiceDay, RailStationReference
-from app.services.general_rail_reference import KRIC_GENERAL_SOURCE
+from app.models import (
+    KricStationCode, KricTimetableSnapshot, RailServiceDay, RailStationReference, ReferenceExportState,
+)
+from app.services.general_rail_reference import KRIC_GENERAL_SCOPE, KRIC_GENERAL_SOURCE
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
 
@@ -17,6 +19,8 @@ from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
 NOW = datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc)
 KEY = "서울교통공사|2호선|222|강남"
 OTHER_KEY = "서울교통공사|2호선|223|역삼"
+#: 저장돼 있지만 철도역 export의 승인 membership에는 없는 역(예: 직전 수집에서 빠진 역).
+UNPUBLISHED_KEY = "서울교통공사|2호선|224|선릉"
 GENERAL_KEY = KRIC_GENERAL_SOURCE + ":NAT010000"
 PATH = "/v1/service/exports/rail-stations/{key}/timetable"
 ITEMS = [
@@ -49,10 +53,15 @@ async def _seed(session, *, collected_at=NOW - timedelta(hours=1)):
     def place(source, key, name):
         return RailStationReference(source=source, identity_key=key, station_name=name, operating_line_name="2호선",
                                     rail_operator_name="서울교통공사", first_seen_at=NOW, last_seen_at=NOW)
-    target, other, general = (place(KRIC_FILE_SOURCE, KEY, "강남"), place(KRIC_FILE_SOURCE, OTHER_KEY, "역삼"),
-                              place(KRIC_GENERAL_SOURCE, GENERAL_KEY, "서울"))
-    session.add_all([target, other, general])
+    target, other, general, unpublished = (
+        place(KRIC_FILE_SOURCE, KEY, "강남"), place(KRIC_FILE_SOURCE, OTHER_KEY, "역삼"),
+        place(KRIC_GENERAL_SOURCE, GENERAL_KEY, "서울"), place(KRIC_FILE_SOURCE, UNPUBLISHED_KEY, "선릉"))
+    session.add_all([target, other, general, unpublished])
     await session.flush()
+    for scope, members in (("nationwide", [target.id, other.id]), (KRIC_GENERAL_SCOPE, [general.id])):
+        session.add(ReferenceExportState(kind="rail-station", scope_key=scope, generation="g1", attempt_order=1,
+                                         confirmed_at=NOW, member_ids=members, proof={"complete": True},
+                                         last_attempt_at=NOW))
 
     def code(station_code, name, linked=None):
         return KricStationCode(operator_code="S1", line_code="02", station_code=station_code, operator_name="서울교통공사",
@@ -128,7 +137,8 @@ def test_timetable_future_date_uses_the_calendar_without_next_departures(rail_cl
     body = unknown.json()
     assert (body["day_code"], body["basis"], body["status"], body["groups"]) == (None, "calendar_unavailable",
                                                                                 "day_unresolved", [])
-    assert body["meta"]["source_status"] == "failed" and body["meta"]["item_count"] == 0
+    # 시간표가 없는 이유는 status가 말한다(원천 실패가 아니다).
+    assert body["meta"]["source_status"] == "ok" and body["meta"]["item_count"] == 0
     for value in ("2026-12-01", "2027-01-03", "2026-13-01"):
         assert rail_client.get(_url(KEY), headers=HEADERS, params={"date": value}).status_code == 422
 
@@ -136,7 +146,7 @@ def test_timetable_future_date_uses_the_calendar_without_next_departures(rail_cl
 def test_timetable_station_without_snapshot_is_200_not_collected(rail_client):
     body = rail_client.get(_url(OTHER_KEY), headers=HEADERS).json()
     assert body["status"] == "not_collected" and body["groups"] == [] and body["next_departures_available"] is False
-    assert body["meta"]["source_status"] == "failed" and body["meta"]["source_collected_at"] is None
+    assert body["meta"]["source_status"] == "ok" and body["meta"]["source_collected_at"] is None
 
 
 def test_timetable_stale_snapshot_has_no_next_departures(rail_client):
@@ -161,6 +171,8 @@ def test_timetable_unknown_and_general_rail_keys(rail_client):
     # 일반철도·KTX는 역 하나의 시간표가 없다(출발·도착역 쌍 조회뿐).
     _not_found(rail_client.get(_url(GENERAL_KEY), headers=HEADERS), "RAIL_STATION_TIMETABLE_UNSUPPORTED")
     _not_found(rail_client.get(_url(KRIC_GENERAL_SOURCE + ":NOPE"), headers=HEADERS), "RAIL_STATION_NOT_FOUND")
+    # 저장돼 있어도 철도역 export의 승인 membership에 없는 역은 모르는 키다.
+    _not_found(rail_client.get(_url(UNPUBLISHED_KEY), headers=HEADERS), "RAIL_STATION_NOT_FOUND")
 
 
 def test_timetable_etag_and_auth(rail_client):

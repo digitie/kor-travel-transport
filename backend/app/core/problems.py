@@ -179,7 +179,7 @@ def coded_not_found(request: Request, code: str, detail: str) -> JSONResponse:
 
     detail 응답처럼 캐시하지 않게 `Cache-Control: private, no-cache`를 싣는다(가격 분포 export의 404와 같다).
     """
-    _logger.warning("problem response status=404 code=%s path=%s detail=%s", code, request.url.path, detail)
+    _logger.info("problem response status=404 code=%s path=%s detail=%s", code, request.url.path, detail)
     return JSONResponse(status_code=404, media_type="application/problem+json",
                         headers={"Cache-Control": "private, no-cache"},
                         content=problem_body(status=404, title="Not Found", detail=detail,

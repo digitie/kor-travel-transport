@@ -11,7 +11,13 @@
 - 주차 "평소 대비": 30분 이내 관측 + 같은 요일·시 표본 2일 이상 주차장의 합으로 현재·평소 점유율 차이 ±10%p.
 - 일반철도: TAGO는 출발·도착역 쌍으로만 조회되고 역별 출발 원천이 없어 `kric_general_portal:` 키는 404
   `RAIL_STATION_TIMETABLE_UNSUPPORTED`.
-- Docker(Python 3.12 + uv, Postgres 18) 시험·alembic check·OpenAPI 재생성. 적대 리뷰·배포 전.
+- Docker(Python 3.12 + uv, Postgres 18) 시험·alembic check·OpenAPI 재생성.
+- PR #323 적대 리뷰 2인(APPROVE_WITH_CHANGES) 반영: gateway에 상세 시트 경로(공항 출도착·주차, 역 시간표, 주유소 가격 분포)의
+  별도 `limit_conn` 몫(8)을 두어 Map 일괄 paging 몫(6)을 굶기지 않는다(가격 이력은 Map 몫 그대로). 주차 요일×시는 사전집계만 쓰고
+  없으면 `weekday_hour=null`(요청 경로 14일 Python 계산 제거). 비행편 single-flight를 `FlightStatusService`로 옮겨 공개 경로와 공유,
+  오늘 아닌 날짜 캐시 30분, 예상 밖 제공기관 예외 → 503, 보류 중에도 공개 경로가 채운 캐시를 먼저 낸다, 앱 종료 때 진행 중 조회 취소.
+  평소 점유율 분모를 지금 총면으로, 역 시간표는 철도역 export membership 확인·시간표 없음은 `source_status=ok`, 주차 필드
+  `parking_lot_name`(공개와 같은 이름), 코드 있는 404 로그 INFO, 권장 timeout 출도착·주차 30초.
 
 ## 2026-12-02 — Map용 주유소 가격 등급·지역 비교 export와 인증 표시 필드
 

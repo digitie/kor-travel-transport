@@ -186,6 +186,9 @@ location(Map)과 backend 직접(loopback 12302, 관리 BFF·측정 스크립트)
     API·MCP와 공유). 넘으면 gateway가 `503` + `Retry-After: 10` problem+json(export 503 사유 `code`=`EXPORT_BUSY`,
     [handoff](../map-service-exports-handoff.md))으로 거절한다(`uct=-`). Map은 dataset
     페이지를 순차 조회하므로 평소에는 닿지 않는다.
+  - 상세 시트 경로(공항 출도착·주차, 역 시간표, 주유소 가격 분포 — PinVi 서버 직접 호출)는 중첩 location의 별도 몫
+    `limit_conn transport_export_detail 8`(요청당 버퍼 `proxy_buffers 32 16k` = 512KiB, 합 4MiB)이라 Map 일괄 paging 몫을 쓰지 않는다.
+    거절은 같은 `EXPORT_BUSY` 503이다. 두 몫 버퍼 합은 16MiB 이하다.
 - 12307 공개 유가 places location(`/v1/transport/fuel/places`)은 `proxy_buffers 16 32k`(요청당 최대 512KiB)와
   `proxy_max_temp_file_size 0`이다.
   - 전에는 팬·줌마다 오는 본문이 기본 버퍼(8×4k)를 넘어 컨테이너 쓰기 계층의 `proxy_temp` 파일에 쓰였다

@@ -11,8 +11,10 @@
 
 - `/v1/service/exports/airports/{iata}/flights`·`/airports/{iata}/parking`·`/rail-stations/{identity_key}/timetable`. 첫 소비자
   PinVi 서버(직접). 계약 [service-airport-detail.md](service-airport-detail.md)·[service-rail-station-detail.md](service-rail-station-detail.md).
-  migration·gateway(접두어 location 그대로)·frontend 없음. 브랜치 `feat/airport-rail-detail-exports`(로컬 커밋, push·PR 전).
-- 다음 한 작업: 적대 리뷰 2인 → PR·CI·머지 → backend 이미지 배포 → PinVi 서버 호출(allowlist·토큰 배포는 운영).
+  migration·frontend 없음. **PR #323 열림**(`feat/airport-rail-detail-exports`). 적대 리뷰 2인 APPROVE_WITH_CHANGES 반영 커밋:
+  gateway 상세 시트 몫(`transport_export_detail` 8, 중첩 location — Map paging 몫 6과 분리), 요일×시는 사전집계만(없으면 null),
+  비행편 single-flight를 서비스로 옮겨 공개 경로와 공유·오늘 아닌 날짜 30분 캐시·예상 밖 예외 503·종료 때 취소, 역은 membership 확인.
+- 다음 한 작업: PR #323 CI·머지 → backend 이미지 + API gateway(12301 template) 배포 → PinVi 서버 호출(allowlist·토큰 배포는 운영).
 
 ## 현재 상태 — 2026-12-02 Map용 주유소 가격 등급·지역 비교 export
 

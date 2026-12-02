@@ -710,6 +710,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 with suppress(asyncio.CancelledError):
                     await task
+            # 기다리던 요청이 떠나도 이어 돌던 비행편 제공기관 조회(single-flight)를 끝낸다.
+            await app.state.flight_status_service.aclose()
             await app.state.transport_collection_service.close()
             await engine.dispose()
 

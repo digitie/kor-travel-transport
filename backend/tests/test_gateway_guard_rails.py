@@ -165,6 +165,50 @@ def test_export_location_never_buffers_large_pages_to_temp_files_and_bounds_tota
         assert not re.match(pattern, unsafe), unsafe
 
 
+DETAIL_EXPORTS = (
+    "/v1/service/exports/airports/GMP/flights", "/v1/service/exports/airports/icn/parking",
+    "/v1/service/exports/rail-stations/서울교통공사|2호선|222|강남/timetable",
+    "/v1/service/exports/rail-stations/a/b|c/timetable",
+    "/v1/service/exports/fuel-stations/A0000001/price-distribution",
+)
+BULK_EXPORTS = (
+    "/v1/service/exports/fuel-stations", "/v1/service/exports/airports", "/v1/service/exports/rail-stations",
+    "/v1/service/exports/fuel-stations/A0000001/price-history", "/v1/service/exports/parking/current",
+    "/v1/service/exports/airports/GMP/flights/x", "/v1/service/exports/rail-stations/timetable",
+)
+
+
+def test_detail_exports_have_their_own_connection_share():
+    """상세 시트 경로(PinVi 직접 호출)는 Map paging 몫(transport_export)과 다른 limit_conn 몫을 쓴다."""
+    text = _text(ADMIN)
+    assert "limit_conn_zone $transport_export_slot zone=transport_export_detail:1m;" in text
+    outer = _block(text, "    location ^~ /v1/service/exports/")
+    header = re.search(r"\n        location ~ (\S+) \{", outer)
+    assert header, "상세 export 중첩 location이 없다"
+    pattern = header.group(1)
+    for path in DETAIL_EXPORTS:
+        assert re.match(pattern, path), path
+    for path in BULK_EXPORTS:
+        assert not re.match(pattern, path), path
+    nested = outer.split(header.group(0), 1)[1].split("\n        }", 1)[0]
+    # 접근 제어·메서드·XFF·proxy 설정을 다시 적는다(중첩 location은 proxy_pass를 물려받지 않는다).
+    for directive in ("include /etc/nginx/transport-export-allow.conf;", "limit_except GET { deny all; }",
+                      "proxy_pass http://127.0.0.1:12302;", 'proxy_set_header X-Forwarded-For "";',
+                      "proxy_max_temp_file_size 0;", "limit_conn_status 503;", "error_page 503 = @transport_export_busy;"):
+        assert directive in nested, directive
+    limit = int(re.search(r"limit_conn transport_export_detail (\d+);", nested).group(1))
+    assert "limit_conn transport_export " not in nested
+    buffers = re.search(r"proxy_buffers (\d+) (\d+)k;", nested)
+    per_request = int(buffers.group(1)) * int(buffers.group(2)) * 1024
+    bulk = re.search(r"proxy_buffers (\d+) (\d+)k;", outer)
+    bulk_total = int(re.search(r"limit_conn transport_export (\d+);", outer).group(1)) * int(bulk.group(1)) * int(
+        bulk.group(2)) * 1024
+    # 두 몫의 버퍼 합도 64MiB gateway의 1/4(16MiB) 안이다.
+    assert bulk_total + limit * per_request <= 16 * 1024 * 1024
+    # backend handler 상한(25초)보다 길게 기다려 code 있는 503이 닿는다.
+    assert int(re.search(r"proxy_read_timeout (\d+)s;", nested).group(1)) > 25
+
+
 @pytest.mark.parametrize("location", [
     "location = /health", "location = /v1/transport/features/places", "location ~ ^/v1/transport/(",
     "location ~ ^/v1/transport/rail/general/", "location = /mcp", "location = /v1/transport/fuel/statistics/history",

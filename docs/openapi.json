@@ -189,7 +189,19 @@
             "$ref": "#/components/schemas/ExportParkingTypicalNow"
           },
           "weekday_hour": {
-            "$ref": "#/components/schemas/ExportParkingWeekdayHour"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportParkingWeekdayHour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weekday_hour_available": {
+            "description": "요일×시 사전집계가 있는가. false면 weekday_hour는 null이다(요청 경로에서 다시 계산하지 않는다)",
+            "title": "Weekday Hour Available",
+            "type": "boolean"
           }
         },
         "required": [
@@ -199,6 +211,7 @@
           "totals",
           "lots",
           "typical_now",
+          "weekday_hour_available",
           "weekday_hour"
         ],
         "title": "AirportParkingExport",
@@ -2414,10 +2427,6 @@
             "title": "Fresh",
             "type": "boolean"
           },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
           "observed_at": {
             "format": "date-time",
             "title": "Observed At",
@@ -2443,6 +2452,11 @@
             "description": "transport 내부 주차장 id(같은 공항 안에서 안정)",
             "title": "Parking Lot Id",
             "type": "integer"
+          },
+          "parking_lot_name": {
+            "description": "공개 /v1/parking/current의 parking_lot_name과 같은 값",
+            "title": "Parking Lot Name",
+            "type": "string"
           },
           "status_level": {
             "description": "공개 주차 현황과 같은 잔여 등급(full·critical·warning·busy·stable)",
@@ -2478,7 +2492,7 @@
         },
         "required": [
           "parking_lot_id",
-          "name",
+          "parking_lot_name",
           "available_spaces",
           "total_spaces",
           "occupied_spaces",
@@ -2500,7 +2514,7 @@
             "type": "number"
           },
           "capacity": {
-            "description": "표본 기간 최대 총면수",
+            "description": "표본 기간 최대 총면수(참고값)",
             "title": "Capacity",
             "type": "integer"
           },
@@ -2518,7 +2532,7 @@
             "type": "integer"
           },
           "occupancy_ratio": {
-            "description": "평소 점유율(%) = 100 × (1 − 평균 잔여 / capacity)",
+            "description": "평소 점유율(%) = 100 × (1 − 평균 잔여 / 지금의 total_spaces). 지금 총면이 0이면 capacity를 분모로 쓴다",
             "title": "Occupancy Ratio",
             "type": "number"
           },
@@ -10946,7 +10960,7 @@
             "type": "array"
           },
           "identity_key": {
-            "description": "요청한 철도역 export natural_key",
+            "description": "요청한 철도역 키 identity_key(= /rail-stations export item의 natural_key 값)",
             "title": "Identity Key",
             "type": "string"
           },
@@ -10975,7 +10989,7 @@
           },
           "meta": {
             "$ref": "#/components/schemas/ServiceExportMeta",
-            "description": "source_collected_at = 시간표 저장 시각(없으면 null). source_status: status=stored이고 24시간 이내면 ok, 저장본이 24시간을 넘었으면 stale, 시간표가 없으면(status≠stored) failed. item_count = groups 안 departures 합"
+            "description": "source_collected_at = 시간표 저장 시각(없으면 null). source_status: 저장본이 24시간을 넘었으면 stale, 그 밖은 ok (시간표가 없는 이유는 status가 말한다 — 원천 실패가 아니다). item_count = groups 안 departures 합"
           },
           "next_departures_available": {
             "description": "다음 열차를 계산했는가(basis=calendar, 저장본 24시간 이내, 최근 수집 정상). false면 전체 시간표만 참고",
@@ -14349,7 +14363,7 @@
     },
     "/v1/service/exports/airports/{iata}/flights": {
       "get": {
-        "description": "공항 하루 출발·도착 편(공개 `/v1/flights/status`와 같은 제공기관 조회·같은 캐시·같은 item schema).\n\n제공기관 호출은 공항·날짜별 캐시(기본 5분)를 공유하고, 동시 요청은 진행 중인 한 조회를 기다린다. 404 problem의\n`code`: `AIRPORT_NOT_FOUND`(운영 중인 국내 공항이 아님), `AIRPORT_FLIGHTS_UNSUPPORTED`(출도착 제공기관 없음).\n503: `FLIGHTS_UPSTREAM_UNAVAILABLE`(제공기관 실패 — 실패 뒤 60초 동안은 다시 부르지 않는다 — 또는 20초 대기 초과),\n`FLIGHTS_RATE_LIMITED`(제공기관 호출 제한 보류), `EXPORT_DISABLED`(설정으로 꺼짐·키 없음). 모두 `Retry-After`가 있다.",
+        "description": "공항 하루 출발·도착 편(공개 `/v1/flights/status`와 같은 제공기관 조회·같은 캐시·같은 item schema).\n\n제공기관 호출은 공항·날짜별 캐시(오늘 기본 5분, 다른 날짜 30분)를 공유하고, 동시 요청은 진행 중인 한 조회를 기다린다.\n응답이 큰 날(인천 하루 약 1천 편)도 한 응답이다(gzip). 페이지·`since`는 아직 없다. 404 problem의\n`code`: `AIRPORT_NOT_FOUND`(운영 중인 국내 공항이 아님), `AIRPORT_FLIGHTS_UNSUPPORTED`(출도착 제공기관 없음).\n503: `FLIGHTS_UPSTREAM_UNAVAILABLE`(제공기관 실패 — 실패 뒤 60초 동안은 다시 부르지 않는다 — 또는 20초 대기 초과),\n`FLIGHTS_RATE_LIMITED`(제공기관 호출 제한 보류), `EXPORT_DISABLED`(설정으로 꺼짐·키 없음). 모두 `Retry-After`가 있다.",
         "operationId": "airport_flights_export_v1_service_exports_airports__iata__flights_get",
         "parameters": [
           {
@@ -14492,7 +14506,7 @@
     },
     "/v1/service/exports/airports/{iata}/parking": {
       "get": {
-        "description": "공항 주차 상세: 주차장별 현재 잔여·총면·관측 시각, 지금 시간대의 평소 대비, 요일×시 평균 잔여.\n\n`lots[]`는 공개 `/v1/parking/current`, `lots[].typical`은 `/v1/parking/outlook`(입차 시각 = 지금, 지난 28일),\n`weekday_hour`는 `/v1/parking/analytics/by-weekday-hour`(14일)와 같은 계산이다. `typical_now`는 30분 이내 관측이고\n표본일이 2일 이상인 주차장만 합쳐 현재 점유율과 평소 점유율 차이(±10%p)로 busier·usual·quieter를 낸다(못 하면\ninsufficient). 404 problem의 `code`: `AIRPORT_NOT_FOUND`, `AIRPORT_NO_PARKING_DATA`(`/airports` export의\nhas_parking_data=false). 문장 상한(10초) 초과는 503 `EXPORT_QUERY_TIMEOUT`.",
+        "description": "공항 주차 상세: 주차장별 현재 잔여·총면·관측 시각, 지금 시간대의 평소 대비, 요일×시 평균 잔여.\n\n`lots[]`는 공개 `/v1/parking/current`, `lots[].typical`은 `/v1/parking/outlook`(입차 시각 = 지금, 지난 28일),\n`weekday_hour`는 `/v1/parking/analytics/by-weekday-hour`(14일)의 사전집계다(없으면 null, `weekday_hour_available=false`). `typical_now`는 30분 이내 관측이고\n표본일이 2일 이상인 주차장만 합쳐 현재 점유율과 평소 점유율 차이(±10%p)로 busier·usual·quieter를 낸다(못 하면\ninsufficient). 404 problem의 `code`: `AIRPORT_NOT_FOUND`, `AIRPORT_NO_PARKING_DATA`(`/airports` export의\nhas_parking_data=false). 문장 상한(10초) 초과는 503 `EXPORT_QUERY_TIMEOUT`.",
         "operationId": "airport_parking_export_v1_service_exports_airports__iata__parking_get",
         "parameters": [
           {

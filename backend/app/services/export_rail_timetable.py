@@ -21,13 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import coded_not_found
 from app.core.time_utils import now_utc, to_seoul
-from app.models import RailServiceDay, RailStationReference
+from app.models import RailServiceDay, RailStationReference, ReferenceExportState
 from app.schemas import (
     ExportRailDestinationGroup, RailDepartureItem, RailStationTimetableExport, RailTimetableItem,
     RailTimetableResponse, ServiceExportMeta,
 )
 from app.services.export_price_history import _response, history_statement_deadline
-from app.services.general_rail_reference import KRIC_GENERAL_SOURCE
+from app.services.general_rail_reference import KRIC_GENERAL_SCOPE, KRIC_GENERAL_SOURCE
 from app.services.kric_collection import aware
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
 from app.services.rail_timetable import CALENDAR_MAX_AGE, _clock_key, stored_rail_timetables, upcoming_clock
@@ -40,6 +40,9 @@ NEXT_PER_GROUP = 3
 #: 오늘이 아닌 날짜는 공휴일 달력이 있는 범위(수집이 오늘부터 32일을 저장한다)만 받는다.
 MAX_FUTURE_DAYS = 31
 GENERAL_RAIL_PREFIX = KRIC_GENERAL_SOURCE + ":"
+#: `/rail-stations` export의 승인 head(`export_references.reference_specs`의 rail-station spec과 같은 kind·scope).
+RAIL_REFERENCE_KIND = "rail-station"
+KRIC_FILE_SCOPE = "nationwide"
 
 #: 404 problem의 가산 `code`. 인증 실패 404에는 code가 없다.
 RAIL_STATION_NOT_FOUND = "RAIL_STATION_NOT_FOUND"
@@ -48,6 +51,12 @@ _NOT_FOUND_DETAILS = {
     RAIL_STATION_NOT_FOUND: "철도역 export 키를 찾을 수 없습니다.",
     RAIL_STATION_TIMETABLE_UNSUPPORTED: "일반철도·KTX 역은 역 하나의 시간표를 제공하지 않습니다(출발·도착역 쌍으로만 조회됩니다).",
 }
+
+
+async def _published(session: AsyncSession, scope: str, station_id: int) -> bool:
+    """`/rail-stations` export와 같은 승인 head(`reference_export_states`, kind=rail-station)의 membership에 있는가."""
+    head = await session.get(ReferenceExportState, (RAIL_REFERENCE_KIND, scope))
+    return head is not None and station_id in set(head.member_ids or ())
 
 
 class RailStationMissing(Exception):
@@ -92,7 +101,8 @@ def build_rail_page(
     groups = _groups(item, to_seoul(response.generated_at).strftime("%H%M%S") if available else None)
     if direction is not None:
         groups = [group for group in groups if group.destination_name == direction]
-    status = "stale" if item.status == "stored" and item.stale else "ok" if item.status == "stored" else "failed"
+    # 시간표가 없는 상태(not_collected·unlinked·day_unresolved)는 원천 실패가 아니다 — 이유는 `status`가 말한다.
+    status = "stale" if item.status == "stored" and item.stale else "ok"
     return RailStationTimetableExport(
         meta=ServiceExportMeta(generated_at=now_utc(), source_collected_at=item.collected_at, source_status=status,
                                item_count=sum(len(group.departures) for group in groups)),
@@ -113,10 +123,12 @@ async def read_station_timetable(
     if identity_key.startswith(GENERAL_RAIL_PREFIX):
         known = await session.scalar(select(RailStationReference.id).where(
             RailStationReference.source == KRIC_GENERAL_SOURCE, RailStationReference.identity_key == identity_key))
-        raise RailStationMissing(RAIL_STATION_TIMETABLE_UNSUPPORTED if known is not None else RAIL_STATION_NOT_FOUND)
+        published = known is not None and await _published(session, KRIC_GENERAL_SCOPE, known)
+        raise RailStationMissing(RAIL_STATION_TIMETABLE_UNSUPPORTED if published else RAIL_STATION_NOT_FOUND)
     place = await session.scalar(select(RailStationReference).where(
         RailStationReference.source == KRIC_FILE_SOURCE, RailStationReference.identity_key == identity_key))
-    if place is None:
+    # 철도역 export가 지금 내는 집합(승인 head의 membership)에 없는 역은 모르는 키로 본다.
+    if place is None or not await _published(session, KRIC_FILE_SCOPE, place.id):
         raise RailStationMissing(RAIL_STATION_NOT_FOUND)
     now = now_utc()
     today = to_seoul(now).date()

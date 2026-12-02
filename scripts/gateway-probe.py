@@ -53,6 +53,11 @@ NGINX_TAG = "nginx:1.27-alpine"
 NGINX_IMAGE = NGINX_TAG + "@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 # 운영 export 동시 상한·공개 유가 places 동시 상한(template과 같은 값이어야 한다).
 EXPORT_CONN_LIMIT = 6
+# 상세 시트 export(공항 출도착·주차, 역 시간표, 주유소 가격 분포)의 별도 동시 상한.
+EXPORT_DETAIL_CONN_LIMIT = 8
+EXPORT_DETAIL_PATHS = ("/v1/service/exports/airports/GMP/flights", "/v1/service/exports/airports/GMP/parking",
+                       "/v1/service/exports/rail-stations/%EC%84%9C%EC%9A%B8%7C2%ED%98%B8%EC%84%A0%2F1/timetable",
+                       "/v1/service/exports/fuel-stations/A0000001/price-distribution")
 FUEL_BFF_CONN_LIMIT = 16
 FUEL_DIRECT_CONN_LIMIT = 8
 # 장기 유가 추이 동시 상한(12307은 BFF·직접 호출 합계 한 key, 12301은 listener 전체). template·backend와 같은 값이어야 한다.
@@ -501,6 +506,29 @@ def probe_admin(gw: Gateway) -> None:
               and set(problem) == {"type", "title", "status", "detail", "instance", "code"}
               and problem.get("code") == "EXPORT_BUSY" and problem.get("status") == 503
               and problem.get("instance") == "/v1/service/exports/slow", (headers, body[:300]))
+
+    # 상세 시트 경로는 Map paging 몫과 따로 센다: 일괄 몫이 다 찬 동안에도 상세는 200, 상세 몫 초과만 EXPORT_BUSY.
+    for path in EXPORT_DETAIL_PATHS:
+        status, _, _, seen = upstream_after(gw.port, path, [("X-Forwarded-For", "10.0.0.1")])
+        check(f"admin: 상세 export {path} 전달(XFF 지움)", status == 200 and seen is not None
+              and seen["xff"] in ([], [""]), (status, seen))
+    with ThreadPoolExecutor(max_workers=EXPORT_CONN_LIMIT) as pool:
+        holders = [pool.submit(request, gw.port, "/v1/service/exports/slow") for _ in range(EXPORT_CONN_LIMIT)]
+        time.sleep(1.0)
+        check("admin: 일괄 export 몫이 찬 동안 일괄 다음 요청 503",
+              request(gw.port, "/v1/service/exports/fuel-stations")[0] == 503)
+        check("admin: 일괄 export 몫이 찬 동안 상세(출도착) 200",
+              request(gw.port, EXPORT_DETAIL_PATHS[0])[0] == 200)
+        check("admin: 일괄 export 몫이 찬 동안 가격 이력(일괄 몫)도 503",
+              request(gw.port, "/v1/service/exports/fuel-stations/A0000001/price-history")[0] == 503)
+        held = [future.result()[0] for future in holders]
+    check(f"admin: 일괄 몫을 채운 {EXPORT_CONN_LIMIT}건 200", held == [200] * EXPORT_CONN_LIMIT, held)
+    results = concurrent(gw.port, EXPORT_DETAIL_PATHS[1] + "?slow=1", EXPORT_DETAIL_CONN_LIMIT + 2)
+    detail_busy = [(headers, body) for status, headers, body in results if status == 503]
+    check(f"admin: 상세 export 동시 {EXPORT_DETAIL_CONN_LIMIT + 2}건 → 503 2건(EXPORT_BUSY, Retry-After 10)",
+          sum(1 for status, _, _ in results if status == 200) == EXPORT_DETAIL_CONN_LIMIT and len(detail_busy) == 2
+          and all(headers.get("retry-after") == ["10"] and problem_of(body).get("code") == "EXPORT_BUSY"
+                  for headers, body in detail_busy), [status for status, _, _ in results])
 
     status, headers, body = request(gw.port, "/v1/service/exports/backend-busy")
     check("admin: backend 503은 gateway가 바꾸지 않고 전달(Retry-After 60, stub 본문)",
