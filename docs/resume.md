@@ -18,6 +18,19 @@
   배포(backend·code-server 이미지, migration 0052) → 첫 실행 뒤 각 원천 보고서 확인. PR #324(krex 핀)가
   먼저 들어가지 않았다면 휴게소 기준정보가 첫 실행부터 `degraded`로 보이는 것이 정상이다.
 
+## 현재 상태 — 2026-12-02 비행편을 python-krairport-api로만(자체 HTTP·파서 제거)
+
+- KAC·인천 모두 `KrairportClient.flight_status()`의 typed `Flight`를 쓴다. 인천 자체 파서·옛 KAC XML/ODCloud 파서·샘플 XML 빌더 삭제.
+  공개 `/v1/flights/status`와 `/v1/service/exports/airports/{IATA}/flights` 계약(필드·source·status)은 그대로다.
+- 값이 바뀌는 곳(인천): 하루 전체(전에는 첫 500행만 — 대략 정오까지), 공동운항 묶음이 원천 대표 운항편 기준(전에는 시각·노선 추정으로
+  다른 운항을 합쳤다), 행 하나의 구조 이탈도 `upstream_error`(전에는 그 행만 조용히 버렸다), 인천 호출이 하루 2회 → 약 4회.
+- 적대 리뷰 2인 반영(같은 PR): 행 이탈은 라이브러리가 그 행만 버리고 세며(transport는 WARNING), `upstream_error` 60초 캐시,
+  공개 경로도 오늘 ±1일, 캐시 LRU 128, 동시 4·초당 4 공유 한도, 조회 45초 상한, GW 23(초당)은 30초·22(일일)는 1시간 보류.
+  인천은 `inqtimechcd=S`(예정시각 기준)로 바꿔 전날 밤 일찍 떠난·자정 넘긴 지연편도 들어온다.
+- 머지 순서: krairport #17(drift guard) → #16(비행편) → #18(주차·요금)이 모두 머지됐고, transport #327은 그 셋을 담은 krairport main
+  `debdd64`로 다시 핀했다(임시 핀 없음).
+- 다음 한 작업: #327 live E2E(인천 오버레이 마커 약 500 → 약 1,079) → 머지·배포(Codex).
+
 ## 현재 상태 — 2026-12-02 공휴일을 kasi `holiday_month()`로만 조회
 
 - transport 자체 공휴일 파서를 지우고 kasi `holiday_month()`(kasi main `132ff7c2`, main 핀과 같음)를 쓴다(PR #325

@@ -1345,7 +1345,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.1,<8.0" },
     { name = "python-datagokr-api", git = "https://github.com/digitie/python-datagokr-api?rev=18864a3aa3314bcd4cbefb6fabcd589c5847f750" },
     { name = "python-kasi-api", git = "https://github.com/digitie/python-kasi-api?rev=132ff7c26a924d04bf762f2141c0e236b3c55b87" },
-    { name = "python-krairport-api", git = "https://github.com/digitie/python-krairport-api?rev=9ea20ef40455320e4933d01aef21079c1a63ba81" },
+    { name = "python-krairport-api", git = "https://github.com/digitie/python-krairport-api?rev=debdd6412399c05ad7afe4d8e4292b4a3c4062c6" },
     { name = "python-krex-api", git = "https://github.com/digitie/python-krex-api?rev=c5b31609006bdd96fba7e84fdd5abf39dca41957" },
     { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=c006c8be64edfa4dc73cc3dd087c92cdeb9fba84" },
     { name = "python-krits-api", git = "https://github.com/digitie/python-krits-api?rev=417e3d5dc1a897f770e9c832eb39d8ff9c40e92a" },
@@ -2282,7 +2282,7 @@ dependencies = [
 [[package]]
 name = "python-krairport-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-krairport-api?rev=9ea20ef40455320e4933d01aef21079c1a63ba81#9ea20ef40455320e4933d01aef21079c1a63ba81" }
+source = { git = "https://github.com/digitie/python-krairport-api?rev=debdd6412399c05ad7afe4d8e4292b4a3c4062c6#debdd6412399c05ad7afe4d8e4292b4a3c4062c6" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },

@@ -1368,12 +1368,13 @@ def test_collector_status_reports_earliest_snapshot(client) -> None:
 
 
 def test_flight_status_returns_sample_markers(client) -> None:
-    response = client.get("/v1/flights/status", params={"airport_code": "GMP", "local_date": "2026-04-25"})
+    today = now_utc().astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
+    response = client.get("/v1/flights/status", params={"airport_code": "GMP", "local_date": today})
     assert response.status_code == 200
     payload = response.json()
 
     assert payload["airport_code"] == "GMP"
-    assert payload["local_date"] == "2026-04-25"
+    assert payload["local_date"] == today
     assert payload["status"] == "sample"
     assert payload["items"]
     assert {item["direction"] for item in payload["items"]} >= {"departure", "arrival"}
@@ -1388,6 +1389,19 @@ def test_flight_status_rejects_invalid_local_date(client) -> None:
     response = client.get("/v1/flights/status", params={"airport_code": "GMP", "local_date": "2026/04/25"})
     assert response.status_code == 400
     assert "YYYY-MM-DD" in response.json()["detail"]
+
+
+def test_flight_status_only_accepts_today_plus_minus_one_day(client) -> None:
+    """공항 출도착 export와 같은 창. 임의 날짜가 제공기관 호출·프로세스 캐시를 늘리지 않게 한다."""
+    today = now_utc().astimezone(ZoneInfo("Asia/Seoul")).date()
+    for offset in (-1, 1):
+        day = (today + timedelta(days=offset)).isoformat()
+        assert client.get("/v1/flights/status", params={"airport_code": "GMP", "local_date": day}).status_code == 200
+    for offset in (-2, 2, -400):
+        day = (today + timedelta(days=offset)).isoformat()
+        response = client.get("/v1/flights/status", params={"airport_code": "GMP", "local_date": day})
+        assert response.status_code == 400
+        assert "앞뒤 하루" in response.json()["detail"]
 
 
 def test_fee_calculation(client) -> None:
