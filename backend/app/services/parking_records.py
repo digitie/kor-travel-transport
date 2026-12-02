@@ -18,6 +18,7 @@ from typing import Any
 from krairport import (
     IiacParkingFee,
     KrairportParseError,
+    KrairportUnknownAirportError,
     ParkingFee,
     ParkingLotRef,
     ParkingObservation,
@@ -151,11 +152,25 @@ def _allowed(row: ParsedParkingObservation, allowed_airport_codes: Iterable[str]
 def parse_parking_rows(
     source: str, items: Sequence[dict[str, Any]], *, allowed_airport_codes: Iterable[str] | None = None,
 ) -> list[ParsedParkingObservation]:
-    """원천 응답 전체를 이력 행으로 엄격히 옮긴다. 한 행이라도 해석되지 않으면 `KrairportParseError`다."""
+    """원천 응답을 이력 행으로 엄격히 옮긴다. 수집 대상 행이 하나라도 해석되지 않으면 `KrairportParseError`다.
+
+    `allowed_airport_codes`가 있으면 수치·시각을 보기 전에 주차장 식별(`parse_parking_lot`)로 공항부터 거른다 —
+    수집하지 않는 공항(SDK가 모르는 공항 `KrairportUnknownAirportError` 포함)의 깨진 행이 원천 전체를 실패시키지
+    않는다. 공항 이름 키 누락 같은 식별 실패는 형식 변경이라 그대로 올린다.
+    """
     provider = PARKING_SOURCE_PROVIDERS[source]
-    allowed = list(allowed_airport_codes) if allowed_airport_codes is not None else None
-    rows = [parking_record(parse_parking_observation(item, provider=provider), source, history=True) for item in items]
-    return [row for row in rows if _allowed(row, allowed)]
+    allowed = {code.upper() for code in allowed_airport_codes} if allowed_airport_codes is not None else None
+    rows = []
+    for item in items:
+        if allowed is not None:
+            try:
+                lot = parse_parking_lot(item, provider=provider)
+            except KrairportUnknownAirportError:
+                continue
+            if lot.airport_code not in allowed:
+                continue
+        rows.append(parking_record(parse_parking_observation(item, provider=provider), source, history=True))
+    return rows
 
 
 def parse_parking_history_rows(

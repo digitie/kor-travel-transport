@@ -337,7 +337,7 @@ def test_incheon_fee_parse_is_source_isolated_and_not_repeated(client, valid_max
             else:
                 # SDK 해석 오류(요금표의 최대요금 행 누락)가 원문 행과 실행 오류에 같은 메시지로 남는다.
                 assert raw.parse_status == "failed" and "daily max" in raw.parse_error
-                assert raw.parse_error.startswith("incheon_fee 원천 해석 실패: ")
+                assert raw.parse_error.startswith("incheon_fee: KrairportParseError: ")
                 assert raw.parse_error in run.error_message
         return summary
 

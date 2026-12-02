@@ -110,6 +110,132 @@ def test_flag_off_parse_failure_is_a_failed_run_with_the_sdk_message(client) -> 
     summary, run, raw, snapshots = asyncio.run(collect())
     assert summary["status"] == "failed" and run.status == "failed"
     assert raw.parse_status == "failed"
-    assert raw.parse_error.startswith("kac_parking 원천 해석 실패: parking count")
+    assert raw.parse_error.startswith("kac_parking: KrairportParseError: parking count")
     assert raw.parse_error in run.error_message
     assert snapshots == 0 and summary["parking_sources_failed"] == 1
+
+
+# --- 리뷰 반영: 형식 변경 분류·조회 실패 라벨·범위 필터·요금 해석 실패 표면화 ---------------------------------
+
+
+def _drift_error():
+    from krairport._drift import check_schema_drift
+    from krairport.providers._source_fields import IIAC_PARKING_FEE
+
+    rows = [{"charid": "FB00000001", "chargeDesc": "x", "datetime": "202612020630"}]
+    try:
+        check_schema_drift(rows, IIAC_PARKING_FEE, "raise")
+    except KrairportParseError as exc:
+        return exc
+    raise AssertionError("drift expected")
+
+
+def test_source_error_message_lets_schema_drift_classifier_see_sdk_drift() -> None:
+    from app.services.collection import source_error_message
+    from app.services.schema_drift import mentions_schema_drift
+
+    drift = _drift_error()
+    assert type(drift).__name__ == "KrairportSchemaDriftError"
+    assert mentions_schema_drift(source_error_message("incheon_fee", drift))
+    assert source_error_message("incheon_fee", drift).startswith("incheon_fee: KrairportSchemaDriftError: ")
+    assert not mentions_schema_drift(source_error_message("incheon_fee", KrairportParseError("parking count")))
+
+
+def test_flag_off_range_filter_runs_before_strict_parsing() -> None:
+    """수집하지 않는 공항(미지 공항 포함)의 깨진 행이 KAC 원천을 실패시키지 않는다. 공항 키 누락은 형식 변경이다."""
+    items = [
+        KAC_ROW,
+        {**KAC_ROW, "aprKor": "대구국제공항", "aprEng": "DAEGU INTERNATIONAL AIRPORT", "parkingIstay": "오류"},
+        {**KAC_ROW, "aprKor": "포항공항", "aprEng": "POHANG AIRPORT", "parkingGettime": ""},
+    ]
+    rows = parse_parking_rows("kac_parking", items, allowed_airport_codes=["GMP"])
+    assert [row.airport_code for row in rows] == ["GMP"]
+    with pytest.raises(KrairportParseError):
+        parse_parking_rows("kac_parking", items, allowed_airport_codes=["GMP", "TAE"])
+    with pytest.raises(KrairportParseError):
+        parse_parking_rows("kac_parking", [{k: v for k, v in KAC_ROW.items() if k != "aprKor"}],
+                           allowed_airport_codes=["GMP"])
+
+
+def _fee_settings() -> Settings:
+    return Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=True, enable_scheduler=False,
+                    enable_fee_collection=False, enable_incheon_collection=False,
+                    enable_incheon_fee_collection=True, transport_map_current_enabled=False,
+                    airport_codes_csv="GMP,ICN")
+
+
+def _collect(client, settings, provider):
+    async def run():
+        async with client.app.state.session_factory() as session:
+            summary = await CollectionService(settings, client=provider).collect(session, trigger="test")
+        async with client.app.state.session_factory() as session:
+            raws = list((await session.scalars(select(RawApiResponse).where(
+                RawApiResponse.collection_run_id == summary["collection_run_id"]))).all())
+            run_row = await session.get(CollectionRun, summary["collection_run_id"])
+            return summary, raws, run_row
+    return asyncio.run(run())
+
+
+def test_incheon_fee_drift_at_fetch_is_labelled_classified_and_counted(client) -> None:
+    from app.dagster.definitions import _collection_failure_metadata
+    from app.services.collection import INCHEON_FEE_ENDPOINT
+    from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, mentions_schema_drift
+
+    class DriftFeeClient(FixturePublicDataClient):
+        async def fetch_incheon_fee(self):
+            raise _drift_error()
+
+    settings = _fee_settings()
+    first, raws, run_row = _collect(client, settings, DriftFeeClient())
+    fee_raw = next(raw for raw in raws if raw.source == "incheon_fee")
+    assert fee_raw.endpoint == INCHEON_FEE_ENDPOINT and fee_raw.parse_status == "failed"
+    assert fee_raw.parse_error.startswith("incheon_fee: KrairportSchemaDriftError: ")
+    assert mentions_schema_drift(run_row.error_message)
+    assert first["status"] == "partial_success" and first["error_code"] == SOURCE_SCHEMA_DRIFT
+    assert first["fee_parse_failures"] == ["incheon_fee"]
+    assert first["incheon_fee_consecutive_parse_failures"] == 1
+    assert _collection_failure_metadata(first, "airport")["error_code"] == SOURCE_SCHEMA_DRIFT
+    second, _, _ = _collect(client, settings, DriftFeeClient())
+    assert second["incheon_fee_consecutive_parse_failures"] == 2
+
+
+def test_persistent_incheon_fee_parse_failure_is_not_a_silent_partial_success(client, caplog) -> None:
+    from app.dagster.definitions import _collection_failure_metadata, _collection_output_metadata
+    from app.services.collection import INCHEON_FEE_PERSISTENT_FAILURES, PARKING_FEE_PARSE_FAILED
+
+    class NoMaxFeeClient(FixturePublicDataClient):
+        async def fetch_incheon_fee(self):
+            response = await super().fetch_incheon_fee()
+            rows = [row for row in json.loads(response.body_text) if row["charid"] != "NF00000002"]
+            response.body_text = json.dumps(rows, ensure_ascii=False)
+            return response
+
+    settings = _fee_settings()
+    caplog.set_level("WARNING", logger="app.services.collection")
+    for attempt in range(1, INCHEON_FEE_PERSISTENT_FAILURES + 1):
+        summary, raws, _ = _collect(client, settings, NoMaxFeeClient())
+        assert summary["incheon_fee_consecutive_parse_failures"] == attempt
+    fee_raw = next(raw for raw in raws if raw.source == "incheon_fee")
+    assert fee_raw.parse_error.startswith("incheon_fee: KrairportParseError: ")
+    assert summary["error_code"] == PARKING_FEE_PARSE_FAILED
+    assert _collection_failure_metadata(summary, "airport")["error_code"] == PARKING_FEE_PARSE_FAILED
+    assert _collection_output_metadata(summary, "airport")["incheon_fee_consecutive_parse_failures"] == 3
+    alerts = [record for record in caplog.records if "parking_fee_parse_failed" in record.getMessage()]
+    assert alerts and alerts[-1].levelname == "ERROR" and alerts[0].levelname == "WARNING"
+
+
+def test_fetch_failure_is_recorded_under_its_source_not_error_unknown(client) -> None:
+    from app.services.collection import KAC_PARKING_ENDPOINT
+
+    class FailingKacClient(FixturePublicDataClient):
+        async def fetch_kac_parking(self):
+            raise RuntimeError("upstream closed")
+
+    settings = Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=True, enable_scheduler=False,
+                        enable_fee_collection=False, enable_incheon_collection=False,
+                        enable_incheon_fee_collection=False, transport_map_current_enabled=False,
+                        airport_codes_csv="GMP")
+    summary, raws, run_row = _collect(client, settings, FailingKacClient())
+    assert [(raw.source, raw.endpoint, raw.parse_error) for raw in raws] == [
+        ("kac_parking", KAC_PARKING_ENDPOINT, "kac_parking: RuntimeError: upstream closed")]
+    assert summary["status"] == "failed" and run_row.error_message == "kac_parking: RuntimeError: upstream closed"

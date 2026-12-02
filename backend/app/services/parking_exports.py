@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from dataclasses import dataclass
 from collections.abc import Sequence
 from datetime import timedelta
@@ -40,6 +41,16 @@ class ParkingPayload:
     #: 격리한 행 중 SDK가 주차장을 식별한 것의 `(airport_code, lot_id)`. 직전 current 값을 넘길 대상이다.
     #: 용량 0(폐쇄)으로 거부한 행과 식별할 수 없는 행은 넣지 않는다(넘기지 않는다).
     carry_identities: frozenset = frozenset()
+    #: 격리한 행의 가장 흔한 사유(`<예외 이름>: <메시지>` — SDK 메시지는 키·규칙 이름뿐, 값 없음). 없으면 None.
+    invalid_reason: str | None = None
+
+
+def _reason_summary(reasons: Counter) -> str:
+    """가장 흔한 격리 사유와 그 행 수. 거절 메시지·`parse_error`에 붙인다(값 없이 이름만)."""
+    if not reasons:
+        return ""
+    reason, count = reasons.most_common(1)[0]
+    return f"; 대표 사유({count}행): {reason}"
 
 
 def parking_scope(settings, source):
@@ -76,17 +87,21 @@ def validate_parking_payload(settings, source, response) -> ParkingPayload:
     current_rows = []
     invalid = 0
     carry: set[tuple[str, str]] = set()
+    reasons: Counter = Counter()
     for item in raw_items:
+        parse_reason = None
         try:
             observation = parse_parking_observation(item, provider=provider)
-        except Exception:  # noqa: BLE001 — 한 원천 행의 해석 실패는 그 행에만 국한한다.
+        except Exception as exc:  # noqa: BLE001 — 한 원천 행의 해석 실패는 그 행에만 국한한다.
             observation = None
+            # 예외 이름을 남겨 `KrairportSchemaDriftError`가 `SOURCE_SCHEMA_DRIFT`로 분류되게 한다.
+            parse_reason = f"{type(exc).__name__}: {exc}"
         if observation is not None:
             # 이력은 저장 계약의 관측시각 정밀도(IIAC 분 단위), current는 SDK 정본(초 단위)이다.
             history_rows.append(parking_record(observation, source, history=True))
         try:
             if observation is None:
-                raise ValueError("주차장 원천 행을 해석하지 못했습니다")
+                raise ValueError(parse_reason or "주차장 원천 행을 해석하지 못했습니다")
             row = parking_record(observation, source, history=False)
             if (row.source != source or not row.lot_name or not row.lot_id
                     or row.total_spaces <= 0 or row.occupied_spaces < 0
@@ -95,8 +110,9 @@ def validate_parking_payload(settings, source, response) -> ParkingPayload:
             # 현재 API가 미래 시각을 성공으로 승인하지 않는다.
             if (serialize_utc(row.observed_at) - now_utc()).total_seconds() > 300:
                 raise ValueError("주차장 관측시각이 미래입니다")
-        except Exception:  # noqa: BLE001 — SDK 정본 검증 오류 종류와 무관하게 그 행만 격리한다.
+        except Exception as exc:  # noqa: BLE001 — SDK 정본 검증 오류 종류와 무관하게 그 행만 격리한다.
             invalid += 1
+            reasons[parse_reason or str(exc)] += 1
             # 주차장은 알지만 이번 값이 무효다(깨진 시각·수치 등 — 행 전체를 해석하지 못해도 식별자는 안다).
             # 원천이 용량을 정확히 0으로 보고한 행은 폐쇄 신호라 넘기지 않는다(해석할 수 없는 용량 값은 폐쇄가 아니다).
             identity = parking_row_identity(item, kac=kac)
@@ -105,10 +121,11 @@ def validate_parking_payload(settings, source, response) -> ParkingPayload:
             continue
         current_rows.append(row)
     if not current_rows:
-        raise ValueError(f"주차장 원천에 유효한 행이 없습니다(received_rows={len(raw_items)}, invalid_rows={invalid})")
+        raise ValueError(f"주차장 원천에 유효한 행이 없습니다(received_rows={len(raw_items)}, invalid_rows={invalid})"
+                         + _reason_summary(reasons))
     if invalid > len(raw_items) * PARKING_MAX_INVALID_RATIO:
         raise ValueError(f"주차장 원천 무효 행 비율이 상한을 넘었습니다(received_rows={len(raw_items)}, "
-                         f"parsed_rows={len(raw_items) - invalid}, invalid_rows={invalid})")
+                         f"parsed_rows={len(raw_items) - invalid}, invalid_rows={invalid})" + _reason_summary(reasons))
     identities = [(row.airport_code, row.lot_id) for row in current_rows]
     if len(set(identities)) != len(current_rows):
         raise ValueError("주차장 원천 identity가 중복됩니다")
@@ -118,6 +135,7 @@ def validate_parking_payload(settings, source, response) -> ParkingPayload:
     supported = settings.supported_airport_codes
     return ParkingPayload(history_rows=selected(history_rows), current_rows=selected(current_rows),
                           received_rows=len(raw_items), invalid_rows=invalid,
+                          invalid_reason=_reason_summary(reasons).removeprefix("; ") or None,
                           carry_identities=frozenset(identity for identity in carry
                                                      if source == "incheon_parking" or identity[0] in supported))
 

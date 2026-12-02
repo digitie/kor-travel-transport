@@ -27,6 +27,7 @@ from app.core.config import Settings
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import Airport, CollectionRun, ParkingFeeRule, ParkingLot, ParkingSnapshot, RawApiResponse, TransportCollectionState
 from app.services.flight_status import sanitize_upstream_error
+from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error
 from app.services.parking_records import (
     ParsedFeeRule,
     ParsedParkingObservation,
@@ -45,8 +46,30 @@ KAC_FEE_REFRESH_CONTRACT = "kac_fee_daily:v1"
 # KAC 요금 URL은 `_kac_fee_refresh_due`의 원장 조회 키이기도 하다 — 값이 바뀌면 24시간 호출예산이 초기화된다.
 KAC_PARKING_ENDPOINT = PARKING_SOURCE_URLS["kac_parking"]
 INCHEON_PARKING_ENDPOINT = PARKING_SOURCE_URLS["iiac_parking"]
-KAC_FEE_ENDPOINT = PARKING_SOURCE_URLS["kac_parking_fee"]
 INCHEON_FEE_ENDPOINT = PARKING_SOURCE_URLS["iiac_parking_fee"]
+#: KAC 요금 24시간 호출예산 원장(`_kac_fee_refresh_due`)의 조회 키다. SDK URL이 바뀌어도 원장이 초기화되지 않게
+#: transport가 값을 고정한다(SDK `PARKING_SOURCE_URLS["kac_parking_fee"]`와 지금은 같다).
+KAC_FEE_ENDPOINT = "http://openapi.airport.co.kr/service/rest/AirportParkingFee/parkingfee"
+#: 조회 단계에서 실패한 원천의 `RawApiResponse` 라벨(예전 `source="error"`·`endpoint="unknown"`).
+SOURCE_ENDPOINTS = {
+    "kac_parking": KAC_PARKING_ENDPOINT, "incheon_parking": INCHEON_PARKING_ENDPOINT,
+    "incheon_fee": INCHEON_FEE_ENDPOINT, "kac_fee": KAC_FEE_ENDPOINT,
+}
+#: 요금표 해석 실패가 있는 실행의 결과 `error_code`(형식 변경이면 `SOURCE_SCHEMA_DRIFT`). DB 컬럼이 아니라 실행 결과·
+#: Dagster metadata로 나간다.
+PARKING_FEE_PARSE_FAILED = "PARKING_FEE_PARSE_FAILED"
+#: 인천 요금 연속 해석 실패가 이 횟수 이상이면 지속 장애로 ERROR 로그를 남긴다(5분 주기면 15분).
+INCHEON_FEE_PERSISTENT_FAILURES = 3
+
+
+def source_error_message(source: str | None, exc: BaseException) -> str:
+    """원천 오류 메시지: `<source>: <예외 이름>: <메시지>`.
+
+    예외 이름을 붙여 `schema_drift.mentions_schema_drift`가 SDK 형식 변경(`KrairportSchemaDriftError`)을
+    `SOURCE_SCHEMA_DRIFT`로 분류하게 한다. SDK 해석 오류는 원문 없이 키·규칙 이름만 담는다(SDK 계약).
+    """
+    detail = f"{type(exc).__name__}: {exc}"
+    return f"{source}: {detail}" if source else detail
 UPSTREAM_RATE_LIMIT_MARKER = "LIMITED NUMBER OF SERVICE REQUESTS EXCEEDS ERROR."
 SENSITIVE_REQUEST_KEYS = {"servicekey", "service_key", "apikey", "api_key", "token", "password"}
 
@@ -353,6 +376,8 @@ class CollectionService:
         self._kac_rate_limited = False
         # 마지막 수집에서 격리한 무효 원천 행 수(Dagster metadata용). `_collect_unlocked`가 매번 0으로 시작한다.
         self.isolated_rows = 0
+        #: 이번 실행에서 요금표 해석이 실패한 원천과 그 예외(형식 변경 판정용). `_collect_unlocked`가 비운다.
+        self._fee_parse_failures: list[tuple[str, BaseException]] = []
 
     @property
     def client_mode(self) -> str:
@@ -514,6 +539,7 @@ class CollectionService:
         self._kac_retry_after = None
         self._kac_rate_limited = False
         self.isolated_rows = 0
+        self._fee_parse_failures = []
         rate_limit_state = await self.get_upstream_rate_limit_state(session)
         can_collect_incheon = self.settings.enable_incheon_collection or self.settings.enable_incheon_fee_collection
         if rate_limit_state.is_blocked:
@@ -559,7 +585,7 @@ class CollectionService:
                     )
                 else:
                     response = await self._safe_fetch(session, run, self.client.fetch_kac_parking, errors,
-                                                      parse_parking=True)
+                                                      source="kac_parking", parse_parking=True)
                     if response is not None:
                         raw_count += 1
                         parking_sources_ok += 1
@@ -568,7 +594,7 @@ class CollectionService:
 
                 if self.settings.enable_incheon_collection:
                     response = await self._safe_fetch(session, run, self.client.fetch_incheon_parking, errors,
-                                                      parse_parking=True)
+                                                      source="incheon_parking", parse_parking=True)
                     if response is not None:
                         raw_count += 1
                         parking_sources_ok += 1
@@ -612,7 +638,8 @@ class CollectionService:
                     raw.parse_error = "\n".join(errors[error_start:]) or None
 
             if self.settings.enable_incheon_fee_collection:
-                response = await self._safe_fetch(session, run, self.client.fetch_incheon_fee, errors)
+                response = await self._safe_fetch(session, run, self.client.fetch_incheon_fee, errors,
+                                                  source="incheon_fee")
                 if response is not None:
                     raw_count += 1
                     assert response.fee_rules is not None
@@ -690,7 +717,38 @@ class CollectionService:
         }
         if self.isolated_rows:
             result["isolated_rows"] = self.isolated_rows
+        if self._fee_parse_failures:
+            await self._report_fee_parse_failures(session, result)
         return result
+
+    async def _report_fee_parse_failures(self, session: AsyncSession, result: dict[str, Any]) -> None:
+        """요금표 해석 실패를 조용한 `partial_success`로 두지 않는다: 결과 `error_code`·연속 실패 수·로그.
+
+        인천 요금은 운영에서 5분마다 받는다. 원천 문구가 바뀌어 해석이 계속 실패하면 저장된 요금 규칙이 그대로 낡으므로
+        연속 실패가 `INCHEON_FEE_PERSISTENT_FAILURES` 이상이면 ERROR로 남긴다(Dagster metadata에도 실린다).
+        """
+        drift = any(is_schema_drift_error(exc) for _, exc in self._fee_parse_failures)
+        sources = sorted({source for source, _ in self._fee_parse_failures})
+        result["error_code"] = SOURCE_SCHEMA_DRIFT if drift else PARKING_FEE_PARSE_FAILED
+        result["fee_parse_failures"] = sources
+        streak = 0
+        if "incheon_fee" in sources:
+            statuses = (await session.scalars(
+                select(RawApiResponse.parse_status).where(RawApiResponse.source == "incheon_fee")
+                .order_by(RawApiResponse.received_at.desc(), RawApiResponse.id.desc()).limit(50)
+            )).all()
+            for status in statuses:
+                if status != "failed":
+                    break
+                streak += 1
+            result["incheon_fee_consecutive_parse_failures"] = streak
+        event = json.dumps({
+            "event": "parking_fee_parse_failed", "run_id": result.get("collection_run_id"),
+            "sources": sources, "error_code": result["error_code"],
+            "incheon_fee_consecutive_parse_failures": streak,
+            "exceptions": sorted({type(exc).__name__ for _, exc in self._fee_parse_failures}),
+        }, ensure_ascii=False, separators=(",", ":"))
+        (logger.error if streak >= INCHEON_FEE_PERSISTENT_FAILURES else logger.warning)(event)
 
     async def _store_rate_limit_skip(
         self,
@@ -762,6 +820,7 @@ class CollectionService:
         errors: list[str],
         *,
         kac_fee_airport_code: str | None = None,
+        source: str | None = None,
         parse_parking: bool = False,
     ) -> SourceResponse | None:
         """원천 응답을 받아 원문을 `RawApiResponse`로 남기고 SDK 엄격 parser로 해석한다.
@@ -769,6 +828,8 @@ class CollectionService:
         해석 실패(`KrairportParseError` — 필드 누락·형식 변경)는 그 원문 행을 `parse_status="failed"`·
         `parse_error=<메시지>`로 남기고 실행 오류(`CollectionRun.error_message`)에 같은 메시지를 더한 뒤 None을 낸다.
         `parse_parking=True`면 주차 현황을 이력 행(`response.observations`)으로 해석한다(플래그 OFF 경로).
+        메시지는 `<source>: <예외 이름>: <메시지>`다(`source_error_message`). 조회 단계 실패도 `source`로 원천을
+        남긴다(예전 `source="error"`·`endpoint="unknown"`).
         """
         try:
             response = await fetcher()
@@ -779,20 +840,25 @@ class CollectionService:
                 # SDK 예외에는 인증 query/응답 본문이 들어갈 수 있다. 차단 표지만 보존한다. 해석 오류는 원문 없이
                 # 필드·규칙만 말하므로(SDK 계약) 메시지를 남긴다.
                 if isinstance(exc, KrairportParseError):
-                    detail = f"KrairportParseError: {exc}"
+                    detail = f"{type(exc).__name__}: {exc}"
+                    self._fee_parse_failures.append(("kac_fee", exc))
                 elif is_upstream_rate_limit_error(str(exc)):
                     detail = UPSTREAM_RATE_LIMIT_MARKER
                 else:
                     detail = type(exc).__name__
                 message = self._redact(f"kac_fee {kac_fee_airport_code}: {detail}")
             else:
-                message = self._redact(str(exc))
+                message = self._redact(source_error_message(source, exc))
+                if source == "incheon_fee" and isinstance(exc, KrairportParseError):
+                    # SDK 원시 집합의 형식 변경 감지(`IIAC_PARKING_FEE`)는 조회 단계에서 올라온다.
+                    self._fee_parse_failures.append((source, exc))
             errors.append(message)
+            label = "kac_fee" if kac_fee_airport_code is not None else (source or "error")
             session.add(
                 RawApiResponse(
                     collection_run_id=run.id,
-                    source="kac_fee" if kac_fee_airport_code is not None else "error",
-                    endpoint=KAC_FEE_ENDPOINT if kac_fee_airport_code is not None else "unknown",
+                    source=label,
+                    endpoint=SOURCE_ENDPOINTS.get(label, "unknown"),
                     request_params_json={"schAirportCode": kac_fee_airport_code,
                         "fee_refresh_contract": KAC_FEE_REFRESH_CONTRACT} if kac_fee_airport_code is not None else None,
                     status_code=0,
@@ -840,8 +906,10 @@ class CollectionService:
                                            if response.source == "kac_parking" else None),
                 )
         except Exception as exc:
-            prefix = f"{response.source} 원천 해석 실패: " if isinstance(exc, KrairportParseError) else ""
-            message = self._redact(f"{prefix}{exc}")
+            message = self._redact(source_error_message(response.source, exc) if isinstance(exc, KrairportParseError)
+                                   else str(exc))
+            if isinstance(exc, KrairportParseError) and (response.source == "incheon_fee" or kac_fee_airport_code):
+                self._fee_parse_failures.append((response.source, exc))
             raw.parse_status = "failed"
             raw.parse_error = message
             errors.append(message)
@@ -967,7 +1035,10 @@ class CollectionService:
                     rejected.pop(source, None)
                     break
                 except Exception as exc:
-                    last_error = self._redact(str(exc))
+                    # 조회 실패는 예외 이름까지(형식 변경 분류), 응답 거절은 `validate_parking_payload`가 대표 해석 오류를
+                    # 실은 문장이다. 둘 다 원천 이름을 앞에 둔다.
+                    last_error = self._redact(source_error_message(source, exc) if response is None
+                                              else f"{source}: {exc}")
                     if source == "kac_parking" and response is None:
                         self._note_kac_retry_after(exc)
                     if response is not None:
@@ -998,7 +1069,11 @@ class CollectionService:
                                         observations=rows, proof=response.completion, lot_ids=lot_ids,
                                         carry_identities=payload.carry_identities)
             if payload.invalid_rows:
-                # 원천은 승격(정상 행)했고 실행은 부분 성공이다. 행 값 없이 건수만 남긴다.
+                # 원천은 승격(정상 행)했고 실행은 부분 성공이다. 행 값 없이 건수와 대표 사유(이름만)를 남긴다.
+                if payload.invalid_reason:
+                    stored_raw = await session.get(RawApiResponse, stored.raw_response_id)
+                    if stored_raw is not None:
+                        stored_raw.parse_error = self._redact(f"{source}: isolated rows {payload.invalid_reason}")
                 from app.services.transport_collection import isolated_rows_message
                 errors.append(isolated_rows_message(source, payload.received_rows, payload.invalid_rows))
                 self.isolated_rows += payload.invalid_rows

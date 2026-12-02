@@ -51,10 +51,12 @@
   - 요금표의 T1/T2와 단기·장기·예약 분류를 실제 주차장 `terminal/category`에 연결한다.
     장기·예약 주차장의 이름은 요금표 접두어와 다를 수 있다. 이름이 매칭되지 않은 특정 규칙을 공항 공통으로 저장하지 않는다.
   - 기본·추가요금과 양의 일 최대요금이 완전해야 저장하며, 소형 요금을 대형에 복제하지 않는다.
-- provider 라이브러리: krairport `iiac_parking_fee_raw_set()`(https, 완결성 검증)로 조회하고
-  `parse_iiac_parking_fees`로 해석한다. 알려진 표의 설명이 하나라도 해석되지 않거나(모르는 문구·중복),
-  요금·최대요금 중 한쪽만 있거나, `datetime`이 없으면 원문 행이 `parse_status=failed`가 되고 규칙은 저장하지 않는다.
-  요금표 `source_updated_at`은 그 표 행들의 `datetime` 중 가장 늦은 값이다(예전: 응답 첫 행, 없으면 수신 시각).
+- provider 라이브러리: krairport `iiac_parking_fee_raw_set()`(https, 완결성 검증, 형식 변경 감지 `IIAC_PARKING_FEE`)로
+  조회하고 `parse_iiac_parking_fees`로 해석한다. 실응답(2026-12-02)은 15개 표 35행이며 단기·장기·예약 3표만 쓴다.
+  모르는 문구·중복 행은 건너뛰고 세며(경고), 필수 규칙(추가 단위·일 최대·있는 기본 설명·유효 `datetime`)을 못 찾을 때만
+  원문 행이 `parse_status=failed`가 되고 규칙은 저장하지 않는다. 그 실행 결과에는 `error_code=PARKING_FEE_PARSE_FAILED`
+  (형식 변경이면 `SOURCE_SCHEMA_DRIFT`)와 `incheon_fee_consecutive_parse_failures`가 실리고, 연속 3회 이상이면 ERROR 로그
+  `parking_fee_parse_failed`다. 요금표 `source_updated_at`은 그 표 행들의 `datetime` 중 가장 늦은 값이다(실응답은 분 단위).
 
 ## 5. 한국공항공사 전국공항 주차요금
 

@@ -239,6 +239,15 @@ def test_bad_source_values_retry_then_preserve_head_and_failed_raw(export_client
         return await s.scalar(select(func.count()).select_from(RawApiResponse).where(
             RawApiResponse.source == source, RawApiResponse.parse_status == "failed"))
     assert _run(c, raw_count) == 2
+    # 거절 사유가 SDK 해석 오류의 이름·메시지로 남는다(원문 값 없음). 예전에는 삼켜서 건수만 보였다.
+    async def failed_errors(s):
+        return list((await s.scalars(select(RawApiResponse.parse_error).where(
+            RawApiResponse.source == source, RawApiResponse.parse_status == "failed"))).all())
+    expected = "parking count" if kind == "count" else "timestamp"
+    for message in _run(c, failed_errors):
+        assert message.startswith(f"{source}: ") and "대표 사유(" in message
+        assert "KrairportParseError: " in message and expected in message and "upstream error" not in message
+    assert any(item.startswith(f"{source}: ") and "KrairportParseError" in item for item in result["errors"])
 
 
 def test_live_blocked_runs_keep_marker_and_never_call_kac_twice(export_client):

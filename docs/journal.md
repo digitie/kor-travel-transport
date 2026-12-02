@@ -44,7 +44,13 @@
 - 값 의미 변화(누락을 0·현재시각·기본값으로 채우던 것 제거): 숫자 누락·`1,234`·`12.0`·시각 누락 행은 해석 실패, 인천 명칭에
   T1/T2나 알려진 종류가 없으면 해석 실패(예전 T1·`incheon`), 미매핑 KAC 공항은 SDK 공항표(포항경주 KPO 포함)로 식별, 인천 요금
   `source_updated_at`은 표별 최신 `datetime`(예전 응답 첫 행·없으면 수신 시각), 인천 주차장 명칭은 공백 정규화.
-- 짝 PR 머지 전 krairport 핀을 SDK main 머지 SHA로 다시 고정해야 한다(지금은 PR head `a47d08d`).
+- 리뷰 반영(2인, blocker 없음·major 운영 위험): 인천 요금 실응답 1회(35행, 15개 표)를 SDK 시험 자료로 남기고 parser를 필수
+  규칙만 엄격하게 바꿨다(모르는 표·문구는 건너뜀). 옛 parser와 새 parser는 실응답에서 같은 규칙 12개·같은 값이다.
+  플래그 ON 거절 사유에 대표 해석 오류(`<예외 이름>: <메시지>`)를 싣고, 오류 문장에 예외 이름을 붙여 #329
+  `mentions_schema_drift`가 SDK 형식 변경을 `SOURCE_SCHEMA_DRIFT`로 분류한다. 조회 실패는 `source="error"` 대신 원천 이름,
+  플래그 OFF는 공항 범위를 먼저 거른 뒤 엄격 해석, KAC 요금 원장 키는 transport 상수로 고정, 요금 해석 실패는
+  `error_code`·연속 실패 수·로그로 드러낸다.
+- 짝 PR 머지 전 krairport 핀을 SDK main 머지 SHA로 다시 고정해야 한다(지금은 PR head `f508e23`).
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
