@@ -15,7 +15,7 @@ from vadahub import LocalArchiveStore, OfficialTerminalClient, SchemaError, Vada
 from app.core.time_utils import now_utc
 from app.models import CollectionRun, FerryReferenceSnapshot
 from app.schemas import FerryReferenceData, FerryReferenceRow
-from app.services.schema_drift import is_schema_drift_error, run_error_message
+from app.services.schema_drift import is_schema_drift_error, provider_secrets, run_error_message
 
 # 카탈로그의 현재 이력을 찾되 서로 다른 원천을 이름으로 합치지 않는다.
 SOURCES = {
@@ -150,11 +150,12 @@ class VadaHubCollectionService:
                     except Exception as exc:
                         failures.append(key)
                         if is_schema_drift_error(exc):
-                            drift_messages.append(f"{key}: {run_error_message(exc)}")
+                            drift_messages.append(f"{key}: {run_error_message(exc, secrets=provider_secrets(self.settings))}")
                         kind = type(exc).__name__
                         # 이름 비교가 아니라 `isinstance` — 라이브러리 하위 클래스(`SchemaDriftError(SchemaError)` 등)도
-                        # 형식 변경으로 분류한다. pydantic `ValidationError`는 `ValueError` 하위다.
-                        schema_error = (isinstance(exc, (SchemaError, ValidationError, ValueError))
+                        # 형식 변경으로 분류한다. 맨 `ValueError`(검증)만 형식 오류이고 그 하위의 `JSONDecodeError`·
+                        # `UnicodeDecodeError`(잘린 내려받기 등)는 지금처럼 원천 실패다.
+                        schema_error = (isinstance(exc, (SchemaError, ValidationError)) or type(exc) is ValueError
                                         or is_schema_drift_error(exc))
                         if schema_error and stage == "provider_fetch":
                             stage = "provider_parse"

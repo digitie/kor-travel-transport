@@ -39,7 +39,7 @@ from app.models import (
     RestAreaFuelPrice,
     RestAreaReference,
 )
-from app.services.schema_drift import run_error_message
+from app.services.schema_drift import provider_secrets, run_error_message
 from app.services.transport_collection import (
     _collect_krex_pages,
     _plain_json,
@@ -231,7 +231,7 @@ class RestAreaCollectionService:
         source: str,
         endpoint: str,
         fetch: Callable[[KrexClient], Awaitable[tuple[Any, ...]]],
-        store: Callable[[AsyncSession, tuple[Any, ...], Any], Awaitable[int]],
+        store: Callable[[AsyncSession, tuple[Any, ...], Any], Awaitable[int | tuple[int, dict[str, Any]]]],
     ) -> dict[str, Any]:
         run = CollectionRun(started_at=now_utc(), status="running", trigger=trigger)
         session.add(run)
@@ -252,13 +252,12 @@ class RestAreaCollectionService:
             finally:
                 await client.aclose()
             collected_at = now_utc()
-            stored = await store(session, items, collected_at)
+            # 저장 함수는 저장 건수, 또는 (저장 건수, 결과에 더할 집계)를 돌려준다.
+            outcome = await store(session, items, collected_at)
+            stored, extra = outcome if isinstance(outcome, tuple) else (outcome, {})
             if stored == 0:
                 raise EmptyRestAreaCollectionError(f"{source}: received {len(items)}, stored 0")
-            summary = {"received": len(items), "stored": stored}
-            if source == REST_AREA_FOOD_SOURCE:
-                # 표에 없는 분류·방향·계절 코드(행 `raw_item_json._unmapped_codes`). 0이 아니면 매핑 표를 늘려야 한다.
-                summary["unmapped_code_count"] = getattr(self, "_food_unmapped_codes", 0)
+            summary = {"received": len(items), "stored": stored, **extra}
             session.add(RawApiResponse(
                 collection_run_id=run_id, source=source, endpoint=endpoint, request_params_json=None,
                 status_code=200, body_text=json.dumps(summary, sort_keys=True), received_at=collected_at,
@@ -286,8 +285,7 @@ class RestAreaCollectionService:
             await session.rollback()
             # provider 예외 문자열에는 요청 URL·인증정보가 들어갈 수 있으므로 유형만 보존한다. 원천 형식 변경
             # (`*SchemaDriftError`)만 사라진 필드를 알 수 있게 메시지까지 남긴다(키 이름뿐, 값 없음).
-            message = run_error_message(exc, secrets=(self.settings.data_go_kr_service_key,
-                                                      self.settings.kex_ex_api_key))
+            message = run_error_message(exc, secrets=provider_secrets(self.settings))
             stored_run = await session.get(CollectionRun, run_id)
             if stored_run is not None:
                 stored_run.status = "partial_success" if raw_committed else "failed"
@@ -398,8 +396,13 @@ class RestAreaCollectionService:
         await session.flush()
         return stored
 
-    async def _store_food(self, session: AsyncSession, items: tuple[Any, ...], collected_at: Any) -> int:
-        """코드와 메뉴를 upsert한다. 어느 한쪽이 0건이면 0을 돌려 수집을 실패로 남긴다(전국 집합)."""
+    async def _store_food(self, session: AsyncSession, items: tuple[Any, ...],
+                          collected_at: Any) -> int | tuple[int, dict[str, Any]]:
+        """코드와 메뉴를 upsert한다. 어느 한쪽이 0건이면 0을 돌려 수집을 실패로 남긴다(전국 집합).
+
+        저장하면 `(저장 건수, {"unmapped_code_count": n})` — 표에 없는 분류·방향·계절 코드 수(행
+        `raw_item_json._unmapped_codes`). 0이 아니면 매핑 표를 늘려야 한다.
+        """
         codes = [item for item in items if isinstance(item, KrexRestAreaCode)]
         menus = [item for item in items if isinstance(item, KrexRestAreaFoodMenu)]
         if not codes or not menus:
@@ -478,12 +481,11 @@ class RestAreaCollectionService:
                 for key, value in values.items():
                     setattr(row, key, value)
         await session.flush()
-        self._food_unmapped_codes = unmapped_count
         if unmapped_count:
             logger.warning("rest_area_food_unmapped_codes count=%d (raw_item_json.%s)", unmapped_count, UNMAPPED_CODES_KEY)
         logger.info("rest_area_food_stored codes=%d menus=%d invalid_rows=%d", len(code_values), len(menu_values),
                     getattr(self, "_food_invalid_rows", 0))
-        return len(code_values) + len(menu_values)
+        return len(code_values) + len(menu_values), {"unmapped_code_count": unmapped_count}
 
     async def _refuse_shrunk_food_set(self, session: AsyncSession, codes: int, menus: int) -> None:
         """직전 성공 집합(마지막 성공이 본 행)보다 크게 줄면 실패한다 — export가 축소 집합을 200으로 내지 않게."""

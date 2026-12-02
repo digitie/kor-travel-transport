@@ -1,7 +1,8 @@
-"""원천 형식 변경(schema drift) 감지 — transport가 원천 응답을 직접 읽는 곳에서만 쓴다.
+"""원천 형식 변경(schema drift) 감지와 기록.
 
-provider 라이브러리가 파싱하는 원천은 라이브러리가 같은 검사를 한다(`<Lib>SchemaDriftError`). 여기는 transport가
-원천 JSON을 직접 `.get()`으로 읽는 경로(인천공항 비행편 원문, 카카오·VWorld 검색 원문)용이다.
+provider 라이브러리가 파싱하는 원천은 라이브러리가 같은 검사를 한다(`<Lib>SchemaDriftError`). 이 모듈은
+(1) transport가 원천 응답 dict를 직접 읽는 경로(VWorld 장소 검색·주소 좌표 변환 원문)의 키 검사와
+(2) 라이브러리 drift 예외를 수집 실행 기록·실패 분류에 남기는 공용 도구를 둔다.
 
 규칙(2026-12-02 휴게소 필드 개명 사고의 재발 방지): 행이 1개 이상인 응답에서, 선언한 필드의 alias가 **모든 행에서
 하나도 없으면**(키 부재) 형식 변경이다. 키는 있는데 값이 빈 것은 정상이고, 일부 행에만 없는 것도 정상(희소 필드)이다.
@@ -13,20 +14,23 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+from urllib.parse import quote, unquote
 
 #: drift 메시지에 싣는 "처음 보는 키"의 최대 개수.
 UNEXPECTED_KEY_LIMIT = 10
 #: 수집 실행(`collection_runs.error_message`)에 남기는 drift 메시지의 최대 길이.
 RUN_ERROR_MESSAGE_LIMIT = 500
-_DRIFT_RECORD = re.compile(r"^\w*SchemaDriftError(?::|$)")
+#: 형식 변경으로 실패한 실행·op의 고정 오류 코드(Dagster failure metadata `error_code`).
+SOURCE_SCHEMA_DRIFT = "SOURCE_SCHEMA_DRIFT"
+#: 원천 전체의 형식 변경으로 판정한 대상 영수증의 `parse_error` 앞머리. 대상별 실패 대기에 세지 않는다.
+SOURCE_WIDE_DRIFT_PREFIX = SOURCE_SCHEMA_DRIFT + ": "
+#: 라이브러리 drift 예외의 `code`(python-krex-api#23 등). 이름 관례 밖의 예외도 이 code면 형식 변경이다.
+DRIFT_CODES = frozenset({"SCHEMA_DRIFT", "ENVELOPE_DRIFT"})
+_DRIFT_NAME = re.compile(r"\w*SchemaDriftError\b|\[(?:SCHEMA|ENVELOPE)_DRIFT\]")
 
 
 class SourceSchemaDriftError(ValueError):
-    """원천 응답의 선언 필드가 응답 전체에서 사라졌다(형식 변경).
-
-    `ValueError` 아래에 둔다 — 비행편·공휴일처럼 원천 응답 해석 실패를 `ValueError`로 받아 `upstream_error`로
-    돌리는 기존 경로가 그대로 오류로 드러낸다(조용한 빈 결과가 아니다).
-    """
+    """원천 응답(또는 SDK 모델)의 선언 필드가 응답 전체에서 사라졌다(형식 변경)."""
 
     def __init__(self, source: str, endpoint: str, missing: Mapping[str, tuple[str, ...]],
                  unexpected: tuple[str, ...]) -> None:
@@ -70,23 +74,53 @@ def check_schema_drift(
 def is_schema_drift_error(exc: BaseException) -> bool:
     """transport 또는 provider 라이브러리의 형식 변경 예외인가.
 
-    라이브러리끼리 공용 기반 클래스가 없어 이름 관례(`<Lib>SchemaDriftError`)로 본다.
+    라이브러리끼리 공용 기반 클래스가 없어 이름 관례(`<Lib>SchemaDriftError`)나 `code`(:data:`DRIFT_CODES`)로 본다.
     """
-    return any(cls.__name__.endswith("SchemaDriftError") for cls in type(exc).__mro__)
+    return (any(cls.__name__.endswith("SchemaDriftError") for cls in type(exc).__mro__)
+            or getattr(exc, "code", None) in DRIFT_CODES)
+
+
+def drift_label(exc: BaseException) -> str:
+    """기록용 예외 표지: 이름, code가 drift면 `이름[CODE]`(문장만 보는 실패 분류가 알아보게)."""
+    code = getattr(exc, "code", None)
+    return f"{type(exc).__name__}[{code}]" if code in DRIFT_CODES else type(exc).__name__
+
+
+def mentions_schema_drift(text: str | None) -> bool:
+    """저장·전달된 문장(실행 기록, 예외 사슬이 끊긴 op 오류)에 형식 변경 예외 이름이 있는가."""
+    return bool(text) and _DRIFT_NAME.search(text) is not None
+
+
+def provider_secrets(settings: Any) -> tuple[str | None, ...]:
+    """drift 메시지에서 가릴 제공기관 키들."""
+    return tuple(getattr(settings, name, None) for name in (
+        "data_go_kr_service_key", "public_parking_service_key", "kric_service_key", "kex_ex_api_key",
+        "vworld_api_key", "kakao_rest_api_key"))
+
+
+def _secret_forms(secrets: Iterable[str | None]) -> list[str]:
+    """원문·URL 디코딩형·인코딩형·이중 인코딩형(긴 것부터) — Dagster 경계의 가림(`_secret_forms`)과 같은 규칙."""
+    forms: set[str] = set()
+    for secret in filter(None, secrets):
+        for base in {secret, unquote(secret)}:
+            encoded = quote(base, safe="")
+            forms.update({base, encoded, quote(encoded, safe="")})
+    return sorted(forms, key=len, reverse=True)
 
 
 def run_error_message(exc: BaseException, *, secrets: Iterable[str | None] = ()) -> str:
     """수집 실행 실패에 남길 메시지. 형식 변경은 사라진 필드를 알 수 있게 메시지까지, 그 밖은 지금처럼 예외 이름만.
 
     다른 예외는 URL·서비스키가 섞일 수 있어 이름만 남긴다(기존 규칙). drift 메시지는 키 이름뿐이지만 혹시 섞인
-    비밀 값은 가리고 길이를 자른다.
+    URL의 `serviceKey=` 값(`sanitize_upstream_error`)과 설정된 키의 모든 인코딩 형태를 가리고 길이를 자른다.
     """
     if not is_schema_drift_error(exc):
         return type(exc).__name__
-    text = f"{type(exc).__name__}: {exc}"
-    for secret in secrets:
-        if secret:
-            text = text.replace(secret, "***")
+    from app.services.flight_status import sanitize_upstream_error
+
+    text = sanitize_upstream_error(f"{drift_label(exc)}: {exc}", None)
+    for form in _secret_forms(secrets):
+        text = text.replace(form, "<redacted>")
     return text[:RUN_ERROR_MESSAGE_LIMIT]
 
 
@@ -99,9 +133,10 @@ def classified_error_name(exc: BaseException, bases: Iterable[type[BaseException
     return next((base.__name__ for base in bases if isinstance(exc, base)), None)
 
 
-def is_schema_drift_record(error: str | None) -> bool:
-    """저장한 실패 이름·메시지(`run_error_message` 결과)가 형식 변경인가.
+def is_source_wide_drift_record(error: str | None) -> bool:
+    """대상 영수증의 실패가 원천 전체의 형식 변경으로 판정된 것인가(`SOURCE_WIDE_DRIFT_PREFIX`).
 
-    형식 변경은 원천 전체의 문제다. 대상별 실패 대기(지수 backoff)나 대상별 캐시에 세지 않는 데 쓴다.
+    그런 실패는 대상별 실패 대기에 세지 않는다 — 세면 원천이 고쳐진 뒤에도 그 대상이 최대 30일 불리지 않는다.
+    한 대상에서만 반복되는 drift(그 대상 응답만 특이)는 접두어 없이 남아 대상 실패로 센다.
     """
-    return bool(error) and _DRIFT_RECORD.match(error) is not None
+    return bool(error) and error.startswith(SOURCE_WIDE_DRIFT_PREFIX)

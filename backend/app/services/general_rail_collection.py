@@ -9,7 +9,7 @@ from app.core.time_utils import now_utc, serialize_utc, to_seoul
 from app.models import CollectionRun, GeneralRailQuerySnapshot
 from app.schemas import GeneralRailTimetableResponse, GeneralRailTrip
 from app.services.general_rail_storage import save_general_rail
-from app.services.schema_drift import run_error_message
+from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error, provider_secrets, run_error_message
 
 TRIGGER = "dagster_general_rail_timetable"
 
@@ -61,6 +61,7 @@ class GeneralRailCollectionService:
                 due.append((serialize_utc(previous.fetched_at) if previous else now - timedelta(days=100), key, route))
         due.sort(key=lambda item: (item[0], item[1]))
         count = 0
+        drift = False
         try:
             async with self.client_factory(api_key=self.settings.data_go_kr_service_key,
                     timeout=self.settings.api_timeout_seconds, max_rps=1) as client:
@@ -80,8 +81,10 @@ class GeneralRailCollectionService:
         except Exception as exc:
             await session.rollback()
             run = await session.get(CollectionRun, run_id)
-            run.status, run.error_message = "failed", run_error_message(exc)
+            run.status, run.error_message = "failed", run_error_message(exc, secrets=provider_secrets(self.settings))
+            drift = is_schema_drift_error(exc)
             # 이미 정상 저장한 시간표는 보존하고 URL·키를 예외에 포함하지 않는다.
         run.finished_at = now_utc()
         await session.commit()
-        return {"status": run.status, "stored_route_count": count, "deferred_route_count": max(0, len(due)-64)}
+        return {"status": run.status, "stored_route_count": count, "deferred_route_count": max(0, len(due)-64),
+                **({"error_code": SOURCE_SCHEMA_DRIFT} if run.status == "failed" and drift else {})}

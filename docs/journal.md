@@ -1,3 +1,14 @@
+## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
+
+- VWorld 좌표: 대상 하나의 drift는 그 대상 실패(대상 대기에 센다), 서로 다른 대상 2곳이면 원천 전체 → 실행 실패·영수증은
+  `SOURCE_SCHEMA_DRIFT:` 접두어로 대상 대기 제외. 한 대상 특이 응답이 하루 실행·export 준비를 멈추던 실패 방식(11-04~23)을 피한다.
+- KOMSA 좌표 drift는 해양 갱신을 멈추지 않고 `port_location_drift`로 센다. KRIC·HUmetro는 drift 난 제공기관만 막고(24시간, 영수증)
+  다른 제공기관은 계속, 실행은 끝에서 실패, 시도는 묶지 않는다. SDK 필드 개명은 필드 이름을 담은 `SourceSchemaDriftError`.
+- krex `ENVELOPE_DRIFT`는 한 번 재조회(빈 페이지 이상 대비), `SCHEMA_DRIFT`만 결정적. VadaHub는 맨 `ValueError`만 형식 오류.
+- 가림은 `sanitize_upstream_error` + 키의 URL 인코딩 형태. Dagster failure metadata `error_code=SOURCE_SCHEMA_DRIFT`.
+  미매핑 코드 수는 저장 함수 반환값. tasks.md `SCHEMA-DRIFT-ALERT-ROUTING-20261202`.
+- 머지 순서: #329 → #326, krex 핀 올림 #324는 #329와 함께 또는 뒤.
+
 ## 2026-12-02 — 원천 형식 변경(schema drift) 감지: transport 직접 파싱·SDK→DB 매핑
 
 - 계기: 휴게소 표준데이터 필드 개명(`routeNm`→`roadRouteNm` 등)을 python-krex-api가 옛 이름으로만 읽어 215건 노선·방향·주유소 여부가

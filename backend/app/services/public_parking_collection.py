@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import CollectionRun, PublicParkingLot, RawApiResponse
-from app.services.schema_drift import run_error_message
+from app.services.schema_drift import provider_secrets, run_error_message
 from app.services.transport_collection import get_or_create_state
 
 SOURCE = "datagokr_parking_lots"
@@ -229,7 +229,7 @@ class PublicParkingCollectionService:
         except (Exception, asyncio.CancelledError) as error:
             error_type, cancelled = type(error).__name__, isinstance(error, asyncio.CancelledError)
             error_code = error.code.value if isinstance(error, IncompletePublicParkingCollection) else None
-            safe_error = error_code or run_error_message(error, secrets=(self.settings.data_go_kr_service_key,))
+            safe_error = error_code or run_error_message(error, secrets=provider_secrets(self.settings))
             await session.rollback()
             stored = await session.get(CollectionRun, run_id, populate_existing=True)
             if stored is not None and stored.status == "running":

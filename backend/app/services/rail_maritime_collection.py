@@ -42,7 +42,7 @@ from app.models import (
     ReferenceExportState,
 )
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
-from app.services.schema_drift import classified_error_name, is_schema_drift_error, run_error_message
+from app.services.schema_drift import classified_error_name, is_schema_drift_error, provider_secrets, run_error_message
 from app.services.reference_exports import mark_reference_failure, promote_reference
 
 logger = logging.getLogger(__name__)
@@ -485,6 +485,11 @@ class RailMaritimeCollectionService:
                 RawApiResponse.collection_run_id == run_id, RawApiResponse.source == PORT_CALL_SOURCE,
                 RawApiResponse.parse_status == "failed",
             )) or 0),
+            # 그중 원천 형식 변경(`*SchemaDriftError`)으로 실패한 호출 수.
+            "port_location_drift": int(await session.scalar(select(func.count()).select_from(RawApiResponse).where(
+                RawApiResponse.collection_run_id == run_id, RawApiResponse.source == PORT_CALL_SOURCE,
+                RawApiResponse.parse_status == "failed", RawApiResponse.parse_error.like("%SchemaDriftError%"),
+            )) or 0),
         }
 
     async def _port_call_location(
@@ -549,11 +554,14 @@ class RailMaritimeCollectionService:
             # 기본 항구/시간표 수집은 계속한다. 서비스키가 들어간 예외 문자열은 저장하지 않는다.
             reservation.parse_status = "failed"
             # 한도 대기 조회는 `KricRateLimitError` 이름으로 찾는다 — 하위 클래스도 기반 이름으로 남긴다.
-            reservation.parse_error = classified_error_name(exc, (KricRateLimitError,)) or run_error_message(exc)
+            reservation.parse_error = (classified_error_name(exc, (KricRateLimitError,))
+                                       or run_error_message(exc, secrets=provider_secrets(self.settings)))
             await session.commit()
             if is_schema_drift_error(exc):
-                # 원천 형식 변경은 항구 하나의 좌표 보충 실패가 아니다 — 부분 성공으로 삼키지 않고 실행 실패로 올린다.
-                raise
+                # 좌표 보충은 항구 기준정보의 부가 단계다. 형식 변경도 항구 전체 갱신을 멈추지 않고 기록·집계한다
+                # (`port_location_drift`, 영수증 parse_error에 사라진 필드).
+                logger.warning("port call lookup schema drift port_id=%s %s", port_id, reservation.parse_error)
+                return None, False
             logger.warning("port call lookup failed port_id=%s error_type=%s", port_id, type(exc).__name__)
             return None, False
 
@@ -605,7 +613,7 @@ class RailMaritimeCollectionService:
         if run is not None:
             run.status = "failed"
             run.finished_at = now_utc()
-            run.error_message = _safe_error(exc)
+            run.error_message = _safe_error(exc, self.settings)
             await session.commit()
 
     async def _store_summary_response(
@@ -758,7 +766,9 @@ def _identity(*values: str | None) -> str:
     return "|".join((value or "").strip() for value in values)
 
 
-def _safe_error(exc: BaseException) -> str:
+def _safe_error(exc: BaseException, settings: Settings | None = None) -> str:
+    if settings is not None and is_schema_drift_error(exc):
+        return run_error_message(exc, secrets=provider_secrets(settings))
     return f"{type(exc).__name__}: {str(exc)[:500]}"
 
 
