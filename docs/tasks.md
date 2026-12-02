@@ -29,6 +29,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   배포 뒤: 원천별 첫 보고서에서 선언 필드가 운영 값으로 `ok`인지(아니면 선언을 고치거나 원천을 고친다). 후속: 공항 주차·고속도로·오피넷·버스·항구에
   게이트 확장, Manager가 `kortravel/field-completeness` 태그·`field_completeness_degraded`를 경보로 읽는 규칙, 전국주차장을 providers 목록에 추가할지.
 
+- [ ] **SCHEMA-DRIFT-ALERT-ROUTING-20261202 / P1 / Transport** — #329 뒤 원천 형식 변경은 Dagster failure metadata
+  `error_code=SOURCE_SCHEMA_DRIFT`(KRIC 시간표·일반철도·VWorld 좌표·고속도로/유가 실패 분류)로 남는다. 이 code를 운영 경보(Manager/텔레그램)로
+  따로 보내 "제공기관 형식 변경 — 라이브러리 alias 확인" 대응으로 묶는 경로가 없다. 경보 규칙·수신자·중복 억제(24시간 차단 중 반복)를 정한다.
+  VadaHub(`VADAHUB_SCHEMA_CHANGED`)·KOMSA(`port_location_drift`)·휴게소 먹거리(`unmapped_code_count`)는 부분 성공 metadata라 함께 본다.
+
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의

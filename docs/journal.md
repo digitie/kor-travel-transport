@@ -23,6 +23,41 @@
   `FIELD_COMPLETENESS_BLOCKED`, 전국주차장 차단 시험 추가, 철도 export는 실패 즉시 stale임을 문서에 바로잡았다. degraded는 `collection_outcome`을
   바꾸지 않고 run 태그로만 구분해 관리 화면에서 경고 톤 "품질 확인"으로 보인다(빨강·"부분 완료" 아님). mocked admin e2e
   `provider-field-completeness.spec.ts` 추가(라이브 E2E는 별도 준비).
+- main(#329 원천 형식 변경 감지) 병합: 차단 실행이 실패 기록에 degraded 필드 목록을 남기도록 `schema_drift.run_error_message`에
+  허용 목록 `OWN_MESSAGE_ERRORS`(`FieldCompletenessDegradedError`)를 더했다. 표에 없는 휴게소 코드(컬럼 null)는 게이트에서 결측으로 세되
+  따로 degraded를 만들지 않는다(일부 행이면 첫 실행 판정 없음·이후 `dropped` 임계치, 전부면 `all_null`). 먹거리 op는 표 밖 코드 수와
+  채움률 판정을 한 번의 output metadata로 싣는다.
+
+## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
+
+- VWorld 좌표: 대상 하나의 drift는 그 대상 실패(대상 대기에 센다), 서로 다른 대상 2곳이면 원천 전체 → 실행 실패·영수증은
+  `SOURCE_SCHEMA_DRIFT:` 접두어로 대상 대기 제외. 한 대상 특이 응답이 하루 실행·export 준비를 멈추던 실패 방식(11-04~23)을 피한다.
+- KOMSA 좌표 drift는 해양 갱신을 멈추지 않고 `port_location_drift`로 센다. KRIC·HUmetro는 drift 난 제공기관만 막고(24시간, 영수증)
+  다른 제공기관은 계속, 실행은 끝에서 실패, 시도는 묶지 않는다. SDK 필드 개명은 필드 이름을 담은 `SourceSchemaDriftError`.
+- krex `ENVELOPE_DRIFT`는 한 번 재조회(빈 페이지 이상 대비), `SCHEMA_DRIFT`만 결정적. VadaHub는 맨 `ValueError`만 형식 오류.
+- 가림은 `sanitize_upstream_error` + 키의 URL 인코딩 형태. Dagster failure metadata `error_code=SOURCE_SCHEMA_DRIFT`.
+  미매핑 코드 수는 저장 함수 반환값. tasks.md `SCHEMA-DRIFT-ALERT-ROUTING-20261202`.
+- 머지 순서: #329 → #326, krex 핀 올림 #324는 #329와 함께 또는 뒤.
+
+## 2026-12-02 — 원천 형식 변경(schema drift) 감지: transport 직접 파싱·SDK→DB 매핑
+
+- 계기: 휴게소 표준데이터 필드 개명(`routeNm`→`roadRouteNm` 등)을 python-krex-api가 옛 이름으로만 읽어 215건 노선·방향·주유소 여부가
+  오류 없이 None이 됐고 휴게소 유가가 약 6주간 붙지 않았다(python-krex-api#22). 라이브러리 파싱은 라이브러리별 PR이 맡고, 이 저장소는
+  transport가 직접 읽는 원천과 SDK 모델 → DB 행 매핑을 맡았다. 공항 주차·요금, 비행편, 공휴일, 카카오 장소 검색 파싱은 각 라이브러리로
+  옮기는 별도 작업이라 건드리지 않았다.
+- `app/services/schema_drift.py`: 응답 전체에서 선언 필드 키가 없으면 `SourceSchemaDriftError`(값 없음·처음 보는 키 최대 10개),
+  라이브러리 `*SchemaDriftError` 판별, 수집 실행 기록용 `run_error_message`(drift만 메시지, 그 밖은 지금처럼 이름만).
+- VWorld 장소 검색·주소 좌표 변환 응답 키 검사(`place_locations`), drift는 대상 하나의 실패가 아니라 실행 실패.
+- KRIC 역 시간표 `getattr(row, name, None)` 제거(열차별 시간표의 기·종점만 명시적 null), 역 단위 격리에서 drift 제외.
+- 휴게소 코드 분류·방향·계절: 표에 없는 SDK 코드는 컬럼을 비우고 `raw_item_json._unmapped_codes`에 원천 코드를 남기며
+  `unmapped_code_count`(수집 결과·Dagster metadata·경고 로그)로 센다. 수집은 계속한다(소유자 결정).
+- 실행 기록에 drift 메시지: 휴게소·공영주차장·버스·일반철도·KRIC 일반철도 역·KRIC 시간표·VadaHub(실행 기록에만).
+- 예외 분류를 이름 비교에서 `isinstance`로: VadaHub 형식 오류(라이브러리 `SchemaDriftError(SchemaError)` 대비), 저장 이름으로
+  대기를 정하는 KRIC·VWorld·KOMSA는 저장 때 기반 클래스 이름(`classified_error_name`).
+- drift는 원천 전체 문제: VWorld 대상별 지수 대기에서 drift 영수증 제외, KOMSA 항구 좌표 보충은 drift를 실행 실패로,
+  TAGO 버스·일반철도 요청 경로 로그에 drift 메시지.
+- 고속도로 파싱 오류 재조회 분류를 문장 앞머리에서 `code`(`SCHEMA_DRIFT`·`ENVELOPE_DRIFT`)·`retryable`·계층으로(krex#23 대비).
+- 문서: `architecture/collection.md` "원천 형식 변경 감지".
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 

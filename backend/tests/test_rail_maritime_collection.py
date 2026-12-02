@@ -194,6 +194,7 @@ def test_maritime_reference_collection_stores_only_stable_reference_data(tmp_pat
             "port_location_deferred_count": 0,
             "port_guideline_object_stored": 0,
             "port_location_failed_calls": 0,
+            "port_location_drift": 0,
         }
         await engine.dispose()
 

@@ -105,6 +105,29 @@ def test_all_null_never_rebaselines_but_can_be_acknowledged() -> None:
     assert result.degraded == () and result.acknowledged == ("route_name",) and result.baseline == {"route_name": 1.0}
 
 
+def test_a_small_share_of_unmapped_codes_is_left_to_the_drop_threshold() -> None:
+    """표에 없는 휴게소 코드(#329: 컬럼 null + `_unmapped_codes`)는 결측으로 세지만 따로 degraded를 만들지 않는다.
+
+    운영처럼 일부 행만 표 밖이면 첫 실행(이력 없음)은 판정이 없고, 이력이 있으면 기존 `dropped` 임계치가 판단한다.
+    전부가 표 밖이면 `all_null` — 실제 형식 변경이라 맞는 판정이다.
+    """
+    counts = {"codes.direction": (583, 586), "codes.facility_class": (586, 586), "menus.season": (7290, 7293)}
+    assert evaluate(counts, None, max_drop=0.3).degraded == ()
+    later = evaluate(counts, {"codes.direction": 1.0, "codes.facility_class": 1.0, "menus.season": 1.0}, max_drop=0.3)
+    assert later.degraded == () and later.baseline["codes.direction"] == 0.9949
+    assert _rules(evaluate({"codes.direction": (0, 586)}, None, max_drop=0.3)) == [("codes.direction", "all_null")]
+
+
+def test_run_error_message_keeps_the_gate_text_but_not_other_errors() -> None:
+    from app.services.schema_drift import run_error_message
+
+    blocked = FieldCompletenessDegradedError(f"krex_rest_area: field completeness degraded: route_name all_null 0% {SECRET}")
+    message = run_error_message(blocked, secrets=(SECRET,))
+    assert message.startswith("FieldCompletenessDegradedError: krex_rest_area: field completeness degraded: route_name")
+    assert SECRET not in message
+    assert run_error_message(RuntimeError(f"https://x/?serviceKey={SECRET}"), secrets=(SECRET,)) == "RuntimeError"
+
+
 def test_acknowledged_setting_is_scoped_by_source(test_settings: Settings) -> None:
     settings = test_settings.model_copy(update={"collection_field_completeness_acknowledged_csv":
                                                 " krex_rest_area:phone_number,kric_public_file:road_address ,bad"})
@@ -276,8 +299,10 @@ def test_blocking_mode_refuses_degraded_batch_and_keeps_previous_rows(test_setti
     assert isinstance(raised, FieldCompletenessDegradedError)
     assert str(raised).startswith("krex_rest_area: field completeness degraded") and "has_gas_station all_null" in str(raised)
     assert [run.status for run in runs] == ["success", "failed"]
-    # 실행 기록은 예전 정책대로 유형만 남긴다(오류 문장 정책은 PR #329). 필드는 Dagster Failure·수집 로그에 있다.
-    assert runs[1].error_message == "FieldCompletenessDegradedError" == last_error
+    # 실행 기록에 degraded 필드 목록이 남는다(#329 `run_error_message`의 허용 목록 `OWN_MESSAGE_ERRORS`).
+    assert runs[1].error_message == last_error
+    assert runs[1].error_message.startswith("FieldCompletenessDegradedError: krex_rest_area: field completeness degraded")
+    assert "has_gas_station all_null" in runs[1].error_message
     assert runs[1].field_completeness is None  # 되돌린 transaction의 보고서는 남지 않는다
     assert has_gas is True  # 직전 성공 집합 유지
     assert last_seen == last_success
@@ -286,7 +311,7 @@ def test_blocking_mode_refuses_degraded_batch_and_keeps_previous_rows(test_setti
 def test_schema_drift_exception_is_recorded_as_failed_run_and_reraised(test_settings: Settings) -> None:
     """provider 라이브러리의 스키마 변화 예외는 크래시가 아니라 실패 실행으로 남고 Dagster로 다시 던져진다.
 
-    실행 기록에는 예전처럼 유형만 남는다 — 문장을 남길지는 오류 문장 정책 PR #329가 정한다.
+    실행 기록의 문장은 #329 `run_error_message`가 정한다(drift는 가린 문장까지).
     """
 
     class KrexSchemaDriftError(KrexParseError):  # 라이브러리에 들어올 예외의 모양(KrexError 하위)
@@ -308,7 +333,10 @@ def test_schema_drift_exception_is_recorded_as_failed_run_and_reraised(test_sett
     results, runs, last_error = asyncio.run(run())
     assert results[0]["raised"] is drift
     assert runs[0].status == "failed" and runs[0].finished_at is not None
-    assert runs[0].error_message == "KrexSchemaDriftError" == last_error
+    # #329 `run_error_message`: drift는 가린 문장까지 남긴다.
+    assert runs[0].error_message == last_error
+    assert runs[0].error_message.startswith("KrexSchemaDriftError: restarea.list_all: expected fields missing")
+    assert SECRET not in runs[0].error_message
 
 
 def test_blocking_mode_keeps_previous_public_parking_set(test_settings: Settings) -> None:
