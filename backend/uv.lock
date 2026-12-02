@@ -1347,7 +1347,7 @@ requires-dist = [
     { name = "python-kasi-api", git = "https://github.com/digitie/python-kasi-api?rev=132ff7c26a924d04bf762f2141c0e236b3c55b87" },
     { name = "python-krairport-api", git = "https://github.com/digitie/python-krairport-api?rev=9ea20ef40455320e4933d01aef21079c1a63ba81" },
     { name = "python-krex-api", git = "https://github.com/digitie/python-krex-api?rev=c5b31609006bdd96fba7e84fdd5abf39dca41957" },
-    { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=c006c8be64edfa4dc73cc3dd087c92cdeb9fba84" },
+    { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=2002cb710a6fea2d8c0c89396798ec11c06e199d" },
     { name = "python-krits-api", git = "https://github.com/digitie/python-krits-api?rev=417e3d5dc1a897f770e9c832eb39d8ff9c40e92a" },
     { name = "python-multipart", specifier = ">=0.0.32,<1.0" },
     { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=f7b7c3f994ac6e44e6af5f10d66d2e8fc4883d95" },
@@ -2301,7 +2301,7 @@ dependencies = [
 [[package]]
 name = "python-kric-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-kric-api?rev=c006c8be64edfa4dc73cc3dd087c92cdeb9fba84#c006c8be64edfa4dc73cc3dd087c92cdeb9fba84" }
+source = { git = "https://github.com/digitie/python-kric-api?rev=2002cb710a6fea2d8c0c89396798ec11c06e199d#2002cb710a6fea2d8c0c89396798ec11c06e199d" }
 dependencies = [
     { name = "boto3" },
     { name = "httpx" },
