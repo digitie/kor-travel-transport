@@ -335,7 +335,11 @@ def test_kakao_failed_target_waits_exponentially_like_vworld(tmp_path: Path, mon
 
 
 def test_kakao_schema_drift_is_recorded_as_failed_receipt(tmp_path: Path, monkeypatch) -> None:
-    """원천이 키 이름을 바꾸면(모든 문서에서 place_name 부재) 조용히 unmatched가 아니라 실패 영수증이 된다."""
+    """원천이 키 이름을 바꾸면(모든 문서에서 place_name 부재) 조용히 unmatched가 아니라 실패 영수증이 된다.
+
+    형식 변경은 원천 전체의 문제라 대상이 여럿이어도 첫 호출에서 멈추고(영수증 1장), 대상별 지수 대기에
+    세지 않으며, 다음 실행에서 바로 다시 확인한다.
+    """
 
     async def no_sleep(_seconds: float) -> None:
         return None
@@ -357,14 +361,29 @@ def test_kakao_schema_drift_is_recorded_as_failed_receipt(tmp_path: Path, monkey
         await init_database(engine)
         now = now_utc()
         async with factory() as session:
-            session.add(FerryPort(source="data_go_kr_maritime", port_id="P1", port_name="대천",
-                first_seen_at=now, last_seen_at=now, raw_item_json={}))
+            for port_id, name in (("P1", "대천"), ("P2", "여수"), ("P3", "목포")):
+                session.add(FerryPort(source="data_go_kr_maritime", port_id=port_id, port_name=name,
+                    first_seen_at=now, last_seen_at=now, raw_item_json={}))
             await session.commit()
-            result = await KakaoPlaceCollectionService(settings, client_factory=DriftedKakaoClient).collect(session)
-            assert result["provider_failed"] == 1 and result["unmatched"] == 0
-            receipt = await session.scalar(select(RawApiResponse))
-            assert (receipt.parse_status, receipt.parse_error) == ("failed", "PlacesApiSchemaDriftError")
-            assert (await session.scalar(select(FerryPort))).latitude is None
+            service = KakaoPlaceCollectionService(settings, client_factory=DriftedKakaoClient)
+            result = await service.collect(session)
+            assert result["provider_calls"] == 1  # 첫 호출에서 원천 전체 문제로 멈춘다
+            assert result["provider_failed"] == 1 and result["provider_blocked"] == 1
+            assert result["unmatched"] == 0
+            receipts = (await session.scalars(select(RawApiResponse))).all()
+            assert len(receipts) == 1  # 한 번만 기록한다
+            assert (receipts[0].parse_status, receipts[0].parse_error) == ("failed", "PlacesApiSchemaDriftError")
+            assert all(port.latitude is None for port in (await session.scalars(select(FerryPort))).all())
+            # 다음 실행은 대상별 대기 없이 바로 다시 확인한다(형식 변경은 대상 탓이 아니다).
+            second = await service.collect(session)
+            assert second["provider_calls"] == 1 and second["backoff_skipped"] == 0
+            endpoint = receipts[0].endpoint
+            from app.services.kakao_place_locations import _failed_target_wait
+            from app.services.place_locations import FAILED_TARGET_BACKOFF_SLACK, failed_target_backoff
+            # 형식 변경 영수증 둘은 연속 실패로 세지 않는다(0번 실패의 대기).
+            assert await _failed_target_wait(session, endpoint) == (
+                failed_target_backoff(0) - FAILED_TARGET_BACKOFF_SLACK
+            )
         await engine.dispose()
 
     asyncio.run(run())

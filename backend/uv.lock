@@ -1351,7 +1351,7 @@ requires-dist = [
     { name = "python-krits-api", git = "https://github.com/digitie/python-krits-api?rev=417e3d5dc1a897f770e9c832eb39d8ff9c40e92a" },
     { name = "python-multipart", specifier = ">=0.0.32,<1.0" },
     { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=f7b7c3f994ac6e44e6af5f10d66d2e8fc4883d95" },
-    { name = "python-places-api", git = "https://github.com/digitie/python-places-api?rev=ca93778233e5406513c1a442b262fa48954841f1" },
+    { name = "python-places-api", git = "https://github.com/digitie/python-places-api?rev=dc8c706a5e43a7f71be30c7492226e881ebec54c" },
     { name = "python-vadahub-api", git = "https://github.com/digitie/python-vadahub-api?rev=169f339ff32f8138977962ab0cbb52cdb1bec7e5" },
     { name = "python-vworld-api", git = "https://github.com/digitie/python-vworld-api?rev=3b174abea1a1e734c60a9c2522b2844474a1ec71" },
     { name = "sqlalchemy", specifier = "==2.1.9" },
@@ -2343,7 +2343,7 @@ browser = [
 [[package]]
 name = "python-places-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-places-api?rev=ca93778233e5406513c1a442b262fa48954841f1#ca93778233e5406513c1a442b262fa48954841f1" }
+source = { git = "https://github.com/digitie/python-places-api?rev=dc8c706a5e43a7f71be30c7492226e881ebec54c#dc8c706a5e43a7f71be30c7492226e881ebec54c" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },

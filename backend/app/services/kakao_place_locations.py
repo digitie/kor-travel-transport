@@ -16,7 +16,13 @@ from datetime import UTC, timedelta
 from typing import Any
 
 import httpx
-from placesapi import KakaoLocalClient, PlacesApiAuthError, PlacesApiError, PlacesApiRateLimitError
+from placesapi import (
+    KakaoLocalClient,
+    PlacesApiAuthError,
+    PlacesApiError,
+    PlacesApiRateLimitError,
+    PlacesApiSchemaDriftError,
+)
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +39,8 @@ from app.services.place_locations import (
 SOURCE = "kakao_place"
 #: 키 전체의 문제(인증·한도)로 남은 실패. 대상별 지수 대기에 세지 않는다(VWorld `KEY_WIDE_FAILURES`와 같은 뜻).
 KEY_WIDE_STATUS_CODES = frozenset({401, 403, 429})
+#: 원천 형식 변경(응답 키가 모든 문서에서 사라짐)은 대상 하나가 아니라 원천 전체의 문제다. 영수증 parse_error 값.
+SCHEMA_DRIFT_ERROR = PlacesApiSchemaDriftError.__name__
 
 
 async def _failed_target_wait(session: AsyncSession, endpoint: str) -> timedelta:
@@ -41,13 +49,15 @@ async def _failed_target_wait(session: AsyncSession, endpoint: str) -> timedelta
     예전에는 1일 고정이라, 결정적으로 실패하는 대상 하나가 매일 호출 1회를 만들었다. 호출 전량 실패를 run 실패로
     올린 뒤(2026-11-24)에는 그 대상 하나가 매일 job FAILURE가 되므로 VWorld처럼 간격을 늘린다.
     """
-    recent = (await session.execute(select(RawApiResponse.parse_status, RawApiResponse.status_code).where(
+    recent = (await session.execute(select(
+        RawApiResponse.parse_status, RawApiResponse.status_code, RawApiResponse.parse_error,
+    ).where(
         RawApiResponse.source == SOURCE, RawApiResponse.endpoint == endpoint,
     ).order_by(RawApiResponse.received_at.desc(), RawApiResponse.id.desc()).limit(2 * FAILED_TARGET_HISTORY))).all()
     streak = 0
-    for status, code in recent:
-        if status == "failed" and code in KEY_WIDE_STATUS_CODES:
-            continue  # 키 전체 문제는 세지도 끊지도 않는다.
+    for status, code, error in recent:
+        if status == "failed" and (code in KEY_WIDE_STATUS_CODES or error == SCHEMA_DRIFT_ERROR):
+            continue  # 키·원천 전체 문제(인증·한도·형식 변경)는 대상별 연속 실패로 세지도 끊지도 않는다.
         if status != "failed":
             break
         streak += 1
@@ -189,7 +199,10 @@ class KakaoPlaceCollectionService:
                     if previous is not None:
                         received = previous.received_at.replace(tzinfo=UTC) if previous.received_at.tzinfo is None else previous.received_at
                         params = previous.request_params_json or {}
+                        # 인증 실패·원천 형식 변경 영수증은 대상 탓이 아니라 다음 실행에서 바로 다시 확인한다
+                        # (형식 변경은 실행마다 첫 호출 1회에서 멈추므로 호출이 불어나지 않는다).
                         if (previous.status_code not in (401, 403) and
+                                previous.parse_error != SCHEMA_DRIFT_ERROR and
                                 not (previous.status_code == 429 and
                                      params.get("key_fingerprint") != key_fingerprint) and
                                 params.get("query") == query and params.get("name") == name and
@@ -264,9 +277,11 @@ class KakaoPlaceCollectionService:
                         summary["deferred"] += 1
                         summary["provider_failed"] += 1
                         consecutive_failures += 1
-                        # 인증·한도(401/403/429)는 키 전체의 문제라 바로 멈춘다. 그 밖은 다음 대상으로 넘어가되
-                        # 연속 실패가 이어지면 제공기관 장애로 보고 멈춘다(VWorld와 같은 규칙).
-                        if (status_code in KEY_WIDE_STATUS_CODES or isinstance(exc, PlacesApiAuthError)
+                        # 인증·한도(401/403/429)는 키 전체, 형식 변경은 원천 전체의 문제라 바로 멈춘다(영수증 1장만
+                        # 남는다). 그 밖은 다음 대상으로 넘어가되 연속 실패가 이어지면 제공기관 장애로 보고 멈춘다
+                        # (VWorld와 같은 규칙).
+                        if (status_code in KEY_WIDE_STATUS_CODES
+                                or isinstance(exc, (PlacesApiAuthError, PlacesApiSchemaDriftError))
                                 or consecutive_failures >= MAX_CONSECUTIVE_PROVIDER_FAILURES):
                             summary["provider_blocked"] = 1
                             break
