@@ -1,3 +1,18 @@
+## 2026-12-02 — 카카오 장소 위치 보강의 HTTP·파싱을 `python-places-api`로 이관
+
+- `services/kakao_place_locations.py`의 직접 httpx 호출(`dapi.kakao.com/v2/local/search/keyword.json`)과 `documents`/`meta` 파싱을
+  `placesapi.KakaoLocalClient.search_keyword(query, page=1, size=15)`로 바꿨다(digitie/python-places-api#1 head에 고정, 라이브러리 머지 뒤
+  main 커밋으로 다시 고정해야 머지 가능). 대상 선택·일치 규칙(`choose_kakao_location`)·호출 예산·lease·영수증·지수 대기는 그대로다.
+- 요청은 같다(query/page=1/size=15, `Authorization: KakaoAK`, 타임아웃 `api_timeout_seconds`, 재시도 없음). 키 헤더는 클라이언트 생성 때가
+  아니라 요청마다 라이브러리가 붙인다.
+- 실패 기록 방식도 같다: 실패 영수증 `parse_status="failed"`, `parse_error=예외 타입 이름`, HTTP 오류면 `status_code`. 달라진 값: 타입 이름이
+  `HTTPStatusError`/`ValueError` 대신 `PlacesApiAuthError`·`PlacesApiRateLimitError`·`PlacesApiServerError`·`PlacesApiParseError`·
+  `PlacesApiSchemaDriftError` 등이다(이 문자열을 읽는 코드는 없다 — 대기 판단은 `status_code`·`parse_status`만 본다). 성공 영수증 `status_code`는 200 고정.
+- 형식 변경: 원천이 `documents`의 키(예: `place_name`)나 `meta.is_end`를 모든 행에서 빼면 예전에는 조용히 `unmatched`/`incomplete`로 남았다.
+  이제 `PlacesApiSchemaDriftError` 실패 영수증이 되고 `provider_failed`로 센다. 숫자로 읽을 수 없는 `x`/`y`·`total_count`도 그 후보만 건너뛰거나
+  `incomplete`로 넘기지 않고 호출 실패로 남는다.
+- 한도: 카카오가 한도 초과를 HTTP 400 본문 코드(-10)로 줄 때도 `PlacesApiRateLimitError`라 401/403/429처럼 바로 멈춘다(영수증 `status_code`는 실제 400).
+
 ## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
 
 - VWorld 좌표: 대상 하나의 drift는 그 대상 실패(대상 대기에 센다), 서로 다른 대상 2곳이면 원천 전체 → 실행 실패·영수증은

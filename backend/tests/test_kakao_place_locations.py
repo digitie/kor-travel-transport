@@ -13,14 +13,16 @@ from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.db.session import create_engine_and_session_factory, init_database
 from app.models import BusTerminalReference, FerryPort, RawApiResponse
-from app.services.kakao_place_locations import KakaoPlaceCollectionService, URL, choose_kakao_location
+from app.services.kakao_place_locations import KakaoPlaceCollectionService, choose_kakao_location
 from app.services.provider_status import provider_status
 
 
 def place(name: str, category: str, *, x: str = "126.5", y: str = "36.3",
           address: str = "전남광주통합특별시 여수시") -> dict:
-    return {"id": "K1", "place_name": name, "category_name": category,
-            "address_name": address, "x": x, "y": y}
+    # 카카오 키워드 검색 문서의 실제 키 집합 — 라이브러리 형식 변경 검사가 키 부재를 실패로 본다.
+    return {"id": "K1", "place_name": name, "category_name": category, "category_group_code": "",
+            "category_group_name": "", "phone": "", "address_name": address, "road_address_name": "",
+            "x": x, "y": y, "place_url": "http://place.map.kakao.com/1", "distance": ""}
 
 
 def test_kakao_match_requires_exact_name_category_region_and_single_point() -> None:
@@ -38,31 +40,32 @@ def test_kakao_match_requires_exact_name_category_region_and_single_point() -> N
                                  query="대천항", kind="port") is not None
 
 
-class FakeKakaoClient:
+class FakeKakaoClient(httpx.AsyncClient):
+    """수집기가 만드는 httpx 클라이언트. 실제 요청은 MockTransport가 받는다(KakaoLocalClient가 보냄)."""
+
     calls: list[str] = []
     status_code = 200
     incomplete = False
 
     def __init__(self, **kwargs) -> None:
-        assert kwargs["headers"]["Authorization"].startswith("KakaoAK ")
+        assert "headers" not in kwargs  # 키 헤더는 KakaoLocalClient가 요청마다 붙인다.
+        super().__init__(transport=httpx.MockTransport(self._handle), **kwargs)
 
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_args):
-        return None
-
-    async def get(self, url: str, *, params: dict):
-        assert url == URL and params["page"] == 1
-        query = params["query"]
-        self.calls.append(query)
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"].startswith("KakaoAK ")
+        assert (request.url.host, request.url.path) == ("dapi.kakao.com", "/v2/local/search/keyword.json")
+        assert request.url.params["page"] == "1" and request.url.params["size"] == "15"
+        query = request.url.params["query"]
+        type(self).calls.append(query)
         if "시외버스터미널" in query:
             items = [place(query, "교통,수송 > 교통시설 > 고속,시외버스터미널",
                            address="강원특별자치도 강릉시", x="128.8", y="37.7")]
         else:
             items = [place(query, "교통,수송 > 교통시설 > 항구,포구")]
-        return httpx.Response(self.status_code, json={"meta": {"is_end": not self.incomplete,
-            "total_count": len(items)}, "documents": items}, request=httpx.Request("GET", url))
+        if self.status_code != 200:
+            return httpx.Response(self.status_code, json={"errorType": "Error", "message": "fail"})
+        return httpx.Response(200, json={"meta": {"is_end": not self.incomplete, "total_count": len(items),
+            "pageable_count": len(items)}, "documents": items})
 
 
 def test_kakao_collection_persists_only_verified_coordinates_and_reuses_receipts(tmp_path: Path,
@@ -329,3 +332,73 @@ def test_kakao_failed_target_waits_exponentially_like_vworld(tmp_path: Path, mon
     assert FakeKakaoClient.calls == (["대천항"] if expect_call else [])
     assert result["provider_calls"] == int(expect_call)
     assert result["backoff_skipped"] == int(not expect_call)
+
+
+def test_kakao_schema_drift_is_recorded_as_failed_receipt(tmp_path: Path, monkeypatch) -> None:
+    """원천이 키 이름을 바꾸면(모든 문서에서 place_name 부재) 조용히 unmatched가 아니라 실패 영수증이 된다."""
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    class DriftedKakaoClient(FakeKakaoClient):
+        def _handle(self, request: httpx.Request) -> httpx.Response:
+            item = place(request.url.params["query"], "교통,수송 > 교통시설 > 항구,포구")
+            item["placeName"] = item.pop("place_name")
+            return httpx.Response(200, json={"meta": {"is_end": True, "total_count": 1, "pageable_count": 1},
+                                             "documents": [item]})
+
+    monkeypatch.setattr("app.services.kakao_place_locations.asyncio.sleep", no_sleep)
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'drift.sqlite3'}",
+                        seed_sample_data=False, kakao_place_collection_enabled=True,
+                        kakao_rest_api_key="test-key")
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+
+    async def run() -> None:
+        await init_database(engine)
+        now = now_utc()
+        async with factory() as session:
+            session.add(FerryPort(source="data_go_kr_maritime", port_id="P1", port_name="대천",
+                first_seen_at=now, last_seen_at=now, raw_item_json={}))
+            await session.commit()
+            result = await KakaoPlaceCollectionService(settings, client_factory=DriftedKakaoClient).collect(session)
+            assert result["provider_failed"] == 1 and result["unmatched"] == 0
+            receipt = await session.scalar(select(RawApiResponse))
+            assert (receipt.parse_status, receipt.parse_error) == ("failed", "PlacesApiSchemaDriftError")
+            assert (await session.scalar(select(FerryPort))).latitude is None
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_kakao_failed_receipt_keeps_http_status_and_hides_key(tmp_path: Path, monkeypatch) -> None:
+    """실패 영수증은 예전처럼 HTTP 상태와 예외 종류만 남긴다(키·본문은 남기지 않는다)."""
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.services.kakao_place_locations.asyncio.sleep", no_sleep)
+    FakeKakaoClient.status_code = 403
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'forbidden.sqlite3'}",
+                        seed_sample_data=False, kakao_place_collection_enabled=True,
+                        kakao_rest_api_key="secret-kakao-key")
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+
+    async def run() -> None:
+        await init_database(engine)
+        now = now_utc()
+        async with factory() as session:
+            for port_id, name in (("P1", "대천"), ("P2", "여수")):
+                session.add(FerryPort(source="data_go_kr_maritime", port_id=port_id, port_name=name,
+                    first_seen_at=now, last_seen_at=now, raw_item_json={}))
+            await session.commit()
+            result = await KakaoPlaceCollectionService(settings, client_factory=FakeKakaoClient).collect(session)
+            assert result["provider_calls"] == 1 and result["provider_blocked"] == 1  # 키 전체 문제라 바로 멈춘다
+            receipt = await session.scalar(select(RawApiResponse))
+            assert (receipt.status_code, receipt.parse_error) == (403, "PlacesApiAuthError")
+            assert "secret-kakao-key" not in (receipt.body_text or "") + (receipt.parse_error or "")
+        await engine.dispose()
+
+    try:
+        asyncio.run(run())
+    finally:
+        FakeKakaoClient.status_code = 200
