@@ -6,7 +6,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -36,6 +36,8 @@ def _response_xml(rows: list[dict[str, str]]) -> str:
 
 @pytest.fixture
 def sdk_replay(monkeypatch):
+    # 공개 경로는 오늘(KST) ±1일만 받는다: 기록한 날을 "오늘"로 둔다.
+    monkeypatch.setattr("app.main.now_utc", lambda: datetime(2026, 10, 25, 3, 0, tzinfo=timezone.utc))
     public = json.loads(FIXTURE.read_text(encoding="utf-8"))
     calls: list[tuple[str, str]] = []
 

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import partial
@@ -9,7 +11,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
-from krairport import Flight, KrairportClient
+from krairport import AsyncTokenBucket, Flight, KrairportClient
 from krairport.exceptions import KrairportError, KrairportRateLimitError
 
 from app.core.config import Settings
@@ -22,6 +24,22 @@ PUBLIC_REQUEST_MAX_RETRY_AFTER_SECONDS = 3.0
 FLIGHT_STATUS_MAX_PAGES = 20
 #: Retry-After가 있는 rate_limited 응답의 최소 캐시(초) — 방문자마다 다시 부르지 않게.
 RATE_LIMITED_MIN_CACHE_SECONDS = 30
+#: 공공데이터 GW 초당 제한(결과 코드 23)의 보류(초). 일일 호출량(22)처럼 `upstream_rate_limit_backoff_seconds`(1시간)
+#: 붙잡지 않는다 — 몇 초 뒤면 풀리는 제한이다.
+PER_SECOND_LIMIT_CACHE_SECONDS = 30
+PER_SECOND_LIMIT_CODES = frozenset({"23"})
+#: `upstream_error`(제공기관 실패·형식 변경 포함)의 짧은 캐시(초). 행 하나·키 이름 하나의 이탈이 방문마다 다시 부르는
+#: 호출 폭주가 되지 않게 한다. 공항 출도착 export의 실패 보류(`FLIGHT_FAILURE_HOLD_SECONDS`)와 같은 값이다.
+UPSTREAM_ERROR_CACHE_SECONDS = 60
+#: 공항·날짜 캐시 상한(LRU). 공개 경로·export 모두 오늘 ±1일만 받으므로 공항 수 × 3이면 충분하다.
+FLIGHT_STATUS_CACHE_MAX_ENTRIES = 128
+#: 비행편 제공기관 호출 공유 한도: 프로세스 안 초당 호출 수와 동시에 도는 공항·날짜 조회 수.
+FLIGHT_STATUS_MAX_RPS = 4.0
+FLIGHT_STATUS_CONCURRENCY = 4
+#: 비행편을 조회할 수 있는 날짜 창(오늘 KST ± 일). 공개 `/v1/flights/status`와 공항 출도착 export가 같이 쓴다.
+FLIGHT_DATE_WINDOW_DAYS = 1
+#: 한 공항·날짜 조회(인천은 GET 약 4번, 재시도 포함)의 전체 상한(초). 넘으면 `upstream_error`.
+FLIGHT_STATUS_DEADLINE_SECONDS = 45
 #: 오늘(KST)이 아닌 날짜 응답의 최소 캐시(초).
 NON_TODAY_CACHE_SECONDS = 1800
 SERVICE_KEY_PATTERN = re.compile(r"(serviceKey=)[^&'\"\s]+", re.IGNORECASE)
@@ -31,6 +49,7 @@ SAMPLE_SOURCES = frozenset({"sample_flight_status", "sample_incheon_flight_statu
 #: 제공기관이 이름을 주지 않는 자기 공항 쪽 표시 이름. 인천 DeOdp는 상대 공항 이름만 준다(라이브러리는 코드만 채운다).
 HOME_AIRPORT_LABELS = {"ICN": "인천"}
 _KST = ZoneInfo("Asia/Seoul")
+logger = logging.getLogger(__name__)
 
 #: 키 없는 개발·시험용 예시(direction, 편명, 항공사, 출발지, 도착지, 예정 HHMM, 변경 HHMM, 상태, 노선). 실제 운항이 아니다.
 _SAMPLE_FLIGHTS: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -92,6 +111,14 @@ class KrairportFlightStatusClient(FlightStatusClient):
         if not settings.data_go_kr_service_key:
             raise ValueError("공공데이터 서비스 키가 필요합니다.")
         self.settings = settings
+        self._limiter: tuple[asyncio.AbstractEventLoop, AsyncTokenBucket] | None = None
+
+    def _rate_limiter(self) -> AsyncTokenBucket:
+        """조회마다 새 SDK client를 만들어도 초당 호출 한도는 프로세스(이벤트 루프)에서 하나를 나눠 쓴다."""
+        loop = asyncio.get_running_loop()
+        if self._limiter is None or self._limiter[0] is not loop:
+            self._limiter = (loop, AsyncTokenBucket(FLIGHT_STATUS_MAX_RPS))
+        return self._limiter[1]
 
     async def fetch_status(self, airport_code: str, local_date: date) -> FlightSourceResponse:
         code = airport_code.upper()
@@ -107,33 +134,64 @@ class KrairportFlightStatusClient(FlightStatusClient):
             kac_service_key=self.settings.data_go_kr_service_key,
             iiac_service_key=self.settings.data_go_kr_service_key,
             timeout=self.settings.api_timeout_seconds,
+            rate_limiter=self._rate_limiter(),
             **retry,
         ) as client:
-            flights = await client.flight_status(
+            report = await client.flight_status_report(
                 airport_code=code, searchday=local_date, max_pages=FLIGHT_STATUS_MAX_PAGES,
             )
-        return FlightSourceResponse(source=INCHEON_SOURCE if incheon else KAC_SOURCE, flights=tuple(flights))
+        if report.dropped_rows or report.flagged_rows or report.orphan_codeshares or report.rereads:
+            # 행 하나의 이탈은 라이브러리가 그 행만 버리고 센다(하루 전체를 실패로 만들지 않는다). 값은 남기지 않는다.
+            logger.warning(
+                "flight status row issues airport=%s date=%s dropped=%s flagged=%s orphan_codeshares=%d rereads=%d",
+                code, local_date.isoformat(), report.dropped_rows, report.flagged_rows,
+                report.orphan_codeshares, report.rereads,
+            )
+        return FlightSourceResponse(source=INCHEON_SOURCE if incheon else KAC_SOURCE, flights=tuple(report.flights))
 
 
 class FlightStatusService:
     """공항·날짜별 비행편 조회. 공개 `/v1/flights/status`와 공항 출도착 service export가 같은 인스턴스를 쓴다.
 
-    - 캐시: 성공·빈 결과·설정 오류는 `flight_status_cache_seconds`(오늘 아닌 날짜는 최소 `NON_TODAY_CACHE_SECONDS`),
-      호출 제한은 backoff 동안. `upstream_error`는 캐시하지 않는다(다음 방문이 다시 시도한다).
+    - 캐시(LRU, `FLIGHT_STATUS_CACHE_MAX_ENTRIES`): 성공·빈 결과·설정 오류는 `flight_status_cache_seconds`(오늘 아닌
+      날짜는 최소 `NON_TODAY_CACHE_SECONDS`), `upstream_error`는 `UPSTREAM_ERROR_CACHE_SECONDS`, 호출 제한은 일일 쿼터(22)·
+      알 수 없음이면 backoff 동안, 초당 제한(23)이면 `PER_SECOND_LIMIT_CACHE_SECONDS`(Retry-After가 있으면 그만큼, 최소 30초).
     - single-flight: 같은 공항·날짜의 동시 요청은 진행 중인 제공기관 조회 하나를 기다린다. 기다리던 요청이 끊기거나
       대기 상한으로 취소돼도 조회는 끝까지 돌아 캐시를 채운다(`asyncio.shield`). 앱 종료 때 `aclose`가 취소한다.
+    - 공유 한도: 서로 다른 공항·날짜 조회는 동시에 `FLIGHT_STATUS_CONCURRENCY`개까지 돌고, 각 조회는
+      `FLIGHT_STATUS_DEADLINE_SECONDS` 안에 끝나야 한다(초당 호출 수는 client의 공유 토큰 버킷).
     """
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.client = _build_client(settings)
-        self._cache: dict[tuple[str, str], tuple[datetime, dict[str, Any]]] = {}
+        self._cache: OrderedDict[tuple[str, str], tuple[datetime, dict[str, Any]]] = OrderedDict()
         self._inflight: dict[tuple[str, str], asyncio.Task[dict[str, Any]]] = {}
+        self._gate: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+    def _semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._gate is None or self._gate[0] is not loop:
+            self._gate = (loop, asyncio.Semaphore(FLIGHT_STATUS_CONCURRENCY))
+        return self._gate[1]
+
+    def _store(self, key: tuple[str, str], expires_at: datetime, payload: dict[str, Any]) -> None:
+        self._cache[key] = (expires_at, payload)
+        self._cache.move_to_end(key)
+        while len(self._cache) > FLIGHT_STATUS_CACHE_MAX_ENTRIES:
+            self._cache.popitem(last=False)
 
     def peek(self, airport_code: str, local_date: date) -> dict[str, Any] | None:
         """만료되지 않은 캐시 응답(없으면 None). 제공기관을 부르지 않는다."""
-        cached = self._cache.get((airport_code.upper(), local_date.isoformat()))
-        return cached[1] if cached and cached[0] > now_utc() else None
+        key = (airport_code.upper(), local_date.isoformat())
+        cached = self._cache.get(key)
+        if not cached:
+            return None
+        if cached[0] <= now_utc():
+            self._cache.pop(key, None)
+            return None
+        self._cache.move_to_end(key)
+        return cached[1]
 
     async def get_status(self, airport_code: str, local_date: date) -> dict[str, Any]:
         airport_code = airport_code.upper()
@@ -164,8 +222,10 @@ class FlightStatusService:
     async def _refresh(self, airport_code: str, local_date: date) -> dict[str, Any]:
         cache_key = (airport_code, local_date.isoformat())
         current_time = now_utc()
-        payload = await self._fetch_status(airport_code, local_date)
+        async with self._semaphore():
+            payload = await self._fetch_status(airport_code, local_date)
         retry_after = payload.pop("_retry_after_seconds", None)
+        limit_code = payload.pop("_rate_limit_code", None)
         status = payload.get("status")
         if status == "rate_limited":
             # Flight status is fetched on-demand per page view (no scheduler,
@@ -174,18 +234,22 @@ class FlightStatusService:
             # window would re-trigger another upstream call and keep
             # renewing it.
             backoff_seconds = self.settings.upstream_rate_limit_backoff_seconds
+            if limit_code in PER_SECOND_LIMIT_CODES:
+                backoff_seconds = min(backoff_seconds, PER_SECOND_LIMIT_CACHE_SECONDS)
             if retry_after is not None:
                 # 공개 요청은 짧은 Retry-After도 기다리지 않는다(`PUBLIC_REQUEST_MAX_RETRY_AFTER_SECONDS`). 몇 초짜리 TPS
                 # 제한 하나로 화면을 1시간 rate_limited로 두지 않게, 공급자가 요구한 시간만큼만(최소 30초) 캐시한다.
                 backoff_seconds = min(backoff_seconds, max(int(retry_after) + 1, RATE_LIMITED_MIN_CACHE_SECONDS))
             expires_at = current_time + timedelta(seconds=max(backoff_seconds, 0))
-            self._cache[cache_key] = (expires_at, payload)
-        elif status != "upstream_error":
+            self._store(cache_key, expires_at, payload)
+        elif status == "upstream_error":
+            self._store(cache_key, current_time + timedelta(seconds=UPSTREAM_ERROR_CACHE_SECONDS), payload)
+        else:
             seconds = max(self.settings.flight_status_cache_seconds, 0)
             if local_date != to_seoul(current_time).date():
                 # 어제(끝난 날)·내일(계획)은 오늘보다 덜 바뀐다. 공유 data.go.kr 키의 호출량을 줄인다.
                 seconds = max(seconds, NON_TODAY_CACHE_SECONDS)
-            self._cache[cache_key] = (current_time + timedelta(seconds=seconds), payload)
+            self._store(cache_key, current_time + timedelta(seconds=seconds), payload)
         return payload
 
     def cached_until(self, airport_code: str, local_date: date) -> datetime | None:
@@ -215,25 +279,30 @@ class FlightStatusService:
             }
 
         try:
-            response = await self.client.fetch_status(airport_code, local_date)
+            async with asyncio.timeout(FLIGHT_STATUS_DEADLINE_SECONDS):
+                response = await self.client.fetch_status(airport_code, local_date)
             items = flight_status_items(response.flights)
         except (
             FlightStatusUpstreamError,
             httpx.HTTPError,
             ValueError,
             KrairportError,
+            TimeoutError,
         ) as exc:
-            # 라이브러리의 응답 구조 이탈(KrairportParseError 계열)·네트워크·인증 오류는 모두 upstream_error다(캐시 안 함).
+            # 라이브러리의 형식 변경(KrairportSchemaDriftError)·페이지 이탈(KrairportParseError 계열)·네트워크·인증 오류와
+            # 전체 상한 초과는 모두 upstream_error다(짧게 캐시).
             # KrairportRateLimitError gets its own status (see get_status's
             # longer backoff cache) instead of the generic upstream_error,
             # which is never cached and would let every page view re-trigger
             # another rate-limited upstream call.
             status = "rate_limited" if isinstance(exc, KrairportRateLimitError) else "upstream_error"
             hint = getattr(exc, "retry_after", None) if isinstance(exc, KrairportRateLimitError) else None
+            code = getattr(exc, "provider_code", None) if isinstance(exc, KrairportRateLimitError) else None
             return {
                 **base_payload,
                 # 내부 전용(응답 전에 get_status가 뺀다): 공급자가 요구한 대기만큼만 rate_limited를 캐시한다.
                 "_retry_after_seconds": hint if isinstance(hint, (int, float)) and hint == hint and hint > 0 else None,
+                "_rate_limit_code": code,
                 "status": status,
                 "error_message": _build_flight_api_error_message(
                     exc,
@@ -326,6 +395,8 @@ def _build_client(settings: Settings) -> FlightStatusClient | None:
 
 
 def _build_flight_api_error_message(exc: Exception, service_key: str | None) -> str:
+    if isinstance(exc, TimeoutError):
+        return f"비행편 API 응답을 읽지 못했습니다: {FLIGHT_STATUS_DEADLINE_SECONDS}초 안에 끝나지 않았습니다"
     sanitized_error = sanitize_upstream_error(exc, service_key)
     return f"비행편 API 응답을 읽지 못했습니다: {sanitized_error}"
 

@@ -90,18 +90,26 @@
 
 - 출처: [https://www.data.go.kr/data/15112968/openapi.do](https://www.data.go.kr/data/15112968/openapi.do)
 - 호출: HTTPS `StatusOfPassengerFlightsDeOdp/getPassengerDeparturesDeOdp`, `getPassengerArrivalsDeOdp` —
-  `KrairportClient.flight_status(airport_code="ICN", searchday)`(→ `client.iiac.flight_status()`)가
-  `from_time=0000`·`to_time=2400`·`lang=K`·`inqtimechcd=E`·1000행 페이지로 두 방향 끝까지 읽는다(하루 약 4회 GET).
-  평문 http는 data.go.kr에서 응답이 멈춘다.
+  `KrairportClient.flight_status_report(airport_code="ICN", searchday)`(→ `client.iiac.flight_status_report()`)가
+  `from_time=0000`·`to_time=2400`·`lang=K`·`inqtimechcd=S`(예정시각 기준)·1000행 페이지로 두 방향 끝까지 읽는다
+  (하루 약 4회 GET). 평문 http는 data.go.kr에서 응답이 멈춘다.
+- `inqtimechcd`: 두 모드 모두 `searchday`는 예정 날짜로 거른다. E(변경시각 기준)는 변경시각이 조회일 밖인 운항
+  (전날 밤에 일찍 떠난 00시대 예정편, 자정을 넘긴 지연편)을 어느 날에도 내지 않아 S로 바꿨다(2026-12-02 실측 비교,
+  krairport `docs/iiac-flight-status.md`). 변경시각은 행의 `estimatedDateTime`에 그대로 있어 마커 시각은 같다.
+  그래서 인천 마커 몇 개가 조회일 0~24시 밖(전날 23시대·다음 날 0시대)에 놓일 수 있다.
 - 하루 규모: 2026-12-02 출발 1,179행·도착 1,166행(공동운항 판매편 포함, 운항편은 544·535).
   2026-12-02 이전 transport는 `numOfRows=500` 한 페이지만 읽어 하루의 앞 500행(출발은 대략 12시대까지)만 보였다.
 - 라이브러리가 정규화하는 필드: `flightId`, `airline`, `airport`/`airportCode`(상대 공항),
   `scheduleDateTime`/`estimatedDateTime`(KST), `remark`, `typeOfFlight`, `codeshare`(Master/Slave),
-  `masterflightid`, `fid`, `terminalid`, `gatenumber`. 판매편(Slave)의 대표 운항편이 응답 안에 없거나
-  예정시각·노선이 다르면 구조 이탈 예외다.
+  `masterflightid`, `fid`, `terminalid`, `gatenumber`. 봉투·페이지 이탈과 키 이름 변경(schema drift)은 하루 전체
+  실패, 행 하나의 이탈은 그 행만 버리고 센다(transport가 WARNING으로 수만 남긴다). 대표 운항편을 응답 안에서 찾지
+  못한 판매편은 자기 마커가 된다.
 - 표시 정규화(transport): 출발은 `인천 → 상대 공항`, 도착은 `상대 공항 → 인천`(인천 쪽 이름은 원천에 없어
   `HOME_AIRPORT_LABELS`가 채운다). 주차 스냅샷 수집과 별개이며 `parking_snapshots`에는 저장하지 않는다.
 - 공개 조회 경로라 SDK 재시도는 1회, `Retry-After`는 3초까지만 기다린다.
+- 호출 보호(KAC·인천 공통, `FlightStatusService`): 공개 경로·export 모두 오늘 ±1일만, 공항·날짜 LRU 캐시(128),
+  `upstream_error` 60초 캐시, 서로 다른 조회 동시 4개·프로세스 공유 초당 4호출, 조회 하나 45초 상한. 호출 제한은
+  GW 초당 제한(23)이면 30초, 일일 호출량(22)·코드 모름이면 `UPSTREAM_RATE_LIMIT_BACKOFF_SECONDS`(1시간) 보류.
 
 ## 공동운항 마커 묶음(transport 정책)
 

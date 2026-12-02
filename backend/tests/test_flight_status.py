@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from krairport import Flight
-from krairport.exceptions import KrairportParseError, KrairportRateLimitError
+from krairport import Flight, FlightStatusReport
+from krairport.exceptions import KrairportParseError, KrairportRateLimitError, KrairportSchemaDriftError
 
 from app.core.config import Settings
+from app.services import flight_status as flight_status_module
 from app.services.flight_status import (
+    FLIGHT_STATUS_CACHE_MAX_ENTRIES,
+    FLIGHT_STATUS_CONCURRENCY,
+    PER_SECOND_LIMIT_CACHE_SECONDS,
+    UPSTREAM_ERROR_CACHE_SECONDS,
     FixtureFlightStatusClient,
     FlightSourceResponse,
     FlightStatusService,
@@ -68,7 +73,13 @@ class _FlakyFlightStatusClient:
         return FlightSourceResponse(source="kac_flight_status_gateway", flights=(_flight(),))
 
 
-def test_flight_status_does_not_cache_or_leak_upstream_http_errors() -> None:
+def _later(monkeypatch, seconds: float) -> None:
+    """서비스 시계를 앞으로 돌린다(캐시 만료 확인용)."""
+    start = flight_status_module.now_utc()
+    monkeypatch.setattr(flight_status_module, "now_utc", lambda: start + timedelta(seconds=seconds))
+
+
+def test_flight_status_caches_upstream_errors_briefly_without_leaking_keys(monkeypatch) -> None:
     service = FlightStatusService(
         Settings(
             data_go_kr_service_key=None,
@@ -79,13 +90,14 @@ def test_flight_status_does_not_cache_or_leak_upstream_http_errors() -> None:
     flaky_client = _FlakyFlightStatusClient()
     service.client = flaky_client
 
-    async def fetch_twice() -> tuple[dict, dict, dict]:
-        first = await service.get_status("PUS", date(2026, 5, 17))
-        second = await service.get_status("PUS", date(2026, 5, 17))
-        third = await service.get_status("PUS", date(2026, 5, 17))
-        return first, second, third
-
-    first_payload, second_payload, third_payload = asyncio.run(fetch_twice())
+    day = date(2026, 5, 17)
+    first_payload = asyncio.run(service.get_status("PUS", day))
+    # 실패도 짧게 캐시한다: 방문마다 제공기관을 다시 부르지 않는다.
+    assert asyncio.run(service.get_status("PUS", day)) == first_payload
+    assert flaky_client.calls == 1
+    _later(monkeypatch, UPSTREAM_ERROR_CACHE_SECONDS + 1)
+    second_payload = asyncio.run(service.get_status("PUS", day))
+    third_payload = asyncio.run(service.get_status("PUS", day))
 
     assert first_payload["status"] == "upstream_error"
     assert "secret-key" not in (first_payload["error_message"] or "")
@@ -134,20 +146,99 @@ def test_flight_status_caches_rate_limited_response_for_the_backoff_window() -> 
     assert rate_limited_client.calls == 1
 
 
-def test_library_schema_drift_is_an_uncached_upstream_error() -> None:
-    """라이브러리의 응답 구조 이탈은 오늘의 제공기관 실패처럼 upstream_error로 기록하고 캐시하지 않는다."""
+@pytest.mark.parametrize("error", [
+    KrairportParseError("IIAC 출도착 페이지 메타데이터가 올바르지 않습니다."),
+    KrairportSchemaDriftError("IIAC StatusOfPassengerFlightsDeOdp", {"flight_id": ("flightId",)}),
+])
+def test_library_format_errors_are_briefly_cached_upstream_errors(monkeypatch, error) -> None:
+    """라이브러리의 페이지 이탈·형식 변경은 제공기관 실패처럼 upstream_error로 기록하고 60초만 캐시한다."""
     service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=False))
-    drifting = _RaisingFlightStatusClient(KrairportParseError("IIAC 출도착 페이지 메타데이터가 올바르지 않습니다."))
+    drifting = _RaisingFlightStatusClient(error)
     service.client = drifting
+    day = date(2026, 12, 2)
 
     async def fetch_twice() -> tuple[dict, dict]:
-        return await service.get_status("ICN", date(2026, 12, 2)), await service.get_status("ICN", date(2026, 12, 2))
+        return await service.get_status("ICN", day), await service.get_status("ICN", day)
 
     first, second = asyncio.run(fetch_twice())
-    assert first["status"] == second["status"] == "upstream_error"
+    assert first["status"] == "upstream_error" and second == first
     assert first["items"] == []
-    assert first["error_message"] == "비행편 API 응답을 읽지 못했습니다: IIAC 출도착 페이지 메타데이터가 올바르지 않습니다."
+    assert first["error_message"].startswith("비행편 API 응답을 읽지 못했습니다: IIAC")
+    assert drifting.calls == 1
+    _later(monkeypatch, UPSTREAM_ERROR_CACHE_SECONDS + 1)
+    asyncio.run(service.get_status("ICN", day))
     assert drifting.calls == 2
+
+
+@pytest.mark.parametrize(("code", "hint", "expected_seconds"), [
+    ("23", None, PER_SECOND_LIMIT_CACHE_SECONDS),   # 초당 제한: 짧게
+    ("23", 5, 30),                                    # Retry-After가 있어도 최소 30초
+    ("22", None, 3600),                               # 일일 호출량: backoff 전체
+    (None, None, 3600),                               # 코드 모름(HTTP 429 등): 기존대로
+])
+def test_per_second_limit_is_held_briefly_and_daily_quota_long(monkeypatch, code, hint, expected_seconds) -> None:
+    service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=False,
+                                           upstream_rate_limit_backoff_seconds=3600))
+    service.client = _RaisingFlightStatusClient(
+        KrairportRateLimitError("LIMITED", retry_after=hint, provider_code=code))
+    origin = flight_status_module.now_utc()
+    monkeypatch.setattr(flight_status_module, "now_utc", lambda: origin)
+    payload = asyncio.run(service.get_status("GMP", date(2026, 5, 17)))
+    assert payload["status"] == "rate_limited" and "_rate_limit_code" not in payload
+    assert service.cached_until("GMP", date(2026, 5, 17)) == origin + timedelta(seconds=expected_seconds)
+
+
+def test_cache_is_bounded_lru() -> None:
+    service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=True))
+    first = date(2026, 1, 1)
+    days = [first + timedelta(days=offset) for offset in range(FLIGHT_STATUS_CACHE_MAX_ENTRIES)]
+    for day in days:
+        asyncio.run(service.get_status("PUS", day))
+    assert service.peek("PUS", days[0]) is not None   # 읽으면 가장 최근으로 옮겨진다
+    asyncio.run(service.get_status("GMP", first))      # 하나 넘친다
+    assert len(service._cache) == FLIGHT_STATUS_CACHE_MAX_ENTRIES
+    assert service.peek("PUS", days[0]) is not None
+    assert service.peek("PUS", days[1]) is None       # 가장 오래 안 쓴 것이 나간다
+
+
+class _SlowClient:
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+        self.active = 0
+        self.peak = 0
+
+    async def fetch_status(self, airport_code: str, local_date: date) -> FlightSourceResponse:
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            await asyncio.sleep(self.delay)
+        finally:
+            self.active -= 1
+        return FlightSourceResponse(source="kac_flight_status_gateway", flights=())
+
+
+def test_distinct_lookups_share_a_concurrency_limit() -> None:
+    service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=False))
+    slow = _SlowClient(0.05)
+    service.client = slow
+
+    async def many() -> list[dict]:
+        day = date(2026, 5, 17)
+        return await asyncio.gather(*(service.get_status(code, day)
+                                      for code in ("GMP", "PUS", "CJU", "TAE", "KWJ", "RSU", "USN", "CJJ")))
+
+    results = asyncio.run(many())
+    assert all(result["status"] == "success" for result in results)
+    assert slow.peak == FLIGHT_STATUS_CONCURRENCY
+
+
+def test_whole_lookup_has_a_deadline(monkeypatch) -> None:
+    monkeypatch.setattr(flight_status_module, "FLIGHT_STATUS_DEADLINE_SECONDS", 0.05)
+    service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=False))
+    service.client = _SlowClient(5)
+    payload = asyncio.run(service.get_status("ICN", date(2026, 12, 2)))
+    assert payload["status"] == "upstream_error"
+    assert "초 안에 끝나지 않았습니다" in payload["error_message"]
 
 
 @pytest.mark.parametrize(("airport", "source", "retries"), [
@@ -158,7 +249,7 @@ def test_library_schema_drift_is_an_uncached_upstream_error() -> None:
 def test_krairport_client_reads_the_whole_day_through_the_library(airport, source, retries) -> None:
     settings = Settings(data_go_kr_service_key="test-key")
     flights = [_flight(airport_code=airport.upper())]
-    mock_client = _mock_krairport_client(flight_status=flights)
+    mock_client = _mock_krairport_client(flight_status_report=FlightStatusReport(flights=flights))
 
     with patch("app.services.flight_status.KrairportClient", return_value=mock_client) as factory:
         response = asyncio.run(KrairportFlightStatusClient(settings).fetch_status(airport, date(2026, 5, 9)))
@@ -167,7 +258,7 @@ def test_krairport_client_reads_the_whole_day_through_the_library(airport, sourc
     for name, value in retries.items():
         assert factory.call_args.kwargs[name] == value
     assert ("max_retry_after" in factory.call_args.kwargs) == ("max_retry_after" in retries)
-    mock_client.__aenter__.return_value.flight_status.assert_awaited_once_with(
+    mock_client.__aenter__.return_value.flight_status_report.assert_awaited_once_with(
         airport_code=airport.upper(), searchday=date(2026, 5, 9), max_pages=20,
     )
 
@@ -221,7 +312,7 @@ def test_gateway_groups_explicit_codeshares_without_merging_unrelated_flights() 
 
 def test_krairport_flight_status_client_rate_limit_error_propagates() -> None:
     settings = Settings(data_go_kr_service_key="test-key")
-    mock_client = _mock_krairport_client(flight_status=KrairportRateLimitError("LIMITED"))
+    mock_client = _mock_krairport_client(flight_status_report=KrairportRateLimitError("LIMITED"))
 
     with patch("app.services.flight_status.KrairportClient", return_value=mock_client):
         client = KrairportFlightStatusClient(settings)
@@ -241,3 +332,29 @@ def test_sample_client_serves_keyless_examples_on_the_requested_day(airport, sou
     departure = next(item for item in payload["items"] if item["direction"] == "departure")
     assert (departure["origin_airport"], departure["destination_airport"]) == route
     assert all(item["scheduled_at"].date().isoformat() in {"2026-05-08", "2026-05-09"} for item in payload["items"])
+
+
+def test_sdk_clients_share_one_process_rate_limiter() -> None:
+    settings = Settings(data_go_kr_service_key="test-key")
+    client = KrairportFlightStatusClient(settings)
+    mock_client = _mock_krairport_client(flight_status_report=FlightStatusReport(flights=[]))
+
+    async def twice() -> None:
+        await client.fetch_status("GMP", date(2026, 5, 9))
+        await client.fetch_status("ICN", date(2026, 5, 9))
+
+    with patch("app.services.flight_status.KrairportClient", return_value=mock_client) as factory:
+        asyncio.run(twice())
+    limiters = [call.kwargs["rate_limiter"] for call in factory.call_args_list]
+    assert len(limiters) == 2 and limiters[0] is limiters[1]
+
+
+def test_row_issue_counts_are_logged_without_values(caplog) -> None:
+    settings = Settings(data_go_kr_service_key="test-key")
+    report = FlightStatusReport(flights=[_flight()], dropped_rows={"missing_flight_id": 2}, orphan_codeshares=1)
+    mock_client = _mock_krairport_client(flight_status_report=report)
+    with patch("app.services.flight_status.KrairportClient", return_value=mock_client), caplog.at_level("WARNING"):
+        response = asyncio.run(KrairportFlightStatusClient(settings).fetch_status("ICN", date(2026, 12, 2)))
+    assert len(response.flights) == 1
+    assert "missing_flight_id" in caplog.text and "orphan_codeshares=1" in caplog.text
+    assert "BX8804" not in caplog.text

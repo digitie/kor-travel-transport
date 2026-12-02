@@ -6,7 +6,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -26,6 +26,8 @@ DAY = date(2026, 12, 2)
 
 @pytest.fixture
 def sdk_replay(monkeypatch):
+    # 공개 경로는 오늘(KST) ±1일만 받는다: 기록한 날을 "오늘"로 둔다.
+    monkeypatch.setattr("app.main.now_utc", lambda: datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc))
     recorded = json.loads(FIXTURE.read_text(encoding="utf-8"))
     calls: list[tuple[str, str]] = []
     page_size = {"value": 1000}
@@ -35,6 +37,7 @@ def sdk_replay(monkeypatch):
         assert request.url.scheme == "https"
         assert request.url.params["searchday"] == "20261202"
         assert request.url.params["numOfRows"] == "1000"
+        assert request.url.params["inqtimechcd"] == "S"   # 예정시각 기준(자정 경계 운항을 잃지 않는다)
         page = int(request.url.params["pageNo"])
         calls.append((operation, str(page)))
         rows = recorded["departure" if operation == "getPassengerDeparturesDeOdp" else "arrival"]
@@ -108,16 +111,37 @@ def test_all_pages_are_read(sdk_replay) -> None:
         ("getPassengerDeparturesDeOdp", str(page)) for page in range(1, (departures + 9) // 10 + 1)]
 
 
-@pytest.mark.parametrize("fault", ["slave_without_master", "missing_schedule", "unknown_role"])
-def test_library_drift_errors_surface_as_upstream_errors_in_the_public_api(client, sdk_replay, fault) -> None:
-    recorded, calls, _ = sdk_replay
-    row = next(row for row in recorded["departure"] if row["flightId"] == "BA2293")
-    if fault == "slave_without_master":
+@pytest.mark.parametrize(("fault", "flight"), [
+    ("orphan_slave", "BA2293"), ("missing_schedule", "HU450"), ("unknown_role", "BA2293"),
+])
+def test_row_faults_do_not_fail_the_day(sdk_replay, fault, flight) -> None:
+    """행 하나의 이탈은 라이브러리가 그 행만 버리거나(편명·예정시각 없음) 자기 마커로 둔다(대표 없는 판매편)."""
+    recorded, _calls, _ = sdk_replay
+    row = next(row for row in recorded["departure"] if row["flightId"] == flight)
+    if fault == "orphan_slave":
         row["masterflightid"] = "ZZ999"
     elif fault == "missing_schedule":
         row["scheduleDateTime"] = None
     else:
         row["codeshare"] = "Partner"
+    payload = _status()
+    assert payload["status"] == "success"
+    numbers = [item["codeshare_flight_numbers"] for item in payload["items"]]
+    if fault == "missing_schedule":
+        assert all(flight not in group for group in numbers)
+    else:
+        assert [flight] in numbers   # 자기 마커
+        qr = next(group for group in numbers if "QR859" in group)
+        assert flight not in qr and len(qr) == 6
+
+
+def test_renamed_source_key_surfaces_as_upstream_error_in_the_public_api(client, sdk_replay) -> None:
+    """키 이름이 바뀌면(형식 변경) 모든 행이 조용히 버려지는 대신 오늘의 제공기관 실패처럼 upstream_error다."""
+    recorded, calls, _ = sdk_replay
+    recorded["departure"][:] = [
+        {("flightID" if key == "flightId" else key): value for key, value in row.items()}
+        for row in recorded["departure"]
+    ]
     client.app.state.flight_status_service = FlightStatusService(_settings())
     response = client.get("/v1/flights/status", params={"airport_code": "ICN", "local_date": DAY.isoformat()})
     assert response.status_code == 200
@@ -126,6 +150,9 @@ def test_library_drift_errors_surface_as_upstream_errors_in_the_public_api(clien
     assert payload["items"] == []
     assert payload["error_message"].startswith("비행편 API 응답을 읽지 못했습니다: IIAC")
     assert "offline-only-key" not in response.text
+    assert calls == [("getPassengerDeparturesDeOdp", "1")]
+    # 실패는 짧게 캐시한다: 다음 방문이 제공기관을 다시 부르지 않는다.
+    client.get("/v1/flights/status", params={"airport_code": "ICN", "local_date": DAY.isoformat()})
     assert calls == [("getPassengerDeparturesDeOdp", "1")]
 
 

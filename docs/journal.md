@@ -10,7 +10,12 @@
   합쳤다(그날 출발 3·도착 4쌍, 예: 7C1401/OZ132).
 - 삭제: `parse_flight_status_xml`·`parse_kac_flight_detail_json`·`parse_incheon_flight_status_json`, 샘플 XML/JSON 빌더, 옛 endpoint
   상수, `FlightSourceResponse`의 원문 필드. `sanitize_upstream_error`는 주차·유가 경로도 쓰므로 그대로 둔다.
-- 라이브러리 오류(구조 이탈 `KrairportParseError` 포함)는 오늘처럼 `upstream_error`(캐시 안 함), 호출 제한은 `rate_limited`.
+- 라이브러리 오류(구조 이탈 `KrairportParseError` 포함)는 오늘처럼 `upstream_error`, 호출 제한은 `rate_limited`.
+- 적대 리뷰 2인 반영: 행 하나의 이탈·대표 없는 판매편이 하루를 실패로 만들지 않게 라이브러리가 그 행만 버리거나 자기 행으로 두고
+  센다(`flight_status_report`, transport는 수만 WARNING). 호출 폭주 방지로 `upstream_error` 60초 캐시, 공개 경로 날짜 창 ±1일,
+  캐시 LRU 128, 동시 4·초당 4 공유 한도, 조회 45초 상한, GW 23(초당 제한)은 30초만 보류(22 일일 호출량은 1시간 그대로).
+  krairport는 #17 drift guard 위로 rebase해 검증 표 `IIAC_FLIGHT_STATUS`로 키 이름 변경을 하루 실패로 잡고,
+  `KrairportRateLimitError.provider_code`로 22/23을 구별한다. 인천은 S·E 실측 비교(GET 8회) 뒤 `inqtimechcd=S`.
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 

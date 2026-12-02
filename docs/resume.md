@@ -13,8 +13,12 @@
   공개 `/v1/flights/status`와 `/v1/service/exports/airports/{IATA}/flights` 계약(필드·source·status)은 그대로다.
 - 값이 바뀌는 곳(인천): 하루 전체(전에는 첫 500행만 — 대략 정오까지), 공동운항 묶음이 원천 대표 운항편 기준(전에는 시각·노선 추정으로
   다른 운항을 합쳤다), 행 하나의 구조 이탈도 `upstream_error`(전에는 그 행만 조용히 버렸다), 인천 호출이 하루 2회 → 약 4회.
-- krairport PR(`feat/flight-status-parity`) 머지 뒤 `backend/pyproject.toml`·`uv.lock` 핀을 그 main 커밋으로 다시 고정해야 머지할 수 있다.
-- 다음 한 작업: krairport PR 리뷰·머지 → transport 핀 재고정 → 적대 리뷰 2인 → CI → 머지·배포(Codex 담당).
+- 적대 리뷰 2인 반영(같은 PR): 행 이탈은 라이브러리가 그 행만 버리고 세며(transport는 WARNING), `upstream_error` 60초 캐시,
+  공개 경로도 오늘 ±1일, 캐시 LRU 128, 동시 4·초당 4 공유 한도, 조회 45초 상한, GW 23(초당)은 30초·22(일일)는 1시간 보류.
+  인천은 `inqtimechcd=S`(예정시각 기준)로 바꿔 전날 밤 일찍 떠난·자정 넘긴 지연편도 들어온다.
+- 머지 순서: krairport #17(drift guard, 머지됨 `3d4a961`) → #16 → 주차 PR → transport #327이 그 셋을 담은 krairport main
+  커밋으로 **한 번** 다시 핀한 뒤 머지. 지금 핀은 #16 head(임시).
+- 다음 한 작업: krairport #16·주차 PR 머지 → transport 핀 재고정 → live E2E(인천 오버레이 마커 약 500 → 약 1,079) → 머지·배포(Codex).
 
 ## 현재 상태 — 2026-12-02 공항 상세·도시철도 역 시간표 service export
 
