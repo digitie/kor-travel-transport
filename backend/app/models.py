@@ -136,6 +136,12 @@ class ParkingLot(Base):
 
 class CollectionRun(Base):
     __tablename__ = "collection_runs"
+    __table_args__ = (
+        # 채움률 기준선·운영 상태가 trigger마다 "보고서가 있는 최근 실행"을 거꾸로 한 행만 읽는다(0052).
+        Index("ix_collection_runs_field_completeness", "trigger", "id",
+              postgresql_where=text("field_completeness IS NOT NULL"),
+              sqlite_where=text("field_completeness IS NOT NULL")),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

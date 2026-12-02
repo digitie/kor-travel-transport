@@ -54,7 +54,9 @@ from app.services.rail_maritime_collection import RailMaritimeCollectionService
 from app.services.vadahub_collection import VadaHubCollectionService
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, RestAreaCollectionService
 from app.services.public_parking_collection import PublicParkingCollectionService
-from app.services.field_completeness import DEGRADED_ERROR_CODE, DEGRADED_EVENT
+from app.services.field_completeness import (
+    BLOCKED_ERROR_CODE, DEGRADED_ERROR_CODE, DEGRADED_EVENT, FieldCompletenessDegradedError,
+)
 from app.services.reference_export_preparation import (
     BUSY_ESCALATION_STREAK, COLLECTION_TAIL_PREPARE_BUDGET_SECONDS, PREPARE_TOTAL_BUDGET_SECONDS,
 )
@@ -143,7 +145,8 @@ def _record_collection_outcome(context, outcome: str) -> None:
             context.log.warning("COLLECTION_OUTCOME_TAG_DEFERRED")
 
 
-#: 필드 채움률 degraded 실행에 다는 태그(값 `degraded`). 수집 결과(SUCCESS)는 바꾸지 않는다 — 기본은 export를 막지 않는
+#: 필드 채움률 degraded 실행에 다는 태그(값 `degraded`). 수집 결과(SUCCESS)와 `kortravel/collection-outcome`은 바꾸지 않는다 —
+#: 자료는 다 저장했으므로 "부분 완료"가 아니라 "품질 확인"이다(관리 콘솔이 이 태그로 따로 보인다). 기본은 export를 막지 않는
 #: 경보다(`services/field_completeness.py`). 차단은 설정 `COLLECTION_FIELD_COMPLETENESS_BLOCKING=true`가 수집기 안에서 한다.
 FIELD_COMPLETENESS_TAG = "kortravel/field-completeness"
 #: 결과 metadata에 싣는 degraded 필드 수 상한.
@@ -152,7 +155,7 @@ _FIELD_COMPLETENESS_LOGGER = logging.getLogger("app.dagster.field_completeness")
 
 
 def _apply_field_completeness(context, result: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
-    """채움률 게이트 결과를 결과 metadata에 싣고, degraded면 경보 줄·run 태그·`partial` 결과를 남긴다.
+    """채움률 게이트 결과를 결과 metadata에 싣고, degraded면 경보 줄·run 태그·오류 코드를 남긴다(`collection_outcome`은 그대로).
 
     경보 줄은 고정 event 이름 한 줄(JSON)을 Dagster event log와 code-server stderr 두 곳에 남긴다(정체 경보와 같은 관례).
     이미 다른 오류 코드가 있으면(예: 통계 발행 지연) 그 코드를 유지하고 `field_completeness_status`로 구분한다.
@@ -166,8 +169,6 @@ def _apply_field_completeness(context, result: dict[str, Any], metadata: dict[st
         return metadata
     fields = [str(item) for item in result.get("field_completeness_degraded") or []][:MAX_DEGRADED_FIELDS_METADATA]
     metadata["field_completeness_degraded"] = ",".join(fields)
-    if metadata.get("collection_outcome", "success") == "success":
-        metadata["collection_outcome"] = "partial"
     metadata.setdefault("error_code", DEGRADED_ERROR_CODE)
     try:
         line = json.dumps({"event": DEGRADED_EVENT, "collection_run_id": result.get("run_id"), "fields": fields},
@@ -189,8 +190,26 @@ def _emit_field_completeness(context, result: dict[str, Any]) -> dict[str, Any]:
     metadata = _apply_field_completeness(context, result, {"status": str(result.get("status", "unknown"))})
     if "field_completeness_status" in metadata:
         context.add_output_metadata(metadata)
-        _record_collection_outcome(context, metadata.get("collection_outcome", "success"))
     return result
+
+
+def _field_completeness_blocked(detail: str | None = None) -> Failure:
+    """차단 모드가 degraded 배치를 되돌린 실행의 고정 실패. 문장은 게이트가 만든 필드·비율뿐이다(원천 응답·URL 없음)."""
+    description = ("필드 채움률이 degraded라 이번 배치를 저장하지 않았습니다(COLLECTION_FIELD_COMPLETENESS_BLOCKING=true). "
+                   "직전 성공 자료는 그대로입니다.")
+    if detail:
+        description = f"{description} {detail}"[:MAX_FAILURE_DESCRIPTION_CHARS]
+    return Failure(description=description, metadata={"error_code": BLOCKED_ERROR_CODE}, allow_retries=False)
+
+
+def _run_field_gated(action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """수집을 실행하고, 차단 모드의 `FieldCompletenessDegradedError`를 고정 코드 Failure로 바꾼다(사슬은 끊는다)."""
+    try:
+        return action()
+    except FieldCompletenessDegradedError as exc:
+        failure = _field_completeness_blocked(str(exc))
+    failure.__suppress_context__ = True
+    raise failure
 
 
 #: Failure 설명의 상한(응답 본문 같은 긴 문장을 공용 event log에 그대로 두지 않는다).
@@ -1139,7 +1158,7 @@ def _collect_bus_reference() -> dict[str, Any]:
 @_redact_op_errors
 def collect_rail_reference(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
-        return _emit_field_completeness(context, _collect_reference("rail"))
+        return _emit_field_completeness(context, _run_field_gated(lambda: _collect_reference("rail")))
 
 
 @op
@@ -1295,8 +1314,8 @@ def collect_general_rail_timetable(context) -> dict[str, Any]:
 def collect_rest_area_reference(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
-        return _emit_field_completeness(context, asyncio.run(_run_with_session(
-            settings, RestAreaCollectionService(settings).collect_references)))
+        return _emit_field_completeness(context, _run_field_gated(lambda: asyncio.run(_run_with_session(
+            settings, RestAreaCollectionService(settings).collect_references))))
 
 
 @op
@@ -1305,6 +1324,8 @@ def collect_public_parking_reference(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
         result = asyncio.run(_run_with_session(settings, PublicParkingCollectionService(settings).collect))
+        if result.get("status") == "failed" and result.get("error_type") == FieldCompletenessDegradedError.__name__:
+            raise _field_completeness_blocked("필드별 값은 수집 로그 transport_field_completeness_degraded를 보세요.")
         if result.get("status") == "failed":
             raise Failure(description="전국주차장 기준정보 갱신 실패. 이전 완료 집합을 보존했습니다.", allow_retries=False)
         return _emit_field_completeness(context, result)
@@ -1321,7 +1342,8 @@ def collect_rest_area_fuel_prices(context) -> dict[str, Any]:
     # 통계 발행이 미뤄지면(포화된 ARM의 command_timeout 등) 원인을 event log와 output metadata에서 보이게 한다.
     with collection_owner(context.run_id, context.instance), _forward_progress_logs(context, FUEL_STATISTICS_LOGGERS):
         settings = _settings()
-        result = asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_fuel_prices))
+        result = _run_field_gated(lambda: asyncio.run(_run_with_session(
+            settings, RestAreaCollectionService(settings).collect_fuel_prices)))
         metadata = _apply_field_completeness(context, result, _collection_output_metadata(result, "fuel"))
         context.add_output_metadata(metadata)
         _record_collection_outcome(context, metadata["collection_outcome"])
@@ -1333,8 +1355,8 @@ def collect_rest_area_fuel_prices(context) -> dict[str, Any]:
 def collect_rest_area_food(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
-        return _emit_field_completeness(context, asyncio.run(_run_with_session(
-            settings, RestAreaCollectionService(settings).collect_food)))
+        return _emit_field_completeness(context, _run_field_gated(lambda: asyncio.run(_run_with_session(
+            settings, RestAreaCollectionService(settings).collect_food))))
 
 
 @job(tags=_job_tags("reference", "rest_area_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))

@@ -11,9 +11,11 @@
 
 - 휴게소 3종·전국주차장·KRIC 역사 위치파일 수집이 저장 배치의 선언 필드 채움률을 `collection_runs.field_completeness`에 남기고
   degraded(100% null·붕괴·설정값 초과 하락)를 `/v1/transport/providers`·Dagster metadata/태그/경보 줄로 올린다. 기본은 export를 막지 않는다.
-  migration `0052_run_field_completeness`, 설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`(0.3)·`COLLECTION_FIELD_COMPLETENESS_BLOCKING`(false).
+  migration `0052_run_field_completeness`(열 + 부분 인덱스), 설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`(0.3)·`_BLOCKING`(false)·
+  `_REBASELINE_RUNS`(3)·`_ACKNOWLEDGED_CSV`. 적대 리뷰 2인 반영 완료, PR #326 Draft. 라이브 E2E는 조정자가 준비.
   [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02).
-- 다음 한 작업: PR CI·리뷰·머지 → 배포(backend·code-server 이미지, migration 0052) → 첫 실행 뒤 각 원천 보고서 확인. PR #324(krex 핀)가
+- 다음 한 작업: 배포 전 Codex가 collection.md의 읽기 전용 SQL(전국주차장·KRIC 역사)을 운영에서 확인 → 라이브 E2E → 머지 →
+  배포(backend·code-server 이미지, migration 0052) → 첫 실행 뒤 각 원천 보고서 확인. PR #324(krex 핀)가
   먼저 들어가지 않았다면 휴게소 기준정보가 첫 실행부터 `degraded`로 보이는 것이 정상이다.
 
 ## 현재 상태 — 2026-12-02 공항 상세·도시철도 역 시간표 service export

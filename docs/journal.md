@@ -8,14 +8,21 @@
   기본 0.3 초과 하락). degraded 필드는 기준선을 갱신하지 않는다. 보고서는 `collection_runs.field_completeness`(migration `0052_run_field_completeness`).
 - 적용 원천: 휴게소 기준정보·휴게소 유가·휴게소 먹거리(코드·메뉴)·전국주차장·KRIC 역사 위치파일. 공항 주차·고속도로·오피넷·버스·항구는 후속.
 - 표시: `/v1/transport/providers`의 `field_completeness_status`·`degraded_fields`·`error_code=field_completeness_degraded`(관리 홈 "확인 필요"),
-  Dagster metadata·`collection_outcome=partial`·`error_code=FIELD_COMPLETENESS_DEGRADED`·run 태그 `kortravel/field-completeness`·고정 event 줄
+  Dagster metadata·`error_code=FIELD_COMPLETENESS_DEGRADED`·run 태그 `kortravel/field-completeness`·고정 event 줄
   `transport_field_completeness_degraded`. 기본은 export를 막지 않는다. `COLLECTION_FIELD_COMPLETENESS_BLOCKING=true`면 degraded 배치를 되돌리고 실패로 남긴다.
-- 휴게소 수집의 실패 기록: `KrexError`(앞으로의 스키마 변화 예외 포함)와 자체 오류는 `유형: 가린 문장`을, 나머지는 예전처럼 유형만 남긴다.
 - 문서 [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02)·[data-model.md](architecture/data-model.md). ADR은 쓰지 않았다
   (임계치·필드·설정은 코드 리뷰 수준에서 바뀌고, 차단 여부는 설정 한 줄로 되돌린다).
 - 검증: 새 시험 15건 SQLite·PostgreSQL 18(WSL uv, Python 3.13), PostgreSQL 18 `alembic upgrade`→`check`→`downgrade 0051`→`upgrade`,
   Node 26 컨테이너 admin vitest·type-check·lint, PR CI backend 전체(3,289 passed, 2 skipped)·alembic check·OpenAPI check·transport-admin.
   live E2E·운영 배포는 하지 않았다.
+- PR #326 적대 리뷰 2인(차단 없음) 반영: 오류 문장 정책(`safe_error_message`)을 빼서 PR #329에 맡겼다(실행 기록은 다시 유형만).
+  유가 `lpg_price`(조건부 `has_lpg`)·`route_code`·`service_area_code2`와 먹거리 코드 `service_area_code`를 선언에 넣었다(운영 68%·100%·99.7%,
+  "늘 비어 있다"는 전제가 틀렸다). 운영 상태는 보고서가 있는 가장 최근 끝난 실행에서 읽는다(깜빡임 제거). 기준선 조회는 부분 인덱스
+  `ix_collection_runs_field_completeness`. 같은 하락 연속 3회(`COLLECTION_FIELD_COMPLETENESS_REBASELINE_RUNS`)면 재기준선(로그),
+  `all_null`은 고치거나 `COLLECTION_FIELD_COMPLETENESS_ACKNOWLEDGED_CSV`로 확인할 때까지 남는다. 차단 실패는 고정 코드
+  `FIELD_COMPLETENESS_BLOCKED`, 전국주차장 차단 시험 추가, 철도 export는 실패 즉시 stale임을 문서에 바로잡았다. degraded는 `collection_outcome`을
+  바꾸지 않고 run 태그로만 구분해 관리 화면에서 경고 톤 "품질 확인"으로 보인다(빨강·"부분 완료" 아님). mocked admin e2e
+  `provider-field-completeness.spec.ts` 추가(라이브 E2E는 별도 준비).
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 

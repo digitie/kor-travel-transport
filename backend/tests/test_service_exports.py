@@ -488,9 +488,8 @@ def test_an_empty_rest_area_collection_fails_so_the_export_goes_503(export_clien
             TransportCollectionState.source.in_([REST_AREA_SOURCE, REST_AREA_FUEL_SOURCE])))).all()
         return {row.source: row.last_error for row in rows}
     assert _run(export_client, states) == {
-        # 수집기가 만든 문장(원천·건수뿐)은 유형과 함께 남는다(`safe_error_message`).
-        REST_AREA_SOURCE: "EmptyRestAreaCollectionError: krex_rest_area: received 1, stored 0",
-        REST_AREA_FUEL_SOURCE: "EmptyRestAreaCollectionError: krex_rest_area_fuel: received 0, stored 0",
+        REST_AREA_SOURCE: "EmptyRestAreaCollectionError",
+        REST_AREA_FUEL_SOURCE: "EmptyRestAreaCollectionError",
     }
 
 

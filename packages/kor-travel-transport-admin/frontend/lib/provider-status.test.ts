@@ -46,4 +46,7 @@ test("필드 채움률 저하는 수집 실패가 아니라 원천 규격 확인
   expect(message).not.toContain("수집 실패");
   expect(providerErrorMessage({source: "krex_rest_area", error_code: "field_completeness_degraded"})).not.toContain("()");
   expect(needsProviderAttention({enabled: true, status: "success", error_code: "field_completeness_degraded"})).toBe(true);
+  const fallback = (status: string) => `fallback:${status}`;
+  expect(providerStatusLabel({status: "success", error_code: "field_completeness_degraded"}, fallback)).toBe("품질 확인");
+  expect(providerStatusLabel({status: "failed", error_code: "collection_failed"}, fallback)).toBe("fallback:failed");
 });

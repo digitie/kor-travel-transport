@@ -10,7 +10,7 @@ from app.core.time_utils import now_utc, serialize_utc, to_seoul
 from app.models import CollectionRun, FerryPort, FerryTimetableSnapshot, KricStationCode, KricTimetableSnapshot, TransportCollectionState
 from app.schemas import AnalyticsRefreshStatus, KricCoverage, ProviderCollectionStatus, ProviderStatusResponse
 from app.services.analytics_cache import ANALYTICS_REFRESH_WARN_AFTER, DASHBOARD_REFRESH_GRACE, analytics_refresh_health
-from app.services.field_completeness import latest_report
+from app.services.field_completeness import latest_reports
 from app.services.transport_collection import LOST_FUEL_ATTEMPT_ERROR, parse_isolated_rows
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,8 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
     kric_attempt = await session.scalar(select(func.max(CollectionRun.started_at)).where(CollectionRun.trigger == "dagster_kric_timetable"))
     successes = dict((await session.execute(select(CollectionRun.trigger, func.max(CollectionRun.finished_at)).where(CollectionRun.trigger.in_(triggers), CollectionRun.status == "success").group_by(CollectionRun.trigger))).all())
     states = {row.source: row for row in (await session.scalars(select(TransportCollectionState))).all()}
+    # 채움률은 보고서가 있는 가장 최근 끝난 실행에서 읽는다(실행 중·실패 실행 동안 깜빡이지 않게).
+    completeness_reports = await latest_reports(session, triggers)
     items = []
     for source, name, job, trigger, enabled, interval in catalog:
         run, state = by_trigger.get(trigger), states.get(source)
@@ -84,7 +86,8 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
             status = "shared_job_" + status
         # 최근 실행이 저장한 배치의 필드 채움률(성공 실행만 보고서가 있다). 수집은 성공이라 상태는 그대로 두고, 실패가 아닐
         # 때만 고정 오류 코드로 올려 운영 화면이 주의 항목으로 보이게 한다(기본은 export를 막지 않는 경보다).
-        completeness = latest_report(run, source) if enabled else None
+        report = completeness_reports.get(trigger, {}).get(source) if enabled else None
+        completeness = report if isinstance(report, dict) else None
         completeness_status = completeness.get("status") if completeness else None
         degraded_fields = ([f"{item.get('field')}:{item.get('rule')}" for item in completeness.get("degraded") or []
                             if isinstance(item, dict)] if completeness_status == "degraded" else None)

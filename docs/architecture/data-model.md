@@ -118,7 +118,9 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 ### 수집 실행의 필드 채움률 (`0052_run_field_completeness`, 2026-12-02)
 
 - `collection_runs.field_completeness`(JSON/JSONB, nullable): 그 실행이 저장한 배치의 원천별 필드 채움률 보고서(필드별
-  `populated`/`total`/`ratio`, `status`, `degraded[]`, 다음 실행의 `baseline`). 게이트를 쓰지 않는 수집·실패 실행은 NULL이다.
+  `populated`/`total`/`ratio`, `status`, `degraded[]`, 다음 실행의 `baseline`·`streaks`). 게이트를 쓰지 않는 수집·실패 실행은 NULL이다.
+- 부분 인덱스 `ix_collection_runs_field_completeness` `(trigger, id) WHERE field_completeness IS NOT NULL`: 기준선·운영 상태가 trigger마다
+  보고서 있는 최근 실행만 거꾸로 읽는다(5분 주기 공항 실행 등 보고서 없는 실행을 훑지 않는다).
   판정 규칙·선언 필드·차단 설정은 [collection.md](collection.md#필드-채움률-품질-게이트2026-12-02).
 
 ### 휴게소 먹거리 (`0051_rest_area_food`, 2026-11-27)

@@ -9,8 +9,14 @@ export function isolatedRows(item: {isolated_rows?: number | null}): number | nu
   return typeof item.isolated_rows === "number" && item.isolated_rows > 0 ? item.isolated_rows : null;
 }
 
+/** 필드 채움률 저하(수집·저장은 성공, 원천 필드가 비어 들어옴). 실패가 아니라 "품질 확인"이고 경고 톤이다. */
+export function fieldCompletenessDegraded(item: {error_code?: string | null}): boolean {
+  return item.error_code === "field_completeness_degraded";
+}
+
 /** 운영 상태 목록의 상태 문구. 격리만 있는 부분 성공은 실패가 아니라 "부분 성공(격리 N건)"이다. */
 export function providerStatusLabel(item: {status: string; isolated_rows?: number | null; error_code?: string | null}, fallback: (status: string) => string): string {
+  if (fieldCompletenessDegraded(item)) return "품질 확인";
   const isolated = isolatedRows(item);
   // 오류 코드가 함께 오면(방어) 실패 쪽 문구를 그대로 쓴다 — 빨간 "부분 성공" 배지를 만들지 않는다.
   if (isolated === null || item.error_code) return fallback(item.status);

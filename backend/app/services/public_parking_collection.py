@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import CollectionRun, PublicParkingLot, RawApiResponse
-from app.services.field_completeness import CompletenessSpec, FieldCompletenessDegradedError, record_field_completeness
+from app.services.field_completeness import CompletenessSpec, record_field_completeness
 from app.services.transport_collection import get_or_create_state
 
 SOURCE = "datagokr_parking_lots"
@@ -239,8 +239,7 @@ class PublicParkingCollectionService:
         except (Exception, asyncio.CancelledError) as error:
             error_type, cancelled = type(error).__name__, isinstance(error, asyncio.CancelledError)
             error_code = error.code.value if isinstance(error, IncompletePublicParkingCollection) else None
-            # 채움률 차단 문장은 게이트가 만든 필드·비율뿐이다(원천 응답·URL 없음).
-            safe_error = error_code or (str(error)[:500] if isinstance(error, FieldCompletenessDegradedError) else error_type)
+            safe_error = error_code or error_type
             await session.rollback()
             stored = await session.get(CollectionRun, run_id, populate_existing=True)
             if stored is not None and stored.status == "running":

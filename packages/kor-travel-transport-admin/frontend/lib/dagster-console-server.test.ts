@@ -351,8 +351,9 @@ describe("소통 5분 통계 어긋남·장기 복구(차이 기반 재대조)",
 describe("필드 채움률 게이트",()=>{
  const output=(metadataEntries:unknown[])=>sanitizeConsoleEvents([{__typename:"ExecutionStepOutputEvent",timestamp:"1780000000000",stepKey:"collect_rest_area_reference",metadataEntries}])[0];
  it("degraded는 성공 실행이어도 경고 안내를 보이고 degraded 필드 원문은 싣지 않는다",()=>{
-  const result=output([{label:"status",text:"success"},{label:"collection_outcome",text:"partial"},{label:"error_code",text:"FIELD_COMPLETENESS_DEGRADED"},{label:"field_completeness_status",text:"degraded"},{label:"field_completeness_degraded",text:"route_name:all_null"}]);
+  const result=output([{label:"status",text:"success"},{label:"error_code",text:"FIELD_COMPLETENESS_DEGRADED"},{label:"field_completeness_status",text:"degraded"},{label:"field_completeness_degraded",text:"route_name:all_null"}]);
   expect(result.warning).toBe(true);expect(result.detail).toContain("원천 필드 채움률 저하");
+  expect(result.detail).not.toContain("일부 자료 미완료");expect(result.detail).not.toContain("route_name");
  });
  it("ok는 안내를 더하지 않는다",()=>{
   const result=output([{label:"status",text:"success"},{label:"field_completeness_status",text:"ok"}]);

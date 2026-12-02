@@ -29,7 +29,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from krex import KrexClient, RestArea, RestAreaCode as KrexRestAreaCode, RestAreaFoodMenu as KrexRestAreaFoodMenu
-from krex import KrexError, RestAreaFuelPrice as KrexRestAreaFuelPrice
+from krex import RestAreaFuelPrice as KrexRestAreaFuelPrice
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,8 +43,7 @@ from app.models import (
     RestAreaFuelPrice,
     RestAreaReference,
 )
-from app.services.field_completeness import CompletenessSpec, FieldCompletenessDegradedError, record_field_completeness
-from app.services.flight_status import sanitize_upstream_error
+from app.services.field_completeness import CompletenessSpec, record_field_completeness
 from app.services.transport_collection import (
     _collect_krex_pages,
     _plain_json,
@@ -73,8 +72,6 @@ FOOD_KEEP_RATIO_BASELINE = 50
 #: 마지막 성공이 이보다 오래면 비율 하한을 보지 않는다 — 원천이 정당하게 크게 줄었을 때 매일 실패로 굳지 않고
 #: 다음날(약 48시간 뒤) 수집이 새 집합을 받는다. export stale(3일)보다 먼저 풀린다.
 FOOD_KEEP_RATIO_MAX_AGE = timedelta(hours=36)
-#: 실행 오류 문장(`collection_runs.error_message`·상태 `last_error`)의 길이 상한.
-MAX_ERROR_MESSAGE_CHARS = 500
 _FACILITY_CLASSES = {"0": "rest_area", "1": "gas_station"}
 _DIRECTIONS = {"0": "up", "1": "down"}
 _SEASONS = {"4": "all_year", "S": "summer", "W": "winter"}
@@ -86,18 +83,20 @@ def rest_area_identity(name: str | None, route_name: str | None, direction: str 
 
 
 #: 필드 채움률 게이트가 보는 "채워져 있어야 할" 필드(원천 → 표별 선언). 원천이 정당하게 늘 비워 두는 필드는 넣지 않는다 —
-#: 100% null이면 이력 없이도 degraded이기 때문이다. 휴게소 유가의 `lpg_price`(LPG 미판매 휴게소가 대부분)·먹거리
-#: 코드의 `service_area_code`(일부만 제공)는 그래서 뺐다.
+#: 100% null이면 이력 없이도 degraded이기 때문이다. 휴게소 유가 `lpg_price`는 LPG를 파는(`has_lpg`) 행만 분모로 잰다
+#: (2026-12-02 운영 68% 채움, null은 정확히 `has_lpg=false`인 행). 운영 채움률: 유가 `route_code`·`service_area_code2` 100%,
+#: 먹거리 코드 `service_area_code` 99.7%.
 REST_AREA_COMPLETENESS: dict[str, tuple[CompletenessSpec, ...]] = {
     REST_AREA_SOURCE: (CompletenessSpec(RestAreaReference, REST_AREA_SOURCE, (
         "route_name", "direction", "latitude", "longitude", "has_gas_station", "has_lpg_station", "has_ev_charger",
         "phone_number", "data_reference_date")),),
     REST_AREA_FUEL_SOURCE: (CompletenessSpec(RestAreaFuelPrice, REST_AREA_FUEL_SOURCE, (
-        "service_area_name", "route_name", "direction", "oil_company", "has_lpg", "address", "phone_number",
-        "gasoline_price", "diesel_price")),),
+        "service_area_name", "service_area_code2", "route_code", "route_name", "direction", "oil_company", "has_lpg",
+        "address", "phone_number", "gasoline_price", "diesel_price"), conditional=(("lpg_price", "has_lpg"),)),),
     REST_AREA_FOOD_SOURCE: (
         CompletenessSpec(RestAreaCode, REST_AREA_FOOD_SOURCE, (
-            "facility_class", "direction", "route_code", "route_name", "address", "phone_number"), label="codes"),
+            "facility_class", "direction", "route_code", "route_name", "service_area_code", "address", "phone_number"),
+            label="codes"),
         CompletenessSpec(RestAreaFoodMenu, REST_AREA_FOOD_SOURCE, (
             "price", "is_best", "is_premium", "is_recommended", "season", "app_listed", "menu_updated_on"),
             label="menus"),
@@ -120,31 +119,6 @@ class ShrunkRestAreaFoodCollectionError(EmptyRestAreaCollectionError):
 
 class InvalidRestAreaFoodRowsError(RuntimeError):
     """0502/0615 응답에서 파싱하지 못한 행이 상한을 넘었다(계약 변화 의심)."""
-
-
-#: 문장을 실행 기록에 남겨도 되는 예외. 문장을 이 모듈·채움률 게이트가 직접 만들거나(원천 이름·건수·필드만), provider
-#: 라이브러리가 요청 URL·인자와 분리해 둔 `KrexError.message`만 쓴다. 나머지는 예전처럼 유형만 남긴다.
-_OWN_MESSAGE_ERRORS = (EmptyRestAreaCollectionError, InvalidRestAreaFoodRowsError, FieldCompletenessDegradedError)
-
-
-def safe_error_message(exc: BaseException, settings: Settings) -> str:
-    """실행 기록용 오류 문장: `유형: 가린 문장`(최대 :data:`MAX_ERROR_MESSAGE_CHARS`).
-
-    provider의 스키마 변화 예외(예: 필드 이름이 바뀌어 필수 필드가 없다)는 문장이 원인 자체라 유형만으로는 진단할 수 없다.
-    `KrexError`는 `message`(URL·인자 제외)만 읽고, 설정된 키와 `serviceKey=` 값은 한 번 더 가린다. 그 밖의 예외 문자열에는
-    요청 URL·인증정보가 들어갈 수 있어 유형만 남긴다.
-    """
-    name = type(exc).__name__
-    if isinstance(exc, KrexError):
-        text = str(getattr(exc, "message", "") or "")
-    elif isinstance(exc, _OWN_MESSAGE_ERRORS):
-        text = str(exc)
-    else:
-        return name
-    for secret in (settings.kex_ex_api_key, settings.data_go_kr_service_key):
-        text = sanitize_upstream_error(text, secret) if text else text
-    message = f"{name}: {text}" if text else name
-    return message if len(message) <= MAX_ERROR_MESSAGE_CHARS else message[: MAX_ERROR_MESSAGE_CHARS - 3] + "..."
 
 
 async def _collect_food_pages(
@@ -310,9 +284,8 @@ class RestAreaCollectionService:
             return {"status": "success", "run_id": run_id, **summary}
         except (Exception, asyncio.CancelledError) as exc:
             await session.rollback()
-            # provider 예외 문자열에는 요청 URL·인증정보가 들어갈 수 있다. 문장을 믿을 수 있는 예외(스키마 변화 등
-            # `KrexError.message`, 이 모듈이 만든 문장)만 가려서 남기고 나머지는 유형만 보존한다.
-            message = safe_error_message(exc, self.settings)
+            # provider 예외 문자열에는 요청 URL·인증정보가 들어갈 수 있으므로 유형만 보존한다.
+            message = type(exc).__name__
             stored_run = await session.get(CollectionRun, run_id)
             if stored_run is not None:
                 stored_run.status = "partial_success" if raw_committed else "failed"

@@ -20,10 +20,12 @@ from app.services.field_completeness import (
     COLLAPSED_RATIO,
     DEGRADED_ERROR_CODE,
     DEGRADED_EVENT,
+    REBASELINE_EVENT,
     FieldCompletenessDegradedError,
+    acknowledged_fields,
     evaluate,
 )
-from app.services.rest_area_collection import REST_AREA_SOURCE, RestAreaCollectionService, safe_error_message
+from app.services.rest_area_collection import REST_AREA_SOURCE, RestAreaCollectionService
 
 SECRET = "rest-area-secret-key-0123456789"
 
@@ -31,41 +33,83 @@ SECRET = "rest-area-secret-key-0123456789"
 # --- 순수 판정 규칙 -------------------------------------------------------------------------------------------------
 
 
+def _rules(result) -> list[tuple[str, str]]:
+    return [(item.field, item.rule) for item in result.degraded]
+
+
 def test_all_null_field_on_non_empty_batch_is_degraded_without_history() -> None:
-    degraded, baseline = evaluate({"route_name": (0, 215), "latitude": (215, 215)}, None, max_drop=0.3)
-    assert [(item.field, item.rule, item.baseline) for item in degraded] == [("route_name", "all_null", None)]
+    result = evaluate({"route_name": (0, 215), "latitude": (215, 215)}, None, max_drop=0.3)
+    assert [(item.field, item.rule, item.baseline) for item in result.degraded] == [("route_name", "all_null", None)]
     # degraded 필드는 기준선에 들어가지 않고, 정상 필드만 기준선이 된다.
-    assert baseline == {"latitude": 1.0}
+    assert result.baseline == {"latitude": 1.0}
 
 
 def test_populated_field_collapsing_to_near_zero_is_degraded() -> None:
-    degraded, baseline = evaluate({"direction": (1, 215)}, {"direction": 0.98}, max_drop=0.99)
+    result = evaluate({"direction": (1, 215)}, {"direction": 0.98}, max_drop=0.99)
     assert 1 / 215 <= COLLAPSED_RATIO
-    assert [(item.field, item.rule) for item in degraded] == [("direction", "collapsed")]
-    assert baseline == {"direction": 0.98}  # 떨어진 값으로 기준선을 바꾸지 않는다
+    assert _rules(result) == [("direction", "collapsed")]
+    assert result.baseline == {"direction": 0.98}  # 떨어진 값으로 기준선을 바로 바꾸지 않는다
+    assert result.streaks == {"direction": 1}
 
 
 def test_ratio_drop_beyond_configured_amount_is_degraded() -> None:
-    degraded, _ = evaluate({"phone_number": (50, 100)}, {"phone_number": 0.9}, max_drop=0.3)
-    assert [(item.field, item.rule, item.ratio, item.baseline) for item in degraded] == [
+    result = evaluate({"phone_number": (50, 100)}, {"phone_number": 0.9}, max_drop=0.3)
+    assert [(item.field, item.rule, item.ratio, item.baseline) for item in result.degraded] == [
         ("phone_number", "dropped", 0.5, 0.9)]
     # 설정값 이하의 하락은 정상이고 새 기준선이 된다.
-    degraded, baseline = evaluate({"phone_number": (65, 100)}, {"phone_number": 0.9}, max_drop=0.3)
-    assert degraded == ()
-    assert baseline == {"phone_number": 0.65}
+    result = evaluate({"phone_number": (65, 100)}, {"phone_number": 0.9}, max_drop=0.3)
+    assert result.degraded == ()
+    assert result.baseline == {"phone_number": 0.65}
     # 같은 하락도 더 엄격한 설정에서는 degraded다.
-    degraded, _ = evaluate({"phone_number": (65, 100)}, {"phone_number": 0.9}, max_drop=0.2)
-    assert [item.rule for item in degraded] == ["dropped"]
+    assert _rules(evaluate({"phone_number": (65, 100)}, {"phone_number": 0.9}, max_drop=0.2)) == [
+        ("phone_number", "dropped")]
 
 
 def test_sparse_field_is_not_collapsed_and_empty_batch_is_not_judged() -> None:
     # 기준선이 50% 미만이던 필드가 0에 가깝게 떨어져도 하락 폭이 설정 이하면 정상이다(원래 듬성한 필드).
-    degraded, baseline = evaluate({"english_name": (1, 200)}, {"english_name": 0.2}, max_drop=0.3)
-    assert degraded == ()
-    assert baseline == {"english_name": 0.005}
-    degraded, baseline = evaluate({"route_name": (0, 0)}, {"route_name": 1.0}, max_drop=0.3)
-    assert degraded == ()
-    assert baseline == {"route_name": 1.0}
+    result = evaluate({"english_name": (1, 200)}, {"english_name": 0.2}, max_drop=0.3)
+    assert result.degraded == () and result.baseline == {"english_name": 0.005}
+    result = evaluate({"route_name": (0, 0)}, {"route_name": 1.0}, max_drop=0.3, previous_streaks={"route_name": 1})
+    assert result.degraded == () and result.baseline == {"route_name": 1.0} and result.streaks == {"route_name": 1}
+
+
+def test_baseline_follows_after_consecutive_runs_at_the_new_level() -> None:
+    """원천이 정당하게 바뀌면(같은 하락이 N번 연속) N번째 실행에서 기준선을 옮기고 degraded에서 뺀다."""
+    baseline, streaks = {"phone_number": 0.9}, None
+    rules = []
+    for _ in range(4):
+        result = evaluate({"phone_number": (40, 100)}, baseline, max_drop=0.3, previous_streaks=streaks,
+                          rebaseline_runs=3)
+        rules.append(_rules(result))
+        baseline, streaks = result.baseline, result.streaks
+        if result.rebaselined:
+            assert result.rebaselined == {"phone_number": (0.9, 0.4)}
+    assert rules == [[("phone_number", "dropped")], [("phone_number", "dropped")], [], []]
+    assert baseline == {"phone_number": 0.4} and streaks == {}
+    # 중간에 회복하면 연속 횟수가 0으로 돌아간다.
+    result = evaluate({"phone_number": (90, 100)}, {"phone_number": 0.9}, max_drop=0.3,
+                      previous_streaks={"phone_number": 2})
+    assert result.degraded == () and result.streaks == {}
+
+
+def test_all_null_never_rebaselines_but_can_be_acknowledged() -> None:
+    streaks = None
+    for _ in range(5):
+        result = evaluate({"route_name": (0, 215)}, {"route_name": 1.0}, max_drop=0.3, previous_streaks=streaks,
+                          rebaseline_runs=2)
+        assert _rules(result) == [("route_name", "all_null")]
+        streaks = result.streaks
+    # 운영자 확인: 재기만 하고 판정하지 않는다(기준선도 그대로).
+    result = evaluate({"route_name": (0, 215)}, {"route_name": 1.0}, max_drop=0.3,
+                      acknowledged=frozenset({"route_name"}))
+    assert result.degraded == () and result.acknowledged == ("route_name",) and result.baseline == {"route_name": 1.0}
+
+
+def test_acknowledged_setting_is_scoped_by_source(test_settings: Settings) -> None:
+    settings = test_settings.model_copy(update={"collection_field_completeness_acknowledged_csv":
+                                                " krex_rest_area:phone_number,kric_public_file:road_address ,bad"})
+    assert acknowledged_fields(settings, "krex_rest_area") == frozenset({"phone_number"})
+    assert acknowledged_fields(settings, "krex_rest_area_fuel") == frozenset()
 
 
 # --- 휴게소 기준정보 수집 통합 --------------------------------------------------------------------------------------
@@ -228,26 +272,29 @@ def test_blocking_mode_refuses_degraded_batch_and_keeps_previous_rows(test_setti
 
     results, runs, (has_gas, last_seen, last_error, last_success) = asyncio.run(run())
     assert results[0]["status"] == "success"
-    assert isinstance(results[1]["raised"], FieldCompletenessDegradedError)
+    raised = results[1]["raised"]
+    assert isinstance(raised, FieldCompletenessDegradedError)
+    assert str(raised).startswith("krex_rest_area: field completeness degraded") and "has_gas_station all_null" in str(raised)
     assert [run.status for run in runs] == ["success", "failed"]
-    assert runs[1].error_message.startswith("FieldCompletenessDegradedError: krex_rest_area: field completeness degraded")
-    assert "has_gas_station all_null" in runs[1].error_message
-    assert runs[1].field_completeness is None  # 되돌린 transaction의 보고서는 남지 않는다(문장이 기록이다)
-    assert last_error == runs[1].error_message
+    # 실행 기록은 예전 정책대로 유형만 남긴다(오류 문장 정책은 PR #329). 필드는 Dagster Failure·수집 로그에 있다.
+    assert runs[1].error_message == "FieldCompletenessDegradedError" == last_error
+    assert runs[1].field_completeness is None  # 되돌린 transaction의 보고서는 남지 않는다
     assert has_gas is True  # 직전 성공 집합 유지
     assert last_seen == last_success
 
 
-def test_schema_drift_exception_is_recorded_as_failed_run_with_redacted_message(test_settings: Settings) -> None:
-    """provider 라이브러리의 스키마 변화 예외는 실패 실행과 (가린) 문장으로 남고 Dagster로 다시 던져진다."""
+def test_schema_drift_exception_is_recorded_as_failed_run_and_reraised(test_settings: Settings) -> None:
+    """provider 라이브러리의 스키마 변화 예외는 크래시가 아니라 실패 실행으로 남고 Dagster로 다시 던져진다.
 
-    class KrexSchemaDriftError(KrexParseError):  # 라이브러리에 곧 들어올 예외의 모양(KrexError 하위)
+    실행 기록에는 예전처럼 유형만 남는다 — 문장을 남길지는 오류 문장 정책 PR #329가 정한다.
+    """
+
+    class KrexSchemaDriftError(KrexParseError):  # 라이브러리에 들어올 예외의 모양(KrexError 하위)
         pass
 
     settings = _settings(test_settings)
-    drift = KrexSchemaDriftError(
-        f"restarea.list_all: expected fields missing: routeNm, directionContent (serviceKey={SECRET})",
-        url=f"https://apis.data.go.kr/x?serviceKey={SECRET}", params={"serviceKey": SECRET})
+    drift = KrexSchemaDriftError(f"restarea.list_all: expected fields missing (serviceKey={SECRET})",
+                                 url=f"https://apis.data.go.kr/x?serviceKey={SECRET}")
 
     async def run():
         results, runs, (engine, session_factory) = await _collect_all(settings, [drift])
@@ -261,38 +308,132 @@ def test_schema_drift_exception_is_recorded_as_failed_run_with_redacted_message(
     results, runs, last_error = asyncio.run(run())
     assert results[0]["raised"] is drift
     assert runs[0].status == "failed" and runs[0].finished_at is not None
-    assert runs[0].error_message.startswith(
-        "KrexSchemaDriftError: restarea.list_all: expected fields missing: routeNm, directionContent")
-    assert SECRET not in runs[0].error_message
-    assert last_error == runs[0].error_message
+    assert runs[0].error_message == "KrexSchemaDriftError" == last_error
 
 
-def test_safe_error_message_keeps_type_only_for_untrusted_exceptions(test_settings: Settings) -> None:
-    settings = _settings(test_settings, kex_ex_api_key="ex-secret-key-xyz")
-    assert safe_error_message(RuntimeError(f"GET https://x/?serviceKey={SECRET}"), settings) == "RuntimeError"
-    message = safe_error_message(KrexParseError("bad row ex-secret-key-xyz " + "x" * 900), settings)
-    assert "ex-secret-key-xyz" not in message and len(message) == 500 and message.endswith("...")
+def test_blocking_mode_keeps_previous_public_parking_set(test_settings: Settings) -> None:
+    from datagokr.models import PublicParkingLot as ProviderParking
+
+    from app.models import PublicParkingLot
+    from app.services.public_parking_collection import SOURCE as PARKING_SOURCE, PublicParkingCollectionService
+
+    def lot(**values):
+        raw = {"prkplceNo": "A", "prkplceNm": "시청 주차장", "rdnmadr": "서울 중구 1", "prkplceSe": "공영",
+               "prkplceType": "노외", "latitude": 37.5, "longitude": 127.0, "prkcmprt": 10, "operDay": "평일",
+               "institutionNm": "중구청", "referenceDate": "2026-09-01", **values}
+        return ProviderParking.model_validate({**raw, "raw": raw})
+
+    def client_for(items):
+        async def iterate(**_):
+            yield SimpleNamespace(page_no=1, items=items, total_count=len(items), total_count_known=True)
+
+        async def close():
+            return None
+
+        return lambda **_: SimpleNamespace(parking=SimpleNamespace(iter_file_pages=iterate), aclose=close)
+
+    base = _settings(test_settings, public_parking_collection_enabled=True)
+    blocking = base.model_copy(update={"collection_field_completeness_blocking": True})
+
+    async def run():
+        engine, session_factory = create_engine_and_session_factory(base.database_url)
+        await init_database(engine)
+        async with session_factory() as session:
+            first = await PublicParkingCollectionService(base, client_factory=client_for([lot()])).collect(session)
+        async with session_factory() as session:
+            # 원천이 분류·관리기관 필드 이름을 바꾼 모양(값이 비어 들어옴).
+            second = await PublicParkingCollectionService(blocking, client_factory=client_for(
+                [lot(prkplceSe=None, institutionNm=None)])).collect(session)
+        async with session_factory() as session:
+            row = await session.scalar(select(PublicParkingLot).where(PublicParkingLot.source == PARKING_SOURCE))
+            snapshot = (row.category, row.institution_name)
+            runs = list((await session.scalars(select(CollectionRun).order_by(CollectionRun.id))).all())
+        await engine.dispose()
+        return first, second, snapshot, runs
+
+    first, second, snapshot, runs = asyncio.run(run())
+    assert first["status"] == "success" and first["field_completeness_status"] == "ok"
+    assert second["status"] == "failed" and second["error_type"] == "FieldCompletenessDegradedError"
+    assert snapshot == ("공영", "중구청")  # 직전 완료 집합 보존
+    assert [run.status for run in runs] == ["success", "failed"]
 
 
-def test_provider_status_surfaces_degraded_completeness(test_settings: Settings) -> None:
+def test_conditional_field_is_measured_only_where_the_condition_holds(test_settings: Settings) -> None:
+    """휴게소 유가 `lpg_price`는 LPG를 파는(`has_lpg`) 행만 분모다 — LPG 미판매 행의 null은 결측이 아니다."""
+    from datetime import UTC, datetime
+
+    from app.services.field_completeness import measure_batch
+    from app.services.rest_area_collection import REST_AREA_COMPLETENESS, REST_AREA_FUEL_SOURCE
+
+    settings = _settings(test_settings, kex_ex_api_key="ex-key")
+    stamp = datetime(2026, 12, 2, 3, tzinfo=UTC)
+
+    def fuel(code: str, has_lpg: bool, lpg_price):
+        return SimpleNamespace(service_area_code=code, service_area_code2="0001", service_area_name=code,
+                               route_code="0010", route_name="경부선", direction="상행", oil_company="EX",
+                               has_lpg=has_lpg, phone_number="02", address="서울", gasoline_price=1700,
+                               diesel_price=1600, lpg_price=lpg_price, raw={})
+
+    async def run():
+        engine, session_factory = create_engine_and_session_factory(settings.database_url)
+        await init_database(engine)
+        async with session_factory() as session:
+            await RestAreaCollectionService(settings)._store_fuel_prices(session, (
+                fuel("A", True, 1000), fuel("B", True, None), fuel("C", False, None), fuel("D", False, None)), stamp)
+            counts = await measure_batch(session, REST_AREA_COMPLETENESS[REST_AREA_FUEL_SOURCE], stamp)
+            await session.rollback()
+        await engine.dispose()
+        return counts
+
+    counts = asyncio.run(run())
+    assert counts["lpg_price"] == (1, 2)  # LPG 판매 2곳 중 1곳만 가격
+    assert counts["gasoline_price"] == (4, 4) and counts["route_code"] == (4, 4)
+    assert counts["service_area_code2"] == (4, 4)
+
+
+def test_provider_status_surfaces_degraded_completeness_without_flicker(test_settings: Settings) -> None:
+    """운영 상태는 보고서가 있는 가장 최근 끝난 실행을 읽는다 — 그 뒤 실행 중·실패 실행이 표시를 지우지 않는다."""
+    from datetime import UTC, datetime
+
     from app.services.provider_status import provider_status
+    from app.services.rest_area_collection import REST_AREA_TRIGGER
 
     settings = _settings(test_settings)
 
     async def run():
         _results, _runs, (engine, session_factory) = await _collect_all(settings, [_good(), _incident()])
-        async with session_factory() as session:
-            response = await provider_status(session, settings)
+        snapshots = []
+        for status in ("failed", "running"):
+            async with session_factory() as session:
+                session.add(CollectionRun(started_at=datetime.now(UTC), status=status, trigger=REST_AREA_TRIGGER))
+                await session.commit()
+            async with session_factory() as session:
+                response = await provider_status(session, settings)
+            snapshots.append({item.source: item for item in response.items})
         await engine.dispose()
-        return {item.source: item for item in response.items}
+        return snapshots
 
-    items = asyncio.run(run())
-    item = items[REST_AREA_SOURCE]
-    assert item.status == "success"
-    assert item.field_completeness_status == "degraded"
-    assert item.error_code == "field_completeness_degraded"
-    assert "route_name:all_null" in item.degraded_fields
-    assert items["krex_rest_area_fuel"].field_completeness_status is None  # 수집 이력 없음
+    for items in asyncio.run(run()):
+        item = items[REST_AREA_SOURCE]
+        assert item.field_completeness_status == "degraded"
+        assert "route_name:all_null" in item.degraded_fields
+        assert items["krex_rest_area_fuel"].field_completeness_status is None  # 수집 이력 없음
+
+
+def test_rebaseline_is_logged_and_clears_the_alarm(test_settings: Settings, caplog) -> None:
+    settings = _settings(test_settings, collection_field_completeness_rebaseline_runs=2)
+
+    async def run():
+        results, _runs, (engine, _factory) = await _collect_all(
+            settings, [_good(10), _good(10, phone=5), _good(10, phone=5), _good(10, phone=5)])
+        await engine.dispose()
+        return results
+
+    with caplog.at_level(logging.WARNING, logger="app.services.field_completeness"):
+        results = asyncio.run(run())
+    assert [result["field_completeness_status"] for result in results] == ["ok", "degraded", "ok", "ok"]
+    assert any(REBASELINE_EVENT in record.getMessage() and "phone_number 100%->50%" in record.getMessage()
+               for record in caplog.records)
 
 
 # --- Dagster 경보 ----------------------------------------------------------------------------------------------------
@@ -312,24 +453,26 @@ class _Context:
         self.outputs.append(metadata)
 
 
-def test_dagster_marks_degraded_run_partial_with_alert_line_and_tag() -> None:
+def test_dagster_marks_degraded_run_with_alert_line_and_tag_not_partial() -> None:
     from app.dagster.definitions import FIELD_COMPLETENESS_TAG, _apply_field_completeness, _emit_field_completeness
 
     context = _Context()
     result = {"status": "success", "run_id": 7, "field_completeness_status": "degraded",
               "field_completeness_degraded": ["route_name:all_null"]}
     assert _emit_field_completeness(context, result) is result
+    # 자료는 다 저장했다 — "부분 완료"(collection_outcome=partial)가 아니라 채움률 태그·오류 코드로만 구분한다.
     assert context.outputs == [{"status": "success", "field_completeness_status": "degraded",
-                                "field_completeness_degraded": "route_name:all_null", "collection_outcome": "partial",
+                                "field_completeness_degraded": "route_name:all_null",
                                 "error_code": DEGRADED_ERROR_CODE}]
     assert json.loads(context.errors[0]) == {"event": DEGRADED_EVENT, "collection_run_id": 7,
                                              "fields": ["route_name:all_null"]}
-    assert context.tags == {FIELD_COMPLETENESS_TAG: "degraded", "kortravel/collection-outcome": "partial"}
+    assert context.tags == {FIELD_COMPLETENESS_TAG: "degraded"}
 
     # 이미 다른 오류 코드가 있으면(통계 발행 지연) 그 코드를 유지한다.
     metadata = _apply_field_completeness(_Context(), result, {"collection_outcome": "partial",
                                                              "error_code": "DERIVED_CACHE_DEFERRED"})
     assert metadata["error_code"] == "DERIVED_CACHE_DEFERRED" and metadata["field_completeness_status"] == "degraded"
+    assert metadata["collection_outcome"] == "partial"
 
 
 def test_dagster_ok_completeness_is_metadata_only() -> None:
@@ -344,6 +487,25 @@ def test_dagster_ok_completeness_is_metadata_only() -> None:
     context = _Context()
     _emit_field_completeness(context, {"status": "skipped"})
     assert context.outputs == []
+
+
+def test_dagster_blocked_run_fails_with_fixed_error_code() -> None:
+    from dagster import Failure
+
+    from app.dagster.definitions import _field_completeness_blocked, _run_field_gated
+    from app.services.field_completeness import BLOCKED_ERROR_CODE
+
+    def blocked():
+        raise FieldCompletenessDegradedError("krex_rest_area: field completeness degraded: route_name all_null 0%")
+
+    with pytest.raises(Failure) as caught:
+        _run_field_gated(blocked)
+    failure = caught.value
+    assert failure.metadata["error_code"].text == BLOCKED_ERROR_CODE
+    assert "route_name all_null" in failure.description and failure.allow_retries is False
+    assert failure.__suppress_context__ is True
+    assert _run_field_gated(lambda: {"status": "success"}) == {"status": "success"}
+    assert _field_completeness_blocked().metadata["error_code"].text == BLOCKED_ERROR_CODE
 
 
 @pytest.mark.parametrize("value", [0.0, 1.5])
