@@ -23,7 +23,7 @@ from app.services.export_airport_detail import (
 )
 from app.core.config import Settings
 from app.services.flight_status import (
-    FlightSourceResponse, FlightStatusClient, FlightStatusService, _build_sample_flight_xml,
+    FixtureFlightStatusClient, FlightStatusClient, FlightStatusService,
 )
 from fastapi import HTTPException
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
@@ -146,8 +146,7 @@ class GatedClient(FlightStatusClient):
     async def fetch_status(self, airport_code, local_date):
         self.calls += 1
         await self.gate.wait()
-        return FlightSourceResponse(source="sample_flight_status", endpoint="x", request_params={}, status_code=200,
-                                    body_text=_build_sample_flight_xml(airport_code))
+        return await FixtureFlightStatusClient().fetch_status(airport_code, local_date)
 
 
 def _service(**overrides):

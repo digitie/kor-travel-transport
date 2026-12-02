@@ -204,10 +204,10 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
   - 한국공항공사 `15158625` / 인천공항공사 `15112968` 비행편 출도착 조회, 정규화, 캐시
   - `KrairportFlightStatusClient`가 형제 라이브러리 `python-krairport-api`(`krairport`)를
     통해 fetch를 수행한다(`T-029`,
-    [ADR-004](../adr/004-krairport-provider-library.md)). KAC는
-    `client.kac.flight_status()`의 typed `Flight`를 사용한다. GW 필드·시간·페이지 파싱은
-    provider가 담당하며 소비자는 대표 편명·방향·예정시각으로 공동운항 마커를 묶는다.
-    IIAC는 `iiac_raw_items("StatusOfPassengerFlightsDeOdp", ...)`와 기존 파싱을 유지한다.
+    [ADR-004](../adr/004-krairport-provider-library.md)). KAC·IIAC 모두
+    `KrairportClient.flight_status()`의 typed `Flight`를 사용한다(자체 HTTP·파서 없음). 필드·시간·페이지·
+    공동운항 관계 파싱과 검증은 provider가 담당하며 소비자는 대표 편명·방향·예정시각으로 공동운항 마커를 묶는다.
+    라이브러리 예외(구조 이탈 `KrairportParseError` 포함)는 `upstream_error`, 호출 제한은 `rate_limited`다.
 - `backend/app/services/holidays.py`
   - 한국천문연구원(KASI) 특일 정보(`15012690`) 조회, 월별 캐시
   - `KasiHolidayClient`가 형제 라이브러리 `python-kasi-api`(`kasi`)의 `AsyncKasiClient.holidays()`를

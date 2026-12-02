@@ -1,3 +1,17 @@
+## 2026-12-02 — 비행편 조회를 python-krairport-api로만(인천 자체 파서 제거)
+
+- 소유자 결정: 비행편은 자체 HTTP·파서 없이 krairport로만. KAC는 이미 `client.kac.flight_status()`였고, 인천은
+  `iiac_raw_items`(raw dict) + transport 파서였다. krairport에 `IiacClient.flight_status()`·통합 `KrairportClient.flight_status()`를
+  더했다(PR `feat/flight-status-parity`). transport는 공항 코드와 날짜만 넘긴다.
+- 실제 응답(2026-12-02 인천, 로컬 키 GET 4회): 출발 1,179·도착 1,166행, `numOfRows=1000` 두 페이지씩. transport는 `numOfRows=500`
+  한 페이지만 읽어 하루의 앞 500행만 보였다(출발 12:45·도착 13:30 예정분까지). 이제 끝까지 읽고 불완전하면 실패한다.
+- 공동운항: 원천 `codeshare`(Master/Slave)·`masterflightid`를 라이브러리가 검증해 `master_flight_id`로 준다. 판매편을 마커 하나로
+  묶는 것은 표시 정책이라 transport(`flight_status_items`)에 남겼다. 옛 인천 키(변경시각·노선)는 시각·노선이 같은 다른 운항을
+  합쳤다(그날 출발 3·도착 4쌍, 예: 7C1401/OZ132).
+- 삭제: `parse_flight_status_xml`·`parse_kac_flight_detail_json`·`parse_incheon_flight_status_json`, 샘플 XML/JSON 빌더, 옛 endpoint
+  상수, `FlightSourceResponse`의 원문 필드. `sanitize_upstream_error`는 주차·유가 경로도 쓰므로 그대로 둔다.
+- 라이브러리 오류(구조 이탈 `KrairportParseError` 포함)는 오늘처럼 `upstream_error`(캐시 안 함), 호출 제한은 `rate_limited`.
+
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
 - 소유자 정책(Map ADR-135 / PinVi ADR-086): transport 원천 상세는 PinVi 서버가 service export를 직접 읽는다. 다음 상세 둘을 더했다.

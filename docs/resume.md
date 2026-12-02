@@ -7,6 +7,15 @@
 
 네 유종 UI(등유 제외), 위치 동의·반경·가격/거리 정렬·지도/목록·지역 비교와 목적지 링크·공유를 구현했다. 로그인 없는 주유소 상세는 기존 fuel web의 고정 BFF 읽기와 저장 행 검증을 사용한다. 마이현대는 OS 장소 공유이며 차량 API·임의 deep link는 없고 실제 앱 수신은 미검증이다. WSL/Docker 집중시험과 두 독립 리뷰 수정·재확인, n150 PC/모바일 캡처를 마쳤다. [계약·검증·제한](reports/2026-11-28-fuel-mcp-app-ui.md). 다음은 최종 CI·소스 머지와 기존 개인 플러그인 게시 정산이다. Transport 운영 이미지·DB·수집·환경은 바꾸지 않았다.
 
+## 현재 상태 — 2026-12-02 비행편을 python-krairport-api로만(자체 HTTP·파서 제거)
+
+- KAC·인천 모두 `KrairportClient.flight_status()`의 typed `Flight`를 쓴다. 인천 자체 파서·옛 KAC XML/ODCloud 파서·샘플 XML 빌더 삭제.
+  공개 `/v1/flights/status`와 `/v1/service/exports/airports/{IATA}/flights` 계약(필드·source·status)은 그대로다.
+- 값이 바뀌는 곳(인천): 하루 전체(전에는 첫 500행만 — 대략 정오까지), 공동운항 묶음이 원천 대표 운항편 기준(전에는 시각·노선 추정으로
+  다른 운항을 합쳤다), 행 하나의 구조 이탈도 `upstream_error`(전에는 그 행만 조용히 버렸다), 인천 호출이 하루 2회 → 약 4회.
+- krairport PR(`feat/flight-status-parity`) 머지 뒤 `backend/pyproject.toml`·`uv.lock` 핀을 그 main 커밋으로 다시 고정해야 머지할 수 있다.
+- 다음 한 작업: krairport PR 리뷰·머지 → transport 핀 재고정 → 적대 리뷰 2인 → CI → 머지·배포(Codex 담당).
+
 ## 현재 상태 — 2026-12-02 공항 상세·도시철도 역 시간표 service export
 
 - `/v1/service/exports/airports/{iata}/flights`·`/airports/{iata}/parking`·`/rail-stations/{identity_key}/timetable`. 첫 소비자

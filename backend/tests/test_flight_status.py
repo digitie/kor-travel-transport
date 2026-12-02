@@ -1,23 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from datetime import date, datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from krairport import Flight
-from krairport.exceptions import KrairportRateLimitError
+from krairport.exceptions import KrairportParseError, KrairportRateLimitError
 
 from app.core.config import Settings
 from app.services.flight_status import (
+    FixtureFlightStatusClient,
     FlightSourceResponse,
     FlightStatusService,
     KrairportFlightStatusClient,
-    parse_flight_status_xml,
-    parse_incheon_flight_status_json,
-    parse_kac_flight_detail_json,
+    PUBLIC_REQUEST_MAX_RETRY_AFTER_SECONDS,
+    PUBLIC_REQUEST_RETRIES,
 )
 
 
@@ -38,6 +37,19 @@ def _mock_krairport_client(**method_results: object) -> AsyncMock:
     return context_manager
 
 
+def _flight(**overrides: object) -> Flight:
+    values: dict[str, object] = dict(
+        provider="kac", airport_code="PUS", direction="departure", flight_id="BX8804",
+        scheduled_at=datetime.fromisoformat("2026-05-17T09:10:00+09:00"),
+        estimated_at=datetime.fromisoformat("2026-05-17T09:15:00+09:00"),
+        departure_airport_name="김해", arrival_airport_name="김포", airline_name="에어부산",
+        flight_unique_id=None, airline_code=None, departure_airport_code="PUS", arrival_airport_code="GMP",
+        status_korean="출발", status_english=None, terminal=None, gate=None, codeshare=None, line_type="국내",
+    )
+    values.update(overrides)
+    return Flight(**values)
+
+
 class _FlakyFlightStatusClient:
     def __init__(self) -> None:
         self.calls = 0
@@ -45,44 +57,15 @@ class _FlakyFlightStatusClient:
     async def fetch_status(self, airport_code: str, local_date: date) -> FlightSourceResponse:
         self.calls += 1
         if self.calls == 1:
-            request = httpx.Request(
-                "GET",
-                "https://api.odcloud.kr/api/FlightStatusListDTL/v1/getFlightStatusListDetail?serviceKey=secret-key&page=1",
-            )
+            request = httpx.Request("GET", "https://apis.data.go.kr/B551178/flight-status/depart?serviceKey=secret-key")
             response = httpx.Response(400, request=request, text='{"message":"bad condition"}')
             raise httpx.HTTPStatusError(
                 "Client error '400 Bad Request' for url "
-                "'https://api.odcloud.kr/api/FlightStatusListDTL/v1/getFlightStatusListDetail?serviceKey=secret-key&page=1'",
+                "'https://apis.data.go.kr/B551178/flight-status/depart?serviceKey=secret-key&pageNo=1'",
                 request=request,
                 response=response,
             )
-
-        body = json.dumps(
-            {
-                "data": [
-                    {
-                        "AIRLINE_ENGLISH": "AIR BUSAN",
-                        "AIRPORT": airport_code,
-                        "AIR_FLN": "BX8804",
-                        "ARRIVED_ENG": "GIMPO",
-                        "BOARDING_ENG": "GIMHAE",
-                        "ETD": "0915",
-                        "FLIGHT_DATE": local_date.strftime("%Y%m%d"),
-                        "IO": "O",
-                        "LINE": "DOMESTIC",
-                        "RMK_ENG": "DEPARTED",
-                        "STD": "0910",
-                    }
-                ]
-            }
-        )
-        return FlightSourceResponse(
-            source="kac_flight_detail_status",
-            endpoint="https://api.odcloud.kr/api/FlightStatusListDTL/v1/getFlightStatusListDetail",
-            request_params={"airport_code": airport_code},
-            status_code=200,
-            body_text=body,
-        )
+        return FlightSourceResponse(source="kac_flight_status_gateway", flights=(_flight(),))
 
 
 def test_flight_status_does_not_cache_or_leak_upstream_http_errors() -> None:
@@ -113,13 +96,14 @@ def test_flight_status_does_not_cache_or_leak_upstream_http_errors() -> None:
     assert flaky_client.calls == 2
 
 
-class _RateLimitedFlightStatusClient:
-    def __init__(self) -> None:
+class _RaisingFlightStatusClient:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
         self.calls = 0
 
     async def fetch_status(self, airport_code: str, local_date: date) -> FlightSourceResponse:
         self.calls += 1
-        raise KrairportRateLimitError("LIMITED NUMBER OF SERVICE REQUESTS EXCEEDS ERROR.")
+        raise self.error
 
 
 def test_flight_status_caches_rate_limited_response_for_the_backoff_window() -> None:
@@ -131,7 +115,9 @@ def test_flight_status_caches_rate_limited_response_for_the_backoff_window() -> 
             upstream_rate_limit_backoff_seconds=3600,
         )
     )
-    rate_limited_client = _RateLimitedFlightStatusClient()
+    rate_limited_client = _RaisingFlightStatusClient(
+        KrairportRateLimitError("LIMITED NUMBER OF SERVICE REQUESTS EXCEEDS ERROR.")
+    )
     service.client = rate_limited_client
 
     async def fetch_twice() -> tuple[dict, dict]:
@@ -148,260 +134,62 @@ def test_flight_status_caches_rate_limited_response_for_the_backoff_window() -> 
     assert rate_limited_client.calls == 1
 
 
-def test_parse_flight_status_xml_reports_upstream_error() -> None:
-    body = """<?xml version="1.0" encoding="UTF-8"?>
-<response>
-  <header>
-    <resultCode>99</resultCode>
-    <resultMsg>SERVICE ACCESS DENIED ERROR.</resultMsg>
-  </header>
-</response>
-"""
+def test_library_schema_drift_is_an_uncached_upstream_error() -> None:
+    """라이브러리의 응답 구조 이탈은 오늘의 제공기관 실패처럼 upstream_error로 기록하고 캐시하지 않는다."""
+    service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=False))
+    drifting = _RaisingFlightStatusClient(KrairportParseError("IIAC 출도착 페이지 메타데이터가 올바르지 않습니다."))
+    service.client = drifting
 
-    items, error_message = parse_flight_status_xml(body, "GMP", date(2026, 4, 25))
+    async def fetch_twice() -> tuple[dict, dict]:
+        return await service.get_status("ICN", date(2026, 12, 2)), await service.get_status("ICN", date(2026, 12, 2))
 
-    assert items == []
-    assert error_message == "kac_flight_status API error 99: SERVICE ACCESS DENIED ERROR."
-
-
-def test_parse_flight_status_xml_normalizes_route_and_times() -> None:
-    body = """<?xml version="1.0" encoding="UTF-8"?>
-<response>
-  <header>
-    <resultCode>00</resultCode>
-    <resultMsg>NORMAL SERVICE</resultMsg>
-  </header>
-  <body>
-    <items>
-      <item>
-        <airFln>KE1101</airFln>
-        <airlineKorean>대한항공</airlineKorean>
-        <boardingKor>김포</boardingKor>
-        <arrivedKor>제주</arrivedKor>
-        <io>O</io>
-        <line>국내</line>
-        <std>0830</std>
-        <etd>0840</etd>
-        <rmkKor>출발</rmkKor>
-      </item>
-    </items>
-  </body>
-</response>
-"""
-
-    items, error_message = parse_flight_status_xml(body, "GMP", date(2026, 4, 25))
-
-    assert error_message is None
-    assert len(items) == 1
-    assert items[0]["direction"] == "departure"
-    assert items[0]["flight_number"] == "KE1101"
-    assert items[0]["origin_airport"] == "김포"
-    assert items[0]["destination_airport"] == "제주"
-    assert items[0]["marker_at"].isoformat() == "2026-04-24T23:40:00+00:00"
+    first, second = asyncio.run(fetch_twice())
+    assert first["status"] == second["status"] == "upstream_error"
+    assert first["items"] == []
+    assert first["error_message"] == "비행편 API 응답을 읽지 못했습니다: IIAC 출도착 페이지 메타데이터가 올바르지 않습니다."
+    assert drifting.calls == 2
 
 
-def test_parse_kac_flight_detail_json_normalizes_odcloud_response() -> None:
-    body = """{
-      "page": 1,
-      "perPage": 2,
-      "totalCount": 1751281,
-      "currentCount": 2,
-      "matchCount": 2,
-      "data": [
-        {
-          "AIRLINE_KOREAN": "제주항공",
-          "AIRLINE_ENGLISH": "JEJU AIR",
-          "AIRPORT": "GMP",
-          "AIR_FLN": "7C104",
-          "ARRIVED_KOR": "김포",
-          "BOARDING_KOR": "제주",
-          "CITY": "CJU",
-          "ETD": "1032",
-          "FLIGHT_DATE": "20260509",
-          "IO": "I",
-          "LINE": "국내",
-          "RMK_KOR": "도착",
-          "STD": "1040",
-          "UFID": "20260509GMPI7C104"
-        },
-        {
-          "AIRLINE_KOREAN": "대한항공",
-          "AIRLINE_ENGLISH": "KOREAN AIR",
-          "AIRPORT": "GMP",
-          "AIR_FLN": "KE1101",
-          "ARRIVED_KOR": "제주",
-          "BOARDING_KOR": "김포",
-          "CITY": "CJU",
-          "ETD": "0840",
-          "FLIGHT_DATE": "20260509",
-          "IO": "O",
-          "LINE": "국내",
-          "RMK_KOR": "출발",
-          "STD": "0830",
-          "UFID": "20260509GMPOKE1101"
-        }
-      ]
-    }"""
-
-    items, error_message = parse_kac_flight_detail_json(body, "GMP", date(2026, 5, 9))
-
-    assert error_message is None
-    assert len(items) == 2
-    assert items[0]["direction"] == "departure"
-    assert items[0]["flight_number"] == "KE1101"
-    assert items[0]["origin_airport"] == "김포"
-    assert items[0]["destination_airport"] == "제주"
-    assert items[0]["marker_at"].isoformat() == "2026-05-08T23:40:00+00:00"
-    assert items[1]["direction"] == "arrival"
-    assert items[1]["origin_airport"] == "제주"
-    assert items[1]["destination_airport"] == "김포"
-
-
-def test_parse_kac_flight_detail_json_groups_codeshare_markers() -> None:
-    body = """{
-      "data": [
-        {
-          "AIRLINE_KOREAN": "대한항공",
-          "AIRPORT": "GMP",
-          "AIR_FLN": "KE123",
-          "ARRIVED_KOR": "제주",
-          "BOARDING_KOR": "김포",
-          "ETD": "0840",
-          "FLIGHT_DATE": "20260509",
-          "IO": "O",
-          "LINE": "국내",
-          "RMK_KOR": "출발",
-          "STD": "0830"
-        },
-        {
-          "AIRLINE_KOREAN": "델타항공",
-          "AIRPORT": "GMP",
-          "AIR_FLN": "DL9123",
-          "ARRIVED_KOR": "제주",
-          "BOARDING_KOR": "김포",
-          "ETD": "0840",
-          "FLIGHT_DATE": "20260509",
-          "IO": "O",
-          "LINE": "국내",
-          "RMK_KOR": "출발",
-          "STD": "0830"
-        }
-      ]
-    }"""
-
-    items, error_message = parse_kac_flight_detail_json(body, "GMP", date(2026, 5, 9))
-
-    assert error_message is None
-    assert len(items) == 1
-    assert items[0]["flight_number"] == "DL9123 / KE123"
-    assert items[0]["codeshare_flight_numbers"] == ["DL9123", "KE123"]
-    assert items[0]["origin_airport"] == "김포"
-    assert items[0]["destination_airport"] == "제주"
-
-
-def test_parse_incheon_flight_status_json_accepts_pre_extracted_item_lists() -> None:
-    body = json.dumps(
-        {
-            "departures": [
-                {
-                    "airline": "에티오피아항공",
-                    "flightId": "ET673",
-                    "scheduleDateTime": "202605090020",
-                    "estimatedDateTime": "202605090043",
-                    "airport": "아디스아바바/볼레",
-                    "remark": "출발",
-                    "typeOfFlight": "I",
-                }
-            ],
-            "arrivals": [
-                {
-                    "airline": "에어로케이항공",
-                    "flightId": "RF313",
-                    "scheduleDateTime": "202605090005",
-                    "estimatedDateTime": "202605090011",
-                    "airport": "오사카/ 간사이",
-                    "remark": "도착",
-                    "typeOfFlight": "I",
-                }
-            ],
-        }
-    )
-
-    items, error_message = parse_incheon_flight_status_json(body, date(2026, 5, 9))
-
-    assert error_message is None
-    assert len(items) == 2
-    assert items[0]["direction"] == "arrival"
-    assert items[1]["direction"] == "departure"
-
-
-def test_krairport_flight_status_client_fetch_kac_status_uses_typed_gateway() -> None:
+@pytest.mark.parametrize(("airport", "source", "retries"), [
+    ("GMP", "kac_flight_status_gateway", {"retries": 0}),
+    ("icn", "incheon_flight_status",
+     {"retries": PUBLIC_REQUEST_RETRIES, "max_retry_after": PUBLIC_REQUEST_MAX_RETRY_AFTER_SECONDS}),
+])
+def test_krairport_client_reads_the_whole_day_through_the_library(airport, source, retries) -> None:
     settings = Settings(data_go_kr_service_key="test-key")
-    items = [Flight(provider="kac", airport_code="GMP", direction="departure", flight_id="KE1101",
-        scheduled_at=datetime.fromisoformat("2026-05-09T08:30:00+09:00"),
-        estimated_at=datetime.fromisoformat("2026-05-09T08:40:00+09:00"),
-        departure_airport_name="김포", arrival_airport_name="제주", airline_name="대한항공",
-        flight_unique_id="0001", airline_code="KE", departure_airport_code="GMP", arrival_airport_code="CJU",
-        status_korean=None, status_english=None, terminal=None, gate=None, codeshare=None)]
-    mock_client = _mock_krairport_client()
-    provider = mock_client.__aenter__.return_value.kac
-    provider.flight_status.return_value = items
+    flights = [_flight(airport_code=airport.upper())]
+    mock_client = _mock_krairport_client(flight_status=flights)
 
     with patch("app.services.flight_status.KrairportClient", return_value=mock_client) as factory:
-        client = KrairportFlightStatusClient(settings)
-        response = asyncio.run(client.fetch_status("GMP", date(2026, 5, 9)))
+        response = asyncio.run(KrairportFlightStatusClient(settings).fetch_status(airport, date(2026, 5, 9)))
 
-    assert response.source == "kac_flight_status_gateway"
-    assert response.flights == tuple(items)
-    assert response.body_text == ""
-    assert factory.call_args.kwargs["retries"] == 0
-    provider.flight_status.assert_awaited_once_with(airport_code="GMP", searchday="20260509", num_of_rows=100, max_pages=20)
-    service = FlightStatusService(settings)
+    assert response == FlightSourceResponse(source=source, flights=tuple(flights))
+    for name, value in retries.items():
+        assert factory.call_args.kwargs[name] == value
+    assert ("max_retry_after" in factory.call_args.kwargs) == ("max_retry_after" in retries)
+    mock_client.__aenter__.return_value.flight_status.assert_awaited_once_with(
+        airport_code=airport.upper(), searchday=date(2026, 5, 9), max_pages=20,
+    )
+
+
+def test_kac_gateway_flight_becomes_a_marker() -> None:
+    service = FlightStatusService(Settings(data_go_kr_service_key="test-key"))
     service.client = AsyncMock()
-    service.client.fetch_status.return_value = response
+    service.client.fetch_status.return_value = FlightSourceResponse(
+        source="kac_flight_status_gateway",
+        flights=(_flight(airport_code="GMP", flight_id="KE1101", departure_airport_code="GMP",
+                         arrival_airport_code="CJU", departure_airport_name="김포", arrival_airport_name="제주",
+                         scheduled_at=datetime.fromisoformat("2026-05-09T08:30:00+09:00"),
+                         estimated_at=datetime.fromisoformat("2026-05-09T08:40:00+09:00")),),
+    )
     payload = asyncio.run(service.get_status("GMP", date(2026, 5, 9)))
     assert payload["status"] == "success"
-    assert payload["items"][0]["flight_number"] == "KE1101"
-    assert payload["items"][0]["destination_airport"] == "제주"
-    assert payload["items"][0]["marker_at"].isoformat() == "2026-05-08T23:40:00+00:00"
-
-
-def test_krairport_flight_status_client_fetch_incheon_status_calls_both_directions() -> None:
-    settings = Settings(data_go_kr_service_key="test-key")
-    departure_item = {
-        "airline": "대한항공",
-        "flightId": "KE901",
-        "scheduleDateTime": "202605090930",
-        "airport": "파리",
-        "remark": "출발",
-        "typeOfFlight": "I",
-    }
-    arrival_item = {
-        "airline": "아시아나항공",
-        "flightId": "OZ202",
-        "scheduleDateTime": "202605091120",
-        "airport": "로스앤젤레스",
-        "remark": "도착",
-        "typeOfFlight": "I",
-    }
-    mock_client = _mock_krairport_client()
-    # side_effect (not a shared return_value) so departures/arrivals can't
-    # silently return the same items if the two calls' operation names or
-    # order get swapped.
-    mock_client.__aenter__.return_value.iiac_raw_items.side_effect = [[departure_item], [arrival_item]]
-
-    with patch("app.services.flight_status.KrairportClient", return_value=mock_client):
-        client = KrairportFlightStatusClient(settings)
-        response = asyncio.run(client.fetch_status("ICN", date(2026, 5, 9)))
-
-    assert response.source == "incheon_flight_status"
-    document = json.loads(response.body_text)
-    assert document["departures"] == [departure_item]
-    assert document["arrivals"] == [arrival_item]
-
-    calls = mock_client.__aenter__.return_value.iiac_raw_items.call_args_list
-    assert calls[0].args[:2] == ("StatusOfPassengerFlightsDeOdp", "getPassengerDeparturesDeOdp")
-    assert calls[1].args[:2] == ("StatusOfPassengerFlightsDeOdp", "getPassengerArrivalsDeOdp")
+    item = payload["items"][0]
+    assert item["flight_number"] == "KE1101"
+    assert item["codeshare_flight_numbers"] == ["KE1101"]
+    assert (item["origin_airport"], item["destination_airport"]) == ("김포", "제주")
+    assert item["marker_at"].isoformat() == "2026-05-08T23:40:00+00:00"
+    assert item["status"] == "출발" and item["line_type"] == "국내"
 
 
 def test_gateway_groups_explicit_codeshares_without_merging_unrelated_flights() -> None:
@@ -421,8 +209,7 @@ def test_gateway_groups_explicit_codeshares_without_merging_unrelated_flights() 
     service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=False))
     service.client = AsyncMock()
     service.client.fetch_status.return_value = FlightSourceResponse(
-        source="kac_flight_status_gateway", endpoint="fixture", request_params={},
-        status_code=200, body_text="", flights=tuple(flights))
+        source="kac_flight_status_gateway", flights=tuple(flights))
     payload = asyncio.run(service.get_status("GMP", date(2026, 5, 9)))
     assert payload["status"] == "success"
     assert len(payload["items"]) == 4
@@ -434,8 +221,7 @@ def test_gateway_groups_explicit_codeshares_without_merging_unrelated_flights() 
 
 def test_krairport_flight_status_client_rate_limit_error_propagates() -> None:
     settings = Settings(data_go_kr_service_key="test-key")
-    mock_client = _mock_krairport_client()
-    mock_client.__aenter__.return_value.kac.flight_status.side_effect = KrairportRateLimitError("LIMITED")
+    mock_client = _mock_krairport_client(flight_status=KrairportRateLimitError("LIMITED"))
 
     with patch("app.services.flight_status.KrairportClient", return_value=mock_client):
         client = KrairportFlightStatusClient(settings)
@@ -443,53 +229,15 @@ def test_krairport_flight_status_client_rate_limit_error_propagates() -> None:
             asyncio.run(client.fetch_status("GMP", date(2026, 5, 9)))
 
 
-def test_parse_incheon_flight_status_json_normalizes_departures_and_arrivals() -> None:
-    body = """{
-      "departures": {
-        "response": {
-          "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
-          "body": {
-            "items": [
-              {
-                "airline": "에티오피아항공",
-                "flightId": "ET673",
-                "scheduleDateTime": "202605090020",
-                "estimatedDateTime": "202605090043",
-                "airport": "아디스아바바/볼레",
-                "remark": "출발",
-                "typeOfFlight": "I"
-              }
-            ]
-          }
-        }
-      },
-      "arrivals": {
-        "response": {
-          "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
-          "body": {
-            "items": [
-              {
-                "airline": "에어로케이항공",
-                "flightId": "RF313",
-                "scheduleDateTime": "202605090005",
-                "estimatedDateTime": "202605090011",
-                "airport": "오사카/ 간사이",
-                "remark": "도착",
-                "typeOfFlight": "I"
-              }
-            ]
-          }
-        }
-      }
-    }"""
-
-    items, error_message = parse_incheon_flight_status_json(body, date(2026, 5, 9))
-
-    assert error_message is None
-    assert len(items) == 2
-    assert items[0]["direction"] == "arrival"
-    assert items[0]["origin_airport"] == "오사카/ 간사이"
-    assert items[0]["destination_airport"] == "인천"
-    assert items[1]["direction"] == "departure"
-    assert items[1]["origin_airport"] == "인천"
-    assert items[1]["destination_airport"] == "아디스아바바/볼레"
+@pytest.mark.parametrize(("airport", "source", "route"), [
+    ("GMP", "sample_flight_status", ("김포", "제주")),
+    ("ICN", "sample_incheon_flight_status", ("인천", "파리/샤를드골")),
+])
+def test_sample_client_serves_keyless_examples_on_the_requested_day(airport, source, route) -> None:
+    service = FlightStatusService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=True))
+    assert isinstance(service.client, FixtureFlightStatusClient)
+    payload = asyncio.run(service.get_status(airport, date(2026, 5, 9)))
+    assert payload["status"] == "sample" and payload["source"] == source
+    departure = next(item for item in payload["items"] if item["direction"] == "departure")
+    assert (departure["origin_airport"], departure["destination_airport"]) == route
+    assert all(item["scheduled_at"].date().isoformat() in {"2026-05-08", "2026-05-09"} for item in payload["items"])

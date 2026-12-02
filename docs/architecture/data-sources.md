@@ -74,65 +74,43 @@
 - 이 간격은 내부 논리 시도 정책이며 제공기관의 실제 키별 허용량 보장이 아니다. KAC 요금 SDK는
   즉시 재시도를0으로 지정하고 기존 전역 quota 유예를 우선한다. 원문 기록용 계약 표지를 provider query에 보내지 않는다.
 
-## 6. 한국공항공사 실시간 항공편 운항 정보
+## 6. 한국공항공사 항공편 출도착(GW)
 
-- 출처: [https://www.data.go.kr/data/15113771/openapi.do](https://www.data.go.kr/data/15113771/openapi.do)
-- 호출 URL: [https://api.odcloud.kr/api/FlightStatusListDTL/v1/getFlightStatusListDetail](https://api.odcloud.kr/api/FlightStatusListDTL/v1/getFlightStatusListDetail)
-- 용도:
-  - 선택 공항 기준 당일 출도착 비행편 조회
-  - 하루 흐름 오버레이 차트의 0~24시 X축에 비행편 시간 마커 표시
-  - 시간, 편명, 출발공항, 도착공항 표시
-- 현재 호출 방식:
-  - `cond[FLIGHT_DATE::EQ]=YYYYMMDD`
-  - `cond[AIRPORT::EQ]=GMP` 같은 공항 코드
-  - `page=1`, `perPage=1000`, `returnType=JSON`
-- 현재 파싱 필드:
-  - `AIR_FLN`
-  - `AIRLINE_KOREAN`
-  - `BOARDING_KOR`
-  - `ARRIVED_KOR`
-  - `FLIGHT_DATE`
-  - `STD`
-  - `ETD`
-  - `IO`
-  - `LINE`
-  - `RMK_KOR`
-- 주차 현황 수집과 별개로 조회하며 `parking_snapshots`에는 저장하지 않는다.
-- 백엔드는 `/v1/flights/status`에서 응답을 정규화해 프론트에 전달한다.
-- provider 라이브러리: `python-krairport-api`(`krairport`)의
-  `kac_flight_status_detail_raw_items()`로 대체했다(`T-029`,
-  [ADR-004](../adr/004-krairport-provider-library.md)). ODCloud
-  `FlightStatusListDTL`은 KAC의 다른 서비스와 달리 `openapi.airport.co.kr`이 아닌
-  `api.odcloud.kr` 호스트를 쓰는 별도 provider라 krairport의 기존
-  `departures()`/`arrivals()`(`StatusOfFlights` 계열)로는 닿지 않는다 — krairport에
-  이 endpoint 전용 raw-item escape hatch를 새로 추가했다. 파싱은 여전히
-  `parse_kac_flight_detail_json`이 담당한다.
+- 출처: [https://www.data.go.kr/data/15158625/openapi.do](https://www.data.go.kr/data/15158625/openapi.do)
+- 호출: `https://apis.data.go.kr/B551178/flight-status/depart`, `/arrival` — `python-krairport-api`의
+  `KrairportClient.flight_status(airport_code, searchday)`(→ `client.kac.flight_status()`)가 부른다.
+  100행 페이지를 두 방향 끝까지 읽고, 메타데이터·항목 수·중복·공동운항 `fid` 공유 정합성이 맞지 않으면
+  부분 결과 대신 예외다. 시각은 KST, 공항명·노선 구분·대표 편명(`master_flight_id`)은 라이브러리가 정규화한다.
+- 용도: 선택 공항 하루 출도착을 하루 흐름 오버레이 차트·공항 출도착 export(`/v1/service/exports/airports/{IATA}/flights`)에 표시.
+- 재시도 0(엄격한 호출 상한). 주차 현황 수집과 별개이며 `parking_snapshots`에는 저장하지 않는다.
+- 옛 ODCloud `FlightStatusListDTL`(15113771)·`openapi.airport.co.kr` `FlightStatusList` XML 경로와 그 자체 파서는
+  2026-12-02 삭제했다(이미 운영 경로가 아니었다).
 
 ## 7. 인천국제공항공사 여객기 운항 정보
 
 - 출처: [https://www.data.go.kr/data/15112968/openapi.do](https://www.data.go.kr/data/15112968/openapi.do)
-- 사용 엔드포인트:
-  - `getPassengerArrivalsDeOdp`
-  - `getPassengerDeparturesDeOdp`
-- 용도:
-  - 인천공항(`ICN`) 선택 시 당일 출도착 비행편 조회
-  - 하루 흐름 오버레이 차트의 0~24시 X축에 시간, 편명, 출발공항, 도착공항 마커 표시
-- 현재 파싱 필드:
-  - `flightId`
-  - `airline`
-  - `airport`
-  - `scheduleDateTime`
-  - `estimatedDateTime`
-  - `remark`
-  - `typeOfFlight`
-- 주의:
-  - 도착편은 `airport -> 인천`, 출발편은 `인천 -> airport`로 정규화한다.
-  - 비행편 API는 주차 스냅샷 수집과 별개이며 `parking_snapshots`에는 저장하지 않는다.
-  - provider 라이브러리: `python-krairport-api`(`krairport`)의
-    `iiac_raw_items("StatusOfPassengerFlightsDeOdp", "getPassengerDeparturesDeOdp"/
-    "getPassengerArrivalsDeOdp", ...)`로 대체했다(`T-029`,
-    [ADR-004](../adr/004-krairport-provider-library.md)) — 기존
-    endpoint와 정확히 일치해 krairport 쪽 수정 없이 바로 전환 가능했다.
+- 호출: HTTPS `StatusOfPassengerFlightsDeOdp/getPassengerDeparturesDeOdp`, `getPassengerArrivalsDeOdp` —
+  `KrairportClient.flight_status(airport_code="ICN", searchday)`(→ `client.iiac.flight_status()`)가
+  `from_time=0000`·`to_time=2400`·`lang=K`·`inqtimechcd=E`·1000행 페이지로 두 방향 끝까지 읽는다(하루 약 4회 GET).
+  평문 http는 data.go.kr에서 응답이 멈춘다.
+- 하루 규모: 2026-12-02 출발 1,179행·도착 1,166행(공동운항 판매편 포함, 운항편은 544·535).
+  2026-12-02 이전 transport는 `numOfRows=500` 한 페이지만 읽어 하루의 앞 500행(출발은 대략 12시대까지)만 보였다.
+- 라이브러리가 정규화하는 필드: `flightId`, `airline`, `airport`/`airportCode`(상대 공항),
+  `scheduleDateTime`/`estimatedDateTime`(KST), `remark`, `typeOfFlight`, `codeshare`(Master/Slave),
+  `masterflightid`, `fid`, `terminalid`, `gatenumber`. 판매편(Slave)의 대표 운항편이 응답 안에 없거나
+  예정시각·노선이 다르면 구조 이탈 예외다.
+- 표시 정규화(transport): 출발은 `인천 → 상대 공항`, 도착은 `상대 공항 → 인천`(인천 쪽 이름은 원천에 없어
+  `HOME_AIRPORT_LABELS`가 채운다). 주차 스냅샷 수집과 별개이며 `parking_snapshots`에는 저장하지 않는다.
+- 공개 조회 경로라 SDK 재시도는 1회, `Retry-After`는 3초까지만 기다린다.
+
+## 공동운항 마커 묶음(transport 정책)
+
+- 라이브러리는 원천 행(판매편 포함)을 그대로 돌려주고 대표 운항편만 알린다. 같은 운항을 마커 하나로 묶는 것은
+  화면·export의 표시 정책이라 transport `flight_status_items()`가 한다.
+- 묶음 키: (공항, 방향, 예정시각, `master_flight_id` 또는 자기 편명). 대표 행은 운항편이고
+  `flight_number`는 편명 정렬 `" / "` 결합, `codeshare_flight_numbers`는 원천 편명 전부다.
+- 2026-12-02 이전 인천은 키가 (방향, 변경시각, 출발지, 도착지) 추정이었다. 시각·노선이 같은 다른 운항(예: 06:24
+  후쿠오카행 7C1401과 OZ132)을 한 마커로 합쳤고, 이제는 원천의 대표 운항편 관계로만 묶는다.
 
 ## 8. 한국천문연구원 특일 정보
 
