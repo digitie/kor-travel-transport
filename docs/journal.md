@@ -13,7 +13,9 @@
 - 휴게소 수집의 실패 기록: `KrexError`(앞으로의 스키마 변화 예외 포함)와 자체 오류는 `유형: 가린 문장`을, 나머지는 예전처럼 유형만 남긴다.
 - 문서 [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02)·[data-model.md](architecture/data-model.md). ADR은 쓰지 않았다
   (임계치·필드·설정은 코드 리뷰 수준에서 바뀌고, 차단 여부는 설정 한 줄로 되돌린다).
-- 검증: WSL uv(Python 3.13) backend 전체 pytest, Node 26 컨테이너 admin vitest·type-check·lint. PostgreSQL `alembic upgrade`·`check`는 CI에 맡겼다.
+- 검증: 새 시험 15건 SQLite·PostgreSQL 18(WSL uv, Python 3.13), PostgreSQL 18 `alembic upgrade`→`check`→`downgrade 0051`→`upgrade`,
+  Node 26 컨테이너 admin vitest·type-check·lint, PR CI backend 전체(3,289 passed, 2 skipped)·alembic check·OpenAPI check·transport-admin.
+  live E2E·운영 배포는 하지 않았다.
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 

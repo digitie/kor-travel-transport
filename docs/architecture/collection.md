@@ -442,6 +442,11 @@ cutover 동안 HTTP read-only source로 유지하며 Docker를 조작하지 않�
 선언에서 뺀 것: 휴게소 유가 `lpg_price`(LPG 미판매가 대부분), 먹거리 코드 `service_area_code`(일부만 제공), 전국주차장 요금·전화,
 철도 영문명·전화. 공항 주차·고속도로·오피넷 유가·버스·항구·시간표는 아직 게이트가 없다(후속).
 
+배포 전·선언을 바꿀 때 운영 값 확인(읽기 전용, 휴게소 기준정보 예 — 다른 원천은 표·필드만 바꾼다):
+`SELECT count(*), count(route_name), count(direction), count(has_gas_station), count(phone_number), count(data_reference_date)
+FROM rest_area_references WHERE source = 'krex_rest_area' AND last_seen_at = (SELECT last_success_at FROM transport_collection_states
+WHERE source = 'krex_rest_area');` — 0인 열이 있으면 첫 실행이 `all_null`로 degraded다(원천을 고치거나 선언에서 뺀다).
+
 **판정**(필드마다, 비어 있지 않은 배치에서만):
 
 - `all_null` — 선언 필드가 100% null. **이력 없이도**(배포 첫 실행) degraded다. 이번 사고를 첫날 잡았을 규칙이다.
