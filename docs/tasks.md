@@ -75,6 +75,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **ADMIN-UI-RESPONSIVE-ACCEPT / P2** — 2026-10-24 UI 선행 반영(#127 머지, 관리자 웹 배포)의 운영 반응형 수용(375/1440) 기록이 없다.
   실제 운영 관리자 UI에서 확인한다. [범위](reports/2026-10-24-ui-first-release.md).
 
+- [ ] **FUEL-MCP-VWORLD-VERIFY / P2** — 개인 Site 게시 상태와 새 Transport API 이미지의 Native 인라인 리소스를 확인한다. [근거](reports/2026-11-28-fuel-plugin-vworld-map.md).
+
 ## 소유자 결정 대기
 
 - [ ] **MAP-CALL-OWNER / 소유자** — [보고서](reports/2026-11-24-map-call-performance-reliability.md) §9: 돌발 유예, T1 stale 200, 원본 보존
