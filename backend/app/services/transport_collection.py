@@ -48,6 +48,7 @@ from app.models import (
     TransportCollectionState,
 )
 from app.services.collection import KAC_QUOTA_SOURCE
+from app.services.schema_drift import is_schema_drift_error
 from app.services.traffic_statistics import (
     DATABASE_FAILURE_REASONS,  # noqa: F401 — 호환 재수출(definitions·시험이 이 모듈에서 읽는다)
     TRAFFIC_STATISTICS_ADVISORY_LOCK_KEY,  # noqa: F401 — 호환 재수출
@@ -556,8 +557,10 @@ def parse_isolated_rows(message: str | None) -> tuple[dict[str, int], bool]:
     return isolated, other
 
 
-#: 재조회해도 같은 SDK 파싱 오류의 문장 앞머리(`_transient_parse_error`).
+#: 재조회해도 같은 SDK 파싱 오류의 문장 앞머리(`_transient_parse_error`). 문장 분류는 옛 SDK 호환으로만 남긴다.
 DETERMINISTIC_PARSE_PREFIXES = ("failed to parse response record",)
+#: 재조회해도 같은 SDK 파싱 오류의 `code`(python-krex-api#23의 행·봉투 형식 변경).
+DETERMINISTIC_PARSE_CODES = frozenset({"SCHEMA_DRIFT", "ENVELOPE_DRIFT"})
 
 
 def _public_error_marker(message: str | None) -> str | None:
@@ -1200,9 +1203,17 @@ class TransportCollectionService:
 
         행 단위 결정적 실패(`KrexPartialParseError`)와 모든 행의 해석 실패(SDK `failed to parse response record` — 행
         스키마가 바뀐 결정적 원인)는 아니다. 잘린 JSON·게이트웨이 본문·목록/건수 누락 같은 나머지는 한 번 다시 본다.
+
+        형식 변경은 문장이 아니라 계층·속성으로 가른다: `*SchemaDriftError`, `retryable=False`, `code`가
+        :data:`DETERMINISTIC_PARSE_CODES`면 재호출하지 않는다(한 번 더 불러도 같은 응답이라 호출만 버린다).
         """
-        return (isinstance(result, KrexParseError) and not isinstance(result, KrexPartialParseError)
-                and not str(result).startswith(DETERMINISTIC_PARSE_PREFIXES))
+        if not isinstance(result, KrexParseError) or isinstance(result, KrexPartialParseError):
+            return False
+        # SDK 예외의 선택 속성이다(옛 SDK에는 `retryable`이 없다). 없으면 기존 문장 분류로 판정한다.
+        if (is_schema_drift_error(result) or getattr(result, "retryable", None) is False
+                or getattr(result, "code", None) in DETERMINISTIC_PARSE_CODES):
+            return False
+        return not str(result).startswith(DETERMINISTIC_PARSE_PREFIXES)
 
     @staticmethod
     def _empty_incident_set(source: str, result: Any) -> bool:

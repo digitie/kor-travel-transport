@@ -14,6 +14,7 @@
   대기를 정하는 KRIC·VWorld·KOMSA는 저장 때 기반 클래스 이름(`classified_error_name`).
 - drift는 원천 전체 문제: VWorld 대상별 지수 대기에서 drift 영수증 제외, KOMSA 항구 좌표 보충은 drift를 실행 실패로,
   TAGO 버스·일반철도 요청 경로 로그에 drift 메시지.
+- 고속도로 파싱 오류 재조회 분류를 문장 앞머리에서 `code`(`SCHEMA_DRIFT`·`ENVELOPE_DRIFT`)·`retryable`·계층으로(krex#23 대비).
 - 문서: `architecture/collection.md` "원천 형식 변경 감지".
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export

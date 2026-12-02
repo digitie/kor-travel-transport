@@ -445,3 +445,6 @@ cutover 동안 HTTP read-only source로 유지하며 Docker를 조작하지 않�
   인증·한도처럼 대상 실패 연속 수에서 뺀다(`is_schema_drift_record`) — 세면 원천이 고쳐진 뒤에도 그 대상이 최대 30일 불리지 않는다.
   KOMSA 항구 좌표 보충은 drift를 항구 하나의 실패(부분 성공)로 삼키지 않고 실행 실패로 올린다. 요청 경로의 TAGO 버스·일반철도 시간표는
   원래 실패를 캐시하지 않고(일반철도는 원천 전체 15분 보호), 로그에 drift 메시지를 남긴다.
+- 고속도로 소통·돌발의 파싱 오류 재조회(`_transient_parse_error`)는 문장 앞머리가 아니라 계층·속성으로 가른다: `*SchemaDriftError`,
+  `retryable=False`, `code`가 `SCHEMA_DRIFT`·`ENVELOPE_DRIFT`(python-krex-api#23)면 결정적 실패라 다시 부르지 않는다(호출 한 번을
+  버리지 않는다). 옛 SDK의 `failed to parse response record` 문장 분류는 호환으로 남긴다.

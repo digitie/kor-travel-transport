@@ -311,3 +311,26 @@ def test_library_drift_error_from_vworld_client_fails_the_run_without_target_bac
         await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_krex_drift_parse_errors_are_not_recalled_by_code_retryable_or_class() -> None:
+    from krex import KrexParseError, KrexPartialParseError  # noqa: F401 — 계층 확인용
+
+    from app.services.transport_collection import TransportCollectionService
+
+    transient = TransportCollectionService._transient_parse_error
+
+    class KrexSchemaDriftError(KrexParseError):  # python-krex-api#23과 같은 계층·속성의 대역
+        retryable = False
+
+    # 문장 앞머리가 "failed to parse response record"가 아니어도 code·retryable·계층으로 결정적 실패다.
+    assert not transient(KrexParseError("traffic.flow list rows lost conzoneId", code="SCHEMA_DRIFT"))
+    assert not transient(KrexParseError("traffic.flow envelope has no list", code="ENVELOPE_DRIFT"))
+    assert not transient(KrexSchemaDriftError("traffic.flow: 사라진 필드 conzone_id(conzoneId)"))
+    flagged = KrexParseError("whatever")
+    flagged.retryable = False
+    assert not transient(flagged)
+    # 기존 분류는 그대로: 행 해석 실패 문장은 결정적, 잘린 JSON 등은 한 번 다시 본다.
+    assert not transient(KrexParseError("failed to parse response record: 'conzoneId'"))
+    assert transient(KrexParseError("JSON parse failure"))
+    assert transient(KrexParseError("JSON parse failure", code="PARSE"))
