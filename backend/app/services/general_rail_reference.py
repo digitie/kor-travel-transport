@@ -11,6 +11,7 @@ from app.models import CollectionRun, RailStationReference, ReferenceExportState
 from app.services.rail_locations import preserve_rail_address_location
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
 from app.services.reference_exports import mark_reference_failure, promote_reference
+from app.services.schema_drift import provider_secrets, run_error_message
 
 KRIC_GENERAL_SOURCE = "kric_general_portal"
 KRIC_GENERAL_SCOPE = "kric-general"
@@ -94,7 +95,7 @@ class GeneralRailReferenceCollectionService:
             if stored_run is not None:
                 stored_run.status = "failed"
                 stored_run.finished_at = now_utc()
-                stored_run.error_message = type(exc).__name__
+                stored_run.error_message = run_error_message(exc, secrets=provider_secrets(self.settings))
             await session.commit()
             raise
 

@@ -25,6 +25,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   수집 주기 3회 이상 호출해 p95·504·`X-Analytics-Source`(backend 직접 요청에서만 보임)를 Dagster 갱신 시각과 대조(평일·주말 각 1회).
   운영 측정 전에는 목표 달성을 선언하지 않는다. 남은 P2 코드: 단독 timeseries route 계산 thread화, `X-Analytics-Source`의 memo 구분.
 
+- [ ] **SCHEMA-DRIFT-ALERT-ROUTING-20261202 / P1 / Transport** — #329 뒤 원천 형식 변경은 Dagster failure metadata
+  `error_code=SOURCE_SCHEMA_DRIFT`(KRIC 시간표·일반철도·VWorld 좌표·고속도로/유가 실패 분류)로 남는다. 이 code를 운영 경보(Manager/텔레그램)로
+  따로 보내 "제공기관 형식 변경 — 라이브러리 alias 확인" 대응으로 묶는 경로가 없다. 경보 규칙·수신자·중복 억제(24시간 차단 중 반복)를 정한다.
+  VadaHub(`VADAHUB_SCHEMA_CHANGED`)·KOMSA(`port_location_drift`)·휴게소 먹거리(`unmapped_code_count`)는 부분 성공 metadata라 함께 본다.
+
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의

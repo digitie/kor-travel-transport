@@ -1,6 +1,7 @@
 """TAGO 일반철도 조회 API. provider 요청·응답 검증은 기존 datagokr를 사용한다."""
 import asyncio
 import json
+import logging
 from typing import Literal
 from kric import KorailPublicClient
 from datetime import date, timedelta
@@ -17,6 +18,10 @@ from app.schemas import (
     GeneralRailTimetableResponse, GeneralRailTrip, GeneralRailGuideResponse, GeneralRailGuideStation,
 )
 from app.services.general_rail_storage import save_general_rail
+from app.services.schema_drift import provider_secrets, run_error_message
+
+
+logger = logging.getLogger(__name__)
 
 
 def build_general_rail_router(get_db) -> APIRouter:
@@ -67,6 +72,8 @@ def build_general_rail_router(get_db) -> APIRouter:
             except HTTPException:
                 raise
             except Exception as exc:
+                # 원천 전체 15분 보호(대상별 캐시 아님). 형식 변경은 사라진 필드를 알 수 있게 로그에 메시지까지 남긴다.
+                logger.warning("general rail provider failed: %s", run_error_message(exc, secrets=provider_secrets(settings)))
                 state["blocked_until"] = now_utc() + timedelta(minutes=15)
                 if previous:
                     return previous.model_copy(update={"stale": True})

@@ -16,9 +16,15 @@
 - 적대 리뷰 2인 반영(같은 PR): 행 이탈은 라이브러리가 그 행만 버리고 세며(transport는 WARNING), `upstream_error` 60초 캐시,
   공개 경로도 오늘 ±1일, 캐시 LRU 128, 동시 4·초당 4 공유 한도, 조회 45초 상한, GW 23(초당)은 30초·22(일일)는 1시간 보류.
   인천은 `inqtimechcd=S`(예정시각 기준)로 바꿔 전날 밤 일찍 떠난·자정 넘긴 지연편도 들어온다.
-- 머지 순서: krairport #17(drift guard, 머지됨 `3d4a961`) → #16 → 주차 PR → transport #327이 그 셋을 담은 krairport main
-  커밋으로 **한 번** 다시 핀한 뒤 머지. 지금 핀은 #16 head(임시).
-- 다음 한 작업: krairport #16·주차 PR 머지 → transport 핀 재고정 → live E2E(인천 오버레이 마커 약 500 → 약 1,079) → 머지·배포(Codex).
+- 머지 순서: krairport #17(drift guard) → #16(비행편) → #18(주차·요금)이 모두 머지됐고, transport #327은 그 셋을 담은 krairport main
+  `debdd64`로 다시 핀했다(임시 핀 없음).
+- 다음 한 작업: #327 live E2E(인천 오버레이 마커 약 500 → 약 1,079) → 머지·배포(Codex).
+
+## 현재 상태 — 2026-12-02 원천 형식 변경(schema drift) 감지
+
+- transport가 직접 읽는 VWorld 응답 키 검사, SDK 모델 → DB 매핑의 조용한 null 제거(KRIC 시간표 실패, 휴게소 미매핑 코드는 표시·집계), 수집 실행 기록에
+  라이브러리 `*SchemaDriftError` 메시지. migration·API·frontend 없음. **PR 열림**(`fix/parser-schema-drift`).
+- 다음 한 작업: PR CI·리뷰 → 머지. 라이브러리별 drift PR이 머지되면 핀 올림 때 수집 실패 메시지 확인.
 
 ## 현재 상태 — 2026-12-02 공항 상세·도시철도 역 시간표 service export
 

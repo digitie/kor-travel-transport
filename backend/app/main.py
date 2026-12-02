@@ -56,6 +56,7 @@ from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
 from app.services.place_map_reads import place_queries, read_place_plans, place_sources
+from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.session import create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
@@ -2529,7 +2530,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception as exc:
                 # 요청 검증은 provider 호출 전에 끝난다. JSON/인코딩/모델 오류를
                 # ValueError라는 이유로 사용자 오류(422)로 오인하지 않는다.
-                logger.warning("TAGO timetable provider failed: %s", type(exc).__name__)
+                # 형식 변경(`*SchemaDriftError`)만 사라진 필드를 알 수 있게 메시지까지, 그 밖은 이름만. 실패는 캐시하지 않는다.
+                logger.warning("TAGO timetable provider failed: %s", run_error_message(exc, secrets=provider_secrets(settings)))
                 if saved is not None:
                     return saved.model_copy(update={"refresh_status": "upstream_error"})
                 raise HTTPException(status_code=502, detail="TAGO 시간표 provider 조회에 실패했습니다.") from None
