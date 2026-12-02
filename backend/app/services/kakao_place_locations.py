@@ -252,6 +252,12 @@ class KakaoPlaceCollectionService:
                         stored.parse_status = "failed"
                         stored.parse_error = type(exc).__name__
                         status_code = exc.http_status if isinstance(exc, PlacesApiError) else None
+                        if isinstance(exc, PlacesApiRateLimitError):
+                            # 의도한 매핑: 카카오는 한도 초과를 HTTP 400 본문 코드 -10으로도 준다. 영수증 status_code는
+                            # "이 키가 한도에 걸렸다"는 뜻으로 쓰이므로(24시간 냉각·키 전체 문제 판정) 한도 오류는 실제
+                            # HTTP 상태와 무관하게 429로 남긴다. 원래 상태는 body_text에 남긴다.
+                            stored.body_text = json.dumps({"http_status": status_code, "code": exc.code})
+                            status_code = 429
                         if status_code is not None:
                             stored.status_code = status_code
                         await session.commit()
@@ -260,9 +266,7 @@ class KakaoPlaceCollectionService:
                         consecutive_failures += 1
                         # 인증·한도(401/403/429)는 키 전체의 문제라 바로 멈춘다. 그 밖은 다음 대상으로 넘어가되
                         # 연속 실패가 이어지면 제공기관 장애로 보고 멈춘다(VWorld와 같은 규칙).
-                        # 한도 오류는 HTTP 400 본문 코드(-10)로 올 때도 있어 상태 코드와 예외 종류를 함께 본다.
-                        if (status_code in KEY_WIDE_STATUS_CODES
-                                or isinstance(exc, (PlacesApiAuthError, PlacesApiRateLimitError))
+                        if (status_code in KEY_WIDE_STATUS_CODES or isinstance(exc, PlacesApiAuthError)
                                 or consecutive_failures >= MAX_CONSECUTIVE_PROVIDER_FAILURES):
                             summary["provider_blocked"] = 1
                             break

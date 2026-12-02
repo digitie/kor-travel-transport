@@ -402,3 +402,44 @@ def test_kakao_failed_receipt_keeps_http_status_and_hides_key(tmp_path: Path, mo
         asyncio.run(run())
     finally:
         FakeKakaoClient.status_code = 200
+
+
+def test_kakao_quota_body_code_is_stored_as_429_and_cools_down(tmp_path: Path, monkeypatch) -> None:
+    """카카오가 한도 초과를 HTTP 400 본문 코드 -10으로 줘도 영수증은 429로 남아 24시간 냉각이 걸린다(의도한 매핑)."""
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    calls: list[str] = []
+
+    class QuotaKakaoClient(FakeKakaoClient):
+        def _handle(self, request: httpx.Request) -> httpx.Response:
+            calls.append(request.url.params["query"])
+            return httpx.Response(400, json={"code": -10, "msg": "API limit has been exceeded."})
+
+    monkeypatch.setattr("app.services.kakao_place_locations.asyncio.sleep", no_sleep)
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'quota-body.sqlite3'}",
+                        seed_sample_data=False, kakao_place_collection_enabled=True,
+                        kakao_rest_api_key="test-key")
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+
+    async def run() -> None:
+        await init_database(engine)
+        now = now_utc()
+        async with factory() as session:
+            for port_id, name in (("P1", "대천"), ("P2", "여수")):
+                session.add(FerryPort(source="data_go_kr_maritime", port_id=port_id, port_name=name,
+                    first_seen_at=now, last_seen_at=now, raw_item_json={}))
+            await session.commit()
+            service = KakaoPlaceCollectionService(settings, client_factory=QuotaKakaoClient)
+            first = await service.collect(session)
+            assert first["provider_calls"] == 1 and first["provider_blocked"] == 1
+            receipt = await session.scalar(select(RawApiResponse))
+            assert (receipt.status_code, receipt.parse_error) == (429, "PlacesApiRateLimitError")
+            assert '"http_status": 400' in receipt.body_text
+            second = await service.collect(session)
+            assert second["provider_calls"] == 0 and second["deferred"] == 2
+        await engine.dispose()
+
+    asyncio.run(run())
+    assert calls == ["대천항"]

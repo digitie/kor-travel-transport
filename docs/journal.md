@@ -11,7 +11,10 @@
 - 형식 변경: 원천이 `documents`의 키(예: `place_name`)나 `meta.is_end`를 모든 행에서 빼면 예전에는 조용히 `unmatched`/`incomplete`로 남았다.
   이제 `PlacesApiSchemaDriftError` 실패 영수증이 되고 `provider_failed`로 센다. 숫자로 읽을 수 없는 `x`/`y`·`total_count`도 그 후보만 건너뛰거나
   `incomplete`로 넘기지 않고 호출 실패로 남는다.
-- 한도: 카카오가 한도 초과를 HTTP 400 본문 코드(-10)로 줄 때도 `PlacesApiRateLimitError`라 401/403/429처럼 바로 멈춘다(영수증 `status_code`는 실제 400).
+- 한도(의도한 매핑): 카카오가 한도 초과를 HTTP 400 본문 코드(-10)로 줄 때도 `PlacesApiRateLimitError`이고, 영수증 `status_code`를
+  **429로 남긴다** — 이 열은 "키가 한도에 걸렸다"는 판정(24시간 냉각·키 전체 문제)에 쓰이기 때문이다. 실제 HTTP 상태와 원천 코드는
+  `body_text`(`{"http_status": 400, "code": "-10"}`)에 남긴다. 401/403/429처럼 바로 멈춘다.
+- 라이브러리 고정: digitie/python-places-api#1 head `ca93778`(NCP 표 미검증 처리·실응답 검증 기록 반영).
 
 ## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
 
