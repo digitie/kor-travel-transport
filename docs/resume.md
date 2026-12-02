@@ -1,8 +1,8 @@
 ## 현재 상태 — 2026-12-02 공항 주차 해석을 python-krairport-api로
 
-- `refactor/parking-via-krairport` PR 열림(머지·배포 안 함). SDK PR python-krairport-api#18 head `f508e23`에 핀.
+- `refactor/parking-via-krairport` PR #330 열림(머지·배포 안 함). python-krairport-api main `debdd64`(#18 머지 포함)에 핀.
   `parsers.py` 삭제, `parking_records.py`는 저장 도메인만. migration·API 계약·frontend 없음.
-- 다음 한 작업: SDK #18 머지(#17 drift guard 위로 rebase 완료) → transport 핀을 #18 머지 SHA로 재고정 → CI·머지.
+- 다음 한 작업: #330 CI → 머지(#327과 같은 krairport SHA, 나중에 머지되는 쪽이 lock 재생성). 배포 뒤 첫 `incheon_fee` `parse_status` 확인.
   인천 요금 실응답 표본이 없다(로컬 키 미승인) — 운영 첫 수집에서 `incheon_fee` `parse_status`를 확인할 것.
 
 ## 2026-11-28 — Common 0.2.8·Python dev3 반영

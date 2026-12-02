@@ -50,7 +50,7 @@
   `mentions_schema_drift`가 SDK 형식 변경을 `SOURCE_SCHEMA_DRIFT`로 분류한다. 조회 실패는 `source="error"` 대신 원천 이름,
   플래그 OFF는 공항 범위를 먼저 거른 뒤 엄격 해석, KAC 요금 원장 키는 transport 상수로 고정, 요금 해석 실패는
   `error_code`·연속 실패 수·로그로 드러낸다.
-- 짝 PR 머지 전 krairport 핀을 SDK main 머지 SHA로 다시 고정해야 한다(지금은 PR head `f508e23`).
+- krairport 핀: SDK #18 머지 뒤 main `debdd64`(#16·#17·#18 포함)으로 재고정했다. #327도 같은 SHA로 맞춘다(나중에 머지되는 쪽이 lock 재생성).
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
