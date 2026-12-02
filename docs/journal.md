@@ -1,8 +1,8 @@
 ## 2026-12-02 — 카카오 장소 위치 보강의 HTTP·파싱을 `python-places-api`로 이관
 
 - `services/kakao_place_locations.py`의 직접 httpx 호출(`dapi.kakao.com/v2/local/search/keyword.json`)과 `documents`/`meta` 파싱을
-  `placesapi.KakaoLocalClient.search_keyword(query, page=1, size=15)`로 바꿨다(digitie/python-places-api#1 head에 고정, 라이브러리 머지 뒤
-  main 커밋으로 다시 고정해야 머지 가능). 대상 선택·일치 규칙(`choose_kakao_location`)·호출 예산·lease·영수증·지수 대기는 그대로다.
+  `placesapi.KakaoLocalClient.search_keyword(query, page=1, size=15)`로 바꿨다(digitie/python-places-api#1 머지된 main
+  `2863c2b`에 고정). 대상 선택·일치 규칙(`choose_kakao_location`)·호출 예산·lease·영수증·지수 대기는 그대로다.
 - 요청은 같다(query/page=1/size=15, `Authorization: KakaoAK`, 타임아웃 `api_timeout_seconds`, 재시도 없음). 키 헤더는 클라이언트 생성 때가
   아니라 요청마다 라이브러리가 붙인다.
 - 실패 기록 방식도 같다: 실패 영수증 `parse_status="failed"`, `parse_error=예외 타입 이름`, HTTP 오류면 `status_code`. 달라진 값: 타입 이름이
@@ -19,7 +19,8 @@
   사라진 필드). 그 영수증은 대상별 지수 대기의 연속 실패로 세지 않고, 다음 실행에서 대기 없이 바로 다시 확인한다. 카카오 판정은 한
   응답의 모든 문서에서 키가 사라진 것이라 VWorld(서로 다른 대상 2곳)와 달리 첫 판정으로 원천 전체로 본다. 실행 실패 기록은
   `run_error_message`(형식 변경만 메시지, 그 밖은 예외 이름)로 바꿨다.
-- 라이브러리 고정: digitie/python-places-api#1 head `dc8c706`(적대 리뷰 반영 — 키가 예외 사슬·frame으로 새지 않음, 예외 pickle).
+- 라이브러리 고정: digitie/python-places-api#1 머지된 main `2863c2b`(PR 마지막 head `dc8c706`과 같은 트리 — 적대 리뷰 반영:
+  키가 예외 사슬·frame으로 새지 않음, 예외 pickle).
 
 ## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
 

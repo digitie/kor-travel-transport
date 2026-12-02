@@ -29,8 +29,8 @@ dependencies = [
   "python-kric-api @ git+https://github.com/digitie/python-kric-api@c006c8be64edfa4dc73cc3dd087c92cdeb9fba84",
   "python-krex-api @ git+https://github.com/digitie/python-krex-api@989dfebfea38c6da35c491b8d728c94a5258c3b1",
   "python-opinet-api[browser] @ git+https://github.com/digitie/python-opinet-api@f7b7c3f994ac6e44e6af5f10d66d2e8fc4883d95",
-  # 카카오 로컬 키워드 검색(HTTP·파싱·형식 변경 감지). 라이브러리 PR #1 head — 머지 뒤 main 커밋으로 다시 고정한다.
-  "python-places-api @ git+https://github.com/digitie/python-places-api@dc8c706a5e43a7f71be30c7492226e881ebec54c",
+  # 카카오 로컬 키워드 검색(HTTP·파싱·형식 변경 감지). digitie/python-places-api#1 머지 뒤 main 커밋.
+  "python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379b7b3995358b823161ae22706dc89c",
   "python-vworld-api @ git+https://github.com/digitie/python-vworld-api@3b174abea1a1e734c60a9c2522b2844474a1ec71",
   "python-vadahub-api @ git+https://github.com/digitie/python-vadahub-api@169f339ff32f8138977962ab0cbb52cdb1bec7e5",
   "python-multipart>=0.0.32,<1.0",
