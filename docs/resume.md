@@ -1,3 +1,10 @@
+## 현재 상태 — 2026-12-02 공항 주차 해석을 python-krairport-api로
+
+- `refactor/parking-via-krairport` PR #330 열림(머지·배포 안 함). python-krairport-api main `debdd64`(#18 머지 포함)에 핀.
+  `parsers.py` 삭제, `parking_records.py`는 저장 도메인만. migration·API 계약·frontend 없음.
+- 다음 한 작업: #330 CI → 머지(#327과 같은 krairport SHA, 나중에 머지되는 쪽이 lock 재생성). 배포 뒤 첫 `incheon_fee` `parse_status` 확인.
+  인천 요금 실응답 표본이 없다(로컬 키 미승인) — 운영 첫 수집에서 `incheon_fee` `parse_status`를 확인할 것.
+
 ## 2026-11-28 — Common 0.2.8·Python dev3 반영
 
 - 공개·관리 UI의 Common 배포 산출물과 백엔드 Common 핀을 맞췄다. 관리 Dagster 실행 상세는 공통 오류 로그 필터를 사용하고 기존 처리 내역 조회와 취소·재시도 계약을 유지한다.

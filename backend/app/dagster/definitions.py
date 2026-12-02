@@ -565,6 +565,13 @@ def collect_airport_parking(context) -> dict[str, Any]:
         if cache_failed or result.get("status") == "partial_success":
             result["collection_outcome"] = "partial"
             context.log.warning("공항 수집의 정상 저장분은 유지합니다. 미완료 원천·파생 캐시는 후속 실행에서 복구합니다.")
+        if result.get("fee_parse_failures"):
+            # 요금표 해석 실패를 부분 성공 안에 묻지 않는다. 값 없이 원천·코드·연속 실패 수만 남긴다.
+            context.log.warning(json.dumps({
+                "event": "parking_fee_parse_failed", "sources": result["fee_parse_failures"],
+                "error_code": result.get("error_code"),
+                "incheon_fee_consecutive_parse_failures": result.get("incheon_fee_consecutive_parse_failures", 0),
+            }, separators=(",", ":")))
         if cache_failed:
             result["cache_refresh_failed"] = True
         metadata = _collection_output_metadata(result, "airport")
@@ -665,6 +672,9 @@ def _collection_failure_metadata(result: dict[str, Any], scope: str) -> dict[str
     if mentions_schema_drift(messages):
         # 라이브러리 형식 변경(`_safe_error`가 `KrexSchemaDriftError[SCHEMA_DRIFT]: …`처럼 표지를 붙인다).
         code, stage, hint = SOURCE_SCHEMA_DRIFT, "provider_parse", "CHECK_RESPONSE_CONTRACT"
+    elif result.get("error_code") == "PARKING_FEE_PARSE_FAILED":
+        # 공항 요금표(인천·KAC) 해석 실패. 주차 현황은 저장했어도 요금 규칙이 낡는다(collection.PARKING_FEE_PARSE_FAILED).
+        code, stage, hint = "PARKING_FEE_PARSE_FAILED", "provider_parse", "CHECK_RESPONSE_CONTRACT"
     elif "empty incident set after one re-fetch" in messages:
         # 상류(KREX 실시간 문자정보)가 돌발 0건을 두 번 돌려줬다. 마지막 정상 집합을 유지한다(INCIDENT-EMPTY-SET-20261124).
         code, stage, hint = "INCIDENT_EMPTY_SET", "provider_parse", "CHECK_RESPONSE_CONTRACT"
@@ -808,7 +818,8 @@ def _collection_output_metadata(result: dict[str, Any], scope: str) -> dict[str,
     }
     for key in ("collection_run_id", "raw_response_count", "snapshot_count", "fee_rule_count",
                 "traffic_snapshot_count", "incident_snapshot_count", "fuel_station_count", "fuel_price_count",
-                "isolated_rows", "parking_sources_total", "parking_sources_failed"):
+                "isolated_rows", "parking_sources_total", "parking_sources_failed",
+                "incheon_fee_consecutive_parse_failures"):
         value = result.get(key)
         if type(value) is int and 0 <= value <= 1_000_000_000:
             metadata[key] = value
