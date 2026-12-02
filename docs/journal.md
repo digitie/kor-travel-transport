@@ -6,7 +6,7 @@
   평문 http 상수를 지웠다. 공개 응답 모양·`source`(`kasi_holiday_info`/`sample_holiday_info`)·status 값·DB(`rail_service_days`) 계약은 그대로.
 - 동작 차이: 형식이 어긋난 행이 있는 달은 일부 행을 남기던 것에서 행 0개 + `upstream_error`로, 오류 문구는
   `holiday API error: …` 대신 다른 상위 실패와 같은 `공휴일 API 응답을 읽지 못했습니다. KasiParseError`.
-- kasi는 PR head(`cf39d30a`)에 임시 고정 — kasi PR 머지 뒤 merged main으로 재고정해야 transport PR을 머지할 수 있다.
+- kasi는 PR head(`05ecf0cb`)에 임시 고정 — kasi PR 머지 뒤 merged main으로 재고정해야 transport PR을 머지할 수 있다.
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
