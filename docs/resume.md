@@ -20,6 +20,12 @@
   `debdd64`로 다시 핀했다(임시 핀 없음).
 - 다음 한 작업: #327 live E2E(인천 오버레이 마커 약 500 → 약 1,079) → 머지·배포(Codex).
 
+## 현재 상태 — 2026-12-02 공휴일을 kasi `holiday_month()`로만 조회
+
+- transport 자체 공휴일 파서를 지우고 kasi `holiday_month()`(kasi main `132ff7c2`, main 핀과 같음)를 쓴다(PR #325
+  `refactor/holidays-via-kasi`). migration·API 계약·frontend 없음.
+- 다음 한 작업: PR #325 적대 리뷰 2인·머지 → backend·code-server 이미지 배포(배포는 별도 지시).
+
 ## 현재 상태 — 2026-12-02 원천 형식 변경(schema drift) 감지
 
 - transport가 직접 읽는 VWorld 응답 키 검사, SDK 모델 → DB 매핑의 조용한 null 제거(KRIC 시간표 실패, 휴게소 미매핑 코드는 표시·집계), 수집 실행 기록에
