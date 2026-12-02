@@ -247,3 +247,31 @@ def test_the_shrink_guard_releases_after_36_hours(export_client: TestClient) -> 
     fake.menus = menus[:20]
     _run(export_client, service.collect_food)
     assert len(export_client.get(PATH, headers=HEADERS).json()["items"][0]["menus"]) == 20
+
+
+def test_unmapped_direction_code_is_kept_flagged_and_counted_without_failing(export_client: TestClient) -> None:
+    """krex `Direction`의 방위값(E·W)은 상·하행 표에 없다. 수집은 계속하고 원천 코드를 남겨 센다."""
+    from sqlalchemy import select
+
+    from app.models import RestAreaCode as RestAreaCodeRow
+
+    fake = FakeKrex([
+        _code("000001", "서울만남(부산)휴게소"),
+        _code("000002", "동해(강릉)휴게소", direction="E"),
+        _code("000003", "동해(삼척)휴게소", direction="W"),
+    ], [_menu("000001", "1", "우동", 7000), _menu("000002", "1", "감자전", 8000, season=None)])
+    result = _run(export_client, _service(export_client, fake).collect_food)
+    assert result["status"] == "success"
+    assert result["unmapped_code_count"] == 2
+
+    async def rows(session):
+        return {row.std_rest_code: (row.direction, dict(row.raw_item_json or {}))
+                for row in (await session.scalars(select(RestAreaCodeRow))).all()}
+    stored = _run(export_client, rows)
+    assert stored["000001"][0] == "down" and "_unmapped_codes" not in stored["000001"][1]
+    assert stored["000002"][0] is None
+    assert stored["000002"][1]["_unmapped_codes"] == {"direction": "E"}
+    assert stored["000002"][1]["svarCd"] == "000002"  # 원천 raw는 그대로 둔다
+    assert stored["000003"][1]["_unmapped_codes"] == {"direction": "W"}
+    served = {item["std_rest_code"]: item for item in export_client.get(PATH, headers=HEADERS).json()["items"]}
+    assert served["000002"]["direction"] is None and served["000002"]["menus"][0]["name"] == "감자전"
