@@ -17,6 +17,9 @@ from vworld import (VworldAuthError, VworldClient, VworldNoDataError, VworldRate
 from app.services.place_targets import iter_missing_place_targets, matching_place_names
 from app.services.rail_locations import choose_rail_address, rail_address_query, rail_address_signature
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
+from app.services.schema_drift import (SOURCE_WIDE_DRIFT_PREFIX, check_schema_drift, classified_error_name,
+                                      is_schema_drift_error, is_source_wide_drift_record, provider_secrets,
+                                      run_error_message)
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import BusTerminalReference, CollectionRun, FerryPort, RawApiResponse
@@ -41,13 +44,73 @@ KEY_WIDE_FAILURES = frozenset({"VworldAuthError", "VworldRateLimitError"})
 #: 하루 한 번 schedule은 매일 같은 시각보다 조금 이르거나 늦게 돈다. 대기(N일)를 정확히 N×24시간으로 비교하면 하루씩 더
 #: 밀리므로 이만큼 여유를 둔다.
 FAILED_TARGET_BACKOFF_SLACK = timedelta(hours=2)
+#: 원천 형식 변경을 원천 전체 문제로 보는 서로 다른 대상 수. 한 대상의 특이 응답(예: 세종 주소의 `level2` 부재)이
+#: 하루 실행 전체를 멈추고 뒤 대상을 굶기지 않게, 대상 하나의 drift는 그 대상의 실패로만 남긴다(대상별 대기에 센다).
+SOURCE_WIDE_DRIFT_TARGETS = 2
+
+# VWorld 응답은 라이브러리(`vworld`)가 dict 그대로 넘긴다 — 필드 해석은 이 모듈(과 `rail_locations`)이 한다.
+# 아래 키가 응답 전체에서 사라지면(형식 변경) 모든 후보가 조용히 "불일치"로 빠지므로 실행 실패로 드러낸다.
+#: 장소 검색(`search` type=place) 결과 행에서 읽는 필드.
+VWORLD_SEARCH_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
+    "title": ("title",), "category": ("category",), "address": ("address",), "point": ("point",),
+}
+VWORLD_SEARCH_ITEM_KNOWN_KEYS = ("id",)
+VWORLD_POINT_FIELDS: dict[str, tuple[str, ...]] = {"longitude": ("x",), "latitude": ("y",)}
+#: 지번·도로명 중 하나만 오는 행이 있어 둘을 한 필드의 alias로 본다.
+VWORLD_SEARCH_ADDRESS_FIELDS: dict[str, tuple[str, ...]] = {"address": ("parcel", "road")}
+#: 주소 좌표 변환(`getcoord`) 응답에서 `rail_locations.choose_rail_address`가 읽는 필드.
+VWORLD_GEOCODE_FIELDS: dict[str, tuple[str, ...]] = {"refined": ("refined",), "result": ("result",)}
+VWORLD_GEOCODE_KNOWN_KEYS = ("status", "service", "input", "error")
+VWORLD_REFINED_FIELDS: dict[str, tuple[str, ...]] = {"text": ("text",), "structure": ("structure",)}
+VWORLD_STRUCTURE_FIELDS: dict[str, tuple[str, ...]] = {
+    "sido": ("level1",), "sigungu": ("level2",), "road_or_dong": ("level4L",), "number": ("level5",),
+}
+VWORLD_STRUCTURE_KNOWN_KEYS = ("level0", "level3", "level4LC", "level4A", "level4AC", "detail")
+VWORLD_GEOCODE_RESULT_FIELDS: dict[str, tuple[str, ...]] = {"crs": ("crs",), "point": ("point",)}
+
+
+def check_vworld_search_drift(processed: Any) -> None:
+    """검색 결과가 정상(OK)일 때만 본다. NOT_FOUND·빈 결과는 볼 키가 없다."""
+    if processed is None or processed.status != "OK":
+        return
+    endpoint = "search(place)"
+    # `record.total`은 검사하지 않는다 — 없으면 이미 `incomplete`(좌표 미확정·deferred, 영수증 parse_status)로 드러난다
+    # (test_missing_search_total_never_confirms_coordinate). 조용히 틀린 값이 되는 경로가 아니다.
+    items = processed.items
+    check_schema_drift(LOCATION_SOURCE, endpoint + " items", items, VWORLD_SEARCH_ITEM_FIELDS,
+                       known=VWORLD_SEARCH_ITEM_KNOWN_KEYS)
+    check_schema_drift(LOCATION_SOURCE, endpoint + " items.point",
+                       [item.get("point") for item in items if isinstance(item, Mapping)], VWORLD_POINT_FIELDS)
+    check_schema_drift(LOCATION_SOURCE, endpoint + " items.address",
+                       [item.get("address") for item in items if isinstance(item, Mapping)],
+                       VWORLD_SEARCH_ADDRESS_FIELDS)
+
+
+def check_vworld_geocode_drift(response: Mapping[str, Any]) -> None:
+    """주소 좌표 변환 응답이 정상(OK)일 때만 본다. 응답 하나가 한 행이라 키가 없으면 곧 형식 변경이다."""
+    if response.get("status") != "OK":
+        return
+    endpoint = "getcoord"
+    check_schema_drift(LOCATION_SOURCE, endpoint, [response], VWORLD_GEOCODE_FIELDS, known=VWORLD_GEOCODE_KNOWN_KEYS)
+    refined, result = response.get("refined"), response.get("result")
+    check_schema_drift(LOCATION_SOURCE, endpoint + " refined", [refined], VWORLD_REFINED_FIELDS)
+    if isinstance(refined, Mapping):
+        check_schema_drift(LOCATION_SOURCE, endpoint + " refined.structure", [refined.get("structure")],
+                           VWORLD_STRUCTURE_FIELDS, known=VWORLD_STRUCTURE_KNOWN_KEYS)
+    check_schema_drift(LOCATION_SOURCE, endpoint + " result", [result], VWORLD_GEOCODE_RESULT_FIELDS)
+    if isinstance(result, Mapping):
+        check_schema_drift(LOCATION_SOURCE, endpoint + " result.point", [result.get("point")], VWORLD_POINT_FIELDS)
 
 
 def _target_failure(status: str | None, error: str | None) -> bool | None:
-    """대상 자신의 실패면 True, 키 전체 문제(세지 않음)면 None, 실패가 아니면 False."""
+    """대상 자신의 실패면 True, 키 전체 문제(세지 않음)면 None, 실패가 아니면 False.
+
+    원천 전체의 형식 변경으로 판정한 실패(`SOURCE_WIDE_DRIFT_PREFIX`)도 세지 않는다 — 세면 원천이 고쳐진 뒤에도 그
+    대상이 최대 30일 불리지 않는다. 한 대상에서만 난 drift는 그 대상의 실패로 센다(매일 같은 대상을 다시 부르지 않게).
+    """
     if status != "failed":
         return False
-    if error in KEY_WIDE_FAILURES:
+    if error in KEY_WIDE_FAILURES or is_source_wide_drift_record(error):
         return None
     return True
 
@@ -206,6 +269,8 @@ class PlaceLocationCollectionService:
         summary = {"provider_calls": 0, "bus_locations": 0, "port_locations": 0, "rail_locations": 0, "unmatched": 0,
                    "deferred": 0, "provider_failed": 0, "provider_blocked": 0, "backoff_skipped": 0}
         consecutive_failures = 0
+        #: 이번 실행에서 형식 변경이 난 대상(영수증 endpoint → (영수증 id, 예외)).
+        drift: dict[str, tuple[int, BaseException]] = {}
         try:
             async with self.client_factory(
                 api_key=self.settings.vworld_api_key, timeout=self.settings.api_timeout_seconds,
@@ -287,6 +352,7 @@ class PlaceLocationCollectionService:
                                 parsed = parse_geocode_response(raw).response
                                 if parsed.get("status") not in ("OK", "NOT_FOUND"):
                                     raise RuntimeError("VWorld address lookup failed")
+                                check_vworld_geocode_drift(parsed)
                                 selected = choose_rail_address(parsed, address=query, address_type=address_type,
                                                                province=_province)
                             except VworldNoDataError:
@@ -320,6 +386,7 @@ class PlaceLocationCollectionService:
                             processed = process_search_response(parse_search_response(raw))
                             if processed.status not in ("OK", "NOT_FOUND"):
                                 raise RuntimeError("VWorld search failed")
+                            check_vworld_search_drift(processed)
                         raw_total = (processed.record or {}).get("total") if processed is not None else 0
                         try:
                             count = int(raw_total) if raw_total is not None else None
@@ -356,8 +423,20 @@ class PlaceLocationCollectionService:
                         stored = await session.get(RawApiResponse, receipt.id)
                         assert stored is not None
                         stored.parse_status = "failed"
-                        stored.parse_error = type(exc).__name__
+                        # 키 전체 실패(`KEY_WIDE_FAILURES`)는 하위 클래스여도 기반 이름으로 남겨 대기 분류가 놓치지 않게 한다.
+                        stored.parse_error = (classified_error_name(exc, (VworldAuthError, VworldRateLimitError))
+                                              or run_error_message(exc, secrets=provider_secrets(self.settings)))
                         await session.commit()
+                        if is_schema_drift_error(exc):
+                            # 대상 하나의 drift는 그 대상의 실패다(다음 대상으로 넘어간다, 연속 실패에 세지 않는다).
+                            # 서로 다른 대상 SOURCE_WIDE_DRIFT_TARGETS곳에서 나면 원천 전체로 보고 멈춘다(아래 실행 끝).
+                            drift.setdefault(endpoint, (receipt.id, exc))
+                            summary["deferred"] += 1
+                            summary["provider_failed"] += 1
+                            summary["schema_drift_targets"] = len(drift)
+                            if len(drift) >= SOURCE_WIDE_DRIFT_TARGETS:
+                                break
+                            continue
                         summary["deferred"] += 1
                         summary["provider_failed"] += 1
                         consecutive_failures += 1
@@ -370,6 +449,15 @@ class PlaceLocationCollectionService:
                         await asyncio.sleep(2)
                         continue
                     await asyncio.sleep(self.settings.place_location_request_interval_seconds)
+            if len(drift) >= SOURCE_WIDE_DRIFT_TARGETS:
+                # 원천 전체의 형식 변경: 대상 영수증은 대상 실패 대기에서 빼고(원천이 고쳐지면 다음 실행에 다시 부른다)
+                # 실행은 첫 drift 예외로 실패시킨다(메시지에 사라진 필드).
+                for receipt_id, _exc in drift.values():
+                    stored = await session.get(RawApiResponse, receipt_id)
+                    if stored is not None and not is_source_wide_drift_record(stored.parse_error):
+                        stored.parse_error = SOURCE_WIDE_DRIFT_PREFIX + (stored.parse_error or "")
+                await session.commit()
+                raise next(iter(drift.values()))[1]
             run.status = "partial_success" if summary["deferred"] else "success"
             run.finished_at = now_utc()
             await session.commit()
@@ -380,6 +468,6 @@ class PlaceLocationCollectionService:
             if stored is not None:
                 stored.status = "failed"
                 stored.finished_at = now_utc()
-                stored.error_message = type(exc).__name__
+                stored.error_message = run_error_message(exc, secrets=provider_secrets(self.settings))
                 await session.commit()
             raise

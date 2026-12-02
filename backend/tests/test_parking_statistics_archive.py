@@ -186,7 +186,7 @@ async def test_replayed_old_observation_after_simulated_raw_expiry_cannot_replac
 
 
 def test_archive_job_is_providerless_and_only_its_loading_is_scheduled(monkeypatch):
-    """소유자 결정(2026-11-24): 보관 적재만 주 1회 정기 실행한다. 정리(원본 삭제) 경로는 schedule에도 job에도 없다."""
+    """소유자 결정(2026-11-24): 보관 적재만 정기 실행한다(2026-12-01부터 매일). 정리(원본 삭제) 경로는 schedule에도 job에도 없다."""
     from app.dagster import definitions as module
     from app.services.parking_global_archive import archive_parking_with_coverage
 

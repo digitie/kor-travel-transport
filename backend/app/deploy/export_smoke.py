@@ -35,11 +35,12 @@ TOKEN_ENV = "TRANSPORT_SERVICE_EXPORT_TOKEN"
 TOKEN_HEADER = "x-kor-travel-transport-service-token"
 MIN_TOKEN_LENGTH = 32
 PREFIX = "/v1/service/exports"
-#: Map이 실제로 부르는 T1(limit=1)과 T3 첫 페이지. T3는 준비된 본문이 있으면 handle만 만든다.
+#: Map이 부르는(rest-area-food는 소비 확인 전 — 2026-12-01 첫 성공 뒤 추가) T1(limit=1)과 T3 첫 페이지. T3는 준비된 본문이 있으면 handle만 만든다.
 T1_ROUTES = (
     "/fuel-stations?limit=1",
     "/rest-areas?limit=1",
     "/rest-area-fuel-prices?limit=1",
+    "/rest-area-food?limit=1",
     "/highway-incidents/active",
     "/airports",
 )

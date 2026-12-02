@@ -279,6 +279,8 @@ services:
       PLACES_DEADLINE_SECONDS: "${PLACES_DEADLINE_SECONDS:-25}"
       # slow_request 로그 임계(ms). export 요청은 값과 무관하게 항상 남는다(docs/runbooks/request-timing-logs.md).
       SLOW_REQUEST_THRESHOLD_MS: "${SLOW_REQUEST_THRESHOLD_MS:-1000}"
+      # export 경로의 slow_request 임계(ms). 그 미만 export는 export_request로 남는다.
+      SLOW_EXPORT_THRESHOLD_MS: "${SLOW_EXPORT_THRESHOLD_MS:-5000}"
       PLACES_ADMIN_RESERVED_RUNNING: "${PLACES_ADMIN_RESERVED_RUNNING:-1}"
       PLACES_ADMIN_MAX_WAITING: "${PLACES_ADMIN_MAX_WAITING:-4}"
     depends_on:

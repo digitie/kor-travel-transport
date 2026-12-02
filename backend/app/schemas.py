@@ -1808,6 +1808,174 @@ class FuelPriceHistoryExportPage(BaseModel):
     has_more: bool
 
 
+class ExportFuelStationSummary(BaseModel):
+    """상세 시트 머리용 주유소 요약. 필드 뜻은 주유소 export(`ExportFuelStation`)와 같다."""
+
+    name: str
+    brand_code: str | None = None
+    brand_name: str | None = None
+    is_electronic: bool | None = Field(
+        default=None, description="오피넷 석유 거래상황 전산보고 주유소 표시(KPETRO_DP_YN). 원천에서 확인되지 않으면 null")
+    is_kpetro: bool | None = Field(
+        default=None, description="한국석유관리원(KPETRO) 품질인증 프로그램 협약 표시(오피넷 KPETRO_YN). 원천에서 확인되지 않으면 null")
+
+
+class FuelPriceDistributionExport(BaseModel):
+    """주유소 자연키의 가격 등급·지역 비교·시군구 분포(T4). `distribution`은 공개 가격 분포 응답과 같은 schema다."""
+
+    meta: ServiceExportMeta = Field(description=(
+        "source_collected_at = 계산에 쓴 공개 유가 통계 세대(distribution.generated_at). source_status는 그 세대가 "
+        "24시간을 넘으면 stale. item_count = distribution.station.product_grades 개수"))
+    station_key: str = Field(description="요청한 오피넷 주유소 ID(uni_id)")
+    station: ExportFuelStationSummary = Field(description="같은 주유소 행 조회에서 읽은 요약(전산보고·품질인증 배지 포함)")
+    distribution: FuelPriceDistributionResponse = Field(description=(
+        "공개 GET /v1/transport/fuel/price-distribution?station_id= 와 같은 계산(필터 없음). product_code는 실제로 "
+        "계산한 유종이다"))
+
+
+class AirportFlightsExport(BaseModel):
+    """공항 하루 출도착(service export). `items`는 공개 `/v1/flights/status`와 같은 schema·같은 계산·같은 캐시다."""
+
+    meta: ServiceExportMeta = Field(description=(
+        "source_collected_at = 이 출도착 목록을 제공기관에서 받은 시각(공개 응답 generated_at, 캐시 적중이면 그 캐시의 시각). "
+        "source_status는 200이면 언제나 ok. item_count = 방향 필터 뒤 items 수"))
+    airport_code: str = Field(description="요청한 IATA 공항 코드(대문자)")
+    local_date: date = Field(description="조회한 한국(KST) 날짜")
+    direction: Literal["departure", "arrival"] | None = Field(description="방향 필터. 없으면 전체(방향 미확인 편 포함)")
+    source: str = Field(description="kac_flight_status_gateway(한국공항공사) · incheon_flight_status(인천공항) · sample_*(시험·키 없음)")
+    status: Literal["success", "sample"] = Field(description="sample이면 실제 운항 정보가 아닌 예시다")
+    items: list[FlightStatusItem]
+
+
+class ExportParkingLotTypical(BaseModel):
+    """같은 요일·같은 시(KST) 과거 관측 요약. 공개 `/v1/parking/outlook`(입차 시각 = 지금)과 같은 계산이다."""
+
+    sample_days: int
+    average_available_spaces: float
+    minimum_available_spaces: int
+    maximum_available_spaces: int
+    full_day_ratio: float = Field(description="표본일 중 그 시간대에 만차(잔여 0)가 한 번이라도 있던 날의 비율(%)")
+    capacity: int = Field(description="표본 기간 최대 총면수(참고값)")
+    occupancy_ratio: float = Field(description=(
+        "평소 점유율(%) = 100 × (1 − 평균 잔여 / 지금의 total_spaces). 지금 총면이 0이면 capacity를 분모로 쓴다"))
+
+
+class ExportParkingLot(BaseModel):
+    parking_lot_id: int = Field(description="transport 내부 주차장 id(같은 공항 안에서 안정)")
+    parking_lot_name: str = Field(description="공개 /v1/parking/current의 parking_lot_name과 같은 값")
+    terminal: str | None = None
+    category: str | None = None
+    available_spaces: int
+    total_spaces: int
+    occupied_spaces: int
+    occupancy_ratio: float | None = Field(description="현재 점유율(%). total_spaces가 0이면 null")
+    status_level: str = Field(description="공개 주차 현황과 같은 잔여 등급(full·critical·warning·busy·stable)")
+    congestion_label: str | None = None
+    observed_at: datetime
+    fresh: bool = Field(description="관측이 30분 이내인가. false면 totals·평소 비교에서 빠진다")
+    typical: ExportParkingLotTypical | None = Field(description="같은 요일·시 과거 관측. 없으면 null")
+    comparison: Literal["busier", "usual", "quieter", "insufficient"]
+
+
+class ExportParkingTotals(BaseModel):
+    """신선한(30분 이내) 주차장의 합. 신선한 주차장이 없으면 값이 null이다."""
+
+    lot_count: int
+    available_spaces: int | None
+    total_spaces: int | None
+    occupancy_ratio: float | None
+    observed_at: datetime | None = Field(description="합에 든 관측 중 가장 늦은 시각")
+
+
+class ExportParkingTypicalNow(BaseModel):
+    """지금(KST 요일·시)의 공항 점유율과 지난 몇 주 같은 요일·시의 평소 점유율 비교 — "평소보다 붐빔/여유"."""
+
+    weekday: int = Field(description="0=월 … 6=일 (KST)")
+    hour: int = Field(description="0~23 (KST)")
+    history_days: int
+    minimum_sample_days: int
+    threshold_points: float = Field(description="차이가 이 %p 이상이면 busier, 이 %p 이하(음수)면 quieter")
+    lot_count: int = Field(description="비교에 든 주차장 수(신선한 현재 관측과 표본일 충분한 평소 값이 모두 있는 주차장)")
+    occupancy_ratio: float | None
+    typical_occupancy_ratio: float | None
+    difference_points: float | None = Field(description="occupancy_ratio − typical_occupancy_ratio (%p)")
+    comparison: Literal["busier", "usual", "quieter", "insufficient"]
+    label: str | None = Field(description="평소보다 붐빔 · 평소와 비슷 · 평소보다 여유 (insufficient면 null)")
+
+
+class ExportParkingWeekdayRow(BaseModel):
+    weekday: int
+    weekday_name: str
+    observations: int
+    average_available_spaces: list[float | None] = Field(description="0~23시(KST) 24칸. 관측이 없는 시는 null")
+
+
+class ExportParkingWeekdayHour(BaseModel):
+    """요일×시 평균 잔여면. 공개 `/v1/parking/analytics/by-weekday-hour`(기본 14일, 대시보드 히트맵)와 같은 값이다.
+
+    값은 그 요일·시 **주차장 관측 하나당** 평균 잔여면이다(공항 합계가 아니다). 같은 공항 안의 상대 비교(어느 요일·시가
+    여유로운가)에 쓴다.
+    """
+
+    history_days: int
+    rows: list[ExportParkingWeekdayRow]
+
+
+class AirportParkingExport(BaseModel):
+    """공항 주차 상세(service export). 현재 주차장별 잔여, 평소 대비, 요일×시 패턴을 한 번에 준다."""
+
+    meta: ServiceExportMeta = Field(description=(
+        "source_collected_at = 가장 늦은 주차장 관측 시각. source_status는 그 관측이 30분을 넘으면 stale. "
+        "item_count = lots 수"))
+    airport_code: str
+    airport_name: str
+    totals: ExportParkingTotals
+    lots: list[ExportParkingLot]
+    typical_now: ExportParkingTypicalNow
+    weekday_hour_available: bool = Field(description=(
+        "요일×시 사전집계가 있는가. false면 weekday_hour는 null이다(요청 경로에서 다시 계산하지 않는다)"))
+    weekday_hour: ExportParkingWeekdayHour | None
+
+
+class ExportRailDestinationGroup(BaseModel):
+    """행선지(종착역) 하나의 시간표. 관리 화면 역 상세의 행선지 카드와 같은 묶음이다."""
+
+    destination_name: str | None = Field(description="행선지(종착역) 이름. 원천에 없으면 null")
+    arrival_only: bool = Field(description="모든 행이 도착 시각만 있다(종착 도착 열차)")
+    first_time: str | None = Field(description="이 묶음의 첫 시각(HHMMSS 또는 HH:MM, 원문 표기)")
+    last_time: str | None
+    next_departures: list[RailDepartureItem] = Field(description=(
+        "지금 이후 예정 최대 3개. next_departures_available=false면 언제나 빈 목록"))
+    departures: list[RailDepartureItem] = Field(description="이 행선지의 전체 예정(시각 순)")
+
+
+class RailStationTimetableExport(BaseModel):
+    """도시철도 역 하루 예정 시간표(service export). 공개 `/v1/transport/rail/timetables`와 같은 저장 시간표·같은 계산이다."""
+
+    meta: ServiceExportMeta = Field(description=(
+        "source_collected_at = 시간표 저장 시각(없으면 null). source_status: 저장본이 24시간을 넘었으면 stale, 그 밖은 ok "
+        "(시간표가 없는 이유는 status가 말한다 — 원천 실패가 아니다). item_count = groups 안 departures 합"))
+    identity_key: str = Field(description=(
+        "요청한 철도역 키 identity_key(= /rail-stations export item의 natural_key 값)"))
+    station_name: str
+    line_name: str | None = None
+    service_date: date = Field(description="조회한 한국(KST) 운행 날짜")
+    day_code: Literal["7", "8", "9"] | None = Field(description="KRIC 운행 요일(7 토요일, 8 평일, 9 휴일). 정하지 못하면 null")
+    basis: Literal["calendar", "selected_period", "calendar_unavailable", "overnight_unresolved"] = Field(description=(
+        "calendar = 오늘, 공휴일 달력으로 운행 요일 확인 · selected_period = 오늘이 아닌 날짜, 달력의 운행 요일 · "
+        "calendar_unavailable = 달력 확인 실패 · overnight_unresolved = 0~4시라 전일 연장 여부 미확인"))
+    status: Literal["unlinked", "day_unresolved", "not_collected", "stored"]
+    collection_status: Literal["pending", "stored", "no_data", "error"] | None = None
+    last_attempt_at: datetime | None = None
+    collected_at: datetime | None = None
+    stale: bool = False
+    source_name: str | None = None
+    time_precision: Literal["minute"] | None = None
+    next_departures_available: bool = Field(description=(
+        "다음 열차를 계산했는가(basis=calendar, 저장본 24시간 이내, 최근 수집 정상). false면 전체 시간표만 참고"))
+    groups: list[ExportRailDestinationGroup]
+
+
 class FuelPriceHistoryWindow(BaseModel):
     from_at: datetime
     to_at: datetime

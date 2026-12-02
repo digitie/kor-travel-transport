@@ -25,11 +25,15 @@ map $arg_limit $transport_places_limit {
     ~^[1-9][0-9]*$ 900;
 }
 
-# export 동시 처리 상한(아래 limit_conn). 소비자가 하나라 주소별이 아니라 listener 전체를 한 key로 센다.
+# export 동시 처리 상한(아래 limit_conn). 주소별이 아니라 listener 전체를 한 key로 센다. 몫은 둘이다.
+# - transport_export: Map 일괄 페이지(T1·T2/T3)와 가격 이력(T4, Map 프록시) — Map 순차 paging용.
+# - transport_export_detail: 상세 시트 경로(공항 출도착·주차, 역 시간표, 주유소 가격 분포). PinVi 서버가 시트마다 두 번
+#   부르고 출도착은 제공기관 대기로 최대 약 20초 slot을 잡으므로, Map paging 몫을 굶기지 않게 따로 센다.
 map $server_port $transport_export_slot {
     default export;
 }
 limit_conn_zone $transport_export_slot zone=transport_export:1m;
+limit_conn_zone $transport_export_slot zone=transport_export_detail:1m;
 # 공개 장기 유가 추이 동시 처리 상한. 직접 호출자(HAProxy·NAT 공유)를 주소별로 나누지 않고 listener 전체 한 key로 센다
 # (export map과 따로 둔다 — 한쪽 key를 바꿔도 다른 상한이 바뀌지 않는다).
 # 관리 UI는 관리 BFF가 backend 12302를 직접 부르므로 이 listener를 지나지 않는다. backend 공개 줄 상한(6)은 이 상한(2)과
@@ -176,13 +180,34 @@ server {
         limit_conn transport_export 6;
         limit_conn_status 503;
         error_page 503 = @transport_export_busy;
+
+        # 상세 시트 경로는 별도 몫(transport_export_detail)이다. 정규식은 디코드된 $uri에 맞춘다(역 키의 `|`·한글·`/`).
+        # 중첩 location은 proxy 설정을 물려받지 않으므로 다시 적는다. 접근 허용(allow/deny)은 같은 파일을 다시 넣는다.
+        location ~ ^/v1/service/exports/(airports/[^/]+/(flights|parking)|rail-stations/.+/timetable|fuel-stations/[^/]+/price-distribution)$ {
+            include /etc/nginx/transport-export-allow.conf;
+            limit_except GET { deny all; }
+            proxy_pass http://127.0.0.1:12302;
+            proxy_http_version 1.1;
+            proxy_set_header Host 127.0.0.1;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-Forwarded-For "";
+            proxy_connect_timeout 5s;
+            # backend handler 상한(25초)보다 길게 둬 code 있는 503이 소비자에게 닿게 한다.
+            proxy_read_timeout 60s;
+            # 상세 본문은 작다(주차·시간표 수십 KB, 인천 출도착 하루 gzip 수십~수백 KB). 요청당 512KiB로 묶는다.
+            proxy_buffers 32 16k;
+            proxy_max_temp_file_size 0;
+            limit_conn transport_export_detail 8;
+            limit_conn_status 503;
+            error_page 503 = @transport_export_busy;
+        }
     }
 
     # limit_conn 거절만 받는다(proxy_intercept_errors가 꺼져 있어 backend 503은 그대로 전달된다).
     location @transport_export_busy {
         default_type application/problem+json;
         add_header Retry-After 10 always;
-        return 503 '{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"export 동시 요청 상한(6)을 넘었습니다. Retry-After 뒤 다시 요청하세요.","instance":"$transport_export_instance","code":"EXPORT_BUSY"}';
+        return 503 '{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"export 동시 요청 상한을 넘었습니다. Retry-After 뒤 다시 요청하세요.","instance":"$transport_export_instance","code":"EXPORT_BUSY"}';
     }
 
     # 같은 API의 MCP. 별도 소비자 CIDR로 raw export의 허용 범위를 넓히지 않는다.

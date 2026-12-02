@@ -46,6 +46,7 @@ from app.services.parking_global_archive import archive_parking_with_coverage
 from app.services.flight_status import sanitize_upstream_error
 from app.services.bus_collection import BusReferenceCollectionService
 from app.services.kric_collection import KricTimetableCollectionService
+from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error, mentions_schema_drift
 from app.services.general_rail_collection import GeneralRailCollectionService
 from app.services.general_rail_reference import GeneralRailReferenceCollectionService
 from app.services.kakao_place_locations import KakaoPlaceCollectionService
@@ -213,6 +214,14 @@ def _redacted_failure(error: BaseException, *, allow_retries: bool = False) -> F
     if len(description) > MAX_FAILURE_DESCRIPTION_CHARS:
         description = description[: MAX_FAILURE_DESCRIPTION_CHARS - 3] + "..."
     metadata: dict[str, Any] = {"error_type": error_type}
+    try:
+        if any(is_schema_drift_error(item) for item in _error_chain(error)) or mentions_schema_drift(description):
+            # 원천 형식 변경(라이브러리 `*SchemaDriftError`·transport `SourceSchemaDriftError`). 문장 검사는 사슬을 끊고
+            # 다시 던진 예외(`KRIC collection failed: …`)용이다.
+            metadata.update({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                             "recovery_hint": "CHECK_RESPONSE_CONTRACT"})
+    except Exception:  # noqa: BLE001 — 분류 실패가 가린 Failure를 막지 않는다.
+        pass
     try:
         chain = _error_chain(error)
         frames = traceback.extract_tb(error.__traceback__)
@@ -583,7 +592,10 @@ def _collection_failure_metadata(result: dict[str, Any], scope: str) -> dict[str
     errors = result.get("errors")
     messages = " ".join(item for item in errors if isinstance(item, str)) if isinstance(errors, (list, tuple)) else ""
     code, stage, hint, retryable = "COLLECTION_FAILED", "collection", "CHECK_RUN_DETAIL", False
-    if "empty incident set after one re-fetch" in messages:
+    if mentions_schema_drift(messages):
+        # 라이브러리 형식 변경(`_safe_error`가 `KrexSchemaDriftError[SCHEMA_DRIFT]: …`처럼 표지를 붙인다).
+        code, stage, hint = SOURCE_SCHEMA_DRIFT, "provider_parse", "CHECK_RESPONSE_CONTRACT"
+    elif "empty incident set after one re-fetch" in messages:
         # 상류(KREX 실시간 문자정보)가 돌발 0건을 두 번 돌려줬다. 마지막 정상 집합을 유지한다(INCIDENT-EMPTY-SET-20261124).
         code, stage, hint = "INCIDENT_EMPTY_SET", "provider_parse", "CHECK_RESPONSE_CONTRACT"
     elif "traffic flow response contains invalid records" in messages:
@@ -1222,8 +1234,13 @@ def collect_kric_timetable(context) -> dict[str, Any]:
         settings = _settings()
         result = asyncio.run(_run_with_session(settings, KricTimetableCollectionService(settings).collect))
         if result.get("status") in {"partial", "failed"}:
-            raise Failure(description="도시철도 시간표 일부 조회에 실패했습니다. 정상 저장분은 유지했습니다.",
-                metadata={name: result.get(name, 0) for name in ("stored_snapshot_count", "failed_snapshot_count", "attempted_snapshot_count", "deferred_snapshot_count")},
+            drift = result.get("error_code") == SOURCE_SCHEMA_DRIFT
+            raise Failure(description=("도시철도 시간표 원천 형식이 바뀌어 해당 제공기관을 24시간 멈췄습니다"
+                                       f"({', '.join(result.get('schema_drift_providers', []))}). 정상 저장분은 유지했습니다."
+                                       if drift else "도시철도 시간표 일부 조회에 실패했습니다. 정상 저장분은 유지했습니다."),
+                metadata={**{name: result.get(name, 0) for name in ("stored_snapshot_count", "failed_snapshot_count", "attempted_snapshot_count", "deferred_snapshot_count")},
+                          **({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                              "recovery_hint": "CHECK_RESPONSE_CONTRACT"} if drift else {})},
                 allow_retries=False)
         return result
 
@@ -1235,7 +1252,11 @@ def collect_general_rail_timetable(context) -> dict[str, Any]:
         settings = _settings()
         result = asyncio.run(_run_with_session(settings, GeneralRailCollectionService(settings).collect))
         if result.get("status") == "failed":
-            raise Failure(description="일반철도 시간표 갱신 실패. 이전 정상 저장본은 유지했습니다.", allow_retries=False)
+            raise Failure(description="일반철도 시간표 갱신 실패. 이전 정상 저장본은 유지했습니다.",
+                          metadata=({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                                     "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
+                                    if result.get("error_code") == SOURCE_SCHEMA_DRIFT else {}),
+                          allow_retries=False)
         return result
 
 
@@ -1281,7 +1302,14 @@ def collect_rest_area_fuel_prices(context) -> dict[str, Any]:
 def collect_rest_area_food(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
-        return asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_food))
+        result = asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_food))
+        unmapped = result.get("unmapped_code_count")
+        if unmapped is not None:
+            context.add_output_metadata({"unmapped_code_count": unmapped})
+            if unmapped:
+                # 수집은 성공이다. 표에 없는 원천 코드는 행 raw_item_json._unmapped_codes에 남았다.
+                context.log.warning(f"휴게소 코드 중 매핑 표에 없는 값 {unmapped}건 — 분류·방향·계절 표 확장 필요")
+        return result
 
 
 @job(tags=_job_tags("reference", "rest_area_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
@@ -1460,20 +1488,22 @@ def airport_collection_job() -> None:
     prepare_reference_exports(collect_airport_parking())
 
 
-#: 주차 통계 보관 적재의 정기 실행(소유자 결정 2026-11-24: **적재만** 주 1회 자동, 정리·원본 삭제는 수동 유지 —
-#: `prune_parking_raw`는 계속 항상 거부). 매주 월요일 05:10 KST: 유가 브라우저 수집(00:00 시작, 보통 1~2시간·최대 3.5시간)과
+#: 주차 통계 보관 적재의 정기 실행(소유자 결정 2026-11-24: **적재만** 자동, 정리·원본 삭제는 수동 유지 —
+#: `prune_parking_raw`는 계속 항상 거부). 2026-12-01 소유자 결정으로 주 1회 → **매일**: 첫 주간 run(11-30)이 240초 예산에 약 1.5일만
+#: 적재해 매주 약 5.5일씩 밀렸다. 하루 새 분량은 배치 하나(약 2~3분)라 매일이면 예산 안에서 따라간다. 밀린 분량은 수동 backfill 한 번으로
+#: 따라잡는다(docs/architecture/parking-retention.md). 매일 05:10 KST: 유가 브라우저 수집(00:00 시작, 보통 1~2시간·최대 3.5시간)과
 #: 새벽 기준정보 job(02:30~04:45)이 끝난 뒤다. 늘 도는 것은 5분 공항·고속도로와 매시 정각 KRIC 시간표뿐이다.
-PARKING_ARCHIVE_SCHEDULE_CRON = "10 5 * * 1"
+PARKING_ARCHIVE_SCHEDULE_CRON = "10 5 * * *"
 #: 수동 실행 기본값(예전 동작: 배치 1개, 공항 버킷 144, busy면 바로 끝냄).
 PARKING_ARCHIVE_DEFAULT_BUCKETS = 144
-#: 정기 실행 설정. 하루 공항 수집은 2,016 버킷(공항 14곳 x 10분 144)이라 기본값(144)으로는 한 주 분량의 1/14도 못 한다.
+#: 정기 실행 설정. 하루 공항 수집은 2,016 버킷(공항 14곳 x 10분 144)이라 기본값(144)으로는 하루 분량도 못 한다.
 #: 배치 하나에 하루 범위를 끝내고(`max_buckets=2016` — 같은 하루를 144씩 나누면 배치마다 그날 기존 버킷을 다시 검산한다)
 #: 시간 예산 안에서 배치를 잇는다. busy(같은 lease를 HTTP 수동 수집 등이 쥠)는 짧게 몇 번만 다시 본다.
 PARKING_ARCHIVE_SCHEDULED_CONFIG = {"max_batches": 50, "max_buckets": 2016, "busy_retries": 3, "time_budget_seconds": 240}
 #: 정기 실행의 시간 예산(`time_budget_seconds`): 이 시간이 지나면 새 배치를 시작하지 않는다. 보관 job은 공항 수집과 같은
 #: run group(`parking`, 상한 1)이라 보관 run 동안 공항 run은 Dagster 대기열에서 기다린다 — 보통 5분 수집 한 주기 안에서 끝내
 #: 공항 run은 늦어지기만 한다. 예산은 배치의 **시작**만 막으므로, 배치 하나가 길면 run이 5분을 넘고 그 사이 공항 tick 하나가
-#: coalescing에 합쳐질 수 있다(주 1회 1~2 tick, 첫 run의 `max_batch_seconds`로 확인한다).
+#: coalescing에 합쳐질 수 있다(하루 1~2 tick — 11-30 첫 run의 `max_batch_seconds`는 166초).
 #: 수동 실행 기본값 0 = 예산 없음(실행 상한 `dagster/max_runtime`까지).
 PARKING_ARCHIVE_SCHEDULED_TIME_BUDGET_SECONDS = PARKING_ARCHIVE_SCHEDULED_CONFIG["time_budget_seconds"]
 #: lease 경합(`busy`) 뒤 다시 시도하는 간격(초).
@@ -1612,8 +1642,8 @@ def archive_airport_parking_statistics(context) -> dict[str, Any]:
     context.add_output_metadata({**{key: value for key, value in result.items()
                                     if key in PARKING_ARCHIVE_METADATA_FIELDS}, **totals})
     if max_batches > 1 and totals["stop_reason"] in PARKING_ARCHIVE_BACKLOG_STOPS:
-        # 실패는 아니다(적재한 배치는 commit했다). 남은 보관분이 있다는 것을 부분 완료 태그와 경고로 보인다 — 매주 이러면
-        # 주 1회 예산이 쌓이는 양을 따라가지 못하는 것이다(주기·예산을 다시 정한다, docs/architecture/parking-retention.md).
+        # 실패는 아니다(적재한 배치는 commit했다). 남은 보관분이 있다는 것을 부분 완료 태그와 경고로 보인다 — 매일 이러면
+        # 수동 backfill 전이거나 예산이 쌓이는 양을 따라가지 못하는 것이다(docs/architecture/parking-retention.md).
         context.log.warning(
             f"주차 통계 보관을 {totals['stop_reason']}로 멈췄습니다(배치 {totals['batches']}개, 공항 버킷 "
             f"{totals['total_archived_buckets']}·전국 {totals['total_global_buckets']}, 가장 긴 배치 "
@@ -1893,7 +1923,7 @@ definitions = Definitions(
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=airport_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=1), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=highway_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=3), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=fuel_collection_job, cron_schedule="0 */8 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        # 주차 통계 보관 적재만 주 1회(정리·원본 삭제는 수동). 설정·시각 근거는 `PARKING_ARCHIVE_*` 주석.
+        # 주차 통계 보관 적재만 매일(정리·원본 삭제는 수동). 설정·시각 근거는 `PARKING_ARCHIVE_*` 주석.
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=parking_statistics_archive_job,
                             cron_schedule=PARKING_ARCHIVE_SCHEDULE_CRON, execution_timezone="Asia/Seoul",
                             default_status=DefaultScheduleStatus.RUNNING,

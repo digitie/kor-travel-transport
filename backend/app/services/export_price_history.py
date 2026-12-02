@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import Select, and_, or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +27,9 @@ from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import RETRY_AFTER_SECONDS, SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, ProblemCode
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import FuelPriceSnapshot, FuelStation, TransportCollectionState
-from app.schemas import ExportPriceHistoryItem, FuelPriceHistoryExportPage, FuelStationPriceHistoryResponse, ServiceExportMeta
+from app.schemas import (
+    ExportPriceHistoryItem, FuelPriceHistoryExportPage, ServiceExportMeta,
+)
 from app.services.parking_history_cache import accepts_gzip
 from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE
 
@@ -129,15 +132,16 @@ def _decode_cursor(value: str, key: bytes) -> dict:
 
 
 def _response(
-    page: FuelPriceHistoryExportPage | FuelStationPriceHistoryResponse, request: Request, *, cursor_epoch: int | None,
+    page: BaseModel,
+    request: Request, *, cursor_epoch: int | None,
     cursor_revision: str | None, etag_override: str | None = None,
 ) -> Response:
     payload = page.model_dump(mode="json")
     etag = etag_override
     if etag is None:
         semantic = {**payload, "meta": {k: v for k, v in payload["meta"].items() if k != "generated_at"}}
-        # cursor는 같은 집합/페이지의 다른 발급시각이어도 같은 탐색을 제공한다.
-        semantic.pop("next_cursor")
+        # cursor는 같은 집합/페이지의 다른 발급시각이어도 같은 탐색을 제공한다. 가격 분포 export는 cursor가 없다.
+        semantic.pop("next_cursor", None)
         # TTL보다 먼저 바뀌는 고정 bucket을 ETag에 넣어 304가 만료 cursor만
         # 영구 재사용하게 만들지 않는다. 같은 bucket 안의 cursor는 모두 유효하다.
         semantic["cursor_epoch"] = cursor_epoch
@@ -177,13 +181,15 @@ class PriceHistoryUnavailable(Exception):
 
 @asynccontextmanager
 async def history_statement_deadline(
-    session: AsyncSession, request: Request, *, status_code: int = 503,
+    session: AsyncSession, request: Request, *, status_code: int = 503, label: str = "price history",
+    detail: str = HISTORY_TIMEOUT_DETAIL,
 ) -> AsyncIterator[None]:
     """이력 transaction의 57014(statement_timeout 초과·운영자 취소)를 500이 아닌 `status_code` + Retry-After로 바꾼다.
 
     T4 export는 503이다(Map은 meta 없는 503을 upstream_unavailable로 강등한다). native 지도 상세 경로는 504다.
     화면이 503을 '성공한 수집 이력 없음'으로 안내하므로, 일시적인 조회 지연을 그 문구와 섞지 않는다.
     다른 DB 오류는 그대로 올린다. 실패한 transaction은 바로 rollback해 연결을 반환한다.
+    `label`·`detail`은 같은 처리를 쓰는 다른 T4 경로(가격 분포)가 로그·본문 문장을 자기 것으로 바꾸는 데 쓴다.
     """
     try:
         yield
@@ -192,17 +198,17 @@ async def history_statement_deadline(
         if sqlstate != _QUERY_CANCELED:
             raise
         # SQL·접속 정보가 담길 수 있는 예외 원문은 남기지 않는다.
-        logger.warning("price history query canceled mapped to status=%s sqlstate=%s path=%s",
-                       status_code, sqlstate, request.url.path)
+        logger.warning("%s query canceled mapped to status=%s sqlstate=%s path=%s",
+                       label, status_code, sqlstate, request.url.path)
         await session.rollback()
         if status_code == 503:
             # export(T4) 503은 다른 export 503처럼 code를 싣는다(ADR-013 개정 2026-11-24). native 504는 그대로다.
             raise CodedHTTPException(
-                503, HISTORY_TIMEOUT_DETAIL, code=ProblemCode.EXPORT_QUERY_TIMEOUT,
+                503, detail, code=ProblemCode.EXPORT_QUERY_TIMEOUT,
                 retry_after=HISTORY_TIMEOUT_RETRY_AFTER_SECONDS, headers={"Cache-Control": "private, no-cache"},
             ) from exc
         raise HTTPException(
-            status_code, HISTORY_TIMEOUT_DETAIL,
+            status_code, detail,
             headers={"Retry-After": str(HISTORY_TIMEOUT_RETRY_AFTER_SECONDS), "Cache-Control": "private, no-cache"},
         ) from exc
 

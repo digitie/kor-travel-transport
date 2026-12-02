@@ -192,6 +192,49 @@ receipt의 세 image ID·전체 release·운영 schema·원본 CS CID·복사 �
 [ARM 관리자 번들 수용](../audits/2026-10-19-admin-bundle-acceptance.md)을 따른다.
 ADR accepted 여부는 별도 증거 정산 후 표시한다.
 
+## Odroid 배포 전후 Transport pause·drain·restore(T-DEPLOY-02, 2026-11-30)
+
+Manager `apply-core-candidate transport`는 receipt의 `instigators`와 비교해 Transport schedule·sensor가 모두 STOPPED이고
+나머지 테넌트는 그대로인지, Transport active run(`NOT_STARTED`·`QUEUED`·`STARTING`·`STARTED`·`CANCELING`, 출처 불명 포함)과
+code-server worker가 0인지 **검사만** 한다(교체 전과 새 code-server 기동 뒤 두 번). 멈추고 되돌리는 일은 배포 담당이
+[`scripts/dagster-transport-quiesce.py`](../../scripts/dagster-transport-quiesce.py)로 한다(소유자 결정 2026-11-30).
+운영 호스트에서 `digitie`로(빌드 폴더 0700·`docker exec` 필요, 권한을 넓히지 않는다) `python3`(표준 라이브러리)로 돌리고 공용
+webserver loopback GraphQL(`127.0.0.1:11002`)만 쓴다. 공용 daemon은 RUNNING 그대로 둔다. 스크립트는 승인된 release source
+clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을 쓴다.
+
+**쓸 수 있는 조건**: 새 release의 Transport schedule·sensor **집합이 운영과 같아야** 한다. Manager 사후 검사는 receipt와 키 집합을
+그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
+시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
+
+```bash
+SRC=<승인된 release source clone>
+S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
+ls /mnt/media/kor-travel/build/transport/quiesce-*.json   # 앞선 배포가 남긴 snapshot이 있으면 그것으로 restore부터
+python3 "$SRC/scripts/dagster-transport-quiesce.py" status
+python3 "$SRC/scripts/dagster-transport-quiesce.py" snapshot --out "$S"   # 원래 상태. $S 경로를 배포 기록에 바로 적는다
+python3 "$SRC/scripts/dagster-transport-quiesce.py" pause --snapshot "$S"
+python3 "$SRC/scripts/dagster-transport-quiesce.py" drain --snapshot "$S"  # 기본 상한 1800초, 15초 간격
+#   receipt의 instigators 값: python3 -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["instigators"]))' "$S"
+#   apply-core-candidate --dry-run → --confirm
+python3 "$SRC/scripts/dagster-transport-quiesce.py" restore --snapshot "$S"
+```
+
+- `snapshot`은 이미 파일이 있거나, STOPPED인 Transport instigator가 하나라도 있으면 거절한다. 명시 STOPPED는 앞선 배포의
+  pause 잔재일 수 있고(새 snapshot이 그것을 원래 상태로 굳힌다), 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돌기
+  시작한다. 의도한 정지임을 확인했을 때만 `--allow-stopped`.
+- `pause`는 snapshot 뒤 다른 테넌트나 Transport 상태가 바뀌었으면 아무것도 바꾸지 않고 멈춘다(Manager 검사도 거절한다).
+  일부만 멈춘 뒤 다시 실행해도 된다. 끝나면 다시 읽어 기대 상태인지 확인한다.
+- `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —
+  원인을 본 뒤 다시 `drain`하거나 배포를 접고 `restore`한다. QUEUED run도 기다린다(공용 daemon이 꺼내 실행하고 끝낸다).
+- `restore`는 원래 코드 기본값을 따르던 instigator는 reset으로 기본값 추종에 돌리고, 명시 RUNNING은 start, 명시 STOPPED는 그대로
+  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고
+  2로 끝난다. 다시 실행해도 안전하다.
+- **실패 처리**: `--confirm`까지 간 apply는 성공이든 rollback이든 끝난 뒤 반드시 `restore`한다. Manager가
+  `rollbackDeferredForQuiet=true`로 rollback을 미뤘으면 run·worker가 스스로 끝나 rollback이 마무리될 때까지 pause를 유지하고,
+  그 뒤 `restore`한다. 배포를 시작하지 않고 접을 때도 `restore`한다.
+- `check`는 Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과, 2 오류).
+- snapshot 파일에는 비밀이 없다(instigator 이름·상태). 배포 기록과 함께 두고 git에는 넣지 않는다.
+
 ## Odroid Transport Dagster compute 로그 보존
 
 Odroid의 `transport.override.yml`은 `dagster-code-server`에만 기존 Docker local 볼륨
@@ -321,7 +364,7 @@ Manager 자동 warm의 결과가 `clean: true`면 이 수동 절차는 필요 �
    bus·parking/current는 5분 공항 수집의 준비가 맡는다. 전체 예산은 120초이고 준비 뒤 제한 정리도 한다. stdout은 종류별
    결과 JSON 한 줄(kind·status·duration_ms·error_type·sqlstate)이며 DSN·토큰은 없다.
 2. **loopback smoke+warm** — backend 컨테이너 안에서 `python -I -B -m app.deploy.export_smoke --port <API 포트>`가
-   T1 다섯 종(`limit=1`)과 `TRANSPORT_MAP_CURRENT_ENABLED`일 때 rail·ferry 첫 페이지를 한 번씩 부른다. `-B`는 런타임처럼
+   T1 여섯 종(`limit=1`, rest-area-food는 2026-12-01 운영 성공 확인 뒤 추가)과 `TRANSPORT_MAP_CURRENT_ENABLED`일 때 rail·ferry 첫 페이지를 한 번씩 부른다. `-B`는 런타임처럼
    pyc를 쓰지 않게 한다. 운영 backend는 host network로 `PUBLIC_API_PORT`에서 들으므로 컨테이너 안 127.0.0.1:<그 포트>가
    서빙 프로세스다. bridge network compose라면 `--api-port 8000`을 넘긴다. 토큰은 컨테이너 env
    (`TRANSPORT_SERVICE_EXPORT_TOKEN`)에서만 읽고 argv·출력에 넣지 않는다. 출력은 경로·상태·(2xx가 아니면) problem
@@ -919,7 +962,12 @@ docker compose up -d
 - 프론트엔드: [http://localhost:3000](http://localhost:3000)
 - 백엔드 문서: [http://localhost:8000/docs](http://localhost:8000/docs)
 
-## odroid 배포 계획(ADR-014 proposed, 미구현)
+## odroid 배포 계획(ADR-014 — 2026-10-13 최초 전환 계획, 이력)
+
+> **이력 절.** ADR-014는 accepted(2026-10-19 운영 수용)이고 아래는 최초 전환 때의 계획이다. 현재 절차는 위
+> "현재 Odroid 정본"·"T-TRN-01 source 배포 계약" 절과 [Manager 대조](../audits/2026-10-19-manager-contract-alignment.md)가 정본이다
+> (특히 아래의 odroid `ensure dagster`는 현재 Manager `dagster-plane converge`로 대체됐다). 아래의 B1~B11·결정 번호는
+> [ADR-014 설계 원문](../audits/2026-10-13-odroid-transition-design.md)의 것이다.
 
 [ADR-014](../adr/014-odroid-host-and-deploy-host-flag.md)·Manager ADR-58(proposed)에 따라 transport 스택 전체
 (backend·frontend·code-server·transport-admin·gateway, 그리고 odroid 로컬 PG `kor_travel_transport`·RustFS·공용 plane)를
@@ -971,7 +1019,7 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
    유일한 수집 프로세스; backend·frontend는 아직 둔다) → n150 `ensure dagster`(plane 재생성, map/pinvi/conc tick 공백 ≈2 min) →
    odroid Manager 같은 sha 재설치 → odroid root `.env` workspace digest 갱신 → `ktdctl targets validate` → **odroid `ensure dagster`**
    (플립 PR workspace 반영 — webserver가 location `kor-travel-transport`를 **load error 상태로 싣는다**; code-server는 아직 없다.
-   ADR-014 결정 10·B10: 원격 배포 단계는 webserver workspace에 이 location이 없으면(`absent`) `scripts/deploy-server14-remote.sh:222-226`에서
+   ADR-014 결정 10·[B10](../audits/2026-10-13-odroid-transition-design.md#컨텍스트): 원격 배포 단계는 webserver workspace에 이 location이 없으면(`absent`) `scripts/deploy-server14-remote.sh:222-226`에서
    exit 2이므로 이 단계가 4b보다 **앞**이어야 한다. Manager §9.2 ②는 아직 이 순서를 적지 않았다 — Manager 쪽 전달 사항, T-TRN-04 대조).
    효과: odroid `curl 127.0.0.1:11002/graphql`의 workspace에 `kor-travel-transport` 항목이 있고 typename이 `RepositoryLocation`이
    아닌 load error(`PythonError` 류)다 — T-TRN-01이 첫 배포에서 그 값을 기록한다.
@@ -988,9 +1036,10 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
    `.env.prod`를 호출 사용자(digitie)가 읽을 수 있음 ∧ 이미지 dagster 버전 == odroid plane 버전(기존 검사 그대로) ∧ odroid webserver
    workspace에 location 있음(4a 마지막 단계의 결과 — 기존 가드 `remote.sh:222-226` 그대로). 이어서 fresh `migrate`(Alembic head) →
    backend·frontend·code-server 기동 → webserver가 code-server를 다시 로드해 `RepositoryLocation`(`wait_location_loaded`, 최대 3분 —
-   ADR-014 결정 10 전제 ②; 안 되면 odroid `ensure dagster` 1회로 webserver 재생성 뒤 재시도) → 운영 UI 배포. **첫 빌드 직후 Opinet
+   ADR-014 결정 10 전제 ②; 당시 계획은 안 되면 odroid `ensure dagster` 1회로 webserver 재생성 뒤 재시도 — 현재는 Manager
+   `dagster-plane converge`, [Manager 대조](../audits/2026-10-19-manager-contract-alignment.md)) → 운영 UI 배포. **첫 빌드 직후 Opinet
    Chromium headless smoke 1회(arm64)** — 실패면 `.env.prod`에 `OPINET_BROWSER_ENABLED=false`를 두고 진행한다(유가만 비활성;
-   `TRANSPORT_COLLECTION_ENABLED=false`는 고속도로 수집까지 끄므로 쓰지 않는다 — ADR-014 결정 7·B9).
+   `TRANSPORT_COLLECTION_ENABLED=false`는 고속도로 수집까지 끄므로 쓰지 않는다 — ADR-014 결정 7·[B9](../audits/2026-10-13-odroid-transition-design.md#컨텍스트)).
 3. **참조 로드(쿼터 창)**: fresh DB이므로 KRIC 시간표(≤500회/48 h — `.env.server14.example:55-57`), 해상 기준정보(3일마다 03:00,
    run당 data.go.kr 요청 3건 — `backend/app/dagster/definitions.py:599`, `docs/architecture/shared-db-dagster.md` 수집 일정 표),
    휴게소 기준정보·유가(ADR-013), Opinet 유가(8시간 주기; 4b의 Chromium smoke가 통과한 경우만)가 각 schedule의 다음 tick에서
@@ -1036,7 +1085,7 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
       ≥1회 포함 창에서 OOM-kill 0.
 - [ ] `pr2` 404/제거(소유자 §14-2 미결 — ADR-014 가정).
 - [ ] legacy 자산 삭제 조건(T-TRN-03b): 위 게이트 전부 초록 — 그 전까지 `docker-compose.odroid.yml`·`deploy/odroid/*`·
-      `scripts/deploy-odroid.ps1`·`scripts/odroid-status.ps1`(ADR-014 결정 6의 집합 M; 그중 fail-closed 마커는
+      `scripts/deploy-odroid.ps1`·`scripts/odroid-status.ps1`(ADR-014 결정 6의 [집합 M](../audits/2026-10-13-odroid-transition-design.md#결정); 그중 fail-closed 마커는
       `docker-compose.odroid.yml`·`deploy/odroid/remote-deploy.sh`·`scripts/deploy-odroid.ps1` 셋)는 그대로 둔다. (13번 금지 **문구**는
       이와 달리 4b **전**에 T-TRN-03a가 교체한다 — 소유자 §14-2 결정 직후.)
 
@@ -1138,7 +1187,7 @@ DATA_GO_KR_SERVICE_KEY=...
 포트 메모:
 
 - 현재 ODROID에서는 `8000` 포트를 Portainer가 사용 중이다. (과거 기록 — 2026-10-13 실측에서는 8000이 `parking-radar` uvicorn
-  404이고 Portainer는 9443이다; ADR-014 B7.)
+  404이고 Portainer는 9443이다; ADR-014 [B7](../audits/2026-10-13-odroid-transition-design.md#컨텍스트).)
 - 따라서 `parking-radar` 백엔드는 `18000` 포트를 기본값으로 사용한다.
 - 프론트는 기본적으로 같은 origin의 `/api/backend`를 호출하고, Next.js 서버가 Docker 내부의 `BACKEND_INTERNAL_URL`로 프록시한다.
 - 기존 13번 외부 서비스 주소는 `https://pr2.digitie.mywire.org/`를 기준으로 한다.

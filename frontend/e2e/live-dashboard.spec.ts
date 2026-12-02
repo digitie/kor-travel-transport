@@ -95,23 +95,35 @@ test.describe("live parking-radar dashboard", () => {
     expect(collectorPayload.scheduler_enabled).toBe(true);
     expect(collectorPayload.collect_interval_seconds).toBe(300);
     expect(collectorPayload.effective_collect_interval_seconds).toBe(180);
-    expect(collectorPayload.last_run?.status).toBe("success");
+    // 5분 공항 run(약 3~4분)과 검사 시점이 겹치면 마지막 실행은 정상적으로 진행 중이다. 격리만 있는 `partial_success`
+    // (#263·#269)도 정상 종료로 받는다(2026-12-01 소유자 결정). 진행 중이면 나이를 시작 시각으로 잰다.
+    const lastRunStatus = collectorPayload.last_run?.status;
+    expect(["success", "partial_success", "running"]).toContain(lastRunStatus);
     expect(collectorPayload.last_run?.trigger).toBe("dagster_airport");
-    expect(collectorPayload.last_run?.raw_response_count).toBeGreaterThan(0);
+    if (lastRunStatus !== "running") {
+      expect(collectorPayload.last_run?.raw_response_count).toBeGreaterThan(0);
+    }
     const lastRunFinishedAt = Date.parse(
-      collectorPayload.last_run?.finished_at,
+      lastRunStatus === "running"
+        ? collectorPayload.last_run?.started_at
+        : collectorPayload.last_run?.finished_at,
     );
     expect(Number.isFinite(lastRunFinishedAt)).toBe(true);
     const lastRunAge = Date.now() - lastRunFinishedAt;
     expect(lastRunAge).toBeGreaterThanOrEqual(0);
-    expect(lastRunAge).toBeLessThanOrEqual(300_000);
+    // 공항 schedule은 5분이지만 run 약 3~4분과 공용 Dagster 대기열 때문에 tick이 합쳐져 운영 관측 나이가 평소 2~12분이고,
+    // 유가 수집(KST 00·08·16시 시작)과 겹치면 공항 run이 약 8분·대기 약 6분으로 늘어 약 18분까지 간다(2026-12-01 운영 실측).
+    // 2026-12-01 소유자 결정: 5분 목표 대신 운영 실측에 맞춘 20분. 매일 05:10 KST 주차 보관 run(대기 + 배치 수 분)과 수동 backfill
+    // 중에는 공항 run이 더 기다려 이 상한을 넘을 수 있다 — 그 창의 실패는 수집 고장으로 읽지 않는다.
+    const AIRPORT_FRESHNESS_MS = 1_200_000;
+    expect(lastRunAge).toBeLessThanOrEqual(AIRPORT_FRESHNESS_MS);
     const latestObservedAt = Date.parse(
       collectorPayload.latest_snapshot_observed_at,
     );
     expect(Number.isFinite(latestObservedAt)).toBe(true);
     const latestAge = Date.now() - latestObservedAt;
     expect(latestAge).toBeGreaterThanOrEqual(0);
-    expect(latestAge).toBeLessThanOrEqual(300_000);
+    expect(latestAge).toBeLessThanOrEqual(AIRPORT_FRESHNESS_MS);
 
     const airportSelect = page.getByRole("combobox", { name: "공항 선택" });
     await expect
@@ -227,14 +239,16 @@ test.describe("live parking-radar dashboard", () => {
       expect(status.last_run?.trigger).toMatch(/^transport_dagster_(highway|fuel)$/);
       // 5분 주기 작업과 검사 시점이 겹치면 가장 최근 실행은 정상적으로 진행 중이다.
       // 오래 멈춘 실행은 아래 시작 시각 검증으로 계속 실패 처리한다.
-      expect(["success", "running"]).toContain(status.last_run?.status);
-      expect(status.last_run?.error ?? null).toBeNull();
+      // `partial_success`(격리·일부 원천 실패, 저장분 있음 — #263·#269)는 정상 종료로 받는다(2026-12-01 소유자 결정).
+      // 이 상태는 항상 오류 문구를 가지므로 오류 없음은 success·running에만 요구한다.
+      expect(["success", "running", "partial_success"]).toContain(status.last_run?.status);
+      if (status.last_run?.status !== "partial_success") expect(status.last_run?.error ?? null).toBeNull();
       const latestHighwayRun = status.recent_runs.find(
         (run: { trigger: string }) => run.trigger === "transport_dagster_highway",
       );
       expect(latestHighwayRun, "최근 고속도로 수집 실행이 없음").toBeTruthy();
-      expect(["success", "running"], "최근 고속도로 수집 실패").toContain(latestHighwayRun.status);
-      expect(latestHighwayRun.error ?? null).toBeNull();
+      expect(["success", "running", "partial_success"], "최근 고속도로 수집 실패").toContain(latestHighwayRun.status);
+      if (latestHighwayRun.status !== "partial_success") expect(latestHighwayRun.error ?? null).toBeNull();
       expect(Array.isArray(status.running_runs)).toBe(true);
       // 최근 10건 밖으로 밀린 고아 실행도 별도 활성 목록에서 확인한다.
       expect(status.running_run_count).toBe(status.running_runs.length);
@@ -281,8 +295,8 @@ test.describe("live parking-radar dashboard", () => {
       }
     }).toPass({ timeout: 120_000, intervals: [2_000, 5_000] });
 
-    // 고속도로 작업은 정상 상한이 짧다. 처음 관측한 각 실행이 실제 success로
-    // 끝나야 한다. 정상 유가 작업은 최대 2시간이므로 여기서 강제 종료를 기다리지 않는다.
+    // 고속도로 작업은 정상 상한이 짧다. 처음 관측한 각 실행이 실패 없이 끝나야 한다 — 격리·일부 원천 실패로 저장분이 있는
+    // `partial_success`(#263·#269)는 정상 종료로 받는다(2026-12-01 소유자 결정). 정상 유가 작업은 최대 2시간이므로 여기서 강제 종료를 기다리지 않는다.
     if (runningHighwayRunIds.length > 0) {
       await expect(async () => {
         const response = await getJsonWithTransientRetry(page.request, "/api/backend/v1/transport/collector-status");
@@ -291,7 +305,7 @@ test.describe("live parking-radar dashboard", () => {
         for (const id of runningHighwayRunIds) {
           const run = status.recent_runs.find((item: { id: number }) => item.id === id);
           expect(run, `수집 실행 ${id}이 완료 전 목록에서 사라짐`).toBeTruthy();
-          expect(run.status, `수집 실행 ${id}이 정상 종료되지 않음`).toBe("success");
+          expect(["success", "partial_success"], `수집 실행 ${id}이 정상 종료되지 않음`).toContain(run.status);
         }
       }).toPass({ timeout: 900_000, intervals: [5_000] });
     }

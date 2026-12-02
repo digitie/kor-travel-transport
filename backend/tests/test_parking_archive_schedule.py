@@ -1,6 +1,6 @@
-"""주차 통계 보관 적재의 주 1회 정기 실행(PARKING-ARCHIVE-WEEKLY-20261124).
+"""주차 통계 보관 적재의 정기 실행(PARKING-ARCHIVE-WEEKLY-20261124 → 2026-12-01 매일).
 
-소유자 결정(2026-11-24): `parking_statistics_archive_job`은 **적재만** 주 1회 자동으로 돌린다. 정리(원본 삭제)는 수동 유지 —
+소유자 결정(2026-11-24, 2026-12-01 주기 변경): `parking_statistics_archive_job`은 **적재만** 매일 자동으로 돌린다. 정리(원본 삭제)는 수동 유지 —
 `prune_parking_raw`는 계속 항상 거부한다. 수집 감사(Map `docs/reports/2026-11-23-collection-failure-audit.md` §2.2)의
 "코드에 있으나 40일간 실행 0" 후속.
 """
@@ -27,7 +27,7 @@ OP = "archive_airport_parking_statistics"
 SCHEDULED = {"ops": {OP: {"config": dict(module.PARKING_ARCHIVE_SCHEDULED_CONFIG)}}}
 
 
-def test_weekly_schedule_runs_the_scheduled_config_at_low_load_dawn() -> None:
+def test_daily_schedule_runs_the_scheduled_config_at_low_load_dawn() -> None:
     schedule = module.definitions.get_schedule_def("parking_statistics_archive_job_schedule")
     assert schedule.job.name == "parking_statistics_archive_job"
     assert schedule.execution_timezone == "Asia/Seoul"
@@ -35,9 +35,9 @@ def test_weekly_schedule_runs_the_scheduled_config_at_low_load_dawn() -> None:
     start = datetime(2026, 11, 23, tzinfo=KST)  # 월요일
     ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, "Asia/Seoul")
     first, second = next(ticks), next(ticks)
-    # 주 1회, KST 새벽(유가 00:00 시작·최대 3.5시간, 새벽 기준정보 02:30~04:45가 끝난 뒤).
-    assert (second - first).days == 7
-    assert first.weekday() == 0 and (first.hour, first.minute) == (5, 10)
+    # 매일(2026-12-01 소유자 결정), KST 새벽(유가 00:00 시작·최대 3.5시간, 새벽 기준정보 02:30~04:45가 끝난 뒤).
+    assert (second - first).days == 1
+    assert (first.hour, first.minute) == (5, 10) and (second.hour, second.minute) == (5, 10)
     # 같은 시각에 시작하는 다른 transport schedule이 없다(5분 공항·고속도로, 매시 정각 KRIC는 늘 돈다).
     others = [s for s in module.definitions.schedules if s.name != schedule.name]
     tick = datetime(2026, 11, 23, 5, 10, tzinfo=KST)

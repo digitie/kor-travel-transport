@@ -224,9 +224,40 @@ def test_slow_request_threshold_setting_reaches_the_middleware(monkeypatch):
     assert settings.slow_request_threshold_ms == 250
     app = create_app(settings)
     middleware = next(item for item in app.user_middleware if item.cls is read_timing.ReadTimingMiddleware)
-    assert middleware.kwargs == {"slow_threshold_ms": 250}
+    assert middleware.kwargs == {"slow_threshold_ms": 250, "slow_export_threshold_ms": 5000}
     assert Settings.model_fields["slow_request_threshold_ms"].default == 1000
+    monkeypatch.setenv("SLOW_EXPORT_THRESHOLD_MS", "7000")
+    exported = Settings(_env_file=None, database_url="sqlite+aiosqlite:///:memory:")
+    assert exported.slow_export_threshold_ms == 7000
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, slow_export_threshold_ms=-1)
+    with pytest.raises(ValueError):
+        read_timing.ReadTimingMiddleware(None, slow_export_threshold_ms=-1)
     with pytest.raises(ValueError):
         Settings(_env_file=None, slow_request_threshold_ms=-1)
     with pytest.raises(ValueError):
         read_timing.ReadTimingMiddleware(None, slow_threshold_ms=-1)
+
+
+async def test_export_uses_its_own_slow_threshold(caplog, monkeypatch):
+    """export는 쪽당 수백 행을 내는 배치 읽기라 화면 기준(1초)이 아니라 export 기준으로 `slow_request`를 정한다."""
+    async def endpoint(scope, receive, send):
+        await Response("ok")(scope, receive, send)
+
+    clock = iter([0.0, 2.0, 2.0, 2.0])  # 시작 0초, 끝 2초(화면 기준 1초는 넘고 export 기준 5초는 못 넘는다)
+    monkeypatch.setattr(read_timing, "perf_counter", lambda: next(clock, 2.0))
+    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+        await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/service/exports/fuel-stations"})
+    assert _fields(caplog)[0] == "export_request"
+
+    caplog.clear()
+    clock = iter([0.0, 2.0, 2.0, 2.0])
+    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+        await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/transport/features/places"})
+    assert _fields(caplog)[0] == "slow_request"
+
+    caplog.clear()
+    clock = iter([0.0, 6.0, 6.0, 6.0])
+    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+        await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/service/exports/fuel-stations"})
+    assert _fields(caplog)[0] == "slow_request"

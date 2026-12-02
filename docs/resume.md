@@ -1,3 +1,8 @@
+## 2026-11-28 — Common 0.2.8·Python dev3 반영
+
+- 공개·관리 UI의 Common 배포 산출물과 백엔드 Common 핀을 맞췄다. 관리 Dagster 실행 상세는 공통 오류 로그 필터를 사용하고 기존 처리 내역 조회와 취소·재시도 계약을 유지한다.
+- 다음 작업은 운영 배포 전 사용자 일정 확인 및 별도 배포 검증이다.
+
 ## 2026-11-28 — 개인 유가 플러그인 VWorld 지도
 
 웹 루트의 목록 전용 연결 누락을 수정하고 공식 AppBridge로 같은 위젯을 연결했다. fuel과 동일한 maplibre-vworld-react로 교체해 실제 PC/모바일 VWorld 지도·반경·가격 마커를 확인했다. WSL/Docker 집중검증·독립 재확인 완료, Native CI/이미지 적용과 Site 게시 결과는 별도다. [원인·검증·범위](reports/2026-11-28-fuel-plugin-vworld-map.md). Transport 운영 변경0.
@@ -5,6 +10,90 @@
 ## 2026-11-28 — 주변 유가 MCP Apps UI와 주유소 공유
 
 네 유종 UI(등유 제외), 위치 동의·반경·가격/거리 정렬·지도/목록·지역 비교와 목적지 링크·공유를 구현했다. 로그인 없는 주유소 상세는 기존 fuel web의 고정 BFF 읽기와 저장 행 검증을 사용한다. 마이현대는 OS 장소 공유이며 차량 API·임의 deep link는 없고 실제 앱 수신은 미검증이다. WSL/Docker 집중시험과 두 독립 리뷰 수정·재확인, n150 PC/모바일 캡처를 마쳤다. [계약·검증·제한](reports/2026-11-28-fuel-mcp-app-ui.md). 다음은 최종 CI·소스 머지와 기존 개인 플러그인 게시 정산이다. Transport 운영 이미지·DB·수집·환경은 바꾸지 않았다.
+
+## 현재 상태 — 2026-12-02 공휴일을 kasi `holiday_month()`로만 조회
+
+- transport 자체 공휴일 파서를 지우고 kasi `holiday_month()`(kasi main `132ff7c2`, main 핀과 같음)를 쓴다(PR #325
+  `refactor/holidays-via-kasi`). migration·API 계약·frontend 없음.
+- 다음 한 작업: PR #325 적대 리뷰 2인·머지 → backend·code-server 이미지 배포(배포는 별도 지시).
+
+## 현재 상태 — 2026-12-02 원천 형식 변경(schema drift) 감지
+
+- transport가 직접 읽는 VWorld 응답 키 검사, SDK 모델 → DB 매핑의 조용한 null 제거(KRIC 시간표 실패, 휴게소 미매핑 코드는 표시·집계), 수집 실행 기록에
+  라이브러리 `*SchemaDriftError` 메시지. migration·API·frontend 없음. **PR 열림**(`fix/parser-schema-drift`).
+- 다음 한 작업: PR CI·리뷰 → 머지. 라이브러리별 drift PR이 머지되면 핀 올림 때 수집 실패 메시지 확인.
+
+## 현재 상태 — 2026-12-02 공항 상세·도시철도 역 시간표 service export
+
+- `/v1/service/exports/airports/{iata}/flights`·`/airports/{iata}/parking`·`/rail-stations/{identity_key}/timetable`. 첫 소비자
+  PinVi 서버(직접). 계약 [service-airport-detail.md](service-airport-detail.md)·[service-rail-station-detail.md](service-rail-station-detail.md).
+  migration·frontend 없음. **PR #323 열림**(`feat/airport-rail-detail-exports`). 적대 리뷰 2인 APPROVE_WITH_CHANGES 반영 커밋:
+  gateway 상세 시트 몫(`transport_export_detail` 8, 중첩 location — Map paging 몫 6과 분리), 요일×시는 사전집계만(없으면 null),
+  비행편 single-flight를 서비스로 옮겨 공개 경로와 공유·오늘 아닌 날짜 30분 캐시·예상 밖 예외 503·종료 때 취소, 역은 membership 확인.
+- 다음 한 작업: PR #323 CI·머지 → backend 이미지 + API gateway(12301 template) 배포 → PinVi 서버 호출(allowlist·토큰 배포는 운영).
+
+## 현재 상태 — 2026-12-02 Map용 주유소 가격 등급·지역 비교 export
+
+- `/v1/service/exports/fuel-stations/{station_key}/price-distribution`(T4, 주유소 요약 포함). 첫 소비자 PinVi 서버(직접).
+  계약 [service-fuel-station-detail.md](service-fuel-station-detail.md)(PinVi 직접 호출 포함). migration·gateway(접두어 location 그대로)·frontend 없음.
+- 다음 한 작업: PR #322 CI·머지 → backend 이미지 배포 → PinVi 서버 호출(allowlist·토큰 배포는 운영, 호출 구현은 PinVi 소유).
+
+## 현재 상태 — 2026-12-01 주차 보관 적재 매일 실행
+
+- 배포(Codex 담당): code-server 이미지(`parking_statistics_archive_job_schedule` cron만 바뀜, instigator 집합은 같아 T-DEPLOY-02 절차 사용 가능).
+  migration·backend API·gateway·frontend 없음.
+- 배포 뒤 운영 담당: 새벽에 1회 수동 backfill(`parking-retention.md` "1회 수동 backfill"). tasks.md PARKING-ARCHIVE-BACKFILL-20261201.
+
+## 현재 상태 — 2026-12-01 배포 뒤 확인 1차
+
+- 읽기 전용 확인으로 3개 완료(FUEL-PRUNE-BACKLOG·RECOVERY-SENSOR-STALL·FUEL-HISTORY-P2-VERIFY), 나머지는 중간 결과를 tasks.md에 적었다.
+- 배포(Codex 담당): backend 이미지만 — `export_smoke.py` T1에 `/rest-area-food`가 들어간다. 휴게소 먹거리 수집이 실패·stale이면 이 경로가
+  503이고 smoke가 T1 미가용(5) 경고를 낸다(배포 성공·롤백과 무관). migration·gateway·frontend 없음.
+- 소유자 결정 2건 반영(PARKING-ARCHIVE 매일, LIVE-E2E 신선도 20분·`partial_success` 수용 — #320).
+- 다음 한 작업: 12-05 COLLECTION-STATE-LOCK·DAGSTER-RUNTIME-PRIORITY 1주 재확인, P1 MAP-CALL-BASELINE·DASHBOARD-STATS-OFFLOAD 측정.
+
+## 현재 상태 — 2026-11-30 배포 전후 pause·drain·restore 스크립트(T-DEPLOY-02)
+
+- 배포 담당은 Odroid 배포 때 `scripts/dagster-transport-quiesce.py` snapshot→pause→drain→apply→restore를 쓴다(`deployment.md`).
+  snapshot의 `instigators`가 Manager receipt 값이다. 첫 실사용 결과는 T-DEPLOY-02-FIRST-USE로 받는다.
+- 관리자 UI 비밀번호는 바꾸지 않는다(소유자 위험 수용, T-SEC-UIPW-01 종료). 이 절차는 release의 instigator 집합이 운영과 같을 때만 쓴다.
+
+## 현재 상태 — 2026-11-30 DEPLOY-COMPOSE-DRIFT 해소
+
+- 08:58 UTC 재배포(frontend는 재생성 없이 상한만) 뒤 운영 컨테이너 메모리 상한(512m·2560m·384m)과 빠졌던 환경 키 8개가 main과 같다. 호스트 앱 폴더 compose도 main과
+  같다. 재생성은 계속 Manager stdin 렌더(`config_files=-`)라 런북 금지는 "Manager 경로가 기본"으로 완화했다(`.release-sha`만 10-27 값).
+- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW 소비자 쪽 후속(Map 저장소), 하루 뒤 fuel-stations `slow_request` 비율 재확인.
+
+## 현재 상태 — 2026-11-30 export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
+
+- backend `ReadTimingMiddleware`: `/v1/service/exports/*`는 `SLOW_EXPORT_THRESHOLD_MS`(기본 5000) 이상만 `slow_request`. 화면 경로는 1000 그대로.
+- 배포(Codex 담당): backend 이미지와 `docker-compose.shared.yml` 동기화(`deploy-prod.sh` 소스 동기화 포함). 운영 `.env.prod`에 값이 없어도
+  기본 5000이 쓰인다. 값을 바꾸려면 새 compose가 호스트에 있어야 env가 컨테이너에 닿는다. migration·gateway·frontend 없음.
+- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW의 소비자 쪽 후속(Map으로 추정, 수집 세대가 바뀔 때만 전수 — 수집 시각 대조 미확인).
+
+## 현재 상태 — 2026-11-29 FUEL-HISTORY-VERIFY 완료
+
+- 시군구 통계(실제 유종) 공개 GET 중앙값 0.5~0.6초, 배포 뒤 유가 통계 `slow_request` 2건(기동 직후·첫 회).
+- 다음 한 작업: FUEL-STATIONS-EXPORT-SLOW(`/service/exports/fuel-stations` 중앙 2.7초·최대 11.8초, slow_request 285/342건).
+
+## 현재 상태 — 2026-11-28 공개 유가 시군구 통계: 한글 키 정렬 collation(FUEL-SIGUNGU-COLLATION)
+
+- backend `fuel_statistics_page`만: 범주 키 정렬·기본 범주 최솟값을 `COLLATE "C"`로, CTE `DISTINCT` 제거. migration·gateway·frontend 없음.
+  응답 목록·기본 범주가 가나다(코드포인트)순으로 바뀐다. 운영 PG 버전 문서 오류(16 → 실제 18.6) 정정 포함.
+- 배포(Codex 담당): backend 이미지. 다음 한 작업: 배포 뒤 FUEL-HISTORY-VERIFY(시군구 실제 유종 TTFB 0.5초 안팎).
+
+## 현재 상태 — 2026-11-28 ADR 범위 정리(ADR-SCOPE, 문서만)
+
+- 1/3(#308) 기준·개정 규칙, 2·3/3 ADR-013·014 등 세부 이전과 사후 기록 ADR-018·019. 새 export 운영 계약 정본은
+  `docs/architecture/service-exports.md`. 배포 없음(문서·주석만).
+- 다음 한 작업: JIT-OFF 배포 뒤 FUEL-HISTORY-VERIFY.
+
+## 현재 상태 — 2026-11-28 앱 DB 연결 PostgreSQL JIT 끔(JIT-OFF)
+
+- backend `app/db/session.py`: API·수집 엔진 연결 `server_settings`에 `jit=off`. 공개 유가 시군구 통계 3~5초의 운영 진단(상위 노드 CPU,
+  shared hit 351)과 로컬 JIT 재현(2.3ms→318ms)에 따른 것. migration·gateway·frontend 없음.
+- 배포(Codex 담당): backend 이미지와 Dagster code-server 이미지(수집 엔진도 같은 모듈). DB 서버 설정은 바꾸지 않는다.
+- 다음 한 작업: FUEL-HISTORY-VERIFY(tasks.md) — 실제 유종 시군구 통계 TTFB와 `slow_request` 소멸 확인.
 
 ## 현재 상태 — 2026-11-27 공개 유가 지도 잔여 2건(FUEL-PUBLIC-MAP-RETRY-E2E·지도 유종 링크)
 

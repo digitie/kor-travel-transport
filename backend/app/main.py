@@ -56,6 +56,7 @@ from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
 from app.services.place_map_reads import place_queries, read_place_plans, place_sources
+from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.session import create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
@@ -144,7 +145,6 @@ from app.schemas import (
     ParkingOutlookResponse,
     ParkingHistoryResponse,
     ParkingLotSummary,
-    ParkingStatus,
     ProviderStatusResponse,
     ParkingTimeSeriesResponse,
     ThresholdEvent,
@@ -182,7 +182,6 @@ from app.services.analytics import (
     build_time_series,
     build_weekday_buckets,
     build_weekday_hour_patterns,
-    classify_status_level,
     deduplicate_snapshots,
     detect_threshold_events,
 )
@@ -205,6 +204,7 @@ from app.services.rail_station_mapping import (
 from app.services.bus_timetable_storage import save_bus_timetable, stored_bus_timetable
 from app.services.rail_timetable import stored_rail_timetables
 from app.services.parking_outlook import parking_outlook
+from app.services.parking_status import latest_parking_statuses
 from app.services.transport_map_clusters import (
     cluster_cell,
     coordinate_cluster_select,
@@ -711,6 +711,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 with suppress(asyncio.CancelledError):
                     await task
+            # 기다리던 요청이 떠나도 이어 돌던 비행편 제공기관 조회(single-flight)를 끝낸다.
+            await app.state.flight_status_service.aclose()
             await app.state.transport_collection_service.close()
             await engine.dispose()
 
@@ -837,7 +839,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
 
-    app.add_middleware(ReadTimingMiddleware, slow_threshold_ms=resolved_settings.slow_request_threshold_ms)
+    app.add_middleware(ReadTimingMiddleware, slow_threshold_ms=resolved_settings.slow_request_threshold_ms,
+                       slow_export_threshold_ms=resolved_settings.slow_export_threshold_ms)
 
     def custom_openapi() -> dict:
         """Keep the committed schema aligned with the RFC 7807 error handlers."""
@@ -872,7 +875,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "description": (
                         "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 "
                         "예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·"
-                        "EXPORT_NO_HISTORY·EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·"
+                        "EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·"
+                        "EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·"
                         "EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·"
                         "TRANSIENT_DB이며 Retry-After(초) 헤더를 함께 준다."
                     ),
@@ -2526,7 +2530,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception as exc:
                 # 요청 검증은 provider 호출 전에 끝난다. JSON/인코딩/모델 오류를
                 # ValueError라는 이유로 사용자 오류(422)로 오인하지 않는다.
-                logger.warning("TAGO timetable provider failed: %s", type(exc).__name__)
+                # 형식 변경(`*SchemaDriftError`)만 사라진 필드를 알 수 있게 메시지까지, 그 밖은 이름만. 실패는 캐시하지 않는다.
+                logger.warning("TAGO timetable provider failed: %s", run_error_message(exc, secrets=provider_secrets(settings)))
                 if saved is not None:
                     return saved.model_copy(update={"refresh_status": "upstream_error"})
                 raise HTTPException(status_code=502, detail="TAGO 시간표 provider 조회에 실패했습니다.") from None
@@ -2716,50 +2721,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             airport_id = await session.scalar(select(Airport.id).where(Airport.code == airport_code.upper()))
             if airport_id is None:
                 return ParkingCurrentResponse(generated_at=now_utc(), items=[])
-
-        latest_snapshot_id = (
-            select(ParkingSnapshot.id)
-            .where(
-                ParkingSnapshot.airport_id == ParkingLot.airport_id,
-                ParkingSnapshot.parking_lot_id == ParkingLot.id,
-            )
-            .order_by(ParkingSnapshot.observed_at.desc(), ParkingSnapshot.id.desc())
-            .limit(1)
-            .correlate(ParkingLot)
-            .scalar_subquery()
-        )
-        query = (
-            select(ParkingSnapshot, ParkingLot, Airport)
-            .select_from(ParkingLot)
-            .join(Airport, Airport.id == ParkingLot.airport_id)
-            .join(ParkingSnapshot, ParkingSnapshot.id == latest_snapshot_id)
-            .order_by(ParkingLot.id)
-        )
-        if airport_id is not None:
-            query = query.where(ParkingLot.airport_id == airport_id)
-
-        rows = (await session.execute(query)).all()
-        items = [
-            ParkingStatus(
-                airport_code=airport.code,
-                airport_name=airport.name_ko,
-                parking_lot_id=lot.id,
-                parking_lot_name=lot.name,
-                terminal=lot.terminal,
-                category=lot.category,
-                observed_at=serialize_utc(snapshot.observed_at),
-                collected_at=serialize_utc(snapshot.collected_at),
-                occupied_spaces=snapshot.occupied_spaces,
-                total_spaces=snapshot.total_spaces,
-                available_spaces=snapshot.available_spaces,
-                congestion_label=snapshot.congestion_label,
-                congestion_ratio=snapshot.congestion_ratio,
-                status_level=classify_status_level(snapshot.available_spaces, snapshot.total_spaces),
-            )
-            for snapshot, lot, airport in rows
-        ]
-        items.sort(key=lambda item: (item.airport_code, item.available_spaces))
-        return ParkingCurrentResponse(generated_at=now_utc(), items=items)
+        return ParkingCurrentResponse(generated_at=now_utc(), items=await latest_parking_statuses(session, airport_id))
 
     @router.get("/parking/outlook", response_model=ParkingOutlookResponse)
     async def parking_arrival_outlook(

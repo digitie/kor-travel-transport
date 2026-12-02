@@ -15,9 +15,13 @@ from sqlalchemy import select
 
 def test_real_sdk_blank_direction_keeps_all_rows_through_storage(tmp_path, monkeypatch):
     raw = {"code": "SUCCESS", "count": 2, "list": [
-        {"conzoneId": "6000CZS050", "vdsId": "6000VDS01230", "updownTypeCode": " ",
+        # 실제 trafficAmountByRealtime 행은 routeNo·routeName·conzoneName을 늘 싣는다(krex live-sample 2026-09-19).
+        # krex 형식 변경 감지(c5b31609)는 이 키가 모든 행에서 빠지면 drift로 막는다.
+        {"conzoneId": "6000CZS050", "conzoneName": "가상IC-가상JC", "routeNo": "6000", "routeName": "가상선",
+         "vdsId": "6000VDS01230", "updownTypeCode": " ",
          "grade": "0", "stdDate": "20261115", "stdHour": "0729", "speed": "-1"},
-        {"conzoneId": "0010CZE010", "vdsId": "0010VDE00100", "updownTypeCode": "E",
+        {"conzoneId": "0010CZE010", "conzoneName": "구서IC-영락IC", "routeNo": "0010", "routeName": "경부선",
+         "vdsId": "0010VDE00100", "updownTypeCode": "E",
          "grade": "1", "stdDate": "20261115", "stdHour": "0729", "speed": "90"},
     ]}
     calls = []

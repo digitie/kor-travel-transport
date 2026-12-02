@@ -34,8 +34,9 @@
 부분 성공은 `rows_isolated` — 아래 "무효 행 격리의 상태 표시")만 외부에 노출해, 이전 성공 상태를 현재 성공으로 오인하지 않게 한다.
 
 오피넷은 병합된 provider `8708f10`의 60초 화면 대기 상한을 transport 설정과 Compose에도
-동일하게 전달한다. 8시간 간격·24시간 3회 및 자동 재시도 금지는 유지한다. 대기 상한 변경은
-수집 성공을 뜻하지 않으며 다음 정기 배치의 실제 저장 결과를 따로 확인한다.
+동일하게 전달한다. 정기 실행은 8시간 tick이다. 다만 실패한 시도는 유가 op의 일시 오류 자동 재시도(1회)와 관리자
+"재시도"로 예정 전에 다시 시작할 수 있어 24시간 안 시작 횟수가 3회를 넘을 수 있다(아래 "수집 예약과 조회 시간 상한").
+대기 상한 변경은 수집 성공을 뜻하지 않으며 다음 정기 배치의 실제 저장 결과를 따로 확인한다.
 
 여객선 시간표는 네트워크 오류 1건으로 전국 보충을 중단하지 않는다. 실패한 항구·날짜는
 빈 성공 스냅샷으로 저장하지 않고 다음 대상으로 진행한다. 실패도 280회 호출 예산에 포함하며
@@ -66,6 +67,33 @@ DB 커밋 뒤 Dagster op도 명시적인 실패로 종료한다. 이 실패의 �
 ADR-013 개정 — 한 번 다시 조회해도 비면 실패, 마지막 성공 집합 유지).
 결과 저장은 소스별 transaction으로 분리해, 뒤의 돌발/유가 저장 실패가 먼저 성공한
 소통정보를 rollback하지 않도록 한다.
+
+### 수집 예약과 조회 시간 상한(ADR-009 세부)
+
+구조는 [ADR-009](../adr/009-durable-transport-collection-reservations.md)가 정한다(짧은 DB 예약 → 트랜잭션 밖 외부 조회 →
+소스별 결과 transaction). 값과 규칙은 코드(`backend/app/services/transport_collection.py`,
+`backend/app/dagster/definitions.py`)가 정본이고 아래는 2026-11-28 코드 기준이다.
+
+- **조회 시간 상한**: 고속도로 소스별 120초(`HIGHWAY_FETCH_TIMEOUT_SECONDS`), 전국 유가 브라우저 수집 3.5시간
+  (`FUEL_FETCH_TIMEOUT_SECONDS = 12_600`). 유가는 2026-09-19 ADR-009 당시 2시간이었고, odroid(ARM)에서 성공한 수집이
+  5,946~6,371초 걸려 옛 상한 7,200초 근처에서 시간 초과가 반복되어 2026-10-23 소유자 결정으로 올렸다(ADR-013 개정).
+  유가 상한은 저장·정리 여유를 두고 job 전체 상한과 Dagster run 상한(14,400초) 안에 들어야 한다
+  (`test_fuel_fetch_timeout_fits_inside_job_budget`).
+- **외부 호출 전 예약**: 고속도로 소스의 임시 예약은 시작 + (`2 × HIGHWAY_FETCH_TIMEOUT_SECONDS` + 15분)이고, 같은 실행에서
+  유가도 due면 유가 조회 상한을 더한다. 유가 예약은 시작 + provider throttle이 정한 간격(`next_fuel_interval`, pin된
+  provider 기본 8시간·허용 8~12시간) − 15분(`FUEL_NEXT_DUE_START_SLACK`)이다. 15분은 8시간 정각 tick보다 run 시작이 매번
+  다르게 늦어 다음 tick이 "아직 이르다"로 건너뛰는 것을 막는 여유이고, Dagster 정기 실행은 여전히 8시간 tick(KST 00·08·16시)
+  마다다. tick 없이 예정 시각까지 자는 in-process scheduler는 이 여유를 되돌려 기다린다(`next_collection_delay`).
+- **고속도로 성공 뒤 다음 예정**: 정기 tick이 띄운 실행이면 그 tick 시각(`dagster/scheduled_execution_time`) + 주기 − 30초
+  (`HIGHWAY_TICK_SLACK`), tick이 없는 실행(수동·in-process scheduler·관리자 재시도)은 시작 + 주기다(`_highway_next_due`).
+- **유가 실패 재시도**: `collect(retry_failed_fuel=True)`는 직전 유가 시도가 **실패**였을 때만 예정 전이라도 실행하고, 정기
+  예약(다음 tick)은 옮기지 않는다. 이 경로는 유가 op의 자동 재시도(`FUEL_RETRY_POLICY` — 같은 run 안 step 재시도 1회, 300초
+  지수 backoff·jitter, `AUTO_RETRY_ERROR_CODES`인 브라우저 시간 초과·resource policy·DB 일시 오류만, run 상한에서 경과 시간과 재시도 대기 2×300초를 빼고도
+  2시간 이상 남았을 때만)와 관리자 "재시도"(`kortravel/admin-retry-of` 태그)가 쓴다. 브라우저는 체크포인트에서 남은 지역만 요청한다.
+  쿼터·차단·인증·파싱·전체 시간 초과는 자동 재시도하지 않는다.
+- **quota backoff**: KREX quota 초과는 해당 소스의 다음 예정을 `transport_quota_backoff_seconds` 뒤로 미루고, 다른 고속도로
+  소스가 due여도 backoff 중인 소스는 호출하지 않는다(due는 소스별로 판정).
+- **상태 API**: `last_run`은 `skipped`를 제외해 재시작·경합의 무호출 기록이 실제 실패/실행 기록을 가리지 않게 한다.
 
 ### 고속도로 소통 저장 transaction과 5분 통계(2026-11-24, WLH-06)
 
@@ -261,8 +289,8 @@ cutover 동안 HTTP read-only source로 유지하며 Docker를 조작하지 않�
   구조가 바뀌거나 자동화 차단이 발생하면 실패를 기록하고 임의의 빈 성공 데이터로
   덮어쓰지 않는다.
 - 오피넷 지역 검색의 기본 응답 대기 상한은 60초다. 이는 지연된 단일 화면 응답을
-  기다리는 시간만 늘릴 뿐 자동 재시도나 추가 수집 요청을 만들지 않으며, 기본 8시간
-  간격·24시간 최대 3회 실행 제한은 그대로 적용한다.
+  기다리는 시간만 늘릴 뿐 그 자체로 재시도나 추가 수집 요청을 만들지 않는다. 정기 실행은 8시간 tick이고, 실패 뒤의
+  자동·관리자 재시도는 위 "수집 예약과 조회 시간 상한"의 규칙을 따른다.
 
 ## 시각 기준
 
@@ -389,3 +417,44 @@ cutover 동안 HTTP read-only source로 유지하며 Docker를 조작하지 않�
 - 고속도로(`collect_highway_transport`): 이미 보장된다 — 소통·돌발이 모두 실패하면 `raw_count=0`이라 `status=failed`, 소통 응답의 무효 행이
   전부면 격리 대상이 아니다(`highway_invalid_rows_acceptable`의 `invalid_rows < received_rows`). 주차 원천 응답의 무효 행이 전부면
   `유효한 행이 없습니다`로 원천 거부다.
+
+### 원천 형식 변경 감지(2026-12-02)
+
+2026-09 data.go.kr 휴게소 표준데이터가 필드 이름을 바꿨는데(`routeNm`→`roadRouteNm` 등) 옛 이름만 읽던 파서가 값을 None으로 채워,
+오류 없이 약 6주간 휴게소 유가가 붙지 않았다. 같은 부류를 구조적으로 잡는다. 원칙: 형식 변경은 **조용한 null이 아니라 기록된 실패**이되,
+**대상 하나의 특이 응답이 하루 실행 전체를 멈추지 않게** 한다(2026-11-04~23 좌표 보강 사고와 같은 실패 방식 회피).
+
+- **라이브러리가 파싱하는 원천**: 각 provider 라이브러리의 `<Lib>SchemaDriftError`(또는 `code` `SCHEMA_DRIFT`·`ENVELOPE_DRIFT`)가 잡는다
+  (라이브러리별 PR). transport는 실행 기록(`collection_runs.error_message`·수집 상태 `last_error`)에 예외 표지와 메시지(사라진 필드·
+  alias·처음 보는 키 이름, 값 없음)를 남긴다(`app/services/schema_drift.py` `run_error_message`). 메시지는 `sanitize_upstream_error`
+  (URL `serviceKey=`)와 설정된 제공기관 키의 원문·URL 인코딩·이중 인코딩 형태를 가린다. 다른 예외는 지금처럼 이름만 남긴다. 적용:
+  휴게소, 공영주차장, 버스 기준정보, 일반철도 시간표·KRIC 일반철도 역, KRIC 도시철도 시간표, VadaHub(실행 기록에만 — 공개
+  `/transport/ferry/reference`의 `last_error`는 이름 그대로), 철도·해양. 고속도로·유가(`transport_collection`)는 원래 메시지를 남기고
+  drift면 `이름[CODE]: …` 표지를 붙인다.
+- **Dagster**: 형식 변경으로 실패한 op의 failure metadata는 `error_code=SOURCE_SCHEMA_DRIFT`·`stage=provider_parse`·
+  `recovery_hint=CHECK_RESPONSE_CONTRACT`다(예외 사슬 또는 사슬을 끊은 문장에서 알아본다, KRIC·일반철도 시간표 결과, 고속도로·유가
+  실패 분류). 경보 연결은 tasks.md `SCHEMA-DRIFT-ALERT-ROUTING-20261202`.
+- **VWorld 좌표 보강**(`place_locations`, 라이브러리가 응답 dict를 그대로 넘겨 transport가 키를 검사한다): 장소 검색 items·point·address,
+  주소 좌표 변환 refined/structure(`level1·2·4L·5`)/result/point. 대상 하나의 drift(예: 세종 주소의 `level2` 부재)는 그 대상 영수증의
+  실패로 남기고 다음 대상으로 넘어간다 — 같은 대상에서 반복되면 대상 실패 대기(1→2→4…30일)에 센다. **서로 다른 대상 2곳**에서 나면
+  원천 전체로 보고 멈춘 뒤 실행을 실패시키고, 그 영수증은 `SOURCE_SCHEMA_DRIFT: ` 접두어로 바꿔 대상 실패 대기에서 뺀다(원천이 고쳐지면
+  다음 실행에 다시 부른다). 호출이 1건뿐이고 그것이 drift면 기존 "호출 전량 실패" 규칙으로 run 실패다. `record.total` 부재는 기존대로
+  `incomplete` 경로다.
+- **KRIC·HUmetro 도시철도 시간표**(같은 후보 heap): 한 제공기관의 drift는 **그 제공기관만** 이번 실행 끝까지 막고 다른 제공기관은 계속
+  모은다. 영수증(`parse_status=schema_drift`)으로 그 제공기관을 24시간 쉬게 하고(인증·한도의 24시간 대기와 같은 뜻, 제공기관 단위),
+  해당 역·요일 시도는 `pending`으로 묶지 않고 시각을 하루 앞으로 돌려 막힘이 풀리면 바로 대상이다. 실행은 끝에서 `failed`이고
+  error_message에 drift 메시지가 남는다(다른 제공기관 저장분은 확정). SDK 필드가 사라지면(`kric_timetable_items`) `AttributeError`가 아니라
+  필드 이름을 담은 `SourceSchemaDriftError("kric", endpoint, …)`다. 열차별 시간표에 원래 없는 기·종점 코드만 명시적 null이다.
+- **KOMSA 항구 좌표 보충**: 항구 기준정보의 부가 단계라 drift도 해양 갱신 전체를 멈추지 않는다. 영수증에 기록하고 `(None, False)`로
+  넘기며 결과 `port_location_drift`로 센다.
+- **휴게소 코드**: 분류·방향·계절 매핑 표에 없는 SDK 코드(예: krex `Direction`의 방위값 E·W)는 흔적 없이 null로 두지 않는다(2026-12-02
+  소유자 결정: 수집은 계속한다). 컬럼은 비우고(컬럼 어휘 `up`·`down` 등을 소비자가 그대로 읽는다) 행 `raw_item_json._unmapped_codes`에
+  `{필드: 원천 코드}`를 남기며, 저장 함수가 돌려준 `unmapped_code_count`를 수집 결과·Dagster output metadata·경고 로그로 낸다.
+- **예외 분류는 이름이 아니라 계층·code로**: VadaHub 형식 오류는 `isinstance(exc, (SchemaError, ValidationError))` 또는 맨 `ValueError`
+  (하위 `JSONDecodeError`·`UnicodeDecodeError`는 지금처럼 `VADAHUB_SOURCE_FAILED`) — python-vadahub-api#21 `SchemaDriftError(SchemaError)`도
+  `VADAHUB_SCHEMA_CHANGED`다. 저장한 이름을 다시 읽어 대기를 정하는 곳(KRIC 24시간 대기, VWorld 키 전체 실패, KOMSA 한도)은 저장할 때
+  `classified_error_name`으로 기반 클래스 이름에 맞춘다. 고속도로 파싱 오류 재조회(`_transient_parse_error`)는 `code=SCHEMA_DRIFT`·drift
+  하위 클래스·`retryable=False`면 다시 부르지 않고, `code=ENVELOPE_DRIFT`(봉투 이상)는 이 엔드포인트의 비정상 빈 페이지와 구분할 수 없어
+  한 번 다시 본다. 옛 SDK의 `failed to parse response record` 문장 분류는 호환으로 남긴다.
+- **요청 경로**(TAGO 버스·일반철도 시간표): 원래 실패를 대상별로 캐시하지 않는다(일반철도는 원천 전체 15분 보호). 로그에 가린 drift
+  메시지를 남긴다.

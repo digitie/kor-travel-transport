@@ -72,7 +72,7 @@ TTL·자동 삭제가 없으며 데이터가 든 downgrade와 공항 삭제를 �
   기존 public current의 observed/id 선택과 원래 시각·혼잡도를 보존하고, 지연 관측의 수신 watermark는 분리한다.
   snapshot/raw FK나 payload는 없다. reader 전환은2B이며 현재 API는 아직 원본을 읽는다.
 
-세 표의 데이터가 있으면 downgrade를 거절한다. 통계 적재 job은 수동 + 주 1회 정기 실행(2026-11-24 소유자 결정)이고, 원본 삭제는 없다.
+세 표의 데이터가 있으면 downgrade를 거절한다. 통계 적재 job은 수동 + 매일 정기 실행(2026-11-24 소유자 결정, 12-01 주 1회 → 매일)이고, 원본 삭제는 없다.
 [저장·검산·현재 요약 계약](parking-archive-coverage.md)을 따른다.
 
 ## 수집 실행 소유권 (`0024_collection_run_owner`)
@@ -183,7 +183,7 @@ upsert하며, 더 오래된 배치는 기존 행을 덮지 못한다. `0018`~`00
 
 [PR #52 후속 검증·배포 조건](../runbooks/pr52-journey-fixes.md).
 
-운영 DB는 PostgreSQL 16이며 모든 이벤트 시각은 timezone-aware UTC `TIMESTAMPTZ`로
+운영 DB는 PostgreSQL 18(공용 instance)이며 모든 이벤트 시각은 timezone-aware UTC `TIMESTAMPTZ`로
 저장한다. Alembic의 `0001_initial`이 기준 스키마이고, 테스트와 legacy import에서만
 SQLite dialect를 허용한다.
 

@@ -1,3 +1,254 @@
+## 2026-12-02 — 공휴일을 kasi `holiday_month()`로만 조회
+
+- 소유자 결정: 공휴일 HTTP·파싱을 transport가 하지 않는다. kasi에 월 단위 엄격 조회 `holiday_month()`를 더하고
+  (python-kasi-api PR #8 — 페이지 순회·`totalCount` 완전성·`dateName`/`isHoliday`/`locdate` 검증·요청 월 밖 날짜 거부,
+  2026-12-02 실제 `getRestDeInfo` JSON/XML 응답 fixture) transport의 XML/JSON/raw-list 파서·`HolidaySourceResponse`·
+  평문 http 상수를 지웠다. 공개 응답 모양·`source`(`kasi_holiday_info`/`sample_holiday_info`)·status 값·DB(`rail_service_days`) 계약은 그대로.
+- 동작 차이: 형식이 어긋난 행이 있는 달은 일부 행을 남기던 것에서 행 0개 + `upstream_error`로, 오류 문구는
+  `holiday API error: …` 대신 다른 상위 실패와 같은 `공휴일 API 응답을 읽지 못했습니다. KasiParseError`.
+- kasi 핀은 PR #8 머지 뒤 main `132ff7c2`(transport main #324가 올린 핀·kor-travel-common 레지스트리와 같음). #8은 #9 schema-drift
+  guard 위에 있어 키가 통째로 빠진 행은 `KasiSchemaDriftError`, `isHoliday`의 Y/N 밖 값은 `KasiParseError`로 같은 `upstream_error`가 된다.
+
+## 2026-12-02 — 카카오 장소 위치 보강의 HTTP·파싱을 `python-places-api`로 이관
+
+- `services/kakao_place_locations.py`의 직접 httpx 호출(`dapi.kakao.com/v2/local/search/keyword.json`)과 `documents`/`meta` 파싱을
+  `placesapi.KakaoLocalClient.search_keyword(query, page=1, size=15)`로 바꿨다(digitie/python-places-api#1 머지된 main
+  `2863c2b`에 고정). 대상 선택·일치 규칙(`choose_kakao_location`)·호출 예산·lease·영수증·지수 대기는 그대로다.
+- 요청은 같다(query/page=1/size=15, `Authorization: KakaoAK`, 타임아웃 `api_timeout_seconds`, 재시도 없음). 키 헤더는 클라이언트 생성 때가
+  아니라 요청마다 라이브러리가 붙인다.
+- 실패 기록 방식도 같다: 실패 영수증 `parse_status="failed"`, `parse_error=예외 타입 이름`, HTTP 오류면 `status_code`. 달라진 값: 타입 이름이
+  `HTTPStatusError`/`ValueError` 대신 `PlacesApiAuthError`·`PlacesApiRateLimitError`·`PlacesApiServerError`·`PlacesApiParseError`·
+  `PlacesApiSchemaDriftError` 등이다(이 문자열을 읽는 코드는 없다 — 대기 판단은 `status_code`·`parse_status`만 본다). 성공 영수증 `status_code`는 200 고정.
+- 형식 변경: 원천이 `documents`의 키(예: `place_name`)나 `meta.is_end`를 모든 행에서 빼면 예전에는 조용히 `unmatched`/`incomplete`로 남았다.
+  이제 `PlacesApiSchemaDriftError` 실패 영수증이 되고 `provider_failed`로 센다. 숫자로 읽을 수 없는 `x`/`y`·`total_count`도 그 후보만 건너뛰거나
+  `incomplete`로 넘기지 않고 호출 실패로 남는다.
+- 한도(의도한 매핑): 카카오가 한도 초과를 HTTP 400 본문 코드(-10)로 줄 때도 `PlacesApiRateLimitError`이고, 영수증 `status_code`를
+  **429로 남긴다** — 이 열은 "키가 한도에 걸렸다"는 판정(24시간 냉각·키 전체 문제)에 쓰이기 때문이다. 실제 HTTP 상태와 원천 코드는
+  `body_text`(`{"http_status": 400, "code": "-10"}`)에 남긴다. 401/403/429처럼 바로 멈춘다.
+- 형식 변경은 원천 전체의 문제로 다룬다(#329 규칙과 같은 도구): `PlacesApiSchemaDriftError`면 영수증 `parse_error`를
+  `SOURCE_SCHEMA_DRIFT: …`(사라진 필드, 키 가림)로 남기고 실행을 바로 실패시킨다(실행당 영수증 1장, `collection_runs.error_message`에
+  사라진 필드). 그 영수증은 대상별 지수 대기의 연속 실패로 세지 않고, 다음 실행에서 대기 없이 바로 다시 확인한다. 카카오 판정은 한
+  응답의 모든 문서에서 키가 사라진 것이라 VWorld(서로 다른 대상 2곳)와 달리 첫 판정으로 원천 전체로 본다. 실행 실패 기록은
+  `run_error_message`(형식 변경만 메시지, 그 밖은 예외 이름)로 바꿨다.
+- 라이브러리 고정: digitie/python-places-api#1 머지된 main `2863c2b`(PR 마지막 head `dc8c706`과 같은 트리 — 적대 리뷰 반영:
+  키가 예외 사슬·frame으로 새지 않음, 예외 pickle).
+
+## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
+
+- VWorld 좌표: 대상 하나의 drift는 그 대상 실패(대상 대기에 센다), 서로 다른 대상 2곳이면 원천 전체 → 실행 실패·영수증은
+  `SOURCE_SCHEMA_DRIFT:` 접두어로 대상 대기 제외. 한 대상 특이 응답이 하루 실행·export 준비를 멈추던 실패 방식(11-04~23)을 피한다.
+- KOMSA 좌표 drift는 해양 갱신을 멈추지 않고 `port_location_drift`로 센다. KRIC·HUmetro는 drift 난 제공기관만 막고(24시간, 영수증)
+  다른 제공기관은 계속, 실행은 끝에서 실패, 시도는 묶지 않는다. SDK 필드 개명은 필드 이름을 담은 `SourceSchemaDriftError`.
+- krex `ENVELOPE_DRIFT`는 한 번 재조회(빈 페이지 이상 대비), `SCHEMA_DRIFT`만 결정적. VadaHub는 맨 `ValueError`만 형식 오류.
+- 가림은 `sanitize_upstream_error` + 키의 URL 인코딩 형태. Dagster failure metadata `error_code=SOURCE_SCHEMA_DRIFT`.
+  미매핑 코드 수는 저장 함수 반환값. tasks.md `SCHEMA-DRIFT-ALERT-ROUTING-20261202`.
+- 머지 순서: #329 → #326, krex 핀 올림 #324는 #329와 함께 또는 뒤.
+
+## 2026-12-02 — 원천 형식 변경(schema drift) 감지: transport 직접 파싱·SDK→DB 매핑
+
+- 계기: 휴게소 표준데이터 필드 개명(`routeNm`→`roadRouteNm` 등)을 python-krex-api가 옛 이름으로만 읽어 215건 노선·방향·주유소 여부가
+  오류 없이 None이 됐고 휴게소 유가가 약 6주간 붙지 않았다(python-krex-api#22). 라이브러리 파싱은 라이브러리별 PR이 맡고, 이 저장소는
+  transport가 직접 읽는 원천과 SDK 모델 → DB 행 매핑을 맡았다. 공항 주차·요금, 비행편, 공휴일, 카카오 장소 검색 파싱은 각 라이브러리로
+  옮기는 별도 작업이라 건드리지 않았다.
+- `app/services/schema_drift.py`: 응답 전체에서 선언 필드 키가 없으면 `SourceSchemaDriftError`(값 없음·처음 보는 키 최대 10개),
+  라이브러리 `*SchemaDriftError` 판별, 수집 실행 기록용 `run_error_message`(drift만 메시지, 그 밖은 지금처럼 이름만).
+- VWorld 장소 검색·주소 좌표 변환 응답 키 검사(`place_locations`), drift는 대상 하나의 실패가 아니라 실행 실패.
+- KRIC 역 시간표 `getattr(row, name, None)` 제거(열차별 시간표의 기·종점만 명시적 null), 역 단위 격리에서 drift 제외.
+- 휴게소 코드 분류·방향·계절: 표에 없는 SDK 코드는 컬럼을 비우고 `raw_item_json._unmapped_codes`에 원천 코드를 남기며
+  `unmapped_code_count`(수집 결과·Dagster metadata·경고 로그)로 센다. 수집은 계속한다(소유자 결정).
+- 실행 기록에 drift 메시지: 휴게소·공영주차장·버스·일반철도·KRIC 일반철도 역·KRIC 시간표·VadaHub(실행 기록에만).
+- 예외 분류를 이름 비교에서 `isinstance`로: VadaHub 형식 오류(라이브러리 `SchemaDriftError(SchemaError)` 대비), 저장 이름으로
+  대기를 정하는 KRIC·VWorld·KOMSA는 저장 때 기반 클래스 이름(`classified_error_name`).
+- drift는 원천 전체 문제: VWorld 대상별 지수 대기에서 drift 영수증 제외, KOMSA 항구 좌표 보충은 drift를 실행 실패로,
+  TAGO 버스·일반철도 요청 경로 로그에 drift 메시지.
+- 고속도로 파싱 오류 재조회 분류를 문장 앞머리에서 `code`(`SCHEMA_DRIFT`·`ENVELOPE_DRIFT`)·`retryable`·계층으로(krex#23 대비).
+- 문서: `architecture/collection.md` "원천 형식 변경 감지".
+
+## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
+
+- 소유자 정책(Map ADR-135 / PinVi ADR-086): transport 원천 상세는 PinVi 서버가 service export를 직접 읽는다. 다음 상세 둘을 더했다.
+  `GET /v1/service/exports/airports/{iata}/flights?local_date=&direction=`, `/airports/{iata}/parking`,
+  `/rail-stations/{identity_key}/timetable?date=&direction=`. 계약 `service-airport-detail.md`·`service-rail-station-detail.md`.
+- 계산·원천 조회를 새로 만들지 않았다: 출도착은 공개 `/flights/status`의 `FlightStatusService`(같은 캐시), 주차는
+  `/parking/current`(조회를 `services/parking_status.py`로 옮겨 공개 경로와 공유)·`/parking/outlook`·`by-weekday-hour`(사전집계),
+  역 시간표는 `stored_rail_timetables`와 다음 열차 규칙(`upcoming_clock`으로 뽑아 공개 경로와 공유).
+- 출도착 제공기관 보호: 공항·날짜 single-flight, 실패 뒤 60초 보류(공개 경로는 `upstream_error`를 캐시하지 않는다), 대기 20초 상한
+  (조회는 끊지 않아 캐시를 채운다), 날짜는 오늘 ±1일. 새 503 code `FLIGHTS_UPSTREAM_UNAVAILABLE`·`FLIGHTS_RATE_LIMITED`.
+- 주차 "평소 대비": 30분 이내 관측 + 같은 요일·시 표본 2일 이상 주차장의 합으로 현재·평소 점유율 차이 ±10%p.
+- 일반철도: TAGO는 출발·도착역 쌍으로만 조회되고 역별 출발 원천이 없어 `kric_general_portal:` 키는 404
+  `RAIL_STATION_TIMETABLE_UNSUPPORTED`.
+- Docker(Python 3.12 + uv, Postgres 18) 시험·alembic check·OpenAPI 재생성.
+- PR #323 적대 리뷰 2인(APPROVE_WITH_CHANGES) 반영: gateway에 상세 시트 경로(공항 출도착·주차, 역 시간표, 주유소 가격 분포)의
+  별도 `limit_conn` 몫(8)을 두어 Map 일괄 paging 몫(6)을 굶기지 않는다(가격 이력은 Map 몫 그대로). 주차 요일×시는 사전집계만 쓰고
+  없으면 `weekday_hour=null`(요청 경로 14일 Python 계산 제거). 비행편 single-flight를 `FlightStatusService`로 옮겨 공개 경로와 공유,
+  오늘 아닌 날짜 캐시 30분, 예상 밖 제공기관 예외 → 503, 보류 중에도 공개 경로가 채운 캐시를 먼저 낸다, 앱 종료 때 진행 중 조회 취소.
+  평소 점유율 분모를 지금 총면으로, 역 시간표는 철도역 export membership 확인·시간표 없음은 `source_status=ok`, 주차 필드
+  `parking_lot_name`(공개와 같은 이름), 코드 있는 404 로그 INFO, 권장 timeout 출도착·주차 30초.
+
+## 2026-12-02 — Map용 주유소 가격 등급·지역 비교 export와 인증 표시 필드
+
+- PinVi 주유소 상세가 fuel web과 같은 등급 배지·링 게이지·시군구 분포를 보이도록 T4
+  `GET /v1/service/exports/fuel-stations/{station_key}/price-distribution?product_code=`를 더했다. 공개 `price-distribution`의
+  `price_distribution()`을 자연키(가격 이력과 같은 `station_lookup_statement`)로 부르고, 본문 `distribution`은 공개 schema 그대로다.
+- 유종은 하나만 고른다(`product_grades[]`가 이미 파는 모든 유종 등급을 담아 전 유종 반환은 비교·분포만 중복). 생략 시 B027, 휘발유를
+  안 팔면 화면 유종 순서로 첫 판매 유종. 표본 부족은 200(`sufficient=false`, `grade=null`), 공개 세대 없음은 503 `EXPORT_NO_HISTORY`.
+- (첫 커밋의 일괄 주유소 export `is_electronic`·`is_kpetro` 가산 필드는 마지막에 뺐다 — 아래.) 계약: `service-fuel-station-detail.md`.
+- 적대 리뷰 2인(APPROVE_WITH_CHANGES) 반영: 유종 다섯 값 enum(그 밖·소문자·빈 값 422), 이 경로 전용 문장 상한 12초(→503
+  `EXPORT_QUERY_TIMEOUT`, Map read timeout 30초 권장), 기본 유종을 계산 전에 골라 계산 1회, 세대 없음은 새 code
+  `EXPORT_NO_PUBLISHED_STATISTICS`(meta 없음), 404에 `STATION_NOT_FOUND`·`STATION_REGION_UNKNOWN`·`STATION_NOT_PRICED` code,
+  현재 세대 가격 없는 주유소는 200 빈 등급 대신 404 `STATION_NOT_PRICED`. 세대 교체 ETag·stale 시험 추가.
+- 소유자 결정: PinVi가 주유소 상세를 transport service export에 직접 부른다(Map 경유 아님). 가격 분포 응답에 최상위 `station`
+  요약(이름·상표·`is_electronic`·`is_kpetro`, 같은 행 조회)을 더해 가격 분포 1회 + 가격 이력 1회로 시트를 채운다. 계약 문서를
+  소비자 중립 이름 `service-fuel-station-detail.md`로 옮기고 가격 이력 사용법(최신순·`product` 선택·기본 30일)과 PinVi
+  allowlist·토큰 전제를 적었다. 공개 유가 API(12307)로 돌리는 안은 검토 뒤 버렸다 — 그 gateway 동시 상한은 브라우저용이고 fuel web과
+  나눠 쓴다. Map이 쓰지 않으므로 일괄 주유소 export의 `is_electronic`·`is_kpetro` 추가는 되돌렸다(배포 전이라 소비자 없음). 공개 경로·gateway 무변경.
+
+## 2026-12-01 — 공개 유가 지역 칩 높이 32px
+
+- 소유자 지시로 요약 패널의 지역 칩(예: "경기 용인시 1")과 해제(×) 칩의 보이는 높이를 44px → 32px로 줄였다(패널 12px 낮아짐).
+  누르는 영역은 `::before` 투명 확장(위아래 6px, 패널 gap과 같은 폭)으로 44px를 유지한다. 운영 반영은 fuel web 이미지 배포 뒤.
+
+## 2026-12-01 — 주차 보관 적재를 매일로, 밀린 분량은 1회 수동 backfill
+
+- 소유자가 추천안(새벽 1회 수동 backfill 뒤 매일 실행)을 골랐다. 정기 cron만 매일 05:10 KST로 바꿨고 설정(240초 예산·하루치 배치)은 그대로다.
+  하루 새 분량은 배치 하나(11-30 실측 117~166초)라 예산 안에 든다.
+- backfill은 운영 담당이 launchpad에서 `max_batches: 60`·`max_buckets: 2016`·`dagster/max_runtime: 10800`으로 한 번 돌린다. 같은 `parking`
+  run group이라 그동안 공항 수집이 대기열에서 기다려 실시간 관측이 빈다 — 소유자가 "조용한 시간"으로 감수했다. 나눠 돌려도 결과는 같다.
+- live E2E 신선도도 추천안대로: 공항 관측 상한 20분(처음 15분으로 했다가 유가 수집 시간대 실측 약 18분에 걸려 올렸다), 진행 중이던 고속도로 run의 `partial_success` 종료는 정상. 5분 목표는 운영 대기열
+  구조(공용 Dagster, `parking` run group 직렬화)로는 지켜지지 않아 spec을 운영 실제에 맞췄다.
+
+## 2026-12-01 — 배포 뒤 확인 1차와 휴게소 먹거리 export smoke
+
+- 주차 보관 첫 정기 run(11-30 05:10 KST): 공용 대기열에서 31분 기다린 뒤 336초 실행, 배치 2개(하루치 1,469·896 버킷, 166·117초)에서
+  `time_budget`(240초)로 멈췄다. 남은 가장 오래된 대상 10-15. 매주 약 1.5일 적재로는 밀린 약 43일을 따라잡지 못하고 매주 약 5.5일씩 늘어난다 —
+  소유자 결정으로 넘겼다. 그 시간 공항 run은 433초 대기·253초 실행, tick 두 개(20:46·20:51 UTC)가 합쳐졌다.
+- PostgreSQL lock timeout 7일 6건은 모두 weather 표였다. Transport 0건.
+- 돌발 빈 집합은 8일 6건, export `EXPORT_EMPTY_SET` 0건. 돌발 export 503은 하루 약 8건(약 6%), 모두 `EXPORT_INCIDENTS_NOT_CURRENT` —
+  직전 돌발 수집 실패로 `last_error`가 남은 창으로 추정한다(같은 7일 고속도로 run 실패 원인에 DNS 실패 10건이 있다; 503 시각과 1:1 대조는 안 했다).
+- 휴게소 먹거리 수집(첫 성공 11-28 00:40 UTC, 현재 표준 코드 586·메뉴 7,293)을 확인하고 `export_smoke.py` T1에 `/rest-area-food`를 넣었다.
+  smoke 시험의 경로 수 상수는 `T1_ROUTES` 길이에서 계산하게 바꿨다.
+- live E2E 20개 중 2개 실패(마지막 수집 run 나이 5분 초과, 고속도로 `partial_success`)를 LIVE-E2E-FRESHNESS-20261201로 남겼다.
+
+## 2026-11-30 — 배포 전후 Transport pause·drain·restore 스크립트(T-DEPLOY-02)
+
+- 소유자 결정: pause/restore·drain을 스크립트로 옮긴다. 관리자 UI 비밀번호는 바꾸지 않는다(T-SEC-UIPW-01 위험 수용으로 종료).
+- Manager 최신 main 확인: `apply-core-candidate`는 Transport STOPPED·active run(QUEUED 포함, 출처 불명 포함)·worker 0을 검사만 한다.
+- `scripts/dagster-transport-quiesce.py`: snapshot(덮어쓰기·이미 pause된 상태 거절, 0600) → pause(snapshot 뒤 변화 있으면 무변경 거절,
+  재실행 가능, 사후 재확인) → drain(상한 넘으면 pause 유지·종료 3) → restore(기본값 추종은 reset, 명시 RUNNING은 start, 재실행 안전).
+  Dagster 1.13.24 GraphQL 시그니처(`stopRunningSchedule(id)`·`stopSensor(id)`·`start*/reset*` selector, `canReset`)를 맞췄다.
+- 검증: 가짜 공용 instance 시험과 고정 dagster-graphql 스키마 질의 검증, 운영에서 읽기 전용 `status`(Transport 23개 모두 명시
+  RUNNING, active run 3·worker 4)와 읽기 전용 스키마 introspection(mutation 인자·결과 타입 일치). 실제 pause/restore 변경은 운영에서
+  아직 실행하지 않았다 — 다음 배포에서 배포 담당이 처음 쓴다.
+- 리뷰 반영: STOPPED가 하나라도 있으면 snapshot 거절(pause 잔재·기본값 변경), restore는 실패해도 끝까지 되돌린 뒤 2, 집합 변화는 2,
+  drain 일시 실패 재시도, 오류 종료 코드 2로 통일, Manager와 같은 repository 판정. 런북에 집합 동일 조건·실패 처리·실행 사용자·receipt 추출.
+
+## 2026-11-30 — 운영 compose 정렬 확인(DEPLOY-COMPOSE-DRIFT 완료)
+
+- 배포 담당의 08:58 UTC 재배포(backend·code-server 재생성, frontend는 재생성 없이 384m 반영) 뒤 읽기 전용 확인: backend·code-server·frontend 메모리 상한이 main 값, 빠졌던 키 8개 존재(키 이름만),
+  backend 실제 설정 export 5000·화면 1000ms, healthy·재시작 0·최근 30분 에러 없음, 공개 health 3곳 200.
+- 호스트 앱 폴더 compose 두 파일의 sha256이 main과 같다. 다만 재생성은 여전히 Manager stdin 렌더(`config_files=-`)이고
+  `.env.prod` 값은 보지 않았으므로, 런북의 금지는 "Manager `apply-core-candidate`가 기본, 호스트 compose 직접 재생성 절차는 없음"으로 완화했다(리뷰 반영).
+
+## 2026-11-30 — 운영 compose 갱신 누락 확인(DEPLOY-COMPOSE-DRIFT)
+
+- #314(37ebfcf3) 배포 확인 중, backend 컨테이너에 `SLOW_*`·`PLACES_*` 환경 키가 없음을 발견했다(키 이름만 확인). 새 임계는 코드 기본값으로
+  동작한다(기동 뒤 fuel-stations 8.2초 → `slow_request`, 5초 미만 export → `export_request`).
+- 원인 조사: 컨테이너는 렌더된 compose를 stdin으로 받는다(`config_files=-`). 호스트 앱 폴더 compose는 10-27(3f5160a0)·11-21 상태다.
+  main 대비 backend 7개·code-server 1개 키가 없고, 호스트 파일에 없는 키 일부는 들어와 있어 렌더 원천은 배포 도구 쪽에서 확인해야 한다.
+  빠진 키는 코드 기본값과 같아 동작 차이는 없지만 `.env.prod` 조정이 듣지 않는다. 컨테이너 키 구성은 main의 11-08~11-24 사이와 같아
+  Manager 등록 compose 사본이 그 무렵에서 멈춘 것으로 보인다.
+- 메모리 상한 `HostConfig.Memory=0`(backend·code-server·frontend): ADR-014 결정 11의 미결은 *값*이고 상한은 결정이다 — 같은 렌더 누락으로
+  상한 자체가 빠졌다(P1). 처음 "결정 11 미결 drift와 같은 현상"으로 적은 것은 리뷰가 바로잡았다.
+- 기록: tasks DEPLOY-COMPOSE-DRIFT(P1), 요청 로그 런북에 `printenv` 확인과 Odroid `force-recreate` 금지 주의.
+
+## 2026-11-30 — export 전용 느린 요청 임계(EXPORT-SLOW-THRESHOLD)
+
+- FUEL-STATIONS-EXPORT-SLOW 조사: `/v1/service/exports/fuel-stations`는 배치 소비(매시 1건 + 하루 약 8번 24쪽 연속, 쪽당 500행 약
+  1.7MB)라 화면 응답 문제가 아니다. 소비자가 Map이라는 것은 요청 모양에서의 추정이다. 1초 화면 기준 때문에 정상 쪽이 2026-11-28 09:44~
+  11-29 23:25 UTC `slow_request`의 83%(285/342)를 채워 화면 쪽 느린 요청을 가렸다.
+- 변경: `SLOW_EXPORT_THRESHOLD_MS`(기본 5000)를 export 경로에만 적용. export는 전부 `export_request`로 남으므로 분포 정보는 그대로다.
+  설정·compose·`.env.prod.example`·런북·성능 문서·시험(`test_export_uses_its_own_slow_threshold`).
+- 남은 일: 소비자(Map으로 추정)가 수집 세대가 바뀔 때만 전수하도록(다른 저장소, 수집 시각 대조 미확인), 쪽 ETag는 선택.
+  이 변경 전후의 `slow_request` 건수는 비교할 수 없다.
+
+## 2026-11-29 — 공개 유가 시군구 통계 0.5초대 확인(FUEL-HISTORY-VERIFY 완료)
+
+- 시각은 UTC(측정 2026-11-29 23:15 UTC = 11-30 08:15 KST).
+
+- ea1c871d(#311) 배포 확인: 운영 backend 이미지 revision 라벨 ea1c871d, 컨테이너 코드에 `by_bytes`.
+- 공개 GET 5회(`include_history=false`): 시군구 B027 0.56~0.93초(첫 회 1.85초), D047 0.51~0.67초, K015 0.44~0.75초. 배포 전
+  0.9~1.8초, JIT-OFF 전 3~5초. 목록·기본 범주는 코드포인트(가나다)순이 됐다.
+- backend `slow_request`(배포 후 342건) 중 유가 통계는 2건(기동 직후·측정 첫 회). 대부분은 `/service/exports/fuel-stations`
+  285건(소요 최소 1.08·중앙 2.72·p90 4.62·최대 11.8초)이라 FUEL-STATIONS-EXPORT-SLOW로 남긴다.
+
+## 2026-11-28 — 한글 collation 운영 진단(읽기 전용, 직접 실행)
+
+- WSL SSH로 Odroid 공용 instance(`kor-travel-shared-postgres`, 11000)에 붙어 `scripts/diagnostics/collation-hangul-readonly.sql`과
+  `pg_stat_statements`·EXPLAIN ANALYZE를 읽기 전용 transaction으로 실행했다. 쓰기 없음.
+- 한글 키 4,600행 정렬 기본 11,678ms / C 442ms / ICU 1,093ms. 주유소 시도·시군구 묶음 1회 비교는 계획 미확인이라 판단에서 뺐다. 컬럼 단위 C는 유가 통계 `scope_key`
+  둘만 가치가 있다. "시군구 가격 목록"·"지도 범위 시군구 목록"은 진단 시점 0.14·0.43초였다(형변환 join 가설은 틀렸다). 큰 평균의
+  원인은 미확인 — 부하 겹침·캐시·generic plan 가설과 후속 확인 방법을 점검 문서에 적었다. 기록: `docs/audits/2026-11-28-hangul-collation.md` §6.
+
+## 2026-11-28 — 공개 유가 시군구 통계: JIT가 아니라 한글 collation 정렬(FUEL-SIGUNGU-COLLATION)
+
+- b96e40e(JIT-OFF) 배포 뒤 공개 GET 5회: 시군구 B027 1.40~1.77초, D047 1.02~1.48초, K015 0.87~1.32초(이전 3~5초보다는 낮지만
+  목표 0.5초 밖), 시도 0.17~0.24초. Codex JIT A/B: 계획 비용 약 204로 `jit_above_cost` 100000에 못 미쳐 켬/끔 모두 `JIT:` 절이
+  없다. JIT 가설은 기각(JIT-OFF는 무해해서 유지). 같은 문장 실행이 4.0·6.3·4.3초로 흔들리는 것은 호스트 부하 영향으로 본다.
+- collation 진단(Codex, 읽기 전용): 한글 JSON 배열 `scope_key` 230개 정렬 노드가 기본 `en_US.utf8` 1.96초(첫 실행)·0.56초(반복),
+  `COLLATE "C"`는 쿼리 전체 43ms. 인덱스 스캔은 0.8~400ms로 흔들려(첫 실행·호스트 부하) 절대값보다 같은 세션 비교가 근거다. 느린 부분은 DISTINCT의 Sort→Unique·`min()`·최종 ORDER BY였다.
+- 변경: 정렬과 기본 범주 최솟값만 `COLLATE "C"`(SQLite는 기본 BINARY), CTE `DISTINCT` 제거(지정 범주 선택은 `LIMIT 1`,
+  유종 ALL에서 여러 행이어도 한 값). 같음 비교는 기본 collation이라 색인 사용은 같다. 목록·기본 범주가 가나다순이 된다
+  (예전 기본은 "전남광주통합특별시 강진군"). 시험 `test_page_orders_hangul_scope_keys_by_code_point_and_picks_the_first_by_default`.
+- 정정: #308에서 운영 PostgreSQL을 "16(공용 16-alpine, 2026-11-28 16.9 확인)"으로 적은 것은 틀렸다. 16.9는 n150 시절 값이고,
+  2026-11-28 운영 transport DB `version()`은 PostgreSQL 18.6(Debian, aarch64)이다. CLAUDE.md·architecture·shared-db-dagster·
+  data-model·performance·ADR-018을 18로 되돌렸다. JIT-OFF 기록(아래 항목)의 "운영은 공유 PostgreSQL 16 alpine"도 같은 오류다.
+
+## 2026-11-28 — Common 0.2.8·Python dev3 반영
+
+- 공개·관리 UI의 Common 배포 산출물과 백엔드 Common 핀을 맞췄다. 관리 Dagster 실행 상세는 공통 오류 로그 필터를 사용하고 기존 처리 내역 조회와 취소·재시도 계약을 유지한다.
+- 독립 리뷰 James의 필터 결과 접근성 지적과 Popper의 로그 조회 불가 표시 지적을 반영했다. 빈 결과와 조회 지연을 구분해 알리고 선택한 버튼의 초점을 유지한다.
+
+
+## 2026-11-28 — ADR 범위 정리 2·3/3: 세부 이전과 사후 기록 ADR-018·019(ADR-SCOPE)
+
+- ADR 17개 1,514줄 → 19개 1,087줄. ADR-013(258→127)·014(299→137)이 가장 컸다. 덜어낸 값·절차는 지우지 않고 옮겼다:
+  export 운영 계약은 새 `docs/architecture/service-exports.md`, 014의 2026-10-13 설계 원문은 `docs/audits/`에 원문 그대로,
+  004·005·009·016·017 세부는 data-sources·architecture·collection·performance·이미지 설계 문서로. 코드·테스트가 인용하는
+  날짜 절("ADR-013 개정 2026-11-24" 27곳 등)은 같은 제목의 짧은 절로 남겨 anchor를 보존했다.
+- 적대적 리뷰가 옮기는 과정에서 드러난 사실 오류를 잡았다(원래 ADR에 있던 것 포함):
+  - export 경계: 2026-10-19부터 운영은 관리 gateway가 CIDR allowlist로 export를 backend loopback에 중계한다. 실제 경계는
+    gateway CIDR + 토큰이다(옛 ADR은 "gateway는 export를 전달하지 않는다"). ADR-013 결정 2·ADR-014 결정 4를 상위 집합으로 정정.
+  - 유가 24시간 창 네 번째 시작은 최대 45분 앞당겨진다(architecture.md의 15분 정정). collection.md의 "자동 재시도 금지"·
+    "24시간 최대 3회 그대로"는 11-23 RetryPolicy·관리자 재시도 이후 틀린 문장이라 코드대로 고쳤다. 수집 30~50분 주석 → 실측 약 1.7시간.
+  - 줄이는 중 뜻이 바뀐 결정을 되돌렸다: ADR-004 결정 2(typed 우선, 부족하면 raw + 자체 파서 — 주차 현황·IIAC는 아직 raw),
+    ADR-014 결정 11(설계 리터럴, 운영 512m은 미결 drift), ADR-014 결정 6·9의 "소유자 결정 전 가정".
+- ADR-018·019는 사후 기록이다. 원래 결정 근거가 저장소에 없는 부분(자체 DB 대비 비교, 공식 API 대신 브라우저 수집 이유)은
+  "기록 없음"으로 적었다. ADR-018은 ADR-001(PG16·CI 동일)을 좁힌다 — 운영 공용 16, CI 18.
+
+## 2026-11-28 — ADR 범위 정리 1/3: 기준·개정 규칙·목록 정정(ADR-SCOPE)
+
+- 사용자 요청: ADR에는 되돌림 비용이 큰 아키텍처 결정만 담고 세부 구현은 명세·런북·PR로 분리한다(문서 부패 방지).
+- 진단: 기준 문구는 이미 있었지만, 결정이 그대로인데 값·임계치가 바뀔 때마다 ADR 끝에 "개정·사실 갱신" 절을 덧붙여
+  ADR-013(258줄)·014(299줄)가 살아 있는 명세가 됐다. 상태 칸에 진행 상황이 섞였고 목록은 ADR-017 누락·"다음 번호 017"이었다.
+- 이번 변경: `docs/adr/README.md`에 3문항 체크리스트(비용·영향 범위·대안), 담는 것/담지 않는 것과 둘 곳 표, 개정 규칙
+  (결정이 바뀔 때만 본문 수정, 결정 번호 유지·이동 표시), 상태 3종 고정. 010·014·015·017 상태 줄의 진행 상황은 tasks 참조로.
+  CLAUDE.md의 "운영 PostgreSQL 18"을 16(공용 `postgres:16-alpine`, CI 18)으로 정정 — 2026-11-28 운영 진단에서 16.9 확인.
+- 다음: 2/3 ADR-013·014 세부를 명세·런북으로 이전, 3/3 004·005·009·016·017 정리와 빠진 ADR(공용 DB·Dagster, OpiNet 브라우저 수집).
+
+## 2026-11-28 — 공개 유가 시군구 통계 3~5초: PostgreSQL JIT 가설(JIT-OFF)
+
+- 348048d 배포 뒤 공개 GET: 시군구 통계는 결과 없는 유종(ZZZZ)만 0.27초로 빨라졌고 실제 유종은 3~5초(TTFB) 그대로였다. #300의 0050
+  인덱스 가설(범주마다 기본키 재하강)은 "빈 결과" 경로만 설명했다. 확인 기준을 ZZZZ로 둔 것이 원인을 가렸다 — 성능 확인은 실제 데이터 경로로 한다.
+- 두 번째 가설(30일 범위가 모든 범주에 걸림)도 로컬 PG18 운영 규모 합성 데이터 EXPLAIN에서 기각했다(계획이 이미 `day = state.day`로 좁힘, 1ms). 수정 PR을 내지 않았다.
+- 운영 읽기 전용 진단(Codex): 요청 4.0~5.7초 중 SQL 92~96%, pool 10~35ms. EXPLAIN 3.5초·계획 37ms인데 shared hit 351, 인덱스 스캔 4.6·11.1ms,
+  CTE `Sort→Unique` 상위 노드 1.8초. 표 55MB·dead 6천 행, 공개 시군구 B027 230행·metrics 254KB. I/O도 행 수도 아닌 상위 노드 CPU — JIT 모양이다(운영 EXPLAIN의 `JIT:` 절은 아직 직접 보지 못했다).
+- 로컬 x86 PG18에서 같은 문장: JIT 끔 2.3ms, 세 JIT 비용 기준을 0으로 강제하면 318ms(Inlining 69·Optimization 69·Emission 61ms, 시간이
+  상위 Sort·Nested Loop에 붙음). ARM odroid에서는 초 단위가 될 수 있다(미측정). 운영에서 inlining·optimization까지 붙으려면 계획 비용이
+  `jit_inline/optimize_above_cost`(500000)를 넘어야 하는데 로컬 비용은 약 490이다 — 운영 추정이 왜 그렇게 큰지(통계·bloat)는 운영 EXPLAIN 원문으로만 안다.
+  운영은 공유 PostgreSQL 16 alpine이고, alpine 이미지도 JIT가 동작한다(리뷰 재현). 이 PR은 가설에 따른 무해한 변경이며 확정은 배포 뒤 측정이다.
+- 수정: `app/db/session.py` API·수집 엔진 `server_settings`에 `jit=off`(연결 단위, DB 전체 설정·다른 서비스는 그대로). PG 시험
+  `tests/test_db_session_jit.py`(`SHOW jit`, 세 기준 0에서 대조 연결은 JIT 절이 있고 앱 연결은 없음 — `COSTS OFF`면 JIT 절이 안 찍혀 쓰지 않는다).
+
 ## 2026-11-28 — 개인 유가 플러그인 VWorld 지도
 
 웹 루트의 목록 전용 연결 누락을 수정하고 공식 AppBridge로 같은 위젯을 연결했다. fuel과 동일한 maplibre-vworld-react로 교체해 실제 PC/모바일 VWorld 지도·반경·가격 마커를 확인했다. WSL/Docker 집중검증·독립 재확인 완료, Native CI/이미지 적용과 Site 게시 결과는 별도다. [원인·검증·범위](reports/2026-11-28-fuel-plugin-vworld-map.md). Transport 운영 변경0.
