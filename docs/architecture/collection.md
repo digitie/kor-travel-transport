@@ -417,3 +417,72 @@ cutover 동안 HTTP read-only source로 유지하며 Docker를 조작하지 않�
 - 고속도로(`collect_highway_transport`): 이미 보장된다 — 소통·돌발이 모두 실패하면 `raw_count=0`이라 `status=failed`, 소통 응답의 무효 행이
   전부면 격리 대상이 아니다(`highway_invalid_rows_acceptable`의 `invalid_rows < received_rows`). 주차 원천 응답의 무효 행이 전부면
   `유효한 행이 없습니다`로 원천 거부다.
+
+### 필드 채움률 품질 게이트(2026-12-02)
+
+**왜**: data.go.kr가 휴게소 표준데이터의 필드 이름을 바꿨다(`routeNm`→`roadRouteNm`, `gasStnYn`→`oltYn` 등). python-krex-api는
+옛 이름을 읽어 `None`을 돌려줬고, 약 6주 동안 `rest_area_references` 215행 전부의 `route_name`·`direction`·`has_gas_station`·
+`has_lpg_station`·`has_ev_charger`가 null이었다. 수집은 매번 성공이었다 — 0건·급감 검사는 행 수만 보고 필드 단위 결측은 보지 못한다.
+파서 수정은 python-krex-api#22, 핀 갱신은 이 저장소 PR #324다. 각 provider 라이브러리에도 스키마 변화 예외가 들어오는 중이다.
+이 게이트는 그와 별개로 수집기 쪽에서 한 번 더 막는 방어선이다.
+
+**무엇을 재나**: 수집이 이번 배치로 저장한 행(`last_seen_at == 수집 시각`)에서, 원천마다 선언한 "채워져 있어야 할" 필드의 non-null
+비율. 표마다 `count(*)`·`count(필드)` 집계 한 번이다(`app/services/field_completeness.py`). 선언 필드는 원천이 정상일 때 대부분
+채우는 것만 둔다 — 100% null이면 이력 없이도 degraded이기 때문이다.
+
+| 원천(`source`) | 표 | 선언 필드 |
+|---|---|---|
+| `krex_rest_area` | `rest_area_references` | `route_name` `direction` `latitude` `longitude` `has_gas_station` `has_lpg_station` `has_ev_charger` `phone_number` `data_reference_date` |
+| `krex_rest_area_fuel` | `rest_area_fuel_prices` | `service_area_name` `route_name` `direction` `oil_company` `has_lpg` `address` `phone_number` `gasoline_price` `diesel_price` |
+| `krex_rest_area_food` | `rest_area_codes`(`codes.`) | `facility_class` `direction` `route_code` `route_name` `address` `phone_number` |
+| | `rest_area_food_menus`(`menus.`) | `price` `is_best` `is_premium` `is_recommended` `season` `app_listed` `menu_updated_on` |
+| `datagokr_parking_lots` | `public_parking_lots` | `category` `parking_type` `latitude` `longitude` `capacity` `operating_days` `institution_name` `reference_date` |
+| `kric_public_file` | `rail_station_references` | `operating_line_name` `station_type` `latitude` `longitude` `road_address` `data_reference_date` |
+
+선언에서 뺀 것: 휴게소 유가 `lpg_price`(LPG 미판매가 대부분), 먹거리 코드 `service_area_code`(일부만 제공), 전국주차장 요금·전화,
+철도 영문명·전화. 공항 주차·고속도로·오피넷 유가·버스·항구·시간표는 아직 게이트가 없다(후속).
+
+**판정**(필드마다, 비어 있지 않은 배치에서만):
+
+- `all_null` — 선언 필드가 100% null. **이력 없이도**(배포 첫 실행) degraded다. 이번 사고를 첫날 잡았을 규칙이다.
+- `collapsed` — 기준선이 50% 이상(`POPULATED_RATIO`)이던 필드가 1% 이하(`COLLAPSED_RATIO`)로 떨어졌다.
+- `dropped` — 기준선 대비 채움률이 설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`(기본 0.3, 절대 비율, 0 초과 1 이하)보다 더 떨어졌다.
+
+**기준선**: 같은 trigger의 직전 성공(`success`·`partial_success`) 실행이 남긴 보고서의 `baseline`이다. degraded로 판정된 필드는
+기준선을 바꾸지 않는다 — 떨어진 값이 다음 실행의 새 기준이 되어 경보가 한 번 만에 조용히 풀리지 않게 한다. 정상 필드는 이번 값으로
+갱신한다.
+
+**어디에 남나**: `collection_runs.field_completeness`(JSON/JSONB, migration `0052_run_field_completeness`)에 원천별로
+`status`(`ok`·`degraded`)·`checked_at`·필드별 `populated`/`total`/`ratio`·`degraded[]`(`field`·`rule`·`ratio`·`baseline`)·
+`baseline`·`baseline_run_id`. 수집 결과에는 `field_completeness_status`·`field_completeness_degraded`(`필드:규칙` 목록)가 붙는다.
+
+**어떻게 보이나**(기본은 경보만 — 실행 상태 `success`와 export는 그대로다):
+
+- `/v1/transport/providers`: 최근 실행에 보고서가 있으면 `field_completeness_status`·`degraded_fields`. degraded이고 실패가 아니면
+  `error_code=field_completeness_degraded` — 관리 화면 홈의 "확인 필요"에 들어가고 원천 행에 degraded 필드가 보인다.
+  (전국주차장은 이 목록에 원천이 없어 Dagster 쪽으로만 보인다.)
+- Dagster: op 결과 metadata `field_completeness_status`·`field_completeness_degraded`, degraded면 `collection_outcome=partial`·
+  `error_code=FIELD_COMPLETENESS_DEGRADED`(다른 오류 코드가 이미 있으면 그대로 두고 상태 필드로 구분), run 태그
+  `kortravel/field-completeness=degraded`와 `kortravel/collection-outcome=partial`, 고정 event 한 줄
+  `{"event":"transport_field_completeness_degraded",...}`을 Dagster event log와 code-server stderr에 ERROR로 남긴다(정체 경보와 같은 관례).
+  수집 서비스 로그에도 `transport_field_completeness_degraded source=… fields=…` WARNING이 남는다.
+- 이 저장소에는 Prometheus 같은 metric endpoint나 별도 경보 채널이 없다. Manager가 위 태그·`error_code`를 읽는 규칙은 아직 없다
+  (사전집계 경보 `ANALYTICS-REFRESH-ALERT-20261124`와 같은 후속).
+
+**차단(blocking)으로 바꾸기**: `COLLECTION_FIELD_COMPLETENESS_BLOCKING=true`(Dagster code-server·run 컨테이너 환경). degraded 배치에서
+`FieldCompletenessDegradedError`를 던져 그 수집 transaction을 되돌린다 — 직전 성공 집합과 `last_seen_at`이 그대로 남고, 실행은
+`failed`, 상태 `last_error`와 실행 `error_message`에 `FieldCompletenessDegradedError: <원천>: field completeness degraded: <필드 규칙
+비율 (baseline …)>`이 남는다. export는 기존 실패 규칙(ADR-013 "현재 집합을 증명 못 하면 503", 3일 창)을 따른다. 되돌린 실행에는
+보고서가 남지 않는다(문장이 기록이다). 원천이 정당하게 필드를 비우게 됐는데 차단을 켜 두면 수집이 계속 실패하므로, 켜기 전에 선언
+필드를 운영 값으로 확인한다.
+
+**원천이 정당하게 바뀌었을 때**: 그 필드를 선언에서 빼거나(코드 변경·PR), 기준선을 새로 잡는다 — 기준선은 직전 성공 실행 보고서에서
+오므로 그 원천의 마지막 보고서를 지우면 다음 실행이 첫 실행처럼 판정한다(`all_null` 규칙만 남는다):
+`UPDATE collection_runs SET field_completeness = field_completeness - '<source>' WHERE trigger = '<trigger>' AND field_completeness ? '<source>';`
+(PostgreSQL JSONB. 운영 DB 쓰기는 배포 런북의 승인 절차를 따른다.)
+
+**스키마 변화 예외**: provider 라이브러리가 스키마 변화를 예외로 알리면(예: `KrexError` 하위의 drift 예외) 휴게소 수집은 그 실행을
+`failed`로 남기고 상태 `last_error`·실행 `error_message`에 `유형: 문장`을 남긴 뒤 예외를 Dagster로 다시 던진다(op 경계가 가린
+`Failure`로 바꾼다). 문장은 `KrexError.message`(요청 URL·인자와 분리된 문장)만 쓰고 설정된 키·`serviceKey=` 값을 한 번 더 가리며
+500자에서 자른다. 그 밖의 예외는 예전처럼 유형 이름만 남긴다(문자열에 URL·키가 들어갈 수 있다). 철도 위치파일은 예전부터
+`유형: 문장`을 남긴다. 전국주차장은 실패 코드·유형만 남기고 결과를 `failed`로 돌려준다(예외를 던지지 않는다).

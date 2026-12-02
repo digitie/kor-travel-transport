@@ -70,8 +70,9 @@ def test_rest_area_collection_upserts_saved_map_reference_without_duplicate_plac
                 "테스트휴게소", "테스트고속도로", "서울방향", 37.5, 127.1
             )
             assert await session.scalar(select(func.count()).select_from(CollectionRun)) == 2
-        assert first == {"status": "success", "run_id": 1, "received": 1, "stored": 1}
-        assert second == {"status": "success", "run_id": 2, "received": 1, "stored": 1}
+        quality = {"field_completeness_status": "ok", "field_completeness_degraded": []}
+        assert first == {"status": "success", "run_id": 1, "received": 1, "stored": 1, **quality}
+        assert second == {"status": "success", "run_id": 2, "received": 1, "stored": 1, **quality}
         await engine.dispose()
 
     asyncio.run(run())

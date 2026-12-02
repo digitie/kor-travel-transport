@@ -115,6 +115,12 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 --sql`)에만 쓴다. PostgreSQL 16·18에서 시험했다. 운영 배포는 지금처럼 온라인 migrate를 쓴다.
 회당 지역 요약 `fuel_region_summaries`는 그대로 지도용이며 이력 API로 노출하지 않는다([유가 통계](../fuel-statistics.md#장기-추이)).
 
+### 수집 실행의 필드 채움률 (`0052_run_field_completeness`, 2026-12-02)
+
+- `collection_runs.field_completeness`(JSON/JSONB, nullable): 그 실행이 저장한 배치의 원천별 필드 채움률 보고서(필드별
+  `populated`/`total`/`ratio`, `status`, `degraded[]`, 다음 실행의 `baseline`). 게이트를 쓰지 않는 수집·실패 실행은 NULL이다.
+  판정 규칙·선언 필드·차단 설정은 [collection.md](collection.md#필드-채움률-품질-게이트2026-12-02).
+
 ### 휴게소 먹거리 (`0051_rest_area_food`, 2026-11-27)
 
 - `rest_area_codes`: 한국도로공사 0615 휴게소코드정보. `(source, std_rest_code)` 고유. `facility_class`(`rest_area`/`gas_station`),

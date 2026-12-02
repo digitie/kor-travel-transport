@@ -102,6 +102,7 @@ function safeMetadata(entries: unknown) {
     // 이전 통계 세대 정리는 원천 성공과 분리된다. 실패는 경고로, 예산 소진(따라잡는 중)은 안내로만 보인다.
     if (key === "fuel_statistics_cleanup" && item.text === "failed") { notes.push("원본 보존 · 이전 유가 통계 정리 실패 · 다음 수집에서 다시 정리"); warning = true; }
     if (key === "fuel_statistics_cleanup" && item.text === "budget_exhausted") notes.push("이전 유가 통계 정리 진행 중 · 남은 세대는 다음 수집에서 이어 정리");
+    if (key === "field_completeness_status" && item.text === "degraded") { notes.push("원천 필드 채움률 저하 · 자료는 저장됨 · 원천 응답 규격 확인 필요"); warning = true; }
     if (key === "cache_refresh_failed" && item.boolValue === true) { notes.push("읽기 캐시 갱신 지연 · 저장 자료는 유지"); warning = true; }
     // 고속도로 소통 5분 통계 재대조 지연(WLH-06). error_code가 격리·제공기관 코드여도 따로 보인다.
     if (key === "traffic_statistics_refreshed" && item.boolValue === false && !notExecuted) { notes.push(TRAFFIC_STATISTICS_DEFERRED_NOTE); warning = true; }

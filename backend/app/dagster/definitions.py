@@ -54,6 +54,7 @@ from app.services.rail_maritime_collection import RailMaritimeCollectionService
 from app.services.vadahub_collection import VadaHubCollectionService
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, RestAreaCollectionService
 from app.services.public_parking_collection import PublicParkingCollectionService
+from app.services.field_completeness import DEGRADED_ERROR_CODE, DEGRADED_EVENT
 from app.services.reference_export_preparation import (
     BUSY_ESCALATION_STREAK, COLLECTION_TAIL_PREPARE_BUDGET_SECONDS, PREPARE_TOTAL_BUDGET_SECONDS,
 )
@@ -140,6 +141,56 @@ def _record_collection_outcome(context, outcome: str) -> None:
     except Exception:
         with contextlib.suppress(Exception):
             context.log.warning("COLLECTION_OUTCOME_TAG_DEFERRED")
+
+
+#: 필드 채움률 degraded 실행에 다는 태그(값 `degraded`). 수집 결과(SUCCESS)는 바꾸지 않는다 — 기본은 export를 막지 않는
+#: 경보다(`services/field_completeness.py`). 차단은 설정 `COLLECTION_FIELD_COMPLETENESS_BLOCKING=true`가 수집기 안에서 한다.
+FIELD_COMPLETENESS_TAG = "kortravel/field-completeness"
+#: 결과 metadata에 싣는 degraded 필드 수 상한.
+MAX_DEGRADED_FIELDS_METADATA = 50
+_FIELD_COMPLETENESS_LOGGER = logging.getLogger("app.dagster.field_completeness")
+
+
+def _apply_field_completeness(context, result: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """채움률 게이트 결과를 결과 metadata에 싣고, degraded면 경보 줄·run 태그·`partial` 결과를 남긴다.
+
+    경보 줄은 고정 event 이름 한 줄(JSON)을 Dagster event log와 code-server stderr 두 곳에 남긴다(정체 경보와 같은 관례).
+    이미 다른 오류 코드가 있으면(예: 통계 발행 지연) 그 코드를 유지하고 `field_completeness_status`로 구분한다.
+    부가 기록의 실패가 수집을 실패시키지 않는다.
+    """
+    status = result.get("field_completeness_status")
+    if status not in {"ok", "degraded"}:
+        return metadata
+    metadata["field_completeness_status"] = status
+    if status != "degraded":
+        return metadata
+    fields = [str(item) for item in result.get("field_completeness_degraded") or []][:MAX_DEGRADED_FIELDS_METADATA]
+    metadata["field_completeness_degraded"] = ",".join(fields)
+    if metadata.get("collection_outcome", "success") == "success":
+        metadata["collection_outcome"] = "partial"
+    metadata.setdefault("error_code", DEGRADED_ERROR_CODE)
+    try:
+        line = json.dumps({"event": DEGRADED_EVENT, "collection_run_id": result.get("run_id"), "fields": fields},
+                          ensure_ascii=False, separators=(",", ":"))
+        context.log.error(line)
+        _FIELD_COMPLETENESS_LOGGER.error(line)
+        instance = getattr(context, "instance", None)
+        run_id = getattr(context, "run_id", None)
+        if instance is not None and run_id:
+            instance.add_run_tags(run_id, {FIELD_COMPLETENESS_TAG: "degraded"})
+    except Exception:  # noqa: BLE001
+        with contextlib.suppress(Exception):
+            context.log.warning("FIELD_COMPLETENESS_TAG_DEFERRED")
+    return metadata
+
+
+def _emit_field_completeness(context, result: dict[str, Any]) -> dict[str, Any]:
+    """결과 metadata가 따로 없는 기준정보 op용: 채움률 판정만 metadata·태그로 남기고 결과를 그대로 돌려준다."""
+    metadata = _apply_field_completeness(context, result, {"status": str(result.get("status", "unknown"))})
+    if "field_completeness_status" in metadata:
+        context.add_output_metadata(metadata)
+        _record_collection_outcome(context, metadata.get("collection_outcome", "success"))
+    return result
 
 
 #: Failure 설명의 상한(응답 본문 같은 긴 문장을 공용 event log에 그대로 두지 않는다).
@@ -1088,7 +1139,7 @@ def _collect_bus_reference() -> dict[str, Any]:
 @_redact_op_errors
 def collect_rail_reference(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
-        return _collect_reference("rail")
+        return _emit_field_completeness(context, _collect_reference("rail"))
 
 
 @op
@@ -1244,7 +1295,8 @@ def collect_general_rail_timetable(context) -> dict[str, Any]:
 def collect_rest_area_reference(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
-        return asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_references))
+        return _emit_field_completeness(context, asyncio.run(_run_with_session(
+            settings, RestAreaCollectionService(settings).collect_references)))
 
 
 @op
@@ -1255,7 +1307,7 @@ def collect_public_parking_reference(context) -> dict[str, Any]:
         result = asyncio.run(_run_with_session(settings, PublicParkingCollectionService(settings).collect))
         if result.get("status") == "failed":
             raise Failure(description="전국주차장 기준정보 갱신 실패. 이전 완료 집합을 보존했습니다.", allow_retries=False)
-        return result
+        return _emit_field_completeness(context, result)
 
 
 @job(tags=_job_tags("reference", "public_parking_reference_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
@@ -1270,7 +1322,7 @@ def collect_rest_area_fuel_prices(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance), _forward_progress_logs(context, FUEL_STATISTICS_LOGGERS):
         settings = _settings()
         result = asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_fuel_prices))
-        metadata = _collection_output_metadata(result, "fuel")
+        metadata = _apply_field_completeness(context, result, _collection_output_metadata(result, "fuel"))
         context.add_output_metadata(metadata)
         _record_collection_outcome(context, metadata["collection_outcome"])
         return result
@@ -1281,7 +1333,8 @@ def collect_rest_area_fuel_prices(context) -> dict[str, Any]:
 def collect_rest_area_food(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
-        return asyncio.run(_run_with_session(settings, RestAreaCollectionService(settings).collect_food))
+        return _emit_field_completeness(context, asyncio.run(_run_with_session(
+            settings, RestAreaCollectionService(settings).collect_food)))
 
 
 @job(tags=_job_tags("reference", "rest_area_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))

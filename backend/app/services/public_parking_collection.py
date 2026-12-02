@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import CollectionRun, PublicParkingLot, RawApiResponse
+from app.services.field_completeness import CompletenessSpec, FieldCompletenessDegradedError, record_field_completeness
 from app.services.transport_collection import get_or_create_state
 
 SOURCE = "datagokr_parking_lots"
@@ -25,6 +26,11 @@ PAGE_SIZE = 10_000  # 공식 파일 다운로드의 페이지 크기. OpenAPI �
 MAX_PAGES = 1000
 UPSERT_BATCH_SIZE = 200  # 32열×200: asyncpg bind 상한보다 작게 유지한다.
 CONFLICT_NOTICE = "원천의 중복 자료가 서로 달라 일부 항목을 확인할 수 없습니다."
+#: 필드 채움률 게이트의 선언 필드(`services/field_completeness.py`). 원천 대부분이 채우는 분류·좌표·면수·운영일·관리기관·
+#: 기준일만 둔다(요금·전화처럼 원래 듬성한 필드는 뺀다).
+COMPLETENESS_SPECS = (CompletenessSpec(PublicParkingLot, SOURCE, (
+    "category", "parking_type", "latitude", "longitude", "capacity", "operating_days", "institution_name",
+    "reference_date")),)
 
 
 class PublicParkingFailureCode(StrEnum):
@@ -220,15 +226,21 @@ class PublicParkingCollectionService:
                                           .with_for_update().execution_options(populate_existing=True))
             if active.status != "running":
                 raise IncompletePublicParkingCollection(PublicParkingFailureCode.RUN_ALREADY_FINISHED)
+            # 차단 모드에서는 FieldCompletenessDegradedError로 이번 upsert를 되돌린다(직전 완료 집합 보존).
+            completeness = await record_field_completeness(
+                session, run_id=run_id, source=SOURCE, specs=COMPLETENESS_SPECS, collected_at=generation,
+                settings=self.settings,
+            )
             active.status, active.finished_at = "success", now_utc()
             state.last_success_at, state.last_error, state.updated_at = generation, None, now_utc()
             await session.commit()
             return {"status": "success", "run_id": run_id, "received": received, "stored": len(rows),
-                    "pages": pages, "conflicts": len(catalog.variants)}
+                    "pages": pages, "conflicts": len(catalog.variants), **completeness.summary()}
         except (Exception, asyncio.CancelledError) as error:
             error_type, cancelled = type(error).__name__, isinstance(error, asyncio.CancelledError)
             error_code = error.code.value if isinstance(error, IncompletePublicParkingCollection) else None
-            safe_error = error_code or error_type
+            # 채움률 차단 문장은 게이트가 만든 필드·비율뿐이다(원천 응답·URL 없음).
+            safe_error = error_code or (str(error)[:500] if isinstance(error, FieldCompletenessDegradedError) else error_type)
             await session.rollback()
             stored = await session.get(CollectionRun, run_id, populate_existing=True)
             if stored is not None and stored.status == "running":

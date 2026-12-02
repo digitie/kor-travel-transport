@@ -1,3 +1,20 @@
+## 2026-12-02 — 수집 필드 채움률 품질 게이트(휴게소 필드 이름 변경 사고 방어)
+
+- 사고: data.go.kr 휴게소 표준데이터 필드 이름 변경(`roadRouteNm`·`roadRouteDrc`·`oltYn`·`lpgYn`·`elctyYn`) 뒤 python-krex-api가 옛 이름을
+  읽어 약 6주 동안 `rest_area_references` 215행 전부의 노선·방향·주유/LPG/전기충전 여부가 null이었고 수집은 매번 성공이었다.
+  파서 수정 python-krex-api#22, 핀 갱신 PR #324(별도). 이 작업은 수집기 쪽 방어선이다.
+- `app/services/field_completeness.py`: 이번 배치로 저장한 행(`last_seen_at == 수집 시각`)의 선언 필드별 non-null 비율을 재고
+  직전 성공 실행 기준선과 비교한다. 규칙 `all_null`(이력 없이도), `collapsed`(≥50%→≤1%), `dropped`(설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`,
+  기본 0.3 초과 하락). degraded 필드는 기준선을 갱신하지 않는다. 보고서는 `collection_runs.field_completeness`(migration `0052_run_field_completeness`).
+- 적용 원천: 휴게소 기준정보·휴게소 유가·휴게소 먹거리(코드·메뉴)·전국주차장·KRIC 역사 위치파일. 공항 주차·고속도로·오피넷·버스·항구는 후속.
+- 표시: `/v1/transport/providers`의 `field_completeness_status`·`degraded_fields`·`error_code=field_completeness_degraded`(관리 홈 "확인 필요"),
+  Dagster metadata·`collection_outcome=partial`·`error_code=FIELD_COMPLETENESS_DEGRADED`·run 태그 `kortravel/field-completeness`·고정 event 줄
+  `transport_field_completeness_degraded`. 기본은 export를 막지 않는다. `COLLECTION_FIELD_COMPLETENESS_BLOCKING=true`면 degraded 배치를 되돌리고 실패로 남긴다.
+- 휴게소 수집의 실패 기록: `KrexError`(앞으로의 스키마 변화 예외 포함)와 자체 오류는 `유형: 가린 문장`을, 나머지는 예전처럼 유형만 남긴다.
+- 문서 [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02)·[data-model.md](architecture/data-model.md). ADR은 쓰지 않았다
+  (임계치·필드·설정은 코드 리뷰 수준에서 바뀌고, 차단 여부는 설정 한 줄로 되돌린다).
+- 검증: WSL uv(Python 3.13) backend 전체 pytest, Node 26 컨테이너 admin vitest·type-check·lint. PostgreSQL `alembic upgrade`·`check`는 CI에 맡겼다.
+
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
 - 소유자 정책(Map ADR-135 / PinVi ADR-086): transport 원천 상세는 PinVi 서버가 service export를 직접 읽는다. 다음 상세 둘을 더했다.

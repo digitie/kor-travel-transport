@@ -83,6 +83,7 @@ def test_food_export_is_hidden_until_collected_then_serves_codes_with_menus(expo
     assert result["status"] == "success"
     assert fake.menu_pages == [1, 2]  # 99행 페이지 두 장
     assert result["stored"] == 4 + 101  # 0615 3 + 0502에만 있는 코드 1 + 메뉴 101
+    assert (result["field_completeness_status"], result["field_completeness_degraded"]) == ("ok", [])  # 채움률 게이트
 
     payload = export_client.get(PATH, headers=HEADERS, params={"limit": 2}).json()
     assert payload["collection"]["source"] == REST_AREA_FOOD_SOURCE

@@ -147,6 +147,8 @@ class CollectionRun(Base):
     # API DTO는 그대로 두고 worker 소유권/회수 경계만 내부적으로 연결한다.
     orchestrator_run_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: 이 실행이 저장한 배치의 필드 채움률 보고서(원천 이름 → 보고서). 다음 실행의 기준선이다(`services/field_completeness.py`).
+    field_completeness: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
 
 
 class RawApiResponse(Base):

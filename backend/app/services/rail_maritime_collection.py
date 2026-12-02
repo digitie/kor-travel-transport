@@ -40,6 +40,7 @@ from app.models import (
     RawApiResponse,
     ReferenceExportState,
 )
+from app.services.field_completeness import CompletenessSpec, record_field_completeness
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
 from app.services.reference_exports import mark_reference_failure, promote_reference
 
@@ -49,6 +50,9 @@ KRIC_FILE_SOURCE = "kric_public_file"
 MARITIME_SOURCE = "data_go_kr_maritime"
 PORT_GUIDELINE_SOURCE = "data_go_kr_port_guideline"
 PORT_CALL_SOURCE = "komsa_port_call"
+#: KRIC 역사 위치파일의 필드 채움률 게이트 선언 필드(`services/field_completeness.py`). 영문명·전화처럼 원래 듬성한 필드는 뺀다.
+RAIL_STATION_COMPLETENESS = (CompletenessSpec(RailStationReference, KRIC_FILE_SOURCE, (
+    "operating_line_name", "station_type", "latitude", "longitude", "road_address", "data_reference_date")),)
 # TAGO와 KOMSA 코드는 서로 다르다. 지역을 확정한 TAGO 항구만 조회하며 이름 부분일치나
 # 터미널 주소로 지역을 추정하지 않는다(원본 터미널 주소에 타 지역 값이 존재한다).
 PORT_CALL_TARGETS = {
@@ -155,6 +159,10 @@ class RailMaritimeCollectionService:
                                                "artifact_sha256": archive.checksum_sha256 if archive else None,
                                                "artifact_bytes": archive.byte_size if archive else None,
                                                "injected_fixture": self._rail_fetcher is not None})
+            completeness = await record_field_completeness(
+                session, run_id=run_id, source=KRIC_FILE_SOURCE, specs=RAIL_STATION_COMPLETENESS,
+                collected_at=collected_at, settings=self.settings,
+            )
             await self._store_summary_response(
                 session,
                 run_id,
@@ -169,7 +177,7 @@ class RailMaritimeCollectionService:
             )
             await self._finish_run(session, run_id, "success")
             logger.info("rail reference collection finished run_id=%s station_count=%s", run_id, stored)
-            return {"status": "success", "run_id": run_id, "station_count": stored}
+            return {"status": "success", "run_id": run_id, "station_count": stored, **completeness.summary()}
         except asyncio.CancelledError as exc:
             await self._fail_run(session, run_id, exc, reference_kind="rail-station")
             raise
