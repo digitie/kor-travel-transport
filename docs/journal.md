@@ -1,3 +1,38 @@
+## 2026-12-02 — 공휴일을 kasi `holiday_month()`로만 조회
+
+- 소유자 결정: 공휴일 HTTP·파싱을 transport가 하지 않는다. kasi에 월 단위 엄격 조회 `holiday_month()`를 더하고
+  (python-kasi-api PR #8 — 페이지 순회·`totalCount` 완전성·`dateName`/`isHoliday`/`locdate` 검증·요청 월 밖 날짜 거부,
+  2026-12-02 실제 `getRestDeInfo` JSON/XML 응답 fixture) transport의 XML/JSON/raw-list 파서·`HolidaySourceResponse`·
+  평문 http 상수를 지웠다. 공개 응답 모양·`source`(`kasi_holiday_info`/`sample_holiday_info`)·status 값·DB(`rail_service_days`) 계약은 그대로.
+- 동작 차이: 형식이 어긋난 행이 있는 달은 일부 행을 남기던 것에서 행 0개 + `upstream_error`로, 오류 문구는
+  `holiday API error: …` 대신 다른 상위 실패와 같은 `공휴일 API 응답을 읽지 못했습니다. KasiParseError`.
+- kasi 핀은 PR #8 머지 뒤 main `132ff7c2`(transport main #324가 올린 핀·kor-travel-common 레지스트리와 같음). #8은 #9 schema-drift
+  guard 위에 있어 키가 통째로 빠진 행은 `KasiSchemaDriftError`, `isHoliday`의 Y/N 밖 값은 `KasiParseError`로 같은 `upstream_error`가 된다.
+
+## 2026-12-02 — 카카오 장소 위치 보강의 HTTP·파싱을 `python-places-api`로 이관
+
+- `services/kakao_place_locations.py`의 직접 httpx 호출(`dapi.kakao.com/v2/local/search/keyword.json`)과 `documents`/`meta` 파싱을
+  `placesapi.KakaoLocalClient.search_keyword(query, page=1, size=15)`로 바꿨다(digitie/python-places-api#1 머지된 main
+  `2863c2b`에 고정). 대상 선택·일치 규칙(`choose_kakao_location`)·호출 예산·lease·영수증·지수 대기는 그대로다.
+- 요청은 같다(query/page=1/size=15, `Authorization: KakaoAK`, 타임아웃 `api_timeout_seconds`, 재시도 없음). 키 헤더는 클라이언트 생성 때가
+  아니라 요청마다 라이브러리가 붙인다.
+- 실패 기록 방식도 같다: 실패 영수증 `parse_status="failed"`, `parse_error=예외 타입 이름`, HTTP 오류면 `status_code`. 달라진 값: 타입 이름이
+  `HTTPStatusError`/`ValueError` 대신 `PlacesApiAuthError`·`PlacesApiRateLimitError`·`PlacesApiServerError`·`PlacesApiParseError`·
+  `PlacesApiSchemaDriftError` 등이다(이 문자열을 읽는 코드는 없다 — 대기 판단은 `status_code`·`parse_status`만 본다). 성공 영수증 `status_code`는 200 고정.
+- 형식 변경: 원천이 `documents`의 키(예: `place_name`)나 `meta.is_end`를 모든 행에서 빼면 예전에는 조용히 `unmatched`/`incomplete`로 남았다.
+  이제 `PlacesApiSchemaDriftError` 실패 영수증이 되고 `provider_failed`로 센다. 숫자로 읽을 수 없는 `x`/`y`·`total_count`도 그 후보만 건너뛰거나
+  `incomplete`로 넘기지 않고 호출 실패로 남는다.
+- 한도(의도한 매핑): 카카오가 한도 초과를 HTTP 400 본문 코드(-10)로 줄 때도 `PlacesApiRateLimitError`이고, 영수증 `status_code`를
+  **429로 남긴다** — 이 열은 "키가 한도에 걸렸다"는 판정(24시간 냉각·키 전체 문제)에 쓰이기 때문이다. 실제 HTTP 상태와 원천 코드는
+  `body_text`(`{"http_status": 400, "code": "-10"}`)에 남긴다. 401/403/429처럼 바로 멈춘다.
+- 형식 변경은 원천 전체의 문제로 다룬다(#329 규칙과 같은 도구): `PlacesApiSchemaDriftError`면 영수증 `parse_error`를
+  `SOURCE_SCHEMA_DRIFT: …`(사라진 필드, 키 가림)로 남기고 실행을 바로 실패시킨다(실행당 영수증 1장, `collection_runs.error_message`에
+  사라진 필드). 그 영수증은 대상별 지수 대기의 연속 실패로 세지 않고, 다음 실행에서 대기 없이 바로 다시 확인한다. 카카오 판정은 한
+  응답의 모든 문서에서 키가 사라진 것이라 VWorld(서로 다른 대상 2곳)와 달리 첫 판정으로 원천 전체로 본다. 실행 실패 기록은
+  `run_error_message`(형식 변경만 메시지, 그 밖은 예외 이름)로 바꿨다.
+- 라이브러리 고정: digitie/python-places-api#1 머지된 main `2863c2b`(PR 마지막 head `dc8c706`과 같은 트리 — 적대 리뷰 반영:
+  키가 예외 사슬·frame으로 새지 않음, 예외 pickle).
+
 ## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
 
 - VWorld 좌표: 대상 하나의 drift는 그 대상 실패(대상 대기에 센다), 서로 다른 대상 2곳이면 원천 전체 → 실행 실패·영수증은

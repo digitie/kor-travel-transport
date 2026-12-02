@@ -1,4 +1,9 @@
-"""카카오 키워드 검색으로 VWorld에서 놓친 항구·버스 터미널 위치를 보강한다."""
+"""카카오 키워드 검색으로 VWorld에서 놓친 항구·버스 터미널 위치를 보강한다.
+
+HTTP 호출·응답 파싱은 `python-places-api`(`placesapi.KakaoLocalClient`)가 맡는다. 원천 형식이 바뀌면
+(`documents`·`meta` 키가 모든 행에서 사라짐) 라이브러리가 `PlacesApiSchemaDriftError`를 내고, 이 수집기는
+다른 호출 실패처럼 실패 영수증으로 남긴다(조용히 `incomplete`로 넘어가지 않는다).
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,13 @@ from datetime import UTC, timedelta
 from typing import Any
 
 import httpx
+from placesapi import (
+    KakaoLocalClient,
+    PlacesApiAuthError,
+    PlacesApiError,
+    PlacesApiRateLimitError,
+    PlacesApiSchemaDriftError,
+)
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +30,9 @@ from app.services.place_targets import iter_missing_place_targets, matching_plac
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import BusTerminalReference, CollectionRun, FerryPort, RawApiResponse
+from app.services.schema_drift import (
+    SOURCE_WIDE_DRIFT_PREFIX, is_source_wide_drift_record, provider_secrets, run_error_message,
+)
 from app.services.place_locations import (
     FAILED_TARGET_BACKOFF_SLACK, FAILED_TARGET_HISTORY, MAX_CONSECUTIVE_PROVIDER_FAILURES, _province,
     failed_target_backoff,
@@ -35,19 +50,20 @@ async def _failed_target_wait(session: AsyncSession, endpoint: str) -> timedelta
     예전에는 1일 고정이라, 결정적으로 실패하는 대상 하나가 매일 호출 1회를 만들었다. 호출 전량 실패를 run 실패로
     올린 뒤(2026-11-24)에는 그 대상 하나가 매일 job FAILURE가 되므로 VWorld처럼 간격을 늘린다.
     """
-    recent = (await session.execute(select(RawApiResponse.parse_status, RawApiResponse.status_code).where(
+    recent = (await session.execute(select(
+        RawApiResponse.parse_status, RawApiResponse.status_code, RawApiResponse.parse_error,
+    ).where(
         RawApiResponse.source == SOURCE, RawApiResponse.endpoint == endpoint,
     ).order_by(RawApiResponse.received_at.desc(), RawApiResponse.id.desc()).limit(2 * FAILED_TARGET_HISTORY))).all()
     streak = 0
-    for status, code in recent:
-        if status == "failed" and code in KEY_WIDE_STATUS_CODES:
-            continue  # 키 전체 문제는 세지도 끊지도 않는다.
+    for status, code, error in recent:
+        if status == "failed" and (code in KEY_WIDE_STATUS_CODES or is_source_wide_drift_record(error)):
+            continue  # 키·원천 전체 문제(인증·한도·형식 변경)는 대상별 연속 실패로 세지도 끊지도 않는다.
         if status != "failed":
             break
         streak += 1
     return failed_target_backoff(streak) - FAILED_TARGET_BACKOFF_SLACK
 TRIGGER = "dagster_kakao_place_locations"
-URL = "https://dapi.kakao.com/v2/local/search/keyword.json"
 
 
 def choose_kakao_location(items: list[Mapping[str, Any]], *, query: str, kind: str,
@@ -87,6 +103,7 @@ class KakaoPlaceCollectionService:
     """단일 순차 배치와 DB 영수증으로 카카오 앱 키의 호출량을 제한한다."""
 
     def __init__(self, settings: Settings, *, client_factory: Any = httpx.AsyncClient) -> None:
+        # client_factory는 httpx.AsyncClient(또는 하위 클래스)를 만든다. 키 헤더는 KakaoLocalClient가 붙인다.
         self.settings = settings
         self.client_factory = client_factory
 
@@ -154,8 +171,9 @@ class KakaoPlaceCollectionService:
                 run.finished_at = now_utc()
                 await session.commit()
                 return {"status": run.status, "run_id": run.id, **summary}
-            async with self.client_factory(timeout=self.settings.api_timeout_seconds,
-                                           headers={"Authorization": f"KakaoAK {self.settings.kakao_rest_api_key}"}) as client:
+            async with self.client_factory(timeout=self.settings.api_timeout_seconds) as http_client:
+                # 재시도 없음(max_retries=0, 라이브러리 기본): 호출 1회 = 영수증 1장 = 예산 1회를 지킨다.
+                client = KakaoLocalClient(self.settings.kakao_rest_api_key, http_client=http_client)
                 async for kind, row in iter_missing_place_targets(session):
                     await session.refresh(row)
                     if row.latitude is not None or row.location_source == "admin_manual":
@@ -182,7 +200,10 @@ class KakaoPlaceCollectionService:
                     if previous is not None:
                         received = previous.received_at.replace(tzinfo=UTC) if previous.received_at.tzinfo is None else previous.received_at
                         params = previous.request_params_json or {}
+                        # 인증 실패·원천 형식 변경 영수증은 대상 탓이 아니라 다음 실행에서 바로 다시 확인한다
+                        # (형식 변경은 실행마다 첫 호출 1회에서 멈추므로 호출이 불어나지 않는다).
                         if (previous.status_code not in (401, 403) and
+                                not is_source_wide_drift_record(previous.parse_error) and
                                 not (previous.status_code == 429 and
                                      params.get("key_fingerprint") != key_fingerprint) and
                                 params.get("query") == query and params.get("name") == name and
@@ -214,25 +235,18 @@ class KakaoPlaceCollectionService:
                     day_calls += 1
                     month_calls += 1
                     try:
-                        response = await client.get(URL, params={"query": query, "page": 1, "size": 15})
-                        response.raise_for_status()
-                        payload = response.json()
-                        items, meta = payload.get("documents"), payload.get("meta")
-                        if not isinstance(items, list) or not isinstance(meta, dict):
-                            raise ValueError("Kakao response is missing documents or meta")
-                        try:
-                            total = int(meta["total_count"])
-                        except (KeyError, TypeError, ValueError):
-                            total = None
-                        incomplete = meta.get("is_end") is not True or total is None or total != len(items)
+                        page = await client.search_keyword(query, page=1, size=15)
+                        items = [document.raw for document in page.documents]
+                        total = page.meta.total_count
+                        incomplete = page.meta.is_end is not True or total is None or total != len(items)
                         selected = None if incomplete else choose_kakao_location(
                             items, query=query, kind=kind, city_name=row.city_name if kind == "bus" else None,
                             service_type=row.service_type if kind == "bus" else None,
                         )
-                        receipt.status_code = response.status_code
+                        receipt.status_code = 200  # 라이브러리는 2xx만 결과로 돌려준다.
                         receipt.parse_status = "incomplete" if incomplete else "success"
                         receipt.body_text = json.dumps({"selected": selected, "returned": len(items),
-                            "total": meta.get("total_count")}, ensure_ascii=False)
+                            "total": total}, ensure_ascii=False)
                         if incomplete:
                             summary["incomplete"] += 1
                         elif selected is None:
@@ -251,15 +265,31 @@ class KakaoPlaceCollectionService:
                         assert stored is not None
                         stored.parse_status = "failed"
                         stored.parse_error = type(exc).__name__
-                        if isinstance(exc, httpx.HTTPStatusError):
-                            stored.status_code = exc.response.status_code
+                        if isinstance(exc, PlacesApiSchemaDriftError):
+                            # 카카오 형식 변경 판정은 한 응답의 **모든 문서**에서 키가 사라진 것이라 대상 하나가 아니라
+                            # 원천 전체의 문제다(VWorld는 대상 응답이 특이할 수 있어 2곳을 보지만, 여기선 첫 판정으로 충분).
+                            # #329 규칙대로 원천 전체 drift 표지로 남겨 대상별 대기에서 빼고, 실행을 바로 실패시킨다
+                            # (영수증 1장, collection_runs.error_message에 사라진 필드).
+                            stored.parse_error = SOURCE_WIDE_DRIFT_PREFIX + run_error_message(
+                                exc, secrets=provider_secrets(self.settings))
+                            await session.commit()
+                            raise
+                        status_code = exc.http_status if isinstance(exc, PlacesApiError) else None
+                        if isinstance(exc, PlacesApiRateLimitError):
+                            # 의도한 매핑: 카카오는 한도 초과를 HTTP 400 본문 코드 -10으로도 준다. 영수증 status_code는
+                            # "이 키가 한도에 걸렸다"는 뜻으로 쓰이므로(24시간 냉각·키 전체 문제 판정) 한도 오류는 실제
+                            # HTTP 상태와 무관하게 429로 남긴다. 원래 상태는 body_text에 남긴다.
+                            stored.body_text = json.dumps({"http_status": status_code, "code": exc.code})
+                            status_code = 429
+                        if status_code is not None:
+                            stored.status_code = status_code
                         await session.commit()
                         summary["deferred"] += 1
                         summary["provider_failed"] += 1
                         consecutive_failures += 1
                         # 인증·한도(401/403/429)는 키 전체의 문제라 바로 멈춘다. 그 밖은 다음 대상으로 넘어가되
                         # 연속 실패가 이어지면 제공기관 장애로 보고 멈춘다(VWorld와 같은 규칙).
-                        if ((isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403, 429))
+                        if (status_code in KEY_WIDE_STATUS_CODES or isinstance(exc, PlacesApiAuthError)
                                 or consecutive_failures >= MAX_CONSECUTIVE_PROVIDER_FAILURES):
                             summary["provider_blocked"] = 1
                             break
@@ -277,6 +307,7 @@ class KakaoPlaceCollectionService:
             if stored is not None:
                 stored.status = "failed"
                 stored.finished_at = now_utc()
-                stored.error_message = type(exc).__name__
+                # 형식 변경은 사라진 필드까지, 그 밖은 예외 이름만(키 가림) — #329 `run_error_message` 규칙.
+                stored.error_message = run_error_message(exc, secrets=provider_secrets(self.settings))
                 await session.commit()
             raise

@@ -1307,6 +1307,7 @@ dependencies = [
     { name = "python-krits-api" },
     { name = "python-multipart" },
     { name = "python-opinet-api", extra = ["browser"] },
+    { name = "python-places-api" },
     { name = "python-vadahub-api" },
     { name = "python-vworld-api" },
     { name = "sqlalchemy" },
@@ -1343,13 +1344,14 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.4,<2.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.1,<8.0" },
     { name = "python-datagokr-api", git = "https://github.com/digitie/python-datagokr-api?rev=18864a3aa3314bcd4cbefb6fabcd589c5847f750" },
-    { name = "python-kasi-api", git = "https://github.com/digitie/python-kasi-api?rev=4259e574468435355be79d3fe85b394249ab1989" },
+    { name = "python-kasi-api", git = "https://github.com/digitie/python-kasi-api?rev=132ff7c26a924d04bf762f2141c0e236b3c55b87" },
     { name = "python-krairport-api", git = "https://github.com/digitie/python-krairport-api?rev=debdd6412399c05ad7afe4d8e4292b4a3c4062c6" },
-    { name = "python-krex-api", git = "https://github.com/digitie/python-krex-api?rev=989dfebfea38c6da35c491b8d728c94a5258c3b1" },
+    { name = "python-krex-api", git = "https://github.com/digitie/python-krex-api?rev=c5b31609006bdd96fba7e84fdd5abf39dca41957" },
     { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=c006c8be64edfa4dc73cc3dd087c92cdeb9fba84" },
     { name = "python-krits-api", git = "https://github.com/digitie/python-krits-api?rev=417e3d5dc1a897f770e9c832eb39d8ff9c40e92a" },
     { name = "python-multipart", specifier = ">=0.0.32,<1.0" },
     { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=f7b7c3f994ac6e44e6af5f10d66d2e8fc4883d95" },
+    { name = "python-places-api", git = "https://github.com/digitie/python-places-api?rev=2863c2bc379b7b3995358b823161ae22706dc89c" },
     { name = "python-vadahub-api", git = "https://github.com/digitie/python-vadahub-api?rev=169f339ff32f8138977962ab0cbb52cdb1bec7e5" },
     { name = "python-vworld-api", git = "https://github.com/digitie/python-vworld-api?rev=3b174abea1a1e734c60a9c2522b2844474a1ec71" },
     { name = "sqlalchemy", specifier = "==2.1.9" },
@@ -2271,7 +2273,7 @@ wheels = [
 [[package]]
 name = "python-kasi-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-kasi-api?rev=4259e574468435355be79d3fe85b394249ab1989#4259e574468435355be79d3fe85b394249ab1989" }
+source = { git = "https://github.com/digitie/python-kasi-api?rev=132ff7c26a924d04bf762f2141c0e236b3c55b87#132ff7c26a924d04bf762f2141c0e236b3c55b87" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
@@ -2290,7 +2292,7 @@ dependencies = [
 [[package]]
 name = "python-krex-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-krex-api?rev=989dfebfea38c6da35c491b8d728c94a5258c3b1#989dfebfea38c6da35c491b8d728c94a5258c3b1" }
+source = { git = "https://github.com/digitie/python-krex-api?rev=c5b31609006bdd96fba7e84fdd5abf39dca41957#c5b31609006bdd96fba7e84fdd5abf39dca41957" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
@@ -2336,6 +2338,15 @@ dependencies = [
 [package.optional-dependencies]
 browser = [
     { name = "playwright" },
+]
+
+[[package]]
+name = "python-places-api"
+version = "0.1.0"
+source = { git = "https://github.com/digitie/python-places-api?rev=2863c2bc379b7b3995358b823161ae22706dc89c#2863c2bc379b7b3995358b823161ae22706dc89c" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
 ]
 
 [[package]]
