@@ -987,6 +987,8 @@ def test_openapi_declares_optional_code_and_export_retry_after(tmp_path) -> None
 
 
 _NO_DATABASE_ROUTES = {"/v1/service/exports/airports",
+                       # 공항 출도착은 DB가 아닌 제공기관 조회다(503 code는 test_service_airport_detail.py).
+                       "/v1/service/exports/airports/{iata}/flights",
                        "/v1/service/exports/rest-area-fuel-prices/{station_key}/price-history"}
 
 
@@ -1001,7 +1003,7 @@ def test_every_export_503_carries_a_code_at_runtime(export_client) -> None:
     seen: dict[str, set[str]] = {}
 
     def call(path):
-        response = lenient.get(path.replace("{station_key}", "A0000001"), headers=HEADERS)
+        response = lenient.get(path.replace("{station_key}", "A0000001").replace("{iata}", "GMP"), headers=HEADERS)
         if response.status_code == 503:
             body = response.json()
             assert re.fullmatch(r"[A-Z][A-Z0-9_]*", str(body.get("code"))), (path, body)

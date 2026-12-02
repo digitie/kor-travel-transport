@@ -1,3 +1,18 @@
+## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
+
+- 소유자 정책(Map ADR-135 / PinVi ADR-086): transport 원천 상세는 PinVi 서버가 service export를 직접 읽는다. 다음 상세 둘을 더했다.
+  `GET /v1/service/exports/airports/{iata}/flights?local_date=&direction=`, `/airports/{iata}/parking`,
+  `/rail-stations/{identity_key}/timetable?date=&direction=`. 계약 `service-airport-detail.md`·`service-rail-station-detail.md`.
+- 계산·원천 조회를 새로 만들지 않았다: 출도착은 공개 `/flights/status`의 `FlightStatusService`(같은 캐시), 주차는
+  `/parking/current`(조회를 `services/parking_status.py`로 옮겨 공개 경로와 공유)·`/parking/outlook`·`by-weekday-hour`(사전집계),
+  역 시간표는 `stored_rail_timetables`와 다음 열차 규칙(`upcoming_clock`으로 뽑아 공개 경로와 공유).
+- 출도착 제공기관 보호: 공항·날짜 single-flight, 실패 뒤 60초 보류(공개 경로는 `upstream_error`를 캐시하지 않는다), 대기 20초 상한
+  (조회는 끊지 않아 캐시를 채운다), 날짜는 오늘 ±1일. 새 503 code `FLIGHTS_UPSTREAM_UNAVAILABLE`·`FLIGHTS_RATE_LIMITED`.
+- 주차 "평소 대비": 30분 이내 관측 + 같은 요일·시 표본 2일 이상 주차장의 합으로 현재·평소 점유율 차이 ±10%p.
+- 일반철도: TAGO는 출발·도착역 쌍으로만 조회되고 역별 출발 원천이 없어 `kric_general_portal:` 키는 404
+  `RAIL_STATION_TIMETABLE_UNSUPPORTED`.
+- Docker(Python 3.12 + uv, Postgres 18) 시험·alembic check·OpenAPI 재생성. 적대 리뷰·배포 전.
+
 ## 2026-12-02 — Map용 주유소 가격 등급·지역 비교 export와 인증 표시 필드
 
 - PinVi 주유소 상세가 fuel web과 같은 등급 배지·링 게이지·시군구 분포를 보이도록 T4

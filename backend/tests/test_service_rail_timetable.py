@@ -1,0 +1,174 @@
+"""도시철도 역 시간표 service export: 철도역 export 키 → 저장 시간표(공개와 같은 계산), 행선지 묶음, 다음 열차, 일반철도 404."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.models import KricStationCode, KricTimetableSnapshot, RailServiceDay, RailStationReference
+from app.services.general_rail_reference import KRIC_GENERAL_SOURCE
+from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
+from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
+
+#: 수요일 12:00 KST. 오늘 달력은 평일(8)이다.
+NOW = datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc)
+KEY = "서울교통공사|2호선|222|강남"
+OTHER_KEY = "서울교통공사|2호선|223|역삼"
+GENERAL_KEY = KRIC_GENERAL_SOURCE + ":NAT010000"
+PATH = "/v1/service/exports/rail-stations/{key}/timetable"
+ITEMS = [
+    {"departure_time": "110000", "train_number": "A1", "terminal_station_code": "0201"},
+    {"departure_time": "121000", "train_number": "A2", "terminal_station_code": "0201"},
+    {"departure_time": "123000", "train_number": "A3", "terminal_station_code": "0201"},
+    {"departure_time": "124000", "train_number": "A4", "terminal_station_code": "0201"},
+    {"departure_time": "130000", "train_number": "A5", "terminal_station_code": "0201"},
+    {"departure_time": "120500", "train_number": "B1", "terminal_station_code": "0250"},
+    {"departure_time": None, "arrival_time": "125000", "train_number": "C1", "terminal_station_code": "0222"},
+]
+
+
+def _url(key: str) -> str:
+    return PATH.format(key=quote(key, safe=""))
+
+
+@pytest.fixture
+def rail_client(test_settings, monkeypatch):
+    monkeypatch.setattr("app.services.rail_timetable.now_utc", lambda: NOW)
+    monkeypatch.setattr("app.services.export_rail_timetable.now_utc", lambda: NOW)
+    test_settings.transport_service_export_token = TOKEN
+    test_settings.trusted_hosts_csv = "testserver,127.0.0.1"
+    with TestClient(create_app(test_settings), client=LOOPBACK_CLIENT) as client:
+        client.place_ids = _run(client, _seed)
+        yield client
+
+
+async def _seed(session, *, collected_at=NOW - timedelta(hours=1)):
+    def place(source, key, name):
+        return RailStationReference(source=source, identity_key=key, station_name=name, operating_line_name="2호선",
+                                    rail_operator_name="서울교통공사", first_seen_at=NOW, last_seen_at=NOW)
+    target, other, general = (place(KRIC_FILE_SOURCE, KEY, "강남"), place(KRIC_FILE_SOURCE, OTHER_KEY, "역삼"),
+                              place(KRIC_GENERAL_SOURCE, GENERAL_KEY, "서울"))
+    session.add_all([target, other, general])
+    await session.flush()
+
+    def code(station_code, name, linked=None):
+        return KricStationCode(operator_code="S1", line_code="02", station_code=station_code, operator_name="서울교통공사",
+                               line_name="2호선", station_name=name, rail_station_id=linked, active=True, last_seen_at=NOW)
+    station = code("0222", "강남", target.id)
+    session.add_all([station, code("0201", "시청"), code("0250", "신도림"), code("0223", "역삼", other.id)])
+    session.add(RailServiceDay(service_date=datetime(2026, 12, 2).date(), day_code="8", verified_at=NOW))
+    session.add(RailServiceDay(service_date=datetime(2026, 12, 5).date(), day_code="7", verified_at=NOW))
+    await session.flush()
+    for day_code in ("8", "7"):
+        session.add(KricTimetableSnapshot(station_id=station.id, day_code=day_code, collected_at=collected_at,
+                                          items_json=ITEMS))
+    return {"target": target.id, "other": other.id}
+
+
+def test_timetable_groups_by_destination_with_next_departures(rail_client):
+    response = rail_client.get(_url(KEY), headers=HEADERS)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["identity_key"] == KEY and body["station_name"] == "강남" and body["line_name"] == "2호선"
+    assert (body["service_date"], body["day_code"], body["basis"], body["status"]) == ("2026-12-02", "8", "calendar", "stored")
+    assert body["next_departures_available"] is True
+    groups = {group["destination_name"]: group for group in body["groups"]}
+    assert [group["destination_name"] for group in body["groups"]] == ["시청", "신도림", "강남"]
+    city_hall = groups["시청"]
+    assert [row["departure_time"] for row in city_hall["departures"]] == ["110000", "121000", "123000", "124000", "130000"]
+    # 지금(12:00) 이후 최대 3개.
+    assert [row["train_number"] for row in city_hall["next_departures"]] == ["A2", "A3", "A4"]
+    assert (city_hall["first_time"], city_hall["last_time"], city_hall["arrival_only"]) == ("110000", "130000", False)
+    assert [row["train_number"] for row in groups["신도림"]["next_departures"]] == ["B1"]
+    arrival = groups["강남"]
+    assert arrival["arrival_only"] is True and arrival["next_departures"] == [] and arrival["first_time"] == "125000"
+    meta = body["meta"]
+    assert meta["item_count"] == len(ITEMS) and meta["source_status"] == "ok"
+    assert datetime.fromisoformat(meta["source_collected_at"]) == NOW - timedelta(hours=1)
+
+
+def test_timetable_is_the_same_stored_timetable_as_the_public_route(rail_client):
+    body = rail_client.get(_url(KEY), headers=HEADERS).json()
+    public = rail_client.get("/v1/transport/rail/timetables",
+                             params={"place_ids": rail_client.place_ids["target"]}).json()["items"][0]
+    exported = sorted((row for group in body["groups"] for row in group["departures"]),
+                      key=lambda row: row["train_number"])
+    assert exported == sorted(public["items"], key=lambda row: row["train_number"])
+    # 공개 요약의 다음 열차(행선지 무관 가장 이른 예정)는 export 행선지별 다음 열차 중 가장 이른 것과 같다.
+    upcoming = [row for group in body["groups"] for row in group["next_departures"]]
+    assert public["next_departure"] == min(upcoming, key=lambda row: row["departure_time"])
+    assert public["next_departure"]["train_number"] == "B1"
+
+
+def test_timetable_accepts_raw_pipe_and_percent_encoded_keys(rail_client):
+    raw = rail_client.get(PATH.format(key=KEY), headers=HEADERS)
+    encoded = rail_client.get(_url(KEY), headers=HEADERS)
+    assert raw.status_code == encoded.status_code == 200
+    assert raw.json()["groups"] == encoded.json()["groups"]
+
+
+def test_timetable_direction_filter(rail_client):
+    body = rail_client.get(_url(KEY), headers=HEADERS, params={"direction": "시청"}).json()
+    assert [group["destination_name"] for group in body["groups"]] == ["시청"]
+    assert body["meta"]["item_count"] == 5
+    assert rail_client.get(_url(KEY), headers=HEADERS, params={"direction": "없는역"}).json()["groups"] == []
+
+
+def test_timetable_future_date_uses_the_calendar_without_next_departures(rail_client):
+    saturday = rail_client.get(_url(KEY), headers=HEADERS, params={"date": "2026-12-05"}).json()
+    assert (saturday["day_code"], saturday["basis"], saturday["status"]) == ("7", "selected_period", "stored")
+    assert saturday["next_departures_available"] is False
+    assert all(group["next_departures"] == [] for group in saturday["groups"]) and saturday["groups"]
+    # 달력에 없는 날짜는 다른 요일 시간표를 추정하지 않는다(200, 시간표 없음).
+    unknown = rail_client.get(_url(KEY), headers=HEADERS, params={"date": "2026-12-20"})
+    assert unknown.status_code == 200
+    body = unknown.json()
+    assert (body["day_code"], body["basis"], body["status"], body["groups"]) == (None, "calendar_unavailable",
+                                                                                "day_unresolved", [])
+    assert body["meta"]["source_status"] == "failed" and body["meta"]["item_count"] == 0
+    for value in ("2026-12-01", "2027-01-03", "2026-13-01"):
+        assert rail_client.get(_url(KEY), headers=HEADERS, params={"date": value}).status_code == 422
+
+
+def test_timetable_station_without_snapshot_is_200_not_collected(rail_client):
+    body = rail_client.get(_url(OTHER_KEY), headers=HEADERS).json()
+    assert body["status"] == "not_collected" and body["groups"] == [] and body["next_departures_available"] is False
+    assert body["meta"]["source_status"] == "failed" and body["meta"]["source_collected_at"] is None
+
+
+def test_timetable_stale_snapshot_has_no_next_departures(rail_client):
+    async def age(session):
+        from sqlalchemy import update
+        await session.execute(update(KricTimetableSnapshot).values(collected_at=NOW - timedelta(hours=49)))
+    _run(rail_client, age)
+    body = rail_client.get(_url(KEY), headers=HEADERS).json()
+    assert body["stale"] is True and body["meta"]["source_status"] == "stale"
+    assert body["next_departures_available"] is False and all(not group["next_departures"] for group in body["groups"])
+
+
+def _not_found(response, code):
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.headers["cache-control"] == "private, no-cache"
+    assert response.json()["code"] == code
+
+
+def test_timetable_unknown_and_general_rail_keys(rail_client):
+    _not_found(rail_client.get(_url("서울교통공사|2호선|999|없는역"), headers=HEADERS), "RAIL_STATION_NOT_FOUND")
+    # 일반철도·KTX는 역 하나의 시간표가 없다(출발·도착역 쌍 조회뿐).
+    _not_found(rail_client.get(_url(GENERAL_KEY), headers=HEADERS), "RAIL_STATION_TIMETABLE_UNSUPPORTED")
+    _not_found(rail_client.get(_url(KRIC_GENERAL_SOURCE + ":NOPE"), headers=HEADERS), "RAIL_STATION_NOT_FOUND")
+
+
+def test_timetable_etag_and_auth(rail_client):
+    first = rail_client.get(_url(KEY), headers=HEADERS)
+    assert first.headers["etag"].startswith('W/"') and first.headers["cache-control"] == "private, no-cache"
+    assert rail_client.get(_url(KEY), headers={**HEADERS, "If-None-Match": first.headers["etag"]}).status_code == 304
+    zipped = rail_client.get(_url(KEY), headers={**HEADERS, "Accept-Encoding": "gzip"})
+    assert zipped.headers["content-encoding"] == "gzip" and zipped.json()["groups"] == first.json()["groups"]
+    assert rail_client.get(_url(KEY)).status_code == 404
+    remote = TestClient(rail_client.app, client=("192.168.1.50", 40000))
+    assert remote.get(_url(KEY), headers=HEADERS).status_code == 404

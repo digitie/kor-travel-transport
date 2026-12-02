@@ -8,16 +8,20 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
 from kortravelcommon.pg_errors import pg_error_info
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.core.time_utils import serialize_utc
+
+_logger = logging.getLogger(__name__)
 
 
 class ProblemCode(StrEnum):
@@ -54,6 +58,11 @@ class ProblemCode(StrEnum):
     #: `/v1/service/exports/*`에서 pool checkout timeout·DB 접속 실패·PG 기동 중(57P03)·접속 수 초과(53300)·끊긴
     #: 연결 같은 일시 DB 불가, 또는 본문 구성 밖에서 export handler 전체 상한(25초) 초과. 다른 경로는 예전처럼 500이다.
     TRANSIENT_DB = "TRANSIENT_DB"
+    #: 공항 출도착 export: 제공기관(KAC·인천공항) 조회가 실패했거나 export 대기 상한(20초) 안에 끝나지 않았다. 실패는
+    #: 공항·날짜별로 잠시 기억해 그동안 제공기관을 다시 부르지 않는다(`Retry-After`가 남은 시간이다).
+    FLIGHTS_UPSTREAM_UNAVAILABLE = "FLIGHTS_UPSTREAM_UNAVAILABLE"
+    #: 공항 출도착 export: 제공기관 호출 제한(429·한도) 보류 중이다. `Retry-After`는 보류가 풀리는 때까지다.
+    FLIGHTS_RATE_LIMITED = "FLIGHTS_RATE_LIMITED"
 
 
 #: code별 기본 `Retry-After`(초). **힌트다** — 소비자가 정기 polling을 멈출 근거가 아니고, 값은 계약이 아니라 운영
@@ -72,6 +81,8 @@ RETRY_AFTER_SECONDS: dict[ProblemCode, int] = {
     ProblemCode.EXPORT_SOURCE_INCONSISTENT: 300,
     ProblemCode.EXPORT_TOO_LARGE: 3600,
     ProblemCode.TRANSIENT_DB: 15,
+    ProblemCode.FLIGHTS_UPSTREAM_UNAVAILABLE: 60,
+    ProblemCode.FLIGHTS_RATE_LIMITED: 300,
 }
 #: TRANSIENT_DB 503과 snapshot 57014 503을 적용하는 경로 접두어. 공개·관리 경로는 일시 DB 오류도 예전처럼
 #: 500이다 — 관리 유가 화면은 가격 이력 경로의 어떤 503이든 "수집 이력 없음"으로 보여 준다
@@ -161,6 +172,18 @@ def problem_body(*, status: int, title: str, detail: Any, instance: str, code: s
     if code is not None:
         body["code"] = str(code)
     return body
+
+
+def coded_not_found(request: Request, code: str, detail: str) -> JSONResponse:
+    """service export의 "대상 없음·제공 불가" 404 problem(가산 `code`). 인증 실패 404(code 없음)와 구분된다.
+
+    detail 응답처럼 캐시하지 않게 `Cache-Control: private, no-cache`를 싣는다(가격 분포 export의 404와 같다).
+    """
+    _logger.warning("problem response status=404 code=%s path=%s detail=%s", code, request.url.path, detail)
+    return JSONResponse(status_code=404, media_type="application/problem+json",
+                        headers={"Cache-Control": "private, no-cache"},
+                        content=problem_body(status=404, title="Not Found", detail=detail,
+                                             instance=request.url.path, code=code))
 
 
 class DatabaseConnectError(ConnectionError):

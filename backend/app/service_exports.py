@@ -78,11 +78,13 @@ from app.schemas import (
     RestAreaFuelPriceExportPage,
 )
 from app.services.export_addresses import build_admin_addresses, fetch_admin_address_rows
+from app.services.export_airport_detail import build_airport_detail_router
 from app.public_parking_routes import build_public_parking_export_router
 from app.services.export_current import build_current_export_router
 from app.services.export_references import build_reference_export_router
 from app.services.export_price_distribution import build_price_distribution_router
 from app.services.export_price_history import build_price_history_router
+from app.services.export_rail_timetable import build_rail_timetable_router
 from app.services.parking_history_cache import accepts_gzip
 from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE, REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE
 from app.services.transport_collection import (
@@ -404,6 +406,8 @@ def build_service_export_router(
     router.include_router(build_reference_export_router(settings, get_db))
     router.include_router(build_price_history_router(settings, get_db))
     router.include_router(build_price_distribution_router(get_db))
+    router.include_router(build_airport_detail_router(settings, get_db))
+    router.include_router(build_rail_timetable_router(get_db))
     return router
 
 

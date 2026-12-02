@@ -273,6 +273,11 @@ class FlightStatusService:
             self._cache[cache_key] = (expires_at, payload)
         return payload
 
+    def cached_until(self, airport_code: str, local_date: date) -> datetime | None:
+        """`get_status`가 이 공항·날짜 응답을 다시 쓰는 마지막 시각(캐시가 없으면 None). 호출 제한 보류의 남은 시간용."""
+        cached = self._cache.get((airport_code.upper(), local_date.isoformat()))
+        return cached[0] if cached else None
+
     async def _fetch_status(self, airport_code: str, local_date: date) -> dict[str, Any]:
         base_payload = {
             "generated_at": now_utc(),

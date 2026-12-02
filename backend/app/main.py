@@ -144,7 +144,6 @@ from app.schemas import (
     ParkingOutlookResponse,
     ParkingHistoryResponse,
     ParkingLotSummary,
-    ParkingStatus,
     ProviderStatusResponse,
     ParkingTimeSeriesResponse,
     ThresholdEvent,
@@ -182,7 +181,6 @@ from app.services.analytics import (
     build_time_series,
     build_weekday_buckets,
     build_weekday_hour_patterns,
-    classify_status_level,
     deduplicate_snapshots,
     detect_threshold_events,
 )
@@ -205,6 +203,7 @@ from app.services.rail_station_mapping import (
 from app.services.bus_timetable_storage import save_bus_timetable, stored_bus_timetable
 from app.services.rail_timetable import stored_rail_timetables
 from app.services.parking_outlook import parking_outlook
+from app.services.parking_status import latest_parking_statuses
 from app.services.transport_map_clusters import (
     cluster_cell,
     coordinate_cluster_select,
@@ -2718,50 +2717,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             airport_id = await session.scalar(select(Airport.id).where(Airport.code == airport_code.upper()))
             if airport_id is None:
                 return ParkingCurrentResponse(generated_at=now_utc(), items=[])
-
-        latest_snapshot_id = (
-            select(ParkingSnapshot.id)
-            .where(
-                ParkingSnapshot.airport_id == ParkingLot.airport_id,
-                ParkingSnapshot.parking_lot_id == ParkingLot.id,
-            )
-            .order_by(ParkingSnapshot.observed_at.desc(), ParkingSnapshot.id.desc())
-            .limit(1)
-            .correlate(ParkingLot)
-            .scalar_subquery()
-        )
-        query = (
-            select(ParkingSnapshot, ParkingLot, Airport)
-            .select_from(ParkingLot)
-            .join(Airport, Airport.id == ParkingLot.airport_id)
-            .join(ParkingSnapshot, ParkingSnapshot.id == latest_snapshot_id)
-            .order_by(ParkingLot.id)
-        )
-        if airport_id is not None:
-            query = query.where(ParkingLot.airport_id == airport_id)
-
-        rows = (await session.execute(query)).all()
-        items = [
-            ParkingStatus(
-                airport_code=airport.code,
-                airport_name=airport.name_ko,
-                parking_lot_id=lot.id,
-                parking_lot_name=lot.name,
-                terminal=lot.terminal,
-                category=lot.category,
-                observed_at=serialize_utc(snapshot.observed_at),
-                collected_at=serialize_utc(snapshot.collected_at),
-                occupied_spaces=snapshot.occupied_spaces,
-                total_spaces=snapshot.total_spaces,
-                available_spaces=snapshot.available_spaces,
-                congestion_label=snapshot.congestion_label,
-                congestion_ratio=snapshot.congestion_ratio,
-                status_level=classify_status_level(snapshot.available_spaces, snapshot.total_spaces),
-            )
-            for snapshot, lot, airport in rows
-        ]
-        items.sort(key=lambda item: (item.airport_code, item.available_spaces))
-        return ParkingCurrentResponse(generated_at=now_utc(), items=items)
+        return ParkingCurrentResponse(generated_at=now_utc(), items=await latest_parking_statuses(session, airport_id))
 
     @router.get("/parking/outlook", response_model=ParkingOutlookResponse)
     async def parking_arrival_outlook(
