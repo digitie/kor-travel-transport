@@ -187,15 +187,14 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
   - FastAPI 앱과 라우트
 - `backend/app/services/collection.py`
   - 수집 실행과 저장
-  - KAC/IIAC 주차 현황·주차요금 fetch는 `KrairportPublicDataClient`가 형제 라이브러리
-    `python-krairport-api`(`krairport`)의 `kac_raw_items`/`iiac_raw_items`를 통해 수행한다
-    ([ADR-004](../adr/004-krairport-provider-library.md), `T-030`).
-    파싱은 여전히 `parsers.py`가 담당한다 — krairport는 HTTP 호출과 XML/JSON item 추출만
-    대체했다.
-- `backend/app/services/parsers.py`
-  - 원본 응답 파싱
-  - 인천 주차 응답의 층 포함 주차장명과 `datetm` 관측 시각 정규화
-  - 인천 요금 설명(`charid`, `chardesc`)을 단기/장기/예약 요금 규칙으로 변환
+  - KAC/IIAC 주차 현황·주차요금의 조회와 원천 해석은 모두 형제 라이브러리 `python-krairport-api`(`krairport`)가
+    한다([ADR-004](../adr/004-krairport-provider-library.md), 2026-12-02). `_safe_fetch`가 원문을
+    `RawApiResponse`로 남긴 뒤 SDK parser로 해석하고, `KrairportParseError`는 그 원문의
+    `parse_status=failed`·`parse_error`와 실행 오류(`CollectionRun.error_message`)로 남는다.
+- `backend/app/services/parking_records.py`
+  - SDK가 해석한 주차 관측·요금표를 저장 도메인(`ParsedParkingObservation`·`ParsedFeeRule`)으로 옮긴다
+  - DB 주차장 식별자(`KAC_LOT_SOURCE_IDS`·명칭 slug), 이력 관측시각 정밀도(IIAC 분 단위), KAC 혼잡률
+  - 원천 필드는 읽지 않는다
 - `backend/app/services/analytics.py`
   - 시계열, 요일 x 시간, 임계치 집계
 - `backend/app/services/fee_calculator.py`

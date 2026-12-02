@@ -7,10 +7,11 @@
   - 한국공항공사 계열 공항의 기본 실시간 주차 현황 수집
   - 총 주차면, 현재 주차대수 기반 잔여 주차면 계산
 - 수집 주기 기준 스냅샷 저장
-- provider 라이브러리: `python-krairport-api`(krairport)의
-  `kac_raw_items("AirportParking", "airportparkingRT", ...)`를 통해 조회한다(`T-030`,
-  [ADR-004](../adr/004-krairport-provider-library.md)). 파싱은
-  여전히 `backend/app/services/parsers.py::parse_kac_parking`이 담당한다.
+- provider 라이브러리: `python-krairport-api`(krairport)의 완결 원시 집합
+  `parking_raw_set(provider="kac")`(B551178 `parking-realtime-status/info`, https, 15158681 GW)로 조회하고
+  SDK `parse_parking_observation`으로 엄격 해석한다([ADR-004](../adr/004-krairport-provider-library.md),
+  2026-12-02 소유자 결정). 공항(`aprKor`) 식별·실시간 명칭의 요금 원천 공식 명칭 정규화도 SDK가 한다.
+  Transport(`parking_records.py`)는 DB 주차장 식별자(`source_lot_id`)·이력 관측시각 정밀도·혼잡률만 갖는다.
 
 ## 2. 한국공항공사 전국공항 주차장 혼잡도
 
@@ -31,8 +32,9 @@
   - `.env` 또는 `.env.odroid`에서 `ENABLE_INCHEON_COLLECTION=true`여야 한다.
   - `AIRPORT_CODES_CSV`에 `ICN`이 빠져 있으면 인천공항은 대시보드/수집 대상에서 빠진다.
   - 한국공항공사 `15056803`이 한도 초과 상태여도 인천 전용 API는 별도 기관 API이므로 계속 시도한다.
-- provider 라이브러리: krairport의
-  `iiac_raw_items("StatusOfParking", "getTrackingParking", ...)`를 통해 조회한다(`T-030`).
+- provider 라이브러리: krairport `parking_raw_set(provider="iiac")`로 조회하고 `parse_parking_observation`으로
+  해석한다. `floor`의 T1/T2 터미널과 단기·장기·예약·화물 종류 분류도 SDK가 하며, 터미널 접두어나 알려진 종류가
+  없는 명칭은 그 행의 해석 실패다(예전 T1·`incheon` 대체값 없음). 이력은 분 단위, Map current는 초 단위 KST다.
 
 ## 4. 인천국제공항공사 주차요금 정보
 
@@ -49,10 +51,10 @@
   - 요금표의 T1/T2와 단기·장기·예약 분류를 실제 주차장 `terminal/category`에 연결한다.
     장기·예약 주차장의 이름은 요금표 접두어와 다를 수 있다. 이름이 매칭되지 않은 특정 규칙을 공항 공통으로 저장하지 않는다.
   - 기본·추가요금과 양의 일 최대요금이 완전해야 저장하며, 소형 요금을 대형에 복제하지 않는다.
-- provider 라이브러리: krairport에 이 endpoint의 typed 지원은 없지만, 범용
-  `iiac_raw_items("ParkingChargeInfo", "getParkingChargeInformation", ...)` escape hatch로
-  조회한다(`T-030`). 파싱(`charid`/`chardesc` → 요금 규칙 변환)은 여전히
-  `parsers.py::parse_incheon_fee`가 담당한다.
+- provider 라이브러리: krairport `iiac_parking_fee_raw_set()`(https, 완결성 검증)로 조회하고
+  `parse_iiac_parking_fees`로 해석한다. 알려진 표의 설명이 하나라도 해석되지 않거나(모르는 문구·중복),
+  요금·최대요금 중 한쪽만 있거나, `datetime`이 없으면 원문 행이 `parse_status=failed`가 되고 규칙은 저장하지 않는다.
+  요금표 `source_updated_at`은 그 표 행들의 `datetime` 중 가장 늦은 값이다(예전: 응답 첫 행, 없으면 수신 시각).
 
 ## 5. 한국공항공사 전국공항 주차요금
 
@@ -64,7 +66,8 @@
   형제 SDK PR #13의 머지 commit `e60b5280462803d00575cf9a16911681057d5ea6`에서 실제
   `parkingParkingName`, `parkingMaxAccount`와 소형/대형·평일/휴일의 무료/기본/추가/최대 필드를 보완했다.
   Transport는 정규화된 값을 저장 도메인으로 옮기며 공급자 필드를 재파싱하지 않는다.
-  원 항목은 감사용으로 보존하고 `parse_kac_fee`는 오프라인 fixture 호환에만 사용한다.
+  원 항목은 감사용으로 보존한다. 오프라인 fixture 원문은 SDK `parse_kac_parking_fee`로 같은 규칙에 따라 해석한다.
+  SDK 해석 오류는 원문 행 `parse_error`에 `kac_fee <공항>: KrairportParseError: <메시지>`로 남는다.
   초기 raw 경로와 대문자 필드명 오해의 이력은 [krairport 전환 이력](#krairport-전환-이력adr-004)에 둔다.
 - 운영 주의: `ENABLE_FEE_COLLECTION`을 켜도 요금표는 매5분 재조회하지 않는다.
   기존 공항 job에서 공항별로 성공24시간·실패4시간 뒤에만 다시 시도한다. `RawApiResponse`의
