@@ -1,5 +1,8 @@
 """성공 공개 세대·거리/집계 SQL·인증·실제 JSON-RPC/lifespan 계약."""
 import asyncio
+import base64
+import gzip
+import re
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -270,8 +273,15 @@ def test_widget_resource_and_data_tools_remain_separate_and_authenticated(fuel_m
     assert contents["mimeType"] == "text/html;profile=mcp-app"
     assert contents["_meta"]["ui"]["permissions"] == {"geolocation": {}, "clipboardWrite": {}}
     assert contents["_meta"]["ui"]["csp"]["connectDomains"] == ["https://api.vworld.kr", "blob:"]
-    assert "내 주변 유가" in contents["text"] and "ui/initialize" in contents["text"]
-    assert TOKEN not in contents["text"] and "x-kor-travel-transport-service-token" not in contents["text"]
+    html = contents["text"]
+    assert "내 주변 유가" in html
+    payload = re.search(r'<script id="fuel-widget-payload" type="application/octet-stream">([^<]+)</script>', html)
+    assert payload is not None
+    bundle = gzip.decompress(base64.b64decode(payload[1], validate=True)).decode("utf-8")
+    assert "ui/initialize" in bundle
+    assert TOKEN not in html and TOKEN not in bundle
+    assert "x-kor-travel-transport-service-token" not in html
+    assert "x-kor-travel-transport-service-token" not in bundle
     denied = rpc(client, "resources/read", {"uri": uri}, headers={"Accept": "application/json, text/event-stream"})
     assert denied.status_code == 404
     unknown = rpc(client, "resources/read", {"uri": "ui://transport-fuel/../../core/config.py"}).json()
@@ -347,3 +357,7 @@ def test_widget_map_key_is_runtime_only_json_and_html_escaped():
     assert '<img' not in rendered
     assert json.loads(rendered.split('>', 1)[1].rsplit('</script>', 1)[0]) == {"apiKey": key}
     assert json.loads(fuel_widget_html(template, None).split('>', 1)[1].rsplit('</script>', 1)[0]) == {"apiKey": ""}
+    backend_key = "fixture-server-key"
+    assert backend_key not in fuel_widget_html(template, backend_key, backend_key=backend_key)
+    browser = fuel_widget_html(template, "fixture-browser-key", backend_key=backend_key)
+    assert "fixture-browser-key" in browser and backend_key not in browser

@@ -15,9 +15,15 @@ export class FuelMap{
  private root:Root;private map:MapLibreMap|null=null;private markers:Marker[]=[];private popup:Popup|null=null;
  private query:Query;private rows:Station[]=[];private selected:string|null=null;private camera="";private disposed=false;
  private onSelect:(station:Station)=>void=()=>{};
+ private markerFocusAfterZoom:string|null=null;
  constructor(container:HTMLElement,onTileError:()=>void,query:Query){
   this.query=query;this.root=createRoot(container);
-  if(!workerReady){setWorkerUrl(URL.createObjectURL(new Blob([__FUEL_MAP_WORKER__],{type:"text/javascript"})));workerReady=true;}
+  if(!workerReady){
+   // MapLibre는 .cjs 접미사로 classic worker를 선택한다. fragment는 Blob 바이트에 영향을 주지 않는다.
+   const url=URL.createObjectURL(new Blob([__FUEL_MAP_WORKER__],{type:"text/javascript"}));
+   setWorkerUrl(url+"#maplibre-worker.cjs");
+   workerReady=true;
+  }
   this.root.render(createElement(VWorldMapView,{apiKey:mapKey(document),center:[query.longitude,query.latitude],zoom:12,minZoom:5,maxZoom:19,geolocate:false,scale:false,animateCameraChanges:false,
    fallback:createElement("p",{className:"muted",role:"status"},"VWorld 지도를 열 수 없습니다. 지도 키와 WebGL 지원을 확인하고 목록에서 가격·주소를 확인해 주세요."),
    onError:()=>{if(!this.disposed)onTileError();},onLoad:map=>{if(this.disposed)return;this.map=map;this.paint();},onMoveEnd:()=>this.draw()}));
@@ -33,6 +39,7 @@ export class FuelMap{
    const group=station.station_key===this.selected?undefined:groups.find(g=>g.rows[0].station_key!==this.selected&&Math.hypot(g.x-point.x,g.y-point.y)<80);
    if(group)group.rows.push(station);else groups.push({x:point.x,y:point.y,rows:[station]});
   }
+  let focusAfterZoom:HTMLButtonElement|undefined;
   for(const {rows}of groups){
    const first=rows[0],single=rows.length===1,button=document.createElement("button"),label=document.createElement("span");
    button.type="button";button.className="fuel-marker-host";button.style.zIndex=this.selected===first.station_key?"1000":"1";
@@ -42,12 +49,19 @@ export class FuelMap{
    button.setAttribute("aria-label",button.title);button.append(label);
    button.onclick=event=>{event.stopPropagation();
     if(single){this.onSelect(first);return;}
-    if(map.getZoom()<18.9){const lng=rows.map(s=>s.longitude!),lat=rows.map(s=>s.latitude!);map.fitBounds([[Math.min(...lng),Math.min(...lat)],[Math.max(...lng),Math.max(...lat)]],{padding:30,maxZoom:19,duration:0});return;}
+    if(map.getZoom()<18.9){
+     if(event.detail===0)this.markerFocusAfterZoom=first.station_key;
+     const lng=rows.map(s=>s.longitude!),lat=rows.map(s=>s.latitude!);map.fitBounds([[Math.min(...lng),Math.min(...lat)],[Math.max(...lng),Math.max(...lat)]],{padding:30,maxZoom:19,duration:0});return;}
     const list=document.createElement("div");list.className="fuel-map-choices";
     for(const station of rows){const choice=document.createElement("button");choice.type="button";choice.textContent=`${station.name} · ${money(station.price)}원/L`;choice.onclick=()=>{this.popup?.remove();this.onSelect(station);};list.append(choice);}
     this.popup=new Popup().setLngLat([first.longitude!,first.latitude!]).setDOMContent(list).addTo(map);
    };
    this.markers.push(new Marker({element:button,anchor:"bottom"}).setLngLat([first.longitude!,first.latitude!]).addTo(map));
+   if(rows.some(station=>station.station_key===this.markerFocusAfterZoom))focusAfterZoom=button;
+  }
+  if(focusAfterZoom){
+   this.markerFocusAfterZoom=null;
+   focusAfterZoom.focus({preventScroll:true});
   }
  }
  private paint(){

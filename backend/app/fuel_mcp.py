@@ -19,11 +19,14 @@ from app.services.fuel_search_location import FuelLocationResolver, published_re
 FUEL_WIDGET_URI = "ui://transport-fuel/v1.html"
 
 
-def fuel_widget_html(html: str, api_key: str | None) -> str:
+def fuel_widget_html(html: str, api_key: str | None, *, backend_key: str | None = None) -> str:
     marker = '<script id="fuel-map-config" type="application/json">{}</script>'
     if html.count(marker) != 1:
         raise ToolError("fuel_ui_unavailable")
-    config = json.dumps({"apiKey": (api_key or "").strip()}, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    browser_key = (api_key or "").strip()
+    if browser_key == (backend_key or "").strip():
+        browser_key = ""
+    config = json.dumps({"apiKey": browser_key}, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return html.replace(marker, '<script id="fuel-map-config" type="application/json">' + config + '</script>')
 
 
@@ -124,7 +127,11 @@ def build_fuel_mcp(settings, session_factory):
     def fuel_widget() -> str:
         """정적 UI에 지도용 공개 키만 실행 시 주입한다. 서비스 토큰·좌표는 포함하지 않는다."""
         try:
-            return fuel_widget_html((Path(__file__).parent / "fuel_widget" / "index.html").read_text(encoding="utf-8"), settings.vworld_api_key)
+            return fuel_widget_html(
+                (Path(__file__).parent / "fuel_widget" / "index.html").read_text(encoding="utf-8"),
+                settings.transport_fuel_mcp_vworld_browser_key,
+                backend_key=settings.vworld_api_key,
+            )
         except OSError:
             raise ToolError("fuel_ui_unavailable") from None
 

@@ -1,8 +1,8 @@
 import { build } from "esbuild";
 import { mkdir, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
-// MapLibre6의 worker와 shared 모듈을 하나의 module worker로 묶어 blob 상대 import를 없앤다.
-const workerBuild=await build({entryPoints:["node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs"],bundle:true,minify:true,format:"esm",platform:"browser",target:"es2022",write:false});
+// 불투명 출처의 iframe에서도 blob: CSP로 실행하도록 MapLibre worker를 classic 번들로 묶는다.
+const workerBuild=await build({entryPoints:["node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs"],bundle:true,minify:true,format:"iife",platform:"browser",target:"es2022",write:false});
 const worker=workerBuild.outputFiles[0].text;
 const result = await build({entryPoints:["src/main.ts"],define:{__FUEL_MAP_WORKER__:JSON.stringify(worker)},bundle:true,minify:true,format:"esm",target:"es2022",outdir:"dist",write:false,loader:{".png":"dataurl",".svg":"dataurl"},legalComments:"none"});
 const js = result.outputFiles.find(file => file.path.endsWith(".js")).contents;

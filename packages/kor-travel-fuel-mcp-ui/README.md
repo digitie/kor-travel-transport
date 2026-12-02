@@ -13,3 +13,5 @@ Node26.13.1/npm12.0.1에서 `npm ci --engine-strict`, `npm run type-check`, `npm
 fuel과 동일한 `maplibre-vworld-react`의 `vworld-map-web 1.0.4`·`vworld-map-core 1.0.1`을 고정 vendor에서 사용한다. MapLibre GL 6의 ESM worker와 shared 모듈은 한 worker로 묶어 Blob으로 실행하며 외부 JavaScript는 로드하지 않는다. 검색 결과는 기본 지도로 열리고 직접 고른 목록 모드는 유지한다.
 
 정적 HTML에는 키가 없다. API 리소스를 읽을 때 기존 `settings.vworld_api_key`를 HTML-safe JSON으로 주입하며 CSP에는 VWorld와 worker Blob만 추가한다. Site는 같은 무비밀 HTML을 공식 AppBridge로 연결하고 서버 빌드 산출물 또는 런타임 환경에서 지도 키를 공급한다. 서비스 인증 토큰을 브라우저로 보내지 않는다. [변경·검증](../../docs/reports/2026-11-28-fuel-plugin-vworld-map.md).
+
+Native 리소스의 브라우저 전용 지도 키는 `TRANSPORT_FUEL_MCP_VWORLD_BROWSER_KEY`로 주입한다. 서버의 `VWORLD_API_KEY`와 같은 값이면 위젯은 지도 없이 목록을 표시한다.

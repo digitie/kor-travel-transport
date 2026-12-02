@@ -7,6 +7,7 @@ for (const width of [320, 375, 414, 768, 1440])
         const errors: string[] = [];
         page.on("pageerror", e => errors.push(e.message));
         await page.route("https://api.vworld.kr/**", route => route.fulfill({ contentType: "image/png", headers:{"Access-Control-Allow-Origin":"*"}, body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") }));
+        const worker = page.waitForEvent("worker", {predicate: entry => entry.url().startsWith("blob:")});
         await page.goto("/");
         const app = page.frameLocator("#widget");
         await expect(app.getByRole("button", { name: "다시 조회", exact: true })).toBeEnabled();
@@ -25,6 +26,8 @@ for (const width of [320, 375, 414, 768, 1440])
         await expect(app.locator("#map .maplibregl-canvas").first()).toBeVisible();
         await expect(app.locator("#map .fuel-marker-host").first()).toBeVisible();
         await expect(app.locator("#map .fuel-marker").first()).toBeVisible();
+        const mapWorker = await worker;
+        expect(await mapWorker.evaluate(() => typeof WorkerGlobalScope !== "undefined")).toBe(true);
         expect(await app.locator("#map .fuel-marker").count()).toBeLessThan(20);
         await app.locator(".station").first().click();
         await expect(app.locator("#detail")).toContainText("금남주유소");
@@ -156,7 +159,16 @@ test("최대 확대 중첩에서 팝업과 선택 가격 마커를 유지한다"
   await page.evaluate(()=>{const data=(window as any).sample();for(const product of data.products)for(const row of [...product.ranked_stations,...product.cheapest_stations]){row.latitude=data.latitude;row.longitude=data.longitude;}(window as any).sendResult(data);});
   await app.getByRole("button",{name:"지도",exact:true}).click();
   const group=app.getByRole("button",{name:/주유소 20곳/});await expect(group).toBeVisible();
-  if(method==="click"){await group.click();await expect(app.getByRole("button",{name:"Zoom in",exact:true})).toBeDisabled();await group.click();}else await group.press("Enter");
+  const zoomIn=app.getByRole("button",{name:"Zoom in",exact:true});
+  if(method==="click"){
+   await group.click();await expect(zoomIn).toBeDisabled();await group.click();
+  }else{
+   await app.getByRole("button",{name:"Zoom out",exact:true}).click();
+   await expect(zoomIn).toBeEnabled();
+   await group.focus();await group.press("Enter");
+   await expect(zoomIn).toBeDisabled();await expect(group).toBeFocused();
+   await group.press("Enter");
+  }
   const choices=app.locator(".fuel-map-choices");await expect(choices).toBeVisible();
   if(method==="click")await choices.getByRole("button").first().click();else await choices.getByRole("button").first().press("Enter");
   await expect(app.locator("#detail h2")).toHaveText("금남주유소");await expect(app.locator("#map .fuel-marker.is-selected")).toBeVisible();

@@ -8,7 +8,7 @@ PR305의 MCP 리소스에는 지도가 있었으나 기존 개인 Site의 웹 �
 
 ## 키·인증 경계
 
-키 없는 정적 HTML을 빌드한다. Native API는 기존 설정의 VWorld 키만 HTML-safe JSON으로 주입한다. Site는 서버 빌드 산출물 또는 런타임 설정에서 같은 지도 키를 주입한다. 키 값은 소스·Git·출력에 남기지 않는다. MapLibre ESM worker의 shared 의존성을 단일 Blob worker로 묶는다. CSP는 VWorld와 Blob으로 제한한다.
+키 없는 정적 HTML을 빌드한다. Native API는 `TRANSPORT_FUEL_MCP_VWORLD_BROWSER_KEY`만 HTML-safe JSON으로 주입하고, 서버 `VWORLD_API_KEY`와 같은 값은 거부한다. Site는 서버 빌드 산출물 또는 런타임 설정에서 같은 지도 키를 주입한다. 키 값은 소스·Git·출력에 남기지 않는다. MapLibre worker의 shared 의존성을 classic Blob worker 하나로 묶어 불투명 출처에서도 실행한다. CSP는 VWorld와 Blob으로 제한한다.
 
 Site의 위젯 문서는 인증을 요구한다. 도구 중계는 동일 출처·인증·두 읽기 도구·실제 누적4096바이트 한도를 적용한다. 서비스 토큰은 서버 전용이다. 기존 개인 공개 범위와 MCP 데이터 도구의 다섯 유종 계약을 유지한다.
 
