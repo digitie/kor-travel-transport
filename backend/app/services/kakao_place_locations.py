@@ -30,6 +30,9 @@ from app.services.place_targets import iter_missing_place_targets, matching_plac
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import BusTerminalReference, CollectionRun, FerryPort, RawApiResponse
+from app.services.schema_drift import (
+    SOURCE_WIDE_DRIFT_PREFIX, is_source_wide_drift_record, provider_secrets, run_error_message,
+)
 from app.services.place_locations import (
     FAILED_TARGET_BACKOFF_SLACK, FAILED_TARGET_HISTORY, MAX_CONSECUTIVE_PROVIDER_FAILURES, _province,
     failed_target_backoff,
@@ -39,8 +42,6 @@ from app.services.place_locations import (
 SOURCE = "kakao_place"
 #: 키 전체의 문제(인증·한도)로 남은 실패. 대상별 지수 대기에 세지 않는다(VWorld `KEY_WIDE_FAILURES`와 같은 뜻).
 KEY_WIDE_STATUS_CODES = frozenset({401, 403, 429})
-#: 원천 형식 변경(응답 키가 모든 문서에서 사라짐)은 대상 하나가 아니라 원천 전체의 문제다. 영수증 parse_error 값.
-SCHEMA_DRIFT_ERROR = PlacesApiSchemaDriftError.__name__
 
 
 async def _failed_target_wait(session: AsyncSession, endpoint: str) -> timedelta:
@@ -56,7 +57,7 @@ async def _failed_target_wait(session: AsyncSession, endpoint: str) -> timedelta
     ).order_by(RawApiResponse.received_at.desc(), RawApiResponse.id.desc()).limit(2 * FAILED_TARGET_HISTORY))).all()
     streak = 0
     for status, code, error in recent:
-        if status == "failed" and (code in KEY_WIDE_STATUS_CODES or error == SCHEMA_DRIFT_ERROR):
+        if status == "failed" and (code in KEY_WIDE_STATUS_CODES or is_source_wide_drift_record(error)):
             continue  # 키·원천 전체 문제(인증·한도·형식 변경)는 대상별 연속 실패로 세지도 끊지도 않는다.
         if status != "failed":
             break
@@ -202,7 +203,7 @@ class KakaoPlaceCollectionService:
                         # 인증 실패·원천 형식 변경 영수증은 대상 탓이 아니라 다음 실행에서 바로 다시 확인한다
                         # (형식 변경은 실행마다 첫 호출 1회에서 멈추므로 호출이 불어나지 않는다).
                         if (previous.status_code not in (401, 403) and
-                                previous.parse_error != SCHEMA_DRIFT_ERROR and
+                                not is_source_wide_drift_record(previous.parse_error) and
                                 not (previous.status_code == 429 and
                                      params.get("key_fingerprint") != key_fingerprint) and
                                 params.get("query") == query and params.get("name") == name and
@@ -264,6 +265,15 @@ class KakaoPlaceCollectionService:
                         assert stored is not None
                         stored.parse_status = "failed"
                         stored.parse_error = type(exc).__name__
+                        if isinstance(exc, PlacesApiSchemaDriftError):
+                            # 카카오 형식 변경 판정은 한 응답의 **모든 문서**에서 키가 사라진 것이라 대상 하나가 아니라
+                            # 원천 전체의 문제다(VWorld는 대상 응답이 특이할 수 있어 2곳을 보지만, 여기선 첫 판정으로 충분).
+                            # #329 규칙대로 원천 전체 drift 표지로 남겨 대상별 대기에서 빼고, 실행을 바로 실패시킨다
+                            # (영수증 1장, collection_runs.error_message에 사라진 필드).
+                            stored.parse_error = SOURCE_WIDE_DRIFT_PREFIX + run_error_message(
+                                exc, secrets=provider_secrets(self.settings))
+                            await session.commit()
+                            raise
                         status_code = exc.http_status if isinstance(exc, PlacesApiError) else None
                         if isinstance(exc, PlacesApiRateLimitError):
                             # 의도한 매핑: 카카오는 한도 초과를 HTTP 400 본문 코드 -10으로도 준다. 영수증 status_code는
@@ -277,11 +287,9 @@ class KakaoPlaceCollectionService:
                         summary["deferred"] += 1
                         summary["provider_failed"] += 1
                         consecutive_failures += 1
-                        # 인증·한도(401/403/429)는 키 전체, 형식 변경은 원천 전체의 문제라 바로 멈춘다(영수증 1장만
-                        # 남는다). 그 밖은 다음 대상으로 넘어가되 연속 실패가 이어지면 제공기관 장애로 보고 멈춘다
-                        # (VWorld와 같은 규칙).
-                        if (status_code in KEY_WIDE_STATUS_CODES
-                                or isinstance(exc, (PlacesApiAuthError, PlacesApiSchemaDriftError))
+                        # 인증·한도(401/403/429)는 키 전체의 문제라 바로 멈춘다. 그 밖은 다음 대상으로 넘어가되
+                        # 연속 실패가 이어지면 제공기관 장애로 보고 멈춘다(VWorld와 같은 규칙).
+                        if (status_code in KEY_WIDE_STATUS_CODES or isinstance(exc, PlacesApiAuthError)
                                 or consecutive_failures >= MAX_CONSECUTIVE_PROVIDER_FAILURES):
                             summary["provider_blocked"] = 1
                             break
@@ -299,6 +307,7 @@ class KakaoPlaceCollectionService:
             if stored is not None:
                 stored.status = "failed"
                 stored.finished_at = now_utc()
-                stored.error_message = type(exc).__name__
+                # 형식 변경은 사라진 필드까지, 그 밖은 예외 이름만(키 가림) — #329 `run_error_message` 규칙.
+                stored.error_message = run_error_message(exc, secrets=provider_secrets(self.settings))
                 await session.commit()
             raise

@@ -335,11 +335,16 @@ def test_kakao_failed_target_waits_exponentially_like_vworld(tmp_path: Path, mon
 
 
 def test_kakao_schema_drift_is_recorded_as_failed_receipt(tmp_path: Path, monkeypatch) -> None:
-    """원천이 키 이름을 바꾸면(모든 문서에서 place_name 부재) 조용히 unmatched가 아니라 실패 영수증이 된다.
+    """원천이 키 이름을 바꾸면(모든 문서에서 place_name 부재) 조용히 unmatched가 아니라 원천 전체 형식 변경이다.
 
-    형식 변경은 원천 전체의 문제라 대상이 여럿이어도 첫 호출에서 멈추고(영수증 1장), 대상별 지수 대기에
-    세지 않으며, 다음 실행에서 바로 다시 확인한다.
+    대상이 여럿이어도 첫 호출에서 실행을 실패시키고(영수증 1장, 실행 기록에 사라진 필드), 영수증은 #329의 원천 전체
+    drift 표지로 남아 대상별 지수 대기에 세지 않으며, 다음 실행에서 대기 없이 바로 다시 확인한다.
     """
+    from app.models import CollectionRun
+    from app.services.kakao_place_locations import _failed_target_wait
+    from app.services.place_locations import FAILED_TARGET_BACKOFF_SLACK, failed_target_backoff
+    from app.services.schema_drift import is_source_wide_drift_record
+    from placesapi import PlacesApiSchemaDriftError
 
     async def no_sleep(_seconds: float) -> None:
         return None
@@ -366,22 +371,23 @@ def test_kakao_schema_drift_is_recorded_as_failed_receipt(tmp_path: Path, monkey
                     first_seen_at=now, last_seen_at=now, raw_item_json={}))
             await session.commit()
             service = KakaoPlaceCollectionService(settings, client_factory=DriftedKakaoClient)
-            result = await service.collect(session)
-            assert result["provider_calls"] == 1  # 첫 호출에서 원천 전체 문제로 멈춘다
-            assert result["provider_failed"] == 1 and result["provider_blocked"] == 1
-            assert result["unmatched"] == 0
+            with pytest.raises(PlacesApiSchemaDriftError):
+                await service.collect(session)
             receipts = (await session.scalars(select(RawApiResponse))).all()
-            assert len(receipts) == 1  # 한 번만 기록한다
-            assert (receipts[0].parse_status, receipts[0].parse_error) == ("failed", "PlacesApiSchemaDriftError")
+            assert len(receipts) == 1  # 첫 호출에서 멈추고 한 번만 기록한다
+            assert receipts[0].parse_status == "failed"
+            assert is_source_wide_drift_record(receipts[0].parse_error)
+            assert "place_name" in receipts[0].parse_error and "test-key" not in receipts[0].parse_error
+            failed_run = await session.scalar(select(CollectionRun))
+            assert failed_run.status == "failed" and "PlacesApiSchemaDriftError" in failed_run.error_message
             assert all(port.latitude is None for port in (await session.scalars(select(FerryPort))).all())
-            # 다음 실행은 대상별 대기 없이 바로 다시 확인한다(형식 변경은 대상 탓이 아니다).
-            second = await service.collect(session)
-            assert second["provider_calls"] == 1 and second["backoff_skipped"] == 0
-            endpoint = receipts[0].endpoint
-            from app.services.kakao_place_locations import _failed_target_wait
-            from app.services.place_locations import FAILED_TARGET_BACKOFF_SLACK, failed_target_backoff
-            # 형식 변경 영수증 둘은 연속 실패로 세지 않는다(0번 실패의 대기).
-            assert await _failed_target_wait(session, endpoint) == (
+            # 다음 실행은 대상별 대기 없이 바로 다시 확인한다(실행당 호출 1회).
+            with pytest.raises(PlacesApiSchemaDriftError):
+                await service.collect(session)
+            receipts = (await session.scalars(select(RawApiResponse))).all()
+            assert len(receipts) == 2 and len({r.endpoint for r in receipts}) == 1
+            # 원천 전체 drift 영수증은 연속 실패로 세지 않는다(0번 실패의 대기).
+            assert await _failed_target_wait(session, receipts[0].endpoint) == (
                 failed_target_backoff(0) - FAILED_TARGET_BACKOFF_SLACK
             )
         await engine.dispose()
