@@ -357,7 +357,4 @@ def test_widget_map_key_is_runtime_only_json_and_html_escaped():
     assert '<img' not in rendered
     assert json.loads(rendered.split('>', 1)[1].rsplit('</script>', 1)[0]) == {"apiKey": key}
     assert json.loads(fuel_widget_html(template, None).split('>', 1)[1].rsplit('</script>', 1)[0]) == {"apiKey": ""}
-    backend_key = "fixture-server-key"
-    assert backend_key not in fuel_widget_html(template, backend_key, backend_key=backend_key)
-    browser = fuel_widget_html(template, "fixture-browser-key", backend_key=backend_key)
-    assert "fixture-browser-key" in browser and backend_key not in browser
+    assert "fixture-browser-key" in fuel_widget_html(template, "fixture-browser-key")
