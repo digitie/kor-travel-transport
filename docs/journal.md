@@ -6,7 +6,63 @@
   평문 http 상수를 지웠다. 공개 응답 모양·`source`(`kasi_holiday_info`/`sample_holiday_info`)·status 값·DB(`rail_service_days`) 계약은 그대로.
 - 동작 차이: 형식이 어긋난 행이 있는 달은 일부 행을 남기던 것에서 행 0개 + `upstream_error`로, 오류 문구는
   `holiday API error: …` 대신 다른 상위 실패와 같은 `공휴일 API 응답을 읽지 못했습니다. KasiParseError`.
-- kasi는 PR head(`c0564ddf`)에 임시 고정 — kasi PR 머지 뒤 merged main으로 재고정해야 transport PR을 머지할 수 있다.
+- kasi 핀은 PR #8 머지 뒤 main `132ff7c2`(transport main #324가 올린 핀·kor-travel-common 레지스트리와 같음). #8은 #9 schema-drift
+  guard 위에 있어 키가 통째로 빠진 행은 `KasiSchemaDriftError`, `isHoliday`의 Y/N 밖 값은 `KasiParseError`로 같은 `upstream_error`가 된다.
+
+## 2026-12-02 — 카카오 장소 위치 보강의 HTTP·파싱을 `python-places-api`로 이관
+
+- `services/kakao_place_locations.py`의 직접 httpx 호출(`dapi.kakao.com/v2/local/search/keyword.json`)과 `documents`/`meta` 파싱을
+  `placesapi.KakaoLocalClient.search_keyword(query, page=1, size=15)`로 바꿨다(digitie/python-places-api#1 머지된 main
+  `2863c2b`에 고정). 대상 선택·일치 규칙(`choose_kakao_location`)·호출 예산·lease·영수증·지수 대기는 그대로다.
+- 요청은 같다(query/page=1/size=15, `Authorization: KakaoAK`, 타임아웃 `api_timeout_seconds`, 재시도 없음). 키 헤더는 클라이언트 생성 때가
+  아니라 요청마다 라이브러리가 붙인다.
+- 실패 기록 방식도 같다: 실패 영수증 `parse_status="failed"`, `parse_error=예외 타입 이름`, HTTP 오류면 `status_code`. 달라진 값: 타입 이름이
+  `HTTPStatusError`/`ValueError` 대신 `PlacesApiAuthError`·`PlacesApiRateLimitError`·`PlacesApiServerError`·`PlacesApiParseError`·
+  `PlacesApiSchemaDriftError` 등이다(이 문자열을 읽는 코드는 없다 — 대기 판단은 `status_code`·`parse_status`만 본다). 성공 영수증 `status_code`는 200 고정.
+- 형식 변경: 원천이 `documents`의 키(예: `place_name`)나 `meta.is_end`를 모든 행에서 빼면 예전에는 조용히 `unmatched`/`incomplete`로 남았다.
+  이제 `PlacesApiSchemaDriftError` 실패 영수증이 되고 `provider_failed`로 센다. 숫자로 읽을 수 없는 `x`/`y`·`total_count`도 그 후보만 건너뛰거나
+  `incomplete`로 넘기지 않고 호출 실패로 남는다.
+- 한도(의도한 매핑): 카카오가 한도 초과를 HTTP 400 본문 코드(-10)로 줄 때도 `PlacesApiRateLimitError`이고, 영수증 `status_code`를
+  **429로 남긴다** — 이 열은 "키가 한도에 걸렸다"는 판정(24시간 냉각·키 전체 문제)에 쓰이기 때문이다. 실제 HTTP 상태와 원천 코드는
+  `body_text`(`{"http_status": 400, "code": "-10"}`)에 남긴다. 401/403/429처럼 바로 멈춘다.
+- 형식 변경은 원천 전체의 문제로 다룬다(#329 규칙과 같은 도구): `PlacesApiSchemaDriftError`면 영수증 `parse_error`를
+  `SOURCE_SCHEMA_DRIFT: …`(사라진 필드, 키 가림)로 남기고 실행을 바로 실패시킨다(실행당 영수증 1장, `collection_runs.error_message`에
+  사라진 필드). 그 영수증은 대상별 지수 대기의 연속 실패로 세지 않고, 다음 실행에서 대기 없이 바로 다시 확인한다. 카카오 판정은 한
+  응답의 모든 문서에서 키가 사라진 것이라 VWorld(서로 다른 대상 2곳)와 달리 첫 판정으로 원천 전체로 본다. 실행 실패 기록은
+  `run_error_message`(형식 변경만 메시지, 그 밖은 예외 이름)로 바꿨다.
+- 라이브러리 고정: digitie/python-places-api#1 머지된 main `2863c2b`(PR 마지막 head `dc8c706`과 같은 트리 — 적대 리뷰 반영:
+  키가 예외 사슬·frame으로 새지 않음, 예외 pickle).
+
+## 2026-12-02 — #329 적대 리뷰 2인 반영(형식 변경의 실패 범위)
+
+- VWorld 좌표: 대상 하나의 drift는 그 대상 실패(대상 대기에 센다), 서로 다른 대상 2곳이면 원천 전체 → 실행 실패·영수증은
+  `SOURCE_SCHEMA_DRIFT:` 접두어로 대상 대기 제외. 한 대상 특이 응답이 하루 실행·export 준비를 멈추던 실패 방식(11-04~23)을 피한다.
+- KOMSA 좌표 drift는 해양 갱신을 멈추지 않고 `port_location_drift`로 센다. KRIC·HUmetro는 drift 난 제공기관만 막고(24시간, 영수증)
+  다른 제공기관은 계속, 실행은 끝에서 실패, 시도는 묶지 않는다. SDK 필드 개명은 필드 이름을 담은 `SourceSchemaDriftError`.
+- krex `ENVELOPE_DRIFT`는 한 번 재조회(빈 페이지 이상 대비), `SCHEMA_DRIFT`만 결정적. VadaHub는 맨 `ValueError`만 형식 오류.
+- 가림은 `sanitize_upstream_error` + 키의 URL 인코딩 형태. Dagster failure metadata `error_code=SOURCE_SCHEMA_DRIFT`.
+  미매핑 코드 수는 저장 함수 반환값. tasks.md `SCHEMA-DRIFT-ALERT-ROUTING-20261202`.
+- 머지 순서: #329 → #326, krex 핀 올림 #324는 #329와 함께 또는 뒤.
+
+## 2026-12-02 — 원천 형식 변경(schema drift) 감지: transport 직접 파싱·SDK→DB 매핑
+
+- 계기: 휴게소 표준데이터 필드 개명(`routeNm`→`roadRouteNm` 등)을 python-krex-api가 옛 이름으로만 읽어 215건 노선·방향·주유소 여부가
+  오류 없이 None이 됐고 휴게소 유가가 약 6주간 붙지 않았다(python-krex-api#22). 라이브러리 파싱은 라이브러리별 PR이 맡고, 이 저장소는
+  transport가 직접 읽는 원천과 SDK 모델 → DB 행 매핑을 맡았다. 공항 주차·요금, 비행편, 공휴일, 카카오 장소 검색 파싱은 각 라이브러리로
+  옮기는 별도 작업이라 건드리지 않았다.
+- `app/services/schema_drift.py`: 응답 전체에서 선언 필드 키가 없으면 `SourceSchemaDriftError`(값 없음·처음 보는 키 최대 10개),
+  라이브러리 `*SchemaDriftError` 판별, 수집 실행 기록용 `run_error_message`(drift만 메시지, 그 밖은 지금처럼 이름만).
+- VWorld 장소 검색·주소 좌표 변환 응답 키 검사(`place_locations`), drift는 대상 하나의 실패가 아니라 실행 실패.
+- KRIC 역 시간표 `getattr(row, name, None)` 제거(열차별 시간표의 기·종점만 명시적 null), 역 단위 격리에서 drift 제외.
+- 휴게소 코드 분류·방향·계절: 표에 없는 SDK 코드는 컬럼을 비우고 `raw_item_json._unmapped_codes`에 원천 코드를 남기며
+  `unmapped_code_count`(수집 결과·Dagster metadata·경고 로그)로 센다. 수집은 계속한다(소유자 결정).
+- 실행 기록에 drift 메시지: 휴게소·공영주차장·버스·일반철도·KRIC 일반철도 역·KRIC 시간표·VadaHub(실행 기록에만).
+- 예외 분류를 이름 비교에서 `isinstance`로: VadaHub 형식 오류(라이브러리 `SchemaDriftError(SchemaError)` 대비), 저장 이름으로
+  대기를 정하는 KRIC·VWorld·KOMSA는 저장 때 기반 클래스 이름(`classified_error_name`).
+- drift는 원천 전체 문제: VWorld 대상별 지수 대기에서 drift 영수증 제외, KOMSA 항구 좌표 보충은 drift를 실행 실패로,
+  TAGO 버스·일반철도 요청 경로 로그에 drift 메시지.
+- 고속도로 파싱 오류 재조회 분류를 문장 앞머리에서 `code`(`SCHEMA_DRIFT`·`ENVELOPE_DRIFT`)·`retryable`·계층으로(krex#23 대비).
+- 문서: `architecture/collection.md` "원천 형식 변경 감지".
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
