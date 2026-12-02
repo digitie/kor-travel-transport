@@ -29,7 +29,10 @@ export class FuelMap{
    onError:()=>{if(!this.disposed)onTileError();},onLoad:map=>{if(this.disposed)return;this.map=map;this.paint();},onMoveEnd:()=>this.draw()}));
  }
  private draw(){
-  const map=this.map;if(!map||this.disposed)return;this.markers.forEach(marker=>marker.remove());this.markers=[];this.popup?.remove();this.popup=null;
+  const map=this.map;if(!map||this.disposed)return;
+  const activeMarker=this.markers.find(marker=>marker.getElement()===document.activeElement);
+  const focusKey=this.markerFocusAfterZoom??activeMarker?.getElement().dataset.stationKey;
+  this.markers.forEach(marker=>marker.remove());this.markers=[];this.popup?.remove();this.popup=null;
   const center=document.createElement("span");center.className="fuel-origin";center.textContent="검색 중심";
   this.markers.push(new Marker({element:center,anchor:"top"}).setLngLat([this.query.longitude,this.query.latitude]).addTo(map));
   const groups:{x:number;y:number;rows:Station[]}[]=[];
@@ -42,7 +45,7 @@ export class FuelMap{
   let focusAfterZoom:HTMLButtonElement|undefined;
   for(const {rows}of groups){
    const first=rows[0],single=rows.length===1,button=document.createElement("button"),label=document.createElement("span");
-   button.type="button";button.className="fuel-marker-host";button.style.zIndex=this.selected===first.station_key?"1000":"1";
+   button.type="button";button.className="fuel-marker-host";button.dataset.stationKey=first.station_key;button.style.zIndex=this.selected===first.station_key?"1000":"1";
    label.className="fuel-marker"+(this.selected===first.station_key?" is-selected":"");label.textContent=money(Math.min(...rows.map(s=>s.price)));
    if(!single){const count=document.createElement("small");count.textContent=`${rows.length}곳`;label.append(count);}
    button.title=single?`${first.name} ${money(first.price)}원`:`주유소 ${rows.length}곳 · 최저 ${label.firstChild?.textContent}원 · 확대 또는 목록 선택`;
@@ -57,7 +60,7 @@ export class FuelMap{
     this.popup=new Popup().setLngLat([first.longitude!,first.latitude!]).setDOMContent(list).addTo(map);
    };
    this.markers.push(new Marker({element:button,anchor:"bottom"}).setLngLat([first.longitude!,first.latitude!]).addTo(map));
-   if(rows.some(station=>station.station_key===this.markerFocusAfterZoom))focusAfterZoom=button;
+   if(focusKey&&rows.some(station=>station.station_key===focusKey))focusAfterZoom=button;
   }
   if(focusAfterZoom){
    this.markerFocusAfterZoom=null;
