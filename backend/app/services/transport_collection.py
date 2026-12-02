@@ -48,6 +48,7 @@ from app.models import (
     TransportCollectionState,
 )
 from app.services.collection import KAC_QUOTA_SOURCE
+from app.services.schema_drift import drift_label, is_schema_drift_error
 from app.services.traffic_statistics import (
     DATABASE_FAILURE_REASONS,  # noqa: F401 — 호환 재수출(definitions·시험이 이 모듈에서 읽는다)
     TRAFFIC_STATISTICS_ADVISORY_LOCK_KEY,  # noqa: F401 — 호환 재수출
@@ -556,8 +557,13 @@ def parse_isolated_rows(message: str | None) -> tuple[dict[str, int], bool]:
     return isolated, other
 
 
-#: 재조회해도 같은 SDK 파싱 오류의 문장 앞머리(`_transient_parse_error`).
+#: 재조회해도 같은 SDK 파싱 오류의 문장 앞머리(`_transient_parse_error`). 문장 분류는 옛 SDK 호환으로만 남긴다.
 DETERMINISTIC_PARSE_PREFIXES = ("failed to parse response record",)
+#: 재조회해도 같은 SDK 파싱 오류의 `code`(python-krex-api#23의 행 형식 변경).
+DETERMINISTIC_PARSE_CODES = frozenset({"SCHEMA_DRIFT"})
+#: 형식 변경이어도 한 번 다시 보는 `code`. 봉투(`count`·목록) 이상은 이 엔드포인트가 비정상 빈 페이지를 가끔 주던
+#: 증상과 구분할 수 없어(2026-11 돌발 0건 사고) 재조회 한 번을 남긴다.
+RETRYABLE_DRIFT_CODES = frozenset({"ENVELOPE_DRIFT"})
 
 
 def _public_error_marker(message: str | None) -> str | None:
@@ -1200,9 +1206,20 @@ class TransportCollectionService:
 
         행 단위 결정적 실패(`KrexPartialParseError`)와 모든 행의 해석 실패(SDK `failed to parse response record` — 행
         스키마가 바뀐 결정적 원인)는 아니다. 잘린 JSON·게이트웨이 본문·목록/건수 누락 같은 나머지는 한 번 다시 본다.
+
+        형식 변경은 문장이 아니라 `code`·속성·계층으로 가른다. `code=ENVELOPE_DRIFT`(봉투 이상)는 한 번 다시 본다.
+        `code=SCHEMA_DRIFT`, 그 밖의 `*SchemaDriftError`, `retryable=False`는 재호출하지 않는다(같은 응답이라 호출만 버린다).
         """
-        return (isinstance(result, KrexParseError) and not isinstance(result, KrexPartialParseError)
-                and not str(result).startswith(DETERMINISTIC_PARSE_PREFIXES))
+        if not isinstance(result, KrexParseError) or isinstance(result, KrexPartialParseError):
+            return False
+        # `code`·`retryable`은 SDK 예외의 선택 속성이다(옛 SDK에는 `retryable`이 없다). 없으면 문장 분류로 판정한다.
+        code = getattr(result, "code", None)
+        if code in RETRYABLE_DRIFT_CODES:
+            return True
+        if (code in DETERMINISTIC_PARSE_CODES or is_schema_drift_error(result)
+                or getattr(result, "retryable", None) is False):
+            return False
+        return not str(result).startswith(DETERMINISTIC_PARSE_PREFIXES)
 
     @staticmethod
     def _empty_incident_set(source: str, result: Any) -> bool:
@@ -2449,6 +2466,9 @@ def _safe_error(error: Exception, settings: Settings) -> str:
     # 메시지가 빈 예외(예: asyncpg 시간 초과의 내장 TimeoutError)는 종류 이름만으로는 어디서 났는지 알 수 없다
     # (2026-10-07·10-10 유가 실패가 "TimeoutError" 한 단어만 남겼다). 발생 위치를 붙인다.
     message = str(error).strip() or f"{error.__class__.__name__}{_error_origin(error)}"
+    if is_schema_drift_error(error):
+        # 실패 분류(`SOURCE_SCHEMA_DRIFT`)가 문장만 보므로 예외 이름을 붙인다.
+        message = f"{drift_label(error)}: {message}"
     for secret in (settings.kex_ex_api_key, settings.data_go_kr_service_key):
         if secret:
             message = message.replace(secret, "<redacted>")
