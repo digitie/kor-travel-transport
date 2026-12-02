@@ -1,3 +1,14 @@
+## 2026-12-02 — 공휴일을 kasi `holiday_month()`로만 조회
+
+- 소유자 결정: 공휴일 HTTP·파싱을 transport가 하지 않는다. kasi에 월 단위 엄격 조회 `holiday_month()`를 더하고
+  (python-kasi-api PR #8 — 페이지 순회·`totalCount` 완전성·`dateName`/`isHoliday`/`locdate` 검증·요청 월 밖 날짜 거부,
+  2026-12-02 실제 `getRestDeInfo` JSON/XML 응답 fixture) transport의 XML/JSON/raw-list 파서·`HolidaySourceResponse`·
+  평문 http 상수를 지웠다. 공개 응답 모양·`source`(`kasi_holiday_info`/`sample_holiday_info`)·status 값·DB(`rail_service_days`) 계약은 그대로.
+- 동작 차이: 형식이 어긋난 행이 있는 달은 일부 행을 남기던 것에서 행 0개 + `upstream_error`로, 오류 문구는
+  `holiday API error: …` 대신 다른 상위 실패와 같은 `공휴일 API 응답을 읽지 못했습니다. KasiParseError`.
+- kasi 핀은 PR #8 머지 뒤 main `132ff7c2`(transport main #324가 올린 핀·kor-travel-common 레지스트리와 같음). #8은 #9 schema-drift
+  guard 위에 있어 키가 통째로 빠진 행은 `KasiSchemaDriftError`, `isHoliday`의 Y/N 밖 값은 `KasiParseError`로 같은 `upstream_error`가 된다.
+
 ## 2026-12-02 — 카카오 장소 위치 보강의 HTTP·파싱을 `python-places-api`로 이관
 
 - `services/kakao_place_locations.py`의 직접 httpx 호출(`dapi.kakao.com/v2/local/search/keyword.json`)과 `documents`/`meta` 파싱을

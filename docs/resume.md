@@ -7,6 +7,12 @@
 
 네 유종 UI(등유 제외), 위치 동의·반경·가격/거리 정렬·지도/목록·지역 비교와 목적지 링크·공유를 구현했다. 로그인 없는 주유소 상세는 기존 fuel web의 고정 BFF 읽기와 저장 행 검증을 사용한다. 마이현대는 OS 장소 공유이며 차량 API·임의 deep link는 없고 실제 앱 수신은 미검증이다. WSL/Docker 집중시험과 두 독립 리뷰 수정·재확인, n150 PC/모바일 캡처를 마쳤다. [계약·검증·제한](reports/2026-11-28-fuel-mcp-app-ui.md). 다음은 최종 CI·소스 머지와 기존 개인 플러그인 게시 정산이다. Transport 운영 이미지·DB·수집·환경은 바꾸지 않았다.
 
+## 현재 상태 — 2026-12-02 공휴일을 kasi `holiday_month()`로만 조회
+
+- transport 자체 공휴일 파서를 지우고 kasi `holiday_month()`(kasi main `132ff7c2`, main 핀과 같음)를 쓴다(PR #325
+  `refactor/holidays-via-kasi`). migration·API 계약·frontend 없음.
+- 다음 한 작업: PR #325 적대 리뷰 2인·머지 → backend·code-server 이미지 배포(배포는 별도 지시).
+
 ## 현재 상태 — 2026-12-02 원천 형식 변경(schema drift) 감지
 
 - transport가 직접 읽는 VWorld 응답 키 검사, SDK 모델 → DB 매핑의 조용한 null 제거(KRIC 시간표 실패, 휴게소 미매핑 코드는 표시·집계), 수집 실행 기록에

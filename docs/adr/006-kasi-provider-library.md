@@ -50,3 +50,10 @@
     별도 backoff 스케줄링이 없다. 의도적 범위 선택이다 — 공휴일은 `HOLIDAY_CACHE_SECONDS`
     (기본 1일)로 캐시돼 호출 빈도가 주차 수집(5분)보다 훨씬 낮아 rate limit 위험이 낮다.
     실제로 문제가 되면 별도 task로 다룬다.
+- **갱신 (2026-12-02)**: 위 결정의 "파싱은 transport 자체 `parse_holiday_response`" 부분을
+  걷어냈다. 소유자 결정으로 공휴일은 kasi `holiday_month()`(python-kasi-api PR #8)만 쓴다 —
+  페이지 순회, `totalCount` 완전성, `dateName`/`isHoliday`/`locdate` 엄격 검증, 요청 월 밖
+  날짜 거부를 kasi가 맡고 어긋나면 `KasiParseError`를 던진다. transport의 XML/JSON/raw-list
+  파서, `HolidaySourceResponse`, 평문 `http://` `HOLIDAY_ENDPOINT` 상수는 지웠고
+  `FixtureHolidayClient`는 XML 대신 `HolidayItem`을 바로 만든다. 라이브러리 예외는 모두 기존
+  상위 실패와 같은 `upstream_error`로 기록하며, 불완전한 달의 일부 행은 더 이상 남기지 않는다.
