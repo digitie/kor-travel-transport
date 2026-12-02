@@ -1,3 +1,33 @@
+## 2026-12-02 — 수집 필드 채움률 품질 게이트(휴게소 필드 이름 변경 사고 방어)
+
+- 사고: data.go.kr 휴게소 표준데이터 필드 이름 변경(`roadRouteNm`·`roadRouteDrc`·`oltYn`·`lpgYn`·`elctyYn`) 뒤 python-krex-api가 옛 이름을
+  읽어 약 6주 동안 `rest_area_references` 215행 전부의 노선·방향·주유/LPG/전기충전 여부가 null이었고 수집은 매번 성공이었다.
+  파서 수정 python-krex-api#22, 핀 갱신 PR #324(별도). 이 작업은 수집기 쪽 방어선이다.
+- `app/services/field_completeness.py`: 이번 배치로 저장한 행(`last_seen_at == 수집 시각`)의 선언 필드별 non-null 비율을 재고
+  직전 성공 실행 기준선과 비교한다. 규칙 `all_null`(이력 없이도), `collapsed`(≥50%→≤1%), `dropped`(설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`,
+  기본 0.3 초과 하락). degraded 필드는 기준선을 갱신하지 않는다. 보고서는 `collection_runs.field_completeness`(migration `0052_run_field_completeness`).
+- 적용 원천: 휴게소 기준정보·휴게소 유가·휴게소 먹거리(코드·메뉴)·전국주차장·KRIC 역사 위치파일. 공항 주차·고속도로·오피넷·버스·항구는 후속.
+- 표시: `/v1/transport/providers`의 `field_completeness_status`·`degraded_fields`·`error_code=field_completeness_degraded`(관리 홈 "확인 필요"),
+  Dagster metadata·`error_code=FIELD_COMPLETENESS_DEGRADED`·run 태그 `kortravel/field-completeness`·고정 event 줄
+  `transport_field_completeness_degraded`. 기본은 export를 막지 않는다. `COLLECTION_FIELD_COMPLETENESS_BLOCKING=true`면 degraded 배치를 되돌리고 실패로 남긴다.
+- 문서 [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02)·[data-model.md](architecture/data-model.md). ADR은 쓰지 않았다
+  (임계치·필드·설정은 코드 리뷰 수준에서 바뀌고, 차단 여부는 설정 한 줄로 되돌린다).
+- 검증: 새 시험 15건 SQLite·PostgreSQL 18(WSL uv, Python 3.13), PostgreSQL 18 `alembic upgrade`→`check`→`downgrade 0051`→`upgrade`,
+  Node 26 컨테이너 admin vitest·type-check·lint, PR CI backend 전체(3,289 passed, 2 skipped)·alembic check·OpenAPI check·transport-admin.
+  live E2E·운영 배포는 하지 않았다.
+- PR #326 적대 리뷰 2인(차단 없음) 반영: 오류 문장 정책(`safe_error_message`)을 빼서 PR #329에 맡겼다(실행 기록은 다시 유형만).
+  유가 `lpg_price`(조건부 `has_lpg`)·`route_code`·`service_area_code2`와 먹거리 코드 `service_area_code`를 선언에 넣었다(운영 68%·100%·99.7%,
+  "늘 비어 있다"는 전제가 틀렸다). 운영 상태는 보고서가 있는 가장 최근 끝난 실행에서 읽는다(깜빡임 제거). 기준선 조회는 부분 인덱스
+  `ix_collection_runs_field_completeness`. 같은 하락 연속 3회(`COLLECTION_FIELD_COMPLETENESS_REBASELINE_RUNS`)면 재기준선(로그),
+  `all_null`은 고치거나 `COLLECTION_FIELD_COMPLETENESS_ACKNOWLEDGED_CSV`로 확인할 때까지 남는다. 차단 실패는 고정 코드
+  `FIELD_COMPLETENESS_BLOCKED`, 전국주차장 차단 시험 추가, 철도 export는 실패 즉시 stale임을 문서에 바로잡았다. degraded는 `collection_outcome`을
+  바꾸지 않고 run 태그로만 구분해 관리 화면에서 경고 톤 "품질 확인"으로 보인다(빨강·"부분 완료" 아님). mocked admin e2e
+  `provider-field-completeness.spec.ts` 추가(라이브 E2E는 별도 준비).
+- main(#329 원천 형식 변경 감지) 병합: 차단 실행이 실패 기록에 degraded 필드 목록을 남기도록 `schema_drift.run_error_message`에
+  허용 목록 `OWN_MESSAGE_ERRORS`(`FieldCompletenessDegradedError`)를 더했다. 표에 없는 휴게소 코드(컬럼 null)는 게이트에서 결측으로 세되
+  따로 degraded를 만들지 않는다(일부 행이면 첫 실행 판정 없음·이후 `dropped` 임계치, 전부면 `all_null`). 먹거리 op는 표 밖 코드 수와
+  채움률 판정을 한 번의 output metadata로 싣는다.
+
 ## 2026-12-02 — 공휴일을 kasi `holiday_month()`로만 조회
 
 - 소유자 결정: 공휴일 HTTP·파싱을 transport가 하지 않는다. kasi에 월 단위 엄격 조회 `holiday_month()`를 더하고

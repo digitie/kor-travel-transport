@@ -9564,6 +9564,20 @@
       },
       "ProviderCollectionStatus": {
         "properties": {
+          "degraded_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Fields"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -9578,6 +9592,21 @@
               }
             ],
             "title": "Error Code"
+          },
+          "field_completeness_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "degraded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Completeness Status"
           },
           "interval_seconds": {
             "anyOf": [

@@ -62,6 +62,16 @@ class Settings(BaseSettings):
     #: export에 접속할 수 있는 peer 주소 대역(CIDR). Host 헤더가 아니라 실제 접속 주소로 판정한다.
     service_export_allowed_clients_csv: str = "127.0.0.1/32,::1/128"
     rest_area_collection_enabled: bool = False
+    #: 필드 채움률 게이트(`services/field_completeness.py`): 직전 성공 기준선보다 채움률이 이 값(절대 비율)보다 더 떨어진
+    #: 필드는 degraded다. 100% null·"채워지던 필드의 붕괴" 규칙은 이 값과 무관하다.
+    collection_field_completeness_max_drop: float = Field(default=0.3, gt=0, le=1)
+    #: true면 degraded 배치를 저장하지 않고 수집을 실패로 남긴다(직전 집합 유지, export는 실패 상태를 따른다).
+    #: 기본 false — 기록·경보만 하고 export는 막지 않는다.
+    collection_field_completeness_blocking: bool = False
+    #: `collapsed`·`dropped`가 이 횟수만큼 연속되면 그 실행에서 기준선을 새 값으로 옮긴다(재기준선, 로그). `all_null`은 해당 없음.
+    collection_field_completeness_rebaseline_runs: int = Field(default=3, ge=2, le=100)
+    #: 운영자가 확인한 결측(`원천:필드`, 쉼표 구분). 재기만 하고 판정하지 않는다 — `all_null`을 끄는 유일한 설정 경로.
+    collection_field_completeness_acknowledged_csv: str = ""
     kex_ex_api_key: str | None = None
     # KRIC 인증 OpenAPI는 48시간 batch 전용이다. 공개 조회는 DB만 읽는다.
     kric_service_key: str | None = None

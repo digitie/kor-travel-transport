@@ -53,6 +53,11 @@ def test_official_file_collection_needs_no_service_key(client):
         async with client.app.state.session_factory() as session:
             result = await PublicParkingCollectionService(settings, client_factory=factory).collect(session)
             assert result["status"] == "success" and result["stored"] == 1
+            # 최소 fixture(분류·운영일·관리기관·기준일 없음)는 채움률 게이트에서 degraded지만 저장·성공은 그대로다.
+            assert result["field_completeness_status"] == "degraded"
+            assert set(result["field_completeness_degraded"]) == {
+                "category:all_null", "parking_type:all_null", "operating_days:all_null", "institution_name:all_null",
+                "reference_date:all_null"}
             raw = await session.scalar(select(RawApiResponse).where(RawApiResponse.collection_run_id == result["run_id"]))
             assert raw.endpoint == "datagokr:parking.iter_file_pages"
             assert (await session.scalar(select(TransportCollectionState).where(

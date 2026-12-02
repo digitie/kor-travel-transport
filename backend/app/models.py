@@ -136,6 +136,12 @@ class ParkingLot(Base):
 
 class CollectionRun(Base):
     __tablename__ = "collection_runs"
+    __table_args__ = (
+        # 채움률 기준선·운영 상태가 trigger마다 "보고서가 있는 최근 실행"을 거꾸로 한 행만 읽는다(0052).
+        Index("ix_collection_runs_field_completeness", "trigger", "id",
+              postgresql_where=text("field_completeness IS NOT NULL"),
+              sqlite_where=text("field_completeness IS NOT NULL")),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
@@ -147,6 +153,8 @@ class CollectionRun(Base):
     # API DTO는 그대로 두고 worker 소유권/회수 경계만 내부적으로 연결한다.
     orchestrator_run_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: 이 실행이 저장한 배치의 필드 채움률 보고서(원천 이름 → 보고서). 다음 실행의 기준선이다(`services/field_completeness.py`).
+    field_completeness: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
 
 
 class RawApiResponse(Base):
