@@ -1,3 +1,13 @@
+## 2026-12-02 — 공휴일을 kasi `holiday_month()`로만 조회
+
+- 소유자 결정: 공휴일 HTTP·파싱을 transport가 하지 않는다. kasi에 월 단위 엄격 조회 `holiday_month()`를 더하고
+  (python-kasi-api PR #8 — 페이지 순회·`totalCount` 완전성·`dateName`/`isHoliday`/`locdate` 검증·요청 월 밖 날짜 거부,
+  2026-12-02 실제 `getRestDeInfo` JSON/XML 응답 fixture) transport의 XML/JSON/raw-list 파서·`HolidaySourceResponse`·
+  평문 http 상수를 지웠다. 공개 응답 모양·`source`(`kasi_holiday_info`/`sample_holiday_info`)·status 값·DB(`rail_service_days`) 계약은 그대로.
+- 동작 차이: 형식이 어긋난 행이 있는 달은 일부 행을 남기던 것에서 행 0개 + `upstream_error`로, 오류 문구는
+  `holiday API error: …` 대신 다른 상위 실패와 같은 `공휴일 API 응답을 읽지 못했습니다. KasiParseError`.
+- kasi는 PR head(`94f8fda7`)에 임시 고정 — kasi PR 머지 뒤 merged main으로 재고정해야 transport PR을 머지할 수 있다.
+
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
 - 소유자 정책(Map ADR-135 / PinVi ADR-086): transport 원천 상세는 PinVi 서버가 service export를 직접 읽는다. 다음 상세 둘을 더했다.

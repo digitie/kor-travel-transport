@@ -511,13 +511,14 @@ async def test_postgres_lease_survives_commits_and_releases(test_settings):
 
 @pytest.mark.asyncio
 async def test_incomplete_calendar_cannot_overwrite_saved_holiday(test_settings, monkeypatch):
-    from app.services.holidays import HolidaySourceResponse
+    from kasi._http import KasiHttpResult
     now = datetime(2026, 9, 28, 3, tzinfo=UTC)
     old = now - timedelta(days=3)
     monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: now)
-    monkeypatch.setattr("app.services.holidays.KasiHolidayClient.fetch_month", AsyncMock(return_value=HolidaySourceResponse(
-        source="kasi_holiday_info", endpoint="mock", request_params={}, status_code=200,
-        body_text='[{"locdate":"20260928","isHoliday":"Y"}]',
+    # dateName 없는 행: 실제 kasi holiday_month()가 KasiParseError로 그 달 전체를 거부해야 한다.
+    monkeypatch.setattr("kasi._http.KasiHttp.get_result", AsyncMock(return_value=KasiHttpResult(
+        body={"items": {"item": {"locdate": "20260928", "isHoliday": "Y"}}, "pageNo": 1, "numOfRows": 50, "totalCount": 1},
+        request={}, response={"status_code": 200},
     )))
     settings = test_settings.model_copy(update={"data_go_kr_service_key": "fake"})
     engine, factory = create_engine_and_session_factory(settings.database_url)
