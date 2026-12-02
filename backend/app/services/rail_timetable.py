@@ -10,12 +10,27 @@ from app.models import KricStationCode, KricTimetableAttempt, KricTimetableSnaps
 from app.schemas import RailDepartureItem, RailTimetableItem, RailTimetableResponse
 from app.services.kric_collection import aware
 
+#: 공휴일 달력(`rail_service_days`)의 운행 요일을 믿는 확인 나이 상한. 넘으면 날짜로 요일을 정하지 않는다.
+CALENDAR_MAX_AGE = timedelta(hours=48)
+
 
 def _clock_key(value):
     if not isinstance(value, str):
         return None
     match = re.fullmatch(r"([0-2][0-9]):([0-5][0-9])", value)
     return match[1] + match[2] + "00" if match else value if re.fullmatch(r"[0-2][0-9][0-5][0-9][0-5][0-9]", value) else None
+
+
+def upcoming_clock(value, current_clock: str) -> str | None:
+    """`current_clock`(HHMMSS) 이후의 다음 열차로 보여도 되는 출발 시각 키. 아니면 None.
+
+    날짜가 없는 계획 시각은 같은 한국 날짜의 05~23시 범위만 다음 열차로 표시한다. 원문이 확정 범위 밖이면 전체
+    시간표에는 남기되 다음 열차로 추정하지 않는다. 공개 시간표와 service export가 같은 규칙을 쓴다.
+    """
+    key = _clock_key(value)
+    if key is not None and "05" <= key[:2] <= "23" and key[2:4] < "60" and key[4:] < "60" and key >= current_clock:
+        return key
+    return None
 
 
 async def stored_rail_timetables(session: AsyncSession, places: list[RailStationReference], day_code: str | None, *, summary_only: bool = False, station_codes: list[KricStationCode] | None = None) -> RailTimetableResponse:
@@ -28,7 +43,7 @@ async def stored_rail_timetables(session: AsyncSession, places: list[RailStation
             basis = "overnight_unresolved"
         else:
             calendar = await session.get(RailServiceDay, local.date())
-            if calendar is None or now - aware(calendar.verified_at) > timedelta(hours=48):
+            if calendar is None or now - aware(calendar.verified_at) > CALENDAR_MAX_AGE:
                 basis = "calendar_unavailable"
             else:
                 basis = "calendar"
@@ -93,12 +108,8 @@ async def stored_rail_timetables(session: AsyncSession, places: list[RailStation
                 item.items = sorted((departure(row) for row in snapshot.items_json), key=lambda row: row.departure_time or "999999")
             if basis == "calendar" and not item.stale and (not attempt or attempt.outcome == "stored"):
                 current_clock = local.strftime("%H%M%S")
-                # 날짜가 없는 계획 시각은 같은 한국 날짜의 05~23시 범위만 다음 열차로 표시한다.
-                # 원문이 확정 범위 밖이면 전체 시간표에는 남기되 다음 열차로 추정하지 않는다.
                 upcoming = sorted((row for row in snapshot.items_json
-                    if (value := _clock_key(row.get("departure_time"))) is not None
-                    and "05" <= value[:2] <= "23" and value[2:4] < "60"
-                    and value[4:] < "60" and value >= current_clock),
+                    if upcoming_clock(row.get("departure_time"), current_clock) is not None),
                     key=lambda row: _clock_key(row["departure_time"]))
                 item.next_departure = departure(upcoming[0]) if upcoming else None
                 if not summary_only:

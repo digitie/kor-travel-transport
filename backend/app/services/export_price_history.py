@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import Select, and_, or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,8 +28,7 @@ from app.core.problems import RETRY_AFTER_SECONDS, SERVICE_EXPORT_PATH_PREFIX, C
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import FuelPriceSnapshot, FuelStation, TransportCollectionState
 from app.schemas import (
-    ExportPriceHistoryItem, FuelPriceDistributionExport, FuelPriceHistoryExportPage, FuelStationPriceHistoryResponse,
-    ServiceExportMeta,
+    ExportPriceHistoryItem, FuelPriceHistoryExportPage, ServiceExportMeta,
 )
 from app.services.parking_history_cache import accepts_gzip
 from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE
@@ -132,7 +132,7 @@ def _decode_cursor(value: str, key: bytes) -> dict:
 
 
 def _response(
-    page: FuelPriceHistoryExportPage | FuelStationPriceHistoryResponse | FuelPriceDistributionExport,
+    page: BaseModel,
     request: Request, *, cursor_epoch: int | None,
     cursor_revision: str | None, etag_override: str | None = None,
 ) -> Response:

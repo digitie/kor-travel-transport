@@ -63,6 +63,17 @@ def test_gateway_and_admin_capability_use_current_api_port():
     # export 동시 상한 거절만 내는 내부 named location은 upstream을 부르지 않는다.
     for busy in ("@transport_export_busy", "@transport_fuel_history_busy"):
         assert re.findall(r"^\s*proxy_pass (\S+);", locations.pop(busy), re.MULTILINE) == []
+    # 중첩 location(export 안의 상세 시트 몫)은 proxy 설정을 물려받지 않아 자기 proxy_pass를 갖는다. 바깥 block에서
+    # 떼어 내 각각 따로 본다(바깥·중첩 모두 현재 port로 정확히 하나).
+    nested_pattern = re.compile(r"^        location ([^\n]+) \{\n(.*?)^        }\n?", re.MULTILINE | re.DOTALL)
+    nested: dict[str, str] = {}
+    for location in list(locations):
+        found = dict(nested_pattern.findall(locations[location]))
+        if found:
+            nested.update({f"{location} > {inner}": block for inner, block in found.items()})
+            locations[location] = nested_pattern.sub("", locations[location])
+    assert any(name.startswith("^~ /v1/service/exports/ > ~ ") for name in nested), nested.keys()
+    locations.update(nested)
     for location, block in locations.items():
         # 공개 장소 조회만 같은 upstream의 고정 경로에 판정한 limit을 마지막 query로 붙인다.
         expected = ("http://127.0.0.1:12302/v1/transport/features/places?$args&limit=$transport_places_limit"

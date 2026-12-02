@@ -12,6 +12,9 @@
 | T2/T3 고정 snapshot 계약 | [Map 인계](../map-service-exports-handoff.md), [T2/T3 설계](../design/map-current-reference-exports.md) |
 | T4 가격 이력 | [가격 이력 계약](../map-service-price-history.md) |
 | T4 주유소 요약·가격 등급·지역 비교·시군구 분포 | [주유소 상세 계약](../service-fuel-station-detail.md)(소비자: Map·PinVi 직접) |
+| 공항 상세: 하루 출도착(`/airports/{iata}/flights`)·주차 현황·평소 대비·요일×시(`/airports/{iata}/parking`) | [공항 상세 계약](../service-airport-detail.md)(소비자: PinVi 직접) |
+| 도시철도 역 하루 시간표·다음 열차(`/rail-stations/{identity_key}/timetable`), 일반철도 키 404 | [철도역 상세 계약](../service-rail-station-detail.md)(소비자: PinVi 직접) |
+| gateway 동시 상한 몫: Map 일괄·가격 이력(`transport_export` 6)과 상세 시트 경로(`transport_export_detail` 8) | `deploy/transport-admin/api-gateway.conf.template`, [공항 상세 계약](../service-airport-detail.md#소비자와-인증) |
 | 503 상태 코드 변경의 배포 보류(해제됨) | [배포 런북](../runbooks/deployment.md#배포-보류해제됨-export-503-상태-코드-변경2026-11-24-pr-277) |
 
 ## 1. 표면과 인증 (ADR-013 결정 1·2)

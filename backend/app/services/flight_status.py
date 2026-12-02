@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
@@ -13,7 +15,7 @@ from krairport import Flight, KrairportClient
 from krairport.exceptions import KrairportError, KrairportRateLimitError
 
 from app.core.config import Settings
-from app.core.time_utils import now_utc, serialize_utc
+from app.core.time_utils import now_utc, serialize_utc, to_seoul
 
 KAC_FLIGHT_STATUS_ENDPOINT = "http://openapi.airport.co.kr/service/rest/FlightStatusList/getFlightStatusList"
 KAC_FLIGHT_DETAIL_STATUS_ENDPOINT = "https://api.odcloud.kr/api/FlightStatusListDTL/v1/getFlightStatusListDetail"
@@ -26,6 +28,8 @@ PUBLIC_REQUEST_RETRIES = 1
 PUBLIC_REQUEST_MAX_RETRY_AFTER_SECONDS = 3.0
 #: Retry-After가 있는 rate_limited 응답의 최소 캐시(초) — 방문자마다 다시 부르지 않게.
 RATE_LIMITED_MIN_CACHE_SECONDS = 30
+#: 오늘(KST)이 아닌 날짜 응답의 최소 캐시(초).
+NON_TODAY_CACHE_SECONDS = 1800
 SERVICE_KEY_PATTERN = re.compile(r"(serviceKey=)[^&'\"\s]+", re.IGNORECASE)
 
 SAMPLE_FLIGHT_ITEMS: dict[str, list[dict[str, str]]] = {
@@ -238,20 +242,54 @@ class KrairportFlightStatusClient(FlightStatusClient):
 
 
 class FlightStatusService:
+    """공항·날짜별 비행편 조회. 공개 `/v1/flights/status`와 공항 출도착 service export가 같은 인스턴스를 쓴다.
+
+    - 캐시: 성공·빈 결과·설정 오류는 `flight_status_cache_seconds`(오늘 아닌 날짜는 최소 `NON_TODAY_CACHE_SECONDS`),
+      호출 제한은 backoff 동안. `upstream_error`는 캐시하지 않는다(다음 방문이 다시 시도한다).
+    - single-flight: 같은 공항·날짜의 동시 요청은 진행 중인 제공기관 조회 하나를 기다린다. 기다리던 요청이 끊기거나
+      대기 상한으로 취소돼도 조회는 끝까지 돌아 캐시를 채운다(`asyncio.shield`). 앱 종료 때 `aclose`가 취소한다.
+    """
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.client = _build_client(settings)
         self._cache: dict[tuple[str, str], tuple[datetime, dict[str, Any]]] = {}
+        self._inflight: dict[tuple[str, str], asyncio.Task[dict[str, Any]]] = {}
+
+    def peek(self, airport_code: str, local_date: date) -> dict[str, Any] | None:
+        """만료되지 않은 캐시 응답(없으면 None). 제공기관을 부르지 않는다."""
+        cached = self._cache.get((airport_code.upper(), local_date.isoformat()))
+        return cached[1] if cached and cached[0] > now_utc() else None
 
     async def get_status(self, airport_code: str, local_date: date) -> dict[str, Any]:
         airport_code = airport_code.upper()
+        cached = self.peek(airport_code, local_date)
+        if cached is not None:
+            return cached
+        key = (airport_code, local_date.isoformat())
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.get_running_loop().create_task(self._refresh(airport_code, local_date))
+            self._inflight[key] = task
+            task.add_done_callback(partial(self._finished, key))
+        return await asyncio.shield(task)
+
+    def _finished(self, key: tuple[str, str], task: asyncio.Task[dict[str, Any]]) -> None:
+        if self._inflight.get(key) is task:
+            self._inflight.pop(key, None)
+        if not task.cancelled():
+            task.exception()  # 기다리는 요청이 없어도 예외를 회수한다(호출자는 shield로 같은 예외를 받는다).
+
+    async def aclose(self) -> None:
+        """앱 종료: 진행 중인 제공기관 조회를 취소하고 끝나기를 기다린다."""
+        tasks = list(self._inflight.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _refresh(self, airport_code: str, local_date: date) -> dict[str, Any]:
         cache_key = (airport_code, local_date.isoformat())
-        cached = self._cache.get(cache_key)
         current_time = now_utc()
-
-        if cached and cached[0] > current_time:
-            return cached[1]
-
         payload = await self._fetch_status(airport_code, local_date)
         retry_after = payload.pop("_retry_after_seconds", None)
         status = payload.get("status")
@@ -269,9 +307,17 @@ class FlightStatusService:
             expires_at = current_time + timedelta(seconds=max(backoff_seconds, 0))
             self._cache[cache_key] = (expires_at, payload)
         elif status != "upstream_error":
-            expires_at = current_time + timedelta(seconds=max(self.settings.flight_status_cache_seconds, 0))
-            self._cache[cache_key] = (expires_at, payload)
+            seconds = max(self.settings.flight_status_cache_seconds, 0)
+            if local_date != to_seoul(current_time).date():
+                # 어제(끝난 날)·내일(계획)은 오늘보다 덜 바뀐다. 공유 data.go.kr 키의 호출량을 줄인다.
+                seconds = max(seconds, NON_TODAY_CACHE_SECONDS)
+            self._cache[cache_key] = (current_time + timedelta(seconds=seconds), payload)
         return payload
+
+    def cached_until(self, airport_code: str, local_date: date) -> datetime | None:
+        """`get_status`가 이 공항·날짜 응답을 다시 쓰는 마지막 시각(캐시가 없으면 None). 호출 제한 보류의 남은 시간용."""
+        cached = self._cache.get((airport_code.upper(), local_date.isoformat()))
+        return cached[0] if cached else None
 
     async def _fetch_status(self, airport_code: str, local_date: date) -> dict[str, Any]:
         base_payload = {
