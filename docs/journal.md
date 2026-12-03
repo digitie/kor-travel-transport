@@ -50,6 +50,24 @@
   — fuel_stations seq scan의 가장 큰 호출자다. common에서 hash anti-join이 되게 고쳐야 한다. ⑤ `highway_traffic_snapshots`·
   `collection_runs`는 보존 정리가 없다(하루 약 93만 행 증가).
 
+## 2026-12-03 — 배포 drain 2단계(긴 run 대기 중 5분 주기 수집 유지)와 code-server `cpus: 2`
+
+- 실측(읽기 전용, odroid): 5분 주기 schedule 공백 11/11이 배포의 code-server 교체와 겹쳤다. 배포가 모든 instigator를 멈춘 뒤
+  긴 run(최장 2시간)을 30~50분 기다렸고 그동안 공항·고속도로 수집이 끊겼다. 호스트 CPU 96.5%(4코어).
+- `scripts/dagster-transport-quiesce.py`: `pause-long`(연속 tick 간격 15분 이하 schedule과 `--keep`은 두고 나머지 정지)·`drain-long`
+  (지금 RUNNING인 instigator가 낸 것이 아닌 active run이 0이 될 때까지, 기본 상한 3시간)을 더했다. 그 뒤 기존 `pause`→`drain
+  --timeout 600`. `--location`으로 같은 plane의 weather에도 쓴다. 카탈로그 질의에 `cronSchedule`(Dagster 1.13.24 schema 검증 통과).
+- `docker-compose.shared.yml` `dagster-code-server`에 `cpus: 2`(비중은 기본 1024). 공용 daemon·webserver 2048은 Manager가 정본이다.
+- 절차: [deployment.md](runbooks/deployment.md) "Odroid 배포 전후 Transport pause·drain·restore".
+- 리뷰 반영: 1단계가 5분 수집을 지키는 sensor(`transport_worker_recovery`·공항·고속도로 infra 재시도)까지 3시간 멈추던 것 →
+  짧은 schedule의 job만 겨누거나 run을 내지 않는 sensor는 자동으로 남긴다(`targets{pipelineName}`). `drain-long`은 instigator가
+  아니라 run의 job으로 짧고 긺을 가른다. 기본 location이 아니면 `--code-server` 필수, snapshot에 code-server를 적고 불일치는 거절.
+  `--keep` 모호·STOPPED 검사, 종료 코드 2 = 멈추고 restore.
+- 운영 리뷰 반영: `--allow-stopped` → `--expect-stopped NAME`(정확 일치, 이중 pause 보호 유지). snapshot·pause-long·pause는 다른 배포
+  도구(`apply-when-ready`·`rollout.py`·`codex-*` unit)가 돌면 거절. drain-long drift·오류는 `RESTORE REQUIRED` 안내.
+  code-server `cpus: 2`는 유지(관측 0.1~0.8코어).
+
+
 ## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
 
 - 배경: 아래 항목(#333)에서 격리 spec을 loopback 전용으로 나눴지만 CI job이 없어 129건이 낡은 채였다.
