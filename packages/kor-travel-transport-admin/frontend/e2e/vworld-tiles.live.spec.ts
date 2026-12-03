@@ -6,6 +6,9 @@ test.describe("VWorld 실제 타일", () => {
     test("교통·유가 지도에서 이미지 타일을 받고 오류 안내 없이 확대한다", async ({ page, browserName }) => {
       test.setTimeout(120_000);
       test.skip(!process.env.E2E_TRANSPORT_UI_PASSWORD, "운영 로그인 암호 필요");
+      // GitHub 호스트 러너(국외 IP)에서는 2026-12-03 run 47010150206에서 타일을 하나도 받지 못했다(Chromium 0장, Firefox 지도 미생성).
+      // 국내 망(n150 등)에서 E2E_VWORLD_TILES=1 npm run test:e2e:live로 명시해 돌린다(원인이 국외 IP인지는 미확정).
+      test.skip(process.env.E2E_VWORLD_TILES !== "1", "E2E_VWORLD_TILES=1(국내 망)에서만 실행");
       const images: number[] = [];
       page.on("response", (response) => {
         if (response.url().includes("/req/wmts/") && response.headers()["content-type"]?.startsWith("image/")) images.push(response.status());

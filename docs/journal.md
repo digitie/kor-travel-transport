@@ -1,3 +1,36 @@
+## 2026-12-03 — admin live E2E를 배포 수용 spec만으로(격리 회귀 분리)
+
+- 증상: `transport-admin-live-e2e.yml`이 2026-09-22 뒤 한 번도 통과하지 못했다. 마지막 run 47010150206(`bundle/e2e-20261203`
+  f71c44df): 169 failed · 264 passed · 225 skipped · 102 did not run, 40.8분. 원인: 워크플로가 `playwright test` 전체를 돌렸다.
+  9월 통과 때는 `transport-admin.spec.ts` 한 파일뿐이었고, 그 뒤 더한 52개 spec 대부분은 `page.route` 모의 격리 회귀다.
+- 분류(169건, 같은 spec을 loopback `next start`+죽은 backend로 다시 돌려 대조):
+  - (a) loopback 전용 격리 spec, loopback에서는 통과 21: `requireLoopbackOrigin` 가드 19(admin-mobile-navigation 8·
+    button-border-region-cards 6·admin-review-regressions 2·rail-map-server-frame 2·fuel-overflow-touch 1), ferry-state:81 1,
+    weather-visual-parity `/map 1440px` 1.
+  - (c) 낡은 spec 145 — 운영과 loopback에서 같은 줄로 실패. 수용 spec 10(transport-admin 9: 2026-10-24부터 안 그리는
+    `TransportDashboard` "교통정보 찾아보기"·지도 안내 문구, ferry-reference.live 375px 로그아웃이 drawer 안) + 격리 spec 135
+    (journey 32·weather-inspector 20·map-combobox 16·rail-timetables 16·rail-markers 12·weather-visual-parity 11·shadcn-ui 6·
+    ui-first-release 6·tab-overflow 5·manual-location 4·transport-user-journeys 4·shared-map-ui 2·dashboard-resize 1).
+  - (d) 시간·환경 3: 공개 `statistics?days=7` 45초 초과 1(같은 run의 1~10일이 4~40초 — 통계 지연은 별도 확인 거리),
+    VWorld 실제 타일 2(GitHub 러너에서 타일 0장, Firefox 지도 미생성).
+  - (b) 운영 버그로 드러난 실패 0. 단 `map-combobox.spec.ts:7` 조사 중 지도 휴게소 중복(옛 키 `이름::::`)을 찾아 PR #332로 따로 고쳤다
+    (이 spec은 응답을 모의해 중복과 무관했다 — 닫기 버튼 이름이 `상세 닫기`로 바뀐 낡은 spec).
+  - serial describe 첫 시험이 낡은 제목에서 실패해 private 행렬·화면 102건이 "did not run"이었다.
+- 수정: `playwright.shared.ts`(`LIVE_SPECS` = `transport-admin.spec.ts`·`*.live.spec.ts`·`*-live.spec.ts`),
+  `playwright.live.config.ts` + `npm run test:e2e:live`(워크플로가 이것만), `playwright.config.ts`는 live spec을 빼고 loopback이
+  아니면 즉시 오류. `transport-admin.spec.ts`에서 모의 시험을 `admin-mocked-status.spec.ts`로 옮기고(5건, 현재 UI로 갱신),
+  사라진 대시보드·지도 안내 시험 4건은 지웠다. 제목은 `PAGE_HEADINGS` 정본(`교통 - 운영 홈` 등), 지도 요청 kinds에
+  `public_parking_lot`, 시간표 요청 판정은 `/api/transport/`만(Next RSC 프리페치 `/rail/timetable` 제외), describe는 serial→default.
+  VWorld 실제 타일은 `E2E_VWORLD_TILES=1`일 때만. 격리 spec은 기계적인 것만 고쳤다(map-combobox 4·weather-inspector 2: `상세 닫기`,
+  유가 지도 `kind` 인자, 일반 주차장 종류, 돌발 주소 링크).
+- 검증: loopback 컨테이너(Node 26.13.1·Playwright 1.65)에서 `admin-mocked-status` 5/5, `transport-admin` UI 시험 15건 중 데이터 없는
+  지도 상세 1건 외 통과, map-combobox 고친 4건 통과, `tsc --noEmit`·eslint 통과. 운영 live run은 하지 않았다(운영 비밀번호 secret).
+- 남은 일: 격리 spec 129건 갱신(위 목록) — CI job이 없어 계속 낡는다. 격리 e2e CI job 추가가 근본책.
+- 리뷰 반영: `docs/fuel-statistics.md`(+10-21 보고서)의 운영 명령에 `--config playwright.live.config.ts`, live 지도 시험에
+  타일 전부 실패 시 `지도 타일 오류 · 목록 보기` 안내 확인 복원, 옛 "느린 7일 통계" 시험의 후속으로 "느린 수집 상태 조회가
+  운영 홈을 가로막지 않는다"(지금 홈은 7일 통계를 부르지 않는다 — `/transport/providers` 지연), live 설정은 `E2E_VWORLD_TILES=1`이
+  아니면 Firefox project를 빼고 워크플로는 Chromium만 설치. loopback 6/6, `tsc`·eslint 통과.
+
 ## 2026-12-03 — 지도 휴게소는 마지막 성공 수집 세대만(옛 자연키 `이름::::` 중복 제거)
 
 - 증상: 필드 이름 변경 사고(아래 12-02) 수정 배포 뒤 공개 `GET /v1/transport/features/places?kind=rest_area`가 430행을 돌려줬다

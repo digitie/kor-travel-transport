@@ -16,12 +16,12 @@ test("지도는 휴게소와 돌발 정보를 각각 조회하고 상세·출처
   await page.getByRole("tab", { name: "목록", exact: true }).click();
   await page.locator(".map-place-list").getByRole("button", { name: /시험휴게소/ }).click();
   await expect(page.getByLabel("선택 장소 상세").getByText("편의시설 · 주차장")).toBeVisible();
-  await page.getByRole("button", { name: "장소 상세 닫기" }).click();
+  await page.getByRole("button", { name: "상세 닫기", exact: true }).click();
   await page.locator(".map-place-list").getByRole("button", { name: /시험분기점/ }).click();
   const detail = page.getByLabel("선택 장소 상세");
   await expect(detail.getByText("0010 · 경부고속도로", { exact: true })).toBeVisible();
   await expect(detail.getByText("사고 · 처리중", { exact: true })).toBeVisible();
-  await expect(detail.getByText("1차로 통제", { exact: true })).toBeVisible();
+  await expect(detail.getByText(/^1차로 통제( · 지도에서 보기)?$/)).toBeVisible();
   expect(requests).toEqual(expect.arrayContaining(["rest_area", "highway_incident"]));
 });
 
@@ -56,7 +56,7 @@ test("좌표 미확인 항구·버스 터미널은 지도 대신 검색 목록�
   await expect(page.locator(".map-place-list").getByRole("button", { name: /강릉/ })).toContainText("터미널 코드 NAI2551901");
   await page.locator(".map-place-list").getByRole("button", { name: /백야도/ }).click();
   await expect(page.getByLabel("선택 장소 상세").getByText(/항구 코드 SEA97580 · 항구명만으로/)).toBeVisible();
-  await page.getByRole("button", { name: "장소 상세 닫기" }).click();
+  await page.getByRole("button", { name: "상세 닫기", exact: true }).click();
   await page.getByLabel("장소 검색").fill("강릉");
   await expect.poll(() => requests.some((params) => params.get("kind") === "bus_terminal" &&
     params.get("include_unlocated") === "true" && params.get("query") === "강릉")).toBe(true);
@@ -81,18 +81,19 @@ test("교통 지도와 유가 지도는 각각 허용된 종류만 조회한다"
   const mapQueries: URLSearchParams[] = [];
   await page.route("**/transport/features/places?**", (route) => {
     const params = new URL(route.request().url()).searchParams;
-    if (params.has("kinds")) mapQueries.push(params);
+    // 유가 지도는 한 종류라 `kind`, 교통 지도는 `kinds`로 묻는다(transport-map mapKindParameter).
+    if (params.has("kinds") || (params.has("kind") && params.has("zoom"))) mapQueries.push(params);
     return route.fulfill({ json: { items: [], clusters: [], kind_totals: {}, total: 0, truncated: false, clustered: params.has("zoom"), available_sources: [] } });
   });
 
   await page.goto("/map");
-  await expect.poll(() => mapQueries.at(-1)?.get("kinds")).toBe("rail_station,ferry_port,bus_terminal,airport,rest_area,highway_incident");
+  await expect.poll(() => mapQueries.at(-1)?.get("kinds")).toBe("rail_station,ferry_port,bus_terminal,airport,rest_area,highway_incident,public_parking_lot");
   expect(mapQueries.at(-1)?.get("zoom")).toBeTruthy();
   expect(["min_longitude", "min_latitude", "max_longitude", "max_latitude"].every((key) => mapQueries.at(-1)?.has(key))).toBe(true);
   await expect(page.getByLabel("표시 유종")).toHaveCount(0);
 
   await page.goto("/fuel");
-  await expect.poll(() => mapQueries.at(-1)?.get("kinds")).toBe("fuel_station");
+  await expect.poll(() => mapQueries.at(-1)?.get("kind")).toBe("fuel_station");
   await expect(page.getByLabel("표시 유종")).toHaveAttribute("role", "combobox");
 });
 
@@ -108,7 +109,7 @@ test("교통 지도는 종류별 필터를 제공하고 유가 지도에는 교�
   const kindFilters = page.getByLabel("교통 종류");
   await expect(kindFilters).toBeVisible();
   await expect(kindFilters.getByRole("button", { name: "철도역", exact: true })).toHaveAttribute("aria-pressed", "true");
-  for (const kind of ["항구", "버스터미널", "공항", "휴게소", "도로 돌발"]) {
+  for (const kind of ["항구", "버스터미널", "공항", "휴게소", "도로 돌발", "일반 주차장"]) {
     await kindFilters.getByRole("button", { name: kind, exact: true }).click();
   }
   await expect.poll(() => mapQueries.at(-1)?.get("kinds")).toBe("rail_station");
@@ -148,7 +149,7 @@ for (const width of [320, 375, 768, 1440]) {
     await expect.poll(() => requests.some((params) => params.get("sources") === "second-source,opinet_browser")).toBe(true);
     await page.getByRole("tab", { name: "목록", exact: true }).click();
     await page.locator(".map-place-list").getByRole("button", { name: /다중필터 시험주유소/ }).click();
-    await page.getByRole("button", { name: "장소 상세 닫기" }).click();
+    await page.getByRole("button", { name: "상세 닫기", exact: true }).click();
     await expect(page.getByLabel("장소 검색")).toBeFocused();
     await page.getByRole("button", { name: "휘발유 선택 해제", exact: true }).click();
     await expect.poll(() => requests.some((params) => params.get("product_codes") === "D047")).toBe(true);
@@ -257,10 +258,10 @@ test("검색 debounce 중 선택한 이전 장소가 새 빈 결과에 남지 �
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await page.getByLabel("장소 검색").fill("없는 장소");
   await row.click();
-  await expect(page.getByRole("button", { name: "장소 상세 닫기" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "상세 닫기", exact: true })).toBeVisible();
   await page.clock.runFor(300);
   await expect(page.locator(".map-place-list").getByRole("button")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "장소 상세 닫기" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "상세 닫기", exact: true })).toHaveCount(0);
 });
 
 test("출처 10개 선택 제한과 해제 후 재선택을 제공한다", async ({ page }) => {

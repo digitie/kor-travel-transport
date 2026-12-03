@@ -55,5 +55,8 @@ jobs:
           npm install --global npm@12.0.1
           npm ci --engine-strict
       - run: npm run check:dependencies
-      - run: npm run e2e:install
-      - run: npm run test:e2e
+      # Firefox는 VWorld 실제 타일 spec(E2E_VWORLD_TILES=1, 국내 망 전용)에만 쓰고 여기서는 돌지 않는다.
+      - run: npx playwright install --with-deps chromium
+      # 배포 수용 spec만(playwright.shared.ts LIVE_SPECS). 응답 모의 격리 회귀는 loopback 전용이라 여기서 돌리지 않는다.
+      # 실패 산출물(trace·스크린샷)은 올리지 않는다: 공개 저장소이고, trace에는 운영 로그인 입력이 남는다.
+      - run: npm run test:e2e:live
