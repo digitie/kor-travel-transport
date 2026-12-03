@@ -1,8 +1,8 @@
 ## 현재 상태 — 2026-12-03 admin 격리 E2E 갱신 + PR CI
 
-- 격리 spec(`npm run test:e2e`)을 현재 UI로 갱신했다: loopback에서 206 통과·0 실패(223 skip = env gate 시험 + 알려진 UI 결함 fixme 3).
+- 격리 spec(`npm run test:e2e`)을 현재 UI로 갱신했다: loopback에서 206 통과·0 실패(223 skip = env gate 시험 + 알려진 UI 결함 fixme 4).
   `transport-admin-isolated-e2e.yml`이 admin frontend·parking-ui 변경 PR마다 2 shard로 돈다(`claude/admin-isolated-e2e-ci`, PR #336).
-- 다음 한 작업: #336 CI 녹색 → 머지(#333은 main 머지됨, base를 main으로 바꿈). fixme 3건(coarse 칩 해제 24px·drawer 로그아웃 30px·긴 출처
+- 다음 한 작업: #336 CI 녹색 → 머지(#333은 main 머지됨, base를 main으로 바꿈). fixme 4건(coarse 칩 해제 24px·drawer 로그아웃 30px·빈 검색 결과 aria-live·긴 출처
   옵션 줄바꿈)은 UI 수정 거리([journal 2026-12-03](journal.md)).
 
 ## 현재 상태 — 2026-12-03 휴게소 기준정보 축소·자연키 붕괴 가드

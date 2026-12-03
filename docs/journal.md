@@ -10,11 +10,16 @@
   "지금 이후만" 기본 · 공항 자동 조회 · 도시철도 `/rail/metro`(저장 역 목록 + `rail/stations/{id}/timetable`, 마커는 노선 배지·이름) ·
   일반철도 공통 Select·단일 역 combobox · Dagster 화면의 여러 경고 중 조회 경고만 · 375px에서 안내 popover 닫힘 애니메이션 뒤 Escape.
 - 지운 시험 25(기능이 사라짐): dashboard-resize 1·tab-overflow 5·weather-inspector 통계 3·shadcn-ui 교통 현황 탭 1(2026-10-24부터
-  안 그리는 `TransportDashboard`), rail-timetables 14(옛 `/rail` 체크박스·일괄 `rail/timetables` 화면 — 새 화면 규칙은
-  `metro-station-detail.test.tsx`), ui-first-release 1("입력 전 버스 목록 요청 없음" — 지도용 터미널 목록을 미리 읽는다).
+  안 그리는 `TransportDashboard`. 죽은 `components/transport-dashboard.tsx` 삭제는 후속 — admin-shell 캐시 키 정리와 함께),
+  rail-timetables 14(옛 `/rail` 체크박스·일괄 `rail/timetables` 화면), ui-first-release 1("입력 전 버스 목록 요청 없음" — 지도용
+  터미널 목록을 미리 읽는다). 지운 rail-timetables의 상태 안내는 `metro-station-detail.test.tsx`에 단위 시험으로 옮겼다(unlinked·
+  not_collected·day_unresolved·빈 stored·calendar_unavailable·조회 실패). 옮기지 못한 것 — 갱신 중·갱신 실패 뒤 이전 결과 유지 —는
+  **실제 회귀**라 `test.todo`로 남겼다: `MetroStationDetail`이 `revision`을 응답 key에 넣어 60초 자동 갱신·새로고침마다 결과가
+  비고(로딩 깜빡임, 행선지 카드 사라짐, 펼친 전체 시간표가 "표시할 저장 시간표가 없습니다"), 실패하면 이전 결과 없이 경고만 남는다.
+  또 `metro-journey.tsx`가 같은 역의 `MetroStationDetail`을 상세 overlay와 아래 시간표에 두 번 그려 역마다 조회·60초 타이머가 2개다.
 - 알려진 UI 결함(test.fixme 3, UI 수정 거리): coarse 포인터에서 지도 combobox 칩 해제 단추 24px(공통 map-controls CSS가 combobox만
   44px), drawer 로그아웃 30px(`admin-shell.tsx` `h-control-sm`), 공백 없는 긴 출처 옵션이 flex 최소 폭 때문에 줄바꿈되지 않고 넘침
-  (`filter-combobox.tsx`). 참고: 빈 검색 결과 안내(`combobox-empty`)는 `aria-live` 영역이 아니게 됐다.
+  (`filter-combobox.tsx`). 빈 검색 결과 안내(`combobox-empty`)가 `aria-live` 영역이 아니게 된 것도 fixme 1(map-combobox, 다른 PR이 고친다).
 - CI: `transport-admin-isolated-e2e.yml`(admin frontend·`frontend/src` 변경 PR·main push) — build → 127.0.0.1 `next start` →
   `npm run test:e2e -- --shard n/2`, Chromium 캐시. BFF upstream은 닫힌 loopback 포트(`127.0.0.1:9`), CI 전용 더미 로그인, 비밀값 없음.
 - 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) 전체 격리 429건 → 206 통과·0 실패·223 skip, 8.0분. `tsc --noEmit`·eslint e2e 통과.

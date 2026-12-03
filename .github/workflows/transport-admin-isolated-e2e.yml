@@ -49,6 +49,7 @@ jobs:
       TRANSPORT_API_INTERNAL_URL: http://127.0.0.1:9
       TRANSPORT_DAGSTER_INTERNAL_URL: http://127.0.0.1:9
       FUEL_REFRESH_INTERNAL_URL: http://127.0.0.1:9
+      BACKEND_INTERNAL_URL: http://127.0.0.1:9
     steps:
       - uses: actions/checkout@v4
         with:

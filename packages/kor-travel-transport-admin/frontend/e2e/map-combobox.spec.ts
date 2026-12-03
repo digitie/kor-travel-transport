@@ -289,6 +289,18 @@ test("검색 debounce 중 선택한 이전 장소가 새 빈 결과에 남지 �
   await expect(page.getByRole("button", { name: "상세 닫기", exact: true })).toHaveCount(0);
 });
 
+// 알려진 결함: 빈 검색 결과(combobox-empty)가 aria-live 영역이 아니다(1558a01a의 보강이 5672cc24에서 빠짐). 고치는 PR이 fixme를 푼다.
+test.fixme("빈 검색 결과를 aria-live로 알린다", async ({ page }) => {
+  await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { available_sources: ["opinet_browser"], items: [], total: 0, truncated: false } }));
+  await page.goto("/fuel");
+  await openMapFilters(page);
+  await page.getByRole("combobox", { name: "데이터 출처" }).fill("없는 출처");
+  const empty = page.locator('[data-slot="combobox-empty"]');
+  await expect(empty).toHaveText("검색 결과가 없습니다.");
+  await expect(empty).toHaveAttribute("role", "status");
+  await expect(empty).toHaveAttribute("aria-live", "polite");
+});
+
 test("출처 10개 선택 제한과 해제 후 재선택을 제공한다", async ({ page }) => {
   const sources = Array.from({ length: 11 }, (_, index) => `source-${String(index).padStart(2, "0")}`);
   await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { available_sources: sources, items: [], total: 0, truncated: false } }));
