@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    literal,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -141,6 +142,11 @@ class CollectionRun(Base):
         Index("ix_collection_runs_field_completeness", "trigger", "id",
               postgresql_where=text("field_completeness IS NOT NULL"),
               sqlite_where=text("field_completeness IS NOT NULL")),
+        # 실행 중 행(평소 0~2개)만 읽는다: Dagster 회수·유가 진행 중 확인·교통 상태 실행 중 목록(0053).
+        # 질의는 `COLLECTION_RUN_RUNNING` literal을 쓴다 — 아래 상수 설명.
+        Index("ix_collection_runs_status_id", "status", "id"),
+        # trigger별 마지막 시작(정체 경보·KRIC·일반철도·provider 상태)을 한 항목으로 읽는다(0053).
+        Index("ix_collection_runs_trigger_started", "trigger", "started_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -155,6 +161,13 @@ class CollectionRun(Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: 이 실행이 저장한 배치의 필드 채움률 보고서(원천 이름 → 보고서). 다음 실행의 기준선이다(`services/field_completeness.py`).
     field_completeness: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
+
+
+#: `collection_runs.status = 'running'`의 오른쪽 값. 바인드 변수가 아니라 SQL literal로 낸다(0053).
+#: asyncpg prepared statement가 generic plan으로 바뀌면 `status = $n`의 선택도를 상태 종류 수로만 짐작해(약 1/6)
+#: `ix_collection_runs_status_id` 대신 기본키를 끝까지 훑는다(합성 1.8만 행: 372블록 대 3블록). literal이면 통계로 'running'이
+#: 드문 값임을 알아 어느 계획에서나 이 인덱스를 고른다.
+COLLECTION_RUN_RUNNING = literal("running", String(30), literal_execute=True)
 
 
 class RawApiResponse(Base):
@@ -185,7 +198,8 @@ class HighwayTrafficSnapshot(Base):
             name="uq_highway_traffic_snapshot",
         ),
         Index("ix_highway_traffic_observed", "observed_at"),
-        Index("ix_highway_traffic_route_observed", "route_no", "observed_at"),
+        # `(route_no, observed_at)`·`(conzone_id, observed_at)` 인덱스는 0053에서 지웠다: 운영 사용 0회이고 노선 조건 질의는
+        # 아래 두 통계 인덱스가 맡는다. 시간이 첫 열이 아닌 인덱스는 5분 묶음 INSERT마다 leaf가 흩어져 WAL을 키운다.
         Index(
             "ix_highway_traffic_statistics_route_observed",
             "route_no",
@@ -193,7 +207,6 @@ class HighwayTrafficSnapshot(Base):
             "direction",
             postgresql_include=["speed", "free_flow_speed"],
         ),
-        Index("ix_highway_traffic_conzone_observed", "conzone_id", "observed_at"),
         Index(
             "ix_highway_traffic_statistics_observed",
             "observed_at",
