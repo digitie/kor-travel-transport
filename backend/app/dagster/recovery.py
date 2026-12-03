@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
 from app.core.time_utils import now_utc, serialize_utc
-from app.models import CollectionRun, TransportCollectionState
+from app.models import COLLECTION_RUN_RUNNING, CollectionRun, TransportCollectionState
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, REST_AREA_FUEL_TRIGGER
 from app.services.transport_collection import (
     DAGSTER_FUEL_TRIGGER,
@@ -464,7 +464,7 @@ async def fuel_freshness_snapshot(
         in_flight = set((await session.scalars(
             select(CollectionRun.trigger).where(
                 CollectionRun.trigger.in_(tuple(FUEL_SOURCE_TRIGGERS.values())),
-                CollectionRun.status == "running",
+                CollectionRun.status == COLLECTION_RUN_RUNNING,
                 CollectionRun.started_at >= now - FUEL_IN_FLIGHT_WINDOW,
             ).distinct()
         )).all())
@@ -691,7 +691,7 @@ async def reconcile_collection_runs(
                     )
                     .where(
                         CollectionRun.id > cursor,
-                        CollectionRun.status == "running",
+                        CollectionRun.status == COLLECTION_RUN_RUNNING,
                         CollectionRun.orchestrator_run_id.is_not(None),
                     )
                     .order_by(CollectionRun.id)
