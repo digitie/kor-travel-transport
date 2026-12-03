@@ -30,9 +30,11 @@ address_refresh_job에 force=true를 예약하며, 큐 등록과 완료를 구�
 테스트용 Daemon도 실행하지 않았고 큐 대기 상태를 확인했다.
 
 실행: 전용 loopback fixture 환경에서 ADDRESS_REFRESH_UI_E2E=1,
-E2E_BASE_URL, E2E_UI_USER, E2E_UI_PASSWORD를 지정하고
+E2E_BASE_URL, E2E_UI_USER, E2E_TRANSPORT_UI_PASSWORD를 지정하고
 npx playwright test e2e/address-refresh.spec.ts --workers=1.
 운영 주소에 실수로 예약하지 않도록 spec은 loopback만 허용한다.
+2026-12-03부터 PR CI(`transport-admin-isolated-e2e.yml`)가 가짜 관리 API·Dagster fixture로 두 spec을 돌린다 —
+절차는 [testing runbook](runbooks/testing.md) "주소 갱신 격리 e2e".
 
 공통 Python 전체 509개, 각 Admin Vitest 211개 및 운영 빌드가 통과했다.
 Weather 전체 Python 657개와 실제 고정 Dagster GraphQL schema 검증도 통과했다.
