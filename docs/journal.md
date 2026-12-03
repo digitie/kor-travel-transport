@@ -21,7 +21,7 @@
   44px), drawer 로그아웃 30px(`admin-shell.tsx` `h-control-sm`), 공백 없는 긴 출처 옵션이 flex 최소 폭 때문에 줄바꿈되지 않고 넘침
   (`filter-combobox.tsx`). 빈 검색 결과 안내(`combobox-empty`)가 `aria-live` 영역이 아니게 된 것도 fixme 1(map-combobox, 다른 PR이 고친다).
 - CI: `transport-admin-isolated-e2e.yml`(admin frontend·`frontend/src` 변경 PR·main push) — build → 127.0.0.1 `next start` →
-  `npm run test:e2e -- --shard n/2`, Chromium 캐시. BFF upstream은 닫힌 loopback 포트(`127.0.0.1:9`), CI 전용 더미 로그인, 비밀값 없음.
+  `npm run test:e2e -- --shard n/2`, Chromium 캐시. BFF upstream은 닫힌 loopback 포트(`127.0.0.1:9`), 실행마다 무작위로 만든 로그인 암호·세션 비밀(workflow에 평문 없음 — `test_no_plaintext_admin_credentials` 준수), secret 미사용.
 - 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) 전체 격리 429건 → 206 통과·0 실패·223 skip, 8.0분. `tsc --noEmit`·eslint e2e 통과.
 - shard에서 드러난 흔들림: button-border-region-cards "Tab 포커스" 검사가 focus 직후 초기 outline(medium 3px·offset 0)을 읽는 경우가
   있었다(CI shard 1 두 번, 로컬 반복 1/8). focus-visible 스타일 적용을 `expect.poll`로 기다린 뒤 검사 — 로컬 반복 12/12 통과.
