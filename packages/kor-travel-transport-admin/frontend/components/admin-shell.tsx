@@ -5,7 +5,7 @@ import { AppMenu, type AppMenuLinkProps } from "@kor-travel/ui/app-menu";
 import { LogOutIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { NAV_GROUPS, getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
 import { cn } from "@/lib/utils";
@@ -30,26 +30,12 @@ const COMMON_MENU_GROUPS = NAV_GROUPS.map((group) => ({
 }));
 
 const SIDEBAR_COLLAPSED_KEY = "kor-travel-transport:sidebar-collapsed";
-const DASHBOARD_CACHE_KEYS = ["kor-travel-transport-dashboard-v1", "kor-travel-transport-dashboard-v2"] as const;
-
-function clearDashboardCache() {
-  try {
-    for (const key of DASHBOARD_CACHE_KEYS) window.sessionStorage.removeItem(key);
-  } catch {
-    // 선택 저장소가 막혀도 로그아웃과 화면 이동은 계속한다.
-  }
-}
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const active = getActiveAdminItem(pathname);
   // 첫 서버 렌더도 페이지 PageHeader와 같은 정본(PAGE_HEADINGS)을 써서 hydration 뒤 제목·설명이 바뀌지 않는다.
   const heading = getAdminPageHeading(pathname);
-
-  // 이전 문서의 늦은 응답이 캐시를 다시 쓴 경우 로그인 문서에서도 정리한다.
-  useEffect(() => {
-    if (pathname === "/login") clearDashboardCache();
-  }, [pathname]);
 
   if (pathname === "/login") return <>{children}</>;
 
@@ -92,9 +78,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
 }
 
 function ButtonLogout({ collapsed = false }: { collapsed?: boolean }) {
-  // 스크립트가 없어도 POST/303으로 로그아웃하며 이전 문서의 대시보드 캐시를 지운다.
+  // 스크립트가 없어도 POST/303으로 로그아웃한다.
   return (
-    <form action="/api/auth/logout" method="post" onSubmit={clearDashboardCache}>
+    <form action="/api/auth/logout" method="post">
       <button
         aria-label={collapsed ? "로그아웃" : undefined}
         className={cn(
