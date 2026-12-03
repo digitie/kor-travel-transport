@@ -1,3 +1,19 @@
+## 2026-12-03 — admin 터치·접근성 결함 4건과 도시철도 시간표 새로고침 깜빡임 수정(#336 후속)
+
+- 배경: #336 격리 E2E가 `test.fixme`로 남긴 UI 결함과 리뷰에서 나온 도시철도 시간표 결함을 고친다.
+- coarse 포인터 칩 해제 단추 24px → 44px: 공통 `map-controls.css`(@kor-travel/ui 0.2.8)는 `.kt-map-workspace .kt-map-combobox`만 44px로
+  키운다. 공통 패키지 수정 전까지 `app/globals.css` coarse 블록에서 해제 단추 44px + combobox·칩 고정 높이 해제(`height:auto`,
+  combobox `padding-block:0` → 칩이 있으면 46px). 공통 패키지 쪽 정본 수정 제안은 PR 본문.
+- drawer 로그아웃 30px → `pointer-coarse:h-11`(44px).
+- 공백 없는 긴 출처 옵션: 옵션 단추가 flex라 글자 노드가 min-width:auto로 넘쳤다 → 이름을 `min-w-0 flex-1 [overflow-wrap:anywhere]` span에 담음.
+- 빈 검색 결과 안내: `combobox-empty`를 `role=status aria-live=polite`로 늘 그려 두고 글만 바꾼다(내용과 함께 생기는 live region은 읽지 않는 낭독기가 있다).
+- 도시철도 시간표: `revision`이 key에 들어가 60초 자동·수동 새로고침마다 결과를 비웠다(카드 사라짐·펼친 전체 시간표 "표시할 저장 시간표가
+  없습니다" 깜빡임·실패 시 이전 결과 없음). `useMetroStationTimetable`이 같은 역·운행 기준의 마지막 성공 결과를 새로고침 중·실패 뒤에도
+  유지하고 실패 경고를 함께 낸다(실패 뒤에는 오래된 결과라 "N분 후" 숨김). 역·운행 기준이 바뀌면 버린다. `/rail/metro`는 지도 상세와
+  아래 시간표 구획이 `MetroStationDetail`을 두 번 그려 조회·60초 타이머가 두 배였다 → 훅 한 번, `MetroStationSummary` 두 곳이 공유.
+- 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) map-combobox·weather-visual-parity·rail-timetables 38건 통과(parity `/map 375px`
+  1회 흔들림 — "지도 필터" 단추 클릭 경합, 재실행 3/3 통과, 이번 변경과 무관), vitest 928, `tsc --noEmit`, eslint.
+
 ## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
 
 - 배경: 아래 항목(#333)에서 격리 spec을 loopback 전용으로 나눴지만 CI job이 없어 129건이 낡은 채였다.

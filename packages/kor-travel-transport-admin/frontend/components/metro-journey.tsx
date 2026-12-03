@@ -5,7 +5,7 @@ import { MapFilterBar, MapFilterField } from "@kor-travel/ui/map-controls";
 import { InfoButton } from "./info-button";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
-import { MetroStationDetail } from "./metro-station-detail";
+import { MetroStationSummary, useMetroStationTimetable } from "./metro-station-detail";
 import { transportGet, type Place } from "@/lib/journey";
 import { useNearbyPosition } from "@/lib/journey-hooks";
 import { nearestPlaces } from "@/lib/nearby";
@@ -16,6 +16,8 @@ const inlineLink = "rounded-control text-sm font-medium text-brand underline-off
 
 export function MetroJourney() {
   const { places, selected, choose, view, setView, focusRevision, close, hasFilters, listMessage, routes, line, query, position, id, setLine, setSelected, search, setQuery, locating, locate, setItems, setError, setReload, positionError, error, items } = useMetroJourney();
+  // 지도 상세와 아래 시간표 구획은 같은 역을 보여 준다. 조회·60초 자동 새로고침을 한 번만 돌리고 결과를 함께 쓴다.
+  const { period, setPeriod, ...timetable } = useMetroStationTimetable(selected?.id);
   return <section className="journey-workbench rail-journey map-route">
     <div id="metro-map" className="journey-map-target map-route-primary" tabIndex={-1}><TransportMap places={places} selectedPlace={selected} onSelectPlace={choose} view={view} onViewChange={setView} focusRevision={focusRevision} onCloseDetails={close}
     listPlaces={hasFilters} listCount={hasFilters ? places.length : 0} listContent={listMessage ? <p className="text-sm text-text-secondary" role="status">{listMessage}</p> : undefined}
@@ -24,8 +26,8 @@ export function MetroJourney() {
     feedback={<>{positionError ? <Alert variant="destructive"><AlertDescription>{positionError}</AlertDescription></Alert> : null}
     {error ? <Alert variant="destructive"><AlertDescription>역 정보를 불러오지 못했습니다.</AlertDescription></Alert> : !items ? <p role="status" className="text-sm text-text-secondary">노선과 역을 불러오는 중입니다…</p> : null}
     {position ? <p className="text-sm text-text-secondary">현재 위치 오차 약 {Math.round(position.accuracy)}m · 거리는 직선 거리입니다.</p> : null}</>}
-    detailTitle={<>{selected?.name} <small className="text-sm font-normal text-text-secondary">{selected?.subtitle}</small></>} details={selected ? <MetroStationDetail key={selected.id} station={selected} /> : undefined} /></div>
-    <div id="station-timetable" className="map-route-followup flex flex-col gap-4">{selected ? <><a className={inlineLink} href="#metro-map">지도 작업면으로</a><MetroStationDetail key={selected.id} station={selected} timetablePage /></> : null}</div>
+    detailTitle={<>{selected?.name} <small className="text-sm font-normal text-text-secondary">{selected?.subtitle}</small></>} details={selected ? <MetroStationSummary key={selected.id} station={selected} {...timetable} period={period} onPeriod={setPeriod} /> : undefined} /></div>
+    <div id="station-timetable" className="map-route-followup flex flex-col gap-4">{selected ? <><a className={inlineLink} href="#metro-map">지도 작업면으로</a><MetroStationSummary key={selected.id} station={selected} {...timetable} period={period} onPeriod={setPeriod} timetablePage /></> : null}</div>
   </section>;
 }
 

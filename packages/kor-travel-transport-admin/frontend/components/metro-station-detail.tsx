@@ -19,7 +19,8 @@ export function MetroStationSummary({ station, data, loading = false, failed = f
   const groups = table ? metroDestinationGroups(table) : [];
   const local = data ? new Date(Date.parse(data.generated_at) + 9 * 3600000) : null;
   const seconds = local && Number.isFinite(local.getTime()) ? local.getUTCHours() * 3600 + local.getUTCMinutes() * 60 + local.getUTCSeconds() : 0;
-  const canShowNext = !loading && !failed && data?.basis === "calendar" && !table?.stale && (!table?.collection_status || table.collection_status === "stored");
+  // 새로고침 중에는 같은 역·운행 기준의 마지막 결과를 그대로 보여 준다(카드가 깜빡이지 않는다). 실패 뒤에는 예정 분을 숨긴다.
+  const canShowNext = !failed && data?.basis === "calendar" && !table?.stale && (!table?.collection_status || table.collection_status === "stored");
   return <section className="metro-station-sheet" aria-label={station.name + " 역 정보"} aria-busy={loading}>
     <header className="metro-station-heading"><span>{station.line_names.join(" · ")}</span><strong>{station.name}</strong><small>{station.subtitle}</small></header>
     <div className="metro-station-toolbar"><span className="metro-mode">예정 시간표</span><small>실시간 도착 정보가 아닙니다.</small><Button type="button" className="inline-link" disabled={loading} aria-label="역 시간표 새로고침" onClick={refresh}><RefreshCw aria-hidden="true" /></Button></div>
@@ -40,7 +41,7 @@ function MetroDayControl({ period, onPeriod, dayCode }: Pick<SummaryProps, "peri
 
 function MetroNotices({ loading, failed, data, table }: Pick<SummaryProps, "loading" | "failed" | "data"> & { table?: MetroTimetable }) {
   return <>
-    {loading ? <p role="status">저장 시간표 조회 중…</p> : failed ? <p role="alert">시간표를 불러오지 못했습니다. 새로고침해 주세요.</p> : null}
+    {loading ? <p role="status">{data ? "저장 시간표 새로고침 중…" : "저장 시간표 조회 중…"}</p> : failed ? <p role="alert">{data ? "시간표를 새로고침하지 못했습니다. 아래는 마지막으로 불러온 결과입니다." : "시간표를 불러오지 못했습니다. 새로고침해 주세요."}</p> : null}
     {data?.basis === "calendar_unavailable" ? <p className="quiet">공휴일 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : data?.basis === "overnight_unresolved" ? <p className="quiet">새벽 운행일은 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : null}
     {table?.stale ? <p className="quiet">24시간이 지난 저장본입니다. 이후 예정은 표시하지 않습니다.</p> : null}
     <MetroCollectionNotice table={table} />
@@ -86,18 +87,41 @@ function MetroSource({ station, table }: Pick<SummaryProps, "station"> & { table
   return <details className="metro-source"><summary>역 안내 · 출처</summary><p>KRIC 공식 코드 {station.provider_id}</p>{table?.source_name ? <p>시간표 {table.source_name}{table.time_precision === "minute" ? " · 분 단위 시각" : ""}</p> : null}{table?.collected_at ? <p>시간표 저장 {dateTime(table.collected_at)}</p> : null}<p>기준정보 {dateTime(station.updated_at)}</p></details>;
 }
 
+type TimetableResult = { scope: string; revision: number; data?: MetroTimetableResponse; failed: boolean };
+
+/**
+ * 역 저장 시간표 조회(60초 자동 새로고침 포함). 같은 역·운행 기준의 새로고침 중이나 실패 뒤에도 마지막 성공 결과를 유지한다
+ * — 새로고침마다 결과를 비우면 행선지 카드가 사라지고 펼친 전체 시간표가 "표시할 저장 시간표가 없습니다"로 깜빡인다.
+ * 역이나 운행 기준이 바뀌면 이전 결과는 다른 질의의 답이라 버린다. 역이 바뀌면 운행 기준도 "오늘"로 돌아간다.
+ */
+export function useMetroStationTimetable(stationId: Place["id"] | undefined) {
+  const [periodState, setPeriodState] = useState<{ stationId?: Place["id"]; period: string }>({ period: "" });
+  const period = periodState.stationId === stationId ? periodState.period : "";
+  const [revision, setRevision] = useState(0);
+  const scope = stationId === undefined ? "" : `${stationId}/${period}`;
+  const [result, setResult] = useState<TimetableResult>({ scope: "", revision: -1, failed: false });
+  useEffect(() => {
+    if (stationId === undefined) return;
+    const controller = new AbortController(); const params = new URLSearchParams(); if (period) params.set("day_code", period);
+    transportGet<MetroTimetableResponse>(`transport/rail/stations/${stationId}/timetable?${params}`, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setResult({ scope, revision, data, failed: false }); })
+      .catch(() => { if (!controller.signal.aborted) setResult(previous => ({ scope, revision, data: previous.scope === scope ? previous.data : undefined, failed: true })); });
+    return () => controller.abort();
+  }, [stationId, period, revision, scope]);
+  useEffect(() => {
+    if (stationId === undefined) return;
+    const timer = setInterval(() => { if (document.visibilityState === "visible") setRevision(v => v + 1); }, 60_000);
+    return () => clearInterval(timer);
+  }, [stationId]);
+  const current = result.scope === scope && stationId !== undefined ? result : undefined;
+  const settled = current?.revision === revision;
+  return {
+    data: current?.data, failed: settled && current.failed, loading: stationId !== undefined && !settled,
+    refresh: () => setRevision(v => v + 1), period, setPeriod: (value: string) => setPeriodState({ stationId, period: value }),
+  };
+}
+
 export function MetroStationDetail({station,timetablePage=false,initialView="all"}: {station:Place;timetablePage?:boolean;initialView?:"all"|"ends"}) {
-  const [period,setPeriod]=useState(""); const [revision,setRevision]=useState(0);
-  const key=`${station.id}/${period}/${revision}`;
-  const [state,setState]=useState<{key:string;data?:MetroTimetableResponse;failed?:boolean}>({key:""});
-  useEffect(()=>{
-    const controller=new AbortController();const params=new URLSearchParams();if(period)params.set("day_code",period);
-    transportGet<MetroTimetableResponse>(`transport/rail/stations/${station.id}/timetable?${params}`,controller.signal)
-      .then(data=>{if(!controller.signal.aborted)setState({key,data});})
-      .catch(()=>{if(!controller.signal.aborted)setState({key,failed:true});});
-    return ()=>controller.abort();
-  },[station.id,period,key]);
-  useEffect(()=>{const timer=setInterval(()=>{if(document.visibilityState==="visible")setRevision(v=>v+1);},60_000);return()=>clearInterval(timer);},[]);
-  const current=state.key===key?state:undefined;
-  return <MetroStationSummary station={station} data={current?.data} failed={current?.failed} loading={!current} refresh={()=>setRevision(v=>v+1)} period={period} onPeriod={setPeriod} timetablePage={timetablePage} initialView={initialView}/>;
+  const { data, failed, loading, refresh, period, setPeriod } = useMetroStationTimetable(station.id);
+  return <MetroStationSummary station={station} data={data} failed={failed} loading={loading} refresh={refresh} period={period} onPeriod={setPeriod} timetablePage={timetablePage} initialView={initialView}/>;
 }

@@ -24,7 +24,10 @@ test("실제 행선지별 예정 카드를 만들고 실시간·노선순서·�
  expect(html).toContain('/rail/timetable?mode=metro&amp;station=17');
  expect(html).toContain('<svg');expect(html).not.toContain("↻");
  expect(html.indexOf("전체 시간표")).toBeLessThan(html.indexOf("역 편의정보"));
- for(const props of [{loading:true},{failed:true},{data:{...data,basis:"selected_period" as const}},{data:{...data,items:[{...data.items[0],stale:true}]}}]){
+ // 같은 역·운행 기준의 새로고침 중에는 마지막 결과의 예정 카드를 그대로 둔다(깜빡이지 않는다).
+ const refreshing=renderToStaticMarkup(<MetroStationSummary station={station} data={data} loading period="" onPeriod={()=>{}} refresh={()=>{}}/>);
+ expect(refreshing).toContain("3분 후 예정");expect(refreshing).toContain("저장 시간표 새로고침 중");
+ for(const props of [{failed:true},{data:{...data,basis:"selected_period" as const}},{data:{...data,items:[{...data.items[0],stale:true}]}}]){
   expect(renderToStaticMarkup(<MetroStationSummary station={station} data={data} period="" onPeriod={()=>{}} refresh={()=>{}} {...props}/>)).not.toContain("분 후 예정");
  }
 });
@@ -82,4 +85,40 @@ for (const [label, code] of [["평일", "8"], ["토요일", "7"], ["휴일", "9"
   expect(api.get.mock.calls.at(-1)?.[0]).toBe("transport/rail/stations/17/timetable?day_code="+code);
   expect(container.textContent).toContain("09:03");expect(container.textContent).not.toContain("분 후 예정");
  } finally {await act(async()=>root.unmount());container.remove();}
+});
+
+test("새로고침 중·실패 뒤에도 마지막 성공 결과와 펼친 시간표를 유지하고 실패를 함께 알린다",async()=>{
+ let fail:(()=>void)|undefined;
+ api.get.mockResolvedValueOnce(data).mockImplementationOnce(()=>new Promise((_,reject)=>{fail=()=>reject(new Error("down"));}));
+ const container=document.createElement("div");document.body.append(container);const root=createRoot(container);
+ try{
+  await act(async()=>root.render(<MetroStationDetail station={station} timetablePage/>));
+  await act(async()=>[...container.querySelectorAll("button")].find(b=>b.textContent?.includes("전체 시간표"))!.click());
+  const all=()=>container.querySelector('[aria-label="전체 예정 시간표"]')?.textContent;
+  expect(all()).toContain("09:12");
+  await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="역 시간표 새로고침"]')!.click());
+  expect(api.get).toHaveBeenCalledTimes(2);
+  // 새로고침 중: 행선지 카드와 펼친 전체 시간표가 사라지지 않는다.
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("새로고침 중");
+  expect(container.textContent).toContain("광교행");expect(all()).toContain("09:12");expect(all()).not.toContain("표시할 저장 시간표가 없습니다");
+  await act(async()=>fail!());
+  // 실패: 경고와 함께 마지막 결과를 계속 보여 준다. 오래된 결과라 예정 분은 숨긴다.
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("마지막으로 불러온 결과");
+  expect(container.textContent).toContain("광교행");expect(all()).toContain("09:12");expect(container.textContent).not.toContain("분 후 예정");
+  expect(container.querySelector('[aria-label="성복 역 정보"]')?.getAttribute("aria-busy")).toBe("false");
+ }finally{await act(async()=>root.unmount());container.remove();}
+});
+
+test("운행 기준을 바꾸면 이전 기준의 결과를 새 기준의 답처럼 보여 주지 않는다",async()=>{
+ api.get.mockResolvedValueOnce(data).mockImplementationOnce(()=>new Promise(()=>{}));
+ const container=document.createElement("div");document.body.append(container);const root=createRoot(container);
+ try{
+  await act(async()=>root.render(<MetroStationDetail station={station} timetablePage/>));
+  expect(container.textContent).toContain("광교행");
+  const trigger=container.querySelector<HTMLElement>('[role="combobox"][aria-label="운행 기준"]')!;
+  await act(async()=>trigger.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true})));
+  await act(async()=>[...document.querySelectorAll<HTMLElement>('[role="option"]')].find(row=>row.textContent==="평일")!.click());
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("저장 시간표 조회 중…");
+  expect(container.textContent).not.toContain("광교행");
+ }finally{await act(async()=>root.unmount());container.remove();}
 });

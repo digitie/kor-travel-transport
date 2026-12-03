@@ -806,6 +806,11 @@
 .parking-admin [data-slot="tabs-list"] { height: auto; }
 .fuel-stat-filters select, .fuel-stat-filters .fuel-stat-refresh { min-height: 44px; }
 .fuel-long-trend-table [data-slot="pager"] button { min-height: 44px; }
+/* 공통 map-controls.css(@kor-travel/ui 0.2.8)는 coarse 포인터에서 combobox만 44px로 키우고 칩 해제 단추는 24px로 둔다.
+   공통 패키지가 고칠 때까지 여기서 해제 단추를 44px로 키우고, 칩·combobox가 그 높이를 담도록 고정 높이를 푼다. */
+.kt-map-workspace .kt-map-combobox { height: auto; padding-block: 0; }
+.kt-map-workspace .kt-map-combobox [data-slot="combobox-chip"] { height: auto; }
+.kt-map-workspace .kt-map-combobox [data-slot="combobox-chip-remove"] { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 48rem) {
 .parking-admin .fee-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
