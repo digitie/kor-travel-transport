@@ -1,3 +1,13 @@
+## 2026-12-03 — 배포 drain 2단계(긴 run 대기 중 5분 주기 수집 유지)와 code-server `cpus: 2`
+
+- 실측(읽기 전용, odroid): 5분 주기 schedule 공백 11/11이 배포의 code-server 교체와 겹쳤다. 배포가 모든 instigator를 멈춘 뒤
+  긴 run(최장 2시간)을 30~50분 기다렸고 그동안 공항·고속도로 수집이 끊겼다. 호스트 CPU 96.5%(4코어).
+- `scripts/dagster-transport-quiesce.py`: `pause-long`(연속 tick 간격 15분 이하 schedule과 `--keep`은 두고 나머지 정지)·`drain-long`
+  (지금 RUNNING인 instigator가 낸 것이 아닌 active run이 0이 될 때까지, 기본 상한 3시간)을 더했다. 그 뒤 기존 `pause`→`drain
+  --timeout 600`. `--location`으로 같은 plane의 weather에도 쓴다. 카탈로그 질의에 `cronSchedule`(Dagster 1.13.24 schema 검증 통과).
+- `docker-compose.shared.yml` `dagster-code-server`에 `cpus: 2`(비중은 기본 1024). 공용 daemon·webserver 2048은 Manager가 정본이다.
+- 절차: [deployment.md](runbooks/deployment.md) "Odroid 배포 전후 Transport pause·drain·restore".
+
 ## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
 
 - 배경: 아래 항목(#333)에서 격리 spec을 loopback 전용으로 나눴지만 CI job이 없어 129건이 낡은 채였다.

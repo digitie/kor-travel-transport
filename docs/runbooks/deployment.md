@@ -206,18 +206,42 @@ clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을
 그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
 시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
 
+**2단계 drain(2026-12-03부터 기본).** 전에는 `pause`(전부 정지) 뒤 긴 run을 기다려, 2시간짜리 run 하나가 남으면
+5분 주기 공항·고속도로 수집이 30~90분 끊겼다(2026-12-03 실측: 5분 주기 schedule 공백 11/11이 배포 교체와 겹침). 이제
+긴 run을 기다리는 동안에는 짧은 주기 schedule을 멈추지 않는다. code-server 교체가 run worker(컨테이너 안 프로세스)를
+죽이므로 마지막에 모두 멈추고 비우는 것은 그대로다 — 모두 멈춘 시간만 짧아진다.
+
 ```bash
 SRC=<승인된 release source clone>
+Q="python3 $SRC/scripts/dagster-transport-quiesce.py"
 S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
 ls /mnt/media/kor-travel/build/transport/quiesce-*.json   # 앞선 배포가 남긴 snapshot이 있으면 그것으로 restore부터
-python3 "$SRC/scripts/dagster-transport-quiesce.py" status
-python3 "$SRC/scripts/dagster-transport-quiesce.py" snapshot --out "$S"   # 원래 상태. $S 경로를 배포 기록에 바로 적는다
-python3 "$SRC/scripts/dagster-transport-quiesce.py" pause --snapshot "$S"
-python3 "$SRC/scripts/dagster-transport-quiesce.py" drain --snapshot "$S"  # 기본 상한 1800초, 15초 간격
+$Q status
+$Q snapshot --out "$S"          # 원래 상태. $S 경로를 배포 기록에 바로 적는다
+# 1단계 — 긴 것만 멈추고 긴 run을 기다린다. 5분 주기(연속 tick 간격 15분 이하) schedule은 계속 돈다.
+$Q pause-long --snapshot "$S"   # 멈춘 것·계속 도는 것을 출력한다
+$Q drain-long --snapshot "$S"   # 기본 상한 3시간, 30초 간격. 상한을 넘어도 짧은 주기는 돌고 있다(종료 3)
+# 2단계 — 나머지까지 멈추고 짧은 run을 비운다. 여기부터 교체·restore까지가 "모두 멈춘" 창이다.
+$Q pause --snapshot "$S"
+$Q drain --snapshot "$S" --timeout 600
 #   receipt의 instigators 값: python3 -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["instigators"]))' "$S"
-#   apply-core-candidate --dry-run → --confirm
-python3 "$SRC/scripts/dagster-transport-quiesce.py" restore --snapshot "$S"
+#   apply-core-candidate --dry-run → --confirm   (빌드·이미지 적재는 1단계 전에 끝내 둔다)
+$Q restore --snapshot "$S"
 ```
+
+- `pause-long`은 이 location의 RUNNING instigator 중 **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule**과
+  `--keep NAME`(여러 번)으로 지정한 것만 남기고 멈춘다. transport에서는 공항·고속도로 수집 schedule(`staggered_cron` 5분)이 남는다.
+  sensor는 기본으로 멈춘다 — 짧게 유지해야 할 sensor는 `--keep`으로 남긴다. 다른 테넌트는 건드리지 않고, snapshot 뒤 바뀐 것이
+  있으면 아무것도 바꾸지 않고 거절한다.
+- `drain-long`은 **지금 RUNNING인 instigator가 낸 run이 아닌** active run(1단계에서 멈춘 schedule의 run, 손으로 띄운 run,
+  출처 불명)이 0이 되기를 기다린다. 짧은 주기 run(`dagster/schedule_name`·`dagster/sensor_name` tag)은 기다리지 않는다. 상한을
+  넘으면 종료 3 — 짧은 주기는 계속 돌고 있으므로 급할 것이 없다. 다시 `drain-long` 하거나 배포를 접고 `restore`한다.
+- 2단계 `drain` 상한은 짧게(600초) 둔다. 짧은 run이 그 안에 끝나지 않으면(걸린 run) 모두 멈춘 채 오래 기다리지 말고 `restore`로
+  되돌린 뒤 원인을 본다.
+- **빌드·이미지 적재·dry-run은 1단계 전에 끝낸다.** 모두 멈춘 창에 넣으면 그만큼 5분 주기 공백이 길어진다.
+- 같은 스크립트를 같은 공용 plane의 weather location에도 쓴다(`--location kortravelweather_dagster.definitions
+  --code-server kor-travel-weather-dagster-code-server-latest`) — 절차는 weather 저장소 `docs/runbooks/odroid-deploy-drain.md`.
+- 옛 순서(`pause` → `drain`)도 그대로 동작한다. 긴 run이 없음을 `status`로 확인했다면 1단계를 건너뛰어도 된다.
 
 - `snapshot`은 이미 파일이 있거나, STOPPED인 Transport instigator가 하나라도 있으면 거절한다. 명시 STOPPED는 앞선 배포의
   pause 잔재일 수 있고(새 snapshot이 그것을 원래 상태로 굳힌다), 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돌기

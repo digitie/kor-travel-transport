@@ -9,16 +9,24 @@ Manager `ktdctl service-release apply-core-candidate transport`는 이 상태를
 code-server worker 0). 멈추고 되돌리는 일은 배포 담당이 이 스크립트로 한다.
 
     snapshot --out S   원래 상태 저장(0600, 이미 있으면 거절). S의 `instigators`가 receipt 값이다.
-    pause    --snapshot S   Transport의 RUNNING schedule·sensor만 멈추고 결과를 다시 확인한다.
-    drain    --snapshot S   Transport active run·worker가 0이 될 때까지 기다린다(상한 넘으면 pause 유지, 종료 3).
+    pause-long --snapshot S [--keep NAME] [--short-max-minutes 15]
+                       1단계: 짧은 주기 schedule(연속 tick 간격 15분 이하)과 --keep은 두고 나머지만 멈춘다.
+    drain-long --snapshot S   1단계 대기: 긴 run이 끝날 때까지 기다린다. 짧은 주기는 이 동안 계속 tick한다.
+    pause    --snapshot S   2단계: 이 location의 RUNNING schedule·sensor를 모두 멈추고 결과를 다시 확인한다.
+    drain    --snapshot S   2단계 대기: active run·worker가 0이 될 때까지 기다린다(상한 넘으면 pause 유지, 종료 3).
     check    --snapshot S   Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과).
     restore  --snapshot S   저장한 상태로 되돌린다. 코드 기본값을 따르던 것은 reset으로 기본값 추종에 돌려놓는다.
     status             읽기 전용 요약.
+
+`--location`(기본 kor-travel-transport)·`--code-server`로 같은 공용 plane의 다른 location에도 쓴다.
+2단계 순서(pause-long → drain-long → pause → drain)는 긴 run(수십 분~2시간)을 기다리는 동안 5분 주기 수집을
+멈추지 않는다. 모두 멈추는 시간은 2단계 drain(짧은 run 종료) + 교체 + restore뿐이다.
 """
 
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import subprocess
@@ -51,7 +59,7 @@ print(json.dumps(rows))
 
 CATALOG_QUERY = (
     "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name}"
-    " schedules{id name defaultStatus canReset scheduleState{status}}"
+    " schedules{id name defaultStatus canReset cronSchedule scheduleState{status}}"
     " sensors{id name defaultStatus canReset sensorState{status}}}}}}"
 )
 RUNS_QUERY = (
@@ -69,12 +77,15 @@ class TransientError(QuiesceError):
 
 
 class Dagster:
-    def __init__(self, url: str, code_server: str) -> None:
+    def __init__(self, url: str, code_server: str, location: str = LOCATION) -> None:
         parts = urlsplit(url)
         if parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost"}:
             raise QuiesceError("공용 GraphQL은 loopback http 주소만 받는다")
+        if not location:
+            raise QuiesceError("location 이름이 비었다")
         self.url = url
         self.code_server = code_server
+        self.location = location
 
     def graphql(self, query: str, variables: dict | None = None) -> dict:
         body = json.dumps({"query": query, "variables": variables or {}}).encode()
@@ -123,8 +134,8 @@ def catalog(dagster: Dagster) -> list[dict]:
     repos = dagster.graphql(CATALOG_QUERY)["repositoriesOrError"]
     if repos.get("__typename") != "RepositoryConnection":
         raise QuiesceError("instigator catalog 조회 실패")
-    if len([r for r in repos["nodes"] if r["location"]["name"] == LOCATION]) != 1:
-        raise QuiesceError("Transport repository가 없거나 둘 이상이다")
+    if len([r for r in repos["nodes"] if r["location"]["name"] == dagster.location]) != 1:
+        raise QuiesceError(f"{dagster.location} repository가 없거나 둘 이상이다")
     rows: list[dict] = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
@@ -138,6 +149,7 @@ def catalog(dagster: Dagster) -> list[dict]:
                     "id": item["id"],
                     "default_status": item["defaultStatus"],
                     "explicit": bool(item["canReset"]),
+                    "cron": item.get("cronSchedule") if kind == "schedule" else None,
                 })
     keys = [_key(r) for r in rows]
     if len(keys) != len(set(keys)) or any(r["status"] not in {"RUNNING", "STOPPED"} for r in rows):
@@ -158,7 +170,7 @@ def statuses(rows: list[dict]) -> dict:
 
 
 def expected_paused(snapshot: dict) -> dict:
-    return {k: "STOPPED" if k[0] == LOCATION else v for k, v in statuses(snapshot["instigators"]).items()}
+    return {k: "STOPPED" if k[0] == snapshot["location"] else v for k, v in statuses(snapshot["instigators"]).items()}
 
 
 def instigator_problems(snapshot: dict, current: list[dict]) -> list[str]:
@@ -171,7 +183,10 @@ def instigator_problems(snapshot: dict, current: list[dict]) -> list[str]:
 
 
 def transport_runs(dagster: Dagster) -> list[dict]:
-    """Transport이거나 출처가 불명확한 active run. Manager와 같이 불명확한 run도 막는다."""
+    """이 location이거나 출처가 불명확한 active run. Manager와 같이 불명확한 run도 막는다.
+
+    각 행의 `schedule`·`sensor`는 run을 낸 instigator 이름(`dagster/schedule_name`·`dagster/sensor_name` tag)이다.
+    """
     runs = dagster.graphql(RUNS_QUERY)["runsOrError"]
     if runs.get("__typename") != "Runs" or len(runs["results"]) >= RUN_LIMIT:
         raise QuiesceError("active run 관측이 불완전하다")
@@ -183,9 +198,11 @@ def transport_runs(dagster: Dagster) -> list[dict]:
             len(tags) > 1
             or not (origin or tags)
             or (origin and tags and origin != tags[0])
-            or (origin or tags[0]) == LOCATION
+            or (origin or tags[0]) == dagster.location
         ):
-            blocking.append({"run_id": row["runId"], "status": row.get("status"), "location": origin or (tags or [None])[0]})
+            named = {t["key"]: t["value"] for t in row.get("tags", [])}
+            blocking.append({"run_id": row["runId"], "status": row.get("status"), "location": origin or (tags or [None])[0],
+                             "schedule": named.get("dagster/schedule_name"), "sensor": named.get("dagster/sensor_name")})
     return blocking
 
 
@@ -198,9 +215,9 @@ def quiet_problems(dagster: Dagster, snapshot: dict) -> list[str]:
     return problems
 
 
-def load_snapshot(path: Path) -> dict:
+def load_snapshot(path: Path, location: str = LOCATION) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("location") != LOCATION or not isinstance(data.get("instigators"), list) or not isinstance(data.get("transport"), list):
+    if data.get("location") != location or not isinstance(data.get("instigators"), list) or not isinstance(data.get("transport"), list):
         raise QuiesceError(f"{path}는 이 스크립트의 snapshot이 아니다")
     return data
 
@@ -214,7 +231,7 @@ def write_new(path: Path, data: dict) -> None:
 
 def cmd_snapshot(dagster: Dagster, args) -> int:
     rows = catalog(dagster)
-    transport = [r for r in rows if r["location"] == LOCATION]
+    transport = [r for r in rows if r["location"] == dagster.location]
     stopped = [f"{r['kind']} {r['name']}" for r in transport if r["status"] == "STOPPED"]
     if stopped and not args.allow_stopped:
         # 명시 STOPPED는 앞선 배포의 pause가 남은 것일 수 있다(restore가 영영 켜지 않는다). 저장 상태 없이 기본값 STOPPED인 것은
@@ -224,7 +241,7 @@ def cmd_snapshot(dagster: Dagster, args) -> int:
             + " — 앞선 배포의 quiesce-*.json이 있으면 그것으로 restore부터 한다. 의도한 정지라면 --allow-stopped"
         )
     data = {
-        "location": LOCATION,
+        "location": dagster.location,
         "taken_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "instigators": receipt_rows(rows),
         "transport": [{k: r[k] for k in ("repository", "kind", "name", "status", "default_status", "explicit")} for r in transport],
@@ -238,42 +255,162 @@ def cmd_snapshot(dagster: Dagster, args) -> int:
     return 0
 
 
-def cmd_pause(dagster: Dagster, args) -> int:
-    snapshot = load_snapshot(args.snapshot)
-    current = catalog(dagster)
+def _refuse_drift(dagster: Dagster, snapshot: dict, current: list[dict]) -> None:
+    """snapshot 뒤 바뀐 instigator가 있으면 거절한다. 이 location이 snapshot의 RUNNING에서 STOPPED로 간 것은 우리 pause다."""
     want, have = statuses(snapshot["instigators"]), statuses(current)
     drift = [
         "/".join(k) for k in sorted(set(want) | set(have))
-        if want.get(k) != have.get(k) and not (k[0] == LOCATION and have.get(k) == "STOPPED" and k in want)
+        if want.get(k) != have.get(k) and not (k[0] == dagster.location and have.get(k) == "STOPPED" and k in want)
     ]
     if drift:
         raise QuiesceError("snapshot 뒤 바뀐 instigator가 있다(Manager 검사도 거절한다): " + ", ".join(drift))
+
+
+def _stop(dagster: Dagster, row: dict) -> None:
+    if row["kind"] == "schedule":
+        result = dagster.graphql(
+            "mutation($id:String){stopRunningSchedule(id:$id){__typename ... on PythonError{message}}}", {"id": row["id"]}
+        )["stopRunningSchedule"]
+        ok = result["__typename"] == "ScheduleStateResult"
+    else:
+        result = dagster.graphql(
+            "mutation($id:String){stopSensor(id:$id){__typename ... on PythonError{message}}}", {"id": row["id"]}
+        )["stopSensor"]
+        ok = result["__typename"] == "StopSensorMutationResult"
+    if not ok:
+        raise QuiesceError(f"{row['kind']} {row['name']} 정지 실패: {json.dumps(result, ensure_ascii=False)[:300]}")
+
+
+def cmd_pause(dagster: Dagster, args) -> int:
+    snapshot = load_snapshot(args.snapshot, dagster.location)
+    current = catalog(dagster)
+    _refuse_drift(dagster, snapshot, current)
     stopped = 0
     for row in current:
-        if row["location"] != LOCATION or row["status"] != "RUNNING":
+        if row["location"] != dagster.location or row["status"] != "RUNNING":
             continue
-        if row["kind"] == "schedule":
-            result = dagster.graphql(
-                "mutation($id:String){stopRunningSchedule(id:$id){__typename ... on PythonError{message}}}", {"id": row["id"]}
-            )["stopRunningSchedule"]
-            ok = result["__typename"] == "ScheduleStateResult"
-        else:
-            result = dagster.graphql(
-                "mutation($id:String){stopSensor(id:$id){__typename ... on PythonError{message}}}", {"id": row["id"]}
-            )["stopSensor"]
-            ok = result["__typename"] == "StopSensorMutationResult"
-        if not ok:
-            raise QuiesceError(f"{row['kind']} {row['name']} 정지 실패: {json.dumps(result, ensure_ascii=False)[:300]}")
+        _stop(dagster, row)
         stopped += 1
     problems = instigator_problems(snapshot, catalog(dagster))
     if problems:
         raise QuiesceError("pause 뒤 상태가 기대와 다르다: " + "; ".join(problems))
-    print(f"pause: Transport instigator {stopped}개를 멈췄다. 이제 drain으로 run·worker 종료를 기다린다.")
+    print(f"pause: {dagster.location} instigator {stopped}개를 멈췄다. 이제 drain으로 run·worker 종료를 기다린다.")
     return 0
 
 
+def _minutes(field: str) -> set[int] | None:
+    """cron 분 필드의 분 집합. `*`·`*/n`·`a-b/n`·`a-b`·`a,b`·숫자만 읽는다(그 밖은 None — 짧은 주기로 보지 않는다)."""
+    result: set[int] = set()
+    for part in field.split(","):
+        base, _, step_text = part.partition("/")
+        if step_text and not step_text.isdigit():
+            return None
+        step = int(step_text) if step_text else 1
+        if step <= 0:
+            return None
+        if base == "*":
+            start, end = 0, 59
+        elif "-" in base:
+            low, _, high = base.partition("-")
+            if not (low.isdigit() and high.isdigit()):
+                return None
+            start, end = int(low), int(high)
+        elif base.isdigit():
+            start = int(base)
+            end = 59 if step_text else start
+        else:
+            return None
+        if not 0 <= start <= end <= 59:
+            return None
+        result.update(range(start, end + 1, step))
+    return result or None
+
+
+def short_cadence(cron: str | None, max_minutes: int) -> bool:
+    """매시간·매일 같은 분에 도는 cron이고, 연속 두 tick 사이(시간 경계를 넘는 것 포함)가 `max_minutes` 이하인가."""
+    if not cron:
+        return False
+    fields = cron.split()
+    if len(fields) != 5 or any(f != "*" for f in fields[1:]):
+        return False
+    minutes = _minutes(fields[0])
+    if not minutes:
+        return False
+    ordered = sorted(minutes)
+    gaps = [b - a for a, b in itertools.pairwise(ordered)] + [ordered[0] + 60 - ordered[-1]]
+    return max(gaps) <= max_minutes
+
+
+def kept_instigators(dagster: Dagster, current: list[dict], keep: list[str], max_minutes: int) -> set[tuple[str, str]]:
+    """1단계에서 계속 돌릴 이 location의 (kind, name): 짧은 주기 schedule + `--keep`으로 지정한 것."""
+    mine = [r for r in current if r["location"] == dagster.location]
+    names = {r["name"] for r in mine}
+    unknown = sorted(set(keep) - names)
+    if unknown:
+        raise QuiesceError(f"--keep 이름이 {dagster.location}에 없다: " + ", ".join(unknown))
+    return {
+        (r["kind"], r["name"]) for r in mine
+        if r["name"] in keep or (r["kind"] == "schedule" and short_cadence(r.get("cron"), max_minutes))
+    }
+
+
+def cmd_pause_long(dagster: Dagster, args) -> int:
+    """1단계: 짧은 주기 schedule(과 `--keep`)은 그대로 두고 나머지 RUNNING instigator만 멈춘다."""
+    snapshot = load_snapshot(args.snapshot, dagster.location)
+    current = catalog(dagster)
+    _refuse_drift(dagster, snapshot, current)
+    keep = kept_instigators(dagster, current, args.keep, args.short_max_minutes)
+    stopped, kept = [], []
+    for row in current:
+        if row["location"] != dagster.location or row["status"] != "RUNNING":
+            continue
+        if (row["kind"], row["name"]) in keep:
+            kept.append(f"{row['kind']} {row['name']}")
+            continue
+        _stop(dagster, row)
+        stopped.append(f"{row['kind']} {row['name']}")
+    _refuse_drift(dagster, snapshot, catalog(dagster))
+    print(f"pause-long: {len(stopped)}개를 멈췄다. 계속 도는 짧은 주기 {len(kept)}개: " + (", ".join(kept) or "없음"))
+    print("다음: drain-long으로 긴 run이 끝나기를 기다린 뒤 pause → drain(짧은 상한).")
+    return 0
+
+
+def long_runs(dagster: Dagster) -> list[dict]:
+    """1단계가 기다리는 run: 이 location(또는 출처 불명)의 active run 중 지금 RUNNING인 instigator가 낸 것이 아닌 것."""
+    running = {(r["kind"], r["name"]) for r in catalog(dagster)
+               if r["location"] == dagster.location and r["status"] == "RUNNING"}
+    return [
+        r for r in transport_runs(dagster)
+        if not (r["location"] == dagster.location
+                and (("schedule", r.get("schedule")) in running or ("sensor", r.get("sensor")) in running))
+    ]
+
+
+def cmd_drain_long(dagster: Dagster, args) -> int:
+    """1단계 대기: 긴 run이 끝나기를 기다린다. 짧은 주기 schedule은 이 동안 계속 tick한다(멈춘 것이 없다)."""
+    snapshot = load_snapshot(args.snapshot, dagster.location)
+    deadline = time.monotonic() + args.timeout
+    while True:
+        try:
+            _refuse_drift(dagster, snapshot, catalog(dagster))
+            problems = [f"run {r['run_id']} {r['status']} ({r['location'] or '출처 불명'})" for r in long_runs(dagster)]
+        except TransientError as exc:
+            problems = [f"일시 실패, 다시 본다: {exc}"]
+        if not problems:
+            print("drain-long: 긴 run 0 — 이제 pause(나머지 짧은 주기까지 정지) → drain --timeout 600.")
+            return 0
+        if time.monotonic() >= deadline:
+            print(f"drain-long: {args.timeout}초 안에 긴 run이 끝나지 않았다. 짧은 주기 schedule은 계속 돌고 있다 — "
+                  "다시 drain-long 하거나 restore로 접는다.", file=sys.stderr)
+            for line in problems:
+                print("  " + line, file=sys.stderr)
+            return 3
+        print(f"drain-long: 긴 run 대기 {len(problems)}건 — " + "; ".join(problems[:3]), flush=True)
+        time.sleep(args.interval)
+
+
 def cmd_check(dagster: Dagster, args) -> int:
-    problems = quiet_problems(dagster, load_snapshot(args.snapshot))
+    problems = quiet_problems(dagster, load_snapshot(args.snapshot, dagster.location))
     for line in problems:
         print(line)
     print("check: 통과" if not problems else f"check: 미통과 {len(problems)}건")
@@ -281,7 +418,7 @@ def cmd_check(dagster: Dagster, args) -> int:
 
 
 def cmd_drain(dagster: Dagster, args) -> int:
-    snapshot = load_snapshot(args.snapshot)
+    snapshot = load_snapshot(args.snapshot, dagster.location)
     deadline = time.monotonic() + args.timeout
     while True:
         try:
@@ -301,8 +438,8 @@ def cmd_drain(dagster: Dagster, args) -> int:
 
 
 def cmd_restore(dagster: Dagster, args) -> int:
-    snapshot = load_snapshot(args.snapshot)
-    current = {(r["kind"], r["name"]): r for r in catalog(dagster) if r["location"] == LOCATION}
+    snapshot = load_snapshot(args.snapshot, dagster.location)
+    current = {(r["kind"], r["name"]): r for r in catalog(dagster) if r["location"] == dagster.location}
     changed, missing, notes, failures = 0, [], [], []
     for saved in snapshot["transport"]:
         row = current.get((saved["kind"], saved["name"]))
@@ -310,7 +447,7 @@ def cmd_restore(dagster: Dagster, args) -> int:
             missing.append(f"{saved['kind']} {saved['name']}")
             continue
         selector_kind = "scheduleSelector" if saved["kind"] == "schedule" else "sensorSelector"
-        selector = {"repositoryLocationName": LOCATION, "repositoryName": row["repository"],
+        selector = {"repositoryLocationName": dagster.location, "repositoryName": row["repository"],
                     ("scheduleName" if saved["kind"] == "schedule" else "sensorName"): saved["name"]}
         if not saved["explicit"]:
             # 원래 코드 기본값을 따랐다 — 저장 상태를 지워 기본값 추종으로 돌린다(새 release 기본값 포함).
@@ -337,7 +474,7 @@ def cmd_restore(dagster: Dagster, args) -> int:
             failures.append(f"{field} {saved['name']} 실패: {json.dumps(result, ensure_ascii=False)[:300]}")
             continue
         changed += 1
-    after = {(r["kind"], r["name"]): r for r in catalog(dagster) if r["location"] == LOCATION}
+    after = {(r["kind"], r["name"]): r for r in catalog(dagster) if r["location"] == dagster.location}
     wrong = []
     for saved in snapshot["transport"]:
         row = after.get((saved["kind"], saved["name"]))
@@ -363,7 +500,7 @@ def cmd_restore(dagster: Dagster, args) -> int:
 
 
 def cmd_status(dagster: Dagster, args) -> int:
-    rows = [r for r in catalog(dagster) if r["location"] == LOCATION]
+    rows = [r for r in catalog(dagster) if r["location"] == dagster.location]
     for r in sorted(rows, key=lambda r: (r["kind"], r["name"])):
         print(f"{r['kind']:8} {r['status']:7} {'명시' if r['explicit'] else '기본값':3} {r['name']}")
     runs = transport_runs(dagster)
@@ -375,6 +512,8 @@ def parse(argv: list[str]):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--graphql-url", default=DEFAULT_GRAPHQL_URL)
     parser.add_argument("--code-server", default=DEFAULT_CODE_SERVER)
+    # 같은 공용 plane의 다른 location(예: weather `kortravelweather_dagster.definitions`)에도 같은 절차를 쓴다.
+    parser.add_argument("--location", default=LOCATION)
     sub = parser.add_subparsers(dest="command", required=True)
     snap = sub.add_parser("snapshot")
     snap.add_argument("--out", type=Path, required=True)
@@ -385,18 +524,30 @@ def parse(argv: list[str]):
     drain.add_argument("--snapshot", type=Path, required=True)
     drain.add_argument("--timeout", type=int, default=1800)
     drain.add_argument("--interval", type=int, default=15)
+    pause_long = sub.add_parser("pause-long")
+    pause_long.add_argument("--snapshot", type=Path, required=True)
+    pause_long.add_argument("--keep", action="append", default=[], metavar="NAME",
+                            help="1단계에도 계속 돌릴 schedule·sensor 이름(여러 번)")
+    pause_long.add_argument("--short-max-minutes", type=int, default=15,
+                            help="연속 tick 간격이 이 분 이하인 schedule은 1단계에서 멈추지 않는다")
+    drain_long = sub.add_parser("drain-long")
+    drain_long.add_argument("--snapshot", type=Path, required=True)
+    # 긴 대기는 이제 짧은 주기 수집을 막지 않는다 — 2시간 run 하나를 넉넉히 덮는다.
+    drain_long.add_argument("--timeout", type=int, default=3 * 3600)
+    drain_long.add_argument("--interval", type=int, default=30)
     sub.add_parser("status")
     return parser.parse_args(argv)
 
 
 COMMANDS = {"snapshot": cmd_snapshot, "pause": cmd_pause, "check": cmd_check,
-            "drain": cmd_drain, "restore": cmd_restore, "status": cmd_status}
+            "drain": cmd_drain, "restore": cmd_restore, "status": cmd_status,
+            "pause-long": cmd_pause_long, "drain-long": cmd_drain_long}
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(sys.argv[1:] if argv is None else argv)
     try:
-        return COMMANDS[args.command](Dagster(args.graphql_url, args.code_server), args)
+        return COMMANDS[args.command](Dagster(args.graphql_url, args.code_server, args.location), args)
     except QuiesceError as exc:
         print(f"{args.command}: {exc}", file=sys.stderr)
         return 2
