@@ -461,10 +461,10 @@ def test_offline_sql_builds_concurrent_index_outside_a_transaction_and_guards_th
 
 
 def test_offline_sql_covers_every_revision_after_0026():
-    """0026 뒤→head 한 스크립트(오프라인을 지원하는 범위 전체): 0047·0050·0053 세 번만 transaction 밖으로 나간다."""
+    """0026 뒤→head 한 스크립트(오프라인을 지원하는 범위 전체): 0047·0050·0053·0054 네 번만 transaction 밖으로 나간다."""
     statements = _offline_sql("0026_transport_map_indexes", "head")
-    assert sum(statement.startswith(("DROP INDEX CONCURRENTLY", "CREATE INDEX CONCURRENTLY")) for statement in statements) == 10
-    assert statements.count("COMMIT") == 4 and statements[-1] == "COMMIT"
+    assert sum(statement.startswith(("DROP INDEX CONCURRENTLY", "CREATE INDEX CONCURRENTLY")) for statement in statements) == 13
+    assert statements.count("COMMIT") == 5 and statements[-1] == "COMMIT"
 
 
 def _offline_steps(revision):

@@ -1,3 +1,17 @@
+## 2026-12-04 — 고속도로 관측 유일 키 시간 우선(`claude/highway-unique-reorder`, 0054)
+
+- 근거(odroid 공용 PostgreSQL 18.6 `kor_travel_transport`, 읽기 전용): 고속도로 수집 한 번은 같은 `observed_at` 하나로 8,410행을
+  넣는다(최근 실행 3개 모두 관측 시각 1종, identity 18자). 유일 키 `(source, identity_key, observed_at)` 4.2 GB(35.6M회 사용)는 identity마다
+  자기 구간 끝에 한 항목씩 붙어 한 실행이 서로 다른 leaf 약 8,400개를 고친다 — checkpoint(15분, `wal_compression=off`) 뒤 첫 수정마다
+  8 KB full-page image. `ix_highway_traffic_observed`(272 MB, 2,225회)는 시간 우선 유일 키·`ix_highway_traffic_statistics_observed`가 대신한다.
+- 변경(0054): `CREATE UNIQUE INDEX CONCURRENTLY uq_highway_traffic_snapshot_tf (source, observed_at, identity_key)` → 한 DO 문장에서
+  옛 제약 DROP + `ADD CONSTRAINT uq_highway_traffic_snapshot UNIQUE USING INDEX`(이름 유지, ACCESS EXCLUSIVE 순간) →
+  `DROP INDEX CONCURRENTLY ix_highway_traffic_observed`. 잠금 대기 60초 상한·문장 상한 없음, invalid 잔재 재생성, 오프라인 SQL 지원.
+  코드 질의는 그대로다(기존 행 조회는 세 열 모두 등호).
+- 합성(postgres:18, 8,410 identity × 200회 = 168만 행, 0053 뒤 인덱스 구성, 매번 CHECKPOINT 뒤 8,410행 한 묶음): WAL 행당 8.7 KB·
+  350~370 ms → 1.5 KB·124~206 ms. 유일 인덱스 147 → 126 MB(무작위 분할로 반쯤 빈 leaf가 없어진다).
+- 롤백은 `alembic stamp 0053_hot_scan_indexes`(0053 코드는 같은 이름 제약·등호 조회만 쓴다). downgrade는 38 GB CIC 두 번이라 운영 금지.
+
 ## 2026-12-03 — 공항 주차장 격리 E2E(parking-admin)를 PR CI에 올림
 
 - `transport-admin-isolated-e2e.yml`에 `parking-admin` job 추가: 관리 앱 + 루트 `frontend/` 공개 주차장 앱을 빌드해 127.0.0.1:12305·

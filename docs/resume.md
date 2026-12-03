@@ -1,3 +1,10 @@
+## 현재 상태 — 2026-12-04 고속도로 유일 키 시간 우선(0054)
+
+- `claude/highway-unique-reorder`: `uq_highway_traffic_snapshot`을 `(source, observed_at, identity_key)`로 CONCURRENTLY 재생성·교체하고
+  `ix_highway_traffic_observed`를 지운다. 근거·합성은 [journal 2026-12-04](journal.md), 배포 절차는 PR 본문.
+- 다음 한 작업: 0053 배포 뒤 배포(Codex). 새 이미지 one-shot `migrate`(운영 CIC 수십 분·임시 최대 약 4 GB, 수집은 계속) 직후
+  `deploy-prebuilt`. 롤백은 `alembic stamp 0053_hot_scan_indexes`(downgrade 금지). 후속: 고속도로 `raw_item_json` 제거, 보존(분할).
+
 ## 현재 상태 — 2026-12-03 HOT-SCAN 인덱스 정리(0053)
 
 - `claude/hot-seqscan-indexes`: `collection_runs (status, id)`·`(trigger, started_at)` 추가, 고속도로 스냅샷의 쓰지 않는 인덱스 2개 삭제
