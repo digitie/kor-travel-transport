@@ -103,12 +103,11 @@ jobs:
           exit 1
       # 공개 유가(fuel-web)는 같은 빌드를 TRANSPORT_UI_MODE=fuel로 한 번 더 띄운다. `--hostname localhost`여야 fuel proxy의
       # `/`·`/statistics` rewrite가 자기 자신에게 HTTP로 되돌아가지 않는다(docs/runbooks/testing.md 공개 유가 격리 e2e).
-      # 유가 BFF upstream(BACKEND_INTERNAL_URL)도 닫힌 loopback 포트이고, 갱신 경로(FUEL_REFRESH_*)는 주지 않는다.
+      # 유가 BFF upstream(job env BACKEND_INTERNAL_URL)도 닫힌 loopback 포트이고, 갱신 경로(FUEL_REFRESH_*)는 주지 않는다.
       - name: Start public fuel frontend on loopback
         env:
           TRANSPORT_UI_MODE: fuel
           TRANSPORT_UI_PUBLIC_ORIGIN: http://localhost:12391
-          BACKEND_INTERNAL_URL: http://127.0.0.1:9
         run: |
           nohup npx next start --hostname localhost --port 12391 > next-start-fuel.log 2>&1 &
           for _ in $(seq 1 60); do
