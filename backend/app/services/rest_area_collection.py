@@ -70,8 +70,9 @@ FOOD_MAX_INVALID_RATIO = 0.01
 FOOD_MIN_KEEP_RATIO = {"codes": 0.9, "menus": 0.8}
 #: 직전 집합이 이보다 작으면 비율 하한을 보지 않는다(운영은 코드 약 585·메뉴 약 7,300행).
 FOOD_KEEP_RATIO_BASELINE = 50
-#: 마지막 성공이 이보다 오래면 비율 하한을 보지 않는다 — 원천이 정당하게 크게 줄었을 때 매일 실패로 굳지 않고
-#: 다음날(약 48시간 뒤) 수집이 새 집합을 받는다. export stale(3일)보다 먼저 풀린다.
+#: 축소 가드가 **처음 거부한 실행**에서 이만큼 지나면 비율 하한을 보지 않는다 — 원천이 정당하게 크게 줄었을 때 매일
+#: 실패로 굳지 않고 다음날 수집이 새 집합을 받는다. export stale(3일)보다 먼저 풀린다. 기준은 마지막 성공이 아니라 첫
+#: 거부다: 무관한 며칠 장애 뒤 처음 온 축소 배치가 한 번도 거부되지 않고 받아지지 않게(2026-12-03 리뷰).
 FOOD_KEEP_RATIO_MAX_AGE = timedelta(hours=36)
 #: 휴게소 기준정보 현재 집합(마지막 성공 수집이 본 행) 대비 이보다 줄면 실패한다. 지도·목록은 마지막 성공 세대만
 #: 보이므로(place_map_reads.current_rest_area_conditions), 일부만 받은 성공 실행 하나가 곧바로 지도 집합을 줄인다.
@@ -278,6 +279,7 @@ class RestAreaCollectionService:
         fetch: Callable[[KrexClient], Awaitable[tuple[Any, ...]]],
         store: Callable[[AsyncSession, tuple[Any, ...], Any], Awaitable[int | tuple[int, dict[str, Any]]]],
     ) -> dict[str, Any]:
+        self._trigger = trigger  # 축소 가드의 "첫 거부" 시각을 같은 trigger의 실패 실행에서 찾는다.
         run = CollectionRun(started_at=now_utc(), status="running", trigger=trigger)
         session.add(run)
         state = await get_or_create_state(session, source)
@@ -536,8 +538,23 @@ class RestAreaCollectionService:
                     getattr(self, "_food_invalid_rows", 0))
         return len(code_values) + len(menu_values), {"unmapped_code_count": unmapped_count}
 
+    async def _first_refusal_released(self, session: AsyncSession, error: type[Exception], since: Any, source: str) -> bool:
+        """마지막 성공 뒤 같은 trigger에서 이 축소 오류로 처음 거부한 실행이 `FOOD_KEEP_RATIO_MAX_AGE`보다 오래됐는가."""
+        first = await session.scalar(select(func.min(CollectionRun.started_at)).where(
+            CollectionRun.trigger == getattr(self, "_trigger", None), CollectionRun.status == "failed",
+            CollectionRun.error_message.like(f"{error.__name__}%"), CollectionRun.started_at > since))
+        if first is None or now_utc() - serialize_utc(first) < FOOD_KEEP_RATIO_MAX_AGE:
+            return False
+        logger.warning("%s_shrink_guard_released first_refusal_at=%s last_success_at=%s", source, first, since)
+        return True
+
     async def _refuse_degraded_reference_set(self, session: AsyncSession, items: list[RestArea]) -> None:
-        """현재 집합보다 크게 줄었거나 자연키 필드가 무너진 배치를 저장 전에 거부한다(지도·export는 직전 집합 유지)."""
+        """현재 집합보다 크게 줄었거나 자연키 필드가 무너진 배치를 저장 전에 거부한다(지도·export는 직전 집합 유지).
+
+        빈 배치는 여기서 판정하지 않는다 — 저장 0건으로 `EmptyRestAreaCollectionError`가 된다.
+        """
+        if not items:
+            return
         state = await get_or_create_state(session, REST_AREA_SOURCE)
         if state.last_success_at is None:
             return
@@ -554,15 +571,18 @@ class RestAreaCollectionService:
             filled = await session.scalar(select(func.count()).select_from(RestAreaReference).where(
                 *current_set, column.is_not(None), func.trim(column) != "")) or 0
             now_filled = sum(1 for item in items if (getattr(item, field) or "").strip())
-            if filled / previous >= REFERENCE_IDENTITY_FILLED and now_filled / max(len(items), 1) <= REFERENCE_IDENTITY_COLLAPSED:
-                raise CollapsedRestAreaIdentityError(
-                    f"{REST_AREA_SOURCE}: {field} filled {now_filled}/{len(items)} (previous {filled}/{previous})")
-        if now_utc() - serialize_utc(seen_from) > FOOD_KEEP_RATIO_MAX_AGE:
-            logger.warning("rest_area_reference_shrink_guard_released last_success_at=%s", seen_from)
+            if filled / previous >= REFERENCE_IDENTITY_FILLED and now_filled / len(items) <= REFERENCE_IDENTITY_COLLAPSED:
+                message = (f"{REST_AREA_SOURCE}: {field} filled {now_filled}/{len(items)} (previous {filled}/{previous}); "
+                           f"fix the source, or acknowledge once with {REST_AREA_SOURCE}:{field}")
+                logger.warning("rest_area_reference_identity_collapsed %s", message)
+                raise CollapsedRestAreaIdentityError(message)
+        if len(items) >= previous * REFERENCE_MIN_KEEP_RATIO:
             return
-        if len(items) < previous * REFERENCE_MIN_KEEP_RATIO:
-            raise ShrunkRestAreaReferenceCollectionError(
-                f"{REST_AREA_SOURCE}: {len(items)} < {REFERENCE_MIN_KEEP_RATIO:.0%} of previous {previous}")
+        if await self._first_refusal_released(session, ShrunkRestAreaReferenceCollectionError, seen_from, "rest_area_reference"):
+            return
+        message = f"{REST_AREA_SOURCE}: {len(items)} < {REFERENCE_MIN_KEEP_RATIO:.0%} of previous {previous}"
+        logger.warning("rest_area_reference_shrink_refused %s", message)
+        raise ShrunkRestAreaReferenceCollectionError(message)
 
     async def _refuse_shrunk_food_set(self, session: AsyncSession, codes: int, menus: int) -> None:
         """직전 성공 집합(마지막 성공이 본 행)보다 크게 줄면 실패한다 — export가 축소 집합을 200으로 내지 않게."""
@@ -570,9 +590,6 @@ class RestAreaCollectionService:
         if state.last_success_at is None:
             return
         seen_from = state.last_success_at
-        if now_utc() - serialize_utc(seen_from) > FOOD_KEEP_RATIO_MAX_AGE:
-            logger.warning("rest_area_food_shrink_guard_released last_success_at=%s", seen_from)
-            return
         previous = {
             "codes": await session.scalar(select(func.count()).select_from(RestAreaCode).where(
                 RestAreaCode.source == REST_AREA_FOOD_SOURCE, RestAreaCode.last_seen_at >= seen_from)) or 0,
@@ -580,7 +597,11 @@ class RestAreaCollectionService:
                 RestAreaFoodMenu.source == REST_AREA_FOOD_SOURCE, RestAreaFoodMenu.last_seen_at >= seen_from)) or 0,
         }
         current = {"codes": codes, "menus": menus}
-        for kind, ratio in FOOD_MIN_KEEP_RATIO.items():
-            if previous[kind] >= FOOD_KEEP_RATIO_BASELINE and current[kind] < previous[kind] * ratio:
-                raise ShrunkRestAreaFoodCollectionError(
-                    f"{REST_AREA_FOOD_SOURCE}: {kind} {current[kind]} < {ratio:.0%} of previous {previous[kind]}")
+        shrunk = [f"{kind} {current[kind]} < {ratio:.0%} of previous {previous[kind]}"
+                  for kind, ratio in FOOD_MIN_KEEP_RATIO.items()
+                  if previous[kind] >= FOOD_KEEP_RATIO_BASELINE and current[kind] < previous[kind] * ratio]
+        if not shrunk or await self._first_refusal_released(session, ShrunkRestAreaFoodCollectionError, seen_from, "rest_area_food"):
+            return
+        message = f"{REST_AREA_FOOD_SOURCE}: {'; '.join(shrunk)}"
+        logger.warning("rest_area_food_shrink_refused %s", message)
+        raise ShrunkRestAreaFoodCollectionError(message)

@@ -11,6 +11,12 @@
   - 실패 실행은 상태·행을 바꾸지 않으므로 지도와 Map export는 직전 집합을 유지한다.
 - 시험: `test_rest_area_collection` 4건(88% 거부·90% 수용, 36시간 해제, 붕괴 거부·시간 미해제·확인 시 수용, 회복 수용).
   SQLite 휴게소·먹거리·채움률·export·journey 103 passed.
+- 리뷰 반영(2인 승인 후): 해제 시계를 마지막 성공이 아니라 **처음 거부한 실행**(같은 trigger의 실패 실행 `error_message`
+  앞머리)에서 36시간으로 — 무관한 장애 뒤 첫 축소 배치도 먼저 거부한다. 먹거리 가드도 같다. 두 가드 오류와 먹거리 축소를
+  `OWN_MESSAGE_ERRORS`에 넣어 건수·필드·확인 키를 실행 기록에 남기고, `/v1/transport/providers` `error_code`를
+  `rest_area_shrink_refused`(36시간 자동 해제)·`rest_area_identity_collapsed`(원천 수정 또는 1회 확인 후 제거)로 구분, 관리 화면 문구 추가,
+  거부 전 `logger.warning`. 빈 배치는 가드가 판정하지 않고 기존 `EmptyRestAreaCollectionError`. collection.md 가드 절(확인 키가 가드도
+  끈다·1회 후 제거)·service-exports.md §6(붕괴 거부가 이어지면 3일 뒤 export 503은 의도).
 
 ## 2026-12-03 — admin live E2E를 배포 수용 spec만으로(격리 회귀 분리)
 

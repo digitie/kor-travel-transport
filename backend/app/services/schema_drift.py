@@ -29,7 +29,12 @@ DRIFT_CODES = frozenset({"SCHEMA_DRIFT", "ENVELOPE_DRIFT"})
 #: drift가 아니어도 문장을 남기는 transport 자체 예외. 문장은 transport가 필드 이름·비율만으로 만든다(원천 응답·URL 없음).
 #: 채움률 게이트 차단(`FieldCompletenessDegradedError`, PR #326)은 실패 실행 기록에 degraded 필드 목록이 남아야 한다.
 #: 모듈 순환을 피하려고 이름으로 본다.
-OWN_MESSAGE_ERRORS = frozenset({"FieldCompletenessDegradedError"})
+#: 휴게소 축소·자연키 붕괴 가드는 건수·필드·확인 키를 실행 기록(`last_error`·`error_message`)에 남긴다(값·비밀 없음).
+#: 축소 가드는 이 문장 앞머리(오류 이름)로 "처음 거부한 실행"을 찾는다.
+OWN_MESSAGE_ERRORS = frozenset({
+    "FieldCompletenessDegradedError", "ShrunkRestAreaReferenceCollectionError", "ShrunkRestAreaFoodCollectionError",
+    "CollapsedRestAreaIdentityError",
+})
 _DRIFT_NAME = re.compile(r"\w*SchemaDriftError\b|\[(?:SCHEMA|ENVELOPE)_DRIFT\]")
 
 

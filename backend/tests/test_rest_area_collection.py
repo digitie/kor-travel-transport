@@ -193,8 +193,34 @@ def _guarded_runner(tmp_path: Path, **settings_values: object):
                 await session.commit()
         asyncio.run(go())
 
-    return SimpleNamespace(run=run, current=current, age_last_success=age_last_success,
-                           close=lambda: asyncio.run(engine.dispose()))
+    def age_refusals(hours: int) -> None:
+        from datetime import timedelta
+
+        async def go():
+            async with session_factory() as session:
+                for row in (await session.scalars(select(CollectionRun).where(CollectionRun.status == "failed"))).all():
+                    row.started_at = row.started_at - timedelta(hours=hours)
+                await session.commit()
+        asyncio.run(go())
+
+    def state_error() -> str | None:
+        async def go():
+            async with session_factory() as session:
+                return await session.scalar(select(TransportCollectionState.last_error).where(
+                    TransportCollectionState.source == REST_AREA_SOURCE))
+        return asyncio.run(go())
+
+    def error_code() -> str | None:
+        from app.services.provider_status import provider_status
+
+        async def go():
+            async with session_factory() as session:
+                response = await provider_status(session, settings)
+            return {item.source: item for item in response.items}[REST_AREA_SOURCE].error_code
+        return asyncio.run(go())
+
+    return SimpleNamespace(run=run, current=current, age_last_success=age_last_success, age_refusals=age_refusals,
+                           state_error=state_error, error_code=error_code, close=lambda: asyncio.run(engine.dispose()))
 
 
 def test_a_shrunk_reference_set_fails_and_keeps_the_map_generation(tmp_path: Path) -> None:
@@ -214,13 +240,48 @@ def test_a_shrunk_reference_set_fails_and_keeps_the_map_generation(tmp_path: Pat
         runner.close()
 
 
-def test_the_reference_shrink_guard_releases_after_36_hours(tmp_path: Path) -> None:
+def test_the_reference_shrink_guard_releases_36_hours_after_the_first_refusal(tmp_path: Path) -> None:
+    """해제 시계는 마지막 성공이 아니라 첫 거부다. 며칠 장애 뒤 처음 온 축소 배치도 일단 거부한다."""
+    import pytest
+    from app.services.rest_area_collection import ShrunkRestAreaReferenceCollectionError
+
     runner = _guarded_runner(tmp_path)
     try:
         runner.run(_areas(60))
-        runner.age_last_success(37)
+        runner.age_last_success(24 * 5)  # 무관한 5일 장애
+        with pytest.raises(ShrunkRestAreaReferenceCollectionError):
+            runner.run(_areas(20))
+        assert len(runner.current()) == 60
+        error = runner.state_error()
+        assert error.startswith("ShrunkRestAreaReferenceCollectionError: krex_rest_area: 20 < 90% of previous 60")
+        assert runner.error_code() == "rest_area_shrink_refused"
+        runner.age_refusals(35)
+        with pytest.raises(ShrunkRestAreaReferenceCollectionError):
+            runner.run(_areas(20))  # 첫 거부에서 35시간 — 아직
+        runner.age_refusals(2)  # 첫 거부에서 37시간
         assert runner.run(_areas(20))["stored"] == 20
         assert len(runner.current()) == 20
+    finally:
+        runner.close()
+
+
+def test_an_empty_batch_is_an_empty_collection_not_a_guard_refusal(tmp_path: Path) -> None:
+    """이름 필드가 사라져 전부 버려지면(빈 배치) 기존 EmptyRestAreaCollectionError — "붕괴 0/0"이나 축소가 아니다."""
+    import pytest
+    from app.services.rest_area_collection import (
+        CollapsedRestAreaIdentityError,
+        EmptyRestAreaCollectionError,
+        ShrunkRestAreaReferenceCollectionError,
+    )
+
+    runner = _guarded_runner(tmp_path)
+    try:
+        runner.run(_areas(60))
+        nameless = [area.model_copy(update={"name": ""}) if hasattr(area, "model_copy") else area for area in _areas(60)]
+        with pytest.raises(EmptyRestAreaCollectionError) as raised:
+            runner.run(nameless)
+        assert not isinstance(raised.value, (ShrunkRestAreaReferenceCollectionError, CollapsedRestAreaIdentityError))
+        assert len(runner.current()) == 60
     finally:
         runner.close()
 
@@ -237,6 +298,10 @@ def test_collapsed_identity_fields_are_refused_until_acknowledged(tmp_path: Path
         with pytest.raises(CollapsedRestAreaIdentityError, match="route_name"):
             runner.run(_areas(60, route=None, direction=None))
         assert runner.current() == before
+        # 실행 기록에 건수와 확인 키가 남는다(운영 화면 rest_area_identity_collapsed).
+        assert "krex_rest_area:route_name" in runner.state_error()
+        assert "filled 0/60 (previous 60/60)" in runner.state_error()
+        assert runner.error_code() == "rest_area_identity_collapsed"
         # 시간으로 풀리지 않는다.
         runner.age_last_success(37)
         with pytest.raises(CollapsedRestAreaIdentityError):
