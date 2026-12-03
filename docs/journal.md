@@ -1,3 +1,17 @@
+## 2026-12-03 — 공항 주차장 격리 E2E(parking-admin)를 PR CI에 올림
+
+- `transport-admin-isolated-e2e.yml`에 `parking-admin` job 추가: 관리 앱 + 루트 `frontend/` 공개 주차장 앱을 빌드해 127.0.0.1:12305·
+  12356에 띄우고 `npm run test:e2e:parking`(Chromium·Firefox·터치 2 project). Firefox는 이 job에서만 설치한다(브라우저 캐시 키 분리).
+  공개 앱 빌드는 npm ci 포함 약 2분이라 공개 경로 시험을 건너뛰지 않았다. workflow 경로 필터를 `frontend/src/**` → `frontend/**`로 넓혔다.
+- 낡은 spec 갱신(UI는 그대로): 분석 히트맵 수치 표는 "시간대별 수치 표" 접힘 안 — 보이는 차트(`시간대별 잔여면 히트맵`)로 확인하고
+  표는 펼친 뒤 검사 · 하루 흐름·이력 선은 2026-11-13부터 ECharts canvas(SVG `daily-overlay-line`·`.history-line` 없음) → 날짜 토글 7개 +
+  canvas 크기 · 옛 `.rail` → 공통 admin shell `admin-shell-header` · 날짜 단추 locator가 "주차 자료 갱신 안내" popover와 겹쳐 `:not([aria-label])`.
+- 알려진 UI 결함(test.fixme 3, 리포트만): ① 관리자 `/parking` 과거조회(320px 문서 폭 1842px)·일별 흐름 4배 축(414px 4770px)에서 차트가
+  page-shell·탭·지도 필터 막대까지 넓힌다(공개 앱 `/history` 320px는 0) — 달력 Portal 시험. ② ①의 여파로 이력 로딩 중(차트 unmount)
+  필터 막대가 두 줄로 접혀 날짜 단추·달력이 40px 내려가, 800ms 지연 + 좌표 클릭에서 21일 대신 14일이 눌린다 — 빠른 연속 선택 시험.
+  ③ 414px 요금계산 입차·출차 datetime 입력이 27px 넘침(Chromium·Firefox) — 네 뷰 414px.
+- 검증: WSL 컨테이너(Playwright 1.65) 4 project 34건 → 24 통과·8 fixme skip·414px 2건은 위 ③으로 fixme.
+
 ## 2026-12-03 — 주소 갱신 격리 E2E를 loopback fixture로 PR CI에 올림
 
 - `address-refresh.spec.ts`(17)·`address-refresh-native-retry.spec.ts`(1)는 BFF가 서버에서 관리 API·Dagster를 직접 불러 opt-in으로만
