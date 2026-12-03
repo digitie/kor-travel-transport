@@ -216,23 +216,30 @@ async def _cached_segments(
                 found[segment] = values
         return missing
 
-    if collect_missing():
+    # 잠금은 한 문장(한 묶음)마다 잡는다. 긴 기간의 채우기가 도는 동안 짧은 요청도 묶음 사이에 끼어들어
+    # 자기 빈 구간만 채운다(잠금을 채우기 전체 동안 쥐면 짧은 요청까지 시한에 걸린다).
+    started = time.monotonic()
+    filled = 0
+    while collect_missing():
         async with partials.lock(kind):
             # 잠금을 기다리는 동안 다른 미적중이 채웠을 수 있다.
             missing = collect_missing()
-            started = time.monotonic()
-            for length, run_start, run_end in _contiguous_runs(missing):
-                by_start = await fetch_run(session, length, run_start, run_end)
-                cursor = run_start
-                while cursor < run_end:
-                    values = by_start.get(cursor, {})
-                    partials.store_segment(kind, (cursor, length), values,
-                                           settled=cursor + length <= now - SEGMENT_SETTLED_AFTER)
-                    found[(cursor, length)] = values
-                    cursor += length
-            if missing:
-                logger.info("transport statistics segment refill kind=%s segments=%d seconds=%.2f",
-                            kind, len(missing), time.monotonic() - started)
+            if not missing:
+                break
+            # 최근 구간부터 채워 짧은 기간의 요청이 먼저 쓸 수 있게 한다.
+            length, run_start, run_end = max(_contiguous_runs(missing), key=lambda run: run[1])
+            by_start = await fetch_run(session, length, run_start, run_end)
+            cursor = run_start
+            while cursor < run_end:
+                values = by_start.get(cursor, {})
+                partials.store_segment(kind, (cursor, length), values,
+                                       settled=cursor + length <= now - SEGMENT_SETTLED_AFTER)
+                found[(cursor, length)] = values
+                filled += 1
+                cursor += length
+    if filled:
+        logger.info("transport statistics segment refill kind=%s segments=%d seconds=%.2f",
+                    kind, filled, time.monotonic() - started)
     return [found[segment] for segment in segments]
 
 
@@ -611,8 +618,7 @@ async def fuel_price_statistics_rows(
 ) -> list[Any]:
     if partials is None or not _is_postgresql(session):
         return list((await session.execute(_direct_fuel_query(cutoff))).all())
-    async with partials.lock("fuel"):
-        rows = await _fuel_rows_locked(session, partials, cutoff)
+    rows = await _fuel_rows_chunked(session, partials, cutoff)
     if rows is not None:
         return await _numeric_averages(session, rows)
     # 연달아 commit과 겹치면 한 문장(한 snapshot)으로 직접 계산한다.
@@ -633,29 +639,42 @@ async def _numeric_averages(session: AsyncSession, rows: list[SimpleNamespace]) 
     return rows
 
 
-async def _fuel_rows_locked(
+async def _fuel_rows_chunked(
     session: AsyncSession, partials: TransportStatisticsPartials, cutoff: datetime,
 ) -> list[SimpleNamespace] | None:
-    for _attempt in range(2):
-        key = await _fuel_generation_key(session)
-        generation = partials.fuel
-        if generation is None or generation.key != key:
-            generation = partials.fuel = _FuelGeneration(key=key)
-        if generation.covered_from is not None and cutoff >= generation.covered_from:
-            return _fold_fuel(generation, cutoff)
-        # 시한 초과로 끊긴 앞 요청이 이미 읽은 수집 시각은 건너뛴다(같은 세대 안에서는 값이 같다).
-        values = [value for value in await _collected_at_values(session, cutoff, generation.covered_from)
-                  if value not in generation.partials]
-        started = time.monotonic()
-        for index in range(0, len(values), FUEL_COLLECTIONS_PER_QUERY):
-            await _load_fuel_partials(session, generation, values[index:index + FUEL_COLLECTIONS_PER_QUERY])
-        if values:
-            logger.info("transport statistics fuel load collections=%d seconds=%.2f",
-                        len(values), time.monotonic() - started)
-        # 읽는 도중 수집이 commit했으면 섞인 부분 집계를 버리고(다음 회차가 새 세대로 바꾼다) 한 번 더 읽는다.
-        if await _fuel_generation_key(session) != key:
-            continue
-        if generation.covered_from is None or cutoff < generation.covered_from:
-            generation.covered_from = cutoff
-        return _fold_fuel(generation, cutoff)
-    return None
+    """유가 부분 집계를 한 묶음(수집 시각 ≤3개)씩 잠금 안에서 읽는다.
+
+    묶음마다 세대 키를 다시 읽는다. 앞 묶음을 읽는 사이 commit이 있었으면 다음 회차의 키 확인이 세대를 바꿔 다시
+    읽는다(마지막 회차는 키를 읽은 뒤 빈 수집 시각이 없을 때만 접는다). 잠금을 묶음마다 놓아 긴 기간의 적재 중에도
+    짧은 요청이 끼어들어 자기 수집 시각만 읽는다. 세대가 연달아 바뀌면(수집 commit 경합) None — 호출자가 직접 계산한다.
+    """
+    resets = 0
+    started = time.monotonic()
+    loaded = 0
+    while True:
+        async with partials.lock("fuel"):
+            key = await _fuel_generation_key(session)
+            generation = partials.fuel
+            if generation is None or generation.key != key:
+                if generation is not None and loaded:
+                    resets += 1
+                    if resets > 2:
+                        return None
+                generation = partials.fuel = _FuelGeneration(key=key)
+            if generation.covered_from is not None and cutoff >= generation.covered_from:
+                rows = _fold_fuel(generation, cutoff)
+                break
+            # 시한 초과로 끊긴 앞 요청·다른 요청이 이미 읽은 수집 시각은 건너뛴다(같은 세대 안에서는 값이 같다).
+            values = [value for value in await _collected_at_values(session, cutoff, generation.covered_from)
+                      if value not in generation.partials]
+            if not values:
+                generation.covered_from = cutoff
+                rows = _fold_fuel(generation, cutoff)
+                break
+            # 최근 수집 시각부터 읽어 짧은 기간의 요청이 먼저 쓸 수 있게 한다.
+            chunk = sorted(values, reverse=True)[:FUEL_COLLECTIONS_PER_QUERY]
+            await _load_fuel_partials(session, generation, chunk)
+            loaded += len(chunk)
+    if loaded:
+        logger.info("transport statistics fuel load collections=%d seconds=%.2f", loaded, time.monotonic() - started)
+    return rows

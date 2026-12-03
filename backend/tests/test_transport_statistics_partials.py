@@ -670,12 +670,62 @@ def test_segment_refill_is_chunked_and_resumes_after_a_deadline(test_settings: S
             partials = TransportStatisticsPartials()
             with pytest.raises(TimeoutError):
                 await _statistics(session_factory, partials, 4, None)
-            assert [length for length, _start, _end in runs] == [DAY, DAY]
-            assert all(end - start == DAY for _length, start, end in runs)  # 한 문장에 하루만
+            # 최근 구간부터: 오늘 정시 구간 한 문장 → 하루 구간(한 문장에 하루)에서 끊김.
+            assert [length for length, _start, _end in runs] == [HOUR, DAY]
+            assert runs[1][2] - runs[1][1] == DAY
             done = runs[0]
             runs.clear()
             await _assert_matches_direct(session_factory, partials, 4, None)
-            assert done not in runs and [length for length, _s, _e in runs].count(DAY) == 2  # 남은 이틀만
+            assert done not in runs and [length for length, _s, _e in runs] == [DAY, DAY, DAY]  # 남은 하루 구간만
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+BATCH = 0.5
+
+
+def test_short_request_interleaves_with_a_long_refill(test_settings: Settings, monkeypatch) -> None:
+    """긴 기간의 채우기가 도는 동안 짧은 요청은 묶음 하나만 기다리고 먼저 끝난다(잠금을 채우기 전체 동안 쥐지 않는다)."""
+    _postgres(test_settings)
+    from app.services import transport_statistics as module
+
+    async def scenario() -> None:
+        engine, session_factory = create_engine_and_session_factory(test_settings.database_url)
+        original_traffic = module._fetch_traffic_run
+        original_fuel = module._load_fuel_partials
+
+        async def slow_traffic(session, length, start, end):
+            await asyncio.sleep(BATCH)
+            return await original_traffic(session, length, start, end)
+
+        async def slow_fuel(session, generation, values):
+            await asyncio.sleep(BATCH)
+            await original_fuel(session, generation, values)
+
+        try:
+            await _seed(session_factory)
+            monkeypatch.setitem(module.MAX_SEGMENT_RUN, DAY, 1)
+            monkeypatch.setattr(module, "_fetch_traffic_run", slow_traffic)
+            monkeypatch.setattr(module, "_load_fuel_partials", slow_fuel)
+            partials = TransportStatisticsPartials()
+            finished: dict[str, float] = {}
+            loop = asyncio.get_running_loop()
+            begin = loop.time()
+
+            async def run(name: str, days: int, delay: float) -> None:
+                await asyncio.sleep(delay)
+                await _statistics(session_factory, partials, days, None)
+                finished[name] = loop.time() - begin
+
+            # 긴 요청의 교통 채우기만 4묶음 × BATCH. 짧은 요청은 묶음 하나(+자기 유가 한 묶음)만 기다려야 한다 —
+            # 잠금을 채우기 전체 동안 쥐면 짧은 요청은 교통 4묶음이 끝난 뒤에야 끝난다.
+            await asyncio.gather(run("long", 4, 0), run("short", 1, 0.1))
+            assert finished["short"] < 4 * BATCH, finished
+            assert finished["short"] < finished["long"], finished
+            await _assert_matches_direct(session_factory, partials, 1, None)
+            await _assert_matches_direct(session_factory, partials, 4, None)
         finally:
             await engine.dispose()
 
