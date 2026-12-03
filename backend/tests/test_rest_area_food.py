@@ -237,8 +237,14 @@ def test_a_shrunk_food_set_fails_and_keeps_the_last_set(export_client: TestClien
     assert len(export_client.get(PATH, headers=HEADERS).json()["items"][0]["menus"]) == 48
 
 
-def test_the_shrink_guard_releases_after_36_hours(export_client: TestClient) -> None:
-    """원천이 정당하게 줄면 하루 실패한 뒤 다음날 받는다 — 3일 stale(503)로 굳지 않는다."""
+def test_the_shrink_guard_releases_36_hours_after_the_first_refusal(export_client: TestClient) -> None:
+    """원천이 정당하게 줄면 처음 거부한 뒤 다음날 받는다 — 3일 stale(503)로 굳지 않는다. 해제 시계는 마지막 성공이
+    아니라 첫 거부라서, 무관한 장애로 마지막 성공이 오래됐어도 처음 온 축소 배치는 먼저 거부한다."""
+    from sqlalchemy import select, update
+
+    from app.models import CollectionRun
+    from app.services.rest_area_collection import ShrunkRestAreaFoodCollectionError
+
     menus = [_menu("000001", str(seq), f"메뉴{seq}", 1000) for seq in range(1, 61)]
     fake = FakeKrex([_code("000001", "서울만남(부산)휴게소")], menus)
     service = _service(export_client, fake)
@@ -246,6 +252,16 @@ def test_the_shrink_guard_releases_after_36_hours(export_client: TestClient) -> 
     _run(export_client, lambda session: _set_state(
         session, REST_AREA_FOOD_SOURCE, last_success_at=now_utc() - timedelta(hours=37)))
     fake.menus = menus[:20]
+    with pytest.raises(ShrunkRestAreaFoodCollectionError):
+        _run(export_client, service.collect_food)
+
+    async def first_refusal(session):
+        message = await session.scalar(select(CollectionRun.error_message).where(CollectionRun.status == "failed"))
+        await session.execute(update(CollectionRun).where(CollectionRun.status == "failed").values(
+            started_at=now_utc() - timedelta(hours=37)))
+        await session.commit()
+        return message
+    assert _run(export_client, first_refusal).startswith("ShrunkRestAreaFoodCollectionError: krex_rest_area_food: menus 20")
     _run(export_client, service.collect_food)
     assert len(export_client.get(PATH, headers=HEADERS).json()["items"][0]["menus"]) == 20
 
