@@ -8,6 +8,17 @@
   로그아웃 시험의 sessionStorage 단언, 격리 `weather-visual-parity.spec.ts`의 같은 단언을 뺐다.
 - `admin-shell.tsx`는 #337도 고치므로 그 브랜치 위에 쌓았다 — #337 머지 뒤 main으로 base를 바꾼다.
 
+## 2026-12-03 — 주소 갱신 격리 E2E를 loopback fixture로 PR CI에 올림
+
+- `address-refresh.spec.ts`(17)·`address-refresh-native-retry.spec.ts`(1)는 BFF가 서버에서 관리 API·Dagster를 직접 불러 opt-in으로만
+  남아 있었다. 새 `e2e/fixtures/address-refresh-fixtures.mjs`가 가짜 관리 API(24302)와 가짜 Dagster GraphQL(24102, 주소 갱신 고정
+  문서 3개·멱등 예약·`/__reset`)을 127.0.0.1에만 띄우고, 기존 `native-delay-proxy.mjs`(24602)가 그 앞에서 첫 예약을 12초 늦춘다.
+- CI: `transport-admin-isolated-e2e.yml` shard 1에서 같은 빌드를 `127.0.0.1:24305`로 한 번 더 띄우고(upstream = fixture, 관리 토큰은
+  실행마다 무작위) worker 1로 순차 실행. 운영·외부 주소는 어디에도 주지 않는다.
+- spec 갱신: 로그인 암호 env를 다른 격리 spec과 같은 `E2E_TRANSPORT_UI_PASSWORD`로, 예약을 만드는 두 시험은 fixture 큐를 먼저 비운다.
+  UI·BFF 코드는 그대로다.
+- 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65) 18/18 통과(55초).
+
 ## 2026-12-03 — admin 터치·접근성 결함 4건과 도시철도 시간표 새로고침 깜빡임 수정(#336 후속)
 
 - 배경: #336 격리 E2E가 `test.fixme`로 남긴 UI 결함과 리뷰에서 나온 도시철도 시간표 결함을 고친다.
@@ -30,6 +41,16 @@
   - 확장 지도에서 시간표·비교 anchor가 고정 레이어 아래 대상을 못 드러냄: 고정 레이어·스크롤 잠금을 `:target`이 작업면 밖이
     아닐 때만 건다. 작업면 밖 구획을 따라가면 같은 높이·폭(main 좌우 여백 상쇄)으로 문서 흐름에 돌아와 브라우저가 대상까지
     스크롤하고, "지도 작업면으로"(`.map-route-primary`)로 돌아가면 다시 고정된다. 확장 상태는 유지.
+- 주차장 관리 화면 결함 3건(#347이 `test.fixme`로 표시 — #347 머지 뒤 fixme 해제 필요):
+  - `/parking` 과거조회·일별 흐름 4배 축이 문서 폭을 넓힘(320px 1842px): `.parking-admin`이 한 열 grid인데 암묵 트랙(auto)이 차트의
+    넓은 내용 폭을 따라 늘었다 → `grid-template-columns: minmax(0, 1fr)`. 차트는 자기 스크롤 칸 안에서만 넓고, 로딩 중 차트를 내려도
+    폭이 그대로라 필터 막대가 두 줄로 접히며 날짜 단추·달력이 40px 내려가던 것(800ms 지연 시 21일 대신 14일 클릭)도 사라졌다.
+  - 터치 달력 오른쪽 0.19px 넘침(위 수정 뒤 드러남): 44px 칸 × 7 = 308px가 320px 끝에 붙고 위치를 기기 픽셀(DPR 2.625)로 반올림해
+    320.19px → `history-view.tsx` 달력 PopoverContent `collisionPadding={4}`(공개 앱도 같은 부품).
+  - 414px 요금계산 입차·출차 datetime-local(고유 최소 폭 약 228px)이 27px 넘침 → 한 칸 쌓기 기준을 24rem에서 36rem으로, 입력은 칸 폭 이하.
+  - 확인: #347 spec을 로컬에 가져와 fixme를 끄고 chromium·chromium-touch 17건 → 15 통과·2 skip(공개 앱 경로). spec은 이 PR에 넣지 않았다.
+- CI 격리 E2E 4b 흔들림(공개 유가 지역 이동 기본 선택이 종로구 대신 중구): 지도가 첫 범위를 알리기 전에 "지역 이동"을 열면 지도 중심을
+  기본 카메라(전국 127.8, 36.2)로 넘겨 가장 가까운 중구를 골랐다 → URL 카메라(?longitude·latitude)를 대신 쓴다.
 - #336이 남긴 `test.fixme("빈 검색 결과를 aria-live로 알린다")`·`test.todo`(갱신 중·실패 뒤 이전 시간표 유지)도 실제 시험으로 바꿨다
   (60초 자동 갱신은 fake interval로, 수동 새로고침 실패·키보드 초점 유지는 jsdom으로).
 - 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) map-combobox·weather-visual-parity·rail-timetables 39건 통과 → main(#338~#343) 병합 뒤 map-workspace·map-content-regressions·map-combobox·weather-visual-parity·rail-timetables·shared-map-ui·transport-user-journeys·journey 164건(격리 gate 켬) 통과(parity `/map 375px`

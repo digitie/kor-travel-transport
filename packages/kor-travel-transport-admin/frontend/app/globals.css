@@ -611,7 +611,10 @@
   --color-tone-critical-bg: var(--warning-tint); --color-tone-warning-bg: var(--warning-tint); --color-tone-warning-ink: var(--warning);
   --color-tone-busy-bg: var(--surface-subtle); --color-tone-stable-bg: var(--success-tint);
   --color-tone-critical-solid: var(--danger); --color-tone-warning-solid: var(--warning); --color-tone-stable-solid: var(--success);
-  min-width: 0; display: grid; gap: .75rem; font-size: var(--text-sm);
+  /* 한 열 grid의 암묵 트랙(auto)은 과거조회·일별 흐름 ECharts의 넓은 내용 폭(1792px·4배 축)을 따라 늘어나 문서 전체를 넓혔다
+     (320px에서 1842px). 트랙을 minmax(0, 1fr)로 고정해 차트는 자기 스크롤 칸 안에서만 넓다. 차트를 내렸다 다시 그리는 로딩 중에도
+     폭이 그대로라 필터 막대가 두 줄로 접혔다 펴지며 날짜 단추·달력이 움직이지 않는다. */
+  min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; font-size: var(--text-sm);
 }
 .parking-admin .page-shell { width: 100%; min-width: 0; margin: 0; }
 .parking-admin .status-header { padding: 0 0 .5rem; gap: .5rem; }
@@ -819,9 +822,12 @@
 .parking-admin .detail-card { padding: .5rem; }
 .parking-admin .detail-card strong { font-size: var(--text-sm); }
 }
-@media (max-width: 24rem) {
+/* 입차·출차 datetime-local은 고유 최소 폭(약 228px, Chromium·Firefox)이 있어 두 칸이 나란히 들어갈 폭(약 576px)보다 좁으면 한 칸씩 쌓는다
+   (414px에서 오른쪽 칸이 문서를 441px로 넓혔다). 입력은 칸 폭을 넘지 않는다. */
+@media (max-width: 36rem) {
 .parking-admin .fee-form { grid-template-columns: minmax(0, 1fr); }
 }
+.parking-admin .fee-form .field > .input { min-width: 0; max-width: 100%; }
 @media (max-width: 42rem) {
 .rail-timetable-page .journey-data-grid { grid-template-columns: minmax(0, 1fr); }
 }
