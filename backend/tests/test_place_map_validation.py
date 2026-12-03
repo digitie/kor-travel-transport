@@ -13,12 +13,14 @@ from app.models import (
     FuelPriceSnapshot,
     FuelStation,
     RestAreaReference,
+    TransportCollectionState,
 )
 from app.schemas import TransportPlaceMapResponse
 from app.services import fuel_map_validation as validation
+from app.services.rest_area_collection import REST_AREA_SOURCE
 from app.services.transport_collection import upsert_latest_fuel_prices
 from pydantic_core import to_json
-from sqlalchemy import update
+from sqlalchemy import select, update
 from test_read_performance import seed_places
 
 
@@ -134,7 +136,16 @@ def test_cached_items_read_price_changes_and_independent_metadata_immediately(cl
     async def metadata_only():
         async with client.app.state.session_factory() as session:
             timestamp = now_utc()
+            # 지도에 나오는 휴게소는 현재 세대(마지막 성공 수집 시각에 본 행)뿐이다.
+            generation = await session.scalar(select(TransportCollectionState.last_success_at).where(
+                TransportCollectionState.source == REST_AREA_SOURCE))
             # 동일 이름이면 새 ID가 뒤에 와서 collation과 무관하게 quota 밖에 남는다.
+            session.add(RestAreaReference(
+                source=REST_AREA_SOURCE, identity_key="extra-rest", name="휴게소-0",
+                longitude=127, latitude=37, first_seen_at=generation, last_seen_at=generation,
+                raw_item_json={},
+            ))
+            # 다른 출처 행은 지도 항목·총계에 들지 않지만 출처 선택지(metadata)는 바꾼다.
             session.add(RestAreaReference(
                 source="new-source", identity_key="extra-rest", name="휴게소-0",
                 longitude=127, latitude=37, first_seen_at=timestamp, last_seen_at=timestamp,

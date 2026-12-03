@@ -186,7 +186,11 @@ E2E_BASE_URL=https://transport.digitie.mywire.org \
 E2E_TRANSPORT_API_BASE_URL=https://transport-api.digitie.mywire.org \
 E2E_TRANSPORT_DAGSTER_BASE_URL=https://dagster.digitie.mywire.org \
 E2E_TRANSPORT_UI_PASSWORD="$E2E_TRANSPORT_UI_PASSWORD" \
-npm run test:e2e
+E2E_VWORLD_TILES=1 \
+npm run test:e2e:live
 ```
+
+`test:e2e:live`는 응답을 모의하지 않는 수용 spec만 돈다(`playwright.shared.ts` `LIVE_SPECS`). 응답 모의 격리 회귀
+(`npm run test:e2e`)는 loopback 전용이다 — [testing runbook](../runbooks/testing.md)의 "관리 UI e2e: 배포 수용(live)과 격리(loopback) 분리".
 
 - `/fuel/statistics`의 유가 전용 페이지는 공식 EvilCharts ECharts 기반 30일 평균/최저/최고와 전체 유종, 가격순 최대 10곳을 제공한다. 공용 상세의 유가 엔진은 필요할 때만 적재한다. [집계·과거 누락 계약](../fuel-statistics.md)을 따른다.

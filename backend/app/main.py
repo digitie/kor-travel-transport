@@ -55,7 +55,7 @@ from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
-from app.services.place_map_reads import place_queries, read_place_plans, place_sources
+from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.session import create_engine_and_session_factory, init_database
@@ -1546,6 +1546,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 conditions.append(or_(*(field.icontains(query.strip(), autoescape=True) for field in fields)))
             if model is PublicParkingLot:
                 conditions.extend(current_parking_conditions())
+            if model is RestAreaReference:
+                conditions.extend(current_rest_area_conditions())
             if model is FuelStation and selected_products:
                 # 유종 행은 가격 미제공(NULL)도 저장된다. 과거 가격 존재가 아니라
                 # 상세 응답과 동일한 최신 행을 기준으로 실제 판매 가격을 확인한다.
