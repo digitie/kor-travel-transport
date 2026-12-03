@@ -1,3 +1,13 @@
+## 2026-12-03 — 죽은 `TransportDashboard`·대시보드 캐시 키 삭제(#337 위에 쌓음)
+
+- `components/transport-dashboard.tsx`는 2026-10-24부터 어느 경로에도 그려지지 않았다(운영 홈으로 대체). 그것만 쓰던
+  `components/transport-bar-chart.tsx`도 함께 지운다.
+- 캐시 키 `kor-travel-transport-dashboard-v1/v2`를 쓰는 코드가 없어졌으므로 `admin-shell.tsx`의 로그아웃·로그인 화면 정리
+  (`clearDashboardCache`, `onSubmit`, `useEffect`)도 지운다. 로그아웃은 그대로 스크립트 없이 동작하는 POST 폼이다.
+- 시험: `admin-shell-menu.test.tsx`는 POST 폼 검사만 남기고, live `transport-admin.spec.ts`의 "늦게 저장된 통계 캐시" 시험과
+  로그아웃 시험의 sessionStorage 단언, 격리 `weather-visual-parity.spec.ts`의 같은 단언을 뺐다.
+- `admin-shell.tsx`는 #337도 고치므로 그 브랜치 위에 쌓았다 — #337 머지 뒤 main으로 base를 바꾼다.
+
 ## 2026-12-03 — admin 터치·접근성 결함 4건과 도시철도 시간표 새로고침 깜빡임 수정(#336 후속)
 
 - 배경: #336 격리 E2E가 `test.fixme`로 남긴 UI 결함과 리뷰에서 나온 도시철도 시간표 결함을 고친다.
