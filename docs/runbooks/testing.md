@@ -189,6 +189,26 @@ E2E_PUBLIC_FUEL=true E2E_BASE_URL=http://localhost:12391 npx playwright test e2e
   서버에서 "지도 타일 오류" 알림이 아무 때나 요약 위에 생겨(34.5px) 위치를 재는 검사가 흔들렸다(FUEL-PUBLIC-MAP-RETRY-E2E). 타일 실패는
   `public-fuel-map.spec.ts` "배경지도를 못 그리면"만 일부러 막아 검사한다.
 
+### 공항 주차장 격리 e2e (`E2E_PARKING_ADMIN=true`)
+
+`e2e/parking-admin.spec.ts`(14건)는 자체 설정 `playwright.parking.config.ts`(Chromium·Firefox 전체 + `chromium-touch`·`firefox-touch`
+터치 흐름)로 돈다. 응답은 spec의 `page.route`가 모의하고, 관리 세션은 쿠키 존재만 확인하는 proxy 동작을 쓴다. "공개 parking-radar
+네 경로"(2건)는 루트 `frontend/`의 공개 주차장 앱을 별도로 빌드해 띄운 `E2E_PUBLIC_PARKING_BASE`가 필요하다.
+CI는 `transport-admin-isolated-e2e.yml`의 `parking-admin` job이 두 앱을 빌드해 127.0.0.1:12305·12356에 띄우고 돈다(2026-12-03).
+
+```bash
+cd packages/kor-travel-transport-admin/frontend
+NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
+(cd ../../../frontend && npm ci --engine-strict && npm run build && BACKEND_INTERNAL_URL=http://127.0.0.1:9 npx next start --hostname 127.0.0.1 --port 12356 &)
+TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305   TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:9 BACKEND_INTERNAL_URL=http://127.0.0.1:9 TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:9   npm run start &
+npx playwright install chromium firefox
+E2E_PARKING_ADMIN=true E2E_PUBLIC_PARKING_BASE=http://127.0.0.1:12356 npm run test:e2e:parking
+```
+
+- 알려진 UI 결함으로 `test.fixme`(2026-12-03): 관리자 `/parking` 과거조회·일별 흐름 4배 축에서 차트 폭이 문서 전체를 넓힌다(320px
+  과거조회 1842px — 공개 앱 `/history`는 넘침 0). 그 여파로 이력 로딩 중 필터 막대가 접혀 달력이 40px 움직인다(달력 두 시험).
+  414px 요금계산은 입차·출차 입력이 27px 넘친다(네 뷰 414px 한 건).
+
 ## 반응형 검증
 
 배포 origin을 지정한 live E2E는 브라우저 설치 후 실행한다. 현재 승인 기준은 반드시
