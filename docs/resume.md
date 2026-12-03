@@ -5,6 +5,11 @@
   (머지·배포 안 함), 적대 리뷰 2인 반영.
 - 다음 한 작업: CI → 리뷰 → 배포(Codex) 뒤 공개 `days=1..10` 재측정. 운영 `fuel_price_snapshots` VM 상태(`relallvisible/relpages`) 확인.
 
+## 현재 상태 — 2026-12-03 휴게소 기준정보 축소·자연키 붕괴 가드
+
+- `claude/rest-area-reference-keep-guard`: 90% 미만 축소(36시간 해제)·노선/방향 붕괴(확인 설정 전까지) 실행을 거부해 지도 집합을 지킨다.
+- 다음 한 작업: CI → 머지 → backend·code-server 배포. 원천이 정말 노선·방향을 없애면 acknowledged 설정으로 받는다.
+
 ## 현재 상태 — 2026-12-03 admin live E2E 수용 spec만으로
 
 - live 워크플로가 `npm run test:e2e:live`(수용 spec 7파일 304건)만 돈다. 격리 회귀는 loopback 전용(`npm run test:e2e`).

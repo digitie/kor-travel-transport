@@ -50,3 +50,14 @@ test("필드 채움률 저하는 수집 실패가 아니라 원천 규격 확인
   expect(providerStatusLabel({status: "success", error_code: "field_completeness_degraded"}, fallback)).toBe("품질 확인");
   expect(providerStatusLabel({status: "failed", error_code: "collection_failed"}, fallback)).toBe("fallback:failed");
 });
+
+test("휴게소 축소 거부는 36시간 자동 해제, 자연키 붕괴는 원천 수정 또는 1회 확인을 안내한다", () => {
+  const shrink = providerErrorMessage({source: "krex_rest_area", error_code: "rest_area_shrink_refused"});
+  expect(shrink).toContain("축소 거부");
+  expect(shrink).toContain("36시간");
+  const collapsed = providerErrorMessage({source: "krex_rest_area", error_code: "rest_area_identity_collapsed"});
+  expect(collapsed).toContain("자연키 붕괴");
+  expect(collapsed).toContain("krex_rest_area:<필드>");
+  expect(collapsed).toContain("바로 지워");
+  expect(needsProviderAttention({enabled: true, status: "failed", error_code: "rest_area_identity_collapsed"})).toBe(true);
+});

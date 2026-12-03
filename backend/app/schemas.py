@@ -1087,6 +1087,8 @@ class ProviderCollectionStatus(BaseModel):
     last_started_at: datetime | None = None
     last_success_at: datetime | None = None
     next_due_at: datetime | None = None
+    #: `collection_failed`·`collection_lost`·`field_completeness_degraded`, 휴게소 가드 실패는 `rest_area_shrink_refused`
+    #: (첫 거부 36시간 뒤 자동 해제)·`rest_area_identity_collapsed`(원천 수정 또는 `krex_rest_area:<필드>` 1회 확인).
     error_code: str | None = None
     #: 최근 실행이 무효 원천 행을 격리하고 나머지를 저장했을 때 그 원천의 격리 행 수(`status`는 부분 성공).
     isolated_rows: int | None = None
