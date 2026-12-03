@@ -3270,6 +3270,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @router.post("/admin/backups/restore", response_model=BackupRestoreResponse, dependencies=[Depends(require_admin_token)])
     async def admin_restore_backup(
+        request: Request,
         file: UploadFile = File(...),
         service: CollectionService = Depends(get_collection_service),
     ) -> BackupRestoreResponse:
@@ -3303,6 +3304,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     uploaded.filename,
                     resolved_settings.backup_command_timeout_seconds,
                 )
+                # 복원된 DB는 다른 세대다. 통계 부분 집계를 버린다(유가 세대 키가 우연히 같을 수 있다).
+                request.app.state.transport_statistics_partials = TransportStatisticsPartials()
             except FileNotFoundError as exc:
                 raise HTTPException(status_code=404, detail="업로드한 백업 파일을 찾지 못했습니다.") from exc
             except (RuntimeError, ValueError) as exc:

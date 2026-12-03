@@ -1,7 +1,8 @@
 ## 현재 상태 — 2026-12-03 통합 교통 통계 미적중 상한(`perf/transport-statistics-days`)
 
 - `GET /v1/transport/statistics` 캐시 미적중이 기간 전체를 다시 집계하던 것을 부분 집계 재사용으로 바꿨다(유가: 유가 세대 안
-  수집 시각별, 교통·돌발: 3시간 넘은 정시·자정 구간 30분). 계약·OpenAPI·migration 변경 없음. PR 열림(머지·배포 안 함).
+  수집 시각별, 교통·돌발: 3시간 넘은 하루·오늘 정시 구간, TTL 10분/6시간). 계약·OpenAPI·migration 변경 없음. PR #335 열림
+  (머지·배포 안 함), 적대 리뷰 2인 반영.
 - 다음 한 작업: CI → 리뷰 → 배포(Codex) 뒤 공개 `days=1..10` 재측정. 운영 `fuel_price_snapshots` VM 상태(`relallvisible/relpages`) 확인.
 
 ## 현재 상태 — 2026-12-03 admin live E2E 수용 spec만으로

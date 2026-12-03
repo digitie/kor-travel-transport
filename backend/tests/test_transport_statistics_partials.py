@@ -7,9 +7,11 @@ import math
 import random
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, func, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.session import create_engine_and_session_factory
@@ -45,14 +47,15 @@ def at(text_value: str) -> datetime:
 # ---------------------------------------------------------------- 구간 계획(순수 함수)
 
 
-def test_plan_segments_uses_whole_days_between_partial_hours() -> None:
+def test_plan_segments_reads_the_first_partial_day_live_and_shares_days() -> None:
     plan = plan_segments(at("2026-11-17 13:20"), at("2026-11-20 10:17"))
-    assert plan.head_end == at("2026-11-17 14:00")
+    assert plan.head_end == at("2026-11-18 00:00")  # 첫날 남은 부분은 직접 읽는다(구간은 cutoff와 무관)
     assert plan.tail_start == at("2026-11-20 10:00")
-    hours_head = [(at(f"2026-11-17 {hour:02d}:00"), HOUR) for hour in range(14, 24)]
     days = [(at("2026-11-18 00:00"), DAY), (at("2026-11-19 00:00"), DAY)]
     hours_tail = [(at(f"2026-11-20 {hour:02d}:00"), HOUR) for hour in range(0, 10)]
-    assert list(plan.segments) == hours_head + days + hours_tail
+    assert list(plan.segments) == days + hours_tail
+    shorter = plan_segments(at("2026-11-18 16:45"), at("2026-11-20 10:17"))
+    assert set(shorter.segments) <= set(plan.segments)
 
 
 def test_plan_segments_without_a_stable_hour_reads_everything_live() -> None:
@@ -183,6 +186,212 @@ async def _seed(session_factory) -> None:
         await session.commit()
 
 
+# ---------------------------------------------------------------- 옛 구현(시험 oracle)
+# 6369060e(이 PR 직전 main) `backend/app/main.py`의 `_transport_traffic_statistics_rows`와 `transport_statistics`
+# 집계 부분을 그대로 옮겼다. 새 구현과 코드를 나누지 않는 독립 oracle이다.
+
+
+async def _legacy_traffic_rows(
+    session: AsyncSession,
+    *,
+    cutoff: datetime,
+    route_no: str | None,
+    raw_query,
+) -> list:
+    """5분 사전 집계와 시작 경계의 원본만 결합해 정확한 통계를 만든다.
+
+    사전 집계가 없는 SQLite 단위 테스트/첫 배포 직후에는 기존 원본 집계를 그대로
+    실행한다. 운영 PostgreSQL에서는 최대 5분의 원본 행만 읽는다.
+    """
+    bucket_start = cutoff.replace(second=0, microsecond=0) - timedelta(minutes=cutoff.minute % 5)
+    first_complete_bucket = bucket_start + timedelta(minutes=5)
+    aggregate_query = select(
+        HighwayTrafficFiveMinuteStatistic.route_no_key,
+        HighwayTrafficFiveMinuteStatistic.direction_key,
+        func.sum(HighwayTrafficFiveMinuteStatistic.observations).label("observations"),
+        func.sum(HighwayTrafficFiveMinuteStatistic.speed_observations).label("speed_observations"),
+        func.sum(HighwayTrafficFiveMinuteStatistic.speed_sum).label("speed_sum"),
+        func.min(HighwayTrafficFiveMinuteStatistic.minimum_speed).label("minimum_speed"),
+        func.max(HighwayTrafficFiveMinuteStatistic.maximum_speed).label("maximum_speed"),
+        func.sum(HighwayTrafficFiveMinuteStatistic.free_flow_speed_observations).label(
+            "free_flow_speed_observations"
+        ),
+        func.sum(HighwayTrafficFiveMinuteStatistic.free_flow_speed_sum).label("free_flow_speed_sum"),
+        func.max(HighwayTrafficFiveMinuteStatistic.latest_observed_at).label("latest_observed_at"),
+    ).where(HighwayTrafficFiveMinuteStatistic.bucket_start >= first_complete_bucket)
+    if route_no:
+        aggregate_query = aggregate_query.where(HighwayTrafficFiveMinuteStatistic.route_no_key == route_no)
+    aggregate_rows = (
+        await session.execute(
+            aggregate_query.group_by(
+                HighwayTrafficFiveMinuteStatistic.route_no_key,
+                HighwayTrafficFiveMinuteStatistic.direction_key,
+            )
+        )
+    ).all()
+    if not aggregate_rows:
+        return (
+            await session.execute(
+                raw_query.group_by(
+                    HighwayTrafficSnapshot.route_no,
+                    HighwayTrafficSnapshot.direction,
+                ).order_by(
+                    HighwayTrafficSnapshot.route_no,
+                    HighwayTrafficSnapshot.direction,
+                )
+            )
+        ).all()
+
+    boundary_query = select(
+        HighwayTrafficSnapshot.route_no,
+        HighwayTrafficSnapshot.direction,
+        func.count().label("observations"),
+        func.count(HighwayTrafficSnapshot.speed).label("speed_observations"),
+        func.sum(HighwayTrafficSnapshot.speed).label("speed_sum"),
+        func.min(HighwayTrafficSnapshot.speed).label("minimum_speed"),
+        func.max(HighwayTrafficSnapshot.speed).label("maximum_speed"),
+        func.count(HighwayTrafficSnapshot.free_flow_speed).label("free_flow_speed_observations"),
+        func.sum(HighwayTrafficSnapshot.free_flow_speed).label("free_flow_speed_sum"),
+        func.max(HighwayTrafficSnapshot.observed_at).label("latest_observed_at"),
+    ).where(
+        HighwayTrafficSnapshot.observed_at >= cutoff,
+        HighwayTrafficSnapshot.observed_at < first_complete_bucket,
+    )
+    if route_no:
+        boundary_query = boundary_query.where(HighwayTrafficSnapshot.route_no == route_no)
+    boundary_rows = (
+        await session.execute(
+            boundary_query.group_by(
+                HighwayTrafficSnapshot.route_no,
+                HighwayTrafficSnapshot.direction,
+            )
+        )
+    ).all()
+
+    totals: dict[tuple[str, str], dict[str, object]] = {}
+
+    def merge(row, *, route_key: str, direction_key: str) -> None:
+        values = totals.setdefault(
+            (route_key, direction_key),
+            {
+                "observations": 0,
+                "speed_observations": 0,
+                "speed_sum": 0.0,
+                "minimum_speed": None,
+                "maximum_speed": None,
+                "free_flow_speed_observations": 0,
+                "free_flow_speed_sum": 0.0,
+                "latest_observed_at": None,
+            },
+        )
+        for name in ("observations", "speed_observations", "free_flow_speed_observations"):
+            values[name] = int(values[name]) + int(getattr(row, name) or 0)
+        for name in ("speed_sum", "free_flow_speed_sum"):
+            values[name] = float(values[name]) + float(getattr(row, name) or 0.0)
+        for name, reducer in (("minimum_speed", min), ("maximum_speed", max)):
+            candidate = getattr(row, name)
+            current = values[name]
+            values[name] = candidate if current is None else current if candidate is None else reducer(current, candidate)
+        candidate_latest = getattr(row, "latest_observed_at")
+        current_latest = values["latest_observed_at"]
+        values["latest_observed_at"] = (
+            candidate_latest
+            if current_latest is None or (candidate_latest is not None and candidate_latest > current_latest)
+            else current_latest
+        )
+
+    for row in aggregate_rows:
+        merge(row, route_key=row.route_no_key, direction_key=row.direction_key)
+    for row in boundary_rows:
+        merge(row, route_key=row.route_no or "", direction_key=row.direction or "")
+
+    return [
+        SimpleNamespace(
+            route_no=route_key or None,
+            direction=direction_key or None,
+            observations=values["observations"],
+            average_speed=(
+                values["speed_sum"] / values["speed_observations"]
+                if values["speed_observations"] else None
+            ),
+            minimum_speed=values["minimum_speed"],
+            maximum_speed=values["maximum_speed"],
+            average_free_flow_speed=(
+                values["free_flow_speed_sum"] / values["free_flow_speed_observations"]
+                if values["free_flow_speed_observations"] else None
+            ),
+            latest_observed_at=values["latest_observed_at"],
+        )
+        for (route_key, direction_key), values in sorted(totals.items())
+    ]
+
+
+async def _legacy_statistics(session, cutoff, route_no):
+    normalized_route_no = route_no.strip() if route_no else None
+
+    traffic_query = (
+        select(
+            HighwayTrafficSnapshot.route_no,
+            HighwayTrafficSnapshot.direction,
+            func.count().label("observations"),
+            func.avg(HighwayTrafficSnapshot.speed).label("average_speed"),
+            func.min(HighwayTrafficSnapshot.speed).label("minimum_speed"),
+            func.max(HighwayTrafficSnapshot.speed).label("maximum_speed"),
+            func.avg(HighwayTrafficSnapshot.free_flow_speed).label("average_free_flow_speed"),
+            func.max(HighwayTrafficSnapshot.observed_at).label("latest_observed_at"),
+        )
+        .where(HighwayTrafficSnapshot.observed_at >= cutoff)
+    )
+    if normalized_route_no:
+        traffic_query = traffic_query.where(HighwayTrafficSnapshot.route_no == normalized_route_no)
+    traffic_rows = await _legacy_traffic_rows(
+        session,
+        cutoff=cutoff,
+        route_no=normalized_route_no,
+        raw_query=traffic_query,
+    )
+
+    incidents_query = (
+        select(
+            HighwayIncidentSnapshot.route_no,
+            func.count().label("incidents"),
+            func.max(HighwayIncidentSnapshot.observed_at).label("latest_observed_at"),
+        )
+        .where(HighwayIncidentSnapshot.observed_at >= cutoff)
+    )
+    if normalized_route_no:
+        incidents_query = incidents_query.where(HighwayIncidentSnapshot.route_no == normalized_route_no)
+    incident_rows = (
+        await session.execute(
+            incidents_query.group_by(HighwayIncidentSnapshot.route_no).order_by(
+                HighwayIncidentSnapshot.route_no
+            )
+        )
+    ).all()
+
+    fuel_rows = (
+        await session.execute(
+            select(
+                FuelPriceSnapshot.product_code,
+                func.count(func.distinct(FuelPriceSnapshot.fuel_station_id)).label("stations"),
+                func.count().label("observations"),
+                func.avg(FuelPriceSnapshot.price).label("average_price"),
+                func.min(FuelPriceSnapshot.price).label("minimum_price"),
+                func.max(FuelPriceSnapshot.price).label("maximum_price"),
+                func.max(FuelPriceSnapshot.observed_at).label("latest_observed_at"),
+                func.max(FuelPriceSnapshot.collected_at).label("latest_collected_at"),
+            )
+            .where(
+                FuelPriceSnapshot.collected_at >= cutoff,
+                FuelPriceSnapshot.price.is_not(None),
+            )
+            .group_by(FuelPriceSnapshot.product_code)
+            .order_by(FuelPriceSnapshot.product_code)
+        )
+    ).all()
+    return traffic_rows, incident_rows, fuel_rows
+
+
 def _normalize(rows, names: tuple[str, ...]) -> list[tuple]:
     normalized = []
     for row in rows:
@@ -203,11 +412,12 @@ FUEL_FIELDS = ("product_code", "stations", "observations", "average_price", "min
                "latest_observed_at", "latest_collected_at")
 
 
-def _assert_same(actual: list[tuple], expected: list[tuple]) -> None:
+def _assert_same(actual: list[tuple], expected: list[tuple], *, exact: bool) -> None:
     assert len(actual) == len(expected), (actual, expected)
     for left, right in zip(actual, expected, strict=True):
         for a, b in zip(left, right, strict=True):
-            if isinstance(a, float) and isinstance(b, float):
+            if not exact and isinstance(a, float) and isinstance(b, float):
+                # 교통 평균 속도: float 합의 순서만 다르다.
                 assert math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-9), (left, right)
             else:
                 assert a == b, (left, right)
@@ -223,12 +433,22 @@ async def _statistics(session_factory, partials, days: int, route_no: str | None
             _normalize(fuel, FUEL_FIELDS))
 
 
+async def _legacy(session_factory, days: int, route_no: str | None, now: datetime = NOW):
+    async with session_factory() as session:
+        traffic, incidents, fuel = await _legacy_statistics(session, now - timedelta(days=days), route_no)
+    return (_normalize(traffic, TRAFFIC_FIELDS), _normalize(incidents, INCIDENT_FIELDS),
+            _normalize(fuel, FUEL_FIELDS))
+
+
 async def _assert_matches_direct(session_factory, partials, days: int, route_no: str | None) -> None:
-    expected = await _statistics(session_factory, None, days, route_no)
+    expected = await _legacy(session_factory, days, route_no)
     actual = await _statistics(session_factory, partials, days, route_no)
-    for actual_part, expected_part in zip(actual, expected, strict=True):
+    # 부분 집계 없는 경로(SQLite와 같은 문장)도 옛 구현과 같다.
+    direct = await _statistics(session_factory, None, days, route_no)
+    for index, (actual_part, expected_part, direct_part) in enumerate(zip(actual, expected, direct, strict=True)):
         assert expected_part, "시험 데이터가 이 창을 비우면 동등성이 의미 없다"
-        _assert_same(actual_part, expected_part)
+        _assert_same(actual_part, expected_part, exact=index != 0)
+        _assert_same(direct_part, expected_part, exact=True)
 
 
 def test_partials_match_the_direct_statements_cold_and_warm(test_settings: Settings) -> None:
@@ -328,15 +548,16 @@ def test_warm_requests_do_not_rescan_the_window(test_settings: Settings) -> None
             assert sum("array_agg" in statement for statement in cold) == 5
             assert not any("count(DISTINCT" in statement for statement in cold)
 
-            # 다른 기간의 첫 요청: 유가는 다시 읽지 않는다. 그 기간의 첫날(하루 미만)만 1시간 구간으로 한 번 채운다.
+            # 교통·돌발: 하루 구간 3일(한 문장) + 오늘 정시 구간(한 문장)씩.
+            assert sum("date_bin" in statement for statement in cold) == 4
+
+            # 다른 기간의 첫 요청도 다시 읽지 않는다(하루·정시 구간은 모든 기간이 같이 쓰고 첫날 남은 부분은 직접 읽는다).
             statements.clear()
             for days in (1, 2, 3):
                 await _statistics(session_factory, partials, days, "001")
             first = list(statements)
-            assert not any("array_agg" in statement or "count(DISTINCT" in statement for statement in first)
-            refills = [statement for statement in first if "date_bin" in statement]
-            assert refills and all("INTERVAL '1 hour'" in statement for statement in refills), refills
-            assert len(refills) <= 3 * 2  # 요청당 교통·돌발 각 1문장 이하
+            assert not any("array_agg" in statement or "count(DISTINCT" in statement or "date_bin" in statement
+                           for statement in first), first
 
             # 같은 기간을 다시: 캐시 구간은 다시 읽지 않는다.
             statements.clear()
@@ -344,8 +565,8 @@ def test_warm_requests_do_not_rescan_the_window(test_settings: Settings) -> None
                 await _statistics(session_factory, partials, days, "001")
             warm = list(statements)
             assert not any("array_agg" in statement or "date_bin" in statement for statement in warm), warm
-            # 요청마다: 유가 세대 확인 2문장 + 교통 직접 1(+원본 경계 1) + 돌발 직접 1.
-            assert len(warm) <= 4 * 5
+            # 요청마다: 유가 세대 확인 2 + 유가 numeric 평균 1 + 교통 직접 1(+원본 경계 1) + 돌발 직접 1(+노선 정렬 1).
+            assert len(warm) <= 4 * 7
         finally:
             event.remove(engine.sync_engine, "before_cursor_execute", record)
             await engine.dispose()
@@ -378,7 +599,7 @@ def test_segments_expire_after_ttl(test_settings: Settings) -> None:
                 await session.commit()
             # TTL 안에서는 캐시 구간이 옛 값을 낸다(문서화한 반영 지연).
             stale = await _statistics(session_factory, partials, 2, None)
-            direct = await _statistics(session_factory, None, 2, None)
+            direct = await _legacy(session_factory, 2, None)
             assert stale[0] != direct[0]
             partials.ttl_seconds = 0
             await asyncio.sleep(0.01)
@@ -418,6 +639,43 @@ def test_fuel_cold_load_extends_and_resumes_after_a_deadline(test_settings: Sett
             loaded.clear()
             await _assert_matches_direct(session_factory, partials, 4, None)
             assert loaded == [3, 1]  # 남은 수집 4회(4일 창 13회 - 이미 읽은 9회)만
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_segment_refill_is_chunked_and_resumes_after_a_deadline(test_settings: Settings, monkeypatch) -> None:
+    """긴 기간의 첫 미적중이 시한에 끊겨도 읽은 하루 구간은 남고 다음 요청은 나머지만 읽는다."""
+    _postgres(test_settings)
+    from app.services import transport_statistics as module
+
+    async def scenario() -> None:
+        engine, session_factory = create_engine_and_session_factory(test_settings.database_url)
+        runs: list[tuple[timedelta, datetime, datetime]] = []
+        original = module._fetch_traffic_run
+        failed = []
+
+        async def flaky(session, length, start, end):
+            runs.append((length, start, end))
+            if len(runs) == 2 and not failed:
+                failed.append(True)
+                raise TimeoutError
+            return await original(session, length, start, end)
+
+        try:
+            await _seed(session_factory)
+            monkeypatch.setitem(module.MAX_SEGMENT_RUN, DAY, 1)
+            monkeypatch.setattr(module, "_fetch_traffic_run", flaky)
+            partials = TransportStatisticsPartials()
+            with pytest.raises(TimeoutError):
+                await _statistics(session_factory, partials, 4, None)
+            assert [length for length, _start, _end in runs] == [DAY, DAY]
+            assert all(end - start == DAY for _length, start, end in runs)  # 한 문장에 하루만
+            done = runs[0]
+            runs.clear()
+            await _assert_matches_direct(session_factory, partials, 4, None)
+            assert done not in runs and [length for length, _s, _e in runs].count(DAY) == 2  # 남은 이틀만
         finally:
             await engine.dispose()
 
