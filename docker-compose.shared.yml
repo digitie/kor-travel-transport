@@ -337,6 +337,10 @@ services:
     # 상주 peak와 worker 여유를 둔 초기 한도; 실제 Opinet 수용은 별도 기록한다.
     mem_limit: 2560m
     memswap_limit: 2560m
+    # batch run worker가 이 컨테이너 안에서 돈다. 4코어 Odroid가 포화(2026-12-03 96.5%)일 때 한 location의 batch가
+    # 공용 daemon(schedule tick)·API 몫까지 먹지 않게 2코어로 묶는다. 비중(cpu_shares)은 기본(1024) 그대로다 —
+    # 공용 daemon·webserver가 2048이다(Manager `docs/cpu-weights.md`).
+    cpus: 2
     image: "${BACKEND_RUNTIME_IMAGE:-kor-travel-transport-backend:latest}"
     restart: unless-stopped
     network_mode: host
