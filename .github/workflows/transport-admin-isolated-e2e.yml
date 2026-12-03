@@ -53,6 +53,8 @@ jobs:
       E2E_MAP_WORKSPACE: "true"
       E2E_FUEL_STATISTICS: "true"
       E2E_MAP_CONTENT: "true"
+      # 실제 SDK/MapLibre 엔진을 자리표시자 키 빌드로 돌린다. VWorld 타일 요청은 spec이 page.route로 PNG를 돌려준다.
+      E2E_MAP_SDK: "true"
     steps:
       - uses: actions/checkout@v4
         with:
