@@ -43,7 +43,9 @@ for (const width of [375, 1440]) for (const entry of sample) {
       provider_id: entry.provider_id, expected_latitude: null, expected_longitude: null,
       expected_name: entry.name, expected_manual_revision: null,
       latitude: 34.2345, longitude: 127.1234 });
-    await expect(page.getByRole("complementary", { name: "선택 장소 상세" })).toContainText("관리자가 근거를 대조해 보정한");
+    // 위치 근거는 상세의 "장소 위치의 근거" 안내 popover에 있다.
+    await page.getByRole("complementary", { name: "선택 장소 상세" }).getByRole("button", { name: "장소 위치의 근거 안내", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "장소 위치의 근거" })).toContainText("관리자가 근거를 대조해 보정한");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }

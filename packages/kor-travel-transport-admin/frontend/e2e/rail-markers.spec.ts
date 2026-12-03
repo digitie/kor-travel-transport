@@ -16,8 +16,12 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel("비밀번호").fill(process.env.E2E_TRANSPORT_UI_PASSWORD!);
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
+  // 지도는 보이는 범위 안의 역만 마커로 그린다. 기본 720px 높이에서는 불광(북위 37.6)이 z7 첫 화면 밖이라 넉넉한 화면을 쓴다.
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.clock.install({ time: new Date(now) });
   await page.route("**://*.vworld.kr/**", (route) => route.abort());
+  // 도시철도 화면(/rail/metro)은 저장 역 목록을 한 번 읽어 모든 역을 지도에 놓는다.
+  await page.route("**/transport/rail/stations", (route) => route.fulfill({ json: { items: [place] } }));
   await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { items: [place] } }));
   await page.route("**/transport/rail/timetables?**", (route) => route.fulfill({ json: { generated_at: now, basis: "calendar", day_code: "8", items: [] } }));
 });
@@ -35,13 +39,13 @@ for (const width of [375, 1440]) for (const [changes, basis, label] of [
     requests.push(new URL(route.request().url()).searchParams.get("place_ids")!);
     return route.fulfill({ json: { generated_at: now, basis, items: [{ ...row, ...changes }] } });
   });
-  await page.goto("/rail");
-  await page.getByRole("checkbox", { name: /불광/ }).check();
+  await page.goto("/rail/metro");
   await waitForMap(page);
   const marker = page.locator(".transport-map-marker.rail_station");
   await expect(marker).toHaveAccessibleName("철도역 불광 3호선 상세 보기");
-  // Map 공용 마커 배지(maki "rail")만 그리고 이름·예정 시각 라벨은 붙이지 않는다.
-  await expect(marker.locator("[data-marker-icon=rail]")).toBeVisible();
+  // 역 마커는 노선 배지와 역 이름만 그리고 예정 시각·시간표 상태 라벨은 붙이지 않는다.
+  await expect(marker.locator(".rail-line-badge")).toHaveCount(1);
+  await expect(marker.locator(".rail-map-name")).toHaveText("불광");
   await expect(marker).not.toContainText(label);
   expect(requests).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -55,8 +59,7 @@ test("간결한 마커를 위해 다음 열차 API를 주기적으로 호출하�
   await page.route("**/transport/rail/departures?**", (route) => ++calls === 1
     ? route.fulfill({ json: { generated_at: now, basis: "calendar", items: [row] } })
     : route.fulfill({ status: 503, json: {} }));
-  await page.goto("/rail");
-  await page.getByRole("checkbox", { name: /불광/ }).check();
+  await page.goto("/rail/metro");
   await waitForMap(page);
   const marker = page.locator(".transport-map-marker.rail_station");
   await expect(marker).toHaveAccessibleName("철도역 불광 3호선 상세 보기");
@@ -71,8 +74,7 @@ test("목록에서 오래 머문 뒤 지도에 복귀하면 느린 새 응답을
   await page.route("**/transport/rail/departures?**", (route) => ++calls === 1
     ? route.fulfill({ json: { generated_at: now, basis: "calendar", items: [row] } })
     : new Promise<void>(() => {}));
-  await page.goto("/rail");
-  await page.getByRole("checkbox", { name: /불광/ }).check();
+  await page.goto("/rail/metro");
   await waitForMap(page);
   const marker = page.locator(".transport-map-marker.rail_station");
   await expect(marker).toHaveAccessibleName("철도역 불광 3호선 상세 보기");

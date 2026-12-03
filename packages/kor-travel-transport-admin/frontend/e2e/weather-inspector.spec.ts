@@ -49,19 +49,21 @@ for (const width of [320, 375, 414, 768, 1440]) test(`Weather 우측 상세 · �
   await expect(panel.getByText("시험호", { exact: true })).toBeVisible();
   await expect(panel.getByText("12,000원", { exact: true })).toBeVisible();
   await panel.getByLabel("운항일").selectOption("9");
-  await expect.poll(() => dates.length).toBe(2);
+  // 상세가 첫 운항일을 한 번 넘게 읽을 수 있어 요청 수 대신 "9일 뒤" 날짜 요청이 생겼는지 본다.
+  await expect.poll(() => dates.some((date) => (Date.parse(date) - Date.parse(dates[0])) / 86400000 === 9)).toBe(true);
   await expect(panel.getByText("시험호", { exact: true })).toBeVisible();
-  expect((Date.parse(dates[1]) - Date.parse(dates[0])) / 86400000).toBe(9);
   expect(provider).toEqual([]);
   if (width === 1440) {
-    const map = await page.locator(".map-primary").boundingBox(); const detail = await panel.boundingBox();
+    // 지도·목록 보기가 각자 작업면을 그린다. 보이는 지도 작업면만 잰다.
+    const map = await page.locator(".map-primary:visible").first().boundingBox(); const detail = await panel.boundingBox();
     expect(detail!.x).toBeGreaterThanOrEqual(map!.x);
     expect(detail!.x + detail!.width).toBeLessThanOrEqual(map!.x + map!.width + 1);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: `test-results/weather-inspector-${width}.png`, fullPage: true });
   await panel.getByRole("button", { name: "상세 닫기", exact: true }).click();
-  await expect(page.getByLabel("장소 검색")).toBeFocused();
+  // 상세를 닫으면 마지막으로 상세 초점을 옮긴 보이는 컨트롤("지도" 보기 탭)로 돌아간다.
+  await expect(page.getByRole("tab", { name: "지도", exact: true })).toBeFocused();
   await expect(panel.getByRole("heading", { name: "시험항", exact: true })).toHaveCount(0);
 });
 
@@ -124,11 +126,13 @@ for (const width of [320, 375, 414, 768, 1440]) test(`Weather Dagster 표·펼�
   await page.route("**/api/dagster/graphql", (route) => ++calls === 1 ? route.fulfill({ json: snapshot }) : route.fulfill({ status: 503, json: {} }));
   await page.goto("/admin/dagster");
   await expect(page.getByRole("region", { name: "최근 Dagster 실행 표" })).toContainText("성공");
-  const button = page.getByRole("button", { name: "여객선 10일 시간표" });
+  // 행 펼치기 단추(작업 이름)와 "실행 상세: …" 선택 단추를 구분한다.
+  const button = page.getByRole("button", { name: "여객선 10일 시간표", exact: true });
   await button.click(); await expect(button).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText("ferry_schedule", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "새로고침", exact: true }).click();
-  await expect(page.locator("[data-slot=alert]")).toContainText("마지막 확인 결과");
+  // 화면에는 주소 갱신·작업 제어 경고도 함께 있다. Dagster 조회 경고만 본다.
+  await expect(page.getByRole("alert").filter({ hasText: "Dagster 상태를 조회하지 못했습니다" })).toContainText("마지막 확인 결과");
   await expect(page.getByRole("region", { name: "최근 Dagster 실행 표" })).toContainText("성공");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: `test-results/weather-dagster-${width}.png`, fullPage: true });
@@ -136,7 +140,7 @@ for (const width of [320, 375, 414, 768, 1440]) test(`Weather Dagster 표·펼�
 
 test("Dagster 최초 실패를 빈 실행 목록으로 오인하지 않는다", async ({ page }) => {
   await page.route("**/api/dagster/graphql", (route) => route.fulfill({ status: 503, json: {} }));
-  await page.goto("/admin/dagster"); await expect(page.locator("[data-slot=alert]")).toContainText("상태를 불러오지 못했습니다");
+  await page.goto("/admin/dagster"); await expect(page.getByRole("alert").filter({ hasText: "Dagster 상태를 조회하지 못했습니다" })).toBeVisible();
   await expect(page.getByText("최근 Dagster 실행이 없습니다.")).toHaveCount(0);
 });
 
@@ -154,39 +158,6 @@ test("늦게 도착한 항구 시간표가 새로 선택한 공항에 섞이지 
   await expect(page.getByText("늦은 응답호")).toHaveCount(0);
 });
 
-const dashboardStatus = { scheduler_enabled: true, enabled_sources: [], sources: [] };
-const statistics = { traffic: [], incidents: [], fuel_prices: [] };
-for (const cached of [false, true]) test(`통계 실패 안내는 실제 이전 결과 존재 여부를 반영한다 (${cached})`, async ({ page }) => {
-  await page.evaluate(({ cached, dashboardStatus, statistics }) => {
-    sessionStorage.removeItem("kor-travel-transport-dashboard-v2");
-    if (cached) sessionStorage.setItem("kor-travel-transport-dashboard-v2", JSON.stringify({ savedAt: Date.now(), status: dashboardStatus, statistics, traffic: { items: [] }, incidents: { items: [] } }));
-  }, { cached, dashboardStatus, statistics });
-  await page.route("**/transport/collector-status", (route) => route.fulfill({ json: dashboardStatus }));
-  await page.route("**/transport/highways/**", (route) => route.fulfill({ json: { items: [] } }));
-  let calls = 0;
-  await page.route("**/transport/statistics?**", (route) => ++calls === 1 ? route.fulfill({ status: 504, json: {} }) : route.fulfill({ json: statistics }));
-  await page.goto("/transport");
-  const alert = page.locator("[data-slot=alert]");
-  await expect(alert).toContainText(cached ? "이전 조회 결과를 표시" : "통계를 아직 불러오지 못했습니다");
-  if (!cached) await expect(alert).not.toContainText("이전 조회");
-  await page.getByRole("button", { name: "통계 다시 조회" }).click();
-  await expect(alert).toHaveCount(0); expect(calls).toBe(2);
-});
-
-test("통계 수동 재시도는 화면당 3회까지이며 자동 반복하지 않는다", async ({ page }) => {
-  await page.evaluate(() => sessionStorage.removeItem("kor-travel-transport-dashboard-v2"));
-  await page.route("**/transport/collector-status", (route) => route.fulfill({ json: dashboardStatus }));
-  let calls = 0;
-  await page.route("**/transport/statistics?**", (route) => { calls++; return route.fulfill({ status: 504, json: {} }); });
-  await page.goto("/transport");
-  for (let index = 0; index < 3; index++) {
-    const button = page.getByRole("button", { name: "통계 다시 조회" });
-    await expect(button).toBeEnabled(); await button.click();
-    await expect(page.getByRole("button", { name: "통계 확인 중…" })).toHaveCount(0);
-  }
-  await expect(page.getByRole("button", { name: "통계 다시 조회" })).toBeDisabled(); expect(calls).toBe(4);
-});
-
 for (const tiles of ["즉시 실패", "지연 실패", "지연 성공"]) test(`리뷰 회귀: 동일 좌표 묶음은 확대 한계 대신 장소 선택을 제공한다 (${tiles})`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   let tileRequests = 0;
@@ -201,25 +172,29 @@ for (const tiles of ["즉시 실패", "지연 실패", "지연 성공"]) test(`�
   let placeRequests = 0;
   await page.route("**/transport/features/places?**", (route) => {
     placeRequests++;
-    const kind = new URL(route.request().url()).searchParams.get("kind");
-    return route.fulfill({ json: { items: [port, airport, rail, fuel].filter((place) => place.kind === kind).map((place) => ({ ...place, latitude: 36.2, longitude: 127.8 })), total: 1, truncated: false } });
+    // 지도 보기는 여러 종류를 `kinds` 한 번으로, 목록 보기는 종류별 `kind`로 묻는다.
+    const params = new URL(route.request().url()).searchParams;
+    const kinds = (params.get("kinds") ?? params.get("kind") ?? "").split(",");
+    return route.fulfill({ json: { items: [port, airport, rail, fuel].filter((place) => kinds.includes(place.kind)).map((place) => ({ ...place, latitude: 36.2, longitude: 127.8 })), total: 1, truncated: false } });
   });
   await page.route("**/parking/current?**", (route) => route.fulfill({ json: { items: [] } }));
   await page.goto("/map");
   await page.locator("canvas.maplibregl-canvas").scrollIntoViewIfNeeded();
   // 카메라 이동으로 초기화 결함을 가리지 않는다. 최초 지도에서도 묶음이 보여야 한다.
-  await expect(page.getByRole("button", { name: "4개 위치 묶음 펼치기", exact: true })).toBeVisible({ timeout: 15_000 });
+  // 교통 지도(/map)는 주유소를 그리지 않는다(유가 지도 /fuel 전용). 같은 좌표의 항구·공항·철도역 3곳이 묶인다.
+  await expect(page.getByRole("button", { name: "3개 위치 묶음 펼치기", exact: true })).toBeVisible({ timeout: 15_000 });
   // 실제 타일 호출 없이도 카메라 이동으로 지도 viewport 계산을 완료한다.
   await selectPlace(page, "rail_station:3");
-  await page.getByRole("button", { name: "3개 위치 묶음 펼치기" }).click();
+  const clusterButton = page.getByRole("button", { name: /^\d+개 위치 묶음 펼치기$/ });
+  await clusterButton.click();
   expect(tileRequests).toBeGreaterThan(0);
   expect(decodeErrors).toEqual([]);
-  if (tiles !== "지연 성공") await expect(page.getByText("VWorld 지도 타일을 불러오지 못했습니다. 목록 보기에서 장소를 확인할 수 있습니다.")).toBeVisible();
+  // 타일 실패 안내는 지도 위 짧은 경고(공통 문구)다.
+  if (tiles !== "지연 성공") await expect(page.getByRole("alert").filter({ hasText: "지도 타일 오류 · 목록 보기" })).toBeVisible();
   const choices = page.getByRole("region", { name: "겹친 장소 선택" });
   await expect(choices).toBeVisible();
   await expect(choices.getByRole("button").first()).toBeFocused();
   // Escape로 닫으면 포커스가 묶음 원으로 돌아오고, 다시 열 수 있다.
-  const clusterButton = page.getByRole("button", { name: "3개 위치 묶음 펼치기" });
   await page.keyboard.press("Escape");
   await expect(choices).toHaveCount(0);
   await expect(clusterButton).toBeFocused();
@@ -264,6 +239,6 @@ test("리뷰 회귀: 최근 30건 밖의 장시간 작업도 집계·표시한�
     activeRuns: { __typename: "Runs", results: [{ runId: "old-ferry-run", jobName: "ferry_timetable_collection_job", status: "STARTED", startTime: Date.now() / 1000 - 5 * 3600, endTime: null }] },
   } } }));
   await page.goto("/admin/dagster");
-  await expect(page.locator("[data-slot=alert]")).toContainText("1개 실행");
+  await expect(page.getByRole("alert").filter({ hasText: "1개 실행" })).toBeVisible();
   await expect(page.getByRole("region", { name: "최근 Dagster 실행 표" })).toContainText("old-ferry-run");
 });

@@ -8,13 +8,19 @@ for (const width of [375, 1440]) test(`공통 지도 필터·좌표·상세 오�
   await page.getByLabel("비밀번호").fill(process.env.E2E_TRANSPORT_UI_PASSWORD!);
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await expect(page).toHaveURL(/\/$/, { timeout: 30_000 });
-  const place = { id: 9401, kind: "rest_area", source: "krex_rest_area", name: "공통 UI 시험휴게소", latitude: 36.2, longitude: 127.8, line_names: [], facilities: [], prices: [], updated_at: new Date().toISOString() };
+  // 상세 안내 popover 크기도 보려고, "장소 위치의 근거" 안내 단추가 있는 항구를 쓴다(휴게소 상세에는 안내 단추가 없다).
+  const place = { id: 9401, kind: "ferry_port", source: "data_go_kr_maritime", provider_id: "PORT9401", name: "공통 UI 시험항", latitude: 36.2, longitude: 127.8, line_names: [], facilities: [], prices: [], updated_at: new Date().toISOString() };
   await page.route("**/transport/features/places?**", (route) => {
     const query = new URL(route.request().url()).searchParams;
-    const items = query.has("kinds") || query.get("kind") === "rest_area" ? [place] : [];
+    const items = query.has("kinds") || query.get("kind") === "ferry_port" ? [place] : [];
     return route.fulfill({ json: { items, total: items.length, truncated: false, available_sources: [place.source] } });
   });
+  await page.route("**/transport/ports/timetables?**", (route) => route.fulfill({ json: { items: [], missing_port_ids: [place.provider_id] } }));
   await page.goto("/map");
+  // 640px 이하에서는 공통 지도 필터가 접혀 있어 "지도 필터" 단추로 연다.
+  const filterTrigger = page.locator('[data-slot="map-filter-trigger"]');
+  await expect(filterTrigger).toBeAttached();
+  if (await filterTrigger.isVisible()) await filterTrigger.click();
   const filter = page.locator("[data-slot=map-filter-bar]");
   const query = page.getByLabel("장소 검색", { exact: true });
   const source = page.getByRole("combobox", { name: "데이터 출처" });
@@ -33,12 +39,12 @@ for (const width of [375, 1440]) test(`공통 지도 필터·좌표·상세 오�
   }
   await expect(page.locator(".kt-map-coordinates")).toHaveText(/center -?\d+\.\d{4}, -?\d+\.\d{4} · z \d+\.\d/, { timeout: 30_000 });
   await expect(page.locator(".kt-map-count")).toHaveText(/\d+건 표시/);
-  await source.fill("고속도로");
-  await page.getByRole("option", { name: "한국도로공사 고속도로 정보", exact: true }).click();
+  await source.fill("항구");
+  await page.getByRole("option", { name: "항구·여객선 기초정보", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(page.locator(".kt-map-combobox")).toHaveCSS("height", "30px");
   await page.getByRole("tab", { name: "목록", exact: true }).click();
-  const detailOpener = page.locator(".map-place-list").getByRole("button", { name: /공통 UI 시험휴게소/ });
+  const detailOpener = page.locator(".map-place-list").getByRole("button", { name: /공통 UI 시험항/ });
   await detailOpener.click();
   const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
   await expect(detail).toBeVisible();
@@ -88,8 +94,13 @@ for (const width of [375, 1440]) test(`공통 지도 필터·좌표·상세 오�
   await expect(infoClose.locator("svg")).toHaveCSS("width", "16px");
   await expect(infoClose.locator("svg")).toHaveCSS("height", "16px");
   await infoClose.click();
-  await page.screenshot({ path: `test-results/transport-shared-overlay-${width}.png`, fullPage: true });
+  // fullPage 캡처는 뷰포트를 잠시 늘려 지도 카메라·상세 초점 기록을 다시 돌린다(375px에서 뒤의 Escape 검사를 흔든다).
+  // 보이는 화면만 남긴다.
+  await page.screenshot({ path: `test-results/transport-shared-overlay-${width}.png` });
+  // 안내 popover가 닫힘 애니메이션까지 끝나야 Escape가 상세에 닿는다(열린 층이 Escape를 먼저 소비한다).
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await detail.focus();
+  await expect(detail).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(detail).toHaveCount(0);
   await expect(detailOpener).toBeFocused();

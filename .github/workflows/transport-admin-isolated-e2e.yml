@@ -1,0 +1,103 @@
+name: Transport admin isolated E2E
+
+# 응답을 page.route로 모의하는 격리 회귀(playwright.config.ts, LIVE_SPECS 제외)를 PR마다 돌린다.
+# 운영에 닿지 않는다: 화면은 이 runner의 `next start`(127.0.0.1)만 열고, playwright.config.ts가 loopback이 아닌
+# E2E_BASE_URL을 거부하며, 서버 쪽 BFF upstream은 모두 닫힌 loopback 포트(127.0.0.1:9)로 둔다. 비밀값은 쓰지 않는다.
+# 배포 수용(live) 검사는 transport-admin-live-e2e.yml(workflow_dispatch)이 따로 맡는다.
+on:
+  pull_request:
+    paths:
+      - "packages/kor-travel-transport-admin/frontend/**"
+      # 관리 UI가 file: 의존으로 번들하는 공항 주차장 UI(@kor-travel/parking-ui)
+      - "frontend/src/**"
+      - ".github/workflows/transport-admin-isolated-e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/kor-travel-transport-admin/frontend/**"
+      - "frontend/src/**"
+      - ".github/workflows/transport-admin-isolated-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transport-admin-isolated-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-e2e:
+    name: isolated-e2e (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: packages/kor-travel-transport-admin/frontend
+    env:
+      E2E_BASE_URL: http://127.0.0.1:12305
+      # CI 전용 더미 로그인. 운영 암호가 아니며 이 runner의 next start에만 쓴다.
+      TRANSPORT_UI_PASSWORD: isolated-e2e-only
+      E2E_TRANSPORT_UI_PASSWORD: isolated-e2e-only
+      TRANSPORT_UI_SESSION_SECRET: isolated-e2e-session-secret-not-for-production
+      TRANSPORT_UI_PUBLIC_ORIGIN: http://127.0.0.1:12305
+      # 모의하지 않은 BFF 호출은 닫힌 loopback 포트에서 즉시 실패한다(운영·외부 backend로 나가지 않음).
+      TRANSPORT_API_INTERNAL_URL: http://127.0.0.1:9
+      TRANSPORT_DAGSTER_INTERNAL_URL: http://127.0.0.1:9
+      FUEL_REFRESH_INTERNAL_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.1"
+          cache: npm
+          cache-dependency-path: packages/kor-travel-transport-admin/frontend/package-lock.json
+      - run: |
+          npm install --global npm@12.0.1
+          npm ci --engine-strict
+      - name: Resolve Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: browser-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Install Chromium system dependencies
+        if: steps.browser-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+      # 격리 지도 spec은 실제 SDK 엔진으로 마커를 그린다. 키가 비면 `missing-api-key` 대체 화면이 되어 마커가 없다.
+      # 자리표시자 키(운영 키 아님)로 빌드하고, 타일 요청은 spec이 page.route로 막거나 모의한다.
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_VWORLD_API_KEY: transport-layout-local-fixture
+      - name: Start admin frontend on loopback
+        run: |
+          nohup npm run start > next-start.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null "$E2E_BASE_URL/login"; then exit 0; fi
+            sleep 1
+          done
+          cat next-start.log
+          exit 1
+      - name: Isolated E2E (loopback only)
+        run: npm run test:e2e -- --workers 2 --shard ${{ matrix.shard }}/3
+      - if: failure()
+        run: tail -n 200 next-start.log
+      # 모의 응답·CI 더미 암호만 담긴다(운영 자격증명 없음).
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: transport-admin-isolated-e2e-${{ matrix.shard }}
+          path: packages/kor-travel-transport-admin/frontend/test-results/
+          retention-days: 3
