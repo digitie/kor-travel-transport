@@ -611,7 +611,10 @@
   --color-tone-critical-bg: var(--warning-tint); --color-tone-warning-bg: var(--warning-tint); --color-tone-warning-ink: var(--warning);
   --color-tone-busy-bg: var(--surface-subtle); --color-tone-stable-bg: var(--success-tint);
   --color-tone-critical-solid: var(--danger); --color-tone-warning-solid: var(--warning); --color-tone-stable-solid: var(--success);
-  min-width: 0; display: grid; gap: .75rem; font-size: var(--text-sm);
+  /* 한 열 grid의 암묵 트랙(auto)은 과거조회·일별 흐름 ECharts의 넓은 내용 폭(1792px·4배 축)을 따라 늘어나 문서 전체를 넓혔다
+     (320px에서 1842px). 트랙을 minmax(0, 1fr)로 고정해 차트는 자기 스크롤 칸 안에서만 넓다. 차트를 내렸다 다시 그리는 로딩 중에도
+     폭이 그대로라 필터 막대가 두 줄로 접혔다 펴지며 날짜 단추·달력이 움직이지 않는다. */
+  min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; font-size: var(--text-sm);
 }
 .parking-admin .page-shell { width: 100%; min-width: 0; margin: 0; }
 .parking-admin .status-header { padding: 0 0 .5rem; gap: .5rem; }
@@ -806,6 +809,11 @@
 .parking-admin [data-slot="tabs-list"] { height: auto; }
 .fuel-stat-filters select, .fuel-stat-filters .fuel-stat-refresh { min-height: 44px; }
 .fuel-long-trend-table [data-slot="pager"] button { min-height: 44px; }
+/* 공통 map-controls.css(@kor-travel/ui 0.2.8)는 coarse 포인터에서 combobox만 44px로 키우고 칩 해제 단추는 24px로 둔다.
+   공통 패키지가 고칠 때까지 여기서 해제 단추를 44px로 키우고, 칩·combobox가 그 높이를 담도록 고정 높이를 푼다. */
+.kt-map-workspace .kt-map-combobox { height: auto; padding-block: 0; }
+.kt-map-workspace .kt-map-combobox [data-slot="combobox-chip"] { height: auto; }
+.kt-map-workspace .kt-map-combobox [data-slot="combobox-chip-remove"] { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 48rem) {
 .parking-admin .fee-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -814,9 +822,12 @@
 .parking-admin .detail-card { padding: .5rem; }
 .parking-admin .detail-card strong { font-size: var(--text-sm); }
 }
-@media (max-width: 24rem) {
+/* 입차·출차 datetime-local은 고유 최소 폭(약 228px, Chromium·Firefox)이 있어 두 칸이 나란히 들어갈 폭(약 576px)보다 좁으면 한 칸씩 쌓는다
+   (414px에서 오른쪽 칸이 문서를 441px로 넓혔다). 입력은 칸 폭을 넘지 않는다. */
+@media (max-width: 36rem) {
 .parking-admin .fee-form { grid-template-columns: minmax(0, 1fr); }
 }
+.parking-admin .fee-form .field > .input { min-width: 0; max-width: 100%; }
 @media (max-width: 42rem) {
 .rail-timetable-page .journey-data-grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -951,9 +962,25 @@
 /* lg 미만: 작업면 위아래로 지도 밖 영역이 남게 해 터치 스크롤이 지도 이동에 갇히지 않게 한다. */
 @media (max-width: 1023px) { .map-workbench { block-size: max(22rem, calc(100dvh - 8rem)); } }
 /* 명시 확장: 작업면이 화면 전체를 쓰고 페이지 헤더를 숨긴다. Escape·원래 화면으로 버튼은 공용 작업면이 처리한다. */
-.map-workbench:has([data-slot="map-workspace"][data-expanded="true"]) { position: fixed; inset: 0; z-index: 40; block-size: 100dvh; padding: .25rem; background: var(--surface-page); }
+.map-workbench:has([data-slot="map-workspace"][data-expanded="true"]) { block-size: 100dvh; flex-shrink: 0; padding: .25rem; background: var(--surface-page); }
+/* 문서 흐름으로 돌아온 확장 작업면(아래 anchor 규칙)이 여정 화면의 고정 높이 칸에 눌려 줄지 않게 칸이 작업면 높이를 따른다. */
+.map-route > .map-route-primary:has([data-slot="map-workspace"][data-expanded="true"]) { flex: 0 0 auto; block-size: auto; }
 html:has([data-slot="map-workspace"][data-expanded="true"]) [data-slot="admin-shell-header"] { display: none; }
-html:has([data-slot="map-workspace"][data-expanded="true"]) { overflow: hidden; }
+/* 고정 레이어·스크롤 잠금은 작업면 밖 구획(시간표·비교 등)을 가리키는 anchor를 따라가지 않았을 때만 건다. 필터 패널의
+   "시간표 보기"·"비교" 링크를 누르면 :target이 작업면 밖이 되어 작업면이 같은 높이로 문서 흐름에 돌아오고, 브라우저가
+   대상까지 스크롤한다. 대상의 "지도 작업면으로"(#…-map, .map-route-primary)를 누르면 다시 고정된다. 확장 상태는 유지한다. */
+html:not(:has(:target:not(.map-route-primary, .map-route-primary *, #main-content))) .map-workbench:has([data-slot="map-workspace"][data-expanded="true"]) { position: fixed; inset: 0; z-index: 40; }
+/* 확장 작업면이 글자 크기 기준으로 낮으면(320×568 + 글자 200% 등) 좌표·건수 줄이 지도 높이를 먹어 유가 요약·상세의 갱신 상태가
+   지도 아래 경계에서 잘린다. 컨테이너 질의의 rem은 루트 글자 크기를 따르므로 글자를 키울수록 일찍 접힌다.
+   읽기 줄은 화면에서만 숨기고(role=status 건수 안내는 낭독기에 남긴다) 지도에 높이를 돌려준다. */
+.map-workbench:has([data-slot="map-workspace"][data-expanded="true"]) [data-slot="map-workspace"] { container: kt-expanded-workspace / size; }
+@container kt-expanded-workspace (max-height: 20rem) {
+  .kt-map-readout { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* 문서 흐름에서도 고정 레이어와 같은 폭을 쓰도록 공용 셸 본문(main px-6)의 좌우 여백을 넘어선다 — 폭이 줄면 필터가 더 접혀
+   지도 높이가 달라진다. */
+html:has(:target:not(.map-route-primary, .map-route-primary *, #main-content)) .map-workbench:has([data-slot="map-workspace"][data-expanded="true"]) { margin-inline: -1.5rem; }
+html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not(.map-route-primary, .map-route-primary *, #main-content))) { overflow: hidden; }
 
 /* Dedicated public fuel instance: map controls only, no admin shell or page chrome. */
 .public-fuel-surface { position: relative; height: 100dvh; min-height: 0; overflow: hidden; }

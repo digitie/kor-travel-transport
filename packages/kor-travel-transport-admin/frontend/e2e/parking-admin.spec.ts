@@ -43,16 +43,12 @@ async function expectCanvasChart(chart: Locator) {
   expect(box.width).toBeGreaterThan(100); expect(box.height).toBeGreaterThan(100);
 }
 const visibleHeatmap = (page: Page) => page.getByRole("region", { name: "시간대별 잔여면 히트맵", exact: true });
-// 알려진 UI 결함(2026-12-03 격리 실행): 관리자 /parking의 과거조회·일별 흐름 4배 축에서 차트 폭이 page-shell·탭·지도 필터 막대까지
-// 늘린다(320px 과거조회 문서 폭 1842px, 414px 4배 축 4770px). 공개 앱 /history 320px는 넘침 0 — 관리자 쪽 .parking-admin 배치가 넓은
-// 차트를 가두지 못한다. 폭이 커진 동안 필터 막대가 한 줄이 됐다가 이력 로딩 중(차트 unmount) 두 줄로 접혀 날짜 단추·달력이 40px 내려간다.
-const WIDE_CHART_OVERFLOW = "관리자 /parking 과거조회 차트가 문서 폭을 넓힘(320px에서 1842px) — 위 주석";
+// 관리자 /parking의 과거조회·일별 흐름 4배 축 차트는 자기 스크롤 칸 안에서만 넓다(.parking-admin 한 열 트랙 minmax(0, 1fr)).
+// 예전에는 문서 폭을 넓혀(320px 1842px) 이력 로딩 중 필터 막대가 접히며 날짜 단추·달력이 움직였다 — 아래 달력 두 시험이 지킨다.
 test.beforeEach(() => { test.skip(process.env.E2E_PARKING_ADMIN !== "true", "격리 주차장 fixture 실행"); });
 
 for (const width of [320, 375, 414, 768, 1440]) test(`주차장 네 뷰·분석 네 탭·상태 보존 ${width}px`, async ({ page }) => {
-  // 알려진 UI 결함(2026-12-03, Chromium·Firefox): 414px 요금계산은 입차·출차 datetime-local 두 칸이 한 줄에 놓이고 오른쪽 칸(x=213, 폭 228px)이
-  // 문서를 441px로 넓힌다. 320·375·768·1440px는 넘치지 않는다.
-  test.fixme(width === 414, "414px 요금계산 입차/출차 입력이 화면 밖으로 27px 넘침(문서 폭 441px)");
+  // 414px 요금계산 입차·출차 datetime-local(고유 최소 폭 약 228px)은 한 칸씩 쌓여 문서를 넓히지 않는다(예전 441px).
   await page.setViewportSize({ width, height: 900 });
   const { requests, fees } = await fixture(page);
   await page.goto("/parking?airport=GMP&lot=2");
@@ -144,7 +140,6 @@ for (const width of [375, 1440]) test(`실패·빈 자료·실제 0과 요금 �
 });
 
 test("375px 달력 Portal·범위·자동 집계 간격·Escape·200% 글자", async ({ page }) => {
-  test.fixme(true, `${WIDE_CHART_OVERFLOW}: 달력 표시 중 documentWidth 1842 > 320`);
   await page.clock.install({ time: new Date("2026-10-25T02:00:00Z") });
   const { historyQueries } = await fixture(page);
   const parking = page.getByRole("region", { name: "공항 주차장", exact: true });
@@ -192,7 +187,6 @@ test("375px 달력 Portal·범위·자동 집계 간격·Escape·200% 글자", a
 });
 
 test("375px 달력 빠른 날짜 연속 선택은 응답 지연과 관계없이 범위를 유지한다", async ({ page }) => {
-  test.fixme(true, `${WIDE_CHART_OVERFLOW}: 800ms 지연 중 필터 막대가 두 줄로 접혀 달력이 40px 내려가고, 이전 좌표의 21일 대신 14일을 눌러 범위가 2026-10-14 ~ 2026-10-20이 된다`);
   await page.clock.install({ time: new Date("2026-10-25T02:00:00Z") });
   await page.setViewportSize({ width: 375, height: 812 });
   const state: FixtureState = {}; const { historyQueries } = await fixture(page, state);
