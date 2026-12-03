@@ -203,7 +203,9 @@ function HistoryDatePicker({ setReservedResultsHeight, resultsRef, triggerRef, r
           <PopoverTrigger ref={triggerRef} className="button secondary" type="button">
             {formatRangeLabel(range)}
           </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
+          {/* 터치 달력(44px 칸 × 7 = 308px)은 320px 화면 끝에 닿는다. 여백 없이 붙이면 위치를 기기 픽셀로 반올림하며(DPR 2.625)
+              오른쪽이 320.19px로 0.19px 넘친다. 가장자리 4px 여백을 둔다. */}
+          <PopoverContent className="w-auto p-0" align="start" collisionPadding={4}>
             <PopoverTitle className="sr-only">조회할 날짜 범위 선택</PopoverTitle>
             <Calendar
               mode="range"

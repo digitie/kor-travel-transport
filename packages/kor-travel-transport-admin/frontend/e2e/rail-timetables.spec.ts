@@ -41,6 +41,11 @@ for (const width of [375, 1440]) test(`범위 밖 원본 좌표 역도 검색·�
   await page.locator(".map-place-list").getByRole("button", { name: /용유/ }).click();
   await expect(page.getByRole("region", { name: "용유 역 정보" }).first()).toBeVisible();
   await expect.poll(() => timetables).toBeGreaterThan(0);
+  // 지도 상세와 아래 시간표 구획은 같은 역을 그리지만 조회는 한 번만 한다(60초 자동 새로고침 타이머도 하나).
+  const regions = page.getByRole("region", { name: "용유 역 정보" });
+  await expect(regions).toHaveCount(2);
+  for (const region of await regions.all()) await expect(region).toHaveAttribute("aria-busy", "false");
+  expect(timetables).toBe(1);
   // 목록 보기에서는 지도 canvas를 내린다. 지도 보기로 돌아가면 엔진이 다시 그린다.
   await page.getByRole("tab", { name: "지도", exact: true }).click();
   await expect(page.locator("canvas.maplibregl-canvas")).toBeVisible({ timeout: 15_000 });
