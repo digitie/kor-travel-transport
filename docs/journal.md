@@ -1,3 +1,17 @@
+## 2026-12-03 — 지도 휴게소는 마지막 성공 수집 세대만(옛 자연키 `이름::::` 중복 제거)
+
+- 증상: 필드 이름 변경 사고(아래 12-02) 수정 배포 뒤 공개 `GET /v1/transport/features/places?kind=rest_area`가 430행을 돌려줬다
+  (2026-12-03 운영 실측). 215곳이 두 번씩 — 옛 키 `이름::::`(노선·방향·시설 없음)과 새 키 `이름::노선::방향`이 같은 좌표에 겹쳤다.
+  지도·목록 읽기에는 휴게소 현재 집합 조건이 없어 표에 남은 옛 행이 3일이 아니라 **영구히** 보일 상태였다(Map용 export만
+  `CURRENT_SET_WINDOW` 3일 겹침 창을 쓴다).
+- 수정: `place_map_reads.current_rest_area_conditions()` — 지도·목록·요약(셀) 경로의 휴게소를 `last_seen_at ==
+  transport_collection_states.last_success_at`(원천 `krex_rest_area`)인 행으로 제한한다. 전국주차장 `current_parking_conditions`와 같은 규칙.
+  Map export(3일 창)와 옛 행 데이터는 바꾸지 않는다. 장소 캐시는 상태 표 digest를 이미 본다.
+- 시험: `test_journey_api`에 옛 키 행이 목록·셀 총계에 안 나오는 경우를 더하고, 휴게소 fixture를 실제 원천·상태 행으로 심었다.
+  PostgreSQL 18 컨테이너에서 장소·export 관련 8개 파일 205 passed(1건은 하니스가 `deploy/`를 복사하지 않아 난 무관한 실패).
+- 계기: transport admin live E2E 실패 조사. `map-combobox.spec.ts:7` 휴게소 시험 실패 자체는 응답을 모의하므로 중복과 무관했다
+  (닫기 버튼 이름이 `상세 닫기`로 바뀐 낡은 spec).
+
 ## 2026-12-02 — 비행편 조회를 python-krairport-api로만(인천 자체 파서 제거)
 
 - 소유자 결정: 비행편은 자체 HTTP·파서 없이 krairport로만. KAC는 이미 `client.kac.flight_status()`였고, 인천은

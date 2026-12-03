@@ -1,3 +1,8 @@
+## 현재 상태 — 2026-12-03 지도 휴게소 중복(옛 키) 제거
+
+- 지도·목록 휴게소를 마지막 성공 수집 세대만으로 제한(`claude/rest-area-map-current-set`). 운영 공개 지도는 지금 430행(215곳 중복).
+- 다음 한 작업: CI → 머지 → backend 배포 → `GET /v1/transport/features/places?kind=rest_area&limit=900`의 `total`이 215인지 확인.
+
 ## 현재 상태 — 2026-12-02 공항 주차 해석을 python-krairport-api로
 
 - `refactor/parking-via-krairport` PR #330 열림(머지·배포 안 함). python-krairport-api main `debdd64`(#18 머지 포함)에 핀.

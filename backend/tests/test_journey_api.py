@@ -24,6 +24,10 @@ def test_map_incidents_use_latest_saved_observation_and_rest_areas_remain_visibl
                     longitude=longitude, latitude=37 if longitude is not None else None))
             session.add(RestAreaReference(source="krex_rest_area", identity_key="rest-one", name="시험휴게소",
                 route_name="경부고속도로", longitude=127, latitude=37, first_seen_at=now, last_seen_at=now))
+            # 자연키가 바뀌기 전 옛 행(`이름::::`)은 표에 남아도 마지막 성공 수집에서 보지 않았으므로 지도에 겹쳐 나오지 않는다.
+            session.add(RestAreaReference(source="krex_rest_area", identity_key="시험휴게소::::", name="시험휴게소",
+                longitude=127, latitude=37, first_seen_at=now - timedelta(days=40), last_seen_at=now - timedelta(hours=6)))
+            session.add(TransportCollectionState(source="krex_rest_area", last_started_at=now, last_success_at=now, updated_at=now))
             await session.commit()
     asyncio.run(seed())
     path = "/v1/transport/features/places"
@@ -50,6 +54,9 @@ def test_map_incidents_use_latest_saved_observation_and_rest_areas_remain_visibl
     rest = client.get(path, params={"kind": "rest_area", "query": "경부"}).json()
     assert rest["total"] == 1
     assert rest["items"][0]["name"] == "시험휴게소"
+    by_name = client.get(path, params={"kind": "rest_area", "query": "시험휴게소", "include_unlocated": True}).json()
+    assert [(row["name"], row["line_names"]) for row in by_name["items"]] == [("시험휴게소", ["경부고속도로"])]
+    assert by_name["total"] == 1
 
 
 def test_unchanged_incident_reobservation_preserves_history_and_map_visibility(client):

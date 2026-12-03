@@ -21,6 +21,7 @@ async def seed_places(session, count=3, raw=None):
         TransportCollectionState,
     )
     from app.public_parking_routes import SOURCE
+    from app.services.rest_area_collection import REST_AREA_SOURCE
     from sqlalchemy import insert
     now = now_utc()
     raw = raw if raw is not None else {"unused": "폐기할 원문" * 1500, "환승역 여부": " 가능 ",
@@ -36,7 +37,8 @@ async def seed_places(session, count=3, raw=None):
                          location_source="admin_manual", location_point_count=1) for i in range(count)]),
         (BusTerminalReference, [dict(common, terminal_id=f"terminal-{i}", terminal_name=f"터미널-{i}",
                                     service_type="express", city_name="도시", location_source="admin_manual") for i in range(count)]),
-        (RestAreaReference, [dict(common, identity_key=f"rest-{i}", name=f"휴게소-{i}",
+        # 지도는 휴게소 현재 세대(마지막 성공 수집에서 본 행)만 낸다 — 실제 원천·상태 행으로 심는다.
+        (RestAreaReference, [dict(common, source=REST_AREA_SOURCE, identity_key=f"rest-{i}", name=f"휴게소-{i}",
                                  route_name="노선", has_gas_station=True) for i in range(count)]),
         (PublicParkingLot, [{"source": SOURCE, "source_key": f"parking-{i}", "provider_id": f"공영-{i}",
                                 "name": f"주차장-{i}", "longitude": 127.2, "latitude": 37.6, "capacity": 100,
@@ -49,6 +51,7 @@ async def seed_places(session, count=3, raw=None):
     ]:
         await session.execute(insert(model), values)
     session.add(TransportCollectionState(source=SOURCE, last_success_at=now, updated_at=now))
+    session.add(TransportCollectionState(source=REST_AREA_SOURCE, last_success_at=now, updated_at=now))
 
 
 def test_timing_counts_sql_and_uses_only_template(client):
