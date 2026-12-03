@@ -479,7 +479,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     : current && hasCoordinates(current) ? { center: [current.longitude, current.latitude], zoom: Math.max(zoom, 11), id: `${keyOf(current)}:${cameraRequest}:${focusRevision}` } : undefined,
   [current, clusterCamera, cameraRequest, focusRevision]); // eslint-disable-line react-hooks/exhaustive-deps
   const focusFilters = () => { if (queryInput.current?.getClientRects().length) queryInput.current.focus({ preventScroll: true }); else focusMapControl(); };
-  const closeDetail = () => { setSelected(null); requestAnimationFrame(() => { if (canRestoreFocus(detailOpener.current)) detailOpener.current.focus({ preventScroll: true }); else focusFilters(); }); };
+  const closeDetail = () => { setSelected(null); requestAnimationFrame(() => restoreDetailFocus(detailOpener.current, workspace.current, focusFilters)); };
   return { workspace, embedded, detail, detailOpener, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, setMapUnavailableMessage, basemap, moved, camera, setClusterPlaces, setClusterCamera, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, mapUnavailableMessage, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying };
 }
 
@@ -516,6 +516,30 @@ function useMapDetailFocus({
   };
 
   return { detail, detailOpener, mapDetail, listDetail, dismissEmbeddedDetail };
+}
+
+/**
+ * 상세를 닫은 뒤 상세를 연 목록 행으로 초점을 돌린다. 유가 목록은 선택이 풀리면 지도 범위 재조회로 목록을 다시 그려
+ * 초점을 준 행 DOM을 곧바로 지운다 — 그때 초점이 body로 빠졌다(2026-12-03 격리 E2E, focusin 행 → 행 제거 → body).
+ * 2초 동안 초점이 body로 떨어지면 같은 장소(data-place-key)의 새 행을 다시 잡는다. 사용자가 다른 곳으로 옮겼으면 두지 않는다.
+ */
+function restoreDetailFocus(opener: HTMLElement | null, root: HTMLElement | null, fallback: () => void) {
+  // 타입 가드가 거짓 쪽에서 opener를 null로 좁히므로 키를 먼저 읽는다.
+  const key = opener?.dataset.placeKey;
+  const find = () => key && root ? root.querySelector<HTMLElement>(`.map-place-list [data-place-key="${CSS.escape(key)}"]`) : null;
+  const first = canRestoreFocus(opener) ? opener : find();
+  if (canRestoreFocus(first)) first.focus({ preventScroll: true });
+  else fallback();
+  if (!key || !root) return;
+  const interim = canRestoreFocus(first) ? null : document.activeElement;
+  const observer = new MutationObserver(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== interim && active.isConnected) return;
+    const next = find();
+    if (canRestoreFocus(next)) next.focus({ preventScroll: true });
+  });
+  observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "inert", "class", "style"] });
+  setTimeout(() => observer.disconnect(), 2000);
 }
 
 function restoreOverlapFocus(opener: HTMLElement | null, root: HTMLElement | null) {
@@ -872,7 +896,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
 
 
 function MapPlaceRows({ status, listContent, listPlaces, items, current, selectPlace }: { status: import("react").ReactNode } & Pick<ReturnType<typeof useTransportMap>, "items" | "current" | "selectPlace"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "listContent" | "listPlaces">) {
-  return (<div className="map-place-list"><div className="map-feedback">{status}</div>{listContent}{listPlaces ? items.map((place) => <button type="button" className="place-row" key={keyOf(place)} aria-pressed={current ? keyOf(current) === keyOf(place) : false} onClick={() => selectPlace(place)}><PlaceIcon kind={place.kind} brandCode={place.brand_code} brandName={place.brand_name} /><span><strong>{place.name}</strong><small>{place.line_names.join(" · ") || place.brand_name || place.subtitle || placeKindLabel(place.kind)}</small>{(place.kind === "ferry_port" || place.kind === "bus_terminal") && place.provider_id ? <small>{place.kind === "ferry_port" ? "항구" : "터미널"} 코드 {place.provider_id}</small> : null}{!hasCoordinates(place) ? <small>좌표 미등록</small> : null}</span></button>) : null}</div>);
+  return (<div className="map-place-list"><div className="map-feedback">{status}</div>{listContent}{listPlaces ? items.map((place) => <button type="button" className="place-row" key={keyOf(place)} data-place-key={keyOf(place)} aria-pressed={current ? keyOf(current) === keyOf(place) : false} onClick={() => selectPlace(place)}><PlaceIcon kind={place.kind} brandCode={place.brand_code} brandName={place.brand_name} /><span><strong>{place.name}</strong><small>{place.line_names.join(" · ") || place.brand_name || place.subtitle || placeKindLabel(place.kind)}</small>{(place.kind === "ferry_port" || place.kind === "bus_terminal") && place.provider_id ? <small>{place.kind === "ferry_port" ? "항구" : "터미널"} 코드 {place.provider_id}</small> : null}{!hasCoordinates(place) ? <small>좌표 미등록</small> : null}</span></button>) : null}</div>);
 }
 
 
