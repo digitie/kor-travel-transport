@@ -9,6 +9,33 @@
   UI·BFF 코드는 그대로다.
 - 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65) 18/18 통과(55초).
 
+## 2026-12-03 — HOT-SCAN: 공용 PostgreSQL 반복 순차 탐색·고속도로 INSERT 쓰기 증폭(`claude/hot-seqscan-indexes`, 0053)
+
+- 근거(odroid 공용 PostgreSQL 18.6 `kor_travel_transport`, 읽기 전용 — `default_transaction_read_only`·EXPLAIN만, `pg_stat_statements`
+  초기화 2026-11-17): `collection_runs` seq scan 22,319회·3.4억 행(표 1.8만 행). 원인 문장은 Dagster 회수
+  `reconcile_collection_runs`(`id > :c AND status = 'running' AND orchestrator_run_id IS NOT NULL ORDER BY id`, 36,093회·65.9 ms·회당
+  388블록 — 운영 EXPLAIN Seq Scan)와 교통 상태 실행 중 목록(LIKE 접두 + running, Seq Scan). status 인덱스가 없었다.
+  trigger별 마지막 시작(43,676회)은 `started_at` 인덱스를 거꾸로 읽으며 다른 trigger를 걸렀다(드문 trigger는 끝까지).
+- `highway_traffic_snapshots` 38 GB(heap 26·인덱스 12 GB, 8개): INSERT 400행 문장 평균 672 ms·16일 WAL 103 GB(행당 7.1 KB)·
+  dirtied 2천만 블록. 트리거 없음(FK 1개 — `collection_runs` KEY SHARE 검사 3,837만 회, 기본키라 싸다). 원인은 시간이 첫 열이 아닌
+  인덱스의 FPI: `(source, identity_key, observed_at)` 유일 4.2 GB, `(conzone_id, observed_at)` 949 MB(사용 0), `(route_no, observed_at)`
+  482 MB(사용 0, 앞 두 열이 같은 통계 인덱스와 중복), `(route_no, observed_at, direction)` 3 GB(사용 24). 노선 조건 공개 질의는 운영
+  계획상 `ix_highway_traffic_statistics_observed`를 쓴다.
+- 변경(0053, 모두 CONCURRENTLY·`lock_timeout 60s`·`statement_timeout 300s`·invalid 재생성·오프라인 SQL 지원): `collection_runs (status, id)`·
+  `(trigger, started_at)` 추가, `ix_highway_traffic_conzone_observed`·`ix_highway_traffic_route_observed` 삭제. 실행 중 조건은
+  `COLLECTION_RUN_RUNNING` literal로 내 generic plan에서도 새 인덱스를 고른다(바인드 변수면 generic plan이 기본키를 끝까지 훑음 — 합성 372블록).
+- 합성 측정(postgres:18, shared_buffers 128 MB, 고속도로 160만 행·인덱스 596 MB, 실행 1.8만 행): 회수 질의 Seq Scan 311블록 → Index Scan
+  3블록, 실행 중 목록 314 → 9, 드문 trigger 마지막 시작 292 → 4블록. 고속도로 4,000행 묶음(매번 CHECKPOINT 뒤, 운영 5분 주기와 같다):
+  230~258 ms·WAL 행당 10.3~11.3 KB·FPI 6,249~6,738 → 125~169 ms·7.5~8.9 KB·4,189~5,349.
+- 후속 제안(이 PR 밖): ① 유일 키를 `(source, observed_at, identity_key)`로 바꾸면 같은 합성에서 62~103 ms·행당 1.1 KB·FPI 11~16
+  (`ix_highway_traffic_observed`·route 통계 인덱스도 함께 정리). 운영 38 GB 표에 유일 인덱스 CONCURRENTLY 재생성(수십 분, 임시 4 GB+)이라
+  별도 배포 창. ② `fuel_price_snapshots.raw_item_json`(4.4M 행·heap 4.8 GB)은 주유소 원본 `item.raw` 전체를 유종마다 복사한다
+  (주유소 표에도 같은 원본). 가격 행에는 NULL·주유소 원본 이력은 `(station, sha256)` 중복 제거 별표로 — 보존 정책 결정이라 제안만.
+  ③ `ix_fuel_prices_product_observed`·`product_collected`·`station_collected`(0회, 211 MB)도 쓰기 증폭 후보. ④ reverse-address
+  `has_work`(kor-travel-common, 2,067회·평균 4.1초·회당 4.8만 블록)는 LIMIT 1 nested loop가 할 일이 없을 때 목표 1.4만 개를 모두 probe한다
+  — fuel_stations seq scan의 가장 큰 호출자다. common에서 hash anti-join이 되게 고쳐야 한다. ⑤ `highway_traffic_snapshots`·
+  `collection_runs`는 보존 정리가 없다(하루 약 93만 행 증가).
+
 ## 2026-12-03 — admin 터치·접근성 결함 4건과 도시철도 시간표 새로고침 깜빡임 수정(#336 후속)
 
 - 배경: #336 격리 E2E가 `test.fixme`로 남긴 UI 결함과 리뷰에서 나온 도시철도 시간표 결함을 고친다.
