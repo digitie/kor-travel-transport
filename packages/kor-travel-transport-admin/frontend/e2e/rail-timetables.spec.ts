@@ -32,6 +32,9 @@ for (const width of [375, 1440]) test(`범위 밖 원본 좌표 역도 검색·�
   await page.goto("/rail/metro");
   await expect(page.locator("canvas.maplibregl-canvas")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(".maplibregl-ctrl-zoom-in")).toBeVisible({ timeout: 15_000 });
+  // 한국 범위 밖 좌표는 지도에 마커를 만들지 않고 지도 건수에도 넣지 않는다.
+  await expect(page.locator(".kt-map-count")).toHaveText("0건 표시");
+  await expect(page.locator(".transport-map-marker.rail_station")).toHaveCount(0);
   await openMapFilters(page);
   await page.getByLabel("역 검색", { exact: true }).fill("용유");
   await page.getByRole("tab", { name: "목록", exact: true }).click();

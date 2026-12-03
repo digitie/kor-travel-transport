@@ -51,6 +51,8 @@ for (const width of [320, 375, 414, 768, 1440]) test(`Weather 우측 상세 · �
   await panel.getByLabel("운항일").selectOption("9");
   // 상세가 첫 운항일을 한 번 넘게 읽을 수 있어 요청 수 대신 "9일 뒤" 날짜 요청이 생겼는지 본다.
   await expect.poll(() => dates.some((date) => (Date.parse(date) - Date.parse(dates[0])) / 86400000 === 9)).toBe(true);
+  // 같은 날짜를 다시 읽을 수는 있어도 묻는 날짜는 첫 운항일과 9일 뒤 두 가지뿐이다.
+  expect(new Set(dates).size).toBe(2);
   await expect(panel.getByText("시험호", { exact: true })).toBeVisible();
   expect(provider).toEqual([]);
   if (width === 1440) {

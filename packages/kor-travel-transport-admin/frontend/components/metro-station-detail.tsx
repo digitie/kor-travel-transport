@@ -41,13 +41,20 @@ function MetroDayControl({ period, onPeriod, dayCode }: Pick<SummaryProps, "peri
 
 function MetroNotices({ loading, failed, data, table }: Pick<SummaryProps, "loading" | "failed" | "data"> & { table?: MetroTimetable }) {
   return <>
-    {loading ? <p role="status">{data ? "저장 시간표 새로고침 중…" : "저장 시간표 조회 중…"}</p> : failed ? <p role="alert">{data ? "시간표를 새로고침하지 못했습니다. 아래는 마지막으로 불러온 결과입니다." : "시간표를 불러오지 못했습니다. 새로고침해 주세요."}</p> : null}
+    <MetroRequestNotice loading={loading} failed={failed} hasData={Boolean(data)} />
     {data?.basis === "calendar_unavailable" ? <p className="quiet">공휴일 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : data?.basis === "overnight_unresolved" ? <p className="quiet">새벽 운행일은 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : null}
     {table?.stale ? <p className="quiet">24시간이 지난 저장본입니다. 이후 예정은 표시하지 않습니다.</p> : null}
     <MetroCollectionNotice table={table} />
     {table && table.status !== "stored" ? <p className="quiet">{table.status === "day_unresolved" ? "선택한 운행 기준을 확인해 주세요." : "저장 시간표가 아직 없습니다. 운행이 없다는 뜻은 아닙니다."}</p> : null}
     {table?.status === "stored" && !table.items.length ? <p className="quiet">마지막 정상 응답에 시간표가 없습니다. 운행 중단을 의미하지 않습니다.</p> : null}
   </>;
+}
+
+/** 조회 상태 안내. 같은 역·운행 기준의 이전 결과가 있으면 새로고침 중·실패 뒤에도 그 결과를 아래에 둔다는 점을 알린다. */
+function MetroRequestNotice({ loading, failed, hasData }: { loading?: boolean; failed?: boolean; hasData: boolean }) {
+  if (loading) return <p role="status">{hasData ? "저장 시간표 새로고침 중…" : "저장 시간표 조회 중…"}</p>;
+  if (!failed) return null;
+  return <p role="alert">{hasData ? "시간표를 새로고침하지 못했습니다. 아래는 마지막으로 불러온 결과입니다." : "시간표를 불러오지 못했습니다. 새로고침해 주세요."}</p>;
 }
 
 function MetroCollectionNotice({ table }: { table?: MetroTimetable }) {
