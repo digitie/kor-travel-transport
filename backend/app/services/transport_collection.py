@@ -1741,6 +1741,10 @@ class TransportCollectionService:
     ) -> tuple[int, int]:
         """오피넷 스냅샷을 집합 단위 upsert로 저장하고 (새 주유소 수, 새 유가 행 수)를 돌려준다.
 
+        불변식(통합 교통 통계 부분 집계, `app/services/transport_statistics.py`): `fuel_price_snapshots`를 바꾸는 쓰기는
+        같은 transaction에서 오피넷 상태 `last_success_at`을 새 수집 시각으로 바꾸거나(`_mark_fuel_success`) 새 id를 만든다.
+        다른 경로가 유가 원본을 고치거나 지우면 그 캐시의 세대 키도 함께 바꿔야 한다.
+
         행마다 select→update/insert 하던 옛 구현(운영 크기 스냅샷당 DB 호출 실측 142,621번, 운영에서 14~16분)을
         `INSERT … ON CONFLICT … DO UPDATE` 묶음으로 바꿨다. 의미는 옛 구현과 같다.
 
