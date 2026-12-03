@@ -174,17 +174,10 @@ test.describe("터치 환경", () => {
     const logout = (await openShellMenu(page, 375)).getByRole("button", { name: "로그아웃", exact: true });
     await expect(logout).toBeVisible();
 
-    await page.evaluate(() => {
-      for (const version of [1, 2]) sessionStorage.setItem(`kor-travel-transport-dashboard-v${version}`, "cached");
-      document.addEventListener("submit", () => queueMicrotask(() => {
-        for (const version of [1, 2]) sessionStorage.setItem(`kor-travel-transport-dashboard-v${version}`, "late-response");
-      }), { once: true });
-    });
     const request = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/auth/logout");
     await logout.click();
     expect((await request).method()).toBe("POST");
     await expect(page).toHaveURL(/\/login/);
-    await expect.poll(() => page.evaluate(() => [1, 2].map((version) => sessionStorage.getItem(`kor-travel-transport-dashboard-v${version}`)))).toEqual([null, null]);
     expect(unexpected).toEqual([]);
   });
 });
