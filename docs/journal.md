@@ -67,6 +67,44 @@
   도구(`apply-when-ready`·`rollout.py`·`codex-*` unit)가 돌면 거절. drain-long drift·오류는 `RESTORE REQUIRED` 안내.
   code-server `cpus: 2`는 유지(관측 0.1~0.8코어).
 
+## 2026-12-03 — admin 터치·접근성 결함 4건과 도시철도 시간표 새로고침 깜빡임 수정(#336 후속)
+
+- 배경: #336 격리 E2E가 `test.fixme`로 남긴 UI 결함과 리뷰에서 나온 도시철도 시간표 결함을 고친다.
+- coarse 포인터 칩 해제 단추 24px → 44px: 공통 `map-controls.css`(@kor-travel/ui 0.2.8)는 `.kt-map-workspace .kt-map-combobox`만 44px로
+  키운다. 공통 패키지 수정 전까지 `app/globals.css` coarse 블록에서 해제 단추 44px + combobox·칩 고정 높이 해제(`height:auto`,
+  combobox `padding-block:0` → 칩이 있으면 46px). 공통 패키지 쪽 정본 수정 제안은 PR 본문.
+- drawer 로그아웃 30px → `pointer-coarse:h-11`(44px).
+- 공백 없는 긴 출처 옵션: 옵션 단추가 flex라 글자 노드가 min-width:auto로 넘쳤다 → 이름을 `min-w-0 flex-1 [overflow-wrap:anywhere]` span에 담음.
+- 빈 검색 결과 안내: `combobox-empty`를 `role=status aria-live=polite`로 늘 그려 두고 글만 바꾼다(내용과 함께 생기는 live region은 읽지 않는 낭독기가 있다).
+- 도시철도 시간표: `revision`이 key에 들어가 60초 자동·수동 새로고침마다 결과를 비웠다(카드 사라짐·펼친 전체 시간표 "표시할 저장 시간표가
+  없습니다" 깜빡임·실패 시 이전 결과 없음). `useMetroStationTimetable`이 같은 역·운행 기준의 마지막 성공 결과를 새로고침 중·실패 뒤에도
+  유지하고 실패 경고를 함께 낸다(실패 뒤에는 오래된 결과라 "N분 후" 숨김). 역·운행 기준이 바뀌면 버린다. `/rail/metro`는 지도 상세와
+  아래 시간표 구획이 `MetroStationDetail`을 두 번 그려 조회·60초 타이머가 두 배였다 → 훅 한 번, `MetroStationSummary` 두 곳이 공유.
+- #339가 남긴 map-workspace fixme 7건(3결함)도 고쳤다:
+  - `/fuel` 414·768px 상세 닫기 뒤 초점 body: 초점을 목록 행으로 돌린 직후 유가 목록이 다시 그려지며 그 행을 지운다(focusin 행 →
+    행 제거 → body, 로컬 재현 2/24). `restoreDetailFocus`가 2초 동안 초점이 body로 떨어지면 같은 장소(`data-place-key`)의
+    새 행을 다시 잡는다(사용자가 옮긴 초점은 두지 않음). 재현 조건 반복 60/60 통과.
+  - 320×568 확장 + 글자 200% 유가 요약·상세 갱신 상태 잘림: 확장 작업면을 size 컨테이너로 두고 `@container (max-height: 20rem)`
+    (rem은 루트 글자 크기라 글자를 키울수록 일찍 접힘)에서 좌표·건수 읽기 줄을 화면에서만 숨겨(낭독은 유지) 지도에 148px을 돌려줌.
+  - 확장 지도에서 시간표·비교 anchor가 고정 레이어 아래 대상을 못 드러냄: 고정 레이어·스크롤 잠금을 `:target`이 작업면 밖이
+    아닐 때만 건다. 작업면 밖 구획을 따라가면 같은 높이·폭(main 좌우 여백 상쇄)으로 문서 흐름에 돌아와 브라우저가 대상까지
+    스크롤하고, "지도 작업면으로"(`.map-route-primary`)로 돌아가면 다시 고정된다. 확장 상태는 유지.
+- 주차장 관리 화면 결함 3건(#347이 `test.fixme`로 표시 — #347 머지 뒤 fixme 해제 필요):
+  - `/parking` 과거조회·일별 흐름 4배 축이 문서 폭을 넓힘(320px 1842px): `.parking-admin`이 한 열 grid인데 암묵 트랙(auto)이 차트의
+    넓은 내용 폭을 따라 늘었다 → `grid-template-columns: minmax(0, 1fr)`. 차트는 자기 스크롤 칸 안에서만 넓고, 로딩 중 차트를 내려도
+    폭이 그대로라 필터 막대가 두 줄로 접히며 날짜 단추·달력이 40px 내려가던 것(800ms 지연 시 21일 대신 14일 클릭)도 사라졌다.
+  - 터치 달력 오른쪽 0.19px 넘침(위 수정 뒤 드러남): 44px 칸 × 7 = 308px가 320px 끝에 붙고 위치를 기기 픽셀(DPR 2.625)로 반올림해
+    320.19px → `history-view.tsx` 달력 PopoverContent `collisionPadding={4}`(공개 앱도 같은 부품).
+  - 414px 요금계산 입차·출차 datetime-local(고유 최소 폭 약 228px)이 27px 넘침 → 한 칸 쌓기 기준을 24rem에서 36rem으로, 입력은 칸 폭 이하.
+  - Firefox 글자 200% 320px 과거조회 문서 폭 433px(#347 fixme 해제 뒤 CI에서 드러남): "관측 시점 선택" range 입력의 Firefox 기본 폭이
+    글자 크기를 따라 360px로 패널(224px)보다 넓었다 → `history-chart.tsx` `.history-point-picker input[type=range] { max-width: 100% }`.
+  - 확인: #347 spec을 로컬에 가져와 fixme를 끄고 chromium·chromium-touch 17건 → 15 통과·2 skip(공개 앱 경로). spec은 이 PR에 넣지 않았다.
+- CI 격리 E2E 4b 흔들림(공개 유가 지역 이동 기본 선택이 종로구 대신 중구): 지도가 첫 범위를 알리기 전에 "지역 이동"을 열면 지도 중심을
+  기본 카메라(전국 127.8, 36.2)로 넘겨 가장 가까운 중구를 골랐다 → URL 카메라(?longitude·latitude)를 대신 쓴다.
+- #336이 남긴 `test.fixme("빈 검색 결과를 aria-live로 알린다")`·`test.todo`(갱신 중·실패 뒤 이전 시간표 유지)도 실제 시험으로 바꿨다
+  (60초 자동 갱신은 fake interval로, 수동 새로고침 실패·키보드 초점 유지는 jsdom으로).
+- 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) map-combobox·weather-visual-parity·rail-timetables 39건 통과 → main(#338~#343) 병합 뒤 map-workspace·map-content-regressions·map-combobox·weather-visual-parity·rail-timetables·shared-map-ui·transport-user-journeys·journey 164건(격리 gate 켬) 통과(parity `/map 375px`
+  1회 흔들림 — "지도 필터" 단추 클릭 경합, 재실행 3/3 통과, 이번 변경과 무관), vitest 935, `tsc --noEmit`, eslint, react-doctor.
 
 ## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
 

@@ -77,10 +77,13 @@ export function FilterCombobox({ id, options, value, onChange, placeholder, comp
           aria-selected={selected.has(option.value)} disabled={disabled || (mode === "multiple" && value.length >= 10 && !selected.has(option.value))}
           className={`flex min-h-11 w-full items-center gap-2 rounded-sm px-2 text-left whitespace-normal break-words disabled:opacity-50 ${active === index ? "bg-accent" : ""}`}
           onMouseDown={(event) => event.preventDefault()} onMouseMove={() => setActive(index)} onClick={() => toggle(option.value)}>
-          <Check aria-hidden="true" size={14} className={selected.has(option.value) ? "" : "invisible"} />{option.label}
+          <Check aria-hidden="true" size={14} className={`shrink-0 ${selected.has(option.value) ? "" : "invisible"}`} />
+          {/* 글자 노드는 flex 항목이라 min-width:auto(공백 없는 긴 이름의 최소 내용 폭)로 넘친다. span으로 감싸 줄바꿈한다. */}
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{option.label}</span>
         </button>)}
       </div>
-      {!filtered.length ? <p data-slot="combobox-empty">검색 결과가 없습니다.</p> : null}
+      {/* 빈 결과를 화면 낭독기에 알린다. live region은 내용보다 먼저 있어야 바뀐 내용을 읽으므로 늘 그려 두고 글만 바꾼다. */}
+      <p data-slot="combobox-empty" role="status" aria-live="polite">{filtered.length ? "" : "검색 결과가 없습니다."}</p>
     </PopoverContent>
   </Popover>;
 }

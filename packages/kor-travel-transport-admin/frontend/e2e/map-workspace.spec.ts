@@ -86,9 +86,6 @@ for (const width of [320, 375, 1440]) for (const path of routes) test(`${path} $
 });
 
 for (const width of [414, 768]) for (const path of routes) test(`${path} ${width}px 중간 폭 치수와 대표 상세 닫기`, async ({ page }, testInfo) => {
-  // UI 결함(2026-12-03 격리 실행): /fuel 목록에서 연 유가 상세를 "상세 닫기"로 닫으면 초점이 document.body로 빠진다.
-  // 같은 흐름의 /rail은 연 목록 행(button.place-row)으로 돌아온다. 결함을 고치면 이 fixme를 지운다.
-  test.fixme(path === "/fuel", "유가 상세 닫기 뒤 초점이 목록 행이 아니라 body로 빠지는 UI 결함");
   await page.setViewportSize({ width, height: 900 });
   await page.goto(path);
   if (path === "/flights") await page.getByRole("button", { name: "공항 지도", exact: true }).click();
@@ -125,9 +122,6 @@ test.describe("터치 지도 접근", () => {
   });
 
   for (const variant of ["landscape", "text200"]) test(`유가 ${variant} 명시 확장으로 필수 정보·상세 접근`, async ({ page }, testInfo) => {
-    // UI 결함(2026-12-03 격리 실행): 320×568 확장 작업면 + 글자 200%에서 유가 상세(overflow: hidden)의 "갱신 지연 26.10.25 10:00 KST"
-    // 상태가 두 줄로 접히고 아랫줄이 지도 stage 아래 경계에서 잘린다(상태 441~522px, 보이는 범위 435~510px). 가격 줄도 보이지 않는다.
-    test.fixme(variant === "text200", "글자 200% 확장 작업면에서 유가 상세 갱신 상태·가격이 잘리는 UI 결함");
     await page.setViewportSize(variant === "landscape" ? { width: 812, height: 375 } : { width: 320, height: 568 });
     await page.goto("/fuel");
     const summary = page.getByRole("region", { name: "현재 지도 범위 유가 통계" });
@@ -233,10 +227,6 @@ test("출처 팝업을 연 채 모바일로 바꾸면 숨은 필터에 팝업과
 });
 
 for (const [path, hash] of [["/rail", "#general-rail-timetable"], ["/rail/metro", "#station-timetable"], ["/bus/express", "#bus-departures"], ["/ferry", "#ferry-comparison"]]) test(`${path} 확장 지도에서도 시간표·비교와 native anchor 왕복`, async ({ page }) => {
-  // UI 결함(2026-12-03 격리 실행): 확장 작업면은 `.map-workbench`가 position: fixed(inset 0)이고 `html { overflow: hidden }`이라
-  // 필터 패널의 시간표·비교 링크를 누르면 hash만 바뀌고 문서가 스크롤되지 않는다(scrollHeight = clientHeight = 812). 대상은 y≈24에서
-  // 고정 작업면 아래에 가려져 보이지 않는다. 확장 상태에서 링크가 대상을 드러내게 고치면 이 fixme를 지운다.
-  test.fixme(true, "확장 작업면에서 시간표·비교 anchor가 고정 작업면 아래 대상을 드러내지 못하는 UI 결함");
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(path);
   const filter = page.locator('[data-slot="map-filter-trigger"]');
