@@ -242,7 +242,7 @@ from app.services.backup_restore import (
 )
 from app.services.collection import CollectionService, is_upstream_rate_limit_error
 from app.services.fee_rules import quote_parking_fee
-from app.services.flight_status import FlightStatusService, sanitize_upstream_error
+from app.services.flight_status import FLIGHT_DATE_WINDOW_DAYS, FlightStatusService, sanitize_upstream_error
 from app.services.holidays import (
     HolidayItem,
     HolidayService,
@@ -3163,6 +3163,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 query_date = date.fromisoformat(local_date)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail="local_date는 YYYY-MM-DD 형식이어야 합니다.") from exc
+            # 공항 출도착 export와 같은 창(오늘 ±1일). 임의 날짜가 제공기관 호출·캐시를 늘리지 않게 한다.
+            today = to_seoul(now_utc()).date()
+            if abs((query_date - today).days) > FLIGHT_DATE_WINDOW_DAYS:
+                raise HTTPException(status_code=400, detail="local_date는 오늘(KST) 앞뒤 하루 안이어야 합니다.")
 
         return FlightStatusResponse(**await service.get_status(airport_code, query_date))
 

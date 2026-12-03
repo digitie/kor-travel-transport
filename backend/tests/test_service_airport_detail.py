@@ -23,8 +23,9 @@ from app.services.export_airport_detail import (
 )
 from app.core.config import Settings
 from app.services.flight_status import (
-    FlightSourceResponse, FlightStatusClient, FlightStatusService, _build_sample_flight_xml,
+    UPSTREAM_ERROR_CACHE_SECONDS, FixtureFlightStatusClient, FlightStatusClient, FlightStatusService,
 )
+from app.services import flight_status as flight_status_module
 from fastapi import HTTPException
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
 
@@ -146,8 +147,7 @@ class GatedClient(FlightStatusClient):
     async def fetch_status(self, airport_code, local_date):
         self.calls += 1
         await self.gate.wait()
-        return FlightSourceResponse(source="sample_flight_status", endpoint="x", request_params={}, status_code=200,
-                                    body_text=_build_sample_flight_xml(airport_code))
+        return await FixtureFlightStatusClient().fetch_status(airport_code, local_date)
 
 
 def _service(**overrides):
@@ -216,14 +216,21 @@ def test_unexpected_provider_exception_is_503_and_held(detail_client):
     assert fake.calls == 1
 
 
-def test_held_failure_serves_a_cache_refilled_by_the_public_route(detail_client):
+def test_held_failure_serves_a_cache_refilled_by_the_public_route(detail_client, monkeypatch):
     service = detail_client.app.state.flight_status_service
-    service.client = CountingClient(httpx.ConnectError("down"))
+    failing = CountingClient(httpx.ConnectError("down"))
+    service.client = failing
     _problem(detail_client.get(FLIGHTS.format(iata="PUS"), headers=HEADERS), 503, "FLIGHTS_UPSTREAM_UNAVAILABLE")
-    # 보류 중에 공개 경로가 제공기관 회복 뒤 캐시를 채웠다.
+    today = to_seoul(now_utc()).date().isoformat()
+    # 실패는 서비스가 짧게 캐시한다: 그동안 공개 경로도 제공기관을 다시 부르지 않는다.
+    cached = detail_client.get("/v1/flights/status", params={"airport_code": "PUS", "local_date": today}).json()
+    assert cached["status"] == "upstream_error" and failing.calls == 1
+    # 실패 캐시가 지난 뒤(서비스 시계만 앞으로), export 보류 중에 공개 경로가 제공기관 회복 뒤 캐시를 채웠다.
+    start = flight_status_module.now_utc()
+    monkeypatch.setattr(flight_status_module, "now_utc",
+                        lambda: start + timedelta(seconds=UPSTREAM_ERROR_CACHE_SECONDS + 1))
     service.client = GatedClient()
     service.client.gate.set()
-    today = to_seoul(now_utc()).date().isoformat()
     public = detail_client.get("/v1/flights/status", params={"airport_code": "PUS", "local_date": today}).json()
     assert public["items"]
     exported = detail_client.get(FLIGHTS.format(iata="PUS"), headers=HEADERS)
