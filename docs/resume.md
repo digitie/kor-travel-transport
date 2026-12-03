@@ -5,6 +5,13 @@
 - 다음 한 작업: #336 CI 녹색 → 머지(#333은 main 머지됨, base를 main으로 바꿈). fixme 4건(coarse 칩 해제 24px·drawer 로그아웃 30px·빈 검색 결과 aria-live·긴 출처
   옵션 줄바꿈)은 UI 수정 거리([journal 2026-12-03](journal.md)).
 
+## 현재 상태 — 2026-12-03 통합 교통 통계 미적중 상한(`perf/transport-statistics-days`)
+
+- `GET /v1/transport/statistics` 캐시 미적중이 기간 전체를 다시 집계하던 것을 부분 집계 재사용으로 바꿨다(유가: 유가 세대 안
+  수집 시각별, 교통·돌발: 3시간 넘은 하루·오늘 정시 구간, TTL 10분/6시간). 계약·OpenAPI·migration 변경 없음. PR #335 열림
+  (머지·배포 안 함), 적대 리뷰 2인 반영.
+- 다음 한 작업: CI → 리뷰 → 배포(Codex) 뒤 공개 `days=1..10` 재측정. 운영 `fuel_price_snapshots` VM 상태(`relallvisible/relpages`) 확인.
+
 ## 현재 상태 — 2026-12-03 휴게소 기준정보 축소·자연키 붕괴 가드
 
 - `claude/rest-area-reference-keep-guard`: 90% 미만 축소(36시간 해제)·노선/방향 붕괴(확인 설정 전까지) 실행을 거부해 지도 집합을 지킨다.
