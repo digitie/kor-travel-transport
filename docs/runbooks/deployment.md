@@ -206,22 +206,63 @@ clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을
 그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
 시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
 
+**2단계 drain(2026-12-03부터 기본).** 전에는 `pause`(전부 정지) 뒤 긴 run을 기다려, 2시간짜리 run 하나가 남으면
+5분 주기 공항·고속도로 수집이 30~90분 끊겼다(2026-12-03 실측: 5분 주기 schedule 공백 11/11이 배포 교체와 겹침). 이제
+긴 run을 기다리는 동안에는 짧은 주기 schedule을 멈추지 않는다. code-server 교체가 run worker(컨테이너 안 프로세스)를
+죽이므로 마지막에 모두 멈추고 비우는 것은 그대로다 — 모두 멈춘 시간만 짧아진다.
+
 ```bash
 SRC=<승인된 release source clone>
+Q="python3 $SRC/scripts/dagster-transport-quiesce.py"
 S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
 ls /mnt/media/kor-travel/build/transport/quiesce-*.json   # 앞선 배포가 남긴 snapshot이 있으면 그것으로 restore부터
-python3 "$SRC/scripts/dagster-transport-quiesce.py" status
-python3 "$SRC/scripts/dagster-transport-quiesce.py" snapshot --out "$S"   # 원래 상태. $S 경로를 배포 기록에 바로 적는다
-python3 "$SRC/scripts/dagster-transport-quiesce.py" pause --snapshot "$S"
-python3 "$SRC/scripts/dagster-transport-quiesce.py" drain --snapshot "$S"  # 기본 상한 1800초, 15초 간격
+# 0. 다른 배포 도구와 겹치지 않는다(스크립트도 snapshot·pause-long·pause에서 같은 검사로 거절한다).
+pgrep -af 'apply-when-ready|rollout\.py' && echo "중단: 다른 배포 도구가 돈다"
+systemctl list-units --no-legend --plain 'codex-*'      # 출력이 있으면 중단
+$Q status
+$Q snapshot --out "$S"          # 원래 상태. $S 경로를 배포 기록에 바로 적는다. 원래 STOPPED가 있으면 --expect-stopped NAME
+# 1단계 — 긴 것만 멈추고 긴 run을 기다린다. 5분 주기(연속 tick 간격 15분 이하) schedule은 계속 돈다.
+$Q pause-long --snapshot "$S"   # 멈춘 것·계속 도는 것을 출력한다
+$Q drain-long --snapshot "$S"   # 기본 상한 3시간, 30초 간격. 상한을 넘어도 짧은 주기는 돌고 있다(종료 3)
+# 2단계 — 나머지까지 멈추고 짧은 run을 비운다. 여기부터 교체·restore까지가 "모두 멈춘" 창이다.
+$Q pause --snapshot "$S"
+$Q drain --snapshot "$S" --timeout 600
 #   receipt의 instigators 값: python3 -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["instigators"]))' "$S"
-#   apply-core-candidate --dry-run → --confirm
-python3 "$SRC/scripts/dagster-transport-quiesce.py" restore --snapshot "$S"
+#   apply-core-candidate --dry-run → --confirm   (빌드·이미지 적재는 1단계 전에 끝내 둔다)
+$Q restore --snapshot "$S"
 ```
 
-- `snapshot`은 이미 파일이 있거나, STOPPED인 Transport instigator가 하나라도 있으면 거절한다. 명시 STOPPED는 앞선 배포의
-  pause 잔재일 수 있고(새 snapshot이 그것을 원래 상태로 굳힌다), 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돌기
-  시작한다. 의도한 정지임을 확인했을 때만 `--allow-stopped`.
+- `pause-long`은 이 location의 RUNNING instigator 중 다음만 남기고 멈춘다(출력에 남긴 것·멈춘 것이 나온다).
+  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 공항·고속도로 수집(`staggered_cron` 5분).
+  - **그 schedule들의 job만 겨누는 sensor, run을 내지 않는 sensor** — 5분 수집을 지키는 `transport_worker_recovery`(회수, 겨누는
+    job 없음)·`transport_infra_retry_airport_collection_job`·`transport_infra_retry_highway_collection_job`가 자동으로 남는다.
+    긴 job을 하나라도 겨누는 sensor(`transport_infra_retry_rest_area_*`, address refresh)는 멈춘다 — 1단계 동안 긴 run을 다시
+    띄우면 대기가 끝나지 않는다.
+  - `--keep NAME`(여러 번). 없는 이름·schedule과 sensor에 같은 이름이 있는 경우는 거절(종료 2), 이미 STOPPED면 경고만 한다.
+  다른 테넌트는 건드리지 않고, snapshot 뒤 바뀐 것이 있으면 아무것도 바꾸지 않고 거절한다.
+- `drain-long`은 이 location(또는 출처 불명)의 active run 중 **짧은 job**(지금 RUNNING인 schedule의 job)이 아닌 run이 0이
+  되기를 기다린다. instigator가 아니라 job으로 가른다 — 남겨 둔 sensor가 낸 run이라도 긴 job이면 기다린다. job을 모르는 run,
+  손으로 띄운 긴 job run도 기다린다. 상한을 넘으면 종료 3 — 짧은 주기는 계속 돌고 있으므로 급할 것이 없다. 다시 `drain-long`
+  하거나 배포를 접고 `restore`한다.
+- **종료 코드 2는 멈춤 신호다**(snapshot 뒤 instigator drift, 잘못된 `--keep`, code-server 불일치, GraphQL 오류). 다음 단계로 가지
+  말고 원인을 본 뒤 `restore`로 되돌린다(1단계 중이면 멈춘 긴 instigator가 그대로 멈춰 있다).
+- 2단계 `drain` 상한은 짧게(600초) 둔다. 짧은 run이 그 안에 끝나지 않으면(걸린 run) 모두 멈춘 채 오래 기다리지 말고 `restore`로
+  되돌린 뒤 원인을 본다.
+- **빌드·이미지 적재·dry-run은 1단계 전에 끝낸다.** 모두 멈춘 창에 넣으면 그만큼 5분 주기 공백이 길어진다.
+- 같은 스크립트를 같은 공용 plane의 weather location에도 쓴다(`--location kortravelweather_dagster.definitions
+  --code-server kor-travel-weather-dagster-code-server-latest`) — 절차는 weather 저장소 `docs/runbooks/odroid-deploy-drain.md`.
+  기본 location이 아니면 `--code-server`가 **필수**다(기본 transport 컨테이너로 worker를 보면 drain이 거짓 통과한다). snapshot이
+  code-server를 적어 두고, 다른 값으로 부른 drain·check·restore는 거절한다.
+- 옛 순서(`pause` → `drain`)도 그대로 동작한다. 긴 run이 없음을 `status`로 확인했다면 1단계를 건너뛰어도 된다.
+
+- `snapshot`은 이미 파일이 있거나, STOPPED 집합이 `--expect-stopped NAME`(여러 번) 목록과 **정확히** 같지 않으면 거절한다
+  (옛 `--allow-stopped`는 없앴다 — 무엇이든 받으면 앞선 pause 잔재를 원래 상태로 굳힌다). 2026-12-03 transport는 원래 STOPPED가
+  없다(옵션 없이). 명시 STOPPED는 앞선 배포의 pause 잔재일 수 있고, 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돈다.
+- **다른 배포 도구와 절대 함께 돌리지 않는다.** Codex의 `apply-when-ready.sh`·`rollout.py`(와 `codex-*` systemd unit)는 자체
+  pause→drain→restore를 한다. 둘이 겹치면 한쪽이 다른 쪽의 pause를 "원래 상태"로 저장하거나 상대가 멈춘 것을 되살린다.
+  `snapshot`·`pause-long`·`pause`는 `pgrep -af 'apply-when-ready|rollout\.py'`·`systemctl list-units 'codex-*'`에 무엇이 있거나
+  확인할 수 없으면 거절한다(종료 2). `drain`·`check`·`restore`는 막지 않는다(사고 중에도 되돌릴 수 있게).
+- `drain-long`이 drift·오류로 끝나면 `RESTORE REQUIRED`를 출력한다 — 1단계 pause가 남아 있으니 원인을 본 뒤 `restore`.
 - `pause`는 snapshot 뒤 다른 테넌트나 Transport 상태가 바뀌었으면 아무것도 바꾸지 않고 멈춘다(Manager 검사도 거절한다).
   일부만 멈춘 뒤 다시 실행해도 된다. 끝나면 다시 읽어 기대 상태인지 확인한다.
 - `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —

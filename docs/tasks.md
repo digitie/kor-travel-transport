@@ -37,7 +37,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의
-  snapshot→pause→drain→apply-core-candidate→restore를 처음 실제로 쓰고 결과(멈춘 개수, drain 시간, restore 뒤 `status`)를 기록.
+  snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
+  남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.
