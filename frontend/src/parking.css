@@ -371,6 +371,12 @@ select {
   height: auto;
 }
 
+/* Firefox의 range 기본 폭은 글자 크기를 따른다(글자 200%에서 360px). 패널보다 넓으면 문서를 넓히므로 패널 폭을 넘지 않는다. */
+.history-point-picker input[type="range"] {
+  max-width: 100%;
+  min-width: 0;
+}
+
 .history-chart-surface {
   position: absolute;
   inset: 0;

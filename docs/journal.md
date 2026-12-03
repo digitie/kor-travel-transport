@@ -1,4 +1,4 @@
-## 2026-12-03 — 죽은 `TransportDashboard`·대시보드 캐시 키 삭제(#337 위에 쌓음)
+## 2026-12-03 — 죽은 `TransportDashboard`·대시보드 캐시 키 삭제
 
 - `components/transport-dashboard.tsx`는 2026-10-24부터 어느 경로에도 그려지지 않았다(운영 홈으로 대체). 그것만 쓰던
   `components/transport-bar-chart.tsx`도 함께 지운다.
@@ -6,7 +6,21 @@
   (`clearDashboardCache`, `onSubmit`, `useEffect`)도 지운다. 로그아웃은 그대로 스크립트 없이 동작하는 POST 폼이다.
 - 시험: `admin-shell-menu.test.tsx`는 POST 폼 검사만 남기고, live `transport-admin.spec.ts`의 "늦게 저장된 통계 캐시" 시험과
   로그아웃 시험의 sessionStorage 단언, 격리 `weather-visual-parity.spec.ts`의 같은 단언을 뺐다.
-- `admin-shell.tsx`는 #337도 고치므로 그 브랜치 위에 쌓았다 — #337 머지 뒤 main으로 base를 바꾼다.
+- `admin-shell.tsx`는 #337도 고쳐 그 브랜치 위에 쌓았다가, #337 머지(434a8b58) 뒤 main으로 base를 바꿨다.
+
+## 2026-12-03 — 공항 주차장 격리 E2E(parking-admin)를 PR CI에 올림
+
+- `transport-admin-isolated-e2e.yml`에 `parking-admin` job 추가: 관리 앱 + 루트 `frontend/` 공개 주차장 앱을 빌드해 127.0.0.1:12305·
+  12356에 띄우고 `npm run test:e2e:parking`(Chromium·Firefox·터치 2 project). Firefox는 이 job에서만 설치한다(브라우저 캐시 키 분리).
+  공개 앱 빌드는 npm ci 포함 약 2분이라 공개 경로 시험을 건너뛰지 않았다. workflow 경로 필터를 `frontend/src/**` → `frontend/**`로 넓혔다.
+- 낡은 spec 갱신(UI는 그대로): 분석 히트맵 수치 표는 "시간대별 수치 표" 접힘 안 — 보이는 차트(`시간대별 잔여면 히트맵`)로 확인하고
+  표는 펼친 뒤 검사 · 하루 흐름·이력 선은 2026-11-13부터 ECharts canvas(SVG `daily-overlay-line`·`.history-line` 없음) → 날짜 토글 7개 +
+  canvas 크기 · 옛 `.rail` → 공통 admin shell `admin-shell-header` · 날짜 단추 locator가 "주차 자료 갱신 안내" popover와 겹쳐 `:not([aria-label])`.
+- 알려진 UI 결함(test.fixme 3, 리포트만): ① 관리자 `/parking` 과거조회(320px 문서 폭 1842px)·일별 흐름 4배 축(414px 4770px)에서 차트가
+  page-shell·탭·지도 필터 막대까지 넓힌다(공개 앱 `/history` 320px는 0) — 달력 Portal 시험. ② ①의 여파로 이력 로딩 중(차트 unmount)
+  필터 막대가 두 줄로 접혀 날짜 단추·달력이 40px 내려가, 800ms 지연 + 좌표 클릭에서 21일 대신 14일이 눌린다 — 빠른 연속 선택 시험.
+  ③ 414px 요금계산 입차·출차 datetime 입력이 27px 넘침(Chromium·Firefox) — 네 뷰 414px.
+- 검증: WSL 컨테이너(Playwright 1.65) 4 project 34건 → 24 통과·8 fixme skip·414px 2건은 위 ③으로 fixme.
 
 ## 2026-12-03 — 주소 갱신 격리 E2E를 loopback fixture로 PR CI에 올림
 
@@ -92,6 +106,8 @@
   - 터치 달력 오른쪽 0.19px 넘침(위 수정 뒤 드러남): 44px 칸 × 7 = 308px가 320px 끝에 붙고 위치를 기기 픽셀(DPR 2.625)로 반올림해
     320.19px → `history-view.tsx` 달력 PopoverContent `collisionPadding={4}`(공개 앱도 같은 부품).
   - 414px 요금계산 입차·출차 datetime-local(고유 최소 폭 약 228px)이 27px 넘침 → 한 칸 쌓기 기준을 24rem에서 36rem으로, 입력은 칸 폭 이하.
+  - Firefox 글자 200% 320px 과거조회 문서 폭 433px(#347 fixme 해제 뒤 CI에서 드러남): "관측 시점 선택" range 입력의 Firefox 기본 폭이
+    글자 크기를 따라 360px로 패널(224px)보다 넓었다 → `history-chart.tsx` `.history-point-picker input[type=range] { max-width: 100% }`.
   - 확인: #347 spec을 로컬에 가져와 fixme를 끄고 chromium·chromium-touch 17건 → 15 통과·2 skip(공개 앱 경로). spec은 이 PR에 넣지 않았다.
 - CI 격리 E2E 4b 흔들림(공개 유가 지역 이동 기본 선택이 종로구 대신 중구): 지도가 첫 범위를 알리기 전에 "지역 이동"을 열면 지도 중심을
   기본 카메라(전국 127.8, 36.2)로 넘겨 가장 가까운 중구를 골랐다 → URL 카메라(?longitude·latitude)를 대신 쓴다.

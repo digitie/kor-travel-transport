@@ -207,13 +207,39 @@ NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
 TOKEN=$(openssl rand -hex 24)
 FIXTURE_ADMIN_TOKEN=$TOKEN node e2e/fixtures/address-refresh-fixtures.mjs &
 node e2e/fixtures/native-delay-proxy.mjs &
-TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_ADMIN_WRITE_TOKEN=$TOKEN   TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:24305 TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:24302   TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:24602 BACKEND_INTERNAL_URL=http://127.0.0.1:9   npx next start --hostname 127.0.0.1 --port 24305 &
-ADDRESS_REFRESH_UI_E2E=1 ADDRESS_REFRESH_NATIVE_DELAY_E2E=1 E2E_BASE_URL=http://127.0.0.1:24305 E2E_TRANSPORT_UI_PASSWORD=e2e-pass   npx playwright test e2e/address-refresh --project=chromium --workers 1
+TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_ADMIN_WRITE_TOKEN=$TOKEN \
+  TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:24305 TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:24302 \
+  TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:24602 BACKEND_INTERNAL_URL=http://127.0.0.1:9 \
+  npx next start --hostname 127.0.0.1 --port 24305 &
+ADDRESS_REFRESH_UI_E2E=1 ADDRESS_REFRESH_NATIVE_DELAY_E2E=1 E2E_BASE_URL=http://127.0.0.1:24305 E2E_TRANSPORT_UI_PASSWORD=e2e-pass \
+  npx playwright test e2e/address-refresh --project=chromium --workers 1
 ```
 
 - 두 spec이 fixture 큐와 지연 proxy를 공유한다. 예약을 만드는 두 시험은 시작할 때 `/__reset`을 부르고, worker 1로 순차 실행한다.
 - 가짜 Dagster는 실제 Dagster·daemon이 아니다. 실제 native 실행 하나 공유(멱등 예약)의 원래 근거는
   [reverse-address-refresh.md](../reverse-address-refresh.md) 검증 기록이고, 이 격리 시험은 BFF·화면의 계약(재시도·재조회·중복 409·CSRF)을 지킨다.
+
+### 공항 주차장 격리 e2e (`E2E_PARKING_ADMIN=true`)
+
+`e2e/parking-admin.spec.ts`(14건)는 자체 설정 `playwright.parking.config.ts`(Chromium·Firefox 전체 + `chromium-touch`·`firefox-touch`
+터치 흐름)로 돈다. 응답은 spec의 `page.route`가 모의하고, 관리 세션은 쿠키 존재만 확인하는 proxy 동작을 쓴다. "공개 parking-radar
+네 경로"(2건)는 루트 `frontend/`의 공개 주차장 앱을 별도로 빌드해 띄운 `E2E_PUBLIC_PARKING_BASE`가 필요하다.
+CI는 `transport-admin-isolated-e2e.yml`의 `parking-admin` job이 두 앱을 빌드해 127.0.0.1:12305·12356에 띄우고 돈다(2026-12-03).
+
+```bash
+cd packages/kor-travel-transport-admin/frontend
+NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
+(cd ../../../frontend && npm ci --engine-strict && npm run build && BACKEND_INTERNAL_URL=http://127.0.0.1:9 npx next start --hostname 127.0.0.1 --port 12356 &)
+TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
+  TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:9 BACKEND_INTERNAL_URL=http://127.0.0.1:9 TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:9 \
+  npm run start &
+npx playwright install chromium firefox
+E2E_PARKING_ADMIN=true E2E_PUBLIC_PARKING_BASE=http://127.0.0.1:12356 npm run test:e2e:parking
+```
+
+- 알려진 UI 결함으로 `test.fixme`(2026-12-03): 관리자 `/parking` 과거조회·일별 흐름 4배 축에서 차트 폭이 문서 전체를 넓힌다(320px
+  과거조회 1842px — 공개 앱 `/history`는 넘침 0). 그 여파로 이력 로딩 중 필터 막대가 접혀 달력이 40px 움직인다(달력 두 시험).
+  414px 요금계산은 입차·출차 입력이 27px 넘친다(네 뷰 414px 한 건).
 
 ## 반응형 검증
 
