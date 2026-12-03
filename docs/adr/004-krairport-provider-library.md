@@ -1,7 +1,7 @@
 # ADR-004: 비행편·주차 현황·주차요금 데이터는 `python-krairport-api`(krairport)를 provider 라이브러리로 사용한다
 
 - **상태**: accepted
-- **날짜**: 2026-08-23 (비행편 결정, 주차 현황·요금으로 범위 확장) / 2026-10-28 (KAC 요금 typed 모델 소비 보완)
+- **날짜**: 2026-08-23 (비행편 결정, 주차 현황·요금으로 범위 확장) / 2026-10-28 (KAC 요금 typed 모델 소비 보완) / 2026-12-02 (IIAC 비행편 typed 전환)
 - **결정자**: agent + human
 - **컨텍스트**: `backend/app/services/flight_status.py`(비행편)와
   `backend/app/services/collection.py`(주차 현황·주차요금)는 한국공항공사(KAC)/인천국제공항공사(IIAC)
@@ -24,8 +24,10 @@
      model이 필요한 필드를 담지 못하거나 검증된 필드명과 다르면, typed model을 억지로 맞추지 않고
      `kac_raw_items`/`iiac_raw_items` 범용 escape hatch로 원본에 가까운 item dict를 받아 parking-radar 자체 파서
      (`parsers.py` 등)를 쓴다. 2026-11-28 코드 기준으로 KAC 주차요금(2026-10-28부터, 형제 SDK PR #13의 `parking_fees`·`ParkingFee`)과
-     KAC 비행편(`kac.flight_status`)은 typed model을, KAC·IIAC 주차 현황, IIAC 주차요금, IIAC 비행편은 raw 경로를
-     쓴다. typed model을 쓰는 곳에서 필드 의미와 0/결측 해석은 라이브러리가 책임지고, parking-radar는 저장 도메인
+     KAC 비행편(`kac.flight_status`)은 typed model을, KAC·IIAC 주차 현황, IIAC 주차요금은 raw 경로를 쓴다.
+     2026-12-02부터 IIAC 비행편도 raw 경로(`iiac_raw_items` + 자체 파서)를 버리고 KAC와 같은 typed
+     `KrairportClient.flight_status_report()`를 쓴다(형제 SDK PR #16 — 행 이탈 집계·공동운항 대표 운항편 검증·
+     schema drift 검사 포함). 공동운항 판매편을 마커 하나로 묶는 것은 표시 정책이라 parking-radar에 남는다. typed model을 쓰는 곳에서 필드 의미와 0/결측 해석은 라이브러리가 책임지고, parking-radar는 저장 도메인
      변환과 주차장 연결·정책 계산만 한다. 원 항목은 감사용으로 보존한다.
      **2026-12-02 소유자 결정으로 주차 현황·요금의 raw 경로 예외를 없앴다.** KAC·IIAC 주차 현황과 IIAC 주차요금도
      SDK의 엄격 parser(`parse_parking_observation`·`parse_iiac_parking_fees`, python-krairport-api #18)를 쓰고
