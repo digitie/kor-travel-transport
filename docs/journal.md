@@ -46,6 +46,16 @@
   350~370 ms → 1.5 KB·124~206 ms. 유일 인덱스 147 → 126 MB(무작위 분할로 반쯤 빈 leaf가 없어진다).
 - 롤백은 `alembic stamp 0053_hot_scan_indexes`(0053 코드는 같은 이름 제약·등호 조회만 쓴다). downgrade는 38 GB CIC 두 번이라 운영 금지.
 
+## 2026-12-03 — 죽은 `TransportDashboard`·대시보드 캐시 키 삭제
+
+- `components/transport-dashboard.tsx`는 2026-10-24부터 어느 경로에도 그려지지 않았다(운영 홈으로 대체). 그것만 쓰던
+  `components/transport-bar-chart.tsx`도 함께 지운다.
+- 캐시 키 `kor-travel-transport-dashboard-v1/v2`를 쓰는 코드가 없어졌으므로 `admin-shell.tsx`의 로그아웃·로그인 화면 정리
+  (`clearDashboardCache`, `onSubmit`, `useEffect`)도 지운다. 로그아웃은 그대로 스크립트 없이 동작하는 POST 폼이다.
+- 시험: `admin-shell-menu.test.tsx`는 POST 폼 검사만 남기고, live `transport-admin.spec.ts`의 "늦게 저장된 통계 캐시" 시험과
+  로그아웃 시험의 sessionStorage 단언, 격리 `weather-visual-parity.spec.ts`의 같은 단언을 뺐다.
+- `admin-shell.tsx`는 #337도 고쳐 그 브랜치 위에 쌓았다가, #337 머지(434a8b58) 뒤 main으로 base를 바꿨다.
+
 ## 2026-12-03 — 공항 주차장 격리 E2E(parking-admin)를 PR CI에 올림
 
 - `transport-admin-isolated-e2e.yml`에 `parking-admin` job 추가: 관리 앱 + 루트 `frontend/` 공개 주차장 앱을 빌드해 127.0.0.1:12305·

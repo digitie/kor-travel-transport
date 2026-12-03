@@ -42,7 +42,7 @@ test("닫힌 셸은 기존19개 경로와 단일 공통 제목을 유지한다",
   } finally { await dispose(); }
 });
 
-test("로그아웃은 스크립트 없이도 동작하는 POST 폼이고 제출 때 대시보드 캐시를 지운다", async () => {
+test("로그아웃은 스크립트 없이도 동작하는 POST 폼이다", async () => {
   const { container, dispose } = await mount();
   try {
     expect(container.querySelector('a[href="/api/auth/logout"]')).toBeNull();
@@ -52,9 +52,6 @@ test("로그아웃은 스크립트 없이도 동작하는 POST 폼이고 제출 
       expect(form.method).toBe("post");
       expect(form.querySelector('button[type="submit"]')).not.toBeNull();
     }
-    sessionStorage.setItem("kor-travel-transport-dashboard-v2", "{}");
-    await act(async () => { forms[0].dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-    expect(sessionStorage.getItem("kor-travel-transport-dashboard-v2")).toBeNull();
   } finally { await dispose(); }
 });
 

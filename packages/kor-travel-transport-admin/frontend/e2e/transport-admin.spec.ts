@@ -50,7 +50,7 @@ async function login(page: Page) {
   await expect(page).toHaveURL(/\/$/);
 }
 
-// 로그인 뒤 홈(운영 홈). 옛 `TransportDashboard`("교통정보 찾아보기")는 2026-10-24부터 어느 경로에도 그려지지 않는다.
+// 로그인 뒤 홈(운영 홈). 옛 `TransportDashboard`("교통정보 찾아보기")는 2026-10-24부터 어느 경로에도 그려지지 않았고 2026-12-03 삭제했다.
 function homeHeading(page: Page) {
   return page.getByRole("heading", { level: 1, name: "교통 - 운영 홈", exact: true });
 }
@@ -84,21 +84,6 @@ test("잘못된 자격증명은 세션을 만들지 않고 로그인 화면에 �
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await expect(page.locator("[data-slot=login-error]")).toHaveText("아이디와 비밀번호를 확인하고 다시 시도해 주세요.");
   expect((await request.get("/api/transport/transport/statistics?days=1")).status()).toBe(401);
-});
-
-test("로그아웃 처리 중 늦게 저장된 통계 캐시도 로그인 화면에서 제거한다", async ({ page }) => {
-  await login(page);
-  await expect(homeHeading(page)).toBeVisible();
-  await page.evaluate(() => {
-    // form의 React handler 뒤에 완료되는 이전 문서의 비동기 저장을 재현한다.
-    document.addEventListener("submit", () => queueMicrotask(() => {
-      window.sessionStorage.setItem("kor-travel-transport-dashboard-v1", "late-response");
-      window.sessionStorage.setItem("kor-travel-transport-dashboard-v2", "late-response");
-    }), { once: true });
-  });
-  await page.getByRole("button", { name: "로그아웃" }).click();
-  await expect(page).toHaveURL(/\/login/);
-  await expect.poll(() => page.evaluate(() => ["kor-travel-transport-dashboard-v1", "kor-travel-transport-dashboard-v2"].every((key) => window.sessionStorage.getItem(key) === null))).toBe(true);
 });
 
 test.describe("비인증 관리 proxy 경계", () => {
@@ -229,10 +214,8 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
 
   test("로그아웃 뒤에는 HTTPS origin을 유지한 로그인 화면으로 돌아간다", async () => {
     await page.goto("/");
-    await page.evaluate(() => window.sessionStorage.setItem("kor-travel-transport-dashboard-v2", "stale"));
     await page.getByRole("button", { name: "로그아웃" }).click();
     await expect(page).toHaveURL(/\/login/);
-    await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem("kor-travel-transport-dashboard-v2"))).toBeNull();
   });
 });
 
