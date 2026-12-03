@@ -2,8 +2,9 @@
 
 - `claude/hot-seqscan-indexes`: `collection_runs (status, id)`·`(trigger, started_at)` 추가, 고속도로 스냅샷의 쓰지 않는 인덱스 2개 삭제
   (모두 CONCURRENTLY). 근거·합성 전후·후속 제안은 [journal 2026-12-03 HOT-SCAN](journal.md).
-- 다음 한 작업: CI → 리뷰 → 배포(Codex, Dagster 한가한 때 migration 먼저) 뒤 `pg_stat_user_tables`의 `collection_runs.seq_scan` 증가 멈춤과
-  고속도로 INSERT 평균·WAL 재측정. 후속: 유일 키 시간 우선 재생성, `fuel_price_snapshots.raw_item_json` 중복 제거, common `has_work`.
+- 다음 한 작업: 배포(Codex). 한가한 창에 one-shot `migrate`를 새 이미지로 돌린 직후 `deploy-prebuilt`. 롤백은 새 인덱스 2개 DROP
+  CONCURRENTLY + `alembic stamp 0052_run_field_completeness`(downgrade 금지, PR #345 본문). 배포 뒤 `pg_stat_user_tables`의
+  `collection_runs.seq_scan` 증가가 멈췄는지, 새 인덱스 idx_scan, 고속도로 WAL 증가율을 본다(transport DB에는 pg_stat_statements 없음). 후속: 유일 키 시간 우선 재생성, `fuel_price_snapshots.raw_item_json` 중복 제거, common `has_work`.
 
 ## 현재 상태 — 2026-12-03 admin 격리 E2E 갱신 + PR CI
 
