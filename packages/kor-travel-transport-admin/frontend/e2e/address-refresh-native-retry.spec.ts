@@ -10,11 +10,13 @@ test("응답 시간 초과 후 늦은 예약과 재시도가 실제 native 실�
   test.setTimeout(45_000);
   await page.goto("/login?next=/admin/dagster");
   await page.locator('input[name="username"]').fill(process.env.E2E_UI_USER ?? "admin");
-  await page.locator('input[name="password"]').fill(process.env.E2E_UI_PASSWORD ?? "");
+  await page.locator('input[name="password"]').fill(process.env.E2E_TRANSPORT_UI_PASSWORD ?? "");
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await page.waitForURL("**/admin/dagster");
   await expect(page.getByRole("heading", { name: "주소 갱신", exact: true })).toBeVisible();
   const requestId = crypto.randomUUID();
+  // fixture Dagster(e2e/fixtures/address-refresh-fixtures.mjs)에 앞선 실행이 남긴 QUEUED 큐가 있으면 409가 된다.
+  expect((await page.request.post("http://127.0.0.1:24102/__reset")).ok()).toBe(true);
   expect((await page.request.post("http://127.0.0.1:24602/arm", { data: {} })).ok()).toBe(true);
   const first = await page.request.post("/api/address-refresh", {
     headers: { origin: base }, data: { requestId },
