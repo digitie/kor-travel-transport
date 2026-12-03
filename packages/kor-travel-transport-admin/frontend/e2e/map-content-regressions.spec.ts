@@ -166,7 +166,8 @@ for (const width of [375, 1440]) {
     const station = { id: 71, kind: "rail_station", source: "kric_public_file", name: "시험역", subtitle: "시험기관", provider_id: "S1", line_names: ["시험선"], facilities: [], prices: [], longitude: 127.1, latitude: 37.3, updated_at: at };
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
-      const target = url.pathname.endsWith(path === "/rail/metro" ? "/features/places" : "/rail/general/guide");
+      // 도시철도는 2026-11-12(e5f9685)부터 역 목록을 `rail/stations`에서 읽는다.
+      const target = url.pathname.endsWith(path === "/rail/metro" ? "/rail/stations" : "/rail/general/guide");
       if (target) {
         if (phase === "pending") await gate;
         if (phase === "failed") return route.fulfill({ status: 503, json: { detail: "역 fixture 조회 실패" } });
@@ -180,7 +181,9 @@ for (const width of [375, 1440]) {
       await expect(list.getByRole("status")).toContainText(path === "/rail/metro" ? "불러오는 중" : "조회 중"); await expect(empty).toHaveCount(0);
       phase = "failed"; release(); await expect(list.getByRole("alert")).toBeVisible(); await expect(empty).toHaveCount(0);
       phase = "success"; await openFilters(page);
-      await page.getByRole("button", { name: path === "/rail/metro" ? "새로고침" : "다시 조회", exact: true }).click();
+      // /rail에는 시간표 영역(#general-rail-timetable)에도 "다시 조회"가 있다. 역 목록 실패 안내의 단추만 누른다.
+      const retryScope = path === "/rail/metro" ? page : page.getByRole("tabpanel", { name: "목록", exact: true });
+      await retryScope.getByRole("button", { name: path === "/rail/metro" ? "새로고침" : "다시 조회", exact: true }).click();
       await expect(page.getByRole("option", { name: path === "/rail/metro" ? "시험선 · 시험기관" : "시험선", exact: true })).toHaveCount(1);
       await page.getByLabel("노선", { exact: true }).selectOption({ label: path === "/rail/metro" ? "시험선 · 시험기관" : "시험선" });
       const search = page.getByLabel(path === "/rail/metro" ? "역 검색" : "역 이름", { exact: true });
