@@ -60,7 +60,7 @@ for (const width of [320, 375, 414, 768, 1440]) test(`Weather 우측 상세 · �
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: `test-results/weather-inspector-${width}.png`, fullPage: true });
-  await panel.getByRole("button", { name: "장소 상세 닫기" }).click();
+  await panel.getByRole("button", { name: "상세 닫기", exact: true }).click();
   await expect(page.getByLabel("장소 검색")).toBeFocused();
   await expect(panel.getByRole("heading", { name: "시험항", exact: true })).toHaveCount(0);
 });
@@ -93,7 +93,7 @@ test("공항 429는 버튼을 다시 눌러도 즉시 재호출하지 않는다"
   await expect(page.locator("[data-slot=alert]")).toBeVisible();
   await page.getByRole("button", { name: "오늘 출도착 조회" }).click();
   await expect(page.locator("[data-slot=alert]")).toContainText("다음 조회 가능 시각"); expect(calls).toBe(1);
-  await page.getByRole("button", { name: "장소 상세 닫기" }).click();
+  await page.getByRole("button", { name: "상세 닫기", exact: true }).click();
   await selectPlace(page, "airport:2");
   await page.getByRole("button", { name: "오늘 출도착 조회" }).click();
   await expect(page.locator("[data-slot=alert]")).toContainText("다음 조회 가능 시각"); expect(calls).toBe(1);
@@ -249,7 +249,7 @@ for (const [status, message] of [["disabled", "비활성화"], ["config_error", 
     await expect(page.locator("[data-slot=alert]")).toContainText(message);
     await expect(page.getByText("등록된 항공편이 없습니다.", { exact: false })).toHaveCount(0);
     if (status === "rate_limited") {
-      await page.getByRole("button", { name: "장소 상세 닫기" }).click();
+      await page.getByRole("button", { name: "상세 닫기", exact: true }).click();
       await selectPlace(page, "airport:2");
       await page.getByRole("button", { name: "오늘 출도착 조회" }).click();
       await expect(page.locator("[data-slot=alert]")).toContainText("다음 조회 가능 시각");

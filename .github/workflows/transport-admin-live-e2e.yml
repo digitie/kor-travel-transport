@@ -56,4 +56,6 @@ jobs:
           npm ci --engine-strict
       - run: npm run check:dependencies
       - run: npm run e2e:install
-      - run: npm run test:e2e
+      # 배포 수용 spec만(playwright.shared.ts LIVE_SPECS). 응답 모의 격리 회귀는 loopback 전용이라 여기서 돌리지 않는다.
+      # 실패 산출물(trace·스크린샷)은 올리지 않는다: 공개 저장소이고, trace에는 운영 로그인 입력이 남는다.
+      - run: npm run test:e2e:live

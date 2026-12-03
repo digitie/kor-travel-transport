@@ -34,6 +34,8 @@ for (const width of [375, 1440]) test(`실제 저장 배편 기준자료를 검�
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: `test-results/vadahub-ferry-${width}.png`, fullPage: true });
+  // 1024px 미만은 로그아웃이 공통 drawer 안에 있다(admin-mobile-navigation.spec.ts).
+  if (width < 1024) await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
   await page.getByRole("button", { name: "로그아웃", exact: true }).click();
   await expect(page).toHaveURL(/\/login/);
 });

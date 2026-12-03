@@ -1,3 +1,9 @@
+## 현재 상태 — 2026-12-03 admin live E2E 수용 spec만으로
+
+- live 워크플로가 `npm run test:e2e:live`(수용 spec 7파일 304건)만 돈다. 격리 회귀는 loopback 전용(`npm run test:e2e`).
+- 다음 한 작업: 머지 뒤 배포 SHA로 `transport-admin-live-e2e.yml` 수동 실행 → 녹색 확인. 이어서 격리 spec 129건 갱신과
+  격리 e2e CI job 추가([journal 2026-12-03](journal.md)).
+
 ## 현재 상태 — 2026-12-02 공항 주차 해석을 python-krairport-api로
 
 - `refactor/parking-via-krairport` PR #330 열림(머지·배포 안 함). python-krairport-api main `debdd64`(#18 머지 포함)에 핀.
