@@ -8,7 +8,9 @@ Manager `ktdctl service-release apply-core-candidate transport`는 이 상태를
 (receipt의 `instigators`와 비교해 Transport는 모두 STOPPED·나머지는 그대로, Transport active run 0,
 code-server worker 0). 멈추고 되돌리는 일은 배포 담당이 이 스크립트로 한다.
 
-    snapshot --out S   원래 상태 저장(0600, 이미 있으면 거절). S의 `instigators`가 receipt 값이다.
+    snapshot --out S [--expect-stopped NAME]
+                       원래 상태 저장(0600, 이미 있으면 거절). S의 `instigators`가 receipt 값이다. 원래 STOPPED인
+                       것은 이름으로 정확히 준다(다르면 거절 — 앞선 pause 잔재 보호).
     pause-long --snapshot S [--keep NAME] [--short-max-minutes 15]
                        1단계: 짧은 주기 schedule(연속 tick 간격 15분 이하), 그 job만 겨누는(또는 run을 내지 않는)
                        sensor, --keep은 두고 나머지만 멈춘다.
@@ -21,6 +23,7 @@ code-server worker 0). 멈추고 되돌리는 일은 배포 담당이 이 스크
 
 `--location`(기본 kor-travel-transport)·`--code-server`로 같은 공용 plane의 다른 location에도 쓴다. 기본 location이 아니면
 `--code-server`는 필수이고, snapshot에 적힌 code-server와 다르면 모든 명령이 거절한다.
+snapshot·pause-long·pause는 다른 배포 도구(`apply-when-ready`·`rollout.py`·`codex-*` unit)가 돌면 거절한다.
 종료 코드: 0 성공, 1 check 미통과, 2 오류(snapshot 뒤 instigator drift 포함 — 원인을 본 뒤 restore), 3 drain 상한 초과.
 2단계 순서(pause-long → drain-long → pause → drain)는 긴 run(수십 분~2시간)을 기다리는 동안 5분 주기 수집을
 멈추지 않는다. 모두 멈추는 시간은 2단계 drain(짧은 run 종료) + 교체 + restore뿐이다.
@@ -243,16 +246,55 @@ def write_new(path: Path, data: dict) -> None:
         handle.write("\n")
 
 
+#: 같은 location을 멈추고 되돌리는 다른 배포 도구(Codex `apply-when-ready.sh`·`rollout.py`, `codex-*` systemd unit).
+#: 둘이 함께 돌면 서로의 pause를 "원래 상태"로 저장하거나 상대가 멈춘 것을 되살린다 — 시작 자체를 거절한다.
+OTHER_TOOL_PATTERN = r"apply-when-ready|rollout\.py"
+
+
+def other_deploy_tools() -> list[str]:
+    """실행 중인 다른 배포 도구. 확인할 수 없으면(도구 없음·실패) 거절 쪽으로 QuiesceError."""
+    found: list[str] = []
+    commands = (
+        ["pgrep", "-af", OTHER_TOOL_PATTERN],
+        ["systemctl", "list-units", "--no-legend", "--plain", "--state=active,activating,deactivating,reloading", "codex-*"],
+    )
+    for argv in commands:
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=15, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise QuiesceError(f"다른 배포 도구를 확인할 수 없다({argv[0]}): {exc}") from None
+        if done.returncode not in (0, 1):
+            raise QuiesceError(f"다른 배포 도구를 확인할 수 없다({argv[0]} exit {done.returncode})")
+        for line in done.stdout.splitlines():
+            pid = line.split(maxsplit=1)[0] if line.strip() else ""
+            if argv[0] == "pgrep" and pid.isdigit() and int(pid) in {os.getpid(), os.getppid()}:
+                continue
+            if line.strip():
+                found.append(f"{argv[0]}: {line.strip()[:200]}")
+    return found
+
+
+def _refuse_concurrent_tools() -> None:
+    found = other_deploy_tools()
+    if found:
+        raise QuiesceError("다른 배포 도구가 돌고 있다 — 같은 location을 둘이 멈추고 되돌리면 안 된다. 끝난 뒤 다시: "
+                           + "; ".join(found))
+
+
 def cmd_snapshot(dagster: Dagster, args) -> int:
+    _refuse_concurrent_tools()
     rows = catalog(dagster)
     transport = [r for r in rows if r["location"] == dagster.location]
-    stopped = [f"{r['kind']} {r['name']}" for r in transport if r["status"] == "STOPPED"]
-    if stopped and not args.allow_stopped:
-        # 명시 STOPPED는 앞선 배포의 pause가 남은 것일 수 있다(restore가 영영 켜지 않는다). 저장 상태 없이 기본값 STOPPED인 것은
-        # 새 release가 기본값을 RUNNING으로 바꾸면 code-server 교체 직후 돌기 시작해 Manager 사후 검사가 거절한다.
+    stopped = {r["name"] for r in transport if r["status"] == "STOPPED"}
+    expected = set(args.expect_stopped)
+    if stopped != expected:
+        # 명시 STOPPED는 앞선 배포의 pause가 남은 것일 수 있다(restore가 영영 켜지 않는다). 그래서 원래 멈춰 있는 것을 이름으로
+        # 정확히 받는다 — 하나라도 다르면 거절한다(이중 pause 보호). 저장 상태 없이 기본값 STOPPED인 것도 새 release가
+        # 기본값을 RUNNING으로 바꾸면 교체 직후 돌기 시작해 Manager 사후 검사가 거절하므로 같이 적는다.
         raise QuiesceError(
-            "STOPPED인 Transport instigator가 있다: " + ", ".join(stopped)
-            + " — 앞선 배포의 quiesce-*.json이 있으면 그것으로 restore부터 한다. 의도한 정지라면 --allow-stopped"
+            "STOPPED 집합이 --expect-stopped와 다르다 — 뜻밖의 STOPPED: " + (", ".join(sorted(stopped - expected)) or "없음")
+            + " / 기대했지만 RUNNING이거나 없음: " + (", ".join(sorted(expected - stopped)) or "없음")
+            + " — 앞선 배포의 quiesce-*.json이 있으면 그것으로 restore부터 한다"
         )
     data = {
         "location": dagster.location,
@@ -297,6 +339,7 @@ def _stop(dagster: Dagster, row: dict) -> None:
 
 
 def cmd_pause(dagster: Dagster, args) -> int:
+    _refuse_concurrent_tools()
     snapshot = load_snapshot(args.snapshot, dagster.location, dagster.code_server)
     current = catalog(dagster)
     _refuse_drift(dagster, snapshot, current)
@@ -391,6 +434,7 @@ def kept_instigators(dagster: Dagster, current: list[dict], keep: list[str],
 
 def cmd_pause_long(dagster: Dagster, args) -> int:
     """1단계: 짧은 주기 schedule(과 `--keep`)은 그대로 두고 나머지 RUNNING instigator만 멈춘다."""
+    _refuse_concurrent_tools()
     snapshot = load_snapshot(args.snapshot, dagster.location, dagster.code_server)
     current = catalog(dagster)
     _refuse_drift(dagster, snapshot, current)
@@ -434,6 +478,10 @@ def cmd_drain_long(dagster: Dagster, args) -> int:
             problems = [f"run {r['run_id']} {r['status']} ({r['location'] or '출처 불명'})" for r in long_runs(dagster)]
         except TransientError as exc:
             problems = [f"일시 실패, 다시 본다: {exc}"]
+        except QuiesceError as exc:
+            # 1단계 pause(긴 instigator 정지)가 그대로 남아 있다 — 다음 단계로 가지 말고 되돌린다.
+            raise QuiesceError(f"{exc}\nRESTORE REQUIRED: 1단계 pause가 남아 있다. 원인을 본 뒤 "
+                               f"`restore --snapshot {args.snapshot}`로 되돌린다.") from None
         if not problems:
             print("drain-long: 긴 run 0 — 이제 pause(나머지 짧은 주기까지 정지) → drain --timeout 600.")
             return 0
@@ -556,7 +604,8 @@ def parse(argv: list[str]):
     sub = parser.add_subparsers(dest="command", required=True)
     snap = sub.add_parser("snapshot")
     snap.add_argument("--out", type=Path, required=True)
-    snap.add_argument("--allow-stopped", action="store_true")
+    snap.add_argument("--expect-stopped", action="append", default=[], metavar="NAME",
+                      help="원래 STOPPED인 이 location의 schedule·sensor 이름(정확히 이 집합이어야 한다, 여러 번)")
     for name in ("pause", "check", "restore"):
         sub.add_parser(name).add_argument("--snapshot", type=Path, required=True)
     drain = sub.add_parser("drain")

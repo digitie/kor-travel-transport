@@ -23,6 +23,12 @@ def _module():
 q = _module()
 
 
+@pytest.fixture(autouse=True)
+def _no_other_deploy_tools(monkeypatch):
+    # 실제 pgrep·systemctl을 부르지 않는다. 사전 검사 자체는 아래 전용 시험이 본다.
+    monkeypatch.setattr(q, "other_deploy_tools", list)
+
+
 class FakeDagster(q.Dagster):
     """GraphQL 요청 문자열로 분기하는 메모리 공용 instance."""
 
@@ -96,7 +102,7 @@ def _run(dagster, *argv):
 def test_full_cycle_pauses_only_transport_and_restores_original_mode(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    assert _run(fake, "snapshot", "--out", str(snap), "--allow-stopped") == 0
+    assert _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only") == 0
     data = json.loads(snap.read_text(encoding="utf-8"))
     assert {"location", "repository", "kind", "name", "status"} == set(data["instigators"][0])
     assert (snap.stat().st_mode & 0o777) in (0o600, 0o666)  # Windows는 권한 비트를 무시한다
@@ -122,20 +128,21 @@ def test_full_cycle_pauses_only_transport_and_restores_original_mode(tmp_path):
 def test_snapshot_never_overwrites_and_refuses_already_paused_state(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    assert _run(fake, "snapshot", "--out", str(snap), "--allow-stopped") == 0
+    assert _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only") == 0
     original = snap.read_text(encoding="utf-8")
-    assert "이미 있다" in _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    assert "이미 있다" in _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     assert snap.read_text(encoding="utf-8") == original
 
     _run(fake, "pause", "--snapshot", str(snap))
-    assert "STOPPED인 Transport" in _run(fake, "snapshot", "--out", str(tmp_path / "late.json"))
+    assert "--expect-stopped와 다르다" in _run(fake, "snapshot", "--out", str(tmp_path / "late.json"),
+                                              "--expect-stopped", "manual_only")
     assert not (tmp_path / "late.json").exists()
 
 
 def test_pause_refuses_when_another_tenant_changed_since_snapshot(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     fake.items[("kor-travel-weather", "weather", "schedule", "forecast")]["stored"] = "STOPPED"
     assert "바뀐 instigator" in _run(fake, "pause", "--snapshot", str(snap))
     assert fake.mutations == []
@@ -144,7 +151,7 @@ def test_pause_refuses_when_another_tenant_changed_since_snapshot(tmp_path):
 def test_pause_is_rerunnable_after_partial_pause(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     fake.items[(LOC, "transport", "schedule", "airport")]["stored"] = "STOPPED"
     assert _run(fake, "pause", "--snapshot", str(snap)) == 0
     assert ("stopRunningSchedule", "airport") not in fake.mutations
@@ -162,7 +169,7 @@ def test_pause_is_rerunnable_after_partial_pause(tmp_path):
 def test_drain_blocks_on_transport_or_unclear_runs_and_keeps_pause_on_timeout(tmp_path, run, blocks):
     fake = FakeDagster(_items(), runs=[run])
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     _run(fake, "pause", "--snapshot", str(snap))
     code = _run(fake, "drain", "--snapshot", str(snap), "--timeout", "0", "--interval", "0")
     assert code == (3 if blocks else 0)
@@ -172,7 +179,7 @@ def test_drain_blocks_on_transport_or_unclear_runs_and_keeps_pause_on_timeout(tm
 def test_drain_waits_for_code_server_workers(tmp_path):
     fake = FakeDagster(_items(), workers=[101])
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     _run(fake, "pause", "--snapshot", str(snap))
     assert _run(fake, "check", "--snapshot", str(snap)) == 1
     fake.worker_pids = []
@@ -189,7 +196,7 @@ def test_snapshot_refuses_any_stopped_transport_instigator_without_flag(tmp_path
 def test_restore_continues_past_a_failed_mutation_and_exits_nonzero(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     _run(fake, "pause", "--snapshot", str(snap))
     original = fake.graphql
 
@@ -209,7 +216,7 @@ def test_restore_continues_past_a_failed_mutation_and_exits_nonzero(tmp_path):
 def test_drain_retries_transient_failures_within_timeout(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     _run(fake, "pause", "--snapshot", str(snap))
     calls = {"n": 0}
 
@@ -243,7 +250,7 @@ def test_queries_validate_against_the_pinned_dagster_graphql_schema():
 def test_restore_reports_removed_and_new_instigators(tmp_path, capsys):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     _run(fake, "pause", "--snapshot", str(snap))
     del fake.items[(LOC, "transport", "sensor", "recovery")]
     fake.items[(LOC, "transport", "schedule", "brand_new")] = {"stored": None, "default": "RUNNING"}
@@ -386,7 +393,7 @@ def test_pause_long_keep_validation_and_threshold(tmp_path, capsys):
     items[(LOC, "transport", "schedule", "manual_only")] = {"stored": "STOPPED", "default": "RUNNING"}
     fake = FakeDagster(items)
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     assert "없다: nope" in _run(fake, "pause-long", "--snapshot", str(snap), "--keep", "nope")
     assert "모호하다): fuel" in _run(fake, "pause-long", "--snapshot", str(snap), "--keep", "fuel")
     assert fake.mutations == []
@@ -452,7 +459,7 @@ def test_non_default_location_requires_and_pins_the_code_server(tmp_path, capsys
 def test_old_snapshot_without_code_server_is_accepted_only_for_the_default(tmp_path):
     fake = FakeDagster(_items())
     snap = tmp_path / "snap.json"
-    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
     data = json.loads(snap.read_text(encoding="utf-8"))
     del data["code_server"]
     old = tmp_path / "old.json"
@@ -460,3 +467,77 @@ def test_old_snapshot_without_code_server_is_accepted_only_for_the_default(tmp_p
     real = FakeDagster(_items(), code_server=q.DEFAULT_CODE_SERVER)
     assert _run(real, "check", "--snapshot", str(old)) in (0, 1)
     assert "code-server" in _run(fake, "check", "--snapshot", str(old))  # fake의 "cs"는 기본 컨테이너가 아니다
+
+
+# ── 원래 STOPPED 정확 지정·다른 배포 도구 배제·restore 안내 ───────────────────────────────────
+
+def test_expect_stopped_must_match_exactly(tmp_path):
+    fake = FakeDagster(_items())
+    assert "뜻밖의 STOPPED: manual_only" in _run(fake, "snapshot", "--out", str(tmp_path / "a.json"))
+    # 기대한 이름이 RUNNING이면(앞선 배포가 되살렸거나 이름이 틀렸다) 거절한다.
+    assert "RUNNING이거나 없음: airport" in _run(fake, "snapshot", "--out", str(tmp_path / "b.json"),
+                                              "--expect-stopped", "manual_only", "--expect-stopped", "airport")
+    assert _run(fake, "snapshot", "--out", str(tmp_path / "c.json"), "--expect-stopped", "manual_only") == 0
+    assert not (tmp_path / "a.json").exists() and not (tmp_path / "b.json").exists()
+
+
+@pytest.mark.parametrize("command", ["snapshot", "pause", "pause-long"])
+def test_mutating_steps_refuse_while_another_deploy_tool_runs(tmp_path, monkeypatch, command):
+    fake = FakeDagster(_items())
+    snap = tmp_path / "snap.json"
+    assert _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only") == 0
+    monkeypatch.setattr(q, "other_deploy_tools", lambda: ["pgrep: 4242 bash apply-when-ready.sh"])
+    argv = ["--out", str(tmp_path / "x.json")] if command == "snapshot" else ["--snapshot", str(snap)]
+    assert "다른 배포 도구가 돌고 있다" in _run(fake, command, *argv)
+    assert fake.mutations == []
+
+
+def test_restore_and_drain_still_work_while_another_tool_runs(tmp_path, monkeypatch):
+    # 되돌리기는 막지 않는다 — 막으면 사고 중에 pause가 남는다.
+    fake = FakeDagster(_items())
+    snap = tmp_path / "snap.json"
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only")
+    _run(fake, "pause", "--snapshot", str(snap))
+    monkeypatch.setattr(q, "other_deploy_tools", lambda: ["systemctl: codex-rollout.service"])
+    assert _run(fake, "drain", "--snapshot", str(snap), "--timeout", "0", "--interval", "0") == 0
+    assert _run(fake, "restore", "--snapshot", str(snap)) == 0
+
+
+def test_other_deploy_tools_reads_pgrep_and_systemctl(monkeypatch):
+    import os
+    import subprocess
+
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv[0])
+        if argv[0] == "pgrep":
+            out = f"{os.getpid()} python3 dagster-transport-quiesce.py\n777 bash /srv/x/apply-when-ready.sh\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return subprocess.CompletedProcess(argv, 0, "codex-weather-rollout.service loaded active running x\n", "")
+
+    monkeypatch.undo()
+    monkeypatch.setattr(q.subprocess, "run", fake_run)
+    found = q.other_deploy_tools()
+    assert calls == ["pgrep", "systemctl"]
+    assert found == ["pgrep: 777 bash /srv/x/apply-when-ready.sh",
+                     "systemctl: codex-weather-rollout.service loaded active running x"]
+    monkeypatch.setattr(q.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", ""))
+    assert q.other_deploy_tools() == []
+
+    def missing(argv, **kw):
+        raise FileNotFoundError(argv[0])
+
+    monkeypatch.setattr(q.subprocess, "run", missing)
+    with pytest.raises(q.QuiesceError, match="확인할 수 없다"):
+        q.other_deploy_tools()
+
+
+def test_drain_long_drift_says_restore_required(tmp_path):
+    fake = FakeDagster(_two_phase_items())
+    snap = tmp_path / "snap.json"
+    _run(fake, "snapshot", "--out", str(snap))
+    _run(fake, "pause-long", "--snapshot", str(snap))
+    fake.items[("kor-travel-weather", "weather", "schedule", "alerts")]["stored"] = "STOPPED"
+    message = _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0")
+    assert "RESTORE REQUIRED" in message and "restore --snapshot" in message

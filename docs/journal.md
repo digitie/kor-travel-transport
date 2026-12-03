@@ -11,6 +11,9 @@
   짧은 schedule의 job만 겨누거나 run을 내지 않는 sensor는 자동으로 남긴다(`targets{pipelineName}`). `drain-long`은 instigator가
   아니라 run의 job으로 짧고 긺을 가른다. 기본 location이 아니면 `--code-server` 필수, snapshot에 code-server를 적고 불일치는 거절.
   `--keep` 모호·STOPPED 검사, 종료 코드 2 = 멈추고 restore.
+- 운영 리뷰 반영: `--allow-stopped` → `--expect-stopped NAME`(정확 일치, 이중 pause 보호 유지). snapshot·pause-long·pause는 다른 배포
+  도구(`apply-when-ready`·`rollout.py`·`codex-*` unit)가 돌면 거절. drain-long drift·오류는 `RESTORE REQUIRED` 안내.
+  code-server `cpus: 2`는 유지(관측 0.1~0.8코어).
 
 ## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
 

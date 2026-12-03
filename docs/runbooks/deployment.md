@@ -216,8 +216,11 @@ SRC=<승인된 release source clone>
 Q="python3 $SRC/scripts/dagster-transport-quiesce.py"
 S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
 ls /mnt/media/kor-travel/build/transport/quiesce-*.json   # 앞선 배포가 남긴 snapshot이 있으면 그것으로 restore부터
+# 0. 다른 배포 도구와 겹치지 않는다(스크립트도 snapshot·pause-long·pause에서 같은 검사로 거절한다).
+pgrep -af 'apply-when-ready|rollout\.py' && echo "중단: 다른 배포 도구가 돈다"
+systemctl list-units --no-legend --plain 'codex-*'      # 출력이 있으면 중단
 $Q status
-$Q snapshot --out "$S"          # 원래 상태. $S 경로를 배포 기록에 바로 적는다
+$Q snapshot --out "$S"          # 원래 상태. $S 경로를 배포 기록에 바로 적는다. 원래 STOPPED가 있으면 --expect-stopped NAME
 # 1단계 — 긴 것만 멈추고 긴 run을 기다린다. 5분 주기(연속 tick 간격 15분 이하) schedule은 계속 돈다.
 $Q pause-long --snapshot "$S"   # 멈춘 것·계속 도는 것을 출력한다
 $Q drain-long --snapshot "$S"   # 기본 상한 3시간, 30초 간격. 상한을 넘어도 짧은 주기는 돌고 있다(종료 3)
@@ -252,9 +255,14 @@ $Q restore --snapshot "$S"
   code-server를 적어 두고, 다른 값으로 부른 drain·check·restore는 거절한다.
 - 옛 순서(`pause` → `drain`)도 그대로 동작한다. 긴 run이 없음을 `status`로 확인했다면 1단계를 건너뛰어도 된다.
 
-- `snapshot`은 이미 파일이 있거나, STOPPED인 Transport instigator가 하나라도 있으면 거절한다. 명시 STOPPED는 앞선 배포의
-  pause 잔재일 수 있고(새 snapshot이 그것을 원래 상태로 굳힌다), 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돌기
-  시작한다. 의도한 정지임을 확인했을 때만 `--allow-stopped`.
+- `snapshot`은 이미 파일이 있거나, STOPPED 집합이 `--expect-stopped NAME`(여러 번) 목록과 **정확히** 같지 않으면 거절한다
+  (옛 `--allow-stopped`는 없앴다 — 무엇이든 받으면 앞선 pause 잔재를 원래 상태로 굳힌다). 2026-12-03 transport는 원래 STOPPED가
+  없다(옵션 없이). 명시 STOPPED는 앞선 배포의 pause 잔재일 수 있고, 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돈다.
+- **다른 배포 도구와 절대 함께 돌리지 않는다.** Codex의 `apply-when-ready.sh`·`rollout.py`(와 `codex-*` systemd unit)는 자체
+  pause→drain→restore를 한다. 둘이 겹치면 한쪽이 다른 쪽의 pause를 "원래 상태"로 저장하거나 상대가 멈춘 것을 되살린다.
+  `snapshot`·`pause-long`·`pause`는 `pgrep -af 'apply-when-ready|rollout\.py'`·`systemctl list-units 'codex-*'`에 무엇이 있거나
+  확인할 수 없으면 거절한다(종료 2). `drain`·`check`·`restore`는 막지 않는다(사고 중에도 되돌릴 수 있게).
+- `drain-long`이 drift·오류로 끝나면 `RESTORE REQUIRED`를 출력한다 — 1단계 pause가 남아 있으니 원인을 본 뒤 `restore`.
 - `pause`는 snapshot 뒤 다른 테넌트나 Transport 상태가 바뀌었으면 아무것도 바꾸지 않고 멈춘다(Manager 검사도 거절한다).
   일부만 멈춘 뒤 다시 실행해도 된다. 끝나면 다시 읽어 기대 상태인지 확인한다.
 - `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —
