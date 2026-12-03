@@ -189,6 +189,32 @@ E2E_PUBLIC_FUEL=true E2E_BASE_URL=http://localhost:12391 npx playwright test e2e
   서버에서 "지도 타일 오류" 알림이 아무 때나 요약 위에 생겨(34.5px) 위치를 재는 검사가 흔들렸다(FUEL-PUBLIC-MAP-RETRY-E2E). 타일 실패는
   `public-fuel-map.spec.ts` "배경지도를 못 그리면"만 일부러 막아 검사한다.
 
+### 주소 갱신 격리 e2e (`ADDRESS_REFRESH_UI_E2E=1`·`ADDRESS_REFRESH_NATIVE_DELAY_E2E=1`)
+
+`e2e/address-refresh.spec.ts`(17건)·`e2e/address-refresh-native-retry.spec.ts`(1건)는 BFF `/api/address-refresh`가 서버에서 부르는
+관리 API·Dagster GraphQL까지 쓴다. `page.route`로는 서버 쪽 호출을 못 막으므로 loopback fixture 프로세스를 띄운다.
+CI는 `transport-admin-isolated-e2e.yml` shard 1이 같은 빌드를 `127.0.0.1:24305`로 한 번 더 띄우고 worker 1로 순차 실행한다(2026-12-03).
+
+| 프로세스 | 주소 | 역할 |
+|---|---|---|
+| `e2e/fixtures/address-refresh-fixtures.mjs` | 127.0.0.1:24302 | 가짜 관리 API `GET /v1/transport/admin/address-refresh`(토큰 `FIXTURE_ADMIN_TOKEN` 확인) |
+| 〃 | 127.0.0.1:24102 | 가짜 Dagster GraphQL — 주소 갱신 BFF의 고정 문서 3개만 답하고 예약은 QUEUED로 메모리에 남김. `POST /__reset`으로 비움 |
+| `e2e/fixtures/native-delay-proxy.mjs` | 127.0.0.1:24602 | `/arm` 뒤 첫 `LaunchAddressRefresh`를 12초 늦춰 24102로 전달(BFF 10초 timeout 재현) |
+
+```bash
+cd packages/kor-travel-transport-admin/frontend
+NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
+TOKEN=$(openssl rand -hex 24)
+FIXTURE_ADMIN_TOKEN=$TOKEN node e2e/fixtures/address-refresh-fixtures.mjs &
+node e2e/fixtures/native-delay-proxy.mjs &
+TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_ADMIN_WRITE_TOKEN=$TOKEN   TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:24305 TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:24302   TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:24602 BACKEND_INTERNAL_URL=http://127.0.0.1:9   npx next start --hostname 127.0.0.1 --port 24305 &
+ADDRESS_REFRESH_UI_E2E=1 ADDRESS_REFRESH_NATIVE_DELAY_E2E=1 E2E_BASE_URL=http://127.0.0.1:24305 E2E_TRANSPORT_UI_PASSWORD=e2e-pass   npx playwright test e2e/address-refresh --project=chromium --workers 1
+```
+
+- 두 spec이 fixture 큐와 지연 proxy를 공유한다. 예약을 만드는 두 시험은 시작할 때 `/__reset`을 부르고, worker 1로 순차 실행한다.
+- 가짜 Dagster는 실제 Dagster·daemon이 아니다. 실제 native 실행 하나 공유(멱등 예약)의 원래 근거는
+  [reverse-address-refresh.md](../reverse-address-refresh.md) 검증 기록이고, 이 격리 시험은 BFF·화면의 계약(재시도·재조회·중복 409·CSRF)을 지킨다.
+
 ## 반응형 검증
 
 배포 origin을 지정한 live E2E는 브라우저 설치 후 실행한다. 현재 승인 기준은 반드시

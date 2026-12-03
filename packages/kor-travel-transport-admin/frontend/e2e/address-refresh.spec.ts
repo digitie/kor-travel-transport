@@ -4,11 +4,13 @@ const enabled = process.env.ADDRESS_REFRESH_UI_E2E === "1";
 const base = process.env.E2E_BASE_URL ?? "http://localhost:24305";
 const local = ["localhost", "127.0.0.1"].includes(new URL(base).hostname);
 test.skip(!enabled || !local, "전용 로컬 fixture API·Dagster·UI에서만 명시적으로 실행합니다.");
+// e2e/fixtures/address-refresh-fixtures.mjs의 가짜 Dagster. 운영 Dagster가 아니다.
+const FIXTURE_DAGSTER = "http://127.0.0.1:24102";
 
 async function login(page: Page) {
   await page.goto("/login?next=/admin/dagster");
   await page.locator('input[name="username"]').fill(process.env.E2E_UI_USER ?? "admin");
-  await page.locator('input[name="password"]').fill(process.env.E2E_UI_PASSWORD ?? "");
+  await page.locator('input[name="password"]').fill(process.env.E2E_TRANSPORT_UI_PASSWORD ?? "");
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await page.waitForURL("**/admin/dagster");
   await expect(page.getByRole("heading", { name: "주소 갱신", exact: true })).toBeVisible();
@@ -127,6 +129,8 @@ for (const viewport of [{ width: 1365, height: 900 }, { width: 390, height: 844 
 }
 
 test("실제 Dagster 예약·같은 요청 재조회·중복 실행 차단·CSRF를 확인한다", async ({ page, browser }) => {
+  // fixture Dagster(e2e/fixtures/address-refresh-fixtures.mjs)는 예약을 QUEUED로 남긴다. 앞선 실행이 남긴 큐를 비운다.
+  expect((await page.request.post(FIXTURE_DAGSTER + "/__reset")).ok()).toBe(true);
   const unauth = await browser.newContext();
   const denied = await unauth.request.get(base + "/api/address-refresh", { maxRedirects: 0 });
   expect([401, 307]).toContain(denied.status());

@@ -1,3 +1,14 @@
+## 2026-12-03 — 주소 갱신 격리 E2E를 loopback fixture로 PR CI에 올림
+
+- `address-refresh.spec.ts`(17)·`address-refresh-native-retry.spec.ts`(1)는 BFF가 서버에서 관리 API·Dagster를 직접 불러 opt-in으로만
+  남아 있었다. 새 `e2e/fixtures/address-refresh-fixtures.mjs`가 가짜 관리 API(24302)와 가짜 Dagster GraphQL(24102, 주소 갱신 고정
+  문서 3개·멱등 예약·`/__reset`)을 127.0.0.1에만 띄우고, 기존 `native-delay-proxy.mjs`(24602)가 그 앞에서 첫 예약을 12초 늦춘다.
+- CI: `transport-admin-isolated-e2e.yml` shard 1에서 같은 빌드를 `127.0.0.1:24305`로 한 번 더 띄우고(upstream = fixture, 관리 토큰은
+  실행마다 무작위) worker 1로 순차 실행. 운영·외부 주소는 어디에도 주지 않는다.
+- spec 갱신: 로그인 암호 env를 다른 격리 spec과 같은 `E2E_TRANSPORT_UI_PASSWORD`로, 예약을 만드는 두 시험은 fixture 큐를 먼저 비운다.
+  UI·BFF 코드는 그대로다.
+- 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65) 18/18 통과(55초).
+
 ## 2026-12-03 — 배포 drain 2단계(긴 run 대기 중 5분 주기 수집 유지)와 code-server `cpus: 2`
 
 - 실측(읽기 전용, odroid): 5분 주기 schedule 공백 11/11이 배포의 code-server 교체와 겹쳤다. 배포가 모든 instigator를 멈춘 뒤
@@ -14,6 +25,7 @@
 - 운영 리뷰 반영: `--allow-stopped` → `--expect-stopped NAME`(정확 일치, 이중 pause 보호 유지). snapshot·pause-long·pause는 다른 배포
   도구(`apply-when-ready`·`rollout.py`·`codex-*` unit)가 돌면 거절. drain-long drift·오류는 `RESTORE REQUIRED` 안내.
   code-server `cpus: 2`는 유지(관측 0.1~0.8코어).
+
 
 ## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
 
