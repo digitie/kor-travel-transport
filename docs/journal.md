@@ -1,3 +1,26 @@
+## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
+
+- 배경: 아래 항목(#333)에서 격리 spec을 loopback 전용으로 나눴지만 CI job이 없어 129건이 낡은 채였다.
+- 환경: 격리 지도 spec은 실제 SDK 엔진으로 마커를 그린다. `NEXT_PUBLIC_VWORLD_API_KEY`가 비면 `missing-api-key` 대체 화면이라
+  마커가 0이다 → 자리표시자 키 `transport-layout-local-fixture`로 빌드(타일은 spec이 막거나 모의). `next start`는 production이라
+  `TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305`가 있어야 로그인 origin 검사를 통과한다.
+- 고친 원인(UI는 그대로, spec만): 1024px 미만 메뉴·로그아웃은 "메뉴 열기" drawer · 640px 이하 지도 필터는 "지도 필터" 뒤에 접힘 ·
+  지도 보기는 z7에서 `product_codes`를 보내지 않음 · 상세 닫기 초점은 상세를 연 컨트롤로 · 위치 근거는 "장소 위치의 근거" popover ·
+  `/map`은 주유소 없음 · 타일 실패 안내 "지도 타일 오류 · 목록 보기" · 빈 목록은 건수만 · 버스는 목록 보기 터미널 검색+연결 목록,
+  "지금 이후만" 기본 · 공항 자동 조회 · 도시철도 `/rail/metro`(저장 역 목록 + `rail/stations/{id}/timetable`, 마커는 노선 배지·이름) ·
+  일반철도 공통 Select·단일 역 combobox · Dagster 화면의 여러 경고 중 조회 경고만 · 375px에서 안내 popover 닫힘 애니메이션 뒤 Escape.
+- 지운 시험 25(기능이 사라짐): dashboard-resize 1·tab-overflow 5·weather-inspector 통계 3·shadcn-ui 교통 현황 탭 1(2026-10-24부터
+  안 그리는 `TransportDashboard`), rail-timetables 14(옛 `/rail` 체크박스·일괄 `rail/timetables` 화면 — 새 화면 규칙은
+  `metro-station-detail.test.tsx`), ui-first-release 1("입력 전 버스 목록 요청 없음" — 지도용 터미널 목록을 미리 읽는다).
+- 알려진 UI 결함(test.fixme 3, UI 수정 거리): coarse 포인터에서 지도 combobox 칩 해제 단추 24px(공통 map-controls CSS가 combobox만
+  44px), drawer 로그아웃 30px(`admin-shell.tsx` `h-control-sm`), 공백 없는 긴 출처 옵션이 flex 최소 폭 때문에 줄바꿈되지 않고 넘침
+  (`filter-combobox.tsx`). 참고: 빈 검색 결과 안내(`combobox-empty`)는 `aria-live` 영역이 아니게 됐다.
+- CI: `transport-admin-isolated-e2e.yml`(admin frontend·`frontend/src` 변경 PR·main push) — build → 127.0.0.1 `next start` →
+  `npm run test:e2e -- --shard n/2`, Chromium 캐시. BFF upstream은 닫힌 loopback 포트(`127.0.0.1:9`), CI 전용 더미 로그인, 비밀값 없음.
+- 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) 전체 격리 429건 → 206 통과·0 실패·223 skip, 8.0분. `tsc --noEmit`·eslint e2e 통과.
+- env gate spec(`E2E_PUBLIC_FUEL`·`E2E_PARKING_ADMIN`·`E2E_MAP_SDK`·`E2E_MAP_CONTENT`·`E2E_MAP_WORKSPACE`·`E2E_FUEL_STATISTICS`·
+  `E2E_KRIC_MAPPING_E2E`·address-refresh fixture)는 이번 범위 밖 — 별도 서버·fixture가 필요해 여전히 opt-in이다.
+
 ## 2026-12-03 — admin live E2E를 배포 수용 spec만으로(격리 회귀 분리)
 
 - 증상: `transport-admin-live-e2e.yml`이 2026-09-22 뒤 한 번도 통과하지 못했다. 마지막 run 47010150206(`bundle/e2e-20261203`

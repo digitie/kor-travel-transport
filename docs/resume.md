@@ -1,3 +1,10 @@
+## 현재 상태 — 2026-12-03 admin 격리 E2E 갱신 + PR CI
+
+- 격리 spec(`npm run test:e2e`)을 현재 UI로 갱신했다: loopback에서 206 통과·0 실패(223 skip = env gate 시험 + 알려진 UI 결함 fixme 3).
+  `transport-admin-isolated-e2e.yml`이 admin frontend·parking-ui 변경 PR마다 2 shard로 돈다(`claude/admin-isolated-e2e-ci`, #333 위).
+- 다음 한 작업: #333 머지 뒤 이 PR을 main으로 retarget → CI → 머지. fixme 3건(coarse 칩 해제 24px·drawer 로그아웃 30px·긴 출처
+  옵션 줄바꿈)은 UI 수정 거리([journal 2026-12-03](journal.md)).
+
 ## 현재 상태 — 2026-12-03 admin live E2E 수용 spec만으로
 
 - live 워크플로가 `npm run test:e2e:live`(수용 spec 7파일 304건)만 돈다. 격리 회귀는 loopback 전용(`npm run test:e2e`).

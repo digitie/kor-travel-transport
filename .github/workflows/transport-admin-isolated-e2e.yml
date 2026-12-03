@@ -28,13 +28,13 @@ concurrency:
 
 jobs:
   isolated-e2e:
-    name: isolated-e2e (${{ matrix.shard }}/3)
+    name: isolated-e2e (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     defaults:
       run:
         working-directory: packages/kor-travel-transport-admin/frontend
@@ -91,7 +91,7 @@ jobs:
           cat next-start.log
           exit 1
       - name: Isolated E2E (loopback only)
-        run: npm run test:e2e -- --workers 2 --shard ${{ matrix.shard }}/3
+        run: npm run test:e2e -- --workers 2 --shard ${{ matrix.shard }}/2
       - if: failure()
         run: tail -n 200 next-start.log
       # 모의 응답·CI 더미 암호만 담긴다(운영 자격증명 없음).
