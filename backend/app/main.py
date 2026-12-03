@@ -79,12 +79,10 @@ from app.models import (
     BusTerminalReference,
     BusTimetableSnapshot,
     CollectionRun,
-    FuelPriceSnapshot,
     FuelStation,
     FerryPort,
     FerryTimetableSnapshot,
     HighwayIncidentSnapshot,
-    HighwayTrafficFiveMinuteStatistic,
     HighwayTrafficSnapshot,
     KricStationCode,
     KricStationMappingRegistry,
@@ -251,6 +249,12 @@ from app.services.holidays import (
     format_holiday_sentence,
 )
 from app.services.sample_data import seed_sample_database
+from app.services.transport_statistics import (
+    TransportStatisticsPartials,
+    fuel_price_statistics_rows,
+    incident_statistics_rows,
+    traffic_statistics_rows,
+)
 from app.services.transport_collection import CollectionScope, OPINET_SOURCE, TRANSPORT_TRIGGER_PREFIX, TransportCollectionService, fuel_read_model_freshness
 
 logger = logging.getLogger(__name__)
@@ -428,141 +432,6 @@ def cached_transport_statistics(handler):
     return wrapped
 
 
-async def _transport_traffic_statistics_rows(
-    session: AsyncSession,
-    *,
-    cutoff: datetime,
-    route_no: str | None,
-    raw_query,
-) -> list:
-    """5분 사전 집계와 시작 경계의 원본만 결합해 정확한 통계를 만든다.
-
-    사전 집계가 없는 SQLite 단위 테스트/첫 배포 직후에는 기존 원본 집계를 그대로
-    실행한다. 운영 PostgreSQL에서는 최대 5분의 원본 행만 읽는다.
-    """
-    bucket_start = cutoff.replace(second=0, microsecond=0) - timedelta(minutes=cutoff.minute % 5)
-    first_complete_bucket = bucket_start + timedelta(minutes=5)
-    aggregate_query = select(
-        HighwayTrafficFiveMinuteStatistic.route_no_key,
-        HighwayTrafficFiveMinuteStatistic.direction_key,
-        func.sum(HighwayTrafficFiveMinuteStatistic.observations).label("observations"),
-        func.sum(HighwayTrafficFiveMinuteStatistic.speed_observations).label("speed_observations"),
-        func.sum(HighwayTrafficFiveMinuteStatistic.speed_sum).label("speed_sum"),
-        func.min(HighwayTrafficFiveMinuteStatistic.minimum_speed).label("minimum_speed"),
-        func.max(HighwayTrafficFiveMinuteStatistic.maximum_speed).label("maximum_speed"),
-        func.sum(HighwayTrafficFiveMinuteStatistic.free_flow_speed_observations).label(
-            "free_flow_speed_observations"
-        ),
-        func.sum(HighwayTrafficFiveMinuteStatistic.free_flow_speed_sum).label("free_flow_speed_sum"),
-        func.max(HighwayTrafficFiveMinuteStatistic.latest_observed_at).label("latest_observed_at"),
-    ).where(HighwayTrafficFiveMinuteStatistic.bucket_start >= first_complete_bucket)
-    if route_no:
-        aggregate_query = aggregate_query.where(HighwayTrafficFiveMinuteStatistic.route_no_key == route_no)
-    aggregate_rows = (
-        await session.execute(
-            aggregate_query.group_by(
-                HighwayTrafficFiveMinuteStatistic.route_no_key,
-                HighwayTrafficFiveMinuteStatistic.direction_key,
-            )
-        )
-    ).all()
-    if not aggregate_rows:
-        return (
-            await session.execute(
-                raw_query.group_by(
-                    HighwayTrafficSnapshot.route_no,
-                    HighwayTrafficSnapshot.direction,
-                ).order_by(
-                    HighwayTrafficSnapshot.route_no,
-                    HighwayTrafficSnapshot.direction,
-                )
-            )
-        ).all()
-
-    boundary_query = select(
-        HighwayTrafficSnapshot.route_no,
-        HighwayTrafficSnapshot.direction,
-        func.count().label("observations"),
-        func.count(HighwayTrafficSnapshot.speed).label("speed_observations"),
-        func.sum(HighwayTrafficSnapshot.speed).label("speed_sum"),
-        func.min(HighwayTrafficSnapshot.speed).label("minimum_speed"),
-        func.max(HighwayTrafficSnapshot.speed).label("maximum_speed"),
-        func.count(HighwayTrafficSnapshot.free_flow_speed).label("free_flow_speed_observations"),
-        func.sum(HighwayTrafficSnapshot.free_flow_speed).label("free_flow_speed_sum"),
-        func.max(HighwayTrafficSnapshot.observed_at).label("latest_observed_at"),
-    ).where(
-        HighwayTrafficSnapshot.observed_at >= cutoff,
-        HighwayTrafficSnapshot.observed_at < first_complete_bucket,
-    )
-    if route_no:
-        boundary_query = boundary_query.where(HighwayTrafficSnapshot.route_no == route_no)
-    boundary_rows = (
-        await session.execute(
-            boundary_query.group_by(
-                HighwayTrafficSnapshot.route_no,
-                HighwayTrafficSnapshot.direction,
-            )
-        )
-    ).all()
-
-    totals: dict[tuple[str, str], dict[str, object]] = {}
-
-    def merge(row, *, route_key: str, direction_key: str) -> None:
-        values = totals.setdefault(
-            (route_key, direction_key),
-            {
-                "observations": 0,
-                "speed_observations": 0,
-                "speed_sum": 0.0,
-                "minimum_speed": None,
-                "maximum_speed": None,
-                "free_flow_speed_observations": 0,
-                "free_flow_speed_sum": 0.0,
-                "latest_observed_at": None,
-            },
-        )
-        for name in ("observations", "speed_observations", "free_flow_speed_observations"):
-            values[name] = int(values[name]) + int(getattr(row, name) or 0)
-        for name in ("speed_sum", "free_flow_speed_sum"):
-            values[name] = float(values[name]) + float(getattr(row, name) or 0.0)
-        for name, reducer in (("minimum_speed", min), ("maximum_speed", max)):
-            candidate = getattr(row, name)
-            current = values[name]
-            values[name] = candidate if current is None else current if candidate is None else reducer(current, candidate)
-        candidate_latest = getattr(row, "latest_observed_at")
-        current_latest = values["latest_observed_at"]
-        values["latest_observed_at"] = (
-            candidate_latest
-            if current_latest is None or (candidate_latest is not None and candidate_latest > current_latest)
-            else current_latest
-        )
-
-    for row in aggregate_rows:
-        merge(row, route_key=row.route_no_key, direction_key=row.direction_key)
-    for row in boundary_rows:
-        merge(row, route_key=row.route_no or "", direction_key=row.direction or "")
-
-    return [
-        SimpleNamespace(
-            route_no=route_key or None,
-            direction=direction_key or None,
-            observations=values["observations"],
-            average_speed=(
-                values["speed_sum"] / values["speed_observations"]
-                if values["speed_observations"] else None
-            ),
-            minimum_speed=values["minimum_speed"],
-            maximum_speed=values["maximum_speed"],
-            average_free_flow_speed=(
-                values["free_flow_speed_sum"] / values["free_flow_speed_observations"]
-                if values["free_flow_speed_observations"] else None
-            ),
-            latest_observed_at=values["latest_observed_at"],
-        )
-        for (route_key, direction_key), values in sorted(totals.items())
-    ]
-
-
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     _install_exception_log_redaction(resolved_settings)
@@ -608,6 +477,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tuple[str | None, int], tuple[datetime, TransportStatisticsResponse]
         ] = OrderedDict()
         app.state.transport_statistics_locks: dict[tuple[str | None, int], asyncio.Lock] = {}
+        # 미적중 집계가 기간에 비례해 읽지 않게 하는 부분 집계(app/services/transport_statistics.py).
+        app.state.transport_statistics_partials = TransportStatisticsPartials()
         app.state.transport_statistics_miss_semaphore = asyncio.Semaphore(
             resolved_settings.transport_statistics_max_concurrent_misses
         )
@@ -2594,69 +2465,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         days: int = Query(default=7, ge=1, le=90),
         session: AsyncSession = Depends(get_db),
     ) -> TransportStatisticsResponse:
-        cutoff = now_utc() - timedelta(days=days)
+        request_time = now_utc()
+        cutoff = request_time - timedelta(days=days)
         normalized_route_no = route_no.strip() if route_no else None
-
-        traffic_query = (
-            select(
-                HighwayTrafficSnapshot.route_no,
-                HighwayTrafficSnapshot.direction,
-                func.count().label("observations"),
-                func.avg(HighwayTrafficSnapshot.speed).label("average_speed"),
-                func.min(HighwayTrafficSnapshot.speed).label("minimum_speed"),
-                func.max(HighwayTrafficSnapshot.speed).label("maximum_speed"),
-                func.avg(HighwayTrafficSnapshot.free_flow_speed).label("average_free_flow_speed"),
-                func.max(HighwayTrafficSnapshot.observed_at).label("latest_observed_at"),
-            )
-            .where(HighwayTrafficSnapshot.observed_at >= cutoff)
+        partials = request.app.state.transport_statistics_partials
+        traffic_rows = await traffic_statistics_rows(
+            session, partials, cutoff=cutoff, route_no=normalized_route_no, now=request_time,
         )
-        if normalized_route_no:
-            traffic_query = traffic_query.where(HighwayTrafficSnapshot.route_no == normalized_route_no)
-        traffic_rows = await _transport_traffic_statistics_rows(
-            session,
-            cutoff=cutoff,
-            route_no=normalized_route_no,
-            raw_query=traffic_query,
+        incident_rows = await incident_statistics_rows(
+            session, partials, cutoff=cutoff, route_no=normalized_route_no, now=request_time,
         )
-
-        incidents_query = (
-            select(
-                HighwayIncidentSnapshot.route_no,
-                func.count().label("incidents"),
-                func.max(HighwayIncidentSnapshot.observed_at).label("latest_observed_at"),
-            )
-            .where(HighwayIncidentSnapshot.observed_at >= cutoff)
-        )
-        if normalized_route_no:
-            incidents_query = incidents_query.where(HighwayIncidentSnapshot.route_no == normalized_route_no)
-        incident_rows = (
-            await session.execute(
-                incidents_query.group_by(HighwayIncidentSnapshot.route_no).order_by(
-                    HighwayIncidentSnapshot.route_no
-                )
-            )
-        ).all()
-
-        fuel_rows = (
-            await session.execute(
-                select(
-                    FuelPriceSnapshot.product_code,
-                    func.count(func.distinct(FuelPriceSnapshot.fuel_station_id)).label("stations"),
-                    func.count().label("observations"),
-                    func.avg(FuelPriceSnapshot.price).label("average_price"),
-                    func.min(FuelPriceSnapshot.price).label("minimum_price"),
-                    func.max(FuelPriceSnapshot.price).label("maximum_price"),
-                    func.max(FuelPriceSnapshot.observed_at).label("latest_observed_at"),
-                    func.max(FuelPriceSnapshot.collected_at).label("latest_collected_at"),
-                )
-                .where(
-                    FuelPriceSnapshot.collected_at >= cutoff,
-                    FuelPriceSnapshot.price.is_not(None),
-                )
-                .group_by(FuelPriceSnapshot.product_code)
-                .order_by(FuelPriceSnapshot.product_code)
-            )
-        ).all()
+        fuel_rows = await fuel_price_statistics_rows(session, partials, cutoff=cutoff)
 
         response = TransportStatisticsResponse(
             generated_at=now_utc(),

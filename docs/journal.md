@@ -1,3 +1,32 @@
+## 2026-12-03 — 통합 교통 통계 미적중이 조회 기간에 비례하지 않게(`perf/transport-statistics-days`)
+
+- 증상(2026-12-03 라이브 E2E): 공개 `GET /v1/transport/statistics?days=N`이 N=1~10에서 4~40초, `days=7` 한 번은 45초 초과.
+  같은 날 공개 GET(odroid, 호출 사이 간격, 총 5회): `/health` 0.64초, `days=1` 12.7초, `days=3` 20.7초 504,
+  노선 필터로 교통·돌발을 비운 `days=1&route_no=ZZZ999` 4.9초, 같은 조건 `days=2` 20.9초 504(앱 시한 20초).
+- 원인: 응답 캐시(60초, 키=노선·기간)가 비면 창 전체를 다시 집계했다. 유가는 `count(DISTINCT fuel_station_id)` 단일 문장이라
+  창 안 모든 가격 행을 정렬했고(합성 7일 69.5만 행 external merge), visibility map이 낡으면 계획이 수 GB 원본 표 전체 순차
+  스캔으로 바뀐다(합성 4.1GB·VM 0%: `days=7` 14.5초 Parallel Seq Scan, `days=1`은 같은 상태에서 index-only + heap fetch 9.9만).
+  운영 1일 4.9초 → 2일 20초 초과의 비선형 증가가 이 계획 전환과 맞는다(운영 EXPLAIN은 보지 못했다 — odroid 접근 없음).
+  돌발 집계도 노선 순서 인덱스(`ix_highway_incidents_route_observed`) 전체를 훑었다.
+- 수정(`backend/app/services/transport_statistics.py`, 계약·OpenAPI 불변, migration 없음):
+  유가는 "유가 세대"(오피넷 상태 행 `updated_at`·`last_success_at` + 원본 최대 id — 저장 경로가 원본과 같은 transaction에서
+  바꾼다) 안에서 수집 시각별 부분 집계(건수·합·최소·최대·최신 관측)와 유종·주유소별 마지막 수집 시각을 한 번만 만들고 접는다.
+  주유소 수는 "마지막 수집 시각 >= cutoff"로 세어 `count(DISTINCT)`와 같다. 부분 집계 문장은 수집 시각 등호 3개씩이라 기간과
+  무관하게 부분 인덱스 범위 탐색이다. 수집 시각 목록은 재귀 CTE로 인덱스를 건너뛰어 읽는다(행 수가 아니라 수집 횟수에 비례).
+  시한에 끊긴 미적중이 읽은 수집 시각은 남아 다음 요청은 나머지만 읽는다. 교통 5분 통계·돌발은 3시간(재대조 창 2시간 + 여유)보다
+  오래된 UTC 정시·자정 구간 부분 집계를 프로세스 안에 30분 둔다(LRU 1,024). 머리 1시간 미만·최근 몇 시간만 직접 읽는다.
+  SQLite는 옛 문장을 그대로 쓴다.
+- 측정(로컬 WSL, PostgreSQL 15, 운영 규모 합성 30일: 유가 307만 행·4.4GB·VM 0%, 5분 통계 120만, 돌발 44만, 실제 함수):
+  옛 문장 `days=1/2/7/30` 934/1,254/3,713/7,351ms, 새 cold 413/713/2,106/9,964ms(유가 세대당 한 번), 새 warm 30/37/70/165ms.
+  `days=1` 뒤 2..10을 차례로 처음 부르면 각 331~550ms(옛 문장 1~3.7초). 30일 cold는 병렬 계획을 쓰던 옛 문장보다 느리다
+  (수집 시각 등호 문장은 직렬) — 세대당 한 번이고 끊겨도 이어 읽는다.
+- 시험 `tests/test_transport_statistics_partials.py`: 구간 계획 성질 4건, PostgreSQL에서 옛 단일 문장(partials=None)과의 동등성
+  (기간 1~4·노선 3·순방향/역방향 데우기, cutoff·정시·자정·꼬리 시작과 정확히 같은 관측과 cutoff와 같은 수집 시각 포함),
+  유가 세대 전환(새 행·재확인 이동·가격 정정·상태만 갱신·상태 없이 새 id), 데운 뒤 재집계 없음(문장 수·`array_agg`·`date_bin`
+  가드), TTL 경계, 시한 뒤 이어 읽기. 경계 변이 6개 중 5개를 잡는다(남은 1개는 옛 문장과 공유하는 시작 경계 원본 질의).
+- 남은 것: 운영 반영 뒤 `days=1..10` 공개 GET 재측정, 운영 `fuel_price_snapshots`의 `relallvisible/relpages`·마지막 autovacuum
+  확인(낮으면 cold 미적중이 heap fetch로 느리다).
+
 ## 2026-12-02 — 비행편 조회를 python-krairport-api로만(인천 자체 파서 제거)
 
 - 소유자 결정: 비행편은 자체 HTTP·파서 없이 krairport로만. KAC는 이미 `client.kac.flight_status()`였고, 인천은

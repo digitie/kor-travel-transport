@@ -23,6 +23,13 @@ HttpOnly 서명 세션을 통과한 뒤에만 Next.js server route가 다음의 
 서로 다른 cache miss도 기본 두 개까지만 동시에 집계해 public 요청이 공용 PostgreSQL을
 점유하지 못하게 한다.
 
+cache miss 한 번이 읽는 양은 조회 기간에 비례하지 않는다(2026-12-03,
+`backend/app/services/transport_statistics.py`). 유가는 수집 시각별 부분 집계를 "유가 세대"(오피넷 수집 상태
+행 + 원본 최대 id)가 바뀔 때까지 재사용하고, 5분 교통 통계와 돌발은 3시간보다 오래된 UTC 정시·자정 구간의
+부분 집계를 30분 동안 재사용한다. 값은 옛 단일 문장과 같고(유가는 정확히 같다), 3시간보다 오래된 5분 bucket을
+고치는 드문 경로(지연 관측·7일 지평 repair)의 반영만 최대 30분 늦는다. PostgreSQL에서만 쓰며 SQLite 시험은 옛
+문장을 그대로 실행한다.
+
 수집 실행, 백업, 일반 DB 변경, provider 키는 관리 UI의 읽기 proxy 허용 목록에 없다.
 예외는 공식 항구·버스터미널 기존 행의 좌표 수동 보정 BFF 한 경로뿐이다. 이 경계는
 `lib/transport.ts` 단위 테스트와 `backend/tests/test_transport_admin_contract.py`가

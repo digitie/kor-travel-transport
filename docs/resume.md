@@ -1,3 +1,9 @@
+## 현재 상태 — 2026-12-03 통합 교통 통계 미적중 상한(`perf/transport-statistics-days`)
+
+- `GET /v1/transport/statistics` 캐시 미적중이 기간 전체를 다시 집계하던 것을 부분 집계 재사용으로 바꿨다(유가: 유가 세대 안
+  수집 시각별, 교통·돌발: 3시간 넘은 정시·자정 구간 30분). 계약·OpenAPI·migration 변경 없음. PR 열림(머지·배포 안 함).
+- 다음 한 작업: CI → 리뷰 → 배포(Codex) 뒤 공개 `days=1..10` 재측정. 운영 `fuel_price_snapshots` VM 상태(`relallvisible/relpages`) 확인.
+
 ## 현재 상태 — 2026-12-02 공항 주차 해석을 python-krairport-api로
 
 - `refactor/parking-via-krairport` PR #330 열림(머지·배포 안 함). python-krairport-api main `debdd64`(#18 머지 포함)에 핀.
