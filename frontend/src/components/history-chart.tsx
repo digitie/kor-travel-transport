@@ -348,7 +348,7 @@ function HistoryValues({ points, bands, index, onSelect }: { points: TimeSeriesP
   const [showValues, setShowValues] = useState(false);
   const activePoint = points[index];
   return <>
-      <label>관측 시점 선택
+      <label className="history-point-picker">관측 시점 선택
         <input type="range" min={0} max={points.length - 1} value={index}
           aria-label="주차 관측 시점" aria-valuetext={`${formatDateTime(activePoint.bucket_at)} · ${activePoint.lot_observations > 0 ? `${formatNumber(activePoint.available_spaces)}대` : "주차 정보 없음"}`}
           onChange={(event) => onSelect(Number(event.target.value))} />

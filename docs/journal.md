@@ -96,6 +96,8 @@
   - 터치 달력 오른쪽 0.19px 넘침(위 수정 뒤 드러남): 44px 칸 × 7 = 308px가 320px 끝에 붙고 위치를 기기 픽셀(DPR 2.625)로 반올림해
     320.19px → `history-view.tsx` 달력 PopoverContent `collisionPadding={4}`(공개 앱도 같은 부품).
   - 414px 요금계산 입차·출차 datetime-local(고유 최소 폭 약 228px)이 27px 넘침 → 한 칸 쌓기 기준을 24rem에서 36rem으로, 입력은 칸 폭 이하.
+  - Firefox 글자 200% 320px 과거조회 문서 폭 433px(#347 fixme 해제 뒤 CI에서 드러남): "관측 시점 선택" range 입력의 Firefox 기본 폭이
+    글자 크기를 따라 360px로 패널(224px)보다 넓었다 → `history-chart.tsx` `.history-point-picker input[type=range] { max-width: 100% }`.
   - 확인: #347 spec을 로컬에 가져와 fixme를 끄고 chromium·chromium-touch 17건 → 15 통과·2 skip(공개 앱 경로). spec은 이 PR에 넣지 않았다.
 - CI 격리 E2E 4b 흔들림(공개 유가 지역 이동 기본 선택이 종로구 대신 중구): 지도가 첫 범위를 알리기 전에 "지역 이동"을 열면 지도 중심을
   기본 카메라(전국 127.8, 36.2)로 넘겨 가장 가까운 중구를 골랐다 → URL 카메라(?longitude·latitude)를 대신 쓴다.
