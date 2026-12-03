@@ -18,6 +18,17 @@
 
 네 유종 UI(등유 제외), 위치 동의·반경·가격/거리 정렬·지도/목록·지역 비교와 목적지 링크·공유를 구현했다. 로그인 없는 주유소 상세는 기존 fuel web의 고정 BFF 읽기와 저장 행 검증을 사용한다. 마이현대는 OS 장소 공유이며 차량 API·임의 deep link는 없고 실제 앱 수신은 미검증이다. WSL/Docker 집중시험과 두 독립 리뷰 수정·재확인, n150 PC/모바일 캡처를 마쳤다. [계약·검증·제한](reports/2026-11-28-fuel-mcp-app-ui.md). 다음은 최종 CI·소스 머지와 기존 개인 플러그인 게시 정산이다. Transport 운영 이미지·DB·수집·환경은 바꾸지 않았다.
 
+## 현재 상태 — 2026-12-02 수집 필드 채움률 품질 게이트
+
+- 휴게소 3종·전국주차장·KRIC 역사 위치파일 수집이 저장 배치의 선언 필드 채움률을 `collection_runs.field_completeness`에 남기고
+  degraded(100% null·붕괴·설정값 초과 하락)를 `/v1/transport/providers`·Dagster metadata/태그/경보 줄로 올린다. 기본은 export를 막지 않는다.
+  migration `0052_run_field_completeness`(열 + 부분 인덱스), 설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`(0.3)·`_BLOCKING`(false)·
+  `_REBASELINE_RUNS`(3)·`_ACKNOWLEDGED_CSV`. 적대 리뷰 2인 반영 완료, PR #326 Draft. 라이브 E2E는 조정자가 준비.
+  [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02).
+- 다음 한 작업: 배포 전 Codex가 collection.md의 읽기 전용 SQL(전국주차장·KRIC 역사)을 운영에서 확인 → 라이브 E2E → 머지 →
+  배포(backend·code-server 이미지, migration 0052) → 첫 실행 뒤 각 원천 보고서 확인. PR #324(krex 핀)가
+  먼저 들어가지 않았다면 휴게소 기준정보가 첫 실행부터 `degraded`로 보이는 것이 정상이다.
+
 ## 현재 상태 — 2026-12-02 공휴일을 kasi `holiday_month()`로만 조회
 
 - transport 자체 공휴일 파서를 지우고 kasi `holiday_month()`(kasi main `132ff7c2`, main 핀과 같음)를 쓴다(PR #325

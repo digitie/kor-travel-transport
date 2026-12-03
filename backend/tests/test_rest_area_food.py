@@ -83,6 +83,7 @@ def test_food_export_is_hidden_until_collected_then_serves_codes_with_menus(expo
     assert result["status"] == "success"
     assert fake.menu_pages == [1, 2]  # 99행 페이지 두 장
     assert result["stored"] == 4 + 101  # 0615 3 + 0502에만 있는 코드 1 + 메뉴 101
+    assert (result["field_completeness_status"], result["field_completeness_degraded"]) == ("ok", [])  # 채움률 게이트
 
     payload = export_client.get(PATH, headers=HEADERS, params={"limit": 2}).json()
     assert payload["collection"]["source"] == REST_AREA_FOOD_SOURCE
@@ -263,6 +264,8 @@ def test_unmapped_direction_code_is_kept_flagged_and_counted_without_failing(exp
     result = _run(export_client, _service(export_client, fake).collect_food)
     assert result["status"] == "success"
     assert result["unmapped_code_count"] == 2
+    # 채움률 게이트는 일부 행의 표 밖 코드로 degraded를 만들지 않는다(첫 실행, all_null 아님).
+    assert result["field_completeness_status"] == "ok"
 
     async def rows(session):
         return {row.std_rest_code: (row.direction, dict(row.raw_item_json or {}))

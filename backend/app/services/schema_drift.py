@@ -26,6 +26,10 @@ SOURCE_SCHEMA_DRIFT = "SOURCE_SCHEMA_DRIFT"
 SOURCE_WIDE_DRIFT_PREFIX = SOURCE_SCHEMA_DRIFT + ": "
 #: 라이브러리 drift 예외의 `code`(python-krex-api#23 등). 이름 관례 밖의 예외도 이 code면 형식 변경이다.
 DRIFT_CODES = frozenset({"SCHEMA_DRIFT", "ENVELOPE_DRIFT"})
+#: drift가 아니어도 문장을 남기는 transport 자체 예외. 문장은 transport가 필드 이름·비율만으로 만든다(원천 응답·URL 없음).
+#: 채움률 게이트 차단(`FieldCompletenessDegradedError`, PR #326)은 실패 실행 기록에 degraded 필드 목록이 남아야 한다.
+#: 모듈 순환을 피하려고 이름으로 본다.
+OWN_MESSAGE_ERRORS = frozenset({"FieldCompletenessDegradedError"})
 _DRIFT_NAME = re.compile(r"\w*SchemaDriftError\b|\[(?:SCHEMA|ENVELOPE)_DRIFT\]")
 
 
@@ -114,11 +118,12 @@ def run_error_message(exc: BaseException, *, secrets: Iterable[str | None] = ())
     다른 예외는 URL·서비스키가 섞일 수 있어 이름만 남긴다(기존 규칙). drift 메시지는 키 이름뿐이지만 혹시 섞인
     URL의 `serviceKey=` 값(`sanitize_upstream_error`)과 설정된 키의 모든 인코딩 형태를 가리고 길이를 자른다.
     """
-    if not is_schema_drift_error(exc):
+    own = any(cls.__name__ in OWN_MESSAGE_ERRORS for cls in type(exc).__mro__)
+    if not own and not is_schema_drift_error(exc):
         return type(exc).__name__
     from app.services.flight_status import sanitize_upstream_error
 
-    text = sanitize_upstream_error(f"{drift_label(exc)}: {exc}", None)
+    text = sanitize_upstream_error(f"{type(exc).__name__ if own else drift_label(exc)}: {exc}", None)
     for form in _secret_forms(secrets):
         text = text.replace(form, "<redacted>")
     return text[:RUN_ERROR_MESSAGE_LIMIT]

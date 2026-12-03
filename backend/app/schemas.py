@@ -1092,6 +1092,11 @@ class ProviderCollectionStatus(BaseModel):
     isolated_rows: int | None = None
     #: 최근 job 실행이 무효 원천 행 격리 말고는 오류가 없는 부분 성공이면 그 실행 전체의 격리 행 수(`job_status` 해석용).
     job_isolated_rows: int | None = None
+    #: 최근 실행이 저장한 배치의 필드 채움률 판정. 게이트를 쓰지 않는 원천이나 보고서 없는 실행(실패 등)은 null.
+    #: `degraded`면(실패가 아닐 때) `error_code`가 `field_completeness_degraded`다. 수집·export는 막지 않는다.
+    field_completeness_status: Literal["ok", "degraded"] | None = None
+    #: degraded 필드와 규칙(`필드:규칙`, 규칙은 `all_null`·`collapsed`·`dropped`).
+    degraded_fields: list[str] | None = None
 
 
 class KricCoverage(BaseModel):

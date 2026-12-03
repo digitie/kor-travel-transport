@@ -9,8 +9,14 @@ export function isolatedRows(item: {isolated_rows?: number | null}): number | nu
   return typeof item.isolated_rows === "number" && item.isolated_rows > 0 ? item.isolated_rows : null;
 }
 
+/** 필드 채움률 저하(수집·저장은 성공, 원천 필드가 비어 들어옴). 실패가 아니라 "품질 확인"이고 경고 톤이다. */
+export function fieldCompletenessDegraded(item: {error_code?: string | null}): boolean {
+  return item.error_code === "field_completeness_degraded";
+}
+
 /** 운영 상태 목록의 상태 문구. 격리만 있는 부분 성공은 실패가 아니라 "부분 성공(격리 N건)"이다. */
 export function providerStatusLabel(item: {status: string; isolated_rows?: number | null; error_code?: string | null}, fallback: (status: string) => string): string {
+  if (fieldCompletenessDegraded(item)) return "품질 확인";
   const isolated = isolatedRows(item);
   // 오류 코드가 함께 오면(방어) 실패 쪽 문구를 그대로 쓴다 — 빨간 "부분 성공" 배지를 만들지 않는다.
   if (isolated === null || item.error_code) return fallback(item.status);
@@ -26,8 +32,13 @@ export function jobStatusLabel(item: {job_status?: string | null; job_isolated_r
 }
 
 /** 운영 상태 목록의 오류 안내. 실행 소실(collection_lost)은 원인 미상 실패와 달리 같은 회차를 재시도로 이어 할 수 있다. */
-export function providerErrorMessage(item: {source: string; error_code?: string | null}): string | null {
+export function providerErrorMessage(item: {source: string; error_code?: string | null; degraded_fields?: string[] | null}): string | null {
   if (!item.error_code) return null;
+  if (item.error_code === "field_completeness_degraded") {
+    // 수집은 성공했고 자료도 저장됐다. 원천 필드 이름·규격이 바뀌어 값이 비어 들어오는 경우다(2026-12-02 휴게소 사고).
+    const fields = (item.degraded_fields ?? []).slice(0, 8).join(", ");
+    return `필드 채움률 저하 · 저장은 했지만 채워져 있던 필드가 비어 들어왔습니다${fields ? `(${fields})` : ""}. 원천 응답 규격(필드 이름)과 provider 라이브러리를 확인해 주세요.`;
+  }
   if (item.source === "fuel_latest_prices") {
     return item.error_code === "read_model_refresh_pending"
       ? "유가 원본이 최신 가격 읽기 모델보다 새롭습니다. 다음 고속도로 수집에서 갱신합니다."

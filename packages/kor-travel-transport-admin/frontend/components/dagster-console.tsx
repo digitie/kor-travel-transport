@@ -84,10 +84,10 @@ type WarningRun = { runId:string;jobName:string;tags?:Array<{key:string;value:st
 
 /** 실행 성공과 자료 갱신의 완결성은 별개다. 경고 태그만 읽고 로그를 목록마다 미리 받지 않는다. */
 export function DagsterCollectionWarnings({runs,jobLabel,onSelectRun}:{runs:WarningRun[];jobLabel:(name:string)=>string;onSelectRun:(runId:string)=>void}) {
-  const warnings=[...new Map(runs.map(run=>[run.runId,run])).values()].filter(run=>run.tags?.some(tag=>tag.key==="kortravel/collection-outcome"&&["partial","deferred"].includes(tag.value)));
+  const warnings=[...new Map(runs.map(run=>[run.runId,run])).values()].filter(run=>run.tags?.some(tag=>tag.key==="kortravel/collection-outcome"&&["partial","deferred"].includes(tag.value)||tag.key==="kortravel/field-completeness"&&tag.value==="degraded"));
   return <Alert><AlertDescription>
     <p>실행 완료는 모든 자료의 최신화를 보장하지 않습니다. 수집 결과는 실행 상세에서 확인하세요.</p>
-    {warnings.length?<><p className="font-semibold">이번 조회의 자료 확인 필요 실행 {warnings.length}건</p><div className="flex flex-wrap gap-2">{warnings.slice(0,20).map(run=><Button key={run.runId} size="sm" type="button" variant="outline" onClick={()=>onSelectRun(run.runId)}>{jobLabel(run.jobName)} · {run.tags?.find(tag=>tag.key==="kortravel/collection-outcome")?.value==="partial"?"부분 완료":"갱신 대기"} · {run.runId.slice(0,8)}</Button>)}</div>{warnings.length>20?<p>나머지 실행은 아래 실행 목록에서 선택하세요.</p>:null}</>:null}
+    {warnings.length?<><p className="font-semibold">이번 조회의 자료 확인 필요 실행 {warnings.length}건</p><div className="flex flex-wrap gap-2">{warnings.slice(0,20).map(run=><Button key={run.runId} size="sm" type="button" variant="outline" onClick={()=>onSelectRun(run.runId)}>{jobLabel(run.jobName)} · {run.tags?.find(tag=>tag.key==="kortravel/collection-outcome")?.value==="partial"?"부분 완료":run.tags?.find(tag=>tag.key==="kortravel/collection-outcome")?.value==="deferred"?"갱신 대기":"품질 확인"} · {run.runId.slice(0,8)}</Button>)}</div>{warnings.length>20?<p>나머지 실행은 아래 실행 목록에서 선택하세요.</p>:null}</>:null}
   </AlertDescription></Alert>;
 }
 
