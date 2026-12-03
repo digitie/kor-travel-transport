@@ -51,6 +51,7 @@ jobs:
       FUEL_REFRESH_INTERNAL_URL: http://127.0.0.1:9
       # 기본으로 skip되는 격리 spec 묶음을 켠다. 모두 page.route 모의 응답만 쓴다.
       E2E_MAP_WORKSPACE: "true"
+      E2E_FUEL_STATISTICS: "true"
     steps:
       - uses: actions/checkout@v4
         with:
