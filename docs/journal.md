@@ -7,6 +7,10 @@
   --timeout 600`. `--location`으로 같은 plane의 weather에도 쓴다. 카탈로그 질의에 `cronSchedule`(Dagster 1.13.24 schema 검증 통과).
 - `docker-compose.shared.yml` `dagster-code-server`에 `cpus: 2`(비중은 기본 1024). 공용 daemon·webserver 2048은 Manager가 정본이다.
 - 절차: [deployment.md](runbooks/deployment.md) "Odroid 배포 전후 Transport pause·drain·restore".
+- 리뷰 반영: 1단계가 5분 수집을 지키는 sensor(`transport_worker_recovery`·공항·고속도로 infra 재시도)까지 3시간 멈추던 것 →
+  짧은 schedule의 job만 겨누거나 run을 내지 않는 sensor는 자동으로 남긴다(`targets{pipelineName}`). `drain-long`은 instigator가
+  아니라 run의 job으로 짧고 긺을 가른다. 기본 location이 아니면 `--code-server` 필수, snapshot에 code-server를 적고 불일치는 거절.
+  `--keep` 모호·STOPPED 검사, 종료 코드 2 = 멈추고 restore.
 
 ## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
 

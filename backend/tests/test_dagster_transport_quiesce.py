@@ -26,8 +26,8 @@ q = _module()
 class FakeDagster(q.Dagster):
     """GraphQL 요청 문자열로 분기하는 메모리 공용 instance."""
 
-    def __init__(self, items, runs=(), workers=(), location=LOC):
-        super().__init__("http://127.0.0.1:11002/graphql", "cs", location)
+    def __init__(self, items, runs=(), workers=(), location=LOC, code_server="cs"):
+        super().__init__("http://127.0.0.1:11002/graphql", code_server, location)
         # items: (location, repo, kind, name) -> {"stored": None|"RUNNING"|"STOPPED", "default": ...}
         self.items = {k: dict(v) for k, v in items.items()}
         self.runs = list(runs)
@@ -47,7 +47,9 @@ class FakeDagster(q.Dagster):
                 node[kind + "s"].append({
                     "id": f"{loc}|{name}", "name": name, "defaultStatus": item["default"],
                     "canReset": item["stored"] is not None, kind + "State": {"status": self.status((loc, repo, kind, name))},
-                    **({"cronSchedule": item.get("cron", "0 3 * * *")} if kind == "schedule" else {}),
+                    **({"cronSchedule": item.get("cron", "0 3 * * *"), "pipelineName": item.get("job", name + "_job")}
+                       if kind == "schedule" else
+                       {"targets": [{"pipelineName": job} for job in item.get("targets", [])]}),
                 })
             return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": list(repos.values())}}
         if query.startswith("{runsOrError"):
@@ -267,18 +269,25 @@ def _two_phase_items():
         (LOC, "transport", "schedule", "highway"): {"stored": "RUNNING", "default": "RUNNING", "cron": "3-59/5 * * * *"},
         (LOC, "transport", "schedule", "fuel"): {"stored": None, "default": "RUNNING", "cron": "0 */8 * * *"},
         (LOC, "transport", "schedule", "kric_hourly"): {"stored": None, "default": "RUNNING", "cron": "0 * * * *"},
+        # definitions.py의 실제 모양: run을 내지 않는 회수 sensor, 5분 job의 infra 재시도, 긴 job의 infra 재시도.
         (LOC, "transport", "sensor", "recovery"): {"stored": "RUNNING", "default": "STOPPED"},
+        (LOC, "transport", "sensor", "infra_retry_airport"): {"stored": None, "default": "RUNNING", "targets": ["airport_job"]},
+        (LOC, "transport", "sensor", "infra_retry_highway"): {"stored": None, "default": "RUNNING", "targets": ["highway_job"]},
+        (LOC, "transport", "sensor", "infra_retry_rest_area"): {"stored": None, "default": "RUNNING", "targets": ["fuel_job"]},
+        (LOC, "transport", "sensor", "address_refresh"): {"stored": None, "default": "RUNNING",
+                                                          "targets": ["address_refresh_job"]},
         ("kor-travel-weather", "weather", "schedule", "alerts"): {"stored": None, "default": "RUNNING", "cron": "*/5 * * * *"},
     }
 
 
-def _run_row(run_id, *, schedule=None, sensor=None, location=LOC, status="STARTED"):
+def _run_row(run_id, *, job=None, schedule=None, sensor=None, location=LOC, status="STARTED"):
     tags = [{"key": "dagster/code_location", "value": location}]
     if schedule:
         tags.append({"key": "dagster/schedule_name", "value": schedule})
     if sensor:
         tags.append({"key": "dagster/sensor_name", "value": sensor})
-    return {"runId": run_id, "status": status, "repositoryOrigin": {"repositoryLocationName": location}, "tags": tags}
+    return {"runId": run_id, "status": status, "pipelineName": job, "repositoryOrigin": {"repositoryLocationName": location},
+            "tags": tags}
 
 
 @pytest.mark.parametrize(
@@ -302,23 +311,27 @@ def test_short_cadence(cron, short):
 
 
 def test_two_phase_keeps_short_schedules_running_while_long_runs_drain(tmp_path):
-    long_run = _run_row("long", schedule="fuel")
-    short_run = _run_row("short", schedule="airport")
-    fake = FakeDagster(_two_phase_items(), runs=[long_run, short_run], workers=[11, 12])
+    long_run = _run_row("long", job="fuel_job", schedule="fuel")
+    short_run = _run_row("short", job="airport_job", schedule="airport")
+    retry_run = _run_row("retry", job="highway_job", sensor="infra_retry_highway")
+    fake = FakeDagster(_two_phase_items(), runs=[long_run, short_run, retry_run], workers=[11, 12])
     snap = tmp_path / "snap.json"
     assert _run(fake, "snapshot", "--out", str(snap)) == 0
 
     assert _run(fake, "pause-long", "--snapshot", str(snap)) == 0
-    assert sorted(name for _, name in fake.mutations) == ["fuel", "kric_hourly", "recovery"]
-    assert fake.status((LOC, "transport", "schedule", "airport")) == "RUNNING"
-    assert fake.status((LOC, "transport", "schedule", "highway")) == "RUNNING"
+    assert sorted(name for _, name in fake.mutations) == ["address_refresh", "fuel", "infra_retry_rest_area", "kric_hourly"]
+    for name in ("airport", "highway"):
+        assert fake.status((LOC, "transport", "schedule", name)) == "RUNNING"
+    # 5분 수집을 지키는 sensor(회수·그 job의 infra 재시도)는 1단계에도 돈다.
+    for name in ("recovery", "infra_retry_airport", "infra_retry_highway"):
+        assert fake.status((LOC, "transport", "sensor", name)) == "RUNNING"
     assert fake.status(("kor-travel-weather", "weather", "schedule", "alerts")) == "RUNNING"
 
     # 긴 run이 남아 있으면 기다린다(상한 0 → 3). 짧은 주기는 그대로 RUNNING이다.
     assert _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0") == 3
     assert fake.status((LOC, "transport", "schedule", "airport")) == "RUNNING"
-    # 짧은 주기 run만 남으면 1단계 끝.
-    fake.runs = [short_run]
+    # 짧은 job run(schedule이 냈든 infra 재시도 sensor가 냈든)만 남으면 1단계 끝.
+    fake.runs = [short_run, retry_run]
     assert _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0") == 0
 
     # 2단계: 나머지(짧은 주기)까지 멈추고 짧은 run·worker가 끝나기를 기다린다.
@@ -334,34 +347,54 @@ def test_two_phase_keeps_short_schedules_running_while_long_runs_drain(tmp_path)
     assert all(fake.status(k) == "RUNNING" for k in fake.items)
 
 
-def test_drain_long_counts_manual_and_unclear_runs_as_long(tmp_path):
-    fake = FakeDagster(_two_phase_items())
+def test_drain_long_counts_manual_unclear_and_long_job_runs_as_long(tmp_path):
+    items = _two_phase_items()
+    # 긴 job과 짧은 job을 함께 겨누는 재시도 sensor(weather `weather_infrastructure_retry` 모양)는 1단계에서 멈춘다.
+    items[(LOC, "transport", "sensor", "infra_retry_all")] = {"stored": None, "default": "RUNNING",
+                                                              "targets": ["airport_job", "fuel_job"]}
+    fake = FakeDagster(items)
     snap = tmp_path / "snap.json"
     _run(fake, "snapshot", "--out", str(snap))
     _run(fake, "pause-long", "--snapshot", str(snap))
+    assert fake.status((LOC, "transport", "sensor", "infra_retry_all")) == "STOPPED"
     for run in (
-        _run_row("manual"),  # 손으로 띄운 run — instigator tag 없음
-        _run_row("paused", schedule="fuel"),  # 1단계에서 멈춘 schedule이 낸 run
+        _run_row("manual", job="fuel_job"),  # 손으로 띄운 긴 job
+        _run_row("paused", job="fuel_job", schedule="fuel"),  # 1단계에서 멈춘 schedule이 낸 run
+        _run_row("nojob"),  # job을 모르는 run
         {"runId": "x", "status": "STARTED", "repositoryOrigin": None, "tags": []},  # 출처 불명
     ):
         fake.runs = [run]
         assert _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0") == 3, run
-    fake.runs = [_run_row("other-tenant", schedule="alerts", location="kor-travel-weather")]
+    fake.runs = [_run_row("other-tenant", job="alerts_job", schedule="alerts", location="kor-travel-weather")]
     assert _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0") == 0
 
 
-def test_pause_long_keep_and_threshold(tmp_path):
+def test_kept_sensor_targeting_a_long_job_does_not_hide_its_runs(tmp_path):
     fake = FakeDagster(_two_phase_items())
     snap = tmp_path / "snap.json"
     _run(fake, "snapshot", "--out", str(snap))
+    assert _run(fake, "pause-long", "--snapshot", str(snap), "--keep", "infra_retry_rest_area") == 0
+    assert fake.status((LOC, "transport", "sensor", "infra_retry_rest_area")) == "RUNNING"
+    # 남긴 sensor가 낸 run이라도 긴 job이면 기다린다(instigator가 아니라 job으로 가른다).
+    fake.runs = [_run_row("r", job="fuel_job", sensor="infra_retry_rest_area")]
+    assert _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0") == 3
+
+
+def test_pause_long_keep_validation_and_threshold(tmp_path, capsys):
+    items = _two_phase_items()
+    items[(LOC, "transport", "sensor", "fuel")] = {"stored": None, "default": "RUNNING", "targets": ["fuel_job"]}
+    items[(LOC, "transport", "schedule", "manual_only")] = {"stored": "STOPPED", "default": "RUNNING"}
+    fake = FakeDagster(items)
+    snap = tmp_path / "snap.json"
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
     assert "없다: nope" in _run(fake, "pause-long", "--snapshot", str(snap), "--keep", "nope")
+    assert "모호하다): fuel" in _run(fake, "pause-long", "--snapshot", str(snap), "--keep", "fuel")
     assert fake.mutations == []
-    assert _run(fake, "pause-long", "--snapshot", str(snap), "--keep", "recovery", "--short-max-minutes", "60") == 0
-    # 60분 이하 간격이면 매시 schedule도 남고, --keep sensor도 남는다.
-    assert sorted(name for _, name in fake.mutations) == ["fuel"]
-    # 1단계에서 계속 돌던 sensor가 낸 run은 짧은 쪽이다.
-    fake.runs = [_run_row("s", sensor="recovery")]
-    assert _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0") == 0
+    assert _run(fake, "pause-long", "--snapshot", str(snap), "--keep", "manual_only", "--short-max-minutes", "60") == 0
+    assert "manual_only: 이미 STOPPED" in capsys.readouterr().err
+    # 60분 이하 간격이면 매시 schedule도 남는다.
+    assert sorted(name for _, name in fake.mutations) == ["address_refresh", "fuel", "fuel", "infra_retry_rest_area"]
+    assert fake.status((LOC, "transport", "schedule", "kric_hourly")) == "RUNNING"
 
 
 def test_drain_long_refuses_drift(tmp_path):
@@ -375,21 +408,55 @@ def test_drain_long_refuses_drift(tmp_path):
 
 def test_location_option_targets_another_tenant_only(tmp_path):
     weather = "kortravelweather_dagster.definitions"
+    cs = "kor-travel-weather-dagster-code-server-latest"
     items = {
         (weather, "weather", "schedule", "regional_alerts"): {"stored": None, "default": "RUNNING", "cron": "*/5 * * * *"},
-        (weather, "weather", "schedule", "kma_short_forecast"): {"stored": None, "default": "RUNNING", "cron": "15 2,5,8,11,14,17,20,23 * * *"},
+        (weather, "weather", "schedule", "kma_short_forecast"): {"stored": None, "default": "RUNNING",
+                                                                 "cron": "15 2,5,8,11,14,17,20,23 * * *"},
+        (weather, "weather", "sensor", "sync_recovery"): {"stored": None, "default": "RUNNING"},
+        (weather, "weather", "sensor", "infra_retry"): {"stored": None, "default": "RUNNING",
+                                                        "targets": ["regional_alerts_job", "kma_short_forecast_job"]},
         (LOC, "transport", "schedule", "fuel"): {"stored": None, "default": "RUNNING", "cron": "0 */8 * * *"},
     }
-    fake = FakeDagster(items, location=weather)
+    fake = FakeDagster(items, location=weather, code_server=cs)
     snap = tmp_path / "snap.json"
-    args = ["--location", weather]
-    assert q.parse([*args, "status"]).location == weather
+    args = ["--location", weather, "--code-server", cs]
+    assert q.parse([*args, "status"]).code_server == cs
     assert _run(fake, *args, "snapshot", "--out", str(snap)) == 0
-    assert json.loads(snap.read_text(encoding="utf-8"))["location"] == weather
+    data = json.loads(snap.read_text(encoding="utf-8"))
+    assert (data["location"], data["code_server"]) == (weather, cs)
     assert _run(fake, *args, "pause-long", "--snapshot", str(snap)) == 0
-    assert fake.mutations == [("stopRunningSchedule", "kma_short_forecast")]
+    assert sorted(name for _, name in fake.mutations) == ["infra_retry", "kma_short_forecast"]
     assert _run(fake, *args, "pause", "--snapshot", str(snap)) == 0
     assert fake.status((LOC, "transport", "schedule", "fuel")) == "RUNNING"
     # transport용 snapshot으로 다른 location을 다루지 않는다.
     transport = FakeDagster(items)
     assert "snapshot이 아니다" in _run(transport, "pause", "--snapshot", str(snap))
+
+
+def test_non_default_location_requires_and_pins_the_code_server(tmp_path, capsys):
+    weather = "kortravelweather_dagster.definitions"
+    with pytest.raises(SystemExit):
+        q.parse(["--location", weather, "status"])
+    assert "--code-server" in capsys.readouterr().err
+    assert q.parse(["status"]).code_server == q.DEFAULT_CODE_SERVER
+    items = {(weather, "weather", "schedule", "regional_alerts"): {"stored": None, "default": "RUNNING", "cron": "*/5 * * * *"}}
+    snap = tmp_path / "snap.json"
+    _run(FakeDagster(items, location=weather, code_server="weather-cs"), "snapshot", "--out", str(snap))
+    # 다른 code-server로 drain·check·restore하면 거짓 통과할 수 있다 — 거절한다.
+    other = FakeDagster(items, location=weather, code_server="kor-travel-transport-dagster-code-server-1")
+    for command in ("drain", "check", "restore", "pause", "pause-long", "drain-long"):
+        assert "code-server" in str(_run(other, command, "--snapshot", str(snap))), command
+
+
+def test_old_snapshot_without_code_server_is_accepted_only_for_the_default(tmp_path):
+    fake = FakeDagster(_items())
+    snap = tmp_path / "snap.json"
+    _run(fake, "snapshot", "--out", str(snap), "--allow-stopped")
+    data = json.loads(snap.read_text(encoding="utf-8"))
+    del data["code_server"]
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps(data), encoding="utf-8")
+    real = FakeDagster(_items(), code_server=q.DEFAULT_CODE_SERVER)
+    assert _run(real, "check", "--snapshot", str(old)) in (0, 1)
+    assert "code-server" in _run(fake, "check", "--snapshot", str(old))  # fake의 "cs"는 기본 컨테이너가 아니다

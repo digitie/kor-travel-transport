@@ -229,18 +229,27 @@ $Q drain --snapshot "$S" --timeout 600
 $Q restore --snapshot "$S"
 ```
 
-- `pause-long`은 이 location의 RUNNING instigator 중 **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule**과
-  `--keep NAME`(여러 번)으로 지정한 것만 남기고 멈춘다. transport에서는 공항·고속도로 수집 schedule(`staggered_cron` 5분)이 남는다.
-  sensor는 기본으로 멈춘다 — 짧게 유지해야 할 sensor는 `--keep`으로 남긴다. 다른 테넌트는 건드리지 않고, snapshot 뒤 바뀐 것이
-  있으면 아무것도 바꾸지 않고 거절한다.
-- `drain-long`은 **지금 RUNNING인 instigator가 낸 run이 아닌** active run(1단계에서 멈춘 schedule의 run, 손으로 띄운 run,
-  출처 불명)이 0이 되기를 기다린다. 짧은 주기 run(`dagster/schedule_name`·`dagster/sensor_name` tag)은 기다리지 않는다. 상한을
-  넘으면 종료 3 — 짧은 주기는 계속 돌고 있으므로 급할 것이 없다. 다시 `drain-long` 하거나 배포를 접고 `restore`한다.
+- `pause-long`은 이 location의 RUNNING instigator 중 다음만 남기고 멈춘다(출력에 남긴 것·멈춘 것이 나온다).
+  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 공항·고속도로 수집(`staggered_cron` 5분).
+  - **그 schedule들의 job만 겨누는 sensor, run을 내지 않는 sensor** — 5분 수집을 지키는 `transport_worker_recovery`(회수, 겨누는
+    job 없음)·`transport_infra_retry_airport_collection_job`·`transport_infra_retry_highway_collection_job`가 자동으로 남는다.
+    긴 job을 하나라도 겨누는 sensor(`transport_infra_retry_rest_area_*`, address refresh)는 멈춘다 — 1단계 동안 긴 run을 다시
+    띄우면 대기가 끝나지 않는다.
+  - `--keep NAME`(여러 번). 없는 이름·schedule과 sensor에 같은 이름이 있는 경우는 거절(종료 2), 이미 STOPPED면 경고만 한다.
+  다른 테넌트는 건드리지 않고, snapshot 뒤 바뀐 것이 있으면 아무것도 바꾸지 않고 거절한다.
+- `drain-long`은 이 location(또는 출처 불명)의 active run 중 **짧은 job**(지금 RUNNING인 schedule의 job)이 아닌 run이 0이
+  되기를 기다린다. instigator가 아니라 job으로 가른다 — 남겨 둔 sensor가 낸 run이라도 긴 job이면 기다린다. job을 모르는 run,
+  손으로 띄운 긴 job run도 기다린다. 상한을 넘으면 종료 3 — 짧은 주기는 계속 돌고 있으므로 급할 것이 없다. 다시 `drain-long`
+  하거나 배포를 접고 `restore`한다.
+- **종료 코드 2는 멈춤 신호다**(snapshot 뒤 instigator drift, 잘못된 `--keep`, code-server 불일치, GraphQL 오류). 다음 단계로 가지
+  말고 원인을 본 뒤 `restore`로 되돌린다(1단계 중이면 멈춘 긴 instigator가 그대로 멈춰 있다).
 - 2단계 `drain` 상한은 짧게(600초) 둔다. 짧은 run이 그 안에 끝나지 않으면(걸린 run) 모두 멈춘 채 오래 기다리지 말고 `restore`로
   되돌린 뒤 원인을 본다.
 - **빌드·이미지 적재·dry-run은 1단계 전에 끝낸다.** 모두 멈춘 창에 넣으면 그만큼 5분 주기 공백이 길어진다.
 - 같은 스크립트를 같은 공용 plane의 weather location에도 쓴다(`--location kortravelweather_dagster.definitions
   --code-server kor-travel-weather-dagster-code-server-latest`) — 절차는 weather 저장소 `docs/runbooks/odroid-deploy-drain.md`.
+  기본 location이 아니면 `--code-server`가 **필수**다(기본 transport 컨테이너로 worker를 보면 drain이 거짓 통과한다). snapshot이
+  code-server를 적어 두고, 다른 값으로 부른 drain·check·restore는 거절한다.
 - 옛 순서(`pause` → `drain`)도 그대로 동작한다. 긴 run이 없음을 `status`로 확인했다면 1단계를 건너뛰어도 된다.
 
 - `snapshot`은 이미 파일이 있거나, STOPPED인 Transport instigator가 하나라도 있으면 거절한다. 명시 STOPPED는 앞선 배포의
