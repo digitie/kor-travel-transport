@@ -169,7 +169,7 @@ def test_public_incheon_flight_lookup_does_not_wait_minutes_on_429(monkeypatch):
         async def __aexit__(self, *_):
             return None
 
-        async def iiac_raw_items(self, *args, **kwargs):
+        async def flight_status_report(self, **kwargs):
             raise KrairportRateLimitError("HTTP 429", retry_after=7)
 
     monkeypatch.setattr(flight_status, "KrairportClient", Client)

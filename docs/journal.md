@@ -1,3 +1,21 @@
+## 2026-12-02 — 비행편 조회를 python-krairport-api로만(인천 자체 파서 제거)
+
+- 소유자 결정: 비행편은 자체 HTTP·파서 없이 krairport로만. KAC는 이미 `client.kac.flight_status()`였고, 인천은
+  `iiac_raw_items`(raw dict) + transport 파서였다. krairport에 `IiacClient.flight_status()`·통합 `KrairportClient.flight_status()`를
+  더했다(PR `feat/flight-status-parity`). transport는 공항 코드와 날짜만 넘긴다.
+- 실제 응답(2026-12-02 인천, 로컬 키 GET 4회): 출발 1,179·도착 1,166행, `numOfRows=1000` 두 페이지씩. transport는 `numOfRows=500`
+  한 페이지만 읽어 하루의 앞 500행만 보였다(출발 12:45·도착 13:30 예정분까지). 이제 끝까지 읽고 불완전하면 실패한다.
+- 공동운항: 원천 `codeshare`(Master/Slave)·`masterflightid`를 라이브러리가 검증해 `master_flight_id`로 준다. 판매편을 마커 하나로
+  묶는 것은 표시 정책이라 transport(`flight_status_items`)에 남겼다. 옛 인천 키(변경시각·노선)는 시각·노선이 같은 다른 운항을
+  합쳤다(그날 출발 3·도착 4쌍, 예: 7C1401/OZ132).
+- 삭제: `parse_flight_status_xml`·`parse_kac_flight_detail_json`·`parse_incheon_flight_status_json`, 샘플 XML/JSON 빌더, 옛 endpoint
+  상수, `FlightSourceResponse`의 원문 필드. `sanitize_upstream_error`는 주차·유가 경로도 쓰므로 그대로 둔다.
+- 라이브러리 오류(구조 이탈 `KrairportParseError` 포함)는 오늘처럼 `upstream_error`, 호출 제한은 `rate_limited`.
+- 적대 리뷰 2인 반영: 행 하나의 이탈·대표 없는 판매편이 하루를 실패로 만들지 않게 라이브러리가 그 행만 버리거나 자기 행으로 두고
+  센다(`flight_status_report`, transport는 수만 WARNING). 호출 폭주 방지로 `upstream_error` 60초 캐시, 공개 경로 날짜 창 ±1일,
+  캐시 LRU 128, 동시 4·초당 4 공유 한도, 조회 45초 상한, GW 23(초당 제한)은 30초만 보류(22 일일 호출량은 1시간 그대로).
+  krairport는 #17 drift guard 위로 rebase해 검증 표 `IIAC_FLIGHT_STATUS`로 키 이름 변경을 하루 실패로 잡고,
+  `KrairportRateLimitError.provider_code`로 22/23을 구별한다. 인천은 S·E 실측 비교(GET 8회) 뒤 `inqtimechcd=S`.
 ## 2026-12-02 — 수집 필드 채움률 품질 게이트(휴게소 필드 이름 변경 사고 방어)
 
 - 사고: data.go.kr 휴게소 표준데이터 필드 이름 변경(`roadRouteNm`·`roadRouteDrc`·`oltYn`·`lpgYn`·`elctyYn`) 뒤 python-krex-api가 옛 이름을

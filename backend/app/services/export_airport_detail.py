@@ -4,9 +4,10 @@ service export 토큰을 가진 서버 소비자(PinVi 직접 호출, Map)가 �
 새로 만들지 않는다.
 
 - 출도착: 공개 `/v1/flights/status`와 같은 `FlightStatusService`(공항·날짜별 캐시, 오늘 아닌 날짜는 30분, 호출 제한 보류 캐시,
-  같은 공항·날짜 single-flight — 공개 경로와 공유)를 부른다. 이 export는 그 앞에 **실패 보류**(`upstream_error`는 캐시되지
-  않으므로, 실패 뒤 `FLIGHT_FAILURE_HOLD_SECONDS` 동안 이 경로는 제공기관을 다시 부르지 않고 503 — 그동안 공개 경로가 캐시를
-  채웠으면 캐시를 낸다)와 대기 상한(`FLIGHT_WAIT_SECONDS`, 넘으면 503, 조회는 끝까지 돌아 캐시를 채운다)을 둔다.
+  같은 공항·날짜 single-flight, `upstream_error` 60초 캐시 — 공개 경로와 공유)를 부른다. 이 export는 그 앞에 **실패 보류**
+  (서비스 캐시 밖의 예상 밖 예외·대기 상한 이후 실패 뒤 `FLIGHT_FAILURE_HOLD_SECONDS` 동안 제공기관을 다시 부르지 않고 503 —
+  그동안 공개 경로가 캐시를 채웠으면 캐시를 낸다)와 대기 상한(`FLIGHT_WAIT_SECONDS`, 넘으면 503, 조회는 끝까지 돌아 캐시를
+  채운다)을 둔다.
 - 주차: 공개 `/v1/parking/current`(`latest_parking_statuses`), `/v1/parking/outlook`(`parking_outlook`, 입차 시각 = 지금),
   `/v1/parking/analytics/by-weekday-hour`의 사전집계(`analytics_caches`, 없으면 null — 요청 경로에서 계산하지 않는다)를 한
   snapshot에서 읽는다.
@@ -37,7 +38,7 @@ from app.schemas import (
 )
 from app.services.analytics_cache import DEFAULT_WEEKDAY_HOUR_DAYS, METRIC_WEEKDAY_HOUR, load_cached_analytics
 from app.services.export_price_history import _response, history_statement_deadline
-from app.services.flight_status import FlightStatusService
+from app.services.flight_status import FLIGHT_DATE_WINDOW_DAYS, FlightStatusService
 from app.services.parking_outlook import parking_outlook
 from app.services.parking_status import latest_parking_statuses
 
@@ -49,8 +50,7 @@ FLIGHT_WAIT_SECONDS = 20
 FLIGHT_PENDING_RETRY_AFTER_SECONDS = 15
 #: 제공기관 실패(`upstream_error`·예외) 뒤 이 경로가 같은 공항·날짜로 제공기관을 다시 부르지 않는 시간(초).
 FLIGHT_FAILURE_HOLD_SECONDS = RETRY_AFTER_SECONDS[ProblemCode.FLIGHTS_UPSTREAM_UNAVAILABLE]
-#: 받을 수 있는 날짜: 오늘(KST) ± 1일. 공개 경로의 프로세스 캐시는 공항·날짜 키라 임의 날짜를 받으면 끝없이 자란다.
-FLIGHT_DATE_WINDOW_DAYS = 1
+#: 받을 수 있는 날짜(`FLIGHT_DATE_WINDOW_DAYS`, 오늘 KST ± 1일)는 공개 경로와 같이 `flight_status`에 둔다.
 #: 출도착을 조회할 수 있는 제공기관(krairport `Provider`). KAC 공항은 한국공항공사 GW, ICN은 인천공항 API다.
 FLIGHT_PROVIDERS = frozenset({"kac", "iiac"})
 
@@ -101,7 +101,8 @@ def _flight_airport(iata: str) -> str | None:
 
 
 class FlightHolds:
-    """제공기관 실패 뒤 공항·날짜별 보류(이 export만). 공개 경로는 `upstream_error`를 캐시하지 않아 다음 방문이 다시 시도한다.
+    """제공기관 실패 뒤 공항·날짜별 보류(이 export만). `upstream_error` 응답은 서비스가 60초 캐시하고, 이 보류는 서비스 밖에서
+    난 예상 밖 예외·대기 상한 실패까지 덮는다.
 
     single-flight와 캐시는 `FlightStatusService`가 갖는다(공개 경로와 공유). 보류 중이라도 그동안 공개 경로가 캐시를 다시
     채웠으면 그 캐시를 낸다(`fetch_flights`가 보류보다 캐시를 먼저 본다).
@@ -173,8 +174,12 @@ def _flight_problem(payload: dict[str, Any], service: FlightStatusService, holds
         seconds = None if until is None else max(1, math.ceil((until - now_utc()).total_seconds()))
         return unavailable(ProblemCode.FLIGHTS_RATE_LIMITED, "항공편 제공기관 호출 제한으로 조회를 보류했습니다.",
                            retry_after=seconds)
+    held = holds.held_seconds(key)
+    if held is None:
+        until = service.cached_until(*key)
+        held = None if until is None else max(1, math.ceil((until - now_utc()).total_seconds()))
     return unavailable(ProblemCode.FLIGHTS_UPSTREAM_UNAVAILABLE, "항공편 제공기관의 응답을 확인하지 못했습니다.",
-                       retry_after=holds.held_seconds(key))
+                       retry_after=held)
 
 
 def _flights_page(payload: dict[str, Any], iata: str, local_date: date,
