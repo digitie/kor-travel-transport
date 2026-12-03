@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import OrderedDict
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -37,6 +38,7 @@ from app.models import (
     HighwayIncidentSnapshot,
     HighwayTrafficFiveMinuteStatistic,
     HighwayTrafficSnapshot,
+    RawApiResponse,
     TransportCollectionState,
 )
 from app.services.transport_collection import (
@@ -252,8 +254,10 @@ def test_transport_collection_stores_and_deduplicates_snapshots(tmp_path: Path) 
             assert snapshot is not None
             second_snapshot = (snapshot.collection_run_id, snapshot.collected_at)
             assert snapshot.speed == 71.0
-            assert snapshot.raw_item_json is not None
-            assert snapshot.raw_item_json["raw"] == {"routeNo": "001", "snapshot": "refreshed"}
+            # 항목 원본은 관측 행이 아니라 그 실행의 원본 응답 본문에 있다(0055).
+            body = await session.scalar(select(RawApiResponse.body_text).where(
+                RawApiResponse.collection_run_id == snapshot.collection_run_id, RawApiResponse.source == TRAFFIC_SOURCE))
+            assert json.loads(body)["items"][0]["raw"] == {"routeNo": "001", "snapshot": "refreshed"}
         await service.close()
         await engine.dispose()
         return first, second, first_snapshot, second_snapshot
