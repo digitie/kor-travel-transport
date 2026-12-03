@@ -280,6 +280,14 @@ PARKING-HISTORY-INCREMENTAL 단락)이 주로 줄였다. 통계 반영 지연으
 - `highway_traffic_snapshots (route_no, observed_at, direction) INCLUDE (speed, free_flow_speed)` —
   노선 동일성·기간 범위로 좁혀진 고속도로 통계의 index-only 집계
 
+- `collection_runs (status, id)`·`(trigger, started_at)` — 실행 중 행·trigger별 마지막 시작(0053, 표 전체 순차 탐색 제거)
+
+`highway_traffic_snapshots`처럼 5분마다 수천 행이 들어오는 표는 **첫 열이 시간이 아닌 인덱스**마다 묶음의 행이 서로 다른 leaf에 흩어져
+checkpoint 뒤 첫 수정마다 full-page image(8 KB)를 쓴다. 운영 16일 WAL 103 GB(행당 7.1 KB)의 대부분이 이것이다. 0053이 쓰지 않는 두 인덱스를
+지웠고(합성 4,000행 묶음: FPI 6.2~6.7천→4.2천, WAL 행당 10.8→7.5 KB, 230~258→125~169 ms), 남은 주 원인은 유일 키
+`(source, identity_key, observed_at)`다 — `(source, observed_at, identity_key)`로 바꾸면 같은 합성에서 행당 1.1 KB·FPI 십여 개(후속 제안,
+journal 2026-12-03 HOT-SCAN).
+
 운영에서는 `EXPLAIN (ANALYZE, BUFFERS)`로 7일 시계열과 current query를 확인하고, 임의로 인덱스를 추가하지 말고 `docs/journal.md`에 근거를 기록한다.
 
 `0008_transport_route_stats`는 `CREATE INDEX CONCURRENTLY`를 사용한다. 배포가 DDL 수행 중

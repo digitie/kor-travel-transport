@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import (
+    COLLECTION_RUN_RUNNING,
     CollectionRun,
     FuelLatestPrice,
     FuelPriceSnapshot,
@@ -2038,7 +2039,7 @@ class TransportCollectionService:
 
         running_condition = (
             CollectionRun.trigger.startswith(TRANSPORT_TRIGGER_PREFIX, autoescape=True),
-            CollectionRun.status == "running",
+            CollectionRun.status == COLLECTION_RUN_RUNNING,
         )
         running_result = (await session.execute(
             select(CollectionRun, func.count().over().label("total_runs")).where(*running_condition)
@@ -2358,7 +2359,7 @@ def fuel_runs_in_flight(trigger: str, *, now: datetime | None = None, exclude_ru
     """진행 중(running)인 그 trigger의 유가 실행을 찾는 조건(`FUEL_IN_FLIGHT_WINDOW` 안에서 시작한 행)."""
     conditions = [
         CollectionRun.trigger == trigger,
-        CollectionRun.status == "running",
+        CollectionRun.status == COLLECTION_RUN_RUNNING,
         CollectionRun.started_at >= (now or now_utc()) - FUEL_IN_FLIGHT_WINDOW,
     ]
     if exclude_run_id is not None:
