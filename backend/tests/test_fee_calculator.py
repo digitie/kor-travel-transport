@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.services.fee_calculator import calculate_total_fee
-from app.services.parsers import ParsedFeeRule
+from app.services.parking_records import ParsedFeeRule
 
 
 def _rule(vehicle_size: str, day_type: str, basic_fee: int, unit_fee: int, daily_max_fee: int) -> ParsedFeeRule:

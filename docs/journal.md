@@ -64,6 +64,29 @@
 - 고속도로 파싱 오류 재조회 분류를 문장 앞머리에서 `code`(`SCHEMA_DRIFT`·`ENVELOPE_DRIFT`)·`retryable`·계층으로(krex#23 대비).
 - 문서: `architecture/collection.md` "원천 형식 변경 감지".
 
+## 2026-12-02 — 공항 주차 현황·요금 해석을 python-krairport-api로 (parsers.py 삭제)
+
+- 소유자 결정: 공항 주차 파싱은 transport 자체 parser가 아니라 python-krairport-api가 한다. SDK PR
+  [#18](https://github.com/digitie/python-krairport-api/pull/18)에 `parse_parking_observation`·`parse_parking_lot`·
+  `parse_parking_capacity`·`parse_iiac_parking_fees`·`parse_kac_parking_fee`·`iiac_parking_fee_raw_set`·`PARKING_SOURCE_URLS`를 더했고,
+  `backend/app/services/parsers.py`(KAC/인천 현황·요금 parser, 미사용 `parse_kac_congestion`, `_safe_int` 등)와 `test_parsers.py`·XML fixture를 지웠다.
+  남은 `parking_records.py`는 DB 주차장 식별자·이력 관측시각 정밀도·KAC 혼잡률·요금 규칙 행 모양만 갖는다.
+- 조회도 SDK로: 주차 현황은 플래그와 무관하게 `parking_raw_set`(KAC B551178 https GW, 인천 B551177 https), 인천 요금은
+  `iiac_parking_fee_raw_set`. 감사 라벨 `RawApiResponse.endpoint`는 SDK URL이다(옛 `http://` 라벨 → 실제 호출 URL). KAC 요금
+  라벨은 24시간 호출예산 원장 키라 값이 그대로다.
+- 오류: SDK `KrairportParseError`는 원문 행 `parse_status=failed`·`parse_error="<source> 원천 해석 실패: <메시지>"`와
+  `CollectionRun.error_message`로 남는다(KAC 요금은 `kac_fee <공항>: KrairportParseError: <메시지>`).
+- 값 의미 변화(누락을 0·현재시각·기본값으로 채우던 것 제거): 숫자 누락·`1,234`·`12.0`·시각 누락 행은 해석 실패, 인천 명칭에
+  T1/T2나 알려진 종류가 없으면 해석 실패(예전 T1·`incheon`), 미매핑 KAC 공항은 SDK 공항표(포항경주 KPO 포함)로 식별, 인천 요금
+  `source_updated_at`은 표별 최신 `datetime`(예전 응답 첫 행·없으면 수신 시각), 인천 주차장 명칭은 공백 정규화.
+- 리뷰 반영(2인, blocker 없음·major 운영 위험): 인천 요금 실응답 1회(35행, 15개 표)를 SDK 시험 자료로 남기고 parser를 필수
+  규칙만 엄격하게 바꿨다(모르는 표·문구는 건너뜀). 옛 parser와 새 parser는 실응답에서 같은 규칙 12개·같은 값이다.
+  플래그 ON 거절 사유에 대표 해석 오류(`<예외 이름>: <메시지>`)를 싣고, 오류 문장에 예외 이름을 붙여 #329
+  `mentions_schema_drift`가 SDK 형식 변경을 `SOURCE_SCHEMA_DRIFT`로 분류한다. 조회 실패는 `source="error"` 대신 원천 이름,
+  플래그 OFF는 공항 범위를 먼저 거른 뒤 엄격 해석, KAC 요금 원장 키는 transport 상수로 고정, 요금 해석 실패는
+  `error_code`·연속 실패 수·로그로 드러낸다.
+- krairport 핀: SDK #18 머지 뒤 main `debdd64`(#16·#17·#18 포함)으로 재고정했다. #327도 같은 SHA로 맞춘다(나중에 머지되는 쪽이 lock 재생성).
+
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
 - 소유자 정책(Map ADR-135 / PinVi ADR-086): transport 원천 상세는 PinVi 서버가 service export를 직접 읽는다. 다음 상세 둘을 더했다.

@@ -27,6 +27,9 @@
      KAC 비행편(`kac.flight_status`)은 typed model을, KAC·IIAC 주차 현황, IIAC 주차요금, IIAC 비행편은 raw 경로를
      쓴다. typed model을 쓰는 곳에서 필드 의미와 0/결측 해석은 라이브러리가 책임지고, parking-radar는 저장 도메인
      변환과 주차장 연결·정책 계산만 한다. 원 항목은 감사용으로 보존한다.
+     **2026-12-02 소유자 결정으로 주차 현황·요금의 raw 경로 예외를 없앴다.** KAC·IIAC 주차 현황과 IIAC 주차요금도
+     SDK의 엄격 parser(`parse_parking_observation`·`parse_iiac_parking_fees`, python-krairport-api #18)를 쓰고
+     `parsers.py`는 삭제했다. 누락 필드는 0이나 현재시각으로 채우지 않고 실패한 수집으로 기록한다.
   3. `krairport`에 없는 endpoint나 버그가 필요하면 parking-radar 안에 우회 wrapper/shim을 만들지 않고
      `python-krairport-api`(로컬 체크아웃 우선)를 직접 수정한 뒤 그 개선된 라이브러리를 소비한다. 신규 provider
      wrapper를 추가하지 않는다.

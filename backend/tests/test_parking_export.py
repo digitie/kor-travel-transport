@@ -49,7 +49,7 @@ class Fixture(FixturePublicDataClient):
         for bad in rows[:self.bad_rows]:
             if self.bad_source == "kac_parking":
                 bad["parkingIstay" if self.bad_kind == "count" else "parkingGetdate"] = "upstream error"
-            # 기존 이력 parser는 견디지만 Map current 엄격 검증은 거절하는 원천 행.
+            # SDK 해석은 되지만(용량 0) 또는 식별되지 않아(미매핑 공항) Map current 승격에서 거절하는 원천 행.
             if self.kac_row_variant == "zero_capacity":
                 bad["parkingFullSpace"] = "0"
             elif self.kac_row_variant == "unmapped_airport":
@@ -239,6 +239,15 @@ def test_bad_source_values_retry_then_preserve_head_and_failed_raw(export_client
         return await s.scalar(select(func.count()).select_from(RawApiResponse).where(
             RawApiResponse.source == source, RawApiResponse.parse_status == "failed"))
     assert _run(c, raw_count) == 2
+    # 거절 사유가 SDK 해석 오류의 이름·메시지로 남는다(원문 값 없음). 예전에는 삼켜서 건수만 보였다.
+    async def failed_errors(s):
+        return list((await s.scalars(select(RawApiResponse.parse_error).where(
+            RawApiResponse.source == source, RawApiResponse.parse_status == "failed"))).all())
+    expected = "parking count" if kind == "count" else "timestamp"
+    for message in _run(c, failed_errors):
+        assert message.startswith(f"{source}: ") and "대표 사유(" in message
+        assert "KrairportParseError: " in message and expected in message and "upstream error" not in message
+    assert any(item.startswith(f"{source}: ") and "KrairportParseError" in item for item in result["errors"])
 
 
 def test_live_blocked_runs_keep_marker_and_never_call_kac_twice(export_client):
@@ -292,8 +301,8 @@ def test_current_uses_canonical_seconds_while_legacy_history_stays_unchanged(exp
 
 @pytest.mark.parametrize("variant", ["zero_capacity", "unmapped_airport"])
 def test_strict_current_rejection_still_stores_flag_off_history(export_client, variant):
-    """엄격 검증은 current 승격에만 건다 — 거절된 원천의 이번 이력은 플래그 OFF parser 결과대로 남는다."""
-    from app.services.parsers import parse_kac_parking
+    """엄격 검증은 current 승격에만 건다 — 거절된 원천의 이번 이력은 SDK가 해석한 행만큼 남는다."""
+    from app.services.parking_records import parse_parking_history_rows, source_items
     c = export_client
     settings = c.app.state.settings
     client = Fixture()
@@ -314,7 +323,8 @@ def test_strict_current_rejection_still_stores_flag_off_history(export_client, v
     page = c.get(PATH, headers=HEADERS)
     assert page.status_code == 200 and page.json()["total_count"] == 12
     assert page.json()["meta"]["source_status"] == "stale"
-    expected = len(parse_kac_parking(client.last_kac_body, allowed_airport_codes=settings.supported_airport_codes))
+    expected = len(parse_parking_history_rows("kac_parking", source_items(client.last_kac_body),
+                                              allowed_airport_codes=settings.supported_airport_codes))
     async def stored(s):
         return await s.scalar(select(func.count()).select_from(ParkingSnapshot).where(
             ParkingSnapshot.collection_run_id == result["collection_run_id"],
@@ -389,8 +399,9 @@ def test_single_bad_row_is_isolated_and_membership_is_preserved(export_client, v
         return await s.scalar(select(func.count()).select_from(ParkingSnapshot).where(
             ParkingSnapshot.collection_run_id == result["collection_run_id"],
             ParkingSnapshot.source == "kac_parking"))
-    # 이력은 기존 관대한 parser가 받는 행을 행 단위로 남긴다(용량 0·깨진 시각 행도 그 parser 결과대로, 미매핑 공항은 빠진다).
-    assert _run(c, history) == (9 if variant == "unmapped_airport" else 10)
+    # 이력은 SDK가 해석한 행을 행 단위로 남긴다. 용량 0 행은 유효한 관측이라 남고, 깨진 시각 행(예전에는 수집 시각으로
+    # 채웠다)과 미매핑 공항 행은 빠진다.
+    assert _run(c, history) == (10 if variant == "zero_capacity" else 9)
 
 
 def test_isolated_row_is_not_carried_when_previous_value_is_old(export_client):
@@ -423,7 +434,7 @@ def test_isolation_does_not_hide_real_disappearance(export_client):
 
 def test_unparsable_incheon_row_is_still_carried_by_its_lot_identity(export_client):
     """사후 리뷰 P2: 시각이 깨져 기존 parser가 행 전체를 해석하지 못해도 주차장(floor)은 식별되므로 직전 값을 넘긴다."""
-    from app.services.parsers import parking_row_identity, reported_capacity_is_zero
+    from app.services.parking_records import parking_row_identity, reported_capacity_is_zero
 
     assert parking_row_identity({"floor": "T1 단기주차장", "datetm": "upstream error"}, kac=False) == ("ICN", "icn-t1-단기주차장")
     assert parking_row_identity({"aprKor": "미매핑공항", "aprEng": "UNMAPPED"}, kac=True) is None
