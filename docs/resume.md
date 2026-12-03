@@ -1,3 +1,11 @@
+## 현재 상태 — 2026-12-03 HOT-SCAN 인덱스 정리(0053)
+
+- `claude/hot-seqscan-indexes`: `collection_runs (status, id)`·`(trigger, started_at)` 추가, 고속도로 스냅샷의 쓰지 않는 인덱스 2개 삭제
+  (모두 CONCURRENTLY). 근거·합성 전후·후속 제안은 [journal 2026-12-03 HOT-SCAN](journal.md).
+- 다음 한 작업: 배포(Codex). 한가한 창에 one-shot `migrate`를 새 이미지로 돌린 직후 `deploy-prebuilt`. 롤백은 새 인덱스 2개 DROP
+  CONCURRENTLY + `alembic stamp 0052_run_field_completeness`(downgrade 금지, PR #345 본문). 배포 뒤 `pg_stat_user_tables`의
+  `collection_runs.seq_scan` 증가가 멈췄는지, 새 인덱스 idx_scan, 고속도로 WAL 증가율을 본다(transport DB에는 pg_stat_statements 없음). 후속: 유일 키 시간 우선 재생성, `fuel_price_snapshots.raw_item_json` 중복 제거, common `has_work`.
+
 ## 현재 상태 — 2026-12-03 admin 격리 E2E 갱신 + PR CI
 
 - 격리 spec(`npm run test:e2e`)을 현재 UI로 갱신했다: loopback에서 206 통과·0 실패(223 skip = env gate 시험 + 알려진 UI 결함 fixme 4).

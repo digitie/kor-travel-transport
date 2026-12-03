@@ -237,6 +237,9 @@ SQLite dialect를 허용한다.
 ### `collection_runs`
 
 - 수집 실행 단위 기록
+- `(status, id)` 인덱스(0053): Dagster 회수·유가 진행 중 확인·교통 상태 실행 중 목록이 실행 중 행만 읽는다.
+  질의는 `'running'`을 바인드 변수가 아닌 literal(`app.models.COLLECTION_RUN_RUNNING`)로 내 generic plan에서도 이 인덱스를 쓴다.
+- `(trigger, started_at)` 인덱스(0053): trigger별 마지막 시작을 한 항목으로 읽는다(정체 경보·KRIC·일반철도·provider 상태).
 
 ### `raw_api_responses`
 
@@ -381,7 +384,8 @@ Alembic migration이 PostgreSQL 인덱스를 생성한다. SQLite 테스트에�
 
 통합 교통정보 조회를 위해 다음 인덱스를 함께 둔다.
 
-- `highway_traffic_snapshots (route_no, observed_at)` 및 `(conzone_id, observed_at)`
+- `highway_traffic_snapshots (observed_at, route_no, direction)`·`(route_no, observed_at, direction)` INCLUDE (speed, free_flow_speed).
+  `(route_no, observed_at)`·`(conzone_id, observed_at)`는 0053에서 지웠다(운영 사용 0회, 시간 우선이 아닌 키가 5분 묶음 INSERT의 WAL을 키움).
 - `highway_incident_snapshots (route_no, observed_at)`
 - `fuel_stations (sido_value, sigungu_value)` 및 `last_seen_at`
 - `fuel_price_snapshots (fuel_station_id, observed_at)` 및 `(product_code, observed_at)`
