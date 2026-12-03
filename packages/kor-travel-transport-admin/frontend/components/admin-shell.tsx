@@ -98,7 +98,7 @@ function ButtonLogout({ collapsed = false }: { collapsed?: boolean }) {
       <button
         aria-label={collapsed ? "로그아웃" : undefined}
         className={cn(
-          "relative flex h-control-sm w-full items-center gap-2.5 rounded-control px-3 text-xs font-medium whitespace-nowrap text-text-secondary hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+          "relative flex h-control-sm pointer-coarse:h-11 w-full items-center gap-2.5 rounded-control px-3 text-xs font-medium whitespace-nowrap text-text-secondary hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
           collapsed && "justify-center gap-0 px-0",
         )}
         title={collapsed ? "로그아웃" : undefined}

@@ -176,8 +176,16 @@ for (const width of [320, 375, 768, 1440]) {
     await expect(products).toHaveAttribute("placeholder", "전체 유종");
     await expect.poll(() => requests.filter((params) => params.get("kind") === "fuel_station").at(-1)?.has("product_codes")).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // 빈 결과 안내는 미리 그려 둔 polite live region의 글을 바꿔 화면 낭독기가 읽게 한다.
+    // 결과가 있을 때도 빈 live region이 열린 목록 안에 있어야 이후 바뀐 글을 읽는다.
+    await source.fill("second");
+    await expect(page.getByRole("option", { name: "second-source", exact: true })).toBeVisible();
+    const empty = page.locator('[data-slot="combobox-content"] [data-slot="combobox-empty"]');
+    await expect(empty).toHaveAttribute("aria-live", "polite");
+    await expect(empty).toHaveText("");
     await source.fill("없는 출처");
-    await expect(page.getByText("검색 결과가 없습니다.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "검색 결과가 없습니다." })).toBeVisible();
+    await expect(empty).toHaveAttribute("aria-live", "polite");
     await page.keyboard.press("Escape");
   });
 
@@ -289,8 +297,8 @@ test("검색 debounce 중 선택한 이전 장소가 새 빈 결과에 남지 �
   await expect(page.getByRole("button", { name: "상세 닫기", exact: true })).toHaveCount(0);
 });
 
-// 알려진 결함: 빈 검색 결과(combobox-empty)가 aria-live 영역이 아니다(1558a01a의 보강이 5672cc24에서 빠짐). 고치는 PR이 fixme를 푼다.
-test.fixme("빈 검색 결과를 aria-live로 알린다", async ({ page }) => {
+// 빈 검색 결과(combobox-empty)는 늘 그려 둔 polite live region의 글을 바꿔 알린다(1558a01a의 보강이 5672cc24에서 빠졌던 것을 복원).
+test("빈 검색 결과를 aria-live로 알린다", async ({ page }) => {
   await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { available_sources: ["opinet_browser"], items: [], total: 0, truncated: false } }));
   await page.goto("/fuel");
   await openMapFilters(page);
@@ -321,9 +329,9 @@ test("출처 10개 선택 제한과 해제 후 재선택을 제공한다", async
 
 test.describe("다중 선택 터치 해제", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 900 } });
-  // 알려진 UI 결함: 공통 map-controls CSS(@kor-travel/ui 0.2.8)는 coarse 포인터에서 combobox는 44px로 키우지만
-  // 칩 해제 단추(combobox-chip-remove)는 24px로 둔다. UI를 고칠 때 fixme를 푼다.
-  test.fixme("칩 해제 버튼도 44px 터치 영역을 제공한다", async ({ page }) => {
+  // 공통 map-controls CSS(@kor-travel/ui 0.2.8)는 coarse 포인터에서 combobox만 44px로 키우고 칩 해제 단추는 24px로 둔다.
+  // app/globals.css가 coarse 포인터에서 해제 단추를 44px로 키운다.
+  test("칩 해제 버튼도 44px 터치 영역을 제공한다", async ({ page }) => {
     await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { items: [], total: 0, truncated: false } }));
     await page.goto("/fuel");
     await openMapFilters(page);
@@ -335,6 +343,10 @@ test.describe("다중 선택 터치 해제", () => {
     const bounds = await remove.boundingBox();
     expect(bounds!.width).toBeGreaterThanOrEqual(44);
     expect(bounds!.height).toBeGreaterThanOrEqual(44);
+    // 해제 단추가 칩·combobox 밖으로 잘리지 않는다(누름 영역 전체가 실제로 눌린다).
+    const chips = (await page.locator('[data-slot="combobox-chips"]').filter({ has: remove }).boundingBox())!;
+    expect(bounds!.y).toBeGreaterThanOrEqual(chips.y);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(chips.y + chips.height);
     await remove.tap();
     await expect(remove).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -361,9 +373,8 @@ test("낮은 화면에서 휠 스크롤만으로 마지막 옵션 전체를 표�
   }).toBeGreaterThanOrEqual(44);
 });
 
-// 알려진 UI 결함: 옵션 단추가 flex라 공백 없는 긴 출처 이름(break-words)이 최소 내용 폭 때문에 줄바꿈되지 않고 넘친다.
-// components/filter-combobox.tsx를 고칠 때 fixme를 푼다.
-test.fixme("모바일에서 긴 출처 옵션의 전체 이름을 줄바꿈한다", async ({ page }) => {
+// 옵션 단추가 flex라 공백 없는 긴 출처 이름은 글자 노드의 최소 내용 폭 때문에 넘쳤다. 이름을 min-width:0 span에 담아 줄바꿈한다.
+test("모바일에서 긴 출처 옵션의 전체 이름을 줄바꿈한다", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
   const source = "long-source-" + "a".repeat(57);
   await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { available_sources: [source], items: [], total: 0, truncated: false } }));
@@ -373,4 +384,9 @@ test.fixme("모바일에서 긴 출처 옵션의 전체 이름을 줄바꿈한�
   const option = page.getByRole("option", { name: source, exact: true });
   await expect(option).toBeVisible();
   expect(await option.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  // 줄바꿈으로 여러 줄이 되고, 옵션이 목록 팝업 폭 안에 있다.
+  expect((await option.boundingBox())!.height).toBeGreaterThan(44);
+  const popup = (await page.locator('[data-slot="combobox-content"]').boundingBox())!;
+  const row = (await option.boundingBox())!;
+  expect(row.x + row.width).toBeLessThanOrEqual(popup.x + popup.width);
 });

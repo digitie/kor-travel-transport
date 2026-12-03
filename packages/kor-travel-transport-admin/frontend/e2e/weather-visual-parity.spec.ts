@@ -154,9 +154,8 @@ for (const width of widths) {
 test.describe("터치 환경", () => {
   test.use({ hasTouch: true });
 
-  // 알려진 UI 결함: drawer의 로그아웃(components/admin-shell.tsx ButtonLogout, h-control-sm)은 coarse 포인터에서도 30px이다.
-  // 공통 셸 단추처럼 44px로 키우면 fixme를 푼다.
-  test.fixme("coarse 포인터의 drawer 로그아웃도 44px 누름 영역을 가진다", async ({ page }) => {
+  // drawer의 로그아웃(components/admin-shell.tsx ButtonLogout)은 h-control-sm(30px)이라 coarse 포인터에서 pointer-coarse:h-11로 키운다.
+  test("coarse 포인터의 drawer 로그아웃도 44px 누름 영역을 가진다", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 1000 });
     await loginWithFixtures(page, "/map");
     const logout = (await openShellMenu(page, 375)).getByRole("button", { name: "로그아웃", exact: true });
@@ -171,7 +170,7 @@ test.describe("터치 환경", () => {
       ? [page.getByLabel("장소 검색"), page.locator('[data-slot="combobox-chips"]').last(), page.getByRole("tablist", { name: "장소 보기" }).getByRole("tab").first()]
       : [page.getByRole("button", { name: "새로고침", exact: true })];
     for (const control of controls) await expect.poll(async () => (await rectangle(control)).height).toBeGreaterThanOrEqual(44);
-    // 375px에서는 로그아웃이 "메뉴 열기" drawer 안에 있다(누름 높이는 아래 fixme 검사).
+    // 375px에서는 로그아웃이 "메뉴 열기" drawer 안에 있다(누름 높이는 위 drawer 로그아웃 검사).
     const logout = (await openShellMenu(page, 375)).getByRole("button", { name: "로그아웃", exact: true });
     await expect(logout).toBeVisible();
 
