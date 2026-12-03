@@ -120,6 +120,10 @@ def test_postgres_migration_lock_timeout_and_recovery(test_settings):
             return process.returncode, output.decode()
 
         try:
+            # 0053 downgrade는 인덱스를 CREATE INDEX CONCURRENTLY로 되살려 열린 transaction(아래 observer)의 snapshot을
+            # 끝까지 기다린다. 이 시험은 0018·0015의 잠금 상한을 보므로 잠금을 쥐기 전에 0053 아래로 먼저 내린다.
+            code, output = await migrate("downgrade", "0052_run_field_completeness")
+            assert code == 0, output
             async with engine.begin() as connection:
                 await connection.execute(text("LOCK TABLE fuel_price_snapshots IN ACCESS EXCLUSIVE MODE"))
                 migration_task = asyncio.create_task(migrate("downgrade", "0014_kric_timetables"))
