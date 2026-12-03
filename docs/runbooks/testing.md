@@ -139,6 +139,31 @@ docker compose run --rm --no-deps backend pytest -q
 docker compose run --rm --no-deps frontend npm run test -- --run
 ```
 
+### 관리 UI e2e: 배포 수용(live)과 격리(loopback) 분리 (2026-12-03)
+
+`packages/kor-travel-transport-admin/frontend`의 Playwright는 설정이 둘이다. 목록 정본은 `playwright.shared.ts`의 `LIVE_SPECS`.
+
+| 실행 | 설정 | 대상 spec | origin |
+|---|---|---|---|
+| `npm run test:e2e:live` | `playwright.live.config.ts` | `transport-admin.spec.ts`, `*.live.spec.ts`, `*-live.spec.ts` — 응답을 모의하지 않는 운영 수용 검사 | 운영 URL(`.github/workflows/transport-admin-live-e2e.yml`) |
+| `npm run test:e2e` | `playwright.config.ts` | 나머지 전부 — `page.route`로 응답을 모의하는 격리 회귀 | loopback만(아니면 설정이 즉시 오류) |
+
+격리 회귀는 backend 없이 로컬 서버를 띄워 돈다(서버 쪽 조회는 실패하고 브라우저 요청만 모의한다).
+
+```bash
+cd packages/kor-travel-transport-admin/frontend
+NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
+TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
+  TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:9 BACKEND_INTERNAL_URL=http://127.0.0.1:9 TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:9 \
+  npm run start &
+E2E_TRANSPORT_UI_PASSWORD=e2e-pass npm run test:e2e -- --project=chromium
+```
+
+- 이 격리 회귀는 CI job이 없다. 2026-12-03 위 방식으로 돌린 결과 loopback에서도 13개 파일 약 135건이 실패한다(운영과 같은 줄) —
+  화면 개편(버스·철도 선택 방식, 지도 필터 패널, 상세 닫기 버튼 이름 등)을 따라가지 못한 낡은 spec이다. 목록은
+  [journal 2026-12-03](../journal.md) 항목. live 워크플로는 이 spec을 더 돌리지 않는다.
+- VWorld 실제 타일(`vworld-tiles.live.spec.ts`)은 `E2E_VWORLD_TILES=1`일 때만 돈다. GitHub 호스트 러너에서는 타일을 하나도 받지 못했다.
+
 ### 공개 유가 격리 e2e (`E2E_PUBLIC_FUEL=true`)
 
 `packages/kor-travel-transport-admin/frontend/e2e/public-fuel-*.spec.ts`는 fuel 실행 서버를 응답 모의로 검사한다(CI 밖, 수동).

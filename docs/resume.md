@@ -3,6 +3,12 @@
 - `claude/rest-area-reference-keep-guard`: 90% 미만 축소(36시간 해제)·노선/방향 붕괴(확인 설정 전까지) 실행을 거부해 지도 집합을 지킨다.
 - 다음 한 작업: CI → 머지 → backend·code-server 배포. 원천이 정말 노선·방향을 없애면 acknowledged 설정으로 받는다.
 
+## 현재 상태 — 2026-12-03 admin live E2E 수용 spec만으로
+
+- live 워크플로가 `npm run test:e2e:live`(수용 spec 7파일 304건)만 돈다. 격리 회귀는 loopback 전용(`npm run test:e2e`).
+- 다음 한 작업: 머지 뒤 배포 SHA로 `transport-admin-live-e2e.yml` 수동 실행 → 녹색 확인. 이어서 격리 spec 129건 갱신과
+  격리 e2e CI job 추가([journal 2026-12-03](journal.md)).
+
 ## 현재 상태 — 2026-12-03 지도 휴게소 중복(옛 키) 제거
 
 - 지도·목록 휴게소를 마지막 성공 수집 세대만으로 제한(`claude/rest-area-map-current-set`). 운영 공개 지도는 지금 430행(215곳 중복).
