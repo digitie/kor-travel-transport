@@ -1,3 +1,24 @@
+## 2026-12-04 — 고속도로 관측 이력 하루 분할·보존 정리(`claude/highway-traffic-partitions`, 0056, 0055 위에 쌓음)
+
+- 근거(odroid 읽기 전용): `highway_traffic_snapshots` 38 GB·2026-10-14부터 지운 적 없음(`n_tup_del` 0), 하루 약 63만 행. PG 볼륨 95%
+  (남은 약 52 GB). DELETE 보존은 같은 양의 WAL·FPI를 다시 쓰고 VACUUM이 매번 인덱스 전체를 훑으며 파일이 줄지 않는다(오래된 행이 파일
+  앞쪽). 0055 뒤에도 옛 행 공간(약 26 GB)은 표 다시 쓰기(VACUUM FULL·pg_repack — 표 크기 임시 공간·긴 잠금) 없이는 돌아오지 않는다.
+  `highway_incident_snapshots` 1 GB(56만 행)·`raw_api_responses`의 고속도로 응답 1.45 GB도 지운 적이 없다.
+- 변경(0056): `observed_at` UTC 하루 범위 분할. 기존 표에 `CHECK (observed_at < T) NOT VALID`(T = 24~48시간 뒤 UTC 자정, 기존 행의 가장
+  늦은 관측 다음 자정보다 앞서지 않음) → `VALIDATE`(표 한 번 읽기, 쓰기 안 막음) → 한 문장 전환: 기존 표를 `*_legacy`로, 같은 열 분할
+  부모를 원래 이름으로, 시간 우선 유일 키·통계 인덱스 둘 정의, 기존 표를 `FROM (MINVALUE) TO (T)`로 ATTACH(검증된 CHECK·0054 같은 정의
+  인덱스라 읽기·인덱스 생성 0), 7일치 하루 분할. id 일련번호는 부모 소유로. `highway_traffic_current.snapshot_id` FK·`collection_run_id`
+  FK와 그 인덱스(248 MB, 사용 0) 삭제. 부모에는 기본키가 없고 유일 키가 행을 식별한다.
+- 수집: 반복 관측 확인·값 정정 UPDATE를 유일 키로(분할에 id 인덱스가 없다), 붙은 분할 범위 밖 관측은 넣지 않고
+  `traffic_out_of_range_rows`로 센다(원본은 응답 본문에). 기존 행 조회·current 조회는 tuple IN 그대로 분할 가지치기된다.
+- `highway_retention_job`(매일 04:20 KST, run group `highway`): 7일치 분할 미리 만들기(빈 표 + ATTACH, 부모 SHARE UPDATE EXCLUSIVE),
+  상한 ≤ 지금−35일 분할 `DETACH ... CONCURRENTLY` + DROP(기존 표도 T+35일에 통째로), 돌발은 `collected_at` 100일, 고속도로 원본 응답은
+  소통 35일·돌발 100일(묶음 삭제, 예산 240초). 분할 끝이 2일 안이면 실패, DDL 건너뜀·예산 초과는 partial. 설정
+  `HIGHWAY_TRAFFIC_RETENTION_DAYS`(≥31, 공개 이력 30일)·`HIGHWAY_INCIDENT_RETENTION_DAYS`(≥91, 통계가 돌발 원본 90일을 읽는다)·
+  `HIGHWAY_PARTITION_PREMAKE_DAYS`. 5분 소통 통계는 지우지 않는다(통계 `days` > 35의 시작 경계 5분 미만만 다음 경계부터 센다).
+- 검증: 로컬 PG18 `alembic upgrade`(데이터 있는 0055 → head)·`check`(분할은 `include_name`으로 비교 제외)·`downgrade -1`(모든 분할 행을
+  일반 표로, FK 복원)·재 upgrade, 미래 관측이 있는 기존 표의 T 보정. 별도 schema로 분할 만들기·떼기·지우기 시험.
+
 ## 2026-12-04 — 고속도로 관측 행의 항목 원본 제거(`claude/highway-drop-raw-item-json`, 0055, 0054 위에 쌓음)
 
 - 근거(odroid 읽기 전용): `highway_traffic_snapshots` 표본(0.05%, 17,862행) 평균 행 743바이트 중 `raw_item_json`(JSONB)이 580바이트(78%).

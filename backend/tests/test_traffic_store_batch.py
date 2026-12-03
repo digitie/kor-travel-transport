@@ -77,7 +77,9 @@ def test_batch_query_dispatches_are_bounded_for_new_and_existing_points(test_set
         selections = []
 
         def observed(_connection, _cursor, statement, _parameters, _context, _executemany):
-            if statement.lstrip().upper().startswith("SELECT") and "highway_traffic_snapshots" in statement:
+            # 분할 범위 확인(카탈로그 `pg_class`·`pg_inherits`, 0056)은 행 조회가 아니다.
+            if (statement.lstrip().upper().startswith("SELECT") and "highway_traffic_snapshots" in statement
+                    and "pg_class" not in statement):
                 selections.append(statement)
 
         async with factory() as session:
@@ -140,7 +142,9 @@ def test_later_batch_failure_rolls_back_prior_flushed_history_and_current(test_s
 
             def fail_later(_connection, _cursor, statement, _parameters, _context, _executemany):
                 nonlocal selects
-                if statement.lstrip().upper().startswith("SELECT") and "highway_traffic_snapshots" in statement:
+                # 분할 범위 확인(카탈로그 `pg_class`·`pg_inherits`, 0056)은 행 조회가 아니다.
+                if (statement.lstrip().upper().startswith("SELECT") and "highway_traffic_snapshots" in statement
+                        and "pg_class" not in statement):
                     selects += 1
                     if selects == 3:
                         raise RuntimeError("later batch failed after earlier flushes")

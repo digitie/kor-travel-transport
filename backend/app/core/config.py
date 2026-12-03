@@ -87,6 +87,12 @@ class Settings(BaseSettings):
     # 소통 5분 통계 장기 어긋남 복구의 지평(시간). 최근 2시간 창보다 오래된 이 기간을 하루 한 바퀴씩 과거로 걸어가며 원본과
     # 차이 기반으로 재대조한다(가장 오래된 원본보다 앞은 하지 않는다). 0이면 끈다. 최대 90일.
     transport_traffic_statistics_repair_horizon_hours: int = Field(default=168, ge=0, le=2160)
+    # 고속도로 관측 이력 보존(`app.services.highway_retention`, 매일 `highway_retention_job`). 소통 원본은 공개
+    # `/transport/highways/traffic`(최대 30일)보다 길게, 돌발 원본은 통계 API(최대 90일)가 읽으므로 그보다 길게 둔다.
+    # 5분 소통 통계(사전 집계)는 지우지 않는다. 미리 만드는 하루 분할 수는 정리 job이 며칠 멈춰도 수집이 계속되게 한다.
+    highway_traffic_retention_days: int = Field(default=35, ge=31, le=3650)
+    highway_incident_retention_days: int = Field(default=100, ge=91, le=3650)
+    highway_partition_premake_days: int = Field(default=7, ge=3, le=60)
     transport_route_nos_csv: str = ""
     transport_conzone_ids_csv: str = ""
     fuel_refresh_internal_token: str | None = None

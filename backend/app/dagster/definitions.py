@@ -12,7 +12,7 @@ import sys
 import time
 import traceback
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -43,6 +43,7 @@ from app.services.analytics_cache import (
     ANALYTICS_REFRESH_ALERT_STATUSES, analytics_refresh_health, refresh_default_analytics_cache,
 )
 from app.services.parking_global_archive import archive_parking_with_coverage
+from app.services.highway_retention import prune_highway_history
 from app.services.flight_status import sanitize_upstream_error
 from app.services.bus_collection import BusReferenceCollectionService
 from app.services.kric_collection import KricTimetableCollectionService
@@ -91,6 +92,7 @@ JOB_MAX_RUNTIME_SECONDS = {
     "highway_collection_job": 1200,
     "reference_export_prepare_job": 180,
     "parking_statistics_archive_job": 900,
+    "highway_retention_job": 900,
 }
 #: `dagster/priority`(클수록 큐에서 먼저 시작). 공용 run 큐(odroid `max_concurrent_runs` 5, location 상한)가 찰 때 사용자에게
 #: 바로 보이는 실시간 현황(공항 주차·고속도로 소통)을 먼저 띄운다. 이 태그는 공용 instance 전체의 큐 순서라 다른 테넌트(기본 0)와도
@@ -103,6 +105,8 @@ JOB_PRIORITIES = {
     "reference_export_prepare_job": 5,
     # 주차 통계 보관은 provider 호출 없는 DB 작업이다. 실시간 수집 뒤로(기본값 0을 명시).
     "parking_statistics_archive_job": 0,
+    # 고속도로 분할 유지·보존 정리도 provider 호출 없는 DB 작업이다.
+    "highway_retention_job": 0,
 }
 #: 인프라 재시도(프로세스·launcher 장애)를 허용하는 멱등 job.
 IDEMPOTENT_JOBS = frozenset({"airport_collection_job", "highway_collection_job", "rest_area_reference_collection_job",
@@ -738,7 +742,8 @@ def _has_collection_progress(result: dict[str, Any]) -> bool:
 #: 고속도로 소통 저장 계측 metadata 키(`TrafficStoreReport.summary`·`highway_fetch_seconds`, WLH-06).
 #: 5분 통계: 원천 안 bucket이 쓴 행, 최근 창 재대조의 추가·수정·삭제(= 어긋남)·그대로 둔 행, 장기 복구 조각의 구간·행·시간.
 TRAFFIC_STORE_COUNT_KEYS = (
-    "traffic_inserted_rows", "traffic_changed_rows", "traffic_unchanged_rows", "traffic_touched_buckets",
+    "traffic_inserted_rows", "traffic_changed_rows", "traffic_unchanged_rows", "traffic_out_of_range_rows",
+    "traffic_touched_buckets",
     "traffic_out_of_window_buckets", "traffic_touched_statistics_rows",
     "traffic_statistics_inserted_rows", "traffic_statistics_updated_rows", "traffic_statistics_deleted_rows",
     "traffic_statistics_unchanged_rows", "traffic_statistics_drift_rows",
@@ -1753,6 +1758,48 @@ def highway_collection_job() -> None:
     collect_highway_transport()
 
 
+#: 고속도로 분할 유지·보존 정리(`app.services.highway_retention`). 매일 04:20 KST: 새벽 기준정보 job 사이 한가한 시각이다.
+#: 고속도로 수집과 같은 run group(`highway`, 상한 1)이라 분할 DDL이 수집 INSERT와 겹치지 않는다. 그동안 5분 수집 tick은 대기열에서
+#: 기다린다 — 평소 수 초(하루 분할 하나 떼기·만들기, 돌발·원본 응답 수천 행), 원본 행 삭제는 예산 안에서만 한다.
+HIGHWAY_RETENTION_SCHEDULE_CRON = "20 4 * * *"
+HIGHWAY_RETENTION_BUDGET_SECONDS = 240
+HIGHWAY_RETENTION_METADATA_FIELDS = ("traffic_cutoff", "incident_cutoff", "partitioned", "partition_count",
+                                     "partition_horizon", "deleted_incidents", "deleted_raw_responses", "complete")
+#: 미리 만든 분할의 끝이 이보다 가까우면 실패로 알린다(수집 INSERT는 분할이 없는 시각의 관측을 넣지 못한다).
+HIGHWAY_PARTITION_MIN_HORIZON = timedelta(days=2)
+
+
+@op
+@_redact_op_errors
+def prune_highway_traffic_history(context) -> dict[str, Any]:
+    settings = _settings()
+    result = asyncio.run(_run_with_session(settings, prune_highway_history, settings,
+                                           budget_seconds=HIGHWAY_RETENTION_BUDGET_SECONDS,
+                                           max_runtime_seconds=job_max_runtime_seconds("highway_retention_job")))
+    metadata: dict[str, Any] = {key: result[key] for key in HIGHWAY_RETENTION_METADATA_FIELDS if result.get(key) is not None}
+    metadata.update({
+        "created_partitions": ", ".join(result["created_partitions"]),
+        "dropped_partitions": ", ".join(result["dropped_partitions"]),
+        "partition_errors": len(result["partition_errors"]),
+    })
+    context.add_output_metadata(metadata)
+    for error in result["partition_errors"]:
+        context.log.warning(f"고속도로 분할 DDL을 건너뛰었습니다(다음 실행이 다시 합니다): {error}")
+    horizon = result.get("partition_horizon")
+    if result["partitioned"] and (horizon is None or datetime.fromisoformat(horizon)
+                                  < datetime.now(UTC) + HIGHWAY_PARTITION_MIN_HORIZON):
+        raise Failure(description="고속도로 관측 분할이 2일 안에 끝납니다. 수집 INSERT가 곧 실패합니다 — 분할 DDL 오류를 확인하세요.",
+                      metadata=metadata, allow_retries=False)
+    if not result["complete"]:
+        _record_collection_outcome(context, "partial")
+    return result
+
+
+@job(tags=_job_tags("highway", "highway_retention_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+def highway_retention_job() -> None:
+    prune_highway_traffic_history()
+
+
 @job(tags=_job_tags("fuel", "fuel_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
 def fuel_collection_job() -> None:
     collect_fuel_transport()
@@ -1993,6 +2040,7 @@ definitions = Definitions(
         airport_collection_job,
         parking_statistics_archive_job,
         highway_collection_job,
+        highway_retention_job,
         fuel_collection_job,
         rail_reference_collection_job,
         reference_export_prepare_job,
@@ -2013,6 +2061,10 @@ definitions = Definitions(
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=airport_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=1), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=highway_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=3), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=fuel_collection_job, cron_schedule="0 */8 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        # 고속도로 분할 유지·보존 정리. 시각·run group 근거는 `HIGHWAY_RETENTION_*` 주석.
+        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=highway_retention_job,
+                            cron_schedule=HIGHWAY_RETENTION_SCHEDULE_CRON, execution_timezone="Asia/Seoul",
+                            default_status=DefaultScheduleStatus.RUNNING),
         # 주차 통계 보관 적재만 매일(정리·원본 삭제는 수동). 설정·시각 근거는 `PARKING_ARCHIVE_*` 주석.
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=parking_statistics_archive_job,
                             cron_schedule=PARKING_ARCHIVE_SCHEDULE_CRON, execution_timezone="Asia/Seoul",

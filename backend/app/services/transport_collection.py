@@ -29,7 +29,7 @@ from opinet.experimental import (
     OpinetBrowserCollector,
     OpinetBrowserSnapshot,
 )
-from sqlalchemy import JSON, Integer, and_, cast, func, or_, select, text, tuple_, update
+from sqlalchemy import JSON, Integer, and_, bindparam, cast, func, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError
@@ -50,6 +50,7 @@ from app.models import (
 )
 from app.services.collection import KAC_QUOTA_SOURCE
 from app.services.schema_drift import drift_label, is_schema_drift_error
+from app.services.highway_retention import storable_range
 from app.services.traffic_statistics import (
     DATABASE_FAILURE_REASONS,  # noqa: F401 — 호환 재수출(definitions·시험이 이 모듈에서 읽는다)
     TRAFFIC_STATISTICS_ADVISORY_LOCK_KEY,  # noqa: F401 — 호환 재수출
@@ -281,6 +282,8 @@ class TrafficStoreReport:
     inserted: int = 0
     changed: int = 0
     unchanged: int = 0
+    #: 관측 이력에 넣지 않은 관측 수: 붙어 있는 분할 범위 밖의 관측(`highway_retention.storable_range`).
+    out_of_range: int = 0
     #: 새로 넣었거나 통계 입력값이 바뀐 관측의 5분 bucket 시작. 값이 같은 반복 관측은 넣지 않는다.
     affected_buckets: set[datetime] = field(default_factory=set)
     #: 원천 transaction에서 다시 만든 bucket 수와 그중 최근 창보다 오래된 bucket 수(과거 관측의 값 정정과 처음 보는
@@ -325,6 +328,7 @@ class TrafficStoreReport:
         """로그 한 줄의 공통 부분(행 분류·bucket·단계별 시간). 원문·SQL·키는 넣지 않는다."""
         steps = " ".join(f"{step}={self.seconds[step]:.3f}s" for step in TRAFFIC_STORE_STEPS if step in self.seconds)
         return (f"inserted={self.inserted} changed={self.changed} unchanged={self.unchanged} "
+                f"out_of_range={self.out_of_range} "
                 f"touched_buckets={self.touched_buckets} out_of_window_buckets={self.out_of_window_buckets} "
                 f"fetch={fetch_seconds or 0.0:.3f}s {steps}")
 
@@ -333,6 +337,7 @@ class TrafficStoreReport:
             "traffic_inserted_rows": self.inserted,
             "traffic_changed_rows": self.changed,
             "traffic_unchanged_rows": self.unchanged,
+            "traffic_out_of_range_rows": self.out_of_range,
             "traffic_touched_buckets": self.touched_buckets,
             "traffic_out_of_window_buckets": self.out_of_window_buckets,
             **{f"traffic_{step}_seconds": round(self.seconds[step], 3)
@@ -1448,11 +1453,20 @@ class TransportCollectionService:
             report = TrafficStoreReport(rebuild_from=_traffic_statistics_window_start(collected_at))
         report.begin("history")
         seen_keys: set[tuple[str, datetime]] = set()
+        # 관측 이력은 하루 범위 분할 표다(0056). 보존 정리가 지운 분할보다 오래되었거나 미리 만든 분할보다 먼 관측은 넣을 분할이
+        # 없다 — 넣지 않고 세기만 한다(원본은 응답 본문에 남는다, `highway_retention.storable_range`).
+        lower, upper = await storable_range(await session.connection())
+        snapshot = HighwayTrafficSnapshot
+        value_columns = (snapshot.route_no, snapshot.route_name, snapshot.conzone_id, snapshot.conzone_name,
+                         snapshot.direction, snapshot.speed, snapshot.free_flow_speed, snapshot.congestion_level)
         for chunk in _chunked(items, TRAFFIC_SNAPSHOT_BATCH):
             batch: list[tuple[TrafficFlow, str | None, datetime, str]] = []
             for item in chunk:
                 direction = _enum_value(item.direction)
                 observed_at = _parse_provider_datetime(item.updated_at, self.settings.app_timezone) or collected_at
+                if (lower is not None and observed_at < lower) or (upper is not None and observed_at >= upper):
+                    report.out_of_range += 1
+                    continue
                 identity_key = _traffic_identity(item, direction)
                 dedupe_key = (identity_key, observed_at)
                 if dedupe_key in seen_keys:
@@ -1463,18 +1477,20 @@ class TransportCollectionService:
                 continue
             # SQLite는 저장된 UTC 시각의 tzinfo를 돌려주지 않는다. provider 입력의
             # KST 기본값과 구분해 UTC로 정규화해야 같은 관측을 새 행으로 오인하지 않는다.
+            # 행은 유일 키 `(source, observed_at, identity_key)`로 찾고 고친다. 분할 부모에는 id 인덱스가 없다(0056).
             existing_by_key = {
                 (row.identity_key, serialize_utc(row.observed_at)): row
-                for row in await session.scalars(
-                    select(HighwayTrafficSnapshot).where(
-                        HighwayTrafficSnapshot.source == TRAFFIC_SOURCE,
-                        tuple_(HighwayTrafficSnapshot.identity_key, HighwayTrafficSnapshot.observed_at).in_(
+                for row in await session.execute(
+                    select(snapshot.identity_key, snapshot.observed_at, *value_columns).where(
+                        snapshot.source == TRAFFIC_SOURCE,
+                        tuple_(snapshot.identity_key, snapshot.observed_at).in_(
                             [(identity_key, observed_at) for _, _, observed_at, identity_key in batch]
                         ),
                     )
                 )
             }
-            unchanged_ids: list[int] = []
+            unchanged_keys: list[tuple[str, datetime]] = []
+            corrections: list[dict[str, Any]] = []
             for item, direction, observed_at, identity_key in batch:
                 values = {
                     "route_no": item.route_no,
@@ -1493,16 +1509,14 @@ class TransportCollectionService:
                         # KREX는 멈춘 구간의 같은 관측을 매 주기 그대로 돌려준다. 값이 같으면 값 열을 다시 쓰지 않고
                         # 이번 확인(수집 시각·실행)만 아래에서 한 문장으로 갱신한다. 통계 입력도 그대로라 그 bucket은
                         # 다시 만들지 않는다. 원천이 저장하지 않는 필드만 바꾼 응답도 여기로 온다(원본은 응답 본문에 있다).
-                        unchanged_ids.append(existing.id)
+                        unchanged_keys.append((identity_key, observed_at))
                         continue
                     # KREX가 같은 관측 시각의 값을 정정했다. 행을 하나 더 만들지는 않되, 이번 조회로 확인한
                     # 값과 수집 시각은 갱신해야 공개 API가 실제 최신 확인 상태를 정확하게 표현한다.
                     if any(getattr(existing, name) != values[name] for name in TRAFFIC_STATISTICS_INPUT_FIELDS):
                         report.affected_buckets.add(_five_minute_bucket(observed_at))
-                    existing.collection_run_id = collection_run_id
-                    existing.collected_at = collected_at
-                    for name, value in values.items():
-                        setattr(existing, name, value)
+                    corrections.append({"key_observed_at": observed_at, "key_identity": identity_key,
+                                        **{f"value_{name}": value for name, value in values.items()}})
                     report.changed += 1
                     continue
                 session.add(
@@ -1517,14 +1531,27 @@ class TransportCollectionService:
                 )
                 report.affected_buckets.add(_five_minute_bucket(observed_at))
                 stored += 1
-            if unchanged_ids:
-                await session.execute(
-                    update(HighwayTrafficSnapshot)
-                    .where(HighwayTrafficSnapshot.id.in_(unchanged_ids))
-                    .values(collection_run_id=collection_run_id, collected_at=collected_at)
-                    .execution_options(synchronize_session="evaluate")
+            if corrections:
+                # 값 정정은 batch당 한 executemany(Core UPDATE, 유일 키 조건)로 보낸다.
+                table = snapshot.__table__
+                await (await session.connection()).execute(
+                    update(table)
+                    .where(table.c.source == TRAFFIC_SOURCE, table.c.observed_at == bindparam("key_observed_at"),
+                           table.c.identity_key == bindparam("key_identity"))
+                    .values(collection_run_id=collection_run_id, collected_at=collected_at,
+                            **{name.removeprefix("value_"): bindparam(name)
+                               for name in corrections[0] if name.startswith("value_")}),
+                    corrections,
                 )
-                report.unchanged += len(unchanged_ids)
+            if unchanged_keys:
+                await session.execute(
+                    update(snapshot)
+                    .where(snapshot.source == TRAFFIC_SOURCE,
+                           tuple_(snapshot.identity_key, snapshot.observed_at).in_(unchanged_keys))
+                    .values(collection_run_id=collection_run_id, collected_at=collected_at)
+                    .execution_options(synchronize_session=False)
+                )
+                report.unchanged += len(unchanged_keys)
             await session.flush()
             existing_by_key.clear()
         await session.flush()

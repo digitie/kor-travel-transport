@@ -1,3 +1,12 @@
+## 현재 상태 — 2026-12-04 고속도로 관측 이력 분할·보존(0056)
+
+- `claude/highway-traffic-partitions`(0055 PR 위에 쌓음): `highway_traffic_snapshots`를 UTC 하루 범위 분할 표로 바꾸고 기존 표를 첫
+  분할로 붙인다. 매일 `highway_retention_job`이 분할을 미리 만들고 35일 지난 분할(기존 표 포함)을 떼어 지운다. 돌발·고속도로 원본 응답도
+  보존 기간(100·35일) 뒤 지운다. 근거·검증은 [journal 2026-12-04](journal.md), 배포 절차는 PR 본문.
+- 다음 한 작업: 0055 배포 뒤 배포(Codex). 새 이미지 one-shot `migrate`(VALIDATE 표 한 번 읽기 수 분~수십 분 + 전환 순간 잠금, 임시 공간
+  0) 직후 `deploy-prebuilt`. 롤백은 하루 안이면 `alembic downgrade 0055_highway_drop_raw_item`(전환 뒤 행만 옮김), 그 뒤면 stamp.
+  배포 뒤 확인: 분할 목록·`traffic_out_of_range_rows`·첫 `highway_retention_job`. 전환 시각 T+35일에 기존 표 약 37 GB가 빠진다.
+
 ## 현재 상태 — 2026-12-04 고속도로 관측 행 원본 제거(0055)
 
 - `claude/highway-drop-raw-item-json`(0054 PR 위에 쌓음): `highway_traffic_snapshots.raw_item_json`을 지운다. 원본은 실행마다

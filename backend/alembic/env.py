@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from logging.config import fileConfig
 
 from alembic import context
@@ -25,6 +26,14 @@ def include_object(_object, name: str, type_: str, _reflected: bool, _compare_to
     return True
 
 
+#: 고속도로 관측 이력의 분할(0056). 분할 부모 `highway_traffic_snapshots`만 ORM 모델과 비교한다.
+HIGHWAY_TRAFFIC_PARTITION = re.compile(r"highway_traffic_snapshots_(?:legacy|p\d{8})")
+
+
+def include_name(name: str | None, type_: str, _parent_names) -> bool:
+    return not (type_ == "table" and name is not None and HIGHWAY_TRAFFIC_PARTITION.fullmatch(name))
+
+
 def normalized_database_url(value: str) -> str:
     if value.startswith("postgres://"):
         return "postgresql+asyncpg://" + value.removeprefix("postgres://")
@@ -38,6 +47,7 @@ def run_migrations_offline() -> None:
         url=normalized_database_url(get_settings().database_url),
         target_metadata=target_metadata,
         include_object=include_object,
+        include_name=include_name,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -46,7 +56,8 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata, include_object=include_object)
+    context.configure(connection=connection, target_metadata=target_metadata, include_object=include_object,
+                      include_name=include_name)
     with context.begin_transaction():
         context.run_migrations()
 
