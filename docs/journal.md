@@ -18,6 +18,8 @@
 - CI: `transport-admin-isolated-e2e.yml`(admin frontend·`frontend/src` 변경 PR·main push) — build → 127.0.0.1 `next start` →
   `npm run test:e2e -- --shard n/2`, Chromium 캐시. BFF upstream은 닫힌 loopback 포트(`127.0.0.1:9`), CI 전용 더미 로그인, 비밀값 없음.
 - 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) 전체 격리 429건 → 206 통과·0 실패·223 skip, 8.0분. `tsc --noEmit`·eslint e2e 통과.
+- shard에서 드러난 흔들림: button-border-region-cards "Tab 포커스" 검사가 focus 직후 초기 outline(medium 3px·offset 0)을 읽는 경우가
+  있었다(CI shard 1 두 번, 로컬 반복 1/8). focus-visible 스타일 적용을 `expect.poll`로 기다린 뒤 검사 — 로컬 반복 12/12 통과.
 - env gate spec(`E2E_PUBLIC_FUEL`·`E2E_PARKING_ADMIN`·`E2E_MAP_SDK`·`E2E_MAP_CONTENT`·`E2E_MAP_WORKSPACE`·`E2E_FUEL_STATISTICS`·
   `E2E_KRIC_MAPPING_E2E`·address-refresh fixture)는 이번 범위 밖 — 별도 서버·fixture가 필요해 여전히 opt-in이다.
 

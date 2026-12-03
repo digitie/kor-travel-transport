@@ -79,6 +79,9 @@ for (const [label, width, height] of VIEWPORTS) {
       await page.keyboard.press("Shift");
       await target.focus();
       expect(await target.evaluate((node) => node.matches(":focus-visible")), `${name} focus-visible`).toBe(true);
+      // 부하가 있을 때 focus 직후 한 번은 초기 outline(medium 3px·offset 0)이 읽힌 적이 있다(CI shard, 로컬 1/8).
+      // focus-visible 스타일이 적용되기를 잠깐 기다린 뒤 최종 값을 검사한다.
+      await expect.poll(async () => (await ring(target)).outlineOffset, { message: `${name} focus-visible outline 적용` }).toBe(2);
       const focus = await ring(target);
       expect(focus, `${name} Tab 포커스 ${JSON.stringify(focus)}`).toMatchObject({ outlineStyle: "solid", outlineWidth: 2, outlineOffset: 2, borderWidth: rest.borderWidth });
       expect(hasRing(focus.boxShadow), `${name} focus box-shadow ring ${focus.boxShadow}`).toBe(false);
