@@ -113,7 +113,7 @@ def test_repeated_identical_observation_only_refreshes_confirmation(test_setting
             await session.commit()
             assert (report.inserted, report.changed, report.unchanged) == (4, 0, 0)
             assert report.affected_buckets == {times[0], times[1], times[2], times[4]}
-            before = {row.conzone_id: (row.id, row.raw_item_json, row.collected_at)
+            before = {row.conzone_id: (row.id, row.collected_at)
                       for row in (await session.scalars(select(HighwayTrafficSnapshot))).all()}
 
             second = await _run(session)
@@ -125,7 +125,7 @@ def test_repeated_identical_observation_only_refreshes_confirmation(test_setting
 
             items = (
                 points[0],                                            # 같은 관측 그대로
-                replace(points[1], raw={"revision": 2}),              # 통계 입력이 아닌 원본만 정정
+                replace(points[1], raw={"revision": 2}),              # 저장하지 않는 원본 필드만 정정
                 replace(points[2], speed=45.0, raw={"revision": 2}),  # 속도 정정
                 replace(base, conzone_id="repeat-new", updated_at=_iso(times[3])),  # 새 관측
                 points[3],                                            # 같은 관측 그대로
@@ -137,29 +137,28 @@ def test_repeated_identical_observation_only_refreshes_confirmation(test_setting
             finally:
                 event.remove(engine.sync_engine, "before_cursor_execute", capture)
             await session.commit()
-            assert (report.inserted, report.changed, report.unchanged) == (1, 2, 2)
-            # 반복 관측(09:00·09:40)과 원본만 바뀐 관측(09:10)의 bucket은 다시 만들 대상이 아니다.
+            # 원본 필드만 바뀐 관측(09:10)은 저장하는 값이 같아 반복 관측과 같이 확인만 갱신한다(원본은 응답 본문에 있다).
+            assert (report.inserted, report.changed, report.unchanged) == (1, 1, 3)
+            # 반복 관측(09:00·09:10·09:40)의 bucket은 다시 만들 대상이 아니다.
             assert report.affected_buckets == {times[2], times[3]}
 
-            # 반복 관측 두 행은 수집 시각·실행만 IN 목록 한 문장(executemany 아님)으로 갱신한다.
-            confirmation = [(statement, count) for statement, count in updates if "raw_item_json" not in statement]
+            # 반복 관측 세 행은 수집 시각·실행만 IN 목록 한 문장(executemany 아님)으로 갱신한다.
+            confirmation = [(statement, count) for statement, count in updates if " IN (" in statement.upper()]
             assert len(confirmation) == 1 and confirmation[0][1] == 1
-            assert " IN (" in confirmation[0][0].upper()
             assert "collection_run_id" in confirmation[0][0] and "collected_at" in confirmation[0][0]
-            # 값이 바뀐 정정 두 행만 원본 JSON을 쓴다.
-            assert sum(count for statement, count in updates if "raw_item_json" in statement) == 2
+            # 값이 바뀐 정정 한 행만 값 열을 쓴다.
+            corrections = [(statement, count) for statement, count in updates if " IN (" not in statement.upper()]
+            assert sum(count for _statement, count in corrections) == 1 and "speed" in corrections[0][0]
+            assert all("raw_item_json" not in statement for statement, _count in updates)
 
             session.expire_all()
             rows = {row.conzone_id: row for row in (await session.scalars(select(HighwayTrafficSnapshot))).all()}
             assert len(rows) == 5
             assert all(row.collection_run_id == second for row in rows.values())
-            assert all(serialize_utc(row.collected_at) >= serialize_utc(before["repeat-0"][2]) for row in rows.values())
-            # 같은 행(PK)을 재사용하고, 반복 관측의 원본 JSON은 그대로, 정정은 새 원본이다.
-            assert rows["repeat-0"].id == before["repeat-0"][0]
-            assert rows["repeat-0"].raw_item_json == before["repeat-0"][1]
-            assert rows["repeat-4"].raw_item_json == before["repeat-4"][1]
-            assert rows["repeat-1"].raw_item_json["raw"] == {"revision": 2}
-            assert rows["repeat-2"].speed == 45.0 and rows["repeat-2"].raw_item_json["raw"] == {"revision": 2}
+            assert all(serialize_utc(row.collected_at) >= serialize_utc(before["repeat-0"][1]) for row in rows.values())
+            # 같은 행(PK)을 재사용하고, 정정은 새 값이다.
+            assert all(rows[key].id == before[key][0] for key in ("repeat-0", "repeat-1", "repeat-2", "repeat-4"))
+            assert rows["repeat-2"].speed == 45.0
 
     _execute(test_settings, check)
 

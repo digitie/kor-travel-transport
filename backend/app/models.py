@@ -236,7 +236,8 @@ class HighwayTrafficSnapshot(Base):
     speed: Mapped[float | None] = mapped_column(Float, nullable=True)
     free_flow_speed: Mapped[float | None] = mapped_column(Float, nullable=True)
     congestion_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    raw_item_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
+    # 항목 원본(`raw_item_json`)은 0055에서 지웠다. 같은 원본이 실행마다 `raw_api_responses.body_text`의 `items`에 압축돼
+    # 남는다(운영 행당 약 580바이트, 행의 78%).
 
 
 class HighwayTrafficCurrentState(Base):
