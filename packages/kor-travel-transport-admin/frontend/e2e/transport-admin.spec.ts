@@ -170,7 +170,7 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
     }
   });
 
-  test("지도는 저장 장소 API를 읽고 실시간 항구 시간표를 자동 호출하지 않는다", async ({ browser }) => {
+  test("지도는 저장 장소 API를 읽고, 타일 실패를 목록 보기로 안내하며 실시간 항구 시간표를 자동 호출하지 않는다", async ({ browser }) => {
     const mapContext = await browser.newContext({ baseURL: webBase });
     const mapPage = await mapContext.newPage();
     await login(mapPage);
@@ -198,6 +198,9 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
     expect(Number(mapRequest.searchParams.get("limit"))).toBeLessThanOrEqual(900);
     expect(["min_longitude", "min_latitude", "max_longitude", "max_latitude"].every((key) => mapRequest.searchParams.has(key))).toBe(true);
     await mapPage.waitForTimeout(2_000);
+    // 배경지도 타일이 모두 실패하면(국외 러너 등) 지도 대신 목록 보기로 안내해야 한다(transport-map basemapNotices).
+    const tileError = mapPage.getByRole("alert").filter({ hasText: "지도 타일 오류" }).first();
+    if (await tileError.isVisible()) await expect(tileError).toContainText("지도 타일 오류 · 목록 보기");
     await expect.poll(() => timetableRequests).toEqual([]);
     await mapPage.getByRole("tab", { name: "목록", exact: true }).click();
     // 장소 행만 센다(목록 영역의 재조회·안내 버튼 제외). 상세 제목은 선택한 장소 이름이다.

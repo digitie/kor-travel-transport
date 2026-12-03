@@ -26,6 +26,10 @@
 - 검증: loopback 컨테이너(Node 26.13.1·Playwright 1.65)에서 `admin-mocked-status` 5/5, `transport-admin` UI 시험 15건 중 데이터 없는
   지도 상세 1건 외 통과, map-combobox 고친 4건 통과, `tsc --noEmit`·eslint 통과. 운영 live run은 하지 않았다(운영 비밀번호 secret).
 - 남은 일: 격리 spec 129건 갱신(위 목록) — CI job이 없어 계속 낡는다. 격리 e2e CI job 추가가 근본책.
+- 리뷰 반영: `docs/fuel-statistics.md`(+10-21 보고서)의 운영 명령에 `--config playwright.live.config.ts`, live 지도 시험에
+  타일 전부 실패 시 `지도 타일 오류 · 목록 보기` 안내 확인 복원, 옛 "느린 7일 통계" 시험의 후속으로 "느린 수집 상태 조회가
+  운영 홈을 가로막지 않는다"(지금 홈은 7일 통계를 부르지 않는다 — `/transport/providers` 지연), live 설정은 `E2E_VWORLD_TILES=1`이
+  아니면 Firefox project를 빼고 워크플로는 Chromium만 설치. loopback 6/6, `tsc`·eslint 통과.
 
 ## 2026-12-03 — 지도 휴게소는 마지막 성공 수집 세대만(옛 자연키 `이름::::` 중복 제거)
 

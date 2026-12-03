@@ -22,7 +22,7 @@
 ```bash
 E2E_FUEL_STATISTICS_LIVE=true E2E_FUEL_MAP_CAMERA=true \
 E2E_BASE_URL=https://transport.digitie.mywire.org \
-npx playwright test e2e/fuel-statistics-live.spec.ts --workers=1
+npx playwright test --config playwright.live.config.ts e2e/fuel-statistics-live.spec.ts --workers=1  # 2026-12-03부터 live 설정 필요
 ```
 
 ## 원본 대조와 초기화
