@@ -1,9 +1,14 @@
 ## 현재 상태 — 2026-12-03 admin 격리 E2E 갱신 + PR CI
 
 - 격리 spec(`npm run test:e2e`)을 현재 UI로 갱신했다: loopback에서 206 통과·0 실패(223 skip = env gate 시험 + 알려진 UI 결함 fixme 3).
-  `transport-admin-isolated-e2e.yml`이 admin frontend·parking-ui 변경 PR마다 2 shard로 돈다(`claude/admin-isolated-e2e-ci`, #333 위).
-- 다음 한 작업: #333 머지 뒤 이 PR을 main으로 retarget → CI → 머지. fixme 3건(coarse 칩 해제 24px·drawer 로그아웃 30px·긴 출처
+  `transport-admin-isolated-e2e.yml`이 admin frontend·parking-ui 변경 PR마다 2 shard로 돈다(`claude/admin-isolated-e2e-ci`, PR #336).
+- 다음 한 작업: #336 CI 녹색 → 머지(#333은 main 머지됨, base를 main으로 바꿈). fixme 3건(coarse 칩 해제 24px·drawer 로그아웃 30px·긴 출처
   옵션 줄바꿈)은 UI 수정 거리([journal 2026-12-03](journal.md)).
+
+## 현재 상태 — 2026-12-03 휴게소 기준정보 축소·자연키 붕괴 가드
+
+- `claude/rest-area-reference-keep-guard`: 90% 미만 축소(36시간 해제)·노선/방향 붕괴(확인 설정 전까지) 실행을 거부해 지도 집합을 지킨다.
+- 다음 한 작업: CI → 머지 → backend·code-server 배포. 원천이 정말 노선·방향을 없애면 acknowledged 설정으로 받는다.
 
 ## 현재 상태 — 2026-12-03 admin live E2E 수용 spec만으로
 

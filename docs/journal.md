@@ -23,6 +23,26 @@
 - env gate spec(`E2E_PUBLIC_FUEL`·`E2E_PARKING_ADMIN`·`E2E_MAP_SDK`·`E2E_MAP_CONTENT`·`E2E_MAP_WORKSPACE`·`E2E_FUEL_STATISTICS`·
   `E2E_KRIC_MAPPING_E2E`·address-refresh fixture)는 이번 범위 밖 — 별도 서버·fixture가 필요해 여전히 opt-in이다.
 
+## 2026-12-03 — 휴게소 기준정보 축소·자연키 붕괴 가드(#332 후속)
+
+- 배경: #332 뒤 지도·목록 휴게소는 마지막 성공 세대만 보인다. 채움률 게이트는 기본 경고만(`collection_field_completeness_blocking=False`)이라
+  일부만 받은 실행이나 노선·방향이 무너진 실행도 "성공"이면 곧바로 지도 집합을 바꾼다(12-02 사고가 그대로 지도에 나간다).
+- `RestAreaCollectionService._refuse_degraded_reference_set`(저장 전, 직전 현재 집합 50행 이상일 때):
+  - 축소: 이번 배치(이름 있는 고유 자연키)가 현재 집합의 90%(`REFERENCE_MIN_KEEP_RATIO`) 미만이면
+    `ShrunkRestAreaReferenceCollectionError`. 먹거리와 같이 마지막 성공 36시간 뒤 풀린다.
+  - 자연키 붕괴: 현재 집합에서 50% 이상 채워진 `route_name`·`direction`이 이번 배치에서 1% 이하면
+    `CollapsedRestAreaIdentityError`. 시간으로 풀리지 않고 `collection_field_completeness_acknowledged_csv`에
+    `krex_rest_area:route_name`(·`direction`)을 넣어야 받는다. 반대(null → 채움, 사고 수정 배포)는 막지 않는다.
+  - 실패 실행은 상태·행을 바꾸지 않으므로 지도와 Map export는 직전 집합을 유지한다.
+- 시험: `test_rest_area_collection` 4건(88% 거부·90% 수용, 36시간 해제, 붕괴 거부·시간 미해제·확인 시 수용, 회복 수용).
+  SQLite 휴게소·먹거리·채움률·export·journey 103 passed.
+- 리뷰 반영(2인 승인 후): 해제 시계를 마지막 성공이 아니라 **처음 거부한 실행**(같은 trigger의 실패 실행 `error_message`
+  앞머리)에서 36시간으로 — 무관한 장애 뒤 첫 축소 배치도 먼저 거부한다. 먹거리 가드도 같다. 두 가드 오류와 먹거리 축소를
+  `OWN_MESSAGE_ERRORS`에 넣어 건수·필드·확인 키를 실행 기록에 남기고, `/v1/transport/providers` `error_code`를
+  `rest_area_shrink_refused`(36시간 자동 해제)·`rest_area_identity_collapsed`(원천 수정 또는 1회 확인 후 제거)로 구분, 관리 화면 문구 추가,
+  거부 전 `logger.warning`. 빈 배치는 가드가 판정하지 않고 기존 `EmptyRestAreaCollectionError`. collection.md 가드 절(확인 키가 가드도
+  끈다·1회 후 제거)·service-exports.md §6(붕괴 거부가 이어지면 3일 뒤 export 503은 의도).
+
 ## 2026-12-03 — admin live E2E를 배포 수용 spec만으로(격리 회귀 분리)
 
 - 증상: `transport-admin-live-e2e.yml`이 2026-09-22 뒤 한 번도 통과하지 못했다. 마지막 run 47010150206(`bundle/e2e-20261203`

@@ -493,6 +493,27 @@ degraded가 이틀(2회) 보이고 사흘째 풀린다.
 code-server를 다시 띄운다. 그 필드는 재기만 하고 판정하지 않는다(보고서 `acknowledged`). 원인을 고친 뒤에는 목록에서 뺀다. 영구히
 비는 필드면 선언에서 빼는 PR이 정본이다.
 
+**주의 — `krex_rest_area:route_name`·`krex_rest_area:direction`은 휴게소 자연키 가드도 끈다**(아래 절). 이 두 키는 판정을
+멈추는 것에 더해 "노선·방향이 무너진 배치를 저장하지 않는" 거부를 푼다. 붕괴 거부를 받아들일 때만 **한 번** 넣고, 수집이 그 배치를
+받은 직후 바로 뺀다. 남겨 두면 그 필드의 자연키 가드와 #326 채움률 경보가 함께 꺼진 채로 남는다.
+
+### 휴게소 기준정보 축소·자연키 붕괴 가드(2026-12-03, #334)
+
+#332부터 지도·목록 휴게소는 마지막 성공 수집 세대만 보이고 채움률 게이트는 기본 경고만이라, "성공"한 나쁜 배치 하나가 곧바로 지도
+집합을 바꾼다. `RestAreaCollectionService._refuse_degraded_reference_set`이 저장 전에 두 경우를 거부한다(직전 현재 집합 50행
+이상일 때만, 빈 배치는 판정하지 않고 기존 `EmptyRestAreaCollectionError`). 거부한 실행은 행과 `last_success_at`을 바꾸지 않으므로
+지도와 export는 직전 집합을 유지한다. 실행 기록(`state.last_error`·`collection_runs.error_message`)에 건수·필드·확인 키가 남고
+(`OWN_MESSAGE_ERRORS`), `/v1/transport/providers`의 `error_code`가 아래처럼 구분된다. 거부 직전에 `logger.warning`을 남긴다.
+
+| 거부 | 조건 | `error_code` | 해제 절차 |
+|---|---|---|---|
+| 축소 `ShrunkRestAreaReferenceCollectionError` | 이번 배치 < 현재 집합 × 90% | `rest_area_shrink_refused` | 조치 불필요. **처음 거부한 실행**에서 36시간이 지나면 다음 수집이 받는다(마지막 성공 기준이 아니다 — 무관한 장애 뒤 처음 온 축소 배치도 먼저 거부). 상류 일부 응답이면 원천을 확인한다 |
+| 자연키 붕괴 `CollapsedRestAreaIdentityError` | 현재 집합에서 50% 이상 채워진 `route_name`·`direction`이 이번 배치에서 1% 이하 | `rest_area_identity_collapsed` | 시간으로 풀리지 않는다. 원천·provider 라이브러리를 고치는 것이 정본. 원천이 정말 필드를 없앴으면 `krex_rest_area:<필드>`를 1회 확인 → 받은 직후 제거 |
+
+- null → 채움(사고 수정 배포)은 막지 않는다.
+- 붕괴 거부가 이어지면 지도는 직전 집합을 계속 보이지만, Map용 export는 마지막 성공이 3일을 넘으면 503(Map stale)이 된다 — 의도한 동작이다.
+- 휴게소 먹거리 축소 가드(`ShrunkRestAreaFoodCollectionError`, 코드 90%·메뉴 80%)도 같은 "첫 거부 36시간" 시계와 `error_code`를 쓴다.
+
 **어디에 남나**: `collection_runs.field_completeness`(JSON/JSONB, migration `0052_run_field_completeness`)에 원천별로
 `status`(`ok`·`degraded`)·`checked_at`·필드별 `populated`/`total`/`ratio`·`degraded[]`(`field`·`rule`·`ratio`·`baseline`)·
 `baseline`·`streaks`·`rebaselined`·`acknowledged`·`baseline_run_id`. 수집 결과에는 `field_completeness_status`·
