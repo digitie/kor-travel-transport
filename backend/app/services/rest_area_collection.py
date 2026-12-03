@@ -11,6 +11,10 @@
 
 두 수집 모두 성공한 수집 시각을 `transport_collection_states.last_success_at`과 각 행의
 `last_seen_at`에 같은 값으로 남긴다. service export는 이 값으로 "마지막 수집이 본 집합"을 고른다.
+
+세 수집 모두 저장한 배치의 필드 채움률을 :data:`REST_AREA_COMPLETENESS`의 선언 필드로 재서 실행 행에 남긴다
+(`services/field_completeness.py`). 2026-12-02 data.go.kr 필드 이름 변경으로 기준정보 215행의 노선·방향·주유/LPG/전기충전
+여부가 6주 동안 null이었는데 수집은 매번 성공이었다 — 같은 일이 생기면 첫 실행에서 degraded로 보인다.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from app.models import (
     RestAreaFuelPrice,
     RestAreaReference,
 )
+from app.services.field_completeness import CompletenessSpec, record_field_completeness
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.services.transport_collection import (
     _collect_krex_pages,
@@ -104,6 +109,28 @@ def _flag_unmapped(raw: Any, unmapped: dict[str, str]) -> Any:
 def rest_area_identity(name: str | None, route_name: str | None, direction: str | None) -> str:
     """휴게소 자연키. kor-travel-map `_rest_area_natural_key`와 같은 규칙이다."""
     return "::".join((value or "").strip().lower() for value in (name, route_name, direction))
+
+
+#: 필드 채움률 게이트가 보는 "채워져 있어야 할" 필드(원천 → 표별 선언). 원천이 정당하게 늘 비워 두는 필드는 넣지 않는다 —
+#: 100% null이면 이력 없이도 degraded이기 때문이다. 휴게소 유가 `lpg_price`는 LPG를 파는(`has_lpg`) 행만 분모로 잰다
+#: (2026-12-02 운영 68% 채움, null은 정확히 `has_lpg=false`인 행). 운영 채움률: 유가 `route_code`·`service_area_code2` 100%,
+#: 먹거리 코드 `service_area_code` 99.7%.
+REST_AREA_COMPLETENESS: dict[str, tuple[CompletenessSpec, ...]] = {
+    REST_AREA_SOURCE: (CompletenessSpec(RestAreaReference, REST_AREA_SOURCE, (
+        "route_name", "direction", "latitude", "longitude", "has_gas_station", "has_lpg_station", "has_ev_charger",
+        "phone_number", "data_reference_date")),),
+    REST_AREA_FUEL_SOURCE: (CompletenessSpec(RestAreaFuelPrice, REST_AREA_FUEL_SOURCE, (
+        "service_area_name", "service_area_code2", "route_code", "route_name", "direction", "oil_company", "has_lpg",
+        "address", "phone_number", "gasoline_price", "diesel_price"), conditional=(("lpg_price", "has_lpg"),)),),
+    REST_AREA_FOOD_SOURCE: (
+        CompletenessSpec(RestAreaCode, REST_AREA_FOOD_SOURCE, (
+            "facility_class", "direction", "route_code", "route_name", "service_area_code", "address", "phone_number"),
+            label="codes"),
+        CompletenessSpec(RestAreaFoodMenu, REST_AREA_FOOD_SOURCE, (
+            "price", "is_best", "is_premium", "is_recommended", "season", "app_listed", "menu_updated_on"),
+            label="menus"),
+    ),
+}
 
 
 class EmptyRestAreaCollectionError(RuntimeError):
@@ -257,7 +284,12 @@ class RestAreaCollectionService:
             stored, extra = outcome if isinstance(outcome, tuple) else (outcome, {})
             if stored == 0:
                 raise EmptyRestAreaCollectionError(f"{source}: received {len(items)}, stored 0")
-            summary = {"received": len(items), "stored": stored, **extra}
+            # 차단 모드에서는 여기서 FieldCompletenessDegradedError로 저장을 되돌린다(아래 except가 실패로 남긴다).
+            completeness = await record_field_completeness(
+                session, run_id=run_id, source=source, specs=REST_AREA_COMPLETENESS[source],
+                collected_at=collected_at, settings=self.settings,
+            )
+            summary = {"received": len(items), "stored": stored, **extra, **completeness.summary()}
             session.add(RawApiResponse(
                 collection_run_id=run_id, source=source, endpoint=endpoint, request_params_json=None,
                 status_code=200, body_text=json.dumps(summary, sort_keys=True), received_at=collected_at,

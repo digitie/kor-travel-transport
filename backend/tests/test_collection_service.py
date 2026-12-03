@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from krairport.exceptions import KrairportRateLimitError
-from krairport.models import ParkingFee
+from krairport.models import ParkingFee, ParkingRawSet
 
 from app.core.config import Settings
 from app.services.collection import (
@@ -193,37 +193,57 @@ def test_normalize_upstream_rate_limit_error_strips_nested_skip_prefix() -> None
     assert normalized == "kac_parking API error 99: LIMITED NUMBER OF SERVICE REQUESTS EXCEEDS ERROR."
 
 
-async def test_krairport_client_fetch_kac_parking_builds_json_source_response() -> None:
-    settings = Settings(data_go_kr_service_key="test-key")
-    items = [{"aprKor": "김포국제공항", "parkingFullSpace": "2279"}]
+def _raw_set(provider: str, items: list[dict]) -> ParkingRawSet:
+    return ParkingRawSet(provider=provider, items=tuple(items), total_count=len(items), page_count=1,
+                         page_size=100, wire_page_metadata=True)
 
-    with patch(
-        "app.services.collection.KrairportClient",
-        return_value=_mock_krairport_client(kac_raw_items=items),
-    ) as client_cls:
+
+@pytest.mark.parametrize("map_current", [False, True])
+async def test_krairport_client_fetch_kac_parking_uses_complete_raw_set(map_current) -> None:
+    """플래그와 무관하게 SDK 완결 원시 집합(B551178 parking-realtime-status, https)으로 받는다."""
+    settings = Settings(data_go_kr_service_key="test-key", transport_map_current_enabled=map_current)
+    items = [{"aprKor": "김포국제공항", "parkingFullSpace": "2279"}]
+    mock_client = _mock_krairport_client(parking_raw_set=_raw_set("kac", items))
+
+    with patch("app.services.collection.KrairportClient", return_value=mock_client) as client_cls:
         response = await KrairportPublicDataClient(settings).fetch_kac_parking()
 
     client_cls.assert_called_once()
+    mock_client.__aenter__.return_value.parking_raw_set.assert_awaited_once_with(
+        provider="kac", page_size=100, max_pages=20)
+    mock_client.__aenter__.return_value.kac_raw_items.assert_not_awaited()
     assert response.source == "kac_parking"
+    assert response.endpoint == "https://apis.data.go.kr/B551178/parking-realtime-status/info"
     assert json.loads(response.body_text) == items
+    assert response.completion["complete"] is True and response.completion["item_count"] == 1
     # krairport already validated resultCode before returning -- the JSON-array
     # body must be recognized as pre-validated by validate_source_response_body.
     validate_source_response_body(response.source, response.body_text)
 
 
-async def test_krairport_client_fetch_incheon_fee_calls_generic_raw_items_escape_hatch() -> None:
+async def test_krairport_client_fetch_incheon_fee_uses_sdk_complete_raw_set() -> None:
     settings = Settings(data_go_kr_service_key="test-key")
-    items = [{"charid": "FB00000001", "chardesc": "최초 00:30 에 한해 1200원 적용"}]
-    mock_client = _mock_krairport_client(iiac_raw_items=items)
+    items = [{"charid": "FB00000001", "chardesc": "최초 00:30 에 한해 1200원 적용", "datetime": "202605080630"}]
+    mock_client = _mock_krairport_client(iiac_parking_fee_raw_set=_raw_set("iiac", items))
 
     with patch("app.services.collection.KrairportClient", return_value=mock_client):
         response = await KrairportPublicDataClient(settings).fetch_incheon_fee()
 
-    mock_client.__aenter__.return_value.iiac_raw_items.assert_called_once_with(
-        "ParkingChargeInfo", "getParkingChargeInformation", {"pageNo": 1, "numOfRows": 100}
-    )
+    mock_client.__aenter__.return_value.iiac_parking_fee_raw_set.assert_awaited_once_with(page_size=100)
+    mock_client.__aenter__.return_value.iiac_raw_items.assert_not_awaited()
     assert response.source == "incheon_fee"
+    assert response.endpoint == "https://apis.data.go.kr/B551177/ParkingChargeInfo/getParkingChargeInformation"
     assert json.loads(response.body_text) == items
+
+
+def test_endpoint_labels_come_from_sdk_and_kac_fee_ledger_key_is_unchanged() -> None:
+    from app.services import collection
+
+    # `_kac_fee_refresh_due`의 원장 조회 키다. 바뀌면 공항별 24시간 호출예산이 초기화된다.
+    assert collection.KAC_FEE_ENDPOINT == "http://openapi.airport.co.kr/service/rest/AirportParkingFee/parkingfee"
+    assert collection.INCHEON_PARKING_ENDPOINT.startswith("https://apis.data.go.kr/B551177/")
+    assert collection.INCHEON_FEE_ENDPOINT.startswith("https://apis.data.go.kr/B551177/")
+    assert collection.KAC_PARKING_ENDPOINT.startswith("https://apis.data.go.kr/B551178/")
 
 
 async def test_kac_fee_consumes_complete_sdk_fields_and_preserves_source_audit() -> None:
@@ -264,7 +284,7 @@ async def test_krairport_client_rate_limit_error_propagates_with_detectable_mess
 
     with patch(
         "app.services.collection.KrairportClient",
-        return_value=_mock_krairport_client(kac_raw_items=upstream_error),
+        return_value=_mock_krairport_client(parking_raw_set=upstream_error),
     ):
         with pytest.raises(KrairportRateLimitError) as exc_info:
             await KrairportPublicDataClient(settings).fetch_kac_parking()
@@ -407,7 +427,7 @@ def test_rate_limit_detection_survives_redacted_error_message(tmp_path) -> None:
     with TestClient(create_app(settings)) as client:
         with patch(
             "app.services.collection.KrairportClient",
-            return_value=_mock_krairport_client(kac_raw_items=upstream_error),
+            return_value=_mock_krairport_client(parking_raw_set=upstream_error),
         ):
             service = CollectionService(settings, client=KrairportPublicDataClient(settings))
             assert service.client_mode == "live"

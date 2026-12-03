@@ -1,7 +1,18 @@
+## 현재 상태 — 2026-12-02 공항 주차 해석을 python-krairport-api로
+
+- `refactor/parking-via-krairport` PR #330 열림(머지·배포 안 함). python-krairport-api main `debdd64`(#18 머지 포함)에 핀.
+  `parsers.py` 삭제, `parking_records.py`는 저장 도메인만. migration·API 계약·frontend 없음.
+- 다음 한 작업: #330 CI → 머지(#327과 같은 krairport SHA, 나중에 머지되는 쪽이 lock 재생성). 배포 뒤 첫 `incheon_fee` `parse_status` 확인.
+  인천 요금 실응답 표본이 없다(로컬 키 미승인) — 운영 첫 수집에서 `incheon_fee` `parse_status`를 확인할 것.
+
 ## 2026-11-28 — Common 0.2.8·Python dev3 반영
 
 - 공개·관리 UI의 Common 배포 산출물과 백엔드 Common 핀을 맞췄다. 관리 Dagster 실행 상세는 공통 오류 로그 필터를 사용하고 기존 처리 내역 조회와 취소·재시도 계약을 유지한다.
 - 다음 작업은 운영 배포 전 사용자 일정 확인 및 별도 배포 검증이다.
+
+## 2026-11-28 — 개인 유가 플러그인 VWorld 지도
+
+웹 루트의 목록 전용 연결 누락을 수정하고 공식 AppBridge로 같은 위젯을 연결했다. fuel과 동일한 maplibre-vworld-react로 교체해 실제 PC/모바일 VWorld 지도·반경·가격 마커를 확인했다. WSL/Docker 집중검증·독립 재확인 완료, Native CI/이미지 적용과 Site 게시 결과는 별도다. [원인·검증·범위](reports/2026-11-28-fuel-plugin-vworld-map.md). Transport 운영 변경0.
 
 ## 2026-11-28 — 주변 유가 MCP Apps UI와 주유소 공유
 
@@ -19,6 +30,16 @@
 - 머지 순서: krairport #17(drift guard) → #16(비행편) → #18(주차·요금)이 모두 머지됐고, transport #327은 그 셋을 담은 krairport main
   `debdd64`로 다시 핀했다(임시 핀 없음).
 - 다음 한 작업: #327 live E2E(인천 오버레이 마커 약 500 → 약 1,079) → 머지·배포(Codex).
+## 현재 상태 — 2026-12-02 수집 필드 채움률 품질 게이트
+
+- 휴게소 3종·전국주차장·KRIC 역사 위치파일 수집이 저장 배치의 선언 필드 채움률을 `collection_runs.field_completeness`에 남기고
+  degraded(100% null·붕괴·설정값 초과 하락)를 `/v1/transport/providers`·Dagster metadata/태그/경보 줄로 올린다. 기본은 export를 막지 않는다.
+  migration `0052_run_field_completeness`(열 + 부분 인덱스), 설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`(0.3)·`_BLOCKING`(false)·
+  `_REBASELINE_RUNS`(3)·`_ACKNOWLEDGED_CSV`. 적대 리뷰 2인 반영 완료, PR #326 Draft. 라이브 E2E는 조정자가 준비.
+  [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02).
+- 다음 한 작업: 배포 전 Codex가 collection.md의 읽기 전용 SQL(전국주차장·KRIC 역사)을 운영에서 확인 → 라이브 E2E → 머지 →
+  배포(backend·code-server 이미지, migration 0052) → 첫 실행 뒤 각 원천 보고서 확인. PR #324(krex 핀)가
+  먼저 들어가지 않았다면 휴게소 기준정보가 첫 실행부터 `degraded`로 보이는 것이 정상이다.
 
 ## 현재 상태 — 2026-12-02 공휴일을 kasi `holiday_month()`로만 조회
 

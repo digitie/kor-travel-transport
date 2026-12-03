@@ -16,6 +16,35 @@
   캐시 LRU 128, 동시 4·초당 4 공유 한도, 조회 45초 상한, GW 23(초당 제한)은 30초만 보류(22 일일 호출량은 1시간 그대로).
   krairport는 #17 drift guard 위로 rebase해 검증 표 `IIAC_FLIGHT_STATUS`로 키 이름 변경을 하루 실패로 잡고,
   `KrairportRateLimitError.provider_code`로 22/23을 구별한다. 인천은 S·E 실측 비교(GET 8회) 뒤 `inqtimechcd=S`.
+## 2026-12-02 — 수집 필드 채움률 품질 게이트(휴게소 필드 이름 변경 사고 방어)
+
+- 사고: data.go.kr 휴게소 표준데이터 필드 이름 변경(`roadRouteNm`·`roadRouteDrc`·`oltYn`·`lpgYn`·`elctyYn`) 뒤 python-krex-api가 옛 이름을
+  읽어 약 6주 동안 `rest_area_references` 215행 전부의 노선·방향·주유/LPG/전기충전 여부가 null이었고 수집은 매번 성공이었다.
+  파서 수정 python-krex-api#22, 핀 갱신 PR #324(별도). 이 작업은 수집기 쪽 방어선이다.
+- `app/services/field_completeness.py`: 이번 배치로 저장한 행(`last_seen_at == 수집 시각`)의 선언 필드별 non-null 비율을 재고
+  직전 성공 실행 기준선과 비교한다. 규칙 `all_null`(이력 없이도), `collapsed`(≥50%→≤1%), `dropped`(설정 `COLLECTION_FIELD_COMPLETENESS_MAX_DROP`,
+  기본 0.3 초과 하락). degraded 필드는 기준선을 갱신하지 않는다. 보고서는 `collection_runs.field_completeness`(migration `0052_run_field_completeness`).
+- 적용 원천: 휴게소 기준정보·휴게소 유가·휴게소 먹거리(코드·메뉴)·전국주차장·KRIC 역사 위치파일. 공항 주차·고속도로·오피넷·버스·항구는 후속.
+- 표시: `/v1/transport/providers`의 `field_completeness_status`·`degraded_fields`·`error_code=field_completeness_degraded`(관리 홈 "확인 필요"),
+  Dagster metadata·`error_code=FIELD_COMPLETENESS_DEGRADED`·run 태그 `kortravel/field-completeness`·고정 event 줄
+  `transport_field_completeness_degraded`. 기본은 export를 막지 않는다. `COLLECTION_FIELD_COMPLETENESS_BLOCKING=true`면 degraded 배치를 되돌리고 실패로 남긴다.
+- 문서 [collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02)·[data-model.md](architecture/data-model.md). ADR은 쓰지 않았다
+  (임계치·필드·설정은 코드 리뷰 수준에서 바뀌고, 차단 여부는 설정 한 줄로 되돌린다).
+- 검증: 새 시험 15건 SQLite·PostgreSQL 18(WSL uv, Python 3.13), PostgreSQL 18 `alembic upgrade`→`check`→`downgrade 0051`→`upgrade`,
+  Node 26 컨테이너 admin vitest·type-check·lint, PR CI backend 전체(3,289 passed, 2 skipped)·alembic check·OpenAPI check·transport-admin.
+  live E2E·운영 배포는 하지 않았다.
+- PR #326 적대 리뷰 2인(차단 없음) 반영: 오류 문장 정책(`safe_error_message`)을 빼서 PR #329에 맡겼다(실행 기록은 다시 유형만).
+  유가 `lpg_price`(조건부 `has_lpg`)·`route_code`·`service_area_code2`와 먹거리 코드 `service_area_code`를 선언에 넣었다(운영 68%·100%·99.7%,
+  "늘 비어 있다"는 전제가 틀렸다). 운영 상태는 보고서가 있는 가장 최근 끝난 실행에서 읽는다(깜빡임 제거). 기준선 조회는 부분 인덱스
+  `ix_collection_runs_field_completeness`. 같은 하락 연속 3회(`COLLECTION_FIELD_COMPLETENESS_REBASELINE_RUNS`)면 재기준선(로그),
+  `all_null`은 고치거나 `COLLECTION_FIELD_COMPLETENESS_ACKNOWLEDGED_CSV`로 확인할 때까지 남는다. 차단 실패는 고정 코드
+  `FIELD_COMPLETENESS_BLOCKED`, 전국주차장 차단 시험 추가, 철도 export는 실패 즉시 stale임을 문서에 바로잡았다. degraded는 `collection_outcome`을
+  바꾸지 않고 run 태그로만 구분해 관리 화면에서 경고 톤 "품질 확인"으로 보인다(빨강·"부분 완료" 아님). mocked admin e2e
+  `provider-field-completeness.spec.ts` 추가(라이브 E2E는 별도 준비).
+- main(#329 원천 형식 변경 감지) 병합: 차단 실행이 실패 기록에 degraded 필드 목록을 남기도록 `schema_drift.run_error_message`에
+  허용 목록 `OWN_MESSAGE_ERRORS`(`FieldCompletenessDegradedError`)를 더했다. 표에 없는 휴게소 코드(컬럼 null)는 게이트에서 결측으로 세되
+  따로 degraded를 만들지 않는다(일부 행이면 첫 실행 판정 없음·이후 `dropped` 임계치, 전부면 `all_null`). 먹거리 op는 표 밖 코드 수와
+  채움률 판정을 한 번의 output metadata로 싣는다.
 
 ## 2026-12-02 — 공휴일을 kasi `holiday_month()`로만 조회
 
@@ -82,6 +111,29 @@
   TAGO 버스·일반철도 요청 경로 로그에 drift 메시지.
 - 고속도로 파싱 오류 재조회 분류를 문장 앞머리에서 `code`(`SCHEMA_DRIFT`·`ENVELOPE_DRIFT`)·`retryable`·계층으로(krex#23 대비).
 - 문서: `architecture/collection.md` "원천 형식 변경 감지".
+
+## 2026-12-02 — 공항 주차 현황·요금 해석을 python-krairport-api로 (parsers.py 삭제)
+
+- 소유자 결정: 공항 주차 파싱은 transport 자체 parser가 아니라 python-krairport-api가 한다. SDK PR
+  [#18](https://github.com/digitie/python-krairport-api/pull/18)에 `parse_parking_observation`·`parse_parking_lot`·
+  `parse_parking_capacity`·`parse_iiac_parking_fees`·`parse_kac_parking_fee`·`iiac_parking_fee_raw_set`·`PARKING_SOURCE_URLS`를 더했고,
+  `backend/app/services/parsers.py`(KAC/인천 현황·요금 parser, 미사용 `parse_kac_congestion`, `_safe_int` 등)와 `test_parsers.py`·XML fixture를 지웠다.
+  남은 `parking_records.py`는 DB 주차장 식별자·이력 관측시각 정밀도·KAC 혼잡률·요금 규칙 행 모양만 갖는다.
+- 조회도 SDK로: 주차 현황은 플래그와 무관하게 `parking_raw_set`(KAC B551178 https GW, 인천 B551177 https), 인천 요금은
+  `iiac_parking_fee_raw_set`. 감사 라벨 `RawApiResponse.endpoint`는 SDK URL이다(옛 `http://` 라벨 → 실제 호출 URL). KAC 요금
+  라벨은 24시간 호출예산 원장 키라 값이 그대로다.
+- 오류: SDK `KrairportParseError`는 원문 행 `parse_status=failed`·`parse_error="<source> 원천 해석 실패: <메시지>"`와
+  `CollectionRun.error_message`로 남는다(KAC 요금은 `kac_fee <공항>: KrairportParseError: <메시지>`).
+- 값 의미 변화(누락을 0·현재시각·기본값으로 채우던 것 제거): 숫자 누락·`1,234`·`12.0`·시각 누락 행은 해석 실패, 인천 명칭에
+  T1/T2나 알려진 종류가 없으면 해석 실패(예전 T1·`incheon`), 미매핑 KAC 공항은 SDK 공항표(포항경주 KPO 포함)로 식별, 인천 요금
+  `source_updated_at`은 표별 최신 `datetime`(예전 응답 첫 행·없으면 수신 시각), 인천 주차장 명칭은 공백 정규화.
+- 리뷰 반영(2인, blocker 없음·major 운영 위험): 인천 요금 실응답 1회(35행, 15개 표)를 SDK 시험 자료로 남기고 parser를 필수
+  규칙만 엄격하게 바꿨다(모르는 표·문구는 건너뜀). 옛 parser와 새 parser는 실응답에서 같은 규칙 12개·같은 값이다.
+  플래그 ON 거절 사유에 대표 해석 오류(`<예외 이름>: <메시지>`)를 싣고, 오류 문장에 예외 이름을 붙여 #329
+  `mentions_schema_drift`가 SDK 형식 변경을 `SOURCE_SCHEMA_DRIFT`로 분류한다. 조회 실패는 `source="error"` 대신 원천 이름,
+  플래그 OFF는 공항 범위를 먼저 거른 뒤 엄격 해석, KAC 요금 원장 키는 transport 상수로 고정, 요금 해석 실패는
+  `error_code`·연속 실패 수·로그로 드러낸다.
+- krairport 핀: SDK #18 머지 뒤 main `debdd64`(#16·#17·#18 포함)으로 재고정했다. #327도 같은 SHA로 맞춘다(나중에 머지되는 쪽이 lock 재생성).
 
 ## 2026-12-02 — 공항 상세(출도착·주차)와 도시철도 역 시간표 service export
 
@@ -267,6 +319,10 @@
   운영은 공유 PostgreSQL 16 alpine이고, alpine 이미지도 JIT가 동작한다(리뷰 재현). 이 PR은 가설에 따른 무해한 변경이며 확정은 배포 뒤 측정이다.
 - 수정: `app/db/session.py` API·수집 엔진 `server_settings`에 `jit=off`(연결 단위, DB 전체 설정·다른 서비스는 그대로). PG 시험
   `tests/test_db_session_jit.py`(`SHOW jit`, 세 기준 0에서 대조 연결은 JIT 절이 있고 앱 연결은 없음 — `COSTS OFF`면 JIT 절이 안 찍혀 쓰지 않는다).
+
+## 2026-11-28 — 개인 유가 플러그인 VWorld 지도
+
+웹 루트의 목록 전용 연결 누락을 수정하고 공식 AppBridge로 같은 위젯을 연결했다. fuel과 동일한 maplibre-vworld-react로 교체해 실제 PC/모바일 VWorld 지도·반경·가격 마커를 확인했다. WSL/Docker 집중검증·독립 재확인 완료, Native CI/이미지 적용과 Site 게시 결과는 별도다. [원인·검증·범위](reports/2026-11-28-fuel-plugin-vworld-map.md). Transport 운영 변경0.
 
 ## 2026-11-28 — 주변 유가 MCP Apps UI와 주유소 공유
 

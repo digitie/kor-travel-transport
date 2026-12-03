@@ -37,3 +37,16 @@ test("실행 소실은 원인 미상 실패와 다른 문구로 재시도 가능
   expect(providerErrorMessage({source: "opinet_browser", error_code: null})).toBeNull();
   expect(needsProviderAttention({enabled: true, status: "failed", error_code: "collection_lost"})).toBe(true);
 });
+
+test("필드 채움률 저하는 수집 실패가 아니라 원천 규격 확인 안내이고 확인 필요로 센다", () => {
+  const message = providerErrorMessage({source: "krex_rest_area", error_code: "field_completeness_degraded",
+    degraded_fields: ["route_name:all_null", "direction:all_null"]});
+  expect(message).toContain("필드 채움률 저하");
+  expect(message).toContain("route_name:all_null, direction:all_null");
+  expect(message).not.toContain("수집 실패");
+  expect(providerErrorMessage({source: "krex_rest_area", error_code: "field_completeness_degraded"})).not.toContain("()");
+  expect(needsProviderAttention({enabled: true, status: "success", error_code: "field_completeness_degraded"})).toBe(true);
+  const fallback = (status: string) => `fallback:${status}`;
+  expect(providerStatusLabel({status: "success", error_code: "field_completeness_degraded"}, fallback)).toBe("품질 확인");
+  expect(providerStatusLabel({status: "failed", error_code: "collection_failed"}, fallback)).toBe("fallback:failed");
+});

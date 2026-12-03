@@ -17,7 +17,8 @@ from app.db.session import create_engine_and_session_factory
 from app.models import Airport, Base, CollectionRun, ParkingFeeRule, ParkingLot, ParkingSnapshot, RawApiResponse, TransportCollectionState
 from app.services.collection import CollectionService, FixturePublicDataClient, SourceResponse, KAC_FEE_ENDPOINT, KAC_FEE_REFRESH_CONTRACT, UpstreamRateLimitState, UPSTREAM_RATE_LIMIT_MARKER
 from app.services.fee_rules import select_fee_rules
-from app.services.parsers import ParsedFeeRule, parse_incheon_fee
+from app.services.parking_records import ParsedFeeRule
+from krairport import parse_iiac_parking_fees
 
 
 def _selection_rule(lot_id, day_type="weekday", raw=None):
@@ -292,9 +293,9 @@ def test_observed_gmp_four_tariff_names_cover_all_five_public_lots(tmp_path) -> 
 
 @pytest.mark.parametrize("valid_maximum", [False, True])
 def test_incheon_fee_parse_is_source_isolated_and_not_repeated(client, valid_maximum) -> None:
-    items = [{"charid": "FB00000002", "chardesc": "01:00 초과 시 1000원 부과"}]
+    items = [{"charid": "FB00000002", "chardesc": "01:00 초과 시 1000원 부과", "datetime": "202605080630"}]
     if valid_maximum:
-        items.append({"charid": "NF00000002", "chardesc": "일일 최대 9000원 적용"})
+        items.append({"charid": "NF00000002", "chardesc": "일일 최대 9000원 적용", "datetime": "202605080630"})
     body = json.dumps(items)
 
     class IncheonFeeClient(FixturePublicDataClient):
@@ -334,11 +335,13 @@ def test_incheon_fee_parse_is_source_isolated_and_not_repeated(client, valid_max
                 assert summary["fee_rule_count"] == len(rules) == len(long_lot_ids) * 2 > 0
                 assert all(rule.daily_max_fee == 9000 for rule in rules)
             else:
-                assert raw.parse_status == "failed" and "일 최대요금" in raw.parse_error
-                assert "일 최대요금" in run.error_message
+                # SDK 해석 오류(요금표의 최대요금 행 누락)가 원문 행과 실행 오류에 같은 메시지로 남는다.
+                assert raw.parse_status == "failed" and "daily max" in raw.parse_error
+                assert raw.parse_error.startswith("incheon_fee: KrairportParseError: ")
+                assert raw.parse_error in run.error_message
         return summary
 
-    with patch("app.services.collection.parse_incheon_fee", wraps=parse_incheon_fee) as parser:
+    with patch("app.services.collection.parse_iiac_parking_fees", wraps=parse_iiac_parking_fees) as parser:
         summary = asyncio.run(collect())
     assert parser.call_count == 1
     assert summary["status"] == ("success" if valid_maximum else "partial_success")
@@ -406,7 +409,7 @@ def test_kac_fee_success_budget_is_per_airport_and_refreshes_at_24_hours(test_se
                 async with factory() as session:
                     return await _fee_budget_service(client, airports).collect(session, trigger=trigger)
             with patch("app.services.collection.now_utc", side_effect=lambda: clock[0]), patch(
-                "app.services.parsers.now_utc", side_effect=lambda: clock[0]
+                "app.services.parking_records.now_utc", side_effect=lambda: clock[0]
             ):
                 first = await tick()
                 assert first["fee_rule_count"] > 0 and first["status"] == "success"

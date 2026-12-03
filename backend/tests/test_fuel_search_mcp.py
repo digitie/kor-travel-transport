@@ -1,5 +1,8 @@
 """성공 공개 세대·거리/집계 SQL·인증·실제 JSON-RPC/lifespan 계약."""
 import asyncio
+import base64
+import gzip
+import re
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -269,9 +272,16 @@ def test_widget_resource_and_data_tools_remain_separate_and_authenticated(fuel_m
     contents = rpc(client, "resources/read", {"uri": uri}).json()["result"]["contents"][0]
     assert contents["mimeType"] == "text/html;profile=mcp-app"
     assert contents["_meta"]["ui"]["permissions"] == {"geolocation": {}, "clipboardWrite": {}}
-    assert contents["_meta"]["ui"]["csp"]["connectDomains"] == ["https://tile.openstreetmap.org"]
-    assert "내 주변 유가" in contents["text"] and "ui/initialize" in contents["text"]
-    assert TOKEN not in contents["text"] and "x-kor-travel-transport-service-token" not in contents["text"]
+    assert contents["_meta"]["ui"]["csp"]["connectDomains"] == ["https://api.vworld.kr", "blob:"]
+    html = contents["text"]
+    assert "내 주변 유가" in html
+    payload = re.search(r'<script id="fuel-widget-payload" type="application/octet-stream">([^<]+)</script>', html)
+    assert payload is not None
+    bundle = gzip.decompress(base64.b64decode(payload[1], validate=True)).decode("utf-8")
+    assert "ui/initialize" in bundle
+    assert TOKEN not in html and TOKEN not in bundle
+    assert "x-kor-travel-transport-service-token" not in html
+    assert "x-kor-travel-transport-service-token" not in bundle
     denied = rpc(client, "resources/read", {"uri": uri}, headers={"Accept": "application/json, text/event-stream"})
     assert denied.status_code == 404
     unknown = rpc(client, "resources/read", {"uri": "ui://transport-fuel/../../core/config.py"}).json()
@@ -335,3 +345,16 @@ def test_widget_omits_kerosene_without_changing_data_tool_contract():
     with pytest.raises(ValidationError):
         FuelWidgetQuery(**coords, product_codes=["C004"])
     assert NearbyFuelListQuery(**coords, product_codes=["C004"]).product_codes == ["C004"]
+
+
+def test_widget_map_key_is_runtime_only_json_and_html_escaped():
+    import json
+    from app.fuel_mcp import fuel_widget_html
+    template = '<script id="fuel-map-config" type="application/json">{}</script>'
+    key = '</script><img src=x onerror=alert(1)>'
+    rendered = fuel_widget_html(template, key)
+    assert rendered.count('</script>') == 1
+    assert '<img' not in rendered
+    assert json.loads(rendered.split('>', 1)[1].rsplit('</script>', 1)[0]) == {"apiKey": key}
+    assert json.loads(fuel_widget_html(template, None).split('>', 1)[1].rsplit('</script>', 1)[0]) == {"apiKey": ""}
+    assert "fixture-browser-key" in fuel_widget_html(template, "fixture-browser-key")

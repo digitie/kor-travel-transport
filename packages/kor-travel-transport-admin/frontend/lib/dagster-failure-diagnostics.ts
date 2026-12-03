@@ -76,6 +76,8 @@ export function gridFailureCounts(raw:unknown):Record<string,number> {
 const reasons: Record<string, [string, string]> = {
   KMA_ALL_GRIDS_FAILED: ["이번 기상청 조회 대상 격자의 수집이 모두 미완료입니다.", "원인별 건수와 제공기관·DB 상태를 확인하고 다음 수집에서 재개하세요. 마지막 정상 자료를 빈 결과로 바꾸지 않습니다."],
   COLLECTION_DEFERRED: ["현재 수집이 진행 중이거나 수집 주기에 따라 이번 실행을 이월했습니다.", "기존 실행과 다음 수집 시각을 확인하세요. 기존 정상 자료는 유지합니다."],
+  FIELD_COMPLETENESS_BLOCKED: ["필드 채움률이 degraded라 차단 모드(COLLECTION_FIELD_COMPLETENESS_BLOCKING=true)가 이번 배치를 저장하지 않았습니다.", "직전 성공 자료는 그대로입니다. 원천 응답 규격(필드 이름)과 provider 라이브러리를 고치거나, 원천이 정당하게 바뀌었으면 선언·확인 설정을 고친 뒤 다시 수집하세요."],
+  FIELD_COMPLETENESS_DEGRADED: ["수집은 성공했지만 채워져 있던 원천 필드가 비어 들어왔습니다(필드 채움률 저하).", "결과의 degraded 필드와 원천 응답 규격(필드 이름 변경)·provider 라이브러리를 확인하세요. 저장 자료와 export는 막지 않았습니다."],
   DERIVED_CACHE_DEFERRED: ["관측 자료는 저장했지만 파생 자료(조회 캐시 또는 통계) 갱신이 지연됐습니다.", "저장 자료는 유지합니다. 다음 갱신 결과를 확인하세요."],
   REFERENCE_EXPORT_DEFERRED: ["기준자료의 파생 읽기 본문 준비가 지연됐습니다.", "마지막 정상 읽기 본문을 유지합니다. 다음 준비 실행을 확인하세요."],
   REFERENCE_EXPORT_PARTIAL: ["수집 자료는 저장했고, 일부 기준정보 export 본문(Map 읽기용) 준비만 실패했습니다.", "수집 자료와 마지막 정상 본문은 그대로입니다. 실패한 종류는 다음 준비나 첫 export 요청이 본문을 다시 구성합니다. 같은 종류가 반복해서 실패하면 오류 유형을 확인하세요."],
@@ -245,7 +247,7 @@ export function sanitizeDagsterOverview(raw:unknown):ObjectValue {
     }else if(value.__typename!=="Runs")result[key]={__typename:value.__typename,message:"실행 목록을 확인하지 못했습니다."};
     else result[key]={__typename:"Runs",results:(Array.isArray(value.results)?value.results:[]).slice(0,1000).map(rawRun=>{
       const run=object(rawRun),tags=Array.isArray(run.tags)?run.tags:[];
-      return {runId:run.runId,status:run.status,jobName:run.jobName,startTime:run.startTime,endTime:run.endTime,tags:tags.map(object).filter(tag=>tag.key==="kortravel/collection-outcome"&&["partial","deferred"].includes(text(tag.value))||tag.key==="dagster/max_runtime"&&/^\d{1,7}$/.test(text(tag.value))).map(tag=>({key:tag.key,value:tag.value}))};
+      return {runId:run.runId,status:run.status,jobName:run.jobName,startTime:run.startTime,endTime:run.endTime,tags:tags.map(object).filter(tag=>tag.key==="kortravel/collection-outcome"&&["partial","deferred"].includes(text(tag.value))||tag.key==="kortravel/field-completeness"&&text(tag.value)==="degraded"||tag.key==="dagster/max_runtime"&&/^\d{1,7}$/.test(text(tag.value))).map(tag=>({key:tag.key,value:tag.value}))};
     })};
   }
   return {data:result};

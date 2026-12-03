@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.config import Settings
 from app.models import Base, Airport, ParkingSnapshot
 from app.services.collection import CollectionService, FixturePublicDataClient
-from app.services.parsers import ParsedParkingObservation
+from app.services.parking_records import ParsedParkingObservation
 
 
 def observation(index, code="GMP"):
