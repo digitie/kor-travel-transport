@@ -166,7 +166,10 @@ E2E_TRANSPORT_UI_PASSWORD=e2e-pass npm run test:e2e -- --project=chromium
 
 ### 공개 유가 격리 e2e (`E2E_PUBLIC_FUEL=true`)
 
-`packages/kor-travel-transport-admin/frontend/e2e/public-fuel-*.spec.ts`는 fuel 실행 서버를 응답 모의로 검사한다(CI 밖, 수동).
+`packages/kor-travel-transport-admin/frontend/e2e/public-fuel-*.spec.ts`는 fuel 실행 서버를 응답 모의로 검사한다.
+CI는 `transport-admin-isolated-e2e.yml`이 같은 빌드를 `TRANSPORT_UI_MODE=fuel`·`--hostname localhost --port 12391`로 한 번 더 띄우고
+관리 실행 다음 단계에서 같은 shard 번호로 돈다(2026-12-03, 77건). 갱신 경로(`FUEL_REFRESH_*`)는 주지 않으므로 `E2E_FUEL_REFRESH`
+분기는 "이 화면에서는 유가 업데이트를 쓸 수 없습니다" 쪽만 CI에서 확인한다. 로컬 재현:
 
 ```bash
 cd packages/kor-travel-transport-admin/frontend

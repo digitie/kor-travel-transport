@@ -90,10 +90,38 @@ jobs:
           done
           cat next-start.log
           exit 1
+      # 공개 유가(fuel-web)는 같은 빌드를 TRANSPORT_UI_MODE=fuel로 한 번 더 띄운다. `--hostname localhost`여야 fuel proxy의
+      # `/`·`/statistics` rewrite가 자기 자신에게 HTTP로 되돌아가지 않는다(docs/runbooks/testing.md 공개 유가 격리 e2e).
+      # 유가 BFF upstream(BACKEND_INTERNAL_URL)도 닫힌 loopback 포트이고, 갱신 경로(FUEL_REFRESH_*)는 주지 않는다.
+      - name: Start public fuel frontend on loopback
+        env:
+          TRANSPORT_UI_MODE: fuel
+          TRANSPORT_UI_PUBLIC_ORIGIN: http://localhost:12391
+          BACKEND_INTERNAL_URL: http://127.0.0.1:9
+        run: |
+          nohup npx next start --hostname localhost --port 12391 > next-start-fuel.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null http://localhost:12391/; then exit 0; fi
+            sleep 1
+          done
+          cat next-start-fuel.log
+          exit 1
       - name: Isolated E2E (loopback only)
         run: npm run test:e2e -- --workers 2 --shard ${{ matrix.shard }}/2
+      - name: Public fuel isolated E2E (loopback only)
+        if: ${{ !cancelled() }}
+        env:
+          E2E_PUBLIC_FUEL: "true"
+          E2E_BASE_URL: http://localhost:12391
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/public-fuel/transport-public-fuel-isolated-e2e.json
+        # Playwright는 시작할 때 출력 폴더를 비운다. 관리 실행의 실패 기록을 지우지 않도록 하위 폴더에 쓴다.
+        run: >-
+          npx playwright test e2e/public-fuel- --project=chromium --workers 2 --shard ${{ matrix.shard }}/2
+          --output test-results/public-fuel --reporter list,json
       - if: failure()
-        run: tail -n 200 next-start.log
+        run: |
+          tail -n 200 next-start.log
+          tail -n 200 next-start-fuel.log
       # 모의 응답·CI 더미 암호만 담긴다(운영 자격증명 없음).
       - if: failure()
         uses: actions/upload-artifact@v4
