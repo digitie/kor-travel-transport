@@ -83,3 +83,28 @@ for (const [label, code] of [["평일", "8"], ["토요일", "7"], ["휴일", "9"
   expect(container.textContent).toContain("09:03");expect(container.textContent).not.toContain("분 후 예정");
  } finally {await act(async()=>root.unmount());container.remove();}
 });
+// 상태 분기: 옛 e2e(rail-timetables "예정 시간표 상태 구분")가 지키던 안내를 새 역 상세에서 고정한다.
+const summary=(props:Partial<Parameters<typeof MetroStationSummary>[0]>)=>renderToStaticMarkup(<MetroStationSummary station={station} data={data} period="" onPeriod={()=>{}} refresh={()=>{}} timetablePage {...props}/>);
+const withTable=(table:Partial<MetroTimetableResponse["items"][number]>)=>({...data,items:[{...data.items[0],...table}]});
+for (const [status,text] of [["unlinked","저장 시간표가 아직 없습니다. 운행이 없다는 뜻은 아닙니다."],["not_collected","저장 시간표가 아직 없습니다. 운행이 없다는 뜻은 아닙니다."],["day_unresolved","선택한 운행 기준을 확인해 주세요."]] as const) test("시간표 상태 "+status+"는 빈 운행이 아니라고 안내하고 예정 분을 숨긴다",()=>{
+ const html=summary({data:withTable({status,items:[]})});
+ expect(html).toContain(text);expect(html).not.toContain("분 후 예정");expect(html).not.toContain("마지막 정상 응답에 시간표가 없습니다");
+});
+test("정상 저장본이 비면 운행 중단이 아니라고 안내한다",()=>{
+ const html=summary({data:withTable({status:"stored",items:[]})});
+ expect(html).toContain("마지막 정상 응답에 시간표가 없습니다. 운행 중단을 의미하지 않습니다.");expect(html).not.toContain("저장 시간표가 아직 없습니다");expect(html).not.toContain("분 후 예정");
+});
+test("공휴일을 확인하지 못하면 운행 기준 선택을 안내하고 예정 분을 숨긴다",()=>{
+ const html=summary({data:{...data,basis:"calendar_unavailable"}});
+ expect(html).toContain("공휴일 확인이 필요합니다. 운행 기준을 선택해 주세요.");expect(html).toContain("09:03");expect(html).not.toContain("분 후 예정");
+});
+test("조회 실패는 경고로 알리고 빈 시간표로 보이지 않는다",()=>{
+ const html=summary({data:undefined,failed:true});
+ expect(html).toContain('role="alert"');expect(html).toContain("시간표를 불러오지 못했습니다. 새로고침해 주세요.");
+ expect(html).not.toContain("마지막 정상 응답에 시간표가 없습니다");expect(html).not.toContain("분 후 예정");
+});
+// 알려진 결함(옛 e2e "자동 갱신과 갱신 실패가 펼침 상태와 키보드 위치를 보존한다"가 지키던 것):
+// MetroStationDetail은 revision을 응답 key에 넣어, 60초 자동 갱신·새로고침마다 current가 undefined가 된다 →
+// "저장 시간표 조회 중…" 깜빡임, 행선지 카드 사라짐, 펼친 전체 시간표가 "표시할 저장 시간표가 없습니다"로 바뀌고,
+// 갱신이 실패하면 이전 결과 없이 경고만 남는다. 고칠 때 todo를 실제 시험으로 바꾼다.
+test.todo("자동 갱신·새로고침 중과 갱신 실패 뒤에도 이전 시간표·펼침 상태를 유지한다");

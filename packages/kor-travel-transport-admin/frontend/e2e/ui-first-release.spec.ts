@@ -20,11 +20,19 @@ for (const width of [320, 375, 414, 768, 1440]) test(`운영 홈·노선 중심 
   await login(page);
   await expect(page.getByRole("heading", { level: 1, name: "교통 - 운영 홈", exact: true })).toBeVisible();
   await expect(page.getByTestId("home-stat-sources")).toContainText("1");
-  // map 공용 셸은 좁은 화면에서도 주요 메뉴를 접지 않고 사이드바 아래에 그대로 둔다.
-  if (width === 375) await expect(page.getByRole("navigation", { name: "주요 메뉴" }).getByRole("link", { name: "도시철도", exact: true })).toBeVisible();
+  // 공통 AdminShell: 1024px 미만은 주요 메뉴를 "메뉴 열기" drawer에 둔다.
+  if (width < 1024) {
+    await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
+    await expect(page.getByRole("dialog").getByRole("navigation", { name: "주요 메뉴" }).getByRole("link", { name: "도시철도", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
   await expect(page.getByRole("link", { name: "통합", exact: true })).toHaveCount(0);
-  await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { items: [metro] } }));
-  await page.route("**/transport/rail/timetables?**", (route) => route.fulfill({ json: { generated_at: now(), basis: "calendar", day_code: "8", items: [{ place_id: metro.id, station_name: metro.name, line_name: "GTX-A", status: "stored", stale: false, collected_at: now(), next_departure: { departure_time: "140000", train_number: "A1", destination_name: "동탄" }, upcoming_departures: [{ departure_time: "140000", train_number: "A1", destination_name: "동탄" }, { departure_time: "141000", train_number: "A2", destination_name: "동탄" }], items: [{ departure_time: "140000", train_number: "A1", destination_name: "동탄" }] }] } }));
+  // 도시철도는 저장 역 목록을 한 번 읽고, 고른 역의 예정 시간표를 역별로 조회한다(transport/rail/stations/{id}/timetable).
+  await page.route("**/transport/rail/stations", (route) => route.fulfill({ json: { items: [metro] } }));
+  const generated = "2026-10-24T05:00:00Z"; // KST 14:00 — 이후 예정 카드는 응답 생성 시각 기준이다.
+  const departure = (time: string, train: string) => ({ train_number: train, departure_time: time, arrival_time: null, origin_name: "서울역", destination_name: "동탄" });
+  await page.route(`**/transport/rail/stations/${metro.id}/timetable?**`, (route) => route.fulfill({ json: { generated_at: generated, basis: "calendar", day_code: "8", items: [{ place_id: metro.id, code_id: metro.id, station_name: metro.name, line_name: "GTX-A", status: "stored", stale: false, collected_at: generated, items: [departure("140000", "A1"), departure("141000", "A2")] }] } }));
   await page.goto("/rail/metro");
   await expect(page.locator(".station-results")).toHaveCount(0);
   await expect(page.locator('[data-slot="map-workspace"]')).toBeVisible();
@@ -33,10 +41,10 @@ for (const width of [320, 375, 414, 768, 1440]) test(`운영 홈·노선 중심 
   await page.getByLabel("노선", { exact: true }).selectOption({ label: "GTX-A · 지티엑스에이운영" });
   await page.getByRole("tab", { name: "목록", exact: true }).click();
   await page.locator(".map-place-list").getByRole("button", { name: /구성/ }).click();
-  await expect(page.getByRole("heading", { name: /구성 지티엑스에이운영/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: "031-000-0000" })).toHaveAttribute("href", "tel:0310000000");
-  await expect(page.getByText("엘리베이터", { exact: false })).toBeVisible();
   const overlay = page.getByRole("complementary", { name: "선택 장소 상세" });
+  await expect(overlay.getByRole("heading", { name: /구성 지티엑스에이운영/ })).toBeVisible();
+  await expect(overlay.getByRole("link", { name: "031-000-0000" })).toHaveAttribute("href", "tel:0310000000");
+  await expect(overlay.getByText("엘리베이터", { exact: false })).toBeVisible();
   const stage = await page.locator(".embedded-map .map-primary").first().boundingBox();
   expect(stage!.width).toBeGreaterThan(width === 1440 ? 800 : 250);
   expect(stage!.height).toBeGreaterThan(500);
@@ -44,13 +52,11 @@ for (const width of [320, 375, 414, 768, 1440]) test(`운영 홈·노선 중심 
   if (width === 375) expect(stage!.y).toBeLessThan(700);
   const panel = await overlay.boundingBox();
   expect(panel!.height).toBeLessThan(stage!.height - 30);
-  await page.getByRole("button", { name: /경기도 용인시 · 지도에서 보기/ }).click();
-  await expect(overlay).toBeFocused();
-  await expect(page.getByText("다음 예정 14:00", {exact: true})).toBeVisible();
+  // 역 주소는 이제 일반 글자다(지도 이동 단추 없음). 행선지별 카드가 응답 생성 시각 이후 예정을 보인다.
+  await expect(overlay.getByText("경기도 용인시", { exact: true })).toBeVisible();
+  await expect(overlay.getByRole("region", { name: "동탄 예정 출발", exact: true })).toContainText("14:00");
   await page.screenshot({ path: `test-results/metro-journey-${width}.png`, fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.keyboard.press("Escape");
-  await expect(overlay).toHaveCount(0);
   await page.getByRole("tab", { name: "목록", exact: true }).click();
   const stationButton = page.locator(".map-place-list").getByRole("button", { name: /구성/ });
   await stationButton.focus();
@@ -86,18 +92,6 @@ for (const failure of [false, true]) test(`공항 목록 ${failure ? "실패" : 
   await expect(page.getByText("주차 현황을 확인하는 중입니다…", {exact: true})).toHaveCount(0);
   await expect(page.getByText("항공편을 확인하는 중입니다…", {exact: true})).toHaveCount(0);
   expect(requests).toEqual([]);
-});
-
-test("버스는 입력 전 목록 요청을 하지 않고 이름 검색으로 시작한다", async ({page}) => {
-  test.skip(!password, "로그인 암호 필요"); await login(page);
-  const queries: string[] = [];
-  await page.route("**/transport/bus/terminals?**", (route) => { queries.push(new URL(route.request().url()).searchParams.get("query") ?? ""); return route.fulfill({json: {items: [{terminal_id: "T1", terminal_name: "서울 시험터미널", city_name: "서울"}]}}); });
-  await page.goto("/bus/express");
-  await expect(page.getByRole("button", {name: "운행편 조회", exact: true})).toBeDisabled();
-  expect(queries).toEqual([]);
-  await page.getByLabel("출발 터미널", {exact: true}).fill("서울");
-  await expect(page.getByRole("checkbox", {name: /서울 시험터미널/})).toBeVisible();
-  expect(queries).toEqual(["서울"]);
 });
 
 test("공항 주차 조회 실패 후 KPI가 조회 중으로 남지 않는다", async ({page}) => {

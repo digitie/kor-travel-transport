@@ -30,21 +30,29 @@ for (const width of [375, 1440]) test(`운영 홈·노선 중심 도시철도·�
   await login(page);
   await expect(page.getByRole("heading", { level: 1, name: "교통 - 운영 홈", exact: true })).toBeVisible();
   await expect(page.getByTestId("home-stat-sources")).toContainText("1");
-  // map 공용 셸은 좁은 화면에서도 주요 메뉴를 접지 않고 사이드바 아래에 그대로 둔다.
-  if (width === 375) await expect(page.getByRole("navigation", { name: "주요 메뉴" }).getByRole("link", { name: "도시철도", exact: true })).toBeVisible();
+  // 공통 AdminShell: 1024px 미만은 주요 메뉴를 "메뉴 열기" drawer에 둔다.
+  if (width === 375) {
+    await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
+    await expect(page.getByRole("dialog").getByRole("navigation", { name: "주요 메뉴" }).getByRole("link", { name: "도시철도", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
   await expect(page.getByRole("link", { name: "통합", exact: true })).toHaveCount(0);
-  await page.route("**/transport/features/places?**", (route) => route.fulfill({ json: { items: [metro] } }));
-  await page.route("**/transport/rail/timetables?**", (route) => route.fulfill({ json: { generated_at: now(), basis: "calendar", day_code: "8", items: [{ place_id: metro.id, station_name: metro.name, line_name: "GTX-A", status: "stored", stale: false, collected_at: now(), next_departure: { departure_time: "140000", train_number: "A1", destination_name: "동탄" }, upcoming_departures: [{ departure_time: "140000", train_number: "A1", destination_name: "동탄" }, { departure_time: "141000", train_number: "A2", destination_name: "동탄" }], items: [{ departure_time: "140000", train_number: "A1", destination_name: "동탄" }] }] } }));
+  // 도시철도는 저장 역 목록을 한 번 읽고, 고른 역의 예정 시간표를 역별로 조회한다(transport/rail/stations/{id}/timetable).
+  await page.route("**/transport/rail/stations", (route) => route.fulfill({ json: { items: [metro] } }));
+  const generated = "2026-10-24T05:00:00Z"; // KST 14:00 — 이후 예정 카드는 응답 생성 시각 기준이다.
+  const departure = (time: string, train: string) => ({ train_number: train, departure_time: time, arrival_time: null, origin_name: "서울역", destination_name: "동탄" });
+  await page.route(`**/transport/rail/stations/${metro.id}/timetable?**`, (route) => route.fulfill({ json: { generated_at: generated, basis: "calendar", day_code: "8", items: [{ place_id: metro.id, code_id: metro.id, station_name: metro.name, line_name: "GTX-A", status: "stored", stale: false, collected_at: generated, items: [departure("140500", "A1"), departure("141500", "A2")] }] } }));
   await page.goto("/rail/metro");
   await expect(page.locator(".station-results")).toHaveCount(0);
   await openMapFilters(page);
   await page.getByLabel("노선", { exact: true }).selectOption({ label: "GTX-A · 지티엑스에이운영" });
   await page.getByRole("tab", { name: "목록", exact: true }).click();
   await page.locator(".map-place-list").getByRole("button", { name: /구성/ }).click();
-  await expect(page.getByRole("heading", { name: /구성 지티엑스에이운영/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: "031-000-0000" })).toHaveAttribute("href", "tel:0310000000");
-  await expect(page.getByText("엘리베이터", { exact: false })).toBeVisible();
   const overlay = page.getByRole("complementary", { name: "선택 장소 상세" });
+  await expect(overlay.getByRole("heading", { name: /구성 지티엑스에이운영/ })).toBeVisible();
+  await expect(overlay.getByRole("link", { name: "031-000-0000" })).toHaveAttribute("href", "tel:0310000000");
+  await expect(overlay.getByText("엘리베이터", { exact: false })).toBeVisible();
   const stage = await page.locator('[data-slot="map-stage"]').boundingBox();
   expect(stage!.width).toBeGreaterThan(width === 1440 ? 800 : 250);
   expect(stage!.height).toBeGreaterThan(500);
@@ -52,13 +60,14 @@ for (const width of [375, 1440]) test(`운영 홈·노선 중심 도시철도·�
   if (width === 375) expect(stage!.y).toBeLessThan(700);
   const panel = await overlay.boundingBox();
   expect(panel!.height).toBeLessThan(stage!.height - 30);
-  await page.getByRole("button", { name: /경기도 용인시 · 지도에서 보기/ }).click();
-  await expect(overlay).toBeFocused();
-  await expect(page.getByLabel("지금 이후 예정 출발")).toContainText("14:10");
+  // 역 주소는 이제 일반 글자다(지도 이동 단추 없음). 행선지별 카드가 응답 생성 시각 이후 예정 2편을 보인다.
+  await expect(overlay.getByText("경기도 용인시", { exact: true })).toBeVisible();
+  const toDongtan = overlay.getByRole("region", { name: "동탄 예정 출발", exact: true });
+  await expect(toDongtan).toContainText("14:05");
+  await expect(toDongtan).toContainText("14:15");
+  await expect(overlay).toContainText("실시간 도착 정보가 아닙니다.");
   await page.screenshot({ path: `test-results/metro-journey-${width}.png`, fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.keyboard.press("Escape");
-  await expect(overlay).toHaveCount(0);
   await page.getByRole("tab", { name: "목록", exact: true }).click();
   const stationButton = page.locator(".map-place-list").getByRole("button", { name: /구성/ });
   await stationButton.focus();
@@ -77,7 +86,10 @@ for (const width of [375, 1440]) test(`일반철도 종류·역 검색과 실제
     const category = new URL(route.request().url()).searchParams.get("category_code");
     return route.fulfill({ json: { fetched_at: now(), kind: "ktx", category_code: category, total: 1, categories: [{ code: "ktx1", name: "경부선" }], items: category ? [{ provider_id: "10281321", station_name: "서울", address: "서울특별시 용산구", phone: "1588-7788", latitude: 37.55, longitude: 126.97 }] : [] } });
   });
-  await page.route("**/transport/rail/general/stations?**", (route) => route.fulfill({ json: { fetched_at: now(), city_code: "11", items: [{ station_id: "NAT010000", station_name: "서울" }, { station_id: "NAT014445", station_name: "부산" }] } }));
+  await page.route("**/transport/rail/general/stations?**", (route) => {
+    const city = new URL(route.request().url()).searchParams.get("city_code");
+    return route.fulfill({ json: { fetched_at: now(), city_code: city, items: city === "11" ? [{ station_id: "NAT010000", station_name: "서울" }] : [{ station_id: "NAT014445", station_name: "부산" }] } });
+  });
   let requestCount = 0;
   let releaseFirst: () => void = () => undefined;
   const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
@@ -95,22 +107,24 @@ for (const width of [375, 1440]) test(`일반철도 종류·역 검색과 실제
   await expect(page.getByRole("link", { name: "1588-7788" })).toHaveAttribute("href", "tel:15887788");
   await expect(page.getByRole("link", { name: "공식 역 안내" })).toHaveAttribute("href", /stationSeq=10281321/);
   await page.getByRole("button", { name: "상세 닫기", exact: true }).click();
-  await page.getByLabel("열차 종류", { exact: true }).selectOption("0A");
-  const from = page.getByRole("group", { name: "출발역", exact: true });
-  const to = page.getByRole("group", { name: "도착역", exact: true });
-  await from.getByLabel("지역", { exact: true }).selectOption("11");
-  await from.getByLabel("출발역 검색").fill("서울");
-  await from.getByRole("button", { name: /서울 NAT010000/ }).click();
-  await to.getByLabel("지역", { exact: true }).selectOption("21");
-  await to.getByLabel("도착역 검색").fill("부산");
-  await to.getByRole("button", { name: /부산 NAT014445/ }).click();
-  await page.getByRole("button", { name: "예정 운행편 조회" }).click();
+  // 열차 종류는 공통 Select, 출발·도착역은 전체 역 목록(도시별 조회를 합친 것)의 단일 선택 combobox다.
+  const grade = page.getByRole("combobox", { name: "열차 종류", exact: true });
+  const chooseGrade = async (name: string) => { await grade.click(); await page.getByRole("option", { name, exact: true }).click(); };
+  await chooseGrade("KTX-산천");
+  const from = page.getByRole("combobox", { name: "출발역", exact: true });
+  const to = page.getByRole("combobox", { name: "도착역", exact: true });
+  await from.fill("서울");
+  await page.getByRole("option", { name: "서울 · 서울", exact: true }).click();
+  await to.fill("부산");
+  await page.getByRole("option", { name: "부산 · 부산", exact: true }).click();
+  const search = page.getByRole("button", { name: "예정 시간표 조회", exact: true });
+  await search.click();
   await expect.poll(() => requestCount).toBe(1);
-  await page.getByLabel("열차 종류", { exact: true }).selectOption("17");
-  await page.getByLabel("열차 종류", { exact: true }).selectOption("0A");
-  await expect(page.getByRole("button", { name: "예정 운행편 조회" })).toBeEnabled();
+  await chooseGrade("SRT");
+  await chooseGrade("KTX-산천");
+  await expect(search).toBeEnabled();
   releaseFirst();
-  await page.getByRole("button", { name: "예정 운행편 조회" }).click();
+  await search.click();
   await expect(page.getByText("59,800원", { exact: true })).toBeVisible();
   await expect(page.getByText("PAST", { exact: false })).toHaveCount(0);
   await page.getByLabel("지금 이후만").uncheck();

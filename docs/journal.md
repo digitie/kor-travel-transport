@@ -1,3 +1,33 @@
+## 2026-12-03 — admin 격리 E2E를 현재 UI로 갱신하고 PR CI로 고정
+
+- 배경: 아래 항목(#333)에서 격리 spec을 loopback 전용으로 나눴지만 CI job이 없어 129건이 낡은 채였다.
+- 환경: 격리 지도 spec은 실제 SDK 엔진으로 마커를 그린다. `NEXT_PUBLIC_VWORLD_API_KEY`가 비면 `missing-api-key` 대체 화면이라
+  마커가 0이다 → 자리표시자 키 `transport-layout-local-fixture`로 빌드(타일은 spec이 막거나 모의). `next start`는 production이라
+  `TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305`가 있어야 로그인 origin 검사를 통과한다.
+- 고친 원인(UI는 그대로, spec만): 1024px 미만 메뉴·로그아웃은 "메뉴 열기" drawer · 640px 이하 지도 필터는 "지도 필터" 뒤에 접힘 ·
+  지도 보기는 z7에서 `product_codes`를 보내지 않음 · 상세 닫기 초점은 상세를 연 컨트롤로 · 위치 근거는 "장소 위치의 근거" popover ·
+  `/map`은 주유소 없음 · 타일 실패 안내 "지도 타일 오류 · 목록 보기" · 빈 목록은 건수만 · 버스는 목록 보기 터미널 검색+연결 목록,
+  "지금 이후만" 기본 · 공항 자동 조회 · 도시철도 `/rail/metro`(저장 역 목록 + `rail/stations/{id}/timetable`, 마커는 노선 배지·이름) ·
+  일반철도 공통 Select·단일 역 combobox · Dagster 화면의 여러 경고 중 조회 경고만 · 375px에서 안내 popover 닫힘 애니메이션 뒤 Escape.
+- 지운 시험 25(기능이 사라짐): dashboard-resize 1·tab-overflow 5·weather-inspector 통계 3·shadcn-ui 교통 현황 탭 1(2026-10-24부터
+  안 그리는 `TransportDashboard`. 죽은 `components/transport-dashboard.tsx` 삭제는 후속 — admin-shell 캐시 키 정리와 함께),
+  rail-timetables 14(옛 `/rail` 체크박스·일괄 `rail/timetables` 화면), ui-first-release 1("입력 전 버스 목록 요청 없음" — 지도용
+  터미널 목록을 미리 읽는다). 지운 rail-timetables의 상태 안내는 `metro-station-detail.test.tsx`에 단위 시험으로 옮겼다(unlinked·
+  not_collected·day_unresolved·빈 stored·calendar_unavailable·조회 실패). 옮기지 못한 것 — 갱신 중·갱신 실패 뒤 이전 결과 유지 —는
+  **실제 회귀**라 `test.todo`로 남겼다: `MetroStationDetail`이 `revision`을 응답 key에 넣어 60초 자동 갱신·새로고침마다 결과가
+  비고(로딩 깜빡임, 행선지 카드 사라짐, 펼친 전체 시간표가 "표시할 저장 시간표가 없습니다"), 실패하면 이전 결과 없이 경고만 남는다.
+  또 `metro-journey.tsx`가 같은 역의 `MetroStationDetail`을 상세 overlay와 아래 시간표에 두 번 그려 역마다 조회·60초 타이머가 2개다.
+- 알려진 UI 결함(test.fixme 3, UI 수정 거리): coarse 포인터에서 지도 combobox 칩 해제 단추 24px(공통 map-controls CSS가 combobox만
+  44px), drawer 로그아웃 30px(`admin-shell.tsx` `h-control-sm`), 공백 없는 긴 출처 옵션이 flex 최소 폭 때문에 줄바꿈되지 않고 넘침
+  (`filter-combobox.tsx`). 빈 검색 결과 안내(`combobox-empty`)가 `aria-live` 영역이 아니게 된 것도 fixme 1(map-combobox, 다른 PR이 고친다).
+- CI: `transport-admin-isolated-e2e.yml`(admin frontend·`frontend/src` 변경 PR·main push) — build → 127.0.0.1 `next start` →
+  `npm run test:e2e -- --shard n/2`, Chromium 캐시. BFF upstream은 닫힌 loopback 포트(`127.0.0.1:9`), 실행마다 무작위로 만든 로그인 암호·세션 비밀(workflow에 평문 없음 — `test_no_plaintext_admin_credentials` 준수), secret 미사용.
+- 검증: WSL 컨테이너(Node 26.13.1·Playwright 1.65, workers 2) 전체 격리 429건 → 206 통과·0 실패·223 skip, 8.0분. `tsc --noEmit`·eslint e2e 통과.
+- shard에서 드러난 흔들림: button-border-region-cards "Tab 포커스" 검사가 focus 직후 초기 outline(medium 3px·offset 0)을 읽는 경우가
+  있었다(CI shard 1 두 번, 로컬 반복 1/8). focus-visible 스타일 적용을 `expect.poll`로 기다린 뒤 검사 — 로컬 반복 12/12 통과.
+- env gate spec(`E2E_PUBLIC_FUEL`·`E2E_PARKING_ADMIN`·`E2E_MAP_SDK`·`E2E_MAP_CONTENT`·`E2E_MAP_WORKSPACE`·`E2E_FUEL_STATISTICS`·
+  `E2E_KRIC_MAPPING_E2E`·address-refresh fixture)는 이번 범위 밖 — 별도 서버·fixture가 필요해 여전히 opt-in이다.
+
 ## 2026-12-03 — 통합 교통 통계 미적중이 조회 기간에 비례하지 않게(`perf/transport-statistics-days`)
 
 - 증상(2026-12-03 라이브 E2E): 공개 `GET /v1/transport/statistics?days=N`이 N=1~10에서 4~40초, `days=7` 한 번은 45초 초과.
