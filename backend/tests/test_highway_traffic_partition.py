@@ -132,6 +132,20 @@ def test_postgres_partition_maintenance_creates_ahead_and_drops_expired_days(cli
             assert await connection.scalar(sa.text(
                 "SELECT count(*) FROM pg_index WHERE indrelid = 'hwret.highway_traffic_snapshots_p20990111'::regclass "
                 "AND indisunique")) == 1
+            # 전환 시각이 지난 기존 표는 autovacuum을 끈다(한 번만).
+            assert await retention.freeze_closed_legacy(connection, now=day0 - 2 * DAY) is False
+            assert await retention.freeze_closed_legacy(connection, now=day0) is True
+            assert await retention.freeze_closed_legacy(connection, now=day0) is False
+            assert "autovacuum_enabled=false" in await connection.scalar(sa.text(
+                "SELECT array_to_string(reloptions, ',') FROM pg_class WHERE oid = 'hwret.highway_traffic_snapshots_legacy'::regclass"))
+            # 떼었지만 지우지 못한 표·붙이지 못한 빈 표(부모에 없는 이름 모양 표)는 지운다. 다른 이름은 건드리지 않는다.
+            await connection.exec_driver_sql(
+                "CREATE TABLE highway_traffic_snapshots_p20990120 (LIKE highway_traffic_snapshots INCLUDING DEFAULTS)")
+            await connection.exec_driver_sql(
+                "CREATE TABLE highway_traffic_snapshots_scratch (LIKE highway_traffic_snapshots INCLUDING DEFAULTS)")
+            assert await retention.drop_orphaned_partitions(connection) == {
+                "dropped_partitions": ["highway_traffic_snapshots_p20990120"], "partition_errors": []}
+            assert await connection.scalar(sa.text("SELECT to_regclass('hwret.highway_traffic_snapshots_scratch')")) is not None
             dropped = await retention.drop_expired_partitions(connection, cutoff=day0 + DAY)
             assert dropped == {"dropped_partitions": ["highway_traffic_snapshots_legacy", "highway_traffic_snapshots_p20990110"],
                                "partition_errors": []}
@@ -149,29 +163,43 @@ def test_postgres_partition_maintenance_creates_ahead_and_drops_expired_days(cli
 
 
 def test_collection_skips_observations_outside_the_attached_partitions(test_settings):
-    """분할 범위 밖(미리 만든 분할보다 먼 미래) 관측은 넣지 않고 세기만 한다. 실행은 성공하고 원본 응답 본문에는 남는다.
-    분할 표가 아니면(SQLite) 제한이 없다."""
+    """분할 범위 밖(미리 만든 분할보다 먼 미래) 관측은 넣지 않고 센다. 실행은 부분 성공이고 current는 마지막 정상 집합을 그대로
+    둔다(불완전한 집합으로 바꾸지 않는다). 원본 응답 본문에는 남는다. 분할 표가 아니면(SQLite) 제한이 없다."""
     test_settings.transport_collection_enabled = True
+    test_settings.transport_map_current_enabled = True
 
     async def check(factory, engine):
         provider = ScriptedTrafficProvider()
         service = TransportCollectionService(test_settings, provider)
         base = await _flow()
         now = now_utc()
+        live = replace(base, conzone_id="live", updated_at=_iso(now - timedelta(minutes=2)), speed=80.0)
+        provider.items = (live,)
+        async with factory() as session:
+            assert (await service.collect(session, trigger="test", scope="highway"))["status"] == "success"
+            generation = (await session.scalar(select(HighwayTrafficCurrent))).generation
+            await _make_due(session)
         provider.items = (
-            replace(base, conzone_id="live", updated_at=_iso(now - timedelta(minutes=2)), speed=80.0),
+            replace(live, updated_at=_iso(now - timedelta(minutes=1)), speed=81.0),
             replace(base, conzone_id="far-future", updated_at=_iso(now + timedelta(days=365)), speed=50.0),
         )
         async with factory() as session:
             result = await service.collect(session, trigger="test", scope="highway")
-        assert result["status"] == "success"
         partitioned = engine.dialect.name == "postgresql"
         assert result["traffic_out_of_range_rows"] == (1 if partitioned else 0)
+        assert result["traffic_expired_rows"] == 0
         async with factory() as session:
             stored = set((await session.scalars(select(HighwayTrafficSnapshot.conzone_id))).all())
             assert stored == ({"live"} if partitioned else {"live", "far-future"})
-            body = await session.scalar(select(RawApiResponse.body_text).where(RawApiResponse.source == TRAFFIC_SOURCE))
+            body = await session.scalar(select(RawApiResponse.body_text).where(RawApiResponse.source == TRAFFIC_SOURCE)
+                                        .order_by(RawApiResponse.id.desc()).limit(1))
             assert "far-future" in body
+            current = (await session.scalars(select(HighwayTrafficCurrent))).all()
+        if partitioned:
+            assert result["status"] == "partial_success" and result["isolated_rows"] == 1, result
+            assert [row.generation for row in current] == [generation] and current[0].speed == 80.0
+        else:
+            assert result["status"] == "success"
 
     _execute(test_settings, check)
 
@@ -281,26 +309,42 @@ def test_retention_job_runs_daily_in_the_highway_group_and_fails_when_the_partit
     assert outcome(1)[0] is False
 
 
-def _migration():
-    spec = importlib.util.spec_from_file_location(
-        "_m0056", Path(__file__).parents[1] / "alembic" / "versions" / "0056_highway_traffic_partition.py")
+def _migration(name: str = "0057_highway_partition_cutover"):
+    spec = importlib.util.spec_from_file_location(f"_m{name[:4]}", Path(__file__).parents[1] / "alembic" / "versions" / f"{name}.py")
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     return migration
 
 
-def test_offline_upgrade_validates_without_a_statement_bound_and_cuts_over_in_one_statement():
+def test_offline_bound_validates_without_a_statement_bound_and_waits_on_locks_briefly():
     from test_hot_scan_indexes import _offline_sql
 
-    sql = ";\n".join(_offline_sql("0055_highway_drop_raw_item", "0056_highway_traffic_partition"))
+    sql = " ;; ".join(_offline_sql("0055_highway_drop_raw_item", "0056_highway_partition_bound"))
+    bound = _migration("0056_highway_partition_bound")
+    add, validate = (sql.index(marker) for marker in ("NOT VALID'", "VALIDATE CONSTRAINT ck_highway_traffic_snapshots_legacy_bound"))
+    assert sql.index("COMMIT") < sql.index("SET statement_timeout = 0") < add < validate < sql.index("UPDATE alembic_version")
+    assert "set_config('lock_timeout', '5s', true)" in bound.ADD_BOUND and "lock_not_available" in bound.ADD_BOUND
+    assert "interval '4 days'" in bound.ADD_BOUND
+    assert "ATTACH" not in sql
+
+
+def test_offline_cutover_drops_foreign_keys_first_then_cuts_over_within_a_short_statement():
+    from test_hot_scan_indexes import _offline_sql
+
+    sql = " ;; ".join(_offline_sql("0056_highway_partition_bound", "0057_highway_partition_cutover"))
     migration = _migration()
-    add, validate, cutover = (sql.index(marker) for marker in (
-        "NOT VALID'", "VALIDATE CONSTRAINT ck_highway_traffic_snapshots_legacy_bound", "ATTACH PARTITION"))
-    assert sql.index("COMMIT") < sql.index("SET lock_timeout = '60s'") < add
-    assert add < sql.index("SET statement_timeout = 0") < validate < sql.index("SET statement_timeout = '300s'") < cutover
-    assert cutover < sql.index("RESET lock_timeout") < sql.index("UPDATE alembic_version")
-    assert "ATTACH PARTITION highway_traffic_snapshots_legacy FOR VALUES FROM (MINVALUE)" in migration.CUTOVER
-    assert "%" not in migration.ADD_BOUND + migration.CUTOVER + migration.MERGE_BACK
+    fks = sql.index("DROP CONSTRAINT IF EXISTS highway_traffic_snapshots_collection_run_id_fkey")
+    index = sql.index("DROP INDEX CONCURRENTLY IF EXISTS ix_highway_traffic_collection_run_id")
+    cutover = sql.index("ATTACH PARTITION")
+    assert fks < index < sql.index("SET statement_timeout = '30s'") < sql.index("SET lock_timeout = '5s'") < cutover
+    assert cutover < sql.index("UPDATE alembic_version")
+    assert "lock_not_available" in migration.DROP_FOREIGN_KEYS
+    # 전환 문장은 FK를 지우지 않고(앞 단계), 기존 표 인덱스 정의·FK 0을 확인한 뒤에만 이름을 바꾼다.
+    assert "DROP CONSTRAINT" not in migration.CUTOVER
+    assert migration.CUTOVER.index("정의가 기대와 다르다") < migration.CUTOVER.index("RENAME TO highway_traffic_snapshots_legacy")
+    assert migration.CUTOVER.index("FK가 남았다") < migration.CUTOVER.index("RENAME TO highway_traffic_snapshots_legacy")
+    assert "NOT VALID" in migration.MERGE_BACK and "CREATE INDEX ix_highway_traffic_collection_run_id" not in migration.MERGE_BACK
+    assert "%" not in migration.REBOUND + migration.CUTOVER + migration.MERGE_BACK
 
 
 def test_postgres_downgrade_merges_every_partition_back_and_upgrade_reattaches(client):
@@ -328,7 +372,15 @@ def test_postgres_downgrade_merges_every_partition_back_and_upgrade_reattaches(c
                 "OR confrelid = 'highway_traffic_snapshots'::regclass)")) == 2
             assert await connection.scalar(sa.text(
                 r"SELECT count(*) FROM pg_class WHERE relname ~ '^highway_traffic_snapshots_(legacy|p\d{8})$'")) == 0
-            for statement in (migration.ADD_BOUND, migration.VALIDATE_BOUND, migration.CUTOVER):
+            await connection.exec_driver_sql("DROP INDEX IF EXISTS ix_highway_traffic_collection_run_id")
+            bound = _migration("0056_highway_partition_bound")
+            await connection.exec_driver_sql(bound.ADD_BOUND)
+            await connection.exec_driver_sql(bound.VALIDATE_BOUND)
+            # downgrade가 되살린 FK가 남아 있으면 전환은 이름을 바꾸기 전에 멈춘다.
+            with pytest.raises(sa.exc.DBAPIError, match="FK"):
+                await connection.exec_driver_sql(migration.CUTOVER)
+            assert not await retention.is_partitioned(connection)
+            for statement in (migration.DROP_FOREIGN_KEYS, migration.CUTOVER):
                 await connection.exec_driver_sql(statement)
             assert await retention.is_partitioned(connection)
             partitions = await retention.list_partitions(connection)

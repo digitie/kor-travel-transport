@@ -742,7 +742,8 @@ def _has_collection_progress(result: dict[str, Any]) -> bool:
 #: 고속도로 소통 저장 계측 metadata 키(`TrafficStoreReport.summary`·`highway_fetch_seconds`, WLH-06).
 #: 5분 통계: 원천 안 bucket이 쓴 행, 최근 창 재대조의 추가·수정·삭제(= 어긋남)·그대로 둔 행, 장기 복구 조각의 구간·행·시간.
 TRAFFIC_STORE_COUNT_KEYS = (
-    "traffic_inserted_rows", "traffic_changed_rows", "traffic_unchanged_rows", "traffic_out_of_range_rows",
+    "traffic_inserted_rows", "traffic_changed_rows", "traffic_unchanged_rows", "traffic_expired_rows",
+    "traffic_out_of_range_rows",
     "traffic_touched_buckets",
     "traffic_out_of_window_buckets", "traffic_touched_statistics_rows",
     "traffic_statistics_inserted_rows", "traffic_statistics_updated_rows", "traffic_statistics_deleted_rows",
@@ -1764,6 +1765,7 @@ def highway_collection_job() -> None:
 HIGHWAY_RETENTION_SCHEDULE_CRON = "20 4 * * *"
 HIGHWAY_RETENTION_BUDGET_SECONDS = 240
 HIGHWAY_RETENTION_METADATA_FIELDS = ("traffic_cutoff", "incident_cutoff", "partitioned", "partition_count",
+                                     "legacy_autovacuum_disabled",
                                      "partition_horizon", "deleted_incidents", "deleted_raw_responses", "complete")
 #: 미리 만든 분할의 끝이 이보다 가까우면 실패로 알린다(수집 INSERT는 분할이 없는 시각의 관측을 넣지 못한다).
 HIGHWAY_PARTITION_MIN_HORIZON = timedelta(days=2)

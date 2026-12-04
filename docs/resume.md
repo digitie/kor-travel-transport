@@ -1,11 +1,11 @@
-## 현재 상태 — 2026-12-04 고속도로 관측 이력 분할·보존(0056)
+## 현재 상태 — 2026-12-04 고속도로 관측 이력 분할·보존(0056·0057)
 
-- `claude/highway-traffic-partitions`(0055 PR 위에 쌓음): `highway_traffic_snapshots`를 UTC 하루 범위 분할 표로 바꾸고 기존 표를 첫
-  분할로 붙인다. 매일 `highway_retention_job`이 분할을 미리 만들고 35일 지난 분할(기존 표 포함)을 떼어 지운다. 돌발·고속도로 원본 응답도
-  보존 기간(100·35일) 뒤 지운다. 근거·검증은 [journal 2026-12-04](journal.md), 배포 절차는 PR 본문.
-- 다음 한 작업: 0055 배포 뒤 배포(Codex). 새 이미지 one-shot `migrate`(VALIDATE 표 한 번 읽기 수 분~수십 분 + 전환 순간 잠금, 임시 공간
-  0) 직후 `deploy-prebuilt`. 롤백은 하루 안이면 `alembic downgrade 0055_highway_drop_raw_item`(전환 뒤 행만 옮김), 그 뒤면 stamp.
-  배포 뒤 확인: 분할 목록·`traffic_out_of_range_rows`·첫 `highway_retention_job`. 전환 시각 T+35일에 기존 표 약 37 GB가 빠진다.
+- `claude/highway-traffic-partitions`(0055 PR 위에 쌓음): 0056이 기존 표에 전환 시각 CHECK를 달고 검증(온라인), 0057이 FK를 짧게 지우고
+  기존 표를 첫 분할로 붙인다. 매일 `highway_retention_job`이 분할을 미리 만들고 35일 지난 분할(기존 표 포함)을 떼어 지운다. 돌발·고속도로
+  원본 응답도 보존 기간(100·35일) 뒤 지운다. 근거는 [journal 2026-12-04](journal.md), 묶음 배포 계획(창 A→B→C)은 PR #351 본문.
+- 다음 한 작업: 창 C(0054 배포 24시간 이상 뒤, 0055와 함께)에서 배포(Codex). quiesce → one-shot `migrate`(0055 즉시, 0056 VALIDATE 5~20분,
+  0057 FK·전환 수 초 + 잠금 재시도) → `deploy-prebuilt` → restore. 롤백은 stamp 0055 + 하루 분할 `(id)` 인덱스(PR 본문). 전환 시각
+  T+35일(약 2027-01-12)에 기존 표 약 37 GB가 빠진다.
 
 ## 현재 상태 — 2026-12-04 고속도로 관측 행 원본 제거(0055)
 

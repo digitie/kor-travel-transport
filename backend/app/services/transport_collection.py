@@ -282,7 +282,10 @@ class TrafficStoreReport:
     inserted: int = 0
     changed: int = 0
     unchanged: int = 0
-    #: 관측 이력에 넣지 않은 관측 수: 붙어 있는 분할 범위 밖의 관측(`highway_retention.storable_range`).
+    #: 관측 이력에 넣지 않은 관측 수(`highway_retention.storable_range`). `expired`는 보존 정리가 지운 분할보다 오래된 관측(원천에서
+    #: 보존 기간보다 오래 멈춘 센서 — 예상된 일), `out_of_range`는 미리 만든 분할보다 먼 미래 관측(분할 유지 실패나 원천 시각 오류)이다.
+    #: `out_of_range`가 있으면 current 갱신을 건너뛰어 마지막 정상 집합을 지키고 실행을 부분 성공으로 남긴다.
+    expired: int = 0
     out_of_range: int = 0
     #: 새로 넣었거나 통계 입력값이 바뀐 관측의 5분 bucket 시작. 값이 같은 반복 관측은 넣지 않는다.
     affected_buckets: set[datetime] = field(default_factory=set)
@@ -328,7 +331,7 @@ class TrafficStoreReport:
         """로그 한 줄의 공통 부분(행 분류·bucket·단계별 시간). 원문·SQL·키는 넣지 않는다."""
         steps = " ".join(f"{step}={self.seconds[step]:.3f}s" for step in TRAFFIC_STORE_STEPS if step in self.seconds)
         return (f"inserted={self.inserted} changed={self.changed} unchanged={self.unchanged} "
-                f"out_of_range={self.out_of_range} "
+                f"expired={self.expired} out_of_range={self.out_of_range} "
                 f"touched_buckets={self.touched_buckets} out_of_window_buckets={self.out_of_window_buckets} "
                 f"fetch={fetch_seconds or 0.0:.3f}s {steps}")
 
@@ -337,6 +340,7 @@ class TrafficStoreReport:
             "traffic_inserted_rows": self.inserted,
             "traffic_changed_rows": self.changed,
             "traffic_unchanged_rows": self.unchanged,
+            "traffic_expired_rows": self.expired,
             "traffic_out_of_range_rows": self.out_of_range,
             "traffic_touched_buckets": self.touched_buckets,
             "traffic_out_of_window_buckets": self.out_of_window_buckets,
@@ -943,6 +947,10 @@ class TransportCollectionService:
                         await session.commit()
                         items = None
                     persisted_sources.add(source)
+                    if items is not None and report is not None and report.out_of_range:
+                        # 분할이 없는 미래 관측은 넣지 못했다(분할 유지 job 실패 신호). 격리와 같이 부분 성공으로 남긴다.
+                        errors.append(isolated_rows_message(source, len(items), report.out_of_range))
+                        isolated_row_count += report.out_of_range
                     if items is not None:
                         if isolation is not None:
                             # 원천은 성공(유효 행 저장)이고 실행은 부분 성공이다. 건수만 남긴다.
@@ -1464,7 +1472,10 @@ class TransportCollectionService:
             for item in chunk:
                 direction = _enum_value(item.direction)
                 observed_at = _parse_provider_datetime(item.updated_at, self.settings.app_timezone) or collected_at
-                if (lower is not None and observed_at < lower) or (upper is not None and observed_at >= upper):
+                if lower is not None and observed_at < lower:
+                    report.expired += 1
+                    continue
+                if upper is not None and observed_at >= upper:
                     report.out_of_range += 1
                     continue
                 identity_key = _traffic_identity(item, direction)
@@ -1557,7 +1568,8 @@ class TransportCollectionService:
         await session.flush()
         report.inserted += stored
         report.end()
-        if self.settings.transport_map_current_enabled:
+        if self.settings.transport_map_current_enabled and not report.out_of_range:
+            # 넣을 분할이 없는 관측이 있으면 이번 집합은 불완전하다 — current는 마지막 정상 집합을 그대로 둔다.
             from app.services.traffic_current import update_traffic_current
 
             report.begin("current_upsert")

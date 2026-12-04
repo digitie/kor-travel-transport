@@ -7,7 +7,8 @@
    ACCESS EXCLUSIVE). 빈 표라 검증 읽기·인덱스 생성은 즉시 끝난다.
 2. 상한이 보존 경계(`now - traffic_retention_days`) 이하인 분할을 `DETACH PARTITION ... CONCURRENTLY`로 뗀 뒤 지운다(파일 삭제 —
    WAL·VACUUM 비용 없이 디스크를 바로 돌려준다). 전환 전 기존 표(`*_legacy`, `MINVALUE`~전환 시각)도 같은 규칙으로 한 번에 빠진다.
-   앞선 실행이 떼기 도중 끊겨 "detach pending"으로 남은 분할은 `FINALIZE`로 마저 뗀다.
+   앞선 실행이 떼기 도중 끊겨 "detach pending"으로 남은 분할은 `FINALIZE`로 마저 뗀다. 떼었지만 DROP이 실패했거나 만든 뒤
+   ATTACH가 실패해 부모에 없는 이름 모양 표(고아)는 실행 처음과 끝에 지운다. 전환 시각이 지난 기존 표는 autovacuum을 끈다.
 3. 돌발 관측(`highway_incident_snapshots`)은 마지막 확인(`collected_at`)이 `incident_retention_days`보다 오래된 행을, 고속도로 원본 응답
    (`raw_api_responses`의 `krex_traffic_flow`·`krex_traffic_incident`)은 받은 지 각 보존 기간이 지난 행을 작은 묶음으로 지운다.
    돌발 보존은 통계 API 최대 기간(90일)보다 길어야 한다(통계가 돌발 원본을 읽는다).
@@ -138,7 +139,10 @@ async def ensure_partitions(connection: AsyncConnection, *, now: datetime, prema
 
 
 async def drop_expired_partitions(connection: AsyncConnection, *, cutoff: datetime) -> dict[str, Any]:
-    """상한이 `cutoff` 이하인 분할을 떼어 지운다. 이 저장소 이름 모양의 분할만 다룬다."""
+    """상한이 `cutoff` 이하인 분할을 떼어 지운다. 이 저장소 이름 모양의 분할만 다룬다.
+
+    떼기 뒤 DROP이 실패하면 그 표는 부모에서 빠져 있다 — 같은 실행 끝과 다음 실행 처음의 `drop_orphaned_partitions`가 지운다.
+    """
     dropped: list[str] = []
     errors: list[str] = []
     for partition in await list_partitions(connection):
@@ -157,6 +161,53 @@ async def drop_expired_partitions(connection: AsyncConnection, *, cutoff: dateti
             await connection.exec_driver_sql("RESET statement_timeout")
             await connection.exec_driver_sql("RESET lock_timeout")
     return {"dropped_partitions": dropped, "partition_errors": errors}
+
+
+async def drop_orphaned_partitions(connection: AsyncConnection) -> dict[str, Any]:
+    """분할 이름 모양인데 부모에 붙어 있지 않은 표를 지운다.
+
+    떼기(DETACH)는 됐지만 DROP이 실패했거나(잠금), 빈 분할을 만든 뒤 ATTACH가 실패하면 그 표는 `pg_inherits`에 없어 보존 정리가
+    다시 보지 못한다. 지금 schema(`current_schema()`)의 이 저장소 이름 모양 표만 다룬다(분할 표 안에서 행을 옮기지 않는다).
+    """
+    rows = (await connection.execute(text(f"""
+        SELECT c.relname FROM pg_class c
+        WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
+          AND c.relkind = 'r' AND NOT c.relispartition
+          AND c.relname ~ '^{PARENT}_(legacy|p[0-9]{{8}})$'
+        ORDER BY c.relname
+    """))).scalars().all()
+    dropped: list[str] = []
+    errors: list[str] = []
+    for name in rows:
+        try:
+            await connection.exec_driver_sql(f"SET lock_timeout = '{DDL_LOCK_TIMEOUT}'")
+            await connection.exec_driver_sql(f'DROP TABLE "{name}"')
+            dropped.append(name)
+        except DBAPIError as exc:
+            errors.append(f"{name}: {_reason(exc)}")
+        finally:
+            await connection.exec_driver_sql("RESET lock_timeout")
+    return {"dropped_partitions": dropped, "partition_errors": errors}
+
+
+async def freeze_closed_legacy(connection: AsyncConnection, *, now: datetime) -> bool:
+    """전환 시각이 지난 기존 표(쓰기가 거의 없는 38 GB)의 autovacuum을 끈다. 끈 경우 True.
+
+    전환 뒤 기존 표에는 원천에서 멈춘 구간의 반복 확인 UPDATE만 드물게 온다. autovacuum·anti-wraparound가 이 표를 다시 훑을 이유가
+    없다(지금 xid 나이 약 3,500만, 보존 정리가 전환 시각 + 보존 기간에 표를 통째로 지운다).
+    """
+    legacy = [p for p in await list_partitions(connection) if p.name == LEGACY]
+    if not legacy or legacy[0].upper > now:
+        return False
+    options = await connection.scalar(text(f"SELECT reloptions FROM pg_class WHERE oid = to_regclass('{LEGACY}')"))
+    if options and "autovacuum_enabled=false" in options:
+        return False
+    await connection.exec_driver_sql(f"SET lock_timeout = '{DDL_LOCK_TIMEOUT}'")
+    try:
+        await connection.exec_driver_sql(f"ALTER TABLE {LEGACY} SET (autovacuum_enabled = false)")
+    finally:
+        await connection.exec_driver_sql("RESET lock_timeout")
+    return True
 
 
 async def _delete_batches(session: AsyncSession, statement: Any, params: dict[str, Any], *, deadline: float,
@@ -192,11 +243,19 @@ async def prune_highway_history(session: AsyncSession, settings: Settings, *, no
         try:
             if await is_partitioned(connection):
                 result["partitioned"] = True
+                orphans = await drop_orphaned_partitions(connection)
                 ensured = await ensure_partitions(connection, now=now, premake_days=settings.highway_partition_premake_days)
                 dropped = await drop_expired_partitions(connection, cutoff=traffic_cutoff)
+                again = await drop_orphaned_partitions(connection)
                 result["created_partitions"] = ensured["created_partitions"]
-                result["dropped_partitions"] = dropped["dropped_partitions"]
-                result["partition_errors"] = ensured["partition_errors"] + dropped["partition_errors"]
+                result["dropped_partitions"] = (orphans["dropped_partitions"] + dropped["dropped_partitions"]
+                                                + again["dropped_partitions"])
+                result["partition_errors"] = (orphans["partition_errors"] + ensured["partition_errors"]
+                                              + dropped["partition_errors"] + again["partition_errors"])
+                try:
+                    result["legacy_autovacuum_disabled"] = await freeze_closed_legacy(connection, now=now)
+                except DBAPIError as exc:
+                    result["partition_errors"].append(f"{LEGACY} autovacuum: {_reason(exc)}")
                 partitions = await list_partitions(connection)
                 result["partition_count"] = len(partitions)
                 result["partition_horizon"] = max(p.upper for p in partitions).isoformat() if partitions else None
