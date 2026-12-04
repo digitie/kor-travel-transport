@@ -21,13 +21,14 @@ def test_model_has_no_item_raw_column():
     assert "raw_item_json" not in HighwayTrafficSnapshot.__table__.c
 
 
-def test_offline_upgrade_drops_the_column_in_the_migration_transaction_with_a_lock_bound():
+def test_offline_upgrade_drops_the_column_with_short_lock_waits_and_retries():
     statements = _offline_sql(PREVIOUS, REVISION)
-    at = statements.index("ALTER TABLE highway_traffic_snapshots DROP COLUMN IF EXISTS raw_item_json")
-    assert statements[at - 1] == "SET LOCAL lock_timeout = '60s'"
+    drop = next(s for s in statements if "DROP COLUMN IF EXISTS raw_item_json" in s)
+    assert drop.startswith("DO $$") and "set_config('lock_timeout', '5s', true)" in drop
+    assert "EXCEPTION WHEN lock_not_available" in drop and "pg_sleep(5)" in drop and "attempt >= 24" in drop
     # 표를 다시 쓰지 않는 카탈로그 변경이라 transaction 밖으로 나가지 않는다.
-    assert "COMMIT" not in statements[:at]
-    back = _offline_sql(REVISION, PREVIOUS, "downgrade")
+    assert "COMMIT" not in statements[:statements.index(drop)]
+    back = " ".join(_offline_sql(REVISION, PREVIOUS, "downgrade"))
     assert "ALTER TABLE highway_traffic_snapshots ADD COLUMN IF NOT EXISTS raw_item_json JSONB" in back
 
 
@@ -84,11 +85,11 @@ def test_postgres_downgrade_restores_an_empty_column_and_upgrade_drops_it_again(
             assert await connection.scalar(column) is None
             for statement in _offline_sql(REVISION, PREVIOUS, "downgrade"):
                 if statement not in ("BEGIN", "COMMIT") and not statement.startswith("UPDATE alembic_version"):
-                    await connection.exec_driver_sql(statement.replace("SET LOCAL", "SET"))
+                    await connection.exec_driver_sql(statement)
             assert await connection.scalar(column) == "jsonb"
             for statement in _offline_sql(PREVIOUS, REVISION):
                 if statement not in ("BEGIN", "COMMIT") and not statement.startswith("UPDATE alembic_version"):
-                    await connection.exec_driver_sql(statement.replace("SET LOCAL", "SET"))
+                    await connection.exec_driver_sql(statement)
             assert await connection.scalar(column) is None
         finally:
             await connection.close()
