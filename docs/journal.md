@@ -10,6 +10,10 @@
   코드 질의는 그대로다(기존 행 조회는 세 열 모두 등호).
 - 합성(postgres:18, 8,410 identity × 200회 = 168만 행, 0053 뒤 인덱스 구성, 매번 CHECKPOINT 뒤 8,410행 한 묶음): WAL 행당 8.7 KB·
   350~370 ms → 1.5 KB·124~206 ms. 유일 인덱스 147 → 126 MB(무작위 분할로 반쯤 빈 leaf가 없어진다).
+- 리뷰 반영: 제약 교체는 DO 블록 안에서 `lock_timeout 5s`로 시도하고 못 잡으면 그 시도만 되돌려 5초 뒤 다시(최대 24번) —
+  ACCESS EXCLUSIVE 대기 줄 뒤에 수집 INSERT가 오래 서지 않게 한다. 운영 CIC는 40~120분(4코어 A55, NVMe), PG 볼륨 80%(남은 190 GB).
+  배포 뒤 측정은 `pg_current_wal_lsn` 차이(weather WAL이 대부분)가 아니라 `kor_travel_geo`의 클러스터 `pg_stat_statements`를 transport
+  dbid로 걸러 `INSERT INTO highway_traffic_snapshots`의 wal_bytes/rows(기준 6.95 KB)·wal_fpi/rows(기준 0.89)로 본다.
 - 롤백은 `alembic stamp 0053_hot_scan_indexes`(0053 코드는 같은 이름 제약·등호 조회만 쓴다). downgrade는 38 GB CIC 두 번이라 운영 금지.
 
 ## 2026-12-03 — 죽은 `TransportDashboard`·대시보드 캐시 키 삭제
