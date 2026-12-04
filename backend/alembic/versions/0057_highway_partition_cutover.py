@@ -15,7 +15,8 @@
 2. FK 두 개를 지운다: `highway_traffic_current.snapshot_id` → 이 표(분할 부모에는 id 단독 유일 키가 없다. 값은 출처 표시로 남는다),
    이 표의 `collection_run_id` → `collection_runs`(`collection_runs` 행을 지우지 않으므로 FK 동작이 없다). FK 삭제는 양쪽 표를
    잠근다 — `collection_runs`는 **모든 transport 수집기**가 쓰는 표다. 한 번에 5초만 기다리고 못 잡으면 5초 쉰 뒤 다시 한다(최대
-   24번). 그다음 `DROP INDEX CONCURRENTLY ix_highway_traffic_collection_run_id`(248 MB, 운영 사용 0회).
+   24번). 두 FK는 따로 commit한다(첫 FK의 잠금을 둘째의 재시도 동안 쥐지 않게). 그다음 `DROP INDEX CONCURRENTLY
+   ix_highway_traffic_collection_run_id`(248 MB, 운영 사용 0회).
 3. 전환(문장 하나, 카탈로그만, `statement_timeout 30s`, 잠금 대기 5초 — 못 잡으면 5초 쉬고 문장을 다시 실행, 최대 24번): 기존 표의 인덱스 정의가 기대와 같고 이 표를
    가리키거나 이 표가 가리키는 FK가 없음을 확인한다(다르면 예외 — ATTACH가 인덱스를 잠근 채 새로 만들거나 FK를 검증하지 않게).
    기존 표를 `highway_traffic_snapshots_legacy`로, 인덱스 이름에 `_legacy`를 붙인다. 같은 열(`LIKE ... INCLUDING DEFAULTS`)의 분할
@@ -103,15 +104,21 @@ BEGIN
   END IF;
 END $$"""
 
-#: 2. FK 두 개(짧은 잠금 × 재시도).
-DROP_FOREIGN_KEYS = f"""DO $$
+#: 2. FK 두 개(짧은 잠금 × 재시도). 문장(= transaction)을 따로 둔다 — 첫 FK 삭제가 잡은 `highway_traffic_current`·이 표의
+#: ACCESS EXCLUSIVE를 둘째 FK가 `collection_runs` 잠금을 재시도하는 동안(최대 약 4분) 쥐고 있지 않게.
+def _drop_foreign_key(table: str, name: str) -> str:
+    return f"""DO $$
 DECLARE
   attempt integer;
 BEGIN
   IF NOT {_IS_PLAIN} THEN RETURN; END IF;
-  {_retrying("ALTER TABLE highway_traffic_current DROP CONSTRAINT IF EXISTS highway_traffic_current_snapshot_id_fkey;")}
-  {_retrying(f"ALTER TABLE {TABLE} DROP CONSTRAINT IF EXISTS highway_traffic_snapshots_collection_run_id_fkey;")}
+  {_retrying(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name};")}
 END $$"""
+
+
+DROP_CURRENT_FOREIGN_KEY = _drop_foreign_key("highway_traffic_current", "highway_traffic_current_snapshot_id_fkey")
+DROP_RUN_FOREIGN_KEY = _drop_foreign_key(TABLE, "highway_traffic_snapshots_collection_run_id_fkey")
+DROP_FOREIGN_KEYS = (DROP_CURRENT_FOREIGN_KEY, DROP_RUN_FOREIGN_KEY)
 
 _INDEX_CHECKS = " ".join(
     f"IF NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = to_regclass('{name}') AND i.indrelid = '{TABLE}'::regclass "
@@ -213,7 +220,7 @@ def upgrade() -> None:
     if not _postgresql():
         return
     if _in_external_transaction():
-        for statement in (REBOUND, VALIDATE_BOUND, DROP_FOREIGN_KEYS):
+        for statement in (REBOUND, VALIDATE_BOUND, *DROP_FOREIGN_KEYS):
             op.execute(statement)
         op.execute(f"DROP INDEX IF EXISTS {RUN_INDEX}")
         op.execute(CUTOVER)
@@ -224,7 +231,8 @@ def upgrade() -> None:
             op.execute("SET statement_timeout = 0")
             op.execute(REBOUND)
             op.execute(VALIDATE_BOUND)
-            op.execute(DROP_FOREIGN_KEYS)
+            for statement in DROP_FOREIGN_KEYS:
+                op.execute(statement)
             op.drop_index(RUN_INDEX, table_name=TABLE, postgresql_concurrently=True, if_exists=True)
             op.execute(f"SET statement_timeout = '{CUTOVER_TIMEOUT}'")
             op.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")

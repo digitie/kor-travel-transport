@@ -276,6 +276,65 @@ $Q restore --snapshot "$S"
 - `check`는 Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과, 2 오류).
 - snapshot 파일에는 비밀이 없다(instigator 이름·상태). 배포 기록과 함께 두고 git에는 넣지 않는다.
 
+## 고속도로 이력 유일 키·원본 열·하루 분할 배포(창 B·C0·C1·C2, 2026-12, PR #349·#350·#351)
+
+**전제·이미지**
+
+| 이미지 | 빌드 기준 | 쓰는 창 |
+|---|---|---|
+| IMG54 | `5835aa81`(#349 머지, alembic head 0054) | B |
+| IMG55 | `4e262235`(#350 머지, head 0055) | C0 |
+| IMG57 | #351 머지 commit(head 0057) | C1·C2 |
+
+창 B 이미지는 **main HEAD가 아니라 `5835aa81`**로 빌드한다. main HEAD는 이미 0055라서 그 이미지로 migrate하면 0055까지 한 번에 올라간다.
+
+| 창 | 내용 | 수집 | 시간 | 디스크 | 롤백 |
+|---|---|---|---|---|---|
+| **A** | #345(0053)·#346·#347·#348 | 계속 | 수 분 | −1.4 GB | 0053 새 인덱스 DROP CONCURRENTLY + stamp 0052 |
+| ≥24 h | `collection_runs` seq_scan, 고속도로 INSERT 행당 WAL·FPI(`kor_travel_geo`의 `pg_stat_statements`, transport dbid) | | | | |
+| **B** | IMG54: 0054 유일 키 CIC | 계속. CIC 중 backend 재시작 금지 | 40~120분 | 정점 +7 GB → 순 −0.5~−2 GB | stamp 0053 |
+| ≥24 h | wal_bytes/rows 목표 약 1.5 KB(기준 6.95 KB), wal_fpi/rows(기준 0.89) | | | | |
+| **C0** | IMG55: 0055 열 삭제 | 짧은 quiesce(고속도로) | 수 초(잠금 재시도 최대 약 4분) | 0 | downgrade 0054(빈 열, 즉시) |
+| **C1** | IMG57로 0056만 **온라인**: CHECK NOT VALID + VALIDATE | 계속. quiesce 없음 | 10~40분(heap 26 GB 한 번 읽기) | 0 | downgrade 0055(CHECK 삭제, 즉시) |
+| **C2** | IMG57: 0057 전환 + `deploy-prebuilt` | **transport 수집기 전부** 짧은 quiesce(FK 삭제가 `collection_runs`를 잠근다) | 수 초 + 잠금 재시도 | −248 MB | 아래 롤백 |
+
+**C0**
+1. `alembic_version` = `0054_highway_uq_time_first`인지 확인한다.
+2. PR #350 본문의 전수 대조를 돌린다. 실행 응답이 없는 관측 0, NULL 0이어야 한다.
+3. quiesce(`pause-long`→`drain-long`→`pause`→`drain`) → IMG55 one-shot `migrate` → `deploy-prebuilt` → restore.
+
+**C1 — C0 직후 언제든, 수집은 계속 돈다**
+1. `docker compose -f docker-compose.shared.yml run --rm migrate alembic upgrade 0056_highway_partition_bound`를 **IMG57로** 실행한다.
+2. VALIDATE 진행은 `pg_stat_activity`로 본다. 그동안 backend·code-server를 재시작하지 않는다.
+3. 끝나면 `alembic_version` = `0056_highway_partition_bound`이다. 이미지는 아직 IMG55 그대로이고, 0055 코드는 0056 schema와 호환된다.
+   - 다만 backend 시작 검사는 head가 같아야 하므로 C1과 C2 사이에 backend를 재시작하지 않는다.
+
+**C2 — C1에서 48시간 안**(T는 C1에서 72~96시간 뒤 UTC 자정, 0057은 T가 1시간 안이면 다시 검증한다)
+1. `SELECT pg_get_constraintdef(oid), convalidated FROM pg_constraint WHERE conname='ck_highway_traffic_snapshots_legacy_bound'` 결과가 검증됐고 T가 미래여야 한다.
+2. **transport 수집기 전부** quiesce(`pause-long`→`drain-long`→`pause`→`drain`)
+3. IMG57 one-shot `migrate`(0057) → 곧바로 `deploy-prebuilt` → restore.
+
+**실패 처리**
+- `55P03`(잠금 재시도 소진)이나 "전환 시각이 너무 가깝다" 예외면 그대로 다시 실행한다. 0057의 단계는 멱등이고 전환은 원자적이다.
+- 전환 전 확인 예외("정의가 기대와 다르다" / "FK가 남았다")면 멈추고 원인을 본다. 이름 변경 전에 멈추므로 상태는 그대로다.
+- C2를 48시간 안에 못 하면 `ALTER TABLE highway_traffic_snapshots DROP CONSTRAINT ck_highway_traffic_snapshots_legacy_bound`(즉시) + `alembic stamp 0055_highway_drop_raw_item`으로 풀고 C1부터 다시 한다. **T가 지나면 수집 INSERT가 실패한다.**
+
+**배포 뒤 확인**
+- 분할 목록: `SELECT c.relname, pg_get_expr(c.relpartbound,c.oid) FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent='highway_traffic_snapshots'::regclass` 결과가 legacy와 7일치 분할이어야 한다.
+- 고속도로 run metadata: `traffic_out_of_range_rows`·`traffic_expired_rows`가 0이어야 한다. 부분 성공(격리)이면 분할 유지 실패다.
+- 다음 날 04:20의 첫 `highway_retention_job`: `created_partitions`, `deleted_raw_responses`(첫날 약 1,700개·약 330 MB).
+- T+1일: `legacy_autovacuum_disabled=true`.
+- T+35일: `dropped_partitions`에 legacy가 나온다(약 33~37 GB 회수).
+
+**롤백(C2 뒤) — downgrade가 아니라 stamp**
+
+downgrade는 모든 분할의 행을 한 표로 옮기는 동안 표가 잠기므로 운영 롤백이 아니다. 대신:
+1. 하루 분할마다 `CREATE INDEX CONCURRENTLY ON highway_traffic_snapshots_pYYYYMMDD (id);`를 만든다. 0055 코드는 id로 UPDATE한다. legacy에는 기본키가 있다.
+2. `CREATE TABLE highway_traffic_snapshots_default PARTITION OF highway_traffic_snapshots DEFAULT;`를 만든다. 0055 코드에는 분할 유지 job이 없어, 미리 만든 7일이 지나면 INSERT가 실패한다.
+3. `alembic stamp 0055_highway_drop_raw_item` → IMG55.
+
+**다시 앞으로 갈 때**: retention job·IMG57을 다시 켜기 **전에**, default 분할의 행을 해당 날짜 분할로 옮기고 default를 떼어(DETACH) 지운다. default 분할이 있으면 새 분할 ATTACH가 default를 훑고, 겹치는 행이 있으면 실패한다.
+
 ## Odroid Transport Dagster compute 로그 보존
 
 Odroid의 `transport.override.yml`은 `dagster-code-server`에만 기존 Docker local 볼륨

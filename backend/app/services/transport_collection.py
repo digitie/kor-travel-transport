@@ -117,6 +117,8 @@ FUEL_STATION_UPSERT_BATCH = 500
 FUEL_PRICE_UPSERT_BATCH = 2_000
 #: 기존 소통 관측 조회와 ORM flush의 일시 보유량을 제한한다. pair 400개는 SQLite 999 bind 안에도 든다.
 TRAFFIC_SNAPSHOT_BATCH = 400
+#: 관측 이력 분할의 끝이 수집 시각에서 이보다 가까우면 분할 유지(`highway_retention_job`, 7일치 미리 만듦)가 실패한 것으로 본다.
+PARTITION_HORIZON_MARGIN = timedelta(days=1)
 #: 소통 5분 통계의 최근 창. 원천 commit 뒤 별도 transaction이 매 실행 이 창 전체를 원본 정본과 차이 기반으로 재대조한다
 #: (WLH-06). 원천 transaction은 이번 저장이 바꾼 bucket만 맞춘다 — 원본과 그 통계는 함께 commit된다. 이 창보다 오래된 구간은
 #: 장기 복구(`repair_traffic_statistics`)가 하루 한 바퀴씩 과거로 걸어가며 재대조한다.
@@ -284,9 +286,11 @@ class TrafficStoreReport:
     unchanged: int = 0
     #: 관측 이력에 넣지 않은 관측 수(`highway_retention.storable_range`). `expired`는 보존 정리가 지운 분할보다 오래된 관측(원천에서
     #: 보존 기간보다 오래 멈춘 센서 — 예상된 일), `out_of_range`는 미리 만든 분할보다 먼 미래 관측(분할 유지 실패나 원천 시각 오류)이다.
-    #: `out_of_range`가 있으면 current 갱신을 건너뛰어 마지막 정상 집합을 지키고 실행을 부분 성공으로 남긴다.
+    #: 미래 관측 하나(원천 시각 오류)는 그 행만 빼고 센다. 분할 끝이 수집 시각에서 `PARTITION_HORIZON_MARGIN`보다 가까우면(분할 유지
+    #: job 실패) `partition_horizon_short`가 켜진다 — 그때는 current 갱신을 건너뛰어 마지막 정상 집합을 지키고 실행을 부분 성공으로 남긴다.
     expired: int = 0
     out_of_range: int = 0
+    partition_horizon_short: bool = False
     #: 새로 넣었거나 통계 입력값이 바뀐 관측의 5분 bucket 시작. 값이 같은 반복 관측은 넣지 않는다.
     affected_buckets: set[datetime] = field(default_factory=set)
     #: 원천 transaction에서 다시 만든 bucket 수와 그중 최근 창보다 오래된 bucket 수(과거 관측의 값 정정과 처음 보는
@@ -947,8 +951,8 @@ class TransportCollectionService:
                         await session.commit()
                         items = None
                     persisted_sources.add(source)
-                    if items is not None and report is not None and report.out_of_range:
-                        # 분할이 없는 미래 관측은 넣지 못했다(분할 유지 job 실패 신호). 격리와 같이 부분 성공으로 남긴다.
+                    if items is not None and report is not None and report.out_of_range and report.partition_horizon_short:
+                        # 분할 유지 job 실패로 관측을 넣지 못했다. 격리와 같이 부분 성공으로 남긴다(원천 시각 오류 몇 행은 세기만).
                         errors.append(isolated_rows_message(source, len(items), report.out_of_range))
                         isolated_row_count += report.out_of_range
                     if items is not None:
@@ -1464,6 +1468,7 @@ class TransportCollectionService:
         # 관측 이력은 하루 범위 분할 표다(0056). 보존 정리가 지운 분할보다 오래되었거나 미리 만든 분할보다 먼 관측은 넣을 분할이
         # 없다 — 넣지 않고 세기만 한다(원본은 응답 본문에 남는다, `highway_retention.storable_range`).
         lower, upper = await storable_range(await session.connection())
+        report.partition_horizon_short = upper is not None and upper < collected_at + PARTITION_HORIZON_MARGIN
         snapshot = HighwayTrafficSnapshot
         value_columns = (snapshot.route_no, snapshot.route_name, snapshot.conzone_id, snapshot.conzone_name,
                          snapshot.direction, snapshot.speed, snapshot.free_flow_speed, snapshot.congestion_level)
@@ -1568,8 +1573,9 @@ class TransportCollectionService:
         await session.flush()
         report.inserted += stored
         report.end()
-        if self.settings.transport_map_current_enabled and not report.out_of_range:
-            # 넣을 분할이 없는 관측이 있으면 이번 집합은 불완전하다 — current는 마지막 정상 집합을 그대로 둔다.
+        if self.settings.transport_map_current_enabled and not (report.out_of_range and report.partition_horizon_short):
+            # 분할 유지 실패로 지금 관측을 넣을 분할이 곧 없어지면 이번 집합은 불완전하다 — current는 마지막 정상 집합을 그대로
+            # 둔다. 분할이 충분한데 먼 미래 관측이 몇 개 오면(원천 시각 오류) 그 행만 빼고 갱신한다.
             from app.services.traffic_current import update_traffic_current
 
             report.begin("current_upsert")

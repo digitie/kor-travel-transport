@@ -191,10 +191,12 @@ async def drop_orphaned_partitions(connection: AsyncConnection) -> dict[str, Any
 
 
 async def freeze_closed_legacy(connection: AsyncConnection, *, now: datetime) -> bool:
-    """전환 시각이 지난 기존 표(쓰기가 거의 없는 38 GB)의 autovacuum을 끈다. 끈 경우 True.
+    """전환 시각이 지난 기존 표(쓰기가 거의 없는 38 GB)의 일반 autovacuum을 끈다. 끈 경우 True.
 
-    전환 뒤 기존 표에는 원천에서 멈춘 구간의 반복 확인 UPDATE만 드물게 온다. autovacuum·anti-wraparound가 이 표를 다시 훑을 이유가
-    없다(지금 xid 나이 약 3,500만, 보존 정리가 전환 시각 + 보존 기간에 표를 통째로 지운다).
+    전환 뒤 기존 표에는 원천에서 멈춘 구간의 반복 확인 UPDATE만 드물게 온다(인덱스 열을 바꾸지 않아 페이지에 빈 자리가 있으면 HOT이고,
+    드물어 dead tuple도 적다). 그 몇 행 때문에 autovacuum이 38 GB를 다시 훑을 이유가 없다. `autovacuum_enabled=false`는 anti-wraparound
+    vacuum은 막지 않는다 — 지금 xid 나이 약 3,500만이라 보존 정리가 전환 시각 + 보존 기간에 표를 통째로 지우기 전에 그 문턱
+    (`autovacuum_freeze_max_age`)에 닿지 않는다.
     """
     legacy = [p for p in await list_partitions(connection) if p.name == LEGACY]
     if not legacy or legacy[0].upper > now:

@@ -25,6 +25,10 @@
   운영 롤백은 stamp 0055 + 하루 분할마다 `(id)` 인덱스(0055 코드는 id로 UPDATE한다) + 분할 유지 job이 멈추므로 DEFAULT 분할(PR 본문).
 - 검증: 로컬 PG18 데이터 있는 0055 → head·`check`(분할은 `include_name`으로 제외)·downgrade·재 upgrade, 미래 관측이 있는 기존 표의 T 보정,
   별도 schema로 분할 만들기·떼기·고아 지우기·autovacuum 끄기 시험.
+- 재리뷰 반영: 0057 FK 두 개를 따로 commit하는 문장으로(첫 FK의 `highway_traffic_current` 잠금을 둘째의 `collection_runs` 재시도 동안
+  쥐지 않게). 미래 관측은 분할 끝이 수집 시각에서 1일보다 가까울 때(분할 유지 실패)만 current를 멈추고 부분 성공, 아니면 그 행만 뺀다.
+  기존 표 autovacuum 끄기는 anti-wraparound를 막지 않는다(xid 나이 약 3,500만이라 T+35일 전에 문턱에 닿지 않음). 배포는 창 B(`5835aa81`,
+  main HEAD 아님) → C0(0055) → C1(0056 온라인) → C2(0057, 48시간 안) — [runbook](runbooks/deployment.md).
 
 ## 2026-12-04 — 고속도로 관측 행의 항목 원본 제거(`claude/highway-drop-raw-item-json`, 0055, 0054 위에 쌓음)
 

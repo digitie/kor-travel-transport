@@ -3,9 +3,10 @@
 - `claude/highway-traffic-partitions`(0055 PR 위에 쌓음): 0056이 기존 표에 전환 시각 CHECK를 달고 검증(온라인), 0057이 FK를 짧게 지우고
   기존 표를 첫 분할로 붙인다. 매일 `highway_retention_job`이 분할을 미리 만들고 35일 지난 분할(기존 표 포함)을 떼어 지운다. 돌발·고속도로
   원본 응답도 보존 기간(100·35일) 뒤 지운다. 근거는 [journal 2026-12-04](journal.md), 묶음 배포 계획(창 A→B→C)은 PR #351 본문.
-- 다음 한 작업: 창 C(0054 배포 24시간 이상 뒤, 0055와 함께)에서 배포(Codex). quiesce → one-shot `migrate`(0055 즉시, 0056 VALIDATE 5~20분,
-  0057 FK·전환 수 초 + 잠금 재시도) → `deploy-prebuilt` → restore. 롤백은 stamp 0055 + 하루 분할 `(id)` 인덱스(PR 본문). 전환 시각
-  T+35일(약 2027-01-12)에 기존 표 약 37 GB가 빠진다.
+- 다음 한 작업: 배포(Codex) — [runbook](runbooks/deployment.md) "고속도로 이력 … 배포". 창 B 이미지는 main HEAD(0055)가 아니라
+  `5835aa81`(head 0054)로 빌드한다. C0(`4e262235`, 0055, 짧은 quiesce) → C1(#351 이미지로 `alembic upgrade
+  0056_highway_partition_bound`만 온라인, 10~40분, 그 사이 backend 재시작 금지) → C2(48시간 안, transport 수집기 전부 짧은 quiesce,
+  0057 + `deploy-prebuilt`). 롤백은 하루 분할 `(id)` CIC + DEFAULT 분할 + stamp 0055. T+35일에 기존 표 약 37 GB가 빠진다.
 
 ## 현재 상태 — 2026-12-04 고속도로 관측 행 원본 제거(0055)
 

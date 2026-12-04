@@ -162,11 +162,18 @@ def test_postgres_partition_maintenance_creates_ahead_and_drops_expired_days(cli
     asyncio.run(run())
 
 
-def test_collection_skips_observations_outside_the_attached_partitions(test_settings):
-    """분할 범위 밖(미리 만든 분할보다 먼 미래) 관측은 넣지 않고 센다. 실행은 부분 성공이고 current는 마지막 정상 집합을 그대로
-    둔다(불완전한 집합으로 바꾸지 않는다). 원본 응답 본문에는 남는다. 분할 표가 아니면(SQLite) 제한이 없다."""
+@pytest.mark.parametrize("horizon_short", [False, True])
+def test_collection_skips_observations_outside_the_attached_partitions(test_settings, monkeypatch, horizon_short):
+    """분할 범위 밖(미리 만든 분할보다 먼 미래) 관측은 넣지 않고 센다(원본 응답 본문에는 남는다).
+
+    분할이 충분하면(원천 시각 오류 몇 행) 그 행만 빼고 current를 갱신하고 실행은 성공이다. 분할 끝이 수집 시각에 가까우면(분할 유지
+    실패) current는 마지막 정상 집합을 그대로 두고 실행은 부분 성공이다. 분할 표가 아니면(SQLite) 제한이 없다."""
+    from app.services import transport_collection
+
     test_settings.transport_collection_enabled = True
     test_settings.transport_map_current_enabled = True
+    if horizon_short:
+        monkeypatch.setattr(transport_collection, "PARTITION_HORIZON_MARGIN", timedelta(days=3650))
 
     async def check(factory, engine):
         provider = ScriptedTrafficProvider()
@@ -176,7 +183,8 @@ def test_collection_skips_observations_outside_the_attached_partitions(test_sett
         live = replace(base, conzone_id="live", updated_at=_iso(now - timedelta(minutes=2)), speed=80.0)
         provider.items = (live,)
         async with factory() as session:
-            assert (await service.collect(session, trigger="test", scope="highway"))["status"] == "success"
+            assert (await service.collect(session, trigger="test", scope="highway"))["status"] in {
+                "success", "partial_success"}
             generation = (await session.scalar(select(HighwayTrafficCurrent))).generation
             await _make_due(session)
         provider.items = (
@@ -194,10 +202,13 @@ def test_collection_skips_observations_outside_the_attached_partitions(test_sett
             body = await session.scalar(select(RawApiResponse.body_text).where(RawApiResponse.source == TRAFFIC_SOURCE)
                                         .order_by(RawApiResponse.id.desc()).limit(1))
             assert "far-future" in body
-            current = (await session.scalars(select(HighwayTrafficCurrent))).all()
-        if partitioned:
+            current = {row.conzone_id: row for row in (await session.scalars(select(HighwayTrafficCurrent))).all()}
+        if partitioned and horizon_short:
             assert result["status"] == "partial_success" and result["isolated_rows"] == 1, result
-            assert [row.generation for row in current] == [generation] and current[0].speed == 80.0
+            assert [row.generation for row in current.values()] == [generation] and current["live"].speed == 80.0
+        elif partitioned:
+            assert result["status"] == "success", result
+            assert set(current) == {"live"} and current["live"].speed == 81.0 and current["live"].generation != generation
         else:
             assert result["status"] == "success"
 
@@ -338,7 +349,12 @@ def test_offline_cutover_drops_foreign_keys_first_then_cuts_over_within_a_short_
     cutover = sql.index("ATTACH PARTITION")
     assert fks < index < sql.index("SET statement_timeout = '30s'") < sql.index("SET lock_timeout = '5s'") < cutover
     assert cutover < sql.index("UPDATE alembic_version")
-    assert "lock_not_available" in migration.DROP_FOREIGN_KEYS
+    # FK 삭제는 문장(transaction)마다 하나 — 첫 FK의 잠금을 둘째의 재시도 동안 쥐지 않는다.
+    assert len(migration.DROP_FOREIGN_KEYS) == 2
+    assert all("lock_not_available" in statement and statement.count("DROP CONSTRAINT") == 1
+               for statement in migration.DROP_FOREIGN_KEYS)
+    current = sql.index("DROP CONSTRAINT IF EXISTS highway_traffic_current_snapshot_id_fkey")
+    assert current < sql.index(" ;; ", current) < fks
     # 전환 문장은 FK를 지우지 않고(앞 단계), 기존 표 인덱스 정의·FK 0을 확인한 뒤에만 이름을 바꾼다.
     assert "DROP CONSTRAINT" not in migration.CUTOVER
     assert migration.CUTOVER.index("정의가 기대와 다르다") < migration.CUTOVER.index("RENAME TO highway_traffic_snapshots_legacy")
@@ -380,7 +396,7 @@ def test_postgres_downgrade_merges_every_partition_back_and_upgrade_reattaches(c
             with pytest.raises(sa.exc.DBAPIError, match="FK"):
                 await connection.exec_driver_sql(migration.CUTOVER)
             assert not await retention.is_partitioned(connection)
-            for statement in (migration.DROP_FOREIGN_KEYS, migration.CUTOVER):
+            for statement in (*migration.DROP_FOREIGN_KEYS, migration.CUTOVER):
                 await connection.exec_driver_sql(statement)
             assert await retention.is_partitioned(connection)
             partitions = await retention.list_partitions(connection)
