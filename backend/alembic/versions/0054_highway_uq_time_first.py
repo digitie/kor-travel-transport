@@ -20,7 +20,8 @@
    정렬 임시 파일이 최대 약 4 GB 생긴다. 문장 상한을 두지 않고 잠금 대기 상한만 둔다. 실패한 잔재(invalid)는 지우고
    다시 만든다(0053과 같다).
 2. 한 문장(DO 블록) 안에서 기존 제약을 지우고 새 인덱스로 같은 이름의 제약을 만든다(`ADD CONSTRAINT ... USING INDEX`는
-   인덱스 이름을 제약 이름으로 바꾼다). ACCESS EXCLUSIVE를 순간만 쥔다. 옛 인덱스(4.2 GB) 파일은 commit 때 지운다.
+   인덱스 이름을 제약 이름으로 바꾼다). ACCESS EXCLUSIVE를 순간만 쥔다 — 한 번에 5초만 기다리고 못 잡으면 5초 쉬고 다시
+   한다(최대 24번, 약 4분). 옛 인덱스(4.2 GB) 파일은 commit 때 지운다.
    제약이 이미 시간 우선이면 아무것도 하지 않는다(재실행).
 3. `DROP INDEX CONCURRENTLY IF EXISTS ix_highway_traffic_observed`.
 
@@ -45,6 +46,10 @@ IDENTITY_FIRST = ("source", "identity_key", "observed_at")
 OBSERVED_INDEX = "ix_highway_traffic_observed"
 #: 진행 중 transaction(수집 store·통계 집계)을 기다리는 상한. 넘기면 실패하고 재실행이 이어서 한다.
 LOCK_TIMEOUT = "60s"
+#: 제약 교체(ACCESS EXCLUSIVE)는 짧게 기다리고 되풀이한다(뒤의 수집 INSERT를 오래 세우지 않는다).
+SWAP_LOCK_TIMEOUT = "5s"
+SWAP_ATTEMPTS = 24
+SWAP_RETRY_SLEEP = 5
 
 
 def _concurrent() -> bool:
@@ -52,15 +57,25 @@ def _concurrent() -> bool:
 
 
 def _swap_sql(staged: str, columns: tuple[str, ...]) -> str:
-    """제약 `uq_highway_traffic_snapshot`이 `columns` 순서가 아니면 `staged` 인덱스로 바꿔 단다(한 문장, 원자적)."""
+    """제약 `uq_highway_traffic_snapshot`이 `columns` 순서가 아니면 `staged` 인덱스로 바꿔 단다(한 문장, 원자적).
+
+    ACCESS EXCLUSIVE를 기다리는 동안 뒤에 오는 수집 INSERT·조회도 같이 줄을 선다. 그래서 한 번에 `SWAP_LOCK_TIMEOUT`만
+    기다리고, 못 잡으면 그 시도만 되돌리고(예외 블록 = subtransaction) `SWAP_RETRY_SLEEP`초 쉰 뒤 다시 한다(최대
+    `SWAP_ATTEMPTS`번). 다 실패하면 예외를 그대로 올린다 — migration을 다시 실행하면 이미 만든 인덱스를 그대로 쓴다.
+    """
     wanted = ", ".join(columns)
     return (
-        "DO $$ BEGIN "
-        f"IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{CONSTRAINT}' "
-        f"AND conrelid = '{TABLE}'::regclass AND pg_get_constraintdef(oid) = 'UNIQUE ({wanted})') THEN "
+        "DO $$ DECLARE attempt integer := 0; BEGIN "
+        f"IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{CONSTRAINT}' "
+        f"AND conrelid = '{TABLE}'::regclass AND pg_get_constraintdef(oid) = 'UNIQUE ({wanted})') THEN RETURN; END IF; "
+        f"PERFORM set_config('lock_timeout', '{SWAP_LOCK_TIMEOUT}', true); "
+        "LOOP BEGIN "
         f"ALTER TABLE {TABLE} DROP CONSTRAINT IF EXISTS {CONSTRAINT}; "
         f"ALTER TABLE {TABLE} ADD CONSTRAINT {CONSTRAINT} UNIQUE USING INDEX {staged}; "
-        "END IF; END $$"
+        "RETURN; "
+        "EXCEPTION WHEN lock_not_available THEN attempt := attempt + 1; "
+        f"IF attempt >= {SWAP_ATTEMPTS} THEN RAISE; END IF; PERFORM pg_sleep({SWAP_RETRY_SLEEP}); "
+        "END; END LOOP; END $$"
     )
 
 
