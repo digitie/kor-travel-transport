@@ -61,7 +61,7 @@ def test_batch_boundaries_keep_first_pair_and_update_same_utc_instant(
                 state = await _state(session, service)
                 current = (await session.scalars(select(HighwayTrafficCurrent))).all()
                 assert state.member_count == len(current) == 801
-                assert all(row.speed == 45.0 and row.generation == state.generation for row in current)
+                assert all(row.speed == 45.0 and not row.carried for row in current)
             else:
                 assert await session.scalar(select(HighwayTrafficCurrent)) is None
                 assert await _state(session, service) is None
@@ -161,6 +161,6 @@ def test_later_batch_failure_rolls_back_prior_flushed_history_and_current(test_s
             assert all(row.speed == base.speed and row.collection_run_id == first for row in rows)
             assert (await _state(session, service)).generation == generation
             current = (await session.scalars(select(HighwayTrafficCurrent))).all()
-            assert len(current) == 801 and all(row.speed == base.speed and row.generation == generation for row in current)
+            assert len(current) == 801 and all(row.speed == base.speed for row in current)
 
     _execute(test_settings, check)

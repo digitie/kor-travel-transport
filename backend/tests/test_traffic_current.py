@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 
-from app.core.time_utils import now_utc
+from app.core.time_utils import now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory, init_database
 from app.models import (
     CollectionRun,
@@ -96,10 +96,8 @@ def test_replay_correction_and_older_observation_keep_latest_without_new_history
             await session.refresh(current)
             state = await _state(session, service)
             assert current.snapshot_id == point_id and current.speed == 45.0
-            assert (
-                current.generation == state.generation != generation
-                and state.member_count == 1
-            )
+            # current 표는 집합 그 자체다(행 세대 표지 없음, 0058). 세대는 집합 상태에만 있다.
+            assert state.generation != generation and state.member_count == 1
             await session.rollback()
             third = await _run(session)
             older = replace(flow, updated_at="20200101000000", speed=1.0)
@@ -108,7 +106,8 @@ def test_replay_correction_and_older_observation_keep_latest_without_new_history
             await session.refresh(current)
             state = await _state(session, service)
             assert current.snapshot_id == point_id and current.speed == 45.0
-            assert current.generation == state.generation and state.member_count == 1
+            assert state.member_count == 1
+            assert len((await session.scalars(select(HighwayTrafficCurrent))).all()) == 1
 
     _execute(test_settings, check)
 
@@ -126,22 +125,15 @@ def test_multiple_times_same_identity_and_confirmed_empty_membership(test_settin
             await session.commit()
             rows = (await session.scalars(select(HighwayTrafficCurrent))).all()
             assert len(rows) == 1 and rows[0].speed == flow.speed
-            previous = rows[0].generation
+            previous = (await _state(session, service)).generation
             await session.rollback()
             run_id = await _run(session)
             assert await service._store_traffic(session, run_id, ()) == 0
             await session.commit()
             state = await _state(session, service)
             assert state.member_count == 0 and state.generation != previous
-            # 삭제하지 않고 현재 성공 membership에서 제외한다.
-            assert (
-                await session.scalar(
-                    select(HighwayTrafficCurrent).where(
-                        HighwayTrafficCurrent.generation == state.generation,
-                    )
-                )
-                is None
-            )
+            # 확인된 빈 집합: current 표에서 구성원이 빠진다(0058 — 행 세대 표지 대신 집합 그 자체).
+            assert await session.scalar(select(HighwayTrafficCurrent)) is None
 
     _execute(test_settings, check)
 
@@ -167,7 +159,7 @@ def test_late_old_run_cannot_change_approved_typed_current(test_settings):
             current = await session.scalar(select(HighwayTrafficCurrent))
             history = await session.get(HighwayTrafficSnapshot, current.snapshot_id)
             assert history.speed == 3.0  # 기존 mutable history의 정정 정책은 유지한다.
-            assert current.speed == flow.speed and current.generation == generation
+            assert current.speed == flow.speed and (await _state(session, service)).generation == generation
             assert (await _state(session, service)).attempt_order == new
 
     _execute(test_settings, check)
@@ -191,7 +183,7 @@ def test_source_rollback_restores_history_pointer_and_head(test_settings):
                 session.rollback()
             )  # 뒤의 통계/commit/fence 실패와 같은 원자적 경계다.
             current = await session.scalar(select(HighwayTrafficCurrent))
-            assert current.speed == flow.speed and current.generation == before
+            assert current.speed == flow.speed
             assert (await _state(session, service)).generation == before
             assert (
                 await session.get(HighwayTrafficSnapshot, current.snapshot_id)
@@ -351,9 +343,7 @@ def test_unconfirmed_empty_source_keeps_previous_current_and_success_clock(
                 )
             )
             assert state.last_success_at == success and state.last_error
-            assert (
-                await session.scalar(select(HighwayTrafficCurrent))
-            ).generation == before
+            assert (await session.scalar(select(HighwayTrafficCurrent))) is not None
 
     _execute(test_settings, check)
 
@@ -371,7 +361,7 @@ def test_history_retention_preserves_typed_members_and_stable_tie_order(test_set
             await service._store_traffic(session, run_id, (flow,))
             await session.commit()
             current = await session.scalar(select(HighwayTrafficCurrent))
-            old_id, generation = current.snapshot_id, current.generation
+            old_id, generation = current.snapshot_id, (await _state(session, service)).generation
             await session.execute(
                 delete(HighwayTrafficSnapshot).where(
                     HighwayTrafficSnapshot.id == old_id
@@ -381,7 +371,7 @@ def test_history_retention_preserves_typed_members_and_stable_tie_order(test_set
             await session.refresh(current)
             # 관측 이력은 분할 표라 FK가 없다(0056): 보존 정리로 지운 행의 id가 출처 표시로 남는다.
             assert current.snapshot_id == old_id and current.snapshot_order == old_id
-            assert current.speed == flow.speed and current.generation == generation
+            assert current.speed == flow.speed
             state = await _state(session, service)
             assert state.generation == generation and state.member_count == 1
             await session.rollback()
@@ -416,9 +406,10 @@ def test_isolated_rows_carry_previous_members_within_limit_and_age(test_settings
             await service._store_traffic(session, run_id, flows[:2], carry_forward_limit=1)
             await session.commit()
             state = await _state(session, service)
-            members = (await session.scalars(select(HighwayTrafficCurrent.identity_key).where(
-                HighwayTrafficCurrent.generation == state.generation))).all()
+            members = (await session.scalars(select(HighwayTrafficCurrent))).all()
             assert state.member_count == 3 and len(members) == 3
+            # 빠진 한 구간만 넘겨 둔 표시가 붙는다(값·관측 시각 그대로).
+            assert sorted(member.carried for member in members) == [False, False, True]
             run_id = await _run(session)
             await service._store_traffic(session, run_id, flows[:1], carry_forward_limit=1)
             await session.commit()
@@ -445,5 +436,47 @@ def test_isolated_rows_do_not_carry_stale_members(test_settings):
             await service._store_traffic(session, run_id, (fresh,), carry_forward_limit=1)
             await session.commit()
             assert (await _state(session, service)).member_count == 1
+
+    _execute(test_settings, check)
+
+
+def test_repeated_identical_set_writes_neither_history_nor_current_members(test_settings):
+    """원천이 멈춰 같은 집합을 되풀이하면(0058) 관측 이력·current 구성원 행에 아무것도 쓰지 않고 집합 상태(세대·확인 시각)만
+    바꾼다. 예전에는 이력 8천여 행의 확인 시각과 current 모든 행의 세대 표지(인덱스 열)를 매 주기 다시 썼다."""
+    test_settings.transport_map_current_enabled = True
+
+    async def check(factory, engine):
+        service = TransportCollectionService(test_settings, FakeTransportProvider())
+        flow = await _flow()
+        flows = tuple(replace(flow, vds_id=f"v{index}") for index in range(5))
+        async with factory() as session:
+            run_id = await _run(session)
+            assert await service._store_traffic(session, run_id, flows) == 5
+            await session.commit()
+            before = await _state(session, service)
+            generation, confirmed = before.generation, before.confirmed_at
+            await session.rollback()
+            writes: list[str] = []
+
+            def capture(_connection, _cursor, statement, _parameters, _context, _executemany):
+                head = statement.lstrip().upper()
+                if head.startswith(("INSERT", "UPDATE", "DELETE")) and (
+                        "HIGHWAY_TRAFFIC_SNAPSHOTS" in head or "HIGHWAY_TRAFFIC_CURRENT " in head
+                        or "HIGHWAY_TRAFFIC_CURRENT(" in head):
+                    writes.append(statement)
+
+            run_id = await _run(session)
+            event.listen(engine.sync_engine, "before_cursor_execute", capture)
+            try:
+                assert await service._store_traffic(session, run_id, flows) == 0
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", capture)
+            await session.commit()
+            assert writes == []
+            state = await _state(session, service)
+            await session.refresh(state)
+            assert state.generation != generation and state.member_count == 5
+            assert serialize_utc(state.confirmed_at) >= serialize_utc(confirmed)
+            assert len((await session.scalars(select(HighwayTrafficCurrent))).all()) == 5
 
     _execute(test_settings, check)

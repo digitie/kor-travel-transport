@@ -260,7 +260,7 @@ class HighwayPayload:
 #: `TrafficStoreReport.seconds`의 단계 이름. run 요약 키는 `traffic_<단계>_seconds`다.
 TRAFFIC_STORE_STEPS = (
     "raw_response",        # 응답 원본(`raw_api_responses`) 저장
-    "history",             # 관측 이력(`highway_traffic_snapshots`) INSERT·정정 UPDATE·반복 확인 UPDATE
+    "history",             # 관측 이력(`highway_traffic_snapshots`) INSERT·정정 UPDATE(반복 관측은 쓰지 않는다, 0058)
     "current_upsert",      # `highway_traffic_current` 승격
     "touched_statistics",  # 원천 transaction 안: 이번 저장이 바꾼 bucket의 5분 통계(통계 잠금 대기 포함)
     "commit",              # 성공 표시 + 원천 commit
@@ -1465,6 +1465,8 @@ class TransportCollectionService:
             report = TrafficStoreReport(rebuild_from=_traffic_statistics_window_start(collected_at))
         report.begin("history")
         seen_keys: set[tuple[str, datetime]] = set()
+        #: 새로 넣었거나 값 정정한 관측. current는 관측 시각이 같아도 이 구성원을 다시 읽는다.
+        changed_keys: set[tuple[str, datetime]] = set()
         # 관측 이력은 하루 범위 분할 표다(0056). 보존 정리가 지운 분할보다 오래되었거나 미리 만든 분할보다 먼 관측은 넣을 분할이
         # 없다 — 넣지 않고 세기만 한다(원본은 응답 본문에 남는다, `highway_retention.storable_range`).
         lower, upper = await storable_range(await session.connection())
@@ -1522,15 +1524,16 @@ class TransportCollectionService:
                 existing = existing_by_key.get((identity_key, observed_at))
                 if existing is not None:
                     if all(getattr(existing, name) == value for name, value in values.items()):
-                        # KREX는 멈춘 구간의 같은 관측을 매 주기 그대로 돌려준다. 값이 같으면 값 열을 다시 쓰지 않고
-                        # 이번 확인(수집 시각·실행)만 아래에서 한 문장으로 갱신한다. 통계 입력도 그대로라 그 bucket은
-                        # 다시 만들지 않는다. 원천이 저장하지 않는 필드만 바꾼 응답도 여기로 온다(원본은 응답 본문에 있다).
+                        # KREX는 멈춘 구간의 같은 관측을 매 주기 그대로 돌려준다. 값이 같으면 이력 행을 전혀 쓰지 않고
+                        # 세기만 한다(0058). 통계 입력도 그대로라 그 bucket은 다시 만들지 않는다. 원천이 저장하지 않는 필드만
+                        # 바꾼 응답도 여기로 온다(원본은 응답 본문에 있다).
                         unchanged_keys.append((identity_key, observed_at))
                         continue
-                    # KREX가 같은 관측 시각의 값을 정정했다. 행을 하나 더 만들지는 않되, 이번 조회로 확인한
-                    # 값과 수집 시각은 갱신해야 공개 API가 실제 최신 확인 상태를 정확하게 표현한다.
+                    # KREX가 같은 관측 시각의 값을 정정했다. 행을 하나 더 만들지는 않고 값·수집 시각·실행을 정정한 것으로
+                    # 바꾼다(이력 행의 `collected_at` = 처음 저장 또는 값 정정 시각). current도 이 구성원을 다시 읽는다.
                     if any(getattr(existing, name) != values[name] for name in TRAFFIC_STATISTICS_INPUT_FIELDS):
                         report.affected_buckets.add(_five_minute_bucket(observed_at))
+                    changed_keys.add((identity_key, observed_at))
                     corrections.append({"key_observed_at": observed_at, "key_identity": identity_key,
                                         **{f"value_{name}": value for name, value in values.items()}})
                     report.changed += 1
@@ -1545,6 +1548,8 @@ class TransportCollectionService:
                         **values,
                     )
                 )
+                # 같은 관측 시각으로 다시 넣은 관측(보존 정리로 이력 행이 지워진 뒤 등)도 current가 다시 읽게 한다.
+                changed_keys.add((identity_key, observed_at))
                 report.affected_buckets.add(_five_minute_bucket(observed_at))
                 stored += 1
             if corrections:
@@ -1559,15 +1564,11 @@ class TransportCollectionService:
                                for name in corrections[0] if name.startswith("value_")}),
                     corrections,
                 )
-            if unchanged_keys:
-                await session.execute(
-                    update(snapshot)
-                    .where(snapshot.source == TRAFFIC_SOURCE,
-                           tuple_(snapshot.identity_key, snapshot.observed_at).in_(unchanged_keys))
-                    .values(collection_run_id=collection_run_id, collected_at=collected_at)
-                    .execution_options(synchronize_session=False)
-                )
-                report.unchanged += len(unchanged_keys)
+            # 값이 같은 반복 관측은 관측 이력에 쓰지 않는다(0058). 예전에는 매 주기 그 행들의 `collection_run_id`·`collected_at`을
+            # 바꿨다 — 원천이 멈춘 주기마다 8천여 행 UPDATE(운영 행당 약 1.2 KB WAL, HOT 0.03%)였고 이를 읽는 곳이 없다. 이력 행의
+            # `collected_at`은 그 관측을 처음 저장(또는 값 정정)한 시각, `collection_run_id`는 그 실행이다. 마지막 확인은 current
+            # 집합 상태(`highway_traffic_current_states.confirmed_at`)가 가진다.
+            report.unchanged += len(unchanged_keys)
             await session.flush()
             existing_by_key.clear()
         await session.flush()
@@ -1581,7 +1582,7 @@ class TransportCollectionService:
             report.begin("current_upsert")
             await update_traffic_current(
                 session, source=TRAFFIC_SOURCE, scope_key=self._highway_scope_key(TRAFFIC_SOURCE),
-                collection_run_id=collection_run_id, pairs=seen_keys, confirmed_at=collected_at,
+                collection_run_id=collection_run_id, pairs=seen_keys, changed=changed_keys, confirmed_at=collected_at,
                 carry_forward_limit=carry_forward_limit, carry_forward_max_age=CURRENT_CARRY_FORWARD_MAX_AGE,
             )
             report.end()

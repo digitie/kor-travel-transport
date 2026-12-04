@@ -219,7 +219,9 @@ class HighwayTrafficItem(BaseModel):
     source: str
     identity_key: str
     observed_at: datetime
-    collected_at: datetime
+    collected_at: datetime = Field(
+        description="이 관측을 처음 저장했거나 값을 정정한 시각 — 마지막 확인 시각이 아니다(원천이 같은 관측을 되풀이해도 바뀌지 않는다).",
+    )
     route_no: str | None = None
     route_name: str | None = None
     conzone_id: str | None = None

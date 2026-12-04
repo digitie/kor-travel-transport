@@ -14,7 +14,13 @@ from sqlalchemy import select
 
 from app.core.time_utils import now_utc
 from app.dagster import definitions as module
-from app.models import HighwayIncidentSnapshot, HighwayTrafficCurrent, HighwayTrafficSnapshot, RawApiResponse
+from app.models import (
+    HighwayIncidentSnapshot,
+    HighwayTrafficCurrent,
+    HighwayTrafficCurrentState,
+    HighwayTrafficSnapshot,
+    RawApiResponse,
+)
 from app.services import highway_retention as retention
 from app.services.transport_collection import TRAFFIC_SOURCE, TransportCollectionService
 from test_traffic_current import _execute, _flow, replace
@@ -185,7 +191,7 @@ def test_collection_skips_observations_outside_the_attached_partitions(test_sett
         async with factory() as session:
             assert (await service.collect(session, trigger="test", scope="highway"))["status"] in {
                 "success", "partial_success"}
-            generation = (await session.scalar(select(HighwayTrafficCurrent))).generation
+            generation = (await session.scalar(select(HighwayTrafficCurrentState))).generation
             await _make_due(session)
         provider.items = (
             replace(live, updated_at=_iso(now - timedelta(minutes=1)), speed=81.0),
@@ -203,12 +209,13 @@ def test_collection_skips_observations_outside_the_attached_partitions(test_sett
                                         .order_by(RawApiResponse.id.desc()).limit(1))
             assert "far-future" in body
             current = {row.conzone_id: row for row in (await session.scalars(select(HighwayTrafficCurrent))).all()}
+            state = await session.scalar(select(HighwayTrafficCurrentState))
         if partitioned and horizon_short:
             assert result["status"] == "partial_success" and result["isolated_rows"] == 1, result
-            assert [row.generation for row in current.values()] == [generation] and current["live"].speed == 80.0
+            assert state.generation == generation and set(current) == {"live"} and current["live"].speed == 80.0
         elif partitioned:
             assert result["status"] == "success", result
-            assert set(current) == {"live"} and current["live"].speed == 81.0 and current["live"].generation != generation
+            assert set(current) == {"live"} and current["live"].speed == 81.0 and state.generation != generation
         else:
             assert result["status"] == "success"
 
@@ -245,7 +252,8 @@ def test_collection_updates_rows_by_the_natural_key_not_by_id(test_settings):
             sa.event.remove(engine.sync_engine, "before_cursor_execute", capture)
         assert second["status"] == "success"
         assert (second["traffic_changed_rows"], second["traffic_unchanged_rows"]) == (1, 1)
-        assert len(updates) == 2
+        # 반복 관측은 쓰지 않는다(0058). 값 정정 한 행만 유일 키 조건으로 UPDATE한다.
+        assert len(updates) == 1
         for statement in updates:
             where = statement.split("WHERE", 1)[1]
             assert not re.search(r"highway_traffic_snapshots\.id(?!entity)", where), where
