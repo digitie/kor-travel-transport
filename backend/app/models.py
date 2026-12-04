@@ -191,13 +191,15 @@ class RawApiResponse(Base):
 class HighwayTrafficSnapshot(Base):
     __tablename__ = "highway_traffic_snapshots"
     __table_args__ = (
+        # 시간 우선(0054): 한 수집이 같은 `observed_at`로 넣는 수천 행이 오른쪽 끝 leaf 몇 개에 모인다. identity 우선이면
+        # 행마다 다른 leaf를 고쳐 checkpoint 뒤 full-page image가 행 수만큼 생긴다. `observed_at` 단독 인덱스는 이 키와
+        # 아래 시간 우선 통계 인덱스가 대신해 0054에서 지웠다.
         UniqueConstraint(
             "source",
-            "identity_key",
             "observed_at",
+            "identity_key",
             name="uq_highway_traffic_snapshot",
         ),
-        Index("ix_highway_traffic_observed", "observed_at"),
         # `(route_no, observed_at)`·`(conzone_id, observed_at)` 인덱스는 0053에서 지웠다: 운영 사용 0회이고 노선 조건 질의는
         # 아래 두 통계 인덱스가 맡는다. 시간이 첫 열이 아닌 인덱스는 5분 묶음 INSERT마다 leaf가 흩어져 WAL을 키운다.
         Index(

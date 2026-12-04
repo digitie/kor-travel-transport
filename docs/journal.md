@@ -1,3 +1,21 @@
+## 2026-12-04 — 고속도로 관측 유일 키 시간 우선(`claude/highway-unique-reorder`, 0054)
+
+- 근거(odroid 공용 PostgreSQL 18.6 `kor_travel_transport`, 읽기 전용): 고속도로 수집 한 번은 같은 `observed_at` 하나로 8,410행을
+  넣는다(최근 실행 3개 모두 관측 시각 1종, identity 18자). 유일 키 `(source, identity_key, observed_at)` 4.2 GB(35.6M회 사용)는 identity마다
+  자기 구간 끝에 한 항목씩 붙어 한 실행이 서로 다른 leaf 약 8,400개를 고친다 — checkpoint(15분, `wal_compression=off`) 뒤 첫 수정마다
+  8 KB full-page image. `ix_highway_traffic_observed`(272 MB, 2,225회)는 시간 우선 유일 키·`ix_highway_traffic_statistics_observed`가 대신한다.
+- 변경(0054): `CREATE UNIQUE INDEX CONCURRENTLY uq_highway_traffic_snapshot_tf (source, observed_at, identity_key)` → 한 DO 문장에서
+  옛 제약 DROP + `ADD CONSTRAINT uq_highway_traffic_snapshot UNIQUE USING INDEX`(이름 유지, ACCESS EXCLUSIVE 순간) →
+  `DROP INDEX CONCURRENTLY ix_highway_traffic_observed`. 잠금 대기 60초 상한·문장 상한 없음, invalid 잔재 재생성, 오프라인 SQL 지원.
+  코드 질의는 그대로다(기존 행 조회는 세 열 모두 등호).
+- 합성(postgres:18, 8,410 identity × 200회 = 168만 행, 0053 뒤 인덱스 구성, 매번 CHECKPOINT 뒤 8,410행 한 묶음): WAL 행당 8.7 KB·
+  350~370 ms → 1.5 KB·124~206 ms. 유일 인덱스 147 → 126 MB(무작위 분할로 반쯤 빈 leaf가 없어진다).
+- 리뷰 반영: 제약 교체는 DO 블록 안에서 `lock_timeout 5s`로 시도하고 못 잡으면 그 시도만 되돌려 5초 뒤 다시(최대 24번) —
+  ACCESS EXCLUSIVE 대기 줄 뒤에 수집 INSERT가 오래 서지 않게 한다. 운영 CIC는 40~120분(4코어 A55, NVMe), PG 볼륨 80%(남은 190 GB).
+  배포 뒤 측정은 `pg_current_wal_lsn` 차이(weather WAL이 대부분)가 아니라 `kor_travel_geo`의 클러스터 `pg_stat_statements`를 transport
+  dbid로 걸러 `INSERT INTO highway_traffic_snapshots`의 wal_bytes/rows(기준 6.95 KB)·wal_fpi/rows(기준 0.89)로 본다.
+- 롤백은 `alembic stamp 0053_hot_scan_indexes`(0053 코드는 같은 이름 제약·등호 조회만 쓴다). downgrade는 38 GB CIC 두 번이라 운영 금지.
+
 ## 2026-12-03 — 죽은 `TransportDashboard`·대시보드 캐시 키 삭제
 
 - `components/transport-dashboard.tsx`는 2026-10-24부터 어느 경로에도 그려지지 않았다(운영 홈으로 대체). 그것만 쓰던

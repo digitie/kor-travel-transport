@@ -1,3 +1,13 @@
+## 현재 상태 — 2026-12-04 고속도로 유일 키 시간 우선(0054)
+
+- `claude/highway-unique-reorder`: `uq_highway_traffic_snapshot`을 `(source, observed_at, identity_key)`로 CONCURRENTLY 재생성·교체하고
+  `ix_highway_traffic_observed`를 지운다. 근거·합성은 [journal 2026-12-04](journal.md), 배포 절차는 PR 본문.
+- 다음 한 작업: #345~#348 배포 창 A에서 24시간 이상 지난 뒤 배포(Codex, 창 B). 새 이미지 one-shot `migrate`(운영 CIC 40~120분·
+  임시 최대 약 7 GB(남은 190 GB), 수집은 계속, `pg_stat_progress_create_index`로 진행 확인, 그동안 backend 재시작 금지) 직후
+  `deploy-prebuilt`. 제약 교체는 잠금 5초 × 최대 24번 재시도. 끊기면 invalid `uq_highway_traffic_snapshot_tf`를 `DROP INDEX
+  CONCURRENTLY` 뒤 재실행. 롤백은 `alembic stamp 0053_hot_scan_indexes`(downgrade 금지). 배포 뒤 `kor_travel_geo`의
+  `pg_stat_statements`(transport dbid)로 고속도로 INSERT의 행당 WAL(기준 6.95 KB)·FPI(0.89)를 잰다. 후속: 원본 열 제거, 보존(분할).
+
 ## 현재 상태 — 2026-12-03 HOT-SCAN 인덱스 정리(0053)
 
 - `claude/hot-seqscan-indexes`: `collection_runs (status, id)`·`(trigger, started_at)` 추가, 고속도로 스냅샷의 쓰지 않는 인덱스 2개 삭제
