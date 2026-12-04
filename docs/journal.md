@@ -1,3 +1,22 @@
+## 2026-12-04 — 고속도로 관측 행의 항목 원본 제거(`claude/highway-drop-raw-item-json`, 0055, 0054 위에 쌓음)
+
+- 근거(odroid 읽기 전용): `highway_traffic_snapshots` 표본(0.05%, 17,862행) 평균 행 743바이트 중 `raw_item_json`(JSONB)이 580바이트(78%).
+  행이 2 KB보다 작아 TOAST·압축 없이 heap에 들어가므로 heap 26 GB 중 약 20 GB다. 같은 원본이 실행마다 `raw_api_responses.body_text`의
+  `items`(같은 `_provider_json(item)`, 같은 transaction)에 있다 — `krex_traffic_flow` 응답 6,526개가 TOAST 압축으로 1.28 GB(1/16).
+  운영 대조: 최근 실행·약 4주 전 실행(run 6014)에서 관측 행 표본 200·300개의 `raw_item_json`이 모두 그 실행 응답 본문 항목과 같았다.
+  코드는 이 열을 읽지 않는다.
+- 변경(0055): `ALTER TABLE ... DROP COLUMN IF EXISTS raw_item_json`(카탈로그만, ACCESS EXCLUSIVE 순간·`lock_timeout 60s`). 수집은 값 열만
+  비교·저장한다 — 저장하지 않는 원천 필드만 바뀐 응답은 값이 같은 반복 관측처럼 확인(수집 시각·실행)만 갱신한다(원본은 응답 본문에 있다).
+  downgrade는 빈 JSONB 열을 즉시 되살린다.
+- 합성(postgres:18, 0054 뒤 인덱스, 8,410행 묶음·CHECKPOINT 뒤): WAL 행당 1.5 → 0.83 KB, 92~112 ms. heap 1,334 → 284 MB(4.7배).
+  운영 기존 행의 공간은 그대로다(표를 다시 쓰지 않는다 — 배포 직후 디스크 효과 0). 보존 분할(0056·0057)이 기존 표를 통째로 지울 때
+  돌려받는다.
+- 리뷰 반영: 배포 전 전수 대조(`ix_highway_traffic_collection_run_id`로, 0057 전에만 가능) — 관측 행이 있는 실행 4,312개 중
+  `krex_traffic_flow` 200 응답이 없는 실행 0·`collection_run_id` NULL 행 0(200 응답 5,615개, 최근 하루 고속도로 run 168·응답 133 — 응답이
+  없는 run은 행도 쓰지 않았다). 반복 확인 UPDATE가 행의 실행을 마지막 확인 실행으로 옮기므로 그 실행 응답에 관측이 있다. 원본 응답은
+  0057 뒤 35일만 남는다(그보다 오래된 기존 표 행은 원본 없음). DROP COLUMN은 `lock_timeout 5s` × 최대 24번 재시도.
+  하루 행 수는 최근 7일 88만~113만(평균 63만은 초기 포함).
+
 ## 2026-12-04 — 고속도로 관측 유일 키 시간 우선(`claude/highway-unique-reorder`, 0054)
 
 - 근거(odroid 공용 PostgreSQL 18.6 `kor_travel_transport`, 읽기 전용): 고속도로 수집 한 번은 같은 `observed_at` 하나로 8,410행을

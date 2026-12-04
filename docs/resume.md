@@ -1,3 +1,12 @@
+## 현재 상태 — 2026-12-04 고속도로 관측 행 원본 제거(0055)
+
+- `claude/highway-drop-raw-item-json`(0054 PR 위에 쌓음): `highway_traffic_snapshots.raw_item_json`을 지운다. 원본은 실행마다
+  `raw_api_responses` 응답 본문에 있다. 근거·운영 대조는 [journal 2026-12-04](journal.md).
+- 다음 한 작업: 창 C(0054 배포 24시간 이상 뒤, #351과 함께)에서 배포(Codex). 직전에 PR 본문의 전수 대조 질의를 다시 돌린다(실행 응답
+  없는 관측 0이어야 함). quiesce(고속도로 수집 정지) → 새 이미지 one-shot `migrate`(즉시, 잠금 5초 × 재시도) → `deploy-prebuilt` → restore.
+  migrate와 교체 사이에는 옛 backend의 `/transport/highways/traffic`이 실패한다. 롤백은 `alembic downgrade 0054_highway_uq_time_first`(빈 열
+  추가, 즉시) 뒤 옛 이미지.
+
 ## 현재 상태 — 2026-12-04 고속도로 유일 키 시간 우선(0054)
 
 - `claude/highway-unique-reorder`: `uq_highway_traffic_snapshot`을 `(source, observed_at, identity_key)`로 CONCURRENTLY 재생성·교체하고

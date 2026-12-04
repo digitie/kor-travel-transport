@@ -55,7 +55,8 @@ def test_batch_boundaries_keep_first_pair_and_update_same_utc_instant(
             assert {row.conzone_id: row.id for row in rows} == ids
             assert all(row.speed == 45.0 and row.route_name == "정정 노선" for row in rows)
             assert all(row.collection_run_id == second and serialize_utc(row.collected_at) == confirmed_at for row in rows)
-            assert all(row.raw_item_json["raw"] == {"revision": 2} for row in rows)
+            # 항목 원본은 관측 행에 두지 않는다(0055). 이 실행의 원본 응답 본문에만 있다.
+            assert "raw_item_json" not in HighwayTrafficSnapshot.__table__.c
             if map_current:
                 state = await _state(session, service)
                 current = (await session.scalars(select(HighwayTrafficCurrent))).all()

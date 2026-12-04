@@ -1485,18 +1485,18 @@ class TransportCollectionService:
                     "speed": item.speed,
                     "free_flow_speed": item.free_flow_speed,
                     "congestion_level": _enum_value(item.congestion_level),
-                    "raw_item_json": _provider_json(item),
                 }
+                # 항목 원본은 이 실행의 `raw_api_responses` 응답 본문(`items`)에 이미 있다. 관측 행마다 다시 두지 않는다(0055).
                 existing = existing_by_key.get((identity_key, observed_at))
                 if existing is not None:
                     if all(getattr(existing, name) == value for name, value in values.items()):
-                        # KREX는 멈춘 구간의 같은 관측을 매 주기 그대로 돌려준다. 값이 같으면 원본 JSON·값 열을
-                        # 다시 쓰지 않고 이번 확인(수집 시각·실행)만 아래에서 한 문장으로 갱신한다. 통계 입력도
-                        # 그대로라 그 bucket은 다시 만들지 않는다.
+                        # KREX는 멈춘 구간의 같은 관측을 매 주기 그대로 돌려준다. 값이 같으면 값 열을 다시 쓰지 않고
+                        # 이번 확인(수집 시각·실행)만 아래에서 한 문장으로 갱신한다. 통계 입력도 그대로라 그 bucket은
+                        # 다시 만들지 않는다. 원천이 저장하지 않는 필드만 바꾼 응답도 여기로 온다(원본은 응답 본문에 있다).
                         unchanged_ids.append(existing.id)
                         continue
                     # KREX가 같은 관측 시각의 값을 정정했다. 행을 하나 더 만들지는 않되, 이번 조회로 확인한
-                    # 원본 값과 수집 시각은 갱신해야 공개 API가 실제 최신 확인 상태를 정확하게 표현한다.
+                    # 값과 수집 시각은 갱신해야 공개 API가 실제 최신 확인 상태를 정확하게 표현한다.
                     if any(getattr(existing, name) != values[name] for name in TRAFFIC_STATISTICS_INPUT_FIELDS):
                         report.affected_buckets.add(_five_minute_bucket(observed_at))
                     existing.collection_run_id = collection_run_id
