@@ -1,7 +1,7 @@
 """고속도로 소통 저장 transaction 축소(WLH-06·WLH missed) 회귀 시험.
 
-- 값이 같은 반복 관측은 행별 UPDATE(executemany) 대신 batch당 한 문장으로 확인 시각·실행만 갱신하고, 통계 bucket을
-  다시 만들지 않는다. (예전 코드도 SQLAlchemy가 바뀌지 않은 열을 SET에서 빼므로 원본 JSON을 다시 쓰지는 않았다.)
+- 값이 같은 반복 관측은 관측 이력에 쓰지 않고(0058, 예전에는 확인 시각·실행을 매 주기 다시 썼다) 통계 bucket도 다시
+  만들지 않는다.
 - 이번 저장이 바꾼 bucket의 5분 통계는 원본·성공 상태와 같은 transaction에서 commit된다(원자성 유지).
 - 최근 두 시간 창 재대조는 원천 commit 뒤 별도 transaction이다. 실패해도 원본·current·성공 상태를 되돌리지 않고
   run 결과에 `traffic_statistics_refreshed=false`와 원인 코드(Dagster partial, `DERIVED_CACHE_DEFERRED`)로 남으며
@@ -93,10 +93,9 @@ def test_five_minute_bucket_matches_date_bin_boundaries() -> None:
         2026, 11, 24, 10, 5, tzinfo=UTC)
 
 
-def test_repeated_identical_observation_only_refreshes_confirmation(test_settings) -> None:
-    """KREX가 멈춘 구간의 같은 관측을 매 주기 돌려주면 확인 시각·실행만 batch당 한 문장(IN 목록)으로 갱신하고 bucket을
-    다시 만들지 않는다. 예전 코드는 행마다 같은 UPDATE를 executemany로 보냈고(원본 JSON은 SQLAlchemy가 이미 SET에서
-    뺐다) 그 과거 bucket을 매 실행 재집계했다. 값이 바뀐 정정은 예전처럼 원본까지 갱신한다(KREX 정정 반영 계약)."""
+def test_repeated_identical_observation_is_not_rewritten(test_settings) -> None:
+    """KREX가 멈춘 구간의 같은 관측을 매 주기 돌려주면 관측 이력 행을 쓰지 않고(0058) bucket도 다시 만들지 않는다. 값이
+    바뀐 정정은 예전처럼 값·수집 시각·실행을 갱신한다(KREX 정정 반영 계약)."""
 
     async def check(factory, engine):
         service = TransportCollectionService(test_settings, FakeTransportProvider())
@@ -137,25 +136,24 @@ def test_repeated_identical_observation_only_refreshes_confirmation(test_setting
             finally:
                 event.remove(engine.sync_engine, "before_cursor_execute", capture)
             await session.commit()
-            # 원본 필드만 바뀐 관측(09:10)은 저장하는 값이 같아 반복 관측과 같이 확인만 갱신한다(원본은 응답 본문에 있다).
+            # 원본 필드만 바뀐 관측(09:10)은 저장하는 값이 같아 반복 관측과 같다(원본은 응답 본문에 있다).
             assert (report.inserted, report.changed, report.unchanged) == (1, 1, 3)
             # 반복 관측(09:00·09:10·09:40)의 bucket은 다시 만들 대상이 아니다.
             assert report.affected_buckets == {times[2], times[3]}
 
-            # 반복 관측 세 행은 수집 시각·실행만 IN 목록 한 문장(executemany 아님)으로 갱신한다.
-            confirmation = [(statement, count) for statement, count in updates if " IN (" in statement.upper()]
-            assert len(confirmation) == 1 and confirmation[0][1] == 1
-            assert "collection_run_id" in confirmation[0][0] and "collected_at" in confirmation[0][0]
-            # 값이 바뀐 정정 한 행만 값 열을 쓴다.
-            corrections = [(statement, count) for statement, count in updates if " IN (" not in statement.upper()]
-            assert sum(count for _statement, count in corrections) == 1 and "speed" in corrections[0][0]
+            # 반복 관측 세 행은 관측 이력에 쓰지 않는다(0058 — 예전에는 수집 시각·실행을 매 주기 다시 썼다).
+            # 값이 바뀐 정정 한 행만 값 열을 쓴다(유일 키 조건 executemany 한 번).
+            assert len(updates) == 1 and updates[0][1] == 1 and "speed" in updates[0][0]
             assert all("raw_item_json" not in statement for statement, _count in updates)
 
             session.expire_all()
             rows = {row.conzone_id: row for row in (await session.scalars(select(HighwayTrafficSnapshot))).all()}
             assert len(rows) == 5
-            assert all(row.collection_run_id == second for row in rows.values())
-            assert all(serialize_utc(row.collected_at) >= serialize_utc(before["repeat-0"][1]) for row in rows.values())
+            # 반복 관측 행은 처음 저장한 실행·시각 그대로, 정정·새 관측만 이번 실행이다.
+            assert {key: row.collection_run_id for key, row in rows.items()} == {
+                "repeat-0": first, "repeat-1": first, "repeat-4": first, "repeat-2": second, "repeat-new": second}
+            assert all(serialize_utc(rows[key].collected_at) == serialize_utc(before[key][1])
+                       for key in ("repeat-0", "repeat-1", "repeat-4"))
             # 같은 행(PK)을 재사용하고, 정정은 새 값이다.
             assert all(rows[key].id == before[key][0] for key in ("repeat-0", "repeat-1", "repeat-2", "repeat-4"))
             assert rows["repeat-2"].speed == 45.0

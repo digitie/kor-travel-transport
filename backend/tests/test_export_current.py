@@ -6,7 +6,7 @@ import pytest
 from datetime import timedelta
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import DBAPIError
 
 from app.core.time_utils import now_utc
@@ -37,7 +37,7 @@ async def _seed(session, settings, *, count=3):
     session.add(TransportCollectionState(source=TRAFFIC_SOURCE, last_success_at=now, updated_at=now))
     for i in range(count):
         session.add(HighwayTrafficCurrent(
-            source=TRAFFIC_SOURCE, scope_key=scope, identity_key=f"road-{i}", generation=generation,
+            source=TRAFFIC_SOURCE, scope_key=scope, identity_key=f"road-{i}",
             snapshot_order=i, snapshot_id=None, observed_at=now, collected_at=now,
             route_no="001", route_name="경부", conzone_id=str(i), conzone_name="서울",
             direction="up", speed=80.0 + i, free_flow_speed=100.0, congestion_level="smooth",
@@ -65,7 +65,7 @@ def test_fixed_pages_survive_current_mutation_and_etag_health(export_client):
                  params={"limit": 1}).status_code == 304
 
     async def mutate(s):
-        await s.execute(update(HighwayTrafficCurrent).values(speed=1.0, generation="new"))
+        await s.execute(update(HighwayTrafficCurrent).values(speed=1.0))
         await s.execute(update(HighwayTrafficCurrentState).values(generation="new"))
         await s.execute(update(TransportCollectionState).values(last_error="provider timeout"))
     _run(c, mutate)
@@ -275,6 +275,8 @@ def test_authoritative_three_to_zero_keeps_old_snapshot_and_allows_retirement(ex
     _run(c, lambda s: _seed(s, c.app.state.settings))
     before = c.get(PATH, headers=HEADERS, params={"limit": 1}).json()
     async def confirmed_zero(s):
+        # 확인된 빈 집합은 같은 transaction에서 구성원을 지운다(0058 — current 표가 집합 그 자체).
+        await s.execute(delete(HighwayTrafficCurrent))
         await s.execute(update(HighwayTrafficCurrentState).values(generation="confirmed-empty", member_count=0))
     _run(c, confirmed_zero)
     empty = c.get(PATH, headers=HEADERS, params={"limit": 1})

@@ -259,20 +259,25 @@ class HighwayTrafficCurrentState(Base):
 
 
 class HighwayTrafficCurrent(Base):
+    """source/scope별 지금 소통 집합 그 자체(`app.services.traffic_current`). 행에 세대 표지가 없다(0058).
+
+    보조 인덱스가 없어(기본키만) 값 갱신은 HOT이 될 수 있다(`fillfactor` 70). 구성원·세대·확인 시각은 같은 transaction의
+    `highway_traffic_current_states`가 가진다.
+    """
+
     __tablename__ = "highway_traffic_current"
-    __table_args__ = (
-        Index("ix_highway_traffic_current_members", "source", "scope_key", "generation", "identity_key"),
-        Index("ix_highway_traffic_current_snapshot", "snapshot_id"),
-    )
+    __table_args__ = ({"postgresql_with": {"fillfactor": 70}},)
     source: Mapped[str] = mapped_column(String(40), primary_key=True)
     scope_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     identity_key: Mapped[str] = mapped_column(String(240), primary_key=True)
     #: 이 항목을 만든 관측 행의 id(출처 표시). 관측 이력은 분할 표라 FK가 없다(0056) — 보존 정리로 지워진 행을 가리킬 수 있다.
     snapshot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     snapshot_order: Mapped[int] = mapped_column(Integer)
-    generation: Mapped[str] = mapped_column(String(36))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    #: 이 관측이 처음 저장된 시각(관측 이력과 같다). `carried`면 마지막으로 집합에서 확인된 시각.
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    #: 이번 집합에는 없지만 격리된 무효 행 수 이하로 빠져 직전 값을 넘겨 둔 구성원.
+    carried: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     route_no: Mapped[str | None] = mapped_column(String(40), nullable=True)
     route_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     conzone_id: Mapped[str | None] = mapped_column(String(80), nullable=True)

@@ -1,3 +1,19 @@
+## 2026-12-04 — 고속도로 반복 관측 무쓰기·current 집합 표(`claude/highway-unchanged-no-rewrite`, 0058)
+
+- 배포 뒤 실측(odroid 읽기 전용, `kor_travel_geo`의 `pg_stat_statements` transport dbid): ① 반복 관측 확인 UPDATE(유일 키 IN)
+  126회·50,400행·WAL 58.9 MB(행당 1.17 KB, 약 50분) — 원천이 멈춘 주기마다 8,400행 × 1.2 KB ≈ 10~12 MB, 하루 최대 약 3.4 GB.
+  `_legacy` UPDATE 260만 회 중 HOT 796. 읽는 곳 없음(원본은 응답 본문 35일, 마지막 확인은 current 집합 상태). ②
+  `highway_traffic_current` UPDATE 1,826만 회 HOT 0 — 매 주기 새 세대 uuid를 모든 행에 쓰는데 그 열이 인덱스(26 MB, 사용 1회)에 있다.
+  upsert 문장은 주기당 21회·8,400행·WAL 11.9 MB·DB 시간 약 6초(run 18768 차이). 운영 단계 시간 30~85초의 나머지는 400행 VALUES 문장을
+  매번 새로 컴파일하는 Python 비용으로 본다. ③ 원천 정체: 06:59~07:45Z 응답 본문 `updated_at`이 모두 15:52 KST(06:52Z) 한 값 —
+  KREX 쪽이다(05:15~06:12Z에도 14:09 KST로 같은 현상, 배포 전). 수집기는 본문 최대값을 그대로 저장했다.
+- 변경(0058): 반복 관측은 관측 이력에 쓰지 않는다(세기만). 이력 행의 `collected_at`·`collection_run_id`는 처음 저장(또는 값 정정)
+  시각·실행. current 표는 집합 그 자체 — 행 `generation` 열·인덱스 둘 삭제, `carried` 열, `fillfactor 70`. 관측 시각이 같고 정정도
+  없으면 그 구성원을 읽지도 쓰지도 않는다. 새·바뀐 구성원만 이력에서 읽어 한 문장 executemany로 upsert, 빠진 구성원은 지우거나
+  (격리 행 수 이하·나이 안이면) `carried`로 남긴다. 내보내기의 항목 `collected_at`은 `carried`가 아니면 집합 확인 시각(예전과 같은 뜻).
+- 기대(원천 정체 주기): 이력 UPDATE 0·current 쓰기 0(예전 각 약 10~12 MB WAL). 새 관측 주기: current 8,400행 갱신이 HOT 가능
+  (보조 인덱스 없음) — 행당 WAL 1.40 KB → 수백 바이트 예상.
+
 ## 2026-12-04 — 고속도로 관측 이력 하루 분할·보존 정리(`claude/highway-traffic-partitions`, 0056·0057, 0055 위에 쌓음)
 
 - 근거(odroid 읽기 전용): `highway_traffic_snapshots` 38 GB·2026-10-14부터 지운 적 없음(`n_tup_del` 0), 최근 하루 88만~113만 행. PG 볼륨

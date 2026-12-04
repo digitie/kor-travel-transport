@@ -41,18 +41,26 @@ async def update_traffic_current(
     collection_run_id: int,
     pairs: set[tuple[str, datetime]],
     confirmed_at: datetime,
+    changed: set[tuple[str, datetime]] | None = None,
     carry_forward_limit: int = 0,
     carry_forward_max_age: timedelta | None = None,
 ) -> bool:
     """호출자는 provider 완결 guard를 통과한 한 source 저장 transaction을 전달한다.
 
-    `carry_forward_limit`은 이번 완결 응답에서 SDK가 격리한 무효 행 수다. 무효 행의 identity는 알 수 없으므로
-    직전 세대에 있었는데 이번 집합에 없는 구간이 그 수 이하일 때만, 관측이 `carry_forward_max_age` 안인 구간을
-    새 세대로 넘긴다(값·관측시각은 그대로). 빠진 구간이 무효 행 수보다 많으면 실제 소멸이 섞인 것이라 넘기지
-    않는다 — 완결 집합 교체(지금 동작)와 같다.
+    current 표는 그 source/scope의 **지금 집합 그 자체**다(행에 세대 표지가 없다, 0058). 같은 transaction에서 집합 상태
+    (`highway_traffic_current_states`: 세대·확인 시각·구성원 수)와 함께 바뀌므로 읽는 쪽(REPEATABLE READ)은 늘 한 세대만 본다.
+    쓰기는 바뀐 구성원만 한다:
 
-    현재 표는 작은 typed DTO 열도 보존한다. 옛 worker가 mutable history의 같은 PK를
-    정정하더라도 승인된 current 값은 별도 성공 원장 없이 바뀌지 않는다.
+    * 이번 집합의 (identity, 관측 시각)이 current와 같고 값 정정(`changed`)도 없으면 그 행은 건드리지 않는다 — 원천이 멈춰 같은
+      관측을 되풀이하는 주기에는 쓰기가 0이다. 예전에는 매 주기 모든 행의 세대 표지를 바꿔(인덱스 열) HOT도 안 되는 UPDATE를
+      8천여 행 했다.
+    * 새 관측·정정·새 구성원은 관측 이력에서 값을 읽어 upsert한다(더 새 관측만 덮는다 — 늦게 끝난 옛 run 보호).
+    * 이번 집합에 없는 구성원은 지운다. 단 `carry_forward_limit`(이번 완결 응답에서 SDK가 격리한 무효 행 수) 이하로 빠졌으면 관측이
+      `carry_forward_max_age` 안인 구성원은 남기고 `carried`로 표시한다(값·관측 시각은 그대로, 마지막 확인 시각은 직전 집합의
+      확인 시각). 빠진 구간이 무효 행 수보다 많으면 실제 소멸이 섞인 것이라 남기지 않는다.
+
+    행의 `collected_at`은 그 관측이 처음 저장된 시각이다(관측 이력과 같다). 내보내기의 항목별 마지막 확인 시각은 `carried`가 아니면
+    집합 확인 시각이다(`export_current`).
     """
     run = (
         await session.execute(
@@ -99,16 +107,57 @@ async def update_traffic_current(
     # 이후의 정상 수집을 영구적으로 막거나 늦은 옛 run을 새 집합으로 승인하지 않는다.
     if collection_run_id < state["attempt_order"]:
         return False
-    previous_generation = state["generation"]
+    previous_confirmed_at = state["confirmed_at"]
     # 같은 identity가 여러 관측을 포함해도 한 문장이 같은 PK를 두 번 갱신하지 않는다.
     latest: dict[str, datetime] = {}
     for identity, observed_at in pairs:
         if identity not in latest or observed_at > latest[identity]:
             latest[identity] = observed_at
-    keys = sorted(latest.items())
     table = HighwayTrafficCurrent.__table__
-    for offset in range(0, len(keys), BATCH_SIZE):
-        selected = keys[offset : offset + BATCH_SIZE]
+    members = {
+        row.identity_key: row
+        for row in (await session.execute(
+            select(table.c.identity_key, table.c.observed_at, table.c.carried).where(
+                table.c.source == source, table.c.scope_key == scope_key,
+            )
+        )).all()
+    }
+    corrected = {key for key in (changed or ()) if latest.get(key[0]) == key[1]}
+    stale = sorted(
+        (identity, observed_at) for identity, observed_at in latest.items()
+        if identity not in members
+        or members[identity].carried
+        or serialize_utc(members[identity].observed_at) != serialize_utc(observed_at)
+        or (identity, observed_at) in corrected
+    )
+    # 한 번 만든 문장을 executemany로 보낸다(SQLAlchemy insertmanyvalues). 예전처럼 400행 VALUES 목록을 문장마다 새로 만들면
+    # 컴파일 캐시가 듣지 않아 4코어 A55에서 문장당 수 초를 Python 쪽에서 썼다(운영 주기당 upsert 30~85초 중 DB 시간 약 6초).
+    statement = insert(table)
+    excluded = statement.excluded
+    newer = or_(
+        excluded.observed_at > table.c.observed_at,
+        and_(
+            excluded.observed_at == table.c.observed_at,
+            excluded.collected_at > table.c.collected_at,
+        ),
+        and_(
+            excluded.observed_at == table.c.observed_at,
+            excluded.collected_at == table.c.collected_at,
+            excluded.snapshot_order >= table.c.snapshot_order,
+        ),
+    )
+    upsert = statement.on_conflict_do_update(
+        index_elements=["source", "scope_key", "identity_key"],
+        set_={
+            "carried": False,
+            **{
+                field: case((newer, getattr(excluded, field)), else_=getattr(table.c, field))
+                for field in ("snapshot_id", "snapshot_order", *_FIELDS)
+            },
+        },
+    )
+    for offset in range(0, len(stale), BATCH_SIZE):
+        selected = stale[offset : offset + BATCH_SIZE]
         rows = (
             (
                 await session.execute(
@@ -130,52 +179,32 @@ async def update_traffic_current(
         )
         if len(rows) != len(selected):
             raise ValueError("이번 수집의 실제 저장 point를 모두 찾을 수 없습니다")
-        statement = insert(table).values(
-            [
-                {
-                    **dict(row),
-                    "source": source,
-                    "scope_key": scope_key,
-                    "generation": generation,
-                    "snapshot_order": row["snapshot_id"],
-                }
-                for row in rows
-            ]
-        )
-        excluded = statement.excluded
-        newer = or_(
-            excluded.observed_at > table.c.observed_at,
-            and_(
-                excluded.observed_at == table.c.observed_at,
-                excluded.collected_at > table.c.collected_at,
-            ),
-            and_(
-                excluded.observed_at == table.c.observed_at,
-                excluded.collected_at == table.c.collected_at,
-                excluded.snapshot_order >= table.c.snapshot_order,
-            ),
-        )
         await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=["source", "scope_key", "identity_key"],
-                set_={
-                    "generation": generation,
-                    **{
-                        field: case(
-                            (newer, getattr(excluded, field)),
-                            else_=getattr(table.c, field),
-                        )
-                        for field in ("snapshot_id", "snapshot_order", *_FIELDS)
-                    },
-                },
-            )
+            upsert,
+            [{**dict(row), "source": source, "scope_key": scope_key, "carried": False,
+              "snapshot_order": row["snapshot_id"]} for row in rows],
         )
-    carried = 0
-    if carry_forward_limit > 0 and carry_forward_max_age is not None and previous_generation != generation:
-        carried = await _carry_forward_missing(
-            session, source=source, scope_key=scope_key, previous_generation=previous_generation,
-            generation=generation, present=set(latest), limit=carry_forward_limit,
-            observed_after=confirmed_at - carry_forward_max_age,
+    missing = [row for identity, row in members.items() if identity not in latest]
+    keep: list[str] = []
+    if (missing and len(missing) <= carry_forward_limit and carry_forward_max_age is not None):
+        cutoff = serialize_utc(confirmed_at - carry_forward_max_age)
+        keep = [row.identity_key for row in missing if serialize_utc(row.observed_at) >= cutoff]
+    gone = [row.identity_key for row in missing if row.identity_key not in set(keep)]
+    for offset in range(0, len(gone), BATCH_SIZE):
+        await session.execute(table.delete().where(
+            table.c.source == source, table.c.scope_key == scope_key,
+            table.c.identity_key.in_(gone[offset : offset + BATCH_SIZE]),
+        ))
+    newly_carried = [row.identity_key for row in missing if row.identity_key in set(keep) and not row.carried]
+    if newly_carried:
+        # 직전 집합에 있던 구성원이다 — 마지막 확인 시각은 직전 집합의 확인 시각이다.
+        await session.execute(
+            table.update()
+            .where(
+                table.c.source == source, table.c.scope_key == scope_key,
+                table.c.identity_key.in_(newly_carried),
+            )
+            .values(carried=True, collected_at=previous_confirmed_at)
         )
     await session.execute(
         states.update()
@@ -188,36 +217,7 @@ async def update_traffic_current(
             attempt_started_at=run.started_at,
             attempt_order=collection_run_id,
             confirmed_at=confirmed_at,
-            member_count=len(keys) + carried,
+            member_count=len(latest) + len(keep),
         )
     )
     return True
-
-
-async def _carry_forward_missing(
-    session: AsyncSession, *, source: str, scope_key: str, previous_generation: str, generation: str,
-    present: set[str], limit: int, observed_after: datetime,
-) -> int:
-    """직전 세대에서 빠진 구간이 `limit` 이하면 최근 관측만 새 세대로 넘긴다. 넘긴 수를 돌려준다."""
-    table = HighwayTrafficCurrent.__table__
-    previous = (await session.execute(
-        select(table.c.identity_key, table.c.observed_at).where(
-            table.c.source == source, table.c.scope_key == scope_key,
-            table.c.generation == previous_generation,
-        )
-    )).all()
-    missing = [row for row in previous if row.identity_key not in present]
-    if not missing or len(missing) > limit:
-        return 0
-    cutoff = serialize_utc(observed_after)
-    keep = [row.identity_key for row in missing if serialize_utc(row.observed_at) >= cutoff]
-    if keep:
-        await session.execute(
-            table.update()
-            .where(
-                table.c.source == source, table.c.scope_key == scope_key,
-                table.c.generation == previous_generation, table.c.identity_key.in_(keep),
-            )
-            .values(generation=generation)
-        )
-    return len(keep)
