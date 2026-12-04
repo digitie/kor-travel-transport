@@ -6,6 +6,10 @@
   → 옛 이미지(새 수집기가 도는 동안 downgrade하면 NOT NULL `generation`에 INSERT가 막힌다). 공개 이력 `collected_at`은 처음 저장·정정 시각.
 - 원천 정체(배포 뒤 약 1시간 같은 관측)는 KREX 응답 자체였다(본문 `updated_at` 한 값) — 수집기 문제 아님.
 
+## 현재 상태 — 2026-12-04 Common py 0.1.0.dev4 핀(주소 갱신 sensor)
+
+Common `has_work` count 전환(#107, `ebae0766`)으로 핀을 올린다(코드 변경 없음). 남은 일: Common #108 병합 뒤 CI Python policy ref를 그 병합 커밋으로 바꾸고 병합·배포, 배포 뒤 T3 reference 산출물 1회 재생성 확인, `pg_stat_statements`로 `has_work` 회당 약 8.5천 블록 확인.
+
 ## 현재 상태 — 2026-12-04 고속도로 관측 이력 분할·보존(0056·0057)
 
 - `claude/highway-traffic-partitions`(0055 PR 위에 쌓음): 0056이 기존 표에 전환 시각 CHECK를 달고 검증(온라인), 0057이 FK를 짧게 지우고
