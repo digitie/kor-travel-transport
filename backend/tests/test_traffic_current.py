@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 
-from app.core.time_utils import now_utc
+from app.core.time_utils import now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory, init_database
 from app.models import (
     CollectionRun,
@@ -436,5 +436,47 @@ def test_isolated_rows_do_not_carry_stale_members(test_settings):
             await service._store_traffic(session, run_id, (fresh,), carry_forward_limit=1)
             await session.commit()
             assert (await _state(session, service)).member_count == 1
+
+    _execute(test_settings, check)
+
+
+def test_repeated_identical_set_writes_neither_history_nor_current_members(test_settings):
+    """원천이 멈춰 같은 집합을 되풀이하면(0058) 관측 이력·current 구성원 행에 아무것도 쓰지 않고 집합 상태(세대·확인 시각)만
+    바꾼다. 예전에는 이력 8천여 행의 확인 시각과 current 모든 행의 세대 표지(인덱스 열)를 매 주기 다시 썼다."""
+    test_settings.transport_map_current_enabled = True
+
+    async def check(factory, engine):
+        service = TransportCollectionService(test_settings, FakeTransportProvider())
+        flow = await _flow()
+        flows = tuple(replace(flow, vds_id=f"v{index}") for index in range(5))
+        async with factory() as session:
+            run_id = await _run(session)
+            assert await service._store_traffic(session, run_id, flows) == 5
+            await session.commit()
+            before = await _state(session, service)
+            generation, confirmed = before.generation, before.confirmed_at
+            await session.rollback()
+            writes: list[str] = []
+
+            def capture(_connection, _cursor, statement, _parameters, _context, _executemany):
+                head = statement.lstrip().upper()
+                if head.startswith(("INSERT", "UPDATE", "DELETE")) and (
+                        "HIGHWAY_TRAFFIC_SNAPSHOTS" in head or "HIGHWAY_TRAFFIC_CURRENT " in head
+                        or "HIGHWAY_TRAFFIC_CURRENT(" in head):
+                    writes.append(statement)
+
+            run_id = await _run(session)
+            event.listen(engine.sync_engine, "before_cursor_execute", capture)
+            try:
+                assert await service._store_traffic(session, run_id, flows) == 0
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", capture)
+            await session.commit()
+            assert writes == []
+            state = await _state(session, service)
+            await session.refresh(state)
+            assert state.generation != generation and state.member_count == 5
+            assert serialize_utc(state.confirmed_at) >= serialize_utc(confirmed)
+            assert len((await session.scalars(select(HighwayTrafficCurrent))).all()) == 5
 
     _execute(test_settings, check)

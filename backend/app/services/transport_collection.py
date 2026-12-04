@@ -1465,7 +1465,7 @@ class TransportCollectionService:
             report = TrafficStoreReport(rebuild_from=_traffic_statistics_window_start(collected_at))
         report.begin("history")
         seen_keys: set[tuple[str, datetime]] = set()
-        #: 값 정정한 관측(같은 관측 시각). current는 관측 시각이 같아도 이 구성원을 다시 읽는다.
+        #: 새로 넣었거나 값 정정한 관측. current는 관측 시각이 같아도 이 구성원을 다시 읽는다.
         changed_keys: set[tuple[str, datetime]] = set()
         # 관측 이력은 하루 범위 분할 표다(0056). 보존 정리가 지운 분할보다 오래되었거나 미리 만든 분할보다 먼 관측은 넣을 분할이
         # 없다 — 넣지 않고 세기만 한다(원본은 응답 본문에 남는다, `highway_retention.storable_range`).
@@ -1548,6 +1548,8 @@ class TransportCollectionService:
                         **values,
                     )
                 )
+                # 같은 관측 시각으로 다시 넣은 관측(보존 정리로 이력 행이 지워진 뒤 등)도 current가 다시 읽게 한다.
+                changed_keys.add((identity_key, observed_at))
                 report.affected_buckets.add(_five_minute_bucket(observed_at))
                 stored += 1
             if corrections:

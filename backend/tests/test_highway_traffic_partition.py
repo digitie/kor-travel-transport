@@ -209,13 +209,12 @@ def test_collection_skips_observations_outside_the_attached_partitions(test_sett
                                         .order_by(RawApiResponse.id.desc()).limit(1))
             assert "far-future" in body
             current = {row.conzone_id: row for row in (await session.scalars(select(HighwayTrafficCurrent))).all()}
+            state = await session.scalar(select(HighwayTrafficCurrentState))
         if partitioned and horizon_short:
             assert result["status"] == "partial_success" and result["isolated_rows"] == 1, result
-            state = (await session.scalar(select(HighwayTrafficCurrentState)))
             assert state.generation == generation and set(current) == {"live"} and current["live"].speed == 80.0
         elif partitioned:
             assert result["status"] == "success", result
-            state = (await session.scalar(select(HighwayTrafficCurrentState)))
             assert set(current) == {"live"} and current["live"].speed == 81.0 and state.generation != generation
         else:
             assert result["status"] == "success"
