@@ -260,7 +260,7 @@ class HighwayPayload:
 #: `TrafficStoreReport.seconds`의 단계 이름. run 요약 키는 `traffic_<단계>_seconds`다.
 TRAFFIC_STORE_STEPS = (
     "raw_response",        # 응답 원본(`raw_api_responses`) 저장
-    "history",             # 관측 이력(`highway_traffic_snapshots`) INSERT·정정 UPDATE·반복 확인 UPDATE
+    "history",             # 관측 이력(`highway_traffic_snapshots`) INSERT·정정 UPDATE(반복 관측은 쓰지 않는다, 0058)
     "current_upsert",      # `highway_traffic_current` 승격
     "touched_statistics",  # 원천 transaction 안: 이번 저장이 바꾼 bucket의 5분 통계(통계 잠금 대기 포함)
     "commit",              # 성공 표시 + 원천 commit
@@ -1529,8 +1529,8 @@ class TransportCollectionService:
                         # 바꾼 응답도 여기로 온다(원본은 응답 본문에 있다).
                         unchanged_keys.append((identity_key, observed_at))
                         continue
-                    # KREX가 같은 관측 시각의 값을 정정했다. 행을 하나 더 만들지는 않되, 이번 조회로 확인한
-                    # 값과 수집 시각은 갱신해야 공개 API가 실제 최신 확인 상태를 정확하게 표현한다.
+                    # KREX가 같은 관측 시각의 값을 정정했다. 행을 하나 더 만들지는 않고 값·수집 시각·실행을 정정한 것으로
+                    # 바꾼다(이력 행의 `collected_at` = 처음 저장 또는 값 정정 시각). current도 이 구성원을 다시 읽는다.
                     if any(getattr(existing, name) != values[name] for name in TRAFFIC_STATISTICS_INPUT_FIELDS):
                         report.affected_buckets.add(_five_minute_bucket(observed_at))
                     changed_keys.add((identity_key, observed_at))

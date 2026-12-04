@@ -11,7 +11,8 @@
 변경:
 
 1. `carried boolean NOT NULL DEFAULT false`(즉시): 격리 행 수 이하로 빠진 구성원을 넘겨 둔 표시(예전에는 세대 표지로 구분).
-2. 지금 세대가 아닌 행 삭제(직전 코드는 매 주기 모든 구성원을 지금 세대로 바꾸므로 보통 0행).
+2. 지금 세대가 아닌 행 삭제. 직전 코드는 이번 집합에 없는 구성원을 지우지 않고 세대 표지로만 제외했으므로, 첫 migrate에서는
+   예전에 사라진 구간 수백 행이 지워질 수 있다(8천여 행 표라 즉시 끝난다).
 3. `generation` 열과 인덱스 둘(`ix_highway_traffic_current_members`, FK가 없어진 `ix_highway_traffic_current_snapshot`) 삭제 — 기본키만
    남아 값 갱신이 HOT이 될 수 있다. `fillfactor=70`(새 페이지부터. 한 번 `VACUUM FULL highway_traffic_current`(8천 행, 1초 미만)을
    하면 기존 페이지에도 빈 자리가 생긴다 — 배포 메모).

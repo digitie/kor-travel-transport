@@ -1,7 +1,9 @@
 ## 현재 상태 — 2026-12-04 고속도로 반복 관측 무쓰기·current 집합 표(0058)
 
 - `claude/highway-unchanged-no-rewrite`: 원천이 멈춘 주기의 이력 UPDATE와 current 전 행 재기록을 없앤다. 근거·WAL 계산은
-  [journal 2026-12-04](journal.md), 배포는 PR 본문(0058은 카탈로그·8천 행, 수 초, 짧은 quiesce).
+  [journal 2026-12-04](journal.md). 배포(Codex): 고속도로 짧은 quiesce → one-shot `migrate`(0058, 수 초) → 곧바로 `deploy-prebuilt`
+  → restore(그 수 초 동안 옛 API의 T2 `/highway-traffic/current`는 500). 롤백은 quiesce → `downgrade 0057_highway_partition_cutover`
+  → 옛 이미지(새 수집기가 도는 동안 downgrade하면 NOT NULL `generation`에 INSERT가 막힌다). 공개 이력 `collected_at`은 처음 저장·정정 시각.
 - 원천 정체(배포 뒤 약 1시간 같은 관측)는 KREX 응답 자체였다(본문 `updated_at` 한 값) — 수집기 문제 아님.
 
 ## 현재 상태 — 2026-12-04 고속도로 관측 이력 분할·보존(0056·0057)

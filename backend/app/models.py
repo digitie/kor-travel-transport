@@ -274,7 +274,8 @@ class HighwayTrafficCurrent(Base):
     snapshot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     snapshot_order: Mapped[int] = mapped_column(Integer)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    #: 이 관측이 처음 저장된 시각(관측 이력과 같다). `carried`면 마지막으로 집합에서 확인된 시각.
+    #: 이 관측이 처음 저장(또는 값 정정)된 시각(관측 이력과 같다). `carried`로 넘긴 행은 넘길 때의 직전 집합 확인 시각
+    #: (`previous_confirmed_at`)을 그대로 가진다 — 그 구성원이 마지막으로 확인된 때다.
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     #: 이번 집합에는 없지만 격리된 무효 행 수 이하로 빠져 직전 값을 넘겨 둔 구성원.
     carried: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
