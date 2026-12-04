@@ -241,8 +241,8 @@ class HighwayTrafficSnapshot(Base):
     speed: Mapped[float | None] = mapped_column(Float, nullable=True)
     free_flow_speed: Mapped[float | None] = mapped_column(Float, nullable=True)
     congestion_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # 항목 원본(`raw_item_json`)은 0055에서 지웠다. 같은 원본이 실행마다 `raw_api_responses.body_text`의 `items`에 압축돼
-    # 남는다(운영 행당 약 580바이트, 행의 78%).
+    # 항목 원본(`raw_item_json`, 운영 행당 약 580바이트·행의 78%)은 0055에서 지웠다. 같은 원본이 실행마다
+    # `raw_api_responses.body_text`의 `items`에 압축돼 남는다 — 보존 정리 뒤(0056·0057)에는 35일만. 그보다 오래된 관측에는 원본이 없다.
 
 
 class HighwayTrafficCurrentState(Base):

@@ -11,7 +11,8 @@
 
 - `claude/highway-drop-raw-item-json`(0054 PR 위에 쌓음): `highway_traffic_snapshots.raw_item_json`을 지운다. 원본은 실행마다
   `raw_api_responses` 응답 본문에 있다. 근거·운영 대조는 [journal 2026-12-04](journal.md).
-- 다음 한 작업: 0054 배포 뒤 배포(Codex). quiesce(고속도로 수집 정지) → 새 이미지 one-shot `migrate`(즉시) → `deploy-prebuilt` → restore.
+- 다음 한 작업: 창 C(0054 배포 24시간 이상 뒤, #351과 함께)에서 배포(Codex). 직전에 PR 본문의 전수 대조 질의를 다시 돌린다(실행 응답
+  없는 관측 0이어야 함). quiesce(고속도로 수집 정지) → 새 이미지 one-shot `migrate`(즉시, 잠금 5초 × 재시도) → `deploy-prebuilt` → restore.
   migrate와 교체 사이에는 옛 backend의 `/transport/highways/traffic`이 실패한다. 롤백은 `alembic downgrade 0054_highway_uq_time_first`(빈 열
   추가, 즉시) 뒤 옛 이미지.
 
@@ -19,8 +20,11 @@
 
 - `claude/highway-unique-reorder`: `uq_highway_traffic_snapshot`을 `(source, observed_at, identity_key)`로 CONCURRENTLY 재생성·교체하고
   `ix_highway_traffic_observed`를 지운다. 근거·합성은 [journal 2026-12-04](journal.md), 배포 절차는 PR 본문.
-- 다음 한 작업: 0053 배포 뒤 배포(Codex). 새 이미지 one-shot `migrate`(운영 CIC 수십 분·임시 최대 약 4 GB, 수집은 계속) 직후
-  `deploy-prebuilt`. 롤백은 `alembic stamp 0053_hot_scan_indexes`(downgrade 금지). 후속: 고속도로 `raw_item_json` 제거, 보존(분할).
+- 다음 한 작업: #345~#348 배포 창 A에서 24시간 이상 지난 뒤 배포(Codex, 창 B). 새 이미지 one-shot `migrate`(운영 CIC 40~120분·
+  임시 최대 약 7 GB(남은 190 GB), 수집은 계속, `pg_stat_progress_create_index`로 진행 확인, 그동안 backend 재시작 금지) 직후
+  `deploy-prebuilt`. 제약 교체는 잠금 5초 × 최대 24번 재시도. 끊기면 invalid `uq_highway_traffic_snapshot_tf`를 `DROP INDEX
+  CONCURRENTLY` 뒤 재실행. 롤백은 `alembic stamp 0053_hot_scan_indexes`(downgrade 금지). 배포 뒤 `kor_travel_geo`의
+  `pg_stat_statements`(transport dbid)로 고속도로 INSERT의 행당 WAL(기준 6.95 KB)·FPI(0.89)를 잰다. 후속: 원본 열 제거, 보존(분할).
 
 ## 현재 상태 — 2026-12-03 HOT-SCAN 인덱스 정리(0053)
 

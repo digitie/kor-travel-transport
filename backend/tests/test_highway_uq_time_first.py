@@ -136,3 +136,59 @@ def test_postgres_offline_scripts_swap_both_ways_and_rerun_is_a_no_op(client):
         finally:
             await connection.close()
     asyncio.run(run())
+
+
+def _migration():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "_m0054", Path(__file__).parents[1] / "alembic" / "versions" / "0054_highway_uq_time_first.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_postgres_swap_waits_briefly_and_retries_while_a_reader_holds_the_table(client):
+    """제약 교체는 한 번에 5초만 기다린다. 다른 transaction이 표를 쥐고 있으면 그 시도만 되돌리고 다시 해 결국 바꾼다."""
+    engine = client.app.state.engine
+    if engine.dialect.name != "postgresql":
+        pytest.skip("실제 PostgreSQL 잠금")
+    migration = _migration()
+    definition = sa.text("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'uq_highway_traffic_snapshot' "
+                         "AND conrelid = 'highway_traffic_snapshots'::regclass")
+
+    async def run():
+        import time
+
+        holder = await engine.connect()
+        connection = await (await engine.connect()).execution_options(isolation_level="AUTOCOMMIT")
+        try:
+            if await connection.scalar(sa.text(
+                    "SELECT relkind = 'p' FROM pg_class WHERE oid = 'highway_traffic_snapshots'::regclass")):
+                pytest.skip("0056 뒤 head는 분할 표다")
+            assert await connection.scalar(definition) == TIME_FIRST
+            await connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX uq_retry_probe ON highway_traffic_snapshots (source, identity_key, observed_at)")
+            await holder.begin()
+            await holder.exec_driver_sql("LOCK TABLE highway_traffic_snapshots IN ACCESS SHARE MODE")
+
+            async def release():
+                await asyncio.sleep(7)
+                await holder.rollback()
+
+            started = time.monotonic()
+            releaser = asyncio.create_task(release())
+            await connection.exec_driver_sql(migration._swap_sql("uq_retry_probe", migration.IDENTITY_FIRST))
+            await releaser
+            assert time.monotonic() - started >= 5
+            assert await connection.scalar(definition) == IDENTITY_FIRST
+            await connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX uq_retry_back ON highway_traffic_snapshots (source, observed_at, identity_key)")
+            await connection.exec_driver_sql(migration._swap_sql("uq_retry_back", migration.TIME_FIRST))
+            assert await connection.scalar(definition) == TIME_FIRST
+        finally:
+            await connection.exec_driver_sql("DROP INDEX IF EXISTS uq_retry_probe")
+            await connection.close()
+            await holder.close()
+    asyncio.run(run())
