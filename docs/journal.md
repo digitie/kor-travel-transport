@@ -1,3 +1,10 @@
+## 2026-12-04 — Common py 0.1.0.dev4 핀(주소 갱신 sensor `has_work` count 전환)
+
+- PR #345 후속 제안 4의 Common 몫(kor-travel-common #107, 머지 `ebae0766`)을 받는다. `has_work`가 `LIMIT 1` nested loop(원천 행마다 entries PK probe) 대신 `count(*) > 0` hash join으로 원천을 비교한다. 술어·반환 같음, 코드·migration·인덱스 변경 없음.
+- 운영 실측(odroid `pg_stat_statements`, 11-17~12-04): `has_work` 2,154회·평균 4,136 ms·회당 48,302 블록(하루 약 520초). 같은 SQL EXPLAIN 교대 4회: 0.89~2.14초·49,455 블록 → 0.17~0.35초·8,520 블록. 기대: 회당 약 4.1초 → 약 0.3초, 하루 약 520초 → 약 40초.
+- 변경: `backend/pyproject.toml`·`uv.lock` Common 핀 `aefdc869`→`ebae0766`(0.1.0.dev4), CI Python policy ref를 Common release 기록 PR(#108, registry ref·packageTree 고정)로. `test_health_cpu_contract.py`의 `http_health.py`·`build_bytecode.py` digest는 dev3와 같아 그대로다.
+- 배포 영향: `reference_payload_fingerprint`가 kor-travel-common 배포 정체성을 포함하므로 배포 뒤 T3 reference 산출물이 한 번 재생성된다.
+
 ## 2026-12-04 — 고속도로 관측 이력 하루 분할·보존 정리(`claude/highway-traffic-partitions`, 0056·0057, 0055 위에 쌓음)
 
 - 근거(odroid 읽기 전용): `highway_traffic_snapshots` 38 GB·2026-10-14부터 지운 적 없음(`n_tup_del` 0), 최근 하루 88만~113만 행. PG 볼륨
