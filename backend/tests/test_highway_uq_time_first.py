@@ -102,6 +102,9 @@ def test_postgres_offline_scripts_swap_both_ways_and_rerun_is_a_no_op(client):
         connection = await engine.connect()
         connection = await connection.execution_options(isolation_level="AUTOCOMMIT")
         try:
+            if await connection.scalar(sa.text(
+                    "SELECT relkind = 'p' FROM pg_class WHERE oid = 'highway_traffic_snapshots'::regclass")):
+                pytest.skip("0056 뒤 head는 분할 표다(0054 스크립트는 분할 전 표에만 돈다)")
             await connection.exec_driver_sql("SET lock_timeout = '10s'")
             assert await connection.scalar(definition) == TIME_FIRST
             assert await connection.scalar(observed_index) is False

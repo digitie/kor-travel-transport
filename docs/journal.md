@@ -1,3 +1,35 @@
+## 2026-12-04 — 고속도로 관측 이력 하루 분할·보존 정리(`claude/highway-traffic-partitions`, 0056·0057, 0055 위에 쌓음)
+
+- 근거(odroid 읽기 전용): `highway_traffic_snapshots` 38 GB·2026-10-14부터 지운 적 없음(`n_tup_del` 0), 최근 하루 88만~113만 행. PG 볼륨
+  80%(NVMe, 남은 190 GB). DELETE 보존은 같은 양의 WAL·FPI를 다시 쓰고 VACUUM이 매번 인덱스 전체를 훑으며 파일이 줄지 않는다(오래된 행이
+  파일 앞쪽). 0055 뒤에도 옛 행 공간(약 26 GB)은 표 다시 쓰기 없이는 돌아오지 않는다. `highway_incident_snapshots` 1 GB·
+  `raw_api_responses`의 고속도로 응답 1.45 GB도 지운 적이 없다.
+- 0056(온라인, 0055 코드 호환): 기존 표에 `CHECK (observed_at < T) NOT VALID`(T = 72~96시간 뒤 UTC 자정, 기존 행의 가장 늦은 관측 다음
+  자정보다 앞서지 않음, 잠금 5초 × 재시도) → `VALIDATE`(표 한 번 읽기, 쓰기 안 막음). T가 지나도록 0057을 미루면 수집 INSERT가 실패한다
+  (0057은 T가 1시간 안이면 새 T로 다시 한다).
+- 0057: ① FK 둘(`highway_traffic_current.snapshot_id`, `collection_run_id` → `collection_runs` — 모든 transport 수집기의 표를 잠근다) 삭제를
+  잠금 5초 × 최대 24번 재시도로, `DROP INDEX CONCURRENTLY ix_highway_traffic_collection_run_id`(248 MB, 사용 0). ② 전환 문장
+  (`statement_timeout 30s`, `lock_timeout 5s`, 55P03이면 5초 뒤 다시 최대 24번): 기존 표 인덱스 정의(`pg_get_indexdef`)와 FK 0을 먼저
+  확인(다르면 예외 — ATTACH가 인덱스를 잠근 채 만들지 않게), 이름 바꾸기·같은 열 분할 부모·`FROM (MINVALUE) TO (T)` ATTACH(읽기·인덱스
+  생성 0)·7일치 하루 분할·일련번호 소유 이전. 부모에는 기본키가 없고 유일 키가 행을 식별한다.
+- 수집: 반복 확인·값 정정 UPDATE를 유일 키로(정정은 batch당 executemany). 분할보다 오래된 관측(보존보다 오래 멈춘 센서)은
+  `traffic_expired_rows`로 세고 넣지 않는다(동작 변경: 35일 넘게 멈춘 센서는 이력·current에서 빠진다). 미리 만든 분할보다 먼 미래
+  관측은 `traffic_out_of_range_rows`로 세고 current 갱신을 건너뛰며(마지막 정상 집합 유지) 실행을 부분 성공(격리)으로 남긴다.
+- `highway_retention_job`(매일 04:20 KST, run group `highway` — 운영 공용 instance에 상한 1 설정 확인): 고아 분할 표(떼었지만 못 지운 표·
+  붙이지 못한 빈 표) 지우기, 7일치 분할 미리 만들기(빈 표 + ATTACH), 상한 ≤ 지금−35일 분할 `DETACH … CONCURRENTLY` + DROP(기존 표도
+  T+35일에 통째로), T가 지난 기존 표 `autovacuum_enabled=false`, 돌발 `collected_at` 100일·고속도로 원본 응답 소통 35일·돌발 100일 묶음
+  삭제(예산 240초). 분할 끝이 2일 안이면 실패, DDL 건너뜀·예산 초과는 partial.
+- 동작 변경: 통계 `days` > 35의 시작 경계 5분 미만은 원본이 없어 다음 경계부터 센다(5분 집계는 남는다). 사전 집계가 비었을 때의 원본
+  직접 집계(`transport_statistics.py` fallback)는 35일까지만 원본이 있다.
+- downgrade는 운영 롤백이 아니다(모든 분할 행을 한 표로 옮기는 동안 잠금. FK는 NOT VALID, 실행 인덱스는 transaction 밖 CONCURRENTLY).
+  운영 롤백은 stamp 0055 + 하루 분할마다 `(id)` 인덱스(0055 코드는 id로 UPDATE한다) + 분할 유지 job이 멈추므로 DEFAULT 분할(PR 본문).
+- 검증: 로컬 PG18 데이터 있는 0055 → head·`check`(분할은 `include_name`으로 제외)·downgrade·재 upgrade, 미래 관측이 있는 기존 표의 T 보정,
+  별도 schema로 분할 만들기·떼기·고아 지우기·autovacuum 끄기 시험.
+- 재리뷰 반영: 0057 FK 두 개를 따로 commit하는 문장으로(첫 FK의 `highway_traffic_current` 잠금을 둘째의 `collection_runs` 재시도 동안
+  쥐지 않게). 미래 관측은 분할 끝이 수집 시각에서 1일보다 가까울 때(분할 유지 실패)만 current를 멈추고 부분 성공, 아니면 그 행만 뺀다.
+  기존 표 autovacuum 끄기는 anti-wraparound를 막지 않는다(xid 나이 약 3,500만이라 T+35일 전에 문턱에 닿지 않음). 배포는 창 B(`5835aa81`,
+  main HEAD 아님) → C0(0055) → C1(0056 온라인) → C2(0057, 48시간 안) — [runbook](runbooks/deployment.md).
+
 ## 2026-12-04 — 고속도로 관측 행의 항목 원본 제거(`claude/highway-drop-raw-item-json`, 0055, 0054 위에 쌓음)
 
 - 근거(odroid 읽기 전용): `highway_traffic_snapshots` 표본(0.05%, 17,862행) 평균 행 743바이트 중 `raw_item_json`(JSONB)이 580바이트(78%).

@@ -379,7 +379,8 @@ def test_history_retention_preserves_typed_members_and_stable_tie_order(test_set
             )
             await session.commit()
             await session.refresh(current)
-            assert current.snapshot_id is None and current.snapshot_order == old_id
+            # 관측 이력은 분할 표라 FK가 없다(0056): 보존 정리로 지운 행의 id가 출처 표시로 남는다.
+            assert current.snapshot_id == old_id and current.snapshot_order == old_id
             assert current.speed == flow.speed and current.generation == generation
             state = await _state(session, service)
             assert state.generation == generation and state.member_count == 1

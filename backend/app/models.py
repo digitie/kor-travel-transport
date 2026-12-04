@@ -189,6 +189,13 @@ class RawApiResponse(Base):
 
 
 class HighwayTrafficSnapshot(Base):
+    """고속도로 소통 관측 이력. PostgreSQL에서는 `observed_at` 하루 범위 분할 표다(0056).
+
+    분할 부모에는 기본키가 없고(분할 표의 기본키는 분할 열을 포함해야 한다) 시간 우선 유일 키가 행을 식별한다. 수집의 갱신은
+    이 키로 한다(`id`로 갱신하면 분할마다 id 인덱스가 없어 순차 탐색이 된다). ORM 기본키 `id`는 SQLite 시험 schema와 매퍼용이다.
+    분할 만들기·보존 정리는 `app.services.highway_retention`. 분할 표(`*_legacy`, `*_pYYYYMMDD`)는 Alembic 비교에서 뺀다.
+    """
+
     __tablename__ = "highway_traffic_snapshots"
     __table_args__ = (
         # 시간 우선(0054): 한 수집이 같은 `observed_at`로 넣는 수천 행이 오른쪽 끝 leaf 몇 개에 모인다. identity 우선이면
@@ -216,14 +223,12 @@ class HighwayTrafficSnapshot(Base):
             "direction",
             postgresql_include=["speed", "free_flow_speed"],
         ),
-        Index("ix_highway_traffic_collection_run_id", "collection_run_id"),
+        # `collection_run_id` FK·인덱스는 0056에서 지웠다(출처 표시만, `collection_runs` 행은 지우지 않는다).
+        {"postgresql_partition_by": "RANGE (observed_at)"},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    collection_run_id: Mapped[int | None] = mapped_column(
-        ForeignKey("collection_runs.id", ondelete="SET NULL"),
-        nullable=True,
-    )
+    collection_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source: Mapped[str] = mapped_column(String(40))
     identity_key: Mapped[str] = mapped_column(String(240))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -262,9 +267,8 @@ class HighwayTrafficCurrent(Base):
     source: Mapped[str] = mapped_column(String(40), primary_key=True)
     scope_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     identity_key: Mapped[str] = mapped_column(String(240), primary_key=True)
-    snapshot_id: Mapped[int | None] = mapped_column(
-        ForeignKey("highway_traffic_snapshots.id", ondelete="SET NULL"), nullable=True,
-    )
+    #: 이 항목을 만든 관측 행의 id(출처 표시). 관측 이력은 분할 표라 FK가 없다(0056) — 보존 정리로 지워진 행을 가리킬 수 있다.
+    snapshot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     snapshot_order: Mapped[int] = mapped_column(Integer)
     generation: Mapped[str] = mapped_column(String(36))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
