@@ -27,6 +27,16 @@ describe("공개 유가 전용 실행", () => {
     expect(proxy(request("/api/public/fuel/places", "POST")).status).toBe(405);
     expect(proxy(request("/", "POST")).status).toBe(405);
   });
+  it("주변 유가 BFF는 POST와 OPTIONS만 허용한다", () => {
+    vi.stubEnv("TRANSPORT_UI_MODE", "fuel");
+    const path = "/api/public/fuel/nearby";
+    for (const method of ["POST", "OPTIONS"]) expect(proxy(request(path, method)).headers.get("x-middleware-next")).toBe("1");
+    for (const method of ["GET", "HEAD", "PUT"]) {
+      const response = proxy(request(path, method));
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("POST, OPTIONS");
+    }
+  });
   it("기존 관리자 실행의 로그인 전환은 유지한다", () => {
     vi.stubEnv("TRANSPORT_UI_MODE", "admin");
     const result = proxy(new NextRequest("https://transport.test/fuel"));

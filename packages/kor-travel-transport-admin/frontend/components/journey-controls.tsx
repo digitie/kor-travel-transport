@@ -79,11 +79,11 @@ export function PlaceDetails({ place, showRailTimetable = true, showHeading = tr
           renderPrices={grades => <PublicFuelPlacePrices prices={place.prices?.filter(hasFuelPrice) ?? []} controls={publicFuel} grades={grades} />} />
         : <PublicFuelPlacePrices prices={place.prices?.filter(hasFuelPrice) ?? []} controls={publicFuel} />
       : <PlacePrices place={place} />}
-    {place.kind === "fuel_station" ? <StationAddressActions station={place} /> : null}
     {place.kind === "fuel_station" ? <FuelStationPriceHistory key={`${place.source}:${place.id}`} place={place} load={load}><PlaceContact place={place} onShowMap={onShowMap} /><PlaceLocationEvidence place={place} /></FuelStationPriceHistory> : <PlaceContact place={place} onShowMap={onShowMap} />}
     {place.kind === "rail_station" && showRailTimetable ? <RailTimetables placeIds={[place.id]} /> : null}
     {place.kind !== "fuel_station" ? <PlaceLocationEvidence place={place} /> : null}
     {place.kind !== "fuel_station" ? <p className="text-xs text-text-secondary">출처 {collectionSourceLabel(place.source)} · 기준정보 반영 {dateTime(place.updated_at)}</p> : null}
+    {place.kind === "fuel_station" ? <StationAddressActions station={place} /> : null}
   </div>;
 }
 

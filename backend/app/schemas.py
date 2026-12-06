@@ -17,6 +17,44 @@ class PublicNearbyFuelRequest(BaseModel):
     product_code: FuelSearchProductCode
 
 
+class FuelViewportBounds(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    west: float = Field(ge=-180, le=180)
+    south: float = Field(ge=-90, le=90)
+    east: float = Field(ge=-180, le=180)
+    north: float = Field(ge=-90, le=90)
+
+    @model_validator(mode="after")
+    def ordered_edges(self):
+        if self.west >= self.east or self.south >= self.north:
+            raise ValueError("서쪽·남쪽 경계는 각각 동쪽·북쪽 경계보다 작아야 합니다.")
+        return self
+
+
+class PublicFuelRankingRequest(PublicNearbyFuelRequest):
+    latitude: float = Field(ge=-90, le=90, description="지도 중심의 WGS84 위도")
+    longitude: float = Field(ge=-180, le=180, description="지도 중심의 WGS84 경도")
+    offset: int = Field(default=0, ge=0, le=9223372036854775807, description="건너뛸 주유소 수. 한 페이지는 최대 100곳")
+    brands: list[Literal["SKE", "GSC", "HDO", "SOL", "ALT", "NHO", "RTX", "NCO", "SKG", "E1G", "ETC"]] = Field(default_factory=list)
+    self_only: bool = False
+    open_24h: bool = False
+    carwash: bool = False
+    maintenance: bool = False
+    cvs: bool = False
+    kpetro: bool = False
+    near_min: Literal[10, 20, 30, 50, 70, 100, 150, 200] | None = Field(
+        default=None, description="선택 범위·상표·시설 조건을 만족하는 유종 최저가에 더할 금액(원)")
+
+
+class PublicFuelRadiusRequest(PublicFuelRankingRequest):
+    search_area: Literal["radius_5km"]
+
+
+class PublicFuelViewportRequest(PublicFuelRankingRequest):
+    search_area: Literal["viewport"]
+    bounds: FuelViewportBounds
+
+
 class NearbyFuelQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, hide_input_in_errors=True)
     latitude: float = Field(ge=-90, le=90, description="호출자가 제공하는 WGS84 위도")
@@ -119,6 +157,19 @@ class FuelRankedSearchProduct(FuelSearchProduct):
 class FuelRankedSearchResponse(FuelSearchResponse):
     products: list[FuelRankedSearchProduct]
     sort_by: Literal["price", "distance"] = "price"
+
+
+class PublicFuelPageProduct(BaseModel):
+    product_code: FuelSearchProductCode
+    product_name: str
+    station_count: int | None = Field(ge=0, description="필터 적용 후 전체 주유소 수. 공개 세대가 없으면 null")
+    ranked_stations: list[FuelSearchStation] = Field(max_length=100)
+
+
+class PublicFuelPageResponse(BaseModel):
+    search_area: Literal["radius_5km", "viewport"]
+    collection: FuelSearchCollection
+    products: list[PublicFuelPageProduct]
 
 
 class PublicParkingHours(BaseModel):

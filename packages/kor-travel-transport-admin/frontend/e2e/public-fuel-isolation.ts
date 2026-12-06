@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { FUEL_PRODUCT_LABELS } from "../lib/transport-presentation";
 import { MAP_FALLBACK_IMAGE } from "../lib/map-fallback";
 
 const TILE = Buffer.from(MAP_FALLBACK_IMAGE.split(",")[1], "base64");
@@ -17,4 +18,11 @@ export async function isolatePublicFuel(page: Page) {
   await page.route("https://api.vworld.kr/req/wmts/**", (route) => route.fulfill({
     contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: TILE,
   }));
+  await page.route("**/api/public/fuel/nearby", route => {
+    const { search_area, product_code } = route.request().postDataJSON();
+    return route.fulfill({ json: {
+      search_area, collection: { status: "ready", stale: false },
+      products: [{ product_code, product_name: FUEL_PRODUCT_LABELS[product_code], station_count: 0, ranked_stations: [] }],
+    } });
+  });
 }
