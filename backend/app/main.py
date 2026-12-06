@@ -119,6 +119,7 @@ from app.schemas import (
     FlightStatusResponse,
     FuelPriceStatistics,
     FuelRankedSearchResponse,
+    FuelSearchResponse,
     PublicNearbyFuelRequest,
     PublicFuelPageResponse,
     PublicFuelRadiusRequest,
@@ -1269,7 +1270,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         response: Response,
         session: AsyncSession = Depends(get_db),
-    ) -> FuelRankedSearchResponse | PublicFuelPageResponse:
+    ) -> FuelSearchResponse | PublicFuelPageResponse:
         """지정 유종을 가격, 지도 중심과의 반올림 전 직선거리, 주유소 키 순으로 정렬한다.
         좌표와 조건은 JSON 본문으로 받는다. search_area 생략 시 기존 10km 반경 상위 10곳을 반환한다.
         radius_5km는 반경 5km, viewport는 bounds 안을 검색한다. station_count는 필터 적용 후 전체 개수이며

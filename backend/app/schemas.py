@@ -163,6 +163,8 @@ class PublicFuelPageProduct(BaseModel):
     product_code: FuelSearchProductCode
     product_name: str
     station_count: int | None = Field(ge=0, description="필터 적용 후 전체 주유소 수. 공개 세대가 없으면 null")
+    cohort_revision: str | None = Field(description="브랜드·시설 조건에 맞는 전체 주유소 키의 지문. "
+                                        "해당 조건이나 공개 세대가 없으면 null. 페이지 간 generated_at과 함께 비교한다.")
     ranked_stations: list[FuelSearchStation] = Field(max_length=100)
 
 

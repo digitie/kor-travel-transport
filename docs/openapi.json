@@ -10250,6 +10250,18 @@
       },
       "PublicFuelPageProduct": {
         "properties": {
+          "cohort_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "브랜드·시설 조건에 맞는 전체 주유소 키의 지문. 해당 조건이나 공개 세대가 없으면 null. 페이지 간 generated_at과 함께 비교한다.",
+            "title": "Cohort Revision"
+          },
           "product_code": {
             "enum": [
               "B027",
@@ -10291,6 +10303,7 @@
           "product_code",
           "product_name",
           "station_count",
+          "cohort_revision",
           "ranked_stations"
         ],
         "title": "PublicFuelPageProduct",

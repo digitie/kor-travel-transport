@@ -1,5 +1,5 @@
 """공개 유가 순위의 단일 유종 페이지. 같은 모집단에서 전체 개수와 현재 페이지를 읽는다."""
-from sqlalchemy import String, cast, func, select, true
+from sqlalchemy import String, cast, func, literal, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FuelStation, FuelStatisticsPoint
@@ -36,20 +36,29 @@ def fuel_page_statement(generated_at, query: PublicFuelRadiusRequest | PublicFue
     def order(rows):
         return rows.c.price, rows.c.distance_m, rows.c.station_key
 
-    total = select(func.count().label("station_count")).select_from(eligible).cte("total")
+    # 가격 세대가 같아도 주유소 시설·상표가 바뀌면 페이지 경계가 달라진다.
+    # 순서가 고정된 숫자 키 문자열을 합쳐 전체 개수와 같은 집계에서 지문을 만든다.
+    population = eligible
+    revision = literal(None, type_=String)
+    if conditions:
+        population = select(eligible.c.station_key).order_by(eligible.c.station_key).subquery()
+        keys = func.aggregate_strings(population.c.station_key, ",")
+        revision = func.md5(func.coalesce(keys, ""))
+    total = select(func.count().label("station_count"), revision.label("cohort_revision")).select_from(population).cte("total")
     page = select(eligible).order_by(*order(eligible)).limit(100).offset(query.offset).cte("page")
     # 마지막 페이지를 넘긴 경우에도 전체 개수 한 행을 보존한다.
     return select(total, page).select_from(total.outerjoin(page, true())).order_by(*order(page))
 
 
-async def public_fuel_page(session: AsyncSession, query: PublicFuelRadiusRequest | PublicFuelViewportRequest):
+async def public_fuel_page(session: AsyncSession, query: PublicFuelRadiusRequest | PublicFuelViewportRequest) -> PublicFuelPageResponse:
     metadata = await collection_metadata(session)
     product = PublicFuelPageProduct(product_code=query.product_code, product_name=PRODUCT_NAMES[query.product_code],
-                                    station_count=None, ranked_stations=[])
+                                    station_count=None, cohort_revision=None, ranked_stations=[])
     if metadata.generated_at is not None:
         rows = (await session.execute(fuel_page_statement(metadata.generated_at, query))).mappings()
         for row in rows:
             product.station_count = row["station_count"]
+            product.cohort_revision = row["cohort_revision"]
             if row["station_key"] is not None:
                 product.ranked_stations.append(FuelSearchStation(**{**row, "distance_m": round(row["distance_m"], 2)}))
     return PublicFuelPageResponse(search_area=query.search_area, collection=metadata, products=[product])

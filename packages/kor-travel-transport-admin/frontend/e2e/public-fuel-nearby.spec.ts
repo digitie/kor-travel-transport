@@ -91,6 +91,18 @@ async function camera(page: Page) {
   });
 }
 
+// MapLibre의 실제 캔버스 크기로 긴 축의 반폭을 맞춘다(512px 기준 Mercator 월드).
+async function moveMap(page: Page, edgeMeters: number) {
+  return canvasOf(page).evaluate((el, meters) => {
+    const map = (el as MapElement)._maplibreMap;
+    const { width, height } = el.getBoundingClientRect();
+    const center: [number, number] = [126.9812345, 37.5567891];
+    const zoom = Math.log2(40075017 * Math.cos(center[1] * Math.PI / 180) * Math.max(width, height) / (512 * 2 * meters));
+    map.jumpTo({ center, zoom });
+    return map.getCenter().distanceTo(map.getBounds().getNorthEast());
+  }, edgeMeters);
+}
+
 test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지막 결과도 원래 상세 맨 아래에서 주소를 공유한다", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const queries = await setup(page);
@@ -161,14 +173,7 @@ for (const width of [390, 1440]) {
     await list.getByRole("button", { name: "목록 펼치기" }).click();
     await expect(rankRows(page)).toHaveCount(100);
     expect(await camera(page)).toMatchObject({ latitude: initial.latitude, longitude: initial.longitude, zoom: initial.zoom });
-    // 세로/가로 중 긴 쪽의 중심→변 거리는 약 6km, 짧은 쪽은 5km 미만이 되게 실제 지도를 이동한다.
-    await canvasOf(page).evaluate(el => {
-      const map = (el as MapElement)._maplibreMap;
-      const { width, height } = el.getBoundingClientRect();
-      const center: [number, number] = [126.9812345, 37.5567891];
-      const zoom = Math.log2(40075017 * Math.cos(center[1] * Math.PI / 180) * Math.max(width, height) / (512 * 12000));
-      map.jumpTo({ center, zoom });
-    });
+    await moveMap(page, 6000);
     await expect(rankRows(page)).toHaveCount(13);
     const moved = await camera(page);
     const latest = queries.at(-1)!;
@@ -180,6 +185,11 @@ for (const width of [390, 1440]) {
     }
     await expect(list).toContainText("13곳");
     await expect(rankRows(page).first()).toContainText(stations.at(-13)!.name);
+    // 모서리는 5km 밖이어도 모든 변의 중점이 5km 안이면 반경으로 돌아가야 한다.
+    expect(await moveMap(page, 4950)).toBeGreaterThan(5000);
+    await expect(rankRows(page)).toHaveCount(100);
+    expect(queries.at(-1)).toMatchObject({ search_area: "radius_5km", offset: 0 });
+    expect(queries.at(-1)).not.toHaveProperty("bounds");
     await expect(canvasOf(page)).toHaveCount(1);
     await expect(page.locator("html")).not.toHaveAttribute("data-location-requested", "true");
   });
@@ -202,6 +212,11 @@ test("지도 유종·조건을 그대로 순위 요청에 보내고 새 필터�
   await menu.getByRole("checkbox", { name: "경유", exact: true }).check();
   await expect.poll(() => queries.at(-1)).not.toHaveProperty("near_min");
   await page.keyboard.press("Escape");
+  const product = listOf(page).getByRole("combobox", { name: "정렬 기준 유종" });
+  await expect(product.locator("option")).toHaveText(["휘발유", "경유"]);
+  await product.selectOption("D047");
+  await expect.poll(() => queries.at(-1)).toMatchObject({ ...flags, product_code: "D047", offset: 0 });
+  expect(queries.at(-1)).not.toHaveProperty("near_min");
   await expect(rankRows(page)).toHaveCount(2);
   await expect(rankRows(page).first()).toContainText(stations.at(-2)!.name);
 });

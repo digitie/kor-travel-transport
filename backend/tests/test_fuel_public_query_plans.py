@@ -79,11 +79,12 @@ async def _seed_stale(session, stamp: datetime) -> datetime:
     return current
 
 
-async def _plan(session, statement) -> dict:
+async def _plan(session, statement, *, analyze=False) -> dict:
     compiled = statement.compile(dialect=session.bind.dialect, compile_kwargs={"render_postcompile": True})
     params = tuple(compiled.params[name] for name in compiled.positiontup)
     connection = await session.connection()
-    rows = (await connection.exec_driver_sql(f"EXPLAIN (FORMAT JSON) {compiled}", params)).scalar_one()
+    options = "ANALYZE, FORMAT JSON" if analyze else "FORMAT JSON"
+    rows = (await connection.exec_driver_sql(f"EXPLAIN ({options}) {compiled}", params)).scalar_one()
     return (json.loads(rows) if isinstance(rows, str) else rows)[0]["Plan"]
 
 
@@ -169,7 +170,7 @@ def test_filtered_public_statements_use_station_primary_key_under_stale_statisti
                 "viewport ranking": fuel_page_statement(current, PublicFuelViewportRequest(
                     latitude=36, longitude=127.5, product_code="B027", search_area="viewport",
                     bounds=FuelViewportBounds(west=BOUNDS[0], south=BOUNDS[1], east=BOUNDS[2], north=BOUNDS[3]),
-                    brands=list(FILTERS.brands), self_only=True, near_min=50, offset=100)),
+                    brands=list(FILTERS.brands), self_only=True, near_min=200, offset=100)),
                 "viewport_sigungu filtered": viewport_sigungu_statement(current, BOUNDS, ["B027", "D047"], None, 40, FILTERS),
                 "viewport_sigungu": viewport_sigungu_statement(current, BOUNDS, ["B027", "D047"], None, 40, None),
                 "distribution price index": _published_points(current, "B027", FILTERS).with_only_columns(
@@ -184,10 +185,11 @@ def test_filtered_public_statements_use_station_primary_key_under_stale_statisti
                     FuelStation.sido_value, func.count()).where(*FILTERS.station_conditions()).group_by(FuelStation.sido_value),
             }
             for name, statement in statements.items():
-                plan = await _plan(session, statement)
+                plan = await _plan(session, statement, analyze=name == "viewport ranking")
                 assert not _rescanned_station_scans(plan), (name, json.dumps(plan)[:2000])
                 assert not _pkey_skip_scans(plan), (name, _pkey_skip_scans(plan))
                 if name == "viewport ranking":
+                    assert plan["Actual Rows"] == 100
                     assert all(node["Node Type"] != "Seq Scan" for node in _nodes(plan)
                                if node.get("Relation Name") == "fuel_statistics_points"), name
                 if name.startswith(("viewport_sigungu", "distribution")):

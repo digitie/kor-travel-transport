@@ -29,7 +29,7 @@ export type NearbyStation = z.infer<typeof stationSchema>;
 const responseSchema = z.object({
   collection: z.object({ status: z.enum(["ready", "unavailable"]), stale: z.boolean(), generated_at: z.string().nullish() }),
   products: z.array(z.object({
-    product_code: z.string(), station_count: z.number().int().nonnegative().nullable(),
+    product_code: z.string(), cohort_revision: z.string().nullish(), station_count: z.number().int().nonnegative().nullable(),
     ranked_stations: z.array(stationSchema).max(100),
   })),
 });
@@ -59,5 +59,8 @@ export async function loadFuelRanking(
   if (response.collection.status !== "ready" || group?.station_count == null) {
     throw new Error("주유소 가격 정보를 아직 사용할 수 없습니다.");
   }
-  return { stations: group.ranked_stations, total: group.station_count, scope, stale: response.collection.stale, generation: response.collection.generated_at ?? null };
+  return {
+    stations: group.ranked_stations, total: group.station_count, scope, stale: response.collection.stale,
+    generation: response.collection.generated_at ?? null, cohortRevision: group.cohort_revision ?? null,
+  };
 }

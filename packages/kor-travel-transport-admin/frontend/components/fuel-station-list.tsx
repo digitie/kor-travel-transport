@@ -31,7 +31,7 @@ function useRankedStations(query: Query | null) {
       try {
         const result = await loadFuelRanking(query.viewport, query.product, offset, controller.signal, query.filters);
         if (controller.signal.aborted) return;
-        if (previous && previous.generation !== result.generation) {
+        if (previous && (previous.generation !== result.generation || previous.cohortRevision !== result.cohortRevision)) {
           setPage({ query, offset: 0 });
           return;
         }

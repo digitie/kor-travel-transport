@@ -19,13 +19,13 @@ it.each([narrow, wide])("10곳을 초과하는 결과와 전체 건수를 유지
   const rows = Array.from({ length: 16 }, (_, i) => ({ ...row, station_key: String(i + 101) }));
   const fetchMock = vi.fn().mockResolvedValue(Response.json({
     collection: { status: "ready", stale: false, generated_at: "2026-12-07T01:00:00Z" },
-    products: [{ product_code: "B027", ranked_stations: rows, station_count: 116 }],
+    products: [{ product_code: "B027", ranked_stations: rows, station_count: 116, cohort_revision: "revision-a" }],
   }));
   vi.stubGlobal("fetch", fetchMock);
   const signal = new AbortController().signal;
   const result = await loadFuelRanking(viewport, "B027", 100, signal, { brands: ["SKE"], carwash: true, near_min: 20 });
   const scope = fuelRankingScope(viewport);
-  expect(result).toEqual({ stations: rows, total: 116, scope, stale: false, generation: "2026-12-07T01:00:00Z" });
+  expect(result).toEqual({ stations: rows, total: 116, scope, stale: false, cohortRevision: "revision-a", generation: "2026-12-07T01:00:00Z" });
   const [url, options] = fetchMock.mock.calls[0];
   expect(url).toBe("/api/public/fuel/nearby");
   expect(options).toMatchObject({ method: "POST", signal, cache: "no-store", credentials: "omit" });

@@ -3,6 +3,7 @@ import math
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import update
 
 from app.models import FuelStation, FuelStatisticsPoint, FuelStatisticsState
 from app.services.fuel_station_filters import FLAG_COLUMNS, OPINET
@@ -106,7 +107,44 @@ def test_near_min_follows_station_and_area_filters(client, body):
     result = group(client, {**filtered, "brands": ["ALT", "ETC"]})
     assert result["station_count"] == 3
     assert [s["station_key"] for s in result["ranked_stations"]] == ["1", "6", "2"]
-    assert group(client, {**filtered, "brands": ["SOL"]})["station_count"] == 0
+    empty = group(client, {**filtered, "brands": ["SOL"]})
+    assert empty["station_count"] == 0 and isinstance(empty["cohort_revision"], str)
+
+
+def test_filtered_cohort_detects_equal_count_swap_across_pages(client):
+    stamp = datetime.now(UTC)
+    rows = []
+    for key in range(1, 121):
+        rows.extend((point(stamp, key, 1400 + key), FuelStation(
+            id=key, source=OPINET, identity_key=str(key), name=str(key), is_self=key != 1,
+            query_level="sigungu", source_kinds=[], sido_value="", sido_name="", sigungu_value="", sigungu_name="",
+            first_seen_at=stamp, last_seen_at=stamp,
+        )))
+    publish(client, stamp, rows)
+    query = {**VIEWPORT, "self_only": True}
+    first = group(client, query)
+    assert first["ranked_stations"][-1]["station_key"] == "101"
+    revision = first["cohort_revision"]
+    assert isinstance(revision, str) and revision
+    assert group(client, {**query, "offset": 200})["cohort_revision"] == revision
+    assert group(client, {**VIEWPORT, "near_min": 20})["cohort_revision"] is None
+
+    async def swap_members():
+        async with client.app.state.session_factory.begin() as session:
+            await session.execute(update(FuelStation).where(FuelStation.id.in_([1, 120])).values(
+                is_self=(FuelStation.id == 1)))
+    client.portal.call(swap_members)
+
+    response = client.post(PATH, json={**query, "offset": 100}).json()
+    assert datetime.fromisoformat(response["collection"]["generated_at"]) == stamp
+    second, = response["products"]
+    assert first["station_count"] == second["station_count"] == 119
+    assert second["ranked_stations"][0]["station_key"] == "101"
+    assert second["cohort_revision"] != revision
+    restarted = group(client, query)
+    assert restarted["cohort_revision"] == second["cohort_revision"]
+    keys = [row["station_key"] for row in restarted["ranked_stations"] + second["ranked_stations"]]
+    assert keys == [str(i) for i in range(1, 120)]
 
 
 @pytest.mark.parametrize("code", ["B027", "B034", "D047", "K015", "C004"])
@@ -114,6 +152,7 @@ def test_unpublished_page_distinct_from_empty(client, code):
     body = {**VIEWPORT, "product_code": code}
     result = client.post(PATH, json=body).json()
     assert result["collection"]["status"] == "unavailable"
+    assert result["products"][0]["cohort_revision"] is None
     assert result["products"][0]["station_count"] is None and result["products"][0]["ranked_stations"] == []
     publish(client, datetime.now(UTC), [])
     product = group(client, body)
