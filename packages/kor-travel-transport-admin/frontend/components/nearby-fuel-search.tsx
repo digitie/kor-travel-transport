@@ -73,22 +73,22 @@ function NearbyPosition({ product }: { product: string }) {
   const [position, setPosition] = useState<Position>();
   const [message, setMessage] = useState("");
   useEffect(() => {
-    let active = true;
-    const timeout = setTimeout(() => { if (active) setMessage(LOCATE_MESSAGES.timeout); }, LOCATE_WATCHDOG_MS);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => { if (!controller.signal.aborted) setMessage(LOCATE_MESSAGES.timeout); }, LOCATE_WATCHDOG_MS);
     async function locate() {
       if (window.isSecureContext === false) throw "insecure";
       if (!navigator.geolocation) throw "unsupported";
       const { coords: { longitude, latitude } } = await requestUserPosition(navigator.geolocation, [
         { enableHighAccuracy: true, maximumAge: 0, timeout: 12_000 },
         { enableHighAccuracy: false, maximumAge: 15_000, timeout: 8_000 },
-      ]);
+      ], controller.signal);
       if (!(longitude >= 124 && longitude <= 132 && latitude >= 32 && latitude <= 39.5)) throw "outside";
-      if (active) setPosition([longitude, latitude]);
+      if (!controller.signal.aborted) setPosition([longitude, latitude]);
     }
     locate().catch(reason => {
-      if (active) setMessage(LOCATE_MESSAGES[isLocateFailure(reason) ? reason : "unavailable"]);
+      if (!controller.signal.aborted) setMessage(LOCATE_MESSAGES[isLocateFailure(reason) ? reason : "unavailable"]);
     }).finally(() => clearTimeout(timeout));
-    return () => { active = false; clearTimeout(timeout); };
+    return () => { controller.abort(); clearTimeout(timeout); };
   }, []);
   if (!position) return <p role="status" className="p-4">{message || "내 위치를 확인하는 중입니다…"}</p>;
   return <NearbyResults key={product} product={product} origin={position} />;
@@ -99,6 +99,13 @@ export function NearbyFuelSearch({ initialProduct, onClose }: { initialProduct: 
   const [search, setSearch] = useState(0);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { closeButton.current?.focus(); }, []);
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) onClose();
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [onClose]);
   return <section className="nearby-fuel-search" aria-label="주변 최저가 찾기">
     <header className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
       <h1 className="font-semibold">내 위치 10km 최저가</h1>

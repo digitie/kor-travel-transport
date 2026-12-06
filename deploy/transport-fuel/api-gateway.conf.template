@@ -3,11 +3,10 @@ map $http_origin $fuel_cors_origin {
     default "";
     "https://fuel.digitie.mywire.org" "https://fuel.digitie.mywire.org";
 }
-map $request_method $fuel_read_method {
+map "$request_method:$uri" $fuel_read_method {
     default 0;
-    GET 1;
-    HEAD 1;
-    OPTIONS 1;
+    ~^(GET|HEAD|OPTIONS): 1;
+    "POST:/v1/transport/fuel/nearby" 1;
 }
 map "$request_method:$http_origin:$http_access_control_request_method" $fuel_preflight {
     default 0;
@@ -15,6 +14,17 @@ map "$request_method:$http_origin:$http_access_control_request_method" $fuel_pre
     "OPTIONS:https://fuel.digitie.mywire.org:HEAD" 1;
     ~^OPTIONS: 2;
 }
+map "$request_method:$http_origin:$http_access_control_request_method" $fuel_nearby_preflight {
+    default 0;
+    "OPTIONS:https://fuel.digitie.mywire.org:POST" 1;
+    ~^OPTIONS: 2;
+}
+map $uri $fuel_cors_methods {
+    default "GET, HEAD, OPTIONS";
+    /v1/transport/fuel/nearby "POST, OPTIONS";
+}
+# 주변 검색은 BFF와 직접 호출을 합산한다. 지도·추이와 별도 zone이다.
+limit_conn_zone $server_port zone=fuel_nearby:1m;
 # places 한 번의 개수 상한. 공개 UI는 종류당 300·합계 900 이하만 요청한다(transport-map.tsx).
 # $arg_limit은 첫 값(이름 대소문자 무시, 디코드 없음)이고 Starlette는 마지막 값을 쓰므로, 판정한 값을
 # upstream query 끝에 다시 붙여 backend가 실제로 쓰는 값을 고정한다(반복·인코딩 이름 우회 차단).
@@ -70,7 +80,7 @@ server {
     if ($fuel_read_method = 0) { return 405; }
 
     add_header Access-Control-Allow-Origin $fuel_cors_origin always;
-    add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+    add_header Access-Control-Allow-Methods $fuel_cors_methods always;
     add_header Access-Control-Allow-Headers "Accept, If-None-Match, Content-Type" always;
     # X-Limit-Applied: places 200에 backend가 붙이는 실제 적용 limit(아래 판정 값). gateway는 만들지 않고 통과만 시킨다.
     add_header Access-Control-Expose-Headers "ETag, Retry-After, X-Limit-Applied" always;
@@ -154,7 +164,7 @@ server {
     location @fuel_places_busy {
         default_type application/problem+json;
         add_header Access-Control-Allow-Origin $fuel_cors_origin always;
-        add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+        add_header Access-Control-Allow-Methods $fuel_cors_methods always;
         add_header Access-Control-Allow-Headers "Accept, If-None-Match, Content-Type" always;
         add_header Access-Control-Expose-Headers "ETag, Retry-After, X-Limit-Applied" always;
         add_header Vary "Origin" always;
@@ -189,7 +199,7 @@ server {
     location @fuel_history_busy {
         default_type application/problem+json;
         add_header Access-Control-Allow-Origin $fuel_cors_origin always;
-        add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+        add_header Access-Control-Allow-Methods $fuel_cors_methods always;
         add_header Access-Control-Allow-Headers "Accept, If-None-Match, Content-Type" always;
         add_header Access-Control-Expose-Headers "ETag, Retry-After, X-Limit-Applied" always;
         add_header Vary "Origin" always;
@@ -197,7 +207,36 @@ server {
         return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"유가 추이 조회가 혼잡합니다. 잠시 후 다시 시도하세요.","instance":"/v1/transport/fuel/statistics/history"}';
     }
 
-    location ~ ^/v1/transport/fuel/(stations|statistics|price-distribution|area-catalog|nearby|stations/[1-9][0-9]*/price-history)$ {
+    location = /v1/transport/fuel/nearby {
+        if ($fuel_nearby_preflight = 2) { return 403; }
+        if ($fuel_nearby_preflight = 1) { return 204; }
+        if ($request_method != POST) { return 405; }
+        # 이전 GET·query 호출의 좌표가 upstream access log에 닿지 않게 한다.
+        if ($args != "") { return 400; }
+        client_max_body_size 1k;
+        client_body_buffer_size 1k;
+        proxy_method POST;
+        proxy_pass http://127.0.0.1:12302/v1/transport/fuel/nearby;
+        proxy_max_temp_file_size 0;
+        send_timeout 10s;
+        limit_conn fuel_nearby 2;
+        limit_conn_status 429;
+        limit_conn_log_level warn;
+        error_page 429 = @fuel_nearby_busy;
+    }
+
+    location @fuel_nearby_busy {
+        default_type application/problem+json;
+        add_header Access-Control-Allow-Origin $fuel_cors_origin always;
+        add_header Access-Control-Allow-Methods $fuel_cors_methods always;
+        add_header Access-Control-Allow-Headers "Accept, If-None-Match, Content-Type" always;
+        add_header Access-Control-Expose-Headers "ETag, Retry-After, X-Limit-Applied" always;
+        add_header Vary "Origin" always;
+        add_header Retry-After 2 always;
+        return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"주변 유가 조회가 혼잡합니다. 잠시 후 다시 시도하세요.","instance":"/v1/transport/fuel/nearby"}';
+    }
+
+    location ~ ^/v1/transport/fuel/(stations|statistics|price-distribution|area-catalog|stations/[1-9][0-9]*/price-history)$ {
         if ($fuel_preflight = 2) { return 403; }
         if ($fuel_preflight = 1) { return 204; }
         proxy_pass http://127.0.0.1:12302;

@@ -60,13 +60,13 @@ def test_gateway_uses_fixed_fuel_alias_and_rejects_other_readers_and_credentials
     assert "proxy_hide_header Set-Cookie;" in text
     assert "location / { return 404; }" in text
     assert "if ($fuel_read_method = 0) { return 405; }" in text
-    assert text.count("proxy_pass ") == 4
+    assert text.count("proxy_pass ") == 5
     assert "stations/[1-9][0-9]*/price-history" in text
     assert "|price-distribution|" in text
     assert "|statistics|price-distribution|" in text
     # 장기 추이는 동시 상한이 있는 정확 일치 location이다(정규식에서 뺐다).
     assert "location = /v1/transport/fuel/statistics/history {" in text and "statistics/history|" not in text
-    assert "|nearby|" in text
+    assert "|nearby|" not in text
     assert "|area-catalog|" in text
     assert "regions" not in text and "/mcp" not in text and "/exports/" not in text
     assert "$arg_zoom" not in text and "zoom=" not in text
@@ -94,3 +94,15 @@ def test_fuel_gateway_image_has_no_python_or_migration_role():
     assert "org.opencontainers.image.revision=$RELEASE_SHA" in text
     assert "COPY --chmod=0644 deploy/transport-fuel/api-gateway.conf.template" in text
     assert "RUN " not in text and "uvicorn" not in text and "alembic" not in text
+
+
+def test_nearby_gateway_accepts_only_the_bounded_body_reader():
+    text = (ROOT / "deploy/transport-fuel/api-gateway.conf.template").read_text()
+    assert '"POST:/v1/transport/fuel/nearby" 1;' in text
+    block = text.split("location = /v1/transport/fuel/nearby {", 1)[1].split("\n    }", 1)[0]
+    for directive in ('if ($request_method != POST) { return 405; }', 'if ($args != "") { return 400; }',
+                      'client_max_body_size 1k;', 'proxy_method POST;', 'limit_conn fuel_nearby 2;',
+                      'limit_conn_status 429;', 'error_page 429 = @fuel_nearby_busy;',
+                      'proxy_pass http://127.0.0.1:12302/v1/transport/fuel/nearby;'):
+        assert directive in block
+    assert "limit_conn_zone $server_port zone=fuel_nearby:1m;" in text

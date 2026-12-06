@@ -10,6 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraint
 FuelSearchProductCode = Literal["B027", "B034", "D047", "C004", "K015"]
 
 
+class PublicNearbyFuelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    latitude: float = Field(ge=-90, le=90, description="사용자 위치의 WGS84 위도")
+    longitude: float = Field(ge=-180, le=180, description="사용자 위치의 WGS84 경도")
+    product_code: FuelSearchProductCode
+
+
 class NearbyFuelQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, hide_input_in_errors=True)
     latitude: float = Field(ge=-90, le=90, description="호출자가 제공하는 WGS84 위도")

@@ -30,10 +30,11 @@ const TIMEOUT = 3;
 
 /** 단계별로 위치를 요청한다. 권한 거부는 즉시 끝내고, 그 밖의 실패는 다음 단계로 넘긴다. */
 export function requestUserPosition(
-  geolocation: Geolocation, attempts: readonly PositionOptions[] = LOCATE_ATTEMPTS,
+  geolocation: Geolocation, attempts: readonly PositionOptions[] = LOCATE_ATTEMPTS, signal?: AbortSignal,
 ): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
     const attempt = (index: number) => {
+      if (signal?.aborted) { reject(signal.reason); return; }
       const onError = (error: Partial<GeolocationPositionError> | undefined) => {
         const code = error?.code;
         if (code === PERMISSION_DENIED) { reject("denied" satisfies LocateFailure); return; }

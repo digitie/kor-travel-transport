@@ -234,6 +234,13 @@ location(Map)과 backend 직접(loopback 12302, 관리 BFF·측정 스크립트)
 
     상한은 places location에만 있어 stations·statistics 등 다른 경로는 막히지 않는다. backend의 429·504는
     가로채지 않고 그대로 전달한다(`ust=429`·`ust=504`).
+- 공개 주변 유가 검색은 12307의 정확한 경로 `POST /v1/transport/fuel/nearby`로 호출한다. WGS84 위도·경도와 유종 하나를
+  JSON 본문(예: `{"latitude":37.5,"longitude":127,"product_code":"B027"}`, 최대 1 KiB)에 담는다. 좌표가 URL에 들어가면
+  Uvicorn 요청 줄에 기록될 수 있어 gateway는 GET·HEAD를 405, query가 붙은 POST를 400으로 거절한다. 허용 출처의 POST
+  preflight만 204다. backend는 추가 필드를 422로 거절한다. 지도 필터와 관계없이 공개 세대에서 직선거리 10,000m 이내
+  전체를 가격·반올림 전 거리·키순으로 정렬해 최대 10곳을 `products[0].ranked_stations`에 반환한다.
+  12307은 `fuel_nearby` zone으로 BFF와 직접 호출을 합해 2건, backend는 프로세스마다 직접 호출을 포함해 2건을 받는다.
+  초과 시 대기 없이 429 problem+json과 `Retry-After: 2`를 반환한다. gateway 거절은 `uct=- ust=-`, backend 거절은 `ust=429`다.
 - 장기 유가 추이(`/v1/transport/fuel/statistics/history`, 2026-11-27)는 두 공개 gateway에서 정확 일치 location이다.
   - 응답은 유종당 최대 400점(점 하나 약 230 bytes)이라 1년·모든 유종(약 1,825점)이 비압축 약 0.42MB, 상한 5유종×400점이 약 0.46MB다.
     `proxy_buffers 8 32k`(요청당 최대 256KiB)·`proxy_max_temp_file_size 0`·`send_timeout 10s`로 임시 파일 없이 나머지는
@@ -287,6 +294,8 @@ template에서 port 변수만 바꾼 문자열과 같은지 먼저 본다(다르
   BFF 몫까지 채우면 17번째 BFF 429, 그동안 stations 200. 멈춘 직접 호출은 `send_timeout` 뒤 끊겨 8~16초 안에 자리가 풀린다.
   backend 429는 그대로 전달(`ust=429`), gateway 429 줄은 `uct=- ust=-`, error log에 두 zone의 `[warn] limiting connections`.
   64MiB 한도에서 OOM 없음(memory.peak 출력).
+- 주변 유가 검색은 JSON 본문과 query 없는 POST를 upstream에서 확인한다. GET·HEAD, query가 있는 POST와 1 KiB 초과 요청은
+  upstream 호출 없이 끝난다. BFF·직접 동시 3건 중 2건은 200, 1건은 429이고 로그에서 시험 좌표가 검출되지 않아야 한다.
 - 장기 유가 추이: path·query 그대로 전달, 공개 표지·Server-Timing 숨김, 0.47MB 본문(12301 identity, 12307 identity·gzip).
   12301 동시 3건 → 200 2건·429 1건(`Retry-After: 2`, problem+json), 몫이 찬 동안 stations·export 200. 12307 preflight 204/403,
   HEAD는 upstream이 GET으로 받음, If-None-Match 304가 gzip 요청에도 ETag·CORS와 함께 전달, BFF·직접 호출을 섞은 동시 5건 →
