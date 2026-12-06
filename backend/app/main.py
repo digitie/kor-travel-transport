@@ -67,6 +67,7 @@ from app.services.fuel_price_history import build_fuel_price_history_router
 from app.services.export_price_history import document_history_retry_after
 from app.services.fuel_price_distribution import build_fuel_price_distribution_router, viewport_sigungu
 from app.services.fuel_center_sigungu import center_sigungu
+from app.services.fuel_search import begin_fuel_search, nearby_fuel
 from app.services.fuel_area_catalog import build_fuel_area_catalog_router
 from app.services.fuel_station_filters import FuelStationFilters, fuel_station_filter_params, resolve_price_ceiling
 from app.services.fuel_manual_refresh import build_fuel_manual_refresh_router
@@ -116,6 +117,10 @@ from app.schemas import (
     FerryStoredTimetableResponse,
     FlightStatusResponse,
     FuelPriceStatistics,
+    FuelRankedSearchResponse,
+    FuelSearchProductCode,
+    FuelSearchResponse,
+    NearbyFuelQuery,
     FuelStationItem,
     FuelStationResponse,
     HealthResponse,
@@ -1247,6 +1252,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for row in rows
             ],
         )
+
+    @router.get("/transport/fuel/nearby", response_model=FuelRankedSearchResponse)
+    async def transport_nearby_fuel(
+        request: Request,
+        product_code: FuelSearchProductCode,
+        latitude: float = Query(ge=-90, le=90),
+        longitude: float = Query(ge=-180, le=180),
+        session: AsyncSession = Depends(get_db),
+    ) -> FuelSearchResponse:
+        """오피넷 공개 세대에서 지정 유종의 직선거리 10km 이내 주유소를 검색한다.
+        가격, 반올림 전 거리, 주유소 키 순으로 최대 10곳을 반환한다. 통계는 반경 전체 기준이다.
+        """
+        if len(request.query_params.getlist("product_code")) != 1:
+            raise HTTPException(status_code=422, detail="유종을 하나만 지정하세요.")
+        query = NearbyFuelQuery(latitude=latitude, longitude=longitude, product_codes=[product_code],
+                                radius_m=10_000, limit_per_product=10)
+        await begin_fuel_search(session)
+        return await nearby_fuel(session, query, ranked=True)
 
     @router.get("/transport/fuel/stations", response_model=FuelStationResponse)
     async def transport_fuel_stations(

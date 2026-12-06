@@ -553,6 +553,12 @@ def probe_fuel(gw: Gateway) -> None:
     check_listener(gw, [places, "/v1/transport/fuel/stations", "/v1/transport/fuel/statistics", HISTORY])
     check_server_timing(gw, hidden=["/health", places, "/v1/transport/fuel/stations", HISTORY], kept=[])
 
+    nearby = "/v1/transport/fuel/nearby"
+    query = "latitude=37.5&longitude=127.0&product_code=B027"
+    status, _, _, seen = upstream_after(gw.port, f"{nearby}?{query}")
+    check("fuel: 주변 유가 좌표와 단일 유종 전달", status == 200 and seen is not None
+          and seen["path"] == nearby and seen["query"] == query, (status, seen))
+
     # 장기 유가 추이: preflight·HEAD·CORS·큰 본문·두 몫. places 몫과 서로 막지 않는다.
     origin_history = [("Origin", FUEL_ORIGIN)]
     status, headers, _, seen = upstream_after(gw.port, HISTORY + "?scope=sido&scope_key=11", origin_history)

@@ -11,7 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { publicFuelGet } from "@/lib/public-fuel";
 import { dateTime } from "@/lib/journey";
-import { stationMapLinks, stationShareUrl, stationAppShare, type FuelStationLinkTarget } from "@/lib/fuel-station-links";
+import { StationAddressActions } from "./station-address-actions";
+import { stationShareUrl, stationAppShare, type FuelStationLinkTarget } from "@/lib/fuel-station-links";
 import { parseSharedStation, sharedStationPath, readSharedStation, SHARED_FUEL_PRODUCTS, type SharedFuelStation } from "@/lib/fuel-station-share";
 
 export function PublicFuelStation(){
@@ -34,7 +35,7 @@ export function PublicFuelStation(){
   <header className="flex items-center justify-between gap-3"><h1 className="text-xl font-semibold">주유소 상세</h1><Link className={buttonVariants({variant:"outline",size:"sm"})} href={mapHref}>유가 지도</Link></header>
   {!request?<Alert variant="destructive"><AlertDescription>주유소 공유 링크가 올바르지 않습니다.</AlertDescription></Alert>:!current?<section aria-label="주유소 조회 중"><p role="status">저장된 주유소 정보를 확인하고 있습니다.</p><Skeleton className="mt-3 h-40 w-full" /></section>:current.error||!station?<Alert variant="destructive"><AlertDescription><p>해당 주유소 정보를 불러오지 못했습니다. 지점 정보가 변경되었거나 잠시 조회할 수 없습니다.</p><Button variant="outline" size="sm" onClick={()=>setReload(v=>v+1)}>다시 조회</Button></AlertDescription></Alert>:<>
    <StationPriceCard station={station} stale={current.stale} />
-   {target&&<StationMapCard target={target} />}
+   <Card><CardHeader><CardTitle>주소와 길찾기</CardTitle></CardHeader><CardContent><StationAddressActions station={station} /></CardContent></Card>
    {target&&<StationSharing key={identity} target={target} shareUrl={shareUrl} />}
   </>}
  </main>;
@@ -45,10 +46,6 @@ function StationPriceCard({station,stale}:{station:SharedFuelStation;stale:boole
  return <Card><CardHeader><CardTitle className="break-words">{station.name}</CardTitle><CardDescription className="break-words">{station.brand_name??"상표 미제공"} · {station.address??"주소 미제공"}</CardDescription></CardHeader>
     <CardContent className="flex flex-col gap-3">{stale?<Alert><AlertDescription>가격 정보 갱신이 지연되고 있습니다. 표시된 수집 시각을 확인해 주세요.</AlertDescription></Alert>:stale===null?<p className="text-sm text-text-secondary">가격 갱신 상태가 제공되지 않았습니다.</p>:null}<dl className="grid grid-cols-2 gap-4">{SHARED_FUEL_PRODUCTS.map(([code,label])=>{const row=station.prices.find(p=>p.product_code===code);const amount=row?.price;return <div key={code}><dt className="text-sm text-text-secondary">{label}</dt><dd className="text-xl font-semibold">{amount!=null&&amount>0&&amount<100000000?`${amount.toLocaleString("ko-KR",{maximumFractionDigits:2})}원/L`:"미제공"}</dd><dd className="text-xs text-text-secondary">수집 {dateTime(row?.collected_at??row?.observed_at)}</dd></div>;})}</dl></CardContent>
     <CardFooter><p className="text-xs text-text-secondary">저장된 가격이며 실제 판매가는 주유소에서 확인해 주세요.</p></CardFooter></Card>;
-}
-
-function StationMapCard({target}:{target:FuelStationLinkTarget}){
- return <Card><CardHeader><CardTitle>목적지로 길찾기</CardTitle><CardDescription>주유소가 도착지로 지정됩니다.</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-2">{target&&stationMapLinks(target).map(link=><span key={link.label} className="flex items-center gap-2"><a className={buttonVariants({variant:"outline",size:"sm"})} href={link.url} target={link.url.startsWith("https:")?"_blank":undefined} rel="noopener noreferrer">{link.label}</a>{link.fallback?<a className="text-xs text-text-secondary underline" href={link.fallback} target="_blank" rel="noopener noreferrer">웹 지도</a>:null}</span>)}</CardContent></Card>;
 }
 
 function StationSharing({target,shareUrl}:{target:FuelStationLinkTarget;shareUrl:string|null}){

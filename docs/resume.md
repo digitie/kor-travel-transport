@@ -1,3 +1,7 @@
+## 2026-12-06 공개 유가 지도 주변 최저가
+
+공개 Fuel에서 현재 위치 반경 10km의 유종별 가격순 10곳을 조회한다. 동률은 직선거리순이다. 운영 반영 대상은 backend, 공개 Fuel API gateway, fuel-web이다. DB 마이그레이션은 없다.
+
 ## 현재 상태 — 2026-12-04 고속도로 반복 관측 무쓰기·current 집합 표(0058)
 
 - `claude/highway-unchanged-no-rewrite`: 원천이 멈춘 주기의 이력 UPDATE와 current 전 행 재기록을 없앤다. 근거·WAL 계산은

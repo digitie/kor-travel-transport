@@ -16,6 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from "@kor-travel/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/empty-state";
 import { FuelBrandIcon } from "./fuel-brand-icon";
+import { StationAddressActions } from "./station-address-actions";
 import { FuelStationPriceHistory } from "./fuel-station-history";
 import { FuelProductGradeBadge, FuelStationPricePosition } from "./fuel-price-distribution";
 import type { FuelProductGrade } from "@/lib/fuel-price-distribution";
@@ -78,6 +79,7 @@ export function PlaceDetails({ place, showRailTimetable = true, showHeading = tr
           renderPrices={grades => <PublicFuelPlacePrices prices={place.prices?.filter(hasFuelPrice) ?? []} controls={publicFuel} grades={grades} />} />
         : <PublicFuelPlacePrices prices={place.prices?.filter(hasFuelPrice) ?? []} controls={publicFuel} />
       : <PlacePrices place={place} />}
+    {place.kind === "fuel_station" ? <StationAddressActions station={place} /> : null}
     {place.kind === "fuel_station" ? <FuelStationPriceHistory key={`${place.source}:${place.id}`} place={place} load={load}><PlaceContact place={place} onShowMap={onShowMap} /><PlaceLocationEvidence place={place} /></FuelStationPriceHistory> : <PlaceContact place={place} onShowMap={onShowMap} />}
     {place.kind === "rail_station" && showRailTimetable ? <RailTimetables placeIds={[place.id]} /> : null}
     {place.kind !== "fuel_station" ? <PlaceLocationEvidence place={place} /> : null}

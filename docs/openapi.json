@@ -5201,6 +5201,193 @@
         "title": "FuelProductGrade",
         "type": "object"
       },
+      "FuelRankedSearchProduct": {
+        "properties": {
+          "average_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Price"
+          },
+          "cheapest_station_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cheapest Station Count"
+          },
+          "cheapest_stations": {
+            "items": {
+              "$ref": "#/components/schemas/FuelSearchStation"
+            },
+            "title": "Cheapest Stations",
+            "type": "array"
+          },
+          "minimum_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Price"
+          },
+          "product_code": {
+            "enum": [
+              "B027",
+              "B034",
+              "D047",
+              "C004",
+              "K015"
+            ],
+            "title": "Product Code",
+            "type": "string"
+          },
+          "product_name": {
+            "title": "Product Name",
+            "type": "string"
+          },
+          "ranked_stations": {
+            "items": {
+              "$ref": "#/components/schemas/FuelSearchStation"
+            },
+            "title": "Ranked Stations",
+            "type": "array"
+          },
+          "ranking_truncated": {
+            "default": false,
+            "title": "Ranking Truncated",
+            "type": "boolean"
+          },
+          "station_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Count"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "product_code",
+          "product_name"
+        ],
+        "title": "FuelRankedSearchProduct",
+        "type": "object"
+      },
+      "FuelRankedSearchResponse": {
+        "properties": {
+          "collection": {
+            "$ref": "#/components/schemas/FuelSearchCollection"
+          },
+          "distance_method": {
+            "const": "great_circle_6371008.8m",
+            "default": "great_circle_6371008.8m",
+            "title": "Distance Method",
+            "type": "string"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "price_unit": {
+            "const": "KRW/L",
+            "default": "KRW/L",
+            "title": "Price Unit",
+            "type": "string"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/FuelRankedSearchProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "radius_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radius M"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FuelSearchRegion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "enum": [
+              "radius",
+              "nationwide",
+              "sigungu"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "sort_by": {
+            "default": "price",
+            "enum": [
+              "price",
+              "distance"
+            ],
+            "title": "Sort By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "collection",
+          "products"
+        ],
+        "title": "FuelRankedSearchResponse",
+        "type": "object"
+      },
       "FuelRankedStation": {
         "properties": {
           "address": {
@@ -5308,6 +5495,234 @@
           "station_count"
         ],
         "title": "FuelRegionSummary",
+        "type": "object"
+      },
+      "FuelSearchCollection": {
+        "properties": {
+          "generated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "last_attempt_failed": {
+            "default": false,
+            "title": "Last Attempt Failed",
+            "type": "boolean"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "const": "opinet_browser",
+            "default": "opinet_browser",
+            "title": "Source",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "update_pending": {
+            "default": false,
+            "title": "Update Pending",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "FuelSearchCollection",
+        "type": "object"
+      },
+      "FuelSearchRegion": {
+        "properties": {
+          "address_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address Provider"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sido_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sido Value"
+          },
+          "sigungu_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sigungu Value"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "method"
+        ],
+        "title": "FuelSearchRegion",
+        "type": "object"
+      },
+      "FuelSearchStation": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "brand_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Name"
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "station_key": {
+            "title": "Station Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_key",
+          "name",
+          "price"
+        ],
+        "title": "FuelSearchStation",
         "type": "object"
       },
       "FuelSigunguPriceDistribution": {
@@ -17565,6 +17980,85 @@
           }
         },
         "summary": "Area Catalog"
+      }
+    },
+    "/v1/transport/fuel/nearby": {
+      "get": {
+        "description": "오피넷 공개 세대에서 지정 유종의 직선거리 10km 이내 주유소를 검색한다.\n가격, 반올림 전 거리, 주유소 키 순으로 최대 10곳을 반환한다. 통계는 반경 전체 기준이다.",
+        "operationId": "transport_nearby_fuel_v1_transport_fuel_nearby_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "product_code",
+            "required": true,
+            "schema": {
+              "enum": [
+                "B027",
+                "B034",
+                "D047",
+                "C004",
+                "K015"
+              ],
+              "title": "Product Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "latitude",
+            "required": true,
+            "schema": {
+              "maximum": 90,
+              "minimum": -90,
+              "title": "Latitude",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "longitude",
+            "required": true,
+            "schema": {
+              "maximum": 180,
+              "minimum": -180,
+              "title": "Longitude",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelRankedSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Transport Nearby Fuel"
       }
     },
     "/v1/transport/fuel/price-distribution": {

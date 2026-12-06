@@ -66,6 +66,7 @@ def test_gateway_uses_fixed_fuel_alias_and_rejects_other_readers_and_credentials
     assert "|statistics|price-distribution|" in text
     # 장기 추이는 동시 상한이 있는 정확 일치 location이다(정규식에서 뺐다).
     assert "location = /v1/transport/fuel/statistics/history {" in text and "statistics/history|" not in text
+    assert "|nearby|" in text
     assert "|area-catalog|" in text
     assert "regions" not in text and "/mcp" not in text and "/exports/" not in text
     assert "$arg_zoom" not in text and "zoom=" not in text
