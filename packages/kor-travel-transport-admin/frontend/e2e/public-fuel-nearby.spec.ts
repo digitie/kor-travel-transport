@@ -113,10 +113,11 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   expect(queries.at(-1)!.latitude).toBeCloseTo(initial.latitude, 7);
   await expect(list).toContainText("213곳");
   await expect(list.getByRole("button", { name: "목록 접기" })).toHaveAttribute("aria-expanded", "true");
+  // 목록 끝까지 스크롤하면 다음 페이지를 자동으로 읽고, 마지막 버튼은 즉시 사라진다.
   const more = list.getByRole("button", { name: /더 보기/ });
-  await more.click();
+  await more.scrollIntoViewIfNeeded();
   await expect(rankRows(page)).toHaveCount(200);
-  await more.click();
+  await more.scrollIntoViewIfNeeded();
   await expect(rankRows(page)).toHaveCount(213);
   await expect(more).toHaveCount(0);
   expect(queries.filter(q => q.offset > 0).map(q => q.offset)).toEqual([100, 200]);
@@ -199,7 +200,7 @@ test("지도 유종·조건을 그대로 순위 요청에 보내고 새 필터�
   const queries = await setup(page);
   const before = queries.at(-1)!;
   for (const key of [...Object.keys(flagLabels), "brands", "near_min", "bounds"]) expect(before).not.toHaveProperty(key);
-  await listOf(page).getByRole("button", { name: /더 보기/ }).click();
+  await listOf(page).getByRole("button", { name: /더 보기/ }).press("Enter");
   await expect(rankRows(page)).toHaveCount(200);
   await page.getByRole("button", { name: /^유종·필터/ }).click();
   const menu = page.getByRole("dialog", { name: "유종·필터" });
