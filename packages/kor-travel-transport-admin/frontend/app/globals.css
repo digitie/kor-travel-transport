@@ -1290,15 +1290,51 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 .fuel-product-grade[data-tone="pricey"] { --tone: var(--warning); }
 .fuel-product-grade[data-tone="expensive"] { --tone: var(--danger); }
 
-/* 공개 유가 전용: PC(가로 1024px 이상)에서는 주유소 상세를 지도 오른쪽 위에 둔다(범위 요약 아래가 아니라).
-   좁은 화면은 지금처럼 요약 아래 오른쪽. */
+/* 좁은 지도에서는 상세를 읽는 동안에만 상단 요약의 통계 행만 접고, 지도 조작 영역은 비워 둔다. */
+@media (width < 1024px) {
+  .public-fuel-map-layout .kt-map-stage-overlays:has(.fuel-inspector) {
+    bottom: calc(max(36px, env(safe-area-inset-bottom)) + 44px + 8px);
+  }
+  .public-fuel-map-layout .kt-map-stage-overlays:has(.fuel-inspector) .public-fuel-summary > :is(.fuel-sigungu-chips, .public-fuel-summary-body) {
+    display: none;
+  }
+  .public-fuel-map-layout .fuel-inspector .kt-map-detail-header > button {
+    flex-basis: 44px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 44px;
+    max-height: 44px;
+  }
+}
+
+/* 넓은 화면에서는 상세와 요약을 나란히 표시한다. */
 @media (min-width: 1024px) {
   /* 절대 위치 자식에는 부모 flex의 align-self(flex-end)가 세로 정렬로 걸려 아래에 붙는다 — normal로 위아래를 채운다. */
   .public-fuel-surface .kt-map-stage-overlays > .kt-map-stage-detail { position: absolute; top: 0; right: 0; bottom: 0; align-self: normal; max-height: none; justify-content: flex-start; }
 }
 
-.nearby-fuel-search { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--card); }
-.nearby-fuel-results { display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-@media (min-width: 768px) {
-  .nearby-fuel-results { grid-template-columns: minmax(0, 1fr) minmax(19rem, 24rem); grid-template-rows: minmax(0, 1fr); }
+/* 목록과 지도는 별도 행을 차지하므로 줌·배율·위치 버튼이 스크롤 목록에 가리지 않는다. */
+.public-fuel-surface .public-fuel-map-layout { display: grid; gap: 0; grid-template-rows: minmax(0, 1fr) auto; }
+.public-fuel-map-layout > .kt-map-workspace { position: relative; min-height: 0; }
+.fuel-station-panel { min-width: 0; border-top: 1px solid var(--line); background: var(--card); padding-bottom: env(safe-area-inset-bottom); }
+.fuel-station-panel > header { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-inline: 12px; }
+.fuel-station-panel h2 { margin-right: auto; font-size: var(--text-sm); font-weight: 700; }
+.fuel-station-panel h2 span { color: var(--text-secondary); }
+.fuel-station-panel header button { min-width: 44px; min-height: 44px; }
+.fuel-station-scroll { height: min(25dvh, 13rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-inline: 12px; }
+.fuel-station-scroll > p, .fuel-station-scroll > [role=alert] { padding-block: 6px; color: var(--text-secondary); font-size: var(--text-sm); }
+.fuel-station-rows li { border-top: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 46px; }
+.fuel-station-rows button { display: flex; align-items: center; gap: 8px; min-height: 44px; width: 100%; text-align: left; padding: 4px 2px; font-size: var(--text-sm); }
+.fuel-station-rows button strong { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.fuel-station-rows button span, .fuel-station-rows button b { flex: none; }
+.fuel-station-rows button span:last-child { flex: 0 1 auto; }
+.fuel-station-rows button[aria-pressed=true] { background: var(--surface-subtle); }
+.fuel-station-rows .rank { min-width: 3ch; color: var(--brand); font-weight: 700; }
+@media (max-height: 600px) {
+  .fuel-station-scroll { height: 22dvh; }
+}
+@media (max-height: 500px) {
+  .fuel-station-scroll { height: 18dvh; }
 }

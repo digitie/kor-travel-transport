@@ -234,11 +234,12 @@ location(Map)과 backend 직접(loopback 12302, 관리 BFF·측정 스크립트)
 
     상한은 places location에만 있어 stations·statistics 등 다른 경로는 막히지 않는다. backend의 429·504는
     가로채지 않고 그대로 전달한다(`ust=429`·`ust=504`).
-- 공개 주변 유가 검색은 12307의 정확한 경로 `POST /v1/transport/fuel/nearby`로 호출한다. WGS84 위도·경도와 유종 하나를
-  JSON 본문(예: `{"latitude":37.5,"longitude":127,"product_code":"B027"}`, 최대 1 KiB)에 담는다. 좌표가 URL에 들어가면
-  Uvicorn 요청 줄에 기록될 수 있어 gateway는 GET·HEAD를 405, query가 붙은 POST를 400으로 거절한다. 허용 출처의 POST
-  preflight만 204다. backend는 추가 필드를 422로 거절한다. 지도 필터와 관계없이 공개 세대에서 직선거리 10,000m 이내
-  전체를 가격·반올림 전 거리·키순으로 정렬해 최대 10곳을 `products[0].ranked_stations`에 반환한다.
+- 공개 유가 정렬 목록은 12307의 `POST /v1/transport/fuel/nearby`를 사용한다. 지도 중심과 유종, 검색 범위, 필터, 페이지 시작점은 JSON 본문(최대 1 KiB)으로 보낸다.
+  `search_area=radius_5km`이면 지도 중심에서 직선거리 5km 이내, `search_area=viewport`이면 `bounds` 안의 주유소를 조회한다.
+  `products[0].station_count`는 조건에 맞는 전체 건수다. `ranked_stations`는 가격·반올림 전 거리·주유소 키 순으로 한 번에 최대 100곳을 반환한다.
+  위도·경도·유종만 보내는 기존 호출은 10km 이내 최대 10곳을 반환한다. gateway는 GET·HEAD를 405, query가 붙은 POST를 400으로 거절하며 허용 출처의 POST preflight는 204다.
+  BFF는 허용한 필드와 값만 전달하고 응답은 압축 해제 후 최대 512 KiB까지 읽는다. 지도 필터에는 `brands`, `open_24h`,
+  `self_only`, `carwash`, `maintenance`, `cvs`, `kpetro`, 단일 유종의 `near_min`(10·20·30·50·70·100·150·200원)이 있다.
   12307은 `fuel_nearby` zone으로 BFF와 직접 호출을 합해 2건, backend는 프로세스마다 직접 호출을 포함해 2건을 받는다.
   초과 시 대기 없이 429 problem+json과 `Retry-After: 2`를 반환한다. gateway 거절은 `uct=- ust=-`, backend 거절은 `ust=429`다.
 - 장기 유가 추이(`/v1/transport/fuel/statistics/history`, 2026-11-27)는 두 공개 gateway에서 정확 일치 location이다.

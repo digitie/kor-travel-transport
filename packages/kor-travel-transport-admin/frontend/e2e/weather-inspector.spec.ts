@@ -124,14 +124,18 @@ test("도시철도 상세 시간표와 간결한 주유소·항구 마커", asyn
 const snapshot = { data: { activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [{ name: "ferry_schedule", pipelineName: "ferry_timetable_collection_job", cronSchedule: "45 */4 * * *", scheduleState: { status: "RUNNING" } }] }, runsOrError: { __typename: "Runs", results: [{ runId: "sample-run-123456789", jobName: "ferry_timetable_collection_job", status: "SUCCESS", startTime: 100, endTime: 200 }] } } };
 for (const width of [320, 375, 414, 768, 1440]) test(`Weather Dagster 표·펼치기·갱신 실패 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
-  let calls = 0;
-  await page.route("**/api/dagster/graphql", (route) => ++calls === 1 ? route.fulfill({ json: snapshot }) : route.fulfill({ status: 503, json: {} }));
+  // 로그인 직후 운영 홈도 같은 개요를 요청하므로 수동 갱신 전까지는 성공 응답을 유지한다.
+  let failRefresh = false;
+  await page.route("**/api/dagster/graphql", route => failRefresh
+    ? route.fulfill({ status: 503, json: {} })
+    : route.fulfill({ json: snapshot }));
   await page.goto("/admin/dagster");
   await expect(page.getByRole("region", { name: "최근 Dagster 실행 표" })).toContainText("성공");
   // 행 펼치기 단추(작업 이름)와 "실행 상세: …" 선택 단추를 구분한다.
   const button = page.getByRole("button", { name: "여객선 10일 시간표", exact: true });
   await button.click(); await expect(button).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText("ferry_schedule", { exact: true })).toBeVisible();
+  failRefresh = true;
   await page.getByRole("button", { name: "새로고침", exact: true }).click();
   // 화면에는 주소 갱신·작업 제어 경고도 함께 있다. Dagster 조회 경고만 본다.
   await expect(page.getByRole("alert").filter({ hasText: "Dagster 상태를 조회하지 못했습니다" })).toContainText("마지막 확인 결과");

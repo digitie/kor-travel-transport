@@ -149,7 +149,8 @@ test("4e 지역 이동 직후 새 응답 전에는 이전 zoom의 시/도 카드
   await page.goto("/");
   const markers = page.locator(".fuel-region-marker");
   await expect(markers).toHaveCount(sidoCards.length, { timeout: 20_000 });
-  await expect(markers.locator(".fuel-region-label").first()).toBeVisible();
+  // 목록이 펼쳐진 초기 지도 범위 안에 있는 경북 카드로 이동 전 상태를 확인한다.
+  await expect(markers.locator(".fuel-region-label").filter({ hasText: "경북" })).toBeVisible();
   await shot(page, "ui-4e-region-move-0-sido-cards.png", testInfo);
   await summaryOf(page).getByRole("button", { name: "지역 이동" }).click();
   const dialog = regionDialog(page);

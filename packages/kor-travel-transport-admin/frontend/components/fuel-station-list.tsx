@@ -1,0 +1,144 @@
+"use client";
+
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { useEffect, useId, useMemo, useState, type UIEvent } from "react";
+import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
+import { loadFuelRanking, type FuelRankingViewport, type NearbyStation } from "@/lib/fuel-viewport-ranking";
+import type { Place } from "@/lib/journey";
+import { DEFAULT_PUBLIC_FUEL_FILTERS, sentBrands, type PublicFuelFilters } from "@/lib/public-fuel-filters";
+import { fuelProductLabel } from "@/lib/transport-presentation";
+import { Button } from "./ui/button";
+import { NativeSelect } from "./ui/native-select";
+import { NativeSelectOption } from "./ui/native-select-option";
+
+type Query = { viewport: FuelRankingViewport; product: string; filters: PublicFuelFilters };
+type Ranking = Awaited<ReturnType<typeof loadFuelRanking>> & { nextOffset: number; exhausted: boolean };
+type PageRequest = { query: Query; offset: number; previous?: Ranking };
+type PageState = { request: PageRequest; data?: Ranking; error?: string };
+
+function useRankedStations(query: Query | null) {
+  const first = useMemo(() => query && { query, offset: 0 }, [query]);
+  const [page, setPage] = useState<PageRequest>();
+  const [state, setState] = useState<PageState>();
+  const request: PageRequest | null = page && page.query === query ? page : first;
+
+  useEffect(() => {
+    if (!request) return;
+    const { query, offset, previous } = request;
+    const controller = new AbortController();
+    // 연속 카메라 이동 중에는 마지막 실제 중심·경계만 조회한다.
+    const timer = setTimeout(async () => {
+      try {
+        const result = await loadFuelRanking(query.viewport, query.product, offset, controller.signal, query.filters);
+        if (controller.signal.aborted) return;
+        if (previous && (previous.generation !== result.generation || previous.cohortRevision !== result.cohortRevision)) {
+          setPage({ query, offset: 0 });
+          return;
+        }
+        const nextOffset = offset + result.stations.length;
+        const stations = previous ? [...previous.stations, ...result.stations] : result.stations;
+        setState({ request, data: { ...result, stations, nextOffset, exhausted: !result.stations.length || nextOffset >= result.total } });
+      } catch (err) {
+        if (!controller.signal.aborted) setState({ request, data: previous, error: err instanceof Error && /[가-힣]/.test(err.message)
+          ? err.message : "주유소 가격을 불러오지 못했습니다." });
+      }
+    }, offset ? 0 : 220);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [request]);
+
+  const settled = state && state.request === request ? state : undefined;
+  const data = settled?.data ?? request?.previous;
+  const pending = Boolean(request && !settled);
+  function more() {
+    if (query && data && !data.exhausted && !pending && !settled?.error) setPage({ query, offset: data.nextOffset, previous: data });
+  }
+  function retry() {
+    if (request && settled?.error) setPage({ ...request });
+  }
+  return { data, pending, error: settled?.error, more, retry };
+}
+
+function rankingPlace(station: NearbyStation, product: string): Place {
+  return {
+    kind: "fuel_station", source: "opinet_browser", id: Number(station.station_key), name: station.name,
+    address: station.address, longitude: station.longitude, latitude: station.latitude,
+    prices: [{ product_code: product, price: station.price, observed_at: "" }], updated_at: "", facilities: [], line_names: [],
+  };
+}
+
+type Props = {
+  sorted: boolean; viewport?: FuelRankingViewport; products: string[]; filters?: PublicFuelFilters;
+  items: Place[]; clustered: boolean; selectedId?: number; onSelect: (place: Place) => void;
+};
+
+function RankRows({ data, product, onSelect, selectedId }: Pick<Props, "onSelect" | "selectedId"> & { data: Ranking; product: string }) {
+  return <ol className="fuel-station-rows">
+    {data.stations.map((station, index) => <li key={station.station_key}>
+      <button type="button" data-place-key={`fuel_station:${station.station_key}`} aria-pressed={String(selectedId) === station.station_key}
+        onClick={() => onSelect(rankingPlace(station, product))}>
+        <span className="rank">{index + 1}위</span><strong>{station.name}</strong>
+        <span>{station.distance_m < 1000 ? `${Math.round(station.distance_m)}m` : `${(station.distance_m / 1000).toFixed(1)}km`}</span>
+        <b>{station.price.toLocaleString("ko-KR")}원/L</b>
+      </button>
+    </li>)}
+  </ol>;
+}
+
+function RankedResults({ ranking, product, selectedId, onSelect, hasViewport }: Pick<Props, "onSelect" | "selectedId"> & {
+  ranking: ReturnType<typeof useRankedStations>; product: string; hasViewport: boolean;
+}) {
+  const { data, pending, more, retry, error } = ranking;
+  return <>
+    {data && <p className="fuel-station-scope">{data.scope === "radius_5km" ? "지도 중심 반경 5km" : "현재 지도 범위"} · 가격순 · 같은 가격은 가까운 순</p>}
+    {data?.stale && <p role="status">가격 갱신이 지연되고 있습니다.</p>}
+    {data && <RankRows data={data} product={product} selectedId={selectedId} onSelect={onSelect} />}
+    {data?.total === 0 && <p role="status">이 범위에 조건에 맞는 주유소가 없습니다.</p>}
+    {error && <div role="alert">{error} <Button variant="outline" size="sm" onClick={retry}>다시 조회</Button></div>}
+    {pending && <p role="status">주유소 가격을 불러오는 중…</p>}
+    {!hasViewport && <p role="status">지도 범위를 기다리는 중입니다.</p>}
+    {data && !data.exhausted && !error && <Button type="button" variant="outline" disabled={pending} onClick={more}>100곳 더 보기</Button>}
+  </>;
+}
+
+function MapStationRows({ items, clustered, selectedId, onSelect }: Pick<Props, "items" | "clustered" | "selectedId" | "onSelect">) {
+  if (!items.length) return <p role="status">{clustered ? "지도를 확대하면 개별 주유소가 표시됩니다." : "현재 지도에 표시된 주유소가 없습니다."}</p>;
+  return <ul className="fuel-station-rows">{items.map(place => <li key={place.id}>
+    <button type="button" data-place-key={`fuel_station:${place.id}`} aria-pressed={selectedId === place.id} onClick={() => onSelect(place)}>
+      <strong>{place.name}</strong><span>{place.address}</span>
+    </button>
+  </li>)}</ul>;
+}
+
+export function FuelStationList({ sorted, viewport, products, filters = DEFAULT_PUBLIC_FUEL_FILTERS, items, clustered, selectedId, onSelect }: Props) {
+  const [expanded, setExpanded] = useState(true);
+  const [preferred, setPreferred] = useState("B027");
+  const id = useId();
+  const choices = FUEL_CHART_ORDER.filter(code => !products.length || products.includes(code));
+  const product = choices.includes(preferred) ? preferred : choices[0];
+  const query = useMemo(() => sorted && viewport && product ? {
+    viewport, product, filters: { ...filters, brands: sentBrands(filters, products), near_min: products.length === 1 ? filters.near_min : null },
+  } : null, [sorted, viewport, product, filters, products]);
+  const ranking = useRankedStations(query);
+  const count = sorted ? ranking.data?.total : items.length;
+  function scroll(event: UIEvent<HTMLDivElement>) {
+    const region = event.currentTarget;
+    if (sorted && region.scrollTop > 0 && region.scrollHeight - region.clientHeight - region.scrollTop < 100) ranking.more();
+  }
+  return <section className="fuel-station-panel" aria-label="주유소 목록" data-expanded={expanded}>
+    <header>
+      <h2>주유소 목록{count != null && <span> {count.toLocaleString("ko-KR")}곳</span>}</h2>
+      {sorted && (choices.length > 1 ? <NativeSelect size="sm" aria-label="정렬 기준 유종" value={product} onChange={e => setPreferred(e.target.value)}>
+        {choices.map(code => <NativeSelectOption key={code} value={code}>{fuelProductLabel(code)}</NativeSelectOption>)}
+      </NativeSelect> : <span>{fuelProductLabel(product)}</span>)}
+      <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} aria-controls={id}
+        aria-label={expanded ? "목록 접기" : "목록 펼치기"} onClick={() => setExpanded(value => !value)}>
+        {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
+      </Button>
+    </header>
+    <div id={id} className="fuel-station-scroll" hidden={!expanded} onScroll={scroll}
+      key={JSON.stringify([sorted, viewport, product, filters, products])}>
+      {sorted ? <RankedResults ranking={ranking} product={product} selectedId={selectedId} onSelect={onSelect} hasViewport={Boolean(viewport)} />
+        : <MapStationRows items={items} clustered={clustered} selectedId={selectedId} onSelect={onSelect} />}
+    </div>
+  </section>;
+}

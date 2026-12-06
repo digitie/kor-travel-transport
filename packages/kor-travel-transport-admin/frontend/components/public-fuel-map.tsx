@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CameraRequest, FitBoundsRequest, UserLocationMarker, type BoundsTarget, type CameraTarget } from "@/components/map-overlays";
 import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "@/components/public-fuel-controls";
-import { NearbyFuelSearch } from "@/components/nearby-fuel-search";
 import { TransportMap } from "@/components/transport-map";
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -90,27 +89,7 @@ function statisticsHref(products: string[]) {
 }
 
 export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boolean }) {
-  const [nearby, setNearby] = useState(false);
-  const nearbyTrigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    function restoreNearby(event: PopStateEvent) {
-      setNearby(Boolean(event.state?.fuelNearby));
-      if (nearby && !event.state?.fuelNearby) requestAnimationFrame(() => nearbyTrigger.current?.focus());
-    }
-    window.addEventListener("popstate", restoreNearby);
-    return () => window.removeEventListener("popstate", restoreNearby);
-  }, [nearby]);
-  function openNearby() {
-    window.history.pushState({ fuelNearby: true }, "");
-    setNearby(true);
-  }
-  function closeNearby() {
-    if (window.history.state?.fuelNearby) window.history.back();
-    else {
-      setNearby(false);
-      requestAnimationFrame(() => nearbyTrigger.current?.focus());
-    }
-  }
+  const [priceOrder, setPriceOrder] = useState(true);
   const [location, setLocation] = useState<CameraTarget>();
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<LocateFailure>();
@@ -243,9 +222,26 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       startWatching(geolocation);
     }, (failure: unknown) => fail(id, isLocateFailure(failure) ? failure : "unavailable"));
   }
+  const mapTools = <div className="public-fuel-location">
+      <div className="public-fuel-location-actions">
+        <Button type="button" variant="outline" onClick={locate} loading={locating} aria-label="내 위치 주변 유가 보기">
+          <LocateFixed aria-hidden="true" size={18} />
+        </Button>
+        <Button type="button" variant={priceOrder ? "default" : "outline"} aria-pressed={priceOrder} onClick={() => setPriceOrder(value => !value)}>최저가순</Button>
+        {/* 지역별 통계로 가는 공개 화면의 유일한 입구. 고른 유종이 있으면 그 유종으로 연다. */}
+        <Link className={buttonVariants({ variant: "outline" })} href={statisticsHref(products)} aria-label="지역별 유가 통계">
+          <ChartLine aria-hidden="true" size={18} /><span aria-hidden="true">통계</span>
+        </Link>
+      </div>
+      {locationError ? <div className="public-fuel-location-status" data-failure={locationError}>
+        <p role="status">{LOCATE_MESSAGES[locationError]}</p>
+        {RETRYABLE_LOCATE_FAILURES.has(locationError)
+          ? <Button type="button" variant="outline" size="sm" className="public-fuel-location-retry" onClick={locate}>다시 시도</Button> : null}
+      </div> : null}
+    </div>;
   return <main className="public-fuel-surface" aria-label="주변 주유소 유가 지도">
-    <div className="absolute inset-0" inert={nearby} style={{ visibility: nearby ? "hidden" : undefined }}>
-    <TransportMap mode="fuel" load={loadFuel} mapOnly publicFuel={{
+    <TransportMap mode="fuel" load={loadFuel} mapOnly toolbar={mapTools} publicFuel={{
+      priceOrder,
       products, onProductsChange, refreshEnabled, filterQuery, filters, onFiltersChange,
       selectedRegion, onClearRegion: () => setSelectedRegion(undefined),
       linkedProduct: linkedProduct && !temporaryProducts
@@ -259,25 +255,5 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
         setSelectedRegion(region);
         setRegionTarget({ bounds, id: `${region.label}:${Date.now()}` });
       }} onRelease={selectedRegion ? () => setSelectedRegion(undefined) : undefined} returnFocus={opener} />
-    <div className="public-fuel-location">
-      <div className="public-fuel-location-actions">
-        <Button type="button" variant="outline" onClick={locate} loading={locating} aria-label="내 위치 주변 유가 보기">
-          <LocateFixed aria-hidden="true" size={18} />
-        </Button>
-        <Button ref={nearbyTrigger} type="button" variant="outline" aria-pressed={nearby} onClick={openNearby}>주변 최저가</Button>
-        {/* 지역별 통계로 가는 공개 화면의 유일한 입구. 고른 유종이 있으면 그 유종으로 연다. */}
-        <Link className={buttonVariants({ variant: "outline" })} href={statisticsHref(products)} aria-label="지역별 유가 통계">
-          <ChartLine aria-hidden="true" size={18} /><span aria-hidden="true">통계</span>
-        </Link>
-      </div>
-      {locationError ? <div className="public-fuel-location-status" data-failure={locationError}>
-        <p role="status">{LOCATE_MESSAGES[locationError]}</p>
-        {RETRYABLE_LOCATE_FAILURES.has(locationError)
-          ? <Button type="button" variant="outline" size="sm" className="public-fuel-location-retry" onClick={locate}>다시 시도</Button> : null}
-      </div> : null}
-    </div>
-    </div>
-    {nearby && <NearbyFuelSearch initialProduct={products.find(code => FUEL_CHART_ORDER.includes(code)) ?? "B027"}
-      onClose={closeNearby} />}
   </main>;
 }

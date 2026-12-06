@@ -67,6 +67,7 @@ from app.services.fuel_price_history import build_fuel_price_history_router
 from app.services.export_price_history import document_history_retry_after
 from app.services.fuel_price_distribution import build_fuel_price_distribution_router, viewport_sigungu
 from app.services.fuel_center_sigungu import center_sigungu
+from app.services.fuel_viewport_ranking import public_fuel_page
 from app.services.fuel_search import begin_fuel_search, nearby_fuel
 from app.services.fuel_area_catalog import build_fuel_area_catalog_router
 from app.services.fuel_station_filters import FuelStationFilters, fuel_station_filter_params, resolve_price_ceiling
@@ -118,8 +119,11 @@ from app.schemas import (
     FlightStatusResponse,
     FuelPriceStatistics,
     FuelRankedSearchResponse,
-    PublicNearbyFuelRequest,
     FuelSearchResponse,
+    PublicNearbyFuelRequest,
+    PublicFuelPageResponse,
+    PublicFuelRadiusRequest,
+    PublicFuelViewportRequest,
     NearbyFuelQuery,
     FuelStationItem,
     FuelStationResponse,
@@ -1260,21 +1264,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ],
         )
 
-    @router.post("/transport/fuel/nearby", response_model=FuelRankedSearchResponse)
+    @router.post("/transport/fuel/nearby", response_model=FuelRankedSearchResponse | PublicFuelPageResponse)
     async def transport_nearby_fuel(
-        payload: PublicNearbyFuelRequest,
+        payload: PublicNearbyFuelRequest | PublicFuelRadiusRequest | PublicFuelViewportRequest,
         request: Request,
         response: Response,
         session: AsyncSession = Depends(get_db),
-    ) -> FuelSearchResponse:
-        """오피넷 공개 세대에서 지정 유종의 직선거리 10km 이내 주유소를 검색한다.
-        좌표는 JSON 본문으로만 받는다. 가격, 반올림 전 거리, 주유소 키 순으로 최대 10곳을 반환한다.
-        통계는 반경 전체 기준이다.
+    ) -> FuelSearchResponse | PublicFuelPageResponse:
+        """지정 유종을 가격, 지도 중심과의 반올림 전 직선거리, 주유소 키 순으로 정렬한다.
+        좌표와 조건은 JSON 본문으로 받는다. search_area 생략 시 기존 10km 반경 상위 10곳을 반환한다.
+        radius_5km는 반경 5km, viewport는 bounds 안을 검색한다. station_count는 필터 적용 후 전체 개수이며
+        ranked_stations는 offset부터 최대 100곳이다.
         """
         if request.url.query:
             raise HTTPException(400, "검색 조건은 JSON 본문에 지정하세요.")
-        query = NearbyFuelQuery(latitude=payload.latitude, longitude=payload.longitude,
-                                product_codes=[payload.product_code], radius_m=10_000, limit_per_product=10)
         limiter = request.app.state.nearby_fuel_limiter
         try:
             limiter.acquire_nowait()
@@ -1285,6 +1288,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
             async with session.begin():
                 await begin_fuel_search(session)
+                if isinstance(payload, (PublicFuelRadiusRequest, PublicFuelViewportRequest)):
+                    return await public_fuel_page(session, payload)
+                query = NearbyFuelQuery(latitude=payload.latitude, longitude=payload.longitude,
+                                        product_codes=[payload.product_code], radius_m=10_000, limit_per_product=10)
                 return await nearby_fuel(session, query, ranked=True)
         finally:
             limiter.release()

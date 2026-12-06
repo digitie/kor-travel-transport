@@ -5,7 +5,7 @@ export type SharedStationRequest=z.infer<typeof requestSchema>;
 export function parseSharedStation(search:Pick<URLSearchParams,"get">):SharedStationRequest|null{
  const parsed=requestSchema.safeParse({station:search.get("station"),latitude:search.get("latitude"),longitude:search.get("longitude"),product:product.safeParse(search.get("product")).success?search.get("product"):"B027"});return parsed.success?parsed.data:null;
 }
-export function sharedStationPath(q:SharedStationRequest){
+export function sharedStationPath(q:Pick<SharedStationRequest,"latitude"|"longitude">){
  const params=new URLSearchParams({kind:"fuel_station",source:"opinet_browser",cluster:"false",zoom:"19",limit:"100",days:"30",min_latitude:String(q.latitude-.001),max_latitude:String(q.latitude+.001),min_longitude:String(q.longitude-.001),max_longitude:String(q.longitude+.001)});
  return `fuel/places?${params}`;
 }

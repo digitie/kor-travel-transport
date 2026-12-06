@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import socket
 import ssl
@@ -149,6 +150,9 @@ def create_engine_and_session_factory(
     if database_url.startswith("sqlite"):
         @event.listens_for(engine.sync_engine, "connect")
         def set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
+            # PostgreSQL md5(text)와 같은 공개 순위 모집단 지문.
+            dbapi_connection.create_function("md5", 1, lambda value: hashlib.md5(
+                value.encode("utf-8"), usedforsecurity=False).hexdigest(), deterministic=True)
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA busy_timeout=5000")

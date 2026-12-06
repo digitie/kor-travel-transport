@@ -46,6 +46,16 @@ def radius_bounds(latitude: float, longitude: float, radius_m: int):
     return latitude - lat_delta, latitude + lat_delta, lon_delta
 
 
+def circle_bounds_conditions(p, latitude: float, longitude: float, radius_m: int):
+    south, north, lon_delta = radius_bounds(latitude, longitude, radius_m)
+    longitude_conditions = p.longitude.between(longitude - lon_delta, longitude + lon_delta)
+    if longitude - lon_delta < -180:
+        longitude_conditions |= p.longitude >= longitude - lon_delta + 360
+    if longitude + lon_delta > 180:
+        longitude_conditions |= p.longitude <= longitude + lon_delta - 360
+    return (p.latitude.between(south, north), longitude_conditions, p.longitude.between(-180, 180))
+
+
 async def collection_metadata(session: AsyncSession) -> FuelSearchCollection:
     state = await session.get(FuelStatisticsState, OPINET)
     collection = await session.scalar(select(TransportCollectionState).where(TransportCollectionState.source == OPINET))
@@ -74,20 +84,13 @@ async def nearby_fuel(session: AsyncSession, query: NearbyFuelQuery, *,
         products = {code: FuelRankedSearchProduct(**product.model_dump()) for code, product in products.items()}
     if metadata.generated_at is not None:
         p = FuelStatisticsPoint
-        south, north, lon_delta = radius_bounds(query.latitude, query.longitude, query.radius_m)
-        longitude_conditions = p.longitude.between(query.longitude - lon_delta, query.longitude + lon_delta)
-        if query.longitude - lon_delta < -180:
-            longitude_conditions |= p.longitude >= query.longitude - lon_delta + 360
-        if query.longitude + lon_delta > 180:
-            longitude_conditions |= p.longitude <= query.longitude + lon_delta - 360
         distance = distance_expression(p.latitude, p.longitude, query.latitude, query.longitude)
         located = select(p.product_code, p.station_key, p.name, p.address, p.brand_name,
                          p.latitude, p.longitude, p.price, distance.label("distance_m")).where(
             p.source == OPINET, p.generated_at == metadata.generated_at,
             p.product_code.in_(products), p.price > 0,
             cast(p.price, String).not_in(("NaN", "Infinity", "-Infinity")),
-            p.latitude.between(max(-90, south), min(90, north)), longitude_conditions,
-            p.longitude.between(-180, 180),
+            *circle_bounds_conditions(p, query.latitude, query.longitude, query.radius_m),
         ).cte("located_fuel")
         candidates = select(located).where(located.c.distance_m <= query.radius_m).cte("radius_fuel")
         c = candidates.c

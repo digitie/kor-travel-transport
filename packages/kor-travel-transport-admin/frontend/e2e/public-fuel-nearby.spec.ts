@@ -1,85 +1,230 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import type { Map as MapLibreMap } from "maplibre-gl";
+import { FUEL_PRODUCT_LABELS } from "../lib/transport-presentation";
 import { isolatePublicFuel } from "./public-fuel-isolation";
 
 test.skip(process.env.E2E_PUBLIC_FUEL !== "true", "공개 유가 전용 시나리오");
 
-test.use({ permissions: ["geolocation"], geolocation: { latitude: 37.55, longitude: 126.98 } });
+const generated = "2026-12-07T00:00:00Z";
+const center = { longitude: 126.9776123, latitude: 37.5523456 };
+const flagLabels = {
+  open_24h: "'24시' 만", self_only: "'셀프주유' 만", carwash: "'자동세차' 만",
+  maintenance: "'경정비' 만", cvs: "'편의점' 만", kpetro: "'품질인증주유소' 만",
+};
+type RankQuery = typeof center & Partial<Record<keyof typeof flagLabels, boolean>> & {
+  product_code: string; search_area: "radius_5km" | "viewport"; offset: number;
+  bounds?: { west: number; east: number; south: number; north: number }; brands?: string[]; near_min?: number;
+};
+type MapElement = HTMLElement & { _maplibreMap: MapLibreMap };
+const listOf = (page: Page) => page.getByRole("region", { name: "주유소 목록", exact: true });
+const sortOf = (page: Page) => page.getByRole("button", { name: "최저가순", exact: true });
+const canvasOf = (page: Page) => page.locator(".maplibregl-map");
+const rankRows = (page: Page) => listOf(page).getByRole("button", { name: /검증주유소-/ });
 
-for (const width of [320, 390, 1440]) {
-  test(`주변 최저가에서 목적지를 공유하고 원래 지도로 복귀한다 (${width}px)`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await isolatePublicFuel(page);
-    await page.addInitScript(() => Object.defineProperty(navigator, "share", {
-      value: async (data: ShareData) => { document.body.dataset.sharedAddress = data.text; },
-    }));
-    await page.route("**/api/public/fuel/places?*", route => route.fulfill({
-      json: { items: [], total: 0, clustered: false, fuel_statistics: [], available_sources: [] },
-    }));
-    await page.route("**/api/public/fuel/nearby", route => {
-      expect(route.request().method()).toBe("POST");
-      expect(new URL(route.request().url()).search).toBe("");
-      const q = route.request().postDataJSON();
-      expect(q.longitude).toBe(126.98);
-      expect(q.latitude).toBe(37.55);
-      const product = q.product_code;
-      return route.fulfill({ json: { collection: { status: "ready", stale: false }, products: [{
-        product_code: product, ranked_stations: product === "D047" ? [] : [
-          { station_key: "42", name: "한강주유소", address: "서울 용산구 한강대로 42", latitude: 37.547, longitude: 126.977, price: 1590, distance_m: 432 },
-        ],
-      }] } });
-    });
-    await page.goto("/");
-    const trigger = page.getByRole("button", { name: "주변 최저가" });
-    await trigger.click();
-    const marker = page.getByRole("button", { name: "1위 한강주유소, 1,590원", exact: true });
-    await marker.click();
-    await page.getByRole("button", { name: "주소 공유", exact: true }).click();
-    await expect(page.locator("body")).toHaveAttribute("data-shared-address", "서울 용산구 한강대로 42");
-    await page.getByText("길찾기", { exact: true }).click();
-    await expect(page.getByRole("link", { name: "카카오맵" })).toHaveAttribute("href", /37\.547,126\.977/);
-    await page.getByLabel("비교할 유종").selectOption("D047");
-    await expect(page.getByText(/가격이 등록된 주유소가 없습니다/)).toBeVisible();
-    await expect(marker).toHaveCount(0);
-    await page.getByRole("button", { name: "일반 지도로" }).click();
-    await expect(trigger).toBeFocused();
-    await trigger.click();
-    await page.goBack();
-    await expect(trigger).toBeVisible();
+// 이름순·거리순·지도 묶음순으로 바꾸면 화면 순서가 달라진다. 같은 가격일 때만 거리가 짧은 곳이 먼저다.
+const stations = Array.from({ length: 213 }, (_, i) => ({
+  station_key: String(2000 - i), name: `검증주유소-${2000 - i}`, address: `서울 용산구 검증길 ${i + 1}`,
+  longitude: center.longitude + .001, latitude: center.latitude + .001,
+  price: 1500 + Math.floor(i / 2), distance_m: i % 2 ? 850 : 350,
+}));
+
+async function setup(page: Page, product = "B027") {
+  await isolatePublicFuel(page);
+  await page.addInitScript(() => {
+    const observeLocation = () => { document.documentElement.dataset.locationRequested = "true"; };
+    Object.defineProperty(navigator, "geolocation", { value: { getCurrentPosition: observeLocation, watchPosition: observeLocation } });
+    Object.defineProperty(navigator, "share", { value: async (data: ShareData) => {
+      document.documentElement.dataset.sharedAddress = data.text;
+    } });
+  });
+  // 개별 장소 조회와 지도 묶음 양쪽 모두 가격 순위 응답과 다르게 둔다.
+  await page.route("**/api/public/fuel/places?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get("cluster") === "false" && query.get("zoom") === "19") {
+      const last = stations[stations.length - 1];
+      const place = { ...last, id: Number(last.station_key), kind: "fuel_station", source: "opinet_browser",
+        line_names: [], facilities: [], phone: "02-1234-5678", updated_at: generated,
+        prices: [{ product_code: "B027", price: last.price, observed_at: generated }] };
+      return route.fulfill({ json: { items: [place], total: 1, clustered: false } });
+    }
+    if (Number(query.get("zoom")) >= 14) {
+      const visible = { id: 101, kind: "fuel_station", source: "opinet_browser", name: "지도 표시 지점", ...center,
+        address: "서울 용산구", line_names: [], facilities: [], updated_at: generated,
+        prices: [{ product_code: "B027", price: 1990, observed_at: generated }] };
+      return route.fulfill({ json: { items: [visible], total: 1, clustered: false } });
+    }
+    return route.fulfill({ json: {
+      items: [], total: 213, clustered: true, truncated: false, available_sources: ["opinet_browser"],
+      clusters: [{ ...center, count: 213, kind_counts: { fuel_station: 213 } }],
+      fuel_statistics: [], fuel_prices_stale: false,
+    } });
+  });
+  await page.route("**/api/public/fuel/stations/*/price-history?*", route => route.fulfill({ json: {
+    station_id: Number(stations.at(-1)!.station_key), source: "opinet_browser",
+    window: { from_at: "2026-11-07T00:00:00Z", to_at: generated }, items: [], latest_prices: [], next_cursor: null,
+  } }));
+  await page.route("**/api/public/fuel/price-distribution?*", route => route.fulfill({ status: 404, json: {} }));
+  const queries: RankQuery[] = [];
+  await page.route("**/api/public/fuel/nearby", route => {
+    const q = route.request().postDataJSON() as RankQuery;
+    queries.push(q);
+    const candidates = q.self_only ? stations.slice(-2) : q.search_area === "viewport" ? stations.slice(-13) : stations;
+    return route.fulfill({ json: {
+      search_area: q.search_area, collection: { status: "ready", stale: false },
+      products: [{ product_code: q.product_code, product_name: FUEL_PRODUCT_LABELS[q.product_code], station_count: candidates.length,
+        ranked_stations: candidates.slice(q.offset, q.offset + 100) }],
+    } });
+  });
+  await page.goto(`/?latitude=${center.latitude}&longitude=${center.longitude}&product=${product}`);
+  await expect(sortOf(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(rankRows(page)).toHaveCount(100);
+  return queries;
+}
+
+async function camera(page: Page) {
+  return canvasOf(page).evaluate(el => {
+    const map = (el as MapElement)._maplibreMap;
+    const { lng: longitude, lat: latitude } = map.getCenter();
+    const bounds = map.getBounds();
+    return { longitude, latitude, zoom: map.getZoom(),
+      bounds: { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() } };
   });
 }
 
-test("위치를 거부하면 가격 요청 없이 일반 지도로 돌아간다", async ({ page }) => {
-  await isolatePublicFuel(page);
-  await page.addInitScript(() => Object.defineProperty(navigator, "geolocation", {
-    value: { getCurrentPosition: (_ok: unknown, fail: (e: { code: number }) => void) => fail({ code: 1 }) },
-  }));
-  let requests = 0;
-  page.on("request", request => { if (new URL(request.url()).pathname === "/api/public/fuel/nearby") requests++; });
-  await page.goto("/");
-  await page.getByRole("button", { name: "주변 최저가" }).click();
-  await expect(page.getByText(/위치 권한이 거부되었습니다/)).toBeVisible();
-  await page.getByRole("button", { name: "일반 지도로" }).click();
-  await expect(page.getByRole("button", { name: "주변 최저가" })).toBeVisible();
-  expect(requests).toBe(0);
+// MapLibre의 실제 캔버스 크기로 긴 축의 반폭을 맞춘다(512px 기준 Mercator 월드).
+async function moveMap(page: Page, edgeMeters: number) {
+  return canvasOf(page).evaluate((el, meters) => {
+    const map = (el as MapElement)._maplibreMap;
+    const { width, height } = el.getBoundingClientRect();
+    const center: [number, number] = [126.9812345, 37.5567891];
+    const zoom = Math.log2(40075017 * Math.cos(center[1] * Math.PI / 180) * Math.max(width, height) / (512 * 2 * meters));
+    map.jumpTo({ center, zoom });
+    return map.getCenter().distanceTo(map.getBounds().getNorthEast());
+  }, edgeMeters);
+}
+
+test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지막 결과도 원래 상세 맨 아래에서 주소를 공유한다", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const queries = await setup(page);
+  const list = listOf(page);
+  const initial = await camera(page);
+  expect(queries.at(-1)).toMatchObject({ product_code: "B027", search_area: "radius_5km", offset: 0 });
+  expect(queries.at(-1)!.longitude).toBeCloseTo(initial.longitude, 7);
+  expect(queries.at(-1)!.latitude).toBeCloseTo(initial.latitude, 7);
+  await expect(list).toContainText("213곳");
+  await expect(list.getByRole("button", { name: "목록 접기" })).toHaveAttribute("aria-expanded", "true");
+  // 목록 끝까지 스크롤하면 다음 페이지를 자동으로 읽고, 마지막 버튼은 즉시 사라진다.
+  const more = list.getByRole("button", { name: /더 보기/ });
+  await more.scrollIntoViewIfNeeded();
+  await expect(rankRows(page)).toHaveCount(200);
+  await more.scrollIntoViewIfNeeded();
+  await expect(rankRows(page)).toHaveCount(213);
+  await expect(more).toHaveCount(0);
+  expect(queries.filter(q => q.offset > 0).map(q => q.offset)).toEqual([100, 200]);
+  const labels = await rankRows(page).allTextContents();
+  for (const [i, label] of labels.entries()) {
+    expect(label).toContain(stations[i].name);
+    expect(label).toContain(stations[i].price.toLocaleString("ko-KR"));
+    expect(label).toMatch(new RegExp(`${stations[i].distance_m}\\s*m`));
+  }
+
+  const last = stations[stations.length - 1];
+  await rankRows(page).last().click();
+  const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
+  await expect(detail).toContainText(last.name);
+  await expect(detail.getByRole("region", { name: "최근 30일 주유소 가격" })).toBeVisible();
+  const actions = detail.getByRole("group", { name: `${last.name} 주소와 길찾기` });
+  await expect(actions).toBeVisible();
+  // 주소 동작 뒤에 가격 이력·연락처 등 다른 상세 섹션이 이어지면 실패한다.
+  const afterActions = await actions.evaluate(el => {
+    const tail = document.createRange();
+    tail.selectNodeContents(el.closest('[aria-label="선택 장소 상세"]')!);
+    tail.setStartAfter(el);
+    return tail.toString().trim();
+  });
+  expect(afterActions).toBe("");
+  await actions.getByRole("button", { name: "주소 공유", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-shared-address", last.address);
+  await actions.getByRole("button", { name: "주소 복사", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(last.address);
+  await actions.getByText("길찾기", { exact: true }).click();
+  const coords = `${last.latitude},${last.longitude}`;
+  await expect(actions.getByRole("link", { name: "카카오맵" })).toHaveAttribute("href", `https://map.kakao.com/link/to/${encodeURIComponent(last.name)},${coords}`);
+  for (const label of ["네이버지도", "웹 지도", "Google 지도", "Apple 지도"]) await expect(actions.getByRole("link", { name: label, exact: true })).toBeVisible();
+  expect(await camera(page)).toMatchObject({ latitude: initial.latitude, longitude: initial.longitude, zoom: initial.zoom });
+  await expect(page.locator("html")).not.toHaveAttribute("data-location-requested", "true");
 });
 
-test("검색을 닫은 뒤 늦게 온 위치 오류가 GPS 재요청을 일으키지 않는다", async ({ page }) => {
-  await isolatePublicFuel(page);
-  await page.addInitScript(() => {
-    let calls = 0;
-    Object.defineProperty(navigator, "geolocation", { value: {
-      getCurrentPosition(_ok: unknown, fail: (error: { code: number }) => void) {
-        document.body.dataset.gpsCalls = String(++calls);
-        window.addEventListener("test-location-failed", () => fail({ code: 2 }), { once: true });
-      },
-    } });
+for (const width of [390, 1440]) {
+  test(`${width}px 지도 이동으로 범위·중심이 바뀌고 접기와 정렬 전환은 카메라를 유지한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const queries = await setup(page);
+    const list = listOf(page);
+    const initial = await camera(page);
+    await list.getByRole("button", { name: "목록 접기" }).click();
+    await sortOf(page).click();
+    await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(list.getByRole("button", { name: "목록 펼치기" })).toHaveAttribute("aria-expanded", "false");
+    await list.getByRole("button", { name: "목록 펼치기" }).click();
+    await expect(list.getByRole("button", { name: /지도 표시 지점/ })).toBeVisible();
+    await expect(rankRows(page)).toHaveCount(0);
+    await list.getByRole("button", { name: "목록 접기" }).click();
+    await sortOf(page).click();
+    await expect(list.getByRole("button", { name: "목록 펼치기" })).toHaveAttribute("aria-expanded", "false");
+    await list.getByRole("button", { name: "목록 펼치기" }).click();
+    await expect(rankRows(page)).toHaveCount(100);
+    expect(await camera(page)).toMatchObject({ latitude: initial.latitude, longitude: initial.longitude, zoom: initial.zoom });
+    await moveMap(page, 6000);
+    await expect(rankRows(page)).toHaveCount(13);
+    const moved = await camera(page);
+    const latest = queries.at(-1)!;
+    expect(latest).toMatchObject({ search_area: "viewport", offset: 0 });
+    expect(latest.longitude).toBeCloseTo(moved.longitude, 7);
+    expect(latest.latitude).toBeCloseTo(moved.latitude, 7);
+    for (const key of ["west", "south", "east", "north"] as const) {
+      expect(latest.bounds?.[key]).toBeCloseTo(moved.bounds[key], 7);
+    }
+    await expect(list).toContainText("13곳");
+    await expect(rankRows(page).first()).toContainText(stations.at(-13)!.name);
+    // 모서리는 5km 밖이어도 모든 변의 중점이 5km 안이면 반경으로 돌아가야 한다.
+    expect(await moveMap(page, 4950)).toBeGreaterThan(5000);
+    await expect(rankRows(page)).toHaveCount(100);
+    expect(queries.at(-1)).toMatchObject({ search_area: "radius_5km", offset: 0 });
+    expect(queries.at(-1)).not.toHaveProperty("bounds");
+    await expect(canvasOf(page)).toHaveCount(1);
+    await expect(page.locator("html")).not.toHaveAttribute("data-location-requested", "true");
   });
-  await page.goto("/");
-  const trigger = page.getByRole("button", { name: "주변 최저가" });
-  await trigger.click();
-  await expect(page.locator("body")).toHaveAttribute("data-gps-calls", "1");
+}
+
+test("지도 유종·조건을 그대로 순위 요청에 보내고 새 필터는 첫 페이지에서 시작한다", async ({ page }) => {
+  const queries = await setup(page);
+  const before = queries.at(-1)!;
+  for (const key of [...Object.keys(flagLabels), "brands", "near_min", "bounds"]) expect(before).not.toHaveProperty(key);
+  await listOf(page).getByRole("button", { name: /더 보기/ }).press("Enter");
+  await expect(rankRows(page)).toHaveCount(200);
+  await page.getByRole("button", { name: /^유종·필터/ }).click();
+  const menu = page.getByRole("dialog", { name: "유종·필터" });
+  for (const label of Object.values(flagLabels)) await menu.getByRole("checkbox", { name: label, exact: true }).check();
+  await menu.getByRole("combobox", { name: /지도 최저가/ }).selectOption("70");
+  await menu.getByRole("checkbox", { name: /알뜰주유소/ }).uncheck();
+  const flags = Object.fromEntries(Object.keys(flagLabels).map(key => [key, true]));
+  await expect.poll(() => queries.at(-1)).toMatchObject({ ...flags, product_code: "B027", offset: 0, near_min: 70,
+    brands: ["SKE", "GSC", "HDO", "SOL", "NHO", "RTX", "NCO", "ETC"] });
+  await menu.getByRole("checkbox", { name: "경유", exact: true }).check();
+  await expect.poll(() => queries.at(-1)).not.toHaveProperty("near_min");
   await page.keyboard.press("Escape");
-  await expect(trigger).toBeFocused();
-  await page.evaluate(() => window.dispatchEvent(new Event("test-location-failed")));
-  await expect(page.locator("body")).toHaveAttribute("data-gps-calls", "1");
+  const product = listOf(page).getByRole("combobox", { name: "정렬 기준 유종" });
+  await expect(product.locator("option")).toHaveText(["휘발유", "경유"]);
+  await product.selectOption("D047");
+  await expect.poll(() => queries.at(-1)).toMatchObject({ ...flags, product_code: "D047", offset: 0 });
+  expect(queries.at(-1)).not.toHaveProperty("near_min");
+  await expect(rankRows(page)).toHaveCount(2);
+  await expect(rankRows(page).first()).toContainText(stations.at(-2)!.name);
 });
+
+for (const product of ["D047", "B034", "C004", "K015"]) {
+  test(`기존 유종 링크 ${product}로 열면 해당 유종의 순위를 요청한다`, async ({ page }) => {
+    const queries = await setup(page, product);
+    expect(queries.at(-1)).toMatchObject({ product_code: product, search_area: "radius_5km", offset: 0 });
+  });
+}

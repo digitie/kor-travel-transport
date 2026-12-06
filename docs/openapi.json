@@ -6910,6 +6910,43 @@
         "title": "FuelStatisticsTrendResponse",
         "type": "object"
       },
+      "FuelViewportBounds": {
+        "additionalProperties": false,
+        "properties": {
+          "east": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "East",
+            "type": "number"
+          },
+          "north": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "North",
+            "type": "number"
+          },
+          "south": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "South",
+            "type": "number"
+          },
+          "west": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "West",
+            "type": "number"
+          }
+        },
+        "required": [
+          "west",
+          "south",
+          "east",
+          "north"
+        ],
+        "title": "FuelViewportBounds",
+        "type": "object"
+      },
       "FuelViewportSigungu": {
         "properties": {
           "sido_name": {
@@ -10209,6 +10246,346 @@
           "ferry_stored_snapshots"
         ],
         "title": "ProviderStatusResponse",
+        "type": "object"
+      },
+      "PublicFuelPageProduct": {
+        "properties": {
+          "cohort_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "브랜드·시설 조건에 맞는 전체 주유소 키의 지문. 해당 조건이나 공개 세대가 없으면 null. 페이지 간 generated_at과 함께 비교한다.",
+            "title": "Cohort Revision"
+          },
+          "product_code": {
+            "enum": [
+              "B027",
+              "B034",
+              "D047",
+              "C004",
+              "K015"
+            ],
+            "title": "Product Code",
+            "type": "string"
+          },
+          "product_name": {
+            "title": "Product Name",
+            "type": "string"
+          },
+          "ranked_stations": {
+            "items": {
+              "$ref": "#/components/schemas/FuelSearchStation"
+            },
+            "maxItems": 100,
+            "title": "Ranked Stations",
+            "type": "array"
+          },
+          "station_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "필터 적용 후 전체 주유소 수. 공개 세대가 없으면 null",
+            "title": "Station Count"
+          }
+        },
+        "required": [
+          "product_code",
+          "product_name",
+          "station_count",
+          "cohort_revision",
+          "ranked_stations"
+        ],
+        "title": "PublicFuelPageProduct",
+        "type": "object"
+      },
+      "PublicFuelPageResponse": {
+        "properties": {
+          "collection": {
+            "$ref": "#/components/schemas/FuelSearchCollection"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/PublicFuelPageProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "search_area": {
+            "enum": [
+              "radius_5km",
+              "viewport"
+            ],
+            "title": "Search Area",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search_area",
+          "collection",
+          "products"
+        ],
+        "title": "PublicFuelPageResponse",
+        "type": "object"
+      },
+      "PublicFuelRadiusRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "brands": {
+            "items": {
+              "enum": [
+                "SKE",
+                "GSC",
+                "HDO",
+                "SOL",
+                "ALT",
+                "NHO",
+                "RTX",
+                "NCO",
+                "SKG",
+                "E1G",
+                "ETC"
+              ],
+              "type": "string"
+            },
+            "title": "Brands",
+            "type": "array"
+          },
+          "carwash": {
+            "default": false,
+            "title": "Carwash",
+            "type": "boolean"
+          },
+          "cvs": {
+            "default": false,
+            "title": "Cvs",
+            "type": "boolean"
+          },
+          "kpetro": {
+            "default": false,
+            "title": "Kpetro",
+            "type": "boolean"
+          },
+          "latitude": {
+            "description": "지도 중심의 WGS84 위도",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitude",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "지도 중심의 WGS84 경도",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitude",
+            "type": "number"
+          },
+          "maintenance": {
+            "default": false,
+            "title": "Maintenance",
+            "type": "boolean"
+          },
+          "near_min": {
+            "anyOf": [
+              {
+                "enum": [
+                  10,
+                  20,
+                  30,
+                  50,
+                  70,
+                  100,
+                  150,
+                  200
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "선택 범위·상표·시설 조건을 만족하는 유종 최저가에 더할 금액(원)",
+            "title": "Near Min"
+          },
+          "offset": {
+            "default": 0,
+            "description": "건너뛸 주유소 수. 한 페이지는 최대 100곳",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "open_24h": {
+            "default": false,
+            "title": "Open 24H",
+            "type": "boolean"
+          },
+          "product_code": {
+            "enum": [
+              "B027",
+              "B034",
+              "D047",
+              "C004",
+              "K015"
+            ],
+            "title": "Product Code",
+            "type": "string"
+          },
+          "search_area": {
+            "const": "radius_5km",
+            "title": "Search Area",
+            "type": "string"
+          },
+          "self_only": {
+            "default": false,
+            "title": "Self Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "product_code",
+          "search_area"
+        ],
+        "title": "PublicFuelRadiusRequest",
+        "type": "object"
+      },
+      "PublicFuelViewportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bounds": {
+            "$ref": "#/components/schemas/FuelViewportBounds"
+          },
+          "brands": {
+            "items": {
+              "enum": [
+                "SKE",
+                "GSC",
+                "HDO",
+                "SOL",
+                "ALT",
+                "NHO",
+                "RTX",
+                "NCO",
+                "SKG",
+                "E1G",
+                "ETC"
+              ],
+              "type": "string"
+            },
+            "title": "Brands",
+            "type": "array"
+          },
+          "carwash": {
+            "default": false,
+            "title": "Carwash",
+            "type": "boolean"
+          },
+          "cvs": {
+            "default": false,
+            "title": "Cvs",
+            "type": "boolean"
+          },
+          "kpetro": {
+            "default": false,
+            "title": "Kpetro",
+            "type": "boolean"
+          },
+          "latitude": {
+            "description": "지도 중심의 WGS84 위도",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Latitude",
+            "type": "number"
+          },
+          "longitude": {
+            "description": "지도 중심의 WGS84 경도",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Longitude",
+            "type": "number"
+          },
+          "maintenance": {
+            "default": false,
+            "title": "Maintenance",
+            "type": "boolean"
+          },
+          "near_min": {
+            "anyOf": [
+              {
+                "enum": [
+                  10,
+                  20,
+                  30,
+                  50,
+                  70,
+                  100,
+                  150,
+                  200
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "선택 범위·상표·시설 조건을 만족하는 유종 최저가에 더할 금액(원)",
+            "title": "Near Min"
+          },
+          "offset": {
+            "default": 0,
+            "description": "건너뛸 주유소 수. 한 페이지는 최대 100곳",
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "open_24h": {
+            "default": false,
+            "title": "Open 24H",
+            "type": "boolean"
+          },
+          "product_code": {
+            "enum": [
+              "B027",
+              "B034",
+              "D047",
+              "C004",
+              "K015"
+            ],
+            "title": "Product Code",
+            "type": "string"
+          },
+          "search_area": {
+            "const": "viewport",
+            "title": "Search Area",
+            "type": "string"
+          },
+          "self_only": {
+            "default": false,
+            "title": "Self Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "product_code",
+          "search_area",
+          "bounds"
+        ],
+        "title": "PublicFuelViewportRequest",
         "type": "object"
       },
       "PublicNearbyFuelRequest": {
@@ -18021,13 +18398,24 @@
     },
     "/v1/transport/fuel/nearby": {
       "post": {
-        "description": "오피넷 공개 세대에서 지정 유종의 직선거리 10km 이내 주유소를 검색한다.\n좌표는 JSON 본문으로만 받는다. 가격, 반올림 전 거리, 주유소 키 순으로 최대 10곳을 반환한다.\n통계는 반경 전체 기준이다.",
+        "description": "지정 유종을 가격, 지도 중심과의 반올림 전 직선거리, 주유소 키 순으로 정렬한다.\n좌표와 조건은 JSON 본문으로 받는다. search_area 생략 시 기존 10km 반경 상위 10곳을 반환한다.\nradius_5km는 반경 5km, viewport는 bounds 안을 검색한다. station_count는 필터 적용 후 전체 개수이며\nranked_stations는 offset부터 최대 100곳이다.",
         "operationId": "transport_nearby_fuel_v1_transport_fuel_nearby_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PublicNearbyFuelRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PublicNearbyFuelRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PublicFuelRadiusRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PublicFuelViewportRequest"
+                  }
+                ],
+                "title": "Payload"
               }
             }
           },
@@ -18038,7 +18426,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FuelRankedSearchResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FuelRankedSearchResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PublicFuelPageResponse"
+                    }
+                  ],
+                  "title": "Response Transport Nearby Fuel V1 Transport Fuel Nearby Post"
                 }
               }
             },
