@@ -1290,12 +1290,14 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 .fuel-product-grade[data-tone="pricey"] { --tone: var(--warning); }
 .fuel-product-grade[data-tone="expensive"] { --tone: var(--danger); }
 
-/* 좁은 지도에서는 상세를 읽는 동안에만 상단 요약을 접고, 지도 조작 영역은 비워 둔다. */
+/* 좁은 지도에서는 상세를 읽는 동안에만 상단 요약의 통계 행만 접고, 지도 조작 영역은 비워 둔다. */
 @media (width < 1024px) {
   .public-fuel-map-layout .kt-map-stage-overlays:has(.fuel-inspector) {
     bottom: calc(max(36px, env(safe-area-inset-bottom)) + 44px + 8px);
   }
-  .public-fuel-map-layout .kt-map-stage-overlays:has(.fuel-inspector) > .kt-map-stage-summary { display: none; }
+  .public-fuel-map-layout .kt-map-stage-overlays:has(.fuel-inspector) .public-fuel-summary > :is(.fuel-sigungu-chips, .public-fuel-summary-body) {
+    display: none;
+  }
   .public-fuel-map-layout .fuel-inspector .kt-map-detail-header > button {
     flex-basis: 44px;
     width: 44px;
@@ -1330,6 +1332,9 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 .fuel-station-rows button span:last-child { flex: 0 1 auto; }
 .fuel-station-rows button[aria-pressed=true] { background: var(--surface-subtle); }
 .fuel-station-rows .rank { min-width: 3ch; color: var(--brand); font-weight: 700; }
+@media (max-height: 600px) {
+  .fuel-station-scroll { height: 22dvh; }
+}
 @media (max-height: 500px) {
   .fuel-station-scroll { height: 18dvh; }
 }
