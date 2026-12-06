@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from anyio import CapacityLimiter
+from anyio import CapacityLimiter, WouldBlock
 
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Path as ApiPath, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
@@ -67,6 +67,7 @@ from app.services.fuel_price_history import build_fuel_price_history_router
 from app.services.export_price_history import document_history_retry_after
 from app.services.fuel_price_distribution import build_fuel_price_distribution_router, viewport_sigungu
 from app.services.fuel_center_sigungu import center_sigungu
+from app.services.fuel_search import begin_fuel_search, nearby_fuel
 from app.services.fuel_area_catalog import build_fuel_area_catalog_router
 from app.services.fuel_station_filters import FuelStationFilters, fuel_station_filter_params, resolve_price_ceiling
 from app.services.fuel_manual_refresh import build_fuel_manual_refresh_router
@@ -116,6 +117,10 @@ from app.schemas import (
     FerryStoredTimetableResponse,
     FlightStatusResponse,
     FuelPriceStatistics,
+    FuelRankedSearchResponse,
+    PublicNearbyFuelRequest,
+    FuelSearchResponse,
+    NearbyFuelQuery,
     FuelStationItem,
     FuelStationResponse,
     HealthResponse,
@@ -596,6 +601,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # 대량 marker JSON 변환은 두 건만 병행하고 event loop를 직접 막지 않는다.
     app.state.fuel_map_limiter = CapacityLimiter(2)
+    # 12307과 같은 상한. 직접 API 호출도 같은 두 자리를 쓰며 DB 연결을 기다리는 줄을 만들지 않는다.
+    app.state.nearby_fuel_limiter = CapacityLimiter(2)
     # 장기 유가 추이 동시 실행 수(PR #302). 기다리지 않고 넘치면 429 + Retry-After 2다. gateway(12301·12307) 상한과 같은 값이며
     # gateway를 지나지 않는 관리 BFF·공개 BFF가 한꺼번에 불러도 DB 풀을 이 경로가 다 쓰지 않는다.
     app.state.fuel_history_running = {lane: 0 for lane in FUEL_HISTORY_MAX_RUNNING}
@@ -632,7 +639,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "type": "about:blank",
                 "title": status_code.phrase,
                 "status": int(status_code),
-                "detail": jsonable_encoder(exc.errors()),
+                # 위치 본문(유효하지 않은 NaN 포함)을 검증 오류 응답에 되돌려 보내지 않는다.
+                "detail": ("위도, 경도, 유종을 JSON으로 지정하세요." if request.url.path == "/v1/transport/fuel/nearby"
+                           else jsonable_encoder(exc.errors())),
                 "instance": request.url.path,
             },
             media_type="application/problem+json",
@@ -756,6 +765,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         # 장소 지도 입장 제한(app/services/place_map_admission.py)의 응답 설명. 둘 다 Retry-After를 준다.
         retry_after_errors = {
+            ("/v1/transport/fuel/nearby", "post", "429"):
+                "주변 유가 조회 동시 상한(2건)을 넘었다. Retry-After 2초 뒤 다시 요청한다.",
             ("/v1/transport/features/places", "get", "429"):
                 "장소 지도 혼잡(입장 거절). 계산을 시작하지 않았으며 Retry-After 초 뒤 같은 조건으로 다시 조회할 수 있다.",
             ("/v1/transport/features/places", "get", "504"):
@@ -766,6 +777,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "schema": {"type": "integer", "minimum": 0},
         }
         documented_errors = {
+            ("/v1/transport/fuel/nearby", "post"): (400, 429),
             ("/v1/parking/analytics/timeseries", "get"): (400,),
             ("/v1/holidays/summary", "get"): (400,),
             ("/v1/flights/status", "get"): (400,),
@@ -1247,6 +1259,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for row in rows
             ],
         )
+
+    @router.post("/transport/fuel/nearby", response_model=FuelRankedSearchResponse)
+    async def transport_nearby_fuel(
+        payload: PublicNearbyFuelRequest,
+        request: Request,
+        response: Response,
+        session: AsyncSession = Depends(get_db),
+    ) -> FuelSearchResponse:
+        """오피넷 공개 세대에서 지정 유종의 직선거리 10km 이내 주유소를 검색한다.
+        좌표는 JSON 본문으로만 받는다. 가격, 반올림 전 거리, 주유소 키 순으로 최대 10곳을 반환한다.
+        통계는 반경 전체 기준이다.
+        """
+        if request.url.query:
+            raise HTTPException(400, "검색 조건은 JSON 본문에 지정하세요.")
+        query = NearbyFuelQuery(latitude=payload.latitude, longitude=payload.longitude,
+                                product_codes=[payload.product_code], radius_m=10_000, limit_per_product=10)
+        limiter = request.app.state.nearby_fuel_limiter
+        try:
+            limiter.acquire_nowait()
+        except WouldBlock:
+            raise HTTPException(429, "주변 유가 조회가 혼잡합니다. 잠시 후 다시 시도하세요.",
+                                headers={"Retry-After": "2"}) from None
+        try:
+            response.headers["Cache-Control"] = "no-store"
+            async with session.begin():
+                await begin_fuel_search(session)
+                return await nearby_fuel(session, query, ranked=True)
+        finally:
+            limiter.release()
 
     @router.get("/transport/fuel/stations", response_model=FuelStationResponse)
     async def transport_fuel_stations(

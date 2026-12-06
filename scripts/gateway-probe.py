@@ -125,6 +125,17 @@ class Stub(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
+    def do_POST(self) -> None:  # noqa: N802
+        payload = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        seen = {"path": self.path, "method": self.command, "body": payload.decode(),
+                "content_type": self.headers.get("Content-Type")}
+        RECORDER.add(seen)
+        if self.headers.get("X-Probe-Slow") == "1":
+            time.sleep(SLOW_SECONDS)
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self) -> None:  # noqa: N802
         parts = urlsplit(self.path)
         params = dict(parse_qsl(parts.query, keep_blank_values=True))  # 같은 이름은 마지막 값(Starlette와 같다)
@@ -268,13 +279,15 @@ class Gateway:
 
 
 def request(port: int, path: str, headers: list[tuple[str, str]] | None = None,
-            method: str = "GET", source: str = BFF_ADDR) -> tuple[int, dict[str, list[str]], bytes]:
+            method: str = "GET", source: str = BFF_ADDR, payload: bytes | None = None) -> tuple[int, dict[str, list[str]], bytes]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30, source_address=(source, 0))
     try:
         conn.putrequest(method, path, skip_accept_encoding=True)
         for key, value in headers or []:
             conn.putheader(key, value)
-        conn.endheaders()
+        if payload is not None:
+            conn.putheader("Content-Length", str(len(payload)))
+        conn.endheaders(payload)
         response = conn.getresponse()
         body = response.read()
         merged: dict[str, list[str]] = {}
@@ -375,7 +388,7 @@ def check_access_log(gw: Gateway, with_gz: bool) -> None:
     lines = [line for line in stdout.splitlines() if line and not line.startswith("/docker-entrypoint")
              and "Configuration complete" not in line and not re.match(r"^\d\d-", line)]
     pattern = re.compile(
-        r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d \S+ "(GET|HEAD|OPTIONS) [^"? ]*" \d{3} \d+ '
+        r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d \S+ "(GET|HEAD|OPTIONS|POST) [^"? ]*" \d{3} \d+ '
         r"rt=\d+\.\d{3} uct=\S+ uht=\S+ urt=\S+ ust=\S+" + (r" gz=\S+" if with_gz else "") + "$")
     bad = [line for line in lines if not pattern.match(line)]
     check(f"{gw.name}: access log 모든 줄이 timing 형식", bool(lines) and not bad, bad[:3] or "로그 없음")
@@ -545,6 +558,47 @@ def probe_admin(gw: Gateway) -> None:
     check_no_temp_file(gw)
 
 
+def check_nearby(gw: Gateway) -> None:
+    path = "/v1/transport/fuel/nearby"
+    payload = b'{"latitude":37.543219,"longitude":127.012349,"product_code":"B027"}'
+    headers = [("Content-Type", "application/json"), ("Origin", FUEL_ORIGIN)]
+    status, response_headers, _ = request(gw.port, path, headers, "POST", payload=payload)
+    check("fuel: 주변 검색 POST 본문·경로 그대로 전달", status == 200 and RECORDER.last() == {
+        "path": path, "method": "POST", "body": payload.decode(), "content_type": "application/json",
+    } and response_headers.get("access-control-allow-origin") == [FUEL_ORIGIN])
+
+    before = RECORDER.count()
+    for method, target, body, expected in [
+        ("GET", path + "?latitude=37.543219&longitude=127.012349", None, 405),
+        ("HEAD", path, None, 405), ("POST", path + "?limit=1", payload, 400),
+        ("POST", path, b"x" * 1025, 413), ("POST", "/v1/transport/fuel/stations", payload, 405),
+    ]:
+        status, _, _ = request(gw.port, target, headers, method, payload=body)
+        check(f"fuel: 주변 검색 제한 {method} {expected} upstream 미호출",
+              status == expected and RECORDER.count() == before, status)
+    preflight = [("Origin", FUEL_ORIGIN), ("Access-Control-Request-Method", "POST")]
+    status, cors, _ = request(gw.port, path, preflight, "OPTIONS")
+    check("fuel: 주변 검색 POST preflight", status == 204 and cors.get("access-control-allow-methods") == ["POST, OPTIONS"]
+          and RECORDER.count() == before)
+    status, _, _ = request(gw.port, "/v1/transport/fuel/stations", preflight, "OPTIONS")
+    check("fuel: 다른 읽기 POST preflight 거절", status == 403 and RECORDER.count() == before)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(request, gw.port, path, headers + [("X-Probe-Slow", "1")], "POST", addr, payload)
+                for addr in (BFF_ADDR, DIRECT_ADDR, BFF_ADDR)]
+        replies = [job.result() for job in jobs]
+    check("fuel: 주변 검색 BFF·직접 합계 2건 실행, 1건 거절",
+          sorted(status for status, _, _ in replies) == [200, 200, 429] and RECORDER.count() == before + 2)
+    for status, busy, body in replies:
+        if status == 429:
+            check("fuel: 주변 검색 429 재조회 시각·CORS·problem", busy.get("retry-after") == ["2"]
+                  and busy.get("access-control-allow-origin") == [FUEL_ORIGIN]
+                  and busy.get("content-type") == ["application/problem+json"] and problem_of(body).get("instance") == path)
+    stdout, stderr = gw.logs()
+    check("fuel: 주변 좌표가 gateway 로그에 없음", all(value not in stdout + stderr
+          for value in ("37.543219", "127.012349")))
+
+
 def probe_fuel(gw: Gateway) -> None:
     check_render(gw)
     print(f"INFO fuel: 기동 직후 memory {gw.memory_now()}", flush=True)
@@ -552,6 +606,8 @@ def probe_fuel(gw: Gateway) -> None:
     check_limit_cap(gw, places, extra={"path": "/v1/transport/features/places", "kind": "fuel_station"})
     check_listener(gw, [places, "/v1/transport/fuel/stations", "/v1/transport/fuel/statistics", HISTORY])
     check_server_timing(gw, hidden=["/health", places, "/v1/transport/fuel/stations", HISTORY], kept=[])
+
+    check_nearby(gw)
 
     # 장기 유가 추이: preflight·HEAD·CORS·큰 본문·두 몫. places 몫과 서로 막지 않는다.
     origin_history = [("Origin", FUEL_ORIGIN)]

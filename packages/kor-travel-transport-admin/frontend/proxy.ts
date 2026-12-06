@@ -12,7 +12,8 @@ export function proxy(request: NextRequest) {
       || pathname.startsWith("/_next/") || pathname.startsWith("/maplibre/")
       || pathname.startsWith("/fuel-brands/") || pathname === "/favicon.ico";
     if (!allowed) return new NextResponse(null, { status: 404 });
-    const methods = pathname === "/api/public/fuel/refresh" ? ["POST", "OPTIONS"] : ["GET", "HEAD", ...(api ? ["OPTIONS"] : [])];
+    const postOnly = pathname === "/api/public/fuel/refresh" || pathname === "/api/public/fuel/nearby";
+    const methods = postOnly ? ["POST", "OPTIONS"] : ["GET", "HEAD", ...(api ? ["OPTIONS"] : [])];
     if (!methods.includes(request.method)) {
       return new NextResponse(null, { status: 405, headers: { Allow: methods.join(", ") } });
     }

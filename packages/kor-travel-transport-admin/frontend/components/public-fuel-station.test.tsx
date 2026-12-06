@@ -21,3 +21,12 @@ it("잘못된 링크는 외부 조회를 하지 않는다",async()=>{state.query
 it("조회 실패를 노출하고 재시도로 회복한다",async()=>{state.get.mockRejectedValueOnce(new Error("private provider detail"));await render();expect(host.textContent).toContain("불러오지 못했습니다");expect(host.textContent).not.toContain("private provider");await act(async()=>button("다시 조회").click());expect(host.textContent).toContain("공유 주유소");expect(state.get).toHaveBeenCalledTimes(2);});
 
 it("가격 읽기 모델 지연을 가격 곁에서 안내한다",async()=>{state.get.mockResolvedValueOnce({items:[station],fuel_prices_stale:true});await render();expect(host.textContent).toContain("가격 정보 갱신이 지연되고 있습니다");expect(host.textContent).toContain("1,700원/L");});
+
+it("공유 링크 상세에서도 목적지 주소만 복사한다", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await render();
+  await act(async () => button("주소 복사").click());
+  expect(writeText).toHaveBeenCalledWith(station.address);
+  expect(button("주소 공유").disabled).toBe(false);
+});

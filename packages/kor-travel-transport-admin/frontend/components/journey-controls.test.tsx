@@ -34,6 +34,10 @@ test("주유소 현재 가격은 이력 위에 있고 유효 가격·실관측 �
       { product_code: "D047", price: 0, observed_at: "2026-10-28T03:00:00Z" },
     ] };
     const node = document.createElement("div"); node.innerHTML = renderToStaticMarkup(<PlaceDetails place={place} />);
+    const actions = node.querySelector('[role="group"][aria-label="시험 주유소 주소와 길찾기"]')!;
+    expect(actions.closest("details")).toBeNull();
+    expect(actions.textContent).toContain("주소 공유");
+    expect(actions.textContent).toContain("주소 복사");
     expect(node.querySelector("img")?.alt).toBe("S-OIL");
     expect(node.querySelector('[aria-label="주소 안내"]')).not.toBeNull();
     expect([...node.querySelectorAll(".place-details > p")].some((item) => item.textContent?.includes(place.address!))).toBe(false);

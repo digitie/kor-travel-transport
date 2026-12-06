@@ -1296,3 +1296,9 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
   /* 절대 위치 자식에는 부모 flex의 align-self(flex-end)가 세로 정렬로 걸려 아래에 붙는다 — normal로 위아래를 채운다. */
   .public-fuel-surface .kt-map-stage-overlays > .kt-map-stage-detail { position: absolute; top: 0; right: 0; bottom: 0; align-self: normal; max-height: none; justify-content: flex-start; }
 }
+
+.nearby-fuel-search { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--card); }
+.nearby-fuel-results { display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+@media (min-width: 768px) {
+  .nearby-fuel-results { grid-template-columns: minmax(0, 1fr) minmax(19rem, 24rem); grid-template-rows: minmax(0, 1fr); }
+}
