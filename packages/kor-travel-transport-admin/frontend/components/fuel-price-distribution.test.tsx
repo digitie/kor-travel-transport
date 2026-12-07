@@ -284,6 +284,26 @@ test("팝업 가격은 선택 주유소와 정렬 유종을 따르며 다른 가
   expect(target.textContent).toBe("고 가격 미제공");
 });
 
+test.each([
+  { response: "legacy", product_grades: undefined, dieselBadge: null },
+  { response: "partial", product_grades: [grades[1]], dieselBadge: "C+ 조금 비싸요" },
+  { response: "per-product", product_grades: grades, dieselBadge: "C+ 조금 비싸요" },
+])("여러 유종의 현재 가격에 맞는 등급만 가격 줄에 표시한다 ($response)", async ({ product_grades, dieselBadge }) => {
+  const load = vi.fn().mockResolvedValue({ ...sampleDistribution, station: { ...station, product_grades } });
+  const observed_at = "2026-12-07T01:00:00Z";
+  // 휘발유 등급은 1819원일 때의 값이다. 경유 가격은 등급 산정 뒤에도 같다.
+  const place: Place = { id: station.station_id, kind: "fuel_station", source: "opinet_browser", name: station.name,
+    longitude: 127.6, latitude: 36.3, line_names: [], facilities: [], updated_at: observed_at,
+    prices: [{ product_code: "B027", price: 1850, observed_at }, { product_code: "D047", price: 1720, observed_at }] };
+  const container = await mount(<PlaceDetails place={place} load={load} publicFuel={{ refreshing: false }} />);
+  await settle();
+  expect(container.querySelectorAll(".fuel-grade-row .fuel-grade[data-scope]")).toHaveLength(3);
+  const rows = [...container.querySelectorAll(".public-fuel-current-prices > div")];
+  expect(rows.map(row => row.querySelector("dt")?.textContent)).toEqual(["휘발유", "경유"]);
+  expect(rows[0].querySelector("dd")?.textContent).toContain("1,850원/L");
+  expect(rows.map(row => row.querySelector(".fuel-product-grade [aria-hidden]")?.textContent ?? null)).toEqual([null, dieselBadge]);
+});
+
 test("옛 API(product_grades 없음)도 읽고, 한 유종만 파는 주유소에는 유종별 안내를 덧붙이지 않는다", async () => {
   const load = vi.fn().mockResolvedValue({ ...sampleDistribution, station });
   const place = { id: 7, kind: "fuel_station", source: "opinet_browser", name: "옥천주유소", longitude: 127.6, latitude: 36.3,

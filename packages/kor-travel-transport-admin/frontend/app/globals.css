@@ -805,17 +805,6 @@
 .fuel-viewport-summary select { height: 44px; min-height: 44px; }
 .fuel-summary-toggle { min-height: 44px; }
 .transport-map-canvas .maplibregl-ctrl-group > button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
-.public-fuel-surface .transport-map-canvas .maplibregl-ctrl-group > :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
-}
-.public-fuel-surface .maplibregl-ctrl-zoom-out { margin-top: 2px; }
-.public-fuel-surface :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) .maplibregl-ctrl-icon {
-  background-size: 16px 16px;
-}
-
 .parking-admin .kt-map-filter-field select, .parking-admin .kt-map-filter-bar button, .parking-admin .input, .parking-admin .button, .parking-admin .daily-date-toggle, .parking-admin .toggle-check, .parking-admin [data-slot="tabs-trigger"] { min-height: 44px; }
 .parking-admin [data-slot="tabs-list"] { height: auto; }
 .fuel-stat-filters select, .fuel-stat-filters .fuel-stat-refresh { min-height: 44px; }

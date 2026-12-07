@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
@@ -63,6 +63,39 @@ test("지역 칩이 없으면(places 실패·대기) 첫 시/도(서울)가 아�
   expect(labelInput("영동군").checked).toBe(true);
   await act(async () => labelInput("서울").click());
   expect(button("구/군/시 선택").disabled).toBe(true);
+});
+
+test("지역 목록이 아직 조회 중이어도 첫 Escape로 대화상자를 닫고 열린 도구의 지역 버튼에 초점을 돌린다", async () => {
+  function MapWithPicker() {
+    const [open, setOpen] = useState(false);
+    const opener = useRef<HTMLElement | null>(null);
+    return <>
+      <FuelViewportSummary items={[]} pending={false} publicFuel={{
+        products: [], onProductsChange: () => {}, onOpenRegion: (_, element) => {
+          opener.current = element ?? null;
+          setOpen(true);
+        },
+      }} />
+      <FuelRegionPicker open={open} onOpenChange={setOpen} load={() => new Promise(() => {})}
+        onConfirm={() => {}} returnFocus={opener} />
+    </>;
+  }
+  const { container } = await mount(<MapWithPicker />);
+  const tools = container.querySelector<HTMLButtonElement>('button[aria-label="지도 도구"]')!;
+  await act(async () => tools.click());
+  const region = container.querySelector<HTMLButtonElement>('button[aria-label="지역 이동"]')!;
+  await act(async () => region.focus());
+  expect(region.title).toBe("지역 이동");
+  await act(async () => region.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  })));
+  await settle();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(tools.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(region);
 });
 
 test("지역 이동 '해제'는 사용자가 고른 지역이 있을 때만 확인 버튼 옆에 있고, 누르면 선택을 풀고 닫힌다", async () => {

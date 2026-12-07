@@ -357,7 +357,7 @@ test("공개 주유소 상세는 지도·목록 위 한 패널에 열리고 닫�
   const markerSelector = ".transport-map-marker.fuel_station";
   const detailSelector = 'aside[aria-label="선택 장소 상세"]';
   try {
-    await act(async () => root.render(<TransportMap mode="fuel" mapOnly load={load} publicFuel={{
+    await act(async () => root.render(<TransportMap mode="fuel" mapOnly load={load} toolbar={<button>지도 조작</button>} publicFuel={{
       products: ["B027"], priceOrder: false, onProductsChange: vi.fn(),
     }} />));
     await vi.waitFor(() => expect(host.querySelector(rowSelector)).not.toBeNull());
@@ -375,9 +375,21 @@ test("공개 주유소 상세는 지도·목록 위 한 패널에 열리고 닫�
       expect(panel.querySelector("h2")?.textContent).toBe(fuel.name);
       await vi.waitFor(() => expect(document.activeElement).toBe(panel));
       const close = panel.querySelector<HTMLButtonElement>('button[aria-label="상세 닫기"]')!;
+      const key = (target: Element, name: string, shiftKey = false) =>
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: name, shiftKey, bubbles: true, cancelable: true }));
+      await act(async () => { key(panel, "Tab", true); });
+      expect(document.activeElement).not.toBe(panel);
+      expect(panel.contains(document.activeElement)).toBe(true);
+      await act(async () => { key(document.activeElement!, "Tab"); });
+      expect(document.activeElement).toBe(close);
       await act(async () => {
         if (selector === rowSelector) close.click();
-        else close.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        else {
+          const tool = [...host.querySelectorAll("button")].find(button => button.textContent === "지도 조작")!;
+          tool.focus();
+          expect(document.activeElement).toBe(tool);
+          key(tool, "Escape");
+        }
       });
       expect(host.querySelector(detailSelector)).toBeNull();
       await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(selector)));

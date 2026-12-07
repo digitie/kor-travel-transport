@@ -47,3 +47,14 @@
     flex-direction: column;
   }
 }
+
+.public-fuel-surface .transport-map-canvas .maplibregl-ctrl-group > :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+}
+.public-fuel-surface .maplibregl-ctrl-zoom-out { margin-top: 2px; }
+.public-fuel-surface :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) .maplibregl-ctrl-icon {
+  background-size: 16px 16px;
+}

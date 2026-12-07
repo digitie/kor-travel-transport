@@ -105,13 +105,15 @@ function PublicFuelStationPrices({ place, controls, load }: { place: Place; cont
   const product = controls.activeProduct ?? selected.find(hasPrice) ?? selected[0]
     ?? FUEL_CHART_ORDER.find(hasPrice) ?? prices[0]?.product_code;
 
-  function renderPrices(grades?: ReadonlyMap<string, FuelProductGrade>) {
+  function renderPrices(grades: ReadonlyMap<string, FuelProductGrade> = new Map()) {
+    const currentGrades = new Map([...grades].filter(([code, grade]) =>
+      grade.scope === "sigungu" && grade.price === byProduct.get(code)?.price));
     return <>
       {controls.priceSummaryTarget && createPortal(
-        <FuelPopupPriceSummary product={product} price={byProduct.get(product)} grade={grades?.get(product)} />,
+        <FuelPopupPriceSummary product={product} price={byProduct.get(product)} grade={currentGrades.get(product)} />,
         controls.priceSummaryTarget,
       )}
-      <PublicFuelPlacePrices prices={prices} controls={controls} grades={grades} />
+      <PublicFuelPlacePrices prices={prices} controls={controls} grades={currentGrades} />
     </>;
   }
   if (place.source !== "opinet_browser" || !load) return renderPrices();
@@ -120,24 +122,24 @@ function PublicFuelStationPrices({ place, controls, load }: { place: Place; cont
 }
 
 function FuelPopupPriceSummary({ product, price, grade }: { product?: string; price?: FuelPrice; grade?: FuelProductGrade }) {
-  const letter = grade?.scope === "sigungu" && grade.sufficient && grade.price === price?.price ? grade.grade : null;
+  const letter = grade?.sufficient ? grade.grade : null;
   return <p className="fuel-popup-price-summary">
     {product && <abbr title={fuelProductLabel(product)}>{shortFuelProductLabel(product)}</abbr>}{product && " "}
     {price ? `${price.price}원` : "가격 미제공"}{letter && ` (${letter})`}
   </p>;
 }
 
-function PublicFuelPlacePrices({ prices, controls, grades }: { prices: FuelPrice[]; controls: PublicFuelPriceControls; grades?: ReadonlyMap<string, FuelProductGrade> }) {
+function PublicFuelPlacePrices({ prices, controls, grades }: { prices: FuelPrice[]; controls: PublicFuelPriceControls; grades: ReadonlyMap<string, FuelProductGrade> }) {
   if (!prices.length) return <p className="text-xs text-text-secondary">등록된 유효 유가가 없습니다.</p>;
   const firstStale = prices.findIndex(price => isOldFuelObservation(price.observed_at));
-  const graded = prices.length > 1 && prices.some(price => grades?.has(price.product_code));
+  const graded = prices.length > 1 && grades.size > 0;
   return <dl className="price-grid fuel-current-prices public-fuel-current-prices" data-graded={graded || undefined}>
     {prices.map((price, index) => <div key={price.product_code}>
       <dt>{fuelProductLabel(price.product_code)}</dt>
       <dd>
         {money(price.price, "원/L")}
         {/* 여러 유종을 팔면 유종마다 시군구 안 등급 안내("A 저렴해요"). 한 유종이면 아래 등급 원이 같은 내용을 보인다. */}
-        {graded && grades?.get(price.product_code) ? <FuelProductGradeBadge grade={grades.get(price.product_code)!} /> : null}
+        {graded && grades.has(price.product_code) ? <FuelProductGradeBadge grade={grades.get(price.product_code)!} /> : null}
         {isOldFuelObservation(price.observed_at) ? <span className="public-fuel-summary-stale" title={dateTime(price.observed_at)}>
           <ClockAlert size={14} aria-hidden="true" />오래됨
         </span> : null}

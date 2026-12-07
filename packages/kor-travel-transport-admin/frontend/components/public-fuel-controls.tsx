@@ -7,7 +7,6 @@ import Link from "next/link";
 import { buttonVariants } from "./ui/button-variants";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { FuelBrandIcon } from "./fuel-brand-icon";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
@@ -159,27 +158,11 @@ export function PublicFuelMapDisclosure({ tools, onOpenRegion, triggerRef }: {
         <Button type="button" size="icon" variant={tools.priceOrder ? "default" : "outline"} onClick={tools.onTogglePriceOrder}
           onKeyDown={closeOnEscape} aria-label="최저가순" title="최저가순" aria-pressed={tools.priceOrder}><ArrowDownWideNarrow aria-hidden="true" /></Button>
       </>}
-      {onOpenRegion && <PublicFuelRegionButton onOpen={onOpenRegion} onKeyDown={closeOnEscape} />}
+      {onOpenRegion && <Button type="button" size="icon" variant="outline" className="public-fuel-region-button"
+        aria-haspopup="dialog" aria-label="지역 이동" title="지역 이동" onKeyDown={closeOnEscape}
+        onClick={event => onOpenRegion(event.currentTarget)}><MapPinned aria-hidden="true" size={18} /></Button>}
     </div>
   </div>;
-}
-
-function PublicFuelRegionButton({ onOpen, onKeyDown }: { onOpen: (opener: HTMLElement) => void; onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void }) {
-  // 대화상자를 닫거나 지역을 해제해 초점이 코드로 돌아올 때는 툴팁을 열지 않는다(아래 지역 칩을 가린다).
-  // 포인터를 올렸을 때와 키보드로 옮겨 온 초점(:focus-visible)에서만 연다.
-  const [tip, setTip] = useState(false);
-  const hovered = useRef(false);
-  const allow = (target: EventTarget | null) => hovered.current || (target instanceof HTMLElement && target.matches(":focus-visible"));
-  return <TooltipProvider delayDuration={300}>
-    <Tooltip open={tip} onOpenChange={next => setTip(next && allow(document.activeElement))}>
-      <TooltipTrigger asChild>
-        <Button type="button" onKeyDown={onKeyDown} aria-haspopup="dialog" variant="outline" size="icon" className="public-fuel-region-button" aria-label="지역 이동"
-          onPointerEnter={() => { hovered.current = true; }} onPointerLeave={() => { hovered.current = false; }}
-          onClick={event => onOpen(event.currentTarget)}><MapPinned aria-hidden="true" size={18} /></Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" className="pointer-events-none">지역 이동</TooltipContent>
-    </Tooltip>
-  </TooltipProvider>;
 }
 
 const PRODUCT_CHOICES = FUEL_CHART_ORDER.map(code => ({ code, label: fuelProductLabel(code) }));

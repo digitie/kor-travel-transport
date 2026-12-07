@@ -3,8 +3,9 @@
 import { vworldApiKey } from "@/lib/vworld-presentation";
 
 import { toast } from "sonner";
+import { FocusScope } from "@radix-ui/react-focus-scope";
 import { refreshPublicFuel, type FuelRefreshBounds, type FuelRefreshRequest } from "@/lib/public-fuel";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from "vworld-map-web";
 import { setWorkerUrl } from "maplibre-gl";
 import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
@@ -141,6 +142,35 @@ function useFuelMapActions(controls: PublicFuelControls | undefined, map: Transp
   });
 }
 
+const nestedPopup = 'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [popover]';
+
+function usePublicDetailEscape(open: boolean, workbench: RefObject<HTMLElement | null>, dismiss: () => void) {
+  const close = useEffectEvent(dismiss);
+  useEffect(() => {
+    if (!open) return;
+    // 자식 팝업과 도구가 먼저 Escape를 처리한다. 포털 밖 작업면에서 남은 이벤트만 받는다.
+    const handle = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const target = event.target;
+      if (!(target instanceof Element) || !workbench.current?.contains(target) || target.closest(nestedPopup)) return;
+      event.preventDefault();
+      close();
+    };
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [open, workbench]);
+}
+
+function keepCoveredControlVisible(event: React.FocusEvent<HTMLElement>, panel: HTMLElement | null) {
+  const target = event.target;
+  if (!panel || panel.contains(target) || !event.currentTarget.contains(target) || target.closest(nestedPopup)) return;
+  const box = target.getBoundingClientRect();
+  // 넓은 화면에서 노출된 지도·목록 버튼에는 계속 초점을 둘 수 있다.
+  if (box.width && box.height && panel.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
+    panel.focus({ preventScroll: true });
+  }
+}
+
 export function TransportMap(props: TransportMapProps) {
   const { mode = "all", load = transportGet, publicFuel, toolbar, mapOnly = false } = props;
   const map = useTransportMap({ ...props, fuelProducts: publicFuel?.products, fuelFilterQuery: publicFuel?.filterQuery });
@@ -151,8 +181,12 @@ export function TransportMap(props: TransportMapProps) {
     return <MapInspector {...map} panelView={panelView} load={load} details={props.details}
       detailTitle={props.detailTitle} publicFuel={actions.detail && { ...actions.detail, activeProduct: publicFuel?.priceOrder ? rankingProduct.product : undefined }} />;
   }
-  return <section className={cn("map-workbench", publicFuel && "public-fuel-workbench", publicFuel?.priceOrder !== undefined && "public-fuel-map-layout")}
-    aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}>
+  const publicDetailOpen = Boolean(publicFuel && map.current);
+  const workbench = useRef<HTMLElement>(null);
+  usePublicDetailEscape(publicDetailOpen, workbench, map.closeDetail);
+  return <section ref={workbench} className={cn("map-workbench", publicFuel && "public-fuel-workbench", publicFuel?.priceOrder !== undefined && "public-fuel-map-layout")}
+    aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}
+    onFocus={publicDetailOpen ? event => keepCoveredControlVisible(event, map.detail.current) : undefined}>
     <MapWorkspace expandable={!mapOnly} ref={map.workspace} className={map.embedded ? "embedded-map" : "transport-map-workspace"}
       onClickCapture={publicFuel ? undefined : event => captureDetailOpener(event, map.detail, map.detailOpener)}>
       {!publicFuel && (toolbar || !map.embedded) && <MapSearchFilters {...map} mode={mode} toolbar={toolbar} filterSummary={props.filterSummary} />}
@@ -163,7 +197,7 @@ export function TransportMap(props: TransportMapProps) {
     {publicFuel?.priceOrder !== undefined && <FuelStationList rankingProduct={rankingProduct} sorted={publicFuel.priceOrder} viewport={map.rankingViewport}
       products={map.products} filters={publicFuel.filters} items={map.visiblePoints.map(point => point.place)} clustered={map.serverClustered}
       selectedId={map.current?.id} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
-    {publicFuel && map.current && <div className="public-fuel-detail-layer">{inspector(map.view)}</div>}
+    {publicDetailOpen && <div className="public-fuel-detail-layer">{inspector(map.view)}</div>}
   </section>;
 }
 
@@ -890,10 +924,18 @@ function MapInspector({ panelView, embedded, details, mapDetail, listDetail, det
     {details}
   </MapDetailOverlay> : null;
   if (!current) return null;
-  return <MapDetailOverlay className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
+  const panel = <MapDetailOverlay className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
     {!publicFuel && current.kind === "fuel_station" && loaded.fuel_station?.fuel_prices_stale ? <div className="inspector-section fuel-price-status"><FuelPriceStatus stale lastRefreshedAt={loaded.fuel_station.fuel_prices_last_refreshed_at} /></div> : null}
     <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel && { ...publicFuel, priceSummaryTarget }} onShowMap={() => { setView("map"); focusSelectedOnMap(); }} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
   </MapDetailOverlay>;
+  // 열기와 닫기 초점은 지도 훅이 복원한다. Tab 경계만 순환시키고, 자식 팝업은 자체 범위를 사용한다.
+  return publicFuel ? <FocusScope asChild loop onMountAutoFocus={preventScopeAutoFocus} onUnmountAutoFocus={preventScopeAutoFocus}>
+    {panel}
+  </FocusScope> : panel;
+}
+
+function preventScopeAutoFocus(event: Event) {
+  event.preventDefault();
 }
 
 
