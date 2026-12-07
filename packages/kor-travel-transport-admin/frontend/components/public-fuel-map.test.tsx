@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
-import { act, type ReactElement } from "react";
+import { act, type ComponentProps, type ReactElement } from "react";
+import { FuelViewportSummary } from "./fuel-statistics";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ props: {} as Record<string, unknown>, picker: {} as Record<string, unknown>, get: vi.fn() }));
-vi.mock("./transport-map", () => ({ TransportMap: (props: Record<string, unknown>) => { state.props = props; return <div data-map="fuel">{props.toolbar as ReactElement}</div>; } }));
+vi.mock("./transport-map", () => ({ TransportMap: (props: Record<string, unknown>) => {
+  state.props = props;
+  const controls = props.publicFuel as ComponentProps<typeof FuelViewportSummary>["publicFuel"];
+  return <FuelViewportSummary publicFuel={controls} items={[]} pending={false} />;
+} }));
 vi.mock("@/components/map-overlays", () => ({ CameraRequest: () => null, FitBoundsRequest: () => null, UserLocationMarker: () => null }));
 vi.mock("@/lib/public-fuel", () => ({ publicFuelGet: state.get }));
 // 지도 화면은 주소의 유종(`product`)을 Next 라우터로 읽는다. 시험에서는 지금 주소를 그대로 돌려준다.
 // nav.search를 정하면 라우터가 주소 변경을 아직 따라오지 않은 순간처럼 그 값을 계속 돌려준다.
 const nav = vi.hoisted(() => ({ search: undefined as string | undefined }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(nav.search ?? window.location.search) }));
-vi.mock("@/components/public-fuel-controls", () => ({ FuelRegionPicker: (props: Record<string, unknown>) => { state.picker = props; return null; } }));
+vi.mock("@/components/public-fuel-controls", async importOriginal => ({ ...await importOriginal<typeof import("./public-fuel-controls")>(), FuelRegionPicker: (props: Record<string, unknown>) => { state.picker = props; return null; } }));
 import { PublicFuelMap } from "./public-fuel-map";
 let root: Root, host: HTMLDivElement;
 beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); host = document.createElement("div"); document.body.append(host); root = createRoot(host); state.get.mockReset(); });
@@ -49,12 +54,12 @@ it("only requests location after a click and moves to a valid result", async () 
   expect(state.props.mapOnly).toBe(true);
   expect(state.props.view).toBeUndefined();
   expect(state.props.onViewChange).toBeUndefined();
-  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('.public-fuel-location-status [role="status"]')).toBeNull();
 });
 type Get = ReturnType<typeof vi.fn>;
 const succeed = (get: Get, call: number, longitude = 127, latitude = 37) => act(async () => (get.mock.calls[call] as [PositionCallback])[0]({ coords: { longitude, latitude } } as GeolocationPosition));
 const failWith = (get: Get, call: number, code: number) => act(async () => (get.mock.calls[call] as [PositionCallback, PositionErrorCallback])[1]({ code } as GeolocationPositionError));
-const status = () => host.querySelector('[role="status"]')?.textContent ?? "";
+const status = () => host.querySelector('.public-fuel-location-status [role="status"]')?.textContent ?? "";
 const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "다시 시도");
 function mockGeolocation(extra: Partial<Geolocation> = {}) {
   const get = vi.fn();
@@ -72,7 +77,7 @@ it("asks for a cached low-accuracy position first, then retries with high accura
   await succeed(get, 1, 126.98, 37.57);
   expect(cameraTarget()).toMatchObject({ center: [126.98, 37.57], zoom: 14 });
   expect(userPosition()).toEqual([126.98, 37.57]);
-  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('.public-fuel-location-status [role="status"]')).toBeNull();
 });
 it("denial stops at once, keeps the viewport and explains how to allow location without a useless retry", async () => {
   const get = mockGeolocation();
@@ -81,7 +86,7 @@ it("denial stops at once, keeps the viewport and explains how to allow location 
   expect(get).toHaveBeenCalledTimes(1);
   expect(cameraTarget()).toBeUndefined();
   expect(userPosition()).toBeUndefined();
-  expect(host.querySelector('[role="status"]')?.className).not.toContain("sr-only");
+  expect(host.querySelector('.public-fuel-location-status [role="status"]')?.className).not.toContain("sr-only");
   expect(status()).toContain("위치 권한이 거부되었습니다");
   expect(retry()).toBeUndefined();
   expect(host.querySelector("button")!.hasAttribute("aria-busy")).toBe(false);
@@ -98,7 +103,7 @@ it.each([
   expect(host.querySelector("button")!.hasAttribute("aria-busy")).toBe(false);
   await act(async () => retry()!.click());
   expect(get).toHaveBeenCalledTimes(3);
-  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('.public-fuel-location-status [role="status"]')).toBeNull();
   await succeed(get, 2);
   expect(userPosition()).toEqual([127, 37]);
 });
@@ -130,7 +135,7 @@ it("bounds an unresponsive provider, still applies a late fix, and lets a new cl
   expect(status()).toContain("위치 확인 시간이 초과되었습니다");
   await succeed(get, 0);
   expect(cameraTarget()).toMatchObject({ center: [127, 37] });
-  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('.public-fuel-location-status [role="status"]')).toBeNull();
   // 새 요청을 보내면 이전 요청의 늦은 응답은 무시한다.
   await act(async () => host.querySelector("button")!.click());
   const before = cameraTarget();
@@ -295,4 +300,34 @@ it("tells the note when nothing was saved yet and when storage is blocked", asyn
     await render();
     expect((state.props.publicFuel as LinkedControls).linkedProduct).toMatchObject({ code: "D047", canSave: false });
   } finally { setItem.mockRestore(); }
+});
+
+
+it("keeps the tools collapsed initially and toggles price order without requesting location", async () => {
+  const getLocation = mockGeolocation();
+  await render();
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="지도 도구"]')!;
+  const group = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+  const sort = group.querySelector<HTMLButtonElement>('button[aria-label="최저가순"]')!;
+  expect(group.hidden).toBe(true);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(sort.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => trigger.click());
+  expect(group.hidden).toBe(false);
+  expect(sort.previousElementSibling?.getAttribute("aria-label")).toBe("지역별 유가 통계");
+  expect(sort.textContent).toBe("");
+  sort.focus();
+  await act(async () => sort.click());
+  expect(sort.getAttribute("aria-pressed")).toBe("false");
+  expect(state.props.publicFuel).toMatchObject({ priceOrder: false });
+  expect(document.activeElement).toBe(sort);
+  const region = group.querySelector<HTMLButtonElement>('button[aria-label="지역 이동"]')!;
+  await act(async () => region.click());
+  expect(state.picker.open).toBe(true);
+  expect((state.picker.returnFocus as { current: HTMLElement | null }).current).toBe(region);
+  await act(async () => (state.picker.onOpenChange as (open: boolean) => void)(false));
+  await act(async () => region.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(group.hidden).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+  expect(getLocation).not.toHaveBeenCalled();
 });

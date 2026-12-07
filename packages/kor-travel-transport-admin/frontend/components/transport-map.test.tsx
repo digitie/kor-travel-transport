@@ -30,7 +30,7 @@ vi.mock("./map-overlays", () => ({
     useEffect(() => { onMessage?.("지도 키 없음 · 목록 보기"); return () => onMessage?.(null); }, [onMessage]);
     return null;
   }, OverlapPopup: () => null,
-  MapMarkerButton: ({ ariaLabel, onClick, children, className }: { ariaLabel: string; onClick: () => void; children: React.ReactNode; className?: string }) => <button className={className} aria-label={ariaLabel} onClick={onClick}>{children}</button>,
+  MapMarkerButton: ({ ariaLabel, interactionId, onClick, children, className }: { ariaLabel: string; interactionId?: string; onClick: (opener: HTMLElement) => void; children: React.ReactNode; className?: string }) => <button className={className} data-interaction-id={interactionId} aria-label={ariaLabel} onClick={event => onClick(event.currentTarget)}>{children}</button>,
 }));
 vi.mock("./filter-combobox", () => ({ FilterCombobox: ({ options, value, onChange, placeholder }: { options: {value:string;label:string}[]; value:string[]; onChange:(value:string[])=>void; placeholder:string }) => <select aria-label={placeholder} value={value[0] ?? ""} onChange={event=>onChange(event.target.value ? [event.target.value] : [])}><option value="">전체</option>{options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select> }));
 import { TransportMap } from "./transport-map";
@@ -344,6 +344,61 @@ test("주유소 지도 마커와 목록 모두 실제 상표 코드의 로고와
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
 
+
+test("공개 주유소 상세는 지도·목록 위 한 패널에 열리고 닫으면 실행한 행이나 새 마커로 초점이 돌아간다", async () => {
+  const fuel: Place = { ...station, kind: "fuel_station", source: "opinet_browser", name: "시험 주유소",
+    prices: [{ product_code: "B027", price: 1500, observed_at: station.updated_at }] };
+  const load = vi.fn(async (path: string) => path.includes("features/places")
+    ? { items: [fuel], total: 1, truncated: false } : {}) as unknown as typeof publicFuelGet;
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  // JSDOM은 배치 영역을 계산하지 않는다. 표시된 opener를 실제 브라우저처럼 복귀 가능하게 둔다.
+  const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 44, 44)] as unknown as DOMRectList);
+  const rowSelector = ".fuel-station-rows button";
+  const markerSelector = ".transport-map-marker.fuel_station";
+  const detailSelector = 'aside[aria-label="선택 장소 상세"]';
+  try {
+    await act(async () => root.render(<TransportMap mode="fuel" mapOnly load={load} toolbar={<button>지도 조작</button>} publicFuel={{
+      products: ["B027"], priceOrder: false, onProductsChange: vi.fn(),
+    }} />));
+    await vi.waitFor(() => expect(host.querySelector(rowSelector)).not.toBeNull());
+    const canvas = host.querySelector('[data-testid="fixture-map"]');
+    const list = host.querySelector<HTMLElement>(".fuel-station-scroll")!;
+    list.scrollTop = 20;
+    for (const selector of [rowSelector, markerSelector]) {
+      const opener = host.querySelector<HTMLButtonElement>(selector)!;
+      await act(async () => { opener.click(); });
+      const details = host.querySelectorAll<HTMLElement>(detailSelector);
+      expect(details).toHaveLength(1);
+      const panel = details[0];
+      expect(panel.parentElement?.parentElement).toBe(host.querySelector(".public-fuel-map-layout"));
+      expect(panel.closest(".kt-map-workspace, .fuel-station-panel")).toBeNull();
+      expect(panel.querySelector("h2")?.textContent).toBe(fuel.name);
+      await vi.waitFor(() => expect(document.activeElement).toBe(panel));
+      const close = panel.querySelector<HTMLButtonElement>('button[aria-label="상세 닫기"]')!;
+      const key = (target: Element, name: string, shiftKey = false) =>
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: name, shiftKey, bubbles: true, cancelable: true }));
+      await act(async () => { key(panel, "Tab", true); });
+      expect(document.activeElement).not.toBe(panel);
+      expect(panel.contains(document.activeElement)).toBe(true);
+      await act(async () => { key(document.activeElement!, "Tab"); });
+      expect(document.activeElement).toBe(close);
+      await act(async () => {
+        if (selector === rowSelector) close.click();
+        else {
+          const tool = [...host.querySelectorAll("button")].find(button => button.textContent === "지도 조작")!;
+          tool.focus();
+          expect(document.activeElement).toBe(tool);
+          key(tool, "Escape");
+        }
+      });
+      expect(host.querySelector(detailSelector)).toBeNull();
+      await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(selector)));
+      expect(host.querySelector('[data-testid="fixture-map"]')).toBe(canvas);
+      expect(host.querySelector(".fuel-station-scroll")).toBe(list);
+      expect(list.scrollTop).toBe(20);
+    }
+  } finally { await act(async () => root.unmount()); host.remove(); rects.mockRestore(); }
+});
 
 test("품질인증·전산보고는 마커 아이콘과 접근 이름에 함께 나온다", async () => {
   const fuel: Place = { ...station, id: 78, kind: "fuel_station", source: "opinet_browser", name: "인증 주유소", brand_code: "SOL", brand_name: "S-OIL", line_names: [], facilities: ["셀프"], is_kpetro: true, is_electronic: true };

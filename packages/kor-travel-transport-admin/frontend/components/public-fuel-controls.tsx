@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type Ref, type RefObject } from "react";
-import { ChevronDown, MapPinned, SlidersHorizontal } from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { ArrowDownWideNarrow, ChartLine, ChevronDown, MapPinned, Menu, SlidersHorizontal, X } from "lucide-react";
 import { z } from "zod";
+import Link from "next/link";
+import { buttonVariants } from "./ui/button-variants";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { FuelBrandIcon } from "./fuel-brand-icon";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
@@ -16,7 +17,7 @@ import {
 } from "@/lib/public-fuel-filters";
 import { fuelRegionDefault } from "@/lib/public-fuel-region";
 
-// 공개 유가(TRANSPORT_UI_MODE=fuel) 전용: 맨 위 지역 아이콘 버튼·"지역 이동" 대화상자, 유종·필터 한 곳 선택.
+// 공개 유가(TRANSPORT_UI_MODE=fuel) 전용: 지도 도구·"지역 이동" 대화상자, 유종·필터 한 곳 선택.
 // 관리 화면은 이 파일을 쓰지 않는다.
 type Loader = <T>(path: string, signal?: AbortSignal) => Promise<T>;
 
@@ -122,23 +123,46 @@ function FuelRegionPickerBody({ load, current, center, onCancel, onConfirm, onRe
 }
 
 
-/** 맨 위 줄의 지역 이동 아이콘 버튼. 글자 대신 접근성 이름과 툴팁으로 "지역 이동"을 알린다. */
-export function PublicFuelRegionButton({ onOpen, buttonRef }: { onOpen: (opener: HTMLElement) => void; buttonRef?: Ref<HTMLButtonElement> }) {
-  // 대화상자를 닫거나 지역을 해제해 초점이 코드로 돌아올 때는 툴팁을 열지 않는다(아래 지역 칩을 가린다).
-  // 포인터를 올렸을 때와 키보드로 옮겨 온 초점(:focus-visible)에서만 연다.
-  const [tip, setTip] = useState(false);
-  const hovered = useRef(false);
-  const allow = (target: EventTarget | null) => hovered.current || (target instanceof HTMLElement && target.matches(":focus-visible"));
-  return <TooltipProvider delayDuration={300}>
-    <Tooltip open={tip} onOpenChange={next => setTip(next && allow(document.activeElement))}>
-      <TooltipTrigger asChild>
-        <Button ref={buttonRef} type="button" variant="outline" size="icon" className="public-fuel-region-button" aria-label="지역 이동"
-          onPointerEnter={() => { hovered.current = true; }} onPointerLeave={() => { hovered.current = false; }}
-          onClick={event => onOpen(event.currentTarget)}><MapPinned aria-hidden="true" size={18} /></Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" className="pointer-events-none">지역 이동</TooltipContent>
-    </Tooltip>
-  </TooltipProvider>;
+export type PublicFuelMapToolOptions = {
+  locationButton: ReactNode;
+  locationStatus: ReactNode;
+  statisticsHref: string;
+  priceOrder: boolean;
+  onTogglePriceOrder: () => void;
+};
+
+export function PublicFuelMapDisclosure({ tools, onOpenRegion, triggerRef }: {
+  tools?: PublicFuelMapToolOptions;
+  onOpenRegion?: (opener: HTMLElement) => void;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!tools && !onOpenRegion) return null;
+  function closeOnEscape(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Escape" || !open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  }
+  return <div className="public-fuel-disclosure" role="group" aria-label="지도 동작">
+    <Button ref={triggerRef} type="button" variant="outline" size="icon" aria-label="지도 도구" title="지도 도구"
+      aria-expanded={open} aria-controls={id} onKeyDown={closeOnEscape} onClick={() => setOpen(value => !value)}>
+      {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+    </Button>
+    <div id={id} className="public-fuel-disclosure-actions" hidden={!open}>
+      {tools && <>
+        <Link className={buttonVariants({ variant: "outline", size: "icon" })} href={tools.statisticsHref}
+          onKeyDown={closeOnEscape} aria-label="지역별 유가 통계" title="지역별 유가 통계"><ChartLine aria-hidden="true" /></Link>
+        <Button type="button" size="icon" variant={tools.priceOrder ? "default" : "outline"} onClick={tools.onTogglePriceOrder}
+          onKeyDown={closeOnEscape} aria-label="최저가순" title="최저가순" aria-pressed={tools.priceOrder}><ArrowDownWideNarrow aria-hidden="true" /></Button>
+      </>}
+      {onOpenRegion && <Button type="button" size="icon" variant="outline" className="public-fuel-region-button"
+        aria-haspopup="dialog" aria-label="지역 이동" title="지역 이동" onKeyDown={closeOnEscape}
+        onClick={event => onOpenRegion(event.currentTarget)}><MapPinned aria-hidden="true" size={18} /></Button>}
+    </div>
+  </div>;
 }
 
 const PRODUCT_CHOICES = FUEL_CHART_ORDER.map(code => ({ code, label: fuelProductLabel(code) }));

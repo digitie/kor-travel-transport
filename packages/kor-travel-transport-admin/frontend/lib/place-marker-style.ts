@@ -1,5 +1,5 @@
 import { hasFuelPrice, type FuelPrice, type PlaceKind } from "./journey";
-import { fuelProductLabel } from "./transport-presentation";
+import { fuelProductLabel, shortFuelProductLabel } from "./transport-presentation";
 import { resolveMarkerColor, type PaletteCode } from "./vendor/map-marker-react";
 
 // 장소 종류 → Map 마커(maki 이름 + P-01~P-16 팔레트 코드).
@@ -33,7 +33,6 @@ export function placeMarkerColor(kind: string): string {
 
 // Map `lib/price-marker-label.ts`와 같은 짧은 표기·순서(휘발유 → 경유 → 고급유).
 // Map은 세 유종만 싣지만 교통 지도는 "표시 유종" 필터로 LPG·등유도 고를 수 있어 그 뒤에 이름으로 붙인다.
-const SHORT_FUEL_LABELS: Readonly<Record<string, string>> = { B027: "휘", D047: "경", B034: "고" };
 const FUEL_ORDER = ["B027", "D047", "B034", "K015", "C004"];
 const PRICE_FORMATTER = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
 
@@ -56,7 +55,7 @@ export function priceMarkerLabel(prices: readonly FuelPrice[] | null | undefined
   if (!rows.length) return null;
   return rows.map((row) => {
     const price = PRICE_FORMATTER.format(row.price ?? 0);
-    return showProductName ? `${SHORT_FUEL_LABELS[row.product_code] ?? fuelProductLabel(row.product_code)} ${price}` : price;
+    return showProductName ? `${shortFuelProductLabel(row.product_code)} ${price}` : price;
   }).join("\n");
 }
 

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
+import { render } from "@testing-library/react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
@@ -245,12 +246,72 @@ test("주유소 상세: 여러 유종을 팔면 유종마다 가격 옆에 시�
   expect(document.querySelectorAll(".fuel-grade-row .fuel-grade[data-scope]")).toHaveLength(3);
 });
 
+test("팝업 가격은 선택 주유소와 정렬 유종을 따르며 다른 가격의 등급을 붙이지 않는다", async () => {
+  const target = document.createElement("div");
+  const observed_at = "2026-12-07T01:00:00Z";
+  const prices = grades.map(({ product_code, price }) => ({ product_code, price, observed_at }));
+  const place: Place = { id: 7, kind: "fuel_station", source: "opinet_browser", name: "옥천주유소", longitude: 127.6, latitude: 36.3,
+    prices, line_names: [], facilities: [], updated_at: observed_at };
+  let finishFirst: (value: unknown) => void = () => {};
+  const firstRequest = new Promise(resolve => { finishFirst = resolve; });
+  const load = vi.fn().mockImplementation(async (path: string) => {
+    if (!path.includes("price-distribution")) return {};
+    const query = new URLSearchParams(path.split("?")[1]);
+    if (query.get("station_id") === "7") return firstRequest;
+    return { ...sampleDistribution, product_code: query.get("product_code"), station: { ...station, station_id: 8, product_grades: grades } };
+  });
+  const detail = (current: Place, activeProduct: string) => <PlaceDetails place={current} load={load}
+    publicFuel={{ refreshing: false, products: ["B027", "D047"], activeProduct, priceSummaryTarget: target }} />;
+  const { rerender, unmount } = render(detail(place, "B027"));
+  cleanup = async () => unmount();
+  expect(target.textContent).toBe("휘 1819원");
+  const second = { ...place, id: 8 };
+  rerender(detail({ ...second, prices: [prices[1]] }, "D047"));
+  await settle();
+  expect(target.textContent).toBe("경 1720원 (C+)");
+  rerender(detail(second, "D047"));
+  await act(async () => finishFirst({ ...sampleDistribution, station: { ...station, product_grades: grades } }));
+  expect(target.textContent).toBe("경 1720원 (C+)");
+  expect(document.querySelectorAll(".public-fuel-current-prices > div")).toHaveLength(3);
+  expect(load.mock.calls.filter(([path]) => path.includes("price-distribution"))).toHaveLength(2);
+  rerender(detail({ ...second, prices: [{ ...prices[1], price: 1719 }] }, "D047"));
+  expect(target.textContent).toBe("경 1719원");
+  rerender(detail(second, "K015"));
+  await settle();
+  expect(target.textContent).toBe("LPG 1100원");
+  rerender(detail(second, "B034"));
+  await settle();
+  expect(target.textContent).toBe("고 가격 미제공");
+});
+
+test.each([
+  { response: "legacy", product_grades: undefined, dieselBadge: null },
+  { response: "partial", product_grades: [grades[1]], dieselBadge: "C+ 조금 비싸요" },
+  { response: "per-product", product_grades: grades, dieselBadge: "C+ 조금 비싸요" },
+])("여러 유종의 현재 가격에 맞는 등급만 가격 줄에 표시한다 ($response)", async ({ product_grades, dieselBadge }) => {
+  const load = vi.fn().mockResolvedValue({ ...sampleDistribution, station: { ...station, product_grades } });
+  const observed_at = "2026-12-07T01:00:00Z";
+  // 휘발유 등급은 1819원일 때의 값이다. 경유 가격은 등급 산정 뒤에도 같다.
+  const place: Place = { id: station.station_id, kind: "fuel_station", source: "opinet_browser", name: station.name,
+    longitude: 127.6, latitude: 36.3, line_names: [], facilities: [], updated_at: observed_at,
+    prices: [{ product_code: "B027", price: 1850, observed_at }, { product_code: "D047", price: 1720, observed_at }] };
+  const container = await mount(<PlaceDetails place={place} load={load} publicFuel={{ refreshing: false }} />);
+  await settle();
+  expect(container.querySelectorAll(".fuel-grade-row .fuel-grade[data-scope]")).toHaveLength(3);
+  const rows = [...container.querySelectorAll(".public-fuel-current-prices > div")];
+  expect(rows.map(row => row.querySelector("dt")?.textContent)).toEqual(["휘발유", "경유"]);
+  expect(rows[0].querySelector("dd")?.textContent).toContain("1,850원/L");
+  expect(rows.map(row => row.querySelector(".fuel-product-grade [aria-hidden]")?.textContent ?? null)).toEqual([null, dieselBadge]);
+});
+
 test("옛 API(product_grades 없음)도 읽고, 한 유종만 파는 주유소에는 유종별 안내를 덧붙이지 않는다", async () => {
   const load = vi.fn().mockResolvedValue({ ...sampleDistribution, station });
   const place = { id: 7, kind: "fuel_station", source: "opinet_browser", name: "옥천주유소", longitude: 127.6, latitude: 36.3,
     prices: [{ product_code: "B027", price: 1819, observed_at: new Date().toISOString() }], line_names: [], facilities: [], updated_at: "2026-11-21T22:00:00Z" } as unknown as Place;
-  await mount(<PlaceDetails place={place} load={load} publicFuel={{ refreshing: false, products: [] }} showHeading={false} />);
+  const target = document.createElement("div");
+  await mount(<PlaceDetails place={place} load={load} publicFuel={{ refreshing: false, products: [], priceSummaryTarget: target }} showHeading={false} />);
   await settle();
+  expect(target.textContent).toBe("휘 1819원 (A+)");
   expect(document.querySelector(".fuel-product-grade")).toBeNull();
   expect(document.querySelectorAll(".fuel-grade-row .fuel-grade[data-scope]")).toHaveLength(3);
 });

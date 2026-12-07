@@ -1,0 +1,60 @@
+.public-fuel-summary-header > .public-fuel-locate-button {
+  grid-area: 1 / 1;
+  width: 44px;
+  height: 44px;
+}
+
+.public-fuel-summary-header > .public-fuel-location-status {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.public-fuel-location-status > p { flex: 1 1 10rem; }
+
+.public-fuel-location-status > .public-fuel-location-retry {
+  min-height: 44px;
+}
+
+.public-fuel-disclosure {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  z-index: 1;
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.public-fuel-disclosure :is(button, a) {
+  width: 44px;
+  height: 44px;
+  pointer-events: auto;
+}
+
+.public-fuel-disclosure-actions:not([hidden]) {
+  display: flex;
+  gap: 4px;
+}
+
+@media (max-width: 640px) {
+  .public-fuel-disclosure-actions {
+    flex-direction: column;
+  }
+}
+
+.public-fuel-surface .transport-map-canvas .maplibregl-ctrl-group > :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+}
+.public-fuel-surface .maplibregl-ctrl-zoom-out { margin-top: 2px; }
+.public-fuel-surface :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) .maplibregl-ctrl-icon {
+  background-size: 16px 16px;
+}

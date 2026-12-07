@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { FUEL_PRODUCT_LABELS } from "../lib/transport-presentation";
-import { isolatePublicFuel } from "./public-fuel-isolation";
+import { isolatePublicFuel, openFuelMapTools } from "./public-fuel-isolation";
 
 test.skip(process.env.E2E_PUBLIC_FUEL !== "true", "공개 유가 전용 시나리오");
 
@@ -76,7 +76,7 @@ async function setup(page: Page, product = "B027") {
     } });
   });
   await page.goto(`/?latitude=${center.latitude}&longitude=${center.longitude}&product=${product}`);
-  await expect(sortOf(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "지도 도구" })).toHaveAttribute("aria-expanded", "false");
   await expect(rankRows(page)).toHaveCount(100);
   return queries;
 }
@@ -132,6 +132,7 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   await rankRows(page).last().click();
   const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
   await expect(detail).toContainText(last.name);
+  await expect(detail.locator(".fuel-popup-price-summary")).toHaveText(`휘 ${last.price}원`);
   await expect(detail.getByRole("region", { name: "최근 30일 주유소 가격" })).toBeVisible();
   const actions = detail.getByRole("group", { name: `${last.name} 주소와 길찾기` });
   await expect(actions).toBeVisible();
@@ -151,6 +152,9 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   const coords = `${last.latitude},${last.longitude}`;
   await expect(actions.getByRole("link", { name: "카카오맵" })).toHaveAttribute("href", `https://map.kakao.com/link/to/${encodeURIComponent(last.name)},${coords}`);
   for (const label of ["네이버지도", "웹 지도", "Google 지도", "Apple 지도"]) await expect(actions.getByRole("link", { name: label, exact: true })).toBeVisible();
+  await detail.getByRole("button", { name: "상세 닫기" }).click();
+  await expect(detail).toHaveCount(0);
+  await expect(rankRows(page).last()).toBeFocused();
   expect(await camera(page)).toMatchObject({ latitude: initial.latitude, longitude: initial.longitude, zoom: initial.zoom });
   await expect(page.locator("html")).not.toHaveAttribute("data-location-requested", "true");
 });
@@ -162,6 +166,7 @@ for (const width of [390, 1440]) {
     const list = listOf(page);
     const initial = await camera(page);
     await list.getByRole("button", { name: "목록 접기" }).click();
+    await openFuelMapTools(page);
     await sortOf(page).click();
     await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
     await expect(list.getByRole("button", { name: "목록 펼치기" })).toHaveAttribute("aria-expanded", "false");
@@ -169,6 +174,7 @@ for (const width of [390, 1440]) {
     await expect(list.getByRole("button", { name: /지도 표시 지점/ })).toBeVisible();
     await expect(rankRows(page)).toHaveCount(0);
     await list.getByRole("button", { name: "목록 접기" }).click();
+    await openFuelMapTools(page);
     await sortOf(page).click();
     await expect(list.getByRole("button", { name: "목록 펼치기" })).toHaveAttribute("aria-expanded", "false");
     await list.getByRole("button", { name: "목록 펼치기" }).click();

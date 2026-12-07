@@ -28,14 +28,14 @@ const singleLine = async (page: Page, selector: string) => page.locator(selector
 }));
 
 for (const width of [320, 390, 1440]) {
-  test(`${width}px 범위 요약은 접지 않고 맨 위 지역 아이콘·유종·필터와 평균 유가를 바로 보인다`, async ({ page }, testInfo) => {
+  test(`${width}px 범위 요약은 접지 않고 맨 위 내 위치 아이콘·유종·필터와 평균 유가를 바로 보인다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
     const summary = summaryOf(page);
     await expect(summary).toBeVisible();
-    // 펼치기·닫기 없이 처음부터 유종·필터 선택과 평균가가 보인다. 펼침 상태를 가진 것은 유종·필터 팝오버 트리거뿐이다.
+    // 요약 본문은 지도 도구를 펼치지 않아도 보인다.
     await expect(summary.getByRole("button", { name: "범위 요약 닫기" })).toHaveCount(0);
-    await expect(summary.locator("[aria-expanded]:not(.public-fuel-filter-trigger)")).toHaveCount(0);
+    await expect(summary.locator(".public-fuel-summary-body [aria-expanded]")).toHaveCount(0);
     const combo = summary.getByRole("button", { name: /^유종·필터/ });
     await expect(combo).toBeVisible();
     // 따로 있던 필터 버튼과 "지도 범위" 글씨는 없다.
@@ -45,18 +45,14 @@ for (const width of [320, 390, 1440]) {
     await expect(summary.locator('dl[aria-label="휘발유"]')).toContainText("평균");
     await expect(summary.locator('dl[aria-label="휘발유"]')).toContainText("1,700");
     await expect(summary.locator('dl[aria-label="경유"]')).toContainText("1,550");
-    // 지역 아이콘과 유종·필터는 맨 위 한 줄에 나란히 놓이고 서로 겹치지 않는다.
-    // 두 상자를 차례로 재므로 그 사이에 요약이 움직이면 어긋나 보인다. n150 repeat-each=10에서 잡힌 34px 어긋남은 두 측정 사이에 생긴
-    // "지도 타일 오류" 알림(34.5px)이었다 — 이제 isolatePublicFuel이 타일을 성공시킨다. 자리 잡은 배치를 재는 poll은 그대로 둔다.
-    await expect.poll(async () => {
-      const combo = (await summary.locator(".public-fuel-summary-products").boundingBox())!;
-      const region = (await summary.getByRole("button", { name: "지역 이동" }).boundingBox())!;
-      return Math.abs((region.y + region.height / 2) - (combo.y + combo.height / 2));
-    }).toBeLessThanOrEqual(12);
-    const comboBox = (await summary.locator(".public-fuel-summary-products").boundingBox())!;
-    const regionBox = (await summary.getByRole("button", { name: "지역 이동" }).boundingBox())!;
-    expect(regionBox.height).toBeLessThanOrEqual(48);
-    expect(regionBox.x + regionBox.width).toBeLessThanOrEqual(comboBox.x);
+    const locate = locateButton(page);
+    await expect(locate).toBeVisible();
+    const locateBox = (await locate.boundingBox())!;
+    const comboBox = (await combo.boundingBox())!;
+    expect(locateBox.x).toBeLessThan(40);
+    expect(locateBox.y).toBeLessThan(70);
+    expect(locateBox.x + locateBox.width).toBeLessThanOrEqual(comboBox.x);
+    expect(Math.abs((locateBox.y + locateBox.height / 2) - (comboBox.y + comboBox.height / 2))).toBeLessThanOrEqual(4);
     expect(await singleLine(page, ".public-fuel-filter-trigger-value")).toEqual([true]);
     const summaryBox = (await summary.boundingBox())!;
     expect(summaryBox.x).toBeGreaterThanOrEqual(0);
@@ -133,7 +129,7 @@ test.describe("내 위치 · 권한 허용", () => {
     await expect(summaryOf(page)).toBeVisible();
     await locateButton(page).click();
     await expect(locateButton(page)).not.toHaveAttribute("aria-busy", "true");
-    await expect(page.locator(".public-fuel-location [role=status]")).toHaveCount(0);
+    await expect(page.locator(".public-fuel-location-status [role=status]")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
@@ -152,7 +148,7 @@ test.describe("내 위치 · 권한 허용", () => {
     await locateButton(page).click();
     await expect.poll(() => page.evaluate(() => (window as unknown as { locateCalls: PositionOptions[] }).locateCalls.length)).toBe(2);
     await expect(locateButton(page)).not.toHaveAttribute("aria-busy", "true");
-    await expect(page.locator(".public-fuel-location [role=status]")).toHaveCount(0);
+    await expect(page.locator(".public-fuel-location-status [role=status]")).toHaveCount(0);
     const calls = await page.evaluate(() => (window as unknown as { locateCalls: PositionOptions[] }).locateCalls);
     expect(calls[0]).toMatchObject({ enableHighAccuracy: false, maximumAge: 60_000 });
     expect(calls[1]).toMatchObject({ enableHighAccuracy: true });
@@ -167,7 +163,7 @@ test.describe("내 위치 · 권한 거부", () => {
     await page.goto("/");
     await expect(summaryOf(page)).toBeVisible();
     await locateButton(page).click();
-    const status = page.locator(".public-fuel-location [role=status]");
+    const status = page.locator(".public-fuel-location-status [role=status]");
     await expect(status).toContainText("위치 권한이 거부되었습니다");
     await expect(page.getByRole("button", { name: "다시 시도" })).toHaveCount(0);
     await expect(locateButton(page)).not.toHaveAttribute("aria-busy", "true");
@@ -190,7 +186,7 @@ test.describe("내 위치 · 권한 거부", () => {
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto("/");
     await locateButton(page).click();
-    const status = page.locator(".public-fuel-location [role=status]");
+    const status = page.locator(".public-fuel-location-status [role=status]");
     await expect(status).toContainText("현재 위치를 확인할 수 없습니다");
     const retry = page.getByRole("button", { name: "다시 시도" });
     await expect(retry).toBeVisible();
@@ -205,3 +201,59 @@ test.describe("내 위치 · 권한 거부", () => {
     await expect(locateButton(page)).not.toHaveAttribute("aria-busy", "true");
   });
 });
+
+for (const width of [320, 1440]) {
+  test(`${width}px 지도 도구는 접힌 채 열리고 키보드로 쓰며 확대·축소는 지도 오른쪽 아래에 있다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
+    await page.goto("/");
+    const tools = page.getByRole("button", { name: "지도 도구", exact: true });
+    const stats = page.getByRole("link", { name: "지역별 유가 통계", exact: true });
+    const region = page.getByRole("button", { name: "지역 이동", exact: true });
+    const sort = page.getByRole("button", { name: "최저가순", exact: true });
+    await expect(tools).toHaveAttribute("aria-expanded", "false");
+    for (const action of [stats, region, sort]) await expect(action).toBeHidden();
+    const toolsBox = (await tools.boundingBox())!;
+    expect(width - toolsBox.x - toolsBox.width).toBeLessThan(35);
+    expect(toolsBox.y).toBeLessThan(70);
+
+    await tools.focus();
+    await page.keyboard.press("Enter");
+    await expect(tools).toHaveAttribute("aria-expanded", "true");
+    for (const action of [stats, region, sort]) {
+      await expect(action).toBeVisible();
+      await expect(action.locator("svg")).toBeVisible();
+      expect((await action.innerText()).trim()).toBe("");
+    }
+    await expect(sort).toHaveAttribute("aria-pressed", "true");
+    await stats.focus();
+    await page.keyboard.press("Tab");
+    await expect(sort).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(sort).toHaveAttribute("aria-pressed", "false");
+    await expect(sort).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tools).toHaveAttribute("aria-expanded", "false");
+    await expect(tools).toBeFocused();
+    await expect(sort).toBeHidden();
+
+    const canvas = page.locator(".maplibregl-map");
+    const zoomIn = canvas.locator(".maplibregl-ctrl-zoom-in");
+    const zoomOut = canvas.locator(".maplibregl-ctrl-zoom-out");
+    await expect(zoomIn).toBeVisible();
+    const map = (await canvas.boundingBox())!;
+    for (const control of [zoomIn, zoomOut]) {
+      const box = (await control.boundingBox())!;
+      expect(box.width).toBeCloseTo(22, 0);
+      expect(box.height).toBeCloseTo(22, 0);
+      expect(map.x + map.width - box.x - box.width).toBeLessThan(30);
+      expect(map.y + map.height - box.y - box.height).toBeLessThan(110);
+    }
+    const zoom = () => canvas.evaluate(el =>
+      (el as HTMLElement & { _maplibreMap: { getZoom(): number } })._maplibreMap.getZoom());
+    const initial = await zoom();
+    await zoomIn.click();
+    await expect.poll(zoom).toBeCloseTo(initial + 1, 1);
+    await zoomOut.click();
+    await expect.poll(zoom).toBeCloseTo(initial, 1);
+  });
+}

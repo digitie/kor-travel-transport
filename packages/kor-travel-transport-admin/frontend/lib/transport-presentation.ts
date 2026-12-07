@@ -11,6 +11,12 @@ export function fuelProductLabel(productCode: string | null | undefined) {
   return FUEL_PRODUCT_LABELS[productCode] ?? `유종 ${productCode}`;
 }
 
+const SHORT_FUEL_LABELS: Readonly<Record<string, string>> = { B027: "휘", D047: "경", B034: "고" };
+
+export function shortFuelProductLabel(productCode: string) {
+  return SHORT_FUEL_LABELS[productCode] ?? fuelProductLabel(productCode);
+}
+
 export function highwayRouteLabel(routeNo: string | null | undefined, routeName?: string | null) {
   if (routeName?.trim()) return routeNo ? `${routeNo} · ${routeName.trim()}` : routeName.trim();
   return routeNo ? `${routeNo}번 고속도로` : "노선 정보 없음";
