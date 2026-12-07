@@ -123,6 +123,58 @@ for (const width of [375, 1440]) {
 
 test.describe("내 위치 · 권한 허용", () => {
   test.use({ permissions: ["geolocation"], geolocation: SEOUL });
+  test("콜드 SSR에서 내 위치는 비활성이고, 첫 활성 클릭은 순위 응답 전에 위치를 찾는다", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      const calls: string[] = [];
+      Object.assign(window, { locationRequests: calls });
+      const geo = navigator.geolocation;
+      const get = geo.getCurrentPosition.bind(geo);
+      const watch = geo.watchPosition.bind(geo);
+      geo.getCurrentPosition = (...args) => { calls.push("getCurrentPosition"); return get(...args); };
+      geo.watchPosition = (...args) => { calls.push("watchPosition"); return watch(...args); };
+    });
+    const locationRequests = () => page.evaluate(() => (window as unknown as { locationRequests: string[] }).locationRequests);
+
+    let releaseScripts!: () => void;
+    const scripts = new Promise<void>(resolve => { releaseScripts = resolve; });
+    let releaseRanking!: () => void;
+    const ranking = new Promise<void>(resolve => { releaseRanking = resolve; });
+    let rankRequested = false;
+    await page.route("**/_next/static/**/*.js", async route => {
+      await scripts;
+      await route.fallback();
+    });
+    await page.route("**/api/public/fuel/nearby", async route => {
+      rankRequested = true;
+      await ranking;
+      await route.fallback();
+    });
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      const locate = locateButton(page);
+      await expect(locate).toBeVisible();
+      expect(await locate.evaluate(button => button.matches(":disabled"))).toBe(true);
+      expect(await locationRequests()).toEqual([]);
+
+      releaseScripts();
+      await expect(locate).toBeEnabled();
+      expect(await locationRequests()).toEqual([]);
+      await locate.click();
+      await expect(page.getByRole("img", { name: "내 위치", exact: true })).toBeVisible();
+      expect((await locationRequests()).filter(call => call === "getCurrentPosition")).toHaveLength(1);
+      await expect.poll(() => rankRequested).toBe(true);
+      await expect.poll(() => page.locator(".maplibregl-map").evaluate(el => {
+        const map = (el as HTMLElement & { _maplibreMap: { getCenter(): { lng: number; lat: number } } })._maplibreMap;
+        const center = map.getCenter();
+        return [Number(center.lng.toFixed(4)), Number(center.lat.toFixed(4))];
+      })).toEqual([SEOUL.longitude, SEOUL.latitude]);
+    } finally {
+      releaseScripts();
+      releaseRanking();
+    }
+  });
+
   test("390px 권한 허용 시 바로 위치를 찾고 오류 문구를 남기지 않는다", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");

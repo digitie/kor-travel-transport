@@ -8,6 +8,7 @@ import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "
 import { TransportMap } from "@/components/transport-map";
 import { Button } from "@/components/ui/button";
 import "./public-fuel-toolbar.css";
+import { useHydrated } from "@/lib/use-hydrated";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
 import { FROM_MAP_PARAM, MAP_PRODUCT_PARAM, mapProductFromSearch } from "@/lib/public-fuel-statistics";
 import { publicFuelGet } from "@/lib/public-fuel";
@@ -88,6 +89,7 @@ function statisticsHref(products: string[]) {
 }
 
 export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boolean }) {
+  const hydrated = useHydrated();
   const [priceOrder, setPriceOrder] = useState(true);
   const [location, setLocation] = useState<CameraTarget>();
   const [locating, setLocating] = useState(false);
@@ -222,7 +224,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
     }, (failure: unknown) => fail(id, isLocateFailure(failure) ? failure : "unavailable"));
   }
   const locationButton = <Button type="button" variant="outline" size="icon" className="public-fuel-locate-button"
-    onClick={locate} loading={locating} aria-label="내 위치 주변 유가 보기" title="내 위치 주변 유가 보기">
+    disabled={!hydrated} disabledReason="버튼을 준비하고 있습니다." onClick={locate} loading={locating} aria-label="내 위치 주변 유가 보기" title="내 위치 주변 유가 보기">
     <LocateFixed aria-hidden="true" size={18} />
   </Button>;
   const locationStatus = locationError && <div className="public-fuel-location-status" data-failure={locationError}>

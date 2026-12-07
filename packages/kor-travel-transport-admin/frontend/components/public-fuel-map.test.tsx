@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps, type ReactElement } from "react";
 import { FuelViewportSummary } from "./fuel-statistics";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ props: {} as Record<string, unknown>, picker: {} as Record<string, unknown>, get: vi.fn() }));
 vi.mock("./transport-map", () => ({ TransportMap: (props: Record<string, unknown>) => {
@@ -33,6 +34,37 @@ it("loads map and history through the public reader without admin path prefixes"
   await load("transport/fuel/stations/12/price-history?cursor=abc", signal);
   expect(state.get.mock.calls).toEqual([["features/places?zoom=10", signal], ["fuel/stations/12/price-history?cursor=abc", signal]]);
   expect(state.props.mode).toBe("fuel");
+});
+it("disables locate and map tools in the server HTML and handles the first enabled click on each", async () => {
+  const watch = vi.fn();
+  const locate = mockGeolocation({ watchPosition: watch });
+  await act(async () => root.unmount());
+  host.innerHTML = renderToString(<PublicFuelMap />);
+  const buttonNamed = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+  const button = buttonNamed("내 위치 주변 유가 보기");
+  const tools = buttonNamed("지도 도구");
+  expect(button.disabled).toBe(true);
+  expect(tools.disabled).toBe(true);
+  button.click();
+  tools.click();
+
+  await act(async () => { root = hydrateRoot(host, <PublicFuelMap />); });
+  expect(buttonNamed("내 위치 주변 유가 보기")).toBe(button);
+  expect(buttonNamed("지도 도구")).toBe(tools);
+  expect(button.disabled).toBe(false);
+  expect(tools.disabled).toBe(false);
+  expect(tools.getAttribute("aria-expanded")).toBe("false");
+  tools.focus();
+  await act(async () => tools.click());
+  expect(tools.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(tools);
+  expect(locate).not.toHaveBeenCalled();
+  expect(watch).not.toHaveBeenCalled();
+  button.focus();
+  await act(async () => button.click());
+  expect(locate).toHaveBeenCalledTimes(1);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(document.activeElement).toBe(button);
 });
 it("only requests location after a click and moves to a valid result", async () => {
   const get = vi.fn(); Object.defineProperty(navigator, "geolocation", { configurable: true, value: { getCurrentPosition: get } });

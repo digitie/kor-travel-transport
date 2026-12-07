@@ -15,6 +15,7 @@ import {
   activeFilterCount, BRAND_FILTERS, brandRelevant, DEFAULT_PUBLIC_FUEL_FILTERS, FLAG_FILTERS, isBrandChecked,
   NEAR_MIN_STEPS, toggleBrand, type PublicFuelFilters,
 } from "@/lib/public-fuel-filters";
+import { useHydrated } from "@/lib/use-hydrated";
 import { fuelRegionDefault } from "@/lib/public-fuel-region";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 전용: 지도 도구·"지역 이동" 대화상자, 유종·필터 한 곳 선택.
@@ -136,6 +137,7 @@ export function PublicFuelMapDisclosure({ tools, onOpenRegion, triggerRef }: {
   onOpenRegion?: (opener: HTMLElement) => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
+  const hydrated = useHydrated();
   const [open, setOpen] = useState(false);
   const id = useId();
   if (!tools && !onOpenRegion) return null;
@@ -148,6 +150,7 @@ export function PublicFuelMapDisclosure({ tools, onOpenRegion, triggerRef }: {
   }
   return <div className="public-fuel-disclosure" role="group" aria-label="지도 동작">
     <Button ref={triggerRef} type="button" variant="outline" size="icon" aria-label="지도 도구" title="지도 도구"
+      disabled={!hydrated} disabledReason="버튼을 준비하고 있습니다."
       aria-expanded={open} aria-controls={id} onKeyDown={closeOnEscape} onClick={() => setOpen(value => !value)}>
       {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
     </Button>
