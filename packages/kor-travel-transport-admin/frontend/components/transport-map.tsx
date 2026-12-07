@@ -2,6 +2,7 @@
 
 import { vworldApiKey } from "@/lib/vworld-presentation";
 
+import { MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { refreshPublicFuel, type FuelRefreshBounds, type FuelRefreshRequest } from "@/lib/public-fuel";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
@@ -93,14 +94,14 @@ setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
 // Map 지도와 같은 마커: 24px 원형 배지(maki 글리프 + 팔레트 색). 이름은 배지에 쓰지 않고 hover 제목과
 // 접근 이름으로만 준다. 주유소 가격은 Map 가격 마커처럼 배지 오른쪽의 흰 라벨에 한 줄씩 쓴다.
-function MapMarker({ point, onSelect, selected, products, showProductName = true }: { point: MapPoint; onSelect: (place: Place, recenter: boolean, opener: HTMLElement) => void; selected: boolean; products: string[]; showProductName?: boolean }) {
+function MapMarker({ point, onSelect, selected, products, passThrough = selected, showProductName = true }: { point: MapPoint; onSelect: (place: Place, recenter: boolean, opener: HTMLElement) => void; selected: boolean; products: string[]; passThrough?: boolean; showProductName?: boolean }) {
   const place = point.place;
   const { markerIcon, markerColor } = placeMarkerStyle(place.kind);
   const priceLabel = place.kind === "fuel_station" ? priceMarkerLabel(place.prices, products, showProductName) : null;
   const title = [place.name, place.brand_name, ...(place.kind === "fuel_station" ? fuelCertifications(place).map((item) => item.label) : []), place.kind === "rail_station" ? place.line_names.join("·") : null].filter(Boolean).join(" · ");
   const ariaLabel = [placeKindLabel(place.kind), place.name, place.kind === "fuel_station" ? fuelBrand(place.brand_code, place.brand_name).name : null, ...(place.kind === "fuel_station" ? fuelCertifications(place).map((item) => item.label) : []), place.line_names.join(" · "), priceLabel ? priceSpeech(place.prices, products) : null, "상세 보기"].filter(Boolean).join(" ");
-  // 선택 마커는 묶음 원(z 3) 위(z 4)에 그리되 포인터는 통과시켜 같은 좌표의 묶음 원도 눌린다.
-  return <MapMarkerButton lngLat={point.lngLat} interactionId={point.id} zIndex={selected ? 4 : undefined} passThrough={selected} pressed={selected}
+  // 선택 마커를 묶음 위에 그린다. 중심 이동으로 강조한 마커는 다시 눌러 상세를 열 수 있다.
+  return <MapMarkerButton lngLat={point.lngLat} interactionId={point.id} zIndex={selected ? 4 : undefined} passThrough={passThrough} pressed={selected}
     className={cn("transport-map-marker", place.kind, selected && "is-selected")}
     title={priceLabel ? `${title} ${priceLabel.replace(/\n/g, " ")}` : title} ariaLabel={ariaLabel} onClick={opener => onSelect(place, true, opener)}>
     {place.kind === "fuel_station" ? <span className="fuel-marker-brand"><FuelBrandIcon code={place.brand_code} name={place.brand_name} className="fuel-brand-marker" /><FuelCertificationMarks place={place} /></span> : place.kind === "rail_station" ? <span className="rail-map-label"><span className="rail-map-lines">{railLines(place).map(line => <span key={line.name} className="rail-line-badge" style={{"--rail-line-color":line.color} as CSSProperties}>{line.label}</span>)}</span><span className="rail-map-name">{place.name}</span></span> : <MarkerBadge markerIcon={markerIcon} markerColor={markerColor} selected={selected} />}
@@ -180,10 +181,11 @@ export function TransportMap(props: TransportMapProps) {
     return <MapInspector {...map} panelView={panelView} load={load} details={props.details}
       detailTitle={props.detailTitle} publicFuel={actions.detail && { ...actions.detail, activeProduct: publicFuel?.priceOrder ? rankingProduct.product : undefined }} />;
   }
-  const publicDetailOpen = Boolean(publicFuel && map.current);
+  const { publicDetailOpen } = map;
   const workbench = useRef<HTMLElement>(null);
   usePublicDetailEscape(publicDetailOpen, workbench, map.closeDetail);
   return <section ref={workbench} className={cn("map-workbench", publicFuel && "public-fuel-workbench", publicFuel?.priceOrder !== undefined && "public-fuel-map-layout")}
+    data-station-centered={map.centeredStation || undefined}
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}
     onFocus={publicDetailOpen ? event => keepCoveredControlVisible(event, map.detail.current) : undefined}>
     <MapWorkspace expandable={!mapOnly} ref={map.workspace} className={map.embedded ? "embedded-map" : "transport-map-workspace"}
@@ -195,7 +197,7 @@ export function TransportMap(props: TransportMapProps) {
     </MapWorkspace>
     {publicFuel?.priceOrder !== undefined && <FuelStationList rankingProduct={rankingProduct} sorted={publicFuel.priceOrder} viewport={map.rankingViewport}
       products={map.products} filters={publicFuel.filters} items={map.visiblePoints.map(point => point.place)} clustered={map.serverClustered}
-      selectedId={map.current?.id} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
+      selectedId={map.current?.id} onCenter={map.centerStation} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
     {publicDetailOpen && <div className="public-fuel-detail-layer">{inspector(map.view)}</div>}
   </section>;
 }
@@ -459,7 +461,8 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const [overlap, setOverlap] = useState<{ scope: string; places: Place[] }>({ scope: "", places: [] });
 
   const [clusterAnchor, setClusterAnchor] = useState<[number, number]>([127.8, 36.2]);
-  const [clusterCamera, setClusterCamera] = useState<MapCamera | undefined>(initial.camera);
+  const [stationCentered, setStationCentered] = useState(false);
+  const [cameraTarget, setCameraTarget] = useState<Omit<CameraTarget, "id"> | undefined>(initial.camera);
   const [focusStationCamera, setFocusStationCamera] = useState(true);
   const [cameraRequest, setCameraRequest] = useState(0);
   const clusterList = useRef<HTMLElement | null>(null);
@@ -505,16 +508,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const points = useMemo<MapPoint[]>(() => items.filter(hasCoordinates).map((place) => ({ id: keyOf(place), lngLat: [place.longitude, place.latitude], place })), [items]);
   const visiblePoints = points.filter(point => withinBounds(point.lngLat, viewport));
   const current = isPublicFuel ? publicSelectedFuelPlace(selectedEntry, items, productSet) : selectedEntry;
-  // 순위 행은 묶음 또는 화면 밖 5km 지점일 수 있어, 선택한 행의 목적지에서 일반 상세 자료를 보강한다.
-  useEffect(() => {
-    if (!isPublicFuel || !selected || selected.updated_at || !hasCoordinates(selected) || current !== selected) return;
-    const controller = new AbortController();
-    load<PlaceResponse>(sharedStationPath(selected), controller.signal).then(response => {
-      const full = response.items.find(place => place.kind === "fuel_station" && place.source === selected.source && place.id === selected.id);
-      if (!controller.signal.aborted && full?.updated_at) setSelected(previous => previous === selected ? full : previous);
-    }).catch(() => { /* 순위 응답의 가격·주소와 목적지 동작은 계속 제공한다. */ });
-    return () => controller.abort();
-  }, [isPublicFuel, selected, current, load]);
+  useRankedStationDetails(isPublicFuel && !stationCentered, selected, current, setSelected, load);
   const refreshViewport = eligibleFuelViewport({
     bounds: visibleBounds, loadedMapScope, productsKey: filterQuery ? `${productsKey}|${filterQuery}` : productsKey, points, fuelResponse: loaded.fuel_station,
     serverClustered, pending, failed,
@@ -522,12 +516,12 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const cluster = !serverClustered && clusterAtScale(zoom, (Number(viewport.min_latitude) + Number(viewport.max_latitude)) / 2, visiblePoints.length, mapSize.width, mapSize.height, mapClusterDetailZoom(mode));
   const markerPoints = embedded ? points : visiblePoints;
   const railOnly = onlyRailStations(items);
-  const groupedPoints = useMemo(() => current ? markerPoints.filter((point) => point.id !== keyOf(current)) : markerPoints, [markerPoints, current]);
-  const selectedPoint = points.find((point) => current && point.id === keyOf(current))
-    ?? (current && hasCoordinates(current) ? { id: keyOf(current), lngLat: [current.longitude, current.latitude] as [number, number], place: current } : undefined);
+  const { groupedPoints, selectedPoint } = useMarkerSelection(markerPoints, points, current);
+  const detailPlace = stationCentered ? null : current;
+  const publicDetailOpen = Boolean(isPublicFuel && detailPlace);
   const focusMapControl = () => (mapContainer.current?.querySelector<HTMLElement>(".maplibregl-canvas") ?? (filterTrigger.current?.getClientRects().length ? filterTrigger.current : workspace.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')))?.focus({ preventScroll: true });
   const { detail, detailOpener, mapDetail, listDetail, dismissEmbeddedDetail } = useMapDetailFocus({
-    view, embedded, current, detailKey, details, focusRevision, cameraRequest, onCloseDetails, focusMapControl, isPublicFuel,
+    view, embedded, current: detailPlace, detailKey, details, focusRevision, cameraRequest, onCloseDetails, focusMapControl, isPublicFuel,
   });
   // 겹친 지점 팝업을 연 묶음 원. 닫기(×·Escape) 뒤 포커스를 그 자리로 돌려준다. 장소를 고르면 상세로 간다.
   const overlapOpener = useRef<HTMLElement | null>(null);
@@ -541,10 +535,13 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     overlapFocusCleanup.current = restoreOverlapFocus(opener, mapContainer.current);
   };
   const selectPlace = (place: Place, recenter = true, opener?: HTMLElement) => {
-    if (isPublicFuel) detailOpener.current = opener ?? overlapOpener.current;
+    if (isPublicFuel) {
+      setStationCentered(false);
+      detailOpener.current = opener ?? overlapOpener.current;
+    }
     setFocusStationCamera(recenter);
     overlapOpener.current = null;
-    setClusterPlaces([]); setClusterCamera(undefined);
+    setClusterPlaces([]); setCameraTarget(undefined);
     // 같은 장소를 다시 골라도(손으로 지도를 옮긴 뒤) 다시 그 자리로 이동하도록 요청 번호를 올린다.
     setCameraRequest((value) => value + 1);
     setSelected(place); onSelectPlace?.(place);
@@ -562,9 +559,29 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
 
   // 카메라 요청 정체: 장소 key(부모가 선택을 바꾼 경우)와 요청 번호(같은 묶음·장소를 다시 누른 경우).
   // 현재 zoom은 이동 목표 계산에만 쓰고 정체에는 넣지 않는다 — 넣으면 손으로 확대할 때마다 다시 끌려간다.
-  const camera = useMemo<CameraTarget | undefined>(() => clusterCamera ? { ...clusterCamera, id: `cluster:${cameraRequest}` }
+  const camera = useMemo<CameraTarget | undefined>(() => cameraTarget ? { ...cameraTarget, id: `camera:${cameraRequest}` }
     : focusStationCamera && current && hasCoordinates(current) ? { center: [current.longitude, current.latitude], zoom: Math.max(zoom, 11), id: `${keyOf(current)}:${cameraRequest}:${focusRevision}` } : undefined,
-  [current, clusterCamera, cameraRequest, focusRevision, focusStationCamera]); // eslint-disable-line react-hooks/exhaustive-deps
+  [current, cameraTarget, cameraRequest, focusRevision, focusStationCamera]); // eslint-disable-line react-hooks/exhaustive-deps
+  function centerStation(place: Place) {
+    if (!hasCoordinates(place)) return;
+    detailOpener.current = null;
+    overlapOpener.current = null;
+    setClusterPlaces([]);
+    setStationCentered(true);
+    setSelected(place);
+    setCameraTarget({ center: [place.longitude, place.latitude] });
+    setCameraRequest(value => value + 1);
+    requestAnimationFrame(focusMapControl);
+  }
+  function showCurrentOnMap() {
+    if (isPublicFuel && current) {
+      centerStation(current);
+      return;
+    }
+    setView("map");
+    setFocusStationCamera(true);
+    setCameraRequest(value => value + 1);
+  }
   const focusFilters = () => { if (queryInput.current?.getClientRects().length) queryInput.current.focus({ preventScroll: true }); else focusMapControl(); };
   const closeDetail = () => {
     const opener = detailOpener.current;
@@ -573,7 +590,28 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
     requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
   };
-  return { workspace, embedded, detail, detailOpener, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, setMapUnavailableMessage, basemap, moved, camera, setClusterPlaces, setClusterCamera, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, mapUnavailableMessage, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, initialCenter: initial.camera?.center, rankingViewport: visibleBounds?.ranking, focusSelectedOnMap: () => { setFocusStationCamera(true); setCameraRequest(value => value + 1); } };
+  return { workspace, embedded, detail, detailOpener, centerStation, centeredStation: stationCentered && Boolean(current), publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, setMapUnavailableMessage, basemap, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, mapUnavailableMessage, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, initialCenter: initial.camera?.center, rankingViewport: visibleBounds?.ranking };
+}
+
+function useMarkerSelection(markerPoints: MapPoint[], points: MapPoint[], current: Place | null) {
+  const groupedPoints = useMemo(() => current ? markerPoints.filter((point) => point.id !== keyOf(current)) : markerPoints, [markerPoints, current]);
+  const selectedPoint = points.find((point) => current && point.id === keyOf(current))
+    ?? (current && hasCoordinates(current) ? { id: keyOf(current), lngLat: [current.longitude, current.latitude] as [number, number], place: current } : undefined);
+  return { groupedPoints, selectedPoint };
+}
+
+function useRankedStationDetails(enabled: boolean, selected: Place | null, current: Place | null,
+  setSelected: React.Dispatch<React.SetStateAction<Place | null>>, load: typeof transportGet) {
+  // 순위 행은 묶음 또는 화면 밖 5km 지점일 수 있어, 선택한 행의 목적지에서 일반 상세 자료를 보강한다.
+  useEffect(() => {
+    if (!enabled || !selected || selected.updated_at || !hasCoordinates(selected) || current !== selected) return;
+    const controller = new AbortController();
+    load<PlaceResponse>(sharedStationPath(selected), controller.signal).then(response => {
+      const full = response.items.find(place => place.kind === "fuel_station" && place.source === selected.source && place.id === selected.id);
+      if (!controller.signal.aborted && full?.updated_at) setSelected(previous => previous === selected ? full : previous);
+    }).catch(() => { /* 순위 응답의 가격·주소와 목적지 동작은 계속 제공한다. */ });
+    return () => controller.abort();
+  }, [enabled, selected, current, setSelected, load]);
 }
 
 function useMapDetailFocus({
@@ -917,15 +955,23 @@ function initialMapCamera(embedded: boolean): { camera?: MapCamera; viewport: Vi
     viewport: { min_longitude: String(longitude - .015), max_longitude: String(longitude + .015), min_latitude: String(latitude - .015), max_latitude: String(latitude + .015) } };
 }
 
-function MapInspector({ panelView, embedded, details, mapDetail, listDetail, detailTitle, current, dismissEmbeddedDetail, closeDetail, loaded, setView, focusSelectedOnMap, setSelected, setReload, focusFilters, load, publicFuel }: { publicFuel?: PublicFuelPriceControls; load: typeof transportGet; panelView: "map" | "list"; details?: ReactNode; detailTitle?: ReactNode } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "mapDetail" | "listDetail" | "current" | "dismissEmbeddedDetail" | "closeDetail" | "loaded" | "setView" | "focusSelectedOnMap" | "setSelected" | "setReload" | "focusFilters">) {
+function FuelCenterDetailButton({ place, publicFuel, onClick }: { place: Place; publicFuel?: PublicFuelPriceControls; onClick: () => void }) {
+  if (!publicFuel || !hasCoordinates(place)) return null;
+  return <Button type="button" variant="outline" className="public-fuel-center-detail" onClick={onClick}>
+    <MapPin aria-hidden="true" />지도 중심으로 이동
+  </Button>;
+}
+
+function MapInspector({ panelView, embedded, details, mapDetail, listDetail, detailTitle, current, dismissEmbeddedDetail, closeDetail, loaded, showCurrentOnMap, setSelected, setReload, focusFilters, load, publicFuel }: { publicFuel?: PublicFuelPriceControls; load: typeof transportGet; panelView: "map" | "list"; details?: ReactNode; detailTitle?: ReactNode } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "mapDetail" | "listDetail" | "current" | "dismissEmbeddedDetail" | "closeDetail" | "loaded" | "showCurrentOnMap" | "setSelected" | "setReload" | "focusFilters">) {
   const [priceSummaryTarget, setPriceSummaryTarget] = useState<HTMLDivElement | null>(null);
   if (embedded) return details ? <MapDetailOverlay ref={panelView === "map" ? mapDetail : listDetail} className="transport-map-detail" aria-label="선택 장소 상세" header={<h2>{detailTitle ?? current?.name ?? "선택 장소 상세"}</h2>} collapsible onDismiss={dismissEmbeddedDetail}>
     {details}
   </MapDetailOverlay> : null;
   if (!current) return null;
   return <MapDetailOverlay onKeyDown={publicFuel ? cycleFuelDetailTab : undefined} className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
+    <FuelCenterDetailButton publicFuel={publicFuel} place={current} onClick={showCurrentOnMap} />
     {!publicFuel && current.kind === "fuel_station" && loaded.fuel_station?.fuel_prices_stale ? <div className="inspector-section fuel-price-status"><FuelPriceStatus stale lastRefreshedAt={loaded.fuel_station.fuel_prices_last_refreshed_at} /></div> : null}
-    <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel && { ...publicFuel, priceSummaryTarget }} onShowMap={() => { setView("map"); focusSelectedOnMap(); }} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
+    <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel && { ...publicFuel, priceSummaryTarget }} onShowMap={showCurrentOnMap} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
   </MapDetailOverlay>;
 }
 
@@ -967,7 +1013,7 @@ function MapSearchFilters({ filterSummary, query, selectedSources, products, kin
 }
 
 
-function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessage, basemap, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setClusterCamera, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, regionMarkers, railOnly, fuelOnly, publicFuel }: { fuelOnly: boolean; publicFuel: boolean } & Pick<ReturnType<typeof useTransportMap>, "mapContainer" | "mapViewport" | "setMapUnavailableMessage" | "basemap" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setClusterCamera" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
+function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessage, basemap, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel }: { fuelOnly: boolean; publicFuel: boolean } & Pick<ReturnType<typeof useTransportMap>, "mapContainer" | "mapViewport" | "setMapUnavailableMessage" | "basemap" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
   const regionProducts = publicFuel && products.length ? products : FUEL_PRODUCTS;
   const showProductName = !publicFuel || products.length !== 1;
   return (<div className="map-primary" ref={mapContainer}><MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
@@ -981,14 +1027,14 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
         {layers}
         {serverClustered && regionMarkers.map(r => <MapMarkerButton key={r.region_key} lngLat={[r.longitude, r.latitude]} passThrough
           ariaLabel={`${r.label}, ${regionProducts.map(code => { const price = r.prices.get(code); return `${fuelProductLabel(code)} ${price ? `${Math.round(price.average_price)}원/L, ${price.station_count}곳` : "미제공"}`; }).join(", ")}`}
-          interactionId={`region:${r.region_key}`} className="fuel-region-marker" onClick={() => { setClusterCamera({center:[r.longitude,r.latitude],zoom:Math.floor(zoom)<8?8:fuelOnly?10:12});setCameraRequest(v=>v+1); }}>
+          interactionId={`region:${r.region_key}`} className="fuel-region-marker" onClick={() => { setCameraTarget({center:[r.longitude,r.latitude],zoom:Math.floor(zoom)<8?8:fuelOnly?10:12});setCameraRequest(v=>v+1); }}>
           <svg className="fuel-region-link" aria-hidden="true" width="1" height="1"><line x1="0" y1="0" x2="0" y2="0" /></svg>
           <span className="fuel-region-origin" aria-hidden="true" />
           <FuelRegionLabel label={r.label} prices={r.prices} products={regionProducts} showProductName={showProductName} />
         </MapMarkerButton>)}
         {serverClustered ? serverClusters.map(item => <MapMarkerButton key={`server-cluster:${item.longitude}:${item.latitude}`} lngLat={[item.longitude, item.latitude]} ariaLabel={`${item.count}개 장소 요약 묶음 확대`} interactionId={`server-cluster:${item.longitude.toFixed(6)},${item.latitude.toFixed(6)}`} className="map-cluster" zIndex={3} isCluster onClick={() => {
 
-          setClusterPlaces([]); setClusterCamera({ center: [item.longitude, item.latitude], zoom: Math.min(19, Math.max(fuelOnly ? 10 : 12, Math.ceil(zoom) + 2)) });
+          setClusterPlaces([]); setCameraTarget({ center: [item.longitude, item.latitude], zoom: Math.min(19, Math.max(fuelOnly ? 10 : 12, Math.ceil(zoom) + 2)) });
           setCameraRequest((value) => value + 1);
         }}><ClusterBubble count={item.count} label={CLUSTER_NUMBER_FORMATTER.format(item.count)} /></MapMarkerButton>) : <ClusterLayer points={groupedPoints} radius={railOnly ? 24 : cluster ? (products.length === 1 ? 80 : 110) : fuelOnly ? 0 : 60} maxZoom={railOnly ? 10 : 19}
           renderCluster={(group, count, index) => {
@@ -1007,13 +1053,13 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
                   setClusterPlaces(index.getLeaves(id, count).map((leaf) => (leaf.properties as unknown as MapPoint).place));
                   requestAnimationFrame(() => clusterList.current?.querySelector("button")?.focus());
                 } else {
-                  setClusterPlaces([]); setClusterCamera({ center: coordinates, zoom: Math.min(19, expansion) });
+                  setClusterPlaces([]); setCameraTarget({ center: coordinates, zoom: Math.min(19, expansion) });
                   setCameraRequest((value) => value + 1);
                 }
               }}><ClusterBubble count={count} label={String(group.properties.point_count_abbreviated ?? count)} /></MapMarkerButton>;
           }}
           renderMarker={(point: ClusterPoint) => <MapMarker point={point as unknown as MapPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected={false} />} />}
-        {selectedPoint ? <MapMarker point={selectedPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected /> : null}
+        {selectedPoint ? <MapMarker point={selectedPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected passThrough={!publicFuel || publicDetailOpen} /> : null}
         {clusterPlaces.length ? <OverlapPopup lngLat={clusterAnchor} onClose={closeOverlap}>
           <OverlapList places={clusterPlaces} onSelect={selectPlace} listRef={clusterList} />
         </OverlapPopup> : null}

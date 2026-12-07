@@ -64,15 +64,17 @@ const tokenColor = (page: Page, token: string) => page.evaluate(name => {
 const noHorizontalScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const isDistribution = (request: Request) => new URL(request.url()).pathname.endsWith("/api/public/fuel/price-distribution");
 
-type Options = { stale?: boolean; stations?: boolean };
-async function mockFuel(page: Page, { stale = false, stations = false }: Options = {}) {
+type Options = { stale?: boolean; stations?: boolean; statisticsProducts?: string[] };
+async function mockFuel(page: Page, { stale = false, stations = false, statisticsProducts = ["B027", "D047"] }: Options = {}) {
   const refreshes: unknown[] = [];
   await page.route("**/api/public/fuel/places?*", (route: Route) => {
     const url = new URL(route.request().url());
     const detailed = Number(url.searchParams.get("zoom")) >= 10;
     return route.fulfill({ json: {
       items: stations && detailed ? [station] : [], total: stations && detailed ? 1 : 0, truncated: false, clustered: false, available_sources: [],
-      fuel_statistics: [{ ...metrics, product_code: "B027" }, { ...metrics, product_code: "D047", average_price: 1760, minimum_price: 1700 }],
+      fuel_statistics: statisticsProducts.map(product_code => ({ ...metrics, product_code,
+        ...(product_code === "D047" && { average_price: 1760, minimum_price: 1700 }),
+      })),
       fuel_prices_stale: stale, fuel_prices_last_refreshed_at: generated,
       fuel_viewport_sigungu: [{ sido_value: "서울", sido_name: "서울", sigungu_value: "중구", sigungu_name: "중구", station_count: 1 }],
       fuel_viewport_sigungu_total: 1,
@@ -297,6 +299,44 @@ for (const width of [320, 390, 1440]) {
     await expect(marker).toBeFocused();
   });
 }
+
+test.describe("320×568 주유소 중심 이동", () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, reducedMotion: "reduce" });
+
+  test("전체 유종 통계를 표시한 지도에서 중심 이동한 마커를 한 번 탭하면 상세가 열린다", async ({ page }) => {
+    await mockFuel(page, { stations: true, statisticsProducts: ["B027", "D047", "B034", "K015", "C004"] });
+    await page.route("**/api/public/fuel/nearby", route => route.fulfill({ json: {
+      collection: { status: "ready", stale: false },
+      products: [{ product_code: "B027", station_count: 1, ranked_stations: [{
+        station_key: String(station.id), name: station.name, address: station.address, ...CENTER, price: 1819, distance_m: 180,
+      }] }],
+    } }));
+    await page.goto(`/?longitude=${CENTER.longitude + 0.002}&latitude=${CENTER.latitude}`);
+    await expect(summaryOf(page).locator(".public-fuel-summary-product")).toHaveCount(5);
+
+    const centerAction = page.getByRole("button", { name: `${station.name} 지도 중심으로 이동`, exact: true });
+    const centeredRanking = page.waitForResponse(response => {
+      if (!response.url().endsWith("/api/public/fuel/nearby")) return false;
+      const query = response.request().postDataJSON();
+      return Math.abs(query.longitude - CENTER.longitude) < 0.000001 && Math.abs(query.latitude - CENTER.latitude) < 0.000001;
+    });
+    await Promise.all([centeredRanking, centerAction.tap()]);
+
+    const marker = page.getByRole("button", { name: /중구시험주유소.*상세 보기/ });
+    await expect(marker).toHaveAttribute("aria-pressed", "true");
+    const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
+    await expect(detail).toHaveCount(0);
+    // 마커의 DOM 위치가 유효해도 통계 패널이 같은 픽셀을 덮으면 실제 터치는 패널에 전달된다.
+    const point = await marker.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      return { x, y, receivesPointer: node.contains(document.elementFromPoint(x, y)) };
+    });
+    expect(point.receivesPointer, "중심 마커의 중앙이 통계 패널에 가려지지 않아야 합니다").toBe(true);
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(detail.getByRole("heading", { name: station.name, exact: true })).toBeVisible();
+  });
+});
 
 test("활성 유종이 경유이면 이름 아래에 경유 가격과 경유의 시군구 등급만 표시한다", async ({ page }) => {
   await mockFuel(page, { stations: true });

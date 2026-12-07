@@ -19,12 +19,12 @@ type MapElement = HTMLElement & { _maplibreMap: MapLibreMap };
 const listOf = (page: Page) => page.getByRole("region", { name: "주유소 목록", exact: true });
 const sortOf = (page: Page) => page.getByRole("button", { name: "최저가순", exact: true });
 const canvasOf = (page: Page) => page.locator(".maplibregl-map");
-const rankRows = (page: Page) => listOf(page).getByRole("button", { name: /검증주유소-/ });
+const rankRows = (page: Page) => listOf(page).getByRole("button", { name: /^\d+위\s*검증주유소-/ });
 
 // 이름순·거리순·지도 묶음순으로 바꾸면 화면 순서가 달라진다. 같은 가격일 때만 거리가 짧은 곳이 먼저다.
 const stations = Array.from({ length: 213 }, (_, i) => ({
   station_key: String(2000 - i), name: `검증주유소-${2000 - i}`, address: `서울 용산구 검증길 ${i + 1}`,
-  longitude: center.longitude + .001, latitude: center.latitude + .001,
+  longitude: center.longitude + (i % 2 ? .0015 : -.001), latitude: center.latitude + .001,
   price: 1500 + Math.floor(i / 2), distance_m: i % 2 ? 850 : 350,
 }));
 
@@ -44,13 +44,13 @@ async function setup(page: Page, product = "B027") {
       const last = stations[stations.length - 1];
       const place = { ...last, id: Number(last.station_key), kind: "fuel_station", source: "opinet_browser",
         line_names: [], facilities: [], phone: "02-1234-5678", updated_at: generated,
-        prices: [{ product_code: "B027", price: last.price, observed_at: generated }] };
+        prices: ["B027", "D047"].map(product_code => ({ product_code, price: last.price, observed_at: generated })) };
       return route.fulfill({ json: { items: [place], total: 1, clustered: false } });
     }
     if (Number(query.get("zoom")) >= 14) {
       const visible = { id: 101, kind: "fuel_station", source: "opinet_browser", name: "지도 표시 지점", ...center,
         address: "서울 용산구", line_names: [], facilities: [], updated_at: generated,
-        prices: [{ product_code: "B027", price: 1990, observed_at: generated }] };
+        prices: ["B027", "D047"].map(product_code => ({ product_code, price: 1990, observed_at: generated })) };
       return route.fulfill({ json: { items: [visible], total: 1, clustered: false } });
     }
     return route.fulfill({ json: {
@@ -86,7 +86,7 @@ async function camera(page: Page) {
     const map = (el as MapElement)._maplibreMap;
     const { lng: longitude, lat: latitude } = map.getCenter();
     const bounds = map.getBounds();
-    return { longitude, latitude, zoom: map.getZoom(),
+    return { longitude, latitude, zoom: map.getZoom(), moving: map.isMoving(),
       bounds: { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() } };
   });
 }
@@ -160,6 +160,70 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
 });
 
 for (const width of [390, 1440]) {
+  test(`${width}px 주유소의 상세·목록 중심 이동은 확대 수준과 필터를 유지한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const queries = await setup(page, "D047");
+    const list = listOf(page);
+    const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
+    const filterButton = page.getByRole("button", { name: /^유종·필터/ });
+    await filterButton.click();
+    const menu = page.getByRole("dialog", { name: "유종·필터" });
+    await menu.getByRole("checkbox", { name: flagLabels.self_only, exact: true }).check();
+    await page.keyboard.press("Escape");
+    await expect(rankRows(page)).toHaveCount(2);
+
+    const zoom = (await camera(page)).zoom + 1;
+    await canvasOf(page).locator(".maplibregl-ctrl-zoom-in").click();
+    await expect.poll(() => camera(page)).toMatchObject({ moving: false, zoom: expect.closeTo(zoom, 6) });
+    const initial = await camera(page);
+    const position = (target: typeof center) => ({
+      longitude: expect.closeTo(target.longitude, 6), latitude: expect.closeTo(target.latitude, 6),
+    });
+    const expectCentered = async (target: typeof center) => {
+      await expect.poll(() => camera(page)).toMatchObject({ ...position(target), moving: false, zoom: expect.closeTo(zoom, 6) });
+      await expect(detail).toBeHidden();
+    };
+    const expectRanking = async (target: typeof center) => {
+      await expect.poll(() => queries.at(-1)).toMatchObject({ ...position(target), product_code: "D047", self_only: true, offset: 0 });
+    };
+
+    // 두 순위 지점과 지도 목록의 지점을 구분해 잘못된 행·기존 선택을 중심으로 쓰는 경우도 잡는다.
+    const [rowStation, detailStation] = stations.slice(-2);
+    await rankRows(page).last().click();
+    await expect(detail.getByRole("heading", { name: detailStation.name, exact: true })).toBeVisible();
+    await expect.poll(() => camera(page)).toMatchObject({ ...position(initial), moving: false, zoom: expect.closeTo(zoom, 6) });
+    await detail.getByRole("button", { name: "지도 중심으로 이동", exact: true }).click();
+    await expectCentered(detailStation);
+    await expectRanking(detailStation);
+
+    await list.getByRole("button", { name: rowStation.name + " 지도 중심으로 이동", exact: true }).click();
+    await expectCentered(rowStation);
+    await expectRanking(rowStation);
+
+    // 강조 마커의 실제 화면 좌표를 눌러 아래 캔버스로 클릭이 통과하는 회귀를 잡는다.
+    const marker = canvasOf(page).getByRole("button", { name: new RegExp(rowStation.name), pressed: true });
+    await expect(marker).toBeVisible();
+    const point = await marker.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      return { x, y, hitsMarker: element.contains(document.elementFromPoint(x, y)) };
+    });
+    expect(point.hitsMarker).toBe(true);
+    await page.mouse.click(point.x, point.y);
+    await expect(detail.getByRole("heading", { name: rowStation.name, exact: true })).toBeVisible();
+    await detail.getByRole("button", { name: "상세 닫기" }).click();
+
+    await openFuelMapTools(page);
+    await sortOf(page).click();
+    await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
+    await list.getByRole("button", { name: "지도 표시 지점 지도 중심으로 이동", exact: true }).click();
+    await expectCentered(center);
+    await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
+    await filterButton.click();
+    await expect(menu.getByRole("checkbox", { name: flagLabels.self_only, exact: true })).toBeChecked();
+    await expect(menu.getByRole("checkbox", { name: "경유", exact: true })).toBeChecked();
+  });
+
   test(`${width}px 지도 이동으로 범위·중심이 바뀌고 접기와 정렬 전환은 카메라를 유지한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     const queries = await setup(page);
@@ -171,7 +235,7 @@ for (const width of [390, 1440]) {
     await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
     await expect(list.getByRole("button", { name: "목록 펼치기" })).toHaveAttribute("aria-expanded", "false");
     await list.getByRole("button", { name: "목록 펼치기" }).click();
-    await expect(list.getByRole("button", { name: /지도 표시 지점/ })).toBeVisible();
+    await expect(list.getByRole("button", { name: "지도 표시 지점 서울 용산구", exact: true })).toBeVisible();
     await expect(rankRows(page)).toHaveCount(0);
     await list.getByRole("button", { name: "목록 접기" }).click();
     await openFuelMapTools(page);
