@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadFuelRanking, type FuelRankingViewport } from "@/lib/fuel-viewport-ranking";
+import type { Place } from "@/lib/journey";
 import { DEFAULT_PUBLIC_FUEL_FILTERS } from "@/lib/public-fuel-filters";
 import { FuelStationList, useFuelRankingProduct } from "./fuel-station-list";
 
@@ -11,7 +12,7 @@ const viewport: FuelRankingViewport = {
   center: [127, 37], bounds: { west: 126.98, south: 36.98, east: 127.02, north: 37.02 },
 };
 const props = { sorted: true, viewport, products: ["B027"], filters: { ...DEFAULT_PUBLIC_FUEL_FILTERS, self_only: true },
-  items: [], clustered: true, onSelect: vi.fn() };
+  items: [], clustered: true, onSelect: vi.fn(), onCenter: vi.fn() };
 function ListHarness(props: Omit<React.ComponentProps<typeof FuelStationList>, "rankingProduct">) {
   const rankingProduct = useFuelRankingProduct(props.products);
   return <FuelStationList {...props} rankingProduct={rankingProduct} />;
@@ -65,6 +66,55 @@ it("appends by actual page length on scroll, preserves rows after failure and wa
   fireEvent.click(row(4)!);
   expect(props.onSelect).toHaveBeenCalledWith(expect.objectContaining({ kind: "fuel_station", id: 4, name: "주유소 4" }), row(4));
   expect(screen.queryByRole("button", { name: "100곳 더 보기" })).toBeNull();
+});
+
+it.each([true, false])("centers an addressless station independently of its detail trigger (sorted=%s)", async sorted => {
+  const place: Place = {
+    kind: "fuel_station", source: "opinet_browser", id: 7, name: "주유소 7", address: null, longitude: 127, latitude: 37,
+    prices: [{ product_code: "B027", price: 1500, observed_at: "" }], updated_at: "", facilities: [], line_names: [],
+  };
+  const onCenter = vi.fn(), onSelect = vi.fn();
+  load.mockResolvedValue(page([7], { total: 1 }));
+  render(<ListHarness {...props} sorted={sorted} items={[place]} onSelect={onSelect} onCenter={onCenter} />);
+  await tick();
+
+  const detail = row(7)!;
+  const center = screen.getByRole("button", { name: "주유소 7 지도 중심으로 이동" });
+  expect(detail.dataset.placeKey).toBe("fuel_station:7");
+  expect(detail.nextElementSibling).toBe(center);
+  expect(center.tagName).toBe("BUTTON");
+  center.focus();
+  expect(document.activeElement).toBe(center);
+  fireEvent.click(center);
+  expect(onCenter).toHaveBeenCalledExactlyOnceWith(place);
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(detail.getAttribute("aria-pressed")).toBe("false");
+
+  fireEvent.click(detail);
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(place, detail);
+  expect(onCenter).toHaveBeenCalledTimes(1);
+});
+
+it("keeps detail available without a center action for invalid ranked or marker coordinates", async () => {
+  const invalid = page([1, 2]);
+  invalid.stations[0].latitude = 91;
+  invalid.stations[1].longitude = NaN;
+  load.mockResolvedValue(invalid);
+  const { rerender } = render(<ListHarness {...props} />);
+  await tick();
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(row(1)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /지도 중심으로 이동$/ })).toBeNull();
+
+  const items: Place[] = invalid.stations.map((station, index) => ({
+    kind: "fuel_station", source: "opinet_browser", id: Number(station.station_key), name: station.name,
+    latitude: index === 0 ? null : 37, longitude: index === 0 ? 127 : 181,
+    prices: [], updated_at: "", facilities: [], line_names: [],
+  }));
+  rerender(<ListHarness {...props} sorted={false} items={items} />);
+  expect(row(1)).toBeTruthy();
+  expect(row(2)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /지도 중심으로 이동$/ })).toBeNull();
 });
 
 it("waits for the map, aborts the old viewport and refreshes when sorting is re-enabled", async () => {

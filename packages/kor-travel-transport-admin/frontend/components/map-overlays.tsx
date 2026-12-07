@@ -136,7 +136,7 @@ export function OverlapPopup({ lngLat, onClose, children }: { lngLat: [number, n
  * 카메라 이동 요청. `id`가 요청의 정체다 — 같은 위치·확대라도 id가 바뀌면 다시 이동한다(손으로 옮긴 뒤
  * 같은 묶음·장소를 다시 누른 경우). 같은 id의 재렌더는 사용자가 옮긴 화면을 되돌리지 않는다.
  */
-export type CameraTarget = { center: [number, number]; zoom: number; id: string | number };
+export type CameraTarget = { center: [number, number]; zoom?: number; id: string | number };
 
 /** 지도가 준비된 뒤 첫 요청은 바로 옮기고(초기 카메라), 그 뒤 요청은 부드럽게 옮긴다. */
 export function CameraRequest({ target }: { target: CameraTarget | undefined }) {
@@ -151,9 +151,9 @@ export function CameraRequest({ target }: { target: CameraTarget | undefined }) 
     if (map === null) return;
     const first = firstRef.current;
     firstRef.current = false;
-    if (lng === undefined || lat === undefined || zoom === undefined || id === undefined || appliedRef.current === id) return;
+    if (lng === undefined || lat === undefined || id === undefined || appliedRef.current === id) return;
     appliedRef.current = id;
-    const camera = { center: [lng, lat] as [number, number], zoom: Math.min(zoom, map.getMaxZoom()) };
+    const camera = { center: [lng, lat] as [number, number], zoom: zoom === undefined ? map.getZoom() : Math.min(zoom, map.getMaxZoom()) };
     if (first) map.jumpTo(camera);
     else map.easeTo(camera);
   }, [map, lng, lat, zoom, id]);

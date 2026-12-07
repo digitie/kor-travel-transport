@@ -1,10 +1,10 @@
 "use client";
 
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Crosshair } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type UIEvent } from "react";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
 import { loadFuelRanking, type FuelRankingViewport, type NearbyStation } from "@/lib/fuel-viewport-ranking";
-import type { Place } from "@/lib/journey";
+import { hasCoordinates, type Place } from "@/lib/journey";
 import { DEFAULT_PUBLIC_FUEL_FILTERS, sentBrands, type PublicFuelFilters } from "@/lib/public-fuel-filters";
 import { fuelProductLabel } from "@/lib/transport-presentation";
 import { Button } from "./ui/button";
@@ -69,10 +69,23 @@ function rankingPlace(station: NearbyStation, product: string): Place {
 type Props = {
   rankingProduct: ReturnType<typeof useFuelRankingProduct>;
   sorted: boolean; viewport?: FuelRankingViewport; products: string[]; filters?: PublicFuelFilters;
+  onCenter: (place: Place) => void;
   items: Place[]; clustered: boolean; selectedId?: number; onSelect: (place: Place, opener: HTMLButtonElement) => void;
 };
 
-function RankRows({ data, product, onSelect, selectedId }: Pick<Props, "onSelect" | "selectedId"> & { data: Ranking; product: string }) {
+type RowActions = Pick<Props, "onSelect" | "onCenter" | "selectedId">;
+
+function StationCenterButton({ station, onClick }: {
+  station: Pick<Place, "name" | "latitude" | "longitude">;
+  onClick: () => void;
+}) {
+  if (!hasCoordinates(station)) return null;
+  const label = `${station.name} 지도 중심으로 이동`;
+  return <Button type="button" variant="outline" size="icon" className="fuel-station-center"
+    aria-label={label} title={label} onClick={onClick}><Crosshair aria-hidden="true" /></Button>;
+}
+
+function RankRows({ data, product, onSelect, onCenter, selectedId }: RowActions & { data: Ranking; product: string }) {
   return <ol className="fuel-station-rows">
     {data.stations.map((station, index) => <li key={station.station_key}>
       <button type="button" data-place-key={`fuel_station:${station.station_key}`} aria-pressed={String(selectedId) === station.station_key}
@@ -81,18 +94,19 @@ function RankRows({ data, product, onSelect, selectedId }: Pick<Props, "onSelect
         <span>{station.distance_m < 1000 ? `${Math.round(station.distance_m)}m` : `${(station.distance_m / 1000).toFixed(1)}km`}</span>
         <b>{station.price.toLocaleString("ko-KR")}원/L</b>
       </button>
+      <StationCenterButton station={station} onClick={() => onCenter(rankingPlace(station, product))} />
     </li>)}
   </ol>;
 }
 
-function RankedResults({ ranking, product, selectedId, onSelect, hasViewport }: Pick<Props, "onSelect" | "selectedId"> & {
+function RankedResults({ ranking, product, selectedId, onSelect, onCenter, hasViewport }: RowActions & {
   ranking: ReturnType<typeof useRankedStations>; product: string; hasViewport: boolean;
 }) {
   const { data, pending, more, retry, error } = ranking;
   return <>
     {data && <p className="fuel-station-scope">{data.scope === "radius_5km" ? "지도 중심 반경 5km" : "현재 지도 범위"} · 가격순 · 같은 가격은 가까운 순</p>}
     {data?.stale && <p role="status">가격 갱신이 지연되고 있습니다.</p>}
-    {data && <RankRows data={data} product={product} selectedId={selectedId} onSelect={onSelect} />}
+    {data && <RankRows data={data} product={product} selectedId={selectedId} onSelect={onSelect} onCenter={onCenter} />}
     {data?.total === 0 && <p role="status">이 범위에 조건에 맞는 주유소가 없습니다.</p>}
     {error && <div role="alert">{error} <Button variant="outline" size="sm" onClick={retry}>다시 조회</Button></div>}
     {pending && <p role="status">주유소 가격을 불러오는 중…</p>}
@@ -101,12 +115,13 @@ function RankedResults({ ranking, product, selectedId, onSelect, hasViewport }: 
   </>;
 }
 
-function MapStationRows({ items, clustered, selectedId, onSelect }: Pick<Props, "items" | "clustered" | "selectedId" | "onSelect">) {
+function MapStationRows({ items, clustered, selectedId, onSelect, onCenter }: Pick<Props, "items" | "clustered"> & RowActions) {
   if (!items.length) return <p role="status">{clustered ? "지도를 확대하면 개별 주유소가 표시됩니다." : "현재 지도에 표시된 주유소가 없습니다."}</p>;
   return <ul className="fuel-station-rows">{items.map(place => <li key={place.id}>
     <button type="button" data-place-key={`fuel_station:${place.id}`} aria-pressed={selectedId === place.id} onClick={event => onSelect(place, event.currentTarget)}>
       <strong>{place.name}</strong><span>{place.address}</span>
     </button>
+    <StationCenterButton station={place} onClick={() => onCenter(place)} />
   </li>)}</ul>;
 }
 
@@ -118,7 +133,7 @@ export function useFuelRankingProduct(products: string[]) {
   return { product, choices, setProduct };
 }
 
-export function FuelStationList({ sorted, viewport, products, rankingProduct, filters = DEFAULT_PUBLIC_FUEL_FILTERS, items, clustered, selectedId, onSelect }: Props) {
+export function FuelStationList({ sorted, viewport, products, rankingProduct, filters = DEFAULT_PUBLIC_FUEL_FILTERS, items, clustered, selectedId, onSelect, onCenter }: Props) {
   const [expanded, setExpanded] = useState(true);
   const id = useId();
   const { product, choices, setProduct } = rankingProduct;
@@ -144,8 +159,8 @@ export function FuelStationList({ sorted, viewport, products, rankingProduct, fi
     </header>
     <div id={id} className="fuel-station-scroll" hidden={!expanded} onScroll={scroll}
       key={JSON.stringify([sorted, viewport, product, filters, products])}>
-      {sorted ? <RankedResults ranking={ranking} product={product} selectedId={selectedId} onSelect={onSelect} hasViewport={Boolean(viewport)} />
-        : <MapStationRows items={items} clustered={clustered} selectedId={selectedId} onSelect={onSelect} />}
+      {sorted ? <RankedResults ranking={ranking} product={product} selectedId={selectedId} onSelect={onSelect} onCenter={onCenter} hasViewport={Boolean(viewport)} />
+        : <MapStationRows items={items} clustered={clustered} selectedId={selectedId} onSelect={onSelect} onCenter={onCenter} />}
     </div>
   </section>;
 }

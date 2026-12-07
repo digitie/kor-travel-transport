@@ -58,3 +58,5 @@
 .public-fuel-surface :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) .maplibregl-ctrl-icon {
   background-size: 16px 16px;
 }
+
+.public-fuel-center-detail { min-height: 44px; }
