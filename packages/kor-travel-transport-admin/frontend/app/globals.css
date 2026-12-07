@@ -1310,6 +1310,7 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 /* 목록과 지도는 별도 행을 차지하므로 줌·배율·위치 버튼이 스크롤 목록에 가리지 않는다. */
 .public-fuel-surface .public-fuel-map-layout { display: grid; gap: 0; grid-template-rows: minmax(0, 1fr) auto; }
 .public-fuel-map-layout > .kt-map-workspace { position: relative; min-height: 0; }
+.fuel-station-scope { text-wrap: balance; word-break: keep-all; }
 .fuel-station-panel { min-width: 0; border-top: 1px solid var(--line); background: var(--card); padding-bottom: env(safe-area-inset-bottom); }
 .fuel-station-panel > header { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-inline: 12px; }
 .fuel-station-panel h2 { margin-right: auto; font-size: var(--text-sm); font-weight: 700; }

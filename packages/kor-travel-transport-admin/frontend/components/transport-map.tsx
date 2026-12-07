@@ -3,7 +3,6 @@
 import { vworldApiKey } from "@/lib/vworld-presentation";
 
 import { toast } from "sonner";
-import { FocusScope } from "@radix-ui/react-focus-scope";
 import { refreshPublicFuel, type FuelRefreshBounds, type FuelRefreshRequest } from "@/lib/public-fuel";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from "vworld-map-web";
@@ -924,18 +923,35 @@ function MapInspector({ panelView, embedded, details, mapDetail, listDetail, det
     {details}
   </MapDetailOverlay> : null;
   if (!current) return null;
-  const panel = <MapDetailOverlay className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
+  return <MapDetailOverlay onKeyDown={publicFuel ? cycleFuelDetailTab : undefined} className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
     {!publicFuel && current.kind === "fuel_station" && loaded.fuel_station?.fuel_prices_stale ? <div className="inspector-section fuel-price-status"><FuelPriceStatus stale lastRefreshedAt={loaded.fuel_station.fuel_prices_last_refreshed_at} /></div> : null}
     <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel && { ...publicFuel, priceSummaryTarget }} onShowMap={() => { setView("map"); focusSelectedOnMap(); }} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
   </MapDetailOverlay>;
-  // 열기와 닫기 초점은 지도 훅이 복원한다. Tab 경계만 순환시키고, 자식 팝업은 자체 범위를 사용한다.
-  return publicFuel ? <FocusScope asChild loop onMountAutoFocus={preventScopeAutoFocus} onUnmountAutoFocus={preventScopeAutoFocus}>
-    {panel}
-  </FocusScope> : panel;
 }
 
-function preventScopeAutoFocus(event: Event) {
-  event.preventDefault();
+// 상세 내부의 기본 Tab 순서는 브라우저에 맡기고 양 끝에서만 순환한다.
+function cycleFuelDetailTab(event: React.KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  const panel = event.currentTarget;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !panel.contains(target) || target.closest(nestedPopup)) return;
+
+  const controls = Array.from(panel.querySelectorAll<HTMLElement>(
+    'button, a[href], input, select, textarea, details > summary:first-of-type, [tabindex]',
+  )).filter(isFuelDetailTabStop);
+  const first = controls[0];
+  const last = controls.at(-1);
+  const exitBackward = event.shiftKey && (target === panel || target === first);
+  const exitForward = !event.shiftKey && target === last;
+  if (exitBackward || exitForward) {
+    event.preventDefault();
+    (exitBackward ? last : first)?.focus();
+  }
+}
+
+function isFuelDetailTabStop(element: HTMLElement) {
+  return element.tabIndex >= 0 && !element.matches(":disabled") && canRestoreFocus(element)
+    && (element.checkVisibility?.() ?? true);
 }
 
 
