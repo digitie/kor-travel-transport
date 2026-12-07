@@ -26,3 +26,8 @@ export async function isolatePublicFuel(page: Page) {
     } });
   });
 }
+
+export async function openFuelMapTools(page: Page) {
+  const tools = page.getByRole("button", { name: "지도 도구", exact: true });
+  if (await tools.getAttribute("aria-expanded") !== "true") await tools.click();
+}

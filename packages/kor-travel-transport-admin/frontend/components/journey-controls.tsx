@@ -5,8 +5,10 @@ import { FuelCertificationBadges } from "./fuel-certification";
 import { InfoButton } from "./info-button";
 import { Anchor, Bus, ClockAlert, Fuel, Plane, TrainFront, Coffee, MapPin, ParkingCircle, TriangleAlert, X } from "lucide-react";
 import { useId } from "react";
+import { createPortal } from "react-dom";
+import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
 import { dateTime, transportGet, hasCoordinates, hasFuelPrice, money, serviceTime, type FerryTimetable, type FuelPrice, type Place } from "@/lib/journey";
-import { collectionSourceLabel, fuelProductLabel, placeKindLabel } from "@/lib/transport-presentation";
+import { collectionSourceLabel, fuelProductLabel, placeKindLabel, shortFuelProductLabel } from "@/lib/transport-presentation";
 import { RailTimetables } from "./rail-timetables";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,18 +68,16 @@ export function MultiSearch({ label, query, onQuery, options, selected, onSelect
   </section>;
 }
 
-export type PublicFuelPriceControls = { onRefresh?: () => void; refreshing: boolean; products?: string[]; filterQuery?: string };
+export type PublicFuelPriceControls = {
+  onRefresh?: () => void; refreshing: boolean; products?: string[]; filterQuery?: string;
+  activeProduct?: string; priceSummaryTarget?: HTMLDivElement | null;
+};
 
 export function PlaceDetails({ place, showRailTimetable = true, showHeading = true, onShowMap, load, publicFuel }: { load?: typeof transportGet; place: Place; showRailTimetable?: boolean; showHeading?: boolean; onShowMap?: () => void; publicFuel?: PublicFuelPriceControls }) {
   return <div className="place-details grid min-w-0 gap-3 text-sm">
     <PlaceHeading place={place} showHeading={showHeading} />
     {publicFuel && place.kind === "fuel_station"
-      ? place.source === "opinet_browser" && load
-        // 유종별 시군구 등급은 주변 대비 가격과 같은 한 번의 요청(product_grades)에서 온다.
-        ? <FuelStationPricePosition key={place.id} stationId={place.id} load={load}
-          productCodes={place.prices?.filter(hasFuelPrice).map(price => price.product_code) ?? []} selectedProducts={publicFuel.products ?? []} filterQuery={publicFuel.filterQuery}
-          renderPrices={grades => <PublicFuelPlacePrices prices={place.prices?.filter(hasFuelPrice) ?? []} controls={publicFuel} grades={grades} />} />
-        : <PublicFuelPlacePrices prices={place.prices?.filter(hasFuelPrice) ?? []} controls={publicFuel} />
+      ? <PublicFuelStationPrices key={place.id} place={place} controls={publicFuel} load={load} />
       : <PlacePrices place={place} />}
     {place.kind === "fuel_station" ? <FuelStationPriceHistory key={`${place.source}:${place.id}`} place={place} load={load}><PlaceContact place={place} onShowMap={onShowMap} /><PlaceLocationEvidence place={place} /></FuelStationPriceHistory> : <PlaceContact place={place} onShowMap={onShowMap} />}
     {place.kind === "rail_station" && showRailTimetable ? <RailTimetables placeIds={[place.id]} /> : null}
@@ -95,6 +95,36 @@ function PlaceHeading({ place, showHeading }: Pick<Parameters<typeof PlaceDetail
     {place.line_names.length ? <div className="flex flex-wrap gap-2">{place.line_names.map((line) => <Badge variant="secondary" key={line}>{line}</Badge>)}</div> : null}
     {place.subtitle && place.kind !== "fuel_station" ? <p>{place.subtitle}</p> : null}
   </>;
+}
+
+function PublicFuelStationPrices({ place, controls, load }: { place: Place; controls: PublicFuelPriceControls; load?: typeof transportGet }) {
+  const prices = place.prices?.filter(hasFuelPrice) ?? [];
+  const byProduct = new Map(prices.map(row => [row.product_code, row]));
+  const selected = controls.products ?? [];
+  const hasPrice = (code: string) => byProduct.has(code);
+  const product = controls.activeProduct ?? selected.find(hasPrice) ?? selected[0]
+    ?? FUEL_CHART_ORDER.find(hasPrice) ?? prices[0]?.product_code;
+
+  function renderPrices(grades?: ReadonlyMap<string, FuelProductGrade>) {
+    return <>
+      {controls.priceSummaryTarget && createPortal(
+        <FuelPopupPriceSummary product={product} price={byProduct.get(product)} grade={grades?.get(product)} />,
+        controls.priceSummaryTarget,
+      )}
+      <PublicFuelPlacePrices prices={prices} controls={controls} grades={grades} />
+    </>;
+  }
+  if (place.source !== "opinet_browser" || !load) return renderPrices();
+  return <FuelStationPricePosition stationId={place.id} load={load} productCodes={[...byProduct.keys()]}
+    selectedProducts={product ? [product] : []} filterQuery={controls.filterQuery} renderPrices={renderPrices} />;
+}
+
+function FuelPopupPriceSummary({ product, price, grade }: { product?: string; price?: FuelPrice; grade?: FuelProductGrade }) {
+  const letter = grade?.scope === "sigungu" && grade.sufficient && grade.price === price?.price ? grade.grade : null;
+  return <p className="fuel-popup-price-summary">
+    {product && <abbr title={fuelProductLabel(product)}>{shortFuelProductLabel(product)}</abbr>}{product && " "}
+    {price ? `${price.price}원` : "가격 미제공"}{letter && ` (${letter})`}
+  </p>;
 }
 
 function PublicFuelPlacePrices({ prices, controls, grades }: { prices: FuelPrice[]; controls: PublicFuelPriceControls; grades?: ReadonlyMap<string, FuelProductGrade> }) {

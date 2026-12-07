@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
-import { isolatePublicFuel } from "./public-fuel-isolation";
+import { isolatePublicFuel, openFuelMapTools } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 작은 결함 묶음(소유자 목록 4a~4e)을 격리 응답으로 검사한다.
 // 4a favicon, 4b 지역 이동 기본 선택(칩이 없으면 지도 중심), 4c 대화상자 제목 "지역 이동",
@@ -77,7 +77,8 @@ for (const state of ["failed", "pending"] as const) {
     await page.goto("/?longitude=126.99&latitude=37.585");
     await expect(summaryOf(page)).toBeVisible();
     await expect(summaryOf(page).locator(".fuel-sigungu-chips")).toHaveCount(0);
-    await summaryOf(page).getByRole("button", { name: "지역 이동" }).click();
+    await openFuelMapTools(page);
+    await page.getByRole("button", { name: "지역 이동" }).click();
     const dialog = regionDialog(page);
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "지역 이동" })).toBeVisible();
@@ -103,7 +104,8 @@ test("4b 지역 칩이 있으면 그 칩(서버 지도 중심 시군구)을 고�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/?longitude=126.99&latitude=37.585");
   await expect(summaryOf(page).locator(".fuel-sigungu-chips .fuel-sigungu-chip:not(.fuel-sigungu-clear)")).toHaveText("경기 고양시 덕양구");
-  await summaryOf(page).getByRole("button", { name: "지역 이동" }).click();
+  await openFuelMapTools(page);
+  await page.getByRole("button", { name: "지역 이동" }).click();
   const dialog = regionDialog(page);
   await expect(dialog.getByRole("radio", { name: "경기" })).toBeChecked();
   await expect(dialog.getByRole("radio", { name: "고양시 덕양구" })).toBeChecked();
@@ -152,7 +154,8 @@ test("4e 지역 이동 직후 새 응답 전에는 이전 zoom의 시/도 카드
   // 목록이 펼쳐진 초기 지도 범위 안에 있는 경북 카드로 이동 전 상태를 확인한다.
   await expect(markers.locator(".fuel-region-label").filter({ hasText: "경북" })).toBeVisible();
   await shot(page, "ui-4e-region-move-0-sido-cards.png", testInfo);
-  await summaryOf(page).getByRole("button", { name: "지역 이동" }).click();
+  await openFuelMapTools(page);
+  await page.getByRole("button", { name: "지역 이동" }).click();
   const dialog = regionDialog(page);
   await dialog.getByRole("radio", { name: "서울" }).check();
   await dialog.getByRole("radio", { name: "종로구" }).check();

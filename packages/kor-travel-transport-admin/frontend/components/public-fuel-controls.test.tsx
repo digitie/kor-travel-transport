@@ -169,7 +169,7 @@ test("맨 위 유종·필터 선택: 유종(여럿)·최저가·조건·품질�
   vi.unstubAllGlobals();
 });
 
-test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고, 공개 요약은 맨 위에 지역 아이콘과 유종·필터 하나만 둔다", () => {
+test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고, 공개 요약은 유종 필터를 표시하고 지역 이동은 접힌 지도 도구에 둔다", () => {
   const items = [{ product_code: "B027", station_count: 3, average_price: 1700, minimum_price: 1600, maximum_price: 1800, price_spread: 200,
     standard_deviation: 10, saving_50l: 5000, cheapest_station_count: 1, cheapest_station: null, generated_at: "2026-11-21T22:00:00Z" }];
   const admin = renderToStaticMarkup(<FuelViewportSummary items={items} pending={false} />);
@@ -181,8 +181,11 @@ test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고,
   // "지도 범위" 글씨는 화면에 없다(영역 이름은 aria-label에만).
   expect(markup.replace(/aria-label="[^"]*"/g, "")).not.toContain("지도 범위");
   expect(markup).not.toContain("<h2");
-  // 지역 아이콘이 유종·필터보다 앞(맨 위 줄 첫 칸)에 온다.
-  expect(markup.indexOf("public-fuel-region-button")).toBeLessThan(markup.indexOf("public-fuel-filter-trigger"));
+  const summary = document.createElement("div");
+  summary.innerHTML = markup;
+  const tools = summary.querySelector('button[aria-label="지도 도구"]');
+  expect(tools?.getAttribute("aria-expanded")).toBe("false");
+  expect(summary.querySelector('button[aria-label="지역 이동"]')?.closest("[hidden]")?.id).toBe(tools?.getAttribute("aria-controls"));
 });
 
 test("통계 링크로 연 유종은 트리거에 '통계'로 표시하고, 팝오버가 저장 안내와 '저장한 유종으로 보기'를 보인다", async () => {

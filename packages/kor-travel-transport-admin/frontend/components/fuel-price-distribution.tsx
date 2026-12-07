@@ -267,7 +267,14 @@ export function FuelStationPricePosition({ stationId, productCodes, selectedProd
   const opener = useRef<HTMLButtonElement>(null);
   const target: FuelDistributionTarget = { kind: "station", station_id: stationId };
   const { current, retry } = useDistribution(load, initial ? target : null, initial ?? "B027", filterQuery);
-  const grades = new Map((current?.data?.station?.product_grades ?? []).map(grade => [grade.product_code, grade]));
+  const station = current?.data?.station;
+  const matchedStation = station?.station_id === stationId ? station : undefined;
+  const grades = new Map((matchedStation?.product_grades ?? []).map(grade => [grade.product_code, grade]));
+  // 이전 응답에는 조회한 유종의 비교만 들어 있다.
+  if (initial && !grades.has(initial) && current?.data?.product_code === initial) {
+    const local = matchedStation?.comparisons.find(row => row.scope === "sigungu");
+    if (local) grades.set(initial, { ...local, product_code: initial });
+  }
   if (!initial) return renderPrices?.(grades) ?? null;
   return <>
     {renderPrices?.(grades)}

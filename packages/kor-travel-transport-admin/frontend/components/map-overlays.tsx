@@ -201,13 +201,13 @@ export function UserLocationMarker({ position }: { position: [number, number] | 
   return null;
 }
 
-/** Map과 같은 확대/축소 버튼(나침반 없음, 오른쪽 위). 축척은 라이브러리 `scale`(150px·미터, 오른쪽 아래)을 쓴다. */
-export function ZoomButtons() {
+/** 나침반 없는 확대·축소 버튼. 공개 유가 지도는 오른쪽 아래에 배치한다. */
+export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.ControlPosition }) {
   const map = useMap();
   useEffect(() => {
     if (map === null) return;
     const control = new maplibregl.NavigationControl({ showCompass: false });
-    map.addControl(control, "top-right");
+    map.addControl(control, position);
     // e2e 훅(Map과 같다): 컨테이너 DOM에 지도 인스턴스를 매달아 Playwright가 카메라·bounds를 단언할 수 있게 한다.
     const container = map.getContainer() as HTMLElement & { _maplibreMap?: maplibregl.Map };
     container._maplibreMap = map;
@@ -215,7 +215,7 @@ export function ZoomButtons() {
       delete container._maplibreMap;
       try { map.removeControl(control); } catch { /* 지도가 이미 지워졌다 */ }
     };
-  }, [map]);
+  }, [map, position]);
   return null;
 }
 

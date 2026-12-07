@@ -16,12 +16,12 @@ import type { FuelCenterSigungu, FuelViewportSigungu } from "@/lib/fuel-price-di
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { cn } from "@/lib/utils";
 import { CameraRequest, ClusterBubble, MAP_LIST_HINT, MapMarkerButton, MapUnavailable, MarkerBadge, OverlapPopup, useVWorldBasemapHealth, ZoomButtons, type CameraTarget } from "./map-overlays";
-import { PlaceIcon } from "./journey-controls";
+import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { FuelCertificationMarks } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";
 import { InfoButton } from "./info-button";
 import { PlaceInspector } from "./place-inspector";
-import { FuelStationList } from "./fuel-station-list";
+import { FuelStationList, useFuelRankingProduct } from "./fuel-station-list";
 import { sharedStationPath } from "@/lib/fuel-station-share";
 import type { FuelRankingViewport } from "@/lib/fuel-viewport-ranking";
 import { FuelBrandIcon } from "./fuel-brand-icon";
@@ -53,7 +53,7 @@ type PublicFuelControls = {
   filterQuery?: string;
   /** 지역 이동 열기. center는 지금 지도 중심 [경도, 위도](지역 칩이 없을 때 대화상자가 미리 고를 시군구를 찾는다). */
   onOpenRegion?: (current?: FuelAreaChoice, opener?: HTMLElement | null, center?: [number, number]) => void;
-} & Pick<PublicFuelSummary, "filters" | "onFiltersChange" | "selectedRegion" | "onClearRegion" | "linkedProduct">;
+} & Pick<PublicFuelSummary, "mapTools" | "filters" | "onFiltersChange" | "selectedRegion" | "onClearRegion" | "linkedProduct">;
 
 type PublicFuelSummary = NonNullable<Parameters<typeof FuelViewportSummary>[0]["publicFuel"]>;
 
@@ -93,7 +93,7 @@ setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
 // Map 지도와 같은 마커: 24px 원형 배지(maki 글리프 + 팔레트 색). 이름은 배지에 쓰지 않고 hover 제목과
 // 접근 이름으로만 준다. 주유소 가격은 Map 가격 마커처럼 배지 오른쪽의 흰 라벨에 한 줄씩 쓴다.
-function MapMarker({ point, onSelect, selected, products, showProductName = true }: { point: MapPoint; onSelect: (place: Place) => void; selected: boolean; products: string[]; showProductName?: boolean }) {
+function MapMarker({ point, onSelect, selected, products, showProductName = true }: { point: MapPoint; onSelect: (place: Place, recenter: boolean, opener: HTMLElement) => void; selected: boolean; products: string[]; showProductName?: boolean }) {
   const place = point.place;
   const { markerIcon, markerColor } = placeMarkerStyle(place.kind);
   const priceLabel = place.kind === "fuel_station" ? priceMarkerLabel(place.prices, products, showProductName) : null;
@@ -102,7 +102,7 @@ function MapMarker({ point, onSelect, selected, products, showProductName = true
   // 선택 마커는 묶음 원(z 3) 위(z 4)에 그리되 포인터는 통과시켜 같은 좌표의 묶음 원도 눌린다.
   return <MapMarkerButton lngLat={point.lngLat} interactionId={point.id} zIndex={selected ? 4 : undefined} passThrough={selected} pressed={selected}
     className={cn("transport-map-marker", place.kind, selected && "is-selected")}
-    title={priceLabel ? `${title} ${priceLabel.replace(/\n/g, " ")}` : title} ariaLabel={ariaLabel} onClick={() => onSelect(place)}>
+    title={priceLabel ? `${title} ${priceLabel.replace(/\n/g, " ")}` : title} ariaLabel={ariaLabel} onClick={opener => onSelect(place, true, opener)}>
     {place.kind === "fuel_station" ? <span className="fuel-marker-brand"><FuelBrandIcon code={place.brand_code} name={place.brand_name} className="fuel-brand-marker" /><FuelCertificationMarks place={place} /></span> : place.kind === "rail_station" ? <span className="rail-map-label"><span className="rail-map-lines">{railLines(place).map(line => <span key={line.name} className="rail-line-badge" style={{"--rail-line-color":line.color} as CSSProperties}>{line.label}</span>)}</span><span className="rail-map-name">{place.name}</span></span> : <MarkerBadge markerIcon={markerIcon} markerColor={markerColor} selected={selected} />}
     {priceLabel ? <span className="map-marker-price" style={{ "--marker-color": placeMarkerColor(place.kind) } as CSSProperties}>{priceLabel}</span> : null}
   </MapMarkerButton>;
@@ -144,45 +144,49 @@ function useFuelMapActions(controls: PublicFuelControls | undefined, map: Transp
 export function TransportMap(props: TransportMapProps) {
   const { mode = "all", load = transportGet, publicFuel, toolbar, mapOnly = false } = props;
   const map = useTransportMap({ ...props, fuelProducts: publicFuel?.products, fuelFilterQuery: publicFuel?.filterQuery });
-  return <section className={cn("map-workbench", publicFuel?.priceOrder !== undefined && "public-fuel-map-layout")}
+  const actions = useFuelMapActions(publicFuel, map);
+  const rankingProduct = useFuelRankingProduct(map.products);
+  function inspector(panelView: "map" | "list") {
+    if (!(map.embedded ? props.details : map.current)) return null;
+    return <MapInspector {...map} panelView={panelView} load={load} details={props.details}
+      detailTitle={props.detailTitle} publicFuel={actions.detail && { ...actions.detail, activeProduct: publicFuel?.priceOrder ? rankingProduct.product : undefined }} />;
+  }
+  return <section className={cn("map-workbench", publicFuel && "public-fuel-workbench", publicFuel?.priceOrder !== undefined && "public-fuel-map-layout")}
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}>
     <MapWorkspace expandable={!mapOnly} ref={map.workspace} className={map.embedded ? "embedded-map" : "transport-map-workspace"}
-      onClickCapture={event => captureDetailOpener(event, map.detail, map.detailOpener)}>
+      onClickCapture={publicFuel ? undefined : event => captureDetailOpener(event, map.detail, map.detailOpener)}>
       {!publicFuel && (toolbar || !map.embedded) && <MapSearchFilters {...map} mode={mode} toolbar={toolbar} filterSummary={props.filterSummary} />}
-      <TransportMapTabs map={map} options={props} mode={mode} load={load} />
+      <TransportMapTabs map={map} options={props} mode={mode} load={load} fuelSummary={actions.summary}
+        inspector={publicFuel ? undefined : inspector} />
       {publicFuel && toolbar}
     </MapWorkspace>
-    {publicFuel?.priceOrder !== undefined && <FuelStationList sorted={publicFuel.priceOrder} viewport={map.rankingViewport}
+    {publicFuel?.priceOrder !== undefined && <FuelStationList rankingProduct={rankingProduct} sorted={publicFuel.priceOrder} viewport={map.rankingViewport}
       products={map.products} filters={publicFuel.filters} items={map.visiblePoints.map(point => point.place)} clustered={map.serverClustered}
-      selectedId={map.current?.id} onSelect={place => map.selectPlace(place, false)} />}
+      selectedId={map.current?.id} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
+    {publicFuel && map.current && <div className="public-fuel-detail-layer">{inspector(map.view)}</div>}
   </section>;
 }
 
-function TransportMapTabs({ map, options, mode, load }: {
+function TransportMapTabs({ map, options, mode, load, fuelSummary, inspector }: {
   map: TransportMapState; options: TransportMapProps; mode: NonNullable<TransportMapProps["mode"]>; load: typeof transportGet;
+  fuelSummary?: PublicFuelSummary; inspector?: (panelView: "map" | "list") => ReactNode;
 }) {
   const { publicFuel, mapOnly, feedback, listPlaces = true, listContent } = options;
-  const actions = useFuelMapActions(publicFuel, map);
   const retrying = map.retrying.length > 0 && map.pending.length > 0;
   const status = <MapQueryStatus {...map} feedback={feedback} fuelStatistics={!map.embedded && mode === "fuel"} listAvailable={!mapOnly} />;
-  function inspector(panelView: "map" | "list") {
-    if (!(map.embedded ? options.details : map.current)) return null;
-    return <MapInspector {...map} panelView={panelView} load={load} details={options.details}
-      detailTitle={options.detailTitle} publicFuel={actions.detail} />;
-  }
-  const summary = <MapStatusSummary {...map} mode={mode} load={load} publicFuel={actions.summary} status={status} retrying={retrying} />;
+  const summary = <MapStatusSummary {...map} mode={mode} load={load} publicFuel={fuelSummary} status={status} retrying={retrying} />;
   return <Tabs value={map.view} onValueChange={value => {
     if (value === "map" || value === "list") { map.setView(value); map.setFiltersExpanded(false); }
   }} className="min-h-0">
     {!mapOnly && <MapResultTabs {...map} listCount={options.listCount} listPlaces={listPlaces} listFeatureCount={options.listFeatureCount}
       mapFeatureCount={options.mapFeatureCount} retrying={retrying} />}
     <TabsContent className="min-h-0" value="map">
-      <MapStage className={mode === "fuel" ? "fuel-map-stage" : undefined} summary={summary} detail={inspector("map")}>
+      <MapStage className={mode === "fuel" ? "fuel-map-stage" : undefined} summary={summary} detail={inspector?.("map")}>
         <TransportMapCanvas {...map} layers={options.layers} fuelOnly={mode === "fuel"} publicFuel={Boolean(publicFuel)} />
       </MapStage>
     </TabsContent>
     {!mapOnly && <TabsContent className="min-h-0 data-[state=inactive]:hidden" value="list" forceMount>
-      <MapStage view="list" detail={map.view === "list" ? inspector("list") : null}>
+      <MapStage view="list" detail={map.view === "list" ? inspector?.("list") : null}>
         <div className="map-primary"><MapPlaceRows {...map} status={status} listContent={listContent} listPlaces={listPlaces} /></div>
       </MapStage>
     </TabsContent>}
@@ -217,6 +221,7 @@ function publicFuelActions({
     void refreshPrices({ station_id: current.id });
   } : undefined;
   const summary: PublicFuelSummary = {
+    mapTools: controls.mapTools,
     products,
     onProductsChange: values => { clearSelection(); controls.onProductsChange(values); },
     onRefresh: freshness?.stale ? refreshViewport : undefined,
@@ -489,7 +494,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     ?? (current && hasCoordinates(current) ? { id: keyOf(current), lngLat: [current.longitude, current.latitude] as [number, number], place: current } : undefined);
   const focusMapControl = () => (mapContainer.current?.querySelector<HTMLElement>(".maplibregl-canvas") ?? (filterTrigger.current?.getClientRects().length ? filterTrigger.current : workspace.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')))?.focus({ preventScroll: true });
   const { detail, detailOpener, mapDetail, listDetail, dismissEmbeddedDetail } = useMapDetailFocus({
-    view, embedded, current, detailKey, details, focusRevision, cameraRequest, onCloseDetails, focusMapControl,
+    view, embedded, current, detailKey, details, focusRevision, cameraRequest, onCloseDetails, focusMapControl, isPublicFuel,
   });
   // 겹친 지점 팝업을 연 묶음 원. 닫기(×·Escape) 뒤 포커스를 그 자리로 돌려준다. 장소를 고르면 상세로 간다.
   const overlapOpener = useRef<HTMLElement | null>(null);
@@ -502,7 +507,8 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     setClusterPlaces([]);
     overlapFocusCleanup.current = restoreOverlapFocus(opener, mapContainer.current);
   };
-  const selectPlace = (place: Place, recenter = true) => {
+  const selectPlace = (place: Place, recenter = true, opener?: HTMLElement) => {
+    if (isPublicFuel) detailOpener.current = opener ?? overlapOpener.current;
     setFocusStationCamera(recenter);
     overlapOpener.current = null;
     setClusterPlaces([]); setClusterCamera(undefined);
@@ -527,16 +533,22 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     : focusStationCamera && current && hasCoordinates(current) ? { center: [current.longitude, current.latitude], zoom: Math.max(zoom, 11), id: `${keyOf(current)}:${cameraRequest}:${focusRevision}` } : undefined,
   [current, clusterCamera, cameraRequest, focusRevision, focusStationCamera]); // eslint-disable-line react-hooks/exhaustive-deps
   const focusFilters = () => { if (queryInput.current?.getClientRects().length) queryInput.current.focus({ preventScroll: true }); else focusMapControl(); };
-  const closeDetail = () => { setSelected(null); requestAnimationFrame(() => restoreDetailFocus(detailOpener.current, workspace.current, focusFilters)); };
+  const closeDetail = () => {
+    const opener = detailOpener.current;
+    detailOpener.current = null;
+    setSelected(null);
+    const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
+    requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
+  };
   return { workspace, embedded, detail, detailOpener, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, setMapUnavailableMessage, basemap, moved, camera, setClusterPlaces, setClusterCamera, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, mapUnavailableMessage, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, initialCenter: initial.camera?.center, rankingViewport: visibleBounds?.ranking, focusSelectedOnMap: () => { setFocusStationCamera(true); setCameraRequest(value => value + 1); } };
 }
 
 function useMapDetailFocus({
-  view, embedded, current, detailKey, details, focusRevision, cameraRequest, onCloseDetails, focusMapControl,
+  view, embedded, current, detailKey, details, focusRevision, cameraRequest, onCloseDetails, focusMapControl, isPublicFuel,
 }: {
   view: "map" | "list"; embedded: boolean; current: Place | null; detailKey?: string;
   details?: ReactNode; focusRevision: number; cameraRequest: number;
-  onCloseDetails?: () => void; focusMapControl: () => void;
+  onCloseDetails?: () => void; focusMapControl: () => void; isPublicFuel: boolean;
 }) {
   // 전환 중 이전 Panel이 잠시 남으므로 각 Panel의 ref를 분리한다. 이전 상세의
   // 언마운트가 새 활성 상세의 ref를 비워 주소 이동 뒤 초점이 body로 빠지지 않게 한다.
@@ -549,10 +561,10 @@ function useMapDetailFocus({
   useEffect(() => {
     if (!selectedKey || (embedded && !hasEmbeddedDetails)) return;
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body && !detail.current?.contains(active)) detailOpener.current = active;
+    if ((!isPublicFuel || !detailOpener.current) && active instanceof HTMLElement && active !== document.body && !detail.current?.contains(active)) detailOpener.current = active;
     const frame = requestAnimationFrame(() => detail.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  }, [embedded, hasEmbeddedDetails, selectedKey, focusRevision, cameraRequest, view, detail]);
+  }, [embedded, hasEmbeddedDetails, selectedKey, focusRevision, cameraRequest, view, detail, isPublicFuel]);
   const dismissEmbeddedDetail = () => {
     onCloseDetails?.();
     const opener = detailOpener.current;
@@ -573,8 +585,9 @@ function useMapDetailFocus({
  */
 function restoreDetailFocus(opener: HTMLElement | null, root: HTMLElement | null, fallback: () => void) {
   // 타입 가드가 거짓 쪽에서 opener를 null로 좁히므로 키를 먼저 읽는다.
-  const key = opener?.dataset.placeKey;
-  const find = () => key && root ? root.querySelector<HTMLElement>(`.map-place-list [data-place-key="${CSS.escape(key)}"]`) : null;
+  const key = opener?.dataset.placeKey ?? opener?.dataset.interactionId;
+  const attribute = opener?.dataset.placeKey ? "data-place-key" : "data-interaction-id";
+  const find = () => key && root ? root.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(key)}"]`) : null;
   const first = canRestoreFocus(opener) ? opener : find();
   if (canRestoreFocus(first)) first.focus({ preventScroll: true });
   else fallback();
@@ -871,14 +884,15 @@ function initialMapCamera(embedded: boolean): { camera?: MapCamera; viewport: Vi
     viewport: { min_longitude: String(longitude - .015), max_longitude: String(longitude + .015), min_latitude: String(latitude - .015), max_latitude: String(latitude + .015) } };
 }
 
-function MapInspector({ panelView, embedded, details, mapDetail, listDetail, detailTitle, current, dismissEmbeddedDetail, closeDetail, loaded, setView, focusSelectedOnMap, setSelected, setReload, focusFilters, load, publicFuel }: { publicFuel?: { onRefresh?: () => void; refreshing: boolean; products?: string[]; filterQuery?: string }; load: typeof transportGet; panelView: "map" | "list"; details?: ReactNode; detailTitle?: ReactNode } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "mapDetail" | "listDetail" | "current" | "dismissEmbeddedDetail" | "closeDetail" | "loaded" | "setView" | "focusSelectedOnMap" | "setSelected" | "setReload" | "focusFilters">) {
+function MapInspector({ panelView, embedded, details, mapDetail, listDetail, detailTitle, current, dismissEmbeddedDetail, closeDetail, loaded, setView, focusSelectedOnMap, setSelected, setReload, focusFilters, load, publicFuel }: { publicFuel?: PublicFuelPriceControls; load: typeof transportGet; panelView: "map" | "list"; details?: ReactNode; detailTitle?: ReactNode } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "mapDetail" | "listDetail" | "current" | "dismissEmbeddedDetail" | "closeDetail" | "loaded" | "setView" | "focusSelectedOnMap" | "setSelected" | "setReload" | "focusFilters">) {
+  const [priceSummaryTarget, setPriceSummaryTarget] = useState<HTMLDivElement | null>(null);
   if (embedded) return details ? <MapDetailOverlay ref={panelView === "map" ? mapDetail : listDetail} className="transport-map-detail" aria-label="선택 장소 상세" header={<h2>{detailTitle ?? current?.name ?? "선택 장소 상세"}</h2>} collapsible onDismiss={dismissEmbeddedDetail}>
     {details}
   </MapDetailOverlay> : null;
   if (!current) return null;
-  return <MapDetailOverlay className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
+  return <MapDetailOverlay className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
     {!publicFuel && current.kind === "fuel_station" && loaded.fuel_station?.fuel_prices_stale ? <div className="inspector-section fuel-price-status"><FuelPriceStatus stale lastRefreshedAt={loaded.fuel_station.fuel_prices_last_refreshed_at} /></div> : null}
-    <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel} onShowMap={() => { setView("map"); focusSelectedOnMap(); }} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
+    <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel && { ...publicFuel, priceSummaryTarget }} onShowMap={() => { setView("map"); focusSelectedOnMap(); }} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
   </MapDetailOverlay>;
 }
 
@@ -904,7 +918,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
         loadingSkeleton={<p className="transport-map-loading" role="status">지도를 준비하는 중입니다…</p>} fallback={(info) => <MapUnavailable info={info} onMessage={setMapUnavailableMessage} />}
         unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }} transformRequest={basemap.transformRequest}
         onError={basemap.onError} onIdle={basemap.onIdle} onLoad={moved} onMoveEnd={(event) => moved(event.target)}>
-        <ZoomButtons />
+        <ZoomButtons position={publicFuel ? "bottom-right" : "top-right"} />
         <CameraRequest target={camera} />
         {layers}
         {serverClustered && regionMarkers.map(r => <MapMarkerButton key={r.region_key} lngLat={[r.longitude, r.latitude]} passThrough
@@ -975,10 +989,19 @@ function MapResultTabs({ mapViewport, view, listCount, listPlaces, items, listFe
 }
 
 
-function MapInspectorHeading({ current }: { current: NonNullable<ReturnType<typeof useTransportMap>["current"]> }) {
+function MapInspectorHeading({ current, priceSummaryRef }: { current: NonNullable<ReturnType<typeof useTransportMap>["current"]>; priceSummaryRef?: (node: HTMLDivElement | null) => void }) {
   // 로고 이미지가 있으면 브랜드는 로고가 보여 준다(접근 이름은 로고 alt). 로고가 없는 상표(자가상표·미등록)만 글자로 남긴다.
   const brand = current.kind === "fuel_station" ? fuelBrand(current.brand_code, current.brand_name) : null;
-  return current.kind === "fuel_station" ? <div className="fuel-detail-heading"><PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} /><h2>{current.name}</h2>{brand && !brand.image && current.brand_name ? <small>{current.brand_name}</small> : null}</div> : <div><span className="place-title"><PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />{current.brand_name ?? placeKindLabel(current.kind)}</span><h2>{current.name}</h2></div>;
+  if (current.kind === "fuel_station") {
+    return <div className="fuel-detail-heading">
+      <PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />
+      {priceSummaryRef
+        ? <div className="public-fuel-detail-title"><h2>{current.name}</h2><div ref={priceSummaryRef} /></div>
+        : <h2>{current.name}</h2>}
+      {brand && !brand.image && current.brand_name ? <small>{current.brand_name}</small> : null}
+    </div>;
+  }
+  return <div><span className="place-title"><PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />{current.brand_name ?? placeKindLabel(current.kind)}</span><h2>{current.name}</h2></div>;
 }
 
 

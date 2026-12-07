@@ -1,10 +1,10 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
-import { isolatePublicFuel } from "./public-fuel-isolation";
+import { isolatePublicFuel, openFuelMapTools } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 소유자 요청 2026-11-23 묶음(격리 응답):
 // 1) "오래됨"·"업데이트"를 유종·필터 옆 아이콘 하나로(오래됨=빨간 ClockAlert·누르면 업데이트, 최신·불가=포커스 가능한 비활성+툴팁 이유·시각)
 // 2) 장소 정보 영역을 낮게, 사용자가 고른 지역 칩은 파랑, 통계 대화상자·지역 이동 대화상자의 "해제"
-// 3) PC에서는 주유소 상세를 지도 오른쪽 위에, 여러 유종이면 유종마다 시군구 등급 안내(한 번의 요청 product_grades)
+// 3) 주유소 상세를 지도·목록 위에, 여러 유종이면 유종마다 시군구 등급 안내(한 번의 요청 product_grades)
 // 업데이트 버튼을 누를 수 있는 경우는 서버가 갱신 경로를 설정했을 때만이다(E2E_FUEL_REFRESH=true: 하네스가 FUEL_REFRESH_* 를 준다).
 // 스크린샷은 E2E_SCREENSHOT_DIR이 있으면 그곳에도 저장한다(ui2- 접두어).
 const generated = "2026-11-21T22:00:00Z";
@@ -188,7 +188,8 @@ for (const width of [320, 390, 1440]) {
     const autoBackground = await chip(page).evaluate(node => getComputedStyle(node).backgroundColor);
     await shot(page, `ui2-summary-auto-chip-${width}.png`, testInfo);
     // 지역 이동: 고른 지역이 없으면 해제가 없다.
-    const opener = summary.getByRole("button", { name: "지역 이동" });
+    const opener = page.getByRole("button", { name: "지역 이동" });
+    await openFuelMapTools(page);
     await opener.click();
     const picker = page.getByRole("dialog", { name: "지역 이동" });
     await expect(picker.getByRole("button", { name: /해제/ })).toHaveCount(0);
@@ -217,10 +218,12 @@ for (const width of [320, 390, 1440]) {
     await expect(chipName(page)).toHaveText("서울 중구");
     await expect(summary.locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     // 지역 이동 대화상자의 해제: 고른 지역이 있을 때만 확인 버튼 바로 옆.
+    await openFuelMapTools(page);
     await opener.click();
     await picker.getByRole("radio", { name: "종로구" }).check();
     await picker.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
     await expect(chipName(page)).toHaveText("서울 종로구");
+    await openFuelMapTools(page);
     await opener.click();
     const pickerRelease = picker.getByRole("button", { name: /해제/ });
     await expect(pickerRelease).toBeVisible();
@@ -241,7 +244,7 @@ for (const width of [320, 390, 1440]) {
     expect(await noHorizontalScroll(page)).toBe(true);
   });
 
-  test(`${width}px 주유소 상세: ${width >= 1024 ? "PC는 지도 오른쪽 위" : "모바일은 요약 아래"}, 유종마다 가격과 시군구 등급 안내(요청 한 번)`, async ({ page }, testInfo) => {
+  test(`${width}px 주유소 상세: 지도·목록·확대 버튼 위에 표시, 유종마다 가격과 시군구 등급 안내(요청 한 번)`, async ({ page }, testInfo) => {
     await mockFuel(page, { stations: true });
     await page.setViewportSize(at(width));
     const distributionRequests: string[] = [];
@@ -263,21 +266,46 @@ for (const width of [320, 390, 1440]) {
     await expect(grades.locator(".fuel-grade[data-scope]")).toHaveCount(3);
     // 유종별 등급 때문에 요청을 늘리지 않는다: 가격 분포는 주유소당 한 번.
     expect(distributionRequests.filter(url => url.includes("station_id=7"))).toHaveLength(1);
-    const [detailBox, summaryBox] = [(await detail.boundingBox())!, (await summaryOf(page).boundingBox())!];
-    if (width >= 1024) {
-      // 오른쪽 위: 맨 위에서 시작하고(요약 아래가 아니다) 화면 오른쪽에 붙는다(확대 단추 자리만 비운다).
-      expect(detailBox.y).toBeLessThanOrEqual(summaryBox.y + 2);
-      expect(detailBox.x + detailBox.width).toBeGreaterThanOrEqual(width - 80);
-      expect(detailBox.x).toBeGreaterThan(summaryBox.x + summaryBox.width);
-      expect(detailBox.y + detailBox.height).toBeLessThanOrEqual(900);
-    } else {
-      // 모바일은 지금처럼 요약 아래.
-      expect(detailBox.y).toBeGreaterThanOrEqual(summaryBox.y + summaryBox.height - 1);
+    const name = detail.getByRole("heading", { name: station.name, exact: true });
+    const price = detail.locator(".fuel-popup-price-summary");
+    await expect(price).toHaveText("휘 1819원 (A)");
+    const titleBox = (await name.boundingBox())!;
+    const priceBox = (await price.boundingBox())!;
+    expect(priceBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
+    expect(priceBox.y - (titleBox.y + titleBox.height)).toBeLessThan(12);
+    const lineCount = await price.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set(Array.from(range.getClientRects(), rect => Math.round(rect.y + rect.height / 2))).size;
+    });
+    expect(lineCount).toBe(1);
+    // 실제로 겹치는 픽셀에서 상세가 지도의 확대 단추와 목록보다 앞에 그려지고 입력을 받는다.
+    for (const underneath of [".maplibregl-ctrl-zoom-in", ".fuel-station-panel"]) {
+      await expect.poll(() => detail.evaluate((panel, selector) => {
+        const rect = panel.getBoundingClientRect();
+        const other = document.querySelector(selector)?.getBoundingClientRect();
+        if (!other) return false;
+        const left = Math.max(rect.left, other.left), right = Math.min(rect.right, other.right);
+        const top = Math.max(rect.top, other.top), bottom = Math.min(rect.bottom, other.bottom);
+        return right > left && bottom > top && panel.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+      }, underneath), { message: `상세가 ${underneath} 위에 있어야 합니다` }).toBe(true);
     }
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `ui2-station-detail-${width}.png`, testInfo);
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    await expect(marker).toBeFocused();
   });
 }
+
+test("활성 유종이 경유이면 이름 아래에 경유 가격과 경유의 시군구 등급만 표시한다", async ({ page }) => {
+  await mockFuel(page, { stations: true });
+  await page.setViewportSize(at(390));
+  await page.goto(`${STATION_VIEW}&product=D047`);
+  await page.getByRole("button", { name: /중구시험주유소.*상세 보기/ }).click();
+  const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
+  await expect(detail.locator(".fuel-popup-price-summary")).toHaveText("경 1760원 (C+)");
+});
 
 test("390px 필터를 켠 동안 오래된 가격 아이콘은 비활성이고 이유를 알린다", async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem("transport.public-fuel.filters", JSON.stringify({ self_only: true })));

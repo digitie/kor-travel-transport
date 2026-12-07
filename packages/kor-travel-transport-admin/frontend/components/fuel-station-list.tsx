@@ -67,15 +67,16 @@ function rankingPlace(station: NearbyStation, product: string): Place {
 }
 
 type Props = {
+  rankingProduct: ReturnType<typeof useFuelRankingProduct>;
   sorted: boolean; viewport?: FuelRankingViewport; products: string[]; filters?: PublicFuelFilters;
-  items: Place[]; clustered: boolean; selectedId?: number; onSelect: (place: Place) => void;
+  items: Place[]; clustered: boolean; selectedId?: number; onSelect: (place: Place, opener: HTMLButtonElement) => void;
 };
 
 function RankRows({ data, product, onSelect, selectedId }: Pick<Props, "onSelect" | "selectedId"> & { data: Ranking; product: string }) {
   return <ol className="fuel-station-rows">
     {data.stations.map((station, index) => <li key={station.station_key}>
       <button type="button" data-place-key={`fuel_station:${station.station_key}`} aria-pressed={String(selectedId) === station.station_key}
-        onClick={() => onSelect(rankingPlace(station, product))}>
+        onClick={event => onSelect(rankingPlace(station, product), event.currentTarget)}>
         <span className="rank">{index + 1}위</span><strong>{station.name}</strong>
         <span>{station.distance_m < 1000 ? `${Math.round(station.distance_m)}m` : `${(station.distance_m / 1000).toFixed(1)}km`}</span>
         <b>{station.price.toLocaleString("ko-KR")}원/L</b>
@@ -103,18 +104,24 @@ function RankedResults({ ranking, product, selectedId, onSelect, hasViewport }: 
 function MapStationRows({ items, clustered, selectedId, onSelect }: Pick<Props, "items" | "clustered" | "selectedId" | "onSelect">) {
   if (!items.length) return <p role="status">{clustered ? "지도를 확대하면 개별 주유소가 표시됩니다." : "현재 지도에 표시된 주유소가 없습니다."}</p>;
   return <ul className="fuel-station-rows">{items.map(place => <li key={place.id}>
-    <button type="button" data-place-key={`fuel_station:${place.id}`} aria-pressed={selectedId === place.id} onClick={() => onSelect(place)}>
+    <button type="button" data-place-key={`fuel_station:${place.id}`} aria-pressed={selectedId === place.id} onClick={event => onSelect(place, event.currentTarget)}>
       <strong>{place.name}</strong><span>{place.address}</span>
     </button>
   </li>)}</ul>;
 }
 
-export function FuelStationList({ sorted, viewport, products, filters = DEFAULT_PUBLIC_FUEL_FILTERS, items, clustered, selectedId, onSelect }: Props) {
-  const [expanded, setExpanded] = useState(true);
-  const [preferred, setPreferred] = useState("B027");
-  const id = useId();
-  const choices = FUEL_CHART_ORDER.filter(code => !products.length || products.includes(code));
+export function useFuelRankingProduct(products: string[]) {
+  const [preferred, setProduct] = useState("B027");
+  const selected = new Set(products);
+  const choices = FUEL_CHART_ORDER.filter(code => !selected.size || selected.has(code));
   const product = choices.includes(preferred) ? preferred : choices[0];
+  return { product, choices, setProduct };
+}
+
+export function FuelStationList({ sorted, viewport, products, rankingProduct, filters = DEFAULT_PUBLIC_FUEL_FILTERS, items, clustered, selectedId, onSelect }: Props) {
+  const [expanded, setExpanded] = useState(true);
+  const id = useId();
+  const { product, choices, setProduct } = rankingProduct;
   const query = useMemo(() => sorted && viewport && product ? {
     viewport, product, filters: { ...filters, brands: sentBrands(filters, products), near_min: products.length === 1 ? filters.near_min : null },
   } : null, [sorted, viewport, product, filters, products]);
@@ -127,7 +134,7 @@ export function FuelStationList({ sorted, viewport, products, filters = DEFAULT_
   return <section className="fuel-station-panel" aria-label="주유소 목록" data-expanded={expanded}>
     <header>
       <h2>주유소 목록{count != null && <span> {count.toLocaleString("ko-KR")}곳</span>}</h2>
-      {sorted && (choices.length > 1 ? <NativeSelect size="sm" aria-label="정렬 기준 유종" value={product} onChange={e => setPreferred(e.target.value)}>
+      {sorted && (choices.length > 1 ? <NativeSelect size="sm" aria-label="정렬 기준 유종" value={product} onChange={e => setProduct(e.target.value)}>
         {choices.map(code => <NativeSelectOption key={code} value={code}>{fuelProductLabel(code)}</NativeSelectOption>)}
       </NativeSelect> : <span>{fuelProductLabel(product)}</span>)}
       <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} aria-controls={id}
