@@ -1065,6 +1065,23 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 
 .public-fuel-surface .kt-map-stage { isolation: auto; }
 .public-fuel-surface .kt-map-stage-overlays { top: max(12px, env(safe-area-inset-top)); z-index: 9; }
+/* The inset is relative to the map stage, whose height excludes the station list.
+   Reserve space above its center for the marker's touch target and price label. */
+.public-fuel-workbench[data-station-centered] .kt-map-stage-overlays { bottom: calc(50% + 40px); }
+.public-fuel-workbench[data-station-centered] .kt-map-stage-summary { display: flex; flex-direction: column; }
+.public-fuel-workbench[data-station-centered] .public-fuel-summary {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.public-fuel-workbench[data-station-centered] .public-fuel-summary-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+.public-fuel-workbench[data-station-centered] .public-fuel-summary-body { max-height: none; overflow: visible; }
 /* 맨 위 한 줄: 내 위치 아이콘 · 유종·필터(남은 폭) · 가격 상태/업데이트 아이콘. */
 .public-fuel-summary .public-fuel-summary-header {
   display: grid;
