@@ -94,14 +94,14 @@ setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
 // Map 지도와 같은 마커: 24px 원형 배지(maki 글리프 + 팔레트 색). 이름은 배지에 쓰지 않고 hover 제목과
 // 접근 이름으로만 준다. 주유소 가격은 Map 가격 마커처럼 배지 오른쪽의 흰 라벨에 한 줄씩 쓴다.
-function MapMarker({ point, onSelect, selected, products, showProductName = true }: { point: MapPoint; onSelect: (place: Place, recenter: boolean, opener: HTMLElement) => void; selected: boolean; products: string[]; showProductName?: boolean }) {
+function MapMarker({ point, onSelect, selected, products, passThrough = selected, showProductName = true }: { point: MapPoint; onSelect: (place: Place, recenter: boolean, opener: HTMLElement) => void; selected: boolean; products: string[]; passThrough?: boolean; showProductName?: boolean }) {
   const place = point.place;
   const { markerIcon, markerColor } = placeMarkerStyle(place.kind);
   const priceLabel = place.kind === "fuel_station" ? priceMarkerLabel(place.prices, products, showProductName) : null;
   const title = [place.name, place.brand_name, ...(place.kind === "fuel_station" ? fuelCertifications(place).map((item) => item.label) : []), place.kind === "rail_station" ? place.line_names.join("·") : null].filter(Boolean).join(" · ");
   const ariaLabel = [placeKindLabel(place.kind), place.name, place.kind === "fuel_station" ? fuelBrand(place.brand_code, place.brand_name).name : null, ...(place.kind === "fuel_station" ? fuelCertifications(place).map((item) => item.label) : []), place.line_names.join(" · "), priceLabel ? priceSpeech(place.prices, products) : null, "상세 보기"].filter(Boolean).join(" ");
-  // 선택 마커는 묶음 원(z 3) 위(z 4)에 그리되 포인터는 통과시켜 같은 좌표의 묶음 원도 눌린다.
-  return <MapMarkerButton lngLat={point.lngLat} interactionId={point.id} zIndex={selected ? 4 : undefined} passThrough={selected} pressed={selected}
+  // 선택 마커를 묶음 위에 그린다. 중심 이동으로 강조한 마커는 다시 눌러 상세를 열 수 있다.
+  return <MapMarkerButton lngLat={point.lngLat} interactionId={point.id} zIndex={selected ? 4 : undefined} passThrough={passThrough} pressed={selected}
     className={cn("transport-map-marker", place.kind, selected && "is-selected")}
     title={priceLabel ? `${title} ${priceLabel.replace(/\n/g, " ")}` : title} ariaLabel={ariaLabel} onClick={opener => onSelect(place, true, opener)}>
     {place.kind === "fuel_station" ? <span className="fuel-marker-brand"><FuelBrandIcon code={place.brand_code} name={place.brand_name} className="fuel-brand-marker" /><FuelCertificationMarks place={place} /></span> : place.kind === "rail_station" ? <span className="rail-map-label"><span className="rail-map-lines">{railLines(place).map(line => <span key={line.name} className="rail-line-badge" style={{"--rail-line-color":line.color} as CSSProperties}>{line.label}</span>)}</span><span className="rail-map-name">{place.name}</span></span> : <MarkerBadge markerIcon={markerIcon} markerColor={markerColor} selected={selected} />}
@@ -1012,7 +1012,7 @@ function MapSearchFilters({ filterSummary, query, selectedSources, products, kin
 }
 
 
-function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessage, basemap, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, regionMarkers, railOnly, fuelOnly, publicFuel }: { fuelOnly: boolean; publicFuel: boolean } & Pick<ReturnType<typeof useTransportMap>, "mapContainer" | "mapViewport" | "setMapUnavailableMessage" | "basemap" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
+function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessage, basemap, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel }: { fuelOnly: boolean; publicFuel: boolean } & Pick<ReturnType<typeof useTransportMap>, "mapContainer" | "mapViewport" | "setMapUnavailableMessage" | "basemap" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
   const regionProducts = publicFuel && products.length ? products : FUEL_PRODUCTS;
   const showProductName = !publicFuel || products.length !== 1;
   return (<div className="map-primary" ref={mapContainer}><MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
@@ -1058,7 +1058,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
               }}><ClusterBubble count={count} label={String(group.properties.point_count_abbreviated ?? count)} /></MapMarkerButton>;
           }}
           renderMarker={(point: ClusterPoint) => <MapMarker point={point as unknown as MapPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected={false} />} />}
-        {selectedPoint ? <MapMarker point={selectedPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected /> : null}
+        {selectedPoint ? <MapMarker point={selectedPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected passThrough={!publicFuel || publicDetailOpen} /> : null}
         {clusterPlaces.length ? <OverlapPopup lngLat={clusterAnchor} onClose={closeOverlap}>
           <OverlapList places={clusterPlaces} onSelect={selectPlace} listRef={clusterList} />
         </OverlapPopup> : null}

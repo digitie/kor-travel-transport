@@ -200,6 +200,19 @@ for (const width of [390, 1440]) {
     await expectCentered(rowStation);
     await expectRanking(rowStation);
 
+    // 강조 마커의 실제 화면 좌표를 눌러 아래 캔버스로 클릭이 통과하는 회귀를 잡는다.
+    const marker = canvasOf(page).getByRole("button", { name: new RegExp(rowStation.name), pressed: true });
+    await expect(marker).toBeVisible();
+    const point = await marker.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      return { x, y, hitsMarker: element.contains(document.elementFromPoint(x, y)) };
+    });
+    expect(point.hitsMarker).toBe(true);
+    await page.mouse.click(point.x, point.y);
+    await expect(detail.getByRole("heading", { name: rowStation.name, exact: true })).toBeVisible();
+    await detail.getByRole("button", { name: "상세 닫기" }).click();
+
     await openFuelMapTools(page);
     await sortOf(page).click();
     await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
