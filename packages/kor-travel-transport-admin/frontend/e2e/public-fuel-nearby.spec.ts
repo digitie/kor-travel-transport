@@ -24,7 +24,7 @@ const rankRows = (page: Page) => listOf(page).getByRole("button", { name: /^\d+�
 // 이름순·거리순·지도 묶음순으로 바꾸면 화면 순서가 달라진다. 같은 가격일 때만 거리가 짧은 곳이 먼저다.
 const stations = Array.from({ length: 213 }, (_, i) => ({
   station_key: String(2000 - i), name: `검증주유소-${2000 - i}`, address: `서울 용산구 검증길 ${i + 1}`,
-  longitude: center.longitude + (i % 2 ? .008 : -.003), latitude: center.latitude + .001,
+  longitude: center.longitude + (i % 2 ? .0015 : -.001), latitude: center.latitude + .001,
   price: 1500 + Math.floor(i / 2), distance_m: i % 2 ? 850 : 350,
 }));
 
