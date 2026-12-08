@@ -1,10 +1,10 @@
 """공개 유가 순위의 단일 유종 페이지. 같은 모집단에서 전체 개수와 현재 페이지를 읽는다."""
-from sqlalchemy import String, cast, func, literal, select, true
+from sqlalchemy import Integer, String, cast, func, literal, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FuelStation, FuelStatisticsPoint
 from app.schemas import (
-    FuelSearchStation, PublicFuelPageProduct, PublicFuelPageResponse, PublicFuelRadiusRequest, PublicFuelViewportRequest,
+    PublicFuelPageProduct, PublicFuelPageResponse, PublicFuelRadiusRequest, PublicFuelRankedStation, PublicFuelViewportRequest,
 )
 from app.services.fuel_search import PRODUCT_NAMES, circle_bounds_conditions, collection_metadata, distance_expression
 from app.services.fuel_station_filters import FLAG_COLUMNS, OPINET, FuelStationFilters, fixed_generation, station_for_point
@@ -47,7 +47,9 @@ def fuel_page_statement(generated_at, query: PublicFuelRadiusRequest | PublicFue
     total = select(func.count().label("station_count"), revision.label("cohort_revision")).select_from(population).cte("total")
     page = select(eligible).order_by(*order(eligible)).limit(100).offset(query.offset).cte("page")
     # 마지막 페이지를 넘긴 경우에도 전체 개수 한 행을 보존한다.
-    return select(total, page).select_from(total.outerjoin(page, true())).order_by(*order(page))
+    # 품질인증은 화면에 내는 최대 100곳만 기본키로 읽는다. 오피넷 키는 str(FuelStation.id)다.
+    rows = total.outerjoin(page, true()).outerjoin(FuelStation, FuelStation.id == cast(page.c.station_key, Integer))
+    return select(total, page, FuelStation.is_kpetro).select_from(rows).order_by(*order(page))
 
 
 async def public_fuel_page(session: AsyncSession, query: PublicFuelRadiusRequest | PublicFuelViewportRequest) -> PublicFuelPageResponse:
@@ -60,5 +62,5 @@ async def public_fuel_page(session: AsyncSession, query: PublicFuelRadiusRequest
             product.station_count = row["station_count"]
             product.cohort_revision = row["cohort_revision"]
             if row["station_key"] is not None:
-                product.ranked_stations.append(FuelSearchStation(**{**row, "distance_m": round(row["distance_m"], 2)}))
+                product.ranked_stations.append(PublicFuelRankedStation(**{**row, "distance_m": round(row["distance_m"], 2)}))
     return PublicFuelPageResponse(search_area=query.search_area, collection=metadata, products=[product])

@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { FuelCertificationBadges } from "./fuel-certification";
+import { fuelCertifications } from "@/lib/fuel-certification";
 import { InfoButton } from "./info-button";
-import { Anchor, Bus, ClockAlert, Fuel, Plane, TrainFront, Coffee, MapPin, ParkingCircle, TriangleAlert, X } from "lucide-react";
+import { Anchor, BadgeCheck, Bus, ClockAlert, Fuel, Plane, TrainFront, Coffee, MapPin, ParkingCircle, Phone, Store, TriangleAlert, X } from "lucide-react";
 import { useState, useId } from "react";
 import { createPortal } from "react-dom";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
@@ -78,23 +79,24 @@ export type PublicFuelPriceControls = {
 export function PlaceDetails({ place, showRailTimetable = true, showHeading = true, onShowMap, load, publicFuel }: { load?: typeof transportGet; place: Place; showRailTimetable?: boolean; showHeading?: boolean; onShowMap?: () => void; publicFuel?: PublicFuelPriceControls }) {
   const [distributionTarget, setDistributionTarget] = useState<HTMLElement | null>(null);
   return <div className="place-details grid min-w-0 gap-3 text-sm">
-    <PlaceHeading place={place} showHeading={showHeading} />
+    <PlaceHeading place={place} showHeading={showHeading} certifications={!publicFuel} />
+    {publicFuel && place.kind === "fuel_station" ? <StationAddressActions station={place} /> : null}
     {publicFuel && place.kind === "fuel_station"
       ? <PublicFuelStationPrices key={place.id} place={place} controls={{ ...publicFuel, distributionTarget }} load={load} />
       : <PlacePrices place={place} />}
-    {place.kind === "fuel_station" ? <FuelStationPriceHistory key={`${place.source}:${place.id}`} place={place} load={load} headingAction={publicFuel && <span ref={setDistributionTarget} className="fuel-history-action" />}><PlaceContact place={place} onShowMap={onShowMap} /><PlaceLocationEvidence place={place} /></FuelStationPriceHistory> : <PlaceContact place={place} onShowMap={onShowMap} />}
+    {place.kind === "fuel_station" ? <FuelStationPriceHistory key={`${place.source}:${place.id}`} place={place} load={load} headingAction={publicFuel && <span ref={setDistributionTarget} className="fuel-history-action" />}>{publicFuel ? null : <PlaceContact place={place} onShowMap={onShowMap} />}</FuelStationPriceHistory> : <PlaceContact place={place} onShowMap={onShowMap} />}
     {place.kind === "rail_station" && showRailTimetable ? <RailTimetables placeIds={[place.id]} /> : null}
     {place.kind !== "fuel_station" ? <PlaceLocationEvidence place={place} /> : null}
     {place.kind !== "fuel_station" ? <p className="text-xs text-text-secondary">출처 {collectionSourceLabel(place.source)} · 기준정보 반영 {dateTime(place.updated_at)}</p> : null}
-    {place.kind === "fuel_station" ? <StationAddressActions station={place} /> : null}
+    {place.kind === "fuel_station" ? publicFuel ? <PublicFuelStationInfo place={place} /> : <StationAddressActions station={place} /> : null}
   </div>;
 }
 
-function PlaceHeading({ place, showHeading }: Pick<Parameters<typeof PlaceDetails>[0], "place" | "showHeading">) {
+function PlaceHeading({ place, showHeading, certifications }: Pick<Parameters<typeof PlaceDetails>[0], "place" | "showHeading"> & { certifications: boolean }) {
   return <>
     {showHeading ? <><div className="flex items-center gap-2 text-xs font-medium text-brand"><PlaceIcon kind={place.kind} brandCode={place.brand_code} brandName={place.brand_name} /><span>{placeKindLabel(place.kind)}</span></div><h2 className="text-md leading-snug font-semibold text-text-primary">{place.name}</h2></> : null}
     {place.brand_name && (showHeading || place.kind !== "fuel_station") ? <p>{place.brand_name}</p> : null}
-    {place.kind === "fuel_station" ? <FuelCertificationBadges place={place} /> : null}
+    {certifications && place.kind === "fuel_station" ? <FuelCertificationBadges place={place} /> : null}
     {place.line_names.length ? <div className="flex flex-wrap gap-2">{place.line_names.map((line) => <Badge variant="secondary" key={line}>{line}</Badge>)}</div> : null}
     {place.subtitle && place.kind !== "fuel_station" ? <p>{place.subtitle}</p> : null}
   </>;
@@ -169,18 +171,39 @@ function PlaceAddress({ place, onShowMap }: Pick<Parameters<typeof PlaceDetails>
 }
 
 function PlaceContact({ place, onShowMap }: Pick<Parameters<typeof PlaceDetails>[0], "place" | "onShowMap">) {
-  const prices = place.prices?.filter(hasFuelPrice);
   const address = place.address ? <PlaceAddress place={place} onShowMap={onShowMap} /> : null;
   return <>
     {place.kind === "fuel_station" ? <div className="place-metadata-actions">
       {address ? <InfoButton label="주소" icon={<MapPin size={15} aria-hidden="true" />}>{address}</InfoButton> : null}
-      <InfoButton label="데이터 출처">{collectionSourceLabel(place.source)}<p>기준정보 반영 {dateTime(place.updated_at)}</p>{prices?.filter((price) => price.provider_updated_at).map((price) => <p key={price.product_code}>{fuelProductLabel(price.product_code)} 제공기관 공시 {dateTime(price.provider_updated_at)}</p>)}</InfoButton>
+      <FuelSourceInfo place={place} />
     </div> : address ? <p>{address}</p> : null}
-    {place.phone ? <p>전화 <a className={INLINE_LINK} href={`tel:${place.phone.replace(/[^+\d]/g, "")}`}>{place.phone}</a></p> : null}
+    {place.phone ? <p>전화 <PhoneLink phone={place.phone} /></p> : null}
     {place.kind === "ferry_port" ? <p className="text-xs text-text-secondary">항구 코드 {place.provider_id ?? "미제공"}</p> : null}
     {place.kind === "bus_terminal" ? <p className="text-xs text-text-secondary">터미널 코드 {place.provider_id ?? "미제공"}</p> : null}
     {place.facilities?.length ? <p>편의시설 · {place.facilities.join(" · ")}</p> : null}
   </>;
+}
+
+function PhoneLink({ phone }: { phone: string }) {
+  return <a className={INLINE_LINK} href={`tel:${phone.replace(/[^+\d]/g, "")}`}>{phone}</a>;
+}
+
+function FuelSourceInfo({ place }: { place: Place }) {
+  const prices = place.prices?.filter((price) => hasFuelPrice(price) && price.provider_updated_at);
+  return <InfoButton label="데이터 출처">{collectionSourceLabel(place.source)}<p>기준정보 반영 {dateTime(place.updated_at)}</p>{prices?.map((price) => <p key={price.product_code}>{fuelProductLabel(price.product_code)} 제공기관 공시 {dateTime(price.provider_updated_at)}</p>)}</InfoButton>;
+}
+
+/** 공개 상세 맨 아래의 주소·전화·편의시설·인증. 값이 있는 줄만 보인다. */
+function PublicFuelStationInfo({ place }: { place: Place }) {
+  return <section className="public-fuel-info" aria-label="주유소 정보">
+    <header><h3>주유소 정보</h3><FuelSourceInfo place={place} /></header>
+    <dl>
+      {place.address ? <div><dt><MapPin aria-hidden="true" />주소</dt><dd>{place.address}</dd></div> : null}
+      {place.phone ? <div><dt><Phone aria-hidden="true" />전화</dt><dd><PhoneLink phone={place.phone} /></dd></div> : null}
+      {place.facilities?.length ? <div><dt><Store aria-hidden="true" />편의시설</dt><dd><ul>{place.facilities.map((name) => <li key={name}>{name}</li>)}</ul></dd></div> : null}
+      {fuelCertifications(place).length ? <div><dt><BadgeCheck aria-hidden="true" />인증</dt><dd><FuelCertificationBadges place={place} /></dd></div> : null}
+    </dl>
+  </section>;
 }
 
 function PlaceLocationEvidence({ place }: { place: Place }) {

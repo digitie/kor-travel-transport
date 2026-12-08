@@ -18,7 +18,7 @@ import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { cn } from "@/lib/utils";
 import { CameraRequest, ClusterBubble, MAP_LIST_HINT, MapMarkerButton, MapUnavailable, MarkerBadge, OverlapPopup, useVWorldBasemapHealth, CollapsedAttribution, ZoomButtons, type CameraTarget } from "./map-overlays";
 import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
-import { FuelCertificationMarks } from "./fuel-certification";
+import { FuelCertificationMarks, FuelQualityButton } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";
 import { InfoButton } from "./info-button";
 import { PlaceInspector } from "./place-inspector";
@@ -1104,7 +1104,7 @@ function MapInspectorHeading({ current, priceSummaryRef, locate }: { locate?: Re
       {locate}
       <PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />
       {priceSummaryRef
-        ? <div className="public-fuel-detail-title"><h2>{current.name}</h2><div ref={priceSummaryRef} /></div>
+        ? <div className="public-fuel-detail-title"><div className="public-fuel-detail-name"><h2>{current.name}</h2><FuelQualityButton place={current} /></div><div ref={priceSummaryRef} /></div>
         : <h2>{current.name}</h2>}
       {brand && !brand.image && current.brand_name ? <small>{current.brand_name}</small> : null}
     </div>;

@@ -25,7 +25,7 @@ const rankRows = (page: Page) => listOf(page).getByRole("button", { name: /^\d+�
 const stations = Array.from({ length: 213 }, (_, i) => ({
   station_key: String(2000 - i), name: `검증주유소-${2000 - i}`, address: `서울 용산구 검증길 ${i + 1}`,
   longitude: center.longitude + (i % 2 ? .0015 : -.001), latitude: center.latitude + .001,
-  price: 1500 + Math.floor(i / 2), distance_m: i % 2 ? 850 : 350,
+  price: 1500 + Math.floor(i / 2), distance_m: i % 2 ? 850 : 350, is_kpetro: i === 0 || i === 212,
 }));
 
 async function setup(page: Page, product = "B027") {
@@ -43,7 +43,7 @@ async function setup(page: Page, product = "B027") {
     if (query.get("cluster") === "false" && query.get("zoom") === "19") {
       const last = stations[stations.length - 1];
       const place = { ...last, id: Number(last.station_key), kind: "fuel_station", source: "opinet_browser",
-        line_names: [], facilities: [], phone: "02-1234-5678", updated_at: generated,
+        line_names: [], facilities: ["셀프", "24시간", "세차"], is_electronic: true, phone: "02-1234-5678", updated_at: generated,
         prices: ["B027", "D047"].map(product_code => ({ product_code, price: last.price, observed_at: generated })) };
       return route.fulfill({ json: { items: [place], total: 1, clustered: false } });
     }
@@ -103,7 +103,7 @@ async function moveMap(page: Page, edgeMeters: number) {
   }, edgeMeters);
 }
 
-test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지막 결과도 원래 상세 맨 아래에서 주소를 공유한다", async ({ page, context }) => {
+test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지막 결과도 원래 상세 맨 위에서 주소를 공유한다", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const queries = await setup(page);
   const list = listOf(page);
@@ -136,14 +136,31 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   await expect(detail.getByRole("region", { name: "최근 30일 주유소 가격" })).toBeVisible();
   const actions = detail.getByRole("group", { name: `${last.name} 주소와 길찾기` });
   await expect(actions).toBeVisible();
-  // 주소 동작 뒤에 가격 이력·연락처 등 다른 상세 섹션이 이어지면 실패한다.
-  const afterActions = await actions.evaluate(el => {
-    const tail = document.createRange();
-    tail.selectNodeContents(el.closest('[aria-label="선택 장소 상세"]')!);
-    tail.setStartAfter(el);
-    return tail.toString().trim();
-  });
-  expect(afterActions).toBe("");
+  // 주소 동작은 상세 본문의 맨 위, 주유소 정보는 맨 아래다.
+  const [actionsBox, historyBox, infoBox] = await Promise.all([actions, detail.getByRole("region", { name: "최근 30일 주유소 가격" }),
+    detail.getByRole("region", { name: "주유소 정보" })].map(async target => (await target.boundingBox())!));
+  expect(actionsBox.y + actionsBox.height).toBeLessThanOrEqual(historyBox.y);
+  expect(historyBox.y + historyBox.height).toBeLessThanOrEqual(infoBox.y);
+  await expect(detail.getByText(last.address, { exact: true })).toHaveCount(1);
+  await expect(rankRows(page).filter({ has: page.getByRole("img", { name: "품질인증" }) })).toHaveCount(2);
+  // 품질인증은 이름 옆 아이콘이고, 누르면 이름이 나온다. 주유소 정보에는 품질인증·전산보고가 함께 있다.
+  await detail.getByRole("button", { name: "품질인증 안내" }).click();
+  const quality = page.getByRole("dialog", { name: "품질인증" });
+  await expect(quality.getByRole("heading", { name: "품질인증" })).toBeVisible();
+  await quality.getByRole("button", { name: "안내 닫기" }).click();
+  const badges = detail.getByRole("region", { name: "주유소 정보" }).getByRole("list", { name: "주유소 인증" });
+  await expect(badges).toContainText("품질인증");
+  await expect(badges).toContainText("전산보고");
+  await expect(detail.locator(".fuel-cert-badge")).toHaveCount(2);
+  await expect(detail.getByRole("button", { name: "주소 안내" })).toHaveCount(0);
+  const titleBox = (await detail.locator(".kt-map-detail-header").boundingBox())!;
+  const pillBox = (await actions.getByRole("button", { name: "주소 공유", exact: true }).boundingBox())!;
+  expect(Math.abs(pillBox.y - titleBox.y - titleBox.height - 10)).toBeLessThanOrEqual(1);
+  for (const name of ["주소 공유", "주소 복사", "길찾기"]) {
+    const pill = actions.getByRole("button", { name, exact: true });
+    expect((await pill.boundingBox())!.height).toBe(39);
+    await expect(pill.locator("svg")).toHaveCount(1);
+  }
   await actions.getByRole("button", { name: "주소 공유", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-shared-address", last.address);
   await actions.getByRole("button", { name: "주소 복사", exact: true }).click();

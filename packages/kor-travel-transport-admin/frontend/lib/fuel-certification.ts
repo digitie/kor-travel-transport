@@ -13,6 +13,8 @@ export const FUEL_CERTIFICATIONS = [
   { field: "is_electronic", label: "전산보고", description: "오피넷에 석유 거래상황 전산보고 주유소로 표시된 곳입니다.", Icon: ReceiptText, tone: "trust" },
 ] as const satisfies readonly { field: keyof Place; label: string; description: string; Icon: LucideIcon; tone: string }[];
 
+export const QUALITY_CERTIFICATION = FUEL_CERTIFICATIONS[0];
+
 export function fuelCertifications(place: Pick<Place, "is_kpetro" | "is_electronic">) {
   return FUEL_CERTIFICATIONS.filter((item) => place[item.field] === true);
 }

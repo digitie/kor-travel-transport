@@ -10279,7 +10279,7 @@
           },
           "ranked_stations": {
             "items": {
-              "$ref": "#/components/schemas/FuelSearchStation"
+              "$ref": "#/components/schemas/PublicFuelRankedStation"
             },
             "maxItems": 100,
             "title": "Ranked Stations",
@@ -10459,6 +10459,96 @@
           "search_area"
         ],
         "title": "PublicFuelRadiusRequest",
+        "type": "object"
+      },
+      "PublicFuelRankedStation": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "brand_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Name"
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          },
+          "is_kpetro": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "품질인증 주유소 표시(오피넷 KPETRO_YN). 원천에서 확인되지 않으면 null",
+            "title": "Is Kpetro"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "station_key": {
+            "title": "Station Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_key",
+          "name",
+          "price"
+        ],
+        "title": "PublicFuelRankedStation",
         "type": "object"
       },
       "PublicFuelViewportRequest": {
