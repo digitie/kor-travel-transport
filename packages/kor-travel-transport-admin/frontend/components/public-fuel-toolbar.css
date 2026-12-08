@@ -50,13 +50,13 @@
   background-size: 16px 16px;
 }
 
-/* 주유소 상세의 위치 이동은 머리글 맨 왼쪽의 24px 동그라미이며 닫기(x)와 크기가 같다. 누르는 영역은 44px을 지킨다. */
+/* 주유소 상세의 위치 이동은 머리글 맨 왼쪽의 31px 동그라미다. 누르는 영역은 44px을 지킨다. */
 .public-fuel-detail-layer .public-fuel-center-detail { flex: none; width: 44px; height: 44px; border-color: transparent; background: transparent; }
 .public-fuel-detail-layer :is(.public-fuel-center-detail, .kt-map-detail-header > button) svg { box-sizing: border-box; width: 24px; height: 24px; padding: 4px; border-radius: 50%; }
 .public-fuel-detail-layer .kt-map-detail-header > button svg { border: 1px solid transparent; }
+.public-fuel-detail-layer .public-fuel-center-detail svg[aria-hidden] { width: 31px; height: 31px; padding: 6px; }
 .public-fuel-detail-layer .public-fuel-center-detail:not(:hover) svg { background: var(--card); }
-/* 상세의 상표 로고는 목록·지도(40×24)의 1.5배. */
-.public-fuel-detail-layer .fuel-detail-heading .fuel-brand-icon { width: 60px; height: 36px; }
+
 
 /* 주유소 상세 카드: 이름 → 큰 가격 → 유종별 가격 → 지역 비교 → 추이 → 동작 순서로 무게를 준다. */
 .public-fuel-detail-layer > .kt-map-detail { border-radius: 16px; background: var(--card); box-shadow: var(--shadow-modal); }

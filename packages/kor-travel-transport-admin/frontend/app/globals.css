@@ -1355,7 +1355,8 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 .fuel-station-rows .rank { min-width: 3ch; color: var(--brand); font-weight: 700; }
 .fuel-station-rows [data-place-key] b { font-variant-numeric: tabular-nums; }
 /* 행마다 되풀이되는 위치 이동은 작은 24px 동그라미로 보이고, 누르는 영역은 44px을 지킨다. */
-.fuel-station-rows .fuel-station-center { border-color: transparent; background: transparent; }
+/* 동그라미 둘레의 빈 터치 여백을 행과 겹쳐 순위 글자와의 간격을 줄인다. */
+.fuel-station-rows .fuel-station-center { position: relative; z-index: 1; margin-inline: -8px; border-color: transparent; background: transparent; }
 .fuel-station-rows .fuel-station-center svg { box-sizing: border-box; width: 24px; height: 24px; padding: 4px; border: 1px solid var(--control-line); border-radius: 50%; background: var(--card); }
 .fuel-station-rows .fuel-station-center:hover svg { border-color: var(--brand); color: var(--brand); }
 @media (max-width: 640px) {

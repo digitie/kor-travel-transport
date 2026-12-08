@@ -269,7 +269,7 @@ for (const width of [320, 390, 1440]) {
     // 유종별 등급 때문에 요청을 늘리지 않는다: 가격 분포는 주유소당 한 번.
     expect(distributionRequests.filter(url => url.includes("station_id=7"))).toHaveLength(1);
     const logo = (await detail.locator(".fuel-detail-heading .fuel-brand-icon").boundingBox())!;
-    expect([logo.width, logo.height]).toEqual([60, 36]);
+    expect([logo.width, logo.height]).toEqual([40, 24]);
     const name = detail.getByRole("heading", { name: station.name, exact: true });
     const price = detail.locator(".fuel-popup-price-summary");
     await expect(price).toHaveText("휘 1819원 (A)");

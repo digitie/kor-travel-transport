@@ -171,11 +171,13 @@ for (const width of [320, 390]) {
     const center = listOf(page).getByRole("button", { name: /지도 위치로 이동$/ }).first();
     expect(await center.evaluate(node => getComputedStyle(node).borderTopColor)).toMatch(/, 0\)$|transparent/);
     const box = (await center.boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual((await row.boundingBox())!.x);
     expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
     const circle = center.locator("svg");
     expect(await circle.evaluate(node => getComputedStyle(node).borderRadius)).toBe("50%");
     expect((await circle.boundingBox())!.width).toBeCloseTo(24, 0);
+    const round = (await circle.boundingBox())!, rank = (await row.locator(".rank").boundingBox())!;
+    expect(rank.x - round.x - round.width).toBeGreaterThanOrEqual(2);
+    expect(rank.x - round.x - round.width).toBeLessThanOrEqual(8);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
@@ -305,7 +307,7 @@ for (const width of [390, 1440]) {
     expect(icon.x - panel.x).toBeLessThanOrEqual(12);
     expect(icon.x + icon.width).toBeLessThanOrEqual(title.x);
     expect(icon.width).toBeGreaterThanOrEqual(44);
-    expect(circle.width).toBeCloseTo((await detail.getByRole("button", { name: "상세 닫기" }).locator("svg").boundingBox())!.width, 0);
+    expect(circle.width).toBeCloseTo(31, 0);
     await moveTo(detailStation, () => toMap.click());
     await expectRanking();
 
