@@ -111,6 +111,25 @@ def test_near_min_follows_station_and_area_filters(client, body):
     assert empty["station_count"] == 0 and isinstance(empty["cohort_revision"], str)
 
 
+def test_ranked_stations_carry_quality_certification(client):
+    stamp = datetime.now(UTC)
+    rows = [point(stamp, key, 1500 + key) for key in range(1, 5)]
+    for key, certified in ((1, True), (2, False), (3, None)):
+        rows.append(FuelStation(
+            id=key, source=OPINET, identity_key=str(key), name=str(key), is_kpetro=certified,
+            query_level="sigungu", source_kinds=[], sido_value="", sido_name="", sigungu_value="", sigungu_name="",
+            first_seen_at=stamp, last_seen_at=stamp,
+        ))
+    publish(client, stamp, rows)
+    for body in (RADIUS, VIEWPORT):
+        product = group(client, body)
+        # 주유소 행이 없는 4번도 순위에서 빠지지 않는다.
+        assert product["station_count"] == 4
+        assert [s["is_kpetro"] for s in product["ranked_stations"]] == [True, False, None, None]
+    certified, = group(client, {**RADIUS, "kpetro": True})["ranked_stations"]
+    assert certified["station_key"] == "1" and certified["is_kpetro"] is True
+
+
 def test_filtered_cohort_detects_equal_count_swap_across_pages(client):
     stamp = datetime.now(UTC)
     rows = []

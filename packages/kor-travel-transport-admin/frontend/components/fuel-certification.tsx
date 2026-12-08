@@ -1,4 +1,6 @@
-import { fuelCertifications } from "@/lib/fuel-certification";
+import { BadgeCheck } from "lucide-react";
+import { InfoButton } from "./info-button";
+import { QUALITY_CERTIFICATION, fuelCertifications } from "@/lib/fuel-certification";
 import type { Place } from "@/lib/journey";
 import { cn } from "@/lib/utils";
 
@@ -22,4 +24,18 @@ export function FuelCertificationBadges({ place }: { place: Certified }) {
       <Icon size={14} aria-hidden="true" />{label}<span className="sr-only"> · {description}</span>
     </li>)}
   </ul>;
+}
+
+/** 상세의 주유소 이름 옆 품질인증 아이콘. 누르면 이름과 설명을 보인다. */
+export function FuelQualityButton({ place }: { place: Certified }) {
+  if (!place.is_kpetro) return null;
+  const { label, description } = QUALITY_CERTIFICATION;
+  return <InfoButton label={label} icon={<BadgeCheck className="fuel-quality-icon" aria-hidden="true" />}>{description}</InfoButton>;
+}
+
+/** 목록 행의 이름 옆 품질인증 아이콘. 행 전체가 버튼이라 아이콘은 따로 누르지 않는다. */
+export function FuelQualityIcon({ place }: { place: Certified }) {
+  if (!place.is_kpetro) return null;
+  const { label } = QUALITY_CERTIFICATION;
+  return <BadgeCheck className="fuel-quality-icon" role="img" aria-label={label}><title>{label}</title></BadgeCheck>;
 }

@@ -7,6 +7,7 @@ import { loadFuelRanking, type FuelRankingViewport, type NearbyStation } from "@
 import { hasCoordinates, type Place } from "@/lib/journey";
 import { DEFAULT_PUBLIC_FUEL_FILTERS, sentBrands, type PublicFuelFilters } from "@/lib/public-fuel-filters";
 import { fuelProductLabel } from "@/lib/transport-presentation";
+import { FuelQualityIcon } from "./fuel-certification";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
 import { NativeSelectOption } from "./ui/native-select-option";
@@ -61,7 +62,7 @@ function useRankedStations(query: Query | null) {
 function rankingPlace(station: NearbyStation, product: string): Place {
   return {
     kind: "fuel_station", source: "opinet_browser", id: Number(station.station_key), name: station.name,
-    address: station.address, longitude: station.longitude, latitude: station.latitude,
+    address: station.address, longitude: station.longitude, latitude: station.latitude, is_kpetro: station.is_kpetro,
     prices: [{ product_code: product, price: station.price, observed_at: "" }], updated_at: "", facilities: [], line_names: [],
   };
 }
@@ -91,7 +92,7 @@ function RankRows({ data, product, onSelect, onCenter, selectedId }: RowActions 
       <StationCenterButton station={station} onClick={() => onCenter(rankingPlace(station, product))} />
       <button type="button" data-place-key={`fuel_station:${station.station_key}`} aria-pressed={String(selectedId) === station.station_key}
         onClick={event => onSelect(rankingPlace(station, product), event.currentTarget)}>
-        <span className="rank">{index + 1}위</span><strong>{station.name}</strong>
+        <span className="rank">{index + 1}위</span><strong>{station.name}{" "}<FuelQualityIcon place={station} /></strong>
         <span>{station.distance_m < 1000 ? `${Math.round(station.distance_m)}m` : `${(station.distance_m / 1000).toFixed(1)}km`}</span>
         <b>{station.price.toLocaleString("ko-KR")}원/L</b>
       </button>
@@ -120,7 +121,7 @@ function MapStationRows({ items, clustered, selectedId, onSelect, onCenter }: Pi
   return <ul className="fuel-station-rows">{items.map(place => <li key={place.id}>
     <StationCenterButton station={place} onClick={() => onCenter(place)} />
     <button type="button" data-place-key={`fuel_station:${place.id}`} aria-pressed={selectedId === place.id} onClick={event => onSelect(place, event.currentTarget)}>
-      <strong>{place.name}</strong><span>{place.address}</span>
+      <strong>{place.name}{" "}<FuelQualityIcon place={place} /></strong><span>{place.address}</span>
     </button>
   </li>)}</ul>;
 }

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { FuelCertificationBadges, FuelCertificationMarks } from "./fuel-certification";
+import { FuelCertificationBadges, FuelCertificationMarks, FuelQualityButton, FuelQualityIcon } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";
 
 test("true인 인증만 정해진 순서로 돌려주고 false·미확인(null)은 표시하지 않는다", () => {
@@ -23,4 +23,12 @@ test("상세 배지는 아이콘·글자·설명을, 마커 표시는 접근 이
   expect(marks).toContain("lucide-receipt-text");
   expect(renderToStaticMarkup(<FuelCertificationMarks place={{ is_kpetro: false }} />)).toBe("");
   expect(renderToStaticMarkup(<FuelCertificationBadges place={{}} />)).toBe("");
+});
+
+test("품질인증 아이콘은 true일 때만 이름을 가진 아이콘과 버튼으로 나온다", () => {
+  expect(renderToStaticMarkup(<FuelQualityIcon place={{ is_kpetro: true }} />)).toContain('aria-label="품질인증"');
+  expect(renderToStaticMarkup(<FuelQualityButton place={{ is_kpetro: true }} />)).toContain('aria-label="품질인증 안내"');
+  for (const is_kpetro of [false, null, undefined]) {
+    expect(renderToStaticMarkup(<><FuelQualityIcon place={{ is_kpetro, is_electronic: true }} /><FuelQualityButton place={{ is_kpetro, is_electronic: true }} /></>)).toBe("");
+  }
 });

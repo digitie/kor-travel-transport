@@ -71,3 +71,49 @@ it("좌표가 없으면 장소 검색 링크를 제공한다", () => {
   const url = new URL(screen.getByRole<HTMLAnchorElement>("link", { name: "Google 지도 검색" }).href);
   expect(url.searchParams.get("query")).toBe("시험 주유소 서울 시험로 10");
 });
+
+it("마이현대는 요청한 화면에서만 장소 링크를 공유창에 보낸다", async () => {
+  const share = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { share });
+  const { rerender } = render(<StationAddressActions station={station} />);
+  fireEvent.click(screen.getByText("길찾기"));
+  expect(screen.queryByRole("button", { name: "마이현대" })).toBeNull();
+  rerender(<StationAddressActions station={station} myHyundai />);
+  fireEvent.click(screen.getByRole("button", { name: "마이현대" }));
+  await screen.findByText("공유창에 위치를 전달했습니다.");
+  expect(share).toHaveBeenCalledWith(expect.objectContaining({ title: station.name, url: expect.stringContaining("https://map.kakao.com/link/map/") }));
+});
+
+it.each([
+  ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", 0, "https:"],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 0, "https:"],
+  ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 5, "nmap:"],
+  ["Mozilla/5.0 (Linux; Android 15; SM-S938N)", 5, "nmap:"],
+  ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", 5, "nmap:"],
+])("네이버지도는 모바일에서 앱, PC에서 웹을 연다: %s (터치 %i)", (userAgent, maxTouchPoints, protocol) => {
+  vi.stubGlobal("navigator", { userAgent, maxTouchPoints });
+  render(<StationAddressActions station={station} />);
+  fireEvent.click(screen.getByText("길찾기"));
+  const link = screen.getByRole<HTMLAnchorElement>("link", { name: "네이버지도" });
+  expect(new URL(link.href).protocol).toBe(protocol);
+  expect(link.target).toBe(protocol === "https:" ? "_blank" : "");
+});
+
+it("상세가 늦게 도착해 주소가 바뀌어도 길찾기 목록과 초점을 유지한다", () => {
+  const { rerender } = render(<StationAddressActions station={{ ...station, address: "서울 시험로" }} myHyundai />);
+  const directions = screen.getByRole("button", { name: "길찾기" });
+  directions.focus();
+  fireEvent.click(directions);
+  rerender(<StationAddressActions station={station} myHyundai />);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "길찾기" }));
+  expect(directions.getAttribute("aria-expanded")).toBe("true");
+});
+
+it.each([{}, { share: vi.fn().mockRejectedValue(new Error("denied")) }])("주소 없는 주유소의 마이현대 공유 실패는 쓸 수 있는 길찾기를 안내한다", async (browser) => {
+  vi.stubGlobal("navigator", browser);
+  render(<StationAddressActions station={{ ...station, address: null }} myHyundai />);
+  fireEvent.click(screen.getByText("길찾기"));
+  fireEvent.click(screen.getByRole("button", { name: "마이현대" }));
+  await screen.findByText(/길찾기 목록의 지도를 이용해 주세요/);
+  expect(screen.queryByText(/주소 복사를 이용/)).toBeNull();
+});

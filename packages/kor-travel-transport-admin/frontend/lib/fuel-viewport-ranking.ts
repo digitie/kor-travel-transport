@@ -22,6 +22,7 @@ const stationSchema = z.object({
   station_key: z.string().min(1),
   name: z.string(), address: z.string().nullable(), longitude: z.number(), latitude: z.number(),
   price: z.number().positive(), distance_m: z.number().nonnegative(),
+  is_kpetro: z.boolean().nullish(),
 });
 
 export type NearbyStation = z.infer<typeof stationSchema>;
