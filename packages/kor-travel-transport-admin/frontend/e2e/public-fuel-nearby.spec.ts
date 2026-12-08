@@ -159,6 +159,23 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   await expect(page.locator("html")).not.toHaveAttribute("data-location-requested", "true");
 });
 
+for (const width of [320, 390]) {
+  test(`${width}px 순위 행은 가격 아래 거리를 두고, 중심 이동 버튼은 테두리 없이 44px을 지킨다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await setup(page);
+    const row = rankRows(page).first();
+    const [name, price, distance] = await Promise.all(["strong", "b", "span:not(.rank)"].map(async selector => (await row.locator(selector).boundingBox())!));
+    expect(distance.y).toBeGreaterThanOrEqual(price.y + price.height - 1);
+    expect(Math.abs(distance.x + distance.width - price.x - price.width)).toBeLessThanOrEqual(1);
+    expect(name.x + name.width).toBeLessThanOrEqual(price.x);
+    const center = listOf(page).getByRole("button", { name: /지도 중심으로 이동$/ }).first();
+    expect(await center.evaluate(node => getComputedStyle(node).borderTopColor)).toMatch(/, 0\)$|transparent/);
+    const box = (await center.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
 for (const width of [390, 1440]) {
   test(`${width}px 주유소의 상세·목록 중심 이동은 확대 수준과 필터를 유지한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });

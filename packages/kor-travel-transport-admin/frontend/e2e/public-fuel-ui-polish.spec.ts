@@ -92,6 +92,10 @@ for (const state of ["failed", "pending"] as const) {
   });
 }
 
+test("지도 코드를 받기 전에도 서버 첫 응답에 불러오는 중 안내가 있다", async ({ request }) => {
+  expect(await (await request.get("/")).text()).toContain("화면을 불러오는 중…");
+});
+
 test("4b 지역 칩이 있으면 그 칩(서버 지도 중심 시군구)을 고른 채 연다", async ({ page }, testInfo) => {
   await page.route("**/api/public/fuel/places?*", (route: Route) => {
     const url = new URL(route.request().url());
