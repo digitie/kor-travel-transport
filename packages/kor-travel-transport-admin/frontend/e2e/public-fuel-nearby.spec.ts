@@ -167,6 +167,7 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(last.address);
   await actions.getByText("길찾기", { exact: true }).click();
   await expect(actions.locator(".station-routes").getByRole("button", { name: "마이현대", exact: true })).toBeVisible();
+  await expect(actions.getByRole("link", { name: "네이버지도" })).toHaveAttribute("href", /^https:\/\/map\.naver\.com\//);
   const coords = `${last.latitude},${last.longitude}`;
   await expect(actions.getByRole("link", { name: "카카오맵" })).toHaveAttribute("href", `https://map.kakao.com/link/to/${encodeURIComponent(last.name)},${coords}`);
   await expect(actions.getByRole("link")).toHaveText(["네이버지도", "카카오맵", "Google 지도"]);
