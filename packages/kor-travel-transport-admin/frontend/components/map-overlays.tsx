@@ -145,11 +145,10 @@ export type CameraTarget = {
 /** 직전 위치와 목표가 요약 패널 아래에 함께 보이는 카메라. 지금보다 확대하지는 않는다. */
 function cameraWithPrevious(map: maplibregl.Map, target: [number, number], user?: [number, number]) {
   const previous = user && map.getBounds().contains(user) ? user : map.getCenter();
-  const stage = map.getContainer().getBoundingClientRect();
-  const summary = map.getContainer().closest(".fuel-map-stage")?.querySelector(".fuel-viewport-summary")?.getBoundingClientRect();
-  const top = Math.min(stage.height * .6, Math.max(0, (summary?.bottom ?? stage.top) - stage.top) + 48);
+  // 요약 패널은 통계가 도착하면 다섯 유종까지 커진다(최대 지도 절반 − 40px, globals.css data-station-centered). 지금 높이가 아닌 그 최대를 비운다.
+  const top = Math.min(map.getContainer().clientHeight / 2 + 8, 360);
   return map.cameraForBounds(new maplibregl.LngLatBounds(target, target).extend(previous),
-    { padding: { top, bottom: 64, left: 56, right: 56 }, maxZoom: map.getZoom() });
+    { padding: { top, bottom: 64, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
 }
 
 /** 지도가 준비된 뒤 첫 요청은 바로 옮기고(초기 카메라), 그 뒤 요청은 부드럽게 옮긴다. */

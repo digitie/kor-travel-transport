@@ -1083,6 +1083,8 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
   z-index: 1;
   background: var(--panel);
 }
+/* 낮은 화면에서 도구를 펼치면 머리글이 평균·최저를 덮으므로 고정을 푼다. */
+.public-fuel-workbench[data-station-centered] .public-fuel-summary-header:has(> .public-fuel-disclosure > .public-fuel-disclosure-actions:not([hidden])) { position: static; }
 .public-fuel-workbench[data-station-centered] .public-fuel-summary-body { max-height: none; overflow: visible; }
 /* 맨 위 한 줄: 지도 도구 · 유종·필터(남은 폭) · 가격 상태/업데이트 아이콘. */
 .public-fuel-summary .public-fuel-summary-header {

@@ -206,6 +206,28 @@ for (const width of [320, 390, 1440]) {
   });
 }
 
+test("현위치 점이 화면 안에 있으면 지도 중심 대신 현위치와 주유소를 함께 담는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  await page.evaluate(({ longitude, latitude }) => {
+    // setup이 넣은 모의 위치 객체의 동작만 바꾼다.
+    Object.assign(navigator.geolocation, {
+      getCurrentPosition: (done: (position: unknown) => void) => done({ coords: { longitude, latitude } }),
+      watchPosition: () => 1, clearWatch: () => undefined,
+    });
+  }, center);
+  await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).click();
+  await expect(page.getByRole("img", { name: "내 위치" })).toBeVisible();
+  await expect.poll(() => camera(page)).toMatchObject({ moving: false, zoom: expect.closeTo(14, 6) });
+  // 현위치를 왼쪽 가장자리로 밀어, 지도 중심을 담을 때와 결과가 달라지게 한다.
+  await canvasOf(page).evaluate(el => (el as MapElement)._maplibreMap.panBy([150, 0], { duration: 0 }));
+  await listOf(page).getByRole("button", { name: /지도 위치로 이동$/ }).first().click();
+  await expect.poll(async () => {
+    const [dot, map] = [(await page.getByRole("img", { name: "내 위치" }).boundingBox())!, (await canvasOf(page).boundingBox())!];
+    return Math.abs(dot.x + dot.width / 2 - map.x - map.width / 2);
+  }).toBeLessThan(40);
+});
+
 for (const width of [390, 1440]) {
   test(`${width}px 주유소의 상세·목록 위치 이동은 직전 위치와 주유소를 함께 보이고 확대하지 않으며 필터를 유지한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
