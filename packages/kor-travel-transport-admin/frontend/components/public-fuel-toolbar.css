@@ -69,7 +69,7 @@
 .public-fuel-detail-layer .kt-map-detail-body { padding: 4px 16px 16px; }
 .public-fuel-detail-layer .kt-map-detail-body > section { border-top: 0; }
 .public-fuel-detail-layer .place-details { gap: 8px; }
-.public-fuel-detail-layer .fuel-current-prices[data-graded] > div { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); align-items: center; min-height: 36px; padding-block: 2px; }
+.public-fuel-detail-layer .fuel-current-prices[data-graded] > div { display: grid !important; grid-template-columns: 3.25rem minmax(0, 1fr); align-items: center; min-height: 36px; padding-block: 2px; }
 .public-fuel-detail-layer .fuel-current-prices[data-graded] > div:last-child { border-bottom: 0; }
 .public-fuel-detail-layer .fuel-current-prices dt { color: var(--text-secondary); }
 /* 가격은 머리글과 유종별 줄에 있으므로 비교 칸에는 세 지역 등급만 둔다. */
@@ -79,10 +79,19 @@
 .public-fuel-detail-layer .fuel-station-history { border-bottom: 0; }
 .public-fuel-detail-layer .fuel-history-heading h3 { font-weight: 700; }
 /* 가격 분포는 30일 유가 제목 줄 오른쪽의 글자 높이 알약. 누르는 영역은 위아래로 넓혀 44px을 지킨다. */
-.public-fuel-detail-layer .fuel-history-action { display: flex; min-width: 0; margin-left: auto; }
-.public-fuel-detail-layer .fuel-history-action .fuel-grade-open { position: relative; flex: none; height: 24px; min-height: 24px; padding: 0 10px; border-radius: 9999px; font-size: var(--text-xs); line-height: 1; }
+.public-fuel-detail-layer .fuel-history-heading { flex-wrap: wrap; }
+.public-fuel-detail-layer .fuel-history-action { display: flex; min-width: 0; max-width: 100%; margin-left: auto; }
+.public-fuel-detail-layer .fuel-history-action .fuel-grade-open { position: relative; flex: 0 1 auto; max-width: 100%; height: 24px; min-height: 24px; padding: 0 10px; border-radius: 9999px; font-size: var(--text-xs); line-height: 1; }
 .public-fuel-detail-layer .fuel-history-action .fuel-grade-open::before { content: ""; position: absolute; inset: -11px 0; }
 .public-fuel-detail-layer .fuel-history-action .fuel-grade-open svg { width: 14px; height: 14px; }
+/* 320px대에서도 가격이 닫기 버튼에 닿지 않게 한다. */
+@media (max-width: 359px) {
+  .public-fuel-detail-layer .fuel-popup-price-summary { font-size: 1rem; }
+  .public-fuel-detail-layer .public-fuel-center-detail { margin-inline: -6px; }
+  .public-fuel-detail-layer .fuel-current-prices[data-graded] > div { grid-template-columns: 2.5rem minmax(0, 1fr); }
+  .public-fuel-detail-layer .fuel-history-action .fuel-grade-open { padding: 0 8px; }
+  .public-fuel-detail-layer .fuel-history-action .fuel-grade-open svg { display: none; }
+}
 @media (min-width: 1024px) { .public-fuel-detail-layer > .kt-map-detail { align-self: start; } }
 
 /* 공개 유가 버튼 색(팔레트 토큰만 쓴다): 위치는 파랑, 통계는 초록, 지역 이동은 황갈, 나머지 동작은 옅은 파랑. */
@@ -102,5 +111,10 @@
 .public-fuel-disclosure-actions > .public-fuel-region-button { border-color: color-mix(in srgb, var(--warning) 45%, var(--card)); background: var(--warning-tint); color: var(--warning); }
 .public-fuel-disclosure-actions > .public-fuel-region-button svg { color: inherit; }
 .public-fuel-surface .fuel-sigungu-chip:not([data-selected], .fuel-sigungu-clear) { border-color: color-mix(in srgb, var(--brand) 45%, var(--card)); color: var(--brand); }
-.public-fuel-disclosure :is(button, a):hover,
-.public-fuel-surface .fuel-station-scroll > button:hover { border-color: currentColor; }
+.public-fuel-disclosure > button:hover,
+.public-fuel-disclosure-actions > :is(a, button[aria-pressed="false"], .public-fuel-region-button):hover,
+.public-fuel-surface .fuel-station-scroll > button:hover,
+.public-fuel-surface .public-fuel-filter-trigger:is(:hover, [data-state="open"]),
+.public-fuel-surface .fuel-sigungu-chip:not([data-selected], .fuel-sigungu-clear):hover,
+.public-fuel-detail-layer .fuel-grade-open:hover,
+.public-fuel-detail-layer [aria-label$="주소와 길찾기"] :is(button[data-variant="outline"], details > summary, details a[class*="border"]):hover { border-color: currentColor; }

@@ -206,6 +206,9 @@ test.describe("주유소 상세", () => {
       await dialog.getByRole("checkbox", { name: "전국 대비" }).check();
       expect(await noHorizontalScroll(page)).toBe(true);
       await shot(page, `fuel-stats-station-dialog-${width}.png`, testInfo);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(open).toBeFocused();
     });
 
     // 맨 위 유종을 바꾸면 열린 주유소 상세를 닫는다(새 유종으로 다시 그리지 않는다): 지도 마커·가격 라벨·통계가 모두

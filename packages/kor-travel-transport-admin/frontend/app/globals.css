@@ -1337,7 +1337,7 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 .fuel-station-panel h2 { margin-right: auto; font-size: var(--text-sm); font-weight: 700; }
 .fuel-station-panel h2 span { color: var(--text-secondary); }
 /* 접기는 글자 크기의 아이콘만 보이고, 누르는 영역은 투명하게 44px을 지킨다. */
-.fuel-station-panel header button { position: relative; width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--brand); }
+.fuel-station-panel header button { position: relative; margin-left: 4px; width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--brand); }
 .fuel-station-panel header button::before { content: ""; position: absolute; inset: -12px; }
 .fuel-station-panel header button svg { width: 1rem; height: 1rem; }
 .fuel-station-scroll { height: min(25dvh, 13rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-inline: 12px; }

@@ -283,9 +283,24 @@ for (const width of [320, 390, 1440]) {
       return new Set(Array.from(range.getClientRects(), rect => Math.round(rect.y + rect.height / 2))).size;
     });
     expect(lineCount).toBe(1);
+    // 가장 긴 가격 표기(LPG·A+)도 닫기 버튼과 겹치지 않고, 긴 지역 이름의 가격 분포 버튼도 상세를 넘지 않는다.
+    const fits = await detail.evaluate(panel => {
+      const price = panel.querySelector<HTMLElement>(".fuel-popup-price-summary")!, pill = panel.querySelector<HTMLElement>(".fuel-grade-open")!;
+      const label = [...pill.querySelectorAll("*")].flatMap(node => [...node.childNodes]).concat([...pill.childNodes]).find(node => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())!;
+      const before = [price.innerHTML, label.textContent] as const;
+      price.textContent = "LPG 1099원 (A+)"; label.textContent = "창원시 마산합포구 가격 분포";
+      const range = document.createRange(); range.selectNodeContents(price);
+      const closeLeft = panel.querySelector('button[aria-label="상세 닫기"]')!.getBoundingClientRect().left;
+      const body = panel.querySelector(".kt-map-detail-body")!;
+      const result = { price: range.getBoundingClientRect().right <= closeLeft, pill: pill.getBoundingClientRect().right <= body.getBoundingClientRect().right && body.scrollWidth <= body.clientWidth };
+      price.innerHTML = before[0]; label.textContent = before[1];
+      return result;
+    });
+    expect(fits).toEqual({ price: true, pill: true });
     // 실제로 겹치는 픽셀에서 상세가 지도의 확대 단추와 목록보다 앞에 그려지고 입력을 받는다.
-    // PC 상세는 내용 높이만큼이라 짧으면 겹치지 않는다.
-    if (width < 1024) for (const underneath of [".maplibregl-ctrl-zoom-in", ".fuel-station-panel"]) {
+    // PC 상세는 내용 높이만큼이라, 낮은 창에서 실제로 겹치게 한 뒤 확인한다.
+    if (width >= 1024) await page.setViewportSize({ width, height: 600 });
+    for (const underneath of [".maplibregl-ctrl-zoom-in", ".fuel-station-panel"]) {
       await expect.poll(() => detail.evaluate((panel, selector) => {
         const rect = panel.getBoundingClientRect();
         const other = document.querySelector(selector)?.getBoundingClientRect();
