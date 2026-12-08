@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChartColumn, X } from "lucide-react";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
@@ -255,7 +256,8 @@ export function FuelProductGradeBadge({ grade }: { grade: FuelProductGrade }) {
  * 주유소 상세: 시군구·시도·전국 대비 등급과 지역 가격 분포(핀) 대화상자.
  * renderPrices가 있으면 같은 응답(한 번의 요청)의 `product_grades`로 유종별 가격 줄에 시군구 등급 안내를 붙여 위에 그린다.
  */
-export function FuelStationPricePosition({ stationId, productCodes, selectedProducts, load, filterQuery, renderPrices }: {
+export function FuelStationPricePosition({ stationId, productCodes, selectedProducts, load, filterQuery, renderPrices, actionTarget }: {
+  actionTarget?: HTMLElement | null;
   stationId: number; productCodes: string[]; selectedProducts: string[]; load: Loader; filterQuery?: string;
   renderPrices?: (grades: ReadonlyMap<string, FuelProductGrade>) => ReactNode;
 }) {
@@ -279,13 +281,14 @@ export function FuelStationPricePosition({ stationId, productCodes, selectedProd
   return <>
     {renderPrices?.(grades)}
     <section className="fuel-station-position" aria-label="주변 대비 가격" aria-busy={!current}>
-      <StationPositionState current={current} retry={retry} productLabel={fuelProductLabel(initial)} onOpen={() => setOpen(true)} opener={opener} />
+      <StationPositionState current={current} retry={retry} productLabel={fuelProductLabel(initial)} onOpen={() => setOpen(true)} opener={opener} actionTarget={actionTarget} />
       <FuelDistributionDialog target={open ? target : null} onClose={() => setOpen(false)} initialProduct={initial} load={load} productChoices={ordered} returnFocus={opener} filterQuery={filterQuery} />
     </section>
   </>;
 }
 
-function StationPositionState({ current, retry, productLabel, onOpen, opener }: {
+function StationPositionState({ current, retry, productLabel, onOpen, opener, actionTarget }: {
+  actionTarget?: HTMLElement | null;
   current?: LoadState; retry: () => void; productLabel: string; onOpen: () => void; opener: RefObject<HTMLButtonElement | null>;
 }) {
   if (!current) return <p className="quiet" role="status">주변 대비 가격 확인 중…</p>;
@@ -293,8 +296,12 @@ function StationPositionState({ current, retry, productLabel, onOpen, opener }: 
   if (current.error) return <div role="alert"><p>주변 대비 가격을 불러오지 못했습니다.</p><Button type="button" variant="outline" size="sm" onClick={retry}>다시 시도</Button></div>;
   const station = current.data?.station;
   if (!station?.comparisons.length || station.price == null) return <p className="quiet">이번 통계에 이 주유소의 {productLabel} 가격이 없어 비교하지 않습니다.</p>;
-  return <FuelGradeRow comparisons={station.comparisons} price={station.price} productLabel={productLabel} sidoName={current.data?.sido_name}
-    action={<Button ref={opener} type="button" variant="outline" size="sm" className="fuel-grade-open" onClick={onOpen}>
-      <ChartColumn aria-hidden="true" size={16} />{current.data?.sigungu_name ?? "지역"} 가격 분포
-    </Button>} />;
+  const action = <Button ref={opener} type="button" variant="outline" size="sm" className="fuel-grade-open" onClick={onOpen}>
+    <ChartColumn aria-hidden="true" size={16} />{current.data?.sigungu_name ?? "지역"} 가격 분포
+  </Button>;
+  return <>
+    <FuelGradeRow comparisons={station.comparisons} price={station.price} productLabel={productLabel} sidoName={current.data?.sido_name}
+      action={actionTarget ? undefined : action} />
+    {actionTarget ? createPortal(action, actionTarget) : null}
+  </>;
 }

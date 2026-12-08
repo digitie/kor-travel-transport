@@ -191,7 +191,14 @@ test.describe("주유소 상세", () => {
       await expect(grades).toContainText("옥천군 29곳 중 A+ 제일싸요");
       await position.scrollIntoViewIfNeeded();
       await shot(page, `fuel-stats-station-grades-${width}.png`, testInfo);
-      await position.getByRole("button", { name: "옥천군 가격 분포" }).click();
+      const history = page.getByRole("region", { name: "최근 30일 주유소 가격" });
+      const open = history.getByRole("button", { name: "옥천군 가격 분포" });
+      await expect(position.getByRole("button", { name: "옥천군 가격 분포" })).toHaveCount(0);
+      const [pill, heading, row] = [(await open.boundingBox())!, (await history.getByRole("heading", { name: "최근 30일 유가" }).boundingBox())!, (await history.boundingBox())!];
+      expect(pill.height).toBeCloseTo(24, 0);
+      expect(Math.abs(pill.y + pill.height / 2 - heading.y - heading.height / 2)).toBeLessThanOrEqual(3);
+      expect(Math.abs(row.x + row.width - pill.x - pill.width)).toBeLessThanOrEqual(2);
+      await open.click();
       const dialog = page.getByRole("dialog", { name: /옥천군 29개 휘발유 값 통계/ });
       await expect(dialog.getByRole("img", { name: /가격 분포 그래프/ })).toBeVisible();
       await expect(dialog.getByRole("list", { name: "그래프 범례" })).toContainText("이 주유소 1,819원");
@@ -199,6 +206,9 @@ test.describe("주유소 상세", () => {
       await dialog.getByRole("checkbox", { name: "전국 대비" }).check();
       expect(await noHorizontalScroll(page)).toBe(true);
       await shot(page, `fuel-stats-station-dialog-${width}.png`, testInfo);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(open).toBeFocused();
     });
 
     // 맨 위 유종을 바꾸면 열린 주유소 상세를 닫는다(새 유종으로 다시 그리지 않는다): 지도 마커·가격 라벨·통계가 모두

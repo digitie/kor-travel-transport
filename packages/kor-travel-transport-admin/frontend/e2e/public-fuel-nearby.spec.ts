@@ -159,8 +159,101 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   await expect(page.locator("html")).not.toHaveAttribute("data-location-requested", "true");
 });
 
+for (const width of [320, 390]) {
+  test(`${width}px 순위 행은 가격 아래 거리를 두고, 위치 이동은 24px 동그라미이며 터치 영역 44px을 지킨다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await setup(page);
+    const row = rankRows(page).first();
+    const [name, price, distance] = await Promise.all(["strong", "b", "span:not(.rank)"].map(async selector => (await row.locator(selector).boundingBox())!));
+    expect(distance.y).toBeGreaterThanOrEqual(price.y + price.height - 1);
+    expect(Math.abs(distance.x + distance.width - price.x - price.width)).toBeLessThanOrEqual(1);
+    expect(name.x + name.width).toBeLessThanOrEqual(price.x);
+    const center = listOf(page).getByRole("button", { name: /지도 위치로 이동$/ }).first();
+    expect(await center.evaluate(node => getComputedStyle(node).borderTopColor)).toMatch(/, 0\)$|transparent/);
+    const box = (await center.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
+    const circle = center.locator("svg");
+    expect(await circle.evaluate(node => getComputedStyle(node).borderRadius)).toBe("50%");
+    expect((await circle.boundingBox())!.width).toBeCloseTo(24, 0);
+    const round = (await circle.boundingBox())!, rank = (await row.locator(".rank").boundingBox())!;
+    expect(rank.x - round.x - round.width).toBeGreaterThanOrEqual(2);
+    expect(rank.x - round.x - round.width).toBeLessThanOrEqual(8);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
+for (const width of [320, 390, 1440]) {
+  test(`${width}px 출처는 접힌 ⓘ로 시작하고 축척은 그 왼쪽, 현재 위치는 지도 왼쪽 아래에 있다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await setup(page);
+    const credit = page.locator(".maplibregl-ctrl-attrib"), scale = page.locator(".maplibregl-ctrl-scale");
+    const locate = page.getByRole("button", { name: "내 위치 주변 유가 보기" });
+    const box = async (target: typeof credit) => (await target.boundingBox())!;
+    await expect(credit).not.toHaveClass(/maplibregl-compact-show/);
+    const map = await box(canvasOf(page)), info = await box(credit), bar = await box(scale), here = await box(locate);
+    expect(info.width).toBeLessThanOrEqual(30);
+    expect(bar.x + bar.width).toBeLessThanOrEqual(info.x);
+    expect(info.x - bar.x - bar.width).toBeLessThanOrEqual(16);
+    expect(Math.abs(bar.y + bar.height - info.y - info.height)).toBeLessThanOrEqual(4);
+    expect(here.x - map.x).toBeLessThanOrEqual(16);
+    expect(map.y + map.height - here.y - here.height).toBeLessThanOrEqual(16);
+    expect(Math.min(here.width, here.height)).toBeGreaterThanOrEqual(44);
+    expect(here.x + here.width).toBeLessThanOrEqual(bar.x);
+    await locate.click({ trial: true });
+    // ⓘ를 누르면 출처가 펼쳐지고 축척은 가리지 않게 위로 비킨다.
+    await credit.locator("summary").click();
+    await expect(credit).toHaveClass(/maplibregl-compact-show/);
+    await expect(credit.locator(".maplibregl-ctrl-attrib-inner")).toBeVisible();
+    const raised = await box(scale), open = await box(credit);
+    expect(raised.y + raised.height).toBeLessThanOrEqual(open.y);
+  });
+}
+
+test("목록 접기는 외곽 없는 작은 아이콘이고 44px 영역을 눌러도 접힌다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  const toggle = listOf(page).getByRole("button", { name: "목록 접기" });
+  const box = (await toggle.boundingBox())!;
+  expect(box.width).toBeCloseTo(20, 0); expect(box.height).toBeCloseTo(20, 0);
+  expect(await toggle.evaluate(node => getComputedStyle(node).borderTopWidth)).toBe("0px");
+  await page.mouse.click(box.x - 10, box.y - 10);
+  await expect(listOf(page).getByRole("button", { name: "목록 펼치기" })).toBeVisible();
+});
+
+test("PC 주유소 목록은 720px 폭으로 가운데에 있다", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setup(page);
+  for (const part of ["header", ".fuel-station-scroll"]) {
+    const box = (await listOf(page).locator(part).first().boundingBox())!;
+    expect(box.width).toBeCloseTo(720, 0);
+    expect(box.x + box.width / 2).toBeCloseTo(720, 0);
+  }
+});
+
+test("현위치 점이 화면 안에 있으면 지도 중심 대신 현위치와 주유소를 함께 담는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  await page.evaluate(({ longitude, latitude }) => {
+    // setup이 넣은 모의 위치 객체의 동작만 바꾼다.
+    Object.assign(navigator.geolocation, {
+      getCurrentPosition: (done: (position: unknown) => void) => done({ coords: { longitude, latitude } }),
+      watchPosition: () => 1, clearWatch: () => undefined,
+    });
+  }, center);
+  await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).click();
+  await expect(page.getByRole("img", { name: "내 위치" })).toBeVisible();
+  await expect.poll(() => camera(page)).toMatchObject({ moving: false, zoom: expect.closeTo(14, 6) });
+  // 현위치를 왼쪽 가장자리로 밀어, 지도 중심을 담을 때와 결과가 달라지게 한다.
+  await canvasOf(page).evaluate(el => (el as MapElement)._maplibreMap.panBy([150, 0], { duration: 0 }));
+  await listOf(page).getByRole("button", { name: /지도 위치로 이동$/ }).first().click();
+  await expect.poll(async () => {
+    const [dot, map] = [(await page.getByRole("img", { name: "내 위치" }).boundingBox())!, (await canvasOf(page).boundingBox())!];
+    return Math.abs(dot.x + dot.width / 2 - map.x - map.width / 2);
+  }).toBeLessThan(40);
+});
+
 for (const width of [390, 1440]) {
-  test(`${width}px 주유소의 상세·목록 중심 이동은 확대 수준과 필터를 유지한다`, async ({ page }) => {
+  test(`${width}px 주유소의 상세·목록 위치 이동은 직전 위치와 주유소를 함께 보이고 확대하지 않으며 필터를 유지한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     const queries = await setup(page, "D047");
     const list = listOf(page);
@@ -179,12 +272,27 @@ for (const width of [390, 1440]) {
     const position = (target: typeof center) => ({
       longitude: expect.closeTo(target.longitude, 6), latitude: expect.closeTo(target.latitude, 6),
     });
-    const expectCentered = async (target: typeof center) => {
-      await expect.poll(() => camera(page)).toMatchObject({ ...position(target), moving: false, zoom: expect.closeTo(zoom, 6) });
+    // 두 점이 모두 지도 안이면서 요약 패널에 가리지 않아야 한다.
+    const uncovered = (points: (typeof center)[]) => canvasOf(page).evaluate((el, points) => {
+      const map = (el as MapElement)._maplibreMap, box = el.getBoundingClientRect();
+      const summary = document.querySelector(".public-fuel-summary")!.getBoundingClientRect();
+      return !map.isMoving() && points.every(({ longitude, latitude }) => {
+        const { x, y } = map.project([longitude, latitude]);
+        const left = box.left + x, top = box.top + y;
+        const covered = left >= summary.left && left <= summary.right && top >= summary.top && top <= summary.bottom;
+        return x >= 0 && x <= box.width && y >= 0 && y <= box.height && !covered;
+      });
+    }, points);
+    const moveTo = async (target: typeof center, click: () => Promise<void>) => {
+      const before = await camera(page);
+      await click();
       await expect(detail).toBeHidden();
+      await expect.poll(() => uncovered([before, target])).toBe(true);
+      expect((await camera(page)).zoom).toBeLessThanOrEqual(before.zoom + 1e-6);
     };
-    const expectRanking = async (target: typeof center) => {
-      await expect.poll(() => queries.at(-1)).toMatchObject({ ...position(target), product_code: "D047", self_only: true, offset: 0 });
+    const expectRanking = async () => {
+      const now = await camera(page);
+      await expect.poll(() => queries.at(-1)).toMatchObject({ ...position(now), product_code: "D047", self_only: true, offset: 0 });
     };
 
     // 두 순위 지점과 지도 목록의 지점을 구분해 잘못된 행·기존 선택을 중심으로 쓰는 경우도 잡는다.
@@ -192,13 +300,28 @@ for (const width of [390, 1440]) {
     await rankRows(page).last().click();
     await expect(detail.getByRole("heading", { name: detailStation.name, exact: true })).toBeVisible();
     await expect.poll(() => camera(page)).toMatchObject({ ...position(initial), moving: false, zoom: expect.closeTo(zoom, 6) });
-    await detail.getByRole("button", { name: "지도 중심으로 이동", exact: true }).click();
-    await expectCentered(detailStation);
-    await expectRanking(detailStation);
+    const toMap = detail.getByRole("button", { name: "지도 위치로 이동", exact: true });
+    const title = (await detail.getByRole("heading", { name: detailStation.name }).boundingBox())!, icon = (await toMap.boundingBox())!;
+    const panel = (await detail.boundingBox())!, circle = (await toMap.locator("svg").boundingBox())!;
+    expect((await toMap.innerText()).trim()).toBe("");
+    expect(icon.x - panel.x).toBeLessThanOrEqual(12);
+    expect(icon.x + icon.width).toBeLessThanOrEqual(title.x);
+    expect(icon.width).toBeGreaterThanOrEqual(44);
+    expect(circle.width).toBeCloseTo(31, 0);
+    await moveTo(detailStation, () => toMap.click());
+    await expectRanking();
 
-    await list.getByRole("button", { name: rowStation.name + " 지도 중심으로 이동", exact: true }).click();
-    await expectCentered(rowStation);
-    await expectRanking(rowStation);
+    await moveTo(rowStation, () => list.getByRole("button", { name: rowStation.name + " 지도 위치로 이동", exact: true }).click());
+    await expectRanking();
+
+    // 멀리 떨어진 곳을 보다가 이동하면 둘 다 보이도록 축소한다.
+    await canvasOf(page).evaluate(el => (el as MapElement)._maplibreMap.panBy([2500, 600], { duration: 0 }));
+    await expect.poll(async () => (await camera(page)).moving).toBe(false);
+    const far = await camera(page);
+    await moveTo(rowStation, () => list.getByRole("button", { name: rowStation.name + " 지도 위치로 이동", exact: true }).click());
+    expect((await camera(page)).zoom).toBeLessThan(far.zoom - .5);
+    await canvasOf(page).evaluate((el, at) => (el as MapElement)._maplibreMap.jumpTo(at), { center: [rowStation.longitude, rowStation.latitude] as [number, number], zoom });
+    await expect(list.getByRole("button", { name: rowStation.name + " 지도 위치로 이동", exact: true })).toBeVisible();
 
     // 강조 마커의 실제 화면 좌표를 눌러 아래 캔버스로 클릭이 통과하는 회귀를 잡는다.
     const marker = canvasOf(page).getByRole("button", { name: new RegExp(rowStation.name), pressed: true });
@@ -216,8 +339,7 @@ for (const width of [390, 1440]) {
     await openFuelMapTools(page);
     await sortOf(page).click();
     await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
-    await list.getByRole("button", { name: "지도 표시 지점 지도 중심으로 이동", exact: true }).click();
-    await expectCentered(center);
+    await moveTo(center, () => list.getByRole("button", { name: "지도 표시 지점 지도 위치로 이동", exact: true }).click());
     await expect(sortOf(page)).toHaveAttribute("aria-pressed", "false");
     await filterButton.click();
     await expect(menu.getByRole("checkbox", { name: flagLabels.self_only, exact: true })).toBeChecked();

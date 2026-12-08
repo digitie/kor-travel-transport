@@ -28,7 +28,7 @@ const singleLine = async (page: Page, selector: string) => page.locator(selector
 }));
 
 for (const width of [320, 390, 1440]) {
-  test(`${width}px 범위 요약은 접지 않고 맨 위 내 위치 아이콘·유종·필터와 평균 유가를 바로 보인다`, async ({ page }, testInfo) => {
+  test(`${width}px 범위 요약은 접지 않고 맨 위 지도 도구·유종·필터와 평균 유가를 바로 보인다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
     const summary = summaryOf(page);
@@ -45,14 +45,13 @@ for (const width of [320, 390, 1440]) {
     await expect(summary.locator('dl[aria-label="휘발유"]')).toContainText("평균");
     await expect(summary.locator('dl[aria-label="휘발유"]')).toContainText("1,700");
     await expect(summary.locator('dl[aria-label="경유"]')).toContainText("1,550");
-    const locate = locateButton(page);
-    await expect(locate).toBeVisible();
-    const locateBox = (await locate.boundingBox())!;
+    await expect(locateButton(page)).toBeVisible();
+    const toolsBox = (await summary.getByRole("button", { name: "지도 도구", exact: true }).boundingBox())!;
     const comboBox = (await combo.boundingBox())!;
-    expect(locateBox.x).toBeLessThan(40);
-    expect(locateBox.y).toBeLessThan(70);
-    expect(locateBox.x + locateBox.width).toBeLessThanOrEqual(comboBox.x);
-    expect(Math.abs((locateBox.y + locateBox.height / 2) - (comboBox.y + comboBox.height / 2))).toBeLessThanOrEqual(4);
+    expect(toolsBox.x).toBeLessThan(40);
+    expect(toolsBox.y).toBeLessThan(70);
+    expect(toolsBox.x + toolsBox.width).toBeLessThanOrEqual(comboBox.x);
+    expect(Math.abs((toolsBox.y + toolsBox.height / 2) - (comboBox.y + comboBox.height / 2))).toBeLessThanOrEqual(4);
     expect(await singleLine(page, ".public-fuel-filter-trigger-value")).toEqual([true]);
     const summaryBox = (await summary.boundingBox())!;
     expect(summaryBox.x).toBeGreaterThanOrEqual(0);
@@ -265,7 +264,7 @@ for (const width of [320, 1440]) {
     await expect(tools).toHaveAttribute("aria-expanded", "false");
     for (const action of [stats, region, sort]) await expect(action).toBeHidden();
     const toolsBox = (await tools.boundingBox())!;
-    expect(width - toolsBox.x - toolsBox.width).toBeLessThan(35);
+    expect(toolsBox.x).toBeLessThan(35);
     expect(toolsBox.y).toBeLessThan(70);
 
     await tools.focus();

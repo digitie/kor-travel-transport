@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({ props: {} as Record<string, unknown>, picker: 
 vi.mock("./transport-map", () => ({ TransportMap: (props: Record<string, unknown>) => {
   state.props = props;
   const controls = props.publicFuel as ComponentProps<typeof FuelViewportSummary>["publicFuel"];
-  return <FuelViewportSummary publicFuel={controls} items={[]} pending={false} />;
+  return <>{controls?.mapTools?.locationButton}<FuelViewportSummary publicFuel={controls} items={[]} pending={false} /></>;
 } }));
 vi.mock("@/components/map-overlays", () => ({ CameraRequest: () => null, FitBoundsRequest: () => null, UserLocationMarker: () => null }));
 vi.mock("@/lib/public-fuel", () => ({ publicFuelGet: state.get }));

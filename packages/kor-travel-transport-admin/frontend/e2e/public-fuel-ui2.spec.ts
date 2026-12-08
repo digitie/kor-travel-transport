@@ -174,7 +174,7 @@ for (const width of [320, 390, 1440]) {
     const summary = summaryOf(page);
     await expect(chipName(page)).toHaveText("서울 중구");
     await expect(summary.locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
-    // 유종마다 이름·평균·최저를 한 덩어리로: PC는 한 줄, 좁은 화면도 두 줄을 넘지 않는다(예전: 이름 줄 + 값 줄 + 여백).
+    // 유종마다 이름·평균·최저를 한 덩어리로: PC·390px은 한 줄, 더 좁은 화면도 두 줄을 넘지 않는다(예전: 이름 줄 + 값 줄 + 여백).
     // 지도가 첫 이동을 알리면 같은 화면을 다시 조회한다(그동안 "통계 조회 중"). 값이 그려진 한 순간에 행과 요약 높이를 함께 잰다.
     let measured = { rows: [] as number[], summary: 0 };
     await expect.poll(async () => {
@@ -184,7 +184,7 @@ for (const width of [320, 390, 1440]) {
       }));
       return measured.rows.length;
     }, { timeout: 15_000 }).toBe(2);
-    for (const height of measured.rows) expect(height).toBeLessThanOrEqual(width >= 1024 ? 28 : 48);
+    for (const height of measured.rows) expect(height).toBeLessThanOrEqual(width >= 1024 || width === 390 ? 28 : 48);
     const summaryHeight = measured.summary;
     expect(summaryHeight, `요약 높이 ${summaryHeight}`).toBeLessThanOrEqual(width <= 320 ? 230 : 190);
     const autoBackground = await chip(page).evaluate(node => getComputedStyle(node).backgroundColor);
@@ -268,6 +268,8 @@ for (const width of [320, 390, 1440]) {
     await expect(grades.locator(".fuel-grade[data-scope]")).toHaveCount(3);
     // 유종별 등급 때문에 요청을 늘리지 않는다: 가격 분포는 주유소당 한 번.
     expect(distributionRequests.filter(url => url.includes("station_id=7"))).toHaveLength(1);
+    const logo = (await detail.locator(".fuel-detail-heading .fuel-brand-icon").boundingBox())!;
+    expect([logo.width, logo.height]).toEqual([40, 24]);
     const name = detail.getByRole("heading", { name: station.name, exact: true });
     const price = detail.locator(".fuel-popup-price-summary");
     await expect(price).toHaveText("휘 1819원 (A)");
@@ -281,7 +283,23 @@ for (const width of [320, 390, 1440]) {
       return new Set(Array.from(range.getClientRects(), rect => Math.round(rect.y + rect.height / 2))).size;
     });
     expect(lineCount).toBe(1);
+    // 가장 긴 가격 표기(LPG·A+)도 닫기 버튼과 겹치지 않고, 긴 지역 이름의 가격 분포 버튼도 상세를 넘지 않는다.
+    const fits = await detail.evaluate(panel => {
+      const price = panel.querySelector<HTMLElement>(".fuel-popup-price-summary")!, pill = panel.querySelector<HTMLElement>(".fuel-grade-open")!;
+      const label = [...pill.querySelectorAll("*")].flatMap(node => [...node.childNodes]).concat([...pill.childNodes]).find(node => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())!;
+      const before = [price.innerHTML, label.textContent] as const;
+      price.textContent = "LPG 1099원 (A+)"; label.textContent = "창원시 마산합포구 가격 분포";
+      const range = document.createRange(); range.selectNodeContents(price);
+      const closeLeft = panel.querySelector('button[aria-label="상세 닫기"]')!.getBoundingClientRect().left;
+      const body = panel.querySelector(".kt-map-detail-body")!;
+      const result = { price: range.getBoundingClientRect().right <= closeLeft, pill: pill.getBoundingClientRect().right <= body.getBoundingClientRect().right && body.scrollWidth <= body.clientWidth };
+      price.innerHTML = before[0]; label.textContent = before[1];
+      return result;
+    });
+    expect(fits).toEqual({ price: true, pill: true });
     // 실제로 겹치는 픽셀에서 상세가 지도의 확대 단추와 목록보다 앞에 그려지고 입력을 받는다.
+    // PC 상세는 내용 높이만큼이라, 낮은 창에서 실제로 겹치게 한 뒤 확인한다.
+    if (width >= 1024) await page.setViewportSize({ width, height: 600 });
     for (const underneath of [".maplibregl-ctrl-zoom-in", ".fuel-station-panel"]) {
       await expect.poll(() => detail.evaluate((panel, selector) => {
         const rect = panel.getBoundingClientRect();
@@ -300,10 +318,10 @@ for (const width of [320, 390, 1440]) {
   });
 }
 
-test.describe("320×568 주유소 중심 이동", () => {
+test.describe("320×568 주유소 위치 이동", () => {
   test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, reducedMotion: "reduce" });
 
-  test("전체 유종 통계를 표시한 지도에서 중심 이동한 마커를 한 번 탭하면 상세가 열린다", async ({ page }) => {
+  test("전체 유종 통계를 표시한 지도에서 이동한 마커를 한 번 탭하면 상세가 열린다", async ({ page }) => {
     await mockFuel(page, { stations: true, statisticsProducts: ["B027", "D047", "B034", "K015", "C004"] });
     await page.route("**/api/public/fuel/nearby", route => route.fulfill({ json: {
       collection: { status: "ready", stale: false },
@@ -314,11 +332,12 @@ test.describe("320×568 주유소 중심 이동", () => {
     await page.goto(`/?longitude=${CENTER.longitude + 0.002}&latitude=${CENTER.latitude}`);
     await expect(summaryOf(page).locator(".public-fuel-summary-product")).toHaveCount(5);
 
-    const centerAction = page.getByRole("button", { name: `${station.name} 지도 중심으로 이동`, exact: true });
+    const centerAction = page.getByRole("button", { name: `${station.name} 지도 위치로 이동`, exact: true });
     const centeredRanking = page.waitForResponse(response => {
       if (!response.url().endsWith("/api/public/fuel/nearby")) return false;
+      // 직전 위치(경도 +0.002)와 주유소를 함께 담으므로 중심은 둘 사이다.
       const query = response.request().postDataJSON();
-      return Math.abs(query.longitude - CENTER.longitude) < 0.000001 && Math.abs(query.latitude - CENTER.latitude) < 0.000001;
+      return Math.abs(query.longitude - CENTER.longitude - 0.001) < 0.0001;
     });
     await Promise.all([centeredRanking, centerAction.tap()]);
 
@@ -332,7 +351,7 @@ test.describe("320×568 주유소 중심 이동", () => {
       const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
       return { x, y, receivesPointer: node.contains(document.elementFromPoint(x, y)) };
     });
-    expect(point.receivesPointer, "중심 마커의 중앙이 통계 패널에 가려지지 않아야 합니다").toBe(true);
+    expect(point.receivesPointer, "이동한 마커의 중앙이 통계 패널에 가려지지 않아야 합니다").toBe(true);
     await page.touchscreen.tap(point.x, point.y);
     await expect(detail.getByRole("heading", { name: station.name, exact: true })).toBeVisible();
   });

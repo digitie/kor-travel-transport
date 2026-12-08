@@ -63,7 +63,7 @@ const filterMenu = (page: Page) => page.getByRole("dialog", { name: "유종·필
 const regionChips = (page: Page) => summaryOf(page).locator(".fuel-sigungu-chips .fuel-sigungu-chip:not(.fuel-sigungu-clear)");
 
 for (const width of [320, 390, 1440]) {
-  test(`${width}px 맨 위 줄: 내 위치 아이콘과 유종·필터 하나, '지도 범위' 글씨와 필터 버튼은 없다`, async ({ page }, testInfo) => {
+  test(`${width}px 맨 위 줄: 지도 도구와 유종·필터 하나, '지도 범위' 글씨와 필터 버튼은 없다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
     const summary = summaryOf(page);
@@ -73,13 +73,13 @@ for (const width of [320, 390, 1440]) {
     await expect(summary.getByRole("heading", { level: 2 })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^필터/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "지역", exact: true })).toHaveCount(0);
-    const locate = summary.getByRole("button", { name: "내 위치 주변 유가 보기" });
+    const tools = summary.getByRole("button", { name: "지도 도구" });
     const trigger = filterTrigger(page);
-    const [locateBox, triggerBox] = [(await locate.boundingBox())!, (await trigger.boundingBox())!];
-    expect(locateBox.width).toBeGreaterThanOrEqual(44);
-    expect(locateBox.height).toBeGreaterThanOrEqual(44);
-    expect(locateBox.x + locateBox.width).toBeLessThanOrEqual(triggerBox.x);
-    expect(Math.abs(locateBox.y - triggerBox.y)).toBeLessThanOrEqual(2);
+    const [toolsBox, triggerBox] = [(await tools.boundingBox())!, (await trigger.boundingBox())!];
+    expect(toolsBox.width).toBeGreaterThanOrEqual(44);
+    expect(toolsBox.height).toBeGreaterThanOrEqual(44);
+    expect(toolsBox.x + toolsBox.width).toBeLessThanOrEqual(triggerBox.x);
+    expect(Math.abs(toolsBox.y - triggerBox.y)).toBeLessThanOrEqual(2);
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `fuel-ui3-top-row-${width}.png`, testInfo);
   });
