@@ -4,7 +4,7 @@ import Link from "next/link";
 import { FuelCertificationBadges } from "./fuel-certification";
 import { InfoButton } from "./info-button";
 import { Anchor, Bus, ClockAlert, Fuel, Plane, TrainFront, Coffee, MapPin, ParkingCircle, TriangleAlert, X } from "lucide-react";
-import { useId } from "react";
+import { useState, useId } from "react";
 import { createPortal } from "react-dom";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
 import { dateTime, transportGet, hasCoordinates, hasFuelPrice, money, serviceTime, type FerryTimetable, type FuelPrice, type Place } from "@/lib/journey";
@@ -71,15 +71,18 @@ export function MultiSearch({ label, query, onQuery, options, selected, onSelect
 export type PublicFuelPriceControls = {
   onRefresh?: () => void; refreshing: boolean; products?: string[]; filterQuery?: string;
   activeProduct?: string; priceSummaryTarget?: HTMLDivElement | null;
+  /** 가격 분포 버튼을 놓을 자리(30일 유가 제목 줄). */
+  distributionTarget?: HTMLElement | null;
 };
 
 export function PlaceDetails({ place, showRailTimetable = true, showHeading = true, onShowMap, load, publicFuel }: { load?: typeof transportGet; place: Place; showRailTimetable?: boolean; showHeading?: boolean; onShowMap?: () => void; publicFuel?: PublicFuelPriceControls }) {
+  const [distributionTarget, setDistributionTarget] = useState<HTMLElement | null>(null);
   return <div className="place-details grid min-w-0 gap-3 text-sm">
     <PlaceHeading place={place} showHeading={showHeading} />
     {publicFuel && place.kind === "fuel_station"
-      ? <PublicFuelStationPrices key={place.id} place={place} controls={publicFuel} load={load} />
+      ? <PublicFuelStationPrices key={place.id} place={place} controls={{ ...publicFuel, distributionTarget }} load={load} />
       : <PlacePrices place={place} />}
-    {place.kind === "fuel_station" ? <FuelStationPriceHistory key={`${place.source}:${place.id}`} place={place} load={load}><PlaceContact place={place} onShowMap={onShowMap} /><PlaceLocationEvidence place={place} /></FuelStationPriceHistory> : <PlaceContact place={place} onShowMap={onShowMap} />}
+    {place.kind === "fuel_station" ? <FuelStationPriceHistory key={`${place.source}:${place.id}`} place={place} load={load} headingAction={publicFuel && <span ref={setDistributionTarget} className="fuel-history-action" />}><PlaceContact place={place} onShowMap={onShowMap} /><PlaceLocationEvidence place={place} /></FuelStationPriceHistory> : <PlaceContact place={place} onShowMap={onShowMap} />}
     {place.kind === "rail_station" && showRailTimetable ? <RailTimetables placeIds={[place.id]} /> : null}
     {place.kind !== "fuel_station" ? <PlaceLocationEvidence place={place} /> : null}
     {place.kind !== "fuel_station" ? <p className="text-xs text-text-secondary">출처 {collectionSourceLabel(place.source)} · 기준정보 반영 {dateTime(place.updated_at)}</p> : null}
@@ -118,7 +121,7 @@ function PublicFuelStationPrices({ place, controls, load }: { place: Place; cont
   }
   if (place.source !== "opinet_browser" || !load) return renderPrices();
   return <FuelStationPricePosition stationId={place.id} load={load} productCodes={[...byProduct.keys()]}
-    selectedProducts={product ? [product] : []} filterQuery={controls.filterQuery} renderPrices={renderPrices} />;
+    selectedProducts={product ? [product] : []} filterQuery={controls.filterQuery} renderPrices={renderPrices} actionTarget={controls.distributionTarget} />;
 }
 
 function FuelPopupPriceSummary({ product, price, grade }: { product?: string; price?: FuelPrice; grade?: FuelProductGrade }) {

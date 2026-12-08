@@ -268,6 +268,8 @@ for (const width of [320, 390, 1440]) {
     await expect(grades.locator(".fuel-grade[data-scope]")).toHaveCount(3);
     // 유종별 등급 때문에 요청을 늘리지 않는다: 가격 분포는 주유소당 한 번.
     expect(distributionRequests.filter(url => url.includes("station_id=7"))).toHaveLength(1);
+    const logo = (await detail.locator(".fuel-detail-heading .fuel-brand-icon").boundingBox())!;
+    expect([logo.width, logo.height]).toEqual([60, 36]);
     const name = detail.getByRole("heading", { name: station.name, exact: true });
     const price = detail.locator(".fuel-popup-price-summary");
     await expect(price).toHaveText("휘 1819원 (A)");
@@ -282,7 +284,8 @@ for (const width of [320, 390, 1440]) {
     });
     expect(lineCount).toBe(1);
     // 실제로 겹치는 픽셀에서 상세가 지도의 확대 단추와 목록보다 앞에 그려지고 입력을 받는다.
-    for (const underneath of [".maplibregl-ctrl-zoom-in", ".fuel-station-panel"]) {
+    // PC 상세는 내용 높이만큼이라 짧으면 겹치지 않는다.
+    if (width < 1024) for (const underneath of [".maplibregl-ctrl-zoom-in", ".fuel-station-panel"]) {
       await expect.poll(() => detail.evaluate((panel, selector) => {
         const rect = panel.getBoundingClientRect();
         const other = document.querySelector(selector)?.getBoundingClientRect();

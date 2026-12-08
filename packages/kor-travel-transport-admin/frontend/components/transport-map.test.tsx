@@ -353,7 +353,7 @@ test("공개 주유소 상세는 지도·목록 위 한 패널에 열리고 닫�
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   // JSDOM은 배치 영역을 계산하지 않는다. 표시된 opener를 실제 브라우저처럼 복귀 가능하게 둔다.
   const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 44, 44)] as unknown as DOMRectList);
-  const rowSelector = ".fuel-station-rows button";
+  const rowSelector = ".fuel-station-rows [data-place-key]";
   const markerSelector = ".transport-map-marker.fuel_station";
   const detailSelector = 'aside[aria-label="선택 장소 상세"]';
   try {
@@ -381,7 +381,7 @@ test("공개 주유소 상세는 지도·목록 위 한 패널에 열리고 닫�
       expect(document.activeElement).not.toBe(panel);
       expect(panel.contains(document.activeElement)).toBe(true);
       await act(async () => { key(document.activeElement!, "Tab"); });
-      expect(document.activeElement).toBe(close);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("지도 위치로 이동");
       await act(async () => {
         if (selector === rowSelector) close.click();
         else {

@@ -88,13 +88,13 @@ function StationCenterButton({ station, onClick }: {
 function RankRows({ data, product, onSelect, onCenter, selectedId }: RowActions & { data: Ranking; product: string }) {
   return <ol className="fuel-station-rows">
     {data.stations.map((station, index) => <li key={station.station_key}>
+      <StationCenterButton station={station} onClick={() => onCenter(rankingPlace(station, product))} />
       <button type="button" data-place-key={`fuel_station:${station.station_key}`} aria-pressed={String(selectedId) === station.station_key}
         onClick={event => onSelect(rankingPlace(station, product), event.currentTarget)}>
         <span className="rank">{index + 1}위</span><strong>{station.name}</strong>
         <span>{station.distance_m < 1000 ? `${Math.round(station.distance_m)}m` : `${(station.distance_m / 1000).toFixed(1)}km`}</span>
         <b>{station.price.toLocaleString("ko-KR")}원/L</b>
       </button>
-      <StationCenterButton station={station} onClick={() => onCenter(rankingPlace(station, product))} />
     </li>)}
   </ol>;
 }
@@ -118,10 +118,10 @@ function RankedResults({ ranking, product, selectedId, onSelect, onCenter, hasVi
 function MapStationRows({ items, clustered, selectedId, onSelect, onCenter }: Pick<Props, "items" | "clustered"> & RowActions) {
   if (!items.length) return <p role="status">{clustered ? "지도를 확대하면 개별 주유소가 표시됩니다." : "현재 지도에 표시된 주유소가 없습니다."}</p>;
   return <ul className="fuel-station-rows">{items.map(place => <li key={place.id}>
+    <StationCenterButton station={place} onClick={() => onCenter(place)} />
     <button type="button" data-place-key={`fuel_station:${place.id}`} aria-pressed={selectedId === place.id} onClick={event => onSelect(place, event.currentTarget)}>
       <strong>{place.name}</strong><span>{place.address}</span>
     </button>
-    <StationCenterButton station={place} onClick={() => onCenter(place)} />
   </li>)}</ul>;
 }
 

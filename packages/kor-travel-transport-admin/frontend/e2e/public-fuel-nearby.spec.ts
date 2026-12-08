@@ -160,7 +160,7 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
 });
 
 for (const width of [320, 390]) {
-  test(`${width}px 순위 행은 가격 아래 거리를 두고, 위치 이동은 28px 동그라미이며 터치 영역 44px을 지킨다`, async ({ page }) => {
+  test(`${width}px 순위 행은 가격 아래 거리를 두고, 위치 이동은 24px 동그라미이며 터치 영역 44px을 지킨다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await setup(page);
     const row = rankRows(page).first();
@@ -171,10 +171,11 @@ for (const width of [320, 390]) {
     const center = listOf(page).getByRole("button", { name: /지도 위치로 이동$/ }).first();
     expect(await center.evaluate(node => getComputedStyle(node).borderTopColor)).toMatch(/, 0\)$|transparent/);
     const box = (await center.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual((await row.boundingBox())!.x);
     expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
     const circle = center.locator("svg");
     expect(await circle.evaluate(node => getComputedStyle(node).borderRadius)).toBe("50%");
-    expect((await circle.boundingBox())!.width).toBeCloseTo(28, 0);
+    expect((await circle.boundingBox())!.width).toBeCloseTo(24, 0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
@@ -205,6 +206,27 @@ for (const width of [320, 390, 1440]) {
     expect(raised.y + raised.height).toBeLessThanOrEqual(open.y);
   });
 }
+
+test("목록 접기는 외곽 없는 작은 아이콘이고 44px 영역을 눌러도 접힌다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  const toggle = listOf(page).getByRole("button", { name: "목록 접기" });
+  const box = (await toggle.boundingBox())!;
+  expect(box.width).toBeCloseTo(20, 0); expect(box.height).toBeCloseTo(20, 0);
+  expect(await toggle.evaluate(node => getComputedStyle(node).borderTopWidth)).toBe("0px");
+  await page.mouse.click(box.x - 10, box.y - 10);
+  await expect(listOf(page).getByRole("button", { name: "목록 펼치기" })).toBeVisible();
+});
+
+test("PC 주유소 목록은 720px 폭으로 가운데에 있다", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setup(page);
+  for (const part of ["header", ".fuel-station-scroll"]) {
+    const box = (await listOf(page).locator(part).first().boundingBox())!;
+    expect(box.width).toBeCloseTo(720, 0);
+    expect(box.x + box.width / 2).toBeCloseTo(720, 0);
+  }
+});
 
 test("현위치 점이 화면 안에 있으면 지도 중심 대신 현위치와 주유소를 함께 담는다", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -277,10 +299,13 @@ for (const width of [390, 1440]) {
     await expect(detail.getByRole("heading", { name: detailStation.name, exact: true })).toBeVisible();
     await expect.poll(() => camera(page)).toMatchObject({ ...position(initial), moving: false, zoom: expect.closeTo(zoom, 6) });
     const toMap = detail.getByRole("button", { name: "지도 위치로 이동", exact: true });
-    const close = (await detail.getByRole("button", { name: "상세 닫기" }).boundingBox())!, icon = (await toMap.boundingBox())!;
+    const title = (await detail.getByRole("heading", { name: detailStation.name }).boundingBox())!, icon = (await toMap.boundingBox())!;
+    const panel = (await detail.boundingBox())!, circle = (await toMap.locator("svg").boundingBox())!;
     expect((await toMap.innerText()).trim()).toBe("");
-    expect(icon.x).toBeGreaterThanOrEqual(close.x + close.width);
-    expect(Math.abs(icon.y - close.y)).toBeLessThanOrEqual(2);
+    expect(icon.x - panel.x).toBeLessThanOrEqual(12);
+    expect(icon.x + icon.width).toBeLessThanOrEqual(title.x);
+    expect(icon.width).toBeGreaterThanOrEqual(44);
+    expect(circle.width).toBeCloseTo((await detail.getByRole("button", { name: "상세 닫기" }).locator("svg").boundingBox())!.width, 0);
     await moveTo(detailStation, () => toMap.click());
     await expectRanking();
 

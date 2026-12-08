@@ -81,7 +81,7 @@ it.each([true, false])("centers an addressless station independently of its deta
   const detail = row(7)!;
   const center = screen.getByRole("button", { name: "주유소 7 지도 위치로 이동" });
   expect(detail.dataset.placeKey).toBe("fuel_station:7");
-  expect(detail.nextElementSibling).toBe(center);
+  expect(detail.previousElementSibling).toBe(center);
   expect(center.tagName).toBe("BUTTON");
   center.focus();
   expect(document.activeElement).toBe(center);

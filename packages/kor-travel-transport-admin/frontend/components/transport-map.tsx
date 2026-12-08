@@ -971,8 +971,7 @@ function MapInspector({ panelView, embedded, details, mapDetail, listDetail, det
     {details}
   </MapDetailOverlay> : null;
   if (!current) return null;
-  return <MapDetailOverlay onKeyDown={publicFuel ? cycleFuelDetailTab : undefined} className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
-    <FuelCenterDetailButton publicFuel={publicFuel} place={current} onClick={showCurrentOnMap} />
+  return <MapDetailOverlay onKeyDown={publicFuel ? cycleFuelDetailTab : undefined} className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} locate={<FuelCenterDetailButton publicFuel={publicFuel} place={current} onClick={showCurrentOnMap} />} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
     {!publicFuel && current.kind === "fuel_station" && loaded.fuel_station?.fuel_prices_stale ? <div className="inspector-section fuel-price-status"><FuelPriceStatus stale lastRefreshedAt={loaded.fuel_station.fuel_prices_last_refreshed_at} /></div> : null}
     <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel && { ...publicFuel, priceSummaryTarget }} onShowMap={showCurrentOnMap} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
   </MapDetailOverlay>;
@@ -1097,11 +1096,12 @@ function MapResultTabs({ mapViewport, view, listCount, listPlaces, items, listFe
 }
 
 
-function MapInspectorHeading({ current, priceSummaryRef }: { current: NonNullable<ReturnType<typeof useTransportMap>["current"]>; priceSummaryRef?: (node: HTMLDivElement | null) => void }) {
+function MapInspectorHeading({ current, priceSummaryRef, locate }: { locate?: ReactNode; current: NonNullable<ReturnType<typeof useTransportMap>["current"]>; priceSummaryRef?: (node: HTMLDivElement | null) => void }) {
   // 로고 이미지가 있으면 브랜드는 로고가 보여 준다(접근 이름은 로고 alt). 로고가 없는 상표(자가상표·미등록)만 글자로 남긴다.
   const brand = current.kind === "fuel_station" ? fuelBrand(current.brand_code, current.brand_name) : null;
   if (current.kind === "fuel_station") {
     return <div className="fuel-detail-heading">
+      {locate}
       <PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />
       {priceSummaryRef
         ? <div className="public-fuel-detail-title"><h2>{current.name}</h2><div ref={priceSummaryRef} /></div>

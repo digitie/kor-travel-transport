@@ -50,9 +50,57 @@
   background-size: 16px 16px;
 }
 
-/* 주유소 상세의 위치 이동은 머리글 닫기(x) 오른쪽의 아이콘. 패널 기준으로 놓고 머리글에 그 자리를 비운다. */
-.public-fuel-detail-layer > .kt-map-detail { position: relative; }
-.public-fuel-detail-layer .public-fuel-center-detail { position: absolute; top: 6px; right: 6px; z-index: 1; width: 44px; height: 44px; }
-.public-fuel-detail-layer > .kt-map-detail:has(.public-fuel-center-detail) > .kt-map-detail-header { padding-right: 54px; }
-/* 본문 글자가 패널 테두리에 붙지 않게 한다. */
-.public-fuel-detail-layer .kt-map-detail-body { padding-inline: 12px; }
+/* 주유소 상세의 위치 이동은 머리글 맨 왼쪽의 24px 동그라미이며 닫기(x)와 크기가 같다. 누르는 영역은 44px을 지킨다. */
+.public-fuel-detail-layer .public-fuel-center-detail { flex: none; width: 44px; height: 44px; border-color: transparent; background: transparent; }
+.public-fuel-detail-layer :is(.public-fuel-center-detail, .kt-map-detail-header > button) svg { box-sizing: border-box; width: 24px; height: 24px; padding: 4px; border-radius: 50%; }
+.public-fuel-detail-layer .kt-map-detail-header > button svg { border: 1px solid transparent; }
+.public-fuel-detail-layer .public-fuel-center-detail:not(:hover) svg { background: var(--card); }
+/* 상세의 상표 로고는 목록·지도(40×24)의 1.5배. */
+.public-fuel-detail-layer .fuel-detail-heading .fuel-brand-icon { width: 60px; height: 36px; }
+
+/* 주유소 상세 카드: 이름 → 큰 가격 → 유종별 가격 → 지역 비교 → 추이 → 동작 순서로 무게를 준다. */
+.public-fuel-detail-layer > .kt-map-detail { border-radius: 16px; background: var(--card); box-shadow: var(--shadow-modal); }
+.public-fuel-detail-layer > .kt-map-detail:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.public-fuel-detail-layer .kt-map-detail-header { align-items: center; padding: 10px 10px 10px 6px; border-bottom: 0; background: var(--brand-tint); }
+.public-fuel-detail-layer .public-fuel-detail-title > h2 { font-size: 1rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.public-fuel-detail-layer .fuel-popup-price-summary { color: var(--brand); font-size: 1.25rem; font-weight: 750; line-height: 1.3; }
+.public-fuel-detail-layer .kt-map-detail-header > button { border-color: transparent; border-radius: 50%; background: transparent; }
+.public-fuel-detail-layer .kt-map-detail-header > button:hover { background: var(--card); }
+.public-fuel-detail-layer .kt-map-detail-body { padding: 4px 16px 16px; }
+.public-fuel-detail-layer .kt-map-detail-body > section { border-top: 0; }
+.public-fuel-detail-layer .place-details { gap: 8px; }
+.public-fuel-detail-layer .fuel-current-prices[data-graded] > div { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); align-items: center; min-height: 36px; padding-block: 2px; }
+.public-fuel-detail-layer .fuel-current-prices[data-graded] > div:last-child { border-bottom: 0; }
+.public-fuel-detail-layer .fuel-current-prices dt { color: var(--text-secondary); }
+/* 가격은 머리글과 유종별 줄에 있으므로 비교 칸에는 세 지역 등급만 둔다. */
+.public-fuel-detail-layer .fuel-station-position { padding: 14px 12px 12px; border-radius: 12px; background: var(--surface-subtle); }
+.public-fuel-detail-layer .fuel-grade[data-tone="price"] { display: none; }
+.public-fuel-detail-layer .fuel-grade-circle { background: var(--card); }
+.public-fuel-detail-layer .fuel-station-history { border-bottom: 0; }
+.public-fuel-detail-layer .fuel-history-heading h3 { font-weight: 700; }
+/* 가격 분포는 30일 유가 제목 줄 오른쪽의 글자 높이 알약. 누르는 영역은 위아래로 넓혀 44px을 지킨다. */
+.public-fuel-detail-layer .fuel-history-action { display: flex; min-width: 0; margin-left: auto; }
+.public-fuel-detail-layer .fuel-history-action .fuel-grade-open { position: relative; flex: none; height: 24px; min-height: 24px; padding: 0 10px; border-radius: 9999px; font-size: var(--text-xs); line-height: 1; }
+.public-fuel-detail-layer .fuel-history-action .fuel-grade-open::before { content: ""; position: absolute; inset: -11px 0; }
+.public-fuel-detail-layer .fuel-history-action .fuel-grade-open svg { width: 14px; height: 14px; }
+@media (min-width: 1024px) { .public-fuel-detail-layer > .kt-map-detail { align-self: start; } }
+
+/* 공개 유가 버튼 색(팔레트 토큰만 쓴다): 위치는 파랑, 통계는 초록, 지역 이동은 황갈, 나머지 동작은 옅은 파랑. */
+.public-fuel-locate > .public-fuel-locate-button { border-color: var(--brand); background: var(--brand); color: var(--brand-foreground); }
+.public-fuel-locate > .public-fuel-locate-button:hover { background: var(--brand-hover); }
+.public-fuel-surface :is(.fuel-station-center, .public-fuel-center-detail) svg { border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--card)); background: var(--brand-tint); color: var(--brand); }
+.public-fuel-surface :is(.fuel-station-center, .public-fuel-center-detail):hover svg { border-color: var(--brand); background: var(--brand); color: var(--brand-foreground); }
+.public-fuel-disclosure > button,
+.public-fuel-disclosure-actions > button[aria-pressed="false"],
+.public-fuel-surface .fuel-station-scroll > button,
+.public-fuel-surface .public-fuel-filter-trigger,
+.public-fuel-detail-layer .fuel-grade-open,
+.public-fuel-detail-layer [aria-label$="주소와 길찾기"] :is(button[data-variant="outline"], details > summary, details a[class*="border"]) {
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--card)); background: var(--brand-tint); color: var(--brand);
+}
+.public-fuel-disclosure-actions > a { border-color: color-mix(in srgb, var(--success) 45%, var(--card)); background: var(--success-tint); color: var(--success); }
+.public-fuel-disclosure-actions > .public-fuel-region-button { border-color: color-mix(in srgb, var(--warning) 45%, var(--card)); background: var(--warning-tint); color: var(--warning); }
+.public-fuel-disclosure-actions > .public-fuel-region-button svg { color: inherit; }
+.public-fuel-surface .fuel-sigungu-chip:not([data-selected], .fuel-sigungu-clear) { border-color: color-mix(in srgb, var(--brand) 45%, var(--card)); color: var(--brand); }
+.public-fuel-disclosure :is(button, a):hover,
+.public-fuel-surface .fuel-station-scroll > button:hover { border-color: currentColor; }
