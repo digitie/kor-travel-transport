@@ -71,3 +71,15 @@ it("좌표가 없으면 장소 검색 링크를 제공한다", () => {
   const url = new URL(screen.getByRole<HTMLAnchorElement>("link", { name: "Google 지도 검색" }).href);
   expect(url.searchParams.get("query")).toBe("시험 주유소 서울 시험로 10");
 });
+
+it("마이현대는 요청한 화면에서만 장소 링크를 공유창에 보낸다", async () => {
+  const share = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { share });
+  const { rerender } = render(<StationAddressActions station={station} />);
+  fireEvent.click(screen.getByText("길찾기"));
+  expect(screen.queryByRole("button", { name: "마이현대" })).toBeNull();
+  rerender(<StationAddressActions station={station} myHyundai />);
+  fireEvent.click(screen.getByRole("button", { name: "마이현대" }));
+  await screen.findByText("공유창에 위치를 전달했습니다.");
+  expect(share).toHaveBeenCalledWith(expect.objectContaining({ title: station.name, url: expect.stringContaining("https://map.kakao.com/link/map/") }));
+});

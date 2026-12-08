@@ -80,7 +80,7 @@ export function PlaceDetails({ place, showRailTimetable = true, showHeading = tr
   const [distributionTarget, setDistributionTarget] = useState<HTMLElement | null>(null);
   return <div className="place-details grid min-w-0 gap-3 text-sm">
     <PlaceHeading place={place} showHeading={showHeading} certifications={!publicFuel} />
-    {publicFuel && place.kind === "fuel_station" ? <StationAddressActions station={place} /> : null}
+    {publicFuel && place.kind === "fuel_station" ? <StationAddressActions station={place} myHyundai /> : null}
     {publicFuel && place.kind === "fuel_station"
       ? <PublicFuelStationPrices key={place.id} place={place} controls={{ ...publicFuel, distributionTarget }} load={load} />
       : <PlacePrices place={place} />}
