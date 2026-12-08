@@ -136,7 +136,21 @@ export function OverlapPopup({ lngLat, onClose, children }: { lngLat: [number, n
  * 카메라 이동 요청. `id`가 요청의 정체다 — 같은 위치·확대라도 id가 바뀌면 다시 이동한다(손으로 옮긴 뒤
  * 같은 묶음·장소를 다시 누른 경우). 같은 id의 재렌더는 사용자가 옮긴 화면을 되돌리지 않는다.
  */
-export type CameraTarget = { center: [number, number]; zoom?: number; id: string | number };
+export type CameraTarget = {
+  center: [number, number]; zoom?: number; id: string | number;
+  /** 있으면 center와 직전 위치를 함께 담는다. 직전 위치는 화면 안의 현위치(user), 없으면 옮기기 전 지도 중심이다. */
+  withPrevious?: { user?: [number, number] };
+};
+
+/** 직전 위치와 목표가 요약 패널 아래에 함께 보이는 카메라. 지금보다 확대하지는 않는다. */
+function cameraWithPrevious(map: maplibregl.Map, target: [number, number], user?: [number, number]) {
+  const previous = user && map.getBounds().contains(user) ? user : map.getCenter();
+  const stage = map.getContainer().getBoundingClientRect();
+  const summary = map.getContainer().closest(".fuel-map-stage")?.querySelector(".fuel-viewport-summary")?.getBoundingClientRect();
+  const top = Math.min(stage.height * .6, Math.max(0, (summary?.bottom ?? stage.top) - stage.top) + 48);
+  return map.cameraForBounds(new maplibregl.LngLatBounds(target, target).extend(previous),
+    { padding: { top, bottom: 64, left: 56, right: 56 }, maxZoom: map.getZoom() });
+}
 
 /** 지도가 준비된 뒤 첫 요청은 바로 옮기고(초기 카메라), 그 뒤 요청은 부드럽게 옮긴다. */
 export function CameraRequest({ target }: { target: CameraTarget | undefined }) {
@@ -147,6 +161,7 @@ export function CameraRequest({ target }: { target: CameraTarget | undefined }) 
   const lat = target?.center[1];
   const zoom = target?.zoom;
   const id = target?.id;
+  const withPrevious = target?.withPrevious;
   useEffect(() => {
     if (map === null) return;
     const first = firstRef.current;
@@ -155,8 +170,8 @@ export function CameraRequest({ target }: { target: CameraTarget | undefined }) 
     appliedRef.current = id;
     const camera = { center: [lng, lat] as [number, number], zoom: zoom === undefined ? map.getZoom() : Math.min(zoom, map.getMaxZoom()) };
     if (first) map.jumpTo(camera);
-    else map.easeTo(camera);
-  }, [map, lng, lat, zoom, id]);
+    else map.easeTo((withPrevious && cameraWithPrevious(map, camera.center, withPrevious.user)) || camera);
+  }, [map, lng, lat, zoom, id, withPrevious]);
   return null;
 }
 
@@ -216,6 +231,15 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
       try { map.removeControl(control); } catch { /* 지도가 이미 지워졌다 */ }
     };
   }, [map, position]);
+  return null;
+}
+
+/** 지도 출처를 ⓘ 하나로 접은 채 시작한다. MapLibre는 좁은 표시를 처음 한 번 펼치고, 접은 뒤에는 누를 때만 다시 펼친다. */
+export function CollapsedAttribution() {
+  const map = useMap();
+  useEffect(() => {
+    map?.getContainer().querySelector(".maplibregl-ctrl-attrib.maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
+  }, [map]);
   return null;
 }
 

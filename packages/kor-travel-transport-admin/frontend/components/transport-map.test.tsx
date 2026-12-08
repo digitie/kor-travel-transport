@@ -26,7 +26,7 @@ vi.mock("vworld-map-web", async () => {
 });
 const basemapHealth = vi.hoisted(() => ({ value: {} as { basemapFailed?: boolean } }));
 vi.mock("./map-overlays", () => ({
-  MAP_LIST_HINT: " · 목록 보기", vworldApiKey: () => undefined, useVWorldBasemapHealth: () => basemapHealth.value, ZoomButtons: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, MapUnavailable: ({ onMessage }: { onMessage?: (message: string | null) => void }) => {
+  MAP_LIST_HINT: " · 목록 보기", vworldApiKey: () => undefined, useVWorldBasemapHealth: () => basemapHealth.value, ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, MapUnavailable: ({ onMessage }: { onMessage?: (message: string | null) => void }) => {
     useEffect(() => { onMessage?.("지도 키 없음 · 목록 보기"); return () => onMessage?.(null); }, [onMessage]);
     return null;
   }, OverlapPopup: () => null,

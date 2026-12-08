@@ -300,10 +300,10 @@ for (const width of [320, 390, 1440]) {
   });
 }
 
-test.describe("320×568 주유소 중심 이동", () => {
+test.describe("320×568 주유소 위치 이동", () => {
   test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, reducedMotion: "reduce" });
 
-  test("전체 유종 통계를 표시한 지도에서 중심 이동한 마커를 한 번 탭하면 상세가 열린다", async ({ page }) => {
+  test("전체 유종 통계를 표시한 지도에서 이동한 마커를 한 번 탭하면 상세가 열린다", async ({ page }) => {
     await mockFuel(page, { stations: true, statisticsProducts: ["B027", "D047", "B034", "K015", "C004"] });
     await page.route("**/api/public/fuel/nearby", route => route.fulfill({ json: {
       collection: { status: "ready", stale: false },
@@ -314,11 +314,12 @@ test.describe("320×568 주유소 중심 이동", () => {
     await page.goto(`/?longitude=${CENTER.longitude + 0.002}&latitude=${CENTER.latitude}`);
     await expect(summaryOf(page).locator(".public-fuel-summary-product")).toHaveCount(5);
 
-    const centerAction = page.getByRole("button", { name: `${station.name} 지도 중심으로 이동`, exact: true });
+    const centerAction = page.getByRole("button", { name: `${station.name} 지도 위치로 이동`, exact: true });
     const centeredRanking = page.waitForResponse(response => {
       if (!response.url().endsWith("/api/public/fuel/nearby")) return false;
+      // 직전 위치(경도 +0.002)와 주유소를 함께 담으므로 중심은 둘 사이다.
       const query = response.request().postDataJSON();
-      return Math.abs(query.longitude - CENTER.longitude) < 0.000001 && Math.abs(query.latitude - CENTER.latitude) < 0.000001;
+      return Math.abs(query.longitude - CENTER.longitude - 0.001) < 0.0001;
     });
     await Promise.all([centeredRanking, centerAction.tap()]);
 
@@ -332,7 +333,7 @@ test.describe("320×568 주유소 중심 이동", () => {
       const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
       return { x, y, receivesPointer: node.contains(document.elementFromPoint(x, y)) };
     });
-    expect(point.receivesPointer, "중심 마커의 중앙이 통계 패널에 가려지지 않아야 합니다").toBe(true);
+    expect(point.receivesPointer, "이동한 마커의 중앙이 통계 패널에 가려지지 않아야 합니다").toBe(true);
     await page.touchscreen.tap(point.x, point.y);
     await expect(detail.getByRole("heading", { name: station.name, exact: true })).toBeVisible();
   });

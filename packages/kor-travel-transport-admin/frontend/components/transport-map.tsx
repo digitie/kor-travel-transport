@@ -16,7 +16,7 @@ import type { FuelAreaChoice } from "@/components/public-fuel-controls";
 import type { FuelCenterSigungu, FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { cn } from "@/lib/utils";
-import { CameraRequest, ClusterBubble, MAP_LIST_HINT, MapMarkerButton, MapUnavailable, MarkerBadge, OverlapPopup, useVWorldBasemapHealth, ZoomButtons, type CameraTarget } from "./map-overlays";
+import { CameraRequest, ClusterBubble, MAP_LIST_HINT, MapMarkerButton, MapUnavailable, MarkerBadge, OverlapPopup, useVWorldBasemapHealth, CollapsedAttribution, ZoomButtons, type CameraTarget } from "./map-overlays";
 import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { FuelCertificationMarks } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";
@@ -47,6 +47,8 @@ function FuelRegionLabel({ label, prices, products = FUEL_PRODUCTS, showProductN
 }
 type PublicFuelControls = {
   priceOrder?: boolean;
+  /** 지도에 점으로 보이는 현위치. 주유소로 이동할 때 함께 담는다. */
+  userPosition?: [number, number];
   products: string[];
   onProductsChange: (products: string[]) => void;
   refreshEnabled?: boolean;
@@ -173,7 +175,7 @@ function keepCoveredControlVisible(event: React.FocusEvent<HTMLElement>, panel: 
 
 export function TransportMap(props: TransportMapProps) {
   const { mode = "all", load = transportGet, publicFuel, toolbar, mapOnly = false } = props;
-  const map = useTransportMap({ ...props, fuelProducts: publicFuel?.products, fuelFilterQuery: publicFuel?.filterQuery });
+  const map = useTransportMap({ ...props, fuelProducts: publicFuel?.products, fuelFilterQuery: publicFuel?.filterQuery, userPosition: publicFuel?.userPosition });
   const actions = useFuelMapActions(publicFuel, map);
   const rankingProduct = useFuelRankingProduct(map.products);
   function inspector(panelView: "map" | "list") {
@@ -218,6 +220,7 @@ function TransportMapTabs({ map, options, mode, load, fuelSummary, inspector }: 
     <TabsContent className="min-h-0" value="map">
       <MapStage className={mode === "fuel" ? "fuel-map-stage" : undefined} summary={summary} detail={inspector?.("map")}>
         <TransportMapCanvas {...map} layers={options.layers} fuelOnly={mode === "fuel"} publicFuel={Boolean(publicFuel)} />
+        {publicFuel?.mapTools && <div className="public-fuel-locate">{publicFuel.mapTools.locationButton}</div>}
       </MapStage>
     </TabsContent>
     {!mapOnly && <TabsContent className="min-h-0 data-[state=inactive]:hidden" value="list" forceMount>
@@ -447,7 +450,7 @@ function onlyRailStations(items: Place[]) {
 }
 
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
-function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", details, onCloseDetails, focusRevision = 0, detailKey, view: controlledView, onViewChange, load = transportGet, fuelProducts, fuelFilterQuery = "" }: { places?: Place[]; selectedPlace?: Place | null; onSelectPlace?: (place: Place) => void; mode?: "all" | "transport" | "fuel"; details?: ReactNode; detailTitle?: ReactNode; onCloseDetails?: () => void; focusRevision?: number; layers?: ReactNode; detailKey?: string; mapFeatureCount?: number; listFeatureCount?: number; listCount?: number; listContent?: ReactNode; listPlaces?: boolean; toolbar?: ReactNode; feedback?: ReactNode; filterSummary?: string; view?: "map" | "list"; onViewChange?: (view: "map" | "list") => void; load?: typeof transportGet; fuelProducts?: string[]; fuelFilterQuery?: string }) {
+function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", details, onCloseDetails, focusRevision = 0, detailKey, view: controlledView, onViewChange, load = transportGet, fuelProducts, fuelFilterQuery = "", userPosition }: { userPosition?: [number, number]; places?: Place[]; selectedPlace?: Place | null; onSelectPlace?: (place: Place) => void; mode?: "all" | "transport" | "fuel"; details?: ReactNode; detailTitle?: ReactNode; onCloseDetails?: () => void; focusRevision?: number; layers?: ReactNode; detailKey?: string; mapFeatureCount?: number; listFeatureCount?: number; listCount?: number; listContent?: ReactNode; listPlaces?: boolean; toolbar?: ReactNode; feedback?: ReactNode; filterSummary?: string; view?: "map" | "list"; onViewChange?: (view: "map" | "list") => void; load?: typeof transportGet; fuelProducts?: string[]; fuelFilterQuery?: string }) {
   const controlId = useId();
   const embedded = places !== undefined;
   const allowedKinds = mode === "fuel" ? ["fuel_station"] as PlaceKind[] : mode === "transport" ? TRANSPORT_KINDS : KINDS;
@@ -569,7 +572,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     setClusterPlaces([]);
     setStationCentered(true);
     setSelected(place);
-    setCameraTarget({ center: [place.longitude, place.latitude] });
+    setCameraTarget({ center: [place.longitude, place.latitude], withPrevious: { user: userPosition } });
     setCameraRequest(value => value + 1);
     requestAnimationFrame(focusMapControl);
   }
@@ -916,7 +919,7 @@ function useFuelRegionCards({ fuelRegions, mapContainer, view, serverClustered, 
           width: label.offsetWidth, height: label.offsetHeight }];
       });
       if (cards.some(card => !card.width || !card.height)) return;
-      const controls = root.closest(".fuel-map-stage")?.querySelectorAll<HTMLElement>(".fuel-viewport-summary, .maplibregl-ctrl-top-right, .maplibregl-ctrl-bottom-right") ?? [];
+      const controls = root.closest(".fuel-map-stage")?.querySelectorAll<HTMLElement>(".fuel-viewport-summary, .maplibregl-ctrl-top-right, .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-scale, .public-fuel-locate") ?? [];
       const reserved = [...controls].map(control => {
         const rect = control.getBoundingClientRect();
         return { left: rect.left - bounds.left, top: rect.top - bounds.top, width: rect.width, height: rect.height };
@@ -957,8 +960,8 @@ function initialMapCamera(embedded: boolean): { camera?: MapCamera; viewport: Vi
 
 function FuelCenterDetailButton({ place, publicFuel, onClick }: { place: Place; publicFuel?: PublicFuelPriceControls; onClick: () => void }) {
   if (!publicFuel || !hasCoordinates(place)) return null;
-  return <Button type="button" variant="outline" className="public-fuel-center-detail" onClick={onClick}>
-    <MapPin aria-hidden="true" />지도 중심으로 이동
+  return <Button type="button" variant="outline" size="icon" className="public-fuel-center-detail" aria-label="지도 위치로 이동" title="지도 위치로 이동" onClick={onClick}>
+    <MapPin aria-hidden="true" />
   </Button>;
 }
 
@@ -1023,6 +1026,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
         unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }} transformRequest={basemap.transformRequest}
         onError={basemap.onError} onIdle={basemap.onIdle} onLoad={moved} onMoveEnd={(event) => moved(event.target)}>
         <ZoomButtons position={publicFuel ? "bottom-right" : "top-right"} />
+        {publicFuel && <CollapsedAttribution />}
         <CameraRequest target={camera} />
         {layers}
         {serverClustered && regionMarkers.map(r => <MapMarkerButton key={r.region_key} lngLat={[r.longitude, r.latitude]} passThrough

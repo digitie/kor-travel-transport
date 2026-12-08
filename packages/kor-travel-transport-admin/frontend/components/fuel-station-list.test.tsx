@@ -79,7 +79,7 @@ it.each([true, false])("centers an addressless station independently of its deta
   await tick();
 
   const detail = row(7)!;
-  const center = screen.getByRole("button", { name: "주유소 7 지도 중심으로 이동" });
+  const center = screen.getByRole("button", { name: "주유소 7 지도 위치로 이동" });
   expect(detail.dataset.placeKey).toBe("fuel_station:7");
   expect(detail.nextElementSibling).toBe(center);
   expect(center.tagName).toBe("BUTTON");
@@ -104,7 +104,7 @@ it("keeps detail available without a center action for invalid ranked or marker 
   await tick();
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
   expect(row(1)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /지도 중심으로 이동$/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /지도 위치로 이동$/ })).toBeNull();
 
   const items: Place[] = invalid.stations.map((station, index) => ({
     kind: "fuel_station", source: "opinet_browser", id: Number(station.station_key), name: station.name,
@@ -114,7 +114,7 @@ it("keeps detail available without a center action for invalid ranked or marker 
   rerender(<ListHarness {...props} sorted={false} items={items} />);
   expect(row(1)).toBeTruthy();
   expect(row(2)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /지도 중심으로 이동$/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /지도 위치로 이동$/ })).toBeNull();
 });
 
 it("waits for the map, aborts the old viewport and refreshes when sorting is re-enabled", async () => {

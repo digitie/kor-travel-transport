@@ -1,8 +1,21 @@
-.public-fuel-summary-header > .public-fuel-locate-button {
-  grid-area: 1 / 1;
-  width: 44px;
-  height: 44px;
+/* 현재 위치는 지도 왼쪽 아래. 지도 마커(최대 6)보다 위, 요약(9)보다 아래다. */
+.public-fuel-locate {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left));
+  bottom: 10px;
+  z-index: 7;
 }
+.public-fuel-locate > .public-fuel-locate-button { width: 44px; height: 44px; background: var(--card); box-shadow: var(--shadow-map); }
+
+/* 축척은 오른쪽 아래 ⓘ의 왼쪽 같은 줄. 출처를 펼치면 그 위로 비킨다. */
+.public-fuel-surface .maplibregl-ctrl-bottom-right > .maplibregl-ctrl-scale {
+  position: absolute;
+  right: 42px;
+  bottom: 10px;
+  margin: 0;
+  white-space: nowrap;
+}
+.public-fuel-surface .maplibregl-ctrl-bottom-right:has(> .maplibregl-compact-show) > .maplibregl-ctrl-scale { bottom: 42px; }
 
 .public-fuel-summary-header > .public-fuel-location-status {
   grid-column: 1 / -1;
@@ -20,33 +33,11 @@
   min-height: 44px;
 }
 
-.public-fuel-disclosure {
-  position: fixed;
-  top: max(12px, env(safe-area-inset-top));
-  right: max(8px, env(safe-area-inset-right));
-  z-index: 1;
-  display: grid;
-  justify-items: end;
-  gap: 4px;
-  pointer-events: none;
-}
-
-.public-fuel-disclosure :is(button, a) {
-  width: 44px;
-  height: 44px;
-  pointer-events: auto;
-}
-
-.public-fuel-disclosure-actions:not([hidden]) {
-  display: flex;
-  gap: 4px;
-}
-
-@media (max-width: 640px) {
-  .public-fuel-disclosure-actions {
-    flex-direction: column;
-  }
-}
+/* 지도 도구는 요약 맨 위 줄의 왼쪽 첫 버튼. 펼치면 그 아래 한 줄에 동작을 놓는다. */
+.public-fuel-disclosure { display: contents; }
+.public-fuel-disclosure > button { grid-area: 1 / 1; }
+.public-fuel-disclosure :is(button, a) { width: 44px; height: 44px; }
+.public-fuel-disclosure-actions:not([hidden]) { grid-column: 1 / -1; grid-row: 2; display: flex; gap: 6px; }
 
 .public-fuel-surface .transport-map-canvas .maplibregl-ctrl-group > :is(.maplibregl-ctrl-zoom-in, .maplibregl-ctrl-zoom-out) {
   width: 22px;
@@ -59,4 +50,9 @@
   background-size: 16px 16px;
 }
 
-.public-fuel-center-detail { min-height: 44px; }
+/* 주유소 상세의 위치 이동은 머리글 닫기(x) 오른쪽의 아이콘. 패널 기준으로 놓고 머리글에 그 자리를 비운다. */
+.public-fuel-detail-layer > .kt-map-detail { position: relative; }
+.public-fuel-detail-layer .public-fuel-center-detail { position: absolute; top: 6px; right: 6px; z-index: 1; width: 44px; height: 44px; }
+.public-fuel-detail-layer > .kt-map-detail:has(.public-fuel-center-detail) > .kt-map-detail-header { padding-right: 54px; }
+/* 본문 글자가 패널 테두리에 붙지 않게 한다. */
+.public-fuel-detail-layer .kt-map-detail-body { padding-inline: 12px; }

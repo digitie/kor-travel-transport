@@ -80,7 +80,7 @@ function StationCenterButton({ station, onClick }: {
   onClick: () => void;
 }) {
   if (!hasCoordinates(station)) return null;
-  const label = `${station.name} 지도 중심으로 이동`;
+  const label = `${station.name} 지도 위치로 이동`;
   return <Button type="button" variant="outline" size="icon" className="fuel-station-center"
     aria-label={label} title={label} onClick={onClick}><Crosshair aria-hidden="true" /></Button>;
 }

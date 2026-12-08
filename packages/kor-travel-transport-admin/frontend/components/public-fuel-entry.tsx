@@ -2,7 +2,7 @@
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { PublicFuelStation } from "@/components/public-fuel-station";
-/** 지도를 받기 전에도 빈 화면 대신 조회 중임을 알린다. */
+/** 서버가 나눠 보낸 지도가 화면에 나타나기 전까지 빈 화면 대신 보인다. */
 export function PublicFuelLoading(){
  return <main className="public-fuel-surface public-fuel-loading" aria-busy="true"><p role="status">화면을 불러오는 중…</p></main>;
 }

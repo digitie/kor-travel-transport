@@ -238,15 +238,14 @@ function PublicFuelSummaryHeader({
 }) {
   const { products, onProductsChange, filters, onFiltersChange, onOpenRegion, linkedProduct } = controls;
   return <header className="public-fuel-summary-header">
-    {controls.mapTools?.locationButton}
+    <PublicFuelMapDisclosure tools={controls.mapTools} triggerRef={toolsButton}
+      onOpenRegion={onOpenRegion && (opener => onOpenRegion(region ?? undefined, opener))} />
     <div className="public-fuel-summary-products">
       <PublicFuelFilterMenu products={products} onProductsChange={onProductsChange} filters={filters} onFiltersChange={onFiltersChange} linked={linkedProduct} />
     </div>
     <PublicFuelPriceButton state={priceState} lastRefreshedAt={lastRefreshedAt} onRefresh={controls.onRefresh}
       refreshing={controls.refreshing} blocked={controls.refreshBlocked} />
     {controls.mapTools?.locationStatus}
-    <PublicFuelMapDisclosure tools={controls.mapTools} triggerRef={toolsButton}
-      onOpenRegion={onOpenRegion && (opener => onOpenRegion(region ?? undefined, opener))} />
   </header>;
 }
 
