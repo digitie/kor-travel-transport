@@ -106,6 +106,15 @@ def test_empty_incident_set_has_its_own_code():
     assert detail["successful_data_preserved"] is True
 
 
+def test_traffic_flow_shrink_has_its_own_code():
+    detail = _collection_failure_metadata({
+        "collection_run_id": 22, "status": "partial_success", "incident_snapshot_count": 200,
+        "errors": ["krex_traffic_flow: flow set shrank to 1 rows from 8356 after one re-fetch; keeping last successful set"],
+    }, "highway")
+    assert detail["error_code"] == "TRAFFIC_FLOW_SHRANK"
+    assert detail["successful_data_preserved"] is True
+
+
 def test_isolated_rows_are_a_partial_outcome_with_counts_not_a_failure():
     from app.dagster.definitions import _collection_output_metadata
     message = "krex_traffic_flow: isolated invalid rows (received_rows=8251, parsed_rows=8249, invalid_rows=2)"

@@ -1808,6 +1808,22 @@ def test_traffic_shrink_guard_releases_after_long_failure(client):
     client.portal.call(run)
 
 
+def test_first_complete_empty_flow_without_baseline_is_still_confirmed(client):
+    service = client.app.state.transport_collection_service
+    provider = FakeTransportProvider()
+    provider.enabled_sources = (TRAFFIC_SOURCE,)
+    provider.collect_highway = AsyncMock(return_value=HighwayPayload(
+        traffic=(), incidents=None, complete_sources=(TRAFFIC_SOURCE,)))
+    service.provider = provider
+
+    async def run():
+        async with client.app.state.session_factory() as session:
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+        assert provider.collect_highway.await_count == 2
+
+    client.portal.call(run)
+
+
 def test_highway_first_empty_without_complete_evidence_is_not_success(client):
     service = client.app.state.transport_collection_service
     provider = FakeTransportProvider()
