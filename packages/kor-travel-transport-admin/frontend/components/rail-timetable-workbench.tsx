@@ -14,7 +14,7 @@ export function RailTimetableWorkbench(props: WorkbenchProps) {
   const state = useRailWorkbench(props);
   const { mode, departureName, initialStationIntent, initialView } = props;
   return <div className="rail-timetable-page">
-    <nav className="rail-timetable-nav" aria-label="시간표 종류"><Link className="button secondary" aria-current={mode === "general" ? "page" : undefined} href="/rail/timetable?mode=general">철도</Link><Link className="button secondary" aria-current={mode === "metro" ? "page" : undefined} href="/rail/timetable?mode=metro">도시철도</Link><Link className="inline-link" href={mode === "general" ? "/rail" : "/rail/metro"}>역 지도</Link></nav>
+    <nav className="rail-timetable-nav" aria-label="시간표 종류"><span className="ktt-segmented"><Link aria-current={mode === "general" ? "page" : undefined} href="/rail/timetable?mode=general">철도</Link><Link aria-current={mode === "metro" ? "page" : undefined} href="/rail/timetable?mode=metro">도시철도</Link></span><Link className="inline-link text-sm font-medium" href={mode === "general" ? "/rail" : "/rail/metro"}>역 지도</Link></nav>
     {mode === "general" ? <GeneralRailJourney key={JSON.stringify(initialStationIntent ?? departureName)} initialDepartureName={departureName} initialStationIntent={initialStationIntent} /> : <MetroWorkbench state={state} initialView={initialView} />}
   </div>;
 }

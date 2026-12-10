@@ -43,7 +43,7 @@ export function GeneralRailJourney({ initialDepartureName = "", initialStationIn
 
 function GeneralRailGuideToggle({ state }: { state: JourneyState }) {
   const { guideOpen, setGuideOpen, requestStation } = state;
-  return <><Button variant="outline" aria-expanded={guideOpen} onClick={() => setGuideOpen(value => !value)}>지도에서 역 선택</Button>{guideOpen ? <GeneralRailGuide onStationIntent={requestStation} /> : null}</>;
+  return <><Button variant="outline" className="w-fit justify-self-start" aria-expanded={guideOpen} onClick={() => setGuideOpen(value => !value)}>지도에서 역 선택</Button>{guideOpen ? <GeneralRailGuide onStationIntent={requestStation} /> : null}</>;
 }
 
 function GeneralRailReference({ state }: { state: JourneyState }) {
@@ -75,7 +75,7 @@ function GeneralRailResults({ state }: { state: JourneyState }) {
   const { loading, current, view, setView, futureOnly, setFutureOnly, trips } = state;
   return <>
     {loading ? <p role="status" className="text-sm text-text-secondary">시간표를 조회하는 중입니다…</p> : current?.error ? <Alert variant="destructive"><AlertDescription>{current.error}</AlertDescription></Alert> : null}
-    <div className="metro-timetable-actions flex flex-wrap gap-2"><Button variant={view === "all" ? "default" : "outline"} aria-pressed={view === "all"} onClick={() => setView("all")}>전체 시간표</Button><Button variant={view === "ends" ? "default" : "outline"} aria-pressed={view === "ends"} onClick={() => setView("ends")}>첫차·막차</Button></div>
+    <div className="metro-timetable-actions"><Button variant="ghost" aria-pressed={view === "all"} onClick={() => setView("all")}>전체 시간표</Button><Button variant="ghost" aria-pressed={view === "ends"} onClick={() => setView("ends")}>첫차·막차</Button></div>
     {view === "all" ? <label className="inline-checkbox flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={futureOnly} onChange={event => setFutureOnly(event.target.checked)} />지금 이후만</label> : null}
     {trips ? <GeneralRailTripList state={state} trips={trips} /> : !loading ? <p className="text-sm text-text-secondary">출발·도착역을 선택해 시간표를 조회하세요.</p> : null}
   </>;
