@@ -44,6 +44,7 @@ from app.models import (
     FuelPriceSnapshot,
     FuelStation,
     HighwayIncidentSnapshot,
+    HighwayTrafficCurrentState,
     HighwayTrafficSnapshot,
     RawApiResponse,
     TransportCollectionState,
@@ -848,7 +849,10 @@ class TransportCollectionService:
                     # 재호출할 이유가 없다. 완결성 정보가 없는 legacy 응답만 재확인한다.
                     for source in highway_sources:
                         # 돌발은 완결 증거가 있어도 직전 성공 건수와 비교한다(0건·급감은 상류 이상, INCIDENT-EMPTY-SET-20261124).
-                        if source not in highway_result.complete_sources or source == INCIDENT_SOURCE:
+                        # 소통도 완결 증거와 상관없이 직전 성공 건수와 비교한다(KREX가 0405 전체 목록을 1~3행·count 일치로
+                        # 돌려준 구간이 있었다, 2026-12-10 — 완결로 받으면 current 집합이 1행으로 줄었다).
+                        if (source not in highway_result.complete_sources
+                                or source in (INCIDENT_SOURCE, TRAFFIC_SOURCE)):
                             highway_baselines[source] = await self._highway_success_count(session, source)
                     if highway_baselines:
                         await session.commit()  # 재확인 HTTP 동안 DB 연결을 잡지 않는다.
@@ -1187,6 +1191,15 @@ class TransportCollectionService:
         return highway_scope_key(self.settings, source)
 
     async def _highway_success_count(self, session: AsyncSession, source: str) -> int | None:
+        if source == TRAFFIC_SOURCE:
+            # 소통은 마지막으로 받아들인 current 집합의 구성원 수가 기준이다. 4MB 원본 JSON을 매 주기 풀지 않고,
+            # 거부한 급감 응답이 다음 기준이 되지 않는다(원본은 받은 그대로 남을 수 있다).
+            member_count = await session.scalar(select(HighwayTrafficCurrentState.member_count).where(
+                HighwayTrafficCurrentState.source == source,
+                HighwayTrafficCurrentState.scope_key == self._highway_scope_key(source),
+            ))
+            if isinstance(member_count, int) and member_count > 0:
+                return member_count
         latest = (select(RawApiResponse.body_text).where(
             RawApiResponse.source == source, RawApiResponse.status_code == 200,
             RawApiResponse.parse_status == "received",
@@ -1262,7 +1275,8 @@ class TransportCollectionService:
         suspicious = tuple(source for source in sources
                            if self._transient_parse_error(getattr(payload, fields[source]))
                            or self._empty_incident_set(source, getattr(payload, fields[source]))
-                           or (source == INCIDENT_SOURCE and isinstance(getattr(payload, fields[source]), tuple)
+                           or (source in (INCIDENT_SOURCE, TRAFFIC_SOURCE)
+                               and isinstance(getattr(payload, fields[source]), tuple)
                                and self._highway_result_suspicious(
                                    getattr(payload, fields[source]), baselines.get(source)))
                            or (source not in payload.complete_sources
@@ -1301,11 +1315,18 @@ class TransportCollectionService:
                 confirmed = (isinstance(first, tuple) and not isinstance(retried, Exception)
                              and source in payload.complete_sources
                              and source in retried.complete_sources and len(first) == len(result)
-                             and not self._empty_incident_set(source, result))
+                             and not self._empty_incident_set(source, result)
+                             # 소통 VDS 망은 한 주기에 대부분 사라지지 않는다. KREX는 같은 1행 응답을 45분간 반복했다.
+                             and source != TRAFFIC_SOURCE)
                 if self._empty_incident_set(source, result):
                     # 완결 증거가 두 번 있어도 받지 않는다. 문구를 따로 두어 빈도를 셀 수 있게 한다.
                     result = ValueError(
                         f"{source}: empty incident set after one re-fetch (complete={source in payload.complete_sources}); "
+                        "keeping last successful set"
+                    )
+                elif not recovered and source == TRAFFIC_SOURCE:
+                    result = ValueError(
+                        f"{source}: flow set shrank to {len(result)} rows from {baselines.get(source)} after one re-fetch; "
                         "keeping last successful set"
                     )
                 elif not recovered and not confirmed:

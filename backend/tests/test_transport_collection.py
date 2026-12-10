@@ -1735,6 +1735,45 @@ def test_highway_empty_or_reduced_response_is_reconfirmed_before_success(
     client.portal.call(run)
 
 
+@pytest.mark.parametrize("retry_size,status", [(1, "failed"), (40, "success")])
+def test_complete_flow_set_that_collapses_keeps_the_current_set(client, retry_size, status):
+    """2026-12-10 KREX: 0405 전체 목록이 count 일치 1행으로 45분간 왔다. 완결이라도 받지 않고 current 집합을 지킨다."""
+    from app.models import HighwayTrafficCurrent, HighwayTrafficCurrentState
+
+    service = client.app.state.transport_collection_service
+    service.settings.transport_map_current_enabled = True
+    provider = FakeTransportProvider()
+    provider.enabled_sources = (TRAFFIC_SOURCE,)
+    service.provider = provider
+
+    async def run():
+        template = (await FakeTransportProvider().collect_highway()).traffic[0]
+        flows = tuple(template.model_copy(update={"conzone_id": f"Z{index:03d}"}) for index in range(40))
+        full = HighwayPayload(traffic=flows, incidents=None, complete_sources=(TRAFFIC_SOURCE,))
+        collapsed = replace(full, traffic=flows[:1])
+        provider.collect_highway = AsyncMock(side_effect=[full, collapsed, replace(full, traffic=flows[:retry_size])])
+        async with client.app.state.session_factory() as session:
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+            state = await session.scalar(select(TransportCollectionState).where(
+                TransportCollectionState.source == TRAFFIC_SOURCE))
+            state.next_due_at = now_utc() - timedelta(seconds=1)
+            await session.commit()
+            second = await service.collect(session, scope="highway")
+            assert second["status"] == status
+            await session.refresh(state)
+            members = await session.scalar(select(func.count()).select_from(HighwayTrafficCurrent))
+            current = await session.scalar(select(HighwayTrafficCurrentState.member_count))
+            assert members == current == 40
+            if status == "failed":
+                assert "flow set shrank to 1 rows from 40" in state.last_error
+            else:
+                assert state.last_error is None
+        assert provider.collect_highway.await_count == 3
+        assert provider.collect_highway.await_args.kwargs["sources"] == (TRAFFIC_SOURCE,)
+
+    client.portal.call(run)
+
+
 def test_highway_first_empty_without_complete_evidence_is_not_success(client):
     service = client.app.state.transport_collection_service
     provider = FakeTransportProvider()
