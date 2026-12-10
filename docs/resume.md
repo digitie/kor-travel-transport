@@ -1,3 +1,7 @@
+## 2026-12-10 고속도로 소통 집합 급감 방어
+
+KREX 0405가 count 일치 1~3행 응답을 내면 current 소통 집합을 지우지 않고 실패로 남긴다(`claude/krex-flow-shrink-guard`). 배포는 backend·dagster code server 재빌드, 마이그레이션 없음. 소통이 6시간 넘게 실패하면 기준 비교를 끄므로 실제 집합 감소는 스스로 풀린다. 배포 후 수집 상태에서 `flow set shrank` 실패 빈도를 본다.
+
 ## 2026-12-09 공개 주유소 상세 재배치
 
 운영 반영 대상은 backend와 fuel-web이다. DB 마이그레이션은 없다. 내용은 [journal 2026-12-09](journal.md).

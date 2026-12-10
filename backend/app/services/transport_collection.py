@@ -85,6 +85,10 @@ TRANSPORT_TRIGGER_PREFIX = "transport_"
 HIGHWAY_FETCH_TIMEOUT_SECONDS = 120
 # 직전 동일 scope 성공 집합의 25% 미만은 완결 증거를 재확인한다.
 HIGHWAY_ABNORMAL_DROP_FACTOR = 4
+# 소통 급감 거부의 탈출구: 소통이 이 시간 넘게 성공하지 못했으면 직전 기준과 비교하지 않는다(빈 응답만 거부).
+# 실제로 줄어든 집합(VDS 철거·좁은 필터의 구간 감소)이 영구 실패로 갇히지 않게 한다. 2026-12-10 KREX의 1~3행 응답은
+# 최장 약 2시간이었다.
+TRAFFIC_SHRINK_GUARD_MAX_STALE = timedelta(hours=6)
 #: 실시간 소통(0405) 응답에서 격리하고 유효 행만 저장할 수 있는 무효 행의 최대 비율.
 #: 무효 행은 제공기관의 행 단위 계약 위반(예: 2026-11-09~15 방향 코드 결측)이고 같은 응답을 다시 받아도
 #: 같다(재호출하지 않는다). 전국 약 8,251행(2026-11-24 운영) 중 몇 행 때문에 나머지 전체를 버리면 5분 소통이
@@ -1192,6 +1196,10 @@ class TransportCollectionService:
 
     async def _highway_success_count(self, session: AsyncSession, source: str) -> int | None:
         if source == TRAFFIC_SOURCE:
+            last_success = await session.scalar(select(TransportCollectionState.last_success_at).where(
+                TransportCollectionState.source == source))
+            if last_success is not None and now_utc() - serialize_utc(last_success) > TRAFFIC_SHRINK_GUARD_MAX_STALE:
+                return None
             # 소통은 마지막으로 받아들인 current 집합의 구성원 수가 기준이다. 4MB 원본 JSON을 매 주기 풀지 않고,
             # 거부한 급감 응답이 다음 기준이 되지 않는다(원본은 받은 그대로 남을 수 있다).
             member_count = await session.scalar(select(HighwayTrafficCurrentState.member_count).where(
