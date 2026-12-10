@@ -1345,9 +1345,9 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.1,<8.0" },
     { name = "python-datagokr-api", git = "https://github.com/digitie/python-datagokr-api?rev=18864a3aa3314bcd4cbefb6fabcd589c5847f750" },
     { name = "python-kasi-api", git = "https://github.com/digitie/python-kasi-api?rev=132ff7c26a924d04bf762f2141c0e236b3c55b87" },
-    { name = "python-krairport-api", git = "https://github.com/digitie/python-krairport-api?rev=debdd6412399c05ad7afe4d8e4292b4a3c4062c6" },
+    { name = "python-krairport-api", git = "https://github.com/digitie/python-krairport-api?rev=3c371d3cc2fb9c7f5c209611d63de32fe382bd54" },
     { name = "python-krex-api", git = "https://github.com/digitie/python-krex-api?rev=c5b31609006bdd96fba7e84fdd5abf39dca41957" },
-    { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=2002cb710a6fea2d8c0c89396798ec11c06e199d" },
+    { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=e6765c201ed9a38bcd48475f051497608dae492a" },
     { name = "python-krits-api", git = "https://github.com/digitie/python-krits-api?rev=417e3d5dc1a897f770e9c832eb39d8ff9c40e92a" },
     { name = "python-multipart", specifier = ">=0.0.32,<1.0" },
     { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=f7b7c3f994ac6e44e6af5f10d66d2e8fc4883d95" },
@@ -2282,7 +2282,7 @@ dependencies = [
 [[package]]
 name = "python-krairport-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-krairport-api?rev=debdd6412399c05ad7afe4d8e4292b4a3c4062c6#debdd6412399c05ad7afe4d8e4292b4a3c4062c6" }
+source = { git = "https://github.com/digitie/python-krairport-api?rev=3c371d3cc2fb9c7f5c209611d63de32fe382bd54#3c371d3cc2fb9c7f5c209611d63de32fe382bd54" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
@@ -2301,7 +2301,7 @@ dependencies = [
 [[package]]
 name = "python-kric-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-kric-api?rev=2002cb710a6fea2d8c0c89396798ec11c06e199d#2002cb710a6fea2d8c0c89396798ec11c06e199d" }
+source = { git = "https://github.com/digitie/python-kric-api?rev=e6765c201ed9a38bcd48475f051497608dae492a#e6765c201ed9a38bcd48475f051497608dae492a" }
 dependencies = [
     { name = "boto3" },
     { name = "httpx" },

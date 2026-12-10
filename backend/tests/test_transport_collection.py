@@ -1735,6 +1735,124 @@ def test_highway_empty_or_reduced_response_is_reconfirmed_before_success(
     client.portal.call(run)
 
 
+@pytest.mark.parametrize("retry_size,status", [(1, "failed"), (40, "success")])
+def test_complete_flow_set_that_collapses_keeps_the_current_set(client, retry_size, status):
+    """2026-12-10 KREX: 0405 전체 목록이 count 일치 1행으로 45분간 왔다. 완결이라도 받지 않고 current 집합을 지킨다."""
+    from app.models import HighwayTrafficCurrent, HighwayTrafficCurrentState
+
+    service = client.app.state.transport_collection_service
+    service.settings.transport_map_current_enabled = True
+    provider = FakeTransportProvider()
+    provider.enabled_sources = (TRAFFIC_SOURCE,)
+    service.provider = provider
+
+    async def run():
+        template = (await FakeTransportProvider().collect_highway()).traffic[0]
+        flows = tuple(template.model_copy(update={"conzone_id": f"Z{index:03d}"}) for index in range(40))
+        full = HighwayPayload(traffic=flows, incidents=None, complete_sources=(TRAFFIC_SOURCE,))
+        collapsed = replace(full, traffic=flows[:1])
+        provider.collect_highway = AsyncMock(side_effect=[full, collapsed, replace(full, traffic=flows[:retry_size])])
+        async with client.app.state.session_factory() as session:
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+            state = await session.scalar(select(TransportCollectionState).where(
+                TransportCollectionState.source == TRAFFIC_SOURCE))
+            state.next_due_at = now_utc() - timedelta(seconds=1)
+            await session.commit()
+            second = await service.collect(session, scope="highway")
+            assert second["status"] == status
+            await session.refresh(state)
+            members = await session.scalar(select(func.count()).select_from(HighwayTrafficCurrent))
+            current = await session.scalar(select(HighwayTrafficCurrentState.member_count))
+            assert members == current == 40
+            if status == "failed":
+                assert "flow set shrank to 1 rows from 40" in state.last_error
+            else:
+                assert state.last_error is None
+        assert provider.collect_highway.await_count == 3
+        assert provider.collect_highway.await_args.kwargs["sources"] == (TRAFFIC_SOURCE,)
+
+    client.portal.call(run)
+
+
+def test_traffic_shrink_guard_releases_after_long_failure(client):
+    """실제로 줄어든 집합이 영구 실패로 갇히지 않는다: 소통이 6시간 넘게 성공하지 못했으면 작은 완결 집합을 받는다."""
+    from app.models import HighwayTrafficCurrentState
+
+    service = client.app.state.transport_collection_service
+    service.settings.transport_map_current_enabled = True
+    provider = FakeTransportProvider()
+    provider.enabled_sources = (TRAFFIC_SOURCE,)
+    service.provider = provider
+
+    async def run():
+        template = (await FakeTransportProvider().collect_highway()).traffic[0]
+        flows = tuple(template.model_copy(update={"conzone_id": f"Z{index:03d}"}) for index in range(40))
+        full = HighwayPayload(traffic=flows, incidents=None, complete_sources=(TRAFFIC_SOURCE,))
+        small = replace(full, traffic=flows[:5])
+        provider.collect_highway = AsyncMock(side_effect=[full, small, small, small, small])
+        async with client.app.state.session_factory() as session:
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+            state = await session.scalar(select(TransportCollectionState).where(
+                TransportCollectionState.source == TRAFFIC_SOURCE))
+            state.next_due_at = now_utc() - timedelta(seconds=1)
+            await session.commit()
+            assert (await service.collect(session, scope="highway"))["status"] == "failed"
+            await session.refresh(state)
+            state.last_success_at = now_utc() - timedelta(hours=7)
+            state.next_due_at = now_utc() - timedelta(seconds=1)
+            await session.commit()
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+            assert await session.scalar(select(HighwayTrafficCurrentState.member_count)) == 5
+        assert provider.collect_highway.await_count == 5  # 탈출구에서도 급감은 한 번 재조회해 같은 건수를 확인한다.
+
+    client.portal.call(run)
+
+
+def test_traffic_shrink_release_still_rechecks_a_one_off_collapse(client):
+    """6시간 넘는 장애 직후라도 1행 응답 한 번으로 current를 지우지 않는다(재조회가 회복되면 큰 집합을 받는다)."""
+    from app.models import HighwayTrafficCurrentState
+
+    service = client.app.state.transport_collection_service
+    service.settings.transport_map_current_enabled = True
+    provider = FakeTransportProvider()
+    provider.enabled_sources = (TRAFFIC_SOURCE,)
+    service.provider = provider
+
+    async def run():
+        template = (await FakeTransportProvider().collect_highway()).traffic[0]
+        flows = tuple(template.model_copy(update={"conzone_id": f"Z{index:03d}"}) for index in range(40))
+        full = HighwayPayload(traffic=flows, incidents=None, complete_sources=(TRAFFIC_SOURCE,))
+        provider.collect_highway = AsyncMock(side_effect=[full, replace(full, traffic=flows[:1]), full])
+        async with client.app.state.session_factory() as session:
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+            state = await session.scalar(select(TransportCollectionState).where(
+                TransportCollectionState.source == TRAFFIC_SOURCE))
+            state.last_success_at = now_utc() - timedelta(hours=7)
+            state.next_due_at = now_utc() - timedelta(seconds=1)
+            await session.commit()
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+            assert await session.scalar(select(HighwayTrafficCurrentState.member_count)) == 40
+        assert provider.collect_highway.await_count == 3
+
+    client.portal.call(run)
+
+
+def test_first_complete_empty_flow_without_baseline_is_still_confirmed(client):
+    service = client.app.state.transport_collection_service
+    provider = FakeTransportProvider()
+    provider.enabled_sources = (TRAFFIC_SOURCE,)
+    provider.collect_highway = AsyncMock(return_value=HighwayPayload(
+        traffic=(), incidents=None, complete_sources=(TRAFFIC_SOURCE,)))
+    service.provider = provider
+
+    async def run():
+        async with client.app.state.session_factory() as session:
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+        assert provider.collect_highway.await_count == 2
+
+    client.portal.call(run)
+
+
 def test_highway_first_empty_without_complete_evidence_is_not_success(client):
     service = client.app.state.transport_collection_service
     provider = FakeTransportProvider()
