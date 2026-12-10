@@ -338,6 +338,11 @@
 .ktt-admin .kt-dagster-operations .dagster-run-toolbar label { color: var(--text-secondary); font-size: var(--text-2xs); font-weight: 500; }
 .ktt-admin .kt-dagster-operations :is(input, select) { height: var(--control-h); min-height: var(--control-h); padding-block: 0; border-color: var(--control-line); font-size: var(--text-sm); color: var(--text-primary); }
 .ktt-admin .kt-dagster-operations button { min-height: var(--control-h-sm); }
+/* 좁은 화면(48rem 미만)의 작은 버튼은 32px 이상을 둔다(e2e dagster-retry: 390px 재시도 버튼 ≥32px, 예전 공용 규칙과 같다). */
+@media (max-width: 47.99rem) and (pointer: fine) {
+  .ktt-admin main [data-slot="button"][data-size="sm"]:not([data-variant="link"]),
+  .ktt-admin .kt-dagster-operations button:not([data-variant="link"], [data-size^="icon"]) { min-height: 2rem; }
+}
 .ktt-admin .kt-dagster-operations .dagster-run-pagination { padding: .625rem 1rem; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--kt-border); }
 @media (pointer: coarse) {
   .ktt-admin .kt-dagster-operations :is(input, select, button) { min-height: 2.75rem; }
