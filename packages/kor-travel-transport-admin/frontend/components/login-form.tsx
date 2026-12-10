@@ -30,7 +30,7 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
   }
 
   return (
-    <main className="map-common-surface flex min-h-dvh flex-col justify-center bg-surface-page text-text-primary">
+    <main className="ktt-login map-common-surface flex min-h-dvh flex-col justify-center bg-surface-page text-text-primary">
       <h1 className="sr-only">관리자 로그인</h1>
       <CommonLoginForm
         brand="kor-travel-transport admin"

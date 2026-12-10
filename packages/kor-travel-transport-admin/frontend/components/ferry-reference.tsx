@@ -74,9 +74,9 @@ function DatasetRows({ rows }: { rows: ReferenceRow[] }) {
   const current = Math.min(page, last);
   if (!rows.length) return <Empty><EmptyHeader><EmptyTitle>검색 결과 없음</EmptyTitle><EmptyDescription>다른 항로명이나 시설명으로 검색해 주세요.</EmptyDescription></EmptyHeader></Empty>;
   return <div className="flex min-w-0 flex-col gap-4">
-    <ul className="flex min-w-0 flex-col gap-3">
-      {rows.slice(current * 20, current * 20 + 20).map((row) => <li key={row.record_id} className="min-w-0 break-words">
-        <strong>{row.name || (row.departure || row.arrival ? `${row.departure ?? "출발지 미제공"} → ${row.arrival ?? "도착지 미제공"}` : `${row.kind === "route" ? "원천 항로" : "이름 미제공 시설"} ${row.record_id}`)}</strong>
+    <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
+      {rows.slice(current * 20, current * 20 + 20).map((row) => <li key={row.record_id} className="flex min-w-0 flex-col gap-0.5 border-b border-border py-2.5 break-words [&>p]:m-0 [&>p]:text-xs [&>p]:text-text-secondary [&>small]:text-2xs [&>small]:text-text-tertiary">
+        <strong className="text-sm font-medium">{row.name || (row.departure || row.arrival ? `${row.departure ?? "출발지 미제공"} → ${row.arrival ?? "도착지 미제공"}` : `${row.kind === "route" ? "원천 항로" : "이름 미제공 시설"} ${row.record_id}`)}</strong>
         {row.kind === "route" ? <p>{row.departure ?? "출발지 미제공"} → {row.arrival ?? "도착지 미제공"}{row.segment ? ` · 구간 ${row.segment}` : ""}{row.calls ? ` · 기항 ${row.calls}` : ""}</p> : <p>{row.address ?? "주소 미제공"}{row.telephone ? ` · ${row.telephone}` : ""}{row.source_year ? ` · 조사 ${row.source_year}년` : ""}</p>}
         <small className="quiet">원천 ID {row.record_id}{row.kind === "facility" ? " · 시설 자료(승선 선착장 미확정)" : ""}</small>
       </li>)}

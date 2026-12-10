@@ -149,6 +149,24 @@
     line-height: 1.2;
   }
 
+  /* 지도 작업면의 필터 패널은 공용 map-controls처럼 30px 압축 줄로 맞춘다(버튼·날짜 입력이 36px로 튀지 않게). */
+  .ktt-admin main .kt-map-filter-panel :is([data-slot="button"]:is([data-size="default"], [data-size="sm"]), [data-slot="input"], [data-slot="select-trigger"]) {
+    height: var(--control-h-sm);
+    min-height: var(--control-h-sm);
+    font-size: var(--text-xs);
+  }
+  .ktt-admin main .kt-map-filter-panel [data-slot="input"] {
+    border-color: var(--control-line);
+    border-radius: var(--radius-control);
+    background-color: var(--card);
+  }
+  @media (pointer: coarse) {
+    .ktt-admin main .kt-map-filter-panel :is([data-slot="button"]:is([data-size="default"], [data-size="sm"]), [data-slot="input"], [data-slot="select-trigger"]) {
+      height: auto;
+      min-height: 2.75rem;
+    }
+  }
+
   /* 페이지 본문(지도 작업면 밖)의 공용 필터 바도 같은 36px 줄에 맞춘다. */
   .ktt-admin main .kt-map-filter-field:not(.kt-map-workspace *) {
     flex-basis: 13rem;
@@ -240,6 +258,15 @@
   .ktt-admin main [data-slot="alert"][data-variant="destructive"] [data-slot="alert-description"] {
     color: var(--destructive);
   }
+  /* 본문에서 글자만 빨갛던 조회 실패 문구도 같은 오류 상자로 보인다(지도 작업면의 겹침 안내는 제외). */
+  .ktt-admin main :is(p, div)[role="alert"].text-destructive:not(.kt-map-workspace *) {
+    margin: 0;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid color-mix(in oklch, var(--destructive) 35%, transparent);
+    border-radius: var(--radius-panel);
+    background-color: var(--destructive-tint);
+    color: var(--destructive);
+  }
 }
 
 /* ── Dagster 화면(공용 @kor-travel/ui dagster.css 위) ────────────────────────
@@ -280,4 +307,17 @@
 .ktt-admin main .kt-map-filter-field:not(.kt-map-workspace *) :is(select, input[type="search"]) { height: var(--control-h); min-height: var(--control-h); font-size: var(--text-sm); }
 @media (pointer: coarse) {
   .ktt-admin main .kt-map-filter-field:not(.kt-map-workspace *) :is(select, input[type="search"]) { min-height: 2.75rem; }
+}
+
+/* ── 로그인: 폼을 카드 면 위에 올려 페이지 배경과 구분한다(셸 밖 화면). ─────────── */
+@layer admin {
+  .ktt-login [data-testid="transport-common-login"] {
+    width: calc(100% - 2rem);
+    max-width: 24rem;
+    padding: 2rem 1.75rem 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background-color: var(--card);
+    box-shadow: var(--shadow-card-hover);
+  }
 }
