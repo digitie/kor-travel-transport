@@ -365,7 +365,7 @@
 
 /* ── 관리 화면 도메인 목록·탭(레이어 밖 globals 규칙 위에 `.ktt-admin`으로만 건다) ─────────── */
 
-/* 탭·보기 전환 묶음(segmented). 공용 지도 보기 탭(kt-map-view-tabs)과 같은 모양이다:
+/* 탭·보기 전환 묶음(segmented). 공용 지도 보기 탭(kt-map-view-tabs)과 같은 틀이다(공용 탭 자체는 덮지 않아 형제 앱과 같다):
    옅은 면 위에 항목을 두고, 현재 항목(aria-current/aria-pressed/aria-expanded)은 카드 면 + 컨트롤 경계 + brand 글자로 띄운다.
    현재 상태가 없는 바로가기 묶음에는 쓰지 않는다(그건 버튼·링크 줄이다). */
 .ktt-admin .ktt-segmented, .ktt-admin .metro-timetable-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .125rem; width: fit-content; max-width: 100%; margin: 0; padding: .125rem; border: 0; border-radius: var(--radius-control); background: var(--surface-subtle); }
@@ -373,8 +373,7 @@
 .ktt-admin .ktt-segmented > :is(a, button):not([aria-current="page"], [aria-pressed="true"], [aria-expanded="true"]):hover,
 .ktt-admin .metro-timetable-actions > button:not([aria-current="page"], [aria-pressed="true"], [aria-expanded="true"]):hover { background: transparent; color: var(--text-primary); }
 .ktt-admin .ktt-segmented > :is([aria-current="page"], [aria-pressed="true"], [aria-expanded="true"]),
-.ktt-admin .metro-timetable-actions > :is([aria-pressed="true"], [aria-expanded="true"]),
-.ktt-admin .kt-map-view-tabs > button[data-state="active"] { border-color: var(--control-line); background: var(--card); color: var(--brand); font-weight: 600; }
+.ktt-admin .metro-timetable-actions > :is([aria-pressed="true"], [aria-expanded="true"]) { border-color: var(--control-line); background: var(--card); color: var(--brand); font-weight: 600; }
 .ktt-admin .ktt-segmented > :is(a, button):focus-visible, .ktt-admin .metro-timetable-actions > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ktt-admin .ktt-segmented svg, .ktt-admin .metro-timetable-actions svg { width: 1rem; height: 1rem; flex-shrink: 0; }
 .ktt-admin .metro-station-sheet .metro-timetable-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; margin-top: .75rem; }

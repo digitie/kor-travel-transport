@@ -129,7 +129,7 @@ function useFlightJourney() {
   const outlook = outlookState.key === outlookKey ? outlookState.data : undefined;
   const rows = flights?.items.filter((row) => (!direction || row.direction === direction) && (!futureOnly || flightMoment(row) >= clock) && [row.flight_number, row.airline, row.origin_airport, row.destination_airport].join(" ").toLocaleLowerCase().includes(filter.toLocaleLowerCase())).sort((a, b) => flightMoment(a) - flightMoment(b));
   // 현재 잔여 합계는 최근 15분 관측이면서 면수가 유효한(parkingCounts) 주차장만 더한다. 카드가 "확인 필요"로 표시하는 행은 빼서 합계와 카드가 어긋나지 않게 한다.
-  const freshParking = parking?.filter((row) => clock - Date.parse(row.observed_at) >= 0 && clock - Date.parse(row.observed_at) <= 15 * 60_000 && parkingCounts(row) !== null);
+  const freshParking = parking?.filter((row) => clock - Date.parse(row.observed_at) >= -2 * 60_000 && clock - Date.parse(row.observed_at) <= 15 * 60_000 && parkingCounts(row) !== null);
   const errors = [parkingState.key === key ? parkingState.error : null, flightState.key === key ? flightState.error : null, outlookState.key === outlookKey ? outlookState.error : null].filter(Boolean);
   const closeMap = () => { setMapOpen(false); requestAnimationFrame(() => mapOpener.current?.focus({ preventScroll: true })); };
   return { mapOpener, setView, setMapInspected, selected, setMapOpen, airport, parkingLot, errors, freshParking, parkingState, key, unavailable, flights, clock, parking, id, select, direction, setDirection, filter, setFilter, futureOnly, setFutureOnly, rows, flightState, arrival, setArrival, outlook, outlookState, outlookKey, mapOpen, items, mapInspected, view, closeMap, catalogError, setReload, retryCatalog, catalogRetryReady };
@@ -150,7 +150,8 @@ function ParkingLotCard({ row, clock }: { row: Parking; clock: number }) {
   const counts = parkingCounts(row);
   const observed = Date.parse(row.observed_at);
   const age = clock - observed;
-  const timeKnown = Number.isFinite(observed) && age >= 0;
+  // 브라우저 시계가 서버보다 조금 느린 경우(최대 2분)는 방금 관측으로 본다. 그보다 먼 미래만 확인 필요다.
+  const timeKnown = Number.isFinite(observed) && age >= -2 * 60_000;
   return (<li className="flex min-w-0 flex-col gap-2 rounded-panel border border-border bg-card p-3.5">
     <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
       <strong className="min-w-0 text-sm font-semibold break-words">{row.parking_lot_name}</strong>
