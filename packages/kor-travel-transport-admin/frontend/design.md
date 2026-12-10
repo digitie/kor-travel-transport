@@ -24,11 +24,17 @@ kor-travel-geo와 kor-travel-weather 화면은 기준이 아니다.
    앱 설명 문구라 지웠다(e2e `button-border-region-cards`·`admin-shell.test` 계약). 접힘 저장 키는
    `kor-travel-transport:sidebar-collapsed`다.
 
-관리 화면 공통 시각 규칙은 `app/admin-polish.css`의 `admin` 레이어(utilities 다음)에 있고,
-셸 루트 클래스 `.ktt-admin` 아래에만 건다(공개 유가 화면·`/public`은 제외). 레일 열 배경은 본문 끝까지 잇고,
+관리 화면 공통 시각 규칙은 `app/admin-polish.css`에만 있다. 공용 유틸을 덮는 규칙은 `admin` 레이어(utilities 다음),
+레이어 밖 도메인 규칙(Dagster·segmented·수집 목록·유가 통계)은 같은 파일의 레이어 밖 블록이며 모두 셸 루트 클래스
+`.ktt-admin` 아래에만 건다(공개 유가 화면·`/public`은 제외). 관리 화면의 대화상자·팝오버(portal)는
+`body:has(.ktt-admin)`로 같은 컨트롤 규칙을 받는다. parking-radar 화면(`.parking-admin`)의 컨트롤은 parking-ui 모양을 그대로 둔다. 레일 열 배경은 본문 끝까지 잇고,
 상단 바는 한 줄·56px 이하를 지키되 제목을 키우고 설명을 구분선 뒤 보조 줄로 둔다. 페이지 본문 컨트롤은
 36px, 지도 필터 패널 안은 30px이다. 탭·보기 전환·바로가기 묶음은 `ktt-segmented`(공용 `kt-map-view-tabs`와
-같은 모양) 하나로 쓴다.
+같은 모양) 하나로 쓰고, 현재 항목은 카드 면·컨트롤 경계·brand 글자로 표시한다. 현재 상태가 없는 바로가기 묶음은
+segmented가 아니라 버튼 모양 링크 줄이다.
+비행·공항 화면의 주차장별 원그래프(parking-ui `ParkingAvailabilityCharts`)는 의도적으로 지웠다. 바로 아래 요약 카드와
+중복이었고 화면 대부분을 차지했다. 주차장 카드 한 줄(잔여/전체·잔여 비율 막대·사용 면수·관측 시각, 검증은 같은
+`parkingCounts`)로 대신한다. `/parking`(parking-radar)의 원그래프는 유지한다.
 
 남은 전환 상태: `app/globals.css`의 `legacy` 레이어에 Transport 전용 클래스가 남아 있다.
 도메인 화면 전환이 끝나면 쓰지 않는 규칙을 지운다.
