@@ -37,7 +37,7 @@ function SectionCard({
   description,
   actions,
   footer,
-  size = "sm",
+  size = "default",
   headingLevel = 2,
   className,
   contentClassName,
@@ -46,8 +46,8 @@ function SectionCard({
   return (
     <Card className={className} size={size}>
       <CardHeader className="border-b">
-        <CardTitle aria-level={headingLevel}>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
+        <CardTitle aria-level={headingLevel} className="text-md font-semibold">{title}</CardTitle>
+        {description ? <CardDescription className="text-xs leading-relaxed">{description}</CardDescription> : null}
         {actions ? <CardAction>{actions}</CardAction> : null}
       </CardHeader>
       <CardContent className={cn("space-y-4", contentClassName)}>

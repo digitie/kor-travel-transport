@@ -1,0 +1,283 @@
+/* Hallmark · redesign(관리 화면 다듬기) · genre: editorial-utilitarian · design-system: design.md · designed-as-app
+ *
+ * 관리 화면 공통 시각 규칙. 셸 루트의 `.ktt-admin`(components/admin-shell.tsx) 아래에만 건다.
+ * 공개 유가 화면(TRANSPORT_UI_MODE=fuel, /public)은 셸 클래스가 없어 영향을 받지 않는다.
+ * 색은 transport-palette.css의 토큰 이름만 쓴다(새 색·인라인 색 값 금지). 장식 모션은 없다.
+ *
+ * `admin` 레이어는 utilities 다음이다(globals.css 첫 줄). 공용 패키지(@kor-travel/ui)의 유틸 클래스를
+ * 셸 범위에서만 덮기 위해서다. 레이어 밖(unlayered) 도메인 규칙은 이 레이어보다 우선한다.
+ */
+@layer admin {
+  /* ── 셸: 좌측 레일 배경을 본문 끝까지 잇는다 ──────────────────────────────
+     레일은 sticky h-dvh라 긴 화면 아래쪽(전체 화면 캡처·overscroll)에서 레일 열이 비었다.
+     셸 배경에 레일 폭만큼 카드 면 + 1px 경계를 깔아 레일 열이 끝까지 이어지게 한다. */
+  @media (min-width: 64rem) {
+    .ktt-admin {
+      --ktt-rail-w: 16rem;
+      background-image: linear-gradient(
+        to right,
+        var(--card) calc(var(--ktt-rail-w) - 1px),
+        var(--border) calc(var(--ktt-rail-w) - 1px) var(--ktt-rail-w),
+        transparent var(--ktt-rail-w)
+      );
+    }
+    .ktt-admin:has(> [data-slot="admin-shell-rail"][data-collapsed]) {
+      --ktt-rail-w: 4rem;
+    }
+  }
+
+  .ktt-admin [data-slot="admin-shell-brand"] {
+    min-height: 3.5rem;
+  }
+
+  /* ── 상단 바: 제목 위계 ───────────────────────────────────────────────
+     한 줄·56px 이하 계약(e2e)은 지킨다. 제목을 키우고, 영역 이름은 옅게, 설명은 세로 구분선 뒤 보조 줄로. */
+  .ktt-admin [data-slot="admin-shell-header"] {
+    min-height: 3.5rem;
+    gap: 0.75rem;
+  }
+  @media (min-width: 64rem) {
+    .ktt-admin [data-slot="admin-shell-header"] {
+      padding-inline: 1.5rem;
+    }
+  }
+  .ktt-admin [data-slot="admin-shell-heading"] {
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .ktt-admin [data-slot="admin-shell-title"] {
+    font-size: var(--text-md);
+    line-height: 1.3;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  @media (min-width: 48rem) {
+    .ktt-admin [data-slot="admin-shell-title"] {
+      font-size: var(--text-lg);
+    }
+  }
+  .ktt-admin [data-slot="admin-shell-area"] {
+    font-weight: 500;
+    color: var(--text-tertiary);
+  }
+  .ktt-admin [data-slot="admin-shell-description"] {
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    color: var(--text-secondary);
+  }
+  @media (min-width: 48rem) {
+    .ktt-admin [data-slot="admin-shell-description"] {
+      padding-left: 0.75rem;
+      border-left: 1px solid var(--border);
+    }
+  }
+  .ktt-admin [data-slot="admin-shell-actions"] {
+    gap: 0.5rem;
+  }
+
+  /* ── 본문 컨트롤: 높이·경계·반경을 하나로 ────────────────────────────────
+     페이지 본문은 --control-h(36px), 지도 작업면(kt-map-workspace) 안의 압축 툴바는 공용 규칙(30px)을 둔다.
+     네이티브 select·date 입력은 접근성을 위해 그대로 두고 모양만 맞춘다. */
+  .ktt-admin main [data-slot="button"][data-size="default"]:not(.kt-map-workspace *) {
+    height: var(--control-h);
+    padding-inline: 0.875rem;
+  }
+  .ktt-admin main [data-slot="button"][data-size="sm"]:not(.kt-map-workspace *) {
+    height: var(--control-h-sm);
+  }
+
+  .ktt-admin main :is(
+    [data-slot="input"],
+    [data-slot="native-select"],
+    select,
+    input:is([type="search"], [type="text"], [type="date"], [type="datetime-local"], [type="time"], [type="number"])
+  ):not(.kt-map-workspace *):not([data-size="sm"]) {
+    height: var(--control-h);
+    min-height: var(--control-h);
+    border: 1px solid var(--control-line);
+    border-radius: var(--radius-control);
+    background-color: var(--card);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+  }
+  .ktt-admin main :is(select, input:is([type="search"], [type="text"], [type="date"], [type="datetime-local"], [type="time"], [type="number"])):not([data-slot]):not(.kt-map-workspace *) {
+    padding-inline: 0.75rem;
+  }
+  /* 네이티브 select는 화살표 자리를 남긴다(공용 native-select는 자체 아이콘이 있다). */
+  .ktt-admin main select:not([data-slot]):not(.kt-map-workspace *) {
+    padding-right: 2rem;
+  }
+  .ktt-admin main :is([data-slot="input"], [data-slot="native-select"], select, input):disabled {
+    background-color: var(--surface-subtle);
+    color: var(--text-tertiary);
+  }
+  .ktt-admin main :is([data-slot="input"], select, input)::placeholder {
+    color: var(--text-tertiary);
+  }
+
+  .ktt-admin main [data-slot="select-trigger"]:not(.kt-map-workspace *) {
+    height: var(--control-h);
+    min-height: var(--control-h);
+    border-color: var(--control-line);
+    border-radius: var(--radius-control);
+    background-color: var(--card);
+    font-size: var(--text-sm);
+  }
+  /* 역·항목 검색 combobox(지도 밖)도 한 줄 컨트롤 높이로 맞춘다. */
+  .ktt-admin main [data-slot="combobox-chips"]:not(.kt-map-combobox) {
+    min-height: var(--control-h);
+    padding: 0 0.25rem;
+    border-color: var(--control-line);
+    border-radius: var(--radius-control);
+    background-color: var(--card);
+  }
+  .ktt-admin main [data-slot="combobox-chips"]:not(.kt-map-combobox) [data-slot="combobox-chip-input"] {
+    height: calc(var(--control-h) - 2px);
+    min-height: 0;
+    padding-inline: 0.5rem;
+  }
+  .ktt-admin main .train-station-search {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .ktt-admin main .train-station-search > label {
+    color: var(--text-secondary);
+    font-size: var(--text-2xs);
+    font-weight: 500;
+    line-height: 1.2;
+  }
+
+  /* 페이지 본문(지도 작업면 밖)의 공용 필터 바도 같은 36px 줄에 맞춘다. */
+  .ktt-admin main .kt-map-filter-field:not(.kt-map-workspace *) {
+    flex-basis: 13rem;
+    width: 13rem;
+  }
+  .ktt-admin main :is(.kt-map-filter-field > label, .kt-map-filter-label, [data-slot="filter-field"] > :is(label, span:first-child)) {
+    font-size: var(--text-2xs);
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--text-secondary);
+  }
+
+  @media (pointer: coarse) {
+    .ktt-admin main :is([data-slot="button"], [data-slot="input"], [data-slot="native-select"], select, input:not([type="checkbox"], [type="radio"])) {
+      min-height: 2.75rem;
+    }
+  }
+
+
+  /* ── 숫자 요약(StatStrip): 줄바꿈해도 구분선·들여쓰기가 맞게 ─────────────────
+     모든 항목에 왼쪽 hairline을 두고 줄 맨 앞 항목의 선만 1px 잘라 숨긴다(공개 유가 화면은 공용 모양 유지). */
+  .ktt-admin main [data-slot="stat-strip"]:not(.rounded-panel) {
+    margin-left: -1rem;
+    clip-path: inset(-0.5rem -0.5rem -0.5rem 1px);
+    row-gap: 1.25rem;
+  }
+  .ktt-admin main [data-slot="stat-strip"]:not(.rounded-panel) > * {
+    padding-left: 1rem;
+    border-left: 1px solid var(--border);
+  }
+  .ktt-admin main [data-slot="stat-strip"] > * {
+    gap: 0.375rem;
+  }
+  .ktt-admin main [data-slot="stat-strip"] dd > span:first-child {
+    line-height: 1.1;
+    letter-spacing: -0.015em;
+  }
+  .ktt-admin main [data-slot="stat-strip"] dd > span:first-child > span + span {
+    letter-spacing: 0;
+    color: var(--text-tertiary);
+  }
+  .ktt-admin main [data-slot="stat-strip"] dd > span:not(:first-child) {
+    color: var(--text-tertiary);
+    line-height: 1.4;
+  }
+
+  /* ── 카드·섹션 ─────────────────────────────────────────────────────── */
+  .ktt-admin main [data-slot="card"] {
+    border-radius: var(--radius-panel);
+  }
+  .ktt-admin main [data-slot="card-title"] {
+    color: var(--text-primary);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .ktt-admin main [data-slot="card-description"] {
+    color: var(--text-secondary);
+    max-width: 72ch;
+  }
+
+  /* ── 표: 머리글·구분선·숫자 정렬 ───────────────────────────────────────── */
+  .ktt-admin main [data-slot="table-head"] {
+    height: 2.25rem;
+    color: var(--text-secondary);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    background-color: var(--surface-subtle);
+  }
+  .ktt-admin main [data-slot="table-header"] [data-slot="table-row"] {
+    border-bottom-color: var(--border);
+  }
+  .ktt-admin main [data-slot="table-row"] {
+    border-bottom-color: var(--border);
+  }
+  .ktt-admin main [data-slot="table-cell"] {
+    padding-block: 0.625rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── 상태 알림: 오류·안내 상자를 같은 모양으로 ──────────────────────────── */
+  .ktt-admin main [data-slot="alert"] {
+    border-radius: var(--radius-panel);
+    padding: 0.625rem 0.875rem;
+  }
+  .ktt-admin main [data-slot="alert"][data-variant="destructive"] {
+    border-color: color-mix(in oklch, var(--destructive) 35%, transparent);
+    background-color: var(--destructive-tint);
+  }
+  .ktt-admin main [data-slot="alert"][data-variant="destructive"] [data-slot="alert-description"] {
+    color: var(--destructive);
+  }
+}
+
+/* ── Dagster 화면(공용 @kor-travel/ui dagster.css 위) ────────────────────────
+   공용 규칙이 레이어 밖이라 이 블록도 레이어 밖에 두고 `.ktt-admin`으로 범위를 좁힌다. */
+.ktt-admin .kt-dagster-operations .ops-card { gap: .375rem; padding: 1rem 1.125rem; border-top: 1px solid var(--kt-border); }
+.ktt-admin .kt-dagster-operations .ops-card > span { color: var(--text-secondary); font-size: var(--text-xs); font-weight: 500; }
+.ktt-admin .kt-dagster-operations .ops-card strong { font-size: var(--text-2xl); font-weight: 600; line-height: 1.1; letter-spacing: -.015em; font-variant-numeric: tabular-nums; }
+.ktt-admin .kt-dagster-operations .ops-card small { color: var(--text-tertiary); font-size: var(--text-2xs); }
+.ktt-admin .kt-dagster-operations .ops-card[data-tone="error"] { border-top: 2px solid var(--kt-destructive); }
+.ktt-admin .kt-dagster-operations .ops-card[data-tone="warning"] { border-top: 2px solid var(--kt-warning); }
+.ktt-admin .kt-dagster-operations .panel-head { min-height: 3rem; padding: .75rem 1rem; }
+.ktt-admin .kt-dagster-operations h2 { font-size: var(--text-md); font-weight: 600; letter-spacing: -.01em; }
+.ktt-admin .kt-dagster-operations .dagster-run-layout { grid-template-columns: minmax(0, 1.75fr) minmax(18rem, 1fr); }
+@media (max-width: 1100px) { .ktt-admin .kt-dagster-operations .dagster-run-layout { grid-template-columns: minmax(0, 1fr); } }
+.ktt-admin .kt-dagster-operations th { padding: .5rem .625rem; background: var(--surface-subtle); color: var(--text-secondary); font-size: var(--text-2xs); font-weight: 600; white-space: nowrap; }
+.ktt-admin .kt-dagster-operations td { padding: .625rem; vertical-align: middle; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.ktt-admin .kt-dagster-operations td small { color: var(--text-tertiary); font-size: var(--text-2xs); }
+.ktt-admin .kt-dagster-operations tbody tr:last-child > td { border-bottom: 0; }
+.ktt-admin .kt-dagster-operations tbody tr:hover { background: var(--surface-subtle); }
+.ktt-admin .kt-dagster-operations code { color: var(--text-tertiary); font-size: var(--text-2xs); }
+/* 실행 표의 마지막 열 링크("Dagster에서 열기 ↗")가 잘리지 않게 줄을 허용하고 열 폭을 내용에 맞춘다. */
+.ktt-admin .kt-dagster-operations td:last-child { width: 1%; white-space: nowrap; }
+.ktt-admin .kt-dagster-operations td .inline-link { white-space: nowrap; font-size: var(--text-xs); font-weight: 500; }
+/* 시각 열은 날짜·시각 두 줄로 접어 링크 열의 자리를 만든다. */
+.ktt-admin .kt-dagster-operations .dagster-run-layout td:is(:nth-child(3), :nth-child(4)) { min-width: 6.5rem; white-space: normal; }
+.ktt-admin .kt-dagster-operations .status { padding: .125rem .5rem; font-size: var(--text-2xs); }
+.ktt-admin .kt-dagster-operations .dagster-run-toolbar { padding: .75rem 1rem; border-bottom: 1px solid var(--kt-border); }
+.ktt-admin .kt-dagster-operations .dagster-run-toolbar label { color: var(--text-secondary); font-size: var(--text-2xs); font-weight: 500; }
+.ktt-admin .kt-dagster-operations :is(input, select) { height: var(--control-h); min-height: var(--control-h); padding-block: 0; border-color: var(--control-line); font-size: var(--text-sm); color: var(--text-primary); }
+.ktt-admin .kt-dagster-operations button { min-height: var(--control-h-sm); }
+.ktt-admin .kt-dagster-operations .dagster-run-pagination { padding: .625rem 1rem; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--kt-border); }
+@media (pointer: coarse) {
+  .ktt-admin .kt-dagster-operations :is(input, select, button) { min-height: 2.75rem; }
+}
+
+/* 공용 map-controls.css의 필터 칸 select·검색 입력(30px)은 레이어 밖이라 여기서 덮는다.
+   지도 작업면 밖 페이지 본문에서만 다른 컨트롤과 같은 36px·본문 글자 크기로 맞춘다. */
+.ktt-admin main .kt-map-filter-field:not(.kt-map-workspace *) :is(select, input[type="search"]) { height: var(--control-h); min-height: var(--control-h); font-size: var(--text-sm); }
+@media (pointer: coarse) {
+  .ktt-admin main .kt-map-filter-field:not(.kt-map-workspace *) :is(select, input[type="search"]) { min-height: 2.75rem; }
+}
