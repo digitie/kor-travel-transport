@@ -682,6 +682,9 @@ def _collection_failure_metadata(result: dict[str, Any], scope: str) -> dict[str
     elif "empty incident set after one re-fetch" in messages:
         # 상류(KREX 실시간 문자정보)가 돌발 0건을 두 번 돌려줬다. 마지막 정상 집합을 유지한다(INCIDENT-EMPTY-SET-20261124).
         code, stage, hint = "INCIDENT_EMPTY_SET", "provider_parse", "CHECK_RESPONSE_CONTRACT"
+    elif "flow set shrank to" in messages:
+        # 상류(KREX 0405)가 소통 전체 목록을 직전 집합의 25% 미만으로 줄여 돌려줬다(2026-12-10 1~3행). 마지막 집합을 유지한다.
+        code, stage, hint = "TRAFFIC_FLOW_SHRANK", "provider_parse", "CHECK_RESPONSE_CONTRACT"
     elif "traffic flow response contains invalid records" in messages:
         code, stage, hint = "TRAFFIC_FLOW_INVALID_RECORDS", "provider_parse", "CHECK_RESPONSE_CONTRACT"
     elif "traffic flow count must match" in messages or "incomplete total_count" in messages:
