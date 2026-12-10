@@ -1,3 +1,7 @@
+## 2026-12-10 KRIC 시간표·김포 비행편 수집 복구
+
+python-kric-api #17·python-krairport-api #19 머지 후 backend 핀을 올린다(`claude/kric-kac-collection-fix`). 배포는 backend·dagster code server 이미지 재빌드만 필요하고 마이그레이션은 없다. 배포 후 `dagster_kric_timetable` 성공과 `/v1/flights/status?airport_code=GMP` success를 확인한다.
+
 ## 2026-12-09 공개 주유소 상세 재배치
 
 운영 반영 대상은 backend와 fuel-web이다. DB 마이그레이션은 없다. 내용은 [journal 2026-12-09](journal.md).
