@@ -71,8 +71,28 @@
       border-left: 1px solid var(--border);
     }
   }
+  /* 좁은 화면에서는 제목·동작 사이에 몇 글자만 잘려 남던 설명을 감춘다(DOM·title은 유지). */
+  @media (max-width: 47.99rem) {
+    .ktt-admin [data-slot="admin-shell-description"] {
+      display: none;
+    }
+  }
   .ktt-admin [data-slot="admin-shell-actions"] {
     gap: 0.5rem;
+  }
+  /* 상단 바 동작(새로고침·바로가기)은 버튼이든 링크든 같은 30px 보조 버튼 크기로 맞춘다. */
+  .ktt-admin [data-slot="admin-shell-actions"] :is(a, button):is([data-slot="button"], [class*="group/button"]) {
+    height: var(--control-h-sm);
+    gap: 0.375rem;
+    padding-inline: 0.75rem;
+    border-radius: var(--radius-control);
+    font-size: var(--text-xs);
+  }
+  @media (pointer: coarse) {
+    .ktt-admin [data-slot="admin-shell-actions"] :is(a, button):is([data-slot="button"], [class*="group/button"]) {
+      height: auto;
+      min-height: 2.75rem;
+    }
   }
 
   /* ── 본문 컨트롤: 높이·경계·반경을 하나로 ────────────────────────────────
