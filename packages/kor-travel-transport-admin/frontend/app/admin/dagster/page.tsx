@@ -6,7 +6,9 @@ import { DagsterOperations } from "@/components/dagster-operations";
 export default function DagsterPage() {
   return <>
     <PageHeader {...PAGE_HEADINGS["/admin/dagster"]} />
-    <AddressRefresh />
-    <DagsterOperations />
+    <div className="flex min-w-0 flex-col gap-6">
+      <AddressRefresh />
+      <DagsterOperations />
+    </div>
   </>;
 }

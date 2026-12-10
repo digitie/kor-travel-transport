@@ -1,6 +1,6 @@
 "use client";
 
-import { ParkingAvailabilityCharts } from "@kor-travel/parking-ui/parking-charts";
+import { parkingCounts } from "@kor-travel/parking-ui/parking-chart-model";
 import { flightMoment } from "@/lib/flight-time";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 import dynamic from "next/dynamic";
@@ -15,10 +15,12 @@ import { StatStrip } from "./stat-strip";
 import { SectionCard } from "./section-card";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
+import { buttonVariants } from "./ui/button-variants";
 import { Input } from "./ui/input";
 import { PlaceDetails } from "./journey-controls";
 const TransportMap = dynamic(() => import("./transport-map").then((module) => module.TransportMap), { ssr: false });
-const inlineLink = "rounded-control text-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+// 바로가기는 현재 상태가 없는 이동 링크라 탭(segmented)이 아니라 버튼 모양 링크 줄로 둔다.
+const shortcutLink = buttonVariants({ variant: "ghost" });
 const departureRow = "departure-row grid gap-3 border-b border-border py-3 last:border-b-0 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center";
 
 type Flight = { flight_number: string; direction: string; airline: string | null; scheduled_at: string; estimated_at: string | null; origin_airport: string; destination_airport: string; status: string | null };
@@ -36,7 +38,7 @@ if (mapOpen) return <section className="journey-workbench flight-journey map-rou
     <FlightMapWorkspace items={items} mapInspected={mapInspected} selected={selected} select={select} setMapInspected={setMapInspected} view={view} setView={setView} airportControls={airportControls} closeMap={closeMap} catalogFeedback={catalogFeedback} freshParking={freshParking} />
   </section>;
 return <section className="journey-workbench flight-journey flex flex-col gap-6">
-    <nav className="journey-shortcuts flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="공항 화면 바로가기"><Button ref={mapOpener} type="button" variant="outline" onClick={() => { setView("map"); setMapInspected(Boolean(selected)); setMapOpen(true); }}>공항 지도</Button><a className={inlineLink} href="#airport-flights">이후 항공편</a><a className={inlineLink} href="#parking-pattern">주차 패턴</a>{airport ? <a className={inlineLink} href={`/parking?${new URLSearchParams({ airport, ...(parkingLot ? { lot: parkingLot } : {}) })}`}>공항 주차장 전체 보기</a> : null}</nav>
+    <nav className="flex flex-wrap items-center gap-2" aria-label="공항 화면 바로가기"><Button ref={mapOpener} type="button" variant="outline" onClick={() => { setView("map"); setMapInspected(Boolean(selected)); setMapOpen(true); }}>공항 지도</Button><a className={shortcutLink} href="#airport-flights">이후 항공편</a><a className={shortcutLink} href="#parking-pattern">주차 패턴</a>{airport ? <a className={shortcutLink} href={`/parking?${new URLSearchParams({ airport, ...(parkingLot ? { lot: parkingLot } : {}) })}`}>공항 주차장 전체 보기</a> : null}</nav>
     {airportControls}
     {catalogFeedback}
     {errors.map((error) => <Alert variant="destructive" key={error}><AlertDescription>{error}</AlertDescription></Alert>)}
@@ -126,7 +128,8 @@ function useFlightJourney() {
   const flights = flightState.key === key ? flightState.data : undefined;
   const outlook = outlookState.key === outlookKey ? outlookState.data : undefined;
   const rows = flights?.items.filter((row) => (!direction || row.direction === direction) && (!futureOnly || flightMoment(row) >= clock) && [row.flight_number, row.airline, row.origin_airport, row.destination_airport].join(" ").toLocaleLowerCase().includes(filter.toLocaleLowerCase())).sort((a, b) => flightMoment(a) - flightMoment(b));
-  const freshParking = parking?.filter((row) => clock - Date.parse(row.observed_at) >= 0 && clock - Date.parse(row.observed_at) <= 15 * 60_000);
+  // 현재 잔여 합계는 최근 15분 관측이면서 면수가 유효한(parkingCounts) 주차장만 더한다. 카드가 "확인 필요"로 표시하는 행은 빼서 합계와 카드가 어긋나지 않게 한다.
+  const freshParking = parking?.filter((row) => clock - Date.parse(row.observed_at) >= -2 * 60_000 && clock - Date.parse(row.observed_at) <= 15 * 60_000 && parkingCounts(row) !== null);
   const errors = [parkingState.key === key ? parkingState.error : null, flightState.key === key ? flightState.error : null, outlookState.key === outlookKey ? outlookState.error : null].filter(Boolean);
   const closeMap = () => { setMapOpen(false); requestAnimationFrame(() => mapOpener.current?.focus({ preventScroll: true })); };
   return { mapOpener, setView, setMapInspected, selected, setMapOpen, airport, parkingLot, errors, freshParking, parkingState, key, unavailable, flights, clock, parking, id, select, direction, setDirection, filter, setFilter, futureOnly, setFutureOnly, rows, flightState, arrival, setArrival, outlook, outlookState, outlookKey, mapOpen, items, mapInspected, view, closeMap, catalogError, setReload, retryCatalog, catalogRetryReady };
@@ -136,9 +139,41 @@ function useFlightJourney() {
 function FlightParkingNow({ selected, freshParking, parkingState, resourceKey, airport, unavailable, flights, clock, parking }: Pick<ReturnType<typeof useFlightJourney>, "selected" | "freshParking" | "parkingState" | "airport" | "unavailable" | "flights" | "clock" | "parking"> & { resourceKey: string }) {
   return (<SectionCard title="지금 주차할 곳" description={`${selected?.name ?? "공항"} · 최근 15분 관측만 현재 잔여 합계에 포함합니다.`}>
       <ParkingFlightMetrics freshParking={freshParking} parkingState={parkingState} resourceKey={resourceKey} airport={airport} unavailable={unavailable} flights={flights} clock={clock} />
-      {parking?.length ? <ParkingAvailabilityCharts items={parking} /> : null}
-      {parking ? parking.length ? <div className="parking-lots grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{parking.map((row) => <article className="flex flex-col gap-1 rounded-panel border border-border bg-card p-4" key={row.parking_lot_id}><strong className="text-sm">{row.parking_lot_name}</strong><span className="text-xs text-text-secondary">{row.terminal}</span><p className="text-sm">잔여 <strong>{row.available_spaces.toLocaleString()}</strong> / {row.total_spaces.toLocaleString()}면</p><small className="text-xs text-text-secondary">{clock - Date.parse(row.observed_at) > 15 * 60_000 ? "갱신 지연 · " : ""}{dateTime(row.observed_at)}</small></article>)}</div> : <p className="text-sm text-text-secondary">저장된 주차 관측이 없습니다.</p> : parkingState.error && parkingState.key === resourceKey ? null : <p role="status" className="text-sm text-text-secondary">{airport ? "주차 현황을 확인하는 중입니다…" : unavailable}</p>}
+      {parking ? parking.length ? <ul aria-label="주차장별 잔여 주차면" className="parking-lots grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-3 p-0">{parking.map((row) => <ParkingLotCard key={row.parking_lot_id} row={row} clock={clock} />)}</ul> : <p className="text-sm text-text-secondary">저장된 주차 관측이 없습니다.</p> : parkingState.error && parkingState.key === resourceKey ? null : <p role="status" className="text-sm text-text-secondary">{airport ? "주차 현황을 확인하는 중입니다…" : unavailable}</p>}
     </SectionCard>);
+}
+
+
+// 주차장 한 곳: 잔여/전체 수치 + 잔여 비율 막대(장식 아님 — 같은 값을 글자로도 적는다) + 사용 면수 + 관측 시각.
+// 면수 검증은 원그래프가 쓰던 parking-ui의 parkingCounts를 그대로 쓴다(정수·0 < 전체·잔여 ≤ 전체·사용 면수 일치).
+function ParkingLotCard({ row, clock }: { row: Parking; clock: number }) {
+  const counts = parkingCounts(row);
+  const observed = Date.parse(row.observed_at);
+  const age = clock - observed;
+  // 브라우저 시계가 서버보다 조금 느린 경우(최대 2분)는 방금 관측으로 본다. 그보다 먼 미래만 확인 필요다.
+  const timeKnown = Number.isFinite(observed) && age >= -2 * 60_000;
+  return (<li className="flex min-w-0 flex-col gap-2 rounded-panel border border-border bg-card p-3.5">
+    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+      <strong className="min-w-0 text-sm font-semibold break-words">{row.parking_lot_name}</strong>
+      {row.terminal ? <span className="shrink-0 text-2xs text-text-tertiary">{row.terminal}</span> : null}
+    </div>
+    {counts ? <>
+      <p className="m-0 flex flex-wrap items-baseline gap-1 tabular-nums"><span className="text-xs text-text-secondary">잔여</span><strong className="text-xl leading-none font-semibold tracking-tight">{counts.available.toLocaleString()}</strong><span className="text-xs text-text-tertiary">/ {counts.total.toLocaleString()}면</span></p>
+      <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-surface-muted"><div className="h-full rounded-full bg-success" style={{ width: `${(counts.available / counts.total) * 100}%` }} /></div>
+      <p className="m-0 text-2xs text-text-secondary tabular-nums">잔여 {availableShare(counts.available, counts.total)} · 사용 {counts.occupied.toLocaleString()}면</p>
+    </> : <p className="m-0 text-xs text-warning">주차면 수치 확인 필요</p>}
+    <small className="text-2xs text-text-tertiary tabular-nums">{!timeKnown ? "관측 시각 확인 필요" : `${age > 15 * 60_000 ? "갱신 지연 · " : ""}${dateTime(row.observed_at)} 관측`}</small>
+  </li>);
+}
+
+// 반올림으로 1/1000이 0%, 999/1000이 100%로 읽히지 않게 양 끝을 따로 적는다.
+function availableShare(available: number, total: number) {
+  if (available === 0) return "0%";
+  if (available === total) return "100%";
+  const percent = (available / total) * 100;
+  if (percent < 1) return "1% 미만";
+  if (percent > 99) return "99% 초과";
+  return `${Math.round(percent)}%`;
 }
 
 
@@ -153,7 +188,7 @@ function AirportDepartures({ id, direction, setDirection, filter, setFilter, fut
 
 function AirportParkingPatterns({ arrival, setArrival, outlook, outlookState, outlookKey, airport, unavailable }: Pick<ReturnType<typeof useFlightJourney>, "arrival" | "setArrival" | "outlook" | "outlookState" | "outlookKey" | "airport" | "unavailable">) {
   return (<SectionCard title="입차 예정 시각의 과거 패턴" description="최근 28일의 같은 요일·시간대 관측입니다. 평균은 날짜별 평균의 동일 비중 평균입니다. 만차 관측일은 잔여 0면이 한 번 이상 기록된 날이며, 관측이 없는 날은 제외합니다. 오늘의 입차 가능성을 보장하는 예측값은 아닙니다.">
-      <FilterBar><FilterField label="주차장 도착 예정(KST)" className="arrival-time"><Input type="datetime-local" value={arrival} onChange={(event) => setArrival(event.target.value)} /></FilterField></FilterBar>
+      <FilterBar><FilterField label="주차장 도착 예정(KST)" className="arrival-time w-60 max-w-full"><Input type="datetime-local" value={arrival} onChange={(event) => setArrival(event.target.value)} /></FilterField></FilterBar>
       {outlook ? <><div className="overflow-x-auto"><VirtualTable ariaLabel="조회 결과" containerClassName="operations-table" data={outlook.items} getRowId={(row) => String(row.parking_lot_id)} virtualized={false} columns={[{ id: 'column0', header: '주차장', cell: ({ row: { original: row } }) => <>{row.parking_lot_name}{row.minimum_capacity !== row.maximum_capacity ? <small className="text-xs text-text-secondary"> · 수용 규모 변경 있음</small> : null}</> },
 { id: 'column1', header: '평균 잔여', cell: ({ row: { original: row } }) => <>{row.average_available_spaces.toLocaleString()}면</> },
 { id: 'column2', header: '최소~최대', cell: ({ row: { original: row } }) => <>{row.minimum_available_spaces}~{row.maximum_available_spaces}면</> },

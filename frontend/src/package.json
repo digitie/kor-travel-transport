@@ -14,7 +14,8 @@
     "./history": "./components/pages/history-view.tsx",
     "./fees": "./components/pages/fees-view.tsx",
     "./styles.css": "./parking.css",
-    "./parking-charts": "./components/parking-availability-charts.tsx"
+    "./parking-charts": "./components/parking-availability-charts.tsx",
+    "./parking-chart-model": "./lib/parking-chart-model.ts"
   },
   "files": [
     "components/pages",

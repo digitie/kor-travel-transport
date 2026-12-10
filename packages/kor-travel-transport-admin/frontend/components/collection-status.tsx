@@ -68,11 +68,11 @@ export function CollectionStatus() {
     <SectionCard actions={<InfoButton label="수집 주기와 보호">철도는 48시간, 버스 기준정보는 72시간 경과 여부를 별도 확인합니다. 배편은 4시간마다 누락 범위를 보충합니다. 작업 성공과 전국 적재 완료는 다릅니다.</InfoButton>} title="스케줄">
       <div className="flex flex-col">
         {dagster?.schedules.map((schedule) => <details className="provider-row" key={schedule.name}>
-          <summary className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <strong className="font-medium text-text-primary">{JOB_LABELS[schedule.pipelineName] ?? schedule.pipelineName}</strong>
+          <summary className="text-sm">
+            <strong className="min-w-0 font-medium break-words text-text-primary">{JOB_LABELS[schedule.pipelineName] ?? schedule.pipelineName}</strong>
             <span className="text-xs text-text-secondary">{schedule.scheduleState.status === "RUNNING" ? "사용" : "중지"}</span>
           </summary>
-          <div className="mt-3 flex flex-col gap-2 text-xs text-text-secondary">
+          <div className="flex flex-col gap-2 text-xs text-text-secondary">
             <p>{scheduleDescription(schedule.cronSchedule)} · 한국 시각</p>
             <a className="text-brand underline-offset-4 hover:underline" href={dagsterLocationUrl(`/schedules/${encodeURIComponent(schedule.name)}`)} rel="noreferrer" target="_blank">Dagster 스케줄 열기 ↗</a>
           </div>
@@ -135,15 +135,17 @@ function useCollectionStatus() {
 
 
 function ProviderCollectionRows({ providers, query, dagster }: Pick<ReturnType<typeof useCollectionStatus>, "providers" | "query" | "dagster">) {
+  const rows = providers?.items.filter((item) => [item.name, item.source, item.job_name].join(" ").toLowerCase().includes(query.toLowerCase())) ?? [];
+  // 행이 있을 때만 카드 테두리를 그린다(조회 중·검색 결과 0건에 빈 상자가 남지 않게).
   return (
-    <section aria-label="모든 provider 수집 상태" className="provider-list flex flex-col">
-      {providers?.items.filter((item) => [item.name, item.source, item.job_name].join(" ").toLowerCase().includes(query.toLowerCase())).map((item) => <details className="provider-row" key={item.source}>
-        <summary className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <strong className="font-medium text-text-primary">{item.name}</strong>
+    <section aria-label="모든 provider 수집 상태" className={rows.length ? "provider-list flex flex-col rounded-panel border border-border bg-card px-4 py-1" : "provider-list flex flex-col"}>
+      {rows.map((item) => <details className="provider-row" key={item.source}>
+        <summary className="text-sm">
+          <strong className="min-w-0 font-medium break-words text-text-primary">{item.name}</strong>
           <StatusBadge label={providerStatusLabel(item, statusLabel)} status={item.status} tone={fieldCompletenessDegraded(item) ? "warning" : item.error_code ? "destructive" : isolatedRows(item) ? "warning" : undefined} />
           <span className="text-xs text-text-secondary">{item.mode === "scheduled" ? "정기 수집" : item.mode === "on_demand" ? "명시 요청만" : "통합 필요"}</span>
         </summary>
-        <div className="mt-3 flex flex-col gap-3">
+        <div className="flex flex-col gap-3">
           <DetailList columns={2} items={[
             { label: "공동 작업 상태", value: jobStatusLabel(item, statusLabel) },
             { label: "최근 시작", value: dateTime(item.last_started_at) },
@@ -165,20 +167,18 @@ function ProviderCollectionRows({ providers, query, dagster }: Pick<ReturnType<t
 function CollectionRuns({ dagster }: Pick<ReturnType<typeof useCollectionStatus>, "dagster">) {
   const [selectedFailure, setSelectedFailure] = useState<string | null>(null);
   if (!dagster?.runs.length) return null;
-  return (<ul className="divide-y divide-border">{dagster.runs.map((run) => <li className="flex min-w-0 flex-col gap-2 py-3 first:pt-0 last:pb-0" key={run.runId}>
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1">
-          <strong className="text-sm font-medium text-text-primary">{JOB_LABELS[run.jobName] ?? run.jobName}</strong>
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge label={statusLabel(run.status)} status={run.status} />
-            {runStalled(run) ? <span className="text-xs text-text-secondary">· 실행시간 초과 의심</span> : null}
-          </div>
+  return (<ul className="divide-y divide-border">{dagster.runs.map((run) => <li className="flex min-w-0 flex-col gap-2 py-2.5 first:pt-0 last:pb-0" key={run.runId}>
+      <div className="grid min-w-0 gap-x-4 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,auto)_auto] sm:items-center">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          <strong className="min-w-0 text-sm font-medium text-text-primary">{JOB_LABELS[run.jobName] ?? run.jobName}</strong>
+          <StatusBadge label={statusLabel(run.status)} status={run.status} />
+          {runStalled(run) ? <span className="text-xs text-text-secondary">· 실행시간 초과 의심</span> : null}
         </div>
-        <div className="flex flex-col gap-1 text-xs text-text-secondary">
-          <span className="tabular-nums">시작 {dateTime(run.startTime ? new Date(run.startTime * 1000).toISOString() : null)}</span>
-          <p>{run.endTime ? `종료 ${dateTime(new Date(run.endTime * 1000).toISOString())}` : "아직 종료 기록 없음"}</p>
+        <div className="flex flex-col gap-0.5 text-xs text-text-secondary tabular-nums sm:text-right">
+          <span>시작 {dateTime(run.startTime ? new Date(run.startTime * 1000).toISOString() : null)}</span>
+          <p className="m-0 text-text-tertiary">{run.endTime ? `종료 ${dateTime(new Date(run.endTime * 1000).toISOString())}` : "아직 종료 기록 없음"}</p>
         </div>
-        <a className="text-xs text-brand underline-offset-4 hover:underline" href={dagsterRunUrl(run.runId)} rel="noreferrer" target="_blank">실행 상세</a>
+        <a className="text-xs font-medium whitespace-nowrap text-brand underline-offset-4 hover:underline" href={dagsterRunUrl(run.runId)} rel="noreferrer" target="_blank">실행 상세</a>
       </div>
       {run.status === "FAILURE" ? <CollectionRunFailure key={run.runId} runId={run.runId} expanded={selectedFailure === run.runId} onExpandedChange={value => setSelectedFailure(value ? run.runId : null)} /> : null}
       </li>)}</ul>);

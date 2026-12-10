@@ -1,4 +1,4 @@
-@layer theme, base, legacy, components, utilities;
+@layer theme, base, legacy, components, utilities, admin;
 /*
  * Transport admin 전역 스타일. kor-travel-map admin app/globals.css를 기준으로 한다.
  * - 색 값은 app/transport-palette.css만 가진다(이 파일의 :root에는 색 값이 없다).
@@ -13,6 +13,7 @@
 @import "./transport-palette.css";
 @import "@kor-travel/ui/dagster.css";
 @import "@kor-travel/ui/map-controls.css";
+@import "./admin-polish.css";
 @source "../node_modules/@kor-travel/ui/dist";
 @source "../node_modules/@kor-travel/parking-ui";
 
@@ -940,15 +941,7 @@
 .station-address { font-size: var(--text-kt-2xs); text-align: left; white-space: normal; }
 .inline-checkbox { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .375rem; font-size: var(--text-kt-2xs); }
 .inline-checkbox input { width: 1rem; height: 1rem; min-height: 0; margin: 0; }
-.parking-lots { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
-.parking-lots article { border-top: 1px solid var(--kt-border); padding-top: .75rem; }
-.parking-lots article > span { margin-left: .5rem; color: var(--kt-text-secondary); font-size: var(--text-kt-2xs); }
-.parking-lots small { color: var(--kt-text-secondary); font-size: var(--text-kt-2xs); }
-.arrival-time { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; font-size: var(--text-kt-xs); }
-.arrival-time input { width: auto; max-width: 100%; }
 .section-title-row { display: flex; align-items: center; gap: .375rem; min-width: 0; }
-.journey-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; font-size: var(--text-sm); }
-.journey-shortcuts a { color: var(--kt-text-secondary); text-decoration: underline; text-underline-offset: 3px; }
 .journey-map-target, #station-timetable, #bus-departures { min-width: 0; scroll-margin-top: 1rem; }
 .highway-map-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-md); font-size: var(--text-sm); }
 .highway-speed-key { white-space: nowrap; }

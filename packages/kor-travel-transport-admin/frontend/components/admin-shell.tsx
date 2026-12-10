@@ -48,6 +48,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
       collapsedStorageKey={SIDEBAR_COLLAPSED_KEY}
       labels={{ collapseRail: "좌측 메뉴 접기", expandRail: "좌측 메뉴 펼치기" }}
       testId="admin-shell"
+      // 관리 화면 다듬기 규칙(app/admin-polish.css)은 이 클래스 아래에만 건다. 공개 유가 화면(/public)은 제외한다.
+      className={pathname?.startsWith("/public") ? undefined : "ktt-admin"}
       mainId="main-content"
       mainClassName="px-6 py-6"
       menu={(
@@ -67,7 +69,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           aria-label="교통 홈"
           className="flex min-w-0 items-baseline rounded-control text-text-primary no-underline hover:no-underline"
         >
-          <span className="truncate text-sm font-semibold tracking-tight">{collapsed ? "교" : "교통"}</span>
+          <span className="truncate text-md font-semibold tracking-tight">{collapsed ? "교" : "교통"}</span>
         </Link>
       )}
       railFooter={({ collapsed }) => <ButtonLogout collapsed={collapsed} />}

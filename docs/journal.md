@@ -1,3 +1,10 @@
+## 2026-12-10 — 관리 화면 전체 다듬기(`claude/admin-ui-polish`, PR #363)
+
+- 관리 화면 공통 시각 규칙을 `app/admin-polish.css`(utilities 다음 `admin` 레이어 + 레이어 밖 도메인 규칙)로 모으고 셸 루트 `.ktt-admin` 아래에만 건다. 관리 화면의 대화상자·팝오버(portal)는 `body:has(.ktt-admin)`로 같은 규칙을 받는다. 공개 유가 화면·`/public`·parking-radar 화면은 바뀌지 않는다.
+- 레일 열 배경을 본문 끝까지 잇고, 상단 바 제목 위계·동작 버튼 크기·본문 컨트롤 36px(지도 필터 패널 30px)·카드·표·오류 상자·숫자 요약 줄바꿈을 맞췄다. 탭·보기 전환은 segmented 하나로 통일했다.
+- **의도한 기능 제거:** 비행·공항 화면의 주차장별 원그래프(`@kor-travel/parking-ui/parking-charts`의 `ParkingAvailabilityCharts`, 197418ce·resume 2026-11-13의 파이/P번호 동심원)를 지웠다. 같은 주차장 요약 카드가 바로 아래에 중복돼 있었고 260px 원 5개가 화면 대부분을 차지했다. 대신 주차장마다 잔여/전체·잔여 비율 막대·사용 면수·관측 시각을 한 카드에 둔다. 면수 검증은 원그래프와 같은 `parkingCounts`(이를 위해 parking-ui `exports`에 `./parking-chart-model`을 더했다)를 쓰고, 검증 실패는 "주차면 수치 확인 필요", 미래 관측은 "관측 시각 확인 필요"로 적는다. 상단 "확인된 잔여 주차면" 합계도 유효한 카드만 더한다. `/parking`의 parking-radar 원그래프는 그대로다.
+- 레일 브랜드는 `교통`을 유지한다(워드마크 제거 결정과 e2e 계약). design.md를 이에 맞췄다.
+
 ## 2026-12-10 — 고속도로 소통 집합 급감 방어(`claude/krex-flow-shrink-guard`)
 
 - KREX 0405(소통 전체 목록)가 12-10 06:10~07:03, 10:06~10:52(KST)에 `count`와 목록이 일치하는 1~3행 응답을 냈다
