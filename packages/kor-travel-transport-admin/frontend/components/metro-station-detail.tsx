@@ -5,6 +5,7 @@ import { dateTime, serviceTime, transportGet, type Place } from "@/lib/journey";
 import { RefreshCw } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@kor-travel/ui/select";
 import { Button } from "@kor-travel/ui/button";
+import { buttonVariants } from "@/components/ui/button-variants";
 import { clockSeconds, dayNames, metroDestinationGroups, type MetroTimetable, type MetroTimetableResponse } from "@/lib/metro-timetable";
 
 type SummaryProps = {
@@ -69,7 +70,9 @@ function MetroDestinationCard({ group, canShowNext, seconds }: { group: Destinat
 }
 
 function MetroScheduleActions({ station, timetablePage, expanded, setExpanded }: Pick<SummaryProps, "station" | "timetablePage"> & { expanded: "all" | "ends" | null; setExpanded: (value: "all" | "ends") => void }) {
-  return <div className="metro-timetable-actions">{timetablePage ? <><Button type="button" aria-expanded={expanded === "all"} onClick={() => setExpanded("all")}>전체 시간표</Button><Button type="button" aria-expanded={expanded === "ends"} onClick={() => setExpanded("ends")}>첫차·막차</Button></> : <><a className="button secondary" href={"/rail/timetable?mode=metro&station=" + station.id}>전체 시간표</a><a className="button secondary" href={"/rail/timetable?mode=metro&station=" + station.id + "&view=ends"}>첫차·막차</a></>}</div>;
+  // 시간표 화면 안에서는 보기 전환(segmented), 지도 상세에서는 시간표 화면으로 가는 링크 버튼 줄이다(현재 상태 없음).
+  return timetablePage ? <div className="metro-timetable-actions"><Button type="button" aria-expanded={expanded === "all"} onClick={() => setExpanded("all")}>전체 시간표</Button><Button type="button" aria-expanded={expanded === "ends"} onClick={() => setExpanded("ends")}>첫차·막차</Button></div>
+    : <div className="metro-timetable-links"><a className={buttonVariants({ variant: "outline" })} href={"/rail/timetable?mode=metro&station=" + station.id}>전체 시간표</a><a className={buttonVariants({ variant: "outline" })} href={"/rail/timetable?mode=metro&station=" + station.id + "&view=ends"}>첫차·막차</a></div>;
 }
 
 function MetroAllSchedule({ table, groups }: { table?: MetroTimetable; groups: DestinationGroup[] }) {

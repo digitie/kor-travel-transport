@@ -69,7 +69,7 @@ export function CollectionStatus() {
       <div className="flex flex-col">
         {dagster?.schedules.map((schedule) => <details className="provider-row" key={schedule.name}>
           <summary className="text-sm">
-            <strong className="min-w-0 truncate font-medium text-text-primary">{JOB_LABELS[schedule.pipelineName] ?? schedule.pipelineName}</strong>
+            <strong className="min-w-0 font-medium break-words text-text-primary">{JOB_LABELS[schedule.pipelineName] ?? schedule.pipelineName}</strong>
             <span className="text-xs text-text-secondary">{schedule.scheduleState.status === "RUNNING" ? "사용" : "중지"}</span>
           </summary>
           <div className="flex flex-col gap-2 text-xs text-text-secondary">
@@ -135,11 +135,13 @@ function useCollectionStatus() {
 
 
 function ProviderCollectionRows({ providers, query, dagster }: Pick<ReturnType<typeof useCollectionStatus>, "providers" | "query" | "dagster">) {
+  const rows = providers?.items.filter((item) => [item.name, item.source, item.job_name].join(" ").toLowerCase().includes(query.toLowerCase())) ?? [];
+  // 행이 있을 때만 카드 테두리를 그린다(조회 중·검색 결과 0건에 빈 상자가 남지 않게).
   return (
-    <section aria-label="모든 provider 수집 상태" className="provider-list flex flex-col rounded-panel border border-border bg-card px-4 py-1">
-      {providers?.items.filter((item) => [item.name, item.source, item.job_name].join(" ").toLowerCase().includes(query.toLowerCase())).map((item) => <details className="provider-row" key={item.source}>
+    <section aria-label="모든 provider 수집 상태" className={rows.length ? "provider-list flex flex-col rounded-panel border border-border bg-card px-4 py-1" : "provider-list flex flex-col"}>
+      {rows.map((item) => <details className="provider-row" key={item.source}>
         <summary className="text-sm">
-          <strong className="min-w-0 truncate font-medium text-text-primary">{item.name}</strong>
+          <strong className="min-w-0 font-medium break-words text-text-primary">{item.name}</strong>
           <StatusBadge label={providerStatusLabel(item, statusLabel)} status={item.status} tone={fieldCompletenessDegraded(item) ? "warning" : item.error_code ? "destructive" : isolatedRows(item) ? "warning" : undefined} />
           <span className="text-xs text-text-secondary">{item.mode === "scheduled" ? "정기 수집" : item.mode === "on_demand" ? "명시 요청만" : "통합 필요"}</span>
         </summary>
