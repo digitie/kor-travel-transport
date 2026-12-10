@@ -177,3 +177,43 @@ def test_shared_arrival_route_rejects_wrong_requested_airport_in_api(client, sdk
     assert payload["error_message"]
     assert "offline-only-key" not in response.text
     assert calls == [("depart", "1"), ("arrival", "1")]
+
+
+def test_real_sdk_reads_busy_day_by_scheduled_time_windows(monkeypatch) -> None:
+    """2026-12-10 김포: 하루가 100행을 넘으면 페이지 경계에서 행이 반복·누락됐다. SDK가 예정시각 구간으로 읽는다."""
+    template = json.loads(FIXTURE.read_text(encoding="utf-8"))["departure"][0]
+    rows = []
+    for n in range(230):  # 06:00~21:20, 4분 간격·같은 분 2편
+        minute = 6 * 60 + (n // 2) * 8
+        row = deepcopy(template)
+        row.update(flightid=f"KE{n:04d}", fid=f"F{n:021d}", masterflightid="", codeshare="N",
+                   scheduledatetime=f"20261025{minute // 60:02d}{minute % 60:02d}",
+                   estimateddatetime=f"20261025{minute // 60:02d}{minute % 60:02d}")
+        rows.append(row)
+    calls: list[tuple[str, str | None, str | None, str]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        operation = request.url.path.rsplit("/", 1)[-1]
+        params = request.url.params
+        calls.append((operation, params.get("from_time"), params.get("to_time"), params["pageNo"]))
+        if operation == "arrival":
+            return httpx.Response(200, text=_response_xml([]))
+        start, end = params.get("from_time", "0000"), params.get("to_time", "2359")
+        chosen = [row for row in rows if start <= row["scheduledatetime"][8:] <= end]
+        root = ET.fromstring(_response_xml(chosen[:100]))
+        root.find("body/totalCount").text = str(len(chosen))  # type: ignore[union-attr]
+        return httpx.Response(200, text=ET.tostring(root, encoding="unicode"))
+
+    @asynccontextmanager
+    async def offline_client(**kwargs):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as session:
+            async with KrairportClient(**kwargs, session=session) as sdk:
+                yield sdk
+
+    monkeypatch.setattr("app.services.flight_status.KrairportClient", offline_client)
+    response = asyncio.run(KrairportFlightStatusClient(_settings()).fetch_status("GMP", date(2026, 10, 25)))
+    assert response.flights is not None
+    assert [flight.flight_id for flight in response.flights] == [row["flightid"] for row in rows]
+    assert all(page == "1" for *_rest, page in calls)
+    assert any(start is not None for _op, start, _end, _page in calls)
+    assert len(calls) <= 20
