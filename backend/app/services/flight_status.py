@@ -20,7 +20,8 @@ from app.core.time_utils import now_utc, serialize_utc, to_seoul
 #: 공개 요청 경로의 인천 조회 SDK 재시도: 한 번(짧은 backoff)만, Retry-After는 3초까지만 기다린다(python-krairport-api #15).
 PUBLIC_REQUEST_RETRIES = 1
 PUBLIC_REQUEST_MAX_RETRY_AFTER_SECONDS = 3.0
-#: 출발·도착을 합한 SDK 논리 페이지 상한. 인천 하루(방향별 약 1,200행)는 1,000행 페이지로 4번이다.
+#: 출발·도착을 합한 SDK 조회 수 상한. 인천 하루(방향별 약 1,200행)는 1,000행 페이지로 4번이다.
+#: KAC는 하루가 100행을 넘으면 총건수 확인 조회 1번 뒤 예정시각 구간으로 이어 읽는다(김포·제주 약 8번).
 FLIGHT_STATUS_MAX_PAGES = 20
 #: Retry-After가 있는 rate_limited 응답의 최소 캐시(초) — 방문자마다 다시 부르지 않게.
 RATE_LIMITED_MIN_CACHE_SECONDS = 30

@@ -105,6 +105,38 @@ async def test_explicit_no_data_continues_other_stations_and_preserves_last_good
 
 
 @pytest.mark.asyncio
+async def test_real_sdk_header_only_no_data_does_not_stop_the_batch(test_settings):
+    """2026-12-03부터 KRIC 자료 없음은 body 없이 header만 온다. 실제 SDK를 거쳐도 실패가 아닌 자료 없음이다."""
+    import httpx
+    from kric import KricClient
+
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake",
+                                                "kric_timetable_max_calls": 12})
+    requests: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path.rsplit("/", 1)[-1])
+        return httpx.Response(200, json={"header": {"resultCnt": 0, "resultCode": "03", "resultMsg": "데이터가 없습니다."}})
+
+    def factory(key, **kwargs):
+        return KricClient(key, client=httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+
+    engine, session_factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=((code(), code("0313", "다른역")), None)),
+        client_factory=factory, sleep=AsyncMock())
+    async with session_factory() as session:
+        result = await service.collect(session)
+        assert result["status"] == "success"
+        assert result["failed_snapshot_count"] == 0
+        assert result["no_data_snapshot_count"] == 6
+        assert set(requests) == {"stationTimetable", "subwayTimetable"}
+        attempts = (await session.scalars(select(KricTimetableAttempt))).all()
+        assert [row.outcome for row in attempts] == ["no_data"] * 6
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("budget", [1, 2])
 async def test_alternate_timetable_fills_missing_station_with_actual_typed_times_within_budget(test_settings, budget):
     settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": budget})
