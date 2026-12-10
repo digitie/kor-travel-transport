@@ -85,7 +85,7 @@ TRANSPORT_TRIGGER_PREFIX = "transport_"
 HIGHWAY_FETCH_TIMEOUT_SECONDS = 120
 # 직전 동일 scope 성공 집합의 25% 미만은 완결 증거를 재확인한다.
 HIGHWAY_ABNORMAL_DROP_FACTOR = 4
-# 소통 급감 거부의 탈출구: 소통이 이 시간 넘게 성공하지 못했으면 직전 기준과 비교하지 않는다(빈 응답만 거부).
+# 소통 급감 거부의 탈출구: 소통이 이 시간 넘게 성공하지 못했으면 급감도 한 번 재조회해 두 완결 응답이 같은 건수면 받는다.
 # 실제로 줄어든 집합(VDS 철거·좁은 필터의 구간 감소)이 영구 실패로 갇히지 않게 한다. 2026-12-10 KREX의 1~3행 응답은
 # 최장 약 2시간이었다.
 TRAFFIC_SHRINK_GUARD_MAX_STALE = timedelta(hours=6)
@@ -755,6 +755,7 @@ class TransportCollectionService:
             regular_due = False
         fuel_due = fuel_enabled and not fuel_checkpoint_busy and (fuel_storage_only or regular_due or fuel_retry)
         highway_baselines: dict[str, int | None] = {}
+        highway_released: frozenset[str] = frozenset()
         claimed_sources = []
         if highway_due:
             claimed_sources.extend(highway_sources)
@@ -858,10 +859,12 @@ class TransportCollectionService:
                         if (source not in highway_result.complete_sources
                                 or source in (INCIDENT_SOURCE, TRAFFIC_SOURCE)):
                             highway_baselines[source] = await self._highway_success_count(session, source)
+                    if TRAFFIC_SOURCE in highway_baselines and await self._traffic_shrink_releasable(session):
+                        highway_released = frozenset({TRAFFIC_SOURCE})
                     if highway_baselines:
                         await session.commit()  # 재확인 HTTP 동안 DB 연결을 잡지 않는다.
                 highway_result = await self._confirm_highway_payload(
-                    highway_result, highway_sources, highway_baselines,
+                    highway_result, highway_sources, highway_baselines, released=highway_released,
                 )
                 highway_fetch_seconds = time.monotonic() - highway_fetch_started
             if fuel_due:
@@ -1194,12 +1197,14 @@ class TransportCollectionService:
     def _highway_scope_key(self, source: str) -> str:
         return highway_scope_key(self.settings, source)
 
+    async def _traffic_shrink_releasable(self, session: AsyncSession) -> bool:
+        """소통이 `TRAFFIC_SHRINK_GUARD_MAX_STALE` 넘게 성공하지 못했는가. 그러면 급감도 두 완결 응답이 같은 건수면 받는다."""
+        last_success = await session.scalar(select(TransportCollectionState.last_success_at).where(
+            TransportCollectionState.source == TRAFFIC_SOURCE))
+        return last_success is not None and now_utc() - serialize_utc(last_success) > TRAFFIC_SHRINK_GUARD_MAX_STALE
+
     async def _highway_success_count(self, session: AsyncSession, source: str) -> int | None:
         if source == TRAFFIC_SOURCE:
-            last_success = await session.scalar(select(TransportCollectionState.last_success_at).where(
-                TransportCollectionState.source == source))
-            if last_success is not None and now_utc() - serialize_utc(last_success) > TRAFFIC_SHRINK_GUARD_MAX_STALE:
-                return None
             # 소통은 마지막으로 받아들인 current 집합의 구성원 수가 기준이다. 거부한 급감 응답이 다음 기준이 되지 않는다.
             # current가 꺼진 배포(state 없음)는 아래 원본 건수로 넘어가 최신 원본 JSON을 한 번 읽는다.
             member_count = await session.scalar(select(HighwayTrafficCurrentState.member_count).where(
@@ -1272,7 +1277,7 @@ class TransportCollectionService:
 
     async def _confirm_highway_payload(
         self, payload: HighwayPayload | Exception, sources: tuple[str, ...],
-        baselines: dict[str, int | None],
+        baselines: dict[str, int | None], *, released: frozenset[str] = frozenset(),
     ) -> HighwayPayload | Exception:
         if isinstance(payload, Exception):
             return payload
@@ -1325,8 +1330,8 @@ class TransportCollectionService:
                              and source in retried.complete_sources and len(first) == len(result)
                              and not self._empty_incident_set(source, result)
                              # 소통 VDS 망은 한 주기에 대부분 사라지지 않는다. KREX는 같은 1행 응답을 45분간 반복했다.
-                             # 기준이 없으면(첫 실행·좁은 필터·6시간 탈출구) 예전처럼 두 완결 응답으로 확인한다.
-                             and (source != TRAFFIC_SOURCE or baselines.get(source) is None))
+                             # 기준이 없거나(첫 실행) 소통이 6시간 넘게 실패했으면(탈출구) 두 완결 응답의 같은 건수로 받는다.
+                             and (source != TRAFFIC_SOURCE or baselines.get(source) is None or source in released))
                 if self._empty_incident_set(source, result):
                     # 완결 증거가 두 번 있어도 받지 않는다. 문구를 따로 두어 빈도를 셀 수 있게 한다.
                     result = ValueError(
