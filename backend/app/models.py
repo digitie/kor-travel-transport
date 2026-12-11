@@ -25,6 +25,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     literal,
     text,
 )
@@ -1227,7 +1228,236 @@ class AnalyticsCache(Base):
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     source_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     payload_json: Mapped[Any] = mapped_column(JSON_TYPE)
+    #: 정렬한 JSON의 SHA-256. 갱신은 payload 본문을 읽지 않고 이 값으로 같은 결과의 재기록을 건너뛴다.
+    payload_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# --- 주차 분석 누적 집계(PARKING-ANALYTICS-INCREMENTAL) -------------------------------------------------------
+# `parking_snapshots`의 원본 21일을 매 갱신마다 다시 읽지 않도록, 바뀐 관측 범위만 다시 계산해 두는 파생 표들이다.
+# 원본 변경은 `parking_snapshots`의 trigger가 `parking_analytics_dirty`에 (주차장, 관측 범위)로 남기고, 공항 수집 lock 아래의
+# 사전집계 갱신이 그 범위만 다시 계산한다(`app.services.analytics_rollup`). 같은 관측 시각의 중복은 기존 분석과 같은 소스
+# 우선순위로 한 행만 쓴다. 모든 시각은 UTC이며 22일보다 오래된 행은 갱신이 지운다.
+
+
+class ParkingAnalyticsLotSlot(Base):
+    """주차장 × 10분 칸(UTC 격자). 칸 시각 t의 값은 [t-10분, t]의 마지막 관측(시계열 bucket 값과 같은 규칙)."""
+
+    __tablename__ = "parking_analytics_lot_slots"
+    __table_args__ = (
+        ForeignKeyConstraint(["parking_lot_id", "airport_id"], ["parking_lots.id", "parking_lots.airport_id"],
+                             ondelete="CASCADE", name="fk_parking_analytics_lot_slot_lot"),
+        Index("ix_parking_analytics_lot_slots_airport", "airport_id", "slot_at"),
+    )
+
+    parking_lot_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slot_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    airport_id: Mapped[int] = mapped_column(Integer)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    available_spaces: Mapped[int] = mapped_column(Integer)
+    occupied_spaces: Mapped[int] = mapped_column(Integer)
+    total_spaces: Mapped[int] = mapped_column(Integer)
+
+
+class ParkingAnalyticsLotHour(Base):
+    """주차장 × UTC 1시간의 관측 수·잔여면 합·최솟값·최댓값(요일×시간 패턴용)."""
+
+    __tablename__ = "parking_analytics_lot_hours"
+    __table_args__ = (
+        ForeignKeyConstraint(["parking_lot_id", "airport_id"], ["parking_lots.id", "parking_lots.airport_id"],
+                             ondelete="CASCADE", name="fk_parking_analytics_lot_hour_lot"),
+        Index("ix_parking_analytics_lot_hours_airport", "airport_id", "hour_at"),
+    )
+
+    parking_lot_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    hour_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    airport_id: Mapped[int] = mapped_column(Integer)
+    observations: Mapped[int] = mapped_column(Integer)
+    available_sum: Mapped[int] = mapped_column(BigInteger)
+    available_min: Mapped[int] = mapped_column(Integer)
+    available_max: Mapped[int] = mapped_column(Integer)
+
+
+class ParkingAnalyticsObservationCrossing(Base):
+    """한 주차장의 연속한 두 관측 사이 임계치 통과(임계치 이벤트용). 창 안 판정은 직전 관측 시각으로 한다."""
+
+    __tablename__ = "parking_analytics_observation_crossings"
+    __table_args__ = (
+        ForeignKeyConstraint(["parking_lot_id", "airport_id"], ["parking_lots.id", "parking_lots.airport_id"],
+                             ondelete="CASCADE", name="fk_parking_analytics_observation_crossing_lot"),
+        Index("ix_parking_analytics_observation_crossings_airport", "airport_id", "crossed_at"),
+    )
+
+    parking_lot_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    crossed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    threshold: Mapped[int] = mapped_column(Integer, primary_key=True)
+    airport_id: Mapped[int] = mapped_column(Integer)
+    direction: Mapped[str] = mapped_column(String(4))
+    previous_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    previous_available_spaces: Mapped[int] = mapped_column(Integer)
+    current_available_spaces: Mapped[int] = mapped_column(Integer)
+
+
+class ParkingAnalyticsSeriesCrossing(Base):
+    """10분 합계 시계열(공항 전체 `scope_lot_id=0` 또는 주차장)의 하향 임계치 통과(임계치 인사이트용).
+
+    칸에 관측이 없으면 합계는 0이다(시계열 bucket과 같다). 칸 t의 통과는 t-10분 칸과 t 칸의 합계로 정한다.
+    """
+
+    __tablename__ = "parking_analytics_series_crossings"
+
+    airport_id: Mapped[int] = mapped_column(ForeignKey("airports.id", ondelete="CASCADE"), primary_key=True)
+    scope_lot_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    crossed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    threshold: Mapped[int] = mapped_column(Integer, primary_key=True)
+    previous_available_spaces: Mapped[int] = mapped_column(Integer)
+    current_available_spaces: Mapped[int] = mapped_column(Integer)
+
+
+class ParkingAnalyticsDirty(Base):
+    """다시 계산할 원본 관측 범위. `parking_snapshots`의 trigger가 넣고 사전집계 갱신이 꺼내 지운다.
+
+    `parking_lot_id`가 NULL인 행은 전체 재구성 표지다(TRUNCATE·migration·계산 규칙 변경).
+    """
+
+    __tablename__ = "parking_analytics_dirty"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), Identity(), primary_key=True)
+    parking_lot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    airport_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    observed_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    observed_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ParkingAnalyticsRollupState(Base):
+    """누적 집계를 믿을 수 있는지 판정하는 상태(한 행, id=1). `trigger_fingerprint`는 마지막 갱신이 본 변경 표지 trigger의
+    정의 지문(pg_trigger 행 xmin)이다 — trigger가 꺼졌다 켜지는 등 바뀌면 그 사이 변경을 놓쳤을 수 있어 전체 재구성한다."""
+
+    __tablename__ = "parking_analytics_rollup_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trigger_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+#: 분석 값에 쓰는 관측 열. UPDATE가 이 열을 바꾸지 않으면(예: 수집 실행 삭제의 `collection_run_id` SET NULL) 표지를 남기지 않는다.
+PARKING_ANALYTICS_SOURCE_COLUMNS = (
+    "parking_lot_id", "airport_id", "observed_at", "source", "collected_at",
+    "available_spaces", "occupied_spaces", "total_spaces",
+)
+
+#: PostgreSQL 변경 표지 trigger. Alembic `0062_parking_analytics_rollup`과 같은 정의다(마이그레이션은 이 상수를 import하지
+#: 않고 그 시점 SQL을 그대로 갖는다). 문장 단위 transition table로 (주차장, 관측 범위)를 한 행씩 남긴다.
+PARKING_ANALYTICS_POSTGRES_TRIGGER_DDL = (
+    """
+    CREATE OR REPLACE FUNCTION parking_analytics_mark_dirty() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+    BEGIN
+        IF TG_OP = 'TRUNCATE' THEN
+            INSERT INTO parking_analytics_dirty (parking_lot_id) VALUES (NULL);
+        ELSIF TG_OP = 'INSERT' THEN
+            INSERT INTO parking_analytics_dirty (parking_lot_id, airport_id, observed_from, observed_to)
+            SELECT parking_lot_id, airport_id, min(observed_at), max(observed_at)
+            FROM parking_analytics_new_rows GROUP BY parking_lot_id, airport_id;
+        ELSIF TG_OP = 'DELETE' THEN
+            INSERT INTO parking_analytics_dirty (parking_lot_id, airport_id, observed_from, observed_to)
+            SELECT parking_lot_id, airport_id, min(observed_at), max(observed_at)
+            FROM parking_analytics_old_rows GROUP BY parking_lot_id, airport_id;
+        ELSE
+            INSERT INTO parking_analytics_dirty (parking_lot_id, airport_id, observed_from, observed_to)
+            SELECT changed.parking_lot_id, changed.airport_id, min(changed.observed_at), max(changed.observed_at)
+            FROM (
+                SELECT o.parking_lot_id, o.airport_id, o.observed_at, n.parking_lot_id AS new_lot,
+                       n.airport_id AS new_airport, n.observed_at AS new_observed
+                FROM parking_analytics_old_rows o JOIN parking_analytics_new_rows n ON n.id = o.id
+                WHERE (o.parking_lot_id, o.airport_id, o.observed_at, o.source, o.collected_at,
+                       o.available_spaces, o.occupied_spaces, o.total_spaces)
+                      IS DISTINCT FROM
+                      (n.parking_lot_id, n.airport_id, n.observed_at, n.source, n.collected_at,
+                       n.available_spaces, n.occupied_spaces, n.total_spaces)
+            ) pairs
+            CROSS JOIN LATERAL (VALUES (pairs.parking_lot_id, pairs.airport_id, pairs.observed_at),
+                                       (pairs.new_lot, pairs.new_airport, pairs.new_observed))
+                AS changed (parking_lot_id, airport_id, observed_at)
+            GROUP BY changed.parking_lot_id, changed.airport_id;
+        END IF;
+        RETURN NULL;
+    END;
+    $$
+    """,
+    """
+    CREATE TRIGGER trg_parking_analytics_dirty_insert AFTER INSERT ON parking_snapshots
+    REFERENCING NEW TABLE AS parking_analytics_new_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION parking_analytics_mark_dirty()
+    """,
+    """
+    CREATE TRIGGER trg_parking_analytics_dirty_update AFTER UPDATE ON parking_snapshots
+    REFERENCING OLD TABLE AS parking_analytics_old_rows NEW TABLE AS parking_analytics_new_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION parking_analytics_mark_dirty()
+    """,
+    """
+    CREATE TRIGGER trg_parking_analytics_dirty_delete AFTER DELETE ON parking_snapshots
+    REFERENCING OLD TABLE AS parking_analytics_old_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION parking_analytics_mark_dirty()
+    """,
+    """
+    CREATE TRIGGER trg_parking_analytics_dirty_truncate AFTER TRUNCATE ON parking_snapshots
+    FOR EACH STATEMENT EXECUTE FUNCTION parking_analytics_mark_dirty()
+    """,
+)
+
+_SQLITE_CHANGED = " OR ".join(f"OLD.{column} IS NOT NEW.{column}" for column in PARKING_ANALYTICS_SOURCE_COLUMNS)
+#: SQLite(개발·테스트)용 같은 표지. 행 단위 trigger다.
+PARKING_ANALYTICS_SQLITE_TRIGGER_DDL = (
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_parking_analytics_dirty_insert AFTER INSERT ON parking_snapshots BEGIN
+        INSERT INTO parking_analytics_dirty (parking_lot_id, airport_id, observed_from, observed_to)
+        VALUES (NEW.parking_lot_id, NEW.airport_id, NEW.observed_at, NEW.observed_at);
+    END
+    """,
+    f"""
+    CREATE TRIGGER IF NOT EXISTS trg_parking_analytics_dirty_update AFTER UPDATE ON parking_snapshots
+    WHEN {_SQLITE_CHANGED} BEGIN
+        INSERT INTO parking_analytics_dirty (parking_lot_id, airport_id, observed_from, observed_to)
+        VALUES (OLD.parking_lot_id, OLD.airport_id, OLD.observed_at, OLD.observed_at),
+               (NEW.parking_lot_id, NEW.airport_id, NEW.observed_at, NEW.observed_at);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_parking_analytics_dirty_delete AFTER DELETE ON parking_snapshots BEGIN
+        INSERT INTO parking_analytics_dirty (parking_lot_id, airport_id, observed_from, observed_to)
+        VALUES (OLD.parking_lot_id, OLD.airport_id, OLD.observed_at, OLD.observed_at);
+    END
+    """,
+)
+
+
+@event.listens_for(Base.metadata, "after_create")
+def _create_parking_analytics_triggers(_target, connection, **_kwargs) -> None:
+    """`create_all`로 만든 DB(SQLite 개발·테스트, 임시 PostgreSQL)에도 변경 표지 trigger를 건다.
+
+    trigger가 없으면 누적 집계가 원본 변경을 모르고 조용히 낡는다. 운영 PostgreSQL은 Alembic이 같은 정의를 만든다.
+    """
+    from sqlalchemy import inspect
+
+    if not {"parking_snapshots", "parking_analytics_dirty"} <= set(inspect(connection).get_table_names()):
+        return  # 일부 표만 만드는 시험 DB
+    if connection.dialect.name == "sqlite":
+        for statement in PARKING_ANALYTICS_SQLITE_TRIGGER_DDL:
+            connection.exec_driver_sql(statement)
+    elif connection.dialect.name == "postgresql":
+        exists = connection.exec_driver_sql(
+            "SELECT 1 FROM pg_trigger WHERE tgname = 'trg_parking_analytics_dirty_insert' "
+            "AND tgrelid = 'parking_snapshots'::regclass"
+        ).first()
+        if exists is None:
+            for statement in PARKING_ANALYTICS_POSTGRES_TRIGGER_DDL:
+                connection.exec_driver_sql(statement)
+    else:
+        return
+    if "parking_analytics_dirty" in {table.name for table in _kwargs.get("tables") or ()}:
+        # 표지 표를 지금 만들었다 — 기존 개발 DB에 이미 있던 관측을 첫 갱신이 누적 집계에 채우게 한다.
+        connection.exec_driver_sql("INSERT INTO parking_analytics_dirty (parking_lot_id) VALUES (NULL)")
 
 
 class ParkingCurrent(Base):

@@ -151,28 +151,44 @@ def test_every_compact_scope_matches_legacy_payload_and_metadata(analytics_app):
     asyncio.run(check())
 
 
-def test_refresh_reads_compact_observations_once_per_airport(analytics_app):
+def test_refresh_reads_only_changed_source_ranges(analytics_app):
+    """원본은 바뀐 범위(변경 표지)만 읽는다. 바뀐 것이 없으면 요일×시간 창 앞 1시간 미만 조각만 읽는다."""
     client, settings, airports, _ = analytics_app
     statements = []
     engine = client.app.state.engine.sync_engine
+    refresh_connection = None
 
-    def capture(_connection, _cursor, statement, _parameters, _context, _executemany):
-        statements.append(statement.lower())
+    def capture(connection, _cursor, statement, _parameters, _context, _executemany):
+        # lifespan의 이력 캐시 재구성도 같은 엔진으로 원본을 읽는다. 갱신 session의 연결만 센다.
+        if connection is refresh_connection:
+            statements.append(statement.lower())
+
+    def raw_value_reads():
+        snapshot_queries = [sql for sql in statements if "parking_snapshots" in sql and sql.lstrip().startswith("select")]
+        assert all("raw_item_json" not in sql for sql in snapshot_queries)
+        return [sql for sql in snapshot_queries if "parking_snapshots.available_spaces" in sql]
+
+    async def refresh():
+        nonlocal refresh_connection
+        async with client.app.state.session_factory() as session:
+            refresh_connection = (await session.connection()).sync_connection
+            assert await cache.refresh_default_analytics_cache(session, settings) == 32
+            await session.commit()
 
     event.listen(engine, "before_cursor_execute", capture)
     try:
-        async def check():
-            async with client.app.state.session_factory() as session:
-                assert await cache.refresh_default_analytics_cache(session, settings) == 32
-                await session.rollback()
-        asyncio.run(check())
+        asyncio.run(refresh())
+        first = raw_value_reads()
+        statements.clear()
+        asyncio.run(refresh())
+        second = raw_value_reads()
     finally:
         event.remove(engine, "before_cursor_execute", capture)
-    snapshot_queries = [sql for sql in statements if "parking_snapshots" in sql and sql.lstrip().startswith("select")]
-    assert snapshot_queries
-    assert all("raw_item_json" not in sql for sql in snapshot_queries)
-    raw_value_reads = [sql for sql in snapshot_queries if "parking_snapshots.available_spaces" in sql]
-    assert len(raw_value_reads) == len(airports)
+    # 첫 갱신: 표지(새 DB의 전체 재구성 표지)가 가리킨 주차장 범위 + 공항별 조각 시간. 두 번째: 조각 시간만.
+    assert len(first) > len(airports)
+    assert all("parking_snapshots.parking_lot_id = " in sql or "parking_snapshots.observed_at < " in sql for sql in first)
+    assert len(second) == len(airports)
+    assert all("parking_snapshots.observed_at < " in sql for sql in second)
 
 
 def test_compact_projection_preserves_literal_source_priority_and_output_order(analytics_app):

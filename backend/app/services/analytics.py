@@ -185,6 +185,59 @@ def build_weekday_hour_patterns(
     return patterns
 
 
+class HourAggregate(NamedTuple):
+    """정수 잔여면 표본의 개수·합·최솟값·최댓값. 평균은 `_integer_mean`으로 `statistics.mean`과 같은 값·타입을 낸다."""
+
+    count: int
+    total: int
+    minimum: int
+    maximum: int
+
+
+def merge_hour_aggregates(left: HourAggregate | None, right: HourAggregate) -> HourAggregate:
+    if left is None:
+        return right
+    return HourAggregate(left.count + right.count, left.total + right.total,
+                         min(left.minimum, right.minimum), max(left.maximum, right.maximum))
+
+
+def build_weekday_hour_patterns_from_aggregates(
+    aggregates: dict[tuple[int, int], HourAggregate],
+) -> list[dict[str, int | float | str | None | list[dict[str, int | float | None]]]]:
+    """(현지 요일, 현지 시) 요약으로 `build_weekday_hour_patterns`와 같은 결과를 만든다(정수 잔여면 표본)."""
+    weekdays = sorted({weekday for weekday, _hour in aggregates})
+    patterns = []
+    for weekday in weekdays:
+        day: HourAggregate | None = None
+        hourly_buckets = []
+        for hour in range(24):
+            aggregate = aggregates.get((weekday, hour))
+            if aggregate is not None:
+                day = merge_hour_aggregates(day, aggregate)
+            hourly_buckets.append(
+                {
+                    "hour": hour,
+                    "average_available_spaces": round(_integer_mean(aggregate.total, aggregate.count), 2)
+                    if aggregate else None,
+                    "min_available_spaces": aggregate.minimum if aggregate else None,
+                    "max_available_spaces": aggregate.maximum if aggregate else None,
+                    "observations": aggregate.count if aggregate else 0,
+                }
+            )
+        patterns.append(
+            {
+                "weekday": weekday,
+                "weekday_name": WEEKDAY_LABELS[weekday],
+                "average_available_spaces": round(_integer_mean(day.total, day.count), 2),
+                "min_available_spaces": day.minimum,
+                "max_available_spaces": day.maximum,
+                "observations": day.count,
+                "hourly_buckets": hourly_buckets,
+            }
+        )
+    return patterns
+
+
 def build_time_series(
     snapshots: list[ParkingSnapshot],
     *,
@@ -524,13 +577,28 @@ def build_threshold_insights(
     tz_name: str = "Asia/Seoul",
     history_limit: int = 30,
 ) -> dict[str, list[dict[str, int | str | datetime | None]]]:
-    tz = ZoneInfo(tz_name)
     down_events = [
         event
         for event in detect_threshold_events_from_time_series(points, thresholds=thresholds)
         if event["direction"] == "down"
     ]
+    return build_threshold_insights_from_down_events(
+        down_events, thresholds=thresholds, tz_name=tz_name, history_limit=history_limit,
+    )
 
+
+def build_threshold_insights_from_down_events(
+    down_events: list[dict[str, int | str | datetime]],
+    thresholds: tuple[int, ...] = (10, 50),
+    tz_name: str = "Asia/Seoul",
+    history_limit: int = 30,
+) -> dict[str, list[dict[str, int | str | datetime | None]]]:
+    """하향 통과 목록(시각 오름차순, 같은 시각은 `thresholds` 순서)으로 임계치 인사이트를 만든다.
+
+    `build_threshold_insights`가 시계열에서 찾은 하향 통과와 누적 집계(`analytics_rollup`)가 저장해 둔 하향 통과가
+    같은 결과를 내도록 나눈 뒤쪽 절반이다.
+    """
+    tz = ZoneInfo(tz_name)
     first_crossings_by_date: dict[tuple[int, str], dict[str, int | str | datetime]] = {}
     for event in sorted(down_events, key=lambda item: ensure_tz(item["crossed_at"], "UTC")):
         crossed_at = ensure_tz(event["crossed_at"], "UTC").astimezone(tz)

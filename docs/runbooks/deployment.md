@@ -366,15 +366,17 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
 3. 옛 이미지 `deploy-prebuilt` → restore.
 
 <a id="deploy-0059-0061"></a>
-## 0059·0060·0061 묶음 배포(2026-12, PR #367·#369)
+## 0059~0062 묶음 배포(2026-12, PR #367·#369·#370)
 
-운영은 0058이고 지금 도는 이미지는 0058 시절 코드다(시작 검사 `init_database`가 0058이 아닌 head를 거부한다). 다음 배포는 0059·0060·0061을
+운영은 0058이고 지금 도는 이미지는 0058 시절 코드다(시작 검사 `init_database`가 0058이 아닌 head를 거부한다). 다음 배포는 0059·0060·0061·0062를
 **한 번에** 올린다. 각 버전의 내용·잠금은 위 0059 절과 아래 요약을 따른다.
 
 - 0059: 단계마다 따로 commit(CONCURRENTLY 인덱스·순간 잠금 DDL), 마지막 `CLUSTER fuel_price_snapshots`가 길다(수십 초~수 분).
 - 0060: `fuel_statistics_points`(3만 행) 한 표 짧은 ACCESS EXCLUSIVE — `fuel_station_id` generated 열 추가(표 다시 쓰기·인덱스 재생성),
   기본키 재생성, 세대 인덱스 둘 삭제. 1초 안팎, 잠금 5초 × 24회 재시도. 열은 DB가 계산하므로 채우기·빈 구간이 없다.
 - 0061: 빈 표 `reference_export_revision_memos` 생성.
+- 0062: 주차 분석 누적 집계 — 작은 파생 표 여섯 개·`analytics_caches.payload_digest`, `parking_snapshots` trigger 네 개(생성이
+  SHARE ROW EXCLUSIVE를 순간 잡는다, 잠금 5초 × 24회 재시도), 전체 재구성 표지 한 행. 수 초. 아래 "주차 분석 누적 집계" 절.
 
 **버전 표지**: `alembic/env.py`는 `transaction_per_migration=True`다 — 버전마다 그 버전의 `alembic_version` 갱신과 함께 commit한다. 예전처럼
 한 transaction이면 0060·0061이 실패할 때 0059 표지까지 되돌아가 다시 실행하면 0059(CLUSTER 포함)를 처음부터 반복했다. 지금은 실패한
@@ -383,12 +385,12 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
 절차:
 
 1. 유가 수집(`transport_dagster_fuel`, 하루 2회·약 84분)이 돌고 있지 않은 시각을 고른다(`collection_runs`에 `status='running'`인 fuel 실행 0).
-2. **transport 전부 quiesce**: `pause`→`drain`. head가 0061이 되고 새 이미지가 뜰 때까지 유지한다 — 0059 뒤 옛 이미지의 유가 저장은
+2. **transport 전부 quiesce**: `pause`→`drain`. head가 0062가 되고 새 이미지가 뜰 때까지 유지한다 — 0059 뒤 옛 이미지의 유가 저장은
    지운 `raw_item_json`을 쓰므로 실패하고, 옛 backend는 새 head에서 시작하지 못한다.
-3. 새 이미지 one-shot `migrate`(0059 → 0060 → 0061) → 곧바로 `deploy-prebuilt` → restore.
+3. 새 이미지 one-shot `migrate`(0059 → 0060 → 0061 → 0062) → 곧바로 `deploy-prebuilt` → restore.
 4. **실패·중단 시 다시 실행**: `SELECT version_num FROM alembic_version`으로 어디까지 올라갔는지 본 뒤 같은 `migrate`를 다시 실행한다
    (quiesce는 유지). 이미 표지된 버전은 다시 하지 않는다. 0059 안에서 끊겼으면 0059만 처음부터 다시 하며 모든 단계가 멱등이다
-   (CLUSTER가 끝나지 않았으면 표는 옛 heap이고 다시 CLUSTER한다). 0060·0061은 각각 한 transaction이라 반쯤 된 상태가 없다.
+   (CLUSTER가 끝나지 않았으면 표는 옛 heap이고 다시 CLUSTER한다). 0060·0061·0062는 각각 한 transaction이라 반쯤 된 상태가 없다.
    잠금 재시도 소진(55P03)은 그대로 다시 실행한다.
 
 **배포 뒤 확인**
@@ -398,10 +400,11 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
 - 하루 뒤 `kor_travel_geo`의 `pg_stat_statements`(transport dbid): `INSERT INTO fuel_statistics_points` 호출이 게시당 수십 회,
   `encode(sha256(...string_agg` 문장 호출이 5분마다가 아니라 입력이 바뀔 때만 늘어난다, 등급 문장
   (`JOIN fuel_stations ON fuel_stations.id = fuel_statistics_points.fuel_station_id`) 평균 1초 미만.
+- 0062: 아래 "주차 분석 누적 집계" 절의 확인 항목.
 
 **롤백** — 지금 이미지(0058 시절)로 돌아가려면 반드시 **0058까지 downgrade한 뒤** 옛 이미지:
 1. transport 전부 quiesce(`pause`→`drain`).
-2. 새 이미지로 `alembic downgrade 0058_highway_current_set`. 0061(표 삭제) → 0060(짧은 잠금, 예전 기본키·인덱스 둘, 열 삭제) → 0059(0059 절
+2. 새 이미지로 `alembic downgrade 0058_highway_current_set`. 0062(trigger·파생 표·열 삭제, 수 초) → 0061(표 삭제) → 0060(짧은 잠금, 예전 기본키·인덱스 둘, 열 삭제) → 0059(0059 절
    롤백 — 인덱스 다섯 개 CONCURRENTLY, 수 분)를 차례로 되돌린다. 버전마다 commit하므로 중간에 끊기면 그 자리에서 다시 실행한다.
 3. 옛 이미지 `deploy-prebuilt` → restore.
 
@@ -410,6 +413,40 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
 돌려줄 수 있다(코드는 trigger가 모두 켜져 있고 `session_replication_role = origin`일 때만 memo를 읽고 쓴다 — 지나친 쓰기가 이미 끝난
 뒤는 알 수 없다). 그런 작업 뒤에는 `TRUNCATE reference_export_revision_memos`를 하고 API를 재시작한다(프로세스 memo도 같은 키다).
 표를 비우는 것은 안전하다 — 다음 계산이 다시 채운다. `pg_restore --clean` 전체 복원은 카운터·memo·원본이 같은 시점이라 필요 없다.
+
+<a id="deploy-0062"></a>
+## 주차 분석 누적 집계(0062, 2026-12, PR #370)
+
+> 운영 반영은 위 [0059~0062 묶음 배포](#deploy-0059-0061)로 한다. 이 절은 0062 단계의 내용·첫 갱신·확인 항목이다.
+
+0062는 파생 표 여섯 개(`parking_analytics_*`)·`analytics_caches.payload_digest`를 만들고 `parking_snapshots`에 문장 단위 trigger 네 개를
+건 뒤 전체 재구성 표지 한 행을 넣는다. 원본은 건드리지 않는다. 파생 표는 같은 이름이 있으면 먼저 지우고 만든다(0062 이전 덤프를 복원한
+뒤 남은 표가 있어도 다시 migrate가 실패하지 않는다).
+
+**첫 갱신**: 배포 뒤 첫 공항 갱신 한 번이 최근 22일 원본으로 누적 집계를 채운다. 주차장마다 한 문장씩 읽어 수집 엔진 문장 상한(60초)에
+닿지 않게 한다. 운영 추정 30~120초(odroid 부하 약 400에서 같은 범위 원본 조회 5.1초 실측, 로컬 47만 행 8.6초·DB 2.8초) — 공항 op 상한
+900초 안. 실패하면(문장 상한 등) 그 갱신은 예전처럼 원본 21일로 계산하고 결과 metadata에 `analytics_rollup_fallback: sync_failed`를 남기며,
+표지는 그대로라 다음 갱신이 다시 한다.
+
+**대체 경로**: 누적 집계를 믿을 수 없으면 갱신은 원본으로 계산하고(`analytics_rollup_fallback`) 표지를 전체 재구성 표지 하나로 줄인다 —
+trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 세션이 `session_replication_role <> origin`(`trigger_untrusted`),
+시간대 오프셋이 정시 단위가 아님(`timezone_unsupported`). trigger 정의 지문(pg_trigger xmin)이 직전 갱신과 다르면(꺼졌다 켜짐 등) 전체 재구성한다.
+
+**trigger를 지나친 쓰기 뒤에는 재구성 표지를 넣는다**: 다른 세션의 `session_replication_role = replica` 쓰기, trigger 없이 데이터만 넣는
+복원, `parking_snapshots`를 직접 고친 뒤에는 갱신이 그 변경을 알 수 없다. 그런 작업 뒤에는
+`INSERT INTO parking_analytics_dirty (parking_lot_id) VALUES (NULL);`. 0062 이전 덤프를 복원한 뒤(trigger가 없어지고 alembic이 0061 이하로
+돌아간다)에는 다시 `migrate`하면 표지가 들어간다. `pg_restore --clean` 전체 복원(같은 시점의 원본·파생 표·표지)은 따로 할 일이 없다.
+
+**배포 뒤 확인**
+- 첫 공항 run 결과 metadata `analytics_cache_count` 232(공항 14·주차장 44 × 4), `analytics_rollup_fallback` 없음. 다음 run부터 갱신 시간 감소.
+- `kor_travel_geo`의 `pg_stat_statements`(transport dbid): `row_number() OVER (PARTITION BY parking_snapshots.parking_lot_id ...)` 공항별 21일
+  원본 조회가 run마다 14회 → 0회(바뀐 범위 조회와 요일×시간 창 앞 조각만 남는다), 갱신 첫머리 `analytics_caches` 전체 SELECT 평균
+  1,133 ms → 수 ms(payload를 읽지 않는다).
+- `SELECT count(*) FROM parking_analytics_dirty`가 수집 사이에 주차장 수 안팎(쌓이면 lock 경합으로 갱신이 계속 건너뛰는 것).
+- 관리 화면 홈 사전집계 경보(`kortravel/analytics-refresh`) `ok`.
+
+**0062만 되돌리기**(0059~0061은 둔다): transport 전부 quiesce → 새 이미지로 `alembic downgrade 0061_reference_revision_memos`(trigger·함수·
+파생 표·열 삭제, 수 초) → 0061 시절 이미지. 0058 시절 이미지로 돌아가려면 묶음 배포 절의 롤백(0058까지)을 따른다.
 
 ## Odroid Transport Dagster compute 로그 보존
 
