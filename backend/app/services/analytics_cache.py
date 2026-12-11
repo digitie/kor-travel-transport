@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections import defaultdict
 from collections.abc import Iterable
@@ -10,10 +12,12 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import BigInteger, Date, Integer, Text, case, cast, extract, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.core.config import Settings
 from app.core.time_utils import ensure_tz, now_utc, serialize_utc
 from app.models import Airport, AnalyticsCache, ParkingLot, ParkingSnapshot
+from app.services import analytics_rollup
 from app.services.analytics import (
     SpecialDayHourAggregate,
     build_threshold_insights,
@@ -309,6 +313,12 @@ async def analytics_generation_is_fresh(
     return not await session.scalar(select(newer_snapshots.exists()))
 
 
+def payload_digest(serialized_payload: Any) -> str:
+    """정렬한 JSON 표현의 SHA-256. 같은 payload면 저장소(JSONB·SQLite JSON)와 무관하게 같은 값이다."""
+    text_value = json.dumps(serialized_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text_value.encode("utf-8")).hexdigest()
+
+
 async def store_cached_analytics(
     session: AsyncSession,
     *,
@@ -324,11 +334,12 @@ async def store_cached_analytics(
     generated_at: datetime | None = None,
     cache_rows: dict[tuple, AnalyticsCache] | None = None,
 ) -> None:
+    """사전집계 한 행을 쓴다. payload가 직전과 같으면(digest 비교) 본문은 다시 쓰지 않고 생성 시각만 바꾼다."""
     generated_at = generated_at or now_utc()
     scope_key = build_analytics_scope_key(airport_code, parking_lot_id)
     identity = (metric, scope_key, days, interval_minutes, limit, future_hours)
     cached = cache_rows.get(identity) if cache_rows is not None else await session.scalar(
-        select(AnalyticsCache).where(
+        select(AnalyticsCache).options(defer(AnalyticsCache.payload_json)).where(
             AnalyticsCache.metric == metric,
             AnalyticsCache.scope_key == scope_key,
             AnalyticsCache.days == days,
@@ -338,6 +349,7 @@ async def store_cached_analytics(
         )
     )
     serialized_payload = serialize_json_payload(payload)
+    digest = payload_digest(serialized_payload)
     if cached is None:
         cached = AnalyticsCache(
             metric=metric,
@@ -351,6 +363,7 @@ async def store_cached_analytics(
             generated_at=generated_at,
             source_observed_at=source_observed_at,
             payload_json=serialized_payload,
+            payload_digest=digest,
             updated_at=generated_at,
         )
         session.add(cached)
@@ -362,7 +375,9 @@ async def store_cached_analytics(
     cached.parking_lot_id = parking_lot_id
     cached.generated_at = generated_at
     cached.source_observed_at = source_observed_at
-    cached.payload_json = serialized_payload
+    if cached.payload_digest != digest:
+        cached.payload_json = serialized_payload
+        cached.payload_digest = digest
     cached.updated_at = generated_at
 
 
@@ -464,7 +479,11 @@ async def refresh_default_analytics_cache(
     *,
     outcome: dict[str, Any] | None = None,
 ) -> int:
-    """기본 범위 사전집계를 다시 만든다. `outcome`을 주면 lock 경합으로 건너뛴 사실을 `skipped`에 남긴다."""
+    """기본 범위 사전집계를 다시 만든다. `outcome`을 주면 lock 경합으로 건너뛴 사실을 `skipped`에 남긴다.
+
+    원본 관측은 바뀐 범위만 누적 집계(`analytics_rollup`)에 반영하고, payload는 그 누적 집계에서 만든다. 시간대 오프셋이
+    정시 단위가 아니면(누적 집계의 UTC 격자를 못 쓴다) 예전처럼 공항별 원본 21일로 계산한다.
+    """
     if session.bind is not None and session.bind.dialect.name == "postgresql":
         # CollectionService의 기존 전용 session lease와 같은 key다. 원본의 지연 commit과
         # 다른 refresh가 조회 중간에 끼지 않게 하며, 경합 시 직접 조회 fallback을 유지한다.
@@ -487,10 +506,17 @@ async def refresh_default_analytics_cache(
         )
     ).scalars().all()
 
+    use_rollup = analytics_rollup.rollup_supported(
+        settings.app_timezone, generated_at - analytics_rollup.ROLLUP_RETENTION, generated_at + timedelta(days=1),
+    )
+    if use_rollup:
+        sync = await analytics_rollup.sync_parking_analytics_rollups(session, now=generated_at)
+        if outcome is not None:
+            outcome["rollup"] = sync.as_dict()
     lots = await _load_analytics_lots(session)
-    # 네 metric × 공항/주차장 scope의 반복 조회를 합친다. 기존 payload도 함께
-    # 읽어야 ORM이 같은 JSON을 재기록하지 않는 기존 변경 감지를 유지한다.
-    cached_rows = (await session.scalars(select(AnalyticsCache).where(
+    # 네 metric × 공항/주차장 scope의 반복 조회를 합친다. payload 본문은 읽지 않는다 — 같은 결과의 재기록은
+    # `payload_digest`로 건너뛴다.
+    cached_rows = (await session.scalars(select(AnalyticsCache).options(defer(AnalyticsCache.payload_json)).where(
         AnalyticsCache.airport_code.in_([airport.code for airport in airports]),
     ))).all()
     cache_rows = {(row.metric, row.scope_key, row.days, row.interval_minutes, row.limit, row.future_hours): row
@@ -498,6 +524,23 @@ async def refresh_default_analytics_cache(
     refreshed = 0
     for airport in airports:
         lot_ids = sorted(lot.id for lot in lots.values() if lot.airport_id == airport.id and lot.is_active)
+        if use_rollup:
+            parts = await analytics_rollup.build_airport_parts(
+                session, airport=airport, scope_lot_ids=lot_ids, lots=lots, now=generated_at,
+                tz_name=settings.app_timezone, timeseries_days=DEFAULT_TIMESERIES_DAYS,
+                weekday_days=DEFAULT_WEEKDAY_HOUR_DAYS, events_days=DEFAULT_THRESHOLD_EVENTS_DAYS,
+                events_limit=DEFAULT_THRESHOLD_EVENTS_LIMIT, insights_days=DEFAULT_THRESHOLD_INSIGHTS_DAYS,
+            )
+            for parking_lot_id in [None, *lot_ids]:
+                refreshed += await _store_scope_payloads(
+                    session, airport, parking_lot_id,
+                    timeseries=parts.timeseries[parking_lot_id],
+                    weekday_hour=parts.weekday_hour[parking_lot_id],
+                    threshold_events=parts.threshold_events[parking_lot_id],
+                    threshold_insights=parts.threshold_insights[parking_lot_id],
+                    generated_at=generated_at, cache_rows=cache_rows,
+                )
+            continue
         snapshots = await _load_snapshots(
             session, airport.id, None, DEFAULT_THRESHOLD_INSIGHTS_DAYS,
             buffer_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
@@ -514,26 +557,6 @@ async def refresh_default_analytics_cache(
     return refreshed
 
 
-async def refresh_scope_analytics_cache(
-    session: AsyncSession,
-    settings: Settings,
-    airport: Airport,
-    parking_lot_id: int | None,
-    *,
-    generated_at: datetime | None = None,
-) -> int:
-    # 계산 종료 시각이 아닌 첫 원본 조회 전 시각을 watermark로 쓴다.
-    generated_at = generated_at or now_utc()
-    snapshots = await _load_snapshots(
-        session, airport.id, parking_lot_id, DEFAULT_THRESHOLD_INSIGHTS_DAYS,
-        buffer_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
-    )
-    return await _refresh_scope_from_snapshots(
-        session, settings, airport, parking_lot_id, snapshots, await _load_analytics_lots(session),
-        generated_at=generated_at,
-    )
-
-
 async def _refresh_scope_from_snapshots(
     session: AsyncSession,
     settings: Settings,
@@ -545,23 +568,64 @@ async def _refresh_scope_from_snapshots(
     generated_at: datetime,
     cache_rows: dict[tuple, AnalyticsCache] | None = None,
 ) -> int:
-    refreshed = 0
-    source_observed_at = await _load_latest_observed_at(session, airport.id, parking_lot_id)
-
+    """원본 관측으로 네 metric을 전부 계산한다(누적 집계를 못 쓰는 시간대의 대체 경로이자 결과 동등성의 기준)."""
     time_series_snapshots = _snapshots_in_window(
         snapshots, DEFAULT_TIMESERIES_DAYS,
         buffer_minutes=DEFAULT_TIMESERIES_INTERVAL_MINUTES,
     )
+    threshold_rows = [
+        (snapshot, lots[snapshot.parking_lot_id], airport)
+        for snapshot in _snapshots_in_window(snapshots, DEFAULT_THRESHOLD_EVENTS_DAYS)
+        if snapshot.parking_lot_id in lots
+    ]
+    threshold_points = build_time_series(
+        _snapshots_in_window(
+            snapshots, DEFAULT_THRESHOLD_INSIGHTS_DAYS,
+            buffer_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
+        ),
+        days=DEFAULT_THRESHOLD_INSIGHTS_DAYS,
+        interval_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
+        tz_name=settings.app_timezone,
+    )
+    return await _store_scope_payloads(
+        session, airport, parking_lot_id,
+        timeseries=build_time_series(
+            time_series_snapshots,
+            days=DEFAULT_TIMESERIES_DAYS,
+            interval_minutes=DEFAULT_TIMESERIES_INTERVAL_MINUTES,
+            future_hours=DEFAULT_TIMESERIES_FUTURE_HOURS,
+            tz_name=settings.app_timezone,
+        ),
+        weekday_hour=build_weekday_hour_patterns(
+            _snapshots_in_window(snapshots, DEFAULT_WEEKDAY_HOUR_DAYS), tz_name=settings.app_timezone,
+        ),
+        threshold_events=detect_threshold_events(threshold_rows, limit=DEFAULT_THRESHOLD_EVENTS_LIMIT),
+        threshold_insights=build_threshold_insights(threshold_points, tz_name=settings.app_timezone),
+        generated_at=generated_at, cache_rows=cache_rows,
+    )
+
+
+async def _store_scope_payloads(
+    session: AsyncSession,
+    airport: Airport,
+    parking_lot_id: int | None,
+    *,
+    timeseries: list[dict[str, Any]],
+    weekday_hour: list[dict[str, Any]],
+    threshold_events: list[dict[str, Any]],
+    threshold_insights: dict[str, Any],
+    generated_at: datetime,
+    cache_rows: dict[tuple, AnalyticsCache] | None,
+) -> int:
+    source_observed_at = await _load_latest_observed_at(session, airport.id, parking_lot_id)
+    common = dict(airport_code=airport.code, parking_lot_id=parking_lot_id, source_observed_at=source_observed_at,
+                  generated_at=generated_at, cache_rows=cache_rows)
     await store_cached_analytics(
         session,
         metric=METRIC_TIMESERIES,
-        airport_code=airport.code,
-        parking_lot_id=parking_lot_id,
         days=DEFAULT_TIMESERIES_DAYS,
         interval_minutes=DEFAULT_TIMESERIES_INTERVAL_MINUTES,
         future_hours=DEFAULT_TIMESERIES_FUTURE_HOURS,
-        source_observed_at=source_observed_at,
-        generated_at=generated_at, cache_rows=cache_rows,
         payload={
             "generated_at": generated_at,
             "airport_code": airport.code,
@@ -569,72 +633,26 @@ async def _refresh_scope_from_snapshots(
             "days": DEFAULT_TIMESERIES_DAYS,
             "interval_minutes": DEFAULT_TIMESERIES_INTERVAL_MINUTES,
             "future_hours": DEFAULT_TIMESERIES_FUTURE_HOURS,
-            "items": build_time_series(
-                time_series_snapshots,
-                days=DEFAULT_TIMESERIES_DAYS,
-                interval_minutes=DEFAULT_TIMESERIES_INTERVAL_MINUTES,
-                future_hours=DEFAULT_TIMESERIES_FUTURE_HOURS,
-                tz_name=settings.app_timezone,
-            ),
+            "items": timeseries,
         },
+        **common,
     )
-    refreshed += 1
-
-    weekday_snapshots = _snapshots_in_window(snapshots, DEFAULT_WEEKDAY_HOUR_DAYS)
     await store_cached_analytics(
-        session,
-        metric=METRIC_WEEKDAY_HOUR,
-        airport_code=airport.code,
-        parking_lot_id=parking_lot_id,
-        days=DEFAULT_WEEKDAY_HOUR_DAYS,
-        source_observed_at=source_observed_at,
-        generated_at=generated_at, cache_rows=cache_rows,
-        payload=build_weekday_hour_patterns(weekday_snapshots, tz_name=settings.app_timezone),
+        session, metric=METRIC_WEEKDAY_HOUR, days=DEFAULT_WEEKDAY_HOUR_DAYS, payload=weekday_hour, **common,
     )
-    refreshed += 1
-
-    threshold_rows = [
-        (snapshot, lots[snapshot.parking_lot_id], airport)
-        for snapshot in _snapshots_in_window(snapshots, DEFAULT_THRESHOLD_EVENTS_DAYS)
-        if snapshot.parking_lot_id in lots
-    ]
-    threshold_events = [
-        {**event, "crossed_at": serialize_utc(event["crossed_at"])}
-        for event in detect_threshold_events(threshold_rows, limit=DEFAULT_THRESHOLD_EVENTS_LIMIT)
-    ]
     await store_cached_analytics(
         session,
         metric=METRIC_THRESHOLD_EVENTS,
-        airport_code=airport.code,
-        parking_lot_id=parking_lot_id,
         days=DEFAULT_THRESHOLD_EVENTS_DAYS,
         limit=DEFAULT_THRESHOLD_EVENTS_LIMIT,
-        source_observed_at=source_observed_at,
-        generated_at=generated_at, cache_rows=cache_rows,
-        payload=threshold_events,
+        payload=[{**event, "crossed_at": serialize_utc(event["crossed_at"])} for event in threshold_events],
+        **common,
     )
-    refreshed += 1
-
-    threshold_snapshots = _snapshots_in_window(
-        snapshots, DEFAULT_THRESHOLD_INSIGHTS_DAYS,
-        buffer_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
-    )
-    threshold_points = build_time_series(
-        threshold_snapshots,
-        days=DEFAULT_THRESHOLD_INSIGHTS_DAYS,
-        interval_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
-        tz_name=settings.app_timezone,
-    )
-    threshold_insights = build_threshold_insights(threshold_points, tz_name=settings.app_timezone)
     await store_cached_analytics(
         session,
         metric=METRIC_THRESHOLD_INSIGHTS,
-        airport_code=airport.code,
-        parking_lot_id=parking_lot_id,
         days=DEFAULT_THRESHOLD_INSIGHTS_DAYS,
         interval_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
-        source_observed_at=source_observed_at,
-        generated_at=generated_at, cache_rows=cache_rows,
         payload={
             "generated_at": generated_at,
             "airport_code": airport.code,
@@ -644,9 +662,9 @@ async def _refresh_scope_from_snapshots(
             "weekday_items": threshold_insights["weekday_items"],
             "history_items": threshold_insights["history_items"],
         },
+        **common,
     )
-    refreshed += 1
-    return refreshed
+    return 4
 
 
 async def _load_latest_observed_at(
