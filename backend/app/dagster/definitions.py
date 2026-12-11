@@ -623,18 +623,19 @@ def collect_airport_parking(context) -> dict[str, Any]:
 
 async def _collect_transport_in_one_loop(
     settings: Settings, scope: CollectionScope, *, retry_failed_fuel: bool = False,
-    scheduled_at: datetime | None = None, max_runtime_seconds: int = MAX_RUNTIME_SECONDS,
+    scheduled_at: datetime | None = None, max_runtime_seconds: int | None = None,
 ) -> dict[str, Any]:
-    """HTTP client의 생성·수집·종료를 하나의 event loop에서 끝낸다."""
+    """HTTP client의 생성·수집·종료를 하나의 event loop에서 끝낸다. `max_runtime_seconds`는 op별 상한(없으면 run 상한만)."""
     service = TransportCollectionService(settings)
     extra: dict[str, Any] = {"retry_failed_fuel": True} if retry_failed_fuel else {}
     if scheduled_at is not None:
         extra["scheduled_at"] = scheduled_at
+    if max_runtime_seconds is not None:
+        extra["max_runtime_seconds"] = max_runtime_seconds
     try:
         # highway의 trigger(`dagster_highway`)는 회수 sensor의 신선도 판정이 본다(`recovery.HIGHWAY_TRIGGER`).
         # deadline은 run의 실제 `dagster/max_runtime` 태그와 시작 시각으로 잰다(`_run_deadline_seconds`).
-        return await _run_with_session(settings, service.collect, trigger=f"dagster_{scope}", scope=scope,
-                                       max_runtime_seconds=max_runtime_seconds, **extra)
+        return await _run_with_session(settings, service.collect, trigger=f"dagster_{scope}", scope=scope, **extra)
     finally:
         await asyncio.wait_for(service.close(), timeout=10)
 
@@ -877,7 +878,7 @@ def _scheduled_execution_time(context: Any) -> datetime | None:
 
 def _collect_transport(
     scope: CollectionScope, *, retry_failed_fuel: bool = False, retry_budget: Callable[[], bool] | None = None,
-    scheduled_at: datetime | None = None, max_runtime_seconds: int = MAX_RUNTIME_SECONDS,
+    scheduled_at: datetime | None = None, max_runtime_seconds: int | None = None,
 ) -> dict[str, Any]:
     result = asyncio.run(_collect_transport_in_one_loop(
         _settings(), scope, retry_failed_fuel=retry_failed_fuel, scheduled_at=scheduled_at,

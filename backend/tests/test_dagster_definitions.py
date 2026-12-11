@@ -101,8 +101,11 @@ def test_transport_failure_is_visible_after_commit_without_retry(monkeypatch, sc
     # 유가 op의 브라우저 시간 초과는 자동 재시도 대상이다(`test_fuel_retry_dagster.py`). 여기서는 재시도 예산을
     # 닫아 "실패가 commit 뒤에 보인다"만 본다(정의의 RetryPolicy 지연 5분을 시험에서 기다리지 않는다).
     monkeypatch.setattr(dagster_definitions, "_retry_budget_left", lambda context: False)
-    job = getattr(dagster_definitions, f"{scope}_collection_job")
-    result = job.execute_in_process(raise_on_error=False)
+    if scope == "fuel":
+        result = dagster_definitions.fuel_collection_job.execute_in_process(raise_on_error=False)
+    else:
+        result = dagster_definitions.realtime_collection_job.execute_in_process(
+            op_selection=list(dagster_definitions.REALTIME_HIGHWAY_OPS), raise_on_error=False)
     assert lifecycle == ["committed", "closed"]
     assert result.success is (status in {"success", "skipped"})
     assert not any(event.is_step_up_for_retry for event in result.all_events)
