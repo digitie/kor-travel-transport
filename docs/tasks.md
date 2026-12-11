@@ -10,6 +10,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 - [ ] **PARKING-ANALYTICS-INCREMENTAL-0062 / P1 / 배포 담당** — 0062 배포(0059~0062 묶음 배포의 마지막 버전). 첫 공항 갱신이 22일
   재구성(운영 30~120초 예상). 배포 뒤 1주: 21일 원본 조회 0회, 공항 run의 사전집계 갱신 시간·DB 시간, 사전집계 경보 `ok`. [journal](journal.md) 2026-12-11.
+  후속: 시계열 payload UPDATE(운영 10.9 ms × 172행/run)는 칸 표에서 읽을 때 만들면 없앨 수 있다.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:
