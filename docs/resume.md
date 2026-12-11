@@ -1,3 +1,11 @@
+## 2026-12-12 Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5)
+
+`claude/common-dagster-runtime`: `app/dagster/runtime.py`를 지우고 `kortravelcommon.dagster_runtime`을 쓴다(같은 이름·의미, 공용 판은 job 수준
+`op_retry_policy` 대기도 `RETRY_WAIT_EXECUTOR`로 보낸다 — transport job에는 그런 정책이 없어 executor는 같다). 이미지 앱 소스 컴파일은
+`kortravelcommon.build_bytecode --stdlib --source /app/app`(checked-hash, 결과 같음). admin 실패 진단의 stale 단계 이름
+`weather_short_forecast_retention`(weather #345가 job 제거)을 지웠다. 핀은 `py-v0.1.0.dev5`(common #109 병합 커밋 `8216eeb`),
+policy ref는 발행 기록 병합 커밋 `f300405`. 다음 한 작업: PR 병합 → 이미지 재빌드·배포. [상세](journal.md)
+
 ## 2026-12-11 주차 분석 사전집계 누적 집계(0062)
 
 `claude/parking-analytics-incremental`: 공항 수집 run마다 공항별 원본 21일을 다시 읽던 사전집계 갱신(transport DB 누적 4위 22,093초 + 캐시 UPDATE

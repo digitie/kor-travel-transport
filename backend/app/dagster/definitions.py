@@ -27,10 +27,10 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from kortravelcommon.deadline import call_with_deadline
 from kortravelcommon.dagster import RecoveryPolicy, coalescing_schedule, infrastructure_retry_sensor, reconciliation_sensor
+from kortravelcommon.dagster_runtime import SINGLE_PROCESS_EXECUTOR, consolidated_job, escalate_run_tag, executor_for
 from kortravelcommon.scheduling import staggered_cron
 
 from app.dagster import recovery
-from app.dagster.runtime import SINGLE_PROCESS_EXECUTOR, consolidated_job, escalate_run_tag, executor_for
 from app.dagster.recovery import (
     AIRPORT_TRIGGER, OWNER, OWNER_LEASE, RECOVERY_BUDGET_SECONDS, CollectionLeaseLost, FuelFreshnessAlerts,
     FuelFreshnessReport, ScanPosition, collection_owner, ensure_collection_owner_active, format_stall_alert,
@@ -1433,7 +1433,7 @@ def rest_area_food_collection_job() -> None:
     collect_rest_area_food()
 
 
-# 재시도 대기(60초 지수)가 있어 multiprocess executor다(`runtime.RETRY_WAIT_EXECUTOR` — 대기 중 종료 요청을 바로 처리한다).
+# 재시도 대기(60초 지수)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR` — 대기 중 종료 요청을 바로 처리한다).
 @job(tags=_job_tags("reference", "rest_area_fuel_price_collection_job"), executor_def=executor_for(collect_rest_area_fuel_prices))
 def rest_area_fuel_price_collection_job() -> None:
     collect_rest_area_fuel_prices()
@@ -1771,7 +1771,7 @@ def parking_statistics_archive_job() -> None:
 #: 결과는 지금처럼 collection_runs의 trigger(`dagster_airport`·`transport_dagster_highway`)와 op metadata에 따로 남는다.
 #: 격리는 **예외**에 대해서다. 한 프로세스에서 직렬이라 한쪽이 느리면 다음 tick이 두 원천 모두 밀리고(coalescing), run worker가
 #: 죽으면(OOM 등) 두 원천 모두 그 tick을 잃는다(infra 재시도 1회).
-#: 실행 순서: 고속도로 수집 → 공항 수집 → 공항 뒤 기준정보 본문 준비(`runtime.consolidated_job`). 고속도로가 먼저인 이유는 위
+#: 실행 순서: 고속도로 수집 → 공항 수집 → 공항 뒤 기준정보 본문 준비(`kortravelcommon.dagster_runtime.consolidated_job`). 고속도로가 먼저인 이유는 위
 #: `JOB_MAX_RUNTIME_SECONDS` 주석(claim 예약 창과 deadline). 두 수집 시간의 합이 5분을 넘으면 coalescing schedule이 다음 tick을 합친다.
 realtime_collection_job = consolidated_job(
     name=REALTIME_COLLECTION_JOB,
@@ -1827,7 +1827,7 @@ def highway_retention_job() -> None:
     prune_highway_traffic_history()
 
 
-# 재시도 대기(300초 지수)가 있어 multiprocess executor다(`runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
+# 재시도 대기(300초 지수)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
 @job(tags=_job_tags("fuel", "fuel_collection_job"), executor_def=executor_for(collect_fuel_transport))
 def fuel_collection_job() -> None:
     collect_fuel_transport()
