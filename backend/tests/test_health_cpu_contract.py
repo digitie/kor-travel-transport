@@ -98,7 +98,7 @@ def test_installed_common_has_pinned_cli_modules():
     package = Path(metadata.locate_file("kortravelcommon"))
     expected = {
         "http_health.py": "dafb57227662e1298675017be9de04ad602cbeb1a383dcb029e387792c9ec4f6",
-        "build_bytecode.py": "3b2e46daff82309e853aedb8fac33bc9524233b35233e4866c844c7fc85f8354",
+        "build_bytecode.py": "fac94d0aec060a9984733f872adc943acd5f6534a72154cab2e45cea74515356",
     }
     for name, digest in expected.items():
         assert hashlib.sha256((package / name).read_bytes()).hexdigest() == digest
