@@ -11,14 +11,14 @@ const snapshot: DagsterOverview = {
   runs: [{
     runId: "run/with space",
     status: "STARTED",
-    jobName: "airport_collection_job",
+    jobName: "realtime_collection_job",
     startTime: Date.parse("2026-09-28T03:00:00Z") / 1000,
     endTime: null,
   }],
   schedules: [{
     name: "airport_schedule",
     cronSchedule: "*/5 * * * *",
-    pipelineName: "airport_collection_job",
+    pipelineName: "realtime_collection_job",
     scheduleState: { status: "RUNNING" },
   }],
 };
@@ -86,7 +86,7 @@ test("최초 로딩은 새로고침을 막고 상태 안내와 자리표시자�
 test("최근 30건 밖의 active run은 추가하고 중복 실행은 한 번만 표시한다", () => {
   const html = renderToStaticMarkup(<DagsterTables snapshot={{ ...snapshot, activeRuns: [snapshot.runs[0],
     { ...snapshot.runs[0], runId: "old-active", jobName: "old-job" }] }} />);
-  expect(html.match(/title="airport_collection_job"/g)).toHaveLength(1);
+  expect(html.match(/title="realtime_collection_job"/g)).toHaveLength(1);
   expect(html).toContain('title="old-job"');
 });
 

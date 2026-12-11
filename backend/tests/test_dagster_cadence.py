@@ -12,9 +12,10 @@ from dagster._core.remote_origin import GrpcServerCodeLocationOrigin, RemoteJobO
 from app.dagster.definitions import definitions
 
 KST = ZoneInfo("Asia/Seoul")
-JOBS = [("airport", 1, "parking"), ("highway", 3, "highway")]
+#: 5분 job은 실시간 수집 하나다(공항 주차·고속도로를 한 run에, 2026-12-11 DAGSTER-RUN-OVERHEAD).
+JOBS = [("realtime", 1, "parking")]
 #: 5분 job의 실행 상한(주기 비례)과 큐 우선순위.
-RUNTIMES = {"airport": "1800", "highway": "1200"}
+RUNTIMES = {"realtime": "2160"}
 
 
 def ticks(cron, start, days):
@@ -30,8 +31,7 @@ def ticks(cron, start, days):
     datetime(2028, 2, 27, tzinfo=KST),
     datetime(2026, 12, 30, tzinfo=KST),
 ])
-def test_five_minute_calendar_preserves_daily_volume_and_separates_phases(start):
-    calendars = []
+def test_five_minute_calendar_preserves_daily_volume(start):
     for domain, phase, _group in JOBS:
         schedule = definitions.get_schedule_def(f"{domain}_collection_job_schedule")
         actual = ticks(schedule.cron_schedule, start, 4)
@@ -43,9 +43,6 @@ def test_five_minute_calendar_preserves_daily_volume_and_separates_phases(start)
         assert all(t.minute % 5 == phase for t in actual)
         assert all(b - a == timedelta(minutes=5) for a, b in zip(actual, actual[1:]))
         assert actual[0] + timedelta(days=4) - actual[-1] == timedelta(minutes=5)
-        calendars.append(actual)
-    assert set(calendars[0]).isdisjoint(calendars[1])
-    assert all(b - a == timedelta(minutes=2) for a, b in zip(*calendars))
 
 
 @pytest.mark.parametrize("domain,phase,group", JOBS)
@@ -56,8 +53,8 @@ def test_staggering_preserves_execution_and_resource_contract(domain, phase, gro
     assert schedule.job.name == name
     assert schedule.execution_timezone == "Asia/Seoul"
     assert schedule.default_status.name == "RUNNING"
-    assert job.executor_def.name == "multiprocess"
-    assert job.executor_def.apply_config_mapping({}).value["config"]["max_concurrent"] == 1
+    # run 하나 = 프로세스 하나(step마다 자식 프로세스를 띄우지 않는다).
+    assert job.executor_def.name == "in_process"
     assert set(job.resource_defs) == {"io_manager"}
     assert job.tags == {
         "kortravelcommon/project": "transport",

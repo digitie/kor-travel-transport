@@ -20,7 +20,7 @@ GRAPHQL_URL = "http://127.0.0.1:11002/graphql"
 COLLECTOR_URL = "http://127.0.0.1:12302/v1/transport/collector-status"
 QUERY = "{runsOrError(filter:{statuses:[STARTED,STARTING,CANCELING],tags:[{key:\"dagster/code_location\",value:\"kor-travel-transport\"}]},limit:1000){__typename ... on Runs{results{runId jobName status startTime}}}}"
 TRANSPORT_JOBS = {
-    "transport_dagster_highway": "highway_collection_job",
+    "transport_dagster_highway": "realtime_collection_job",
     "transport_dagster_fuel": "fuel_collection_job",
 }
 
@@ -103,6 +103,8 @@ def orphaned_app_runs(app_runs: list[dict[str, object]], dagster_runs: list[dict
             orphaned.append(int(app_run["id"]))
             continue
         started = datetime.fromisoformat(str(app_run["started_at"]).replace("Z", "+00:00")).timestamp()
+        # 앱 실행은 Dagster run 시작 뒤 첫 step에서 기록된다. 고속도로는 `realtime_collection_job`의 첫 op라(공항보다 먼저)
+        # RunStart → 첫 step 지연(odroid p90 약 80초)만큼 늦다 — 600초 창이 그 지연을 덮는다.
         candidates = [run for run in dagster_runs
                       if run["jobName"] == job and run["status"] == "STARTED"
                       and run["runId"] not in matched

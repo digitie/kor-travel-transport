@@ -61,7 +61,7 @@ def test_dagster_new_observation_reaches_existing_analytics_api(test_settings, m
     app, settings, provider = parking_app(test_settings, monkeypatch, partial_success=partial_success)
 
     with TestClient(app) as client:
-        first = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+        first = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
         assert first.success
 
         async def cache_existing_observation():
@@ -76,7 +76,7 @@ def test_dagster_new_observation_reaches_existing_analytics_api(test_settings, m
         provider.observed_at += timedelta(minutes=10)
         provider.occupied_spaces = 95
         provider.fail_incheon = partial_success
-        second = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+        second = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
         assert second.success
         summary = second.output_for_node("collect_airport_parking")
         assert summary["snapshot_count"] == 1
@@ -125,7 +125,7 @@ def test_dagster_new_observation_reaches_existing_analytics_api(test_settings, m
 def test_cache_failure_keeps_committed_source_and_zero_snapshot_tick_repairs_it(test_settings, monkeypatch, partial_success, cache_error):
     app, _settings, provider = parking_app(test_settings, monkeypatch, partial_success=partial_success)
     with TestClient(app) as client:
-        assert dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False).success
+        assert dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False).success
 
         async def broken_cache_refresh(session, _settings, **_options):
             cached = await session.scalar(select(AnalyticsCache).where(AnalyticsCache.metric == "timeseries"))
@@ -137,7 +137,7 @@ def test_cache_failure_keeps_committed_source_and_zero_snapshot_tick_repairs_it(
         provider.observed_at += timedelta(minutes=10)
         provider.occupied_spaces = 95
         provider.fail_incheon = partial_success
-        failed = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+        failed = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
         assert failed.success
         assert not any(event.is_step_up_for_retry for event in failed.all_events)
         output = next(event.step_output_data for event in failed.all_events
@@ -170,7 +170,7 @@ def test_cache_failure_keeps_committed_source_and_zero_snapshot_tick_repairs_it(
         asyncio.run(verify_raw_commit_and_cache_rollback())
         monkeypatch.setattr(dagster_definitions, "refresh_default_analytics_cache", refresh_default_analytics_cache)
         provider.fail_incheon = False
-        repaired = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+        repaired = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
         assert repaired.success
         assert repaired.output_for_node("collect_airport_parking")["snapshot_count"] == 0
         assert repaired.output_for_node("collect_airport_parking")["analytics_cache_count"] == 8
@@ -205,7 +205,7 @@ _CACHE_PARAMETERS = {
 def test_all_default_cache_reads_reject_old_or_changed_source(test_settings, monkeypatch, cache_state):
     app, _settings, _provider = parking_app(test_settings, monkeypatch)
     with TestClient(app) as client:
-        assert dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False).success
+        assert dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False).success
 
         async def check():
             async with client.app.state.session_factory() as session:
@@ -246,7 +246,7 @@ def test_postgres_delayed_source_commit_and_concurrent_refresh_share_existing_le
         pytest.skip("격리 PostgreSQL의 advisory lease 경합 검증")
     app, settings, provider = parking_app(test_settings, monkeypatch)
     with TestClient(app) as client:
-        assert dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False).success
+        assert dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False).success
         provider.observed_at += timedelta(minutes=10)
         provider.occupied_spaces = 95
         service = CollectionService(settings, client=provider)
@@ -325,7 +325,7 @@ def test_refresh_grace_serves_only_a_pending_refresh_within_the_max_age(test_set
     app, _settings, _provider = parking_app(test_settings, monkeypatch)
     params = _CACHE_PARAMETERS["timeseries"]
     with TestClient(app) as client:
-        assert dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False).success
+        assert dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False).success
 
         async def check():
             async with client.app.state.session_factory() as session:
@@ -364,7 +364,7 @@ def test_dashboard_reports_the_analytics_basis_time(test_settings, monkeypatch):
     """대시보드 묶음은 낸 분석의 기준 시각(가장 오래된 생성 시각)을 함께 낸다 — 유예로 낸 늦은 사전집계도 보인다."""
     app, _settings, provider = parking_app(test_settings, monkeypatch)
     with TestClient(app) as client:
-        assert dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False).success
+        assert dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False).success
 
         def basis():
             response = client.get("/v1/dashboard/analytics", params={"airport_code": "GMP"})
@@ -430,7 +430,7 @@ def test_analytics_refresh_health_follows_the_dashboard_grace_rules(test_setting
                 return await analytics_refresh_health(session, settings)
 
         assert asyncio.run(empty()).status == "empty"
-        assert dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False).success
+        assert dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False).success
 
         async def check():
             async with client.app.state.session_factory() as session:
@@ -485,7 +485,7 @@ def test_airport_run_stays_success_and_is_tagged_when_refresh_falls_behind(test_
     app, _settings, provider = parking_app(test_settings, monkeypatch)
     with TestClient(app) as client, DagsterInstance.ephemeral() as instance:
         def run():
-            result = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False, instance=instance)
+            result = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False, instance=instance)
             output = next(event.step_output_data for event in result.all_events
                           if event.event_type_value == "STEP_OUTPUT" and event.step_key == "collect_airport_parking")
             return result, output.metadata, instance.get_run_by_id(result.run_id).tags
@@ -546,7 +546,7 @@ def test_airport_run_survives_a_failing_health_check(test_settings, monkeypatch)
 
     monkeypatch.setattr(dagster_definitions, "analytics_refresh_health", broken_health)
     with TestClient(app):
-        result = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+        result = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
         assert result.success
         summary = result.output_for_node("collect_airport_parking")
         assert summary["analytics_refresh_check_error"] == "RuntimeError" and "analytics_refresh" not in summary
@@ -576,7 +576,7 @@ def test_lock_busy_refresh_is_reported_as_skipped(test_settings, monkeypatch):
 def test_provider_status_exposes_analytics_refresh_health(test_settings, monkeypatch):
     app, _settings, _provider = parking_app(test_settings, monkeypatch)
     with TestClient(app) as client:
-        assert dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False).success
+        assert dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False).success
         body = client.get("/v1/transport/providers").json()["airport_analytics_cache"]
         assert body["status"] == "ok" and body["alerting"] is False
         assert body["generated_at"] and body["pending_since"] is None
@@ -603,7 +603,7 @@ def test_slow_health_check_times_out_without_touching_the_collection(test_settin
     monkeypatch.setattr(dagster_definitions, "ANALYTICS_HEALTH_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(dagster_definitions, "analytics_refresh_health", slow_health)
     with TestClient(app):
-        result = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+        result = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
         assert result.success
         assert result.output_for_node("collect_airport_parking")["snapshot_count"] == 1
         output = next(event.step_output_data for event in result.all_events
@@ -621,7 +621,7 @@ def test_lock_busy_skip_reaches_run_metadata(test_settings, monkeypatch):
 
     monkeypatch.setattr(dagster_definitions, "refresh_default_analytics_cache", skipped_refresh)
     with TestClient(app):
-        result = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+        result = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
         assert result.success
         output = next(event.step_output_data for event in result.all_events
                       if event.event_type_value == "STEP_OUTPUT" and event.step_key == "collect_airport_parking")

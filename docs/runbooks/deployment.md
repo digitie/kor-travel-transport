@@ -233,9 +233,9 @@ $Q restore --snapshot "$S"
 ```
 
 - `pause-long`은 이 location의 RUNNING instigator 중 다음만 남기고 멈춘다(출력에 남긴 것·멈춘 것이 나온다).
-  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 공항·고속도로 수집(`staggered_cron` 5분).
+  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 5분 실시간 수집(`realtime_collection_job`, 공항·고속도로).
   - **그 schedule들의 job만 겨누는 sensor, run을 내지 않는 sensor** — 5분 수집을 지키는 `transport_worker_recovery`(회수, 겨누는
-    job 없음)·`transport_infra_retry_airport_collection_job`·`transport_infra_retry_highway_collection_job`가 자동으로 남는다.
+    job 없음)·`transport_infra_retry_realtime_collection_job`가 자동으로 남는다.
     긴 job을 하나라도 겨누는 sensor(`transport_infra_retry_rest_area_*`, address refresh)는 멈춘다 — 1단계 동안 긴 run을 다시
     띄우면 대기가 끝나지 않는다.
   - `--keep NAME`(여러 번). 없는 이름·schedule과 sensor에 같은 이름이 있는 경우는 거절(종료 2), 이미 STOPPED면 경고만 한다.
@@ -750,7 +750,7 @@ n150의 배포 식별자를 `kor-travel-airport`에서 `kor-travel-transport`로
 바뀌지 않는 것: 포트(14001~14005, 12301·12302·12305), 공개 hostname, 공용 DB
 `kor_travel_transport`·`kor_travel_transport_dagster`, RustFS bucket, Dagster location
 `kor-travel-transport`, `kor-travel-transport-admin` project 이름, 공항 주차 도메인(`airports` 테이블,
-`/v1/airports`, `airport_collection_job`, `AIRPORT_CODES_CSV`, trigger `dagster_airport`). 비밀값은
+`/v1/airports`, `airport_collection_job`(2026-12-11 `realtime_collection_job`으로 통합), `AIRPORT_CODES_CSV`, trigger `dagster_airport`). 비밀값은
 돌리지 않고 legacy volume `parking-radar_parking_radar_postgres_data`도 지우지 않는다(소유자 결정).
 
 ### 전제

@@ -20,12 +20,12 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
     transport = settings.transport_collection_enabled
     keyed = bool(settings.data_go_kr_service_key)
     catalog = [
-        ("kac_parking", "한국공항공사 주차", "airport_collection_job", "dagster_airport", keyed, settings.collect_interval_seconds),
-        ("incheon_parking", "인천공항 주차", "airport_collection_job", "dagster_airport", keyed and settings.enable_incheon_collection, settings.collect_interval_seconds),
-        ("kac_fee", "한국공항공사 주차요금", "airport_collection_job", "dagster_airport", keyed and settings.enable_fee_collection, settings.collect_interval_seconds),
-        ("incheon_fee", "인천공항 주차요금", "airport_collection_job", "dagster_airport", keyed and settings.enable_incheon_fee_collection, settings.collect_interval_seconds),
-        ("krex_traffic_flow", "고속도로 소통", "highway_collection_job", "transport_dagster_highway", transport and bool(settings.kex_ex_api_key), settings.transport_collect_interval_seconds),
-        ("krex_traffic_incident", "고속도로 돌발", "highway_collection_job", "transport_dagster_highway", transport and bool(settings.kex_ex_api_key), settings.transport_collect_interval_seconds),
+        ("kac_parking", "한국공항공사 주차", "realtime_collection_job", "dagster_airport", keyed, settings.collect_interval_seconds),
+        ("incheon_parking", "인천공항 주차", "realtime_collection_job", "dagster_airport", keyed and settings.enable_incheon_collection, settings.collect_interval_seconds),
+        ("kac_fee", "한국공항공사 주차요금", "realtime_collection_job", "dagster_airport", keyed and settings.enable_fee_collection, settings.collect_interval_seconds),
+        ("incheon_fee", "인천공항 주차요금", "realtime_collection_job", "dagster_airport", keyed and settings.enable_incheon_fee_collection, settings.collect_interval_seconds),
+        ("krex_traffic_flow", "고속도로 소통", "realtime_collection_job", "transport_dagster_highway", transport and bool(settings.kex_ex_api_key), settings.transport_collect_interval_seconds),
+        ("krex_traffic_incident", "고속도로 돌발", "realtime_collection_job", "transport_dagster_highway", transport and bool(settings.kex_ex_api_key), settings.transport_collect_interval_seconds),
         ("opinet_browser", "오피넷 주유소·유가", "fuel_collection_job", "transport_dagster_fuel", transport and settings.opinet_browser_enabled, 28800),
         ("kric_public_file", "KRIC 역·노선 파일", "rail_reference_collection_job", "dagster_rail", settings.rail_reference_collection_enabled, 172800),
         ("kric_timetable", "KRIC 예정 시간표", "kric_timetable_collection_job", "dagster_kric_timetable", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 86400),

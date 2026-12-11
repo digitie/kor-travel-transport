@@ -105,8 +105,8 @@ def _assert_no_secret(texts: list[str]) -> None:
 
 #: (job, 실패를 기대하는 op) — 대상 수집 op를 각각 검증한다. enrich op는 아래에서 따로 본다.
 JOB_CRASH_OPS = [
-    ("airport_collection_job", "collect_airport_parking"),
-    ("highway_collection_job", "collect_highway_transport"),
+    ("realtime_collection_job", "collect_airport_parking"),
+    ("realtime_collection_job", "collect_highway_transport"),
     ("fuel_collection_job", "collect_fuel_transport"),
     ("rail_reference_collection_job", "collect_rail_reference"),
     ("rail_reference_collection_job", "collect_general_rail_reference"),
@@ -534,7 +534,7 @@ def test_highway_op_forwards_traffic_store_lines_and_deferred_reconcile_redacted
     _patch_services(monkeypatch)
     monkeypatch.setattr(dagster_definitions, "_run_with_session", run_with_store_lines)
     with DagsterInstance.local_temp(overrides={"python_logs": {"python_log_level": "WARNING"}}) as instance:
-        result = dagster_definitions.highway_collection_job.execute_in_process(raise_on_error=False, instance=instance)
+        result = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_HIGHWAY_OPS), raise_on_error=False, instance=instance)
         assert result.success is True
         texts = [entry.user_message for entry in instance.all_logs(result.run_id) if entry.dagster_event is None]
         outputs = [event for event in result.all_events if event.event_type == DagsterEventType.STEP_OUTPUT]

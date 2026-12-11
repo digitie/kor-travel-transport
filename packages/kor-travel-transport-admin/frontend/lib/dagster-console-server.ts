@@ -4,6 +4,7 @@ import { ADMIN_ACTOR_TAG, ADMIN_RETRY_OF_TAG, DAGSTER_LOCATION_NAME, DAGSTER_REP
 } from "./dagster-scope";
 export { CONSOLE_CATALOG_QUERY, CONSOLE_RUN_QUERY, CONSOLE_EVENTS_QUERY } from "./dagster-scope";
 import { TRAFFIC_STATISTICS_DEFERRED_NOTE, TRAFFIC_STEP_LABELS, failureDiagnostic, gridFailureCounts, trafficReasonLabel, trafficStatisticsNotes } from "./dagster-failure-diagnostics";
+import { retiredJobMessage } from "./dagster";
 import { CONSOLE_ACTIVE, CONSOLE_COUNT_LABELS, type ConsoleActionRequest, type ConsoleActionResult, type ConsoleAudit, type ConsoleCatalog, type ConsoleEvent, type ConsoleRequest, type ConsoleRunDetail } from "./dagster-console-model";
 
 type Row = Record<string, unknown>;
@@ -208,7 +209,10 @@ export async function handleConsoleRequest(input: ConsoleRequest, graphql: Graph
       if(prior)return {...accepted(prior,input.requestId,true),state:"unknown",message:`${message} 기존 예약의 시작·해제가 확인되지 않아 같은 요청을 유지합니다.`};
       return {state,message,...extra};
     };
-    const target = list(repository.jobs).map(row).find(item => item.name === job && item.hasLaunchExecutionPermission === true && !job.startsWith("__"));
+    const known = list(repository.jobs).map(row);
+    // 코드에서 없어진 job(예: 5분 수집 통합 전의 옛 job)의 실행 재시도는 권한 문제가 아니다 — 이어받은 작업을 안내한다.
+    if (input.action === "retry" && !known.some(item => item.name === job)) return preserveOrReject("blocked", retiredJobMessage(job));
+    const target = known.find(item => item.name === job && item.hasLaunchExecutionPermission === true && !job.startsWith("__"));
     if (!target || !mutations.has("launchIdempotentRun")) return preserveOrReject("blocked","이 작업을 실행할 권한 또는 서버 기능이 없습니다.");
     const active = runs(await graphql(ACTIVE_JOB,{ filter:filter({ pipelineName:job,statuses:[...CONSOLE_ACTIVE] }) })).find(item=>item.runId!==prior?.runId);
     if (active) return preserveOrReject("blocked","같은 작업이 이미 대기 또는 실행 중입니다. 기존 실행에서 진행 상황을 확인하세요.",uuid(active.runId)?{runId:string(active.runId)}:{});

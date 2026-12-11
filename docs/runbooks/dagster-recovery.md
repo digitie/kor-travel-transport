@@ -5,7 +5,8 @@ Weather PR #72의 개선과 common PR #24·#25 Python 코어를 채택한다.
 
 ## 구조와 호출 보호
 
-각 job은 job tag `dagster/max_runtime` 실행 상한(기본 4시간, 공항 30분·고속도로 20분·본문 준비 3분), step 동시성 1을 유지한다. common의 project/job 태그와
+각 job은 job tag `dagster/max_runtime` 실행 상한(기본 4시간, 5분 실시간 수집 36분 — op별 고속도로 20분·공항 15분, 본문 준비 3분),
+step 직렬 실행을 유지한다(2026-12-11부터 in-process executor — run 하나 = 프로세스 하나, 재시도 대기가 있는 유가 두 job만 multiprocess). common의 project/job 태그와
 coalescing schedule은 같은 location의 pending/active 실행이 있으면 새 예약을 합친다.
 collector pool은 2 connections와 overflow 0으로 제한한다. 한 connection은 기존 session
 advisory lease, 다른 하나는 부분 게시 transaction에 필요하다. DB 접속 10초, 문장 60초
@@ -175,12 +176,11 @@ SIGKILL, 배포 `--no-drain`) `_mark_fuel_failure`가 불리지 않아 직전 �
 
 후보는 Common Python `41b672c562c059a1f41f459925364459e320bc16`의
 [고정 phase·복구 채택 가이드](https://github.com/digitie/kor-travel-common/blob/41b672c562c059a1f41f459925364459e320bc16/docs/runbooks/dagster-adoption.md)를
-따른다. `staggered_cron(interval_minutes=5, phase_minutes=1)`은 공항을
-KST 매시1·6·11…56분에, phase3은 고속도로를3·8·13…58분에 예약한다.
-각각 하루288회이며 자정·월말·연말·윤일을 넘어 간격300초를 유지한다.
-두 예약의 시작을2분 벌리는 변경이며, 실제 run 실행 시간이 길면 서로 겹칠 수 있다.
+따른다. 2026-12-11부터 공항·고속도로는 `realtime_collection_job` 하나다(고속도로 → 공항 → 본문 준비, 한 run에서 직렬).
+`staggered_cron(interval_minutes=5, phase_minutes=1)`이 KST 매시1·6·11…56분에 하루288회 예약하며 자정·월말·연말·윤일을
+넘어 간격300초를 유지한다. 앞 run이 끝나지 않았으면 coalescing이 tick을 합친다(두 원천이 함께 밀린다).
 
-동일 job active/pending coalescing, project/job/run_group 태그, 실행 상한(2026-11-24부터 공항 30분·고속도로 20분),
+동일 job active/pending coalescing, project/job/run_group 태그, 실행 상한(2026-12-11부터 위 값),
 step 동시성1, resources, provider 호출·유예·일일 예산은 그대로다.
 다른 schedule·sensor의 실행 주기나 공용 coordinator 한도를 변경하지 않는다.
 

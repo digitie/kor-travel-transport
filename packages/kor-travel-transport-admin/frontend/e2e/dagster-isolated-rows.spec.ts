@@ -5,14 +5,14 @@ import { expect, test, type Page } from "@playwright/test";
 // BFF 응답은 route로 고정한다(메타데이터 → 이벤트 변환은 vitest `dagster-console-server.test.ts`).
 const runId = "7a2c9e41-3b5d-4f80-9c1e-6d4b2a8f0e17";
 const now = Math.floor(Date.parse("2026-11-24T09:30:00Z") / 1000);
-const runs = [{ runId, jobName: "highway_collection_job", status: "SUCCESS", startTime: now - 120, endTime: now - 60,
+const runs = [{ runId, jobName: "realtime_collection_job", status: "SUCCESS", startTime: now - 120, endTime: now - 60,
   tags: [{ key: "dagster/code_location", value: "kor-travel-transport" }, { key: "kortravel/collection-outcome", value: "partial" }] }];
 const overview = { data: { activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [] },
   runsOrError: { __typename: "Runs", results: runs } } };
-const catalog = { jobs: ["highway_collection_job"], schedules: [], sensors: [],
+const catalog = { jobs: ["realtime_collection_job"], schedules: [], sensors: [],
   capabilities: { launch: true, retry: true, cancel: true, schedule: true, sensor: true }, checkedAt: "2026-11-24T09:30:00.000Z" };
 const detail = {
-  runId, jobName: "highway_collection_job", status: "SUCCESS", creationTime: now - 130, startTime: now - 120, endTime: now - 60,
+  runId, jobName: "realtime_collection_job", status: "SUCCESS", creationTime: now - 130, startTime: now - 120, endTime: now - 60,
   queuedTime: now - 130, canCancel: false, canRetry: false,
   steps: [{ key: "collect_highway_transport", status: "SUCCESS", startTime: now - 120, endTime: now - 60, attempts: 1 }],
   events: [{ kind: "ExecutionStepOutputEvent", time: (now - 60) * 1000, step: "collect_highway_transport", title: "단계 결과",
@@ -44,7 +44,7 @@ for (const width of [390, 1440]) test(`격리 행이 있는 고속도로 수집�
   await fixture(page);
   await page.goto("/admin/dagster");
   const table = page.getByRole("region", { name: "최근 Dagster 실행 표" });
-  await table.getByRole("button", { name: "고속도로 소통·돌발" }).first().click();
+  await table.getByRole("button", { name: "실시간 수집 (공항 주차·고속도로)" }).first().click();
   const inspector = page.getByRole("region", { name: "실행 진행 상세" });
   await expect(inspector).toContainText("실행 완료");
   await expect(inspector).toContainText("INVALID_ROWS_ISOLATED");

@@ -150,6 +150,15 @@ describe("관리자 변경 요청",()=>{
     expect(variables.executionParams).toMatchObject({runConfigData:{},executionMetadata:{tags:expect.arrayContaining([{key:"kortravel/admin-retry-of",value:id}])}});
     expect(JSON.stringify(f.graphql.mock.calls)).not.toContain("runConfigYaml");
   });
+  it("코드에서 없어진 옛 작업의 실행 재시도는 이어받은 작업을 안내하고 예약하지 않는다",async()=>{
+    const f=fixture();f.setRun({...run("FAILURE"),jobName:"airport_collection_job"});
+    const result=await handleConsoleRequest({operation:"action",action:"retry",runId:id,requestId},f.graphql);
+    expect(result).toMatchObject({state:"blocked"});
+    expect(JSON.stringify(result)).toContain("실시간 수집 (공항 주차·고속도로)");
+    expect(f.graphql.mock.calls.some(([query])=>/^\s*mutation\b/.test(query))).toBe(false);
+    f.setRun({...run("FAILURE"),jobName:"gone_job"});
+    expect(JSON.stringify(await handleConsoleRequest({operation:"action",action:"retry",runId:id,requestId},f.graphql))).toContain("지금 코드에 없는 작업");
+  });
   it("재시도는 요청자 감사 태그를 달고 형식을 벗어난 요청자는 싣지 않는다",async()=>{
     for(const [actor,expected] of [["admin","admin"],["bad actor\n<script>",null],[null,null]] as const){
       const f=fixture();f.setRun(run("FAILURE"));

@@ -300,9 +300,9 @@ def test_prune_deletes_old_incidents_and_highway_raw_responses_in_batches(test_s
     _execute(test_settings, check)
 
 
-def test_retention_job_runs_daily_in_the_highway_group_and_fails_when_the_partition_horizon_is_short(monkeypatch):
+def test_retention_job_runs_daily_in_the_realtime_group_and_fails_when_the_partition_horizon_is_short(monkeypatch):
     tags = module.definitions.get_job_def("highway_retention_job").tags
-    assert tags["kortraveltransport/run_group"] == "highway" and tags["dagster/priority"] == "0"
+    assert tags["kortraveltransport/run_group"] == module.REALTIME_RUN_GROUP == "parking" and tags["dagster/priority"] == "0"
     assert int(tags["dagster/max_runtime"]) == 900 > module.HIGHWAY_RETENTION_BUDGET_SECONDS
     schedule = module.definitions.get_schedule_def("highway_retention_job_schedule")
     assert schedule.cron_schedule == "20 4 * * *" and schedule.execution_timezone == "Asia/Seoul"

@@ -9,7 +9,7 @@ const now = Math.floor(Date.parse("2026-11-23T09:30:00Z") / 1000);
 const runs = [
   { runId: failedRun, jobName: "fuel_collection_job", status: "FAILURE", startTime: now - 3600, endTime: now - 1800,
     tags: [{ key: "dagster/code_location", value: "kor-travel-transport" }] },
-  { runId: "3d0c1b2a-1111-4c22-8d33-444455556666", jobName: "highway_collection_job", status: "SUCCESS", startTime: now - 600, endTime: now - 300,
+  { runId: "3d0c1b2a-1111-4c22-8d33-444455556666", jobName: "realtime_collection_job", status: "SUCCESS", startTime: now - 600, endTime: now - 300,
     tags: [{ key: "dagster/code_location", value: "kor-travel-transport" }] },
 ];
 const overview = { data: { activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [
@@ -19,7 +19,7 @@ const failure = { data: { runsOrError: { __typename: "Runs", results: [{ eventCo
   { __typename: "ExecutionStepFailureEvent", stepKey: "collect_fuel_transport", message: "교통정보 수집에 실패했습니다(status=failed): Opinet browser resource policy failed command=Fetch.failRequest cause=Error. 저장된 성공분과 호출 유예는 유지합니다.", failureMetadata: { metadataEntries: [] } },
   { __typename: "RunFailureEvent", message: "Execution of run failed." },
 ] } }] } } };
-const catalog = { jobs: ["fuel_collection_job", "highway_collection_job"], schedules: [], sensors: [],
+const catalog = { jobs: ["fuel_collection_job", "realtime_collection_job"], schedules: [], sensors: [],
   capabilities: { launch: true, retry: true, cancel: true, schedule: true, sensor: true }, checkedAt: "2026-11-23T09:30:00.000Z" };
 const detail = (runId: string, status: string, extra: Record<string, unknown> = {}) => ({
   runId, jobName: "fuel_collection_job", status, creationTime: now - 3700, startTime: now - 3600, endTime: status === "QUEUED" ? null : now - 1800,
