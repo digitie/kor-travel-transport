@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hasCoordinates, type Place } from "@/lib/journey";
 import type { PublicParkingItem, PublicParkingPage } from "@/lib/public-parking";
 
-vi.mock("./transport-map", () => ({ TransportMap: ({ mode, places, toolbar, feedback, listContent, details, detailTitle, onSelectPlace, onViewChange }: {
+const mapMounts = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./transport-map", () => ({ TransportMap: (props: Parameters<typeof MockMap>[0]) => <MockMap {...props} /> }));
+function MockMap({ mode, places, toolbar, feedback, listContent, details, detailTitle, onSelectPlace, onViewChange }: {
   mode?: string; places?: Place[]; toolbar: ReactNode; feedback: ReactNode; listContent: ReactNode;
   details?: ReactNode; detailTitle?: ReactNode; onSelectPlace: (place: Place) => void; onViewChange?: (view: "map" | "list") => void;
-}) => places === undefined ? <div aria-label="화면 범위 지도 모의" data-mode={mode}>{toolbar}{feedback}<button type="button" onClick={() => onViewChange?.("list")}>목록</button></div> : <div>{toolbar}{feedback}<div aria-label="지도 모의">{places.filter(hasCoordinates).map(place => <button key={place.id} type="button" onClick={() => onSelectPlace(place)}>{place.name} 지도</button>)}</div>{listContent}<h2>{detailTitle}</h2>{details}</div> }));
+}) {
+  useEffect(() => { mapMounts.count += 1; }, []);
+  return places === undefined ? <div aria-label="화면 범위 지도 모의" data-mode={mode}>{toolbar}{feedback}<button type="button" onClick={() => onViewChange?.("list")}>목록</button></div> : <div>{toolbar}{feedback}<div aria-label="지도 모의">{places.filter(hasCoordinates).map(place => <button key={place.id} type="button" onClick={() => onSelectPlace(place)}>{place.name} 지도</button>)}</div>{listContent}<h2>{detailTitle}</h2>{details}</div>;
+}
 import { PublicParkingDetails } from "./public-parking-details";
 import { PublicParkingLots } from "./public-parking-lots";
 
@@ -165,7 +170,9 @@ test("검색어·선택이 없는 첫 지도는 목록 첫 페이지가 아니�
     expect(container.querySelector('form[aria-label="일반 주차장 검색"]')).not.toBeNull();
     expect(container.textContent).toContain("화면 범위의 저장 주차장");
     expect(container.textContent).not.toContain("불러온 1곳");
+    const mounts = mapMounts.count;
     await click(container, "목록");
+    expect(mapMounts.count).toBe(mounts + 1);  // 두 지도는 선택·클러스터 상태를 공유하지 않게 새로 마운트한다.
     expect(container.querySelector('[aria-label="화면 범위 지도 모의"]')).toBeNull();
     expect(container.querySelector('[aria-label="일반 주차장 목록"]')?.textContent).toContain("저장주차장1");
   } finally { await done(); }

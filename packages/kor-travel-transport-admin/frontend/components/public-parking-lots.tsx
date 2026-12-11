@@ -29,11 +29,12 @@ export function PublicParkingLots() {
   // 검색어·선택이 없는 지도는 화면 범위의 저장 주차장을 서버에서 직접 받는다. 목록 첫 페이지(ID 순 100곳)만 찍으면
   // 한 지역(대구)만 보인다. 검색 결과와 목록에서 고른 주차장은 기존처럼 불러온 목록을 지도에 표시한다.
   if (view === "map" && !request.query && !selected) {
-    return <TransportMap mode="parking" view={view} onViewChange={setView}
-      filterSummary="주차장 이름·주소 검색" toolbar={<PublicParkingSearch state={state} />}
+    // 두 지도는 선택·카메라 내부 상태가 섞이지 않게 다른 key로 마운트한다.
+    return <TransportMap key="viewport" mode="parking" view={view} onViewChange={setView}
+      filterSummary="주차장 이름·주소 검색" toolbar={<PublicParkingSearch state={state} viewport />}
       feedback={<PublicParkingFeedback state={state} viewport />} />;
   }
-  return <TransportMap places={places} selectedPlace={selected ? publicParkingPlace(selected) : null}
+  return <TransportMap key="list" places={places} selectedPlace={selected ? publicParkingPlace(selected) : null}
     view={view} onViewChange={setView} focusRevision={focusRevision}
     onSelectPlace={place => { const item = items?.find(row => row.id === place.id); if (item) inspect(item); }}
     detailTitle={selected?.name} onCloseDetails={() => setSelected(null)}
@@ -44,11 +45,11 @@ export function PublicParkingLots() {
     listPlaces={false} listCount={places.length} listContent={<PublicParkingList state={state} />} />;
 }
 
-function PublicParkingSearch({ state }: { state: ParkingState }) {
+function PublicParkingSearch({ state, viewport = false }: { state: ParkingState; viewport?: boolean }) {
   const { inputId, register, handleSubmit, errors, search, loading, reset } = state;
   return <form onSubmit={handleSubmit(search)} aria-label="일반 주차장 검색"><FieldGroup className="public-parking-search">
     <Field><FieldLabel htmlFor={inputId}>주차장 이름·주소</FieldLabel><Input id={inputId} type="search" maxLength={100} {...register("query")} aria-invalid={Boolean(errors.query)} aria-describedby={errors.query ? inputId + "-error" : undefined} placeholder="예: 수지구, 중앙공영주차장" />{errors.query ? <p id={inputId + "-error"} role="alert">{errors.query.message}</p> : null}</Field>
-    <Button type="submit">검색</Button><Button type="button" variant="outline" disabled={loading} onClick={reset}>첫 페이지 새로고침</Button>
+    <Button type="submit">검색</Button>{viewport ? null : <Button type="button" variant="outline" disabled={loading} onClick={reset}>첫 페이지 새로고침</Button>}
   </FieldGroup></form>;
 }
 
@@ -57,14 +58,15 @@ function PublicParkingFeedback({ state, viewport = false }: { state: ParkingStat
   return <div className="public-parking-feedback">
       <p className="quiet">정적 총면수·요금·운영시간 기준정보입니다. 실시간 잔여면은 제공하지 않습니다.</p>
       {viewport ? <p className="quiet">지도는 화면 범위의 저장 주차장을 표시합니다. 이름·주소로 찾으려면 검색하세요.</p> : null}
-      {viewport && data && !data.collection.last_success_at ? <p className="quiet">완료된 주차장 기준정보가 아직 없습니다. 수집 상태에서 마지막 완료 여부를 확인해 주세요.</p> : null}
+      {viewport && data ? <p className="quiet">{data.collection.last_success_at ? `마지막 완료 ${dateTime(data.collection.last_success_at)}` : "완료된 주차장 기준정보가 아직 없습니다. 수집 상태에서 마지막 완료 여부를 확인해 주세요."}</p> : null}
       {data && !viewport ? <p className="quiet">불러온 {data.items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {data.items.filter(hasCoordinates).length.toLocaleString("ko-KR")}곳 · 마지막 완료 {dateTime(data.collection.last_success_at)}{data.has_more ? " · 목록에서 더 불러올 수 있습니다." : ""}</p> : null}
       {data?.collection.last_attempt_failed ? <Alert><AlertDescription>{data.collection.last_success_at
         ? "최근 수집 시도가 실패해 마지막 완료된 저장 정보를 표시합니다."
         : "최근 수집 시도가 실패했습니다. 아직 완료된 저장 정보가 없습니다."}</AlertDescription></Alert> : null}
       {data?.collection.stale && data.collection.last_success_at ? <Alert><AlertDescription>마지막 완료 수집이 오래된 기준정보입니다. 자료 기준일과 관리기관 안내를 확인해 주세요.</AlertDescription></Alert> : null}
-      {error ? <Alert variant="destructive"><AlertDescription><p>{error}</p><Button type="button" variant="outline" onClick={() => setRequest(value => ({ ...value, revision: value.revision + 1 }))}>목록 다시 조회</Button><Button type="button" variant="outline" onClick={reset}>첫 페이지부터 조회</Button></AlertDescription></Alert> : null}
-      {loading ? <div role="status"><p>저장된 주차장 목록 확인 중…</p><Skeleton className="h-10 w-full" aria-hidden="true" /></div> : null}
+      {/* 첫 지도에서 목록 요청은 수집 상태 확인용이다. 지도 자체의 실패·로딩은 지도가 따로 알린다. */}
+      {error && !viewport ? <Alert variant="destructive"><AlertDescription><p>{error}</p><Button type="button" variant="outline" onClick={() => setRequest(value => ({ ...value, revision: value.revision + 1 }))}>목록 다시 조회</Button><Button type="button" variant="outline" onClick={reset}>첫 페이지부터 조회</Button></AlertDescription></Alert> : null}
+      {loading && !viewport ? <div role="status"><p>저장된 주차장 목록 확인 중…</p><Skeleton className="h-10 w-full" aria-hidden="true" /></div> : null}
     </div>;
 }
 
