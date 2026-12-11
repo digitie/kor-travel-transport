@@ -1,6 +1,6 @@
 ## 2026-12-11 DB 불합리 쓰기 정리(0059)
 
-`claude/db-perf`: 영수증 대상별 조회 인덱스, 유가 원본 행의 원본 JSON 열(수집별 원본 이력 — 지울지 소유자 확인 중)·쓰기 전용 인덱스·FK 삭제와 표 재작성, 최신 유가 HOT, 돌발 저장 묶음
+`claude/db-perf`: 영수증 대상별 조회 인덱스, 유가 원본 행의 원본 JSON 열(수집별 원본 이력 — 소유자가 2026-12-11 손실 수용)·쓰기 전용 인덱스·FK 삭제와 표 재작성, 최신 유가 HOT, 돌발 저장 묶음
 처리(근거·전후 측정은 [journal 2026-12-11](journal.md)). 배포·롤백 절차는 [deployment.md](runbooks/deployment.md) "0059" 절(유가 수집 밖 시간, transport 전부 `pause`→`drain`, 롤백은
 반드시 downgrade 0058 뒤 옛 이미지). 배포 뒤 확인: `pg_stat_user_tables`에서 `fuel_latest_prices` HOT 비율, `fuel_price_snapshots` 크기, `pg_stat_statements`의
 `raw_api_responses` 대상 조회 평균.

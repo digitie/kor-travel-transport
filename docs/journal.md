@@ -52,7 +52,7 @@ ACCESS EXCLUSIVE를 CLUSTER 끝까지 쥔다는 것을 재현했다(모든 수�
 migration 중단). 0057처럼 단계마다 따로 commit하고(인덱스 CONCURRENTLY, 문장마다 55P03·40P01 재시도), CLUSTER·ANALYZE를 마지막
 단계로 떼었다 — 그 단계는 `fuel_price_snapshots`만 잠근다(시험 `test_transport_write_diet_migration.py`). 절차는 deployment.md "0059" 절.
 `fuel_price_snapshots.raw_item_json` 삭제는 수집별 오피넷 원본 이력을 없앤다(`fuel_stations.raw_item_json`은 마지막 원본뿐, 오피넷
-`raw_api_responses`는 건수만) — 지울지는 소유자 확인 중이다.
+`raw_api_responses`는 건수만) — 소유자가 2026-12-11 이 손실을 받아들였다(내부 시험 단계, 읽는 곳 없음).
 
 ## 2026-12-11 — Dagster run당 프로세스 줄이기·5분 수집 통합(`claude/dagster-run-overhead`)
 

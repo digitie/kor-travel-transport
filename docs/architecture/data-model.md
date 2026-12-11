@@ -139,7 +139,7 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
   장소 위치 보강·카카오 장소·항만 호출이 대상마다 마지막 영수증을 찾는 조회(누적 62만 회·평균 36 ms)가 이 인덱스를 쓴다.
 - `fuel_price_snapshots`: `raw_item_json` 열을 지운다(그 수집 시점의 주유소 원본 전체를 유종마다 다시 써 행의 92%였고 코드는 읽지
   않았다). **수집별 원본 이력이 없어진다** — `fuel_stations.raw_item_json`은 수집마다 덮어써 마지막 원본만 남고, 오피넷 `raw_api_responses`에는
-  본문 대신 건수만 남는다. 열을 지운 뒤 `CLUSTER ... USING fuel_price_snapshots_pkey`로 표를 한 번 다시 써 공간을 돌려받는다. 사용 0~3회인 `ix_fuel_prices_latest_lookup`·`_station_collected`·`_product_collected`·`_product_observed`와
+  본문 대신 건수만 남는다. 소유자가 2026-12-11 이 손실을 받아들였다(내부 시험 단계, 읽는 곳 없음). 열을 지운 뒤 `CLUSTER ... USING fuel_price_snapshots_pkey`로 표를 한 번 다시 써 공간을 돌려받는다. 사용 0~3회인 `ix_fuel_prices_latest_lookup`·`_station_collected`·`_product_collected`·`_product_observed`와
   `_collection_run_id`(저장 전후 개수 세기 전용 — 이제 `RETURNING (xmax = 0)`로 센다), `collection_runs` FK를 지운다.
   남는 인덱스: 기본키, 유일 키 `(fuel_station_id, source, product_code, observed_at)`, `(fuel_station_id, observed_at)`(가격 이력),
   통계 부분 인덱스 `(collected_at, product_code, fuel_station_id) INCLUDE (price, observed_at) WHERE price IS NOT NULL`.
