@@ -98,6 +98,7 @@ accepted)에서는 odroid의 PG에 이 DB를 **만들지 않는다**(Manager db-
 | `fuel_collection_job` | 8시간 | 주유소·유가 snapshot | Playwright provider throttle |
 | `rail_reference_collection_job` | 매일 03:00 due 평가 | KRIC 공개 XLSX 역사 기준정보 | 마지막 성공 뒤 48시간이 지난 경우만 1회 |
 | `maritime_reference_collection_job` | 매월 1·4·7…일 03:00 | 항구·터미널·선박종류 기준정보 | data.go.kr 요청 세 건을 순차 실행 |
+| `public_parking_reference_job` | 매월 4일 04:45 | 전국주차장 기준정보(`public_parking_lots`, 원천 `datagokr_parking_lots`) | data.go.kr 공식 파일 다운로드 페이지 순회(서비스키 미사용), run group `reference`. 다음 성공까지 한 달 동안 직전 세대가 현재 집합이므로 `last_success_at`이 30일 안이면 정상이다 |
 | `ferry_timetable_collection_job` | 4시간마다 45분 | 항구별 운항일 시간표 snapshot | run당 최대 280건, 배치 전용 2초 간격, 다음 run 재개 |
 
 KRIC는 인증 OpenAPI도 과도한 GET 대신 하루 한 번 이하의 batch 호출을 요청한다. 철도

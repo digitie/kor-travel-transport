@@ -45,6 +45,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
   남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
+- [ ] **PUBLIC-PARKING-MONTHLY-CHECK-20270104 / P2** — 전국주차장 월 1회 수집(매월 4일 04:45 KST)이 2027-01-04 KST 안에
+  `transport_collection_states.source='datagokr_parking_lots'`의 `last_success_at`을 옮기는지. 2026-12-11 점검에서 장애 아님 확인
+  ([journal](journal.md) 2026-12-11 전국주차장 점검).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.
 - [ ] **ISOLATION-FOLLOWUP-20261124 / P1** — #269. 관리 화면에서 격리만 있는 공항·고속도로가 "부분 성공(격리 N건)"으로 보이는지,
