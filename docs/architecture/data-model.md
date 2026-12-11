@@ -130,6 +130,26 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 - `rest_area_food_menus`: 0502 휴게소 푸드메뉴. `(source, std_rest_code, seq)` 고유. 가격·대표/프리미엄/추천·계절·메뉴 수정일.
 - 둘 다 `last_seen_at` = 수집 시각이고, export는 마지막 성공 수집 시각 이후 본 행만 낸다.
 
+### 쓰기만 하는 인덱스·FK·중복 열 정리 (`0059_transport_write_diet`, 2026-12-11)
+
+운영 `pg_stat_statements`·`pg_stat_user_indexes` 근거로, 행을 쓸 때마다 비용만 내고 읽는 곳이 없던 것을 지우고 대상별 영수증 조회
+인덱스를 만든다(근거·전후 측정은 [journal 2026-12-11](../journal.md)).
+
+- `raw_api_responses`: `(source, endpoint, received_at DESC, id DESC)`·`(source, received_at)`를 만들고 `source` 단독 인덱스를 지운다.
+  장소 위치 보강·카카오 장소·항만 호출이 대상마다 마지막 영수증을 찾는 조회(누적 62만 회·평균 36 ms)가 이 인덱스를 쓴다.
+- `fuel_price_snapshots`: `raw_item_json` 열을 지운다(같은 항목 원본이 `fuel_stations.raw_item_json`에 있다 — 유종마다 같은 값을
+  다시 써 행의 92%였다). 열을 지운 뒤 `CLUSTER ... USING fuel_price_snapshots_pkey`로 표를 한 번 다시 써 공간을 돌려받는다. 사용 0~3회인 `ix_fuel_prices_latest_lookup`·`_station_collected`·`_product_collected`·`_product_observed`와
+  `_collection_run_id`(저장 전후 개수 세기 전용 — 이제 `RETURNING (xmax = 0)`로 센다), `collection_runs` FK를 지운다.
+  남는 인덱스: 기본키, 유일 키 `(fuel_station_id, source, product_code, observed_at)`, `(fuel_station_id, observed_at)`(가격 이력),
+  통계 부분 인덱스 `(collected_at, product_code, fuel_station_id) INCLUDE (price, observed_at) WHERE price IS NOT NULL`.
+- `fuel_latest_prices`: `snapshot_id` FK(CASCADE)·인덱스를 지우고 `fillfactor=50`. 수집마다 모든 행의 세대 표지(`collected_at`)와
+  `snapshot_id`를 바꾸는데, 그 인덱스 때문에 HOT이 될 수 없었다. 원본 유가 행은 지우는 경로가 없다.
+- `highway_incident_snapshots`: 같은 첫 열의 인덱스가 있는 `(collected_at)`·`(observed_at)` 단독 인덱스, 사용 0인 `(collection_run_id)`
+  인덱스와 `collection_runs` FK를 지운다. 저장은 응답 하나를 묶음 문장 몇 개(최근 행 조회·재관측 `collected_at` 갱신·새 행 삽입)로 쓴다.
+- `highway_traffic_five_minute_statistics`: 유일 키와 같은 열의 `ix_highway_traffic_five_minute_statistics_bucket_route`를 지운다.
+- 수집 실행(`collection_runs`) 행은 지우지 않으므로 지운 FK의 `ON DELETE SET NULL`은 일한 적이 없다. `collection_run_id` 열은 감사용
+  연결로 남는다(정합성은 쓰는 코드가 같은 transaction의 실행 id를 넣는 것으로 지킨다).
+
 ## 핵심 테이블
 
 ### 지도 좌표·돌발 최신 조회 인덱스 (`0026_transport_map_indexes`)
@@ -265,7 +285,7 @@ SQLite dialect를 허용한다.
 - `python-krex-api` `traffic.incident`의 돌발·사고·처리상태·위치·정체길이
 - provider의 발생 날짜/시각은 `occurred_date`/`occurred_time`으로 보존하고,
   처리상태 변경을 시계열로 남길 수 있도록 현재 수집 시각을 `observed_at`으로 사용
-- 상태가 같으면 이력을 추가하지 않고 `collected_at`만 마지막 재관측 시각으로 갱신한다.
+- 상태가 같으면 이력을 추가하지 않고 `collected_at`만 마지막 재관측 시각으로 갱신한다(응답 하나를 묶음 UPDATE 한 문장으로, 0059 무렵).
   지도 TTL과 갱신 표시에는 `collected_at`을 사용해 장기 공사/통제가 사라지지 않게 한다.
 - 소통 스냅샷과 분리해 분석·장애 추적 시 역할을 섞지 않음
 
@@ -277,7 +297,7 @@ SQLite dialect를 허용한다.
   품질인증(`is_kpetro`, 오피넷 `KPETRO_YN`)과 거래상황 전산보고(`is_electronic`, `KPETRO_DP_YN`)는
   같은 이름의 typed nullable 필드로 따로 낸다. null은 원천 미확인이며 "아님"으로 바꾸지 않는다.
   유효기간·확인일은 원천이 주지 않으므로 화면은 "오피넷 표시 기준"으로만 안내한다.
-- 유종별 가격과 provider 갱신 시각은 `fuel_price_snapshots`에 저장
+- 유종별 가격과 provider 갱신 시각은 `fuel_price_snapshots`에 저장(항목 원본은 주유소 행에만 둔다 — 0059)
 - 최신 가격은 해당 원본 upsert의 RETURNING으로 받은 id와 값을 작은 묶음으로 반영한다.
   원본·최신 가격·소스 성공 상태를 같은 transaction에서 commit하며 전체 이력을 재검색하지 않는다.
   Provider 체크포인트는 재생 가능한 외부 조회 임시 상태이며 PostgreSQL 정본·API 원본을 대체하지 않는다.
@@ -381,14 +401,16 @@ Alembic migration이 PostgreSQL 인덱스를 생성한다. SQLite 테스트에�
 - `parking_snapshots (airport_id, observed_at) INCLUDE (parking_lot_id, id, collected_at, source, occupied_spaces, total_spaces, available_spaces)`는 30일 원본 이력의 순위·응답 열을 포함한다.
 - `parking_snapshots (collected_at)`은 수집 신선도에 쓴다.
 - `parking_snapshots (collection_run_id)`와 `raw_api_responses (collection_run_id)`는 최근 수집 실행 요약에 쓴다.
+- `raw_api_responses (source, endpoint, received_at DESC, id DESC)`는 대상별 마지막 영수증, `(source, received_at)`은 원천별 하루 호출 수(0059).
 
 통합 교통정보 조회를 위해 다음 인덱스를 함께 둔다.
 
 - `highway_traffic_snapshots (observed_at, route_no, direction)`·`(route_no, observed_at, direction)` INCLUDE (speed, free_flow_speed).
   `(route_no, observed_at)`·`(conzone_id, observed_at)`는 0053에서 지웠다(운영 사용 0회, 시간 우선이 아닌 키가 5분 묶음 INSERT의 WAL을 키움).
-- `highway_incident_snapshots (route_no, observed_at)`
+- `highway_incident_snapshots (route_no, observed_at)`·`(observed_at, route_no)`·`(source, collected_at)`·`(collected_at) INCLUDE (...)`
+  (`observed_at`·`collected_at` 단독은 0059에서 지웠다)
 - `fuel_stations (sido_value, sigungu_value)` 및 `last_seen_at`
-- `fuel_price_snapshots (fuel_station_id, observed_at)` 및 `(product_code, observed_at)`
+- `fuel_price_snapshots (fuel_station_id, observed_at)`과 통계 부분 인덱스(`(product_code, observed_at)` 등 쓰기 전용 넷은 0059에서 지웠다)
 - `ferry_timetable_snapshots (source, departure_port_id, service_date)` 및 `service_date`
 
 ## Migration and backup contract

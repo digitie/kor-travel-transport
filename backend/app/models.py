@@ -172,13 +172,21 @@ COLLECTION_RUN_RUNNING = literal("running", String(30), literal_execute=True)
 
 class RawApiResponse(Base):
     __tablename__ = "raw_api_responses"
+    __table_args__ = (
+        # 대상별 마지막 영수증(`source`·`endpoint`의 가장 최근 `received_at`·`id`)을 찾는다. 장소 위치 보강은 실행마다 대상
+        # 수천 개를 한 건씩 확인한다(0059 — 예전에는 `source` 인덱스로 그 원천의 응답을 모두 정렬했다).
+        Index("ix_raw_api_responses_source_endpoint_received", "source", "endpoint",
+              text("received_at DESC"), text("id DESC")),
+        # 원천별 하루 호출 수·최근 실패를 센다.
+        Index("ix_raw_api_responses_source_received", "source", "received_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     collection_run_id: Mapped[int | None] = mapped_column(
         ForeignKey("collection_runs.id", ondelete="SET NULL"),
         index=True,
     )
-    source: Mapped[str] = mapped_column(String(40), index=True)
+    source: Mapped[str] = mapped_column(String(40))
     endpoint: Mapped[str] = mapped_column(String(255))
     request_params_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
     status_code: Mapped[int] = mapped_column(Integer)
@@ -300,12 +308,7 @@ class HighwayTrafficFiveMinuteStatistic(Base):
             "direction_key",
             name="uq_highway_traffic_five_minute_statistics",
         ),
-        Index(
-            "ix_highway_traffic_five_minute_statistics_bucket_route",
-            "bucket_start",
-            "route_no_key",
-            "direction_key",
-        ),
+        # 같은 열의 일반 인덱스(`ix_highway_traffic_five_minute_statistics_bucket_route`)는 0059에서 지웠다 — 유일 키 인덱스가 같다.
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -332,22 +335,19 @@ class HighwayIncidentSnapshot(Base):
             "observed_at",
             name="uq_highway_incident_snapshot",
         ),
-        Index("ix_highway_incidents_observed", "observed_at"),
+        # `observed_at` 단독·`collected_at` 단독·`collection_run_id` 인덱스는 0059에서 지웠다 — 앞의 둘은 아래 인덱스가 같은
+        # 첫 열로 대신하고, 셋째는 쓰는 조회가 없다(실행 행은 지우지 않는다). 재관측 갱신은 행마다 인덱스 전부를 고친다.
         Index("ix_highway_incidents_route_observed", "route_no", "observed_at"),
         Index("ix_highway_incidents_statistics_observed", "observed_at", "route_no"),
-        Index("ix_highway_incidents_collection_run_id", "collection_run_id"),
         # 마지막 성공 수집이 재관측한 활성 집합(service export)을 찾는다.
         Index("ix_highway_incidents_source_collected", "source", "collected_at"),
-        Index("ix_highway_incidents_collected_at", "collected_at"),
         Index("ix_highway_incidents_recent_cover", "collected_at",
               postgresql_include=["id", "source", "identity_key", "observed_at"]),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    collection_run_id: Mapped[int | None] = mapped_column(
-        ForeignKey("collection_runs.id", ondelete="SET NULL"),
-        nullable=True,
-    )
+    #: 처음 저장한 실행. 감사용 연결이라 FK를 두지 않는다(0059 — 행마다 `collection_runs` 확인, 실행 행은 지우지 않는다).
+    collection_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source: Mapped[str] = mapped_column(String(40))
     identity_key: Mapped[str] = mapped_column(String(240))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -443,10 +443,8 @@ class FuelPriceSnapshot(Base):
             name="uq_fuel_price_snapshot",
         ),
         CheckConstraint("price IS NULL OR price >= 0", name="ck_fuel_price_nonnegative"),
+        # 주유소 가격 이력(service export). 유종·수집 시각 단독 인덱스와 실행 id 인덱스는 0059에서 지웠다(운영 사용 0~3회).
         Index("ix_fuel_prices_station_observed", "fuel_station_id", "observed_at"),
-        Index("ix_fuel_prices_product_observed", "product_code", "observed_at"),
-        Index("ix_fuel_prices_station_collected", "fuel_station_id", "collected_at"),
-        Index("ix_fuel_prices_product_collected", "product_code", "collected_at"),
         Index(
             "ix_fuel_prices_statistics_priced",
             "collected_at",
@@ -456,14 +454,11 @@ class FuelPriceSnapshot(Base):
             postgresql_where=text("price IS NOT NULL"),
             sqlite_where=text("price IS NOT NULL"),
         ),
-        Index("ix_fuel_prices_collection_run_id", "collection_run_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    collection_run_id: Mapped[int | None] = mapped_column(
-        ForeignKey("collection_runs.id", ondelete="SET NULL"),
-        nullable=True,
-    )
+    #: 처음 저장한 실행. 감사용 연결이라 FK를 두지 않는다(0059 — 행마다 `collection_runs` 확인, 실행 행은 지우지 않는다).
+    collection_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fuel_station_id: Mapped[int] = mapped_column(ForeignKey("fuel_stations.id", ondelete="CASCADE"))
     source: Mapped[str] = mapped_column(String(40))
     product_code: Mapped[str] = mapped_column(String(20))
@@ -471,7 +466,8 @@ class FuelPriceSnapshot(Base):
     provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    raw_item_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
+    # 항목 원본은 두지 않는다(0059). 같은 원본이 그 주유소 행 `fuel_stations.raw_item_json`에 있고, 예전에는 유종마다 같은 값을
+    # 다시 써 행의 92%(운영 평균 1,068바이트 중 985바이트)가 이 열이었다.
 
 
 class FuelLatestPrice(Base):
@@ -482,17 +478,16 @@ class FuelLatestPrice(Base):
     """
 
     __tablename__ = "fuel_latest_prices"
-    __table_args__ = (
-        Index("ix_fuel_latest_prices_snapshot_id", "snapshot_id"),
-    )
+    # 수집마다 모든 행의 `collected_at`(세대 표지)·`snapshot_id`를 바꾼다. 보조 인덱스·FK가 없어(0059) 그 갱신은 HOT이 될 수 있고,
+    # 페이지 절반을 비워 둔다.
+    __table_args__ = ({"postgresql_with": {"fillfactor": 50}},)
 
     fuel_station_id: Mapped[int] = mapped_column(
         ForeignKey("fuel_stations.id", ondelete="CASCADE"), primary_key=True,
     )
     product_code: Mapped[str] = mapped_column(String(20), primary_key=True)
-    snapshot_id: Mapped[int] = mapped_column(
-        ForeignKey("fuel_price_snapshots.id", ondelete="CASCADE"),
-    )
+    #: 이 최신 값을 쓴 `fuel_price_snapshots.id`. 원본 행은 지우지 않으므로 FK를 두지 않는다(0059).
+    snapshot_id: Mapped[int] = mapped_column(Integer)
     price: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
     provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

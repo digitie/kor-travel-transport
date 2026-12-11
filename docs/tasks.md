@@ -8,6 +8,12 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## P0/P1 — 지금 할 일
 
+- [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
+  유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
+- [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것: 공개 유가 통계 `fuel_statistics_points JOIN fuel_stations ON id = CASE ...`
+  22초/회(인덱스를 못 쓰는 조인식), `fuel_statistics_points` 인덱스 205 MB vs heap 11 MB(삽입·삭제 반복 팽창, 행 단위 INSERT 169만 회),
+  주차 21일 원본 재계산(5분마다 공항별), 기준정보 sha256 지문 777 ms, 역주소 대상 bbox 4.1초(kor-travel-common 소유). [journal](journal.md) 2026-12-11.
+
 - [ ] **INCIDENT-EMPTY-SET-20261124 / P0 / Map** — Transport 쪽은 12-01 확인(아래 tasks-done): 빈 집합 실패 8일 6건(`collection_runs`, 같은
   기간 Dagster 고속도로 run은 7일 1,244개), export `EXPORT_EMPTY_SET` 0건 — python-krex-api로 넘길 빈도가 아니다. 남은 것: Map `transport_state_highway_incidents`에서
   0건 집합 교체가 사라졌는지(Map 저장소). [journal](journal.md) 2026-11-24.
