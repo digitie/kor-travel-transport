@@ -20,7 +20,7 @@ GRAPHQL_URL = "http://127.0.0.1:11002/graphql"
 COLLECTOR_URL = "http://127.0.0.1:12302/v1/transport/collector-status"
 QUERY = "{runsOrError(filter:{statuses:[STARTED,STARTING,CANCELING],tags:[{key:\"dagster/code_location\",value:\"kor-travel-transport\"}]},limit:1000){__typename ... on Runs{results{runId jobName status startTime}}}}"
 TRANSPORT_JOBS = {
-    "transport_dagster_highway": "highway_collection_job",
+    "transport_dagster_highway": "realtime_collection_job",
     "transport_dagster_fuel": "fuel_collection_job",
 }
 

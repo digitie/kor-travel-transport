@@ -33,18 +33,27 @@ def _tags(name: str) -> dict[str, str]:
     return defs.definitions.get_job_def(name).tags
 
 
-@pytest.mark.parametrize("name", ["airport_collection_job", "highway_collection_job"])
-def test_five_minute_jobs_have_a_runtime_proportional_to_their_period(name: str) -> None:
+def test_five_minute_job_has_a_runtime_proportional_to_its_period() -> None:
+    name = defs.REALTIME_COLLECTION_JOB
     runtime = int(_tags(name)["dagster/max_runtime"])
     # 걸린 run이 막는 tick은 몇 개뿐이어야 한다(옛 14,400초 = 48 tick).
-    assert FIVE_MINUTES * 4 <= runtime <= FIVE_MINUTES * 6
+    assert FIVE_MINUTES * 4 <= runtime <= FIVE_MINUTES * 7
     assert runtime == defs.job_max_runtime_seconds(name)
+    # op별 상한은 run 상한 안이다(run 시작부터 잰 남은 예산이 함께 문다).
+    assert max(defs.OP_MAX_RUNTIME_SECONDS.values()) < runtime
 
 
 def test_highway_runtime_covers_its_worst_normal_path() -> None:
     """최초 조회·재확인(각 2x120초)과 claim 예약(2x120+900초)보다 상한이 길어야 정상 run을 끊지 않는다."""
-    runtime = defs.job_max_runtime_seconds("highway_collection_job")
+    runtime = defs.OP_MAX_RUNTIME_SECONDS["collect_highway_transport"]
     assert runtime - defs.RUN_DEADLINE_MARGIN_SECONDS >= 2 * HIGHWAY_FETCH_TIMEOUT_SECONDS + 900
+
+
+def test_highway_keeps_a_working_budget_after_a_slow_airport_op() -> None:
+    """공항 op가 자기 상한까지 걸려도 같은 run의 고속도로 op에 최초 조회·재확인(4x120초)을 할 예산이 남는다."""
+    left = (defs.job_max_runtime_seconds(defs.REALTIME_COLLECTION_JOB) - defs.OP_MAX_RUNTIME_SECONDS["collect_airport_parking"]
+            - defs.RUN_DEADLINE_MARGIN_SECONDS)
+    assert left >= 4 * HIGHWAY_FETCH_TIMEOUT_SECONDS
 
 
 def test_long_period_jobs_keep_the_four_hour_cap() -> None:
@@ -59,9 +68,7 @@ def test_priorities_put_realtime_first_and_never_push_transport_behind_other_ten
             continue
         priorities[job.name] = int(job.tags["dagster/priority"])
     top = max(priorities.values())
-    assert {name for name, value in priorities.items() if value == top} == {
-        "airport_collection_job", "highway_collection_job",
-    }
+    assert {name for name, value in priorities.items() if value == top} == {defs.REALTIME_COLLECTION_JOB}
     assert priorities["fuel_collection_job"] > priorities["bus_reference_collection_job"] == 0
     # 공용 큐에서 다른 테넌트(기본 0)보다 뒤로 미는 음수는 두지 않는다.
     assert min(priorities.values()) == 0

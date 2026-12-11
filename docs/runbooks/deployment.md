@@ -233,9 +233,9 @@ $Q restore --snapshot "$S"
 ```
 
 - `pause-long`은 이 location의 RUNNING instigator 중 다음만 남기고 멈춘다(출력에 남긴 것·멈춘 것이 나온다).
-  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 공항·고속도로 수집(`staggered_cron` 5분).
+  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 5분 실시간 수집(`realtime_collection_job`, 공항·고속도로).
   - **그 schedule들의 job만 겨누는 sensor, run을 내지 않는 sensor** — 5분 수집을 지키는 `transport_worker_recovery`(회수, 겨누는
-    job 없음)·`transport_infra_retry_airport_collection_job`·`transport_infra_retry_highway_collection_job`가 자동으로 남는다.
+    job 없음)·`transport_infra_retry_realtime_collection_job`가 자동으로 남는다.
     긴 job을 하나라도 겨누는 sensor(`transport_infra_retry_rest_area_*`, address refresh)는 멈춘다 — 1단계 동안 긴 run을 다시
     띄우면 대기가 끝나지 않는다.
   - `--keep NAME`(여러 번). 없는 이름·schedule과 sensor에 같은 이름이 있는 경우는 거절(종료 2), 이미 STOPPED면 경고만 한다.

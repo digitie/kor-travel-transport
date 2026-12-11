@@ -9,13 +9,13 @@ const runs = [
   { runId: partialRun, jobName: "bus_reference_collection_job", status: "SUCCESS", startTime: now - 600, endTime: now - 300,
     tags: [{ key: "dagster/code_location", value: "kor-travel-transport" },
       { key: "kortravel/collection-outcome", value: "partial" }] },
-  { runId: "3d0c1b2a-1111-4c22-8d33-444455556666", jobName: "highway_collection_job", status: "SUCCESS", startTime: now - 200, endTime: now - 100,
+  { runId: "3d0c1b2a-1111-4c22-8d33-444455556666", jobName: "realtime_collection_job", status: "SUCCESS", startTime: now - 200, endTime: now - 100,
     tags: [{ key: "dagster/code_location", value: "kor-travel-transport" }] },
 ];
 const overview = { data: { activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [
   { name: "bus_reference_collection_job_schedule", pipelineName: "bus_reference_collection_job", cronSchedule: "30 3 * * *", scheduleState: { status: "RUNNING" } },
 ] }, runsOrError: { __typename: "Runs", results: runs } } };
-const catalog = { jobs: ["bus_reference_collection_job", "highway_collection_job"], schedules: [], sensors: [],
+const catalog = { jobs: ["bus_reference_collection_job", "realtime_collection_job"], schedules: [], sensors: [],
   capabilities: { launch: true, retry: true, cancel: true, schedule: true, sensor: true }, checkedAt: "2026-11-24T18:40:00.000Z" };
 const steps = ["collect_bus_reference", "enrich_new_reference_locations", "prepare_reference_exports"];
 const detail = {

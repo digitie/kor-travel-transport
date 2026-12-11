@@ -10,11 +10,11 @@ import type { ConsoleCatalog, ConsoleRunDetail } from "@/lib/dagster-console-mod
 vi.mock("@/lib/dagster", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/dagster")>(), getDagsterOverview: vi.fn(), getRunFailure: vi.fn() }));
 const overview = vi.mocked(getDagsterOverview), failure = vi.mocked(getRunFailure);
 const ids = ["00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"];
-const snapshot = (): DagsterOverview => ({ checkedAt: new Date().toISOString(), schedules: [], runs: ids.map((runId, index) => ({ runId, jobName: "airport_collection_job", status: index === 2 ? "SUCCESS" : "FAILURE", startTime: 1, endTime: 2 })) });
+const snapshot = (): DagsterOverview => ({ checkedAt: new Date().toISOString(), schedules: [], runs: ids.map((runId, index) => ({ runId, jobName: "realtime_collection_job", status: index === 2 ? "SUCCESS" : "FAILURE", startTime: 1, endTime: 2 })) });
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 type ConsoleCall={body:Record<string,unknown>;signal:AbortSignal|null|undefined};
 const consoleCalls:ConsoleCall[]=[],consolePending=new Map<string,ReturnType<typeof deferred<ConsoleRunDetail>>>();
-const catalog:ConsoleCatalog={jobs:["airport_collection_job"],schedules:[],sensors:[],capabilities:{launch:true,cancel:true,retry:true,schedule:true,sensor:true},checkedAt:"2026-11-15T00:00:00Z"};
+const catalog:ConsoleCatalog={jobs:["realtime_collection_job"],schedules:[],sensors:[],capabilities:{launch:true,cancel:true,retry:true,schedule:true,sensor:true},checkedAt:"2026-11-15T00:00:00Z"};
 function runDetail(runId:string,note?:string):ConsoleRunDetail {
   const run=snapshot().runs.find(item=>item.runId===runId)!;
   const success=run.status==="SUCCESS";

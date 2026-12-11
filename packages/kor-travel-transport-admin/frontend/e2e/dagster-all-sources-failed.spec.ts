@@ -6,11 +6,11 @@ import { failureDiagnostic } from "../lib/dagster-failure-diagnostics";
 // 시도·실패 원천 수를 보이는지 본다. 단계 실패 문장은 BFF와 같은 서버 정제 함수(`failureDiagnostic`)로 만든다.
 const runId = "c3a9e1f2-6b7d-4e58-9a10-2f4b6c8d0e13";
 const now = Math.floor(Date.parse("2026-11-24T21:10:00Z") / 1000);
-const runs = [{ runId, jobName: "airport_collection_job", status: "FAILURE", startTime: now - 90, endTime: now - 30,
+const runs = [{ runId, jobName: "realtime_collection_job", status: "FAILURE", startTime: now - 90, endTime: now - 30,
   tags: [{ key: "dagster/code_location", value: "kor-travel-transport" }] }];
 const overview = { data: { activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [] },
   runsOrError: { __typename: "Runs", results: runs } } };
-const catalog = { jobs: ["airport_collection_job"], schedules: [], sensors: [],
+const catalog = { jobs: ["realtime_collection_job"], schedules: [], sensors: [],
   capabilities: { launch: true, retry: true, cancel: true, schedule: true, sensor: true }, checkedAt: "2026-11-24T21:10:00.000Z" };
 const stepFailure = failureDiagnostic({
   __typename: "ExecutionStepFailureEvent", stepKey: "collect_airport_parking",
@@ -25,7 +25,7 @@ const stepFailure = failureDiagnostic({
   ] },
 });
 const detail = {
-  runId, jobName: "airport_collection_job", status: "FAILURE", creationTime: now - 100, startTime: now - 90, endTime: now - 30,
+  runId, jobName: "realtime_collection_job", status: "FAILURE", creationTime: now - 100, startTime: now - 90, endTime: now - 30,
   queuedTime: now - 100, canCancel: false, canRetry: true,
   steps: [{ key: "collect_airport_parking", status: "FAILURE", startTime: now - 90, endTime: now - 30, attempts: 1 }],
   events: [{ kind: "ExecutionStepFailureEvent", time: (now - 30) * 1000, step: "collect_airport_parking", title: "단계 실패",
@@ -63,7 +63,7 @@ for (const width of [390, 1440]) test(`주차 원천이 모두 실패한 공항 
   await fixture(page);
   await page.goto("/admin/dagster");
   const table = page.getByRole("region", { name: "최근 Dagster 실행 표" });
-  await table.getByRole("button", { name: "공항 주차·요금" }).first().click();
+  await table.getByRole("button", { name: "실시간 수집 (공항 주차·고속도로)" }).first().click();
   const inspector = page.getByRole("region", { name: "실행 진행 상세" });
   await expect(inspector).toContainText("실행 실패");
   await expect(inspector).toContainText("ALL_SOURCES_FAILED");

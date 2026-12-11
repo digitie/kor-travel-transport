@@ -17,7 +17,7 @@ test.beforeEach(() => { test.skip(!password, "E2E_TRANSPORT_UI_PASSWORD가 필�
 test("유가 읽기 모델 갱신 실패를 수집 화면 상단에 별도 경고한다", async ({ page }) => {
   await page.route("**/api/transport/transport/providers", (route) => route.fulfill({ json: {
     generated_at: "2026-09-30T09:00:00Z", items: [{ source: "fuel_latest_prices", name: "오피넷 최신 유가 읽기 모델",
-      job_name: "highway_collection_job", job_status: null, enabled: true, mode: "scheduled",
+      job_name: "realtime_collection_job", job_status: null, enabled: true, mode: "scheduled",
       status: "failed", interval_seconds: 300, last_started_at: "2026-09-30T08:55:00Z",
       last_success_at: "2026-09-30T08:00:00Z", next_due_at: "2026-09-30T09:05:00Z",
       error_code: "read_model_refresh_failed" }], ferry_window_start: "2026-09-30",

@@ -94,8 +94,7 @@ accepted)에서는 odroid의 PG에 이 DB를 **만들지 않는다**(Manager db-
 
 | job | KST schedule | 저장 대상 | 호출량 경계 |
 | --- | --- | --- | --- |
-| `airport_collection_job` | 5분 | 공항 주차·요금 | 기존 rate-limit/backoff |
-| `highway_collection_job` | 5분 | 소통·돌발 snapshot | KREX quota/backoff |
+| `realtime_collection_job` | 5분 | 공항 주차·요금(→ 기준정보 본문 준비) + 고속도로 소통·돌발 snapshot, 한 run에서 독립 사슬 | 기존 rate-limit/backoff, KREX quota/backoff |
 | `fuel_collection_job` | 8시간 | 주유소·유가 snapshot | Playwright provider throttle |
 | `rail_reference_collection_job` | 매일 03:00 due 평가 | KRIC 공개 XLSX 역사 기준정보 | 마지막 성공 뒤 48시간이 지난 경우만 1회 |
 | `maritime_reference_collection_job` | 매월 1·4·7…일 03:00 | 항구·터미널·선박종류 기준정보 | data.go.kr 요청 세 건을 순차 실행 |
@@ -226,9 +225,11 @@ Basic Auth, 공개 host `https://dagster.digitie.mywire.org`)와 공용 instance
   `profiles: [legacy-dagster]`다. 활성 서비스는 그것에 기대지 않고 그 포트(14003·14004)를 부르지 않는다. 그
   profile로 직접 띄우지 않는다 — 공용 daemon이 같은 schedule을 이미 쏜다(이중 발화).
 - 공용 instance의 상한은 Manager `config/dagster-shared/dagster.yaml`이 갖는다 — 이 location 3(옛
-  `max_concurrent_runs`), `kortraveltransport/run_group` 넷 각 1(옛 값). 실행 상한은 job tag
-  `dagster/max_runtime`이다 — 기본 14400(옛 instance의 4시간), 5분 job은 주기 비례(공항 1800·고속도로 1200), 기준정보
-  본문 준비 180(`JOB_MAX_RUNTIME_SECONDS`, `backend/app/dagster/definitions.py`). `dagster/priority`는 공항·고속도로 10,
+  `max_concurrent_runs`), `kortraveltransport/run_group` 넷 각 1(옛 값 — 2026-12-11부터 transport는 `fuel`·`parking`·`reference` 셋만 쓴다.
+  5분 실시간 수집·주차 통계 보관·고속도로 분할 정리가 `parking`을 함께 쓰고 `highway`는 비었다). 실행 상한은 job tag
+  `dagster/max_runtime`이다 — 기본 14400(옛 instance의 4시간), 5분 실시간 수집은 주기 비례 2100(op별 상한 공항 1500·고속도로
+  1200, `OP_MAX_RUNTIME_SECONDS`), 기준정보 본문 준비 180(`JOB_MAX_RUNTIME_SECONDS`, `backend/app/dagster/definitions.py`).
+  `dagster/priority`는 5분 실시간 수집 10,
   유가·휴게소 유가·본문 준비 5, 나머지 0(공용 큐 전체에서 비교되는 값이라 음수는 두지 않는다). 이 저장소의
   `backend/dagster_home/dagster.yaml`은 legacy-dagster(되돌리기)만 쓴다.
 - schedule의 상태는 코드에 선언한다 — 10개 모두 `default_status=RUNNING`(2026-10-02 옛 instance의 RUNNING 집합과

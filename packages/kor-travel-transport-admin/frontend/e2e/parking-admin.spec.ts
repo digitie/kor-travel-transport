@@ -244,7 +244,7 @@ for (const width of [375, 1440]) test(`공항·주차장 선택으로 항공편�
   await expect(page.getByLabel("공항 선택", { exact: true })).toHaveValue("CJU");
   await page.getByRole("button", { name: "주차 자료 갱신 안내", exact: true }).click();
   await expect(page.getByRole("link", { name: "수집 상태·이력", exact: true })).toHaveAttribute("href", "/collections");
-  await expect(page.getByRole("link", { name: "공항 주차·요금 수집 실행 ↗", exact: true })).toHaveAttribute("href", /airport_collection_job\/runs/);
+  await expect(page.getByRole("link", { name: "공항 주차·요금 수집 실행 ↗", exact: true })).toHaveAttribute("href", /realtime_collection_job\/runs/);
   await page.keyboard.press("Escape"); await expect(page.getByRole("button", { name: "주차 자료 갱신 안내", exact: true })).toBeFocused();
   await page.getByRole("link", { name: "선택 공항의 항공편·지도", exact: true }).click();
   await expect(page).toHaveURL(/\/flights\?airport=CJU&lot=3$/);

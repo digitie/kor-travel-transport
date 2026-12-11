@@ -181,7 +181,7 @@ source 전체 rollback). 단계별 계측은 없었다. 아래 변경은 통계 
      재대조가 실패·지연한 실행(DB 부하 신호, `window_deferred`)과 수집이 이미 10분 넘게 걸린 실행(`run_budget`)은
      건너뛴다. 다른 통계 쓰기가 잠금을 쥐면 그 실행은 양보한다(`busy`, 위치 그대로).
    - **왜 별도 schedule이 아닌가**: odroid(A55×4)에서 Dagster run 하나는 프로세스 기동·import 비용이 크고, 별도 job을
-     highway run group에 넣으면 그동안 5분 수집이 큐에서 기다리며, 다른 run group에 넣으면 고속도로 실행과 겹쳐 통계 잠금을
+     5분 실시간 수집의 run group에 넣으면 그동안 5분 수집이 큐에서 기다리며, 다른 run group에 넣으면 고속도로 실행과 겹쳐 통계 잠금을
      다툰다(원천의 bucket 쓰기 대기, 창 재대조 `busy` partial). 고속도로 실행 끝의 조각은 job별 동시 실행 1·run group 상한
      1로 이미 직렬화된 같은 실행 안이라 통계 잠금을 다툴 상대가 없고, 새 schedule·배포 instigator 목록·공용 instance 설정이
      필요 없다. 하루 총량은 별도 일일 job과 같고(지평 7일 = 2시간 구간 84개를 하루 한 바퀴) 정기 실행 하나가 더하는 시간은
