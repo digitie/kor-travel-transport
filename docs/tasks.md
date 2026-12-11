@@ -26,8 +26,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   운영 측정 전에는 목표 달성을 선언하지 않는다. 남은 P2 코드: 단독 timeseries route 계산 thread화, `X-Analytics-Source`의 memo 구분.
 
 - [ ] **DAGSTER-RUN-OVERHEAD-20261211 / P1 / 배포 담당·Transport** — `in_process` executor·`realtime_collection_job` 배포 뒤 24시간:
-  run 수(≈288)·tick 합침 비율, run 생성 → 끝 p50·p90, odroid 부하 평균·code-server health. Manager `run_group=highway` 항목 정리와
-  kortravelcommon 이관(`app/dagster/runtime.py`)은 후속. [보고서](reports/2026-12-11-dagster-run-overhead.md).
+  run 수(상한 288)·tick 합침 비율, run 생성 → 끝 p50·p90, odroid 부하 평균·code-server health. **배포 순서**: transport #366 →
+  Manager #682(plane-watchdog `analytics_refresh_lag` job 이름·`run_group=highway` 상한 제거). 그 사이 그 규칙은 "해당 없음"이다. 옛
+  schedule의 STOPPED 상태는 이어지지 않는다. kortravelcommon 이관(`app/dagster/runtime.py`)은 후속. [보고서](reports/2026-12-11-dagster-run-overhead.md) §5.
 
 - [ ] **FIELD-COMPLETENESS-20261202 / P1 / Transport** — 채움률 게이트([collection.md](architecture/collection.md#필드-채움률-품질-게이트2026-12-02)).
   배포 뒤: 원천별 첫 보고서에서 선언 필드가 운영 값으로 `ok`인지(아니면 선언을 고치거나 원천을 고친다). 후속: 공항 주차·고속도로·오피넷·버스·항구에

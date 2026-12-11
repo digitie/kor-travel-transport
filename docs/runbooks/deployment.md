@@ -722,7 +722,7 @@ n150의 배포 식별자를 `kor-travel-airport`에서 `kor-travel-transport`로
 바뀌지 않는 것: 포트(14001~14005, 12301·12302·12305), 공개 hostname, 공용 DB
 `kor_travel_transport`·`kor_travel_transport_dagster`, RustFS bucket, Dagster location
 `kor-travel-transport`, `kor-travel-transport-admin` project 이름, 공항 주차 도메인(`airports` 테이블,
-`/v1/airports`, `airport_collection_job`, `AIRPORT_CODES_CSV`, trigger `dagster_airport`). 비밀값은
+`/v1/airports`, `airport_collection_job`(2026-12-11 `realtime_collection_job`으로 통합), `AIRPORT_CODES_CSV`, trigger `dagster_airport`). 비밀값은
 돌리지 않고 legacy volume `parking-radar_parking_radar_postgres_data`도 지우지 않는다(소유자 결정).
 
 ### 전제

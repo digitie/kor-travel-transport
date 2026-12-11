@@ -6,8 +6,14 @@
   coalescing으로 버려졌다. 숫자·선택지 평가는 [보고서](reports/2026-12-11-dagster-run-overhead.md).
 - 모든 transport job을 `in_process` executor로(run 하나 = 프로세스 하나). `airport_collection_job`·`highway_collection_job`을
   `realtime_collection_job` 하나로 합쳤다 — 사슬 둘(공항 → 기준정보 본문 준비, 고속도로)이 독립이라 한쪽 실패가 다른 쪽을 막지 않고,
-  원천별 상태는 지금처럼 `collection_runs` trigger로 남는다. 실행 순서는 공항 → 고속도로 → 본문 준비. op별 상한(공항 1,500·고속도로
-  1,200초)과 run 상한 2,100초. run group은 공용 instance에 상한이 이미 있는 `parking`(주차 통계 보관·고속도로 분할 정리와 공유).
+  원천별 상태는 지금처럼 `collection_runs` trigger로 남는다. 실행 순서는 고속도로 → 공항 → 본문 준비. op별 상한(고속도로 1,200·공항
+  900초)과 run 상한 2,160초. run group은 공용 instance에 상한이 이미 있는 `parking`(주차 통계 보관·고속도로 분할 정리와 공유).
+- 적대 리뷰 반영(2명, P0 없음): (P1) Manager plane-watchdog `analytics_refresh_lag`가 옛 job 이름을 보고 있었다 — 짝 PR
+  kor-travel-docker-manager#682(`highway` run group 상한 제거 포함), 배포 순서는 보고서 §5. (P1) 공항 뒤에 돌던 고속도로의 deadline이
+  공항 시간만큼 깎여 끊기면 claim 예약(1,140초)이 최대 19분 남았다 → 고속도로를 먼저, 공항 상한 900초, run 상한은 두 op 상한 합 +
+  여유라 서로 깎지 않는다(시험). (P2) in-process의 재시도 대기는 막힌 sleep이라 유가 두 job은 multiprocess로 둔다. 순서 시험의 op 이름을
+  이름 순서와 반대로, in-process run worker 장애의 infra 재시도 시험, 별칭 충돌·`job_kwargs` 전달, 옛 job 라벨·옛 job 재시도 안내,
+  보고서의 격리 범위(예외만)·288 run 상한 표기·stale 문서를 고쳤다.
 - 이미지가 앱 소스(`/app/app`, `.pyc` 0개)를 빌드에서 `compileall --invalidation-mode checked-hash`로 미리 컴파일한다 — 프로세스마다
   하던 앱 모듈 재컴파일을 없앤다(2026-11-24 RT-14). transport에는 Prometheus multiprocess 수집기가 없다(weather의 주 원인과 다름).
 - 일반 도구는 `app/dagster/runtime.py`(`SINGLE_PROCESS_EXECUTOR`·`single_process_job`·`consolidated_job`·`escalate_run_tag`)로

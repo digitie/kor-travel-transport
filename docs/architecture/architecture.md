@@ -102,9 +102,10 @@
 
 - n150 운영에서 `SCHEDULER_MODE=dagster`와 `ENABLE_SCHEDULER=true`는 FastAPI 내부 task를
   시작하지 않고 Dagster daemon의 schedule을 활성화한다.
-- `realtime_collection_job`은 5분마다(KST 1·6…56분) 공항 주차·요금과 고속도로 소통·돌발을 **한 run·한 프로세스**에서 차례로
-  수집한다(두 사슬은 독립이라 한쪽 실패가 다른 쪽을 막지 않는다 — [run 기동 비용 보고서](../reports/2026-12-11-dagster-run-overhead.md)).
-  모든 transport job은 `in_process` executor다(step마다 자식 프로세스를 띄우지 않는다). `fuel_collection_job`은
+- `realtime_collection_job`은 5분마다(KST 1·6…56분) 고속도로 소통·돌발 → 공항 주차·요금을 **한 run·한 프로세스**에서 차례로
+  수집한다(두 사슬은 독립이라 한쪽의 예외가 다른 쪽을 막지 않지만, 느림·프로세스 장애는 두 원천이 함께 겪는다 —
+  [run 기동 비용 보고서](../reports/2026-12-11-dagster-run-overhead.md)). transport job은 `in_process` executor다(step마다 자식
+  프로세스를 띄우지 않는다). 재시도 대기가 있는 유가 두 job만 multiprocess다(대기 중 종료 요청을 바로 처리). `fuel_collection_job`은
   8시간마다 실행한다. KRIC 공개 XLSX를 읽는 `rail_reference_collection_job`은 제공기관
   요청에 맞춰 마지막 성공 후 실제 48시간 간격, `maritime_reference_collection_job`은 3일
   주기로 실행한다. `ferry_timetable_collection_job`은 4시간마다 오늘을 포함한 10일 운항일

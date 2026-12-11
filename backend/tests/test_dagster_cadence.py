@@ -15,7 +15,7 @@ KST = ZoneInfo("Asia/Seoul")
 #: 5분 job은 실시간 수집 하나다(공항 주차·고속도로를 한 run에, 2026-12-11 DAGSTER-RUN-OVERHEAD).
 JOBS = [("realtime", 1, "parking")]
 #: 5분 job의 실행 상한(주기 비례)과 큐 우선순위.
-RUNTIMES = {"realtime": "2100"}
+RUNTIMES = {"realtime": "2160"}
 
 
 def ticks(cron, start, days):

@@ -630,11 +630,11 @@ async def test_five_minute_triggers_match_what_ops_and_services_store(monkeypatc
 
         def run_jobs():
             with DagsterInstance.ephemeral() as instance:
-                # 두 원천이 한 run에서 공항 → 고속도로 순서로 실행된다.
+                # 두 원천이 한 run에서 고속도로 → 공항 순서로 실행된다.
                 assert dagster_definitions.realtime_collection_job.execute_in_process(instance=instance).success
 
         await asyncio.to_thread(run_jobs)
-        (airport_trigger, _), (highway_trigger, scope) = captured
+        (highway_trigger, scope), (airport_trigger, _) = captured
         assert scope == "highway"
 
         disabled = test_settings.model_copy(update={"transport_collection_enabled": False})

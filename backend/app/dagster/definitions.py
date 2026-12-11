@@ -30,7 +30,7 @@ from kortravelcommon.dagster import RecoveryPolicy, coalescing_schedule, infrast
 from kortravelcommon.scheduling import staggered_cron
 
 from app.dagster import recovery
-from app.dagster.runtime import SINGLE_PROCESS_EXECUTOR, consolidated_job, escalate_run_tag
+from app.dagster.runtime import SINGLE_PROCESS_EXECUTOR, consolidated_job, escalate_run_tag, executor_for
 from app.dagster.recovery import (
     AIRPORT_TRIGGER, OWNER, OWNER_LEASE, RECOVERY_BUDGET_SECONDS, CollectionLeaseLost, FuelFreshnessAlerts,
     FuelFreshnessReport, ScanPosition, collection_owner, ensure_collection_owner_active, format_stall_alert,
@@ -78,12 +78,16 @@ MAX_RUNTIME_SECONDS = 14400
 #: 주기가 짧은 job의 실행 상한(초). coalescing schedule은 같은 job이 QUEUED·STARTED인 동안 tick을 버리므로,
 #: 5분 job에 4시간 상한을 두면 걸린 run 하나가 최대 4시간(48 tick) 수집을 막는다(2026-11-23 수집 감사 §2.5 P1 #9).
 #: 주기의 몇 배로 정하되 정상 최악 경로를 덮는다.
-#: - 5분 실시간 수집(`realtime_collection_job`, 공항 → 고속도로 → 기준정보 본문 준비가 한 프로세스에서 직렬): 7주기 = 2,100초.
+#: - 5분 실시간 수집(`realtime_collection_job`, 고속도로 → 공항 → 기준정보 본문 준비가 한 프로세스에서 직렬): 2,160초(7.2주기).
 #:   op마다 따로 상한을 둔다(`OP_MAX_RUNTIME_SECONDS`, op 시작부터 잰다). 그래도 run 시작부터 잰 남은 예산을 넘지 않는다.
-#:   - 공항: KAC·IIAC 전체 집합(원천별 재확인 1회, 최대 20쪽, 요청 15초·SDK 재시도)·일일 요금·파생 분석 캐시. 느리지만 끝나는
-#:     상류(예전 15~20분)를 끊지 않게 1,500초. 2026-12-11 odroid 24시간 실측 p50 83초·p90 132초·최대 644초.
-#:   - 고속도로: 최초 조회 2x120초 + 빈/급감 재확인 2x120초 + 저장(운영 표본 175초+)과 claim 예약(1,140초). 1,200초.
-#:     실측 p50 100초·p90 160초·최대 261초. 공항이 상한까지 걸려도 run 예산에 약 540초가 남는다.
+#:   run 상한은 두 op의 실제 deadline(상한 − 60초) 합 + step 기동 여유 120초 + 여유 60초다 — 어느 op도 앞 op 때문에 deadline이
+#:   깎이지 않는다(`test_realtime_ops_never_squeeze_each_other`).
+#:   - 고속도로(먼저): 최초 조회 2x120초 + 빈/급감 재확인 2x120초 + 저장(운영 표본 175초+)과 claim 예약(1,140초). 1,200초.
+#:     실측 p50 100초·p90 160초·최대 261초. 먼저 돌므로 deadline(1,140초)이 claim 예약 창과 같다 — 시간 초과로 끝나도 예약이
+#:     deadline 뒤까지 남지 않는다(공항 뒤에 돌면 깎인 deadline에 끊겨 예약이 최대 19분 남았다, 2026-12-11 적대 리뷰 P1).
+#:   - 공항: KAC·IIAC 전체 집합(원천별 재확인 1회, 최대 20쪽, 요청 15초·SDK 재시도)·일일 요금·파생 분석 캐시. 900초.
+#:     2026-12-11 odroid 24시간 실측 p50 83초·p90 132초·최대 644초. 예전 단독 job의 1,800초는 다음 5분 tick을 고속도로까지 함께
+#:     6주기 막으므로 줄였다.
 #: op 안의 cancellation deadline은 run **시작** 기준 남은 예산과 op 상한 중 작은 값이다(`_run_deadline_seconds`) — step이
 #: 여럿이어도 run monitoring보다 먼저 끝나 실패를 직접 기록한다.
 #: - 기준정보 파생 본문 준비: 180초(기존 값).
@@ -100,14 +104,14 @@ REALTIME_PHASE_MINUTES = 1
 #: 새 값을 쓰면 Manager 설정이 바뀌기 전까지 상한이 없다. 옛 `highway` group은 더 쓰지 않는다.
 REALTIME_RUN_GROUP = "parking"
 JOB_MAX_RUNTIME_SECONDS = {
-    REALTIME_COLLECTION_JOB: 2100,
+    REALTIME_COLLECTION_JOB: 2160,
     "reference_export_prepare_job": 180,
     "parking_statistics_archive_job": 900,
     "highway_retention_job": 900,
 }
 #: 한 run에 수집 op가 여럿인 job의 op별 상한(초, op 시작부터). 근거는 위 `JOB_MAX_RUNTIME_SECONDS` 주석.
 OP_MAX_RUNTIME_SECONDS = {
-    "collect_airport_parking": 1500,
+    "collect_airport_parking": 900,
     "collect_highway_transport": 1200,
 }
 #: `dagster/priority`(클수록 큐에서 먼저 시작). 공용 run 큐(odroid `max_concurrent_runs` 5, location 상한)가 찰 때 사용자에게
@@ -1426,7 +1430,8 @@ def rest_area_food_collection_job() -> None:
     collect_rest_area_food()
 
 
-@job(tags=_job_tags("reference", "rest_area_fuel_price_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+# 재시도 대기(60초 지수)가 있어 multiprocess executor다(`runtime.RETRY_WAIT_EXECUTOR` — 대기 중 종료 요청을 바로 처리한다).
+@job(tags=_job_tags("reference", "rest_area_fuel_price_collection_job"), executor_def=executor_for(collect_rest_area_fuel_prices))
 def rest_area_fuel_price_collection_job() -> None:
     collect_rest_area_fuel_prices()
 
@@ -1761,13 +1766,15 @@ def parking_statistics_archive_job() -> None:
 #: 예전에는 job 둘(`airport_collection_job`·`highway_collection_job`)이 각각 5분마다 run worker 하나 + step마다 자식 프로세스를 띄웠다
 #: (5분 수집만 하루 최대 1,440 프로세스). 두 사슬은 서로 입력을 주고받지 않아 한쪽 수집이 실패해도 다른 쪽은 실행되고, 원천별
 #: 결과는 지금처럼 collection_runs의 trigger(`dagster_airport`·`transport_dagster_highway`)와 op metadata에 따로 남는다.
-#: 실행 순서: 공항 수집 → 고속도로 수집 → 공항 뒤 기준정보 본문 준비(`runtime.consolidated_job`). 한 프로세스라 직렬이다 — 두 수집
-#: 시간의 합이 5분을 넘으면 coalescing schedule이 다음 tick을 합친다(op별 상한은 `OP_MAX_RUNTIME_SECONDS`).
+#: 격리는 **예외**에 대해서다. 한 프로세스에서 직렬이라 한쪽이 느리면 다음 tick이 두 원천 모두 밀리고(coalescing), run worker가
+#: 죽으면(OOM 등) 두 원천 모두 그 tick을 잃는다(infra 재시도 1회).
+#: 실행 순서: 고속도로 수집 → 공항 수집 → 공항 뒤 기준정보 본문 준비(`runtime.consolidated_job`). 고속도로가 먼저인 이유는 위
+#: `JOB_MAX_RUNTIME_SECONDS` 주석(claim 예약 창과 deadline). 두 수집 시간의 합이 5분을 넘으면 coalescing schedule이 다음 tick을 합친다.
 realtime_collection_job = consolidated_job(
     name=REALTIME_COLLECTION_JOB,
-    chains=[(collect_airport_parking, prepare_reference_exports), (collect_highway_transport,)],
+    chains=[(collect_highway_transport,), (collect_airport_parking, prepare_reference_exports)],
     tags=_job_tags(REALTIME_RUN_GROUP, REALTIME_COLLECTION_JOB),
-    description="5분 실시간 수집: 공항 주차·요금(→ 기준정보 본문 준비)과 고속도로 소통·돌발. 사슬끼리 독립.",
+    description="5분 실시간 수집: 고속도로 소통·돌발과 공항 주차·요금(→ 기준정보 본문 준비). 사슬끼리 독립(예외 격리, 시간은 직렬).",
 )
 #: 실시간 수집 job의 원천별 op 묶음. 한 원천만 수동으로 다시 돌리거나(Dagster launchpad op 선택) 시험에서 한쪽만 실행할 때 쓴다.
 REALTIME_AIRPORT_OPS = ("collect_airport_parking", "prepare_reference_exports")
@@ -1817,7 +1824,8 @@ def highway_retention_job() -> None:
     prune_highway_traffic_history()
 
 
-@job(tags=_job_tags("fuel", "fuel_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+# 재시도 대기(300초 지수)가 있어 multiprocess executor다(`runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
+@job(tags=_job_tags("fuel", "fuel_collection_job"), executor_def=executor_for(collect_fuel_transport))
 def fuel_collection_job() -> None:
     collect_fuel_transport()
 

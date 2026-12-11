@@ -37,7 +37,7 @@ def test_five_minute_job_has_a_runtime_proportional_to_its_period() -> None:
     name = defs.REALTIME_COLLECTION_JOB
     runtime = int(_tags(name)["dagster/max_runtime"])
     # 걸린 run이 막는 tick은 몇 개뿐이어야 한다(옛 14,400초 = 48 tick).
-    assert FIVE_MINUTES * 4 <= runtime <= FIVE_MINUTES * 7
+    assert FIVE_MINUTES * 4 <= runtime <= FIVE_MINUTES * 8
     assert runtime == defs.job_max_runtime_seconds(name)
     # op별 상한은 run 상한 안이다(run 시작부터 잰 남은 예산이 함께 문다).
     assert max(defs.OP_MAX_RUNTIME_SECONDS.values()) < runtime
@@ -49,11 +49,31 @@ def test_highway_runtime_covers_its_worst_normal_path() -> None:
     assert runtime - defs.RUN_DEADLINE_MARGIN_SECONDS >= 2 * HIGHWAY_FETCH_TIMEOUT_SECONDS + 900
 
 
-def test_highway_keeps_a_working_budget_after_a_slow_airport_op() -> None:
-    """공항 op가 자기 상한까지 걸려도 같은 run의 고속도로 op에 최초 조회·재확인(4x120초)을 할 예산이 남는다."""
-    left = (defs.job_max_runtime_seconds(defs.REALTIME_COLLECTION_JOB) - defs.OP_MAX_RUNTIME_SECONDS["collect_airport_parking"]
-            - defs.RUN_DEADLINE_MARGIN_SECONDS)
-    assert left >= 4 * HIGHWAY_FETCH_TIMEOUT_SECONDS
+#: step 기동·RunStart → 첫 step 지연의 여유(초). odroid 실측 RunStart → 첫 step p90 약 80초(2026-12-11, 부하 평균 50~70).
+STEP_START_ALLOWANCE_SECONDS = 120
+
+
+def test_realtime_ops_never_squeeze_each_other() -> None:
+    """두 수집 op의 실제 deadline(상한 − 여유) 합 + step 기동 여유가 run 예산 안이다 — 앞 op가 상한까지 걸려도 뒤 op의
+    deadline이 깎이지 않는다(2026-12-11 적대 리뷰 P1: 깎인 고속도로 deadline이 claim 예약을 19분까지 남겼다)."""
+    run = defs.job_max_runtime_seconds(defs.REALTIME_COLLECTION_JOB)
+    margin = defs.RUN_DEADLINE_MARGIN_SECONDS
+    ops = sum(cap - margin for cap in defs.OP_MAX_RUNTIME_SECONDS.values())
+    assert ops + STEP_START_ALLOWANCE_SECONDS + margin <= run
+
+
+def test_highway_runs_first_with_its_full_deadline_and_airport_after_it() -> None:
+    order = [node.name for node in defs.realtime_collection_job.graph.nodes]
+    assert set(order) == {"collect_highway_transport", "collect_airport_parking", "prepare_reference_exports"}
+    run = str(defs.job_max_runtime_seconds(defs.REALTIME_COLLECTION_JOB))
+    highway, airport = defs.OP_MAX_RUNTIME_SECONDS["collect_highway_transport"], defs.OP_MAX_RUNTIME_SECONDS["collect_airport_parking"]
+    margin = defs.RUN_DEADLINE_MARGIN_SECONDS
+    # 고속도로(먼저): step 기동이 늦어도 자기 상한 그대로 — claim 예약 창(2x120+900초)과 같아 시간 초과로 끝나도 예약이 남지 않는다.
+    first = _deadline(_Instance(time.time() - STEP_START_ALLOWANCE_SECONDS, run), highway)
+    assert first == highway - margin == 2 * HIGHWAY_FETCH_TIMEOUT_SECONDS + 900
+    # 공항(뒤): 고속도로가 상한까지 걸린 뒤에도 자기 상한 그대로(초 단위 시계 오차만 허용).
+    after = _deadline(_Instance(time.time() - STEP_START_ALLOWANCE_SECONDS - (highway - margin), run), airport)
+    assert after >= airport - margin - 1
 
 
 def test_long_period_jobs_keep_the_four_hour_cap() -> None:

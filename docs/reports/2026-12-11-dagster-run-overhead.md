@@ -40,45 +40,70 @@ transport는 여기에 `multiprocess_executor`로 **step마다** 자식 프로�
 
 | 선택지 | 줄어드는 것 | 판단 |
 | --- | --- | --- |
-| A. 모든 job을 `in_process_executor` | step 자식 프로세스 전부(24시간 566개). run 하나 = 프로세스 하나 | **채택**. `multiprocess_executor.configured({"max_concurrent": 1})`와 직렬성·순서가 같다. op `RetryPolicy`, run 종료 interrupt(`DagsterExecutionInterruptedError`) 모두 같은 프로세스에서 처리된다. 2026-11-24 보고서 §6 #10의 후속이다 |
-| B. 5분 job 둘을 run 하나로(`realtime_collection_job`) | 5분 run 수 절반, run worker·큐·run monitoring·event 기록 절반 | **채택**. 두 사슬(공항 → 본문 준비, 고속도로)은 입력을 주고받지 않아 한쪽 실패가 다른 쪽을 막지 않는다. 원천별 상태는 지금처럼 `collection_runs` trigger로 따로 남는다 |
+| A. job을 `in_process_executor`로 | step 자식 프로세스(24시간 566개 중 재시도 대기 job 몫 약 8개 빼고). run 하나 = 프로세스 하나 | **채택**. `multiprocess_executor.configured({"max_concurrent": 1})`와 직렬성·순서가 같고 run 종료 interrupt(`DagsterExecutionInterruptedError`)도 op 안에서 받는다. **예외**: in-process의 op `RetryPolicy` 대기는 막힌 `time.sleep`이라 그동안 종료 요청·`dagster/max_runtime`·배포 창 대기가 최대 그 지연만큼 늦는다(적대 리뷰 재현 40초 vs 8초). 재시도 대기가 있는 `fuel_collection_job`(300초 지수)·`rest_area_fuel_price_collection_job`(60초 지수)은 multiprocess(`RETRY_WAIT_EXECUTOR`)로 둔다 — 하루 8 run이다. 2026-11-24 보고서 §6 #10의 후속 |
+| B. 5분 job 둘을 run 하나로(`realtime_collection_job`) | 5분 run 수 절반, run worker·큐·run monitoring·event 기록 절반 | **채택**. 두 사슬(고속도로, 공항 → 본문 준비)은 입력을 주고받지 않아 **한쪽의 예외**가 다른 쪽을 막지 않는다. 원천별 상태는 지금처럼 `collection_runs` trigger로 따로 남는다. 느림·프로세스 장애는 격리하지 않는다(아래) |
 | C. 가벼운 definitions(op 본문 안 지연 import) | run worker import 비용 | **기각**. 5분 수집에 필요한 모듈만 import해도 1.11초 vs 1.17초(5%). 테스트가 module 속성(`CollectionService` 등)을 monkeypatch하는 2,000줄 정의를 흔들 값이 없다 |
 | D. 앱 소스 bytecode 사전 컴파일 | 프로세스마다 앱 모듈 재컴파일 | **채택**(Dockerfile 한 줄, 시험으로 고정) |
 | E. 고빈도 수집을 Dagster 밖 장기 프로세스로 | run 기동 비용 0 | **기각**. 운영 scheduler는 Dagster다(`SCHEDULER_MODE=dagster`, architecture.md 스케줄러 절) — 회수 sensor·infra 재시도·관리 콘솔 실행 이력·`dagster/max_runtime`이 모두 Dagster run에 기댄다. A+B로 5분 수집의 프로세스가 tick당 1개가 되어 남는 이득이 작다 |
 
-B의 비용: 한 프로세스라 공항과 고속도로가 **직렬**이다. 실측 step p50 83초 + 100초(+본문 준비 7초) ≈ 190초, p90 약 300초. 프로세스
-기동 하나(약 25초)를 더해도 p50은 5분 안이다. 지금은 run 둘이 각자 75초 고정비를 내고도 tick의 35~42%를 버리고 있었다. 한쪽이 느리면
-다른 쪽의 다음 tick도 밀린다 — op별 상한(공항 1,500초·고속도로 1,200초, run 2,100초)으로 묶었다. 공항이 상한까지 걸려도 고속도로에
-약 540초가 남는다.
+B의 비용(격리하지 않는 것):
+- **느림**: 한 프로세스라 고속도로와 공항이 **직렬**이다. 실측 step p50 100초 + 83초(+본문 준비 7초) ≈ 190초, p90 약 300초. 여기에
+  프로세스 기동과 RunStart → 첫 step(지금 부하에서 p50 약 75초)이 붙는다 — 적대 리뷰 추정으로 지금 부하에서 run p50 약 390초다. 그러면
+  5분 tick의 일부는 여전히 합쳐지고, 한쪽이 느리면 **두 원천 모두** 다음 tick이 밀린다. 하루 288 run은 상한이고 배포 뒤 실측해야 한다
+  (프로세스가 줄어 부하가 내려가는 만큼 run도 짧아질 것으로 본다 — 추정).
+- **상한**: op별 상한(고속도로 1,200초 먼저, 공항 900초 뒤, run 2,160초). run 상한 = 두 op의 deadline(상한 − 60초) 합 + step 기동 여유
+  120초 + 여유 60초라 어느 op도 앞 op 때문에 deadline이 깎이지 않는다. 고속도로를 먼저 두는 이유: 고속도로는 provider 호출 전에 claim
+  예약(2×120+900 = 1,140초)을 commit하고 취소·시간 초과에도 되돌리지 않는다(호출 예산 보호, `transport_collection.py`). 공항 뒤에 돌면
+  deadline이 공항 시간만큼 깎여 끊길 수 있고, 그러면 예약이 최대 19분 남아 다음 tick들의 고속도로를 건너뛰게 했다(적대 리뷰 P1). 먼저
+  돌면 deadline(1,140초)이 예약 창과 같다. 공항은 실측 최대 644초라 900초로 줄였다(옛 단독 job 1,800초).
+- **프로세스 장애**: run worker가 죽으면(OOM 등) 두 원천 모두 그 run을 잃는다. code-server의 orphan 감시가 run을 실패로 끝내고 infra
+  재시도 sensor가 한 번 다시 띄운다(시험 `test_in_process_run_worker_crash_is_retried_once`).
+- **run group 공유**: `parking` 상한 1을 5분 실시간 수집·주차 통계 보관(매일 05:10, ≤900초)·고속도로 분할 정리(매일 04:20, ≤900초)가
+  함께 쓴다. 예전에는 보관이 공항만, 분할 정리가 고속도로만 막았는데 이제 그동안 두 원천 모두 기다린다(하루 두 번, 평소 수 초~수 분).
+  셋 다 같은 표의 쓰기와 분할 DDL을 직렬화하려는 것이라 group을 나누지 않았다.
+
+지금은 run 둘이 각자 75초 고정비를 내고도 tick의 35~42%를 버리고 있었다.
 
 ## 3. 구현
 
 - 일반 도구 `backend/app/dagster/runtime.py`(transport를 모른다 — kortravelcommon 이관 후보):
-  - `SINGLE_PROCESS_EXECUTOR`(= `in_process_executor`), `single_process_job(**job_kwargs)`.
-  - `consolidated_job(name=, chains=[(op, 꼬리 op...), ...], tags=, description=)`: 사슬끼리 독립, 실행 순서는 모든 사슬의 첫 op를
-    선언 순서대로 → 꼬리 op들(op 호출 태그 `dagster/priority`로 고정). 같은 op가 두 사슬에 있으면 별칭.
+  - `SINGLE_PROCESS_EXECUTOR`(= `in_process_executor`), `RETRY_WAIT_EXECUTOR`(multiprocess, 상한 1), `executor_for(*ops)`(재시도
+    대기가 있는 op가 있으면 후자), `single_process_job(**job_kwargs)`.
+  - `consolidated_job(name=, chains=[(op, 꼬리 op...), ...], tags=, description=, **job_kwargs)`: 사슬끼리 독립(예외만), 실행 순서는 모든
+    사슬의 첫 op를 선언 순서대로 → 꼬리 op들(op 호출 태그 `dagster/priority`로 고정, 이름 순서와 무관). 같은 op가 여러 번 나오면
+    다른 이름과 겹치지 않는 `<op>_<n>` 별칭. executor는 `executor_for`, 나머지 `@job` 인자(`resource_defs`·`config`·`hooks`·
+    `op_retry_policy`)는 그대로 넘긴다.
   - `escalate_run_tag(context, key, value, ranks, deferred_warning=)`: 한 run의 여러 op가 요약 태그를 더 나쁜 값으로만 올린다
     (`kortravel/collection-outcome`).
-- transport 배선(`definitions.py`): 모든 job `executor_def=SINGLE_PROCESS_EXECUTOR`. `airport_collection_job`·`highway_collection_job`을
+- transport 배선(`definitions.py`): 유가 두 job(재시도 대기)만 `RETRY_WAIT_EXECUTOR`, 나머지 job은 `SINGLE_PROCESS_EXECUTOR`. `airport_collection_job`·`highway_collection_job`을
   `realtime_collection_job`(schedule `staggered_cron(5, 1)`, priority 10, 멱등·infra 재시도 1회)으로 합쳤다. run group은 공용 instance에
   상한 1이 이미 있는 `parking`을 쓰고, 같은 표를 건드리는 주차 통계 보관·고속도로 분할 정리도 같은 group이다(`highway` group은 비었다).
   회수 sensor의 schedule 정지 판정은 두 trigger 모두 `realtime_collection_job_schedule`을 본다.
 - 관리 화면: job 라벨 `실시간 수집 (공항 주차·고속도로)`, 공항 실행 링크가 새 job을 가리킨다. providers 목록의 `job_name`도 새 이름이다.
+  옛 job 라벨은 실행 이력 표시용으로 남기고(`(옛 작업)`), 옛 job 실행의 재시도는 예약하지 않고 이어받은 작업을 안내한다.
 
 ## 4. 기대 효과(5분 수집, 하루)
 
 | | 이전(정상 cadence라면) | 이전(실측, tick 38% 버림) | 이후 |
 | --- | --- | --- | --- |
-| run | 576 | 356 | 288 |
-| Python 프로세스 | 1,440 | 876 | 288 |
-| 시간당 프로세스 | 60 | 36.5 | 12 |
+| run | 576 | 356 | 최대 288 |
+| Python 프로세스 | 1,440 | 876 | 최대 288 |
+| 시간당 프로세스 | 60 | 36.5 | 최대 12 |
 
-transport 전체 24시간 프로세스는 962 → 약 327(5분 288 + 나머지 run 39, step 자식 없음)으로 **약 66% 감소**하면서 5분 수집은 모든 tick을
-실행할 여유가 생긴다. 프로세스 하나가 140~230MB라 동시 상주 메모리도 run당 절반 이하가 된다.
+"이후"는 모든 tick이 도는 경우의 **상한**이다(위 B의 비용 — 지금 부하에서는 일부 tick이 여전히 합쳐질 수 있다). transport 전체 24시간
+프로세스는 962 → 최대 약 336(5분 288 + 나머지 run 40 + 재시도 대기 job의 step 자식 약 8)으로 **약 65% 감소**한다. 프로세스 하나가
+140~230MB라 동시 상주 메모리도 run당 절반 이하가 된다. 배포 뒤 실측으로 확인한다.
 
-## 5. 남은 일·다른 저장소에 넘길 것
+## 5. 배포 순서·남은 일·다른 저장소
 
-- 배포 뒤 확인: `realtime_collection_job` 하루 run 수(≈288), run 생성 → 끝 p50·p90, `collect_*` step 시간, odroid 부하 평균.
-- Manager 공용 설정: `kortraveltransport/run_group=highway` 항목은 더 쓰지 않는다(지워도 된다). run group 이름을 `realtime`으로
-  바꾸려면 Manager에 상한 1을 먼저 넣고 `REALTIME_RUN_GROUP`을 바꾼다.
+- **배포 순서**(짝 PR digitie/kor-travel-docker-manager#682):
+  1. transport 이 PR 배포(code server·backend·관리 웹). 옛 schedule 둘은 사라지고 `realtime_collection_job_schedule`이 코드 기본값
+     RUNNING으로 시작한다. **옛 schedule의 STOPPED 상태는 이어지지 않는다** — 점검으로 멈춰 둔 상태였다면 배포 직후 새 schedule을 다시 멈춘다.
+  2. 바뀌는 순간 옛 job의 run이 진행 중이면 새 job의 첫 run은 같은 원천에서 `collector_busy`(DB lease)로 한 번 건너뛸 수 있다(정상, 다음
+     tick에 회복). 옛 job 실행 이력은 새 job 아래로 이어지지 않는다(내부 시험 단계라 이관하지 않음).
+  3. Manager #682 반영: plane-watchdog `analytics_refresh_lag`가 새 job을 본다. 1과 3 사이에는 그 규칙이 "해당 없음"이다(경보 누락,
+     오경보 아님). 같은 PR이 더 쓰지 않는 `kortraveltransport/run_group=highway` 상한을 지운다(순서 무관).
+- 배포 뒤 확인: `realtime_collection_job` 하루 run 수(상한 288)·합쳐진 tick 비율, run 생성 → 끝 p50·p90, `collect_*` step 시간,
+  odroid 부하 평균.
+- run group 이름을 `realtime`으로 바꾸려면 Manager에 상한 1을 먼저 넣고 `REALTIME_RUN_GROUP`을 바꾼다.
 - weather·geo: 같은 측정과 `in_process` executor 전환을 권한다. 공용 instance는 `DefaultRunLauncher`라 executor가 테넌트마다의 손잡이다.

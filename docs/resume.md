@@ -1,6 +1,6 @@
 ## 2026-12-11 Dagster run당 프로세스 줄이기·5분 수집 통합
 
-모든 transport job이 `in_process` executor이고, 공항·고속도로 5분 수집은 `realtime_collection_job` 한 run에서 독립 사슬로 돈다(`claude/dagster-run-overhead`). 배포는 backend·dagster code server·관리 웹 재빌드, 마이그레이션 없음. 옛 job 이름의 Dagster 실행 이력은 새 job 아래로 이어지지 않는다(내부 시험 단계라 이관하지 않음). 배포 후 확인: `realtime_collection_job` 하루 run ≈288, run 생성 → 끝 p50 300초 미만, odroid 부하 평균. 근거는 [보고서](reports/2026-12-11-dagster-run-overhead.md).
+모든 transport job이 `in_process` executor이고, 공항·고속도로 5분 수집은 `realtime_collection_job` 한 run에서 독립 사슬로 돈다(`claude/dagster-run-overhead`). 배포는 backend·dagster code server·관리 웹 재빌드, 마이그레이션 없음. 옛 job 이름의 Dagster 실행 이력은 새 job 아래로 이어지지 않는다(내부 시험 단계라 이관하지 않음). 배포 순서는 transport #366 → Manager #682(watchdog job 이름). 배포 후 확인: `realtime_collection_job` 하루 run(상한 288), run 생성 → 끝 p50, odroid 부하 평균. 근거는 [보고서](reports/2026-12-11-dagster-run-overhead.md).
 
 ## 2026-12-11 일반 주차장 지도 화면 범위 조회
 

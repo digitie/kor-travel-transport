@@ -227,8 +227,8 @@ Basic Auth, 공개 host `https://dagster.digitie.mywire.org`)와 공용 instance
 - 공용 instance의 상한은 Manager `config/dagster-shared/dagster.yaml`이 갖는다 — 이 location 3(옛
   `max_concurrent_runs`), `kortraveltransport/run_group` 넷 각 1(옛 값 — 2026-12-11부터 transport는 `fuel`·`parking`·`reference` 셋만 쓴다.
   5분 실시간 수집·주차 통계 보관·고속도로 분할 정리가 `parking`을 함께 쓰고 `highway`는 비었다). 실행 상한은 job tag
-  `dagster/max_runtime`이다 — 기본 14400(옛 instance의 4시간), 5분 실시간 수집은 주기 비례 2100(op별 상한 공항 1500·고속도로
-  1200, `OP_MAX_RUNTIME_SECONDS`), 기준정보 본문 준비 180(`JOB_MAX_RUNTIME_SECONDS`, `backend/app/dagster/definitions.py`).
+  `dagster/max_runtime`이다 — 기본 14400(옛 instance의 4시간), 5분 실시간 수집은 주기 비례 2160(op별 상한 고속도로 1200 먼저·공항
+  900 뒤, `OP_MAX_RUNTIME_SECONDS`), 기준정보 본문 준비 180(`JOB_MAX_RUNTIME_SECONDS`, `backend/app/dagster/definitions.py`).
   `dagster/priority`는 5분 실시간 수집 10,
   유가·휴게소 유가·본문 준비 5, 나머지 0(공용 큐 전체에서 비교되는 값이라 음수는 두지 않는다). 이 저장소의
   `backend/dagster_home/dagster.yaml`은 legacy-dagster(되돌리기)만 쓴다.
