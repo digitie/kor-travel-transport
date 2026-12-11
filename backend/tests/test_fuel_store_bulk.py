@@ -31,7 +31,6 @@ from app.services.transport_collection import (
     TransportCollectionService,
     _decimal_or_none,
     _enum_value,
-    _plain_json,
     _station_identity,
     _station_values,
     upsert_latest_fuel_prices,
@@ -44,7 +43,9 @@ async def legacy_store_fuel_snapshot(
     collection_run_id: int,
     snapshot: OpinetBrowserSnapshot,
 ) -> tuple[int, int]:
-    """e0545fbc까지의 `_store_fuel_snapshot` 원문(행 단위). 동등성 비교의 기준이다 — 고치지 않는다."""
+    """e0545fbc까지의 `_store_fuel_snapshot` 원문(행 단위). 동등성 비교의 기준이다 — 고치지 않는다.
+
+    예외: 유가 행의 항목 원본(`raw_item_json`)은 0059에서 열째 지웠다. 그 두 줄만 뺐다."""
     station_count = 0
     price_count = 0
     collected_at = serialize_utc(snapshot.collected_at, service.settings.app_timezone)
@@ -89,7 +90,6 @@ async def legacy_store_fuel_snapshot(
                 )
             )
             price_value = _decimal_or_none(price.price)
-            raw_item = _plain_json(item.raw)
             if existing is None:
                 session.add(
                     FuelPriceSnapshot(
@@ -101,7 +101,6 @@ async def legacy_store_fuel_snapshot(
                         provider_updated_at=provider_updated_at,
                         observed_at=observed_at,
                         collected_at=collected_at,
-                        raw_item_json=raw_item,
                     )
                 )
                 price_count += 1
@@ -109,7 +108,6 @@ async def legacy_store_fuel_snapshot(
                 existing.price = price_value
                 existing.provider_updated_at = provider_updated_at
                 existing.collected_at = collected_at
-                existing.raw_item_json = raw_item
     await session.flush()
     await upsert_latest_fuel_prices(session, collected_at=collected_at)
     return station_count, price_count
@@ -210,7 +208,6 @@ async def dump_fuel_state(session: AsyncSession, run_labels: dict[int, str]) -> 
         price_state[key] = {
             "collection_run_id": run_labels.get(row.collection_run_id, row.collection_run_id), "price": row.price,
             "provider_updated_at": row.provider_updated_at, "collected_at": row.collected_at,
-            "raw_item_json": row.raw_item_json,
         }
     latest_state = {
         (identity_by_id[row.fuel_station_id], row.product_code): {

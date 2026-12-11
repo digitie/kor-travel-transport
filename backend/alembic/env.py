@@ -20,9 +20,6 @@ target_metadata = Base.metadata
 
 
 def include_object(_object, name: str, type_: str, _reflected: bool, _compare_to) -> bool:
-    # 이력 정렬 index는 0018의 수동 DDL만 소유한다(ORM 모델에 두지 않는다).
-    if type_ == "index" and name == "ix_fuel_prices_latest_lookup":
-        return False
     return True
 
 

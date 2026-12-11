@@ -28,13 +28,14 @@ def history_client(test_settings):
             station = await session.scalar(select(FuelStation).where(
                 FuelStation.source_station_id == "A0000001",
             ))
+            # 0059부터 항목 원본은 주유소 행(마지막 원본)에만 있다. export에 새지 않아야 한다.
+            station.raw_item_json = {"private_raw": "must-not-export"}
             for index in range(1, 6):
                 session.add(FuelPriceSnapshot(
                     fuel_station_id=station.id, source=OPINET_SOURCE,
                     product_code="B027" if index % 2 else "D047",
                     price=1700 - index if index != 4 else None,
                     observed_at=now - timedelta(days=index), collected_at=now,
-                    raw_item_json={"private_raw": "must-not-export"},
                 ))
             await _set_state(session, OPINET_SOURCE, last_success_at=now)
         _run(client, seed)

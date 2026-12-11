@@ -1,3 +1,59 @@
+## 2026-12-11 — DB 불합리 쓰기 정리(0059, `claude/db-perf`)
+
+운영 odroid `kor_travel_transport` 읽기 전용 조사(클러스터 `pg_stat_statements`를 transport dbid로 거름, 2026-11-17부터 누적 실행
+250,932초; 표·인덱스 통계는 서버 시작 11-09부터). 누적 상위와 처리:
+
+| 순위 | 문장(누적 실행 시간) | 판단 |
+|---|---|---|
+| 1·3·5·6 | 고속도로 소통 INSERT 25,878초·조회 22,114초·current upsert 20,935초·5분 재대조 24,118초 | 대부분 옛 표(`*_legacy`)·옛 코드 시절 값. 0053~0058(분할·raw 삭제·반복 관측 무쓰기·current 집합)에서 이미 고쳤다 — 이번 범위 아님 |
+| 2 | `raw_api_responses` `source=? AND endpoint=? ORDER BY received_at DESC, id DESC LIMIT 1` 62만 회·평균 36 ms·22,431초 | **고침**: `source` 단독 인덱스뿐이라 원천 응답 전체를 정렬. 장소 위치 보강·카카오 장소가 실행마다 대상 수천 개를 한 건씩 본다 |
+| 4 | 주차 21일 원본 재계산(`analytics_caches` 갱신) 59,603회·598M행·22,093초 + 캐시 UPDATE 7,958초 | 고치지 않음 — 증분 분석 설계 변경(다른 에이전트의 5분 job 병합과 겹침) |
+| 7 | 유가 원본 upsert 1,685문장 평균 6.0초·10,180초·WAL 39 GB(행당 11.6 KB) | **고침**: 행의 92%(985/1,068바이트)가 유종마다 다시 쓴 그 수집의 주유소 원본 JSON(코드는 읽지 않음 — 지우면 수집별 원본 이력이 없어진다), 인덱스 9개 중 5개가 쓰기 전용 |
+| 8 | 역주소 대상 bbox 조회(kor-travel-common) 4.1초 × 2,208회 | 고치지 않음 — 형제 라이브러리 소유(ADR-004) |
+| — | FK 확인 `SELECT 1 FROM collection_runs ... FOR KEY SHARE` 4,330만 회·3,636초 | 대부분 옛 고속도로 표. 남은 유가·돌발 표 FK는 **지움**(실행 행은 지우지 않아 ON DELETE SET NULL이 일한 적 없다) |
+| — | 기준정보 sha256 지문 조회 777 ms × 4,419회 등 | 고치지 않음 — 별도 조사 필요 |
+| — | 돌발 저장 행 단위 SELECT 78만·UPDATE 43만(HOT 0)·INSERT 35만, 행 UPDATE마다 장소 revision trigger(95만 회) ≈ 6,000초 | **고침**: 묶음 문장 6개/실행 |
+| — | `fuel_latest_prices` UPDATE 344만 회 중 HOT 1.7% (`snapshot_id` 인덱스) | **고침**: FK·인덱스 삭제 + fillfactor 50 |
+
+같은 시각 47분 창(09:20~10:08Z)에는 고속도로 실행이 없었고(다른 작업 중으로 보임), 공개 유가 통계 조회
+`fuel_statistics_points JOIN fuel_stations ON id = CASE ... station_key::int` 22초/회(누적 9회·78,755초)가 가장 컸다 — 이번 범위 밖, tasks에 남긴다.
+
+변경(0059 + 코드):
+
+- `raw_api_responses`: `(source, endpoint, received_at DESC, id DESC)`·`(source, received_at)` 추가, `source` 단독 삭제.
+- `fuel_price_snapshots`: `raw_item_json` 삭제 후 `CLUSTER ... USING pkey`로 한 번 다시 씀, 쓰기 전용 인덱스 5개·`collection_runs` FK 삭제.
+  저장 전후 실행별 개수 세기를 `RETURNING (xmax = 0)`로 바꿨다(PostgreSQL. SQLite 시험은 예전 방식).
+  열만 지우고 다시 쓰지 않으면 새 작은 행이 기존 페이지 틈마다 흩어져 checkpoint 뒤 페이지 전체를 WAL에 썼다(로컬: heap FPI 20 → 225 MB/수집) — 그래서 다시 쓴다.
+- `fuel_latest_prices`: `snapshot_id` FK·인덱스 삭제, `fillfactor=50` → 두 번째 수집부터 55,383/55,385행 HOT.
+- `highway_incident_snapshots`: 같은 첫 열이 있는 단독 인덱스 2개·사용 0 인덱스 1개·FK 삭제. `_store_incidents`를 묶음 처리(최근 행 조회 1·재관측 UPDATE 1·같은 키 확인 1·INSERT 1).
+- `highway_traffic_five_minute_statistics`: 유일 키와 같은 열의 인덱스 삭제.
+
+로컬 측정(WSL postgres:18, tmpfs, 운영 비율 표본: 유가 이력 188만 행·주유소 1.2만·최신 5.5만, 영수증 13.7만, 돌발 70만, 5분 통계 69만.
+읽기와 쓰기는 같은 seed의 다른 DB. 쓰기는 각 측정 전 CHECKPOINT — 운영처럼 checkpoint 뒤 첫 수정의 FPI를 포함한다):
+
+| 쓰기 | before | after |
+|---|---|---|
+| 유가 한 수집(`_store_fuel_snapshot`, 4.7만 삽입 + 0.8만 갱신 + 최신 5.5만 갱신) | 9.1~9.3초, WAL 417~461 MB | 6.8~7.2초(−24%), WAL 210~238 MB(−49%) |
+| 그중 `fuel_latest_prices` HOT | 0 / 55,385 | 두 번째 수집부터 55,383 / 55,385 |
+| `fuel_price_snapshots` heap / 인덱스 | 1,839 MB / 572 MB(9개) | 182 MB / 261 MB(4개) |
+| 돌발 한 실행(113건: 재관측 63·새 50) | p50 285 ms / p95 334 ms, 문장 281개, revision trigger 113회 | p50 16 ms / p95 19 ms, 문장 6개, trigger 51회(20실행 1,020) |
+| 0059 migrate(188만 행 CLUSTER 포함) | — | 7.3초 |
+
+읽기(같은 데이터, 15회 EXPLAIN ANALYZE): 대상별 영수증 −98~99%, 원천 하루 호출 수 −95%, KRIC 형식 변경 차단 −94%, 유가 통계 부분집계 −36%,
+가격 이력 −56%, 나머지 ±12% 안(잡음). 느려진 것은 수동 복구 전용 전 이력 최신값 재계산(`upsert_latest_fuel_prices(collected_at=None)`,
+`scripts/backfill-fuel-latest-prices.py`) 284 → 961 ms(+239%, 운영 540만 행이면 수 초) — 운영 수집 경로가 아니라 인덱스(347 MB)를 두지 않는다.
+고속도로 급감 기준(`_highway_success_count`, `source=? AND status_code=200 AND parse_status=? ORDER BY id DESC LIMIT 1`, 고속도로 실행당
+1회): 맞는 행이 최근에 있으면 같은 기본키 역순 계획 2.0 → 2.4 ms, 없으면 `source` 인덱스 대신 `(source, received_at)` + 정렬 1.1 → 1.6 ms —
+실행당 0.5 ms 미만이라 그대로 둔다.
+`fuel_latest_prices` fillfactor 50은 한 수집 뒤 heap 페이지가 두 배가 되어 전 행 순차 읽기(통계 세대 조회)가 버퍼 2,999 → 4,875, 시간 +0~11%다.
+
+배포 메모: 적대적 리뷰(2명)가 첫 판의 0059가 한 transaction이라 `collection_runs`·`raw_api_responses`·`fuel_latest_prices`의
+ACCESS EXCLUSIVE를 CLUSTER 끝까지 쥔다는 것을 재현했다(모든 수집기·관리 실행 목록·공개 유가 지도가 수 분 멈춤, 교착(40P01)이면
+migration 중단). 0057처럼 단계마다 따로 commit하고(인덱스 CONCURRENTLY, 문장마다 55P03·40P01 재시도), CLUSTER·ANALYZE를 마지막
+단계로 떼었다 — 그 단계는 `fuel_price_snapshots`만 잠근다(시험 `test_transport_write_diet_migration.py`). 절차는 deployment.md "0059" 절.
+`fuel_price_snapshots.raw_item_json` 삭제는 수집별 오피넷 원본 이력을 없앤다(`fuel_stations.raw_item_json`은 마지막 원본뿐, 오피넷
+`raw_api_responses`는 건수만) — 소유자가 2026-12-11 이 손실을 받아들였다(내부 시험 단계, 읽는 곳 없음).
+
 ## 2026-12-11 — 전국주차장 수집 "12-03 이후 성공 없음" 점검(`claude/t3-public-parking-collection`)
 
 - 의심: `transport_collection_states.source='datagokr_parking_lots'`의 마지막 성공이 2026-12-03 20:24 UTC이고 지도는 그 세대(19,697곳)다.
@@ -6,7 +62,10 @@
   `reference` 상한 1 대기 38분), 끝 20:34:14 `SUCCESS`. `collection_runs` 18579 success(9분 11초), 상태 `last_error` 없음. 다음 tick은
   2027-01-03 19:45 UTC(2027-01-04 04:45 KST). 실패 이력은 11-03 두 건(`IncompletePublicParkingCollection`·`TransportError`)뿐이고 같은 날
   수동 재실행이 성공했다.
-- 건수: 저장 19,850행 중 최신 세대 19,697(지도 값과 같음), 좌표 있는 행 19,099. 나머지 153행은 원천에서 빠진 옛 세대다.
+- 건수: 저장 19,850행 중 최신 세대 19,697(지도 값과 같음), 그중 좌표 있는 행 18,947(96.19%; 전체 행 기준은 19,099). 나머지 153행은 원천에서
+  빠진 옛 세대다.
+- 기준: 성공 간격은 정상이어도 28~31일(+대기·재실행)이고 시스템 stale 표시는 90일(`public_parking_routes.STALE_AFTER`) 뒤다. 운영 확인은
+  "이번 달 4일 04:45 KST 실행 뒤 성공이 있는가"(대략 35일 이내)로 본다.
 - PR #366 영향 없음: 이 job의 run group은 `reference`라 5분 실시간 수집(`parking` 상한 1)과 줄을 나누지 않는다. 이를 고정하는 시험
   `test_monthly_job_stays_out_of_realtime_parking_run_group`을 더했고, `shared-db-dagster.md` 수집 일정 표에 월 1회 cadence를 적었다.
 - 운영자 조치: 없음. 1월 확인 기준은 2027-01-04 KST 안에 `last_success_at`이 바뀌는지다.
