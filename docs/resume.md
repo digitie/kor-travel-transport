@@ -1,3 +1,10 @@
+## 2026-12-11 DB 불합리 쓰기 정리(0059)
+
+`claude/db-perf`: 영수증 대상별 조회 인덱스, 유가 원본 행의 원본 JSON 열(수집별 원본 이력 — 소유자가 2026-12-11 손실 수용)·쓰기 전용 인덱스·FK 삭제와 표 재작성, 최신 유가 HOT, 돌발 저장 묶음
+처리(근거·전후 측정은 [journal 2026-12-11](journal.md)). 배포·롤백 절차는 [deployment.md](runbooks/deployment.md) "0059" 절(유가 수집 밖 시간, transport 전부 `pause`→`drain`, 롤백은
+반드시 downgrade 0058 뒤 옛 이미지). 배포 뒤 확인: `pg_stat_user_tables`에서 `fuel_latest_prices` HOT 비율, `fuel_price_snapshots` 크기, `pg_stat_statements`의
+`raw_api_responses` 대상 조회 평균.
+
 ## 2026-12-11 Dagster run당 프로세스 줄이기·5분 수집 통합
 
 모든 transport job이 `in_process` executor이고, 공항·고속도로 5분 수집은 `realtime_collection_job` 한 run에서 독립 사슬로 돈다(`claude/dagster-run-overhead`). 배포는 backend·dagster code server·관리 웹 재빌드, 마이그레이션 없음. 옛 job 이름의 Dagster 실행 이력은 새 job 아래로 이어지지 않는다(내부 시험 단계라 이관하지 않음). 배포 순서는 transport #366 → Manager #682(watchdog job 이름). 배포 후 확인: `realtime_collection_job` 하루 run(상한 288), run 생성 → 끝 p50, odroid 부하 평균. 근거는 [보고서](reports/2026-12-11-dagster-run-overhead.md).

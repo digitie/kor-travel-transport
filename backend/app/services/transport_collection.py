@@ -29,7 +29,8 @@ from opinet.experimental import (
     OpinetBrowserCollector,
     OpinetBrowserSnapshot,
 )
-from sqlalchemy import JSON, Integer, and_, bindparam, cast, func, or_, select, text, tuple_, update
+from sqlalchemy import JSON, Integer, and_, bindparam, cast, func, literal_column, or_, select, text, tuple_, update
+from sqlalchemy import insert as core_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError
@@ -122,6 +123,8 @@ FUEL_STATION_UPSERT_BATCH = 500
 FUEL_PRICE_UPSERT_BATCH = 2_000
 #: 기존 소통 관측 조회와 ORM flush의 일시 보유량을 제한한다. pair 400개는 SQLite 999 bind 안에도 든다.
 TRAFFIC_SNAPSHOT_BATCH = 400
+#: 돌발 상황 저장의 묶음 크기(identity 수). 운영 응답은 실행당 약 110건이라 보통 한 묶음이다.
+INCIDENT_BATCH = 1_000
 #: 관측 이력 분할의 끝이 수집 시각에서 이보다 가까우면 분할 유지(`highway_retention_job`, 7일치 미리 만듦)가 실패한 것으로 본다.
 PARTITION_HORIZON_MARGIN = timedelta(days=1)
 #: 소통 5분 통계의 최근 창. 원천 commit 뒤 별도 transaction이 매 실행 이 창 전체를 원본 정본과 차이 기반으로 재대조한다
@@ -1747,67 +1750,89 @@ class TransportCollectionService:
         collection_run_id: int,
         items: tuple[Incident, ...],
     ) -> int:
-        stored = 0
+        """돌발 상황 응답을 집합 단위로 저장하고 새로 넣은 상태 이력 행 수를 돌려준다.
+
+        의미는 행마다 SELECT 두 번·UPDATE 한 번·INSERT 한 번을 보내던 옛 구현과 같다(2026-12-11 운영 실측: 실행당 약 110건을
+        한 건씩 — 누적 SELECT 78만·UPDATE 43만·INSERT 35만 문장. 행 UPDATE마다 장소 지도 revision 문장 trigger도 따로 돌았다).
+
+        - 같은 identity가 응답에 두 번 오면 처음 항목만 본다.
+        - identity의 가장 최근 행(관측 시각·id 내림차순)과 상태가 같으면 새 행을 만들지 않고 그 행의 `collected_at`만 이번
+          수집 시각으로 올린다(내리지는 않는다). 지도 TTL·service export가 이 시각으로 활성 집합을 고른다.
+        - 상태가 다르거나 처음 보는 identity는 `observed_at = collected_at`인 새 상태 이력 행을 넣는다(이미 같은 키가 있으면 건너뛴다).
+
+        최근 행 조회·재관측 갱신·새 행 삽입을 각각 묶음 문장 하나(identity 수가 많으면 `INCIDENT_BATCH`씩)로 보낸다.
+        """
         collected_at = now_utc()
-        seen_keys: set[str] = set()
+        firsts: dict[str, Incident] = {}
         for item in items:
-            identity_key = _incident_identity(item)
-            if identity_key in seen_keys:
+            firsts.setdefault(_incident_identity(item), item)
+        table = HighwayIncidentSnapshot.__table__
+        stored = 0
+        for chunk in _chunked(firsts.items(), INCIDENT_BATCH):
+            identities = [identity_key for identity_key, _ in chunk]
+            ranked = select(
+                table,
+                func.row_number().over(
+                    partition_by=table.c.identity_key,
+                    order_by=(table.c.observed_at.desc(), table.c.id.desc()),
+                ).label("rank"),
+            ).where(table.c.source == INCIDENT_SOURCE, table.c.identity_key.in_(identities)).subquery()
+            latest_rows = {
+                row.identity_key: row
+                for row in await session.execute(select(ranked).where(ranked.c.rank == 1))
+            }
+            reconfirmed: list[int] = []
+            candidates: list[tuple[str, Incident]] = []
+            for identity_key, item in chunk:
+                latest = latest_rows.get(identity_key)
+                if latest is not None and _incident_state_matches(latest, item):
+                    # 상태 변경 이력은 보존하고 실제 재관측 시각만 갱신한다.
+                    # 지도 TTL은 이 시각을 사용해 장기 공사/통제를 누락하지 않는다.
+                    if serialize_utc(latest.collected_at) < collected_at:
+                        reconfirmed.append(latest.id)
+                    continue
+                candidates.append((identity_key, item))
+            if reconfirmed:
+                await session.execute(
+                    update(table).where(table.c.id.in_(reconfirmed)).values(collected_at=collected_at),
+                )
+            if not candidates:
                 continue
-            seen_keys.add(identity_key)
-            observed_at = collected_at
-            latest = await session.scalar(
-                select(HighwayIncidentSnapshot)
-                .where(
-                    HighwayIncidentSnapshot.source == INCIDENT_SOURCE,
-                    HighwayIncidentSnapshot.identity_key == identity_key,
-                )
-                .order_by(
-                    HighwayIncidentSnapshot.observed_at.desc(),
-                    HighwayIncidentSnapshot.id.desc(),
-                )
-                .limit(1)
-            )
-            if latest is not None and _incident_state_matches(latest, item):
-                # 상태 변경 이력은 보존하고 실제 재관측 시각만 갱신한다.
-                # 지도 TTL은 이 시각을 사용해 장기 공사/통제를 누락하지 않는다.
-                latest.collected_at = max(serialize_utc(latest.collected_at), collected_at)
-                continue
-            existing = await session.scalar(
-                select(HighwayIncidentSnapshot).where(
-                    HighwayIncidentSnapshot.source == INCIDENT_SOURCE,
-                    HighwayIncidentSnapshot.identity_key == identity_key,
-                    HighwayIncidentSnapshot.observed_at == observed_at,
-                )
-            )
-            if existing is not None:
-                continue
-            session.add(
-                HighwayIncidentSnapshot(
-                    collection_run_id=collection_run_id,
-                    source=INCIDENT_SOURCE,
-                    identity_key=identity_key,
-                    observed_at=observed_at,
-                    collected_at=collected_at,
-                    occurred_date=item.occurred_date,
-                    occurred_time=item.occurred_time,
-                    incident_type=item.incident_type,
-                    incident_type_code=item.incident_type_code,
-                    direction=item.direction,
-                    message=item.message,
-                    point_name=item.point_name,
-                    route_no=item.route_no,
-                    route_name=item.route_name,
-                    process_status=item.process_status,
-                    process_status_code=item.process_status_code,
-                    latitude=item.latitude,
-                    longitude=item.longitude,
-                    congestion_length=item.congestion_length,
-                    series_no=item.series_no,
-                    raw_item_json=_provider_json(item),
-                )
-            )
-            stored += 1
+            taken = set((await session.scalars(select(table.c.identity_key).where(
+                table.c.source == INCIDENT_SOURCE,
+                table.c.observed_at == collected_at,
+                table.c.identity_key.in_([identity_key for identity_key, _ in candidates]),
+            ))).all())
+            rows = [
+                {
+                    "collection_run_id": collection_run_id,
+                    "source": INCIDENT_SOURCE,
+                    "identity_key": identity_key,
+                    "observed_at": collected_at,
+                    "collected_at": collected_at,
+                    "occurred_date": item.occurred_date,
+                    "occurred_time": item.occurred_time,
+                    "incident_type": item.incident_type,
+                    "incident_type_code": item.incident_type_code,
+                    "direction": item.direction,
+                    "message": item.message,
+                    "point_name": item.point_name,
+                    "route_no": item.route_no,
+                    "route_name": item.route_name,
+                    "process_status": item.process_status,
+                    "process_status_code": item.process_status_code,
+                    "latitude": item.latitude,
+                    "longitude": item.longitude,
+                    "congestion_length": item.congestion_length,
+                    "series_no": item.series_no,
+                    "raw_item_json": _provider_json(item),
+                }
+                for identity_key, item in candidates
+                if identity_key not in taken
+            ]
+            if rows:
+                await session.execute(core_insert(table), rows)
+                stored += len(rows)
         # 이번 수집이 재관측한 행은 모두 collected_at이 이 값이다. 상태의 성공 시각을 같은 값으로
         # 맞춰 service export가 "마지막 성공 수집의 활성 집합"을 정확히 고르게 한다(ADR-013).
         state = await self._get_or_create_state(session, INCIDENT_SOURCE)
@@ -1833,7 +1858,7 @@ class TransportCollectionService:
         - 주유소 키는 `(source, identity_key)`. 기존 행은 `_station_values` 열(`last_seen_at` 포함)만
           갱신하고 `first_seen_at`은 두며, 이번 스냅샷에 없는 주유소는 건드리지 않는다.
         - 유가 키는 `(fuel_station_id, source, product_code, observed_at)`. 기존 행은 `price`,
-          `provider_updated_at`, `collected_at`, `raw_item_json`만 갱신하고 `collection_run_id`는 둔다.
+          `provider_updated_at`, `collected_at`만 갱신하고 `collection_run_id`는 둔다.
         - 같은 키가 한 스냅샷에 두 번 오면 마지막 값이 이기고 순서(새 id 배정)는 처음 위치를 따른다.
           한 문장 안에 같은 키가 두 번 있으면 PostgreSQL ON CONFLICT가 거부하므로 미리 합친다.
         - 반환 개수는 옛 구현처럼 이번 호출이 **새로 만든** 행 수다. 갱신은 `collection_run_id`·주유소 수를
@@ -1886,7 +1911,6 @@ class TransportCollectionService:
         price_rows: dict[tuple[int, str, datetime], dict[str, Any]] = {}
         for identity_key, item in station_prices:
             station_id = station_ids[identity_key]
-            raw_item = _plain_json(item.raw)
             for price in item.prices:
                 provider_updated_at = (
                     serialize_utc(price.updated_at, self.settings.app_timezone)
@@ -1904,22 +1928,26 @@ class TransportCollectionService:
                     "provider_updated_at": provider_updated_at,
                     "observed_at": observed_at,
                     "collected_at": collected_at,
-                    "raw_item_json": raw_item,
                 }
 
-        prices_before = await self._count_run_fuel_prices(session, collection_run_id)
+        postgresql = session.bind.dialect.name == "postgresql"
+        prices_before = 0 if postgresql else await self._count_run_fuel_prices(session, collection_run_id)
+        inserted_prices = 0
         if price_rows:
             price_statement = insert(price_table)
             price_statement = price_statement.on_conflict_do_update(
                 index_elements=["fuel_station_id", "source", "product_code", "observed_at"],
                 set_={
                     name: price_statement.excluded[name]
-                    for name in ("price", "provider_updated_at", "collected_at", "raw_item_json")
+                    for name in ("price", "provider_updated_at", "collected_at")
                 },
             ).returning(
                 price_table.c.id.label("snapshot_id"), price_table.c.fuel_station_id,
                 price_table.c.product_code, price_table.c.price, price_table.c.provider_updated_at,
                 price_table.c.observed_at, price_table.c.collected_at,
+                # PostgreSQL: 이 문장이 새로 넣은 행은 xmax가 0이고 ON CONFLICT로 갱신한 행은 이 transaction id다. 예전처럼
+                # 실행 id로 전후 개수를 세지 않는다 — 그 조회 때문에만 있던 `collection_run_id` 인덱스를 0059에서 지웠다.
+                *((literal_column("xmax = 0").label("inserted"),) if postgresql else ()),
             )
             for chunk in _chunked(price_rows.values(), FUEL_PRICE_UPSERT_BATCH):
                 result = await session.execute(
@@ -1929,6 +1957,9 @@ class TransportCollectionService:
                 # 기존 행의 재확인·정정도 실제 원본 id로 갱신한다.
                 latest_rows: dict[tuple[int, str], dict[str, Any]] = {}
                 for row in result.mappings():
+                    if postgresql:
+                        row = dict(row)
+                        inserted_prices += bool(row.pop("inserted"))
                     key = (row["fuel_station_id"], row["product_code"])
                     previous = latest_rows.get(key)
                     if previous is None or row["snapshot_id"] > previous["snapshot_id"]:
@@ -1936,7 +1967,10 @@ class TransportCollectionService:
                 await session.execute(
                     _latest_fuel_price_upsert(insert(FuelLatestPrice.__table__).values(list(latest_rows.values())))
                 )
-        price_count = await self._count_run_fuel_prices(session, collection_run_id) - prices_before
+        if postgresql:
+            price_count = inserted_prices
+        else:
+            price_count = await self._count_run_fuel_prices(session, collection_run_id) - prices_before
         return station_count, price_count
 
     @staticmethod

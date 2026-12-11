@@ -6,6 +6,9 @@
 `--apply`는 수집 경로와 같은 `upsert_latest_fuel_prices`를 전 이력으로 실행한다 — 더 새로운
 행을 덮지 않는 단조 upsert라 수집과 겹쳐도 안전하고, 몇 번을 다시 실행해도 결과가 같다.
 
+0059부터 이 전 이력 재계산을 받치던 `ix_fuel_prices_latest_lookup`이 없다(운영 사용 0회라 지웠다). 그래서 정렬을
+직접 한다 — 로컬 188만 행에서 284 → 961 ms(+239%), 운영 542만 행이면 수 초~수십 초다. `STATEMENT_TIMEOUT` 안이다.
+
     docker exec kor-travel-transport-backend-1 python scripts/backfill-fuel-latest-prices.py
     docker exec kor-travel-transport-backend-1 python scripts/backfill-fuel-latest-prices.py --apply
 """

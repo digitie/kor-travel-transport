@@ -40,6 +40,8 @@ def native_history(test_settings, monkeypatch):
             await _seed_fuel_station(session, seen_at=NOW)
             station = await session.scalar(select(FuelStation).where(FuelStation.source_station_id == "A0000001"))
             station.brand_code, station.brand_name = "SKE", "SK에너지"
+            # 0059부터 항목 원본은 주유소 행(마지막 원본)에만 있다. 응답에 새지 않아야 한다.
+            station.raw_item_json = {"secret_raw": "never-public"}
             start = NOW - timedelta(days=7)
             for product, price, observed in (
                 ("B027", 1800, start), ("B027", 1900, start - timedelta(microseconds=1)),
@@ -50,7 +52,6 @@ def native_history(test_settings, monkeypatch):
                 session.add(FuelPriceSnapshot(
                     fuel_station_id=station.id, source=OPINET_SOURCE, product_code=product, price=price,
                     observed_at=observed, collected_at=min(observed, NOW), provider_updated_at=observed,
-                    raw_item_json={"secret_raw": "never-public"},
                 ))
             await session.flush()
             await upsert_latest_fuel_prices(session)
@@ -144,7 +145,7 @@ def test_native_latest_does_not_mix_another_snapshot_source(native_history):
     async def seed_foreign(session):
         session.add(FuelPriceSnapshot(
             fuel_station_id=station_id, source="other_source", product_code="foreign", price=123,
-            observed_at=NOW, collected_at=NOW, raw_item_json={"private": "other-source"},
+            observed_at=NOW, collected_at=NOW,
         ))
         await session.flush()
         await upsert_latest_fuel_prices(session)
