@@ -40,6 +40,9 @@ KRIC_TIMETABLE_FIELDS = ("arrival_time", "departure_time", "origin_station_code"
 KRIC_SUBWAY_TIMETABLE_ABSENT_FIELDS = frozenset({"origin_station_code", "terminal_station_code"})
 #: 원천 형식 변경으로 막힌 제공기관을 다음 실행에서도 쉬게 하는 시간과 그 영수증 상태. 다른 제공기관은 계속 돈다.
 SCHEMA_DRIFT_BLOCK = timedelta(hours=24)
+# 저장본이 한 번도 없는 역·요일이 원천에서 "데이터 없음"(03)으로 확정되면 매일 다시 묻지 않는다.
+# 대체 조회까지 2회를 쓰는 이 역들이 시간당 호출 예산을 먼저 소진해 저장본 갱신이 밀리는 것을 막는다.
+KRIC_NO_DATA_RETRY = timedelta(days=7)
 SCHEMA_DRIFT_STATUS = "schema_drift"
 #: 제공기관 이름 → 영수증 source.
 TIMETABLE_SOURCES = {"kric": "kric_timetable", "humetro": "humetro_timetable"}
@@ -178,7 +181,9 @@ class KricTimetableCollectionService:
                     return ((previous is None or now_utc() - aware(previous.collected_at) >= timedelta(hours=24))
                         and (attempt is None or attempt.provider != provider(station)
                             or (provider(station) == "humetro" and attempt.outcome == "error" and attempt.provider_revision != HUMETRO_PARSER_REVISION)
-                            or now_utc() - aware(attempt.attempted_at) >= timedelta(hours=24)))
+                            or now_utc() - aware(attempt.attempted_at) >= retry_after(previous, attempt)))
+                def retry_after(previous, attempt):
+                    return KRIC_NO_DATA_RETRY if previous is None and attempt.outcome == "no_data" else timedelta(hours=24)
                 def eligible_candidates():
                     nonlocal candidate_count
                     for station in stations:
@@ -336,7 +341,8 @@ class KricTimetableCollectionService:
                         except KricNoDataError:
                             no_data += 1
                             consecutive_failures = 0
-                            attempt.outcome = "no_data"
+                            # 예산 때문에 대체 조회를 못 한 경우는 "데이터 없음" 확정이 아니므로 7일 보류 대상에서 뺀다.
+                            attempt.outcome = "pending" if endpoint == "convenientInfo/stationTimetable" else "no_data"
                             session.add(RawApiResponse(collection_run_id=run_id, source="kric_timetable",
                                 endpoint=endpoint, status_code=200,
                                 request_params_json={"operator_code": station.operator_code, "line_code": station.line_code,
