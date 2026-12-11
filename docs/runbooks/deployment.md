@@ -337,6 +337,8 @@ downgrade는 모든 분할의 행을 한 표로 옮기는 동안 표가 잠기�
 
 ## 쓰기 전용 인덱스·FK·중복 원본 열 정리 배포(0059, 2026-12, PR #367)
 
+> 운영 반영은 0060·0061과 함께 한다 — 아래 [0059·0060·0061 묶음 배포](#deploy-0059-0061) 절차를 따른다. 이 절은 0059 단계의 내용·잠금·확인 항목이다.
+
 0059는 단계마다 따로 commit한다(인덱스는 CONCURRENTLY, FK·열 삭제는 순간 잠금, 문장마다 잠금 5초 × 24회 재시도 — 55P03·40P01).
 마지막 단계 `CLUSTER fuel_price_snapshots`(+ `ANALYZE`)만 길다: 운영 542만 행·heap 5.9 GB를 다시 쓰는 동안 **`fuel_price_snapshots`만**
 ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기다린다. 다른 표는 잠그지 않는다). 로컬 188만 행 7초 → 운영 수십 초~수 분 예상.
@@ -363,27 +365,51 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
    FK는 NOT VALID로 돌아오고 `raw_item_json`은 빈 열로 돌아온다(지운 값은 없다).
 3. 옛 이미지 `deploy-prebuilt` → restore.
 
-## 유가 통계 point 조인·인덱스와 기준정보 지문 memo 배포(0060·0061, 2026-12, `claude/fuel-stats-perf`)
+<a id="deploy-0059-0061"></a>
+## 0059·0060·0061 묶음 배포(2026-12, PR #367·#369)
 
-0060은 `fuel_statistics_points`(공개 세대 하나, 약 3만 행) 한 표의 짧은 ACCESS EXCLUSIVE다: 열 추가·오피넷 행 `fuel_station_id` 채우기·
-기본키 재생성·세대 인덱스 둘 삭제·bbox REINDEX를 한 transaction에서 한다(잠금 5초 × 24회 재시도). 그동안 공개 유가 화면 읽기와
-통계 게시가 잠깐 기다린다. 0061은 빈 표 하나를 만든다. 옛 backend는 시작 검사에서 head 0061을 거부하므로 migrate와 이미지 교체를 붙여 한다.
+운영은 0058이고 지금 도는 이미지는 0058 시절 코드다(시작 검사 `init_database`가 0058이 아닌 head를 거부한다). 다음 배포는 0059·0060·0061을
+**한 번에** 올린다. 각 버전의 내용·잠금은 위 0059 절과 아래 요약을 따른다.
 
-1. 유가 수집(`transport_dagster_fuel`)이 돌고 있지 않은 시각을 고른다 — migrate와 이미지 교체 사이에 옛 코드가 게시하면 새 세대의
-   `fuel_station_id`가 비어 필터 화면(셀프·상표 등)이 다음 게시까지 빈다.
-2. 새 이미지 one-shot `migrate`(0060·0061) → 곧바로 `deploy-prebuilt`. quiesce는 필요 없다(5분 수집은 이 표를 쓰지 않는다).
-3. 실패 처리: 잠금 재시도 소진(55P03)이면 그대로 다시 실행한다(멱등).
+- 0059: 단계마다 따로 commit(CONCURRENTLY 인덱스·순간 잠금 DDL), 마지막 `CLUSTER fuel_price_snapshots`가 길다(수십 초~수 분).
+- 0060: `fuel_statistics_points`(3만 행) 한 표 짧은 ACCESS EXCLUSIVE — `fuel_station_id` generated 열 추가(표 다시 쓰기·인덱스 재생성),
+  기본키 재생성, 세대 인덱스 둘 삭제. 1초 안팎, 잠금 5초 × 24회 재시도. 열은 DB가 계산하므로 채우기·빈 구간이 없다.
+- 0061: 빈 표 `reference_export_revision_memos` 생성.
+
+**버전 표지**: `alembic/env.py`는 `transaction_per_migration=True`다 — 버전마다 그 버전의 `alembic_version` 갱신과 함께 commit한다. 예전처럼
+한 transaction이면 0060·0061이 실패할 때 0059 표지까지 되돌아가 다시 실행하면 0059(CLUSTER 포함)를 처음부터 반복했다. 지금은 실패한
+버전 바로 앞에서 멈춘다(로컬 재현: 0061을 일부러 실패시키면 표지는 0060).
+
+절차:
+
+1. 유가 수집(`transport_dagster_fuel`, 하루 2회·약 84분)이 돌고 있지 않은 시각을 고른다(`collection_runs`에 `status='running'`인 fuel 실행 0).
+2. **transport 전부 quiesce**: `pause`→`drain`. head가 0061이 되고 새 이미지가 뜰 때까지 유지한다 — 0059 뒤 옛 이미지의 유가 저장은
+   지운 `raw_item_json`을 쓰므로 실패하고, 옛 backend는 새 head에서 시작하지 못한다.
+3. 새 이미지 one-shot `migrate`(0059 → 0060 → 0061) → 곧바로 `deploy-prebuilt` → restore.
+4. **실패·중단 시 다시 실행**: `SELECT version_num FROM alembic_version`으로 어디까지 올라갔는지 본 뒤 같은 `migrate`를 다시 실행한다
+   (quiesce는 유지). 이미 표지된 버전은 다시 하지 않는다. 0059 안에서 끊겼으면 0059만 처음부터 다시 하며 모든 단계가 멱등이다
+   (CLUSTER가 끝나지 않았으면 표는 옛 heap이고 다시 CLUSTER한다). 0060·0061은 각각 한 transaction이라 반쯤 된 상태가 없다.
+   잠금 재시도 소진(55P03)은 그대로 다시 실행한다.
 
 **배포 뒤 확인**
-- `SELECT count(*) FROM fuel_statistics_points WHERE source = 'opinet_browser' AND fuel_station_id IS NULL` = 0. 0이 아니면(1의 경합)
-  `UPDATE fuel_statistics_points SET fuel_station_id = station_key::integer WHERE source = 'opinet_browser' AND fuel_station_id IS NULL
-  AND station_key ~ '^[0-9]{1,9}$'`.
-- `pg_indexes_size('fuel_statistics_points')` 수 MB(전 205 MB), 인덱스 2개(`fuel_statistics_points_pkey`, `ix_fuel_statistics_points_bbox`).
+- 0059 절의 확인 항목(유가 원본 크기·HOT 비율·영수증 조회 평균).
+- `pg_indexes_size('fuel_statistics_points')` 수 MB(전 205 MB), 인덱스 2개(`fuel_statistics_points_pkey`, `ix_fuel_statistics_points_bbox`),
+  `SELECT count(*) FROM fuel_statistics_points WHERE source = 'opinet_browser' AND fuel_station_id IS NULL` = 0.
 - 하루 뒤 `kor_travel_geo`의 `pg_stat_statements`(transport dbid): `INSERT INTO fuel_statistics_points` 호출이 게시당 수십 회,
-  `encode(sha256(...string_agg` 문장 호출이 5분마다가 아니라 입력이 바뀔 때만 늘어난다, 등급 문장(`fuel_statistics_points ... JOIN
-  fuel_stations ON fuel_stations.id = fuel_statistics_points.fuel_station_id`) 평균 1초 미만.
+  `encode(sha256(...string_agg` 문장 호출이 5분마다가 아니라 입력이 바뀔 때만 늘어난다, 등급 문장
+  (`JOIN fuel_stations ON fuel_stations.id = fuel_statistics_points.fuel_station_id`) 평균 1초 미만.
 
-**롤백** — 새 이미지로 `alembic downgrade 0059_transport_write_diet`(같은 짧은 잠금, 예전 기본키·인덱스 둘 재생성, 열 삭제) → 옛 이미지 `deploy-prebuilt`.
+**롤백** — 지금 이미지(0058 시절)로 돌아가려면 반드시 **0058까지 downgrade한 뒤** 옛 이미지:
+1. transport 전부 quiesce(`pause`→`drain`).
+2. 새 이미지로 `alembic downgrade 0058_highway_current_set`. 0061(표 삭제) → 0060(짧은 잠금, 예전 기본키·인덱스 둘, 열 삭제) → 0059(0059 절
+   롤백 — 인덱스 다섯 개 CONCURRENTLY, 수 분)를 차례로 되돌린다. 버전마다 commit하므로 중간에 끊기면 그 자리에서 다시 실행한다.
+3. 옛 이미지 `deploy-prebuilt` → restore.
+
+**기준정보 입력 revision 공유 memo(0061)를 비워야 할 때** — memo 키는 0043 trigger가 올리는 입력 카운터다. trigger를 지나친 쓰기
+(`session_replication_role = replica`, 꺼진 trigger, trigger 없이 데이터만 넣는 복원·수동 수정) 뒤에는 카운터가 그대로라 옛 revision을
+돌려줄 수 있다(코드는 trigger가 모두 켜져 있고 `session_replication_role = origin`일 때만 memo를 읽고 쓴다 — 지나친 쓰기가 이미 끝난
+뒤는 알 수 없다). 그런 작업 뒤에는 `TRUNCATE reference_export_revision_memos`를 하고 API를 재시작한다(프로세스 memo도 같은 키다).
+표를 비우는 것은 안전하다 — 다음 계산이 다시 채운다. `pg_restore --clean` 전체 복원은 카운터·memo·원본이 같은 시점이라 필요 없다.
 
 ## Odroid Transport Dagster compute 로그 보존
 

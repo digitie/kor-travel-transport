@@ -13,18 +13,19 @@
 
 변경:
 
-1. `fuel_station_id integer NULL` 추가. 오피넷 point는 `station_key`(= str(fuel_stations.id))로 채운다. 고속도로 휴게소
-   point는 NULL. 코드는 이 열로 조인한다(`station_for_point`). FK는 두지 않는다(세대마다 다시 쓰는 파생 표).
+1. `fuel_station_id integer GENERATED ALWAYS AS (...) STORED` 추가 — 오피넷 point의 `station_key`(= str(fuel_stations.id))를 DB가
+   정수로 계산해 저장한다(고속도로 휴게소·숫자가 아닌 키는 NULL). 쓰는 쪽은 넣지 않으므로 채우기·빈 구간이 없고, 옛 이미지가
+   migrate 뒤에 게시해도 값이 찬다. 코드는 이 열로 조인한다(`station_for_point`). FK는 두지 않는다(파생 표).
+   열 추가가 표를 다시 쓰며 모든 인덱스를 새로 만든다 — 팽창한 bbox 인덱스(68 MB)도 이때 돌아온다.
 2. 기본키를 `(source, station_key, product_code, generated_at)` → `(source, generated_at, product_code, station_key)`로 바꾼다.
    공개 읽기·정리는 늘 "세대(+유종)"라 기본키 앞부분을 쓰고, 같은 앞부분의 `ix_fuel_statistics_points_generation`·
    `ix_fuel_statistics_points_generation_product`를 지운다(인덱스 4개 → 2개, 로컬 게시 WAL 42 → 36 MB). 주유소 하나의
    point 읽기(`station_key`만)는 PostgreSQL 18 skip scan(세대 × 유종 몇 번)이다. 새 세대가 기본키 오른쪽에 쌓이고 지운
    페이지는 VACUUM 뒤 재사용되어 정상 상태 크기는 세대 약 3개 분량이다(로컬 16주기: 기본키 8.9 MB, 예전 인덱스 4개 합 8.3 MB —
    개수는 줄고 합은 비슷하다).
-3. `REINDEX INDEX`로 남은 bbox 인덱스도 다시 만든다 — 팽창한 페이지를 돌려준다(3만 행이라 1초 안팎).
 
-표 하나의 짧은 ACCESS EXCLUSIVE다(ALTER·UPDATE·기본키 재생성·REINDEX 한 transaction). 잠금은 5초씩 최대 24번 재시도한다.
-그동안 공개 유가 화면 읽기와 통계 게시가 잠깐 기다린다. downgrade는 열을 지우고 예전 기본키·인덱스 둘을 되살린다.
+표 하나의 짧은 ACCESS EXCLUSIVE다(표 다시 쓰기·기본키 재생성 한 transaction, 3만 행이라 1초 안팎). 잠금은 5초씩 최대 24번
+재시도한다. 그동안 공개 유가 화면 읽기와 통계 게시가 잠깐 기다린다. downgrade는 열을 지우고 예전 기본키·인덱스 둘을 되살린다.
 """
 
 from alembic import op
@@ -35,7 +36,6 @@ branch_labels = None
 depends_on = None
 
 TABLE = "fuel_statistics_points"
-OPINET = "opinet_browser"
 LOCK_TIMEOUT = "5s"
 ATTEMPTS = 24
 RETRY_SLEEP = 5
@@ -52,17 +52,19 @@ def _retrying(body: str) -> str:
     )
 
 
+#: `app.models.FUEL_POINT_STATION_ID_SQL`과 같은 식(migration은 모델을 import하지 않고 값을 고정한다).
+STATION_ID_SQL = (
+    "CASE WHEN source = 'opinet_browser' AND length(station_key) BETWEEN 1 AND 9 "
+    "AND trim(station_key, '0123456789') = '' THEN CAST(station_key AS INTEGER) END"
+)
+
 UPGRADE = _retrying(
-    f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS fuel_station_id integer; "
-    # 오피넷 키는 저장 때 str(id)로만 만든다. 숫자가 아닌 키(시험 데이터 등)는 NULL로 둔다.
-    f"UPDATE {TABLE} SET fuel_station_id = station_key::integer WHERE source = '{OPINET}' "
-    "AND fuel_station_id IS NULL AND station_key ~ '^[0-9]{1,9}$'; "
+    f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS fuel_station_id integer GENERATED ALWAYS AS ({STATION_ID_SQL}) STORED; "
     f"ALTER TABLE {TABLE} DROP CONSTRAINT IF EXISTS fuel_statistics_points_pkey; "
     f"ALTER TABLE {TABLE} ADD CONSTRAINT fuel_statistics_points_pkey "
     "PRIMARY KEY (source, generated_at, product_code, station_key); "
     "DROP INDEX IF EXISTS ix_fuel_statistics_points_generation; "
-    "DROP INDEX IF EXISTS ix_fuel_statistics_points_generation_product; "
-    f"REINDEX INDEX ix_fuel_statistics_points_bbox;"
+    "DROP INDEX IF EXISTS ix_fuel_statistics_points_generation_product;"
 )
 
 DOWNGRADE = _retrying(

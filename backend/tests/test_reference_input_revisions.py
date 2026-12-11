@@ -172,3 +172,10 @@ def test_frozen_migration_tracks_all_fingerprint_source_columns_and_provider():
             watched |= {"latitude", "longitude"}
         assert table == model.__tablename__
         assert watched == {column.name for column in model.__table__.columns if column.name != "raw_item_json"}
+    # 주소·매핑 registry: 해시하는 열(공유 memo 0061이 카운터만으로 재사용하는 근거)이 모두 trigger 투영 안에 있다.
+    from app.services.reference_export_revision import ADDRESS_FIELDS, REGISTRY_FIELDS
+    for kind in ("bus_terminal", "ferry_port", "rail_station"):
+        table, fields, _manual = migration._COMPONENTS["address_" + kind]
+        assert table == "reverse_address_entries" and set(ADDRESS_FIELDS) <= set(fields.split())
+    table, fields, _manual = migration._COMPONENTS["rail_registry"]
+    assert table == "kric_station_mapping_registry" and set(REGISTRY_FIELDS) <= set(fields.split())

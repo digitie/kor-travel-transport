@@ -1,14 +1,16 @@
 ## 2026-12-11 유가 통계 조인·point 인덱스·기준정보 지문(0060·0061)
 
-`claude/fuel-stats-perf`: `fuel_statistics_points.fuel_station_id`(정수) 조인으로 공개 가격 분포 시군구 등급 문장의 곱 조인(운영 37.8초)
-제거, point 기본키를 (source, generated_at, product_code, station_key)로 바꾸고 세대 인덱스 둘 삭제(4 → 2)·bbox REINDEX, point INSERT를
-배열 `unnest` 묶음(세대당 3만 → 31문장), 기준정보 입력 revision 공유 memo 표 `reference_export_revision_memos`(5분 준비 op가 run마다
-철도·버스·여객선 입력 전부를 다시 해시하던 것). 근거·전후 측정은 [journal 2026-12-11](journal.md). 배포는 [deployment.md](runbooks/deployment.md)
-"0060·0061" 절. 배포 뒤 확인: point 인덱스 크기, `pg_stat_statements`의 등급 문장·지문 문장 평균·호출 수.
+`claude/fuel-stats-perf`(#369): `fuel_statistics_points.fuel_station_id`(DB 계산 STORED 열) 조인으로 공개 가격 분포 시군구 등급 문장의
+곱 조인(운영 37.8초) 제거, point 기본키를 (source, generated_at, product_code, station_key)로 바꾸고 세대 인덱스 둘 삭제(4 → 2), point
+INSERT를 배열 `unnest` 묶음(세대당 3만 → 31문장), 기준정보 입력 revision 공유 memo 표 `reference_export_revision_memos`(5분 준비 op가
+run마다 철도·버스·여객선 입력 전부를 다시 해시하던 것; trigger가 모두 켜져 있을 때만 쓴다). alembic은 이제 버전마다 commit한다.
+근거·전후 측정은 [journal 2026-12-11](journal.md). **운영은 0058이라 0059·0060·0061을 한 번에 올린다** — [deployment.md](runbooks/deployment.md)
+"0059·0060·0061 묶음 배포"(전부 quiesce, 다시 실행·0058 롤백 절차). 배포 뒤 확인: point 인덱스 크기, `pg_stat_statements`의 등급 문장·지문
+문장 평균·호출 수, 범위 통계 후보 문장(tasks DB-PERF-FOLLOWUP).
 
 ## 2026-12-11 DB 불합리 쓰기 정리(0059)
 
-`claude/db-perf`: 영수증 대상별 조회 인덱스, 유가 원본 행의 원본 JSON 열(수집별 원본 이력 — 소유자가 2026-12-11 손실 수용)·쓰기 전용 인덱스·FK 삭제와 표 재작성, 최신 유가 HOT, 돌발 저장 묶음
+(운영 반영은 0060·0061과 묶는다 — 위.) `claude/db-perf`: 영수증 대상별 조회 인덱스, 유가 원본 행의 원본 JSON 열(수집별 원본 이력 — 소유자가 2026-12-11 손실 수용)·쓰기 전용 인덱스·FK 삭제와 표 재작성, 최신 유가 HOT, 돌발 저장 묶음
 처리(근거·전후 측정은 [journal 2026-12-11](journal.md)). 배포·롤백 절차는 [deployment.md](runbooks/deployment.md) "0059" 절(유가 수집 밖 시간, transport 전부 `pause`→`drain`, 롤백은
 반드시 downgrade 0058 뒤 옛 이미지). 배포 뒤 확인: `pg_stat_user_tables`에서 `fuel_latest_prices` HOT 비율, `fuel_price_snapshots` 크기, `pg_stat_statements`의
 `raw_api_responses` 대상 조회 평균.

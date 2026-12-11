@@ -91,8 +91,8 @@ API·legacy 실행의 NULL 소유권은 자동 회수 대상에서 제외한다.
 원천별 발행 포인터 `fuel_statistics_states`, 최신 지도 가격 `fuel_statistics_points`,
 KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 이력은 보존하고
 조회 시에는 읽지 않는다. 지도 가격은 bbox 인덱스를 사용하며 일별 집계는 영구 보존한다.
-0060부터 point 기본키는 `(source, generated_at, product_code, station_key)`이고(세대·세대+유종 인덱스 삭제), 오피넷 point는 정수
-`fuel_station_id`(= `fuel_stations.id`, 고속도로 휴게소는 NULL, FK 없음)를 함께 저장해 주유소 조인에 쓴다. 조회 창만 마지막 공개일 포함 30일이다. 원천 잠금·savepoint로 원본 성공과 통계 발행 실패를 분리한다.
+0060부터 point 기본키는 `(source, generated_at, product_code, station_key)`이고(세대·세대+유종 인덱스 삭제), 주유소 조인은
+`fuel_station_id`로 한다 — DB가 `station_key`에서 계산하는 STORED generated 열(오피넷 숫자 키 = `fuel_stations.id`, 그 밖 NULL, FK 없음). 조회 창만 마지막 공개일 포함 30일이다. 원천 잠금·savepoint로 원본 성공과 통계 발행 실패를 분리한다.
 지표·원천·초기 기록 기준은 [유가 통계](../fuel-statistics.md)를 따른다.
 
 ### 장기 유가 추이 (`0049_fuel_statistics_history`, `0050_fuel_daily_current_index`, 2026-11-26)
@@ -500,6 +500,8 @@ revision행누락은503이다.카운터행의UPDATE잠금이생기므로원본co
 
 0061의 `reference_export_revision_memos`(memo_key PK, kind, revision, created_at)는 같은 키(입력별 epoch/revision·코드 지문·종류·head)로
 계산한 입력 revision을 프로세스 밖에 둔다. 값은 행 해시 그대로이고 종류마다 최근 16행만 남긴다. 표를 비워도 다음 계산이 다시 채운다.
+키에 0043 trigger·함수 정의의 xmin을 넣고, trigger가 모두 켜져 있고 `session_replication_role = origin`일 때만 읽고 쓴다
+(trigger 우회 쓰기 뒤에는 표를 비운다 — ADR-016 사실 갱신 2026-12-11).
 
 ## 수집 상태 표의 장소 revision (0048)
 

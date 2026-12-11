@@ -52,6 +52,21 @@
 대신 인덱스가 둘이라 게시 쓰기(WAL)가 줄고, 운영의 205 MB는 0060의 기본키 재생성·REINDEX로 돌아온다. 등급 문장 필터 없음이 4 ms 늘어난
 것은 point를 세대·유종으로 한 번 읽는 해시 조인 때문이다(곱 조인 위험이 없는 모양).
 
+적대 리뷰(2명, P0 없음) 반영:
+
+- **배포 묶음**: 운영은 0058이라 0059·0060·0061을 한 번에 올린다. alembic이 여러 버전을 한 transaction으로 돌려 0060·0061이 실패하면
+  0059 표지까지 되돌아갔다(다시 실행하면 0059 CLUSTER부터 반복 — 리뷰 재현). `env.py`에 `transaction_per_migration=True` — 로컬 재현:
+  0061을 일부러 실패시키면 표지는 0060에 남고 다시 실행은 0061만 한다. 런북은 묶음 절차 하나(전부 quiesce, 다시 실행, 0058 롤백)로 합쳤다.
+- **`fuel_station_id`를 STORED generated 열로**: 쓰는 쪽이 넣지 않으므로 채우기·NULL 구간이 없다(옛 이미지가 migrate 뒤 게시해도 찬다 —
+  plain 열이면 `_published_points` inner join 때문에 가격 분포·등급 응답이 다음 수집까지 통째로 비었다). PostgreSQL·SQLite가 같은 식
+  (`length`·`trim(..., '0123456789')`, 정규식 없음). 열 추가가 표를 다시 쓰며 bbox 인덱스도 새로 만든다. 다시 잰 값(같은 seed):
+  등급 셀프 5.3 ms·게시 2.43 s·point INSERT 31문장, 읽기 나머지 변화 없음.
+- **memo 쓰기 잠금**: 같은 키를 본문 준비 중인 다른 transaction이 쥐면 HTTP 요청이 `lock_timeout`(2초)까지 기다렸다(리뷰 재현).
+  savepoint 안에서만 `lock_timeout` 50 ms(되돌리면 설정도 돌아온다), 55P03·40001 시험 추가.
+- **memo 신뢰**: trigger가 모두 켜져 있고 `session_replication_role = origin`일 때만 읽고 쓴다, 키에 trigger·함수 정의 xmin.
+  주소·registry 해시 열이 0043 투영 안에 있는지 계약 시험 확장. 우회 쓰기 뒤 표 비우기는 런북·ADR-016 사실 갱신.
+- 등급 계획 시험이 매칭 주유소 0곳 시군구로 헛돌던 것(리뷰 재현)을 주유소가 있는 시군구 + "point 스캔 loops = 1" 검사로 바꿨다.
+
 ## 2026-12-11 — DB 불합리 쓰기 정리(0059, `claude/db-perf`)
 
 운영 odroid `kor_travel_transport` 읽기 전용 조사(클러스터 `pg_stat_statements`를 transport dbid로 거름, 2026-11-17부터 누적 실행
