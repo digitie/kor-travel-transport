@@ -1,3 +1,9 @@
+## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
+
+`claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +
+`find -mmin` 신선도 점검으로 바꿨다(판정 규칙 같음). Common #111(py 0.1.0.dev6) 병합·태그 뒤 핀을 병합 커밋으로 바꿔야 병합할 수 있다.
+배포는 backend 이미지 재빌드 + code server 재생성(`transport.override.yml` 함께). 근거는 [journal 2026-12-12](journal.md).
+
 ## 2026-12-12 Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5)
 
 `claude/common-dagster-runtime`: `app/dagster/runtime.py`를 지우고 `kortravelcommon.dagster_runtime`을 쓴다(같은 이름·의미, 공용 판은 job 수준

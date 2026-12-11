@@ -147,6 +147,18 @@ _CODE_SERVERS = {
     for program in _CODE_SERVER_PROGRAMS
     for key, service in _services_running(program).items()
 }
+#: H1: Common heartbeat 래퍼가 같은 프로세스에서 code-server를 실행하고 healthcheck은 파일 신선도만 본다.
+_HEARTBEAT_FILE = "/tmp/kt-heartbeat"
+_HEARTBEAT_WRAPPER = [
+    "python", "-m", "kortravelcommon.heartbeat", "run", "--file", _HEARTBEAT_FILE,
+    "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--",
+]
+_HEARTBEAT_TEST = ["CMD", "find", _HEARTBEAT_FILE, "-mmin", "+2", "-exec", "false", "{}", "+"]
+_HEARTBEAT_CODE_SERVERS = {
+    key: s for key, s in _CODE_SERVERS.items()
+    if [str(w) for w in (s.get("command") or [])][: len(_HEARTBEAT_WRAPPER)] == _HEARTBEAT_WRAPPER
+}
+_PYTHON_PROBE_CODE_SERVERS = {k: s for k, s in _CODE_SERVERS.items() if k not in _HEARTBEAT_CODE_SERVERS}
 _WEBSERVERS = _services_running(_WEBSERVER)
 _DAEMONS = _services_running(_DAEMON)
 _DAGSTER_SERVICES = {**_CODE_SERVERS, **_WEBSERVERS, **_DAEMONS}
@@ -184,7 +196,27 @@ def test_every_dagster_service_reaps_its_orphans(key: str) -> None:
     assert service.get("restart") == "unless-stopped", (key, service.get("restart"))
 
 
-@pytest.mark.parametrize("key", sorted(_CODE_SERVERS))
+@pytest.mark.parametrize("key", sorted(_HEARTBEAT_CODE_SERVERS))
+def test_heartbeat_code_server_probe_is_a_file_freshness_check(key: str) -> None:
+    """점검마다 Python+grpc를 띄우지 않는다(H1). 판정은 code-server 프로세스 안 heartbeat 루프가 하고
+    (Common `dagster_heartbeat.code_server_probe` — 옛 공용 probe와 같은 규칙), Docker는 GNU find로 신선도만 본다."""
+    service = _HEARTBEAT_CODE_SERVERS[key]
+    assert _probe(service) == _HEARTBEAT_TEST, (key, _probe(service))
+    assert (service.get("healthcheck") or {}).get("start_period"), (key, "start_period가 없다")
+
+
+@pytest.mark.parametrize("key", sorted(_HEARTBEAT_CODE_SERVERS))
+def test_heartbeat_probe_reads_port_and_location_from_the_wrapped_command(key: str) -> None:
+    """래퍼는 `--` 뒤 명령행을 sys.argv로 두고 factory를 부른다 — probe가 그 포트·location을 읽는다."""
+    from kortravelcommon import dagster_heartbeat
+
+    target = [str(w) for w in _HEARTBEAT_CODE_SERVERS[key]["command"][len(_HEARTBEAT_WRAPPER):]]
+    assert target[:3] == ["dagster", "code-server", "start"], target
+    assert str(dagster_heartbeat.port_from_argv(target)) == _port(_HEARTBEAT_CODE_SERVERS[key])
+    assert dagster_heartbeat.location_from_argv(target) == "kor-travel-transport"
+
+
+@pytest.mark.parametrize("key", sorted(_PYTHON_PROBE_CODE_SERVERS))
 def test_code_server_probe_calls_grpc_health_with_a_deadline(key: str) -> None:
     """CLI가 아니라 gRPC health `Check`를 부르고, 모든 호출의 deadline이 docker timeout 안이다."""
     service = _CODE_SERVERS[key]
@@ -228,8 +260,18 @@ _SIMPLE_PROBE_CODE_SERVERS = {key: s for key, s in _CODE_SERVERS.items() if key 
 @pytest.mark.parametrize("key", sorted(_PROXY_CODE_SERVERS))
 def test_proxy_code_server_probe_reaches_the_child(key: str) -> None:
     """`code-server start`의 proxy는 자식이 죽어도 SERVING이다 — probe는 자식에 전달되는 RPC를 보고 PID 1을 끝낸다."""
-    source, _ = _python_probe(key, _PROXY_CODE_SERVERS[key])
-    missing = [fragment for fragment in _PROXY_PROBE_FRAGMENTS if fragment not in source]
+    if key in _HEARTBEAT_CODE_SERVERS:
+        # 같은 판정이 Common `dagster_heartbeat`에 있다(자식 ListRepositories·load error·PID 1 SIGTERM).
+        import inspect
+
+        from kortravelcommon import dagster_heartbeat
+
+        source = inspect.getsource(dagster_heartbeat)
+        fragments = ("/api.DagsterApi/ListRepositories", "SerializableErrorInfo", "os.kill(1,")
+        missing = [fragment for fragment in fragments if fragment not in source]
+    else:
+        source, _ = _python_probe(key, _PROXY_CODE_SERVERS[key])
+        missing = [fragment for fragment in _PROXY_PROBE_FRAGMENTS if fragment not in source]
     assert not missing, (key, missing)
     heartbeat = str((_PROXY_CODE_SERVERS[key].get("environment") or {}).get("DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS"))
     assert heartbeat.isdecimal() and 300 <= int(heartbeat) <= 1800, (key, heartbeat)
@@ -254,7 +296,7 @@ def test_the_proxy_probe_derivation_sees_the_code_server() -> None:
     assert _PROXY_CODE_SERVERS, "`dagster code-server start` code-server를 찾지 못했다"
 
 
-@pytest.mark.parametrize("key", sorted(_SIMPLE_PROBE_CODE_SERVERS))
+@pytest.mark.parametrize("key", sorted(k for k in _SIMPLE_PROBE_CODE_SERVERS if k in _PYTHON_PROBE_CODE_SERVERS))
 def test_code_server_probe_passes_only_while_dagster_api_is_serving(key: str) -> None:
     """실제 gRPC health 서버 앞에서 probe를 실행한다. `DagsterApi`가 SERVING일 때만 exit 0이다.
 

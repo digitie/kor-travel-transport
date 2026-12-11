@@ -1,3 +1,19 @@
+## 2026-12-12 — Dagster code server healthcheck을 heartbeat 파일로(H1 2단계, `claude/h1-code-server-heartbeat`)
+
+**원인**: code server healthcheck(odroid 90초)이 점검마다 `python -I -c <약 4.5KB inline probe>`를 띄워 grpc를 import했다(로컬 x86
+`import grpc`만 81.5 ms CPU, n150 Map 같은 probe 1회 0.49초). 부하 때 이 probe 자체가 timeout이 된다.
+
+**변경**: Common `kortravelcommon.heartbeat` 래퍼(py 0.1.0.dev6 후보, Common #111)가 **같은 프로세스에서** `dagster code-server start`를
+실행한다(`python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat --probe kortravelcommon.dagster_heartbeat:code_server_probe
+-- dagster code-server start ...`). 래퍼 스레드가 30초마다 옛 probe와 같은 판정(proxy `Check` → 자식 `ListRepositories`, load error 90초·
+닿지 못함 90초·시간 초과 5분/30분, run worker 대기·2시간 천장, PID 1 SIGTERM, 첫 healthy 뒤 고아 run 정리)을 하고 성공할 때만 파일을
+갱신한다. healthcheck은 `["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]`. 상태는 `/tmp` 파일이 아니라
+프로세스 메모리다. `x-dagster-code-server-probe` anchor(base·override)를 지웠고 `verify-transport-override.py`는 래퍼·find argv를 대조한다.
+주기·timeout·retries·start_period는 그대로. Common 핀은 #111 head(`9c2952e`) — **병합 전에 #111 병합 커밋으로 다시 핀한다.**
+
+**정지 판정**: 래퍼 스레드는 serving 경로(자기 gRPC 포트)를 4초 예산으로 한 바퀴 돌아야 갱신한다 — 프로세스가 멈추거나(SIGSTOP 실측)
+gRPC worker가 막히면 파일이 낡는다. 프로세스가 죽으면 쓸 주체가 없다.
+
 ## 2026-12-12 — Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5, `claude/common-dagster-runtime`)
 
 - `app/dagster/runtime.py`(DAGSTER-RUN-OVERHEAD-20261211에서 "kortravelcommon 이관 후보"로 둔 것)를 지우고 common PR #109의

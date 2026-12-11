@@ -40,7 +40,10 @@ command에서 Dagster 서비스를 찾아 검사한다.
   `CMD sh -c`는 timeout 때 셸만 죽이고 그 아래 Python을 고아로 남긴다. healthcheck를
   `disable`하지 않는다.
 - code-server·webserver·daemon은 `init: true`다. PID 1인 dagster는 고아를 거두지 않는다.
-- code-server probe는 Manager 공용 code-server와 같은 원문(`x-dagster-code-server-probe`, Manager #456)이다.
+- code-server probe는 Manager 공용 code-server와 같은 판정이다. 2026-12-12(H1)부터 healthcheck마다 Python을 띄우지 않고 Common
+  `kortravelcommon.heartbeat` 래퍼가 같은 프로세스에서 `dagster code-server start`를 실행하며, 그 스레드가 30초마다
+  `kortravelcommon.dagster_heartbeat:code_server_probe`(옛 `x-dagster-code-server-probe`와 같은 규칙)로 판정하고 성공할 때만
+  `/tmp/kt-heartbeat`를 갱신한다. Docker healthcheck은 `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`다.
   dagster를 import하지 않고 `grpc_health`로 proxy의 `DagsterApi`를 4초 deadline으로 묻고, proxy가 자식에
   전달하는 `ListRepositories`로 자식의 load error·죽음·멈춤을 본다. 확정되면(run worker가 없을 때, 시간 기준)
   PID 1(init)을 끝내 `restart`가 다시 띄운다. 컨테이너가 새로 뜨면 그 전에 시작한 이 location의 STARTED run을
@@ -212,7 +215,7 @@ Basic Auth, 공개 host `https://dagster.digitie.mywire.org`)와 공용 instance
   kor-travel-transport`다. `api grpc`는 공용 webserver의 location reload를 무시한다. location 이름은 옛 workspace의
   이름 그대로다 — run의 `dagster/code_location` tag(공용 instance의 테넌트 상한 key)와 schedule selector id가
   이 이름에서 나온다. 포트는 literal이고 healthcheck가 같은 포트를 부른다.
-- healthcheck는 Manager의 공용 probe 원문 그대로(이 compose의 `x-dagster-code-server-probe` anchor, exec 형식),
+- healthcheck는 Manager 공용 code-server와 같은 heartbeat 래퍼 + 파일 신선도 점검(H1, Common `dagster_heartbeat`),
   proxy heartbeat `DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS=600`, `init: true` — Manager 공용 code-server와 같은
   규칙이다. Manager 전환 스크립트가 렌더끼리 대조하고 다르면 전환을 멈춘다. Manager가 probe를 바꾸면 그 원문을 다시
   복사한다.

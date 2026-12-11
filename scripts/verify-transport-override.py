@@ -12,6 +12,12 @@ EXPECTED_PORT = "12306"
 EXPECTED_LOCATION = "kor-travel-transport"
 CODE_SERVER = "dagster-code-server"
 STATE = "/opt/dagster/state"
+HEARTBEAT_FILE = "/tmp/kt-heartbeat"
+HEARTBEAT_WRAPPER = [
+    "python", "-m", "kortravelcommon.heartbeat", "run", "--file", HEARTBEAT_FILE,
+    "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--",
+]
+HEARTBEAT_TEST = ["CMD", "find", HEARTBEAT_FILE, "-mmin", "+2", "-exec", "false", "{}", "+"]
 STATE_VOLUME = "kor-travel-transport-dagster-state"
 MANAGER_ROUTE = (
     "Use Manager v2: ktdctl service-release apply-core-candidate transport "
@@ -38,17 +44,17 @@ def verify(document: object) -> bool:
         return False
     command = [str(value) for value in command]
     test = [str(value) for value in test]
+    # H1: heartbeat 래퍼(Common)가 같은 프로세스에서 code-server를 실행하고, healthcheck은 파일 신선도만 본다.
+    if command[:len(HEARTBEAT_WRAPPER)] != HEARTBEAT_WRAPPER:
+        return False
+    command = command[len(HEARTBEAT_WRAPPER):]
     return (
         command[:3] == ["dagster", "code-server", "start"]
         and _option_is_unique(command, ("-h", "--host"), "127.0.0.1")
         and _option_is_unique(command, ("-p", "--port"), EXPECTED_PORT)
         and _option_is_unique(command, ("--location-name", "-l"), EXPECTED_LOCATION)
         and "--inject-env-vars-from-instance" in command
-        and len(test) == 6
-        and test[:4] == ["CMD", "python", "-I", "-c"]
-        and "HealthStub" in test[4]
-        and "ListRepositories" in test[4]
-        and test[5] == EXPECTED_PORT
+        and test == HEARTBEAT_TEST
     )
 
 

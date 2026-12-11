@@ -56,13 +56,19 @@ def test_tracked_odroid_override_matches_base_probe_and_uses_port_12306() -> Non
     command = override_service["command"]
     health_test = override_service["healthcheck"]["test"]
 
-    assert override["x-dagster-code-server-probe"] == base["x-dagster-code-server-probe"]
+    # H1: 같은 heartbeat 래퍼·같은 파일 신선도 점검. 포트는 래퍼가 `--` 뒤 명령행에서 읽는다.
+    wrapper = base_service["command"][: base_service["command"].index("--") + 1]
+    assert wrapper[:3] == ["python", "-m", "kortravelcommon.heartbeat"]
+    assert command[: len(wrapper)] == wrapper
+    command = command[len(wrapper):]
     assert command[:3] == ["dagster", "code-server", "start"]
     assert _flag(command, "-h", "--host") == "127.0.0.1"
     assert _flag(command, "-p", "--port") == "12306"
     assert _flag(command, "--location-name", "-l") == "kor-travel-transport"
-    assert health_test == ["CMD", "python", "-I", "-c", base["x-dagster-code-server-probe"], "12306"]
-    assert base_service["healthcheck"]["test"][-1] == "14005"  # n150 기본값은 유지한다.
+    assert health_test == base_service["healthcheck"]["test"] == [
+        "CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+",
+    ]
+    assert _flag(base_service["command"], "-p", "--port") == "14005"  # n150 기본값은 유지한다.
 
 
 def test_production_deployment_stages_installs_and_renders_the_override_before_build() -> None:
@@ -86,16 +92,19 @@ def test_production_deployment_stages_installs_and_renders_the_override_before_b
 
 def test_rendered_compose_guard_accepts_only_port_12306_for_command_and_healthcheck() -> None:
     verifier = SCRIPTS / "verify-transport-override.py"
-    probe = "grpc HealthStub ListRepositories"
+    wrapper = [
+        "python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat",
+        "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--",
+    ]
     valid = {
         "services": {
             "dagster-code-server": {
                 "command": [
-                    "dagster", "code-server", "start", "-h", "127.0.0.1", "-p", "12306",
+                    *wrapper, "dagster", "code-server", "start", "-h", "127.0.0.1", "-p", "12306",
                     "-m", "app.dagster.definitions", "--location-name", "kor-travel-transport",
                     "--inject-env-vars-from-instance",
                 ],
-                "healthcheck": {"test": ["CMD", "python", "-I", "-c", probe, "12306"]},
+                "healthcheck": {"test": ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]},
             }
         }
     }
@@ -105,7 +114,8 @@ def test_rendered_compose_guard_accepts_only_port_12306_for_command_and_healthch
     assert accepted.returncode == 0, accepted.stderr
 
     invalid = json.loads(json.dumps(valid))
-    invalid["services"]["dagster-code-server"]["healthcheck"]["test"][-1] = "14005"
+    port_index = invalid["services"]["dagster-code-server"]["command"].index("-p") + 1
+    invalid["services"]["dagster-code-server"]["command"][port_index] = "14005"
     rejected = subprocess.run(
         [sys.executable, str(verifier)], input=json.dumps(invalid), capture_output=True, text=True, check=False
     )
@@ -113,7 +123,9 @@ def test_rendered_compose_guard_accepts_only_port_12306_for_command_and_healthch
     assert "12306" in rejected.stderr
 
     duplicate_port = json.loads(json.dumps(valid))
-    duplicate_port["services"]["dagster-code-server"]["command"][6:6] = ["--port", "14005"]
+    duplicate_port["services"]["dagster-code-server"]["command"][len(wrapper) + 6:len(wrapper) + 6] = [
+        "--port", "14005",
+    ]
     rejected_duplicate = subprocess.run(
         [sys.executable, str(verifier)], input=json.dumps(duplicate_port), capture_output=True, text=True, check=False
     )
@@ -195,3 +207,20 @@ esac
         assert observed_calls[0].startswith("container ls -aq")
         assert "label=com.docker.compose.project=kor-travel-transport" in observed_calls[0]
         assert "label=com.docker.compose.service=dagster-code-server" in observed_calls[0]
+
+
+def test_rendered_compose_guard_rejects_an_unwrapped_code_server_or_another_probe() -> None:
+    verifier = SCRIPTS / "verify-transport-override.py"
+    base = _load(ROOT / "transport.override.yml")
+    service = base["services"]["dagster-code-server"]
+    for mutate in (
+        lambda s: s.update(command=s["command"][s["command"].index("--") + 1:]),
+        lambda s: s["healthcheck"].update(test=["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "-2"]),
+        lambda s: s["healthcheck"].update(test=["CMD-SHELL", "true"]),
+    ):
+        document = {"services": {"dagster-code-server": json.loads(json.dumps(service))}}
+        mutate(document["services"]["dagster-code-server"])
+        result = subprocess.run(
+            [sys.executable, str(verifier)], input=json.dumps(document), capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 2, document
