@@ -26,6 +26,13 @@ type ParkingState = ReturnType<typeof usePublicParkingLots>;
 export function PublicParkingLots() {
   const state = usePublicParkingLots();
   const { places, selected, view, setView, focusRevision, setFocusRevision, items, inspect, setSelected, request } = state;
+  // 검색어·선택이 없는 지도는 화면 범위의 저장 주차장을 서버에서 직접 받는다. 목록 첫 페이지(ID 순 100곳)만 찍으면
+  // 한 지역(대구)만 보인다. 검색 결과와 목록에서 고른 주차장은 기존처럼 불러온 목록을 지도에 표시한다.
+  if (view === "map" && !request.query && !selected) {
+    return <TransportMap mode="parking" view={view} onViewChange={setView}
+      filterSummary="주차장 이름·주소 검색" toolbar={<PublicParkingSearch state={state} />}
+      feedback={<PublicParkingFeedback state={state} viewport />} />;
+  }
   return <TransportMap places={places} selectedPlace={selected ? publicParkingPlace(selected) : null}
     view={view} onViewChange={setView} focusRevision={focusRevision}
     onSelectPlace={place => { const item = items?.find(row => row.id === place.id); if (item) inspect(item); }}
@@ -45,11 +52,13 @@ function PublicParkingSearch({ state }: { state: ParkingState }) {
   </FieldGroup></form>;
 }
 
-function PublicParkingFeedback({ state }: { state: ParkingState }) {
+function PublicParkingFeedback({ state, viewport = false }: { state: ParkingState; viewport?: boolean }) {
   const { data, error, loading, setRequest, reset } = state;
   return <div className="public-parking-feedback">
       <p className="quiet">정적 총면수·요금·운영시간 기준정보입니다. 실시간 잔여면은 제공하지 않습니다.</p>
-      {data ? <p className="quiet">불러온 {data.items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {data.items.filter(hasCoordinates).length.toLocaleString("ko-KR")}곳 · 마지막 완료 {dateTime(data.collection.last_success_at)}{data.has_more ? " · 목록에서 더 불러올 수 있습니다." : ""}</p> : null}
+      {viewport ? <p className="quiet">지도는 화면 범위의 저장 주차장을 표시합니다. 이름·주소로 찾으려면 검색하세요.</p> : null}
+      {viewport && data && !data.collection.last_success_at ? <p className="quiet">완료된 주차장 기준정보가 아직 없습니다. 수집 상태에서 마지막 완료 여부를 확인해 주세요.</p> : null}
+      {data && !viewport ? <p className="quiet">불러온 {data.items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {data.items.filter(hasCoordinates).length.toLocaleString("ko-KR")}곳 · 마지막 완료 {dateTime(data.collection.last_success_at)}{data.has_more ? " · 목록에서 더 불러올 수 있습니다." : ""}</p> : null}
       {data?.collection.last_attempt_failed ? <Alert><AlertDescription>{data.collection.last_success_at
         ? "최근 수집 시도가 실패해 마지막 완료된 저장 정보를 표시합니다."
         : "최근 수집 시도가 실패했습니다. 아직 완료된 저장 정보가 없습니다."}</AlertDescription></Alert> : null}

@@ -63,6 +63,7 @@ type PublicFuelSummary = NonNullable<Parameters<typeof FuelViewportSummary>[0]["
 type PlaceResponse = { fuel_regions?: FuelRegion[]; fuel_statistics?: FuelViewportStatistics[]; fuel_viewport_sigungu?: FuelViewportSigungu[]; fuel_viewport_sigungu_total?: number; fuel_center_sigungu?: FuelCenterSigungu | null; items: Place[]; total: number; truncated: boolean; clustered?: boolean; kind_totals?: Partial<Record<PlaceKind, number>>; clusters?: MapCluster[]; available_sources?: string[]; fuel_prices_stale?: boolean; fuel_prices_last_refreshed_at?: string | null };
 const FUEL_PRODUCTS = ["B027", "D047", "B034", "C004", "K015"] as const;
 const KINDS: PlaceKind[] = ["fuel_station", "rail_station", "ferry_port", "bus_terminal", "airport", "rest_area", "highway_incident", "public_parking_lot"];
+type MapMode = "all" | "transport" | "fuel" | "parking";
 const REFERENCE_LIST_KINDS = new Set<string>(["ferry_port", "bus_terminal", "public_parking_lot"]);
 const TRANSPORT_KINDS: PlaceKind[] = ["rail_station", "ferry_port", "bus_terminal", "airport", "rest_area", "highway_incident", "public_parking_lot"];
 const MAP_CLUSTER_CACHE_TTL_MS = 20_000;
@@ -132,7 +133,7 @@ function OverlapList({ places, onSelect, listRef }: { places: Place[]; onSelect:
   </section>;
 }
 
-type TransportMapProps = { places?: Place[]; selectedPlace?: Place | null; onSelectPlace?: (place: Place) => void; mode?: "all" | "transport" | "fuel"; details?: ReactNode; detailTitle?: ReactNode; onCloseDetails?: () => void; focusRevision?: number; layers?: ReactNode; detailKey?: string; mapFeatureCount?: number; listFeatureCount?: number; listCount?: number; listContent?: ReactNode; listPlaces?: boolean; toolbar?: ReactNode; feedback?: ReactNode; filterSummary?: string; view?: "map" | "list"; onViewChange?: (view: "map" | "list") => void; load?: typeof transportGet; mapOnly?: boolean; publicFuel?: PublicFuelControls };
+type TransportMapProps = { places?: Place[]; selectedPlace?: Place | null; onSelectPlace?: (place: Place) => void; mode?: MapMode; details?: ReactNode; detailTitle?: ReactNode; onCloseDetails?: () => void; focusRevision?: number; layers?: ReactNode; detailKey?: string; mapFeatureCount?: number; listFeatureCount?: number; listCount?: number; listContent?: ReactNode; listPlaces?: boolean; toolbar?: ReactNode; feedback?: ReactNode; filterSummary?: string; view?: "map" | "list"; onViewChange?: (view: "map" | "list") => void; load?: typeof transportGet; mapOnly?: boolean; publicFuel?: PublicFuelControls };
 type TransportMapState = ReturnType<typeof useTransportMap>;
 
 function useFuelMapActions(controls: PublicFuelControls | undefined, map: TransportMapState) {
@@ -318,7 +319,7 @@ function usePublicFuelRefresh(enabled: boolean | undefined, setReload: ReturnTyp
   return { refreshing, refreshPrices };
 }
 
-function MapStatusSummary({ status, embedded, mode, loaded, pending, failed, current, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, publicFuel, load, retrying }: { status: ReactNode; mode: "all" | "transport" | "fuel"; publicFuel?: PublicFuelSummary; load: typeof transportGet; retrying: boolean } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "loaded" | "pending" | "failed" | "current" | "fuelDetailScopeExpanded" | "setFuelDetailScopeExpanded">) {
+function MapStatusSummary({ status, embedded, mode, loaded, pending, failed, current, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, publicFuel, load, retrying }: { status: ReactNode; mode: MapMode; publicFuel?: PublicFuelSummary; load: typeof transportGet; retrying: boolean } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "loaded" | "pending" | "failed" | "current" | "fuelDetailScopeExpanded" | "setFuelDetailScopeExpanded">) {
   return <>
     <div className="map-feedback">{status}</div>
     {!embedded && mode === "fuel" ? <FuelViewportSummary publicFuel={publicFuel ? {
@@ -329,7 +330,7 @@ function MapStatusSummary({ status, embedded, mode, loaded, pending, failed, cur
   </>;
 }
 
-function MapFuelGuidance({ embedded, mode, view, kinds, loaded }: { mode: "all" | "transport" | "fuel" } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "view" | "kinds" | "loaded">) {
+function MapFuelGuidance({ embedded, mode, view, kinds, loaded }: { mode: MapMode } & Pick<ReturnType<typeof useTransportMap>, "embedded" | "view" | "kinds" | "loaded">) {
   return !embedded && !(mode === "fuel" && view === "map") ? <FuelMapGuidance kinds={kinds} loaded={loaded} /> : null;
 }
 
@@ -344,8 +345,8 @@ function truncatedListKinds(embedded: boolean, view: "map" | "list", kinds: Plac
   return !embedded && view === "list" ? kinds.filter(kind => loaded[kind]?.truncated === true) : [];
 }
 
-const mapClusterDetailZoom = (mode: "all" | "transport" | "fuel") => mode === "fuel" ? 10 : 11;
-const fuelQueryDetailZoom = (mode: "all" | "transport" | "fuel") => mode === "fuel" ? 10 : 12;
+const mapClusterDetailZoom = (mode: MapMode) => mode === "fuel" ? 10 : 11;
+const fuelQueryDetailZoom = (mode: MapMode) => mode === "fuel" ? 10 : 12;
 // 공개 유가 지역 카드의 단위: 서버는 zoom 8 미만이면 시/도, 그 위로는 시군구 카드를 내고, 상세 zoom부터는 카드가 없다.
 const publicFuelRegionBucket = (zoom: number) => Math.floor(zoom) < 8 ? "sido" : Math.floor(zoom) < fuelQueryDetailZoom("fuel") ? "sigungu" : "detail";
 const NO_FUEL_REGIONS: FuelRegion[] = [];
@@ -356,7 +357,7 @@ function currentFuelRegions(loaded: { rows: FuelRegion[]; zoom?: number }, isPub
   const liveZoom = live ? live.zoom : settledZoom;
   return publicFuelRegionBucket(liveZoom) === publicFuelRegionBucket(loaded.zoom) ? loaded.rows : NO_FUEL_REGIONS;
 }
-const mapKindParameter = (mode: "all" | "transport" | "fuel") => mode === "fuel" ? "kind" : "kinds";
+const mapKindParameter = (mode: MapMode) => mode === "fuel" ? "kind" : "kinds";
 
 function partitionMapPayload(payload: PlaceResponse, kinds: string[], publicFuel: boolean) {
   const byKind: Record<string, PlaceResponse> = {};
@@ -375,7 +376,7 @@ function mapPlaceSearch({
   kinds, viewport, zoom, perKindLimit, mode, includeSources, sources, query, products, publicFuel, filterQuery = "",
 }: {
   kinds: string[]; viewport: Viewport; zoom: number; perKindLimit: number;
-  mode: "all" | "transport" | "fuel"; includeSources: boolean;
+  mode: MapMode; includeSources: boolean;
   sources: string; query: string; products: string; publicFuel: boolean; filterQuery?: string;
 }) {
   const search = new URLSearchParams({
@@ -450,10 +451,10 @@ function onlyRailStations(items: Place[]) {
 }
 
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
-function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", details, onCloseDetails, focusRevision = 0, detailKey, view: controlledView, onViewChange, load = transportGet, fuelProducts, fuelFilterQuery = "", userPosition }: { userPosition?: [number, number]; places?: Place[]; selectedPlace?: Place | null; onSelectPlace?: (place: Place) => void; mode?: "all" | "transport" | "fuel"; details?: ReactNode; detailTitle?: ReactNode; onCloseDetails?: () => void; focusRevision?: number; layers?: ReactNode; detailKey?: string; mapFeatureCount?: number; listFeatureCount?: number; listCount?: number; listContent?: ReactNode; listPlaces?: boolean; toolbar?: ReactNode; feedback?: ReactNode; filterSummary?: string; view?: "map" | "list"; onViewChange?: (view: "map" | "list") => void; load?: typeof transportGet; fuelProducts?: string[]; fuelFilterQuery?: string }) {
+function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", details, onCloseDetails, focusRevision = 0, detailKey, view: controlledView, onViewChange, load = transportGet, fuelProducts, fuelFilterQuery = "", userPosition }: { userPosition?: [number, number]; places?: Place[]; selectedPlace?: Place | null; onSelectPlace?: (place: Place) => void; mode?: MapMode; details?: ReactNode; detailTitle?: ReactNode; onCloseDetails?: () => void; focusRevision?: number; layers?: ReactNode; detailKey?: string; mapFeatureCount?: number; listFeatureCount?: number; listCount?: number; listContent?: ReactNode; listPlaces?: boolean; toolbar?: ReactNode; feedback?: ReactNode; filterSummary?: string; view?: "map" | "list"; onViewChange?: (view: "map" | "list") => void; load?: typeof transportGet; fuelProducts?: string[]; fuelFilterQuery?: string }) {
   const controlId = useId();
   const embedded = places !== undefined;
-  const allowedKinds = mode === "fuel" ? ["fuel_station"] as PlaceKind[] : mode === "transport" ? TRANSPORT_KINDS : KINDS;
+  const allowedKinds = mode === "fuel" ? ["fuel_station"] as PlaceKind[] : mode === "parking" ? ["public_parking_lot"] as PlaceKind[] : mode === "transport" ? TRANSPORT_KINDS : KINDS;
   const [initial] = useState(() => initialMapCamera(embedded));
   const [kinds, setKinds] = useState<PlaceKind[]>(allowedKinds);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
@@ -748,7 +749,7 @@ function useTransportMapResults({
 }: {
   embedded: boolean; kindsKey: string; perKindLimit: number; viewport: Viewport; zoom: number; reload: number;
   sourcesKey: string; searchQuery: string; productsKey: string; filterQuery: string; view: "map" | "list";
-  mode: "all" | "transport" | "fuel"; isPublicFuel: boolean; load: typeof transportGet;
+  mode: MapMode; isPublicFuel: boolean; load: typeof transportGet;
 }) {
   const [loaded, setLoaded] = useState<Record<string, PlaceResponse>>({});
   const [knownSources, setKnownSources] = useState<string[]>([]);
@@ -1006,7 +1007,7 @@ function isFuelDetailTabStop(element: HTMLElement) {
 function MapSearchFilters({ filterSummary, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, toolbar, mode, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts }: Pick<ReturnType<typeof useTransportMap>, "query" | "selectedSources" | "products" | "kinds" | "allowedKinds" | "filtersExpanded" | "setFiltersExpanded" | "filterTrigger" | "setKinds" | "setSelected" | "controlId" | "queryInput" | "setQuery" | "setSelectedSources" | "sources" | "setProducts"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "filterSummary" | "toolbar" | "mode">) {
   return (<MapFilterPanel label={filterSummary ?? ([query, selectedSources.length ? `${selectedSources.length}개 출처` : "", products.map(fuelProductLabel).join("·"), kinds.length !== allowedKinds.length ? `${kinds.length}종류` : ""].filter(Boolean).join(" · ") || "지도 필터")} expanded={filtersExpanded} onExpandedChange={setFiltersExpanded} triggerRef={filterTrigger}>
     {toolbar ?? <MapFilterBar>
-      {mode !== "fuel" ? <MapKindFilter ariaLabel={mode === "transport" ? "교통 종류" : "장소 종류"} options={allowedKinds.map((kind) => ({ value: kind, label: placeKindLabel(kind), icon: <PlaceIcon kind={kind} /> }))} value={kinds} onToggle={(value) => { const kind = value as PlaceKind; setKinds((previous) => previous.includes(kind) ? previous.filter((entry) => entry !== kind) : [...previous, kind]); setSelected(null); }} /> : null}
+      {mode !== "fuel" && mode !== "parking" ? <MapKindFilter ariaLabel={mode === "transport" ? "교통 종류" : "장소 종류"} options={allowedKinds.map((kind) => ({ value: kind, label: placeKindLabel(kind), icon: <PlaceIcon kind={kind} /> }))} value={kinds} onToggle={(value) => { const kind = value as PlaceKind; setKinds((previous) => previous.includes(kind) ? previous.filter((entry) => entry !== kind) : [...previous, kind]); setSelected(null); }} /> : null}
       <MapFilterField htmlFor={`${controlId}-query`} label="장소 검색"><Input ref={queryInput} id={`${controlId}-query`} type="search" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }} placeholder="이름·주소·브랜드·노선" /></MapFilterField>
       <MapFilterField htmlFor={`${controlId}-source`} label="데이터 출처"><FilterCombobox compact id={`${controlId}-source`} value={selectedSources} onChange={(values) => { setSelectedSources(values); setSelected(null); }} placeholder="모든 출처" options={sources.map((value) => ({ value, label: collectionSourceLabel(value) }))} /></MapFilterField>
       {kinds.includes("fuel_station") ? <MapFilterField htmlFor={`${controlId}-product`} label="표시 유종"><FilterCombobox compact id={`${controlId}-product`} value={products} onChange={(values) => { setProducts(values); setSelected(null); }} placeholder="전체 유종" options={FUEL_PRODUCTS.map((value) => ({ value, label: fuelProductLabel(value) }))} /></MapFilterField> : null}

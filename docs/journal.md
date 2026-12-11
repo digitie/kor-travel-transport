@@ -1,3 +1,11 @@
+## 2026-12-11 — 일반 주차장 지도를 화면 범위 조회로(`claude/parking-map-viewport`)
+
+- 관리 화면 일반 주차장 지도에 대구만 보였다. 저장 데이터는 전국 19,697곳(최신 세대)인데, 화면이 목록 API 첫 페이지(ID 순 100곳)를
+  지도에 찍었고 그 100곳이 대구였다. 목록의 "100곳 더 불러오기"를 눌러야 다른 지역이 조금씩 늘었다.
+- 검색어·선택이 없는 첫 지도는 `TransportMap`의 새 `mode="parking"`(종류 `public_parking_lot` 하나)으로 `/transport/features/places`
+  화면 범위 조회를 쓴다(운영 확인: 서울 도심 범위 276곳, 0.7초). 검색 결과·목록에서 고른 주차장은 기존처럼 불러온 목록을 지도에 표시한다.
+  검색창·수집 미완 안내는 첫 지도에도 그대로 둔다.
+
 ## 2026-12-10 — 관리 화면 전체 다듬기(`claude/admin-ui-polish`, PR #363)
 
 - 관리 화면 공통 시각 규칙을 `app/admin-polish.css`(utilities 다음 `admin` 레이어 + 레이어 밖 도메인 규칙)로 모으고 셸 루트 `.ktt-admin` 아래에만 건다. 관리 화면의 대화상자·팝오버(portal)는 `body:has(.ktt-admin)`로 같은 규칙을 받는다. 공개 유가 화면·`/public`·parking-radar 화면은 바뀌지 않는다.
