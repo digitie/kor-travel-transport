@@ -62,6 +62,17 @@ def test_stdlib_compile_uses_final_image_interpreter_after_installs():
     assert dockerfile.index(step) < dockerfile.index('ENTRYPOINT ["/entrypoint.sh"]')
 
 
+def test_app_sources_are_byte_compiled_after_the_final_copy():
+    """run worker·step 프로세스가 기동마다 앱 소스를 다시 컴파일하지 않게 한다(PYTHONDONTWRITEBYTECODE=1 이미지)."""
+    dockerfile = (BACKEND_ROOT / "Dockerfile").read_text()
+    step = "RUN python -I -m compileall -q -j 0 --invalidation-mode checked-hash /app/app"
+    assert dockerfile.count(step) == 1
+    assert "ENV PYTHONDONTWRITEBYTECODE=1" in dockerfile
+    assert dockerfile.index("COPY backend /app") < dockerfile.index(step)
+    assert dockerfile.index("COPY --from=fuel-mcp-ui /ui/backend/app/fuel_widget/index.html /app/app/") < dockerfile.index(step)
+    assert dockerfile.index(step) < dockerfile.index('ENTRYPOINT ["/entrypoint.sh"]')
+
+
 def test_installed_common_has_pinned_cli_modules():
     declarations = tomllib.loads((BACKEND_ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
     common = [value for value in declarations if value.startswith("kor-travel-common")]
