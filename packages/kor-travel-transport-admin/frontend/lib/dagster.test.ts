@@ -11,7 +11,7 @@ test("서버가 정제한 단계 진단은 일반 RunFailure 요약에 덮이지
 });
 
 test("job 실행 상한 태그가 오래 걸리는 정상 작업의 오탐을 막는다", () => {
-  const run = { runId: "run", jobName: "airport_collection_job", status: "STARTED", startTime: 0, endTime: null,
+  const run = { runId: "run", jobName: "realtime_collection_job", status: "STARTED", startTime: 0, endTime: null,
     tags: [{ key: "dagster/max_runtime", value: "14400" }] };
   expect(runStalled(run, 3600_000)).toBe(false);
   expect(runStalled(run, 14400_000)).toBe(true);
@@ -80,7 +80,7 @@ test("실패3개가 있어도 초기 overview는 한 번만 조회한다", async
     return Response.json(request.operationName === "TransportDagsterOverview" ? { data: {
       repositoryOrError: { __typename: "Repository", schedules: [] },
       runsOrError: { __typename: "Runs", results: Array.from({ length: 3 }, (_, index) => ({
-        runId: "00000000-0000-0000-0000-" + String(index).padStart(12, "0"), status: "FAILURE", jobName: "airport_collection_job", startTime: 1, endTime: 2,
+        runId: "00000000-0000-0000-0000-" + String(index).padStart(12, "0"), status: "FAILURE", jobName: "realtime_collection_job", startTime: 1, endTime: 2,
       })) }, activeRuns: { __typename: "Runs", results: [] },
     } } : { data: { runsOrError: { __typename: "Runs", results: [{ eventConnection: {
       events: [{ __typename: "RunFailureEvent", message: "detail" }], hasMore: false,

@@ -630,11 +630,11 @@ async def test_five_minute_triggers_match_what_ops_and_services_store(monkeypatc
 
         def run_jobs():
             with DagsterInstance.ephemeral() as instance:
-                for job in (dagster_definitions.airport_collection_job, dagster_definitions.highway_collection_job):
-                    assert job.execute_in_process(instance=instance).success
+                # 두 원천이 한 run에서 고속도로 → 공항 순서로 실행된다.
+                assert dagster_definitions.realtime_collection_job.execute_in_process(instance=instance).success
 
         await asyncio.to_thread(run_jobs)
-        (airport_trigger, _), (highway_trigger, scope) = captured
+        (highway_trigger, scope), (airport_trigger, _) = captured
         assert scope == "highway"
 
         disabled = test_settings.model_copy(update={"transport_collection_enabled": False})
@@ -688,17 +688,18 @@ def test_stopped_schedules_reads_only_this_location_and_needs_every_state_stoppe
         assert dagster_definitions._stopped_schedules(instance) == set()
     with DagsterInstance.local_temp() as instance:
         assert dagster_definitions._stopped_schedules(instance) == set()
-        _set_schedule_state(instance, "airport_collection_job_schedule", "STOPPED")
-        _set_schedule_state(instance, "highway_collection_job_schedule", "STOPPED", location="other-tenant")
-        assert dagster_definitions._stopped_schedules(instance) == {"airport_collection_job_schedule"}
+        _set_schedule_state(instance, "realtime_collection_job_schedule", "STOPPED")
+        _set_schedule_state(instance, "fuel_collection_job_schedule", "STOPPED", location="other-tenant")
+        assert dagster_definitions._stopped_schedules(instance) == {"realtime_collection_job_schedule"}
         # 같은 이름의 다른 상태가 RUNNING이면 멈춘 것으로 보지 않는다(애매하면 경보 쪽).
-        _set_schedule_state(instance, "airport_collection_job_schedule", "RUNNING", repository_name="old_repo")
+        _set_schedule_state(instance, "realtime_collection_job_schedule", "RUNNING", repository_name="old_repo")
         assert dagster_definitions._stopped_schedules(instance) == set()
 
 
 @pytest.mark.parametrize(("stopped", "alerts"), [
-    (("airport_collection_job_schedule", "highway_collection_job_schedule"), 0),
-    (("airport_collection_job_schedule",), 1),  # 고속도로는 여전히 예약 중인데 멈췄다
+    (("realtime_collection_job_schedule",), 0),
+    ((), 1),  # 여전히 예약 중인데 멈췄다
+    (("fuel_collection_job_schedule",), 1),  # 다른 schedule이 멈춘 것은 5분 수집 정체와 무관하다
 ])
 async def test_stopped_schedule_is_not_a_stall_but_running_one_still_alerts(
     test_settings, sensor_env, stopped, alerts,

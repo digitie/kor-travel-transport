@@ -62,7 +62,7 @@ def test_archive_job_tags_priority_zero_bounded_runtime_and_airport_serializatio
     assert runtime == module.job_max_runtime_seconds("parking_statistics_archive_job") == 900
     # 공항 수집과 같은 run group(상한 1) — Dagster가 직렬화한다. 시간 예산은 공항 5분 주기 안이다.
     assert tags["kortraveltransport/run_group"] == "parking"
-    assert module.definitions.get_job_def("airport_collection_job").tags["kortraveltransport/run_group"] == "parking"
+    assert module.definitions.get_job_def("realtime_collection_job").tags["kortraveltransport/run_group"] == "parking"
     assert module.PARKING_ARCHIVE_SCHEDULED_TIME_BUDGET_SECONDS < 300 < runtime
 
 

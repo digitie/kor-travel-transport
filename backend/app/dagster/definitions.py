@@ -20,7 +20,7 @@ from .address_refresh import address_refresh_job, address_refresh_sensor
 
 from dagster import (
     Backoff, DagsterExecutionInterruptedError, DefaultScheduleStatus, Definitions, Failure, Field, Jitter, RetryPolicy,
-    multiprocess_executor, job, op,
+    job, op,
 )
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -30,6 +30,7 @@ from kortravelcommon.dagster import RecoveryPolicy, coalescing_schedule, infrast
 from kortravelcommon.scheduling import staggered_cron
 
 from app.dagster import recovery
+from app.dagster.runtime import SINGLE_PROCESS_EXECUTOR, consolidated_job, escalate_run_tag, executor_for
 from app.dagster.recovery import (
     AIRPORT_TRIGGER, OWNER, OWNER_LEASE, RECOVERY_BUDGET_SECONDS, CollectionLeaseLost, FuelFreshnessAlerts,
     FuelFreshnessReport, ScanPosition, collection_owner, ensure_collection_owner_active, format_stall_alert,
@@ -77,29 +78,47 @@ MAX_RUNTIME_SECONDS = 14400
 #: 주기가 짧은 job의 실행 상한(초). coalescing schedule은 같은 job이 QUEUED·STARTED인 동안 tick을 버리므로,
 #: 5분 job에 4시간 상한을 두면 걸린 run 하나가 최대 4시간(48 tick) 수집을 막는다(2026-11-23 수집 감사 §2.5 P1 #9).
 #: 주기의 몇 배로 정하되 정상 최악 경로를 덮는다.
-#: - 공항(5분): KAC·IIAC 전체 집합(원천별 재확인 1회, 최대 20쪽, 요청 15초·SDK 재시도)·일일 요금·파생 분석 캐시에 이어
-#:   같은 run의 기준정보 본문 준비 step까지 한 상한을 나눠 쓴다. 느리지만 끝나는 상류(예전 15~20분)를 끊지 않게 6주기 = 1,800초.
-#: - 고속도로(5분): 최초 조회 2x120초 + 빈/급감 재확인 2x120초 + 저장(운영 표본 175초+)과 claim 예약(1,140초). 4주기 = 1,200초.
-#: op 안의 cancellation deadline은 run **시작** 기준 남은 예산으로 잰다(`_run_deadline_seconds`) — step이 여럿이거나 step 기동이
-#: 늦어도 run monitoring보다 먼저 끝나 실패를 직접 기록한다.
+#: - 5분 실시간 수집(`realtime_collection_job`, 고속도로 → 공항 → 기준정보 본문 준비가 한 프로세스에서 직렬): 2,160초(7.2주기).
+#:   op마다 따로 상한을 둔다(`OP_MAX_RUNTIME_SECONDS`, op 시작부터 잰다). 그래도 run 시작부터 잰 남은 예산을 넘지 않는다.
+#:   run 상한은 두 op의 실제 deadline(상한 − 60초) 합 + step 기동 여유 120초 + 여유 60초다 — 어느 op도 앞 op 때문에 deadline이
+#:   깎이지 않는다(`test_realtime_ops_never_squeeze_each_other`).
+#:   - 고속도로(먼저): 최초 조회 2x120초 + 빈/급감 재확인 2x120초 + 저장(운영 표본 175초+)과 claim 예약(1,140초). 1,200초.
+#:     실측 p50 100초·p90 160초·최대 261초. 먼저 돌므로 deadline(1,140초)이 claim 예약 창과 같다 — 시간 초과로 끝나도 예약이
+#:     deadline 뒤까지 남지 않는다(공항 뒤에 돌면 깎인 deadline에 끊겨 예약이 최대 19분 남았다, 2026-12-11 적대 리뷰 P1).
+#:   - 공항: KAC·IIAC 전체 집합(원천별 재확인 1회, 최대 20쪽, 요청 15초·SDK 재시도)·일일 요금·파생 분석 캐시. 900초.
+#:     2026-12-11 odroid 24시간 실측 p50 83초·p90 132초·최대 644초. 예전 단독 job의 1,800초는 다음 5분 tick을 고속도로까지 함께
+#:     6주기 막으므로 줄였다.
+#: op 안의 cancellation deadline은 run **시작** 기준 남은 예산과 op 상한 중 작은 값이다(`_run_deadline_seconds`) — step이
+#: 여럿이어도 run monitoring보다 먼저 끝나 실패를 직접 기록한다.
 #: - 기준정보 파생 본문 준비: 180초(기존 값).
 #: 그 밖의 job은 주기가 4시간 이상이거나(유가 브라우저 수집 3.5시간 포함) 이어 하기 backfill이라 `MAX_RUNTIME_SECONDS`를 둔다.
 #: - 주차 통계 보관: provider 호출 없는 DB 작업. 정기 실행은 새 배치를 `PARKING_ARCHIVE_SCHEDULED_TIME_BUDGET_SECONDS`(240초)
 #:   안에서만 시작한다. 배치 하나가 예상보다 길어도 공항 수집(같은 run group)을 오래 막지 않게 기본 900초에서 끊는다. 긴 수동
 #:   backfill은 실행할 때 `dagster/max_runtime` 태그를 늘린다 — op가 run 기록의 태그로 배치 시한을 잰다(`_archive_remaining_runtime`).
+#: 5분 실시간 수집 job(공항 주차·요금 + 고속도로 소통·돌발). 사슬 구성은 `realtime_collection_job` 정의.
+REALTIME_COLLECTION_JOB = "realtime_collection_job"
+#: 5분 실시간 수집의 schedule 위상(분). `staggered_cron(5, 1)` = 매시 1·6·11…분.
+REALTIME_PHASE_MINUTES = 1
+#: 5분 실시간 수집과 그 표를 건드리는 DB 유지 job(주차 통계 보관·고속도로 분할 정리)이 함께 쓰는 run group. 공용 instance
+#: (Manager `config/dagster-shared/dagster.yaml`)에 `kortraveltransport/run_group=parking` 상한 1이 이미 있어 그 값을 쓴다 —
+#: 새 값을 쓰면 Manager 설정이 바뀌기 전까지 상한이 없다. 옛 `highway` group은 더 쓰지 않는다.
+REALTIME_RUN_GROUP = "parking"
 JOB_MAX_RUNTIME_SECONDS = {
-    "airport_collection_job": 1800,
-    "highway_collection_job": 1200,
+    REALTIME_COLLECTION_JOB: 2160,
     "reference_export_prepare_job": 180,
     "parking_statistics_archive_job": 900,
     "highway_retention_job": 900,
+}
+#: 한 run에 수집 op가 여럿인 job의 op별 상한(초, op 시작부터). 근거는 위 `JOB_MAX_RUNTIME_SECONDS` 주석.
+OP_MAX_RUNTIME_SECONDS = {
+    "collect_airport_parking": 900,
+    "collect_highway_transport": 1200,
 }
 #: `dagster/priority`(클수록 큐에서 먼저 시작). 공용 run 큐(odroid `max_concurrent_runs` 5, location 상한)가 찰 때 사용자에게
 #: 바로 보이는 실시간 현황(공항 주차·고속도로 소통)을 먼저 띄운다. 이 태그는 공용 instance 전체의 큐 순서라 다른 테넌트(기본 0)와도
 #: 비교된다 — 음수는 두지 않아 transport의 backfill이 다른 테넌트 뒤로 굶지 않게 하고, 나머지는 기본 0이다.
 JOB_PRIORITIES = {
-    "airport_collection_job": 10,
-    "highway_collection_job": 10,
+    REALTIME_COLLECTION_JOB: 10,
     "fuel_collection_job": 5,
     "rest_area_fuel_price_collection_job": 5,
     "reference_export_prepare_job": 5,
@@ -109,8 +128,7 @@ JOB_PRIORITIES = {
     "highway_retention_job": 0,
 }
 #: 인프라 재시도(프로세스·launcher 장애)를 허용하는 멱등 job.
-IDEMPOTENT_JOBS = frozenset({"airport_collection_job", "highway_collection_job", "rest_area_reference_collection_job",
-                             "rest_area_food_collection_job"})
+IDEMPOTENT_JOBS = frozenset({REALTIME_COLLECTION_JOB, "rest_area_reference_collection_job", "rest_area_food_collection_job"})
 
 #: 관리자 "재시도"(admin console `retry`)가 새 run에 다는 태그. 값은 재시도한 원래 run ID다.
 ADMIN_RETRY_TAG = "kortravel/admin-retry-of"
@@ -129,25 +147,11 @@ AUTO_RETRY_ERROR_CODES = frozenset({"OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RE
 
 
 def _record_collection_outcome(context, outcome: str) -> None:
-    """자기 실행의 관측 태그만 상향한다. 부가 기록 장애로 수집을 실패시키지 않는다."""
-    ranks = {"success": 0, "deferred": 1, "partial": 2}
+    """자기 실행의 관측 태그만 상향한다(한 run의 여러 수집 op 중 가장 나쁜 결과). 부가 기록 장애로 수집을 실패시키지 않는다."""
     if outcome not in {"partial", "deferred"}:
         return
-    try:
-        instance = getattr(context, "instance", None)
-        run_id = getattr(context, "run_id", None)
-        if instance is None or not run_id:
-            return
-        run = instance.get_run_by_id(run_id)
-        if run is None:
-            return
-        previous = (getattr(run, "tags", None) or {}).get("kortravel/collection-outcome")
-        if previous in ranks and ranks[previous] >= ranks[outcome]:
-            return
-        instance.add_run_tags(run_id, {"kortravel/collection-outcome": outcome})
-    except Exception:
-        with contextlib.suppress(Exception):
-            context.log.warning("COLLECTION_OUTCOME_TAG_DEFERRED")
+    escalate_run_tag(context, "kortravel/collection-outcome", outcome, {"success": 0, "deferred": 1, "partial": 2},
+                     deferred_warning="COLLECTION_OUTCOME_TAG_DEFERRED")
 
 
 #: 필드 채움률 degraded 실행에 다는 태그(값 `degraded`). 수집 결과(SUCCESS)와 `kortravel/collection-outcome`은 바꾸지 않는다 —
@@ -551,6 +555,7 @@ def collect_airport_parking(context) -> dict[str, Any]:
         settings = _settings()
         result = asyncio.run(_run_with_session(
             settings, functools.partial(_collect_airport_with_analytics, settings=settings), trigger=AIRPORT_TRIGGER,
+            max_runtime_seconds=OP_MAX_RUNTIME_SECONDS["collect_airport_parking"],
         ))
         cache_failed = "analytics_cache_error" in result
         cache_metadata = {"analytics_cache_error": result["analytics_cache_error"]} if cache_failed else {}
@@ -622,13 +627,15 @@ def collect_airport_parking(context) -> dict[str, Any]:
 
 async def _collect_transport_in_one_loop(
     settings: Settings, scope: CollectionScope, *, retry_failed_fuel: bool = False,
-    scheduled_at: datetime | None = None,
+    scheduled_at: datetime | None = None, max_runtime_seconds: int | None = None,
 ) -> dict[str, Any]:
-    """HTTP client의 생성·수집·종료를 하나의 event loop에서 끝낸다."""
+    """HTTP client의 생성·수집·종료를 하나의 event loop에서 끝낸다. `max_runtime_seconds`는 op별 상한(없으면 run 상한만)."""
     service = TransportCollectionService(settings)
     extra: dict[str, Any] = {"retry_failed_fuel": True} if retry_failed_fuel else {}
     if scheduled_at is not None:
         extra["scheduled_at"] = scheduled_at
+    if max_runtime_seconds is not None:
+        extra["max_runtime_seconds"] = max_runtime_seconds
     try:
         # highway의 trigger(`dagster_highway`)는 회수 sensor의 신선도 판정이 본다(`recovery.HIGHWAY_TRIGGER`).
         # deadline은 run의 실제 `dagster/max_runtime` 태그와 시작 시각으로 잰다(`_run_deadline_seconds`).
@@ -875,10 +882,11 @@ def _scheduled_execution_time(context: Any) -> datetime | None:
 
 def _collect_transport(
     scope: CollectionScope, *, retry_failed_fuel: bool = False, retry_budget: Callable[[], bool] | None = None,
-    scheduled_at: datetime | None = None,
+    scheduled_at: datetime | None = None, max_runtime_seconds: int | None = None,
 ) -> dict[str, Any]:
     result = asyncio.run(_collect_transport_in_one_loop(
         _settings(), scope, retry_failed_fuel=retry_failed_fuel, scheduled_at=scheduled_at,
+        max_runtime_seconds=max_runtime_seconds,
     ))
     # 성공분·실패 상태를 커밋하고 provider를 닫은 뒤 Dagster에도 실패를 전달한다.
     # 원인은 가린 한 줄로 설명에 싣는다(다음 진단이 DB를 보지 않아도 되게). 기존 호출 유예를 자동 재시도로
@@ -919,7 +927,8 @@ HIGHWAY_PROGRESS_LOGGERS = ("app.services.transport_collection",)
 def collect_highway_transport(context) -> dict[str, Any]:
     # 소통 저장 단계 시간 한 줄과 통계 재대조 지연 경고(가린 원인)를 Dagster event log로 넘긴다.
     with collection_owner(context.run_id, context.instance), _forward_progress_logs(context, HIGHWAY_PROGRESS_LOGGERS):
-        result = _collect_transport("highway", scheduled_at=_scheduled_execution_time(context))
+        result = _collect_transport("highway", scheduled_at=_scheduled_execution_time(context),
+                                    max_runtime_seconds=OP_MAX_RUNTIME_SECONDS["collect_highway_transport"])
         metadata = _collection_output_metadata(result, "highway")
         context.add_output_metadata(metadata)
         _record_collection_outcome(context, metadata["collection_outcome"])
@@ -1372,7 +1381,7 @@ def collect_public_parking_reference(context) -> dict[str, Any]:
         return _emit_field_completeness(context, result)
 
 
-@job(tags=_job_tags("reference", "public_parking_reference_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "public_parking_reference_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def public_parking_reference_job() -> None:
     collect_public_parking_reference()
 
@@ -1411,27 +1420,28 @@ def collect_rest_area_food(context) -> dict[str, Any]:
         return result
 
 
-@job(tags=_job_tags("reference", "rest_area_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "rest_area_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def rest_area_reference_collection_job() -> None:
     collect_rest_area_reference()
 
 
-@job(tags=_job_tags("reference", "rest_area_food_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "rest_area_food_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def rest_area_food_collection_job() -> None:
     collect_rest_area_food()
 
 
-@job(tags=_job_tags("reference", "rest_area_fuel_price_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+# 재시도 대기(60초 지수)가 있어 multiprocess executor다(`runtime.RETRY_WAIT_EXECUTOR` — 대기 중 종료 요청을 바로 처리한다).
+@job(tags=_job_tags("reference", "rest_area_fuel_price_collection_job"), executor_def=executor_for(collect_rest_area_fuel_prices))
 def rest_area_fuel_price_collection_job() -> None:
     collect_rest_area_fuel_prices()
 
 
-@job(tags=_job_tags("reference", "kric_timetable_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "kric_timetable_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def kric_timetable_collection_job() -> None:
     collect_kric_timetable()
 
 
-@job(tags=_job_tags("reference", "general_rail_timetable_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "general_rail_timetable_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def general_rail_timetable_collection_job() -> None:
     collect_general_rail_timetable()
 
@@ -1577,14 +1587,9 @@ def report_reference_prepare(context, result: dict[str, Any], *, dedicated: bool
     return metadata
 
 
-@job(tags=_job_tags("reference", "reference_export_prepare_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "reference_export_prepare_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def reference_export_prepare_job() -> None:
     prepare_reference_exports()
-
-
-@job(tags=_job_tags("parking", "airport_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
-def airport_collection_job() -> None:
-    prepare_reference_exports(collect_airport_parking())
 
 
 #: 주차 통계 보관 적재의 정기 실행(소유자 결정 2026-11-24: **적재만** 자동, 정리·원본 삭제는 수동 유지 —
@@ -1751,19 +1756,33 @@ def archive_airport_parking_statistics(context) -> dict[str, Any]:
     return {**result, **totals}
 
 
-# 공항 수집과 같은 run group(`parking`, 상한 1)이다 — Dagster가 둘을 직렬화하고, DB는 같은 advisory lease가 지킨다.
-@job(tags=_job_tags("parking", "parking_statistics_archive_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+# 5분 실시간 수집과 같은 run group(`REALTIME_RUN_GROUP`, 상한 1)이다 — Dagster가 둘을 직렬화하고, DB는 같은 advisory lease가 지킨다.
+@job(tags=_job_tags(REALTIME_RUN_GROUP, "parking_statistics_archive_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def parking_statistics_archive_job() -> None:
     archive_airport_parking_statistics()
 
 
-@job(tags=_job_tags("highway", "highway_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
-def highway_collection_job() -> None:
-    collect_highway_transport()
+#: 5분 실시간 수집(공항 주차·요금 + 고속도로 소통·돌발)을 run 하나·프로세스 하나로 실행한다(2026-12-11, DAGSTER-RUN-OVERHEAD).
+#: 예전에는 job 둘(`airport_collection_job`·`highway_collection_job`)이 각각 5분마다 run worker 하나 + step마다 자식 프로세스를 띄웠다
+#: (5분 수집만 하루 최대 1,440 프로세스). 두 사슬은 서로 입력을 주고받지 않아 한쪽 수집이 실패해도 다른 쪽은 실행되고, 원천별
+#: 결과는 지금처럼 collection_runs의 trigger(`dagster_airport`·`transport_dagster_highway`)와 op metadata에 따로 남는다.
+#: 격리는 **예외**에 대해서다. 한 프로세스에서 직렬이라 한쪽이 느리면 다음 tick이 두 원천 모두 밀리고(coalescing), run worker가
+#: 죽으면(OOM 등) 두 원천 모두 그 tick을 잃는다(infra 재시도 1회).
+#: 실행 순서: 고속도로 수집 → 공항 수집 → 공항 뒤 기준정보 본문 준비(`runtime.consolidated_job`). 고속도로가 먼저인 이유는 위
+#: `JOB_MAX_RUNTIME_SECONDS` 주석(claim 예약 창과 deadline). 두 수집 시간의 합이 5분을 넘으면 coalescing schedule이 다음 tick을 합친다.
+realtime_collection_job = consolidated_job(
+    name=REALTIME_COLLECTION_JOB,
+    chains=[(collect_highway_transport,), (collect_airport_parking, prepare_reference_exports)],
+    tags=_job_tags(REALTIME_RUN_GROUP, REALTIME_COLLECTION_JOB),
+    description="5분 실시간 수집: 고속도로 소통·돌발과 공항 주차·요금(→ 기준정보 본문 준비). 사슬끼리 독립(예외 격리, 시간은 직렬).",
+)
+#: 실시간 수집 job의 원천별 op 묶음. 한 원천만 수동으로 다시 돌리거나(Dagster launchpad op 선택) 시험에서 한쪽만 실행할 때 쓴다.
+REALTIME_AIRPORT_OPS = ("collect_airport_parking", "prepare_reference_exports")
+REALTIME_HIGHWAY_OPS = ("collect_highway_transport",)
 
 
 #: 고속도로 분할 유지·보존 정리(`app.services.highway_retention`). 매일 04:20 KST: 새벽 기준정보 job 사이 한가한 시각이다.
-#: 고속도로 수집과 같은 run group(`highway`, 상한 1)이라 분할 DDL이 수집 INSERT와 겹치지 않는다. 그동안 5분 수집 tick은 대기열에서
+#: 5분 실시간 수집과 같은 run group(`REALTIME_RUN_GROUP`, 상한 1)이라 분할 DDL이 수집 INSERT와 겹치지 않는다. 그동안 5분 수집 tick은 대기열에서
 #: 기다린다 — 평소 수 초(하루 분할 하나 떼기·만들기, 돌발·원본 응답 수천 행), 원본 행 삭제는 예산 안에서만 한다.
 HIGHWAY_RETENTION_SCHEDULE_CRON = "20 4 * * *"
 HIGHWAY_RETENTION_BUDGET_SECONDS = 240
@@ -1800,27 +1819,28 @@ def prune_highway_traffic_history(context) -> dict[str, Any]:
     return result
 
 
-@job(tags=_job_tags("highway", "highway_retention_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags(REALTIME_RUN_GROUP, "highway_retention_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def highway_retention_job() -> None:
     prune_highway_traffic_history()
 
 
-@job(tags=_job_tags("fuel", "fuel_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+# 재시도 대기(300초 지수)가 있어 multiprocess executor다(`runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
+@job(tags=_job_tags("fuel", "fuel_collection_job"), executor_def=executor_for(collect_fuel_transport))
 def fuel_collection_job() -> None:
     collect_fuel_transport()
 
 
-@job(tags=_job_tags("reference", "rail_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "rail_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def rail_reference_collection_job() -> None:
     prepare_reference_exports(collect_rail_reference(), collect_general_rail_reference())
 
 
-@job(tags=_job_tags("reference", "maritime_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "maritime_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def maritime_reference_collection_job() -> None:
     prepare_reference_exports(enrich_new_reference_locations(collect_maritime_reference()))
 
 
-@job(tags=_job_tags("reference", "ferry_timetable_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "ferry_timetable_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def ferry_timetable_collection_job() -> None:
     collect_ferry_timetable()
 
@@ -1852,22 +1872,22 @@ def collect_vadahub_reference(context) -> dict[str, Any]:
         return result
 
 
-@job(tags=_job_tags("reference", "vadahub_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "vadahub_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def vadahub_reference_collection_job() -> None:
     collect_vadahub_reference()
 
 
-@job(tags=_job_tags("reference", "bus_reference_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "bus_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def bus_reference_collection_job() -> None:
     prepare_reference_exports(enrich_new_reference_locations(collect_bus_reference()))
 
 
-@job(tags=_job_tags("reference", "place_location_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "place_location_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def place_location_collection_job() -> None:
     prepare_reference_exports(collect_place_locations())
 
 
-@job(tags=_job_tags("reference", "kakao_place_location_collection_job"), executor_def=multiprocess_executor.configured({"max_concurrent": 1}))
+@job(tags=_job_tags("reference", "kakao_place_location_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
 def kakao_place_location_collection_job() -> None:
     prepare_reference_exports(collect_kakao_place_locations())
 
@@ -1876,11 +1896,8 @@ def kakao_place_location_collection_job() -> None:
 _RECOVERY_POSITION = ScanPosition()
 
 
-#: 5분 수집 trigger → 그 수집을 예약하는 schedule 이름(common `coalescing_schedule`은 `<job>_schedule`).
-_TRIGGER_SCHEDULES = {
-    recovery.FIVE_MINUTE_TRIGGERS[0]: f"{airport_collection_job.name}_schedule",
-    recovery.FIVE_MINUTE_TRIGGERS[1]: f"{highway_collection_job.name}_schedule",
-}
+#: 5분 수집 trigger → 그 수집을 예약하는 schedule 이름(common `coalescing_schedule`은 `<job>_schedule`). 두 원천이 한 job이다.
+_TRIGGER_SCHEDULES = {trigger: f"{realtime_collection_job.name}_schedule" for trigger in recovery.FIVE_MINUTE_TRIGGERS}
 _LOCATION_NAME = "kor-travel-transport"
 #: 유가 신선도 경보가 보는 원천의 정기 schedule. STOPPED면 그 원천은 경보에서 뺀다(`paused`).
 _FUEL_SCHEDULES = {
@@ -2036,15 +2053,13 @@ definitions = Definitions(
             # 재시도 run의 태그는 이 정책이 덮는다(common `infrastructure_retry_sensor`). job과 같은 상한을 쓴다.
             policy=_recovery_policy(retry_job.name),
         )
-        for retry_job in (airport_collection_job, highway_collection_job, rest_area_reference_collection_job,
-                          rest_area_food_collection_job)
+        for retry_job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
     ]],
     jobs=[
         public_parking_reference_job,
         address_refresh_job,
-        airport_collection_job,
+        realtime_collection_job,
         parking_statistics_archive_job,
-        highway_collection_job,
         highway_retention_job,
         fuel_collection_job,
         rail_reference_collection_job,
@@ -2063,8 +2078,7 @@ definitions = Definitions(
     ],
     schedules=[
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=public_parking_reference_job, cron_schedule="45 4 4 * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=airport_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=1), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=highway_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=3), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=realtime_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=REALTIME_PHASE_MINUTES), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=fuel_collection_job, cron_schedule="0 */8 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
         # 고속도로 분할 유지·보존 정리. 시각·run group 근거는 `HIGHWAY_RETENTION_*` 주석.
         coalescing_schedule(project="transport", location_name="kor-travel-transport", job=highway_retention_job,

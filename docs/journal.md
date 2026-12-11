@@ -1,3 +1,27 @@
+## 2026-12-11 — Dagster run당 프로세스 줄이기·5분 수집 통합(`claude/dagster-run-overhead`)
+
+- odroid CPU 기아(부하 평균 53~97). 운영 event log 실측: transport run 하나의 고정비(프로세스 기동 p50 약 26초 + RunStart → 첫 step p50
+  약 48초)가 수집 시간(공항 p50 83초·고속도로 100초)과 맞먹었다. `multiprocess_executor`가 step마다 자식 프로세스(RSS 140~230MB, code
+  location 재import)를 더 띄워 24시간 프로세스가 962개(run 396)였고, 5분 job 둘이 그 91%였다. 5분 tick의 35~42%는 앞 run이 안 끝나
+  coalescing으로 버려졌다. 숫자·선택지 평가는 [보고서](reports/2026-12-11-dagster-run-overhead.md).
+- 모든 transport job을 `in_process` executor로(run 하나 = 프로세스 하나). `airport_collection_job`·`highway_collection_job`을
+  `realtime_collection_job` 하나로 합쳤다 — 사슬 둘(공항 → 기준정보 본문 준비, 고속도로)이 독립이라 한쪽 실패가 다른 쪽을 막지 않고,
+  원천별 상태는 지금처럼 `collection_runs` trigger로 남는다. 실행 순서는 고속도로 → 공항 → 본문 준비. op별 상한(고속도로 1,200·공항
+  900초)과 run 상한 2,160초. run group은 공용 instance에 상한이 이미 있는 `parking`(주차 통계 보관·고속도로 분할 정리와 공유).
+- 적대 리뷰 반영(2명, P0 없음): (P1) Manager plane-watchdog `analytics_refresh_lag`가 옛 job 이름을 보고 있었다 — 짝 PR
+  kor-travel-docker-manager#682(`highway` run group 상한 제거 포함), 배포 순서는 보고서 §5. (P1) 공항 뒤에 돌던 고속도로의 deadline이
+  공항 시간만큼 깎여 끊기면 claim 예약(1,140초)이 최대 19분 남았다 → 고속도로를 먼저, 공항 상한 900초, run 상한은 두 op 상한 합 +
+  여유라 서로 깎지 않는다(시험). (P2) in-process의 재시도 대기는 막힌 sleep이라 유가 두 job은 multiprocess로 둔다. 순서 시험의 op 이름을
+  이름 순서와 반대로, in-process run worker 장애의 infra 재시도 시험, 별칭 충돌·`job_kwargs` 전달, 옛 job 라벨·옛 job 재시도 안내,
+  보고서의 격리 범위(예외만)·288 run 상한 표기·stale 문서를 고쳤다.
+- 이미지가 앱 소스(`/app/app`, `.pyc` 0개)를 빌드에서 `compileall --invalidation-mode checked-hash`로 미리 컴파일한다 — 프로세스마다
+  하던 앱 모듈 재컴파일을 없앤다(2026-11-24 RT-14). transport에는 Prometheus multiprocess 수집기가 없다(weather의 주 원인과 다름).
+- 일반 도구는 `app/dagster/runtime.py`(`SINGLE_PROCESS_EXECUTOR`·`single_process_job`·`consolidated_job`·`escalate_run_tag`)로
+  분리했다 — transport를 모르며 kortravelcommon 이관 후보다.
+- 기각: op 본문 지연 import(5분 수집에 필요한 모듈만 import해도 CPU 5% 감소), Dagster 밖 장기 수집 프로세스(회수·재시도·이력이
+  Dagster run에 기댄다).
+- 기대: 5분 수집 프로세스 하루 1,440(정상 cadence) → 288, transport 전체 962 → 약 327. 배포 뒤 하루 run 수·run 시간·부하 평균을 본다.
+
 ## 2026-12-11 — 일반 주차장 지도를 화면 범위 조회로(`claude/parking-map-viewport`)
 
 - 관리 화면 일반 주차장 지도에 대구만 보였다. 저장 데이터는 전국 19,697곳(최신 세대)인데, 화면이 목록 API 첫 페이지(ID 순 100곳)를

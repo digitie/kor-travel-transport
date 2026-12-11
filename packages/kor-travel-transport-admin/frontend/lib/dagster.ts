@@ -3,7 +3,7 @@ import type { DagsterOperationRequest } from "./dagster-scope";
 export type DagsterRun ={ runId: string; status: string; jobName: string; startTime: number | null; endTime: number | null; tags?: { key: string; value: string }[]; errorMessage?: string | null };
 export type DagsterSchedule = { name: string; cronSchedule: string; pipelineName: string; scheduleState: { status: string } };
 export type DagsterOverview = { runs: DagsterRun[]; activeRuns?: DagsterRun[]; schedules: DagsterSchedule[]; checkedAt?: string; warning?: string };
-export const JOB_LABELS: Record<string, string> = { airport_collection_job: "공항 주차·요금", highway_collection_job: "고속도로 소통·돌발", fuel_collection_job: "주유소·유가", rail_reference_collection_job: "철도·도시철도 기준정보", maritime_reference_collection_job: "여객항구 기준정보", ferry_timetable_collection_job: "여객선 10일 시간표", bus_reference_collection_job: "고속·시외버스 터미널" };
+export const JOB_LABELS: Record<string, string> = { realtime_collection_job: "실시간 수집 (공항 주차·고속도로)", fuel_collection_job: "주유소·유가", rail_reference_collection_job: "철도·도시철도 기준정보", maritime_reference_collection_job: "여객항구 기준정보", ferry_timetable_collection_job: "여객선 10일 시간표", bus_reference_collection_job: "고속·시외버스 터미널" };
 export function statusLabel(value: string): string {
   const key = value.toLowerCase();
   if (key.startsWith("shared_job_")) return `공동 작업 ${statusLabel(key.slice(11))}`;
@@ -19,6 +19,18 @@ JOB_LABELS.rest_area_reference_collection_job = "휴게소 기준정보";
 JOB_LABELS.rest_area_fuel_price_collection_job = "휴게소 유가";
 JOB_LABELS.rest_area_food_collection_job = "휴게소 먹거리";
 JOB_LABELS.vadahub_reference_collection_job = "배편 항로·시설 기준자료";
+/** 코드에서 없어진 job → 그 일을 이어받은 job. 옛 실행 이력의 라벨과 재시도 안내에 쓴다(2026-12-11 5분 수집 통합). */
+export const RETIRED_JOBS: Record<string, string> = { airport_collection_job: "realtime_collection_job", highway_collection_job: "realtime_collection_job" };
+JOB_LABELS.airport_collection_job = "공항 주차·요금 (옛 작업)";
+JOB_LABELS.highway_collection_job = "고속도로 소통·돌발 (옛 작업)";
+/** 지금 코드에 없는 job의 실행을 재시도하려 할 때의 안내. */
+export function retiredJobMessage(job: string): string {
+  const next = RETIRED_JOBS[job];
+  const label = JOB_LABELS[job] ?? job;
+  return next
+    ? `${label}은 ${JOB_LABELS[next] ?? next}에 합쳐져 더 이상 없습니다. 작업 목록에서 ${JOB_LABELS[next] ?? next}을 새로 실행하세요.`
+    : `${label}은 지금 코드에 없는 작업이라 다시 실행할 수 없습니다. 작업 목록에서 새로 실행하세요.`;
+}
 export function jobBudgetSeconds(job: string) { return ["ferry_timetable_collection_job", "kric_timetable_collection_job"].includes(job) ? 4 * 3600 : job === "fuel_collection_job" ? 2 * 3600 + 600 : job.includes("reference") ? 3600 : 600; }
 export function scheduleDescription(cron: string) {
   const [minute, hour, day, month, weekday] = cron.split(" ");

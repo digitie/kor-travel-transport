@@ -23,9 +23,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
       if (url.pathname.endsWith("/transport/providers")) return route.fulfill({ json: {
         generated_at: "2026-11-24T09:30:00Z", ferry_window_start: "2026-11-24", ferry_window_end: "2026-12-03",
         ferry_expected_snapshots: 0, ferry_stored_snapshots: 0, items: [
-          item("kac_parking", "한국공항공사 주차", "airport_collection_job", "shared_job_partial_success", 1, 1),
-          item("krex_traffic_flow", "고속도로 소통", "highway_collection_job", "partial_success", 3, 3),
-          item("krex_traffic_incident", "고속도로 돌발", "highway_collection_job", "success", null, 3),
+          item("kac_parking", "한국공항공사 주차", "realtime_collection_job", "shared_job_partial_success", 1, 1),
+          item("krex_traffic_flow", "고속도로 소통", "realtime_collection_job", "partial_success", 3, 3),
+          item("krex_traffic_incident", "고속도로 돌발", "realtime_collection_job", "success", null, 3),
         ] } });
       if (url.pathname === "/api/address-refresh") return route.fulfill({ status: 503, json: {} });
       if (url.pathname === "/api/dagster/graphql") return route.fulfill({ json: { data: {

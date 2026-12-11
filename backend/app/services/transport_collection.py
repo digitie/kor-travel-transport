@@ -1721,7 +1721,7 @@ class TransportCollectionService:
     ) -> RepairOutcome | None:
         """최근 창보다 오래된 구간의 장기 어긋남 복구 한 조각(고속도로 실행 끝, 최근 창 재대조 뒤).
 
-        정기 고속도로 실행은 job별 동시 실행 1·run group(highway) 상한 1로 직렬화되므로, 같은 실행 안의 이 조각은 다른
+        정기 고속도로 실행은 job별 동시 실행 1(5분 실시간 수집 `realtime_collection_job`)·run group(parking) 상한 1로 직렬화되므로, 같은 실행 안의 이 조각은 다른
         통계 쓰기와 겹치지 않는다(겹치면 try-lock으로 양보). 낮은 우선순위라 최근 창 재대조가 실패·지연한 실행(DB 부하
         신호)이나 이미 오래 걸린 실행(`TRAFFIC_STATISTICS_REPAIR_SKIP_AFTER`)에서는 건너뛴다. 실패·양보는 원천·통계 결과를
         바꾸지 않고 다음 실행이 같은 구간부터 이어 한다. 지평이 0이거나 PostgreSQL이 아니면 None이다.

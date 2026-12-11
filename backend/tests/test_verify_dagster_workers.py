@@ -74,7 +74,7 @@ def test_app_running_run_requires_matching_active_dagster_run() -> None:
                 "startTime": (started - timedelta(seconds=20)).timestamp()}]
     assert verifier.orphaned_app_runs(app, dagster) == []
     assert verifier.orphaned_app_runs(app, []) == [17]
-    assert verifier.orphaned_app_runs(app, [{**dagster[0], "jobName": "highway_collection_job"}]) == [17]
+    assert verifier.orphaned_app_runs(app, [{**dagster[0], "jobName": "realtime_collection_job"}]) == [17]
     assert verifier.orphaned_app_runs(app, [{**dagster[0], "status": "CANCELING"}]) == [17]
     assert verifier.orphaned_app_runs(app, [{**dagster[0], "startTime":
                                             (started - timedelta(minutes=30)).timestamp()}]) == [17]

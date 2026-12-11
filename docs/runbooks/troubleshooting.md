@@ -260,7 +260,7 @@ Historical ODROID 권장 대응:
 
 ## 고속도로 소통 5분 통계 어긋남·장기 복구 경고
 
-고속도로 수집 실행(Dagster `highway_collection_job`)의 output metadata·op 경고·관리 콘솔 "처리 결과"에 보이는 5분 통계
+고속도로 수집 op(Dagster `realtime_collection_job`의 `collect_highway_transport`)의 output metadata·op 경고·관리 콘솔 "처리 결과"에 보이는 5분 통계
 신호다. 구조는 [수집 문서](../architecture/collection.md#고속도로-소통-저장-transaction과-5분-통계2026-11-24-wlh-06) 1~8번.
 원천(원본·current·성공 상태)은 이 신호들로 바뀌지 않는다. 운영 DB·컨테이너 명령은
 [원격 명령 안전성](remote-command-safety.md)을 따른다.

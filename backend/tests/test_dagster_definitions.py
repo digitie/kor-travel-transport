@@ -50,14 +50,13 @@ def test_real_unavailable_fuel_service_reports_deferred_without_false_ready(tmp_
     assert not any(event.is_step_up_for_retry for event in result.all_events)
 
 
-def test_native_disabled_retry_sensors_target_only_three_idempotent_jobs():
+def test_native_disabled_retry_sensors_target_only_idempotent_jobs():
     from dagster import Definitions
 
     Definitions.validate_loadable(definitions)
     sensors = definitions.get_repository_def().sensor_defs
     retry_sensors = [item for item in sensors if item.name.startswith("transport_infra_retry_")]
-    expected = {"airport_collection_job", "highway_collection_job", "rest_area_reference_collection_job",
-                "rest_area_food_collection_job"}
+    expected = {"realtime_collection_job", "rest_area_reference_collection_job", "rest_area_food_collection_job"}
     assert {item.name.removeprefix("transport_infra_retry_") for item in retry_sensors} == expected
     assert all(item.default_status.name == "RUNNING" for item in retry_sensors)
     assert all(item.minimum_interval_seconds == 60 for item in retry_sensors)
@@ -102,8 +101,11 @@ def test_transport_failure_is_visible_after_commit_without_retry(monkeypatch, sc
     # 유가 op의 브라우저 시간 초과는 자동 재시도 대상이다(`test_fuel_retry_dagster.py`). 여기서는 재시도 예산을
     # 닫아 "실패가 commit 뒤에 보인다"만 본다(정의의 RetryPolicy 지연 5분을 시험에서 기다리지 않는다).
     monkeypatch.setattr(dagster_definitions, "_retry_budget_left", lambda context: False)
-    job = getattr(dagster_definitions, f"{scope}_collection_job")
-    result = job.execute_in_process(raise_on_error=False)
+    if scope == "fuel":
+        result = dagster_definitions.fuel_collection_job.execute_in_process(raise_on_error=False)
+    else:
+        result = dagster_definitions.realtime_collection_job.execute_in_process(
+            op_selection=list(dagster_definitions.REALTIME_HIGHWAY_OPS), raise_on_error=False)
     assert lifecycle == ["committed", "closed"]
     assert result.success is (status in {"success", "skipped"})
     assert not any(event.is_step_up_for_retry for event in result.all_events)
@@ -145,7 +147,7 @@ def test_airport_failure_reports_collection_run_id(monkeypatch, status):
     monkeypatch.setattr(dagster_definitions, "_settings", lambda: None)
     monkeypatch.setattr(dagster_definitions, "CollectionService", lambda _settings: SimpleNamespace(collect=None))
     monkeypatch.setattr(dagster_definitions, "_run_with_session", committed_run)
-    result = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+    result = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
     assert not result.success
     failure = result.failure_data_for_node("collect_airport_parking").user_failure_data
     assert failure.description.startswith("공항 수집의 성공분은 저장했지만")
@@ -175,7 +177,7 @@ def test_airport_all_parking_sources_failed_is_failure_despite_progress(monkeypa
     monkeypatch.setattr(dagster_definitions, "_settings", lambda: None)
     monkeypatch.setattr(dagster_definitions, "CollectionService", lambda _settings: SimpleNamespace(collect=None))
     monkeypatch.setattr(dagster_definitions, "_run_with_session", committed_run)
-    result = dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+    result = dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
     assert result.success is expect_success
     assert not any(event.is_step_up_for_retry for event in result.all_events)
     if not expect_success:
@@ -383,8 +385,7 @@ def test_dagster_definitions_evaluates_kric_rail_due_daily_with_a_48_hour_guard(
 
 def test_dagster_definitions_register_every_collection_domain() -> None:
     job_names = {
-        "airport_collection_job",
-        "highway_collection_job",
+        "realtime_collection_job",
         "fuel_collection_job",
         "rail_reference_collection_job",
         "maritime_reference_collection_job",
@@ -409,8 +410,7 @@ def test_reference_jobs_enrich_coordinates_after_official_rows(job_name: str, fi
 
 def test_dagster_definitions_enable_every_schedule_and_serialize_overlapping_groups() -> None:
     schedule_names = {
-        "airport_collection_job_schedule",
-        "highway_collection_job_schedule",
+        "realtime_collection_job_schedule",
         "fuel_collection_job_schedule",
         "rail_reference_collection_job_schedule",
         "maritime_reference_collection_job_schedule",
@@ -637,7 +637,7 @@ async def test_terminal_native_owner_does_not_start_a_fresh_provider_session():
         pytest.fail("종료된 owner의 provider를 호출해서는 안 된다")
 
     with DagsterInstance.local_temp() as instance:
-        run = instance.create_run_for_job(dagster_definitions.airport_collection_job, status=DagsterRunStatus.FAILURE)
+        run = instance.create_run_for_job(dagster_definitions.realtime_collection_job, status=DagsterRunStatus.FAILURE)
         with collection_owner(run.run_id, instance):
             with pytest.raises(CollectionLeaseLost):
                 await dagster_definitions._run_with_session(
@@ -656,7 +656,7 @@ async def test_owner_metadata_error_is_fail_closed_without_revoking_a_live_owner
         return {"status": "success"}
 
     with DagsterInstance.local_temp() as instance:
-        run = instance.create_run_for_job(dagster_definitions.airport_collection_job, status=DagsterRunStatus.STARTED)
+        run = instance.create_run_for_job(dagster_definitions.realtime_collection_job, status=DagsterRunStatus.STARTED)
         original = instance.get_run_by_id
         with collection_owner(run.run_id, instance):
             monkeypatch.setattr(instance, "get_run_by_id", lambda _: (_ for _ in ()).throw(ConnectionError("metadata offline")))
@@ -727,7 +727,7 @@ def _airport_run(monkeypatch, result: dict):
     monkeypatch.setattr(dagster_definitions, "_settings", lambda: None)
     monkeypatch.setattr(dagster_definitions, "CollectionService", lambda _settings: SimpleNamespace(collect=None))
     monkeypatch.setattr(dagster_definitions, "_run_with_session", committed_run)
-    return dagster_definitions.airport_collection_job.execute_in_process(raise_on_error=False)
+    return dagster_definitions.realtime_collection_job.execute_in_process(op_selection=list(dagster_definitions.REALTIME_AIRPORT_OPS), raise_on_error=False)
 
 
 @pytest.mark.parametrize("status,progress,errors,source_code", [

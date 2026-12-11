@@ -33,7 +33,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     const alert = page.getByTestId("analytics-refresh-alert");
     await expect(alert).toContainText("공항 통계 사전집계 갱신 지연");
     await expect(alert).toContainText("25분째");
-    await expect(alert.getByRole("link", { name: "공항 수집 실행" })).toHaveAttribute("href", /airport_collection_job/);
+    await expect(alert.getByRole("link", { name: "공항 수집 실행" })).toHaveAttribute("href", /realtime_collection_job/);
     const row = page.getByTestId("analytics-refresh-status");
     await expect(row).toContainText("갱신 지연");
     await expect(row.locator("[data-tone]").first()).toHaveAttribute("data-tone", "warning");

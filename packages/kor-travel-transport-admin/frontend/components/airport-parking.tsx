@@ -73,6 +73,6 @@ function ParkingScopeFilters({ id, selectedAirportCode, airports, onAirportChang
       <MapFilterField label="세부 주차장" htmlFor={`${id}-lot`}><select id={`${id}-lot`} value={selectedParkingLotId ?? (view === "fees" ? selectedAirportLots[0]?.id ?? "" : "all")} disabled={!selectedAirportCode || !selectedAirportLots.length} onChange={(event) => onParkingLotChange(event.target.value === "all" ? null : Number(event.target.value))}>{view !== "fees" ? <option value="all">전체 주차장</option> : null}{view === "fees" && !selectedAirportLots.length ? <option value="">활성 주차장 없음</option> : null}{selectedAirportLots.map((lot) => <option key={lot.id} value={lot.id}>{lot.name}</option>)}</select></MapFilterField>
       <Button variant="outline" disabled={loading} onClick={onRefresh}><RefreshCw data-icon="inline-start" />새로고침</Button>
       {selectedAirportCode ? <Link className="parking-flight-link" href={`/flights?${flightsParams}`}>선택 공항의 항공편·지도</Link> : null}
-      <InfoButton label="주차 자료 갱신"><p>화면이 열려 있는 동안 15초마다 저장 상태를 확인하고 새 관측이 저장됐을 때 갱신합니다. 관측 시각과 주차장별 자료 지연을 함께 확인하세요.</p><p><Link href="/collections">수집 상태·이력</Link> · <a href={dagsterJobRunsUrl("airport_collection_job")} target="_blank" rel="noreferrer">공항 주차·요금 수집 실행 ↗</a></p></InfoButton>
+      <InfoButton label="주차 자료 갱신"><p>화면이 열려 있는 동안 15초마다 저장 상태를 확인하고 새 관측이 저장됐을 때 갱신합니다. 관측 시각과 주차장별 자료 지연을 함께 확인하세요.</p><p><Link href="/collections">수집 상태·이력</Link> · <a href={dagsterJobRunsUrl("realtime_collection_job")} target="_blank" rel="noreferrer">공항 주차·요금 수집 실행 ↗</a></p></InfoButton>
     </MapFilterBar>);
 }

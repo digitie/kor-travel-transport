@@ -25,9 +25,12 @@ def test_saved_partial_source_completes_with_visible_warning(monkeypatch, scope)
                         lambda _: SimpleNamespace(collect=None, close=close))
     monkeypatch.setattr(definitions, "_run_with_session", collected)
     with DagsterInstance.ephemeral() as instance:
-        job = getattr(definitions, f"{scope}_collection_job").execute_in_process(
-            raise_on_error=False, instance=instance,
-        )
+        if scope == "fuel":
+            job = definitions.fuel_collection_job.execute_in_process(raise_on_error=False, instance=instance)
+        else:
+            job = definitions.realtime_collection_job.execute_in_process(
+                op_selection=list(definitions.REALTIME_HIGHWAY_OPS), raise_on_error=False, instance=instance,
+            )
         assert instance.get_run_by_id(job.run_id).tags["kortravel/collection-outcome"] == "partial"
     assert job.success
     assert job.output_for_node(f"collect_{scope}_transport")["status"] == "partial_success"

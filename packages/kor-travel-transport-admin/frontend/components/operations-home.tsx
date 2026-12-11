@@ -256,7 +256,7 @@ function AnalyticsRefreshAlert({ providers }: Pick<SummaryProps, "providers">) {
         <p>공항 수집 실행의 사전집계 갱신 결과(갱신 오류·lock 경합 건너뜀)를 확인하세요.</p>
       </AlertDescription>
       <AlertActions>
-        <a className={cn(buttonVariants({ variant: "outline", size: "sm" }))} href={dagsterJobRunsUrl("airport_collection_job")} rel="noreferrer" target="_blank">
+        <a className={cn(buttonVariants({ variant: "outline", size: "sm" }))} href={dagsterJobRunsUrl("realtime_collection_job")} rel="noreferrer" target="_blank">
           <ExternalLink aria-hidden="true" data-icon="inline-start" />공항 수집 실행
         </a>
       </AlertActions>
