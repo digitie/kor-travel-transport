@@ -335,6 +335,34 @@ downgrade는 모든 분할의 행을 한 표로 옮기는 동안 표가 잠기�
 
 **다시 앞으로 갈 때**: retention job·IMG57을 다시 켜기 **전에**, default 분할의 행을 해당 날짜 분할로 옮기고 default를 떼어(DETACH) 지운다. default 분할이 있으면 새 분할 ATTACH가 default를 훑고, 겹치는 행이 있으면 실패한다.
 
+## 쓰기 전용 인덱스·FK·중복 원본 열 정리 배포(0059, 2026-12, PR #367)
+
+0059는 단계마다 따로 commit한다(인덱스는 CONCURRENTLY, FK·열 삭제는 순간 잠금, 문장마다 잠금 5초 × 24회 재시도 — 55P03·40P01).
+마지막 단계 `CLUSTER fuel_price_snapshots`(+ `ANALYZE`)만 길다: 운영 542만 행·heap 5.9 GB를 다시 쓰는 동안 **`fuel_price_snapshots`만**
+ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기다린다. 다른 표는 잠그지 않는다). 로컬 188만 행 7초 → 운영 수십 초~수 분 예상.
+디스크는 새 heap(약 0.6 GB)·인덱스만큼 잠깐 더 쓰고 끝나면 약 5 GB 줄어든다.
+
+**옛 이미지와 섞이면 안 된다**: 옛 유가 저장은 지운 `raw_item_json`을 쓰므로 migrate 뒤 옛 이미지로 유가를 돌리면 실패한다. 옛 backend의
+시작 검사(`init_database`)도 head 0059를 거부한다. 그래서 migrate와 이미지 교체 사이에 수집이 돌지 않게 전부 멈춘다.
+
+1. 유가 수집(`transport_dagster_fuel`, 하루 2회·약 84분)이 돌고 있지 않은 시각을 고른다(`collection_runs`에 `status='running'`인 fuel 실행 0).
+2. **transport 전부 quiesce**: `pause`→`drain`(`pause-long`만으로는 안 된다 — #366 뒤 5분 `realtime_collection_job`이 돌발·영수증·실행 행을 쓴다).
+   공항 주차·실시간 수집은 quiesce부터 restore까지 비며(보통 수 분, CLUSTER가 길면 그만큼), 다음 실행이 따라잡는다.
+3. 새 이미지 one-shot `migrate`(0059) → 곧바로 `deploy-prebuilt` → restore.
+4. 실패 처리: 잠금 재시도 소진(55P03)·중단이면 그대로 다시 실행한다(모든 단계 멱등, 실패한 CONCURRENTLY가 남긴 INVALID 인덱스는 다음
+   실행이 지우고 다시 만든다). CLUSTER 단계에서 끊겼으면 표는 그대로(옛 heap)이고 다시 실행하면 CLUSTER부터 한다.
+
+**배포 뒤 확인**
+- `SELECT pg_size_pretty(pg_relation_size('fuel_price_snapshots'))` 약 0.6 GB, 인덱스 4개.
+- 다음 유가 수집 두 번 뒤 `pg_stat_user_tables`의 `fuel_latest_prices` `n_tup_hot_upd / n_tup_upd` 증가분이 90% 이상.
+- `kor_travel_geo`의 `pg_stat_statements`(transport dbid): `raw_api_responses` 대상 영수증 조회 평균 36 ms → 1 ms 미만.
+
+**롤백** — 반드시 **downgrade 0058 뒤에** 옛 이미지(옛 backend는 0059를 거부한다):
+1. transport 전부 quiesce(`pause`→`drain`).
+2. 새 이미지로 `alembic downgrade 0058_highway_current_set`. 인덱스 다섯 개를 542만 행에 CONCURRENTLY로 되살리므로 수 분 걸린다(잠금은 짧다).
+   FK는 NOT VALID로 돌아오고 `raw_item_json`은 빈 열로 돌아온다(지운 값은 없다).
+3. 옛 이미지 `deploy-prebuilt` → restore.
+
 ## Odroid Transport Dagster compute 로그 보존
 
 Odroid의 `transport.override.yml`은 `dagster-code-server`에만 기존 Docker local 볼륨

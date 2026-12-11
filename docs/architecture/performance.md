@@ -40,7 +40,9 @@
   참이다. `fuel_prices_last_refreshed_at`은 마지막 오피넷 수집 성공 시각이다.
   `/v1/transport/providers`의 별도 `fuel_latest_prices` 상태 행은 없어졌다.
 - `0022` upgrade는 MV를 지우고 테이블을 만든 뒤 전 이력에서 한 번 채운다(문장 상한 900초,
-  n150 약 60초 예상). `ix_fuel_prices_latest_lookup`(0018)이 이 backfill을 받친다.
+  n150 약 60초 예상). 당시 `ix_fuel_prices_latest_lookup`(0018)이 이 backfill을 받쳤다. 그 인덱스는 0059에서 지웠다(운영 사용 0회,
+  347 MB) — 전 이력 재계산(`upsert_latest_fuel_prices(collected_at=None)`, 수동 backfill)은 이제 그만큼 느리다(로컬 188만 행 284 → 961 ms,
+  운영 542만 행이면 수 초~수십 초).
 - 조회는 원본 `raw_item_json`을 가져오지 않고, 가격 응답은 주유소 ID로 한 번만
   그룹화한다. 전용 로컬 PostgreSQL 12,000곳·12만 가격 이력 표본에서 유가 목록
   1,000곳 약 0.10초였다. 지도는 5,000개 주유소의 30여 ORM 필드와 25,000개

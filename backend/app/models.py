@@ -466,8 +466,9 @@ class FuelPriceSnapshot(Base):
     provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # 항목 원본은 두지 않는다(0059). 같은 원본이 그 주유소 행 `fuel_stations.raw_item_json`에 있고, 예전에는 유종마다 같은 값을
-    # 다시 써 행의 92%(운영 평균 1,068바이트 중 985바이트)가 이 열이었다.
+    # 항목 원본은 두지 않는다(0059). 예전에는 그 수집 시점의 주유소 원본 전체를 유종마다 다시 써 행의 92%(운영 평균 1,068바이트 중
+    # 985바이트)가 이 열이었고, 코드는 읽지 않았다. 지운 뒤에는 수집별 원본 이력이 없다 — `fuel_stations.raw_item_json`은 수집마다
+    # 덮어써 마지막 원본만 남고, 오피넷 `raw_api_responses`에는 본문 대신 건수만 남는다.
 
 
 class FuelLatestPrice(Base):

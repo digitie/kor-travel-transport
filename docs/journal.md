@@ -8,7 +8,7 @@
 | 1·3·5·6 | 고속도로 소통 INSERT 25,878초·조회 22,114초·current upsert 20,935초·5분 재대조 24,118초 | 대부분 옛 표(`*_legacy`)·옛 코드 시절 값. 0053~0058(분할·raw 삭제·반복 관측 무쓰기·current 집합)에서 이미 고쳤다 — 이번 범위 아님 |
 | 2 | `raw_api_responses` `source=? AND endpoint=? ORDER BY received_at DESC, id DESC LIMIT 1` 62만 회·평균 36 ms·22,431초 | **고침**: `source` 단독 인덱스뿐이라 원천 응답 전체를 정렬. 장소 위치 보강·카카오 장소가 실행마다 대상 수천 개를 한 건씩 본다 |
 | 4 | 주차 21일 원본 재계산(`analytics_caches` 갱신) 59,603회·598M행·22,093초 + 캐시 UPDATE 7,958초 | 고치지 않음 — 증분 분석 설계 변경(다른 에이전트의 5분 job 병합과 겹침) |
-| 7 | 유가 원본 upsert 1,685문장 평균 6.0초·10,180초·WAL 39 GB(행당 11.6 KB) | **고침**: 행의 92%(985/1,068바이트)가 주유소 원본 JSON 복제, 인덱스 9개 중 5개가 쓰기 전용 |
+| 7 | 유가 원본 upsert 1,685문장 평균 6.0초·10,180초·WAL 39 GB(행당 11.6 KB) | **고침**: 행의 92%(985/1,068바이트)가 유종마다 다시 쓴 그 수집의 주유소 원본 JSON(코드는 읽지 않음 — 지우면 수집별 원본 이력이 없어진다), 인덱스 9개 중 5개가 쓰기 전용 |
 | 8 | 역주소 대상 bbox 조회(kor-travel-common) 4.1초 × 2,208회 | 고치지 않음 — 형제 라이브러리 소유(ADR-004) |
 | — | FK 확인 `SELECT 1 FROM collection_runs ... FOR KEY SHARE` 4,330만 회·3,636초 | 대부분 옛 고속도로 표. 남은 유가·돌발 표 FK는 **지움**(실행 행은 지우지 않아 ON DELETE SET NULL이 일한 적 없다) |
 | — | 기준정보 sha256 지문 조회 777 ms × 4,419회 등 | 고치지 않음 — 별도 조사 필요 |
@@ -42,11 +42,17 @@
 읽기(같은 데이터, 15회 EXPLAIN ANALYZE): 대상별 영수증 −98~99%, 원천 하루 호출 수 −95%, KRIC 형식 변경 차단 −94%, 유가 통계 부분집계 −36%,
 가격 이력 −56%, 나머지 ±12% 안(잡음). 느려진 것은 수동 복구 전용 전 이력 최신값 재계산(`upsert_latest_fuel_prices(collected_at=None)`,
 `scripts/backfill-fuel-latest-prices.py`) 284 → 961 ms(+239%, 운영 540만 행이면 수 초) — 운영 수집 경로가 아니라 인덱스(347 MB)를 두지 않는다.
+고속도로 급감 기준(`_highway_success_count`, `source=? AND status_code=200 AND parse_status=? ORDER BY id DESC LIMIT 1`, 고속도로 실행당
+1회): 맞는 행이 최근에 있으면 같은 기본키 역순 계획 2.0 → 2.4 ms, 없으면 `source` 인덱스 대신 `(source, received_at)` + 정렬 1.1 → 1.6 ms —
+실행당 0.5 ms 미만이라 그대로 둔다.
 `fuel_latest_prices` fillfactor 50은 한 수집 뒤 heap 페이지가 두 배가 되어 전 행 순차 읽기(통계 세대 조회)가 버퍼 2,999 → 4,875, 시간 +0~11%다.
 
-배포 메모: 0059는 `collection_runs`·유가 표를 잠그는 DDL이 있다(5초 × 24회 재시도). 유가 수집(하루 2회, 실행 약 84분)이 돌지 않을 때
-짧은 quiesce → migrate → 새 이미지. 옛 이미지의 유가 저장은 지운 `raw_item_json`을 쓰므로 migrate 뒤 옛 이미지로 유가를 돌리면 실패한다.
-운영 `fuel_price_snapshots` 540만 행 CLUSTER는 로컬 비율로 수십 초~수 분(그동안 가격 이력·통계 조회 대기). 디스크는 약 5 GB 줄어든다.
+배포 메모: 적대적 리뷰(2명)가 첫 판의 0059가 한 transaction이라 `collection_runs`·`raw_api_responses`·`fuel_latest_prices`의
+ACCESS EXCLUSIVE를 CLUSTER 끝까지 쥔다는 것을 재현했다(모든 수집기·관리 실행 목록·공개 유가 지도가 수 분 멈춤, 교착(40P01)이면
+migration 중단). 0057처럼 단계마다 따로 commit하고(인덱스 CONCURRENTLY, 문장마다 55P03·40P01 재시도), CLUSTER·ANALYZE를 마지막
+단계로 떼었다 — 그 단계는 `fuel_price_snapshots`만 잠근다(시험 `test_transport_write_diet_migration.py`). 절차는 deployment.md "0059" 절.
+`fuel_price_snapshots.raw_item_json` 삭제는 수집별 오피넷 원본 이력을 없앤다(`fuel_stations.raw_item_json`은 마지막 원본뿐, 오피넷
+`raw_api_responses`는 건수만) — 지울지는 소유자 확인 중이다.
 
 ## 2026-12-11 — 일반 주차장 지도를 화면 범위 조회로(`claude/parking-map-viewport`)
 

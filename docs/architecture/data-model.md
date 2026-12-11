@@ -137,8 +137,9 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 
 - `raw_api_responses`: `(source, endpoint, received_at DESC, id DESC)`·`(source, received_at)`를 만들고 `source` 단독 인덱스를 지운다.
   장소 위치 보강·카카오 장소·항만 호출이 대상마다 마지막 영수증을 찾는 조회(누적 62만 회·평균 36 ms)가 이 인덱스를 쓴다.
-- `fuel_price_snapshots`: `raw_item_json` 열을 지운다(같은 항목 원본이 `fuel_stations.raw_item_json`에 있다 — 유종마다 같은 값을
-  다시 써 행의 92%였다). 열을 지운 뒤 `CLUSTER ... USING fuel_price_snapshots_pkey`로 표를 한 번 다시 써 공간을 돌려받는다. 사용 0~3회인 `ix_fuel_prices_latest_lookup`·`_station_collected`·`_product_collected`·`_product_observed`와
+- `fuel_price_snapshots`: `raw_item_json` 열을 지운다(그 수집 시점의 주유소 원본 전체를 유종마다 다시 써 행의 92%였고 코드는 읽지
+  않았다). **수집별 원본 이력이 없어진다** — `fuel_stations.raw_item_json`은 수집마다 덮어써 마지막 원본만 남고, 오피넷 `raw_api_responses`에는
+  본문 대신 건수만 남는다. 열을 지운 뒤 `CLUSTER ... USING fuel_price_snapshots_pkey`로 표를 한 번 다시 써 공간을 돌려받는다. 사용 0~3회인 `ix_fuel_prices_latest_lookup`·`_station_collected`·`_product_collected`·`_product_observed`와
   `_collection_run_id`(저장 전후 개수 세기 전용 — 이제 `RETURNING (xmax = 0)`로 센다), `collection_runs` FK를 지운다.
   남는 인덱스: 기본키, 유일 키 `(fuel_station_id, source, product_code, observed_at)`, `(fuel_station_id, observed_at)`(가격 이력),
   통계 부분 인덱스 `(collected_at, product_code, fuel_station_id) INCLUDE (price, observed_at) WHERE price IS NOT NULL`.
@@ -297,7 +298,7 @@ SQLite dialect를 허용한다.
   품질인증(`is_kpetro`, 오피넷 `KPETRO_YN`)과 거래상황 전산보고(`is_electronic`, `KPETRO_DP_YN`)는
   같은 이름의 typed nullable 필드로 따로 낸다. null은 원천 미확인이며 "아님"으로 바꾸지 않는다.
   유효기간·확인일은 원천이 주지 않으므로 화면은 "오피넷 표시 기준"으로만 안내한다.
-- 유종별 가격과 provider 갱신 시각은 `fuel_price_snapshots`에 저장(항목 원본은 주유소 행에만 둔다 — 0059)
+- 유종별 가격과 provider 갱신 시각은 `fuel_price_snapshots`에 저장(0059부터 항목 원본 열이 없다. 마지막 원본만 `fuel_stations.raw_item_json`에 남는다)
 - 최신 가격은 해당 원본 upsert의 RETURNING으로 받은 id와 값을 작은 묶음으로 반영한다.
   원본·최신 가격·소스 성공 상태를 같은 transaction에서 commit하며 전체 이력을 재검색하지 않는다.
   Provider 체크포인트는 재생 가능한 외부 조회 임시 상태이며 PostgreSQL 정본·API 원본을 대체하지 않는다.
