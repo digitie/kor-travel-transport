@@ -299,6 +299,9 @@ def test_stored_parking_map_list_detail_and_atomic_refresh(client):
     assert asyncio.run(collect([[provider("C")]]))["status"] == "success"
     assert client.get("/v1/transport/parking-lots", params={"cursor": page["next_cursor"]}).status_code == 409
     assert client.get(f"/v1/transport/parking-lots/{first_id}").json()["is_current"] is False
+    # 관리 화면 첫 지도(화면 범위 조회)도 목록과 같은 최신 수집 세대만 보인다.
+    current = client.get(path, params={"kind": "public_parking_lot", "include_unlocated": "true"})
+    assert current.status_code == 200 and current.json()["total"] == 1
 
 
 def test_same_number_facilities_survive_and_exact_duplicate_rolls_back(client):

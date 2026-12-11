@@ -1,3 +1,7 @@
+## 2026-12-11 일반 주차장 지도 화면 범위 조회
+
+관리 화면 일반 주차장 첫 지도가 목록 첫 페이지 100곳(대구) 대신 화면 범위의 저장 주차장을 보인다(`claude/parking-map-viewport`). 배포는 관리 웹(transport-admin-web) 재빌드, backend 변경·마이그레이션 없음.
+
 ## 2026-12-11 KRIC "데이터 없음" 역 7일 보류
 
 저장본 없는 역·요일이 KRIC 두 조회 모두 03이면 7일 뒤에 다시 묻고, 그 재확인은 만료된 저장본 갱신 뒤로 미룬다(`claude/kric-no-data-backoff`). 배포는 backend·dagster code server 재빌드, 마이그레이션 없음. 배포 후 확인: 다음 실행들의 `stored_snapshot_count`가 0보다 크고 저장본 2,015개의 `collected_at`이 다시 24시간 안으로 들어오는지 본다.
