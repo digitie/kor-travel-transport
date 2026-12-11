@@ -54,6 +54,22 @@ migration 중단). 0057처럼 단계마다 따로 commit하고(인덱스 CONCURR
 `fuel_price_snapshots.raw_item_json` 삭제는 수집별 오피넷 원본 이력을 없앤다(`fuel_stations.raw_item_json`은 마지막 원본뿐, 오피넷
 `raw_api_responses`는 건수만) — 소유자가 2026-12-11 이 손실을 받아들였다(내부 시험 단계, 읽는 곳 없음).
 
+## 2026-12-11 — 전국주차장 수집 "12-03 이후 성공 없음" 점검(`claude/t3-public-parking-collection`)
+
+- 의심: `transport_collection_states.source='datagokr_parking_lots'`의 마지막 성공이 2026-12-03 20:24 UTC이고 지도는 그 세대(19,697곳)다.
+- 운영 읽기 전용 확인 결과 장애가 아니다. job `public_parking_reference_job`은 **월 1회**(`45 4 4 * *` Asia/Seoul = 매월 4일 04:45 KST,
+  12-03 19:45 UTC)다. Dagster schedule `RUNNING`, 12월 tick `SUCCESS` → run `14559fb6` 생성 19:45:01, 시작 20:23:28(run group
+  `reference` 상한 1 대기 38분), 끝 20:34:14 `SUCCESS`. `collection_runs` 18579 success(9분 11초), 상태 `last_error` 없음. 다음 tick은
+  2027-01-03 19:45 UTC(2027-01-04 04:45 KST). 실패 이력은 11-03 두 건(`IncompletePublicParkingCollection`·`TransportError`)뿐이고 같은 날
+  수동 재실행이 성공했다.
+- 건수: 저장 19,850행 중 최신 세대 19,697(지도 값과 같음), 그중 좌표 있는 행 18,947(96.19%; 전체 행 기준은 19,099). 나머지 153행은 원천에서
+  빠진 옛 세대다.
+- 기준: 성공 간격은 정상이어도 28~31일(+대기·재실행)이고 시스템 stale 표시는 90일(`public_parking_routes.STALE_AFTER`) 뒤다. 운영 확인은
+  "이번 달 4일 04:45 KST 실행 뒤 성공이 있는가"(대략 35일 이내)로 본다.
+- PR #366 영향 없음: 이 job의 run group은 `reference`라 5분 실시간 수집(`parking` 상한 1)과 줄을 나누지 않는다. 이를 고정하는 시험
+  `test_monthly_job_stays_out_of_realtime_parking_run_group`을 더했고, `shared-db-dagster.md` 수집 일정 표에 월 1회 cadence를 적었다.
+- 운영자 조치: 없음. 1월 확인 기준은 2027-01-04 KST 안에 `last_success_at`이 바뀌는지다.
+
 ## 2026-12-11 — Dagster run당 프로세스 줄이기·5분 수집 통합(`claude/dagster-run-overhead`)
 
 - odroid CPU 기아(부하 평균 53~97). 운영 event log 실측: transport run 하나의 고정비(프로세스 기동 p50 약 26초 + RunStart → 첫 step p50

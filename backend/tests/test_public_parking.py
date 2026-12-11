@@ -370,3 +370,11 @@ def test_monthly_job_uses_shared_owner_and_original_cadence():
     schedule = definitions.get_schedule_def("public_parking_reference_job_schedule")
     assert schedule.cron_schedule == "45 4 4 * *" and schedule.execution_timezone == "Asia/Seoul"
     assert schedule.job.name == "public_parking_reference_job"
+
+
+def test_monthly_job_stays_out_of_realtime_parking_run_group():
+    """전국주차장은 월 1회 기준정보다. 5분 실시간 수집(run_group=parking 상한 1)과 같은 group에 넣으면 그 줄에 막힌다."""
+    from app.dagster.definitions import REALTIME_RUN_GROUP, definitions
+    job = definitions.get_job_def("public_parking_reference_job")
+    assert job.tags["kortraveltransport/run_group"] == "reference"
+    assert job.tags["kortraveltransport/run_group"] != REALTIME_RUN_GROUP

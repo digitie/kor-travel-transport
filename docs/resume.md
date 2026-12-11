@@ -5,6 +5,10 @@
 반드시 downgrade 0058 뒤 옛 이미지). 배포 뒤 확인: `pg_stat_user_tables`에서 `fuel_latest_prices` HOT 비율, `fuel_price_snapshots` 크기, `pg_stat_statements`의
 `raw_api_responses` 대상 조회 평균.
 
+## 2026-12-11 전국주차장 수집 점검 — 장애 아님
+
+`datagokr_parking_lots`의 마지막 성공 2026-12-03 20:24 UTC는 월 1회 schedule(매월 4일 04:45 KST)의 정상 결과다(`claude/t3-public-parking-collection`). schedule `RUNNING`, 다음 실행 2027-01-04 04:45 KST. 코드 변경은 run group 고정 시험과 문서뿐이고 배포 필요 없음. 근거는 [journal](journal.md).
+
 ## 2026-12-11 Dagster run당 프로세스 줄이기·5분 수집 통합
 
 모든 transport job이 `in_process` executor이고, 공항·고속도로 5분 수집은 `realtime_collection_job` 한 run에서 독립 사슬로 돈다(`claude/dagster-run-overhead`). 배포는 backend·dagster code server·관리 웹 재빌드, 마이그레이션 없음. 옛 job 이름의 Dagster 실행 이력은 새 job 아래로 이어지지 않는다(내부 시험 단계라 이관하지 않음). 배포 순서는 transport #366 → Manager #682(watchdog job 이름). 배포 후 확인: `realtime_collection_job` 하루 run(상한 288), run 생성 → 끝 p50, odroid 부하 평균. 근거는 [보고서](reports/2026-12-11-dagster-run-overhead.md).
