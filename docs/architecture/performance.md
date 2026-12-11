@@ -205,7 +205,7 @@ PARKING-HISTORY-INCREMENTAL 단락)이 주로 줄였다. 통계 반영 지연으
 
 공항 수집 job은 수집 commit 직후 기본 범위 사전집계를 다시 만든다(미리 데우기, `refresh_default_analytics_cache`; 수집 lock 경합으로
 건너뛰면 경고 로그). 갱신은 공항별 원본 21일을 다시 읽지 않는다 — `parking_snapshots` trigger가 남긴 바뀐 (주차장, 관측 범위)만 누적
-집계 표(10분 칸·1시간 묶음·임계치 통과)에 반영하고 payload는 그 표에서 만든다(`0060_parking_analytics_rollup`, data-model "주차 분석 누적
+집계 표(10분 칸·1시간 묶음·임계치 통과)에 반영하고 payload는 그 표에서 만든다(`0062_parking_analytics_rollup`, data-model "주차 분석 누적
 집계"). 결과는 예전 전체 재계산과 같다(`test_parking_analytics_incremental.py`). 배포 뒤 첫 갱신 한 번만 최근 22일 원본으로 표를 채운다. 같은 op가 사전집계에 반영되지 않은 가장 오래된 적재가 15분을 넘으면(또는 사전집계 2시간 초과) run 태그
 `kortravel/analytics-refresh`·결과 metadata·한 줄 JSON 로그로 알린다(run은 SUCCESS). 관리 화면 홈 운영 상태와 `/v1/transport/providers`의
 `airport_analytics_cache`에도 같은 판정이 보인다(ANALYTICS-REFRESH-ALERT-20261124). 대시보드 묶음(`/v1/dashboard/analytics`)은 엄격한 재사용 조건(생성 10분 이내·그 뒤 같은 범위 새 적재 없음)을

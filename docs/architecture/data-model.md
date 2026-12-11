@@ -388,7 +388,7 @@ provider 원본(주유소는 Opinet `katec_x/y`·경위도 `services/transport_c
 `PORT_CALL_TARGETS`(`services/rail_maritime_collection.py:51-71`)는 행정구역 개편(시도 명칭·통합) 때 사람이 갱신한다.
 geo 릴리스는 이를 알려 주지 않는다.
 
-### 주차 분석 누적 집계 (`0060_parking_analytics_rollup`, 2026-12-11)
+### 주차 분석 누적 집계 (`0062_parking_analytics_rollup`, 2026-12-11)
 
 공항 수집 run마다 기본 범위 사전집계(`analytics_caches`)를 다시 만들 때 공항별 원본 21일을 다시 읽지 않도록, 바뀐 관측 범위만 다시
 계산해 두는 파생 표다(PARKING-ANALYTICS-INCREMENTAL, 근거·측정은 [journal 2026-12-11](../journal.md)). 코드는
@@ -408,6 +408,10 @@ geo 릴리스는 이를 알려 주지 않는다.
   (Asia/Seoul). 아니면 갱신이 예전처럼 원본 21일로 계산한다(`rollup_supported`).
 - **계산 규칙을 바꾸는 코드 변경은 migration에서 전체 재구성 표지를 넣는다**(`INSERT INTO parking_analytics_dirty (parking_lot_id) VALUES (NULL)`).
   표가 낡아도 스스로 다시 맞추지 않는다.
+- `parking_analytics_rollup_state`(한 행): 마지막 갱신이 본 trigger 정의 지문(pg_trigger·함수 xmin). 바뀌면(꺼졌다 켜짐 등) 전체 재구성한다.
+  trigger가 없거나 꺼졌거나 갱신 세션이 `session_replication_role <> origin`이면, 시간대가 맞지 않으면, 누적 집계 갱신이 실패하면(PostgreSQL은
+  savepoint로 되돌림) 그 갱신은 예전처럼 원본 21일로 계산한다(결과 metadata `analytics_rollup_fallback`). 앞의 둘은 표지를 재구성 표지 하나로 줄인다.
+  다른 세션이 trigger를 지나친 쓰기(replica 역할, 데이터만 복원)는 알 수 없으므로 그 뒤에는 재구성 표지를 손으로 넣는다(deployment.md 0062 절).
 - `analytics_caches.payload_digest`: 정렬한 JSON의 SHA-256. 갱신은 payload 본문을 읽지 않고(예전에는 갱신마다 전체 payload를 읽었다) 같은
   결과의 재기록을 건너뛴다.
 

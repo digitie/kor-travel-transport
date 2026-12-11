@@ -16,7 +16,7 @@
 3. `analytics_caches.payload_digest` — 갱신이 payload 본문을 읽지 않고 같은 결과의 재기록을 건너뛴다.
 4. `parking_analytics_rollup_state` — trigger 정의 지문(pg_trigger xmin). trigger가 꺼졌다 켜지는 등 바뀌면 갱신이 전체 재구성한다.
 
-파생 표는 원본에서 언제든 다시 만들므로 upgrade는 같은 이름의 표를 먼저 지운다(0060 이전 덤프 복원 뒤 남은 표 — 다시 migrate해도 실패하지 않는다).
+파생 표는 원본에서 언제든 다시 만들므로 upgrade는 같은 이름의 표를 먼저 지운다(0062 이전 덤프 복원 뒤 남은 표 — 다시 migrate해도 실패하지 않는다).
 
 trigger 생성은 `parking_snapshots`에 SHARE ROW EXCLUSIVE 잠금을 잠깐 잡는다(수집기 INSERT와 충돌). 잠금은 5초씩 최대 24번
 재시도한다. downgrade는 trigger·함수·표·열을 지운다(원본은 건드리지 않는다).
@@ -25,8 +25,8 @@ trigger 생성은 `parking_snapshots`에 SHARE ROW EXCLUSIVE 잠금을 잠깐 �
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0060_parking_analytics_rollup"
-down_revision = "0059_transport_write_diet"
+revision = "0062_parking_analytics_rollup"
+down_revision = "0061_reference_revision_memos"
 branch_labels = None
 depends_on = None
 
@@ -103,7 +103,7 @@ def _lot_fk(name: str) -> sa.ForeignKeyConstraint:
                                    ondelete="CASCADE", name=name)
 
 
-#: 파생 표(원본에서 언제든 다시 만든다). 0060 이전 덤프를 복원하면 이 표들이 그대로 남으므로 upgrade는 먼저 지우고 만든다.
+#: 파생 표(원본에서 언제든 다시 만든다). 0062 이전 덤프를 복원하면 이 표들이 그대로 남으므로 upgrade는 먼저 지우고 만든다.
 DERIVED_TABLES = (
     "parking_analytics_rollup_state", "parking_analytics_dirty", "parking_analytics_series_crossings",
     "parking_analytics_observation_crossings", "parking_analytics_lot_hours", "parking_analytics_lot_slots",

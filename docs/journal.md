@@ -43,6 +43,12 @@
 30.4/35.9 ms, threshold-insights 10.4/11.8 → 9.9/11.7 ms, threshold-events 10.1/11.6 → 9.2/10.8 ms, by-weekday-hour 11.4/13.8 → 11.2/12.4 ms. 사전집계 행 조회
 EXPLAIN 0.07 ms 같음.
 
+**적대 리뷰 반영**(2명, P0 없음): migration 번호를 #369 뒤 0062로, trigger 함수 `search_path` 고정, trigger 신뢰 판정(네 개 켜짐·
+`session_replication_role=origin`·정의 지문 바뀌면 전체 재구성), 누적 집계 갱신 실패(예: 첫 재구성이 문장 상한 60초)·미지원 시간대·trigger
+불신 때 그 갱신은 원본 계산으로 대체(`analytics_rollup_fallback`)하고 표지가 끝없이 쌓이지 않게 함, 전체 재구성은 주차장마다 한 문장,
+파생 표 migration 멱등(0062 이전 덤프 복원 뒤 남은 표), 보존 정리를 `(airport_id, 시각)` 인덱스로. 시험 추가: 여러 행 upsert·COPY,
+갱신 중 다른 세션 commit, 뉴욕 DST 동등성, 갱신 실패·미지원 시간대·꺼진 trigger 대체, 0062 downgrade → 남은 표 → upgrade → 첫 재구성.
+
 남은 것: payload UPDATE 비용(운영 10.9 ms × 행 172개/run)은 시계열 payload를 저장하는 한 남는다 — 줄이려면 시계열을 읽을 때 칸 표에서
 만드는 설계가 필요하다(별도 task).
 ## 2026-12-11 — 유가 통계 조인·point 인덱스·기준정보 지문(0060·0061, `claude/fuel-stats-perf`)

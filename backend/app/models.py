@@ -1346,7 +1346,7 @@ PARKING_ANALYTICS_SOURCE_COLUMNS = (
     "available_spaces", "occupied_spaces", "total_spaces",
 )
 
-#: PostgreSQL 변경 표지 trigger. Alembic `0060_parking_analytics_rollup`과 같은 정의다(마이그레이션은 이 상수를 import하지
+#: PostgreSQL 변경 표지 trigger. Alembic `0062_parking_analytics_rollup`과 같은 정의다(마이그레이션은 이 상수를 import하지
 #: 않고 그 시점 SQL을 그대로 갖는다). 문장 단위 transition table로 (주차장, 관측 범위)를 한 행씩 남긴다.
 PARKING_ANALYTICS_POSTGRES_TRIGGER_DDL = (
     """

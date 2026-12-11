@@ -492,7 +492,7 @@ def test_disabled_trigger_is_not_trusted_and_forces_rebuild(incremental_app):
 
 
 def test_migration_downgrade_and_upgrade_over_existing_data_rebuilds(incremental_app):
-    """0060 downgrade → (0060 이전 덤프 복원처럼 남은 파생 표) → upgrade가 실패하지 않고, 첫 갱신이 기존 원본으로 채운다."""
+    """0062 downgrade → (0062 이전 덤프 복원처럼 남은 파생 표) → upgrade가 실패하지 않고, 첫 갱신이 기존 원본으로 채운다."""
     from test_parking_coverage_migration import _step
 
     from app.db.session import ALEMBIC_HEAD
@@ -500,7 +500,7 @@ def test_migration_downgrade_and_upgrade_over_existing_data_rebuilds(incremental
     client, settings, clock = incremental_app
     _postgres_only(client)
     rng = random.Random(77)
-    previous = "0059_transport_write_diet"
+    previous = "0061_reference_revision_memos"
 
     async def scenario():
         async with client.app.state.session_factory() as session:
