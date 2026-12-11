@@ -1,3 +1,9 @@
+## 2026-12-12 HTTP healthcheck curl exec(H1 1단계)
+
+`claude/h1-http-probes`: backend·frontend·admin-web·fuel-web·gateway healthcheck이 점검마다 Python/Node를 띄우던 것을 같은 curl argv(exec)로
+바꿨다(판정 같음, UI runner 이미지 +5.4MB). 근거·검증은 [journal 2026-12-12](journal.md). 배포는 frontend·admin/fuel web 이미지 재빌드와
+compose 재적용(backend는 compose만). **UI 이미지보다 compose가 먼저 올라가면 curl이 없어 unhealthy** — 같은 배포에서 함께 올린다.
+2단계(code server heartbeat)는 Common 릴리스 뒤(tasks H1-HEARTBEAT).
 ## 2026-12-12 Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5)
 
 `claude/common-dagster-runtime`: `app/dagster/runtime.py`를 지우고 `kortravelcommon.dagster_runtime`을 쓴다(같은 이름·의미, 공용 판은 job 수준

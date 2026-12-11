@@ -113,6 +113,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 다른 저장소·Common·Manager 의존
 
+- [ ] **H1-HEARTBEAT / P1 / Transport·Common** — Dagster code server healthcheck(90초마다 Python + grpc import, 고아 run 정리 포함)을
+  heartbeat 파일 방식으로: 프로세스가 자기 gRPC serving 경로를 주기적으로 점검해 파일을 갱신하고 Docker는 `find -mmin`으로 신선도만 본다.
+  Common 새 Python 릴리스(heartbeat 모듈) 병합 커밋을 핀한 뒤. HTTP 점검 curl 전환(1단계)은 [journal](journal.md) 2026-12-12.
 - [ ] **FUEL-STATIONS-EXPORT-SLOW / P2 / Map** — `/service/exports/fuel-stations`가 `slow_request` 342건 중 285건(11-28 09:44~11-29 23:25 UTC:
   최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건). 같은 경로 전체 n=342 중앙 2.74·SQL 0.86·CPU 0.78초. 매시 1건 + 하루 약
   8번 24쪽 연속(쪽당 500행 약 1.7MB, `raw` 포함, 한 차례 약 1분) — 배치 소비, 소비자가 Map이라는 것은 추정. 휴게소·사고 export는 중앙 0.5초.

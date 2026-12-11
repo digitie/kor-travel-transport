@@ -1,3 +1,24 @@
+## 2026-12-12 — HTTP healthcheck을 curl exec로(H1 1단계, `claude/h1-http-probes`)
+
+**원인**(odroid 읽기 전용, `docker inspect` Healthcheck 23개): 점검마다 인터프리터를 새로 띄운다 — Python 분당 약 7.5회(transport
+backend 30초 `kortravelcommon.http_health`, code server 90초 inline probe, geo api·weather api·code server·공용 daemon·webserver), Node 분당
+약 6.7회(transport frontend 30초, admin-web·fuel-web 45초, geo ui 30초). 4코어 ARM이 포화일 때 이 probe가 timeout으로 끝나 건강한
+서비스를 unhealthy로 표시한다. 로컬 x86 실측(30회 평균, `getrusage` 자식 CPU): `python -I -m kortravelcommon.http_health` 25.8 ms,
+`node -e`(옛 UI probe) 29.5 ms, `python -I -c "import grpc"`만 81.5 ms, `curl` 5.9 ms, `find -mmin` 1.3 ms.
+
+**변경**: transport의 HTTP 전용 점검 전부를 같은 curl argv로 바꿨다(exec 형식, 셸 없음) — backend(`docker-compose.yml`·`.shared.yml`·
+`.live.yml`), frontend, transport-admin-web, fuel-web, 두 nginx gateway(옛 `CMD-SHELL wget`).
+`curl -q --silent --fail --location --max-redirs 0 --max-time 4 --max-filesize 1048576 --noproxy * --output /dev/null <url>` —
+`--location --max-redirs 0`이면 3xx가 실패(47)라 옛 probe의 strict 2xx·redirect 비추종과 같고, 1MiB 상한·전체 4초도 옛 `node -e`
+probe와 같다(옛 fixture 12가지 모드 모두 같은 판정, `test_node_health_probes.py`). UI runner 이미지(공개 web, admin/fuel web)에
+`apk add --no-cache curl`(+5.4MB, amd64 실측)을 넣었다. backend 이미지는 이미 curl이 있고 지우지 않게 시험으로 고정했다. nginx
+alpine gateway 이미지에는 curl이 기본으로 있다. 주기·timeout·retries는 그대로다.
+
+**검증**: 로컬 Docker(WSL 29.1.3) compose로 alpine+curl·debian+curl 두 서비스 — `up --wait`(depends_on `service_healthy`) 16초에 healthy,
+서버 SIGSTOP(hang) → 두 번째 점검부터 exit 28, unhealthy, 남은 curl 프로세스 0 → SIGCONT로 healthy 복귀, 서버 SIGKILL → unhealthy.
+Manager의 readiness 판정(`_service_readiness_policy`)은 `CMD` 첫 낱말만 보므로 영향 없다.
+
+**2단계**(Common heartbeat 의존): Dagster code server probe는 heartbeat 파일 방식으로 바꾼다 — Common 새 Python 릴리스 뒤 별도 PR.
 ## 2026-12-12 — Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5, `claude/common-dagster-runtime`)
 
 - `app/dagster/runtime.py`(DAGSTER-RUN-OVERHEAD-20261211에서 "kortravelcommon 이관 후보"로 둔 것)를 지우고 common PR #109의

@@ -6,9 +6,10 @@ import hashlib
 import importlib.metadata
 import json
 import re
+import shutil
 import subprocess
-import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -42,15 +43,28 @@ def test_production_and_legacy_health_intervals_only_triple(filename, name, expe
     assert tuple(hc.get(k) for k in ("interval", "timeout", "retries", "start_period", "start_interval")) == expected
 
 
+CURL_PROBE = [
+    "CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4",
+    "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null",
+]
+
+
 @pytest.mark.parametrize(
     ("filename", "port"),
     [("docker-compose.yml", "8000"), ("docker-compose.shared.yml", "${PUBLIC_API_PORT:-12302}")],
 )
-def test_api_health_uses_explicit_loopback_cli_and_port(filename, port):
+def test_api_health_uses_exec_form_curl_without_an_interpreter(filename, port):
+    """점검마다 Python을 띄우지 않는다(H1) — 이미지의 curl을 셸 없이 부른다."""
     assert _services(filename)["backend"]["healthcheck"]["test"] == [
-        "CMD", "python", "-I", "-m", "kortravelcommon.http_health",
-        "--port", port, "--path", "/health", "--timeout-seconds", "4",
+        *CURL_PROBE, f"http://127.0.0.1:{port}/health",
     ]
+
+
+def test_backend_image_keeps_curl_for_the_health_probe():
+    """curl은 PGDG 키 내려받기에도 쓰지만 healthcheck가 의존하므로 지우지 않는다."""
+    dockerfile = (BACKEND_ROOT / "Dockerfile").read_text()
+    assert "apt-get install --no-install-recommends -y ca-certificates curl" in dockerfile
+    assert not re.search(r"apt-get (purge|remove|autoremove)[^\n]*curl", dockerfile)
 
 
 def test_stdlib_compile_uses_final_image_interpreter_after_installs():
@@ -107,8 +121,13 @@ def test_installed_common_has_pinned_cli_modules():
 
 
 
-@pytest.mark.parametrize(("status", "expected"), [(200, 0), (302, 1), (503, 1)])
-def test_installed_http_cli_is_quiet_strict_and_does_not_follow_redirect(status, expected):
+@pytest.mark.skipif(shutil.which("curl") is None, reason="호스트 curl이 필요하다(CI ubuntu에는 있다).")
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [(200, b"ok", 0), (204, b"", 0), (299, b"ok", 0), (302, b"", 47), (503, b"no", 22), (200, b"x" * 1048577, 63)],
+)
+def test_declared_curl_probe_is_quiet_strict_2xx_and_does_not_follow_redirect(status, body, expected):
+    """옛 `kortravelcommon.http_health` 판정(strict 2xx·redirect 비추종·조용함)을 선언된 argv 그대로 재현한다."""
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -116,7 +135,10 @@ def test_installed_http_cli_is_quiet_strict_and_does_not_follow_redirect(status,
             calls.append(self.path)
             self.send_response(status)
             self.send_header("Location", "/redirect-target")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            if status != 204:
+                self.wfile.write(body)
 
         def log_message(self, *_args):
             pass
@@ -125,15 +147,46 @@ def test_installed_http_cli_is_quiet_strict_and_does_not_follow_redirect(status,
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        result = subprocess.run(
-            [sys.executable, "-I", "-m", "kortravelcommon.http_health",
-             "--port", str(server.server_port), "--path", "/health", "--timeout-seconds", "1"],
-            capture_output=True, timeout=4, check=False,
-        )
+        argv = _services("docker-compose.shared.yml")["backend"]["healthcheck"]["test"][1:]
+        argv[-1] = f"http://127.0.0.1:{server.server_port}/health"
+        result = subprocess.run(argv, capture_output=True, timeout=6, check=False)
         assert result.returncode == expected
         assert result.stdout == result.stderr == b""
         assert calls == ["/health"]
     finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_declared_curl_probe_bounds_a_stalled_response_to_four_seconds():
+    """헤더를 보내고 멈춘 응답도 4초 안에 실패한다(Docker timeout 5초 전에 스스로 끝난다)."""
+    if shutil.which("curl") is None:
+        pytest.skip("호스트 curl이 필요하다.")
+    release = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.flush()
+            release.wait(10)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        argv = _services("docker-compose.yml")["backend"]["healthcheck"]["test"][1:]
+        argv[-1] = f"http://127.0.0.1:{server.server_port}/health"
+        started = time.monotonic()
+        result = subprocess.run(argv, capture_output=True, timeout=8, check=False)
+        elapsed = time.monotonic() - started
+        assert result.returncode == 28 and 3.5 <= elapsed < 5.0
+    finally:
+        release.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
