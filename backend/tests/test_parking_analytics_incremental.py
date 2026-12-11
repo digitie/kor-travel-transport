@@ -146,8 +146,15 @@ async def _refresh_and_compare(session, settings, now: datetime) -> dict:
                             and (lot_id is None or s.parking_lot_id == lot_id)]
             for metric, payload in expected.items():
                 row = actual[(airport.code, lot_id, metric)]
-                assert row.payload_json == payload, (airport.code, lot_id, metric, now)
-                assert row.payload_digest == cache.payload_digest(payload)
+                # 응답으로 내는 payload(생성 시각은 행을 쓴 시각, 7일 시계열 항목은 누적 집계 경로에서 칸 표로 만든다)가 원본 재계산과 같다.
+                served = cache.serialize_json_payload(await cache.cached_payload(session, row))
+                assert served == payload, (airport.code, lot_id, metric, now)
+                assert row.payload_digest == cache.payload_digest(row.payload_json)
+                if isinstance(row.payload_json, dict):
+                    assert "generated_at" not in row.payload_json  # 같은 결과면 본문을 다시 쓰지 않게 생성 시각을 저장하지 않는다
+                if metric == "timeseries":
+                    # 누적 집계 경로는 항목을 저장하지 않는다(원본 계산 대체 경로만 저장한다).
+                    assert ("items" in row.payload_json) == ("rollup_fallback" in outcome), (outcome, now)
                 assert (ensure_tz(row.source_observed_at, "UTC") if row.source_observed_at else None) == max(
                     source_times, default=None)
                 compared += 1
@@ -528,3 +535,147 @@ def test_migration_downgrade_and_upgrade_over_existing_data_rebuilds(incremental
             assert not outcome["rollup"]["rebuilt"]
 
     asyncio.run(scenario())
+
+
+def _api_json(model, payload):
+    return model(**payload).model_dump(mode="json")
+
+
+def test_public_routes_serve_slot_built_timeseries_identical_to_source(incremental_app):
+    """단독 route·대시보드 묶음이 칸 표에서 만든 7일 시계열·행 생성 시각을 넣은 인사이트를 원본 재계산과 같은 JSON으로 낸다."""
+    from app.schemas import ParkingTimeSeriesResponse, ThresholdInsightsResponse
+
+    client, settings, clock = incremental_app
+    rng = random.Random(91)
+
+    async def prepare():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            clock.value += timedelta(minutes=7)
+            await _mutate(session, rng, clock.value, 0)
+            await _refresh_and_compare(session, settings, clock.value)
+            airports = (await session.scalars(select(Airport).order_by(Airport.id))).all()
+            lots = {lot.id: lot for lot in (await session.scalars(select(ParkingLot))).all()}
+            snapshots = (await session.scalars(select(ParkingSnapshot))).all()
+            return [(airport.code, lot_id, _oracle(airport, lot_id, snapshots, lots, clock.value, settings.app_timezone))
+                    for airport in airports
+                    for lot_id in [None, *sorted(lot.id for lot in lots.values()
+                                                 if lot.airport_id == airport.id and lot.is_active)]]
+
+    for code, lot_id, expected in asyncio.run(prepare()):
+        scope = f"airport_code={code}" + (f"&parking_lot_id={lot_id}" if lot_id else "")
+        series = client.get(f"/v1/parking/analytics/timeseries?{scope}")
+        assert series.status_code == 200
+        assert series.json() == _api_json(ParkingTimeSeriesResponse, expected["timeseries"])
+        insights = client.get(f"/v1/parking/analytics/threshold-insights?{scope}")
+        assert insights.json() == _api_json(ThresholdInsightsResponse, expected["threshold_insights"])
+        bundle = client.get(f"/v1/dashboard/analytics?{scope}")
+        # _mutate의 관측은 수집 시각이 생성 시각보다 늦을 수 있어 유예로 낼 수 있다(값은 같은 사전집계).
+        assert bundle.headers["X-Analytics-Source"] in {"cache", "cache-grace"}
+        assert bundle.json()["time_series"] == _api_json(ParkingTimeSeriesResponse, expected["timeseries"])
+        assert bundle.json()["threshold_insights"] == _api_json(ThresholdInsightsResponse, expected["threshold_insights"])
+
+
+def test_timeseries_cache_is_not_built_from_a_later_rollup_generation(incremental_app):
+    """칸 표가 사전집계 행의 생성 시점과 다르면(그 뒤 갱신 commit, 갱신에서 빠진 범위) 칸 표로 만들지 않는다 — 원본으로 계산한다."""
+    from app.schemas import ParkingTimeSeriesResponse
+
+    client, settings, clock = incremental_app
+    rng = random.Random(92)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            state = await session.get(ParkingAnalyticsRollupState, 1)
+            assert ensure_tz(state.synced_at, "UTC") == clock.value
+            state.synced_at = clock.value + timedelta(seconds=1)
+            await session.commit()
+            assert await cache.load_cached_analytics(
+                session, metric=cache.METRIC_TIMESERIES, airport_code="GMP", parking_lot_id=None, days=7,
+                interval_minutes=10, refresh_grace=True) is None
+            # 인사이트는 칸 표와 무관하게 그대로 낸다.
+            assert await cache.load_cached_analytics(
+                session, metric=cache.METRIC_THRESHOLD_INSIGHTS, airport_code="GMP", parking_lot_id=None, days=21,
+                interval_minutes=10) is not None
+            airport = await session.scalar(select(Airport).where(Airport.code == "GMP"))
+            lots = {lot.id: lot for lot in (await session.scalars(select(ParkingLot))).all()}
+            snapshots = (await session.scalars(select(ParkingSnapshot))).all()
+            return _oracle(airport, None, snapshots, lots, clock.value, settings.app_timezone)["timeseries"]
+
+    expected = asyncio.run(scenario())
+    response = client.get("/v1/dashboard/analytics?airport_code=GMP")
+    assert response.headers["X-Analytics-Source"] == "mixed"
+    assert response.json()["time_series"] == _api_json(ParkingTimeSeriesResponse, expected)
+
+
+def test_timeseries_cache_reselects_when_refresh_commits_between_reads(incremental_app, monkeypatch):
+    """고른 행과 칸 표 읽기 사이에 갱신이 commit되면 새 행을 다시 골라 그 생성 시점의 칸 표로 만든다."""
+    client, settings, clock = incremental_app
+    rng = random.Random(93)
+    original = rollup.load_timeseries_items
+    calls = []
+
+    async def racing(session, **kwargs):
+        if not calls:
+            # 다른 세션의 갱신이 이 사이에 commit된다.
+            async with client.app.state.session_factory() as other:
+                await cache.refresh_default_analytics_cache(other, settings)
+                await other.commit()
+        calls.append(kwargs["generated_at"])
+        return await original(session, **kwargs)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            first = clock.value
+            clock.value += timedelta(minutes=3)
+            await _mutate(session, rng, clock.value, 0)
+            monkeypatch.setattr(rollup, "load_timeseries_items", racing)
+            payload = await cache.load_cached_analytics(
+                session, metric=cache.METRIC_TIMESERIES, airport_code="PUS", parking_lot_id=None, days=7,
+                interval_minutes=10, refresh_grace=True)
+            monkeypatch.setattr(rollup, "load_timeseries_items", original)
+            assert [ensure_tz(value, "UTC") for value in calls] == [first, clock.value]
+            airport = await session.scalar(select(Airport).where(Airport.code == "PUS"))
+            lots = {lot.id: lot for lot in (await session.scalars(select(ParkingLot))).all()}
+            snapshots = (await session.scalars(select(ParkingSnapshot))).all()
+            assert cache.serialize_json_payload(payload) == _oracle(
+                airport, None, snapshots, lots, clock.value, settings.app_timezone)["timeseries"]
+
+    asyncio.run(scenario())
+
+
+def test_steady_refresh_rewrites_only_changed_payload_bodies(incremental_app):
+    """정상 갱신은 7일 시계열 본문을 쓰지 않고, 생성 시각만 바뀐 인사이트·이벤트 본문도 다시 쓰지 않는다."""
+    client, settings, clock = incremental_app
+    rng = random.Random(94)
+    engine = client.app.state.engine.sync_engine
+    updated_ids: list[int] = []
+
+    def capture(_connection, _cursor, statement, parameters, _context, executemany):
+        normalized = statement.lower().lstrip()
+        if normalized.startswith("update analytics_caches") and "payload_json=" in normalized:
+            rows = parameters if executemany else [parameters]
+            updated_ids.extend(row[-1] if isinstance(row, (tuple, list)) else row["analytics_caches_id"] for row in rows)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            for _ in range(3):
+                clock.value += timedelta(minutes=5)
+                await _mutate(session, rng, clock.value, 0)
+                event.listen(engine, "before_cursor_execute", capture)
+                try:
+                    await _refresh_and_compare(session, settings, clock.value)
+                finally:
+                    event.remove(engine, "before_cursor_execute", capture)
+            metrics = {row.id: row.metric for row in (await session.scalars(select(AnalyticsCache))).all()}
+            return {metrics[row_id] for row_id in updated_ids}
+
+    rewritten = asyncio.run(scenario())
+    assert "timeseries" not in rewritten
+    assert rewritten <= {"weekday_hour", "threshold_events", "threshold_insights"}

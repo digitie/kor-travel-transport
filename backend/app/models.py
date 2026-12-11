@@ -1298,6 +1298,23 @@ class ParkingAnalyticsObservationCrossing(Base):
     current_available_spaces: Mapped[int] = mapped_column(Integer)
 
 
+class ParkingAnalyticsAirportSlot(Base):
+    """공항 × 10분 칸 합계 — 그 칸 값(`parking_analytics_lot_slots`)이 있는 주차장의 잔여·점유·전체면 합과 주차장 수(0063).
+
+    7일 시계열 사전집계를 읽을 때 공항 전체 범위는 이 표에서 칸 1,008개만 읽는다(주차장 × 칸을 매번 합하지 않는다). 갱신이 주차장 칸을
+    다시 계산한 범위에서 같이 다시 쓴다. 칸 값이 없는 칸은 행이 없다.
+    """
+
+    __tablename__ = "parking_analytics_airport_slots"
+
+    airport_id: Mapped[int] = mapped_column(ForeignKey("airports.id", ondelete="CASCADE"), primary_key=True)
+    slot_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    available_sum: Mapped[int] = mapped_column(BigInteger)
+    occupied_sum: Mapped[int] = mapped_column(BigInteger)
+    total_sum: Mapped[int] = mapped_column(BigInteger)
+    lot_count: Mapped[int] = mapped_column(Integer)
+
+
 class ParkingAnalyticsSeriesCrossing(Base):
     """10분 합계 시계열(공항 전체 `scope_lot_id=0` 또는 주차장)의 하향 임계치 통과(임계치 인사이트용).
 
@@ -1331,13 +1348,17 @@ class ParkingAnalyticsDirty(Base):
 
 class ParkingAnalyticsRollupState(Base):
     """누적 집계를 믿을 수 있는지 판정하는 상태(한 행, id=1). `trigger_fingerprint`는 마지막 갱신이 본 변경 표지 trigger의
-    정의 지문(pg_trigger 행 xmin)이다 — trigger가 꺼졌다 켜지는 등 바뀌면 그 사이 변경을 놓쳤을 수 있어 전체 재구성한다."""
+    정의 지문(pg_trigger 행 xmin)이다 — trigger가 꺼졌다 켜지는 등 바뀌면 그 사이 변경을 놓쳤을 수 있어 전체 재구성한다.
+
+    `synced_at`은 누적 집계를 마지막으로 맞춘 갱신의 생성 시각이다. 7일 시계열 사전집계는 payload에 항목을 저장하지 않고 읽을 때
+    10분 칸 표에서 만든다 — 사전집계 행을 쓴 시각(`updated_at` = 그 갱신의 `generated_at`)이 이 값과 같을 때만 칸 표가 그 생성 시점 그대로다(0063)."""
 
     __tablename__ = "parking_analytics_rollup_state"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     trigger_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 #: 분석 값에 쓰는 관측 열. UPDATE가 이 열을 바꾸지 않으면(예: 수집 실행 삭제의 `collection_run_id` SET NULL) 표지를 남기지 않는다.

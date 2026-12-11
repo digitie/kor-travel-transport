@@ -16,7 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.time_utils import now_utc
+from app.core.time_utils import ensure_tz, now_utc
 from app.main import create_app
 from app.services.analytics import build_time_series, deduplicate_snapshots
 from app.services.transport_collection import upsert_latest_fuel_prices
@@ -103,7 +103,7 @@ async def insert_isolated_snapshot(client: TestClient, *, airport_code: str, obs
         await session.commit()
 
 
-async def replace_default_timeseries_cache(client: TestClient) -> None:
+async def replace_default_timeseries_cache(client: TestClient) -> datetime:
     session_factory = client.app.state.session_factory
     async with session_factory() as session:
         cached = await session.scalar(
@@ -116,8 +116,8 @@ async def replace_default_timeseries_cache(client: TestClient) -> None:
             )
         )
         assert cached is not None
+        # 저장 payload에는 생성 시각이 없다(응답은 행의 generated_at). 항목을 저장한 행(원본 계산 대체 경로)은 그대로 낸다.
         cached.payload_json = {
-            "generated_at": "2030-01-01T00:00:00+00:00",
             "airport_code": "GMP",
             "parking_lot_id": None,
             "days": 7,
@@ -125,7 +125,9 @@ async def replace_default_timeseries_cache(client: TestClient) -> None:
             "future_hours": 0,
             "items": [],
         }
+        generated_at = cached.generated_at
         await session.commit()
+        return generated_at
 
 
 def test_map_fuel_filter_requires_latest_positive_price(client) -> None:
@@ -1083,7 +1085,7 @@ def test_current_and_analytics(client) -> None:
 
 
 def test_default_time_series_uses_precomputed_cache(client) -> None:
-    asyncio.run(replace_default_timeseries_cache(client))
+    generated_at = asyncio.run(replace_default_timeseries_cache(client))
 
     response = client.get(
         "/v1/parking/analytics/timeseries",
@@ -1092,7 +1094,7 @@ def test_default_time_series_uses_precomputed_cache(client) -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["generated_at"].startswith("2030-01-01T00:00:00")
+    assert datetime.fromisoformat(payload["generated_at"].replace("Z", "+00:00")) == ensure_tz(generated_at, "UTC")
     assert payload["items"] == []
 
 

@@ -415,6 +415,22 @@ geo 릴리스는 이를 알려 주지 않는다.
 - `analytics_caches.payload_digest`: 정렬한 JSON의 SHA-256. 갱신은 payload 본문을 읽지 않고(예전에는 갱신마다 전체 payload를 읽었다) 같은
   결과의 재기록을 건너뛴다.
 
+### 7일 시계열을 읽을 때 칸 표에서 (`0063_parking_series_from_slots`, 2026-12-12)
+
+- 사전집계 payload에는 생성 시각(`generated_at`)을 넣지 않는다. 시계열·임계치 인사이트 응답의 `generated_at`은 읽을 때 행을 쓴
+  시각(`analytics_caches.updated_at` — 갱신이 `generated_at`과 같은 값으로 쓴다. 예전 payload의 `generated_at`과 같다)으로 채운다 — 내용이 같으면 `payload_digest`가 같아 본문을 다시 쓰지 않는다.
+- `parking_analytics_airport_slots`(공항 × 10분 UTC 칸): 그 칸 값이 있는 주차장의 잔여·점유·전체면 합과 주차장 수. 갱신이 주차장 칸을
+  다시 계산한 범위(`_recompute_series_crossings`가 이미 읽는 공항 칸 범위)에서 같이 다시 쓴다. 칸 값이 없는 칸은 행이 없다. 22일 보존.
+- 누적 집계 경로의 7일 시계열 행(`metric='timeseries'`)은 payload에 범위 정보만 두고 항목(`items`)을 저장하지 않는다. 읽는 쪽
+  (`analytics_cache.cached_payload` → `analytics_rollup.load_timeseries_items`)이 칸 합계(공항 전체는 공항 칸 합계 + 창 하한 바로 뒤 칸 하나만
+  주차장 칸에서 관측 시각으로 걸러 합한 값, 주차장은 주차장 칸)·주차장별 최신 칸(주차장마다 기본키 역방향 max)과
+  `parking_analytics_rollup_state.synced_at`을 한 문장으로 읽고, 행의 `updated_at`과 `synced_at`이 같을 때만 항목을 만든다. 칸 표는 갱신
+  transaction 안에서만 바뀌고 그 갱신이 모든 사전집계 행의 `generated_at`·`updated_at`과 `synced_at`을 같은 값으로 쓰므로, 같으면 칸 표가 그 생성 시점
+  그대로다(결과는 그때 원본으로 계산한 시계열과 같다). 다르면 행을 다시 고르고(사이에 갱신 commit), 그래도 다르면(갱신에서 빠진 범위 —
+  비활성 주차장 등) 사전집계 없음으로 보고 원본으로 계산한다.
+- 원본 계산 대체 경로(`analytics_rollup_fallback`)는 예전처럼 항목을 저장한다(칸 표를 믿지 않는다).
+- 요일×시간(14일)은 그대로 저장한다 — 지금 시각의 묶음이 관측마다 바뀌어 run마다 본문을 다시 쓴다(행 58개 × JSONB 약 3.5 KB).
+
 ## 분석 데이터 처리 원칙
 
 - 현재 조회는 원본을 사용한다. `0036`의 영구 10분 통계는 선행 저장이며 아직 조회 전환을 하지 않았다.
