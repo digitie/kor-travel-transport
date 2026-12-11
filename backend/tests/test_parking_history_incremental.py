@@ -254,6 +254,8 @@ def test_incremental_unavailable_falls_back_to_full_rebuild(monkeypatch, caplog,
     async def load(_factory):
         return full
 
+    # 벽시계가 정기 전체 재생성 시간대(KST 03~04시)이면 `periodic`이 이유가 된다 — 시각을 고정한다.
+    monkeypatch.setattr(history_cache, "now_utc", lambda: NOW + timedelta(minutes=1))
     monkeypatch.setattr(cache, "source_fingerprint", fingerprint)
     monkeypatch.setattr(history_cache, "load_changes", changes)
     monkeypatch.setattr(history_cache, "load_snapshot", load)
