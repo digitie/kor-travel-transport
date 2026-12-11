@@ -8,11 +8,13 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## P0/P1 — 지금 할 일
 
+- [ ] **PARKING-ANALYTICS-INCREMENTAL-0062 / P1 / 배포 담당** — 0062 배포(0059~0062 묶음 배포의 마지막 버전). 첫 공항 갱신이 22일
+  재구성(운영 30~120초 예상). 배포 뒤 1주: 21일 원본 조회 0회, 공항 run의 사전집계 갱신 시간·DB 시간, 사전집계 경보 `ok`. [journal](journal.md) 2026-12-11.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
-- [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것: 주차 21일 원본 재계산(5분마다 공항별),
+- [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:
   역주소 대상 bbox 4.1초(kor-travel-common 소유). 공개 유가 통계 CASE 조인·`fuel_statistics_points` 인덱스 팽창·행 단위 INSERT·
-  기준정보 sha256 지문은 0060·0061(`claude/fuel-stats-perf`, #369)에서 고쳤다 — 배포·운영 확인 남음. [journal](journal.md) 2026-12-11.
+  기준정보 sha256 지문은 0060·0061(`claude/fuel-stats-perf`, #369), 주차 21일 원본 재계산은 0062에서 고쳤다 — 배포·운영 확인 남음. [journal](journal.md) 2026-12-11.
   배포 뒤 다시 잴 것: 공개 지도 범위 통계 후보 문장(`viewport_fuel_statistics`의 `fuel_candidates` CTE·`resolve_price_ceiling`) 운영
   703회 평균 1.12초·최대 49.9초, 유종 필터 판 695회 평균 0.98초·최대 104초(2026-12-11 pg_stat_statements). 0060(bbox 재생성·
   세대 인덱스 정리) 뒤에도 1초를 넘으면 계획을 따로 본다.

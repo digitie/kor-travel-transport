@@ -1335,7 +1335,7 @@ PARKING_ANALYTICS_SOURCE_COLUMNS = (
     "available_spaces", "occupied_spaces", "total_spaces",
 )
 
-#: PostgreSQL 변경 표지 trigger. Alembic `0059_parking_analytics_rollup`과 같은 정의다(마이그레이션은 이 상수를 import하지
+#: PostgreSQL 변경 표지 trigger. Alembic `0060_parking_analytics_rollup`과 같은 정의다(마이그레이션은 이 상수를 import하지
 #: 않고 그 시점 SQL을 그대로 갖는다). 문장 단위 transition table로 (주차장, 관측 범위)를 한 행씩 남긴다.
 PARKING_ANALYTICS_POSTGRES_TRIGGER_DDL = (
     """
@@ -1442,6 +1442,11 @@ def _create_parking_analytics_triggers(_target, connection, **_kwargs) -> None:
         if exists is None:
             for statement in PARKING_ANALYTICS_POSTGRES_TRIGGER_DDL:
                 connection.exec_driver_sql(statement)
+    else:
+        return
+    if "parking_analytics_dirty" in {table.name for table in _kwargs.get("tables") or ()}:
+        # 표지 표를 지금 만들었다 — 기존 개발 DB에 이미 있던 관측을 첫 갱신이 누적 집계에 채우게 한다.
+        connection.exec_driver_sql("INSERT INTO parking_analytics_dirty (parking_lot_id) VALUES (NULL)")
 
 
 class ParkingCurrent(Base):

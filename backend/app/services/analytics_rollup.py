@@ -162,6 +162,8 @@ async def _delete_ranges(session: AsyncSession, table, column_lot, column_time, 
 
 
 async def _insert_rows(session: AsyncSession, table, rows: list[dict[str, Any]]) -> None:
+    # executemany(asyncpg는 한 prepared statement를 pipeline으로). 여러 행 VALUES 문장은 SQL 컴파일이 커서 전체 재구성에서
+    # 3배 느렸다(2026-12-11 로컬 측정).
     for start in range(0, len(rows), 2000):
         await session.execute(insert(table), rows[start:start + 2000])
 

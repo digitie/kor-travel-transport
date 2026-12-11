@@ -388,6 +388,29 @@ provider 원본(주유소는 Opinet `katec_x/y`·경위도 `services/transport_c
 `PORT_CALL_TARGETS`(`services/rail_maritime_collection.py:51-71`)는 행정구역 개편(시도 명칭·통합) 때 사람이 갱신한다.
 geo 릴리스는 이를 알려 주지 않는다.
 
+### 주차 분석 누적 집계 (`0060_parking_analytics_rollup`, 2026-12-11)
+
+공항 수집 run마다 기본 범위 사전집계(`analytics_caches`)를 다시 만들 때 공항별 원본 21일을 다시 읽지 않도록, 바뀐 관측 범위만 다시
+계산해 두는 파생 표다(PARKING-ANALYTICS-INCREMENTAL, 근거·측정은 [journal 2026-12-11](../journal.md)). 코드는
+`app/services/analytics_rollup.py`. 모든 시각은 UTC이고 22일(`ROLLUP_RETENTION`)보다 오래된 행은 갱신이 지운다.
+
+- `parking_analytics_lot_slots`(주차장 × 10분 UTC 칸): 칸 시각 t의 값은 `[t-10분, t]`의 마지막 관측(시계열 bucket 값과 같은 규칙)과 그
+  관측 시각. 창 하한은 "관측 시각 ≥ 하한"으로 거른다 — 하한으로 잘린 원본에서 계산한 값과 같다.
+- `parking_analytics_lot_hours`(주차장 × UTC 1시간): 관측 수·잔여면 합·최솟값·최댓값(요일×시간 패턴). 14일 창 앞 1시간 미만 조각은 원본을 읽는다.
+- `parking_analytics_observation_crossings`: 한 주차장의 연속한 두 관측 사이 임계치(10·50) 통과. 창 안 판정은 직전 관측 시각 ≥ 하한.
+- `parking_analytics_series_crossings`: 10분 합계 시계열(공항 전체 `scope_lot_id=0`, 주차장별)의 하향 통과(임계치 인사이트). 창 하한
+  근처 두 칸과 마지막 칸·최신 관측 항목은 갱신 때 직접 계산한다.
+- `parking_analytics_dirty`: 다시 계산할 (주차장, 관측 범위). `parking_snapshots`의 문장 단위 trigger(INSERT·UPDATE·DELETE, PostgreSQL은
+  TRUNCATE도)가 넣는다. UPDATE는 분석에 쓰는 열이 바뀐 행만 남긴다. `parking_lot_id IS NULL`은 전체 재구성 표지(migration이 하나 넣는다,
+  TRUNCATE). 갱신은 공항 수집 advisory lock 아래에서 `DELETE ... RETURNING`으로 꺼내 같은 transaction에서 반영한다. 표지는 관측과 같은
+  transaction에서 commit되므로 관측 id·commit 순서에 기대지 않는다. SQLite(개발·시험)는 `create_all` 뒤 같은 trigger를 건다.
+- 같은 관측 시각의 중복은 분석과 같은 소스 우선순위로 한 행만 쓴다. 칸·묶음이 UTC 격자라 설정 시간대 오프셋이 정시 단위여야 한다
+  (Asia/Seoul). 아니면 갱신이 예전처럼 원본 21일로 계산한다(`rollup_supported`).
+- **계산 규칙을 바꾸는 코드 변경은 migration에서 전체 재구성 표지를 넣는다**(`INSERT INTO parking_analytics_dirty (parking_lot_id) VALUES (NULL)`).
+  표가 낡아도 스스로 다시 맞추지 않는다.
+- `analytics_caches.payload_digest`: 정렬한 JSON의 SHA-256. 갱신은 payload 본문을 읽지 않고(예전에는 갱신마다 전체 payload를 읽었다) 같은
+  결과의 재기록을 건너뛴다.
+
 ## 분석 데이터 처리 원칙
 
 - 현재 조회는 원본을 사용한다. `0036`의 영구 10분 통계는 선행 저장이며 아직 조회 전환을 하지 않았다.

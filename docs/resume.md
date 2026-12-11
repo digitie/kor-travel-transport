@@ -1,3 +1,10 @@
+## 2026-12-11 주차 분석 사전집계 누적 집계(0062)
+
+`claude/parking-analytics-incremental`: 공항 수집 run마다 공항별 원본 21일을 다시 읽던 사전집계 갱신(transport DB 누적 4위 22,093초 + 캐시 UPDATE
+7,958초)을 바뀐 관측 범위만 다시 계산하는 누적 집계 표로 바꿨다. API 출력은 같다(무작위 동등성 시험). 근거·전후 측정은 [journal 2026-12-11](journal.md),
+배포·롤백은 [deployment.md](runbooks/deployment.md) "0059~0062 묶음 배포"(0062 단계 요약은 "주차 분석 누적 집계" 절, 첫 갱신 한 번이 22일 재구성).
+배포 뒤 확인: `pg_stat_statements`에서 21일 원본 조회 호출이 0, 갱신 첫머리 `analytics_caches` SELECT 평균, `parking_analytics_dirty` 행 수.
+
 ## 2026-12-11 유가 통계 조인·point 인덱스·기준정보 지문(0060·0061)
 
 `claude/fuel-stats-perf`(#369): `fuel_statistics_points.fuel_station_id`(DB 계산 STORED 열) 조인으로 공개 가격 분포 시군구 등급 문장의
