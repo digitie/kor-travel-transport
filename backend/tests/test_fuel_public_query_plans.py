@@ -57,8 +57,9 @@ async def _seed_stale(session, stamp: datetime) -> datetime:
     await publish_fuel_statistics(session, OPINET, stamp)
     for back in range(1, OLD_GENERATIONS):
         await session.execute(text(
-            "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, longitude, latitude, price) "
-            "SELECT source, station_key, product_code, generated_at - make_interval(hours => :h), name, longitude, latitude, price "
+            "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, longitude, "
+            "latitude, price) SELECT source, station_key, product_code, generated_at - make_interval(hours => :h), "
+            "name, longitude, latitude, price "
             "FROM fuel_statistics_points WHERE source = :s AND generated_at = :at"), {"h": back, "s": OPINET, "at": stamp})
     await session.commit()
     await session.execute(text("ANALYZE fuel_statistics_points"))
@@ -66,8 +67,8 @@ async def _seed_stale(session, stamp: datetime) -> datetime:
     current = stamp + timedelta(hours=1)
     # 게시 경로를 거치지 않고(ANALYZE 없음) 새 세대를 복제·공개한다.
     await session.execute(text(
-        "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, longitude, latitude, price) "
-        "SELECT source, station_key, product_code, :now, name, longitude, latitude, price "
+        "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, longitude, "
+        "latitude, price) SELECT source, station_key, product_code, :now, name, longitude, latitude, price "
         "FROM fuel_statistics_points WHERE source = :s AND generated_at = :at"), {"now": current, "s": OPINET, "at": stamp})
     # 같은 시각의 고속도로 휴게소 point(문자 키). 정수 조인의 CASE가 이 키를 정수로 바꾸려 하면 오류가 난다.
     await session.execute(insert(FuelStatisticsPoint), [{
@@ -109,9 +110,10 @@ def _rescanned_station_scans(plan: dict) -> list[str]:
 
 
 def _pkey_skip_scans(plan: dict) -> list[str]:
-    """세대 point를 기본키(source, station_key, …)로 훑는 곳. station_key 조건 없이 고르면 PG18 skip scan이다(운영 9.2초)."""
+    """세대 point를 세대 조건 없이 기본키로 훑는 곳. 기본키는 (source, generated_at, product_code, station_key)다(0060) —
+    세대 조건이 Index Cond에 없으면 지난 세대까지 훑는 skip scan이다(예전 주유소 키가 앞이던 기본키에서 운영 9.2초)."""
     return [f"{node['Node Type']} {node.get('Index Name')} {node.get('Index Cond')}" for node in _nodes(plan)
-            if node.get("Index Name") == "fuel_statistics_points_pkey" and "station_key" not in str(node.get("Index Cond", ""))]
+            if node.get("Index Name") == "fuel_statistics_points_pkey" and "generated_at" not in str(node.get("Index Cond", ""))]
 
 
 def _text_join(plan: dict) -> list[str]:
@@ -229,22 +231,23 @@ def test_public_statements_run_with_highway_points_in_the_same_generation(stale_
     asyncio.run(check())
 
 
-def test_product_grades_statement_reads_one_sigungu_not_the_nation(stale_generation):
-    """유종별 등급 SELECT는 시군구 주유소 키로 point를 좁힌다(전국 다른 유종 point를 읽지 않는다)."""
+def test_product_grades_statement_reads_points_once_not_per_station_pair(stale_generation):
+    """유종별 등급 SELECT는 point를 한 번만 읽는다(주유소 쌍마다 point 기본키를 다시 찾지 않는다).
+
+    예전 문장(CASE 조인 + 시군구 키 하위 질의)은 주유소 두 입력을 곱으로 묶고 쌍마다 point를 찾았다(운영 37,650번, 37.8초).
+    시드의 시도2·시군구2는 8곳(모두 셀프, 상표 필터에 일부 남는다)이라 결과가 비지 않는다 — 빈 시군구로는 이 검사가 헛돈다.
+    """
     client, current = stale_generation
 
     async def check():
         async with client.app.state.session_factory() as session:
-            statement = product_grades_statement(current, "시도1", "시군구1", ["B027", "D047"], FILTERS)
-            compiled = statement.compile(dialect=session.bind.dialect, compile_kwargs={"literal_binds": True})
-            rows = (await session.execute(text(f"EXPLAIN (ANALYZE, FORMAT JSON) {compiled}"))).scalar_one()
-            plan = (json.loads(rows) if isinstance(rows, str) else rows)[0]["Plan"]
-            scanned = sum(node.get("Actual Rows", 0) * node.get("Actual Loops", 1) for node in _nodes(plan)
-                          if node.get("Relation Name") == "fuel_statistics_points")
-            # 시드: 3,000곳 × 2유종 × 세대 9개. 시도1·시군구1은 8곳이다. 전국을 읽으면 현재 세대만 6,000행이다.
-            # (시군구 키 IN은 의도한 문자 키 비교라 _text_join 검사는 하지 않는다.)
-            assert scanned < 1000, (scanned, json.dumps(plan)[:2000])
+            statement = product_grades_statement(current, "시도2", "시군구2", ["B027", "D047"], FILTERS)
+            plan = await _plan(session, statement, analyze=True)
+            assert plan["Actual Rows"] > 0, json.dumps(plan)[:2000]
+            scans = [node for node in _nodes(plan) if node.get("Relation Name") == "fuel_statistics_points"]
+            assert scans and all(node.get("Actual Loops", 1) == 1 for node in scans), json.dumps(plan)[:3000]
             assert not _rescanned_station_scans(plan)
+            assert not _pkey_skip_scans(plan), _pkey_skip_scans(plan)
     asyncio.run(check())
 
 

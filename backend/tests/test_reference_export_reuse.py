@@ -213,3 +213,105 @@ def test_revision_memo_bypasses_own_uncommitted_writes(export_client):
         third = await reference_payload_revision(s, heads, spec.kind, "test-own-writes")
         assert len({first, second, third}) == 3
     _run(c, verify)
+
+
+async def _toggle(session, state):
+    from sqlalchemy import text
+    await session.execute(text(f"ALTER TABLE rail_station_references {state} TRIGGER kt_reference_revision_rail_source_update"))
+
+
+def test_shared_revision_memo_skips_rehash_in_a_new_process_and_follows_input_changes(export_client, monkeypatch):
+    """5분 준비 op는 run마다 새 프로세스다. 같은 입력이면 공유 memo(0061)로 행 해시를 다시 하지 않고, 입력이 바뀌면 다시 한다."""
+    from app.services import reference_export_revision as rr
+    c = export_client
+    _prepare(c)
+    hashed = []
+    monkeypatch.setattr(rr, "observe_fingerprint", lambda: hashed.append(1))
+
+    async def revision(s):
+        rr._REVISION_CACHE.clear()  # 새 프로세스
+        await export_references._snapshot_transaction(s)
+        spec = next(spec for spec in export_references.reference_specs(c.app.state.settings)
+                    if spec.kind == "rail-stations-v1")
+        heads = await export_references._reference_heads(s, spec)
+        value = await rr.reference_payload_revision(s, heads, spec.kind, "test-shared-memo")
+        await s.commit()
+        return value
+
+    values = []
+
+    async def collect(s):
+        values.append(await revision(s))
+    _run(c, collect)
+    _run(c, collect)
+    assert values[0] == values[1] and len(hashed) == 1
+
+    async def rename(s):
+        await s.execute(update(RailStationReference).where(RailStationReference.identity_key == "rail-0").values(station_name="memo 뒤 새 역명"))
+    _run(c, rename)
+    _run(c, collect)
+    assert values[2] != values[0] and len(hashed) == 2
+
+    async def read_only(s):
+        # 읽기 전용 transaction은 memo를 읽기만 한다(쓰지 않는다).
+        rr._REVISION_CACHE.clear()
+        await export_references._snapshot_transaction(s)
+        from sqlalchemy import text
+        await s.execute(text("SET TRANSACTION READ ONLY"))
+        spec = next(spec for spec in export_references.reference_specs(c.app.state.settings)
+                    if spec.kind == "rail-stations-v1")
+        heads = await export_references._reference_heads(s, spec)
+        values.append(await rr.reference_payload_revision(s, heads, spec.kind, "test-shared-memo-ro"))
+    _run(c, read_only)
+    _run(c, read_only)
+    assert len(hashed) == 4 and values[3] == values[4]
+
+    # trigger 하나라도 꺼져 있으면(카운터가 쓰기를 놓칠 수 있다) 공유 memo를 읽지도 쓰지도 않는다.
+    _run(c, lambda s: _toggle(s, "DISABLE"))
+    try:
+        _run(c, collect)
+        _run(c, collect)
+        assert len(hashed) == 6
+    finally:
+        _run(c, lambda s: _toggle(s, "ENABLE"))
+    # 다시 켜면 trigger 행이 바뀌어(키에 trigger 정의 xmin이 있다) 한 번 다시 해시하고, 그다음부터 공유 값을 쓴다.
+    _run(c, collect)
+    _run(c, collect)
+    assert len(hashed) == 7 and values[-1] == values[-2] == values[2]
+
+
+@pytest.mark.parametrize("conflict", ["uncommitted", "committed_after_snapshot"])
+def test_shared_memo_write_never_waits_or_breaks_the_callers_transaction(export_client, conflict):
+    """같은 키를 다른 transaction이 쥐고 있으면(본문 준비 중, 55P03) 기다리지 않고, RR snapshot 뒤 commit됐으면(40001) 넘어간다.
+    둘 다 savepoint만 되돌리고 호출자 transaction·`lock_timeout`은 그대로다."""
+    import asyncio
+    import time
+
+    from sqlalchemy import text
+    from app.services import reference_export_revision as rr
+    c = export_client
+    _prepare(c)
+    factory = c.app.state.session_factory
+    key = "f" * 64
+
+    async def scenario():
+        async with factory() as holder, factory() as caller:
+            await export_references._snapshot_transaction(caller)
+            await caller.execute(text("SET LOCAL lock_timeout = '3s'"))
+            await caller.execute(text("SELECT 1 FROM reference_export_revision_memos LIMIT 1"))  # snapshot을 잡는다
+            await holder.execute(text("INSERT INTO reference_export_revision_memos (memo_key, kind, revision, created_at) "
+                                      "VALUES (:k, 'rail-stations-v1', 'held', now())"), {"k": key})
+            if conflict == "committed_after_snapshot":
+                await holder.commit()
+            started = time.monotonic()
+            await rr._share(caller, key, "rail-stations-v1", "mine")
+            elapsed = time.monotonic() - started
+            assert elapsed < 1.0, elapsed
+            assert await caller.scalar(text("SELECT current_setting('lock_timeout')")) == "3s"
+            assert await caller.scalar(text("SELECT 1")) == 1  # transaction이 살아 있다
+            await caller.rollback()
+            await holder.rollback()
+            async with factory() as cleanup:
+                await cleanup.execute(text("DELETE FROM reference_export_revision_memos WHERE memo_key = :k"), {"k": key})
+                await cleanup.commit()
+    asyncio.run(scenario())

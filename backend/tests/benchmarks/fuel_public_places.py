@@ -101,8 +101,9 @@ async def seed(session, stamp: datetime, generations: int) -> None:
     # 지난 세대(운영처럼 수십 개)를 복제한다. 이 세대들로 통계를 만든다.
     for back in range(1, generations - 1):
         await session.execute(text(
-            "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, address, brand_name, "
-            "longitude, latitude, price) SELECT source, station_key, product_code, generated_at - make_interval(hours => :h), "
+            "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, address, "
+            "brand_name, longitude, latitude, price) SELECT source, station_key, product_code, "
+            "generated_at - make_interval(hours => :h), "
             "name, address, brand_name, longitude, latitude, price FROM fuel_statistics_points "
             "WHERE source = :source AND generated_at = :at"), {"h": 12 * back, "source": OPINET, "at": previous})
     await session.commit()

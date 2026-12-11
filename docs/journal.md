@@ -1,3 +1,72 @@
+## 2026-12-11 — 유가 통계 조인·point 인덱스·기준정보 지문(0060·0061, `claude/fuel-stats-perf`)
+
+0059 조사(아래)가 남긴 세 가지. 운영 odroid 읽기 전용 확인(조사 시각 부하 평균 320 — 운영 절대 시간은 부풀어 있다).
+
+1. **공개 가격 분포의 시군구 유종 등급**(`product_grades_statement`) — `pg_stat_statements` 평균 8.8초(9회), 같은 모양 2.3초(20회).
+   운영 EXPLAIN ANALYZE(화성시 251곳, 셀프 필터) **37.8초**: 조인 `fuel_stations.id = CASE WHEN source = 'opinet_browser' THEN
+   station_key::int END`는 point → 주유소 기본키는 쓰지만 계획기가 식의 선택도를 모르고 등가 클래스도 만들지 않아, 시군구 주유소
+   하위 질의(251)와 셀프 주유소(150)를 **곱으로 묶고 37,650쌍마다 point 기본키를 찾았다**(쌍당 0.8 ms — 팽창한 인덱스).
+   → 저장 때 채우는 정수 열 `fuel_station_id`로 조인한다(`station_for_point`), 시군구 키 하위 질의는 지운다.
+2. **`fuel_statistics_points` 인덱스 205 MB / heap 11 MB / 실제 3만 행**: 정리가 밀렸던 54세대(156만 행) 때 커진 페이지가 남은 것.
+   인덱스 사용(11-09부터): 기본키 399만·bbox 3,433·세대 1,932·세대+유종 2,683. 세대 `(source, generated_at)`은 세대+유종의 앞부분과 같다.
+   INSERT는 행 단위 169만 회(executemany, 회당 1.6 ms).
+   → 기본키를 `(source, generated_at, product_code, station_key)`로 바꾸고 세대·세대+유종 인덱스 삭제(4 → 2), bbox는 REINDEX.
+   주유소 하나의 point 읽기는 PG18 skip scan. INSERT는 열마다 배열 하나를 `unnest`하는 한 문장(1,000행). 여러 행 VALUES는
+   SQLAlchemy 컴파일만 묶음당 0.14초라 게시가 2.9 → 7.3초로 늘어 버렸다.
+3. **기준정보 sha256 지문** — 철도 777 ms × 4,419회(3,434초)·버스 341 ms × 4,359회·여객선 138 ms × 4,393회. 5분 `realtime_collection_job`
+   꼬리 `prepare_reference_exports` op가 run마다 새 프로세스라 프로세스 memo가 늘 비어, 바뀌지 않은 입력을 매번 전부 해시했다.
+   → `reference_export_revision_memos`(0061): 프로세스 memo와 같은 키(입력별 transactional `(component, epoch, revision)`·코드 지문·
+   종류·head)의 결과를 DB에 둔다. 값은 여전히 행 해시다(ADR-016 "입력 해시를 timestamp로 대체하지 않는다"를 지킨다). 쓰기는 RR
+   transaction 안 savepoint에서 best-effort(같은 키를 다른 run이 먼저 commit해 40001이면 savepoint만 되돌린다), 읽기 전용
+   transaction은 읽기만 한다. 종류마다 최근 16행.
+
+로컬 측정(WSL postgres:18 tmpfs, `tests/benchmarks/fuel_public_places.py` seed: 주유소 11,905·세대당 point 30,289, 운영처럼 251곳 시군구
+하나. 읽기는 문장마다 20회 + EXPLAIN ANALYZE 5회 중앙값. before = `c76d58c5`(0058 — 0059는 이 표들과 무관), after = 이 브랜치):
+
+| 읽기(EXPLAIN 실행 중앙값) | before | after |
+|---|---:|---:|
+| 등급 문장 셀프(251곳) | 120.8 ms(쌍 탐색 32,630) | 5.8 ms(−95%) |
+| 등급 문장 상표+셀프 | 82.8 ms | 5.2 ms(−94%) |
+| 등급 문장 필터 없음 | 1.7 ms | 5.9 ms(+4 ms, 세대·유종 point 해시 조인) |
+| 가격 색인 B027 셀프 | 10.4 ms | 10.8 ms |
+| 화면 시군구 상표+셀프 | 19.4 ms | 18.3 ms |
+| 범위 통계 후보 셀프 | 7.9 ms | 8.8 ms |
+| 지역 필터 셀프 | 16.6 ms | 12.5 ms |
+| 주유소 하나 point(기본키) | 0.02 ms | 0.05 ms(skip scan) |
+
+| 쓰기·크기 | before | after |
+|---|---:|---:|
+| 오피넷 게시 point INSERT 문장 | 30,289 | 31 |
+| 게시 WAL | 42.2 MB | 35.7 MB(−15%) |
+| 게시 시간(반복 주기 중앙값) | 2.63 s | 2.55 s |
+| 인덱스 개수 | 4 | 2 |
+| 정상 상태 인덱스 합(게시·정리·VACUUM 반복) | 8.3 MB(6주기) | 11.3 MB(6·16주기 같음 — 기본키가 세대 약 3개 분량에서 멈춤) |
+
+| 철도 입력 revision(새 프로세스마다, 1,466역·주소 1,414·코드 1,108·매핑 948) | before | after |
+|---|---:|---:|
+| 첫 run | 43.6 ms | 66.2 ms(계산 + memo 쓰기) |
+| 다음 run p50 / p95 | 41.7 / 55.8 ms | 5.5 / 7.1 ms(−87%) |
+| sha256 문장(21 run) | 21회 440 ms | 1회 26 ms |
+
+인덱스 합은 정상 상태에서 늘었다(+3 MB): 세대가 앞인 기본키는 지운 지난 세대 페이지를 VACUUM 뒤에야 재사용해 세대 약 3개 분량에서 멈춘다.
+대신 인덱스가 둘이라 게시 쓰기(WAL)가 줄고, 운영의 205 MB는 0060의 기본키 재생성·REINDEX로 돌아온다. 등급 문장 필터 없음이 4 ms 늘어난
+것은 point를 세대·유종으로 한 번 읽는 해시 조인 때문이다(곱 조인 위험이 없는 모양).
+
+적대 리뷰(2명, P0 없음) 반영:
+
+- **배포 묶음**: 운영은 0058이라 0059·0060·0061을 한 번에 올린다. alembic이 여러 버전을 한 transaction으로 돌려 0060·0061이 실패하면
+  0059 표지까지 되돌아갔다(다시 실행하면 0059 CLUSTER부터 반복 — 리뷰 재현). `env.py`에 `transaction_per_migration=True` — 로컬 재현:
+  0061을 일부러 실패시키면 표지는 0060에 남고 다시 실행은 0061만 한다. 런북은 묶음 절차 하나(전부 quiesce, 다시 실행, 0058 롤백)로 합쳤다.
+- **`fuel_station_id`를 STORED generated 열로**: 쓰는 쪽이 넣지 않으므로 채우기·NULL 구간이 없다(옛 이미지가 migrate 뒤 게시해도 찬다 —
+  plain 열이면 `_published_points` inner join 때문에 가격 분포·등급 응답이 다음 수집까지 통째로 비었다). PostgreSQL·SQLite가 같은 식
+  (`length`·`trim(..., '0123456789')`, 정규식 없음). 열 추가가 표를 다시 쓰며 bbox 인덱스도 새로 만든다. 다시 잰 값(같은 seed):
+  등급 셀프 5.3 ms·게시 2.43 s·point INSERT 31문장, 읽기 나머지 변화 없음.
+- **memo 쓰기 잠금**: 같은 키를 본문 준비 중인 다른 transaction이 쥐면 HTTP 요청이 `lock_timeout`(2초)까지 기다렸다(리뷰 재현).
+  savepoint 안에서만 `lock_timeout` 50 ms(되돌리면 설정도 돌아온다), 55P03·40001 시험 추가.
+- **memo 신뢰**: trigger가 모두 켜져 있고 `session_replication_role = origin`일 때만 읽고 쓴다, 키에 trigger·함수 정의 xmin.
+  주소·registry 해시 열이 0043 투영 안에 있는지 계약 시험 확장. 우회 쓰기 뒤 표 비우기는 런북·ADR-016 사실 갱신.
+- 등급 계획 시험이 매칭 주유소 0곳 시군구로 헛돌던 것(리뷰 재현)을 주유소가 있는 시군구 + "point 스캔 loops = 1" 검사로 바꿨다.
+
 ## 2026-12-11 — DB 불합리 쓰기 정리(0059, `claude/db-perf`)
 
 운영 odroid `kor_travel_transport` 읽기 전용 조사(클러스터 `pg_stat_statements`를 transport dbid로 거름, 2026-11-17부터 누적 실행

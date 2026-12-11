@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     BigInteger,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     Float,
@@ -20,6 +21,7 @@ from sqlalchemy import (
     Identity,
     Integer,
     Numeric,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -541,20 +543,38 @@ class FuelStatisticsState(Base):
     day: Mapped[date] = mapped_column(Date)
 
 
+#: `fuel_statistics_points.fuel_station_id` 계산식. PostgreSQL·SQLite가 같은 뜻으로 읽는 식만 쓴다(정규식 없음).
+#: 0060 migration이 같은 문자열을 쓴다.
+FUEL_POINT_STATION_ID_SQL = (
+    "CASE WHEN source = 'opinet_browser' AND length(station_key) BETWEEN 1 AND 9 "
+    "AND trim(station_key, '0123456789') = '' THEN CAST(station_key AS INTEGER) END"
+)
+
+
 class FuelStatisticsPoint(Base):
     """지도 통계 전용 가격 세대. 공개 포인터와 일치하는 완성 세대만 조회한다."""
 
     __tablename__ = "fuel_statistics_points"
+    # DB 계산 열(`fuel_station_id`)을 INSERT RETURNING으로 미리 읽지 않는다(읽을 때 가져온다). 여러 행 ORM insert가
+    # RETURNING 행을 매개변수와 맞추는 데 SQLite에서 시각 표현이 달라 실패했다.
+    __mapper_args__ = {"eager_defaults": False}
     __table_args__ = (
+        # 공개 화면은 늘 "한 세대 + 유종"을 읽는다. 기본키를 세대·유종 순으로 두어(0060) 그 읽기·정리·세대 비교가 기본키
+        # 앞부분을 쓴다 — 예전 세대·세대+유종 인덱스 둘은 지웠다(인덱스 4개 → 2개, 게시 WAL −15%). 새 세대 행은 기본키 오른쪽에
+        # 쌓이고 지난 세대를 지운 왼쪽 페이지는 VACUUM 뒤 재사용되므로 크기는 세대 약 3개 분량에서 멈춘다(로컬 16주기 측정).
+        # 운영 205 MB는 정리가 밀렸던 54세대 시절의 흔적이다. 주유소 하나의 point 읽기는 (세대 × 유종) skip scan이다.
+        PrimaryKeyConstraint("source", "generated_at", "product_code", "station_key", name="fuel_statistics_points_pkey"),
         Index("ix_fuel_statistics_points_bbox", "longitude", "latitude"),
-        Index("ix_fuel_statistics_points_generation", "source", "generated_at"),
-        # 공개 화면은 늘 한 세대 + 유종을 읽는다. 없으면 추정이 맞을 때 기본키 skip scan을 골랐다(0047, 운영 9.2초).
-        Index("ix_fuel_statistics_points_generation_product", "source", "generated_at", "product_code"),
     )
     source: Mapped[str] = mapped_column(String(40), primary_key=True)
     station_key: Mapped[str] = mapped_column(String(80), primary_key=True)
     product_code: Mapped[str] = mapped_column(String(20), primary_key=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    #: 오피넷 point의 `fuel_stations.id`(= int(station_key)). 고속도로 휴게소 point·숫자가 아닌 키는 NULL이다. DB가 계산해
+    #: 저장하는 열(STORED generated)이라 쓰는 쪽은 넣지 않고, 채우기·빈 구간이 없다. 주유소 조인은 이 정수 열로 한다 — 예전
+    #: `id = CASE WHEN source = ... THEN station_key::int END` 조인식은 계획기가 선택도를 몰라 주유소 쪽 두 입력을 곱으로 묶고
+    #: point를 쌍마다 찾았다(운영 37.8초, 0060). 열은 표의 실제 값이라 통계·등가 클래스가 생긴다. FK는 두지 않는다(파생 표).
+    fuel_station_id: Mapped[int | None] = mapped_column(Integer, Computed(FUEL_POINT_STATION_ID_SQL, persisted=True))
     name: Mapped[str] = mapped_column(String(200))
     address: Mapped[str | None] = mapped_column(String(300), nullable=True)
     brand_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -1354,6 +1374,23 @@ class ReferenceExportInputRevision(Base):
     component: Mapped[str] = mapped_column(String(40), primary_key=True)
     epoch: Mapped[str] = mapped_column(String(36), nullable=False, default=lambda: str(uuid4()))
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+
+
+class ReferenceExportRevisionMemo(Base):
+    """입력 revision 계산 결과의 공유 memo(0061). 키는 프로세스 memo와 같다 — 입력별 transactional
+    `(component, epoch, revision)`·본문 코드 지문·종류·head(세대·확인 시각·membership·proof).
+
+    값(`revision`)은 여전히 실제 source·주소·매핑 행을 해시한 것이다. 이 표는 같은 키에서 그 해시를 다시 하지 않게 할
+    뿐이다 — 5분 공항 수집의 준비 op는 run마다 새 프로세스라 프로세스 memo가 늘 비어 있어, 바뀌지 않은 철도역·버스·
+    여객선 입력을 run마다 전부 다시 해시했다(운영 철도 777 ms × 4,419회). 종류마다 최근 행 몇 개만 둔다.
+    """
+
+    __tablename__ = "reference_export_revision_memos"
+    __table_args__ = (Index("ix_reference_export_revision_memos_kind_created", "kind", "created_at"),)
+    memo_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    revision: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ReferenceExportState(Base):

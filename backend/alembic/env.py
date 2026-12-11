@@ -53,8 +53,10 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
+    # 버전마다 따로 commit한다(그 버전의 `alembic_version` 갱신과 함께). 한 transaction으로 여러 버전을 올리면 뒤 버전이
+    # 실패했을 때 앞 버전의 표지까지 되돌아가, 이미 autocommit 단계로 끝난 앞 버전(0059의 CLUSTER 등)을 다시 실행했다.
     context.configure(connection=connection, target_metadata=target_metadata, include_object=include_object,
-                      include_name=include_name)
+                      include_name=include_name, transaction_per_migration=True)
     with context.begin_transaction():
         context.run_migrations()
 

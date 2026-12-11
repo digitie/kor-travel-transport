@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from fastapi import HTTPException, Query
-from sqlalchemy import DateTime, Integer, and_, case, cast, func, literal, or_, select
+from sqlalchemy import DateTime, and_, func, literal, or_, select
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -129,19 +129,20 @@ def sido_display_name(sido_value: str | None, sido_name: str | None) -> str:
 
 
 def point_station_id(point=FuelStatisticsPoint):
-    """오피넷 point의 station_key(= str(FuelStation.id))를 정수 id로 바꾼다. 다른 원천(고속도로 휴게소 코드)은 NULL이다.
+    """오피넷 point의 정수 주유소 id(`fuel_statistics_points.fuel_station_id`). 다른 원천(고속도로 휴게소 코드)은 NULL이다.
 
     예전 조인 `station_key = CAST(fuel_stations.id AS VARCHAR)`는 주유소 쪽을 식으로 감싸 기본키를 못 썼다. 새 공개 세대는
     늘 마지막 ANALYZE보다 늦게 생겨 계획기가 그 세대를 "1행"으로 추정하고(운영 실제 1.2만 행) 중첩 루프 안쪽에서
     fuel_stations 전체를 point마다 다시 읽었다(places 504·가격 분포 수 초, docs/fuel-statistics.md "공개 세대 조인").
-    정수 조인은 추정이 틀려도 안쪽이 기본키 조회라 비용이 point 수에 비례한다. CASE가 원천을 먼저 확인하므로
-    숫자가 아닌 키를 정수로 바꾸다 실패하지 않는다(오피넷 키는 저장 시 str(id)로만 만든다).
+    그다음의 `id = CASE WHEN source = ... THEN CAST(station_key AS INTEGER) END`는 기본키는 썼지만 계획기가 식의 선택도를
+    몰라(조인 등가 클래스도 안 생긴다) 같은 시군구 조건의 주유소 두 입력을 곱으로 묶고 그 쌍마다 point를 찾았다
+    (운영 2026-12-11 시군구 251곳 × 셀프 150곳 = 37,650번 탐색, 37.8초). 지금은 저장 때 채운 정수 열을 그대로 조인한다.
     """
-    return case((point.source == OPINET, cast(point.station_key, Integer)), else_=None)
+    return point.fuel_station_id
 
 
 def station_for_point(point=FuelStatisticsPoint, station=FuelStation):
-    return station.id == point_station_id(point)
+    return station.id == point.fuel_station_id
 
 
 class _OpaqueGeneration(FunctionElement):

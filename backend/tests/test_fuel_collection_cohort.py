@@ -58,7 +58,7 @@ def test_repairs_legacy_current_cohort_once_and_keeps_prior_generations(client):
         async with client.app.state.session_factory() as session:
             old, stamp = await two_generations(session)
             # 기존 버전이 현재 공개 세대에 이전 관측값까지 포함한 상태를 재현한다.
-            if await session.get(FuelStatisticsPoint, (OPINET, "10", "B027", stamp)) is None:
+            if await session.get(FuelStatisticsPoint, (OPINET, stamp, "B027", "10")) is None:
                 session.add(FuelStatisticsPoint(source=OPINET, station_key="10", product_code="B027",
                     generated_at=stamp, name="주유소2", address="서울 도로2", longitude=128, latitude=37.5, price=1600))
             for row in (await session.scalars(select(FuelRegionSummary).where(FuelRegionSummary.generated_at == stamp))).all():
