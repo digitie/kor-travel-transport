@@ -39,8 +39,9 @@ RUN mkdir -p /app/public
 
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runner
 # Compose healthcheck가 점검마다 Node를 띄우지 않고 curl을 exec 형식으로 부른다(H1, 이미지 +5.4MB).
-# Alpine 저장소 판은 베이스 digest가 고정한 branch를 따른다(transport의 다른 apk 설치와 같은 방식).
-RUN apk add --no-cache curl
+# Alpine 저장소 판은 베이스 digest가 고정한 branch를 따른다. 설치는 정적 스크립트로 한다(Common Node guard).
+COPY deploy/healthcheck-curl/install.sh /tmp/install-healthcheck-curl.sh
+RUN sh /tmp/install-healthcheck-curl.sh && rm /tmp/install-healthcheck-curl.sh
 RUN npm install --global npm@12.0.1
 WORKDIR /app
 ARG NEXT_PUBLIC_API_BASE_URL=""

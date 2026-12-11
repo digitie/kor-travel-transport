@@ -49,7 +49,14 @@ def test_ui_runner_images_install_curl_for_the_probe(dockerfile: str) -> None:
     if not path.is_file():
         pytest.skip("compose-contract 사본에는 이 Dockerfile이 없다.")
     runner = path.read_text().split(" AS runner\n", 1)[1]
-    assert "RUN apk add --no-cache curl\n" in runner
+    assert (
+        "COPY deploy/healthcheck-curl/install.sh /tmp/install-healthcheck-curl.sh\n"
+        "RUN sh /tmp/install-healthcheck-curl.sh && rm /tmp/install-healthcheck-curl.sh\n"
+    ) in runner
+    # Common Node guard는 정적 sh 스크립트를 받는다. 스크립트는 curl 설치만 한다(npm 우회로 쓰지 않는다).
+    script = (ROOT / "deploy/healthcheck-curl/install.sh").read_text()
+    commands = [line for line in script.splitlines() if line and not line.startswith("#")]
+    assert commands == ["set -eu", "apk add --no-cache curl", "curl --version >/dev/null"]
 
 
 @pytest.mark.parametrize(("filename", "role", "url", "interval", "retries"), _ROLES)
