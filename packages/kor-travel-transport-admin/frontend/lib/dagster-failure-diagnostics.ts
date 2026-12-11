@@ -100,7 +100,6 @@ const reasons: Record<string, [string, string]> = {
   TRAFFIC_FLOW_INVALID_RECORDS: ["고속도로 소통 응답에 해석할 수 없는 행이 있습니다.", "수신·파싱·불량 행 수와 제공기관 필드 규격을 확인하세요. 정상 저장분은 유지합니다."],
   INVALID_ROWS_ISOLATED: ["원천 응답의 일부 행이 규격과 달라 그 행만 격리하고 나머지는 저장했습니다.", "수신·해석·불량 행 수를 확인하세요. 같은 응답은 다시 요청하지 않으며 불량 비율이 상한을 넘으면 실패로 남깁니다."],
   TRAFFIC_FLOW_COUNT: ["고속도로 소통의 선언 건수와 실제 전체 목록이 다릅니다.", "불완전한 목록으로 현재 자료를 바꾸지 않습니다. 다음 정기 실행을 확인하세요."],
-  RETENTION_BACKLOG: ["단기예보 정리 backlog가 24시간 이상 뒤처진 채 연속해서 줄지 않았습니다.", "정리 처리량과 DB 대기를 확인하세요. 데이터 삭제 범위를 임의로 늘리지 않습니다."],
   PROVIDER_AUTH: ["제공기관 인증 또는 접근 권한이 거절됐습니다.", "서비스 활용신청·인증 설정을 확인하세요. 즉시 반복 호출하지 않습니다."],
   PROVIDER_RATE_LIMIT: ["제공기관 호출 한도에 도달했습니다.", "한도 종류와 복구 정책을 확인하세요. 초당 한도는 호출 보호 후, 일일 한도는 초기화 이후에 다시 수집합니다."],
   REQUEST_TIMEOUT: ["제공기관 요청이 제한 시간 안에 끝나지 않았습니다.", "다음 정기 실행에서 재시도합니다. 반복되면 제공기관 응답과 네트워크를 확인하세요."],
@@ -117,7 +116,7 @@ const reasons: Record<string, [string, string]> = {
   UNKNOWN_FAILURE: ["등록되지 않은 실행 오류입니다. 원문은 보안상 이 화면에 전달하지 않습니다.", "실행 ID로 Dagster 원본을 확인하세요. 확인 전 무제한 재시도하지 않습니다."],
 };
 const stages: Record<string, string> = { run_start: "실행 시작", page_request: "원천 페이지 요청", page_validation: "페이지 완결성 검사", publication: "자료 게시", fetch: "원천 요청", normalize: "자료 정규화", publish: "DB 게시", storage: "DB 저장", provider_parse: "제공기관 응답 해석", provider_fetch: "제공기관 요청", collection: "수집 실행", validation: "원천 자료 규격 검사" };
-const steps: Record<string, string> = { collect_airport_parking: "공항 주차 수집", enrich_new_reference_locations: "기준정보 좌표 보강", collect_place_locations: "VWorld 장소 좌표 조회", collect_kakao_place_locations: "카카오 장소 좌표 조회", kma_regional_alert_events_sync: "지역별 기상특보 수집", collect_highway_transport: "고속도로 소통·돌발 수집", collect_fuel_transport: "주유소·유가 수집", collect_vadahub_reference: "배편 기준자료 수집", weather_short_forecast_retention: "단기예보 정리", prepare_reference_exports: "기준정보 export 본문 준비", refresh_addresses: "주소 갱신" };
+const steps: Record<string, string> = { collect_airport_parking: "공항 주차 수집", enrich_new_reference_locations: "기준정보 좌표 보강", collect_place_locations: "VWorld 장소 좌표 조회", collect_kakao_place_locations: "카카오 장소 좌표 조회", kma_regional_alert_events_sync: "지역별 기상특보 수집", collect_highway_transport: "고속도로 소통·돌발 수집", collect_fuel_transport: "주유소·유가 수집", collect_vadahub_reference: "배편 기준자료 수집", prepare_reference_exports: "기준정보 export 본문 준비", refresh_addresses: "주소 갱신" };
 /** 기준정보 export 본문 종류(고정 식별자)와 종류 목록 metadata. 목록에 없는 값이 하나라도 있으면 표시하지 않는다. */
 const referenceKinds: Record<string, string> = { "rail-stations-v1": "철도역", "ferry-ports-v1": "여객선 터미널", "bus-terminals-v1": "버스터미널", "parking-current-v1": "공항 주차 현재값" };
 const referenceKindLabels: Record<string, string> = { failed_kinds: "준비 실패 종류", deferred_kinds: "준비 이월 종류", busy_kinds: "다른 준비와 겹친 종류" };
@@ -175,7 +174,6 @@ function codeFor(message: string, data: ObjectValue): string {
   if (/Detected run worker status|marked as failed from outside the execution context/.test(message)) return "RUN_WORKER_LOST";
   if (/traffic flow response contains invalid records/.test(message)) return "TRAFFIC_FLOW_INVALID_RECORDS";
   if (/traffic flow count must match|incomplete total_count/.test(message)) return "TRAFFIC_FLOW_COUNT";
-  if (/backlog.*24시간|24시간.*backlog/.test(message)) return "RETENTION_BACKLOG";
   if (/quota|rate.limit|429/i.test(message)) return "PROVIDER_RATE_LIMIT";
   if (/AuthError|인증.*거절|등록되지 않은 서비스키/.test(message)) return "PROVIDER_AUTH";
   if (/deadlock detected|LockNotAvailable|lock timeout|statement timeout/.test(message)) return "DATABASE_RETRYABLE";

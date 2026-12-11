@@ -55,7 +55,8 @@ def test_api_health_uses_explicit_loopback_cli_and_port(filename, port):
 
 def test_stdlib_compile_uses_final_image_interpreter_after_installs():
     dockerfile = (BACKEND_ROOT / "Dockerfile").read_text()
-    step = "RUN python -I -m kortravelcommon.build_bytecode --stdlib"
+    step = "RUN python -I -m kortravelcommon.build_bytecode --stdlib --source /app/app"
+    assert dockerfile.count("kortravelcommon.build_bytecode") == 1
     assert dockerfile.count(step) == 1
     assert dockerfile.index('python -m pip install -e ".[dev]"') < dockerfile.index(step)
     assert dockerfile.index("RUN playwright install --with-deps chromium") < dockerfile.index(step)
@@ -65,8 +66,9 @@ def test_stdlib_compile_uses_final_image_interpreter_after_installs():
 def test_app_sources_are_byte_compiled_after_the_final_copy():
     """run worker·step 프로세스가 기동마다 앱 소스를 다시 컴파일하지 않게 한다(PYTHONDONTWRITEBYTECODE=1 이미지)."""
     dockerfile = (BACKEND_ROOT / "Dockerfile").read_text()
-    step = "RUN python -I -m compileall -q -j 0 --invalidation-mode checked-hash /app/app"
+    step = "RUN python -I -m kortravelcommon.build_bytecode --stdlib --source /app/app"
     assert dockerfile.count(step) == 1
+    assert "compileall" not in dockerfile
     assert "ENV PYTHONDONTWRITEBYTECODE=1" in dockerfile
     assert dockerfile.index("COPY backend /app") < dockerfile.index(step)
     assert dockerfile.index("COPY --from=fuel-mcp-ui /ui/backend/app/fuel_widget/index.html /app/app/") < dockerfile.index(step)
@@ -96,7 +98,7 @@ def test_installed_common_has_pinned_cli_modules():
     package = Path(metadata.locate_file("kortravelcommon"))
     expected = {
         "http_health.py": "dafb57227662e1298675017be9de04ad602cbeb1a383dcb029e387792c9ec4f6",
-        "build_bytecode.py": "b07c7f94565147f619bffba7f1f9871106c0ee07d3683974393d596ffda5d266",
+        "build_bytecode.py": "fac94d0aec060a9984733f872adc943acd5f6534a72154cab2e45cea74515356",
     }
     for name, digest in expected.items():
         assert hashlib.sha256((package / name).read_bytes()).hexdigest() == digest

@@ -134,7 +134,7 @@ class AppPipCacheContract(unittest.TestCase):
         # 앞의 무비밀 UI 빌더는 별개 stage다. 기존 Python runtime RUN의 지문은 그대로 고정한다.
         runtime = DOCKERFILE.read_text().split("FROM ghcr.io/astral-sh/uv:", 1)[1]
         others = [block for block in runs(runtime) if block not in app_runs(runtime)]
-        self.assertEqual(hashlib.sha256("\n---\n".join(others).encode()).hexdigest(), "076999a10318a2f05d6b69b8974509b214a3a737f972791903a8b1a5e8d64ddb")
+        self.assertEqual(hashlib.sha256("\n---\n".join(others).encode()).hexdigest(), "225e8a474a6f14b224291423d379c2a02c69ee60ba0fc3c102c803e3f435dc79")
 
     def test_existing_final_interpreter_order_contract(self):
         filename = ROOT / "backend/tests/test_health_cpu_contract.py"

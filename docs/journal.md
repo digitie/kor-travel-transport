@@ -80,6 +80,18 @@ seq scan 1,363블록(콜드 169 ms)을 고른다 — 세대 1개뿐이라 맞는
 
 **적대 리뷰**: (메인 에이전트가 진행)
 
+## 2026-12-12 — Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5, `claude/common-dagster-runtime`)
+
+- `app/dagster/runtime.py`(DAGSTER-RUN-OVERHEAD-20261211에서 "kortravelcommon 이관 후보"로 둔 것)를 지우고 common PR #109의
+  `kortravelcommon.dagster_runtime`을 쓴다. 공용 판은 weather 판과 합친 것이라 `executor_for(*ops, op_retry_policy=None)`·
+  `consolidated_job`이 job 수준 기본 재시도(`op_retry_policy`)의 대기도 보고 `RETRY_WAIT_EXECUTOR`를 고른다. transport job은 job 수준
+  정책이 없으므로 executor 배정은 그대로다(배선 시험이 각 job에서 공용 규칙과 같은 답인지 확인한다).
+- 일반 계약 시험(사슬 실패 격리·순서·별칭 충돌·인자 전달·태그 단조 상향)은 common으로 옮겼고 이 저장소에는 transport 배선 시험만 남긴다.
+- backend 이미지: `compileall -q -j 0 --invalidation-mode checked-hash /app/app`을 stdlib 준비와 같은 RUN의
+  `kortravelcommon.build_bytecode --stdlib --source /app/app`으로 바꿨다(checked-hash·optimize 0·force, 결과 같음).
+  `test_health_cpu_contract`의 common `build_bytecode.py` digest를 dev5 값으로 갱신했다.
+- admin 실패 진단의 단계 이름에서 `weather_short_forecast_retention`(weather #345가 job을 제거)을 지웠다.
+
 ## 2026-12-11 — 주차 분석 사전집계를 누적 집계로(0062, `claude/parking-analytics-incremental`)
 
 **원인**(odroid 읽기 전용, `kor_travel_geo` `pg_stat_statements` transport dbid, 11-17부터): 공항 수집 run마다 `refresh_default_analytics_cache`가
