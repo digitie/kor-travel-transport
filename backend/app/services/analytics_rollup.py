@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, delete, func, insert, or_, select
+from sqlalchemy import and_, delete, func, insert, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time_utils import ensure_tz
@@ -30,6 +30,7 @@ from app.models import (
     ParkingAnalyticsLotHour,
     ParkingAnalyticsLotSlot,
     ParkingAnalyticsObservationCrossing,
+    ParkingAnalyticsRollupState,
     ParkingAnalyticsSeriesCrossing,
     ParkingSnapshot,
 )
@@ -108,14 +109,20 @@ class RollupSyncResult:
         return dict(self.__dict__)
 
 
-async def _load_observations(session: AsyncSession, lower_bounds: dict[int, datetime]) -> dict[int, list[Any]]:
-    """주차장별 `observed_at >= 하한` 관측(같은 시각은 소스 우선순위로 한 행)을 시각 순서로."""
+async def _load_observations(
+    session: AsyncSession, lower_bounds: dict[int, datetime], *, chunk_size: int = 200,
+) -> dict[int, list[Any]]:
+    """주차장별 `observed_at >= 하한` 관측(같은 시각은 소스 우선순위로 한 행)을 시각 순서로.
+
+    정상 갱신은 바뀐 주차장 전체를 한 문장으로 읽는다(각 주차장 몇 분치). 전체 재구성은 주차장마다 22일을 읽으므로
+    `chunk_size=1`로 문장을 나눠 수집 엔진의 문장 상한(60초)에 닿지 않게 한다.
+    """
     from app.services.analytics_cache import load_compact_analytics_snapshots
 
     result: dict[int, list[Any]] = defaultdict(list)
     lots = sorted(lower_bounds)
-    for start in range(0, len(lots), 200):
-        chunk = lots[start:start + 200]
+    for start in range(0, len(lots), chunk_size):
+        chunk = lots[start:start + chunk_size]
         condition = or_(*(and_(ParkingSnapshot.parking_lot_id == lot, ParkingSnapshot.observed_at >= lower_bounds[lot])
                           for lot in chunk))
         for row in await load_compact_analytics_snapshots(session, [condition]):
@@ -168,17 +175,74 @@ async def _insert_rows(session: AsyncSession, table, rows: list[dict[str, Any]])
         await session.execute(insert(table), rows[start:start + 2000])
 
 
+TRIGGER_NAMES = (
+    "trg_parking_analytics_dirty_insert", "trg_parking_analytics_dirty_update",
+    "trg_parking_analytics_dirty_delete", "trg_parking_analytics_dirty_truncate",
+)
+_TRIGGER_STATE = text("""
+SELECT current_setting('session_replication_role') AS replication,
+    (SELECT count(*) FROM pg_trigger t
+     WHERE t.tgrelid = to_regclass('public.parking_snapshots') AND NOT t.tgisinternal
+       AND t.tgname = ANY(CAST(:names AS text[])) AND t.tgenabled = 'O'
+       AND t.tgfoid = to_regprocedure('public.parking_analytics_mark_dirty()')) AS enabled,
+    (SELECT string_agg(t.tgname || ':' || t.xmin::text || ':' || t.tgenabled::text, ',' ORDER BY t.tgname)
+     FROM pg_trigger t
+     WHERE t.tgrelid = to_regclass('public.parking_snapshots') AND t.tgname = ANY(CAST(:names AS text[])))
+    || '|' || coalesce((SELECT xmin::text FROM pg_proc
+                        WHERE oid = to_regprocedure('public.parking_analytics_mark_dirty()')), '-') AS fingerprint
+""")
+
+
+class RollupUntrusted(RuntimeError):
+    """변경 표지 trigger를 믿을 수 없다(없음·꺼짐·이 세션이 replica 역할). 호출자는 원본 계산으로 대체한다."""
+
+
+async def reset_rollup_markers(session: AsyncSession) -> None:
+    """누적 집계를 쓰지 않는 갱신(시간대·trigger 불신)에서 표지가 끝없이 쌓이지 않게 비우고 전체 재구성 표지 하나만 남긴다.
+
+    다시 누적 집계를 쓰게 되면 그 표지로 처음부터 다시 만든다(그 사이 쌓인 변경 범위는 필요 없다).
+    """
+    await session.execute(delete(ParkingAnalyticsDirty))
+    session.add(ParkingAnalyticsDirty(parking_lot_id=None))
+    await session.flush()
+
+
+async def _check_triggers(session: AsyncSession) -> bool:
+    """PostgreSQL trigger 네 개가 켜져 있는지 확인하고, 정의가 직전 갱신 뒤 바뀌었으면 True(전체 재구성 필요)."""
+    if session.bind is None or session.bind.dialect.name != "postgresql":
+        return False
+    row = (await session.execute(_TRIGGER_STATE, {"names": list(TRIGGER_NAMES)})).one()
+    if row.replication != "origin" or row.enabled != len(TRIGGER_NAMES):
+        raise RollupUntrusted(f"replication={row.replication} enabled_triggers={row.enabled}")
+    state = await session.get(ParkingAnalyticsRollupState, 1)
+    if state is None:
+        session.add(ParkingAnalyticsRollupState(id=1, trigger_fingerprint=row.fingerprint, updated_at=func.now()))
+        await session.flush()
+        return True
+    if state.trigger_fingerprint != row.fingerprint:
+        # 꺼졌다 켜졌거나 다시 만들어졌다 — 그 사이의 원본 변경은 표지가 없을 수 있다.
+        state.trigger_fingerprint = row.fingerprint
+        state.updated_at = func.now()
+        await session.flush()
+        return True
+    return False
+
+
 async def sync_parking_analytics_rollups(session: AsyncSession, *, now: datetime) -> RollupSyncResult:
-    """변경 표지를 꺼내 바뀐 범위의 누적 집계를 다시 계산하고, 보존 기간이 지난 행을 지운다."""
+    """변경 표지를 꺼내 바뀐 범위의 누적 집계를 다시 계산하고, 보존 기간이 지난 행을 지운다.
+
+    PostgreSQL에서 표지 trigger를 믿을 수 없으면 `RollupUntrusted`를 낸다(아무것도 쓰지 않는다).
+    """
     result = RollupSyncResult()
     horizon = _utc(now) - ROLLUP_RETENTION
+    trigger_changed = await _check_triggers(session)
     markers = (await session.execute(delete(ParkingAnalyticsDirty).returning(
         ParkingAnalyticsDirty.parking_lot_id, ParkingAnalyticsDirty.airport_id,
         ParkingAnalyticsDirty.observed_from, ParkingAnalyticsDirty.observed_to,
     ))).all()
     result.dirty_markers = len(markers)
     ranges: dict[tuple[int, int], tuple[datetime, datetime]] = {}
-    if any(marker.parking_lot_id is None for marker in markers):
+    if trigger_changed or any(marker.parking_lot_id is None for marker in markers):
         result.rebuilt = True
         for table in (ParkingAnalyticsLotSlot, ParkingAnalyticsLotHour, ParkingAnalyticsObservationCrossing,
                       ParkingAnalyticsSeriesCrossing):
@@ -193,12 +257,15 @@ async def sync_parking_analytics_rollups(session: AsyncSession, *, now: datetime
     for lot, airport, low, high in markers:
         low, high = _utc(low), _utc(high)
         if high < horizon:
-            continue  # 어떤 기본 범위에도 닿지 않는다.
+            # 보존 하한(22일)보다 오래된 변경만 있는 표지다. 읽는 창은 모두 21일 + 30분 안이고, 그 창의 값은 하한 뒤 관측만으로
+            # 정해진다 — 관측 사이 통과는 직전 관측 시각이 창 안이어야 쓰이고, 늦게 온 22일 전 관측이 창 안 두 관측 사이에
+            # 끼어들 수는 없다(그 둘보다 이르다). 그래서 버려도 어떤 payload도 바뀌지 않는다.
+            continue
         low = max(low, horizon)
         current = ranges.get((lot, airport))
         ranges[(lot, airport)] = (low, high) if current is None else (min(current[0], low), max(current[1], high))
     if ranges:
-        await _recompute_ranges(session, ranges, horizon, result)
+        await _recompute_ranges(session, ranges, horizon, result, chunk_size=1 if result.rebuilt else 200)
     await _prune(session, horizon)
     return result
 
@@ -208,12 +275,14 @@ async def _recompute_ranges(
     ranges: dict[tuple[int, int], tuple[datetime, datetime]],
     horizon: datetime,
     result: RollupSyncResult,
+    *,
+    chunk_size: int,
 ) -> None:
     lower_bounds: dict[int, datetime] = {}
     for (lot, _airport), (low, _high) in ranges.items():
         bound = min(floor_hour(low), ceil_slot(low) - SLOT) - PREDECESSOR_LOOKBACK
         lower_bounds[lot] = min(bound, lower_bounds.get(lot, bound))
-    observations = await _load_observations(session, lower_bounds)
+    observations = await _load_observations(session, lower_bounds, chunk_size=chunk_size)
     first_slot = ceil_slot(horizon)
 
     slot_rows: list[dict[str, Any]] = []
@@ -342,10 +411,19 @@ async def _recompute_series_crossings(
 
 
 async def _prune(session: AsyncSession, horizon: datetime) -> None:
-    await session.execute(delete(ParkingAnalyticsLotSlot).where(ParkingAnalyticsLotSlot.slot_at < horizon))
-    await session.execute(delete(ParkingAnalyticsLotHour).where(ParkingAnalyticsLotHour.hour_at < floor_hour(horizon)))
+    """보존 하한보다 오래된 누적 행을 지운다. `airport_id IN (공항)` 조건으로 `(airport_id, 시각)` 인덱스 범위를 쓰게 한다 — 시각만으로 거르면
+    시각이 앞선 인덱스가 없어 표 전체를 훑는다(매 갱신 지울 행은 주차장마다 칸 한두 개뿐이다)."""
+    from app.models import Airport
+
+    airports = list((await session.scalars(select(Airport.id))).all())
+    await session.execute(delete(ParkingAnalyticsLotSlot).where(
+        ParkingAnalyticsLotSlot.airport_id.in_(airports), ParkingAnalyticsLotSlot.slot_at < horizon))
+    await session.execute(delete(ParkingAnalyticsLotHour).where(
+        ParkingAnalyticsLotHour.airport_id.in_(airports), ParkingAnalyticsLotHour.hour_at < floor_hour(horizon)))
     await session.execute(delete(ParkingAnalyticsObservationCrossing).where(
+        ParkingAnalyticsObservationCrossing.airport_id.in_(airports),
         ParkingAnalyticsObservationCrossing.crossed_at < horizon))
+    # 시계열 통과는 기본키가 (airport_id, scope_lot_id, crossed_at)라 공항·범위마다 훑는다. 행 수가 작아(운영 추정 수천) 한 문장으로 둔다.
     await session.execute(delete(ParkingAnalyticsSeriesCrossing).where(
         ParkingAnalyticsSeriesCrossing.crossed_at < horizon))
 

@@ -509,10 +509,30 @@ async def refresh_default_analytics_cache(
     use_rollup = analytics_rollup.rollup_supported(
         settings.app_timezone, generated_at - analytics_rollup.ROLLUP_RETENTION, generated_at + timedelta(days=1),
     )
+    fallback = None if use_rollup else "timezone_unsupported"
     if use_rollup:
-        sync = await analytics_rollup.sync_parking_analytics_rollups(session, now=generated_at)
+        try:
+            sync = await _sync_rollups(session, generated_at)
+        except analytics_rollup.RollupUntrusted as exc:
+            fallback = "trigger_untrusted"
+            logger.warning("parking analytics rollup untrusted, falling back to source recompute: %s", exc)
+        except Exception as exc:  # noqa: BLE001 — 누적 집계 실패로 사전집계를 낡게 두지 않는다.
+            # 예: 배포 뒤 첫 전체 재구성이 운영 문장 상한(60초)에 걸림. 표지는 savepoint와 함께 되돌아가 다음 갱신이 다시 한다.
+            fallback = "sync_failed"
+            logger.warning("parking analytics rollup sync failed, falling back to source recompute: %s",
+                           type(exc).__name__, exc_info=True)
+        else:
+            if outcome is not None:
+                outcome["rollup"] = sync.as_dict()
+    if fallback is not None:
+        use_rollup = False
         if outcome is not None:
-            outcome["rollup"] = sync.as_dict()
+            outcome["rollup_fallback"] = fallback
+        postgres = session.bind is not None and session.bind.dialect.name == "postgresql"
+        if fallback != "sync_failed" or not postgres:
+            # 누적 집계를 못 쓰는 동안 표지가 끝없이 쌓이지 않게 하고, 다시 쓸 때는 처음부터 만든다. SQLite는 savepoint 없이
+            # 실패해 꺼낸 표지가 되돌아가지 않으므로 같은 처리를 한다.
+            await analytics_rollup.reset_rollup_markers(session)
     lots = await _load_analytics_lots(session)
     # 네 metric × 공항/주차장 scope의 반복 조회를 합친다. payload 본문은 읽지 않는다 — 같은 결과의 재기록은
     # `payload_digest`로 건너뛴다.
@@ -555,6 +575,14 @@ async def refresh_default_analytics_cache(
                 generated_at=generated_at, cache_rows=cache_rows,
             )
     return refreshed
+
+
+async def _sync_rollups(session: AsyncSession, generated_at: datetime) -> analytics_rollup.RollupSyncResult:
+    """PostgreSQL에서는 savepoint 안에서 누적 집계를 맞춘다 — 실패하면 그 쓰기와 꺼낸 표지만 되돌리고 갱신은 원본 계산으로 이어 간다."""
+    if session.bind is not None and session.bind.dialect.name == "postgresql":
+        async with session.begin_nested():
+            return await analytics_rollup.sync_parking_analytics_rollups(session, now=generated_at)
+    return await analytics_rollup.sync_parking_analytics_rollups(session, now=generated_at)
 
 
 async def _refresh_scope_from_snapshots(

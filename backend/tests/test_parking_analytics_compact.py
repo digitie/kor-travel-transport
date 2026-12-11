@@ -184,8 +184,9 @@ def test_refresh_reads_only_changed_source_ranges(analytics_app):
         second = raw_value_reads()
     finally:
         event.remove(engine, "before_cursor_execute", capture)
-    # 첫 갱신: 표지가 있는 주차장 전체를 한 번에 + 공항별 조각 시간. 두 번째: 조각 시간만.
-    assert len(first) == 1 + len(airports)
+    # 첫 갱신: 표지(새 DB의 전체 재구성 표지)가 가리킨 주차장 범위 + 공항별 조각 시간. 두 번째: 조각 시간만.
+    assert len(first) > len(airports)
+    assert all("parking_snapshots.parking_lot_id = " in sql or "parking_snapshots.observed_at < " in sql for sql in first)
     assert len(second) == len(airports)
     assert all("parking_snapshots.observed_at < " in sql for sql in second)
 

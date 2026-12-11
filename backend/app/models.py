@@ -1329,6 +1329,17 @@ class ParkingAnalyticsDirty(Base):
     observed_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class ParkingAnalyticsRollupState(Base):
+    """누적 집계를 믿을 수 있는지 판정하는 상태(한 행, id=1). `trigger_fingerprint`는 마지막 갱신이 본 변경 표지 trigger의
+    정의 지문(pg_trigger 행 xmin)이다 — trigger가 꺼졌다 켜지는 등 바뀌면 그 사이 변경을 놓쳤을 수 있어 전체 재구성한다."""
+
+    __tablename__ = "parking_analytics_rollup_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trigger_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 #: 분석 값에 쓰는 관측 열. UPDATE가 이 열을 바꾸지 않으면(예: 수집 실행 삭제의 `collection_run_id` SET NULL) 표지를 남기지 않는다.
 PARKING_ANALYTICS_SOURCE_COLUMNS = (
     "parking_lot_id", "airport_id", "observed_at", "source", "collected_at",
@@ -1340,7 +1351,7 @@ PARKING_ANALYTICS_SOURCE_COLUMNS = (
 PARKING_ANALYTICS_POSTGRES_TRIGGER_DDL = (
     """
     CREATE OR REPLACE FUNCTION parking_analytics_mark_dirty() RETURNS trigger
-    LANGUAGE plpgsql AS $$
+    LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
     BEGIN
         IF TG_OP = 'TRUNCATE' THEN
             INSERT INTO parking_analytics_dirty (parking_lot_id) VALUES (NULL);

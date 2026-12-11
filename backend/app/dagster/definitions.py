@@ -478,6 +478,9 @@ async def _collect_airport_with_analytics(session, *, settings: Settings, trigge
             if refresh_outcome.get("skipped"):
                 # lock 경합으로 건너뛰었다. 실패는 아니지만 이어지면 대시보드가 원본 계산으로 떨어진다(아래 판정이 본다).
                 result["analytics_cache_skipped"] = refresh_outcome["skipped"]
+            if refresh_outcome.get("rollup_fallback"):
+                # 누적 집계를 못 써 원본 21일로 계산했다(결과는 같고 비용만 예전과 같다). 이어지면 원인을 본다.
+                result["analytics_rollup_fallback"] = refresh_outcome["rollup_fallback"]
         except Exception as exc:
             await session.rollback()
             result["analytics_cache_error"] = _redacted_causes([_sanitize_op_error(exc, _secret_forms())])

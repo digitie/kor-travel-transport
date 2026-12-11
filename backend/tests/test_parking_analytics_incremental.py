@@ -20,6 +20,7 @@ from app.main import create_app
 from app.models import (
     Airport,
     AnalyticsCache,
+    ParkingAnalyticsRollupState,
     CollectionRun,
     ParkingAnalyticsDirty,
     ParkingAnalyticsLotSlot,
@@ -101,7 +102,7 @@ async def _seed(session, rng: random.Random, now: datetime) -> None:
     await session.commit()
 
 
-def _oracle(airport, lot_id, snapshots, lots, now):
+def _oracle(airport, lot_id, snapshots, lots, now, tz="Asia/Seoul"):
     scoped = [s for s in snapshots if s.airport_id == airport.id and (lot_id is None or s.parking_lot_id == lot_id)]
 
     def window(days, buffer=0):
@@ -112,12 +113,13 @@ def _oracle(airport, lot_id, snapshots, lots, now):
         (s, lots[s.parking_lot_id], airport) for s in scoped
         if ensure_tz(s.observed_at, "UTC") >= now - timedelta(days=14) and s.parking_lot_id in lots
     ])
-    insights = build_threshold_insights(build_time_series(window(21, 10), days=21, interval_minutes=10))
+    insights = build_threshold_insights(build_time_series(window(21, 10), days=21, interval_minutes=10, tz_name=tz),
+                                        tz_name=tz)
     return cache.serialize_json_payload({
         "timeseries": {"generated_at": now, "airport_code": airport.code, "parking_lot_id": lot_id,
                        "days": 7, "interval_minutes": 10, "future_hours": 0,
-                       "items": build_time_series(window(7, 10), days=7, interval_minutes=10)},
-        "weekday_hour": build_weekday_hour_patterns(window(14)),
+                       "items": build_time_series(window(7, 10), days=7, interval_minutes=10, tz_name=tz)},
+        "weekday_hour": build_weekday_hour_patterns(window(14), tz_name=tz),
         "threshold_events": [{**event, "crossed_at": ensure_tz(event["crossed_at"], "UTC")}
                              for event in detect_threshold_events(events, limit=20)],
         "threshold_insights": {"generated_at": now, "airport_code": airport.code, "parking_lot_id": lot_id,
@@ -129,6 +131,7 @@ async def _refresh_and_compare(session, settings, now: datetime) -> dict:
     outcome: dict = {}
     await cache.refresh_default_analytics_cache(session, settings, outcome=outcome)
     await session.commit()
+    session.expire_all()  # 원본을 SQL·COPY로 바꾼 경우에도 oracle이 DB 값을 읽게 한다(expire_on_commit=False).
     airports = (await session.scalars(select(Airport).order_by(Airport.id))).all()
     lots = {lot.id: lot for lot in (await session.scalars(select(ParkingLot))).all()}
     snapshots = (await session.scalars(select(ParkingSnapshot))).all()
@@ -138,7 +141,7 @@ async def _refresh_and_compare(session, settings, now: datetime) -> dict:
     for airport in airports:
         scopes = [None, *sorted(lot.id for lot in lots.values() if lot.airport_id == airport.id and lot.is_active)]
         for lot_id in scopes:
-            expected = _oracle(airport, lot_id, snapshots, lots, now)
+            expected = _oracle(airport, lot_id, snapshots, lots, now, settings.app_timezone)
             source_times = [ensure_tz(s.observed_at, "UTC") for s in snapshots if s.airport_id == airport.id
                             and (lot_id is None or s.parking_lot_id == lot_id)]
             for metric, payload in expected.items():
@@ -191,9 +194,14 @@ async def _mutate(session, rng: random.Random, now: datetime, step: int) -> None
         session.expunge_all()
 
 
-@pytest.mark.parametrize("seed", [20261211, 7])
-def test_incremental_refresh_matches_full_recompute_on_random_changes(incremental_app, seed):
+@pytest.mark.parametrize(("seed", "tz_name"), [
+    (20261211, "Asia/Seoul"), (7, "Asia/Seoul"),
+    # 정시 단위 DST(2026-11-01 뉴욕 서머타임 해제)도 UTC 격자로 같다 — 현지 시가 한 번 반복되는 날을 지난다.
+    (11, "America/New_York"),
+])
+def test_incremental_refresh_matches_full_recompute_on_random_changes(incremental_app, seed, tz_name):
     client, settings, clock = incremental_app
+    settings = settings.model_copy(update={"app_timezone": tz_name})
     rng = random.Random(seed)
 
     async def scenario():
@@ -312,3 +320,211 @@ def test_rollup_requires_whole_hour_offsets(tz_name, supported):
     # 2026-10~11월: 뉴욕(정시 전환)·로드하우(30분 DST 전환)를 모두 지난다.
     start = datetime(2026, 9, 25, tzinfo=UTC)
     assert rollup.rollup_supported(tz_name, start, start + timedelta(days=60)) is supported
+
+
+def _postgres_only(client):
+    if client.app.state.engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL 문장 단위 trigger·savepoint·COPY·migration 시험")
+
+
+async def _markers(session):
+    return (await session.scalars(select(ParkingAnalyticsDirty))).all()
+
+
+def test_bulk_upsert_and_copy_statements_are_marked(incremental_app):
+    """여러 주차장·여러 행을 한 문장으로 쓰는 경로(VALUES 여러 행 upsert, COPY)도 표지를 남겨 같은 결과를 낸다."""
+    client, settings, clock = incremental_app
+    _postgres_only(client)
+    rng = random.Random(21)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            lots = (await session.scalars(select(ParkingLot).where(ParkingLot.source_lot_id.not_like("%-3"))
+                                          .order_by(ParkingLot.id))).all()
+            clock.value += timedelta(minutes=6)
+            existing = (await session.scalars(select(ParkingSnapshot).where(
+                ParkingSnapshot.observed_at >= clock.value - timedelta(days=10)).order_by(ParkingSnapshot.id).limit(40))).all()
+            rows = [(lot.airport_id, lot.id, clock.value - timedelta(minutes=2), rng.choice(VALUES)) for lot in lots]
+            rows += [(s.airport_id, s.parking_lot_id, s.observed_at, rng.choice(VALUES)) for s in existing[::4]]
+            values = ", ".join(
+                f"({airport}, {lot}, 'live', '{observed.isoformat()}', '{clock.value.isoformat()}', {120 - value}, 120, {value})"
+                for airport, lot, observed, value in rows)
+            await session.execute(text(
+                "INSERT INTO parking_snapshots (airport_id, parking_lot_id, source, observed_at, collected_at, "
+                "occupied_spaces, total_spaces, available_spaces) VALUES " + values +
+                " ON CONFLICT (parking_lot_id, observed_at, source) DO UPDATE SET "
+                "available_spaces = EXCLUDED.available_spaces, occupied_spaces = EXCLUDED.occupied_spaces"))
+            await session.commit()
+            await _refresh_and_compare(session, settings, clock.value)
+
+            clock.value += timedelta(minutes=5)
+            raw = (await session.connection()).sync_connection.connection.driver_connection
+            records = [(lot.airport_id, lot.id, "copy", clock.value - timedelta(minutes=1, seconds=i), clock.value,
+                        120 - (v := rng.choice(VALUES)), 120, v)
+                       for i, lot in enumerate(lots) for _ in range(1)]
+            records += [(lots[0].airport_id, lots[0].id, "copy_late", clock.value - timedelta(days=13, minutes=i),
+                         clock.value, 60, 120, 60) for i in range(3)]
+            await raw.copy_records_to_table("parking_snapshots", records=records, columns=[
+                "airport_id", "parking_lot_id", "source", "observed_at", "collected_at",
+                "occupied_spaces", "total_spaces", "available_spaces"])
+            await session.commit()
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert not outcome["rollup"]["rebuilt"]
+
+    asyncio.run(scenario())
+
+
+def test_snapshot_committed_during_refresh_is_picked_up_next_time(incremental_app, monkeypatch):
+    """표지를 꺼낸 뒤 다른 세션이 관측을 commit해도(표지는 남는다) 다음 갱신이 반영한다."""
+    client, settings, clock = incremental_app
+    _postgres_only(client)
+    rng = random.Random(33)
+    original = rollup._recompute_ranges
+    injected = []
+
+    async def racing(session, ranges, horizon, result, *, chunk_size):
+        if not injected:
+            async with client.app.state.session_factory() as other:
+                lots = (await other.scalars(select(ParkingLot).where(ParkingLot.source_lot_id.not_like("%-3")))).all()
+                for lot in lots:
+                    other.add(_snapshot(lot, clock.value - timedelta(seconds=30), rng.choice(VALUES), source="racing"))
+                await other.commit()
+            injected.append(True)
+        return await original(session, ranges, horizon, result, chunk_size=chunk_size)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 0)
+            monkeypatch.setattr(rollup, "_recompute_ranges", racing)
+            await cache.refresh_default_analytics_cache(session, settings)
+            await session.commit()
+            monkeypatch.setattr(rollup, "_recompute_ranges", original)
+            assert injected and any(m.parking_lot_id is not None for m in await _markers(session))
+            clock.value += timedelta(minutes=1)
+            await _refresh_and_compare(session, settings, clock.value)
+
+    asyncio.run(scenario())
+
+
+def test_failed_rollup_sync_falls_back_to_source_and_recovers(incremental_app, monkeypatch):
+    client, settings, clock = incremental_app
+    rng = random.Random(44)
+    original = rollup._recompute_ranges
+
+    async def failing(*_args, **_kwargs):
+        raise RuntimeError("statement timeout (simulated)")
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 0)
+            monkeypatch.setattr(rollup, "_recompute_ranges", failing)
+            outcome = await _refresh_and_compare(session, settings, clock.value)  # 원본 계산으로 같은 결과
+            assert outcome["rollup_fallback"] == "sync_failed" and "rollup" not in outcome
+            # PostgreSQL은 savepoint로 꺼낸 표지가 되돌아오고, SQLite는 전체 재구성 표지로 바뀐다. 어느 쪽이든 남는다.
+            assert await _markers(session)
+            monkeypatch.setattr(rollup, "_recompute_ranges", original)
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 1)
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert "rollup_fallback" not in outcome
+
+    asyncio.run(scenario())
+
+
+def test_unsupported_timezone_does_not_accumulate_markers(incremental_app):
+    client, settings, clock = incremental_app
+    settings = settings.model_copy(update={"app_timezone": "Asia/Kolkata"})  # +05:30
+    rng = random.Random(55)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            for step in range(3):
+                outcome = await _refresh_and_compare(session, settings, clock.value)
+                assert outcome["rollup_fallback"] == "timezone_unsupported"
+                markers = await _markers(session)
+                assert [m.parking_lot_id for m in markers] == [None]
+                clock.value += timedelta(minutes=5)
+                await _mutate(session, rng, clock.value, step)
+
+    asyncio.run(scenario())
+
+
+def test_disabled_trigger_is_not_trusted_and_forces_rebuild(incremental_app):
+    client, settings, clock = incremental_app
+    _postgres_only(client)
+    rng = random.Random(66)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            fingerprint = (await session.get(ParkingAnalyticsRollupState, 1)).trigger_fingerprint
+            await session.execute(text("ALTER TABLE parking_snapshots DISABLE TRIGGER trg_parking_analytics_dirty_insert"))
+            await session.commit()
+            try:
+                clock.value += timedelta(minutes=5)
+                await _mutate(session, rng, clock.value, 0)  # INSERT는 표지 없이 들어간다
+                outcome = await _refresh_and_compare(session, settings, clock.value)
+                assert outcome["rollup_fallback"] == "trigger_untrusted"
+                assert [m.parking_lot_id for m in await _markers(session)] == [None]
+            finally:
+                await session.execute(text("ALTER TABLE parking_snapshots ENABLE TRIGGER trg_parking_analytics_dirty_insert"))
+                await session.commit()
+            # 다시 켠 뒤: 표지를 비워도 trigger 정의 지문이 바뀌어 전체 재구성한다.
+            await session.execute(delete(ParkingAnalyticsDirty))
+            await session.commit()
+            clock.value += timedelta(minutes=5)
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert outcome["rollup"]["rebuilt"]
+            session.expire_all()
+            assert (await session.get(ParkingAnalyticsRollupState, 1)).trigger_fingerprint != fingerprint
+
+    asyncio.run(scenario())
+
+
+def test_migration_downgrade_and_upgrade_over_existing_data_rebuilds(incremental_app):
+    """0060 downgrade → (0060 이전 덤프 복원처럼 남은 파생 표) → upgrade가 실패하지 않고, 첫 갱신이 기존 원본으로 채운다."""
+    from test_parking_coverage_migration import _step
+
+    from app.db.session import ALEMBIC_HEAD
+
+    client, settings, clock = incremental_app
+    _postgres_only(client)
+    rng = random.Random(77)
+    previous = "0059_transport_write_diet"
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+        engine = client.app.state.engine
+        async with engine.begin() as connection:
+            await connection.run_sync(lambda sync: _step(sync, "downgrade", previous))
+        async with engine.begin() as connection:
+            assert not (await connection.execute(text(
+                "SELECT tgname FROM pg_trigger WHERE tgname LIKE 'trg_parking_analytics%'"))).all()
+            assert (await connection.execute(text("SELECT to_regclass('parking_analytics_lot_slots')"))).scalar() is None
+            await connection.execute(text("CREATE TABLE parking_analytics_lot_slots (leftover int)"))
+        async with engine.begin() as connection:
+            await connection.run_sync(lambda sync: _step(sync, "upgrade", ALEMBIC_HEAD))
+        async with client.app.state.session_factory() as session:
+            assert [m.parking_lot_id for m in await _markers(session)] == [None]
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 0)
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert outcome["rollup"]["rebuilt"]
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 1)
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert not outcome["rollup"]["rebuilt"]
+
+    asyncio.run(scenario())
