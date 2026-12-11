@@ -74,12 +74,11 @@ RUN --mount=type=cache,id=transport-pip-py312,target=/root/.cache/pip,sharing=lo
          PIP_CACHE_DIR="/root/.cache/pip/${WHEEL_CACHE_ABI}-gdal-${GDAL_VERSION}" \
          python -m pip install -e ".[dev]" --no-deps && pip check
 
-# 최종 인터프리터의 stdlib을 root 권한에서 미리 컴파일한다. 런타임에서 이 helper를 호출하지 않는다(무효 cache의 암묵적 컴파일은 별도).
-RUN python -I -m kortravelcommon.build_bytecode --stdlib
-# 앱 소스(/app/app)도 미리 컴파일한다. `PYTHONDONTWRITEBYTECODE=1`이라 .pyc가 없으면 Dagster run worker·step·API 프로세스가
-# 뜰 때마다 앱 모듈을 소스에서 다시 컴파일했다(2026-11-24 보고서 RT-14, 2026-12-11 DAGSTER-RUN-OVERHEAD). checked-hash는 소스 해시를
-# 확인하므로 소스가 바뀐(마운트된) 경우 낡은 bytecode를 쓰지 않는다. site-packages는 pip 설치가 이미 컴파일한다.
-RUN python -I -m compileall -q -j 0 --invalidation-mode checked-hash /app/app
+# 최종 인터프리터의 stdlib과 앱 소스(/app/app)를 root 권한에서 미리 컴파일한다. 런타임에서 이 helper를 호출하지 않는다(무효 cache의
+# 암묵적 컴파일은 별도). `PYTHONDONTWRITEBYTECODE=1`이라 .pyc가 없으면 Dagster run worker·step·API 프로세스가 뜰 때마다 앱 모듈을
+# 소스에서 다시 컴파일했다(2026-11-24 보고서 RT-14, 2026-12-11 DAGSTER-RUN-OVERHEAD). checked-hash는 소스 해시를 확인하므로 소스가
+# 바뀐(마운트된) 경우 낡은 bytecode를 쓰지 않는다. site-packages는 pip 설치가 이미 컴파일한다(kortravelcommon.build_bytecode --source).
+RUN python -I -m kortravelcommon.build_bytecode --stdlib --source /app/app
 
 COPY .env.prod.example /app/compose-contract/.env.prod.example
 COPY docs/openapi.json /app/compose-contract/openapi.json
