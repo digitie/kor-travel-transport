@@ -8,6 +8,8 @@
   `realtime_collection_job` 하나로 합쳤다 — 사슬 둘(공항 → 기준정보 본문 준비, 고속도로)이 독립이라 한쪽 실패가 다른 쪽을 막지 않고,
   원천별 상태는 지금처럼 `collection_runs` trigger로 남는다. 실행 순서는 공항 → 고속도로 → 본문 준비. op별 상한(공항 1,500·고속도로
   1,200초)과 run 상한 2,100초. run group은 공용 instance에 상한이 이미 있는 `parking`(주차 통계 보관·고속도로 분할 정리와 공유).
+- 이미지가 앱 소스(`/app/app`, `.pyc` 0개)를 빌드에서 `compileall --invalidation-mode checked-hash`로 미리 컴파일한다 — 프로세스마다
+  하던 앱 모듈 재컴파일을 없앤다(2026-11-24 RT-14). transport에는 Prometheus multiprocess 수집기가 없다(weather의 주 원인과 다름).
 - 일반 도구는 `app/dagster/runtime.py`(`SINGLE_PROCESS_EXECUTOR`·`single_process_job`·`consolidated_job`·`escalate_run_tag`)로
   분리했다 — transport를 모르며 kortravelcommon 이관 후보다.
 - 기각: op 본문 지연 import(5분 수집에 필요한 모듈만 import해도 CPU 5% 감소), Dagster 밖 장기 수집 프로세스(회수·재시도·이력이

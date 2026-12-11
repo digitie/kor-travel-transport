@@ -31,7 +31,10 @@ transport는 여기에 `multiprocess_executor`로 **step마다** 자식 프로�
 - 5분 수집에 필요한 모듈만 import(dagster + kortravelcommon.dagster + recovery + 공항·고속도로·본문 준비 서비스): CPU 1.11초,
   모듈 1,659개 — 전체 대비 **약 5%만 줄어든다**. recovery 모듈 하나가 이미 0.91초다.
 - 운영(odroid) 같은 import: 부하 평균 약 70에서 벽시계 90초를 넘겼다(CPU 7% 할당).
-  ODROID_IMPORT_PLACEHOLDER
+- 운영 이미지의 앱 소스(`/app/app`)는 `.py` 104개·`.pyc` 0개이고 `PYTHONDONTWRITEBYTECODE=1`이다(site-packages는 5,176개 모두
+  컴파일됨). 프로세스마다 앱 모듈을 소스에서 다시 컴파일한다 — x86에서 import된 앱 모듈 59개의 컴파일만 CPU 0.15초(import 전체의 약 13%).
+  이미지 빌드에서 `compileall --invalidation-mode checked-hash /app/app`을 돌린다(2026-11-24 보고서 RT-14의 권고).
+- transport에는 Prometheus multiprocess 수집기·`PROMETHEUS_MULTIPROC_DIR`·metrics 포트가 없다(weather의 주 원인과 다르다).
 
 ## 2. 선택지 평가
 
@@ -40,7 +43,8 @@ transport는 여기에 `multiprocess_executor`로 **step마다** 자식 프로�
 | A. 모든 job을 `in_process_executor` | step 자식 프로세스 전부(24시간 566개). run 하나 = 프로세스 하나 | **채택**. `multiprocess_executor.configured({"max_concurrent": 1})`와 직렬성·순서가 같다. op `RetryPolicy`, run 종료 interrupt(`DagsterExecutionInterruptedError`) 모두 같은 프로세스에서 처리된다. 2026-11-24 보고서 §6 #10의 후속이다 |
 | B. 5분 job 둘을 run 하나로(`realtime_collection_job`) | 5분 run 수 절반, run worker·큐·run monitoring·event 기록 절반 | **채택**. 두 사슬(공항 → 본문 준비, 고속도로)은 입력을 주고받지 않아 한쪽 실패가 다른 쪽을 막지 않는다. 원천별 상태는 지금처럼 `collection_runs` trigger로 따로 남는다 |
 | C. 가벼운 definitions(op 본문 안 지연 import) | run worker import 비용 | **기각**. 5분 수집에 필요한 모듈만 import해도 1.11초 vs 1.17초(5%). 테스트가 module 속성(`CollectionService` 등)을 monkeypatch하는 2,000줄 정의를 흔들 값이 없다 |
-| D. 고빈도 수집을 Dagster 밖 장기 프로세스로 | run 기동 비용 0 | **기각**. 운영 scheduler는 Dagster다(`SCHEDULER_MODE=dagster`, architecture.md 스케줄러 절) — 회수 sensor·infra 재시도·관리 콘솔 실행 이력·`dagster/max_runtime`이 모두 Dagster run에 기댄다. A+B로 5분 수집의 프로세스가 tick당 1개가 되어 남는 이득이 작다 |
+| D. 앱 소스 bytecode 사전 컴파일 | 프로세스마다 앱 모듈 재컴파일 | **채택**(Dockerfile 한 줄, 시험으로 고정) |
+| E. 고빈도 수집을 Dagster 밖 장기 프로세스로 | run 기동 비용 0 | **기각**. 운영 scheduler는 Dagster다(`SCHEDULER_MODE=dagster`, architecture.md 스케줄러 절) — 회수 sensor·infra 재시도·관리 콘솔 실행 이력·`dagster/max_runtime`이 모두 Dagster run에 기댄다. A+B로 5분 수집의 프로세스가 tick당 1개가 되어 남는 이득이 작다 |
 
 B의 비용: 한 프로세스라 공항과 고속도로가 **직렬**이다. 실측 step p50 83초 + 100초(+본문 준비 7초) ≈ 190초, p90 약 300초. 프로세스
 기동 하나(약 25초)를 더해도 p50은 5분 안이다. 지금은 run 둘이 각자 75초 고정비를 내고도 tick의 35~42%를 버리고 있었다. 한쪽이 느리면
