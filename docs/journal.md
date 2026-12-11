@@ -1,3 +1,50 @@
+## 2026-12-11 — 주차 분석 사전집계를 누적 집계로(0062, `claude/parking-analytics-incremental`)
+
+**원인**(odroid 읽기 전용, `kor_travel_geo` `pg_stat_statements` transport dbid, 11-17부터): 공항 수집 run마다 `refresh_default_analytics_cache`가
+공항 14곳 × 원본 21일(약 12만 행, `row_number() OVER (PARTITION BY parking_lot_id, observed_at ...)` 정렬)을 다시 읽었다 — 59,618회·평균 371 ms·
+누적 22,143초(run당 약 5.2초). 같은 갱신의 payload UPDATE 73만 회·평균 10.9 ms·7,967초, 갱신 첫머리의 사전집계 전체 SELECT(payload 포함,
+행 232개) 4,262회·평균 1,133 ms·4,830초.
+
+**변경**:
+- 누적 집계 표 넷(주차장×10분 칸, 주차장×1시간, 관측 사이 임계치 통과, 10분 합계 시계열 하향 통과)과 변경 표지 표 `parking_analytics_dirty`.
+  `parking_snapshots`의 문장 단위 trigger(INSERT·UPDATE·DELETE·TRUNCATE)가 바뀐 (주차장, 관측 범위)를 남기고, 갱신이 공항 수집 lock 아래에서
+  꺼내 그 범위만 다시 계산한다. 늦게 온 과거 관측·같은 시각의 우선 소스·값 수정·삭제·주차장 삭제(CASCADE)도 같은 경로다. payload는 누적
+  집계에서 만든다: 7일 시계열은 10분 칸, 요일×시간은 1시간 묶음 + 창 앞 1시간 미만 원본 조각, 임계치 이벤트는 저장한 통과 top 20, 인사이트는
+  저장한 하향 통과 + 창 하한 근처 두 칸·마지막 칸·최신 관측 항목 직접 계산. 시간대 오프셋이 정시 단위가 아니면 예전 계산(`rollup_supported`).
+- `analytics_caches.payload_digest`: 갱신이 payload를 읽지 않고 같은 결과의 재기록을 건너뛴다.
+- run 태그 `kortravel/analytics-refresh`·사전집계 재사용·유예 규칙은 그대로(`analytics_caches.generated_at` 기준).
+
+**동등성**: `test_parking_analytics_incremental.py` — 무작위 24일 원본(공백, 마이크로초 시각, 5분 격자 동률, migration_·다른 소스 중복)에서
+10단계 동안 시계를 옮기며(5~11분, 가끔 3·9·26시간 — Asia/Seoul 날짜 경계·창 하한 통과) 새 관측·늦은 과거 관측(7d·14d·21d 하한 ± 마이크로초)·
+값 수정·삭제·이름 변경·비활성·주차장 삭제를 넣고, 매 갱신 뒤 모든 공항·주차장 × 4 metric payload·`source_observed_at`을 원본 전체 재계산과
+비교한다(CI 2 seed, 로컬 추가 10 seed SQLite 통과, PostgreSQL 2 seed). 재구성 표지 경로, 정상 갱신이 21일 원본을 읽지 않음, trigger가 분석 열
+변경만 표시함, 시간대 판정도 시험한다. 기존 `test_parking_analytics_compact`의 고정 경계 동등성 시험도 그대로 통과.
+
+**측정**(로컬 WSL postgres:18 tmpfs, 운영 비율 합성: 공항 14·주차장 44, 60일 47만 행(운영 38.8만), 주차장당 5·10·15분 간격, 정상 상태 24주기 —
+주기마다 주차장별 관측 1행씩 행 단위 INSERT 뒤 갱신. DB 시간은 그 DB의 `pg_stat_statements` 합):
+
+| 갱신 1회 | before | after | 변화 |
+|---|---|---|---|
+| 벽시계 p50 / p95 | 3,767 / 4,407 ms | 1,555 / 1,701 ms | −59% / −61% |
+| DB 실행 p50 / p95 | 396 / 451 ms | 135 / 145 ms | −66% / −68% |
+| 읽고 쓴 행 p50 | 166,640 | 78,366 | −53% |
+| 공유 버퍼 블록 p50 | 7,912 | 11,113 | +40%(작은 색인 조회가 많다, 모두 hit) |
+| WAL p50 | 985 KB | 1,073 KB | +9%(누적 집계 행 교체) |
+| 문장 수 | 316 | 875 | 작은 조회·쓰기 |
+| 관측 INSERT 1행 | 1.55 ms | 1.40 ms | 측정 잡음 안(trigger 1문장) |
+| 배포 뒤 첫 갱신(22일 재구성, 1회) | — | 8.6초 · DB 2.8초 | |
+
+문장별(EXPLAIN ANALYZE BUFFERS 15회 p50/p95, ICN): 21일 원본 조회 97.3/106.3 ms(814 블록, 6.5만 행) → 7일 칸 4.4/6.1 ms(216 블록) + 1시간 묶음
+1.1/1.5 ms + 시계열 통과 2.4/2.6 ms + 이벤트 top 20 0.14/0.20 ms. 갱신 첫머리 사전집계 SELECT 57.8 → 0.8 ms(payload 미포함). payload UPDATE(약 85 ms,
+행 168개)는 그대로 — 시계열 창이 갱신마다 밀려 내용이 바뀐다. 운영 추정: run당 원본 조회 약 5.2초 + 사전집계 SELECT 1.1초가 사라지고 누적
+집계 읽기(로컬 약 45 ms, ARM 수백 ms 예상)가 남는다.
+
+공개 읽기(API, 사전집계를 읽는 경로는 바뀌지 않음 — TestClient 60회 p50/p95): `/v1/dashboard/analytics` ICN 49.8/183 → 45.5/193 ms, ICN 주차장 30.6/34.7 →
+30.4/35.9 ms, threshold-insights 10.4/11.8 → 9.9/11.7 ms, threshold-events 10.1/11.6 → 9.2/10.8 ms, by-weekday-hour 11.4/13.8 → 11.2/12.4 ms. 사전집계 행 조회
+EXPLAIN 0.07 ms 같음.
+
+남은 것: payload UPDATE 비용(운영 10.9 ms × 행 172개/run)은 시계열 payload를 저장하는 한 남는다 — 줄이려면 시계열을 읽을 때 칸 표에서
+만드는 설계가 필요하다(별도 task).
 ## 2026-12-11 — 유가 통계 조인·point 인덱스·기준정보 지문(0060·0061, `claude/fuel-stats-perf`)
 
 0059 조사(아래)가 남긴 세 가지. 운영 odroid 읽기 전용 확인(조사 시각 부하 평균 320 — 운영 절대 시간은 부풀어 있다).
