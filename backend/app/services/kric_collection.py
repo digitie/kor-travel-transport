@@ -183,7 +183,8 @@ class KricTimetableCollectionService:
                             or (provider(station) == "humetro" and attempt.outcome == "error" and attempt.provider_revision != HUMETRO_PARSER_REVISION)
                             or now_utc() - aware(attempt.attempted_at) >= retry_after(previous, attempt)))
                 def retry_after(previous, attempt):
-                    return KRIC_NO_DATA_RETRY if previous is None and attempt.outcome == "no_data" else timedelta(hours=24)
+                    return (KRIC_NO_DATA_RETRY if previous is None and attempt.provider == "kric" and attempt.outcome == "no_data"
+                        else timedelta(hours=24))
                 def eligible_candidates():
                     nonlocal candidate_count
                     for station in stations:
@@ -192,7 +193,13 @@ class KricTimetableCollectionService:
                                 candidate_count += 1
                                 yield station, day
                 candidates = eligible_candidates()
+                def confirmed_empty(pair):
+                    # 7일 보류가 끝난 "데이터 없음" 재확인은 만료된 저장본 갱신 뒤로 미룬다(한꺼번에 돌아와 예산을 먼저 쓰지 않게).
+                    attempt = attempts.get((pair[0].id, pair[1]))
+                    return ((pair[0].id, pair[1]) not in snapshots and attempt is not None
+                        and attempt.provider == "kric" and attempt.outcome == "no_data")
                 candidates = heapq.nsmallest(self.settings.kric_timetable_max_calls, candidates, key=lambda pair: (
+                    confirmed_empty(pair),
                     aware(snapshots[(pair[0].id, pair[1])].collected_at) if (pair[0].id, pair[1]) in snapshots else missing_since,
                     pair[1] != preferred_day, pair[0].id, pair[1],
                 ))
