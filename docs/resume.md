@@ -1,3 +1,11 @@
+## 2026-12-11 유가 통계 조인·point 인덱스·기준정보 지문(0060·0061)
+
+`claude/fuel-stats-perf`: `fuel_statistics_points.fuel_station_id`(정수) 조인으로 공개 가격 분포 시군구 등급 문장의 곱 조인(운영 37.8초)
+제거, point 기본키를 (source, generated_at, product_code, station_key)로 바꾸고 세대 인덱스 둘 삭제(4 → 2)·bbox REINDEX, point INSERT를
+배열 `unnest` 묶음(세대당 3만 → 31문장), 기준정보 입력 revision 공유 memo 표 `reference_export_revision_memos`(5분 준비 op가 run마다
+철도·버스·여객선 입력 전부를 다시 해시하던 것). 근거·전후 측정은 [journal 2026-12-11](journal.md). 배포는 [deployment.md](runbooks/deployment.md)
+"0060·0061" 절. 배포 뒤 확인: point 인덱스 크기, `pg_stat_statements`의 등급 문장·지문 문장 평균·호출 수.
+
 ## 2026-12-11 DB 불합리 쓰기 정리(0059)
 
 `claude/db-perf`: 영수증 대상별 조회 인덱스, 유가 원본 행의 원본 JSON 열(수집별 원본 이력 — 소유자가 2026-12-11 손실 수용)·쓰기 전용 인덱스·FK 삭제와 표 재작성, 최신 유가 HOT, 돌발 저장 묶음

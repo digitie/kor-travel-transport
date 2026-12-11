@@ -363,6 +363,28 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
    FK는 NOT VALID로 돌아오고 `raw_item_json`은 빈 열로 돌아온다(지운 값은 없다).
 3. 옛 이미지 `deploy-prebuilt` → restore.
 
+## 유가 통계 point 조인·인덱스와 기준정보 지문 memo 배포(0060·0061, 2026-12, `claude/fuel-stats-perf`)
+
+0060은 `fuel_statistics_points`(공개 세대 하나, 약 3만 행) 한 표의 짧은 ACCESS EXCLUSIVE다: 열 추가·오피넷 행 `fuel_station_id` 채우기·
+기본키 재생성·세대 인덱스 둘 삭제·bbox REINDEX를 한 transaction에서 한다(잠금 5초 × 24회 재시도). 그동안 공개 유가 화면 읽기와
+통계 게시가 잠깐 기다린다. 0061은 빈 표 하나를 만든다. 옛 backend는 시작 검사에서 head 0061을 거부하므로 migrate와 이미지 교체를 붙여 한다.
+
+1. 유가 수집(`transport_dagster_fuel`)이 돌고 있지 않은 시각을 고른다 — migrate와 이미지 교체 사이에 옛 코드가 게시하면 새 세대의
+   `fuel_station_id`가 비어 필터 화면(셀프·상표 등)이 다음 게시까지 빈다.
+2. 새 이미지 one-shot `migrate`(0060·0061) → 곧바로 `deploy-prebuilt`. quiesce는 필요 없다(5분 수집은 이 표를 쓰지 않는다).
+3. 실패 처리: 잠금 재시도 소진(55P03)이면 그대로 다시 실행한다(멱등).
+
+**배포 뒤 확인**
+- `SELECT count(*) FROM fuel_statistics_points WHERE source = 'opinet_browser' AND fuel_station_id IS NULL` = 0. 0이 아니면(1의 경합)
+  `UPDATE fuel_statistics_points SET fuel_station_id = station_key::integer WHERE source = 'opinet_browser' AND fuel_station_id IS NULL
+  AND station_key ~ '^[0-9]{1,9}$'`.
+- `pg_indexes_size('fuel_statistics_points')` 수 MB(전 205 MB), 인덱스 2개(`fuel_statistics_points_pkey`, `ix_fuel_statistics_points_bbox`).
+- 하루 뒤 `kor_travel_geo`의 `pg_stat_statements`(transport dbid): `INSERT INTO fuel_statistics_points` 호출이 게시당 수십 회,
+  `encode(sha256(...string_agg` 문장 호출이 5분마다가 아니라 입력이 바뀔 때만 늘어난다, 등급 문장(`fuel_statistics_points ... JOIN
+  fuel_stations ON fuel_stations.id = fuel_statistics_points.fuel_station_id`) 평균 1초 미만.
+
+**롤백** — 새 이미지로 `alembic downgrade 0059_transport_write_diet`(같은 짧은 잠금, 예전 기본키·인덱스 둘 재생성, 열 삭제) → 옛 이미지 `deploy-prebuilt`.
+
 ## Odroid Transport Dagster compute 로그 보존
 
 Odroid의 `transport.override.yml`은 `dagster-code-server`에만 기존 Docker local 볼륨
