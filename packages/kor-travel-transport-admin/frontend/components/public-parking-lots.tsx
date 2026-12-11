@@ -53,12 +53,19 @@ function PublicParkingSearch({ state, viewport = false }: { state: ParkingState;
   </FieldGroup></form>;
 }
 
+function ViewportParkingNotice({ data }: { data?: PublicParkingPage }) {
+  const done = data?.collection.last_success_at;
+  return <>
+    <p className="quiet">지도는 화면 범위의 저장 주차장을 표시합니다. 이름·주소로 찾으려면 검색하세요.</p>
+    {data ? <p className="quiet">{done ? `마지막 완료 ${dateTime(done)}` : "완료된 주차장 기준정보가 아직 없습니다. 수집 상태에서 마지막 완료 여부를 확인해 주세요."}</p> : null}
+  </>;
+}
+
 function PublicParkingFeedback({ state, viewport = false }: { state: ParkingState; viewport?: boolean }) {
   const { data, error, loading, setRequest, reset } = state;
   return <div className="public-parking-feedback">
       <p className="quiet">정적 총면수·요금·운영시간 기준정보입니다. 실시간 잔여면은 제공하지 않습니다.</p>
-      {viewport ? <p className="quiet">지도는 화면 범위의 저장 주차장을 표시합니다. 이름·주소로 찾으려면 검색하세요.</p> : null}
-      {viewport && data ? <p className="quiet">{data.collection.last_success_at ? `마지막 완료 ${dateTime(data.collection.last_success_at)}` : "완료된 주차장 기준정보가 아직 없습니다. 수집 상태에서 마지막 완료 여부를 확인해 주세요."}</p> : null}
+      {viewport ? <ViewportParkingNotice data={data} /> : null}
       {data && !viewport ? <p className="quiet">불러온 {data.items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {data.items.filter(hasCoordinates).length.toLocaleString("ko-KR")}곳 · 마지막 완료 {dateTime(data.collection.last_success_at)}{data.has_more ? " · 목록에서 더 불러올 수 있습니다." : ""}</p> : null}
       {data?.collection.last_attempt_failed ? <Alert><AlertDescription>{data.collection.last_success_at
         ? "최근 수집 시도가 실패해 마지막 완료된 저장 정보를 표시합니다."

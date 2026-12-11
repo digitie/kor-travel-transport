@@ -357,6 +357,8 @@ function currentFuelRegions(loaded: { rows: FuelRegion[]; zoom?: number }, isPub
   const liveZoom = live ? live.zoom : settledZoom;
   return publicFuelRegionBucket(liveZoom) === publicFuelRegionBucket(loaded.zoom) ? loaded.rows : NO_FUEL_REGIONS;
 }
+const MODE_KINDS: Record<MapMode, PlaceKind[]> = { all: KINDS, transport: TRANSPORT_KINDS, fuel: ["fuel_station"], parking: ["public_parking_lot"] };
+const mapAllowedKinds = (mode: MapMode) => MODE_KINDS[mode];
 const mapKindParameter = (mode: MapMode) => mode === "fuel" ? "kind" : "kinds";
 
 function partitionMapPayload(payload: PlaceResponse, kinds: string[], publicFuel: boolean) {
@@ -454,7 +456,7 @@ function onlyRailStations(items: Place[]) {
 function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", details, onCloseDetails, focusRevision = 0, detailKey, view: controlledView, onViewChange, load = transportGet, fuelProducts, fuelFilterQuery = "", userPosition }: { userPosition?: [number, number]; places?: Place[]; selectedPlace?: Place | null; onSelectPlace?: (place: Place) => void; mode?: MapMode; details?: ReactNode; detailTitle?: ReactNode; onCloseDetails?: () => void; focusRevision?: number; layers?: ReactNode; detailKey?: string; mapFeatureCount?: number; listFeatureCount?: number; listCount?: number; listContent?: ReactNode; listPlaces?: boolean; toolbar?: ReactNode; feedback?: ReactNode; filterSummary?: string; view?: "map" | "list"; onViewChange?: (view: "map" | "list") => void; load?: typeof transportGet; fuelProducts?: string[]; fuelFilterQuery?: string }) {
   const controlId = useId();
   const embedded = places !== undefined;
-  const allowedKinds = mode === "fuel" ? ["fuel_station"] as PlaceKind[] : mode === "parking" ? ["public_parking_lot"] as PlaceKind[] : mode === "transport" ? TRANSPORT_KINDS : KINDS;
+  const allowedKinds = mapAllowedKinds(mode);
   const [initial] = useState(() => initialMapCamera(embedded));
   const [kinds, setKinds] = useState<PlaceKind[]>(allowedKinds);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
