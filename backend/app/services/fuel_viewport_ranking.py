@@ -1,5 +1,5 @@
 """공개 유가 순위의 단일 유종 페이지. 같은 모집단에서 전체 개수와 현재 페이지를 읽는다."""
-from sqlalchemy import Integer, String, cast, func, literal, select, true
+from sqlalchemy import String, cast, func, literal, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FuelStation, FuelStatisticsPoint
@@ -13,7 +13,7 @@ from app.services.fuel_station_filters import FLAG_COLUMNS, OPINET, FuelStationF
 def fuel_page_statement(generated_at, query: PublicFuelRadiusRequest | PublicFuelViewportRequest):
     p = FuelStatisticsPoint
     distance = distance_expression(p.latitude, p.longitude, query.latitude, query.longitude)
-    points = select(p.station_key, p.name, p.brand_name, p.address, p.latitude, p.longitude, p.price,
+    points = select(p.station_key, p.fuel_station_id, p.name, p.brand_name, p.address, p.latitude, p.longitude, p.price,
                     distance.label("distance_m")).where(
         p.source == OPINET, p.generated_at == fixed_generation(generated_at), p.product_code == query.product_code,
         p.price > 0, cast(p.price, String).not_in(("NaN", "Infinity", "-Infinity")),
@@ -48,9 +48,8 @@ def fuel_page_statement(generated_at, query: PublicFuelRadiusRequest | PublicFue
     page = select(eligible).order_by(*order(eligible)).limit(100).offset(query.offset).cte("page")
     # 마지막 페이지를 넘긴 경우에도 전체 개수 한 행을 보존한다.
     # 품질인증은 화면에 내는 최대 100곳만 행마다 기본키로 읽는다. 조인으로 쓰면 계획기가 fuel_stations 전체를 읽을 수 있다.
-    # 오피넷 키는 str(FuelStation.id)다.
     certified = select(FuelStation.is_kpetro).where(
-        FuelStation.id == cast(page.c.station_key, Integer)).correlate(page).scalar_subquery().label("is_kpetro")
+        FuelStation.id == page.c.fuel_station_id).correlate(page).scalar_subquery().label("is_kpetro")
     return select(total, page, certified).select_from(total.outerjoin(page, true())).order_by(*order(page))
 
 

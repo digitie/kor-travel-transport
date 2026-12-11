@@ -57,8 +57,9 @@ async def _seed_stale(session, stamp: datetime) -> datetime:
     await publish_fuel_statistics(session, OPINET, stamp)
     for back in range(1, OLD_GENERATIONS):
         await session.execute(text(
-            "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, longitude, latitude, price) "
-            "SELECT source, station_key, product_code, generated_at - make_interval(hours => :h), name, longitude, latitude, price "
+            "INSERT INTO fuel_statistics_points (source, station_key, fuel_station_id, product_code, generated_at, name, longitude, "
+            "latitude, price) SELECT source, station_key, fuel_station_id, product_code, generated_at - make_interval(hours => :h), "
+            "name, longitude, latitude, price "
             "FROM fuel_statistics_points WHERE source = :s AND generated_at = :at"), {"h": back, "s": OPINET, "at": stamp})
     await session.commit()
     await session.execute(text("ANALYZE fuel_statistics_points"))
@@ -66,8 +67,8 @@ async def _seed_stale(session, stamp: datetime) -> datetime:
     current = stamp + timedelta(hours=1)
     # 게시 경로를 거치지 않고(ANALYZE 없음) 새 세대를 복제·공개한다.
     await session.execute(text(
-        "INSERT INTO fuel_statistics_points (source, station_key, product_code, generated_at, name, longitude, latitude, price) "
-        "SELECT source, station_key, product_code, :now, name, longitude, latitude, price "
+        "INSERT INTO fuel_statistics_points (source, station_key, fuel_station_id, product_code, generated_at, name, longitude, "
+        "latitude, price) SELECT source, station_key, fuel_station_id, product_code, :now, name, longitude, latitude, price "
         "FROM fuel_statistics_points WHERE source = :s AND generated_at = :at"), {"now": current, "s": OPINET, "at": stamp})
     # 같은 시각의 고속도로 휴게소 point(문자 키). 정수 조인의 CASE가 이 키를 정수로 바꾸려 하면 오류가 난다.
     await session.execute(insert(FuelStatisticsPoint), [{
@@ -109,9 +110,10 @@ def _rescanned_station_scans(plan: dict) -> list[str]:
 
 
 def _pkey_skip_scans(plan: dict) -> list[str]:
-    """세대 point를 기본키(source, station_key, …)로 훑는 곳. station_key 조건 없이 고르면 PG18 skip scan이다(운영 9.2초)."""
+    """세대 point를 세대 조건 없이 기본키로 훑는 곳. 기본키는 (source, generated_at, product_code, station_key)다(0060) —
+    세대 조건이 Index Cond에 없으면 지난 세대까지 훑는 skip scan이다(예전 주유소 키가 앞이던 기본키에서 운영 9.2초)."""
     return [f"{node['Node Type']} {node.get('Index Name')} {node.get('Index Cond')}" for node in _nodes(plan)
-            if node.get("Index Name") == "fuel_statistics_points_pkey" and "station_key" not in str(node.get("Index Cond", ""))]
+            if node.get("Index Name") == "fuel_statistics_points_pkey" and "generated_at" not in str(node.get("Index Cond", ""))]
 
 
 def _text_join(plan: dict) -> list[str]:

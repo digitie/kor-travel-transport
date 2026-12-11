@@ -78,8 +78,8 @@ def _fallback_product(products: list[str]) -> str | None:
 
 
 async def _current_products(session: AsyncSession, station_id: int, generated_at: Any) -> list[str]:
-    """공개 세대에서 이 주유소에 가격이 있는 유종. 기본키 앞부분(source, station_key)만 쓰고 세대는 Python에서 고른다
-    (`price_distribution`과 같은 이유 — 세대 조건을 SQL에 넣으면 새 세대를 1행으로 추정해 세대 색인을 훑었다)."""
+    """공개 세대에서 이 주유소에 가격이 있는 유종. (source, station_key)로 기본키 skip scan(세대 × 유종 몇 번)을 하고
+    세대는 Python에서 고른다(`price_distribution`과 같은 방식)."""
     p = FuelStatisticsPoint
     rows = (await session.execute(select(p.product_code, p.generated_at).where(
         p.source == OPINET, p.station_key == str(station_id), p.price > 0,

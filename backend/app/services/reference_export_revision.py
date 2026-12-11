@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections import OrderedDict
 from weakref import WeakKeyDictionary
 
@@ -22,6 +23,8 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
 
 from app.core.read_timing import observe_fingerprint
 from app.models import (
@@ -33,10 +36,16 @@ from app.models import (
     ParkingCurrent,
     RailStationReference,
     ReferenceExportInputRevision,
+    ReferenceExportRevisionMemo,
 )
 
 _REVISION_CACHE = WeakKeyDictionary()
 _MAX_REVISIONS = 64
+#: 공유 memo 키 구성 방식. 키에 들어가는 값이나 revision 계산 방식(namespace)이 바뀌면 올린다.
+MEMO_SCHEME = "reference-revision-memo-v1"
+#: 공유 memo를 종류마다 남기는 행 수. 주차 current head는 5분마다 바뀌므로 오래된 키는 다시 쓰이지 않는다.
+_SHARED_PER_KIND = 16
+logger = logging.getLogger(__name__)
 
 
 def _members(column, values):
@@ -85,6 +94,7 @@ async def reference_payload_revision(session, heads, kind: str, code_fingerprint
         ReferenceExportInputRevision.component, ReferenceExportInputRevision.epoch, ReferenceExportInputRevision.revision,
         func.pg_current_xact_id_if_assigned().cast(Text).label("own_xid"),
         func.current_setting("transaction_isolation").label("isolation"),
+        func.current_setting("transaction_read_only").label("read_only"),
     ).where(ReferenceExportInputRevision.component.in_(components))
       .order_by(ReferenceExportInputRevision.component))).all()
     if len(records) != len(components):
@@ -102,6 +112,14 @@ async def reference_payload_revision(session, heads, kind: str, code_fingerprint
     if can_memo and cache_key in cache:
         cache.move_to_end(cache_key)
         return cache[cache_key]
+    memo_key = hashlib.sha256(json.dumps([MEMO_SCHEME, input_versions, code_fingerprint, kind, head_key],
+                                         separators=(",", ":")).encode()).hexdigest()
+    if can_memo:
+        shared = await session.scalar(select(ReferenceExportRevisionMemo.revision).where(
+            ReferenceExportRevisionMemo.memo_key == memo_key))
+        if shared is not None:
+            _remember(cache, cache_key, shared)
+            return shared
     ids = sorted({member for head in heads for member in head.member_ids})
     options = {
         "rail-stations-v1": (RailStationReference.__table__, "rail_station", "id"),
@@ -139,7 +157,35 @@ async def reference_payload_revision(session, heads, kind: str, code_fingerprint
                  [tuple(row) for row in rows]]
     result = hashlib.sha256(json.dumps(namespace, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if can_memo:
-        cache[cache_key] = result
-        while len(cache) > _MAX_REVISIONS:
-            cache.popitem(last=False)
+        _remember(cache, cache_key, result)
+        if records[0].read_only != "on":
+            await _share(session, memo_key, kind, result)
     return result
+
+
+def _remember(cache, cache_key, value) -> None:
+    cache[cache_key] = value
+    cache.move_to_end(cache_key)
+    while len(cache) > _MAX_REVISIONS:
+        cache.popitem(last=False)
+
+
+async def _share(session, memo_key: str, kind: str, revision: str) -> None:
+    """계산한 revision을 다른 프로세스·다음 run과 나눈다. 실패해도 호출자의 transaction은 그대로다(savepoint).
+
+    REPEATABLE READ에서 다른 transaction이 같은 키를 먼저 commit했으면 INSERT가 직렬화 실패(40001)로 끝날 수 있다 —
+    그 값은 이미 공유됐으므로 savepoint만 되돌리고 넘어간다. 종류마다 최근 `_SHARED_PER_KIND`개만 남긴다.
+    """
+    table = ReferenceExportRevisionMemo.__table__
+    try:
+        async with session.begin_nested():
+            inserted = await session.execute(pg_insert(table).values(
+                memo_key=memo_key, kind=kind, revision=revision, created_at=func.now(),
+            ).on_conflict_do_nothing(index_elements=[table.c.memo_key]))
+            if inserted.rowcount:
+                keep = select(table.c.memo_key).where(table.c.kind == kind).order_by(
+                    table.c.created_at.desc(), table.c.memo_key).limit(_SHARED_PER_KIND)
+                await session.execute(table.delete().where(table.c.kind == kind, table.c.memo_key.not_in(keep)))
+    except DBAPIError as exc:
+        logger.info("reference revision memo not shared kind=%s sqlstate=%s", kind,
+                    getattr(exc.orig, "sqlstate", None))

@@ -29,7 +29,8 @@ def group(client, body):
 
 def point(stamp, key, price, north_m=0, **values):
     location = {"latitude": CENTER["latitude"] + math.degrees(north_m / 6371008.8), "longitude": CENTER["longitude"]}
-    return FuelStatisticsPoint(source=OPINET, station_key=str(key), generated_at=stamp, name=f"주유소 {key}",
+    return FuelStatisticsPoint(source=OPINET, station_key=str(key), fuel_station_id=key if isinstance(key, int) else None,
+                               generated_at=stamp, name=f"주유소 {key}",
                                price=price, **{"product_code": "C004", **location, **values})
 
 

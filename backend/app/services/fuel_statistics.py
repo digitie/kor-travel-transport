@@ -117,6 +117,33 @@ async def _opinet_cohort_matches(session: AsyncSession, stamp: datetime) -> bool
     return not bool(await session.scalar(select(exists(select(1).select_from(differences)))))
 
 
+#: 한 INSERT 문장에 넣는 point 수.
+POINT_INSERT_BATCH = 1000
+# (열, 배열 형) — 열마다 배열 매개변수 하나다. 행 수와 무관하게 같은 문장이라 컴파일·prepare가 한 번이다.
+_POINT_ARRAYS = (
+    ("source", "varchar[]"), ("station_key", "varchar[]"), ("fuel_station_id", "integer[]"),
+    ("product_code", "varchar[]"), ("generated_at", "timestamptz[]"), ("name", "varchar[]"), ("address", "varchar[]"),
+    ("brand_name", "varchar[]"), ("longitude", "float8[]"), ("latitude", "float8[]"), ("price", "float8[]"),
+)
+_POINT_UNNEST_INSERT = text(
+    f"INSERT INTO fuel_statistics_points ({', '.join(name for name, _ in _POINT_ARRAYS)}) "
+    f"SELECT * FROM unnest({', '.join(f'CAST(:{name} AS {kind})' for name, kind in _POINT_ARRAYS)})"
+)
+
+
+async def _insert_points(session: AsyncSession, rows: list[dict]) -> None:
+    """point 묶음을 한 문장으로 넣는다(PostgreSQL: 열마다 배열 하나를 `unnest`).
+
+    `session.execute(insert(...), rows)`(executemany)는 asyncpg에서 행마다 Bind/Execute를 따로 보내 서버에서는 행 단위
+    INSERT였다(운영 pg_stat_statements 169만 회 — 세대 하나가 3만 문장). 여러 행 VALUES는 문장이 행 수만큼 커져
+    SQLAlchemy 컴파일만 묶음당 0.1초를 넘었다. 배열 `unnest`는 문장 하나가 늘 같다.
+    """
+    if session.bind.dialect.name != "postgresql":
+        await session.execute(insert(FuelStatisticsPoint), rows)
+        return
+    await session.execute(_POINT_UNNEST_INSERT, {name: [row[name] for row in rows] for name, _ in _POINT_ARRAYS})
+
+
 async def publish_fuel_statistics(session: AsyncSession, source: str, collected_at: datetime) -> None:
     """세대별로 준비하고 마지막에만 원천 잠금을 잡아 공개 포인터를 전환한다."""
     await session.flush()
@@ -155,8 +182,8 @@ async def publish_fuel_statistics(session: AsyncSession, source: str, collected_
             if group is None:
                 group = groups[key] = _Accumulator(label)
             group.add(point)
-        if len(pending) >= 500:
-            await session.execute(insert(FuelStatisticsPoint), pending)
+        if len(pending) >= POINT_INSERT_BATCH:
+            await _insert_points(session, pending)
             pending.clear()
 
     if source == OPINET:
@@ -170,7 +197,7 @@ async def publish_fuel_statistics(session: AsyncSession, source: str, collected_
         ).order_by(FuelStation.id, FuelLatestPrice.product_code).execution_options(yield_per=500)
         stream = await session.stream(statement)
         async for row in stream:
-            point = {"source": source, "station_key": str(row.id), "generated_at": stamp,
+            point = {"source": source, "station_key": str(row.id), "fuel_station_id": row.id, "generated_at": stamp,
                      "name": row.name, "address": row.address, "brand_name": row.brand_name,
                      "longitude": row.longitude, "latitude": row.latitude,
                      "product_code": row.product_code, "price": float(row.price)}
@@ -211,7 +238,8 @@ async def publish_fuel_statistics(session: AsyncSession, source: str, collected_
                         logger.warning("fuel_statistics_price_out_of_range source=%s station_key=%s product=%s",
                                        source, row.service_area_code, product)
                     continue
-                await consume({"source": source, "station_key": row.service_area_code, "generated_at": stamp,
+                await consume({"source": source, "station_key": row.service_area_code, "fuel_station_id": None,
+                               "generated_at": stamp,
                                "name": row.service_area_name or row.service_area_code, "address": row.address,
                                "brand_name": row.oil_company, "longitude": None, "latitude": None,
                                "product_code": product, "price": float(price)}, [
@@ -225,7 +253,7 @@ async def publish_fuel_statistics(session: AsyncSession, source: str, collected_
     else:
         raise ValueError("지원하지 않는 유가 원천입니다.")
     if pending:
-        await session.execute(insert(FuelStatisticsPoint), pending)
+        await _insert_points(session, pending)
     rows = [{"source": source, "scope": scope, "scope_key": key, "product_code": product,
              "day": day, "generated_at": stamp, "label": group.label, "metrics_json": group.metrics()}
             for (scope, key, product), group in groups.items()]

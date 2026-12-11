@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time_utils import serialize_utc
@@ -319,8 +319,8 @@ async def price_distribution(session: AsyncSession, *, product_code: str, sido_v
     station_price = None
     station_products: list[str] = []
     if station is not None:
-        # 기본키 앞부분(source, station_key)으로 이 주유소의 point만 읽고 세대는 여기서 고른다. 세대 조건을 SQL에 넣으면
-        # 통계에 없는 새 세대를 "1행"으로 추정해 세대 색인으로 3만 행을 훑는 계획이 나왔다.
+        # 이 주유소의 point만 기본키 skip scan((source, generated_at, product_code, station_key)에서 세대 × 유종 몇 번)으로
+        # 읽고 세대는 여기서 고른다. 세대 조건을 SQL에 넣으면 통계에 없는 새 세대를 "1행"으로 추정하던 때의 우회를 그대로 둔다.
         station_rows = (await session.execute(select(p.product_code, p.price, p.generated_at).where(
             p.source == OPINET, p.station_key == str(station.id), p.price > 0,
         ))).all()
@@ -360,15 +360,13 @@ def product_grades_statement(generated_at, sido_value: str, sigungu_value: str, 
                              filters: FuelStationFilters | None):
     """한 시군구의 여러 유종 가격. 회귀 시험이 이 문장의 계획을 검사한다.
 
-    point 쪽도 이 시군구 주유소 키로 좁혀 기본키 앞부분(source, station_key, product_code)으로 찾는다.
-    주유소 쪽 조건만 두면 다른 유종의 전국 point를 읽은 뒤 조인했다(적대 리뷰).
+    조인은 정수 열(`fuel_station_id = fuel_stations.id`)이라 계획기가 주유소 쪽 시군구 조건(지역 인덱스, 수백 곳)과
+    세대·유종 point(세대·유종 인덱스)를 한 번씩 읽어 묶는다. 예전에는 point 키를 시군구 주유소 키 하위 질의로도 좁혔는데,
+    CASE 조인과 겹쳐 두 주유소 입력을 곱으로 묶고 쌍마다 point를 찾았다(운영 37.8초, 0060).
     """
     p, s = FuelStatisticsPoint, FuelStation
-    local_keys = select(cast(s.id, String)).where(
-        s.source == OPINET, s.sido_value == sido_value, s.sigungu_value == sigungu_value)
     return _published_points(generated_at, None, filters).with_only_columns(p.product_code, p.price).where(
-        p.product_code.in_(products), p.station_key.in_(local_keys),
-        s.sido_value == sido_value, s.sigungu_value == sigungu_value)
+        p.product_code.in_(products), s.sido_value == sido_value, s.sigungu_value == sigungu_value)
 
 
 async def _product_grades(session: AsyncSession, generated_at, station: FuelStation, current_rows, product_code: str,
