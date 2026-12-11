@@ -213,3 +213,50 @@ def test_revision_memo_bypasses_own_uncommitted_writes(export_client):
         third = await reference_payload_revision(s, heads, spec.kind, "test-own-writes")
         assert len({first, second, third}) == 3
     _run(c, verify)
+
+
+def test_shared_revision_memo_skips_rehash_in_a_new_process_and_follows_input_changes(export_client, monkeypatch):
+    """5분 준비 op는 run마다 새 프로세스다. 같은 입력이면 공유 memo(0061)로 행 해시를 다시 하지 않고, 입력이 바뀌면 다시 한다."""
+    from app.services import reference_export_revision as rr
+    c = export_client
+    _prepare(c)
+    hashed = []
+    monkeypatch.setattr(rr, "observe_fingerprint", lambda: hashed.append(1))
+
+    async def revision(s):
+        rr._REVISION_CACHE.clear()  # 새 프로세스
+        await export_references._snapshot_transaction(s)
+        spec = next(spec for spec in export_references.reference_specs(c.app.state.settings)
+                    if spec.kind == "rail-stations-v1")
+        heads = await export_references._reference_heads(s, spec)
+        value = await rr.reference_payload_revision(s, heads, spec.kind, "test-shared-memo")
+        await s.commit()
+        return value
+
+    values = []
+
+    async def collect(s):
+        values.append(await revision(s))
+    _run(c, collect)
+    _run(c, collect)
+    assert values[0] == values[1] and len(hashed) == 1
+
+    async def rename(s):
+        await s.execute(update(RailStationReference).where(RailStationReference.identity_key == "rail-0").values(station_name="memo 뒤 새 역명"))
+    _run(c, rename)
+    _run(c, collect)
+    assert values[2] != values[0] and len(hashed) == 2
+
+    async def read_only(s):
+        # 읽기 전용 transaction은 memo를 읽기만 한다(쓰지 않는다).
+        rr._REVISION_CACHE.clear()
+        await export_references._snapshot_transaction(s)
+        from sqlalchemy import text
+        await s.execute(text("SET TRANSACTION READ ONLY"))
+        spec = next(spec for spec in export_references.reference_specs(c.app.state.settings)
+                    if spec.kind == "rail-stations-v1")
+        heads = await export_references._reference_heads(s, spec)
+        values.append(await rr.reference_payload_revision(s, heads, spec.kind, "test-shared-memo-ro"))
+    _run(c, read_only)
+    _run(c, read_only)
+    assert len(hashed) == 4 and values[3] == values[4]
