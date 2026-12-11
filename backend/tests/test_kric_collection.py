@@ -669,3 +669,89 @@ async def test_skipped_kric_guard_is_visible_without_claiming_collection(test_se
         assert item.next_due_at == ((now - timedelta(hours=age)).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
         assert item.error_code is None
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_confirmed_no_data_station_waits_a_week_but_budget_deferred_one_returns_next_day(test_settings, monkeypatch):
+    # 저장본이 없는 역·요일이 두 조회 모두 03이면 7일 동안 다시 묻지 않는다. 예산 때문에 대체 조회를
+    # 못 한 역은 확정이 아니므로 다음 날 다시 묻는다(시간당 예산을 저장본 갱신에 돌려준다).
+    clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": 5})
+    fake = FakeClient()
+    async def no_data(**params):
+        fake.calls.append(params)
+        raise KricNoDataError("03")
+    fake.get_station_timetable = fake.get_subway_timetable = no_data
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=((code(),), None)), client_factory=lambda *a, **kw: fake, sleep=AsyncMock())
+    async with factory() as session:
+        await service.collect(session)  # 5회: 두 요일 확정(4회) + 마지막 요일은 1차 조회만 하고 예산 소진
+        outcomes = {row.day_code: row.outcome for row in (await session.scalars(select(KricTimetableAttempt))).all()}
+        assert sorted(outcomes.values()) == ["no_data", "no_data", "pending"]
+        deferred_day = next(day for day, value in outcomes.items() if value == "pending")
+        clock[0] += timedelta(hours=25)
+        fake.calls.clear()
+        await service.collect(session)
+        assert {row["day_code"] for row in fake.calls} == {deferred_day}
+        clock[0] += timedelta(days=6)  # 처음 확정한 두 요일만 7일이 지났다. 다음 날 확정한 요일은 아직 쉰다.
+        fake.calls.clear()
+        await service.collect(session)
+        assert {row["day_code"] for row in fake.calls} == {"7", "8", "9"} - {deferred_day}
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_no_data_for_station_with_previous_table_is_retried_next_day(test_settings, monkeypatch):
+    # 예전 저장본이 있는 역의 03은 일시적일 수 있으므로 보류하지 않고 다음 날 다시 묻는다.
+    clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": 20})
+    fake = FakeClient()
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=((code(),), None)), client_factory=lambda *a, **kw: fake, sleep=AsyncMock())
+    async with factory() as session:
+        await service.collect(session)  # 빈 성공 응답도 저장본이다.
+        assert await session.scalar(select(func.count()).select_from(KricTimetableSnapshot)) == 3
+        async def no_data(**params):
+            fake.calls.append(params)
+            raise KricNoDataError("03")
+        fake.get_station_timetable = fake.get_subway_timetable = no_data
+        clock[0] += timedelta(hours=25)
+        await service.collect(session)
+        assert [row.outcome for row in (await session.scalars(select(KricTimetableAttempt))).all()] == ["no_data"] * 3
+        clock[0] += timedelta(hours=25)
+        fake.calls.clear()
+        await service.collect(session)
+        assert {row["day_code"] for row in fake.calls} == {"7", "8", "9"}
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_week_old_no_data_recheck_waits_behind_expired_stored_tables(test_settings, monkeypatch):
+    # 7일 보류가 끝난 "데이터 없음" 역은 저장본이 없어도 만료된 저장본 갱신보다 먼저 예산을 쓰지 않는다.
+    clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": 20})
+    fake = FakeClient()
+    async def timetable(**params):
+        fake.calls.append(params)
+        if params["station_code"] == "0313":
+            raise KricNoDataError("03")
+        return []
+    fake.get_station_timetable = fake.get_subway_timetable = timetable
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=((code(), code("0313", "빈역")), None)),
+        client_factory=lambda *a, **kw: fake, sleep=AsyncMock())
+    async with factory() as session:
+        await service.collect(session)
+        assert await session.scalar(select(func.count()).select_from(KricTimetableSnapshot)) == 3
+        clock[0] += timedelta(days=8)
+        fake.calls.clear()
+        service.settings = settings.model_copy(update={"kric_timetable_max_calls": 3})
+        await service.collect(session)
+        assert [row["station_code"] for row in fake.calls] == ["0312"] * 3
+    await engine.dispose()
