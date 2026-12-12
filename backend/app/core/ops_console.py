@@ -38,12 +38,13 @@ import logging
 import re
 import secrets as _secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from contextvars import copy_context
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
+import asyncpg
 import httpx
 from kortravelcommon.ops.calllog import QueueCallSink, build_call_record
 from kortravelcommon.ops.context import actor_var, bind_call_context, request_id_var, writing_var
@@ -56,6 +57,7 @@ from kortravelcommon.ops.request_log import request_log_writer, should_record
 from kortravelcommon.ops.store import call_log_writer
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 APP_NAME = "transport"
@@ -166,7 +168,7 @@ def scrub(value: str) -> str:
 
 def _scrub_value(value: Any) -> Any:
     if isinstance(value, str):
-        return scrub(value)
+        return scrub(_LOG_URL.sub(lambda match: redact_call_url(match[0]), value))
     if isinstance(value, dict):
         return {key: _scrub_value(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -198,6 +200,30 @@ def redact_call_url(url: str) -> str:
     except ValueError:
         return "[REDACTED]"
     return scrub(redact_text(url))
+
+
+_LOG_URL = re.compile(r"https?://[^\s<>\'\"\\]+", re.IGNORECASE)
+_SQL_DIAGNOSTICS = re.compile(
+    r"\[(?:SQL|parameters):|^\s*(?:DETAIL|HINT|CONTEXT|STATEMENT|QUERY):",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _log_database_error(record: logging.LogRecord) -> BaseException | None:
+    args = record.args.values() if isinstance(record.args, Mapping) else record.args or ()
+    queue = [arg for arg in args if isinstance(arg, BaseException)]
+    if record.exc_info and record.exc_info[1] is not None:
+        queue.append(record.exc_info[1])
+    visited: set[int] = set()
+    while queue:
+        error = queue.pop()
+        if id(error) in visited:
+            continue
+        visited.add(id(error))
+        if isinstance(error, (StatementError, asyncpg.PostgresError)):
+            return error
+        queue.extend(cause for cause in (error.__cause__, error.__context__) if cause is not None)
+    return None
 
 
 # --- 기록 sink -------------------------------------------------------------------------------
@@ -271,15 +297,26 @@ class TransportOpsLogHandler(OpsLogHandler):
         super().emit(record)
 
     def build_record(self, record: logging.LogRecord) -> dict[str, Any]:
-        try:
-            message = record.getMessage()
-        except Exception:  # noqa: BLE001
-            message = str(record.msg)
-        if record.exc_info and record.exc_info[1] is not None:
-            exc = record.exc_info[1]
-            message = f"{message} | {type(exc).__module__}.{type(exc).__qualname__}: {exc}"
+        database_error = _log_database_error(record)
+        if database_error is not None:
+            message = f"Database operation failed ({type(database_error).__name__})"
+        else:
+            try:
+                message = record.getMessage()
+            except Exception:  # noqa: BLE001
+                message = str(record.msg)
+            if record.exc_info and record.exc_info[1] is not None:
+                exc = record.exc_info[1]
+                message = f"{message} | {type(exc).__module__}.{type(exc).__qualname__}: {exc}"
+        diagnostics = _SQL_DIAGNOSTICS.search(message) is not None
         clean = logging.makeLogRecord(record.__dict__)
-        clean.msg, clean.args, clean.exc_info, clean.exc_text = scrub(message), None, None, None
+        if database_error is not None or diagnostics:
+            clean.ops_detail = {}
+        if diagnostics:
+            message = "Database operation failed (SQL diagnostic)"
+        clean.msg = scrub(_LOG_URL.sub(lambda match: redact_call_url(match[0]), message))
+        clean.args, clean.exc_info, clean.exc_text = None, None, None
+        clean.ops_detail = _scrub_value(getattr(clean, "ops_detail", {}))
         built = super().build_record(clean)
         built["message"] = scrub(built["message"])
         detail = _scrub_value(built.get("detail") or {})
@@ -341,6 +378,7 @@ class _CallObservation:
         self.bytes_in = 0
         self.status: int | None = None
         self.finished = False
+        self.decoding = False
 
     def finish(self, error: BaseException | None = None) -> None:
         if self.finished:
@@ -389,7 +427,8 @@ class _AsyncObservedStream(httpx.AsyncByteStream):
             self.call.finish(exc)
             raise
         else:
-            self.call.finish()
+            if not self.call.decoding:
+                self.call.finish()
 
 
 class _ObservedStream(httpx.SyncByteStream):
@@ -415,16 +454,61 @@ class _ObservedStream(httpx.SyncByteStream):
             self.call.finish(exc)
             raise
         else:
-            self.call.finish()
+            if not self.call.decoding:
+                self.call.finish()
 
 
 _ORIGINAL_ASYNC: Callable[..., Awaitable[httpx.Response]] | None = None
 _ORIGINAL_SYNC: Callable[..., httpx.Response] | None = None
+_ORIGINAL_ITER_BYTES = httpx.Response.iter_bytes
+_ORIGINAL_AITER_BYTES = httpx.Response.aiter_bytes
+_CALL_EXTENSION = "kt_transport_ops_call"
+
+
+def _observed_bytes(response: httpx.Response, chunk_size: int | None = None) -> Iterator[bytes]:
+    call = response.extensions.get(_CALL_EXTENSION)
+    if not isinstance(call, _CallObservation) or call.finished:
+        yield from _ORIGINAL_ITER_BYTES(response, chunk_size)
+        return
+    call.decoding = True
+    try:
+        yield from _ORIGINAL_ITER_BYTES(response, chunk_size)
+    except BaseException as error:
+        call.finish(error)
+        raise
+    else:
+        call.finish()
+    finally:
+        call.decoding = False
+
+
+async def _observed_async_bytes(
+    response: httpx.Response, chunk_size: int | None = None,
+) -> AsyncIterator[bytes]:
+    call = response.extensions.get(_CALL_EXTENSION)
+    tracked = isinstance(call, _CallObservation) and not call.finished
+    if tracked:
+        call.decoding = True
+    try:
+        async for chunk in _ORIGINAL_AITER_BYTES(response, chunk_size):
+            yield chunk
+    except BaseException as error:
+        if tracked:
+            call.finish(error)
+        raise
+    else:
+        if tracked:
+            call.finish()
+    finally:
+        if tracked:
+            call.decoding = False
 
 
 def install_http_call_log() -> None:
     """httpx 기본 transport 두 종에 기록 훅을 건다(멱등). 기록은 `active()`일 때만 한다."""
     global _ORIGINAL_ASYNC, _ORIGINAL_SYNC
+    httpx.Response.iter_bytes = _observed_bytes  # type: ignore[method-assign]
+    httpx.Response.aiter_bytes = _observed_async_bytes  # type: ignore[method-assign]
     if _ORIGINAL_ASYNC is None:
         original_async = httpx.AsyncHTTPTransport.handle_async_request
         _ORIGINAL_ASYNC = original_async
@@ -440,6 +524,7 @@ def install_http_call_log() -> None:
                 raise
             call.status = response.status_code
             if isinstance(response.stream, httpx.AsyncByteStream):
+                response.extensions[_CALL_EXTENSION] = call
                 response.stream = _AsyncObservedStream(response.stream, call)
             else:
                 call.finish()
@@ -461,6 +546,7 @@ def install_http_call_log() -> None:
                 raise
             call.status = response.status_code
             if isinstance(response.stream, httpx.SyncByteStream):
+                response.extensions[_CALL_EXTENSION] = call
                 response.stream = _ObservedStream(response.stream, call)
             else:
                 call.finish()
@@ -472,6 +558,8 @@ def install_http_call_log() -> None:
 def uninstall_http_call_log() -> None:
     """시험용: 원래 함수로 되돌린다."""
     global _ORIGINAL_ASYNC, _ORIGINAL_SYNC
+    httpx.Response.iter_bytes = _ORIGINAL_ITER_BYTES  # type: ignore[method-assign]
+    httpx.Response.aiter_bytes = _ORIGINAL_AITER_BYTES  # type: ignore[method-assign]
     if _ORIGINAL_ASYNC is not None:
         httpx.AsyncHTTPTransport.handle_async_request = _ORIGINAL_ASYNC  # type: ignore[method-assign]
         _ORIGINAL_ASYNC = None

@@ -11,11 +11,14 @@ import importlib.util
 import logging
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
+import asyncpg
 import httpcore
 import httpx
 import pytest
@@ -71,11 +74,19 @@ _DIRECT_WRITE = re.compile(
 
 def test_app_code_never_writes_the_ledger_directly() -> None:
     """DB 역할이 하나(소유자 = runtime)라 권한이 원장 직접 쓰기를 막지 못한다 — 코드 규칙을 grep으로 지킨다(§5.7)."""
-    offenders = [
-        f"{path.relative_to(BACKEND)}:{match.group(0)}"
-        for path in (BACKEND / "app").rglob("*.py")
-        for match in _DIRECT_WRITE.finditer(path.read_text(encoding="utf-8"))
-    ]
+    # The database owner may rotate ledger_id after a restore. Allow exactly the
+    # one maintenance statement while keeping the guard active in that file too.
+    restore_path = BACKEND / "app/db/ops_console_restore.py"
+    reset = "UPDATE ops_console.ops_event_watermark SET ledger_id = gen_random_uuid() WHERE id = 1"
+    offenders = []
+    for path in (BACKEND / "app").rglob("*.py"):
+        contents = path.read_text(encoding="utf-8")
+        if path == restore_path:
+            contents = contents.replace(f'"{reset}"', "", 1)
+        offenders.extend(
+            f"{path.relative_to(BACKEND)}:{match.group(0)}"
+            for match in _DIRECT_WRITE.finditer(contents)
+        )
     assert offenders == []
     # 대조군: 패턴이 실제로 잡는다.
     for sample in ("INSERT INTO ops_console.ops_event (seq) VALUES (1)", "SET CONSTRAINTS ALL IMMEDIATE",
@@ -502,3 +513,60 @@ def test_log_handler_rate_limit_counts_dropped_lines() -> None:
     assert handler._allow() and not handler._allow() and handler.rate_dropped == 1
     record = logging.LogRecord("app.x", logging.WARNING, __file__, 1, "next", None, None)
     assert handler.build_record(record)["detail"] == {"dropped_since_last": 1}
+
+
+def test_transport_log_discards_driver_diagnostics_and_location_values() -> None:
+    error = asyncpg.InvalidTextRepresentationError("invalid input syntax: private value")
+    failure = logging.LogRecord(
+        "app.database", logging.ERROR, "test", 1, "failed %s", (error,),
+        (type(error), error, None),
+    )
+    handler = ops_console.TransportOpsLogHandler()
+    assert "InvalidTextRepresentationError" in handler.build_record(failure)["message"]
+    assert "private value" not in handler.build_record(failure)["message"]
+    location = "https://dapi.kakao.com/v2/local/geo/coord2address.json?x=127.123&y=37.123"
+    warning = logging.LogRecord("app.reverse_geocode", logging.WARNING, "test", 1, "%s", (location,), None)
+    warning.ops_detail = {"endpoint": location}
+    sanitized = handler.build_record(warning)
+    assert "127.123" not in str(sanitized) and "37.123" not in str(sanitized)
+
+
+def test_gzip_decode_error_is_not_an_http_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    class InvalidGzip(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"not a gzip response"
+
+    def respond(_transport: httpx.HTTPTransport, _request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=InvalidGzip())
+
+    records: list[dict[str, Any]] = []
+    monkeypatch.setattr(ops_console.call_sink, "submit", records.append)
+    monkeypatch.setattr(ops_console, "_engine", object())
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    ops_console.install_http_call_log()
+    try:
+        with httpx.Client() as client, pytest.raises(httpx.DecodingError):
+            client.get("https://example.test/compressed")
+    finally:
+        ops_console.uninstall_http_call_log()
+    row, = records
+    assert (row["status"], row["error_class"]) == (None, "httpx.DecodingError")
+
+
+@needs_pg
+def test_real_archive_must_match_running_schema(tmp_path: Path) -> None:
+    from app.db.session import ALEMBIC_HEAD
+    from app.services.backup_restore import _postgres_command_database, _require_restore_revision
+
+    if not shutil.which("pg_dump") or not shutil.which("pg_restore"):
+        pytest.skip("pg_dump and pg_restore required")
+    db_url, env = _postgres_command_database(PG_URL)
+    archive = tmp_path / "test.dump"
+    subprocess.run(
+        ["pg_dump", "--format=custom", "--table=public.alembic_version",
+         f"--file={archive}", "--dbname", db_url],
+        env=env, check=True, timeout=20, capture_output=True,
+    )
+    _require_restore_revision(archive, ALEMBIC_HEAD, 10)
+    with pytest.raises(ValueError, match="DB 리비전"):
+        _require_restore_revision(archive, "0063_parking_series_from_slots", 10)

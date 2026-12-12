@@ -33,6 +33,7 @@ x-dagster-shared-environment: &dagster-shared-environment
 # 플래그가 code-server에만 있으면 수집기는 Map 모드로 바뀌는데 API의 `/v1/service/exports/*`는 계속 503이다.
 # 주차·교통 export의 scope hash도 프로세스마다 이 값으로 따로 계산하므로 기본값까지 같아야 API가 head를 찾는다.
 x-transport-scope-environment: &transport-scope-environment
+  OPS_TELEMETRY_ENABLED: "${OPS_TELEMETRY_ENABLED:-false}"
   TRANSPORT_MAP_CURRENT_ENABLED: "${TRANSPORT_MAP_CURRENT_ENABLED:-false}"
   AIRPORT_CODES_CSV: "${AIRPORT_CODES_CSV:-CJJ,CJU,GMP,HIN,ICN,KUV,KWJ,MWX,PUS,RSU,TAE,USN,WJU}"
   ENABLE_INCHEON_COLLECTION: "${ENABLE_INCHEON_COLLECTION:-true}"
