@@ -51,7 +51,7 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
-from app.core import ops_console
+from app.core import ops_console, ops_live
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
@@ -344,7 +344,9 @@ DASHBOARD_SOURCE_WINDOW = max(
 # /v1/admin/* 중 관리자 토큰 없이 열린 경로(공개 대시보드 읽기 전용 상태). 나머지는 모두 토큰 필요.
 PUBLIC_ADMIN_PATHS = frozenset({"/v1/admin/collector-status"})
 # 관리자 토큰 미들웨어가 닫는 경로 접두어. /v1/transport/admin/*은 관리자 BFF 전용 좌표 보정 경로다.
-ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin")
+# /v1/ops/*는 공용 운영 콘솔(`app/core/ops_live.py`) — HTTP는 관리 BFF 전용이다. WS `/v1/ops/live`는 HTTP 미들웨어를
+# 지나지 않고 `Origin` 허용 목록 + ticket으로 닫힌다(공개 gateway도 그 한 경로만 연다).
+ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin", ops_live.OPS_PREFIX)
 ADMIN_NOT_FOUND_DETAIL = "사용할 수 없는 관리자 경로입니다."
 MAX_TRANSPORT_STATISTICS_CACHE_ENTRIES = 128
 
@@ -456,6 +458,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # 배포·프로세스 재시작 뒤에도 발급한 페이지 커서가 유효해야 한다. 운영 DB
     # 접속 문자열의 비공개 자격증명으로 도메인 분리된 서명 키를 파생한다.
+    # 운영 콘솔 실시간 채널·Dagster 브리지(PR②). 설정이 없으면 live는 꺼진 채 경로만 있다(OpenAPI 고정).
+    ops_runtime = ops_live.OpsRuntime(resolved_settings, fallback_engine=engine)
     history_cursor_secret = hmac.new(
         resolved_settings.database_url.encode(),
         b"kor-travel-transport/parking-history-cursor/v1", hashlib.sha256,
@@ -464,7 +468,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # 운영 콘솔 관측 기록(요청·호출·로그)을 가장 먼저 열고 가장 나중에 닫는다 — 기동·종료 중 경고도 남는다.
-        async with ops_console.api_lifespan(resolved_settings), _app_lifespan(app):
+        # 실시간 hub·브리지는 그 안쪽 — 종료 때 앱보다 나중, 관측 기록보다 먼저 닫는다.
+        async with (ops_console.api_lifespan(resolved_settings), ops_live.ops_lifespan(ops_runtime),
+                    _app_lifespan(app)):
             yield
 
     @asynccontextmanager
@@ -843,6 +849,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 codes = [code for code in operation["responses"] if str(code).startswith(("4", "5"))]
                 codes.extend(str(code) for code in documented_errors.get((path, method), ()))
                 codes.append("500")
+                if path.startswith(ops_live.OPS_PREFIX + "/"):
+                    # 운영 콘솔 경로의 common 오류(403·422·429)는 common `OpsProblem`(code·request_id) 모양 그대로 둔다.
+                    # 관리자 토큰 404(미들웨어·의존성)와 500만 이 앱의 ProblemDetails다.
+                    codes = ["404", "500"]
                 for code in codes:
                     problem_schema = "ServiceExportProblemDetails" if (
                         path == "/v1/service/exports/fuel-stations/{station_key}/price-history"
@@ -3367,6 +3377,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # 복원된 DB는 다른 세대다. 통계 부분 집계를 버린다(유가 세대 키가 우연히 같을 수 있다).
                 request.app.state.transport_statistics_partials = TransportStatisticsPartials()
                 request.app.state.transport_statistics_cache.clear()
+                await ops_console.reset_restored_ledger(engine)
             except FileNotFoundError as exc:
                 raise HTTPException(status_code=404, detail="업로드한 백업 파일을 찾지 못했습니다.") from exc
             except (RuntimeError, ValueError) as exc:
@@ -3882,6 +3893,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_fuel_manual_refresh_router(resolved_settings, get_session_factory), prefix="/v1")
     # 내부 서비스 일괄 export(ADR-013) — 서비스 토큰과 접속한 쪽의 주소(peer, 기본 loopback)로 닫힌다.
     app.include_router(build_service_export_router(resolved_settings, get_db), prefix="/v1")
+    # 공용 운영 콘솔 `{ops}`(capabilities·WS live·polling). 마지막 fallback mount(/mcp)보다 앞에 둔다.
+    app.include_router(ops_live.build_ops_router(ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL),
+                       prefix=ops_live.OPS_PREFIX)
 
     if fuel_mcp_gate is not None:
         # 마지막 fallback mount의 실제 경로는 /mcp 하나다. API와 같은 process/port/lifespan.

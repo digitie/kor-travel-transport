@@ -136,7 +136,7 @@ services:
     networks: !reset []
     ports: !reset []
     extra_hosts: !reset []
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "${PUBLIC_API_PORT:-12302}"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "${PUBLIC_API_PORT:-12302}", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--ws-max-size", "16384"]
     environment:
       # Map current 플래그·수집 범위는 code-server와 같은 앵커를 읽는다(export 활성·scope hash 일치).
       <<: *transport-scope-environment
@@ -154,6 +154,13 @@ services:
       ADDRESS_REFRESH_TIMEOUT_SECONDS: "${ADDRESS_REFRESH_TIMEOUT_SECONDS:-5}"
       KAKAO_PLACE_COLLECTION_ENABLED: "${KAKAO_PLACE_COLLECTION_ENABLED:-false}"
       TRANSPORT_ADMIN_WRITE_TOKEN: "${TRANSPORT_ADMIN_WRITE_TOKEN:-}"
+      KT_OPS_APP: "${KT_OPS_APP:-transport}"
+      KT_OPS_LIVE_ALLOWED_ORIGINS: "${KT_OPS_LIVE_ALLOWED_ORIGINS:-}"
+      KT_OPS_LIVE_TICKET_SECRET: "${KT_OPS_LIVE_TICKET_SECRET:-}"
+      KT_OPS_TELEGRAM_BOT_TOKEN: "${KT_OPS_TELEGRAM_BOT_TOKEN:-}"
+      KT_OPS_TELEGRAM_CHAT_ID: "${KT_OPS_TELEGRAM_CHAT_ID:-}"
+      OPS_BRIDGE_ENABLED: "${OPS_BRIDGE_ENABLED:-false}"
+      OPS_DAGSTER_GRAPHQL_URL: "${OPS_DAGSTER_GRAPHQL_URL:-${TRANSPORT_DAGSTER_INTERNAL_URL:-http://127.0.0.1:11002}/graphql}"
       # kor-travel-map이 읽는 내부 export 토큰(ADR-013). 비면 /v1/service/exports/*는 404다.
       TRANSPORT_SERVICE_EXPORT_TOKEN: "${TRANSPORT_SERVICE_EXPORT_TOKEN:-}"
       TRANSPORT_FUEL_MCP_ENABLED: "${TRANSPORT_FUEL_MCP_ENABLED:-false}"

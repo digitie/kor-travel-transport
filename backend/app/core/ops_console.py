@@ -70,6 +70,12 @@ RETENTION: dict[str, tuple[str, timedelta]] = {
     "ops_request_log": ("at", timedelta(days=7)),
     "ops_call_log": ("started_at", timedelta(days=30)),
     "ops_action": ("created_at", timedelta(days=400)),
+    # Dagster 브리지 산출(migration 0065). 서명은 마지막 발생 뒤 180일 — 지우면 남은 발생·전달 행도 CASCADE로 함께 간다.
+    # 서명을 맨 뒤에 둔다(그 전에 90일 지난 자식 행을 먼저 지워 CASCADE 묶음을 작게).
+    "ops_run_summary": ("recorded_at", timedelta(days=90)),
+    "ops_failure_occurrence": ("at", timedelta(days=90)),
+    "ops_alert_delivery": ("created_at", timedelta(days=90)),
+    "ops_failure_signature": ("last_seen_at", timedelta(days=180)),
 }
 LEDGER_KEEP = timedelta(hours=24)
 
@@ -143,6 +149,8 @@ def configured_secrets(settings: Any) -> tuple[str, ...]:
         "transport_fuel_mcp_vworld_browser_key",
     )
     raw = {str(getattr(settings, name, None) or "").strip() for name in names}
+    raw.add(str(getattr(settings, "kt_ops_telegram_bot_token", None) or "").strip())
+    raw.update(part.strip() for part in str(getattr(settings, "kt_ops_live_ticket_secret", None) or "").split(","))
     try:  # DB 비밀번호(예외 문장의 DSN)
         password = make_url(str(getattr(settings, "database_url", "") or "")).password
     except Exception:  # noqa: BLE001 - 형식이 아니면 건너뛴다
@@ -771,16 +779,21 @@ async def _stop_writers() -> None:
         _engine = None
 
 
-def telemetry_engine(database_url: str) -> AsyncEngine:
-    """관측 기록 전용 작은 engine — 업무 pool을 쓰지 않고, 연결·문장·잠금 대기에 상한을 둔다."""
+def asyncpg_url(database_url: str) -> str:
     if database_url.startswith("postgres://"):
-        database_url = "postgresql+asyncpg://" + database_url.removeprefix("postgres://")
-    elif database_url.startswith("postgresql://"):
-        database_url = "postgresql+asyncpg://" + database_url.removeprefix("postgresql://")
+        return "postgresql+asyncpg://" + database_url.removeprefix("postgres://")
+    if database_url.startswith("postgresql://"):
+        return "postgresql+asyncpg://" + database_url.removeprefix("postgresql://")
+    return database_url
+
+
+def ops_engine(database_url: str, *, application_name: str, pool_size: int = 1, max_overflow: int = 1,
+               server_settings: dict[str, str] | None = None) -> AsyncEngine:
+    """운영 콘솔 전용 작은 engine — 업무 pool을 쓰지 않고, 연결·문장·잠금 대기에 상한을 둔다."""
     return create_async_engine(
-        database_url,
-        pool_size=1,
-        max_overflow=1,
+        asyncpg_url(database_url),
+        pool_size=pool_size,
+        max_overflow=max_overflow,
         pool_pre_ping=True,
         pool_timeout=5,
         pool_recycle=1800,
@@ -789,9 +802,35 @@ def telemetry_engine(database_url: str) -> AsyncEngine:
             "timeout": 5,
             "command_timeout": 30,
             "server_settings": {"statement_timeout": "30s", "lock_timeout": "2s", "jit": "off",
-                                "application_name": "kor-travel-transport-ops"},
+                                "application_name": application_name, **(server_settings or {})},
         },
     )
+
+
+async def reset_restored_ledger(engine: AsyncEngine) -> None:
+    """전체 DB 복원 뒤 원장 세대를 바꾸고 pg_restore --no-acl이 생략한 경계를 복구한다."""
+    if engine.dialect.name != "postgresql":
+        return
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+            if not await conn.scalar(text("SELECT to_regclass('ops_console.ops_event_watermark') IS NOT NULL")):
+                return
+            await conn.execute(text("SELECT pg_advisory_xact_lock(:namespace, 1)"), {"namespace": NAMESPACE_KEY})
+            await conn.execute(text("REVOKE ALL ON SCHEMA ops_console FROM PUBLIC"))
+            await conn.execute(text("REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ops_console FROM PUBLIC"))
+            result = await conn.execute(text(
+                "UPDATE ops_console.ops_event_watermark SET ledger_id = gen_random_uuid() WHERE id = 1"))
+            if result.rowcount != 1:
+                raise RuntimeError("원장 watermark 행이 없다")
+    except Exception as exc:
+        _log.error("복원 뒤 운영 원장 초기화 실패 (%s)", type(exc).__qualname__)
+        raise RuntimeError("DB 복원은 완료됐으나 운영 콘솔 원장 초기화에 실패했습니다.") from exc
+
+
+def telemetry_engine(database_url: str) -> AsyncEngine:
+    """관측 기록 전용 작은 engine(1+1)."""
+    return ops_engine(database_url, application_name="kor-travel-transport-ops")
 
 
 @contextlib.asynccontextmanager
@@ -820,19 +859,22 @@ async def api_lifespan(settings: Any) -> AsyncIterator[None]:
 
 
 @contextlib.asynccontextmanager
-async def run_telemetry(settings: Any, *, run_id: str | None, step_key: str | None) -> AsyncIterator[None]:
+async def run_telemetry(settings: Any, *, run_id: str | None, step_key: str | None,
+                        request_id: str | None = None) -> AsyncIterator[None]:
     """Dagster run worker: op 실행(한 `asyncio.run`) 동안 호출·로그 기록을 열고 상관 키(`run_id`·`step_key`)를 단다.
 
     이미 열려 있으면(같은 프로세스 안 중첩) 상관 키만 단다. 종료 때 남은 기록을 비운다(상한 `STOP_BUDGET_SECONDS`).
+    `request_id`는 run tag `kortravel/request_id`(그 run을 띄운 관리 동작의 요청 ID, §13.1-8)다 — 호출·로그 기록이 그 요청
+    타임라인에 붙는다.
     """
     if not enabled_for(settings) or active():
-        with bind_call_context(run_id=run_id, step_key=step_key):
+        with bind_call_context(run_id=run_id, step_key=step_key, request_id=request_id):
             yield
         return
     engine = telemetry_engine(str(settings.database_url))
     _start_writers(engine, settings)
     try:
-        with bind_call_context(run_id=run_id, step_key=step_key):
+        with bind_call_context(run_id=run_id, step_key=step_key, request_id=request_id):
             yield
     finally:
         try:
