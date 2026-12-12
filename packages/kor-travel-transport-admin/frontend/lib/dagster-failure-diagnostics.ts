@@ -1,6 +1,11 @@
 /** 실패 원문은 서버에서 고정 코드·허용된 숫자/분류로 축약한다. URL·SQL·키는 반환하지 않는다. */
 type ObjectValue = Record<string, unknown>;
-export type FailureEvent = { __typename: string; message?: string; stepKey?: string | null; diagnostic?: boolean };
+export type CollectionEvent = {
+  event_kind?: string | null;
+  message: string;
+  step_key?: string | null;
+  diagnostics?: Record<string, string | number | boolean>[];
+};
 const object = (value: unknown): ObjectValue => value !== null && typeof value === "object" && !Array.isArray(value) ? value as ObjectValue : {};
 const text = (value: unknown) => typeof value === "string" ? value : "";
 
@@ -213,40 +218,61 @@ export function failureDiagnostic(raw: unknown): string {
   return lines.join("\n");
 }
 
-/** 선택한 실행의 필요한 이벤트만 반환한다. 원문 error/stack/metadata는 브라우저에 도달하지 않는다. */
-export function sanitizeFailureResponse(raw: unknown): ObjectValue {
-  const payload = object(raw);
-  if (Array.isArray(payload.errors) && payload.errors.length) return { errors: [{ message: "실행 오류 상세를 읽지 못했습니다." }] };
-  const runs = object(object(payload.data).runsOrError);
-  if (runs.__typename !== "Runs") return { data: { runsOrError: { __typename: "PythonError" } } };
-  const results = Array.isArray(runs.results) ? runs.results.slice(0, 1) : [];
-  if (results.some(value => !Array.isArray(object(object(value).eventConnection).events))) return { errors: [{ message: "선택한 실행의 이벤트 형식을 확인하지 못했습니다." }] };
-  return { data: { runsOrError: { __typename: "Runs", results: results.map(value => {
-    const connection = object(object(value).eventConnection);
-    const events = Array.isArray(connection.events) ? connection.events.slice(0, 1000) : [];
-    return { eventConnection: { cursor: typeof connection.cursor === "string" && connection.cursor.length <= 512 ? connection.cursor : null, hasMore: connection.hasMore === true,
-      events: events.map(value => {
-        const event = object(value), failure = event.__typename === "ExecutionStepFailureEvent" || event.__typename === "RunFailureEvent";
-        return failure ? { __typename: event.__typename, message: failureDiagnostic(event), diagnostic: true } : { __typename: "Event" };
-      }) } };
-  }) } } };
+
+const outcomes: Record<string,string> = { success: "자료 수집 완료", partial: "일부 자료 미완료 · 정상 자료 유지", partial_success: "일부 자료 미완료 · 정상 자료 유지", deferred: "다음 수집으로 이월 · 정상 자료 유지", failed: "자료 수집 실패 · 마지막 정상 자료 유지", disabled: "수집 비활성 · 이번 수집 미실행", skipped: "이번 수집 건너뜀", not_ready: "원천 설정 또는 수집 주기로 대기", no_data: "원천 자료 미제공", collected: "자료 수집 완료", collected_with_warnings: "자료 저장 완료 · 후속 처리 경고", cache_refresh_failed: "자료 저장 완료 · 읽기 캐시 갱신 지연", source_unavailable: "원천 응답 지연 · 정상 자료 유지" };
+function outcomeNotes(metadata: readonly ObjectValue[]) {
+  const notes: string[] = [];
+  const notExecuted=metadata.some(item=>item.label==="status"&&["skipped","disabled","not_ready"].includes(text(item.text))||item.label==="skipped"&&item.boolValue===true);
+  for (const item of metadata) {
+    const key = text(item.label);
+    if ((key === "status" || key === "collection_outcome") && Object.hasOwn(outcomes, text(item.text))) {
+      notes.push(outcomes[text(item.text)]);
+    }
+    if (key === "fuel_statistics_published" && item.boolValue === false && !notExecuted) { notes.push("원본 보존 · 유가 통계 게시 대기"); }
+    // 이전 통계 세대 정리는 원천 성공과 분리된다. 실패는 경고로, 예산 소진(따라잡는 중)은 안내로만 보인다.
+    if (key === "fuel_statistics_cleanup" && item.text === "failed") { notes.push("원본 보존 · 이전 유가 통계 정리 실패 · 다음 수집에서 다시 정리"); }
+    if (key === "fuel_statistics_cleanup" && item.text === "budget_exhausted") notes.push("이전 유가 통계 정리 진행 중 · 남은 세대는 다음 수집에서 이어 정리");
+    if (key === "field_completeness_status" && item.text === "degraded") { notes.push("원천 필드 채움률 저하 · 자료는 저장됨 · 원천 응답 규격 확인 필요"); }
+    if (key === "cache_refresh_failed" && item.boolValue === true) { notes.push("읽기 캐시 갱신 지연 · 저장 자료는 유지"); }
+    // 고속도로 소통 5분 통계 재대조 지연(WLH-06). error_code가 격리·제공기관 코드여도 따로 보인다.
+    if (key === "traffic_statistics_refreshed" && item.boolValue === false && !notExecuted) { notes.push(TRAFFIC_STATISTICS_DEFERRED_NOTE); }
+    if (key === "traffic_statistics_deferred_reason" && trafficReasonLabel(item.text) !== null) notes.push(`재대조 지연 원인: ${trafficReasonLabel(item.text)}`);
+    if (key === "traffic_source_committed" && item.boolValue === false) { notes.push("소통 원천 저장 되돌림 · 마지막 정상 자료 유지"); }
+    if (key === "traffic_failed_step" && Object.hasOwn(TRAFFIC_STEP_LABELS, text(item.text))) notes.push(`소통 저장 중단 단계: ${TRAFFIC_STEP_LABELS[text(item.text)]}`);
+    if (key === "traffic_store_failure_reason" && trafficReasonLabel(item.text) !== null) notes.push(`소통 저장 실패 원인: ${trafficReasonLabel(item.text)}`);
+    if (["successful_data_preserved", "previous_data_preserved"].includes(key) && item.boolValue === true) notes.push("정상 저장분 보존");
+    if (key === "deferred_reason" && item.text === "collector_busy") notes.push("같은 수집이 이미 진행 중입니다.");
+    if (key === "deferred_reason" && item.text === "cooldown_or_disabled") notes.push("수집 주기 또는 원천 활성 상태에 따라 대기합니다.");
+    if (key === "skipped" && item.boolValue === true) { notes.push("이번 수집 건너뜀 · 신규 적재 완료를 뜻하지 않음"); }
+  }
+  // 소통 5분 통계 어긋남·장기 복구 결과(어긋남·복구 실패는 경고, 수집 결과는 바꾸지 않는다).
+  return [...new Set([...notes, ...trafficStatisticsNotes(metadata).notes])];
 }
 
-/** 개요는 필요한 상태와 경고 태그만 내보내고 임의 run 태그·native 오류 문장을 숨긴다. */
-export function sanitizeDagsterOverview(raw:unknown):ObjectValue {
-  const payload=object(raw);
-  if(Array.isArray(payload.errors)&&payload.errors.length)return {errors:[{message:"Dagster 개요를 읽지 못했습니다."}]};
-  const data=object(payload.data),result:ObjectValue={};
-  for(const key of ["repositoryOrError","runsOrError","activeRuns"]){
-    if(data[key]===undefined)continue;
-    const value=object(data[key]);
-    if(key==="repositoryOrError"){
-      result[key]=value.__typename==="Repository"?value:{__typename:value.__typename,message:"작업 카탈로그를 확인하지 못했습니다."};
-    }else if(value.__typename!=="Runs")result[key]={__typename:value.__typename,message:"실행 목록을 확인하지 못했습니다."};
-    else result[key]={__typename:"Runs",results:(Array.isArray(value.results)?value.results:[]).slice(0,1000).map(rawRun=>{
-      const run=object(rawRun),tags=Array.isArray(run.tags)?run.tags:[];
-      return {runId:run.runId,status:run.status,jobName:run.jobName,startTime:run.startTime,endTime:run.endTime,tags:tags.map(object).filter(tag=>tag.key==="kortravel/collection-outcome"&&["partial","deferred"].includes(text(tag.value))||tag.key==="kortravel/field-completeness"&&text(tag.value)==="degraded"||tag.key==="dagster/max_runtime"&&/^\d{1,7}$/.test(text(tag.value))).map(tag=>({key:tag.key,value:tag.value}))};
-    })};
+const outputCounts: Record<string, string> = {
+  isolated_rows: "격리 행",
+  received_rows: "수신 행",
+  parsed_rows: "파싱 행",
+  invalid_rows: "불량 행",
+  fuel_statistics_pruned_rows: "정리한 이전 통계 행",
+};
+const countFormat = new Intl.NumberFormat("ko-KR");
+
+function outputCountNotes(entries: readonly ObjectValue[]) {
+  return entries.flatMap(entry => {
+    const label = text(entry.label);
+    const value = entry.intValue ?? entry.floatValue;
+    return Object.hasOwn(outputCounts, label) && typeof value === "number" && Number.isInteger(value) && value > 0
+      ? [`${outputCounts[label]} ${countFormat.format(value)}`] : [];
+  });
+}
+
+export function describeCollectionEvent(event: CollectionEvent) {
+  const entries = event.diagnostics ?? [];
+  if (event.event_kind === "ExecutionStepFailureEvent" || event.event_kind === "RunFailureEvent") {
+    return failureDiagnostic({ message: event.message, stepKey: event.step_key, failureMetadata: { metadataEntries: entries } });
   }
-  return {data:result};
+  if (!entries.length) return null;
+  return [...outcomeNotes(entries), ...outputCountNotes(entries), ...(entries.some(entry => entry.label === "error_code")
+    ? [failureDiagnostic({ stepKey: event.step_key, failureMetadata: { metadataEntries: entries } })] : [])].filter(Boolean).join("\n") || null;
 }

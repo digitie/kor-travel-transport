@@ -283,6 +283,68 @@ def test_ops_receipts_logs_timeline_and_cursor_binding() -> None:
         assert {"log", "call"} <= {item["kind"] for item in timeline}
 
 
+@needs_pg
+def test_home_collection_diagnostics_are_authenticated_scoped_and_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDagster()
+    active = str(uuid4())
+    canary = "test-private-unlabelled"
+    invocation_counts: list[tuple[str, int | None]] = []
+
+    async def send(client, operation, variables):
+        invocation_counts.append((operation, variables.get("limit")))
+        if operation == "KtOpsTransportRuns" and variables["filter"].get("statuses"):
+            return {"runsOrError": {"__typename": "Runs", "results": [
+                fake.run(active, status="STARTED", tags=[
+                    {"key": "dagster/max_runtime", "value": "14400"},
+                    {"key": "unrelated/tag", "value": canary},
+                ]),
+                fake.run(fake.outside, location="other", status="STARTED"),
+            ]}}
+        if operation == "KtOpsTransportRunEvents":
+            run_id = variables["filter"]["runIds"][0]
+            return {"runsOrError": {"__typename": "Runs", "results": [{
+                **fake.run(run_id, location="other" if run_id == fake.outside else LOCATION),
+                "eventConnection": {"hasMore": False, "events": [
+                    {"__typename": "ExecutionStepFailureEvent", "eventType": "STEP_FAILURE", "message": "Collection failed",
+                     "timestamp": "1800000000000", "stepKey": "collect_fuel_transport", "level": "ERROR",
+                     "failureMetadata": {"metadataEntries": [
+                         {"label": "error_code", "text": "ALL_SOURCES_FAILED"},
+                         {"label": "provider_failed", "intValue": 5},
+                         {"label": "raw_payload", "text": canary},
+                         {"label": "stage", "text": canary},
+                         {"label": "invalid_rows", "floatValue": -1},
+                     ]}},
+                ]},
+            }]}}
+        return await fake.send(client, operation, variables)
+
+    monkeypatch.setattr(OpsDagster, "execute", send)
+    with TestClient(create_app(settings(PG_URL))) as client:
+        path = "/v1/ops/dagster/diagnostics"
+        assert client.get(path).status_code == 404
+        assert not invocation_counts
+        response = client.get(path, headers=admin())
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert [row["run_id"] for row in data["recent_runs"]] == [fake.run_id]
+        assert [row["run_id"] for row in data["active_runs"]] == [active]
+        assert data["active_runs"][0]["max_runtime_ms"] == 14_400_000
+        assert data["schedules"][0]["status"] == "STOPPED"
+        assert not data["active_limit_reached"]
+        assert ("KtOpsTransportRuns", 30) in invocation_counts and ("KtOpsTransportRuns", 1000) in invocation_counts
+        assert canary not in response.text
+        events = f"/v1/ops/dagster/runs/{fake.run_id}/events"
+        assert client.get(events).status_code == 404
+        detail = client.get(events, headers=admin(), params={"errors_only": "true"})
+        assert detail.status_code == 200, detail.text
+        item = detail.json()["data"]["items"][0]
+        assert item["event_kind"] == "ExecutionStepFailureEvent"
+        assert item["diagnostics"] == [{"label": "error_code", "text": "ALL_SOURCES_FAILED"},
+                                        {"label": "provider_failed", "intValue": 5}]
+        assert canary not in detail.text
+        assert client.get(f"/v1/ops/dagster/runs/{fake.outside}/events", headers=admin()).status_code == 404
+
+
 @pytest.mark.asyncio
 async def test_dispatch_never_mutates_foreign_runs_and_requires_success_typename(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeDagster()

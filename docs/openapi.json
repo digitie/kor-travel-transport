@@ -10321,6 +10321,44 @@
         "title": "OpsCatalogLocation",
         "type": "object"
       },
+      "OpsDagsterDiagnostics": {
+        "additionalProperties": false,
+        "properties": {
+          "active_limit_reached": {
+            "title": "Active Limit Reached",
+            "type": "boolean"
+          },
+          "active_runs": {
+            "items": {
+              "$ref": "#/components/schemas/OpsRunItem"
+            },
+            "title": "Active Runs",
+            "type": "array"
+          },
+          "recent_runs": {
+            "items": {
+              "$ref": "#/components/schemas/OpsRunItem"
+            },
+            "title": "Recent Runs",
+            "type": "array"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/OpsSchedule"
+            },
+            "title": "Schedules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recent_runs",
+          "active_runs",
+          "active_limit_reached",
+          "schedules"
+        ],
+        "title": "OpsDagsterDiagnostics",
+        "type": "object"
+      },
       "OpsDataset": {
         "additionalProperties": false,
         "properties": {
@@ -10490,6 +10528,23 @@
           "meta"
         ],
         "title": "OpsEnvelope[OpsCatalog]",
+        "type": "object"
+      },
+      "OpsEnvelope_OpsDagsterDiagnostics_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/OpsDagsterDiagnostics"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/OpsMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "OpsEnvelope[OpsDagsterDiagnostics]",
         "type": "object"
       },
       "OpsEnvelope_OpsDatasets_": {
@@ -11304,6 +11359,40 @@
             ],
             "title": "At"
           },
+          "diagnostics": {
+            "items": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "event_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Kind"
+          },
           "event_type": {
             "anyOf": [
               {
@@ -11957,6 +12046,21 @@
       "OpsRunItem": {
         "additionalProperties": false,
         "properties": {
+          "collection_outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "partial",
+                  "deferred"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Outcome"
+          },
           "duration_ms": {
             "anyOf": [
               {
@@ -11979,9 +12083,32 @@
             ],
             "title": "Ended At"
           },
+          "field_completeness": {
+            "anyOf": [
+              {
+                "const": "degraded",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Completeness"
+          },
           "job_key": {
             "title": "Job Key",
             "type": "string"
+          },
+          "max_runtime_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Runtime Ms"
           },
           "run_id": {
             "title": "Run Id",
@@ -18191,6 +18318,84 @@
           }
         },
         "summary": "Catalog",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/v1/ops/dagster/diagnostics": {
+      "get": {
+        "operationId": "dagster_diagnostics_v1_ops_dagster_diagnostics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsEnvelope_OpsDagsterDiagnostics_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OpsProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Dagster Diagnostics",
         "tags": [
           "ops"
         ]

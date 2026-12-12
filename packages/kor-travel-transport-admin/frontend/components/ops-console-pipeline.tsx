@@ -8,6 +8,7 @@ import {
   type FailureInboxFilters, type OpsActionHandlers, type OpsActionStateStore, type OpsRunEvent,
 } from "@kor-travel/ui/ops";
 
+import { describeCollectionEvent, type CollectionEvent } from "@/lib/dagster-failure-diagnostics";
 import { opsHref, query } from "@/lib/ops-console-client";
 import {
   catalog, dataset, failure, jobDetail, overview, runDetail, runItems, schedules,
@@ -58,7 +59,7 @@ function pickStatus({ loading, error, onRetry }: ReturnType<typeof useOpsResourc
   return { loading, error, onRetry };
 }
 
-type Events = { items: { at: string | null; level: string; event_type: string | null; step_key: string | null; message: string }[] };
+type Events = { items: (CollectionEvent & { at: string | null; level: string; event_type: string | null; step_key: string | null })[] };
 type Stall = { stalled: boolean | null };
 export function Run({ id, ...actions }: ActionProps & { id: string }) {
   const path = `dagster/runs/${encodeURIComponent(id)}`;
@@ -72,7 +73,8 @@ export function Run({ id, ...actions }: ActionProps & { id: string }) {
     cursor, step_key: stepKey, errors_only: errorsOnly, page_size: pageSize,
   })}`);
   const items = events.data?.items.flatMap((row, index): OpsRunEvent[] => row.at && isOpsLogLevel(row.level) ? [{
-    ...row, at: row.at, level: row.level, event: row.event_type ?? "",
+    ...row, at: row.at, level: row.level, event: row.event_type ?? row.event_kind ?? "",
+    message: describeCollectionEvent(row) ?? row.message,
     log_id: `${row.at}:${row.step_key ?? ""}:${index}`,
   }] : []) ?? [];
   const detail = data && runDetail(data);
