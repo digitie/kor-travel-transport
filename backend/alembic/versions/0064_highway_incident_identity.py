@@ -13,7 +13,8 @@ UPDATE 11,869번(HOT 0)을 쓴다. 응답에는 사건 ID가 없다(원본 키 2
 2. 기존 상태 행을 새 identity로 다시 묶는다(PostgreSQL):
    - identity 식은 `transport_collection._incident_identity`와 같다(발생 일시·노선이 있으면
      `acc:{일자} {시각}|{노선}|{방향}|{유형 코드}`, 없으면 일시·노선·지점·문구의 sha256).
-   - 같은 identity·같은 관측 시각의 행(한 응답 안의 원천 중복)은 하나만 둔다.
+   - 같은 identity·같은 관측 시각의 행은 마지막 확인(`collected_at`)이 가장 늦은 행을 둔다.
+     같은 확인 시각이면 ID가 가장 작은 행을 택한다. 상태와 확인 시각은 같은 행에서 가져온다.
    - identity마다 관측 시각 순서로 상태(`_incident_state` 열 — 응답 순번·원본 JSON 제외)가 앞 행과 같은 연속 구간을 한 상태
      행으로 합친다. 그 행의 `observed_at`은 구간의 처음, `collected_at`은 구간 행들의 마지막 확인 중 가장 늦은 값이다.
    - 사건 행은 마지막 구간을 최신 상태로 가리키고, 처음 확인 = 첫 관측, 마지막 확인 = 전체 행의 마지막 확인이다. 그래서
@@ -65,7 +66,7 @@ def _rebuild() -> None:
             FROM (SELECT s.id, s.source, s.observed_at, s.collected_at, {", ".join("s." + name for name in STATE)},
                          {IDENTITY_SQL} AS new_key
                   FROM highway_incident_snapshots s) k
-            ORDER BY source, new_key, observed_at, id
+            ORDER BY source, new_key, observed_at, collected_at DESC, id
         ), marked AS (
             SELECT *, CASE WHEN lag({state_row}) OVER w IS NOT DISTINCT FROM {state_row} THEN 0 ELSE 1 END AS starts
             FROM keyed WINDOW w AS (PARTITION BY source, new_key ORDER BY observed_at)

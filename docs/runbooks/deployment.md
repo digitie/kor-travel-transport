@@ -509,11 +509,11 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
 
 ## 돌발 사건 이력 재구성(PR 383)
 
-**병합·배포 전 확인.** [Transport #383](https://github.com/digitie/kor-travel-transport/pull/383)의
-`0064_highway_incident_identity`와 [Console #380](https://github.com/digitie/kor-travel-transport/pull/380)의
-`0064_ops_console`은 revision 문자열은 다르지만 둘 다 `0063_parking_series_from_slots`에서 갈라진다.
-부모가 순서를 결정한 뒤 먼저 들어가는 revision을 기준으로 두 번째 PR의 revision 파일·`down_revision`·
-애플리케이션 기대 head를 정렬한다(예를 들어 Console 우선이면 #383을 0065로 연결한다).
+**병합·배포 전 확인.** 합의한 순서는 [Console 원장 #380](https://github.com/digitie/kor-travel-transport/pull/380) 0064 →
+[Console 브리지 #381](https://github.com/digitie/kor-travel-transport/pull/381) 0065 →
+[돌발 이관 #383](https://github.com/digitie/kor-travel-transport/pull/383) 0066이다.
+현재 #383 초안의 `0064_highway_incident_identity`는 #381이 병합된 뒤 0066으로 연결하며
+revision 파일·`down_revision`·애플리케이션 기대 head를 함께 갱신한다.
 합친 소스에서 `alembic heads` 하나와 직전 실제 배포 revision부터의 upgrade 및 `alembic check`를 확인한다.
 
 ### 승인된 배포 창
@@ -533,9 +533,9 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
    보관한 원본 응답 재생이 필요하다. SQLite 경로는 시험용이며 기존 스냅샷을 지운다.
 4. writer를 재개하기 전에 지표를 비교한다. 사건 행의 포인터가 존재하고 키·source가 일치하는지,
    첫/마지막 확인과 활성 집합이 사전 대조값과 같은지 복원본에서 확인한다. 같은 새 키·같은
-   `observed_at`에 여러 옛 행이 있으면 이관은 최소 ID 행을 남긴다. 버린 행의 `collected_at`이 더 늦은
-   경우 활성 사건이 빠질 수 있으므로 **집합 차이가 있으면 배포를 보류한다**. 수집이 멈춰 신선도 창을
-   넘기면 export가 503일 수 있으므로 우선 DB에서 대조한다. 호환 이미지가 올라오면 승인 절차에 따라
+   `observed_at`에 여러 옛 행이 있으면 `collected_at`이 가장 늦은 행의 상태와 확인 시각을 함께 보존한다.
+   같은 확인 시각이면 ID가 가장 작은 행을 택한다. **집합 차이가 있으면 배포를 보류한다**. 수집이 멈춰
+   신선도 창을 넘기면 export가 503일 수 있으므로 우선 DB에서 대조한다. 호환 이미지가 올라오면 승인 절차에 따라
    수집을 복구하고 첫 성공 뒤 활성 export·Map 상태·지도/이력·통계가 새 계약대로인지 확인한다.
 
 ## Odroid Transport Dagster compute 로그 보존
