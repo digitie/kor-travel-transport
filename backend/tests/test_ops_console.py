@@ -1,0 +1,305 @@
+"""공용 운영 콘솔 관측 기록(OPS-CONSOLE-ADOPT, `app/core/ops_console.py`·migration 0064).
+
+PostgreSQL 통합 시험은 `TEST_DATABASE_URL` + `KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1`(CI backend job)에서만 돈다 — 스키마는
+CI가 `alembic upgrade head`로 만든다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import logging
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import httpcore
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from app.core import ops_console
+from app.core.config import Settings
+from app.main import create_app
+
+BACKEND = Path(__file__).resolve().parents[1]
+MIGRATION = BACKEND / "alembic/versions/0064_ops_console.py"
+TOKEN = "a" * 40
+
+
+def _migration() -> Any:
+    spec = importlib.util.spec_from_file_location("ops_console_0064", MIGRATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_frozen_migration_matches_pinned_common_generator() -> None:
+    """0064가 얼린 문장 = 핀한 common 생성기 출력. 다르면 common 핀이 DDL을 바꾼 것 — 새 revision으로 옮긴다."""
+    from kortravelcommon.ops.events import LedgerConfig, ledger_upgrade_sql
+    from kortravelcommon.ops.store import store_upgrade_sql
+
+    module = _migration()
+    cfg = LedgerConfig(namespace_key=ops_console.NAMESPACE_KEY, schema=ops_console.SCHEMA)
+    assert list(module.FROZEN_STATEMENTS) == ledger_upgrade_sql(cfg) + store_upgrade_sql(cfg)
+    assert module.SCHEMA == ops_console.SCHEMA == "ops_console"
+    assert ops_console.LEDGER.namespace_key == 0x4B545452
+
+
+def test_frozen_statements_have_no_bind_markers() -> None:
+    """`op.execute(str)`는 SQLAlchemy `text()`라 `:name`을 bind로 읽는다. 얼린 문장에 그런 표식이 없어야 한다."""
+    for statement in _migration().FROZEN_STATEMENTS:
+        assert not re.search(r"(?<![:\w]):[A-Za-z_]", statement), statement[:120]
+
+
+_LEDGER = r"ops_console\.(?:ops_event(?:_pending|_txmark|_watermark)?)\b"
+_DIRECT_WRITE = re.compile(
+    rf"(?:INSERT\s+INTO\s+{_LEDGER}|UPDATE\s+{_LEDGER}|DELETE\s+FROM\s+{_LEDGER}|TRUNCATE\s+(?:TABLE\s+)?{_LEDGER}"
+    rf"|COPY\s+{_LEDGER}|nextval\(\s*'ops_console\.ops_event_seq'|SET\s+CONSTRAINTS\s+ALL)",
+    re.IGNORECASE,
+)
+
+
+def test_app_code_never_writes_the_ledger_directly() -> None:
+    """DB 역할이 하나(소유자 = runtime)라 권한이 원장 직접 쓰기를 막지 못한다 — 코드 규칙을 grep으로 지킨다(§5.7)."""
+    offenders = [
+        f"{path.relative_to(BACKEND)}:{match.group(0)}"
+        for path in (BACKEND / "app").rglob("*.py")
+        for match in _DIRECT_WRITE.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+    # 대조군: 패턴이 실제로 잡는다.
+    for sample in ("INSERT INTO ops_console.ops_event (seq) VALUES (1)", "SET CONSTRAINTS ALL IMMEDIATE",
+                   "delete from ops_console.ops_event_watermark", "SELECT nextval('ops_console.ops_event_seq')"):
+        assert _DIRECT_WRITE.search(sample), sample
+
+
+@pytest.mark.parametrize(("url", "target"), [
+    ("https://apis.data.go.kr/B551177/StatusOfParking/getTrackingParking?serviceKey=x", "data.go.kr"),
+    ("https://openapi.kric.go.kr/openapi/convenientInfo/stationTimetable?serviceKey=x", "kric"),
+    ("https://data.ex.co.kr/openapi/restinfo/restBestfoodList?key=x", "krex"),
+    ("https://www.opinet.co.kr/api/avgAllPrice.do?code=x", "opinet"),
+    ("http://openapi.airport.co.kr/service/rest/AirportParking/airportparkingRT", "krairport"),
+    ("https://api.vworld.kr/req/address", "vworld"),
+    ("https://dapi.kakao.com/v2/local/search/keyword.json", "kakao"),
+    ("https://example.invalid/x", "example.invalid"),
+    ("not a url", "unknown"),
+])
+def test_target_by_host(url: str, target: str) -> None:
+    assert ops_console.target_for(url) == target
+
+
+def test_scrub_removes_configured_secrets_and_sql_parameters(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ops_console, "_secret_values", ("SECRET-KEY-123456",))
+    message = ("call failed https://x/?a=SECRET-KEY-123456 [SQL: SELECT 1] [parameters: ('서울 강남구',)]\n"
+               "(Background on this error at: https://sqlalche.me/e/20/f405)")
+    cleaned = ops_console.scrub(message)
+    assert "SECRET-KEY-123456" not in cleaned and "서울" not in cleaned
+    assert "[parameters: [REDACTED]]" in cleaned and "Background on this error" in cleaned
+    assert ops_console.configured_secrets(Settings(_env_file=None, data_go_kr_service_key="short",
+                                                   kric_service_key="k" * 20)) == ("k" * 20,)
+
+
+class _FakePool:
+    """`AsyncHTTPTransport._pool` 대역 — 네트워크 없이 기본 transport의 훅을 지난다."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+
+    async def handle_async_request(self, request: httpcore.Request) -> httpcore.Response:
+        if self.fail:
+            raise httpcore.ConnectError("refused")
+        return httpcore.Response(200, headers=[(b"content-length", b"2")], content=b"ok")
+
+    async def aclose(self) -> None:
+        return None
+
+    async def __aenter__(self) -> _FakePool:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+def test_http_hook_records_provider_calls_only_while_active(monkeypatch: pytest.MonkeyPatch) -> None:
+    records: list[dict[str, Any]] = []
+    monkeypatch.setattr(ops_console.call_sink, "submit", records.append)
+    monkeypatch.setattr(ops_console, "_secret_values", ("PROVIDERKEY99",))
+    ops_console.install_http_call_log()
+    try:
+        async def call(fail: bool = False) -> None:
+            transport = httpx.AsyncHTTPTransport()
+            transport._pool = _FakePool(fail=fail)  # type: ignore[assignment]
+            async with httpx.AsyncClient(transport=transport) as client:
+                await client.get("https://apis.data.go.kr/B551177/StatusOfParking/get?serviceKey=PROVIDERKEY99&x=1")
+
+        asyncio.run(call())  # 기록 sink가 닫혀 있다 → 기록 없음(daemon·sensor·CLI)
+        assert records == []
+        monkeypatch.setattr(ops_console, "_engine", object())
+        asyncio.run(call())
+        with pytest.raises(httpx.ConnectError):
+            asyncio.run(call(fail=True))
+    finally:
+        ops_console.uninstall_http_call_log()
+    ok, failed = records
+    assert ok["target"] == "data.go.kr" and ok["status"] == 200 and ok["bytes_in"] == 2
+    assert ok["operation"] == "/B551177/StatusOfParking/get"
+    assert "PROVIDERKEY99" not in ok["url"] and "x=1" in ok["url"]
+    assert failed["status"] is None and failed["error_class"] == "httpx.ConnectError"
+
+
+def test_http_hook_never_breaks_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """기록 생성이 실패해도 업무 호출은 그대로 끝난다."""
+    def boom(_record: dict[str, Any]) -> None:
+        raise RuntimeError("sink down")
+
+    monkeypatch.setattr(ops_console.call_sink, "submit", boom)
+    monkeypatch.setattr(ops_console, "_engine", object())
+    ops_console.install_http_call_log()
+    try:
+        async def call() -> int:
+            transport = httpx.AsyncHTTPTransport()
+            transport._pool = _FakePool()  # type: ignore[assignment]
+            async with httpx.AsyncClient(transport=transport) as client:
+                return (await client.get("https://data.ex.co.kr/x")).status_code
+
+        assert asyncio.run(call()) == 200
+    finally:
+        ops_console.uninstall_http_call_log()
+
+
+def test_raw_response_reference_only_for_dagster_calls() -> None:
+    assert ops_console.raw_response_scope({"run_id": None}) is None
+    scope = ops_console.raw_response_scope({"run_id": "r1", "started_at": "a", "ended_at": "b"})
+    assert scope == {"orchestrator_run_id": "r1", "received_from": "a", "received_until": "b", "slack_seconds": 120}
+
+
+def _settings(tmp_path: Path, **overrides: Any) -> Settings:
+    return Settings(_env_file=None, database_url=f"sqlite+aiosqlite:///{tmp_path / 't.sqlite3'}",
+                    seed_sample_data=False, enable_scheduler=False, transport_admin_write_token=TOKEN, **overrides)
+
+
+def test_every_response_has_server_request_id_and_only_admin_bff_ids_are_trusted(tmp_path: Path) -> None:
+    rid = "3f2b8c1e-9a4d-4b7e-8c2f-1a2b3c4d5e6f"
+    with TestClient(create_app(_settings(tmp_path))) as client:
+        plain = client.get("/health")
+        assert re.fullmatch(r"[0-9a-f-]{36}", plain.headers["x-request-id"])
+        spoofed = client.get("/health", headers={"x-request-id": rid})
+        assert spoofed.headers["x-request-id"] != rid
+        wrong = client.get("/health", headers={"x-request-id": rid, "x-transport-admin-token": "b" * 40})
+        assert wrong.headers["x-request-id"] != rid
+        trusted = client.get("/health", headers={"x-request-id": rid, "x-transport-admin-token": TOKEN})
+        assert trusted.headers["x-request-id"] == rid
+        invalid = client.get("/health", headers={"x-request-id": "not-a-uuid", "x-transport-admin-token": TOKEN})
+        assert invalid.headers["x-request-id"] != "not-a-uuid"
+
+
+def test_unhandled_error_response_still_carries_request_id(tmp_path: Path) -> None:
+    app = create_app(_settings(tmp_path))
+
+    @app.get("/boom-ops-test")
+    async def boom() -> None:
+        raise RuntimeError("x")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/boom-ops-test")
+    assert response.status_code == 500 and response.headers.get("x-request-id")
+
+
+def test_request_log_status_for_disconnect_and_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    records: list[dict[str, Any]] = []
+
+    class Sink:
+        def submit(self, record: dict[str, Any]) -> None:
+            records.append(record)
+
+    monkeypatch.setattr(ops_console, "_engine", object())
+
+    async def disconnected(scope: Any, receive: Any, send: Any) -> None:
+        return None  # 응답 없이 끝남(클라이언트가 끊음)
+
+    async def broken(scope: Any, receive: Any, send: Any) -> None:
+        raise RuntimeError("x")
+
+    async def run(app: Any) -> None:
+        middleware = ops_console.TransportRequestLogMiddleware(app, sink=Sink(), client_key=b"k" * 32,
+                                                               sample_rate=0.0, roll=lambda: 1.0)
+        await middleware({"type": "http", "method": "GET", "path": "/x", "client": ("1.2.3.4", 1)}, None, None)
+
+    asyncio.run(run(disconnected))
+    with pytest.raises(RuntimeError):
+        asyncio.run(run(broken))
+    assert [r["status"] for r in records] == [499, 500]
+    assert records[0]["client"] and "1.2.3.4" not in records[0]["client"]
+
+
+# --- PostgreSQL 통합 -------------------------------------------------------------------------
+
+PG_URL = os.getenv("TEST_DATABASE_URL", "")
+needs_pg = pytest.mark.skipif(
+    not (PG_URL.startswith(("postgres", "postgresql")) and os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") == "1"),
+    reason="PostgreSQL 통합 시험(TEST_DATABASE_URL)",
+)
+
+
+@needs_pg
+def test_postgres_telemetry_round_trip() -> None:
+    """요청 로그·system 로그(+원장 `log.tail`)·호출 로그가 가린 채 남고, 보존 삭제는 만료 행만 지운다."""
+    settings = Settings(_env_file=None, database_url=PG_URL, ops_telemetry_enabled=True, ops_purge_interval_seconds=0,
+                        ops_request_log_sample_rate=1.0, transport_admin_write_token=TOKEN,
+                        data_go_kr_service_key="PG-PROVIDER-KEY-1")
+    marker = f"ops-console-test-{os.getpid()}"
+
+    async def scenario() -> dict[str, Any]:
+        engine = ops_console.telemetry_engine(PG_URL)
+        try:
+            async with engine.begin() as conn:
+                before = await conn.scalar(text("SELECT coalesce(max(seq), 0) FROM ops_console.ops_event"))
+            async with ops_console.api_lifespan(settings):
+                transport = httpx.AsyncHTTPTransport()
+                transport._pool = _FakePool()  # type: ignore[assignment]
+                async with httpx.AsyncClient(transport=transport) as client:
+                    await client.get(f"https://apis.data.go.kr/{marker}?serviceKey=PG-PROVIDER-KEY-1")
+                logging.getLogger("app.services.test").warning("%s failed serviceKey=PG-PROVIDER-KEY-1", marker)
+                ops_console.request_sink.submit({
+                    "request_log_id": f"r_{marker}", "request_id": "-", "at": "2026-12-12T00:00:00+09:00",
+                    "method": "POST", "route": "/v1/x", "status": 201, "duration_ms": 3, "actor": None,
+                    "client": None, "bytes_out": 0, "error_code": None,
+                })
+            async with engine.begin() as conn:
+                call = (await conn.execute(text(
+                    "SELECT target, url, status FROM ops_console.ops_call_log WHERE operation = :op"),
+                    {"op": f"/{marker}"})).mappings().one()
+                log = (await conn.execute(text(
+                    "SELECT level, message FROM ops_console.ops_log WHERE message LIKE :m"),
+                    {"m": f"{marker}%"})).mappings().one()
+                tail = await conn.scalar(text(
+                    "SELECT count(*) FROM ops_console.ops_event WHERE topic = 'log.tail' AND seq > :s"), {"s": before})
+                request = await conn.scalar(text(
+                    "SELECT status FROM ops_console.ops_request_log WHERE request_log_id = :i"), {"i": f"r_{marker}"})
+                await conn.execute(text(
+                    "INSERT INTO ops_console.ops_call_log (call_id, direction, target, method, url, duration_ms, "
+                    "started_at, ended_at) VALUES ('c_old_' || :m, 'outbound', 't', 'GET', 'u', 0, "
+                    "now() - interval '31 days', now() - interval '31 days')"), {"m": marker})
+            totals = await ops_console.purge_once(engine)
+            async with engine.begin() as conn:
+                old_left = await conn.scalar(text(
+                    "SELECT count(*) FROM ops_console.ops_call_log WHERE call_id = 'c_old_' || :m"), {"m": marker})
+                new_left = await conn.scalar(text(
+                    "SELECT count(*) FROM ops_console.ops_call_log WHERE operation = :op"), {"op": f"/{marker}"})
+            return {"call": dict(call), "log": dict(log), "tail": tail, "request": request, "totals": totals,
+                    "old_left": old_left, "new_left": new_left}
+        finally:
+            ops_console.uninstall_http_call_log()
+            await engine.dispose()
+
+    result = asyncio.run(scenario())
+    assert result["call"]["target"] == "data.go.kr" and result["call"]["status"] == 200
+    assert "PG-PROVIDER-KEY-1" not in result["call"]["url"]
+    assert result["log"]["level"] == "WARNING" and "PG-PROVIDER-KEY-1" not in result["log"]["message"]
+    assert result["tail"] >= 1
+    assert result["request"] == 201
+    assert result["totals"]["ops_call_log"] >= 1 and result["old_left"] == 0 and result["new_left"] == 1

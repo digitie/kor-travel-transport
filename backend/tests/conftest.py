@@ -58,6 +58,8 @@ def test_settings(tmp_path: Path) -> Settings:
         use_sample_client_when_no_key=True,
         airport_codes_csv="GMP,PUS,CJU",
         cors_origins_csv="http://localhost:3000",
+        # 운영 콘솔 관측 기록은 tests/test_ops_console.py가 직접 켠다(다른 시험이 root logger·httpx 훅을 공유하지 않게).
+        ops_telemetry_enabled=False,
     )
 
 
