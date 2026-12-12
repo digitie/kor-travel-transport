@@ -107,7 +107,7 @@ def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.M
 
     with TestClient(create_app(settings)) as client:
         caps = client.get("/v1/ops/capabilities", headers=headers).json()
-        assert caps["data"]["topics"] == ["log.tail"]
+        assert caps["data"]["topics"] == ["action", "log.tail"]
         spec = {
             "sub_id": "logs",
             "topic": "log.tail",

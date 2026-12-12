@@ -68,7 +68,7 @@ DEFAULT_ACTOR = "transport-admin"
 MAX_ACTOR_CHARS = 200
 MIN_TICKET_KEY_BYTES = 32
 #: PR①이 내는 원장 topic(`ops_log`와 같은 transaction의 `log.tail`).
-TELEMETRY_TOPICS = ("log.tail",)
+TELEMETRY_TOPICS = ("log.tail", "action")
 #: 브리지가 켜졌을 때만 내는 topic.
 BRIDGE_TOPICS = ("dagster.run", "dagster.step", "dagster.run_log", "failure.signature")
 #: hub·브리지 전용 pool — 재전송 동시(2) + tailer + ticket claim·hello + 브리지 fenced transaction.
@@ -318,7 +318,8 @@ def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Calla
     return ops_principal
 
 
-def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str) -> APIRouter:
+def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
+                     rest_capabilities: tuple[str, ...] = (), actions: tuple[str, ...] = ()) -> APIRouter:
     """`{ops}` 라우터(capabilities + 실시간 채널). `app.include_router(..., prefix=OPS_PREFIX)`로 붙인다."""
     principal = principal_dependency(runtime, not_found_detail=not_found_detail)
     router = APIRouter(tags=["ops"])
@@ -347,7 +348,8 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str) -> APIRouter
             except Exception as exc:  # noqa: BLE001 - 원장 조회 실패가 capabilities를 막지 않는다
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         meta["duration_ms"] = int((time.monotonic() - started) * 1000)
-        offered = Capabilities(capabilities=runtime.capabilities(), topics=runtime.topic_names(), actions=[])
+        offered = Capabilities(capabilities=[*runtime.capabilities(), *rest_capabilities],
+                               topics=runtime.topic_names(), actions=list(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
 
     router.include_router(build_live_router(runtime.hub, authenticate=principal, issue_tickets=False))

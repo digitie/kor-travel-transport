@@ -20,7 +20,7 @@ import secrets
 import traceback
 from collections import OrderedDict
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -51,7 +51,7 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
-from app.core import ops_console, ops_live
+from app.core import ops_console, ops_live, ops_rest
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
@@ -461,6 +461,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 접속 문자열의 비공개 자격증명으로 도메인 분리된 서명 키를 파생한다.
     # 운영 콘솔 실시간 채널·Dagster 브리지(PR②). 설정이 없으면 live는 꺼진 채 경로만 있다(OpenAPI 고정).
     ops_runtime = ops_live.OpsRuntime(resolved_settings, fallback_engine=engine)
+    ops_api = ops_rest.OpsRest(ops_runtime)
     history_cursor_secret = hmac.new(
         resolved_settings.database_url.encode(),
         b"kor-travel-transport/parking-history-cursor/v1", hashlib.sha256,
@@ -471,7 +472,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 운영 콘솔 관측 기록(요청·호출·로그)을 가장 먼저 열고 가장 나중에 닫는다 — 기동·종료 중 경고도 남는다.
         # 실시간 hub·브리지는 그 안쪽 — 종료 때 앱보다 나중, 관측 기록보다 먼저 닫는다.
         async with (ops_console.api_lifespan(resolved_settings), ops_live.ops_lifespan(ops_runtime),
-                    _app_lifespan(app)):
+                    aclosing(ops_api), _app_lifespan(app)):
             yield
 
     @asynccontextmanager
@@ -851,9 +852,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 codes.extend(str(code) for code in documented_errors.get((path, method), ()))
                 codes.append("500")
                 if path.startswith(ops_live.OPS_PREFIX + "/"):
-                    # 운영 콘솔 경로의 common 오류(403·422·429)는 common `OpsProblem`(code·request_id) 모양 그대로 둔다.
-                    # 관리자 토큰 404(미들웨어·의존성)와 500만 이 앱의 ProblemDetails다.
+                    # 공용 운영 오류는 problem+json, 토큰을 숨기는 404는 앱 ProblemDetails도 가능하다.
                     codes = ["404", "500"]
+                    for status, response in operation["responses"].items():
+                        content = response.get("content", {})
+                        if "application/problem+json" not in content or "application/json" not in content:
+                            continue
+                        problem_content = content["application/problem+json"]
+                        problem_content.setdefault("schema", content.pop("application/json")["schema"])
+                        if status == "404":
+                            problem_content["schema"] = {"anyOf": [
+                                problem_content["schema"], {"$ref": "#/components/schemas/ProblemDetails"},
+                            ]}
+                            codes.remove("404")
                 for code in codes:
                     problem_schema = "ServiceExportProblemDetails" if (
                         path == "/v1/service/exports/fuel-stations/{station_key}/price-history"
@@ -3895,7 +3906,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 내부 서비스 일괄 export(ADR-013) — 서비스 토큰과 접속한 쪽의 주소(peer, 기본 loopback)로 닫힌다.
     app.include_router(build_service_export_router(resolved_settings, get_db), prefix="/v1")
     # 공용 운영 콘솔 `{ops}`(capabilities·WS live·polling). 마지막 fallback mount(/mcp)보다 앞에 둔다.
-    app.include_router(ops_live.build_ops_router(ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL),
+    app.include_router(ops_live.build_ops_router(
+        ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL,
+        rest_capabilities=ops_rest.CAPABILITIES if ops_api.enabled else (),
+        actions=tuple(ops_rest.TIERS) if ops_api.enabled else (),
+    ), prefix=ops_live.OPS_PREFIX)
+    app.include_router(ops_rest.build_router(ops_api, ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL),
                        prefix=ops_live.OPS_PREFIX)
 
     if fuel_mcp_gate is not None:
