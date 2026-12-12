@@ -24,6 +24,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   같은 `series:113`에 매 주기 다른 사건). 매 주기 상태 "변경"으로 새 이력 행이 쌓인다(70.9만 행·373 identity, 하루 약 1만 행 + 재관측 UPDATE). 읽기
   비용은 T5가 막았지만 이력·지도 TTL·export 활성 집합의 사건 연속성이 틀린다. 안정 키(예: 발생 일시·노선·방향·지점) 선택과 기존 이력 처리를
   python-krex-api 응답 필드 확인과 함께 정한다(ADR-004 — 원천 필드 해석은 라이브러리 몫). [journal](journal.md) 2026-12-12.
+- [ ] **INCIDENT-RESPONSE-TRUNCATION / P1 / Transport(Codex)** — KREX 돌발(`realTimeSms`) 성공 응답의 약 4%(14일 79/2,202, 큰 집합 구간 약 5%)가
+  평소 200~385건 대신 97·100(가끔 197·200)건으로 와 완결로 저장된다 — 그 주기 export 활성 집합에서 사건 약 120~260건이 사라졌다 다시 나타난다.
+  `seriesNM`이 1..N으로 다시 매겨진 제공기관 쪽 잘린 스냅샷으로 보이며 우리 페이지 루프의 조기 종료는 아니다. 감소 판정(`HIGHWAY_ABNORMAL_DROP_FACTOR=4`,
+  97×4=388 > 385)이 한 번도 걸리지 않았다. 돌발 전용 감소 판정 + 재조회 + 직전 집합 유지(탈출구 포함), 봉투 메타데이터 기록. INCIDENT-IDENTITY-SERIESNM(#383)과
+  같은 경로 — #383 뒤 또는 함께. 인계 가이드 [incident-response-truncation-handoff.md](incident-response-truncation-handoff.md), [journal](journal.md) 2026-12-12.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:

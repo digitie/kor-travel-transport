@@ -1,3 +1,8 @@
+## 2026-12-12 돌발 응답 잘림 조사·Codex 인계(INCIDENT-RESPONSE-TRUNCATION)
+
+`claude/incident-response-truncation`(문서만): KREX 돌발 성공 응답의 약 4%가 97·100·197·200건으로 잘려 완결로 저장되고 그 주기 활성 집합이
+줄었다 다시 는다. 운영 근거·가설·코드 위치·수정안은 [인계 가이드](incident-response-truncation-handoff.md). 수정은 Codex(#383 identity 재설계와 함께).
+
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
 
 `claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +

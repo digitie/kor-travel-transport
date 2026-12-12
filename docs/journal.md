@@ -1,3 +1,11 @@
+## 2026-12-12 — 돌발 응답 잘림 조사(INCIDENT-RESPONSE-TRUNCATION, Codex 인계)
+
+#383(돌발 identity) 작업 중 발견. 운영 읽기 전용 14일(2026-11-28~12-12): 돌발 성공 raw 2,202건 중 79건(3.6%, 최근 7일 4.1%)이 앞뒤 응답
+중앙값의 60% 미만이고 그 79건의 크기는 모두 97·98·99·100·197·200이다. 잘린 응답의 행은 앞뒤 정상 응답의 부분 집합이지만 위치 접두사가 아니고
+`seriesNM`이 1..N으로 다시 매겨져 있어 제공기관 쪽 잘린 스냅샷으로 본다(우리 페이지 루프는 `count`까지 읽거나 예외 — 조기 종료 경로 없음).
+감소 판정 `len*4 < baseline`은 97×4=388 > 385라 걸리지 않았다. 같은 기간 `changed total_count while paging` 53회. 수정안·검증·SQL은
+[incident-response-truncation-handoff.md](incident-response-truncation-handoff.md). 코드 변경 없음.
+
 ## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
 
 소유자 결정으로 transport 운영 콘솔 채택을 Claude에서 Codex로 넘겼다. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md):
