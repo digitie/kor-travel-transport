@@ -15,7 +15,9 @@
   "gateway 역할만 교체, 나머지 보존"이었고 당시 한도는 후보(미적용)였으므로, 무제한이던 운영 상태를 그대로 두려고 지운 것으로 보인다(추정 — 지운
   기록은 찾지 못함). 11-30 DEPLOY-COMPOSE-DRIFT는 core 두 파일(`docker-compose.yml`·`shared.yml`)만 대조해 admin 파일은 빠졌다.
   호스트 `docker-compose.shared.yml`도 아직 `==`(512m/2560m/384m) 판이다. 후속은 tasks MEMSWAP-HOST-SYNC.
-- 검증: 계약 시험 14 PASS(WSL, `--noconftest`).
+- 리뷰 반영: `scripts/gateway-probe.py` fuel gateway를 `--memory 64m --memory-swap 65m`(운영 compose와 같은 `+1m`)으로 띄운다. 계약 시험이
+  역할 목록 밖까지 모든 compose 파일(`docker-compose*.yml`·`*.override.yml`)에서 메모리 줄이 있는 서비스를 훑어 `memswap == mem + 1m`을 단언한다.
+- 검증: 계약 시험 15 PASS(`--noconftest`). 임시로 다른 compose 서비스에 `100m`/`100m`을 넣으면 sweep 시험이 실패함을 확인했다.
 
 ## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
 

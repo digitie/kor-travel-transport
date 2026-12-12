@@ -5,7 +5,9 @@
 - 12301: compose의 `nginx:1.27-alpine`(아래 NGINX_IMAGE digest로 고정)에 template과 `19-export-allowlist.sh`를
   같은 위치로 mount한다.
 - 12307: `deploy/transport-fuel/Dockerfile.gateway`를 template 하나만 든 빌드 문맥으로 빌드한다(FROM은 같은
-  digest로 고정). 운영 compose와 같은 `--memory 64m --memory-swap 64m`으로 띄우고 끝에 cgroup memory.peak를 잰다.
+  digest로 고정). 운영 compose(`docker-compose.fuel.yml` gateway `mem_limit: 64m`·`memswap_limit: 65m`)와 같은
+  `--memory 64m --memory-swap 65m`(swap 1MiB — systemd cgroup driver에서 `==`은 swap 무제한으로 풀린다)으로 띄우고
+  끝에 cgroup memory.peak를 잰다.
 두 경우 모두 공식 entrypoint(20-envsubst-on-templates.sh)가 template을 렌더링하고, 렌더링 결과가
 template에서 port 변수만 바꾼 문자열과 같은지 확인한다(nginx 변수가 env로 치환되지 않았는지).
 그 뒤 `nginx -t`를 실행하고, loopback 127.0.0.1:12302에 띄운 stub upstream으로 동작을 확인한다.
@@ -68,6 +70,8 @@ HISTORY_ETAG = 'W/"probe-history"'
 # 1년·모든 유종(약 1,825점) 비압축 약 0.42MB, 상한 5유종×400점 약 0.46MB.
 HISTORY_BODY = 470_000
 FUEL_MEMORY = "64m"
+# 운영 compose의 memswap_limit = mem_limit + 1m 계약과 같게 둔다.
+FUEL_MEMORY_SWAP = "65m"
 SLOW_SECONDS = 3.0
 BFF_ADDR = "127.0.0.1"
 DIRECT_ADDR = "127.0.0.2"
@@ -855,7 +859,7 @@ def main() -> int:
         # 운영(ODROID M1S, 4코어 → worker_processes auto = 4)과 같은 worker 수로 띄운다.
         cpuset = ["--cpuset-cpus", "0-3"] if (os.cpu_count() or 1) >= 4 else []
         fuel = Gateway("fuel", fuel_tag, args.fuel_port, "TRANSPORT_FUEL_API_PORT", FUEL_TEMPLATE,
-                       ["--memory", FUEL_MEMORY, "--memory-swap", FUEL_MEMORY, *cpuset])
+                       ["--memory", FUEL_MEMORY, "--memory-swap", FUEL_MEMORY_SWAP, *cpuset])
 
         stub = start_stub()
         for gw in (admin, fuel):

@@ -45,6 +45,28 @@ def test_operating_roles_have_finite_memory_and_one_mib_swap(filename, roles):
     assert {name for name, service in services.items() if "mem_limit" in service} == set(roles)
 
 
+def _compose_files() -> list[Path]:
+    files = sorted(_ROOT.glob("docker-compose*.yml")) + sorted(_ROOT.glob("*.override.yml"))
+    # 저장소 루트와 이미지 compose-contract 모두 세 역할 파일을 담는다 — 빈 sweep으로 통과하지 않게 한다.
+    assert {path.name for path in files} >= set(_ROLES) | set(_FUEL_ROLES)
+    return files
+
+
+def test_every_service_with_memory_limit_has_one_mib_swap():
+    # 위 역할 목록 밖에서 새 서비스가 메모리 줄을 갖게 돼도 `mem + 1m` 계약을 벗어나지 못하게 모든 compose 파일을 훑는다.
+    checked = set()
+    for path in _compose_files():
+        services = (yaml.load(path.read_text(), Loader=yaml.BaseLoader) or {}).get("services") or {}
+        for name, service in services.items():
+            if not isinstance(service, dict) or not ({"mem_limit", "memswap_limit"} & service.keys()):
+                continue
+            assert "mem_limit" in service and "memswap_limit" in service, (path.name, name)
+            assert _mib(service["memswap_limit"]) == _mib(service["mem_limit"]) + _SWAP_MARGIN_MIB, (path.name, name)
+            checked.add((path.name, name))
+    expected = {(filename, role) for filename, roles in {**_ROLES, **_FUEL_ROLES}.items() for role in roles}
+    assert checked >= expected
+
+
 @pytest.mark.parametrize("patch", [
     {"mem_limit": "0", "memswap_limit": "0"},
     {"mem_limit": "0", "memswap_limit": "1m"},
