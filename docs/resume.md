@@ -1,3 +1,7 @@
+## 2026-12-12 Common py 0.1.0.dev8·UI 0.2.10 핀
+
+`claude/common-ui-0.2.10-dev8`: guard·정책 checkout ref를 Common #119 릴리스 기록 `02d08af`로, 두 frontend의 vendored UI 0.2.10·Tokens 0.1.11, backend 핀을 py 0.1.0.dev8(`060ee844`)로 옮겼다. 화면 코드 변경 없음. 배포는 frontend·admin-web·backend 이미지 재빌드(다음 정기 배포에 함께). [journal 2026-12-12](journal.md).
+
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
 
 `claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +
