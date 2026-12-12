@@ -269,11 +269,34 @@ async def create_backup(
     return await asyncio.to_thread(run)
 
 
+def _require_restore_revision(path: Path, expected: str, timeout_seconds: int) -> None:
+    """Read only the archive version table before an in-place restore."""
+    try:
+        with tempfile.TemporaryFile() as output:
+            subprocess.run(
+                ["pg_restore", "--data-only", "--schema=public", "--table=alembic_version",
+                 "--file=-", str(path)],
+                check=True, stdout=output, stderr=subprocess.PIPE, timeout=timeout_seconds,
+            )
+            output.seek(0)
+            contents = output.read(65537)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("백업의 DB 리비전을 읽지 못했습니다.") from exc
+    version = re.search(
+        rb"(?m)^COPY public\.alembic_version \(version_num\) FROM stdin;\n([^\n]+)\n^\\\.$",
+        contents,
+    )
+    if len(contents) > 65536 or version is None or version.group(1) != expected.encode():
+        raise ValueError("실행 중인 서버와 DB 리비전이 다른 백업은 빈 DB에 복원한 뒤 마이그레이션하세요.")
+
+
 async def restore_backup(
     backup_dir: str,
     database_url: str,
     filename: str,
     timeout_seconds: int,
+    *,
+    expected_revision: str | None = None,
 ) -> BackupFileInfo:
     path = _backup_path(backup_dir, filename)
 
@@ -282,6 +305,8 @@ async def restore_backup(
             raise FileNotFoundError(filename)
         if path.stat().st_size > MAX_BACKUP_BYTES:
             raise ValueError("백업 파일 크기가 허용 한도를 초과했습니다.")
+        if expected_revision is not None:
+            _require_restore_revision(path, expected_revision, timeout_seconds)
         safe_database_url, environment = _postgres_command_database(database_url)
         _run_command(
             [

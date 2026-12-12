@@ -108,6 +108,23 @@ def test_public_transport_places_exact_location_keeps_read_only_public_contract(
     assert text.index("location = /v1/transport/features/places") < text.index("location ~ ^/v1/transport/(")
 
 
+def test_ops_live_is_the_only_public_ops_location():
+    template = _text(ADMIN)
+    assert re.findall(r"location[^\n]* /v1/ops[^\n]*", template) == ["location = /v1/ops/live {"]
+    assert "/v1/ops" not in _text(FUEL)
+    block = _block(template, "    location = /v1/ops/live")
+    for directive in (
+        "proxy_set_header Upgrade $http_upgrade;",
+        "proxy_set_header Connection $transport_ops_connection;",
+        'proxy_set_header X-Transport-Admin-Token "";',
+        "proxy_read_timeout 75s;",
+        "proxy_send_timeout 75s;",
+        "proxy_buffering off;",
+        "proxy_hide_header Server-Timing;",
+    ):
+        assert directive in block
+
+
 @pytest.mark.parametrize(("name", "format_name"), [("admin", "transport_timing"), ("fuel", "fuel_timing")])
 def test_timing_access_log_has_durations_but_no_query_or_request_line(name, format_name):
     path, _ = TEMPLATES[name]
