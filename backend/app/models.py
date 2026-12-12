@@ -330,6 +330,15 @@ class HighwayTrafficFiveMinuteStatistic(Base):
 
 
 class HighwayIncidentSnapshot(Base):
+    """돌발 사건의 상태 이력. 사건(identity)의 상태가 바뀔 때만 새 행이 생긴다(ADR-020).
+
+    - `observed_at`: 이 상태를 처음 본 수집 시각.
+    - `collected_at`: 이 상태를 마지막으로 본 수집 시각. 다음 상태가 생길 때 확정한다 — 사건의 **최신 상태 행**에서는
+      처음 본 시각에 머물러 있고, 실제 마지막 확인 시각은 `HighwayIncident.last_seen_at`이다(재관측마다 넓은 이 행을
+      다시 쓰지 않으려고 좁은 사건 행만 갱신한다).
+    - `series_no`: 그 응답 안의 순번(KREX `seriesNM`). 사건 식별자가 아니다.
+    """
+
     __tablename__ = "highway_incident_snapshots"
     __table_args__ = (
         UniqueConstraint(
@@ -338,14 +347,10 @@ class HighwayIncidentSnapshot(Base):
             "observed_at",
             name="uq_highway_incident_snapshot",
         ),
-        # `observed_at` 단독·`collected_at` 단독·`collection_run_id` 인덱스는 0059에서 지웠다 — 앞의 둘은 아래 인덱스가 같은
-        # 첫 열로 대신하고, 셋째는 쓰는 조회가 없다(실행 행은 지우지 않는다). 재관측 갱신은 행마다 인덱스 전부를 고친다.
         Index("ix_highway_incidents_route_observed", "route_no", "observed_at"),
         Index("ix_highway_incidents_statistics_observed", "observed_at", "route_no"),
-        # 마지막 성공 수집이 재관측한 활성 집합(service export)을 찾는다.
-        Index("ix_highway_incidents_source_collected", "source", "collected_at"),
-        Index("ix_highway_incidents_recent_cover", "collected_at",
-              postgresql_include=["id", "source", "identity_key", "observed_at"]),
+        # 보존 정리가 마지막 확인이 오래된 지난 상태 행을 찾는다(0064). 활성 집합·지도는 `highway_incidents`에서 고른다.
+        Index("ix_highway_incidents_collected_at", "collected_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -371,6 +376,31 @@ class HighwayIncidentSnapshot(Base):
     congestion_length: Mapped[float | None] = mapped_column(Float, nullable=True)
     series_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     raw_item_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
+
+
+class HighwayIncident(Base):
+    """돌발 사건 하나(identity)당 한 행 — 최신 상태 행과 처음·마지막 확인 시각(ADR-020, 0064).
+
+    수집마다 응답에 다시 나온 사건은 이 좁은 행의 `last_seen_at`만 갱신한다. 활성 집합(service export)·지도 24시간 창·
+    통계는 이 표에서 사건을 고르고 `latest_snapshot_id`로 최신 상태 행을 붙인다. 보존 정리가 마지막 확인이 보존 기간보다
+    오래된 사건을 상태 행과 함께 지운다. 상태 행과 FK를 두지 않는다(0059와 같은 이유 — 행마다 확인 비용).
+    """
+
+    __tablename__ = "highway_incidents"
+    __table_args__ = (
+        # 활성 집합·지도 24시간 창·지도 캐시 경계·통계가 이 열로 고른다. 이 인덱스 때문에 재관측 갱신은 HOT이 아니다 —
+        # 인덱스 없이 HOT으로 두면 하루 WAL이 약 4.8 MB 더 적지만(재생 실측 9.9 → 5.1 MB) 그 조회들이 사건 행 표 전체
+        # (60일치 약 7만 행)를 순차로 읽어 지도 요청마다 수~십수 ms가 늘었다(0064 측정).
+        Index("ix_highway_incidents_last_seen_at", "last_seen_at"),
+    )
+
+    source: Mapped[str] = mapped_column(String(40), primary_key=True)
+    identity_key: Mapped[str] = mapped_column(String(240), primary_key=True)
+    #: identity에 들어 있어 사건 동안 바뀌지 않는다. 노선별 통계가 상태 행을 붙이지 않고 센다.
+    route_no: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    latest_snapshot_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class FuelStation(Base):

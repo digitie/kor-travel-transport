@@ -55,6 +55,7 @@ from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
+from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
@@ -84,6 +85,7 @@ from app.models import (
     FuelStation,
     FerryPort,
     FerryTimetableSnapshot,
+    HighwayIncident,
     HighwayIncidentSnapshot,
     HighwayTrafficSnapshot,
     KricStationCode,
@@ -1227,13 +1229,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session: AsyncSession = Depends(get_db),
     ) -> HighwayIncidentResponse:
         cutoff = now_utc() - timedelta(days=days)
-        query = select(HighwayIncidentSnapshot).where(HighwayIncidentSnapshot.observed_at >= cutoff)
+        # 상태 이력 행. 사건의 최신 상태 행은 마지막 확인 시각을 사건 행에서 읽는다(ADR-020).
+        query = select(HighwayIncidentSnapshot, HighwayIncident.last_seen_at).outerjoin(
+            HighwayIncident,
+            # 사건 행 기본 키로 찾는다(최근 행 몇백 개만 본다) — `latest_snapshot_id`에는 인덱스가 없다.
+            (HighwayIncident.source == HighwayIncidentSnapshot.source)
+            & (HighwayIncident.identity_key == HighwayIncidentSnapshot.identity_key)
+            & (HighwayIncident.latest_snapshot_id == HighwayIncidentSnapshot.id),
+        ).where(HighwayIncidentSnapshot.observed_at >= cutoff)
         if route_no:
             query = query.where(HighwayIncidentSnapshot.route_no == route_no.strip())
         query = query.order_by(
             HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()
         ).limit(limit)
-        rows = (await session.execute(query)).scalars().all()
+        rows = (await session.execute(query)).all()
         return HighwayIncidentResponse(
             generated_at=now_utc(),
             days=days,
@@ -1243,7 +1252,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     source=row.source,
                     identity_key=row.identity_key,
                     observed_at=serialize_utc(row.observed_at),
-                    collected_at=serialize_utc(row.collected_at),
+                    collected_at=serialize_utc(last_seen_at or row.collected_at),
                     occurred_date=row.occurred_date,
                     occurred_time=row.occurred_time,
                     incident_type=row.incident_type,
@@ -1260,7 +1269,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     congestion_length=row.congestion_length,
                     series_no=row.series_no,
                 )
-                for row in rows
+                for row, last_seen_at in rows
             ],
         )
 
@@ -1673,24 +1682,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             if "highway_incident" in requested_kinds:
                 observed_until = now_utc()
-                ranked_incidents = select(
-                    HighwayIncidentSnapshot.id.label("id"),
-                    func.row_number().over(
-                        partition_by=(HighwayIncidentSnapshot.source, HighwayIncidentSnapshot.identity_key),
-                        order_by=(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.collected_at.desc(), HighwayIncidentSnapshot.id.desc()),
-                    ).label("rank"),
-                ).where(HighwayIncidentSnapshot.collected_at.between(observed_until - timedelta(days=1), observed_until)).subquery()
-                incident_rows = select(
-                    HighwayIncidentSnapshot.source.label("source"),
-                    HighwayIncidentSnapshot.identity_key.label("identity_key"),
-                    HighwayIncidentSnapshot.point_name.label("point_name"),
-                    HighwayIncidentSnapshot.route_no.label("route_no"),
-                    HighwayIncidentSnapshot.route_name.label("route_name"),
-                    HighwayIncidentSnapshot.incident_type.label("incident_type"),
-                    HighwayIncidentSnapshot.message.label("message"),
-                    HighwayIncidentSnapshot.longitude.label("longitude"),
-                    HighwayIncidentSnapshot.latitude.label("latitude"),
-                ).join(ranked_incidents, HighwayIncidentSnapshot.id == ranked_incidents.c.id).where(ranked_incidents.c.rank == 1).subquery()
+                incident_rows = current_incidents(
+                    ("source", "identity_key", "point_name", "route_no", "route_name", "incident_type", "message",
+                     "longitude", "latitude"),
+                    since=observed_until - MAP_INCIDENT_WINDOW, until=observed_until,
+                ).subquery()
                 incident_conditions = [
                     incident_rows.c.latitude.between(-90, 90),
                     incident_rows.c.longitude.between(-180, 180),
@@ -1914,18 +1910,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     updated_at=serialize_utc(row.last_seen_at)))
         if "highway_incident" in requested_kinds:
             observed_until = read_at
-            ranked_incidents = select(
-                HighwayIncidentSnapshot.id.label("id"),
-                func.row_number().over(
-                    partition_by=(HighwayIncidentSnapshot.source, HighwayIncidentSnapshot.identity_key),
-                    order_by=(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.collected_at.desc(), HighwayIncidentSnapshot.id.desc()),
-                ).label("rank"),
-            ).where(HighwayIncidentSnapshot.collected_at.between(observed_until - timedelta(days=1), observed_until)).subquery()
-            conditions = [ranked_incidents.c.rank == 1, *coordinate_conditions(HighwayIncidentSnapshot)]
-            latest_incidents = select(HighwayIncidentSnapshot).join(ranked_incidents, HighwayIncidentSnapshot.id == ranked_incidents.c.id).where(*conditions)
+            latest_incidents = current_incidents(
+                ("id", "source", "identity_key", "point_name", "incident_type", "longitude", "latitude", "route_no",
+                 "route_name", "process_status", "direction", "message", "collected_at", "observed_at"),
+                since=observed_until - MAP_INCIDENT_WINDOW, until=observed_until,
+            ).where(*coordinate_conditions(HighwayIncidentSnapshot))
             kind_totals["highway_incident"] = await count_places("highway_incident", select(func.count()).select_from(latest_incidents.subquery()))
             total += kind_totals["highway_incident"]
-            rows = await rows_places("highway_incident", latest_incidents.order_by(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()).limit(per_kind_limit), entities=True)
+            rows = await rows_places("highway_incident", latest_incidents.order_by(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()).limit(per_kind_limit))
             for row in rows:
                 route = " · ".join(value for value in [row.route_no, row.route_name] if value)
                 items.append(dict(

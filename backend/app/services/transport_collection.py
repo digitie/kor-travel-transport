@@ -29,9 +29,8 @@ from opinet.experimental import (
     OpinetBrowserCollector,
     OpinetBrowserSnapshot,
 )
-from sqlalchemy import JSON, Integer, String, and_, bindparam, cast, func, literal_column, or_, select, text, true, update
+from sqlalchemy import JSON, Integer, and_, bindparam, cast, func, literal_column, or_, select, text, update
 from sqlalchemy import insert as core_insert
-from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError
@@ -45,6 +44,7 @@ from app.models import (
     FuelLatestPrice,
     FuelPriceSnapshot,
     FuelStation,
+    HighwayIncident,
     HighwayIncidentSnapshot,
     HighwayTrafficCurrentState,
     HighwayTrafficSnapshot,
@@ -125,7 +125,7 @@ FUEL_STATION_UPSERT_BATCH = 500
 FUEL_PRICE_UPSERT_BATCH = 2_000
 #: 기존 소통 관측 조회와 ORM flush의 일시 보유량을 제한한다. pair 400개는 SQLite 999 bind 안에도 든다.
 TRAFFIC_SNAPSHOT_BATCH = 400
-#: 돌발 상황 저장의 묶음 크기(identity 수). 운영 응답은 실행당 약 110건이라 보통 한 묶음이다.
+#: 돌발 상황 저장의 묶음 크기(identity 수). 운영 응답은 실행당 약 100~390건이라 보통 한 묶음이다.
 INCIDENT_BATCH = 1_000
 #: 관측 이력 분할의 끝이 수집 시각에서 이보다 가까우면 분할 유지(`highway_retention_job`, 7일치 미리 만듦)가 실패한 것으로 본다.
 PARTITION_HORIZON_MARGIN = timedelta(days=1)
@@ -1750,84 +1750,92 @@ class TransportCollectionService:
         collection_run_id: int,
         items: tuple[Incident, ...],
     ) -> int:
-        """돌발 상황 응답을 집합 단위로 저장하고 새로 넣은 상태 이력 행 수를 돌려준다.
+        """돌발 상황 응답을 집합 단위로 저장하고 새로 넣은 상태 이력 행 수를 돌려준다(ADR-020).
 
-        의미는 행마다 SELECT 두 번·UPDATE 한 번·INSERT 한 번을 보내던 옛 구현과 같다(2026-12-11 운영 실측: 실행당 약 110건을
-        한 건씩 — 누적 SELECT 78만·UPDATE 43만·INSERT 35만 문장. 행 UPDATE마다 장소 지도 revision 문장 trigger도 따로 돌았다).
+        - 사건 identity는 발생 일시·노선·방향·유형 코드다(`_incident_identity`). KREX `seriesNM`은 응답 안 순번이라 쓰지 않는다.
+        - 같은 identity가 응답에 두 번 오면(운영 하루 52,351항목 중 13번 — 원천의 중복 행) 상태를 정렬해 가장 앞의 것 하나만
+          본다. 응답 순서가 바뀌어도 같은 항목을 골라 두 상태를 번갈아 기록하지 않는다.
+        - 사건 행(`highway_incidents`)의 최신 상태와 같으면 상태 행은 건드리지 않고 사건 행의 `last_seen_at`만 이번 수집
+          시각으로 올린다(내리지는 않는다). 지도 TTL·service export 활성 집합이 이 시각으로 사건을 고른다.
+        - 상태가 다르면 `observed_at = collected_at`인 새 상태 행을 넣고, 바로 앞 상태 행의 `collected_at`을 그 상태를
+          마지막으로 본 시각(사건 행의 이전 `last_seen_at`)으로 확정한 뒤 사건 행이 새 상태 행을 가리키게 한다.
+        - 처음 보는 identity는 상태 행과 사건 행을 함께 만든다.
 
-        - 같은 identity가 응답에 두 번 오면 처음 항목만 본다.
-        - identity의 가장 최근 행(관측 시각·id 내림차순)과 상태가 같으면 새 행을 만들지 않고 그 행의 `collected_at`만 이번
-          수집 시각으로 올린다(내리지는 않는다). 지도 TTL·service export가 이 시각으로 활성 집합을 고른다.
-        - 상태가 다르거나 처음 보는 identity는 `observed_at = collected_at`인 새 상태 이력 행을 넣는다(이미 같은 키가 있으면 건너뛴다).
-
-        최근 행 조회·재관측 갱신·새 행 삽입을 각각 묶음 문장 하나(identity 수가 많으면 `INCIDENT_BATCH`씩)로 보낸다.
+        최신 상태 조회·재관측 갱신·새 행 삽입을 각각 묶음 문장 하나(identity 수가 많으면 `INCIDENT_BATCH`씩)로 보낸다.
         """
         collected_at = now_utc()
-        firsts: dict[str, Incident] = {}
+        chosen: dict[str, tuple[str, Incident]] = {}
         for item in items:
-            firsts.setdefault(_incident_identity(item), item)
-        table = HighwayIncidentSnapshot.__table__
+            identity_key = _incident_identity(item)
+            order = repr(_incident_state(item))
+            current = chosen.get(identity_key)
+            if current is None or order < current[0]:
+                chosen[identity_key] = (order, item)
+        snapshots = HighwayIncidentSnapshot.__table__
+        incidents = HighwayIncident.__table__
         stored = 0
-        dialect = session.get_bind().dialect.name
-        for chunk in _chunked(firsts.items(), INCIDENT_BATCH):
+        for chunk in _chunked(((key, item) for key, (_, item) in chosen.items()), INCIDENT_BATCH):
             identities = [identity_key for identity_key, _ in chunk]
             latest_rows = {
                 row.identity_key: row
-                for row in await session.execute(_latest_incident_rows(table, identities, dialect))
+                for row in await session.execute(
+                    select(incidents.c.identity_key, incidents.c.last_seen_at, *_incident_state_columns(snapshots))
+                    .join(snapshots, snapshots.c.id == incidents.c.latest_snapshot_id)
+                    .where(incidents.c.source == INCIDENT_SOURCE, incidents.c.identity_key.in_(identities))
+                )
             }
-            reconfirmed: list[int] = []
-            candidates: list[tuple[str, Incident]] = []
+            reconfirmed: list[str] = []
+            changed: list[tuple[str, Incident, Any]] = []
             for identity_key, item in chunk:
                 latest = latest_rows.get(identity_key)
-                if latest is not None and _incident_state_matches(latest, item):
-                    # 상태 변경 이력은 보존하고 실제 재관측 시각만 갱신한다.
-                    # 지도 TTL은 이 시각을 사용해 장기 공사/통제를 누락하지 않는다.
-                    if serialize_utc(latest.collected_at) < collected_at:
-                        reconfirmed.append(latest.id)
+                if latest is not None and _incident_state_from_row(latest) == _incident_state(item):
+                    if serialize_utc(latest.last_seen_at) < collected_at:
+                        reconfirmed.append(identity_key)
                     continue
-                candidates.append((identity_key, item))
+                changed.append((identity_key, item, latest))
             if reconfirmed:
                 await session.execute(
-                    update(table).where(table.c.id.in_(reconfirmed)).values(collected_at=collected_at),
+                    update(incidents)
+                    .where(incidents.c.source == INCIDENT_SOURCE, incidents.c.identity_key.in_(reconfirmed))
+                    .values(last_seen_at=collected_at),
                 )
-            if not candidates:
+            if not changed:
                 continue
-            taken = set((await session.scalars(select(table.c.identity_key).where(
-                table.c.source == INCIDENT_SOURCE,
-                table.c.observed_at == collected_at,
-                table.c.identity_key.in_([identity_key for identity_key, _ in candidates]),
-            ))).all())
-            rows = [
-                {
-                    "collection_run_id": collection_run_id,
-                    "source": INCIDENT_SOURCE,
-                    "identity_key": identity_key,
-                    "observed_at": collected_at,
-                    "collected_at": collected_at,
-                    "occurred_date": item.occurred_date,
-                    "occurred_time": item.occurred_time,
-                    "incident_type": item.incident_type,
-                    "incident_type_code": item.incident_type_code,
-                    "direction": item.direction,
-                    "message": item.message,
-                    "point_name": item.point_name,
-                    "route_no": item.route_no,
-                    "route_name": item.route_name,
-                    "process_status": item.process_status,
-                    "process_status_code": item.process_status_code,
-                    "latitude": item.latitude,
-                    "longitude": item.longitude,
-                    "congestion_length": item.congestion_length,
-                    "series_no": item.series_no,
-                    "raw_item_json": _provider_json(item),
-                }
-                for identity_key, item in candidates
-                if identity_key not in taken
+            inserted = {
+                row.identity_key: row.id
+                for row in await session.execute(
+                    core_insert(snapshots).returning(snapshots.c.id, snapshots.c.identity_key, sort_by_parameter_order=True),
+                    [_incident_snapshot_values(collection_run_id, identity_key, item, collected_at)
+                     for identity_key, item, _ in changed],
+                )
+            }
+            stored += len(inserted)
+            superseded = [
+                {"snapshot_id": latest.id, "last_seen": latest.last_seen_at}
+                for _, _, latest in changed if latest is not None
             ]
-            if rows:
-                await session.execute(core_insert(table), rows)
-                stored += len(rows)
-        # 이번 수집이 재관측한 행은 모두 collected_at이 이 값이다. 상태의 성공 시각을 같은 값으로
+            if superseded:
+                # 앞 상태 행은 이제 이력이다 — 그 상태를 마지막으로 본 시각을 남긴다(보존 정리·이력 조회가 쓴다).
+                await session.execute(
+                    update(snapshots).where(snapshots.c.id == bindparam("snapshot_id"))
+                    .values(collected_at=bindparam("last_seen")),
+                    superseded,
+                )
+                await session.execute(
+                    update(incidents)
+                    .where(incidents.c.source == INCIDENT_SOURCE, incidents.c.identity_key == bindparam("key"))
+                    .values(latest_snapshot_id=bindparam("snapshot"), last_seen_at=collected_at),
+                    [{"key": identity_key, "snapshot": inserted[identity_key]}
+                     for identity_key, _, latest in changed if latest is not None],
+                )
+            created = [
+                {"source": INCIDENT_SOURCE, "identity_key": identity_key, "route_no": item.route_no,
+                 "latest_snapshot_id": inserted[identity_key], "first_seen_at": collected_at, "last_seen_at": collected_at}
+                for identity_key, item, latest in changed if latest is None
+            ]
+            if created:
+                await session.execute(core_insert(incidents), created)
+        # 이번 수집이 재관측한 사건은 모두 last_seen_at이 이 값이다. 상태의 성공 시각을 같은 값으로
         # 맞춰 service export가 "마지막 성공 수집의 활성 집합"을 정확히 고르게 한다(ADR-013).
         state = await self._get_or_create_state(session, INCIDENT_SOURCE)
         state.last_success_at = collected_at
@@ -2330,41 +2338,20 @@ def _traffic_identity(item: TrafficFlow, direction: str | None) -> str:
     return f"flow:{hashlib.sha256(key.encode('utf-8')).hexdigest()}"
 
 
-def _latest_incident_rows(table: Any, identities: list[str], dialect: str) -> Any:
-    """identity마다 가장 최근 상태 이력 행(관측 시각 내림차순 첫 행) 하나를 고르는 문장.
-
-    `(source, identity_key, observed_at)`이 유일 키라 한 identity 안에서 관측 시각이 겹치지 않는다 — 관측 시각만으로 순서가
-    정해진다. PostgreSQL에서는 identity마다 그 유일 키 인덱스를 거꾸로 한 번 내려가 첫 행만 읽는다(LATERAL … LIMIT 1).
-    예전 `row_number() OVER (PARTITION BY identity_key …)`는 identity의 **전체 이력**(raw_item_json 포함)을 읽고 정렬했다.
-    KREX `seriesNM`은 응답 안 순번이라(사건 식별자가 아니다) 같은 `series:N`에 서로 다른 사건이 매 주기 번갈아 들어와
-    identity당 이력이 수천 행이 됐다 — 2026-12-12 운영 실측: 373 identity·70만 행, 호출당 약 7만 블록(≈550MiB)·20~34초(T5).
-    SQLite(테스트)는 LATERAL이 없어 같은 의미의 window 문장을 쓴다.
-    """
-    identities = list(dict.fromkeys(identities))  # 같은 identity가 두 번 와도 행은 한 번(LATERAL은 입력마다 행을 낸다).
-    if dialect == "postgresql":
-        keys = (
-            func.unnest(bindparam("incident_identities", identities, type_=ARRAY(String)))
-            .table_valued("identity_key")
-            .render_derived(name="incident_keys")
-        )
-        latest = (
-            select(table)
-            .where(table.c.source == INCIDENT_SOURCE, table.c.identity_key == keys.c.identity_key)
-            .order_by(table.c.observed_at.desc())
-            .limit(1)
-            .lateral("latest_incident")
-        )
-        return select(latest).select_from(keys).join(latest, true())
-    ranked = select(
-        table,
-        func.row_number().over(partition_by=table.c.identity_key, order_by=table.c.observed_at.desc()).label("rank"),
-    ).where(table.c.source == INCIDENT_SOURCE, table.c.identity_key.in_(identities)).subquery()
-    return select(*(ranked.c[column.name] for column in table.columns)).where(ranked.c.rank == 1)
-
-
 def _incident_identity(item: Incident) -> str:
-    if item.series_no is not None:
-        return f"series:{item.series_no}"
+    """돌발 사건 identity(ADR-020). KREX 0611 응답에는 사건 ID가 없다.
+
+    `seriesNM`(`series_no`)은 응답 안 순번이라 쓰지 않는다 — 운영 하루 재생에서 같은 `series:N`의 연속 두 행 99.8%가 서로
+    다른 사건이었다. 발생 일시(`accDate`·`accHour`)·노선 번호·방향·유형 코드는 한 사건 동안 바뀌지 않고, 이틀치 응답
+    52,351항목에서 한 응답 안에 겹친 것은 원천의 중복 행 13번뿐이었다. 지점명·좌표·문구·처리 상태·정체 길이는 사건
+    동안 바뀌는 상태다(예: 안개 구간 `다부터널(125K)-의성(157K)` → `…-남안동(179K)`). 이 계산은 라이브러리가 해석해 준
+    `Incident` 필드만 조합한다(원천 키 해석은 python-krex-api 몫, ADR-004).
+
+    발생 일시나 노선이 없으면 옛 대체 키(발생 일시·노선·지점·문구의 sha256)를 쓴다. 0064 migration의 SQL 식과 같아야 한다.
+    """
+    if item.occurred_date and item.occurred_time and item.route_no:
+        return (f"acc:{item.occurred_date} {item.occurred_time}|{item.route_no}|{item.direction or ''}"
+                f"|{item.incident_type_code or ''}")
     key = "|".join(
         (
             item.occurred_date or "",
@@ -2377,40 +2364,38 @@ def _incident_identity(item: Incident) -> str:
     return f"incident:{hashlib.sha256(key.encode('utf-8')).hexdigest()}"
 
 
-def _incident_state_matches(stored: HighwayIncidentSnapshot, item: Incident) -> bool:
-    return (
-        stored.occurred_date,
-        stored.occurred_time,
-        stored.incident_type,
-        stored.incident_type_code,
-        stored.direction,
-        stored.message,
-        stored.point_name,
-        stored.route_no,
-        stored.route_name,
-        stored.process_status,
-        stored.process_status_code,
-        stored.latitude,
-        stored.longitude,
-        stored.congestion_length,
-        stored.series_no,
-    ) == (
-        item.occurred_date,
-        item.occurred_time,
-        item.incident_type,
-        item.incident_type_code,
-        item.direction,
-        item.message,
-        item.point_name,
-        item.route_no,
-        item.route_name,
-        item.process_status,
-        item.process_status_code,
-        item.latitude,
-        item.longitude,
-        item.congestion_length,
-        item.series_no,
-    )
+#: 사건 상태를 이루는 상태 행 열. 응답 안 순번(`series_no`)과 원본 JSON은 상태가 아니다.
+INCIDENT_STATE_FIELDS = (
+    "occurred_date", "occurred_time", "incident_type", "incident_type_code", "direction", "message", "point_name",
+    "route_no", "route_name", "process_status", "process_status_code", "latitude", "longitude", "congestion_length",
+)
+
+
+def _incident_state_columns(table: Any) -> list[Any]:
+    return [table.c.id, *(table.c[name] for name in INCIDENT_STATE_FIELDS)]
+
+
+def _incident_state(item: Incident) -> tuple[Any, ...]:
+    return tuple(getattr(item, name) for name in INCIDENT_STATE_FIELDS)
+
+
+def _incident_state_from_row(row: Any) -> tuple[Any, ...]:
+    return tuple(getattr(row, name) for name in INCIDENT_STATE_FIELDS)
+
+
+def _incident_snapshot_values(
+    collection_run_id: int, identity_key: str, item: Incident, collected_at: datetime,
+) -> dict[str, Any]:
+    return {
+        "collection_run_id": collection_run_id,
+        "source": INCIDENT_SOURCE,
+        "identity_key": identity_key,
+        "observed_at": collected_at,
+        "collected_at": collected_at,
+        **{name: getattr(item, name) for name in INCIDENT_STATE_FIELDS},
+        "series_no": item.series_no,
+        "raw_item_json": _provider_json(item),
+    }
 
 
 def _parse_provider_datetime(value: str | None, timezone_name: str) -> datetime | None:

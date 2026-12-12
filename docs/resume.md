@@ -1,3 +1,10 @@
+## 2026-12-12 돌발 사건 identity(INCIDENT-IDENTITY-SERIESNM) — 미완성, Codex 인계
+
+`claude/incident-identity-seriesnm`(Draft PR): identity를 KREX 응답 순번(`seriesNM`)에서 발생 일시·노선·방향·유형 코드로 바꾸고, 사건당 한 행
+`highway_incidents`(최신 상태 포인터·처음/마지막 확인)를 두어 재관측이 넓은 상태 행(1.5 KB)을 다시 쓰지 않게 했다. 0064가 옛 행을 새 identity로
+다시 묶는다(수집 quiesce 필수). 앱 코드·migration·읽는 곳은 끝났고(`alembic check` 통과), **시험 갱신·ADR-020·문서·CI가 남았다.** 운영 수치·설계
+근거·측정 표·읽는 곳별 처리·다음 단계·검증 SQL은 PR 본문에 있다. 하루 재생: 새 상태 행 −90%, WAL −79%.
+
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
 
 `claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +
