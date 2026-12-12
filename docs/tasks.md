@@ -71,6 +71,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
+- [ ] **RAIL-SATURDAY-HOLIDAY-VERIFY / P2 / 배포 담당** — SRCH-058(`claude/mc-rail-saturday-holiday-fallback`, 스키마 변경 없음) 배포 뒤 첫
+  토요일: service export `rail-stations/{서울역 1호선 키}/timetable`이 `status=stored`·`served_day_code=9`·`day_fallback=saturday_uses_holiday`,
+  PinVi SRCH-058 통과. 후속(PinVi): 대체일 때 "토요일은 휴일 시간표" 안내 표시. [journal](journal.md) 2026-12-12.
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의
   snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
   남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.

@@ -110,6 +110,7 @@ def build_rail_page(
         service_date=service_date, day_code=response.day_code, basis=response.basis, status=item.status,
         collection_status=item.collection_status, last_attempt_at=item.last_attempt_at, collected_at=item.collected_at,
         stale=item.stale, source_name=item.source_name, time_precision=item.time_precision,
+        served_day_code=item.served_day_code, day_fallback=item.day_fallback,
         next_departures_available=available, groups=groups,
     )
 

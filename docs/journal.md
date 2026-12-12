@@ -3,6 +3,23 @@
 소유자 결정으로 transport 운영 콘솔 채택을 Claude에서 Codex로 넘겼다. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md):
 draft #380(데이터 평면, 리뷰 반영 뒤 시험 3건 실패 남음)·#381(live·브리지 WIP), §13.1 대응 남은 일, 핀·env, 반복 리뷰 지적, 배포 노트.
 
+## 2026-12-12 — 토요일 KRIC 시간표가 없는 역은 휴일 시간표(SRCH-058, `claude/mc-rail-saturday-holiday-fallback`)
+
+**원인**(odroid 읽기 전용, PinVi live E2E SRCH-058 — 2026-12-12 토요일 15:20 KST): `kric_timetable_attempts` 기준 KRIC 토요일(7)
+`no_data` 860·`stored` 133·`pending` 1(평일 8: stored 963·no_data 31, 휴일 9: stored 919·no_data 75). 토요일 stored는 광주·대구·
+우이신설·인천공항 자기부상·부산(humetro) 등뿐이고 서울교통공사·코레일·공항철도·GTX-A 등은 전부 `no_data`다 — 이 운영기관들은
+토요일을 휴일 시간표로 운행해 KRIC에 토요일 표를 두지 않는다. 서울역 5개 노선(공항철도·1호선·4호선·GTX-A·경의중앙)은 7: no_data,
+8·9: stored였고 `stored_rail_timetables(day_code='7')`이 모두 `not_collected`를 내 PinVi가 "아직 수집하지 않았습니다"를 보였다.
+
+**변경**: 운행 요일이 토요일이고 그 역의 토요일 저장본이 없으며 토요일 시도 결과가 `no_data`(제공기관이 빈 성공으로 답함)이고 휴일
+저장본이 있으면 휴일 저장본·시도를 쓴다. 항목에 `served_day_code`(실제로 보여 주는 요일)와 `day_fallback="saturday_uses_holiday"`를
+더했다(공개 `RailDepartureSummary`/`RailTimetableItem`, service export `RailStationTimetableExport` — 가산). 응답 `day_code`는 여전히
+달력의 요일(7)이다. 미시도·pending·error는 대신하지 않는다(종전처럼 not_collected). 토요일 저장본이 있으면 토요일이 이긴다.
+SQL 수는 같다 — 토요일이면 저장본·시도 질의가 `day_code IN ('7','9')`로 두 요일을 함께 읽는다.
+
+**위험**: 토요일 시간표가 휴일과 실제로 다른데 KRIC에만 없는 운영기관이 있으면 휴일 시각이 보인다. 응답이 대체를 표시하므로 소비자가
+"휴일 시간표" 안내를 붙일 수 있다(PinVi 표시는 후속).
+
 ## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
 
 - kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `backend/uv.lock` 재생성.

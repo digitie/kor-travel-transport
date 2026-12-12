@@ -11639,6 +11639,19 @@
             ],
             "title": "Collection Status"
           },
+          "day_fallback": {
+            "anyOf": [
+              {
+                "const": "saturday_uses_holiday",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "saturday_uses_holiday = 제공기관이 토요일 시간표가 없다고 답해(no_data) 휴일(9) 시간표를 대신 보여 준다",
+            "title": "Day Fallback"
+          },
           "departure_count": {
             "default": 0,
             "title": "Departure Count",
@@ -11687,6 +11700,23 @@
               }
             ],
             "title": "Place Id"
+          },
+          "served_day_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "7",
+                  "8",
+                  "9"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "실제로 보여 주는 시간표의 KRIC 운행 요일. 응답 day_code와 다르면 day_fallback이 이유를 말한다",
+            "title": "Served Day Code"
           },
           "source_name": {
             "anyOf": [
@@ -11901,6 +11931,19 @@
             "description": "KRIC 운행 요일(7 토요일, 8 평일, 9 휴일). 정하지 못하면 null",
             "title": "Day Code"
           },
+          "day_fallback": {
+            "anyOf": [
+              {
+                "const": "saturday_uses_holiday",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "saturday_uses_holiday = 제공기관이 토요일 시간표가 없다고 답해(no_data) 휴일(9) 시간표를 대신 보여 준다",
+            "title": "Day Fallback"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/ExportRailDestinationGroup"
@@ -11944,6 +11987,23 @@
             "description": "다음 열차를 계산했는가(basis=calendar, 저장본 24시간 이내, 최근 수집 정상). false면 전체 시간표만 참고",
             "title": "Next Departures Available",
             "type": "boolean"
+          },
+          "served_day_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "7",
+                  "8",
+                  "9"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "실제로 보여 주는 시간표의 KRIC 운행 요일. day_code와 다르면 day_fallback이 이유를 말한다",
+            "title": "Served Day Code"
           },
           "service_date": {
             "description": "조회한 한국(KST) 운행 날짜",
@@ -12050,6 +12110,19 @@
             ],
             "title": "Collection Status"
           },
+          "day_fallback": {
+            "anyOf": [
+              {
+                "const": "saturday_uses_holiday",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "saturday_uses_holiday = 제공기관이 토요일 시간표가 없다고 답해(no_data) 휴일(9) 시간표를 대신 보여 준다",
+            "title": "Day Fallback"
+          },
           "departure_count": {
             "default": 0,
             "title": "Departure Count",
@@ -12105,6 +12178,23 @@
               }
             ],
             "title": "Place Id"
+          },
+          "served_day_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "7",
+                  "8",
+                  "9"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "실제로 보여 주는 시간표의 KRIC 운행 요일. 응답 day_code와 다르면 day_fallback이 이유를 말한다",
+            "title": "Served Day Code"
           },
           "source_name": {
             "anyOf": [
