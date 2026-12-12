@@ -13,7 +13,7 @@ from sqlalchemy import event, select
 
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import CollectionRun, HighwayIncidentSnapshot
-from app.services.transport_collection import INCIDENT_SOURCE, TransportCollectionService
+from app.services.transport_collection import INCIDENT_SOURCE, TransportCollectionService, _latest_incident_rows
 
 
 def _incident(series_no: int, *, status: str = "처리중", message: str = "공사 중") -> Incident:
@@ -141,3 +141,26 @@ def test_incident_latest_row_is_newest_of_long_history(client):
     ]
     if dialect == "postgresql":
         assert any("LATERAL" in statement and "row_number" not in statement for statement in statements), statements
+
+
+def test_latest_incident_rows_dedupes_identities(client):
+    """같은 identity가 입력에 두 번 와도 최근 행은 한 번이다(PostgreSQL LATERAL은 입력마다 행을 낸다, T5)."""
+    base = now_utc() - timedelta(hours=1)
+
+    async def run():
+        service = TransportCollectionService(client.app.state.settings)
+        async with client.app.state.session_factory() as session:
+            run = CollectionRun(trigger="test", started_at=base, status="success")
+            session.add(run)
+            await session.flush()
+            for step, message in enumerate(("가", "나")):
+                with patch("app.services.transport_collection.now_utc", return_value=base + timedelta(minutes=step)):
+                    await service._store_incidents(session, run.id, (_incident(1, message=message), _incident(2)))
+                await session.commit()
+            dialect = session.get_bind().dialect.name
+            rows = (await session.execute(_latest_incident_rows(
+                HighwayIncidentSnapshot.__table__, ["series:1", "series:2", "series:1", "series:9"], dialect,
+            ))).all()
+            return sorted((row.identity_key, row.message) for row in rows)
+
+    assert asyncio.run(run()) == [("series:1", "나"), ("series:2", "공사 중")]

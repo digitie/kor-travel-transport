@@ -11,7 +11,8 @@ from app.models import (
     HighwayTrafficCurrentState,
     HighwayTrafficSnapshot,
 )
-from app.services.traffic_current import update_traffic_current
+from app.services import traffic_current
+from app.services.traffic_current import fetch_snapshots_by_key, update_traffic_current
 from app.services.transport_collection import TRAFFIC_SOURCE, TransportCollectionService
 from sqlalchemy import event, select
 from test_transport_collection import FakeTransportProvider
@@ -269,8 +270,8 @@ def test_current_lookup_and_upsert_are_bounded_not_history_scans(test_settings):
                 .startswith("INSERT INTO HIGHWAY_TRAFFIC_CURRENT (")
             ]
             assert len(queries) == len(writes) == 3
-            # 쌍 조회는 PostgreSQL에서 배열 unnest 조인(문장 모양이 쌍 수와 무관), SQLite에서 tuple IN이다(T5).
-            key_filter = "unnest(" if engine.dialect.name == "postgresql" else " IN ("
+            # 쌍 조회는 PostgreSQL에서 관측 시각 하나 + identity 배열(문장 모양이 쌍 수와 무관), SQLite에서 tuple IN이다(T5).
+            key_filter = "= ANY (" if engine.dialect.name == "postgresql" else " IN ("
             assert all(key_filter in sql and "raw_item_json" not in sql for sql in queries)
             if engine.dialect.name == "postgresql":
                 assert len(set(queries)) == 1
@@ -484,3 +485,40 @@ def test_repeated_identical_set_writes_neither_history_nor_current_members(test_
             assert len((await session.scalars(select(HighwayTrafficCurrent))).all()) == 5
 
     _execute(test_settings, check)
+
+
+def test_fetch_snapshots_by_key_dedupes_and_matches_exact_pairs(test_settings, monkeypatch):
+    """같은 쌍이 여러 번 와도 행은 한 번, 쌍이 아닌 (identity, 시각) 조합은 고르지 않는다 — 시각 묶음·unnest 두 모양 모두(T5)."""
+
+    async def check(factory, engine):
+        async with factory() as session:
+            run_id = await _run(session)
+            base = now_utc().replace(microsecond=0) - timedelta(minutes=30)
+            times = [base + timedelta(minutes=5 * step) for step in range(3)]
+            await session.execute(HighwayTrafficSnapshot.__table__.insert(), [
+                {"collection_run_id": run_id, "source": TRAFFIC_SOURCE, "identity_key": f"x-{i}",
+                 "observed_at": observed_at, "collected_at": observed_at, "speed": 80.0}
+                for i in range(4) for observed_at in times
+            ])
+            await session.commit()
+            # x-0·x-1은 times[0], x-2는 times[1], x-3은 times[2] — 곱 조합(x-0@times[1] 등)은 있어도 고르면 안 된다.
+            wanted = [("x-0", times[0]), ("x-1", times[0]), ("x-2", times[1]), ("x-3", times[2])]
+            pairs = [*wanted, ("x-0", times[0]), ("x-2", times[1]), ("missing", times[0])]
+            columns = (HighwayTrafficSnapshot.identity_key, HighwayTrafficSnapshot.observed_at)
+            results = []
+            for limit in (8, 1):  # 8: 관측 시각 묶음 3개 → 시각마다 범위 조회, 1: unnest 조인
+                monkeypatch.setattr(traffic_current, "SNAPSHOT_KEY_TIME_GROUP_LIMIT", limit)
+                rows = await fetch_snapshots_by_key(session, columns, source=TRAFFIC_SOURCE, pairs=pairs)
+                results.append(sorted((row.identity_key, serialize_utc(row.observed_at)) for row in rows))
+            assert await fetch_snapshots_by_key(session, columns, source=TRAFFIC_SOURCE, pairs=[]) == []
+            return results
+
+    results = []
+
+    async def run(factory, engine):
+        results.extend(await check(factory, engine))
+
+    _execute(test_settings, run)
+    assert results[0] == results[1]
+    assert len(results[0]) == 4
+    assert [identity for identity, _ in results[0]] == ["x-0", "x-1", "x-2", "x-3"]

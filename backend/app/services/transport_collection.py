@@ -54,7 +54,7 @@ from app.models import (
 from app.services.collection import KAC_QUOTA_SOURCE
 from app.services.schema_drift import drift_label, is_schema_drift_error
 from app.services.highway_retention import storable_range
-from app.services.traffic_current import select_snapshots_by_key
+from app.services.traffic_current import fetch_snapshots_by_key
 from app.services.traffic_statistics import (
     DATABASE_FAILURE_REASONS,  # noqa: F401 — 호환 재수출(definitions·시험이 이 모듈에서 읽는다)
     TRAFFIC_STATISTICS_ADVISORY_LOCK_KEY,  # noqa: F401 — 호환 재수출
@@ -1538,13 +1538,11 @@ class TransportCollectionService:
             # 행은 유일 키 `(source, observed_at, identity_key)`로 찾고 고친다. 분할 부모에는 id 인덱스가 없다(0056).
             existing_by_key = {
                 (row.identity_key, serialize_utc(row.observed_at)): row
-                for row in await session.execute(
-                    select_snapshots_by_key(
-                        (snapshot.identity_key, snapshot.observed_at, *value_columns),
-                        source=TRAFFIC_SOURCE,
-                        pairs=[(identity_key, observed_at) for _, _, observed_at, identity_key in batch],
-                        dialect=session.get_bind().dialect.name,
-                    )
+                for row in await fetch_snapshots_by_key(
+                    session,
+                    (snapshot.identity_key, snapshot.observed_at, *value_columns),
+                    source=TRAFFIC_SOURCE,
+                    pairs=[(identity_key, observed_at) for _, _, observed_at, identity_key in batch],
                 )
             }
             unchanged_keys: list[tuple[str, datetime]] = []
@@ -2342,6 +2340,7 @@ def _latest_incident_rows(table: Any, identities: list[str], dialect: str) -> An
     identity당 이력이 수천 행이 됐다 — 2026-12-12 운영 실측: 373 identity·70만 행, 호출당 약 7만 블록(≈550MiB)·20~34초(T5).
     SQLite(테스트)는 LATERAL이 없어 같은 의미의 window 문장을 쓴다.
     """
+    identities = list(dict.fromkeys(identities))  # 같은 identity가 두 번 와도 행은 한 번(LATERAL은 입력마다 행을 낸다).
     if dialect == "postgresql":
         keys = (
             func.unnest(bindparam("incident_identities", identities, type_=ARRAY(String)))

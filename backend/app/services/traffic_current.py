@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Select, String, and_, bindparam, case, func, or_, select, tuple_
+from sqlalchemy import DateTime, Row, Select, String, and_, any_, bindparam, case, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -36,32 +36,29 @@ _FIELDS = (
 )
 
 
-def select_snapshots_by_key(
-    columns: Sequence[Any],
-    *,
-    source: str,
-    pairs: Sequence[tuple[str, datetime]],
-    dialect: str,
-) -> Select[Any]:
-    """관측 이력에서 `(identity_key, observed_at)` 쌍(중복 없음)의 행을 고르는 문장.
+#: 쌍의 서로 다른 관측 시각이 이 수 이하면 관측 시각마다 범위 조회 하나, 넘으면 배열 `unnest` 조인 하나로 읽는다.
+#: 로컬 운영 모양 측정(T5): 시각 1개는 범위 조회가 빠르고(p50 4.1 대 5.7 ms, 버퍼 117 대 1,600), 4개는 왕복이 늘어 비슷하며
+#: (7.0 대 6.0 ms, 버퍼 207 대 1,600), 11개는 unnest가 빠르다(5.5 대 9.7 ms).
+SNAPSHOT_KEY_TIME_GROUP_LIMIT = 4
 
-    PostgreSQL에서는 쌍을 배열 두 개로 보내 `unnest`와 조인한다 — 쌍마다 유일 키 `(source, observed_at, identity_key)` 한 번
-    탐색이고, 실행 시 분할 가지치기로 그 관측 시각의 하루 분할만 읽는다. 문장 모양이 쌍 수와 무관해 준비 문장·계획을 다시 쓴다.
-    예전 `(identity_key, observed_at) IN ((…), … 400쌍)`은 400갈래 OR이라 계획만 수십~백 ms였고(합성 운영 규모 x86 97ms),
-    일반 계획은 분할(옛 legacy 포함 11개)마다 400갈래 BitmapOr를 만들었다(2026-12-12 운영 실측 호출당 0.56~1.08초, T5).
-    SQLite(테스트)는 배열이 없어 같은 의미의 tuple IN을 쓴다.
-    """
+
+def _snapshot_time_group_statement(columns: Sequence[Any], *, source: str) -> Select[Any]:
+    """관측 시각 하나 + identity 배열(`observed_at = $t AND identity_key = ANY($keys)`). 문장 텍스트는 늘 같다."""
     snapshot = HighwayTrafficSnapshot
-    if dialect != "postgresql":
-        return select(*columns).where(
-            snapshot.source == source,
-            tuple_(snapshot.identity_key, snapshot.observed_at).in_(list(pairs)),
-        )
+    return select(*columns).where(
+        snapshot.source == source,
+        snapshot.observed_at == bindparam("snapshot_key_observed_at", type_=DateTime(timezone=True)),
+        snapshot.identity_key == any_(bindparam("snapshot_key_identities", type_=ARRAY(String))),
+    )
+
+
+def _snapshot_unnest_statement(columns: Sequence[Any], *, source: str) -> Select[Any]:
+    """쌍 배열 두 개를 `unnest`해 조인(쌍마다 유일 키 한 번 탐색). 문장 텍스트는 늘 같다."""
+    snapshot = HighwayTrafficSnapshot
     keys = (
         func.unnest(
-            bindparam("snapshot_key_identities", [identity for identity, _ in pairs], type_=ARRAY(String)),
-            bindparam("snapshot_key_observed_ats", [observed_at for _, observed_at in pairs],
-                      type_=ARRAY(DateTime(timezone=True))),
+            bindparam("snapshot_key_identities", type_=ARRAY(String)),
+            bindparam("snapshot_key_observed_ats", type_=ARRAY(DateTime(timezone=True))),
         )
         .table_valued("identity_key", "observed_at")
         .render_derived(name="snapshot_keys")
@@ -72,6 +69,52 @@ def select_snapshots_by_key(
         .join(keys, and_(snapshot.identity_key == keys.c.identity_key, snapshot.observed_at == keys.c.observed_at))
         .where(snapshot.source == source)
     )
+
+
+async def fetch_snapshots_by_key(
+    session: AsyncSession,
+    columns: Sequence[Any],
+    *,
+    source: str,
+    pairs: Iterable[tuple[str, datetime]],
+) -> list[Row[Any]]:
+    """관측 이력에서 `(identity_key, observed_at)` 쌍의 행을 읽는다(같은 쌍이 여러 번 와도 행은 한 번).
+
+    예전 `(identity_key, observed_at) IN ((…), … 400쌍)`은 400갈래 OR이라 계획만 수십 ms였고(운영 60~90 ms), 일반 계획은
+    분할(legacy 포함 11개)마다 400갈래 BitmapOr를 만들었다(운영 6번째 실행 계획 생성 약 2.6초, T5). PostgreSQL에서는
+    문장 텍스트가 쌍 수와 무관한 두 모양 중 하나를 쓴다.
+
+    * 서로 다른 관측 시각이 `SNAPSHOT_KEY_TIME_GROUP_LIMIT` 이하(보통 1 — 운영 current 8,356행의 관측 시각이 하나)면
+      관측 시각마다 `source = $s AND observed_at = $t AND identity_key = ANY($keys)` 하나. 하루 분할의 유일 키에서 한 범위만
+      훑는다(쌍마다 따로 내려가지 않는다).
+    * 그보다 많으면 쌍 배열 `unnest` 조인 하나(쌍마다 유일 키 한 번, 실행 시 분할 가지치기).
+
+    SQLite(테스트)는 배열이 없어 같은 의미의 tuple IN을 쓴다.
+    """
+    unique = list(dict.fromkeys(pairs))
+    if not unique:
+        return []
+    snapshot = HighwayTrafficSnapshot
+    if session.get_bind().dialect.name != "postgresql":
+        return list(await session.execute(select(*columns).where(
+            snapshot.source == source,
+            tuple_(snapshot.identity_key, snapshot.observed_at).in_(unique),
+        )))
+    groups: dict[datetime, list[str]] = {}
+    for identity, observed_at in unique:
+        groups.setdefault(observed_at, []).append(identity)
+    if len(groups) > SNAPSHOT_KEY_TIME_GROUP_LIMIT:
+        return list(await session.execute(_snapshot_unnest_statement(columns, source=source), {
+            "snapshot_key_identities": [identity for identity, _ in unique],
+            "snapshot_key_observed_ats": [observed_at for _, observed_at in unique],
+        }))
+    statement = _snapshot_time_group_statement(columns, source=source)
+    rows: list[Row[Any]] = []
+    for observed_at, identities in groups.items():
+        rows.extend(await session.execute(statement, {
+            "snapshot_key_observed_at": observed_at, "snapshot_key_identities": identities,
+        }))
+    return rows
 
 
 async def update_traffic_current(
@@ -198,24 +241,19 @@ async def update_traffic_current(
     )
     for offset in range(0, len(stale), BATCH_SIZE):
         selected = stale[offset : offset + BATCH_SIZE]
-        rows = (
-            (
-                await session.execute(
-                    select_snapshots_by_key(
-                        (
-                            HighwayTrafficSnapshot.id.label("snapshot_id"),
-                            HighwayTrafficSnapshot.identity_key,
-                            *(getattr(HighwayTrafficSnapshot, field) for field in _FIELDS),
-                        ),
-                        source=source,
-                        pairs=selected,
-                        dialect=dialect,
-                    )
-                )
+        rows = [
+            row._mapping
+            for row in await fetch_snapshots_by_key(
+                session,
+                (
+                    HighwayTrafficSnapshot.id.label("snapshot_id"),
+                    HighwayTrafficSnapshot.identity_key,
+                    *(getattr(HighwayTrafficSnapshot, field) for field in _FIELDS),
+                ),
+                source=source,
+                pairs=selected,
             )
-            .mappings()
-            .all()
-        )
+        ]
         if len(rows) != len(selected):
             raise ValueError("이번 수집의 실제 저장 point를 모두 찾을 수 없습니다")
         await session.execute(
