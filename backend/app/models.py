@@ -379,7 +379,7 @@ class HighwayIncidentSnapshot(Base):
 
 
 class HighwayIncident(Base):
-    """돌발 사건 하나(identity)당 한 행 — 최신 상태 행과 처음·마지막 확인 시각(ADR-020, 0064).
+    """돌발 사건 하나(identity)당 한 행 — 최신 상태 행과 처음·마지막 확인 시각(ADR-020, 0066).
 
     수집마다 응답에 다시 나온 사건은 이 좁은 행의 `last_seen_at`만 갱신한다. 활성 집합(service export)·지도 24시간 창·
     통계는 이 표에서 사건을 고르고 `latest_snapshot_id`로 최신 상태 행을 붙인다. 보존 정리가 마지막 확인이 보존 기간보다
@@ -390,7 +390,7 @@ class HighwayIncident(Base):
     __table_args__ = (
         # 활성 집합·지도 24시간 창·지도 캐시 경계·통계가 이 열로 고른다. 이 인덱스 때문에 재관측 갱신은 HOT이 아니다 —
         # 인덱스 없이 HOT으로 두면 하루 WAL이 약 4.8 MB 더 적지만(재생 실측 9.9 → 5.1 MB) 그 조회들이 사건 행 표 전체
-        # (60일치 약 7만 행)를 순차로 읽어 지도 요청마다 수~십수 ms가 늘었다(0064 측정).
+        # (60일치 약 7만 행)를 순차로 읽어 지도 요청마다 수~십수 ms가 늘었다(돌발 이관 초안 측정).
         Index("ix_highway_incidents_last_seen_at", "last_seen_at"),
     )
 

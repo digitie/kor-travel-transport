@@ -33,8 +33,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0064_highway_incident_identity"
-down_revision = "0063_parking_series_from_slots"
+revision = "0066_highway_incident_identity"
+down_revision = "0065_ops_console_bridge"
 branch_labels = None
 depends_on = None
 

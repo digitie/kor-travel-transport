@@ -102,7 +102,7 @@ def pg():
         async with engine.begin() as c:
             assert await c.scalar(sa.text("SELECT current_schema()")) == schema
             # 0043에 없던 0044 인덱스를 제외하고 현행 읽기에 필요한 사건 행도 준비한다.
-            # 돌발 covering index는 0064에서 제거되어 현행 모델에 이미 없다.
+            # 돌발 covering index는 0066에서 제거되어 현행 모델에 이미 없다.
             await c.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[
                 FuelStation.__table__, HighwayIncidentSnapshot.__table__, HighwayIncident.__table__,
             ], checkfirst=False))

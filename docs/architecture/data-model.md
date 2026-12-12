@@ -466,7 +466,7 @@ Alembic migration이 PostgreSQL 인덱스를 생성한다. SQLite 테스트에�
 - `highway_traffic_snapshots (observed_at, route_no, direction)`·`(route_no, observed_at, direction)` INCLUDE (speed, free_flow_speed).
   `(route_no, observed_at)`·`(conzone_id, observed_at)`는 0053에서 지웠다(운영 사용 0회, 시간 우선이 아닌 키가 5분 묶음 INSERT의 WAL을 키움).
 - `highway_incident_snapshots (route_no, observed_at)`·`(observed_at, route_no)`는 이력 읽기, `(collected_at)`은 보존 정리에 쓴다.
-  0064는 옛 현재 집합용 `(source, collected_at)`·`(collected_at) INCLUDE (...)`를 제거한다.
+  0066은 옛 현재 집합용 `(source, collected_at)`·`(collected_at) INCLUDE (...)`를 제거한다.
 - `highway_incidents (last_seen_at)`은 활성 집합·지도·통계에 쓴다.
 - `fuel_stations (sido_value, sigungu_value)` 및 `last_seen_at`
 - `fuel_price_snapshots (fuel_station_id, observed_at)`과 통계 부분 인덱스(`(product_code, observed_at)` 등 쓰기 전용 넷은 0059에서 지웠다)
@@ -573,7 +573,7 @@ trigger를 되살린다). 다른 입력 표는 0045 그대로다.
 fuel_stations의 (last_seen_at DESC,id DESC)는 최신 시각 동률의 ID 정렬까지 지원한다.
 highway_incident_snapshots의 collected_at INCLUDE(id,source,identity_key,observed_at)는
 최근24시간의 최신 winner 후보를 payload heap 없이 읽을 수 있게 한다. visibility map에 따라
-heap fetch가 필요할 수 있었다. ADR-020의 사건 행 도입(0064)으로 돌발 covering index는 제거한다.
+heap fetch가 필요할 수 있었다. ADR-020의 사건 행 도입(0066)으로 돌발 covering index는 제거한다.
 최신 상태를 선택한 뒤 위치를 거르는 순서는 유지한다.
 0044는 일반 transactional index2개만 생성/삭제하며 PG lock2초·각 statement120초를 적용한다.
 부모 SDK pause/drain 뒤 적용할 후보이며 운영 반영은 미실행이다.

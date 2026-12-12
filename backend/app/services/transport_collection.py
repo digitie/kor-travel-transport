@@ -2347,7 +2347,7 @@ def _incident_identity(item: Incident) -> str:
     동안 바뀌는 상태다(예: 안개 구간 `다부터널(125K)-의성(157K)` → `…-남안동(179K)`). 이 계산은 라이브러리가 해석해 준
     `Incident` 필드만 조합한다(원천 키 해석은 python-krex-api 몫, ADR-004).
 
-    발생 일시나 노선이 없으면 옛 대체 키(발생 일시·노선·지점·문구의 sha256)를 쓴다. 0064 migration의 SQL 식과 같아야 한다.
+    발생 일시나 노선이 없으면 옛 대체 키(발생 일시·노선·지점·문구의 sha256)를 쓴다. 0066 migration의 SQL 식과 같아야 한다.
     """
     if item.occurred_date and item.occurred_time and item.route_no:
         return (f"acc:{item.occurred_date} {item.occurred_time}|{item.route_no}|{item.direction or ''}"

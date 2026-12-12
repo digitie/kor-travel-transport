@@ -512,14 +512,14 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
 **병합·배포 전 확인.** 합의한 순서는 [Console 원장 #380](https://github.com/digitie/kor-travel-transport/pull/380) 0064 →
 [Console 브리지 #381](https://github.com/digitie/kor-travel-transport/pull/381) 0065 →
 [돌발 이관 #383](https://github.com/digitie/kor-travel-transport/pull/383) 0066이다.
-현재 #383 초안의 `0064_highway_incident_identity`는 #381이 병합된 뒤 0066으로 연결하며
-revision 파일·`down_revision`·애플리케이션 기대 head를 함께 갱신한다.
-합친 소스에서 `alembic heads` 하나와 직전 실제 배포 revision부터의 upgrade 및 `alembic check`를 확인한다.
+`0066_highway_incident_identity`의 직전 revision은 `0065_ops_console_bridge`다.
+#381 병합 후 검토한 통합 소스에서 `alembic heads` 하나와 직전 실제 배포 revision부터의 upgrade 및
+`alembic check`를 확인한다.
 
 ### 승인된 배포 창
 
 1. 사전 복원본에서 원본 행 수, 최종 성공 수집 시각과 활성 사건 집합, 여유 디스크, 예상 시간을 기록한다.
-   활성 집합 비교에는 0064의 `IDENTITY_SQL`을 사용해 배포 전 마지막 성공 수집의 상태 행을 새 키로 투영한다.
+   활성 집합 비교에는 0066의 `IDENTITY_SQL`을 사용해 배포 전 마지막 성공 수집의 상태 행을 새 키로 투영한다.
    백업을 검증하고 첫 새 수집 전까지 이관 후 집합을 대조할 수 있게 준비한다.
 2. Transport instigator를 pause하고 run·worker를 drain한다. 별도 API·지름길·스케줄에서 돌발을 쓸
    수 있는 writer까지 차단하고 이관 커밋 및 호환 이미지 교체가 끝날 때까지 멈춘다. 이관은 읽기로

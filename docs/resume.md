@@ -1,3 +1,15 @@
+## 2026-12-12 공용 운영 콘솔 채택 PR①(OPS-CONSOLE-ADOPT, 진행 중)
+
+`claude/ops-console-ledger`: Common py dev8 `[ops]` 핀, migration `0064_ops_console`(원장·저장 표, 얼린 DDL), 요청 ID·요청 로그·system 로그·
+호출 로그(httpx 기본 transport 훅)·보존 loop. #381 스택은 `{ops}/live`·capabilities·Dagster 브리지·실패 서명·Telegram을 준비한다.
+다음은 PR③ `{ops}` REST·동작과 수집 상태 이벤트다. 이후 BFF ticket·관리 UI·Next `/api/dagster/*` 퇴역과 라이브 E2E를
+진행한다(Common py dev9·UI 0.2.11 발행 뒤 UI 재핀). 근거는 [journal 2026-12-12](journal.md).
+호출 로그는 본문 수신 시간과 부분 읽기 실패를 기록하며, 요청 로그와 500 운영 로그는 같은 요청 ID를 쓴다.
+
+## 2026-12-12 Common py 0.1.0.dev8·UI 0.2.10 핀
+
+`claude/common-ui-0.2.10-dev8`: guard·정책 checkout ref를 Common #119 릴리스 기록 `02d08af`로, 두 frontend의 vendored UI 0.2.10·Tokens 0.1.11, backend 핀을 py 0.1.0.dev8(`060ee844`)로 옮겼다. 화면 코드 변경 없음. 배포는 frontend·admin-web·backend 이미지 재빌드(다음 정기 배포에 함께). [journal 2026-12-12](journal.md).
+
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
 
 `claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +
@@ -6,9 +18,9 @@
 
 ## 2026-12-12 돌발 사건 identity(INCIDENT-IDENTITY-SERIESNM) — Draft PR #383
 
-사건 행·상태 이력 이관 후보 `0064_highway_incident_identity`의 시험과 계약 문서를 갱신했다. Map의 활성
-export 파서는 Transport ID를 읽지 않으며 자체 자연키를 계산한다. 다음은 부모가 Console #380과 0064 순서를
-결정한 뒤 합친 계보에서 CI·리뷰·복원본 이관을 검증하는 일이다. 운영 이관은 writer quiesce·drain과 활성
+사건 행·상태 이력 이관 `0066_highway_incident_identity`를 Console 원장 0064와 브리지 0065 뒤에 연결했다.
+Map의 활성 export 파서는 Transport ID를 읽지 않으며 자체 자연키를 계산한다. #381 병합 뒤 최종 계보에서
+CI·리뷰·복원본 이관을 검증한다. 운영 이관은 writer quiesce·drain과 활성
 집합 대조가 필요하다. 자세한 제약은 [런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
 
 ## 2026-12-12 HTTP healthcheck curl exec(H1 1단계)

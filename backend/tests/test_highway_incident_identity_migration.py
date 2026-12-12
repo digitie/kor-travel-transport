@@ -1,4 +1,4 @@
-"""0064의 PostgreSQL 데이터 이관과 Python identity 식을 검증한다."""
+"""0066의 PostgreSQL 데이터 이관과 Python identity 식을 검증한다."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,7 +15,7 @@ from app.models import HighwayIncident, HighwayIncidentSnapshot
 from app.services.highway_incidents import current_incidents
 from app.services.transport_collection import INCIDENT_SOURCE, _incident_identity
 
-REVISION = "0064_highway_incident_identity"
+REVISION = "0066_highway_incident_identity"
 IDENTITY_FIELDS = (
     "occurred_date", "occurred_time", "route_no", "direction", "incident_type_code", "point_name", "message",
 )
@@ -57,7 +57,7 @@ def test_incident_identity_matches_postgres(client, changes):
 def test_migration_coalesces_legacy_rows_and_preserves_ids_and_latest_seen(client):
     engine = client.app.state.engine
     if engine.dialect.name != "postgresql":
-        pytest.skip("PostgreSQL 0064 이관 검증")
+        pytest.skip("PostgreSQL 0066 이관 검증")
     base = datetime(2026, 12, 12, tzinfo=UTC)
     migration = _migration()
     snapshots = HighwayIncidentSnapshot.__table__

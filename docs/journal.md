@@ -1,3 +1,59 @@
+## 2026-12-12 — 공용 운영 콘솔 PR② 실시간 채널과 Dagster 브리지(OPS-CONSOLE-ADOPT, #381)
+
+- `/v1/ops/capabilities`와 polling은 관리 BFF 토큰으로 보호한다. 공개 gateway는 정확히 `GET /v1/ops/live`의
+  WebSocket 업그레이드만 전달한다. Origin 허용 목록과 관리 BFF가 내는 30초 1회용 ticket이 필요하다.
+  BFF 발급기 전에는 비밀과 origin을 비워 둔다. 운영 활성화 전에 HAProxy tunnel timeout 60초 이상을 확인한다.
+- Common dev8에서 hello의 `ledger_id`를 연결마다 기억한다. 원장이 바뀌면 해당 연결만 4000 `ledger_changed`로 닫는다.
+  capabilities의 cursor와 ledger ID는 같은 DB snapshot에서 읽는다. 관리자 DB 복원 뒤에는 원장 식별자를 새로 발급하고
+  `pg_restore --no-acl`에서 빠진 PUBLIC 권한 제한을 복구한다. 외부 복원 경로에서는 트래픽 재개 전에 같은 처리가 필요하다.
+- `0065_ops_console_bridge` 표를 사용한다. 별도 NullPool 연결로 leader를 선출하고 Transport 코드 위치의 명명된 GraphQL
+  operation만 쓴다. run 요약, 실패 서명, Telegram 재시도 상태를 기록한다. 예외 원문은 실패 서명 표에 남기지 않는다.
+  기존 실패 경보와 조정할 때까지 `OPS_BRIDGE_ENABLED`는 기본 false다.
+- `0064_ops_console`과 `0065_ops_console_bridge`는 이 스택에서 유지한다. #383 돌발 이관은 두 PR과 merge 순서를 조정해
+  단일 Alembic head를 만든 뒤 합친다. BFF 발급과 UI의 배포 조건은 Common py dev9·UI 0.2.11 발행이다.
+
+## 2026-12-12 — 공용 운영 콘솔 채택 PR① 데이터 평면(OPS-CONSOLE-ADOPT, `claude/ops-console-ledger`)
+
+kor-travel-common 운영 콘솔(설계 `docs/architecture/ops-console.md` §5.7·§9·§10·§11·§13.1 1·2·9·10·13, ADR-022·023) transport 채택 첫 PR.
+선례는 geo #669·#670, concierge #299.
+
+- **Common 핀** dev7(`088fa94`) → py 0.1.0.dev8(`060ee844`, Common #116) + `ops` extra. Python 정책 ref → `02d08af8`(dev8 발행 기록).
+- **migration `0064_ops_console`**: `ops_console` 스키마에 원장(`ops_event`·pending·txmark·watermark·seq `CACHE 1`·`emit_event`)·ticket claim·
+  브리지 상태·`ops_action`·`ops_log`·`ops_request_log`·`ops_call_log`. common 생성기 출력을 **파일 안에 얼렸다**(핀이 올라가도 적용된
+  revision의 뜻이 안 바뀐다 — geo 리뷰 교훈). 시험이 핀한 생성기 출력과 대조한다(다르면 새 revision). advisory 키 `(0x4B545452 'KTTR', 1|2)`.
+- **DB 역할 하나(알려진 공백)**: `kor_travel_transport_app` = 소유자 = runtime이라 §5.7 "runtime은 `emit_event` EXECUTE만"은 권한으로
+  강제되지 않는다. 원장 직접 쓰기·`SET CONSTRAINTS ALL` 금지는 grep 시험(`test_ops_console.py`)으로 지킨다. 역할 분리는 Manager db-init 결정.
+- **`app/core/ops_console.py`**: 요청 ID(common `RequestIdMiddleware`, `ServerErrorMiddleware` 바깥 — 500에도 헤더; 수신 값은 관리자 토큰이 맞는
+  요청만 믿음), 요청 로그(common 규칙 + 응답 없이 끝난 요청 499), system 로그(`OpsLogHandler` root·`uvicorn.error`, WARNING 이상, 원천 키·SQL bind 값
+  backstop 가림, root에 handler가 없으면 stderr handler를 명시해 docker logs 유지), 호출 로그, 보존 loop(1시간, 원장 24시간·로그 14일·요청 7일·
+  호출 30일·동작 400일 완료 행만, 표마다 격리). 기록은 업무 pool이 아닌 전용 작은 engine(1+1, 문장 30초·잠금 2초).
+- **호출 로그 배선**: httpx를 쓰는 provider 라이브러리가 httpx client를 각자 만들고 주입 방식이 달라(ADR-004) 프로세스의 httpx 기본 transport
+  (`AsyncHTTPTransport`·`HTTPTransport`) 한 곳에 훅을 걸었다. 기록 sink가 열린 동안(API lifespan, Dagster op의 `_run_with_session` 구간)만
+  기록하고 그 밖(daemon·sensor·CLI)은 원래 함수 그대로다. target은 host(`data.go.kr`·`kric`·`krex`·`opinet`·`krairport`…), `operation`은 경로.
+  Dagster op는 `run_id`·`step_key`(`OpExecutionContext.get()`)를 단다. 브라우저 수집(OpiNet 브라우저·VADAHub·ITS 공개 지도, Playwright)과
+  주소 갱신 job(`app/dagster/address_refresh.py`, `_run_with_session` 밖)은 기록되지 않는다(후속).
+  본문을 읽고 닫을 때 실제 수신 바이트와 경과 시간을 한 번 기록한다. KRIC 파일 본문에서 타임아웃이 나면 이미 받은 바이트와
+  예외 형식을 기록하고 성공 상태는 남기지 않는다.
+- 처리되지 않은 500은 요청 context 안에서 예외 형식만 운영 로그에 남긴다. 500 응답과 요청 로그, 운영 로그의 요청 ID가 일치한다.
+  응답 없는 종료(499)와 응답을 시작한 뒤 난 예외(500)는 공개 요청 표본률과 무관하게 기록한다.
+- `OPS_LOG_LEVEL=INFO`는 logger가 이미 만든 INFO 레코드에 적용된다. root logger 수준이 WARNING이면 별도 logger 설정이 필요하다.
+- **`raw_api_responses`**: 원천 응답 본문 보관으로 그대로 둔다. 호출 기록은 `run_id`(= `collection_runs.orchestrator_run_id`)와 시각으로 그 run의
+  영수증을 참조한다(`raw_response_scope`·`raw_responses_for_call`, FK 없음 — 호출 로그는 손실 허용·30일).
+- 새 설정: `OPS_TELEMETRY_ENABLED`(false, 검증 후 명시적으로 켬)·`OPS_LOG_LEVEL`(WARNING)·`OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·
+  `OPS_PURGE_INTERVAL_SECONDS`(3600). 시험 기본 설정은 꺼 둔다(`conftest.py`).
+
+## 2026-12-12 — Common 핀 py 0.1.0.dev8·UI 0.2.10·Tokens 0.1.11(`claude/common-ui-0.2.10-dev8`)
+
+- Common이 py 0.1.0.dev8(`060ee844b6e57db68b17a32344201e41b9316315`, PR116 병합)과 같은 소스 main pack으로 ui 0.2.10·tokens 0.1.11·toast 0.1.10 catalog를 동결했다(Common #119, 기록 병합 커밋 `02d08af847a4994e7a9e76f5c66b8dc7ecc2e871`). healthcheck 작업 동안 0.2.10이 미발행이라 guard ref를 dev6 기록 `e6f3d50f`에 두었던 것을 정리한다.
+- `ci.yml`·`common-frontend-policy.yml`의 frontend-consumer-guard 호출·`common-ref`, fuel MCP UI의 `.common-ui-policy`, backend의 `.common-python-policy` checkout을 모두 `02d08af`로 옮겼다(Python 정책 checkout은 dev7 핀이 등록된 `d564519c`였다 — dev8 핀은 `02d08af`의 versions.json에 등록돼 있다).
+- 공개·관리 frontend: vendored `@kor-travel/ui` 0.2.9 → 0.2.10, `@kor-travel/tokens` 0.1.10 → 0.1.11. tarball은 Common main artifact 16603492602(ZIP sha256 `852da6a7…`)에서 받아 SHA256SUMS·SRI를 Common 기록과 대조했다. lock은 version·resolved·integrity와 tokens peer(관리 frontend는 `@kor-travel/parking-ui` 의존 버전도)만 바꿨다 — 0.2.10의 dependencies는 0.2.9와 같고 peer tokens만 0.1.11이다. toast는 쓰지 않아 vendoring하지 않고 `common-artifacts.json`은 Common catalog를 그대로 옮겼다. `frontend/src/package.json`(parking-ui) 버전도 맞췄다.
+- backend 핀 `088fa94`(dev7) → `060ee844`(dev8), `uv lock`은 kor-travel-common 한 줄만 바뀌었다. dev8은 운영 콘솔 P0b(공개 API 추가만)라 transport 런타임 동작은 그대로다.
+
+## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
+
+소유자 결정으로 transport 운영 콘솔 채택을 Claude에서 Codex로 넘겼다. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md):
+draft #380(데이터 평면, 리뷰 반영 뒤 시험 3건 실패 남음)·#381(live·브리지 WIP), §13.1 대응 남은 일, 핀·env, 반복 리뷰 지적, 배포 노트.
+
 ## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
 
 - kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `backend/uv.lock` 재생성.
