@@ -109,6 +109,15 @@ def _location_in_admin_scope() -> str:
     return match.group(1)
 
 
+_HEARTBEAT_WRAPPER = [
+    "python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat",
+    "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--",
+]
+_HEARTBEAT_TEST = ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]
+
+
 def _violations(compose: dict[str, Any]) -> list[str]:
     """합류 계약과 compose의 차이. 빈 목록이면 일치."""
 
@@ -132,13 +141,12 @@ def _violations(compose: dict[str, Any]) -> list[str]:
     if not port.isdigit():
         violations.append(f"(a) `-p {port}`는 literal 포트여야 한다 — 공용 workspace가 그 값을 싣는다")
     probe = [str(word) for word in ((code.get("healthcheck") or {}).get("test") or [])]
-    if not probe or probe[-1] != port:
-        violations.append(f"(a) healthcheck가 `-p {port}`와 다른 포트를 부른다: {probe[-1:]}")
-    # 공용 probe — Manager `x-dagster-code-server-probe` 원문(이 파일의 같은 이름 anchor)을 exec 형식으로. 원문이 Manager와
-    # 같은지는 Manager 전환 스크립트가 렌더끼리 대조한다(저장소 사이에 SHA를 박지 않는다).
-    anchor = str(compose.get("x-dagster-code-server-probe") or "")
-    if not anchor or probe[:4] != ["CMD", "python", "-I", "-c"] or len(probe) != 6 or probe[4] != anchor:
-        violations.append("(a) healthcheck가 공용 probe(`x-dagster-code-server-probe`, exec 형식)가 아니다")
+    # 공용 probe(H1) — Common heartbeat 래퍼가 같은 프로세스에서 code-server를 실행하며 Manager 공용 probe와 같은 판정
+    # (`kortravelcommon.dagster_heartbeat:code_server_probe`)으로 파일을 갱신하고, healthcheck은 파일 신선도만 본다.
+    # 포트는 래퍼가 `--` 뒤 명령행(`-p`)에서 읽으므로 따로 맞출 값이 없다.
+    command = [str(word) for word in (code.get("command") or [])]
+    if command[: len(_HEARTBEAT_WRAPPER)] != _HEARTBEAT_WRAPPER or probe != _HEARTBEAT_TEST:
+        violations.append("(a) healthcheck가 공용 probe(Common heartbeat 래퍼 + 파일 신선도, exec 형식)가 아니다")
     if code.get("init") is not True:
         violations.append("(a) code-server에 `init: true`가 없다")
     location = _flag(argv, "--location-name", "-l")
@@ -195,8 +203,9 @@ def _mutate(compose: dict[str, Any], step: str) -> None:
     services = compose["services"]
     code = services["dagster-code-server"]
     command = code["command"]
+    wrapper = len(_HEARTBEAT_WRAPPER)
     if step == "command":
-        code["command"] = ["dagster", "api", "grpc", *command[3:]]
+        code["command"] = [*command[:wrapper], "dagster", "api", "grpc", *command[wrapper + 3:]]
     elif step == "host":
         command[command.index("-h") + 1] = "0.0.0.0"
     elif step == "port":
@@ -217,9 +226,11 @@ def _mutate(compose: dict[str, Any], step: str) -> None:
     elif step == "depends":
         code["depends_on"]["dagster-migrate"] = {"condition": "service_completed_successfully"}
     elif step == "probe":
-        code["healthcheck"]["test"][4] = "import sys; sys.exit(0)"
+        code["healthcheck"]["test"][2] = "/tmp/other"
     elif step == "shell-probe":
-        code["healthcheck"]["test"] = ["CMD-SHELL", "python -I -c x 14005"]
+        code["healthcheck"]["test"] = ["CMD-SHELL", "find /tmp/kt-heartbeat -mmin -2"]
+    elif step == "unwrapped":
+        code["command"] = command[wrapper:]
     elif step == "heartbeat":
         code["environment"].pop("DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS")
     elif step == "init":
@@ -246,6 +257,7 @@ def _mutate(compose: dict[str, Any], step: str) -> None:
         ("old-port", "옛 Dagster 포트를 부른다"),
         ("probe", "공용 probe"),
         ("shell-probe", "공용 probe"),
+        ("unwrapped", "공용 probe"),
         ("heartbeat", "HEARTBEAT_TTL_SECONDS"),
         ("init", "`init: true`가 없다"),
     ],

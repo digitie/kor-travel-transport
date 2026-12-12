@@ -16,6 +16,14 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   남는다 — 지금 시각 묶음이 관측마다 바뀐다), 공개 `/v1/dashboard/analytics` p95가 배포 전과 같은 범위, 칸 표 읽기 문장 평균.
   [journal](journal.md) 2026-12-12. 남은 것(선택): 요일×시간 payload(행당 JSONB 3.5 KB)도 1시간 묶음 표에서 읽을 때 만들 수 있으나 창 앞 1시간
   미만 원본 조각을 읽는 시점 일관성이 필요하다.
+- [ ] **HIGHWAY-HOTSPOT-T5-VERIFY / P1 / 배포 담당** — T5(`claude/t5-highway-db-hotspots`, 스키마 변경 없음) 배포 뒤 하루: `pg_stat_statements`에서
+  돌발 최근 행 문장(`unnest … JOIN LATERAL … highway_incident_snapshots`) 평균이 수 ms·읽기 블록 ≈0(이전 20~34초), 교통 이력 쌍 문장(`observed_at = $2 AND identity_key = ANY ($3::VARCHAR[])`,
+  드물게 `JOIN unnest(…)`) 평균·계획 시간(이전 0.56~1.08초, 6번째 실행 일반 계획 생성 약 2.6초). 당일 분할 통계가 지금 시각을 몰라 묶음 문장이
+  `(observed_at, route_no, direction)` 인덱스를 고른다(버퍼 253) — 유일 키보다 나쁘면 당일 분할 analyze 주기를 본다, transport DB 시간 비중. [journal](journal.md) 2026-12-12.
+- [ ] **INCIDENT-IDENTITY-SERIESNM / P1 / Transport·Map** — 돌발 identity `series:{seriesNM}`은 사건 식별자가 아니다(KREX 응답 안 순번 — 운영 표본에서
+  같은 `series:113`에 매 주기 다른 사건). 매 주기 상태 "변경"으로 새 이력 행이 쌓인다(70.9만 행·373 identity, 하루 약 1만 행 + 재관측 UPDATE). 읽기
+  비용은 T5가 막았지만 이력·지도 TTL·export 활성 집합의 사건 연속성이 틀린다. 안정 키(예: 발생 일시·노선·방향·지점) 선택과 기존 이력 처리를
+  python-krex-api 응답 필드 확인과 함께 정한다(ADR-004 — 원천 필드 해석은 라이브러리 몫). [journal](journal.md) 2026-12-12.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:
@@ -128,6 +136,14 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 다른 저장소·Common·Manager 의존
 
+- [ ] **H1-HEARTBEAT-REPIN / P1 / Transport·Common** — code server healthcheck heartbeat 전환 PR(`claude/h1-code-server-heartbeat`)을
+  Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 재핀 완료 — 병합·배포. 배포 뒤 odroid `docker inspect` Health 로그가 `find` 한 줄인지, `/tmp/kt-heartbeat`
+  mtime이 30초 간격으로 움직이는지, 컨테이너 로그에 `heartbeat: serving path healthy`가 있는지 본다.
+
+- [ ] **H1-HEARTBEAT / P1 / Transport·Common** — Dagster code server healthcheck(90초마다 Python + grpc import, 고아 run 정리 포함)을
+  heartbeat 파일 방식으로: 프로세스가 자기 gRPC serving 경로를 주기적으로 점검해 파일을 갱신하고 Docker는 `find -mmin`으로 신선도만 본다.
+  Common 새 Python 릴리스(heartbeat 모듈) 병합 커밋을 핀한 뒤. HTTP 점검 curl 전환(1단계)은 [journal](journal.md) 2026-12-12.
+  → 구현은 2단계 PR(`claude/h1-code-server-heartbeat`, Common py-v0.1.0.dev7 핀) — 아래 H1-HEARTBEAT-REPIN 항목.
 - [ ] **FUEL-STATIONS-EXPORT-SLOW / P2 / Map** — `/service/exports/fuel-stations`가 `slow_request` 342건 중 285건(11-28 09:44~11-29 23:25 UTC:
   최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건). 같은 경로 전체 n=342 중앙 2.74·SQL 0.86·CPU 0.78초. 매시 1건 + 하루 약
   8번 24쪽 연속(쪽당 500행 약 1.7MB, `raw` 포함, 한 차례 약 1분) — 배치 소비, 소비자가 Map이라는 것은 추정. 휴게소·사고 export는 중앙 0.5초.
@@ -142,7 +158,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   ① HAProxy `transport-api.`·`fuel-api.`의 `option forwardfor`·XFF 제거·`send-proxy`, ② gateway peer가 `192.168.1.1`·`127.0.0.1`뿐인지,
   ③ XFF 없는 `192.168.1.1` 트래픽 없음. 셋 다 맞으면 places location 안에만 `real_ip`+IP별 `limit_conn`(server 단위 금지 — `/mcp`·
   export allow-list가 깨진다). 명령·주의는 [보관본](audits/2026-11-30-tasks-ledger-archive.md) MAP-CALL-FOLLOWUPS, [journal](journal.md) 2026-11-25.
-- [ ] **OPS-CONSOLE-ADOPT / P2 / 다른 에이전트(나중)** — 공용 운영 콘솔 채택. common P0·Map/PinVi P1 뒤. common `docs/architecture/ops-console.md` §13.1 앱 채택 체크리스트 15항(common py `ops` extra 핀, 원장·로그 표 migration과 runtime `emit_event` EXECUTE만·CI `SET CONSTRAINTS ALL` grep, `{ops}`·capabilities, ticket·`Origin` 허용 목록, API origin WS 직결, 명명 operation 레지스트리, `emit_event` 생산 지점, Dagster tag·`application_name`, `calllog.instrument`, `RequestIdMiddleware`·`OpsLogHandler`, Manager `ops_monitor` 함수(외부 선행), 공용 Telegram 비밀, `purge_older_than`, 공용 화면, 라이브 e2e)을 끝낸다.
+- [ ] **OPS-CONSOLE-ADOPT / P2 / Codex(2026-12-12 Claude에서 인계)** — 공용 운영 콘솔 채택. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md), draft #380(데이터 평면)·#381(live WIP). common `docs/architecture/ops-console.md` §13.1 앱 채택 체크리스트 15항(common py `ops` extra 핀, 원장·로그 표 migration과 runtime `emit_event` EXECUTE만·CI `SET CONSTRAINTS ALL` grep, `{ops}`·capabilities, ticket·`Origin` 허용 목록, API origin WS 직결, 명명 operation 레지스트리, `emit_event` 생산 지점, Dagster tag·`application_name`, `calllog.instrument`, `RequestIdMiddleware`·`OpsLogHandler`, Manager `ops_monitor` 함수(외부 선행), 공용 Telegram 비밀, `purge_older_than`, 공용 화면, 라이브 e2e)을 끝낸다.
   transport 고유: Next `/api/dagster/{graphql,console}` 프록시 삭제(weather와 중복된 dagster-console), stdout 감사 → `ops_action`, `raw_api_responses`를
   호출 로그 원천으로 쓰지 않고 `ops_call_log`가 참조만. 요약 [transport-admin.md](architecture/transport-admin.md#공용-운영-콘솔-채택-kor-travel-common-ops-console-2026-12-12).
 - [ ] **COMMON-PLAN-20261117 / P2 / Common** — kor-travel-common 공통화 계획(`docs/plan/commonization-plan-2026-11-17.md`)

@@ -4,6 +4,28 @@ compose 세 파일의 `memswap_limit`을 `mem_limit + 1m`으로(systemd cgroup d
 결정 11 정정. odroid admin web·gateway는 호스트 admin compose가 메모리 줄을 지운 사본이라 한도가 없다(journal 2026-12-12) — 다음 한 작업: PR 병합 →
 호스트 compose 동기·admin 그룹 재생성(tasks MEMSWAP-HOST-SYNC).
 
+## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
+
+`claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +
+`find -mmin` 신선도 점검으로 바꿨다(판정 규칙 같음). Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 고정했다(policy ref는 dev7 릴리스 기록).
+배포는 backend 이미지 재빌드 + code server 재생성(`transport.override.yml` 함께). 근거는 [journal 2026-12-12](journal.md).
+
+## 2026-12-12 HTTP healthcheck curl exec(H1 1단계)
+
+`claude/h1-http-probes`: backend·frontend·admin-web·fuel-web·gateway healthcheck이 점검마다 Python/Node를 띄우던 것을 같은 curl argv(exec)로
+바꿨다(판정 같음, UI runner 이미지 +5.4MB). 근거·검증은 [journal 2026-12-12](journal.md). 배포는 frontend·admin/fuel web 이미지 재빌드와
+compose 재적용(backend는 compose만). **UI 이미지보다 compose가 먼저 올라가면 curl이 없어 unhealthy** — 같은 배포에서 함께 올린다.
+2단계(code server heartbeat)는 Common 릴리스 뒤(tasks H1-HEARTBEAT).
+
+## 2026-12-12 고속도로 돌발 최근 행·교통 이력 쌍 조회(T5)
+
+`claude/t5-highway-db-hotspots`: 배포 직후 transport DB 시간 1~3위 정리. 돌발 저장의 최근 행 조회가 identity 전체 이력을 window로 읽던 것(운영
+20~34초·호출당 약 550 MiB — KREX `seriesNM`이 응답 안 순번이라 identity당 이력 수천 행)을 identity마다 유일 키 인덱스 `LATERAL … LIMIT 1`로,
+교통 이력 `(identity_key, observed_at) IN (400쌍)` 조회(계획 60~90 ms·6번째 실행 일반 계획 생성 약 2.6초, 분할 11개 × 400갈래 OR)를 관측 시각마다
+`observed_at = $t AND identity_key = ANY($keys)`(시각 4개 이하, 운영 보통 1개) 또는 배열 `unnest` 조인으로 바꿨다. 운영 이득: 돌발 약 1,500~2,500배
+(12~14 ms), 교통은 계획 시간·스파이크 제거 + 버퍼 1,600 → 253(시각 묶음). 스키마 변경 없음(이미지 배포만). `highway_traffic_current`에는 FK가 없다(0059가 정리). 근거·전후
+측정은 [journal 2026-12-12](journal.md). 남은 것: identity 설계(INCIDENT-IDENTITY-SERIESNM), 배포 뒤 확인(HIGHWAY-HOTSPOT-T5-VERIFY).
+
 ## 2026-12-12 7일 시계열 칸 표 읽기(0063)·범위 통계 후보 문장(T4)
 
 `claude/t4-analytics-payload-fuel-plan`: 공항 run마다 사전집계 payload 본문을 약 172행 다시 쓰던 것(운영 10.8 ms × 74만 회, 7일 시계열 9 KB
