@@ -1,7 +1,7 @@
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
 
 `claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +
-`find -mmin` 신선도 점검으로 바꿨다(판정 규칙 같음). Common #111(py 0.1.0.dev6) 병합·태그 뒤 핀을 병합 커밋으로 바꿔야 병합할 수 있다.
+`find -mmin` 신선도 점검으로 바꿨다(판정 규칙 같음). Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 고정했다(policy ref는 dev7 릴리스 기록).
 배포는 backend 이미지 재빌드 + code server 재생성(`transport.override.yml` 함께). 근거는 [journal 2026-12-12](journal.md).
 
 ## 2026-12-12 7일 시계열 칸 표 읽기(0063)·범위 통계 후보 문장(T4)

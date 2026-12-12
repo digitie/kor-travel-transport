@@ -124,7 +124,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 ## 다른 저장소·Common·Manager 의존
 
 - [ ] **H1-HEARTBEAT-REPIN / P1 / Transport·Common** — code server healthcheck heartbeat 전환 PR(`claude/h1-code-server-heartbeat`)을
-  Common #111 병합 커밋으로 재핀한 뒤 병합·배포. 배포 뒤 odroid `docker inspect` Health 로그가 `find` 한 줄인지, `/tmp/kt-heartbeat`
+  Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 재핀 완료 — 병합·배포. 배포 뒤 odroid `docker inspect` Health 로그가 `find` 한 줄인지, `/tmp/kt-heartbeat`
   mtime이 30초 간격으로 움직이는지, 컨테이너 로그에 `heartbeat: serving path healthy`가 있는지 본다.
 - [ ] **FUEL-STATIONS-EXPORT-SLOW / P2 / Map** — `/service/exports/fuel-stations`가 `slow_request` 342건 중 285건(11-28 09:44~11-29 23:25 UTC:
   최소 1.08·중앙 2.72·p90 4.62·최대 11.8초, UTC 20시대 25건). 같은 경로 전체 n=342 중앙 2.74·SQL 0.86·CPU 0.78초. 매시 1건 + 하루 약
