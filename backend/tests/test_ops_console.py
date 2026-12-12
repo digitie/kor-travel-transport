@@ -55,10 +55,12 @@ def test_frozen_statements_have_no_bind_markers() -> None:
         assert not re.search(r"(?<![:\w]):[A-Za-z_]", statement), statement[:120]
 
 
-_LEDGER = r"ops_console\.(?:ops_event(?:_pending|_txmark|_watermark)?)\b"
+# 스키마 한정(`ops_console.`·f-string `{SCHEMA}.`·따옴표 식별자)이든 search_path 기대의 맨 이름이든 원장 표 이름을 잡는다.
+_LEDGER = r"""[\w"{}.]*?\bops_event(?:_pending|_txmark|_watermark)?\b"""
 _DIRECT_WRITE = re.compile(
-    rf"(?:INSERT\s+INTO\s+{_LEDGER}|UPDATE\s+{_LEDGER}|DELETE\s+FROM\s+{_LEDGER}|TRUNCATE\s+(?:TABLE\s+)?{_LEDGER}"
-    rf"|COPY\s+{_LEDGER}|nextval\(\s*'ops_console\.ops_event_seq'|SET\s+CONSTRAINTS\s+ALL)",
+    r"(?:INSERT\s+INTO\s+" + _LEDGER + r"|UPDATE\s+" + _LEDGER + r"|DELETE\s+FROM\s+" + _LEDGER
+    + r"|TRUNCATE\s+(?:TABLE\s+)?" + _LEDGER + r"|COPY\s+" + _LEDGER
+    + r"""|nextval\(|setval\(|DISABLE\s+TRIGGER|SET\s+CONSTRAINTS|Table\(\s*["']ops_event)""",
     re.IGNORECASE,
 )
 
@@ -73,7 +75,10 @@ def test_app_code_never_writes_the_ledger_directly() -> None:
     assert offenders == []
     # 대조군: 패턴이 실제로 잡는다.
     for sample in ("INSERT INTO ops_console.ops_event (seq) VALUES (1)", "SET CONSTRAINTS ALL IMMEDIATE",
-                   "delete from ops_console.ops_event_watermark", "SELECT nextval('ops_console.ops_event_seq')"):
+                   "delete from ops_console.ops_event_watermark", "SELECT nextval('ops_console.ops_event_seq')",
+                   'INSERT INTO {SCHEMA}.ops_event (seq)', 'insert into "ops_console"."ops_event_pending" values (1)',
+                   "UPDATE ops_event SET seq = 1", "ALTER TABLE x DISABLE TRIGGER ALL", "SELECT setval('s', 1)",
+                   "Table('ops_event', metadata)"):
         assert _DIRECT_WRITE.search(sample), sample
 
 
@@ -303,3 +308,64 @@ def test_postgres_telemetry_round_trip() -> None:
     assert result["tail"] >= 1
     assert result["request"] == 201
     assert result["totals"]["ops_call_log"] >= 1 and result["old_left"] == 0 and result["new_left"] == 1
+
+
+def test_call_url_and_operation_redaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """경로의 Telegram bot token, 사용자 위치·검색어 query, 인코딩된 설정 키를 남기지 않는다(리뷰 반영)."""
+    raw_key = "abc+DEF/ghi==KEY123"
+    monkeypatch.setattr(ops_console, "_secret_values",
+                        ops_console.configured_secrets(Settings(_env_file=None, data_go_kr_service_key=raw_key)))
+    assert ops_console.operation_for("https://api.telegram.org/bot123456:ABCdef_ghi/sendMessage") == \
+        "/bot[REDACTED]/sendMessage"
+    url = ops_console.redact_call_url(
+        "https://dapi.kakao.com/v2/local/geo/coord2address.json?x=127.123456&y=37.654321&input_coord=WGS84")
+    assert "127.123456" not in url and "37.654321" not in url and "input_coord=WGS84" in url
+    assert "강남" not in ops_console.redact_call_url("https://api.vworld.kr/req/search?query=강남역&type=place")
+    encoded = "https://apis.data.go.kr/x/" + "abc%2BDEF%2Fghi%3D%3DKEY123" + "/json"
+    assert "abc%2BDEF" not in ops_console.redact_call_url(encoded)
+    assert "abc%2BDEF" not in (ops_console.operation_for(encoded) or "")
+
+
+def test_db_password_is_a_configured_secret() -> None:
+    secrets = ops_console.configured_secrets(Settings(
+        _env_file=None, database_url="postgresql+asyncpg://u:VeryS3cretPassw0rd@db:5432/x"))
+    assert "VeryS3cretPassw0rd" in secrets
+
+
+def test_public_4xx_requests_are_sampled_but_admin_and_5xx_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    records: list[dict[str, Any]] = []
+
+    class Sink:
+        def submit(self, record: dict[str, Any]) -> None:
+            records.append(record)
+
+    monkeypatch.setattr(ops_console, "_engine", object())
+
+    def respond(status: int) -> Any:
+        async def app(scope: Any, receive: Any, send: Any) -> None:
+            await send({"type": "http.response.start", "status": status, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+        return app
+
+    async def run(status: int, admin: bool) -> None:
+        middleware = ops_console.TransportRequestLogMiddleware(
+            respond(status), sink=Sink(), client_key=b"k" * 32, sample_rate=0.1, roll=lambda: 0.5,
+            privileged=lambda scope: admin)
+
+        async def send(_message: Any) -> None:
+            return None
+
+        await middleware({"type": "http", "method": "GET", "path": "/x"}, None, send)
+
+    for status, admin in ((404, False), (404, True), (500, False), (422, False)):
+        asyncio.run(run(status, admin))
+    assert [r["status"] for r in records] == [404, 500]
+
+
+def test_log_handler_rate_limit_counts_dropped_lines() -> None:
+    handler = ops_console.TransportOpsLogHandler()
+    handler._tokens = 1.0
+    handler.RATE_PER_SECOND = 0.0
+    assert handler._allow() and not handler._allow() and handler.rate_dropped == 1
+    record = logging.LogRecord("app.x", logging.WARNING, __file__, 1, "next", None, None)
+    assert handler.build_record(record)["detail"] == {"dropped_since_last": 1}

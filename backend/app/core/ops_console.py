@@ -41,7 +41,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
 import httpx
 from kortravelcommon.ops.calllog import QueueCallSink, build_call_record
@@ -49,10 +49,12 @@ from kortravelcommon.ops.context import actor_var, bind_call_context, request_id
 from kortravelcommon.ops.events import LedgerConfig, purge_ledger
 from kortravelcommon.ops.log_handler import OpsLogHandler, ops_log_writer
 from kortravelcommon.ops.purge import purge_older_than
+from kortravelcommon.ops.redaction import redact_text
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import request_log_writer, should_record
 from kortravelcommon.ops.store import call_log_writer
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 APP_NAME = "transport"
@@ -125,22 +127,76 @@ _SQL_PARAMETERS = re.compile(r"\[parameters: .*?(?=\(Background on this error|\Z
 _MIN_SECRET_CHARS = 8
 
 
+def _secret_variants(value: str) -> set[str]:
+    """비밀 한 값의 원문·URL 인코딩(1·2회, `+` 공백 포함)·디코딩 형태(`dagster.definitions._secret_forms`와 같은 범위)."""
+    forms = {value, quote(value, safe=""), quote(quote(value, safe=""), safe=""), quote_plus(value), unquote(value),
+             unquote_plus(value)}
+    return {form for form in forms if len(form) >= _MIN_SECRET_CHARS}
+
+
 def configured_secrets(settings: Any) -> tuple[str, ...]:
     names = (
         "data_go_kr_service_key", "public_parking_service_key", "kric_service_key", "kex_ex_api_key",
         "vworld_api_key", "kakao_rest_api_key", "transport_admin_write_token", "transport_service_export_token",
         "fuel_refresh_internal_token", "rustfs_secret_access_key", "rustfs_access_key_id",
+        "transport_fuel_mcp_vworld_browser_key",
     )
-    values = {str(getattr(settings, name, None) or "").strip() for name in names}
-    return tuple(sorted((v for v in values if len(v) >= _MIN_SECRET_CHARS), key=len, reverse=True))
+    raw = {str(getattr(settings, name, None) or "").strip() for name in names}
+    try:  # DB 비밀번호(예외 문장의 DSN)
+        password = make_url(str(getattr(settings, "database_url", "") or "")).password
+    except Exception:  # noqa: BLE001 - 형식이 아니면 건너뛴다
+        password = None
+    if password:
+        raw.add(str(password))
+    values: set[str] = set()
+    for value in raw:
+        if len(value) >= _MIN_SECRET_CHARS:
+            values |= _secret_variants(value)
+    return tuple(sorted(values, key=len, reverse=True))
 
 
 def scrub(value: str) -> str:
-    """설정된 원천 키 문자열과 SQLAlchemy bind 값을 지운다(common 가림 뒤 한 번 더)."""
+    """설정된 원천 키(인코딩 형태 포함)·DB 비밀번호·SQLAlchemy bind 값을 지운다(common 가림 뒤 한 번 더)."""
     for secret in _secret_values:
         if secret in value:
             value = value.replace(secret, "[REDACTED]")
     return _SQL_PARAMETERS.sub("[parameters: [REDACTED]]\n", value)
+
+
+def _scrub_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, dict):
+        return {key: _scrub_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub_value(item) for item in value]
+    return value
+
+
+#: 호출 URL에서 값을 지우는 query 이름(소문자). 공개 요청이 넘긴 사용자 위치·검색어가 원천 호출에 실린다(유가 MCP의
+#: 역주소 `coord2address?x=&y=`, VWorld `point=` 등) — 30일 호출 로그에 사용자 위치를 남기지 않는다(§10 PII).
+LOCATION_QUERY_PARAMS = frozenset({
+    "x", "y", "lat", "lon", "lng", "latitude", "longitude", "point", "coords", "coord", "q", "query", "keyword",
+    "address", "addr", "bbox", "radius",
+})
+
+
+def redact_call_url(url: str) -> str:
+    """호출 URL: common 가림 + 위치·검색어 query 값 제거 + 설정 비밀 backstop."""
+    try:
+        parts = urlsplit(url)
+        if parts.query:
+            pairs = parse_qsl(parts.query, keep_blank_values=True)
+            if any(key.lower() in LOCATION_QUERY_PARAMS for key, _ in pairs):
+                query = "&".join(
+                    f"{quote(key, safe='')}=" + ("[REDACTED:pii]" if key.lower() in LOCATION_QUERY_PARAMS
+                                                 else quote(value, safe=":,"))
+                    for key, value in pairs
+                )
+                url = urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+    except ValueError:
+        return "[REDACTED]"
+    return scrub(redact_text(url))
 
 
 # --- 기록 sink -------------------------------------------------------------------------------
@@ -178,11 +234,58 @@ class _Sink(QueueCallSink):
 
 
 class TransportOpsLogHandler(OpsLogHandler):
-    """common `OpsLogHandler` + 설정된 원천 키·SQLAlchemy bind 값 제거."""
+    """common `OpsLogHandler` + 설정된 원천 키(인코딩 형태)·DB 비밀번호·SQLAlchemy bind 값 제거 + 초당 상한.
+
+    - 가림은 common이 2 KiB로 자르기 **전에** 한다(잘린 비밀 앞부분이 남지 않게): 예외 문장까지 합친 message를 먼저 지운 뒤
+      common `build_record`에 넘긴다.
+    - `sqlalchemy.engine` 로그(bind 값을 다른 모양으로 싣는다)는 남기지 않는다.
+    - 초당 `RATE_PER_SECOND`(묶음 `BURST`)를 넘는 줄은 버리고 센다 — 공개 요청이 만드는 경고(잘못된 HTTP 요청 등)가
+      `ops_log`·원장 `log.tail`·관리자 브라우저를 무한히 채우지 못한다. 버린 수는 다음 통과 줄의 `detail.dropped_since_last`.
+    """
+
+    RATE_PER_SECOND = 20.0
+    BURST = 200.0
+
+    def __init__(self, level: int = logging.WARNING) -> None:
+        super().__init__(level)
+        self._tokens = self.BURST
+        self._refilled = time.monotonic()
+        self.rate_dropped = 0
+        self._dropped_since_last = 0
+
+    def _allow(self) -> bool:
+        now = time.monotonic()
+        self._tokens = min(self.BURST, self._tokens + (now - self._refilled) * self.RATE_PER_SECOND)
+        self._refilled = now
+        if self._tokens >= 1:
+            self._tokens -= 1
+            return True
+        self.rate_dropped += 1
+        self._dropped_since_last += 1
+        return False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.name.startswith("sqlalchemy.engine") or not self._allow():
+            return
+        super().emit(record)
 
     def build_record(self, record: logging.LogRecord) -> dict[str, Any]:
-        built = super().build_record(record)
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001
+            message = str(record.msg)
+        if record.exc_info and record.exc_info[1] is not None:
+            exc = record.exc_info[1]
+            message = f"{message} | {type(exc).__module__}.{type(exc).__qualname__}: {exc}"
+        clean = logging.makeLogRecord(record.__dict__)
+        clean.msg, clean.args, clean.exc_info, clean.exc_text = scrub(message), None, None, None
+        built = super().build_record(clean)
         built["message"] = scrub(built["message"])
+        detail = _scrub_value(built.get("detail") or {})
+        if self._dropped_since_last:
+            detail = {**detail, "dropped_since_last": self._dropped_since_last}
+            self._dropped_since_last = 0
+        built["detail"] = detail
         return built
 
 
@@ -221,7 +324,8 @@ def operation_for(url: Any) -> str | None:
         path = urlsplit(str(url)).path or ""
     except ValueError:
         return None
-    path = scrub(path)
+    # common 가림(텔레그램 `/bot<token>` 경로 등) + 설정 비밀 backstop. 자른 뒤 한 번 더(잘린 비밀 조각 대비 아님 — 원문 자체를 지운 뒤 자른다).
+    path = scrub(redact_text(path))
     return path[:OPERATION_MAX_CHARS] or None
 
 
@@ -240,11 +344,11 @@ def _record_call(request: httpx.Request, started: float, response: httpx.Respons
             return
         url = str(request.url)
         record = build_call_record(
-            target=target_for(url), method=request.method, url=scrub(url), started=started, ended=time.time(),
+            target=target_for(url), method=request.method, url=redact_call_url(url), started=started, ended=time.time(),
             status=None if response is None else response.status_code, bytes_in=_content_length(response),
             error=error, operation=operation_for(url),
         )
-        record["url"] = scrub(record["url"])
+        record["url"] = scrub(record["url"])  # common이 다시 가린 값에도 backstop
         call_sink.submit(record)
     except Exception:  # noqa: BLE001 - 관측 실패 격리
         _log.debug("호출 기록 실패", exc_info=True)
@@ -375,7 +479,8 @@ class TransportRequestLogMiddleware:
     """common `RequestLogMiddleware`와 같은 표본·모양 + 응답 없이 정상 반환(클라이언트가 끊음)은 499, 예외는 500."""
 
     def __init__(self, app: Any, *, sink: Any, client_key: bytes, sample_rate: float = 0.1, slow_ms: int = 1000,
-                 roll: Callable[[], float] | None = None) -> None:
+                 roll: Callable[[], float] | None = None,
+                 privileged: Callable[[dict[str, Any]], bool] | None = None) -> None:
         import random
 
         if len(client_key) < 32:
@@ -388,6 +493,8 @@ class TransportRequestLogMiddleware:
         self.sample_rate = sample_rate
         self.slow_ms = slow_ms
         self.roll = roll or random.random
+        #: 관리 BFF 요청인가. 아니면(공개) 4xx도 표본만 남긴다 — 익명 404·422 폭주가 표를 무한히 채우지 않게.
+        self.privileged = privileged or (lambda _scope: False)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http" or not active():
@@ -425,8 +532,11 @@ class TransportRequestLogMiddleware:
 
         duration_ms = int((time.monotonic() - started) * 1000)
         method = str(scope.get("method", "GET")).upper()
-        if not should_record(method, status, duration_ms, sample_rate=self.sample_rate, slow_ms=self.slow_ms,
-                             roll=self.roll()):
+        if 400 <= status < 500 and duration_ms < self.slow_ms and not self.privileged(scope):
+            if self.roll() >= self.sample_rate:
+                return
+        elif not should_record(method, status, duration_ms, sample_rate=self.sample_rate, slow_ms=self.slow_ms,
+                               roll=self.roll()):
             return
         route = scope.get("route")
         state = scope.get("state") or {}
@@ -454,7 +564,8 @@ def install_request_middleware(app: Any, settings: Any) -> None:
     """요청 로그(안쪽)와 요청 ID(가장 바깥, `ServerErrorMiddleware`보다 바깥)를 단다. 관측이 꺼져도 요청 ID는 단다."""
     if enabled_for(settings):
         app.add_middleware(TransportRequestLogMiddleware, sink=request_sink, client_key=request_client_key(settings),
-                           sample_rate=float(settings.ops_request_log_sample_rate))
+                           sample_rate=float(settings.ops_request_log_sample_rate),
+                           privileged=trust_request_id(settings))
     original = app.build_middleware_stack
     trusted = trust_request_id(settings)
 
@@ -467,14 +578,20 @@ def install_request_middleware(app: Any, settings: Any) -> None:
 # --- 보존 ------------------------------------------------------------------------------------
 
 
-async def _purge_done_actions(engine: AsyncEngine, keep: timedelta, batch: int) -> int:
+async def _purge_done_actions(engine: AsyncEngine, keep: timedelta, batch: int, budget_seconds: float) -> int:
     # 감사 행은 완료(`done`)만 지운다 — 진행 중 행은 guard trigger가 거부해 batch 전체가 실패한다.
     sql = text(
         f"DELETE FROM {SCHEMA}.ops_action WHERE id = ANY(ARRAY(SELECT id FROM {SCHEMA}.ops_action "  # noqa: S608
         "WHERE state = 'done' AND created_at < now() - make_interval(secs => :k) ORDER BY id LIMIT :b))"
     )
-    async with engine.begin() as conn:
-        return (await conn.execute(sql, {"k": keep.total_seconds(), "b": batch})).rowcount
+    deadline = time.monotonic() + budget_seconds
+    total = 0
+    while True:
+        async with engine.begin() as conn:
+            deleted = (await conn.execute(sql, {"k": keep.total_seconds(), "b": batch})).rowcount or 0
+        total += deleted
+        if deleted < batch or time.monotonic() >= deadline:
+            return total
 
 
 async def purge_once(engine: AsyncEngine, *, batch: int = 5000, budget_seconds: float = 30.0) -> dict[str, int]:
@@ -489,7 +606,7 @@ async def purge_once(engine: AsyncEngine, *, batch: int = 5000, budget_seconds: 
     for table, (column, keep) in RETENTION.items():
         try:
             if table == "ops_action":
-                totals[table] = await _purge_done_actions(engine, keep, batch)
+                totals[table] = await _purge_done_actions(engine, keep, batch, budget_seconds)
             else:
                 totals[table] = await purge_older_than(engine, f"{SCHEMA}.{table}", column, keep, batch=batch,
                                                        budget_seconds=budget_seconds)
