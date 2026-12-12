@@ -903,6 +903,10 @@ class RailDepartureSummary(BaseModel):
     last_attempt_at: datetime | None = None
     source_name: str | None = None
     time_precision: Literal["minute"] | None = None
+    served_day_code: Literal["7", "8", "9"] | None = Field(default=None, description=(
+        "실제로 보여 주는 시간표의 KRIC 운행 요일. 응답 day_code와 다르면 day_fallback이 이유를 말한다"))
+    day_fallback: Literal["saturday_uses_holiday"] | None = Field(default=None, description=(
+        "saturday_uses_holiday = 제공기관이 토요일 시간표가 없다고 답해(no_data) 휴일(9) 시간표를 대신 보여 준다"))
 
 
 class RailTimetableItem(RailDepartureSummary):
@@ -2045,6 +2049,10 @@ class RailStationTimetableExport(BaseModel):
     stale: bool = False
     source_name: str | None = None
     time_precision: Literal["minute"] | None = None
+    served_day_code: Literal["7", "8", "9"] | None = Field(default=None, description=(
+        "실제로 보여 주는 시간표의 KRIC 운행 요일. day_code와 다르면 day_fallback이 이유를 말한다"))
+    day_fallback: Literal["saturday_uses_holiday"] | None = Field(default=None, description=(
+        "saturday_uses_holiday = 제공기관이 토요일 시간표가 없다고 답해(no_data) 휴일(9) 시간표를 대신 보여 준다"))
     next_departures_available: bool = Field(description=(
         "다음 열차를 계산했는가(basis=calendar, 저장본 24시간 이내, 최근 수집 정상). false면 전체 시간표만 참고"))
     groups: list[ExportRailDestinationGroup]

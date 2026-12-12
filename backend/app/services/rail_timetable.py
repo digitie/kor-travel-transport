@@ -12,6 +12,10 @@ from app.services.kric_collection import aware
 
 #: 공휴일 달력(`rail_service_days`)의 운행 요일을 믿는 확인 나이 상한. 넘으면 날짜로 요일을 정하지 않는다.
 CALENDAR_MAX_AGE = timedelta(hours=48)
+#: KRIC 운행 요일 코드 — 토요일. 제공기관이 토요일 시간표를 따로 두지 않으면 빈 성공(`no_data`)이다.
+SATURDAY_DAY = "7"
+#: 토요일 시간표가 없다고 확인된 역에 대신 보여 주는 휴일 시간표 코드(2026-12-12 운영 실측: 토요일 no_data 860역).
+SATURDAY_FALLBACK_DAY = "9"
 
 
 def _clock_key(value):
@@ -77,18 +81,31 @@ async def stored_rail_timetables(session: AsyncSession, places: list[RailStation
     if station_codes is not None:
         targets = [(None, code, code.station_name, code.line_name) for code in station_codes]
     station_ids = [code.id for _, code, _, _ in targets if code is not None]
-    snapshots = {row.station_id: row for row in (await session.scalars(select(KricTimetableSnapshot).where(
-        KricTimetableSnapshot.station_id.in_(station_ids), KricTimetableSnapshot.day_code == day_code,
+    # 토요일(7)이면 휴일(9) 행도 같은 질의로 읽는다 — 대체에 쓸지는 역마다 아래에서 정한다(고정 SQL 수 유지).
+    read_days = (day_code, SATURDAY_FALLBACK_DAY) if day_code == SATURDAY_DAY else (day_code,)
+    snapshot_rows = {(row.station_id, row.day_code): row for row in (await session.scalars(select(KricTimetableSnapshot).where(
+        KricTimetableSnapshot.station_id.in_(station_ids), KricTimetableSnapshot.day_code.in_(read_days),
     ))).all()} if station_ids and day_code is not None else {}
-    attempts = {row.station_id: row for row in (await session.scalars(select(KricTimetableAttempt).where(
-        KricTimetableAttempt.station_id.in_(station_ids), KricTimetableAttempt.day_code == day_code,
+    attempt_rows = {(row.station_id, row.day_code): row for row in (await session.scalars(select(KricTimetableAttempt).where(
+        KricTimetableAttempt.station_id.in_(station_ids), KricTimetableAttempt.day_code.in_(read_days),
     ))).all()} if station_ids and day_code is not None else {}
     result = []
     for place_id, code, station_name, line_name in targets:
-        snapshot = snapshots.get(code.id) if code else None
+        served_day = day_code
+        if code is not None and day_code == SATURDAY_DAY and (code.id, SATURDAY_DAY) not in snapshot_rows:
+            saturday_attempt = attempt_rows.get((code.id, SATURDAY_DAY))
+            # 제공기관이 토요일 시간표가 없다고 답한(빈 성공) 역만 휴일 시간표로 대신한다. 미시도·실패는 대신하지 않는다.
+            if (saturday_attempt is not None and saturday_attempt.outcome == "no_data"
+                    and (code.id, SATURDAY_FALLBACK_DAY) in snapshot_rows):
+                served_day = SATURDAY_FALLBACK_DAY
+        snapshot = snapshot_rows.get((code.id, served_day)) if code else None
         item = RailTimetableItem(place_id=place_id, code_id=code.id if code else None, station_name=station_name,
             line_name=line_name, status="unlinked" if not code else "day_unresolved" if day_code is None else "stored" if snapshot else "not_collected")
-        attempt = attempts.get(code.id) if code else None
+        if code is not None and day_code is not None:
+            item.served_day_code = served_day
+            if served_day != day_code:
+                item.day_fallback = "saturday_uses_holiday"
+        attempt = attempt_rows.get((code.id, served_day)) if code else None
         if attempt:
             item.collection_status = attempt.outcome
             item.last_attempt_at = aware(attempt.attempted_at)
