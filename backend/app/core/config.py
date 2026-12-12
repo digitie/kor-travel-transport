@@ -182,6 +182,25 @@ class Settings(BaseSettings):
     ops_request_log_sample_rate: float = Field(default=0.1, ge=0, le=1)
     #: 보존 삭제 주기(초). 0이면 끈다.
     ops_purge_interval_seconds: int = Field(default=3600, ge=0, le=86_400)
+    # 운영 콘솔 실시간 채널·Dagster 브리지(PR②, `app/core/ops_live.py`·`app/core/ops_bridge.py`). `KT_OPS_*` 다섯 이름은
+    # Manager가 다섯 앱에 같은 이름으로 렌더한다(`ktdctl ops-console env transport`). 접두 없는 `OPS_APP`은 읽지 않는다.
+    #: 앱 이름 — ticket `aud`(`<app>-ops-live`)·경보 첫 줄 `[<app>]`. 소문자·숫자·`-`만.
+    kt_ops_app: str = Field(default="transport", pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    #: 관리자 화면 origin 허용 목록(쉼표). 비면 실시간 채널이 꺼진다(capabilities에 `live` 없음, live 경로 404).
+    kt_ops_live_allowed_origins: str = ""
+    #: BFF·API가 공유하는 ticket 서명 비밀(32바이트 이상, 쉼표 = 교체 목록 — 첫째로 서명하고 모두로 검증).
+    #: 관리자 토큰과 다른 값이어야 한다(관리자 토큰에서 파생하지 않는다). 비거나 거부되면 실시간 채널이 꺼진다.
+    kt_ops_live_ticket_secret: str | None = None
+    #: 다섯 앱 공용 운영 Telegram bot·그룹(실패 서명 경보). 둘 중 하나라도 없으면 경보 행을 만들지 않는다.
+    kt_ops_telegram_bot_token: str | None = None
+    kt_ops_telegram_chat_id: str | None = None
+    #: Dagster 브리지(leader 하나가 공용 webserver에서 이 코드 위치의 run·step을 원장으로). 기본은 꺼짐 — 운영 compose가
+    #: 켠다(개발·시험이 같은 장비의 공용 Dagster를 읽어 시험 DB 원장에 실제 run을 쓰지 않게).
+    ops_bridge_enabled: bool = False
+    #: 공용 Dagster webserver GraphQL(인증 없는 loopback). 관리 BFF의 `TRANSPORT_DAGSTER_INTERNAL_URL`과 같은 곳.
+    ops_dagster_graphql_url: str = "http://127.0.0.1:11002/graphql"
+    #: 공용 instance에서 읽을 코드 위치(관리 UI `lib/dagster-scope.ts`의 `DAGSTER_LOCATION_NAME`과 같다).
+    ops_dagster_location: str = "kor-travel-transport"
 
     @model_validator(mode="after")
     def validate_bus_timetable_cache_interval(self) -> "Settings":

@@ -16,7 +16,7 @@ from app.models import Base
 from app.core.problems import DatabaseConnectError, DatabaseConnectTimeout
 from app.core.read_timing import observe_engine
 
-ALEMBIC_HEAD = "0064_ops_console"
+ALEMBIC_HEAD = "0065_ops_console_bridge"
 
 #: 수집 엔진의 문장 상한(초). 이미 쓰던 asyncpg `command_timeout`(클라이언트 측)과 같은 값을 서버
 #: `statement_timeout`에도 둔다. 서버 측 실행 시간은 클라이언트 왕복보다 길 수 없으므로 지금 통과하는
@@ -43,6 +43,19 @@ API_POOL_TIMEOUT_SECONDS = 10
 #: 기준정보 준비가 쓴다. API 엔진의 in_process 수집(개발 기본)은 API 이름으로 보인다.
 API_APPLICATION_NAME = "kor-travel-transport-api"
 COLLECTOR_APPLICATION_NAME = "kor-travel-transport-collector"
+#: Dagster run 안의 수집 엔진은 `dagster-run:<run_id 앞 8자>`로 둔다 — 운영 콘솔 정체 추정(common 설계 §7.2·§13.1-8)이
+#: `pg_stat_activity` 세션을 run에 대응한다. run 밖(기준정보 준비·회수 sensor)은 위 이름 그대로다.
+DAGSTER_RUN_APPLICATION_PREFIX = "dagster-run:"
+
+
+def collector_application_name() -> str:
+    """지금 문맥의 수집 엔진 `application_name`. run 상관 키(`run_id_var`, `_run_with_session`이 단다)가 있으면 run 이름."""
+    from kortravelcommon.ops.context import run_id_var
+
+    run_id = run_id_var.get()
+    if run_id and all(ch.isalnum() or ch == "-" for ch in run_id):
+        return DAGSTER_RUN_APPLICATION_PREFIX + run_id[:8]
+    return COLLECTOR_APPLICATION_NAME
 #: 두 엔진 모두 PostgreSQL JIT를 끈다(2026-11-28, 운영 확인 전 가설에 따른 변경). 이 앱의 문장은 짧은 OLTP 읽기·쓰기라 JIT로 얻는 실행 이득이 작은데,
 #: 계획 비용 추정이 `jit_above_cost`(기본 100000)를 넘으면 LLVM inlining·optimization 컴파일이 실행마다 붙는다.
 #: 운영(odroid ARM) 공개 유가 시군구 통계가 shared hit 351·인덱스 스캔 수 ms인데 3.5~5.7초였고(SQL 92~96%),
@@ -127,7 +140,7 @@ def create_engine_and_session_factory(
             engine_options["connect_args"] = {
                 "timeout": min(10, statement_timeout), "command_timeout": statement_timeout,
                 "server_settings": {"lock_timeout": "5s", "statement_timeout": f"{statement_timeout}s",
-                                    "application_name": COLLECTOR_APPLICATION_NAME, "jit": SERVER_JIT},
+                                    "application_name": collector_application_name(), "jit": SERVER_JIT},
             }
         else:
             engine_options["connect_args"] = {

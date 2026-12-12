@@ -364,7 +364,8 @@ needs_pg = pytest.mark.skipif(
 @needs_pg
 def test_postgres_unhandled_error_is_correlated_with_request_id() -> None:
     settings = Settings(_env_file=None, database_url=PG_URL, ops_telemetry_enabled=True, ops_purge_interval_seconds=0,
-                        ops_request_log_sample_rate=0.0, seed_sample_data=False, enable_scheduler=False)
+                        ops_request_log_sample_rate=0.0, slow_request_threshold_ms=0,
+                        seed_sample_data=False, enable_scheduler=False)
     app = create_app(settings)
 
     @app.get("/boom-ops-pg-test")
@@ -382,7 +383,8 @@ def test_postgres_unhandled_error_is_correlated_with_request_id() -> None:
             async with engine.connect() as conn:
                 params = {"request_id": request_id}
                 logs = (await conn.scalars(text(
-                    "SELECT message FROM ops_console.ops_log WHERE request_id = :request_id"), params)).all()
+                    "SELECT message FROM ops_console.ops_log "
+                    "WHERE request_id = :request_id AND logger = 'app.main' AND level = 'ERROR'"), params)).all()
                 status = await conn.scalar(text(
                     "SELECT status FROM ops_console.ops_request_log WHERE request_id = :request_id"), params)
                 return list(logs), status
