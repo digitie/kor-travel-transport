@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     FuelPriceSnapshot,
-    HighwayIncidentSnapshot,
+    HighwayIncident,
     HighwayTrafficFiveMinuteStatistic,
     HighwayTrafficSnapshot,
     TransportCollectionState,
@@ -75,7 +75,6 @@ TrafficKey = tuple[str, str]
 #: observations, speed_observations, speed_sum, minimum_speed, maximum_speed,
 #: free_flow_speed_observations, free_flow_speed_sum, latest_observed_at
 TrafficValues = tuple[int, int, float, float | None, float | None, int, float, datetime | None]
-IncidentValues = tuple[int, datetime | None]
 #: observations, price_sum, minimum_price, maximum_price, latest_observed_at
 FuelValues = tuple[int, Decimal, Decimal, Decimal, datetime | None]
 
@@ -414,25 +413,6 @@ async def traffic_statistics_rows(
 # ---------------------------------------------------------------- 돌발
 
 
-async def _fetch_incident_run(
-    session: AsyncSession, length: timedelta, start: datetime, end: datetime,
-) -> dict[datetime, dict[str | None, IncidentValues]]:
-    table = HighwayIncidentSnapshot
-    segment_start = _segment_bin(table.observed_at, length)
-    rows = (
-        await session.execute(
-            select(segment_start.label("segment_start"), table.route_no, func.count().label("incidents"),
-                   func.max(table.observed_at).label("latest_observed_at"))
-            .where(table.observed_at >= start, table.observed_at < end)
-            .group_by(segment_start, table.route_no)
-        )
-    ).all()
-    result: dict[datetime, dict[str | None, IncidentValues]] = {}
-    for row in rows:
-        result.setdefault(row.segment_start, {})[row.route_no] = (int(row.incidents), row.latest_observed_at)
-    return result
-
-
 async def incident_statistics_rows(
     session: AsyncSession,
     partials: TransportStatisticsPartials | None,
@@ -441,48 +421,21 @@ async def incident_statistics_rows(
     route_no: str | None,
     now: datetime,
 ) -> list[Any]:
-    table = HighwayIncidentSnapshot
-    if partials is None or not _is_postgresql(session):
-        query = select(table.route_no, func.count().label("incidents"),
-                       func.max(table.observed_at).label("latest_observed_at")).where(table.observed_at >= cutoff)
-        if route_no:
-            query = query.where(table.route_no == route_no)
-        return list((await session.execute(query.group_by(table.route_no).order_by(table.route_no))).all())
+    """노선별로 기간 안에 본 돌발 사건 수와 마지막 확인 시각(ADR-020).
 
-    totals: dict[str | None, list[Any]] = {}
-
-    def merge(key: str | None, incidents: int, latest: datetime | None) -> None:
-        current = totals.setdefault(key, [0, None])
-        current[0] += incidents
-        if latest is not None and (current[1] is None or latest > current[1]):
-            current[1] = latest
-
-    plan = plan_segments(cutoff, now - SEGMENT_STABLE_LAG)
-    for values_by_route in await _cached_segments(session, partials, "incidents", plan.segments, _fetch_incident_run,
-                                                  now=now):
-        for key, (incidents, latest) in values_by_route.items():
-            if not route_no or key == route_no:
-                merge(key, incidents, latest)
-    live_filter = table.observed_at >= plan.tail_start
-    if plan.head_end > cutoff:
-        live_filter = or_(and_(table.observed_at >= cutoff, table.observed_at < plan.head_end), live_filter)
-    live_query = select(table.route_no, func.count().label("incidents"),
-                        func.max(table.observed_at).label("latest_observed_at")).where(live_filter)
+    사건 행(`highway_incidents`, 사건당 한 행)에서 마지막 확인이 `cutoff` 이후인 사건을 센다 — 기간 동안 한 번이라도
+    보인 서로 다른 사건 수다. 옛 값은 상태 이력 행 수였고, identity가 응답 순번(`seriesNM`)이던 동안 수집 주기마다
+    거의 모든 사건이 새 행이 되어 사건 수가 아니었다. 사건 행은 보존 기간(91일 이상) 동안의 사건 수만큼이라 구간
+    캐시(`partials`) 없이 `last_seen_at` 인덱스로 바로 센다.
+    """
+    del partials  # 돌발은 구간 캐시를 쓰지 않는다(위 설명).
+    table = HighwayIncident
+    query = select(table.route_no, func.count().label("incidents"),
+                   func.max(table.last_seen_at).label("latest_observed_at")).where(
+        table.last_seen_at >= cutoff, table.first_seen_at <= now)
     if route_no:
-        live_query = live_query.where(table.route_no == route_no)
-    for row in (await session.execute(live_query.group_by(table.route_no))).all():
-        merge(row.route_no, int(row.incidents), row.latest_observed_at)
-    # 옛 SQL `ORDER BY route_no`와 같은 순서(DB collation, NULL은 끝)를 DB에 묻는다.
-    routes = [key for key in totals if key is not None]
-    if len(routes) > 1:
-        routes = list((await session.execute(
-            text("SELECT r FROM unnest(CAST(:routes AS varchar[])) AS t(r) ORDER BY r"), {"routes": routes},
-        )).scalars())
-    ordered: list[str | None] = [*routes, *([None] if None in totals else [])]
-    return [
-        SimpleNamespace(route_no=key, incidents=totals[key][0], latest_observed_at=totals[key][1])
-        for key in ordered
-    ]
+        query = query.where(table.route_no == route_no)
+    return list((await session.execute(query.group_by(table.route_no).order_by(table.route_no))).all())
 
 
 # ---------------------------------------------------------------- 유가
