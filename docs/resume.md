@@ -5,6 +5,15 @@
 compose 재적용(backend는 compose만). **UI 이미지보다 compose가 먼저 올라가면 curl이 없어 unhealthy** — 같은 배포에서 함께 올린다.
 2단계(code server heartbeat)는 Common 릴리스 뒤(tasks H1-HEARTBEAT).
 
+## 2026-12-12 고속도로 돌발 최근 행·교통 이력 쌍 조회(T5)
+
+`claude/t5-highway-db-hotspots`: 배포 직후 transport DB 시간 1~3위 정리. 돌발 저장의 최근 행 조회가 identity 전체 이력을 window로 읽던 것(운영
+20~34초·호출당 약 550 MiB — KREX `seriesNM`이 응답 안 순번이라 identity당 이력 수천 행)을 identity마다 유일 키 인덱스 `LATERAL … LIMIT 1`로,
+교통 이력 `(identity_key, observed_at) IN (400쌍)` 조회(계획 60~90 ms·6번째 실행 일반 계획 생성 약 2.6초, 분할 11개 × 400갈래 OR)를 관측 시각마다
+`observed_at = $t AND identity_key = ANY($keys)`(시각 4개 이하, 운영 보통 1개) 또는 배열 `unnest` 조인으로 바꿨다. 운영 이득: 돌발 약 1,500~2,500배
+(12~14 ms), 교통은 계획 시간·스파이크 제거 + 버퍼 1,600 → 253(시각 묶음). 스키마 변경 없음(이미지 배포만). `highway_traffic_current`에는 FK가 없다(0059가 정리). 근거·전후
+측정은 [journal 2026-12-12](journal.md). 남은 것: identity 설계(INCIDENT-IDENTITY-SERIESNM), 배포 뒤 확인(HIGHWAY-HOTSPOT-T5-VERIFY).
+
 ## 2026-12-12 7일 시계열 칸 표 읽기(0063)·범위 통계 후보 문장(T4)
 
 `claude/t4-analytics-payload-fuel-plan`: 공항 run마다 사전집계 payload 본문을 약 172행 다시 쓰던 것(운영 10.8 ms × 74만 회, 7일 시계열 9 KB
