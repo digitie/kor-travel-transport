@@ -33,6 +33,10 @@ RUN --mount=type=cache,id=kor-travel-transport-admin-next-v2-${BUILDARCH},target
     npm run build
 
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runner
+# Compose healthcheck가 점검마다 Node를 띄우지 않고 curl을 exec 형식으로 부른다(H1, 이미지 +5.4MB).
+# Alpine 저장소 판은 베이스 digest가 고정한 branch를 따른다. 설치는 정적 스크립트로 한다(Common Node guard).
+COPY deploy/healthcheck-curl/install.sh /tmp/install-healthcheck-curl.sh
+RUN sh /tmp/install-healthcheck-curl.sh && rm /tmp/install-healthcheck-curl.sh
 RUN npm install --global npm@12.0.1
 WORKDIR /app
 ARG TRANSPORT_ADMIN_RELEASE_SHA=unknown
