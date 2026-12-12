@@ -3377,6 +3377,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # 복원된 DB는 다른 세대다. 통계 부분 집계를 버린다(유가 세대 키가 우연히 같을 수 있다).
                 request.app.state.transport_statistics_partials = TransportStatisticsPartials()
                 request.app.state.transport_statistics_cache.clear()
+                await ops_console.reset_restored_ledger(engine)
             except FileNotFoundError as exc:
                 raise HTTPException(status_code=404, detail="업로드한 백업 파일을 찾지 못했습니다.") from exc
             except (RuntimeError, ValueError) as exc:

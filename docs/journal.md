@@ -4,7 +4,8 @@
   WebSocket 업그레이드만 전달한다. Origin 허용 목록과 관리 BFF가 내는 30초 1회용 ticket이 필요하다.
   BFF 발급기 전에는 비밀과 origin을 비워 둔다. 운영 활성화 전에 HAProxy tunnel timeout 60초 이상을 확인한다.
 - Common dev8에서 hello의 `ledger_id`를 연결마다 기억한다. 원장이 바뀌면 해당 연결만 4000 `ledger_changed`로 닫는다.
-  capabilities의 cursor와 ledger ID는 같은 DB snapshot에서 읽는다.
+  capabilities의 cursor와 ledger ID는 같은 DB snapshot에서 읽는다. 관리자 DB 복원 뒤에는 원장 식별자를 새로 발급하고
+  `pg_restore --no-acl`에서 빠진 PUBLIC 권한 제한을 복구한다. 외부 복원 경로에서는 트래픽 재개 전에 같은 처리가 필요하다.
 - `0065_ops_console_bridge` 표를 사용한다. 별도 NullPool 연결로 leader를 선출하고 Transport 코드 위치의 명명된 GraphQL
   operation만 쓴다. run 요약, 실패 서명, Telegram 재시도 상태를 기록한다. 예외 원문은 실패 서명 표에 남기지 않는다.
   기존 실패 경보와 조정할 때까지 `OPS_BRIDGE_ENABLED`는 기본 false다.

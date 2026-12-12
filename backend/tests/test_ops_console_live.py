@@ -79,10 +79,24 @@ def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.M
     async def emit_and_replace(*, replace: bool) -> None:
         engine = ops_console.telemetry_engine(PG_URL)
         try:
-            async with engine.begin() as conn:
-                if replace:
-                    await conn.execute(text("UPDATE ops_console.ops_event_watermark SET ledger_id = gen_random_uuid()"))
-                else:
+            if replace:
+                async with engine.begin() as conn:
+                    # pg_restore --no-acl로 생략되는 PUBLIC 기본 함수 권한을 재현한다.
+                    await conn.execute(text("GRANT EXECUTE ON FUNCTION "
+                                            "ops_console.emit_event(text,text,text,jsonb,text,text) TO PUBLIC"))
+                await ops_console.reset_restored_ledger(engine)
+                async with engine.connect() as conn:
+                    assert not await conn.scalar(text("""
+                        SELECT EXISTS (
+                            SELECT FROM pg_proc p
+                            CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                            WHERE p.oid = 'ops_console.emit_event(text,text,text,jsonb,text,text)'::regprocedure
+                              AND a.grantee = 0
+                              AND a.privilege_type = 'EXECUTE'
+                        )
+                    """))
+            else:
+                async with engine.begin() as conn:
                     await emit_event(conn, "ops_console", topic="log.tail", key=marker, kind="log.line",
                                      data={"log_id": marker, "level": "WARNING", "message": "probe"})
         finally:
