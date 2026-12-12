@@ -43,7 +43,11 @@ command에서 Dagster 서비스를 찾아 검사한다.
 - code-server probe는 Manager 공용 code-server와 같은 판정이다. 2026-12-12(H1)부터 healthcheck마다 Python을 띄우지 않고 Common
   `kortravelcommon.heartbeat` 래퍼가 같은 프로세스에서 `dagster code-server start`를 실행하며, 그 스레드가 30초마다
   `kortravelcommon.dagster_heartbeat:code_server_probe`(옛 `x-dagster-code-server-probe`와 같은 규칙)로 판정하고 성공할 때만
-  `/tmp/kt-heartbeat`를 갱신한다. Docker healthcheck은 `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`다.
+  `/tmp/kt-heartbeat`를 갱신한다. Docker healthcheck은 `find /tmp/kt-heartbeat -mmin +2 -exec python -I -m
+  kortravelcommon.heartbeat check --max-age 120 --escalate-after 600 --escalate-never-healthy-after 1800
+  --hold-while-run-workers --escalate-ceiling 7200 --file {} +`다 — 파일이 2분 넘게 낡았을 때만 check(별도 프로세스)가 떠서
+  unhealthy(1)를 돌려주고, 10분 넘게 낡았으면(첫 healthy 전 30분, run worker가 있으면 2시간 천장까지 대기) 파일에 적힌 writer
+  PID를 SIGKILL해 `init`이 끝나고 `restart`가 다시 띄운다. 앞 컨테이너 실행이 남긴 파일로는 죽이지 않는다(Common py 0.1.0.dev7).
   dagster를 import하지 않고 `grpc_health`로 proxy의 `DagsterApi`를 4초 deadline으로 묻고, proxy가 자식에
   전달하는 `ListRepositories`로 자식의 load error·죽음·멈춤을 본다. 확정되면(run worker가 없을 때, 시간 기준)
   PID 1(init)을 끝내 `restart`가 다시 띄운다. 컨테이너가 새로 뜨면 그 전에 시작한 이 location의 STARTED run을
