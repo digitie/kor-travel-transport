@@ -306,9 +306,9 @@ class HighwayTrafficResponse(BaseModel):
 
 class HighwayIncidentItem(BaseModel):
     source: str
-    identity_key: str
+    identity_key: str = Field(description="돌발 사건 식별자. 소비자는 불투명한 문자열로 취급한다.")
     observed_at: datetime
-    collected_at: datetime
+    collected_at: datetime = Field(description="이 상태를 마지막으로 확인한 시각")
     occurred_date: str | None = None
     occurred_time: str | None = None
     incident_type: str | None = None
@@ -323,7 +323,7 @@ class HighwayIncidentItem(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     congestion_length: float | None = None
-    series_no: int | None = None
+    series_no: int | None = Field(default=None, description="이 상태를 처음 저장한 KREX 응답 안의 순번")
 
 
 class HighwayIncidentResponse(BaseModel):
@@ -1253,8 +1253,8 @@ class HighwayTrafficStatistics(BaseModel):
 
 class HighwayIncidentStatistics(BaseModel):
     route_no: str | None = None
-    incidents: int
-    latest_observed_at: datetime | None = None
+    incidents: int = Field(description="조회 기간 안에 확인한 서로 다른 돌발 사건 수")
+    latest_observed_at: datetime | None = Field(default=None, description="해당 노선 돌발 사건의 마지막 확인 시각 중 최댓값")
 
 
 class FuelPriceStatistics(BaseModel):
@@ -1799,7 +1799,7 @@ class RestAreaFoodExportPage(BaseModel):
 
 
 class ExportHighwayIncident(BaseModel):
-    identity_key: str
+    identity_key: str = Field(description="돌발 사건 식별자. 소비자는 불투명한 문자열로 취급한다.")
     source: str
     occurred_date: str | None = None
     occurred_time: str | None = None
@@ -1815,9 +1815,9 @@ class ExportHighwayIncident(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     congestion_length: float | None = None
-    series_no: int | None = None
+    series_no: int | None = Field(default=None, description="이 상태를 처음 저장한 KREX 응답 안의 순번")
     observed_at: datetime = Field(description="이 상태를 처음 관측한 시각")
-    collected_at: datetime = Field(description="마지막으로 재관측한 시각(= 활성 집합 수집 시각)")
+    collected_at: datetime = Field(description="활성 집합의 이 사건을 마지막으로 확인한 시각")
     raw: dict | None = None
 
 

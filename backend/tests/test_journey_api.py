@@ -4,6 +4,8 @@ import pytest
 from datetime import timedelta
 from unittest.mock import patch
 
+from incident_fixtures import seed_incident_history
+
 from app.core.time_utils import now_utc, to_seoul
 from app.models import BusTerminalReference, CollectionRun, FerryPort, FerryTimetableSnapshot, HighwayIncidentSnapshot, RestAreaReference, TransportCollectionState
 
@@ -12,16 +14,18 @@ def test_map_incidents_use_latest_saved_observation_and_rest_areas_remain_visibl
     async def seed():
         now = now_utc()
         async with client.app.state.session_factory() as session:
+            incidents = []
             for identity, hours, longitude, status in [
                 ("same", 2, 127, "처리중"), ("same", 1, 127.1, "처리완료"),
                 ("old", 25, 127, "처리중"), ("unlocated", 1, None, "처리중"),
                 ("moved", 2, 127, "처리중"), ("moved", 1, 129, "처리중"),
             ]:
-                session.add(HighwayIncidentSnapshot(source="krex_traffic_incident", identity_key=identity,
+                incidents.append(dict(source="krex_traffic_incident", identity_key=identity,
                     observed_at=now - timedelta(hours=hours), collected_at=now - timedelta(hours=hours),
                     route_no="0010", route_name="경부고속도로", point_name=identity,
                     incident_type="사고", process_status=status, message="차로 통제 정보",
                     longitude=longitude, latitude=37 if longitude is not None else None))
+            await seed_incident_history(session, incidents)
             session.add(RestAreaReference(source="krex_rest_area", identity_key="rest-one", name="시험휴게소",
                 route_name="경부고속도로", longitude=127, latitude=37, first_seen_at=now, last_seen_at=now))
             # 자연키가 바뀌기 전 옛 행(`이름::::`)은 표에 남아도 마지막 성공 수집에서 보지 않았으므로 지도에 겹쳐 나오지 않는다.
@@ -89,7 +93,7 @@ def test_unchanged_incident_reobservation_preserves_history_and_map_visibility(c
             assert len(rows) == 1
             from app.core.time_utils import serialize_utc
             assert serialize_utc(rows[0].observed_at) == old
-            assert serialize_utc(rows[0].collected_at) == recent
+            assert serialize_utc(rows[0].collected_at) == old
         await service.close()
 
     asyncio.run(run())
@@ -98,6 +102,45 @@ def test_unchanged_incident_reobservation_preserves_history_and_map_visibility(c
     assert response.json()["total"] == 1
     from datetime import datetime
     assert datetime.fromisoformat(response.json()["items"][0]["updated_at"]) == recent
+    history = client.get("/v1/transport/highways/incidents", params={"days": 2})
+    assert history.status_code == 200
+    assert datetime.fromisoformat(history.json()["items"][0]["collected_at"]) == recent
+
+
+def test_transport_statistics_counts_incidents_seen_in_window_once(client):
+    from datetime import datetime
+    from sqlalchemy import update
+    from app.models import HighwayIncident
+
+    now = now_utc()
+    first = now - timedelta(days=3)
+    confirmed = now - timedelta(minutes=10)
+
+    async def seed():
+        async with client.app.state.session_factory() as session:
+            await seed_incident_history(session, [
+                dict(source="fixture", identity_key=key, route_no=route, message=message,
+                     observed_at=at, collected_at=at)
+                for key, route, message, at in (
+                    ("ongoing", "0010", "첫 상태", first),
+                    ("ongoing", "0010", "변경 상태", first + timedelta(hours=1)),
+                    ("recent", "0010", "첫 상태", now - timedelta(hours=2)),
+                    ("recent", "0010", "변경 상태", now - timedelta(hours=1)),
+                    ("expired", "0010", "오래된 사건", first),
+                    ("other-route", "0020", "다른 노선", now - timedelta(hours=1)),
+                )
+            ])
+            await session.execute(update(HighwayIncident).where(
+                HighwayIncident.identity_key == "ongoing",
+            ).values(last_seen_at=confirmed))
+            await session.commit()
+
+    asyncio.run(seed())
+    response = client.get("/v1/transport/statistics", params={"days": 1, "route_no": "0010"})
+    assert response.status_code == 200
+    row, = response.json()["incidents"]
+    assert (row["route_no"], row["incidents"]) == ("0010", 2)
+    assert datetime.fromisoformat(row["latest_observed_at"]) == confirmed
 
 
 @pytest.mark.parametrize("params", [

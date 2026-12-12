@@ -6,14 +6,16 @@ from datetime import timedelta
 
 import pytest
 from app.core.time_utils import now_utc
-from app.models import HighwayIncidentSnapshot, ReferenceExportArtifact
-from sqlalchemy import event, insert, update
+from app.models import ReferenceExportArtifact
+from sqlalchemy import event, update
+
+from incident_fixtures import seed_incident_history
 from test_read_performance import seed_places
 from test_reference_export_reuse import HEADERS, _get, _prepare
 from test_service_exports import _run, export_client  # noqa: F401
 
 
-def test_places_ranks_history_once_and_keeps_latest_before_location_filter(client, monkeypatch):
+def test_places_reads_current_incidents_without_ranking_history(client, monkeypatch):
     if client.app.state.engine.dialect.name != "postgresql":
         pytest.skip("PostgreSQL 실행계획 검증")
     async def seed():
@@ -30,7 +32,7 @@ def test_places_ranks_history_once_and_keeps_latest_before_location_filter(clien
             rows.append({"source": "history", "identity_key": "incident-0",
                          "observed_at": now, "collected_at": now,
                          "longitude": None, "latitude": None, "point_name": "최신 좌표 없음"})
-            await session.execute(insert(HighwayIncidentSnapshot), rows)
+            await seed_incident_history(session, rows)
             await session.commit()
     asyncio.run(seed())
     statements = []
@@ -57,12 +59,9 @@ def test_places_ranks_history_once_and_keeps_latest_before_location_filter(clien
         yield node
         for child in node.get("Plans", []):
             yield from nodes(child)
-    # 집계와 제한 페이지가 같은 이력 범위를 두 번 읽으면 작은 SQL 수로도 느려진다.
-    rankings = [node for node in nodes(plan)
-                if node.get("Node Type") == "WindowAgg"
-                and "PARTITION BY" in node.get("Window", "")]
-    assert len(rankings) == 1
-    assert rankings[0]["Actual Loops"] == 1
+    plan_nodes = list(nodes(plan))
+    assert any(node.get("Relation Name") == "highway_incidents" for node in plan_nodes)
+    assert not any(node.get("Node Type") == "WindowAgg" for node in plan_nodes)
     async def fallback(*args):
         return None
     from app import main

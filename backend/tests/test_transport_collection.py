@@ -35,7 +35,7 @@ from app.models import (
     FuelLatestPrice,
     FuelPriceSnapshot,
     FuelStation,
-    HighwayIncidentSnapshot,
+    HighwayIncident, HighwayIncidentSnapshot,
     HighwayTrafficFiveMinuteStatistic,
     HighwayTrafficSnapshot,
     RawApiResponse,
@@ -1048,6 +1048,7 @@ def test_transport_statistics_uses_short_lived_response_cache(tmp_path: Path) ->
         async def remove_snapshots() -> None:
             async with client.app.state.session_factory() as session:
                 await session.execute(text("DELETE FROM fuel_price_snapshots"))
+                await session.execute(text("DELETE FROM highway_incidents"))
                 await session.execute(text("DELETE FROM highway_incident_snapshots"))
                 await session.execute(text("DELETE FROM highway_traffic_snapshots"))
                 await session.commit()
@@ -1695,7 +1696,7 @@ def test_highway_empty_or_reduced_response_is_reconfirmed_before_success(
 
     async def run():
         original = await FakeTransportProvider().collect_highway()
-        all_items = tuple(original.incidents[0].model_copy(update={"series_no": index})
+        all_items = tuple(original.incidents[0].model_copy(update={"series_no": index, "occurred_time": f"09:{index // 60:02}:{index % 60:02}"})
                           for index in range(106))
         good = HighwayPayload(traffic=None, incidents=all_items)
         candidate = HighwayPayload(traffic=None, incidents=all_items[:next_size],
@@ -1719,8 +1720,8 @@ def test_highway_empty_or_reduced_response_is_reconfirmed_before_success(
                 assert state.last_success_at == previous_success
                 assert "unconfirmed" in state.last_error or "empty incident set" in state.last_error
                 retained = await session.scalar(select(func.count()).select_from(
-                    HighwayIncidentSnapshot).where(
-                        HighwayIncidentSnapshot.collected_at == previous_success))
+                    HighwayIncident).where(
+                        HighwayIncident.last_seen_at == previous_success))
                 assert retained == 106
             else:
                 assert state.last_error is None

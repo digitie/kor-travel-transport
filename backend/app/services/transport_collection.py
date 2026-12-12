@@ -1804,7 +1804,7 @@ class TransportCollectionService:
             inserted = {
                 row.identity_key: row.id
                 for row in await session.execute(
-                    core_insert(snapshots).returning(snapshots.c.id, snapshots.c.identity_key, sort_by_parameter_order=True),
+                    core_insert(snapshots).returning(snapshots.c.id, snapshots.c.identity_key),
                     [_incident_snapshot_values(collection_run_id, identity_key, item, collected_at)
                      for identity_key, item, _ in changed],
                 )

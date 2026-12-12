@@ -2,6 +2,21 @@
 
 - kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `backend/uv.lock` 재생성.
 
+## 2026-12-12 — 순번 기반 돌발 이력을 사건과 상태로 분리(PR #383)
+
+인계 측정(운영 읽기 전용, 로컬 PostgreSQL 18 tmpfs 재생). 운영 상태 이력 711,831행·총 1,331 MB·옛 identity 392개.
+2026-12-11 UTC 응답 120개 재생에서 상태 행 INSERT 10,992 → 1,135, 넓은 행 UPDATE 11,869 → 292,
+WAL 45.9 → 9.85 MB, 저장 p95 90 → 113~138 ms였다. 인덱스 없는 대안은 WAL 5.06 MB였으나 지도 캐시
+경계가 0.3 → 13.5 ms로 느려졌다. 운영 크기 모사 92만 행(1.44 GB)에서 0064는 52초, 결과는 상태 행
+86,284개와 사건 행 69,300개였다. 하루 분량 재생과 이관의 이력·사건 결과 차이는 없었다. 동일 규모 읽기 p50은
+지도 24시간 count 43.8 → 3.38 ms, 30일 통계 71.1 → 27.3 ms, 이력 200행 0.52 → 4.12 ms였다.
+측정 조건과 수치는 [PR #383](https://github.com/digitie/kor-travel-transport/pull/383)에 있다.
+
+Map `d3ca67f58a388fb4c3f359826803a43a109de3c4`에서 활성 export golden 응답의 `series:232`를
+`acc:2026.10.02 09:11:24|0352|남이방향|03`로 바꿔 파싱·신선도 검사·상태 변환과 Feature 자연키를 비교했다.
+관련 Map 시험 81개가 통과했다. ID 변경 호환성의 범위와 실제 코드 경로는
+[Map export 인계](map-service-exports-handoff.md#돌발-사건-식별자와-시각)에 기록했다.
+
 ## 2026-12-12 — Dagster code server healthcheck을 heartbeat 파일로(H1 2단계, `claude/h1-code-server-heartbeat`)
 
 **원인**: code server healthcheck(odroid 90초)이 점검마다 `python -I -c <약 4.5KB inline probe>`를 띄워 grpc를 import했다(로컬 x86

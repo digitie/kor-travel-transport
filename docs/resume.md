@@ -1,9 +1,9 @@
-## 2026-12-12 돌발 사건 identity(INCIDENT-IDENTITY-SERIESNM) — 미완성, Codex 인계
+## 2026-12-12 돌발 사건 identity(INCIDENT-IDENTITY-SERIESNM) — Draft PR #383
 
-`claude/incident-identity-seriesnm`(Draft PR): identity를 KREX 응답 순번(`seriesNM`)에서 발생 일시·노선·방향·유형 코드로 바꾸고, 사건당 한 행
-`highway_incidents`(최신 상태 포인터·처음/마지막 확인)를 두어 재관측이 넓은 상태 행(1.5 KB)을 다시 쓰지 않게 했다. 0064가 옛 행을 새 identity로
-다시 묶는다(수집 quiesce 필수). 앱 코드·migration·읽는 곳은 끝났고(`alembic check` 통과), **시험 갱신·ADR-020·문서·CI가 남았다.** 운영 수치·설계
-근거·측정 표·읽는 곳별 처리·다음 단계·검증 SQL은 PR 본문에 있다. 하루 재생: 새 상태 행 −90%, WAL −79%.
+사건 행·상태 이력 이관 후보 `0064_highway_incident_identity`의 시험과 계약 문서를 갱신했다. Map의 활성
+export 파서는 Transport ID를 읽지 않으며 자체 자연키를 계산한다. 다음은 부모가 Console #380과 0064 순서를
+결정한 뒤 합친 계보에서 CI·리뷰·복원본 이관을 검증하는 일이다. 운영 이관은 writer quiesce·drain과 활성
+집합 대조가 필요하다. 자세한 제약은 [런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
 
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
 

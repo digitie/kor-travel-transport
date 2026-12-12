@@ -13,12 +13,14 @@ import pytest
 from sqlalchemy import event, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from incident_fixtures import seed_incident_history
+
 from app.core.config import Settings
 from app.db.session import create_engine_and_session_factory
 from app.models import (
     FuelPriceSnapshot,
     FuelStation,
-    HighwayIncidentSnapshot,
+    HighwayIncident,
     HighwayTrafficFiveMinuteStatistic,
     HighwayTrafficSnapshot,
     TransportCollectionState,
@@ -154,7 +156,7 @@ async def _seed(session_factory) -> None:
         for index, observed in enumerate(sorted(exact)):
             incidents.append({"source": "krex", "identity_key": f"exact-{index}", "observed_at": observed,
                               "collected_at": observed, "route_no": "001"})
-        await session.execute(HighwayIncidentSnapshot.__table__.insert(), incidents)
+        await seed_incident_history(session, incidents)
 
         stations = [{"id": station_id, "source": OPINET_SOURCE, "identity_key": f"s{station_id}",
                      "name": f"주유소 {station_id}", "query_level": "sigungu", "sido_value": "01",
@@ -326,7 +328,7 @@ async def _legacy_traffic_rows(
     ]
 
 
-async def _legacy_statistics(session, cutoff, route_no):
+async def _direct_statistics_oracle(session, cutoff, route_no, now):
     normalized_route_no = route_no.strip() if route_no else None
 
     traffic_query = (
@@ -353,18 +355,18 @@ async def _legacy_statistics(session, cutoff, route_no):
 
     incidents_query = (
         select(
-            HighwayIncidentSnapshot.route_no,
+            HighwayIncident.route_no,
             func.count().label("incidents"),
-            func.max(HighwayIncidentSnapshot.observed_at).label("latest_observed_at"),
+            func.max(HighwayIncident.last_seen_at).label("latest_observed_at"),
         )
-        .where(HighwayIncidentSnapshot.observed_at >= cutoff)
+        .where(HighwayIncident.last_seen_at >= cutoff, HighwayIncident.first_seen_at <= now)
     )
     if normalized_route_no:
-        incidents_query = incidents_query.where(HighwayIncidentSnapshot.route_no == normalized_route_no)
+        incidents_query = incidents_query.where(HighwayIncident.route_no == normalized_route_no)
     incident_rows = (
         await session.execute(
-            incidents_query.group_by(HighwayIncidentSnapshot.route_no).order_by(
-                HighwayIncidentSnapshot.route_no
+            incidents_query.group_by(HighwayIncident.route_no).order_by(
+                HighwayIncident.route_no
             )
         )
     ).all()
@@ -433,17 +435,17 @@ async def _statistics(session_factory, partials, days: int, route_no: str | None
             _normalize(fuel, FUEL_FIELDS))
 
 
-async def _legacy(session_factory, days: int, route_no: str | None, now: datetime = NOW):
+async def _oracle(session_factory, days: int, route_no: str | None, now: datetime = NOW):
     async with session_factory() as session:
-        traffic, incidents, fuel = await _legacy_statistics(session, now - timedelta(days=days), route_no)
+        traffic, incidents, fuel = await _direct_statistics_oracle(session, now - timedelta(days=days), route_no, now)
     return (_normalize(traffic, TRAFFIC_FIELDS), _normalize(incidents, INCIDENT_FIELDS),
             _normalize(fuel, FUEL_FIELDS))
 
 
 async def _assert_matches_direct(session_factory, partials, days: int, route_no: str | None) -> None:
-    expected = await _legacy(session_factory, days, route_no)
+    expected = await _oracle(session_factory, days, route_no)
     actual = await _statistics(session_factory, partials, days, route_no)
-    # 부분 집계 없는 경로(SQLite와 같은 문장)도 옛 구현과 같다.
+    # 부분 집계 없는 경로(SQLite와 같은 문장)도 독립 집계와 같다.
     direct = await _statistics(session_factory, None, days, route_no)
     for index, (actual_part, expected_part, direct_part) in enumerate(zip(actual, expected, direct, strict=True)):
         assert expected_part, "시험 데이터가 이 창을 비우면 동등성이 의미 없다"
@@ -601,7 +603,7 @@ def test_segments_expire_after_ttl(test_settings: Settings) -> None:
                 await session.commit()
             # TTL 안에서는 캐시 구간이 옛 값을 낸다(문서화한 반영 지연).
             stale = await _statistics(session_factory, partials, 2, None)
-            direct = await _legacy(session_factory, 2, None)
+            direct = await _oracle(session_factory, 2, None)
             assert stale[0] != direct[0]
             partials.ttl_seconds = 0
             await asyncio.sleep(0.01)

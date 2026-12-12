@@ -8,12 +8,14 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import delete, event, insert, select, text, update
 
+from incident_fixtures import seed_incident_history
+
 from app import main
 from app.core.time_utils import now_utc
 from app.db.session import ALEMBIC_HEAD
 from app.models import (
     Airport, BusTerminalReference, FerryPort, FuelLatestPrice, FuelStation,
-    HighwayIncidentSnapshot, PublicParkingLot, RailStationReference,
+    HighwayIncident, HighwayIncidentSnapshot, PublicParkingLot, RailStationReference,
     ReferenceExportInputRevision, RestAreaReference, TransportCollectionState,
 )
 from app.services import fuel_map_validation as validation, place_map_cache
@@ -22,7 +24,7 @@ from test_place_map_validation import _seed_places_and_prices
 
 MODELS = (FuelStation, FuelLatestPrice, RailStationReference, FerryPort,
           BusTerminalReference, Airport, RestAreaReference, PublicParkingLot,
-          HighwayIncidentSnapshot, TransportCollectionState)
+          HighwayIncident, HighwayIncidentSnapshot, HighwayIncident, TransportCollectionState)
 PATH = "/v1/transport/features/places?limit=5000"
 
 
@@ -70,6 +72,9 @@ def cached(client, monkeypatch):
         pytest.skip("실제 PostgreSQL statement trigger/RR")
     async def seed(s):
         await _seed_places_and_prices(s)
+        now = now_utc()
+        await seed_incident_history(s, [dict(source="cache-fixture", identity_key="incident",
+            point_name="돌발", longitude=127, latitude=37, observed_at=now, collected_at=now)])
         s.add(TransportCollectionState(source=OPINET_SOURCE, last_success_at=now_utc(), updated_at=now_utc()))
     run(client, seed)
     clock = [now_utc()]
@@ -133,6 +138,7 @@ def test_all_input_tables_mutations_rebuild_before_reusing(cached, monkeypatch, 
                 "airports": ("name_ko", "수정 공항"),
                 "rest_area_references": ("has_gas_station", False),
                 "public_parking_lots": ("fee_info", "수정 요금"),
+                "highway_incidents": ("last_seen_at", saved["last_seen_at"] + timedelta(seconds=1)),
                 "highway_incident_snapshots": ("message", "수정 돌발"),
                 "transport_collection_states": ("last_error", "실패"),
             }[table.name]
@@ -154,13 +160,17 @@ def test_clock_alone_expires_at_exact_business_boundaries(cached, monkeypatch, b
                 TransportCollectionState.source == OPINET_SOURCE,
             ).values(last_success_at=start - FUEL_STALE_AFTER + timedelta(seconds=1), last_error=None))
         else:
-            s.add(HighwayIncidentSnapshot(
+            last_seen = start + timedelta(seconds=1)
+            if boundary == "incident_24h":
+                last_seen -= timedelta(days=1)
+            observed = last_seen - timedelta(days=2)
+            await seed_incident_history(s, [dict(
                 source="clock-fixture", identity_key=boundary, point_name=boundary,
-                longitude=127, latitude=37, observed_at=start,
-                collected_at=start + (timedelta(seconds=1) if boundary == "incident_future"
-                                      else -timedelta(days=1) + timedelta(seconds=1)),
-                raw_item_json={},
-            ))
+                longitude=127, latitude=37, observed_at=observed, collected_at=observed,
+            )])
+            await s.execute(update(HighwayIncident).where(
+                HighwayIncident.source == "clock-fixture",
+            ).values(last_seen_at=last_seen))
     run(c, seed)
     first = body(c.get(PATH))
     assert builds(c.get(PATH)) == 0

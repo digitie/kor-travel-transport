@@ -1,5 +1,25 @@
 # Map 담당 인계: 현재 상태·참조 service API
 
+## 돌발 사건 식별자와 시각
+
+`/v1/service/exports/highway-incidents/active`의 `identity_key`는 불투명한 문자열이다.
+[PR #383](https://github.com/digitie/kor-travel-transport/pull/383)부터 `series:232` 대신
+`acc:2026.10.02 09:11:24|0352|남이방향|03`과 같은 사건 키를 쓴다(필수 발생 단서 누락 시 `incident:` 해시).
+`series_no`와 `raw`는 최신 상태를 처음 기록한 원천 행에서 온다. `observed_at`은 그 상태를 처음 확인한 시각,
+항목의 `collected_at`은 사건의 마지막 확인 시각이다. 집합 수준 `collected_at`과 `collection`은 마지막
+성공 수집의 신선도 판단에 계속 사용된다.
+
+Map의 [Dagster fetcher](https://github.com/digitie/kor-travel-map/blob/d3ca67f58a388fb4c3f359826803a43a109de3c4/packages/kor-travel-map-dagster/src/kortravelmap/dagster/provider_fetchers.py#L1194)는
+[활성 집합 파서](https://github.com/digitie/kor-travel-map/blob/d3ca67f58a388fb4c3f359826803a43a109de3c4/src/kortravelmap/providers/kor_travel_transport.py#L979)를 호출한다. 파서는
+항목의 `identity_key`를 읽지 않으며 원천 `raw`를 요구한다. [상태 변환](https://github.com/digitie/kor-travel-map/blob/d3ca67f58a388fb4c3f359826803a43a109de3c4/src/kortravelmap/providers/kor_travel_transport_state.py#L611)과
+Feature는 [Map 자연키](https://github.com/digitie/kor-travel-map/blob/d3ca67f58a388fb4c3f359826803a43a109de3c4/src/kortravelmap/providers/krex.py#L930)를 쓴다. golden 응답에서 ID만 바꿔
+파싱·상태·Feature 자연키가 같은 것을 확인했다. Map의 자연키에 들어가는 지점명이 바뀌거나 export 집합
+구성 자체가 달라지면 Map 쪽 사건 연속성은 달라질 수 있다.
+
+`/v1/transport/statistics`의 노선별 `incidents`는 기간 내 확인된 서로 다른 사건 수이고
+`latest_observed_at`은 마지막 확인 시각 중 최댓값이다. 과거의 상태 행 개수와 수치가 직접 이어지지 않는다.
+
+
 ## 구현·운영 상태
 
 2026-11-09 운영 API·수집기의 공통 `TRANSPORT_MAP_CURRENT_ENABLED`를 true로 맞췄다.
