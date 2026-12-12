@@ -439,27 +439,40 @@ async def _run_with_session(
     max_runtime_seconds: int = MAX_RUNTIME_SECONDS, **kwargs: Any,
 ) -> dict[str, Any]:
     ensure_collection_owner_active()
-    run_id, step_key = _ops_correlation()
+    run_id, step_key, request_id = _ops_correlation()
     # 운영 콘솔 호출·로그 기록(`ops_call_log`·`ops_log`)을 이 op 실행(event loop 하나) 동안 연다 — run_id·step_key 상관.
-    async with ops_console.run_telemetry(settings, run_id=run_id, step_key=step_key):
+    # 수집 엔진의 `application_name`(`dagster-run:<run_id 앞 8자>`)도 이 상관 키(`run_id_var`)에서 정한다.
+    async with ops_console.run_telemetry(settings, run_id=run_id, step_key=step_key, request_id=request_id):
         return await _run_with_session_body(settings, action, *args, max_runtime_seconds=max_runtime_seconds, **kwargs)
 
 
-def _ops_correlation() -> tuple[str | None, str | None]:
-    """지금 op의 Dagster run id와 step key(운영 콘솔 상관 키). Dagster 밖 호출이면 (None, None)."""
+#: 운영 콘솔 동작(PR③)이 run을 띄울 때 다는 tag(common 설계 §13.1-8). 이 저장소는 tag를 지우거나 덮지 않는다.
+OPS_ACTION_ID_TAG = "kortravel/action_id"
+OPS_REQUEST_ID_TAG = "kortravel/request_id"
+
+
+def _ops_correlation() -> tuple[str | None, str | None, str | None]:
+    """지금 op의 Dagster run id·step key·요청 ID(운영 콘솔 상관 키). Dagster 밖 호출이면 모두 None.
+
+    요청 ID는 run tag `kortravel/request_id`가 형식(UUID v4/v7·ULID)에 맞을 때만 쓴다 — tag는 run을 띄운 쪽이 고른 값이다.
+    """
     lease = OWNER_LEASE.get()
     run_id = lease.run_id if lease is not None else None
     step_key: str | None = None
+    request_id: str | None = None
     try:
         from dagster import OpExecutionContext
+        from kortravelcommon.ops.request_id import is_valid_request_id
 
         context = OpExecutionContext.get()
         if context is not None:
             run_id = run_id or context.run_id
             step_key = context.get_step_execution_context().step.key
+            tagged = (context.run.tags or {}).get(OPS_REQUEST_ID_TAG)
+            request_id = tagged if is_valid_request_id(tagged) else None
     except Exception:  # noqa: BLE001 — 상관 키가 없어도 수집은 한다.
         pass
-    return run_id, step_key
+    return run_id, step_key, request_id
 
 
 async def _run_with_session_body(
