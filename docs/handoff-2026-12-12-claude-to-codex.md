@@ -31,7 +31,7 @@ PinVi main은 squash만 허용, 필수 검사 "Aggregate CI gate"는 Draft가 �
 | map | #1655 `0a62af7f` | commit build-arg를 `npm ci` 뒤로 → 설치 레이어 캐시(342s·PSI 52% → 3~16s) | CI 대기 | CI → 리뷰 → 머지. lockfile이 바뀌는 첫 설치는 여전히 무거움 — 후속: 설치 단계 cgroup 쓰기 상한 |
 | map | #1656 `c12eef62` | SRCH-020(캠핑장)·SRCH-022(카페)·NEAR-030(주차장): 저장 분류는 맞음, 카테고리 단어 검색 순위 문제 수정 | CI 4/9 녹색 대기 | CI → 리뷰 → 머지 → 배포 후 PinVi의 expected-fail 표시 제거 |
 | map | #1657 `bad9a59d` (문서) | SRCH-019 롯데호텔: 12-01 MOIS 적재의 공연장 인허가(상호 "(주)롯데호텔")가 1위 — 별칭 롯데호텔→호텔롯데 마이그레이션 필요(미구현). 8개 사례 n150 근거 포함 | Codex 인계 | PR 본문대로 구현 |
-| pinvi | #881 `c7a684c7` | SRCH-043은 테스트 경합(수정), SRCH-049·057은 재현 안 됨(진단만 추가) | CI 6/7 | CI → 리뷰 → squash 머지 |
+| pinvi | #881 `c7a684c7` | SRCH-043은 테스트 경합(수정), SRCH-049·057은 재현 안 됨(진단만 추가) | CI 녹색(7 통과, 2 skip). n150 실행은 아직 | 리뷰 → squash 머지 → n150 live에서 SRCH-043 확인 |
 | transport | #384 `8343a8be` | SRCH-058: KRIC에 토요일 시간표 없는 노선(서울역 5개 전부) → 토요일엔 휴일 시간표 제공+표시 | CI 대기, 전체 테스트 미실행 | CI → 리뷰 → 머지. PinVi에 "토요일은 휴일 시간표" 안내 후속 |
 
 ## 2. Codex에 이미 넘긴 Draft PR (가이드는 PR 본문)
