@@ -518,7 +518,7 @@ class IncidentProvider:
 
 
 def _incident(series: int, point: str) -> Incident:
-    return Incident(occurred_date="2026.10.02", occurred_time="09:00:00", incident_type="작업",
+    return Incident(occurred_date="2026.10.02", occurred_time=f"09:{series // 60:02}:{series % 60:02}", incident_type="작업",
                     incident_type_code="03", direction="부산방향", message=f"{point} 작업", point_name=point,
                     route_no="0010", route_name="경부선", process_status="진행", process_status_code="1",
                     latitude=37.0, longitude=127.0, congestion_length=None, series_no=series,
@@ -545,12 +545,19 @@ def test_active_incident_set_reflects_only_the_last_successful_collection(export
     assert sorted(item["point_name"] for item in first["items"]) == ["서울IC", "수원IC"]
     assert first["items"][0]["raw"]["seriesNM"] in {"1", "2"}
 
-    # 다음 수집에서 사라진 사건은 활성 집합에서 빠진다(소비자의 종료 판단 근거).
-    provider.incidents = [_incident(1, "서울IC")]
+    by_point = {item["point_name"]: item for item in first["items"]}
+    assert by_point["서울IC"]["identity_key"] == "acc:2026.10.02 09:00:01|0010|부산방향|03"
+
+    # 다음 수집에서 사라진 사건은 빠지고 응답 순번이 바뀐 사건은 그대로 남는다.
+    provider.incidents = [_incident(1, "서울IC").model_copy(update={"series_no": 7, "raw": {"seriesNM": "7"}})]
     _run(export_client, collect)
     second = export_client.get(path, headers=HEADERS).json()
     assert [item["point_name"] for item in second["items"]] == ["서울IC"]
     assert second["collected_at"] > first["collected_at"]
+    incident = second["items"][0]
+    assert incident["collected_at"] == second["collected_at"]
+    for field in ("identity_key", "observed_at", "series_no", "raw"):
+        assert incident[field] == by_point["서울IC"][field]
 
     # 전국 활성 돌발 0건은 상류 이상이다(운영 0건 집합 37회) — 성공으로 받지 않고 export는 503(not-ready)이다.
     # #265 뒤 0건 수집은 실패(last_error)로 남으므로 0건 안전망(EXPORT_EMPTY_SET)이 아니라 not-current로 나온다.
@@ -639,10 +646,10 @@ def test_empty_incident_set_never_closes_106_incidents_even_with_complete_eviden
     assert _run(export_client, collect)["status"] == "failed"
     assert export_client.get(path, headers=HEADERS).status_code == 503
     assert _run(export_client, last_success).isoformat().replace("+00:00", "Z") == first["collected_at"]
-    provider.incidents = [_incident(index, f"사건{index}") for index in range(3)]
+    provider.incidents = [_incident(index, f"사건{index}") for index in range(106)]
     assert _run(export_client, collect)["status"] == "success"
     recovered = export_client.get(path, headers=HEADERS)
-    assert recovered.status_code == 200 and len(recovered.json()["items"]) == 3
+    assert recovered.status_code == 200 and len(recovered.json()["items"]) == 106
 
 
 @pytest.mark.parametrize("kind,path", [

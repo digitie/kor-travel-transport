@@ -12,7 +12,7 @@ from app.services import fuel_map_validation
 TABLES = (
     "fuel_stations", "fuel_latest_prices", "fuel_refresh_prices", "rail_station_references", "ferry_ports",
     "bus_terminal_references", "airports", "rest_area_references", "public_parking_lots",
-    "highway_incident_snapshots",
+    "highway_incident_snapshots", "highway_incidents",
 )
 # 수집 상태 표는 trigger 대신 같은 snapshot 안의 내용 digest로 본다(0048). 모든 수집기가 claim·성공·실패마다 쓰는 표라
 # 카운터 행 하나를 갱신하는 trigger가 서로 다른 수집기의 상태 쓰기를 commit까지 줄 세웠다(운영 lock_timeout 38건).
@@ -54,10 +54,10 @@ SELECT r.versions, r.members,
           ORDER BY t.tgrelid,t.tgname) AS trigger_ddl,
     least(
         CASE WHEN :incidents THEN least(
-            (SELECT min(collected_at) FROM public.highway_incident_snapshots
-             WHERE collected_at > CAST(:at AS timestamptz)),
-            (SELECT min(collected_at) + interval '24 hours' FROM public.highway_incident_snapshots
-             WHERE collected_at >= CAST(:at AS timestamptz) - interval '24 hours')
+            (SELECT min(last_seen_at) FROM public.highway_incidents
+             WHERE last_seen_at > CAST(:at AS timestamptz)),
+            (SELECT min(last_seen_at) + interval '24 hours' FROM public.highway_incidents
+             WHERE last_seen_at >= CAST(:at AS timestamptz) - interval '24 hours')
         ) END,
         CASE WHEN :fuel THEN (SELECT min(expires_at) FROM public.fuel_refresh_prices
                               WHERE expires_at > CAST(:at AS timestamptz)) END
