@@ -12,12 +12,16 @@ import logging
 import os
 import re
 from pathlib import Path
+from types import SimpleNamespace
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpcore
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from kric.exceptions import KricNetworkError
+from kric.files import KricFileClient, KricFileDownload
 from sqlalchemy import text
 
 from app.core import ops_console
@@ -104,8 +108,11 @@ def test_scrub_removes_configured_secrets_and_sql_parameters(monkeypatch: pytest
     cleaned = ops_console.scrub(message)
     assert "SECRET-KEY-123456" not in cleaned and "서울" not in cleaned
     assert "[parameters: [REDACTED]]" in cleaned and "Background on this error" in cleaned
-    assert ops_console.configured_secrets(Settings(_env_file=None, data_go_kr_service_key="short",
-                                                   kric_service_key="k" * 20)) == ("k" * 20,)
+    settings = Settings(_env_file=None, database_url="sqlite+aiosqlite:///:memory:",
+                        data_go_kr_service_key="short", kric_service_key="PROVIDER key/123")
+    assert set(ops_console.configured_secrets(settings)) == {
+        "PROVIDER key/123", "PROVIDER%20key%2F123", "PROVIDER%2520key%252F123", "PROVIDER+key%2F123",
+    }
 
 
 class _FakePool:
@@ -152,8 +159,90 @@ def test_http_hook_records_provider_calls_only_while_active(monkeypatch: pytest.
     ok, failed = records
     assert ok["target"] == "data.go.kr" and ok["status"] == 200 and ok["bytes_in"] == 2
     assert ok["operation"] == "/B551177/StatusOfParking/get"
-    assert "PROVIDERKEY99" not in ok["url"] and "x=1" in ok["url"]
+    assert "PROVIDERKEY99" not in ok["url"] and "x=[REDACTED:pii]" in ok["url"]
     assert failed["status"] is None and failed["error_class"] == "httpx.ConnectError"
+
+
+def test_kric_download_records_body_duration_and_partial_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    records: list[dict[str, Any]] = []
+    clock = [100.0]
+    monkeypatch.setattr(ops_console, "time", SimpleNamespace(time=lambda: 1_800_000_000,
+                                                            monotonic=lambda: clock[0]))
+    monkeypatch.setattr(ops_console.call_sink, "submit", records.append)
+    monkeypatch.setattr(ops_console, "_engine", object())
+
+    class Pool(_FakePool):
+        async def handle_async_request(self, request: httpcore.Request) -> httpcore.Response:
+            async def body() -> AsyncIterator[bytes]:
+                before = len(records)
+                clock[0] += 0.25
+                yield b"first"
+                assert len(records) == before
+                clock[0] += 0.5
+                if self.fail:
+                    raise httpcore.ReadTimeout("body")
+                yield b"second"
+
+            clock[0] += 0.125
+            return httpcore.Response(200, headers=[(b"content-length", b"11")], content=body())
+
+    async def call(fail: bool) -> KricFileDownload:
+        transport = httpx.AsyncHTTPTransport()
+        transport._pool = Pool(fail=fail)  # type: ignore[assignment]
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await KricFileClient(client=client).download_dataset(dataset_id=1)
+
+    ops_console.install_http_call_log()
+    try:
+        assert asyncio.run(call(False)).content == b"firstsecond"
+        with pytest.raises(KricNetworkError) as failure:
+            asyncio.run(call(True))
+        assert isinstance(failure.value.__cause__, httpx.ReadTimeout)
+    finally:
+        ops_console.uninstall_http_call_log()
+
+    ok, failed = records
+    assert (ok["target"], ok["status"], ok["bytes_in"], ok["duration_ms"]) == ("kric", 200, 11, 875)
+    assert (failed["status"], failed["bytes_in"], failed["duration_ms"]) == (None, 5, 875)
+    assert failed["error_class"] == "httpx.ReadTimeout"
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_sync_call_hook_records_stream_once_on_close_or_error(monkeypatch: pytest.MonkeyPatch, fail: bool) -> None:
+    records: list[dict[str, Any]] = []
+    monkeypatch.setattr(ops_console.call_sink, "submit", records.append)
+    monkeypatch.setattr(ops_console, "_engine", object())
+
+    class Stream(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"a"
+            if fail:
+                raise httpx.ReadTimeout("body")
+            yield b"b"
+
+    def respond(_transport: httpx.HTTPTransport, _request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=Stream())
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    ops_console.install_http_call_log()
+    try:
+        with httpx.Client() as client, client.stream("GET", "https://kric.go.kr/download") as response:
+            assert records == []
+            body = response.iter_raw()
+            assert next(body) == b"a"
+            if fail:
+                with pytest.raises(httpx.ReadTimeout):
+                    next(body)
+            else:
+                response.close()  # 소비자가 나머지 본문을 읽지 않아도 받은 양만 기록한다.
+    finally:
+        ops_console.uninstall_http_call_log()
+
+    record, = records
+    assert record["bytes_in"] == 1
+    assert (record["status"], record["error_class"]) == (
+        (None, "httpx.ReadTimeout") if fail else (200, None)
+    )
 
 
 def test_http_hook_never_breaks_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -229,15 +318,26 @@ def test_request_log_status_for_disconnect_and_error(monkeypatch: pytest.MonkeyP
     async def broken(scope: Any, receive: Any, send: Any) -> None:
         raise RuntimeError("x")
 
+    async def broken_after_headers(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200})
+        await send({"type": "http.response.body", "body": b"a", "more_body": True})
+        raise RuntimeError("x")
+
+    async def send(message: Any) -> None:
+        pass
+
     async def run(app: Any) -> None:
         middleware = ops_console.TransportRequestLogMiddleware(app, sink=Sink(), client_key=b"k" * 32,
                                                                sample_rate=0.0, roll=lambda: 1.0)
-        await middleware({"type": "http", "method": "GET", "path": "/x", "client": ("1.2.3.4", 1)}, None, None)
+        await middleware({"type": "http", "method": "GET", "path": "/x", "client": ("1.2.3.4", 1)}, None, send)
 
     asyncio.run(run(disconnected))
     with pytest.raises(RuntimeError):
         asyncio.run(run(broken))
-    assert [r["status"] for r in records] == [499, 500]
+    with pytest.raises(RuntimeError):
+        asyncio.run(run(broken_after_headers))
+    assert [r["status"] for r in records] == [499, 500, 500]
+    assert records[-1]["bytes_out"] == 1
     assert records[0]["client"] and "1.2.3.4" not in records[0]["client"]
 
 
@@ -248,6 +348,39 @@ needs_pg = pytest.mark.skipif(
     not (PG_URL.startswith(("postgres", "postgresql")) and os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") == "1"),
     reason="PostgreSQL 통합 시험(TEST_DATABASE_URL)",
 )
+
+
+@needs_pg
+def test_postgres_unhandled_error_is_correlated_with_request_id() -> None:
+    settings = Settings(_env_file=None, database_url=PG_URL, ops_telemetry_enabled=True, ops_purge_interval_seconds=0,
+                        ops_request_log_sample_rate=0.0, seed_sample_data=False, enable_scheduler=False)
+    app = create_app(settings)
+
+    @app.get("/boom-ops-pg-test")
+    async def boom() -> None:
+        raise RuntimeError("private content")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/boom-ops-pg-test")
+    assert response.status_code == 500
+    request_id = response.headers["x-request-id"]
+
+    async def read_records() -> tuple[list[str], int | None]:
+        engine = ops_console.telemetry_engine(PG_URL)
+        try:
+            async with engine.connect() as conn:
+                params = {"request_id": request_id}
+                logs = (await conn.scalars(text(
+                    "SELECT message FROM ops_console.ops_log WHERE request_id = :request_id"), params)).all()
+                status = await conn.scalar(text(
+                    "SELECT status FROM ops_console.ops_request_log WHERE request_id = :request_id"), params)
+                return list(logs), status
+        finally:
+            await engine.dispose()
+
+    logs, status = asyncio.run(read_records())
+    assert logs == ["처리되지 않은 요청 오류 (RuntimeError)"]
+    assert status == 500
 
 
 @needs_pg

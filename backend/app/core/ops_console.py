@@ -11,11 +11,11 @@ ADR-023. 표는 migration `0064_ops_console`(common DDL 생성기 출력을 얼�
 - **system 로그**(`ops_log` + 원장 `log.tail`): common `OpsLogHandler`(기본 WARNING 이상)를 root와 `uvicorn.error`에 단다.
   SQLAlchemy `[parameters: …]`와 설정된 원천 키 문자열을 한 번 더 지운다.
 - **호출 로그**(`ops_call_log`): provider 라이브러리(`python-kric-api`·`python-krex-api`·`python-opinet-api`·
-  `python-datagokr-api`·`python-krairport-api`·`python-kasi-api`·`python-krits-api`·`python-vworld-api`·`python-places-api`)는
+  `python-datagokr-api`·`python-krairport-api`·`python-kasi-api`·`python-vworld-api`·`python-places-api`)는
   httpx client를 각자 만든다. 라이브러리마다 client 주입 방식이 달라(ADR-004 — 라이브러리 기능을 backend에 다시 만들지 않는다)
   프로세스 안 httpx 기본 transport(`AsyncHTTPTransport`·`HTTPTransport`) 한 곳에 기록 훅을 건다. 기록 sink를 연
   프로세스(API lifespan, Dagster run worker의 op 실행 구간)에서만 기록하고, 그 밖(daemon·sensor·CLI)은 원래 함수 그대로다.
-  target은 요청 host에서 정한다. 본문은 저장하지 않는다 — 원천 응답 본문 보관은 계속 `raw_api_responses`가 맡는다.
+  target은 요청 host에서 정한다. 본문 읽기와 닫기까지 걸린 시간·받은 바이트를 센다. 본문은 저장하지 않는다 — 원천 응답 본문 보관은 계속 `raw_api_responses`가 맡는다.
   **`raw_api_responses` 참조**: Dagster run의 호출 기록은 `run_id`(= `collection_runs.orchestrator_run_id`)와 시각으로
   그 run의 `raw_api_responses`(`collection_run_id`)를 찾는다(`raw_response_scope`). 두 표 사이에 FK는 없다 — 호출 로그는
   손실 허용 큐로 쓰이고 30일 뒤 지워진다.
@@ -38,7 +38,8 @@ import logging
 import re
 import secrets as _secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from contextvars import copy_context
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
@@ -329,29 +330,92 @@ def operation_for(url: Any) -> str | None:
     return path[:OPERATION_MAX_CHARS] or None
 
 
-def _content_length(response: httpx.Response | None) -> int | None:
-    if response is None:
-        return None
-    value = response.headers.get("content-length")
-    return int(value) if value is not None and value.isdigit() else None
+class _CallObservation:
+    """본문을 보관하지 않고 transport 호출 한 건의 수신 바이트와 시간을 잰다."""
 
+    def __init__(self, request: httpx.Request) -> None:
+        self.request = request
+        self.started_at = time.time()
+        self.started = time.monotonic()
+        self.context = copy_context()
+        self.bytes_in = 0
+        self.status: int | None = None
+        self.finished = False
 
-def _record_call(request: httpx.Request, started: float, response: httpx.Response | None,
-                 error: BaseException | None) -> None:
-    """기록 하나를 큐에 넣는다. 어떤 실패도 올리지 않는다 — 관측 때문에 업무 호출이 실패하지 않는다."""
-    try:
-        if not active() or writing_var.get():
+    def finish(self, error: BaseException | None = None) -> None:
+        if self.finished:
             return
-        url = str(request.url)
+        self.finished = True
+        try:
+            if active():
+                self.context.run(self._submit, error)
+        except Exception:  # noqa: BLE001 - 관측 실패 격리
+            _log.debug("호출 기록 실패", exc_info=True)
+
+    def _submit(self, error: BaseException | None) -> None:
+        url = str(self.request.url)
+        elapsed = time.monotonic() - self.started
         record = build_call_record(
-            target=target_for(url), method=request.method, url=redact_call_url(url), started=started, ended=time.time(),
-            status=None if response is None else response.status_code, bytes_in=_content_length(response),
+            target=target_for(url), method=self.request.method, url=redact_call_url(url),
+            started=self.started_at, ended=self.started_at + elapsed,
+            status=self.status if error is None else None,
+            bytes_in=self.bytes_in if self.status is not None else None,
             error=error, operation=operation_for(url),
         )
         record["url"] = scrub(record["url"])  # common이 다시 가린 값에도 backstop
         call_sink.submit(record)
-    except Exception:  # noqa: BLE001 - 관측 실패 격리
-        _log.debug("호출 기록 실패", exc_info=True)
+
+
+class _AsyncObservedStream(httpx.AsyncByteStream):
+    def __init__(self, stream: httpx.AsyncByteStream, call: _CallObservation) -> None:
+        self.stream = stream
+        self.call = call
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self.stream:
+                self.call.bytes_in += len(chunk)
+                yield chunk
+        except GeneratorExit:
+            raise  # 본문을 일찍 그만 읽은 경우에도 aclose에서 기록한다.
+        except BaseException as exc:
+            self.call.finish(exc)
+            raise
+
+    async def aclose(self) -> None:
+        try:
+            await self.stream.aclose()
+        except BaseException as exc:
+            self.call.finish(exc)
+            raise
+        else:
+            self.call.finish()
+
+
+class _ObservedStream(httpx.SyncByteStream):
+    def __init__(self, stream: httpx.SyncByteStream, call: _CallObservation) -> None:
+        self.stream = stream
+        self.call = call
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            for chunk in self.stream:
+                self.call.bytes_in += len(chunk)
+                yield chunk
+        except GeneratorExit:
+            raise  # 본문을 일찍 그만 읽은 경우에도 close에서 기록한다.
+        except BaseException as exc:
+            self.call.finish(exc)
+            raise
+
+    def close(self) -> None:
+        try:
+            self.stream.close()
+        except BaseException as exc:
+            self.call.finish(exc)
+            raise
+        else:
+            self.call.finish()
 
 
 _ORIGINAL_ASYNC: Callable[..., Awaitable[httpx.Response]] | None = None
@@ -366,15 +430,19 @@ def install_http_call_log() -> None:
         _ORIGINAL_ASYNC = original_async
 
         async def handle_async_request(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
-            if not active():
+            if not active() or writing_var.get():
                 return await original_async(self, request)
-            started = time.time()
+            call = _CallObservation(request)
             try:
                 response = await original_async(self, request)
             except BaseException as exc:
-                _record_call(request, started, None, exc)
+                call.finish(exc)
                 raise
-            _record_call(request, started, response, None)
+            call.status = response.status_code
+            if isinstance(response.stream, httpx.AsyncByteStream):
+                response.stream = _AsyncObservedStream(response.stream, call)
+            else:
+                call.finish()
             return response
 
         httpx.AsyncHTTPTransport.handle_async_request = handle_async_request  # type: ignore[method-assign]
@@ -383,15 +451,19 @@ def install_http_call_log() -> None:
         _ORIGINAL_SYNC = original_sync
 
         def handle_request(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
-            if not active():
+            if not active() or writing_var.get():
                 return original_sync(self, request)
-            started = time.time()
+            call = _CallObservation(request)
             try:
                 response = original_sync(self, request)
             except BaseException as exc:
-                _record_call(request, started, None, exc)
+                call.finish(exc)
                 raise
-            _record_call(request, started, response, None)
+            call.status = response.status_code
+            if isinstance(response.stream, httpx.SyncByteStream):
+                response.stream = _ObservedStream(response.stream, call)
+            else:
+                call.finish()
             return response
 
         httpx.HTTPTransport.handle_request = handle_request  # type: ignore[method-assign]
@@ -521,7 +593,7 @@ class TransportRequestLogMiddleware:
             raise
         finally:
             try:
-                final = status if status is not None else (500 if failed else 499)
+                final = 500 if failed else (status if status is not None else 499)
                 self._record(scope, final, bytes_out, started, wall)
             except Exception:  # noqa: BLE001 - 기록 실패가 응답을 바꾸지 않는다
                 _log.debug("요청 기록 실패", exc_info=True)
@@ -532,7 +604,7 @@ class TransportRequestLogMiddleware:
 
         duration_ms = int((time.monotonic() - started) * 1000)
         method = str(scope.get("method", "GET")).upper()
-        if 400 <= status < 500 and duration_ms < self.slow_ms and not self.privileged(scope):
+        if 400 <= status < 499 and duration_ms < self.slow_ms and not self.privileged(scope):
             if self.roll() >= self.sample_rate:
                 return
         elif not should_record(method, status, duration_ms, sample_rate=self.sample_rate, slow_ms=self.slow_ms,
