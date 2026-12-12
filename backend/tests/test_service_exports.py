@@ -646,10 +646,10 @@ def test_empty_incident_set_never_closes_106_incidents_even_with_complete_eviden
     assert _run(export_client, collect)["status"] == "failed"
     assert export_client.get(path, headers=HEADERS).status_code == 503
     assert _run(export_client, last_success).isoformat().replace("+00:00", "Z") == first["collected_at"]
-    provider.incidents = [_incident(index, f"사건{index}") for index in range(3)]
+    provider.incidents = [_incident(index, f"사건{index}") for index in range(106)]
     assert _run(export_client, collect)["status"] == "success"
     recovered = export_client.get(path, headers=HEADERS)
-    assert recovered.status_code == 200 and len(recovered.json()["items"]) == 3
+    assert recovered.status_code == 200 and len(recovered.json()["items"]) == 106
 
 
 @pytest.mark.parametrize("kind,path", [

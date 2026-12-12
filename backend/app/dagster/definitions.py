@@ -900,10 +900,17 @@ def _collection_output_metadata(result: dict[str, Any], scope: str) -> dict[str,
             # 휴게소 수집도 실제 run 식별자를 같은 진단 경계로 전달한다.
             detail = {**result, "collection_run_id": result["run_id"]}
         metadata.update(_collection_failure_metadata(detail, scope))
+    hold = result.get("incident_shrink_hold")
+    if isinstance(hold, dict):
+        for key in ("item_count", "baseline", "confirmations"):
+            value = hold.get(key)
+            if type(value) is int and 0 <= value <= 50_000:
+                metadata[f"incident_shrink_{key}"] = value
     if outcome == "deferred":
         metadata["error_code"] = "COLLECTION_DEFERRED"
+        reason = result.get("skip_reason")
         metadata["deferred_reason"] = (
-            "collector_busy" if result.get("skip_reason") == "collector_busy" else "cooldown_or_disabled"
+            reason if reason in ("collector_busy", "incident_shrink_hold") else "cooldown_or_disabled"
         )
     elif (
         result.get("cache_refresh_failed") is True or statistics_deferred

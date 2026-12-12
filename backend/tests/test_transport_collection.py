@@ -1675,11 +1675,11 @@ def test_fuel_success_logs_fetch_and_store_progress(tmp_path: Path, caplog) -> N
 
 
 @pytest.mark.parametrize("first_size,next_size,complete,status", [
-    (0, 0, False, "failed"), (1, 1, False, "failed"), (106, 106, False, "success"),
+    (0, 0, False, "failed"), (1, 1, False, "skipped"), (106, 106, False, "success"),
     # 돌발 0건은 완결 증거(total_count=0)가 두 번 있어도 받지 않는다(운영 0건 집합 37회, INCIDENT-EMPTY-SET-20261124).
     # 돌발은 완결 증거가 있어도 직전 성공 건수와 비교한다 — 0건 뒤 재조회 1건(106→1)도 받지 않는다. 0건이 아닌 급감은
-    # 두 완결 응답이 같은 건수로 확인하면 받는다.
-    (0, 106, False, "success"), (0, 0, True, "failed"), (1, 1, True, "success"),
+    # 한 실행에서 두 완결 응답이 일치해도 보류한다.
+    (0, 106, False, "success"), (0, 0, True, "failed"), (1, 1, True, "skipped"),
     (0, 1, True, "failed"),
 ])
 def test_highway_empty_or_reduced_response_is_reconfirmed_before_success(
@@ -1723,13 +1723,19 @@ def test_highway_empty_or_reduced_response_is_reconfirmed_before_success(
                     HighwayIncident).where(
                         HighwayIncident.last_seen_at == previous_success))
                 assert retained == 106
+            elif status == "skipped":
+                assert state.last_error is None and state.last_success_at == previous_success
+                assert second["skip_reason"] == "incident_shrink_hold"
+                assert second["incident_shrink_hold"]["confirmations"] == 0  # 수동 실행에는 tick이 없다.
             else:
                 assert state.last_error is None
                 assert state.last_success_at >= previous_success
-            successful_raw = list((await session.scalars(select(RawApiResponse).where(
-                RawApiResponse.source == INCIDENT_SOURCE, RawApiResponse.status_code == 200,
-            ))).all())
-            assert len(successful_raw) == (1 if status == "failed" else 2)
+            receipts = (await session.scalars(select(RawApiResponse).where(
+                RawApiResponse.source == INCIDENT_SOURCE,
+            ).order_by(RawApiResponse.id))).all()
+            assert [row.parse_status for row in receipts] == [
+                "received", {"failed": "failed", "skipped": "held", "success": "received"}[status],
+            ]
         assert provider.collect_highway.await_count == (2 if first_size == 106 else 3)
         assert provider.collect_highway.await_args.kwargs["sources"] == (INCIDENT_SOURCE,)
 
