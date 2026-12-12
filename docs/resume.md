@@ -1,3 +1,9 @@
+## 2026-12-12 memswap = mem + 1m(`claude/memswap-plus-1m`)
+
+compose 세 파일의 `memswap_limit`을 `mem_limit + 1m`으로(systemd cgroup driver에서 `==`은 swap 무제한으로 풀린다 — Manager PR #690). 계약 시험·ADR-014
+결정 11 정정. odroid admin web·gateway는 호스트 admin compose가 메모리 줄을 지운 사본이라 한도가 없다(journal 2026-12-12) — 다음 한 작업: PR 병합 →
+호스트 compose 동기·admin 그룹 재생성(tasks MEMSWAP-HOST-SYNC).
+
 ## 2026-12-12 7일 시계열 칸 표 읽기(0063)·범위 통계 후보 문장(T4)
 
 `claude/t4-analytics-payload-fuel-plan`: 공항 run마다 사전집계 payload 본문을 약 172행 다시 쓰던 것(운영 10.8 ms × 74만 회, 7일 시계열 9 KB

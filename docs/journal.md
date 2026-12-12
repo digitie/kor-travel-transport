@@ -1,3 +1,22 @@
+## 2026-12-12 — memswap = mem + 1m(systemd cgroup driver의 swap 무제한 회피, `claude/memswap-plus-1m`)
+
+- 원인(Manager PR #690 `docs/memswap-systemd.md`): Docker 29 + runc systemd cgroup driver는 `memswap_limit == mem_limit`을 "swap 미지정"으로
+  다룬다. 생성 때 cgroup swap은 0이지만 systemd unit의 `MemorySwapMax`는 infinity로 남아, systemd가 unit 속성을 다시 적용하면 swap이 무제한이 된다.
+  `mem + 1m`이면 runc가 `MemorySwapMax=1M`을 unit에 명시한다. 운영 컨테이너는 이미 `docker update`로 바뀌었다 — 저장소가 같지 않으면 다음
+  재생성이 되돌린다.
+- 변경(메모리 줄만): `docker-compose.shared.yml` backend 513m·code-server 2561m·frontend 385m, `docker-compose.transport-admin.yml` gateway 65m·
+  admin web 513m, `docker-compose.fuel.yml` gateway 65m·fuel-web 513m(`mem_limit`은 그대로). `test_runtime_memory_contract.py`가
+  `memswap == mem + 1m`을 단언하고 fuel 두 역할도 검사한다(fuel은 4032MiB 예산 합계 밖). 옛 `==` 형태·`+2m`·`1g`·`-1`·누락을 거절한다. ADR-014 결정 11 문장 정정.
+- odroid 읽기 전용 확인(2026-12-12): backend·code-server·frontend·fuel 두 역할은 swap = mem + 1MiB(예: backend Memory 536870912 / MemorySwap 537919488).
+  **`transport-admin-web`(12-12 02:42 UTC 생성)·`transport-api-gateway`(12-02 생성)는 Memory=0/MemorySwap=0 — 한도 없음.**
+  두 컨테이너도 Manager stdin 렌더(`config_files=-`, 작업 폴더 `/home/digitie/apps/kor-travel-transport`)로 만들어졌고, Manager 등록상 admin 그룹
+  렌더 원천은 그 폴더의 `docker-compose.transport-admin.yml`이다. 호스트 파일(2026-11-08 09:48 UTC 수정, blob `eca7cb35`)은 저장소 어느 커밋에도
+  없다 — `a3fbb4e9`(11-08 유가 MCP) 판에서 **메모리 주석·`mem_limit`·`memswap_limit` 두 블록만 지운** 사본이다(diff는 그 6줄뿐). 그날 MCP 반영은
+  "gateway 역할만 교체, 나머지 보존"이었고 당시 한도는 후보(미적용)였으므로, 무제한이던 운영 상태를 그대로 두려고 지운 것으로 보인다(추정 — 지운
+  기록은 찾지 못함). 11-30 DEPLOY-COMPOSE-DRIFT는 core 두 파일(`docker-compose.yml`·`shared.yml`)만 대조해 admin 파일은 빠졌다.
+  호스트 `docker-compose.shared.yml`도 아직 `==`(512m/2560m/384m) 판이다. 후속은 tasks MEMSWAP-HOST-SYNC.
+- 검증: 계약 시험 14 PASS(WSL, `--noconftest`).
+
 ## 2026-12-12 — 공용 운영 콘솔(common ops console) 채택 포인터·OPS-CONSOLE-ADOPT 등록(문서만, `docs/ops-console-adoption`)
 
 kor-travel-common이 운영 콘솔 설계를 accepted로 머지했다(common PR #112 — `docs/architecture/ops-console.md`, ADR-022, ADR-023).

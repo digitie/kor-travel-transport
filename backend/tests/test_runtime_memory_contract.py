@@ -1,4 +1,12 @@
-"""운영 역할의 유한한 메모리와 동일한 memory+swap 한도를 검증한다."""
+"""운영 역할의 유한한 메모리와 memory+swap = memory + 1m 한도를 검증한다.
+
+Docker 29 + runc systemd cgroup driver는 `memswap_limit == mem_limit`을 "swap 미지정"으로 다룬다.
+생성 시 cgroup swap은 0이지만 systemd unit의 `MemorySwapMax`는 infinity로 남아, systemd가 unit
+속성을 다시 적용하면(daemon-reload 등) swap이 무제한이 된다. `mem + 1m`이면 runc가 명시적
+`MemorySwapMax=1M`을 unit에 써서 재적용 뒤에도 swap이 1MiB로 묶인다
+(docker-manager `docs/memswap-systemd.md`, ADR-014 결정 11).
+"""
+import re
 from pathlib import Path
 
 import pytest
@@ -10,16 +18,26 @@ _ROLES = {
     "docker-compose.shared.yml": {"backend": 512, "dagster-code-server": 2560, "frontend": 384},
     "docker-compose.transport-admin.yml": {"transport-admin-web": 512, "transport-api-gateway": 64},
 }
+# 공개 fuel 쌍은 별도 project이며 위 4032MiB 예산 합계에 들어가지 않는다.
+_FUEL_ROLES = {"docker-compose.fuel.yml": {"fuel-api-gateway": 64, "fuel-web": 512}}
+_SWAP_MARGIN_MIB = 1
+
+
+def _mib(value: str) -> int:
+    match = re.fullmatch(r"(\d+)m", value)
+    assert match, f"memory literal must be '<n>m', got {value!r}"
+    return int(match.group(1))
 
 
 def _validate(service: dict, expected_mib: int) -> None:
-    assert service["mem_limit"] == f"{expected_mib}m"
-    assert service["memswap_limit"] == service["mem_limit"]
     assert expected_mib > 0
+    assert service["mem_limit"] == f"{expected_mib}m"
+    # `==`이면 systemd unit에 MemorySwapMax=infinity가 남는다 — 반드시 정확히 1m 크게 둔다.
+    assert _mib(service["memswap_limit"]) == _mib(service["mem_limit"]) + _SWAP_MARGIN_MIB
 
 
-@pytest.mark.parametrize("filename,roles", _ROLES.items())
-def test_operating_roles_have_finite_equal_memory_and_swap(filename, roles):
+@pytest.mark.parametrize("filename,roles", {**_ROLES, **_FUEL_ROLES}.items())
+def test_operating_roles_have_finite_memory_and_one_mib_swap(filename, roles):
     # Compose 전용 태그를 실행하지 않고 리터럴 계약을 읽는다.
     services = yaml.load((_ROOT / filename).read_text(), Loader=yaml.BaseLoader)["services"]
     for role, mib in roles.items():
@@ -29,13 +47,22 @@ def test_operating_roles_have_finite_equal_memory_and_swap(filename, roles):
 
 @pytest.mark.parametrize("patch", [
     {"mem_limit": "0", "memswap_limit": "0"},
+    {"mem_limit": "0", "memswap_limit": "1m"},
+    # 옛 형태: swap 미지정으로 해석돼 systemd 재적용 뒤 swap 무제한이 된다.
+    {"mem_limit": "512m", "memswap_limit": "512m"},
+    {"mem_limit": "512m", "memswap_limit": "514m"},
     {"mem_limit": "512m", "memswap_limit": "1g"},
     {"mem_limit": "512m", "memswap_limit": "-1"},
     {"mem_limit": "512m"},
+    {"memswap_limit": "513m"},
 ])
-def test_unlimited_mismatched_or_missing_swap_is_rejected(patch):
+def test_unlimited_equal_mismatched_or_missing_swap_is_rejected(patch):
     with pytest.raises((AssertionError, KeyError)):
         _validate(patch, 512)
+
+
+def test_valid_patch_is_accepted():
+    _validate({"mem_limit": "512m", "memswap_limit": "513m"}, 512)
 
 
 def test_total_budget_is_explicit():
