@@ -38,6 +38,7 @@ from app.dagster.recovery import (
 )
 
 from app.core.config import Settings, get_settings
+from app.core import ops_console
 from app.db.session import create_engine_and_session_factory
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
@@ -438,6 +439,33 @@ async def _run_with_session(
     max_runtime_seconds: int = MAX_RUNTIME_SECONDS, **kwargs: Any,
 ) -> dict[str, Any]:
     ensure_collection_owner_active()
+    run_id, step_key = _ops_correlation()
+    # 운영 콘솔 호출·로그 기록(`ops_call_log`·`ops_log`)을 이 op 실행(event loop 하나) 동안 연다 — run_id·step_key 상관.
+    async with ops_console.run_telemetry(settings, run_id=run_id, step_key=step_key):
+        return await _run_with_session_body(settings, action, *args, max_runtime_seconds=max_runtime_seconds, **kwargs)
+
+
+def _ops_correlation() -> tuple[str | None, str | None]:
+    """지금 op의 Dagster run id와 step key(운영 콘솔 상관 키). Dagster 밖 호출이면 (None, None)."""
+    lease = OWNER_LEASE.get()
+    run_id = lease.run_id if lease is not None else None
+    step_key: str | None = None
+    try:
+        from dagster import OpExecutionContext
+
+        context = OpExecutionContext.get()
+        if context is not None:
+            run_id = run_id or context.run_id
+            step_key = context.get_step_execution_context().step.key
+    except Exception:  # noqa: BLE001 — 상관 키가 없어도 수집은 한다.
+        pass
+    return run_id, step_key
+
+
+async def _run_with_session_body(
+    settings: Settings, action: Callable[..., Awaitable[dict[str, Any]]], *args: Any,
+    max_runtime_seconds: int, **kwargs: Any,
+) -> dict[str, Any]:
     engine, session_factory = create_engine_and_session_factory(settings.database_url, collector=True)
     if OWNER.get() is not None:
         session_factory = owned_session_factory(engine, OWNER.get())

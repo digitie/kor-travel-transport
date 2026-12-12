@@ -1,3 +1,33 @@
+## 2026-12-12 — 공용 운영 콘솔 채택 PR① 데이터 평면(OPS-CONSOLE-ADOPT, `claude/ops-console-ledger`)
+
+kor-travel-common 운영 콘솔(설계 `docs/architecture/ops-console.md` §5.7·§9·§10·§11·§13.1 1·2·9·10·13, ADR-022·023) transport 채택 첫 PR.
+선례는 geo #669·#670, concierge #299.
+
+- **Common 핀** dev7(`088fa94`) → py 0.1.0.dev8(`060ee844`, Common #116) + `ops` extra. Python 정책 ref → `02d08af8`(dev8 발행 기록).
+- **migration `0064_ops_console`**: `ops_console` 스키마에 원장(`ops_event`·pending·txmark·watermark·seq `CACHE 1`·`emit_event`)·ticket claim·
+  브리지 상태·`ops_action`·`ops_log`·`ops_request_log`·`ops_call_log`. common 생성기 출력을 **파일 안에 얼렸다**(핀이 올라가도 적용된
+  revision의 뜻이 안 바뀐다 — geo 리뷰 교훈). 시험이 핀한 생성기 출력과 대조한다(다르면 새 revision). advisory 키 `(0x4B545452 'KTTR', 1|2)`.
+- **DB 역할 하나(알려진 공백)**: `kor_travel_transport_app` = 소유자 = runtime이라 §5.7 "runtime은 `emit_event` EXECUTE만"은 권한으로
+  강제되지 않는다. 원장 직접 쓰기·`SET CONSTRAINTS ALL` 금지는 grep 시험(`test_ops_console.py`)으로 지킨다. 역할 분리는 Manager db-init 결정.
+- **`app/core/ops_console.py`**: 요청 ID(common `RequestIdMiddleware`, `ServerErrorMiddleware` 바깥 — 500에도 헤더; 수신 값은 관리자 토큰이 맞는
+  요청만 믿음), 요청 로그(common 규칙 + 응답 없이 끝난 요청 499), system 로그(`OpsLogHandler` root·`uvicorn.error`, WARNING 이상, 원천 키·SQL bind 값
+  backstop 가림, root에 handler가 없으면 stderr handler를 명시해 docker logs 유지), 호출 로그, 보존 loop(1시간, 원장 24시간·로그 14일·요청 7일·
+  호출 30일·동작 400일 완료 행만, 표마다 격리). 기록은 업무 pool이 아닌 전용 작은 engine(1+1, 문장 30초·잠금 2초).
+- **호출 로그 배선**: httpx를 쓰는 provider 라이브러리가 httpx client를 각자 만들고 주입 방식이 달라(ADR-004) 프로세스의 httpx 기본 transport
+  (`AsyncHTTPTransport`·`HTTPTransport`) 한 곳에 훅을 걸었다. 기록 sink가 열린 동안(API lifespan, Dagster op의 `_run_with_session` 구간)만
+  기록하고 그 밖(daemon·sensor·CLI)은 원래 함수 그대로다. target은 host(`data.go.kr`·`kric`·`krex`·`opinet`·`krairport`…), `operation`은 경로.
+  Dagster op는 `run_id`·`step_key`(`OpExecutionContext.get()`)를 단다. 브라우저 수집(OpiNet 브라우저·VADAHub·ITS 공개 지도, Playwright)과
+  주소 갱신 job(`app/dagster/address_refresh.py`, `_run_with_session` 밖)은 기록되지 않는다(후속).
+  본문을 읽고 닫을 때 실제 수신 바이트와 경과 시간을 한 번 기록한다. KRIC 파일 본문에서 타임아웃이 나면 이미 받은 바이트와
+  예외 형식을 기록하고 성공 상태는 남기지 않는다.
+- 처리되지 않은 500은 요청 context 안에서 예외 형식만 운영 로그에 남긴다. 500 응답과 요청 로그, 운영 로그의 요청 ID가 일치한다.
+  응답 없는 종료(499)와 응답을 시작한 뒤 난 예외(500)는 공개 요청 표본률과 무관하게 기록한다.
+- `OPS_LOG_LEVEL=INFO`는 logger가 이미 만든 INFO 레코드에 적용된다. root logger 수준이 WARNING이면 별도 logger 설정이 필요하다.
+- **`raw_api_responses`**: 원천 응답 본문 보관으로 그대로 둔다. 호출 기록은 `run_id`(= `collection_runs.orchestrator_run_id`)와 시각으로 그 run의
+  영수증을 참조한다(`raw_response_scope`·`raw_responses_for_call`, FK 없음 — 호출 로그는 손실 허용·30일).
+- 새 설정(기본값 그대로면 env 추가 없음): `OPS_TELEMETRY_ENABLED`(true)·`OPS_LOG_LEVEL`(WARNING)·`OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·
+  `OPS_PURGE_INTERVAL_SECONDS`(3600). 시험 기본 설정은 꺼 둔다(`conftest.py`).
+
 ## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
 
 소유자 결정으로 transport 운영 콘솔 채택을 Claude에서 Codex로 넘겼다. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md):

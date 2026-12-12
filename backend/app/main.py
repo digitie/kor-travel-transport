@@ -51,6 +51,7 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
+from app.core import ops_console
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
@@ -462,6 +463,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # 운영 콘솔 관측 기록(요청·호출·로그)을 가장 먼저 열고 가장 나중에 닫는다 — 기동·종료 중 경고도 남는다.
+        async with ops_console.api_lifespan(resolved_settings), _app_lifespan(app):
+            yield
+
+    @asynccontextmanager
+    async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database(engine)
         app.state.engine = engine
         app.state.session_factory = session_factory
@@ -655,7 +662,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def problem_json_internal_exception_handler(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        # 예외 원문에는 SQL·DB 접속정보·인증키가 포함될 수 있으므로 응답에 사용하지 않는다.
+        # uvicorn의 traceback은 요청 context 밖에서 기록된다. 운영 로그에는 여기서
+        # 요청 ID와 예외 형식을 연결한다. 원문은 SQL·DB 접속정보·인증키를 포함할 수 있다.
+        if ops_console.active():
+            logger.error("처리되지 않은 요청 오류 (%s)", type(exc).__qualname__)
         return JSONResponse(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             content={
@@ -725,6 +735,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.add_middleware(ReadTimingMiddleware, slow_threshold_ms=resolved_settings.slow_request_threshold_ms,
                        slow_export_threshold_ms=resolved_settings.slow_export_threshold_ms)
+    # 마지막에 단다: 요청 로그는 사용자 미들웨어 중 가장 바깥, 요청 ID는 ServerErrorMiddleware보다 바깥(운영 콘솔 §9.1).
+    ops_console.install_request_middleware(app, resolved_settings)
 
     def custom_openapi() -> dict:
         """Keep the committed schema aligned with the RFC 7807 error handlers."""
