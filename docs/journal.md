@@ -1,3 +1,69 @@
+## 2026-12-12 — 고속도로 돌발 최근 행·교통 이력 쌍 조회 핫스팟(T5, `claude/t5-highway-db-hotspots`)
+
+a833dbc6(0063) 배포 직후 측정(odroid 읽기 전용, `kor_travel_geo` `pg_stat_statements` transport dbid)에서 transport DB 시간 1·2·3위가 고속도로 수집 문장이었다.
+
+**1. 돌발 최근 행 조회**(queryid 6746244888785955040, `_store_incidents`): 호출당 20~34초, 시간당 5~9회, 호출당 약 7만 블록(≈550 MiB) 디스크 읽기,
+transport DB 시간 31~43%. 문장은 `row_number() OVER (PARTITION BY identity_key ORDER BY observed_at DESC, id DESC)`로 이번 응답의 identity(약 140개)
+**전체 이력**을 raw_item_json째 읽고 정렬했다(운영 EXPLAIN: 유일 키 인덱스 범위 31.9만 행 → Incremental Sort → WindowAgg). 원인: 운영 `pg_stats`
+`identity_key` n_distinct 373에 표 70.9만 행(1.3 GB). KREX `seriesNM`은 응답 안 순번이라(사건 식별자가 아니다) `series:113`에 서로 다른 사건이 매 주기
+번갈아 들어온다(운영 표본: 같은 `series:113`의 연속 4행이 경부 버스 사고·서논산 정체·양양 살포 작업). 상태가 매번 "바뀌어" 새 이력 행이 쌓이고
+identity당 이력이 수천 행이 됐다.
+**변경**: PostgreSQL에서는 identity 배열을 `unnest`하고 `LATERAL (… ORDER BY observed_at DESC LIMIT 1)` — identity마다 유일 키
+`(source, identity_key, observed_at)` 인덱스를 거꾸로 한 번 내려간다(운영 일반 계획 확인: `Index Scan Backward using uq_highway_incident_snapshot` + Limit).
+유일 키라 관측 시각만으로 순서가 정해져 `id` 보조 정렬은 뺐다. SQLite(테스트)는 같은 의미의 window 문장. 쓰기·의미는 그대로다.
+identity 설계 자체(seriesNM)는 따로 task로 남겼다(INCIDENT-IDENTITY-SERIESNM — 식별자 선택은 지도·export 의미를 바꾼다).
+
+**2. 교통 이력 쌍 조회**(queryid -3679647937782547974 `update_traffic_current` 재조회, -3706129740746283307 `_store_traffic` 기존 행 확인):
+누적 평균 226 ms였는데 배포 전후 창에서 558~1,084 ms·시간당 131~180회(짝 문장 282~412 ms), 읽기 0블록(CPU). 문장은
+`(identity_key, observed_at) IN ((…), … 400쌍)` — 400갈래 OR. 하루 분할(0056·0057) 뒤 일반 계획은 분할 11개(MINVALUE legacy 36 GB 포함)마다
+400갈래 BitmapOr를 만들고(운영 `EXPLAIN (GENERIC_PLAN)`), 맞춤 계획도 계획만 수십~백 ms다(로컬 87 ms). 분할 부모는 analyze된 적이 없다(reltuples -1).
+**변경**: 공통 함수 `fetch_snapshots_by_key`(입력 쌍 중복 제거, 순서 유지). PostgreSQL은 문장 텍스트가 쌍 수와 무관한 두 모양 중 하나다.
+서로 다른 관측 시각이 4개 이하(운영 보통 1 — current 8,356행의 관측 시각이 하나)면 시각마다 `source = $1 AND observed_at = $2 AND identity_key = ANY ($3::VARCHAR[])`
+— 하루 분할 하나에서 한 범위만 훑는다. 더 많으면 쌍 배열 `JOIN unnest($1::VARCHAR[], $2::TIMESTAMPTZ[])`(쌍마다 유일 키 한 번, 실행 시 분할 가지치기 — 운영
+일반 계획 확인). SQLite는 tuple IN 그대로. 첫 판은 unnest만 썼는데 적대 리뷰(운영 읽기 전용 측정)가 실행이 6~12 ms·34버퍼 → 20~49 ms·1,200~1,600버퍼로
+늘었다고 짚었다(같은 관측 시각을 쌍마다 따로 내려감) — 시각 묶음 모양을 더했다.
+
+**3. `collection_runs` FK 확인**(측정 메모: current upsert마다 FK 확인 시간당 약 7.6만): `highway_traffic_current`에는 FK가 없다(모델·운영
+`pg_constraint` — `collection_runs`를 참조하는 FK는 `raw_api_responses`·`parking_snapshots` 둘뿐). 시간당 7.6만은 a833 배포 전 창(A2→C, 02:40~03:44,
+배포 03:34)의 값이고 배포 뒤 창(C→B)은 20분 427회(시간당 약 1.3천 — 주차 관측·응답 본문 INSERT)다. 0059(#367)가 이미 정리했다 — 바꾸지 않는다.
+
+**전후 측정**(로컬 postgres:18 tmpfs, 운영 모양 합성: 교통 legacy 404만 행 + 하루 분할 4개 각 101만 + 당일 19만 + 빈 미래 분할 5, 부모 통계 없음;
+돌발 70.4만 행·373 identity·identity 1~150 각 약 4천 행·raw_item_json 약 1.2 KB. asyncpg 준비 문장(운영 드라이버, plan_cache_mode auto), 클라이언트 왕복 ms):
+
+| 문장 | 이전 p50 / p95 | 이후 p50 / p95 | 변화 | 이전 → 이후 EXPLAIN (ANALYZE, BUFFERS) |
+|---|---|---|---|---|
+| 돌발 최근 행(139 identity) | 1,782 / 1,954 | 3.0 / 3.7 | −99.8% | 실행 1,657 ms·hit 119,014·read 21,991 → 1.4 ms·hit 556 |
+| 교통 재조회(400쌍 모두 있음, 관측 시각 11개) | 88.1 / 122.0 | 3.7 / 4.3 | −96% | 계획 87 ms·실행 16 ms·hit 2,486 → 계획 0.5 ms·실행 2.0 ms·hit 1,600 |
+| 교통 저장 확인(380 새 관측 + 20 기존) | 48.4 / 75.3 | 2.6 / 3.7 | −95% | 계획 39 ms·실행 11 ms·hit 2,419 → 계획 0.5 ms·실행 0.7 ms·hit 1,220 |
+
+위 교통 두 줄은 첫 판(unnest만)이고 관측 시각이 여럿인 비관적 합성이다. 시각 묶음 모양을 더한 뒤 같은 합성 DB에서 시각 수별로 다시 쟀다(40회, p50 / p95 ms):
+
+| 시나리오 | 이전 tuple IN | unnest 조인 | 시각 묶음(`= ANY`) | EXPLAIN 버퍼 unnest → 묶음 |
+|---|---|---|---|---|
+| 시각 1개·400쌍 모두 있음(운영 흔한 경우) | 8.3 / 14.7 | 5.7 / 7.2 | **4.1 / 5.9** | 1,600 → 117 |
+| 시각 1개·400쌍 모두 새 관측(저장 확인) | 4.8 / 5.6 | 2.7 / 3.3 | **2.1 / 3.1** | 1,200 → 3 |
+| 시각 4개(380 + 지난 시각 20) | 74.0 / 93.3 | 6.0 / 9.7 | 7.0 / 16.2 | 1,600 → 207 |
+| 시각 11개(360 + 지난 시각 40) | 74.1 / 81.7 | **5.5 / 7.2** | 9.7 / 11.4 | 1,600 → 273 |
+
+그래서 경계를 4개로 뒀다(4개까지는 왕복 1 ms 안팎 손해 대신 버퍼 1/8). 이전 tuple IN은 시각이 1개면 맞춤 계획이 `= ANY`로 접혀 빠르지만 여러
+개면 계획 수십 ms + 400갈래 OR다.
+
+**운영(odroid) 읽기 전용 측정**(`default_transaction_read_only=on`, `statement_timeout` 5초, current에서 고른 400쌍·관측 시각 1개, 호스트 부하 중이라 흔들림 큼):
+- 돌발 최근 행: 적대 리뷰 측정 12~14 ms(이전 문장 5초 넘음, `pg_stat_statements` 20~34초) — 운영 이득 약 1,500~2,500배.
+- 교통 쌍 조회: 적대 리뷰 측정 이전 ~40~110 ms → unnest 30~50 ms. 이득은 **계획 시간**(60~90 → 1~2 ms)과 **6번째 실행의 일반 계획 생성 약 2.6초
+  스파이크 제거**이고 실행 자체는 줄지 않았다(위 문제) — −96%는 로컬 합성 숫자이지 운영 숫자가 아니다.
+- 시각 묶음 대 unnest 10회씩(`EXPLAIN (ANALYZE, BUFFERS)`, plan_cache_mode auto): 실행 p50 47.9 대 61.1 ms(최대 73.9 대 188.7), 계획 p50 6.5 대 12.6 ms,
+  버퍼 253 대 1,600. 운영 묶음 계획은 유일 키 대신 `(observed_at, route_no, direction)` 인덱스로 그 시각 행 전부를 훑고 identity를 거른다(당일 분할 통계가
+  지금 시각을 몰라 추정 1행). 같은 조건의 이전 tuple IN(상수)은 같은 인덱스에 400갈래 OR 필터라 실행 2,063 ms였다.
+- 측정 위치: `pg_stat_statements`는 `kor_travel_geo` DB의 `x_extension` 스키마에 있다.
+
+쓰기 문장·스키마는 바뀌지 않았다(마이그레이션 없음). 배포 뒤 새 문장 평균을 다시 잰다(tasks HIGHWAY-HOTSPOT-T5-VERIFY).
+
+검증: 관련 시험(`test_incident_store_batch`·`test_traffic_current`·`test_traffic_store_batch`·`test_highway_traffic_partition`·`test_transport_collection`·
+`test_highway_missing_direction_integration`)을 SQLite·PostgreSQL 18 둘 다 통과. 새 시험: identity 이력 4행(상태 번갈아)에서 최근 행만 재관측,
+PostgreSQL 문장에 LATERAL; 교통 재조회 문장 3개(805쌍)가 같은 문장 텍스트; 중복 입력(같은 쌍·같은 identity 두 번)에도 행이 한 번이고
+곱 조합을 고르지 않는다(시각 묶음·unnest 두 모양 모두 — PostgreSQL LATERAL·unnest는 입력마다 행을 내 적대 리뷰 P2로 지적됨).
+
 ## 2026-12-12 — 공용 운영 콘솔(common ops console) 채택 포인터·OPS-CONSOLE-ADOPT 등록(문서만, `docs/ops-console-adoption`)
 
 kor-travel-common이 운영 콘솔 설계를 accepted로 머지했다(common PR #112 — `docs/architecture/ops-console.md`, ADR-022, ADR-023).

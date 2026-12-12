@@ -16,6 +16,14 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   남는다 — 지금 시각 묶음이 관측마다 바뀐다), 공개 `/v1/dashboard/analytics` p95가 배포 전과 같은 범위, 칸 표 읽기 문장 평균.
   [journal](journal.md) 2026-12-12. 남은 것(선택): 요일×시간 payload(행당 JSONB 3.5 KB)도 1시간 묶음 표에서 읽을 때 만들 수 있으나 창 앞 1시간
   미만 원본 조각을 읽는 시점 일관성이 필요하다.
+- [ ] **HIGHWAY-HOTSPOT-T5-VERIFY / P1 / 배포 담당** — T5(`claude/t5-highway-db-hotspots`, 스키마 변경 없음) 배포 뒤 하루: `pg_stat_statements`에서
+  돌발 최근 행 문장(`unnest … JOIN LATERAL … highway_incident_snapshots`) 평균이 수 ms·읽기 블록 ≈0(이전 20~34초), 교통 이력 쌍 문장(`observed_at = $2 AND identity_key = ANY ($3::VARCHAR[])`,
+  드물게 `JOIN unnest(…)`) 평균·계획 시간(이전 0.56~1.08초, 6번째 실행 일반 계획 생성 약 2.6초). 당일 분할 통계가 지금 시각을 몰라 묶음 문장이
+  `(observed_at, route_no, direction)` 인덱스를 고른다(버퍼 253) — 유일 키보다 나쁘면 당일 분할 analyze 주기를 본다, transport DB 시간 비중. [journal](journal.md) 2026-12-12.
+- [ ] **INCIDENT-IDENTITY-SERIESNM / P1 / Transport·Map** — 돌발 identity `series:{seriesNM}`은 사건 식별자가 아니다(KREX 응답 안 순번 — 운영 표본에서
+  같은 `series:113`에 매 주기 다른 사건). 매 주기 상태 "변경"으로 새 이력 행이 쌓인다(70.9만 행·373 identity, 하루 약 1만 행 + 재관측 UPDATE). 읽기
+  비용은 T5가 막았지만 이력·지도 TTL·export 활성 집합의 사건 연속성이 틀린다. 안정 키(예: 발생 일시·노선·방향·지점) 선택과 기존 이력 처리를
+  python-krex-api 응답 필드 확인과 함께 정한다(ADR-004 — 원천 필드 해석은 라이브러리 몫). [journal](journal.md) 2026-12-12.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:
