@@ -5,6 +5,11 @@
 - 공개·관리 frontend: vendored `@kor-travel/ui` 0.2.9 → 0.2.10, `@kor-travel/tokens` 0.1.10 → 0.1.11. tarball은 Common main artifact 16603492602(ZIP sha256 `852da6a7…`)에서 받아 SHA256SUMS·SRI를 Common 기록과 대조했다. lock은 version·resolved·integrity와 tokens peer(관리 frontend는 `@kor-travel/parking-ui` 의존 버전도)만 바꿨다 — 0.2.10의 dependencies는 0.2.9와 같고 peer tokens만 0.1.11이다. toast는 쓰지 않아 vendoring하지 않고 `common-artifacts.json`은 Common catalog를 그대로 옮겼다. `frontend/src/package.json`(parking-ui) 버전도 맞췄다.
 - backend 핀 `088fa94`(dev7) → `060ee844`(dev8), `uv lock`은 kor-travel-common 한 줄만 바뀌었다. dev8은 운영 콘솔 P0b(공개 API 추가만)라 transport 런타임 동작은 그대로다.
 
+## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
+
+소유자 결정으로 transport 운영 콘솔 채택을 Claude에서 Codex로 넘겼다. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md):
+draft #380(데이터 평면, 리뷰 반영 뒤 시험 3건 실패 남음)·#381(live·브리지 WIP), §13.1 대응 남은 일, 핀·env, 반복 리뷰 지적, 배포 노트.
+
 ## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
 
 - kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `backend/uv.lock` 재생성.
