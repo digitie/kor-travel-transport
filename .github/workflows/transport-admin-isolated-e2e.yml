@@ -100,6 +100,8 @@ jobs:
         env:
           NEXT_PUBLIC_VWORLD_API_KEY: transport-layout-local-fixture
       - name: Start admin frontend on loopback
+        env:
+          TRANSPORT_OPS_LIVE_URL: ws://127.0.0.1:12552/v1/ops/live
         run: |
           nohup npm run start > next-start.log 2>&1 &
           for _ in $(seq 1 60); do
