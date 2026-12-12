@@ -208,8 +208,9 @@ def test_ops_receipts_logs_timeline_and_cursor_binding() -> None:
                     "(:second,now(),'WARNING','tests','two',:rid)"),
                     {"id": f"l_{marker}", "second": f"l_{marker}_2", "rid": marker})
                 await conn.execute(text(
-                    "INSERT INTO ops_console.ops_call_log (call_id,target,method,url,status,duration_ms,started_at,ended_at,request_id) "
-                    "VALUES (:id,'ops-test','GET','https://kric.go.kr/file?x=123',NULL,3,now(),now(),:rid)"),
+                    "INSERT INTO ops_console.ops_call_log "
+                    "(call_id,direction,target,method,url,status,duration_ms,started_at,ended_at,request_id) "
+                    "VALUES (:id,'outbound','ops-test','GET','https://kric.go.kr/file?x=123',NULL,3,now(),now(),:rid)"),
                     {"id": f"c_{marker}", "rid": marker})
         finally:
             await engine.dispose()
