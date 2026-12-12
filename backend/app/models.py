@@ -1359,6 +1359,10 @@ class ParkingAnalyticsRollupState(Base):
     trigger_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: `synced_at` 때의 `parking_lots` 행 수·id 합. 주차장 삭제(CASCADE)는 갱신 밖에서 주차장 칸을 지우므로, 읽는 쪽은 지금 값과 다르면
+    #: 공항 칸 합계를 믿지 않는다(다음 갱신까지 원본 계산).
+    lot_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    lot_id_sum: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 #: 분석 값에 쓰는 관측 열. UPDATE가 이 열을 바꾸지 않으면(예: 수집 실행 삭제의 `collection_run_id` SET NULL) 표지를 남기지 않는다.

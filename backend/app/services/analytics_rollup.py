@@ -108,6 +108,7 @@ class RollupSyncResult:
     hour_rows: int = 0
     observation_crossings: int = 0
     series_crossings: int = 0
+    airport_slots_backfilled: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -271,19 +272,38 @@ async def sync_parking_analytics_rollups(session: AsyncSession, *, now: datetime
     if ranges:
         await _recompute_ranges(session, ranges, horizon, result, chunk_size=1 if result.rebuilt else 200)
     await _prune(session, horizon)
-    await _mark_synced(session, now)
+    result.airport_slots_backfilled = await _mark_synced(session, now)
     return result
 
 
-async def _mark_synced(session: AsyncSession, now: datetime) -> None:
-    """누적 집계를 맞춘 생성 시각을 남긴다. 같은 transaction의 사전집계 행 `generated_at`과 같은 값이라, 읽는 쪽은 둘이 같을 때만
-    칸 표가 그 사전집계의 생성 시점 그대로라고 본다(`load_timeseries_items`). 실패한 갱신은 savepoint와 함께 되돌아간다."""
+async def backfill_airport_slots(session: AsyncSession) -> None:
+    """공항 칸 합계를 지금 주차장 칸에서 통째로 다시 만든다(주차장 칸의 공항·칸별 합 — 갱신이 쓰는 값과 같은 정의)."""
+    lot = ParkingAnalyticsLotSlot
+    await session.execute(delete(ParkingAnalyticsAirportSlot))
+    await session.execute(insert(ParkingAnalyticsAirportSlot).from_select(
+        ["airport_id", "slot_at", "available_sum", "occupied_sum", "total_sum", "lot_count"],
+        select(lot.airport_id, lot.slot_at, func.sum(lot.available_spaces), func.sum(lot.occupied_spaces),
+               func.sum(lot.total_spaces), func.count()).group_by(lot.airport_id, lot.slot_at),
+    ))
+
+
+async def _mark_synced(session: AsyncSession, now: datetime) -> bool:
+    """누적 집계를 맞춘 생성 시각과 그때의 주차장 지문을 남긴다. 같은 transaction의 사전집계 행과 같은 생성 시각이라, 읽는 쪽은 둘이
+    같을 때만 칸 표가 그 사전집계의 생성 시점 그대로라고 본다(`load_timeseries_items`). 실패한 갱신은 savepoint와 함께 되돌아간다.
+
+    `synced_at`이 비어 있으면(0063 직후, 또는 상태 행이 없음) 공항 칸 합계를 주차장 칸에서 통째로 다시 만든다 — migrate와 새 이미지
+    사이에 옛(0062) 코드 갱신이 주차장 칸만 바꿨을 수 있다. 다시 만들었으면 True."""
     state = await session.get(ParkingAnalyticsRollupState, 1)
+    backfill = state is None or state.synced_at is None
+    if backfill:
+        await backfill_airport_slots(session)
+    count, id_sum = (await session.execute(select(func.count(), func.coalesce(func.sum(ParkingLot.id), 0)))).one()
     if state is None:
-        session.add(ParkingAnalyticsRollupState(id=1, synced_at=now, updated_at=now))
+        session.add(ParkingAnalyticsRollupState(id=1, synced_at=now, updated_at=now, lot_count=count, lot_id_sum=id_sum))
     else:
-        state.synced_at = now
+        state.synced_at, state.lot_count, state.lot_id_sum = now, count, id_sum
     await session.flush()
+    return backfill
 
 
 async def _recompute_ranges(
@@ -525,15 +545,23 @@ def _series_items(
     return items
 
 
+class TimeseriesRead(NamedTuple):
+    """칸 표 읽기 결과. `items`가 None이면 칸 표로 만들 수 없다 — `retry`면 그 사이 갱신이 commit돼 행을 다시 고르면 된다."""
+
+    items: list[dict[str, Any]] | None
+    retry: bool
+
+
 async def load_timeseries_items(
     session: AsyncSession, *, airport_code: str, parking_lot_id: int | None, generated_at: datetime, days: int,
-) -> list[dict[str, Any]] | None:
+) -> TimeseriesRead:
     """`generated_at`에 만든 기본 7일 시계열 사전집계의 항목을 칸 표에서 만든다(갱신이 payload에 저장하지 않는다).
 
     `generated_at`은 갱신이 행을 쓴 생성 시각(행의 `updated_at`)이다. 칸 표는 갱신 transaction 안에서만 바뀌고, 그 갱신은 모든 사전집계
     행과 `synced_at`을 같은 생성 시각으로 쓴다. 그래서 `synced_at == generated_at`이면 칸 표가 그 생성 시점 그대로이고 결과는 그때 원본으로
-    계산한 시계열과 같다. 칸 합계·주차장별 최신 칸·`synced_at`을 한 문장(한 snapshot)으로 읽는다. 다르면(그 사이 갱신이 commit됨, 이
-    범위가 갱신에서 빠짐) None — 호출자는 사전집계를 다시 고르거나 원본으로 계산한다.
+    계산한 시계열과 같다. 칸 합계·주차장별 최신 칸·`synced_at`·주차장 지문을 한 문장(한 snapshot)으로 읽는다. 다르면 항목 없음 —
+    그 사이 갱신이 commit됐으면 `retry`(호출자가 행을 다시 고른다), 이 범위가 갱신에서 빠졌거나(비활성 주차장) 그 뒤 주차장이 지워졌으면
+    호출자가 원본으로 계산한다.
 
     창 하한(생성 시각 - 기간 - 10분)은 칸 값의 관측 시각에 건다. 칸 t의 관측은 [t-10분, t] 안이라 t ≥ 하한 + 10분인 칸은 모든 칸 값이
     하한을 지킨다 — 공항 전체는 그 칸들을 공항 칸 합계(`parking_analytics_airport_slots`)로 읽고, 하한 바로 뒤 칸 하나만 주차장 칸에서
@@ -574,23 +602,36 @@ async def load_timeseries_items(
         ParkingLot.airport_id == airport_id, lot_slot.airport_id == airport_id, lot_slot.observed_at >= cutoff)
     if parking_lot_id is not None:
         newest = newest.where(ParkingLot.id == parking_lot_id)
-    synced = select(literal(2), state.synced_at, cast(null(), Integer), count_type, count_type, count_type,
-                    count_type).where(state.id == 1)
+    # 상태 행: synced_at, 그때의 주차장 지문(수·id 합), 지금 지문. 주차장 삭제(CASCADE)는 갱신 밖에서 주차장 칸을 지워 공항 칸 합계와
+    # 어긋나게 하므로 지문이 다르면 쓰지 않는다.
+    current_count = select(func.count()).select_from(ParkingLot).scalar_subquery()
+    current_sum = select(func.coalesce(func.sum(ParkingLot.id), 0)).scalar_subquery()
+    synced = select(literal(2), state.synced_at, cast(null(), Integer), cast(state.lot_count, BigInteger),
+                    cast(state.lot_id_sum, BigInteger), cast(current_count, BigInteger),
+                    cast(current_sum, BigInteger)).where(state.id == 1)
     synced_at = None
+    fingerprint_matches = False
     totals: dict[datetime, tuple[int, int, int, int]] = {}
     latest_by_lot: dict[int, SlotValue] = {}
     for kind, at, lot, available, occupied, total, lots in (await session.execute(
             union_all(*sums, newest, synced))).all():
         if kind == 2:
             synced_at = at
+            fingerprint_matches = available is not None and (available, occupied) == (total, lots)
         elif kind == 0:
             # asyncpg는 UTC aware 값을 준다(칸 1,008개마다 변환하지 않는다). SQLite는 naive 문자열 값이다.
             totals[at if at.tzinfo is UTC else _utc(at)] = (int(available), int(occupied), int(total), int(lots))
         else:
             latest_by_lot[lot] = SlotValue(_utc(at), int(available), int(occupied), int(total))
-    if synced_at is None or _utc(synced_at) != now:
-        return None
-    return _series_items(totals, latest_by_lot, days)
+    if synced_at is None:
+        return TimeseriesRead(None, False)
+    synced_at = _utc(synced_at)
+    if synced_at != now:
+        # 그 뒤 갱신이 commit됐으면 새 행을 다시 고를 수 있다. 더 오래된 동기화(이 행만 갱신에서 빠짐)면 다시 골라도 같다.
+        return TimeseriesRead(None, synced_at > now)
+    if not fingerprint_matches:
+        return TimeseriesRead(None, False)
+    return TimeseriesRead(_series_items(totals, latest_by_lot, days), False)
 
 
 def _scope_value(slot_values: dict[int, dict[datetime, SlotValue]], lots: Iterable[int], slot_at: datetime) -> int:

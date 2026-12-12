@@ -20,6 +20,7 @@ from app.main import create_app
 from app.models import (
     Airport,
     AnalyticsCache,
+    ParkingAnalyticsAirportSlot,
     ParkingAnalyticsRollupState,
     CollectionRun,
     ParkingAnalyticsDirty,
@@ -590,11 +591,32 @@ def test_timeseries_cache_is_not_built_from_a_later_rollup_generation(incrementa
             await _refresh_and_compare(session, settings, clock.value)
             state = await session.get(ParkingAnalyticsRollupState, 1)
             assert ensure_tz(state.synced_at, "UTC") == clock.value
-            state.synced_at = clock.value + timedelta(seconds=1)
-            await session.commit()
-            assert await cache.load_cached_analytics(
-                session, metric=cache.METRIC_TIMESERIES, airport_code="GMP", parking_lot_id=None, days=7,
-                interval_minutes=10, refresh_grace=True) is None
+            original = rollup.load_timeseries_items
+            calls = []
+
+            async def counting(session, **kwargs):
+                calls.append(kwargs["generated_at"])
+                return await original(session, **kwargs)
+
+            rollup.load_timeseries_items = counting
+            try:
+                # 칸 표가 더 오래된 동기화(이 행만 갱신에서 빠짐)면 다시 골라도 같다 — 한 번만 읽고 원본 계산으로 넘어간다.
+                state.synced_at = clock.value - timedelta(seconds=1)
+                await session.commit()
+                assert await cache.load_cached_analytics(
+                    session, metric=cache.METRIC_TIMESERIES, airport_code="GMP", parking_lot_id=None, days=7,
+                    interval_minutes=10, refresh_grace=True) is None
+                assert len(calls) == 1
+                # 더 새 동기화(그 사이 갱신 commit)면 행을 다시 고른다(여기서는 행이 그대로라 상한까지).
+                calls.clear()
+                state.synced_at = clock.value + timedelta(seconds=1)
+                await session.commit()
+                assert await cache.load_cached_analytics(
+                    session, metric=cache.METRIC_TIMESERIES, airport_code="GMP", parking_lot_id=None, days=7,
+                    interval_minutes=10, refresh_grace=True) is None
+                assert len(calls) == 3
+            finally:
+                rollup.load_timeseries_items = original
             # 인사이트는 칸 표와 무관하게 그대로 낸다.
             assert await cache.load_cached_analytics(
                 session, metric=cache.METRIC_THRESHOLD_INSIGHTS, airport_code="GMP", parking_lot_id=None, days=21,
@@ -679,3 +701,97 @@ def test_steady_refresh_rewrites_only_changed_payload_bodies(incremental_app):
     rewritten = asyncio.run(scenario())
     assert "timeseries" not in rewritten
     assert rewritten <= {"weekday_hour", "threshold_events", "threshold_insights"}
+
+
+def test_first_refresh_after_0063_rebuilds_airport_slots_from_lot_slots(incremental_app):
+    """배포 전환: 0063 migrate 뒤 새 이미지 전에 옛(0062) 코드 갱신이 돌면 주차장 칸만 바뀌고 공항 칸 합계는 그대로다(또는 비었다).
+    새 코드의 첫 갱신(`synced_at` 없음)은 공항 칸 합계를 주차장 칸에서 통째로 다시 만들어, 응답이 원본 재계산과 같다."""
+    client, settings, clock = incremental_app
+    rng = random.Random(95)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            # 0063 직후 상태: synced_at 없음. 옛 코드 갱신이 주차장 칸을 바꾸고 공항 칸 합계는 건드리지 않은 상황을 공항 칸 합계 삭제로 만든다.
+            state = await session.get(ParkingAnalyticsRollupState, 1)
+            state.synced_at = None
+            state.lot_count = state.lot_id_sum = None
+            await session.execute(delete(ParkingAnalyticsAirportSlot))
+            await session.commit()
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 0)
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert outcome["rollup"]["airport_slots_backfilled"] and not outcome["rollup"]["rebuilt"]
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 1)
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert not outcome["rollup"]["airport_slots_backfilled"]
+
+    asyncio.run(scenario())
+
+
+def test_deleted_lot_is_not_read_from_stale_airport_slots(incremental_app):
+    """주차장 삭제(CASCADE)는 갱신 밖에서 주차장 칸을 지운다. 다음 갱신 전까지 공항 칸 합계(삭제된 주차장 포함)와 주차장별 최신 칸(제외)이
+    어긋나므로 칸 표로 만들지 않고 원본으로 계산한다."""
+    from app.schemas import ParkingTimeSeriesResponse
+
+    client, settings, clock = incremental_app
+    rng = random.Random(96)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+            airport = await session.scalar(select(Airport).where(Airport.code == "GMP"))
+            victim = await session.scalar(select(ParkingLot).where(
+                ParkingLot.airport_id == airport.id, ParkingLot.source_lot_id == "GMP-0"))
+            await session.execute(delete(ParkingLot).where(ParkingLot.id == victim.id))
+            await session.commit()
+            assert await cache.load_cached_analytics(
+                session, metric=cache.METRIC_TIMESERIES, airport_code="GMP", parking_lot_id=None, days=7,
+                interval_minutes=10, refresh_grace=True) is None
+            lots = {lot.id: lot for lot in (await session.scalars(select(ParkingLot))).all()}
+            snapshots = (await session.scalars(select(ParkingSnapshot))).all()
+            return _oracle(airport, None, snapshots, lots, clock.value, settings.app_timezone)["timeseries"]
+
+    expected = asyncio.run(scenario())
+    response = client.get("/v1/dashboard/analytics?airport_code=GMP")
+    assert response.json()["time_series"] == _api_json(ParkingTimeSeriesResponse, expected)
+
+
+def test_migration_0063_backfills_airport_slots_without_a_rebuild_marker(incremental_app):
+    """운영은 0062에서 0063만 올린다. 0063은 공항 칸 합계를 주차장 칸에서 바로 채우고 재구성 표지를 넣지 않는다(옛 코드가 꺼내 가면
+    공항 칸 합계 없이 끝난다)."""
+    from test_parking_coverage_migration import _step
+
+    from app.db.session import ALEMBIC_HEAD
+
+    client, settings, clock = incremental_app
+    _postgres_only(client)
+    rng = random.Random(97)
+
+    async def scenario():
+        async with client.app.state.session_factory() as session:
+            await _seed(session, rng, clock.value)
+            await _refresh_and_compare(session, settings, clock.value)
+        engine = client.app.state.engine
+        async with engine.begin() as connection:
+            await connection.run_sync(lambda sync: _step(sync, "downgrade", "0062_parking_analytics_rollup"))
+        async with engine.begin() as connection:
+            await connection.run_sync(lambda sync: _step(sync, "upgrade", ALEMBIC_HEAD))
+        async with client.app.state.session_factory() as session:
+            assert await _markers(session) == []
+            expected = (await session.execute(text(
+                "SELECT airport_id, slot_at, sum(available_spaces), sum(occupied_spaces), sum(total_spaces), count(*) "
+                "FROM parking_analytics_lot_slots GROUP BY 1, 2 ORDER BY 1, 2"))).all()
+            actual = (await session.execute(text(
+                "SELECT airport_id, slot_at, available_sum, occupied_sum, total_sum, lot_count "
+                "FROM parking_analytics_airport_slots ORDER BY 1, 2"))).all()
+            assert expected and [tuple(row) for row in actual] == [tuple(row) for row in expected]
+            clock.value += timedelta(minutes=5)
+            await _mutate(session, rng, clock.value, 0)
+            outcome = await _refresh_and_compare(session, settings, clock.value)
+            assert not outcome["rollup"]["rebuilt"]
+
+    asyncio.run(scenario())

@@ -12,7 +12,12 @@
    정보만 두고, 읽는 쪽이 행을 쓴 시각(`updated_at` — 갱신이 `generated_at`과 같은 값으로 쓴다)이 `synced_at`과 같을 때 칸 표에서 한
    문장으로 항목을 만든다(그 생성 시점의 칸 값과 같다). 시계열·인사이트 payload에서 `generated_at`을 빼고 읽을 때 행을 쓴 시각으로
    채운다 — 내용이 같으면 `payload_digest`로 재기록을 건너뛴다.
-3. 전체 재구성 표지 한 행 — 이미 채워진 0062 누적 집계에 공항 칸 합계를 채운다(계산 규칙 변경은 재구성 표지를 넣는다, data-model.md).
+3. 공항 칸 합계를 지금 주차장 칸에서 바로 채운다(INSERT ... SELECT ... GROUP BY, 운영 주차장 칸 약 12만 7천 행 → 수 초 안). 전체
+   재구성 표지는 넣지 않는다 — 운영은 이미 0062라(2026-12-12 배포) 0063은 혼자 올라가고, migrate와 새 이미지 사이에 옛 코드 갱신이
+   돌면 그 코드가 재구성 표지를 먼저 꺼내 공항 칸 합계 없이 끝낸다. 대신 새 코드는 `synced_at`이 비어 있으면(0063 직후 첫 갱신) 공항
+   칸 합계를 주차장 칸에서 통째로 다시 만든다(그 사이 옛 코드가 바꾼 주차장 칸까지 반영).
+4. `parking_analytics_rollup_state.lot_count`·`lot_id_sum` — 동기화 때의 주차장 지문. 주차장 삭제(CASCADE)는 갱신 밖에서 주차장 칸을
+   지우므로 지문이 지금과 다르면 읽는 쪽이 칸 표를 쓰지 않는다.
 
 파생 표는 0062와 같이 같은 이름이 있으면 먼저 지운다(0063 이전 덤프 복원 뒤 남은 표).
 
@@ -50,12 +55,20 @@ def upgrade() -> None:
         sa.Column("lot_count", sa.Integer(), nullable=False),
     )
     op.add_column("parking_analytics_rollup_state", sa.Column("synced_at", sa.DateTime(timezone=True), nullable=True))
-    op.execute("INSERT INTO parking_analytics_dirty (parking_lot_id) SELECT NULL WHERE NOT EXISTS "
-               "(SELECT 1 FROM parking_analytics_dirty WHERE parking_lot_id IS NULL)")
+    op.add_column("parking_analytics_rollup_state", sa.Column("lot_count", sa.Integer(), nullable=True))
+    op.add_column("parking_analytics_rollup_state", sa.Column("lot_id_sum", sa.BigInteger(), nullable=True))
+    op.execute(
+        "INSERT INTO parking_analytics_airport_slots "
+        "(airport_id, slot_at, available_sum, occupied_sum, total_sum, lot_count) "
+        "SELECT airport_id, slot_at, sum(available_spaces), sum(occupied_spaces), sum(total_spaces), count(*) "
+        "FROM parking_analytics_lot_slots GROUP BY airport_id, slot_at"
+    )
 
 
 def downgrade() -> None:
     _lock_timeout()
     op.execute("DELETE FROM analytics_caches WHERE metric IN ('timeseries', 'threshold_insights')")
+    op.drop_column("parking_analytics_rollup_state", "lot_id_sum")
+    op.drop_column("parking_analytics_rollup_state", "lot_count")
     op.drop_column("parking_analytics_rollup_state", "synced_at")
     op.drop_table("parking_analytics_airport_slots")

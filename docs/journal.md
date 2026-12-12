@@ -15,7 +15,7 @@
 - 시점 일관성: 칸 표는 갱신 transaction 안에서만 바뀐다. 누적 집계를 맞춘 생성 시각을 `parking_analytics_rollup_state.synced_at`에 남기고,
   읽는 문장이 칸과 `synced_at`을 같은 snapshot으로 읽어 행을 쓴 시각과 같을 때만 쓴다. 사이에 갱신이 commit되면 행을 다시 고르고, 갱신에서
   빠진 범위(비활성 주차장)는 사전집계 없음 → 원본 계산. 원본 계산 대체 경로(`analytics_rollup_fallback`)는 예전처럼 항목을 저장한다.
-- 0063은 전체 재구성 표지를 없을 때만 넣는다(0062와 같이 올리면 재구성 한 번). 요일×시간은 그대로 저장한다(지금 시각 묶음이 관측마다 바뀐다).
+- 0063은 공항 칸 합계를 주차장 칸에서 바로 채우고 재구성 표지를 넣지 않는다(아래 적대 리뷰 반영). 요일×시간은 그대로 저장한다(지금 시각 묶음이 관측마다 바뀐다).
 - run 태그 `kortravel/analytics-refresh`·`analytics_refresh_health`(시계열 행 `generated_at` 최솟값)·Manager `analytics_refresh_lag` 의미는 그대로다
   — 갱신은 여전히 232행 모두의 `generated_at`을 쓴다.
 
@@ -74,11 +74,23 @@ seq scan 1,363블록(콜드 169 ms)을 고른다 — 세대 1개뿐이라 맞는
 로컬 계획기(0060 뒤 기본키 `(source, generated_at, product_code, station_key)`, 새 통계)는 main에서도 세대를 색인 조건으로 넣는 중첩 루프를
 골라 차이가 잡음 안이다(블록 같음). 즉 **0060 뒤 지금 크기에서는 실제 계획 문제가 없다** — 운영 평균 1초대는 0060 전 세대 인덱스 병합 조인 +
 54세대 적체 + 호스트 과부하(조사 시각 부하 평균 수백)가 겹친 값이다. 세대 고정은 운영에서 본 병합 조인 모양(세대가 색인 조건이 아님)이 다시
-나오지 않게 하는 방어다. **배포 뒤 다시 잴 것**: 0059~0063 묶음 배포 하루 뒤 `pg_stat_statements`에서 두 문장(이제 `fuel_statistics_states` 조인
+나오지 않게 하는 방어다. **다시 잴 것**: 0060 배포(2026-12-12) 뒤 하루치 `pg_stat_statements`에서 두 문장(이제 `fuel_statistics_states` 조인
 없음) 평균·호출당 블록 — 100 ms 안팎·수백~수천 블록이 기대값이다. 새 시험 `test_viewport_statistics_and_price_ceiling_read_only_the_public_generation`
 (PostgreSQL)이 실제 두 문장에 상태 표 조인이 없고 point 스캔마다 세대 조건이 있음을 고정한다(main 코드에서 실패 확인).
 
-**적대 리뷰**: (메인 에이전트가 진행)
+**적대 리뷰 반영**(2명, 논리 오류 없음):
+- P1 배포 전환: 운영은 이미 0062다(2026-12-12 배포, 표지 표 비어 있음, 주차장 칸 12만 6,944행). 0063이 혼자 올라갈 때 재구성 표지를 넣으면
+  migrate와 새 이미지 사이 옛 코드 갱신이 그 표지를 먼저 꺼내 공항 칸 합계 없이 끝나고, 새 코드는 `synced_at`을 믿어 공항 그래프가 대부분 0이
+  될 수 있었다(경보 없음). → 0063은 공항 칸 합계를 주차장 칸에서 바로 채우고(`INSERT ... SELECT ... GROUP BY`) 표지를 넣지 않는다. 새 코드는
+  `synced_at`이 비어 있으면 공항 칸 합계를 주차장 칸에서 통째로 다시 만든다(`rollup.airport_slots_backfilled`). 런북은 0063 단독 배포(pause→drain→
+  migrate→deploy-prebuilt→restore — 옛 backend는 항목 없는 시계열 행에서 500)로 다시 썼다. 시험: 전환 상태(동기화 시각 없음·공항 칸 합계 빔)에서
+  첫 갱신 동등성, PostgreSQL 0062 → 0063 upgrade가 표지 없이 공항 칸 합계 = 주차장 칸 GROUP BY.
+- 주차장 삭제(CASCADE)는 갱신 밖에서 주차장 칸을 지워 다음 갱신까지 공항 칸 합계(삭제 주차장 포함)와 마지막 항목(제외)이 어긋났다(재현).
+  → 동기화 때 `parking_lots` 수·id 합을 `rollup_state`에 남기고, 읽는 문장이 지금 값과 다르면 칸 표를 쓰지 않는다(원본 계산). 시험 추가.
+- 재시도는 칸 표 동기화가 행보다 새로울 때(사이 갱신 commit)만 한다. 더 오래된 동기화(갱신에서 빠진 비활성 주차장 행)는 바로 원본 계산.
+- 읽기 비용의 odroid 측정은 약 +7 ms p50 / +10 ms p95(리뷰어, 주차장 칸 GROUP BY로 잰 상한 추정)로 performance.md에 적었다.
+- 유가: 0060 뒤 중립 변경임을 분명히 했고, 필터 지역 카드(`fuel_regions`)도 같은 방식으로 세대를 고정했다. 넓은 화면 약 370 ms(운영)는 세대와
+  무관 — tasks FUEL-VIEWPORT-WIDE-20261212로 따로 뒀다. 시험 DB 초기화(TRUNCATE)에 `parking_analytics_rollup_state`를 넣었다.
 
 ## 2026-12-12 — Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5, `claude/common-dagster-runtime`)
 

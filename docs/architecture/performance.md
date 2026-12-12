@@ -201,7 +201,7 @@ PARKING-HISTORY-INCREMENTAL 단락)이 주로 줄였다. 통계 반영 지연으
 
 ## 지연 분석
 
-분석 섹션은 viewport 근처에 들어올 때만 요청한다. 데이터베이스 기반 5개 분석을 `GET /v1/dashboard/analytics`로 묶고, 외부 API가 느려도 주차 분석을 막지 않도록 비행편은 별도 요청과 6초 client timeout을 유지한다. 기본 기간의 시계열·요일·임계치 결과는 `analytics_caches`를 사용한다(7일 시계열은 0063부터 항목을 저장하지 않고 읽을 때 칸 표에서 만든다 — data-model.md).
+분석 섹션은 viewport 근처에 들어올 때만 요청한다. 데이터베이스 기반 5개 분석을 `GET /v1/dashboard/analytics`로 묶고, 외부 API가 느려도 주차 분석을 막지 않도록 비행편은 별도 요청과 6초 client timeout을 유지한다. 기본 기간의 시계열·요일·임계치 결과는 `analytics_caches`를 사용한다(7일 시계열은 0063부터 항목을 저장하지 않고 읽을 때 칸 표에서 만든다 — data-model.md. 읽기 비용은 로컬 요청당 약 +2 ms, odroid 측정 약 +7 ms p50 / +10 ms p95(#374 적대 리뷰, 상한 추정) — 갱신의 payload UPDATE 약 110회/run 감소와 바꾼다).
 
 공항 수집 job은 수집 commit 직후 기본 범위 사전집계를 다시 만든다(미리 데우기, `refresh_default_analytics_cache`; 수집 lock 경합으로
 건너뛰면 경고 로그). 갱신은 공항별 원본 21일을 다시 읽지 않는다 — `parking_snapshots` trigger가 남긴 바뀐 (주차장, 관측 범위)만 누적

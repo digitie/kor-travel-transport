@@ -242,9 +242,12 @@ async def load_cached_analytics(
         )
         if cached is None:
             return None
-        payload = await cached_payload(session, cached)
+        retry: list[bool] = []
+        payload = await cached_payload(session, cached, retry=retry)
         if payload is None:
-            continue
+            if retry:
+                continue  # 고른 행과 칸 표 읽기 사이에 갱신이 commit됐다.
+            return None
         if grace and served is not None:
             served.add("grace")
         if generated is not None:
@@ -253,8 +256,9 @@ async def load_cached_analytics(
     return None
 
 
-async def cached_payload(session: AsyncSession, cached: AnalyticsCache) -> Any | None:
-    """사전집계 행이 응답으로 내는 payload. 칸 표가 그 행을 쓴 시점과 달라 시계열을 만들 수 없으면 None.
+async def cached_payload(session: AsyncSession, cached: AnalyticsCache, *, retry: list[bool] | None = None) -> Any | None:
+    """사전집계 행이 응답으로 내는 payload. 칸 표가 그 행을 쓴 시점과 달라 시계열을 만들 수 없으면 None(그 사이 갱신이 commit된
+    경우면 `retry`에 True를 넣는다).
 
     기준 시각은 행의 `updated_at`(갱신이 그 행을 쓴 생성 시각 — 예전 payload에 넣던 `generated_at`과 같은 값)이다. 갱신은
     `generated_at`·`updated_at`을 늘 같은 값으로 쓴다. 재사용·유예 판정은 `generated_at`으로 한다.
@@ -266,11 +270,13 @@ async def cached_payload(session: AsyncSession, cached: AnalyticsCache) -> Any |
     payload = {"generated_at": serialize_json_payload(written_at),
                **{key: value for key, value in payload.items() if key != "generated_at"}}
     if cached.metric == METRIC_TIMESERIES and "items" not in payload:
-        items = await analytics_rollup.load_timeseries_items(
+        items, newer_sync = await analytics_rollup.load_timeseries_items(
             session, airport_code=cached.airport_code, parking_lot_id=cached.parking_lot_id,
             generated_at=written_at, days=cached.days,
         )
         if items is None:
+            if newer_sync and retry is not None:
+                retry.append(True)
             return None
         # 시각은 UTC aware datetime 그대로 둔다(문자열로 바꿨다가 응답 모델이 다시 파싱하지 않게). 응답 JSON은 저장 payload와 같다.
         payload["items"] = items
