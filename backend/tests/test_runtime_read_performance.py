@@ -61,7 +61,9 @@ def test_places_reads_current_incidents_without_ranking_history(client, monkeypa
             yield from nodes(child)
     plan_nodes = list(nodes(plan))
     assert any(node.get("Relation Name") == "highway_incidents" for node in plan_nodes)
-    assert not any(node.get("Node Type") == "WindowAgg" for node in plan_nodes)
+    # 페이지 순서용 row_number는 남고, 사건별 이력 순위 계산은 사라진다.
+    assert not any(node.get("Node Type") == "WindowAgg" and "PARTITION BY" in node.get("Window", "")
+                   for node in plan_nodes)
     async def fallback(*args):
         return None
     from app import main

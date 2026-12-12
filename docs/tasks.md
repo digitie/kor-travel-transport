@@ -24,8 +24,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   사건 identity·상태 이력과 이관, 시험·문서 및 Map 계약을 확인했다. 부모 조율 후 Console #380과 단일 Alembic
   계보를 확정하고 해당 소스의 CI·리뷰·복원본 이관을 검증한다. 운영 적용과 배포 뒤 활성 집합 검증은
   [0064 런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
-- [ ] **KREX-INCIDENT-SHORT-SET / P2 / Transport** — 돌발 원천 응답이 약 10회 중 1회 94~100행(평소 300~385행)으로
-  수락되어 활성 집합이 그 주기에 줄어든다는 관측. 기존 별도 과제로 추적한다. 근거 표본은 PR #383 본문 2절.
+  원천 응답 급감은 별개 후속 [INCIDENT-RESPONSE-TRUNCATION (#385)](https://github.com/digitie/kor-travel-transport/pull/385)으로 추적한다.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:

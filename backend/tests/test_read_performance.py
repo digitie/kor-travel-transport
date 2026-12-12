@@ -47,11 +47,16 @@ async def seed_places(session, count=3, raw=None):
                                 "created_at": now, "last_seen_at": now} for i in range(count)]),
     ]:
         await session.execute(insert(model), values)
-    await seed_incident_history(session, [
-        dict(source="fixture", identity_key=f"incident-{i}", observed_at=now, collected_at=now,
-             longitude=127.1, latitude=37.5, incident_type="공사", point_name=f"돌발-{i}", raw_item_json=raw)
-        for i in range(count)
-    ])
+    incidents = []
+    for i in range(count):
+        occurred_time = f"{i // 3600:02}:{i // 60 % 60:02}:{i % 60:02}"
+        incidents.append(dict(
+            source="fixture", identity_key=f"acc:2026.11.18 {occurred_time}|0010||",
+            occurred_date="2026.11.18", occurred_time=occurred_time, route_no="0010",
+            observed_at=now, collected_at=now, longitude=127.1, latitude=37.5,
+            incident_type="공사", point_name=f"돌발-{i}", raw_item_json=raw,
+        ))
+    await seed_incident_history(session, incidents)
     session.add(TransportCollectionState(source=SOURCE, last_success_at=now, updated_at=now))
     session.add(TransportCollectionState(source=REST_AREA_SOURCE, last_success_at=now, updated_at=now))
 
