@@ -296,8 +296,12 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    # 점검마다 Python 인터프리터를 띄우지 않는다(odroid 4코어 과부하, H1). 이미지의 curl을 exec 형식으로 부르고
+    # 판정은 옛 `kortravelcommon.http_health`와 같다 — loopback GET의 strict 2xx, redirect 비추종(`--max-redirs 0`이면
+    # 3xx가 실패 47), 응답 1MiB 상한, 전체 4초. 셸·하위 프로세스가 없다.
+    # (1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — Debian bookworm curl 7.88은 chunked 본문에 --max-filesize를 적용하지 않아 그때 상한은 --max-time뿐이다(H1 리뷰).)
     healthcheck:
-      test: ["CMD", "python", "-I", "-m", "kortravelcommon.http_health", "--port", "${PUBLIC_API_PORT:-12302}", "--path", "/health", "--timeout-seconds", "4"]
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${PUBLIC_API_PORT:-12302}/health"]
 
   # 옛 전용 Dagster instance의 run/event/schedule storage schema(application Alembic과 별개). 공용
   # instance의 schema는 Manager의 storage migrate one-shot만 만든다. 옛 DB(30일 보존)용으로 legacy-dagster에 남는다.
@@ -468,8 +472,10 @@ services:
     command: ["./node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "${PUBLIC_WEB_PORT:-12303}"]
     environment:
       BACKEND_INTERNAL_URL: "http://127.0.0.1:${PUBLIC_API_PORT:-12302}"
+    # Node 인터프리터를 점검마다 띄우지 않는다(H1). runner 이미지에 넣은 curl을 backend와 같은 argv로 부른다 —
+    # 옛 `node -e` probe와 같은 판정(strict 2xx·redirect 비추종·1MiB 상한·전체 4초).
     healthcheck:
-      test: ["CMD", "node", "-e", "const started=process.hrtime.bigint(),http=require('node:http');let request,response,timer,done=false,size=0;const remaining=()=>4000-Number(process.hrtime.bigint()-started)/1e6;const finish=code=>{if(done)return;done=true;if(code===0&&remaining()<=0)code=1;clearTimeout(timer);response?.destroy();request?.destroy();process.exitCode=code;};timer=setTimeout(()=>finish(1),Math.max(0,remaining()));try{request=http.get('http://127.0.0.1:${PUBLIC_WEB_PORT:-12303}/',{agent:false,headers:{Connection:'close'}},r=>{response=r;r.on('error',()=>finish(1));r.on('aborted',()=>finish(1));r.on('close',()=>{if(!r.complete)finish(1);});if(!Number.isInteger(r.statusCode)||r.statusCode<200||r.statusCode>=300){finish(1);return;}const length=r.headers['content-length'];if(length!==undefined&&(!length.length||Number(length)>1048576||!Array.from(length).every(c=>c>='0'&&c<='9'))){finish(1);return;}r.on('data',chunk=>{size+=chunk.length;if(size>1048576)finish(1);});r.on('end',()=>finish(r.complete&&!r.aborted?0:1));});request.on('error',()=>finish(1));}catch{finish(1);}"]
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${PUBLIC_WEB_PORT:-12303}/"]
 
 networks:
   kor-travel-transport-net:

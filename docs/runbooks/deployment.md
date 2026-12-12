@@ -137,6 +137,25 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 `TRANSPORT_ADMIN_WRITE_TOKEN` 32자 이상인지 본다). 공개 parking-radar 웹(:12303)·두 공개 gateway는 표지를 덮어쓰도록
 같은 릴리스에 들어 있다. 확인 절차는 [성능 기준](../architecture/performance.md) "25초 시한과 앞단 30초 여유".
 
+### H1 curl healthcheck — 이미지와 compose를 같은 배포에서(2026-12-12, PR #372)
+
+compose의 새 healthcheck은 `curl` exec이다. **curl이 없는 옛 이미지에 새 compose가 붙으면 건강한 서비스가 unhealthy가 된다.**
+운영(odroid) 실측: `fuel-api-gateway`(nginx alpine)·backend 이미지에는 이미 `/usr/bin/curl`이 있고, frontend·transport-admin-web·
+**fuel-web**의 지금 이미지에는 없다(`node -e` probe).
+
+- frontend·transport-admin-web: 이 PR의 Dockerfile(정적 `deploy/healthcheck-curl/install.sh`로 curl 설치)로 새 이미지를 만들어 같은
+  배포에서 바꾼다.
+- **fuel-web**: 별도 Dockerfile이 없다 — `packages/kor-travel-transport-admin/frontend/Dockerfile`을 fuel 빌드 인자
+  (`TRANSPORT_FUEL_RELEASE_SHA`·공개 VWorld key 등, `docker-compose.fuel.yml`의 `fuel-web.build`)로 다시 빌드한 **새 검증 이미지**가
+  필요하다. 같은 배포에서 `TRANSPORT_FUEL_WEB_IMAGE`를 그 이미지(sha256 고정)로 바꾸고, Manager service release의 `images.yml`
+  (manifest 전체 서비스 image overlay — Manager `service_release.py`)에도 같은 digest를 넣는다. compose만 먼저 바꾸면 옛 fuel-web이
+  unhealthy가 되고 그 뒤 `depends_on`이 없으므로 다른 서비스는 영향이 없지만 Manager 상태는 실패로 보인다. 이미지만 먼저 바꾸면 옛
+  compose의 `node -e` probe가 새 이미지에서도 그대로 돈다(Node 있음) — 그래서 **이미지가 먼저, compose가 같은 배포에서 뒤**다.
+- 배포 전 확인: `docker run --rm --entrypoint sh <새 이미지> -c 'command -v curl'`이 `/usr/bin/curl`. 배포 뒤 `docker inspect
+  <c> --format '{{json .State.Health}}'` 마지막 로그의 ExitCode 0, 호스트 fork율 비교.
+- 1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다(bookworm curl 7.88은 chunked 본문에 적용하지 않는다 —
+  그때 상한은 `--max-time`뿐이다).
+
 ### 공개 gateway template 변경 반영(2026-11-25, PR #293)
 
 12301 `transport-api-gateway`는 template bind mount라 admin 배포의 `--force-recreate`로 반영된다. 12307
