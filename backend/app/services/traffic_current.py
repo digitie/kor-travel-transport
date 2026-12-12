@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import and_, case, or_, select, tuple_
+from sqlalchemy import DateTime, Select, String, and_, bindparam, case, func, or_, select, tuple_
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +34,44 @@ _FIELDS = (
     "free_flow_speed",
     "congestion_level",
 )
+
+
+def select_snapshots_by_key(
+    columns: Sequence[Any],
+    *,
+    source: str,
+    pairs: Sequence[tuple[str, datetime]],
+    dialect: str,
+) -> Select[Any]:
+    """관측 이력에서 `(identity_key, observed_at)` 쌍(중복 없음)의 행을 고르는 문장.
+
+    PostgreSQL에서는 쌍을 배열 두 개로 보내 `unnest`와 조인한다 — 쌍마다 유일 키 `(source, observed_at, identity_key)` 한 번
+    탐색이고, 실행 시 분할 가지치기로 그 관측 시각의 하루 분할만 읽는다. 문장 모양이 쌍 수와 무관해 준비 문장·계획을 다시 쓴다.
+    예전 `(identity_key, observed_at) IN ((…), … 400쌍)`은 400갈래 OR이라 계획만 수십~백 ms였고(합성 운영 규모 x86 97ms),
+    일반 계획은 분할(옛 legacy 포함 11개)마다 400갈래 BitmapOr를 만들었다(2026-12-12 운영 실측 호출당 0.56~1.08초, T5).
+    SQLite(테스트)는 배열이 없어 같은 의미의 tuple IN을 쓴다.
+    """
+    snapshot = HighwayTrafficSnapshot
+    if dialect != "postgresql":
+        return select(*columns).where(
+            snapshot.source == source,
+            tuple_(snapshot.identity_key, snapshot.observed_at).in_(list(pairs)),
+        )
+    keys = (
+        func.unnest(
+            bindparam("snapshot_key_identities", [identity for identity, _ in pairs], type_=ARRAY(String)),
+            bindparam("snapshot_key_observed_ats", [observed_at for _, observed_at in pairs],
+                      type_=ARRAY(DateTime(timezone=True))),
+        )
+        .table_valued("identity_key", "observed_at")
+        .render_derived(name="snapshot_keys")
+    )
+    return (
+        select(*columns)
+        .select_from(snapshot)
+        .join(keys, and_(snapshot.identity_key == keys.c.identity_key, snapshot.observed_at == keys.c.observed_at))
+        .where(snapshot.source == source)
+    )
 
 
 async def update_traffic_current(
@@ -71,9 +112,8 @@ async def update_traffic_current(
     ).one()
     if run.status != "running":
         raise ValueError("진행 중인 수집 transaction만 current를 갱신할 수 있습니다")
-    insert = (
-        pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    )
+    dialect = session.get_bind().dialect.name
+    insert = pg_insert if dialect == "postgresql" else sqlite_insert
     generation = str(uuid4())
     states = HighwayTrafficCurrentState.__table__
     await session.execute(
@@ -161,16 +201,15 @@ async def update_traffic_current(
         rows = (
             (
                 await session.execute(
-                    select(
-                        HighwayTrafficSnapshot.id.label("snapshot_id"),
-                        HighwayTrafficSnapshot.identity_key,
-                        *(getattr(HighwayTrafficSnapshot, field) for field in _FIELDS),
-                    ).where(
-                        HighwayTrafficSnapshot.source == source,
-                        tuple_(
+                    select_snapshots_by_key(
+                        (
+                            HighwayTrafficSnapshot.id.label("snapshot_id"),
                             HighwayTrafficSnapshot.identity_key,
-                            HighwayTrafficSnapshot.observed_at,
-                        ).in_(selected),
+                            *(getattr(HighwayTrafficSnapshot, field) for field in _FIELDS),
+                        ),
+                        source=source,
+                        pairs=selected,
+                        dialect=dialect,
                     )
                 )
             )

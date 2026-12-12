@@ -269,7 +269,11 @@ def test_current_lookup_and_upsert_are_bounded_not_history_scans(test_settings):
                 .startswith("INSERT INTO HIGHWAY_TRAFFIC_CURRENT (")
             ]
             assert len(queries) == len(writes) == 3
-            assert all(" IN (" in sql and "raw_item_json" not in sql for sql in queries)
+            # 쌍 조회는 PostgreSQL에서 배열 unnest 조인(문장 모양이 쌍 수와 무관), SQLite에서 tuple IN이다(T5).
+            key_filter = "unnest(" if engine.dialect.name == "postgresql" else " IN ("
+            assert all(key_filter in sql and "raw_item_json" not in sql for sql in queries)
+            if engine.dialect.name == "postgresql":
+                assert len(set(queries)) == 1
             assert (
                 await session.get(
                     HighwayTrafficCurrentState, (TRAFFIC_SOURCE, "a" * 64)
