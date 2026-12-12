@@ -4,6 +4,13 @@
 `find -mmin` 신선도 점검으로 바꿨다(판정 규칙 같음). Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 고정했다(policy ref는 dev7 릴리스 기록).
 배포는 backend 이미지 재빌드 + code server 재생성(`transport.override.yml` 함께). 근거는 [journal 2026-12-12](journal.md).
 
+## 2026-12-12 돌발 사건 identity(INCIDENT-IDENTITY-SERIESNM) — Draft PR #383
+
+사건 행·상태 이력 이관 후보 `0064_highway_incident_identity`의 시험과 계약 문서를 갱신했다. Map의 활성
+export 파서는 Transport ID를 읽지 않으며 자체 자연키를 계산한다. 다음은 부모가 Console #380과 0064 순서를
+결정한 뒤 합친 계보에서 CI·리뷰·복원본 이관을 검증하는 일이다. 운영 이관은 writer quiesce·drain과 활성
+집합 대조가 필요하다. 자세한 제약은 [런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
+
 ## 2026-12-12 HTTP healthcheck curl exec(H1 1단계)
 
 `claude/h1-http-probes`: backend·frontend·admin-web·fuel-web·gateway healthcheck이 점검마다 Python/Node를 띄우던 것을 같은 curl argv(exec)로

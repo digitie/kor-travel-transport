@@ -283,14 +283,22 @@ SQLite dialect를 허용한다.
   아니라 기점/종점 방향이다. 속도 결측은 0으로 바꾸지 않고 `NULL`로 보존한다.
 - `(source, identity_key, observed_at)` unique로 반복 수집 중복을 방지
 
+### `highway_incidents`
+
+- [ADR-020](../adr/020-highway-incident-identity.md)의 사건당 한 행. 기본 키는 `(source, identity_key)`다.
+- `identity_key`는 `acc:{발생 일자} {발생 시각}|{노선}|{방향}|{유형 코드}`이며 일시 또는 노선 누락 시
+  `incident:`에 일자·시각·노선·지점·문구의 SHA-256을 붙인다.
+- `route_no`, `first_seen_at`, `last_seen_at`, `latest_snapshot_id`를 저장한다. 최신 상태 포인터에는 FK가 없다.
+  상태가 같으면 사건 행의 `last_seen_at`만 갱신한다. 활성 export, 지도 24시간 창과 캐시 경계, 노선별 통계는 이 시각을 읽는다.
+- 보존 정리는 마지막 확인이 기준보다 오래된 사건 행을 먼저 지운 다음 오래됐고 포인터가 가리키지 않는 상태 행을 지운다.
+
 ### `highway_incident_snapshots`
 
-- `python-krex-api` `traffic.incident`의 돌발·사고·처리상태·위치·정체길이
-- provider의 발생 날짜/시각은 `occurred_date`/`occurred_time`으로 보존하고,
-  처리상태 변경을 시계열로 남길 수 있도록 현재 수집 시각을 `observed_at`으로 사용
-- 상태가 같으면 이력을 추가하지 않고 `collected_at`만 마지막 재관측 시각으로 갱신한다(응답 하나를 묶음 UPDATE 한 문장으로, 0059 무렵).
-  지도 TTL과 갱신 표시에는 `collected_at`을 사용해 장기 공사/통제가 사라지지 않게 한다.
-- 소통 스냅샷과 분리해 분석·장애 추적 시 역할을 섞지 않음
+- `python-krex-api` `traffic.incident`의 상태 이력. 상태가 바뀔 때만 새 행을 추가한다. 발생 일자/시각은
+  `occurred_date`/`occurred_time`, 그 상태의 첫 관측은 `observed_at`이다.
+- 최신 상태 행의 저장된 `collected_at`은 최초 관측 시각이다. 상태가 바뀌면 직전 상태 행을 사건의 이전
+  `last_seen_at`으로 확정한다. 이력 API는 최신 상태의 `collected_at`을 사건 행의 `last_seen_at`으로 내보낸다.
+- 상태 행의 `series_no`는 그 상태를 처음 쓴 응답의 순번이다. 원천 행은 `raw_item_json`에 보존한다.
 
 ### `fuel_stations` / `fuel_price_snapshots`
 
@@ -457,8 +465,9 @@ Alembic migration이 PostgreSQL 인덱스를 생성한다. SQLite 테스트에�
 
 - `highway_traffic_snapshots (observed_at, route_no, direction)`·`(route_no, observed_at, direction)` INCLUDE (speed, free_flow_speed).
   `(route_no, observed_at)`·`(conzone_id, observed_at)`는 0053에서 지웠다(운영 사용 0회, 시간 우선이 아닌 키가 5분 묶음 INSERT의 WAL을 키움).
-- `highway_incident_snapshots (route_no, observed_at)`·`(observed_at, route_no)`·`(source, collected_at)`·`(collected_at) INCLUDE (...)`
-  (`observed_at`·`collected_at` 단독은 0059에서 지웠다)
+- `highway_incident_snapshots (route_no, observed_at)`·`(observed_at, route_no)`는 이력 읽기, `(collected_at)`은 보존 정리에 쓴다.
+  0064는 옛 현재 집합용 `(source, collected_at)`·`(collected_at) INCLUDE (...)`를 제거한다.
+- `highway_incidents (last_seen_at)`은 활성 집합·지도·통계에 쓴다.
 - `fuel_stations (sido_value, sigungu_value)` 및 `last_seen_at`
 - `fuel_price_snapshots (fuel_station_id, observed_at)`과 통계 부분 인덱스(`(product_code, observed_at)` 등 쓰기 전용 넷은 0059에서 지웠다)
 - `ferry_timetable_snapshots (source, departure_port_id, service_date)` 및 `service_date`
@@ -564,7 +573,8 @@ trigger를 되살린다). 다른 입력 표는 0045 그대로다.
 fuel_stations의 (last_seen_at DESC,id DESC)는 최신 시각 동률의 ID 정렬까지 지원한다.
 highway_incident_snapshots의 collected_at INCLUDE(id,source,identity_key,observed_at)는
 최근24시간의 최신 winner 후보를 payload heap 없이 읽을 수 있게 한다. visibility map에 따라
-heap fetch가 필요할 수 있다. 기존 index와 source/identity별 최신 winner→위치 필터 순서는 유지한다.
+heap fetch가 필요할 수 있었다. ADR-020의 사건 행 도입(0064)으로 돌발 covering index는 제거한다.
+최신 상태를 선택한 뒤 위치를 거르는 순서는 유지한다.
 0044는 일반 transactional index2개만 생성/삭제하며 PG lock2초·각 statement120초를 적용한다.
 부모 SDK pause/drain 뒤 적용할 후보이며 운영 반영은 미실행이다.
 [실제 PG 동등성·원복·측정 한계](../reports/2026-11-18-places-read-indexes.md)를 따른다.

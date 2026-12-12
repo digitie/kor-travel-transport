@@ -9,9 +9,11 @@
    WAL·VACUUM 비용 없이 디스크를 바로 돌려준다). 전환 전 기존 표(`*_legacy`, `MINVALUE`~전환 시각)도 같은 규칙으로 한 번에 빠진다.
    앞선 실행이 떼기 도중 끊겨 "detach pending"으로 남은 분할은 `FINALIZE`로 마저 뗀다. 떼었지만 DROP이 실패했거나 만든 뒤
    ATTACH가 실패해 부모에 없는 이름 모양 표(고아)는 실행 처음과 끝에 지운다. 전환 시각이 지난 기존 표는 autovacuum을 끈다.
-3. 돌발 관측(`highway_incident_snapshots`)은 마지막 확인(`collected_at`)이 `incident_retention_days`보다 오래된 행을, 고속도로 원본 응답
+3. 돌발은 마지막 확인이 `incident_retention_days`보다 오래된 사건 행(`highway_incidents.last_seen_at`)을 먼저 지우고, 그 다음
+   마지막 확인(`collected_at`)이 그보다 오래된 상태 행 중 어떤 사건 행도 최신 상태로 가리키지 않는 행을 지운다 — 사건의 최신
+   상태 행은 `collected_at`이 처음 본 시각에 머물러 있으므로(ADR-020) 사건 행이 남아 있는 동안 지우지 않는다. 고속도로 원본 응답
    (`raw_api_responses`의 `krex_traffic_flow`·`krex_traffic_incident`)은 받은 지 각 보존 기간이 지난 행을 작은 묶음으로 지운다.
-   돌발 보존은 통계 API 최대 기간(90일)보다 길어야 한다(통계가 돌발 원본을 읽는다).
+   돌발 보존은 통계 API 최대 기간(90일)보다 길어야 한다(통계가 사건 행을 센다).
 
 소통 원본을 지워도 5분 사전 집계(`highway_traffic_five_minute_statistics`)는 남는다. 통계 API의 시작 경계 5분 미만 구간만 원본을
 읽으므로, 보존 기간보다 긴 `days`의 시작 경계는 다음 5분 경계부터 센다. 장기 어긋남 복구는 원본이 없는 구간을 재대조하지 않는다.
@@ -263,11 +265,17 @@ async def prune_highway_history(session: AsyncSession, settings: Settings, *, no
                 result["partition_horizon"] = max(p.upper for p in partitions).isoformat() if partitions else None
         finally:
             await connection.close()
-    incidents, incidents_done = await _delete_batches(session, text(
-        "DELETE FROM highway_incident_snapshots WHERE id IN (SELECT id FROM highway_incident_snapshots "
-        "WHERE collected_at < :cutoff ORDER BY collected_at LIMIT :batch)"),
+    expired, expired_done = await _delete_batches(session, text(
+        "DELETE FROM highway_incidents WHERE (source, identity_key) IN (SELECT source, identity_key "
+        "FROM highway_incidents WHERE last_seen_at < :cutoff ORDER BY last_seen_at LIMIT :batch)"),
         {"cutoff": incident_cutoff, "batch": INCIDENT_DELETE_BATCH}, deadline=deadline, clock=clock)
-    result["deleted_incidents"] = incidents
+    incidents, incidents_done = (0, False) if not expired_done else await _delete_batches(session, text(
+        "DELETE FROM highway_incident_snapshots WHERE id IN (SELECT s.id FROM highway_incident_snapshots s "
+        "WHERE s.collected_at < :cutoff AND NOT EXISTS (SELECT 1 FROM highway_incidents r "
+        "WHERE r.latest_snapshot_id = s.id) ORDER BY s.collected_at LIMIT :batch)"),
+        {"cutoff": incident_cutoff, "batch": INCIDENT_DELETE_BATCH}, deadline=deadline, clock=clock)
+    result["deleted_incidents"] = expired
+    result["deleted_incident_snapshots"] = incidents
     complete = incidents_done
     raw_deleted = 0
     for source, kind in RAW_RESPONSE_SOURCES.items():

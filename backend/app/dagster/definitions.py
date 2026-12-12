@@ -1791,7 +1791,8 @@ HIGHWAY_RETENTION_SCHEDULE_CRON = "20 4 * * *"
 HIGHWAY_RETENTION_BUDGET_SECONDS = 240
 HIGHWAY_RETENTION_METADATA_FIELDS = ("traffic_cutoff", "incident_cutoff", "partitioned", "partition_count",
                                      "legacy_autovacuum_disabled",
-                                     "partition_horizon", "deleted_incidents", "deleted_raw_responses", "complete")
+                                     "partition_horizon", "deleted_incidents", "deleted_incident_snapshots",
+                                     "deleted_raw_responses", "complete")
 #: 미리 만든 분할의 끝이 이보다 가까우면 실패로 알린다(수집 INSERT는 분할이 없는 시각의 관측을 넣지 못한다).
 HIGHWAY_PARTITION_MIN_HORIZON = timedelta(days=2)
 

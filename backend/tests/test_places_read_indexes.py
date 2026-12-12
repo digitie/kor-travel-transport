@@ -13,10 +13,12 @@ from alembic.config import Config
 from alembic.runtime.environment import EnvironmentContext
 from alembic.script import ScriptDirectory
 from app.db.session import ALEMBIC_HEAD
-from app.models import Base, FuelStation, HighwayIncidentSnapshot
+from app.models import Base, FuelStation, HighwayIncident, HighwayIncidentSnapshot
 from app.services.place_map_reads import place_queries, read_place_plans
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
+
+from incident_fixtures import seed_incident_history
 
 OLD = "0043_reference_input_revisions"
 NEW = "0044_places_read_indexes"
@@ -99,15 +101,16 @@ def pg():
             await c.execute(sa.schema.CreateSchema(schema))
         async with engine.begin() as c:
             assert await c.scalar(sa.text("SELECT current_schema()")) == schema
-            # 실제 모델의 모든 열/제약/기존 index를 만들고 0044의 두 index만 되돌린 0043 fixture.
+            # 0043에 없던 0044 인덱스를 제외하고 현행 읽기에 필요한 사건 행도 준비한다.
+            # 돌발 covering index는 0064에서 제거되어 현행 모델에 이미 없다.
             await c.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[
-                FuelStation.__table__, HighwayIncidentSnapshot.__table__], checkfirst=False))
-            for name in INDEXES:
-                await c.execute(sa.text(f'DROP INDEX "{schema}"."{name}"'))
+                FuelStation.__table__, HighwayIncidentSnapshot.__table__, HighwayIncident.__table__,
+            ], checkfirst=False))
+            await c.execute(sa.text(f'DROP INDEX "{schema}"."{INDEXES[0]}"'))
             await c.execute(sa.text("CREATE TABLE alembic_version (version_num varchar(32) PRIMARY KEY)"))
             await c.execute(sa.text("INSERT INTO alembic_version VALUES (:old)"), {"old": OLD})
             await c.execute(sa.insert(FuelStation), fuel)
-            await c.execute(sa.insert(HighwayIncidentSnapshot), incidents)
+            await seed_incident_history(c, incidents)
     async def cleanup():
         try:
             async with root.begin() as c:
@@ -174,12 +177,12 @@ async def _read(c, pg, case):
     def rank(row):
         return row["observed_at"], row["collected_at"], row["id"]
     for row in pg.incidents:
-        if NOW - timedelta(days=1) <= row["collected_at"] <= NOW:
-            key = row["source"], row["identity_key"]
-            if key not in latest or rank(row) > rank(latest[key]):
-                latest[key] = row
+        key = row["source"], row["identity_key"]
+        if key not in latest or rank(row) > rank(latest[key]):
+            latest[key] = row
+    current = [row for row in latest.values() if NOW - timedelta(days=1) <= row["collected_at"] <= NOW]
     for kind, candidates, field in (("fuel_station", pg.fuel, "last_seen_at"),
-                                     ("highway_incident", latest.values(), "observed_at")):
+                                     ("highway_incident", current, "observed_at")):
         expected = sorted((r for r in candidates if _matches(r, case, kind)),
                           key=lambda r: (r[field], r["id"]), reverse=True)
         assert result[kind][0] == len(expected)

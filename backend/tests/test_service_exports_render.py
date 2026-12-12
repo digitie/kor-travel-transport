@@ -56,6 +56,8 @@ from app.schemas import (
 from app.services.export_addresses import export_admin_addresses
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE
 from app.services.transport_collection import INCIDENT_SOURCE, OPINET_SOURCE, upsert_latest_fuel_prices
+from incident_fixtures import seed_incident_history
+
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run, _set_state
 
 PATHS = (
@@ -356,6 +358,7 @@ async def _seed_all(session: AsyncSession, now) -> None:
     await _set_state(session, REST_AREA_FUEL_SOURCE, last_success_at=now - timedelta(minutes=30), last_error=None)
 
     collected = now - timedelta(minutes=4)
+    incidents = []
     for identity, observed, raw in (
         ("A", collected - timedelta(hours=1), {"raw": {"seriesNM": "1", "old": True}}),
         ("A", collected, {"raw": {"seriesNM": "1", "accPointNM": "서울IC \"진입\""}}),
@@ -363,7 +366,7 @@ async def _seed_all(session: AsyncSession, now) -> None:
         ("C", collected, None),
         ("D", collected - timedelta(hours=2), {"raw": {"too": "old"}}),
     ):
-        session.add(HighwayIncidentSnapshot(
+        incidents.append(dict(
             source=INCIDENT_SOURCE, identity_key=identity, observed_at=observed,
             collected_at=collected if identity != "D" else collected - timedelta(hours=2),
             occurred_date="2026.11.24", occurred_time="09:00:00", incident_type="작업", incident_type_code="03",
@@ -372,6 +375,7 @@ async def _seed_all(session: AsyncSession, now) -> None:
             longitude=127.0, congestion_length=1.5 if identity == "A" else None,
             series_no=7 if identity == "A" else None, raw_item_json=raw,
         ))
+    await seed_incident_history(session, incidents)
     await _set_state(session, INCIDENT_SOURCE, last_success_at=collected, last_error=None, next_due_at=None)
 
 

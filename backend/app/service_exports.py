@@ -52,6 +52,7 @@ from app.models import (
     Airport,
     FuelLatestPrice,
     FuelStation,
+    HighwayIncident,
     HighwayIncidentSnapshot,
     ParkingLot,
     RestAreaCode,
@@ -86,6 +87,7 @@ from app.services.export_price_distribution import build_price_distribution_rout
 from app.services.export_price_history import build_price_history_router
 from app.services.export_rail_timetable import build_rail_timetable_router
 from app.services.parking_history_cache import accepts_gzip
+from app.services.highway_incidents import current_incidents
 from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE, REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE
 from app.services.transport_collection import (
     FUEL_FETCH_TIMEOUT_SECONDS,
@@ -204,14 +206,11 @@ _REST_AREA_MENU_COLUMNS = (
     RestAreaFoodMenu.is_best, RestAreaFoodMenu.is_premium, RestAreaFoodMenu.is_recommended, RestAreaFoodMenu.season,
     RestAreaFoodMenu.app_listed, RestAreaFoodMenu.menu_updated_on,
 )
-_INCIDENT_COLUMNS = (
-    HighwayIncidentSnapshot.identity_key, HighwayIncidentSnapshot.source, HighwayIncidentSnapshot.occurred_date,
-    HighwayIncidentSnapshot.occurred_time, HighwayIncidentSnapshot.incident_type,
-    HighwayIncidentSnapshot.incident_type_code, HighwayIncidentSnapshot.direction, HighwayIncidentSnapshot.message,
-    HighwayIncidentSnapshot.point_name, HighwayIncidentSnapshot.route_no, HighwayIncidentSnapshot.route_name,
-    HighwayIncidentSnapshot.process_status, HighwayIncidentSnapshot.process_status_code,
-    HighwayIncidentSnapshot.latitude, HighwayIncidentSnapshot.longitude, HighwayIncidentSnapshot.congestion_length,
-    HighwayIncidentSnapshot.series_no, HighwayIncidentSnapshot.observed_at, HighwayIncidentSnapshot.collected_at,
+#: 활성 집합 열. `collected_at`은 사건 행의 마지막 확인 시각이다(`incident_column`, ADR-020).
+_INCIDENT_COLUMN_NAMES = (
+    "identity_key", "source", "occurred_date", "occurred_time", "incident_type", "incident_type_code", "direction",
+    "message", "point_name", "route_no", "route_name", "process_status", "process_status_code", "latitude",
+    "longitude", "congestion_length", "series_no", "observed_at", "collected_at",
     _raw_text(HighwayIncidentSnapshot.raw_item_json),
 )
 
@@ -368,19 +367,11 @@ def build_service_export_router(
                 or now_utc() - serialize_utc(state.last_success_at) > INCIDENT_ACTIVE_SET_MAX_AGE):
             raise unavailable(ProblemCode.EXPORT_INCIDENTS_NOT_CURRENT, "고속도로 돌발 수집이 최근에 성공하지 않았습니다.")
         collected_at = serialize_utc(state.last_success_at)
-        ranked = select(
-            HighwayIncidentSnapshot.id.label("id"),
-            func.row_number().over(
-                partition_by=HighwayIncidentSnapshot.identity_key,
-                order_by=(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()),
-            ).label("rank"),
-        ).where(
-            HighwayIncidentSnapshot.source == INCIDENT_SOURCE,
-            HighwayIncidentSnapshot.collected_at >= collected_at,
-        ).subquery()
+        # 마지막 성공 수집이 다시 본 사건(사건 행 `last_seen_at`)마다 최신 상태 행 하나(ADR-020).
         rows = (await session.execute(
-            select(*_INCIDENT_COLUMNS).join(ranked, HighwayIncidentSnapshot.id == ranked.c.id)
-            .where(ranked.c.rank == 1).order_by(HighwayIncidentSnapshot.id)
+            current_incidents(_INCIDENT_COLUMN_NAMES, since=collected_at)
+            .where(HighwayIncident.source == INCIDENT_SOURCE)
+            .order_by(HighwayIncidentSnapshot.id)
         )).all()
         # `state`는 ORM 객체라 snapshot을 닫으면(rollback) 만료된다 — 응답에 쓸 값은 그 전에 꺼낸다.
         collection = _collection(INCIDENT_SOURCE, state, False)

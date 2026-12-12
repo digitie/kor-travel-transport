@@ -10,12 +10,14 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 from dagster import DagsterInstance
-from sqlalchemy import select
+from sqlalchemy import select, update
+
+from incident_fixtures import seed_incident_history
 
 from app.core.time_utils import now_utc
 from app.dagster import definitions as module
 from app.models import (
-    HighwayIncidentSnapshot,
+    HighwayIncident, HighwayIncidentSnapshot,
     HighwayTrafficCurrent,
     HighwayTrafficCurrentState,
     HighwayTrafficSnapshot,
@@ -272,12 +274,16 @@ def test_prune_deletes_old_incidents_and_highway_raw_responses_in_batches(test_s
         old_traffic = now - timedelta(days=test_settings.highway_traffic_retention_days + 1)
         old_incident = now - timedelta(days=test_settings.highway_incident_retention_days + 1)
         async with factory() as session:
+            await seed_incident_history(session, [
+                dict(source="krex_traffic_incident", identity_key=key, observed_at=old_incident,
+                     collected_at=old_incident)
+                for key in ("old0", "old1", "old2", "ongoing")
+            ])
+            # 상태 행이 오래돼도 사건 행에서 재관측한 최신 상태 포인터는 남긴다.
+            await session.execute(update(HighwayIncident).where(
+                HighwayIncident.identity_key == "ongoing",
+            ).values(last_seen_at=now))
             session.add_all([
-                *[HighwayIncidentSnapshot(source="krex_traffic_incident", identity_key=f"old{i}", observed_at=old_incident,
-                                          collected_at=old_incident) for i in range(3)],
-                # 오래 전에 시작했지만 이번에도 확인한 돌발은 남긴다.
-                HighwayIncidentSnapshot(source="krex_traffic_incident", identity_key="ongoing", observed_at=old_incident,
-                                        collected_at=now),
                 *[RawApiResponse(source=source, endpoint="e", status_code=200, body_text="{}", received_at=received,
                                  parse_status="received")
                   for source, received in (("krex_traffic_flow", old_traffic), ("krex_traffic_flow", old_traffic),
@@ -287,7 +293,9 @@ def test_prune_deletes_old_incidents_and_highway_raw_responses_in_batches(test_s
             ])
             await session.commit()
             result = await retention.prune_highway_history(session, test_settings, now=now)
-            assert result["deleted_incidents"] == 3 and result["deleted_raw_responses"] == 4 and result["complete"] is True
+            assert result["deleted_incidents"] == result["deleted_incident_snapshots"] == 3
+            assert result["deleted_raw_responses"] == 4 and result["complete"] is True
+            assert (await session.scalars(select(HighwayIncident.identity_key))).all() == ["ongoing"]
             assert set((await session.scalars(select(HighwayIncidentSnapshot.identity_key))).all()) == {"ongoing"}
             remaining = sorted((await session.execute(select(RawApiResponse.source, RawApiResponse.received_at))).all())
             assert [source for source, _ in remaining] == ["kac_parking", "krex_traffic_flow", "krex_traffic_incident"]
@@ -314,7 +322,7 @@ def test_retention_job_runs_daily_in_the_realtime_group_and_fails_when_the_parti
             return {"traffic_cutoff": "x", "incident_cutoff": "y", "partitioned": True, "partition_count": 9,
                     "partition_horizon": (datetime.now(UTC) + timedelta(days=horizon_days)).isoformat(),
                     "created_partitions": ["p1"], "dropped_partitions": [], "partition_errors": [] if complete else ["p: x"],
-                    "deleted_incidents": 0, "deleted_raw_responses": 0, "complete": complete}
+                    "deleted_incidents": 0, "deleted_incident_snapshots": 0, "deleted_raw_responses": 0, "complete": complete}
 
         monkeypatch.setattr(module, "_settings", lambda: None)
         monkeypatch.setattr(module, "_run_with_session", fake_run)

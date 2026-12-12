@@ -1962,7 +1962,7 @@
       "ExportHighwayIncident": {
         "properties": {
           "collected_at": {
-            "description": "마지막으로 재관측한 시각(= 활성 집합 수집 시각)",
+            "description": "활성 집합의 이 사건을 마지막으로 확인한 시각",
             "format": "date-time",
             "title": "Collected At",
             "type": "string"
@@ -1990,6 +1990,7 @@
             "title": "Direction"
           },
           "identity_key": {
+            "description": "돌발 사건 식별자. 소비자는 불투명한 문자열로 취급한다.",
             "title": "Identity Key",
             "type": "string"
           },
@@ -2152,6 +2153,7 @@
                 "type": "null"
               }
             ],
+            "description": "이 상태를 처음 저장한 KREX 응답 안의 순번",
             "title": "Series No"
           },
           "source": {
@@ -7543,6 +7545,7 @@
       "HighwayIncidentItem": {
         "properties": {
           "collected_at": {
+            "description": "이 상태를 마지막으로 확인한 시각",
             "format": "date-time",
             "title": "Collected At",
             "type": "string"
@@ -7570,6 +7573,7 @@
             "title": "Direction"
           },
           "identity_key": {
+            "description": "돌발 사건 식별자. 소비자는 불투명한 문자열로 취급한다.",
             "title": "Identity Key",
             "type": "string"
           },
@@ -7719,6 +7723,7 @@
                 "type": "null"
               }
             ],
+            "description": "이 상태를 처음 저장한 KREX 응답 안의 순번",
             "title": "Series No"
           },
           "source": {
@@ -7776,6 +7781,7 @@
       "HighwayIncidentStatistics": {
         "properties": {
           "incidents": {
+            "description": "조회 기간 안에 확인한 서로 다른 돌발 사건 수",
             "title": "Incidents",
             "type": "integer"
           },
@@ -7789,6 +7795,7 @@
                 "type": "null"
               }
             ],
+            "description": "해당 노선 돌발 사건의 마지막 확인 시각 중 최댓값",
             "title": "Latest Observed At"
           },
           "route_no": {
