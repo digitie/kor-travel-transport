@@ -552,8 +552,10 @@ def test_warm_requests_do_not_rescan_the_window(test_settings: Settings) -> None
             assert sum("array_agg" in statement for statement in cold) == 5
             assert not any("count(DISTINCT" in statement for statement in cold)
 
-            # 교통·돌발: 하루 구간 3일(한 문장) + 오늘 정시 구간(한 문장)씩.
-            assert sum("date_bin" in statement for statement in cold) == 4
+            # 교통은 하루·정시 구간을 집계하고, 돌발은 사건 행을 한 번 읽는다.
+            assert sum("date_bin" in statement for statement in cold) == 2
+            assert sum("FROM highway_incidents" in statement for statement in cold) == 1
+            assert not any("highway_incident_snapshots" in statement for statement in cold)
 
             # 다른 기간의 첫 요청도 다시 읽지 않는다(하루·정시 구간은 모든 기간이 같이 쓰고 첫날 남은 부분은 직접 읽는다).
             statements.clear()

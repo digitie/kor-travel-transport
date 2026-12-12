@@ -24,7 +24,7 @@ from test_place_map_validation import _seed_places_and_prices
 
 MODELS = (FuelStation, FuelLatestPrice, RailStationReference, FerryPort,
           BusTerminalReference, Airport, RestAreaReference, PublicParkingLot,
-          HighwayIncident, HighwayIncidentSnapshot, HighwayIncident, TransportCollectionState)
+          HighwayIncidentSnapshot, HighwayIncident, TransportCollectionState)
 PATH = "/v1/transport/features/places?limit=5000"
 
 
@@ -72,9 +72,6 @@ def cached(client, monkeypatch):
         pytest.skip("실제 PostgreSQL statement trigger/RR")
     async def seed(s):
         await _seed_places_and_prices(s)
-        now = now_utc()
-        await seed_incident_history(s, [dict(source="cache-fixture", identity_key="incident",
-            point_name="돌발", longitude=127, latitude=37, observed_at=now, collected_at=now)])
         s.add(TransportCollectionState(source=OPINET_SOURCE, last_success_at=now_utc(), updated_at=now_utc()))
     run(client, seed)
     clock = [now_utc()]
@@ -108,9 +105,15 @@ def test_warm_page_precedes_payload_reads_and_preserves_generated_at(cached, mon
 @pytest.mark.parametrize("model", MODELS, ids=lambda m: m.__tablename__)
 @pytest.mark.parametrize("action", ["insert", "update", "delete", "truncate"])
 def test_all_input_tables_mutations_rebuild_before_reusing(cached, monkeypatch, model, action):
-    c, _ = cached
+    c, clock = cached
     table = model.__table__
     async def prepare(s):
+        if model in (HighwayIncident, HighwayIncidentSnapshot):
+            seen = clock[0] - timedelta(minutes=1)
+            await seed_incident_history(s, [dict(
+                source="cache-fixture", identity_key="incident", point_name="돌발",
+                longitude=127, latitude=37, observed_at=seen, collected_at=seen,
+            )])
         row = (await s.execute(select(table).limit(1))).mappings().one()
         saved = dict(row)
         if action == "insert":
@@ -138,7 +141,7 @@ def test_all_input_tables_mutations_rebuild_before_reusing(cached, monkeypatch, 
                 "airports": ("name_ko", "수정 공항"),
                 "rest_area_references": ("has_gas_station", False),
                 "public_parking_lots": ("fee_info", "수정 요금"),
-                "highway_incidents": ("last_seen_at", saved["last_seen_at"] + timedelta(seconds=1)),
+                "highway_incidents": ("last_seen_at", clock[0]),
                 "highway_incident_snapshots": ("message", "수정 돌발"),
                 "transport_collection_states": ("last_error", "실패"),
             }[table.name]
