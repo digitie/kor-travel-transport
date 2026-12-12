@@ -1,11 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 import { adminSessionUser } from "@/lib/auth";
 import { isAllowedOrigin } from "@/lib/origin";
+import { opsAdminHeaders, opsAdminToken, opsApiOrigin } from "@/lib/ops-admin";
 
 type Context = { params: Promise<{ path: string[] }> };
-type Method = "GET" | "POST";
 
 const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[47][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
 const idempotencyKey = new RegExp(`^${UUID}$`, "i");
@@ -19,6 +19,7 @@ const getRoutes: Array<readonly [RegExp, string[]]> = [
   [/^failures$/, ["state", "include_canceled", "cursor", "page_size"]],
   [/^failures\/[^/]+$/, []],
   [/^calls\/outbound$/, ["hours"]],
+  [/^calls\/outbound\/list$/, ["target", "cursor", "page_size"]],
   [/^calls\/inbound$/, ["request_id", "cursor", "page_size"]],
   [/^calls\/[^/]+$/, []],
   [/^logs$/, ["source", "q", "min_level", "request_id", "run_id", "cursor", "page_size"]],
@@ -64,7 +65,7 @@ async function readBody(request: NextRequest): Promise<string | null> {
   }
 }
 
-async function proxy(request: NextRequest, context: Context, method: Method) {
+async function authorize(request: NextRequest, context: Context, allowed: (name: string) => string[] | undefined) {
   const requestId = randomUUID();
   const actor = await adminSessionUser(request);
   if (!actor) return problem(401, "로그인이 필요합니다.", "SESSION_REQUIRED", requestId);
@@ -74,8 +75,7 @@ async function proxy(request: NextRequest, context: Context, method: Method) {
   }
 
   const name = path.join("/");
-  const permittedQuery = method === "GET" ? getRoutes.find(([match]) => match.test(name))?.[1]
-    : name === "actions" || recover.test(name) ? [] : undefined;
+  const permittedQuery = allowed(name);
   if (!permittedQuery) return problem(404, "경로를 찾을 수 없습니다.", "NOT_FOUND", requestId);
 
   const query = request.nextUrl.searchParams;
@@ -84,55 +84,26 @@ async function proxy(request: NextRequest, context: Context, method: Method) {
     return problem(422, "허용되지 않은 조회 조건입니다.", "BAD_QUERY", requestId);
   }
 
-  const token = process.env.TRANSPORT_ADMIN_WRITE_TOKEN ?? "";
-  if (!/^[!-~]{32,512}$/.test(token)) {
-    return problem(503, "운영 콘솔 연결 설정이 필요합니다.", "OPS_UNAVAILABLE", requestId);
-  }
-  const headers = new Headers({
-    accept: "application/json, application/problem+json",
-    "x-request-id": requestId,
-    "x-transport-admin-token": token,
-    "x-transport-admin-actor": createHash("sha256").update("transport/ops/admin\0").update(actor).digest("hex"),
-  });
+  const token = opsAdminToken();
+  if (!token) return problem(503, "운영 콘솔 연결 설정이 필요합니다.", "OPS_UNAVAILABLE", requestId);
+  const headers = opsAdminHeaders(actor, token, requestId);
 
-  let body: string | undefined;
-  if (method === "POST") {
-    const fetchSite = request.headers.get("sec-fetch-site");
-    if (!isAllowedOrigin(request) || (fetchSite !== null && fetchSite !== "same-origin")) {
-      return problem(403, "허용되지 않은 요청입니다.", "ORIGIN_DENIED", requestId);
-    }
-    const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
-    if (contentType !== "application/json") {
-      return problem(415, "JSON 요청만 허용합니다.", "JSON_REQUIRED", requestId);
-    }
-    if (name === "actions") {
-      const key = request.headers.get("idempotency-key");
-      if (!key || !idempotencyKey.test(key)) {
-        return problem(422, "동작의 멱등 키를 확인해 주세요.", "IDEMPOTENCY_KEY_INVALID", requestId);
-      }
-      headers.set("idempotency-key", key);
-    }
-    try {
-      const raw = await readBody(request);
-      if (raw === null) return problem(413, "요청 본문이 너무 큽니다.", "REQUEST_TOO_LARGE", requestId);
-      const input: unknown = JSON.parse(raw);
-      if (!input || typeof input !== "object" || Array.isArray(input)) {
-        return problem(422, "JSON 객체를 보내 주세요.", "INVALID_REQUEST", requestId);
-      }
-      body = raw;
-      headers.set("content-type", "application/json");
-    } catch {
-      return problem(422, "JSON 본문을 확인해 주세요.", "INVALID_REQUEST", requestId);
-    }
-  }
+  return { path, name, query, headers, requestId };
+}
+
+type Authorized = Exclude<Awaited<ReturnType<typeof authorize>>, NextResponse>;
+
+async function forward(request: NextRequest, auth: Authorized, init: RequestInit, timeout: number) {
+  const { path, query, headers, requestId } = auth;
+
 
   try {
-    const base = new URL(process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302");
-    if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) throw new Error("Invalid origin");
-    const target = new URL(`/v1/ops/${path.map(encodeURIComponent).join("/")}`, base);
+    const origin = opsApiOrigin();
+    if (!origin) return problem(502, "운영 콘솔 API에 연결하지 못했습니다.", "OPS_UPSTREAM_UNAVAILABLE", requestId);
+    const target = new URL(`/v1/ops/${path.map(encodeURIComponent).join("/")}`, origin);
     target.search = query.toString();
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(method === "POST" ? 45_000 : 30_000)]);
-    const upstream = await fetch(target, { method, headers, body, signal, redirect: "error", cache: "no-store" });
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]);
+    const upstream = await fetch(target, { ...init, headers, signal, redirect: "error", cache: "no-store" });
     const contentType = upstream.headers.get("content-type") ?? "";
     if (!/^application\/(?:problem\+)?json(?:;|$)/i.test(contentType)) {
       await upstream.body?.cancel();
@@ -149,10 +120,43 @@ async function proxy(request: NextRequest, context: Context, method: Method) {
   }
 }
 
-export function GET(request: NextRequest, context: Context) {
-  return proxy(request, context, "GET");
+export async function GET(request: NextRequest, context: Context) {
+  const auth = await authorize(request, context, name => getRoutes.find(([match]) => match.test(name))?.[1]);
+  if (auth instanceof NextResponse) return auth;
+  return forward(request, auth, {}, 30_000);
 }
 
-export function POST(request: NextRequest, context: Context) {
-  return proxy(request, context, "POST");
+export async function POST(request: NextRequest, context: Context) {
+  const auth = await authorize(request, context, name => name === "actions" || recover.test(name) ? [] : undefined);
+  if (auth instanceof NextResponse) return auth;
+  const { name, headers, requestId } = auth;
+  let body: string;
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (!isAllowedOrigin(request) || (fetchSite !== null && fetchSite !== "same-origin")) {
+    return problem(403, "허용되지 않은 요청입니다.", "ORIGIN_DENIED", requestId);
+  }
+  const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (contentType !== "application/json") {
+    return problem(415, "JSON 요청만 허용합니다.", "JSON_REQUIRED", requestId);
+  }
+  if (name === "actions") {
+    const key = request.headers.get("idempotency-key");
+    if (!key || !idempotencyKey.test(key)) {
+      return problem(422, "동작의 멱등 키를 확인해 주세요.", "IDEMPOTENCY_KEY_INVALID", requestId);
+    }
+    headers.set("idempotency-key", key);
+  }
+  try {
+    const raw = await readBody(request);
+    if (raw === null) return problem(413, "요청 본문이 너무 큽니다.", "REQUEST_TOO_LARGE", requestId);
+    const input: unknown = JSON.parse(raw);
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return problem(422, "JSON 객체를 보내 주세요.", "INVALID_REQUEST", requestId);
+    }
+    body = raw;
+    headers.set("content-type", "application/json");
+  } catch {
+    return problem(422, "JSON 본문을 확인해 주세요.", "INVALID_REQUEST", requestId);
+  }
+  return forward(request, auth, { method: "POST", body }, 45_000);
 }

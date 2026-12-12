@@ -116,6 +116,8 @@ class OpsSchedule(_Model):
     job_key: str | None = None
     status: str
     default_status: str | None = None
+    code_location: str | None = None
+    repository: str | None = None
     cron: str | None = None
     timezone: str | None = None
     flags: dict[str, bool]
@@ -227,6 +229,8 @@ class OpsTargetCalls(_Model):
 
 class OpsOutboundPage(_Model):
     items: list[OpsTargetCalls]
+    window_from: Instant
+    window_to: Instant
 
 
 class OpsReceipt(_Model):

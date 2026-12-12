@@ -352,5 +352,10 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
                                topics=runtime.topic_names(), actions=list(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
 
+    @router.get("/live/session", include_in_schema=False)
+    async def live_session(caller: Principal = Depends(principal)) -> JSONResponse:
+        return JSONResponse({"sub": caller.sub, "scopes": sorted(caller.scopes), "aud": runtime.hub.audience},
+                            headers={"Cache-Control": "no-store"})
+
     router.include_router(build_live_router(runtime.hub, authenticate=principal, issue_tickets=False))
     return router

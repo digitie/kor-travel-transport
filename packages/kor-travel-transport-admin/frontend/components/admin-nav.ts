@@ -81,6 +81,7 @@ export const NAV_GROUPS = [
     group: "운영 관리",
     section: "운영 관리",
     items: [
+      { href: "/ops", label: "운영 콘솔", icon: ActivityIcon },
       { href: "/collections", label: "수집 상태", icon: ActivityIcon },
       { href: "/admin/dagster", label: "Dagster", icon: DatabaseIcon },
       { href: "/api-test", label: "API 점검", icon: ChartNoAxesCombinedIcon },
@@ -131,6 +132,7 @@ export const PAGE_HEADINGS = {
   "/ferry": { title: "배편", description: "항구를 여러 곳 선택해 오늘부터 10일간의 저장 운항편을 비교합니다. 항로·터미널 기준자료도 함께 찾아볼 수 있습니다." },
   "/collections": { title: "수집 상태", description: "모든 제공기관의 연결·수집 상태와 Dagster 실행 기록을 확인합니다. 활성 설정과 실제 수집 성공을 구분합니다." },
   "/admin/dagster": { title: "Dagster", description: "자동 수집 작업의 실행 기록과 스케줄을 확인합니다. 제공기관별 저장 범위는 수집 상태 메뉴에서 확인하세요." },
+  "/ops": { title: "교통 운영 콘솔", description: "파이프라인, 수집 신선도, API 호출과 로그를 확인합니다." },
   "/api-test": { title: "API 점검", description: "이 화면은 저장 데이터 조회 경로만 테스트합니다. 수집·백업 API와 지도 상세의 별도 좌표 보정 경로는 여기에 노출하지 않습니다." },
 } as const satisfies Record<(typeof NAV_GROUPS)[number]["items"][number]["href"], { title: string; description: string }>;
 

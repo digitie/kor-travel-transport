@@ -227,6 +227,14 @@ def test_ops_receipts_logs_timeline_and_cursor_binding() -> None:
         assert wrong.status_code == 422 and wrong.json()["code"] == "CURSOR_TAMPERED"
         detail = client.get(f"/v1/ops/calls/c_{marker}", headers=admin()).json()["data"]
         assert detail["raw_responses"] == [] and "x=123" not in detail["url"]
+        outbound = client.get("/v1/ops/calls/outbound", headers=admin()).json()["data"]
+        assert outbound["window_from"] < outbound["window_to"]
+        assert any(row["target"] == "ops-test" for row in outbound["items"])
+        listed = client.get("/v1/ops/calls/outbound/list", params={"target": "ops-test"}, headers=admin())
+        assert listed.status_code == 200
+        call = next(row for row in listed.json()["data"]["items"] if row["call_id"] == f"c_{marker}")
+        assert "x=123" not in call["url"]
+        assert client.get("/v1/ops/calls/outbound/list").status_code == 404
         timeline = client.get(f"/v1/ops/timeline/{marker}", headers=admin()).json()["data"]["items"]
         assert {"log", "call"} <= {item["kind"] for item in timeline}
 

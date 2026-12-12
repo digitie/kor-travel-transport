@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import time
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import Annotated, Any, Literal
 
@@ -36,7 +36,7 @@ from app.core.ops_models import (
     OpsReceipt, OpsRunDetail, OpsRunEvents, OpsRunItem, OpsRuns, OpsSchedule, OpsSchedules,
     OpsStall, OpsStep, OpsTargetCalls, OpsTimeline, OpsTimelineItem,
 )
-from app.core.ops_reads import AUDIT, FAILURES, LEVELS, REQUESTS, SYSTEM, OpsReads
+from app.core.ops_reads import AUDIT, CALLS, FAILURES, LEVELS, REQUESTS, SYSTEM, OpsReads
 from app.core.ops_console import redact_call_url, raw_responses_for_call, scrub
 from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE, fuel_read_model_freshness
 
@@ -60,6 +60,10 @@ class RecoveryInput(BaseModel):
 
 class ActionState(ActionOutcome):
     observed: ActionOutcome | None = None
+
+
+class OpsCallsPage(BaseModel):
+    items: list[CallRecord]
 
 
 class OpsCallDetail(CallRecord):
@@ -252,6 +256,7 @@ class OpsRest:
                 verbs = [f"{kind}.start", f"{kind}.stop"]
                 result.append(OpsSchedule(
                     name=item["name"], kind=kind, job_key=self.job_key(job) if job else None, status=status,
+                    code_location=self.dagster.location, repository=repo.get("name"),
                     default_status=base, cron=item.get("cronSchedule"), timezone=item.get("executionTimezone"),
                     flags={"override": bool(base and status != "UNKNOWN" and status != base),
                            "overdue": bool(status == "RUNNING" and next_at and
@@ -616,15 +621,28 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
     @router.get("/calls/outbound", response_model=Envelope[OpsOutboundPage], responses=READ_ERRORS)
     async def outbound(request: Request, _caller: Principal = Depends(principal),
                        hours: Annotated[int, Query(ge=1, le=168)] = 24):
+        window_to = datetime.now(UTC)
+        window_from = window_to - timedelta(hours=hours)
         rows = await rest.reads.rows(
             "SELECT target, count(*) AS calls, count(*) FILTER (WHERE status IS NULL OR status >= 500) AS errors, "
             "count(*) FILTER (WHERE status BETWEEN 400 AND 499) AS client_errors, "
             "percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::bigint AS p95_ms, "
             "max(started_at) FILTER (WHERE status IS NULL OR status >= 500) AS last_error_at "
-            "FROM ops_console.ops_call_log WHERE direction = 'outbound' AND started_at >= now() - make_interval(hours => :h) "
-            "GROUP BY target ORDER BY calls DESC, target LIMIT 200", {"h": hours})
+            "FROM ops_console.ops_call_log WHERE direction = 'outbound' AND started_at >= :start AND started_at < :end "
+            "GROUP BY target ORDER BY calls DESC, target LIMIT 200", {"start": window_from, "end": window_to})
         items = [OpsTargetCalls(**row, error_rate=row["errors"] / row["calls"]) for row in rows]
-        return envelope(request, OpsOutboundPage(items=items))
+        return envelope(request, OpsOutboundPage(items=items, window_from=window_from, window_to=window_to))
+
+    @router.get("/calls/outbound/list", response_model=Envelope[OpsCallsPage], responses=READ_ERRORS)
+    async def list_outbound(request: Request, _caller: Principal = Depends(log_principal), cursor: Cursor = None,
+                            page_size: PageSize = 50, target: Annotated[str | None, Query(max_length=120)] = None):
+        predicates = ("direction = 'outbound'",) + (("target = :target",) if target else ())
+        rows, page = await rest.reads.page(CALLS, page_size=page_size, cursor=cursor,
+                                          filters={"view": "outbound", "target": target},
+                                          predicates=predicates, params={"target": target})
+        return envelope(request, OpsCallsPage(items=[
+            CallRecord(**{**row, "url": redact_call_url(row["url"])}) for row in rows
+        ]), page=page)
 
     @router.get("/calls/inbound", response_model=Envelope[OpsInboundPage], responses=READ_ERRORS)
     async def inbound(request: Request, _caller: Principal = Depends(principal), cursor: Cursor = None,

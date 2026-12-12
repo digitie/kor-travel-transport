@@ -46,6 +46,9 @@ FAILURES = ReadTable(
     "last_run_id, sample_message, ack_by, ack_at, ack_memo",
     "signature",
 )
+CALLS = ReadTable(
+    "ops_call_log", "started_at", "call_id", "*", "target",
+)
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
