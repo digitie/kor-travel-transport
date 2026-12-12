@@ -21,7 +21,7 @@ from kortravelcommon.ops.actions import (
 )
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 from kortravelcommon.ops.events import emit_event
-from kortravelcommon.ops.models import ActionRequest, ActionTarget, AllowedAction
+from kortravelcommon.ops.models import OpsActionRequest, OpsActionTarget, OpsAllowedAction
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -77,8 +77,8 @@ class Decision:
     asynchronous: bool = False
 
 
-def allowed(action: str, *, disabled: str | None = None, run_id: str | None = None) -> AllowedAction:
-    return AllowedAction(action=action, tier=TIERS[action], disabled_reason=disabled,
+def allowed(action: str, *, disabled: str | None = None, run_id: str | None = None) -> OpsAllowedAction:
+    return OpsAllowedAction(action=action, tier=TIERS[action], disabled_reason=disabled,
                          confirm_phrase=force_terminate_phrase(run_id) if run_id and TIERS[action] == 3 else None)
 
 
@@ -109,7 +109,7 @@ def instigator_disabled(action: str, item: dict[str, Any]) -> str | None:
     return None
 
 
-def validate(request: ActionRequest, action_id: str) -> ActionRequest:
+def validate(request: OpsActionRequest, action_id: str) -> OpsActionRequest:
     def reject(code: str) -> None:
         raise OpsError(422, code, result="rejected", action_id=action_id)
 
@@ -141,7 +141,7 @@ def validate(request: ActionRequest, action_id: str) -> ActionRequest:
             reject("BAD_PARAMS")
     elif params:
         reject("BAD_PARAMS")
-    return request.model_copy(update={"target": ActionTarget(kind=request.target.kind, id=target)})
+    return request.model_copy(update={"target": OpsActionTarget(kind=request.target.kind, id=target)})
 
 
 class TransportActions:
@@ -152,7 +152,7 @@ class TransportActions:
         self.key = key
         self.begin_slot = asyncio.Lock()
 
-    async def begin(self, actor: str, action_id: str, request: ActionRequest, request_id: str | None):
+    async def begin(self, actor: str, action_id: str, request: OpsActionRequest, request_id: str | None):
         body = request.model_dump(mode="json")
         # 설정 비밀 가림을 추가하되 서로 다른 원문은 같은 요청으로 취급하지 않는다.
         body["transport_digest"] = hmac.new(self.key, request_fingerprint(body).encode("ascii"),
@@ -177,7 +177,7 @@ class TransportActions:
             return await self.store.begin(actor=actor, action_id=action_id, body=body,
                                           tier=TIERS[request.action], request_id=request_id)
 
-    async def dispatch(self, req: ActionRequest, actor: str, action_id: str, request_id: str | None) -> Decision:
+    async def dispatch(self, req: OpsActionRequest, actor: str, action_id: str, request_id: str | None) -> Decision:
         if req.action.startswith("failure."):
             return await self.failure(req, actor)
         if req.action in INSTIGATION:
@@ -279,7 +279,7 @@ class TransportActions:
             return self.run_decision(node, "accepted")
         return self.run_decision(prior, "accepted") if prior else self.mutation_failure(result)
 
-    async def instigation(self, req: ActionRequest) -> Decision:
+    async def instigation(self, req: OpsActionRequest) -> Decision:
         kind, verb = req.action.split(".")
         item = await self.get_instigator(kind, req.target.id)
         if item is None:
@@ -299,7 +299,7 @@ class TransportActions:
         repo = await self.dagster.catalog()
         return next((row for row in repo.get(f"{kind}s", []) if row.get("name") == target), None)
 
-    async def failure(self, req: ActionRequest, actor: str) -> Decision:
+    async def failure(self, req: OpsActionRequest, actor: str) -> Decision:
         signature = req.target.id
         verb = req.action.partition(".")[2]
         async with self.engine.begin() as conn:
@@ -361,7 +361,7 @@ class TransportActions:
             pass
         return None
 
-    async def finalize(self, *, actor: str, action_id: str, token: str, req: ActionRequest,
+    async def finalize(self, *, actor: str, action_id: str, token: str, req: OpsActionRequest,
                        request_id: str | None, observed: Decision | None = None) -> ActionRecord:
         try:
             async with asyncio.timeout(ACTION_TIMEOUT):

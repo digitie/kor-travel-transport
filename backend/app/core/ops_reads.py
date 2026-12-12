@@ -9,7 +9,7 @@ from typing import Any
 
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
 from kortravelcommon.ops.events import read_live_cursor, read_watermark
-from kortravelcommon.ops.models import PageMeta
+from kortravelcommon.ops.models import OpsPageMeta
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -79,7 +79,7 @@ class OpsReads:
 
     async def page(self, table: ReadTable, *, page_size: int, cursor: str | None,
                    filters: Mapping[str, Any], predicates: tuple[str, ...] = (),
-                   params: Mapping[str, Any] | None = None) -> tuple[list[dict[str, Any]], PageMeta]:
+                   params: Mapping[str, Any] | None = None) -> tuple[list[dict[str, Any]], OpsPageMeta]:
         # 식별자·SQL 절은 상수이고 사용자 입력은 바인딩한다. audit UUID도 문자열 정렬로 통일한다.
         order = f"{table.timestamp} DESC, {table.key}::text DESC"
         fp = query_fingerprint(order, filters)
@@ -109,4 +109,4 @@ class OpsReads:
             next_cursor = self.cursor.encode(kind=table.table, fingerprint=fp, key=key)
         for row in page:
             del row["cursor_at"]
-        return page, PageMeta(page_size=page_size, next_cursor=next_cursor)
+        return page, OpsPageMeta(page_size=page_size, next_cursor=next_cursor)
