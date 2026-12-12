@@ -17,7 +17,11 @@ HEARTBEAT_WRAPPER = [
     "python", "-m", "kortravelcommon.heartbeat", "run", "--file", HEARTBEAT_FILE,
     "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--",
 ]
-HEARTBEAT_TEST = ["CMD", "find", HEARTBEAT_FILE, "-mmin", "+2", "-exec", "false", "{}", "+"]
+HEARTBEAT_TEST = [
+    "CMD", "find", HEARTBEAT_FILE, "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat",
+    "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800",
+    "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+",
+]
 STATE_VOLUME = "kor-travel-transport-dagster-state"
 MANAGER_ROUTE = (
     "Use Manager v2: ktdctl service-release apply-core-candidate transport "

@@ -153,7 +153,9 @@ _HEARTBEAT_WRAPPER = [
     "python", "-m", "kortravelcommon.heartbeat", "run", "--file", _HEARTBEAT_FILE,
     "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--",
 ]
-_HEARTBEAT_TEST = ["CMD", "find", _HEARTBEAT_FILE, "-mmin", "+2", "-exec", "false", "{}", "+"]
+_HEARTBEAT_TEST = ["CMD", "find", _HEARTBEAT_FILE, "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]
 _HEARTBEAT_CODE_SERVERS = {
     key: s for key, s in _CODE_SERVERS.items()
     if [str(w) for w in (s.get("command") or [])][: len(_HEARTBEAT_WRAPPER)] == _HEARTBEAT_WRAPPER

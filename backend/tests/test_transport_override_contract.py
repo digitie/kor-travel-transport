@@ -66,7 +66,9 @@ def test_tracked_odroid_override_matches_base_probe_and_uses_port_12306() -> Non
     assert _flag(command, "-p", "--port") == "12306"
     assert _flag(command, "--location-name", "-l") == "kor-travel-transport"
     assert health_test == base_service["healthcheck"]["test"] == [
-        "CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+",
+        "CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+",
     ]
     assert _flag(base_service["command"], "-p", "--port") == "14005"  # n150 기본값은 유지한다.
 
@@ -104,7 +106,9 @@ def test_rendered_compose_guard_accepts_only_port_12306_for_command_and_healthch
                     "-m", "app.dagster.definitions", "--location-name", "kor-travel-transport",
                     "--inject-env-vars-from-instance",
                 ],
-                "healthcheck": {"test": ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]},
+                "healthcheck": {"test": ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]},
             }
         }
     }

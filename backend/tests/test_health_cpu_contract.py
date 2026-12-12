@@ -144,7 +144,9 @@ def test_code_server_probe_no_longer_spawns_python_per_check():
     text = (ROOT / "docker-compose.shared.yml").read_text()
     assert "x-dagster-code-server-probe" not in text
     hc = _services("docker-compose.shared.yml")["dagster-code-server"]["healthcheck"]
-    assert hc["test"] == ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+    assert hc["test"] == ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]
 
 
 def test_local_live_fixture_intervals_are_not_operational_policy():

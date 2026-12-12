@@ -269,9 +269,11 @@ services:
     # (2026-09-27 n150 Dagster 컨테이너 좀비 565개, Manager #426·Map #1284와 같은 계약).
     init: true
     healthcheck:
-      # heartbeat 파일 신선도만 본다(GNU find 한 번, 약 1 ms). 2분보다 오래됐거나 없으면 `false`·find 오류로 1이다.
-      # 프로세스가 멈추면(serving 경로가 4초 안에 답하지 못하면) 파일이 갱신되지 않는다.
-      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+      # heartbeat 파일이 신선하면 GNU find 한 번(약 1 ms, 인터프리터 없음)으로 0이다. 2분보다 낡았을 때만 Common
+      # `heartbeat check`(별도 프로세스)가 떠서 1을 돌려주고, 10분 넘게 낡았으면(첫 healthy 전 30분, run worker가 있으면
+      # 2시간까지 기다림) writer를 SIGKILL해 init이 끝나고 `restart`가 다시 띄우게 한다 — GIL을 쥔 채 정지한 프로세스는
+      # 스스로 PID 1을 끝내지 못한다(적대 리뷰 P1). 기동 중에는 표지가 낡아 start_interval마다 check가 뜬다.
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 90s
       timeout: 10s
       retries: 5
