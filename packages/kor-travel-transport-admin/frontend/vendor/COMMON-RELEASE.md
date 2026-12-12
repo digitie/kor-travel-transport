@@ -1,5 +1,9 @@
 # Common 정본 산출물 채택
 
+## 2026-12-12 — 공통 UI 0.2.10·Tokens 0.1.11
+
+0.2.10은 운영 콘솔 P0(`@kor-travel/ui/ops`·`ops-ticket` 추가), tokens 0.1.11은 내장 정책 bytes 변화에 따른 patch다. 제작 SHA `060ee844b6e57db68b17a32344201e41b9316315`, 카탈로그 머지 SHA `02d08af847a4994e7a9e76f5c66b8dc7ecc2e871`([Common 0.2.10 카탈로그](https://github.com/digitie/kor-travel-common/blob/02d08af847a4994e7a9e76f5c66b8dc7ecc2e871/docs/evidence/releases/ops-console-ui-0.2.10-catalog.md)). tarball은 Common main artifact 16603492602(ZIP sha256 `852da6a7e5e0f9e6ea11417f193f55e04cd5db94782b1095e463a9987e61e130`)에서 받았고 SHA256(ui `9e9b3c1c…`, tokens `64ac2943…`)과 SHA512 SRI가 카탈로그·common-artifacts.json·lock과 일치한다. 옛 tarball(ui 0.2.9·tokens 0.1.10)은 지웠다.
+
 ## 2026-12-12 — 공통 UI 0.2.9·Tokens 0.1.10
 
 채택(package.json·lock·새 tarball)은 main #375("align vendored UI and tokens with Common")가 했다. H1 B PR은 이 기록을 남기고 남아 있던 옛 tarball(ui 0.2.8·tokens 0.1.9)만 지운다 — lock은 바꾸지 않는다. 0.2.9·0.1.10은 patch(pressed toggle, coarse 칩 해제 44px)다. 제작 SHA `6aacddb4c5622a87a7c6be0761166491e2358084`, 카탈로그 머지 SHA `b1367d7d74b01aa0a2748b558ca5ee974f1dc0e5`([Common 0.2.9 카탈로그](https://github.com/digitie/kor-travel-common/blob/b1367d7d74b01aa0a2748b558ca5ee974f1dc0e5/docs/evidence/releases/pressed-toggle-ui-0.2.9-catalog.md)). tarball은 Manager가 같은 카탈로그에서 채택한 바이트(#678)와 같고 SHA512 SRI가 common-artifacts.json·lock과 일치한다.

@@ -20,9 +20,9 @@ jobs:
   common-policy:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@e6f3d50f6663d60c3dc9156309509aae472e2ae1
+    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
     with:
-      common-ref: e6f3d50f6663d60c3dc9156309509aae472e2ae1
+      common-ref: 02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
       frontends: >-
         [{"package":"frontend/package.json","lock":"frontend/package-lock.json","workspace":"","profile":"web"},{"package":"packages/kor-travel-transport-admin/frontend/package.json","lock":"packages/kor-travel-transport-admin/frontend/package-lock.json","workspace":"","profile":"web"}]
       toolchain-manifests: '[]'
@@ -44,9 +44,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          # frontend(Node toolchain) 정책은 dev6 릴리스 기록 — Common main의 ui 0.2.10 권장값은 미발행(Common T-320a).
-          # Python 정책 checkout(아래 .common-python-policy)만 dev7 핀이 등록된 d564519c다.
-          ref: e6f3d50f6663d60c3dc9156309509aae472e2ae1
+          # frontend(Node toolchain) 정책은 py dev8·ui 0.2.10 릴리스 기록(Common #119).
+          # Python 정책 checkout(아래 .common-python-policy)도 같은 커밋(dev8 핀이 versions.json에 등록됨)이다.
+          ref: 02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
           path: .common-ui-policy
           persist-credentials: false
       - run: npm install --global npm@12.0.1
@@ -106,7 +106,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          ref: d564519c8fd9630f5bf0196914878139df3a4662
+          ref: 02d08af847a4994e7a9e76f5c66b8dc7ecc2e871
           fetch-depth: 0
           path: .common-python-policy
           persist-credentials: false

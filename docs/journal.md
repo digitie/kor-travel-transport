@@ -1,3 +1,10 @@
+## 2026-12-12 — Common 핀 py 0.1.0.dev8·UI 0.2.10·Tokens 0.1.11(`claude/common-ui-0.2.10-dev8`)
+
+- Common이 py 0.1.0.dev8(`060ee844b6e57db68b17a32344201e41b9316315`, PR116 병합)과 같은 소스 main pack으로 ui 0.2.10·tokens 0.1.11·toast 0.1.10 catalog를 동결했다(Common #119, 기록 병합 커밋 `02d08af847a4994e7a9e76f5c66b8dc7ecc2e871`). healthcheck 작업 동안 0.2.10이 미발행이라 guard ref를 dev6 기록 `e6f3d50f`에 두었던 것을 정리한다.
+- `ci.yml`·`common-frontend-policy.yml`의 frontend-consumer-guard 호출·`common-ref`, fuel MCP UI의 `.common-ui-policy`, backend의 `.common-python-policy` checkout을 모두 `02d08af`로 옮겼다(Python 정책 checkout은 dev7 핀이 등록된 `d564519c`였다 — dev8 핀은 `02d08af`의 versions.json에 등록돼 있다).
+- 공개·관리 frontend: vendored `@kor-travel/ui` 0.2.9 → 0.2.10, `@kor-travel/tokens` 0.1.10 → 0.1.11. tarball은 Common main artifact 16603492602(ZIP sha256 `852da6a7…`)에서 받아 SHA256SUMS·SRI를 Common 기록과 대조했다. lock은 version·resolved·integrity와 tokens peer(관리 frontend는 `@kor-travel/parking-ui` 의존 버전도)만 바꿨다 — 0.2.10의 dependencies는 0.2.9와 같고 peer tokens만 0.1.11이다. toast는 쓰지 않아 vendoring하지 않고 `common-artifacts.json`은 Common catalog를 그대로 옮겼다. `frontend/src/package.json`(parking-ui) 버전도 맞췄다.
+- backend 핀 `088fa94`(dev7) → `060ee844`(dev8), `uv lock`은 kor-travel-common 한 줄만 바뀌었다. dev8은 운영 콘솔 P0b(공개 API 추가만)라 transport 런타임 동작은 그대로다.
+
 ## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
 
 소유자 결정으로 transport 운영 콘솔 채택을 Claude에서 Codex로 넘겼다. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md):
