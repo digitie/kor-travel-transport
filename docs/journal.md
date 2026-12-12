@@ -9,7 +9,7 @@
 닿지 못함 90초·시간 초과 5분/30분, run worker 대기·2시간 천장, PID 1 SIGTERM, 첫 healthy 뒤 고아 run 정리)을 하고 성공할 때만 파일을
 갱신한다. healthcheck은 `["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]`. 상태는 `/tmp` 파일이 아니라
 프로세스 메모리다. `x-dagster-code-server-probe` anchor(base·override)를 지웠고 `verify-transport-override.py`는 래퍼·find argv를 대조한다.
-주기·timeout·retries·start_period는 그대로. Common 핀은 #111 head(`df280c0`) — **병합 전에 #111 병합 커밋으로 다시 핀한다.**
+주기·timeout·retries·start_period는 그대로. Common 핀은 py-v0.1.0.dev6(`cda3c1a`, #111 병합 커밋) — **병합 전에 #111 병합 커밋으로 다시 핀한다.**
 
 **바깥 escalation**(적대 리뷰 P1): GIL을 쥔 채 정지하면 래퍼 스레드도 멈춰 PID 1을 끝내지 못한다. healthcheck은 파일이 2분 넘게 낡았을 때만
 `python -I -m kortravelcommon.heartbeat check ...`(별도 프로세스)를 띄우고, 10분(첫 healthy 전 30분, run worker가 있으면 2시간) 넘게 낡았으면
