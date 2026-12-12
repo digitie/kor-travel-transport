@@ -173,8 +173,12 @@ def fixed_generation(generated_at):
     return _OpaqueGeneration(literal(generated_at, DateTime(timezone=True)))
 
 
-def published_points_with_station():
+def published_points_with_station(generated_at=None):
+    """공개 세대 point + 주유소. `generated_at`을 주면 그 세대로 고정한다(`fixed_generation` — 세대가 늘 색인 조건이다)."""
     p, state = FuelStatisticsPoint, FuelStatisticsState
+    if generated_at is not None:
+        return select(p).join(FuelStation, station_for_point(p)).where(
+            p.source == OPINET, p.generated_at == fixed_generation(generated_at), p.price > 0)
     return select(p).join(state, and_(p.source == state.source, p.generated_at == state.generated_at)).join(
         FuelStation, station_for_point(p),
     ).where(p.source == OPINET, p.price > 0)
@@ -194,8 +198,12 @@ async def resolve_price_ceiling(session: AsyncSession, filters: FuelStationFilte
     if query and query.strip():
         # 마커·통계와 같은 검색 조건(상호·상표·주소)으로 화면 최저가를 구한다.
         conditions.append(or_(*(column.icontains(query.strip(), autoescape=True) for column in (p.name, p.brand_name, p.address))))
-    minimum = None if sources and OPINET not in sources else await session.scalar(
-        published_points_with_station().with_only_columns(func.min(p.price)).where(*conditions))
+    minimum = None
+    if not sources or OPINET in sources:
+        state = await session.get(FuelStatisticsState, OPINET)
+        if state is not None:
+            minimum = await session.scalar(published_points_with_station(state.generated_at).with_only_columns(
+                func.min(p.price)).where(*conditions))
     # 최저가가 없으면 음수 상한으로 빈 결과를 만든다(다른 범위의 가격으로 대신하지 않는다).
     ceiling = float(minimum) + filters.near_min if minimum is not None else -1.0
     return replace(filters, price_ceiling=ceiling, ceiling_product=products[0])

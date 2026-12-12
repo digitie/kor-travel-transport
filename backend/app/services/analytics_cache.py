@@ -230,7 +230,71 @@ async def load_cached_analytics(
     `refresh_grace`면 엄격한 조건을 못 채울 때도 갱신 대기 중인 직전 사전집계를 낸다(`DASHBOARD_REFRESH_GRACE`).
     `served`를 주면 유예로 낸 경우 `"grace"`를 넣는다(운영 측정용 경로 표시).
     `generated`를 주면 낸 사전집계의 생성 시각을 덧붙인다(화면의 "기준 시각").
+
+    저장한 payload에는 생성 시각이 없다 — 시계열·인사이트 응답의 `generated_at`은 행을 쓴 시각(`updated_at`)으로 채운다. 7일 시계열 행은
+    항목도 저장하지 않아 그 시점의 10분 칸 표에서 만든다(`analytics_rollup.load_timeseries_items`). 고른 행과 칸 표 읽기 사이에 갱신이
+    commit되면 행을 다시 고른다.
     """
+    for _attempt in range(3):
+        cached, grace = await _select_cached_row(
+            session, metric=metric, airport_code=airport_code, parking_lot_id=parking_lot_id, days=days,
+            interval_minutes=interval_minutes, limit=limit, future_hours=future_hours, refresh_grace=refresh_grace,
+        )
+        if cached is None:
+            return None
+        retry: list[bool] = []
+        payload = await cached_payload(session, cached, retry=retry)
+        if payload is None:
+            if retry:
+                continue  # 고른 행과 칸 표 읽기 사이에 갱신이 commit됐다.
+            return None
+        if grace and served is not None:
+            served.add("grace")
+        if generated is not None:
+            generated.append(serialize_utc(cached.generated_at))
+        return payload
+    return None
+
+
+async def cached_payload(session: AsyncSession, cached: AnalyticsCache, *, retry: list[bool] | None = None) -> Any | None:
+    """사전집계 행이 응답으로 내는 payload. 칸 표가 그 행을 쓴 시점과 달라 시계열을 만들 수 없으면 None(그 사이 갱신이 commit된
+    경우면 `retry`에 True를 넣는다).
+
+    기준 시각은 행의 `updated_at`(갱신이 그 행을 쓴 생성 시각 — 예전 payload에 넣던 `generated_at`과 같은 값)이다. 갱신은
+    `generated_at`·`updated_at`을 늘 같은 값으로 쓴다. 재사용·유예 판정은 `generated_at`으로 한다.
+    """
+    payload = cached.payload_json
+    if cached.metric not in (METRIC_TIMESERIES, METRIC_THRESHOLD_INSIGHTS) or not isinstance(payload, dict):
+        return payload
+    written_at = serialize_utc(cached.updated_at)
+    payload = {"generated_at": serialize_json_payload(written_at),
+               **{key: value for key, value in payload.items() if key != "generated_at"}}
+    if cached.metric == METRIC_TIMESERIES and "items" not in payload:
+        items, newer_sync = await analytics_rollup.load_timeseries_items(
+            session, airport_code=cached.airport_code, parking_lot_id=cached.parking_lot_id,
+            generated_at=written_at, days=cached.days,
+        )
+        if items is None:
+            if newer_sync and retry is not None:
+                retry.append(True)
+            return None
+        # 시각은 UTC aware datetime 그대로 둔다(문자열로 바꿨다가 응답 모델이 다시 파싱하지 않게). 응답 JSON은 저장 payload와 같다.
+        payload["items"] = items
+    return payload
+
+
+async def _select_cached_row(
+    session: AsyncSession,
+    *,
+    metric: str,
+    airport_code: str | None,
+    parking_lot_id: int | None,
+    days: int,
+    interval_minutes: int,
+    limit: int,
+    future_hours: int,
+    refresh_grace: bool,
+) -> tuple[AnalyticsCache | None, bool]:
     checked_at = now_utc()
     newer_snapshots = select(1).select_from(ParkingSnapshot).where(
         ParkingSnapshot.collected_at > AnalyticsCache.generated_at,
@@ -253,29 +317,26 @@ async def load_cached_analytics(
             AnalyticsCache.generated_at <= checked_at,
             # observed_at이 더 오래된 지연 관측도 새 적재면 무효화한다.
             ~newer_snapshots.correlate(AnalyticsCache).exists(),
-        )
+        ).execution_options(populate_existing=True)
     )
-    if cached is None and refresh_grace:
-        # 갱신 유예보다 오래된 새 적재가 있으면 갱신이 실패·중단된 것이다 — 직전 사전집계를 내지 않는다.
-        overdue_snapshots = newer_snapshots.where(ParkingSnapshot.collected_at <= checked_at - DASHBOARD_REFRESH_GRACE)
-        cached = await session.scalar(
-            select(AnalyticsCache).where(
-                AnalyticsCache.metric == metric,
-                AnalyticsCache.scope_key == build_analytics_scope_key(airport_code, parking_lot_id),
-                AnalyticsCache.days == days,
-                AnalyticsCache.interval_minutes == interval_minutes,
-                AnalyticsCache.limit == limit,
-                AnalyticsCache.future_hours == future_hours,
-                AnalyticsCache.generated_at >= checked_at - DASHBOARD_STALE_CACHE_MAX_AGE,
-                AnalyticsCache.generated_at <= checked_at,
-                ~overdue_snapshots.correlate(AnalyticsCache).exists(),
-            )
-        )
-        if cached is not None and served is not None:
-            served.add("grace")
-    if cached is not None and generated is not None:
-        generated.append(serialize_utc(cached.generated_at))
-    return cached.payload_json if cached else None
+    if cached is not None or not refresh_grace:
+        return cached, False
+    # 갱신 유예보다 오래된 새 적재가 있으면 갱신이 실패·중단된 것이다 — 직전 사전집계를 내지 않는다.
+    overdue_snapshots = newer_snapshots.where(ParkingSnapshot.collected_at <= checked_at - DASHBOARD_REFRESH_GRACE)
+    cached = await session.scalar(
+        select(AnalyticsCache).where(
+            AnalyticsCache.metric == metric,
+            AnalyticsCache.scope_key == build_analytics_scope_key(airport_code, parking_lot_id),
+            AnalyticsCache.days == days,
+            AnalyticsCache.interval_minutes == interval_minutes,
+            AnalyticsCache.limit == limit,
+            AnalyticsCache.future_hours == future_hours,
+            AnalyticsCache.generated_at >= checked_at - DASHBOARD_STALE_CACHE_MAX_AGE,
+            AnalyticsCache.generated_at <= checked_at,
+            ~overdue_snapshots.correlate(AnalyticsCache).exists(),
+        ).execution_options(populate_existing=True)
+    )
+    return cached, cached is not None
 
 
 async def snapshot_source_fingerprint(session: AsyncSession) -> tuple[int, ...]:
@@ -547,14 +608,13 @@ async def refresh_default_analytics_cache(
         if use_rollup:
             parts = await analytics_rollup.build_airport_parts(
                 session, airport=airport, scope_lot_ids=lot_ids, lots=lots, now=generated_at,
-                tz_name=settings.app_timezone, timeseries_days=DEFAULT_TIMESERIES_DAYS,
-                weekday_days=DEFAULT_WEEKDAY_HOUR_DAYS, events_days=DEFAULT_THRESHOLD_EVENTS_DAYS,
+                tz_name=settings.app_timezone, weekday_days=DEFAULT_WEEKDAY_HOUR_DAYS, events_days=DEFAULT_THRESHOLD_EVENTS_DAYS,
                 events_limit=DEFAULT_THRESHOLD_EVENTS_LIMIT, insights_days=DEFAULT_THRESHOLD_INSIGHTS_DAYS,
             )
             for parking_lot_id in [None, *lot_ids]:
                 refreshed += await _store_scope_payloads(
                     session, airport, parking_lot_id,
-                    timeseries=parts.timeseries[parking_lot_id],
+                    timeseries=None,
                     weekday_hour=parts.weekday_hour[parking_lot_id],
                     threshold_events=parts.threshold_events[parking_lot_id],
                     threshold_insights=parts.threshold_insights[parking_lot_id],
@@ -638,13 +698,17 @@ async def _store_scope_payloads(
     airport: Airport,
     parking_lot_id: int | None,
     *,
-    timeseries: list[dict[str, Any]],
+    timeseries: list[dict[str, Any]] | None,
     weekday_hour: list[dict[str, Any]],
     threshold_events: list[dict[str, Any]],
     threshold_insights: dict[str, Any],
     generated_at: datetime,
     cache_rows: dict[tuple, AnalyticsCache] | None,
 ) -> int:
+    """네 metric 행을 쓴다. payload에는 생성 시각을 넣지 않는다(읽을 때 행을 쓴 시각 `updated_at`으로 채운다 — 같은 결과면 본문 재기록을 건너뛴다).
+
+    `timeseries`가 None이면(누적 집계 경로) 시계열 행은 범위 정보만 두고 읽는 쪽이 10분 칸 표에서 항목을 만든다.
+    """
     source_observed_at = await _load_latest_observed_at(session, airport.id, parking_lot_id)
     common = dict(airport_code=airport.code, parking_lot_id=parking_lot_id, source_observed_at=source_observed_at,
                   generated_at=generated_at, cache_rows=cache_rows)
@@ -655,13 +719,12 @@ async def _store_scope_payloads(
         interval_minutes=DEFAULT_TIMESERIES_INTERVAL_MINUTES,
         future_hours=DEFAULT_TIMESERIES_FUTURE_HOURS,
         payload={
-            "generated_at": generated_at,
             "airport_code": airport.code,
             "parking_lot_id": parking_lot_id,
             "days": DEFAULT_TIMESERIES_DAYS,
             "interval_minutes": DEFAULT_TIMESERIES_INTERVAL_MINUTES,
             "future_hours": DEFAULT_TIMESERIES_FUTURE_HOURS,
-            "items": timeseries,
+            **({"items": timeseries} if timeseries is not None else {}),
         },
         **common,
     )
@@ -682,7 +745,6 @@ async def _store_scope_payloads(
         days=DEFAULT_THRESHOLD_INSIGHTS_DAYS,
         interval_minutes=DEFAULT_THRESHOLD_INSIGHTS_INTERVAL_MINUTES,
         payload={
-            "generated_at": generated_at,
             "airport_code": airport.code,
             "parking_lot_id": parking_lot_id,
             "days": DEFAULT_THRESHOLD_INSIGHTS_DAYS,

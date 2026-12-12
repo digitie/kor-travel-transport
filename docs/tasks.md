@@ -10,15 +10,25 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 - [ ] **PARKING-ANALYTICS-INCREMENTAL-0062 / P1 / 배포 담당** — 0062 배포(0059~0062 묶음 배포의 마지막 버전). 첫 공항 갱신이 22일
   재구성(운영 30~120초 예상). 배포 뒤 1주: 21일 원본 조회 0회, 공항 run의 사전집계 갱신 시간·DB 시간, 사전집계 경보 `ok`. [journal](journal.md) 2026-12-11.
-  후속: 시계열 payload UPDATE(운영 10.9 ms × 172행/run)는 칸 표에서 읽을 때 만들면 없앨 수 있다.
+  후속 시계열 payload UPDATE는 0063(아래)에서 고쳤다.
+- [ ] **PARKING-ANALYTICS-PAYLOAD-0063 / P1 / 배포 담당** — 0063 단독 배포(운영은 0062, 2026-12-12 배포; T4·#374, deployment.md "0063 단독 배포" —
+  quiesce 필수). 7일 시계열을 읽을 때 칸 표에서 만들고 payload에서 생성 시각을 뺐다. 첫 공항 run `rollup.airport_slots_backfilled: true`. 배포 뒤 하루: `UPDATE analytics_caches ... payload_json=` 공항 run당 약 172 → 약 60회(요일×시간 58행이
+  남는다 — 지금 시각 묶음이 관측마다 바뀐다), 공개 `/v1/dashboard/analytics` p95가 배포 전과 같은 범위, 칸 표 읽기 문장 평균.
+  [journal](journal.md) 2026-12-12. 남은 것(선택): 요일×시간 payload(행당 JSONB 3.5 KB)도 1시간 묶음 표에서 읽을 때 만들 수 있으나 창 앞 1시간
+  미만 원본 조각을 읽는 시점 일관성이 필요하다.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:
   역주소 대상 bbox 4.1초(kor-travel-common 소유). 공개 유가 통계 CASE 조인·`fuel_statistics_points` 인덱스 팽창·행 단위 INSERT·
   기준정보 sha256 지문은 0060·0061(`claude/fuel-stats-perf`, #369), 주차 21일 원본 재계산은 0062에서 고쳤다 — 배포·운영 확인 남음. [journal](journal.md) 2026-12-11.
-  배포 뒤 다시 잴 것: 공개 지도 범위 통계 후보 문장(`viewport_fuel_statistics`의 `fuel_candidates` CTE·`resolve_price_ceiling`) 운영
-  703회 평균 1.12초·최대 49.9초, 유종 필터 판 695회 평균 0.98초·최대 104초(2026-12-11 pg_stat_statements). 0060(bbox 재생성·
-  세대 인덱스 정리) 뒤에도 1초를 넘으면 계획을 따로 본다.
+  공개 지도 범위 통계 후보 문장(`viewport_fuel_statistics`의 `fuel_candidates` CTE·`resolve_price_ceiling`, 운영 703회 평균 1.12초·최대 49.9초,
+  유종 필터 판 695회 평균 0.98초·최대 104초)은 2026-12-12 계획을 봤다(T4, [journal](journal.md) 2026-12-12): 0058 운영 계획은 상태 표 조인 때문에
+  세대를 병합 조인 조건으로 두고 `source` 전체(남은 지난 세대 전부)를 훑었다 — 지금 운영(세대 1개)은 콜드 126 ms·웜 59 ms, 54세대 적체 + 호스트
+  과부하 때 평균 1초대. 0060 뒤 로컬(54세대)은 main도 세대를 색인 조건으로 써 10~25 ms — 실제 계획 문제는 없다(0060은 2026-12-12 배포).
+  방어로 범위 통계·화면 최저가·필터 지역 카드가 공개 세대를 `fixed_generation`으로 읽는다(중립 변경). **다시 잴 것**: 0060 배포 뒤 하루치
+  `pg_stat_statements`의 두 문장 평균(세대 관련 비용은 없어야 한다).
+- [ ] **FUEL-VIEWPORT-WIDE-20261212 / P2 / Transport** — 적대 리뷰(#374) 운영 측정: 넓은 화면(전국 가까운 범위) 범위 통계가 0060 뒤에도 약 370 ms.
+  세대와 무관(공개 세대 하나 3만 point를 화면·유종으로 거르고 CTE를 세 번 읽는 모양) — 계획·집계 방식을 따로 본다(예: 넓은 화면은 지역 사전집계로).
 
 - [ ] **INCIDENT-EMPTY-SET-20261124 / P0 / Map** — Transport 쪽은 12-01 확인(아래 tasks-done): 빈 집합 실패 8일 6건(`collection_runs`, 같은
   기간 Dagster 고속도로 run은 7일 1,244개), export `EXPORT_EMPTY_SET` 0건 — python-krex-api로 넘길 빈도가 아니다. 남은 것: Map `transport_state_highway_incidents`에서
@@ -130,6 +140,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   ① HAProxy `transport-api.`·`fuel-api.`의 `option forwardfor`·XFF 제거·`send-proxy`, ② gateway peer가 `192.168.1.1`·`127.0.0.1`뿐인지,
   ③ XFF 없는 `192.168.1.1` 트래픽 없음. 셋 다 맞으면 places location 안에만 `real_ip`+IP별 `limit_conn`(server 단위 금지 — `/mcp`·
   export allow-list가 깨진다). 명령·주의는 [보관본](audits/2026-11-30-tasks-ledger-archive.md) MAP-CALL-FOLLOWUPS, [journal](journal.md) 2026-11-25.
+- [ ] **OPS-CONSOLE-ADOPT / P2 / 다른 에이전트(나중)** — 공용 운영 콘솔 채택. common P0·Map/PinVi P1 뒤. common `docs/architecture/ops-console.md` §13.1 앱 채택 체크리스트 15항(common py `ops` extra 핀, 원장·로그 표 migration과 runtime `emit_event` EXECUTE만·CI `SET CONSTRAINTS ALL` grep, `{ops}`·capabilities, ticket·`Origin` 허용 목록, API origin WS 직결, 명명 operation 레지스트리, `emit_event` 생산 지점, Dagster tag·`application_name`, `calllog.instrument`, `RequestIdMiddleware`·`OpsLogHandler`, Manager `ops_monitor` 함수(외부 선행), 공용 Telegram 비밀, `purge_older_than`, 공용 화면, 라이브 e2e)을 끝낸다.
+  transport 고유: Next `/api/dagster/{graphql,console}` 프록시 삭제(weather와 중복된 dagster-console), stdout 감사 → `ops_action`, `raw_api_responses`를
+  호출 로그 원천으로 쓰지 않고 `ops_call_log`가 참조만. 요약 [transport-admin.md](architecture/transport-admin.md#공용-운영-콘솔-채택-kor-travel-common-ops-console-2026-12-12).
 - [ ] **COMMON-PLAN-20261117 / P2 / Common** — kor-travel-common 공통화 계획(`docs/plan/commonization-plan-2026-11-17.md`)
   중 Transport 몫. 선행 없음: `T-437`(`components/ui/*` 재수출 shim → 직접 import), `T-434`(`lib/navigation.ts` → 공통 `sanitizeLocalPath`,
   `%20` 경로 차이 먼저 결정), `T-482b`(인프라 재시도 sensor 3개 → 1개). Common 뒤: `T-435`(admin-kit, `T-221` 뒤), `T-482a`(`T-313` 뒤).
