@@ -67,8 +67,7 @@ def test_live_disabled_and_http_admin_boundary(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(not PG_URL.startswith("postgres") or os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") != "1",
                     reason="PostgreSQL 통합 시험(TEST_DATABASE_URL)")
-def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ops_live, "LEDGER_WATCH_SECONDS", 0.1)
+def test_live_ticket_replay_polling_and_ledger_replacement() -> None:
     settings = Settings(_env_file=None, database_url=PG_URL, enable_scheduler=False, seed_sample_data=False,
                         ops_telemetry_enabled=True, ops_purge_interval_seconds=0, transport_admin_write_token=TOKEN,
                         kt_ops_live_ticket_secret=KEY, kt_ops_live_allowed_origins=ORIGIN)
@@ -131,7 +130,10 @@ def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.M
             assert marker in polled.text
             asyncio.run(emit_and_replace(replace=True))
             bye = ws.receive_json()
-            assert (bye["type"], bye["reason"]) == ("bye", "ledger_changed")
+            assert (bye["type"], bye["code"], bye["reason"]) == ("bye", 1012, "ledger_reset")
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 1012
         with client.websocket_connect("/v1/ops/live", headers={"Origin": ORIGIN}, subprotocols=protocols) as ws:
             with pytest.raises(WebSocketDisconnect) as closed:
                 ws.receive_json()

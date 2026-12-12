@@ -14,7 +14,7 @@ from graphql import parse, validate as validate_graphql
 from kortravelcommon.dagster_webserver import create_schema
 from kortravelcommon.ops.actions import dagster_submission_key
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
-from kortravelcommon.ops.models import ActionRequest, ActionTarget
+from kortravelcommon.ops.models import OpsActionRequest, OpsActionTarget
 from sqlalchemy import text
 
 from app.core import ops_console
@@ -40,7 +40,7 @@ def test_dagster_registry_matches_shared_server_schema() -> None:
 
 def test_confirmations_and_action_specific_params() -> None:
     run = str(uuid4())
-    body = ActionRequest(action="run.force_terminate", target=ActionTarget(kind="run", id=run),
+    body = OpsActionRequest(action="run.force_terminate", target=OpsActionTarget(kind="run", id=run),
                          reason="필요한 운영 확인", confirm_text="wrong")
     with pytest.raises(OpsError, match="CONFIRM_TEXT_MISMATCH"):
         validate(body, str(uuid4()))
@@ -48,7 +48,7 @@ def test_confirmations_and_action_specific_params() -> None:
     assert validate(confirmed, str(uuid4())).target.id == run
     assert run_disabled(body.action, {"status": "STARTED", "hasTerminatePermission": True}) == "RUN_NOT_CANCELING"
     assert run_disabled(body.action, {"status": "CANCELING", "hasTerminatePermission": True}) is None
-    invalid = ActionRequest(action="failure.mute", target=ActionTarget(kind="signature", id="something"),
+    invalid = OpsActionRequest(action="failure.mute", target=OpsActionTarget(kind="signature", id="something"),
                             reason="필요한 운영 확인", params={"hours": True})
     with pytest.raises(OpsError, match="BAD_PARAMS"):
         validate(invalid, str(uuid4()))
@@ -129,6 +129,50 @@ class FakeDagster:
             self.toggles += 1
             return {"result": {"__typename": "UnauthorizedError"}}
         raise AssertionError(operation)
+
+
+@needs_pg
+def test_action_status_resolves_existing_launch_without_resubmitting(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDagster()
+
+    async def execute(client, operation, variables):
+        return await fake.send(client, operation, variables)
+
+    monkeypatch.setattr(OpsDagster, "execute", execute)
+    action = str(uuid4())
+    header = {**admin(), "Idempotency-Key": action}
+    body = {
+        "action": "job.launch",
+        "target": {"kind": "job", "id": "fuel_collection_job"},
+        "reason": "수집 범위를 확인했습니다",
+    }
+    prefix = "/v1/ops/actions"
+    with TestClient(create_app(settings(PG_URL))) as client:
+        first = client.post(prefix, headers=header, json=body)
+        assert first.status_code == 202 and first.json()["data"]["result"] == "unknown"
+        tags = fake.submissions[0]["params"]["executionMetadata"]["tags"]
+        fake.reserved = fake.run(fake.run_id, status="QUEUED", tags=tags)
+        request_id = str(uuid4())
+        read = client.get(f"{prefix}/{action}", headers={**admin(), "X-Request-ID": request_id})
+        assert read.status_code == 202 and read.json()["data"]["result"] == "accepted"
+        replay = client.post(prefix, headers=header, json=body)
+        assert replay.headers["Idempotency-Replayed"] == "true"
+        assert replay.json()["data"]["result"] == "accepted"
+        assert len(fake.submissions) == 1
+
+    async def read_audit():
+        engine = ops_console.ops_engine(PG_URL, application_name="transport-ops-action-test")
+        try:
+            async with engine.connect() as connection:
+                return (await connection.execute(
+                    text("SELECT attempt, resolved_by, resolved_request_id FROM ops_console.ops_action "
+                         "WHERE action_id = CAST(:action AS uuid)"),
+                    {"action": action},
+                )).one()
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(read_audit()) == (1, "requery", request_id)
 
 
 @pytest.mark.asyncio
@@ -249,12 +293,12 @@ async def test_dispatch_never_mutates_foreign_runs_and_requires_success_typename
     monkeypatch.setattr(OpsDagster, "execute", execute)
     dagster = OpsDagster(LOCATION, "http://127.0.0.1:1/graphql")
     actions = TransportActions(None, dagster, key=b"x" * 32)
-    target = ActionTarget(kind="run", id=fake.outside)
+    target = OpsActionTarget(kind="run", id=fake.outside)
     with pytest.raises(OpsError, match="RUN_NOT_FOUND"):
-        await actions.dispatch(ActionRequest(action="run.cancel", target=target), "actor", str(uuid4()), None)
-    schedule = ActionTarget(kind="schedule", id="daily")
-    decision = await actions.dispatch(ActionRequest(action="schedule.stop", target=schedule), "actor", str(uuid4()), None)
+        await actions.dispatch(OpsActionRequest(action="run.cancel", target=target), "actor", str(uuid4()), None)
+    schedule = OpsActionTarget(kind="schedule", id="daily")
+    decision = await actions.dispatch(OpsActionRequest(action="schedule.stop", target=schedule), "actor", str(uuid4()), None)
     assert decision.result == "unchanged" and fake.toggles == 0
-    decision = await actions.dispatch(ActionRequest(action="schedule.start", target=schedule), "actor", str(uuid4()), None)
+    decision = await actions.dispatch(OpsActionRequest(action="schedule.start", target=schedule), "actor", str(uuid4()), None)
     assert (decision.result, decision.reason_code) == ("blocked", "DAGSTER_REJECTED")
     assert fake.toggles == 1
