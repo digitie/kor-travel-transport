@@ -15,7 +15,7 @@ from app.main import create_app
 from app.models import AnalyticsCache, CollectionRun, ParkingSnapshot
 from app.services.analytics_cache import (
     ANALYTICS_REFRESH_WARN_AFTER, DASHBOARD_REFRESH_GRACE, DASHBOARD_STALE_CACHE_MAX_AGE, MAX_ANALYTICS_CACHE_AGE,
-    analytics_refresh_health, load_cached_analytics, refresh_default_analytics_cache,
+    analytics_refresh_health, cached_payload, load_cached_analytics, refresh_default_analytics_cache,
 )
 from app.services.collection import CollectionService, FixturePublicDataClient
 
@@ -163,7 +163,7 @@ def test_cache_failure_keeps_committed_source_and_zero_snapshot_tick_repairs_it(
                 snapshots = (await session.scalars(select(ParkingSnapshot))).all()
                 assert len(snapshots) == 2
                 cached = await session.scalar(select(AnalyticsCache).where(AnalyticsCache.metric == "timeseries"))
-                assert cached.payload_json["items"][-1]["available_spaces"] == 80
+                assert (await cached_payload(session, cached))["items"][-1]["available_spaces"] == 80
                 run = await session.scalar(select(CollectionRun).order_by(CollectionRun.id.desc()).limit(1))
                 assert run.status == ("partial_success" if partial_success else "success")
 

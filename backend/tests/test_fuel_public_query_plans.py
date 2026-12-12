@@ -16,13 +16,15 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import String, cast, func, insert, select, text
+from sqlalchemy import String, cast, event, func, insert, select, text
 
 from app.models import FuelLatestPrice, FuelPriceSnapshot, FuelStation, FuelStatisticsPoint, TransportCollectionState
 from app.schemas import FuelViewportBounds, PublicFuelViewportRequest
 from app.services.fuel_viewport_ranking import fuel_page_statement
 from app.services.fuel_price_distribution import _published_points, product_grades_statement, viewport_sigungu_statement
 from app.services.fuel_station_filters import FuelStationFilters, fixed_generation, published_points_with_station
+from app.services import fuel_statistics
+from app.services.fuel_station_filters import resolve_price_ceiling
 from app.services.fuel_statistics import HIGHWAY, OPINET, publish_fuel_statistics
 
 STATIONS = 3000
@@ -177,8 +179,9 @@ def test_filtered_public_statements_use_station_primary_key_under_stale_statisti
                 "viewport_sigungu": viewport_sigungu_statement(current, BOUNDS, ["B027", "D047"], None, 40, None),
                 "distribution price index": _published_points(current, "B027", FILTERS).with_only_columns(
                     FuelStation.sido_value, FuelStation.sigungu_value, FuelStatisticsPoint.price),
-                # 범위 통계 후보 CTE(fuel_statistics.viewport_fuel_statistics)와 같은 모양: state 조인 + 화면 + 유종 + 필터.
-                "viewport statistics candidates": published_points_with_station().with_only_columns(
+                # 범위 통계 후보 CTE(fuel_statistics.viewport_fuel_statistics)·화면 최저가(resolve_price_ceiling)와 같은 모양:
+                # 고정 세대 + 화면 + 유종 + 필터.
+                "viewport statistics candidates": published_points_with_station(current).with_only_columns(
                     FuelStatisticsPoint.product_code, FuelStatisticsPoint.price).where(
                     FuelStatisticsPoint.longitude.between(BOUNDS[0], BOUNDS[2]),
                     FuelStatisticsPoint.latitude.between(BOUNDS[1], BOUNDS[3]),
@@ -198,6 +201,43 @@ def test_filtered_public_statements_use_station_primary_key_under_stale_statisti
                     # 세대 시각이 계획기에 보이지 않는 InitPlan이어야 낡은 통계에서도 추정이 맞다(상수로 되돌리면 실패).
                     assert any(node.get("Parent Relationship") == "InitPlan" for node in _nodes(plan)), name
                 assert not _text_join(plan), (name, _text_join(plan))
+    asyncio.run(check())
+
+
+def test_viewport_statistics_and_price_ceiling_read_only_the_public_generation(stale_generation):
+    """범위 통계·화면 최저가 문장은 공개 세대를 고정 매개변수로 읽는다 — 상태 표 조인이면 운영 계획이 세대를 병합 조인 조건으로 두고
+    `source` 전체(남은 지난 세대 전부)를 훑었다(2026-12-12 odroid EXPLAIN). point 색인 탐색에는 늘 세대 조건이 있다."""
+    client, _current = stale_generation
+    engine = client.app.state.engine.sync_engine
+    captured: list[tuple[str, tuple]] = []
+
+    def capture(_connection, _cursor, statement, parameters, _context, _executemany):
+        if "fuel_statistics_points" in statement:
+            captured.append((statement, parameters))
+
+    async def check():
+        async with client.app.state.session_factory() as session:
+            event.listen(engine, "before_cursor_execute", capture)
+            try:
+                fuel_statistics._viewport_cache.clear()
+                await fuel_statistics.viewport_fuel_statistics(session, BOUNDS, [], ["B027", "D047"], None, FILTERS)
+                await resolve_price_ceiling(session, FuelStationFilters(near_min=30), BOUNDS, ["B027"])
+            finally:
+                event.remove(engine, "before_cursor_execute", capture)
+            assert len(captured) == 2, [sql[:80] for sql, _ in captured]
+            connection = await session.connection()
+            for statement, parameters in captured:
+                assert "JOIN fuel_statistics_states" not in statement, statement[:400]
+                rows = (await connection.exec_driver_sql(f"EXPLAIN (FORMAT JSON) {statement}", parameters)).scalar_one()
+                plan = (json.loads(rows) if isinstance(rows, str) else rows)[0]["Plan"]
+                assert any(node.get("Parent Relationship") == "InitPlan" for node in _nodes(plan))
+                for node in _nodes(plan):
+                    if node.get("Index Name") == "fuel_statistics_points_pkey":
+                        assert "generated_at" in node.get("Index Cond", ""), node
+                    if node.get("Relation Name") == "fuel_statistics_points":
+                        # 예전 모양: 색인 조건은 source뿐이고 세대는 위쪽 병합 조인 조건이었다(지난 세대까지 모두 읽음).
+                        conditions = " ".join(node.get(key, "") for key in ("Index Cond", "Recheck Cond", "Filter"))
+                        assert "generated_at" in conditions, node
     asyncio.run(check())
 
 

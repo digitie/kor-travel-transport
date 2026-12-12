@@ -4,6 +4,16 @@
 바꿨다(판정 같음, UI runner 이미지 +5.4MB). 근거·검증은 [journal 2026-12-12](journal.md). 배포는 frontend·admin/fuel web 이미지 재빌드와
 compose 재적용(backend는 compose만). **UI 이미지보다 compose가 먼저 올라가면 curl이 없어 unhealthy** — 같은 배포에서 함께 올린다.
 2단계(code server heartbeat)는 Common 릴리스 뒤(tasks H1-HEARTBEAT).
+
+## 2026-12-12 7일 시계열 칸 표 읽기(0063)·범위 통계 후보 문장(T4)
+
+`claude/t4-analytics-payload-fuel-plan`: 공항 run마다 사전집계 payload 본문을 약 172행 다시 쓰던 것(운영 10.8 ms × 74만 회, 7일 시계열 9 KB
+TOAST + `generated_at` 때문에 늘 다른 digest)을 줄였다 — 7일 시계열은 항목을 저장하지 않고 읽을 때 칸 표(새 공항 칸 합계 표)에서 만들고,
+payload에서 생성 시각을 뺐다(응답은 행을 쓴 시각). 응답 JSON은 같다(무작위 동등성 + 로컬 before/after 바이트 비교). 범위 통계·화면 최저가
+·필터 지역 카드 문장은 공개 세대를 고정 매개변수로 읽는다(0060 뒤 실제 계획 문제는 없음 — 중립 변경). 근거·전후 측정은 [journal 2026-12-12](journal.md),
+배포는 [deployment.md](runbooks/deployment.md) "0063 단독 배포"(운영은 0062 — 2026-12-12 배포, quiesce 필수). 배포 뒤 확인: 첫 공항 run
+`rollup.airport_slots_backfilled: true`, payload UPDATE run당 약 60회.
+
 ## 2026-12-12 Dagster 런타임 kortravelcommon 이관(py 0.1.0.dev5)
 
 `claude/common-dagster-runtime`: `app/dagster/runtime.py`를 지우고 `kortravelcommon.dagster_runtime`을 쓴다(같은 이름·의미, 공용 판은 job 수준
@@ -16,7 +26,7 @@ policy ref는 발행 기록 병합 커밋 `f300405`. 다음 한 작업: PR 병�
 
 `claude/parking-analytics-incremental`: 공항 수집 run마다 공항별 원본 21일을 다시 읽던 사전집계 갱신(transport DB 누적 4위 22,093초 + 캐시 UPDATE
 7,958초)을 바뀐 관측 범위만 다시 계산하는 누적 집계 표로 바꿨다. API 출력은 같다(무작위 동등성 시험). 근거·전후 측정은 [journal 2026-12-11](journal.md),
-배포·롤백은 [deployment.md](runbooks/deployment.md) "0059~0062 묶음 배포"(0062 단계 요약은 "주차 분석 누적 집계" 절, 첫 갱신 한 번이 22일 재구성).
+배포·롤백은 [deployment.md](runbooks/deployment.md) "0059~0062 묶음 배포"(2026-12-12 운영 반영, 0062 단계 요약은 "주차 분석 누적 집계" 절, 첫 갱신 한 번이 22일 재구성).
 배포 뒤 확인: `pg_stat_statements`에서 21일 원본 조회 호출이 0, 갱신 첫머리 `analytics_caches` SELECT 평균, `parking_analytics_dirty` 행 수.
 
 ## 2026-12-11 유가 통계 조인·point 인덱스·기준정보 지문(0060·0061)

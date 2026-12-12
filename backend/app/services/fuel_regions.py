@@ -65,7 +65,11 @@ async def _filtered_regional_fuel_prices(session: AsyncSession, *, zoom: int, bo
         conditions.append(s.sigungu_value != "")
     if products:
         conditions.append(p.product_code.in_(products))
-    grouped = published_points_with_station().with_only_columns(
+    state = await session.get(FuelStatisticsState, OPINET)
+    if state is None:
+        return []
+    # 공개 세대를 고정 매개변수로 읽는다(범위 통계·화면 최저가와 같다 — 상태 표 조인은 세대를 병합 조인 조건으로 둘 수 있다).
+    grouped = published_points_with_station(state.generated_at).with_only_columns(
         *keys, *names, p.product_code, func.count().label("station_count"), func.avg(p.price).label("average_price"),
         func.avg(p.longitude).filter(located).label("longitude"), func.avg(p.latitude).filter(located).label("latitude"),
     ).where(*conditions).group_by(*keys, p.product_code).subquery()
