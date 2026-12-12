@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from base64 import urlsafe_b64encode
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.core import ops_console, ops_live
 from app.core.config import Settings
+from app.db.ops_console_restore import reset_restored_ledger
 from app.main import create_app
 
 ORIGIN = "https://transport-admin.test"
@@ -75,6 +77,7 @@ def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.M
                           scopes=["ops:logs", "ops:read"], origin=ORIGIN)
     protocols = ["kt-ops-live.v1", ticket]
     marker = uuid4().hex
+    source = "ops-console-integration-probe"
 
     async def emit_and_replace(*, replace: bool) -> None:
         engine = ops_console.telemetry_engine(PG_URL)
@@ -84,7 +87,7 @@ def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.M
                     # pg_restore --no-acl로 생략되는 PUBLIC 기본 함수 권한을 재현한다.
                     await conn.execute(text("GRANT EXECUTE ON FUNCTION "
                                             "ops_console.emit_event(text,text,text,jsonb,text,text) TO PUBLIC"))
-                await ops_console.reset_restored_ledger(engine)
+                await reset_restored_ledger(engine)
                 async with engine.connect() as conn:
                     assert not await conn.scalar(text("""
                         SELECT EXISTS (
@@ -98,14 +101,19 @@ def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.M
             else:
                 async with engine.begin() as conn:
                     await emit_event(conn, "ops_console", topic="log.tail", key=marker, kind="log.line",
-                                     data={"log_id": marker, "level": "WARNING", "message": "probe"})
+                                     data={"log_id": marker, "source": source, "level": "WARNING", "message": "probe"})
         finally:
             await engine.dispose()
 
     with TestClient(create_app(settings)) as client:
         caps = client.get("/v1/ops/capabilities", headers=headers).json()
         assert caps["data"]["topics"] == ["log.tail"]
-        spec = {"sub_id": "logs", "topic": "log.tail", "since": caps["meta"]["live_cursor"]}
+        spec = {
+            "sub_id": "logs",
+            "topic": "log.tail",
+            "filter": {"source": source},
+            "since": caps["meta"]["live_cursor"],
+        }
         with pytest.raises(WebSocketDisconnect), client.websocket_connect(
             "/v1/ops/live", headers={"Origin": "https://other.test"}, subprotocols=protocols,
         ):
@@ -117,7 +125,8 @@ def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.M
             assert ws.receive_json()["type"] == "subscribed"
             asyncio.run(emit_and_replace(replace=False))
             assert ws.receive_json()["key"] == marker
-            polled = client.get("/v1/ops/live/events", params={"subs": json.dumps([spec])}, headers=headers)
+            subs = urlsafe_b64encode(json.dumps([spec]).encode()).decode().rstrip("=")
+            polled = client.get("/v1/ops/live/events", params={"subs": subs}, headers=headers)
             assert polled.status_code == 200
             assert marker in polled.text
             asyncio.run(emit_and_replace(replace=True))
