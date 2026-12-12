@@ -23,12 +23,14 @@ export default function ApiTestPage() {
     try {
       const response = await fetch(`/api/transport/${endpoint}`);
       const id = response.headers.get("x-request-id");
-      const status = response.ok ? "정상" : "조회 실패";
+      const requestId = isValidRequestId(id) ? id : undefined;
+      if (!response.ok) {
+        const problem: unknown = await response.json().catch(() => null);
+        setResult({ text: `조회 실패 ${response.status}\n${JSON.stringify(problem, null, 2)}`, requestId });
+        return;
+      }
       const payload: unknown = await response.json();
-      setResult({
-        text: `${status} ${response.status}\n${JSON.stringify(payload, null, 2)}`,
-        requestId: isValidRequestId(id) ? id : undefined,
-      });
+      setResult({ text: `정상 ${response.status}\n${JSON.stringify(payload, null, 2)}`, requestId });
     } catch {
       setResult({ text: "응답을 확인하지 못했습니다. 접속 상태를 확인해 주세요." });
     }
