@@ -1,3 +1,8 @@
+## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
+
+소유자 결정으로 transport 운영 콘솔 채택을 Claude에서 Codex로 넘겼다. 인계 가이드 [ops-console-adoption-guide.md](ops-console-adoption-guide.md):
+draft #380(데이터 평면, 리뷰 반영 뒤 시험 3건 실패 남음)·#381(live·브리지 WIP), §13.1 대응 남은 일, 핀·env, 반복 리뷰 지적, 배포 노트.
+
 ## 2026-12-12 — 토요일 KRIC 시간표가 없는 역은 휴일 시간표(SRCH-058, `claude/mc-rail-saturday-holiday-fallback`)
 
 **원인**(odroid 읽기 전용, PinVi live E2E SRCH-058 — 2026-12-12 토요일 15:20 KST): `kric_timetable_attempts` 기준 KRIC 토요일(7)
