@@ -33,6 +33,9 @@ PROTECTED_REQUESTS = [
     ("POST", "/v1/admin/backups/restore"),
     ("POST", "/v1/admin/collect"),
     ("GET", "/v1/admin/unknown"),
+    ("GET", "/v1/ops/capabilities"),
+    ("GET", "/v1/ops/live/events"),
+    ("GET", "/v1/OPS/capabilities"),
     # 관리자 BFF 전용 좌표 보정 경로도 같은 미들웨어 뒤에 있다. 본문 검증(422)·DB 세션보다 먼저
     # 404로 닫혀야 경로·스키마가 드러나지 않는다.
     ("GET", "/v1/transport/admin/place-locations/capability"),

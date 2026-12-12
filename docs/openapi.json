@@ -859,6 +859,45 @@
         "title": "BusTimetableResponse",
         "type": "object"
       },
+      "Capabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "ops_contract": {
+            "const": 1,
+            "default": 1,
+            "title": "Ops Contract",
+            "type": "integer"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "capabilities",
+          "topics",
+          "actions"
+        ],
+        "title": "Capabilities",
+        "type": "object"
+      },
       "CollectionRunStatus": {
         "properties": {
           "error_message": {
@@ -1209,6 +1248,40 @@
           "holidays"
         ],
         "title": "DashboardBootstrapResponse",
+        "type": "object"
+      },
+      "Envelope_Capabilities_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Capabilities"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/OpsMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Envelope[Capabilities]",
+        "type": "object"
+      },
+      "Envelope_LivePollData_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LivePollData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/OpsMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Envelope[LivePollData]",
         "type": "object"
       },
       "ExportAdminAddress": {
@@ -9349,6 +9422,148 @@
         "title": "KricStationPlaceOption",
         "type": "object"
       },
+      "LiveEvent": {
+        "additionalProperties": false,
+        "description": "이벤트 envelope. 휘발 topic은 `seq`가 null.",
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "data_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Ref"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "sub_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sub Ids",
+            "type": "array"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "event",
+            "default": "event",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sub_ids",
+          "topic",
+          "key",
+          "seq",
+          "ts",
+          "kind",
+          "data"
+        ],
+        "title": "LiveEvent",
+        "type": "object"
+      },
+      "LivePollData": {
+        "additionalProperties": false,
+        "description": "`GET {ops}/live/events` 응답 `data`(§5.10).",
+        "properties": {
+          "delivered_through": {
+            "additionalProperties": {
+              "pattern": "^(0|[1-9][0-9]{0,18})$",
+              "type": "string"
+            },
+            "title": "Delivered Through",
+            "type": "object"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/LiveEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "ledger_id": {
+            "title": "Ledger Id",
+            "type": "string"
+          },
+          "resets": {
+            "items": {
+              "$ref": "#/components/schemas/LiveResetItem"
+            },
+            "title": "Resets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ledger_id",
+          "events",
+          "resets",
+          "delivered_through"
+        ],
+        "title": "LivePollData",
+        "type": "object"
+      },
+      "LiveResetItem": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "window_exceeded",
+              "backpressure"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "sub_id": {
+            "title": "Sub Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sub_id",
+          "reason"
+        ],
+        "title": "LiveResetItem",
+        "type": "object"
+      },
       "ManualPlaceLocationRequest": {
         "description": "관리자만 기존 기준정보 행의 좌표를 보정한다.",
         "properties": {
@@ -9502,6 +9717,206 @@
           "items"
         ],
         "title": "MetroStationCatalog",
+        "type": "object"
+      },
+      "OpsMeta": {
+        "additionalProperties": false,
+        "description": "S1 `meta` + 운영 확장(`generated_at`·`live_cursor`·`ledger_id`·`sources`, 모두 additive).\n\n`live_cursor`는 같은 원장의 `ledger_id`와 짝으로 보관한다(§5.3 — 원장 복원·재생성 감지).",
+        "properties": {
+          "duration_ms": {
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "ledger_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Id"
+          },
+          "live_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Cursor"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceStatus"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources"
+          }
+        },
+        "required": [
+          "request_id",
+          "duration_ms"
+        ],
+        "title": "OpsMeta",
+        "type": "object"
+      },
+      "OpsProblem": {
+        "additionalProperties": true,
+        "description": "M3 problem+json + 운영 확장 멤버 `result`·`action_id`(§4.9).",
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Id"
+          },
+          "code": {
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemFieldError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "enum": [
+                  "accepted",
+                  "unchanged",
+                  "blocked",
+                  "unknown",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "default": "about:blank",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "code",
+          "request_id"
+        ],
+        "title": "OpsProblem",
+        "type": "object"
+      },
+      "PageMeta": {
+        "additionalProperties": false,
+        "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "page_size"
+        ],
+        "title": "PageMeta",
         "type": "object"
       },
       "ParkingCurrentExportPage": {
@@ -10013,6 +10428,25 @@
           "detail",
           "instance"
         ],
+        "type": "object"
+      },
+      "ProblemFieldError": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "message"
+        ],
+        "title": "ProblemFieldError",
         "type": "object"
       },
       "ProviderCollectionStatus": {
@@ -12401,6 +12835,48 @@
           }
         ]
       },
+      "SourceStatus": {
+        "additionalProperties": false,
+        "description": "응답에 섞인 원천 하나의 상태(§2.1-3). `reason`은 분류 코드뿐, 예외 원문 없음.",
+        "properties": {
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "checked_at"
+        ],
+        "title": "SourceStatus",
+        "type": "object"
+      },
       "ThresholdDateHistoryItem": {
         "properties": {
           "available_spaces": {
@@ -14291,6 +14767,138 @@
           }
         },
         "summary": "Holiday Summary"
+      }
+    },
+    "/v1/ops/capabilities": {
+      "get": {
+        "operationId": "ops_capabilities_v1_ops_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Capabilities_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "운영 콘솔 제공 화면·topic·동작",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/v1/ops/live/events": {
+      "get": {
+        "operationId": "ops_live_events_v1_ops_live_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subs",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subs"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_events",
+            "required": false,
+            "schema": {
+              "default": "500",
+              "title": "Max Events",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_LivePollData_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Ops Live Events",
+        "tags": [
+          "ops"
+        ]
       }
     },
     "/v1/parking/analytics/by-hour": {

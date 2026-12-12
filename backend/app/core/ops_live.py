@@ -36,6 +36,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -44,11 +45,11 @@ from kortravelcommon.ops.events import read_live_cursor, read_watermark
 from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, LiveLimits, Principal, TopicSpec, build_live_router
 from kortravelcommon.ops.models import Capabilities, Envelope, to_kst_iso
 from kortravelcommon.ops.request_id import current_request_id
-from sqlalchemy import text
 
 from app.core import ops_console
 
 if TYPE_CHECKING:
+    from kortravelcommon.ops.live import _Connection
     from sqlalchemy.ext.asyncio import AsyncEngine
 
     from app.core.config import Settings
@@ -108,7 +109,7 @@ def normalize_origin(raw: str) -> str | None:
     http는 loopback host(개발 BFF)만 받는다 — 운영 관리자 화면은 https다.
     """
     value = raw.strip()
-    if not value or value in ("null", "*") or "*" in value:
+    if not value or value == "null" or any(c in value for c in "*?#@\\") or any(c.isspace() for c in value):
         return None
     try:
         parts = urlsplit(value)
@@ -117,7 +118,7 @@ def normalize_origin(raw: str) -> str | None:
         return None
     if parts.scheme not in ("https", "http"):
         return None
-    if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+    if not parts.hostname or port == 0 or parts.netloc.endswith(":"):
         return None
     if parts.path not in ("", "/"):
         return None
@@ -178,6 +179,19 @@ def actor_from(request: Request) -> str:
 # --- 런타임 ------------------------------------------------------------------------------------
 
 
+class _LedgerWatchingHub(LiveHub):
+    """dev8 기준: 연결마다 hello가 알린 원장 식별자를 기억한다."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.hello_ledgers: WeakKeyDictionary[_Connection, str] = WeakKeyDictionary()
+
+    async def _hello(self, conn: _Connection) -> dict[str, Any]:
+        frame = await super()._hello(conn)
+        self.hello_ledgers[conn] = frame["ledger_id"]
+        return frame
+
+
 class OpsRuntime:
     """프로세스당 하나: 원장 tailer를 가진 `LiveHub`, 원장 교체 감시, Dagster 브리지.
 
@@ -196,7 +210,7 @@ class OpsRuntime:
             if self.live or self.bridge_wanted else None
         )
         keys = ticket_keys(settings)
-        self.hub = LiveHub(
+        self.hub = _LedgerWatchingHub(
             self.engine if self.engine is not None and self.live else fallback_engine,
             ops_console.SCHEMA,
             audience=f"{settings.kt_ops_app}-ops-live",
@@ -228,28 +242,30 @@ class OpsRuntime:
             except Exception as exc:  # noqa: BLE001 - 브리지 실패가 API를 멈추지 않는다
                 _log.warning("운영 콘솔 Dagster 브리지를 켜지 못했다(%s) — 브리지 없이 기동한다", type(exc).__name__)
                 self.bridge = None
+                self.topics = tuple(spec for spec in self.topics if spec.name not in BRIDGE_TOPICS)
+                for topic in BRIDGE_TOPICS:
+                    self.hub.topics.pop(topic, None)
 
     async def _watch_ledger(self) -> None:
         """복원·원장 재생성으로 `ledger_id`가 바뀌면 열린 연결을 모두 닫는다(클라이언트는 재연결해 새 hello를 받는다)."""
-        known: str | None = None
         while True:
             await asyncio.sleep(LEDGER_WATCH_SECONDS)
             if not self.hub.connections or self.engine is None:
                 continue
             try:
                 async with self.engine.connect() as conn:
-                    current = await conn.scalar(
-                        text(f"SELECT ledger_id::text FROM {ops_console.SCHEMA}.ops_event_watermark WHERE id = 1"))
+                    _, current = await read_watermark(conn, ops_console.SCHEMA)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - 다음 주기에 다시 본다
                 _log.warning("운영 콘솔 원장 식별 확인 실패(%s)", type(exc).__name__)
                 continue
-            if known is not None and current != known:
-                _log.warning("운영 콘솔 원장이 바뀌었다(복원·재생성) — 실시간 연결을 모두 닫는다")
-                for live_conn in list(self.hub.connections):
+            stale = [conn for conn, opened in self.hub.hello_ledgers.items()
+                     if conn in self.hub.connections and opened != current and conn.close_code is None]
+            if stale:
+                _log.warning("운영 콘솔 원장이 바뀌었다(복원·재생성) — 이전 원장의 연결을 닫는다")
+                for live_conn in stale:
                     live_conn.close(4000, "ledger_changed")
-            known = str(current) if current is not None else None
 
     async def stop(self) -> None:
         if self._watch is not None:
@@ -323,8 +339,11 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str) -> APIRouter
             # 실시간 구독의 시작점(§4.2 `live_cursor`·§5.3 `ledger_id`) — 같은 연결에서 읽는다.
             try:
                 async with runtime.engine.connect() as conn:
-                    meta["live_cursor"] = await read_live_cursor(conn, ops_console.SCHEMA)
-                    meta["ledger_id"] = (await read_watermark(conn, ops_console.SCHEMA))[1]
+                    conn = await conn.execution_options(isolation_level="REPEATABLE READ")
+                    async with conn.begin():
+                        cursor = await read_live_cursor(conn, ops_console.SCHEMA)
+                        _, ledger_id = await read_watermark(conn, ops_console.SCHEMA)
+                meta.update(live_cursor=cursor, ledger_id=ledger_id)
             except Exception as exc:  # noqa: BLE001 - 원장 조회 실패가 capabilities를 막지 않는다
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         meta["duration_ms"] = int((time.monotonic() - started) * 1000)

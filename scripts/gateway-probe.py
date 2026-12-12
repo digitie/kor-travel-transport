@@ -147,6 +147,23 @@ class Stub(BaseHTTPRequestHandler):
             "listener": self.headers.get_all("X-Transport-Listener") or [],
             "xff": self.headers.get_all("X-Forwarded-For") or [],
         }
+        if parts.path == "/v1/ops/live":
+            seen.update({
+                "upgrade": self.headers.get("Upgrade"),
+                "connection": self.headers.get("Connection"),
+                "origin": self.headers.get("Origin"),
+                "subprotocol": self.headers.get("Sec-WebSocket-Protocol"),
+                "admin_header_present": "X-Transport-Admin-Token" in self.headers,
+            })
+            RECORDER.add(seen)
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Sec-WebSocket-Protocol", "kt-ops-live.v1")
+            self.send_header("Server-Timing", "internal;dur=1")
+            self.end_headers()
+            self.close_connection = True
+            return
         RECORDER.add(seen)
         if parts.path.endswith("/slow") or "slow" in params:
             time.sleep(SLOW_SECONDS)
@@ -477,6 +494,23 @@ def probe_admin(gw: Gateway) -> None:
     check_server_timing(gw, hidden=["/health", places, "/v1/transport/parking-lots",
                                     "/v1/transport/rail/general/catalog", "/mcp", HISTORY],
                         kept=["/v1/service/exports/airports"])
+
+    ws_path = "/v1/ops/live"
+    ws_headers = [("Connection", "Upgrade"), ("Upgrade", "websocket"),
+                  ("Origin", "https://transport-admin.example.test"),
+                  ("Sec-WebSocket-Protocol", "kt-ops-live.v1, test-ticket"),
+                  ("X-Transport-Admin-Token", "stub-value")]
+    status, headers, _, seen = upstream_after(gw.port, ws_path, ws_headers)
+    check("admin: WebSocket Upgrade·Origin·protocol 전달, 관리자 토큰 제거",
+          status == 101 and seen is not None and seen["upgrade"] == "websocket"
+          and seen["connection"].lower() == "upgrade" and seen["origin"] == ws_headers[2][1]
+          and seen["subprotocol"] == ws_headers[3][1] and not seen["admin_header_present"]
+          and "server-timing" not in headers)
+    for path in (ws_path, ws_path + "/", ws_path + "/events", "/v1/ops/capabilities", "/v1/ops/actions"):
+        status, _, _, seen = upstream_after(gw.port, path)
+        check(f"admin: 공개 HTTP {path} 차단", status == 404 and seen is None)
+    status, _, _ = request(gw.port, ws_path, ws_headers, "POST")
+    check("admin: WebSocket 경로의 POST 차단", status == 405)
 
     # 장기 유가 추이: 정확 일치 location의 동시 상한·429·큰 본문. 상한이 찬 동안에도 다른 공개 읽기는 200이다.
     status, _, _, seen = upstream_after(gw.port, HISTORY + "?scope=sido&scope_key=11&bucket=week")

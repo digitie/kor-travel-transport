@@ -1,8 +1,9 @@
 ## 2026-12-12 공용 운영 콘솔 채택 PR①(OPS-CONSOLE-ADOPT, 진행 중)
 
 `claude/ops-console-ledger`: Common py dev8 `[ops]` 핀, migration `0064_ops_console`(원장·저장 표, 얼린 DDL), 요청 ID·요청 로그·system 로그·
-호출 로그(httpx 기본 transport 훅)·보존 loop. 다음: PR② `{ops}/live`·ticket·capabilities·Dagster 브리지·실패 서명·Telegram, PR③ `{ops}` REST·동작,
-PR④ 관리 UI(공용 화면·Next `/api/dagster/*` 삭제, Common ui 릴리스 뒤). 근거는 [journal 2026-12-12](journal.md).
+호출 로그(httpx 기본 transport 훅)·보존 loop. #381 스택은 `{ops}/live`·capabilities·Dagster 브리지·실패 서명·Telegram을 준비한다.
+다음은 PR③ `{ops}` REST·동작과 수집 상태 이벤트다. 이후 BFF ticket·관리 UI·Next `/api/dagster/*` 퇴역과 라이브 E2E를
+진행한다(Common py dev9·UI 0.2.11 발행 뒤 UI 재핀). 근거는 [journal 2026-12-12](journal.md).
 호출 로그는 본문 수신 시간과 부분 읽기 실패를 기록하며, 요청 로그와 500 운영 로그는 같은 요청 ID를 쓴다.
 
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)

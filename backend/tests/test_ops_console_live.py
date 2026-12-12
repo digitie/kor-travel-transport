@@ -1,0 +1,115 @@
+"""운영 콘솔 live 인증 경계와 PostgreSQL 원장 연결을 확인한다."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from kortravelcommon.ops.events import emit_event
+from kortravelcommon.ops.ticket import issue_ticket
+from sqlalchemy import text
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from app.core import ops_console, ops_live
+from app.core.config import Settings
+from app.main import create_app
+
+ORIGIN = "https://transport-admin.test"
+TOKEN = "a" * 40
+KEY = "x" * 40
+PG_URL = os.getenv("TEST_DATABASE_URL", "")
+
+
+@pytest.mark.parametrize(("raw", "normalized"), [
+    ("https://Transport-Admin.test:443/", ORIGIN),
+    ("http://[::1]:3000", "http://[::1]:3000"),
+    ("https://@transport-admin.test", None),
+    ("https://transport-admin.test/#", None),
+    ("https://transport-admin.test:0", None),
+    ("http://transport-admin.test", None),
+    ("https://transport-admin.test/other", None),
+    ("https://transport-admin.test\\@other.test", None),
+    ("*", None),
+    ("null", None),
+])
+def test_origin_normalization(raw: str, normalized: str | None) -> None:
+    assert ops_live.normalize_origin(raw) == normalized
+
+
+@pytest.mark.parametrize("secret", [TOKEN, "<" + KEY + ">", "short", KEY + ",short"])
+def test_ticket_key_validation(secret: str) -> None:
+    settings = Settings(_env_file=None, transport_admin_write_token=TOKEN, kt_ops_live_ticket_secret=secret)
+    assert ops_live.ticket_keys(settings) == ()
+
+
+def test_live_disabled_and_http_admin_boundary(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
+                        enable_scheduler=False, seed_sample_data=False, transport_admin_write_token=TOKEN,
+                        kt_ops_live_ticket_secret=KEY, kt_ops_live_allowed_origins=ORIGIN)
+    headers = {"X-Transport-Admin-Token": TOKEN}
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/v1/ops/capabilities").status_code == 404
+        assert client.get("/v1/ops/capabilities", headers=headers).json()["data"]["topics"] == []
+        assert client.get("/v1/ops/live/events", headers=headers).status_code == 404
+        assert client.post("/v1/ops/live/ticket", headers=headers).status_code == 404
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+            "/v1/ops/live", headers={"Origin": ORIGIN},
+        ):
+            pytest.fail("disabled websocket accepted")
+
+
+@pytest.mark.skipif(not PG_URL.startswith("postgres") or os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") != "1",
+                    reason="PostgreSQL 통합 시험(TEST_DATABASE_URL)")
+def test_live_ticket_replay_polling_and_ledger_replacement(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ops_live, "LEDGER_WATCH_SECONDS", 0.1)
+    settings = Settings(_env_file=None, database_url=PG_URL, enable_scheduler=False, seed_sample_data=False,
+                        ops_telemetry_enabled=True, ops_purge_interval_seconds=0, transport_admin_write_token=TOKEN,
+                        kt_ops_live_ticket_secret=KEY, kt_ops_live_allowed_origins=ORIGIN)
+    headers = {"X-Transport-Admin-Token": TOKEN}
+    ticket = issue_ticket(KEY, aud="transport-ops-live", sub=ops_live.subject_for(settings, "test"),
+                          scopes=["ops:logs", "ops:read"], origin=ORIGIN)
+    protocols = ["kt-ops-live.v1", ticket]
+    marker = uuid4().hex
+
+    async def emit_and_replace(*, replace: bool) -> None:
+        engine = ops_console.telemetry_engine(PG_URL)
+        try:
+            async with engine.begin() as conn:
+                if replace:
+                    await conn.execute(text("UPDATE ops_console.ops_event_watermark SET ledger_id = gen_random_uuid()"))
+                else:
+                    await emit_event(conn, "ops_console", topic="log.tail", key=marker, kind="log.line",
+                                     data={"log_id": marker, "level": "WARNING", "message": "probe"})
+        finally:
+            await engine.dispose()
+
+    with TestClient(create_app(settings)) as client:
+        caps = client.get("/v1/ops/capabilities", headers=headers).json()
+        assert caps["data"]["topics"] == ["log.tail"]
+        spec = {"sub_id": "logs", "topic": "log.tail", "since": caps["meta"]["live_cursor"]}
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+            "/v1/ops/live", headers={"Origin": "https://other.test"}, subprotocols=protocols,
+        ):
+            pytest.fail("unlisted origin accepted")
+        with client.websocket_connect("/v1/ops/live", headers={"Origin": ORIGIN}, subprotocols=protocols) as ws:
+            assert ws.accepted_subprotocol == protocols[0]
+            assert ws.receive_json()["ledger_id"] == caps["meta"]["ledger_id"]
+            ws.send_json({"type": "subscribe", "id": "sub-logs", "subs": [spec]})
+            assert ws.receive_json()["type"] == "subscribed"
+            asyncio.run(emit_and_replace(replace=False))
+            assert ws.receive_json()["key"] == marker
+            polled = client.get("/v1/ops/live/events", params={"subs": json.dumps([spec])}, headers=headers)
+            assert polled.status_code == 200
+            assert marker in polled.text
+            asyncio.run(emit_and_replace(replace=True))
+            bye = ws.receive_json()
+            assert (bye["type"], bye["reason"]) == ("bye", "ledger_changed")
+        with client.websocket_connect("/v1/ops/live", headers={"Origin": ORIGIN}, subprotocols=protocols) as ws:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 4401
