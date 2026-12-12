@@ -40,7 +40,7 @@ def test_settings(tmp_path: Path) -> Settings:
                         "fuel_refresh_prices, fuel_refresh_station_gates, fuel_refresh_budget, fuel_latest_prices, fuel_price_snapshots, highway_incident_snapshots, "
                         "highway_traffic_five_minute_statistics, highway_traffic_snapshots, "
                         "transport_collection_states, raw_api_responses, "
-                        "parking_snapshots, parking_fee_rules, analytics_caches, collection_runs, "
+                        "parking_snapshots, parking_fee_rules, analytics_caches, collection_runs, parking_analytics_rollup_state, "
                         "fuel_stations, parking_lots, airports RESTART IDENTITY CASCADE"
                     )
                 )

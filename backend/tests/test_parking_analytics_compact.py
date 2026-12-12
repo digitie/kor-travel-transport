@@ -137,7 +137,8 @@ def test_every_compact_scope_matches_legacy_payload_and_metadata(analytics_app):
             rows = (await session.scalars(select(AnalyticsCache))).all()
             assert len(rows) == len(expected)*4
             for row in rows:
-                assert row.payload_json == expected[(row.airport_code, row.parking_lot_id)][row.metric]
+                served = cache.serialize_json_payload(await cache.cached_payload(session, row))
+                assert served == expected[(row.airport_code, row.parking_lot_id)][row.metric]
                 assert ensure_tz(row.generated_at, "UTC") == NOW
                 airport = next(a for a in airports if a.code == row.airport_code)
                 source_times = [ensure_tz(s.observed_at, "UTC") for s in snapshots if s.airport_id == airport.id

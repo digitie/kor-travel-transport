@@ -21,7 +21,7 @@ from app.models import (
     FuelStatisticsState, FuelRegionSummary, RestAreaFuelPrice, TransportCollectionState,
 )
 from app.services.flight_status import sanitize_upstream_error
-from app.services.fuel_station_filters import SIDO_DISPLAY_NAMES, sido_display_name, station_for_point
+from app.services.fuel_station_filters import SIDO_DISPLAY_NAMES, fixed_generation, sido_display_name, station_for_point
 
 if TYPE_CHECKING:
     from app.services.fuel_station_filters import FuelStationFilters
@@ -705,7 +705,11 @@ async def viewport_fuel_statistics(session: AsyncSession, bounds: tuple[float, f
         _viewport_cache.move_to_end(key)
         return cached[1]
     p = FuelStatisticsPoint
-    conditions = [p.source == OPINET, p.longitude.between(bounds[0], bounds[2]),
+    # 읽는 세대는 위에서 읽은 공개 세대로 고정한다(캐시 키와 같은 세대). 상태 표와 조인하면 운영 계획이 세대를 병합 조인 조건으로
+    # 두고 `source` 전체(남은 지난 세대 전부)를 훑은 뒤 걸렀다(2026-12-12 odroid EXPLAIN — 정리가 밀린 54세대 때 평균 1.1초). 값을 숨긴
+    # 매개변수(`fixed_generation`)면 세대가 늘 색인 조건이 된다.
+    generation = fixed_generation(state.generated_at)
+    conditions = [p.source == OPINET, p.generated_at == generation, p.longitude.between(bounds[0], bounds[2]),
                   p.latitude.between(bounds[1], bounds[3])]
     if products:
         conditions.append(p.product_code.in_(products))
@@ -713,9 +717,7 @@ async def viewport_fuel_statistics(session: AsyncSession, bounds: tuple[float, f
         conditions.append(or_(*(column.icontains(query.strip(), autoescape=True)
                                 for column in (p.name, p.brand_name, p.address))))
     # 가격·코드만 물질화해 큰 문자열 정렬과 전체 행 row_number를 피한다.
-    candidates = select(p.product_code, p.price, p.station_key).join(FuelStatisticsState, and_(
-        p.source == FuelStatisticsState.source, p.generated_at == FuelStatisticsState.generated_at,
-    ))
+    candidates = select(p.product_code, p.price, p.station_key)
     if filters is not None and filters.active:
         # 공개 화면 필터(셀프·상표 등)는 주유소 행 조건이다. 같은 조건을 지도 마커와 공유한다.
         candidates = candidates.join(FuelStation, station_for_point(p))
@@ -736,9 +738,7 @@ async def viewport_fuel_statistics(session: AsyncSession, bounds: tuple[float, f
         a, cheapest.c.cheapest_count, p.generated_at,
         p.station_key, p.name, p.address, p.longitude, p.latitude,
     ).join(cheapest, cheapest.c.product_code == a.product_code).join(p, and_(
-        p.source == OPINET, p.generated_at == select(FuelStatisticsState.generated_at).where(
-            FuelStatisticsState.source == OPINET,
-        ).scalar_subquery(),
+        p.source == OPINET, p.generated_at == generation,
         p.product_code == a.product_code, p.station_key == cheapest.c.station_key,
     )).order_by(a.product_code))).mappings()
     result = [{"product_code": row["product_code"], "generated_at": row["generated_at"],
