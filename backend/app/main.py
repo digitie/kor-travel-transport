@@ -668,7 +668,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def problem_json_internal_exception_handler(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        # 예외 원문에는 SQL·DB 접속정보·인증키가 포함될 수 있으므로 응답에 사용하지 않는다.
+        # uvicorn의 traceback은 요청 context 밖에서 기록된다. 운영 로그에는 여기서
+        # 요청 ID와 예외 형식을 연결한다. 원문은 SQL·DB 접속정보·인증키를 포함할 수 있다.
+        if ops_console.active():
+            logger.error("처리되지 않은 요청 오류 (%s)", type(exc).__qualname__)
         return JSONResponse(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             content={
