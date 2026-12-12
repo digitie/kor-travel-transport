@@ -131,6 +131,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 다른 저장소·Common·Manager 의존
 
+- [ ] **COMMON-UI-0210-DEV8 / P2 / Transport·Common** — guard·정책 ref를 Common #119 릴리스 기록 `02d08af`로, vendored UI 0.2.10·Tokens 0.1.11, backend 핀 py 0.1.0.dev8(`060ee844`) — PR(`claude/common-ui-0.2.10-dev8`) 병합 뒤 frontend·admin-web·backend 이미지 재빌드를 다음 배포에 함께 올린다.
+
 - [ ] **H1-HEARTBEAT-REPIN / P1 / Transport·Common** — code server healthcheck heartbeat 전환 PR(`claude/h1-code-server-heartbeat`)을
   Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 재핀 완료 — 병합·배포. 배포 뒤 odroid `docker inspect` Health 로그가 `find` 한 줄인지, `/tmp/kt-heartbeat`
   mtime이 30초 간격으로 움직이는지, 컨테이너 로그에 `heartbeat: serving path healthy`가 있는지 본다.
