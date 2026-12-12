@@ -18,8 +18,7 @@
   WS는 403. 경로는 설정과 무관하게 늘 있다(OpenAPI가 환경마다 달라지지 않게).
 - **topic**: 실제로 내는 것만 — `log.tail`(PR① `OpsLogHandler`), 브리지가 켜졌으면 `dagster.run`·`dagster.step`·
   `dagster.run_log`(휘발)·`failure.signature`.
-- **원장 교체 감시**: 백업 복원·원장 재생성으로 `ledger_id`가 바뀌면 열린 연결을 모두 `bye{4000, ledger_changed}`로 닫는다
-  (common hub는 `ledger_id`를 hello에서만 알리고 tailer high-water를 다시 읽지 않는다 — geo #671 교훈).
+- **원장 교체 감시**: 원장이 바뀌면 Common tailer와 hub가 `bye{1012, ledger_reset}`을 보낸다.
 - **engine**: hub·ticket claim·재전송·tailer·브리지 쓰기가 함께 쓰는 작은 전용 pool(3+2). 업무 pool과 따로다.
 """
 
@@ -36,20 +35,18 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
-from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from kortravelcommon.ops.context import actor_var
 from kortravelcommon.ops.events import read_live_cursor, read_watermark
 from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, LiveLimits, Principal, TopicSpec, build_live_router
-from kortravelcommon.ops.models import Capabilities, Envelope, to_kst_iso
+from kortravelcommon.ops.models import OpsCapabilities, OpsEnvelope, to_kst_iso
 from kortravelcommon.ops.request_id import current_request_id
 
 from app.core import ops_console
 
 if TYPE_CHECKING:
-    from kortravelcommon.ops.live import _Connection
     from sqlalchemy.ext.asyncio import AsyncEngine
 
     from app.core.config import Settings
@@ -76,7 +73,6 @@ LIVE_POOL_SIZE = 3
 LIVE_MAX_OVERFLOW = 2
 LIVE_LIMITS = LiveLimits(replay_concurrency=2)
 #: 복원으로 원장이 바뀌었는지(ledger_id) 보는 주기 — 열린 연결이 있을 때만 읽는다.
-LEDGER_WATCH_SECONDS = 5.0
 #: http origin은 이 host에서만 받는다(개발 BFF). 운영 관리자 화면은 https다.
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
 
@@ -179,19 +175,6 @@ def actor_from(request: Request) -> str:
 # --- 런타임 ------------------------------------------------------------------------------------
 
 
-class _LedgerWatchingHub(LiveHub):
-    """dev8 기준: 연결마다 hello가 알린 원장 식별자를 기억한다."""
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.hello_ledgers: WeakKeyDictionary[_Connection, str] = WeakKeyDictionary()
-
-    async def _hello(self, conn: _Connection) -> dict[str, Any]:
-        frame = await super()._hello(conn)
-        self.hello_ledgers[conn] = frame["ledger_id"]
-        return frame
-
-
 class OpsRuntime:
     """프로세스당 하나: 원장 tailer를 가진 `LiveHub`, 원장 교체 감시, Dagster 브리지.
 
@@ -210,7 +193,7 @@ class OpsRuntime:
             if self.live or self.bridge_wanted else None
         )
         keys = ticket_keys(settings)
-        self.hub = _LedgerWatchingHub(
+        self.hub = LiveHub(
             self.engine if self.engine is not None and self.live else fallback_engine,
             ops_console.SCHEMA,
             audience=f"{settings.kt_ops_app}-ops-live",
@@ -221,7 +204,6 @@ class OpsRuntime:
             limits=LIVE_LIMITS,
         )
         self.bridge: OpsBridge | None = None
-        self._watch: asyncio.Task[None] | None = None
 
     def capabilities(self) -> list[str]:
         return ["live"] if self.live else []
@@ -230,8 +212,6 @@ class OpsRuntime:
         return sorted(spec.name for spec in self.topics) if self.live else []
 
     async def start(self) -> None:
-        if self.live:
-            self._watch = asyncio.create_task(self._watch_ledger(), name="kt-transport-ops-ledger-watch")
         if self.bridge_wanted and self.engine is not None:
             # 브리지 설정 오류(Dagster URL 등)가 API 기동을 막지 않는다 — 브리지만 끄고 경고한다.
             try:
@@ -246,33 +226,7 @@ class OpsRuntime:
                 for topic in BRIDGE_TOPICS:
                     self.hub.topics.pop(topic, None)
 
-    async def _watch_ledger(self) -> None:
-        """복원·원장 재생성으로 `ledger_id`가 바뀌면 열린 연결을 모두 닫는다(클라이언트는 재연결해 새 hello를 받는다)."""
-        while True:
-            await asyncio.sleep(LEDGER_WATCH_SECONDS)
-            if not self.hub.connections or self.engine is None:
-                continue
-            try:
-                async with self.engine.connect() as conn:
-                    _, current = await read_watermark(conn, ops_console.SCHEMA)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - 다음 주기에 다시 본다
-                _log.warning("운영 콘솔 원장 식별 확인 실패(%s)", type(exc).__name__)
-                continue
-            stale = [conn for conn, opened in self.hub.hello_ledgers.items()
-                     if conn in self.hub.connections and opened != current and conn.close_code is None]
-            if stale:
-                _log.warning("운영 콘솔 원장이 바뀌었다(복원·재생성) — 이전 원장의 연결을 닫는다")
-                for live_conn in stale:
-                    live_conn.close(4000, "ledger_changed")
-
     async def stop(self) -> None:
-        if self._watch is not None:
-            self._watch.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._watch
-            self._watch = None
         if self.bridge is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.bridge.stop(), timeout=7)
@@ -327,7 +281,7 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
     @router.get(
         "/capabilities",
         summary="운영 콘솔 제공 화면·topic·동작",
-        response_model=Envelope[Capabilities],
+        response_model=OpsEnvelope[OpsCapabilities],
         responses={404: {"description": "관리자 토큰이 없거나 맞지 않음(경로를 숨긴다)"}},
     )
     async def ops_capabilities(request: Request, _principal: Principal = Depends(principal)) -> JSONResponse:  # noqa: B008
@@ -348,9 +302,14 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
             except Exception as exc:  # noqa: BLE001 - 원장 조회 실패가 capabilities를 막지 않는다
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         meta["duration_ms"] = int((time.monotonic() - started) * 1000)
-        offered = Capabilities(capabilities=[*runtime.capabilities(), *rest_capabilities],
+        offered = OpsCapabilities(capabilities=[*runtime.capabilities(), *rest_capabilities],
                                topics=runtime.topic_names(), actions=list(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
+
+    @router.get("/live/session", include_in_schema=False)
+    async def live_session(caller: Principal = Depends(principal)) -> JSONResponse:
+        return JSONResponse({"sub": caller.sub, "scopes": sorted(caller.scopes), "aud": runtime.hub.audience},
+                            headers={"Cache-Control": "no-store"})
 
     router.include_router(build_live_router(runtime.hub, authenticate=principal, issue_tickets=False))
     return router

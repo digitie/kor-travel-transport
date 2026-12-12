@@ -1,0 +1,65 @@
+import {
+  type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsMeta, type OpsPage,
+} from "@kor-travel/ui/ops";
+
+export type Envelope<T> = { data: T; meta: OpsMeta };
+type Problem = { result?: OpsActionRunResponse["result"]; code?: string; reason_code?: string; request_id?: string };
+
+export function query(values: Record<string, string | number | boolean | null | undefined>) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) if (value != null && value !== "") search.set(key, String(value));
+  return search.size ? `?${search}` : "";
+}
+
+export function opsHref(view: string, id?: string) {
+  return `/ops${query({ view, id })}`;
+}
+
+export async function readOps<T>(path: string, signal?: AbortSignal): Promise<Envelope<T>> {
+  const response = await fetch(`/api/ops/${path}`, { signal, cache: "no-store" });
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null) as Problem | null;
+    const id = response.headers.get("x-request-id") ?? problem?.request_id;
+    throw new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 ID ${id}` : ""}`);
+  }
+  return response.json();
+}
+
+export const pageFrom = <T>({ data, meta }: Envelope<{ items: T[] }>): OpsPage<T> => ({
+  items: data.items, nextCursor: meta.page?.next_cursor, sources: meta.sources,
+  liveCursor: meta.live_cursor, ledgerId: meta.ledger_id,
+});
+
+async function actionResult(path: string, body?: object, actionId?: string): Promise<OpsActionRunResponse> {
+  const response = await fetch(`/api/ops/${path}`, body === undefined ? { cache: "no-store" } : {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(actionId ? { "idempotency-key": actionId } : {}) },
+    body: JSON.stringify(body),
+  });
+  if (response.ok) {
+    const { data } = await response.json() as Envelope<OpsActionOutcome>;
+    return { ...data, httpStatus: response.status };
+  }
+  if (response.status >= 500) throw new Error("동작 결과 확인 불가");
+  const problem = await response.json() as Problem;
+  const code = problem.reason_code ?? problem.code;
+  const result = code === "IDEMPOTENCY_IN_PROGRESS" ? "unknown" : problem.result ?? "rejected";
+  return { result, reason_code: code, httpStatus: response.status };
+}
+
+export const submitOpsAction: OpsActionHandlers["run"] = ({ actionId, target, ...intent }) => {
+  // The catalog key is location-qualified. Transport actions address its single server-configured location.
+  const separator = target.kind === "job" ? target.id.indexOf(":") : -1;
+  const id = separator === -1 ? target.id : target.id.slice(separator + 1);
+  return actionResult("actions", { ...intent, target: { kind: target.kind, id } }, actionId);
+};
+export const checkOpsAction = (id: string) => actionResult(`actions/${encodeURIComponent(id)}`);
+export const recoverOpsAction = (id: string, reason: string, confirm_text?: string) =>
+  actionResult(`actions/${encodeURIComponent(id)}/recover`, { reason, confirm_text });
+
+export async function getOpsTicket() {
+  const response = await fetch("/api/ops/live-ticket", { method: "POST", cache: "no-store" });
+  if (!response.ok) throw new Error("실시간 연결 승인 실패");
+  const { ticket } = await response.json() as { ticket: string };
+  return ticket;
+}

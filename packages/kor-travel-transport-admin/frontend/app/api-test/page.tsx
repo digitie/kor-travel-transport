@@ -1,39 +1,54 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { isValidRequestId, RequestExplorer } from "@kor-travel/ui/ops";
 
 import { PAGE_HEADINGS } from "@/components/admin-nav";
 import { PageHeader } from "@/components/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { opsHref } from "@/lib/ops-console-client";
 
-const endpoints = ["transport/collector-status", "transport/statistics?days=7", "transport/highways/traffic?days=1&limit=10", "transport/highways/incidents?days=1&limit=10", "transport/fuel/stations?days=2&limit=10"];
+const endpoints = [
+  "transport/collector-status", "transport/statistics?days=7", "transport/highways/traffic?days=1&limit=10",
+  "transport/highways/incidents?days=1&limit=10", "transport/fuel/stations?days=2&limit=10",
+];
 
 export default function ApiTestPage() {
-  const [result, setResult] = useState("조회할 endpoint를 선택하세요.");
+  const router = useRouter();
+  const [result, setResult] = useState<{ text: string; requestId?: string }>({ text: "조회할 endpoint를 선택하세요." });
   async function inspect(endpoint: string) {
     try {
       const response = await fetch(`/api/transport/${endpoint}`);
+      const id = response.headers.get("x-request-id");
+      const requestId = isValidRequestId(id) ? id : undefined;
       if (!response.ok) {
-        const error: unknown = await response.json();
-        setResult(`조회 실패 ${response.status}
-${JSON.stringify(error, null, 2)}`);
+        const problem: unknown = await response.json().catch(() => null);
+        setResult({ text: `조회 실패 ${response.status}\n${JSON.stringify(problem, null, 2)}`, requestId });
         return;
       }
-      const status = `정상 ${response.status}`;
       const payload: unknown = await response.json();
-      setResult(`${status}
-${JSON.stringify(payload, null, 2)}`);
-    } catch { setResult("응답을 확인하지 못했습니다. 접속 상태를 확인해 주세요."); }
+      setResult({ text: `정상 ${response.status}\n${JSON.stringify(payload, null, 2)}`, requestId });
+    } catch {
+      setResult({ text: "응답을 확인하지 못했습니다. 접속 상태를 확인해 주세요." });
+    }
   }
 
   return <>
     <PageHeader {...PAGE_HEADINGS["/api-test"]} />
+    <div className="mb-4">
+      <RequestExplorer onOpen={id => router.push(opsHref("request", id))} />
+    </div>
     <Card size="sm">
       <CardContent className="flex flex-wrap gap-2">
-        {endpoints.map((endpoint) => <Button key={endpoint} onClick={() => inspect(endpoint)} type="button" variant="outline" size="sm">GET /v1/{endpoint}</Button>)}
+        {endpoints.map(endpoint => <Button key={endpoint} onClick={() => inspect(endpoint)} type="button" variant="outline" size="sm">GET /v1/{endpoint}</Button>)}
       </CardContent>
     </Card>
-    <pre className="mt-6 max-h-[28rem] overflow-auto rounded-panel border border-border bg-surface-subtle p-4 font-mono text-2xs leading-normal break-words whitespace-pre-wrap text-text-primary">{result}</pre>
+    {result.requestId && <p className="mt-4 text-sm">
+      요청 ID <Link className="underline" href={opsHref("request", result.requestId)}>{result.requestId}</Link>
+    </p>}
+    <pre className="mt-6 max-h-[28rem] overflow-auto rounded-panel border border-border bg-surface-subtle p-4 font-mono text-2xs leading-normal break-words whitespace-pre-wrap text-text-primary">{result.text}</pre>
   </>;
 }

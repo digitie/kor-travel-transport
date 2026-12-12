@@ -19,6 +19,7 @@ const getRoutes: Array<readonly [RegExp, string[]]> = [
   [/^failures$/, ["state", "include_canceled", "cursor", "page_size"]],
   [/^failures\/[^/]+$/, []],
   [/^calls\/outbound$/, ["hours"]],
+  [/^calls\/outbound\/list$/, ["target", "cursor", "page_size"]],
   [/^calls\/inbound$/, ["request_id", "cursor", "page_size"]],
   [/^calls\/[^/]+$/, []],
   [/^logs$/, ["source", "q", "min_level", "request_id", "run_id", "cursor", "page_size"]],
@@ -86,6 +87,7 @@ async function authorize(request: NextRequest, context: Context, allowed: (name:
   const token = opsAdminToken();
   if (!token) return problem(503, "운영 콘솔 연결 설정이 필요합니다.", "OPS_UNAVAILABLE", requestId);
   const headers = opsAdminHeaders(actor, token, requestId);
+
   return { path, name, query, headers, requestId };
 }
 

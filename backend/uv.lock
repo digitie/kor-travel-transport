@@ -1266,8 +1266,8 @@ wheels = [
 
 [[package]]
 name = "kor-travel-common"
-version = "0.1.0.dev8"
-source = { git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=060ee844b6e57db68b17a32344201e41b9316315#060ee844b6e57db68b17a32344201e41b9316315" }
+version = "0.1.0.dev10"
+source = { git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=f874eaff1dcfaf83de19c7a1f7668450ad0258bf#f874eaff1dcfaf83de19c7a1f7668450ad0258bf" }
 
 [package.optional-dependencies]
 dagster = [
@@ -1340,7 +1340,7 @@ requires-dist = [
     { name = "dagster-webserver", specifier = "==1.13.24" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "httpx", specifier = "==0.28.1" },
-    { name = "kor-travel-common", extras = ["dagster", "ops", "reverse-address"], git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=060ee844b6e57db68b17a32344201e41b9316315" },
+    { name = "kor-travel-common", extras = ["dagster", "ops", "reverse-address"], git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=f874eaff1dcfaf83de19c7a1f7668450ad0258bf" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "psycopg2-binary", specifier = ">=2.9,<3.0" },
     { name = "pydantic", specifier = "==2.14.4" },

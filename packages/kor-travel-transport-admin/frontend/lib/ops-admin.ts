@@ -22,3 +22,14 @@ export function opsApiOrigin() {
     return null;
   }
 }
+
+export function opsLiveUrl(raw = process.env.TRANSPORT_OPS_LIVE_URL ?? "") {
+  try {
+    const url = new URL(raw);
+    if (url.pathname !== "/v1/ops/live" || url.search || url.hash || url.username || url.password) return null;
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return url.protocol === "wss:" || (url.protocol === "ws:" && loopback) ? url.href : null;
+  } catch {
+    return null;
+  }
+}

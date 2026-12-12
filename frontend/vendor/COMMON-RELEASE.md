@@ -1,5 +1,12 @@
 # Common 정본 산출물 채택
 
+## 2026-12-13 — 공통 UI 0.2.12·Tokens 0.1.13
+
+Common main CI의 [pack](https://github.com/digitie/kor-travel-common/actions/runs/48995379606/artifacts/16625253641)에서
+가져왔다. 제작 SHA는 `f874eaff1dcfaf83de19c7a1f7668450ad0258bf`, 카탈로그와 guard는
+[Common #131](https://github.com/digitie/kor-travel-common/pull/131) 머지 `417715142e0cabbabb6b2a795bc44c00667ce1e2`다.
+ZIP·tarball SHA256 및 SHA512 SRI를 확인했다. UI는 Common의 동결된 배포 pack이다.
+
 ## 2026-12-12 — 공통 UI 0.2.10·Tokens 0.1.11
 
 0.2.10은 운영 콘솔 P0(`@kor-travel/ui/ops`·`ops-ticket` 추가), tokens 0.1.11은 내장 정책 bytes 변화에 따른 patch다. 제작 SHA `060ee844b6e57db68b17a32344201e41b9316315`, 카탈로그 머지 SHA `02d08af847a4994e7a9e76f5c66b8dc7ecc2e871`([Common 0.2.10 카탈로그](https://github.com/digitie/kor-travel-common/blob/02d08af847a4994e7a9e76f5c66b8dc7ecc2e871/docs/evidence/releases/ops-console-ui-0.2.10-catalog.md)). tarball은 Common main artifact 16603492602(ZIP sha256 `852da6a7e5e0f9e6ea11417f193f55e04cd5db94782b1095e463a9987e61e130`)에서 받았고 SHA256(ui `9e9b3c1c…`, tokens `64ac2943…`)과 SHA512 SRI가 카탈로그·common-artifacts.json·lock과 일치한다. 옛 tarball(ui 0.2.9·tokens 0.1.10)은 지웠다.
