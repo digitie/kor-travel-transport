@@ -27,6 +27,9 @@ class OpsRunItem(_Model):
     duration_ms: int | None = None
     trigger_kind: str | None = None
     trigger_name: str | None = None
+    max_runtime_ms: int | None = None
+    collection_outcome: Literal["partial", "deferred"] | None = None
+    field_completeness: Literal["degraded"] | None = None
 
 
 class OpsJobStats(_Model):
@@ -101,6 +104,8 @@ class OpsLogLine(_Model):
     level: str
     step_key: str | None = None
     event_type: str | None = None
+    event_kind: str | None = None
+    diagnostics: list[dict[str, str | int | float | bool]] = Field(default_factory=list)
     message: str
 
 
@@ -128,6 +133,13 @@ class OpsSchedule(_Model):
 
 class OpsSchedules(_Model):
     items: list[OpsSchedule]
+
+
+class OpsDagsterDiagnostics(_Model):
+    recent_runs: list[OpsRunItem]
+    active_runs: list[OpsRunItem]
+    active_limit_reached: bool
+    schedules: list[OpsSchedule]
 
 
 class OpsFailureSignature(_Model):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import re
 import time
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
@@ -41,7 +42,7 @@ from app.core.ops_actions import TIERS, Decision, OpsError, TransportActions, al
 from app.core.ops_bridge import run_trigger
 from app.core.ops_dagster import ACTIVE, LAUNCHABLE, OpsDagster, instigator_state, instigator_status, tags_for, uuid_text, valid_name
 from app.core.ops_models import (
-    OpsAction, OpsCatalog, OpsCatalogJob, OpsCatalogLocation, OpsDataset, OpsDatasets,
+    OpsAction, OpsDagsterDiagnostics, OpsCatalog, OpsCatalogJob, OpsCatalogLocation, OpsDataset, OpsDatasets,
     OpsFailureDetail, OpsFailureOccurrence, OpsFailureSignature, OpsFailures, OpsInbound, OpsInboundPage,
     OpsJobDetail, OpsJobStats, OpsLogLine, OpsLogRecord, OpsLogs, OpsOutboundPage, OpsOverview,
     OpsReceipt, OpsRunDetail, OpsRunEvents, OpsRunItem, OpsRuns, OpsSchedule, OpsSchedules,
@@ -49,6 +50,7 @@ from app.core.ops_models import (
 )
 from app.core.ops_reads import AUDIT, CALLS, FAILURES, LEVELS, REQUESTS, SYSTEM, OpsReads
 from app.core.ops_console import redact_call_url, raw_responses_for_call, scrub
+from app.core.ops_collection_diagnostics import event_diagnostics
 from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE, fuel_read_model_freshness
 
 CAPABILITIES = ("overview", "dagster", "failures", "datasets", "calls", "logs")
@@ -199,11 +201,17 @@ class OpsRest:
 
     def run_item(self, row: dict[str, Any]) -> OpsRunItem:
         began, ended = timestamp(row.get("startTime")), timestamp(row.get("endTime"))
-        kind, name = run_trigger(tags_for(row))
+        tags = tags_for(row)
+        kind, name = run_trigger(tags)
+        duration = tags.get("dagster/max_runtime", "")
+        outcome = tags.get("kortravel/collection-outcome")
         return OpsRunItem(run_id=row["runId"], job_key=self.job_key(row["jobName"]), status=row["status"],
                           started_at=began, ended_at=ended,
                           duration_ms=max(0, int((ended - began).total_seconds() * 1000)) if began and ended else None,
-                          trigger_kind=kind, trigger_name=scrub(name)[:200] if name else None)
+                          trigger_kind=kind, trigger_name=scrub(name)[:200] if name else None,
+                          max_runtime_ms=int(duration) * 1000 if re.fullmatch(r"[0-9]{1,7}", duration) and int(duration) else None,
+                          collection_outcome=outcome if outcome in {"partial", "deferred"} else None,
+                          field_completeness="degraded" if tags.get("kortravel/field-completeness") == "degraded" else None)
 
     async def catalog(self, *, name: str | None = None) -> OpsCatalogLocation:
         repo = await self.dagster.catalog()
@@ -456,6 +464,21 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         snap = await rest.reads.snapshot()
         return envelope(request, OpsCatalog(locations=[await rest.catalog()]), snapshot=snap)
 
+    @router.get("/dagster/diagnostics", response_model=OpsEnvelope[OpsDagsterDiagnostics], responses=READ_ERRORS)
+    async def dagster_diagnostics(request: Request, _caller: Principal = Depends(principal)):
+        active_limit = 1000
+        (recent, _), (active, received), repository = await asyncio.gather(
+            rest.dagster.runs(limit=30),
+            rest.dagster.runs(limit=active_limit, statuses=sorted(ACTIVE)),
+            rest.dagster.catalog(),
+        )
+        return envelope(request, OpsDagsterDiagnostics(
+            recent_runs=[rest.run_item(row) for row in recent],
+            active_runs=[rest.run_item(row) for row in active],
+            active_limit_reached=received >= active_limit,
+            schedules=[item for item in rest.schedules(repository) if item.kind == "schedule"],
+        ))
+
     @router.get("/dagster/jobs/{job_key}", response_model=OpsEnvelope[OpsJobDetail], responses=READ_ERRORS)
     async def job(request: Request, job_key: str, _caller: Principal = Depends(principal)):
         name = rest.job_name(job_key)
@@ -591,9 +614,13 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                 continue
             result.append(OpsLogLine(at=timestamp(row.get("timestamp"), milliseconds=True), level=level,
                                      step_key=row.get("stepKey"), event_type=row.get("eventType"),
+                                     event_kind=row.get("__typename"),
+                                     diagnostics=event_diagnostics(row),
                                      message=scrub(str(row.get("message") or ""))[:2048]))
-        next_key = node.get("cursor")
-        token = rest.reads.cursor.encode(kind="ops.events", fingerprint=fp, key=next_key) if node.get("hasMore") and next_key else None
+        next_key = node.get("cursor") if node.get("hasMore") else None
+        if node.get("hasMore") and (not isinstance(next_key, str) or not next_key or next_key == after):
+            raise DagsterUnavailable("RUN_EVENTS_CURSOR_UNAVAILABLE")
+        token = rest.reads.cursor.encode(kind="ops.events", fingerprint=fp, key=next_key) if next_key else None
         return result, token
 
     @router.get("/dagster/runs/{run_id}/events", response_model=OpsEnvelope[OpsRunEvents], responses=READ_ERRORS)

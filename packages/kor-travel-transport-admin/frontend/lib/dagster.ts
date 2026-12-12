@@ -1,6 +1,9 @@
-import type { DagsterOperationRequest } from "./dagster-scope";
+import type { OpsScheduleItem } from "@kor-travel/ui/ops";
 
-export type DagsterRun ={ runId: string; status: string; jobName: string; startTime: number | null; endTime: number | null; tags?: { key: string; value: string }[]; errorMessage?: string | null };
+import { describeCollectionEvent, type CollectionEvent } from "./dagster-failure-diagnostics";
+import { query, readOps, type Envelope } from "./ops-console-client";
+
+export type DagsterRun ={ runId: string; status: string; jobName: string; startTime: number | null; endTime: number | null; tags?: { key: string; value: string }[]; jobKey?: string; maxRuntimeMs?: number | null; collectionOutcome?: "partial" | "deferred" | null; fieldCompleteness?: "degraded" | null };
 export type DagsterSchedule = { name: string; cronSchedule: string; pipelineName: string; scheduleState: { status: string } };
 export type DagsterOverview = { runs: DagsterRun[]; activeRuns?: DagsterRun[]; schedules: DagsterSchedule[]; checkedAt?: string; warning?: string };
 export const JOB_LABELS: Record<string, string> = { realtime_collection_job: "실시간 수집 (공항 주차·고속도로)", fuel_collection_job: "주유소·유가", rail_reference_collection_job: "철도·도시철도 기준정보", maritime_reference_collection_job: "여객항구 기준정보", ferry_timetable_collection_job: "여객선 10일 시간표", bus_reference_collection_job: "고속·시외버스 터미널" };
@@ -12,25 +15,14 @@ export function statusLabel(value: string): string {
 }
 JOB_LABELS.general_rail_timetable_collection_job = "일반철도 예정 시간표";
 JOB_LABELS.kric_timetable_collection_job = "도시철도 예정 시간표";
-JOB_LABELS.general_rail_timetable_collection_job = "일반철도 예정 시간표";
 JOB_LABELS.place_location_collection_job = "시설 좌표 보강 (VWorld)";
 JOB_LABELS.kakao_place_location_collection_job = "시설 좌표 보강 (Kakao)";
 JOB_LABELS.rest_area_reference_collection_job = "휴게소 기준정보";
 JOB_LABELS.rest_area_fuel_price_collection_job = "휴게소 유가";
 JOB_LABELS.rest_area_food_collection_job = "휴게소 먹거리";
 JOB_LABELS.vadahub_reference_collection_job = "배편 항로·시설 기준자료";
-/** 코드에서 없어진 job → 그 일을 이어받은 job. 옛 실행 이력의 라벨과 재시도 안내에 쓴다(2026-12-11 5분 수집 통합). */
-export const RETIRED_JOBS: Record<string, string> = { airport_collection_job: "realtime_collection_job", highway_collection_job: "realtime_collection_job" };
 JOB_LABELS.airport_collection_job = "공항 주차·요금 (옛 작업)";
 JOB_LABELS.highway_collection_job = "고속도로 소통·돌발 (옛 작업)";
-/** 지금 코드에 없는 job의 실행을 재시도하려 할 때의 안내. */
-export function retiredJobMessage(job: string): string {
-  const next = RETIRED_JOBS[job];
-  const label = JOB_LABELS[job] ?? job;
-  return next
-    ? `${label}은 ${JOB_LABELS[next] ?? next}에 합쳐져 더 이상 없습니다. 작업 목록에서 ${JOB_LABELS[next] ?? next}을 새로 실행하세요.`
-    : `${label}은 지금 코드에 없는 작업이라 다시 실행할 수 없습니다. 작업 목록에서 새로 실행하세요.`;
-}
 export function jobBudgetSeconds(job: string) { return ["ferry_timetable_collection_job", "kric_timetable_collection_job"].includes(job) ? 4 * 3600 : job === "fuel_collection_job" ? 2 * 3600 + 600 : job.includes("reference") ? 3600 : 600; }
 export function scheduleDescription(cron: string) {
   const [minute, hour, day, month, weekday] = cron.split(" ");
@@ -40,53 +32,83 @@ export function scheduleDescription(cron: string) {
   if (/^\d+$/.test(minute ?? "") && /^\d+(,\d+)*$/.test(hour ?? "")) return `매일 ${hour.split(",").map((value) => `${value.padStart(2, "0")}:${minute.padStart(2, "0")}`).join(" · ")}`;
   return "개별 실행 규칙 (상세 확인)";
 }
-export function runStalled(run: DagsterRun, now = Date.now()) { return run.status === "STARTED" && run.startTime != null && now / 1000 - run.startTime >= (Number(run.tags?.find(tag => tag.key === "dagster/max_runtime")?.value) || jobBudgetSeconds(run.jobName)); }
-export async function getDagsterOverview(signal?: AbortSignal): Promise<DagsterOverview> {
-  signal?.throwIfAborted();
-  // 공용 Dagster webserver다 — query 본문과 이 location의 범위는 proxy가 채운다(lib/dagster-scope.ts).
-  const request: DagsterOperationRequest = { operationName: "TransportDagsterOverview" };
-  const response = await fetch("/api/dagster/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request), cache: "no-store", signal });
-  if (!response.ok) throw new Error("Dagster 연결에 실패했습니다. 다시 조회해 주세요.");
-  const payload = await response.json() as { errors?: unknown[]; data?: { repositoryOrError: { __typename: string; schedules?: DagsterSchedule[] }; runsOrError: { __typename: string; results?: DagsterRun[] }; activeRuns?: { __typename: string; results?: DagsterRun[] } } };
-  if (payload.errors?.length || payload.data?.repositoryOrError?.__typename !== "Repository" || payload.data?.runsOrError?.__typename !== "Runs" || payload.data?.activeRuns?.__typename !== "Runs") throw new Error("Dagster 작업 목록을 확인하지 못했습니다.");
-  signal?.throwIfAborted();
-  return { warning: (payload.data.activeRuns.results?.length ?? 0) >= 1000 ? "진행 중 실행이 조회 상한 1000건에 도달했습니다. Dagster UI에서 전체 목록을 확인하세요." : undefined, checkedAt: new Date().toISOString(), schedules: payload.data.repositoryOrError.schedules ?? [], runs: payload.data.runsOrError.results ?? [], activeRuns: payload.data.activeRuns.results ?? [] };
+export function runStalled(run: DagsterRun, now = Date.now()) {
+  const legacyBudget = Number(run.tags?.find(tag => tag.key === "dagster/max_runtime")?.value);
+  const budget = run.maxRuntimeMs ?? ((legacyBudget || jobBudgetSeconds(run.jobName)) * 1000);
+  return run.status === "STARTED" && run.startTime != null && now - run.startTime * 1000 >= budget;
 }
 
+type ConsoleRun = {
+  run_id: string; job_key: string; status: string; started_at: string | null; ended_at: string | null;
+  max_runtime_ms: number | null; collection_outcome: DagsterRun["collectionOutcome"];
+  field_completeness: DagsterRun["fieldCompleteness"];
+};
+type ConsoleDiagnostics = {
+  recent_runs: ConsoleRun[];
+  active_runs: ConsoleRun[];
+  active_limit_reached: boolean;
+  schedules: (Pick<OpsScheduleItem, "name" | "job_key" | "cron"> & { status: string })[];
+};
+const seconds = (at: string | null) => at && Number.isFinite(Date.parse(at)) ? Date.parse(at) / 1000 : null;
+const jobName = (jobKey: string) => jobKey.slice(jobKey.indexOf(":") + 1);
+
+function asRun(row: ConsoleRun): DagsterRun {
+  return {
+    runId: row.run_id, jobKey: row.job_key, jobName: jobName(row.job_key), status: row.status,
+    startTime: seconds(row.started_at), endTime: seconds(row.ended_at), maxRuntimeMs: row.max_runtime_ms,
+    collectionOutcome: row.collection_outcome, fieldCompleteness: row.field_completeness,
+  };
+}
+
+export async function getDagsterOverview(signal?: AbortSignal): Promise<DagsterOverview> {
+  signal?.throwIfAborted();
+  const { data, meta } = await readOps<ConsoleDiagnostics>("dagster/diagnostics", signal);
+  signal?.throwIfAborted();
+  if (!Array.isArray(data?.recent_runs) || !Array.isArray(data.active_runs) || !Array.isArray(data.schedules)) {
+    throw new Error("Dagster 작업 목록을 확인하지 못했습니다.");
+  }
+  return {
+    runs: data.recent_runs.map(asRun), activeRuns: data.active_runs.map(asRun),
+    checkedAt: meta.generated_at ?? undefined,
+    schedules: data.schedules.map(row => ({
+      name: row.name, pipelineName: row.job_key ? jobName(row.job_key) : row.name,
+      cronSchedule: row.cron ?? "", scheduleState: { status: row.status },
+    })),
+    warning: data.active_limit_reached ? "진행 중 실행이 조회 상한 1000건에 도달했습니다. 전체 목록은 Dagster에서 확인하세요." : undefined,
+  };
+}
 
 export type DagsterRunFailureDetail = { message: string | null; complete: boolean };
-type RunEvent = { __typename: string; message?: string; diagnostic?: boolean };
 
 export async function getRunFailure(runId: string, signal?: AbortSignal): Promise<DagsterRunFailureDetail> {
   signal?.throwIfAborted();
   const deadline = performance.now() + 15_000;
   const timeout = AbortSignal.timeout(15_000);
-  const boundedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const checked = () => {
+    bounded.throwIfAborted();
+    if (performance.now() >= deadline) throw new Error("실패 원인 조회 시간이 초과됐습니다.");
+  };
   let cursor: string | null = null;
-  let lastStepMessage: string | null = null;
-  let lastStepDiagnostic = false;
-  const message = (event: RunEvent) => String(event.message ?? "실패 원인을 Dagster에서 확인하세요.").slice(0, 2000);
-  // 사용자가 선택한 실행 하나만 순차 조회한다. 한 page와 마지막 요약만 보존한다.
+  const seen = new Set<string>();
+  let step: string | null = null;
+  let run: string | null = null;
   for (let page = 0; page < 20; page++) {
-    boundedSignal.throwIfAborted();
-    if (performance.now() >= deadline) throw new Error("실패 원인 조회 시간이 초과됐습니다.");
-    const request: DagsterOperationRequest = { operationName: "TransportDagsterRunFailure", variables: { runId, cursor } };
-    const response = await fetch("/api/dagster/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request), cache: "no-store", signal: boundedSignal });
-    if (!response.ok) throw new Error("실패 원인을 조회하지 못했습니다. 다시 조회해 주세요.");
-    const payload = await response.json();
-    boundedSignal.throwIfAborted();
-    if (performance.now() >= deadline) throw new Error("실패 원인 조회 시간이 초과됐습니다.");
-    if (payload.errors?.length || payload.data?.runsOrError?.__typename !== "Runs") throw new Error("실행 로그를 읽지 못했습니다.");
-    const connection = payload.data.runsOrError.results?.[0]?.eventConnection;
-    if (!connection || !Array.isArray(connection.events)) throw new Error("선택한 실행의 로그를 찾지 못했습니다.");
-    const events = connection.events as RunEvent[];
-    const stepFailure = events.filter(event => event.__typename === "ExecutionStepFailureEvent").at(-1);
-    if (stepFailure) { lastStepMessage = message(stepFailure); lastStepDiagnostic = stepFailure.diagnostic === true; }
-    const runFailure = events.find(event => event.__typename === "RunFailureEvent");
-    if (runFailure) return { message: lastStepDiagnostic ? lastStepMessage : message(runFailure), complete: true };
-    if (!connection.hasMore) return { message: lastStepMessage, complete: true };
-    if (!connection.cursor || connection.cursor === cursor) throw new Error("실행 로그의 다음 페이지를 확인하지 못했습니다.");
-    cursor = connection.cursor;
+    checked();
+    const response: Envelope<{ items: CollectionEvent[] }> = await readOps(
+      `dagster/runs/${encodeURIComponent(runId)}/events${query({ cursor, errors_only: true, page_size: 200 })}`, bounded);
+    checked();
+    const { data, meta } = response;
+    if (!Array.isArray(data?.items) || !meta.page) throw new Error("실행 로그를 읽지 못했습니다.");
+    for (const event of data.items) {
+      if (event.event_kind === "ExecutionStepFailureEvent") step = describeCollectionEvent(event);
+      if (event.event_kind === "RunFailureEvent") run = describeCollectionEvent(event);
+    }
+    const next: string | null | undefined = meta.page.next_cursor;
+    if (run || !next) return { message: step ?? run, complete: true };
+    if (seen.has(next)) throw new Error("실행 로그의 다음 페이지를 확인하지 못했습니다.");
+    seen.add(next);
+    cursor = next;
   }
-  return { message: lastStepMessage, complete: false };
+  return { message: step, complete: false };
 }

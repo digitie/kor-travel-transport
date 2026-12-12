@@ -85,7 +85,20 @@ query KtOpsTransportRunEvents($filter: RunsFilter!, $cursor: String, $limit: Int
     ... on Runs { results {
       runId repositoryOrigin { repositoryLocationName repositoryName }
       eventConnection(afterCursor: $cursor, limit: $limit) {
-        cursor hasMore events { __typename ... on MessageEvent { message timestamp level stepKey eventType } }
+        cursor hasMore events {
+          __typename
+          ... on MessageEvent { message timestamp level stepKey eventType }
+          ... on ExecutionStepFailureEvent { failureMetadata { metadataEntries {
+            label ... on TextMetadataEntry { text } ... on IntMetadataEntry { intValue }
+            ... on FloatMetadataEntry { floatValue } ... on BoolMetadataEntry { boolValue }
+            ... on JsonMetadataEntry { jsonString }
+          } } }
+          ... on DisplayableEvent { metadataEntries {
+            label ... on TextMetadataEntry { text } ... on IntMetadataEntry { intValue }
+            ... on FloatMetadataEntry { floatValue } ... on BoolMetadataEntry { boolValue }
+            ... on JsonMetadataEntry { jsonString }
+          } }
+        }
       }
     } }
   }

@@ -67,6 +67,20 @@ describe("Ops BFF", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("binds home and collection diagnostics to the authenticated read allowlist", async () => {
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: { recent_runs: [] } }));
+    vi.stubGlobal("fetch", upstream);
+    const path = "dagster/diagnostics";
+    const anonymous = new NextRequest(`${origin}/api/ops/${path}`);
+    expect((await GET(anonymous, context(path))).status).toBe(401);
+    expect((await GET(await adminRequest(`${path}?location=foreign`), context(path))).status).toBe(422);
+    expect((await POST(await adminRequest(path, { method: "POST" }), context(path))).status).toBe(404);
+    expect((await GET(await adminRequest(path), context(path))).status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(String(upstream.mock.calls[0][0])).toBe("http://127.0.0.1:12302/v1/ops/dagster/diagnostics");
+    expect(upstream.mock.calls[0][1].headers.get("x-transport-admin-token")).toBe(token);
+  });
+
   it("requires first-party JSON actions and forwards idempotency and replay", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}", {
       status: 202, headers: { "content-type": "application/json", "idempotency-replayed": "true", "retry-after": "2" },

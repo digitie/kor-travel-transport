@@ -5,7 +5,7 @@ import type {
 } from "@kor-travel/ui/ops";
 
 type Run = Omit<OpsRunListItem, "status" | "signature" | "trigger"> & {
-  status: string; trigger_kind: string | null; trigger_name: string | null;
+  status: string; trigger_kind: string | null; trigger_name: string | null; max_runtime_ms?: number | null;
 };
 type Job = Omit<OpsCatalogJob, "last_runs"> & { last_runs: Run[]; allowed_actions: OpsAllowedAction[] };
 const runStatuses = new Set<string>(["QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING", "SUCCESS", "FAILURE", "CANCELED"]);
@@ -78,7 +78,7 @@ export function runDetail(data: TransportRun): OpsRunDetail | null {
     ...data, event_cursor: null, stall: null,
     run: {
       ...run, status: run.status, trigger: trigger(run), elapsed_ms: run.duration_ms, tags: data.tags,
-      parent_run_id: data.parent_run_id, created_at: null, attempt: null, max_runtime_ms: null,
+      parent_run_id: data.parent_run_id, created_at: null, attempt: null, max_runtime_ms: run.max_runtime_ms ?? null,
       process: null, root_run_id: null,
     },
     steps: data.steps.flatMap(step => stepStatus[step.status] ? [{

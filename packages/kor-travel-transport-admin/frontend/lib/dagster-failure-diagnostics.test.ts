@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failureDiagnostic, gridFailureCounts, sanitizeDagsterOverview, sanitizeFailureResponse, trafficRepairTime, trafficStatisticsNotes } from "./dagster-failure-diagnostics";
+import { failureDiagnostic, gridFailureCounts, describeCollectionEvent, trafficRepairTime, trafficStatisticsNotes } from "./dagster-failure-diagnostics";
 
 const event = {
   __typename: "ExecutionStepFailureEvent", stepKey: "kma_regional_alert_events_sync", message: "step failed",
@@ -59,20 +59,17 @@ describe("수집 실패 상세의 서버 정제", () => {
   });
   it("URL·키·SQL·HTML·임의 metadata를 응답에 그대로 전달하지 않는다", () => {
     const secret = "fixture-unlabelled-private-key";
-    const result = sanitizeFailureResponse({ errors: undefined, data: { runsOrError: { __typename: "Runs", results: [{ eventConnection: {
-      cursor: "cursor", hasMore: false, events: [{ ...event,
-        message: `<script>${secret}</script> https://example.invalid/?key=${secret} SELECT * FROM private_table`,
-        error: { className: secret, message: secret, stack: [secret], cause: { message: `ALERT_PAGE_METADATA ${secret}` } },
-        failureMetadata: { metadataEntries: [
-          { label: "raw_payload", text: secret }, { label: "stage", text: secret },
-          { label: "metadata_field", text: secret }, { label: "requested_page", intValue: -1 },
-          { label: "page_size", floatValue: Infinity }, { label: "total_count", intValue: 1_000_000_001 },
-        ] },
-      }] } }] } } });
+    const result = describeCollectionEvent({ event_kind: "ExecutionStepFailureEvent",
+      message: `ALERT_PAGE_METADATA <script>${secret}</script> https://example.invalid/?key=${secret} SELECT * FROM private_table`,
+      diagnostics: [
+        { label: "raw_payload", text: secret }, { label: "stage", text: secret },
+        { label: "metadata_field", text: secret }, { label: "requested_page", intValue: -1 },
+        { label: "page_size", floatValue: Infinity }, { label: "total_count", intValue: 1_000_000_001 },
+      ],
+    });
     const serialized = JSON.stringify(result);
     for (const value of [secret, "https://", "<script>", "SELECT", "raw_payload", '"stack"', '"error"']) expect(serialized).not.toContain(value);
     expect(serialized).toContain("ALERT_PAGE_METADATA");
-    expect(serialized).toContain('"diagnostic":true');
     expect(serialized).not.toContain("요청 페이지");
   });
   it.each([
@@ -92,10 +89,7 @@ describe("수집 실패 상세의 서버 정제", () => {
     expect(result).not.toContain("unknown-secret");
     expect(result).not.toContain("function");
   });
-  it("잘못된 이벤트 연결을 빈 정상 결과로 꾸미지 않는다", () => {
-    expect(sanitizeFailureResponse({ data: { runsOrError: { __typename: "Runs", results: [{}] } } })).toHaveProperty("errors");
-    expect(sanitizeFailureResponse({ errors: [{ message: "provider private-key" }] })).toEqual({ errors: [{ message: "실행 오류 상세를 읽지 못했습니다." }] });
-  });
+
 });
 
 it("배편 파일 규격 실패의 원천과 보존·건수를 표시한다", () => {
@@ -130,16 +124,6 @@ describe("한도·부분 완료 복구 정책",()=>{
   expect(text).not.toContain("준비 실패 종류");expect(text).not.toContain("private-canary");
  });
 });
-
-it("개요에서 임의 태그·원문 오류를 숨기고 경고와 실행 예산만 유지한다",()=>{
- const result=sanitizeDagsterOverview({data:{repositoryOrError:{__typename:"PythonError",message:"private-canary"},runsOrError:{__typename:"Runs",results:[{runId:"fixture",status:"SUCCESS",jobName:"fixture_job",tags:[{key:"private",value:"private-canary"},{key:"kortravel/collection-outcome",value:"partial"},{key:"dagster/max_runtime",value:"3600"}]}]}}});
- expect(JSON.stringify(result)).not.toContain("private-canary");expect(JSON.stringify(result)).toContain("partial");expect(JSON.stringify(result)).toContain("3600");
-});
- it("채움률 저하 태그는 degraded 값만 남긴다",()=>{
- const run=(value:string)=>sanitizeDagsterOverview({data:{repositoryOrError:{__typename:"PythonError",message:"x"},runsOrError:{__typename:"Runs",results:[{runId:"fixture",status:"SUCCESS",jobName:"fixture_job",tags:[{key:"kortravel/field-completeness",value}]}]}}});
- expect(JSON.stringify(run("degraded"))).toContain("kortravel/field-completeness");expect(JSON.stringify(run("private-canary"))).not.toContain("private-canary");
-});
-
 
 describe("격자 실패 JSON의 고정 진단",()=>{
  it("허용 원인별 건수와 전체 격자 실패 코드를 표시한다",()=>{
