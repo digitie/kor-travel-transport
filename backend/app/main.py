@@ -51,6 +51,7 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
+from app.core import ops_console
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
@@ -58,7 +59,8 @@ from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, pr
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
-from app.db.session import create_engine_and_session_factory, init_database
+from app.db.ops_console_restore import reset_restored_ledger
+from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
 from app.general_rail_routes import build_general_rail_router
 from app.ferry_reference_routes import build_ferry_reference_router
@@ -462,6 +464,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # 운영 콘솔 관측 기록(요청·호출·로그)을 가장 먼저 열고 가장 나중에 닫는다 — 기동·종료 중 경고도 남는다.
+        async with ops_console.api_lifespan(resolved_settings), _app_lifespan(app):
+            yield
+
+    @asynccontextmanager
+    async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database(engine)
         app.state.engine = engine
         app.state.session_factory = session_factory
@@ -655,7 +663,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def problem_json_internal_exception_handler(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        # 예외 원문에는 SQL·DB 접속정보·인증키가 포함될 수 있으므로 응답에 사용하지 않는다.
+        # uvicorn의 traceback은 요청 context 밖에서 기록된다. 운영 로그에는 여기서
+        # 요청 ID와 예외 형식을 연결한다. 원문은 SQL·DB 접속정보·인증키를 포함할 수 있다.
+        if ops_console.active():
+            logger.error("처리되지 않은 요청 오류 (%s)", type(exc).__qualname__)
         return JSONResponse(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             content={
@@ -725,6 +736,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.add_middleware(ReadTimingMiddleware, slow_threshold_ms=resolved_settings.slow_request_threshold_ms,
                        slow_export_threshold_ms=resolved_settings.slow_export_threshold_ms)
+    # 마지막에 단다: 요청 로그는 사용자 미들웨어 중 가장 바깥, 요청 ID는 ServerErrorMiddleware보다 바깥(운영 콘솔 §9.1).
+    ops_console.install_request_middleware(app, resolved_settings)
 
     def custom_openapi() -> dict:
         """Keep the committed schema aligned with the RFC 7807 error handlers."""
@@ -3351,7 +3364,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     resolved_settings.database_url,
                     uploaded.filename,
                     resolved_settings.backup_command_timeout_seconds,
+                    expected_revision=ALEMBIC_HEAD,
                 )
+                await reset_restored_ledger(engine)
                 # 복원된 DB는 다른 세대다. 통계 부분 집계를 버린다(유가 세대 키가 우연히 같을 수 있다).
                 request.app.state.transport_statistics_partials = TransportStatisticsPartials()
                 request.app.state.transport_statistics_cache.clear()

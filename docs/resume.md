@@ -1,3 +1,10 @@
+## 2026-12-12 공용 운영 콘솔 채택 PR①(OPS-CONSOLE-ADOPT, 진행 중)
+
+`claude/ops-console-ledger`: Common py dev8 `[ops]` 핀, migration `0064_ops_console`(원장·저장 표, 얼린 DDL), 요청 ID·요청 로그·system 로그·
+호출 로그(httpx 기본 transport 훅)·보존 loop. 다음: PR② `{ops}/live`·ticket·capabilities·Dagster 브리지·실패 서명·Telegram, PR③ `{ops}` REST·동작,
+PR④ 관리 UI(공용 화면·Next `/api/dagster/*` 삭제, Common ui 릴리스 뒤). 근거는 [journal 2026-12-12](journal.md).
+호출 로그는 본문 수신 시간과 부분 읽기 실패를 기록하며, 요청 로그와 500 운영 로그는 같은 요청 ID를 쓴다.
+
 ## 2026-12-12 Common py 0.1.0.dev8·UI 0.2.10 핀
 
 `claude/common-ui-0.2.10-dev8`: guard·정책 checkout ref를 Common #119 릴리스 기록 `02d08af`로, 두 frontend의 vendored UI 0.2.10·Tokens 0.1.11, backend 핀을 py 0.1.0.dev8(`060ee844`)로 옮겼다. 화면 코드 변경 없음. 배포는 frontend·admin-web·backend 이미지 재빌드(다음 정기 배포에 함께). [journal 2026-12-12](journal.md).
