@@ -192,10 +192,14 @@ def test_declared_curl_probe_bounds_a_stalled_response_to_four_seconds():
         thread.join(timeout=2)
 
 
-def test_cs_guard_reaper_and_deadlines_are_byte_preserved():
+def test_code_server_probe_no_longer_spawns_python_per_check():
+    """H1: 옛 inline probe(anchor)는 Common heartbeat로 옮겨 갔다 — 이 파일에 Python probe 원문이 남지 않는다."""
     text = (ROOT / "docker-compose.shared.yml").read_text()
-    anchor = text[text.index("x-dagster-code-server-probe:"):text.index("\n\nservices:")]
-    assert hashlib.sha256(anchor.encode()).hexdigest() == "c615b49dd1b3eb6452a8d42f8a87927ab7db057cc7c16d27ecb9226514778b41"
+    assert "x-dagster-code-server-probe" not in text
+    hc = _services("docker-compose.shared.yml")["dagster-code-server"]["healthcheck"]
+    assert hc["test"] == ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]
 
 
 def test_local_live_fixture_intervals_are_not_operational_policy():

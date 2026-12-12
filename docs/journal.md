@@ -1,3 +1,27 @@
+## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
+
+- kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `backend/uv.lock` 재생성.
+
+## 2026-12-12 — Dagster code server healthcheck을 heartbeat 파일로(H1 2단계, `claude/h1-code-server-heartbeat`)
+
+**원인**: code server healthcheck(odroid 90초)이 점검마다 `python -I -c <약 4.5KB inline probe>`를 띄워 grpc를 import했다(로컬 x86
+`import grpc`만 81.5 ms CPU, n150 Map 같은 probe 1회 0.49초). 부하 때 이 probe 자체가 timeout이 된다.
+
+**변경**: Common `kortravelcommon.heartbeat` 래퍼(py 0.1.0.dev6 후보, Common #111)가 **같은 프로세스에서** `dagster code-server start`를
+실행한다(`python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat --probe kortravelcommon.dagster_heartbeat:code_server_probe
+-- dagster code-server start ...`). 래퍼 스레드가 30초마다 옛 probe와 같은 판정(proxy `Check` → 자식 `ListRepositories`, load error 90초·
+닿지 못함 90초·시간 초과 5분/30분, run worker 대기·2시간 천장, PID 1 SIGTERM, 첫 healthy 뒤 고아 run 정리)을 하고 성공할 때만 파일을
+갱신한다. healthcheck은 처음 `find ... -exec false {} +`였고 아래 바깥 escalation 단락의 `-exec python -I -m kortravelcommon.heartbeat check ...`로 바꿨다. 상태는 `/tmp` 파일이 아니라
+프로세스 메모리다. `x-dagster-code-server-probe` anchor(base·override)를 지웠고 `verify-transport-override.py`는 래퍼·find argv를 대조한다.
+주기·timeout·retries·start_period는 그대로. Common 핀은 py-v0.1.0.dev6(`cda3c1a`, #111 병합 커밋) — **병합 전에 #111 병합 커밋으로 다시 핀한다.**
+
+**바깥 escalation**(적대 리뷰 P1): GIL을 쥔 채 정지하면 래퍼 스레드도 멈춰 PID 1을 끝내지 못한다. healthcheck은 파일이 2분 넘게 낡았을 때만
+`python -I -m kortravelcommon.heartbeat check ...`(별도 프로세스)를 띄우고, 10분(첫 healthy 전 30분, run worker가 있으면 2시간) 넘게 낡았으면
+writer를 SIGKILL해 init이 끝나고 restart가 다시 띄운다. 신선할 때는 find만 돈다.
+
+**정지 판정**: 래퍼 스레드는 serving 경로(자기 gRPC 포트)를 4초 예산으로 한 바퀴 돌아야 갱신한다 — 프로세스가 멈추거나(SIGSTOP 실측)
+gRPC worker가 막히면 파일이 낡는다. 프로세스가 죽으면 쓸 주체가 없다.
+
 ## 2026-12-12 — HTTP healthcheck을 curl exec로(H1 1단계, `claude/h1-http-probes`)
 
 **참고**(H1 리뷰): 1 MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — Debian bookworm curl 7.88은 chunked 본문에 --max-filesize를 적용하지 않아 그때 상한은 --max-time뿐이다.

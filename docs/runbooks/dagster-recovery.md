@@ -64,7 +64,8 @@ metadata 장애는 회수 사유가 아니다. legacy NULL owner 행은 자동 �
 - **이 경보가 다루지 못하는 것**: code-server gRPC 자체가 멈추면(2026-09-27 11:53Z~19:51Z 정지)
   sensor 평가도 같은 프로세스에서 하므로 경보할 주체가 없다. 그 경우는 code-server healthcheck
   probe가 연속 timeout 300초(실행 중인 run worker가 있으면 7200초) 뒤 PID 1을 종료해 재시작시키는 것이 회복 경로다
-  (`docker-compose.shared.yml`·`transport.override.yml`의 `x-dagster-code-server-probe`).
+  (2026-12-12 H1부터 code-server 프로세스 안 heartbeat 루프 — Common `kortravelcommon.dagster_heartbeat`. 판정은 옛
+  `x-dagster-code-server-probe`와 같고, Docker healthcheck은 `/tmp/kt-heartbeat` 신선도만 본다).
   재시작 뒤 수집이 돌아오지 않으면 이 sensor가 20분+900초 뒤 경보한다.
 
 ## 유가 시도 소실 기록과 유가 신선도 경보 (2026-11-24 감사 G1-F5·G1-F6)
