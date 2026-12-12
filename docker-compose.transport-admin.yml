@@ -11,7 +11,7 @@ services:
   transport-api-gateway:
     # 상주 peak와 worker 여유를 둔 초기 한도; 실제 Opinet 수용은 별도 기록한다.
     mem_limit: 64m
-    memswap_limit: 64m
+    memswap_limit: 65m
     image: nginx:1.27-alpine
     restart: unless-stopped
     network_mode: host
@@ -31,7 +31,7 @@ services:
   transport-admin-web:
     # 상주 peak와 worker 여유를 둔 초기 한도; 실제 Opinet 수용은 별도 기록한다.
     mem_limit: 512m
-    memswap_limit: 512m
+    memswap_limit: 513m
     build:
       context: .
       dockerfile: packages/kor-travel-transport-admin/frontend/Dockerfile

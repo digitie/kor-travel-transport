@@ -71,6 +71,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
+- [ ] **MEMSWAP-HOST-SYNC / P1 / 배포 담당** — `claude/memswap-plus-1m` 병합 뒤: odroid 앱 폴더 `docker-compose.shared.yml`(아직 `==`)과
+  `docker-compose.transport-admin.yml`(11-08에 메모리 줄을 지운 사본)을 main으로 맞추고 Manager 경로로 admin 그룹(`transport-admin-web`·
+  `transport-api-gateway`)을 재생성해 Memory 513m/65m·MemorySwap +1MiB를 확인. core·fuel은 다음 재생성 때 `docker inspect`로 swap = mem + 1MiB 확인.
+  [journal](journal.md) 2026-12-12 memswap.
+
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의
   snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
   남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.

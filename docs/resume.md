@@ -1,3 +1,9 @@
+## 2026-12-12 memswap = mem + 1m(`claude/memswap-plus-1m`)
+
+compose 세 파일의 `memswap_limit`을 `mem_limit + 1m`으로(systemd cgroup driver에서 `==`은 swap 무제한으로 풀린다 — Manager PR #690). 계약 시험·ADR-014
+결정 11 정정. odroid admin web·gateway는 호스트 admin compose가 메모리 줄을 지운 사본이라 한도가 없다(journal 2026-12-12) — 다음 한 작업: PR 병합 →
+호스트 compose 동기·admin 그룹 재생성(tasks MEMSWAP-HOST-SYNC).
+
 ## 2026-12-12 code server healthcheck heartbeat(H1 2단계)
 
 `claude/h1-code-server-heartbeat`: code server healthcheck이 점검마다 Python+grpc를 띄우던 것을 Common heartbeat 래퍼(같은 프로세스) +
