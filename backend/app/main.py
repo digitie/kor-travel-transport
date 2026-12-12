@@ -60,7 +60,7 @@ from app.services.place_map_reads import current_rest_area_conditions, place_que
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
-from app.db.session import create_engine_and_session_factory, init_database
+from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
 from app.general_rail_routes import build_general_rail_router
 from app.ferry_reference_routes import build_ferry_reference_router
@@ -3374,6 +3374,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     resolved_settings.database_url,
                     uploaded.filename,
                     resolved_settings.backup_command_timeout_seconds,
+                    expected_revision=ALEMBIC_HEAD,
                 )
                 # 복원된 DB는 다른 세대다. 통계 부분 집계를 버린다(유가 세대 키가 우연히 같을 수 있다).
                 request.app.state.transport_statistics_partials = TransportStatisticsPartials()

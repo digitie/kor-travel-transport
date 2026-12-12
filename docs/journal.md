@@ -39,7 +39,7 @@ kor-travel-common 운영 콘솔(설계 `docs/architecture/ops-console.md` §5.7�
 - `OPS_LOG_LEVEL=INFO`는 logger가 이미 만든 INFO 레코드에 적용된다. root logger 수준이 WARNING이면 별도 logger 설정이 필요하다.
 - **`raw_api_responses`**: 원천 응답 본문 보관으로 그대로 둔다. 호출 기록은 `run_id`(= `collection_runs.orchestrator_run_id`)와 시각으로 그 run의
   영수증을 참조한다(`raw_response_scope`·`raw_responses_for_call`, FK 없음 — 호출 로그는 손실 허용·30일).
-- 새 설정(기본값 그대로면 env 추가 없음): `OPS_TELEMETRY_ENABLED`(true)·`OPS_LOG_LEVEL`(WARNING)·`OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·
+- 새 설정: `OPS_TELEMETRY_ENABLED`(false, 검증 후 명시적으로 켬)·`OPS_LOG_LEVEL`(WARNING)·`OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·
   `OPS_PURGE_INTERVAL_SECONDS`(3600). 시험 기본 설정은 꺼 둔다(`conftest.py`).
 
 ## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
