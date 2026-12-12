@@ -1,3 +1,14 @@
+## 2026-12-12 — 공용 운영 콘솔 PR③ REST와 동작(OPS-CONSOLE-ADOPT)
+
+- 관리 BFF 인증 아래 `/v1/ops` 개요, Dagster 카탈로그·실행·로그·스케줄·센서, 실패/신선도, 호출/요청 타임라인을 추가했다.
+  공유 Dagster에는 서버가 고른 명명 operation만 보낸다. 두 저장소 식별자와 요청한 run ID를 검증한다.
+- `ActionStore`를 사용해 멱등 실행과 다섯 가지 결과를 제공한다. 다른 주체의 action ID는 숨기고, 동일 키의 다른 본문은 409다.
+  작업 실행은 파생 제출 키와 최초 상관 태그로 복구한다. 확인되지 않은 취소나 스케줄 변경은 관측만 하고 자동으로 다시 보내지 않는다.
+- 공개 API gateway는 기존대로 WebSocket 경로만 연다. Next Dagster 프록시는 관리 UI가 REST를 소비한 뒤 제거한다.
+  서비스 간 타임라인 조회·런타임 자원 표본은 아직 제공하지 않는다. 수집 run 원장 trigger는 #383 뒤 revision 순서에 맞춰 추가한다.
+- 코드 병합 순서는 #379 → #380 → #381 → #383이다. PR③은 정확한 #381 head 위의 별도 Draft이며 이번 변경에 migration은 없다.
+  UI 병합은 Common dev9와 UI 0.2.11 발행 후에 진행한다.
+
 ## 2026-12-12 — 공용 운영 콘솔 PR② 실시간 채널과 Dagster 브리지(OPS-CONSOLE-ADOPT, #381)
 
 - `/v1/ops/capabilities`와 polling은 관리 BFF 토큰으로 보호한다. 공개 gateway는 정확히 `GET /v1/ops/live`의

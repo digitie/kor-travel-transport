@@ -1,0 +1,252 @@
+"""Transport REST와 동작의 인증, 범위, 멱등·복구 계약."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from graphql import parse, validate as validate_graphql
+from kortravelcommon.dagster_webserver import create_schema
+from kortravelcommon.ops.actions import dagster_submission_key
+from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
+from kortravelcommon.ops.models import ActionRequest, ActionTarget
+from sqlalchemy import text
+
+from app.core import ops_console
+from app.core.config import Settings
+from app.core.ops_actions import OpsError, TransportActions, run_disabled, validate
+from app.core.ops_dagster import DOCUMENTS, REPOSITORY, SUBMISSION_TAG, OpsDagster
+from app.main import create_app
+
+LOCATION = "kor-travel-transport"
+TOKEN = "v" * 40
+PG_URL = os.getenv("TEST_DATABASE_URL", "")
+needs_pg = pytest.mark.skipif(not PG_URL.startswith("postgres") or os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") != "1",
+                             reason="PostgreSQL 운영 콘솔 통합 시험")
+
+
+def test_dagster_registry_matches_shared_server_schema() -> None:
+    schema = create_schema().graphql_schema
+    for name, document in DOCUMENTS.items():
+        parsed = parse(document)
+        assert parsed.definitions[0].name.value == name
+        assert validate_graphql(schema, parsed) == [], name
+
+
+def test_confirmations_and_action_specific_params() -> None:
+    run = str(uuid4())
+    body = ActionRequest(action="run.force_terminate", target=ActionTarget(kind="run", id=run),
+                         reason="필요한 운영 확인", confirm_text="wrong")
+    with pytest.raises(OpsError, match="CONFIRM_TEXT_MISMATCH"):
+        validate(body, str(uuid4()))
+    confirmed = body.model_copy(update={"confirm_text": run[:8]})
+    assert validate(confirmed, str(uuid4())).target.id == run
+    assert run_disabled(body.action, {"status": "STARTED", "hasTerminatePermission": True}) == "RUN_NOT_CANCELING"
+    assert run_disabled(body.action, {"status": "CANCELING", "hasTerminatePermission": True}) is None
+    invalid = ActionRequest(action="failure.mute", target=ActionTarget(kind="signature", id="something"),
+                            reason="필요한 운영 확인", params={"hours": True})
+    with pytest.raises(OpsError, match="BAD_PARAMS"):
+        validate(invalid, str(uuid4()))
+
+
+def settings(db_url: str) -> Settings:
+    return Settings(_env_file=None, database_url=db_url, seed_sample_data=False, enable_scheduler=False,
+                    ops_telemetry_enabled=True, ops_purge_interval_seconds=0, transport_admin_write_token=TOKEN)
+
+
+def test_rest_behind_existing_admin_boundary_and_openapi(tmp_path: Path) -> None:
+    app = create_app(settings(f"sqlite+aiosqlite:///{tmp_path / 'ops.db'}"))
+    paths = app.openapi()["paths"]
+    assert "/v1/ops/actions/{action_id}/recover" in paths
+    assert "/v1/ops/dagster/runs/{run_id}/events" in paths
+    with TestClient(app) as client:
+        assert client.get("/v1/ops/dagster/catalog").status_code == 404
+        assert client.get("/v1/ops/capabilities", headers={"X-Transport-Admin-Token": TOKEN}).json()["data"]["actions"] == []
+        response = client.get("/v1/ops/dagster/catalog", headers={"X-Transport-Admin-Token": TOKEN})
+        assert response.status_code == 404 and response.json()["code"] == "OPS_UNAVAILABLE"
+
+
+def origin(location: str = LOCATION) -> dict[str, str]:
+    return {"repositoryLocationName": location, "repositoryName": REPOSITORY}
+
+
+def admin(actor: str = "operator") -> dict[str, str]:
+    return {"X-Transport-Admin-Token": TOKEN, "X-Transport-Admin-Actor": actor}
+
+
+class FakeDagster:
+    def __init__(self) -> None:
+        self.run_id = str(uuid4())
+        self.outside = str(uuid4())
+        self.reserved = None
+        self.submissions: list[dict[str, Any]] = []
+        self.unknown_first = True
+        self.toggles = 0
+
+    def run(self, run_id: str, *, location: str = LOCATION, status: str = "SUCCESS", tags=None):
+        return {"__typename": "Run", "runId": run_id, "repositoryOrigin": origin(location),
+                "jobName": "fuel_collection_job", "status": status, "startTime": 1800000000,
+                "endTime": 1800000001, "tags": tags or [], "stepStats": []}
+
+    async def send(self, client: OpsDagster, operation: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if operation == "KtOpsTransportCatalog":
+            assert variables["selector"] == origin()
+            return {"repositoryOrError": {"__typename": "Repository", "name": REPOSITORY,
+                                         "location": {"name": LOCATION},
+                                         "jobs": [{"name": "fuel_collection_job", "hasLaunchExecutionPermission": True}],
+                                         "schedules": [{"name": "daily", "pipelineName": "fuel_collection_job",
+                                                        "defaultStatus": "STOPPED",
+                                                        "scheduleState": {"status": "DECLARED_IN_CODE", "hasStartPermission": True}}],
+                                         "sensors": [], "assetNodes": []}}
+        if operation == "KtOpsTransportRunDetail":
+            run_id = variables["runId"]
+            return {"runOrError": self.run(run_id, location="another-code-location" if run_id == self.outside else LOCATION)}
+        if operation == "KtOpsTransportRuns":
+            assert {"key": ".dagster/repository", "value": f"{REPOSITORY}@{LOCATION}"} in variables["filter"]["tags"]
+            tags = variables["filter"]["tags"]
+            if any(tag["key"] == SUBMISSION_TAG for tag in tags):
+                rows = [self.reserved] if self.reserved else []
+            elif "statuses" in variables["filter"]:
+                rows = []
+            else:
+                rows = [self.run(self.outside, location="another-code-location"), self.run(self.run_id)]
+            return {"runsOrError": {"__typename": "Runs", "results": rows}}
+        if operation == "KtOpsTransportLaunch":
+            self.submissions.append(variables)
+            if self.unknown_first:
+                self.unknown_first = False
+                raise DagsterUnavailable("test timeout")
+            self.reserved = self.run(self.run_id, status="QUEUED", tags=variables["params"]["executionMetadata"]["tags"])
+            return {"result": {"__typename": "IdempotentLaunchRunSuccess", "run": self.reserved}}
+        if operation == "KtOpsTransportStopSchedule":
+            raise AssertionError("already stopped")
+        if operation == "KtOpsTransportStartSchedule":
+            self.toggles += 1
+            return {"result": {"__typename": "UnauthorizedError"}}
+        raise AssertionError(operation)
+
+
+@pytest.mark.asyncio
+async def test_named_registry_rejects_foreign_origin(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDagster()
+    async def execute(client, name, variables):
+        return await fake.send(client, name, variables)
+    monkeypatch.setattr(OpsDagster, "execute", execute)
+    dagster = OpsDagster(LOCATION, "http://127.0.0.1:1/graphql")
+    assert await dagster.run(fake.outside) is None
+    runs, received = await dagster.runs(limit=20)
+    assert [r["runId"] for r in runs] == [fake.run_id] and received == 2
+    assert (await dagster.catalog())["name"] == REPOSITORY
+
+
+@needs_pg
+def test_action_store_replay_conflict_ownership_and_unknown_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDagster()
+    async def execute(client, name, variables):
+        return await fake.send(client, name, variables)
+    monkeypatch.setattr(OpsDagster, "execute", execute)
+    config = settings(PG_URL)
+    action = str(uuid4())
+    header = {**admin(), "Idempotency-Key": action, "X-Request-ID": str(uuid4())}
+    body = {"action": "job.launch", "target": {"kind": "job", "id": "fuel_collection_job"},
+            "reason": "수집 범위를 확인했습니다"}
+    with TestClient(create_app(config), raise_server_exceptions=True) as client:
+        assertion = client.get("/v1/ops/capabilities", headers=admin())
+        assert "job.launch" in assertion.json()["data"]["actions"]
+        first = client.post("/v1/ops/actions", headers=header, json=body)
+        assert first.status_code == 202 and first.json()["data"]["result"] == "unknown", first.text
+        url = f"/v1/ops/actions/{action}"
+        assert client.get(url, headers=admin("different")).status_code == 404
+        assert client.post("/v1/ops/actions", headers={**admin("different"), "Idempotency-Key": action},
+                           json=body).status_code == 404
+        conflict = client.post("/v1/ops/actions", headers=header, json={**body, "reason": "다른 사유를 입력했습니다"})
+        assert conflict.status_code == 409 and conflict.json()["code"] == "IDEMPOTENCY_KEY_MISMATCH"
+        assert client.post(url + "/recover", headers=admin(), json={}).status_code == 422
+        restored = client.post(url + "/recover", headers=admin(), json={"reason": body["reason"]})
+        assert restored.status_code == 202 and restored.json()["data"]["result"] == "accepted", restored.text
+        replay = client.post("/v1/ops/actions", headers=header, json=body)
+        assert replay.status_code == 202 and replay.headers["Idempotency-Replayed"] == "true"
+        assert fake.submissions[0] == fake.submissions[1]
+        assert fake.submissions[0]["requestId"] == dagster_submission_key(
+            LOCATION, restored_actor(config), action)
+        correlation = {t["key"]: t["value"] for t in fake.submissions[0]["params"]["executionMetadata"]["tags"]}
+        assert correlation["kortravel/request_id"] == header["X-Request-ID"]
+        assert correlation["kortravel/action_id"] == action
+
+        for verb, expected in (("stop", "unchanged"), ("start", "blocked")):
+            result = client.post("/v1/ops/actions", headers={**admin(), "Idempotency-Key": str(uuid4())},
+                                 json={"action": f"schedule.{verb}", "target": {"kind": "schedule", "id": "daily"}})
+            assert (result.json().get("data") or result.json())["result"] == expected, result.text
+        assert fake.toggles == 1
+        assert client.get(f"/v1/ops/dagster/runs/{fake.outside}", headers=admin()).status_code == 404
+        payload = client.get("/v1/ops/dagster/runs", headers=admin()).json()
+        assert [row["run_id"] for row in payload["data"]["items"]] == [fake.run_id]
+        assert payload["meta"]["ledger_id"]
+
+
+def restored_actor(config: Settings) -> str:
+    from app.core.ops_live import subject_for
+    return subject_for(config, "operator")
+
+
+@needs_pg
+def test_ops_receipts_logs_timeline_and_cursor_binding() -> None:
+    marker = str(uuid4())
+
+    async def seed():
+        engine = ops_console.telemetry_engine(PG_URL)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(
+                    "INSERT INTO ops_console.ops_log(log_id, at, level, logger, message, request_id) "
+                    "VALUES (:id,now(),'ERROR','tests','one',:rid), "
+                    "(:second,now(),'WARNING','tests','two',:rid)"),
+                    {"id": f"l_{marker}", "second": f"l_{marker}_2", "rid": marker})
+                await conn.execute(text(
+                    "INSERT INTO ops_console.ops_call_log "
+                    "(call_id,direction,target,method,url,status,duration_ms,started_at,ended_at,request_id) "
+                    "VALUES (:id,'outbound','ops-test','GET','https://kric.go.kr/file?x=123',NULL,3,now(),now(),:rid)"),
+                    {"id": f"c_{marker}", "rid": marker})
+        finally:
+            await engine.dispose()
+
+    asyncio.run(seed())
+    with TestClient(create_app(settings(PG_URL))) as client:
+        page = client.get("/v1/ops/logs", params={"request_id": marker, "page_size": 1}, headers=admin()).json()
+        cursor = page["meta"]["page"]["next_cursor"]
+        assert cursor
+        next_page = client.get("/v1/ops/logs", params={"request_id": marker, "page_size": 1, "cursor": cursor},
+                               headers=admin()).json()
+        assert next_page["data"]["items"][0]["log_id"] != page["data"]["items"][0]["log_id"]
+        wrong = client.get("/v1/ops/logs", params={"request_id": str(uuid4()), "cursor": cursor}, headers=admin())
+        assert wrong.status_code == 422 and wrong.json()["code"] == "CURSOR_TAMPERED"
+        detail = client.get(f"/v1/ops/calls/c_{marker}", headers=admin()).json()["data"]
+        assert detail["raw_responses"] == [] and "x=123" not in detail["url"]
+        timeline = client.get(f"/v1/ops/timeline/{marker}", headers=admin()).json()["data"]["items"]
+        assert {"log", "call"} <= {item["kind"] for item in timeline}
+
+
+@pytest.mark.asyncio
+async def test_dispatch_never_mutates_foreign_runs_and_requires_success_typename(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDagster()
+
+    async def execute(client, name, variables):
+        return await fake.send(client, name, variables)
+
+    monkeypatch.setattr(OpsDagster, "execute", execute)
+    dagster = OpsDagster(LOCATION, "http://127.0.0.1:1/graphql")
+    actions = TransportActions(None, dagster, key=b"x" * 32)
+    target = ActionTarget(kind="run", id=fake.outside)
+    with pytest.raises(OpsError, match="RUN_NOT_FOUND"):
+        await actions.dispatch(ActionRequest(action="run.cancel", target=target), "actor", str(uuid4()), None)
+    schedule = ActionTarget(kind="schedule", id="daily")
+    decision = await actions.dispatch(ActionRequest(action="schedule.stop", target=schedule), "actor", str(uuid4()), None)
+    assert decision.result == "unchanged" and fake.toggles == 0
+    decision = await actions.dispatch(ActionRequest(action="schedule.start", target=schedule), "actor", str(uuid4()), None)
+    assert (decision.result, decision.reason_code) == ("blocked", "DAGSTER_REJECTED")
+    assert fake.toggles == 1
