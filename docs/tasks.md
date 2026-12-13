@@ -71,9 +71,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
-- [ ] **RAIL-SATURDAY-HOLIDAY-VERIFY / P2 / 배포 담당** — SRCH-058(`claude/mc-rail-saturday-holiday-fallback`, 스키마 변경 없음) 배포 뒤 첫
-  토요일: service export `rail-stations/{서울역 1호선 키}/timetable`이 `status=stored`·`served_day_code=9`·`day_fallback=saturday_uses_holiday`,
-  PinVi SRCH-058 통과. 후속(PinVi): 대체일 때 "토요일은 휴일 시간표" 안내 표시. [journal](journal.md) 2026-12-12.
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의
   snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
   남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.
@@ -88,6 +85,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **COLLECTION-PARTIAL-20261124 / P1** — #263. 격리 건수 metadata·실패율 운영 수용.
 - [ ] **BUS-REF-PARTIAL-20261124 / P1** — #260. bus_reference run SUCCESS·export 준비 실행, 철도역 1096 영수증 성공. 그날 호출이 한
   대상뿐이고 실패하면 FAILURE가 맞다(ALL-FAILED-IS-FAILURE-20261124).
+- [ ] **RAIL-SATURDAY-HOLIDAY-VERIFY / P2 / 배포 담당** — SRCH-058(`claude/mc-rail-saturday-holiday-fallback`, 스키마 변경 없음) 배포 뒤 첫
+  토요일: service export `rail-stations/{서울역 1호선 키}/timetable`이 `status=stored`·`served_day_code=9`·`day_fallback=saturday_uses_holiday`,
+  PinVi SRCH-058 통과. 후속(PinVi): 대체일 때 "토요일은 휴일 시간표" 안내 표시. [journal](journal.md) 2026-12-12.
 - [ ] **DAGSTER-RUNTIME-PRIORITY-20261124 / P1** — 12-05(배포 뒤 1주)에 다시 본다. 12-01 중간: 최근 7일 `max_runtime` 종료 0건
   (공항 p95 371·최대 672초, 고속도로 p95 376·최대 705초 — 상한 1,800·1,200초), 고속도로 run 하루 약 180개(실효 주기 약 8분, 이전 약 9분).
   남은 것: 고속도로 `skipped` 수의 원천별 집계(이전 14일 498).
