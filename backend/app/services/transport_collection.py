@@ -22,7 +22,7 @@ from statistics import median
 from typing import Any, Literal, Protocol, TypedDict, TypeVar
 
 from krex import (
-    Incident, KrexClient, KrexParseError, KrexPartialParseError, KrexQuotaExceededError, TrafficFlow,
+    Incident, KrexClient, KrexParseError, KrexPartialParseError, KrexQuotaExceededError, KrexTimeoutError, TrafficFlow,
 )
 from opinet import OpinetCheckpointBusyError
 from opinet.experimental import (
@@ -890,21 +890,22 @@ class TransportCollectionService:
         try:
             if highway_due:
                 highway_fetch_started = time.monotonic()
+                fetch_limit = asyncio.timeout(2 * HIGHWAY_FETCH_TIMEOUT_SECONDS)
                 try:
-                    async with asyncio.timeout(2 * HIGHWAY_FETCH_TIMEOUT_SECONDS):
+                    async with fetch_limit:
                         highway_result = await self.provider.collect_highway(sources=highway_sources)
+                except (KrexTimeoutError, TimeoutError) as exc:
+                    # provider 전체가 먼저 실패해도 같은 재확인 절차를 쓴다. 바깥 안전 상한까지 쓴 경우는 끝낸다.
+                    highway_result = exc if fetch_limit.expired() else HighwayPayload(
+                        traffic=exc if TRAFFIC_SOURCE in highway_sources else None,
+                        incidents=exc if INCIDENT_SOURCE in highway_sources else None,
+                    )
                 except Exception as exc:
                     highway_result = exc
                 if isinstance(highway_result, HighwayPayload):
-                    # SDK가 전체 건수를 검산한 원천은 예전 JSON을 다시 읽거나 같은 API를
-                    # 재호출할 이유가 없다. 완결성 정보가 없는 legacy 응답만 재확인한다.
+                    # 최초 조회가 실패해도 재조회 결과를 마지막 승인 집합과 비교한다.
                     for source in highway_sources:
-                        # 돌발은 완결 증거가 있어도 직전 성공 건수와 비교한다(0건·급감은 상류 이상, INCIDENT-EMPTY-SET-20261124).
-                        # 소통도 완결 증거와 상관없이 직전 성공 건수와 비교한다(KREX가 0405 전체 목록을 1~3행·count 일치로
-                        # 돌려준 구간이 있었다, 2026-12-10 — 완결로 받으면 current 집합이 1행으로 줄었다).
-                        if (source not in highway_result.complete_sources
-                                or source in (INCIDENT_SOURCE, TRAFFIC_SOURCE)):
-                            highway_baselines[source] = await self._highway_success_count(session, source)
+                        highway_baselines[source] = await self._highway_success_count(session, source)
                     if TRAFFIC_SOURCE in highway_baselines and await self._traffic_shrink_releasable(session):
                         highway_released = frozenset({TRAFFIC_SOURCE})
                     if highway_baselines:
@@ -1298,13 +1299,17 @@ class TransportCollectionService:
             if isinstance(member_count, int) and member_count > 0:
                 return member_count
         incident = source == INCIDENT_SOURCE
-        latest = (select(
+        latest = select(
             RawApiResponse.id, RawApiResponse.body_text, RawApiResponse.received_at,
             RawApiResponse.request_params_json,
         ).where(
             RawApiResponse.source == source, RawApiResponse.status_code == 200,
             RawApiResponse.parse_status == "received",
-        ).order_by(RawApiResponse.id.desc()).limit(INCIDENT_SHRINK_BASELINE_SAMPLES if incident else 1).subquery())
+        )
+        if incident:
+            # 보류 영수증과 같은 순서. 다른 원천이 쌓여도 source·endpoint 인덱스에서 바로 찾는다.
+            latest = latest.where(RawApiResponse.endpoint == INCIDENT_ENDPOINT).order_by(RawApiResponse.received_at.desc())
+        latest = latest.order_by(RawApiResponse.id.desc()).limit(INCIDENT_SHRINK_BASELINE_SAMPLES if incident else 1).subquery()
         body = latest.c.body_text
         meta = latest.c.request_params_json
         if session.bind.dialect.name == "postgresql":
@@ -1327,7 +1332,7 @@ class TransportCollectionService:
                 scope = func.coalesce(func.json_extract(meta, "$.incident_guard.scope_key"), scope)
                 count = func.coalesce(func.json_extract(meta, "$.incident_guard.item_count"), count)
         rows = (await session.execute(select(scope, count, latest.c.received_at, meta)
-                                      .select_from(latest).order_by(latest.c.id.desc()))).all()
+                                      .select_from(latest).order_by(latest.c.received_at.desc(), latest.c.id.desc()))).all()
         if not rows:
             return None
 
@@ -1427,7 +1432,8 @@ class TransportCollectionService:
         # 큰 응답(0405 약 8,251행)의 일시적 전송 문제일 수 있어 빈/급감 집합처럼 한 번 다시 조회한다.
         suspicious = tuple(
             source for source in sources
-            if self._transient_parse_error(result := getattr(payload, fields[source]))
+            if isinstance(result := getattr(payload, fields[source]), (KrexTimeoutError, TimeoutError))
+            or self._transient_parse_error(result)
             or (isinstance(result, tuple) and self._highway_result_suspicious(result, baselines.get(source), source))
         )
         if not suspicious:
@@ -1448,7 +1454,7 @@ class TransportCollectionService:
             field = fields[source]
             first = getattr(payload, field)
             result = retried if isinstance(retried, Exception) else getattr(retried, field)
-            if (isinstance(result, Exception) and isinstance(first, Exception)
+            if (isinstance(result, Exception) and isinstance(first, KrexParseError)
                     and not isinstance(result, KrexQuotaExceededError)):
                 # 재조회도 실패하면 첫 파싱 오류를 근거로 남긴다(재조회의 시간 초과 등이 원인을 덮지 않게).
                 # 쿼터 초과는 호출 유예를 걸어야 하므로 그대로 둔다.

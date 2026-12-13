@@ -56,7 +56,7 @@ from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
-from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents
+from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
@@ -87,7 +87,6 @@ from app.models import (
     FuelStation,
     FerryPort,
     FerryTimetableSnapshot,
-    HighwayIncident,
     HighwayIncidentSnapshot,
     HighwayTrafficSnapshot,
     KricStationCode,
@@ -1263,30 +1262,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session: AsyncSession = Depends(get_db),
     ) -> HighwayIncidentResponse:
         cutoff = now_utc() - timedelta(days=days)
-        # 상태 이력 행. 사건의 최신 상태 행은 마지막 확인 시각을 사건 행에서 읽는다(ADR-020).
-        query = select(HighwayIncidentSnapshot, HighwayIncident.last_seen_at).outerjoin(
-            HighwayIncident,
-            # 사건 행 기본 키로 찾는다(최근 행 몇백 개만 본다) — `latest_snapshot_id`에는 인덱스가 없다.
-            (HighwayIncident.source == HighwayIncidentSnapshot.source)
-            & (HighwayIncident.identity_key == HighwayIncidentSnapshot.identity_key)
-            & (HighwayIncident.latest_snapshot_id == HighwayIncidentSnapshot.id),
-        ).where(HighwayIncidentSnapshot.observed_at >= cutoff)
-        if route_no:
-            query = query.where(HighwayIncidentSnapshot.route_no == route_no.strip())
-        query = query.order_by(
-            HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()
-        ).limit(limit)
+        route_no = route_no.strip() if route_no else None
+        query = incident_history(since=cutoff, route_no=route_no, limit=limit)
         rows = (await session.execute(query)).all()
         return HighwayIncidentResponse(
             generated_at=now_utc(),
             days=days,
-            route_no=route_no.strip() if route_no else None,
+            route_no=route_no,
             items=[
                 HighwayIncidentItem(
                     source=row.source,
                     identity_key=row.identity_key,
                     observed_at=serialize_utc(row.observed_at),
-                    collected_at=serialize_utc(last_seen_at or row.collected_at),
+                    collected_at=serialize_utc(row.last_seen_at or row.collected_at),
                     occurred_date=row.occurred_date,
                     occurred_time=row.occurred_time,
                     incident_type=row.incident_type,
@@ -1303,7 +1291,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     congestion_length=row.congestion_length,
                     series_no=row.series_no,
                 )
-                for row, last_seen_at in rows
+                for row in rows
             ],
         )
 
