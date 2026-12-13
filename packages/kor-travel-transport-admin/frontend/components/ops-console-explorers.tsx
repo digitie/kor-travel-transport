@@ -6,12 +6,12 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   CallExplorer, LogExplorer, OpsJsonButton, OpsLiveBadge, OpsScreenFallback, OutboundCallTable,
   RequestExplorer, RequestTimeline, createOpsLogTailFeed, isValidRequestId, logTailFilter, useOpsLive,
-  type OpsCallRecord, type OpsInboundRequestRecord, type OpsLivePollData, type OpsLiveResume, type OpsLiveSubscription,
+  type OpsCallRecord, type OpsInboundRequestRecord, type OpsLiveResume, type OpsLiveSubscription,
   type OpsLogPageRequest, type OpsLogRecord, type OpsLogSnapshot, type OpsOutboundTargetStats,
   type OpsPageRequest, type OpsTimelineItem,
 } from "@kor-travel/ui/ops";
 
-import { getOpsTicket, opsHref, pageFrom, query, readOps } from "@/lib/ops-console-client";
+import { getOpsTicket, opsHref, pageFrom, pollOps, query, readOps } from "@/lib/ops-console-client";
 import { useOpsResource } from "./ops-console-resource";
 
 const requestHref = (id: string) => opsHref("request", id);
@@ -70,11 +70,6 @@ export function Requests({ id }: { id: string }) {
   </>;
 }
 
-async function poll(subs: string) {
-  const { data } = await readOps<OpsLivePollData>(`live/events${query({ subs })}`);
-  return data;
-}
-
 export function Logs({ id, liveUrl, liveEnabled }: { id: string; liveUrl: string | null; liveEnabled: boolean }) {
   const [feed] = useState(createOpsLogTailFeed);
   const [snapshot, setSnapshot] = useState<OpsLogSnapshot | null>(null);
@@ -87,7 +82,7 @@ export function Logs({ id, liveUrl, liveEnabled }: { id: string; liveUrl: string
 
   const live = useOpsLive({
     ...(liveUrl ? { url: liveUrl, getTicket: getOpsTicket } : { transport: "polling" as const }),
-    poll, subs: replay, enabled: replay.length > 0,
+    poll: pollOps, subs: replay, enabled: replay.length > 0,
     onEvent: (_name, event) => feed.push(event),
     onReset: (_name, _reason, resume) => { reset.current = resume; refresh(key => key + 1); },
   });
