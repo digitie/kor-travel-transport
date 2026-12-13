@@ -73,6 +73,7 @@ ADR은 "나중에 코드를 본 사람이 **왜 이런 구조인지**(맥락과 
 | [ADR-017](017-web-production-runner-non-root.md) | 웹 production runner의 non-root와 역할별 예외 | accepted |
 | [ADR-018](018-shared-postgres-and-dagster-plane.md) | 데이터는 공용 PostgreSQL에 두고 수집은 Manager 공용 Dagster plane의 code location으로 실행한다 | accepted |
 | [ADR-019](019-opinet-browser-collection.md) | 전국 유가(오피넷)는 공식 API가 아니라 공개 화면 브라우저 수집으로 모은다 | accepted |
+| [ADR-020](020-highway-incident-identity.md) | 발생 단서 기반 돌발 사건 식별과 상태 이력 | proposed |
 
 **다음 번호 = ADR-020.**
 

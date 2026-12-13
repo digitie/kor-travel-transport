@@ -8,11 +8,11 @@ test.skip(!enabled || !local, "전용 로컬 fixture API·Dagster·UI에서만 �
 const FIXTURE_DAGSTER = "http://127.0.0.1:24102";
 
 async function login(page: Page) {
-  await page.goto("/login?next=/admin/dagster");
+  await page.goto("/login?next=/ops/x/address-refresh");
   await page.locator('input[name="username"]').fill(process.env.E2E_UI_USER ?? "admin");
   await page.locator('input[name="password"]').fill(process.env.E2E_TRANSPORT_UI_PASSWORD ?? "");
   await page.getByRole("button", { name: "로그인", exact: true }).click();
-  await page.waitForURL("**/admin/dagster");
+  await page.waitForURL("**/ops/x/address-refresh");
   await expect(page.getByRole("heading", { name: "주소 갱신", exact: true })).toBeVisible();
 }
 

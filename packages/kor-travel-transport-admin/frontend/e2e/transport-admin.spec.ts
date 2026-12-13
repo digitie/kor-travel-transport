@@ -134,7 +134,7 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
   }
 
   // 제목은 components/admin-nav.ts PAGE_HEADINGS 정본("교통 - <title>"). /transport는 홈으로 redirect한다.
-  for (const [path, heading] of [["/fuel", "유가 지도"], ["/rail", "철도"], ["/ferry", "배편"], ["/map", "교통 지도"], ["/collections", "수집 상태"], ["/api-test", "API 점검"], ["/admin/dagster", "Dagster"]] as const) {
+  for (const [path, heading] of [["/fuel", "유가 지도"], ["/rail", "철도"], ["/ferry", "배편"], ["/map", "교통 지도"], ["/collections", "수집 상태"], ["/api-test", "API 점검"], ["/ops", "교통 운영 콘솔"]] as const) {
     test(`navigation ${path}`, async () => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1, name: `교통 - ${heading}`, exact: true })).toBeVisible();

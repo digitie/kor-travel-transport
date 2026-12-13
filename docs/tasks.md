@@ -20,10 +20,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   돌발 최근 행 문장(`unnest … JOIN LATERAL … highway_incident_snapshots`) 평균이 수 ms·읽기 블록 ≈0(이전 20~34초), 교통 이력 쌍 문장(`observed_at = $2 AND identity_key = ANY ($3::VARCHAR[])`,
   드물게 `JOIN unnest(…)`) 평균·계획 시간(이전 0.56~1.08초, 6번째 실행 일반 계획 생성 약 2.6초). 당일 분할 통계가 지금 시각을 몰라 묶음 문장이
   `(observed_at, route_no, direction)` 인덱스를 고른다(버퍼 253) — 유일 키보다 나쁘면 당일 분할 analyze 주기를 본다, transport DB 시간 비중. [journal](journal.md) 2026-12-12.
-- [ ] **INCIDENT-IDENTITY-SERIESNM / P1 / Transport·Map** — 돌발 identity `series:{seriesNM}`은 사건 식별자가 아니다(KREX 응답 안 순번 — 운영 표본에서
-  같은 `series:113`에 매 주기 다른 사건). 매 주기 상태 "변경"으로 새 이력 행이 쌓인다(70.9만 행·373 identity, 하루 약 1만 행 + 재관측 UPDATE). 읽기
-  비용은 T5가 막았지만 이력·지도 TTL·export 활성 집합의 사건 연속성이 틀린다. 안정 키(예: 발생 일시·노선·방향·지점) 선택과 기존 이력 처리를
-  python-krex-api 응답 필드 확인과 함께 정한다(ADR-004 — 원천 필드 해석은 라이브러리 몫). [journal](journal.md) 2026-12-12.
+- [ ] **INCIDENT-IDENTITY-SERIESNM / P1 / Transport·Map** — [Draft #383](https://github.com/digitie/kor-travel-transport/pull/383).
+  사건 identity·상태 이력과 이관, 시험·문서 및 Map 계약을 확인했다. 계보는 Console 원장 #380 0064 → 브리지 #381 0065 → 돌발 0066이다.
+  #381 병합 뒤 해당 소스의 CI·리뷰·복원본 이관을 검증한다. 운영 적용과 배포 뒤 활성 집합 검증은
+  [0066 런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
+  원천 응답 급감은 별개 후속 [INCIDENT-RESPONSE-TRUNCATION (#385)](https://github.com/digitie/kor-travel-transport/pull/385)으로 추적한다.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:
@@ -71,9 +72,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
-- [ ] **MEMSWAP-HOST-SYNC / P1 / 배포 담당** — `claude/memswap-plus-1m` 병합 뒤: odroid 앱 폴더 `docker-compose.shared.yml`(아직 `==`)과
-  `docker-compose.transport-admin.yml`(11-08에 메모리 줄을 지운 사본)을 main으로 맞추고 Manager 경로로 admin 그룹(`transport-admin-web`·
-  `transport-api-gateway`)을 재생성해 Memory 513m/65m·MemorySwap +1MiB를 확인. core·fuel은 다음 재생성 때 `docker inspect`로 swap = mem + 1MiB 확인.
+- [ ] **MEMSWAP-HOST-SYNC / P1 / 배포 담당** — #377 병합 후 Manager에 등록된 core·admin·Fuel Compose의 메모리 설정만 동기화한다.
+  공개 웹은 384/385MiB, 관리자 웹은 512/513MiB, 관리자 게이트웨이는 64/65MiB로 적용한다(메모리/메모리와 스왑의 합).
+  나머지 네 역할의 실행 상태를 보존하고 일곱 역할 모두 실제 cgroup의 스왑 한도가 1MiB인지 확인한다.
   [journal](journal.md) 2026-12-12 memswap.
 
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의
@@ -135,6 +136,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   (`review/codex-10d-transport`) 본문의 보류 표.
 
 ## 다른 저장소·Common·Manager 의존
+
+- [ ] **COMMON-UI-0210-DEV8 / P2 / Transport·Common** — guard·정책 ref를 Common #119 릴리스 기록 `02d08af`로, vendored UI 0.2.10·Tokens 0.1.11, backend 핀 py 0.1.0.dev8(`060ee844`) — PR(`claude/common-ui-0.2.10-dev8`) 병합 뒤 frontend·admin-web·backend 이미지 재빌드를 다음 배포에 함께 올린다.
 
 - [ ] **H1-HEARTBEAT-REPIN / P1 / Transport·Common** — code server healthcheck heartbeat 전환 PR(`claude/h1-code-server-heartbeat`)을
   Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 재핀 완료 — 병합·배포. 배포 뒤 odroid `docker inspect` Health 로그가 `find` 한 줄인지, `/tmp/kt-heartbeat`

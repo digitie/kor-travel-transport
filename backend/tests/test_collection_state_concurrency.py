@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from app.core.config import Settings
 from app.db.session import create_engine_and_session_factory
+from app.services.place_map_cache import TABLES
 
 
 @pytest.fixture
@@ -57,14 +58,19 @@ def test_other_collectors_state_write_does_not_wait_for_an_open_state_transactio
                 component = await check.scalar(text(
                     "SELECT count(*) FROM reference_export_input_revisions "
                     "WHERE component = 'places.transport_collection_states'"))
-                others = await check.scalar(text(
-                    "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
+                others = (await check.execute(text(
+                    "SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
                     "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = 'public' AND t.tgname LIKE 'kt_places_revision_%'"))
+                    "WHERE n.nspname = 'public' AND t.tgname LIKE 'kt_places_revision_%'"))).all()
         finally:
             await engine.dispose()
         return triggers, component, others
 
     triggers, component, others = asyncio.run(run())
     assert (triggers, component) == (0, 1)
-    assert others == 40  # 나머지 10개 입력 표의 INSERT·UPDATE·DELETE·TRUNCATE trigger는 그대로다.
+    # 장소 캐시 입력 표마다 네 문장 trigger가 모두 있어야 한다.
+    assert set(others) == {
+        (table, f"kt_places_revision_{action}")
+        for table in TABLES
+        for action in ("insert", "update", "delete", "truncate")
+    }

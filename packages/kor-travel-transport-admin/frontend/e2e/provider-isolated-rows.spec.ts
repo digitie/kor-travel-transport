@@ -28,9 +28,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
           item("krex_traffic_incident", "고속도로 돌발", "realtime_collection_job", "success", null, 3),
         ] } });
       if (url.pathname === "/api/address-refresh") return route.fulfill({ status: 503, json: {} });
-      if (url.pathname === "/api/dagster/graphql") return route.fulfill({ json: { data: {
-        activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [] },
-        runsOrError: { __typename: "Runs", results: [] } } } });
+      if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: { data: { recent_runs: [], active_runs: [], active_limit_reached: false, schedules: [] }, meta: {} } });
       return route.fulfill({ json: { items: [] } });
     });
     await page.goto("/collections");

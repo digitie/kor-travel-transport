@@ -146,10 +146,10 @@ test("유가 지도는 모든 유종 상세·출처 필터·목록 대체 보기
 });
 
 test("수집 화면은 Dagster 실패를 숨기지 않고 provider 목록을 계속 표시한다", async ({ page }) => {
-  await page.route("**/api/dagster/graphql", (route) => route.fulfill({ status: 502, body: "unavailable" }));
+  await page.route("**/api/ops/dagster/diagnostics", (route) => route.fulfill({ status: 502, body: "unavailable" }));
   await page.route("**/transport/providers", (route) => route.fulfill({ json: { generated_at: new Date().toISOString(), ferry_window_start: "2026-09-27", ferry_window_end: "2026-10-06", ferry_expected_snapshots: 100, ferry_stored_snapshots: 10, items: [{ source: "opinet", name: "오피넷 주유소·유가", job_name: "fuel_collection_job", enabled: true, mode: "scheduled", status: "not_collected", interval_seconds: 28800, last_started_at: null, last_success_at: null, next_due_at: null, error_code: null }] } }));
   await page.goto("/collections");
-  await expect(page.locator("p[role=alert]")).toContainText("Dagster 연결에 실패");
+  await expect(page.locator("p[role=alert]")).toContainText("조회 실패 (502)");
   await expect(page.getByText("수집 이력 없음", { exact: true })).toBeVisible();
   await page.getByText("오피넷 주유소·유가", { exact: true }).click();
   await expect(page.getByText("8시간", { exact: true })).toBeVisible();

@@ -16,7 +16,7 @@ async function isolatedPage(page: Page, baseURL: string | undefined, path = "/fu
 // 공통 AdminShell: 1024px 미만은 focus-trapped drawer, 이상은 저장 가능한 세로 레일.
 const nav = (page: Page) => page.getByRole("navigation", { name: "주요 메뉴", exact: true });
 for (const width of [320, 375, 414, 768, 1023]) {
-  test("좁은 화면은 공통 drawer로19개 경로를 탐색한다 " + width + "px", async ({ page, baseURL }) => {
+  test("좁은 화면은 공통 drawer에서 운영 콘솔과 시간표로 이동한다 " + width + "px", async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await isolatedPage(page, baseURL);
@@ -27,12 +27,15 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await trigger.click();
     const drawer = page.getByRole("dialog");
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole("link")).toHaveCount(20); // brand + 기존19메뉴
+    await expect(drawer.getByRole("link")).toHaveCount(21); // 브랜드 링크 + 메뉴 20개
     await expect(drawer.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
     const menu = drawer.getByRole("navigation", { name: "주요 메뉴", exact: true });
-    await expect(menu.getByRole("link")).toHaveCount(19);
+    await expect(menu.getByRole("link")).toHaveCount(20);
+    const ops = menu.getByRole("link", { name: "운영 콘솔", exact: true });
+    await expect(ops).toHaveAttribute("href", "/ops");
     await expect(menu.locator('[aria-current="page"]')).toHaveAttribute("href", "/fuel");
     const target = menu.getByRole("link", { name: "시간표 조회", exact: true });
+    await expect(target).toHaveAttribute("href", "/rail/timetable");
     await target.focus();
     await expect(target).toBeInViewport();
     if (width === 375 || width === 768) await page.screenshot({ path: test.info().outputPath("common-drawer-" + width + ".png") });
@@ -45,6 +48,13 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(trigger).toBeFocused();
+    await trigger.click();
+    await ops.click();
+    await expect(page).toHaveURL(/\/ops$/);
+    await expect(page.getByRole("heading", { name: /교통 운영 콘솔/ })).toBeVisible();
+    await expect(drawer).toHaveCount(0);
+    await trigger.click();
+    await expect(ops).toHaveAttribute("aria-current", "page");
   });
 }
 test("PC 세로 레일 접힘은 저장되고 접힌 링크도 이름과 툴팁을 가진다", async ({ page, baseURL }) => {
