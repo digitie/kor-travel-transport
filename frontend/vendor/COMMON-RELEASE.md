@@ -1,5 +1,10 @@
 # Common 정본 산출물 채택
 
+## 2026-12-13 — 공통 UI 0.2.14·Tokens 0.1.15
+
+[Common #142](https://github.com/digitie/kor-travel-common/pull/142) 머지 `0813cbd12ead08985f4c2aaee5ddf210e7080ff7`의 카탈로그와 guard를 고정했다.
+제작 SHA `ce983eb8420c7197474569f500108b6e224ac57b`의 [pack](https://github.com/digitie/kor-travel-common/actions/runs/49050205143/artifacts/16649472089)에서 ZIP·tarball SHA256과 SHA512 SRI를 확인했다.
+
 ## 2026-12-13 — 공통 UI 0.2.13·Tokens 0.1.14
 
 [Common #135](https://github.com/digitie/kor-travel-common/pull/135) 머지 `88d33a305fe94903e154c456defb09839eba70e0`의 카탈로그와 guard를 고정했다.
