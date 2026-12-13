@@ -20,9 +20,9 @@ jobs:
   common-policy:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@417715142e0cabbabb6b2a795bc44c00667ce1e2
+    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@88d33a305fe94903e154c456defb09839eba70e0
     with:
-      common-ref: 417715142e0cabbabb6b2a795bc44c00667ce1e2
+      common-ref: 88d33a305fe94903e154c456defb09839eba70e0
       frontends: >-
         [{"package":"frontend/package.json","lock":"frontend/package-lock.json","workspace":"","profile":"web"},{"package":"packages/kor-travel-transport-admin/frontend/package.json","lock":"packages/kor-travel-transport-admin/frontend/package-lock.json","workspace":"","profile":"web"}]
       toolchain-manifests: '[]'
@@ -44,8 +44,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          # Common #131, exact dev10/UI 0.2.12 catalog.
-          ref: 417715142e0cabbabb6b2a795bc44c00667ce1e2
+          # Common #135, exact dev10/UI 0.2.13 catalog.
+          ref: 88d33a305fe94903e154c456defb09839eba70e0
           path: .common-ui-policy
           persist-credentials: false
       - run: npm install --global npm@12.0.1
@@ -105,7 +105,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          ref: 417715142e0cabbabb6b2a795bc44c00667ce1e2
+          ref: 88d33a305fe94903e154c456defb09839eba70e0
           fetch-depth: 0
           path: .common-python-policy
           persist-credentials: false
