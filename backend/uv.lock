@@ -1358,7 +1358,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.32,<1.0" },
     { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=f7b7c3f994ac6e44e6af5f10d66d2e8fc4883d95" },
     { name = "python-places-api", git = "https://github.com/digitie/python-places-api?rev=2863c2bc379b7b3995358b823161ae22706dc89c" },
-    { name = "python-vadahub-api", git = "https://github.com/digitie/python-vadahub-api?rev=169f339ff32f8138977962ab0cbb52cdb1bec7e5" },
+    { name = "python-vadahub-api", git = "https://github.com/digitie/python-vadahub-api?rev=f4dbb0e754467d2f132b7aacdc8fe7c4dd6ffad7" },
     { name = "python-vworld-api", git = "https://github.com/digitie/python-vworld-api?rev=3b174abea1a1e734c60a9c2522b2844474a1ec71" },
     { name = "sqlalchemy", specifier = "==2.1.9" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.54.0" },
@@ -2358,7 +2358,7 @@ dependencies = [
 [[package]]
 name = "python-vadahub-api"
 version = "0.1.0"
-source = { git = "https://github.com/digitie/python-vadahub-api?rev=169f339ff32f8138977962ab0cbb52cdb1bec7e5#169f339ff32f8138977962ab0cbb52cdb1bec7e5" }
+source = { git = "https://github.com/digitie/python-vadahub-api?rev=f4dbb0e754467d2f132b7aacdc8fe7c4dd6ffad7#f4dbb0e754467d2f132b7aacdc8fe7c4dd6ffad7" }
 dependencies = [
     { name = "filelock" },
     { name = "playwright" },
