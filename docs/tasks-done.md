@@ -1,3 +1,9 @@
+## 2026-12-13 — 돌발 응답 잘림
+
+- [x] **INCIDENT-RESPONSE-TRUNCATION / P1 / Transport** — [#385 조사](incident-response-truncation-handoff.md)를 바탕으로
+  [#387](https://github.com/digitie/kor-travel-transport/pull/387)에서 급감 재조회·보류, 정기 수집 확인과 페이지 정보 기록을 구현했다.
+  배포 후 확인은 [INCIDENT-RESPONSE-TRUNCATION-VERIFY](tasks.md)에 남겼다.
+
 ## 2026-12-12 — 돌발 사건 PR #383 인계 후속
 
 - [x] **INCIDENT-IDENTITY-SERIESNM 인계 문서·시험** — [ADR-020](adr/020-highway-incident-identity.md), 이관

@@ -20,11 +20,13 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   돌발 최근 행 문장(`unnest … JOIN LATERAL … highway_incident_snapshots`) 평균이 수 ms·읽기 블록 ≈0(이전 20~34초), 교통 이력 쌍 문장(`observed_at = $2 AND identity_key = ANY ($3::VARCHAR[])`,
   드물게 `JOIN unnest(…)`) 평균·계획 시간(이전 0.56~1.08초, 6번째 실행 일반 계획 생성 약 2.6초). 당일 분할 통계가 지금 시각을 몰라 묶음 문장이
   `(observed_at, route_no, direction)` 인덱스를 고른다(버퍼 253) — 유일 키보다 나쁘면 당일 분할 analyze 주기를 본다, transport DB 시간 비중. [journal](journal.md) 2026-12-12.
-- [ ] **INCIDENT-IDENTITY-SERIESNM / P1 / Transport·Map** — [Draft #383](https://github.com/digitie/kor-travel-transport/pull/383).
+- [ ] **INCIDENT-IDENTITY-SERIESNM / P1 / Transport·Map** — [#383 병합](https://github.com/digitie/kor-travel-transport/pull/383).
   사건 identity·상태 이력과 이관, 시험·문서 및 Map 계약을 확인했다. 계보는 Console 원장 #380 0064 → 브리지 #381 0065 → 돌발 0066이다.
-  #381 병합 뒤 해당 소스의 CI·리뷰·복원본 이관을 검증한다. 운영 적용과 배포 뒤 활성 집합 검증은
+  병합된 소스의 CI·리뷰·복원본 이관을 확인한다. 운영 적용과 배포 뒤 활성 집합 검증은
   [0066 런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
-  원천 응답 급감은 별개 후속 [INCIDENT-RESPONSE-TRUNCATION (#385)](https://github.com/digitie/kor-travel-transport/pull/385)으로 추적한다.
+- [ ] **INCIDENT-RESPONSE-TRUNCATION-VERIFY / P1 / Transport·Map** — [#387](https://github.com/digitie/kor-travel-transport/pull/387)
+  배포 후 3~7일간 [승인·보류·실패를 구분](incident-response-truncation-handoff.md)해 급감 뒤 재등장 사례를 점검한다.
+  활성 export 503 빈도와 Map의 해소 후 재등장 건수를 배포 전과 비교한다.
 - [ ] **DB-WRITE-DIET-0059 / P1 / 배포 담당** — 0059 배포(유가 수집 밖 시간, 짧은 quiesce). 배포 뒤 1주: `fuel_latest_prices` HOT 비율 ≥ 90%,
   유가 수집 WAL·시간, `raw_api_responses` 대상 조회 평균(36 ms → 1 ms 미만 예상). [journal](journal.md) 2026-12-11.
 - [ ] **DB-PERF-FOLLOWUP-20261211 / P2 / Transport** — 0059 조사에서 남긴 것:

@@ -22,12 +22,16 @@ Manager #690에 따라 세 Compose 파일에서 메모리와 스왑의 총한도
 `find -mmin` 신선도 점검으로 바꿨다(판정 규칙 같음). Common py-v0.1.0.dev7(`088fa94`, 앞 컨테이너 실행·앞 부팅 파일로는 escalation하지 않는 수정 + 운영 콘솔 P0)로 고정했다(policy ref는 dev7 릴리스 기록).
 배포는 backend 이미지 재빌드 + code server 재생성(`transport.override.yml` 함께). 근거는 [journal 2026-12-12](journal.md).
 
-## 2026-12-12 돌발 사건 identity(INCIDENT-IDENTITY-SERIESNM) — Draft PR #383
+## 2026-12-13 돌발 응답 잘림 조사 정리(#385)
+
+#383과 #387이 main에 병합됐고 급감 보류와 정상 복구를 회귀 시험으로 확인했다.
+다음은 배포 후 3~7일간 [조사 문서의 조회 절차](incident-response-truncation-handoff.md)로 활성 집합의 일시적인 누락을 확인하는 일이다.
+
+## 2026-12-12 돌발 사건 identity(INCIDENT-IDENTITY-SERIESNM) — PR #383 병합
 
 사건 행·상태 이력 이관 `0066_highway_incident_identity`를 Console 원장 0064와 브리지 0065 뒤에 연결했다.
-Map의 활성 export 파서는 Transport ID를 읽지 않으며 자체 자연키를 계산한다. #381 병합 뒤 최종 계보에서
-CI·리뷰·복원본 이관을 검증한다. 운영 이관은 writer quiesce·drain과 활성
-집합 대조가 필요하다. 자세한 제약은 [런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
+Map의 활성 export 파서는 Transport ID를 읽지 않으며 자체 자연키를 계산한다. 12월 13일 운영 이관 전후 활성 사건은 각각 107건이었다.
+ 자세한 제약은 [런북](runbooks/deployment.md#돌발-사건-이력-재구성-pr-383)을 따른다.
 
 ## 2026-12-12 HTTP healthcheck curl exec(H1 1단계)
 
