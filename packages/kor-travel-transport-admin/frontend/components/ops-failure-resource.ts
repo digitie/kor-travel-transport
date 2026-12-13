@@ -32,31 +32,35 @@ export function useFailureResource<T>(path: string, { liveUrl, liveEnabled }: Fa
       else timer ??= window.setTimeout(load, BURST_MS);
     }
 
-    async function load() {
-      timer = undefined;
-      reading = true;
-      queued = false;
-      try {
-        const value = await readOps<T>(path, signal);
-        if (signal.aborted || queued) return;
-        setResult({ path, value });
-        const { live_cursor: cursor, ledger_id: ledger } = value.meta;
-        if (resume && cursor && ledger) {
+    function settle(outcome: { value: Envelope<T> } | { error: string }) {
+      reading = false;
+      if (signal.aborted) return;
+      if (queued) {
+        schedule();
+        return;
+      }
+      setResult({ path, ...outcome });
+      if (resume && "value" in outcome) {
+        const { live_cursor: cursor, ledger_id: ledger } = outcome.value.meta;
+        if (cursor && ledger) {
           resume(cursor, ledger);
           resume = undefined;
         }
-      } catch (error) {
-        if (!signal.aborted && !queued) {
-          setResult({ path, error: error instanceof Error ? error.message : String(error) });
-        }
-      } finally {
-        reading = false;
-        if (!signal.aborted && queued) schedule();
       }
     }
 
+    function load() {
+      timer = undefined;
+      reading = true;
+      queued = false;
+      readOps<T>(path, signal).then(
+        value => settle({ value }),
+        (error: unknown) => settle({ error: error instanceof Error ? error.message : String(error) }),
+      );
+    }
+
     refresh.current = schedule;
-    void load();
+    load();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
