@@ -1,3 +1,15 @@
+## 2026-12-13 — 돌발 응답 잘림
+
+- [x] **INCIDENT-RESPONSE-TRUNCATION / P1 / Transport** — [#385 조사](incident-response-truncation-handoff.md)를 바탕으로
+  [#387](https://github.com/digitie/kor-travel-transport/pull/387)에서 급감 재조회·보류, 정기 수집 확인과 페이지 정보 기록을 구현했다.
+  배포 후 확인은 [INCIDENT-RESPONSE-TRUNCATION-VERIFY](tasks.md)에 남겼다.
+
+## 2026-12-12 — 돌발 사건 PR #383 인계 후속
+
+- [x] **INCIDENT-IDENTITY-SERIESNM 인계 문서·시험** — [ADR-020](adr/020-highway-incident-identity.md), 이관
+  런북·OpenAPI 갱신, 사건/상태 회귀 및 PostgreSQL 이관 시험, Map 파서·상태·Feature 자연키 동등성 확인.
+  운영 반영과 두 0064 revision의 순서는 [진행 항목](tasks.md)에 남긴다.
+
 ## 2026-12-01 — 주차 보관 적재 매일 실행(PARKING-ARCHIVE-SCHEDULE)
 
 - [x] LIVE-E2E-FRESHNESS-20261201 — 완료(결정·spec) — 소유자 결정(12-01, 추천안): 공항 관측·마지막 run 나이 상한을 5분 → 20분, 공항 마지막 run이 진행 중·`partial_success`여도 통과(운영 관측

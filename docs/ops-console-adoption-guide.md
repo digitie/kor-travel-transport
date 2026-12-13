@@ -150,3 +150,28 @@
   `OPS_TELEMETRY_ENABLED=false`) 뒤 `alembic downgrade 0063_parking_series_from_slots`.
 - live PR: `KT_OPS_*` env(위 §2)를 backend·관리 UI 컨테이너에, gateway 재생성(bind mount 설정 — 전용 두 서비스 force-recreate),
   HAProxy tunnel timeout, 관리 UI 이미지와 함께(옛 `/api/dagster/*` 삭제 PR은 api·ui 동시 교체).
+
+## 8. #391 관리 UI 전환
+
+관리 홈과 수집 상태는 로그인 세션을 확인하는 Next `/api/ops/dagster/diagnostics`를 읽는다. 수집 실패 한 건을
+펼치면 같은 BFF에서 실행 이벤트를 조회한다. 공용 Dagster의 다른 코드 위치는 API가 제외한다. 일반 Dagster 브라우저
+API 두 경로는 404이며, `/admin/dagster` 북마크는 `/ops?view=dagster`로 이동한다. 주소 갱신은
+`/ops/x/address-refresh`와 전용 `/api/address-refresh`를 사용한다.
+
+| 실행 역할 | 필요한 설정 |
+|---|---|
+| Transport `migrate` (일회성), `backend`, `dagster-code-server` 및 해당 run worker | 동일 릴리스 backend 이미지, 앱 DB `DATABASE_URL` (`kor_travel_transport_app`), 단일 Alembic head `0067_ops_console_store_patch`. production의 `RUN_DB_MIGRATIONS=false`에 맞춰 승인된 one-shot `migrate`를 사용한다. 배포 및 승인 순서는 incident 0066 runbook을 따른다. |
+| `backend` / code-server·worker | `OPS_TELEMETRY_ENABLED=true`로 API 운영 조회와 worker 관측을 연다. `backend`의 `OPS_DAGSTER_GRAPHQL_URL`은 공용 loopback GraphQL(기본 `http://127.0.0.1:11002/graphql`)로 잡는다. Transport location은 `kor-travel-transport`다. `OPS_BRIDGE_ENABLED=true`는 API의 실패 서명 및 브리지 이벤트 수집을 켠다. Telegram은 Bot·Chat 설정이 있을 때만 사용한다. |
+| 관리 `transport-admin-web` | `TRANSPORT_API_INTERNAL_URL`은 Transport API loopback(기본 `http://127.0.0.1:12302`). `TRANSPORT_ADMIN_WRITE_TOKEN`은 backend와 일치시킨다. 관리 HTTPS origin(`TRANSPORT_UI_PUBLIC_ORIGIN`), 관리 사용자·비밀번호, 32자 이상의 `TRANSPORT_UI_SESSION_SECRET`을 둔다. `TRANSPORT_DAGSTER_INTERNAL_URL`은 전용 주소 갱신 BFF에 여전히 필요하다. 외부 Dagster 링크는 빌드 인자 `NEXT_PUBLIC_TRANSPORT_DAGSTER_URL`을 쓴다. |
+| Live를 제공하는 `backend`, `transport-admin-web`, `transport-api-gateway` | `KT_OPS_APP=transport`는 API에 둔다. API와 BFF는 동일한 `KT_OPS_LIVE_ALLOWED_ORIGINS` 및 32바이트 이상 전용 `KT_OPS_LIVE_TICKET_SECRET`을 쓴다. 서명 비밀과 관리자 토큰은 서로 다른 값이다. BFF의 `TRANSPORT_OPS_LIVE_URL`은 API origin의 `wss://…/v1/ops/live`다. 이 URL만 비우고 API의 live 설정을 유지하면 브라우저는 HTTP polling을 사용한다. 공개 gateway에는 이 정확한 WS 경로만 열고 HAProxy tunnel timeout을 확인한다. |
+| 공용 Dagster plane | 기존 Manager 공용 webserver·daemon과 Transport `dagster-code-server`를 선택한다. `legacy-dagster` profile을 켜면 같은 스케줄이 이중 발화할 수 있다. |
+
+승인된 릴리스에는 관리 UI와 backend를 같은 전환 창에 배치한다. API가 준비된 뒤 관리 홈의 최근/진행 중 실행,
+수집 실패 펼치기, 주소 갱신 상태 조회, Ops 재접속·polling을 확인한다. 관리 API를 공개 gateway에서 읽을 수
+없어야 한다. 되돌릴 때는 관리 웹과 backend의 호환 릴리스 쌍을 사용하고 incident runbook의 DB 호환·복원 절차를
+따른다.
+
+격리 수용 재현은 Ubuntu-26.04 WSL ext4의 관리 frontend에서 `npm run build` 뒤
+`bash scripts/test-ops-cutover.sh`를 실행한다. 이 시험은 로컬 Docker PostgreSQL 18을 새로 만들고,
+실제 FastAPI와 Next production 서버 및 loopback Dagster fixture를 사용한다. 로그인 전 401, 다른 코드 위치
+차단, 실패 상세의 on-demand 조회, 가려진 진단, 옛 두 API의 404를 Chromium에서 확인한다.

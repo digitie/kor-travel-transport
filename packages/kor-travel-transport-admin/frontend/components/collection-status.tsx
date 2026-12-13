@@ -1,5 +1,7 @@
 "use client";
 // weather Dagster의 요약 → 최근 실행 → 접을 수 있는 스케줄 구조를 transport에 적용한다.
+import { OpsStatusBadge } from "@kor-travel/ui/ops";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { DetailList } from "@/components/detail-list";
 import { EmptyState } from "@/components/empty-state";
@@ -17,7 +19,8 @@ import { Input } from "@/components/ui/input";
 import { dateTime, transportGet } from "@/lib/journey";
 import { getDagsterOverview, JOB_LABELS, runStalled, scheduleDescription, statusLabel, type DagsterOverview } from "@/lib/dagster";
 import { fieldCompletenessDegraded, isolatedRows, jobStatusLabel, providerErrorMessage, providerStatusLabel } from "@/lib/provider-status";
-import { dagsterLocationUrl, dagsterRunUrl, dagsterJobRunsUrl } from "@/lib/dagster-scope";
+import { DAGSTER_LOCATION_NAME, dagsterLocationUrl } from "@/lib/dagster-scope";
+import { opsHref } from "@/lib/ops-console-client";
 import { cn } from "@/lib/utils";
 
 type Provider = { source: string; job_status?: string | null; name: string; job_name: string | null; enabled: boolean; mode: string; status: string; interval_seconds: number | null; last_started_at: string | null; last_success_at: string | null; next_due_at: string | null; error_code: string | null; isolated_rows?: number | null; job_isolated_rows?: number | null; field_completeness_status?: "ok" | "degraded" | null; degraded_fields?: string[] | null };
@@ -25,7 +28,7 @@ type Providers = { generated_at: string; items: Provider[]; ferry_window_start: 
 
 function jobRunHref(jobName: string, dagster: DagsterOverview | null) {
   const run = dagster?.runs.find((row) => row.jobName === jobName);
-  return run ? dagsterRunUrl(run.runId) : dagsterJobRunsUrl(jobName);
+  return run ? opsHref("run", run.runId) : opsHref("job", `${DAGSTER_LOCATION_NAME}:${jobName}`);
 }
 
 function intervalLabel(seconds: number | null) {
@@ -61,11 +64,11 @@ export function CollectionStatus() {
       </SectionCard>
     </section> : null}
     <ProviderCollectionRows providers={providers} query={query} dagster={dagster} />
-    <SectionCard title="최근 실행">
+    <SectionCard title="최근 실행" ariaLabel="최근 실행">
       <CollectionRuns dagster={dagster} />
-      {dagster && !dagster.runs.length ? <EmptyState size="sm" title="최근 실행 기록이 없습니다." /> : null}
+      {dagster && !dagster.runs.length && !dagster.activeRuns?.some(run => runStalled(run)) ? <EmptyState size="sm" title="최근 실행 기록이 없습니다." /> : null}
     </SectionCard>
-    <SectionCard actions={<InfoButton label="수집 주기와 보호">철도는 48시간, 버스 기준정보는 72시간 경과 여부를 별도 확인합니다. 배편은 4시간마다 누락 범위를 보충합니다. 작업 성공과 전국 적재 완료는 다릅니다.</InfoButton>} title="스케줄">
+    <SectionCard actions={<InfoButton label="수집 주기와 보호">철도는 48시간, 버스 기준정보는 72시간 경과 여부를 별도 확인합니다. 배편은 4시간마다 누락 범위를 보충합니다. 작업 성공과 전국 적재 완료는 다릅니다.</InfoButton>} title="스케줄" ariaLabel="스케줄">
       <div className="flex flex-col">
         {dagster?.schedules.map((schedule) => <details className="provider-row" key={schedule.name}>
           <summary className="text-sm">
@@ -74,7 +77,7 @@ export function CollectionStatus() {
           </summary>
           <div className="flex flex-col gap-2 text-xs text-text-secondary">
             <p>{scheduleDescription(schedule.cronSchedule)} · 한국 시각</p>
-            <a className="text-brand underline-offset-4 hover:underline" href={dagsterLocationUrl(`/schedules/${encodeURIComponent(schedule.name)}`)} rel="noreferrer" target="_blank">Dagster 스케줄 열기 ↗</a>
+            <Link className="text-brand underline-offset-4 hover:underline" href={opsHref("schedules")}>운영 콘솔에서 스케줄 확인</Link>
           </div>
         </details>)}
       </div>
@@ -153,7 +156,7 @@ function ProviderCollectionRows({ providers, query, dagster }: Pick<ReturnType<t
             { label: item.source === "kric_timetable" ? "호출 보호 종료" : "다음 실행 예약", value: item.next_due_at ? dateTime(item.next_due_at) : item.mode === "scheduled" ? "하단 Dagster 스케줄 확인" : "정기 수집 없음" },
             { label: "설정 주기", value: intervalLabel(item.interval_seconds) },
           ]} />
-          <p className="text-xs text-text-secondary">{item.job_name ? <a className="text-brand underline-offset-4 hover:underline" href={jobRunHref(item.job_name, dagster)} rel="noreferrer" target="_blank">{JOB_LABELS[item.job_name] ?? item.job_name} · 실행 확인 ↗</a> : "연결된 정기 수집 작업 없음"} · {item.enabled ? "수집/조회 설정 활성" : "설정 비활성 또는 미연결"}</p>
+          <p className="text-xs text-text-secondary">{item.job_name ? <Link className="text-brand underline-offset-4 hover:underline" href={jobRunHref(item.job_name, dagster)}>{JOB_LABELS[item.job_name] ?? item.job_name} · 실행 확인</Link> : "연결된 정기 수집 작업 없음"} · {item.enabled ? "수집/조회 설정 활성" : "설정 비활성 또는 미연결"}</p>
           {isolatedRows(item) ? <p className="text-xs text-text-secondary">최근 수집에서 원천 응답의 무효 행 {isolatedRows(item)?.toLocaleString("ko-KR")}건을 격리하고 나머지는 저장했습니다. 같은 행이 계속 격리되면 원천 응답 계약을 확인해 주세요.</p> : null}
           {item.source === "kric_timetable" ? <p className="text-xs text-text-secondary">보호 종료는 실행 예약이 아닙니다. 활성화된 Dagster 스케줄이 매시간 수집 가능 여부를 확인합니다.</p> : null}
           {item.error_code ? <p className={fieldCompletenessDegraded(item) ? "text-xs text-warning" : "text-xs text-destructive"}>{providerErrorMessage(item)}</p> : null}
@@ -166,19 +169,25 @@ function ProviderCollectionRows({ providers, query, dagster }: Pick<ReturnType<t
 
 function CollectionRuns({ dagster }: Pick<ReturnType<typeof useCollectionStatus>, "dagster">) {
   const [selectedFailure, setSelectedFailure] = useState<string | null>(null);
-  if (!dagster?.runs.length) return null;
-  return (<ul className="divide-y divide-border">{dagster.runs.map((run) => <li className="flex min-w-0 flex-col gap-2 py-2.5 first:pt-0 last:pb-0" key={run.runId}>
+  const recent = dagster?.runs ?? [];
+  const runs = [...new Map([...(dagster?.activeRuns ?? []).filter(run => runStalled(run)), ...recent]
+    .map(run => [run.runId, run])).values()];
+  if (!runs.length) return null;
+  return (<ul className="divide-y divide-border">{runs.map((run) => <li className="flex min-w-0 flex-col gap-2 py-2.5 first:pt-0 last:pb-0" key={run.runId}>
       <div className="grid min-w-0 gap-x-4 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,auto)_auto] sm:items-center">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
           <strong className="min-w-0 text-sm font-medium text-text-primary">{JOB_LABELS[run.jobName] ?? run.jobName}</strong>
-          <StatusBadge label={statusLabel(run.status)} status={run.status} />
+          <OpsStatusBadge domain="run" value={run.status} />
+          {run.collectionOutcome === "partial" && <StatusBadge status="partial" label="일부 자료 미완료" />}
+          {run.collectionOutcome === "deferred" && <StatusBadge status="skipped" label="다음 수집으로 이월" />}
+          {run.fieldCompleteness === "degraded" && <StatusBadge status="degraded" label="원천 필드 채움률 저하" />}
           {runStalled(run) ? <span className="text-xs text-text-secondary">· 실행시간 초과 의심</span> : null}
         </div>
         <div className="flex flex-col gap-0.5 text-xs text-text-secondary tabular-nums sm:text-right">
           <span>시작 {dateTime(run.startTime ? new Date(run.startTime * 1000).toISOString() : null)}</span>
           <p className="m-0 text-text-tertiary">{run.endTime ? `종료 ${dateTime(new Date(run.endTime * 1000).toISOString())}` : "아직 종료 기록 없음"}</p>
         </div>
-        <a className="text-xs font-medium whitespace-nowrap text-brand underline-offset-4 hover:underline" href={dagsterRunUrl(run.runId)} rel="noreferrer" target="_blank">실행 상세</a>
+        <Link className="text-xs font-medium whitespace-nowrap text-brand underline-offset-4 hover:underline" href={opsHref("run", run.runId)}>실행 상세</Link>
       </div>
       {run.status === "FAILURE" ? <CollectionRunFailure key={run.runId} runId={run.runId} expanded={selectedFailure === run.runId} onExpandedChange={value => setSelectedFailure(value ? run.runId : null)} /> : null}
       </li>)}</ul>);

@@ -18,7 +18,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
-from typing import Any, Literal, Protocol, TypeVar
+from statistics import median
+from typing import Any, Literal, Protocol, TypedDict, TypeVar
 
 from krex import (
     Incident, KrexClient, KrexParseError, KrexPartialParseError, KrexQuotaExceededError, TrafficFlow,
@@ -29,9 +30,8 @@ from opinet.experimental import (
     OpinetBrowserCollector,
     OpinetBrowserSnapshot,
 )
-from sqlalchemy import JSON, Integer, String, and_, bindparam, cast, func, literal_column, or_, select, text, true, update
+from sqlalchemy import JSON, Integer, and_, bindparam, cast, func, literal_column, or_, select, text, update
 from sqlalchemy import insert as core_insert
-from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError
@@ -45,6 +45,7 @@ from app.models import (
     FuelLatestPrice,
     FuelPriceSnapshot,
     FuelStation,
+    HighwayIncident,
     HighwayIncidentSnapshot,
     HighwayTrafficCurrentState,
     HighwayTrafficSnapshot,
@@ -88,6 +89,14 @@ TRANSPORT_TRIGGER_PREFIX = "transport_"
 HIGHWAY_FETCH_TIMEOUT_SECONDS = 120
 # 직전 동일 scope 성공 집합의 25% 미만은 완결 증거를 재확인한다.
 HIGHWAY_ABNORMAL_DROP_FACTOR = 4
+# 돌발은 직전 승인 집합의 60% 미만이면 재확인한다. 같은 작은 집합의 재조회는 한 tick의 증거 하나다.
+INCIDENT_SHRINK_PERCENT = 60
+INCIDENT_SHRINK_MIN_DROP_ROWS = 20
+INCIDENT_SHRINK_BASELINE_SAMPLES = 5
+INCIDENT_SHRINK_BASELINE_MAX_AGE = timedelta(hours=1)
+INCIDENT_SHRINK_CONFIRMATIONS = 3
+INCIDENT_ENDPOINT = "python-krex-api:traffic.incident"
+INCIDENT_HELD = "held"
 # 소통 급감 거부의 탈출구: 소통이 이 시간 넘게 성공하지 못했으면 급감도 한 번 재조회해 두 완결 응답이 같은 건수면 받는다.
 # 실제로 줄어든 집합(VDS 철거·좁은 필터의 구간 감소)이 영구 실패로 갇히지 않게 한다. 2026-12-10 KREX의 1~3행 응답은
 # 최장 약 2시간이었다.
@@ -125,7 +134,7 @@ FUEL_STATION_UPSERT_BATCH = 500
 FUEL_PRICE_UPSERT_BATCH = 2_000
 #: 기존 소통 관측 조회와 ORM flush의 일시 보유량을 제한한다. pair 400개는 SQLite 999 bind 안에도 든다.
 TRAFFIC_SNAPSHOT_BATCH = 400
-#: 돌발 상황 저장의 묶음 크기(identity 수). 운영 응답은 실행당 약 110건이라 보통 한 묶음이다.
+#: 돌발 상황 저장의 묶음 크기(identity 수). 운영 응답은 실행당 약 100~390건이라 보통 한 묶음이다.
 INCIDENT_BATCH = 1_000
 #: 관측 이력 분할의 끝이 수집 시각에서 이보다 가까우면 분할 유지(`highway_retention_job`, 7일치 미리 만듦)가 실패한 것으로 본다.
 PARTITION_HORIZON_MARGIN = timedelta(days=1)
@@ -257,6 +266,12 @@ def highway_scope_key(settings: Settings, source: str) -> str:
     return hashlib.sha256(json.dumps(filters, separators=(",", ":")).encode()).hexdigest()
 
 
+class IncidentShrinkStreak(TypedDict):
+    scheduled_tick: str | None
+    candidate_count: int | None
+    confirmations: int
+
+
 @dataclass(frozen=True, slots=True)
 class HighwayPayload:
     traffic: tuple[TrafficFlow, ...] | Exception | None
@@ -265,6 +280,9 @@ class HighwayPayload:
     complete_sources: tuple[str, ...] = ()
     # 무효 행을 격리하고 유효 행만 받은 source: (source, received_rows, invalid_rows).
     isolated: tuple[tuple[str, int, int], ...] = ()
+    incident_envelopes: tuple[dict[str, Any], ...] = ()
+    # None은 정상 처리, bool은 작은 비어 있지 않은 재조회와 tick 확인 자격이다.
+    incident_confirmation: bool | None = None
 
 
 #: `TrafficStoreReport.seconds`의 단계 이름. run 요약 키는 `traffic_<단계>_seconds`다.
@@ -483,6 +501,24 @@ class LiveTransportProvider:
 
         complete_sources: set[str] = set()
         isolated: list[tuple[str, int, int]] = []
+        incident_envelopes: list[dict[str, Any]] = []
+
+        async def fetch_incidents():
+            started = time.monotonic()
+            pages: list[dict[str, int]] = []
+            try:
+                return await _collect_krex_pages(
+                    lambda page_no: self.krex.traffic.incident(
+                        num_of_rows=KREX_PAGE_SIZE, page_no=page_no,
+                    ), "traffic.incident",
+                    on_complete=lambda _count: complete_sources.add(INCIDENT_SOURCE),
+                    on_page=lambda page: pages.append(_incident_page_evidence(page)),
+                )
+            finally:
+                incident_envelopes.append({
+                    "page_count": len(pages), "pages": pages,
+                    "duration_ms": min(round((time.monotonic() - started) * 1000), 2**31 - 1),
+                })
 
         async def fetch(source: str):
             if source not in sources:
@@ -515,12 +551,7 @@ class LiveTransportProvider:
                             if (not route_nos or item.route_no in route_nos)
                             and (not conzone_ids or item.conzone_id in conzone_ids)
                         )
-                    return await _collect_krex_pages(
-                        lambda page_no: self.krex.traffic.incident(
-                            num_of_rows=KREX_PAGE_SIZE, page_no=page_no,
-                        ), "traffic.incident",
-                        on_complete=lambda _count: complete_sources.add(source),
-                    )
+                    return await fetch_incidents()
             except Exception as exc:
                 return exc
 
@@ -528,7 +559,8 @@ class LiveTransportProvider:
         traffic, incidents = await asyncio.gather(fetch(TRAFFIC_SOURCE), fetch(INCIDENT_SOURCE))
         return HighwayPayload(traffic=traffic, incidents=incidents,
                               complete_sources=tuple(sorted(complete_sources)),
-                              isolated=() if isinstance(traffic, Exception) else tuple(isolated))
+                              isolated=() if isinstance(traffic, Exception) else tuple(isolated),
+                              incident_envelopes=tuple(incident_envelopes))
 
     async def collect_fuel(self) -> OpinetBrowserSnapshot | None:
         if self.opinet is None:
@@ -624,7 +656,6 @@ class TransportCollectionService:
         self.provider = provider or build_transport_provider(settings)
         self.operation_locks = {"highway": asyncio.Lock(), "fuel": asyncio.Lock()}
         #: 진행 중인 `collect`의 정기 tick 시각(`collect(scheduled_at=…)`). None이면 시작 기준 예약.
-        self._scheduled_at: datetime | None = None
 
     @property
     def client_mode(self) -> str:
@@ -669,8 +700,10 @@ class TransportCollectionService:
             normalized_trigger = (
                 trigger if trigger.startswith(TRANSPORT_TRIGGER_PREFIX) else f"{TRANSPORT_TRIGGER_PREFIX}{trigger}"
             )
-            self._scheduled_at = serialize_utc(scheduled_at) if scheduled_at is not None else None
-            return await self._collect_unlocked(session, normalized_trigger, scope, retry_failed_fuel=retry_failed_fuel)
+            return await self._collect_unlocked(
+                session, normalized_trigger, scope, retry_failed_fuel=retry_failed_fuel,
+                scheduled_at=serialize_utc(scheduled_at) if scheduled_at is not None else None,
+            )
 
     @staticmethod
     async def _acquire_database_lock(session: AsyncSession, group: str) -> None:
@@ -684,8 +717,12 @@ class TransportCollectionService:
 
     async def _collect_unlocked(
         self, session: AsyncSession, trigger: str, scope: CollectionScope, *, retry_failed_fuel: bool = False,
+        scheduled_at: datetime | None = None,
     ) -> dict[str, Any]:
         started_at = now_utc()
+        incident_tick = scheduled_at
+        if incident_tick is None and trigger == "transport_highway_scheduler":
+            incident_tick = started_at
         run = CollectionRun(
             started_at=started_at,
             finished_at=None,
@@ -708,6 +745,8 @@ class TransportCollectionService:
         fuel_statistics_cleanup: dict[str, Any] | None = None
         collected_source = False
         isolated_row_count = 0
+        incident_hold: dict[str, Any] | None = None
+        prior_incident_start: datetime | None = None
 
         if not self.enabled:
             run.status = "skipped"
@@ -781,6 +820,8 @@ class TransportCollectionService:
                 if previous is not None:
                     fuel_claim_before = {name: getattr(previous, name) for name in fuel_claim_fields}
             state = await self._get_or_create_state(session, source)
+            if source == INCIDENT_SOURCE:
+                prior_incident_start = state.last_started_at
             if source == OPINET_SOURCE and fuel_storage_only:
                 # 이미 완료된 브라우저 결과의 저장만 재개한다. 외부 요청 예약은 유지한다.
                 if state.last_started_at is None:
@@ -917,10 +958,37 @@ class TransportCollectionService:
                         report = TrafficStoreReport(rebuild_from=_traffic_statistics_window_start(now_utc()))
                         store_options["report"] = report
                     items = None
+                    incident_evidence: dict[str, Any] | None = None
+                    held_summary = None
                     try:
                         if report is not None:
                             report.begin("raw_response")
-                        items = await self._collect_highway_source(session, run_id, errors, source, result)
+                        if source == INCIDENT_SOURCE and isinstance(highway_result, HighwayPayload):
+                            incident_evidence = {
+                                "envelopes": highway_result.incident_envelopes,
+                                "scope_key": self._highway_scope_key(source),
+                            }
+                            if isinstance(result, tuple):
+                                incident_evidence["item_count"] = len(result)
+                            if isinstance(result, tuple) and highway_result.incident_confirmation is not None:
+                                streak = await self._incident_shrink_streak(
+                                    session, prior_incident_start, incident_tick, len(result),
+                                    confirmed=highway_result.incident_confirmation,
+                                )
+                                incident_evidence.update(streak)
+                                if streak["confirmations"] < INCIDENT_SHRINK_CONFIRMATIONS:
+                                    held_summary = {
+                                        "item_count": len(result), "baseline": highway_baselines[source],
+                                        "confirmations": streak["confirmations"],
+                                    }
+                        items = await self._collect_highway_source(
+                            session, run_id, errors, source, result,
+                            incident_evidence=incident_evidence, held=held_summary is not None,
+                        )
+                        if held_summary is not None:
+                            state = await self._get_or_create_state(session, source)
+                            state.next_due_at = self._highway_next_due(state.last_started_at or started_at, scheduled_at)
+                            state.updated_at = now_utc()
                         count = await store(session, run_id, items, **store_options) if items is not None else 0
                         if report is not None and items is not None:
                             # 이번 저장이 바꾼 bucket(새 관측·통계 입력값 정정)의 5분 통계는 원본과 함께 확정한다 —
@@ -935,8 +1003,12 @@ class TransportCollectionService:
                             # 세운 탓이었고 0048이 상태 표에서 그 trigger를 뺐다.
                             await self._mark_source_success(
                                 session, source, now_utc(), keep_success_at=source == INCIDENT_SOURCE,
+                                scheduled_at=scheduled_at,
                             )
                         await session.commit()
+                        if held_summary is not None:
+                            incident_hold = held_summary
+                            logger.warning("kept last incident set run_id=%s %s", run_id, incident_hold)
                         if report is not None:
                             report.end()
                             if items is not None:
@@ -963,7 +1035,9 @@ class TransportCollectionService:
                             )
                         # 해당 소스만 되돌린다. 앞선 소스의 데이터·성공 상태는 이미 확정됐다.
                         await session.rollback()
-                        await self._collect_highway_source(session, run_id, errors, source, exc)
+                        await self._collect_highway_source(
+                            session, run_id, errors, source, exc, incident_evidence=incident_evidence,
+                        )
                         await session.commit()
                         items = None
                     persisted_sources.add(source)
@@ -1171,6 +1245,11 @@ class TransportCollectionService:
             fuel_price_count=fuel_price_count,
             errors=errors,
         )
+        if incident_hold is not None:
+            summary["incident_shrink_hold"] = incident_hold
+            summary["raw_response_count"] += 1
+            if run.status == "skipped":
+                summary["skip_reason"] = "incident_shrink_hold"
         if isolated_row_count:
             summary["isolated_rows"] = isolated_row_count
         if highway_fetch_seconds is not None:
@@ -1218,11 +1297,16 @@ class TransportCollectionService:
             ))
             if isinstance(member_count, int) and member_count > 0:
                 return member_count
-        latest = (select(RawApiResponse.body_text).where(
+        incident = source == INCIDENT_SOURCE
+        latest = (select(
+            RawApiResponse.id, RawApiResponse.body_text, RawApiResponse.received_at,
+            RawApiResponse.request_params_json,
+        ).where(
             RawApiResponse.source == source, RawApiResponse.status_code == 200,
             RawApiResponse.parse_status == "received",
-        ).order_by(RawApiResponse.id.desc()).limit(1).subquery())
+        ).order_by(RawApiResponse.id.desc()).limit(INCIDENT_SHRINK_BASELINE_SAMPLES if incident else 1).subquery())
         body = latest.c.body_text
+        meta = latest.c.request_params_json
         if session.bind.dialect.name == "postgresql":
             document = cast(body, JSON)
             scope = func.json_extract_path_text(document, "_collection_guard", "scope_key")
@@ -1230,24 +1314,75 @@ class TransportCollectionService:
                 cast(func.json_extract_path_text(document, "_collection_guard", "item_count"), Integer),
                 func.json_array_length(func.json_extract_path(document, "items")),
             )
+            if incident:
+                scope = func.coalesce(func.json_extract_path_text(cast(meta, JSON), "incident_guard", "scope_key"), scope)
+                count = func.coalesce(
+                    cast(func.json_extract_path_text(cast(meta, JSON), "incident_guard", "item_count"), Integer), count,
+                )
         else:
             scope = func.json_extract(body, "$._collection_guard.scope_key")
             count = func.coalesce(func.json_extract(body, "$._collection_guard.item_count"),
                                   func.json_array_length(body, "$.items"))
-        previous = (await session.execute(select(scope, count).select_from(latest))).first()
-        if previous is None:
+            if incident:
+                scope = func.coalesce(func.json_extract(meta, "$.incident_guard.scope_key"), scope)
+                count = func.coalesce(func.json_extract(meta, "$.incident_guard.item_count"), count)
+        rows = (await session.execute(select(scope, count, latest.c.received_at, meta)
+                                      .select_from(latest).order_by(latest.c.id.desc()))).all()
+        if not rows:
             return None
-        previous_scope, previous_count = previous
-        # 옛 traffic raw에는 필터가 없어 다른 scope의 크기와 비교하면 안 된다.
-        if previous_scope != self._highway_scope_key(source) and not (
-            previous_scope is None and source == INCIDENT_SOURCE
-        ):
-            return None
-        return previous_count if isinstance(previous_count, int) and previous_count >= 0 else None
+
+        expected_scope = self._highway_scope_key(source)
+        newest_scope, newest_count, _, _ = rows[0]
+        if not incident:
+            return newest_count if newest_scope == expected_scope and isinstance(newest_count, int) and newest_count >= 0 else None
+        cutoff = now_utc() - INCIDENT_SHRINK_BASELINE_MAX_AGE
+        counts = []
+        for saved_scope, saved_count, received_at, saved_meta in rows:
+            if saved_scope not in (None, expected_scope) or not isinstance(saved_count, int) or saved_count < 0:
+                break
+            if counts and serialize_utc(received_at) < cutoff:
+                break
+            counts.append(saved_count)
+            # 승인된 실제 급감은 이전의 큰 집합으로부터 새 기준 구간을 시작한다.
+            if (saved_meta or {}).get("incident_guard", {}).get("confirmations") == INCIDENT_SHRINK_CONFIRMATIONS:
+                break
+        return int(median(counts)) if counts else None
+
+    async def _incident_shrink_streak(
+        self, session: AsyncSession, prior_start: datetime | None, scheduled_at: datetime | None,
+        count: int, *, confirmed: bool,
+    ) -> IncidentShrinkStreak:
+        """직전 시도의 보류 영수증만 이어받고 정기 tick마다 최대 한 번 센다."""
+        row = (await session.execute(select(
+            RawApiResponse.parse_status, RawApiResponse.received_at, RawApiResponse.request_params_json,
+        ).where(
+            RawApiResponse.source == INCIDENT_SOURCE, RawApiResponse.endpoint == INCIDENT_ENDPOINT,
+        ).order_by(RawApiResponse.received_at.desc(), RawApiResponse.id.desc()).limit(1))).one_or_none()
+        previous = {}
+        if (row is not None and row.parse_status == INCIDENT_HELD and prior_start is not None
+                and serialize_utc(row.received_at) >= serialize_utc(prior_start)):
+            previous = (row.request_params_json or {}).get("incident_guard", {})
+        last_tick = previous.get("scheduled_tick")
+        previous_count = previous.get("candidate_count")
+        confirmations = previous.get("confirmations", 0)
+        if scheduled_at is not None:
+            tick = scheduled_at.isoformat(timespec="microseconds")
+            if last_tick is None or tick > last_tick:
+                last_tick = tick
+                if previous_count != count or not confirmed:
+                    confirmations = 0
+                confirmations += int(confirmed)
+                previous_count = count
+        return {"scheduled_tick": last_tick, "candidate_count": previous_count, "confirmations": confirmations}
 
     @staticmethod
-    def _highway_result_suspicious(result: tuple, baseline: int | None) -> bool:
-        return not result or (baseline is not None and len(result) * HIGHWAY_ABNORMAL_DROP_FACTOR < baseline)
+    def _highway_result_suspicious(result: tuple, baseline: int | None, source: str = TRAFFIC_SOURCE) -> bool:
+        if not result or baseline is None:
+            return not result
+        if len(result) * HIGHWAY_ABNORMAL_DROP_FACTOR < baseline:
+            return True
+        return (source == INCIDENT_SOURCE and baseline - len(result) >= INCIDENT_SHRINK_MIN_DROP_ROWS
+                and len(result) * 100 < baseline * INCIDENT_SHRINK_PERCENT)
 
     @staticmethod
     def _transient_parse_error(result: Any) -> bool:
@@ -1290,18 +1425,11 @@ class TransportCollectionService:
         # 행 단위 계약 위반(`KrexPartialParseError`: SDK가 완결 목록을 확인한 뒤 일부 행을 거부)은 같은 응답을 다시
         # 받아도 같다 — 재호출하지 않는다. 그 밖의 `KrexParseError`(잘린 JSON·HTML 게이트웨이 본문·목록/건수 누락)는
         # 큰 응답(0405 약 8,251행)의 일시적 전송 문제일 수 있어 빈/급감 집합처럼 한 번 다시 조회한다.
-        suspicious = tuple(source for source in sources
-                           if self._transient_parse_error(getattr(payload, fields[source]))
-                           or self._empty_incident_set(source, getattr(payload, fields[source]))
-                           or (source in (INCIDENT_SOURCE, TRAFFIC_SOURCE)
-                               and isinstance(getattr(payload, fields[source]), tuple)
-                               and self._highway_result_suspicious(
-                                   getattr(payload, fields[source]), baselines.get(source)))
-                           or (source not in payload.complete_sources
-                               and isinstance(getattr(payload, fields[source]), tuple)
-                               and self._highway_result_suspicious(
-                                   getattr(payload, fields[source]), baselines.get(source),
-                               )))
+        suspicious = tuple(
+            source for source in sources
+            if self._transient_parse_error(result := getattr(payload, fields[source]))
+            or (isinstance(result, tuple) and self._highway_result_suspicious(result, baselines.get(source), source))
+        )
         if not suspicious:
             return payload
         # 재확인도 provider의 source 격리·기존 상한 안에서 한 번만 한다.
@@ -1313,6 +1441,8 @@ class TransportCollectionService:
         except Exception as exc:
             retried = exc
         updates: dict[str, Any] = {}
+        if INCIDENT_SOURCE in suspicious and isinstance(retried, HighwayPayload):
+            updates["incident_envelopes"] = payload.incident_envelopes + retried.incident_envelopes
         isolated = [entry for entry in payload.isolated if entry[0] not in suspicious]
         for source in suspicious:
             field = fields[source]
@@ -1327,7 +1457,7 @@ class TransportCollectionService:
                 # 재조회 응답에서 무효 행을 격리했으면 그 기록을 이어받는다(첫 응답의 격리 기록은 버린다).
                 isolated.extend(entry for entry in retried.isolated if entry[0] == source)
             if isinstance(result, tuple):
-                recovered = not self._highway_result_suspicious(result, baselines.get(source))
+                recovered = not self._highway_result_suspicious(result, baselines.get(source), source)
                 # 빈200의 반복만으로 완결로 인정하지 않는다. 두 응답 모두 명시한 total_count를
                 # 전체 페이지와 대조했고 같은 개수일 때만 정상 소멸/급감을 수용한다.
                 confirmed = (isinstance(first, tuple) and not isinstance(retried, Exception)
@@ -1343,6 +1473,10 @@ class TransportCollectionService:
                         f"{source}: empty incident set after one re-fetch (complete={source in payload.complete_sources}); "
                         "keeping last successful set"
                     )
+                elif source == INCIDENT_SOURCE and not recovered and not self._empty_incident_set(source, first):
+                    updates["incident_confirmation"] = confirmed and {
+                        _incident_identity(item) for item in first
+                    } == {_incident_identity(item) for item in result}
                 elif not recovered and not confirmed and source == TRAFFIC_SOURCE and baselines.get(source) is not None:
                     result = ValueError(
                         f"{source}: flow set shrank to {len(result)} rows from {baselines.get(source)} after one re-fetch; "
@@ -1362,8 +1496,12 @@ class TransportCollectionService:
         errors: list[str],
         source: str,
         result: tuple | Exception | None,
+        *,
+        incident_evidence: dict[str, Any] | None = None,
+        held: bool = False,
     ) -> tuple | None:
-        endpoint = "python-krex-api:traffic.flow" if source == TRAFFIC_SOURCE else "python-krex-api:traffic.incident"
+        endpoint = "python-krex-api:traffic.flow" if source == TRAFFIC_SOURCE else INCIDENT_ENDPOINT
+        evidence = {"incident_guard": incident_evidence} if incident_evidence is not None else None
         if result is None:
             result = ValueError("고속도로 provider 결과가 없습니다")
         if isinstance(result, Exception):
@@ -1375,6 +1513,7 @@ class TransportCollectionService:
                 source=source,
                 endpoint=endpoint,
                 message=message,
+                request_params=evidence,
             )
             await self._mark_source_failure(
                 session, source, message,
@@ -1388,9 +1527,11 @@ class TransportCollectionService:
             body={"items": [_provider_json(item) for item in result], "_collection_guard": {
                 "scope_key": self._highway_scope_key(source), "item_count": len(result),
             }},
+            request_params=evidence,
+            parse_status=INCIDENT_HELD if held else "received",
         )
-        # 성공 표시는 호출자가 저장을 끝낸 뒤 commit 직전에 한다(상태 행 잠금 시간 최소화).
-        return result
+        # 보류한 원본은 승인 집합에 반영하지 않는다. 성공 표시는 저장 직후 호출자가 한다.
+        return None if held else result
 
     async def _collect_fuel(
         self,
@@ -1446,17 +1587,19 @@ class TransportCollectionService:
         source: str,
         endpoint: str,
         body: Mapping[str, Any],
+        request_params: dict[str, Any] | None = None,
+        parse_status: str = "received",
     ) -> None:
         session.add(
             RawApiResponse(
                 collection_run_id=collection_run_id,
                 source=source,
                 endpoint=endpoint,
-                request_params_json=None,
+                request_params_json=request_params,
                 status_code=200,
                 body_text=json.dumps(body, ensure_ascii=False, default=str),
                 received_at=now_utc(),
-                parse_status="received",
+                parse_status=parse_status,
                 parse_error=None,
             )
         )
@@ -1470,13 +1613,14 @@ class TransportCollectionService:
         source: str,
         endpoint: str,
         message: str,
+        request_params: dict[str, Any] | None = None,
     ) -> None:
         session.add(
             RawApiResponse(
                 collection_run_id=collection_run_id,
                 source=source,
                 endpoint=endpoint,
-                request_params_json=None,
+                request_params_json=request_params,
                 status_code=0,
                 body_text="",
                 received_at=now_utc(),
@@ -1750,84 +1894,92 @@ class TransportCollectionService:
         collection_run_id: int,
         items: tuple[Incident, ...],
     ) -> int:
-        """돌발 상황 응답을 집합 단위로 저장하고 새로 넣은 상태 이력 행 수를 돌려준다.
+        """돌발 상황 응답을 집합 단위로 저장하고 새로 넣은 상태 이력 행 수를 돌려준다(ADR-020).
 
-        의미는 행마다 SELECT 두 번·UPDATE 한 번·INSERT 한 번을 보내던 옛 구현과 같다(2026-12-11 운영 실측: 실행당 약 110건을
-        한 건씩 — 누적 SELECT 78만·UPDATE 43만·INSERT 35만 문장. 행 UPDATE마다 장소 지도 revision 문장 trigger도 따로 돌았다).
+        - 사건 identity는 발생 일시·노선·방향·유형 코드다(`_incident_identity`). KREX `seriesNM`은 응답 안 순번이라 쓰지 않는다.
+        - 같은 identity가 응답에 두 번 오면(운영 하루 52,351항목 중 13번 — 원천의 중복 행) 상태를 정렬해 가장 앞의 것 하나만
+          본다. 응답 순서가 바뀌어도 같은 항목을 골라 두 상태를 번갈아 기록하지 않는다.
+        - 사건 행(`highway_incidents`)의 최신 상태와 같으면 상태 행은 건드리지 않고 사건 행의 `last_seen_at`만 이번 수집
+          시각으로 올린다(내리지는 않는다). 지도 TTL·service export 활성 집합이 이 시각으로 사건을 고른다.
+        - 상태가 다르면 `observed_at = collected_at`인 새 상태 행을 넣고, 바로 앞 상태 행의 `collected_at`을 그 상태를
+          마지막으로 본 시각(사건 행의 이전 `last_seen_at`)으로 확정한 뒤 사건 행이 새 상태 행을 가리키게 한다.
+        - 처음 보는 identity는 상태 행과 사건 행을 함께 만든다.
 
-        - 같은 identity가 응답에 두 번 오면 처음 항목만 본다.
-        - identity의 가장 최근 행(관측 시각·id 내림차순)과 상태가 같으면 새 행을 만들지 않고 그 행의 `collected_at`만 이번
-          수집 시각으로 올린다(내리지는 않는다). 지도 TTL·service export가 이 시각으로 활성 집합을 고른다.
-        - 상태가 다르거나 처음 보는 identity는 `observed_at = collected_at`인 새 상태 이력 행을 넣는다(이미 같은 키가 있으면 건너뛴다).
-
-        최근 행 조회·재관측 갱신·새 행 삽입을 각각 묶음 문장 하나(identity 수가 많으면 `INCIDENT_BATCH`씩)로 보낸다.
+        최신 상태 조회·재관측 갱신·새 행 삽입을 각각 묶음 문장 하나(identity 수가 많으면 `INCIDENT_BATCH`씩)로 보낸다.
         """
         collected_at = now_utc()
-        firsts: dict[str, Incident] = {}
+        chosen: dict[str, tuple[str, Incident]] = {}
         for item in items:
-            firsts.setdefault(_incident_identity(item), item)
-        table = HighwayIncidentSnapshot.__table__
+            identity_key = _incident_identity(item)
+            order = repr(_incident_state(item))
+            current = chosen.get(identity_key)
+            if current is None or order < current[0]:
+                chosen[identity_key] = (order, item)
+        snapshots = HighwayIncidentSnapshot.__table__
+        incidents = HighwayIncident.__table__
         stored = 0
-        dialect = session.get_bind().dialect.name
-        for chunk in _chunked(firsts.items(), INCIDENT_BATCH):
+        for chunk in _chunked(((key, item) for key, (_, item) in chosen.items()), INCIDENT_BATCH):
             identities = [identity_key for identity_key, _ in chunk]
             latest_rows = {
                 row.identity_key: row
-                for row in await session.execute(_latest_incident_rows(table, identities, dialect))
+                for row in await session.execute(
+                    select(incidents.c.identity_key, incidents.c.last_seen_at, *_incident_state_columns(snapshots))
+                    .join(snapshots, snapshots.c.id == incidents.c.latest_snapshot_id)
+                    .where(incidents.c.source == INCIDENT_SOURCE, incidents.c.identity_key.in_(identities))
+                )
             }
-            reconfirmed: list[int] = []
-            candidates: list[tuple[str, Incident]] = []
+            reconfirmed: list[str] = []
+            changed: list[tuple[str, Incident, Any]] = []
             for identity_key, item in chunk:
                 latest = latest_rows.get(identity_key)
-                if latest is not None and _incident_state_matches(latest, item):
-                    # 상태 변경 이력은 보존하고 실제 재관측 시각만 갱신한다.
-                    # 지도 TTL은 이 시각을 사용해 장기 공사/통제를 누락하지 않는다.
-                    if serialize_utc(latest.collected_at) < collected_at:
-                        reconfirmed.append(latest.id)
+                if latest is not None and _incident_state_from_row(latest) == _incident_state(item):
+                    if serialize_utc(latest.last_seen_at) < collected_at:
+                        reconfirmed.append(identity_key)
                     continue
-                candidates.append((identity_key, item))
+                changed.append((identity_key, item, latest))
             if reconfirmed:
                 await session.execute(
-                    update(table).where(table.c.id.in_(reconfirmed)).values(collected_at=collected_at),
+                    update(incidents)
+                    .where(incidents.c.source == INCIDENT_SOURCE, incidents.c.identity_key.in_(reconfirmed))
+                    .values(last_seen_at=collected_at),
                 )
-            if not candidates:
+            if not changed:
                 continue
-            taken = set((await session.scalars(select(table.c.identity_key).where(
-                table.c.source == INCIDENT_SOURCE,
-                table.c.observed_at == collected_at,
-                table.c.identity_key.in_([identity_key for identity_key, _ in candidates]),
-            ))).all())
-            rows = [
-                {
-                    "collection_run_id": collection_run_id,
-                    "source": INCIDENT_SOURCE,
-                    "identity_key": identity_key,
-                    "observed_at": collected_at,
-                    "collected_at": collected_at,
-                    "occurred_date": item.occurred_date,
-                    "occurred_time": item.occurred_time,
-                    "incident_type": item.incident_type,
-                    "incident_type_code": item.incident_type_code,
-                    "direction": item.direction,
-                    "message": item.message,
-                    "point_name": item.point_name,
-                    "route_no": item.route_no,
-                    "route_name": item.route_name,
-                    "process_status": item.process_status,
-                    "process_status_code": item.process_status_code,
-                    "latitude": item.latitude,
-                    "longitude": item.longitude,
-                    "congestion_length": item.congestion_length,
-                    "series_no": item.series_no,
-                    "raw_item_json": _provider_json(item),
-                }
-                for identity_key, item in candidates
-                if identity_key not in taken
+            inserted = {
+                row.identity_key: row.id
+                for row in await session.execute(
+                    core_insert(snapshots).returning(snapshots.c.id, snapshots.c.identity_key),
+                    [_incident_snapshot_values(collection_run_id, identity_key, item, collected_at)
+                     for identity_key, item, _ in changed],
+                )
+            }
+            stored += len(inserted)
+            superseded = [
+                {"snapshot_id": latest.id, "last_seen": latest.last_seen_at}
+                for _, _, latest in changed if latest is not None
             ]
-            if rows:
-                await session.execute(core_insert(table), rows)
-                stored += len(rows)
-        # 이번 수집이 재관측한 행은 모두 collected_at이 이 값이다. 상태의 성공 시각을 같은 값으로
+            if superseded:
+                # 앞 상태 행은 이제 이력이다 — 그 상태를 마지막으로 본 시각을 남긴다(보존 정리·이력 조회가 쓴다).
+                await session.execute(
+                    update(snapshots).where(snapshots.c.id == bindparam("snapshot_id"))
+                    .values(collected_at=bindparam("last_seen")),
+                    superseded,
+                )
+                await session.execute(
+                    update(incidents)
+                    .where(incidents.c.source == INCIDENT_SOURCE, incidents.c.identity_key == bindparam("key"))
+                    .values(latest_snapshot_id=bindparam("snapshot"), last_seen_at=collected_at),
+                    [{"key": identity_key, "snapshot": inserted[identity_key]}
+                     for identity_key, _, latest in changed if latest is not None],
+                )
+            created = [
+                {"source": INCIDENT_SOURCE, "identity_key": identity_key, "route_no": item.route_no,
+                 "latest_snapshot_id": inserted[identity_key], "first_seen_at": collected_at, "last_seen_at": collected_at}
+                for identity_key, item, latest in changed if latest is None
+            ]
+            if created:
+                await session.execute(core_insert(incidents), created)
+        # 이번 수집이 재관측한 사건은 모두 last_seen_at이 이 값이다. 상태의 성공 시각을 같은 값으로
         # 맞춰 service export가 "마지막 성공 수집의 활성 집합"을 정확히 고르게 한다(ADR-013).
         state = await self._get_or_create_state(session, INCIDENT_SOURCE)
         state.last_success_at = collected_at
@@ -2061,12 +2213,13 @@ class TransportCollectionService:
         completed_at: datetime,
         *,
         keep_success_at: bool = False,
+        scheduled_at: datetime | None = None,
     ) -> None:
         """`keep_success_at`은 저장 단계가 이미 맞춘 성공 시각(돌발: 관측 `collected_at`, ADR-013)을 보존한다."""
         state = await self._get_or_create_state(session, source)
         if not keep_success_at or state.last_success_at is None:
             state.last_success_at = completed_at
-        state.next_due_at = self._highway_next_due(state.last_started_at or completed_at)
+        state.next_due_at = self._highway_next_due(state.last_started_at or completed_at, scheduled_at)
         state.last_error = None
         state.updated_at = now_utc()
         await session.flush()
@@ -2091,11 +2244,11 @@ class TransportCollectionService:
     async def _get_or_create_state(self, session: AsyncSession, source: str) -> TransportCollectionState:
         return await get_or_create_state(session, source)
 
-    def _highway_next_due(self, started_at: datetime) -> datetime:
+    def _highway_next_due(self, started_at: datetime, scheduled_at: datetime | None = None) -> datetime:
         """고속도로 성공 뒤 다음 예정: 정기 tick이 띄운 실행이면 tick + 주기 − 시계 여유, 아니면 시작 + 주기."""
         interval = timedelta(seconds=self.settings.transport_collect_interval_seconds)
-        if self._scheduled_at is not None:
-            return self._scheduled_at + interval - HIGHWAY_TICK_SLACK
+        if scheduled_at is not None:
+            return scheduled_at + interval - HIGHWAY_TICK_SLACK
         return serialize_utc(started_at) + interval
 
     async def next_collection_delay(self, session: AsyncSession, scope: CollectionScope) -> float:
@@ -2209,11 +2362,22 @@ class TransportCollectionService:
         }
 
 
+def _incident_page_evidence(page: Any) -> dict[str, int]:
+    fields = {"provider_count": "total_count", "page_no": "page_no", "num_of_rows": "num_of_rows"}
+    evidence = {"parsed_rows": len(page.items)}
+    for name, attr in fields.items():
+        value = getattr(page, attr, None)
+        if type(value) is int and 0 <= value < 2**31:
+            evidence[name] = value
+    return evidence
+
+
 async def _collect_krex_pages(
     fetch: Callable[[int], Awaitable[Any]],
     endpoint: str,
     *,
     on_complete: Callable[[int], None] | None = None,
+    on_page: Callable[[Any], None] | None = None,
 ) -> tuple[T, ...]:
     """페이지 전체를 읽고 provider가 보고한 total_count와 대조한다."""
     items: list[T] = []
@@ -2222,6 +2386,8 @@ async def _collect_krex_pages(
     while True:
         page = await fetch(page_no)
         page_items = tuple(page.items)
+        if on_page is not None:
+            on_page(page)
         if page.total_count is not None:
             if page.total_count < 0:
                 raise RuntimeError(f"{endpoint} returned an invalid total_count")
@@ -2330,41 +2496,20 @@ def _traffic_identity(item: TrafficFlow, direction: str | None) -> str:
     return f"flow:{hashlib.sha256(key.encode('utf-8')).hexdigest()}"
 
 
-def _latest_incident_rows(table: Any, identities: list[str], dialect: str) -> Any:
-    """identity마다 가장 최근 상태 이력 행(관측 시각 내림차순 첫 행) 하나를 고르는 문장.
-
-    `(source, identity_key, observed_at)`이 유일 키라 한 identity 안에서 관측 시각이 겹치지 않는다 — 관측 시각만으로 순서가
-    정해진다. PostgreSQL에서는 identity마다 그 유일 키 인덱스를 거꾸로 한 번 내려가 첫 행만 읽는다(LATERAL … LIMIT 1).
-    예전 `row_number() OVER (PARTITION BY identity_key …)`는 identity의 **전체 이력**(raw_item_json 포함)을 읽고 정렬했다.
-    KREX `seriesNM`은 응답 안 순번이라(사건 식별자가 아니다) 같은 `series:N`에 서로 다른 사건이 매 주기 번갈아 들어와
-    identity당 이력이 수천 행이 됐다 — 2026-12-12 운영 실측: 373 identity·70만 행, 호출당 약 7만 블록(≈550MiB)·20~34초(T5).
-    SQLite(테스트)는 LATERAL이 없어 같은 의미의 window 문장을 쓴다.
-    """
-    identities = list(dict.fromkeys(identities))  # 같은 identity가 두 번 와도 행은 한 번(LATERAL은 입력마다 행을 낸다).
-    if dialect == "postgresql":
-        keys = (
-            func.unnest(bindparam("incident_identities", identities, type_=ARRAY(String)))
-            .table_valued("identity_key")
-            .render_derived(name="incident_keys")
-        )
-        latest = (
-            select(table)
-            .where(table.c.source == INCIDENT_SOURCE, table.c.identity_key == keys.c.identity_key)
-            .order_by(table.c.observed_at.desc())
-            .limit(1)
-            .lateral("latest_incident")
-        )
-        return select(latest).select_from(keys).join(latest, true())
-    ranked = select(
-        table,
-        func.row_number().over(partition_by=table.c.identity_key, order_by=table.c.observed_at.desc()).label("rank"),
-    ).where(table.c.source == INCIDENT_SOURCE, table.c.identity_key.in_(identities)).subquery()
-    return select(*(ranked.c[column.name] for column in table.columns)).where(ranked.c.rank == 1)
-
-
 def _incident_identity(item: Incident) -> str:
-    if item.series_no is not None:
-        return f"series:{item.series_no}"
+    """돌발 사건 identity(ADR-020). KREX 0611 응답에는 사건 ID가 없다.
+
+    `seriesNM`(`series_no`)은 응답 안 순번이라 쓰지 않는다 — 운영 하루 재생에서 같은 `series:N`의 연속 두 행 99.8%가 서로
+    다른 사건이었다. 발생 일시(`accDate`·`accHour`)·노선 번호·방향·유형 코드는 한 사건 동안 바뀌지 않고, 이틀치 응답
+    52,351항목에서 한 응답 안에 겹친 것은 원천의 중복 행 13번뿐이었다. 지점명·좌표·문구·처리 상태·정체 길이는 사건
+    동안 바뀌는 상태다(예: 안개 구간 `다부터널(125K)-의성(157K)` → `…-남안동(179K)`). 이 계산은 라이브러리가 해석해 준
+    `Incident` 필드만 조합한다(원천 키 해석은 python-krex-api 몫, ADR-004).
+
+    발생 일시나 노선이 없으면 옛 대체 키(발생 일시·노선·지점·문구의 sha256)를 쓴다. 0066 migration의 SQL 식과 같아야 한다.
+    """
+    if item.occurred_date and item.occurred_time and item.route_no:
+        return (f"acc:{item.occurred_date} {item.occurred_time}|{item.route_no}|{item.direction or ''}"
+                f"|{item.incident_type_code or ''}")
     key = "|".join(
         (
             item.occurred_date or "",
@@ -2377,40 +2522,38 @@ def _incident_identity(item: Incident) -> str:
     return f"incident:{hashlib.sha256(key.encode('utf-8')).hexdigest()}"
 
 
-def _incident_state_matches(stored: HighwayIncidentSnapshot, item: Incident) -> bool:
-    return (
-        stored.occurred_date,
-        stored.occurred_time,
-        stored.incident_type,
-        stored.incident_type_code,
-        stored.direction,
-        stored.message,
-        stored.point_name,
-        stored.route_no,
-        stored.route_name,
-        stored.process_status,
-        stored.process_status_code,
-        stored.latitude,
-        stored.longitude,
-        stored.congestion_length,
-        stored.series_no,
-    ) == (
-        item.occurred_date,
-        item.occurred_time,
-        item.incident_type,
-        item.incident_type_code,
-        item.direction,
-        item.message,
-        item.point_name,
-        item.route_no,
-        item.route_name,
-        item.process_status,
-        item.process_status_code,
-        item.latitude,
-        item.longitude,
-        item.congestion_length,
-        item.series_no,
-    )
+#: 사건 상태를 이루는 상태 행 열. 응답 안 순번(`series_no`)과 원본 JSON은 상태가 아니다.
+INCIDENT_STATE_FIELDS = (
+    "occurred_date", "occurred_time", "incident_type", "incident_type_code", "direction", "message", "point_name",
+    "route_no", "route_name", "process_status", "process_status_code", "latitude", "longitude", "congestion_length",
+)
+
+
+def _incident_state_columns(table: Any) -> list[Any]:
+    return [table.c.id, *(table.c[name] for name in INCIDENT_STATE_FIELDS)]
+
+
+def _incident_state(item: Incident) -> tuple[Any, ...]:
+    return tuple(getattr(item, name) for name in INCIDENT_STATE_FIELDS)
+
+
+def _incident_state_from_row(row: Any) -> tuple[Any, ...]:
+    return tuple(getattr(row, name) for name in INCIDENT_STATE_FIELDS)
+
+
+def _incident_snapshot_values(
+    collection_run_id: int, identity_key: str, item: Incident, collected_at: datetime,
+) -> dict[str, Any]:
+    return {
+        "collection_run_id": collection_run_id,
+        "source": INCIDENT_SOURCE,
+        "identity_key": identity_key,
+        "observed_at": collected_at,
+        "collected_at": collected_at,
+        **{name: getattr(item, name) for name in INCIDENT_STATE_FIELDS},
+        "series_no": item.series_no,
+        "raw_item_json": _provider_json(item),
+    }
 
 
 def _parse_provider_datetime(value: str | None, timezone_name: str) -> datetime | None:

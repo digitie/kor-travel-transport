@@ -18,9 +18,7 @@ async function openHome(page: Page, viewport: { width: number; height: number },
     if (url.pathname.endsWith("/transport/providers")) return route.fulfill({ json: {
       generated_at: "2026-11-24T05:30:00Z", ferry_window_start: "2026-11-24", ferry_window_end: "2026-12-03",
       ferry_expected_snapshots: 0, ferry_stored_snapshots: 0, items: [], airport_analytics_cache: cache } });
-    if (url.pathname === "/api/dagster/graphql") return route.fulfill({ json: { data: {
-      activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [] },
-      runsOrError: { __typename: "Runs", results: [] } } } });
+    if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: { data: { recent_runs: [], active_runs: [], active_limit_reached: false, schedules: [] }, meta: {} } });
     return route.fulfill({ json: { items: [] } });
   });
   await page.goto("/");

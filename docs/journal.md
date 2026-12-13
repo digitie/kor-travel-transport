@@ -1,10 +1,71 @@
-## 2026-12-12 — 돌발 응답 잘림 조사(INCIDENT-RESPONSE-TRUNCATION, Codex 인계)
+## 2026-12-13 — 돌발 응답 잘림 조사와 구현 대조(#385)
 
-#383(돌발 identity) 작업 중 발견. 운영 읽기 전용 14일(2026-11-28~12-12): 돌발 성공 raw 2,202건 중 79건(3.6%, 최근 7일 4.1%)이 앞뒤 응답
-중앙값의 60% 미만이고 그 79건의 크기는 모두 97·98·99·100·197·200이다. 잘린 응답의 행은 앞뒤 정상 응답의 부분 집합이지만 위치 접두사가 아니고
-`seriesNM`이 1..N으로 다시 매겨져 있어 제공기관 쪽 잘린 스냅샷으로 본다(우리 페이지 루프는 `count`까지 읽거나 예외 — 조기 종료 경로 없음).
-감소 판정 `len*4 < baseline`은 97×4=388 > 385라 걸리지 않았다. 같은 기간 `changed total_count while paging` 53회. 수정안·검증·SQL은
-[incident-response-truncation-handoff.md](incident-response-truncation-handoff.md). 코드 변경 없음.
+- [변경 전 조사](incident-response-truncation-handoff.md)에서 급감 79건을 관측했다. main `8d2e096`에서 수집기와 export의 동작을 대조했다.
+  #383은 사건 식별자를 바꿨고 #387은 짧은 재조회 결과를 보류한다. 수집기와 export의 추가 변경은 없었다.
+- PostgreSQL 18에서 350건 이후 97건 반복 시 기존 집합 유지, 재조회 330건 반영, 정기 실행 세 번 확인 뒤 120건 승인과
+  30분 신선도 제한을 확인했다. 보류도 `status_code = 200`이므로 조사 SQL에서 승인과 보류를 분리하고 표본 데이터로 검산했다.
+
+## 2026-12-12 — 공용 운영 콘솔 PR③ REST와 동작(OPS-CONSOLE-ADOPT)
+
+- 관리 BFF 인증 아래 `/v1/ops` 개요, Dagster 카탈로그·실행·로그·스케줄·센서, 실패/신선도, 호출/요청 타임라인을 추가했다.
+  공유 Dagster에는 서버가 고른 명명 operation만 보낸다. 두 저장소 식별자와 요청한 run ID를 검증한다.
+- `ActionStore`를 사용해 멱등 실행과 다섯 가지 결과를 제공한다. 다른 주체의 action ID는 숨기고, 동일 키의 다른 본문은 409다.
+  작업 실행은 파생 제출 키와 최초 상관 태그로 복구한다. 확인되지 않은 취소나 스케줄 변경은 관측만 하고 자동으로 다시 보내지 않는다.
+- 공개 API gateway는 기존대로 WebSocket 경로만 연다. Next Dagster 프록시는 관리 UI가 REST를 소비한 뒤 제거한다.
+  서비스 간 타임라인 조회·런타임 자원 표본은 아직 제공하지 않는다. 수집 run 원장 trigger는 #383 뒤 revision 순서에 맞춰 추가한다.
+- 코드 병합 순서는 #379 → #380 → #381 → #383이다. PR③은 정확한 #381 head 위의 별도 Draft이며 이번 변경에 migration은 없다.
+  UI 병합은 Common dev9와 UI 0.2.11 발행 후에 진행한다.
+
+## 2026-12-12 — 공용 운영 콘솔 PR② 실시간 채널과 Dagster 브리지(OPS-CONSOLE-ADOPT, #381)
+
+- `/v1/ops/capabilities`와 polling은 관리 BFF 토큰으로 보호한다. 공개 gateway는 정확히 `GET /v1/ops/live`의
+  WebSocket 업그레이드만 전달한다. Origin 허용 목록과 관리 BFF가 내는 30초 1회용 ticket이 필요하다.
+  BFF 발급기 전에는 비밀과 origin을 비워 둔다. 운영 활성화 전에 HAProxy tunnel timeout 60초 이상을 확인한다.
+- Common dev8에서 hello의 `ledger_id`를 연결마다 기억한다. 원장이 바뀌면 해당 연결만 4000 `ledger_changed`로 닫는다.
+  capabilities의 cursor와 ledger ID는 같은 DB snapshot에서 읽는다. 관리자 DB 복원 뒤에는 원장 식별자를 새로 발급하고
+  `pg_restore --no-acl`에서 빠진 PUBLIC 권한 제한을 복구한다. 외부 복원 경로에서는 트래픽 재개 전에 같은 처리가 필요하다.
+- `0065_ops_console_bridge` 표를 사용한다. 별도 NullPool 연결로 leader를 선출하고 Transport 코드 위치의 명명된 GraphQL
+  operation만 쓴다. run 요약, 실패 서명, Telegram 재시도 상태를 기록한다. 예외 원문은 실패 서명 표에 남기지 않는다.
+  기존 실패 경보와 조정할 때까지 `OPS_BRIDGE_ENABLED`는 기본 false다.
+- `0064_ops_console`과 `0065_ops_console_bridge`는 이 스택에서 유지한다. #383 돌발 이관은 두 PR과 merge 순서를 조정해
+  단일 Alembic head를 만든 뒤 합친다. BFF 발급과 UI의 배포 조건은 Common py dev9·UI 0.2.11 발행이다.
+
+## 2026-12-12 — 공용 운영 콘솔 채택 PR① 데이터 평면(OPS-CONSOLE-ADOPT, `claude/ops-console-ledger`)
+
+kor-travel-common 운영 콘솔(설계 `docs/architecture/ops-console.md` §5.7·§9·§10·§11·§13.1 1·2·9·10·13, ADR-022·023) transport 채택 첫 PR.
+선례는 geo #669·#670, concierge #299.
+
+- **Common 핀** dev7(`088fa94`) → py 0.1.0.dev8(`060ee844`, Common #116) + `ops` extra. Python 정책 ref → `02d08af8`(dev8 발행 기록).
+- **migration `0064_ops_console`**: `ops_console` 스키마에 원장(`ops_event`·pending·txmark·watermark·seq `CACHE 1`·`emit_event`)·ticket claim·
+  브리지 상태·`ops_action`·`ops_log`·`ops_request_log`·`ops_call_log`. common 생성기 출력을 **파일 안에 얼렸다**(핀이 올라가도 적용된
+  revision의 뜻이 안 바뀐다 — geo 리뷰 교훈). 시험이 핀한 생성기 출력과 대조한다(다르면 새 revision). advisory 키 `(0x4B545452 'KTTR', 1|2)`.
+- **DB 역할 하나(알려진 공백)**: `kor_travel_transport_app` = 소유자 = runtime이라 §5.7 "runtime은 `emit_event` EXECUTE만"은 권한으로
+  강제되지 않는다. 원장 직접 쓰기·`SET CONSTRAINTS ALL` 금지는 grep 시험(`test_ops_console.py`)으로 지킨다. 역할 분리는 Manager db-init 결정.
+- **`app/core/ops_console.py`**: 요청 ID(common `RequestIdMiddleware`, `ServerErrorMiddleware` 바깥 — 500에도 헤더; 수신 값은 관리자 토큰이 맞는
+  요청만 믿음), 요청 로그(common 규칙 + 응답 없이 끝난 요청 499), system 로그(`OpsLogHandler` root·`uvicorn.error`, WARNING 이상, 원천 키·SQL bind 값
+  backstop 가림, root에 handler가 없으면 stderr handler를 명시해 docker logs 유지), 호출 로그, 보존 loop(1시간, 원장 24시간·로그 14일·요청 7일·
+  호출 30일·동작 400일 완료 행만, 표마다 격리). 기록은 업무 pool이 아닌 전용 작은 engine(1+1, 문장 30초·잠금 2초).
+- **호출 로그 배선**: httpx를 쓰는 provider 라이브러리가 httpx client를 각자 만들고 주입 방식이 달라(ADR-004) 프로세스의 httpx 기본 transport
+  (`AsyncHTTPTransport`·`HTTPTransport`) 한 곳에 훅을 걸었다. 기록 sink가 열린 동안(API lifespan, Dagster op의 `_run_with_session` 구간)만
+  기록하고 그 밖(daemon·sensor·CLI)은 원래 함수 그대로다. target은 host(`data.go.kr`·`kric`·`krex`·`opinet`·`krairport`…), `operation`은 경로.
+  Dagster op는 `run_id`·`step_key`(`OpExecutionContext.get()`)를 단다. 브라우저 수집(OpiNet 브라우저·VADAHub·ITS 공개 지도, Playwright)과
+  주소 갱신 job(`app/dagster/address_refresh.py`, `_run_with_session` 밖)은 기록되지 않는다(후속).
+  본문을 읽고 닫을 때 실제 수신 바이트와 경과 시간을 한 번 기록한다. KRIC 파일 본문에서 타임아웃이 나면 이미 받은 바이트와
+  예외 형식을 기록하고 성공 상태는 남기지 않는다.
+- 처리되지 않은 500은 요청 context 안에서 예외 형식만 운영 로그에 남긴다. 500 응답과 요청 로그, 운영 로그의 요청 ID가 일치한다.
+  응답 없는 종료(499)와 응답을 시작한 뒤 난 예외(500)는 공개 요청 표본률과 무관하게 기록한다.
+- `OPS_LOG_LEVEL=INFO`는 logger가 이미 만든 INFO 레코드에 적용된다. root logger 수준이 WARNING이면 별도 logger 설정이 필요하다.
+- **`raw_api_responses`**: 원천 응답 본문 보관으로 그대로 둔다. 호출 기록은 `run_id`(= `collection_runs.orchestrator_run_id`)와 시각으로 그 run의
+  영수증을 참조한다(`raw_response_scope`·`raw_responses_for_call`, FK 없음 — 호출 로그는 손실 허용·30일).
+- 새 설정: `OPS_TELEMETRY_ENABLED`(false, 검증 후 명시적으로 켬)·`OPS_LOG_LEVEL`(WARNING)·`OPS_REQUEST_LOG_SAMPLE_RATE`(0.1)·
+  `OPS_PURGE_INTERVAL_SECONDS`(3600). 시험 기본 설정은 꺼 둔다(`conftest.py`).
+
+## 2026-12-12 — Common 핀 py 0.1.0.dev8·UI 0.2.10·Tokens 0.1.11(`claude/common-ui-0.2.10-dev8`)
+
+- Common이 py 0.1.0.dev8(`060ee844b6e57db68b17a32344201e41b9316315`, PR116 병합)과 같은 소스 main pack으로 ui 0.2.10·tokens 0.1.11·toast 0.1.10 catalog를 동결했다(Common #119, 기록 병합 커밋 `02d08af847a4994e7a9e76f5c66b8dc7ecc2e871`). healthcheck 작업 동안 0.2.10이 미발행이라 guard ref를 dev6 기록 `e6f3d50f`에 두었던 것을 정리한다.
+- `ci.yml`·`common-frontend-policy.yml`의 frontend-consumer-guard 호출·`common-ref`, fuel MCP UI의 `.common-ui-policy`, backend의 `.common-python-policy` checkout을 모두 `02d08af`로 옮겼다(Python 정책 checkout은 dev7 핀이 등록된 `d564519c`였다 — dev8 핀은 `02d08af`의 versions.json에 등록돼 있다).
+- 공개·관리 frontend: vendored `@kor-travel/ui` 0.2.9 → 0.2.10, `@kor-travel/tokens` 0.1.10 → 0.1.11. tarball은 Common main artifact 16603492602(ZIP sha256 `852da6a7…`)에서 받아 SHA256SUMS·SRI를 Common 기록과 대조했다. lock은 version·resolved·integrity와 tokens peer(관리 frontend는 `@kor-travel/parking-ui` 의존 버전도)만 바꿨다 — 0.2.10의 dependencies는 0.2.9와 같고 peer tokens만 0.1.11이다. toast는 쓰지 않아 vendoring하지 않고 `common-artifacts.json`은 Common catalog를 그대로 옮겼다. `frontend/src/package.json`(parking-ui) 버전도 맞췄다.
+- backend 핀 `088fa94`(dev7) → `060ee844`(dev8), `uv lock`은 kor-travel-common 한 줄만 바뀌었다. dev8은 운영 콘솔 P0b(공개 API 추가만)라 transport 런타임 동작은 그대로다.
 
 ## 2026-12-12 — 공용 운영 콘솔 채택 Codex 인계(OPS-CONSOLE-ADOPT)
 
@@ -14,6 +75,21 @@ draft #380(데이터 평면, 리뷰 반영 뒤 시험 3건 실패 남음)·#381(
 ## 2026-12-12 — Common 핀 py 0.1.0.dev7로 재핀(H1 B)
 
 - kor-travel-common 핀 `cda3c1a`(dev6) → `088fa9450471b5317580f0c23139633115a1728e`(py-v0.1.0.dev7, Common PR115 병합 — PR114 포함). dev7의 `heartbeat check`는 파일 BOOTTIME이 PID 1 시작보다 앞서거나(앞 컨테이너 실행 — `/tmp`가 재시작을 넘어 남고 `init: true` 아래 writer PID가 매번 같다) 지금보다 앞서면(앞 부팅) escalation하지 않는다(H1 적대 리뷰 P1 재시작 고리). policy ref는 dev7 릴리스 기록 병합 커밋. `backend/uv.lock` 재생성.
+
+## 2026-12-12 — 순번 기반 돌발 이력을 사건과 상태로 분리(PR #383)
+
+인계 측정(운영 읽기 전용, 로컬 PostgreSQL 18 tmpfs 재생). 운영 상태 이력 711,831행·총 1,331 MB·옛 identity 392개.
+2026-12-11 UTC 응답 120개 재생에서 상태 행 INSERT 10,992 → 1,135, 넓은 행 UPDATE 11,869 → 292,
+WAL 45.9 → 9.85 MB, 저장 p95 90 → 113~138 ms였다. 인덱스 없는 대안은 WAL 5.06 MB였으나 지도 캐시
+경계가 0.3 → 13.5 ms로 느려졌다. 운영 크기 모사 92만 행(1.44 GB)에서 0064는 52초, 결과는 상태 행
+86,284개와 사건 행 69,300개였다. 하루 분량 재생과 이관의 이력·사건 결과 차이는 없었다. 동일 규모 읽기 p50은
+지도 24시간 count 43.8 → 3.38 ms, 30일 통계 71.1 → 27.3 ms, 이력 200행 0.52 → 4.12 ms였다.
+측정 조건과 수치는 [PR #383](https://github.com/digitie/kor-travel-transport/pull/383)에 있다.
+
+Map `d3ca67f58a388fb4c3f359826803a43a109de3c4`에서 활성 export golden 응답의 `series:232`를
+`acc:2026.10.02 09:11:24|0352|남이방향|03`로 바꿔 파싱·신선도 검사·상태 변환과 Feature 자연키를 비교했다.
+관련 Map 시험 81개가 통과했다. ID 변경 호환성의 범위와 실제 코드 경로는
+[Map export 인계](map-service-exports-handoff.md#돌발-사건-식별자와-시각)에 기록했다.
 
 ## 2026-12-12 — Dagster code server healthcheck을 heartbeat 파일로(H1 2단계, `claude/h1-code-server-heartbeat`)
 

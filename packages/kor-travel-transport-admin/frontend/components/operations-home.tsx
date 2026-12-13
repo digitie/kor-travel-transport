@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 // Derived-From: kor-travel-map@974e2d025 home-client.tsx 운영 요약·실행·상태 배치
+import { OpsStatusBadge } from "@kor-travel/ui/ops";
 import type { ColumnDef } from "@kor-travel/ui/virtual-table";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import Link from "next/link";
@@ -20,7 +21,8 @@ import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardContent } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
 import { getDagsterOverview, JOB_LABELS, statusLabel, type DagsterOverview } from "@/lib/dagster";
-import { dagsterLocationUrl, dagsterRunUrl, dagsterJobRunsUrl } from "@/lib/dagster-scope";
+import { dagsterLocationUrl, dagsterJobRunsUrl } from "@/lib/dagster-scope";
+import { opsHref } from "@/lib/ops-console-client";
 import { needsProviderAttention } from "@/lib/provider-status";
 import { analyticsRefreshView, type AnalyticsRefreshStatus } from "@/lib/analytics-refresh";
 import { dateTime, transportGet } from "@/lib/journey";
@@ -45,9 +47,9 @@ const RUN_COLUMNS: ColumnDef<DagsterRun, unknown>[] = [
     header: "작업",
     enableSorting: false,
     cell: ({ row }) => (
-      <a className="text-brand underline-offset-4 hover:underline" href={dagsterJobRunsUrl(row.original.jobName)} rel="noreferrer" target="_blank">
+      <Link className="text-brand underline-offset-4 hover:underline" href={opsHref("job", row.original.jobKey)}>
         {JOB_LABELS[row.original.jobName] ?? row.original.jobName}
-      </a>
+      </Link>
     ),
   },
   {
@@ -55,7 +57,7 @@ const RUN_COLUMNS: ColumnDef<DagsterRun, unknown>[] = [
     accessorKey: "status",
     header: "상태",
     enableSorting: false,
-    cell: ({ row }) => <StatusBadge label={statusLabel(row.original.status)} status={row.original.status} />,
+    cell: ({ row }) => <OpsStatusBadge domain="run" value={row.original.status} />,
   },
   {
     id: "startedAt",
@@ -74,9 +76,7 @@ const RUN_COLUMNS: ColumnDef<DagsterRun, unknown>[] = [
     header: "실행",
     enableSorting: false,
     cell: ({ row }) => (
-      <a className="inline-flex items-center gap-1 text-brand underline-offset-4 hover:underline" href={dagsterRunUrl(row.original.runId)} rel="noreferrer" target="_blank">
-        상세<ExternalLink aria-hidden="true" size={12} />
-      </a>
+      <Link className="text-brand underline-offset-4 hover:underline" href={opsHref("run", row.original.runId)}>상세</Link>
     ),
   },
 ];
@@ -196,8 +196,8 @@ function OperationsMetrics({ activeProviders, providers, attention, activeRuns, 
       <CardContent>
         <StatStrip size="lg" ariaLabel="운영 요약" className={HOME_STAT_COLUMNS} items={[
           { key: "sources", label: "활성 수집 소스", value: activeProviders?.length, unit: "개", href: "/collections", caption: providers ? `전체 ${providers.items.length}개 소스 · 확인 필요 ${attention?.length ?? 0}개` : "수집 상태 확인 중", testId: "home-stat-sources" },
-          { key: "pipeline", label: "진행 중 작업", value: activeRuns?.length, unit: "건", href: "/admin/dagster", caption: dagster ? `스케줄 ${runningSchedules ?? 0} / ${dagster.schedules.length}개 사용` : "파이프라인 상태 확인 중", testId: "home-stat-pipeline" },
-          { key: "failures", label: "최근 실행 실패", value: failedRuns, unit: "건", href: "/admin/dagster", caption: dagster ? `조회한 최근 ${recentRuns.length}건 기준` : "최근 실행 확인 중", tone: failedRuns ? "destructive" : "neutral", testId: "home-stat-failures" },
+          { key: "pipeline", label: "진행 중 작업", value: activeRuns?.length, unit: "건", href: opsHref("dagster"), caption: dagster ? `스케줄 ${runningSchedules ?? 0} / ${dagster.schedules.length}개 사용` : "파이프라인 상태 확인 중", testId: "home-stat-pipeline" },
+          { key: "failures", label: "최근 실행 실패", value: failedRuns, unit: "건", href: opsHref("failures"), caption: dagster ? `조회한 최근 ${recentRuns.length}건 기준` : "최근 실행 확인 중", tone: failedRuns ? "destructive" : "neutral", testId: "home-stat-failures" },
           { key: "timetables", label: "도시철도 시간표", value: coverage?.fresh_snapshots, unit: "역·요일", href: "/rail/metro", caption: coverage ? `필요 ${coverage.expected_snapshots.toLocaleString()}개 · 저장 ${coverage.stored_snapshots.toLocaleString()}개` : "저장 범위 확인 중", testId: "home-stat-timetables" },
         ]} />
       </CardContent>
@@ -209,7 +209,7 @@ function RecentOperations({ recentRuns, dagster, loading }: Pick<SummaryProps, "
   const runsEmptyTitle = !dagster
     ? loading ? "최근 실행을 확인하는 중입니다…" : "최근 실행을 확인하지 못했습니다."
     : "최근 실행 기록이 없습니다.";
-  return (<SectionCard title="최근 실행" description="이 Transport 코드 위치의 최근 실행입니다." actions={<Link className={cn(buttonVariants({ variant: "ghost", size: "sm" }))} href="/admin/dagster">전체 실행</Link>}>
+  return (<SectionCard title="최근 실행" ariaLabel="최근 실행" description="이 Transport 코드 위치의 최근 실행입니다." actions={<Link className={cn(buttonVariants({ variant: "ghost", size: "sm" }))} href={opsHref("dagster")}>전체 실행</Link>}>
             <DataTable
               ariaLabel="조회 결과"
               columns={RUN_COLUMNS}

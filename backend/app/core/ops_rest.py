@@ -1,0 +1,807 @@
+"""공용 운영 콘솔 REST. 관리 BFF 인증을 공용 live 라우터와 공유한다."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import re
+import time
+from collections import Counter, defaultdict
+from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from kortravelcommon.ops.action_store import REPLAY_HEADERS, ActionRecord
+from kortravelcommon.ops.actions import action_problem, parse_idempotency_key, result_http_status
+from kortravelcommon.ops.cursor import CursorCodec, query_fingerprint
+from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
+from kortravelcommon.ops.live import Principal
+from kortravelcommon.ops.models import (
+    OpsActionOutcome,
+    OpsActionRequest,
+    OpsActionTarget,
+    OpsCallRecord,
+    OpsEnvelope,
+    OpsMeta,
+    OpsPageMeta,
+    OpsProblem,
+    OpsSourceStatus,
+    to_kst_iso,
+)
+from kortravelcommon.ops.request_id import current_request_id
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import ops_console, ops_live
+from app.core.ops_actions import TIERS, Decision, OpsError, TransportActions, allowed, can_resend, instigator_disabled, run_disabled, validate
+from app.core.ops_bridge import run_trigger
+from app.core.ops_dagster import ACTIVE, LAUNCHABLE, OpsDagster, instigator_state, instigator_status, tags_for, uuid_text, valid_name
+from app.core.ops_models import (
+    OpsAction, OpsDagsterDiagnostics, OpsCatalog, OpsCatalogJob, OpsCatalogLocation, OpsDataset, OpsDatasets,
+    OpsFailureDetail, OpsFailureOccurrence, OpsFailureSignature, OpsFailures, OpsInbound, OpsInboundPage,
+    OpsJobDetail, OpsJobStats, OpsLogLine, OpsLogRecord, OpsLogs, OpsOutboundPage, OpsOverview,
+    OpsReceipt, OpsRunDetail, OpsRunEvents, OpsRunItem, OpsRuns, OpsSchedule, OpsSchedules,
+    OpsStall, OpsStep, OpsTargetCalls, OpsTimeline, OpsTimelineItem,
+)
+from app.core.ops_reads import AUDIT, CALLS, FAILURES, LEVELS, REQUESTS, SYSTEM, OpsReads
+from app.core.ops_console import redact_call_url, raw_responses_for_call, scrub
+from app.core.ops_collection_diagnostics import event_diagnostics
+from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE, fuel_read_model_freshness
+
+CAPABILITIES = ("overview", "dagster", "failures", "datasets", "calls", "logs")
+RunStatuses = Literal["QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING", "SUCCESS", "FAILURE", "CANCELED", "MANAGED"]
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+PageSize = Annotated[int, Query(ge=1, le=200)]
+Cursor = Annotated[str | None, Query(max_length=4096)]
+RequestFilter = Annotated[str | None, Query(max_length=80)]
+PROBLEM = {"content": {"application/problem+json": {}}, "model": OpsProblem}
+READ_ERRORS = {403: PROBLEM, 404: PROBLEM, 422: PROBLEM, 503: PROBLEM}
+ACTION_ERRORS = {409: PROBLEM, **READ_ERRORS}
+STALE_SECONDS = 600
+_RUN_COLUMNS = "run_id, job_key, status, started_at, ended_at, duration_ms, trigger_kind, trigger_name"
+
+
+class RecoveryInput(BaseModel):
+    reason: str | None = Field(None, max_length=500)
+    confirm_text: str | None = Field(None, max_length=200)
+
+
+class ActionState(OpsActionOutcome):
+    observed: OpsActionOutcome | None = None
+
+
+class OpsCallsPage(BaseModel):
+    items: list[OpsCallRecord]
+
+
+class OpsCallDetail(OpsCallRecord):
+    raw_responses: list[OpsReceipt] = Field(default_factory=list)
+
+
+class OpsRoute(APIRoute):
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handle(request: Request):
+            request.state.ops_started = time.monotonic()
+            try:
+                result = await original(request)
+            except OpsError as exc:
+                result = problem(request, exc)
+            except DagsterUnavailable:
+                result = problem(request, OpsError(503, "DAGSTER_UNAVAILABLE"))
+            except RequestValidationError:
+                # 검증 오류에 브라우저가 제출한 token·reason·memo 원문을 넣지 않는다.
+                result = problem(request, OpsError(422, "INVALID_REQUEST",
+                                                   result="rejected" if request.method == "POST" else None))
+            result.headers["Cache-Control"] = "no-store"
+            return result
+
+        return handle
+
+
+def problem(request: Request, error: OpsError) -> JSONResponse:
+    title = HTTPStatus(error.status).phrase
+    request.state.ops_error_code = error.code
+    common = {"type": "about:blank", "title": title, "status": error.status, "code": error.code,
+              "request_id": request_id(), "errors": []}
+    body = common if error.result is None else action_problem(
+        result=error.result, code=error.code, status=error.status, title=title,
+        request_id=request_id(), action_id=error.action_id,
+    )
+    return JSONResponse(body, status_code=error.status, headers=error.headers, media_type="application/problem+json")
+
+
+def request_id() -> str:
+    return current_request_id() or "-"
+
+
+def envelope(request: Request, data: Any, *, snapshot: dict[str, str] | None = None,
+             page: OpsPageMeta | None = None, sources: list[OpsSourceStatus] | None = None) -> dict[str, Any]:
+    meta = OpsMeta(request_id=request_id(), duration_ms=int((time.monotonic() - request.state.ops_started) * 1000),
+                   generated_at=datetime.now(UTC), page=page, sources=sources, **(snapshot or {}))
+    return {"data": data, "meta": meta}
+
+
+def timestamp(value: Any, *, milliseconds: bool = False) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return datetime.fromtimestamp(float(value) / (1000 if milliseconds else 1), UTC)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def iso(value: datetime | None) -> str | None:
+    return to_kst_iso(value) if value is not None else None
+
+
+def action_key(value: str | None, *, status: int = 422) -> str:
+    try:
+        return parse_idempotency_key(value)
+    except ValueError as exc:
+        raise OpsError(status, "IDEMPOTENCY_KEY_INVALID" if status == 422 else "ACTION_NOT_FOUND",
+                       result="rejected") from exc
+
+
+def action_outcome(record: ActionRecord, observed: Decision | None = None) -> OpsActionOutcome:
+    return OpsActionOutcome(action_id=record.action_id, action=record.action,
+                         target=OpsActionTarget(kind=record.target_kind, id=record.target_id),
+                         result=observed.result if observed else record.result or "unknown",
+                         effect=observed.effect if observed else record.effect,
+                         reason_code=observed.reason_code if observed else record.reason_code)
+
+
+def action_response(request: Request, record: ActionRecord, *, replay: bool = False,
+                    observed: Decision | None = None) -> JSONResponse:
+    headers = REPLAY_HEADERS if replay else {}
+    if record.result == "blocked":
+        raise OpsError(409, record.reason_code or "ACTION_BLOCKED", action_id=record.action_id,
+                       result="blocked", headers=headers)
+    outcome = action_outcome(record)
+    data = ActionState(**outcome.model_dump(), observed=action_outcome(record, observed) if observed else None)
+    payload = envelope(request, data.model_dump(mode="json"))
+    payload["meta"] = payload["meta"].model_dump(mode="json", exclude_none=True)
+    return JSONResponse(payload, status_code=record.http_status or 202, headers=headers)
+
+
+class OpsRest:
+    def __init__(self, runtime: ops_live.OpsRuntime) -> None:
+        self.enabled = ops_console.enabled_for(runtime.settings)
+        self.app = runtime.settings.kt_ops_app
+        db_url = str(runtime.settings.database_url)
+        self.engine = (ops_console.ops_engine(db_url, application_name="kor-travel-transport-ops-rest",
+                                              pool_size=3, max_overflow=2) if self.enabled else None)
+        self.dagster = OpsDagster(runtime.settings.ops_dagster_location, runtime.settings.ops_dagster_graphql_url)
+        def key(purpose: str) -> bytes:
+            return hmac.digest(db_url.encode(), f"kor-travel-transport/ops/{purpose}/v1".encode(), hashlib.sha256)
+        self.reads = OpsReads(self.engine, CursorCodec({"k1": key("cursor")}, "k1")) if self.engine else None
+        self.actions = TransportActions(self.engine, self.dagster, key=key("action-fingerprint")) if self.engine else None
+
+    async def aclose(self) -> None:
+        try:
+            await self.dagster.aclose()
+        finally:
+            if self.engine is not None:
+                await self.engine.dispose()
+
+    def job_key(self, name: str) -> str:
+        return f"{self.dagster.location}:{name}"
+
+    def job_name(self, key: str) -> str:
+        loc, _, name = key.partition(":")
+        if loc != self.dagster.location or not valid_name(name):
+            raise OpsError(404, "JOB_NOT_FOUND")
+        return name
+
+    def run_item(self, row: dict[str, Any]) -> OpsRunItem:
+        began, ended = timestamp(row.get("startTime")), timestamp(row.get("endTime"))
+        tags = tags_for(row)
+        kind, name = run_trigger(tags)
+        duration = tags.get("dagster/max_runtime", "")
+        outcome = tags.get("kortravel/collection-outcome")
+        return OpsRunItem(run_id=row["runId"], job_key=self.job_key(row["jobName"]), status=row["status"],
+                          started_at=began, ended_at=ended,
+                          duration_ms=max(0, int((ended - began).total_seconds() * 1000)) if began and ended else None,
+                          trigger_kind=kind, trigger_name=scrub(name)[:200] if name else None,
+                          max_runtime_ms=int(duration) * 1000 if re.fullmatch(r"[0-9]{1,7}", duration) and int(duration) else None,
+                          collection_outcome=outcome if outcome in {"partial", "deferred"} else None,
+                          field_completeness="degraded" if tags.get("kortravel/field-completeness") == "degraded" else None)
+
+    async def catalog(self, *, name: str | None = None) -> OpsCatalogLocation:
+        repo = await self.dagster.catalog()
+        jobs = {row["name"]: row for row in repo.get("jobs", []) if valid_name(row["name"])}
+        if name is not None and name not in jobs:
+            raise OpsError(404, "JOB_NOT_FOUND")
+        names = sorted(jobs) if name is None else [name]
+        keys = [self.job_key(name) for name in names]
+        recent = defaultdict(list)
+        for row in await self.reads.rows(
+            f"SELECT {_RUN_COLUMNS} FROM (SELECT *, row_number() OVER "
+            "(PARTITION BY job_key ORDER BY ended_at DESC NULLS LAST, run_id DESC) AS n "
+            "FROM ops_console.ops_run_summary WHERE job_key = ANY(CAST(:keys AS text[]))) ranked "
+            "WHERE n <= 20 ORDER BY job_key, n", {"keys": keys},
+        ):
+            recent[row["job_key"]].append(OpsRunItem(**row))
+        stats = {row.pop("job_key"): OpsJobStats(**row) for row in await self.reads.rows(
+            "SELECT job_key, count(*) AS runs, avg((status = 'SUCCESS')::int)::float AS success_rate, "
+            "avg(duration_ms)::bigint AS avg_ms, "
+            "percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::bigint AS p95_ms "
+            "FROM ops_console.ops_run_summary WHERE job_key = ANY(CAST(:keys AS text[])) "
+            "AND ended_at > now() - interval '7 days' GROUP BY job_key", {"keys": keys},
+        )}
+        signatures = {row["job_key"]: row["n"] for row in await self.reads.rows(
+            "SELECT key AS job_key, count(*) AS n FROM ops_console.ops_failure_signature "
+            "CROSS JOIN LATERAL unnest(job_keys) AS jobs(key) "
+            "WHERE state = 'open' AND key = ANY(CAST(:keys AS text[])) GROUP BY key", {"keys": keys},
+        )}
+        schedules = self.schedules(repo)
+        items = []
+        for name, key in zip(names, keys, strict=True):
+            own = [item for item in schedules if item.job_key == key and item.kind == "schedule"]
+            next_ticks = [item.next_tick_at for item in own if item.next_tick_at]
+            items.append(OpsCatalogJob(
+                job_key=key, name=name, last_runs=recent[key], stats_7d=stats.get(key, OpsJobStats(runs=0)),
+                next_run_at=min(next_ticks) if next_ticks else None, schedule_names=[item.name for item in own],
+                open_signatures=signatures.get(key, 0),
+                allowed_actions=[allowed("job.launch", disabled=None if name in LAUNCHABLE
+                                         and jobs[name].get("hasLaunchExecutionPermission") is True
+                                         else "JOB_LAUNCH_UNAVAILABLE")],
+            ))
+        return OpsCatalogLocation(name=self.dagster.location, load_status="LOADED", jobs=items,
+                                  schedule_count=len(repo.get("schedules", [])), sensor_count=len(repo.get("sensors", [])),
+                                  asset_count=len(repo.get("assetNodes", [])))
+
+    def schedules(self, repo: dict[str, Any]) -> list[OpsSchedule]:
+        result = []
+        for kind in ("schedule", "sensor"):
+            for item in repo.get(f"{kind}s", []):
+                status = instigator_status(kind, item)
+                upstream = instigator_state(kind, item)
+                if kind == "schedule":
+                    future = (item.get("futureTicks") or {}).get("results") or [{}]
+                    next_at = timestamp(future[0].get("timestamp"))
+                    job = item.get("pipelineName")
+                else:
+                    next_at = timestamp((upstream.get("nextTick") or {}).get("timestamp"))
+                    job = (item.get("targets") or [{}])[0].get("pipelineName")
+                tick = (upstream.get("ticks") or [{}])[0]
+                base = item.get("defaultStatus")
+                verbs = [f"{kind}.start", f"{kind}.stop"]
+                result.append(OpsSchedule(
+                    name=item["name"], kind=kind, job_key=self.job_key(job) if job else None, status=status,
+                    code_location=self.dagster.location, repository=repo.get("name"),
+                    default_status=base, cron=item.get("cronSchedule"), timezone=item.get("executionTimezone"),
+                    flags={"override": bool(base and status != "UNKNOWN" and status != base),
+                           "overdue": bool(status == "RUNNING" and next_at and
+                                           (datetime.now(UTC) - next_at).total_seconds() > STALE_SECONDS)},
+                    last_tick={"status": tick.get("status"), "at": iso(timestamp(tick.get("timestamp"))),
+                               "run_id": (tick.get("runIds") or [None])[0]} if tick else None,
+                    next_tick_at=next_at if status == "RUNNING" else None,
+                    allowed_actions=[allowed(action, disabled=instigator_disabled(action, item)) for action in verbs],
+                ))
+        return result
+
+    async def failures(self, rows: list[dict[str, Any]], *, logs: bool) -> list[OpsFailureSignature]:
+        if not rows:
+            return []
+        keys = [row["signature"] for row in rows]
+        counts, deliveries = await asyncio.gather(
+            self.reads.rows("SELECT signature, count(*) AS n FROM ops_console.ops_failure_occurrence "
+                            "WHERE signature = ANY(CAST(:keys AS text[])) AND at > now() - interval '24 hours' GROUP BY signature",
+                            {"keys": keys}),
+            self.reads.rows("SELECT DISTINCT ON (signature) signature, channel, status, error_code, sent_at "
+                            "FROM ops_console.ops_alert_delivery WHERE signature = ANY(CAST(:keys AS text[])) "
+                            "ORDER BY signature, delivery_id DESC", {"keys": keys}),
+        )
+        counts = {row["signature"]: row["n"] for row in counts}
+        deliveries = {row.pop("signature"): row for row in deliveries}
+        results = []
+        for row in rows:
+            signature = row["signature"]
+            comp = row["components"] or {}
+            delivery = deliveries.get(signature)
+            if delivery:
+                delivery["sent_at"] = iso(delivery["sent_at"])
+            state = row["state"]
+            if state != "resolved" and row["mute_until"] and row["mute_until"] > datetime.now(UTC):
+                state = "muted"
+            results.append(OpsFailureSignature(
+                signature=signature, state=state, job_keys=row["job_keys"], first_seen_at=row["first_seen_at"],
+                last_seen_at=row["last_seen_at"], last_run_id=row["last_run_id"], count_total=row["count_total"],
+                count_24h=counts.get(signature, 0), reason=comp.get("failure_reason"),
+                step_key=comp.get("step_key_normalized"), error_class=comp.get("root_error_class"), sqlstate=comp.get("sqlstate"),
+                sample_message=scrub(row["sample_message"]) if logs and row["sample_message"] else None,
+                ack={"by": row["ack_by"], "at": iso(row["ack_at"]), "memo": scrub(row["ack_memo"]) if logs and row["ack_memo"] else None}
+                if row["ack_at"] else None, mute_until=row["mute_until"], delivery=delivery,
+                allowed_actions=[allowed(f"failure.{verb}", disabled="SIGNATURE_RESOLVED"
+                                         if state == "resolved" and verb != "unmute" else None)
+                                 for verb in ("ack", "mute", "unmute")],
+            ))
+        return results
+
+    async def datasets(self) -> OpsDatasets:
+        async with AsyncSession(self.engine) as session:
+            fuel_stale, _ = await fuel_read_model_freshness(session)
+        states = await self.reads.rows(
+            "SELECT source, last_started_at, last_success_at, next_due_at, last_error IS NOT NULL AS failed "
+            "FROM transport_collection_states ORDER BY source")
+        datasets = []
+        for row in states:
+            source = row["source"]
+            if row["failed"]:
+                state = "failing"
+            elif row["last_success_at"] is None:
+                state = "unknown"
+            elif source == OPINET_SOURCE and fuel_stale:
+                state = "stale"
+            else:
+                state = "due" if row["next_due_at"] and row["next_due_at"] < datetime.now(UTC) else "fresh"
+            datasets.append(OpsDataset(
+                dataset_key=source, label="전국 주유소 유가" if source == OPINET_SOURCE else source, state=state, flags={},
+                policy={"sla_ms": int(FUEL_STALE_AFTER.total_seconds() * 1000)} if source == OPINET_SOURCE else {},
+                actual={"last_success_at": iso(row["last_success_at"]), "last_attempt_at": iso(row["last_started_at"]),
+                        "next_due_at": iso(row["next_due_at"])},
+            ))
+        return OpsDatasets(items=datasets)
+
+
+def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detail: str) -> APIRouter:
+    router = APIRouter(tags=["ops"], route_class=OpsRoute)
+    authenticate = ops_live.principal_dependency(runtime, not_found_detail=not_found_detail)
+
+    async def principal(auth: Principal = Depends(authenticate)) -> Principal:
+        if not rest.enabled or ops_live.SCOPE_READ not in auth.scopes:
+            raise OpsError(404, "OPS_UNAVAILABLE")
+        return auth
+
+    async def log_principal(auth: Principal = Depends(principal)) -> Principal:
+        if ops_live.SCOPE_LOGS not in auth.scopes:
+            raise OpsError(403, "LOG_SCOPE_REQUIRED")
+        return auth
+
+    action_responses = {202: {"model": OpsEnvelope[ActionState]}, **ACTION_ERRORS}
+
+    @router.post("/actions", response_model=OpsEnvelope[ActionState], responses=action_responses)
+    async def submit(request: Request, body: OpsActionRequest, caller: Principal = Depends(principal),
+                     key: Annotated[str | None, Header(alias="Idempotency-Key")] = None):
+        action_id = action_key(key)
+        body = validate(body, action_id)
+        begin = await rest.actions.begin(caller.sub, action_id, body, request_id())
+        if begin.kind == "replay":
+            return action_response(request, begin.record, replay=True)
+        if begin.kind in {"in_progress", "mismatch"}:
+            code = "IDEMPOTENCY_IN_PROGRESS" if begin.kind == "in_progress" else "IDEMPOTENCY_KEY_MISMATCH"
+            raise OpsError(409, code, result="blocked", action_id=action_id)
+        record = await rest.actions.finalize(actor=caller.sub, action_id=action_id, token=begin.token,
+                                             req=body, request_id=request_id())
+        return action_response(request, record)
+
+    @router.get("/actions/{action_id}", response_model=OpsEnvelope[ActionState], responses=action_responses)
+    async def action_status(request: Request, action_id: str, caller: Principal = Depends(principal)):
+        record = await rest.actions.store.get(caller.sub, action_key(action_id, status=404))
+        if record is None:
+            raise OpsError(404, "ACTION_NOT_FOUND", result="rejected")
+        if record.result == "unknown":
+            observation = await rest.actions.observed(record)
+            if observation is not None and observation.result in {"accepted", "unchanged", "blocked"}:
+                resolved = await rest.actions.store.resolve_unknown(
+                    caller.sub,
+                    record.action_id,
+                    result=observation.result,
+                    http_status=result_http_status(observation.result, asynchronous=observation.asynchronous),
+                    effect=observation.effect,
+                    reason_code=observation.reason_code,
+                    request_id=request_id(),
+                )
+                if resolved is None:
+                    resolved = await rest.actions.store.get(caller.sub, record.action_id)
+                if resolved is not None:
+                    record = resolved
+        return action_response(request, record)
+
+    @router.post("/actions/{action_id}/recover", response_model=OpsEnvelope[ActionState], responses=action_responses)
+    async def recover(request: Request, action_id: str, body: RecoveryInput, caller: Principal = Depends(principal)):
+        action_id = action_key(action_id, status=404)
+        record = await rest.actions.store.get(caller.sub, action_id)
+        if record is None:
+            raise OpsError(404, "ACTION_NOT_FOUND", result="rejected")
+        if record.state == "in_progress":
+            raise OpsError(409, "IDEMPOTENCY_IN_PROGRESS", result="blocked", action_id=action_id)
+        if record.result != "unknown":
+            return action_response(request, record, replay=True)
+        retry = validate(OpsActionRequest(action=record.action,
+                                        target=OpsActionTarget(kind=record.target_kind, id=record.target_id),
+                                        reason=body.reason, confirm_text=body.confirm_text, params=record.params,
+                                        dry_run=record.dry_run), action_id)
+        observed = await rest.actions.observed(record)
+        if observed is None or observed.result == "unknown":
+            if not can_resend(record):
+                raise OpsError(409, "RECOVERY_NEEDS_OPERATOR", result="blocked", action_id=action_id)
+            observed = None
+        token = await rest.actions.store.reopen_for_recover(caller.sub, action_id, request_id=request_id())
+        if token is None:
+            raise OpsError(409, "IDEMPOTENCY_IN_PROGRESS", result="blocked", action_id=action_id)
+        outcome = await rest.actions.finalize(actor=caller.sub, action_id=action_id, token=token, req=retry,
+                                              request_id=record.request_id, observed=observed)
+        return action_response(request, outcome)
+
+    @router.get("/overview", response_model=OpsEnvelope[OpsOverview], responses=READ_ERRORS)
+    async def overview(request: Request, caller: Principal = Depends(principal)):
+        snap = await rest.reads.snapshot()
+        datasets, totals, actions = await asyncio.gather(
+            rest.datasets(), rest.reads.rows("SELECT count(*) n FROM ops_console.ops_failure_signature "
+                                            "WHERE state = 'open' AND (mute_until IS NULL OR mute_until < now())"),
+            rest.reads.rows("SELECT action_id::text, action, target_kind, target_id, result, actor, created_at AS at "
+                            "FROM ops_console.ops_action WHERE actor = :actor ORDER BY created_at DESC LIMIT 10",
+                            {"actor": caller.sub}),
+        )
+        running = stalled = None
+        source = OpsSourceStatus(name="dagster", status="ok", checked_at=datetime.now(UTC))
+        try:
+            rows, count = await rest.dagster.runs(limit=500, statuses=sorted(ACTIVE))
+            if count < 500:
+                running = len(rows)
+                stalled = sum(1 for row in rows if (updated := timestamp(row.get("updateTime")))
+                              and (datetime.now(UTC) - updated).total_seconds() > STALE_SECONDS)
+        except DagsterUnavailable:
+            source = OpsSourceStatus(name="dagster", status="unavailable", reason="DAGSTER_UNAVAILABLE",
+                                  checked_at=datetime.now(UTC))
+        return envelope(request, OpsOverview(
+            provided=["open_signatures", "running_runs", "stalled_runs", "stale_datasets", "recent_actions"],
+            running_runs=running, stalled_runs=stalled, open_signatures=totals[0]["n"],
+            stale_datasets=sum(row.state in {"stale", "failing"} for row in datasets.items),
+            recent_actions=[OpsAction(**row) for row in actions],
+        ), snapshot=snap, sources=[source])
+
+    @router.get("/dagster/catalog", response_model=OpsEnvelope[OpsCatalog], responses=READ_ERRORS)
+    async def catalog(request: Request, _caller: Principal = Depends(principal)):
+        snap = await rest.reads.snapshot()
+        return envelope(request, OpsCatalog(locations=[await rest.catalog()]), snapshot=snap)
+
+    @router.get("/dagster/diagnostics", response_model=OpsEnvelope[OpsDagsterDiagnostics], responses=READ_ERRORS)
+    async def dagster_diagnostics(request: Request, _caller: Principal = Depends(principal)):
+        active_limit = 1000
+        (recent, _), (active, received), repository = await asyncio.gather(
+            rest.dagster.runs(limit=30),
+            rest.dagster.runs(limit=active_limit, statuses=sorted(ACTIVE)),
+            rest.dagster.catalog(),
+        )
+        return envelope(request, OpsDagsterDiagnostics(
+            recent_runs=[rest.run_item(row) for row in recent],
+            active_runs=[rest.run_item(row) for row in active],
+            active_limit_reached=received >= active_limit,
+            schedules=[item for item in rest.schedules(repository) if item.kind == "schedule"],
+        ))
+
+    @router.get("/dagster/jobs/{job_key}", response_model=OpsEnvelope[OpsJobDetail], responses=READ_ERRORS)
+    async def job(request: Request, job_key: str, _caller: Principal = Depends(principal)):
+        name = rest.job_name(job_key)
+        snap = await rest.reads.snapshot()
+        location = await rest.catalog(name=name)
+        triggers, signatures = await asyncio.gather(
+            rest.reads.rows("SELECT trigger_kind AS key, count(*) AS n FROM ops_console.ops_run_summary "
+                            "WHERE job_key = :key AND ended_at > now() - interval '30 days' GROUP BY trigger_kind",
+                            {"key": job_key}),
+            rest.reads.rows("SELECT signature AS key, count(*) AS n FROM ops_console.ops_failure_occurrence "
+                            "WHERE job_key = :key AND at > now() - interval '30 days' GROUP BY signature",
+                            {"key": job_key}),
+        )
+        return envelope(request, OpsJobDetail(job=location.jobs[0], recent_runs=location.jobs[0].last_runs,
+                                              trigger_counts_30d={r["key"]: r["n"] for r in triggers},
+                                              signature_counts_30d={r["key"]: r["n"] for r in signatures}), snapshot=snap)
+
+    @router.get("/dagster/runs", response_model=OpsEnvelope[OpsRuns], responses=READ_ERRORS)
+    async def runs(request: Request, _caller: Principal = Depends(principal), job_key: str | None = None,
+                   status: RunStatuses | None = None, signature: Annotated[str | None, Query(max_length=200)] = None,
+                   started_from: datetime | None = None, started_to: datetime | None = None,
+                   cursor: Cursor = None, page_size: PageSize = 50):
+        if ((started_from and started_from.tzinfo is None) or (started_to and started_to.tzinfo is None)
+                or (started_from and started_to and started_from >= started_to)):
+            raise OpsError(422, "BAD_DATE_RANGE")
+        fp = query_fingerprint("dagster_runs", {"job": job_key, "status": status, "signature": signature,
+                                              "from": iso(started_from), "to": iso(started_to)})
+        after = rest.reads.decode(cursor, kind="ops.runs", fingerprint=fp)
+        snap = await rest.reads.snapshot()
+        name = rest.job_name(job_key) if job_key else None
+        if signature is not None:
+            filters = ["signature = :signature"]
+            params = {"signature": signature, "max_rows": page_size + 1}
+            for value, sql, param in (
+                (job_key, "job_key = :job", "job"), (status, "status = :status", "status"),
+                (started_from, "started_at >= :began", "began"), (started_to, "started_at < :until", "until"),
+                (after, "run_id < :after", "after"),
+            ):
+                if value is not None:
+                    filters.append(sql)
+                    params[param] = value
+            rows = await rest.reads.rows(f"SELECT {_RUN_COLUMNS} FROM ops_console.ops_run_summary "
+                                         f"WHERE {' AND '.join(filters)} ORDER BY run_id DESC LIMIT :max_rows", params)
+            items = [OpsRunItem(**row) for row in rows[:page_size]]
+            next_key = items[-1].run_id if len(rows) > page_size else None
+        else:
+            upstream = {}
+            if name:
+                upstream["pipelineName"] = name
+            if status:
+                upstream["statuses"] = [status]
+            if started_to:
+                upstream["createdBefore"] = started_to.timestamp()
+            rows, received = await rest.dagster.runs(limit=page_size + 1, cursor=after, **upstream)
+            window = rows[:page_size]
+            items = []
+            for row in window:
+                started = timestamp(row.get("startTime"))
+                if started_from and (started is None or started < started_from):
+                    continue
+                if started_to and (started is None or started >= started_to):
+                    continue
+                items.append(rest.run_item(row))
+            next_key = window[-1]["runId"] if received > page_size and window else None
+        next_cursor = rest.reads.cursor.encode(kind="ops.runs", fingerprint=fp, key=next_key) if next_key else None
+        return envelope(request, OpsRuns(items=items), snapshot=snap,
+                        page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
+
+    async def owned_run(run_id: str) -> dict[str, Any]:
+        identifier = uuid_text(run_id)
+        row = await rest.dagster.run(identifier) if identifier else None
+        if row is None:
+            raise OpsError(404, "RUN_NOT_FOUND")
+        return row
+
+    @router.get("/dagster/runs/{run_id}", response_model=OpsEnvelope[OpsRunDetail], responses=READ_ERRORS)
+    async def run_detail(request: Request, run_id: str, _caller: Principal = Depends(principal)):
+        snap = await rest.reads.snapshot()
+        node = await owned_run(run_id)
+        run_id = node["runId"]
+        summary = await rest.reads.rows(
+            "SELECT o.signature, s.sample_message, s.components, "
+            "(SELECT count(*) FROM ops_console.ops_failure_occurrence WHERE signature = o.signature "
+            "AND at > now() - interval '30 days') AS n FROM ops_console.ops_failure_occurrence o "
+            "JOIN ops_console.ops_failure_signature s USING (signature) WHERE o.run_id = :id", {"id": run_id},
+        )
+        failure = summary[0] if summary else {}
+        visible_tags = {name: scrub(value)[:200] for name, value in tags_for(node).items()
+                        if name in {"dagster/schedule_name", "dagster/sensor_name", "dagster/failure_reason",
+                                    "kortravel/request_id"}}
+        return envelope(request, OpsRunDetail(
+            run=rest.run_item(node), tags=visible_tags, parent_run_id=uuid_text(node.get("parentRunId")),
+            steps=[OpsStep(step_key=row["stepKey"], status=row.get("status") or "IN_PROGRESS",
+                           started_at=timestamp(row.get("startTime")), ended_at=timestamp(row.get("endTime")),
+                           attempts=len(row.get("attempts") or [])) for row in (node.get("stepStats") or [])[:1000]],
+            signature=failure.get("signature"), failure_reason=(failure.get("components") or {}).get("failure_reason"),
+            failure_message=scrub(failure["sample_message"]) if failure.get("sample_message")
+            and ops_live.SCOPE_LOGS in _caller.scopes else None,
+            same_signature_count_30d=failure.get("n"),
+            allowed_actions=[allowed(action, disabled=run_disabled(action, node), run_id=run_id)
+                             for action in ("run.cancel", "run.force_terminate", "run.reexecute")],
+        ), snapshot=snap)
+
+    @router.get("/dagster/runs/{run_id}/stall", response_model=OpsEnvelope[OpsStall], responses=READ_ERRORS)
+    async def run_stall(request: Request, run_id: str, _caller: Principal = Depends(principal)):
+        snap = await rest.reads.snapshot()
+        row = await owned_run(run_id)
+        updated = timestamp(row.get("updateTime"))
+        active = row.get("status") in ACTIVE
+        observed_ms = max(0, int((datetime.now(UTC) - updated).total_seconds() * 1000)) if updated else None
+        stalled = active and observed_ms > STALE_SECONDS * 1000 if observed_ms is not None else None
+        return envelope(request, OpsStall(
+            run_id=row["runId"], stalled=stalled if active else False, observed_ms=observed_ms,
+            reason="NO_RECENT_DAGSTER_UPDATE" if stalled else None, last_update_at=updated,
+        ), snapshot=snap)
+
+    async def read_events(run_id: str, cursor: str | None, page_size: int, min_level: str | None,
+                          step_key: str | None = None, errors_only: bool = False) -> tuple[list[OpsLogLine], str | None]:
+        run_id = uuid_text(run_id)
+        if not run_id:
+            raise OpsError(404, "RUN_NOT_FOUND")
+        fp = query_fingerprint("dagster_events", {"run": run_id, "level": min_level, "step": step_key,
+                                                 "errors": errors_only})
+        after = rest.reads.decode(cursor, kind="ops.events", fingerprint=fp)
+        node = await rest.dagster.events(run_id, after, page_size)
+        if node is None:
+            raise OpsError(404, "RUN_NOT_FOUND")
+        min_rank = max(LEVELS.index(min_level) if min_level in LEVELS else 0, 3 if errors_only else 0)
+        result = []
+        for row in node.get("events", []):
+            level = row.get("level")
+            if level not in LEVELS or LEVELS.index(level) < min_rank or (step_key and row.get("stepKey") != step_key):
+                continue
+            result.append(OpsLogLine(at=timestamp(row.get("timestamp"), milliseconds=True), level=level,
+                                     step_key=row.get("stepKey"), event_type=row.get("eventType"),
+                                     event_kind=row.get("__typename"),
+                                     diagnostics=event_diagnostics(row),
+                                     message=scrub(str(row.get("message") or ""))[:2048]))
+        next_key = node.get("cursor") if node.get("hasMore") else None
+        if node.get("hasMore") and (not isinstance(next_key, str) or not next_key or next_key == after):
+            raise DagsterUnavailable("RUN_EVENTS_CURSOR_UNAVAILABLE")
+        token = rest.reads.cursor.encode(kind="ops.events", fingerprint=fp, key=next_key) if next_key else None
+        return result, token
+
+    @router.get("/dagster/runs/{run_id}/events", response_model=OpsEnvelope[OpsRunEvents], responses=READ_ERRORS)
+    async def events(request: Request, run_id: str, _caller: Principal = Depends(log_principal), cursor: Cursor = None,
+                     page_size: PageSize = 100, min_level: LogLevel | None = None,
+                     step_key: Annotated[str | None, Query(max_length=200)] = None, errors_only: bool = False):
+        snap = await rest.reads.snapshot()
+        rows, next_cursor = await read_events(run_id, cursor, page_size, min_level, step_key, errors_only)
+        return envelope(request, OpsRunEvents(items=rows, step_counts=dict(Counter(row.step_key or "-" for row in rows)),
+                                              error_counts=dict(Counter(row.step_key or "-" for row in rows
+                                                                        if row.level in {"ERROR", "CRITICAL"}))),
+                        snapshot=snap, page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
+
+    @router.get("/dagster/schedules", response_model=OpsEnvelope[OpsSchedules], responses=READ_ERRORS)
+    async def schedules(request: Request, _caller: Principal = Depends(principal)):
+        snap = await rest.reads.snapshot()
+        return envelope(request, OpsSchedules(items=rest.schedules(await rest.dagster.catalog())), snapshot=snap)
+
+    @router.get("/failures", response_model=OpsEnvelope[OpsFailures], responses=READ_ERRORS)
+    async def failures(request: Request, caller: Principal = Depends(principal), cursor: Cursor = None,
+                       page_size: PageSize = 50, include_canceled: bool = False,
+                       state: Literal["open", "acked", "muted", "resolved"] | None = None):
+        snap = await rest.reads.snapshot()
+        predicates = () if include_canceled else ("signature NOT LIKE 'CANCELED:%'",)
+        if state:
+            predicates += ("CASE WHEN state <> 'resolved' AND mute_until > now() THEN 'muted' ELSE state END = :state",)
+        rows, page = await rest.reads.page(FAILURES, page_size=page_size, cursor=cursor,
+                                           filters={"canceled": include_canceled, "state": state},
+                                           predicates=predicates, params={"state": state})
+        return envelope(request, OpsFailures(items=await rest.failures(rows, logs=ops_live.SCOPE_LOGS in caller.scopes)),
+                        snapshot=snap, page=page)
+
+    @router.get("/failures/{signature}", response_model=OpsEnvelope[OpsFailureDetail], responses=READ_ERRORS)
+    async def failure(request: Request, signature: str, caller: Principal = Depends(principal)):
+        snap = await rest.reads.snapshot()
+        rows = await rest.reads.rows(f"SELECT {FAILURES.columns} FROM ops_console.ops_failure_signature WHERE signature = :s",
+                                    {"s": signature})
+        if not rows:
+            raise OpsError(404, "SIGNATURE_NOT_FOUND")
+        items = await rest.reads.rows("SELECT run_id, job_key, at FROM ops_console.ops_failure_occurrence "
+                                     "WHERE signature = :s ORDER BY at DESC, run_id DESC LIMIT 100", {"s": signature})
+        details = await rest.failures(rows, logs=ops_live.SCOPE_LOGS in caller.scopes)
+        return envelope(request, OpsFailureDetail(signature=details[0], occurrences=[OpsFailureOccurrence(**row) for row in items]),
+                        snapshot=snap)
+
+    @router.get("/datasets", response_model=OpsEnvelope[OpsDatasets], responses=READ_ERRORS)
+    async def datasets(request: Request, _caller: Principal = Depends(principal)):
+        snap = await rest.reads.snapshot()
+        return envelope(request, await rest.datasets(), snapshot=snap)
+
+    @router.get("/calls/outbound", response_model=OpsEnvelope[OpsOutboundPage], responses=READ_ERRORS)
+    async def outbound(request: Request, _caller: Principal = Depends(principal),
+                       hours: Annotated[int, Query(ge=1, le=168)] = 24):
+        window_to = datetime.now(UTC)
+        window_from = window_to - timedelta(hours=hours)
+        rows = await rest.reads.rows(
+            "SELECT target, count(*) AS calls, count(*) FILTER (WHERE status IS NULL OR status >= 500) AS errors, "
+            "count(*) FILTER (WHERE status BETWEEN 400 AND 499) AS client_errors, "
+            "percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::bigint AS p95_ms, "
+            "max(started_at) FILTER (WHERE status IS NULL OR status >= 500) AS last_error_at "
+            "FROM ops_console.ops_call_log WHERE direction = 'outbound' AND started_at >= :start AND started_at < :end "
+            "GROUP BY target ORDER BY calls DESC, target LIMIT 200", {"start": window_from, "end": window_to})
+        items = [OpsTargetCalls(**row, error_rate=row["errors"] / row["calls"]) for row in rows]
+        return envelope(request, OpsOutboundPage(items=items, window_from=window_from, window_to=window_to))
+
+    @router.get("/calls/outbound/list", response_model=OpsEnvelope[OpsCallsPage], responses=READ_ERRORS)
+    async def list_outbound(request: Request, _caller: Principal = Depends(log_principal), cursor: Cursor = None,
+                            page_size: PageSize = 50, target: Annotated[str | None, Query(max_length=120)] = None):
+        predicates = ("direction = 'outbound'",) + (("target = :target",) if target else ())
+        rows, page = await rest.reads.page(CALLS, page_size=page_size, cursor=cursor,
+                                          filters={"view": "outbound", "target": target},
+                                          predicates=predicates, params={"target": target})
+        return envelope(request, OpsCallsPage(items=[
+            OpsCallRecord(**{**row, "url": redact_call_url(row["url"])}) for row in rows
+        ]), page=page)
+
+    @router.get("/calls/inbound", response_model=OpsEnvelope[OpsInboundPage], responses=READ_ERRORS)
+    async def inbound(request: Request, _caller: Principal = Depends(principal), cursor: Cursor = None,
+                      page_size: PageSize = 50, request_id: RequestFilter = None):
+        predicates = ("request_id = :rid",) if request_id else ()
+        rows, page = await rest.reads.page(REQUESTS, page_size=page_size, cursor=cursor,
+                                          filters={"view": "inbound", "rid": request_id},
+                                          predicates=predicates, params={"rid": request_id})
+        return envelope(request, OpsInboundPage(items=[OpsInbound(**row) for row in rows]), page=page)
+
+    @router.get("/calls/{call_id}", response_model=OpsEnvelope[OpsCallDetail], responses=READ_ERRORS)
+    async def call_detail(request: Request, call_id: str, _caller: Principal = Depends(log_principal)):
+        rows = await rest.reads.rows("SELECT * FROM ops_console.ops_call_log WHERE call_id = :id", {"id": call_id})
+        if not rows:
+            raise OpsError(404, "CALL_NOT_FOUND")
+        row = rows[0]
+        row["url"] = redact_call_url(row["url"])
+        async with AsyncSession(rest.engine) as session:
+            receipts = await raw_responses_for_call(session, row)
+        for receipt in receipts:
+            receipt["endpoint"] = redact_call_url(receipt["endpoint"])
+        return envelope(request, OpsCallDetail(**row, raw_responses=[OpsReceipt(**receipt) for receipt in receipts]))
+
+    @router.get("/logs", response_model=OpsEnvelope[OpsLogs], responses=READ_ERRORS)
+    async def logs(request: Request, caller: Principal = Depends(log_principal),
+                   source: Literal["system", "request", "audit", "run"] = "system",
+                   q: Annotated[str | None, Query(max_length=120)] = None, min_level: LogLevel | None = None,
+                   request_id: RequestFilter = None, run_id: RequestFilter = None,
+                   cursor: Cursor = None, page_size: PageSize = 50):
+        snap = await rest.reads.snapshot()
+        if source == "run":
+            if not run_id or q or request_id:
+                raise OpsError(422, "BAD_FILTER")
+            rows, token = await read_events(run_id, cursor, page_size, min_level)
+            items = [OpsLogRecord(log_id=f"{run_id}:{row.at.isoformat()}:{i}", source="run", at=row.at,
+                                  app=rest.app, level=row.level, event=row.event_type, message=row.message,
+                                  run_id=run_id, detail={"step_key": row.step_key})
+                     for i, row in enumerate(rows) if row.at]
+            return envelope(request, OpsLogs(items=items), snapshot=snap,
+                            page=OpsPageMeta(page_size=page_size, next_cursor=token))
+        table = {"system": SYSTEM, "request": REQUESTS, "audit": AUDIT}[source]
+        predicates = []
+        params: dict[str, Any] = {}
+        if q:
+            predicates.append(f"strpos(lower({table.search}), lower(:q)) > 0")
+            params["q"] = q
+        if request_id:
+            predicates.append("request_id = :rid")
+            params["rid"] = request_id
+        if run_id:
+            if source != "system":
+                raise OpsError(422, "BAD_FILTER")
+            predicates.append("run_id = :run")
+            params["run"] = run_id
+        if min_level:
+            if source != "system":
+                raise OpsError(422, "BAD_FILTER")
+            predicates.append("level = ANY(CAST(:levels AS text[]))")
+            params["levels"] = list(LEVELS[LEVELS.index(min_level):])
+        if source == "audit":
+            predicates.append("actor = :actor")
+            params["actor"] = caller.sub
+        rows, page = await rest.reads.page(
+            table, page_size=page_size, cursor=cursor, predicates=tuple(predicates), params=params,
+            filters={"view": "logs", "q": q, "level": min_level, "rid": request_id, "run": run_id,
+                     "actor": caller.sub if source == "audit" else None},
+        )
+        items = []
+        for row in rows:
+            if source == "system":
+                items.append(OpsLogRecord(source=source, app=rest.app, **{**row, "message": scrub(row["message"])}))
+            else:
+                line = (f'{row["method"]} {row["route"]} {row["status"]}' if source == "request"
+                        else f'{row["action"]} {row["target_id"]} {row["result"] or "-"}')
+                items.append(OpsLogRecord(log_id=row[table.key], source=source, app=rest.app, at=row["at"],
+                                          level="ERROR" if row.get("status", 0) >= 500 else "INFO", message=scrub(line),
+                                          request_id=row["request_id"], actor=row["actor"],
+                                          detail={"reason": scrub(row["reason"])} if source == "audit" and row["reason"] else {}))
+        return envelope(request, OpsLogs(items=items), snapshot=snap, page=page)
+
+    @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsTimeline], responses=READ_ERRORS)
+    async def timeline(request: Request, request_id: str, caller: Principal = Depends(log_principal),
+                       local_only: bool = False):
+        if len(request_id) > 80:
+            raise OpsError(422, "BAD_REQUEST_ID")
+        rows = await rest.reads.rows("""
+            WITH items AS (
+                (SELECT at, 'request' AS kind, request_log_id AS ref, method || ' ' || route AS summary,
+                        CASE WHEN status >= 500 THEN 'ERROR' ELSE 'INFO' END AS level
+                   FROM ops_console.ops_request_log WHERE request_id = :rid ORDER BY at LIMIT 200)
+              UNION ALL
+                (SELECT started_at, 'call', call_id, method || ' ' || target,
+                        CASE WHEN status IS NULL OR status >= 500 THEN 'ERROR' ELSE 'INFO' END
+                   FROM ops_console.ops_call_log WHERE request_id = :rid ORDER BY started_at LIMIT 200)
+              UNION ALL
+                (SELECT at, 'log', log_id, message, level
+                   FROM ops_console.ops_log WHERE request_id = :rid ORDER BY at LIMIT 200)
+              UNION ALL
+                (SELECT created_at, 'action', action_id::text, action || ' ' || coalesce(result, 'in_progress'), 'INFO'
+                   FROM ops_console.ops_action WHERE actor = :actor AND (request_id = :rid OR recovered_request_id = :rid)
+                  ORDER BY created_at LIMIT 200)
+            )
+            SELECT * FROM items ORDER BY at, kind, ref LIMIT 200
+        """, {"rid": request_id, "actor": caller.sub})
+        items = [OpsTimelineItem(**{**row, "summary": scrub(row["summary"])}, app=rest.app) for row in rows]
+        return envelope(request, OpsTimeline(items=items),
+                        sources=[OpsSourceStatus(name=rest.app, status="ok", checked_at=datetime.now(UTC))])
+
+    return router

@@ -86,8 +86,10 @@ def test_gateway_and_admin_capability_use_current_api_port():
 def test_shared_and_admin_defaults_follow_current_role_ports():
     shared = yaml.load((ROOT / "docker-compose.shared.yml").read_text(), Loader=_ComposeLoader)["services"]
     admin = yaml.load((ROOT / "docker-compose.transport-admin.yml").read_text(), Loader=_ComposeLoader)["services"]
-    assert shared["backend"]["command"][-1] == "${PUBLIC_API_PORT:-12302}"
-    assert shared["frontend"]["command"][-1] == "${PUBLIC_WEB_PORT:-12303}"
+    backend_command = shared["backend"]["command"]
+    frontend_command = shared["frontend"]["command"]
+    assert backend_command[backend_command.index("--port") + 1] == "${PUBLIC_API_PORT:-12302}"
+    assert frontend_command[frontend_command.index("--port") + 1] == "${PUBLIC_WEB_PORT:-12303}"
     assert shared["frontend"]["environment"]["BACKEND_INTERNAL_URL"] == "http://127.0.0.1:${PUBLIC_API_PORT:-12302}"
     assert admin["transport-admin-web"]["environment"]["TRANSPORT_API_INTERNAL_URL"] == "${TRANSPORT_API_INTERNAL_URL:-http://127.0.0.1:12302}"
 
