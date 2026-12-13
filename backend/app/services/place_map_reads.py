@@ -1,5 +1,5 @@
 """다중 종류 장소의 정확한 총계·제한된 투영을 한 왕복으로 읽는다."""
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 
 from sqlalchemy import JSON, DateTime, cast, func, literal, or_, select, union_all
@@ -15,6 +15,7 @@ from app.models import (
     RestAreaReference,
     TransportCollectionState,
 )
+from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents
 from app.services.rest_area_collection import REST_AREA_SOURCE
 
 RAIL_FACILITY_KEYS = ("환승역 여부", "유실물 취급여부", "안전발판 유무", "스크린도어 설치유무", "승강장 연결여부")
@@ -63,16 +64,8 @@ def place_queries(requested, coordinate_conditions, include_unlocated, has_bound
         if kind == "ferry_port" and (not include_unlocated or has_bounds):
             conditions.append(or_(model.location_source.is_(None), model.location_source != "data_go_kr_port_guideline"))
         if kind == "highway_incident":
-            ranked = select(model.id, func.row_number().over(
-                partition_by=(model.source, model.identity_key),
-                order_by=(model.observed_at.desc(), model.collected_at.desc(), model.id.desc()),
-            ).label("rank")).where(model.collected_at.between(now - timedelta(days=1), now)).subquery()
-            # COUNT와 제한 페이지의 최신 ID 집합을 한 번 계산한다. MATERIALIZED는
-            # 작은 표본에서도 planner가 window를 PK별 nested loop 안에 반복하지 않게 한다.
-            latest_ids = select(ranked.c.id).where(ranked.c.rank == 1).cte(
-                "latest_place_incident_ids",
-            ).prefix_with("MATERIALIZED")
-            statement = statement.join(latest_ids, model.id == latest_ids.c.id)
+            # 마지막 확인이 24시간 안인 사건마다 최신 상태 행 하나(사건 행 `last_seen_at` 인덱스로 고른다, ADR-020).
+            statement = current_incidents(names.split(), since=now - MAP_INCIDENT_WINDOW, until=now)
         plans[kind] = (statement.where(*conditions), order, limit)
     return plans
 

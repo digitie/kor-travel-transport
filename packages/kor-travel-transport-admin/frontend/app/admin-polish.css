@@ -309,43 +309,8 @@
   }
 }
 
-/* ── Dagster 화면(공용 @kor-travel/ui dagster.css 위) ────────────────────────
-   공용 규칙이 레이어 밖이라 이 블록도 레이어 밖에 두고 `.ktt-admin`으로 범위를 좁힌다. */
-.ktt-admin .kt-dagster-operations .ops-card { gap: .375rem; padding: 1rem 1.125rem; border-top: 1px solid var(--kt-border); }
-.ktt-admin .kt-dagster-operations .ops-card > span { color: var(--text-secondary); font-size: var(--text-xs); font-weight: 500; }
-.ktt-admin .kt-dagster-operations .ops-card strong { font-size: var(--text-2xl); font-weight: 600; line-height: 1.1; letter-spacing: -.015em; font-variant-numeric: tabular-nums; }
-.ktt-admin .kt-dagster-operations .ops-card small { color: var(--text-tertiary); font-size: var(--text-2xs); }
-.ktt-admin .kt-dagster-operations .ops-card[data-tone="error"] { border-top: 2px solid var(--kt-destructive); }
-.ktt-admin .kt-dagster-operations .ops-card[data-tone="warning"] { border-top: 2px solid var(--kt-warning); }
-.ktt-admin .kt-dagster-operations .panel-head { min-height: 3rem; padding: .75rem 1rem; }
-.ktt-admin .kt-dagster-operations h2 { font-size: var(--text-md); font-weight: 600; letter-spacing: -.01em; }
-.ktt-admin .kt-dagster-operations .dagster-run-layout { grid-template-columns: minmax(0, 1.75fr) minmax(18rem, 1fr); }
-@media (max-width: 1100px) { .ktt-admin .kt-dagster-operations .dagster-run-layout { grid-template-columns: minmax(0, 1fr); } }
-.ktt-admin .kt-dagster-operations th { padding: .5rem .625rem; background: var(--surface-subtle); color: var(--text-secondary); font-size: var(--text-2xs); font-weight: 600; white-space: nowrap; }
-.ktt-admin .kt-dagster-operations td { padding: .625rem; vertical-align: middle; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.ktt-admin .kt-dagster-operations td small { color: var(--text-tertiary); font-size: var(--text-2xs); }
-.ktt-admin .kt-dagster-operations tbody tr:last-child > td { border-bottom: 0; }
-.ktt-admin .kt-dagster-operations tbody tr:hover { background: var(--surface-subtle); }
-.ktt-admin .kt-dagster-operations code { color: var(--text-tertiary); font-size: var(--text-2xs); }
-/* 최근 실행 표(실행 배치의 첫 패널)의 마지막 열 링크("Dagster에서 열기 ↗")만 줄바꿈 없이 내용 폭으로 둔다.
-   펼친 상세 행·빈 상태 행(colspan)과 스케줄·센서 표의 마지막 열(오류 문구)은 건드리지 않는다. */
-.ktt-admin .kt-dagster-operations .dagster-run-layout > :first-child tbody > tr > td:last-child:not([colspan]) { width: 1%; white-space: nowrap; }
-.ktt-admin .kt-dagster-operations .dagster-run-layout > :first-child td:not([colspan]) .inline-link { white-space: nowrap; font-size: var(--text-xs); font-weight: 500; }
-/* 시각 열은 날짜·시각 두 줄로 접어 링크 열의 자리를 만든다. */
-.ktt-admin .kt-dagster-operations .dagster-run-layout > :first-child tbody > tr > td:is(:nth-child(3), :nth-child(4)):not([colspan]) { min-width: 6.5rem; white-space: normal; }
-.ktt-admin .kt-dagster-operations .status { padding: .125rem .5rem; font-size: var(--text-2xs); }
-.ktt-admin .kt-dagster-operations .dagster-run-toolbar { padding: .75rem 1rem; border-bottom: 1px solid var(--kt-border); }
-.ktt-admin .kt-dagster-operations .dagster-run-toolbar label { color: var(--text-secondary); font-size: var(--text-2xs); font-weight: 500; }
-.ktt-admin .kt-dagster-operations :is(input, select) { height: var(--control-h); min-height: var(--control-h); padding-block: 0; border-color: var(--control-line); font-size: var(--text-sm); color: var(--text-primary); }
-.ktt-admin .kt-dagster-operations button { min-height: var(--control-h-sm); }
-/* 좁은 화면(48rem 미만)의 작은 버튼은 32px 이상을 둔다(e2e dagster-retry: 390px 재시도 버튼 ≥32px, 예전 공용 규칙과 같다). */
 @media (max-width: 47.99rem) and (pointer: fine) {
-  .ktt-admin main [data-slot="button"][data-size="sm"]:not([data-variant="link"]),
-  .ktt-admin .kt-dagster-operations button:not([data-variant="link"], [data-size^="icon"]) { min-height: 2rem; }
-}
-.ktt-admin .kt-dagster-operations .dagster-run-pagination { padding: .625rem 1rem; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--kt-border); }
-@media (pointer: coarse) {
-  .ktt-admin .kt-dagster-operations :is(input, select, button) { min-height: 2.75rem; }
+  .ktt-admin main [data-slot="button"][data-size="sm"]:not([data-variant="link"]) { min-height: 2rem; }
 }
 
 /* 공용 map-controls.css의 필터 칸 select·검색 입력(30px)은 레이어 밖이라 여기서 덮는다.

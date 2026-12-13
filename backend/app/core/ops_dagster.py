@@ -1,0 +1,279 @@
+"""Transport 콘솔에서 허용하는 Dagster operation과 저장소 경계."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+import httpx
+from kortravelcommon.dagster_ops import RunAction, execute_run_action, supports_full_reexecution
+from kortravelcommon.http import bounded_request
+from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
+
+from app.core.ops_bridge import _graphql_url
+
+REPOSITORY = "__repository__"
+ACTIVE = frozenset({"QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING"})
+TERMINAL = frozenset({"SUCCESS", "FAILURE", "CANCELED"})
+LAUNCHABLE = frozenset({
+    "realtime_collection_job", "fuel_collection_job", "address_refresh_job",
+    "public_parking_reference_job", "rail_reference_collection_job", "maritime_reference_collection_job",
+    "ferry_timetable_collection_job", "bus_reference_collection_job", "kric_timetable_collection_job",
+    "general_rail_timetable_collection_job", "vadahub_reference_collection_job",
+    "rest_area_reference_collection_job", "rest_area_food_collection_job", "rest_area_fuel_price_collection_job",
+    "place_location_collection_job", "kakao_place_location_collection_job",
+})
+# 앱에서 독립적으로 재개해야 하는 실행은 공용 전체 재실행에 넘기지 않는다.
+APP_STATE_TAGS = frozenset({"kortravel/address-request", "kortravel/admin-retry-of"})
+SOURCE_RUN_TAG = "kortravel/operator-source-run"
+SUBMISSION_TAG = "kortravel/ops-submission"
+_NAME = re.compile(r"[A-Za-z0-9_]{1,200}")
+
+DOCUMENTS: Mapping[str, str] = {
+    "KtOpsTransportCatalog": """
+query KtOpsTransportCatalog($selector: RepositorySelector!) {
+  repositoryOrError(repositorySelector: $selector) {
+    __typename
+    ... on Repository {
+      name location { name }
+      jobs { name hasLaunchExecutionPermission }
+      assetNodes { id }
+      schedules {
+        name pipelineName cronSchedule executionTimezone defaultStatus
+        scheduleState { id status hasStartPermission hasStopPermission ticks(limit: 1) { status timestamp runIds } }
+        futureTicks(limit: 1) { results { timestamp } }
+      }
+      sensors {
+        name defaultStatus targets { pipelineName }
+        sensorState { id status hasStartPermission hasStopPermission ticks(limit: 1) { status timestamp runIds } nextTick { timestamp } }
+      }
+    }
+  }
+}""",
+    "KtOpsTransportRuns": """
+query KtOpsTransportRuns($filter: RunsFilter!, $cursor: String, $limit: Int!) {
+  runsOrError(filter: $filter, cursor: $cursor, limit: $limit) {
+    __typename
+    ... on Runs { results {
+      runId jobName status startTime endTime updateTime
+      repositoryOrigin { repositoryLocationName repositoryName }
+      tags { key value }
+    } }
+  }
+}""",
+    "KtOpsTransportRunDetail": """
+query KtOpsTransportRunDetail($runId: ID!) {
+  runOrError(runId: $runId) {
+    __typename
+    ... on Run {
+      runId jobName status startTime endTime updateTime parentRunId
+      canTerminate hasTerminatePermission hasReExecutePermission
+      mode solidSelection stepKeysToExecute assetSelectionCount assetCheckSelectionCount
+      repositoryOrigin { repositoryLocationName repositoryName }
+      tags { key value }
+      stepStats { stepKey status startTime endTime attempts { startTime } }
+    }
+  }
+}""",
+    # 로그 자체에는 저장소 정보가 없어 같은 query에서 범위가 묶인 Run을 먼저 반환시킨다.
+    "KtOpsTransportRunEvents": """
+query KtOpsTransportRunEvents($filter: RunsFilter!, $cursor: String, $limit: Int!) {
+  runsOrError(filter: $filter, limit: 1) {
+    __typename
+    ... on Runs { results {
+      runId repositoryOrigin { repositoryLocationName repositoryName }
+      eventConnection(afterCursor: $cursor, limit: $limit) {
+        cursor hasMore events {
+          __typename
+          ... on MessageEvent { message timestamp level stepKey eventType }
+          ... on ExecutionStepFailureEvent { failureMetadata { metadataEntries {
+            label ... on TextMetadataEntry { text } ... on IntMetadataEntry { intValue }
+            ... on FloatMetadataEntry { floatValue } ... on BoolMetadataEntry { boolValue }
+            ... on JsonMetadataEntry { jsonString }
+          } } }
+          ... on DisplayableEvent { metadataEntries {
+            label ... on TextMetadataEntry { text } ... on IntMetadataEntry { intValue }
+            ... on FloatMetadataEntry { floatValue } ... on BoolMetadataEntry { boolValue }
+            ... on JsonMetadataEntry { jsonString }
+          } }
+        }
+      }
+    } }
+  }
+}""",
+    "KtOpsTransportLaunch": """
+mutation KtOpsTransportLaunch($requestId: String!, $params: ExecutionParams!) {
+  result: launchIdempotentRun(requestId: $requestId, executionParams: $params) {
+    __typename
+    ... on IdempotentLaunchRunSuccess { replayed run {
+      runId jobName status repositoryOrigin { repositoryLocationName repositoryName }
+    } }
+  }
+}""",
+    "KtOpsTransportCancel": """
+mutation KtOpsTransportCancel($runId: String!) {
+  result: terminateRun(runId: $runId, terminatePolicy: SAFE_TERMINATE) {
+    __typename ... on TerminateRunSuccess { run { runId } }
+  }
+}""",
+    "KtOpsTransportForceTerminate": """
+mutation KtOpsTransportForceTerminate($runId: String!) {
+  result: terminateRun(runId: $runId, terminatePolicy: MARK_AS_CANCELED_IMMEDIATELY) {
+    __typename ... on TerminateRunSuccess { run { runId } }
+  }
+}""",
+    "KtOpsTransportStartSchedule": """
+mutation KtOpsTransportStartSchedule($selector: ScheduleSelector!) {
+  result: startSchedule(scheduleSelector: $selector) { __typename }
+}""",
+    "KtOpsTransportStopSchedule": """
+mutation KtOpsTransportStopSchedule($id: String!) {
+  result: stopRunningSchedule(id: $id) { __typename }
+}""",
+    "KtOpsTransportStartSensor": """
+mutation KtOpsTransportStartSensor($selector: SensorSelector!) {
+  result: startSensor(sensorSelector: $selector) { __typename }
+}""",
+    "KtOpsTransportStopSensor": """
+mutation KtOpsTransportStopSensor($id: String!) {
+  result: stopSensor(id: $id) { __typename }
+}""",
+}
+_COMMON_REEXECUTE = frozenset({
+    "DagsterOperatorRun", "DagsterOperatorActiveRetry", "DagsterOperatorReplayConfig",
+    "DagsterOperatorFullPlan", "DagsterOperatorReexecute",
+})
+
+
+def valid_name(value: str) -> bool:
+    return _NAME.fullmatch(value) is not None and not value.startswith("__")
+
+
+def uuid_text(value: Any) -> str | None:
+    try:
+        return str(UUID(value)) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def tags_for(run: Mapping[str, Any]) -> dict[str, str]:
+    return {tag["key"]: tag["value"] for tag in run.get("tags") or []
+            if isinstance(tag, dict) and isinstance(tag.get("key"), str) and isinstance(tag.get("value"), str)}
+
+
+def reexecution_possible(run: dict[str, Any]) -> bool:
+    keys = tags_for(run).keys()
+    return (run.get("status") == "FAILURE" and run.get("hasReExecutePermission") is True
+            and APP_STATE_TAGS.isdisjoint(keys) and supports_full_reexecution(run, keys))
+
+
+def instigator_state(kind: str, item: dict[str, Any]) -> dict[str, Any]:
+    return item.get(f"{kind}State") or {}
+
+
+def instigator_status(kind: str, item: dict[str, Any]) -> str:
+    status = instigator_state(kind, item).get("status")
+    if status == "DECLARED_IN_CODE":
+        status = item.get("defaultStatus")
+    return status if status in {"RUNNING", "STOPPED"} else "UNKNOWN"
+
+
+class OpsDagster:
+    def __init__(self, location: str, url: str) -> None:
+        self.location = location
+        self.url = url
+        self.client: httpx.AsyncClient | None = None
+
+    @property
+    def selector(self) -> dict[str, str]:
+        return {"repositoryLocationName": self.location, "repositoryName": REPOSITORY}
+
+    def owns(self, run: Mapping[str, Any]) -> bool:
+        origin = run.get("repositoryOrigin")
+        return isinstance(origin, dict) and all(origin.get(key) == val for key, val in self.selector.items())
+
+    def run_filter(self, **filters: Any) -> dict[str, Any]:
+        return {
+            **filters,
+            "tags": [{"key": ".dagster/repository", "value": f"{REPOSITORY}@{self.location}"},
+                     *filters.get("tags", [])],
+        }
+
+    async def _send(self, name: str, document: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            url = _graphql_url(self.url)
+            if self.client is None:
+                self.client = httpx.AsyncClient(follow_redirects=False, trust_env=False)
+            response = await bounded_request(
+                self.client, "POST", url, json={"query": document, "operationName": name, "variables": variables},
+                max_response_bytes=4 * 1024 * 1024, total_timeout_seconds=10,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError, TimeoutError) as exc:
+            raise DagsterUnavailable(type(exc).__name__) from exc
+        if not isinstance(payload, dict) or payload.get("errors") or not isinstance(payload.get("data"), dict):
+            raise DagsterUnavailable("GRAPHQL_ERROR")
+        return payload["data"]
+
+    async def execute(self, name: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+        return await self._send(name, DOCUMENTS[name], variables)
+
+    async def catalog(self) -> dict[str, Any]:
+        data = await self.execute("KtOpsTransportCatalog", {"selector": self.selector})
+        repo = data.get("repositoryOrError") or {}
+        if (repo.get("__typename") != "Repository" or repo.get("name") != REPOSITORY
+                or (repo.get("location") or {}).get("name") != self.location):
+            raise DagsterUnavailable("REPOSITORY_UNAVAILABLE")
+        return repo
+
+    async def run(self, run_id: str) -> dict[str, Any] | None:
+        node = (await self.execute("KtOpsTransportRunDetail", {"runId": run_id})).get("runOrError") or {}
+        if node.get("__typename") not in {"Run", "RunNotFoundError"}:
+            raise DagsterUnavailable("RUN_UNAVAILABLE")
+        return node if node.get("__typename") == "Run" and node.get("runId") == run_id and self.owns(node) else None
+
+    async def runs(self, *, limit: int, cursor: str | None = None, **filters: Any) -> tuple[list[dict[str, Any]], int]:
+        node = (await self.execute("KtOpsTransportRuns", {
+            "filter": self.run_filter(**filters), "cursor": cursor, "limit": limit,
+        })).get("runsOrError") or {}
+        if node.get("__typename") != "Runs" or not isinstance(node.get("results"), list):
+            raise DagsterUnavailable("RUNS_UNAVAILABLE")
+        rows = node["results"]
+        return [row for row in rows if isinstance(row, dict) and self.owns(row) and uuid_text(row.get("runId"))], len(rows)
+
+    async def events(self, run_id: str, cursor: str | None, limit: int) -> dict[str, Any] | None:
+        node = (await self.execute("KtOpsTransportRunEvents", {
+            "filter": self.run_filter(runIds=[run_id]), "cursor": cursor, "limit": limit,
+        })).get("runsOrError") or {}
+        if node.get("__typename") != "Runs":
+            raise DagsterUnavailable("RUN_EVENTS_UNAVAILABLE")
+        return next((r.get("eventConnection") or {} for r in node.get("results", [])
+                     if r.get("runId") == run_id and self.owns(r)), None)
+
+    async def reexecute(self, run_id: str, correlation_tags: Mapping[str, str]) -> str:
+        # Common이 원본 실행과 전체 실행 계획을 다시 확인하고 원본당 고정 제출 키를 사용한다.
+        async def common_graphql(document: str, variables: dict[str, object]) -> dict[str, Any]:
+            match = re.match(r"\s*(?:query|mutation)\s+(\w+)", document)
+            name = match.group(1) if match else ""
+            if name not in _COMMON_REEXECUTE:
+                raise ValueError("Unregistered Common operation")
+            if name == "DagsterOperatorReexecute":
+                params = dict(variables["params"])
+                metadata = dict(params["executionMetadata"])
+                metadata["tags"] = [*metadata["tags"], *[
+                    {"key": key, "value": value} for key, value in correlation_tags.items()
+                ]]
+                variables = {**variables, "params": {**params, "executionMetadata": metadata}}
+            return {"data": await self._send(name, document, variables)}
+
+        return str(await execute_run_action(
+            common_graphql, run_id=UUID(run_id), action=RunAction.REEXECUTE,
+            location_name=self.location, repository_name=REPOSITORY, app_state_tags=APP_STATE_TAGS,
+        ))
+
+    async def aclose(self) -> None:
+        if self.client is not None:
+            await self.client.aclose()

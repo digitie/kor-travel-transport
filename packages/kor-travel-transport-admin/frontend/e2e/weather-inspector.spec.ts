@@ -121,33 +121,37 @@ test("도시철도 상세 시간표와 간결한 주유소·항구 마커", asyn
   await expect(page.getByRole("complementary", { name: "선택 장소 상세" })).toContainText("시험 브랜드");
 });
 
-const snapshot = { data: { activeRuns: { __typename: "Runs", results: [] }, repositoryOrError: { __typename: "Repository", schedules: [{ name: "ferry_schedule", pipelineName: "ferry_timetable_collection_job", cronSchedule: "45 */4 * * *", scheduleState: { status: "RUNNING" } }] }, runsOrError: { __typename: "Runs", results: [{ runId: "sample-run-123456789", jobName: "ferry_timetable_collection_job", status: "SUCCESS", startTime: 100, endTime: 200 }] } } };
-for (const width of [320, 375, 414, 768, 1440]) test(`Weather Dagster 표·펼치기·갱신 실패 ${width}px`, async ({ page }) => {
+const recentRun = {
+  run_id: "01a26a53-e1d0-47a2-8619-fc86cfbdfb64", job_key: "kor-travel-transport:ferry_timetable_collection_job",
+  status: "SUCCESS", started_at: stamp, ended_at: stamp,
+};
+const snapshot = { data: { active_runs: [], recent_runs: [recentRun], active_limit_reached: false,
+  schedules: [{ name: "ferry_schedule", job_key: recentRun.job_key, cron: "45 */4 * * *", status: "RUNNING" }],
+}, meta: {} };
+for (const width of [320, 375, 414, 768, 1440]) test(`수집 실행과 스케줄 · 갱신 실패 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
-  // 로그인 직후 운영 홈도 같은 개요를 요청하므로 수동 갱신 전까지는 성공 응답을 유지한다.
   let failRefresh = false;
-  await page.route("**/api/dagster/graphql", route => failRefresh
-    ? route.fulfill({ status: 503, json: {} })
+  await page.route("**/api/ops/dagster/diagnostics", route => failRefresh
+    ? route.fulfill({ status: 503, json: { code: "DAGSTER_UNAVAILABLE" } })
     : route.fulfill({ json: snapshot }));
-  await page.goto("/admin/dagster");
-  await expect(page.getByRole("region", { name: "최근 Dagster 실행 표" })).toContainText("성공");
-  // 행 펼치기 단추(작업 이름)와 "실행 상세: …" 선택 단추를 구분한다.
-  const button = page.getByRole("button", { name: "여객선 10일 시간표", exact: true });
-  await button.click(); await expect(button).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByText("ferry_schedule", { exact: true })).toBeVisible();
+  await page.goto("/collections");
+  const recent = page.getByRole("region", { name: "최근 실행", exact: true });
+  await expect(recent).toContainText("성공");
+  await expect(recent.getByRole("link", { name: "실행 상세" })).toHaveAttribute("href", `/ops?view=run&id=${recentRun.run_id}`);
+  await page.getByRole("region", { name: "스케줄", exact: true }).getByText("여객선 10일 시간표", { exact: true }).click();
+  await expect(page.getByText("4시간마다 45분 · 한국 시각")).toBeVisible();
   failRefresh = true;
   await page.getByRole("button", { name: "새로고침", exact: true }).click();
-  // 화면에는 주소 갱신·작업 제어 경고도 함께 있다. Dagster 조회 경고만 본다.
-  await expect(page.getByRole("alert").filter({ hasText: "Dagster 상태를 조회하지 못했습니다" })).toContainText("마지막 확인 결과");
-  await expect(page.getByRole("region", { name: "최근 Dagster 실행 표" })).toContainText("성공");
+  await expect(page.getByRole("alert").filter({ hasText: "DAGSTER_UNAVAILABLE" })).toContainText("마지막 성공 조회");
+  await expect(recent).toContainText("성공");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: `test-results/weather-dagster-${width}.png`, fullPage: true });
 });
 
-test("Dagster 최초 실패를 빈 실행 목록으로 오인하지 않는다", async ({ page }) => {
-  await page.route("**/api/dagster/graphql", (route) => route.fulfill({ status: 503, json: {} }));
-  await page.goto("/admin/dagster"); await expect(page.getByRole("alert").filter({ hasText: "Dagster 상태를 조회하지 못했습니다" })).toBeVisible();
-  await expect(page.getByText("최근 Dagster 실행이 없습니다.")).toHaveCount(0);
+test("수집 최초 실패를 빈 실행 목록으로 표시하지 않는다", async ({ page }) => {
+  await page.route("**/api/ops/dagster/diagnostics", route => route.fulfill({ status: 503, json: { code: "DAGSTER_UNAVAILABLE" } }));
+  await page.goto("/collections");
+  await expect(page.getByRole("alert").filter({ hasText: "DAGSTER_UNAVAILABLE" })).toBeVisible();
+  await expect(page.getByText("최근 실행 기록이 없습니다.")).toHaveCount(0);
 });
 
 test("늦게 도착한 항구 시간표가 새로 선택한 공항에 섞이지 않는다", async ({ page }) => {
@@ -240,11 +244,13 @@ for (const [status, message] of [["disabled", "비활성화"], ["config_error", 
 }
 
 test("리뷰 회귀: 최근 30건 밖의 장시간 작업도 집계·표시한다", async ({ page }) => {
-  await page.route("**/api/dagster/graphql", (route) => route.fulfill({ json: { data: {
-    ...snapshot.data,
-    activeRuns: { __typename: "Runs", results: [{ runId: "old-ferry-run", jobName: "ferry_timetable_collection_job", status: "STARTED", startTime: Date.now() / 1000 - 5 * 3600, endTime: null }] },
-  } } }));
-  await page.goto("/admin/dagster");
-  await expect(page.getByRole("alert").filter({ hasText: "1개 실행" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "최근 Dagster 실행 표" })).toContainText("old-ferry-run");
+  const active = { ...recentRun, run_id: "8ca1fef6-377a-4cea-b3a8-0269c14c49b9", status: "STARTED",
+    started_at: new Date(Date.now() - 5 * 3600_000).toISOString(), ended_at: null, max_runtime_ms: 4 * 3600_000 };
+  await page.route("**/api/ops/dagster/diagnostics", route => route.fulfill({ json: {
+    ...snapshot, data: { ...snapshot.data, active_runs: [active] },
+  } }));
+  await page.goto("/collections");
+  const runs = page.getByRole("region", { name: "최근 실행", exact: true });
+  await expect(runs.getByText(/실행시간 초과 의심/)).toBeVisible();
+  await expect(runs.getByRole("link", { name: "실행 상세" }).first()).toHaveAttribute("href", `/ops?view=run&id=${active.run_id}`);
 });

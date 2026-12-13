@@ -20,8 +20,8 @@ test.each([
   ["/fuel", "/fuel"],
   ["/rail/mapping", "/rail/mapping"],
   ["/rail/mapping/variant", "/rail/mapping"],
-  ["/admin/dagster", "/admin/dagster"],
-  ["/admin/dagster/runs/example", "/admin/dagster"],
+  ["/ops/x/address-refresh", "/ops/x/address-refresh"],
+  ["/ops/x/address-refresh/runs/example", "/ops/x/address-refresh"],
   ["/bus/express/terminal/1", "/bus/express"],
   ["/bus/intercity/terminal/1", "/bus/intercity"],
 ])("%s 경로는 %s 메뉴만 활성화한다", (pathname, href) => {
@@ -36,7 +36,7 @@ test.each([
   expect(current[0]).toContain(`href="${href}"`);
 });
 
-test.each(["/mapping", "/admin/dagster-other", "/bus/expressway"])("%s는 비슷한 접두사의 메뉴를 활성화하지 않는다", (pathname) => {
+test.each(["/mapping", "/not-ops/address-refresh-other", "/bus/expressway"])("%s는 비슷한 접두사의 메뉴를 활성화하지 않는다", (pathname) => {
   navigation.pathname = pathname;
   const html = renderToStaticMarkup(
     <AdminShell>
@@ -83,7 +83,7 @@ test("로그인 화면에는 관리 메뉴와 로그아웃이 없다", () => {
 });
 
 test("페이지 제목은 공통 한 줄 상단 바와 설명·액션을 사용한다", () => {
-  navigation.pathname = "/admin/dagster";
+  navigation.pathname = "/ops/x/address-refresh";
   const html = renderToStaticMarkup(
     <PageHeader title="전달된 제목" description="전달된 설명" actions={<button type="button">동작</button>} />,
   );

@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 
 type SectionCardProps = {
   title: React.ReactNode;
+  ariaLabel?: string;
   /** 제목 아래 한 문장 보조 설명(불필요하면 생략). */
   description?: React.ReactNode;
   /** 헤더 우측 액션 영역(새로고침 버튼 등) — primary ≤ 1. */
@@ -34,6 +35,7 @@ type SectionCardProps = {
  */
 function SectionCard({
   title,
+  ariaLabel,
   description,
   actions,
   footer,
@@ -44,7 +46,7 @@ function SectionCard({
   children,
 }: SectionCardProps) {
   return (
-    <Card className={className} size={size}>
+    <Card className={className} size={size} role={ariaLabel ? "region" : undefined} aria-label={ariaLabel}>
       <CardHeader className="border-b">
         <CardTitle aria-level={headingLevel} className="text-md font-semibold">{title}</CardTitle>
         {description ? <CardDescription className="text-xs leading-relaxed">{description}</CardDescription> : null}

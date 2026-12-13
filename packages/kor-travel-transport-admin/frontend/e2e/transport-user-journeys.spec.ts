@@ -11,7 +11,7 @@ const terminals = [terminal(1, "서울 시험터미널"), terminal(2, "부산 �
 
 async function login(page: Page) {
   await page.route("**/transport/providers", (route) => route.fulfill({ json: { generated_at: now(), items: [{ source: "a", name: "정상 소스", mode: "scheduled", enabled: true, status: "success" }], kric_coverage: { station_count: 3, linked_station_count: 2, expected_snapshots: 9, stored_snapshots: 2, fresh_snapshots: 1 } } }));
-  await page.route("**/api/dagster/graphql", (route) => route.fulfill({ json: { data: { repositoryOrError: { __typename: "Repository", schedules: [] }, runsOrError: { __typename: "Runs", results: [] }, activeRuns: { __typename: "Runs", results: [] } } } }));
+  await page.route("**/api/ops/dagster/diagnostics", (route) => route.fulfill({ json: { data: { recent_runs: [], active_runs: [], active_limit_reached: false, schedules: [] }, meta: {} } }));
   await page.goto("/login");
   await page.getByLabel("비밀번호").fill(password!);
   await page.getByRole("button", { name: "로그인", exact: true }).click();
