@@ -48,6 +48,7 @@ class FakeGraphQL:
         run = self.runs[variables["runId"]]
         run.setdefault("repositoryOrigin", {"repositoryLocationName": LOCATION})
         if operation == "KtOpsTransportRunTail":
+            assert 0 < variables["limit"] <= 1000
             return {"logsForRun": {"__typename": "EventConnection",
                                    "events": run["eventConnection"]["events"]}}
         assert operation == "KtOpsTransportRunFinished"
@@ -265,3 +266,24 @@ async def test_graphql_documents_match_dagster_schema() -> None:
     for operation, document in TRANSPORT_OPERATIONS.items():
         assert not validate(schema, parse(document)), operation
     assert _sqlstate({"className": "wrapper", "cause": {"className": "asyncpg.exceptions.QueryCanceledError"}}) == "57014"
+
+
+async def test_tail_uses_dagster_page_bound_and_matching_cursor() -> None:
+    import base64
+    from unittest.mock import AsyncMock
+
+    run = BridgeRun("tail", LOCATION, "job", "SUCCESS", 3.0, 1.0, 2.0)
+    conn = AsyncMock()
+    conn.scalar.return_value = base64.b64encode(b'{"type":"STORAGE_ID","value":3100}').decode()
+    graphql = AsyncMock()
+    graphql.execute.side_effect = [
+        {"runOrError": {"__typename": "Run"}},
+        {"logsForRun": {"events": [{"__typename": "RunSuccessEvent"}]}},
+    ]
+    result = await FailureRecorder(graphql, telegram_enabled=False)._fetch(conn, run)
+    operation, variables = graphql.execute.await_args.args
+    assert operation == "KtOpsTransportRunTail"
+    assert 0 < variables["limit"] <= 1000
+    cursor = json.loads(base64.b64decode(variables["afterCursor"]))
+    assert cursor["value"] + variables["limit"] == 3100
+    assert result["runOrError"]["eventConnection"]["events"] == [{"__typename": "RunSuccessEvent"}]

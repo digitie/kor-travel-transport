@@ -84,7 +84,7 @@ DELIVERY_BACKOFF_MAX = timedelta(hours=1)
 TELEGRAM_CHANNEL = "telegram"
 #: 끝난 run의 마지막 이벤트 몇 개를 읽는다(실패 이벤트는 끝에 있다). 다른 이벤트는
 #: `__typename`만이라 응답이 작다.
-TAIL_EVENTS = 2000
+TAIL_EVENTS = 1000  # Dagster logsForRun의 요청당 상한. 커서도 같은 폭으로 되감는다.
 UNAVAILABLE_RETRIES = 3
 
 TRANSPORT_OPERATIONS: Mapping[str, str] = {
