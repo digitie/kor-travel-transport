@@ -277,8 +277,9 @@ async def test_tail_uses_dagster_page_bound_and_matching_cursor() -> None:
     conn.scalar.return_value = base64.b64encode(b'{"type":"STORAGE_ID","value":3100}').decode()
     graphql = AsyncMock()
     graphql.execute.side_effect = [
-        {"runOrError": {"__typename": "Run"}},
-        {"logsForRun": {"events": [{"__typename": "RunSuccessEvent"}]}},
+        {"runOrError": {"__typename": "Run", "runId": run.run_id,
+                        "repositoryOrigin": {"repositoryLocationName": LOCATION}}},
+        {"logsForRun": {"__typename": "EventConnection", "events": [{"__typename": "RunSuccessEvent"}]}},
     ]
     result = await FailureRecorder(graphql, telegram_enabled=False)._fetch(conn, run)
     operation, variables = graphql.execute.await_args.args
@@ -287,3 +288,63 @@ async def test_tail_uses_dagster_page_bound_and_matching_cursor() -> None:
     cursor = json.loads(base64.b64decode(variables["afterCursor"]))
     assert cursor["value"] + variables["limit"] == 3100
     assert result["runOrError"]["eventConnection"]["events"] == [{"__typename": "RunSuccessEvent"}]
+
+
+@pytest.mark.parametrize("success_cycle", [None, 1, 3])
+async def test_two_canceled_runs_retry_until_batch_commit(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, success_cycle: int | None,
+) -> None:
+    from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
+
+    from app.core.ops_bridge import OpsBridge
+
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    runs = {}
+    for run_id in (first, second):
+        run = _failed_run(run_id, f"job_{run_id[:8]}")
+        run.update(status="CANCELED", updateTime=run["endTime"],
+                   repositoryOrigin={"repositoryLocationName": LOCATION})
+        run["tags"].append({"key": "dagster/max_runtime", "value": "10"})
+        runs[run_id] = {k: v for k, v in run.items() if k != "eventConnection"}
+
+    async def execute(operation: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if operation == "KtOpsRunsUpdatedSince":
+            return {"runsOrError": {"__typename": "Runs", "results": list(runs.values())}}
+        if operation == "KtOpsRunEvents":
+            return {"logsForRun": {"__typename": "EventConnection", "events": []}}
+        run_id = variables["runId"]
+        if operation == "KtOpsTransportRunFinished":
+            if run_id == first and cycle > (success_cycle or 1):
+                raise DagsterUnavailable("HTTP_502")
+            return {"runOrError": dict(runs[run_id])}
+        assert operation == "KtOpsTransportRunTail"
+        if run_id == first and cycle == success_cycle:
+            return {"logsForRun": {"__typename": "EventConnection", "events": [
+                {"__typename": "RunFailureEvent", "message": "private event"},
+            ]}}
+        raise DagsterUnavailable("HTTP_500")
+
+    ops = OpsBridge(Settings(), engine=engine)
+    monkeypatch.setattr(ops.graphql, "execute", execute)
+    try:
+        for cycle in range(1, 6):
+            if cycle < 5:
+                with pytest.raises(DagsterUnavailable):
+                    await ops._poll_once()
+            else:
+                assert await ops._poll_once() is not None
+            async with engine.connect() as conn:
+                rows = (await conn.execute(text(
+                    "SELECT run_id, signature, trigger_name FROM ops_console.ops_run_summary "
+                    "WHERE run_id IN (:a, :b)"), {"a": first, "b": second})).all()
+            if cycle < 5:
+                assert not rows
+                assert "eventConnection" not in ops.recorder._retry_metadata[first]
+        assert not ops.recorder._retry_metadata
+        assert not ops.recorder._unavailable
+        assert {row.run_id for row in rows} == {first, second}
+        for row in rows:
+            assert row.signature.startswith("CANCELED:max_runtime:")
+            assert row.trigger_name == "nightly"
+    finally:
+        await ops.stop()

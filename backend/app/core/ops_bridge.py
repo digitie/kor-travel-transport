@@ -40,6 +40,7 @@ from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.dagster_bridge import (
     OPERATIONS,
     BridgeRun,
+    BridgeStats,
     DagsterBridge,
     DagsterUnavailable,
     _overlap_cursor,
@@ -335,26 +336,41 @@ class FailureRecorder:
         self.graphql = graphql
         self.telegram_enabled = telegram_enabled
         self._unavailable: dict[str, int] = {}
+        self._retry_metadata: dict[str, dict[str, Any]] = {}
+
+    def batch_committed(self) -> None:
+        """뒤 실행의 오류로 앞 실행도 롤백될 수 있어 주기 커밋 뒤에만 비운다."""
+        self._unavailable.clear()
+        self._retry_metadata.clear()
 
     async def _fetch(self, conn: AsyncConnection, run: BridgeRun) -> dict[str, Any]:
         cursor = await conn.scalar(
             text("SELECT log_cursor FROM ops_console.ops_bridge_run WHERE run_id = :r"), {"r": run.run_id}
         )
         data = await self.graphql.execute("KtOpsTransportRunFinished", {"runId": run.run_id})
+        node = data.get("runOrError")
+        if not isinstance(node, dict) or node.get("__typename") != "Run" or node.get("runId") != run.run_id:
+            raise DagsterUnavailable("RUN_DETAILS_UNAVAILABLE")
+        if (node.get("repositoryOrigin") or {}).get("repositoryLocationName") != run.location:
+            return data
+        # 종료 로그가 실패해도 검증한 시간 제한·예약 태그를 보존한다. 이벤트 원문은 제외한다.
+        self._retry_metadata[run.run_id] = {k: v for k, v in node.items() if k != "eventConnection"}
         tail = await self.graphql.execute(
             "KtOpsTransportRunTail",
             {"runId": run.run_id, "afterCursor": _overlap_cursor(cursor, TAIL_EVENTS),
              "limit": TAIL_EVENTS},
         )
-        node = data.get("runOrError")
-        if isinstance(node, dict) and node.get("__typename") == "Run":
-            node["eventConnection"] = {"events": (tail.get("logsForRun") or {}).get("events") or []}
+        connection = tail.get("logsForRun")
+        if (not isinstance(connection, dict) or connection.get("__typename") != "EventConnection"
+                or not isinstance(connection.get("events"), list)):
+            raise DagsterUnavailable("RUN_TAIL_UNAVAILABLE")
+        node["eventConnection"] = {"events": connection["events"]}
         return data
 
     async def __call__(self, conn: AsyncConnection, run: BridgeRun) -> None:
         # Dagster를 못 읽으면 이 주기 전체를 되돌려 다음 주기가 다시 처리하게 한다(형식 없는 서명
-        # 으로 잘못 경보하고 occurrence가 남아 고쳐지지 않는 것보다 낫다). 같은 run이 3번 연속
-        # 실패하면 사실 없이라도 기록하고 넘어간다 — 한 run이 브리지 전체를 멈추지 않게. 그 밖의
+        # 으로 잘못 경보하고 occurrence가 남아 고쳐지지 않는 것보다 낫다). 같은 run이 커밋 전 3번
+        # 실패하면 확보한 정보만으로 기록하고 넘어간다 — 한 run이 브리지 전체를 멈추지 않게. 그 밖의
         # 오류는 이 run만 savepoint로 되돌리고 ERROR로 남긴다(ops_log·log.tail로 보인다).
         try:
             data = await self._fetch(conn, run)
@@ -363,10 +379,8 @@ class FailureRecorder:
             if tries < UNAVAILABLE_RETRIES:
                 self._unavailable[run.run_id] = tries
                 raise
-            _LOGGER.error("ops bridge: run %s facts unavailable — recording without them",
-                          run.run_id)
-            data = {}
-        self._unavailable.pop(run.run_id, None)
+            _LOGGER.error("ops bridge: run %s incomplete — recording available facts", run.run_id)
+            data = {"runOrError": self._retry_metadata.get(run.run_id)}
         node = data.get("runOrError") or {}
         origin = (node.get("repositoryOrigin") or {}).get("repositoryLocationName")
         if node.get("__typename") == "Run" and origin != run.location:
@@ -688,13 +702,14 @@ class OpsBridge:
         self.http = httpx.AsyncClient(follow_redirects=False, trust_env=False)
         self.graphql = TransportDagsterGraphQL(self.http, url)
         self.sender = TelegramAlertSender(settings)
+        self.recorder = FailureRecorder(self.graphql, telegram_enabled=self.sender.enabled)
         self.bridge = DagsterBridge(
             engine=engine,
             leader_engine=self.leader_engine,
             cfg=LEDGER,
             graphql=self.graphql,
             code_locations=[settings.ops_dagster_location],
-            on_run_finished=FailureRecorder(self.graphql, telegram_enabled=self.sender.enabled),
+            on_run_finished=self.recorder,
             hub=hub,  # dagster.run_log 휘발 줄은 이 프로세스의 구독자에게만
         )
         self._stop = asyncio.Event()
@@ -703,12 +718,18 @@ class OpsBridge:
     def start(self) -> None:
         self._task = asyncio.create_task(self._run(), name="kt-transport-ops-bridge")
 
+    async def _poll_once(self) -> BridgeStats | None:
+        stats = await self.bridge.poll_once()
+        if stats is not None:
+            self.recorder.batch_committed()
+        return stats
+
     async def _run(self) -> None:
         backoff = 1.0
         while not self._stop.is_set():
             interval = self.bridge.election_interval
             try:
-                stats = await self.bridge.poll_once()
+                stats = await self._poll_once()
                 if stats is not None:
                     bridge = self.bridge
                     interval = bridge.active_interval if stats.open_runs else bridge.idle_interval
