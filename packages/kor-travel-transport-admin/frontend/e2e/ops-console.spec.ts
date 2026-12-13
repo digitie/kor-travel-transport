@@ -23,6 +23,9 @@ async function session(page: Page, capabilities = ["overview", "dagster", "logs"
   await page.context().addCookies([{
     name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: origin, httpOnly: true, sameSite: "Strict",
   }]);
+  await page.route("**/api/ops/logs/console?**", route => route.fulfill({
+    json: envelope({ items: [] }, { page: { page_size: 9 } }),
+  }));
   await page.route("**/api/ops/capabilities", route => route.fulfill({ json: envelope({
     capabilities, topics: ["log.tail"], actions: ["run.force_terminate"],
   }) }));
@@ -59,6 +62,7 @@ test("continues from delivered cursor after 1012 and resnapshots on reset", asyn
   });
 
   await page.goto("/ops?view=logs");
+  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
   await expect(page.getByText("snapshot-12", { exact: true })).toBeVisible();
   await expect.poll(() => subscribed.map(row => row.spec.since)).toEqual(["12"]);
   const first = subscribed[0];
@@ -94,6 +98,7 @@ test("uses the HTTP ledger polling fallback when the socket cannot connect", asy
     }) });
   });
   await page.goto("/ops?view=logs");
+  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
   await expect(page.getByText("polling-marker", { exact: true })).toBeVisible({ timeout: 24_000 });
   expect(since[0]).toBe("40");
 });

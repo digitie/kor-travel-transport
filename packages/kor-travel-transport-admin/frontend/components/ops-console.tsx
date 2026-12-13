@@ -45,6 +45,9 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
   const advertised = capabilities.data?.capabilities ?? [];
   const { available, title } = resolveScreen(view, id, advertised);
   const props = { actions, actionStore };
+  // 같은 주소에서도 권한을 다시 확인하면 이전 계정의 선택·검색·실시간 구독을 폐기한다.
+  const logScreen = view === "logs" || view === "request";
+  const panelKey = logScreen ? JSON.stringify([view, id, capabilities.meta?.request_id, advertised]) : undefined;
   const topics = advertised.includes("live") ? capabilities.data?.topics ?? [] : [];
 
   return <>
@@ -52,8 +55,8 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
     {unknown && advertised.includes("overview") && view !== "action" && <p role="status" className="mb-4">
       동작 결과 확인 필요 · <Link className="underline" href={opsHref("action", unknown)}>동작 복구</Link>
     </p>}
-    <div className="min-w-0 space-y-4">{capabilities.data
-      ? <ConsolePanel view={view} id={id} available={available} advertised={advertised} actionProps={props} liveUrl={liveUrl} topics={topics} />
+    <div className="min-w-0 space-y-4">{capabilities.data && !(logScreen && capabilities.loading)
+      ? <ConsolePanel key={panelKey} view={view} id={id} available={available} advertised={advertised} actionProps={props} liveUrl={liveUrl} topics={topics} />
       : <OpsScreenFallback {...capabilities} slot="transport-ops" />}</div>
   </>;
 }
