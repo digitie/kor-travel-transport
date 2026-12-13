@@ -1384,10 +1384,11 @@ class TransportCollectionService:
     def _highway_result_suspicious(result: tuple, baseline: int | None, source: str = TRAFFIC_SOURCE) -> bool:
         if not result or baseline is None:
             return not result
-        if len(result) * HIGHWAY_ABNORMAL_DROP_FACTOR < baseline:
+        count = _highway_guard_count(source, result)
+        if count * HIGHWAY_ABNORMAL_DROP_FACTOR < baseline:
             return True
-        return (source == INCIDENT_SOURCE and baseline - len(result) >= INCIDENT_SHRINK_MIN_DROP_ROWS
-                and len(result) * 100 < baseline * INCIDENT_SHRINK_PERCENT)
+        return (source == INCIDENT_SOURCE and baseline - count >= INCIDENT_SHRINK_MIN_DROP_ROWS
+                and count * 100 < baseline * INCIDENT_SHRINK_PERCENT)
 
     @staticmethod
     def _transient_parse_error(result: Any) -> bool:
@@ -1472,7 +1473,9 @@ class TransportCollectionService:
                              and not self._empty_incident_set(source, result)
                              # 소통 VDS 망은 한 주기에 대부분 사라지지 않는다. KREX는 같은 1행 응답을 45분간 반복했다.
                              # 기준이 없거나(첫 실행) 소통이 6시간 넘게 실패했으면(탈출구) 두 완결 응답의 같은 건수로 받는다.
-                             and (source != TRAFFIC_SOURCE or baselines.get(source) is None or source in released))
+                             and (source != TRAFFIC_SOURCE or baselines.get(source) is None
+                                  or (source in released and _highway_guard_count(source, first)
+                                      == _highway_guard_count(source, result))))
                 if self._empty_incident_set(source, result):
                     # 완결 증거가 두 번 있어도 받지 않는다. 문구를 따로 두어 빈도를 셀 수 있게 한다.
                     result = ValueError(
@@ -1485,7 +1488,8 @@ class TransportCollectionService:
                     } == {_incident_identity(item) for item in result}
                 elif not recovered and not confirmed and source == TRAFFIC_SOURCE and baselines.get(source) is not None:
                     result = ValueError(
-                        f"{source}: flow set shrank to {len(result)} rows from {baselines.get(source)} after one re-fetch; "
+                        f"{source}: flow set shrank to {_highway_guard_count(source, result)} rows "
+                        f"from {baselines.get(source)} after one re-fetch; "
                         "keeping last successful set"
                     )
                 elif not recovered and not confirmed:
@@ -1531,7 +1535,7 @@ class TransportCollectionService:
         await self._store_raw_response(
             session, collection_run_id=collection_run_id, source=source, endpoint=endpoint,
             body={"items": [_provider_json(item) for item in result], "_collection_guard": {
-                "scope_key": self._highway_scope_key(source), "item_count": len(result),
+                "scope_key": self._highway_scope_key(source), "item_count": _highway_guard_count(source, result),
             }},
             request_params=evidence,
             parse_status=INCIDENT_HELD if held else "received",
@@ -2491,6 +2495,13 @@ def _station_values(item: BrowserStation, seen_at: datetime) -> dict[str, Any]:
         "last_seen_at": seen_at,
         "raw_item_json": _plain_json(item.raw),
     }
+
+
+def _highway_guard_count(source: str, items: tuple) -> int:
+    """소통은 current와 같은 구간·방향별로 센다. 관측 시각이 달라도 구성원은 하나다."""
+    if source == TRAFFIC_SOURCE:
+        return len({_traffic_identity(item, _enum_value(item.direction)) for item in items})
+    return len(items)
 
 
 def _traffic_identity(item: TrafficFlow, direction: str | None) -> str:

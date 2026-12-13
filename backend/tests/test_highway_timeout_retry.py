@@ -89,3 +89,55 @@ def test_outer_fetch_deadline_is_not_retried(client, monkeypatch):
         provider.collect_highway.assert_awaited_once_with(sources=BOTH)
 
     client.portal.call(run)
+
+
+def test_timeout_then_duplicate_vds_keeps_all_current_members(client):
+    from app.models import HighwayTrafficCurrent, HighwayTrafficCurrentState
+
+    service = client.app.state.transport_collection_service
+    service.settings.transport_map_current_enabled = True
+    provider = service.provider = FakeTransportProvider()
+    provider.enabled_sources = (TRAFFIC_SOURCE,)
+
+    async def run():
+        template = (await provider.collect_highway()).traffic[0]
+        flows = tuple(template.model_copy(update={"vds_id": str(i)}) for i in range(40))
+        full = HighwayPayload(flows, None, complete_sources=(TRAFFIC_SOURCE,))
+        provider.collect_highway = AsyncMock(side_effect=[
+            full, HighwayPayload(KrexTimeoutError("timeout"), None), replace(full, traffic=(flows[0],) * 40),
+        ])
+        async with client.app.state.session_factory() as session:
+            assert (await service.collect(session, scope="highway"))["status"] == "success"
+            keys = select(HighwayTrafficCurrent.identity_key)
+            original = set(await session.scalars(keys))
+            assert len(original) == 40
+            state = await session.scalar(select(TransportCollectionState).where(
+                TransportCollectionState.source == TRAFFIC_SOURCE))
+            previous_success = state.last_success_at
+            state.next_due_at = None
+            await session.commit()
+            result = await service.collect(session, scope="highway")
+            assert set(await session.scalars(keys)) == original
+            assert await session.scalar(select(HighwayTrafficCurrentState.member_count)) == 40
+            assert result["status"] == "failed"
+            await session.refresh(state)
+            assert state.last_success_at == previous_success
+            assert "flow set shrank to 1 rows from 40" in state.last_error
+        assert provider.collect_highway.await_count == 3
+
+    client.portal.call(run)
+
+
+async def test_complete_duplicate_flows_are_rechecked_even_after_long_failure(tmp_path):
+    provider = FakeTransportProvider()
+    service = TransportCollectionService(build_settings(tmp_path), provider)
+    template = (await provider.collect_highway()).traffic[0]
+    first = HighwayPayload((template,) * 40, None, complete_sources=(TRAFFIC_SOURCE,))
+    # 행 수는 같아도 재조회에서 고유 구간 수가 1→2로 바뀌면 장기 실패 예외에 해당하지 않는다.
+    other = template.model_copy(update={"conzone_id": "other"})
+    provider.collect_highway = AsyncMock(return_value=replace(first, traffic=(template, other) * 20))
+    result = await service._confirm_highway_payload(
+        first, (TRAFFIC_SOURCE,), {TRAFFIC_SOURCE: 40}, released=frozenset({TRAFFIC_SOURCE}),
+    )
+    provider.collect_highway.assert_awaited_once_with(sources=(TRAFFIC_SOURCE,))
+    assert "shrank to 2 rows from 40" in str(result.traffic)
