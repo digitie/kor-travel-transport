@@ -74,11 +74,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
-- [ ] **MEMSWAP-HOST-SYNC / P1 / 배포 담당** — #377 병합 후 Manager에 등록된 core·admin·Fuel Compose의 메모리 설정만 동기화한다.
-  공개 웹은 384/385MiB, 관리자 웹은 512/513MiB, 관리자 게이트웨이는 64/65MiB로 적용한다(메모리/메모리와 스왑의 합).
-  나머지 네 역할의 실행 상태를 보존하고 일곱 역할 모두 실제 cgroup의 스왑 한도가 1MiB인지 확인한다.
-  [journal](journal.md) 2026-12-12 memswap.
-
 - [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의
   snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
   남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.

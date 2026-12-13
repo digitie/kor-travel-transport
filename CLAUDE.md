@@ -1,7 +1,7 @@
 # CLAUDE.md — kor-travel-transport 진입 요약
 
 이 파일은 Claude Code와 Claude Agent가 가장 먼저 읽는 요약이다. 정식 정책은
-`AGENTS.md`, 상세 실행 규칙은 `SKILL.md`, 진행 상태는 `docs/resume.md`와
+`AGENTS.md`, 상세 실행 규칙은 `SKILL.md`, 진행 상태는 `docs/journal.d/`의 최신 기록과 `docs/resume.md`,
 `docs/tasks.md`가 갖는다.
 
 > **OpenAI Codex / Google Antigravity** 등 `AGENTS.md` 컨벤션을 따르는 AI agent는
@@ -41,12 +41,12 @@ OpenAPI와 내부 통계로 즉시 제공한다. 현재 `parking-radar`는 그�
 
 ## 3. 표준 작업 흐름
 
-1. `docs/tasks.md`에서 task를 선택하고 `docs/resume.md`를 갱신한다.
+1. `docs/tasks.md`에서 task를 선택하고 최신 기록을 `python3 scripts/assemble_fragments.py --print journal`로 읽는다.
 2. `codex/` 브랜치에서 작고 검토 가능한 커밋을 만든다.
 3. WSL 로컬 테스트 → Docker Compose 테스트 → Draft PR → CI 순서로 검증한다.
 4. 적대적 리뷰 에이전트 2명의 지적을 재현하고 수정한다.
 5. live E2E UI와 수집/백업 smoke 통과 요건은 유지한다. 브라우저는 n150 Linux, 운영 대상은 Manager 정본·Odroid 런북으로 확인한다.
-6. 모든 필수 검증 후 PR을 머지하고 `docs/journal.md`, `docs/tasks-done.md`를 갱신한다.
+6. 머지 전에 [작업 조각](docs/journal.d/README.md)과 해당하는 `docs/tasks-done.md`를 갱신한다.
 
 ## 4. 먼저 읽을 문서
 
@@ -76,5 +76,5 @@ OpenAPI와 내부 통계로 즉시 제공한다. 현재 `parking-radar`는 그�
 ## 6. 작업 후 체크리스트 (1줄)
 
 `pytest backend/tests -q` + `npm run test -- --run` + `npm run build` +
-`docker compose run --rm --no-deps ...`(2차) + `docs/journal.md` + `docs/resume.md`
+`docker compose run --rm --no-deps ...`(2차) + `docs/journal.d/<브랜치>.md`와 그 안의 `- 다음:`
 (+ ADR/task 이동 해당 시) + `main` 머지 전 `hostile-review.md` 게이트.

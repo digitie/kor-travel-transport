@@ -13,7 +13,7 @@
 - 단일 운영자(1인)라도 PR 화면에서 diff/check를 한 번 더 육안 확인한 뒤 머지한다. GitHub는
   작성자 본인의 approval을 required approval로 세지 않을 수 있으므로, 1인 운영으로
   self-merge가 필요하면 아래 "admin bypass" 항목을 켤지 여부를 명시적으로 정하고
-  그 결정을 이 문서와 `docs/journal.md`에 남긴다.
+  그 결정을 이 문서와 `docs/journal.d/<브랜치>.md`에 남긴다.
 
 ## 설정 위치
 
