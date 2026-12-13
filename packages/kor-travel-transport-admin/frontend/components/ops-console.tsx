@@ -40,7 +40,7 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
   const active = detailParent.get(view) ?? view;
   const shown = views.filter(item => capabilities.data?.capabilities.includes(item.capability));
   const props = { actions, actionStore };
-  const liveEnabled = !!capabilities.data?.topics.includes("log.tail");
+  const topics = capabilities.data?.topics ?? [];
 
   const available = shown.some(item => item.view === active) && (!detailParent.has(view) || !!id);
 
@@ -59,21 +59,22 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
       동작 결과 확인 필요 · <Link className="underline" href={opsHref("action", unknown)}>동작 복구</Link>
     </p>}
     <div className="min-w-0 space-y-4">{capabilities.data
-      ? <ConsolePanel view={view} id={id} available={available} actionProps={props} liveUrl={liveUrl} liveEnabled={liveEnabled} />
+      ? <ConsolePanel view={view} id={id} available={available} actionProps={props} liveUrl={liveUrl} topics={topics} />
       : <OpsScreenFallback {...capabilities} slot="transport-ops" />}</div>
   </>;
 }
 
-function ConsolePanel({ view, id, available, actionProps, liveUrl, liveEnabled }: {
-  view: string; id: string; available: boolean; actionProps: ActionProps; liveUrl: string | null; liveEnabled: boolean;
+function ConsolePanel({ view, id, available, actionProps, liveUrl, topics }: {
+  view: string; id: string; available: boolean; actionProps: ActionProps; liveUrl: string | null; topics: string[];
 }) {
   if (!available) return <p role="status">이 운영 화면을 사용할 수 없습니다.</p>;
+  const failureLive = { liveUrl, liveEnabled: topics.includes("failure.signature") };
   const screens = {
     overview: <Overview />, dagster: <Catalog />, schedules: <Schedules {...actionProps} />,
-    failures: <Failures {...actionProps} />, datasets: <Datasets {...actionProps} />, calls: <Calls />,
+    failures: <Failures {...actionProps} {...failureLive} />, datasets: <Datasets {...actionProps} />, calls: <Calls />,
     job: <Job key={id} id={id} {...actionProps} />, run: <Run key={id} id={id} {...actionProps} />,
-    failure: <Failure id={id} {...actionProps} />, call: <Call id={id} />,
-    logs: <Logs key={id} id={id} liveUrl={liveUrl} liveEnabled={liveEnabled} />, request: <Requests id={id} />,
+    failure: <Failure key={id} id={id} {...failureLive} {...actionProps} />, call: <Call id={id} />,
+    logs: <Logs key={id} id={id} liveUrl={liveUrl} liveEnabled={topics.includes("log.tail")} />, request: <Requests id={id} />,
     action: <ActionRecovery key={id} id={id} />,
   };
   return screens[view as keyof typeof screens];

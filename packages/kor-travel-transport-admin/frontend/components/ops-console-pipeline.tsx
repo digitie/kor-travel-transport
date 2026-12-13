@@ -15,6 +15,7 @@ import {
   type RunList, type TransportCatalog, type TransportDataset, type TransportFailure, type TransportJob,
   type TransportOverview, type TransportRun, type TransportSchedule,
 } from "@/lib/ops-console-model";
+import { useFailureResource, type FailureLive } from "./ops-failure-resource";
 import { useOpsResource } from "./ops-console-resource";
 
 export type ActionProps = { actions: OpsActionHandlers; actionStore: OpsActionStateStore };
@@ -105,23 +106,23 @@ export function Schedules(actions: ActionProps) {
   </>;
 }
 
-export function Failures(actions: ActionProps) {
+export function Failures({ liveUrl, liveEnabled, ...actions }: ActionProps & FailureLive) {
   const [filters, setFilters] = useState<FailureInboxFilters>({});
   const [cursor, setCursor] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState(25);
-  const { data, ...state } = useOpsResource<{ items: TransportFailure[] }>(`failures${query({
+  const { data, ...state } = useFailureResource<{ items: TransportFailure[] }>(`failures${query({
     ...filters, cursor, page_size: pageSize,
-  })}`);
+  })}`, { liveUrl, liveEnabled });
   return <FailureInbox {...state} {...refreshAfterAction(actions, state.onRetry)} items={data && data.items.map(failure)} links={links}
     filters={filters} onFiltersChange={value => { setFilters(value); setCursor(null); }}
     hasPrev={cursor !== null} onFirst={() => setCursor(null)} onNext={setCursor}
     pageSize={pageSize} onPageSize={value => { setPageSize(value); setCursor(null); }} />;
 }
 
-export function Failure({ id, ...actions }: ActionProps & { id: string }) {
-  const { data, ...state } = useOpsResource<{
+export function Failure({ id, liveUrl, liveEnabled, ...actions }: ActionProps & FailureLive & { id: string }) {
+  const { data, ...state } = useFailureResource<{
     signature: TransportFailure; occurrences: { run_id: string; job_key: string; at: string }[];
-  }>(`failures/${encodeURIComponent(id)}`);
+  }>(`failures/${encodeURIComponent(id)}`, { liveUrl, liveEnabled }, id);
   return <FailureSignatureDetail {...state} {...refreshAfterAction(actions, state.onRetry)} data={data && failure(data.signature)} links={links}>
     {!!data?.occurrences.length && <section><h3>최근 발생</h3><ul>
       {data.occurrences.map(item => <li key={item.run_id}><Link href={run(item.run_id)}>{item.job_key} · {item.run_id}</Link></li>)}

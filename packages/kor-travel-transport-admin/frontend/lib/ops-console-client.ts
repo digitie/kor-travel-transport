@@ -1,5 +1,5 @@
 import {
-  type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsMeta, type OpsPage,
+  type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsLivePollData, type OpsMeta, type OpsPage,
 } from "@kor-travel/ui/ops";
 
 export type Envelope<T> = { data: T; meta: OpsMeta };
@@ -62,4 +62,9 @@ export async function getOpsTicket() {
   if (!response.ok) throw new Error("실시간 연결 승인 실패");
   const { ticket } = await response.json() as { ticket: string };
   return ticket;
+}
+
+export async function pollOps(subs: string) {
+  const { data } = await readOps<OpsLivePollData>(`live/events${query({ subs })}`);
+  return data;
 }
