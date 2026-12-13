@@ -4,3 +4,5 @@
 # or copied to n150. Force LF regardless of the checkout platform's autocrlf
 # setting.
 *.sh text eol=lf
+
+docs/journal.d/*.md text eol=lf

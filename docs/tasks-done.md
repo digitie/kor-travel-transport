@@ -1,3 +1,9 @@
+## 2026-12-13 — Odroid 메모리 설정 동기화
+
+- [x] **MEMSWAP-HOST-SYNC / P1** — [#377](https://github.com/digitie/kor-travel-transport/pull/377) 병합 후 14:46 KST에
+  Manager의 core·admin·Fuel 설정을 동기화했다. 공개 웹 384/385MiB, 관리자 웹 512/513MiB,
+  관리자 게이트웨이 64/65MiB를 적용했다. 일곱 역할의 cgroup 스왑 상한은 각각 1MiB이고 재시작은 없었다.
+
 ## 2026-12-13 — 돌발 응답 잘림
 
 - [x] **INCIDENT-RESPONSE-TRUNCATION / P1 / Transport** — [#385 조사](incident-response-truncation-handoff.md)를 바탕으로

@@ -65,5 +65,5 @@ docker compose run --rm --no-deps frontend npm run test -- --run
 ```
 
 live 검증은 n150에서만 실행하며, 백업 생성/다운로드/복원과 320/375/414/768px UI를
-확인한다. 실패·미검증 항목은 `docs/journal.md`에 기록한다.
+확인한다. 실패·미검증 항목은 `docs/journal.d/<브랜치>.md`에 기록한다.
 

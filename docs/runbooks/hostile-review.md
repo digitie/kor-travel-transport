@@ -64,11 +64,11 @@ James/Popper 각각을 별도 Agent 호출로 독립 실행한다(예: Claude Co
    실패"만 있으면 넘어가는 방식은 쓰지 않는다 — `docs/runbooks/agent-failure-patterns.md`
    A2 "실행하지 않은 검증을 통과로 보고하지 않는다"와 같은 원칙).
 4. P0/P1은 전부 수정한다. P2는 수정하거나, 수정하지 않기로 했으면 그 판단 근거를
-   `docs/journal.md`에 남긴다(예: ADR-003의 무인증 백업 API처럼 "위험이지만 의도된 설계"인
+   `docs/journal.d/<브랜치>.md`에 남긴다(예: ADR-003의 무인증 백업 API처럼 "위험이지만 의도된 설계"인
    경우).
 5. 수정 후 CI를 다시 통과시키고, 필요하면 두 리뷰어를 재실행해 새 회귀가 없는지 확인한다
    (T-025 "Hallmark 후속 정리·리뷰 blocker 해소"가 이 패턴의 실제 사례다).
-6. `docs/journal.md`/`docs/tasks-done.md`에 리뷰어 이름, 반영한 지적 요약, runtime
+6. `docs/journal.d/<브랜치>.md`/`docs/tasks-done.md`에 리뷰어 이름, 반영한 지적 요약, runtime
    candidate SHA를 남긴다.
 
 ## 이 게이트를 건너뛰면 안 되는 경우

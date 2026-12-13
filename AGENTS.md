@@ -24,7 +24,7 @@
 - 이 저장소의 AI 작업 문서는 `CLAUDE.md`(1쪽 진입 요약), `SKILL.md`(상세 작업
   매뉴얼), `.claude/agents/`, `.codex/agents/`, `.agents/skills/`에 둔다.
 - 작업 시작 시 `CLAUDE.md` → `AGENTS.md` → `SKILL.md` → `docs/architecture/`의
-  관련 문서 → `docs/resume.md` → 대상 코드 순서로 읽는다.
+  관련 문서 → 최신 journal 조각 → `docs/resume.md` → 대상 코드 순서로 읽는다.
 - 외부에서 가져온 `.claude/`, `.codex/`, `.agents/skills/` 원문은 upstream 동기화를
   위해 영어를 유지할 수 있다. 프로젝트 설명과 운영 문서는 한국어로 작성한다.
 - main에 직접 push하지 않고 `codex/` feature branch와 Draft PR을 사용한다. CI,
@@ -204,9 +204,16 @@ GitHub 운영은 `docs/runbooks/branch-protection.md`, `docs/runbooks/cross-repo
 - [ ] `npm run test -- --run`, `npm run build` (frontend, WSL2 1차)
 - [ ] `docker compose run --rm --no-deps backend pytest -q`,
       `docker compose run --rm --no-deps frontend npm run test -- --run` (WSL2 2차)
-- [ ] `docs/journal.md`에 작업 항목 추가(역시간순)
-- [ ] `docs/resume.md`의 "현재 상태"/"다음 한 작업" 갱신
+- [ ] `docs/journal.d/<브랜치>.md` 추가
+- [ ] 조각의 `- 다음:` 줄에 후속 작업 기록
 - [ ] 완료 task는 `docs/tasks.md` → `docs/tasks-done.md`로 이동
 - [ ] 되돌림 비용이 큰 결정이면 ADR 추가(판단 체크리스트·담지 않는 것은 `docs/adr/README.md`). 값·절차 변경은 ADR이 아니라 명세·런북을 고친다
 - [ ] `main` 머지 전 [hostile-review.md](docs/runbooks/hostile-review.md)
       게이트(James/Popper 서브에이전트) 통과
+
+## 작업 기록과 인수인계
+
+- 시작할 때 `python3 scripts/assemble_fragments.py --print journal`로 최신 기록과 다음 작업을 먼저 읽는다.
+- PR마다 [기록 규칙](docs/journal.d/README.md)에 따라 `docs/journal.d/<브랜치>.md`를 추가한다.
+  후속 작업은 조각의 `- 다음:` 줄에 쓴다. main에 있는 조각을 직접 수정하지 않는다.
+- `docs/journal.md`에 새 항목을 직접 추가하지 않는다. `docs/resume.md`는 기록을 합치는 PR 또는 우선순위 변경 전용 PR에서만 갱신한다.
