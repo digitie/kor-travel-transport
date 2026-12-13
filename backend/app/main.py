@@ -213,7 +213,7 @@ from app.services.rail_station_mapping import (
     validate_manual_mappings,
 )
 from app.services.bus_timetable_storage import save_bus_timetable, stored_bus_timetable
-from app.services.rail_timetable import stored_rail_timetables
+from app.services.rail_timetable import HOLIDAY_FALLBACK_DESCRIPTION, stored_rail_timetables
 from app.services.parking_outlook import parking_outlook
 from app.services.parking_status import latest_parking_statuses
 from app.services.transport_map_clusters import (
@@ -2056,6 +2056,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @router.get("/transport/rail/departures", response_model=RailDepartureSummaryResponse)
     async def transport_rail_departures(
         place_ids: str = Query(min_length=1, max_length=3300),
+        allow_holiday_fallback: bool = Query(default=False, description=HOLIDAY_FALLBACK_DESCRIPTION),
         session: AsyncSession = Depends(get_db),
     ) -> RailDepartureSummaryResponse:
         """지도 표시 역의 다음 예정만 한 번에 읽는다. 전체 시간표·외부 요청은 없다."""
@@ -2068,7 +2069,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         places = (await session.scalars(select(RailStationReference).where(RailStationReference.id.in_(ids)))).all()
         if len(places) != len(ids):
             raise HTTPException(status_code=404, detail="저장되지 않은 역이 포함되어 있습니다.")
-        result = await stored_rail_timetables(session, list(places), None, summary_only=True)
+        result = await stored_rail_timetables(
+            session, list(places), None, summary_only=True, allow_holiday_fallback=allow_holiday_fallback,
+        )
         return RailDepartureSummaryResponse.model_validate(result.model_dump())
 
     @router.get("/transport/rail/stations", response_model=MetroStationCatalog)
@@ -2080,6 +2083,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def transport_coded_rail_timetable(
         code_id: int = ApiPath(ge=1, le=2147483647),
         day_code: Literal["7", "8", "9"] | None = None,
+        allow_holiday_fallback: bool = Query(default=False, description=HOLIDAY_FALLBACK_DESCRIPTION),
         session: AsyncSession = Depends(get_db),
     ) -> RailTimetableResponse:
         code = await session.scalar(select(KricStationCode).where(
@@ -2087,12 +2091,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ))
         if code is None:
             raise HTTPException(status_code=404, detail="저장된 공식 역 코드가 없습니다.")
-        return await stored_rail_timetables(session, [], day_code, station_codes=[code])
+        return await stored_rail_timetables(
+            session, [], day_code, station_codes=[code], allow_holiday_fallback=allow_holiday_fallback,
+        )
 
     @router.get("/transport/rail/timetables", response_model=RailTimetableResponse)
     async def transport_rail_timetables(
         place_ids: str = Query(min_length=1, max_length=100),
         day_code: Literal["7", "8", "9"] | None = None,
+        allow_holiday_fallback: bool = Query(default=False, description=HOLIDAY_FALLBACK_DESCRIPTION),
         session: AsyncSession = Depends(get_db),
     ) -> RailTimetableResponse:
         parts = place_ids.split(",")
@@ -2104,7 +2111,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         places = (await session.scalars(select(RailStationReference).where(RailStationReference.id.in_(ids)))).all()
         if len(places) != len(ids):
             raise HTTPException(status_code=404, detail="저장되지 않은 역이 포함되어 있습니다.")
-        return await stored_rail_timetables(session, list(places), day_code)
+        return await stored_rail_timetables(
+            session, list(places), day_code, allow_holiday_fallback=allow_holiday_fallback,
+        )
 
     @router.get("/transport/ports/timetables", response_model=FerryStoredTimetableResponse)
     async def transport_stored_port_timetables(

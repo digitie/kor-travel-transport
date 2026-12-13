@@ -36,7 +36,7 @@ test("코드 ID로 조회하고 전체 시간표·첫차막차를 펼친다",asy
  api.get.mockResolvedValue(data);const container=document.createElement("div");document.body.append(container);const root=createRoot(container);
  try{
   await act(async()=>root.render(<MetroStationDetail station={station} timetablePage/>));
-  expect(api.get.mock.calls[0][0]).toBe("transport/rail/stations/17/timetable?");
+  expect(api.get.mock.calls[0][0]).toBe("transport/rail/stations/17/timetable?allow_holiday_fallback=true");
   await act(async()=>[...container.querySelectorAll("button")].find(b=>b.textContent?.includes("전체 시간표"))!.click());
   expect(container.querySelector('[aria-label="전체 예정 시간표"]')?.textContent).toContain("09:12");
   await act(async()=>[...container.querySelectorAll("button")].find(b=>b.textContent==="첫차·막차")!.click());
@@ -166,12 +166,17 @@ test("60초 자동 갱신 중에도 이전 시간표와 펼침 상태를 유지�
 
 test("토요일에 대체한 휴일표는 두 조회 화면에서 참고용으로만 표시한다", async () => {
   const fallback: MetroTimetableResponse = {
-    ...data, items: [{ ...data.items[0], place_id: 17, day_fallback: "saturday_uses_holiday" }],
+    ...data, items: [{ ...data.items[0], place_id: 17, served_day_code: "9", day_fallback: "saturday_uses_holiday" }],
   };
   const html = renderToStaticMarkup(
     <MetroStationSummary station={station} data={fallback} period="" onPeriod={() => {}} refresh={() => {}} timetablePage />
   );
   expect(html).toContain("휴일 시간표를 참고용으로");
+  expect(html).toContain("휴일 전체 시간표 (참고용)");
+  const ends = summary({ data: fallback, initialView: "ends" });
+  expect(ends).toContain("휴일 첫차·막차 (참고용)");
+  expect(ends).toContain("09:04 ~ 09:12");
+  expect(ends).not.toContain("분 후 예정");
   expect(html).toContain("09:12");
   expect(html).not.toContain("분 후 예정");
 
@@ -180,7 +185,9 @@ test("토요일에 대체한 휴일표는 두 조회 화면에서 참고용으�
   const root = createRoot(container);
   try {
     await act(async () => root.render(<RailTimetables placeIds={[17]} />));
+    expect(api.get.mock.calls[0][0]).toBe("transport/rail/timetables?place_ids=17&allow_holiday_fallback=true");
     expect(container.textContent).toContain("휴일 시간표를 참고용으로");
+    expect(container.textContent).toContain("휴일 전체 시간표 (참고용)");
     expect(container.textContent).toContain("09:12");
     expect(container.textContent).not.toContain("토요일 기준");
     expect(container.textContent).not.toContain("막차 운행 여부");

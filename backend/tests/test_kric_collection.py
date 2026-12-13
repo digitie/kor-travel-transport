@@ -422,7 +422,7 @@ def test_rail_marker_api_strips_full_timetable_and_deduplicates(client, monkeypa
     assert body["items"][0]["departure_count"] == 2
     assert body["items"][0]["next_departure"]["departure_time"] == "140000"
     RailDepartureSummaryResponse.model_validate(body)
-    assert lookup.await_args.kwargs == {"summary_only": True}
+    assert lookup.await_args.kwargs == {"summary_only": True, "allow_holiday_fallback": False}
     assert len(lookup.await_args.args[1]) == 1
 
 

@@ -14,6 +14,11 @@ from app.services.kric_collection import aware
 CALENDAR_MAX_AGE = timedelta(hours=48)
 SATURDAY_DAY = "7"
 HOLIDAY_DAY = "9"
+HOLIDAY_FALLBACK_DESCRIPTION = (
+    "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. "
+    "served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. "
+    "요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다."
+)
 
 
 def _holiday_reference(
@@ -58,7 +63,7 @@ def upcoming_clock(value, current_clock: str) -> str | None:
 async def stored_rail_timetables(
     session: AsyncSession, places: list[RailStationReference], day_code: str | None, *,
     summary_only: bool = False, station_codes: list[KricStationCode] | None = None,
-    from_calendar: bool = False,
+    from_calendar: bool = False, allow_holiday_fallback: bool = False,
 ) -> RailTimetableResponse:
     now = now_utc()
     local = to_seoul(now)
@@ -105,7 +110,7 @@ async def stored_rail_timetables(
         targets = [(None, code, code.station_name, code.line_name) for code in station_codes]
     station_ids = [code.id for _, code, _, _ in targets if code is not None]
     # 오늘과 달력으로 확인한 미래 날짜만 대체한다. 직접 고른 요일은 그 요일의 저장본만 조회한다.
-    allow_fallback = from_calendar and day_code == SATURDAY_DAY
+    allow_fallback = allow_holiday_fallback and from_calendar and day_code == SATURDAY_DAY
     read_days = (SATURDAY_DAY, HOLIDAY_DAY) if allow_fallback else (day_code,)
     snapshot_rows = {(row.station_id, row.day_code): row for row in (await session.scalars(select(KricTimetableSnapshot).where(
         KricTimetableSnapshot.station_id.in_(station_ids), KricTimetableSnapshot.day_code.in_(read_days),

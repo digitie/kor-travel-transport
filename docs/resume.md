@@ -58,7 +58,8 @@ policy ref는 발행 기록 병합 커밋 `f300405`. 다음 한 작업: PR 병�
 
 ## 2026-12-13 토요일 KRIC 시간표 누락(SRCH-058, #384)
 
-달력상 토요일에 같은 역의 토요일 저장본이 없고 KRIC 시도가 `no_data`이면 휴일표를 참고용으로 제공한다.
+토요일 저장본이 없는 역은 기본적으로 미수집을 유지한다. 대체 안내가 가능한 소비자가 `allow_holiday_fallback=true`를 요청하고
+달력상 토요일에 같은 역의 KRIC 시도가 `no_data`이면 휴일표를 참고용으로 제공한다. PinVi는 별도 지원 전까지 기본값을 유지한다.
 공개 API와 service export의 `day_code=7`은 유지한다. 대체 시 `served_day_code=9`, `day_fallback=saturday_uses_holiday`이며
 다음 열차는 계산하지 않는다. 관리 화면에서도 휴일표임을 안내한다. DB 변경은 없다.
 후속 확인은 [RAIL-SATURDAY-HOLIDAY-VERIFY](tasks.md), 판정 규칙은 [시간표 계약](architecture/kric-timetable.md)을 따른다.

@@ -22459,6 +22459,18 @@
               "description": "행선지(종착역) 이름 하나로 groups를 거른다. 응답 groups[].destination_name 값을 그대로 쓴다",
               "title": "Direction"
             }
+          },
+          {
+            "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+            "in": "query",
+            "name": "allow_holiday_fallback",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+              "title": "Allow Holiday Fallback",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -25617,6 +25629,18 @@
               "title": "Place Ids",
               "type": "string"
             }
+          },
+          {
+            "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+            "in": "query",
+            "name": "allow_holiday_fallback",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+              "title": "Allow Holiday Fallback",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -25958,6 +25982,18 @@
               ],
               "title": "Day Code"
             }
+          },
+          {
+            "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+            "in": "query",
+            "name": "allow_holiday_fallback",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+              "title": "Allow Holiday Fallback",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -26039,6 +26075,18 @@
                 }
               ],
               "title": "Day Code"
+            }
+          },
+          {
+            "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+            "in": "query",
+            "name": "allow_holiday_fallback",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "달력상 토요일의 KRIC 자료가 없을 때 참고용 휴일표를 허용한다. 기본값은 false다. served_day_code와 day_fallback을 확인해 첫차·막차·전체표에 대체 사실을 표시하는 소비자만 true로 요청한다. 요일 직접 선택에는 적용하지 않으며 대체표로 다음 열차를 계산하지 않는다.",
+              "title": "Allow Holiday Fallback",
+              "type": "boolean"
             }
           }
         ],

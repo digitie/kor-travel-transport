@@ -76,7 +76,16 @@ KASI로 검증한 오늘부터 32일의 운행일 구분을 `rail_service_days`�
 
 ### 토요일의 휴일 시간표 참고
 
-오늘 또는 service export의 미래 날짜를 달력에서 토요일(`7`)로 확인했을 때만 역별로 다음 규칙을 적용한다.
+공개 `/v1/transport/rail/timetables`, `/v1/transport/rail/stations/{code_id}/timetable`, `/v1/transport/rail/departures`와
+내부 `/v1/service/exports/rail-stations/{identity_key}/timetable`의 `allow_holiday_fallback` 기본값은 `false`다.
+생략하거나 끄면 토요일 저장본이 없는 역은 기존대로 `status=not_collected`다. 휴일표 시각·편수·수집 시각을 섞지 않는다.
+service export의 `groups`는 빈 목록이므로 첫차·막차·전체표가 전달되지 않는다.
+
+`served_day_code`와 `day_fallback`을 보존하고 대체표임을 표시하는 소비자만 `allow_holiday_fallback=true`를 요청한다.
+관리 화면의 역 상세·시간표 목록은 오늘 조회에만 이를 요청한다. 요일 직접 선택과 지도 마커는 기본 동작을 유지한다.
+PinVi처럼 두 필드를 전달하지 않는 소비자는 기본값을 유지한다. 응답 캐시를 두는 경우 옵션을 캐시 키에 포함한다.
+
+명시적으로 허용하고 오늘 또는 service export의 미래 날짜를 달력에서 토요일(`7`)로 확인했을 때만 다음 규칙을 적용한다.
 
 - 토요일 저장본이 있으면 마지막 수집 결과와 관계없이 그 저장본을 우선한다.
 - 토요일 저장본이 없고 같은 역의 KRIC 토요일 시도가 `no_data`이며 휴일(`9`) 저장본에 열차가 있을 때만 휴일표를 제공한다.

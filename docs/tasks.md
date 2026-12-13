@@ -86,9 +86,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **COLLECTION-PARTIAL-20261124 / P1** — #263. 격리 건수 metadata·실패율 운영 수용.
 - [ ] **BUS-REF-PARTIAL-20261124 / P1** — #260. bus_reference run SUCCESS·export 준비 실행, 철도역 1096 영수증 성공. 그날 호출이 한
   대상뿐이고 실패하면 FAILURE가 맞다(ALL-FAILED-IS-FAILURE-20261124).
-- [ ] **RAIL-SATURDAY-HOLIDAY-VERIFY / P2 / 배포 담당** — #384 배포 뒤 첫 토요일에 서울역 5개 노선의 PinVi SRCH-058을 확인한다.
-  KRIC 토요일 자료가 없어 휴일표로 대체한 역은 service export에서 `day_code=7`·`served_day_code=9`·`day_fallback=saturday_uses_holiday`·
-  `next_departures_available=false`인지 확인한다. PinVi에도 휴일표는 참고용이라는 안내가 필요하다. [journal](journal.md) 2026-12-13.
+- [ ] **RAIL-SATURDAY-HOLIDAY-VERIFY / P2 / 배포 담당** — #384 배포 후 첫 토요일에 서울역 5개 노선 중 KRIC 토요일 자료가 없는 역을 확인한다.
+  기본 service export는 `not_collected`·빈 `groups`, `allow_holiday_fallback=true`는 휴일표가 있는 경우에만 `served_day_code=9`·
+  `day_fallback=saturday_uses_holiday`·`next_departures_available=false`다. PinVi SRCH-058은 두 필드를 보존하고 첫차·막차·전체표에
+  대체 안내를 추가한 뒤 명시적으로 요청하는 별도 후속이다. [journal](journal.md) 2026-12-13.
 - [ ] **DAGSTER-RUNTIME-PRIORITY-20261124 / P1** — 12-05(배포 뒤 1주)에 다시 본다. 12-01 중간: 최근 7일 `max_runtime` 종료 0건
   (공항 p95 371·최대 672초, 고속도로 p95 376·최대 705초 — 상한 1,800·1,200초), 고속도로 run 하루 약 180개(실효 주기 약 8분, 이전 약 9분).
   남은 것: 고속도로 `skipped` 수의 원천별 집계(이전 14일 498).
