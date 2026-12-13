@@ -9,19 +9,21 @@ import {
   ListChecksIcon, MapPinIcon, NetworkIcon, WorkflowIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import { opsHref } from "@/lib/ops-console-client";
 import { OPS_EXTENSIONS } from "./admin-nav";
 import { useOpsResource } from "./ops-console-resource";
+import { opsQuery } from "./ops-menu";
 import { PageHeader } from "./page-header";
 
 type CapabilityState = ReturnType<typeof useOpsResource<OpsCapabilities>> & { scope: string | null };
 const Capabilities = createContext<CapabilityState | null>(null);
 
 export function OpsMenuProvider({ children, scope }: { children: ReactNode; scope: string | null }) {
-  const state = useOpsResource<OpsCapabilities>(scope ? "capabilities" : null, scope);
-  return <Capabilities.Provider value={{ ...state, scope }}>{children}</Capabilities.Provider>;
+  const { data, error, loading, meta, onRetry } = useOpsResource<OpsCapabilities>(scope ? "capabilities" : null, scope);
+  const state = useMemo(() => ({ data, error, loading, meta, onRetry, scope }), [data, error, loading, meta, onRetry, scope]);
+  return <Capabilities.Provider value={state}>{children}</Capabilities.Provider>;
 }
 
 export function useOpsCapabilities(view: string, id: string) {
@@ -29,8 +31,8 @@ export function useOpsCapabilities(view: string, id: string) {
   const standalone = useOpsResource<OpsCapabilities>(shared ? null : "capabilities");
   if (!shared) return standalone;
   // 쿼리가 바뀌면 셸과 서버 본문이 서로 다른 렌더에서 도착할 수 있다.
-  const params = new URLSearchParams(shared.scope?.split("?")[1]);
-  const current = (params.get("view") ?? "overview") === view && (params.get("id") ?? "") === id;
+  const target = opsQuery(shared.scope?.split("?")[1]);
+  const current = target.view === view && target.id === id;
   return current ? shared : { ...shared, data: null, loading: true, error: null };
 }
 

@@ -8,7 +8,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { NAV_GROUPS, getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
-import { activeOpsItem } from "./ops-menu";
+import { activeOpsItem, opsQuery } from "./ops-menu";
 import { AdminMenuLink, OpsMenuProvider, useOpsGroups } from "./ops-navigation";
 import { cn } from "@/lib/utils";
 
@@ -46,7 +46,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [query, setQuery] = useState<string | null>(null);
   const navigationKey = pathname === "/ops" ? (query === null ? null : "/ops?" + query) : pathname;
-  const view = pathname === "/ops" ? new URLSearchParams(query ?? "").get("view") : null;
+  const view = pathname === "/ops" ? opsQuery(query).view : null;
   const active = getActiveAdminItem(pathname);
   // 첫 서버 렌더도 페이지 PageHeader와 같은 정본(PAGE_HEADINGS)을 써서 hydration 뒤 제목·설명이 바뀌지 않는다.
   const heading = getAdminPageHeading(pathname);

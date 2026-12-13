@@ -9,6 +9,14 @@ export const detailParent = new Map<string, OpsNavView>([
   ["action", "overview"], ["request", "logs"],
 ]);
 
+// 서버 페이지와 마찬가지로 중복 매개변수는 기본값을 쓴다.
+export function opsQuery(query: string | null | undefined) {
+  const params = new URLSearchParams(query ?? "");
+  const views = params.getAll("view");
+  const ids = params.getAll("id");
+  return { view: views.length === 1 ? views[0] : "overview", id: ids.length === 1 ? ids[0] : "" };
+}
+
 export function activeOpsItem(groups: ReturnType<typeof opsMenuGroups>, pathname: string, view?: string | null) {
   if (pathname === "/collections") return activeOpsMenuId(groups, OPS_EXTENSIONS.collections.href);
   if (pathname !== "/ops" || !view) return activeOpsMenuId(groups, pathname);

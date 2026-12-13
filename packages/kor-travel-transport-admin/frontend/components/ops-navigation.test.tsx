@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { AdminShell } from "./admin-shell";
 import { OpsConsole } from "./ops-console";
+import { opsQuery } from "./ops-menu";
 import { HomeOpsMenu, OpsExtensionHeader } from "./ops-navigation";
 
 const route = vi.hoisted(() => ({ path: "/ops", view: "", id: "" }));
@@ -136,4 +137,9 @@ test("쿼리 이동에서도 새 권한을 받기 전에 이전 권한으로 상
   rerender(<AdminShell><OpsConsole view="dagster" id="" liveUrl={null} /></AdminShell>);
   await screen.findByText("이 운영 화면을 사용할 수 없습니다.");
   expect(calls.mock.calls.map(([url]) => url)).toEqual(Array(2).fill("/api/ops/capabilities"));
+});
+
+test("상세 쿼리의 중복 값과 인코딩은 서버 페이지와 같은 기준으로 해석한다", () => {
+  expect(opsQuery("view=job&view=run&id=a&id=b")).toEqual({ view: "overview", id: "" });
+  expect(opsQuery("view=job&id=transport%3Afuel")).toEqual({ view: "job", id: "transport:fuel" });
 });
