@@ -6,10 +6,11 @@ from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, select, update
 
 from app.main import create_app
 from app.models import (
-    KricStationCode, KricTimetableSnapshot, RailServiceDay, RailStationReference, ReferenceExportState,
+    KricStationCode, KricTimetableAttempt, KricTimetableSnapshot, RailServiceDay, RailStationReference, ReferenceExportState,
 )
 from app.services.general_rail_reference import KRIC_GENERAL_SCOPE, KRIC_GENERAL_SOURCE
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
@@ -151,7 +152,6 @@ def test_timetable_station_without_snapshot_is_200_not_collected(rail_client):
 
 def test_timetable_stale_snapshot_has_no_next_departures(rail_client):
     async def age(session):
-        from sqlalchemy import update
         await session.execute(update(KricTimetableSnapshot).values(collected_at=NOW - timedelta(hours=49)))
     _run(rail_client, age)
     body = rail_client.get(_url(KEY), headers=HEADERS).json()
@@ -184,3 +184,163 @@ def test_timetable_etag_and_auth(rail_client):
     assert rail_client.get(_url(KEY)).status_code == 404
     remote = TestClient(rail_client.app, client=("192.168.1.50", 40000))
     assert remote.get(_url(KEY), headers=HEADERS).status_code == 404
+
+
+OPT_IN = {"allow_holiday_fallback": "true"}
+#: 토요일 12:00 KST. 오늘 달력은 토요일(7)이다.
+SATURDAY_NOW = datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc)
+
+
+async def _saturday_state(session, *, saturday_outcome, holiday_snapshot=True, saturday_snapshot=False,
+                          provider="kric", holiday_items=ITEMS[:2], now=SATURDAY_NOW):
+    """강남 역의 토요일 저장본을 지우고 토요일 시도 결과·휴일 저장본을 원하는 모양으로 둔다."""
+    station = await session.scalar(select(KricStationCode).where(KricStationCode.station_code == "0222"))
+    if not saturday_snapshot:
+        await session.execute(delete(KricTimetableSnapshot).where(KricTimetableSnapshot.station_id == station.id,
+                                                                  KricTimetableSnapshot.day_code == "7"))
+    if holiday_snapshot:
+        session.add(KricTimetableSnapshot(station_id=station.id, day_code="9", collected_at=now - timedelta(hours=1),
+                                          items_json=holiday_items))
+        session.add(KricTimetableAttempt(station_id=station.id, day_code="9", attempted_at=now - timedelta(hours=1),
+                                         outcome="stored"))
+    if saturday_outcome is not None:
+        session.add(KricTimetableAttempt(station_id=station.id, day_code="7", attempted_at=now - timedelta(hours=1),
+                                         outcome=saturday_outcome, provider=provider))
+    # 시드 달력은 수요일에 확인됐다 — 토요일 "지금"에 맞춰 48시간 안으로 다시 확인한 것으로 둔다.
+    await session.execute(update(RailServiceDay).values(verified_at=now))
+
+
+@pytest.fixture
+def saturday_client(rail_client, monkeypatch):
+    monkeypatch.setattr("app.services.rail_timetable.now_utc", lambda: SATURDAY_NOW)
+    monkeypatch.setattr("app.services.export_rail_timetable.now_utc", lambda: SATURDAY_NOW)
+    return rail_client
+
+
+def test_export_never_leaks_holiday_times_to_legacy_consumers(saturday_client):
+    _run(saturday_client, lambda session: _saturday_state(session, saturday_outcome="no_data"))
+    opted_in = saturday_client.get(_url(KEY), headers=HEADERS, params=OPT_IN)
+    assert opted_in.json()["groups"][0]["first_time"] == "110000"
+    assert opted_in.json()["groups"][0]["last_time"] == "121000"
+    for params in ({}, {"allow_holiday_fallback": "false"}):
+        response = saturday_client.get(_url(KEY), params=params,
+                                        headers={**HEADERS, "If-None-Match": opted_in.headers["etag"]})
+        assert response.status_code == 200 and response.headers["etag"] != opted_in.headers["etag"]
+        body = response.json()
+        assert (body["day_code"], body["status"], body["collection_status"]) == ("7", "not_collected", "no_data")
+        assert body["groups"] == [] and body["meta"]["item_count"] == 0
+        assert body["meta"]["source_collected_at"] is None and body["collected_at"] is None
+        assert body["served_day_code"] is None and body["day_fallback"] is None
+        assert not body["next_departures_available"]
+
+
+def test_public_routes_require_opt_in_before_returning_holiday_times(saturday_client):
+    _run(saturday_client, lambda session: _saturday_state(session, saturday_outcome="no_data"))
+    places = {"place_ids": saturday_client.place_ids["target"]}
+    url = "/v1/transport/rail/timetables"
+    code_id = saturday_client.get(url, params=places).json()["items"][0]["code_id"]
+    coded = f"/v1/transport/rail/stations/{code_id}/timetable"
+    for path, params in [(url, places), (coded, {}), ("/v1/transport/rail/departures", places)]:
+        item = saturday_client.get(path, params=params).json()["items"][0]
+        assert (item["status"], item["collection_status"], item["departure_count"]) == ("not_collected", "no_data", 0)
+        assert item["day_fallback"] is None and item["served_day_code"] is None
+        assert not item.get("items") and not item.get("upcoming_departures") and item["next_departure"] is None
+        opted_in = saturday_client.get(path, params={**params, **OPT_IN}).json()["items"][0]
+        assert (opted_in["served_day_code"], opted_in["day_fallback"]) == ("9", "saturday_uses_holiday")
+        assert opted_in["departure_count"] == 2 and opted_in["next_departure"] is None
+
+
+def test_saturday_without_provider_table_serves_the_holiday_timetable(saturday_client):
+    _run(saturday_client, lambda session: _saturday_state(session, saturday_outcome="no_data"))
+    body = saturday_client.get(_url(KEY), headers=HEADERS, params=OPT_IN).json()
+    assert (body["day_code"], body["basis"], body["status"]) == ("7", "calendar", "stored")
+    assert (body["served_day_code"], body["day_fallback"]) == ("9", "saturday_uses_holiday")
+    assert body["collection_status"] == "stored" and body["next_departures_available"] is False
+    assert sorted(row["train_number"] for group in body["groups"] for row in group["departures"]) == ["A1", "A2"]
+    assert all(not group["next_departures"] for group in body["groups"])
+    public = saturday_client.get("/v1/transport/rail/timetables",
+                                 params={**OPT_IN, "place_ids": saturday_client.place_ids["target"]}).json()
+    item = public["items"][0]
+    assert public["day_code"] == "7" and item["status"] == "stored"
+    assert (item["served_day_code"], item["day_fallback"]) == ("9", "saturday_uses_holiday")
+    assert item["next_departure"] is None and item["upcoming_departures"] == [] and item["departure_count"] == 2
+
+
+@pytest.mark.parametrize("outcome", [None, "pending", "error"])
+def test_saturday_without_confirmed_no_data_stays_not_collected(saturday_client, outcome):
+    _run(saturday_client, lambda session: _saturday_state(session, saturday_outcome=outcome))
+    body = saturday_client.get(_url(KEY), headers=HEADERS, params=OPT_IN).json()
+    assert (body["day_code"], body["status"], body["groups"]) == ("7", "not_collected", [])
+    assert body["served_day_code"] is None and body["day_fallback"] is None
+    assert body["next_departures_available"] is False
+
+
+def test_saturday_no_data_without_holiday_snapshot_stays_not_collected(saturday_client):
+    _run(saturday_client, lambda session: _saturday_state(session, saturday_outcome="no_data", holiday_snapshot=False))
+    body = saturday_client.get(_url(KEY), headers=HEADERS, params=OPT_IN).json()
+    assert (body["status"], body["collection_status"], body["day_fallback"]) == ("not_collected", "no_data", None)
+
+
+@pytest.mark.parametrize("outcome", ["stored", "no_data"])
+def test_saturday_table_wins_over_holiday_when_stored(saturday_client, outcome):
+    _run(saturday_client, lambda session: _saturday_state(session, saturday_outcome=outcome, saturday_snapshot=True))
+    body = saturday_client.get(_url(KEY), headers=HEADERS, params=OPT_IN).json()
+    assert (body["status"], body["served_day_code"], body["day_fallback"]) == ("stored", "7", None)
+    assert body["meta"]["item_count"] == len(ITEMS)
+
+
+def test_weekday_reports_served_day_without_fallback(rail_client):
+    body = rail_client.get(_url(KEY), headers=HEADERS).json()
+    assert (body["day_code"], body["served_day_code"], body["day_fallback"]) == ("8", "8", None)
+
+
+@pytest.mark.parametrize("options", [
+    {"provider": "humetro"},
+    {"holiday_items": []},
+    {"holiday_items": [dict(ITEMS[0], provider_operation="humetro/stationtime")]},
+])
+def test_only_nonempty_kric_holiday_table_can_replace_kric_no_data(saturday_client, options):
+    _run(saturday_client, lambda session: _saturday_state(session, saturday_outcome="no_data", **options))
+    body = saturday_client.get(_url(KEY), headers=HEADERS, params=OPT_IN).json()
+    assert (body["status"], body["served_day_code"], body["day_fallback"]) == ("not_collected", None, None)
+    assert body["groups"] == [] and body["collection_status"] == "no_data"
+
+
+def test_explicit_period_is_exact_but_future_calendar_saturday_can_use_holiday(rail_client):
+    _run(rail_client, lambda session: _saturday_state(session, saturday_outcome="no_data", now=NOW))
+    legacy = rail_client.get(_url(KEY), headers=HEADERS, params={"date": "2026-12-05"}).json()
+    assert legacy["status"] == "not_collected" and legacy["groups"] == []
+    future = rail_client.get(_url(KEY), headers=HEADERS, params={**OPT_IN, "date": "2026-12-05"}).json()
+    assert (future["day_code"], future["served_day_code"], future["day_fallback"]) == ("7", "9", "saturday_uses_holiday")
+    assert future["groups"] and not future["next_departures_available"]
+    result = rail_client.get("/v1/transport/rail/timetables",
+                             params={**OPT_IN, "place_ids": rail_client.place_ids["target"], "day_code": "7"}).json()
+    item = result["items"][0]
+    coded = rail_client.get(f"/v1/transport/rail/stations/{item['code_id']}/timetable", params={**OPT_IN, "day_code": "7"}).json()
+    for response in (result, coded):
+        row = response["items"][0]
+        assert (response["day_code"], response["basis"]) == ("7", "selected_period")
+        assert (row["status"], row["collection_status"], row["items"]) == ("not_collected", "no_data", [])
+        assert row["served_day_code"] is None and row["day_fallback"] is None
+
+
+def test_saturday_summary_keeps_station_and_source_metadata_separate(saturday_client):
+    async def prepare(session):
+        await _saturday_state(session, saturday_outcome="no_data")
+        other = await session.scalar(select(KricStationCode).where(KricStationCode.station_code == "0223"))
+        session.add(KricTimetableSnapshot(station_id=other.id, day_code="7", collected_at=SATURDAY_NOW, items_json=ITEMS))
+        await session.execute(update(KricTimetableSnapshot).where(KricTimetableSnapshot.day_code == "9")
+                              .values(collected_at=SATURDAY_NOW - timedelta(hours=25)))
+        await session.execute(update(KricTimetableAttempt).where(KricTimetableAttempt.day_code == "9")
+                              .values(outcome="error", attempted_at=SATURDAY_NOW))
+    _run(saturday_client, prepare)
+    ids = saturday_client.place_ids
+    summary = saturday_client.get("/v1/transport/rail/departures",
+                                  params={**OPT_IN, "place_ids": f"{ids['target']},{ids['other']}"}).json()
+    rows = {row["place_id"]: row for row in summary["items"]}
+    holiday, saturday = rows[ids["target"]], rows[ids["other"]]
+    assert (holiday["served_day_code"], holiday["day_fallback"], holiday["stale"]) == ("9", "saturday_uses_holiday", True)
+    assert holiday["collection_status"] == "error" and datetime.fromisoformat(holiday["last_attempt_at"]) == SATURDAY_NOW
+    assert holiday["next_departure"] is None and holiday["departure_count"] == 2
+    assert (saturday["served_day_code"], saturday["day_fallback"], saturday["stale"]) == ("7", None, False)
+    assert saturday["next_departure"]["train_number"] == "B1"

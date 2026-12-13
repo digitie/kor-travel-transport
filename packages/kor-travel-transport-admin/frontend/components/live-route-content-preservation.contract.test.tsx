@@ -39,7 +39,7 @@ test("metro station/view 딥링크는 공식 코드 저장표의 첫막을 곧�
  const node=await page("../app/rail/timetable/page",{mode:"metro",station:"17",view:"ends"});await act(async()=>root.render(node));
  expect(host.querySelector("h1")?.textContent).toBe("교통 - 시간표 조회");expect(host.querySelector('[aria-label="시간표 종류"]')).not.toBeNull();
  expect(host.querySelector('[aria-label="저장표 첫차 막차"]')?.textContent).toContain("09:04 ~ 23:12");
- expect(api.get.mock.calls.some(([path])=>String(path)==="transport/rail/stations/17/timetable?")).toBe(true);
+ expect(api.get.mock.calls.some(([path])=>String(path)==="transport/rail/stations/17/timetable?allow_holiday_fallback=true")).toBe(true);
  await act(async()=>[...host.querySelectorAll("button")].find(node=>node.textContent==="전체 시간표")!.click());expect(host.querySelector('[aria-label="전체 예정 시간표"]')?.textContent).toContain("23:12");
 });
 test.each(["departure","arrival"])("일반철도 guide %s 딥링크는 안내명을 검색의도로만 전달하고 provider ID를 운행 역코드로 확정하지 않는다",async role=>{

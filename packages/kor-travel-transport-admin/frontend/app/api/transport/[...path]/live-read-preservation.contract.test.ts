@@ -10,7 +10,8 @@ async function authenticated(path: string) {
  const session = await createSessionValue("fixture-admin");
  return new NextRequest(`http://transport.test/api/transport/${path}`, { headers: { cookie: `kor_travel_transport_admin_session=${session}` } });
 }
-test.each(["transport/parking-lots?limit=100&q=수지%20%26%20중앙&cursor=a%2Fb%2B%3D", "transport/parking-lots/12", "transport/rail/stations", "transport/rail/stations/274/timetable?day_code=7"])('%s는 인증된 읽기만 같은 query로 중계한다', async path => {
+test.each(["transport/parking-lots?limit=100&q=수지%20%26%20중앙&cursor=a%2Fb%2B%3D", "transport/parking-lots/12", "transport/rail/stations", "transport/rail/stations/274/timetable?day_code=7",
+ "transport/rail/stations/274/timetable?allow_holiday_fallback=true", "transport/rail/timetables?place_ids=17&allow_holiday_fallback=true"])('%s는 인증된 읽기만 같은 query로 중계한다', async path => {
  const context = {params: Promise.resolve({path: path.split("?")[0].split("/")})};
  const upstream = vi.fn().mockResolvedValue(new Response('{"items":[]}', {headers: {"content-type":"application/json"}})); vi.stubGlobal("fetch", upstream);
  const unauthenticated = await GET(new NextRequest(`http://transport.test/api/transport/${path}`), context);

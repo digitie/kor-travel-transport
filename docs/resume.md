@@ -66,6 +66,14 @@ payload에서 생성 시각을 뺐다(응답은 행을 쓴 시각). 응답 JSON�
 `weather_short_forecast_retention`(weather #345가 job 제거)을 지웠다. 핀은 `py-v0.1.0.dev5`(common #109 병합 커밋 `8216eeb`),
 policy ref는 발행 기록 병합 커밋 `f300405`. 다음 한 작업: PR 병합 → 이미지 재빌드·배포. [상세](journal.md)
 
+## 2026-12-13 토요일 KRIC 시간표 누락(SRCH-058, #384)
+
+토요일 저장본이 없는 역은 기본적으로 미수집을 유지한다. 대체 안내가 가능한 소비자가 `allow_holiday_fallback=true`를 요청하고
+달력상 토요일에 같은 역의 KRIC 시도가 `no_data`이면 휴일표를 참고용으로 제공한다. PinVi는 별도 지원 전까지 기본값을 유지한다.
+공개 API와 service export의 `day_code=7`은 유지한다. 대체 시 `served_day_code=9`, `day_fallback=saturday_uses_holiday`이며
+다음 열차는 계산하지 않는다. 관리 화면에서도 휴일표임을 안내한다. DB 변경은 없다.
+후속 확인은 [RAIL-SATURDAY-HOLIDAY-VERIFY](tasks.md), 판정 규칙은 [시간표 계약](architecture/kric-timetable.md)을 따른다.
+
 ## 2026-12-11 주차 분석 사전집계 누적 집계(0062)
 
 `claude/parking-analytics-incremental`: 공항 수집 run마다 공항별 원본 21일을 다시 읽던 사전집계 갱신(transport DB 누적 4위 22,093초 + 캐시 UPDATE

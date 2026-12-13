@@ -30,7 +30,9 @@ from app.services.export_price_history import _response, history_statement_deadl
 from app.services.general_rail_reference import KRIC_GENERAL_SCOPE, KRIC_GENERAL_SOURCE
 from app.services.kric_collection import aware
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
-from app.services.rail_timetable import CALENDAR_MAX_AGE, _clock_key, stored_rail_timetables, upcoming_clock
+from app.services.rail_timetable import (
+    CALENDAR_MAX_AGE, HOLIDAY_FALLBACK_DESCRIPTION, _clock_key, can_show_next, stored_rail_timetables, upcoming_clock,
+)
 
 #: 이 경로 transaction의 문장별 서버 상한(밀리초). 역 1곳의 유니크 인덱스 조회와 저장 시간표 1행이다.
 RAIL_STATEMENT_TIMEOUT_MS = 5_000
@@ -96,8 +98,7 @@ def build_rail_page(
     identity_key: str, service_date: date, response: RailTimetableResponse, direction: str | None,
 ) -> RailStationTimetableExport:
     item = response.items[0]
-    available = (response.basis == "calendar" and item.status == "stored" and not item.stale
-                 and item.collection_status in (None, "stored"))
+    available = can_show_next(response.basis, item)
     groups = _groups(item, to_seoul(response.generated_at).strftime("%H%M%S") if available else None)
     if direction is not None:
         groups = [group for group in groups if group.destination_name == direction]
@@ -110,12 +111,14 @@ def build_rail_page(
         service_date=service_date, day_code=response.day_code, basis=response.basis, status=item.status,
         collection_status=item.collection_status, last_attempt_at=item.last_attempt_at, collected_at=item.collected_at,
         stale=item.stale, source_name=item.source_name, time_precision=item.time_precision,
+        served_day_code=item.served_day_code, day_fallback=item.day_fallback,
         next_departures_available=available, groups=groups,
     )
 
 
 async def read_station_timetable(
     session: AsyncSession, identity_key: str, service_date: date | None, direction: str | None,
+    *, allow_holiday_fallback: bool = False,
 ) -> RailStationTimetableExport:
     if session.bind.dialect.name == "postgresql":
         await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
@@ -135,11 +138,13 @@ async def read_station_timetable(
     day = service_date or today
     if day == today:
         # 오늘: 공개 시간표와 같은 달력 판정(0~4시 미확정·달력 없음 포함)과 다음 열차.
-        response = await stored_rail_timetables(session, [place], None)
+        response = await stored_rail_timetables(session, [place], None, allow_holiday_fallback=allow_holiday_fallback)
     else:
         calendar = await session.get(RailServiceDay, day)
         if calendar is not None and now - aware(calendar.verified_at) <= CALENDAR_MAX_AGE:
-            response = await stored_rail_timetables(session, [place], calendar.day_code)
+            response = await stored_rail_timetables(
+                session, [place], calendar.day_code, from_calendar=True, allow_holiday_fallback=allow_holiday_fallback,
+            )
         else:
             # 그 날짜의 운행 요일을 정하지 못했다. 다른 요일 시간표를 추정해 내지 않는다.
             response = RailTimetableResponse(generated_at=now, day_code=None, basis="calendar_unavailable", items=[
@@ -168,6 +173,7 @@ def build_rail_timetable_router(get_db: Callable[..., AsyncIterator[AsyncSession
             "한국(KST) 운행 날짜 YYYY-MM-DD. 생략하면 오늘. 오늘부터 31일 뒤까지(그 밖은 422)")),
         direction: str | None = Query(default=None, min_length=1, max_length=160, description=(
             "행선지(종착역) 이름 하나로 groups를 거른다. 응답 groups[].destination_name 값을 그대로 쓴다")),
+        allow_holiday_fallback: bool = Query(default=False, description=HOLIDAY_FALLBACK_DESCRIPTION),
         session: AsyncSession = Depends(get_db),
     ) -> Response:
         """도시철도 역의 하루 예정 시간표(행선지별)와 다음 열차. 실시간 도착 정보가 아니다.
@@ -182,7 +188,9 @@ def build_rail_timetable_router(get_db: Callable[..., AsyncIterator[AsyncSession
                 raise HTTPException(422, f"date는 오늘(KST)부터 {MAX_FUTURE_DAYS}일 뒤까지여야 합니다.")
         try:
             async with history_statement_deadline(session, request, label="rail timetable", detail=RAIL_TIMEOUT_DETAIL):
-                page = await read_station_timetable(session, identity_key, service_date, direction)
+                page = await read_station_timetable(
+                    session, identity_key, service_date, direction, allow_holiday_fallback=allow_holiday_fallback,
+                )
         except RailStationMissing as exc:
             await session.rollback()
             return coded_not_found(request, exc.code, _NOT_FOUND_DETAILS[exc.code])
