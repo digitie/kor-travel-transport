@@ -34,3 +34,28 @@ def test_history_limits_after_filter_and_preserves_previous_states(client):
     all_rows = client.get(url).json()["items"]
     assert [item["identity_key"] for item in all_rows] == ["other", "orphan", "event", "event"]
     assert datetime.fromisoformat(all_rows[-1]["collected_at"]) == first
+
+
+def test_baseline_uses_latest_accepted_receipts_by_time_then_id(client):
+    from app.models import RawApiResponse
+    from app.services.transport_collection import INCIDENT_ENDPOINT, INCIDENT_SOURCE
+
+    async def check():
+        service = client.app.state.transport_collection_service
+        async with client.app.state.session_factory() as db:
+            now = now_utc()
+
+            def receipt(size, at=now, *, endpoint=INCIDENT_ENDPOINT, status="received"):
+                return RawApiResponse(
+                    source=INCIDENT_SOURCE, endpoint=endpoint, received_at=at, parse_status=status,
+                    status_code=200, body_text="{}", request_params_json={"incident_guard": {"item_count": size}},
+                )
+
+            db.add_all([
+                *(receipt(size) for size in (1, 310, 320, 330, 340, 350)),
+                receipt(2, now - timedelta(minutes=2)), receipt(3, endpoint="other"), receipt(4, status="held"),
+            ])
+            await db.flush()
+            assert await service._highway_success_count(db, INCIDENT_SOURCE) == 330
+
+    client.portal.call(check)

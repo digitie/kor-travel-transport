@@ -176,3 +176,19 @@ def test_recent_accepted_baseline_resists_stepwise_shrink(collector):
     held = collect(15, 135, 135)
     assert held["incident_shrink_hold"] == {"item_count": 135, "baseline": 350, "confirmations": 1}
     assert len(active().json()["items"]) == 220
+
+
+def test_short_retry_after_timeout_does_not_count_as_two_matching_responses(collector):
+    from krex import KrexTimeoutError
+
+    collect, active, recorded = collector
+    assert collect(0, 350)["status"] == "success"
+    assert _confirmations(collect(5, 120, 120)) == 1
+    assert _confirmations(collect(10, KrexTimeoutError("timeout"), 120)) == 0
+    state, receipts = recorded()
+    assert serialize_utc(state.last_success_at) == BASE
+    assert receipts[-1].parse_status == "held"
+    attempts = receipts[-1].request_params_json["incident_guard"]["envelopes"]
+    assert [attempt["page_count"] for attempt in attempts] == [0, 1]
+    assert len(active().json()["items"]) == 350
+    assert _confirmations(collect(15, 120, 120)) == 1
