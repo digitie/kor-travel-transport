@@ -32,7 +32,7 @@ dependencies = [
   # 카카오 로컬 키워드 검색(HTTP·파싱·형식 변경 감지). digitie/python-places-api#1 머지 뒤 main 커밋.
   "python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379b7b3995358b823161ae22706dc89c",
   "python-vworld-api @ git+https://github.com/digitie/python-vworld-api@3b174abea1a1e734c60a9c2522b2844474a1ec71",
-  "python-vadahub-api @ git+https://github.com/digitie/python-vadahub-api@169f339ff32f8138977962ab0cbb52cdb1bec7e5",
+  "python-vadahub-api @ git+https://github.com/digitie/python-vadahub-api@f4dbb0e754467d2f132b7aacdc8fe7c4dd6ffad7",
   "python-multipart>=0.0.32,<1.0",
   "pydantic==2.14.4",
   "pydantic-core==2.50.5",

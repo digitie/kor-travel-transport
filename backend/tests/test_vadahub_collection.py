@@ -76,6 +76,53 @@ async def fixed(key, calls):
     return payload(key)
 
 
+def test_official_terminal_retry_clears_schema_error_for_unchanged_archive(tmp_path):
+    """같은 CSV를 다시 확인해도 최초 보관 시각과 최근 확인 시각은 다르다."""
+    async def run():
+        settings, engine, factory = await database(tmp_path)
+        terminal = "official_terminals"
+        first_seen = now_utc() - timedelta(days=50)
+        confirmed = now_utc() - timedelta(hours=1)
+        calls = []
+        snapshots = {key: payload(key) for key in SOURCES}
+        snapshots[terminal] = FerryReferenceData(
+            dataset=terminal, title=SOURCES[terminal][0], source="data.go.kr:15148558",
+            source_url="https://www.data.go.kr/data/15148558/fileData.do",
+            source_version="2014-12-31", source_sha256="b" * 64, collected_at=first_seen,
+            items=[FerryReferenceRow(record_id="001", kind="terminal", name="시험 터미널")],
+        )
+
+        async def fetch(key):
+            calls.append(key)
+            return snapshots[key]
+
+        try:
+            async with factory() as session:
+                for key, data in snapshots.items():
+                    session.add(FerryReferenceSnapshot(
+                        dataset=key, response_json=data.model_dump(mode="json"),
+                        last_attempt_at=confirmed, last_error="SchemaError" if key == terminal else None,
+                    ))
+                await session.commit()
+                service = VadaHubCollectionService(settings, fetcher=fetch)
+                result = await service.collect(session)
+                assert result["status"] == "success"
+                assert calls == [terminal]
+                assert result["counts"][terminal] == 1
+                row = await session.get(FerryReferenceSnapshot, terminal)
+                await session.refresh(row)
+                assert row.last_error is None
+                assert row.last_attempt_at.replace(tzinfo=confirmed.tzinfo) > confirmed
+                assert row.response_json == snapshots[terminal].model_dump(mode="json")
+                # 정상 확인 직후에는 오래된 최초 보관 시각 때문에 재수집하지 않는다.
+                await service.collect(session)
+                assert calls == [terminal]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_provider_schema_diagnostics_never_store_raw_exception_text(tmp_path):
     from vadahub import SchemaError
     async def run():
@@ -233,7 +280,8 @@ def test_failed_archive_is_refetched_but_storage_only_resume_reuses_it(tmp_path,
             if previous_failure and path == cached.local_path:
                 raise ValueError("cached archive still contains the broken schema")
             return [SimpleNamespace(record_id="001", layer=layer,
-                attributes={"strpnt_nm": "목포", "dstntn_nm": "제주"})]
+                attributes={"strpnt_nm": "목포", "dstntn_nm": "제주", "prtcl_nm": None,
+                    "psnr_rute_nm": None, "psnr_rute_sctn_nm": None})]
     monkeypatch.setattr(module, "LocalArchiveStore", Store)
     monkeypatch.setattr(module, "VadaHubFileClient", Client)
 
@@ -298,7 +346,8 @@ def test_due_refresh_downloads_a_fresh_archive_but_a_failed_retry_reuses_it(tmp_
             downloads.append(destination)
             return SimpleNamespace(local_path=destination, collected_at=now, source_url=cached.source_url, sha256="a" * 64)
         async def load_file(self, path, **options):
-            return [SimpleNamespace(record_id="001", layer=layer, attributes={"strpnt_nm": "목포", "dstntn_nm": "제주"})]
+            return [SimpleNamespace(record_id="001", layer=layer, attributes={"strpnt_nm": "목포", "dstntn_nm": "제주", "prtcl_nm": None,
+                    "psnr_rute_nm": None, "psnr_rute_sctn_nm": None})]
     monkeypatch.setattr(module, "LocalArchiveStore", Store)
     monkeypatch.setattr(module, "VadaHubFileClient", Client)
 
