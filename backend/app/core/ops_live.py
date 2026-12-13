@@ -302,8 +302,10 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
             except Exception as exc:  # noqa: BLE001 - 원장 조회 실패가 capabilities를 막지 않는다
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         meta["duration_ms"] = int((time.monotonic() - started) * 1000)
-        offered = OpsCapabilities(capabilities=[*runtime.capabilities(), *rest_capabilities],
-                               topics=runtime.topic_names(), actions=list(actions))
+        capabilities = [*runtime.capabilities(), *rest_capabilities]
+        if SCOPE_METRICS not in _principal.scopes or SCOPE_READ not in _principal.scopes:
+            capabilities = [name for name in capabilities if name != "resources"]
+        offered = OpsCapabilities(capabilities=capabilities, topics=runtime.topic_names(), actions=list(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
 
     @router.get("/live/session", include_in_schema=False)

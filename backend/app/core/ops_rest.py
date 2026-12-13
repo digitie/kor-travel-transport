@@ -30,6 +30,7 @@ from kortravelcommon.ops.models import (
     OpsMeta,
     OpsPageMeta,
     OpsProblem,
+    OpsResources,
     OpsSourceStatus,
     to_kst_iso,
 )
@@ -49,11 +50,12 @@ from app.core.ops_models import (
     OpsStall, OpsStep, OpsTargetCalls, OpsTimeline, OpsTimelineItem,
 )
 from app.core.ops_reads import AUDIT, CALLS, FAILURES, LEVELS, REQUESTS, SYSTEM, OpsReads
+from app.core.ops_resources import ResourceReader
 from app.core.ops_console import redact_call_url, raw_responses_for_call, scrub
 from app.core.ops_collection_diagnostics import event_diagnostics
 from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE, fuel_read_model_freshness
 
-CAPABILITIES = ("overview", "dagster", "failures", "datasets", "calls", "logs")
+CAPABILITIES = ("overview", "dagster", "failures", "datasets", "resources", "calls", "logs")
 RunStatuses = Literal["QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING", "SUCCESS", "FAILURE", "CANCELED", "MANAGED"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 PageSize = Annotated[int, Query(ge=1, le=200)]
@@ -122,9 +124,10 @@ def request_id() -> str:
 
 
 def envelope(request: Request, data: Any, *, snapshot: dict[str, str] | None = None,
-             page: OpsPageMeta | None = None, sources: list[OpsSourceStatus] | None = None) -> dict[str, Any]:
+             page: OpsPageMeta | None = None, sources: list[OpsSourceStatus] | None = None,
+             generated_at: datetime | None = None) -> dict[str, Any]:
     meta = OpsMeta(request_id=request_id(), duration_ms=int((time.monotonic() - request.state.ops_started) * 1000),
-                   generated_at=datetime.now(UTC), page=page, sources=sources, **(snapshot or {}))
+                   generated_at=generated_at or datetime.now(UTC), page=page, sources=sources, **(snapshot or {}))
     return {"data": data, "meta": meta}
 
 
@@ -177,6 +180,7 @@ class OpsRest:
         db_url = str(runtime.settings.database_url)
         self.engine = (ops_console.ops_engine(db_url, application_name="kor-travel-transport-ops-rest",
                                               pool_size=3, max_overflow=2) if self.enabled else None)
+        self.resources = ResourceReader(self.engine, runtime.settings) if self.engine is not None else None
         self.dagster = OpsDagster(runtime.settings.ops_dagster_location, runtime.settings.ops_dagster_graphql_url)
         def key(purpose: str) -> bytes:
             return hmac.digest(db_url.encode(), f"kor-travel-transport/ops/{purpose}/v1".encode(), hashlib.sha256)
@@ -430,6 +434,20 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         outcome = await rest.actions.finalize(actor=caller.sub, action_id=action_id, token=token, req=retry,
                                               request_id=record.request_id, observed=observed)
         return action_response(request, outcome)
+
+    @router.get("/resources", response_model=OpsEnvelope[OpsResources], responses=READ_ERRORS)
+    async def resources(request: Request, caller: Principal = Depends(principal)):
+        if ops_live.SCOPE_METRICS not in caller.scopes:
+            raise OpsError(403, "METRICS_SCOPE_REQUIRED")
+        if request.url.query:
+            raise OpsError(422, "INVALID_REQUEST")
+        if rest.resources is None:
+            raise OpsError(404, "OPS_UNAVAILABLE")
+        try:
+            data, sources, generated_at = await rest.resources.read()
+        except TimeoutError as exc:
+            raise OpsError(503, "RESOURCES_TIMEOUT") from exc
+        return envelope(request, data, sources=sources, generated_at=generated_at)
 
     @router.get("/overview", response_model=OpsEnvelope[OpsOverview], responses=READ_ERRORS)
     async def overview(request: Request, caller: Principal = Depends(principal)):

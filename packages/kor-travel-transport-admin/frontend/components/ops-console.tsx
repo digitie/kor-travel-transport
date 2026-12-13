@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { createOpsActionStateStore, OpsScreenFallback, type OpsCapabilities, type OpsActionHandlers } from "@kor-travel/ui/ops";
+import {
+  createOpsActionStateStore, OpsScreenFallback, ResourceBoard,
+  type OpsCapabilities, type OpsActionHandlers, type OpsResources,
+} from "@kor-travel/ui/ops";
 
 import { checkOpsAction, opsHref, submitOpsAction } from "@/lib/ops-console-client";
 import { PAGE_HEADINGS } from "./admin-nav";
@@ -11,6 +14,7 @@ import { Call, Calls, Logs, Requests } from "./ops-console-explorers";
 import { ActionRecovery } from "./ops-console-recovery";
 import { Catalog, Datasets, Failure, Failures, Job, Overview, Run, Schedules, type ActionProps } from "./ops-console-pipeline";
 import { useOpsResource } from "./ops-console-resource";
+import { Button } from "./ui/button";
 
 const views = [
   { view: "overview", label: "개요", capability: "overview" },
@@ -18,6 +22,7 @@ const views = [
   { view: "schedules", label: "스케줄", capability: "dagster" },
   { view: "failures", label: "실패 서명", capability: "failures" },
   { view: "datasets", label: "데이터 신선도", capability: "datasets" },
+  { view: "resources", label: "자원", capability: "resources" },
   { view: "calls", label: "API 호출", capability: "calls" },
   { view: "logs", label: "로그", capability: "logs" },
   { view: "request", label: "요청 추적", capability: "logs" },
@@ -38,7 +43,8 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
     },
   };
   const active = detailParent.get(view) ?? view;
-  const shown = views.filter(item => capabilities.data?.capabilities.includes(item.capability));
+  const enabled = new Set(capabilities.data?.capabilities);
+  const shown = views.filter(item => enabled.has(item.capability));
   const props = { actions, actionStore };
   const topics = capabilities.data?.topics ?? [];
 
@@ -64,6 +70,18 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
   </>;
 }
 
+function Resources() {
+  const snapshot = useOpsResource<OpsResources>("resources");
+  return <>
+    {snapshot.data && !snapshot.error && <div className="flex justify-end">
+      <Button type="button" variant="outline" size="sm" loading={snapshot.loading} onClick={snapshot.onRetry}>
+        자원 새로고침
+      </Button>
+    </div>}
+    <ResourceBoard {...snapshot} />
+  </>;
+}
+
 function ConsolePanel({ view, id, available, actionProps, liveUrl, topics }: {
   view: string; id: string; available: boolean; actionProps: ActionProps; liveUrl: string | null; topics: string[];
 }) {
@@ -71,7 +89,8 @@ function ConsolePanel({ view, id, available, actionProps, liveUrl, topics }: {
   const failureLive = { liveUrl, liveEnabled: topics.includes("failure.signature") };
   const screens = {
     overview: <Overview />, dagster: <Catalog />, schedules: <Schedules {...actionProps} />,
-    failures: <Failures {...actionProps} {...failureLive} />, datasets: <Datasets {...actionProps} />, calls: <Calls />,
+    failures: <Failures {...actionProps} {...failureLive} />, datasets: <Datasets {...actionProps} />,
+    resources: <Resources />, calls: <Calls />,
     job: <Job key={id} id={id} {...actionProps} />, run: <Run key={id} id={id} {...actionProps} />,
     failure: <Failure key={id} id={id} {...failureLive} {...actionProps} />, call: <Call id={id} />,
     logs: <Logs key={id} id={id} liveUrl={liveUrl} liveEnabled={topics.includes("log.tail")} />, request: <Requests id={id} />,

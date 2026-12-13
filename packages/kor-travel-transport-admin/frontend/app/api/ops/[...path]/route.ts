@@ -11,7 +11,7 @@ const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[47][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]
 const idempotencyKey = new RegExp(`^${UUID}$`, "i");
 const segment = /^[A-Za-z0-9._~:@-]{1,200}$/;
 const getRoutes: Array<readonly [RegExp, string[]]> = [
-  [/^(capabilities|overview|datasets|dagster\/(catalog|schedules|diagnostics))$/, []],
+  [/^(capabilities|overview|datasets|resources|dagster\/(catalog|schedules|diagnostics))$/, []],
   [/^dagster\/jobs\/[^/]+$/, []],
   [/^dagster\/runs$/, ["job_key", "status", "signature", "started_from", "started_to", "cursor", "page_size"]],
   [/^dagster\/runs\/[^/]+(?:\/stall)?$/, []],

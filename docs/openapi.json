@@ -10321,6 +10321,183 @@
         "title": "OpsCatalogLocation",
         "type": "object"
       },
+      "OpsConcurrency": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "minimum": 0.0,
+            "title": "Active",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "default": "unknown",
+            "enum": [
+              "pool",
+              "tag",
+              "unknown"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "pending_steps": {
+            "minimum": 0.0,
+            "title": "Pending Steps",
+            "type": "integer"
+          },
+          "scope": {
+            "default": "unknown",
+            "enum": [
+              "app",
+              "instance",
+              "unknown"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "slots": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slots"
+          }
+        },
+        "required": [
+          "key",
+          "slots",
+          "active",
+          "pending_steps"
+        ],
+        "title": "OpsConcurrency",
+        "type": "object"
+      },
+      "OpsContainer": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu_pct": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Pct"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "mem_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Bytes"
+          },
+          "mem_limit_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Limit Bytes"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "net_rx_bps": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Rx Bps"
+          },
+          "net_tx_bps": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Tx Bps"
+          },
+          "sampled": {
+            "default": true,
+            "title": "Sampled",
+            "type": "boolean"
+          },
+          "shared_network": {
+            "default": false,
+            "title": "Shared Network",
+            "type": "boolean"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "name",
+          "host",
+          "cpu_pct",
+          "mem_bytes",
+          "mem_limit_bytes",
+          "net_rx_bps",
+          "net_tx_bps",
+          "state",
+          "health"
+        ],
+        "title": "OpsContainer",
+        "type": "object"
+      },
       "OpsDagsterDiagnostics": {
         "additionalProperties": false,
         "properties": {
@@ -10357,6 +10534,44 @@
           "schedules"
         ],
         "title": "OpsDagsterDiagnostics",
+        "type": "object"
+      },
+      "OpsDatabase": {
+        "additionalProperties": false,
+        "properties": {
+          "dead_tuple_top": {
+            "items": {
+              "$ref": "#/components/schemas/OpsDeadTuples"
+            },
+            "title": "Dead Tuple Top",
+            "type": "array"
+          },
+          "lock_waits": {
+            "description": "현재 DB에서 잠금을 기다리는 고유 세션 수",
+            "minimum": 0.0,
+            "title": "Lock Waits",
+            "type": "integer"
+          },
+          "long_transactions": {
+            "items": {
+              "$ref": "#/components/schemas/OpsTransaction"
+            },
+            "title": "Long Transactions",
+            "type": "array"
+          },
+          "size_bytes": {
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "long_transactions",
+          "lock_waits",
+          "dead_tuple_top",
+          "size_bytes"
+        ],
+        "title": "OpsDatabase",
         "type": "object"
       },
       "OpsDataset": {
@@ -10443,6 +10658,90 @@
           "items"
         ],
         "title": "OpsDatasets",
+        "type": "object"
+      },
+      "OpsDeadTuples": {
+        "additionalProperties": false,
+        "properties": {
+          "last_autovacuum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Autovacuum"
+          },
+          "n_dead_tup": {
+            "minimum": 0.0,
+            "title": "N Dead Tup",
+            "type": "integer"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "n_dead_tup",
+          "last_autovacuum"
+        ],
+        "title": "OpsDeadTuples",
+        "type": "object"
+      },
+      "OpsDisk": {
+        "additionalProperties": false,
+        "properties": {
+          "avail_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avail Bytes"
+          },
+          "mount": {
+            "title": "Mount",
+            "type": "string"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "used_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Bytes"
+          }
+        },
+        "required": [
+          "mount",
+          "used_bytes",
+          "total_bytes"
+        ],
+        "title": "OpsDisk",
         "type": "object"
       },
       "OpsEnvelope_ActionState_": {
@@ -10698,6 +10997,23 @@
           "meta"
         ],
         "title": "OpsEnvelope[OpsOverview]",
+        "type": "object"
+      },
+      "OpsEnvelope_OpsResources_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/OpsResources"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/OpsMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "OpsEnvelope[OpsResources]",
         "type": "object"
       },
       "OpsEnvelope_OpsRunDetail_": {
@@ -11018,6 +11334,109 @@
           "items"
         ],
         "title": "OpsFailures",
+        "type": "object"
+      },
+      "OpsHost": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu_pct": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Pct"
+          },
+          "disks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpsDisk"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disks"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "load1": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load1"
+          },
+          "mem_total_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Total Bytes"
+          },
+          "mem_used_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Used Bytes"
+          },
+          "psi": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpsPressure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sampled_at": {
+            "title": "Sampled At",
+            "type": "string"
+          },
+          "source": {
+            "const": "prometheus",
+            "default": "prometheus",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "cpu_pct",
+          "load1",
+          "mem_used_bytes",
+          "mem_total_bytes",
+          "psi",
+          "disks",
+          "sampled_at"
+        ],
+        "title": "OpsHost",
         "type": "object"
       },
       "OpsInbound": {
@@ -11756,6 +12175,110 @@
         "title": "OpsPageMeta",
         "type": "object"
       },
+      "OpsPressure": {
+        "additionalProperties": false,
+        "description": "커널의 10초 이동평균과 수집기 누적 초의 2분 변화율을 구분한다.",
+        "properties": {
+          "cpu_some_avg10": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Some Avg10"
+          },
+          "cpu_some_pct_2m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Some Pct 2M"
+          },
+          "io_full_avg10": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Io Full Avg10"
+          },
+          "io_full_pct_2m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Io Full Pct 2M"
+          },
+          "io_some_avg10": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Io Some Avg10"
+          },
+          "io_some_pct_2m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Io Some Pct 2M"
+          },
+          "mem_some_avg10": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Some Avg10"
+          },
+          "mem_some_pct_2m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Some Pct 2M"
+          }
+        },
+        "title": "OpsPressure",
+        "type": "object"
+      },
       "OpsProblem": {
         "additionalProperties": true,
         "description": "M3 problem+json + 운영 확장 멤버 `result`·`action_id`(§4.9).",
@@ -11902,6 +12425,94 @@
           "parse_status"
         ],
         "title": "OpsReceipt",
+        "type": "object"
+      },
+      "OpsResources": {
+        "additionalProperties": false,
+        "description": "GET {ops}/resources의 data. 제공하는 원천은 meta.sources에 선언한다.",
+        "properties": {
+          "concurrency": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpsConcurrency"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concurrency"
+          },
+          "containers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpsContainer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Containers"
+          },
+          "db": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpsDatabase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hosts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpsHost"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosts"
+          },
+          "run_queue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpsRunQueue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valkey": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpsValkey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "hosts",
+          "containers",
+          "concurrency",
+          "run_queue",
+          "db",
+          "valkey"
+        ],
+        "title": "OpsResources",
         "type": "object"
       },
       "OpsRunDetail": {
@@ -12158,6 +12769,74 @@
           "status"
         ],
         "title": "OpsRunItem",
+        "type": "object"
+      },
+      "OpsRunQueue": {
+        "additionalProperties": false,
+        "properties": {
+          "counts_scope": {
+            "default": "unknown",
+            "enum": [
+              "app",
+              "instance",
+              "unknown"
+            ],
+            "title": "Counts Scope",
+            "type": "string"
+          },
+          "in_progress": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Progress"
+          },
+          "limit_scope": {
+            "default": "unknown",
+            "enum": [
+              "app",
+              "instance",
+              "unknown"
+            ],
+            "title": "Limit Scope",
+            "type": "string"
+          },
+          "max_concurrent": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent"
+          },
+          "queued": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued"
+          }
+        },
+        "required": [
+          "queued",
+          "in_progress",
+          "max_concurrent"
+        ],
+        "title": "OpsRunQueue",
         "type": "object"
       },
       "OpsRuns": {
@@ -12596,6 +13275,98 @@
           "summary"
         ],
         "title": "OpsTimelineItem",
+        "type": "object"
+      },
+      "OpsTransaction": {
+        "additionalProperties": false,
+        "properties": {
+          "application_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Name"
+          },
+          "pid": {
+            "minimum": 0.0,
+            "title": "Pid",
+            "type": "integer"
+          },
+          "query_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Fingerprint"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "xact_age_ms": {
+            "minimum": 0.0,
+            "title": "Xact Age Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pid",
+          "xact_age_ms",
+          "state",
+          "application_name",
+          "query_fingerprint"
+        ],
+        "title": "OpsTransaction",
+        "type": "object"
+      },
+      "OpsValkey": {
+        "additionalProperties": false,
+        "properties": {
+          "connected_clients": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Clients"
+          },
+          "used_memory": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Memory"
+          }
+        },
+        "required": [
+          "used_memory",
+          "connected_clients"
+        ],
+        "title": "OpsValkey",
         "type": "object"
       },
       "ParkingCurrentExportPage": {
@@ -19876,6 +20647,84 @@
           }
         },
         "summary": "Overview",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
+    "/v1/ops/resources": {
+      "get": {
+        "operationId": "resources_v1_ops_resources_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsEnvelope_OpsResources_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OpsProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Resources",
         "tags": [
           "ops"
         ]
