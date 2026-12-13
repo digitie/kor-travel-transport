@@ -169,7 +169,10 @@ for (const width of [375, 1280]) {
     ] }) }));
 
     await page.goto("/ops");
-    await page.getByRole("link", { name: "자원", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+    await nav.getByRole("link", { name: "자원·실시간 지표", exact: true }).click();
+    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", "/ops?view=resources");
+    await expect(page.getByRole("heading", { level: 1, name: "교통 - 자원·실시간 지표" })).toBeVisible();
     await expect(page).toHaveURL(/\/ops\?view=resources$/);
     const host = page.getByRole("region", { name: "odroid" });
     await expect(host).toContainText("0.0%");

@@ -27,10 +27,10 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await trigger.click();
     const drawer = page.getByRole("dialog");
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole("link")).toHaveCount(21); // 브랜드 링크 + 메뉴 20개
+    await expect(drawer.getByRole("link")).toHaveCount(19); // 브랜드 링크 + 메뉴 18개
     await expect(drawer.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
     const menu = drawer.getByRole("navigation", { name: "주요 메뉴", exact: true });
-    await expect(menu.getByRole("link")).toHaveCount(20);
+    await expect(menu.getByRole("link")).toHaveCount(18);
     const ops = menu.getByRole("link", { name: "운영 콘솔", exact: true });
     await expect(ops).toHaveAttribute("href", "/ops");
     await expect(menu.locator('[aria-current="page"]')).toHaveAttribute("href", "/fuel");
@@ -49,9 +49,18 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await trigger.click();
+    await page.route("**/api/ops/capabilities", route => route.fulfill({ json: {
+      data: { capabilities: ["overview"], topics: [], actions: [] },
+    } }));
+    await page.route("**/api/ops/overview", route => route.fulfill({ json: {
+      data: { provided: [], recent_actions: [] },
+    } }));
     await ops.click();
     await expect(page).toHaveURL(/\/ops$/);
-    await expect(page.getByRole("heading", { name: /교통 운영 콘솔/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "교통 - 운영 개요", exact: true })).toBeVisible();
+    const consoleNav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+    await expect(consoleNav.getByRole("link", { name: "운영 개요" })).toHaveAttribute("aria-current", "page");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(drawer).toHaveCount(0);
     await trigger.click();
     await expect(ops).toHaveAttribute("aria-current", "page");

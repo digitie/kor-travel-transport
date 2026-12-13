@@ -13,7 +13,7 @@ const partialRun = {
 const meta = { request_id: runId, duration_ms: 0, generated_at: at };
 const diagnostics = { data: { recent_runs: [failureRun, partialRun], active_runs: [], active_limit_reached: false, schedules: [] }, meta };
 
-async function fixtures(page: Page) {
+async function fixtures(page: Page, capabilities = ["dagster"]) {
   await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: origin, httpOnly: true }]);
   await page.route("**/api/transport/transport/providers", route => route.fulfill({ json: {
     items: [], generated_at: at, ferry_window_start: "2026-12-13", ferry_window_end: "2026-12-23",
@@ -21,9 +21,25 @@ async function fixtures(page: Page) {
   } }));
   await page.route(`**${base}/diagnostics`, route => route.fulfill({ json: diagnostics }));
   await page.route("**/api/ops/capabilities", route => route.fulfill({ json: {
-    data: { capabilities: ["dagster"], topics: [], actions: ["run.reexecute"] }, meta,
+    data: { capabilities, topics: [], actions: ["run.reexecute"] }, meta,
   } }));
 }
+
+test("320px에서 전체 운영 메뉴의 확장 링크를 키보드로 전환한다", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await fixtures(page, ["overview", "dagster", "failures", "datasets", "resources", "calls", "logs"]);
+  await page.goto("/ops?view=request");
+  const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+  const current = nav.locator('[aria-current="page"]');
+  await expect(current).toHaveText("요청 추적");
+  await expect(nav.getByRole("link")).toHaveCount(11);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await nav.getByRole("link", { name: "수집 상태", exact: true }).press("Enter");
+  await expect(page).toHaveURL(/\/ops\/x\/collections$/);
+  await expect(current).toHaveText("수집 상태");
+  await expect(page.getByRole("heading", { level: 1, name: "교통 - 수집 상태" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "요청 추적" })).toHaveAttribute("href", "/ops?view=request");
+});
 
 test("home and collection use the Ops BFF; failure details load only on selection", async ({ page }) => {
   await fixtures(page);
@@ -42,6 +58,9 @@ test("home and collection use the Ops BFF; failure details load only on selectio
   const recent = page.getByRole("region", { name: "최근 실행", exact: true });
   await expect(recent.getByRole("link", { name: "상세", exact: true }).first()).toHaveAttribute("href", `/ops?view=run&id=${runId}`);
   await page.goto("/collections");
+  const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+  await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", "/ops/x/collections");
+  await expect(nav.getByRole("link", { name: "요청 추적" })).toHaveCount(0);
   await expect(page.getByText("일부 자료 미완료", { exact: true })).toBeVisible();
   await expect(page.getByText("원천 필드 채움률 저하", { exact: true })).toBeVisible();
   expect(requested).not.toContain(`${base}/runs/${runId}/events`);
@@ -59,7 +78,9 @@ test("old Dagster bookmark opens Common pipeline; run output and rerun use Ops e
   await page.route(`**${base}/catalog`, route => route.fulfill({ json: { data: { locations: [] }, meta } }));
   await page.goto("/admin/dagster");
   await expect(page).toHaveURL(/\/ops\?view=dagster$/);
-  await expect(page.getByRole("link", { name: "주소 갱신", exact: true }).last()).toHaveAttribute("href", "/ops/x/address-refresh");
+  const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+  await expect(nav.getByRole("link", { name: "Dagster 카탈로그" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "주소 갱신", exact: true })).toHaveAttribute("href", "/ops/x/address-refresh");
   for (const path of ["/api/dagster/graphql", "/api/dagster/console"]) {
     expect((await page.request.post(path, { data: {} })).status()).toBe(404);
   }
@@ -86,6 +107,7 @@ test("old Dagster bookmark opens Common pipeline; run output and rerun use Ops e
     return route.fulfill({ json: { data: { ...intent, action_id: id, result: "accepted", effect: { run_id: partialId } }, meta } });
   });
   await page.goto(`/ops?view=run&id=${runId}`);
+  await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", "/ops?view=dagster");
   const output = page.getByText(/이전 유가 통계 정리 진행 중/);
   await expect(output).toBeVisible();
   await expect(output).toContainText("정리한 이전 통계 행 5,000");

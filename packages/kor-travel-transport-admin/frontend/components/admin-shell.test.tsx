@@ -20,8 +20,12 @@ test.each([
   ["/fuel", "/fuel"],
   ["/rail/mapping", "/rail/mapping"],
   ["/rail/mapping/variant", "/rail/mapping"],
-  ["/ops/x/address-refresh", "/ops/x/address-refresh"],
-  ["/ops/x/address-refresh/runs/example", "/ops/x/address-refresh"],
+  ["/ops", "/ops"],
+  ["/collections", "/ops"],
+  ["/ops/x/collections", "/ops"],
+  ["/ops/x/address-refresh", "/ops"],
+  ["/ops/x/address-refresh/runs/example", "/ops"],
+  ["/api-test", "/api-test"],
   ["/bus/express/terminal/1", "/bus/express"],
   ["/bus/intercity/terminal/1", "/bus/intercity"],
 ])("%s 경로는 %s 메뉴만 활성화한다", (pathname, href) => {
@@ -36,7 +40,7 @@ test.each([
   expect(current[0]).toContain(`href="${href}"`);
 });
 
-test.each(["/mapping", "/not-ops/address-refresh-other", "/bus/expressway"])("%s는 비슷한 접두사의 메뉴를 활성화하지 않는다", (pathname) => {
+test.each(["/mapping", "/not-ops/address-refresh-other", "/bus/expressway", "/collections-other"])("%s는 비슷한 접두사의 메뉴를 활성화하지 않는다", (pathname) => {
   navigation.pathname = pathname;
   const html = renderToStaticMarkup(
     <AdminShell>
@@ -114,6 +118,9 @@ test("페이지 헤더는 breadcrumbs가 있으면 섹션 라벨 대신 breadcru
 
 test.each([
   ["/", "운영 홈"],
+  ["/collections", "수집 상태"],
+  ["/ops/x/collections", "수집 상태"],
+  ["/ops/x/address-refresh", "주소 갱신"],
   ["/fuel", "유가 지도"],
   ["/highways", "고속도로"],
   ["/rail/mapping", "지하철역 코드 매핑"],

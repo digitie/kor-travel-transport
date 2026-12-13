@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
-  createOpsActionStateStore, OpsScreenFallback, ResourceBoard,
-  type OpsCapabilities, type OpsActionHandlers, type OpsResources,
+  createOpsActionStateStore, OPS_NAV_ITEMS, opsNavLabel, OpsScreenFallback, ResourceBoard,
+  type OpsCapabilities, type OpsActionHandlers, type OpsNavView, type OpsResources,
 } from "@kor-travel/ui/ops";
 
 import { checkOpsAction, opsHref, submitOpsAction } from "@/lib/ops-console-client";
@@ -13,21 +13,27 @@ import { PageHeader } from "./admin-shell";
 import { Call, Calls, Logs, Requests } from "./ops-console-explorers";
 import { ActionRecovery } from "./ops-console-recovery";
 import { Catalog, Datasets, Failure, Failures, Job, Overview, Run, Schedules, type ActionProps } from "./ops-console-pipeline";
+import { REQUEST_LABEL, TransportOpsNavigation } from "./ops-navigation";
 import { useOpsResource } from "./ops-console-resource";
 import { Button } from "./ui/button";
 
-const views = [
-  { view: "overview", label: "개요", capability: "overview" },
-  { view: "dagster", label: "파이프라인", capability: "dagster" },
-  { view: "schedules", label: "스케줄", capability: "dagster" },
-  { view: "failures", label: "실패 서명", capability: "failures" },
-  { view: "datasets", label: "데이터 신선도", capability: "datasets" },
-  { view: "resources", label: "자원", capability: "resources" },
-  { view: "calls", label: "API 호출", capability: "calls" },
-  { view: "logs", label: "로그", capability: "logs" },
-  { view: "request", label: "요청 추적", capability: "logs" },
-] as const;
-const detailParent = new Map([["job", "dagster"], ["run", "dagster"], ["failure", "failures"], ["call", "calls"], ["action", "overview"]]);
+const detailParent = new Map<string, OpsNavView>([
+  ["job", "dagster"], ["run", "dagster"], ["failure", "failures"], ["call", "calls"], ["action", "overview"],
+]);
+
+function resolveScreen(view: string, id: string, capabilities: readonly string[]) {
+  if (view === "request" && capabilities.includes("logs")) {
+    return { active: view, available: true, title: REQUEST_LABEL };
+  }
+  const parent = detailParent.get(view);
+  const item = OPS_NAV_ITEMS.find(entry => entry.view === (parent ?? view));
+  if (!item) return { active: "", available: false, title: PAGE_HEADINGS["/ops"].title };
+  return {
+    active: item.view,
+    available: capabilities.includes(item.capability) && (!parent || !!id),
+    title: opsNavLabel(item.view),
+  };
+}
 
 export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; liveUrl: string | null }) {
   const capabilities = useOpsResource<OpsCapabilities>("capabilities");
@@ -42,25 +48,14 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
       if (response.result === "accepted" || response.result === "unchanged") capabilities.onRetry();
     },
   };
-  const active = detailParent.get(view) ?? view;
-  const enabled = new Set(capabilities.data?.capabilities);
-  const shown = views.filter(item => enabled.has(item.capability));
+  const advertised = capabilities.data?.capabilities ?? [];
+  const { active, available, title } = resolveScreen(view, id, advertised);
   const props = { actions, actionStore };
   const topics = capabilities.data?.topics ?? [];
 
-  const available = shown.some(item => item.view === active) && (!detailParent.has(view) || !!id);
-
   return <>
-    <PageHeader {...PAGE_HEADINGS["/ops"]} />
-    <nav aria-label="운영 콘솔 화면" className="mb-4 flex flex-wrap gap-1 border-b border-border pb-2">
-      {shown.map(item => <Link key={item.view} href={opsHref(item.view)}
-        aria-current={active === item.view ? "page" : undefined}
-        className="rounded-control px-3 py-2 text-sm hover:bg-surface-subtle aria-[current=page]:bg-surface-subtle aria-[current=page]:font-semibold">
-        {item.label}
-      </Link>)}
-      <Link href="/ops/x/collections" className="rounded-control px-3 py-2 text-sm hover:bg-surface-subtle">교통 수집 상태</Link>
-      <Link href="/ops/x/address-refresh" className="rounded-control px-3 py-2 text-sm hover:bg-surface-subtle">주소 갱신</Link>
-    </nav>
+    <PageHeader {...PAGE_HEADINGS["/ops"]} title={title} />
+    <TransportOpsNavigation capabilities={advertised} active={active} />
     {unknown && view !== "action" && <p role="status" className="mb-4">
       동작 결과 확인 필요 · <Link className="underline" href={opsHref("action", unknown)}>동작 복구</Link>
     </p>}

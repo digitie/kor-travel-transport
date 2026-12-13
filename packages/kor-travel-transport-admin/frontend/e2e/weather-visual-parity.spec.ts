@@ -15,6 +15,9 @@ async function loginWithFixtures(page: Page, pathname: string) {
     const url = new URL(route.request().url());
     const origin = new URL(page.url()).origin;
     if (origin !== "null" && url.origin !== origin && /^https?:$/.test(url.protocol)) return route.abort();
+    if (url.pathname === "/api/ops/capabilities" && pathname === "/collections") return route.fulfill({ json: {
+      data: { capabilities: ["overview", "dagster"], topics: [], actions: [] },
+    } });
     if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: dagster });
     if (url.pathname === "/api/transport/transport/providers") return route.fulfill({ json: {
       items: [], generated_at: stamp, ferry_window_start: "2026-09-28", ferry_window_end: "2026-10-08",
@@ -120,7 +123,7 @@ for (const width of widths) {
       const nav = shell.getByRole("navigation", { name: "주요 메뉴" });
       const logout = shell.getByRole("button", { name: "로그아웃", exact: true });
       await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-      await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", pathname);
+      await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", pathname === "/collections" ? "/ops" : pathname);
       if (width < 1024) {
         await nav.locator("a").last().focus();
         await expect(nav.locator("a").last()).toBeFocused();
