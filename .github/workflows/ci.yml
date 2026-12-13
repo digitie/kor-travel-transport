@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          # Common #135, exact dev10/UI 0.2.13 catalog.
+          # Common #135, UI 0.2.13 catalog.
           ref: 88d33a305fe94903e154c456defb09839eba70e0
           path: .common-ui-policy
           persist-credentials: false
@@ -105,7 +105,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          ref: 88d33a305fe94903e154c456defb09839eba70e0
+          ref: cd7568d3daeece54ea9964e6bbd5914428e6735a
           fetch-depth: 0
           path: .common-python-policy
           persist-credentials: false
