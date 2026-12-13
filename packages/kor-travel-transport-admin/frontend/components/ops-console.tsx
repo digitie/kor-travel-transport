@@ -43,7 +43,8 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
     },
   };
   const active = detailParent.get(view) ?? view;
-  const shown = views.filter(item => capabilities.data?.capabilities.includes(item.capability));
+  const enabled = new Set(capabilities.data?.capabilities);
+  const shown = views.filter(item => enabled.has(item.capability));
   const props = { actions, actionStore };
   const topics = capabilities.data?.topics ?? [];
 
