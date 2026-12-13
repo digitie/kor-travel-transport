@@ -39,3 +39,24 @@ def current_incidents(columns: Sequence[Any], *, since: datetime, until: datetim
     if until is not None:
         statement = statement.where(HighwayIncident.last_seen_at <= until)
     return statement
+
+
+def incident_history(*, since: datetime, route_no: str | None, limit: int) -> Select:
+    """상태 이력 한 페이지에만 사건의 마지막 확인 시각을 붙인다(ADR-020)."""
+    s = HighwayIncidentSnapshot
+    history = select(
+        s.id, s.source, s.identity_key, s.observed_at, s.collected_at, s.occurred_date,
+        s.occurred_time, s.incident_type, s.incident_type_code, s.direction, s.message,
+        s.point_name, s.route_no, s.route_name, s.process_status, s.process_status_code,
+        s.latitude, s.longitude, s.congestion_length, s.series_no,
+    ).where(s.observed_at >= since)
+    if route_no is not None:
+        history = history.where(s.route_no == route_no)
+    page = history.order_by(s.observed_at.desc(), s.id.desc()).limit(limit).subquery()
+    # 사건 PK로 한 건만 찾는다. 이전 상태나 사건 행이 없는 이력은 자체 collected_at을 쓴다.
+    last_seen = select(HighwayIncident.last_seen_at).where(
+        HighwayIncident.source == page.c.source,
+        HighwayIncident.identity_key == page.c.identity_key,
+        HighwayIncident.latest_snapshot_id == page.c.id,
+    ).scalar_subquery()
+    return select(page, last_seen.label("last_seen_at")).order_by(page.c.observed_at.desc(), page.c.id.desc())
