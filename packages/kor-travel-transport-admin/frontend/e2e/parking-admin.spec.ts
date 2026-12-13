@@ -18,6 +18,10 @@ async function fixture(page: Page, state: FixtureState = {}) {
   await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-parking-e2e", url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305", httpOnly: true, sameSite: "Strict" }]);
   await page.route("**/api/**", async (route) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname.replace(/^\/api\/(?:transport\/|backend\/v1\/)/, ""); requests.push(path);
+    if (path === "/api/ops/capabilities") {
+      expect(request.method()).toBe("GET");
+      return route.fulfill({ json: { data: { capabilities: ["overview"], topics: [], actions: [] } } });
+    }
     const airport = url.searchParams.get("airport_code") ?? "GMP", lot = Number(url.searchParams.get("parking_lot_id")) || null;
     const items = airports.flatMap((airport) => airport.parking_lots.map((lot) => ({ airport_code: airport.code, airport_name: airport.name_ko, parking_lot_id: lot.id, parking_lot_name: lot.name, terminal: lot.terminal, category: lot.category, observed_at: observedAt, collected_at: observedAt, occupied_spaces: 100, total_spaces: 200, available_spaces: state.available ?? 100, congestion_label: null, congestion_ratio: 50, status_level: "stable" })));
     if (path === "transport/features/places") return route.fulfill({ json: { items: airports.map((airport, index) => ({ id: index + 10, kind: "airport", provider_id: airport.code, source: "kac", name: airport.name_ko, longitude: 126.8, latitude: 37.5, line_names: [], prices: [], facilities: [], updated_at: observedAt })) } });
@@ -62,7 +66,9 @@ for (const width of [320, 375, 414, 768, 1440]) test(`주차장 네 뷰·분석 
   expect((await parking.locator(".detail-ribbon").boundingBox())!.height).toBeLessThan(190);
   // 1024px 미만은 공통 admin shell의 상단 막대(옛 `.rail`)만 본문 위에 남는다.
   if (width < 992) expect((await page.locator('[data-slot="admin-shell-header"]').boundingBox())!.height).toBeLessThan(120);
-  expect(requests.filter((path) => !["dashboard/bootstrap", "admin/collector-status"].includes(path))).toEqual([]);
+  // 셸은 메뉴 권한만 한 번 확인한다. 주차 화면이 개요·통계까지 미리 읽으면 실패한다.
+  await expect.poll(() => requests.filter((path) => path === "/api/ops/capabilities")).toHaveLength(1);
+  expect(requests.filter((path) => !["dashboard/bootstrap", "admin/collector-status"].includes(path))).toEqual(["/api/ops/capabilities"]);
   if (width >= 1024) { await expect(page.getByTestId("desktop-lot-table")).toBeVisible(); await expect(page.getByTestId("mobile-lot-grid")).not.toBeVisible(); } else { await expect(page.getByTestId("mobile-lot-grid")).toBeVisible(); await expect(page.getByTestId("desktop-lot-table")).not.toBeVisible(); }
   await page.screenshot({ path: `test-results/parking-${width}-${test.info().project.name}-current.png`, fullPage: true });
   await expect(page.getByRole("link", { name: "선택 공항의 항공편·지도" })).toHaveAttribute("href", "/flights?airport=GMP&lot=2");
