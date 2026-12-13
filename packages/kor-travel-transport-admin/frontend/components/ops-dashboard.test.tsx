@@ -122,7 +122,7 @@ test("수동 취소로만 채워진 첫 쪽은 다음 쪽이 있으면 전체 0�
   expect(calls).toHaveBeenCalledTimes(2);
 });
 
-test("처리 중과 확정 차단은 결과만 표시하고 미확정 동작은 복구 경로를 보존한다", async () => {
+test("처리 중인 동작도 만료 여부를 조회할 수 있고 확정 차단만 상세 링크를 숨긴다", async () => {
   const row = { action: "run.cancel", actor: "admin", at };
   setup(response({ provided: ["recent_actions"], recent_actions: [
     { ...row, action_id: "waiting", target_id: "r1", result: null },
@@ -133,6 +133,7 @@ test("처리 중과 확정 차단은 결과만 표시하고 미확정 동작은 
   const rows = await screen.findAllByRole("listitem");
   expect(rows[0].textContent).toContain("처리 중");
   expect(rows[1].textContent).toContain("차단됨");
-  expect(screen.getAllByRole("link")).toHaveLength(1);
-  expect(screen.getByRole("link").getAttribute("href")).toBe("/ops?view=action&id=unknown");
+  expect(within(rows[0]).getByRole("link").getAttribute("href")).toBe("/ops?view=action&id=waiting");
+  expect(within(rows[1]).queryByRole("link")).toBeNull();
+  expect(within(rows[2]).getByRole("link").getAttribute("href")).toBe("/ops?view=action&id=unknown");
 });

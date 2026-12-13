@@ -59,8 +59,8 @@ export const submitOpsAction: OpsActionHandlers["run"] = ({ actionId, target, ..
   const id = separator === -1 ? target.id : target.id.slice(separator + 1);
   return actionResult("actions", { ...intent, target: { kind: target.kind, id } }, actionId);
 };
-type ActionDetail = (OpsActionOutcome & { observed?: OpsActionOutcome | null })
-  | { result: "blocked" | "processing" | "unverified" };
+type ActionDetail = (OpsActionOutcome & { observed?: OpsActionOutcome | null; mayBeProcessing?: boolean })
+  | { result: "blocked" | "processing" };
 
 export async function readActionDetail(id: string, signal: AbortSignal): Promise<{ data: ActionDetail }> {
   const response = await fetch("/api/ops/actions/" + encodeURIComponent(id), { signal, cache: "no-store" });
@@ -75,11 +75,14 @@ export async function readActionDetail(id: string, signal: AbortSignal): Promise
   if (data.result == null || data.reason_code === "IDEMPOTENCY_IN_PROGRESS") return { data: { result: "processing" } };
   if (data.result !== "unknown" || data.reason_code) return { data };
 
-  // 상세 API는 결과가 아직 null인 동작도 unknown으로 보낸다. 원인 코드가 없으면
-  // 내 최근 동작에서 같은 ID의 저장 결과를 확인한 경우에만 복구 양식을 연다.
-  const overview = await readOps<TransportOverview>("overview", signal);
-  const recent = overview.data.recent_actions?.find(row => row.action_id === id);
-  if (!recent) return { data: { result: "unverified" } };
+  // 상세 GET은 만료된 동작과 처리 중인 동작을 모두 unknown으로 반환할 수 있다.
+  // 최근 표본으로 구별할 수 없을 때는 수동 복구 요청 시 서버가 원장을 다시 확인한다.
+  const overview = await readOps<TransportOverview>("overview", signal).catch(error => {
+    if (signal.aborted) throw error;
+    return null;
+  });
+  const recent = overview?.data.recent_actions?.find(row => row.action_id === id);
+  if (!recent) return { data: { ...data, mayBeProcessing: true } };
   if (recent.result == null) return { data: { result: "processing" } };
   return { data: { ...data, result: recent.result } };
 }

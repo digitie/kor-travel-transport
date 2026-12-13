@@ -26,6 +26,11 @@ export function ActionRecovery({ id }: { id: string }) {
     try {
       const result = await recoverOpsAction(id, String(fields.get("reason")).trim(),
         force ? String(fields.get("confirm_text")) : undefined);
+      if (result.httpStatus === 409) {
+        setMessage("복구 요청이 거부되었습니다. 이미 처리 중이거나 완료된 동작일 수 있습니다. 상태를 다시 조회하세요."
+          + (result.reason_code ? " · " + result.reason_code : ""));
+        return;
+      }
       setMessage(`${labels[result.result]}${result.reason_code ? ` · ${result.reason_code}` : ""}`);
       state.onRetry();
     } catch {
@@ -37,7 +42,7 @@ export function ActionRecovery({ id }: { id: string }) {
   if (!action) return <OpsScreenFallback {...state} slot="transport-action" />;
   const retry = <Button type="button" variant="outline" disabled={state.loading} onClick={state.onRetry}>상태 다시 조회</Button>;
   if (!("action" in action)) {
-    const status = { processing: "처리 중", blocked: "차단됨", unverified: "최근 동작 내역에서 복구 가능 여부를 확인할 수 없습니다." };
+    const status = { processing: "처리 중", blocked: "차단됨" };
     return <section className="space-y-3">
       <h2>동작 결과</h2>
       <p role="status">{status[action.result]}</p>
@@ -52,6 +57,7 @@ export function ActionRecovery({ id }: { id: string }) {
     {action.observed && <p>원천에서 확인한 상태 · {labels[action.observed.result]}</p>}
     {action.effect && <OpsJsonButton value={action.effect} />}
     {action.result === "unknown" && <form onSubmit={recover} className="max-w-lg space-y-3">
+      {action.mayBeProcessing && <p role="status">동작이 아직 처리 중일 수 있습니다. 복구를 요청하면 서버가 복구 가능 여부를 다시 확인합니다.</p>}
       <label className="block">복구 사유
         <input name="reason" required maxLength={500} className="block w-full rounded-control border border-border p-2" />
       </label>

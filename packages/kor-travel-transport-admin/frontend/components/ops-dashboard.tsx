@@ -122,13 +122,11 @@ function OverviewDetails({ data, meta, capabilities }: {
       <h3 className="font-semibold">내 최근 동작</h3>
       {data.recent_actions?.length === 0 && <p>동작 기록이 없습니다.</p>}
       <ul>{data.recent_actions?.map(row => row.action_id && <li key={row.action_id} className="flex flex-wrap items-center gap-2">
-        {row.result == null || row.result === "blocked" ? <>
-          <OpsToneBadge entry={row.result == null ? { label: "처리 중", tone: "info" } : { label: "차단됨", tone: "warning" }} />
-          <span>{opsActionLabel(row.action)}</span>
-        </> : <>
-          <OpsStatusBadge domain="action_result" value={row.result} />
-          <Link className="underline" href={opsHref("action", row.action_id)}>{opsActionLabel(row.action)}</Link>
-        </>}
+        {row.result == null || row.result === "blocked"
+          ? <OpsToneBadge entry={row.result == null ? { label: "처리 중", tone: "info" } : { label: "차단됨", tone: "warning" }} />
+          : <OpsStatusBadge domain="action_result" value={row.result} />}
+        {row.result === "blocked" ? <span>{opsActionLabel(row.action)}</span>
+          : <Link className="underline" href={opsHref("action", row.action_id)}>{opsActionLabel(row.action)}</Link>}
         <span>{row.target_id}</span><span>{row.actor}</span><KstTime value={row.at} relative />
       </li>)}</ul>
     </section>}
