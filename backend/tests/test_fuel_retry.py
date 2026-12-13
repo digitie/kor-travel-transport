@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 
 from app.core.time_utils import now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory, init_database
-from app.models import HighwayIncidentSnapshot, TransportCollectionState
+from app.models import HighwayIncident, TransportCollectionState
 from app.services.transport_collection import (
     FUEL_NEXT_DUE_START_SLACK,
     INCIDENT_SOURCE,
@@ -152,7 +152,7 @@ def test_highway_marks_source_success_only_after_storing(tmp_path: Path) -> None
             result = await service.collect(session, trigger="test", scope="highway")
             incident_state = await session.scalar(select(TransportCollectionState).where(
                 TransportCollectionState.source == INCIDENT_SOURCE))
-            collected = await session.scalar(select(func.max(HighwayIncidentSnapshot.collected_at)))
+            collected = await session.scalar(select(func.max(HighwayIncident.last_seen_at)))
             traffic_state = await session.scalar(select(TransportCollectionState).where(
                 TransportCollectionState.source == TRAFFIC_SOURCE))
         await service.close()

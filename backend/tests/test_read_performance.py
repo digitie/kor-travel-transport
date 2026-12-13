@@ -8,13 +8,14 @@ from app.core import read_timing
 from sqlalchemy import event
 from starlette.responses import Response
 
+from incident_fixtures import seed_incident_history
+
 
 async def seed_places(session, count=3, raw=None):
     from app.core.time_utils import now_utc
     from app.models import (
         BusTerminalReference,
         FerryPort,
-        HighwayIncidentSnapshot,
         PublicParkingLot,
         RailStationReference,
         RestAreaReference,
@@ -44,12 +45,18 @@ async def seed_places(session, count=3, raw=None):
                                 "name": f"주차장-{i}", "longitude": 127.2, "latitude": 37.6, "capacity": 100,
                                 "fee_info": "무료", "opening_hours_json": {}, "raw_json": raw,
                                 "created_at": now, "last_seen_at": now} for i in range(count)]),
-        (HighwayIncidentSnapshot, [{"source": "fixture", "identity_key": f"incident-{i}",
-                                       "observed_at": now, "collected_at": now, "longitude": 127.1,
-                                       "latitude": 37.5, "incident_type": "공사", "point_name": f"돌발-{i}",
-                                       "raw_item_json": raw} for i in range(count)]),
     ]:
         await session.execute(insert(model), values)
+    incidents = []
+    for i in range(count):
+        occurred_time = f"{i // 3600:02}:{i // 60 % 60:02}:{i % 60:02}"
+        incidents.append(dict(
+            source="fixture", identity_key=f"acc:2026.11.18 {occurred_time}|0010||",
+            occurred_date="2026.11.18", occurred_time=occurred_time, route_no="0010",
+            observed_at=now, collected_at=now, longitude=127.1, latitude=37.5,
+            incident_type="공사", point_name=f"돌발-{i}", raw_item_json=raw,
+        ))
+    await seed_incident_history(session, incidents)
     session.add(TransportCollectionState(source=SOURCE, last_success_at=now, updated_at=now))
     session.add(TransportCollectionState(source=REST_AREA_SOURCE, last_success_at=now, updated_at=now))
 

@@ -31,11 +31,11 @@ async function mount() {
   return { container, root, nav, menu, button, dispose };
 }
 
-test("닫힌 셸은 기존19개 경로와 단일 공통 제목을 유지한다", async () => {
+test("닫힌 셸은 운영 콘솔과 기존 경로와 단일 공통 제목을 유지한다", async () => {
   const { nav, dispose } = await mount();
   try {
-    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(19);
-    for (const href of ["/parking-lots", "/rail/timetable", "/parking"]) expect(nav().querySelector(`a[href="${href}"]`)).not.toBeNull();
+    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
+    for (const href of ["/parking-lots", "/rail/timetable", "/parking", "/ops"]) expect(nav().querySelector(`a[href="${href}"]`)).not.toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.querySelectorAll("h1")).toHaveLength(1);
     expect(document.querySelector("h1")?.textContent).toBe("교통 - 교통 지도");
@@ -85,13 +85,13 @@ test("브라우저 저장소가 막혀도 레일 접기와 링크를 사용할 �
   try {
     await act(async () => button("좌측 메뉴 접기")!.click());
     expect(menu().dataset.collapsed).toBe("true");
-    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(19);
+    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
     await act(async () => button("좌측 메뉴 펼치기")!.click());
     expect(menu().dataset.collapsed).not.toBe("true");
   } finally { await dispose(); }
 });
 
-test("모바일 drawer는19경로를 보이고 이동 뒤 닫으며 본문 입력을 보존한다", async () => {
+test("모바일 drawer는 20개 경로를 보이고 이동 뒤 닫으며 본문 입력을 보존한다", async () => {
   const { container, button, dispose } = await mount();
   try {
     const input = container.querySelector<HTMLInputElement>('input[aria-label="본문 입력"]')!;
@@ -99,7 +99,7 @@ test("모바일 drawer는19경로를 보이고 이동 뒤 닫으며 본문 입�
     await act(async () => button("메뉴 열기")!.click());
     const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(drawer).not.toBeNull();
-    expect(drawer.querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(19);
+    expect(drawer.querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
     await act(async () => drawer.querySelector<HTMLAnchorElement>('a[href="/parking-lots"]')!.click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(container.querySelector('input[aria-label="본문 입력"]')).toBe(input);

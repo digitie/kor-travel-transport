@@ -63,13 +63,6 @@ function graphql(query, variables = {}) {
     runs.unshift(run);
     return { data: { launchRun: { __typename: "IdempotentLaunchRunSuccess", replayed: false, run: { runId: run.runId, status: run.status } } } };
   }
-  if (query.includes("TransportDagsterOverview")) {
-    return { data: {
-      repositoryOrError: { __typename: "Repository", schedules: [] },
-      runsOrError: { __typename: "Runs", results: [] },
-      activeRuns: { __typename: "Runs", results: [] },
-    } };
-  }
   return { errors: [{ message: "fixture: unsupported operation" }] };
 }
 

@@ -20,7 +20,7 @@ import secrets
 import traceback
 from collections import OrderedDict
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -51,14 +51,17 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
+from app.core import ops_console, ops_live, ops_rest
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
+from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
-from app.db.session import create_engine_and_session_factory, init_database
+from app.db.ops_console_restore import reset_restored_ledger
+from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
 from app.general_rail_routes import build_general_rail_router
 from app.ferry_reference_routes import build_ferry_reference_router
@@ -84,6 +87,7 @@ from app.models import (
     FuelStation,
     FerryPort,
     FerryTimetableSnapshot,
+    HighwayIncident,
     HighwayIncidentSnapshot,
     HighwayTrafficSnapshot,
     KricStationCode,
@@ -343,7 +347,9 @@ DASHBOARD_SOURCE_WINDOW = max(
 # /v1/admin/* 중 관리자 토큰 없이 열린 경로(공개 대시보드 읽기 전용 상태). 나머지는 모두 토큰 필요.
 PUBLIC_ADMIN_PATHS = frozenset({"/v1/admin/collector-status"})
 # 관리자 토큰 미들웨어가 닫는 경로 접두어. /v1/transport/admin/*은 관리자 BFF 전용 좌표 보정 경로다.
-ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin")
+# /v1/ops/*는 공용 운영 콘솔(`app/core/ops_live.py`) — HTTP는 관리 BFF 전용이다. WS `/v1/ops/live`는 HTTP 미들웨어를
+# 지나지 않고 `Origin` 허용 목록 + ticket으로 닫힌다(공개 gateway도 그 한 경로만 연다).
+ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin", ops_live.OPS_PREFIX)
 ADMIN_NOT_FOUND_DETAIL = "사용할 수 없는 관리자 경로입니다."
 MAX_TRANSPORT_STATISTICS_CACHE_ENTRIES = 128
 
@@ -455,6 +461,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # 배포·프로세스 재시작 뒤에도 발급한 페이지 커서가 유효해야 한다. 운영 DB
     # 접속 문자열의 비공개 자격증명으로 도메인 분리된 서명 키를 파생한다.
+    # 운영 콘솔 실시간 채널·Dagster 브리지(PR②). 설정이 없으면 live는 꺼진 채 경로만 있다(OpenAPI 고정).
+    ops_runtime = ops_live.OpsRuntime(resolved_settings, fallback_engine=engine)
+    ops_api = ops_rest.OpsRest(ops_runtime)
     history_cursor_secret = hmac.new(
         resolved_settings.database_url.encode(),
         b"kor-travel-transport/parking-history-cursor/v1", hashlib.sha256,
@@ -462,6 +471,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # 운영 콘솔 관측 기록(요청·호출·로그)을 가장 먼저 열고 가장 나중에 닫는다 — 기동·종료 중 경고도 남는다.
+        # 실시간 hub·브리지는 그 안쪽 — 종료 때 앱보다 나중, 관측 기록보다 먼저 닫는다.
+        async with (ops_console.api_lifespan(resolved_settings), ops_live.ops_lifespan(ops_runtime),
+                    aclosing(ops_api), _app_lifespan(app)):
+            yield
+
+    @asynccontextmanager
+    async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database(engine)
         app.state.engine = engine
         app.state.session_factory = session_factory
@@ -655,7 +672,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def problem_json_internal_exception_handler(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        # 예외 원문에는 SQL·DB 접속정보·인증키가 포함될 수 있으므로 응답에 사용하지 않는다.
+        # uvicorn의 traceback은 요청 context 밖에서 기록된다. 운영 로그에는 여기서
+        # 요청 ID와 예외 형식을 연결한다. 원문은 SQL·DB 접속정보·인증키를 포함할 수 있다.
+        if ops_console.active():
+            logger.error("처리되지 않은 요청 오류 (%s)", type(exc).__qualname__)
         return JSONResponse(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             content={
@@ -725,6 +745,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.add_middleware(ReadTimingMiddleware, slow_threshold_ms=resolved_settings.slow_request_threshold_ms,
                        slow_export_threshold_ms=resolved_settings.slow_export_threshold_ms)
+    # 마지막에 단다: 요청 로그는 사용자 미들웨어 중 가장 바깥, 요청 ID는 ServerErrorMiddleware보다 바깥(운영 콘솔 §9.1).
+    ops_console.install_request_middleware(app, resolved_settings)
 
     def custom_openapi() -> dict:
         """Keep the committed schema aligned with the RFC 7807 error handlers."""
@@ -831,6 +853,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 codes = [code for code in operation["responses"] if str(code).startswith(("4", "5"))]
                 codes.extend(str(code) for code in documented_errors.get((path, method), ()))
                 codes.append("500")
+                if path.startswith(ops_live.OPS_PREFIX + "/"):
+                    # 공용 운영 오류는 problem+json, 토큰을 숨기는 404는 앱 ProblemDetails도 가능하다.
+                    codes = ["404", "500"]
+                    for status, response in operation["responses"].items():
+                        content = response.get("content", {})
+                        if "application/problem+json" not in content or "application/json" not in content:
+                            continue
+                        problem_content = content["application/problem+json"]
+                        problem_content.setdefault("schema", content.pop("application/json")["schema"])
+                        if status == "404":
+                            problem_content["schema"] = {"anyOf": [
+                                problem_content["schema"], {"$ref": "#/components/schemas/ProblemDetails"},
+                            ]}
+                            codes.remove("404")
                 for code in codes:
                     problem_schema = "ServiceExportProblemDetails" if (
                         path == "/v1/service/exports/fuel-stations/{station_key}/price-history"
@@ -1227,13 +1263,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session: AsyncSession = Depends(get_db),
     ) -> HighwayIncidentResponse:
         cutoff = now_utc() - timedelta(days=days)
-        query = select(HighwayIncidentSnapshot).where(HighwayIncidentSnapshot.observed_at >= cutoff)
+        # 상태 이력 행. 사건의 최신 상태 행은 마지막 확인 시각을 사건 행에서 읽는다(ADR-020).
+        query = select(HighwayIncidentSnapshot, HighwayIncident.last_seen_at).outerjoin(
+            HighwayIncident,
+            # 사건 행 기본 키로 찾는다(최근 행 몇백 개만 본다) — `latest_snapshot_id`에는 인덱스가 없다.
+            (HighwayIncident.source == HighwayIncidentSnapshot.source)
+            & (HighwayIncident.identity_key == HighwayIncidentSnapshot.identity_key)
+            & (HighwayIncident.latest_snapshot_id == HighwayIncidentSnapshot.id),
+        ).where(HighwayIncidentSnapshot.observed_at >= cutoff)
         if route_no:
             query = query.where(HighwayIncidentSnapshot.route_no == route_no.strip())
         query = query.order_by(
             HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()
         ).limit(limit)
-        rows = (await session.execute(query)).scalars().all()
+        rows = (await session.execute(query)).all()
         return HighwayIncidentResponse(
             generated_at=now_utc(),
             days=days,
@@ -1243,7 +1286,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     source=row.source,
                     identity_key=row.identity_key,
                     observed_at=serialize_utc(row.observed_at),
-                    collected_at=serialize_utc(row.collected_at),
+                    collected_at=serialize_utc(last_seen_at or row.collected_at),
                     occurred_date=row.occurred_date,
                     occurred_time=row.occurred_time,
                     incident_type=row.incident_type,
@@ -1260,7 +1303,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     congestion_length=row.congestion_length,
                     series_no=row.series_no,
                 )
-                for row in rows
+                for row, last_seen_at in rows
             ],
         )
 
@@ -1673,24 +1716,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             if "highway_incident" in requested_kinds:
                 observed_until = now_utc()
-                ranked_incidents = select(
-                    HighwayIncidentSnapshot.id.label("id"),
-                    func.row_number().over(
-                        partition_by=(HighwayIncidentSnapshot.source, HighwayIncidentSnapshot.identity_key),
-                        order_by=(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.collected_at.desc(), HighwayIncidentSnapshot.id.desc()),
-                    ).label("rank"),
-                ).where(HighwayIncidentSnapshot.collected_at.between(observed_until - timedelta(days=1), observed_until)).subquery()
-                incident_rows = select(
-                    HighwayIncidentSnapshot.source.label("source"),
-                    HighwayIncidentSnapshot.identity_key.label("identity_key"),
-                    HighwayIncidentSnapshot.point_name.label("point_name"),
-                    HighwayIncidentSnapshot.route_no.label("route_no"),
-                    HighwayIncidentSnapshot.route_name.label("route_name"),
-                    HighwayIncidentSnapshot.incident_type.label("incident_type"),
-                    HighwayIncidentSnapshot.message.label("message"),
-                    HighwayIncidentSnapshot.longitude.label("longitude"),
-                    HighwayIncidentSnapshot.latitude.label("latitude"),
-                ).join(ranked_incidents, HighwayIncidentSnapshot.id == ranked_incidents.c.id).where(ranked_incidents.c.rank == 1).subquery()
+                incident_rows = current_incidents(
+                    ("source", "identity_key", "point_name", "route_no", "route_name", "incident_type", "message",
+                     "longitude", "latitude"),
+                    since=observed_until - MAP_INCIDENT_WINDOW, until=observed_until,
+                ).subquery()
                 incident_conditions = [
                     incident_rows.c.latitude.between(-90, 90),
                     incident_rows.c.longitude.between(-180, 180),
@@ -1914,18 +1944,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     updated_at=serialize_utc(row.last_seen_at)))
         if "highway_incident" in requested_kinds:
             observed_until = read_at
-            ranked_incidents = select(
-                HighwayIncidentSnapshot.id.label("id"),
-                func.row_number().over(
-                    partition_by=(HighwayIncidentSnapshot.source, HighwayIncidentSnapshot.identity_key),
-                    order_by=(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.collected_at.desc(), HighwayIncidentSnapshot.id.desc()),
-                ).label("rank"),
-            ).where(HighwayIncidentSnapshot.collected_at.between(observed_until - timedelta(days=1), observed_until)).subquery()
-            conditions = [ranked_incidents.c.rank == 1, *coordinate_conditions(HighwayIncidentSnapshot)]
-            latest_incidents = select(HighwayIncidentSnapshot).join(ranked_incidents, HighwayIncidentSnapshot.id == ranked_incidents.c.id).where(*conditions)
+            latest_incidents = current_incidents(
+                ("id", "source", "identity_key", "point_name", "incident_type", "longitude", "latitude", "route_no",
+                 "route_name", "process_status", "direction", "message", "collected_at", "observed_at"),
+                since=observed_until - MAP_INCIDENT_WINDOW, until=observed_until,
+            ).where(*coordinate_conditions(HighwayIncidentSnapshot))
             kind_totals["highway_incident"] = await count_places("highway_incident", select(func.count()).select_from(latest_incidents.subquery()))
             total += kind_totals["highway_incident"]
-            rows = await rows_places("highway_incident", latest_incidents.order_by(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()).limit(per_kind_limit), entities=True)
+            rows = await rows_places("highway_incident", latest_incidents.order_by(HighwayIncidentSnapshot.observed_at.desc(), HighwayIncidentSnapshot.id.desc()).limit(per_kind_limit))
             for row in rows:
                 route = " · ".join(value for value in [row.route_no, row.route_name] if value)
                 items.append(dict(
@@ -3351,10 +3377,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     resolved_settings.database_url,
                     uploaded.filename,
                     resolved_settings.backup_command_timeout_seconds,
+                    expected_revision=ALEMBIC_HEAD,
                 )
                 # 복원된 DB는 다른 세대다. 통계 부분 집계를 버린다(유가 세대 키가 우연히 같을 수 있다).
                 request.app.state.transport_statistics_partials = TransportStatisticsPartials()
                 request.app.state.transport_statistics_cache.clear()
+                await reset_restored_ledger(engine)
             except FileNotFoundError as exc:
                 raise HTTPException(status_code=404, detail="업로드한 백업 파일을 찾지 못했습니다.") from exc
             except (RuntimeError, ValueError) as exc:
@@ -3870,6 +3898,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_fuel_manual_refresh_router(resolved_settings, get_session_factory), prefix="/v1")
     # 내부 서비스 일괄 export(ADR-013) — 서비스 토큰과 접속한 쪽의 주소(peer, 기본 loopback)로 닫힌다.
     app.include_router(build_service_export_router(resolved_settings, get_db), prefix="/v1")
+    # 공용 운영 콘솔 `{ops}`(capabilities·WS live·polling). 마지막 fallback mount(/mcp)보다 앞에 둔다.
+    app.include_router(ops_live.build_ops_router(
+        ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL,
+        rest_capabilities=ops_rest.CAPABILITIES if ops_api.enabled else (),
+        actions=tuple(ops_rest.TIERS) if ops_api.enabled else (),
+    ), prefix=ops_live.OPS_PREFIX)
+    app.include_router(ops_rest.build_router(ops_api, ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL),
+                       prefix=ops_live.OPS_PREFIX)
 
     if fuel_mcp_gate is not None:
         # 마지막 fallback mount의 실제 경로는 /mcp 하나다. API와 같은 process/port/lifespan.
