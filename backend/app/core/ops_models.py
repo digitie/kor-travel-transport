@@ -273,6 +273,17 @@ class OpsLogs(_Model):
     items: list[OpsLogRecord]
 
 
+class ConsoleLogs(OpsLogs):
+    first_cursor: str
+
+
+class TimelineHttp(_Model):
+    method: str
+    route: str
+    status: int
+    duration_ms: int
+
+
 class OpsTimelineItem(_Model):
     at: Instant
     app: str
@@ -283,7 +294,9 @@ class OpsTimelineItem(_Model):
 
 
 class OpsTimeline(_Model):
+    request_id: str
     items: list[OpsTimelineItem]
+    http: TimelineHttp | None = None
 
 
 class OpsStall(_Model):

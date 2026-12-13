@@ -1,0 +1,256 @@
+"""저장 로그 REST의 접근 경계, 실제 PostgreSQL 검색·페이지와 요청 상세 계약."""
+
+from __future__ import annotations
+
+import os
+from contextlib import aclosing
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.core import ops_console, ops_live, ops_rest
+from app.core.config import Settings
+from app.core.ops_log_console import _display
+from app.core.ops_reads import OpsReads
+from app.main import create_app
+
+PG_URL = os.getenv("TEST_DATABASE_URL", "")
+needs_pg = pytest.mark.skipif(
+    not PG_URL.startswith("postgres") or os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") != "1",
+    reason="격리 PostgreSQL 운영 콘솔 시험",
+)
+LOGS = "/v1/ops/logs/console"
+TIMELINE = "/v1/ops/timeline/"
+ADMIN = {"X-Transport-Admin-Token": "v" * 40, "X-Transport-Admin-Actor": "operator"}
+
+
+def config(url: str) -> Settings:
+    return Settings(_env_file=None, database_url=url, seed_sample_data=False, enable_scheduler=False,
+                    ops_telemetry_enabled=True, ops_purge_interval_seconds=0,
+                    transport_admin_write_token=ADMIN["X-Transport-Admin-Token"])
+
+
+@pytest.fixture
+async def api():
+    # 공용 DB의 업무 표·수집기 없이 실제 REST와 인증 의존성만 구동한다.
+    settings = config(PG_URL if os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") == "1" and
+                      PG_URL.startswith("postgres") else "postgresql+asyncpg://localhost:1/isolated")
+    engine = ops_console.telemetry_engine(settings.database_url)
+    runtime = ops_live.OpsRuntime(settings, fallback_engine=engine)
+    app = FastAPI()
+    async with aclosing(ops_rest.OpsRest(runtime)) as rest:
+        app.include_router(ops_live.build_ops_router(
+            runtime, not_found_detail="missing", rest_capabilities=ops_rest.CAPABILITIES,
+        ), prefix="/v1/ops")
+        app.include_router(ops_rest.build_router(rest, runtime, not_found_detail="missing"), prefix="/v1/ops")
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver",
+                                   headers=ADMIN) as client:
+                yield client, engine, ops_live.subject_for(settings, "operator")
+        finally:
+            await runtime.stop()
+            await engine.dispose()
+
+
+async def test_anonymous_and_disabled_console() -> None:
+    app = create_app(config("sqlite+aiosqlite:///:memory:"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        for url in (LOGS, TIMELINE + str(uuid4())):
+            assert (await client.get(url)).status_code == 404
+            assert (await client.get(url, headers=ADMIN)).status_code == 404
+
+
+@pytest.mark.parametrize(("scope", "status"), [("ops:read", 403), ("ops:logs", 404)])
+async def test_both_scopes_required_before_reads(api, monkeypatch, scope, status):
+    client, _, _ = api
+    monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({scope}))
+    monkeypatch.setattr(ops_live.OpsRuntime, "topic_names", lambda self: ["action", "log.tail", "dagster.run_log"])
+    caps = (await client.get("/v1/ops/capabilities")).json()["data"]
+    assert "logs" not in caps["capabilities"]
+    assert caps["topics"] == ["action"]
+    for path in (LOGS, TIMELINE + str(uuid4()), "/v1/ops/logs"):
+        assert (await client.get(path)).status_code == status
+
+
+async def test_reject_invalid_parameters_before_reads(api):
+    client, _, _ = api
+    for query in ("source=path", "source=all&source=system", "run_id=other", "actor=other",
+                  "minutes=30", "page_size=201", "page_size=0", "q=%00", "q=" + "a" * 121,
+                  "cursor=forged", "min_level=TRACE", "path=log"):
+        response = await client.get(LOGS + "?" + query)
+        assert response.status_code == 422, query
+        assert response.headers["cache-control"] == "no-store"
+    assert (await client.get(TIMELINE + "bad-id")).status_code == 422
+
+
+def test_read_side_redaction():
+    for value in ("Bearer synthetic-value", "https://example.test/?x=synthetic-value",
+                  "/test?key=synthetic-value", "postgresql://user:synthetic-value@host/db"):
+        assert "synthetic-value" not in _display(value)
+
+
+async def test_missing_storage_is_not_empty_success(api, monkeypatch):
+    client, _, _ = api
+
+    async def unavailable(*args, **kwargs):
+        raise SQLAlchemyError("internal-test-message")
+
+    monkeypatch.setattr(OpsReads, "rows", unavailable)
+    for url in (LOGS, LOGS + "?source=audit", TIMELINE + str(uuid4())):
+        response = await client.get(url)
+        assert response.status_code == 503
+        assert response.json()["code"] == "LOG_STORE_UNAVAILABLE"
+        assert "internal-test-message" not in response.text
+
+
+async def seed(engine, actor, rid, at):
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (at, log_id, level, logger, event, message, request_id, run_id, detail)
+            VALUES (:at, :id, :level, 'Example', 'event', :msg, :rid, :run, '{"private":"hidden-detail"}')
+        """), [
+            {"at": at, "id": "s_" + rid, "level": "WARNING", "msg": "TeSt%_문자 Bearer hidden-value",
+             "rid": rid, "run": None},
+            {"at": at, "id": "r_" + rid, "level": "CRITICAL", "msg": "testX문자",
+             "rid": rid, "run": "job-" + rid},
+            {"at": at - timedelta(minutes=20), "id": "old_" + rid, "level": "DEBUG",
+             "msg": "old", "rid": rid, "run": ""},
+        ])
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_request_log (request_log_id, request_id, at, method, route,
+                                                     status, duration_ms, client)
+            VALUES (:id, :rid, :at, 'GET', '/safe?key=hidden-route', 503, 7, 'hidden-client')
+        """), {"id": "http_" + rid, "rid": rid, "at": at})
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_action (actor, action_id, action, target_kind, target_id, tier,
+                                               reason, request_fingerprint, request_id, state, result, created_at)
+            VALUES (:actor, :id, 'run.cancel', 'run', :target, 1, 'hidden-reason', 'private', :rid,
+                    'done', 'accepted', :at)
+        """), [{"actor": who, "id": uuid4(), "target": target, "rid": rid, "at": at}
+               for who, target in ((actor, "own"), ("different", "hidden-other"))])
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_call_log (call_id, direction, target, method, url, status, duration_ms,
+                                                  started_at, ended_at, request_id)
+            VALUES (:id, 'outbound', 'public', 'GET', 'https://test/hidden-url', 200, 2, :at, :at, :rid)
+        """), {"id": "c_" + rid, "rid": rid, "at": at})
+
+
+@needs_pg
+async def test_stored_logs_paging_search_and_actor_boundary(api):
+    client, engine, actor = api
+    rid = str(uuid4())
+    at = datetime.now(UTC) - timedelta(seconds=3)
+    await seed(engine, actor, rid, at)
+    base = {"q": rid.upper(), "page_size": 2}
+    first = await client.get(LOGS, params=base)
+    assert first.status_code == 200
+    body = first.json()
+    assert "total" not in body["meta"]["page"] and "counts" not in body["data"]
+    assert body["meta"]["page"]["page_size"] == 2
+    assert "hidden-" not in first.text
+    next_page = body["meta"]["page"]["next_cursor"]
+    first_cursor = body["data"]["first_cursor"]
+    assert rid not in next_page
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (at, log_id, level, logger, message, request_id)
+            VALUES (now(), :id, 'INFO', 'test', 'inserted', :rid)
+        """), {"id": "new_" + rid, "rid": rid})
+    restored = (await client.get(LOGS, params={**base, "cursor": first_cursor})).json()
+    assert restored["data"] == body["data"]
+    items = body["data"]["items"][:]
+    while next_page:
+        result = await client.get(LOGS, params={**base, "cursor": next_page})
+        assert "hidden-" not in result.text
+        payload = result.json()
+        items.extend(payload["data"]["items"])
+        next_page = payload["meta"]["page"].get("next_cursor")
+        assert len(items) <= 5
+    assert [item["source"] for item in items] == ["system", "run", "request", "audit", "system"]
+    assert len({item["log_id"] for item in items}) == 5
+    assert all("actor" not in item and "detail" not in item for item in items)
+    for other in ({"source": "system"}, {"minutes": 15}, {"q": ""}, {"min_level": "INFO"},
+                  {"page_size": 3}, {"cursor": first_cursor + "x"}):
+        result = await client.get(LOGS, params={**base, "cursor": first_cursor, **other})
+        assert result.status_code == 422 and result.json()["code"] == "CURSOR_TAMPERED"
+    assert (await client.get(LOGS, params={**base, "cursor": first_cursor},
+                             headers={"X-Transport-Admin-Actor": "different"})).status_code == 422
+
+    async def search(**filters):
+        response = await client.get(LOGS, params={"q": rid, **filters})
+        assert response.status_code == 200
+        return response.json()["data"]["items"]
+
+    assert len(await search(minutes=15)) == 5
+    assert len(await search(minutes=1440)) == 6
+    assert [item["level"] for item in await search(min_level="ERROR")] == ["CRITICAL", "ERROR"]
+    assert len(await search(source="system")) == 3
+    assert len(await search(source="request", min_level="ERROR")) == 1
+    assert len(await search(source="audit")) == 1
+    assert await search(source="audit", min_level="WARNING") == []
+    assert [row["source"] for row in await search(q="JOB-" + rid)] == ["run"]
+    assert any(row["log_id"] == "s_" + rid for row in await search(q="test%_문자"))
+
+
+@needs_pg
+async def test_timeline_refs_redaction_missing_and_partial(api, monkeypatch):
+    client, engine, actor = api
+    rid = str(uuid4())
+    await seed(engine, actor, rid, datetime.now(UTC))
+    empty = await client.get(TIMELINE + str(uuid4()))
+    assert empty.status_code == 200 and empty.json()["data"]["items"] == []
+    assert "http" not in empty.json()["data"]
+    response = await client.get(TIMELINE + rid)
+    assert response.status_code == 200 and "hidden-" not in response.text
+    data = response.json()["data"]
+    assert data["request_id"] == rid
+    assert data["http"] == {"method": "GET", "route": "/safe", "status": 503, "duration_ms": 7}
+    assert [r["ref"] for r in data["items"] if r["kind"] == "request"] == [rid]
+    assert [r["kind"] for r in data["items"]].count("action") == 1
+    assert {r["kind"] for r in data["items"]} == {"request", "log", "action", "call"}
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_request_log (request_log_id, request_id, at, method, route, status, duration_ms)
+            VALUES (:id, :rid, now(), 'GET', '/another', 200, 2)
+        """), {"id": "second_" + rid, "rid": rid})
+    assert "http" not in (await client.get(TIMELINE + rid)).json()["data"]
+    read = OpsReads.rows
+
+    async def missing_requests(self, sql, params):
+        if "ops_console.ops_request_log" in sql:
+            raise SQLAlchemyError("hidden-storage-error")
+        return await read(self, sql, params)
+
+    monkeypatch.setattr(OpsReads, "rows", missing_requests)
+    for path in (TIMELINE + rid, LOGS + "?q=" + rid + "&page_size=1"):
+        result = await client.get(path)
+        assert result.status_code == 200 and "hidden-" not in result.text
+        payload = result.json()
+        assert payload["data"]["items"] and "http" not in payload["data"]
+        assert "next_cursor" not in payload["meta"].get("page", {})
+        assert any(s["status"] == "unavailable" for s in payload["meta"]["sources"])
+
+
+@needs_pg
+async def test_timeline_200_and_201(api):
+    client, engine, _ = api
+    rid = str(uuid4())
+    for count in (200, 201):
+        async with engine.begin() as conn:
+            await conn.execute(text("""
+                INSERT INTO ops_console.ops_log (log_id, at, level, logger, message, request_id)
+                SELECT :rid || n::text, now(), 'INFO', 'test', 'row', :rid
+                FROM generate_series(CAST(:first AS integer), CAST(:last AS integer)) AS n
+            """), {"rid": rid, "first": 1 if count == 200 else 201, "last": count})
+        response = (await client.get(TIMELINE + rid)).json()
+        assert len(response["data"]["items"]) == 200
+        source = response["meta"]["sources"][0]
+        if count == 200:
+            assert source["status"] == "ok"
+        else:
+            assert source["status"] == "stale" and source["reason"] == "TIMELINE_TRUNCATED"
