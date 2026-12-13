@@ -24,6 +24,10 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 PERIODS = (15, 60, 1440)
 _KIND = "transport.stored.logs.v1"
 _ORDER = "at DESC, source DESC, log_id DESC"
+_AFTER = "(at, source, log_id) < (:after_at, :after_source, :after_id)"
+_SEARCH_FIELDS = ("message", "logger", "event", "request_id", "run_id")
+_SEARCH_LIMIT = 10_000
+_READ_SECONDS = 25
 _DB_ERRORS = (SQLAlchemyError, asyncpg.PostgresError, OSError)
 
 # 원본 본문, detail, client, actor, 감사 사유, 외부 호출 URL은 조회하지 않는다.
@@ -71,11 +75,11 @@ _TIMELINE = {
 
 def _display(value: str) -> str:
     # 저장 시점 이후 바뀐 가림 규칙도 적용한다. URL 쿼리에서 위치·검색어가 새지 않게 한다.
-    return scrub(redact_text(re.sub(r"(/[^\s?]*)\?[^\s]+", r"\1?[REDACTED]", value)))
+    return scrub(redact_text(re.sub(r"(?<!\S)([^\s/?]*/[^\s?]*)\?\S+", r"\1?[REDACTED]", value)))
 
 
 async def _combined(reads: OpsReads, branches: dict[str, str], order: str, params: dict[str, Any],
-                    app: str) -> tuple[list[dict[str, Any]], list[OpsSourceStatus]]:
+                    app: str, deadline: float) -> tuple[list[dict[str, Any]], list[OpsSourceStatus]]:
     """정상 경로는 한 문장이다. 한 표가 불가하면 나머지 표만 같은 조건으로 다시 읽는다."""
     def query(parts: list[str]) -> str:
         union = " UNION ALL ".join(f"({sql} ORDER BY {order} LIMIT :take)" for sql in parts)
@@ -84,7 +88,7 @@ async def _combined(reads: OpsReads, branches: dict[str, str], order: str, param
     failed = []
     try:
         # BFF의 30초 제한 전에 오류 응답을 보낸다. 클라이언트의 취소는 그대로 전달한다.
-        async with asyncio.timeout(25):
+        async with asyncio.timeout_at(deadline):
             try:
                 rows = await reads.rows(query(list(branches.values())), params)
             except _DB_ERRORS:
@@ -128,8 +132,8 @@ async def stored_logs(
         "actor": actor, "levels": list(LEVELS[LEVELS.index(min_level or "DEBUG"):]), "take": page_size + 1,
     }
     if cursor is not None:
-        key = reads.decode(cursor, kind=_KIND, fingerprint=fp)
         try:
+            key = reads.decode(cursor, kind=_KIND, fingerprint=fp)
             if not isinstance(key, list) or len(key) not in (1, 4):
                 raise ValueError
             anchor = datetime.fromisoformat(key[0])
@@ -141,12 +145,13 @@ async def stored_logs(
                         or key[2] not in ("system", "run", "request", "audit") or not isinstance(key[3], str)):
                     raise ValueError
                 params.update(after_at=at, after_source=key[2], after_id=key[3])
-                conditions.append("(at, source, log_id) < (:after_at, :after_source, :after_id)")
-        except (ValueError, TypeError, OverflowError) as exc:
+                conditions.append(_AFTER)
+        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
             raise OpsError(422, "CURSOR_TAMPERED") from exc
     params.update(start_at=anchor - timedelta(minutes=minutes), anchor=anchor)
     if term:
-        conditions.append("strpos(lower(concat_ws(' ', message, logger, event, request_id, run_id)), lower(:term)) > 0")
+        fields = ", ".join(_SEARCH_FIELDS)
+        conditions.append(f"strpos(lower(concat_ws(' ', {fields})), lower(:term)) > 0")
         params["term"] = term
 
     branches = {}
@@ -159,30 +164,53 @@ async def stored_logs(
     if source != "all":
         conditions.append("source = :wanted")
         params["wanted"] = source
-    # 검색·수준·커서 모두 원천별 LIMIT보다 먼저 적용한다.
-    where = " AND ".join(conditions)
-    rows, sources = await _combined(
-        reads, {k: f"SELECT * FROM ({sql}) AS records WHERE {where}" for k, sql in branches.items()},
-        _ORDER, params, app,
-    )
+    # DB에서 검색·수준·커서를 원천별 LIMIT보다 먼저 적용한다. 저장 후 강화된
+    # 가림 규칙에 걸린 값만 일치한다면 응답·다음 페이지 유무로 그 존재를 알리지 않는다.
     items = []
-    for row in rows[:page_size]:
-        for field in ("message", "logger", "event", "run_id"):
-            if row[field] is not None:
-                row[field] = _display(row[field])
-        if not is_valid_request_id(row["request_id"]):
-            row["request_id"] = None
-        items.append(OpsLogRecord(app=app, **row))
+    scanned = 0
+    deadline = asyncio.get_running_loop().time() + _READ_SECONDS
+    while True:
+        where = " AND ".join(conditions)
+        rows, sources = await _combined(
+            reads, {k: f"SELECT * FROM ({sql}) AS records WHERE {where}" for k, sql in branches.items()},
+            _ORDER, params, app, deadline,
+        )
+        for row in rows:
+            for field in ("message", "logger", "event", "run_id"):
+                if row[field] is not None:
+                    row[field] = _display(row[field])
+            if not is_valid_request_id(row["request_id"]):
+                row["request_id"] = None
+            if term:
+                visible = " ".join(row[k] for k in _SEARCH_FIELDS if row[k] is not None)
+                if term.casefold() not in visible.casefold():
+                    continue
+            items.append(OpsLogRecord(app=app, **row))
+            if len(items) > page_size:
+                break
+        if len(items) > page_size or len(rows) < params["take"] or any(s.status != "ok" for s in sources):
+            break
+        # 가려진 검색 일치 행 때문에 페이지가 덜 찬 경우에만 검사 범위를 늘린다.
+        scanned += len(rows)
+        if scanned >= _SEARCH_LIMIT:
+            sources[0] = OpsSourceStatus(name=app, checked_at=datetime.now(UTC), status="stale",
+                                         reason="LOG_SEARCH_TRUNCATED")
+            break
+        last = rows[-1]
+        if _AFTER not in conditions:
+            conditions.append(_AFTER)
+        params.update(after_at=last["at"], after_source=last["source"], after_id=last["log_id"],
+                      take=min(200, _SEARCH_LIMIT - scanned))
     first = [anchor.isoformat()]
     first_cursor = reads.cursor.encode(kind=_KIND, fingerprint=fp, key=first)
     next_cursor = None
     # 원천이 빠진 채로 경계를 전진시키면 복구 후 그 구간을 영영 건너뛴다.
-    if len(rows) > page_size and all(s.status == "ok" for s in sources):
-        last = rows[page_size - 1]
+    if len(items) > page_size and all(s.status == "ok" for s in sources):
+        boundary = items[page_size - 1]
         next_cursor = reads.cursor.encode(kind=_KIND, fingerprint=fp, key=[
-            *first, last["at"].astimezone(UTC).isoformat(), last["source"], last["log_id"],
+            *first, boundary.at.astimezone(UTC).isoformat(), boundary.source, boundary.log_id,
         ])
-    return ConsoleLogs(items=items, first_cursor=first_cursor), OpsPageMeta(
+    return ConsoleLogs(items=items[:page_size], first_cursor=first_cursor), OpsPageMeta(
         page_size=page_size, next_cursor=next_cursor,
     ), anchor, sources
 
@@ -191,6 +219,7 @@ async def stored_timeline(reads: OpsReads, *, app: str, actor: str, request_id: 
                           ) -> tuple[OpsTimeline, list[OpsSourceStatus]]:
     rows, sources = await _combined(
         reads, _TIMELINE, "at, kind, ref", {"rid": request_id, "actor": actor, "take": 201}, app,
+        asyncio.get_running_loop().time() + _READ_SECONDS,
     )
     if len(rows) > 200:
         sources[0] = OpsSourceStatus(name=app, checked_at=datetime.now(UTC), status="stale",

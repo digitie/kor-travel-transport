@@ -146,6 +146,13 @@ async def test_stored_logs_paging_search_and_actor_boundary(api):
     rid = str(uuid4())
     at = datetime.now(UTC) - timedelta(seconds=3)
     await seed(engine, actor, rid, at)
+    # 기존 실시간 목록은 단일 원천과 원장 재개 위치를 그대로 유지한다.
+    old = (await client.get("/v1/ops/logs", params={"request_id": rid})).json()
+    assert len(old["data"]["items"]) == 3 and old["meta"]["ledger_id"]
+    assert (await client.get("/v1/ops/logs?source=all")).status_code == 422
+    initial = (await client.get(LOGS)).json()
+    assert initial["meta"]["page"]["page_size"] == 9
+    assert len(initial["data"]["items"]) <= 9 and initial["data"]["first_cursor"]
     base = {"q": rid.upper(), "page_size": 2}
     first = await client.get(LOGS, params=base)
     assert first.status_code == 200
@@ -186,6 +193,10 @@ async def test_stored_logs_paging_search_and_actor_boundary(api):
         assert response.status_code == 200
         return response.json()["data"]["items"]
 
+    assert await search(q="hidden-value") == []
+    assert await search(q="' OR 1=1 --") == []
+    assert await search(q="hidden-detail") == []
+    assert await search(q="hidden-reason") == []
     assert len(await search(minutes=15)) == 5
     assert len(await search(minutes=1440)) == 6
     assert [item["level"] for item in await search(min_level="ERROR")] == ["CRITICAL", "ERROR"]
@@ -254,3 +265,40 @@ async def test_timeline_200_and_201(api):
             assert source["status"] == "ok"
         else:
             assert source["status"] == "stale" and source["reason"] == "TIMELINE_TRUNCATED"
+
+
+@needs_pg
+async def test_masked_search_does_not_displace_displayed_hits(api):
+    client, engine, _ = api
+    needle = uuid4().hex
+    at = datetime.now(UTC) - timedelta(seconds=3)
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (log_id, at, level, logger, message)
+            VALUES (:id, :at, 'INFO', 'lookup', :message)
+        """), [{"id": needle + str(i), "at": at - timedelta(microseconds=i),
+                "message": ("Bearer " if i in (0, 1, 3) else "job ") + needle}
+               for i in range(5)])
+    params = {"q": needle, "page_size": 1}
+    first = (await client.get(LOGS, params=params)).json()
+    assert [item["log_id"] for item in first["data"]["items"]] == [needle + "2"]
+    cursor = first["meta"]["page"]["next_cursor"]
+    last = (await client.get(LOGS, params={**params, "cursor": cursor})).json()
+    assert [item["log_id"] for item in last["data"]["items"]] == [needle + "4"]
+    assert "next_cursor" not in last["meta"]["page"]
+
+
+@needs_pg
+async def test_search_limit_is_partial_not_an_exact_count(api, monkeypatch):
+    client, engine, _ = api
+    monkeypatch.setattr("app.core.ops_log_console._SEARCH_LIMIT", 2)
+    needle = uuid4().hex
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (log_id, at, level, logger, message)
+            VALUES (:id, now(), 'INFO', 'lookup', :message)
+        """), [{"id": needle + str(i), "message": "Bearer " + needle} for i in range(3)])
+    result = (await client.get(LOGS, params={"q": needle, "page_size": 1})).json()
+    assert not result["data"]["items"]
+    assert result["meta"]["sources"][0]["reason"] == "LOG_SEARCH_TRUNCATED"
+    assert result["meta"]["page"] == {"page_size": 1}
