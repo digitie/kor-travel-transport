@@ -280,7 +280,8 @@ def test_failed_archive_is_refetched_but_storage_only_resume_reuses_it(tmp_path,
             if previous_failure and path == cached.local_path:
                 raise ValueError("cached archive still contains the broken schema")
             return [SimpleNamespace(record_id="001", layer=layer,
-                attributes={"strpnt_nm": "목포", "dstntn_nm": "제주"})]
+                attributes={"strpnt_nm": "목포", "dstntn_nm": "제주", "prtcl_nm": None,
+                    "psnr_rute_nm": None, "psnr_rute_sctn_nm": None})]
     monkeypatch.setattr(module, "LocalArchiveStore", Store)
     monkeypatch.setattr(module, "VadaHubFileClient", Client)
 
@@ -345,7 +346,8 @@ def test_due_refresh_downloads_a_fresh_archive_but_a_failed_retry_reuses_it(tmp_
             downloads.append(destination)
             return SimpleNamespace(local_path=destination, collected_at=now, source_url=cached.source_url, sha256="a" * 64)
         async def load_file(self, path, **options):
-            return [SimpleNamespace(record_id="001", layer=layer, attributes={"strpnt_nm": "목포", "dstntn_nm": "제주"})]
+            return [SimpleNamespace(record_id="001", layer=layer, attributes={"strpnt_nm": "목포", "dstntn_nm": "제주", "prtcl_nm": None,
+                    "psnr_rute_nm": None, "psnr_rute_sctn_nm": None})]
     monkeypatch.setattr(module, "LocalArchiveStore", Store)
     monkeypatch.setattr(module, "VadaHubFileClient", Client)
 
