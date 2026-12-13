@@ -1,6 +1,7 @@
 export type MetroDeparture = { train_number: string | null; departure_time: string | null; arrival_time: string | null; origin_name: string | null; destination_name: string | null };
-export type MetroTimetable = { place_id: number | null; code_id?: number | null; station_name: string; line_name: string | null; status: "stored" | "unlinked" | "not_collected" | "day_unresolved"; collected_at: string | null; stale: boolean; collection_status?: "pending" | "stored" | "no_data" | "error" | null; last_attempt_at?: string | null; source_name?: string | null; time_precision?: "minute" | null; items: MetroDeparture[] };
+export type MetroTimetable = { place_id: number | null; code_id?: number | null; station_name: string; line_name: string | null; status: "stored" | "unlinked" | "not_collected" | "day_unresolved"; collected_at: string | null; stale: boolean; day_fallback?: "saturday_uses_holiday" | null; collection_status?: "pending" | "stored" | "no_data" | "error" | null; last_attempt_at?: string | null; source_name?: string | null; time_precision?: "minute" | null; items: MetroDeparture[] };
 export type MetroTimetableResponse = { generated_at: string; day_code: "7" | "8" | "9" | null; basis: "calendar" | "selected_period" | "calendar_unavailable" | "overnight_unresolved"; items: MetroTimetable[] };
+export const holidayNotice = "토요일 자료가 없어 휴일 시간표를 참고용으로 표시합니다. 실제 운행 시각은 다를 수 있습니다.";
 export const dayNames = { "7": "토요일", "8": "평일", "9": "휴일" };
 export function clockSeconds(value: string | null) {
   if (!value) return null;

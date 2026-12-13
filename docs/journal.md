@@ -309,22 +309,19 @@ seq scan 1,363블록(콜드 169 ms)을 고른다 — 세대 1개뿐이라 맞는
   `test_health_cpu_contract`의 common `build_bytecode.py` digest를 dev5 값으로 갱신했다.
 - admin 실패 진단의 단계 이름에서 `weather_short_forecast_retention`(weather #345가 job을 제거)을 지웠다.
 
-## 2026-12-12 — 토요일 KRIC 시간표가 없는 역은 휴일 시간표(SRCH-058, `claude/mc-rail-saturday-holiday-fallback`)
+## 2026-12-13 — 토요일 KRIC 시간표 누락 시 휴일표 참고(SRCH-058, #384)
 
-**원인**(odroid 읽기 전용, PinVi live E2E SRCH-058 — 2026-12-12 토요일 15:20 KST): `kric_timetable_attempts` 기준 KRIC 토요일(7)
-`no_data` 860·`stored` 133·`pending` 1(평일 8: stored 963·no_data 31, 휴일 9: stored 919·no_data 75). 토요일 stored는 광주·대구·
-우이신설·인천공항 자기부상·부산(humetro) 등뿐이고 서울교통공사·코레일·공항철도·GTX-A 등은 전부 `no_data`다 — 이 운영기관들은
-토요일을 휴일 시간표로 운행해 KRIC에 토요일 표를 두지 않는다. 서울역 5개 노선(공항철도·1호선·4호선·GTX-A·경의중앙)은 7: no_data,
-8·9: stored였고 `stored_rail_timetables(day_code='7')`이 모두 `not_collected`를 내 PinVi가 "아직 수집하지 않았습니다"를 보였다.
+12월 12일 PinVi 점검에서 서울역 5개 노선(공항철도·1호선·4호선·GTX-A·경의중앙)이 모두 미수집으로 보였다.
+당시 KRIC 토요일 수집 기록은 `no_data` 860역, `stored` 133역, `pending` 1역이다. 서울역 5개 노선은 토요일 자료가 없고
+평일·휴일 저장본이 있었다. 이 수치로 토요일과 휴일 시각이 같다고 단정할 수 없다.
 
-**변경**: 운행 요일이 토요일이고 그 역의 토요일 저장본이 없으며 토요일 시도 결과가 `no_data`(제공기관이 빈 성공으로 답함)이고 휴일
-저장본이 있으면 휴일 저장본·시도를 쓴다. 항목에 `served_day_code`(실제로 보여 주는 요일)와 `day_fallback="saturday_uses_holiday"`를
-더했다(공개 `RailDepartureSummary`/`RailTimetableItem`, service export `RailStationTimetableExport` — 가산). 응답 `day_code`는 여전히
-달력의 요일(7)이다. 미시도·pending·error는 대신하지 않는다(종전처럼 not_collected). 토요일 저장본이 있으면 토요일이 이긴다.
-SQL 수는 같다 — 토요일이면 저장본·시도 질의가 `day_code IN ('7','9')`로 두 요일을 함께 읽는다.
-
-**위험**: 토요일 시간표가 휴일과 실제로 다른데 KRIC에만 없는 운영기관이 있으면 휴일 시각이 보인다. 응답이 대체를 표시하므로 소비자가
-"휴일 시간표" 안내를 붙일 수 있다(PinVi 표시는 후속).
+- 달력상 토요일에 한해 같은 역의 KRIC 토요일 저장본이 없고 시도가 `no_data`이면 비어 있지 않은 KRIC 휴일표를 제공한다.
+  기존 저장본·시도 쿼리에서 두 요일을 함께 읽는다. 요일을 직접 지정한 요청에는 해당 요일만 제공한다.
+- [시간표 계약](architecture/kric-timetable.md)에 따라 공개 상세·요약 및 service export에 실제 저장본 요일과 대체 사유를 추가했다.
+  관리 화면 두 곳에 참고용임을 표시하고 API와 화면에서 대체표로 다음 열차를 계산하지 않는다.
+- WSL SQLite 89건 통과(PostgreSQL 전용 1건 제외), Docker PostgreSQL 18에서 90건 통과, 관리 화면 Vitest 813건 통과.
+  Alembic·OpenAPI·관리 화면 타입 검사와 변경 파일 린트도 통과했다.
+- 운영 조회·배포는 진행하지 않았다. PinVi 안내와 배포 후 확인은 [RAIL-SATURDAY-HOLIDAY-VERIFY](tasks.md)에 남겼다.
 
 ## 2026-12-11 — 주차 분석 사전집계를 누적 집계로(0062, `claude/parking-analytics-incremental`)
 

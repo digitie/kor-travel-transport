@@ -30,7 +30,7 @@ from app.services.export_price_history import _response, history_statement_deadl
 from app.services.general_rail_reference import KRIC_GENERAL_SCOPE, KRIC_GENERAL_SOURCE
 from app.services.kric_collection import aware
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
-from app.services.rail_timetable import CALENDAR_MAX_AGE, _clock_key, stored_rail_timetables, upcoming_clock
+from app.services.rail_timetable import CALENDAR_MAX_AGE, _clock_key, can_show_next, stored_rail_timetables, upcoming_clock
 
 #: 이 경로 transaction의 문장별 서버 상한(밀리초). 역 1곳의 유니크 인덱스 조회와 저장 시간표 1행이다.
 RAIL_STATEMENT_TIMEOUT_MS = 5_000
@@ -96,8 +96,7 @@ def build_rail_page(
     identity_key: str, service_date: date, response: RailTimetableResponse, direction: str | None,
 ) -> RailStationTimetableExport:
     item = response.items[0]
-    available = (response.basis == "calendar" and item.status == "stored" and not item.stale
-                 and item.collection_status in (None, "stored"))
+    available = can_show_next(response.basis, item)
     groups = _groups(item, to_seoul(response.generated_at).strftime("%H%M%S") if available else None)
     if direction is not None:
         groups = [group for group in groups if group.destination_name == direction]
@@ -140,7 +139,7 @@ async def read_station_timetable(
     else:
         calendar = await session.get(RailServiceDay, day)
         if calendar is not None and now - aware(calendar.verified_at) <= CALENDAR_MAX_AGE:
-            response = await stored_rail_timetables(session, [place], calendar.day_code)
+            response = await stored_rail_timetables(session, [place], calendar.day_code, from_calendar=True)
         else:
             # 그 날짜의 운행 요일을 정하지 못했다. 다른 요일 시간표를 추정해 내지 않는다.
             response = RailTimetableResponse(generated_at=now, day_code=None, basis="calendar_unavailable", items=[

@@ -12,10 +12,28 @@ from app.services.kric_collection import aware
 
 #: 공휴일 달력(`rail_service_days`)의 운행 요일을 믿는 확인 나이 상한. 넘으면 날짜로 요일을 정하지 않는다.
 CALENDAR_MAX_AGE = timedelta(hours=48)
-#: KRIC 운행 요일 코드 — 토요일. 제공기관이 토요일 시간표를 따로 두지 않으면 빈 성공(`no_data`)이다.
 SATURDAY_DAY = "7"
-#: 토요일 시간표가 없다고 확인된 역에 대신 보여 주는 휴일 시간표 코드(2026-12-12 운영 실측: 토요일 no_data 860역).
-SATURDAY_FALLBACK_DAY = "9"
+HOLIDAY_DAY = "9"
+
+
+def _holiday_reference(
+    saturday_attempt: KricTimetableAttempt | None,
+    holiday: KricTimetableSnapshot | None,
+    holiday_attempt: KricTimetableAttempt | None,
+) -> bool:
+    """KRIC 빈 응답에만 같은 역의 KRIC 휴일표를 참고용으로 허용한다. 부산교통공사는 별도 원천이다."""
+    return (
+        saturday_attempt is not None and saturday_attempt.provider == "kric" and saturday_attempt.outcome == "no_data"
+        and holiday is not None and bool(holiday.items_json)
+        and (holiday_attempt is None or holiday_attempt.provider == "kric")
+        and not any(row.get("provider_operation") == "humetro/stationtime" for row in holiday.items_json)
+    )
+
+
+def can_show_next(basis: str, item: RailTimetableItem) -> bool:
+    # 토요일 자료가 없다는 응답만으로 실제 토요일 운행 시각이 휴일과 같다고 볼 수 없다.
+    return (basis == "calendar" and item.status == "stored" and item.day_fallback is None
+            and not item.stale and item.collection_status in (None, "stored"))
 
 
 def _clock_key(value):
@@ -37,7 +55,11 @@ def upcoming_clock(value, current_clock: str) -> str | None:
     return None
 
 
-async def stored_rail_timetables(session: AsyncSession, places: list[RailStationReference], day_code: str | None, *, summary_only: bool = False, station_codes: list[KricStationCode] | None = None) -> RailTimetableResponse:
+async def stored_rail_timetables(
+    session: AsyncSession, places: list[RailStationReference], day_code: str | None, *,
+    summary_only: bool = False, station_codes: list[KricStationCode] | None = None,
+    from_calendar: bool = False,
+) -> RailTimetableResponse:
     now = now_utc()
     local = to_seoul(now)
     basis = "selected_period"
@@ -52,6 +74,7 @@ async def stored_rail_timetables(session: AsyncSession, places: list[RailStation
             else:
                 basis = "calendar"
                 day_code = calendar.day_code
+                from_calendar = True
     active = KricStationCode.active.is_(True)
     line_key = tuple_(KricStationCode.operator_code, KricStationCode.line_code)
     if station_codes is None:
@@ -81,8 +104,9 @@ async def stored_rail_timetables(session: AsyncSession, places: list[RailStation
     if station_codes is not None:
         targets = [(None, code, code.station_name, code.line_name) for code in station_codes]
     station_ids = [code.id for _, code, _, _ in targets if code is not None]
-    # 토요일(7)이면 휴일(9) 행도 같은 질의로 읽는다 — 대체에 쓸지는 역마다 아래에서 정한다(고정 SQL 수 유지).
-    read_days = (day_code, SATURDAY_FALLBACK_DAY) if day_code == SATURDAY_DAY else (day_code,)
+    # 오늘과 달력으로 확인한 미래 날짜만 대체한다. 직접 고른 요일은 그 요일의 저장본만 조회한다.
+    allow_fallback = from_calendar and day_code == SATURDAY_DAY
+    read_days = (SATURDAY_DAY, HOLIDAY_DAY) if allow_fallback else (day_code,)
     snapshot_rows = {(row.station_id, row.day_code): row for row in (await session.scalars(select(KricTimetableSnapshot).where(
         KricTimetableSnapshot.station_id.in_(station_ids), KricTimetableSnapshot.day_code.in_(read_days),
     ))).all()} if station_ids and day_code is not None else {}
@@ -91,25 +115,22 @@ async def stored_rail_timetables(session: AsyncSession, places: list[RailStation
     ))).all()} if station_ids and day_code is not None else {}
     result = []
     for place_id, code, station_name, line_name in targets:
-        served_day = day_code
-        if code is not None and day_code == SATURDAY_DAY and (code.id, SATURDAY_DAY) not in snapshot_rows:
-            saturday_attempt = attempt_rows.get((code.id, SATURDAY_DAY))
-            # 제공기관이 토요일 시간표가 없다고 답한(빈 성공) 역만 휴일 시간표로 대신한다. 미시도·실패는 대신하지 않는다.
-            if (saturday_attempt is not None and saturday_attempt.outcome == "no_data"
-                    and (code.id, SATURDAY_FALLBACK_DAY) in snapshot_rows):
-                served_day = SATURDAY_FALLBACK_DAY
-        snapshot = snapshot_rows.get((code.id, served_day)) if code else None
+        snapshot = snapshot_rows.get((code.id, day_code)) if code else None
+        attempt = attempt_rows.get((code.id, day_code)) if code else None
+        if allow_fallback and code is not None and snapshot is None:
+            holiday = snapshot_rows.get((code.id, HOLIDAY_DAY))
+            holiday_attempt = attempt_rows.get((code.id, HOLIDAY_DAY))
+            if _holiday_reference(attempt, holiday, holiday_attempt):
+                snapshot, attempt = holiday, holiday_attempt
         item = RailTimetableItem(place_id=place_id, code_id=code.id if code else None, station_name=station_name,
             line_name=line_name, status="unlinked" if not code else "day_unresolved" if day_code is None else "stored" if snapshot else "not_collected")
-        if code is not None and day_code is not None:
-            item.served_day_code = served_day
-            if served_day != day_code:
-                item.day_fallback = "saturday_uses_holiday"
-        attempt = attempt_rows.get((code.id, served_day)) if code else None
         if attempt:
             item.collection_status = attempt.outcome
             item.last_attempt_at = aware(attempt.attempted_at)
         if snapshot and code:
+            item.served_day_code = snapshot.day_code
+            if snapshot.day_code != day_code:
+                item.day_fallback = "saturday_uses_holiday"
             item.collected_at = aware(snapshot.collected_at)
             item.stale = now - item.collected_at > timedelta(hours=24)
             item.departure_count = len(snapshot.items_json)
@@ -123,7 +144,7 @@ async def stored_rail_timetables(session: AsyncSession, places: list[RailStation
                     destination_name=names.get((code.operator_code, code.line_code, row.get("terminal_station_code"))) or (row.get("destination_name") if humetro else None))
             if not summary_only:
                 item.items = sorted((departure(row) for row in snapshot.items_json), key=lambda row: row.departure_time or "999999")
-            if basis == "calendar" and not item.stale and (not attempt or attempt.outcome == "stored"):
+            if can_show_next(basis, item):
                 current_clock = local.strftime("%H%M%S")
                 upcoming = sorted((row for row in snapshot.items_json
                     if upcoming_clock(row.get("departure_time"), current_clock) is not None),

@@ -6,7 +6,7 @@ import { RefreshCw } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@kor-travel/ui/select";
 import { Button } from "@kor-travel/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
-import { clockSeconds, dayNames, metroDestinationGroups, type MetroTimetable, type MetroTimetableResponse } from "@/lib/metro-timetable";
+import { clockSeconds, dayNames, holidayNotice, metroDestinationGroups, type MetroTimetable, type MetroTimetableResponse } from "@/lib/metro-timetable";
 
 type SummaryProps = {
   station: Place; data?: MetroTimetableResponse; loading?: boolean; failed?: boolean; refresh: () => void;
@@ -21,7 +21,7 @@ export function MetroStationSummary({ station, data, loading = false, failed = f
   const local = data ? new Date(Date.parse(data.generated_at) + 9 * 3600000) : null;
   const seconds = local && Number.isFinite(local.getTime()) ? local.getUTCHours() * 3600 + local.getUTCMinutes() * 60 + local.getUTCSeconds() : 0;
   // 새로고침 중에는 같은 역·운행 기준의 마지막 결과를 그대로 보여 준다(카드가 깜빡이지 않는다). 실패 뒤에는 예정 분을 숨긴다.
-  const canShowNext = !failed && data?.basis === "calendar" && !table?.stale && (!table?.collection_status || table.collection_status === "stored");
+  const canShowNext = !failed && data?.basis === "calendar" && !table?.day_fallback && !table?.stale && (!table?.collection_status || table.collection_status === "stored");
   return <section className="metro-station-sheet" aria-label={station.name + " 역 정보"} aria-busy={loading}>
     <header className="metro-station-heading"><span>{station.line_names.join(" · ")}</span><strong>{station.name}</strong><small>{station.subtitle}</small></header>
     <div className="metro-station-toolbar"><span className="metro-mode">예정 시간표</span><small>실시간 도착 정보가 아닙니다.</small><Button type="button" className="inline-link" disabled={loading} aria-label="역 시간표 새로고침" onClick={refresh}><RefreshCw aria-hidden="true" /></Button></div>
@@ -44,6 +44,7 @@ function MetroNotices({ loading, failed, data, table }: Pick<SummaryProps, "load
   return <>
     <MetroRequestNotice loading={loading} failed={failed} hasData={Boolean(data)} />
     {data?.basis === "calendar_unavailable" ? <p className="quiet">공휴일 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : data?.basis === "overnight_unresolved" ? <p className="quiet">새벽 운행일은 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : null}
+    {table?.day_fallback ? <p className="quiet">{holidayNotice}</p> : null}
     {table?.stale ? <p className="quiet">24시간이 지난 저장본입니다. 이후 예정은 표시하지 않습니다.</p> : null}
     <MetroCollectionNotice table={table} />
     {table && table.status !== "stored" ? <p className="quiet">{table.status === "day_unresolved" ? "선택한 운행 기준을 확인해 주세요." : "저장 시간표가 아직 없습니다. 운행이 없다는 뜻은 아닙니다."}</p> : null}

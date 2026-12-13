@@ -44,10 +44,6 @@ RustFS에 checksum과 함께 보관한다. `/rail/mapping`은 로그인 관리�
   commit이 lock을 해제하지 않아야 한다.
 - 한 배치의 호출 수와 간격을 제한하고 오래된/미수집 역·요일을 먼저 보충한다.
 - 평일·토요일·휴일은 각각 `8`·`7`·`9`로 별도 저장한다. 미수집·빈 성공·실패를 구분한다.
-- 조회 때 토요일(`7`) 저장본이 없고 그 역의 토요일 시도가 `no_data`(제공기관 빈 성공)이면 휴일(`9`) 저장본을 대신 낸다.
-  항목의 `served_day_code`가 실제 요일, `day_fallback="saturday_uses_holiday"`가 그 이유다. 2026-12-12 운영 실측에서 토요일
-  stored는 133역뿐이고 서울교통공사·코레일·공항철도·GTX-A 등 860역은 `no_data`였다(토요일을 휴일 시간표로 운행). 미시도·실패·
-  pending은 대신하지 않는다.
 - 공개 조회와 지도 이동은 저장 데이터만 읽으며 KRIC 요청을 발생시키지 않는다.
 - 기존 스냅샷은 새 응답을 검증한 뒤 교체한다. 실패 시 마지막 정상 저장본을 유지한다.
 - 원시 예외 문자열에는 인증 URL이 포함될 수 있으므로 운영 기록에는 예외 유형만 남긴다.
@@ -75,8 +71,22 @@ KASI로 검증한 오늘부터 32일의 운행일 구분을 `rail_service_days`�
 
 `GET /v1/transport/rail/timetables?place_ids=1,2`는 저장 장소 ID 1~5개를 받는다.
 `day_code=7|8|9`를 명시하면 해당 유형의 계획 시간표만 반환하고 다음 열차를 추정하지
-않는다. 오늘 조회도 달력/시간표가 48시간 이내이고 한국 시각 05~23시인 경우에만
+않는다. 오늘 조회는 달력 확인 후 48시간 이내, 시간표 저장 후 24시간 이내이며 한국 시각 05~23시인 경우에만
 다음 예정 시각을 계산한다. 자정 연장 운행과 실시간 지연은 미지원이다.
+
+### 토요일의 휴일 시간표 참고
+
+오늘 또는 service export의 미래 날짜를 달력에서 토요일(`7`)로 확인했을 때만 역별로 다음 규칙을 적용한다.
+
+- 토요일 저장본이 있으면 마지막 수집 결과와 관계없이 그 저장본을 우선한다.
+- 토요일 저장본이 없고 같은 역의 KRIC 토요일 시도가 `no_data`이며 휴일(`9`) 저장본에 열차가 있을 때만 휴일표를 제공한다.
+  미시도·`pending`·`error`나 부산교통공사(`humetro`) 자료는 대체 대상에서 제외한다.
+- 응답 `day_code`는 달력의 `7`을 유지한다. `served_day_code`는 실제 저장본 요일이며 저장본을 제공하지 않으면 null이다.
+  대체 시 `served_day_code=9`, `day_fallback="saturday_uses_holiday"`이며 저장 시각·노후 여부·수집 상태는 휴일 자료를 따른다.
+- [KRIC 요일 코드](https://openapi.kric.go.kr/rips/M_01_02/detail.do?id=162&lcd=A&operation=subwayTimetable&service=trainUseInfo&sort=serviceType&sortOrder=DESC)와
+  [서울교통공사 운행시각표](https://data.seoul.go.kr/dataList/OA-22522/L/1/datasetView.do)는 토요일과 휴일을 구분한다.
+  빈 응답만으로 실제 운행 시각이 같다고 판단할 수 없다. 대체표는 참고용으로 표시하고 공개 상세·요약과 service export에서
+  다음 열차를 계산하지 않는다(`next_departures_available=false`).
 
 현재 이 문서는 구현 계약이다. DB·Dagster·조회·UI·운영 검증의 실제 완료 상태는
 `docs/resume.md`와 해당 PR의 검증 기록으로 판단한다.
