@@ -182,12 +182,14 @@ class Settings(BaseSettings):
     ops_request_log_sample_rate: float = Field(default=0.1, ge=0, le=1)
     #: 보존 삭제 주기(초). 0이면 끈다.
     ops_purge_interval_seconds: int = Field(default=3600, ge=0, le=86_400)
-    # 운영 콘솔 실시간 채널·Dagster 브리지(PR②, `app/core/ops_live.py`·`app/core/ops_bridge.py`). `KT_OPS_*` 다섯 이름은
+    # 운영 콘솔 실시간 채널·Dagster 브리지·관리자 자원 조회. 공용 `KT_OPS_*` 설정은
     # Manager가 다섯 앱에 같은 이름으로 렌더한다(`ktdctl ops-console env transport`). 접두 없는 `OPS_APP`은 읽지 않는다.
     #: 앱 이름 — ticket `aud`(`<app>-ops-live`)·경보 첫 줄 `[<app>]`. 소문자·숫자·`-`만.
     kt_ops_app: str = Field(default="transport", pattern=r"^[a-z][a-z0-9-]{0,31}$")
     #: 관리자 화면 origin 허용 목록(쉼표). 비면 실시간 채널이 꺼진다(capabilities에 `live` 없음, live 경로 404).
     kt_ops_live_allowed_origins: str = ""
+    #: 관리자 자원 화면 전용 Manager Prometheus 게이트웨이 origin. 비어도 DB·Dagster는 조회한다.
+    kt_ops_prometheus_url: str | None = Field(default=None, repr=False, exclude=True)
     #: BFF·API가 공유하는 ticket 서명 비밀(32바이트 이상, 쉼표 = 교체 목록 — 첫째로 서명하고 모두로 검증).
     #: 관리자 토큰과 다른 값이어야 한다(관리자 토큰에서 파생하지 않는다). 비거나 거부되면 실시간 채널이 꺼진다.
     kt_ops_live_ticket_secret: str | None = None

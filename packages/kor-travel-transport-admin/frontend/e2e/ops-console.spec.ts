@@ -19,12 +19,12 @@ function event(sub: string, seq: string, message: string) {
 type Spec = { sub_id: string; topic: string; since: string };
 type Frame = { type: "subscribe"; id: string; subs: Spec[] };
 
-async function session(page: Page) {
+async function session(page: Page, capabilities = ["overview", "dagster", "logs", "live"]) {
   await page.context().addCookies([{
     name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: origin, httpOnly: true, sameSite: "Strict",
   }]);
   await page.route("**/api/ops/capabilities", route => route.fulfill({ json: envelope({
-    capabilities: ["overview", "dagster", "logs", "live"], topics: ["log.tail"], actions: ["run.force_terminate"],
+    capabilities, topics: ["log.tail"], actions: ["run.force_terminate"],
   }) }));
 }
 
@@ -151,3 +151,33 @@ test("tier three requires the exact phrase and recovery rechecks the same action
   await expect(page.getByText("수락됨", { exact: true })).toBeVisible();
   expect({ submissions, recoveries }).toEqual({ submissions: 1, recoveries: 1 });
 });
+
+for (const width of [375, 1280]) {
+  test(`resources keep host data visible during a database outage at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await session(page, ["resources"]);
+    await page.route("**/api/ops/resources", route => route.fulfill({ json: envelope({
+      hosts: ["n150", "odroid"].map(host => ({
+        host, sampled_at: at, cpu_pct: 0, load1: 1, mem_used_bytes: 1024, mem_total_bytes: 2048,
+        disks: [{ mount: "/", used_bytes: 512, total_bytes: 1024, avail_bytes: 400 }], psi: null,
+      })),
+      containers: [{ name: "kor-travel-transport-dagster-code-server", host: "odroid", sampled: false }],
+      db: null, valkey: null, concurrency: null, run_queue: null,
+    }, { sources: [
+      { name: "prometheus", status: "stale", checked_at: at, reason: "INCOMPLETE_SAMPLES" },
+      { name: "postgres", status: "unavailable", checked_at: at },
+    ] }) }));
+
+    await page.goto("/ops");
+    await page.getByRole("link", { name: "자원", exact: true }).click();
+    await expect(page).toHaveURL(/\/ops\?view=resources$/);
+    const host = page.getByRole("region", { name: "odroid" });
+    await expect(host).toContainText("0.0%");
+    await expect(page.getByRole("region", { name: "PostgreSQL" })).toContainText("확인 불가");
+    await expect(page.getByText("앱별 표본 확인 불가")).toBeVisible();
+    const first = await page.getByRole("region", { name: "n150" }).boundingBox();
+    const second = await host.boundingBox();
+    expect(width < 1024 ? second!.y > first!.y : second!.x > first!.x).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}

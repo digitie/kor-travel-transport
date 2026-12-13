@@ -67,17 +67,16 @@ describe("Ops BFF", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("binds home and collection diagnostics to the authenticated read allowlist", async () => {
-    const upstream = vi.fn().mockResolvedValue(Response.json({ data: { recent_runs: [] } }));
+  it.each(["dagster/diagnostics", "resources"])("permits only an authenticated, query-free GET for %s", async path => {
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
     vi.stubGlobal("fetch", upstream);
-    const path = "dagster/diagnostics";
     const anonymous = new NextRequest(`${origin}/api/ops/${path}`);
     expect((await GET(anonymous, context(path))).status).toBe(401);
     expect((await GET(await adminRequest(`${path}?location=foreign`), context(path))).status).toBe(422);
     expect((await POST(await adminRequest(path, { method: "POST" }), context(path))).status).toBe(404);
     expect((await GET(await adminRequest(path), context(path))).status).toBe(200);
     expect(upstream).toHaveBeenCalledTimes(1);
-    expect(String(upstream.mock.calls[0][0])).toBe("http://127.0.0.1:12302/v1/ops/dagster/diagnostics");
+    expect(String(upstream.mock.calls[0][0])).toBe(`http://127.0.0.1:12302/v1/ops/${path}`);
     expect(upstream.mock.calls[0][1].headers.get("x-transport-admin-token")).toBe(token);
   });
 
