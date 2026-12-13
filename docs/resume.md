@@ -1,3 +1,9 @@
+## 2026-12-12 memswap = mem + 1m(`claude/memswap-plus-1m`)
+
+Manager #690에 따라 세 Compose 파일에서 메모리와 스왑의 총한도를 메모리보다 1MiB 크게 지정했다.
+12월 13일 Odroid에서 관리자 웹과 게이트웨이는 한도가 없고 공개 웹은 스왑 여유가 0이었다.
+머지 뒤 세 서비스와 Fuel 구성 원천을 함께 점검한다. [MEMSWAP-HOST-SYNC](tasks.md) 참고.
+
 ## 2026-12-12 공용 운영 콘솔 채택 PR①(OPS-CONSOLE-ADOPT, 진행 중)
 
 `claude/ops-console-ledger`: Common py dev8 `[ops]` 핀, migration `0064_ops_console`(원장·저장 표, 얼린 DDL), 요청 ID·요청 로그·system 로그·

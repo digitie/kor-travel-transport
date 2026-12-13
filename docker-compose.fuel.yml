@@ -13,7 +13,7 @@ services:
     restart: unless-stopped
     network_mode: host
     mem_limit: 64m
-    memswap_limit: 64m
+    memswap_limit: 65m
     environment:
       TRANSPORT_FUEL_API_PORT: "${TRANSPORT_FUEL_API_PORT:-12307}"
     healthcheck:
@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
     network_mode: host
     mem_limit: 512m
-    memswap_limit: 512m
+    memswap_limit: 513m
     environment:
       TRANSPORT_UI_MODE: fuel
       FUEL_REFRESH_INTERNAL_URL: "${FUEL_REFRESH_INTERNAL_URL:-}"
