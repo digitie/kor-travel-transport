@@ -57,7 +57,7 @@ test("미해결 원인과 24시간 표본을 구분하고 실패 메시지 원�
   render(<Overview capabilities={["overview", "failures"]} />);
   await screen.findByText("24시간 8회");
   expect(screen.getByText("전체 발생 건수 확인 불가")).toBeTruthy();
-  expect(screen.getByText("미해결 원인(음소거 제외) 6")).toBeTruthy();
+  expect(screen.getByText("미해결 원인(음소거 제외·수동 취소 포함) 6")).toBeTruthy();
   expect(screen.getByRole("link", { name: "job1 · TIMEOUT" }).getAttribute("href")).toBe("/ops?view=failure&id=s1");
   expect(screen.queryByText(/raw-message-marker/)).toBeNull();
 });
@@ -72,7 +72,7 @@ test("Dagster 장애에도 독립 조회의 실제 0건과 유가 게시 지연�
   await screen.findByText(/Dagster 진단 조회 실패/);
   expect(screen.getByText(/유가 읽기 모델 게시 지연/).textContent).toContain("마지막 수집 성공");
   expect(screen.getByText("정체 의심 확인 불가")).toBeTruthy();
-  expect(screen.getByRole("link", { name: /24시간 실패/ }).textContent).toContain("0취소 제외");
+  expect(screen.getByRole("link", { name: /24시간 실패/ }).textContent).toContain("0수동 취소 제외");
   expect(screen.getByRole("link", { name: /신선도 위반/ }).textContent).toContain("1자료 지연·수집 실패 합계");
   expect(screen.getAllByText("해당 항목이 없습니다.")).toHaveLength(1);
 });
@@ -95,4 +95,44 @@ test("개요 조회 장애 시 독립적인 데이터셋 공지를 유지하고 
   await screen.findByText("개요 조회 실패");
   expect(screen.getByRole("link", { name: /신선도 위반/ }).textContent).toContain("확인 불가");
   expect(screen.getByText(/철도 · 수집 실패/)).toBeTruthy();
+});
+
+test("24시간 실패에 시간 초과 자동 취소를 포함하고 수동 취소만 제외한다", async () => {
+  const row = { state: "open", last_seen_at: at, reason: "CANCELED" };
+  const calls = setup(response({ provided: [] }), response({ items: [
+    { ...row, signature: "CANCELED:max_runtime:slow", job_keys: ["slow"], count_24h: 1 },
+    { ...row, signature: "CANCELED:manual:stop", job_keys: ["stop"], count_24h: 3 },
+  ] }, { page: { next_cursor: null, page_size: 25 } }));
+  render(<Overview capabilities={["overview", "failures"]} />);
+  await screen.findByText("24시간 1회");
+  expect(screen.getByText("실행 시간 초과 자동 취소")).toBeTruthy();
+  expect(screen.queryByText("24시간 3회")).toBeNull();
+  expect(screen.getByRole("link", { name: /24시간 실패/ }).textContent).toContain("1수동 취소 제외");
+  expect(new URL(calls.mock.calls[1][0], "http://localhost").searchParams.get("include_canceled")).toBe("true");
+});
+
+test("수동 취소로만 채워진 첫 쪽은 다음 쪽이 있으면 전체 0건으로 표시하지 않는다", async () => {
+  const calls = setup(response({ provided: [] }), response({ items: [
+    { signature: "CANCELED:manual:stop", state: "open", last_seen_at: at, job_keys: ["stop"], count_24h: 1 },
+  ] }, { page: { next_cursor: "next", page_size: 25 } }));
+  render(<Overview capabilities={["overview", "failures"]} />);
+  await screen.findByText("전체 발생 건수 확인 불가");
+  expect(screen.queryByText("해당 항목이 없습니다.")).toBeNull();
+  expect(screen.queryByText("24시간 1회")).toBeNull();
+  expect(calls).toHaveBeenCalledTimes(2);
+});
+
+test("처리 중과 확정 차단은 결과만 표시하고 미확정 동작은 복구 경로를 보존한다", async () => {
+  const row = { action: "run.cancel", actor: "admin", at };
+  setup(response({ provided: ["recent_actions"], recent_actions: [
+    { ...row, action_id: "waiting", target_id: "r1", result: null },
+    { ...row, action_id: "blocked", target_id: "r2", result: "blocked" },
+    { ...row, action_id: "unknown", target_id: "r3", result: "unknown" },
+  ] }));
+  render(<Overview capabilities={["overview"]} />);
+  const rows = await screen.findAllByRole("listitem");
+  expect(rows[0].textContent).toContain("처리 중");
+  expect(rows[1].textContent).toContain("차단됨");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  expect(screen.getByRole("link").getAttribute("href")).toBe("/ops?view=action&id=unknown");
 });

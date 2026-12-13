@@ -96,6 +96,10 @@ export function schedules(items: TransportSchedule[]): OpsScheduleItem[] {
 export type TransportFailure = Omit<OpsFailureSignature, "reason" | "upstream" | "delivery"> & {
   reason: string | null; delivery: (Omit<NonNullable<OpsFailureSignature["delivery"]>, "at"> & { sent_at: string | null }) | null;
 };
+export function visibleFailures(items: TransportFailure[], includeManual = false) {
+  return includeManual ? items : items.filter(item => !item.signature.startsWith("CANCELED:manual:"));
+}
+
 export const failure = (item: TransportFailure): OpsFailureSignature => ({
   ...item, reason: item.reason ?? "UNKNOWN", upstream: null,
   delivery: item.delivery ? { ...item.delivery, at: item.delivery.sent_at } : null,

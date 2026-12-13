@@ -37,7 +37,7 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
     run: submitOpsAction,
     checkStatus: checkOpsAction,
     onResult: (response, intent) => {
-      if (response.result === "unknown") setUnknown(intent.actionId);
+      if (response.result === "unknown" && response.reason_code !== "IDEMPOTENCY_IN_PROGRESS") setUnknown(intent.actionId);
       else setUnknown(current => current === intent.actionId ? null : current);
       if (response.result === "accepted" || response.result === "unchanged") capabilities.onRetry();
     },

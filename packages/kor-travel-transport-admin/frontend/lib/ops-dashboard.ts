@@ -2,9 +2,9 @@ import {
   formatKst, opsStatus, type OpsDashboardProps, type OpsDashboardRun, type OpsMeta,
 } from "@kor-travel/ui/ops";
 
-import type { ConsoleDiagnostics } from "./dagster";
+import { activeRunCounts, type ConsoleDiagnostics } from "./dagster";
 import { opsHref } from "./ops-console-client";
-import type { TransportDataset, TransportFailure } from "./ops-console-model";
+import { visibleFailures, type TransportDataset, type TransportFailure } from "./ops-console-model";
 
 type Summary = OpsDashboardProps["summary"];
 
@@ -27,14 +27,13 @@ function scheduleSummary(items: ConsoleDiagnostics["schedules"]) {
 
 export function pipelineSnapshot(data: ConsoleDiagnostics | null, meta: OpsMeta | undefined, search: string) {
   const active = data?.active_runs;
-  const complete = data?.active_limit_reached === false;
-  const count = (status: string) => complete && active ? active.filter(row => row.status === status).length : null;
+  const { running, queued } = activeRunCounts(active, data?.active_limit_reached);
   const { delayed, schedules } = scheduleSummary(data?.schedules ?? []);
   const href = opsHref("dagster");
   const scope = data?.active_limit_reached ? "조회 상한 도달 · 전체 건수 확인 불가" : undefined;
   const summary: Summary = {
-    running: { value: count("STARTED"), note: scope, href },
-    queued: { value: count("QUEUED"), note: scope, href },
+    running: { value: running, note: scope, href },
+    queued: { value: queued, note: scope, href },
     delayed: { value: data ? delayed : null, href: opsHref("schedules") },
   };
   const query = search.toLowerCase();
@@ -52,16 +51,20 @@ export function pipelineSnapshot(data: ConsoleDiagnostics | null, meta: OpsMeta 
 }
 
 export function failureSnapshot(items: TransportFailure[] | undefined, page: OpsMeta["page"]) {
-  // 원인별 24시간 발생 수는 취소를 제외한 모든 서명을 읽은 경우에만 합산한다.
-  const complete = page && !page.next_cursor && items?.every(row => Number.isInteger(row.count_24h) && row.count_24h >= 0);
-  const value = complete && items ? items.reduce((sum, item) => sum + item.count_24h, 0) : null;
+  // 원본 쪽의 완전성을 먼저 확인한다. 필터 뒤 빈 표본은 전체 0건의 근거가 아니다.
+  const visible = items && visibleFailures(items);
+  const complete = page?.next_cursor === null && (page.total == null || page.total === items?.length)
+    && visible?.every(row => Number.isSafeInteger(row.count_24h) && row.count_24h >= 0);
+  const value = complete && visible ? visible.reduce((sum, item) => sum + item.count_24h, 0) : null;
   const href = opsHref("failures");
+  const rows = !complete && !visible?.length ? undefined : visible;
   return {
-    summary: { failed24h: { value, href, note: complete ? "취소 제외" : items ? "전체 발생 건수 확인 불가" : undefined } },
-    failuresHref: href, failureLabel: "최근 실패 원인 · 취소 제외 · 최대 25개",
-    failures: items?.map(item => ({
+    summary: { failed24h: { value, href, note: complete ? "수동 취소 제외" : items ? "전체 발생 건수 확인 불가" : undefined } },
+    failuresHref: href, failureLabel: "최근 실패 원인 · 첫 25개에서 수동 취소 제외",
+    failures: rows?.map(item => ({
       id: item.signature, job: item.job_keys.join(", ") || "작업 미제공", href: opsHref("failure", item.signature),
-      at: item.last_seen_at, status: opsStatus("alert", item.state), reason: item.reason || item.error_class,
+      at: item.last_seen_at, status: opsStatus("alert", item.state),
+      reason: item.signature.startsWith("CANCELED:max_runtime:") ? "실행 시간 초과 자동 취소" : item.reason || item.error_class,
       repeats: item.count_24h == null ? undefined : "24시간 " + item.count_24h + "회",
     })) ?? null,
   };

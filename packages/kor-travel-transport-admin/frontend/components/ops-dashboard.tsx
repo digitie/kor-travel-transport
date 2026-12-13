@@ -3,12 +3,12 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import Link from "next/link";
 import {
-  KstTime, OpsDashboard, OpsScreenFallback, OpsStatusBadge, opsActionLabel, rollupSources,
+  KstTime, OpsDashboard, OpsScreenFallback, OpsStatusBadge, OpsToneBadge, opsActionLabel, rollupSources,
   type OpsDashboardProps, type OpsMeta,
 } from "@kor-travel/ui/ops";
 
 import type { ConsoleDiagnostics } from "@/lib/dagster";
-import { opsHref } from "@/lib/ops-console-client";
+import { failurePagePath, opsHref } from "@/lib/ops-console-client";
 import type { TransportDataset, TransportFailure, TransportOverview } from "@/lib/ops-console-model";
 import { datasetNotices, failureSnapshot, pipelineSnapshot } from "@/lib/ops-dashboard";
 import { useOpsResource } from "./ops-console-resource";
@@ -17,7 +17,7 @@ import { Button } from "./ui/button";
 function useOverviewResources(capabilities: readonly string[]) {
   const overview = useOpsResource<TransportOverview>("overview");
   const pipeline = useOpsResource<ConsoleDiagnostics>(capabilities.includes("dagster") ? "dagster/diagnostics" : null);
-  const failures = useOpsResource<{ items: TransportFailure[] }>(capabilities.includes("failures") ? "failures?page_size=25" : null);
+  const failures = useOpsResource<{ items: TransportFailure[] }>(capabilities.includes("failures") ? failurePagePath(25) : null);
   const datasets = useOpsResource<{ items: TransportDataset[] }>(capabilities.includes("datasets") ? "datasets" : null);
   const resources = [overview, pipeline, failures, datasets];
   const loading = resources.some(resource => resource.loading);
@@ -114,7 +114,7 @@ function OverviewDetails({ data, meta, capabilities }: {
   return <div className="grid gap-3 text-sm [overflow-wrap:anywhere]">
     <div className="flex flex-wrap gap-4">
       {capabilities.includes("failures") && data.provided.includes("open_signatures") &&
-        <Link className="underline" href={opsHref("failures")}>미해결 원인(음소거 제외) {data.open_signatures ?? "확인 불가"}</Link>}
+        <Link className="underline" href={opsHref("failures")}>미해결 원인(음소거 제외·수동 취소 포함) {data.open_signatures ?? "확인 불가"}</Link>}
       {pipeline && data.provided.includes("running_runs") && <span>활성 전체(대기 포함) {count(data.running_runs)}</span>}
       {pipeline && data.provided.includes("stalled_runs") && <span>정체 의심 {count(data.stalled_runs)}</span>}
     </div>
@@ -122,8 +122,13 @@ function OverviewDetails({ data, meta, capabilities }: {
       <h3 className="font-semibold">내 최근 동작</h3>
       {data.recent_actions?.length === 0 && <p>동작 기록이 없습니다.</p>}
       <ul>{data.recent_actions?.map(row => row.action_id && <li key={row.action_id} className="flex flex-wrap items-center gap-2">
-        <OpsStatusBadge domain="action_result" value={row.result} />
-        <Link className="underline" href={opsHref("action", row.action_id)}>{opsActionLabel(row.action)}</Link>
+        {row.result == null || row.result === "blocked" ? <>
+          <OpsToneBadge entry={row.result == null ? { label: "처리 중", tone: "info" } : { label: "차단됨", tone: "warning" }} />
+          <span>{opsActionLabel(row.action)}</span>
+        </> : <>
+          <OpsStatusBadge domain="action_result" value={row.result} />
+          <Link className="underline" href={opsHref("action", row.action_id)}>{opsActionLabel(row.action)}</Link>
+        </>}
         <span>{row.target_id}</span><span>{row.actor}</span><KstTime value={row.at} relative />
       </li>)}</ul>
     </section>}

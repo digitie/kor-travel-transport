@@ -58,3 +58,17 @@ test("수집 상태도 Dagster 권한이 없으면 제공기관만 표시한다"
   expect(host.querySelector(".provider-list")?.textContent).toContain("검증 수집원");
   expect(host.querySelector('a[href*="dagster"], a[href*="view=run"]')).toBeNull();
 });
+
+test("홈은 실행 중과 대기열을 분리하고 시작·취소 중인 실행을 합산하지 않는다", async () => {
+  const activeRuns = ["QUEUED", "QUEUED", "STARTED", "NOT_STARTED", "STARTING", "CANCELING"].map((status, index) => ({
+    runId: String(index), jobName: "job", status, startTime: null, endTime: null,
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { capabilities: ["dagster"] } })));
+  vi.mocked(transportGet).mockResolvedValue(providers);
+  vi.mocked(getDagsterOverview).mockResolvedValue({ runs: [], activeRuns, activeLimitReached: false, schedules: [] });
+  await act(async () => root.render(<OpsMenuProvider scope="/"><OperationsHome /></OpsMenuProvider>));
+  const metric = host.querySelector('[data-testid="home-stat-pipeline"]')?.textContent;
+  expect(metric).toContain("실행 중");
+  expect(metric).toContain("1건");
+  expect(metric).toContain("대기열 2건");
+});

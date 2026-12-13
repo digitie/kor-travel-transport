@@ -9,9 +9,9 @@ import {
 } from "@kor-travel/ui/ops";
 
 import { describeCollectionEvent, type CollectionEvent } from "@/lib/dagster-failure-diagnostics";
-import { query } from "@/lib/ops-console-client";
+import { failurePagePath, query } from "@/lib/ops-console-client";
 import {
-  catalog, dataset, failure, jobDetail, runDetail, runItems, schedules,
+  catalog, dataset, failure, jobDetail, runDetail, runItems, schedules, visibleFailures,
   type RunList, type TransportCatalog, type TransportDataset, type TransportFailure, type TransportJob,
   type TransportRun, type TransportSchedule,
 } from "@/lib/ops-console-model";
@@ -105,13 +105,24 @@ export function Failures({ liveUrl, liveEnabled, ...actions }: ActionProps & Fai
   const [filters, setFilters] = useState<FailureInboxFilters>({});
   const [cursor, setCursor] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState(25);
-  const { data, ...state } = useFailureResource<{ items: TransportFailure[] }>(`failures${query({
-    ...filters, cursor, page_size: pageSize,
-  })}`, { liveUrl, liveEnabled });
-  return <FailureInbox {...state} {...refreshAfterAction(actions, state.onRetry)} items={data && data.items.map(failure)} links={links}
-    filters={filters} onFiltersChange={value => { setFilters(value); setCursor(null); }}
-    hasPrev={cursor !== null} onFirst={() => setCursor(null)} onNext={setCursor}
-    pageSize={pageSize} onPageSize={value => { setPageSize(value); setCursor(null); }} />;
+  const { data, meta, ...state } = useFailureResource<{ items: TransportFailure[] }>(
+    failurePagePath(pageSize, cursor, filters.state), { liveUrl, liveEnabled });
+  const items = data && visibleFailures(data.items, filters.include_canceled);
+  // 커서는 서버 원본 쪽 기준이다. 표시할 행이 없어도 다음 쪽은 사용자가 직접 연다.
+  const pageMeta = !filters.include_canceled && meta?.page
+    ? { ...meta, page: { ...meta.page, total: null } } : meta;
+  return <>
+    {data && items && items.length < data.items.length && <p role="status" className="text-sm text-text-secondary">
+      현재 페이지에서 수동 취소 {data.items.length - items.length}개를 제외했습니다.
+      {meta?.page?.next_cursor && " 다음 페이지에 다른 실패가 있을 수 있습니다."}
+    </p>}
+    <FailureInbox
+      className={data?.items.length && items?.length === 0 ? "[&_[data-slot=table-container]]:hidden" : undefined}
+      {...state} meta={pageMeta} {...refreshAfterAction(actions, state.onRetry)} items={items && items.map(failure)} links={links}
+      filters={filters} onFiltersChange={value => { setFilters(value); setCursor(null); }}
+      hasPrev={cursor !== null} onFirst={() => setCursor(null)} onNext={setCursor}
+      pageSize={pageSize} onPageSize={value => { setPageSize(value); setCursor(null); }} />
+  </>;
 }
 
 export function Failure({ id, liveUrl, liveEnabled, ...actions }: ActionProps & FailureLive & { id: string }) {

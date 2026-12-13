@@ -3,23 +3,23 @@
 import { useState, type FormEvent } from "react";
 import { OpsJsonButton, OpsScreenFallback, type OpsActionOutcome } from "@kor-travel/ui/ops";
 
-import { recoverOpsAction } from "@/lib/ops-console-client";
+import { readActionDetail, recoverOpsAction } from "@/lib/ops-console-client";
 import { Button } from "@/components/ui/button";
-import { useOpsResource } from "./ops-console-resource";
+import { useOpsQuery } from "./ops-console-resource";
 
 const labels: Record<OpsActionOutcome["result"], string> = {
   accepted: "수락됨", unchanged: "변경 없음", blocked: "차단됨", unknown: "결과 미확정", rejected: "거부됨",
 };
 
 export function ActionRecovery({ id }: { id: string }) {
-  const state = useOpsResource<OpsActionOutcome & { observed?: OpsActionOutcome | null }>(`actions/${encodeURIComponent(id)}`);
+  const state = useOpsQuery(id, readActionDetail);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const action = state.data;
-  const force = action?.action === "run.force_terminate";
+  const force = action && "action" in action && action.action === "run.force_terminate";
   async function recover(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || state.loading || action?.result !== "unknown") return;
     const fields = new FormData(event.currentTarget);
     setBusy(true);
     setMessage(null);
@@ -35,6 +35,16 @@ export function ActionRecovery({ id }: { id: string }) {
     }
   }
   if (!action) return <OpsScreenFallback {...state} slot="transport-action" />;
+  const retry = <Button type="button" variant="outline" disabled={state.loading} onClick={state.onRetry}>상태 다시 조회</Button>;
+  if (!("action" in action)) {
+    const status = { processing: "처리 중", blocked: "차단됨", unverified: "최근 동작 내역에서 복구 가능 여부를 확인할 수 없습니다." };
+    return <section className="space-y-3">
+      <h2>동작 결과</h2>
+      <p role="status">{status[action.result]}</p>
+      <p>동작 ID <code>{id}</code></p>
+      {action.result !== "blocked" && retry}
+    </section>;
+  }
   return <section className="space-y-3">
     <h2>동작 결과</h2>
     <p>{action.action} · {action.target.id} · {labels[action.result]}</p>
@@ -50,7 +60,7 @@ export function ActionRecovery({ id }: { id: string }) {
       </label>}
       <Button type="submit" disabled={busy || state.loading}>복구 요청</Button>
     </form>}
-    <Button type="button" variant="outline" disabled={state.loading} onClick={state.onRetry}>상태 다시 조회</Button>
+    {retry}
     {message && <p role="status">{message}</p>}
   </section>;
 }

@@ -114,7 +114,7 @@ test("tier three requires the exact phrase and recovery rechecks the same action
   }) }));
   await page.route(`**${path}/stall`, route => route.fulfill({ json: envelope({ stalled: false }) }));
   await page.route(`**${path}/events?**`, route => route.fulfill({ json: envelope({ items: [] }) }));
-  const result = () => ({ action, target, action_id: actionId, result: recoveries ? "accepted" : "unknown" });
+  const result = () => ({ action, target, action_id: actionId, result: recoveries ? "accepted" : "unknown", reason_code: recoveries ? null : "DAGSTER_UNKNOWN" });
   await page.route("**/api/ops/actions", route => {
     submissions++;
     actionId = route.request().headers()["idempotency-key"];
@@ -267,4 +267,30 @@ test("320px에서 쿼리 뒤로 가기는 열린 서랍을 닫고 본문 초점�
   await expect(page.locator("main")).toBeFocused();
   await open.click();
   await expect(menu.locator('[aria-current="page"]')).toHaveText("Dagster 카탈로그");
+});
+
+test("실패함은 수동 취소를 숨긴 쪽에서도 사용자가 다음 쪽의 시간 초과로 이동할 수 있다", async ({ page }) => {
+  await session(page, ["failures"]);
+  const cursors: string[] = [];
+  await page.route("**/api/ops/failures?**", route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("include_canceled")).toBe("true");
+    const cursor = params.get("cursor");
+    cursors.push(cursor ?? "first");
+    const signature = cursor ? "CANCELED:max_runtime:slow" : "CANCELED:manual:stop";
+    return route.fulfill({ json: envelope({ items: [{
+      signature, state: "open", job_keys: ["job"], first_seen_at: at, last_seen_at: at, count_total: 1,
+      count_24h: 1, reason: "CANCELED", allowed_actions: [], ack: null, delivery: null, mute_until: null,
+    }] }, { page: { page_size: 25, next_cursor: cursor ? null : "second" } }) });
+  });
+  await page.goto("/ops?view=failures");
+  await expect(page.getByText(/현재 페이지에서 수동 취소 1개/)).toBeVisible();
+  await expect(page.getByText("열린 실패가 없습니다.")).not.toBeVisible();
+  expect(cursors).not.toContain("second");
+  await page.getByRole("button", { name: "다음", exact: true }).click();
+  await expect(page.getByText("CANCELED:max_runtime:slow", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "다음", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "처음", exact: true }).click();
+  await page.getByText("사람이 한 취소 포함", { exact: true }).click();
+  await expect(page.getByText("CANCELED:manual:stop", { exact: true })).toBeVisible();
 });

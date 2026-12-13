@@ -1,6 +1,7 @@
 import {
   type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsLivePollData, type OpsMeta, type OpsPage,
 } from "@kor-travel/ui/ops";
+import type { TransportOverview } from "./ops-console-model";
 
 export type Envelope<T> = { data: T; meta: OpsMeta };
 type Problem = { result?: OpsActionRunResponse["result"]; code?: string; reason_code?: string; request_id?: string };
@@ -9,6 +10,11 @@ export function query(values: Record<string, string | number | boolean | null | 
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) if (value != null && value !== "") search.set(key, String(value));
   return search.size ? `?${search}` : "";
+}
+
+// 서버 기본값은 시간 초과까지 제외하므로 취소를 모두 받아 수동 취소만 화면에서 거른다.
+export function failurePagePath(pageSize: number, cursor?: string | null, state?: string) {
+  return "failures" + query({ state, include_canceled: true, cursor, page_size: pageSize });
 }
 
 export function opsHref(view: string, id?: string) {
@@ -53,6 +59,31 @@ export const submitOpsAction: OpsActionHandlers["run"] = ({ actionId, target, ..
   const id = separator === -1 ? target.id : target.id.slice(separator + 1);
   return actionResult("actions", { ...intent, target: { kind: target.kind, id } }, actionId);
 };
+type ActionDetail = (OpsActionOutcome & { observed?: OpsActionOutcome | null })
+  | { result: "blocked" | "processing" | "unverified" };
+
+export async function readActionDetail(id: string, signal: AbortSignal): Promise<{ data: ActionDetail }> {
+  const response = await fetch("/api/ops/actions/" + encodeURIComponent(id), { signal, cache: "no-store" });
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null) as Problem | null;
+    if (response.status === 409 && problem?.result === "blocked") {
+      return { data: { result: problem.code === "IDEMPOTENCY_IN_PROGRESS" ? "processing" : "blocked" } };
+    }
+    throw new Error("동작 조회 실패 (" + response.status + ")");
+  }
+  const { data } = await response.json() as Envelope<OpsActionOutcome & { observed?: OpsActionOutcome | null }>;
+  if (data.result == null || data.reason_code === "IDEMPOTENCY_IN_PROGRESS") return { data: { result: "processing" } };
+  if (data.result !== "unknown" || data.reason_code) return { data };
+
+  // 상세 API는 결과가 아직 null인 동작도 unknown으로 보낸다. 원인 코드가 없으면
+  // 내 최근 동작에서 같은 ID의 저장 결과를 확인한 경우에만 복구 양식을 연다.
+  const overview = await readOps<TransportOverview>("overview", signal);
+  const recent = overview.data.recent_actions?.find(row => row.action_id === id);
+  if (!recent) return { data: { result: "unverified" } };
+  if (recent.result == null) return { data: { result: "processing" } };
+  return { data: { ...data, result: recent.result } };
+}
+
 export const checkOpsAction = (id: string) => actionResult(`actions/${encodeURIComponent(id)}`);
 export const recoverOpsAction = (id: string, reason: string, confirm_text?: string) =>
   actionResult(`actions/${encodeURIComponent(id)}/recover`, { reason, confirm_text });
