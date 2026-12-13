@@ -4,7 +4,9 @@
 [사건 식별자 변경 #383](https://github.com/digitie/kor-travel-transport/pull/383)에 이어
 [#387](https://github.com/digitie/kor-travel-transport/pull/387)로 main에 병합됐다.
 판정 기준과 승인 절차는 [수집 명세](architecture/collection.md#고속도로-돌발-응답-급감-보류incident-response-truncation)를 따른다.
-아래 수치는 변경 전 조사 결과다. 배포 후 효과는 별도로 확인해야 한다.
+12월 13일 09:39:06~14:08 KST의 배포 후 첫 표본은 승인 35회, 응답당 104~142건이었다.
+보류·실패·재조회가 없었으므로 이 구간만으로 급감 시 복구 효과를 판단할 수 없다.
+아래 변경 전 14일과 비교할 때는 최소 3~7일의 후속 표본을 사용한다.
 
 ## 변경 전 관측과 원인 추정
 
