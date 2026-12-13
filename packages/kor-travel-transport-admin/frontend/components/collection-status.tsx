@@ -17,9 +17,10 @@ import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { dateTime, transportGet } from "@/lib/journey";
-import { getDagsterOverview, JOB_LABELS, runStalled, scheduleDescription, statusLabel, type DagsterOverview } from "@/lib/dagster";
+import { JOB_LABELS, runStalled, scheduleDescription, statusLabel, type DagsterOverview } from "@/lib/dagster";
 import { fieldCompletenessDegraded, isolatedRows, jobStatusLabel, providerErrorMessage, providerStatusLabel } from "@/lib/provider-status";
 import { DAGSTER_LOCATION_NAME, dagsterLocationUrl } from "@/lib/dagster-scope";
+import { useDagsterDiagnostics } from "./use-dagster-diagnostics";
 import { opsHref } from "@/lib/ops-console-client";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +38,7 @@ function intervalLabel(seconds: number | null) {
 }
 
 export function CollectionStatus() {
-  const { query, setQuery, loading, setReload, errors, providers, dagster, fuelReadModel } = useCollectionStatus();
+  const { query, setQuery, loading, setReload, errors, providers, dagster, canDagster, fuelReadModel } = useCollectionStatus();
   return <div className="flex min-w-0 flex-col gap-6">
     <FilterBar>
       <FilterField className="w-full sm:w-72" htmlFor="collection-query" label="제공기관·작업 검색">
@@ -45,7 +46,7 @@ export function CollectionStatus() {
       </FilterField>
       <FilterActions>
         <Button loading={loading} type="button" variant="outline" onClick={() => setReload((value) => value + 1)}>새로고침</Button>
-        <a className={cn(buttonVariants({ variant: "outline" }))} href={dagsterLocationUrl()} rel="noreferrer" target="_blank">Dagster 열기</a>
+        {canDagster && <a className={cn(buttonVariants({ variant: "outline" }))} href={dagsterLocationUrl()} rel="noreferrer" target="_blank">Dagster 열기</a>}
       </FilterActions>
     </FilterBar>
     {errors.map((error) => <p className="text-xs text-destructive" key={error} role="alert">{error} 이전 결과가 있으면 마지막 성공 조회 내용을 유지합니다.</p>)}
@@ -63,7 +64,8 @@ export function CollectionStatus() {
         <p className="text-xs text-text-secondary">활성 역사 × 평일·토요일·휴일 기준입니다. 빈 정상 응답도 포함하며, 미연결 역사와 오래된 저장본은 다음 열차 안내가 제한됩니다.</p>
       </SectionCard>
     </section> : null}
-    <ProviderCollectionRows providers={providers} query={query} dagster={dagster} />
+    <ProviderCollectionRows providers={providers} query={query} dagster={dagster} canDagster={canDagster} />
+    {canDagster && <>
     <SectionCard title="최근 실행" ariaLabel="최근 실행">
       <CollectionRuns dagster={dagster} />
       {dagster && !dagster.runs.length && !dagster.activeRuns?.some(run => runStalled(run)) ? <EmptyState size="sm" title="최근 실행 기록이 없습니다." /> : null}
@@ -82,6 +84,7 @@ export function CollectionStatus() {
         </details>)}
       </div>
     </SectionCard>
+    </>}
   </div>;
 }
 
@@ -89,55 +92,31 @@ export function CollectionStatus() {
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
 function useCollectionStatus() {
   const [providers, setProviders] = useState<Providers | null>(null);
-  const [dagster, setDagster] = useState<DagsterOverview | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
-  // 중첩 async의 각 await 뒤 AbortSignal 가드와 cleanup abort가 있다.
-  // operations-query-lifecycle 회귀로 독립 응답 표시·두 요청 취소를 검증한다.
-  // Doctor 0.9.22는 이 중첩 함수의 공유 signal 가드를 추적하지 못한다.
-  // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect
+  const { canDagster, dagster, loading: readingRuns, error } = useDagsterDiagnostics(reload, true);
   useEffect(() => {
     const controller = new AbortController();
-    // 수동 새로고침을 포함한 외부 상태 조회의 시작 상태.
+    const { signal } = controller;
     setLoading(true); setErrors([]);
-    // 두 조회는 독립적으로 즉시 반영하되, 각 await 뒤에 현재 요청의 취소 여부를 검사한다.
-    async function loadProviders() {
-      try {
-        const value = await transportGet<Providers>("transport/providers", controller.signal);
-        if (controller.signal.aborted) return;
-        setProviders(value);
-      } catch (reason) {
-        if (controller.signal.aborted) return;
-        setErrors((previous) => [...previous, reason instanceof Error ? reason.message : "상태 조회 실패"]);
-      }
-    }
-    async function loadDagster() {
-      try {
-        const value = await getDagsterOverview(controller.signal);
-        if (controller.signal.aborted) return;
-        setDagster(value);
-      } catch (reason) {
-        if (controller.signal.aborted) return;
-        setErrors((previous) => [...previous, reason instanceof Error ? reason.message : "상태 조회 실패"]);
-      }
-    }
-    async function load() {
-      await Promise.all([loadProviders(), loadDagster()]);
-      if (controller.signal.aborted) return;
-      setLoading(false);
-    }
-    void load();
+    transportGet<Providers>("transport/providers", signal).then(
+      value => { if (!signal.aborted) setProviders(value); },
+      reason => {
+        if (signal.aborted) return;
+        setErrors([reason instanceof Error ? reason.message : "상태 조회 실패"]);
+      },
+    ).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [reload]);
   const fuelReadModel = providers?.items.find((item) => item.source === "fuel_latest_prices");
 
-  return { query, setQuery, loading, setReload, errors, providers, dagster, fuelReadModel };
+  return { query, setQuery, loading: loading || readingRuns, setReload, errors: error ? [...errors, error] : errors, providers, canDagster, dagster, fuelReadModel };
 }
 
 
-function ProviderCollectionRows({ providers, query, dagster }: Pick<ReturnType<typeof useCollectionStatus>, "providers" | "query" | "dagster">) {
+function ProviderCollectionRows({ providers, query, dagster, canDagster }: Pick<ReturnType<typeof useCollectionStatus>, "providers" | "query" | "dagster" | "canDagster">) {
   const rows = providers?.items.filter((item) => [item.name, item.source, item.job_name].join(" ").toLowerCase().includes(query.toLowerCase())) ?? [];
   // 행이 있을 때만 카드 테두리를 그린다(조회 중·검색 결과 0건에 빈 상자가 남지 않게).
   return (
@@ -153,10 +132,10 @@ function ProviderCollectionRows({ providers, query, dagster }: Pick<ReturnType<t
             { label: "공동 작업 상태", value: jobStatusLabel(item, statusLabel) },
             { label: "최근 시작", value: dateTime(item.last_started_at) },
             { label: item.status.startsWith("shared_job_") ? "공동 작업 최근 성공" : "최근 성공", value: dateTime(item.last_success_at) },
-            { label: item.source === "kric_timetable" ? "호출 보호 종료" : "다음 실행 예약", value: item.next_due_at ? dateTime(item.next_due_at) : item.mode === "scheduled" ? "하단 Dagster 스케줄 확인" : "정기 수집 없음" },
+            { label: item.source === "kric_timetable" ? "호출 보호 종료" : "다음 실행 예약", value: item.next_due_at ? dateTime(item.next_due_at) : canDagster && item.mode === "scheduled" ? "하단 Dagster 스케줄 확인" : item.mode === "scheduled" ? "확인 불가" : "정기 수집 없음" },
             { label: "설정 주기", value: intervalLabel(item.interval_seconds) },
           ]} />
-          <p className="text-xs text-text-secondary">{item.job_name ? <Link className="text-brand underline-offset-4 hover:underline" href={jobRunHref(item.job_name, dagster)}>{JOB_LABELS[item.job_name] ?? item.job_name} · 실행 확인</Link> : "연결된 정기 수집 작업 없음"} · {item.enabled ? "수집/조회 설정 활성" : "설정 비활성 또는 미연결"}</p>
+          <p className="text-xs text-text-secondary">{item.job_name && canDagster ? <Link className="text-brand underline-offset-4 hover:underline" href={jobRunHref(item.job_name, dagster)}>{JOB_LABELS[item.job_name] ?? item.job_name} · 실행 확인</Link> : item.job_name || "연결된 정기 수집 작업 없음"} · {item.enabled ? "수집/조회 설정 활성" : "설정 비활성 또는 미연결"}</p>
           {isolatedRows(item) ? <p className="text-xs text-text-secondary">최근 수집에서 원천 응답의 무효 행 {isolatedRows(item)?.toLocaleString("ko-KR")}건을 격리하고 나머지는 저장했습니다. 같은 행이 계속 격리되면 원천 응답 계약을 확인해 주세요.</p> : null}
           {item.source === "kric_timetable" ? <p className="text-xs text-text-secondary">보호 종료는 실행 예약이 아닙니다. 활성화된 Dagster 스케줄이 매시간 수집 가능 여부를 확인합니다.</p> : null}
           {item.error_code ? <p className={fieldCompletenessDegraded(item) ? "text-xs text-warning" : "text-xs text-destructive"}>{providerErrorMessage(item)}</p> : null}

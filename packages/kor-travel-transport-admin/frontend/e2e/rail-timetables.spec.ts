@@ -53,6 +53,7 @@ for (const width of [375, 1440]) test(`범위 밖 원본 좌표 역도 검색·�
 });
 
 test("KRIC 보호 종료 시각은 중지된 스케줄의 실행 예약으로 표시하지 않는다", async ({ page }) => {
+  await page.route("**/api/ops/capabilities", route => route.fulfill({ json: { data: { capabilities: ["dagster"] } } }));
   await page.route("**/api/ops/dagster/diagnostics", (route) => route.fulfill({ json: { data: {
     recent_runs: [], active_runs: [], active_limit_reached: false, schedules: [{
       name: "kric_timetable_collection_job_schedule", job_key: "kor-travel-transport:kric_timetable_collection_job",
@@ -79,6 +80,7 @@ test("수집 화면에서 KRIC 부분 적재와 노후 범위를 구분한다", 
     generated_at: new Date().toISOString(), items: [], ferry_window_start: "2026-09-27", ferry_window_end: "2026-10-06", ferry_expected_snapshots: 10, ferry_stored_snapshots: 2,
     kric_coverage: { station_count: 1108, linked_station_count: 500, expected_snapshots: 3324, stored_snapshots: 1000, fresh_snapshots: 300, oldest_collected_at: "2026-09-20T00:00:00Z" },
   } }));
+  await page.route("**/api/ops/capabilities", route => route.fulfill({ json: { data: { capabilities: ["dagster"] } } }));
   await page.route("**/api/ops/dagster/diagnostics", (route) => route.fulfill({ status: 503, json: { code: "DAGSTER_UNAVAILABLE" } }));
   await page.goto("/collections");
   const region = page.getByRole("region", { name: "KRIC 시간표 적재 범위" });

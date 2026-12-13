@@ -43,11 +43,11 @@ type ConsoleRun = {
   max_runtime_ms: number | null; collection_outcome: DagsterRun["collectionOutcome"];
   field_completeness: DagsterRun["fieldCompleteness"];
 };
-type ConsoleDiagnostics = {
+export type ConsoleDiagnostics = {
   recent_runs: ConsoleRun[];
   active_runs: ConsoleRun[];
   active_limit_reached: boolean;
-  schedules: (Pick<OpsScheduleItem, "name" | "job_key" | "cron"> & { status: string })[];
+  schedules: (Pick<OpsScheduleItem, "name" | "job_key" | "cron"> & { status: string; code_location?: string | null; next_tick_at?: string | null; flags?: { overdue?: boolean } })[];
 };
 const seconds = (at: string | null) => at && Number.isFinite(Date.parse(at)) ? Date.parse(at) / 1000 : null;
 const jobName = (jobKey: string) => jobKey.slice(jobKey.indexOf(":") + 1);

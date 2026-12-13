@@ -20,11 +20,10 @@ test.each([
   ["/fuel", "/fuel"],
   ["/rail/mapping", "/rail/mapping"],
   ["/rail/mapping/variant", "/rail/mapping"],
-  ["/ops", "/ops"],
-  ["/collections", "/ops"],
-  ["/ops/x/collections", "/ops"],
-  ["/ops/x/address-refresh", "/ops"],
-  ["/ops/x/address-refresh/runs/example", "/ops"],
+  ["/collections", "/ops/x/collections"],
+  ["/ops/x/collections", "/ops/x/collections"],
+  ["/ops/x/address-refresh", "/ops/x/address-refresh"],
+  ["/ops/x/address-refresh/runs/example", "/ops/x/address-refresh"],
   ["/api-test", "/api-test"],
   ["/bus/express/terminal/1", "/bus/express"],
   ["/bus/intercity/terminal/1", "/bus/intercity"],
@@ -145,7 +144,7 @@ test.each([
 
 test("모든 메뉴 항목은 페이지 제목·설명 정본을 가진다", () => {
   const hrefs = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.href));
-  expect(Object.keys(PAGE_HEADINGS).sort()).toEqual([...hrefs].sort());
+  expect(Object.keys(PAGE_HEADINGS).sort()).toEqual([...hrefs, "/ops"].sort());
   for (const heading of Object.values(PAGE_HEADINGS)) {
     expect(heading.title.trim()).not.toBe("");
     expect(heading.description.trim()).not.toBe("");

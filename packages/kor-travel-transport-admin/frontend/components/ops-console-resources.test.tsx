@@ -3,10 +3,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { OpsResources } from "@kor-travel/ui/ops";
 
+import { AdminShell } from "./admin-shell";
 import { OpsConsole } from "./ops-console";
 
 const at = "2026-12-13T07:00:00+09:00";
-const page = <OpsConsole view="resources" id="" liveUrl={null} />;
+vi.mock("next/navigation", () => ({ usePathname: () => "/ops", useSearchParams: () => new URLSearchParams("view=resources") }));
+const page = <AdminShell><OpsConsole view="resources" id="" liveUrl={null} /></AdminShell>;
 const capabilities = (names: string[]) => Response.json({ data: { capabilities: names, topics: [] } });
 
 afterEach(() => {

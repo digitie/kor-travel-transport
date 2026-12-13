@@ -19,6 +19,9 @@ for (const width of [320, 375, 414, 768, 1023]) {
   test("좁은 화면은 공통 drawer에서 운영 콘솔과 시간표로 이동한다 " + width + "px", async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/ops/capabilities", route => route.fulfill({ json: {
+      data: { capabilities: ["overview"], topics: [], actions: [] },
+    } }));
     await isolatedPage(page, baseURL);
     const trigger = page.getByRole("button", { name: "메뉴 열기", exact: true });
     await expect(trigger).toBeVisible();
@@ -27,11 +30,11 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await trigger.click();
     const drawer = page.getByRole("dialog");
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole("link")).toHaveCount(19); // 브랜드 링크 + 메뉴 18개
+    await expect(drawer.getByRole("link")).toHaveCount(21); // 브랜드 링크 + 메뉴 20개
     await expect(drawer.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
     const menu = drawer.getByRole("navigation", { name: "주요 메뉴", exact: true });
-    await expect(menu.getByRole("link")).toHaveCount(18);
-    const ops = menu.getByRole("link", { name: "운영 콘솔", exact: true });
+    await expect(menu.getByRole("link")).toHaveCount(20);
+    const ops = menu.getByRole("link", { name: "운영 개요", exact: true });
     await expect(ops).toHaveAttribute("href", "/ops");
     await expect(menu.locator('[aria-current="page"]')).toHaveAttribute("href", "/fuel");
     const target = menu.getByRole("link", { name: "시간표 조회", exact: true });
@@ -49,17 +52,14 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await trigger.click();
-    await page.route("**/api/ops/capabilities", route => route.fulfill({ json: {
-      data: { capabilities: ["overview"], topics: [], actions: [] },
-    } }));
     await page.route("**/api/ops/overview", route => route.fulfill({ json: {
-      data: { provided: [], recent_actions: [] },
+      data: { provided: [], recent_actions: [] }, meta: { request_id: "menu", duration_ms: 1 },
     } }));
     await ops.click();
     await expect(page).toHaveURL(/\/ops$/);
     await expect(page.getByRole("heading", { level: 1, name: "교통 - 운영 개요", exact: true })).toBeVisible();
-    const consoleNav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
-    await expect(consoleNav.getByRole("link", { name: "운영 개요" })).toHaveAttribute("aria-current", "page");
+    await expect(page.locator('[data-slot="ops-dashboard"]')).toBeVisible();
+    await expect(page.locator("main")).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(drawer).toHaveCount(0);
     await trigger.click();

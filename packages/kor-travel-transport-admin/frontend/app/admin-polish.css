@@ -122,7 +122,7 @@
     [data-slot="native-select"],
     select,
     input:is([type="search"], [type="text"], [type="date"], [type="datetime-local"], [type="time"], [type="number"])
-  ):not(.kt-map-workspace *, .parking-admin *, [data-size="sm"]) {
+  ):not(.kt-map-workspace *, .parking-admin *, [data-slot="ops-dashboard"] *, [data-size="sm"]) {
     height: var(--control-h);
     min-height: var(--control-h);
     border: 1px solid var(--control-line);

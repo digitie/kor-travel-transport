@@ -28,22 +28,42 @@ async function fixtures(page: Page, capabilities = ["dagster"]) {
 test("320px에서 전체 운영 메뉴의 확장 링크를 키보드로 전환한다", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await fixtures(page, ["overview", "dagster", "failures", "datasets", "resources", "calls", "logs"]);
+  await page.route("**/api/ops/dagster/catalog", route => route.fulfill({ json: { data: { locations: [] }, meta } }));
   await page.goto("/ops?view=request");
-  const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+  await expect(page.getByRole("heading", { level: 1, name: "교통 - 로그·요청 타임라인" })).toBeVisible();
+  const toggle = page.getByRole("button", { name: "메뉴 열기" });
+  await toggle.click();
+  const nav = page.getByRole("navigation", { name: "주요 메뉴" });
   const current = nav.locator('[aria-current="page"]');
-  await expect(current).toHaveText("요청 추적");
-  await expect(nav.getByRole("link")).toHaveCount(11);
+  await expect(current).toHaveText("로그·요청 타임라인");
+  await expect(nav.getByRole("link")).toHaveCount(27);
+  expect((await nav.getByRole("link").allTextContents()).slice(0, 12)).toEqual([
+    "홈", "운영 개요", "Dagster 카탈로그", "실패 알림", "스케줄·센서", "데이터셋 신선도",
+    "자원·실시간 지표", "API 호출", "로그·요청 타임라인", "수집 상태", "주소 갱신", "교통 지도",
+  ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await nav.getByRole("link", { name: "Dagster 카탈로그" }).press("Enter");
+  await expect(page).toHaveURL(/view=dagster$/);
+  await expect(page.getByRole("heading", { level: 1, name: "교통 - Dagster 카탈로그" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("main")).toBeFocused();
+  await toggle.click();
   await nav.getByRole("link", { name: "수집 상태", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/ops\/x\/collections$/);
-  await expect(current).toHaveText("수집 상태");
   await expect(page.getByRole("heading", { level: 1, name: "교통 - 수집 상태" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "요청 추적" })).toHaveAttribute("href", "/ops?view=request");
+  await expect(page.getByText("일부 자료 미완료", { exact: true })).toBeVisible();
+  await expect(page.locator("main")).toBeFocused();
+  await toggle.click();
+  await expect(current).toHaveText("수집 상태");
+  await expect(nav.getByRole("link", { name: "로그·요청 타임라인" })).toHaveAttribute("href", "/ops?view=logs");
 });
 
 test("home and collection use the Ops BFF; failure details load only on selection", async ({ page }) => {
   await fixtures(page);
   const requested: string[] = [];
+  // 개발 모드의 StrictMode가 취소한 첫 요청은 완료된 조회에 포함하지 않는다.
+  const completed: string[] = [];
+  page.on("requestfinished", request => { completed.push(new URL(request.url()).pathname); });
   page.on("request", request => { requested.push(new URL(request.url()).pathname); });
   await page.route(`**${base}/runs/${runId}/events?**`, route => {
     expect(new URL(route.request().url()).searchParams.get("errors_only")).toBe("true");
@@ -58,9 +78,9 @@ test("home and collection use the Ops BFF; failure details load only on selectio
   const recent = page.getByRole("region", { name: "최근 실행", exact: true });
   await expect(recent.getByRole("link", { name: "상세", exact: true }).first()).toHaveAttribute("href", `/ops?view=run&id=${runId}`);
   await page.goto("/collections");
-  const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+  const nav = page.getByRole("navigation", { name: "주요 메뉴" });
   await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", "/ops/x/collections");
-  await expect(nav.getByRole("link", { name: "요청 추적" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "로그·요청 타임라인" })).toHaveCount(0);
   await expect(page.getByText("일부 자료 미완료", { exact: true })).toBeVisible();
   await expect(page.getByText("원천 필드 채움률 저하", { exact: true })).toBeVisible();
   expect(requested).not.toContain(`${base}/runs/${runId}/events`);
@@ -69,7 +89,7 @@ test("home and collection use the Ops BFF; failure details load only on selectio
   await expect(selected).toContainText("ALL_SOURCES_FAILED");
   await expect(selected).toContainText("실패한 호출 수: 3");
   await expect(selected).not.toContainText("fixture-hidden-canary");
-  expect(requested.filter(path => path === `${base}/diagnostics`)).toHaveLength(2);
+  expect(completed.filter(path => path === `${base}/diagnostics`)).toHaveLength(2);
   expect(requested.some(path => path.startsWith("/api/dagster/"))).toBe(false);
 });
 
@@ -78,7 +98,7 @@ test("old Dagster bookmark opens Common pipeline; run output and rerun use Ops e
   await page.route(`**${base}/catalog`, route => route.fulfill({ json: { data: { locations: [] }, meta } }));
   await page.goto("/admin/dagster");
   await expect(page).toHaveURL(/\/ops\?view=dagster$/);
-  const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+  const nav = page.getByRole("navigation", { name: "주요 메뉴" });
   await expect(nav.getByRole("link", { name: "Dagster 카탈로그" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "주소 갱신", exact: true })).toHaveAttribute("href", "/ops/x/address-refresh");
   for (const path of ["/api/dagster/graphql", "/api/dagster/console"]) {

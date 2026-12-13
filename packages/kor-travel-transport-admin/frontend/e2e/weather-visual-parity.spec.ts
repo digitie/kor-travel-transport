@@ -15,7 +15,7 @@ async function loginWithFixtures(page: Page, pathname: string) {
     const url = new URL(route.request().url());
     const origin = new URL(page.url()).origin;
     if (origin !== "null" && url.origin !== origin && /^https?:$/.test(url.protocol)) return route.abort();
-    if (url.pathname === "/api/ops/capabilities" && pathname === "/collections") return route.fulfill({ json: {
+    if (url.pathname === "/api/ops/capabilities") return route.fulfill({ json: {
       data: { capabilities: ["overview", "dagster"], topics: [], actions: [] },
     } });
     if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: dagster });
@@ -42,6 +42,7 @@ async function loginWithFixtures(page: Page, pathname: string) {
     await expect(page.locator(".map-workbench")).toBeVisible();
     // 좁은 화면의 map 공용 작업면은 필터를 "지도 필터" 버튼 뒤에 접어 둔다.
     const filterToggle = page.getByRole("button", { name: "지도 필터" });
+    await expect(page.locator('[data-slot="admin-shell-rail"] a[href="/ops"]')).toHaveCount(1);
     if (await filterToggle.isVisible()) await filterToggle.click();
     await expect(page.getByLabel("장소 검색")).toBeVisible();
     await expect(page.locator(".map-workbench")).not.toContainText("조회 중");
@@ -123,7 +124,7 @@ for (const width of widths) {
       const nav = shell.getByRole("navigation", { name: "주요 메뉴" });
       const logout = shell.getByRole("button", { name: "로그아웃", exact: true });
       await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-      await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", pathname === "/collections" ? "/ops" : pathname);
+      await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", pathname === "/collections" ? "/ops/x/collections" : pathname);
       if (width < 1024) {
         await nav.locator("a").last().focus();
         await expect(nav.locator("a").last()).toBeFocused();
@@ -133,11 +134,11 @@ for (const width of widths) {
       await logout.focus();
       await expect(logout).toBeFocused();
       await expect(logout).toBeInViewport();
+      // 서랍 열림 애니메이션 이후의 실제 누름 영역을 측정한다.
+      await logout.click({ trial: true });
       const logoutBox = await rectangle(logout);
       expect(logoutBox.x).toBeGreaterThanOrEqual(0);
       expect(logoutBox.x + logoutBox.width).toBeLessThanOrEqual(width);
-      // trial 클릭으로 가림·pointer-events 회귀도 검사하되 세션은 유지한다.
-      await logout.click({ trial: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
       expect(unexpected).toEqual([]);
       await page.mouse.move(0, 0);

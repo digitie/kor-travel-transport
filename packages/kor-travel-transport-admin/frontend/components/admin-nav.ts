@@ -1,7 +1,6 @@
 // 메뉴 정본. AdminShell(사이드바)과 PageHeader(섹션 라벨)가 같은 그룹·라우트를 쓴다.
 // 이 파일에는 JSX가 없어 PageHeader와 AdminShell이 서로 순환 import하지 않는다.
 import {
-  ActivityIcon,
   BusIcon,
   ChartNoAxesCombinedIcon,
   FuelIcon,
@@ -25,6 +24,12 @@ export const NAV_GROUPS = [
     section: "개요",
     items: [
       { href: "/", label: "홈", icon: HomeIcon },
+    ],
+  },
+  {
+    group: "교통",
+    section: "교통",
+    items: [
       { href: "/map", label: "교통 지도", icon: MapIcon },
     ],
   },
@@ -80,7 +85,6 @@ export const NAV_GROUPS = [
     group: "운영",
     section: "운영",
     items: [
-      { href: "/ops", label: "운영 콘솔", icon: ActivityIcon },
       { href: "/api-test", label: "API 점검", icon: ChartNoAxesCombinedIcon },
     ],
   },
@@ -106,10 +110,8 @@ function isActive(pathname: string, href: string) {
 export function getActiveAdminItem(pathname: string | null | undefined) {
   // 테스트처럼 라우터 밖에서 렌더하면 usePathname이 null을 준다.
   if (!pathname) return undefined;
-  // 기존 /collections 북마크도 운영 콘솔의 수집 상태 화면을 연다.
-  const path = isActive(pathname, "/collections") ? "/ops" : pathname;
   return navItems
-    .filter((item) => isActive(path, item.href))
+    .filter((item) => isActive(pathname, item.href))
     .sort((a, b) => b.href.length - a.href.length)[0];
 }
 
@@ -135,10 +137,11 @@ export const PAGE_HEADINGS = {
   "/ferry": { title: "배편", description: "항구를 여러 곳 선택해 오늘부터 10일간의 저장 운항편을 비교합니다. 항로·터미널 기준자료도 함께 찾아볼 수 있습니다." },
   "/ops": { title: "운영 콘솔", description: "파이프라인, 수집 신선도, API 호출과 로그를 확인합니다." },
   "/api-test": { title: "API 점검", description: "이 화면은 저장 데이터 조회 경로만 테스트합니다. 수집·백업 API와 지도 상세의 별도 좌표 보정 경로는 여기에 노출하지 않습니다." },
-} as const satisfies Record<(typeof NAV_GROUPS)[number]["items"][number]["href"], { title: string; description: string }>;
+} as const satisfies Record<"/ops" | (typeof NAV_GROUPS)[number]["items"][number]["href"], { title: string; description: string }>;
 
 /** 현재 경로가 속한 메뉴 항목의 제목·설명(없으면 undefined). */
 export function getAdminPageHeading(pathname: string | null | undefined): { title: string; description: string } | undefined {
+  if (pathname === "/ops") return PAGE_HEADINGS["/ops"];
   if (pathname) {
     if (isActive(pathname, "/collections")) return OPS_EXTENSIONS.collections;
     const extension = Object.values(OPS_EXTENSIONS).find(item => isActive(pathname, item.href));

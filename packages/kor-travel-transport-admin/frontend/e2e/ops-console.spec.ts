@@ -169,11 +169,16 @@ for (const width of [375, 1280]) {
     ] }) }));
 
     await page.goto("/ops");
-    const nav = page.getByRole("navigation", { name: "운영 콘솔 화면" });
+    await expect(page.getByText("이 운영 화면을 사용할 수 없습니다.")).toBeVisible();
+    const toggle = page.getByRole("button", { name: "메뉴 열기" });
+    if (width < 1024) await toggle.click();
+    const nav = page.getByRole("navigation", { name: "주요 메뉴" });
     await nav.getByRole("link", { name: "자원·실시간 지표", exact: true }).click();
-    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", "/ops?view=resources");
     await expect(page.getByRole("heading", { level: 1, name: "교통 - 자원·실시간 지표" })).toBeVisible();
     await expect(page).toHaveURL(/\/ops\?view=resources$/);
+    if (width < 1024) await toggle.click();
+    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", "/ops?view=resources");
+    if (width < 1024) await page.keyboard.press("Escape");
     const host = page.getByRole("region", { name: "odroid" });
     await expect(host).toContainText("0.0%");
     await expect(page.getByRole("region", { name: "PostgreSQL" })).toContainText("확인 불가");
@@ -184,3 +189,82 @@ for (const width of [375, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+for (const width of [320, 390, 1440]) {
+  test("운영 개요의 검색·표·상세 부모 메뉴와 뒤로 가기 " + width + "px", async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await session(page, ["overview", "dagster", "failures", "datasets", "logs"]);
+    await page.route("**/api/ops/overview", route => route.fulfill({ json: envelope({
+      provided: ["open_signatures", "running_runs", "stalled_runs", "stale_datasets", "recent_actions"],
+      running_runs: 2, stalled_runs: 0, open_signatures: 3, stale_datasets: 1, recent_actions: [],
+    }) }));
+    const run = { run_id: runId, job_key: "transport:fuel_collection_job", status: "STARTED", started_at: at };
+    await page.route("**/api/ops/dagster/diagnostics", route => route.fulfill({ json: envelope({
+      active_runs: [run, { ...run, job_key: "transport:rail", status: "QUEUED", started_at: null, run_id: requestId }],
+      recent_runs: [], active_limit_reached: false, schedules: [],
+    }) }));
+    await page.route("**/api/ops/datasets", route => route.fulfill({ json: envelope({
+      items: [{ dataset_key: "opinet_browser", label: "전국 주유소 유가", state: "stale", actual: { last_success_at: at } }],
+    }) }));
+    await page.route("**/api/ops/failures?**", route => route.fulfill({ json: envelope({ items: [{
+      signature: "sig", state: "open", job_keys: [run.job_key], last_seen_at: at, count_24h: 4, reason: "TIMEOUT",
+    }] }, { page: { page_size: 25, next_cursor: null } }) }));
+    await page.route("**/api/ops/dagster/runs/**", route => route.fulfill({ status: 503, json: { code: "NOT_AVAILABLE" } }));
+    await page.goto("/ops");
+    const dashboard = page.locator('[data-slot="ops-dashboard"]');
+    await expect(dashboard).toContainText("유가 읽기 모델 게시 지연");
+    await expect(dashboard).toContainText("24시간 4회");
+    await expect(dashboard).toContainText("주기 조회");
+    await expect(page.getByRole("navigation", { name: "운영 콘솔 화면" })).toHaveCount(0);
+    const search = dashboard.getByRole("searchbox", { name: "활성 실행에서 job · run ID 검색" });
+    await expect(search).toHaveCSS("min-height", "44px");
+    await expect(dashboard.getByRole("heading", { level: 2, name: "운영 개요" })).toHaveCSS("font-size", "28px");
+    await expect(dashboard.getByRole("cell").first()).toHaveCSS("font-size", "13.5px");
+    if (width === 1440) {
+      const rail = page.getByRole("navigation", { name: "주요 메뉴" });
+      await expect(rail.getByRole("link", { name: "운영 개요" })).toBeInViewport();
+      await expect(rail.getByRole("link", { name: "주소 갱신" })).toBeInViewport();
+    }
+    await expect(dashboard).toContainText(requestId);
+    await search.fill("fuel");
+    await search.press("Enter");
+    await expect(dashboard).not.toContainText(requestId);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const link = dashboard.getByRole("link", { name: "transport:fuel_collection_job · " + runId });
+    await link.click();
+    await expect(page).toHaveURL(/view=run&id=/);
+    await expect(page.getByRole("heading", { level: 1, name: "교통 - Dagster 카탈로그" })).toBeVisible();
+    if (width < 1024) await page.getByRole("button", { name: "메뉴 열기" }).click();
+    const menu = page.getByRole("navigation", { name: "주요 메뉴" });
+    await expect(menu.locator('[aria-current="page"]')).toHaveText("Dagster 카탈로그");
+    if (width < 1024) await page.keyboard.press("Escape");
+    await page.goBack();
+    await expect(dashboard).toBeVisible();
+    if (width < 1024) await page.getByRole("button", { name: "메뉴 열기" }).click();
+    await expect(menu.locator('[aria-current="page"]')).toHaveText("운영 개요");
+  });
+}
+
+test("320px에서 쿼리 뒤로 가기는 열린 서랍을 닫고 본문 초점과 부모 선택을 복귀시킨다", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await session(page, ["dagster", "logs"]);
+  await page.route("**/api/ops/dagster/catalog", route => route.fulfill({ json: envelope({ locations: [] }) }));
+  await page.route("**/api/ops/logs?**", route => route.fulfill({ json: envelope({ items: [] }) }));
+  await page.goto("/ops?view=dagster");
+  const open = page.getByRole("button", { name: "메뉴 열기" });
+  const menu = page.getByRole("navigation", { name: "주요 메뉴" });
+  const catalog = page.getByRole("heading", { level: 1, name: "교통 - Dagster 카탈로그" });
+  await expect(catalog).toBeVisible();
+  await open.click();
+  await menu.getByRole("link", { name: "로그·요청 타임라인" }).click();
+  await expect(page.getByRole("link", { name: "요청 추적" })).toHaveAttribute("href", "/ops?view=request");
+  await expect(page.locator("main")).toBeFocused();
+  await open.click();
+  await expect(menu.locator('[aria-current="page"]')).toHaveText("로그·요청 타임라인");
+  await page.goBack();
+  await expect(catalog).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("main")).toBeFocused();
+  await open.click();
+  await expect(menu.locator('[aria-current="page"]')).toHaveText("Dagster 카탈로그");
+});
