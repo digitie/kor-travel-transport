@@ -8,14 +8,14 @@ import {
   RequestExplorer, RequestTimeline, createOpsLogTailFeed, isValidRequestId, logTailFilter, useOpsLive,
   type OpsCallRecord, type OpsInboundRequestRecord, type OpsLiveResume, type OpsLiveSubscription,
   type OpsLogPageRequest, type OpsLogRecord, type OpsLogSnapshot, type OpsOutboundTargetStats,
-  type OpsPageRequest, type OpsTimelineItem,
+  type OpsPageRequest,
 } from "@kor-travel/ui/ops";
 
 import { getOpsTicket, opsHref, pageFrom, pollOps, query, readOps } from "@/lib/ops-console-client";
 import { loadTransportLogs, loadTransportTimeline } from "@/lib/ops-log-console";
 import { Button } from "./ui/button";
 import { useOpsLinks } from "./ops-menu";
-import { useOpsResource } from "./ops-console-resource";
+import { useOpsQuery, useOpsResource } from "./ops-console-resource";
 
 const requestHref = (id: string) => opsHref("request", id);
 function useExplorerLinks() {
@@ -61,12 +61,11 @@ export function Requests({ id }: { id: string }) {
   const links = useOpsLinks();
   const router = useRouter();
   const valid = isValidRequestId(id);
-  const { data, error, meta, loading, onRetry } = useOpsResource<{ items: OpsTimelineItem[] }>(
-    valid ? `timeline/${encodeURIComponent(id)}` : null);
+  const { data, error, meta, loading, onRetry } = useOpsQuery(valid ? id : null, loadTransportTimeline);
   return <>
     <RequestExplorer key={id} defaultValue={id} onOpen={value => router.push(requestHref(value))} />
     {id && !valid && <p role="alert">요청 ID 형식을 확인해 주세요.</p>}
-    {valid && <RequestTimeline data={data && { ...data, request_id: id }} sources={meta?.sources}
+    {valid && <RequestTimeline data={data} sources={meta?.sources}
       isLoading={loading} isError={!!error} onRetry={onRetry} refHref={item => {
         if (item.kind === "call") return links.call?.(item.ref);
         if (item.kind === "run_event") return links.run?.(item.ref);

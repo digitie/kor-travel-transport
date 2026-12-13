@@ -61,3 +61,10 @@ test("유효하지 않은 경로, 타 요청 응답, 요청 참조 불일치를 
   reply({ request_id: id, items: [{ kind: "request", ref: trace }] });
   await expect(loadTransportTimeline(id, signal)).rejects.toThrow();
 });
+
+test.each([
+  [null, 123], ["first", "first"], [" ", "next"], [{}, null],
+])("잘못된 첫 커서 %j 또는 다음 커서 %j를 재사용하지 않는다", async (first_cursor, next_cursor) => {
+  reply({ items: [], first_cursor }, { page: { page_size: 9, next_cursor } });
+  await expect(loadTransportLogs(first, signal)).rejects.toThrow();
+});

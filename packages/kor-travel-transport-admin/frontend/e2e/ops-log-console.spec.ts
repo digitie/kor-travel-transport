@@ -96,3 +96,104 @@ test("로그 권한 없는 직접 링크는 목록·타임라인·실시간을 �
   await expect(page.getByText("이 운영 화면을 사용할 수 없습니다.")).toBeVisible();
   expect(calls).toEqual([]);
 });
+
+test("검색·기간·수준·원천을 바꾸면 커서가 초기화되고 부분 조회와 실패를 구별한다", async ({ page }) => {
+  await fixtures(page);
+  const term = "교통 & IC 50%_+";
+  const queries: URLSearchParams[] = [];
+  let fail = false;
+  await page.route("**/api/ops/logs/console?**", route => {
+    const query = new URL(route.request().url()).searchParams;
+    queries.push(query);
+    if (fail) return route.fulfill({ status: 503, json: { code: "OPS_UNAVAILABLE" } });
+    const partial = query.has("q");
+    return route.fulfill({ json: {
+      data: { items: partial ? [] : [{ ...row, source: "run", request_id: null, run_id: id,
+        message: "실행 기록", detail: { password: "fixture-hidden-value", state: "completed" } }] },
+      meta: { ...meta, page: { page_size: 9, next_cursor: query.has("cursor") || partial ? null : "next" },
+        sources: partial ? [{ name: "transport", status: "stale", checked_at: at }] : [] },
+    } });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/ops?view=logs");
+  const consoleView = page.getByRole("region", { name: "로그·요청 타임라인" });
+  await expect(consoleView.locator("pre")).toContainText("completed");
+  await expect(consoleView).not.toContainText("fixture-hidden-value");
+  await consoleView.getByRole("button", { name: "다음 페이지" }).click();
+  await expect(consoleView.getByRole("button", { name: "이전 페이지" })).toBeEnabled();
+  await consoleView.getByRole("button", { name: "실행", exact: true }).click();
+  await consoleView.getByLabel("조회 기간").selectOption("15");
+  await consoleView.getByLabel("최소 로그 수준").selectOption("ERROR");
+  const search = consoleView.getByRole("textbox", { name: "로그 검색" });
+  await search.fill(term);
+  await expect(consoleView.getByText(/현재 받은 기록에서 일치/)).toBeVisible();
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    source: "run", minutes: "15", min_level: "ERROR", page_size: "9", q: term,
+  });
+  await expect(consoleView.getByRole("button", { name: "이전 페이지" })).toBeDisabled();
+  fail = true;
+  await consoleView.getByRole("button", { name: "로그 새로고침" }).click();
+  await expect(consoleView.getByRole("alert")).toContainText("로그를 불러오지 못했습니다");
+  fail = false;
+  await consoleView.getByRole("button", { name: "다시 조회" }).click();
+  await expect(consoleView.getByText(/현재 받은 기록에서 일치/)).toBeVisible();
+  await search.fill(id);
+  await search.press("Enter");
+  await expect(consoleView.getByText("요청 흐름", { exact: true })).toBeVisible();
+  await expect(consoleView.getByText(id, { exact: true }).first()).toBeVisible();
+});
+
+test("모바일에서 요청 ID 검색 시 잘림과 HTTP 결측을 알린다", async ({ page }) => {
+  const calls = await fixtures(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/ops/timeline/" + id, route => route.fulfill({ json: {
+    data: { request_id: id, items: [{ app: "transport", at, kind: "log", ref: "l_test", summary: "기록 시작" }] },
+    meta: { ...meta, sources: [{ name: "transport", checked_at: at, status: "stale", reason: "TIMELINE_TRUNCATED" }] },
+  } }));
+  await page.goto("/ops?view=logs");
+  const search = page.getByRole("textbox", { name: "로그 검색" });
+  await search.fill(id);
+  await search.press("Enter");
+  const sheet = page.getByRole("dialog", { name: "선택 로그 상세" });
+  await expect(sheet.getByText(id, { exact: true })).toBeVisible();
+  await expect(sheet.getByText(/이후 이벤트는 생략했습니다/)).toBeVisible();
+  await expect(sheet.getByText("응답 시간", { exact: false })).toHaveText("응답 시간—");
+  await expect.poll(() => calls.some(path => new URL(path, origin).searchParams.get("q") === id)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "로그 검색" })).toHaveValue(id);
+});
+
+test("직접 링크의 요청 ID를 검증하고 확정된 HTTP 요약만 표시한다", async ({ page }) => {
+  const calls = await fixtures(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/ops?view=logs&id=invalid");
+  await expect(page.getByText("요청 ID 형식을 확인해 주세요.")).toBeVisible();
+  expect(calls).toEqual([]);
+  await page.route("**/api/ops/timeline/" + id, route => route.fulfill({ json: {
+    data: { request_id: id, items: [{ app: "transport", at, kind: "request", ref: id, summary: "조회 완료" }],
+      http: { method: "GET", route: "/test/route", status: 200, duration_ms: 123 } },
+    meta: { ...meta, sources: [{ name: "transport", checked_at: at, status: "ok" }] },
+  } }));
+  await page.goto("/ops?view=logs&id=" + id);
+  const panel = page.getByRole("region", { name: "선택 로그" });
+  await expect(panel.getByText("/test/route")).toBeVisible();
+  await expect(panel.getByText("123 ms")).toBeVisible();
+  await expect(panel.getByText(id, { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "로그 검색" })).toHaveValue(id);
+});
+
+test("복원된 로그 화면은 다시 권한을 확인하고 거절되면 이전 상세를 버린다", async ({ page }) => {
+  const calls = await fixtures(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/ops?view=logs");
+  await expect(page.getByText("선택한 로그", { exact: true })).toBeVisible();
+  const before = calls.length;
+  await page.route("**/api/ops/capabilities", route => route.fulfill({ json: {
+    data: { capabilities: ["overview"], topics: [] }, meta,
+  } }));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.getByText("이 운영 화면을 사용할 수 없습니다.")).toBeVisible();
+  await expect(page.getByText("선택한 로그", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "로그·요청 타임라인" })).toHaveCount(0);
+  expect(calls).toHaveLength(before);
+});

@@ -11,12 +11,14 @@ export const loadTransportLogs: OpsLogConsoleProps["loadLogs"] = async (
   const response = await readOps<OpsConsoleLogs>(
     "logs/console" + query({ source, minutes, page_size, q: q?.trim(), min_level, cursor }), signal,
   );
-  const { items } = response.data;
+  const { items, first_cursor } = response.data;
   const page = response.meta.page;
   if (!Array.isArray(items) || items.length > page_size || page?.page_size !== page_size ||
       items.some(row => !OPS_LOG_SOURCES.includes(row.source) || !OPS_LOG_LEVELS.includes(row.level) ||
         (source !== "all" && row.source !== source)) ||
-      (page.next_cursor != null && (!page.next_cursor || page.next_cursor === cursor))) {
+      (first_cursor != null && (typeof first_cursor !== "string" || !first_cursor.trim())) ||
+      (page.next_cursor != null && (typeof page.next_cursor !== "string" || !page.next_cursor.trim() ||
+        page.next_cursor === cursor || page.next_cursor === first_cursor))) {
     throw new Error("로그 목록 응답을 확인할 수 없습니다.");
   }
   return response;
