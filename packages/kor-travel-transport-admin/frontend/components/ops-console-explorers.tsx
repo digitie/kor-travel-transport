@@ -12,12 +12,14 @@ import {
 } from "@kor-travel/ui/ops";
 
 import { getOpsTicket, opsHref, pageFrom, pollOps, query, readOps } from "@/lib/ops-console-client";
+import { useOpsLinks } from "./ops-menu";
 import { useOpsResource } from "./ops-console-resource";
 
 const requestHref = (id: string) => opsHref("request", id);
-const runHref = (id: string) => opsHref("run", id);
-const callHref = (id: string) => opsHref("call", id);
-const links = { requestHref, runHref, callHref };
+function useExplorerLinks() {
+  const links = useOpsLinks();
+  return { requestHref: links.request, runHref: links.run, callHref: links.call };
+}
 
 async function fetchOutbound(signal: AbortSignal) {
   const { data, meta } = await readOps<{ items: OpsOutboundTargetStats[]; window_from: string; window_to: string }>("calls/outbound", signal);
@@ -34,11 +36,13 @@ async function fetchInbound({ cursor, pageSize }: OpsPageRequest, signal: AbortS
 }
 
 export function Calls() {
+  const links = useExplorerLinks();
   return <CallExplorer {...links} fetchOutbound={fetchOutbound} fetchCalls={fetchCalls} fetchInbound={fetchInbound} />;
 }
 
 type Receipt = { id: number; source: string; endpoint: string; received_at: string; parse_status: string; status_code: number | null };
 export function Call({ id }: { id: string }) {
+  const links = useExplorerLinks();
   const result = useOpsResource<OpsCallRecord & { raw_responses: Receipt[] }>(`calls/${encodeURIComponent(id)}`);
   if (!result.data) return <OpsScreenFallback {...result} slot="transport-call" />;
   return <>
@@ -52,6 +56,7 @@ export function Call({ id }: { id: string }) {
 }
 
 export function Requests({ id }: { id: string }) {
+  const links = useOpsLinks();
   const router = useRouter();
   const valid = isValidRequestId(id);
   const { data, error, meta, loading, onRetry } = useOpsResource<{ items: OpsTimelineItem[] }>(
@@ -61,16 +66,17 @@ export function Requests({ id }: { id: string }) {
     {id && !valid && <p role="alert">요청 ID 형식을 확인해 주세요.</p>}
     {valid && <RequestTimeline data={data && { ...data, request_id: id }} sources={meta?.sources}
       isLoading={loading} isError={!!error} onRetry={onRetry} refHref={item => {
-        if (item.kind === "call") return callHref(item.ref);
-        if (item.kind === "run_event") return runHref(item.ref);
+        if (item.kind === "call") return links.call?.(item.ref);
+        if (item.kind === "run_event") return links.run?.(item.ref);
         if (item.kind === "log") return opsHref("logs", id);
-        if (item.kind === "action") return opsHref("action", item.ref);
+        if (item.kind === "action") return links.action?.(item.ref);
         return null;
       }} />}
   </>;
 }
 
 export function Logs({ id, liveUrl, liveEnabled }: { id: string; liveUrl: string | null; liveEnabled: boolean }) {
+  const links = useExplorerLinks();
   const [feed] = useState(createOpsLogTailFeed);
   const [snapshot, setSnapshot] = useState<OpsLogSnapshot | null>(null);
   const [refreshKey, refresh] = useState(0);
@@ -99,6 +105,7 @@ export function Logs({ id, liveUrl, liveEnabled }: { id: string; liveUrl: string
       ...filters, cursor, page_size: pageSize, request_id: id, min_level: filters.source === "system" ? filters.min_level : null,
     })}`, signal)), [id]);
   return <>
+    {!id && <Link className="underline" href={opsHref("request")}>요청 추적</Link>}
     {id && <p>요청 ID <Link href={requestHref(id)}>{id}</Link></p>}
     {replay.length > 0 && <OpsLiveBadge state={live.state} lastUpdatedAt={live.lastEventAt} />}
     <LogExplorer {...links} fetchPage={fetchPage} sources={["system", "request", "audit"]}

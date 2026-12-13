@@ -124,3 +124,26 @@ test("거절된 구독은 재개하지 않고 상세를 주기적으로 다시 �
   expect(detail.data?.count_total).toBe(8);
   expect(resume).not.toHaveBeenCalled();
 });
+
+test("수동 취소만 있는 쪽은 자동으로 넘기지 않고 다음 커서와 포함 선택을 유지한다", async () => {
+  const items = [{ signature: "CANCELED:manual:m" }];
+  const page = { page_size: 25, next_cursor: "more", total: 11 };
+  const fetch = vi.fn(async () => Response.json({ data: { items }, meta: { page } }));
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => { render(<Failures {...props} />); });
+  expect(fetch).toHaveBeenCalledWith("/api/ops/failures?include_canceled=true&page_size=25", expect.anything());
+  expect(inbox.items).toEqual([]);
+  expect(inbox.meta?.page?.next_cursor).toBe("more");
+  expect(inbox.meta?.page?.total).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  act(() => inbox.onFiltersChange({ include_canceled: true }));
+  expect(inbox.items?.map(item => item.signature)).toEqual(["CANCELED:manual:m"]);
+  expect(inbox.meta?.page?.total).toBe(11);
+});
+
+test("실패함 기본 목록에도 시간 초과 자동 취소가 남는다", async () => {
+  const items = ["CANCELED:manual:job", "CANCELED:max_runtime:job", "normal"].map(signature => ({ signature }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { items }, meta: {} })));
+  await act(async () => { render(<Failures {...props} />); });
+  expect(inbox.items?.map(item => item.signature)).toEqual(["CANCELED:max_runtime:job", "normal"]);
+});

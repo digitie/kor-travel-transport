@@ -5,7 +5,7 @@ import { query, readOps, type Envelope } from "./ops-console-client";
 
 export type DagsterRun ={ runId: string; status: string; jobName: string; startTime: number | null; endTime: number | null; tags?: { key: string; value: string }[]; jobKey?: string; maxRuntimeMs?: number | null; collectionOutcome?: "partial" | "deferred" | null; fieldCompleteness?: "degraded" | null };
 export type DagsterSchedule = { name: string; cronSchedule: string; pipelineName: string; scheduleState: { status: string } };
-export type DagsterOverview = { runs: DagsterRun[]; activeRuns?: DagsterRun[]; schedules: DagsterSchedule[]; checkedAt?: string; warning?: string };
+export type DagsterOverview = { runs: DagsterRun[]; activeRuns?: DagsterRun[]; activeLimitReached?: boolean; schedules: DagsterSchedule[]; checkedAt?: string; warning?: string };
 export const JOB_LABELS: Record<string, string> = { realtime_collection_job: "실시간 수집 (공항 주차·고속도로)", fuel_collection_job: "주유소·유가", rail_reference_collection_job: "철도·도시철도 기준정보", maritime_reference_collection_job: "여객항구 기준정보", ferry_timetable_collection_job: "여객선 10일 시간표", bus_reference_collection_job: "고속·시외버스 터미널" };
 export function statusLabel(value: string): string {
   const key = value.toLowerCase();
@@ -43,11 +43,11 @@ type ConsoleRun = {
   max_runtime_ms: number | null; collection_outcome: DagsterRun["collectionOutcome"];
   field_completeness: DagsterRun["fieldCompleteness"];
 };
-type ConsoleDiagnostics = {
+export type ConsoleDiagnostics = {
   recent_runs: ConsoleRun[];
   active_runs: ConsoleRun[];
   active_limit_reached: boolean;
-  schedules: (Pick<OpsScheduleItem, "name" | "job_key" | "cron"> & { status: string })[];
+  schedules: (Pick<OpsScheduleItem, "name" | "job_key" | "cron"> & { status: string; code_location?: string | null; next_tick_at?: string | null; flags?: { overdue?: boolean } })[];
 };
 const seconds = (at: string | null) => at && Number.isFinite(Date.parse(at)) ? Date.parse(at) / 1000 : null;
 const jobName = (jobKey: string) => jobKey.slice(jobKey.indexOf(":") + 1);
@@ -60,6 +60,14 @@ function asRun(row: ConsoleRun): DagsterRun {
   };
 }
 
+export function activeRunCounts(runs?: readonly { status: string }[], limitReached?: boolean) {
+  if (!runs || limitReached !== false) return { running: null, queued: null };
+  return {
+    running: runs.filter(run => run.status === "STARTED").length,
+    queued: runs.filter(run => run.status === "QUEUED").length,
+  };
+}
+
 export async function getDagsterOverview(signal?: AbortSignal): Promise<DagsterOverview> {
   signal?.throwIfAborted();
   const { data, meta } = await readOps<ConsoleDiagnostics>("dagster/diagnostics", signal);
@@ -69,6 +77,7 @@ export async function getDagsterOverview(signal?: AbortSignal): Promise<DagsterO
   }
   return {
     runs: data.recent_runs.map(asRun), activeRuns: data.active_runs.map(asRun),
+    activeLimitReached: data.active_limit_reached,
     checkedAt: meta.generated_at ?? undefined,
     schedules: data.schedules.map(row => ({
       name: row.name, pipelineName: row.job_key ? jobName(row.job_key) : row.name,

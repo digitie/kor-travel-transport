@@ -1,10 +1,8 @@
 // 메뉴 정본. AdminShell(사이드바)과 PageHeader(섹션 라벨)가 같은 그룹·라우트를 쓴다.
 // 이 파일에는 JSX가 없어 PageHeader와 AdminShell이 서로 순환 import하지 않는다.
 import {
-  ActivityIcon,
   BusIcon,
   ChartNoAxesCombinedIcon,
-  DatabaseIcon,
   FuelIcon,
   HomeIcon,
   MapIcon,
@@ -26,6 +24,12 @@ export const NAV_GROUPS = [
     section: "개요",
     items: [
       { href: "/", label: "홈", icon: HomeIcon },
+    ],
+  },
+  {
+    group: "교통",
+    section: "교통",
+    items: [
       { href: "/map", label: "교통 지도", icon: MapIcon },
     ],
   },
@@ -78,16 +82,18 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    group: "운영 관리",
-    section: "운영 관리",
+    group: "운영",
+    section: "운영",
     items: [
-      { href: "/ops", label: "운영 콘솔", icon: ActivityIcon },
-      { href: "/collections", label: "수집 상태", icon: ActivityIcon },
-      { href: "/ops/x/address-refresh", label: "주소 갱신", icon: DatabaseIcon },
       { href: "/api-test", label: "API 점검", icon: ChartNoAxesCombinedIcon },
     ],
   },
 ] as const;
+
+export const OPS_EXTENSIONS = {
+  collections: { href: "/ops/x/collections", title: "수집 상태", description: "모든 제공기관의 연결·수집 상태와 Dagster 실행 기록을 확인합니다. 활성 설정과 실제 수집 성공을 구분합니다." },
+  "address-refresh": { href: "/ops/x/address-refresh", title: "주소 갱신", description: "주소 갱신 실행의 상태를 확인하거나 새 실행을 예약합니다." },
+} as const;
 
 const navItems = NAV_GROUPS.flatMap((group) =>
   group.items.map((item) => ({ ...item, section: group.section })),
@@ -110,8 +116,7 @@ export function getActiveAdminItem(pathname: string | null | undefined) {
 }
 
 /**
- * 메뉴 항목별 페이지 제목·설명 정본. 셸 상단 바의 첫 서버 렌더와 페이지의 PageHeader가 같은 값을 써서
- * hydration 뒤 제목·설명이 바뀌지 않는다. 키는 NAV_GROUPS의 href다.
+ * 메뉴 href별 기본 제목·설명. 운영 콘솔 안에서는 선택한 화면의 공통 라벨로 제목을 바꾼다.
  */
 export const PAGE_HEADINGS = {
   "/": { title: "운영 홈", description: "운영 상태를 한 화면에서 확인합니다." },
@@ -130,14 +135,18 @@ export const PAGE_HEADINGS = {
   "/flights": { title: "비행·공항", description: "공항 위치, 오늘의 출도착 예정과 저장된 주차 현황을 확인합니다." },
   "/parking": { title: "공항 주차장", description: "현재 잔여면, 관측 이력, 요일·공휴일·임계치 패턴과 공개 기준 주차요금을 확인합니다. 과거 패턴은 입차 가능성을 보장하는 예측값이 아닙니다." },
   "/ferry": { title: "배편", description: "항구를 여러 곳 선택해 오늘부터 10일간의 저장 운항편을 비교합니다. 항로·터미널 기준자료도 함께 찾아볼 수 있습니다." },
-  "/collections": { title: "수집 상태", description: "모든 제공기관의 연결·수집 상태와 Dagster 실행 기록을 확인합니다. 활성 설정과 실제 수집 성공을 구분합니다." },
-  "/ops/x/address-refresh": { title: "주소 갱신", description: "주소 갱신 실행의 상태를 확인하거나 새 실행을 예약합니다." },
-  "/ops": { title: "교통 운영 콘솔", description: "파이프라인, 수집 신선도, API 호출과 로그를 확인합니다." },
+  "/ops": { title: "운영 콘솔", description: "파이프라인, 수집 신선도, API 호출과 로그를 확인합니다." },
   "/api-test": { title: "API 점검", description: "이 화면은 저장 데이터 조회 경로만 테스트합니다. 수집·백업 API와 지도 상세의 별도 좌표 보정 경로는 여기에 노출하지 않습니다." },
-} as const satisfies Record<(typeof NAV_GROUPS)[number]["items"][number]["href"], { title: string; description: string }>;
+} as const satisfies Record<"/ops" | (typeof NAV_GROUPS)[number]["items"][number]["href"], { title: string; description: string }>;
 
 /** 현재 경로가 속한 메뉴 항목의 제목·설명(없으면 undefined). */
 export function getAdminPageHeading(pathname: string | null | undefined): { title: string; description: string } | undefined {
+  if (pathname === "/ops") return PAGE_HEADINGS["/ops"];
+  if (pathname) {
+    if (isActive(pathname, "/collections")) return OPS_EXTENSIONS.collections;
+    const extension = Object.values(OPS_EXTENSIONS).find(item => isActive(pathname, item.href));
+    if (extension) return extension;
+  }
   const item = getActiveAdminItem(pathname);
   return item ? PAGE_HEADINGS[item.href] : undefined;
 }

@@ -20,12 +20,14 @@ import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardContent } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
-import { getDagsterOverview, JOB_LABELS, statusLabel, type DagsterOverview } from "@/lib/dagster";
+import { activeRunCounts, JOB_LABELS, statusLabel, type DagsterOverview } from "@/lib/dagster";
 import { dagsterLocationUrl, dagsterJobRunsUrl } from "@/lib/dagster-scope";
 import { opsHref } from "@/lib/ops-console-client";
 import { needsProviderAttention } from "@/lib/provider-status";
 import { analyticsRefreshView, type AnalyticsRefreshStatus } from "@/lib/analytics-refresh";
 import { dateTime, transportGet } from "@/lib/journey";
+import { useDagsterDiagnostics } from "./use-dagster-diagnostics";
+import { HomeOpsMenu, useOpsAccess } from "./ops-navigation";
 import { cn } from "@/lib/utils";
 
 type Provider = {
@@ -88,11 +90,12 @@ const TRAFFIC_LINKS = [
 ] as const;
 
 export function OperationsHome() {
+  const { canDagster } = useOpsAccess();
   const { loading, refresh, errors, activeProviders, providers, attention, activeRuns, dagster, runningSchedules, failedRuns, recentRuns, coverage } = useOperationsOverview();
   return <>
     <PageHeader {...PAGE_HEADINGS["/"]} actions={<>
       <Button type="button" variant="outline" loading={loading} onClick={refresh}><RefreshCw aria-hidden="true" data-icon="inline-start" />새로고침</Button>
-      <a className={cn(buttonVariants({ variant: "outline" }))} href={dagsterLocationUrl()} rel="noreferrer" target="_blank"><ExternalLink aria-hidden="true" data-icon="inline-start" />Dagster</a>
+      {canDagster && <a className={cn(buttonVariants({ variant: "outline" }))} href={dagsterLocationUrl()} rel="noreferrer" target="_blank"><ExternalLink aria-hidden="true" data-icon="inline-start" />Dagster</a>}
     </>} />
     <OperationsSummary errors={errors} activeProviders={activeProviders} providers={providers} attention={attention} activeRuns={activeRuns} dagster={dagster} runningSchedules={runningSchedules} failedRuns={failedRuns} recentRuns={recentRuns} coverage={coverage} loading={loading} refresh={refresh} />
   </>;
@@ -102,61 +105,41 @@ export function OperationsHome() {
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
 function useOperationsOverview() {
   const [providers, setProviders] = useState<ProviderOverview | null>(null);
-  const [dagster, setDagster] = useState<DagsterOverview | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [providerErrors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
-  // 중첩 async의 각 await 뒤 AbortSignal 가드와 cleanup abort가 있다.
-  // operations-query-lifecycle 회귀로 독립 응답 표시·두 요청 취소를 검증한다.
-  // Doctor 0.9.22는 이 중첩 함수의 공유 signal 가드를 추적하지 못한다.
-  // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect
+  // 저장된 수집 상태는 권한 확인과 독립적이다. 각 요청은 취소 후 결과를 버린다.
   useEffect(() => {
     const controller = new AbortController();
-    // 두 조회는 독립적으로 즉시 반영하되, 각 await 뒤에 현재 요청의 취소 여부를 검사한다.
-    async function loadProviders() {
-      try {
-        const value = await transportGet<ProviderOverview>("transport/providers", controller.signal);
-        if (controller.signal.aborted) return;
-        setProviders(value);
-      } catch (reason) {
-        if (controller.signal.aborted) return;
-        setErrors((previous) => ({ ...previous, "수집 상태": reason instanceof Error ? reason.message : "조회 실패" }));
-      }
-    }
-    async function loadDagster() {
-      try {
-        const value = await getDagsterOverview(controller.signal);
-        if (controller.signal.aborted) return;
-        setDagster(value);
-      } catch (reason) {
-        if (controller.signal.aborted) return;
-        setErrors((previous) => ({ ...previous, "파이프라인": reason instanceof Error ? reason.message : "조회 실패" }));
-      }
-    }
-    async function load() {
-      await Promise.all([loadProviders(), loadDagster()]);
-      if (controller.signal.aborted) return;
-      setLoading(false);
-    }
-    void load();
+    const { signal } = controller;
+    transportGet<ProviderOverview>("transport/providers", signal).then(
+      value => { if (!signal.aborted) setProviders(value); },
+      reason => {
+        if (signal.aborted) return;
+        setErrors(previous => ({ ...previous, "수집 상태": reason instanceof Error ? reason.message : "조회 실패" }));
+      },
+    ).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [reload]);
+  const { dagster, loading: readingRuns, error } = useDagsterDiagnostics(reload);
+  const errors = error ? { ...providerErrors, "파이프라인": error } : providerErrors;
   function refresh() {
-    setProviders(null); setDagster(null); setErrors({}); setLoading(true); setReload((value) => value + 1);
+    setProviders(null); setErrors({}); setLoading(true); setReload((value) => value + 1);
   }
   const activeProviders = providers?.items.filter((item) => item.enabled && item.mode === "scheduled");
   const attention = providers?.items.filter(needsProviderAttention);
   const coverage = providers?.kric_coverage;
-  const activeRuns = dagster?.activeRuns;
+  const activeRuns = activeRunCounts(dagster?.activeRuns, dagster?.activeLimitReached);
   const recentRuns = dagster?.runs ?? [];
   const failedRuns = dagster ? recentRuns.filter((run) => run.status === "FAILURE").length : null;
   const runningSchedules = dagster?.schedules.filter((schedule) => schedule.scheduleState.status === "RUNNING").length;
 
-  return { loading, refresh, errors, activeProviders, providers, attention, activeRuns, dagster, runningSchedules, failedRuns, recentRuns, coverage };
+  return { loading: loading || readingRuns, refresh, errors, activeProviders, providers, attention, activeRuns, dagster, runningSchedules, failedRuns, recentRuns, coverage };
 }
 
 
 function OperationsSummary({ errors, activeProviders, providers, attention, activeRuns, dagster, runningSchedules, failedRuns, recentRuns, coverage, loading, refresh }: Pick<ReturnType<typeof useOperationsOverview>, "errors" | "activeProviders" | "providers" | "attention" | "activeRuns" | "dagster" | "runningSchedules" | "failedRuns" | "recentRuns" | "coverage" | "loading" | "refresh">) {
+  const { canDagster } = useOpsAccess();
   return (<div className="operations-home space-y-6">
       {Object.keys(errors).length ? <Alert variant="destructive">
         <AlertTitle>운영 요약 확인 필요</AlertTitle>
@@ -172,11 +155,12 @@ function OperationsSummary({ errors, activeProviders, providers, attention, acti
       <OperationsMetrics activeProviders={activeProviders} providers={providers} attention={attention} activeRuns={activeRuns} dagster={dagster} runningSchedules={runningSchedules} failedRuns={failedRuns} recentRuns={recentRuns} coverage={coverage} />
       <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-6">
-          <RecentOperations recentRuns={recentRuns} dagster={dagster} loading={loading} />
+          {canDagster && <RecentOperations recentRuns={recentRuns} dagster={dagster} loading={loading} />}
           <ProviderAttention attention={attention} providers={providers} loading={loading} />
         </div>
         <div className="min-w-0 space-y-6">
           <OperationsHealth providers={providers} loading={loading} dagster={dagster} coverage={coverage} />
+          <HomeOpsMenu />
           <SectionCard title="교통 정보">
             <nav aria-label="교통 정보 바로가기" className="flex flex-col divide-y divide-border">
               {TRAFFIC_LINKS.map(([href, label, caption]) => <Link className="flex flex-col gap-0.5 rounded-control py-2.5 text-sm font-medium text-text-primary first:pt-0 last:pb-0 hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" href={href} key={href}>
@@ -191,13 +175,22 @@ function OperationsSummary({ errors, activeProviders, providers, attention, acti
 
 type SummaryProps = NonNullable<Parameters<typeof OperationsSummary>[0]>;
 
+function pipelineCaption(counts: SummaryProps["activeRuns"], dagster: SummaryProps["dagster"], schedules: SummaryProps["runningSchedules"]) {
+  if (!dagster) return "파이프라인 상태 확인 중";
+  const queued = counts.queued == null ? "확인 불가" : counts.queued + "건";
+  return `대기열 ${queued} · 스케줄 ${schedules ?? 0} / ${dagster.schedules.length}개 사용`;
+}
+
 function OperationsMetrics({ activeProviders, providers, attention, activeRuns, dagster, runningSchedules, failedRuns, recentRuns, coverage }: Pick<SummaryProps, "activeProviders" | "providers" | "attention" | "activeRuns" | "dagster" | "runningSchedules" | "failedRuns" | "recentRuns" | "coverage">) {
+  const { canDagster, canFailures } = useOpsAccess();
   return (<Card size="sm">
       <CardContent>
         <StatStrip size="lg" ariaLabel="운영 요약" className={HOME_STAT_COLUMNS} items={[
           { key: "sources", label: "활성 수집 소스", value: activeProviders?.length, unit: "개", href: "/collections", caption: providers ? `전체 ${providers.items.length}개 소스 · 확인 필요 ${attention?.length ?? 0}개` : "수집 상태 확인 중", testId: "home-stat-sources" },
-          { key: "pipeline", label: "진행 중 작업", value: activeRuns?.length, unit: "건", href: opsHref("dagster"), caption: dagster ? `스케줄 ${runningSchedules ?? 0} / ${dagster.schedules.length}개 사용` : "파이프라인 상태 확인 중", testId: "home-stat-pipeline" },
-          { key: "failures", label: "최근 실행 실패", value: failedRuns, unit: "건", href: opsHref("failures"), caption: dagster ? `조회한 최근 ${recentRuns.length}건 기준` : "최근 실행 확인 중", tone: failedRuns ? "destructive" : "neutral", testId: "home-stat-failures" },
+          ...(canDagster ? [
+            { key: "pipeline", label: "실행 중", value: activeRuns.running, unit: "건", href: opsHref("dagster"), caption: pipelineCaption(activeRuns, dagster, runningSchedules), testId: "home-stat-pipeline" },
+            { key: "failures", label: "최근 실행 실패", value: failedRuns, unit: "건", href: canFailures ? opsHref("failures") : undefined, caption: dagster ? `조회한 최근 ${recentRuns.length}건 기준` : "최근 실행 확인 중", tone: failedRuns ? "destructive" as const : "neutral" as const, testId: "home-stat-failures" },
+          ] : []),
           { key: "timetables", label: "도시철도 시간표", value: coverage?.fresh_snapshots, unit: "역·요일", href: "/rail/metro", caption: coverage ? `필요 ${coverage.expected_snapshots.toLocaleString()}개 · 저장 ${coverage.stored_snapshots.toLocaleString()}개` : "저장 범위 확인 중", testId: "home-stat-timetables" },
         ]} />
       </CardContent>
@@ -225,7 +218,7 @@ function RecentOperations({ recentRuns, dagster, loading }: Pick<SummaryProps, "
 
 
 function ProviderAttention({ attention, providers, loading }: Pick<SummaryProps, "attention" | "providers" | "loading">) {
-  return (<SectionCard title="확인이 필요한 수집" description="실패와 수집 이력 부재를 구분해 확인합니다." actions={<Link className={cn(buttonVariants({ variant: "ghost", size: "sm" }))} href="/collections">수집 상태</Link>}>
+  return (<SectionCard title="확인이 필요한 수집" description="실패와 수집 이력 부재를 구분해 확인합니다.">
             {attention?.length ? <ul className="divide-y divide-border">{attention.map((item) => <li className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0" key={item.source}>
               <div className="flex flex-wrap items-center gap-2">
                 <strong className="text-sm font-medium text-text-primary">{item.name}</strong>
@@ -247,6 +240,7 @@ function analyticsClock(iso: string | null) {
 // 공항 통계 사전집계 갱신이 밀리면(갱신 실패·lock 경합 건너뜀이 이어짐) 운영 요약 맨 위에 알린다.
 // 같은 판정으로 공항 수집 run에 `kortravel/analytics-refresh` 태그와 결과 metadata가 붙는다(run은 SUCCESS).
 function AnalyticsRefreshAlert({ providers }: Pick<SummaryProps, "providers">) {
+  const { canDagster } = useOpsAccess();
   const view = analyticsRefreshView(providers?.airport_analytics_cache, analyticsClock);
   if (!view?.alerting) return null;
   return (<Alert data-testid="analytics-refresh-alert" variant={view.tone === "destructive" ? "destructive" : "default"}>
@@ -255,20 +249,21 @@ function AnalyticsRefreshAlert({ providers }: Pick<SummaryProps, "providers">) {
         <p>{view.detail}</p>
         <p>공항 수집 실행의 사전집계 갱신 결과(갱신 오류·lock 경합 건너뜀)를 확인하세요.</p>
       </AlertDescription>
-      <AlertActions>
+      {canDagster && <AlertActions>
         <a className={cn(buttonVariants({ variant: "outline", size: "sm" }))} href={dagsterJobRunsUrl("realtime_collection_job")} rel="noreferrer" target="_blank">
           <ExternalLink aria-hidden="true" data-icon="inline-start" />공항 수집 실행
         </a>
-      </AlertActions>
+      </AlertActions>}
     </Alert>);
 }
 
 function OperationsHealth({ providers, loading, dagster, coverage }: Pick<SummaryProps, "providers" | "loading" | "dagster" | "coverage">) {
+  const { canDagster } = useOpsAccess();
   const analytics = analyticsRefreshView(providers?.airport_analytics_cache, analyticsClock);
   return (<SectionCard title="운영 상태">
             <DetailList columns={1} layout="inline" items={[
               { label: "저장 API", value: providers ? "응답 정상" : loading ? "확인 중" : "확인 실패" },
-              { label: "Dagster", value: dagster ? "응답 정상" : loading ? "확인 중" : "확인 실패" },
+              ...(canDagster ? [{ label: "Dagster", value: dagster ? "응답 정상" : loading ? "확인 중" : "확인 실패" }] : []),
               { label: "공항 통계 사전집계", value: analytics ? <span className="flex flex-col items-start gap-1" data-testid="analytics-refresh-status">
                 <StatusBadge label={analytics.label} status={providers?.airport_analytics_cache?.status} tone={analytics.tone} />
                 <span className="text-xs text-text-secondary">{analytics.detail}</span>

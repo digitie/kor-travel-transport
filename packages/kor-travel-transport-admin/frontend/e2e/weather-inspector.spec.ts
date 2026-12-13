@@ -131,6 +131,7 @@ const snapshot = { data: { active_runs: [], recent_runs: [recentRun], active_lim
 for (const width of [320, 375, 414, 768, 1440]) test(`수집 실행과 스케줄 · 갱신 실패 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1000 });
   let failRefresh = false;
+  await page.route("**/api/ops/capabilities", route => route.fulfill({ json: { data: { capabilities: ["dagster"] } } }));
   await page.route("**/api/ops/dagster/diagnostics", route => failRefresh
     ? route.fulfill({ status: 503, json: { code: "DAGSTER_UNAVAILABLE" } })
     : route.fulfill({ json: snapshot }));
@@ -148,6 +149,7 @@ for (const width of [320, 375, 414, 768, 1440]) test(`수집 실행과 스케줄
 });
 
 test("수집 최초 실패를 빈 실행 목록으로 표시하지 않는다", async ({ page }) => {
+  await page.route("**/api/ops/capabilities", route => route.fulfill({ json: { data: { capabilities: ["dagster"] } } }));
   await page.route("**/api/ops/dagster/diagnostics", route => route.fulfill({ status: 503, json: { code: "DAGSTER_UNAVAILABLE" } }));
   await page.goto("/collections");
   await expect(page.getByRole("alert").filter({ hasText: "DAGSTER_UNAVAILABLE" })).toBeVisible();
@@ -246,6 +248,7 @@ for (const [status, message] of [["disabled", "비활성화"], ["config_error", 
 test("리뷰 회귀: 최근 30건 밖의 장시간 작업도 집계·표시한다", async ({ page }) => {
   const active = { ...recentRun, run_id: "8ca1fef6-377a-4cea-b3a8-0269c14c49b9", status: "STARTED",
     started_at: new Date(Date.now() - 5 * 3600_000).toISOString(), ended_at: null, max_runtime_ms: 4 * 3600_000 };
+  await page.route("**/api/ops/capabilities", route => route.fulfill({ json: { data: { capabilities: ["dagster"] } } }));
   await page.route("**/api/ops/dagster/diagnostics", route => route.fulfill({ json: {
     ...snapshot, data: { ...snapshot.data, active_runs: [active] },
   } }));

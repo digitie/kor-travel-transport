@@ -20,8 +20,11 @@ test.each([
   ["/fuel", "/fuel"],
   ["/rail/mapping", "/rail/mapping"],
   ["/rail/mapping/variant", "/rail/mapping"],
+  ["/collections", "/ops/x/collections"],
+  ["/ops/x/collections", "/ops/x/collections"],
   ["/ops/x/address-refresh", "/ops/x/address-refresh"],
   ["/ops/x/address-refresh/runs/example", "/ops/x/address-refresh"],
+  ["/api-test", "/api-test"],
   ["/bus/express/terminal/1", "/bus/express"],
   ["/bus/intercity/terminal/1", "/bus/intercity"],
 ])("%s 경로는 %s 메뉴만 활성화한다", (pathname, href) => {
@@ -36,7 +39,7 @@ test.each([
   expect(current[0]).toContain(`href="${href}"`);
 });
 
-test.each(["/mapping", "/not-ops/address-refresh-other", "/bus/expressway"])("%s는 비슷한 접두사의 메뉴를 활성화하지 않는다", (pathname) => {
+test.each(["/mapping", "/not-ops/address-refresh-other", "/bus/expressway", "/collections-other"])("%s는 비슷한 접두사의 메뉴를 활성화하지 않는다", (pathname) => {
   navigation.pathname = pathname;
   const html = renderToStaticMarkup(
     <AdminShell>
@@ -114,6 +117,9 @@ test("페이지 헤더는 breadcrumbs가 있으면 섹션 라벨 대신 breadcru
 
 test.each([
   ["/", "운영 홈"],
+  ["/collections", "수집 상태"],
+  ["/ops/x/collections", "수집 상태"],
+  ["/ops/x/address-refresh", "주소 갱신"],
   ["/fuel", "유가 지도"],
   ["/highways", "고속도로"],
   ["/rail/mapping", "지하철역 코드 매핑"],
@@ -138,7 +144,7 @@ test.each([
 
 test("모든 메뉴 항목은 페이지 제목·설명 정본을 가진다", () => {
   const hrefs = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.href));
-  expect(Object.keys(PAGE_HEADINGS).sort()).toEqual([...hrefs].sort());
+  expect(Object.keys(PAGE_HEADINGS).sort()).toEqual([...hrefs, "/ops"].sort());
   for (const heading of Object.values(PAGE_HEADINGS)) {
     expect(heading.title.trim()).not.toBe("");
     expect(heading.description.trim()).not.toBe("");

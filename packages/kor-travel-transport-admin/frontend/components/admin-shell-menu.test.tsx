@@ -15,6 +15,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   navigation.pathname = "/map";
   localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { capabilities: ["overview"], topics: [] } })));
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
@@ -36,6 +37,10 @@ test("닫힌 셸은 운영 콘솔과 기존 경로와 단일 공통 제목을 �
   try {
     expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
     for (const href of ["/parking-lots", "/rail/timetable", "/parking", "/ops"]) expect(nav().querySelector(`a[href="${href}"]`)).not.toBeNull();
+    expect([...nav().querySelectorAll('[data-slot="app-menu-group-label"]')].at(1)?.textContent).toBe("앱 확장 칸");
+    const links = [...nav().querySelectorAll("a")];
+    expect(links.slice(0, 5).map(link => link.getAttribute("href"))).toEqual(["/", "/ops", "/ops/x/collections", "/ops/x/address-refresh", "/map"]);
+    expect(links.slice(0, 5).map(link => link.textContent)).toEqual(["홈", "운영 개요", "수집 상태", "주소 갱신", "교통 지도"]);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.querySelectorAll("h1")).toHaveLength(1);
     expect(document.querySelector("h1")?.textContent).toBe("교통 - 교통 지도");

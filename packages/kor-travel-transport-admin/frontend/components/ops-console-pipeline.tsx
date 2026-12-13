@@ -3,26 +3,23 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
-  DagsterCatalog, DatasetFreshness, FailureInbox, FailureSignatureDetail, JobDetail, OpsOverview,
+  DagsterCatalog, DatasetFreshness, FailureInbox, FailureSignatureDetail, JobDetail,
   RunDetail, ScheduleBoard, isOpsLogLevel,
   type FailureInboxFilters, type OpsActionHandlers, type OpsActionStateStore, type OpsRunEvent,
 } from "@kor-travel/ui/ops";
 
 import { describeCollectionEvent, type CollectionEvent } from "@/lib/dagster-failure-diagnostics";
-import { opsHref, query } from "@/lib/ops-console-client";
+import { failurePagePath, query } from "@/lib/ops-console-client";
 import {
-  catalog, dataset, failure, jobDetail, overview, runDetail, runItems, schedules,
+  catalog, dataset, failure, jobDetail, runDetail, runItems, schedules, visibleFailures,
   type RunList, type TransportCatalog, type TransportDataset, type TransportFailure, type TransportJob,
-  type TransportOverview, type TransportRun, type TransportSchedule,
+  type TransportRun, type TransportSchedule,
 } from "@/lib/ops-console-model";
 import { useFailureResource, type FailureLive } from "./ops-failure-resource";
+import { useOpsLinks } from "./ops-menu";
 import { useOpsResource } from "./ops-console-resource";
 
 export type ActionProps = { actions: OpsActionHandlers; actionStore: OpsActionStateStore };
-const job = (id: string) => opsHref("job", id);
-const run = (id: string) => opsHref("run", id);
-const signature = (id: string) => opsHref("failure", id);
-const links = { job, run, signature };
 const dagster = ["dagster"];
 
 function refreshAfterAction(props: ActionProps, refresh: () => void): ActionProps {
@@ -32,19 +29,14 @@ function refreshAfterAction(props: ActionProps, refresh: () => void): ActionProp
   } } };
 }
 
-export function Overview() {
-  const { data, ...state } = useOpsResource<TransportOverview>("overview");
-  return <OpsOverview {...state} data={data && overview(data)} links={{
-    ...links, datasets: () => opsHref("datasets"), failures: () => opsHref("failures"),
-  }} />;
-}
-
 export function Catalog() {
+  const links = useOpsLinks();
   const { data, ...state } = useOpsResource<TransportCatalog>("dagster/catalog");
   return <DagsterCatalog {...state} data={data && catalog(data)} links={links} listSources={dagster} />;
 }
 
 export function Job({ id, ...actions }: ActionProps & { id: string }) {
+  const links = useOpsLinks();
   const { data, ...state } = useOpsResource<TransportJob>(`dagster/jobs/${encodeURIComponent(id)}`);
   const [cursor, setCursor] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState(25);
@@ -63,6 +55,7 @@ function pickStatus({ loading, error, onRetry }: ReturnType<typeof useOpsResourc
 type Events = { items: (CollectionEvent & { at: string | null; level: string; event_type: string | null; step_key: string | null })[] };
 type Stall = { stalled: boolean | null };
 export function Run({ id, ...actions }: ActionProps & { id: string }) {
+  const links = useOpsLinks();
   const path = `dagster/runs/${encodeURIComponent(id)}`;
   const { data, ...state } = useOpsResource<TransportRun>(path);
   const stall = useOpsResource<Stall>(`${path}/stall`);
@@ -81,7 +74,7 @@ export function Run({ id, ...actions }: ActionProps & { id: string }) {
   const detail = data && runDetail(data);
   return <RunDetail {...state} {...refreshAfterAction(actions, state.onRetry)} data={detail}
     error={data && !detail ? "이 실행 상태의 상세를 표시할 수 없습니다." : state.error}
-    links={{ ...links, call: id => opsHref("call", id) }}
+    links={links}
     stall={{
       estimate: stall.data?.stalled == null ? null : {
         suspected: stall.data.stalled, estimate: stall.data.stalled ? "UNKNOWN" : null, confidence: null, evidence: [],
@@ -98,6 +91,7 @@ export function Run({ id, ...actions }: ActionProps & { id: string }) {
 }
 
 export function Schedules(actions: ActionProps) {
+  const links = useOpsLinks();
   const { data, ...state } = useOpsResource<{ items: TransportSchedule[] }>("dagster/schedules");
   const items = data && schedules(data.items);
   return <>
@@ -107,25 +101,40 @@ export function Schedules(actions: ActionProps) {
 }
 
 export function Failures({ liveUrl, liveEnabled, ...actions }: ActionProps & FailureLive) {
+  const links = useOpsLinks();
   const [filters, setFilters] = useState<FailureInboxFilters>({});
   const [cursor, setCursor] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState(25);
-  const { data, ...state } = useFailureResource<{ items: TransportFailure[] }>(`failures${query({
-    ...filters, cursor, page_size: pageSize,
-  })}`, { liveUrl, liveEnabled });
-  return <FailureInbox {...state} {...refreshAfterAction(actions, state.onRetry)} items={data && data.items.map(failure)} links={links}
-    filters={filters} onFiltersChange={value => { setFilters(value); setCursor(null); }}
-    hasPrev={cursor !== null} onFirst={() => setCursor(null)} onNext={setCursor}
-    pageSize={pageSize} onPageSize={value => { setPageSize(value); setCursor(null); }} />;
+  const { data, meta, ...state } = useFailureResource<{ items: TransportFailure[] }>(
+    failurePagePath(pageSize, cursor, filters.state), { liveUrl, liveEnabled });
+  const items = data && visibleFailures(data.items, filters.include_canceled);
+  // 커서는 서버 원본 쪽 기준이다. 표시할 행이 없어도 다음 쪽은 사용자가 직접 연다.
+  const pageMeta = !filters.include_canceled && meta?.page
+    ? { ...meta, page: { ...meta.page, total: null } } : meta;
+  return <>
+    {data && items && items.length < data.items.length && <p role="status" className="text-sm text-text-secondary">
+      현재 페이지에서 수동 취소 {data.items.length - items.length}개를 제외했습니다.
+      {meta?.page?.next_cursor && " 다음 페이지에 다른 실패가 있을 수 있습니다."}
+    </p>}
+    <FailureInbox
+      className={data?.items.length && items?.length === 0 ? "[&_[data-slot=table-container]]:hidden" : undefined}
+      {...state} meta={pageMeta} {...refreshAfterAction(actions, state.onRetry)} items={items && items.map(failure)} links={links}
+      filters={filters} onFiltersChange={value => { setFilters(value); setCursor(null); }}
+      hasPrev={cursor !== null} onFirst={() => setCursor(null)} onNext={setCursor}
+      pageSize={pageSize} onPageSize={value => { setPageSize(value); setCursor(null); }} />
+  </>;
 }
 
 export function Failure({ id, liveUrl, liveEnabled, ...actions }: ActionProps & FailureLive & { id: string }) {
+  const links = useOpsLinks();
   const { data, ...state } = useFailureResource<{
     signature: TransportFailure; occurrences: { run_id: string; job_key: string; at: string }[];
   }>(`failures/${encodeURIComponent(id)}`, { liveUrl, liveEnabled }, id);
   return <FailureSignatureDetail {...state} {...refreshAfterAction(actions, state.onRetry)} data={data && failure(data.signature)} links={links}>
     {!!data?.occurrences.length && <section><h3>최근 발생</h3><ul>
-      {data.occurrences.map(item => <li key={item.run_id}><Link href={run(item.run_id)}>{item.job_key} · {item.run_id}</Link></li>)}
+      {data.occurrences.map(item => <li key={item.run_id}>{links.run
+        ? <Link href={links.run(item.run_id)}>{item.job_key} · {item.run_id}</Link>
+        : <span>{item.job_key} · {item.run_id}</span>}</li>)}
     </ul></section>}
   </FailureSignatureDetail>;
 }

@@ -3,10 +3,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { OpsResources } from "@kor-travel/ui/ops";
 
+import { AdminShell } from "./admin-shell";
 import { OpsConsole } from "./ops-console";
 
 const at = "2026-12-13T07:00:00+09:00";
-const page = <OpsConsole view="resources" id="" liveUrl={null} />;
+vi.mock("next/navigation", () => ({ usePathname: () => "/ops", useSearchParams: () => new URLSearchParams("view=resources") }));
+const page = <AdminShell><OpsConsole view="resources" id="" liveUrl={null} /></AdminShell>;
 const capabilities = (names: string[]) => Response.json({ data: { capabilities: names, topics: [] } });
 
 afterEach(() => {
@@ -19,7 +21,7 @@ test("자원 권한이 없으면 직접 접근해도 링크와 자원 요청을 
   vi.stubGlobal("fetch", fetchMock);
   render(page);
   await screen.findByText("이 운영 화면을 사용할 수 없습니다.");
-  expect(screen.queryByRole("link", { name: "자원" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "자원·실시간 지표" })).toBeNull();
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/ops/capabilities"]);
 });
 
@@ -44,7 +46,8 @@ test("자원 화면은 원천별 상태와 정상 값을 유지하고 조회 실
   render(page);
 
   await screen.findByRole("heading", { name: "odroid" });
-  const link = screen.getByRole("link", { name: "자원" });
+  expect(screen.getByRole("heading", { level: 1, name: "교통 - 자원·실시간 지표" })).toBeTruthy();
+  const link = screen.getByRole("link", { name: "자원·실시간 지표" });
   expect(link.getAttribute("href")).toBe("/ops?view=resources");
   expect(link.getAttribute("aria-current")).toBe("page");
   expect(screen.getByText(/일부 지표만 수집했습니다/)).toBeTruthy();

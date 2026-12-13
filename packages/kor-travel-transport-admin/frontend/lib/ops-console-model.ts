@@ -1,6 +1,6 @@
 import type {
   OpsAllowedAction, OpsCatalogJob, OpsDagsterCatalog, OpsDatasetItem, OpsFailureSignature,
-  OpsJobDetail, OpsOverviewAction, OpsOverviewData, OpsRunDetail, OpsRunListItem, OpsRunStatus,
+  OpsJobDetail, OpsOverviewAction, OpsRunDetail, OpsRunListItem, OpsRunStatus,
   OpsScheduleItem, OpsStepStatus,
 } from "@kor-travel/ui/ops";
 
@@ -26,21 +26,6 @@ export type TransportOverview = {
     target_kind: string; target_id: string; action_id: string | null; result: OpsOverviewAction["result"] | null;
   })[];
 };
-function card(count: number | null) {
-  return count === null ? null : { count, items: [] };
-}
-export function overview(data: TransportOverview): OpsOverviewData {
-  return {
-    provided: (["open_signatures", "running_runs", "stalled_runs", "sla_exceeded_datasets", "recent_actions"] as const)
-      .filter(key => data.provided.includes(key === "sla_exceeded_datasets" ? "stale_datasets" : key)),
-    open_signatures: card(data.open_signatures), running_runs: card(data.running_runs),
-    stalled_runs: card(data.stalled_runs), sla_exceeded_datasets: card(data.stale_datasets),
-    recent_actions: data.recent_actions.flatMap(row => row.action_id && row.result ? [{
-      ...row, action_id: row.action_id, result: row.result, target: { kind: row.target_kind, id: row.target_id },
-    }] : []),
-  };
-}
-
 export type TransportCatalog = {
   locations: (Omit<OpsDagsterCatalog["locations"][number], "assets_stale" | "error_code" | "updated_at" | "jobs"> & { jobs: Job[] })[];
 };
@@ -111,6 +96,10 @@ export function schedules(items: TransportSchedule[]): OpsScheduleItem[] {
 export type TransportFailure = Omit<OpsFailureSignature, "reason" | "upstream" | "delivery"> & {
   reason: string | null; delivery: (Omit<NonNullable<OpsFailureSignature["delivery"]>, "at"> & { sent_at: string | null }) | null;
 };
+export function visibleFailures(items: TransportFailure[], includeManual = false) {
+  return includeManual ? items : items.filter(item => !item.signature.startsWith("CANCELED:manual:"));
+}
+
 export const failure = (item: TransportFailure): OpsFailureSignature => ({
   ...item, reason: item.reason ?? "UNKNOWN", upstream: null,
   delivery: item.delivery ? { ...item.delivery, at: item.delivery.sent_at } : null,
