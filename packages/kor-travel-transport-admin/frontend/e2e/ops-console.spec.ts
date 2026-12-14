@@ -24,7 +24,7 @@ async function session(page: Page, capabilities = ["overview", "dagster", "logs"
     name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: origin, httpOnly: true, sameSite: "Strict",
   }]);
   await page.route("**/api/ops/logs/console?**", route => route.fulfill({
-    json: envelope({ items: [] }, { page: { page_size: 9 } }),
+    json: envelope({ items: [], first_cursor: "p1" }, { page: { page_size: 9 } }),
   }));
   await page.route("**/api/ops/capabilities", route => route.fulfill({ json: envelope({
     capabilities, topics: ["log.tail"], actions: ["run.force_terminate"],
@@ -308,4 +308,30 @@ test("실패함은 수동 취소를 숨긴 쪽에서도 사용자가 다음 쪽�
   await page.getByRole("button", { name: "처음", exact: true }).click();
   await page.getByText("사람이 한 취소 포함", { exact: true }).click();
   await expect(page.getByText("CANCELED:manual:stop", { exact: true })).toBeVisible();
+});
+
+test("실시간 로그 구독이 거절되면 거절 코드를 표시하고 자동 재구독을 멈춘다", async ({ page }) => {
+  await session(page);
+  let reads = 0;
+  await page.route("**/api/ops/live-ticket", route => route.fulfill({ json: { ticket: "fixture" } }));
+  await page.route("**/api/ops/logs?**", route => {
+    reads++;
+    return route.fulfill({ json: envelope({ items: [record("r1", "저장된 내용")] }, {
+      ledger_id: ledger, live_cursor: "40",
+    }) });
+  });
+  await page.routeWebSocket(socketUrl, socket => {
+    socket.onMessage(message => {
+      const frame = JSON.parse(String(message)) as Frame;
+      if (frame.type === "subscribe") {
+        socket.send(JSON.stringify({ type: "error", id: frame.id, code: "FORBIDDEN", message: "private-error" }));
+      }
+    });
+    greeting(socket);
+  });
+  await page.goto("/ops?view=logs");
+  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
+  await expect(page.getByText(/서버가 실시간 구독을 거절했습니다.*FORBIDDEN/)).toBeVisible();
+  await expect(page.getByText("private-error")).toHaveCount(0);
+  expect(reads).toBe(1);
 });

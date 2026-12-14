@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  createOpsActionStateStore, OPS_NAV_ITEMS, opsNavLabel, OpsScreenFallback, ResourceBoard,
-  type OpsActionHandlers, type OpsResources,
+  createOpsActionStateStore, OPS_NAV_ITEMS, opsNavLabel, OpsScreenFallback, OpsSessionBoundary, ResourceBoard,
+  type OpsActionHandlers, type OpsCapabilities, type OpsResources,
 } from "@kor-travel/ui/ops";
 
 import { onAdminLogout } from "@/lib/admin-logout";
-import { checkOpsAction, opsHref, submitOpsAction } from "@/lib/ops-console-client";
+import { checkOpsAction, opsHref, readOps, submitOpsAction } from "@/lib/ops-console-client";
 import { PAGE_HEADINGS } from "./admin-nav";
 import { PageHeader } from "./admin-shell";
 import { Call, Calls, Logs, Requests } from "./ops-console-explorers";
@@ -25,7 +25,8 @@ function resolveScreen(view: string, id: string, capabilities: readonly string[]
   const item = OPS_NAV_ITEMS.find(entry => entry.view === (parent ?? view));
   if (!item) return { available: false, title: PAGE_HEADINGS["/ops"].title };
   return {
-    available: capabilities.includes(item.capability) && (!parent || view === "request" || !!id),
+    available: capabilities.includes(item.capability) && (view !== "call" || capabilities.includes("logs")) &&
+      (!parent || view === "request" || !!id),
     title: opsNavLabel(item.view),
   };
 }
@@ -46,56 +47,52 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
   const advertised = capabilities.data?.capabilities ?? [];
   const { available, title } = resolveScreen(view, id, advertised);
   const props = { actions, actionStore };
-  // 같은 주소에서도 권한을 다시 확인하면 이전 계정의 선택·검색·실시간 구독을 폐기한다.
-  const logScreen = view === "logs" || view === "request";
+  const protectedView = ["logs", "request", "calls", "call"].includes(view);
+  const access = capabilities.data;
   const refreshAccess = capabilities.onRetry;
-  const [suspended, suspend] = useState(false);
-  useEffect(() => {
-    if (!logScreen) return;
-    // 탭을 떠나면 상세와 구독을 먼저 폐기한다. 같은 권한으로 다시 로그인해도 새로 조회한다.
-    function discard() { suspend(true); }
-    function resume() {
-      if (document.hidden) return;
-      refreshAccess();
-      suspend(false);
-    }
-    function visibility() {
-      if (document.hidden) discard();
-      else resume();
-    }
-    function restore(event: PageTransitionEvent) {
-      if (event.persisted) resume();
-    }
-    const unsubscribe = onAdminLogout(discard);
-    document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("focus", resume);
-    window.addEventListener("pagehide", discard);
-    window.addEventListener("pageshow", restore);
-    return () => {
-      unsubscribe();
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("focus", resume);
-      window.removeEventListener("pagehide", discard);
-      window.removeEventListener("pageshow", restore);
-    };
-  }, [logScreen, refreshAccess]);
-  const panelKey = logScreen ? JSON.stringify([view, id, capabilities.meta?.request_id, advertised]) : undefined;
-  const topics = advertised.includes("live") ? capabilities.data?.topics ?? [] : [];
+  const verify = useMemo(() => explorerVerifier(access, refreshAccess), [access, refreshAccess]);
+  const topics = advertised.includes("live") ? access?.topics ?? [] : [];
+  const panel = <ConsolePanel view={view} id={id} available={available} advertised={advertised}
+    actionProps={props} liveUrl={liveUrl} topics={topics} />;
 
   return <>
     <PageHeader {...PAGE_HEADINGS["/ops"]} title={title} />
     {unknown && advertised.includes("overview") && view !== "action" && <p role="status" className="mb-4">
       동작 결과 확인 필요 · <Link className="underline" href={opsHref("action", unknown)}>동작 복구</Link>
     </p>}
-    <div className="min-w-0 space-y-4">{logScreen && suspended
-      ? <p role="status">로그 조회를 중단했습니다. <Button variant="outline" onClick={() => {
-        refreshAccess();
-        suspend(false);
-      }}>권한 다시 확인</Button></p>
-      : capabilities.data && !(logScreen && (capabilities.loading || capabilities.error))
-      ? <ConsolePanel key={panelKey} view={view} id={id} available={available} advertised={advertised} actionProps={props} liveUrl={liveUrl} topics={topics} />
-      : <OpsScreenFallback {...capabilities} slot="transport-ops" />}</div>
+    <div className="min-w-0 space-y-4">
+      {!access || (protectedView && (capabilities.loading || capabilities.error))
+        ? <OpsScreenFallback {...capabilities} slot="transport-ops" />
+        : protectedView && available
+          ? <OpsSessionBoundary scopeKey={JSON.stringify([view, id, advertised])} verify={verify} subscribe={onAdminLogout}>
+            {panel}
+          </OpsSessionBoundary>
+          : panel}
+    </div>
   </>;
+}
+
+// 첫 조회는 셸과 본문이 공유한다. 복귀 시에는 BFF에서 새로 확인하고 메뉴 권한이 바뀌면 함께 다시 읽는다.
+function explorerVerifier(access: OpsCapabilities | null, refreshAccess: () => void) {
+  let initial = true;
+  const scope = (data: OpsCapabilities) => JSON.stringify([data.capabilities, data.topics]);
+  return async (signal: AbortSignal) => {
+    if (!access) return null;
+    if (initial) {
+      initial = false;
+      return scope(access);
+    }
+    try {
+      const { data, meta } = await readOps<OpsCapabilities>("capabilities", signal);
+      if (signal.aborted) return null;
+      // 단일 관리자 역할에서도 다른 로그인일 수 있어 새 조회 ID로 이전 선택·구독을 폐기한다.
+      if (scope(data) === scope(access)) return meta.request_id;
+    } catch {
+      if (signal.aborted) return null;
+    }
+    refreshAccess();
+    return null;
+  };
 }
 
 function Resources() {

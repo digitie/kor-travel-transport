@@ -1,6 +1,7 @@
 import {
   type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsLivePollData, type OpsMeta, type OpsPage,
 } from "@kor-travel/ui/ops";
+import { discardAdminView } from "./admin-logout";
 import type { TransportOverview } from "./ops-console-model";
 
 export type Envelope<T> = { data: T; meta: OpsMeta };
@@ -24,6 +25,8 @@ export function opsHref(view: string, id?: string) {
 export async function readOps<T>(path: string, signal?: AbortSignal): Promise<Envelope<T>> {
   const response = await fetch(`/api/ops/${path}`, { signal, cache: "no-store" });
   if (!response.ok) {
+    if (!signal?.aborted && (response.status === 401 || response.status === 403) &&
+        /^(calls|logs|timeline|live)[/?]/.test(path)) discardAdminView();
     const problem = await response.json().catch(() => null) as Problem | null;
     const id = response.headers.get("x-request-id") ?? problem?.request_id;
     throw new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 ID ${id}` : ""}`);
@@ -93,6 +96,7 @@ export const recoverOpsAction = (id: string, reason: string, confirm_text?: stri
 
 export async function getOpsTicket() {
   const response = await fetch("/api/ops/live-ticket", { method: "POST", cache: "no-store" });
+  if (response.status === 401 || response.status === 403) discardAdminView();
   if (!response.ok) throw new Error("실시간 연결 승인 실패");
   const { ticket } = await response.json() as { ticket: string };
   return ticket;

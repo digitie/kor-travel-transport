@@ -4,18 +4,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  CallExplorer, LogExplorer, OpsJsonButton, OpsLogConsole, OpsLiveBadge, OpsScreenFallback, OutboundCallTable,
+  CallExplorer, LogExplorer, OpsJsonButton, OpsLogConsole, OpsLiveRejection, OpsScreenFallback, OutboundCallTable,
   RequestExplorer, RequestTimeline, createOpsLogTailFeed, isValidRequestId, logTailFilter, useOpsLive,
-  type OpsCallRecord, type OpsInboundRequestRecord, type OpsLiveResume, type OpsLiveSubscription,
-  type OpsLogPageRequest, type OpsLogRecord, type OpsLogSnapshot, type OpsOutboundTargetStats,
-  type OpsPageRequest,
+  type OpsLiveResume, type OpsLiveSubscription,
+  type OpsLogPageRequest, type OpsLogRecord, type OpsLogSnapshot,
 } from "@kor-travel/ui/ops";
 
+import { fetchCalls, fetchInbound, fetchOutbound, loadCall } from "@/lib/ops-calls";
 import { getOpsTicket, opsHref, pageFrom, pollOps, query, readOps } from "@/lib/ops-console-client";
 import { loadTransportLogs, loadTransportTimeline } from "@/lib/ops-log-console";
 import { Button } from "./ui/button";
 import { useOpsLinks } from "./ops-menu";
-import { useOpsQuery, useOpsResource } from "./ops-console-resource";
+import { useOpsQuery } from "./ops-console-resource";
 
 const requestHref = (id: string) => opsHref("request", id);
 function useExplorerLinks() {
@@ -23,35 +23,28 @@ function useExplorerLinks() {
   return { requestHref: links.request, runHref: links.run, callHref: links.call };
 }
 
-async function fetchOutbound(signal: AbortSignal) {
-  const { data, meta } = await readOps<{ items: OpsOutboundTargetStats[]; window_from: string; window_to: string }>("calls/outbound", signal);
-  return { data: { targets: data.items, window_from: data.window_from, window_to: data.window_to }, sources: meta.sources };
-}
-
-async function fetchCalls({ cursor, pageSize, filters }: OpsPageRequest & { filters: { target: string | null } }, signal: AbortSignal) {
-  return pageFrom(await readOps<{ items: OpsCallRecord[] }>(
-    `calls/outbound/list${query({ cursor, page_size: pageSize, target: filters.target })}`, signal));
-}
-async function fetchInbound({ cursor, pageSize }: OpsPageRequest, signal: AbortSignal) {
-  return pageFrom(await readOps<{ items: OpsInboundRequestRecord[] }>(
-    `calls/inbound${query({ cursor, page_size: pageSize })}`, signal));
-}
-
 export function Calls() {
   const links = useExplorerLinks();
-  return <CallExplorer {...links} fetchOutbound={fetchOutbound} fetchCalls={fetchCalls} fetchInbound={fetchInbound} />;
+  return <>
+    <p className="text-xs text-text-secondary">
+      최근 24시간 동안 호출이 많았던 대상부터 최대 200개를 집계합니다. 인바운드 요청은 저장된 표본으로, 전체 요청 수와 다를 수 있습니다.
+    </p>
+    <CallExplorer {...links} fetchOutbound={fetchOutbound} fetchCalls={links.callHref ? fetchCalls : undefined}
+      fetchInbound={fetchInbound} />
+  </>;
 }
 
-type Receipt = { id: number; source: string; endpoint: string; received_at: string; parse_status: string; status_code: number | null };
 export function Call({ id }: { id: string }) {
   const links = useExplorerLinks();
-  const result = useOpsResource<OpsCallRecord & { raw_responses: Receipt[] }>(`calls/${encodeURIComponent(id)}`);
+  const result = useOpsQuery(id, loadCall);
   if (!result.data) return <OpsScreenFallback {...result} slot="transport-call" />;
   return <>
     <h2>호출 상세</h2>
-    <OutboundCallTable {...links} calls={[result.data]} />
+    <div className="transport-call-detail">
+      <OutboundCallTable requestHref={links.requestHref} runHref={links.runHref} calls={[result.data.call]} />
+    </div>
     <h3>원천 응답</h3>
-    {result.data.raw_responses.length ? <ul>{result.data.raw_responses.map(row =>
+    {result.data.receipts.length ? <ul>{result.data.receipts.map(row =>
       <li key={row.id}>{row.source} · #{row.id} · {row.parse_status} <OpsJsonButton value={row} /></li>)}</ul>
       : <p>연결된 원천 응답이 없습니다.</p>}
   </>;
@@ -88,7 +81,9 @@ export function Logs({ id, liveUrl, liveEnabled }: { id: string; liveUrl: string
     </div>
     {canStream && live ? <LiveLogs liveUrl={liveUrl} /> : <OpsLogConsole
       initialRequestId={id || undefined} loadLogs={loadTransportLogs} loadTimeline={loadTransportTimeline}
-      requestNote="요청 기록은 일부만 저장되므로 실제 요청 수와 다를 수 있습니다." />}
+      scopeNote="감사 기록은 본인의 작업만 표시합니다."
+      requestNote="요청 기록은 저장된 표본으로, 전체 요청 수와 다를 수 있습니다."
+      searchLimitNote="검색 후보 1만 건을 확인했습니다. 기간을 줄이거나 원천이나 최소 수준을 선택해 주세요." />}
   </>;
 }
 
@@ -97,6 +92,7 @@ function LiveLogs({ liveUrl }: { liveUrl: string | null }) {
   const [feed] = useState(createOpsLogTailFeed);
   const [snapshot, setSnapshot] = useState<OpsLogSnapshot | null>(null);
   const [refreshKey, refresh] = useState(0);
+  const [rejection, setRejection] = useState<string | null>(null);
   const reset = useRef<OpsLiveResume | null>(null);
   const replay = useMemo<OpsLiveSubscription[]>(() => snapshot?.filters.source === "system" &&
     snapshot.liveCursor != null && snapshot.ledgerId ? [{
@@ -105,9 +101,16 @@ function LiveLogs({ liveUrl }: { liveUrl: string | null }) {
 
   const live = useOpsLive({
     ...(liveUrl ? { url: liveUrl, getTicket: getOpsTicket } : { transport: "polling" as const }),
-    poll: pollOps, subs: replay, enabled: replay.length > 0,
+    poll: pollOps, subs: replay, enabled: replay.length > 0 && !rejection,
     onEvent: (_name, event) => feed.push(event),
-    onReset: (_name, _reason, resume) => { reset.current = resume; refresh(key => key + 1); },
+    onReset: (_name, reason, resume) => {
+      if (reason.startsWith("error:")) {
+        setRejection(reason);
+        return;
+      }
+      reset.current = resume;
+      refresh(key => key + 1);
+    },
   });
   const onSnapshot = useCallback((next: OpsLogSnapshot) => {
     if (next.liveCursor != null && next.ledgerId) {
@@ -122,9 +125,9 @@ function LiveLogs({ liveUrl }: { liveUrl: string | null }) {
       ...filters, cursor, page_size: pageSize, min_level: filters.source === "system" ? filters.min_level : null,
     })}`, signal)), []);
   return <>
-    {replay.length > 0 && <OpsLiveBadge state={live.state} lastUpdatedAt={live.lastEventAt} />}
+    <OpsLiveRejection reason={rejection} />
     <LogExplorer {...links} fetchPage={fetchPage} sources={["system", "request", "audit"]}
-      live={feed} liveState={live.state} lastEventAt={live.lastEventAt}
+      live={rejection ? undefined : feed} liveState={!rejection && replay.length ? live.state : undefined} lastEventAt={live.lastEventAt}
       onSnapshot={onSnapshot} refreshKey={refreshKey} />
   </>;
 }

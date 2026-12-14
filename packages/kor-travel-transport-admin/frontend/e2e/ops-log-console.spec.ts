@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { captureLogSearchPosition, expectLogControls, expectMobileLogDetail } from "@kor-travel/ui/ops-browser-test";
 import { LOOPBACK_HOSTS, shared } from "../playwright.shared";
 
 const origin = new URL(shared.use.baseURL);
@@ -52,6 +53,7 @@ for (const width of [320, 390, 414, 768, 1099, 1100, 1440]) {
     await expect(page.getByRole("heading", { level: 2, name: "로그·요청 타임라인" })).toBeVisible();
     const trigger = page.getByRole("button", { name: /요청 지연/ });
     await expect(trigger).toBeVisible();
+    await expectLogControls(page);
     const sources = page.getByRole("group", { name: "로그 원천" }).getByRole("button");
     await expect(sources).toHaveCount(5);
     const targets = await sources.evaluateAll((buttons) =>
@@ -72,6 +74,7 @@ for (const width of [320, 390, 414, 768, 1099, 1100, 1440]) {
       expect(calls.filter(url => url.includes("/timeline/"))).toHaveLength(0);
       for (const close of ["escape", "button", "back"]) {
         await trigger.press("Enter");
+        await expectMobileLogDetail(page);
         await expect(sheet.getByText("선택한 로그")).toBeVisible();
         await expect(sheet.getByText(id, { exact: true }).first()).toBeVisible();
         await fits(page);
@@ -120,7 +123,7 @@ test("검색·기간·수준·원천을 바꾸면 커서가 초기화되고 부�
     if (fail) return route.fulfill({ status: 503, json: { code: "OPS_UNAVAILABLE" } });
     const partial = query.has("q");
     return route.fulfill({ json: {
-      data: { items: partial ? [] : [{ ...row, source: "run", request_id: null, run_id: id,
+      data: { first_cursor: "first", items: partial ? [] : [{ ...row, source: "run", request_id: null, run_id: id,
         message: "실행 기록", detail: { password: "fixture-hidden-value", state: "completed" } }] },
       meta: { ...meta, page: { page_size: 9, next_cursor: query.has("cursor") || partial ? null : "next" },
         sources: partial ? [{ name: "transport", status: "stale", checked_at: at }] : [] },
@@ -129,7 +132,8 @@ test("검색·기간·수준·원천을 바꾸면 커서가 초기화되고 부�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/ops?view=logs");
   const consoleView = page.getByRole("region", { name: "로그·요청 타임라인" });
-  await expect(consoleView.locator("pre")).toContainText("completed");
+  await expect(consoleView.locator("pre")).toContainText("실행 기록");
+  await expect(consoleView.locator("pre")).not.toContainText("completed");
   await expect(consoleView).not.toContainText("fixture-hidden-value");
   await consoleView.getByRole("button", { name: "다음 페이지" }).click();
   await expect(consoleView.getByRole("button", { name: "이전 페이지" })).toBeEnabled();
@@ -225,7 +229,7 @@ test("다른 탭의 로그아웃은 즉시 상세를 비우고 재인증 전까�
   await other.goto("/ops?view=request");
   await other.getByRole("button", { name: "로그아웃" }).click();
   await expect(other.getByText("signed out")).toBeVisible();
-  await expect(page.getByRole("button", { name: "권한 다시 확인" })).toBeAttached();
+  await expect(page.getByText(/세션 또는 권한을 확인할 수 없습니다/)).toBeAttached();
   await expect(page.getByText("선택한 로그", { exact: true })).toHaveCount(0);
   await expect(search).toHaveCount(0);
   const previous = calls.length;
@@ -239,7 +243,7 @@ test("다른 탭의 로그아웃은 즉시 상세를 비우고 재인증 전까�
   await page.bringToFront();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await checking;
-  await expect(page.getByText("불러오는 중…")).toBeVisible();
+  await expect(page.getByText(/세션 또는 권한을 확인할 수 없습니다|세션과 권한을 확인하고 있습니다/)).toBeVisible();
   await expect(search).toHaveCount(0);
   expect(calls).toHaveLength(previous);
   release();
@@ -251,4 +255,59 @@ test("다른 탭의 로그아웃은 즉시 상세를 비우고 재인증 전까�
   await expect(search).toHaveValue("");
   await expect.poll(() => calls.slice(previous).some(path => path.includes("logs/console"))).toBe(true);
   expect(calls.slice(previous).some(path => new URL(path, origin).searchParams.has("q"))).toBe(false);
+});
+
+test.describe("모바일 로그 검색", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 850 } });
+
+  test("스크롤한 검색 입력 위치는 조회 중·상한 안내·초기화 뒤에도 유지된다", async ({ page }) => {
+    await fixtures(page);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const items = Array.from({ length: 9 }, (_, index) => ({
+      ...row, log_id: "r_" + index, message: "스크롤 검사 " + index, request_id: null,
+    }));
+    await page.route("**/api/ops/logs/console?**", async route => {
+      const searching = new URL(route.request().url()).searchParams.has("q");
+      if (searching) await gate;
+      await route.fulfill({ json: {
+        data: { first_cursor: "first", items: searching ? [] : items },
+        meta: { ...meta, page: { page_size: 9 }, sources: searching
+          ? [{ name: "transport", checked_at: at, status: "stale", reason: "LOG_SEARCH_TRUNCATED" }] : [] },
+      } });
+    });
+    await page.goto("/ops?view=logs");
+    const rows = page.getByRole("button", { name: /스크롤 검사/ });
+    await expect(rows).toHaveCount(9);
+    await page.evaluate(() => document.fonts.ready);
+    const stable = await captureLogSearchPosition(page, 100);
+    const search = page.getByRole("textbox", { name: "로그 검색" });
+    const pending = page.waitForRequest(request => new URL(request.url()).searchParams.get("q") === "지연");
+    await search.fill("지연");
+    await pending;
+    try {
+      await expect(rows).toHaveCount(0);
+      await stable();
+    } finally {
+      release();
+    }
+    await expect(page.getByText(/검색 후보 1만 건/)).toBeVisible();
+    await expect(page.getByText("조건에 맞는 기록이 없습니다.")).toHaveCount(0);
+    await stable();
+    await page.getByRole("button", { name: "필터 초기화" }).tap();
+    await expect(rows).toHaveCount(9);
+    await expect(search).toHaveValue("");
+    await stable();
+  });
+});
+
+test("타임라인 권한이 회수되면 저장 로그와 상세가 함께 사라진다", async ({ page }) => {
+  await fixtures(page);
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.route("**/api/ops/timeline/**", route => route.fulfill({ status: 403, json: { code: "LOG_SCOPE_REQUIRED" } }));
+  await page.goto("/ops?view=logs");
+  await page.getByRole("button", { name: /요청 지연/ }).click();
+  await expect(page.getByText(/세션 또는 권한을 확인할 수 없습니다/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /요청 지연/ })).toHaveCount(0);
 });

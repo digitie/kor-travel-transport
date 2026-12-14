@@ -37,14 +37,14 @@ test.each(["all", "system", "run", "audit", "request"] as const)("원천 %s와 �
 });
 
 test("동일 커서 반복과 원천 혼입은 정상 페이지로 표시하지 않는다", async () => {
-  reply({ items: [] }, { page: { page_size: 9, next_cursor: "same" } });
+  reply({ items: [], first_cursor: "first" }, { page: { page_size: 9, next_cursor: "same" } });
   await expect(loadTransportLogs({ ...first, cursor: "same" }, signal)).rejects.toThrow();
-  reply({ items: [{ source: "audit", level: "INFO" }] }, { page: { page_size: 9 } });
+  reply({ first_cursor: "first", items: [{ source: "audit", level: "INFO", log_id: "a1", at: meta.generated_at, message: "test" }] }, { page: { page_size: 9 } });
   await expect(loadTransportLogs({ ...first, source: "run" }, signal)).rejects.toThrow();
 });
 
 test("조회 자체의 추적 ID와 대상 요청 ID를 구별하고 부분 조회를 유지한다", async () => {
-  const body = reply({ request_id: id, items: [{ kind: "request", ref: id }] }, {
+  const body = reply({ request_id: id, items: [{ kind: "request", ref: id, at: meta.generated_at, app: "transport", summary: "GET /ops" }] }, {
     sources: [{ name: "transport", status: "stale", reason: "TIMELINE_TRUNCATED", checked_at: meta.generated_at }],
   });
   const result = await loadTransportTimeline(id, signal);
@@ -58,13 +58,32 @@ test("유효하지 않은 경로, 타 요청 응답, 요청 참조 불일치를 
   await expect(loadTransportTimeline("../logs", signal)).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();
   await expect(loadTransportTimeline(id, signal)).rejects.toThrow();
-  reply({ request_id: id, items: [{ kind: "request", ref: trace }] });
+  reply({ request_id: id, items: [{ kind: "request", ref: trace, at: meta.generated_at, app: "transport", summary: "GET /ops" }] });
   await expect(loadTransportTimeline(id, signal)).rejects.toThrow();
 });
 
 test.each([
-  [null, 123], ["first", "first"], [" ", "next"], [{}, null],
+  [null, null], ["first", 123], ["first", "first"], [" ", "next"], [{}, null],
 ])("잘못된 첫 커서 %j 또는 다음 커서 %j를 재사용하지 않는다", async (first_cursor, next_cursor) => {
   reply({ items: [], first_cursor }, { page: { page_size: 9, next_cursor } });
   await expect(loadTransportLogs(first, signal)).rejects.toThrow();
+});
+
+test("검색 상한을 공용 안내로 연결하고 미허용 부가 열은 제외한다", async () => {
+  reply({ first_cursor: "first", items: [{ source: "request", log_id: "r1", at: meta.generated_at,
+    level: "INFO", message: "GET /ops", actor: "private", detail: { other: "private" } }] }, {
+    page: { page_size: 9 }, sources: [{ name: "transport", status: "stale", reason: "LOG_SEARCH_TRUNCATED", checked_at: meta.generated_at }],
+  });
+  const result = await loadTransportLogs({ ...first, q: "GET" }, signal);
+  expect(result.meta.sources?.[0].reason).toBe("LOG_SEARCH_LIMIT");
+  expect(result.data.items[0]).not.toHaveProperty("detail");
+  expect(result.data.items[0]).not.toHaveProperty("actor");
+});
+
+test("취소된 검색·상세 요청은 서버로 보내지 않는다", async () => {
+  const aborted = AbortSignal.abort();
+  reply({});
+  await expect(loadTransportLogs(first, aborted)).rejects.toThrow();
+  await expect(loadTransportTimeline(id, aborted)).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
 });

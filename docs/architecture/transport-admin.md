@@ -173,6 +173,11 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
 > [ADR-023](https://github.com/digitie/kor-travel-common/blob/main/docs/adr/023-ops-telemetry-commonization-reopens-adr-020.md)(요청 ID·로그·호출 로그 공통화, common ADR-020 일부 대체).
 > 이 절은 transport에 무엇을 뜻하는지만 요약하고 계약을 복사하지 않는다. 채택 작업은 `docs/tasks.md`의 **OPS-CONSOLE-ADOPT**.
 
+- `/ops?view=calls`는 대상별 최근 24시간 상위 200개와 마지막 호출 시각을 표시한다.
+  인바운드 건수는 기록한 요청 표본이다. 집계와 표본을 보려면 `calls`, 개별 아웃바운드 호출을 열려면
+  `logs`도 필요하다. 호출 URL과 원천 응답 주소는 가리고 요청자의 식별 정보는 표와 JSON에서 제외한다.
+- 저장 로그의 커서는 사용자와 검색 조건을 확인하고 첫 조회의 상한을 유지한다. 뒤늦게 저장된 기록은
+  첫 쪽부터 다시 확인한다. 배포 전 커서가 거부되면 첫 쪽을 다시 조회한다.
 - Transport는 공용 운영 콘솔의 자원 화면을 `/ops?view=resources`에 연결했다. 호스트 지표는 Manager가 제공하는 조회 경로를 사용한다.
 - **채택 화면**: 운영 개요·Dagster 카탈로그·job 상세·실행 상세·실패 알림·스케줄·센서·데이터셋 신선도·자원·실시간 지표·API 호출·로그
   (공용 관리자 셸 "운영" 묶음). transport 고유 화면은 확장 칸 `/ops/x/<section>`에 남는다.
