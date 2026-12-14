@@ -23,6 +23,9 @@ async function session(page: Page, capabilities = ["overview", "dagster", "logs"
   await page.context().addCookies([{
     name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: origin, httpOnly: true, sameSite: "Strict",
   }]);
+  await page.route("**/api/ops/logs/console?**", route => route.fulfill({
+    json: envelope({ items: [] }, { page: { page_size: 9 } }),
+  }));
   await page.route("**/api/ops/capabilities", route => route.fulfill({ json: envelope({
     capabilities, topics: ["log.tail"], actions: ["run.force_terminate"],
   }) }));
@@ -59,6 +62,7 @@ test("continues from delivered cursor after 1012 and resnapshots on reset", asyn
   });
 
   await page.goto("/ops?view=logs");
+  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
   await expect(page.getByText("snapshot-12", { exact: true })).toBeVisible();
   await expect.poll(() => subscribed.map(row => row.spec.since)).toEqual(["12"]);
   const first = subscribed[0];
@@ -74,6 +78,16 @@ test("continues from delivered cursor after 1012 and resnapshots on reset", asyn
   second.socket.send(JSON.stringify({ type: "reset", reason: "window_exceeded", sub_id: second.spec.sub_id }));
   await expect(page.getByText("snapshot-55", { exact: true })).toBeVisible();
   await expect.poll(() => subscribed.at(-1)?.spec.since).toBe("55");
+  const current = subscribed.at(-1)!;
+  let closed = false;
+  current.socket.onClose(() => { closed = true; });
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel("kor-travel-transport:admin-logout");
+    channel.postMessage("logout");
+    channel.close();
+  });
+  await expect(page.getByText("snapshot-55", { exact: true })).toHaveCount(0);
+  await expect.poll(() => closed).toBe(true);
 });
 
 test("uses the HTTP ledger polling fallback when the socket cannot connect", async ({ page }) => {
@@ -94,6 +108,7 @@ test("uses the HTTP ledger polling fallback when the socket cannot connect", asy
     }) });
   });
   await page.goto("/ops?view=logs");
+  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
   await expect(page.getByText("polling-marker", { exact: true })).toBeVisible({ timeout: 24_000 });
   expect(since[0]).toBe("40");
 });

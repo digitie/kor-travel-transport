@@ -34,7 +34,7 @@ from kortravelcommon.ops.models import (
     OpsSourceStatus,
     to_kst_iso,
 )
-from kortravelcommon.ops.request_id import current_request_id
+from kortravelcommon.ops.request_id import current_request_id, is_valid_request_id
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,12 +42,14 @@ from app.core import ops_console, ops_live
 from app.core.ops_actions import TIERS, Decision, OpsError, TransportActions, allowed, can_resend, instigator_disabled, run_disabled, validate
 from app.core.ops_bridge import run_trigger
 from app.core.ops_dagster import ACTIVE, LAUNCHABLE, OpsDagster, instigator_state, instigator_status, tags_for, uuid_text, valid_name
+from app.core.ops_log_console import PERIODS, LogLevel, Source, stored_logs, stored_timeline
 from app.core.ops_models import (
+    ConsoleLogs,
     OpsAction, OpsDagsterDiagnostics, OpsCatalog, OpsCatalogJob, OpsCatalogLocation, OpsDataset, OpsDatasets,
     OpsFailureDetail, OpsFailureOccurrence, OpsFailureSignature, OpsFailures, OpsInbound, OpsInboundPage,
     OpsJobDetail, OpsJobStats, OpsLogLine, OpsLogRecord, OpsLogs, OpsOutboundPage, OpsOverview,
     OpsReceipt, OpsRunDetail, OpsRunEvents, OpsRunItem, OpsRuns, OpsSchedule, OpsSchedules,
-    OpsStall, OpsStep, OpsTargetCalls, OpsTimeline, OpsTimelineItem,
+    OpsStall, OpsStep, OpsTargetCalls, OpsTimeline,
 )
 from app.core.ops_reads import AUDIT, CALLS, FAILURES, LEVELS, REQUESTS, SYSTEM, OpsReads
 from app.core.ops_resources import ResourceReader
@@ -57,7 +59,6 @@ from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE, f
 
 CAPABILITIES = ("overview", "dagster", "failures", "datasets", "resources", "calls", "logs")
 RunStatuses = Literal["QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING", "SUCCESS", "FAILURE", "CANCELED", "MANAGED"]
-LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 PageSize = Annotated[int, Query(ge=1, le=200)]
 Cursor = Annotated[str | None, Query(max_length=4096)]
 RequestFilter = Annotated[str | None, Query(max_length=80)]
@@ -737,6 +738,33 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
             receipt["endpoint"] = redact_call_url(receipt["endpoint"])
         return envelope(request, OpsCallDetail(**row, raw_responses=[OpsReceipt(**receipt) for receipt in receipts]))
 
+    @router.get("/logs/console", response_model=OpsEnvelope[ConsoleLogs], responses=READ_ERRORS,
+                response_model_exclude_none=True, response_model_exclude_unset=True,
+                summary="저장 로그와 표본 요청·본인 감사 기록 조회")
+    async def console_logs(request: Request, caller: Principal = Depends(log_principal),
+                           source: Source = "all",
+                           minutes: Annotated[int, Query(json_schema_extra={"enum": list(PERIODS)})] = 60,
+                           q: Annotated[str | None, Query(max_length=120)] = None,
+                           min_level: LogLevel | None = None, cursor: Cursor = None, page_size: PageSize = 9):
+        """커서는 최초 조회의 발생 시각 상한과 정렬 경계를 고정한다.
+
+        로그와 표본 요청에는 공통 저장 순번이 없어 이미 본 구간에 늦게 저장된 행은
+        다음 페이지에 나오지 않으며 이전 페이지의 결과도 달라질 수 있다. 지연 저장분은
+        커서 없이 첫 페이지부터 수동으로 새로고침해 확인한다.
+
+        검색은 원천·기간·최소 수준에 맞는 최신 후보부터 표시용 가림 후 수행한다.
+        한 페이지에서 후보 1만 건을 검사하고도 남으면 LOG_SEARCH_TRUNCATED로 알린다.
+        """
+        params = request.query_params
+        if (params.keys() - {"source", "minutes", "q", "min_level", "cursor", "page_size"}
+                or len(params.multi_items()) != len(params)):
+            raise OpsError(422, "BAD_FILTER")
+        data, page, anchor, sources = await stored_logs(
+            rest.reads, app=rest.app, actor=caller.sub, source=source, minutes=minutes,
+            page_size=page_size, q=q, min_level=min_level, cursor=cursor,
+        )
+        return envelope(request, data, page=page, generated_at=anchor, sources=sources)
+
     @router.get("/logs", response_model=OpsEnvelope[OpsLogs], responses=READ_ERRORS)
     async def logs(request: Request, caller: Principal = Depends(log_principal),
                    source: Literal["system", "request", "audit", "run"] = "system",
@@ -794,32 +822,13 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                                           detail={"reason": scrub(row["reason"])} if source == "audit" and row["reason"] else {}))
         return envelope(request, OpsLogs(items=items), snapshot=snap, page=page)
 
-    @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsTimeline], responses=READ_ERRORS)
+    @router.get("/timeline/{request_id}", response_model=OpsEnvelope[OpsTimeline], responses=READ_ERRORS,
+                response_model_exclude_none=True, summary="요청 ID별 저장 타임라인 조회")
     async def timeline(request: Request, request_id: str, caller: Principal = Depends(log_principal),
                        local_only: bool = False):
-        if len(request_id) > 80:
+        if not is_valid_request_id(request_id):
             raise OpsError(422, "BAD_REQUEST_ID")
-        rows = await rest.reads.rows("""
-            WITH items AS (
-                (SELECT at, 'request' AS kind, request_log_id AS ref, method || ' ' || route AS summary,
-                        CASE WHEN status >= 500 THEN 'ERROR' ELSE 'INFO' END AS level
-                   FROM ops_console.ops_request_log WHERE request_id = :rid ORDER BY at LIMIT 200)
-              UNION ALL
-                (SELECT started_at, 'call', call_id, method || ' ' || target,
-                        CASE WHEN status IS NULL OR status >= 500 THEN 'ERROR' ELSE 'INFO' END
-                   FROM ops_console.ops_call_log WHERE request_id = :rid ORDER BY started_at LIMIT 200)
-              UNION ALL
-                (SELECT at, 'log', log_id, message, level
-                   FROM ops_console.ops_log WHERE request_id = :rid ORDER BY at LIMIT 200)
-              UNION ALL
-                (SELECT created_at, 'action', action_id::text, action || ' ' || coalesce(result, 'in_progress'), 'INFO'
-                   FROM ops_console.ops_action WHERE actor = :actor AND (request_id = :rid OR recovered_request_id = :rid)
-                  ORDER BY created_at LIMIT 200)
-            )
-            SELECT * FROM items ORDER BY at, kind, ref LIMIT 200
-        """, {"rid": request_id, "actor": caller.sub})
-        items = [OpsTimelineItem(**{**row, "summary": scrub(row["summary"])}, app=rest.app) for row in rows]
-        return envelope(request, OpsTimeline(items=items),
-                        sources=[OpsSourceStatus(name=rest.app, status="ok", checked_at=datetime.now(UTC))])
+        data, sources = await stored_timeline(rest.reads, app=rest.app, actor=caller.sub, request_id=request_id)
+        return envelope(request, data, sources=sources)
 
     return router

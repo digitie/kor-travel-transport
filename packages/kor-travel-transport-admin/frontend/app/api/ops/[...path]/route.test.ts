@@ -31,6 +31,25 @@ async function adminRequest(path: string, init: NonNullable<ConstructorParameter
 }
 
 describe("Ops BFF", () => {
+  it("저장 로그의 허용된 조건만 전달하고 중복·추가 조건은 거절한다", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ data: { items: [] } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const path = "logs/console";
+    const params = new URLSearchParams({
+      source: "all", minutes: "60", q: "IC 50%_&+", min_level: "ERROR", cursor: "first.1+/=", page_size: "9",
+    });
+    const response = await GET(await adminRequest(path + "?" + params), context(path));
+    expect(response.status).toBe(200);
+    const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(url.pathname).toBe("/v1/ops/logs/console");
+    expect(url.searchParams.toString()).toBe(params.toString());
+    expect(init.cache).toBe("no-store");
+    for (const query of ["minutes=15&minutes=60", "actor=other", "run_id=x", "request_id=x"]) {
+      expect((await GET(await adminRequest(path + "?" + query), context(path))).status).toBe(422);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards only a session-derived actor, server request ID and allowed query", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("{}", {
       headers: { "content-type": "application/json", "set-cookie": "bad=data", "x-secret": token },

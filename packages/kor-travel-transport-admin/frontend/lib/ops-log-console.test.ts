@@ -1,0 +1,70 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { loadTransportLogs, loadTransportTimeline } from "./ops-log-console";
+
+const id = "12e45678-1234-4234-9234-123456789012";
+const trace = "22e45678-1234-4234-9234-123456789012";
+const meta = { request_id: trace, duration_ms: 4, generated_at: "2026-12-14T01:00:00Z" };
+const signal = new AbortController().signal;
+const first = { source: "all", minutes: 60, page_size: 9 } as const;
+
+function reply(data: object, extra = {}) {
+  const body = { data, meta: { ...meta, ...extra } };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+  return body;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+test.each(["all", "system", "run", "audit", "request"] as const)("원천 %s와 원문 필터·커서·취소 신호를 보낸다", async source => {
+  const cursor = "page.+/=&한글";
+  const q = "IC / 진입 50% & _+/? #구간";
+  const body = reply({ items: [], first_cursor: "first" }, {
+    page: { page_size: 9, next_cursor: "next" },
+    sources: [{ name: "transport", status: "stale", checked_at: meta.generated_at }],
+  });
+  const result = await loadTransportLogs({ ...first, source, q, cursor, min_level: "WARNING", minutes: 1440 }, signal);
+  const [path, init] = vi.mocked(fetch).mock.calls[0];
+  const url = new URL(String(path), "http://localhost");
+  expect(url.pathname).toBe("/api/ops/logs/console");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    source, q, cursor, min_level: "WARNING", page_size: "9", minutes: "1440",
+  });
+  expect(init?.signal).toBe(signal);
+  expect(init?.cache).toBe("no-store");
+  expect(result).toEqual(body);
+  expect(result.data.counts).toBeUndefined();
+  expect(result.meta.page?.total).toBeUndefined();
+});
+
+test("동일 커서 반복과 원천 혼입은 정상 페이지로 표시하지 않는다", async () => {
+  reply({ items: [] }, { page: { page_size: 9, next_cursor: "same" } });
+  await expect(loadTransportLogs({ ...first, cursor: "same" }, signal)).rejects.toThrow();
+  reply({ items: [{ source: "audit", level: "INFO" }] }, { page: { page_size: 9 } });
+  await expect(loadTransportLogs({ ...first, source: "run" }, signal)).rejects.toThrow();
+});
+
+test("조회 자체의 추적 ID와 대상 요청 ID를 구별하고 부분 조회를 유지한다", async () => {
+  const body = reply({ request_id: id, items: [{ kind: "request", ref: id }] }, {
+    sources: [{ name: "transport", status: "stale", reason: "TIMELINE_TRUNCATED", checked_at: meta.generated_at }],
+  });
+  const result = await loadTransportTimeline(id, signal);
+  expect(fetch).toHaveBeenCalledWith("/api/ops/timeline/" + id, { signal, cache: "no-store" });
+  expect(result).toEqual(body);
+  expect(result.data.http).toBeUndefined();
+});
+
+test("유효하지 않은 경로, 타 요청 응답, 요청 참조 불일치를 거절한다", async () => {
+  reply({ request_id: trace, items: [] });
+  await expect(loadTransportTimeline("../logs", signal)).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(loadTransportTimeline(id, signal)).rejects.toThrow();
+  reply({ request_id: id, items: [{ kind: "request", ref: trace }] });
+  await expect(loadTransportTimeline(id, signal)).rejects.toThrow();
+});
+
+test.each([
+  [null, 123], ["first", "first"], [" ", "next"], [{}, null],
+])("잘못된 첫 커서 %j 또는 다음 커서 %j를 재사용하지 않는다", async (first_cursor, next_cursor) => {
+  reply({ items: [], first_cursor }, { page: { page_size: 9, next_cursor } });
+  await expect(loadTransportLogs(first, signal)).rejects.toThrow();
+});

@@ -22,6 +22,7 @@ const getRoutes: Array<readonly [RegExp, string[]]> = [
   [/^calls\/outbound\/list$/, ["target", "cursor", "page_size"]],
   [/^calls\/inbound$/, ["request_id", "cursor", "page_size"]],
   [/^calls\/[^/]+$/, []],
+  [/^logs\/console$/, ["source", "minutes", "q", "min_level", "cursor", "page_size"]],
   [/^logs$/, ["source", "q", "min_level", "request_id", "run_id", "cursor", "page_size"]],
   [/^timeline\/[^/]+$/, ["local_only"]],
   [/^live\/events$/, ["subs", "max_events"]],

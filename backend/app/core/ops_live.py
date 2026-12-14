@@ -305,7 +305,11 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
         capabilities = [*runtime.capabilities(), *rest_capabilities]
         if SCOPE_METRICS not in _principal.scopes or SCOPE_READ not in _principal.scopes:
             capabilities = [name for name in capabilities if name != "resources"]
-        offered = OpsCapabilities(capabilities=capabilities, topics=runtime.topic_names(), actions=list(actions))
+        topics = runtime.topic_names()
+        if not {SCOPE_READ, SCOPE_LOGS}.issubset(_principal.scopes):
+            capabilities = [name for name in capabilities if name != "logs"]
+            topics = [name for name in topics if name not in ("log.tail", "dagster.run_log")]
+        offered = OpsCapabilities(capabilities=capabilities, topics=topics, actions=list(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
 
     @router.get("/live/session", include_in_schema=False)
