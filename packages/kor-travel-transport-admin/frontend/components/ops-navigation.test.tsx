@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { AdminShell } from "./admin-shell";
@@ -161,6 +161,12 @@ test.each([false, true])("로그 권한이 없거나 이벤트가 거절되면 �
     return Response.json({ data: url.endsWith("/stall") ? { stalled: false } : data, meta: { generated_at: at } });
   });
   render(<OpsConsole view="run" id="run-1" liveUrl={null} />);
+  if (allowed) {
+    expect((await screen.findByRole("alert")).textContent).toContain("세션");
+    expect(screen.queryByRole("button", { name: "JSON 보기" })).toBeNull();
+    expect(screen.queryByText("private-exception")).toBeNull();
+    return;
+  }
   await screen.findByText(/message 없음/);
   expect(calls.mock.calls.filter(([url]) => url.includes("/events?"))).toHaveLength(allowed ? 1 : 0);
   expect(screen.queryByText("이벤트 로그")).toBeNull();
@@ -169,4 +175,61 @@ test.each([false, true])("로그 권한이 없거나 이벤트가 거절되면 �
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("run-1");
   expect(dialog.textContent).not.toContain("private-exception");
+});
+
+test("같은 권한의 포커스는 초안을 유지하고 동작 회수는 결과와 열린 창을 버린다", async () => {
+  let actions = ["run.cancel", "failure.ack"];
+  let reads = 0;
+  let caps = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/capabilities")) return Response.json({
+      data: { capabilities: ["overview"], topics: [], actions }, meta: { request_id: String(++caps) },
+    });
+    reads++;
+    return Response.json({ data: { action_id: "a", action: "run.cancel", result: "unknown",
+      reason_code: "DAGSTER_UNKNOWN", target: { kind: "run", id: "run" }, effect: { test: "private" } } });
+  }));
+  render(<OpsConsole view="action" id="a" liveUrl={null} />);
+  const input = await screen.findByLabelText("복구 사유");
+  fireEvent.change(input, { target: { value: "민감한 사유" } });
+  actions = [...actions].reverse();
+  await act(async () => { fireEvent.focus(window); });
+  expect(caps).toBe(2);
+  expect(screen.getByDisplayValue("민감한 사유")).toBe(input);
+  expect(reads).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "JSON 보기" }));
+  await screen.findByRole("dialog");
+  actions = [];
+  await act(async () => { fireEvent.focus(window); });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByDisplayValue("민감한 사유")).toBeNull();
+});
+
+test("권한이 같아도 로그인 변경과 로그아웃 시 이전 복구 입력을 버린다", async () => {
+  let revision = "one";
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/capabilities")
+    ? Response.json({ data: { capabilities: ["overview"], topics: [], actions: ["run.cancel"] } },
+      { headers: { "x-ops-session-revision": revision } })
+    : Response.json({ data: { action_id: "a", action: "run.cancel", result: "unknown",
+      reason_code: "DAGSTER_UNKNOWN", target: { kind: "run", id: "run" } } })));
+  render(<OpsConsole view="action" id="a" liveUrl={null} />);
+  fireEvent.change(await screen.findByLabelText("복구 사유"), { target: { value: "비공개" } });
+  revision = "two";
+  await act(async () => { fireEvent.focus(window); });
+  await waitFor(() => expect(screen.queryByDisplayValue("비공개")).toBeNull());
+  await screen.findByLabelText("복구 사유");
+  act(() => { window.dispatchEvent(new Event("kor-travel-transport:admin-logout")); });
+  expect(screen.queryByLabelText("복구 사유")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("세션");
+});
+
+test.each([true, false])("호출 집계와 별도로 로그 권한에 따라 인바운드 탭을 제한한다 (%s)", async logs => {
+  const fetchMock = advertise("calls", ...(logs ? ["logs"] : []));
+  fetchMock.mockResolvedValueOnce(Response.json({
+    data: { items: [], window_from: "2026-01-01T00:00:00Z", window_to: "2026-01-02T00:00:00Z" },
+    meta: { sources: [] },
+  }));
+  render(<OpsConsole view="calls" id="" liveUrl={null} />);
+  const tabs = await screen.findByRole("tablist", { name: "API 호출 보기" });
+  expect(!!within(tabs).queryByRole("tab", { name: "인바운드 요청" })).toBe(logs);
 });

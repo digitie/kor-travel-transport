@@ -1,5 +1,5 @@
 import {
-  createOpsActionAdapter, isOpsAccessDenied,
+  createOpsActionAdapter, isOpsAccessDenied, opsCapabilitiesKey, type OpsCapabilities,
   type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsLivePollData, type OpsMeta, type OpsPage,
 } from "@kor-travel/ui/ops";
 import { discardAdminView } from "./admin-logout";
@@ -23,19 +23,35 @@ export function opsHref(view: string, id?: string) {
   return `/ops${query({ view, id })}`;
 }
 
+export type TransportCapabilities = OpsCapabilities & { sessionRevision?: string };
+
+export function accessKey(data: TransportCapabilities) {
+  return JSON.stringify([data.sessionRevision, opsCapabilitiesKey(data)]);
+}
+
+function denied(response: Response, path: string, problem?: Problem | null) {
+  if (isOpsAccessDenied(response)) return true;
+  if (response.status !== 404) return false;
+  // 사라진 개별 대상과 관리자 토큰·동작 권한 은폐 응답을 구분한다.
+  return !problem?.code || problem.code === "OPS_UNAVAILABLE" || problem.code === "ACTION_NOT_FOUND"
+    || path === "resources" || path === "capabilities" || path.startsWith("live/");
+}
+
 export async function readOps<T>(path: string, signal?: AbortSignal): Promise<Envelope<T>> {
   const response = await fetch(`/api/ops/${path}`, { signal, cache: "no-store" });
   if (!response.ok) {
     const problem = await response.json().catch(() => null) as Problem | null;
-    // 관리자 토큰 거부는 코드 없는 404이고, 사라진 호출은 CALL_NOT_FOUND로 구분된다.
-    const hidden = response.status === 404 && (path === "resources" || !problem?.code || problem.code === "OPS_UNAVAILABLE");
-    const denied = isOpsAccessDenied(response) || hidden;
-    if (denied && !signal?.aborted && /^(calls|logs|timeline|live|resources)(?:[/?]|$)/.test(path)) discardAdminView();
+    const hidden = denied(response, path, problem);
+    if (hidden && !signal?.aborted) discardAdminView();
     const id = response.headers.get("x-request-id") ?? problem?.request_id;
     const error = new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 ID ${id}` : ""}`);
-    throw Object.assign(error, { status: hidden ? 403 : response.status });
+    throw Object.assign(error, { status: hidden && response.status === 404 ? 403 : response.status });
   }
-  return response.json();
+  const envelope = await response.json();
+  if (path === "capabilities") {
+    envelope.data.sessionRevision = response.headers.get("x-ops-session-revision") ?? undefined;
+  }
+  return envelope;
 }
 
 export const pageFrom = <T>({ data, meta }: Envelope<{ items: T[] }>): OpsPage<T> => ({
@@ -45,11 +61,16 @@ export const pageFrom = <T>({ data, meta }: Envelope<{ items: T[] }>): OpsPage<T
 
 async function actionRequest(path: string, init: RequestInit) {
   const response = await fetch("/api/ops" + path, init);
+  if (!response.ok && !init.signal?.aborted) {
+    const problem = response.status === 404 ? await response.clone().json().catch(() => null) : null;
+    if (denied(response, path, problem) && !init.signal?.aborted) discardAdminView();
+  }
   if (response.status >= 500) throw new Error("동작 결과 확인 불가");
   return response;
 }
 
 const actions = createOpsActionAdapter({
+  failureTargetKind: "signature",
   request: actionRequest,
   createError: (status, code) => Object.assign(new Error("동작 결과 확인 불가"), { status, code }),
 });
@@ -77,6 +98,7 @@ export async function readActionDetail(id: string, signal: AbortSignal): Promise
   const response = await fetch("/api/ops/actions/" + encodeURIComponent(id), { signal, cache: "no-store" });
   if (!response.ok) {
     const problem = await response.json().catch(() => null) as Problem | null;
+    if (!signal.aborted && denied(response, "actions", problem)) discardAdminView();
     if (response.status === 409 && problem?.result === "blocked") {
       return { data: { result: problem.code === "IDEMPOTENCY_IN_PROGRESS" ? "processing" : "blocked" } };
     }

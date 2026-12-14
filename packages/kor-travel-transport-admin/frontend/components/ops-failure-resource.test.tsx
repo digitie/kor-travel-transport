@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   createOpsActionStateStore, type FailureInboxProps, type FailureSignatureDetailProps,
@@ -146,4 +146,22 @@ test("실패함 기본 목록에도 시간 초과 자동 취소가 남는다", a
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { items }, meta: {} })));
   await act(async () => { render(<Failures {...props} />); });
   expect(inbox.items?.map(item => item.signature)).toEqual(["CANCELED:max_runtime:job", "normal"]);
+});
+
+test.each([false, true])("권한 확인과 새 위치를 받은 뒤에만 실패 구독 재시작 (승인 %s)", async approved => {
+  const verify = vi.fn(async () => approved ? "confirmed" : null);
+  render(<Failures {...props} verify={verify} />);
+  await finish(4);
+  act(() => live.onReset("failures", "error:SUB_REJECTED", vi.fn()));
+  expect(screen.getByText(/SUB_REJECTED/).textContent).toContain("15초");
+  expect(live.enabled).toBe(false);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "실시간 다시 연결" })); });
+  expect(verify).toHaveBeenCalledOnce();
+  expect(live.enabled).toBe(false);
+  expect(requests).toHaveLength(approved ? 2 : 1);
+  if (!approved) return;
+  await finish(11);
+  expect(live.enabled).toBe(true);
+  expect(live.subs[0]).toMatchObject({ since: "11", ledgerId: "ledger" });
+  expect(screen.queryByText(/SUB_REJECTED/)).toBeNull();
 });

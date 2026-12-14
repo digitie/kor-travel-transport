@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { discardAdminView } from "./admin-logout";
-import { checkOpsAction, pollOps, readOps, submitOpsAction } from "./ops-console-client";
+import { checkOpsAction, getOpsTicket, pollOps, readActionDetail, readOps, recoverOpsAction, submitOpsAction } from "./ops-console-client";
 
 vi.mock("./admin-logout", () => ({ discardAdminView: vi.fn() }));
 
@@ -27,11 +27,12 @@ test("조회 권한을 잃으면 화면을 폐기하고 없는 호출은 조회 
   expect(discardAdminView).toHaveBeenCalledOnce();
 });
 
-test("취소된 조회와 보호 화면 밖의 404는 현재 화면을 폐기하지 않는다", async () => {
+test("취소된 조회는 무시하고 실패 상세의 은폐 404도 세션을 폐기한다", async () => {
   vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Response.json({}, { status: 404 })));
   await expect(readOps("calls/inbound", AbortSignal.abort())).rejects.toThrow("404");
-  await expect(readOps("failures/missing")).rejects.toThrow("404");
   expect(discardAdminView).not.toHaveBeenCalled();
+  await expect(readOps("failures/missing")).rejects.toThrow("404");
+  expect(discardAdminView).toHaveBeenCalledOnce();
 });
 
 test("처리 중인 동작은 같은 키로 확인하고 실제 차단과 구별한다", async () => {
@@ -63,4 +64,44 @@ test("실시간 폴링은 중단 신호와 권한 거부 상태를 보존한다"
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status: 403 })));
   await expect(pollOps("sub+/=", signal)).rejects.toMatchObject({ status: 403 });
   expect(fetch).toHaveBeenCalledWith("/api/ops/live/events?subs=sub%2B%2F%3D", { signal, cache: "no-store" });
+});
+
+test.each(["failure.ack", "failure.mute", "failure.unmute"])("실패 동작 %s은 서명과 멱등 키를 보존한다", async action => {
+  const calls = vi.fn().mockResolvedValue(Response.json({ data: { result: "accepted" } }));
+  vi.stubGlobal("fetch", calls);
+  const target = { kind: "failure_signature", id: "CANCELED:timeout:a" };
+  const params = action === "failure.mute" ? { hours: 3 } : action === "failure.ack" ? { memo: "검토" } : {};
+  await submitOpsAction({ actionId: "same-key", action, target, params, reason: "운영 점검" });
+  const [url, init] = calls.mock.calls[0];
+  expect(url).toBe("/api/ops/actions");
+  expect(new Headers(init.headers).get("idempotency-key")).toBe("same-key");
+  expect(JSON.parse(init.body)).toEqual({ action, target: { kind: "signature", id: target.id }, params, reason: "운영 점검" });
+  expect(target.kind).toBe("failure_signature");
+});
+
+test.each([401, 403, 404])("동작 제출·결과·상세·복구에서 권한 거부 %i는 화면을 폐기한다", async status => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "ACTION_NOT_FOUND" }, { status })));
+  await submitOpsAction({ actionId: "a", action: "failure.ack", target: { kind: "failure_signature", id: "sig" } });
+  await checkOpsAction("a");
+  await expect(readActionDetail("a", new AbortController().signal)).rejects.toThrow();
+  await recoverOpsAction("a", "검토");
+  expect(discardAdminView).toHaveBeenCalledTimes(4);
+});
+
+test.each(["overview", "dagster/schedules", "dagster/runs/r", "failures", "datasets"])(
+  "읽기 거절 시 운영 화면 전체를 폐기한다 (%s)", async path => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "SCOPE_DENIED" }, { status: 403 })));
+    await expect(readOps(path)).rejects.toThrow();
+    expect(discardAdminView).toHaveBeenCalledOnce();
+  },
+);
+
+test("실시간 연결 미설정은 폴링을 유지하고 권한 거부만 화면을 폐기한다", async () => {
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ code: "LIVE_UNAVAILABLE" }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 })));
+  await expect(getOpsTicket()).rejects.toMatchObject({ status: 404 });
+  expect(discardAdminView).not.toHaveBeenCalled();
+  await expect(getOpsTicket()).rejects.toMatchObject({ status: 401 });
+  expect(discardAdminView).toHaveBeenCalledOnce();
 });

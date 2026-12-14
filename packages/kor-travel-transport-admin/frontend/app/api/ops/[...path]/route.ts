@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
+import { SESSION_COOKIE, sessionSecret } from "@/lib/session";
 import { adminSessionUser } from "@/lib/auth";
 import { isAllowedOrigin } from "@/lib/origin";
 import { opsAdminHeaders, opsAdminToken, opsApiOrigin } from "@/lib/ops-admin";
@@ -111,6 +112,12 @@ async function forward(request: NextRequest, auth: Authorized, init: RequestInit
       return problem(502, "운영 콘솔 응답을 확인할 수 없습니다.", "OPS_UPSTREAM_UNAVAILABLE", requestId);
     }
     const responseHeaders = new Headers({ "cache-control": NO_STORE, "content-type": contentType, "x-request-id": requestId });
+    // 검증된 로그인 세션의 교체만 구분한다. 쿠키·사용자 이름은 브라우저에 노출하지 않는다.
+    if (auth.name === "capabilities" && upstream.ok) {
+      const revision = createHmac("sha256", sessionSecret()).update("transport/ops/session\0")
+        .update(request.cookies.get(SESSION_COOKIE)!.value).digest("hex");
+      responseHeaders.set("x-ops-session-revision", revision);
+    }
     for (const name of ["idempotency-replayed", "retry-after"]) {
       const value = upstream.headers.get(name);
       if (value !== null) responseHeaders.set(name, value);

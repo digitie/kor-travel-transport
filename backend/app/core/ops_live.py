@@ -38,6 +38,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
+from kortravelcommon.ops.action_handler import ActionAccess
 from kortravelcommon.ops.context import actor_var
 from kortravelcommon.ops.events import read_live_position
 from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, LiveLimits, Principal, TopicSpec, build_live_router
@@ -46,6 +47,7 @@ from kortravelcommon.ops.request_id import current_request_id
 from kortravelcommon.ops.resource_router import can_read_resources
 
 from app.core import ops_console
+from app.core.ops_actions import ADMIN_ACTIONS
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -58,7 +60,8 @@ SCOPE_READ = "ops:read"
 SCOPE_LOGS = "ops:logs"
 SCOPE_METRICS = "ops:metrics"
 #: 관리자 역할이 하나라(BFF 비밀번호 로그인) 세션 하나가 셋 다 갖는다(§10.1 — 앱 역할 정책).
-ADMIN_SCOPES = frozenset({SCOPE_READ, SCOPE_LOGS, SCOPE_METRICS})
+_FULL_ADMIN_SCOPES = frozenset({SCOPE_READ, SCOPE_LOGS, SCOPE_METRICS})
+ADMIN_SCOPES = _FULL_ADMIN_SCOPES
 ADMIN_TOKEN_HEADER = "x-transport-admin-token"
 ACTOR_HEADER = "x-transport-admin-actor"
 #: 주체 헤더가 없을 때(BFF가 아직 싣지 않는 경로)의 이름 — HMAC을 거치므로 원문으로 남지 않는다.
@@ -251,6 +254,21 @@ async def ops_lifespan(runtime: OpsRuntime) -> AsyncIterator[None]:
 # --- 라우터 ------------------------------------------------------------------------------------
 
 
+class AdminPrincipal(Principal):
+    """관리 BFF 토큰을 확인한 주체. 일반 읽기·live 주체에 관리자 권한을 추론하지 않는다."""
+
+
+def action_access(settings: Settings, caller: Principal) -> ActionAccess:
+    grants = settings.transport_ops_action_grants
+    actions: frozenset[str] = frozenset()
+    if isinstance(caller, AdminPrincipal):
+        if grants is not None:
+            actions = frozenset(ADMIN_ACTIONS).intersection(grants.get(caller.sub, ()))
+        elif _FULL_ADMIN_SCOPES <= caller.scopes:
+            actions = frozenset(ADMIN_ACTIONS)
+    return ActionAccess(caller.sub, caller.scopes, actions)
+
+
 def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Callable[..., Awaitable[Principal]]:
     settings = runtime.settings
 
@@ -268,7 +286,7 @@ def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Calla
         sub = subject_for(settings, actor_from(request))
         request.state.actor = sub
         actor_var.set(sub)
-        return Principal(sub=sub, scopes=ADMIN_SCOPES)
+        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES)
 
     return ops_principal
 
@@ -307,12 +325,15 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
             capabilities = [name for name in capabilities if name != "calls"]
         if not can_read_resources(_principal.scopes):
             capabilities = [name for name in capabilities if name != "resources"]
+        offered_topics = set(runtime.topic_names())
         topics = sorted(
-            topic.name for topic in runtime.topics if topic.permits(_principal.scopes)
-        ) if runtime.live else []
+            spec.name for spec in DEFAULT_TOPICS
+            if spec.name in offered_topics and spec.permits(_principal.scopes)
+        )
         if not {SCOPE_READ, SCOPE_LOGS}.issubset(_principal.scopes):
             capabilities = [name for name in capabilities if name != "logs"]
-        offered = OpsCapabilities(capabilities=capabilities, topics=topics, actions=list(actions))
+        access = action_access(runtime.settings, _principal)
+        offered = OpsCapabilities(capabilities=capabilities, topics=topics, actions=access.visible(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
 
     @router.get("/live/session", include_in_schema=False)

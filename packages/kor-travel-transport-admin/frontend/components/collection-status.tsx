@@ -20,6 +20,7 @@ import { dateTime, transportGet } from "@/lib/journey";
 import { JOB_LABELS, runStalled, scheduleDescription, statusLabel, type DagsterOverview } from "@/lib/dagster";
 import { fieldCompletenessDegraded, isolatedRows, jobStatusLabel, providerErrorMessage, providerStatusLabel } from "@/lib/provider-status";
 import { DAGSTER_LOCATION_NAME, dagsterLocationUrl } from "@/lib/dagster-scope";
+import { useOpsAccess } from "./ops-navigation";
 import { useDagsterDiagnostics } from "./use-dagster-diagnostics";
 import { opsHref } from "@/lib/ops-console-client";
 import { cn } from "@/lib/utils";
@@ -147,6 +148,7 @@ function ProviderCollectionRows({ providers, query, dagster, canDagster }: Pick<
 
 
 function CollectionRuns({ dagster }: Pick<ReturnType<typeof useCollectionStatus>, "dagster">) {
+  const { canLogs } = useOpsAccess();
   const [selectedFailure, setSelectedFailure] = useState<string | null>(null);
   const recent = dagster?.runs ?? [];
   const runs = [...new Map([...(dagster?.activeRuns ?? []).filter(run => runStalled(run)), ...recent]
@@ -168,7 +170,7 @@ function CollectionRuns({ dagster }: Pick<ReturnType<typeof useCollectionStatus>
         </div>
         <Link className="text-xs font-medium whitespace-nowrap text-brand underline-offset-4 hover:underline" href={opsHref("run", run.runId)}>실행 상세</Link>
       </div>
-      {run.status === "FAILURE" ? <CollectionRunFailure key={run.runId} runId={run.runId} expanded={selectedFailure === run.runId} onExpandedChange={value => setSelectedFailure(value ? run.runId : null)} /> : null}
+      {canLogs && run.status === "FAILURE" ? <CollectionRunFailure key={run.runId} runId={run.runId} expanded={selectedFailure === run.runId} onExpandedChange={value => setSelectedFailure(value ? run.runId : null)} /> : null}
       </li>)}</ul>);
 }
 

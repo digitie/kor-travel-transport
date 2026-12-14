@@ -74,7 +74,7 @@ async def test_both_scopes_required_before_reads(api, monkeypatch, scope, status
     monkeypatch.setattr(ops_live.OpsRuntime, "topic_names", lambda self: ["action", "log.tail", "dagster.run_log"])
     caps = (await client.get("/v1/ops/capabilities")).json()["data"]
     assert "logs" not in caps["capabilities"]
-    assert caps["topics"] == ["action"]
+    assert caps["topics"] == []
     for path in (LOGS, TIMELINE + str(uuid4()), "/v1/ops/logs", "/v1/ops/logs?source=request"):
         assert (await client.get(path)).status_code == status
 

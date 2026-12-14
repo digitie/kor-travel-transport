@@ -7,6 +7,7 @@ import {
   OutboundCallTable, RequestExplorer, isValidRequestId,
 } from "@kor-travel/ui/ops";
 
+import { discardAdminView } from "@/lib/admin-logout";
 import { fetchCalls, fetchInbound, fetchOutbound, loadCall } from "@/lib/ops-calls";
 import { getOpsTicket, opsHref, pollOps } from "@/lib/ops-console-client";
 import { fetchTransportSystemLogs, loadTransportLogs, loadTransportTimeline } from "@/lib/ops-log-console";
@@ -23,10 +24,10 @@ export function Calls() {
   const links = useExplorerLinks();
   return <>
     <p className="text-xs text-text-secondary">
-      최근 24시간 동안 호출이 많았던 대상부터 최대 200개를 집계합니다. 인바운드 요청은 저장된 표본으로, 전체 요청 수와 다를 수 있습니다.
+      최근 24시간 동안 호출이 많았던 대상부터 최대 200개를 집계합니다.{links.requestHref && " 인바운드 요청은 저장된 표본으로, 전체 요청 수와 다를 수 있습니다."}
     </p>
     <CallExplorer {...links} fetchOutbound={fetchOutbound} fetchCalls={links.callHref ? fetchCalls : undefined}
-      fetchInbound={fetchInbound} />
+      fetchInbound={links.requestHref ? fetchInbound : undefined} />
   </>;
 }
 
@@ -70,7 +71,7 @@ export function Logs({ id, liveUrl, liveEnabled }: { id: string; liveUrl: string
   return <OpsLogWorkspace initialRequestId={id || undefined}
     loadLogs={loadTransportLogs} loadTimeline={loadTransportTimeline}
     live={liveEnabled && !id ? {
-      url: liveUrl, getTicket: getOpsTicket, poll: pollOps, fetchPage: fetchTransportSystemLogs,
+      url: liveUrl, onDenied: discardAdminView, getTicket: getOpsTicket, poll: pollOps, fetchPage: fetchTransportSystemLogs,
       requestHref: request, runHref,
     } : undefined}
     actions={<Link className="underline" href={requestHref(id)}>요청 추적</Link>}
