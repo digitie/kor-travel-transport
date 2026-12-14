@@ -43,7 +43,7 @@ async function fits(page: Page) {
     .every(element => element.scrollWidth <= element.clientWidth + 1))).toBe(true);
 }
 
-for (const width of [320, 390, 768, 1099, 1100, 1440]) {
+for (const width of [320, 390, 414, 768, 1099, 1100, 1440]) {
   test("저장 로그 조회와 선택 복귀 " + width + "px", async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     const calls = await fixtures(page);
@@ -52,6 +52,18 @@ for (const width of [320, 390, 768, 1099, 1100, 1440]) {
     await expect(page.getByRole("heading", { level: 2, name: "로그·요청 타임라인" })).toBeVisible();
     const trigger = page.getByRole("button", { name: /요청 지연/ });
     await expect(trigger).toBeVisible();
+    const sources = page.getByRole("group", { name: "로그 원천" }).getByRole("button");
+    await expect(sources).toHaveCount(5);
+    const targets = await sources.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { width, height } = button.getBoundingClientRect();
+        return Math.min(width, height);
+      }),
+    );
+    expect(Math.min(...targets)).toBeGreaterThanOrEqual(44);
+    const searchBox = page.getByRole("textbox", { name: "로그 검색" });
+    await expect(searchBox).toBeVisible();
+    expect(await searchBox.evaluate((input) => input.getBoundingClientRect().height)).toBeGreaterThanOrEqual(36);
     const params = new URL(calls[0], origin).searchParams;
     expect(Object.fromEntries(params)).toEqual({ source: "all", minutes: "60", page_size: "9" });
     await fits(page);
