@@ -25,11 +25,11 @@ const props = {
   actions: { run: vi.fn(), checkStatus: vi.fn() }, actionStore: createOpsActionStateStore(),
   liveEnabled: true, liveUrl: "wss://example.test/live",
 };
-const requests: { url: string; signal: AbortSignal; finish: (count: number) => void }[] = [];
+const requests: { url: string; signal: AbortSignal; fail: () => void; finish: (count: number) => void }[] = [];
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", (url: string, { signal }: RequestInit) => new Promise(resolve => {
-    requests.push({ url, signal: signal!, finish(count) {
+    requests.push({ url, signal: signal!, fail: () => resolve(Response.json({}, { status: 500 })), finish(count) {
       const signature = { signature: "A:B", count_total: count };
       resolve(Response.json({
         data: { items: [signature], signature, occurrences: [] },
@@ -75,7 +75,7 @@ test("목록 이벤트를 모아 현재 필터와 페이지를 다시 읽고 늦
   expect(inbox.items?.[0].count_total).toBe(9);
 });
 
-test("상세 조회 도중 추가 이벤트와 재개 요청은 새 REST 응답 한 건으로 처리한다", async () => {
+test.each(["success", "error"])("상세 조회 도중 커서 만료 시 이전 응답(%s)을 버리고 새 조회에서 재개한다", async result => {
   render(<Failure {...props} id="A:B" />);
   await finish(7);
   event("other");
@@ -87,7 +87,8 @@ test("상세 조회 도중 추가 이벤트와 재개 요청은 새 REST 응답 
   const resume = vi.fn();
   event(); event();
   live.onReset("failures", "cursor_expired", resume);
-  await finish(3);
+  if (result === "error") await act(async () => { requests[1].fail(); });
+  else await finish(3);
   expect(detail.data?.count_total).toBe(7);
   expect(live.subs[0].since).toBe("7");
   expect(resume).not.toHaveBeenCalled();

@@ -48,7 +48,14 @@ export function useFailureResource<T>(path: string, { liveUrl, liveEnabled, veri
     let resume: OpsLiveResume | undefined;
     const queue = createOpsRefreshQueue(async () => {
       const snapshotResume = resume;
-      const value = await readOps<T>(path, signal);
+      let value: Envelope<T>;
+      try {
+        value = await readOps<T>(path, signal);
+      } catch (error) {
+        // readOps에서 접근 거부를 즉시 처리한다. 이전 조회의 오류도 새 구독에 반영하지 않는다.
+        if (snapshotResume !== resume) return;
+        throw error;
+      }
       // 조회 중 커서가 만료되면 reset 이전 응답으로 화면이나 구독 위치를 되돌리지 않는다.
       if (signal.aborted || snapshotResume !== resume) return;
       setResult({ path, generation, value });
