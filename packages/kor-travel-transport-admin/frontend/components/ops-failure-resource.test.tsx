@@ -89,6 +89,7 @@ test("상세 조회 도중 추가 이벤트와 재개 요청은 새 REST 응답 
   live.onReset("failures", "cursor_expired", resume);
   await finish(3);
   expect(detail.data?.count_total).toBe(7);
+  expect(live.subs[0].since).toBe("7");
   expect(resume).not.toHaveBeenCalled();
   await tick();
   expect(requests).toHaveLength(3);

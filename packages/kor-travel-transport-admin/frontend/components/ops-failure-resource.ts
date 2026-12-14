@@ -49,10 +49,11 @@ export function useFailureResource<T>(path: string, { liveUrl, liveEnabled, veri
     const queue = createOpsRefreshQueue(async () => {
       const snapshotResume = resume;
       const value = await readOps<T>(path, signal);
-      if (signal.aborted) return;
+      // 조회 중 커서가 만료되면 reset 이전 응답으로 화면이나 구독 위치를 되돌리지 않는다.
+      if (signal.aborted || snapshotResume !== resume) return;
       setResult({ path, generation, value });
       // 새 reset은 다음 조회가 응답할 때까지 기다린다.
-      if (snapshotResume && snapshotResume === resume) {
+      if (snapshotResume) {
         const { live_cursor: cursor, ledger_id: ledger } = value.meta;
         if (cursor && ledger) {
           snapshotResume(cursor, ledger);
