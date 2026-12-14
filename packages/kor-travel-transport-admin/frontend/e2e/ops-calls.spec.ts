@@ -141,6 +141,9 @@ test("첫 조회 실패는 빈 상태와 구별하고 재시도한다", async ({
     const panel = page.getByRole("tabpanel", { name: tab });
     await expect(panel.getByRole("alert")).toContainText("불러오지 못했습니다.");
     await expect(panel.getByText(empty)).not.toBeVisible();
+    if (tab === "아웃바운드 호출") {
+      await expect(panel.locator('[data-slot="ops-outbound-call-table"]')).toHaveCount(0);
+    }
     fail = false;
     await panel.getByRole("button", { name: "다시 시도" }).click();
     await expect(panel.getByText(empty)).toBeVisible();

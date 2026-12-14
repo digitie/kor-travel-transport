@@ -14,11 +14,6 @@
     grid-template-columns: minmax(0, 1fr);
     padding: var(--space-md);
   }
-
-  /* 개별 호출 탭은 조회 실패 때에도 빈 표를 마운트한다. */
-  & [data-slot="ops-list-error"] ~ div [data-slot="table-container"]:has([data-slot="ops-outbound-call-table"] td[colspan]) {
-    display: none;
-  }
 }
 
 [data-slot="ops-outbound-call-table"] {
