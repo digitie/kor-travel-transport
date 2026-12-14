@@ -236,6 +236,7 @@ class OpsTargetCalls(_Model):
     error_rate: float
     p95_ms: int
     last_error_at: Instant | None = None
+    last_call_at: Instant | None = None
     quota: None = None
 
 

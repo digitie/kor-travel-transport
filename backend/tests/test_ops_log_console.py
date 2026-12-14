@@ -12,11 +12,11 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.core import ops_console, ops_live, ops_rest
+from app.core import ops_console, ops_live, ops_log_console, ops_rest
 from app.core.config import Settings
 from app.core.ops_log_console import _display
-from app.core.ops_reads import OpsReads
 from app.main import create_app
 
 PG_URL = os.getenv("TEST_DATABASE_URL", "")
@@ -26,6 +26,7 @@ needs_pg = pytest.mark.skipif(
 )
 LOGS = "/v1/ops/logs/console"
 TIMELINE = "/v1/ops/timeline/"
+CALLS = "/v1/ops/calls"
 ADMIN = {"X-Transport-Admin-Token": "v" * 40, "X-Transport-Admin-Actor": "operator"}
 
 
@@ -80,7 +81,7 @@ async def test_both_scopes_required_before_reads(api, monkeypatch, scope, status
 async def test_reject_invalid_parameters_before_reads(api):
     client, _, _ = api
     for query in ("source=path", "source=all&source=system", "run_id=other", "actor=other",
-                  "minutes=30", "page_size=201", "page_size=0", "q=%00", "q=" + "a" * 121,
+                  "minutes=30", "page_size=201", "page_size=0", "q=%00", "q=%0A", "q=" + "a" * 121,
                   "cursor=forged", "min_level=TRACE", "path=log"):
         response = await client.get(LOGS + "?" + query)
         assert response.status_code == 422, query
@@ -97,10 +98,10 @@ def test_read_side_redaction():
 async def test_missing_storage_is_not_empty_success(api, monkeypatch):
     client, _, _ = api
 
-    async def unavailable(*args, **kwargs):
+    def unavailable(*args, **kwargs):
         raise SQLAlchemyError("internal-test-message")
 
-    monkeypatch.setattr(OpsReads, "rows", unavailable)
+    monkeypatch.setattr(AsyncEngine, "connect", unavailable)
     for url in (LOGS, LOGS + "?source=audit", TIMELINE + str(uuid4())):
         response = await client.get(url)
         assert response.status_code == 503
@@ -230,14 +231,8 @@ async def test_timeline_refs_redaction_missing_and_partial(api, monkeypatch):
             VALUES (:id, :rid, now(), 'GET', '/another', 200, 2)
         """), {"id": "second_" + rid, "rid": rid})
     assert "http" not in (await client.get(TIMELINE + rid)).json()["data"]
-    read = OpsReads.rows
-
-    async def missing_requests(self, sql, params):
-        if "ops_console.ops_request_log" in sql:
-            raise SQLAlchemyError("hidden-storage-error")
-        return await read(self, sql, params)
-
-    monkeypatch.setattr(OpsReads, "rows", missing_requests)
+    monkeypatch.setattr(ops_log_console, "_REQUEST", "SELECT * FROM ops_console.missing_requests")
+    monkeypatch.setitem(ops_log_console._TIMELINE, "request", "SELECT * FROM ops_console.missing_requests")
     for path in (TIMELINE + rid, LOGS + "?q=" + rid + "&page_size=1"):
         result = await client.get(path)
         assert result.status_code == 200 and "hidden-" not in result.text
@@ -268,8 +263,7 @@ async def test_timeline_200_and_201(api):
 
 
 @needs_pg
-async def test_masked_search_does_not_displace_displayed_hits(api, monkeypatch):
-    monkeypatch.setattr("app.core.ops_log_console._SEARCH_BATCH", 2)
+async def test_masked_search_does_not_displace_displayed_hits(api):
     client, engine, _ = api
     needle = uuid4().hex
     at = datetime.now(UTC) - timedelta(seconds=3)
@@ -352,7 +346,143 @@ async def test_late_arrival_requires_refresh_from_first_page(api):
     first = await page()
     assert first["data"]["items"][0]["log_id"] == f"{rid}-2"
     await insert(3)  # 더 최근에 발생했지만 첫 페이지를 보낸 뒤 저장됐다.
+    restored = await page(cursor=first["data"]["first_cursor"])
+    assert restored["data"] == first["data"]
     second = await page(cursor=first["meta"]["page"]["next_cursor"])
     assert second["meta"]["generated_at"] == first["meta"]["generated_at"]
     assert second["data"]["items"][0]["log_id"] == f"{rid}-1"
     assert (await page())["data"]["items"][0]["log_id"] == f"{rid}-3"
+
+
+@needs_pg
+async def test_shared_cursor_separates_identical_source_keys_and_sanitizes_before_search(api):
+    client, engine, _ = api
+    rid = str(uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (log_id, at, level, logger, message, request_id, run_id)
+            VALUES (:rid, now(), 'INFO', 'test', :rid, 'invalid-request-id', 'Bearer hidden-run')
+        """), {"rid": rid})
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_request_log (request_log_id, request_id, at, method, route, status, duration_ms)
+            VALUES (:rid, :rid, now(), 'GET', '/safe', 200, 1)
+        """), {"rid": rid})
+    params = {"page_size": 1, "q": rid}
+    first = (await client.get(LOGS, params=params)).json()
+    hit = first["data"]["items"][0]
+    assert hit["source"] == "run" and hit["log_id"] == rid
+    assert "request_id" not in hit and "hidden-run" not in hit["run_id"]
+    cursor = first["meta"]["page"]["next_cursor"]
+    second = (await client.get(LOGS, params={**params, "cursor": cursor})).json()
+    assert second["data"]["items"][0]["source"] == "request"
+    assert "next_cursor" not in second["meta"]["page"]
+    for term in ("hidden-run", "invalid-request-id"):
+        assert (await client.get(LOGS, params={"q": term})).json()["data"]["items"] == []
+
+
+async def test_call_filters_and_revoked_access_before_database_reads(api, monkeypatch):
+    client, _, _ = api
+    for path in ("/inbound?request_id=invalid", "/inbound?page_size=0", "/inbound?page_size=201",
+                 "/inbound?page_size=5&page_size=5", "/outbound?hours=169", "/outbound?hours=0",
+                 "/outbound/list?target=https://example.test", "/outbound/list?cursor=forged",
+                 "/inbound?actor=other", "/outbound/list?page_size=201"):
+        assert (await client.get(CALLS + path)).status_code == 422, path
+    for scopes, status in (({"ops:read"}, 403), ({"ops:logs"}, 404)):
+        monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset(scopes))
+        caps = (await client.get("/v1/ops/capabilities")).json()["data"]["capabilities"]
+        assert ("calls" in caps) == ("ops:read" in scopes)
+        for path in ("/outbound/list", "/c_example"):
+            assert (await client.get(CALLS + path)).status_code == status
+    for path in ("/outbound", "/inbound"):
+        assert (await client.get(CALLS + path)).status_code == 404
+    for path in (CALLS + "/outbound", CALLS + "/inbound", LOGS, TIMELINE + str(uuid4())):
+        assert (await client.get(path, headers={"X-Transport-Admin-Token": "revoked"})).status_code == 404
+
+
+@needs_pg
+async def test_call_explorer_projection_sources_and_scoped_cursors(api, monkeypatch):
+    client, engine, actor = api
+    rid = str(uuid4())
+    await seed(engine, actor, rid, datetime.now(UTC) - timedelta(seconds=1))
+    target = "provider-" + uuid4().hex
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            UPDATE ops_console.ops_request_log SET actor = 'hidden-actor', bytes_out = 123 WHERE request_id = :rid
+        """), {"rid": rid})
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_call_log
+                (call_id, direction, target, method, operation, url, status, duration_ms, started_at, ended_at, request_id)
+            VALUES (:id, :direction, :target, 'GET', '/route?where=hidden-query#hidden-fragment',
+                    'https://example.test/hidden-url', :status, 4, now(), now(), :rid)
+        """), [{"id": f"c_{i}_{rid}", "target": target, "status": status, "rid": rid, "direction": direction}
+               for i, (status, direction) in enumerate([(200, "outbound"), (None, "outbound"), (503, "inbound")])])
+    result = (await client.get(CALLS + "/outbound")).json()
+    stats = next(item for item in result["data"]["items"] if item["target"] == target)
+    assert stats["calls"] == 2 and stats["errors"] == 1 and stats["last_call_at"]
+    assert result["meta"]["sources"][0]["name"] == "ops_call_log"
+    detail = await client.get(CALLS + "/c_0_" + rid)
+    assert "hidden-" not in detail.text and detail.json()["data"]["url"] == "[REDACTED]"
+    assert (await client.get(CALLS + "/c_2_" + rid)).status_code == 404
+
+    path = CALLS + "/outbound/list"
+    params = {"target": target, "page_size": 1}
+    first = await client.get(path, params=params)
+    assert "hidden-" not in first.text
+    item = first.json()["data"]["items"][0]
+    assert item["operation"] == "/route" and item["url"] == "[REDACTED]"
+    params["cursor"] = first.json()["meta"]["page"]["next_cursor"]
+    second = (await client.get(path, params=params)).json()
+    assert second["data"]["items"][0]["call_id"] != item["call_id"]
+    for change in ({"target": "other"}, {"page_size": 2}):
+        assert (await client.get(path, params={**params, **change})).status_code == 422
+    assert (await client.get(path, params=params, headers={"X-Transport-Admin-Actor": "other"})).status_code == 422
+    monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read"}))
+    assert (await client.get(path, params=params)).status_code == 403
+    inbound = await client.get(CALLS + "/inbound", params={"request_id": rid})
+    assert "hidden-" not in inbound.text
+    [record] = inbound.json()["data"]["items"]
+    assert record["route"] == "/safe" and not {"actor", "client", "bytes_out"} & record.keys()
+    assert inbound.json()["meta"]["sources"][0]["name"] == "ops_request_log"
+
+
+@pytest.mark.parametrize("size", [200, 201])
+async def test_call_target_limit_has_lookahead_and_discloses_truncation(api, monkeypatch, size):
+    client, _, _ = api
+
+    async def targets(self, sql, params):
+        assert "LIMIT 201" in sql and "direction = 'outbound'" in sql
+        assert params["end"] - params["start"] == timedelta(hours=24)
+        return [dict(target=str(i), calls=1, errors=0, client_errors=0, p95_ms=1) for i in range(size)]
+
+    monkeypatch.setattr(ops_rest.OpsReads, "rows", targets)
+    result = (await client.get(CALLS + "/outbound")).json()
+    assert len(result["data"]["items"]) == 200
+    [source] = result["meta"]["sources"]
+    if size == 201:
+        assert source["status"] == "stale" and source["reason"] == "CALL_TARGETS_TRUNCATED"
+    else:
+        assert source["status"] == "ok"
+
+
+@needs_pg
+async def test_call_receipts_hide_endpoint_and_body_and_limit_to_twenty(api):
+    _, engine, _ = api
+    run_id = str(uuid4())
+    at = datetime.now(UTC)
+    # 업무 표에는 시험 데이터가 남지 않도록 같은 세션에서 읽고 롤백한다.
+    async with AsyncSession(engine) as session:
+        await session.execute(text("""
+            WITH run AS (
+                INSERT INTO collection_runs (started_at, status, trigger, orchestrator_run_id)
+                VALUES (:at, 'success', 'test', :rid) RETURNING id
+            )
+            INSERT INTO raw_api_responses
+                (collection_run_id, source, endpoint, status_code, body_text, received_at, parse_status)
+            SELECT id, 'test', 'https://example.test/hidden-endpoint', 200, 'hidden-body', :at, 'received'
+            FROM run CROSS JOIN generate_series(1, 21)
+        """), {"at": at, "rid": run_id})
+        receipts = await ops_console.raw_responses_for_call(
+            session, {"run_id": run_id, "started_at": at, "ended_at": at},
+        )
+        assert len(receipts) == 20
+        assert all(row["endpoint"] == "[REDACTED]" and "body_text" not in row for row in receipts)

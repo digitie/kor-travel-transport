@@ -594,7 +594,7 @@ def raw_response_scope(call: dict[str, Any]) -> dict[str, Any] | None:
 
 
 RAW_RESPONSES_FOR_CALL_SQL = text(
-    "SELECT r.id, r.source, r.endpoint, r.status_code, r.received_at, r.parse_status "
+    "SELECT r.id, r.source, '[REDACTED]' AS endpoint, r.status_code, r.received_at, r.parse_status "
     "FROM raw_api_responses r JOIN collection_runs c ON c.id = r.collection_run_id "
     "WHERE c.orchestrator_run_id = :orchestrator_run_id "
     "AND r.received_at >= CAST(:received_from AS timestamptz) "
