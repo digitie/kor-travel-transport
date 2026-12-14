@@ -743,6 +743,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
 
+    if resolved_settings.prometheus_metrics_enabled:
+        from app.core.http_metrics import install_http_metrics
+
+        install_http_metrics(app, ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL)
+
     app.add_middleware(ReadTimingMiddleware, slow_threshold_ms=resolved_settings.slow_request_threshold_ms,
                        slow_export_threshold_ms=resolved_settings.slow_export_threshold_ms)
     # 마지막에 단다: 요청 로그는 사용자 미들웨어 중 가장 바깥, 요청 ID는 ServerErrorMiddleware보다 바깥(운영 콘솔 §9.1).
