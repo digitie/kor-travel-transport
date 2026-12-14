@@ -10,6 +10,7 @@ import { Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 import { NAV_GROUPS, getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
 import { activeOpsItem, opsQuery } from "./ops-menu";
 import { AdminMenuLink, OpsMenuProvider, useOpsGroups } from "./ops-navigation";
+import { notifyAdminLogout } from "@/lib/admin-logout";
 import { cn } from "@/lib/utils";
 
 export { PageHeader } from "@/components/page-header";
@@ -90,7 +91,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 function ButtonLogout({ collapsed = false }: { collapsed?: boolean }) {
   // 스크립트가 없어도 POST/303으로 로그아웃한다.
   return (
-    <form action="/api/auth/logout" method="post">
+    <form action="/api/auth/logout" method="post" onSubmit={notifyAdminLogout}>
       <button
         aria-label={collapsed ? "로그아웃" : undefined}
         className={cn(

@@ -197,3 +197,46 @@ test("복원된 로그 화면은 다시 권한을 확인하고 거절되면 이�
   await expect(page.getByRole("link", { name: "로그·요청 타임라인" })).toHaveCount(0);
   expect(calls).toHaveLength(before);
 });
+
+test("다른 탭의 로그아웃은 즉시 상세를 비우고 재인증 전까지 이전 검색을 복원하지 않는다", async ({ page, context }) => {
+  const calls = await fixtures(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/ops?view=logs");
+  const search = page.getByRole("textbox", { name: "로그 검색" });
+  await search.fill("이전 사용자");
+  await expect.poll(() => calls.some(path => new URL(path, origin).searchParams.get("q") === "이전 사용자")).toBe(true);
+  await expect(page.getByText("선택한 로그", { exact: true })).toBeVisible();
+  const other = await context.newPage();
+  await other.setViewportSize({ width: 1440, height: 900 });
+  await fixtures(other);
+  await other.route("**/api/auth/logout", route => route.fulfill({ contentType: "text/html", body: "signed out" }));
+  await other.goto("/ops?view=request");
+  await other.getByRole("button", { name: "로그아웃" }).click();
+  await expect(other.getByText("signed out")).toBeVisible();
+  await expect(page.getByRole("button", { name: "권한 다시 확인" })).toBeAttached();
+  await expect(page.getByText("선택한 로그", { exact: true })).toHaveCount(0);
+  await expect(search).toHaveCount(0);
+  const previous = calls.length;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/ops/capabilities", async route => {
+    await pending;
+    await route.fulfill({ status: 401, json: { code: "SESSION_REQUIRED" } });
+  });
+  const checking = page.waitForRequest("**/api/ops/capabilities");
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await checking;
+  await expect(page.getByText("불러오는 중…")).toBeVisible();
+  await expect(search).toHaveCount(0);
+  expect(calls).toHaveLength(previous);
+  release();
+  await expect(page.getByText(/SESSION_REQUIRED/)).toBeVisible();
+  await expect(search).toHaveCount(0);
+  expect(calls).toHaveLength(previous);
+  await page.unroute("**/api/ops/capabilities");
+  await page.getByRole("button", { name: "다시 시도", exact: true }).click();
+  await expect(search).toHaveValue("");
+  await expect.poll(() => calls.slice(previous).some(path => path.includes("logs/console"))).toBe(true);
+  expect(calls.slice(previous).some(path => new URL(path, origin).searchParams.has("q"))).toBe(false);
+});

@@ -78,6 +78,16 @@ test("continues from delivered cursor after 1012 and resnapshots on reset", asyn
   second.socket.send(JSON.stringify({ type: "reset", reason: "window_exceeded", sub_id: second.spec.sub_id }));
   await expect(page.getByText("snapshot-55", { exact: true })).toBeVisible();
   await expect.poll(() => subscribed.at(-1)?.spec.since).toBe("55");
+  const current = subscribed.at(-1)!;
+  let closed = false;
+  current.socket.onClose(() => { closed = true; });
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel("kor-travel-transport:admin-logout");
+    channel.postMessage("logout");
+    channel.close();
+  });
+  await expect(page.getByText("snapshot-55", { exact: true })).toHaveCount(0);
+  await expect.poll(() => closed).toBe(true);
 });
 
 test("uses the HTTP ledger polling fallback when the socket cannot connect", async ({ page }) => {
