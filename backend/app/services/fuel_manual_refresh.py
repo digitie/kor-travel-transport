@@ -1,16 +1,15 @@
 """오피넷 지역별 검색 화면을 사용하는 제한된 수동 가격 갱신."""
 import asyncio
-import hmac
 from collections import defaultdict
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from decimal import Decimal
-from ipaddress import ip_address
 from typing import Annotated, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from kortravelcommon.auth import constant_time_equal, is_loopback_peer
 from opinet import OpinetAuthError, OpinetError, OpinetRateLimitError
 from opinet.experimental.browser import BrowserRegion, OpinetBrowserCollector, OpinetBrowserThrottle
 from playwright.async_api import Error as PlaywrightError
@@ -43,15 +42,11 @@ def build_fuel_manual_refresh_router(settings, get_session_factory):
     enabled = bool(settings.opinet_browser_enabled and len(token) >= 32 and daily_limit and token not in other_tokens)
 
     def require_private_access(request: Request, authorization: Annotated[str | None, Header()] = None):
-        peer = request.client
-        try:
-            is_loopback = peer is not None and ip_address(peer.host).is_loopback
-        except ValueError:
-            is_loopback = False
+        peer_host = request.client.host if request.client is not None else None
         # Uvicorn can rewrite the ASGI peer from X-Forwarded-For. The direct BFF sends neither header.
-        if not enabled or not is_loopback or {"forwarded", "x-forwarded-for"}.intersection(request.headers):
+        if not enabled or not is_loopback_peer(peer_host) or {"forwarded", "x-forwarded-for"}.intersection(request.headers):
             raise HTTPException(404, "주유소 수동 갱신을 사용할 수 없습니다.")
-        if not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
+        if not constant_time_equal((authorization or "").encode(), f"Bearer {token}".encode()):
             raise HTTPException(401, "주유소 수동 갱신 인증이 필요합니다.",
                                 headers={"WWW-Authenticate": "Bearer"})
 

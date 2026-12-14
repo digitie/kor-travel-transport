@@ -20,7 +20,7 @@ from kortravelcommon.ops.action_store import REPLAY_HEADERS, ActionRecord
 from kortravelcommon.ops.actions import action_problem, parse_idempotency_key, result_http_status
 from kortravelcommon.ops.cursor import CursorCodec, query_fingerprint
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
-from kortravelcommon.ops.live import Principal
+from kortravelcommon.ops.live import Principal, can_read_audit
 from kortravelcommon.ops.models import (
     OpsActionOutcome,
     OpsActionRequest,
@@ -35,6 +35,7 @@ from kortravelcommon.ops.models import (
     to_kst_iso,
 )
 from kortravelcommon.ops.request_id import current_request_id, is_valid_request_id
+from kortravelcommon.ops.resource_router import can_read_resources
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -339,7 +340,7 @@ class OpsRest:
                 step_key=comp.get("step_key_normalized"), error_class=comp.get("root_error_class"), sqlstate=comp.get("sqlstate"),
                 sample_message=scrub(row["sample_message"]) if logs and row["sample_message"] else None,
                 ack={"by": row["ack_by"], "at": iso(row["ack_at"]), "memo": scrub(row["ack_memo"]) if logs and row["ack_memo"] else None}
-                if row["ack_at"] else None, mute_until=row["mute_until"], delivery=delivery,
+                if logs and row["ack_at"] else None, mute_until=row["mute_until"], delivery=delivery,
                 allowed_actions=[allowed(f"failure.{verb}", disabled="SIGNATURE_RESOLVED"
                                          if state == "resolved" and verb != "unmute" else None)
                                  for verb in ("ack", "mute", "unmute")],
@@ -454,7 +455,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
 
     @router.get("/resources", response_model=OpsEnvelope[OpsResources], responses=READ_ERRORS)
     async def resources(request: Request, caller: Principal = Depends(principal)):
-        if ops_live.SCOPE_METRICS not in caller.scopes:
+        if not can_read_resources(caller.scopes):
             raise OpsError(403, "METRICS_SCOPE_REQUIRED")
         if request.url.query:
             raise OpsError(422, "INVALID_REQUEST")
@@ -468,13 +469,14 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
 
     @router.get("/overview", response_model=OpsEnvelope[OpsOverview], responses=READ_ERRORS)
     async def overview(request: Request, caller: Principal = Depends(principal)):
+        audit = can_read_audit(caller.scopes)
         snap = await rest.reads.snapshot()
         datasets, totals, actions = await asyncio.gather(
             rest.datasets(), rest.reads.rows("SELECT count(*) n FROM ops_console.ops_failure_signature "
                                             "WHERE state = 'open' AND (mute_until IS NULL OR mute_until < now())"),
             rest.reads.rows("SELECT action_id::text, action, target_kind, target_id, result, actor, created_at AS at "
                             "FROM ops_console.ops_action WHERE actor = :actor ORDER BY created_at DESC LIMIT 10",
-                            {"actor": caller.sub}),
+                            {"actor": caller.sub}) if audit else asyncio.sleep(0, result=[]),
         )
         running = stalled = None
         source = OpsSourceStatus(name="dagster", status="ok", checked_at=datetime.now(UTC))
@@ -488,7 +490,8 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
             source = OpsSourceStatus(name="dagster", status="unavailable", reason="DAGSTER_UNAVAILABLE",
                                   checked_at=datetime.now(UTC))
         return envelope(request, OpsOverview(
-            provided=["open_signatures", "running_runs", "stalled_runs", "stale_datasets", "recent_actions"],
+            provided=["open_signatures", "running_runs", "stalled_runs", "stale_datasets",
+                      *(["recent_actions"] if audit else [])],
             running_runs=running, stalled_runs=stalled, open_signatures=totals[0]["n"],
             stale_datasets=sum(row.state in {"stale", "failing"} for row in datasets.items),
             recent_actions=[OpsAction(**row) for row in actions],
@@ -744,7 +747,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
 
     @router.get("/calls/inbound", response_model=OpsEnvelope[OpsInboundPage], responses=READ_ERRORS,
                 response_model_exclude_unset=True)
-    async def inbound(request: Request, caller: Principal = Depends(principal), cursor: Cursor = None,
+    async def inbound(request: Request, caller: Principal = Depends(log_principal), cursor: Cursor = None,
                       page_size: PageSize = 50, request_id: RequestFilter = None):
         _check_query(request, {"cursor", "page_size", "request_id"})
         if request_id is not None and not is_valid_request_id(request_id):

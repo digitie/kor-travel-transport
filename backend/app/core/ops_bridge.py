@@ -28,31 +28,39 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
-from urllib.parse import urlsplit
+from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx
+from kortravelcommon.backoff import bridge_backoff
+from kortravelcommon.dagster_monitoring import (
+    RunFacts,
+    TerminalRunMonitor,
+    canceled_by_max_runtime,
+    run_facts,
+    run_failure_components,
+    run_trigger,
+)
 from kortravelcommon.http import bounded_request
+from kortravelcommon.ops.alert_delivery import TelegramPolicy, telegram_request
+from kortravelcommon.ops.context import writing_var
 from kortravelcommon.ops.dagster_bridge import (
     OPERATIONS,
     BridgeRun,
     BridgeStats,
     DagsterBridge,
     DagsterUnavailable,
-    _overlap_cursor,
 )
-from kortravelcommon.ops.context import writing_var
 from kortravelcommon.ops.events import emit_event
-from kortravelcommon.ops.redaction import redact_text
-from kortravelcommon.ops.signature import (
-    FailureComponents,
-    classify_signature,
-    failure_components,
+from kortravelcommon.ops.grouped_alerts import (
+    GroupAlert,
+    queue_group_alert,
+    sweep_groups,
 )
+from kortravelcommon.ops.signature import FailureComponents, classify_signature
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
@@ -82,7 +90,6 @@ DELIVERY_TTL = timedelta(minutes=5)
 DELIVERY_MAX_ATTEMPTS = 5
 DELIVERY_BACKOFF_BASE = timedelta(minutes=5)
 DELIVERY_BACKOFF_MAX = timedelta(hours=1)
-TELEGRAM_CHANNEL = "telegram"
 #: 끝난 run의 마지막 이벤트 몇 개를 읽는다(실패 이벤트는 끝에 있다). 다른 이벤트는
 #: `__typename`만이라 응답이 작다.
 TAIL_EVENTS = 1000  # Dagster logsForRun의 요청당 상한. 커서도 같은 폭으로 되감는다.
@@ -185,23 +192,6 @@ class TransportDagsterGraphQL:
         return data
 
 
-def run_trigger(tags: Mapping[str, str]) -> tuple[str, str | None]:
-    """run tag → (트리거 종류, 이름)."""
-    if tags.get("dagster/schedule_name"):
-        return "schedule", tags["dagster/schedule_name"]
-    if tags.get("dagster/sensor_name"):
-        return "sensor", tags["dagster/sensor_name"]
-    if tags.get("kortravel/action_id"):
-        return "action", None
-    if tags.get("dagster/parent_run_id"):
-        return "reexecution", tags["dagster/parent_run_id"]
-    return "manual", None
-
-
-def _ts(seconds: float | None) -> datetime | None:
-    return None if seconds is None else datetime.fromtimestamp(float(seconds), UTC)
-
-
 _ASYNC_PG_ERROR = re.compile(r"^(?:asyncpg\.exceptions\.)?([A-Za-z]+)$")
 
 
@@ -222,106 +212,6 @@ def _sqlstate(error: Mapping[str, Any] | None) -> str:
     return ""
 
 
-@dataclass(frozen=True)
-class RunFacts:
-    run_id: str
-    location: str
-    job_name: str
-    status: str
-    tags: dict[str, str]
-    started_at: datetime | None
-    ended_at: datetime | None
-    parent_run_id: str | None
-    step_failure: dict[str, Any] | None
-    run_failure: dict[str, Any] | None
-
-    @property
-    def job_key(self) -> str:
-        return f"{self.location}:{self.job_name}"
-
-    @property
-    def duration_ms(self) -> int | None:
-        if self.started_at is None or self.ended_at is None:
-            return None
-        return max(0, int((self.ended_at - self.started_at).total_seconds() * 1000))
-
-
-def _facts(run: BridgeRun, data: Mapping[str, Any]) -> RunFacts:
-    node = data.get("runOrError") or {}
-    tags: dict[str, str] = {}
-    step_failure = run_failure = None
-    parent = None
-    started, ended, status = run.start_time, run.end_time, run.status
-    if node.get("__typename") == "Run":
-        tags = {str(t["key"]): str(t["value"]) for t in node.get("tags") or [] if "key" in t}
-        parent = node.get("parentRunId")
-        started = node.get("startTime", started)
-        ended = node.get("endTime", ended)
-        status = str(node.get("status") or status)
-        for event in (node.get("eventConnection") or {}).get("events") or []:
-            kind = event.get("__typename")
-            if kind == "ExecutionStepFailureEvent" and step_failure is None:
-                step_failure = event
-            elif kind == "RunFailureEvent":
-                run_failure = event
-    return RunFacts(
-        run_id=run.run_id,
-        location=run.location,
-        job_name=run.job_name,
-        status=status,
-        tags=tags,
-        started_at=_ts(started),
-        ended_at=_ts(ended),
-        parent_run_id=parent,
-        step_failure=step_failure,
-        run_failure=run_failure,
-    )
-
-
-def _components(facts: RunFacts) -> FailureComponents:
-    step = facts.step_failure or {}
-    error = step.get("error") if step else (facts.run_failure or {}).get("error")
-    reason = facts.tags.get("dagster/failure_reason") or (
-        "STEP_FAILURE" if facts.step_failure else "RUN_FAILURE"
-    )
-    if facts.status == "CANCELED":
-        reason = "CANCELED"
-    if isinstance(error, Mapping):
-        # Dagster wrapper의 stack에는 앱 frame이 없다 — 원인 사슬의 stack을 모두 이어 가장 깊은 앱
-        # frame을 찾게 한다(바깥 → 안 순서라 마지막 일치가 가장 깊다).
-        error = {**error, "stack": _chain_stack(error)}
-    return failure_components(
-        code_location=facts.location,
-        job_name=facts.job_name,
-        failure_reason=reason,
-        step_key=step.get("stepKey"),
-        error=error if isinstance(error, Mapping) else None,
-        sqlstate=_sqlstate(error if isinstance(error, Mapping) else None),
-        app_prefixes=APP_PREFIXES,
-    )
-
-
-def _chain_stack(error: Mapping[str, Any]) -> list[str]:
-    lines: list[str] = []
-    current: Any = error
-    for _ in range(9):
-        if not isinstance(current, Mapping):
-            break
-        lines.extend(str(line) for line in current.get("stack") or [])
-        current = current.get("cause")
-    return lines
-
-
-def _canceled_by_max_runtime(facts: RunFacts) -> bool:
-    raw = facts.tags.get("dagster/max_runtime")
-    if not raw or facts.duration_ms is None:
-        return False
-    try:
-        return facts.duration_ms >= float(raw) * 1000
-    except ValueError:
-        return False
-
-
 def _sample_message(facts: RunFacts) -> str | None:
     """실패 원문의 위치·검색어를 피하기 위해 예외 형식만 남긴다."""
     error = (facts.step_failure or {}).get("error") or (facts.run_failure or {}).get("error") or {}
@@ -329,19 +219,13 @@ def _sample_message(facts: RunFacts) -> str | None:
     return name if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{0,199}", name) else None
 
 
-class FailureRecorder:
+class FailureRecorder(TerminalRunMonitor):
     """`on_run_finished` 콜백 — 브리지의 fenced transaction 안에서 요약·서명·경보 행을 쓴다."""
 
     def __init__(self, graphql: TransportDagsterGraphQL, *, telegram_enabled: bool) -> None:
+        super().__init__(unavailable_retries=UNAVAILABLE_RETRIES)
         self.graphql = graphql
         self.telegram_enabled = telegram_enabled
-        self._unavailable: dict[str, int] = {}
-        self._retry_metadata: dict[str, dict[str, Any]] = {}
-
-    def batch_committed(self) -> None:
-        """뒤 실행의 오류로 앞 실행도 롤백될 수 있어 주기 커밋 뒤에만 비운다."""
-        self._unavailable.clear()
-        self._retry_metadata.clear()
 
     async def _fetch(self, conn: AsyncConnection, run: BridgeRun) -> dict[str, Any]:
         cursor = await conn.scalar(
@@ -353,18 +237,10 @@ class FailureRecorder:
             raise DagsterUnavailable("RUN_DETAILS_UNAVAILABLE")
         if (node.get("repositoryOrigin") or {}).get("repositoryLocationName") != run.location:
             return data
-        # 종료 로그가 실패해도 검증한 시간 제한·예약 태그를 보존한다. 이벤트 원문은 제외한다.
-        self._retry_metadata[run.run_id] = {k: v for k, v in node.items() if k != "eventConnection"}
-        tail = await self.graphql.execute(
-            "KtOpsTransportRunTail",
-            {"runId": run.run_id, "afterCursor": _overlap_cursor(cursor, TAIL_EVENTS),
-             "limit": TAIL_EVENTS},
+        await self.load_tail(
+            self.graphql, "KtOpsTransportRunTail", run_id=run.run_id, node=node,
+            cursor=cursor, limit=TAIL_EVENTS,
         )
-        connection = tail.get("logsForRun")
-        if (not isinstance(connection, dict) or connection.get("__typename") != "EventConnection"
-                or not isinstance(connection.get("events"), list)):
-            raise DagsterUnavailable("RUN_TAIL_UNAVAILABLE")
-        node["eventConnection"] = {"events": connection["events"]}
         return data
 
     async def __call__(self, conn: AsyncConnection, run: BridgeRun) -> None:
@@ -375,12 +251,11 @@ class FailureRecorder:
         try:
             data = await self._fetch(conn, run)
         except DagsterUnavailable:
-            tries = self._unavailable.get(run.run_id, 0) + 1
-            if tries < UNAVAILABLE_RETRIES:
-                self._unavailable[run.run_id] = tries
+            available = self.fallback(run.run_id)
+            if available is None:
                 raise
             _LOGGER.error("ops bridge: run %s incomplete — recording available facts", run.run_id)
-            data = {"runOrError": self._retry_metadata.get(run.run_id)}
+            data = available
         node = data.get("runOrError") or {}
         origin = (node.get("repositoryOrigin") or {}).get("repositoryLocationName")
         if node.get("__typename") == "Run" and origin != run.location:
@@ -392,11 +267,13 @@ class FailureRecorder:
             _LOGGER.error("ops bridge: run %s finish record failed", run.run_id, exc_info=True)
 
     async def _record(self, conn: AsyncConnection, run: BridgeRun, data: Mapping[str, Any]) -> None:
-        facts = _facts(run, data)
+        facts = run_facts(run, data)
         signature: str | None = None
         if facts.status in ("FAILURE", "CANCELED"):
-            components = _components(facts)
-            by_max_runtime = _canceled_by_max_runtime(facts)
+            components = run_failure_components(
+                facts, app_prefixes=APP_PREFIXES, sqlstate=_sqlstate
+            )
+            by_max_runtime = canceled_by_max_runtime(facts)
             signature = classify_signature(
                 components, canceled=facts.status == "CANCELED", by_max_runtime=by_max_runtime
             )
@@ -497,42 +374,13 @@ class FailureRecorder:
         state = str(row[0])
         now = datetime.now(UTC)
         muted = prev is not None and prev[1] is not None and prev[1] > now
-        due = (
-            state != "acked"
-            and not muted
-            and not signature.startswith("CANCELED:manual:")
-            and (prev is None or prev[2] is None or prev[2] < now - ALERT_COALESCE
-                 or prev[0] == "resolved")
+        delivery = await queue_group_alert(
+            conn, LEDGER, signature=signature, run_id=facts.run_id, now=now,
+            muted=muted, acked=state == "acked",
+            reopened=prev is not None and prev[0] == "resolved",
+            last_alert=prev[2] if prev is not None else None, enabled=self.telegram_enabled,
+            coalesce=ALERT_COALESCE, ttl=DELIVERY_TTL,
         )
-        # infra(worker·launch 장애)는 결정적 오류가 아니라 경보 등급을 낮춘다(§8) — 보내지 않고
-        # `suppressed`로 남긴다.
-        infra = signature.startswith("infra:")
-        alert = due and not infra
-        delivery = "suppressed" if due and infra else "disabled"
-        if due and infra:
-            await conn.execute(
-                text(
-                    "INSERT INTO ops_console.ops_alert_delivery (signature, run_id, channel, status) "
-                    "VALUES (:s, :r, :c, 'suppressed') ON CONFLICT DO NOTHING"
-                ),
-                {"s": signature, "r": facts.run_id, "c": TELEGRAM_CHANNEL},
-            )
-        if alert:
-            delivery = "pending" if self.telegram_enabled else "disabled"
-            if self.telegram_enabled:
-                await conn.execute(
-                    text(
-                        "INSERT INTO ops_console.ops_alert_delivery (signature, run_id, channel, status, "
-                        "next_attempt_at) VALUES (:s, :r, :c, 'pending', now() + :ttl) "
-                        "ON CONFLICT (signature, run_id, channel) DO NOTHING"
-                    ),
-                    {"s": signature, "r": facts.run_id, "c": TELEGRAM_CHANNEL, "ttl": DELIVERY_TTL},
-                )
-            await conn.execute(
-                text("UPDATE ops_console.ops_failure_signature SET last_alerted_at = now() "
-                     "WHERE signature = :s"),
-                {"s": signature},
-            )
         await emit_event(
             conn,
             LEDGER.schema,
@@ -592,81 +440,23 @@ class TelegramAlertSender:
         return bool(self.token and self.chat_id)
 
     async def sweep(self, engine: AsyncEngine, *, limit: int = 5) -> int:
-        if not self.enabled:
+        token, chat = self.token, self.chat_id
+        if not token or not chat:
             return 0
-        async with engine.begin() as conn:
-            rows = (
-                await conn.execute(
-                    text(
-                        "SELECT d.delivery_id, d.signature, d.run_id, d.attempts, s.job_keys, "
-                        "s.components, s.count_total FROM ops_console.ops_alert_delivery d "
-                        "JOIN ops_console.ops_failure_signature s USING (signature) "
-                        "WHERE d.channel = :c AND d.status IN ('pending', 'failed') "
-                        "AND d.attempts < :max AND (d.attempts = 0 OR d.next_attempt_at <= now()) "
-                        "ORDER BY d.delivery_id LIMIT :limit FOR UPDATE OF d SKIP LOCKED"
+        kwargs: dict[str, Any] = {"transport": self._transport, "trust_env": False}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0), **kwargs) as client:
+            async def send(alert: GroupAlert) -> str | None:
+                return await telegram_request(
+                    client, token=token, chat_id=chat, message=alert.message,
+                    policy=TelegramPolicy(
+                        timeout=5, size=16_384, network="upper", rejected="TELEGRAM_ERROR",
                     ),
-                    {"c": TELEGRAM_CHANNEL, "max": DELIVERY_MAX_ATTEMPTS, "limit": limit},
                 )
-            ).all()
-            # 보내기 전에 시도 횟수·다음 시각을 먼저 올린다 — 전송 중 죽어도 같은 행을 즉시 다시
-            # 집지 않는다(at-least-once: 전송과 상태 갱신 사이에 죽으면 한 번 더 갈 수 있다).
-            for row in rows:
-                backoff = min(DELIVERY_BACKOFF_BASE * (2 ** int(row[3])), DELIVERY_BACKOFF_MAX)
-                await conn.execute(
-                    text(
-                        "UPDATE ops_console.ops_alert_delivery SET attempts = attempts + 1, "
-                        "next_attempt_at = now() + :b WHERE delivery_id = :i"
-                    ),
-                    {"b": backoff, "i": row[0]},
-                )
-        sent = 0
-        if not rows:
-            return 0
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0), transport=self._transport,
-                                     trust_env=False) as client:
-            for row in rows:
-                error = await self._send(client, row)
-                async with engine.begin() as conn:
-                    await conn.execute(
-                        text(
-                            "UPDATE ops_console.ops_alert_delivery SET status = :st, error_code = :e, "
-                            "sent_at = CASE WHEN :st = 'sent' THEN now() ELSE sent_at END "
-                            "WHERE delivery_id = :i"
-                        ),
-                        {"st": "sent" if error is None else "failed", "e": error, "i": row[0]},
-                    )
-                sent += error is None
-        return sent
 
-    def _message(self, row: Sequence[Any]) -> str:
-        components = row[5] if isinstance(row[5], Mapping) else json.loads(row[5] or "{}")
-        jobs = ", ".join(str(j).partition(":")[2] or str(j) for j in row[4] or [])
-        detail = " · ".join(
-            v for v in (components.get("failure_reason"), components.get("step_key_normalized"),
-                        components.get("root_error_class")) if v
-        )
-        return redact_text(
-            f"[{self.app}] {jobs} · {row[1]}\n{detail}\nrun {row[2]} · 누적 {row[6]}회"
-        )
-
-    async def _send(self, client: httpx.AsyncClient, row: Sequence[Any]) -> str | None:
-        try:
-            response = await bounded_request(
-                client, "POST",
-                f"https://api.telegram.org/bot{self.token}/sendMessage",
-                json={"chat_id": self.chat_id, "text": self._message(row),
-                      "disable_web_page_preview": True},
-                max_response_bytes=16_384, total_timeout_seconds=5,
+            return await sweep_groups(
+                engine, LEDGER, send, app=self.app, limit=limit, maximum=DELIVERY_MAX_ATTEMPTS,
+                base=DELIVERY_BACKOFF_BASE, cap=DELIVERY_BACKOFF_MAX,
             )
-        except httpx.HTTPError as exc:
-            return type(exc).__name__.upper()[:64]
-        if response.status_code != 200:
-            return f"HTTP_{response.status_code}"
-        try:
-            data = response.json()
-        except ValueError:
-            return "BAD_JSON"
-        return None if isinstance(data, dict) and data.get("ok") is True else "TELEGRAM_ERROR"
 
 
 def _graphql_url(raw: str) -> str:
@@ -738,10 +528,10 @@ class OpsBridge:
                 raise
             except DagsterUnavailable as exc:
                 _LOGGER.warning("ops bridge: Dagster unavailable (%s), backoff %.0fs", exc, backoff)
-                interval, backoff = backoff, min(backoff * 2, 60.0)
+                interval, backoff = bridge_backoff(backoff)
             except Exception:
                 _LOGGER.warning("ops bridge cycle failed", exc_info=True)
-                interval, backoff = backoff, min(backoff * 2, 60.0)
+                interval, backoff = bridge_backoff(backoff)
             if self.bridge.epoch is not None:
                 # 경보 전송은 Dagster 조회 성공과 무관하다(leader일 때만).
                 try:

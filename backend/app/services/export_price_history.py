@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
+from kortravelcommon.pg_errors import original_sqlstate
 from pydantic import BaseModel
 from sqlalchemy import Select, and_, or_, select, text
 from sqlalchemy.exc import DBAPIError
@@ -194,7 +195,7 @@ async def history_statement_deadline(
     try:
         yield
     except DBAPIError as exc:
-        sqlstate = getattr(exc.orig, "sqlstate", None)
+        sqlstate = original_sqlstate(exc)
         if sqlstate != _QUERY_CANCELED:
             raise
         # SQL·접속 정보가 담길 수 있는 예외 원문은 남기지 않는다.

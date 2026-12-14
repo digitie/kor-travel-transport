@@ -20,14 +20,16 @@ from .address_refresh import address_refresh_job, address_refresh_sensor
 
 from dagster import (
     Backoff, DagsterExecutionInterruptedError, DefaultScheduleStatus, Definitions, Failure, Field, Jitter, RetryPolicy,
-    job, op,
+    op,
 )
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
+from kortravelcommon.dagster_schedules import schedule_factory
 from kortravelcommon.deadline import call_with_deadline
-from kortravelcommon.dagster import RecoveryPolicy, coalescing_schedule, infrastructure_retry_sensor, reconciliation_sensor
-from kortravelcommon.dagster_runtime import SINGLE_PROCESS_EXECUTOR, consolidated_job, escalate_run_tag, executor_for
+from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor, reconciliation_sensor
+from kortravelcommon.dagster_jobs import JobFactory
+from kortravelcommon.dagster_runtime import consolidated_job, escalate_run_tag
 from kortravelcommon.scheduling import staggered_cron
 
 from app.dagster import recovery
@@ -401,10 +403,16 @@ def _recovery_policy(job_name: str) -> RecoveryPolicy:
                           infrastructure_retries=1 if idempotent else 0)
 
 
-def _job_tags(run_group: str, job_name: str) -> dict[str, str]:
-    tags = _recovery_policy(job_name).tags(project="transport", job_name=job_name)
-    return {**tags, "dagster/priority": str(JOB_PRIORITIES.get(job_name, 0)),
-            "kortraveltransport/run_group": run_group, "dagster/code_location": "kor-travel-transport"}
+_jobs = JobFactory(
+    "transport",
+    _recovery_policy,
+    extra_tags=lambda name: {
+        "dagster/priority": str(JOB_PRIORITIES.get(name, 0)),
+        "dagster/code_location": "kor-travel-transport",
+    },
+)
+_REFERENCE_TAGS = {"kortraveltransport/run_group": "reference"}
+_REALTIME_TAGS = {"kortraveltransport/run_group": REALTIME_RUN_GROUP}
 
 
 #: op deadline이 run monitoring보다 먼저 끝내는 여유(초)와 최소 예산.
@@ -1432,7 +1440,7 @@ def collect_public_parking_reference(context) -> dict[str, Any]:
         return _emit_field_completeness(context, result)
 
 
-@job(tags=_job_tags("reference", "public_parking_reference_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def public_parking_reference_job() -> None:
     collect_public_parking_reference()
 
@@ -1471,28 +1479,28 @@ def collect_rest_area_food(context) -> dict[str, Any]:
         return result
 
 
-@job(tags=_job_tags("reference", "rest_area_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def rest_area_reference_collection_job() -> None:
     collect_rest_area_reference()
 
 
-@job(tags=_job_tags("reference", "rest_area_food_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def rest_area_food_collection_job() -> None:
     collect_rest_area_food()
 
 
 # 재시도 대기(60초 지수)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR` — 대기 중 종료 요청을 바로 처리한다).
-@job(tags=_job_tags("reference", "rest_area_fuel_price_collection_job"), executor_def=executor_for(collect_rest_area_fuel_prices))
+@_jobs.job(tags=_REFERENCE_TAGS)
 def rest_area_fuel_price_collection_job() -> None:
     collect_rest_area_fuel_prices()
 
 
-@job(tags=_job_tags("reference", "kric_timetable_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def kric_timetable_collection_job() -> None:
     collect_kric_timetable()
 
 
-@job(tags=_job_tags("reference", "general_rail_timetable_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def general_rail_timetable_collection_job() -> None:
     collect_general_rail_timetable()
 
@@ -1638,7 +1646,7 @@ def report_reference_prepare(context, result: dict[str, Any], *, dedicated: bool
     return metadata
 
 
-@job(tags=_job_tags("reference", "reference_export_prepare_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def reference_export_prepare_job() -> None:
     prepare_reference_exports()
 
@@ -1808,7 +1816,7 @@ def archive_airport_parking_statistics(context) -> dict[str, Any]:
 
 
 # 5분 실시간 수집과 같은 run group(`REALTIME_RUN_GROUP`, 상한 1)이다 — Dagster가 둘을 직렬화하고, DB는 같은 advisory lease가 지킨다.
-@job(tags=_job_tags(REALTIME_RUN_GROUP, "parking_statistics_archive_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REALTIME_TAGS)
 def parking_statistics_archive_job() -> None:
     archive_airport_parking_statistics()
 
@@ -1824,7 +1832,7 @@ def parking_statistics_archive_job() -> None:
 realtime_collection_job = consolidated_job(
     name=REALTIME_COLLECTION_JOB,
     chains=[(collect_highway_transport,), (collect_airport_parking, prepare_reference_exports)],
-    tags=_job_tags(REALTIME_RUN_GROUP, REALTIME_COLLECTION_JOB),
+    tags=_jobs.tags(REALTIME_COLLECTION_JOB, _REALTIME_TAGS),
     description="5분 실시간 수집: 고속도로 소통·돌발과 공항 주차·요금(→ 기준정보 본문 준비). 사슬끼리 독립(예외 격리, 시간은 직렬).",
 )
 #: 실시간 수집 job의 원천별 op 묶음. 한 원천만 수동으로 다시 돌리거나(Dagster launchpad op 선택) 시험에서 한쪽만 실행할 때 쓴다.
@@ -1871,28 +1879,28 @@ def prune_highway_traffic_history(context) -> dict[str, Any]:
     return result
 
 
-@job(tags=_job_tags(REALTIME_RUN_GROUP, "highway_retention_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REALTIME_TAGS)
 def highway_retention_job() -> None:
     prune_highway_traffic_history()
 
 
 # 재시도 대기(300초 지수)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
-@job(tags=_job_tags("fuel", "fuel_collection_job"), executor_def=executor_for(collect_fuel_transport))
+@_jobs.job(tags={"kortraveltransport/run_group": "fuel"})
 def fuel_collection_job() -> None:
     collect_fuel_transport()
 
 
-@job(tags=_job_tags("reference", "rail_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def rail_reference_collection_job() -> None:
     prepare_reference_exports(collect_rail_reference(), collect_general_rail_reference())
 
 
-@job(tags=_job_tags("reference", "maritime_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def maritime_reference_collection_job() -> None:
     prepare_reference_exports(enrich_new_reference_locations(collect_maritime_reference()))
 
 
-@job(tags=_job_tags("reference", "ferry_timetable_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def ferry_timetable_collection_job() -> None:
     collect_ferry_timetable()
 
@@ -1924,22 +1932,22 @@ def collect_vadahub_reference(context) -> dict[str, Any]:
         return result
 
 
-@job(tags=_job_tags("reference", "vadahub_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def vadahub_reference_collection_job() -> None:
     collect_vadahub_reference()
 
 
-@job(tags=_job_tags("reference", "bus_reference_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def bus_reference_collection_job() -> None:
     prepare_reference_exports(enrich_new_reference_locations(collect_bus_reference()))
 
 
-@job(tags=_job_tags("reference", "place_location_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def place_location_collection_job() -> None:
     prepare_reference_exports(collect_place_locations())
 
 
-@job(tags=_job_tags("reference", "kakao_place_location_collection_job"), executor_def=SINGLE_PROCESS_EXECUTOR)
+@_jobs.job(tags=_REFERENCE_TAGS)
 def kakao_place_location_collection_job() -> None:
     prepare_reference_exports(collect_kakao_place_locations())
 
@@ -2097,6 +2105,10 @@ worker_recovery = reconciliation_sensor(
 )
 
 
+transport_schedule = schedule_factory(
+    'transport', 'kor-travel-transport', default_status=DefaultScheduleStatus.RUNNING,
+)
+
 definitions = Definitions(
     sensors=[address_refresh_sensor, worker_recovery, *[
         infrastructure_retry_sensor(
@@ -2129,37 +2141,42 @@ definitions = Definitions(
         rest_area_food_collection_job,
     ],
     schedules=[
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=public_parking_reference_job, cron_schedule="45 4 4 * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=realtime_collection_job, cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=REALTIME_PHASE_MINUTES), execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=fuel_collection_job, cron_schedule="0 */8 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=public_parking_reference_job, cron_schedule="45 4 4 * *"),
+        transport_schedule(
+            job=realtime_collection_job,
+            cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=REALTIME_PHASE_MINUTES),
+        ),
+        transport_schedule(job=fuel_collection_job, cron_schedule="0 */8 * * *"),
         # 고속도로 분할 유지·보존 정리. 시각·run group 근거는 `HIGHWAY_RETENTION_*` 주석.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=highway_retention_job,
-                            cron_schedule=HIGHWAY_RETENTION_SCHEDULE_CRON, execution_timezone="Asia/Seoul",
-                            default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(
+            job=highway_retention_job,
+            cron_schedule=HIGHWAY_RETENTION_SCHEDULE_CRON,
+        ),
         # 주차 통계 보관 적재만 매일(정리·원본 삭제는 수동). 설정·시각 근거는 `PARKING_ARCHIVE_*` 주석.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=parking_statistics_archive_job,
-                            cron_schedule=PARKING_ARCHIVE_SCHEDULE_CRON, execution_timezone="Asia/Seoul",
-                            default_status=DefaultScheduleStatus.RUNNING,
-                            run_config={"ops": {"archive_airport_parking_statistics": {
-                                "config": dict(PARKING_ARCHIVE_SCHEDULED_CONFIG)}}}),
+        transport_schedule(
+            job=parking_statistics_archive_job,
+            cron_schedule=PARKING_ARCHIVE_SCHEDULE_CRON,
+            run_config={"ops": {"archive_airport_parking_statistics": {
+                                "config": dict(PARKING_ARCHIVE_SCHEDULED_CONFIG)}}},
+        ),
         # 매일 due를 평가하되 service가 마지막 성공 뒤 48시간 전에는 provider를 호출하지 않는다.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=rail_reference_collection_job, cron_schedule="0 3 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=maritime_reference_collection_job, cron_schedule="0 3 */3 * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=rail_reference_collection_job, cron_schedule="0 3 * * *"),
+        transport_schedule(job=maritime_reference_collection_job, cron_schedule="0 3 */3 * *"),
         # 매일 누락/실패 원천만 보충하고 정상 자료는 7일간 재호출하지 않는다.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=vadahub_reference_collection_job, cron_schedule="15 3 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=vadahub_reference_collection_job, cron_schedule="15 3 * * *"),
         # 한 run의 provider 호출 예산을 지키면서 오늘 포함 10일 범위의 초기 backfill을 재개한다.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=ferry_timetable_collection_job, cron_schedule="45 */4 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=ferry_timetable_collection_job, cron_schedule="45 */4 * * *"),
         # 매일 due를 평가하되 service가 마지막 성공 뒤 72시간 전에는 provider를 호출하지 않는다.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=bus_reference_collection_job, cron_schedule="30 3 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=place_location_collection_job, cron_schedule="30 4 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=kakao_place_location_collection_job, cron_schedule="30 6 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=bus_reference_collection_job, cron_schedule="30 3 * * *"),
+        transport_schedule(job=place_location_collection_job, cron_schedule="30 4 * * *"),
+        transport_schedule(job=kakao_place_location_collection_job, cron_schedule="30 6 * * *"),
         # 시간별로 미수집분을 이어가되 같은 역·운행 기준은 24시간 호출 원장으로 보호한다.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=kric_timetable_collection_job, cron_schedule="0 * * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=kric_timetable_collection_job, cron_schedule="0 * * * *"),
+        transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
         # 휴게소 기준정보는 저변동(약 200행·1회 호출)이라 하루 한 번, 유가는 4시간마다 갱신한다(ADR-013).
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=rest_area_reference_collection_job, cron_schedule="40 3 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=rest_area_fuel_price_collection_job, cron_schedule="25 */4 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=rest_area_reference_collection_job, cron_schedule="40 3 * * *"),
+        transport_schedule(job=rest_area_fuel_price_collection_job, cron_schedule="25 */4 * * *"),
         # 휴게소 먹거리(0615 코드 1회 + 0502 메뉴 약 74페이지)는 천천히 바뀐다. 하루 한 번이면 충분하다.
-        coalescing_schedule(project="transport", location_name="kor-travel-transport", job=rest_area_food_collection_job, cron_schedule="50 3 * * *", execution_timezone="Asia/Seoul", default_status=DefaultScheduleStatus.RUNNING),
+        transport_schedule(job=rest_area_food_collection_job, cron_schedule="50 3 * * *"),
     ],
 )

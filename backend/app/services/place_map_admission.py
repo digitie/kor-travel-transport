@@ -39,16 +39,15 @@ import logging
 import hashlib
 import hmac
 import math
-import secrets
 from collections import deque
 from collections.abc import Awaitable, Callable, Hashable, Mapping
-from ipaddress import ip_address
 from contextlib import suppress
 from functools import wraps
 from typing import Any, TypeVar
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import HTTPException
+from kortravelcommon.auth import constant_time_equal, is_loopback_peer
 from sqlalchemy import event
 from starlette.responses import Response
 
@@ -187,14 +186,10 @@ class PlaceMapGate:
             return PUBLIC
         if any(headers.get(name) is not None for name in _FORWARDED_HEADERS):
             return PUBLIC
-        try:
-            loopback = peer_host is not None and ip_address(peer_host).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback:
+        if not is_loopback_peer(peer_host):
             return PUBLIC
         provided = headers.get(ADMIN_LANE_HEADER, "").encode("utf-8")
-        return ADMIN if secrets.compare_digest(self._admin_proof, provided) else PUBLIC
+        return ADMIN if constant_time_equal(provided, self._admin_proof) else PUBLIC
 
     def _public_waiting(self) -> bool:
         return any(lane == PUBLIC and not future.done() for lane, future in self._queue)

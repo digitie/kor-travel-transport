@@ -36,7 +36,6 @@ import hashlib
 import hmac
 import logging
 import re
-import secrets as _secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from contextvars import copy_context
@@ -46,6 +45,7 @@ from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, ur
 
 import asyncpg
 import httpx
+from kortravelcommon.auth import constant_time_equal
 from kortravelcommon.ops.calllog import QueueCallSink, build_call_record
 from kortravelcommon.ops.context import actor_var, bind_call_context, request_id_var, writing_var
 from kortravelcommon.ops.events import LedgerConfig, purge_ledger
@@ -616,9 +616,9 @@ async def raw_responses_for_call(session: AsyncSession, call: dict[str, Any]) ->
 
 
 def admin_token_matches(configured: str | None, provided: str | None) -> bool:
-    """관리자 토큰 판정(`app.main` 관리자 경로와 같은 규칙: 32자 이상 + 상수시간 비교)."""
+    """관리자 토큰 판정(`app.main` 관리자 경로와 같은 규칙: UTF-8 32바이트 이상 + 상수시간 비교)."""
     expected = (configured or "").encode("utf-8")
-    return len(expected) >= 32 and _secrets.compare_digest(expected, (provided or "").encode("utf-8"))
+    return len(expected) >= 32 and constant_time_equal((provided or "").encode("utf-8"), expected)
 
 
 def trust_request_id(settings: Any) -> Callable[[dict[str, Any]], bool]:

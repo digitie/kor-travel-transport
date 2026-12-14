@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from kortravelcommon.deadline import call_with_deadline
+from kortravelcommon.dagster_deadline import RunMetadataState, probe_run
 from kortravelcommon.stall import StallClock
 from sqlalchemy import event, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -130,10 +130,10 @@ def ensure_collection_owner_active() -> None:
     if lease.revoked:
         raise CollectionLeaseLost("회수된 실행은 새 수집을 시작할 수 없습니다.")
     if lease.instance is not None:
-        run = call_with_deadline(
+        owner = probe_run(
             lambda: lease.instance.get_run_by_id(lease.run_id), timeout_seconds=10
         )
-        if run is None or run.is_finished:
+        if owner.terminal_or_none() is not False:
             lease.revoked = True
             raise CollectionLeaseLost("종료된 Dagster 실행은 새 수집을 시작할 수 없습니다.")
 
@@ -706,21 +706,22 @@ async def reconcile_collection_runs(
             if not _has_budget(remaining):
                 save(cursor)
                 return recovered
-            try:
-                run = call_with_deadline(
-                    lambda owner=row.orchestrator_run_id: instance.get_run_by_id(owner),
-                    timeout_seconds=METADATA_TIMEOUT_SECONDS,
-                )
-            except Exception as exc:  # metadata 장애에서는 소유권을 회수하지 않는다.
+            probe = probe_run(
+                lambda owner=row.orchestrator_run_id: instance.get_run_by_id(owner),
+                timeout_seconds=METADATA_TIMEOUT_SECONDS,
+            )
+            if probe.state is RunMetadataState.UNAVAILABLE:
                 # 전체 tick을 멈춘다. per-row 반복 timeout도 만들지 않는다. 이 행부터 다시 본다.
                 save(cursor)
                 raise RecoveryMetadataUnavailable(
                     "Dagster metadata를 확인하지 못해 회수를 멈췄습니다."
-                ) from exc
+                ) from probe.error
             now = now_utc()
             heartbeat = serialize_utc(row.heartbeat_at or row.started_at)
-            missing_expired = run is None and heartbeat <= now - MISSING_RUN_GRACE
-            if missing_expired or (run is not None and run.is_finished):
+            missing_expired = (
+                probe.state is RunMetadataState.MISSING and heartbeat <= now - MISSING_RUN_GRACE
+            )
+            if missing_expired or probe.state is RunMetadataState.TERMINAL:
                 async with session_factory() as session:
                     statement = update(CollectionRun).where(
                         CollectionRun.id == row.id,

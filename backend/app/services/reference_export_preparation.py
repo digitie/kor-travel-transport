@@ -12,6 +12,7 @@ import random
 from time import monotonic
 
 from fastapi import HTTPException
+from kortravelcommon.pg_errors import original_sqlstate
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -127,7 +128,7 @@ def _failure_fields(exc: BaseException) -> dict:
     """공용 Dagster event log에 남겨도 되는 값만: 예외 종류, SQLSTATE, 코드에 고정한 사유 문구."""
     fields = {"error_type": type(exc).__name__}
     if isinstance(exc, DBAPIError):
-        code = getattr(exc.orig, "sqlstate", None)
+        code = original_sqlstate(exc)
         if isinstance(code, str) and len(code) == 5:
             fields["sqlstate"] = code
     elif isinstance(exc, SnapshotRace):
@@ -141,13 +142,13 @@ def _failure_fields(exc: BaseException) -> dict:
 def _is_contention(exc: BaseException) -> bool:
     if isinstance(exc, SnapshotRace):
         return True
-    return isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) in CONTENTION_SQLSTATES
+    return isinstance(exc, DBAPIError) and original_sqlstate(exc) in CONTENTION_SQLSTATES
 
 
 def _is_budget_exhausted(exc: BaseException, deadline: float) -> bool:
     """본문 구성 상한(503)·statement timeout(57014)이 전체 예산 끝에서 났는가."""
     timed_out = (isinstance(exc, HTTPException) and exc.status_code == 503) or (
-        isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) == "57014")
+        isinstance(exc, DBAPIError) and original_sqlstate(exc) == "57014")
     return timed_out and monotonic() >= deadline - _BUDGET_TOLERANCE_SECONDS
 
 

@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from kortravelcommon.pg_errors import original_sqlstate
 from sqlalchemy import case, delete, insert, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import DBAPIError
@@ -217,7 +218,7 @@ async def gc_quietly(session: AsyncSession, action: Callable, *args, **kwargs) -
         async with session.begin_nested():
             return await action(session, *args, **kwargs)
     except DBAPIError as exc:
-        if getattr(exc.orig, "sqlstate", None) in _GC_CONTENTION_SQLSTATES:
+        if original_sqlstate(exc) in _GC_CONTENTION_SQLSTATES:
             return 0
         raise
 

@@ -7,6 +7,7 @@ from time import monotonic
 from uuid import uuid4
 
 from asyncpg import InterfaceError, PostgresError
+from kortravelcommon.pg_errors import original_sqlstate
 from sqlalchemy import (
     Text,
     bindparam,
@@ -170,7 +171,7 @@ async def collect_unused_artifact(session):
                 await session.execute(delete(artifact).where(artifact.id == victim))
         except DBAPIError as exc:
             # 오래된 RR 뒤 새 handle/head가 pin했으면 FK가 보호한다. 현재 읽기를 실패시키지 않는다.
-            if getattr(exc.orig, "sqlstate", None) != "23503":
+            if original_sqlstate(exc) != "23503":
                 raise
             return 0
     return int(victim is not None)

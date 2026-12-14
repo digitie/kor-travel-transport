@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from kortravelcommon.pg_errors import original_sqlstate
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -491,8 +492,7 @@ async def preview_automatic_station_mappings(session: AsyncSession) -> KricAutom
 
 
 def _mapping_conflict_sqlstate(error: DBAPIError) -> bool:
-    original = error.orig
-    code = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+    code = original_sqlstate(error, pgcode=True)
     return isinstance(error, IntegrityError) or code in {"55P03", "57014", "40P01", "40001"}
 
 

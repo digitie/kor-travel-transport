@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -514,3 +515,49 @@ async def test_call_receipts_hide_endpoint_and_body_and_limit_to_twenty(api):
         )
         assert len(receipts) == 20
         assert all(row["endpoint"] == "[REDACTED]" and "body_text" not in row for row in receipts)
+
+
+async def test_partial_query_keeps_actor_binding_and_scoped_cursor(monkeypatch):
+    from kortravelcommon.ops.cursor import CursorCodec
+
+    from app.core.ops_actions import OpsError
+    from app.core.ops_reads import OpsReads
+
+    seen = []
+
+    class Storage:
+        @asynccontextmanager
+        async def connect(self):
+            yield self
+
+        @asynccontextmanager
+        async def stream(self, statement, params):
+            seen.append(params["actor"])
+            assert "actor = :actor" in str(statement)
+
+            async def rows():
+                for key in ("b", "a"):
+                    yield SimpleNamespace(
+                        at=params["anchor"], log_id=f"audit:{key}", source="audit",
+                        level="INFO", event=None, logger=None, message="matching",
+                        request_id=None, run_id=None,
+                    )
+
+            yield rows()
+
+    monkeypatch.setattr(ops_log_console, "_SEARCH_LIMIT", 1)
+    reads = OpsReads(Storage(), CursorCodec({"test": bytes(32)}, "test"))
+
+    async def read(actor, cursor=None):
+        return await ops_log_console.stored_logs(
+            reads, app="transport", actor=actor, source="audit", minutes=15,
+            page_size=5, cursor=cursor, q="match", min_level=None,
+        )
+
+    data, page, anchor, sources = await read("one")
+    assert [item.log_id for item in data.items] == ["b"]
+    assert page.next_cursor is None and sources[0].reason == "LOG_SEARCH_TRUNCATED"
+    with pytest.raises(OpsError, match="CURSOR_TAMPERED"):
+        await read("other", data.first_cursor)
+    _, _, replay_anchor, _ = await read("one", data.first_cursor)
+    assert seen == ["one", "one"] and replay_anchor == anchor

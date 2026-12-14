@@ -39,10 +39,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from kortravelcommon.ops.context import actor_var
-from kortravelcommon.ops.events import read_live_cursor, read_watermark
+from kortravelcommon.ops.events import read_live_position
 from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, LiveLimits, Principal, TopicSpec, build_live_router
 from kortravelcommon.ops.models import OpsCapabilities, OpsEnvelope, to_kst_iso
 from kortravelcommon.ops.request_id import current_request_id
+from kortravelcommon.ops.resource_router import can_read_resources
 
 from app.core import ops_console
 
@@ -296,8 +297,7 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
                 async with runtime.engine.connect() as conn:
                     conn = await conn.execution_options(isolation_level="REPEATABLE READ")
                     async with conn.begin():
-                        cursor = await read_live_cursor(conn, ops_console.SCHEMA)
-                        _, ledger_id = await read_watermark(conn, ops_console.SCHEMA)
+                        cursor, ledger_id = await read_live_position(conn, ops_console.SCHEMA)
                 meta.update(live_cursor=cursor, ledger_id=ledger_id)
             except Exception as exc:  # noqa: BLE001 - 원장 조회 실패가 capabilities를 막지 않는다
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
@@ -305,12 +305,13 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
         capabilities = [*runtime.capabilities(), *rest_capabilities]
         if SCOPE_READ not in _principal.scopes:
             capabilities = [name for name in capabilities if name != "calls"]
-        if SCOPE_METRICS not in _principal.scopes or SCOPE_READ not in _principal.scopes:
+        if not can_read_resources(_principal.scopes):
             capabilities = [name for name in capabilities if name != "resources"]
-        topics = runtime.topic_names()
+        topics = sorted(
+            topic.name for topic in runtime.topics if topic.permits(_principal.scopes)
+        ) if runtime.live else []
         if not {SCOPE_READ, SCOPE_LOGS}.issubset(_principal.scopes):
             capabilities = [name for name in capabilities if name != "logs"]
-            topics = [name for name in topics if name not in ("log.tail", "dagster.run_log")]
         offered = OpsCapabilities(capabilities=capabilities, topics=topics, actions=list(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
 

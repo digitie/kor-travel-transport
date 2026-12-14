@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from xml.etree import ElementTree
 
+from kortravelcommon.backoff import retry_after_number
 from krairport import (
     PARKING_SOURCE_URLS,
     KrairportClient,
@@ -356,8 +357,8 @@ def rate_limit_retry_after(error: BaseException) -> int | None:
     """
     if not isinstance(error, KrairportRateLimitError):
         return None
-    value = getattr(error, "retry_after", None)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+    value = retry_after_number(getattr(error, "retry_after", None))
+    if value is None or value <= 0:
         return None
     return min(math.ceil(value), 7 * 24 * 3600)
 
