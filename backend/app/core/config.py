@@ -176,6 +176,11 @@ class Settings(BaseSettings):
     # 공용 운영 콘솔(kor-travel-common ops console, OPS-CONSOLE-ADOPT) 관측 기록 — PostgreSQL에서만 켠다(`app/core/ops_console.py`).
     # 요청 로그(`ops_request_log`)·호출 로그(`ops_call_log`)·system 로그(`ops_log` + 원장 `log.tail`)와 보존 삭제.
     ops_telemetry_enabled: bool = False
+    # 관리자 전용 /v1/ops/metrics. DB 원장·실시간 채널과 독립적으로 켠다.
+    prometheus_metrics_enabled: bool = False
+    #: 기존 단일 관리자 역할은 미설정 시 유지한다. 설정 시 불투명한 세션 sub별로
+    #: 열거한 동작만 허용한다. 빈 사전·누락된 주체는 읽기 전용이다.
+    transport_ops_action_grants: dict[str, frozenset[str]] | None = None
     #: `ops_log`에 남기는 최저 수준. 기본 WARNING. DEBUG는 받지 않는다(드라이버 로그가 bind 값을 싣는다).
     ops_log_level: Literal["INFO", "WARNING", "ERROR"] = "WARNING"
     #: 성공한 짧은 GET의 요청 로그 표본 비율(오류·1초 이상·쓰기는 늘 남긴다, common 설계 Q8).

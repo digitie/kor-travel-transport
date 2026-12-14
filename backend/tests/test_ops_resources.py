@@ -148,7 +148,7 @@ async def test_coalesces_reads_and_releases_lock_after_cancel(monkeypatch):
         started.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(ops_resources, "read_resources", blocked)
+    monkeypatch.setattr(resource_snapshot, "read_resources", blocked)
     reader = ops_resources.ResourceReader(object(), settings())
     task = asyncio.create_task(reader.read())
     await asyncio.wait_for(started.wait(), timeout=2)
@@ -162,7 +162,7 @@ async def test_coalesces_reads_and_releases_lock_after_cancel(monkeypatch):
         return None, []
 
     read = AsyncMock(side_effect=refresh)
-    monkeypatch.setattr(ops_resources, "read_resources", read)
+    monkeypatch.setattr(resource_snapshot, "read_resources", read)
     await asyncio.gather(reader.read(), reader.read())
     read.assert_awaited_once()
     reader._expires = 0

@@ -1,3 +1,4 @@
+import type { OpsResources } from "@kor-travel/ui/ops";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
 const origin = process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305";
@@ -62,7 +63,7 @@ test("continues from delivered cursor after 1012 and resnapshots on reset", asyn
   });
 
   await page.goto("/ops?view=logs");
-  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
+  await page.getByRole("button", { name: "실시간 로그 보기", exact: true }).click();
   await expect(page.getByText("snapshot-12", { exact: true })).toBeVisible();
   await expect.poll(() => subscribed.map(row => row.spec.since)).toEqual(["12"]);
   const first = subscribed[0];
@@ -108,7 +109,7 @@ test("uses the HTTP ledger polling fallback when the socket cannot connect", asy
     }) });
   });
   await page.goto("/ops?view=logs");
-  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
+  await page.getByRole("button", { name: "실시간 로그 보기", exact: true }).click();
   await expect(page.getByText("polling-marker", { exact: true })).toBeVisible({ timeout: 24_000 });
   expect(since[0]).toBe("40");
 });
@@ -176,9 +177,13 @@ for (const width of [375, 1280]) {
         host, sampled_at: at, cpu_pct: 0, load1: 1, mem_used_bytes: 1024, mem_total_bytes: 2048,
         disks: [{ mount: "/", used_bytes: 512, total_bytes: 1024, avail_bytes: 400 }], psi: null,
       })),
-      containers: [{ name: "kor-travel-transport-dagster-code-server", host: "odroid", sampled: false }],
+      containers: [{
+        name: "kor-travel-transport-dagster-code-server", host: "odroid", sampled: false,
+        cpu_pct: null, mem_bytes: null, mem_limit_bytes: null, net_rx_bps: null, net_tx_bps: null,
+        state: null, health: null,
+      }],
       db: null, valkey: null, concurrency: null, run_queue: null,
-    }, { sources: [
+    } satisfies OpsResources, { sources: [
       { name: "prometheus", status: "stale", checked_at: at, reason: "INCOMPLETE_SAMPLES" },
       { name: "postgres", status: "unavailable", checked_at: at },
     ] }) }));
@@ -310,9 +315,12 @@ test("실패함은 수동 취소를 숨긴 쪽에서도 사용자가 다음 쪽�
   await expect(page.getByText("CANCELED:manual:stop", { exact: true })).toBeVisible();
 });
 
-test("실시간 로그 구독이 거절되면 거절 코드를 표시하고 자동 재구독을 멈춘다", async ({ page }) => {
+async function rejectLogSubscription(page: Page, code: "FORBIDDEN" | "SCOPE_DENIED" | "UNAVAILABLE") {
   await session(page);
   let reads = 0;
+  let subscriptions = 0;
+  let closed = false;
+  let reject!: () => void;
   await page.route("**/api/ops/live-ticket", route => route.fulfill({ json: { ticket: "fixture" } }));
   await page.route("**/api/ops/logs?**", route => {
     reads++;
@@ -321,17 +329,42 @@ test("실시간 로그 구독이 거절되면 거절 코드를 표시하고 자�
     }) });
   });
   await page.routeWebSocket(socketUrl, socket => {
+    socket.onClose(() => { closed = true; });
     socket.onMessage(message => {
       const frame = JSON.parse(String(message)) as Frame;
-      if (frame.type === "subscribe") {
-        socket.send(JSON.stringify({ type: "error", id: frame.id, code: "FORBIDDEN", message: "private-error" }));
-      }
+      if (frame.type !== "subscribe") return;
+      subscriptions++;
+      reject = () => socket.send(JSON.stringify({ type: "error", id: frame.id, code, message: "private-error" }));
     });
     greeting(socket);
   });
   await page.goto("/ops?view=logs");
-  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
-  await expect(page.getByText(/서버가 실시간 구독을 거절했습니다.*FORBIDDEN/)).toBeVisible();
-  await expect(page.getByText("private-error")).toHaveCount(0);
-  expect(reads).toBe(1);
+  await page.getByRole("button", { name: "실시간 로그 보기", exact: true }).click();
+  await expect.poll(() => subscriptions).toBe(1);
+  await expect(page.getByText("저장된 내용", { exact: true })).toBeVisible();
+  reject();
+  return { closed: () => closed, counts: () => ({ reads, subscriptions }) };
+}
+
+test("실시간 로그 구독이 거절되면 거절 코드를 표시하고 자동 재구독을 멈춘다", async ({ page }) => {
+  const live = await rejectLogSubscription(page, "UNAVAILABLE");
+  const rejection = page.locator('[data-slot="ops-live-rejected"]');
+  await expect(rejection).toContainText("UNAVAILABLE");
+  await expect(page.locator("body")).not.toContainText("private-error");
+  await page.getByRole("button", { name: "기간별 로그 검색으로 돌아가기" }).click();
+  await expect(rejection).toHaveCount(0);
+  expect(live.counts()).toEqual({ reads: 1, subscriptions: 1 });
 });
+
+for (const code of ["FORBIDDEN", "SCOPE_DENIED"] as const) {
+  test(`실시간 로그 권한 거부 시 연결을 닫고 이전 로그를 지운다 (${code})`, async ({ page }) => {
+    const live = await rejectLogSubscription(page, code);
+    await expect(page.getByText("세션 또는 권한을 확인할 수 없습니다.")).toBeVisible();
+    await expect.poll(live.closed).toBe(true);
+    await expect(page.getByText("저장된 내용")).toHaveCount(0);
+    await expect(page.locator('[data-slot="ops-live-rejected"]')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "기간별 로그 검색으로 돌아가기" })).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText("private-error");
+    expect(live.counts()).toEqual({ reads: 1, subscriptions: 1 });
+  });
+}

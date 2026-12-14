@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
-from kortravelcommon.ops.events import read_live_cursor, read_watermark
+from kortravelcommon.ops.events import read_live_position
+from kortravelcommon.ops.log_query import read_log_rows
 from kortravelcommon.ops.models import OpsPageMeta
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -75,8 +76,7 @@ class OpsReads:
         async with self.engine.connect() as conn:
             conn = await conn.execution_options(isolation_level="REPEATABLE READ")
             async with conn.begin():
-                seq = await read_live_cursor(conn, SCHEMA)
-                _, ledger_id = await read_watermark(conn, SCHEMA)
+                seq, ledger_id = await read_live_position(conn, SCHEMA)
         return {"live_cursor": seq, "ledger_id": ledger_id}
 
     async def rows(self, sql: str, params: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -97,7 +97,7 @@ class OpsReads:
         # 식별자·SQL 절은 상수이고 사용자 입력은 바인딩한다. audit UUID도 문자열 정렬로 통일한다.
         order = f"{table.timestamp} DESC, {table.key}::text DESC"
         fp = query_fingerprint(order, filters)
-        args = {**(params or {}), "max_rows": page_size + 1}
+        boundary = None
         after = self.decode(cursor, kind=table.table, fingerprint=fp)
         if after is not None:
             try:
@@ -107,16 +107,18 @@ class OpsReads:
                     raise ValueError
             except (ValueError, TypeError, IndexError, KeyError) as exc:
                 raise OpsError(422, "CURSOR_TAMPERED") from exc
-            predicates += (f"({table.timestamp}, {table.key}::text) < (:after_at, :after_id)",)
-            args.update(after_at=at, after_id=identifier)
+            boundary = (at, identifier)
         where = " AND ".join(predicates) if predicates else "TRUE"
-        rows = await self.rows(
-            f"SELECT {table.columns}, {table.timestamp} AS cursor_at FROM {SCHEMA}.{table.table} "
-            f"WHERE {where} ORDER BY {order} LIMIT :max_rows", args,
-        )
-        page = rows[:page_size]
+        sql = (f"SELECT {table.columns}, {table.timestamp} AS cursor_at FROM {SCHEMA}.{table.table} "
+               f"WHERE {where}")
+        async with self.engine.connect() as conn:
+            rows, more = await read_log_rows(
+                conn, sql, params or {}, at_column=table.timestamp, key_column=f"{table.key}::text",
+                after=boundary, page_size=page_size,
+            )
+        page = [dict(row._mapping) for row in rows]
         next_cursor = None
-        if len(rows) > page_size:
+        if more:
             last = page[-1]
             # DB 마이크로초를 보존한다. 화면 표시의 밀리초로 정렬 키를 반올림하지 않는다.
             key = [last["cursor_at"].astimezone(UTC).isoformat(), str(last[table.key])]

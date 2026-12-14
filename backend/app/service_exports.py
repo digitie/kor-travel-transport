@@ -30,7 +30,6 @@ import gzip
 import ipaddress
 import json
 import logging
-import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from functools import cache, partial, wraps
@@ -38,6 +37,7 @@ from typing import Any
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from kortravelcommon.auth import constant_time_equal, peer_in_networks
 from kortravelcommon.pg_errors import pg_error_info
 from krairport import list_airports
 from pydantic import BaseModel, TypeAdapter
@@ -406,8 +406,8 @@ def require_service_access(request: Request, settings: Settings) -> None:
     """내부 export와 같은 토큰·실제 peer 경계를 MCP에도 적용한다."""
     configured = settings.transport_service_export_token or ""
     provided = request.headers.get(SERVICE_TOKEN_HEADER, "")
-    if len(configured) < MIN_SERVICE_TOKEN_LENGTH or not secrets.compare_digest(
-        configured.encode(), provided.encode(),
+    if len(configured) < MIN_SERVICE_TOKEN_LENGTH or not constant_time_equal(
+        provided.encode(), configured.encode(),
     ) or not _client_allowed(request, settings):
         raise HTTPException(status_code=404, detail="Not Found")
 
@@ -422,7 +422,7 @@ def _client_allowed(request: Request, settings: Settings) -> bool:
         return False
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    return any(address in network for network in settings.service_export_allowed_client_networks)
+    return peer_in_networks(address, settings.service_export_allowed_client_networks)
 
 
 def _busy() -> HTTPException:

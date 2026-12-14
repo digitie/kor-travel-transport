@@ -3,6 +3,7 @@ import asyncio
 import time
 
 from kortravelcommon.address_dagster import address_refresh_definitions
+from kortravelcommon.dagster_deadline import remaining_run_seconds
 
 from app.core.config import get_settings
 from app.services.address_refresh import address_source, configured, run_address_refresh
@@ -28,8 +29,12 @@ def _prepare_budget(context, cap: float) -> float:
     try:
         record = context.instance.get_run_record_by_id(context.run_id)
         limit = int((record.dagster_run.tags or {}).get("dagster/max_runtime"))
-        remaining = limit - (time.time() - record.start_time) - _PREPARE_RESERVE_SECONDS
-        return max(0.0, min(cap, remaining))
+        return remaining_run_seconds(
+            limit,
+            elapsed_seconds=time.time() - record.start_time,
+            reserve_seconds=_PREPARE_RESERVE_SECONDS,
+            cap_seconds=cap,
+        )
     except Exception:  # noqa: BLE001 — 예산 계산 실패가 주소 갱신을 막지 않는다.
         return cap
 

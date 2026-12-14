@@ -173,3 +173,22 @@ def test_legacy_only_result_does_not_set_current_summary_confirmation(tmp_path):
             assert source.store.row("ferry_port:1") == original
     finally:
         engine.dispose()
+
+
+def test_dagster_prepare_budget_reserves_time_and_preserves_fallback(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.dagster import address_refresh
+
+    monkeypatch.setattr(address_refresh, "time", SimpleNamespace(time=lambda: 200.0))
+    record = SimpleNamespace(
+        start_time=150.0, dagster_run=SimpleNamespace(tags={"dagster/max_runtime": "100"})
+    )
+    context = SimpleNamespace(
+        run_id="run", instance=SimpleNamespace(get_run_record_by_id=lambda _: record)
+    )
+    assert address_refresh._prepare_budget(context, 90.0) == 20.0
+    record.start_time = 100.0
+    assert address_refresh._prepare_budget(context, 90.0) == 0.0
+    record.start_time = None
+    assert address_refresh._prepare_budget(context, 90.0) == 90.0

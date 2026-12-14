@@ -4,20 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 import asyncpg
-from kortravelcommon.ops.cursor import CursorCodec, CursorTampered, query_fingerprint
-from kortravelcommon.ops.log_query import LogQuery, LogQueryEngine
-from kortravelcommon.ops.models import LogLevel, OpsLogRecord, OpsPageMeta, OpsSourceStatus
+from kortravelcommon.ops.cursor import CursorTampered
+from kortravelcommon.ops.log_query import (
+    LogQuery,
+    LogQueryEngine,
+    LogReadStatus,
+    timeline_source,
+)
+from kortravelcommon.ops.models import (
+    LogLevel,
+    OpsLogRecord,
+    OpsPageMeta,
+    OpsSourceStatus,
+)
 from kortravelcommon.ops.redaction import redact_text
 from kortravelcommon.ops.request_id import is_valid_request_id
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.ops_actions import OpsError
 from app.core.ops_console import scrub
@@ -103,55 +111,6 @@ class _TransportQuery(LogQueryEngine):
         return item
 
 
-class _LogCursor:
-    """공용 필터 지문을 앱·주체에 묶고 최초 조회 시각을 meta.generated_at에 전달한다."""
-
-    def __init__(self, codec: CursorCodec, app: str, actor: str):
-        self.codec = codec
-        self.scope = {"app": app, "actor": actor}
-        self.anchor: datetime
-
-    def encode(self, *, kind: str, fingerprint: str, key: dict[str, Any]) -> str:
-        self.anchor = datetime.fromisoformat(key["anchor"])
-        return self.codec.encode(kind=kind, fingerprint=query_fingerprint(fingerprint, self.scope), key=key)
-
-    def decode(self, cursor: str, *, kind: str, fingerprint: str) -> Any:
-        return self.codec.decode(cursor, kind=kind, fingerprint=query_fingerprint(fingerprint, self.scope))
-
-
-class _Store:
-    """공용 SELECT에 본인 감사 기록의 바인딩을 추가한다. 요청마다 별도로 만든다."""
-
-    def __init__(self, reads: OpsReads, actor: str):
-        self.reads = reads
-        self.actor = actor
-        self.truncated = False
-        self.conn: AsyncConnection
-
-    @asynccontextmanager
-    async def connect(self):
-        async with self.reads.engine.connect() as self.conn:
-            yield self
-
-    async def execute(self, sql, params):
-        return await self.conn.execute(sql, {**params, "actor": self.actor})
-
-    @asynccontextmanager
-    async def stream(self, sql, params):
-        # 공용 엔진은 초과 시 결과 전체를 폐기한다. Transport는 기존처럼 검사한
-        # 구간의 일치 행을 유지하고 다음 후보가 실제 있을 때만 부분 결과로 표시한다.
-        async with self.conn.stream(sql, {**params, "actor": self.actor}) as rows:
-            async def bounded() -> AsyncIterator[Any]:
-                scanned = 0
-                async for row in rows:
-                    if scanned == _SEARCH_LIMIT:
-                        self.truncated = True
-                        break
-                    scanned += 1
-                    yield row
-            yield bounded()
-
-
 async def _combined(reads: OpsReads, branches: dict[str, str], params: dict[str, Any],
                     app: str, read: Callable[[str], Awaitable[Any]]) -> tuple[Any, list[OpsSourceStatus]]:
     """정상 경로는 한 문장이다. 한 표가 불가하면 나머지 표만 같은 조건으로 다시 읽는다."""
@@ -199,42 +158,43 @@ async def stored_logs(
         branches["request"] = _REQUEST
     if source in ("all", "audit"):
         branches["audit"] = _AUDIT
-    codec = _LogCursor(reads.cursor, app, actor)
-    store = _Store(reads, actor)
+    status = LogReadStatus()
 
     async def load(union: str):
         engine = _TransportQuery(rows_sql=_ROWS.format(union=union), timeline_sql="", include_totals=False,
                                  search_window=_SEARCH_LIMIT, redact_extra=_extra)
-        return await engine.read_logs(store, app, codec, query)
+        return await engine.read_logs(
+            reads.engine, app, reads.cursor, query, scope={"app": app, "actor": actor},
+            bindings=lambda: {"actor": actor}, status=status,
+        )
 
     try:
         (data, page), sources = await _combined(reads, branches, {"actor": actor}, app, load)
     except (CursorTampered, RecursionError) as exc:
         raise OpsError(422, "CURSOR_TAMPERED") from exc
-    if store.truncated:
+    if status.truncated:
         sources[0] = OpsSourceStatus(name=app, checked_at=datetime.now(UTC), status="stale",
                                      reason="LOG_SEARCH_TRUNCATED")
     # 빠진 원천이 복구됐을 때 그 구간을 건너뛰지 않게 한다.
-    if store.truncated or len(sources) > 1:
+    if status.truncated or len(sources) > 1:
         page["next_cursor"] = None
     for item in data.items:
         item.log_id = item.log_id.partition(":")[2]
+    assert status.anchor is not None
     return (ConsoleLogs.model_validate(data.model_dump(exclude_none=True)), OpsPageMeta(**page),
-            codec.anchor, sources)
+            status.anchor, sources)
 
 
 async def stored_timeline(reads: OpsReads, *, app: str, actor: str, request_id: str
                           ) -> tuple[OpsTimeline, list[OpsSourceStatus]]:
     async def load(union: str):
         engine = LogQueryEngine(rows_sql="", timeline_sql=union, timeline_limit=200, redact_extra=_extra)
-        return await engine.read_timeline(_Store(reads, actor), app, request_id)
+        return await engine.read_timeline(reads.engine, app, request_id, bindings={"actor": actor})
 
     (data, truncated), sources = await _combined(
         reads, _TIMELINE, {"rid": request_id, "actor": actor}, app, load,
     )
-    if truncated:
-        sources[0] = OpsSourceStatus(name=app, checked_at=datetime.now(UTC), status="stale",
-                                     reason="TIMELINE_TRUNCATED")
+    sources[0] = timeline_source(app, truncated)
     if len(sources) > 1:
         data.http = None
     return OpsTimeline.model_validate(data.model_dump(exclude_none=True)), sources

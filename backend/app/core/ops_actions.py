@@ -10,8 +10,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from kortravelcommon.dagster_ops import RunControlError
+from kortravelcommon.ops.action_handler import ActionAccess
 from kortravelcommon.ops.action_store import ActionRecord, ActionStore, params_need_operator
 from kortravelcommon.ops.actions import (
+    DEFAULT_ACTION_TIERS,
     check_confirmation,
     dagster_submission_key,
     force_terminate_phrase,
@@ -19,8 +21,10 @@ from kortravelcommon.ops.actions import (
     result_http_status,
     run_tags,
 )
+from kortravelcommon.ops.dagster_actions import DAGSTER_TARGETS, validate_dagster_action
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 from kortravelcommon.ops.events import emit_event
+from kortravelcommon.ops.failure_actions import FAILURE_TARGETS, validate_failure_action
 from kortravelcommon.ops.models import OpsActionRequest, OpsActionTarget, OpsAllowedAction
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -31,21 +35,18 @@ from app.core.ops_dagster import (
     instigator_status, reexecution_possible, tags_for, uuid_text, valid_name,
 )
 
-# 현재 Transport 관리자 세션은 하나의 역할이며 전체 운영 scope를 갖는다.
-TIERS = {
-    "job.launch": 2,
-    "run.cancel": 2,
-    "run.force_terminate": 3,
-    "run.reexecute": 1,
-    "schedule.start": 1,
-    "schedule.stop": 1,
-    "sensor.start": 1,
-    "sensor.stop": 1,
-    "failure.ack": 0,
-    "failure.mute": 2,
-    "failure.unmute": 0,
+# 공용 동작이 추가되어도 Transport 실행기와 관리자 권한은 자동으로 늘어나지 않는다.
+ADMIN_ACTIONS = (
+    "job.launch", "run.cancel", "run.force_terminate", "run.reexecute",
+    "schedule.start", "schedule.stop", "sensor.start", "sensor.stop",
+    "failure.ack", "failure.mute", "failure.unmute",
+)
+TIERS = {name: DEFAULT_ACTION_TIERS[name] for name in ADMIN_ACTIONS}
+TARGETS = {
+    "job.launch": "job",
+    **{name: kind for name, kind in DAGSTER_TARGETS.items() if name in ADMIN_ACTIONS},
+    **{name: "signature" for name in FAILURE_TARGETS if name in ADMIN_ACTIONS},
 }
-TARGET_KIND = {"job": "job", "run": "run", "schedule": "schedule", "sensor": "sensor", "failure": "signature"}
 INSTIGATION = {
     "schedule.start": ("KtOpsTransportStartSchedule", "ScheduleStateResult"),
     "schedule.stop": ("KtOpsTransportStopSchedule", "ScheduleStateResult"),
@@ -77,9 +78,25 @@ class Decision:
     asynchronous: bool = False
 
 
-def allowed(action: str, *, disabled: str | None = None, run_id: str | None = None) -> OpsAllowedAction:
-    return OpsAllowedAction(action=action, tier=TIERS[action], disabled_reason=disabled,
-                         confirm_phrase=force_terminate_phrase(run_id) if run_id and TIERS[action] == 3 else None)
+def run_actions(access: ActionAccess, node: dict[str, Any], run_id: str) -> list[OpsAllowedAction]:
+    # Transport는 실행할 수 없는 동작도 비활성 사유와 함께 보여 준다.
+    items = []
+    for name in access.visible(("run.cancel", "run.force_terminate", "run.reexecute")):
+        for item in access.allowed(name, run_disabled(name, node)):
+            if name == "run.force_terminate":
+                item = item.model_copy(update={"confirm_phrase": force_terminate_phrase(run_id)})
+            items.append(item)
+    return items
+
+
+def failure_actions(access: ActionAccess, state: str) -> list[OpsAllowedAction]:
+    # 확인과 음소거는 별도 열이다. 해결된 서명도 음소거 해제는 허용한다.
+    return [
+        item for name in FAILURE_TARGETS
+        for item in access.allowed(
+            name, "SIGNATURE_RESOLVED" if state == "resolved" and name != "failure.unmute" else None,
+        )
+    ]
 
 
 def run_disabled(action: str, node: dict[str, Any]) -> str | None:
@@ -113,7 +130,7 @@ def validate(request: OpsActionRequest, action_id: str) -> OpsActionRequest:
     def reject(code: str) -> None:
         raise OpsError(422, code, result="rejected", action_id=action_id)
 
-    if request.action not in TIERS or request.target.kind != TARGET_KIND.get(request.action.partition(".")[0]):
+    if TARGETS.get(request.action) != request.target.kind:
         reject("BAD_ACTION_TARGET")
     target = request.target.id
     if request.target.kind == "run":
@@ -130,18 +147,23 @@ def validate(request: OpsActionRequest, action_id: str) -> OpsActionRequest:
                                       confirm_phrase=force_terminate_phrase(target), dry_run=request.dry_run)
     if confirmation:
         reject(confirmation)
-    params = request.params
-    if request.action == "failure.mute":
-        hours = params.get("hours", 24)
-        if set(params) - {"hours"} or type(hours) is not int or not 1 <= hours <= 168:
-            reject("BAD_PARAMS")
-    elif request.action == "failure.ack":
-        memo = params.get("memo")
-        if set(params) - {"memo"} or (memo is not None and (not isinstance(memo, str) or len(memo) > 500)):
-            reject("BAD_PARAMS")
-    elif params:
+    normalized = request.model_copy(update={"target": OpsActionTarget(kind=request.target.kind, id=target)})
+    if request.action in FAILURE_TARGETS:
+        # 공용 검증용 사본만 변환한다. 원장의 signature와 명시적인 null 메모는 그대로 둔다.
+        params = request.params
+        if request.action == "failure.ack" and params.get("memo") is None:
+            params = {key: value for key, value in params.items() if key != "memo"}
+        common = normalized.model_copy(update={
+            "target": OpsActionTarget(kind=FAILURE_TARGETS[request.action], id=target), "params": params,
+        })
+        if error := validate_failure_action(common):
+            reject(error)
+    elif request.action in DAGSTER_TARGETS:
+        if error := validate_dagster_action(normalized):
+            reject(error)
+    elif request.params:
         reject("BAD_PARAMS")
-    return request.model_copy(update={"target": OpsActionTarget(kind=request.target.kind, id=target)})
+    return normalized
 
 
 class TransportActions:

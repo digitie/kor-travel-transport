@@ -1,8 +1,11 @@
 "use client";
 
+import { mountChart } from "@kor-travel/ui/chart-runtime";
+
 import {
   DEFAULT_ECHARTS_RENDERER,
   buildChartCss,
+  chartRenderers,
   getColorsCount,
   resolveColors,
   withAlpha,
@@ -52,7 +55,7 @@ export type { ChartConfig, EChartsRenderer, TooltipPosition, TooltipRoundness, T
 // series so they can carry a gap, rounded corners, and a per-cell color from
 // the config ramp — none of which the built-in heatmap series can do on its
 // own. The tooltip is the one extra component.
-echarts.use([CustomChart, CalendarComponent, TooltipComponent]);
+echarts.use([...chartRenderers, CustomChart, CalendarComponent, TooltipComponent]);
 
 type EChartsInstance = ReturnType<typeof echarts.init>;
 
@@ -1013,53 +1016,31 @@ export function EChartsHeatmapChart({
     const container = containerRef.current;
     if (!mount || !container) return;
 
-    const chart = echarts.init(mount, null, { renderer });
-    echartsRef.current = chart;
-
-    const resizeObserver = new ResizeObserver(() => {
-      // Observers always fire once right after observe(). Only react when the
-      // renderer size actually changed — the cells are sized from it.
-      if (mount.clientWidth === chart.getWidth() && mount.clientHeight === chart.getHeight()) {
-        return;
-      }
-      chart.resize();
-      live.repush();
+    const dispose = mountChart({
+      mount, chartRef: echartsRef,
+      create: node => echarts.init(node, null, { renderer }),
+      onTheme: () => live.repush(),
+      onResize: () => live.repush(),
+      bind(chart) {
+        chart.on("click", (params) => {
+          const { isCellClickable, cells, onDataSelect } = live.handlers;
+          const matrix = params as { seriesId?: string; dataIndex?: number };
+          if (onDataSelect && matrix.seriesId === "parking-matrix" && matrix.dataIndex !== undefined) {
+            onDataSelect(matrix.dataIndex);
+            return;
+          }
+          if (!isCellClickable) return;
+          const p = params as { seriesId?: string; dataIndex?: number };
+          if (p.seriesId !== "__cells") return;
+          const item = cells[p.dataIndex ?? -1];
+          if (item) toggleSelection(item.date);
+        });
+      },
     });
-    resizeObserver.observe(mount);
-
-    // Light/dark flips change no React state — re-resolve and push directly.
-    const themeObserver = new MutationObserver(() => {
-      live.repush();
-    });
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-
-    // Clicking a cell toggles its selection, only when <Cell isClickable> is set.
-    chart.on("click", (params) => {
-      const { isCellClickable, cells, onDataSelect } = live.handlers;
-      const matrix = params as { seriesId?: string; dataIndex?: number };
-      if (onDataSelect && matrix.seriesId === "parking-matrix" && matrix.dataIndex !== undefined) {
-        onDataSelect(matrix.dataIndex);
-        return;
-      }
-      if (!isCellClickable) return;
-      const p = params as { seriesId?: string; dataIndex?: number };
-      if (p.seriesId !== "__cells") return;
-      const item = cells[p.dataIndex ?? -1];
-      if (item) toggleSelection(item.date);
-    });
-
     return () => {
-      resizeObserver.disconnect();
-      themeObserver.disconnect();
-      chart.dispose();
-      echartsRef.current = null;
-      // The reveal guard belongs to the chart instance it guarded. Without this
-      // reset, StrictMode's dev-only mount→unmount→remount plays the entrance on
-      // the throwaway instance and the surviving one renders without it.
+      dispose();
       live.hasRevealed = false;
+      live.repush = () => {};
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [renderer]);

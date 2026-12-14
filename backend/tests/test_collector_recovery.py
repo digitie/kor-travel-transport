@@ -7,6 +7,7 @@ from app.dagster.recovery import (
     CollectionLeaseLost,
     RecoveryMetadataUnavailable,
     collection_owner,
+    ensure_collection_owner_active,
     owned_session_factory,
     reconcile_collection_runs,
 )
@@ -162,16 +163,18 @@ async def test_revoked_owner_cannot_create_a_new_run_through_a_fresh_session(tes
 
 async def test_reconciliation_scans_live_first_page_and_preserves_unknown_or_live_workers(
     test_settings,
+    monkeypatch,
 ):
     engine, factory = await database(test_settings)
     try:
         now = now_utc()
+        monkeypatch.setattr("app.dagster.recovery.now_utc", lambda: now)
         async with factory() as session:
             for owner, heartbeat in [
                 ("live", now - timedelta(days=1)),
                 ("terminal", now),
-                ("missing_old", now - timedelta(hours=6)),
-                ("missing_new", now),
+                ("missing_old", now - timedelta(hours=5)),
+                ("missing_new", now - timedelta(hours=5) + timedelta(seconds=1)),
                 (None, now),
             ]:
                 session.add(
@@ -246,3 +249,21 @@ async def test_committed_partial_data_is_replayable_before_and_after_recovery(
             ] == ["committed"]
     finally:
         await engine.dispose()
+
+
+def test_metadata_outage_blocks_publication_without_revoking_the_owner():
+    def unavailable(_owner):
+        raise TimeoutError
+
+    instance = SimpleNamespace(get_run_by_id=unavailable)
+    with collection_owner("worker", instance):
+        with pytest.raises(TimeoutError):
+            ensure_collection_owner_active()
+        instance.get_run_by_id = lambda _: SimpleNamespace(is_finished=False)
+        ensure_collection_owner_active()
+        instance.get_run_by_id = lambda _: None
+        with pytest.raises(CollectionLeaseLost):
+            ensure_collection_owner_active()
+        instance.get_run_by_id = lambda _: SimpleNamespace(is_finished=False)
+        with pytest.raises(CollectionLeaseLost):
+            ensure_collection_owner_active()

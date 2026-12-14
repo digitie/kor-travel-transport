@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from kortravelcommon.pg_errors import original_sqlstate
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -97,7 +98,7 @@ def database_failure_reason(error: BaseException) -> str:
     if isinstance(error, asyncio.CancelledError):
         return "cancelled"
     if isinstance(error, DBAPIError):
-        sqlstate = str(getattr(error.orig, "sqlstate", None) or "")
+        sqlstate = str(original_sqlstate(error) or "")
         known = {"57014": "statement_timeout", "55P03": "lock_timeout", "40P01": "deadlock",
                  "40001": "serialization", "23505": "unique_violation"}
         if sqlstate in known:

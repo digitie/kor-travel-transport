@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -156,4 +157,20 @@ describe("Ops BFF", () => {
     expect(response.status).toBe(502);
     expect(await response.text()).not.toContain("<html>");
   });
+});
+
+it("권한 응답은 새 요청 ID와 별개로 같은 로그인에 같은 불투명 기준을 준다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: {} })));
+  const request = await adminRequest("capabilities");
+  const first = await GET(request, context("capabilities"));
+  const second = await GET(request, context("capabilities"));
+  const key = first.headers.get("x-ops-session-revision");
+  const cookie = request.cookies.get(SESSION_COOKIE)!.value;
+  const expected = createHmac("sha256", "s".repeat(40)).update("transport/ops/session\0").update(cookie).digest("hex");
+  expect(key).toBe(expected);
+  expect(second.headers.get("x-ops-session-revision")).toBe(key);
+  expect(second.headers.get("x-request-id")).not.toBe(first.headers.get("x-request-id"));
+  expect(first.headers.has("set-cookie")).toBe(false);
+  const other = await GET(await adminRequest("overview"), context("overview"));
+  expect(other.headers.has("x-ops-session-revision")).toBe(false);
 });

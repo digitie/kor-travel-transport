@@ -285,7 +285,9 @@ for (const width of [375, 1440]) test(`공개 parking-radar 네 경로 회귀 ${
   await page.setViewportSize({ width, height: 900 }); await fixture(page);
   const base = process.env.E2E_PUBLIC_PARKING_BASE!;
   await page.goto(`${base}/`); await expect(page.getByText("현재 잔여 주차면", { exact: true })).toBeVisible();
+  await expect(page.locator(".parking-pie-canvas canvas").first()).toBeVisible();
   await page.goto(`${base}/analytics`); await expect(visibleHeatmap(page)).toBeVisible();
+  await expect(visibleHeatmap(page).locator("canvas").first()).toBeVisible();
   await page.getByRole("tab", { name: "임계치", exact: true }).click(); await expect(page.getByTestId("threshold-weekday-grid")).toBeVisible(); expect((await page.getByTestId("threshold-weekday-grid").boundingBox())!.width).toBeGreaterThan(200);
   await page.goto(`${base}/history`); await expect(page.getByTestId("history-chart")).toBeVisible();
   await page.goto(`${base}/fees`); await expect(page.getByRole("combobox", { name: "주차장", exact: true })).toBeVisible(); await page.getByRole("combobox", { name: "주차장", exact: true }).selectOption("2"); await page.getByRole("button", { name: "요금 계산", exact: true }).click(); await expect(page.locator(".quote-total")).toContainText("12,000");

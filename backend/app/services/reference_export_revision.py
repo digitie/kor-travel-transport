@@ -9,6 +9,7 @@ from collections import OrderedDict
 from weakref import WeakKeyDictionary
 
 from kortravelcommon.address_providers import VworldKakaoAddressResolver
+from kortravelcommon.pg_errors import original_sqlstate
 from kortravelcommon.reverse_address import reverse_address_tables
 from sqlalchemy import (
     DateTime,
@@ -229,4 +230,4 @@ async def _share(session, memo_key: str, kind: str, revision: str) -> None:
             await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
     except DBAPIError as exc:
         logger.info("reference revision memo not shared kind=%s sqlstate=%s", kind,
-                    getattr(exc.orig, "sqlstate", None))
+                    original_sqlstate(exc))

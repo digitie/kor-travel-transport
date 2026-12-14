@@ -33,7 +33,7 @@ test("자원 화면은 원천별 상태와 정상 값을 유지하고 조회 실
     }],
     containers: [], db: null, valkey: null, concurrency: null, run_queue: null,
   };
-  const snapshot = () => Response.json({ data, meta: { generated_at: at, sources: [
+  const snapshot = () => Response.json({ data, meta: { request_id: "snapshot", duration_ms: 1, generated_at: at, sources: [
     { name: "prometheus", status: "stale", reason: "INCOMPLETE_SAMPLES", checked_at: at },
     { name: "postgres", status: "unavailable", reason: "UPSTREAM_UNAVAILABLE", checked_at: at },
   ] } });
@@ -63,4 +63,19 @@ test("자원 화면은 원천별 상태와 정상 값을 유지하고 조회 실
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     "/api/ops/capabilities", "/api/ops/resources", "/api/ops/resources", "/api/ops/resources",
   ]);
+});
+
+test.each([403, 404])("자원 접근 거부 %i는 표본을 버리고 세션 재확인을 요구한다", async status => {
+  const snapshot = { data: { hosts: [], containers: [], db: null, concurrency: null, run_queue: null,
+    valkey: { used_memory: 0, connected_clients: 0 } }, meta: { request_id: "ok", duration_ms: 1 } };
+  const request = vi.fn().mockResolvedValueOnce(capabilities(["resources"]))
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({ code: status === 404 ? "RESOURCE_NOT_FOUND" : "SCOPE_DENIED" }, { status }));
+  vi.stubGlobal("fetch", request);
+  render(page);
+  await screen.findByRole("heading", { name: "Valkey" });
+  fireEvent.click(screen.getByRole("button", { name: "자원 새로고침" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("세션");
+  expect(screen.queryByText("Valkey")).toBeNull();
+  expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull();
 });

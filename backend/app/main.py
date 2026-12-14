@@ -35,11 +35,12 @@ from zoneinfo import ZoneInfo
 from anyio import CapacityLimiter, WouldBlock
 
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Path as ApiPath, Query, Request, UploadFile
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, Response
+from kortravelcommon.health import ProbeFailure, bounded_probe
+from kortravelcommon.validation import safe_validation_errors
 from pydantic_core import to_json
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import DateTime, Integer, and_, bindparam, case, exists, func, or_, select, text as sql_text, true, union_all
@@ -661,7 +662,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "status": int(status_code),
                 # 위치 본문(유효하지 않은 NaN 포함)을 검증 오류 응답에 되돌려 보내지 않는다.
                 "detail": ("위도, 경도, 유종을 JSON으로 지정하세요." if request.url.path == "/v1/transport/fuel/nearby"
-                           else jsonable_encoder(exc.errors())),
+                           else safe_validation_errors(exc.errors(), request=request)),
                 "instance": request.url.path,
             },
             media_type="application/problem+json",
@@ -705,9 +706,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 라우트 의존성이 정본이고, 이 미들웨어는 본문 검증(422)·복원 업로드 spool·DB 세션보다 먼저 같은
     # 판정으로 닫는다. scope path는 라우팅이 쓰는 것과 같은 디코드된 경로다.
     def admin_token_valid(request: Request) -> bool:
-        configured = (resolved_settings.transport_admin_write_token or "").encode("utf-8")
-        provided = request.headers.get("x-transport-admin-token", "").encode("utf-8")
-        return len(configured) >= 32 and secrets.compare_digest(configured, provided)
+        return ops_console.admin_token_matches(
+            resolved_settings.transport_admin_write_token, request.headers.get("x-transport-admin-token")
+        )
 
     @app.middleware("http")
     async def guard_admin_routes(request: Request, call_next):
@@ -741,6 +742,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if forwarded_proto == "https":
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
+
+    if resolved_settings.prometheus_metrics_enabled:
+        from app.core.http_metrics import install_http_metrics
+
+        install_http_metrics(app, ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL)
 
     app.add_middleware(ReadTimingMiddleware, slow_threshold_ms=resolved_settings.slow_request_threshold_ms,
                        slow_export_threshold_ms=resolved_settings.slow_export_threshold_ms)
@@ -936,11 +942,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse)
     async def health(session: AsyncSession = Depends(get_db)) -> HealthResponse:
-        seeded = await session.scalar(select(exists().select_from(ParkingSnapshot)))
+        probe = await bounded_probe(
+            lambda: session.scalar(select(exists().select_from(ParkingSnapshot)))
+        )
+        if isinstance(probe, ProbeFailure):
+            # 기존 500 problem 응답을 유지하고 DB 원문은 전달하지 않는다.
+            if ops_console.active():
+                logger.error("처리되지 않은 요청 오류 (%s)", probe.error_type)
+            raise HTTPException(
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="서버 내부 오류가 발생했습니다."
+            )
         return HealthResponse(
             status="ok",
             database="ready",
-            seeded=bool(seeded),
+            seeded=bool(probe.value),
             release_sha=resolved_settings.release_sha,
             reference_payload_fingerprint=export_references.REFERENCE_PAYLOAD_FINGERPRINT,
             reference_artifacts="enabled" if export_references.REFERENCE_PAYLOAD_FINGERPRINT else "disabled",

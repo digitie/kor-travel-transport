@@ -1,5 +1,29 @@
 # Common 정본 산출물 채택
 
+## 현재 후보와 종료 처리
+
+- [Common #195](https://github.com/digitie/kor-travel-common/pull/195)의 UI 제작 커밋은 `fbd3a3fad16520a5db4648a6e9c3e157a7a6951e`이다. [제작 실행 49315139941](https://github.com/digitie/kor-travel-common/actions/runs/49315139941)의 산출물과 잠금 파일 무결성을 대조했다.
+- Python은 동일한 패키지 트리를 가진 `c0001652f24c51ab06c81183c116f28db0c7470e`를 유지한다. [카탈로그와 CI 정책](https://github.com/digitie/kor-travel-common/blob/ff120b4dbf9433ae94acddeb7addd4742db3d6fe/docs/evidence/releases/ops-console-ui-1.0.0-catalog.md)은 `ff120b4dbf9433ae94acddeb7addd4742db3d6fe`이다.
+- 공용 실시간 클라이언트는 서버가 이미 종료를 시작한 연결에 중복 종료를 요청하지 않는다. 열린 연결에서 응답을 받지 못하면 기존 시간 제한을 적용한다.
+
+## 이전 후보 기록
+
+## 현재 후보 — Common 1.0.0 운영 콘솔
+
+- [프런트 패키지 제작 실행 49301033805](https://github.com/digitie/kor-travel-common/actions/runs/49301033805)의 소스와 백엔드 Python 의존성은 `c0001652f24c51ab06c81183c116f28db0c7470e`에 고정했다.
+- [카탈로그와 CI 정책](https://github.com/digitie/kor-travel-common/commit/2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746)은 `2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746`에 고정했다.
+- `common-artifacts.json`의 후보는 `ops-console-ui-1.0.0-main-c0001652f24c`이다. UI 패키지를 교체했고 토큰과 토스트는 이전 후보와 파일 내용이 같다. 세 패키지의 설치 경로와 버전, 잠금 파일 및 실물의 SHA-512 무결성 값을 대조했다.
+
+[Common #194](https://github.com/digitie/kor-travel-common/pull/194)의 정상 종료는 관리자 로그 실시간 보기와 실패 알림 목록·상세에서 열리는 `/v1/ops/live` WebSocket에 적용된다.
+서버가 `hello.disconnect_supported`를 `true`로 알린 경우에만 보기를 중단할 때 `disconnect`를 보낸다.
+서버는 해당 연결에만 `bye`(1000, `client`)를 보내고 코드 1000으로 닫는다. HTTP 폴링에는 이 절차가 없다.
+
+## 이전 판 — Common 1.0.0 운영 콘솔
+
+- [프런트 패키지 세 개의 main 제작본](https://github.com/digitie/kor-travel-common/actions/runs/49276334371)은 `63d28add0daaac53ea8d0a176ea3b08c068536ea`에서 생성했다.
+- [무결성 기록](https://github.com/digitie/kor-travel-common/blob/be929120f1453d571458eaab53e4732bb3f9305c/docs/evidence/releases/ops-console-ui-1.0.0-catalog.md)과 CI 정책 고정 커밋은 `be929120f1453d571458eaab53e4732bb3f9305c`이다.
+- Python 소스는 `459a50724984e2c7e5df5d9cabded11d997f8abd`이다. 별도 CI checkout의 고정값과 세 패키지의 원장·잠금·실물을 확인했다.
+
 ## 2026-12-14 — UI 0.2.25·tokens 0.1.26·toast 0.1.25
 
 [Common #176 릴리스 안내](https://github.com/digitie/kor-travel-common/pull/176#issuecomment-7690411319)에 따라

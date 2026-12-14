@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from kortravelcommon.pg_errors import original_sqlstate
+
 from app.services.fuel_statistics import cleanup_fuel_statistics, try_publish_fuel_statistics
 
 import asyncio
@@ -2723,7 +2725,7 @@ def _is_transient_database_error(error: BaseException) -> bool:
         return False
     # asyncpg의 서버 statement_timeout은 내장 TimeoutError가 아닌 SQLSTATE 57014다.
     # lock_timeout·직렬화 실패·교착도 같은 스냅샷으로 제한된 저장 재시도가 가능하다.
-    return bool(error.connection_invalidated) or getattr(error.orig, "sqlstate", None) in {
+    return bool(error.connection_invalidated) or original_sqlstate(error) in {
         "57014", "55P03", "40001", "40P01",
     }
 

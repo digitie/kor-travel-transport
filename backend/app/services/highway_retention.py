@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from kortravelcommon.pg_errors import original_sqlstate
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
@@ -293,5 +294,5 @@ async def prune_highway_history(session: AsyncSession, settings: Settings, *, no
 
 def _reason(exc: DBAPIError) -> str:
     """오류 종류와 SQLSTATE만(원문·SQL 없이)."""
-    code = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(getattr(exc, "orig", None), "pgcode", None)
+    code = original_sqlstate(exc, pgcode=True)
     return f"{type(getattr(exc, 'orig', exc)).__name__}{f' {code}' if code else ''}"

@@ -18,16 +18,18 @@ import json
 import sys
 from pathlib import Path
 
+from kortravelcommon.openapi import check_openapi, render_openapi, write_openapi
+
 BACKEND_ROOT = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(BACKEND_ROOT))
-
-from app.core.config import Settings  # noqa: E402
-from app.main import create_app  # noqa: E402
 
 OUTPUT_PATH = Path(__file__).resolve().parent.parent / "docs" / "openapi.json"
 
 
 def render() -> str:
+    from app.core.config import Settings
+    from app.main import create_app
+
     # Use a throwaway settings instance so exporting the schema never needs a
     # real database or DATA_GO_KR_SERVICE_KEY -- the OpenAPI schema is static
     # route/model metadata, not something the running app state affects.
@@ -37,21 +39,18 @@ def render() -> str:
         use_sample_client_when_no_key=True,
         enable_api_docs=True,
     )
-    app = create_app(settings)
-    schema = app.openapi()
-    return json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    return render_openapi(create_app(settings).openapi())
 
 
 def main(argv: list[str]) -> int:
-    rendered = render()
     if "--check" in argv:
-        current = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
-        if current != rendered:
-            print(f"{OUTPUT_PATH} is stale: run scripts/export_openapi.py and commit the result", file=sys.stderr)
-            return 1
-        print(f"{OUTPUT_PATH} is up to date")
-        return 0
-    OUTPUT_PATH.write_text(rendered, encoding="utf-8")
+        stale = f"{OUTPUT_PATH} is stale: run scripts/export_openapi.py and commit the result"
+        result = check_openapi(OUTPUT_PATH, render, missing_message=stale, stale_message=stale)
+        if not result:
+            print(f"{OUTPUT_PATH} is up to date")
+        return result
+    rendered = render()
+    write_openapi(OUTPUT_PATH, rendered)
     print(f"wrote {OUTPUT_PATH} ({len(json.loads(rendered).get('paths', {}))} paths)")
     return 0
 

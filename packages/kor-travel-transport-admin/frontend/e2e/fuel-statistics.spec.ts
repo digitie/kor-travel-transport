@@ -398,13 +398,18 @@ test.describe("터치 지도 범위 요약", () => {
     const select = page.getByLabel("지도 통계 유종");
     await expect(select).toBeVisible();
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-    // 첫 지도 이동 뒤 재조회로 요약이 잠깐 다시 그려져 boundingBox가 null인 순간이 있다(부하 시 375px 간헐). 셋 다 잡힐 때까지 다시 잰다.
-    const measure = async () => ({ selectBox: await select.boundingBox(), titleBox: await summary.getByRole("heading").boundingBox(),
-      infoBox: await summary.getByRole("button", { name: "지도 범위 유가 통계 안내" }).boundingBox() });
-    // 잡힌 순간의 값을 그대로 쓴다. 다시 재면 그 사이 재렌더로 또 null일 수 있다(2026-12-03 CI shard 1, 320px).
-    let boxes: Awaited<ReturnType<typeof measure>> | undefined;
-    await expect.poll(async () => { boxes = await measure(); return Object.values(boxes).every(Boolean); }).toBe(true);
-    const selectBox = boxes!.selectBox!, titleBox = boxes!.titleBox!, infoBox = boxes!.infoBox!;
+    // 재조회 중 유종 선택이 빠지면 제목 너비가 변한다. 한 프레임의 세 요소를 함께 잰다.
+    const controls = summary.getByRole("heading").or(select).or(summary.getByRole("button", { name: "지도 범위 유가 통계 안내" }));
+    const measure = () => controls.evaluateAll(nodes => nodes.map(node => {
+      const { x, width, height } = node.getBoundingClientRect();
+      return { x, width, height };
+    }));
+    let boxes: Awaited<ReturnType<typeof measure>> = [];
+    await expect.poll(async () => {
+      boxes = await measure();
+      return boxes.length === 3 && boxes.every(box => box.width > 0 && box.height > 0);
+    }).toBe(true);
+    const [titleBox, selectBox, infoBox] = boxes;
     expect(selectBox.height).toBeGreaterThanOrEqual(44);
     expect(infoBox.width).toBeGreaterThanOrEqual(44); expect(infoBox.height).toBeGreaterThanOrEqual(44);
     expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(selectBox.x);

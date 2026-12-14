@@ -60,7 +60,9 @@ export function runDetail(data: TransportRun): OpsRunDetail | null {
   const run = data.run;
   if (!isRunStatus(run.status)) return null;
   return {
-    ...data, event_cursor: null, stall: null,
+    // 예외 원문은 권한에 따라 가릴 수 있도록 실패 사슬에만 넣는다. JSON에도 같은 모델을 쓴다.
+    signature: data.signature, same_signature_count_30d: data.same_signature_count_30d,
+    allowed_actions: data.allowed_actions, event_cursor: null, stall: null,
     run: {
       ...run, status: run.status, trigger: trigger(run), elapsed_ms: run.duration_ms, tags: data.tags,
       parent_run_id: data.parent_run_id, created_at: null, attempt: null, max_runtime_ms: run.max_runtime_ms ?? null,

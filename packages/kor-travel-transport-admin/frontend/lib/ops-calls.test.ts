@@ -89,3 +89,11 @@ test.each(["", "BAD METHOD", "GET/", "GET\n"])("잘못된 메서드 %j는 거부
   reply({ items: [{ ...request, route: "/safe", method }] });
   await expect(fetchInbound(query, signal)).rejects.toThrow();
 });
+
+test("호출 원천의 중복 행과 요청 취소를 공용 경계에서 거부한다", async () => {
+  const page = { ...query, filters: { target: call.target } };
+  reply({ items: [call, call] });
+  await expect(fetchCalls(page, signal)).rejects.toThrow();
+  await expect(fetchCalls(page, AbortSignal.abort())).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

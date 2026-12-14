@@ -84,3 +84,25 @@ def test_health_database_error_is_not_healthy(tmp_path):
         assert response.json() == {"type": "about:blank", "title": "Internal Server Error", "status": 500, "detail": "서버 내부 오류가 발생했습니다.", "instance": "/health"}
         assert "database unavailable" not in response.text
     asyncio.run(scenario())
+
+
+def test_request_validation_problem_hides_raw_input(tmp_path):
+    app, _ = _health_app(tmp_path)
+
+    @app.get("/validation-check")
+    async def check(count: int):
+        return count
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.get("/validation-check?count=private-marker")
+        assert response.status_code == 422
+        assert response.headers["content-type"].startswith("application/problem+json")
+        error = response.json()["detail"][0]
+        assert error["loc"] == ["query", "count"]
+        assert set(error) == {"loc", "type", "msg"}
+        assert "private-marker" not in response.text
+
+    asyncio.run(scenario())

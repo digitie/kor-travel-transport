@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, timedelta
 from typing import Any
 
+from kortravelcommon.backoff import exponential_delay
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from vworld import (VworldAuthError, VworldClient, VworldNoDataError, VworldRateLimitError,
@@ -118,7 +119,7 @@ def _target_failure(status: str | None, error: str | None) -> bool | None:
 def failed_target_backoff(consecutive_failures: int) -> timedelta:
     """연속 실패 횟수에 따른 다음 호출까지의 대기(1→1일, 2→2일, 3→4일 …, 최대 30일)."""
     exponent = min(max(consecutive_failures, 1) - 1, FAILED_TARGET_HISTORY - 1)
-    return timedelta(days=min(FAILED_TARGET_MAX_BACKOFF_DAYS, 2 ** exponent))
+    return timedelta(days=exponential_delay(1, exponent, cap=FAILED_TARGET_MAX_BACKOFF_DAYS))
 
 
 def _province(value: str) -> str:
