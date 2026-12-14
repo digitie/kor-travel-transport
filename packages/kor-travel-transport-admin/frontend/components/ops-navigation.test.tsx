@@ -148,3 +148,25 @@ test("상세 쿼리의 중복 값과 인코딩은 서버 페이지와 같은 기
   expect(opsQuery("view=job&view=run&id=a&id=b")).toEqual({ view: "overview", id: "" });
   expect(opsQuery("view=job&id=transport%3Afuel")).toEqual({ view: "job", id: "transport:fuel" });
 });
+
+test.each([false, true])("로그 권한이 없거나 이벤트가 거절되면 실행 상세와 JSON에서 예외를 숨긴다 (최초 권한 %s)", async allowed => {
+  const calls = advertise(...(allowed ? ["dagster", "logs"] : ["dagster"]));
+  const at = "2026-12-13T07:00:00+09:00";
+  const data = {
+    run: { run_id: "run-1", job_key: "rail", status: "FAILURE", started_at: at, ended_at: at },
+    tags: {}, steps: [], allowed_actions: [], failure_reason: "ERROR", failure_message: "private-exception",
+  };
+  calls.mockImplementation(async (url: string) => {
+    if (url.includes("/events?")) return Response.json({ code: "SCOPE_DENIED" }, { status: 403 });
+    return Response.json({ data: url.endsWith("/stall") ? { stalled: false } : data, meta: { generated_at: at } });
+  });
+  render(<OpsConsole view="run" id="run-1" liveUrl={null} />);
+  await screen.findByText(/message 없음/);
+  expect(calls.mock.calls.filter(([url]) => url.includes("/events?"))).toHaveLength(allowed ? 1 : 0);
+  expect(screen.queryByText("이벤트 로그")).toBeNull();
+  expect(screen.queryByText("private-exception")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "JSON 보기" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("run-1");
+  expect(dialog.textContent).not.toContain("private-exception");
+});

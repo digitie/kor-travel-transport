@@ -1,5 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { loadTransportLogs, loadTransportTimeline } from "./ops-log-console";
+import { createOpsLogAdapter } from "@kor-travel/ui/ops";
+import { fetchTransportSystemLogs, loadTransportLogs as loadLogs, loadTransportTimeline as loadTimeline } from "./ops-log-console";
+
+// OpsLogWorkspace와 같은 검증 경계를 통과한 응답을 확인한다.
+const { loadLogs: loadTransportLogs, loadTimeline: loadTransportTimeline } = createOpsLogAdapter(
+  { loadLogs, loadTimeline }, { requireFirstCursor: true },
+);
 
 const id = "12e45678-1234-4234-9234-123456789012";
 const trace = "22e45678-1234-4234-9234-123456789012";
@@ -97,4 +103,16 @@ test("같은 ID를 쓰는 다른 원천은 구분하되 같은 원천의 중복�
   expect(result.data.items.map(item => item.log_id)).toEqual(["request:same", "audit:same"]);
   send("request");
   await expect(loadTransportLogs(first, signal)).rejects.toThrow();
+});
+
+
+test("실시간 첫 목록은 기간 커서 없이 시스템 검색 조건과 원장 위치를 전달한다", async () => {
+  reply({ items: [] }, { ...meta, live_cursor: "41", ledger_id: "log-ledger" });
+  const page = await fetchTransportSystemLogs({
+    filters: { source: "system", min_level: "WARNING", q: "경로 +&" }, pageSize: 50, cursor: null,
+  }, signal);
+  expect(fetch).toHaveBeenCalledWith("/api/ops/logs?" + new URLSearchParams({
+    source: "system", min_level: "WARNING", q: "경로 +&", page_size: "50",
+  }), { signal, cache: "no-store" });
+  expect(page).toMatchObject({ liveCursor: "41", ledgerId: "log-ledger" });
 });

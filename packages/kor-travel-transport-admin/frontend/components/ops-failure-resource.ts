@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useOpsLive, type OpsLiveResume } from "@kor-travel/ui/ops";
+import { opsLiveTransport, useOpsLive, type OpsLiveResume } from "@kor-travel/ui/ops";
 
 import { getOpsTicket, pollOps, readOps, type Envelope } from "@/lib/ops-console-client";
 
@@ -72,8 +72,8 @@ export function useFailureResource<T>(path: string, { liveUrl, liveEnabled }: Fa
     ? [{ name: "failures", topic: TOPIC, since: meta.live_cursor, ledgerId: meta.ledger_id }]
     : [];
   const live = useOpsLive({
-    ...(liveUrl ? { url: liveUrl, getTicket: getOpsTicket } : { transport: "polling" as const }),
-    poll: pollOps, subs, enabled: subs.length > 0,
+    ...opsLiveTransport({ url: liveUrl, getTicket: getOpsTicket, poll: pollOps }),
+    subs, enabled: subs.length > 0,
     // 같은 서명의 집계 시점과 원장 순서가 다를 수 있어 본문 대신 REST를 다시 읽는다.
     onEvent: (_, event) => {
       if (event.topic === TOPIC && (!signature || event.key === signature)) refresh.current();

@@ -1,5 +1,7 @@
 "use client";
 
+import { legendPosition, mountChart } from "@kor-travel/ui/chart-runtime";
+
 import {
   resolveTooltipPosition,
   roundnessClass,
@@ -29,7 +31,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FC,
   type ReactNode,
 } from "react";
@@ -1008,52 +1009,28 @@ export function EChartsPieChart<TData extends Record<string, unknown>>({
     const container = containerRef.current;
     if (!mount || !container) return;
 
-    const chart = echarts.init(mount, null, { renderer });
-    echartsRef.current = chart;
-
-    const resizeObserver = new ResizeObserver(() => {
-      // Observers always fire once right after observe(). Repushing on that no-op
-      // fire would land one frame into the intro and stomp the reveal — only
-      // react when the renderer size actually changed. The pie has no
-      // renderer-sized textures, so a plain resize() (which re-lays the
-      // percentage geometry) is all a size change needs.
-      if (mount.clientWidth === chart.getWidth() && mount.clientHeight === chart.getHeight()) {
-        return;
-      }
-      chart.resize();
+    const dispose = mountChart({
+      mount, chartRef: echartsRef,
+      create: node => echarts.init(node, null, { renderer }),
+      onTheme: () => live.repush(),
+      bind(chart) {
+        chart.on("click", (params) => {
+          const { isClickable, selectedSector: selected, selectSector: select } = live.handlers;
+          if (!isClickable) return;
+          const p = params as { name?: string; seriesId?: string };
+          // Ignore the loading skeleton's `__`-prefixed series.
+          if (String(p.seriesId ?? "").startsWith("__")) return;
+          const name = p.name;
+          if (typeof name !== "string") return;
+          // Clicking the selected sector clears the selection, otherwise selects it.
+          select(selected === name ? null : name);
+        });
+      },
     });
-    resizeObserver.observe(mount);
-
-    // Light/dark flips change no React state — re-resolve and push directly.
-    const themeObserver = new MutationObserver(() => {
-      live.repush();
-    });
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-
-    chart.on("click", (params) => {
-      const { isClickable, selectedSector: selected, selectSector: select } = live.handlers;
-      if (!isClickable) return;
-      const p = params as { name?: string; seriesId?: string };
-      // Ignore the loading skeleton's `__`-prefixed series.
-      if (String(p.seriesId ?? "").startsWith("__")) return;
-      const name = p.name;
-      if (typeof name !== "string") return;
-      // Clicking the selected sector clears the selection, otherwise selects it.
-      select(selected === name ? null : name);
-    });
-
     return () => {
-      resizeObserver.disconnect();
-      themeObserver.disconnect();
-      chart.dispose();
-      echartsRef.current = null;
-      // The reveal guard belongs to the chart instance it guarded. Without this
-      // reset, StrictMode's dev-only mount→unmount→remount plays the entrance on
-      // the throwaway instance and the surviving one renders without it.
+      dispose();
       live.hasRevealed = false;
+      live.repush = () => {};
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [renderer]);
@@ -1169,17 +1146,7 @@ export function EChartsPieChart<TData extends Record<string, unknown>>({
   }, [live, isLoading, pie, renderer]);
 
   // ── Legend overlay position ──────────────────────────────────────────────────
-  const legendStyle: CSSProperties = {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    pointerEvents: "auto",
-    ...(legendSlot.verticalAlign === "top"
-      ? { top: 12 }
-      : legendSlot.verticalAlign === "bottom"
-        ? { bottom: 12 }
-        : { top: "50%", transform: "translateY(-50%)" }),
-  };
+  const legendStyle = legendPosition(legendSlot.verticalAlign);
 
   return (
     <div

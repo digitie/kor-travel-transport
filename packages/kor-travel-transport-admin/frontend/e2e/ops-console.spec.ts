@@ -62,7 +62,7 @@ test("continues from delivered cursor after 1012 and resnapshots on reset", asyn
   });
 
   await page.goto("/ops?view=logs");
-  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
+  await page.getByRole("button", { name: "실시간 로그 보기", exact: true }).click();
   await expect(page.getByText("snapshot-12", { exact: true })).toBeVisible();
   await expect.poll(() => subscribed.map(row => row.spec.since)).toEqual(["12"]);
   const first = subscribed[0];
@@ -108,7 +108,7 @@ test("uses the HTTP ledger polling fallback when the socket cannot connect", asy
     }) });
   });
   await page.goto("/ops?view=logs");
-  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
+  await page.getByRole("button", { name: "실시간 로그 보기", exact: true }).click();
   await expect(page.getByText("polling-marker", { exact: true })).toBeVisible({ timeout: 24_000 });
   expect(since[0]).toBe("40");
 });
@@ -330,8 +330,9 @@ test("실시간 로그 구독이 거절되면 거절 코드를 표시하고 자�
     greeting(socket);
   });
   await page.goto("/ops?view=logs");
-  await page.getByRole("button", { name: "실시간 로그", exact: true }).click();
-  await expect(page.getByText(/서버가 실시간 구독을 거절했습니다.*FORBIDDEN/)).toBeVisible();
+  await page.getByRole("button", { name: "실시간 로그 보기", exact: true }).click();
+  await expect(page.locator('[data-slot="ops-live-rejected"]')).toContainText("SCOPE_DENIED");
+  await expect(page.getByText("저장된 내용")).toHaveCount(0);
   await expect(page.getByText("private-error")).toHaveCount(0);
   expect(reads).toBe(1);
 });

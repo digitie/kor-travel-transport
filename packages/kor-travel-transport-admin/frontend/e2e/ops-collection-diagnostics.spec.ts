@@ -94,7 +94,7 @@ test("home and collection use the Ops BFF; failure details load only on selectio
 });
 
 test("old Dagster bookmark opens Common pipeline; run output and rerun use Ops endpoints", async ({ page }) => {
-  await fixtures(page);
+  await fixtures(page, ["dagster", "logs"]);
   await page.route(`**${base}/catalog`, route => route.fulfill({ json: { data: { locations: [] }, meta } }));
   await page.goto("/admin/dagster");
   await expect(page).toHaveURL(/\/ops\?view=dagster$/);

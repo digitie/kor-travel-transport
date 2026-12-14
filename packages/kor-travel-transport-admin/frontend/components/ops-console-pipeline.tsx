@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useState } from "react";
 import {
   DagsterCatalog, DatasetFreshness, FailureInbox, FailureSignatureDetail, JobDetail,
-  RunDetail, ScheduleBoard, isOpsLogLevel,
+  RunDetail, ScheduleBoard, isOpsLogLevel, projectOpsRunDetail, useOpsRunEvents, type OpsGet,
   type FailureInboxFilters, type OpsActionHandlers, type OpsActionStateStore, type OpsRunEvent,
 } from "@kor-travel/ui/ops";
 
 import { describeCollectionEvent, type CollectionEvent } from "@/lib/dagster-failure-diagnostics";
-import { failurePagePath, query } from "@/lib/ops-console-client";
+import { failurePagePath, query, readOps } from "@/lib/ops-console-client";
 import {
   catalog, dataset, failure, jobDetail, runDetail, runItems, schedules, visibleFailures,
   type RunList, type TransportCatalog, type TransportDataset, type TransportFailure, type TransportJob,
@@ -54,25 +54,31 @@ function pickStatus({ loading, error, onRetry }: ReturnType<typeof useOpsResourc
 
 type Events = { items: (CollectionEvent & { at: string | null; level: string; event_type: string | null; step_key: string | null })[] };
 type Stall = { stalled: boolean | null };
+async function readRunEvents(path: string, params: Parameters<OpsGet>[1], signal?: AbortSignal) {
+  const { data, meta } = await readOps<Events>(path.slice(1) + query(params ?? {}), signal);
+  const items = data.items.flatMap((row, index): OpsRunEvent[] => row.at && isOpsLogLevel(row.level) ? [{
+    ...row, at: row.at, level: row.level, event: row.event_type ?? row.event_kind ?? "",
+    message: describeCollectionEvent(row) ?? row.message,
+    log_id: `${row.at}:${row.step_key ?? ""}:${index}`,
+  }] : []);
+  return { data: { items }, meta };
+}
+
 export function Run({ id, ...actions }: ActionProps & { id: string }) {
   const links = useOpsLinks();
   const path = `dagster/runs/${encodeURIComponent(id)}`;
   const { data, ...state } = useOpsResource<TransportRun>(path);
   const stall = useOpsResource<Stall>(`${path}/stall`);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [errorsOnly, setErrorsOnly] = useState(false);
-  const [stepKey, setStepKey] = useState<string | null>(null);
-  const [pageSize, setPageSize] = useState(25);
-  const events = useOpsResource<Events>(`${path}/events${query({
-    cursor, step_key: stepKey, errors_only: errorsOnly, page_size: pageSize,
-  })}`);
-  const items = events.data?.items.flatMap((row, index): OpsRunEvent[] => row.at && isOpsLogLevel(row.level) ? [{
-    ...row, at: row.at, level: row.level, event: row.event_type ?? row.event_kind ?? "",
-    message: describeCollectionEvent(row) ?? row.message,
-    log_id: `${row.at}:${row.step_key ?? ""}:${index}`,
-  }] : []) ?? [];
+  const [revoked, setRevoked] = useState(false);
+  const allowed = !!links.request && !revoked && !!data;
+  const { events, denied } = useOpsRunEvents({
+    get: readRunEvents as OpsGet, runId: id, initialPageSize: 25, status: data?.run.status, allowed,
+    errorText: error => error instanceof Error ? error.message : null,
+  });
+  if (denied && !revoked) setRevoked(true);
   const detail = data && runDetail(data);
-  return <RunDetail {...state} {...refreshAfterAction(actions, state.onRetry)} data={detail}
+  return <RunDetail {...state} {...refreshAfterAction(actions, state.onRetry)}
+    data={projectOpsRunDetail(detail ?? undefined, allowed && !denied) ?? null}
     error={data && !detail ? "이 실행 상태의 상세를 표시할 수 없습니다." : state.error}
     links={links}
     stall={{
@@ -81,13 +87,7 @@ export function Run({ id, ...actions }: ActionProps & { id: string }) {
       },
       loading: stall.loading, error: stall.error, onRefresh: stall.onRetry,
     }}
-    events={{
-      ...pickStatus(events), items, nextCursor: events.meta?.page?.next_cursor, hasPrev: cursor !== null,
-      onFirst: () => setCursor(null), onNext: setCursor, errorsOnly,
-      onErrorsOnlyChange: value => { setErrorsOnly(value); setCursor(null); },
-      stepKey, onStepKeyChange: value => { setStepKey(value); setCursor(null); },
-      pageSize, onPageSize: value => { setPageSize(value); setCursor(null); },
-    }} />;
+    events={events} />;
 }
 
 export function Schedules(actions: ActionProps) {

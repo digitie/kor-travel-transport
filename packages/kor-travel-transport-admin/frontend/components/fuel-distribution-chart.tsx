@@ -1,5 +1,6 @@
 "use client";
 
+import { mountChart } from "@kor-travel/ui/chart-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart, LineChart } from "echarts/charts";
 import { GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent } from "echarts/components";
@@ -30,18 +31,18 @@ export default function FuelDistributionChart({ distribution, nationwide, produc
   }, []);
   const option = useMemo(() => palette ? distributionOption({ distribution, nationwide, productLabel, percent, compare, pinnedPrice, palette }) : null,
     [distribution, nationwide, productLabel, percent, compare, pinnedPrice, palette]);
+  const chartRef = useRef<ReturnType<typeof echarts.init> | null>(null);
+  const ready = option !== null;
   useEffect(() => {
-    if (!mount.current || !option) return;
-    const chart = echarts.getInstanceByDom(mount.current) ?? echarts.init(mount.current, null, { renderer: "canvas" });
-    chart.setOption(option, { notMerge: true });
-    const resize = new ResizeObserver(() => chart.resize());
-    resize.observe(mount.current);
-    return () => resize.disconnect();
+    if (!mount.current || !ready) return;
+    return mountChart({
+      mount: mount.current, chartRef,
+      create: node => echarts.getInstanceByDom(node) ?? echarts.init(node, null, { renderer: "canvas" }),
+    });
+  }, [ready]);
+  useEffect(() => {
+    if (option) chartRef.current?.setOption(option, { notMerge: true });
   }, [option]);
-  useEffect(() => {
-    const node = mount.current;
-    return () => { if (node) echarts.getInstanceByDom(node)?.dispose(); };
-  }, []);
   return <div ref={host} className="fuel-distribution-chart">
     <div ref={mount} className="fuel-distribution-canvas" role="img" aria-label={label} data-testid="fuel-distribution-canvas" />
   </div>;

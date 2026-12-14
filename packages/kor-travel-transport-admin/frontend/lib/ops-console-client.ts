@@ -1,4 +1,5 @@
 import {
+  createOpsActionAdapter, isOpsAccessDenied,
   type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsLivePollData, type OpsMeta, type OpsPage,
 } from "@kor-travel/ui/ops";
 import { discardAdminView } from "./admin-logout";
@@ -27,11 +28,12 @@ export async function readOps<T>(path: string, signal?: AbortSignal): Promise<En
   if (!response.ok) {
     const problem = await response.json().catch(() => null) as Problem | null;
     // 관리자 토큰 거부는 코드 없는 404이고, 사라진 호출은 CALL_NOT_FOUND로 구분된다.
-    const denied = response.status === 401 || response.status === 403 ||
-      (response.status === 404 && (!problem?.code || problem.code === "OPS_UNAVAILABLE"));
+    const hidden = response.status === 404 && (!problem?.code || problem.code === "OPS_UNAVAILABLE");
+    const denied = isOpsAccessDenied(response) || hidden;
     if (denied && !signal?.aborted && /^(calls|logs|timeline|live)(?:[/?]|$)/.test(path)) discardAdminView();
     const id = response.headers.get("x-request-id") ?? problem?.request_id;
-    throw new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 ID ${id}` : ""}`);
+    const error = new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 ID ${id}` : ""}`);
+    throw Object.assign(error, { status: hidden ? 403 : response.status });
   }
   return response.json();
 }
@@ -41,29 +43,33 @@ export const pageFrom = <T>({ data, meta }: Envelope<{ items: T[] }>): OpsPage<T
   liveCursor: meta.live_cursor, ledgerId: meta.ledger_id,
 });
 
-async function actionResult(path: string, body?: object, actionId?: string): Promise<OpsActionRunResponse> {
-  const response = await fetch(`/api/ops/${path}`, body === undefined ? { cache: "no-store" } : {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(actionId ? { "idempotency-key": actionId } : {}) },
-    body: JSON.stringify(body),
-  });
-  if (response.ok) {
-    const { data } = await response.json() as Envelope<OpsActionOutcome>;
-    return { ...data, httpStatus: response.status };
-  }
+async function actionRequest(path: string, init: RequestInit) {
+  const response = await fetch("/api/ops" + path, init);
   if (response.status >= 500) throw new Error("동작 결과 확인 불가");
-  const problem = await response.json() as Problem;
-  const code = problem.reason_code ?? problem.code;
-  const result = code === "IDEMPOTENCY_IN_PROGRESS" ? "unknown" : problem.result ?? "rejected";
-  return { result, reason_code: code, httpStatus: response.status };
+  return response;
 }
 
-export const submitOpsAction: OpsActionHandlers["run"] = ({ actionId, target, ...intent }) => {
-  // The catalog key is location-qualified. Transport actions address its single server-configured location.
-  const separator = target.kind === "job" ? target.id.indexOf(":") : -1;
-  const id = separator === -1 ? target.id : target.id.slice(separator + 1);
-  return actionResult("actions", { ...intent, target: { kind: target.kind, id } }, actionId);
+const actions = createOpsActionAdapter({
+  request: actionRequest,
+  createError: (status, code) => Object.assign(new Error("동작 결과 확인 불가"), { status, code }),
+});
+
+function actionFailure(error: unknown): OpsActionRunResponse {
+  if (error instanceof Error && "status" in error && typeof error.status === "number"
+    && error.status >= 400 && error.status < 500) {
+    return { result: "rejected", httpStatus: error.status,
+      reason_code: "code" in error && typeof error.code === "string" ? error.code : null };
+  }
+  throw error;
+}
+
+export const submitOpsAction: OpsActionHandlers["run"] = intent => {
+  // 카탈로그 키에서 단일 서버 위치만 제외한다.
+  const { target } = intent;
+  const id = target.kind === "job" ? target.id.slice(target.id.indexOf(":") + 1) : target.id;
+  return actions.run({ ...intent, target: { kind: target.kind, id } }).catch(actionFailure);
 };
+
 type ActionDetail = (OpsActionOutcome & { observed?: OpsActionOutcome | null; mayBeProcessing?: boolean })
   | { result: "blocked" | "processing" };
 
@@ -92,19 +98,22 @@ export async function readActionDetail(id: string, signal: AbortSignal): Promise
   return { data: { ...data, result: recent.result } };
 }
 
-export const checkOpsAction = (id: string) => actionResult(`actions/${encodeURIComponent(id)}`);
+export const checkOpsAction = (id: string) => actions.checkStatus(id).catch(actionFailure);
 export const recoverOpsAction = (id: string, reason: string, confirm_text?: string) =>
-  actionResult(`actions/${encodeURIComponent(id)}/recover`, { reason, confirm_text });
+  actionRequest("/actions/" + encodeURIComponent(id) + "/recover", {
+    method: "POST", headers: { "content-type": "application/json" }, cache: "no-store",
+    body: JSON.stringify({ reason, confirm_text }),
+  }).then(actions.readResponse).catch(actionFailure);
 
-export async function getOpsTicket() {
-  const response = await fetch("/api/ops/live-ticket", { method: "POST", cache: "no-store" });
-  if (response.status === 401 || response.status === 403) discardAdminView();
-  if (!response.ok) throw new Error("실시간 연결 승인 실패");
+export async function getOpsTicket(signal?: AbortSignal) {
+  const response = await fetch("/api/ops/live-ticket", { method: "POST", cache: "no-store", signal });
+  if (!signal?.aborted && isOpsAccessDenied(response)) discardAdminView();
+  if (!response.ok) throw Object.assign(new Error("실시간 연결 승인 실패"), { status: response.status });
   const { ticket } = await response.json() as { ticket: string };
   return ticket;
 }
 
-export async function pollOps(subs: string) {
-  const { data } = await readOps<OpsLivePollData>(`live/events${query({ subs })}`);
+export async function pollOps(subs: string, signal?: AbortSignal) {
+  const { data } = await readOps<OpsLivePollData>(`live/events${query({ subs })}`, signal);
   return data;
 }

@@ -1,15 +1,11 @@
 "use client";
 // Hallmark · genre: editorial-utilitarian · macrostructure: Rail-Workbench(error page) · design-system: design.md · designed-as-app
 
+import { useErrorRecovery } from "@kor-travel/ui/error-recovery";
 import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useMemo } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  errorRecoveryMessage,
-  errorReloadStorageKey,
-  isLikelyRecoverableNextRuntimeError,
-} from "@/lib/error-recovery";
+import { errorRecovery } from "@/lib/error-recovery";
 import { cn } from "@/lib/utils";
 
 type AppErrorPanelProps = {
@@ -18,61 +14,13 @@ type AppErrorPanelProps = {
   standalone?: boolean;
 };
 
-function goBack() {
-  if (typeof window === "undefined") {
-    return;
-  }
-  if (window.history.length > 1) {
-    window.history.back();
-    return;
-  }
-  window.location.assign("/");
-}
-
 /**
  * 런타임 오류 패널 — 3부(무엇이 · 왜 · 무엇을 할까 — M18) 구조는 그대로, chrome 만 재설계:
  * 그림자 카드 대신 단일 가운데 열 + hairline (design.md §Depth, M8). 상세 정보는 hairline
  * 아래 접힘 영역의 mono 블록 하나(containment 1층).
  */
 export function AppErrorPanel({ error, reset, standalone = false }: AppErrorPanelProps) {
-  const recoverable = useMemo(() => isLikelyRecoverableNextRuntimeError(error), [error]);
-  const details = useMemo(() => errorRecoveryMessage(error), [error]);
-
-  useEffect(() => {
-    if (!recoverable || typeof window === "undefined") {
-      return;
-    }
-
-    // chunk/RSC/network 계열은 같은 pathname에서 1회만 hard reload(무한 reload 방지).
-    // 저장소가 막혀 1회 표시를 남길 수 없으면 무한 reload를 피하려고 자동 새로고침을 하지 않는다.
-    const key = errorReloadStorageKey(window.location.pathname);
-    try {
-      if (window.sessionStorage.getItem(key) === "1") {
-        return;
-      }
-      window.sessionStorage.setItem(key, "1");
-    } catch {
-      return;
-    }
-    window.location.reload();
-  }, [recoverable]);
-
-  const retry = () => {
-    if (typeof window !== "undefined") {
-      try {
-        window.sessionStorage.removeItem(errorReloadStorageKey(window.location.pathname));
-      } catch {
-        // 저장소가 막혀도 다시 시도는 진행한다.
-      }
-    }
-    if (reset) {
-      reset();
-      return;
-    }
-    if (typeof window !== "undefined") {
-      window.location.reload();
-    }
-  };
+  const { recoverable, details, retry, goBack } = useErrorRecovery(error, reset, errorRecovery);
 
   return (
     <section
