@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createLineState } from "@kor-travel/ui/chart-runtime";
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
@@ -11,6 +12,7 @@ const init = vi.hoisted(() => vi.fn(() => {
     convertFromPixel: () => [0, 0], getZr: () => zr,
   };
 }));
+vi.mock("@kor-travel/ui/chart-runtime", { spy: true });
 vi.mock("echarts/core", async importOriginal => {
   const actual = await importOriginal<typeof import("echarts/core")>();
   return { ...actual, init };
@@ -26,10 +28,13 @@ test("StrictMode에서도 선택 callback은 클릭마다 한 번이고 최신 c
   const container = document.createElement("div"), root = createRoot(container), first = vi.fn(), next = vi.fn();
   try {
     await act(async () => root.render(view(first)));
+    expect(createLineState).toHaveBeenCalled();
+    vi.mocked(createLineState).mockClear();
     await act(async () => container.querySelector("button")!.click());
     expect(first.mock.calls).toEqual([["price"]]);
     await act(async () => root.render(view(next)));
     await act(async () => container.querySelector("button")!.click());
+    expect(createLineState).not.toHaveBeenCalled();
     expect(first.mock.calls).toEqual([["price"]]); expect(next.mock.calls).toEqual([[null]]);
   } finally { await act(async () => root.unmount()); }
 });

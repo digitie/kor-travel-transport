@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -164,7 +165,9 @@ it("권한 응답은 새 요청 ID와 별개로 같은 로그인에 같은 불�
   const first = await GET(request, context("capabilities"));
   const second = await GET(request, context("capabilities"));
   const key = first.headers.get("x-ops-session-revision");
-  expect(key).toMatch(/^[0-9a-f]{64}$/);
+  const cookie = request.cookies.get(SESSION_COOKIE)!.value;
+  const expected = createHmac("sha256", "s".repeat(40)).update("transport/ops/session\0").update(cookie).digest("hex");
+  expect(key).toBe(expected);
   expect(second.headers.get("x-ops-session-revision")).toBe(key);
   expect(second.headers.get("x-request-id")).not.toBe(first.headers.get("x-request-id"));
   expect(first.headers.has("set-cookie")).toBe(false);

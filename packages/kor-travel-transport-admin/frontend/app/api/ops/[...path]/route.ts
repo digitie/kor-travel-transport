@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 import { SESSION_COOKIE, sessionSecret } from "@/lib/session";
@@ -95,6 +95,14 @@ async function authorize(request: NextRequest, context: Context, allowed: (name:
 
 type Authorized = Exclude<Awaited<ReturnType<typeof authorize>>, NextResponse>;
 
+async function sessionRevision(cookie: string) {
+  const key = await crypto.subtle.importKey(
+    "raw", Buffer.from(sessionSecret()), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, Buffer.from("transport/ops/session\0" + cookie));
+  return Buffer.from(signature).toString("hex");
+}
+
 async function forward(request: NextRequest, auth: Authorized, init: RequestInit, timeout: number) {
   const { path, query, headers, requestId } = auth;
 
@@ -114,8 +122,7 @@ async function forward(request: NextRequest, auth: Authorized, init: RequestInit
     const responseHeaders = new Headers({ "cache-control": NO_STORE, "content-type": contentType, "x-request-id": requestId });
     // 검증된 로그인 세션의 교체만 구분한다. 쿠키·사용자 이름은 브라우저에 노출하지 않는다.
     if (auth.name === "capabilities" && upstream.ok) {
-      const revision = createHmac("sha256", sessionSecret()).update("transport/ops/session\0")
-        .update(request.cookies.get(SESSION_COOKIE)!.value).digest("hex");
+      const revision = await sessionRevision(request.cookies.get(SESSION_COOKIE)!.value);
       responseHeaders.set("x-ops-session-revision", revision);
     }
     for (const name of ["idempotency-replayed", "retry-after"]) {
