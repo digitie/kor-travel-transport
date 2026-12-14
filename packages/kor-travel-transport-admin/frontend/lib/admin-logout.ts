@@ -1,7 +1,14 @@
 // 로그아웃 알림은 화면 폐기용이다. 권한은 항상 BFF에서 다시 확인한다.
 const channelName = "kor-travel-transport:admin-logout";
 
+const invalidations = new EventTarget();
+
+export function discardAdminView() {
+  invalidations.dispatchEvent(new Event("discard"));
+}
+
 export function notifyAdminLogout() {
+  discardAdminView();
   try {
     const channel = new BroadcastChannel(channelName);
     channel.postMessage("logout");
@@ -16,6 +23,15 @@ export function notifyAdminLogout() {
 }
 
 export function onAdminLogout(discard: () => void) {
+  invalidations.addEventListener("discard", discard);
+  const unsubscribe = onRemoteLogout(discard);
+  return () => {
+    invalidations.removeEventListener("discard", discard);
+    unsubscribe();
+  };
+}
+
+function onRemoteLogout(discard: () => void) {
   try {
     const channel = new BroadcastChannel(channelName);
     channel.onmessage = event => { if (event.data === "logout") discard(); };

@@ -13212,6 +13212,17 @@
             "title": "Errors",
             "type": "integer"
           },
+          "last_call_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Call At"
+          },
           "last_error_at": {
             "anyOf": [
               {
@@ -18973,7 +18984,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 120,
+                  "maxLength": 200,
                   "type": "string"
                 },
                 {
@@ -20659,7 +20670,7 @@
     },
     "/v1/ops/logs/console": {
       "get": {
-        "description": "커서는 최초 조회의 발생 시각 상한과 정렬 경계를 고정한다.\n\n로그와 표본 요청에는 공통 저장 순번이 없어 이미 본 구간에 늦게 저장된 행은\n다음 페이지에 나오지 않으며 이전 페이지의 결과도 달라질 수 있다. 지연 저장분은\n커서 없이 첫 페이지부터 수동으로 새로고침해 확인한다.\n\n검색은 원천·기간·최소 수준에 맞는 최신 후보부터 표시용 가림 후 수행한다.\n한 페이지에서 후보 1만 건을 검사하고도 남으면 LOG_SEARCH_TRUNCATED로 알린다.",
+        "description": "커서는 최초 조회의 발생 시각 상한과 첫 행 및 페이지 경계를 고정한다.\n\n로그와 표본 요청에는 공통 저장 순번이 없어 이미 본 구간에 늦게 저장된 행은\n다음 페이지에 나오지 않으며 이전 페이지의 결과도 달라질 수 있다. 지연 저장분은\n커서 없이 첫 페이지부터 수동으로 새로고침해 확인한다.\n\n검색은 원천·기간·최소 수준에 맞는 최신 후보부터 표시용 가림 후 수행한다.\n한 페이지에서 후보 1만 건을 검사하고도 남으면 LOG_SEARCH_TRUNCATED로 알린다.",
         "operationId": "console_logs_v1_ops_logs_console_get",
         "parameters": [
           {
@@ -20741,7 +20752,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 4096,
+                  "maxLength": 5120,
                   "type": "string"
                 },
                 {

@@ -303,6 +303,8 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         meta["duration_ms"] = int((time.monotonic() - started) * 1000)
         capabilities = [*runtime.capabilities(), *rest_capabilities]
+        if SCOPE_READ not in _principal.scopes:
+            capabilities = [name for name in capabilities if name != "calls"]
         if SCOPE_METRICS not in _principal.scopes or SCOPE_READ not in _principal.scopes:
             capabilities = [name for name in capabilities if name != "resources"]
         topics = runtime.topic_names()

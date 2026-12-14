@@ -29,6 +29,7 @@ export function activeOpsItem(groups: ReturnType<typeof opsMenuGroups>, pathname
 // 본문에서도 링크를 만들기 전에 대상 화면의 권한을 확인한다.
 export function detailLinks(capabilities: readonly string[]) {
   function href(view: string) {
+    if (view === "call" && !capabilities.includes("logs")) return undefined;
     const parent = detailParent.get(view);
     return parent && capabilities.includes(parent) ? (id: string) => opsHref(view, id) : undefined;
   }

@@ -121,6 +121,11 @@ test.each([false, true])("호출 상세의 요청·실행 링크가 대상 권�
     started_at: at, ended_at: at, status: 200, duration_ms: 1, raw_responses: [],
   } }));
   const { container } = render(<OpsConsole view="call" id="c1" liveUrl={null} />);
+  if (!allowed) {
+    await screen.findByText("이 운영 화면을 사용할 수 없습니다.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    return;
+  }
   await screen.findByText("호출 상세");
   for (const view of ["request", "run"]) {
     expect(!!container.querySelector('a[href="/ops?view=' + view + '&id=' + id + '"]')).toBe(allowed);

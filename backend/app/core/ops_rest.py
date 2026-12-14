@@ -51,9 +51,9 @@ from app.core.ops_models import (
     OpsReceipt, OpsRunDetail, OpsRunEvents, OpsRunItem, OpsRuns, OpsSchedule, OpsSchedules,
     OpsStall, OpsStep, OpsTargetCalls, OpsTimeline,
 )
-from app.core.ops_reads import AUDIT, CALLS, FAILURES, LEVELS, REQUESTS, SYSTEM, OpsReads
+from app.core.ops_reads import AUDIT, CALL_TARGET, CALLS, FAILURES, INBOUND, LEVELS, REQUESTS, SYSTEM, OpsReads
 from app.core.ops_resources import ResourceReader
-from app.core.ops_console import redact_call_url, raw_responses_for_call, scrub
+from app.core.ops_console import operation_for, raw_responses_for_call, scrub
 from app.core.ops_collection_diagnostics import event_diagnostics
 from app.services.transport_collection import FUEL_STALE_AFTER, OPINET_SOURCE, fuel_read_model_freshness
 
@@ -84,6 +84,22 @@ class OpsCallsPage(BaseModel):
 
 class OpsCallDetail(OpsCallRecord):
     raw_responses: list[OpsReceipt] = Field(default_factory=list)
+
+
+def _call_record(row: dict[str, Any]) -> dict[str, Any]:
+    operation = row.get("operation")
+    if operation:
+        is_path = operation.startswith("/") and not operation.startswith("//") and "\\" not in operation
+        row["operation"] = operation_for(operation) if is_path else None
+    if not is_valid_request_id(row.get("request_id")):
+        row["request_id"] = None
+    return row
+
+
+def _check_query(request: Request, allowed: set[str]) -> None:
+    params = request.query_params
+    if params.keys() - allowed or len(params.multi_items()) != len(params):
+        raise OpsError(422, "BAD_FILTER")
 
 
 class OpsRoute(APIRoute):
@@ -693,49 +709,66 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
     @router.get("/calls/outbound", response_model=OpsEnvelope[OpsOutboundPage], responses=READ_ERRORS)
     async def outbound(request: Request, _caller: Principal = Depends(principal),
                        hours: Annotated[int, Query(ge=1, le=168)] = 24):
+        _check_query(request, {"hours"})
         window_to = datetime.now(UTC)
         window_from = window_to - timedelta(hours=hours)
         rows = await rest.reads.rows(
-            "SELECT target, count(*) AS calls, count(*) FILTER (WHERE status IS NULL OR status >= 500) AS errors, "
+            f"SELECT {CALL_TARGET} AS target, max(started_at) AS last_call_at, count(*) AS calls, "
+            "count(*) FILTER (WHERE status IS NULL OR status >= 500) AS errors, "
             "count(*) FILTER (WHERE status BETWEEN 400 AND 499) AS client_errors, "
             "percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::bigint AS p95_ms, "
             "max(started_at) FILTER (WHERE status IS NULL OR status >= 500) AS last_error_at "
             "FROM ops_console.ops_call_log WHERE direction = 'outbound' AND started_at >= :start AND started_at < :end "
-            "GROUP BY target ORDER BY calls DESC, target LIMIT 200", {"start": window_from, "end": window_to})
-        items = [OpsTargetCalls(**row, error_rate=row["errors"] / row["calls"]) for row in rows]
-        return envelope(request, OpsOutboundPage(items=items, window_from=window_from, window_to=window_to))
+            "GROUP BY 1 ORDER BY calls DESC, 1 LIMIT 201", {"start": window_from, "end": window_to})
+        items = [OpsTargetCalls(**row, error_rate=row["errors"] / row["calls"]) for row in rows[:200]]
+        truncated = len(rows) > 200
+        source = OpsSourceStatus(name="ops_call_log", checked_at=window_to, status="stale" if truncated else "ok",
+                                 reason="CALL_TARGETS_TRUNCATED" if truncated else None)
+        return envelope(request, OpsOutboundPage(items=items, window_from=window_from, window_to=window_to),
+                        sources=[source])
 
     @router.get("/calls/outbound/list", response_model=OpsEnvelope[OpsCallsPage], responses=READ_ERRORS)
-    async def list_outbound(request: Request, _caller: Principal = Depends(log_principal), cursor: Cursor = None,
-                            page_size: PageSize = 50, target: Annotated[str | None, Query(max_length=120)] = None):
-        predicates = ("direction = 'outbound'",) + (("target = :target",) if target else ())
-        rows, page = await rest.reads.page(CALLS, page_size=page_size, cursor=cursor,
-                                          filters={"view": "outbound", "target": target},
-                                          predicates=predicates, params={"target": target})
-        return envelope(request, OpsCallsPage(items=[
-            OpsCallRecord(**{**row, "url": redact_call_url(row["url"])}) for row in rows
-        ]), page=page)
+    async def list_outbound(request: Request, caller: Principal = Depends(log_principal), cursor: Cursor = None,
+                            page_size: PageSize = 50, target: Annotated[str | None, Query(max_length=200)] = None):
+        _check_query(request, {"cursor", "page_size", "target"})
+        if target is not None and not re.fullmatch(r"[a-zA-Z0-9._:-]+", target):
+            raise OpsError(422, "BAD_FILTER")
+        predicates = ("direction = 'outbound'",) + ((f"{CALL_TARGET} = :target",) if target else ())
+        rows, page = await rest.reads.page(
+            CALLS, page_size=page_size, cursor=cursor, predicates=predicates, params={"target": target},
+            filters={"view": "outbound", "target": target, "actor": caller.sub, "page_size": page_size},
+        )
+        items = [OpsCallRecord(**_call_record(row)) for row in rows]
+        return envelope(request, OpsCallsPage(items=items), page=page,
+                        sources=[OpsSourceStatus(name="ops_call_log", checked_at=datetime.now(UTC), status="ok")])
 
-    @router.get("/calls/inbound", response_model=OpsEnvelope[OpsInboundPage], responses=READ_ERRORS)
-    async def inbound(request: Request, _caller: Principal = Depends(principal), cursor: Cursor = None,
+    @router.get("/calls/inbound", response_model=OpsEnvelope[OpsInboundPage], responses=READ_ERRORS,
+                response_model_exclude_unset=True)
+    async def inbound(request: Request, caller: Principal = Depends(principal), cursor: Cursor = None,
                       page_size: PageSize = 50, request_id: RequestFilter = None):
+        _check_query(request, {"cursor", "page_size", "request_id"})
+        if request_id is not None and not is_valid_request_id(request_id):
+            raise OpsError(422, "BAD_REQUEST_ID")
         predicates = ("request_id = :rid",) if request_id else ()
-        rows, page = await rest.reads.page(REQUESTS, page_size=page_size, cursor=cursor,
-                                          filters={"view": "inbound", "rid": request_id},
-                                          predicates=predicates, params={"rid": request_id})
-        return envelope(request, OpsInboundPage(items=[OpsInbound(**row) for row in rows]), page=page)
+        rows, page = await rest.reads.page(
+            INBOUND, page_size=page_size, cursor=cursor, predicates=predicates, params={"rid": request_id},
+            filters={"view": "inbound", "rid": request_id, "actor": caller.sub, "page_size": page_size},
+        )
+        return envelope(request, OpsInboundPage(items=[OpsInbound(**row) for row in rows]), page=page,
+                        sources=[OpsSourceStatus(name="ops_request_log", checked_at=datetime.now(UTC), status="ok")])
 
     @router.get("/calls/{call_id}", response_model=OpsEnvelope[OpsCallDetail], responses=READ_ERRORS)
     async def call_detail(request: Request, call_id: str, _caller: Principal = Depends(log_principal)):
-        rows = await rest.reads.rows("SELECT * FROM ops_console.ops_call_log WHERE call_id = :id", {"id": call_id})
+        _check_query(request, set())
+        rows = await rest.reads.rows(
+            f"SELECT {CALLS.columns} FROM ops_console.ops_call_log WHERE direction = 'outbound' AND call_id = :id",
+            {"id": call_id},
+        )
         if not rows:
             raise OpsError(404, "CALL_NOT_FOUND")
-        row = rows[0]
-        row["url"] = redact_call_url(row["url"])
+        row = _call_record(rows[0])
         async with AsyncSession(rest.engine) as session:
             receipts = await raw_responses_for_call(session, row)
-        for receipt in receipts:
-            receipt["endpoint"] = redact_call_url(receipt["endpoint"])
         return envelope(request, OpsCallDetail(**row, raw_responses=[OpsReceipt(**receipt) for receipt in receipts]))
 
     @router.get("/logs/console", response_model=OpsEnvelope[ConsoleLogs], responses=READ_ERRORS,
@@ -745,8 +778,9 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                            source: Source = "all",
                            minutes: Annotated[int, Query(json_schema_extra={"enum": list(PERIODS)})] = 60,
                            q: Annotated[str | None, Query(max_length=120)] = None,
-                           min_level: LogLevel | None = None, cursor: Cursor = None, page_size: PageSize = 9):
-        """커서는 최초 조회의 발생 시각 상한과 정렬 경계를 고정한다.
+                           min_level: LogLevel | None = None,
+                           cursor: Annotated[str | None, Query(max_length=5120)] = None, page_size: PageSize = 9):
+        """커서는 최초 조회의 발생 시각 상한과 첫 행 및 페이지 경계를 고정한다.
 
         로그와 표본 요청에는 공통 저장 순번이 없어 이미 본 구간에 늦게 저장된 행은
         다음 페이지에 나오지 않으며 이전 페이지의 결과도 달라질 수 있다. 지연 저장분은
@@ -755,10 +789,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         검색은 원천·기간·최소 수준에 맞는 최신 후보부터 표시용 가림 후 수행한다.
         한 페이지에서 후보 1만 건을 검사하고도 남으면 LOG_SEARCH_TRUNCATED로 알린다.
         """
-        params = request.query_params
-        if (params.keys() - {"source", "minutes", "q", "min_level", "cursor", "page_size"}
-                or len(params.multi_items()) != len(params)):
-            raise OpsError(422, "BAD_FILTER")
+        _check_query(request, {"source", "minutes", "q", "min_level", "cursor", "page_size"})
         data, page, anchor, sources = await stored_logs(
             rest.reads, app=rest.app, actor=caller.sub, source=source, minutes=minutes,
             page_size=page_size, q=q, min_level=min_level, cursor=cursor,
@@ -818,7 +849,8 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                         else f'{row["action"]} {row["target_id"]} {row["result"] or "-"}')
                 items.append(OpsLogRecord(log_id=row[table.key], source=source, app=rest.app, at=row["at"],
                                           level="ERROR" if row.get("status", 0) >= 500 else "INFO", message=scrub(line),
-                                          request_id=row["request_id"], actor=row["actor"],
+                                          request_id=row["request_id"],
+                                          actor=row["actor"] if source == "audit" else None,
                                           detail={"reason": scrub(row["reason"])} if source == "audit" and row["reason"] else {}))
         return envelope(request, OpsLogs(items=items), snapshot=snap, page=page)
 

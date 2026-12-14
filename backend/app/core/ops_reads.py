@@ -26,10 +26,21 @@ class ReadTable:
     search: str
 
 
+# 호출 화면은 저장된 경로 템플릿·분류명만 쓴다. 과거 행에 남은 URL도 제외한다.
+REQUEST_ROUTE = (
+    "CASE WHEN route LIKE '/%' AND route NOT LIKE '//%' AND strpos(route, chr(92)) = 0 "
+    "THEN split_part(split_part(route, '?', 1), '#', 1) ELSE '<unmatched>' END"
+)
+CALL_TARGET = "CASE WHEN target ~ '^[a-zA-Z0-9._:-]{1,200}$' THEN target ELSE 'unknown' END"
+INBOUND = ReadTable(
+    "ops_request_log", "at", "request_log_id",
+    f"request_log_id, request_id, at, method, {REQUEST_ROUTE} AS route, status, duration_ms, error_code",
+    "",
+)
 REQUESTS = ReadTable(
     "ops_request_log", "at", "request_log_id",
-    "request_log_id, request_id, at, method, route, status, duration_ms, actor, bytes_out, error_code",
-    "concat_ws(' ', method, route, error_code)",
+    f"request_log_id, request_id, at, method, {REQUEST_ROUTE} AS route, status",
+    f"concat_ws(' ', method, {REQUEST_ROUTE}, error_code)",
 )
 SYSTEM = ReadTable(
     "ops_log", "at", "log_id", "log_id, at, level, logger, event, message, request_id, run_id, actor, detail",
@@ -47,7 +58,10 @@ FAILURES = ReadTable(
     "signature",
 )
 CALLS = ReadTable(
-    "ops_call_log", "started_at", "call_id", "*", "target",
+    "ops_call_log", "started_at", "call_id",
+    f"call_id, direction, request_id, run_id, step_key, {CALL_TARGET} AS target, operation, method, "
+    "'[REDACTED]' AS url, status, result_code, duration_ms, bytes_in, attempt, error_class, started_at, ended_at",
+    "target",
 )
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
@@ -74,7 +88,7 @@ class OpsReads:
             return None
         try:
             return self.cursor.decode(cursor, kind=kind, fingerprint=fingerprint)
-        except CursorTampered as exc:
+        except (CursorTampered, RecursionError) as exc:
             raise OpsError(422, "CURSOR_TAMPERED") from exc
 
     async def page(self, table: ReadTable, *, page_size: int, cursor: str | None,
