@@ -87,3 +87,14 @@ test("취소된 검색·상세 요청은 서버로 보내지 않는다", async (
   await expect(loadTransportTimeline(id, aborted)).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test("같은 ID를 쓰는 다른 원천은 구분하되 같은 원천의 중복은 거부한다", async () => {
+  const row = { log_id: "same", at: meta.generated_at, level: "INFO", message: "item" };
+  const send = (source: string) => reply({ first_cursor: "first",
+    items: [{ ...row, source: "request" }, { ...row, source }] }, { page: { page_size: 9 } });
+  send("audit");
+  const result = await loadTransportLogs(first, signal);
+  expect(result.data.items.map(item => item.log_id)).toEqual(["request:same", "audit:same"]);
+  send("request");
+  await expect(loadTransportLogs(first, signal)).rejects.toThrow();
+});

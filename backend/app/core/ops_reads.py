@@ -39,8 +39,8 @@ INBOUND = ReadTable(
 )
 REQUESTS = ReadTable(
     "ops_request_log", "at", "request_log_id",
-    "request_log_id, request_id, at, method, route, status, duration_ms, actor, bytes_out, error_code",
-    "concat_ws(' ', method, route, error_code)",
+    f"request_log_id, request_id, at, method, {REQUEST_ROUTE} AS route, status",
+    f"concat_ws(' ', method, {REQUEST_ROUTE}, error_code)",
 )
 SYSTEM = ReadTable(
     "ops_log", "at", "log_id", "log_id, at, level, logger, event, message, request_id, run_id, actor, detail",

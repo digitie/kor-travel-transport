@@ -59,7 +59,7 @@ _TIMELINE = {
         SELECT started_at AS at, 'call' AS kind, call_id AS ref, method || ' ' || {CALL_TARGET} AS summary,
                CASE WHEN status IS NULL OR status >= 500 THEN 'ERROR' ELSE 'INFO' END AS level,
                NULL::text AS method, NULL::text AS route, NULL::int AS status, NULL::int AS duration_ms
-        FROM ops_console.ops_call_log WHERE request_id = :rid""",
+        FROM ops_console.ops_call_log WHERE request_id = :rid AND direction = 'outbound'""",
     "log": """
         SELECT at, 'log' AS kind, log_id AS ref, message AS summary, level,
                NULL::text AS method, NULL::text AS route, NULL::int AS status, NULL::int AS duration_ms

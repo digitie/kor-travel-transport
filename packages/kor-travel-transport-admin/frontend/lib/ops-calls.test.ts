@@ -74,3 +74,18 @@ test("목록 경로와 다른 호출 ID로 상세를 열지 않는다", async ()
   expect(fetch).not.toHaveBeenCalled();
   await expect(loadCall("c_other", signal)).rejects.toThrow();
 });
+
+test("확장 HTTP 메서드도 페이지와 상세에서 보존한다", async () => {
+  const extended = { ...call, method: "M-SEARCH" };
+  reply({ items: [call, { ...extended, call_id: "c_2" }] });
+  expect((await fetchCalls(query, signal)).items.map(row => row.method)).toEqual(["GET", "M-SEARCH"]);
+  reply({ ...extended, raw_responses: [] });
+  expect((await loadCall("c_1", signal)).data.call.method).toBe("M-SEARCH");
+  reply({ items: [{ ...request, route: "/safe", method: "custom2_!+" }] });
+  expect((await fetchInbound(query, signal)).items[0].method).toBe("custom2_!+");
+});
+
+test.each(["", "BAD METHOD", "GET/", "GET\n"])("잘못된 메서드 %j는 거부한다", async method => {
+  reply({ items: [{ ...request, route: "/safe", method }] });
+  await expect(fetchInbound(query, signal)).rejects.toThrow();
+});

@@ -74,7 +74,7 @@ async def test_both_scopes_required_before_reads(api, monkeypatch, scope, status
     caps = (await client.get("/v1/ops/capabilities")).json()["data"]
     assert "logs" not in caps["capabilities"]
     assert caps["topics"] == ["action"]
-    for path in (LOGS, TIMELINE + str(uuid4()), "/v1/ops/logs"):
+    for path in (LOGS, TIMELINE + str(uuid4()), "/v1/ops/logs", "/v1/ops/logs?source=request"):
         assert (await client.get(path)).status_code == status
 
 
@@ -394,9 +394,32 @@ async def test_call_filters_and_revoked_access_before_database_reads(api, monkey
         for path in ("/outbound/list", "/c_example"):
             assert (await client.get(CALLS + path)).status_code == status
     for path in ("/outbound", "/inbound"):
-        assert (await client.get(CALLS + path)).status_code == 404
-    for path in (CALLS + "/outbound", CALLS + "/inbound", LOGS, TIMELINE + str(uuid4())):
-        assert (await client.get(path, headers={"X-Transport-Admin-Token": "revoked"})).status_code == 404
+        denied = await client.get(CALLS + path)
+        assert denied.status_code == 404 and denied.json()["code"] == "OPS_UNAVAILABLE"
+    for path in (CALLS + "/outbound", CALLS + "/inbound", CALLS + "/c_example", LOGS,
+                 "/v1/ops/logs?source=request", TIMELINE + str(uuid4())):
+        revoked = await client.get(path, headers={"X-Transport-Admin-Token": "revoked"})
+        assert revoked.status_code == 404 and "code" not in revoked.json()
+
+
+@needs_pg
+async def test_legacy_request_logs_search_only_public_route(api):
+    client, engine, actor = api
+    rid = str(uuid4())
+    await seed(engine, actor, rid, datetime.now(UTC))
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            UPDATE ops_console.ops_request_log
+            SET actor = 'hidden-actor', route = '/safe?location=hidden-query#hidden-fragment'
+            WHERE request_id = :rid
+        """), {"rid": rid})
+    params = {"source": "request", "request_id": rid}
+    result = await client.get("/v1/ops/logs", params={**params, "q": "/safe"})
+    [row] = result.json()["data"]["items"]
+    assert row["message"] == "GET /safe 503" and not row.get("actor")
+    for term in ("hidden-query", "hidden-fragment", "hidden-actor"):
+        hidden = await client.get("/v1/ops/logs", params={**params, "q": term})
+        assert hidden.json()["data"]["items"] == []
 
 
 @needs_pg
@@ -422,7 +445,12 @@ async def test_call_explorer_projection_sources_and_scoped_cursors(api, monkeypa
     assert result["meta"]["sources"][0]["name"] == "ops_call_log"
     detail = await client.get(CALLS + "/c_0_" + rid)
     assert "hidden-" not in detail.text and detail.json()["data"]["url"] == "[REDACTED]"
-    assert (await client.get(CALLS + "/c_2_" + rid)).status_code == 404
+    missing = await client.get(CALLS + "/c_2_" + rid)
+    assert missing.status_code == 404 and missing.json()["code"] == "CALL_NOT_FOUND"
+    timeline = (await client.get(TIMELINE + rid)).json()["data"]["items"]
+    assert {item["ref"] for item in timeline if item["kind"] == "call"} == {
+        "c_" + rid, "c_0_" + rid, "c_1_" + rid,
+    }
 
     path = CALLS + "/outbound/list"
     params = {"target": target, "page_size": 1}

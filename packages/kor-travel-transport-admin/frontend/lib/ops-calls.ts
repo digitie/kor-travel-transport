@@ -5,7 +5,7 @@ import { pageFrom, query, readOps, type Envelope } from "./ops-console-client";
 
 const instant = z.string().refine(value => toKstDate(value) !== null);
 const count = z.int().nonnegative();
-const method = z.string().regex(/^[A-Z]+$/);
+const method = z.string().regex(/^[!#$%&'*+.^_`|~A-Za-z0-9-]+$/);
 const target = z.string().regex(/^[a-zA-Z0-9._:-]{1,200}$/);
 const path = z.string().transform(value =>
   /^\/(?![\\/])/.test(value) ? redactText(value.split(/[?#]/, 1)[0]) : "—");

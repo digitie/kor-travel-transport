@@ -849,7 +849,8 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                         else f'{row["action"]} {row["target_id"]} {row["result"] or "-"}')
                 items.append(OpsLogRecord(log_id=row[table.key], source=source, app=rest.app, at=row["at"],
                                           level="ERROR" if row.get("status", 0) >= 500 else "INFO", message=scrub(line),
-                                          request_id=row["request_id"], actor=row["actor"],
+                                          request_id=row["request_id"],
+                                          actor=row["actor"] if source == "audit" else None,
                                           detail={"reason": scrub(row["reason"])} if source == "audit" and row["reason"] else {}))
         return envelope(request, OpsLogs(items=items), snapshot=snap, page=page)
 
