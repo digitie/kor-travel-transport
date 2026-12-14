@@ -1257,7 +1257,9 @@ export function EChartsLineChart<TData extends Record<string, unknown>>({
   const mountRef = useRef<HTMLDivElement>(null);
   const echartsRef = useRef<EChartsInstance | null>(null);
 
-  const live = useRef(createLineState<BrushOverlayElements>()).current;
+  const liveRef = useRef<ReturnType<typeof createLineState<BrushOverlayElements>> | null>(null);
+  if (liveRef.current === null) liveRef.current = createLineState<BrushOverlayElements>();
+  const live = liveRef.current;
 
   // Skeleton rows roll lazily on first use — an impure useRef initializer would
   // re-roll Math.random() on every render.

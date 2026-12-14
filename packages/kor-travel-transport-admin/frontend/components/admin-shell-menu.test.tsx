@@ -35,6 +35,8 @@ async function mount() {
 test("닫힌 셸은 운영 콘솔과 기존 경로와 단일 공통 제목을 유지한다", async () => {
   const { nav, dispose } = await mount();
   try {
+    // 운영 개요는 권한 조회가 끝난 뒤에만 메뉴에 추가된다.
+    await waitFor(() => expect(nav().querySelector('a[href="/ops"]')).not.toBeNull());
     expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
     for (const href of ["/parking-lots", "/rail/timetable", "/parking", "/ops"]) expect(nav().querySelector(`a[href="${href}"]`)).not.toBeNull();
     expect([...nav().querySelectorAll('[data-slot="app-menu-group-label"]')].at(1)?.textContent).toBe("앱 확장 칸");
