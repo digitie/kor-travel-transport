@@ -78,7 +78,7 @@ test("목록 경로와 다른 호출 ID로 상세를 열지 않는다", async ()
 test("확장 HTTP 메서드도 페이지와 상세에서 보존한다", async () => {
   const extended = { ...call, method: "M-SEARCH" };
   reply({ items: [call, { ...extended, call_id: "c_2" }] });
-  expect((await fetchCalls(query, signal)).items.map(row => row.method)).toEqual(["GET", "M-SEARCH"]);
+  expect((await fetchCalls({ ...query, filters: { target: null } }, signal)).items.map(row => row.method)).toEqual(["GET", "M-SEARCH"]);
   reply({ ...extended, raw_responses: [] });
   expect((await loadCall("c_1", signal)).data.call.method).toBe("M-SEARCH");
   reply({ items: [{ ...request, route: "/safe", method: "custom2_!+" }] });
