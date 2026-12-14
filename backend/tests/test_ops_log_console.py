@@ -467,7 +467,12 @@ async def test_call_explorer_projection_sources_and_scoped_cursors(api, monkeypa
     assert (await client.get(path, params=params, headers={"X-Transport-Admin-Actor": "other"})).status_code == 422
     monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read"}))
     assert (await client.get(path, params=params)).status_code == 403
+    denied = await client.get(CALLS + "/inbound", params={"request_id": rid})
+    assert denied.status_code == 403 and denied.json()["code"] == "LOG_SCOPE_REQUIRED"
+
+    monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read", "ops:logs"}))
     inbound = await client.get(CALLS + "/inbound", params={"request_id": rid})
+    assert inbound.status_code == 200
     assert "hidden-" not in inbound.text
     [record] = inbound.json()["data"]["items"]
     assert record["route"] == "/safe" and not {"actor", "client", "bytes_out"} & record.keys()
