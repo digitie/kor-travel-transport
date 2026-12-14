@@ -1,12 +1,18 @@
-# Common 1.0.0 운영 콘솔
+# Common 정본 산출물 채택
+
+## 현재 후보 — Common 1.0.0 운영 콘솔
+
+- [프런트 패키지 제작 실행 49301033805](https://github.com/digitie/kor-travel-common/actions/runs/49301033805)의 소스와 백엔드 Python 의존성은 `c0001652f24c51ab06c81183c116f28db0c7470e`에 고정했다.
+- [카탈로그와 CI 정책](https://github.com/digitie/kor-travel-common/commit/2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746)은 `2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746`에 고정했다.
+- `common-artifacts.json`의 후보는 `ops-console-ui-1.0.0-main-c0001652f24c`이다. UI 패키지를 교체했고 토큰과 토스트는 이전 후보와 파일 내용이 같다. 세 패키지의 설치 경로와 버전, 잠금 파일 및 실물의 SHA-512 무결성 값을 대조했다.
+
+공개 주차 웹은 관리자 운영 콘솔의 실시간 채널을 사용하지 않는다.
+
+## 이전 판 — Common 1.0.0 운영 콘솔
 
 - [프런트 패키지 세 개의 main 제작본](https://github.com/digitie/kor-travel-common/actions/runs/49276334371)은 `63d28add0daaac53ea8d0a176ea3b08c068536ea`에서 생성했다.
 - [무결성 기록](https://github.com/digitie/kor-travel-common/blob/be929120f1453d571458eaab53e4732bb3f9305c/docs/evidence/releases/ops-console-ui-1.0.0-catalog.md)과 CI 정책 고정 커밋은 `be929120f1453d571458eaab53e4732bb3f9305c`이다.
 - Python 소스는 `459a50724984e2c7e5df5d9cabded11d997f8abd`이다. 별도 CI checkout의 고정값과 세 패키지의 원장·잠금·실물을 확인했다.
-
-## 이전 판
-
-# Common 정본 산출물 채택
 
 ## 2026-12-14 — UI 0.2.25·tokens 0.1.26·toast 0.1.25
 
