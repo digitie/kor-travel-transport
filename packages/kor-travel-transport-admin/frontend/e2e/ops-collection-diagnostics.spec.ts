@@ -58,8 +58,24 @@ test("320px에서 전체 운영 메뉴의 확장 링크를 키보드로 전환�
   await expect(nav.getByRole("link", { name: "로그·요청 타임라인" })).toHaveAttribute("href", "/ops?view=logs");
 });
 
+test("로그 권한이 없으면 수집 실패 진단을 노출하거나 요청하지 않는다", async ({ page }) => {
+  await fixtures(page, ["dagster"]);
+  const events: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(`${base}/runs/`) && path.endsWith("/events")) events.push(path);
+  });
+  await page.goto("/collections");
+  await expect(page.getByText("실패", { exact: true })).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "주요 메뉴" });
+  await expect(nav.getByRole("link", { name: "로그·요청 타임라인" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "실패 원인·진단 보기" })).toHaveCount(0);
+  await expect(page.getByLabel("선택한 수집 실패 상세")).toHaveCount(0);
+  expect(events).toEqual([]);
+});
+
 test("home and collection use the Ops BFF; failure details load only on selection", async ({ page }) => {
-  await fixtures(page);
+  await fixtures(page, ["dagster", "logs"]);
   const requested: string[] = [];
   // 개발 모드의 StrictMode가 취소한 첫 요청은 완료된 조회에 포함하지 않는다.
   const completed: string[] = [];
@@ -80,7 +96,7 @@ test("home and collection use the Ops BFF; failure details load only on selectio
   await page.goto("/collections");
   const nav = page.getByRole("navigation", { name: "주요 메뉴" });
   await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", "/ops/x/collections");
-  await expect(nav.getByRole("link", { name: "로그·요청 타임라인" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "로그·요청 타임라인" })).toHaveAttribute("href", "/ops?view=logs");
   await expect(page.getByText("일부 자료 미완료", { exact: true })).toBeVisible();
   await expect(page.getByText("원천 필드 채움률 저하", { exact: true })).toBeVisible();
   expect(requested).not.toContain(`${base}/runs/${runId}/events`);
@@ -89,6 +105,7 @@ test("home and collection use the Ops BFF; failure details load only on selectio
   await expect(selected).toContainText("ALL_SOURCES_FAILED");
   await expect(selected).toContainText("실패한 호출 수: 3");
   await expect(selected).not.toContainText("fixture-hidden-canary");
+  expect(requested.filter(path => path.endsWith("/events"))).toEqual([`${base}/runs/${runId}/events`]);
   expect(completed.filter(path => path === `${base}/diagnostics`)).toHaveLength(2);
   expect(requested.some(path => path.startsWith("/api/dagster/"))).toBe(false);
 });

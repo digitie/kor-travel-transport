@@ -37,16 +37,18 @@ function useAccess(scope: string | null, consoleView: boolean) {
     // 콘솔 안에서는 OpsSessionBoundary가 재검증한다. 홈·수집 상태의 진단과 메뉴도 복귀 시 갱신한다.
     if (!scope || (consoleView && !denied)) return;
     const resume = () => { if (document.visibilityState === "visible") onRetry(); };
+    // 첫 pageshow는 이미 진행한 권한 조회와 겹친다. 뒤로 가기 캐시에서 복원될 때만 다시 확인한다.
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) resume(); };
     const hide = () => setDenied(true);
     const visibility = () => document.visibilityState === "visible" ? resume() : hide();
     window.addEventListener("focus", resume);
     window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", resume);
+    window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       window.removeEventListener("focus", resume);
       window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [scope, consoleView, denied, onRetry]);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { opsLiveTransport, useOpsLive, type OpsLiveResume } from "@kor-travel/ui/ops";
+import { createOpsRefreshQueue, opsLiveTransport, useOpsLive, type OpsLiveResume } from "@kor-travel/ui/ops";
 
 import { discardAdminView } from "@/lib/admin-logout";
 import { getOpsTicket, pollOps, readOps, type Envelope } from "@/lib/ops-console-client";
@@ -45,51 +45,32 @@ export function useFailureResource<T>(path: string, { liveUrl, liveEnabled, veri
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    let timer: number | undefined;
-    let reading = false;
-    let queued = false;
     let resume: OpsLiveResume | undefined;
-
-    function schedule(next?: OpsLiveResume, poll = false) {
-      if (poll && reading) return;
-      if (next) resume = next;
-      if (reading) queued = true;
-      else timer ??= window.setTimeout(load, BURST_MS);
-    }
-
-    function settle(outcome: { value: Envelope<T> } | { error: string }) {
-      reading = false;
+    const queue = createOpsRefreshQueue(async () => {
+      const snapshotResume = resume;
+      const value = await readOps<T>(path, signal);
       if (signal.aborted) return;
-      if (queued) {
-        schedule();
-        return;
-      }
-      setResult({ path, generation, ...outcome });
-      if (resume && "value" in outcome) {
-        const { live_cursor: cursor, ledger_id: ledger } = outcome.value.meta;
+      setResult({ path, generation, value });
+      // 새 reset은 다음 조회가 응답할 때까지 기다린다.
+      if (snapshotResume && snapshotResume === resume) {
+        const { live_cursor: cursor, ledger_id: ledger } = value.meta;
         if (cursor && ledger) {
-          resume(cursor, ledger);
+          snapshotResume(cursor, ledger);
           resume = undefined;
         }
       }
-    }
-
-    function load() {
-      timer = undefined;
-      reading = true;
-      queued = false;
-      readOps<T>(path, signal).then(
-        value => settle({ value }),
-        (error: unknown) => settle({ error: error instanceof Error ? error.message : String(error) }),
-      );
-    }
-
-    refresh.current = schedule;
-    load();
+    }, BURST_MS, (error) => {
+      if (!signal.aborted) setResult({ path, generation, error: error instanceof Error ? error.message : String(error) });
+    });
+    refresh.current = (next, poll) => {
+      if (next) resume = next;
+      queue.schedule(false, poll);
+    };
+    queue.schedule(true);
     return () => {
       controller.abort();
       pending.current?.abort();
-      window.clearTimeout(timer);
+      queue.dispose();
       refresh.current = () => {};
     };
   }, [path, generation]);

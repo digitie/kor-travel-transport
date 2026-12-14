@@ -1,3 +1,4 @@
+import { expectCallTimeline, expectInboundCall } from "@kor-travel/ui/ops-browser-test";
 import { expect, test, type Page } from "@playwright/test";
 import { LOOPBACK_HOSTS, shared } from "../playwright.shared";
 
@@ -81,21 +82,16 @@ for (const width of [320, 390, 414, 768, 1100, 1440]) {
     await explorer.getByRole("button", { name: "대상 필터 해제" }).click();
     await expect.poll(() => reads.at(-1)?.searchParams.has("target")).toBe(false);
     await explorer.getByRole("tab", { name: "인바운드 요청" }).click();
-    const request = explorer.getByRole("link", { name: id });
-    await expect(request).toHaveAttribute("href", "/ops?view=request&id=" + id);
-    await expect(explorer.getByRole("table", { name: "인바운드 요청" })).not.toContainText("hidden-");
+    const href = "/ops?view=request&id=" + id;
+    const request = await expectInboundCall(page, {
+      requestId: id, href, expected: "r_1", forbidden: /hidden-|bytes_out/,
+    });
     await fits(page);
-    await explorer.getByRole("button", { name: "요청 " + id + " JSON 보기" }).click();
-    await expect(dialog).toContainText("r_1");
-    await expect(dialog).not.toContainText(/hidden-|bytes_out/);
-    await fits(page);
-    await page.keyboard.press("Escape");
     await explorer.getByRole("button", { name: "다음", exact: true }).click();
     await expect(explorer.getByRole("link", { name: trace })).toBeVisible();
     expect(Object.fromEntries(reads.at(-1)!.searchParams)).toEqual({ page_size: "50", cursor: "next+/=" });
     await explorer.getByRole("button", { name: "처음" }).click();
-    await request.click();
-    await expect(page.getByText("요청 추적 결과")).toBeVisible();
+    await expectCallTimeline(page, request, href, "요청 추적 결과");
   });
 }
 
@@ -119,12 +115,13 @@ test("로그 권한 없이 개별 호출과 상세·요청 추적을 열 수 없
   await page.goto("/ops?view=calls");
   await expect(page.getByText(target)).toBeVisible();
   await expect(page.getByRole("tab", { name: "아웃바운드 호출" })).toHaveCount(0);
-  await page.getByRole("tab", { name: "인바운드 요청" }).click();
-  await expect(page.getByText(id)).toBeVisible();
+  // 요청 목록도 서버에서 로그 권한을 검사한다. 집계만 허용된 세션은 목록을 요청하지 않는다.
+  await expect(page.getByRole("tab", { name: "인바운드 요청" })).toHaveCount(0);
+  await expect(page.getByText(id)).toHaveCount(0);
   await expect(page.getByRole("link", { name: id })).toHaveCount(0);
   await page.goto("/ops?view=call&id=c_1");
   await expect(page.getByText("이 운영 화면을 사용할 수 없습니다.")).toBeVisible();
-  expect([...new Set(reads.map(url => url.pathname))]).toEqual(["/api/ops/calls/outbound", "/api/ops/calls/inbound"]);
+  expect(reads.map(url => url.pathname)).toEqual(["/api/ops/calls/outbound"]);
 });
 
 test("첫 조회 실패는 빈 상태와 구별하고 재시도한다", async ({ page }) => {

@@ -15,6 +15,7 @@ import {
 import {
   DEFAULT_ECHARTS_RENDERER,
   buildChartCss,
+  chartRenderers,
   getColorsCount,
   resolveColors,
   withAlpha,
@@ -57,7 +58,7 @@ export type {
 // A pie has no coordinate system, so there is no GridComponent and no axes; the
 // tooltip is item-triggered. Never register GraphicComponent: the loading shimmer
 // and selection dim are per-sector itemStyle updates, not graphic overlays.
-echarts.use([PieChart, TooltipComponent]);
+echarts.use([...chartRenderers, PieChart, TooltipComponent]);
 
 type EChartsInstance = ReturnType<typeof echarts.init>;
 

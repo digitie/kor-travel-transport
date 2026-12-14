@@ -5,6 +5,7 @@ import { mountChart } from "@kor-travel/ui/chart-runtime";
 import {
   DEFAULT_ECHARTS_RENDERER,
   buildChartCss,
+  chartRenderers,
   getColorsCount,
   resolveColors,
   withAlpha,
@@ -54,7 +55,7 @@ export type { ChartConfig, EChartsRenderer, TooltipPosition, TooltipRoundness, T
 // series so they can carry a gap, rounded corners, and a per-cell color from
 // the config ramp — none of which the built-in heatmap series can do on its
 // own. The tooltip is the one extra component.
-echarts.use([CustomChart, CalendarComponent, TooltipComponent]);
+echarts.use([...chartRenderers, CustomChart, CalendarComponent, TooltipComponent]);
 
 type EChartsInstance = ReturnType<typeof echarts.init>;
 

@@ -10,7 +10,9 @@ export {
   type AtLeastOneThemeColor, type ChartConfig, type EChartsRenderer, type ResolvedColors, type ThemeKey,
 } from "@kor-travel/ui/chart-runtime";
 
-echarts.use([CanvasRenderer, SVGRenderer]);
+// Each lazy chart registers its renderers with its series. A re-export alone
+// can be tree-shaken from the parking-ui bundle before the first chart mounts.
+export const chartRenderers = [CanvasRenderer, SVGRenderer];
 
 export function seriesPaint(slots: string[]): string | echarts.graphic.LinearGradient {
   if (slots.length <= 1) return slots[0] ?? "rgba(120, 120, 120, 1)";

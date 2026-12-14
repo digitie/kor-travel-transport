@@ -2,6 +2,7 @@ import * as echarts from "echarts/core";
 import { PieChart } from "echarts/charts";
 import { CalendarComponent, TooltipComponent } from "echarts/components";
 import userEvent from "@testing-library/user-event";
+import { chartRenderers } from "@/components/evilcharts/ui/echarts-chart";
 import { ParkingPatternCellDetails } from "@/components/parking-pattern-heatmap";
 import { render, screen } from "@testing-library/react";
 import { ParkingPie } from "@/components/parking-pie";
@@ -54,7 +55,7 @@ test("행렬은 null을 빈칸으로 보존하고 0과 소수점 평균·최저�
 
 
 test("실제 ECharts SVG 엔진이 동심원과 시간대 행렬 옵션을 렌더링한다", () => {
-  echarts.use([PieChart, CalendarComponent, TooltipComponent]);
+  echarts.use([...chartRenderers, PieChart, CalendarComponent, TooltipComponent]);
   render(<ParkingPie lots={[lot(1), lot(2)]} />);
   const pie = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 320, height: 240 });
   try {

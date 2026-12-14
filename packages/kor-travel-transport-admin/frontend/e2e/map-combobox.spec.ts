@@ -180,7 +180,10 @@ for (const width of [320, 375, 768, 1440]) {
     // 결과가 있을 때도 빈 live region이 열린 목록 안에 있어야 이후 바뀐 글을 읽는다.
     await source.fill("second");
     await expect(page.getByRole("option", { name: "second-source", exact: true })).toBeVisible();
-    const empty = page.locator('[data-slot="combobox-content"] [data-slot="combobox-empty"]');
+    // 닫히는 유종 팝업도 애니메이션 동안 DOM에 남는다. 출처 입력과 연결된 열린 목록만 검사한다.
+    const popup = page.locator('[data-slot="combobox-content"][data-state="open"]');
+    await expect(popup.getByRole("listbox")).toHaveAttribute("id", (await source.getAttribute("aria-controls"))!);
+    const empty = popup.locator('[data-slot="combobox-empty"]');
     await expect(empty).toHaveAttribute("aria-live", "polite");
     await expect(empty).toHaveText("");
     await source.fill("없는 출처");

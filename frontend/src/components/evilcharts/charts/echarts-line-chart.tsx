@@ -8,6 +8,7 @@ import {
 import {
   DEFAULT_ECHARTS_RENDERER,
   buildChartCss,
+  chartRenderers,
   flattenColor,
   getColorsCount,
   seriesPaint,
@@ -82,7 +83,7 @@ export type {
 // `DataZoomComponent` bundles both the slider (brush footer) and inside (wheel/drag)
 // zoom. The brush's frame/handles/labels are raw zrender elements, not the
 // graphic component — see syncBrushOverlay. No GraphicComponent is registered.
-echarts.use([LineChart, GridComponent, TooltipComponent, DataZoomComponent]);
+echarts.use([...chartRenderers, LineChart, GridComponent, TooltipComponent, DataZoomComponent]);
 
 type EChartsInstance = ReturnType<typeof echarts.init>;
 

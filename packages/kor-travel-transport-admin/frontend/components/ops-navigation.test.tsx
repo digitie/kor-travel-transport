@@ -88,6 +88,22 @@ test.each(["collections", "address-refresh"] as const)("%s 확장에서도 콘�
   expect(nav().queryByRole("link", { name: "로그·요청 타임라인" })).toBeNull();
 });
 
+test("주차장 첫 pageshow는 권한 조회를 중복하지 않고 캐시 복원 시에는 다시 확인한다", async () => {
+  route.path = "/parking";
+  const calls = advertise("logs");
+  calls.mockResolvedValueOnce(Response.json({ data: { capabilities: ["overview"] } }));
+  render(<AdminShell>주차장</AdminShell>);
+  await nav().findByRole("link", { name: "로그·요청 타임라인" });
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })); });
+  expect(calls).toHaveBeenCalledTimes(1);
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+  expect(nav().queryByRole("link", { name: "로그·요청 타임라인" })).toBeNull();
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  await nav().findByRole("link", { name: "운영 개요" });
+  expect(nav().queryByRole("link", { name: "로그·요청 타임라인" })).toBeNull();
+  expect(calls).toHaveBeenCalledTimes(2);
+});
+
 test.each(["다시 시도", "경로 이동"])("첫 권한 조회 실패 후 %s 시 메뉴를 복구하고 다음 경로에서 권한 회수를 반영한다", async method => {
   route.path = "/";
   const calls = vi.fn()
