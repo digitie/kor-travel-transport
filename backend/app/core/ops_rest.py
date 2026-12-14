@@ -746,6 +746,15 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                            minutes: Annotated[int, Query(json_schema_extra={"enum": list(PERIODS)})] = 60,
                            q: Annotated[str | None, Query(max_length=120)] = None,
                            min_level: LogLevel | None = None, cursor: Cursor = None, page_size: PageSize = 9):
+        """커서는 최초 조회의 발생 시각 상한과 정렬 경계를 고정한다.
+
+        로그와 표본 요청에는 공통 저장 순번이 없어 이미 본 구간에 늦게 저장된 행은
+        다음 페이지에 나오지 않으며 이전 페이지의 결과도 달라질 수 있다. 지연 저장분은
+        커서 없이 첫 페이지부터 수동으로 새로고침해 확인한다.
+
+        검색은 원천·기간·최소 수준에 맞는 최신 후보부터 표시용 가림 후 수행한다.
+        한 페이지에서 후보 1만 건을 검사하고도 남으면 LOG_SEARCH_TRUNCATED로 알린다.
+        """
         params = request.query_params
         if (params.keys() - {"source", "minutes", "q", "min_level", "cursor", "page_size"}
                 or len(params.multi_items()) != len(params)):

@@ -22,11 +22,12 @@ from app.core.ops_reads import LEVELS, OpsReads
 Source = Literal["all", "system", "run", "request", "audit"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 PERIODS = (15, 60, 1440)
-_KIND = "transport.stored.logs.v1"
+_KIND = "transport.stored.logs.v2"
 _ORDER = "at DESC, source DESC, log_id DESC"
 _AFTER = "(at, source, log_id) < (:after_at, :after_source, :after_id)"
 _SEARCH_FIELDS = ("message", "logger", "event", "request_id", "run_id")
 _SEARCH_LIMIT = 10_000
+_SEARCH_BATCH = 250
 _READ_SECONDS = 25
 _DB_ERRORS = (SQLAlchemyError, asyncpg.PostgresError, OSError)
 
@@ -122,14 +123,17 @@ async def stored_logs(
     if minutes not in PERIODS or not 1 <= page_size <= 200 or "\x00" in (q or ""):
         raise OpsError(422, "BAD_FILTER")
     term = (q or "").strip()
+    needle = term.casefold()
     fp = query_fingerprint(_ORDER, {
         "app": app, "actor": actor, "source": source, "minutes": minutes,
         "page_size": page_size, "q": term, "min_level": min_level,
     })
+    # ops_log·ops_request_log에는 저장 순번이 없다. 발생 시각 상한을 고정하며
+    # 이미 통과한 구간에 늦게 저장된 행은 첫 페이지를 새로 조회해야 보인다.
     anchor = datetime.now(UTC)
     conditions = ["level = ANY(CAST(:levels AS text[]))"]
     params: dict[str, Any] = {
-        "actor": actor, "levels": list(LEVELS[LEVELS.index(min_level or "DEBUG"):]), "take": page_size + 1,
+        "actor": actor, "levels": list(LEVELS[LEVELS.index(min_level or "DEBUG"):]),
     }
     if cursor is not None:
         try:
@@ -149,11 +153,6 @@ async def stored_logs(
         except (ValueError, TypeError, OverflowError, RecursionError) as exc:
             raise OpsError(422, "CURSOR_TAMPERED") from exc
     params.update(start_at=anchor - timedelta(minutes=minutes), anchor=anchor)
-    if term:
-        fields = ", ".join(_SEARCH_FIELDS)
-        conditions.append(f"strpos(lower(concat_ws(' ', {fields})), lower(:term)) > 0")
-        params["term"] = term
-
     branches = {}
     if source in ("all", "system", "run"):
         branches["log"] = _LOG
@@ -164,43 +163,43 @@ async def stored_logs(
     if source != "all":
         conditions.append("source = :wanted")
         params["wanted"] = source
-    # DB에서 검색·수준·커서를 원천별 LIMIT보다 먼저 적용한다. 저장 후 강화된
-    # 가림 규칙에 걸린 값만 일치한다면 응답·다음 페이지 유무로 그 존재를 알리지 않는다.
+    # 검색어를 SQL에 넘기지 않는다. 원문 일치 수가 검사 한도·커서·상태로 드러나지 않도록
+    # 권한·원천·수준·시간으로 고정한 후보만 읽고, 표시용 가림을 마친 다음 검색한다.
     items = []
     scanned = 0
     deadline = asyncio.get_running_loop().time() + _READ_SECONDS
     while True:
+        batch = min(_SEARCH_BATCH, _SEARCH_LIMIT - scanned) if needle else page_size
+        # 검색 시 다음 후보가 실제로 있을 때만 검사 한도 도달을 알린다.
+        params["take"] = batch + 1
         where = " AND ".join(conditions)
         rows, sources = await _combined(
             reads, {k: f"SELECT * FROM ({sql}) AS records WHERE {where}" for k, sql in branches.items()},
             _ORDER, params, app, deadline,
         )
-        for row in rows:
+        candidates = rows[:batch] if needle else rows
+        for row in candidates:
             for field in ("message", "logger", "event", "run_id"):
                 if row[field] is not None:
                     row[field] = _display(row[field])
             if not is_valid_request_id(row["request_id"]):
                 row["request_id"] = None
-            if term:
-                visible = " ".join(row[k] for k in _SEARCH_FIELDS if row[k] is not None)
-                if term.casefold() not in visible.casefold():
-                    continue
+            if needle and not any(needle in row[k].casefold() for k in _SEARCH_FIELDS if row[k]):
+                continue
             items.append(OpsLogRecord(app=app, **row))
             if len(items) > page_size:
                 break
-        if len(items) > page_size or len(rows) < params["take"] or any(s.status != "ok" for s in sources):
+        if not needle or len(items) > page_size or len(rows) <= batch or any(s.status != "ok" for s in sources):
             break
-        # 가려진 검색 일치 행 때문에 페이지가 덜 찬 경우에만 검사 범위를 늘린다.
-        scanned += len(rows)
+        scanned += batch
         if scanned >= _SEARCH_LIMIT:
             sources[0] = OpsSourceStatus(name=app, checked_at=datetime.now(UTC), status="stale",
                                          reason="LOG_SEARCH_TRUNCATED")
             break
-        last = rows[-1]
+        last = rows[batch - 1]
         if _AFTER not in conditions:
             conditions.append(_AFTER)
-        params.update(after_at=last["at"], after_source=last["source"], after_id=last["log_id"],
-                      take=min(200, _SEARCH_LIMIT - scanned))
+        params.update(after_at=last["at"], after_source=last["source"], after_id=last["log_id"])
     first = [anchor.isoformat()]
     first_cursor = reads.cursor.encode(kind=_KIND, fingerprint=fp, key=first)
     next_cursor = None

@@ -268,7 +268,8 @@ async def test_timeline_200_and_201(api):
 
 
 @needs_pg
-async def test_masked_search_does_not_displace_displayed_hits(api):
+async def test_masked_search_does_not_displace_displayed_hits(api, monkeypatch):
+    monkeypatch.setattr("app.core.ops_log_console._SEARCH_BATCH", 2)
     client, engine, _ = api
     needle = uuid4().hex
     at = datetime.now(UTC) - timedelta(seconds=3)
@@ -302,3 +303,56 @@ async def test_search_limit_is_partial_not_an_exact_count(api, monkeypatch):
     assert not result["data"]["items"]
     assert result["meta"]["sources"][0]["reason"] == "LOG_SEARCH_TRUNCATED"
     assert result["meta"]["page"] == {"page_size": 1}
+
+
+@needs_pg
+async def test_hidden_match_counts_do_not_change_page_or_source_status(api, monkeypatch):
+    client, engine, _ = api
+    monkeypatch.setattr("app.core.ops_log_console._SEARCH_LIMIT", 8)
+    marker = uuid4().hex
+    at = datetime.now(UTC) - timedelta(seconds=1)
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            INSERT INTO ops_console.ops_log (log_id, at, level, logger, message, run_id)
+            VALUES (:id, :at, 'CRITICAL', 'probe', :message, 'job')
+        """), [
+            {"id": marker + str(i), "at": at, "message": "Bearer " + marker + ".nine"
+             + (".eight" if i < 8 else "") + (".seven" if i < 7 else "")}
+            for i in range(9)
+        ])
+    for suffix in (".none", ".seven", ".eight", ".nine"):
+        result = (await client.get(LOGS, params={
+            "source": "run", "min_level": "CRITICAL", "q": suffix, "page_size": 1,
+        })).json()
+        assert result["data"]["items"] == []
+        assert result["meta"]["page"] == {"page_size": 1}
+        assert [(s["status"], s.get("reason")) for s in result["meta"]["sources"]] == [
+            ("stale", "LOG_SEARCH_TRUNCATED")
+        ]
+
+
+@needs_pg
+async def test_late_arrival_requires_refresh_from_first_page(api):
+    client, engine, _ = api
+    rid = str(uuid4())
+    at = datetime.now(UTC) - timedelta(minutes=1)
+
+    async def insert(offset):
+        async with engine.begin() as conn:
+            await conn.execute(text("""
+                INSERT INTO ops_console.ops_log (log_id, at, level, logger, message, request_id)
+                VALUES (:id, :at, 'INFO', 'probe', 'message', :rid)
+            """), {"id": f"{rid}-{offset}", "at": at + timedelta(seconds=offset), "rid": rid})
+
+    async def page(**kwargs):
+        return (await client.get(LOGS, params={"page_size": 1, "q": rid, **kwargs})).json()
+
+    await insert(1)
+    await insert(2)
+    first = await page()
+    assert first["data"]["items"][0]["log_id"] == f"{rid}-2"
+    await insert(3)  # 더 최근에 발생했지만 첫 페이지를 보낸 뒤 저장됐다.
+    second = await page(cursor=first["meta"]["page"]["next_cursor"])
+    assert second["meta"]["generated_at"] == first["meta"]["generated_at"]
+    assert second["data"]["items"][0]["log_id"] == f"{rid}-1"
+    assert (await page())["data"]["items"][0]["log_id"] == f"{rid}-3"
