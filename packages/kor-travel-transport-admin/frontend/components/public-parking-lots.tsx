@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { FieldGroup } from "@/components/ui/field";
+import { FormField } from "@/components/ui/form-field-shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dateTime, hasCoordinates, TransportError, transportGet } from "@/lib/journey";
 import { parkingNumber, parkingPagePath, publicParkingPlace, type PublicParkingItem, type PublicParkingPage } from "@/lib/public-parking";
@@ -46,9 +46,10 @@ export function PublicParkingLots() {
 }
 
 function PublicParkingSearch({ state, viewport = false }: { state: ParkingState; viewport?: boolean }) {
-  const { inputId, register, handleSubmit, errors, search, loading, reset } = state;
+  const { register, handleSubmit, errors, search, loading, reset } = state;
   return <form onSubmit={handleSubmit(search)} aria-label="일반 주차장 검색"><FieldGroup className="public-parking-search">
-    <Field><FieldLabel htmlFor={inputId}>주차장 이름·주소</FieldLabel><Input id={inputId} type="search" maxLength={100} {...register("query")} aria-invalid={Boolean(errors.query)} aria-describedby={errors.query ? inputId + "-error" : undefined} placeholder="예: 수지구, 중앙공영주차장" />{errors.query ? <p id={inputId + "-error"} role="alert">{errors.query.message}</p> : null}</Field>
+    <FormField label="주차장 이름·주소" type="search" maxLength={100} {...register("query")}
+      error={errors.query?.message} reserveMessage={false} placeholder="예: 수지구, 중앙공영주차장" />
     <Button type="submit">검색</Button>{viewport ? null : <Button type="button" variant="outline" disabled={loading} onClick={reset}>첫 페이지 새로고침</Button>}
   </FieldGroup></form>;
 }
@@ -93,7 +94,6 @@ function PublicParkingList({ state }: { state: ParkingState }) {
 }
 
 function usePublicParkingLots() {
-  const inputId = useId();
   const { register, handleSubmit, formState: { errors } } = useForm<ParkingSearch>({ resolver: zodResolver(parkingSearchSchema), defaultValues: { query: "" } });
   const [request, setRequest] = useState({ query: "", cursor: "", revision: 0 });
   const key = JSON.stringify(request);
@@ -134,5 +134,5 @@ function usePublicParkingLots() {
     setRequest(value => ({ query: query.trim(), cursor: "", revision: value.revision + 1 }));
   };
   const inspect = (item: PublicParkingItem) => { setSelected(item); setFocusRevision(value => value + 1); };
-  return { inputId, register, handleSubmit, errors, request, data, error, loading, items, places, reset, search, inspect, selected, setSelected, view, setView, focusRevision, setFocusRevision, setRequest };
+  return { register, handleSubmit, errors, request, data, error, loading, items, places, reset, search, inspect, selected, setSelected, view, setView, focusRevision, setFocusRevision, setRequest };
 }

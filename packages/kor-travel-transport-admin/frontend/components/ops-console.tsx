@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
-  createOpsActionStateStore, OPS_NAV_ITEMS, opsNavLabel, OpsScreenFallback, OpsSessionBoundary, ResourceBoard,
+  createOpsActionStateStore, OPS_NAV_ITEMS, opsNavLabel, OpsScreenFallback, OpsSessionBoundary, OpsResourceScreen,
   type OpsActionHandlers, type OpsCapabilities, type OpsResources,
 } from "@kor-travel/ui/ops";
 
@@ -17,7 +17,6 @@ import { ActionRecovery } from "./ops-console-recovery";
 import { Catalog, Datasets, Failure, Failures, Job, Run, Schedules, type ActionProps } from "./ops-console-pipeline";
 import { detailLinks, detailParent, OpsLinks } from "./ops-menu";
 import { useOpsCapabilities } from "./ops-navigation";
-import { useOpsResource } from "./ops-console-resource";
 import { Button } from "./ui/button";
 
 function resolveScreen(view: string, id: string, capabilities: readonly string[]) {
@@ -47,7 +46,7 @@ export function OpsConsole({ view, id, liveUrl }: { view: string; id: string; li
   const advertised = capabilities.data?.capabilities ?? [];
   const { available, title } = resolveScreen(view, id, advertised);
   const props = { actions, actionStore };
-  const protectedView = ["logs", "request", "calls", "call"].includes(view);
+  const protectedView = ["logs", "request", "calls", "call", "resources"].includes(view);
   const access = capabilities.data;
   const refreshAccess = capabilities.onRetry;
   const verify = useMemo(() => explorerVerifier(access, refreshAccess), [access, refreshAccess]);
@@ -96,15 +95,16 @@ function explorerVerifier(access: OpsCapabilities | null, refreshAccess: () => v
 }
 
 function Resources() {
-  const snapshot = useOpsResource<OpsResources>("resources");
-  return <>
-    {snapshot.data && !snapshot.error && <div className="flex justify-end">
-      <Button type="button" variant="outline" size="sm" loading={snapshot.loading} onClick={snapshot.onRetry}>
+  return <OpsResourceScreen
+    loadResources={signal => readOps<OpsResources>("resources", signal)}
+    intervalMs={false}
+    errorMessage={error => error instanceof Error && "status" in error ? error.message : null}
+    renderRefresh={(refresh, loading) => <div className="flex justify-end">
+      <Button type="button" variant="outline" size="sm" loading={loading} onClick={refresh}>
         자원 새로고침
       </Button>
     </div>}
-    <ResourceBoard {...snapshot} />
-  </>;
+  />;
 }
 
 function ConsolePanel({ view, id, available, advertised, actionProps, liveUrl, topics }: {

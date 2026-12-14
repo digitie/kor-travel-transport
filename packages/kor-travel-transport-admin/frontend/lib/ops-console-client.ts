@@ -28,9 +28,9 @@ export async function readOps<T>(path: string, signal?: AbortSignal): Promise<En
   if (!response.ok) {
     const problem = await response.json().catch(() => null) as Problem | null;
     // 관리자 토큰 거부는 코드 없는 404이고, 사라진 호출은 CALL_NOT_FOUND로 구분된다.
-    const hidden = response.status === 404 && (!problem?.code || problem.code === "OPS_UNAVAILABLE");
+    const hidden = response.status === 404 && (path === "resources" || !problem?.code || problem.code === "OPS_UNAVAILABLE");
     const denied = isOpsAccessDenied(response) || hidden;
-    if (denied && !signal?.aborted && /^(calls|logs|timeline|live)(?:[/?]|$)/.test(path)) discardAdminView();
+    if (denied && !signal?.aborted && /^(calls|logs|timeline|live|resources)(?:[/?]|$)/.test(path)) discardAdminView();
     const id = response.headers.get("x-request-id") ?? problem?.request_id;
     const error = new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 ID ${id}` : ""}`);
     throw Object.assign(error, { status: hidden ? 403 : response.status });
