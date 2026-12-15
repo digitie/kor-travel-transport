@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, test } from "@playwright/test";
 
 for (const width of [320, 375, 768, 1440]) {
@@ -15,7 +16,7 @@ for (const width of [320, 375, 768, 1440]) {
     await password.fill("invalid-test-only");
     await password.press("Enter");
     const error = page.locator("[data-slot=login-error]");
-    await expect(error).toHaveText("아이디와 비밀번호를 확인하고 다시 시도해 주세요.");
+    await expect(error).toHaveText("아이디 또는 비밀번호가 올바르지 않습니다.");
     await expect(password).toHaveAttribute("aria-describedby", (await error.getAttribute("id"))!);
     await expect(password).toHaveValue("");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

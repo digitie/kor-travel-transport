@@ -1,4 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { expect, test, type Page } from "@playwright/test";
+import type { Map as MapLibreMap } from "maplibre-gl";
 
 const station = {provider_id:"역/1 &?=",station_name:"시험역",station_code:null,address:"시험시 역길 1",phone:"+82 (2) 123-4567",longitude:127.1,latitude:37.3};
 const at = "2026-11-12T00:00:00Z";
@@ -43,12 +46,45 @@ for(const width of [375,1440]) test("실제 VWorld Marker 집계 갱신은 같�
  const canvas=page.locator(".maplibregl-map"),marker=page.locator(".map-cluster");
  await expect(canvas).toBeVisible();
  await expect(page.locator(".kt-map-coordinates")).toContainText("center");
- await expect(marker).toHaveAttribute("aria-label","2개 장소 요약 묶음 확대");
+ await expect(marker).toHaveAttribute("aria-label","2곳 묶음 — 눌러 확대");
+ const bubble=marker.locator('[data-feature-count="2"]');
+ await expect(bubble).toHaveText("2곳");
+ await expect(bubble).toHaveCSS("width","44px");
+ await expect(bubble).toHaveCSS("height","44px");
  await marker.evaluate(element=>{(window as Window & {transportClusterBefore?:Element}).transportClusterBefore=element;});await marker.focus();await expect(marker).toBeFocused();
  count=3;
  // 공개된 확대 조작으로 마커 초점을 옮기지 않고 새 집계 응답을 받는다.
  await page.locator(".maplibregl-ctrl-zoom-in").evaluate(element=>(element as HTMLButtonElement).click());
- await expect(marker).toHaveAttribute("aria-label","3개 장소 요약 묶음 확대");
+ await expect(marker).toHaveAttribute("aria-label","3곳 묶음 — 눌러 확대");
  expect(await marker.evaluate(element=>element===(window as Window & {transportClusterBefore?:Element}).transportClusterBefore)).toBe(true);
  await expect(marker).toBeFocused();
+});
+
+test("실제 VWorld 묶음을 키보드로 확대하면 분리된 뒤에도 지도 캔버스에 초점이 남는다", async ({ page }) => {
+  test.skip(process.env.E2E_MAP_SDK !== "true", "격리 키와 PNG 타일로 실제 SDK를 실행하는 gate");
+  await page.setViewportSize({ width: 375, height: 900 });
+  await isolatedSession(page);
+  await localTiles(page);
+  // 줌 7에서는 22px, 줌 9에서는 87px 떨어져 있어 44px 반경의 합침이 풀린다.
+  const clusters = [127.74, 127.86].map((longitude, i) => ({
+    longitude, latitude: 36.2, count: i + 2, kind_counts: { fuel_station: i + 2 },
+  }));
+  await page.route("**/api/transport/**", route => route.fulfill({
+    json: { items: [], total: 5, truncated: false, clustered: true, clusters },
+  }));
+  await page.goto("/fuel");
+  const merged = page.getByRole("button", { name: "5곳 묶음 — 눌러 확대", exact: true });
+  await expect(merged).toBeVisible();
+  await merged.focus();
+  await expect(merged).toBeFocused();
+  const refreshed = page.waitForResponse(response => new URL(response.url()).searchParams.get("zoom") === "9");
+  await page.keyboard.press("Enter");
+  await refreshed;
+  await expect.poll(() => page.locator(".maplibregl-map").evaluate(element => {
+    const map = (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap;
+    return map.isMoving() ? null : map.getZoom();
+  })).toBeCloseTo(9, 2);
+  await expect(merged).toHaveCount(0);
+  for (const count of [2, 3]) await expect(page.getByRole("button", { name: `${count}곳 묶음 — 눌러 확대` })).toBeVisible();
+  await expect(page.locator("canvas.maplibregl-canvas")).toBeFocused();
 });

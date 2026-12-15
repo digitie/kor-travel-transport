@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { describe, expect, it } from "vitest";
-import { abbreviateClusterCount, clusterBubbleSize, PLACE_MARKER_STYLE, placeMarkerColor, placeMarkerStyle, priceMarkerLabel, priceSpeech } from "./place-marker-style";
+import { PLACE_MARKER_STYLE, placeMarkerColor, placeMarkerStyle, priceMarkerLabel, priceSpeech } from "./place-marker-style";
 import { getMakiGlyph, PALETTE } from "./vendor/map-marker-react";
 
 const observed = "2026-10-08T00:00:00Z";
@@ -41,9 +43,3 @@ describe("가격 라벨", () => {
   });
   it("화면 낭독기에는 유종 이름과 단위를 준다", () => expect(priceSpeech(prices, ["B027", "B034"])).toBe("휘발유 1,650원, 고급유 1,900원"));
 });
-
-describe("클러스터", () => {
-  it.each([[1, 36], [99, 36], [100, 46], [999, 46], [1000, 58]])("%s건은 %spx", (count, size) => expect(clusterBubbleSize(count)).toBe(size));
-  it.each([[999, "999"], [1234, "1.2k"], [12_345, "12k"]])("%s건 축약은 %s", (count, label) => expect(abbreviateClusterCount(count)).toBe(label));
-});
-

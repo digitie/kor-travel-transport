@@ -1,27 +1,47 @@
 // @vitest-environment jsdom
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ClusterLayerProps, ClusterPointFeature } from "vworld-map-web";
 import type { Place } from "@/lib/journey";
 import { publicFuelGet } from "@/lib/public-fuel";
 
 const toastCalls = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastCalls }));
 
-const mapState = vi.hoisted(() => ({ longitude: 128.53, latitude: 37.6, zoom: 12.5, unavailable: false }));
+const mapState = vi.hoisted(() => ({ longitude: 128.53, latitude: 37.6, zoom: 12.5, unavailable: false, useIndex: false }));
 vi.mock("maplibre-gl", () => ({ setWorkerUrl: vi.fn() }));
 vi.mock("vworld-map-web", async () => {
   const React = await import("react");
+  const { default: Supercluster } = await import("supercluster");
   return {
     VWorldMapView: ({ children, onLoad, onMoveEnd, center, zoom, fallback }: { children: React.ReactNode; onLoad: (map: unknown) => void; onMoveEnd: (event: unknown) => void; center: number[]; zoom: number; fallback?: (info: unknown) => React.ReactNode }) => {
       const map = React.useMemo(() => ({ getBounds: () => ({ getWest: () => 124, getSouth: () => 32, getEast: () => 132, getNorth: () => 39 }), getZoom: () => mapState.zoom, getCenter: () => ({ lng: mapState.longitude, lat: mapState.latitude }) }), []);
       const unavailable = mapState.unavailable && fallback;
       React.useEffect(() => { if (!unavailable) onLoad(map); }, [map, onLoad, unavailable]);
       if (unavailable) return <>{fallback({ reason: "missing-api-key" })}</>;
-      return <div data-testid="fixture-map" data-center={center.join(",")} data-zoom={zoom}><button onClick={() => onMoveEnd({ target: map })}>지도 이동 모의</button>{children}</div>;
+      return <div data-testid="fixture-map" data-center={center.join(",")} data-zoom={zoom}>{mapState.useIndex && <canvas className="maplibregl-canvas" tabIndex={0} />}<button onClick={() => onMoveEnd({ target: map })}>지도 이동 모의</button>{children}</div>;
     },
-    ClusterLayer: ({ points, renderMarker }: { points: { id: string }[]; renderMarker: (point: unknown) => React.ReactNode }) => <>{points.map((point) => <React.Fragment key={point.id}>{renderMarker(point)}</React.Fragment>)}</>,
+    ClusterLayer: ({ points, radius, maxZoom, renderMarker, renderCluster }: ClusterLayerProps) => {
+      if (!mapState.useIndex) return <>{points.map(point =>
+        <React.Fragment key={point.id}>{renderMarker(point)}</React.Fragment>)}</>;
+      const index = new Supercluster({ radius, maxZoom });
+      index.load(points.map(point => ({
+        type: "Feature", geometry: { type: "Point", coordinates: point.lngLat }, properties: point,
+      })));
+      const features = index.getClusters([124, 32, 132, 39], Math.round(mapState.zoom));
+      return <>{features.map(feature => {
+        const props = feature.properties;
+        if (props.cluster) return <React.Fragment key={props.cluster_id}>
+          {renderCluster?.(feature as ClusterPointFeature, props.point_count, index)}
+        </React.Fragment>;
+        const point = points.find(item => item.id === props.id)!;
+        return <React.Fragment key={point.id}>{renderMarker(point)}</React.Fragment>;
+      })}</>;
+    },
   };
 });
 const basemapHealth = vi.hoisted(() => ({ value: {} as { basemapFailed?: boolean } }));
@@ -152,7 +172,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
   vi.stubGlobal("fetch", vi.fn());
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-  Object.assign(mapState, { longitude: 128.53, latitude: 37.6, zoom: 12.5 });
+  Object.assign(mapState, { longitude: 128.53, latitude: 37.6, zoom: 12.5, useIndex: false });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -411,39 +431,108 @@ test("품질인증·전산보고는 마커 아이콘과 접근 이름에 함께 
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
 
+test("서버 셀 12개는 셀 수 대신 전체 주유소 수를 표시하고 묶음이 풀리는 수준까지 확대한다", async () => {
+  Object.assign(mapState, { zoom: 7, useIndex: true });
+  const clusters = Array.from({ length: 12 }, (_, i) => ({
+    longitude: 127 + i * 0.00001, latitude: 37, count: 1000 + i, kind_counts: { fuel_station: 1000 + i },
+  }));
+  vi.mocked(fetch).mockImplementation(async () => Response.json({ items: [], total: 12066, clustered: true, clusters }));
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TransportMap mode="fuel" />));
+    expect(host.querySelectorAll(".map-cluster")).toHaveLength(1);
+    const bubble = host.querySelector<HTMLButtonElement>(".map-cluster")!;
+    expect(bubble.getAttribute("aria-label")).toBe("12066곳 묶음 — 눌러 확대");
+    expect(host.querySelector(".transport-map-marker")).toBeNull();
+    bubble.focus();
+    await act(async () => bubble.click());
+    expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
+    const target = JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!);
+    expect(target.zoom).toBe(14);
+    expect(target.center[0]).toBeCloseTo(127, 3);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("도로 돌발은 건수로 묶고 화면의 소수점 줌에서 두 단계 확대한다", async () => {
+  Object.assign(mapState, { zoom: 7.25, useIndex: true });
+  const places = [127, 127.2].map((longitude, id): Place => ({
+    ...station, id, kind: "highway_incident", name: `돌발 ${id}`, longitude, line_names: [],
+  }));
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TransportMap places={places} />));
+    const bubble = host.querySelector<HTMLButtonElement>(".map-cluster")!;
+    expect(bubble.getAttribute("aria-label")).toBe("2건 묶음 — 눌러 확대");
+    bubble.focus();
+    await act(async () => bubble.click());
+    expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
+    const target = JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!);
+    expect(target.zoom).toBe(9.25);
+    mapState.zoom = target.zoom;
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "지도 이동 모의")!.click());
+    expect(bubble.isConnected).toBe(false);
+    expect(host.querySelectorAll(".transport-map-marker.highway_incident")).toHaveLength(2);
+    expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("밀집한 주유소도 줌 15에서 가격표를 펼치고 동일 좌표는 선택 목록으로 남긴다", async () => {
+  Object.assign(mapState, { zoom: 15, useIndex: true });
+  const places = Array.from({ length: 24 }, (_, id): Place => ({
+    ...station, id, kind: "fuel_station", name: `주유소 ${id}`, brand_code: "SOL",
+    longitude: 127 + Math.max(0, id - 1) * 0.0001, line_names: [],
+    prices: [{ product_code: "B027", price: 1650, observed_at: station.updated_at }],
+  }));
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TransportMap mode="fuel" places={places} />));
+    expect(host.querySelector(".map-cluster")?.getAttribute("aria-label")).toBe("2곳 묶음 — 겹친 장소 선택");
+    const labels = [...host.querySelectorAll(".map-marker-price")];
+    expect(labels).toHaveLength(22);
+    expect(labels.every(label => label.textContent === "휘 1,650")).toBe(true);
+    expect(host.querySelectorAll(".fuel-brand-marker img")).toHaveLength(22);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 test("집계만 바뀐 같은 좌표 묶음은 DOM과 키보드 초점을 유지한다", async () => {
  let count=2;
- Object.assign(mapState,{zoom:7});
+ Object.assign(mapState,{zoom:7,useIndex:true});
  vi.mocked(fetch).mockImplementation(async()=>new Response(JSON.stringify({items:[],total:count,clustered:true,clusters:[{longitude:127,latitude:37,count,kind_counts:{fuel_station:count}}]})));
  const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
  try{
   await act(async()=>root.render(<TransportMap mode="fuel"/>));
   const cluster=()=>host.querySelector<HTMLButtonElement>(".map-cluster")!;
-  expect(cluster()?.getAttribute("aria-label")).toBe("2개 장소 요약 묶음 확대");
+  expect(cluster()?.getAttribute("aria-label")).toBe("2곳 묶음 — 눌러 확대");
+  cluster().focus();
+  await act(async()=>cluster().click());
+  expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
+  expect(JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!).zoom).toBe(9);
   const original=cluster();original.focus();expect(document.activeElement).toBe(original);
   count=3;Object.assign(mapState,{zoom:8});
   await act(async()=>[...host.querySelectorAll("button")].find(button=>button.textContent==="지도 이동 모의")!.click());
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,450));});
-  expect(cluster()?.getAttribute("aria-label")).toBe("3개 장소 요약 묶음 확대");
+  expect(cluster()?.getAttribute("aria-label")).toBe("3곳 묶음 — 눌러 확대");
   expect(cluster()).toBe(original);expect(document.activeElement).toBe(original);
  }finally{await act(async()=>root.unmount());host.remove();}
 });
 
 
-test("서로 가까운 두 묶음도 집계와 순서가 바뀔 때 각 DOM과 초점을 보존한다", async () => {
+test("줌 7에서 분리된 두 서버 묶음은 색인 재구성 후에도 좌표별 DOM과 초점을 보존한다", async () => {
  let updated=false;
- Object.assign(mapState,{zoom:7});
+ Object.assign(mapState,{zoom:7,useIndex:true});
  vi.mocked(fetch).mockImplementation(async()=>{
-  const first={longitude:126.9999999,latitude:37,count:updated?3:2,kind_counts:{fuel_station:updated?3:2}};
-  const second={longitude:127.0000001,latitude:37,count:5,kind_counts:{fuel_station:5}};
+  const first={longitude:127.5,latitude:37,count:updated?3:2,kind_counts:{fuel_station:updated?3:2}};
+  const second={longitude:128.1,latitude:37,count:5,kind_counts:{fuel_station:5}};
   return new Response(JSON.stringify({items:[],total:updated?8:7,clustered:true,clusters:updated?[second,first]:[first,second]}));
  });
  const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
- const cluster=(count:number)=>host.querySelector<HTMLButtonElement>(`.map-cluster[aria-label="${count}개 장소 요약 묶음 확대"]`)!;
+ const cluster=(count:number)=>host.querySelector<HTMLButtonElement>(`.map-cluster[aria-label="${count}곳 묶음 — 눌러 확대"]`)!;
  try{
   await act(async()=>root.render(<TransportMap mode="fuel"/>));
   const first=cluster(2),second=cluster(5);
-  expect(first).not.toBeNull();expect(second).not.toBeNull();first.focus();
+  expect(first.dataset.interactionId).toBe("server-cluster:127.5,37");
+  expect(second.dataset.interactionId).toBe("server-cluster:128.1,37");
+  first.focus();
   expect(document.activeElement).toBe(first);
   updated=true;Object.assign(mapState,{zoom:8});
   await act(async()=>[...host.querySelectorAll("button")].find(button=>button.textContent==="지도 이동 모의")!.click());

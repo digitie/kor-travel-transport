@@ -1,8 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
-import { AdminShell as CommonAdminShell } from "@kor-travel/ui/admin-shell";
+import { AdminBrandLink, AdminLogoutButton, AdminShell as CommonAdminShell } from "@kor-travel/ui/admin-shell";
 import { AppMenu } from "@kor-travel/ui/app-menu";
-import { LogOutIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useLayoutEffect, useState, type ReactNode } from "react";
@@ -11,7 +12,6 @@ import { NAV_GROUPS, getActiveAdminItem, getAdminPageHeading } from "@/component
 import { activeOpsItem, opsQuery } from "./ops-menu";
 import { AdminMenuLink, OpsMenuProvider, useOpsGroups } from "./ops-navigation";
 import { notifyAdminLogout } from "@/lib/admin-logout";
-import { cn } from "@/lib/utils";
 
 export { PageHeader } from "@/components/page-header";
 export type { PageHeaderProps, AdminBreadcrumb } from "@/components/page-header";
@@ -71,39 +71,19 @@ export function AdminShell({ children }: { children: ReactNode }) {
         mainClassName="px-6 py-6"
         menu={<AdminMenu pathname={pathname} view={view} />}
         brand={({ collapsed }) => (
-          // 앱 설명 문구(옛 "kor-travel-transport admin" 워드마크)는 두지 않는다. 영역 이름만 둔다.
-          <Link
-            href="/"
-            aria-label="교통 홈"
-            className="flex min-w-0 items-baseline rounded-control text-text-primary no-underline hover:no-underline"
-          >
-            <span className="truncate text-md font-semibold tracking-tight">{collapsed ? "교" : "교통"}</span>
-          </Link>
+          <AdminBrandLink collapsed={collapsed} href="/" brand="교통" compact="교" ariaLabel="교통 홈" title="교통 홈"
+            linkComponent={Link} className="text-text-primary" />
         )}
-        railFooter={({ collapsed }) => <ButtonLogout collapsed={collapsed} />}
+        railFooter={({ collapsed }) => (
+          // 스크립트 없이도 POST/303으로 로그아웃한다. 제출 시 기존 세션 알림을 유지한다.
+          <form action="/api/auth/logout" method="post" onSubmit={notifyAdminLogout}>
+            <AdminLogoutButton type="submit" collapsed={collapsed}
+              className="text-text-secondary hover:bg-surface-subtle hover:text-text-primary" />
+          </form>
+        )}
       >
         {children}
       </CommonAdminShell>
     </OpsMenuProvider>
-  );
-}
-
-function ButtonLogout({ collapsed = false }: { collapsed?: boolean }) {
-  // 스크립트가 없어도 POST/303으로 로그아웃한다.
-  return (
-    <form action="/api/auth/logout" method="post" onSubmit={notifyAdminLogout}>
-      <button
-        aria-label={collapsed ? "로그아웃" : undefined}
-        className={cn(
-          "relative flex h-control-sm pointer-coarse:h-11 w-full items-center gap-2.5 rounded-control px-3 text-xs font-medium whitespace-nowrap text-text-secondary hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
-          collapsed && "justify-center gap-0 px-0",
-        )}
-        title={collapsed ? "로그아웃" : undefined}
-        type="submit"
-      >
-        <LogOutIcon aria-hidden="true" className="size-4 shrink-0 text-icon-default" />
-        <span className={cn(collapsed && "sr-only")}>로그아웃</span>
-      </button>
-    </form>
   );
 }

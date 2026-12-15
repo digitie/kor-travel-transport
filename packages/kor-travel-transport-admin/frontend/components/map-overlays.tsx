@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
 // 교통 지도가 `digitie/maplibre-vworld-react`(`vworld-map-web`, vendor tarball)의 지도 위에 얹는 부품.
 // 지도 엔진·VWorld 타일 protocol·타일 대체 이미지·초기화 실패 대체는 라이브러리가 맡는다
 // (`VWorldMapView`의 `unsupportedTileFallback`·`fallback`). 여기에는 라이브러리 API로 표현하지 못하는
 // 교통 지도 고유의 겉모양과 접근성만 둔다.
-// - 마커 겉모양: Map 공용 `@kor-travel-map/map-marker-react`(vendored)의 24px maki 배지와 Map 묶음 원.
+// - 마커 겉모양: Map 공용 `@kor-travel-map/map-marker-react`(vendored)의 maki 배지와 Common 규격의 묶음 원.
 //   라이브러리 `Marker`의 children으로 그린다.
 // - `aria-pressed`·포인터 통과: 라이브러리 `Marker`에 prop이 없어 마커 요소에 직접 단다.
 // - 카메라 요청: 라이브러리 `cameraTarget`은 값으로 비교해 같은 장소를 다시 눌러도 움직이지 않는다.
@@ -21,7 +23,7 @@ import {
 } from "vworld-map-web";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
-import { abbreviateClusterCount, clusterBubbleSize } from "@/lib/place-marker-style";
+import { MAP_MARKERS, clusterBubbleFontSize, clusterBubbleText } from "@kor-travel/ui/map-markers";
 
 import { redactVWorldText } from "@/lib/vworld-presentation";
 
@@ -82,13 +84,16 @@ export function MapMarkerButton({ lngLat, ariaLabel, interactionId, className, t
   </Marker>;
 }
 
-/** Map 공용 마커 배지(24px 원 + maki 글리프). `createMarkerElement`가 만든 요소를 그대로 붙인다. */
-export function MarkerBadge({ markerIcon, markerColor, selected = false }: { markerIcon: string; markerColor: string | null; selected?: boolean }) {
+/** Map 공용 마커 배지. `createMarkerElement`가 만든 요소를 그대로 붙인다. */
+export function MarkerBadge({ markerIcon, markerColor, incident, selected = false }: { markerIcon: string; markerColor: string | null; incident: boolean; selected?: boolean }) {
   const hostRef = useRef<HTMLSpanElement | null>(null);
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (host === null) return;
-    const element = createMarkerElement({ markerIcon, markerColor, size: 24 });
+    const size = incident ? MAP_MARKERS.transportSize : MAP_MARKERS.placeSize;
+    const element = createMarkerElement({ markerIcon, markerColor, size });
+    // 원본 팩토리의 글리프는 텍스트이므로 지름과 별도로 크기를 맞춘다.
+    element.style.fontSize = `${incident ? MAP_MARKERS.transportIconSize : MAP_MARKERS.placeIconSize}px`;
     // 접근 이름은 바깥 마커 버튼이 갖는다. 배지는 장식이다.
     element.removeAttribute("role");
     element.setAttribute("aria-hidden", "true");
@@ -96,15 +101,18 @@ export function MarkerBadge({ markerIcon, markerColor, selected = false }: { mar
     if (selected) { element.style.outline = SELECTED_OUTLINE; element.style.outlineOffset = "2px"; }
     host.replaceChildren(element);
     return () => element.remove();
-  }, [markerIcon, markerColor, selected]);
+  }, [markerIcon, markerColor, incident, selected]);
   return <span ref={hostRef} className="contents" />;
 }
 
-/** Map `createClusterElement`와 같은 묶음 원(brand 배경·card 테두리·elevated 그림자). */
-export function ClusterBubble({ count, label }: { count: number; label?: string }) {
-  const size = clusterBubbleSize(count);
-  const style: CSSProperties = { width: size, height: size, fontSize: count < 1000 ? 12 : 11 };
-  return <span className="flex items-center justify-center rounded-full border-2 border-card bg-brand leading-none font-semibold text-brand-foreground shadow-elevated select-none" style={style} aria-hidden="true">{label ?? abbreviateClusterCount(count)}</span>;
+/** 묶음은 원 안에서만 축약하고, 접근 이름과 실제 건수는 생략하지 않는다. */
+export function ClusterBubble({ count, unit }: { count: number; unit: string }) {
+  const text = clusterBubbleText(count, unit);
+  const style: CSSProperties = {
+    width: MAP_MARKERS.clusterSize, height: MAP_MARKERS.clusterSize, fontSize: clusterBubbleFontSize(text),
+  };
+  return <span data-feature-count={count} className="flex items-center justify-center rounded-full bg-brand leading-none font-bold tracking-tight whitespace-nowrap text-brand-foreground shadow-elevated ring-2 ring-card select-none"
+    style={style} aria-hidden="true">{text}</span>;
 }
 
 /**

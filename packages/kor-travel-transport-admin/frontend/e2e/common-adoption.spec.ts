@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, test } from "@playwright/test";
 
 for (const width of [320, 375, 768, 1440]) test(`공통 RHF 로그인·실패 재시도·폰트 ${width}px`, async ({ page }) => {
@@ -14,11 +15,11 @@ for (const width of [320, 375, 768, 1440]) test(`공통 RHF 로그인·실패 �
   });
   await password.fill("isolated-invalid-input");
   await password.press("Enter");
-  await expect(form.getByRole("alert")).toContainText("아이디와 비밀번호");
+  await expect(form.getByRole("alert")).toHaveText("아이디 또는 비밀번호가 올바르지 않습니다.");
   await expect(password).toHaveValue("");
   await password.fill("isolated-retry");
   await password.press("Enter");
-  await expect(form.getByRole("alert")).toContainText("로그인 시도가 너무 많습니다");
+  await expect(form.getByRole("alert")).toHaveText("로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.");
   await expect(password).toHaveValue("");
   expect(attempts).toBe(2);
   await expect(page.getByText("서버 원문을 표시하면 안 됩니다.")).toHaveCount(0);

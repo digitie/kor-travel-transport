@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { expect, test, type Page } from "@playwright/test";
 import { MAP_FALLBACK_IMAGE } from "../lib/map-fallback";
 
@@ -194,10 +196,10 @@ for (const tiles of ["즉시 실패", "지연 실패", "지연 성공"]) test(`�
   await page.locator("canvas.maplibregl-canvas").scrollIntoViewIfNeeded();
   // 카메라 이동으로 초기화 결함을 가리지 않는다. 최초 지도에서도 묶음이 보여야 한다.
   // 교통 지도(/map)는 주유소를 그리지 않는다(유가 지도 /fuel 전용). 같은 좌표의 항구·공항·철도역 3곳이 묶인다.
-  await expect(page.getByRole("button", { name: "3개 위치 묶음 펼치기", exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "3곳 묶음 — 겹친 장소 선택", exact: true })).toBeVisible({ timeout: 15_000 });
   // 실제 타일 호출 없이도 카메라 이동으로 지도 viewport 계산을 완료한다.
   await selectPlace(page, "rail_station:3");
-  const clusterButton = page.getByRole("button", { name: /^\d+개 위치 묶음 펼치기$/ });
+  const clusterButton = page.getByRole("button", { name: /^\d+곳 묶음 — 겹친 장소 선택$/ });
   await clusterButton.click();
   expect(tileRequests).toBeGreaterThan(0);
   expect(decodeErrors).toEqual([]);
