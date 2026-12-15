@@ -228,10 +228,11 @@ async def test_run_id_and_event_origin_must_still_match_after_lookup() -> None:
     for _ in range(3):
         assert await dagster.events(run_id, None, 2) is None
     assert await dagster.events(run_id, None, 2) == connection
-    connection["events"].append({**good, "runId": fake.outside})
-    dagster.execute = AsyncMock(side_effect=[{"runOrError": node}, page(node)])
-    with pytest.raises(DagsterUnavailable, match="RUN_EVENTS_UNAVAILABLE"):
-        await dagster.events(run_id, None, 2)
+    for invalid in ({**good, "runId": fake.outside}, {k: v for k, v in good.items() if k != "runId"}):
+        connection["events"] = [good, invalid]
+        dagster.execute = AsyncMock(side_effect=[{"runOrError": node}, page(node)])
+        with pytest.raises(DagsterUnavailable, match="RUN_EVENTS_UNAVAILABLE"):
+            await dagster.events(run_id, None, 2)
 
 
 @needs_pg

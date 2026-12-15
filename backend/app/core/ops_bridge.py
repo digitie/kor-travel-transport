@@ -45,7 +45,7 @@ from kortravelcommon.dagster_monitoring import (
     run_failure_components,
     run_trigger,
 )
-from kortravelcommon.dagster_run_scope import matches_run
+from kortravelcommon.dagster_run_scope import matches_run, matches_run_events
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.alert_delivery import TelegramPolicy, telegram_request
 from kortravelcommon.ops.context import writing_var
@@ -155,13 +155,6 @@ query KtOpsTransportRunTail($runId: ID!, $afterCursor: String, $limit: Int!) {
 }
 
 
-def _owns_events(events: object, run_id: str) -> bool:
-    # 한 줄이라도 출처가 다르면 그 쪽의 커서도 신뢰할 수 없다.
-    return isinstance(events, list) and all(
-        isinstance(event, dict) and event.get("runId") == run_id for event in events
-    )
-
-
 class TransportDagsterGraphQL:
     """common 명명 operation 레지스트리 + transport operation만 보내는 GraphQL 클라이언트.
 
@@ -205,9 +198,9 @@ class TransportDagsterGraphQL:
             logs = data.get("logsForRun")
             if not isinstance(logs, dict) or logs.get("__typename") == "RunNotFoundError":
                 raise DeferBridgeRun
-            # 기본 로그는 공용 브리지가 행을 거르기 전에, 종료 꼬리는 기록기가 검증한다.
-            if (operation == "KtOpsRunEvents" and logs.get("__typename") == "EventConnection"
-                    and not _owns_events(logs.get("events"), variables["runId"])):
+            # 종료 로그의 목록 누락이 load_tail의 일시 장애 대체 경로로 넘어가지 않게 한다.
+            if (operation == "KtOpsTransportRunTail" and logs.get("__typename") == "EventConnection"
+                    and not isinstance(logs.get("events"), list)):
                 raise DeferBridgeRun
         return data
 
@@ -258,12 +251,16 @@ class FailureRecorder(TerminalRunMonitor):
             node, location=run.location, repository=REPOSITORY, expected_run_id=run.run_id,
         ):
             return None  # 소유 범위 불일치는 일시 장애 재시도나 이전 관측값으로 대체하지 않는다.
+        # 잘못된 종료 시각은 쓰기 전에 해당 실행만 보류한다.
+        if any(node.get(key) is not None and type(node[key]) not in (float, int)
+               for key in ("startTime", "endTime")):
+            return None
         await self.load_tail(
             self.graphql, "KtOpsTransportRunTail", run_id=run.run_id, node=node,
             cursor=cursor, limit=TAIL_EVENTS,
         )
-        if not _owns_events(node["eventConnection"]["events"], run.run_id):
-            return None
+        if not matches_run_events(node["eventConnection"]["events"], run.run_id):
+            raise DeferBridgeRun
         return data
 
     async def prepare_finished(self, run: BridgeRun, cursor: str | None) -> Mapping[str, Any] | None:
@@ -281,11 +278,8 @@ class FailureRecorder(TerminalRunMonitor):
     async def __call__(self, conn: AsyncConnection, run: BridgeRun) -> None:
         if run.terminal_payload is None:
             raise RuntimeError("검증한 종료 실행 정보가 없습니다")
-        try:
-            async with conn.begin_nested():
-                await self._record(conn, run, run.terminal_payload)
-        except Exception:
-            _LOGGER.error("ops bridge: run %s finish record failed", run.run_id, exc_info=True)
+        # 요약·경보 쓰기가 실패하면 브리지의 완료 상태와 로그 커서도 함께 롤백한다.
+        await self._record(conn, run, run.terminal_payload)
 
     async def _record(self, conn: AsyncConnection, run: BridgeRun, data: Mapping[str, Any]) -> None:
         facts = run_facts(run, data)

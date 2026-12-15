@@ -11,7 +11,7 @@ from uuid import UUID
 
 import httpx
 from kortravelcommon.dagster_ops import RunAction, execute_run_action, supports_full_reexecution
-from kortravelcommon.dagster_run_scope import matches_run
+from kortravelcommon.dagster_run_scope import matches_run, matches_run_events
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 
@@ -282,11 +282,10 @@ class OpsDagster:
             return None
         connection = rows[0].get("eventConnection")
         if (not isinstance(connection, dict) or connection.get("__typename") != "EventConnection"
-                or not isinstance(connection.get("events"), list)):
+                or not matches_run_events(connection.get("events"), run_id)):
             raise DagsterUnavailable("RUN_EVENTS_UNAVAILABLE")
         for event in connection["events"]:
-            if (not isinstance(event, dict) or not isinstance(event.get("__typename"), str)
-                    or event.get("runId") != run_id or not isinstance(event.get("level"), str)
+            if (not isinstance(event.get("__typename"), str) or not isinstance(event.get("level"), str)
                     or not isinstance(event.get("message"), str)
                     or any(event.get(key) is not None and not isinstance(event[key], str)
                            for key in ("stepKey", "eventType"))):

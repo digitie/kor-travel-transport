@@ -9,6 +9,7 @@ import json
 import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -16,8 +17,14 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import httpx
 import pytest
 import pytest_asyncio
-from kortravelcommon.ops.dagster_bridge import OPERATIONS, BridgeRun, DagsterUnavailable
+from kortravelcommon.ops.dagster_bridge import (
+    OPERATIONS,
+    BridgeRun,
+    DagsterUnavailable,
+    DeferBridgeRun,
+)
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from app.core.config import Settings
 from app.core.ops_bridge import (
@@ -432,8 +439,8 @@ async def test_only_unavailability_uses_bounded_retry_and_cached_metadata():
 
 
 @pytest.mark.parametrize("problem", [
-    "repository", "missing_id", "job", "log_id", "log_missing", "log_not_found",
-    "tail_id", "tail_missing", "tail_not_found",
+    "repository", "missing_id", "job", "bad_time", "log_id", "log_missing", "log_not_found",
+    "tail_id", "tail_missing", "tail_not_found", "tail_no_list",
 ])
 async def test_mixed_poll_defers_only_unverified_run_then_retries_from_same_cursor(problem, monkeypatch):
     """실제 브리지·HTTP 어댑터·기록기를 거쳐 보류된 실행의 쓰기와 커서 전진을 검사한다."""
@@ -448,7 +455,6 @@ async def test_mixed_poll_defers_only_unverified_run_then_retries_from_same_curs
     done = ("good", f"{LOCATION}:job", "FAILURE", 30, "final", True)
     read = engine.connect.return_value.__aenter__.return_value
     db = engine.begin.return_value.__aenter__.return_value
-    db.begin_nested = MagicMock()
     result = Mock(rowcount=1)
     result.first.return_value = None
     result.one.return_value = ("open", True)
@@ -476,6 +482,8 @@ async def test_mixed_poll_defers_only_unverified_run_then_retries_from_same_curs
                 del node["runId"]
             if bad and problem == "job":
                 node["jobName"] = "other"
+            if bad and problem == "bad_time":
+                node["startTime"] = "not-a-number"
             data = {"runOrError": node}
         else:
             assert op in ("KtOpsRunEvents", "KtOpsTransportRunTail")
@@ -487,6 +495,8 @@ async def test_mixed_poll_defers_only_unverified_run_then_retries_from_same_curs
                                    "cursor": "final", "hasMore": False}}
             if bad and problem == f"{part}_not_found":
                 data = {"logsForRun": {"__typename": "RunNotFoundError"}}
+            if bad and problem == f"{part}_no_list":
+                data["logsForRun"].pop("events")
         return httpx.Response(200, json={"data": data})
 
     def writes(fragment):
@@ -527,3 +537,91 @@ async def test_mixed_poll_defers_only_unverified_run_then_retries_from_same_curs
     assert calls.count(("KtOpsTransportRunFinished", "good", None)) == 1
     assert calls.count(("KtOpsTransportRunFinished", "retry", None)) == (1 if problem.startswith("log") else 2)
     assert calls.count(("KtOpsTransportRunTail", "retry", "final")) == (2 if problem.startswith("tail") else 1)
+
+
+@pytest.mark.parametrize("invalid", [{}, {"runId": "elsewhere"}, {"runId": None}, None])
+async def test_unverified_failure_tail_never_consumes_unavailability_budget(invalid):
+    run = BridgeRun("retry", LOCATION, "job", "FAILURE", 3.0, 1.0, 2.0)
+    graphql = FakeGraphQL()
+    graphql.runs["retry"] = _failed_run("retry", "job")
+    graphql.runs["retry"]["eventConnection"]["events"].append(invalid)
+    recorder = FailureRecorder(graphql, telegram_enabled=True)  # type: ignore[arg-type]
+    for _ in range(4):
+        with pytest.raises(DeferBridgeRun):
+            await recorder.prepare_finished(run, "final")
+    assert not recorder._unavailable
+
+
+async def test_failed_summary_rolls_back_finished_and_alert_then_retries_once(monkeypatch):
+    """경보 행을 예약한 뒤 요약 INSERT가 실패해도 완료·경보를 함께 되돌린다."""
+    engine = MagicMock(url="postgresql+asyncpg://localhost:1/isolated")
+    ops = OpsBridge(Settings(_env_file=None, ops_dagster_location=LOCATION), engine=engine)
+    ops.bridge.ensure_leader = AsyncMock(return_value=True)
+    ops.bridge.epoch = 1
+    ops.recorder.telegram_enabled = True
+    ops.bridge.hub = Mock()
+    node = _failed_run("retry", "job")
+    node.update(updateTime=20, repositoryOrigin={"repositoryLocationName": LOCATION, "repositoryName": REPOSITORY})
+    previous = ("retry", f"{LOCATION}:job", "STARTED", 10, "previous", False)
+    done = ("retry", f"{LOCATION}:job", "FAILURE", 20, "final", True)
+    cursors = []
+    committed = []
+    attempted = []
+
+    async def execute(op, variables):
+        if op == "KtOpsRunsUpdatedSince":
+            return {"runsOrError": {"__typename": "Runs", "results": [node]}}
+        if op == "KtOpsTransportRunFinished":
+            return {"runOrError": {k: v for k, v in node.items() if k != "eventConnection"}}
+        assert op in ("KtOpsRunEvents", "KtOpsTransportRunTail")
+        if op == "KtOpsRunEvents":
+            cursors.append(variables["afterCursor"])
+        return {"logsForRun": {"__typename": "EventConnection", "cursor": "final",
+                               "events": node["eventConnection"]["events"]}}
+
+    @asynccontextmanager
+    async def transaction():
+        staged = []
+        attempted.append(staged)
+
+        async def write(statement, params):
+            sql = str(statement)
+            if sql.startswith("INSERT INTO "):
+                table = sql.split()[2].split(".")[-1]
+                if table == "ops_run_summary" and len(attempted) == 1:
+                    raise OperationalError("summary insert", {}, RuntimeError("fixture"))
+                staged.append(table)
+            row = Mock(rowcount=1)
+            row.first.return_value = None
+            row.one.return_value = ("open", True)
+            return row
+
+        yield MagicMock(execute=write)
+        committed.extend(staged)
+
+    monkeypatch.setattr(ops.graphql, "execute", execute)
+    engine.begin.side_effect = transaction
+    read = engine.connect.return_value.__aenter__.return_value
+
+    def reads(after, opened, known):
+        return (Mock(scalar_one=lambda: after), Mock(all=lambda: opened), Mock(all=lambda: known))
+
+    read.execute = AsyncMock(side_effect=[
+        *reads(10, [previous], [previous]), *reads(10, [previous], [previous]), *reads(20, [], [done]),
+    ])
+    try:
+        with pytest.raises(OperationalError):
+            await ops._poll_once()
+        assert "ops_bridge_run" in attempted[0] and "ops_alert_delivery" in attempted[0]
+        assert not committed and ops.recorder._retry_metadata
+        ops.bridge.hub.publish_volatile.assert_not_called()
+        retry = await ops._poll_once()
+        overlap = await ops._poll_once()
+        assert retry.finished == 1 and overlap.finished == 0
+        assert cursors == ["previous", "previous"]
+        assert committed.count("ops_bridge_run") == committed.count("ops_run_summary") == 1
+        assert committed.count("ops_failure_occurrence") == committed.count("ops_alert_delivery") == 1
+        assert not ops.recorder._retry_metadata
+        ops.bridge.hub.publish_volatile.assert_called_once()
+    finally:
+        await ops.stop()
