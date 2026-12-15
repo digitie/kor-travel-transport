@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta
 from typing import Literal
 
-from kortravelcommon.opening_hours import from_day_groups, today_summary, weekly_rows
+from kortravelcommon.opening_hours import SpecialOpeningDay, from_day_groups, today_summary, weekly_rows
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,13 +59,17 @@ def parking_hours_summary(
         group = {0: None, 6: "saturday"}.get(row["day"], "weekday")
         if group in closed and row["text"] == "정보 없음":
             row["text"] = "휴무"
-    today = today_summary(hours, at, date_classes=classes)
     day = to_seoul(at).date()
+    yesterday = day - timedelta(days=1)
+    previous = classes.get(yesterday)
+    if previous in closed:
+        # 전날에 시작한 영업만 배제한다. 오늘을 예외일로 덮으면 전날 야간 영업까지 잘린다.
+        hours.special_days.append(SpecialOpeningDay(date=yesterday, is_closed=True))
+    today = today_summary(hours, at, date_classes=classes)
     if classes.get(day) in closed:
         if today["text"] == "정보 없음":
             today["text"] = "휴무"
         # 전날 일정이 확인되지 않으면 넘어온 영업을 배제할 수 없다.
-        previous = classes.get(day - timedelta(days=1))
         if today["status"] == "unknown" and previous and (
             previous in closed or hours.day_groups.span(previous) is not None
         ):

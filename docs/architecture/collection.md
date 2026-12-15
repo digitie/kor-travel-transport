@@ -646,7 +646,9 @@ run은 `Failure`(`error_code=FIELD_COMPLETENESS_BLOCKED`, 설명에 필드·규�
 - 금요일 20시부터 토요일 02시까지의 영업은 금요일에 표시한다. 토요일에 별도로 열지 않으면
   토요일 표는 휴무지만 01시에는 `status=open`과 `carry_until=02:00`으로 전날 영업을 안내한다.
   06시 정각 종료분부터는 다음 날 표에도 표시한다. 종료 시각은 영업 구간에서 제외한다.
-  금요일 종료 시각이 누락되면 토요일 개장 전 상태는 `unknown`이다.
+  금요일 20시 개장만 있고 종료 시각이 누락되면 토요일 01시 상태는 토요일 자체 일정이
+  휴무이거나 09시 개장이어도 `unknown`이다. 반대로 금요일이 명시적으로 휴무라면
+  토요일 09시 개장 전에는 `closed`로 판단한다.
 - 휴게소 기준정보는 `python-krex-api`의 `restarea.list_all`이 보존한 원본에서
   `operOpenHhmm`·`operCloseHhmm`만 읽는다(고정본 `c5b3160`의 `tests/data/schema-drift/rest_area_std.json`).
   지도 `/v1/transport/features/places`의 휴게소와 `/v1/service/exports/rest-areas`에

@@ -16,8 +16,8 @@ SATURDAY = datetime(2026, 12, 12, 1, tzinfo=SEOUL_TZ)
 FRIDAY = SATURDAY.date() - timedelta(days=1)
 
 
-def summary(*, at=SATURDAY, days="평일", close="02:00", **values):
-    lot = provider(operDay=days, weekdayOperOpenHhmm="20:00", weekdayOperColseHhmm=close, **values)
+def summary(*, at=SATURDAY, days="평일", start="20:00", close="02:00", **values):
+    lot = provider(operDay=days, weekdayOperOpenHhmm=start, weekdayOperColseHhmm=close, **values)
     row = PublicParkingLot(id=1, **parking_row(lot, at))
     return parking_hours_summary(parking_item(row, at), at, {FRIDAY: "weekday", SATURDAY.date(): "saturday"})
 
@@ -48,6 +48,16 @@ def test_unconfirmed_friday_close_cannot_prove_saturday_closed(close):
     own = dict(days="평일+토요일", close=close, satOperOperOpenHhmm="09:00", satOperCloseHhmm="18:00")
     assert summary(**own).today.status == "unknown"
     assert summary(at=SATURDAY.replace(hour=9), **own).today.status == "open"
+
+
+def test_explicit_friday_closure_rules_out_carry_without_closing_saturday():
+    own = dict(days="토요일", start=None, close=None, satOperOperOpenHhmm="09:00", satOperCloseHhmm="18:00")
+    result = summary(**own)
+    assert result.week[4].text == "휴무" and result.today.text == "09:00~18:00"
+    assert result.today.status == "closed" and result.today.carry_until is None
+    assert summary(at=SATURDAY.replace(hour=9), **own).today.status == "open"
+    # 운영 요일과 충돌하는 시각이 있으면 전날 휴무로 단정하지 않는다.
+    assert summary(**{**own, "start": "20:00"}).today.status == "unknown"
 
 
 def test_saturday_own_opening_missing_and_conflicting_hours():
