@@ -150,7 +150,12 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
 ## 인증과 CSRF
 
 - `TRANSPORT_UI_PASSWORD`와 32자 이상 `TRANSPORT_UI_SESSION_SECRET`이 없으면
-  production 로그인은 fail-closed 한다.
+  production 로그인은 fail-closed 한다. 기존 암호 설정에서 `pbkdf2_sha256$` 접두사는
+  공용 검증기가 읽는 해시 전용이다. 해당 접두사 뒤에는 반복 횟수(10만~200만), 소금값,
+  32바이트 검증값을 달러 기호로 구분한다. 두 이진 값은 패딩 없는 Base64URL 형식이다.
+  달러 기호가 환경변수로 치환되지 않도록 설정값을 보존해야 한다. 올바르지 않은 해시나
+  해시 문자열 자체로는 로그인할 수 없다. 이 접두사가 없는 기존 설정은 그대로 대조한다.
+  관리자 이름·시도 제한·세션 검증과 쿠키 정책은 동일하다.
 - Next.js transport proxy는 upstream `Retry-After`를 그대로 전달한다. 항구 시간표 cache
   miss는 provider 전체에서 기본 30초의 보호 간격을 적용하며, 기간 중에는 `429`과 재시도
   초를 반환한다. 따라서 항구 목록을 순회하는 호출도 provider quota를 소진하지 않는다.
@@ -159,7 +164,10 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
   전달한다. 공개 API gateway는 이 경로를 열지 않는다. 토큰이 없는 환경에서는
   쓰기가 비활성화되며 기존 관리자 아이디·비밀번호 초기값은 바꾸지 않는다.
 - 로그인·로그아웃과 Dagster GraphQL POST는 `TRANSPORT_UI_PUBLIC_ORIGIN`과 exact
-  비교한다. reverse proxy가 client IP를 재작성하는 계약이 있을 때만
+  비교한다. 관리자 요청은 HTTP 또는 HTTPS 출처만 허용한다. 잘못된 포트, 경로, 빈 쿼리,
+  비표준 IPv4 주소를 거부하고 명시한 허용 목록이 잘못된 경우 개발용 기본값을 쓰지 않는다.
+  실시간 연결의 설정은 공용 출처 검사기를 사용하며 HTTP는 기존 로컬 호스트로 제한한다.
+  reverse proxy가 client IP를 재작성하는 계약이 있을 때만
   `TRANSPORT_UI_TRUST_PROXY=true`를 허용한다.
 - Dagster는 Manager의 공용 제어 평면이다(ADR-54). 운영 UI의 `/api/dagster/graphql`은 브라우저의 GraphQL
   문서를 넘기지 않고, 이름 붙은 작업(`TransportDagsterOverview`)을 이 location(`kor-travel-transport`)으로 좁힌
