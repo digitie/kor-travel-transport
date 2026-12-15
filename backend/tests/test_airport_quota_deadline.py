@@ -64,6 +64,29 @@ def test_actual_quota_origin_survives_icn_runs_then_expires(export_client, monke
     assert _run(c, unblocked)
 
 
+@pytest.mark.parametrize("airport_trigger", ["dagster_airport", "scheduler", "manual"])
+@pytest.mark.parametrize("airport_limited", [True, False])
+def test_legacy_quota_ignores_later_ferry_outcome(export_client, airport_trigger, airport_limited):
+    """원장이 없을 때 여객선 성공은 공항 차단을 풀지 않고 여객선 한도 오류도 공항을 막지 않는다."""
+    collector = service(export_client, LiveQuotaFixture())
+    now = now_utc()
+
+    async def seed(s):
+        for trigger, started, limited in (
+            (airport_trigger, now - timedelta(seconds=2), airport_limited),
+            ("dagster_ferry_timetable", now, not airport_limited),
+        ):
+            s.add(CollectionRun(
+                trigger=trigger, started_at=started, finished_at=started,
+                status="failed" if limited else "success",
+                error_message=UPSTREAM_RATE_LIMIT_MARKER if limited else None,
+            ))
+
+    _run(export_client, seed)
+    state = _run(export_client, collector.get_upstream_rate_limit_state)
+    assert state.is_blocked is airport_limited
+
+
 @pytest.mark.parametrize("map_mode", [False, True])
 def test_legacy_native_error_is_adopted_once_without_sliding(export_client, monkeypatch, map_mode):
     c = export_client
@@ -76,7 +99,7 @@ def test_legacy_native_error_is_adopted_once_without_sliding(export_client, monk
     clock = [origin + timedelta(seconds=10)]
     monkeypatch.setattr("app.services.collection.now_utc", lambda: clock[0])
     async def seed(s):
-        s.add(CollectionRun(started_at=origin, finished_at=origin, status="partial_success", trigger="fixture",
+        s.add(CollectionRun(started_at=origin, finished_at=origin, status="partial_success", trigger="dagster_airport",
                             error_message=UPSTREAM_RATE_LIMIT_MARKER))
     _run(c, seed)
     for seconds in (10, 45):
@@ -137,6 +160,10 @@ def test_expired_quota_deadline_reports_no_until_and_future_deadline_still_block
     collector.client = client  # admin collector-status도 같은 live 판정을 쓴다.
     past = now_utc() - timedelta(minutes=5)
     async def seed(s):
+        # 원장이 있으면 이후 실행의 한도 오류로 만료된 차단을 되살리지 않는다.
+        now = now_utc()
+        s.add(CollectionRun(started_at=now, finished_at=now, status="failed", trigger="dagster_airport",
+                            error_message=UPSTREAM_RATE_LIMIT_MARKER))
         s.add(TransportCollectionState(source=KAC_QUOTA_SOURCE, next_due_at=past,
                                        last_started_at=past - timedelta(hours=1), updated_at=past,
                                        last_error=f"kac_parking API error 99: {UPSTREAM_RATE_LIMIT_MARKER}"))
@@ -151,6 +178,8 @@ def test_expired_quota_deadline_reports_no_until_and_future_deadline_still_block
     async def extend(s):
         row = await s.scalar(select(TransportCollectionState).where(TransportCollectionState.source == KAC_QUOTA_SOURCE))
         row.next_due_at = future
+        now = now_utc()
+        s.add(CollectionRun(started_at=now, finished_at=now, status="success", trigger="manual"))
     _run(c, extend)
     blocked = _run(c, state)
     assert blocked.is_blocked and serialize_utc(blocked.blocked_until) == future
