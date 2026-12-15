@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { act, cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ParkingLineCanvas } from "@/components/evilcharts/parking-line-canvas";
 
-vi.mock("@/components/evilcharts/charts/echarts-line-chart", () => ({
+vi.mock("@kor-travel/ui/echarts-line-chart", () => ({
   EChartsLineChart: Object.assign(({ children, chartOptions }: { children: ReactNode; chartOptions: unknown }) => <div data-testid="visible-engine" data-options={JSON.stringify(chartOptions)}>{children}</div>, { Line: () => null }),
 }));
 

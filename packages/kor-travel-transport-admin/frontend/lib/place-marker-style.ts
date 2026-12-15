@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { hasFuelPrice, type FuelPrice, type PlaceKind } from "./journey";
 import { fuelProductLabel, shortFuelProductLabel } from "./transport-presentation";
 import { resolveMarkerColor, type PaletteCode } from "./vendor/map-marker-react";
@@ -62,16 +64,4 @@ export function priceMarkerLabel(prices: readonly FuelPrice[] | null | undefined
 /** 화면 낭독기용 가격 문구. 짧은 표기 대신 유종 이름을 쓴다. */
 export function priceSpeech(prices: readonly FuelPrice[] | null | undefined, products: readonly string[] = []): string {
   return markerPrices(prices, products).map((row) => `${fuelProductLabel(row.product_code)} ${PRICE_FORMATTER.format(row.price ?? 0)}원`).join(", ");
-}
-
-/** Map `createClusterElement`의 크기 단계(100건 미만 36px, 1,000건 미만 46px, 그 이상 58px). */
-export function clusterBubbleSize(count: number): number {
-  return count < 100 ? 36 : count < 1000 ? 46 : 58;
-}
-
-/** supercluster `point_count_abbreviated`와 같은 축약(1,000 이상 `1.2k`, 10,000 이상 `12k`). */
-export function abbreviateClusterCount(count: number): string {
-  if (count >= 10_000) return `${Math.round(count / 1000)}k`;
-  if (count >= 1000) return `${Math.round(count / 100) / 10}k`;
-  return String(count);
 }

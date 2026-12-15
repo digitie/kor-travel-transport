@@ -4,6 +4,7 @@ import { Button as CommonButton } from "@kor-travel/ui/button";
 import { buttonVariants as commonButtonVariants } from "@kor-travel/ui/button-variants";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
+import { Alert, AlertActions } from "./alert";
 import { Button } from "./button";
 import { buttonVariants } from "./button-variants";
 
@@ -72,4 +73,14 @@ it("실제 disabled와 설명은 loading 상태와 분리해 보존한다", () =
   const button = screen.getByRole("button", { name: "적용" });
   expect(button.hasAttribute("disabled")).toBe(true);
   expect(button.getAttribute("title")).toBe("선택 필요");
+});
+
+it("진행 중이 아닌 aria-disabled 버튼은 설명 클릭과 알림의 명시적 읽기 설정을 유지한다", () => {
+  const explain = vi.fn();
+  render(<Alert variant="destructive" role="status" aria-live="polite">
+    <AlertActions><Button aria-disabled onClick={explain}>갱신 안내</Button></AlertActions>
+  </Alert>);
+  expect(screen.getByRole("status").getAttribute("aria-live")).toBe("polite");
+  fireEvent.click(screen.getByRole("button", { name: "갱신 안내" }));
+  expect(explain).toHaveBeenCalledOnce();
 });

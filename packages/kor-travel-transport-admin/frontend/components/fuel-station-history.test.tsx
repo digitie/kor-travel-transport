@@ -9,7 +9,10 @@ import * as history from "@/lib/fuel-station-history";
 import { TransportError } from "@/lib/journey";
 
 vi.mock("./fuel-price-chart-loader", async () => ({ default: (await import("./fuel-price-chart")).default }));
-vi.mock("./evilcharts/charts/echarts-line-chart", () => ({ EChartsLineChart: () => <div data-official-chart="true" /> }));
+vi.mock("@kor-travel/ui/echarts-line-chart", async importOriginal => ({
+  ...await importOriginal<typeof import("@kor-travel/ui/echarts-line-chart")>(),
+  EChartsLineChart: () => <div data-official-chart="true" />,
+}));
 
 const fixture = (station_id = 1): history.FuelStationHistory => ({ station_id, source: "opinet_browser", provider_id: "A001", brand_code: "SOL", brand_name: "S-OIL",
   window: { from_at: "2026-10-21T03:00:00Z", to_at: "2026-10-28T03:00:00Z", timezone: "Asia/Seoul", mode: "rolling" },

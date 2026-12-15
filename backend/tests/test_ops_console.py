@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """공용 운영 콘솔 관측 기록(OPS-CONSOLE-ADOPT, `app/core/ops_console.py`·migration 0064).
 
 PostgreSQL 통합 시험은 `TEST_DATABASE_URL` + `KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1`(CI backend job)에서만 돈다 — 스키마는
@@ -14,10 +16,12 @@ import os
 import re
 import shutil
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import asyncpg
 import httpcore
@@ -361,6 +365,92 @@ def test_request_log_status_for_disconnect_and_error(monkeypatch: pytest.MonkeyP
     assert [r["status"] for r in records] == [499, 500, 500]
     assert records[-1]["bytes_out"] == 1
     assert records[0]["client"] and "1.2.3.4" not in records[0]["client"]
+
+
+# --- 보존 정리 -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_retention_order_budget_and_partial_failure(monkeypatch, fail):
+    calls = []
+    engine = Mock()
+
+    async def ledger(db, schema, *, keep, batch, budget_seconds):
+        calls.append(("ops_event", db, schema, keep, batch, budget_seconds))
+        if fail:
+            raise RuntimeError
+        return 99, 3
+
+    async def ordinary(db, table, column, keep, *, batch, budget_seconds):
+        calls.append((table, db, column, keep, batch, budget_seconds))
+        if fail and table == "ops_console.ops_request_log":
+            raise RuntimeError
+        return 2
+
+    async def done(db, keep, batch, budget_seconds):
+        calls.append(("done", db, "created_at", keep, batch, budget_seconds))
+        return 1
+
+    monkeypatch.setattr(ops_console, "purge_ledger", ledger)
+    monkeypatch.setattr(ops_console, "purge_older_than", ordinary)
+    monkeypatch.setattr(ops_console, "_purge_done_actions", done)
+    totals = await ops_console.purge_once(engine, batch=7, budget_seconds=0.5)
+    assert calls == [
+        ("ops_event", engine, "ops_console", timedelta(hours=24), 7, 0.5),
+        ("ops_console.ops_log", engine, "at", timedelta(days=14), 7, 0.5),
+        ("ops_console.ops_request_log", engine, "at", timedelta(days=7), 7, 0.5),
+        ("ops_console.ops_call_log", engine, "started_at", timedelta(days=30), 7, 0.5),
+        ("done", engine, "created_at", timedelta(days=400), 7, 0.5),
+        ("ops_console.ops_run_summary", engine, "recorded_at", timedelta(days=90), 7, 0.5),
+        ("ops_console.ops_failure_occurrence", engine, "at", timedelta(days=90), 7, 0.5),
+        ("ops_console.ops_alert_delivery", engine, "created_at", timedelta(days=90), 7, 0.5),
+        ("ops_console.ops_failure_signature", engine, "last_seen_at", timedelta(days=180), 7, 0.5),
+    ]
+    expected = dict.fromkeys(ops_console.RETENTION, 2)
+    expected.update(ops_event=3, ops_action=1)
+    if fail:
+        del expected["ops_event"], expected["ops_request_log"]
+    assert totals == expected
+
+
+async def test_done_actions_repeat_only_until_budget_expires(monkeypatch):
+    engine = MagicMock()
+    execute = AsyncMock(return_value=SimpleNamespace(rowcount=2))
+    engine.begin.return_value.__aenter__.return_value.execute = execute
+    clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 0.1, 0.5]))
+    monkeypatch.setattr(ops_console, "time", clock)
+    keep = timedelta(days=400)
+    assert await ops_console._purge_done_actions(engine, keep, 2, 0.5) == 4
+    assert execute.await_count == 2
+    for entry in execute.await_args_list:
+        statement, params = entry.args
+        # 임대가 만료된 진행 행도 확정하거나 지우지 않는다.
+        assert str(statement).endswith(
+            "WHERE state = 'done' AND created_at < now() - make_interval(secs => :k) ORDER BY id LIMIT :b))"
+        )
+        assert params == {"k": keep.total_seconds(), "b": 2}
+
+
+async def test_retention_cancel_stops_following_jobs(monkeypatch):
+    monkeypatch.setattr(ops_console, "purge_ledger", AsyncMock(side_effect=asyncio.CancelledError))
+    ordinary, done = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(ops_console, "purge_older_than", ordinary)
+    monkeypatch.setattr(ops_console, "_purge_done_actions", done)
+    with pytest.raises(asyncio.CancelledError):
+        await ops_console.purge_once(Mock())
+    ordinary.assert_not_awaited()
+    done.assert_not_awaited()
+
+
+async def test_stop_before_first_interval_skips_retention(monkeypatch):
+    purge = AsyncMock()
+    monkeypatch.setattr(ops_console, "purge_once", purge)
+    stop = asyncio.Event()
+    task = asyncio.create_task(ops_console._purge_loop(Mock(), stop, 60))
+    await asyncio.sleep(0)
+    stop.set()
+    await asyncio.wait_for(task, timeout=1)
+    purge.assert_not_awaited()
 
 
 # --- PostgreSQL 통합 -------------------------------------------------------------------------

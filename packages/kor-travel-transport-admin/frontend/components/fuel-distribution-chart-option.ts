@@ -1,5 +1,5 @@
-import { withAlpha } from "./evilcharts/ui/echarts-chart";
-import { escapeTooltipHtml as escapeHtml } from "./evilcharts/ui/echarts-tooltip";
+import { withAlpha } from "@kor-travel/ui/chart-runtime";
+import { escapeTooltipHtml as escapeHtml } from "@kor-travel/ui/echarts-line-chart";
 import {
   binLabel, histogramValues, pinnedPercent, priceAxisRange, won,
   type FuelPriceScope, type FuelSigunguDistribution,

@@ -1,5 +1,5 @@
 {
-  "설명": "공식 EvilCharts ECharts line 엔진을 공용 주차 이력·하루 흐름 차트에 재사용. 새 주차 옵션/수치표/테마 어댑터는 원본 엔진과 분리한다.",
+  "설명": "이력과 하루 흐름은 공용 선 차트를 사용한다. 주차 전용 옵션·테마·표시 조건은 앱이 담당한다.",
   "공식_저장소": "https://github.com/legions-developer/evilcharts",
   "라이선스": "MIT",
   "재사용_소스_커밋": "f4cc5aad07ce2650fc74366622d5081d16f02667",
@@ -14,7 +14,27 @@
   "소비자_버전_재정의": {
     "motion": "14.12.0 -> 14.13.0 exact; 재사용 원본 revision/source hash/license 및 코드 변경 없음"
   },
-  "파일": [
+  "공통_보존": "원형 차트와 히트맵에 필요한 파일과 지문은 evilcharts-parking.json에 기록한다. MIT 원문은 evilcharts-LICENSE와 주차 패키지의 components/evilcharts/LICENSE에 보존한다.",
+  "도메인_어댑터": [
+    "parking-line-options.ts: step:end·null 단절·관측 0·공휴일 띠·날짜별 고정 색·KST marker_at 좌표",
+    "parking-line-canvas.tsx: 표시 가능한 크기에서 공용 선 차트를 마운트하고 테마 색상과 항공편 이벤트를 주차 옵션에 전달한다.",
+    "parking-line.module.css/.d.ts: 실제 차트 부모 높이 보장. TS 테스트 설정은 변경하지 않는다."
+  ],
+  "지문_기준": "아래는 공용 선 차트 도입 전의 재사용 경로와 당시 Git blob LF 지문이다. 현재 패키지 지문은 공용_선_차트의 배포 원장을 따른다.",
+  "공용_선_차트": {
+    "entry": "@kor-travel/ui/echarts-line-chart",
+    "runtime": "@kor-travel/ui/chart-runtime",
+    "source": "kor-travel-common/packages/ui/src/echarts-line-chart.tsx",
+    "origin": "kor-travel-weather@91da927d499a2172d619dcd2b483c7aa16b516fa packages/kor-travel-weather-admin/frontend/components/evilcharts",
+    "license": "GPL-3.0-or-later AND MIT",
+    "notice": "evilcharts-LICENSE",
+    "artifacts": "../common-artifacts.json",
+    "consumers": [
+      "src/components/evilcharts/parking-line-canvas.tsx"
+    ]
+  },
+  "파일": [],
+  "이전_파일": [
     {
       "파일": "frontend/src/components/evilcharts/charts/echarts-line-chart.tsx",
       "소스_경로": "packages/kor-travel-transport-admin/frontend/components/evilcharts/charts/echarts-line-chart.tsx",
@@ -51,12 +71,5 @@
         "공유 패키지 내부 소비를 위해 @/components/evilcharts/ui/를 chart에서는 ../ui/, UI에서는 ./ 상대 import로만 재배치. 재사용 소스의 renderer/compound/수명/예외 주석은 유지."
       ]
     }
-  ],
-  "공통_보존": "기반 cf905의 chart/tooltip/legend와 LICENSE를 그대로 사용한다. 설치/lockfile/의존성 변경 없음.",
-  "도메인_어댑터": [
-    "parking-line-options.ts: step:end·null 단절·관측 0·공휴일 띠·날짜별 고정 색·KST marker_at 좌표",
-    "parking-line-canvas.tsx: 원본 EChartsLineChart에 실제 옵션 전달, 기존 CSS 변수의 조상 테마 구독, memo 경계",
-    "parking-line.module.css/.d.ts: 실제 차트 부모 높이 보장. TS 테스트 설정은 변경하지 않는다."
-  ],
-  "지문_기준": "Git blob LF 바이트. 최초 fixture/타입 실패는 보고서와 Git 밖 원문에 보존한다."
+  ]
 }

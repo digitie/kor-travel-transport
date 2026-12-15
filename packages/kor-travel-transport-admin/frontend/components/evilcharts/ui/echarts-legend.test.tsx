@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
-import { LegendOverlay } from "./echarts-legend";
+import { LegendOverlay } from "@kor-travel/ui/chart-runtime";
 test("동작 범례는 native button과 선택 상태를 제공하고 정적 범례에는 탭 항목이 없다", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const rootNode = document.createElement("div"), root = createRoot(rootNode), onToggle = vi.fn();

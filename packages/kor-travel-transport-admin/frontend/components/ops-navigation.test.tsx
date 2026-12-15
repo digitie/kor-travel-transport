@@ -52,6 +52,22 @@ test("홈과 주요 메뉴가 공통 그룹·순서·라벨·경로를 공유하
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+test("같은 수의 권한이 바뀌면 저장 로그와 실시간 제공 여부를 구분한다", async () => {
+  route.path = "/";
+  const calls = advertise("calls", "logs");
+  calls.mockResolvedValueOnce(Response.json({
+    data: { ops_contract: 1, capabilities: ["live", "calls"], topics: ["dagster.run"], actions: [] },
+  }));
+  render(<AdminShell><HomeOpsMenu /></AdminShell>);
+  await nav().findByRole("link", { name: "로그·요청 타임라인" });
+  await act(async () => { fireEvent.focus(window); });
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2));
+  for (const menu of [nav(), nav("운영 바로가기")]) {
+    await menu.findByRole("link", { name: "API 호출" });
+    expect(menu.queryByRole("link", { name: "로그·요청 타임라인" })).toBeNull();
+  }
+});
+
 test.each([
   ["run", "dagster", "Dagster 카탈로그"], ["job", "dagster", "Dagster 카탈로그"],
   ["failure", "failures", "실패 알림"], ["call", "calls", "API 호출"], ["action", "overview", "운영 개요"],

@@ -320,19 +320,6 @@
   .ktt-admin main .kt-map-filter-field:not(.kt-map-workspace *, .parking-admin *) :is(select, input[type="search"]) { min-height: 2.75rem; }
 }
 
-/* ── 로그인: 폼을 카드 면 위에 올려 페이지 배경과 구분한다(셸 밖 화면). ─────────── */
-@layer admin {
-  .ktt-login [data-testid="transport-common-login"] {
-    width: calc(100% - 2rem);
-    max-width: 24rem;
-    padding: 2rem 1.75rem 1.5rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-panel);
-    background-color: var(--card);
-    box-shadow: var(--shadow-card-hover);
-  }
-}
-
 /* ── 관리 화면 도메인 목록·탭(레이어 밖 globals 규칙 위에 `.ktt-admin`으로만 건다) ─────────── */
 
 /* 탭·보기 전환 묶음(segmented). 공용 지도 보기 탭(kt-map-view-tabs)과 같은 틀이다(공용 탭 자체는 덮지 않아 형제 앱과 같다):

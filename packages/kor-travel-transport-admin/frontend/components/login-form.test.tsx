@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +20,16 @@ afterEach(() => {
 });
 
 describe("LoginForm", () => {
+  it("공용 로그인 화면에 교통 테마와 내부 콘솔 안내를 한 번만 표시한다", () => {
+    render(<LoginForm nextPath="/" />);
+    const main = screen.getByRole("main");
+    expect(main.hasAttribute("data-kt-surface")).toBe(true);
+    expect(main.classList.contains("map-common-surface")).toBe(true);
+    expect(main.contains(screen.getByTestId("transport-common-login"))).toBe(true);
+    expect(screen.getByText("내부 전용 관리 콘솔")).toBeTruthy();
+    expect(screen.getByText("kor-travel-transport admin · 내부 전용 콘솔")).toBeTruthy();
+  });
+
   it("submit uses current form values instead of stale React state", async () => {
     const fetchMock = vi.fn(async () => new Response("{}", { status: 401 }));
     vi.stubGlobal("fetch", fetchMock);

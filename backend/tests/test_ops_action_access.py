@@ -1,19 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """Transport 동작의 현재 권한을 REST와 화면 안내에서 함께 검증한다."""
 
 from dataclasses import replace
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import AsyncMock, MagicMock, Mock, call
 from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from kortravelcommon.ops.action_store import ActionBegin, ActionRecord
+from kortravelcommon.ops.cursor import CursorCodec
 from kortravelcommon.ops.live import Principal
 from kortravelcommon.ops.models import OpsActionRequest
 
-from app.core import ops_actions, ops_live, ops_rest
+from app.core import ops_actions, ops_console, ops_live, ops_rest
 from app.core.config import Settings
+from app.core.ops_reads import OpsReads
 
 TOKEN = "t" * 40
 ACTOR = "operator"
@@ -39,6 +43,7 @@ async def api():
     })
     app = FastAPI()
     app.include_router(ops_live.build_ops_router(runtime, not_found_detail="missing",
+                                                rest_capabilities=ops_rest.CAPABILITIES,
                                                 actions=tuple(ops_actions.TIERS)))
     app.include_router(ops_rest.build_router(rest, runtime, not_found_detail="missing"))
     headers = {ops_live.ADMIN_TOKEN_HEADER: TOKEN, ops_live.ACTOR_HEADER: ACTOR}
@@ -72,6 +77,47 @@ async def test_server_grants_filter_capabilities_catalog_and_switches(api, monke
     assert (await client.get("/capabilities", headers={"x-transport-admin-actions": "job.launch"})).json()["data"]["actions"] == []
     jobs = (await client.get("/dagster/catalog")).json()["data"]["locations"][0]["jobs"]
     assert all(not row["allowed_actions"] for row in jobs)
+
+
+async def test_capabilities_follow_current_scopes_registration_and_actor(api, monkeypatch):
+    client, settings, sub, _ = api
+    settings.transport_ops_action_grants = {sub: frozenset({"failure.ack"})}
+    assert not ops_live.action_access(settings, Principal(sub, ops_live.ADMIN_SCOPES)).actions
+    response = await client.get("/capabilities")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["data"] == {
+        "ops_contract": 1, "capabilities": list(ops_rest.CAPABILITIES), "topics": [], "actions": ["failure.ack"],
+    }
+    other = await client.get("/capabilities", headers={ops_live.ACTOR_HEADER: "other"})
+    assert other.json()["data"]["actions"] == []
+    for scope, allowed, denied in (("ops:logs", "logs", "resources"), ("ops:metrics", "resources", "logs")):
+        monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read", scope}))
+        data = (await client.get("/capabilities")).json()["data"]
+        assert data["capabilities"] == [k for k in ops_rest.CAPABILITIES if k != denied]
+        assert allowed in data["capabilities"] and data["actions"] == ["failure.ack"]
+    monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:logs", "ops:metrics"}))
+    assert (await client.get("/capabilities")).json()["data"] == {
+        "ops_contract": 1, "capabilities": [], "topics": [], "actions": [],
+    }
+
+
+async def test_foreign_run_rejected_before_related_reads(api, monkeypatch):
+    client, _, _, rest = api
+    run_id = str(uuid4())
+    path = f"/dagster/runs/{run_id}"
+    rest.reads.decode = Mock(return_value=None)
+    rest.dagster.execute = AsyncMock(return_value={"runOrError": {
+        "__typename": "Run", "runId": run_id, "repositoryOrigin": {**rest.dagster.selector, "repositoryName": "other"},
+        "tags": rest.dagster.run_filter()["tags"],
+    }})
+    for url in (path, path + "/stall", path + "/events", f"/logs?source=run&run_id={run_id}"):
+        assert (await client.get(url)).status_code == 404
+    assert rest.dagster.execute.await_args_list == [call("KtOpsTransportRunDetail", {"runId": run_id})] * 4
+    rest.reads.rows.assert_not_awaited()
+    rest.dagster.execute.reset_mock()
+    monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read"}))
+    assert (await client.get(path + "/events")).status_code == 403
+    rest.dagster.execute.assert_not_called()
 
 
 @pytest.mark.parametrize("remaining", [frozenset(), frozenset({"failure.mute"})])
@@ -205,3 +251,143 @@ async def test_overview_limits_recent_history_to_current_actor_and_action_grants
     settings.transport_ops_action_grants = {}
     data = (await client.get("/overview")).json()["data"]
     assert "recent_actions" not in data["provided"] and not data["recent_actions"]
+
+
+@pytest.mark.parametrize(("verb", "params", "valid"), [
+    ("ack", {}, True), ("ack", {"memo": None}, True), ("ack", {"memo": "가" * 500}, True),
+    ("ack", {"memo": "가" * 501}, False), ("ack", {"memo": None, "extra": True}, False),
+    ("mute", {}, True), ("mute", {"hours": 1}, True), ("mute", {"hours": 168}, True),
+    ("mute", {"hours": 0}, False), ("mute", {"hours": 169}, False), ("mute", {"hours": True}, False),
+    ("unmute", {}, True), ("unmute", {"memo": None}, False),
+])
+def test_failure_alias_preserves_transport_params(verb, params, valid):
+    req = OpsActionRequest(action=f"failure.{verb}", target=BODY["target"], params=params, reason="운영 점검을 위해 실행")
+    before = req.model_dump()
+    if valid:
+        assert ops_actions.validate(req, str(uuid4())).model_dump() == before
+    else:
+        with pytest.raises(ops_actions.OpsError, match="BAD_PARAMS"):
+            ops_actions.validate(req, str(uuid4()))
+    assert req.model_dump() == before
+
+
+def test_failure_target_and_confirmation_precede_alias_validation():
+    for kind, code in (("failure_signature", "BAD_ACTION_TARGET"), ("signature", "REASON_REQUIRED")):
+        req = OpsActionRequest(action="failure.mute", target={"kind": kind, "id": "sig"}, params={"hours": -1})
+        with pytest.raises(ops_actions.OpsError, match=code):
+            ops_actions.validate(req, str(uuid4()))
+
+
+async def test_failure_alias_keeps_distinct_original_digests_and_scrubs_ledger(monkeypatch):
+    engine = MagicMock()
+    engine.begin.return_value.__aenter__.return_value.scalar = AsyncMock(side_effect=[True, None] * 4)
+    actions = ops_actions.TransportActions(engine, Mock(), key=b"k" * 32)
+    actions.store = AsyncMock()
+    monkeypatch.setattr(ops_console, "_secret_values", ("canary-a", "canary-b"))
+    action_id = str(uuid4())
+    for params in ({}, {"memo": None}, {"memo": "canary-a"}, {"memo": "canary-b"}):
+        req = ops_actions.validate(OpsActionRequest(**BODY, params=params), action_id)
+        await actions.begin(ACTOR, action_id, req, None)
+    bodies = [entry.kwargs["body"] for entry in actions.store.begin.await_args_list]
+    assert all(body["target"] == BODY["target"] for body in bodies)
+    assert [body["params"] for body in bodies] == [{}, {"memo": None}, {"memo": "[REDACTED]"}, {"memo": "[REDACTED]"}]
+    assert len({body["transport_digest"] for body in bodies}) == 4
+
+
+@pytest.fixture
+def event_page(api):
+    client, _, _, rest = api
+    reads = OpsReads(Mock(), CursorCodec({"a": b"k" * 32}, "a"))
+    rest.reads.decode = reads.decode
+    rest.reads.cursor = reads.cursor
+    run_id = str(uuid4())
+    run = {"__typename": "Run", "runId": run_id, "repositoryOrigin": rest.dagster.selector}
+    page = {"__typename": "EventConnection", "hasMore": False, "events": []}
+
+    def execute(name, variables):
+        if name == "KtOpsTransportRunDetail":
+            assert variables == {"runId": run_id}
+            return {"runOrError": run}
+        assert name == "KtOpsTransportRunEvents" and variables["filter"]["runIds"] == [run_id]
+        return {"runsOrError": {"__typename": "Runs", "results": [{**run, "eventConnection": page}]}}
+
+    rest.dagster.execute = AsyncMock(side_effect=execute)
+    return client, rest.dagster, run_id, page
+
+
+async def test_signed_event_cursor_advances_past_filtered_page_and_binds_query(event_page):
+    client, dagster, run_id, page = event_page
+    path = f"/dagster/runs/{run_id}/events"
+    event = {"runId": run_id, "__typename": "ExecutionStepFailureEvent", "level": "WARNING", "stepKey": "step",
+             "eventType": "STEP_FAILURE", "message": "a" * 2100, "timestamp": "1800000000000"}
+    page.update(hasMore=True, cursor="position", events=[event, {**event, "level": "ERROR", "stepKey": "other"}])
+    params = {"min_level": "INFO", "errors_only": True, "step_key": "step"}
+    first = (await client.get(path, params=params)).json()
+    assert first["data"]["items"] == []
+    token = first["meta"]["page"]["next_cursor"]
+    assert token and token != "position"
+    params["cursor"] = token
+    for change in ({"cursor": token + "x"}, {"min_level": "ERROR"}, {"step_key": "other"}, {"errors_only": False}):
+        response = await client.get(path, params={**params, **change})
+        assert response.status_code == 422 and response.json()["code"] == "CURSOR_TAMPERED"
+    assert (await client.get(path.replace(run_id, str(uuid4())), params=params)).status_code == 422
+    assert dagster.execute.await_count == 2
+    assert (await client.get(path, params=params)).status_code == 503
+    page.update(hasMore=False, events=[{**event, "level": level} for level in ("ERROR", "CRITICAL", "UNKNOWN")])
+    final = (await client.get(path, params=params)).json()
+    assert dagster.execute.await_args.args[1]["cursor"] == "position"
+    assert final["meta"]["page"]["next_cursor"] is None
+    assert final["data"]["error_counts"] == final["data"]["step_counts"] == {"step": 2}
+    items = final["data"]["items"]
+    assert [row["level"] for row in items] == ["ERROR", "CRITICAL"]
+    assert all(row["event_kind"] == event["__typename"] and len(row["message"]) == 2048 for row in items)
+
+
+async def test_event_pagination_rechecks_log_permission_and_run_owner(event_page, monkeypatch):
+    client, dagster, run_id, page = event_page
+    path = f"/dagster/runs/{run_id}/events"
+    page.update(hasMore=True, cursor="next")
+    token = (await client.get(path)).json()["meta"]["page"]["next_cursor"]
+    assert token
+    dagster.execute.reset_mock()
+    with monkeypatch.context() as patch:
+        patch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read"}))
+        assert (await client.get(path, params={"cursor": token})).status_code == 403
+        dagster.execute.assert_not_awaited()
+    dagster.execute.side_effect = None
+    dagster.execute.return_value = {"runOrError": {
+        "__typename": "Run", "runId": run_id, "repositoryOrigin": {**dagster.selector, "repositoryName": "other"},
+    }}
+    assert (await client.get(path, params={"cursor": token})).status_code == 404
+    dagster.execute.assert_awaited_once_with("KtOpsTransportRunDetail", {"runId": run_id})
+
+
+async def test_event_filters_preserve_diagnostics_empty_steps_and_log_ordinals(event_page):
+    client, _, run_id, page = event_page
+    event = {"runId": run_id, "__typename": "LogMessageEvent", "timestamp": "1800000000000", "message": "ok",
+             "metadataEntries": [{"label": "provider_failed", "intValue": 5}]}
+    page["events"] = [{**event, "level": level} for level in ("INFO", "ERROR", "CRITICAL")]
+    path = f"/dagster/runs/{run_id}/events"
+    data = (await client.get(path, params={"min_level": "CRITICAL", "errors_only": True})).json()["data"]
+    assert data["step_counts"] == data["error_counts"] == {"-": 1}
+    assert data["items"][0]["level"] == "CRITICAL" and data["items"][0]["diagnostics"] == event["metadataEntries"]
+    logs = f"/logs?source=run&run_id={run_id}"
+    ids = [row["log_id"] for row in (await client.get(logs)).json()["data"]["items"]]
+    assert len(set(ids)) == 3
+    assert [row["log_id"] for row in (await client.get(logs + "&min_level=ERROR")).json()["data"]["items"]] == ids[1:]
+
+
+async def test_malformed_event_page_never_becomes_empty_success(event_page):
+    client, _, run_id, page = event_page
+    path = f"/dagster/runs/{run_id}/events"
+    for update in (
+        {}, {"hasMore": "false"}, {"hasMore": 1}, {"hasMore": True},
+        *({"hasMore": True, "cursor": value} for value in ("", "  ", 5, None, "x" * 2000)),
+        {"hasMore": False, "__typename": "PythonError"}, {"hasMore": False, "events": {}},
+        {"hasMore": False, "events": [None]}, {"hasMore": False, "events": [{"message": "canary"}]},
+    ):
+        page.clear()
+        page.update({"__typename": "EventConnection", "events": [], **update})
+        response = await client.get(path)
+        assert response.status_code == 503 and response.json()["code"] == "DAGSTER_UNAVAILABLE"
+        assert response.headers["cache-control"] == "no-store" and "canary" not in response.text

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
@@ -82,7 +83,7 @@ test("잘못된 자격증명은 세션을 만들지 않고 로그인 화면에 �
   await page.getByLabel("아이디").fill(username);
   await page.getByLabel("비밀번호").fill("invalid-password");
   await page.getByRole("button", { name: "로그인", exact: true }).click();
-  await expect(page.locator("[data-slot=login-error]")).toHaveText("아이디와 비밀번호를 확인하고 다시 시도해 주세요.");
+  await expect(page.locator("[data-slot=login-error]")).toHaveText("아이디 또는 비밀번호가 올바르지 않습니다.");
   expect((await request.get("/api/transport/transport/statistics?days=1")).status()).toBe(401);
 });
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """공용 운영 콘솔 `{ops}` = `/v1/ops` — capabilities·실시간 채널(WS·polling)·브리지 수명(OPS-CONSOLE-ADOPT PR②).
 
 정본: kor-travel-common `docs/architecture/ops-console.md` §4.1(경로)·§4.2(envelope)·§5(WS)·§10.1(scope), ADR-022.
@@ -39,12 +41,12 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from kortravelcommon.ops.action_handler import ActionAccess
+from kortravelcommon.ops.capabilities import build_ops_capabilities
 from kortravelcommon.ops.context import actor_var
 from kortravelcommon.ops.events import read_live_position
 from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, LiveLimits, Principal, TopicSpec, build_live_router
 from kortravelcommon.ops.models import OpsCapabilities, OpsEnvelope, to_kst_iso
 from kortravelcommon.ops.request_id import current_request_id
-from kortravelcommon.ops.resource_router import can_read_resources
 
 from app.core import ops_console
 from app.core.ops_actions import ADMIN_ACTIONS
@@ -213,7 +215,7 @@ class OpsRuntime:
         return ["live"] if self.live else []
 
     def topic_names(self) -> list[str]:
-        return sorted(spec.name for spec in self.topics) if self.live else []
+        return sorted(self.hub.topics) if self.live else []
 
     async def start(self) -> None:
         if self.bridge_wanted and self.engine is not None:
@@ -320,20 +322,13 @@ def build_ops_router(runtime: OpsRuntime, *, not_found_detail: str,
             except Exception as exc:  # noqa: BLE001 - 원장 조회 실패가 capabilities를 막지 않는다
                 _log.warning("운영 콘솔 live_cursor 조회 실패(%s)", type(exc).__name__)
         meta["duration_ms"] = int((time.monotonic() - started) * 1000)
-        capabilities = [*runtime.capabilities(), *rest_capabilities]
-        if SCOPE_READ not in _principal.scopes:
-            capabilities = [name for name in capabilities if name != "calls"]
-        if not can_read_resources(_principal.scopes):
-            capabilities = [name for name in capabilities if name != "resources"]
-        offered_topics = set(runtime.topic_names())
-        topics = sorted(
-            spec.name for spec in DEFAULT_TOPICS
-            if spec.name in offered_topics and spec.permits(_principal.scopes)
+        offered = build_ops_capabilities(
+            action_access(runtime.settings, _principal),
+            capabilities=(*runtime.capabilities(), *rest_capabilities),
+            topics=(runtime.hub.topics[name] for name in runtime.topic_names()),
+            actions=actions,
+            live_enabled=runtime.live,
         )
-        if not {SCOPE_READ, SCOPE_LOGS}.issubset(_principal.scopes):
-            capabilities = [name for name in capabilities if name != "logs"]
-        access = action_access(runtime.settings, _principal)
-        offered = OpsCapabilities(capabilities=capabilities, topics=topics, actions=access.visible(actions))
         return JSONResponse({"data": offered.model_dump(), "meta": meta}, headers={"Cache-Control": "no-store"})
 
     @router.get("/live/session", include_in_schema=False)

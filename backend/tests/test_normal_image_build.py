@@ -14,6 +14,7 @@ import re
 import shlex
 import stat
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -32,6 +33,43 @@ def builder():
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
+
+
+def test_isolated_build_inputs_distribution(tmp_path):
+    for name in ("build-images.py", "verify-prebuilt-handoff.py"):
+        (tmp_path / name).write_bytes((SCRIPTS / name).read_bytes())
+    local = tmp_path / "_common"
+    original = SCRIPTS / "_common/build_inputs.py"
+
+    def invoke():
+        return subprocess.run(
+            [sys.executable, "-IBS", "build-images.py", "--help"],
+            cwd=tmp_path,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    local.symlink_to(original.parent)
+    assert "승인본" in invoke().stderr
+    local.unlink()
+    local.mkdir()
+    module = local / "build_inputs.py"
+    assert "승인본" in invoke().stderr
+    module.write_bytes(original.read_bytes() + b"\n")
+    assert "승인본" in invoke().stderr
+    module.write_bytes(original.read_bytes())
+    assert invoke().returncode == 0
+
+
+def test_shared_build_input_contract(builder, tmp_path, monkeypatch):
+    with pytest.raises(builder.ContractError):
+        builder.verify_context(tmp_path / "missing", {})
+    seen = []
+    monkeypatch.setattr(builder._inputs, "materialize", lambda *args, run: seen.append(run))
+    builder.materialize(tmp_path, "a" * 40, tmp_path)
+    assert seen == [builder.run]
 
 
 @pytest.fixture

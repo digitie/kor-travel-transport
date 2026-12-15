@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { vworldApiKey } from "@/lib/vworld-presentation";
 // @vitest-environment jsdom
 import { useLayoutEffect, act } from "react";
@@ -66,7 +68,7 @@ vi.mock("maplibre-gl", () => {
 });
 
 import { VWorldMapView } from "vworld-map-web";
-import { CameraRequest, MapMarkerButton, MapUnavailable, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
+import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, MapUnavailable, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -270,5 +272,28 @@ describe("마커와 팝업 접근성", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("공용 지도 마커 규격", () => {
+  it.each([
+    [1, "곳", "1곳", 13], [9999, "곳", "9999곳", 12], [12066, "곳", "1.2만곳", 11], [230000, "건", "23만건", 13],
+  ] as const)("묶음 %i%s의 지름과 원 안 표기", (count, unit, text, fontSize) => {
+    act(() => root.render(<ClusterBubble count={count} unit={unit} />));
+    const circle = host.querySelector<HTMLElement>(`[data-feature-count="${count}"]`)!;
+    expect(circle.textContent).toBe(text);
+    expect([circle.style.width, circle.style.height, circle.style.fontSize]).toEqual(["44px", "44px", `${fontSize}px`]);
+  });
+
+  it("일반 장소와 도로 돌발의 배지·글리프 크기를 구분하고 선택 표시를 남긴다", () => {
+    act(() => root.render(<>
+      <MarkerBadge markerIcon="parking" markerColor="P-04" incident={false} />
+      <MarkerBadge markerIcon="roadblock" markerColor="P-13" incident selected />
+    </>));
+    const badges = [...host.querySelectorAll<HTMLElement>("[data-marker-icon]")];
+    expect(badges.map(({ style }) => [style.width, style.height, style.fontSize])).toEqual([
+      ["33px", "33px", "19.5px"], ["36px", "36px", "21px"],
+    ]);
+    expect(badges[1].style.outlineOffset).toBe("2px");
   });
 });

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { waitFor } from "@testing-library/react";
@@ -32,6 +34,23 @@ async function mount() {
   return { container, root, nav, menu, button, dispose };
 }
 
+function expectShellControls(root: HTMLElement, collapsed: boolean) {
+  const home = root.querySelector<HTMLAnchorElement>('a[data-slot="admin-brand-link"]')!;
+  expect(home.getAttribute("href")).toBe("/");
+  expect(home.getAttribute("aria-label")).toBe("교통 홈");
+  expect(home.textContent).toBe(collapsed ? "교" : "교통");
+  if (collapsed) expect(home.title).toBe("교통 홈");
+  const logout = root.querySelector<HTMLButtonElement>('button[data-slot="admin-logout-button"]')!;
+  expect(logout.getAttribute("aria-label")).toBe("로그아웃");
+  expect(logout.getAttribute("aria-busy")).toBe("false");
+  expect(logout.disabled).toBe(false);
+  expect(logout.type).toBe("submit");
+  expect(logout.form?.getAttribute("action")).toBe("/api/auth/logout");
+  expect(logout.form?.method).toBe("post");
+  if (collapsed) expect(logout.title).toBe("로그아웃");
+  return logout;
+}
+
 test("닫힌 셸은 운영 콘솔과 기존 경로와 단일 공통 제목을 유지한다", async () => {
   const { nav, dispose } = await mount();
   try {
@@ -62,11 +81,38 @@ test("로그아웃은 스크립트 없이도 동작하는 POST 폼이다", async
   } finally { await dispose(); }
 });
 
+test("공통 버튼으로 폼을 제출하면 기본 이동을 막지 않고 세션 종료를 한 번 알린다", async () => {
+  const { menu, dispose } = await mount();
+  const eventName = "kor-travel-transport:admin-logout";
+  const invalidate = vi.fn();
+  window.addEventListener(eventName, invalidate);
+  try {
+    const submit = expectShellControls(menu(), false);
+    const submitted = vi.fn((event: SubmitEvent) => {
+      const allowed = !event.defaultPrevented && event.submitter === submit;
+      event.preventDefault(); // 앱 처리 뒤 시험에서만 실제 이동을 차단한다.
+      return allowed;
+    });
+    window.addEventListener("submit", submitted, { once: true });
+    try {
+      await act(async () => submit.click());
+      expect(submitted).toHaveReturnedWith(true);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem(eventName)).toMatch(/^\d+$/);
+    } finally { window.removeEventListener("submit", submitted); }
+  } finally {
+    window.removeEventListener(eventName, invalidate);
+    await dispose();
+  }
+});
+
 test("레일 접힘 선택을 저장하고 다시 열 때 복구한다", async () => {
   const { menu, button, dispose } = await mount();
   try {
+    expectShellControls(menu(), false);
     await act(async () => button("좌측 메뉴 접기")!.click());
     expect(menu().dataset.collapsed).toBe("true");
+    expectShellControls(menu(), true);
     expect(["1", "true"]).toContain(localStorage.getItem("kor-travel-transport:sidebar-collapsed"));
     expect(button("좌측 메뉴 펼치기")).toBeDefined();
   } finally { await dispose(); }
@@ -106,6 +152,7 @@ test("모바일 drawer는 20개 경로를 보이고 이동 뒤 닫으며 본문 
     await act(async () => button("메뉴 열기")!.click());
     const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(drawer).not.toBeNull();
+    expectShellControls(drawer, false);
     expect(drawer.querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
     await act(async () => drawer.querySelector<HTMLAnchorElement>('a[href="/parking-lots"]')!.click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();

@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import FuelPriceChart from "./fuel-price-chart";
 const capture = vi.hoisted(() => ({ options: {} as Record<string, unknown> }));
-vi.mock("./evilcharts/charts/echarts-line-chart", () => ({ EChartsLineChart: ({ chartOptions }: { chartOptions: Record<string, unknown> }) => { capture.options = chartOptions; return <div data-official-chart="true" />; } }));
+vi.mock("@kor-travel/ui/echarts-line-chart", async importOriginal => ({
+  ...await importOriginal<typeof import("@kor-travel/ui/echarts-line-chart")>(),
+  EChartsLineChart: ({ chartOptions }: { chartOptions: Record<string, unknown> }) => { capture.options = chartOptions; return <div data-official-chart="true" />; },
+}));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 test("공식 EvilCharts에 실제 시간축·최저최고 whisker·안전한 수치 툴팁을 전달한다", async () => {
   const container = document.createElement("div"), root = createRoot(container);

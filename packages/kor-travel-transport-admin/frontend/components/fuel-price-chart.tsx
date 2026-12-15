@@ -3,11 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CustomChart, type CustomSeriesOption } from "echarts/charts";
 import * as echarts from "echarts/core";
-import { EChartsLineChart } from "./evilcharts/charts/echarts-line-chart";
+import { EChartsLineChart, escapeTooltipHtml as escapeHtml } from "@kor-travel/ui/echarts-line-chart";
 import Link from "next/link";
 import { Button } from "./ui/button";
-import { normalizeColor } from "./evilcharts/ui/echarts-chart";
-import { escapeTooltipHtml as escapeHtml } from "./evilcharts/ui/echarts-tooltip";
+import { normalizeColor } from "@kor-travel/ui/chart-runtime";
 import { fuelProductLabel } from "@/lib/transport-presentation";
 import { FUEL_CHART_ORDER, fuelChartTime, fuelInstant, fuelLineValues, fuelSpanText, fuelStationHref, type FuelChartPoint, type FuelChartSeries } from "@/lib/fuel-chart-model";
 

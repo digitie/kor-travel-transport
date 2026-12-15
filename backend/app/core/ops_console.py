@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """공용 운영 콘솔(kor-travel-common ops console) 관측 기록 배선 — OPS-CONSOLE-ADOPT.
 
 정본: kor-travel-common `docs/architecture/ops-console.md` §9(요청 ID·저장 레코드·호출 로그)·§10(가림)·§11(보존),
@@ -40,6 +42,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from contextvars import copy_context
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
@@ -50,7 +53,7 @@ from kortravelcommon.ops.calllog import QueueCallSink, build_call_record
 from kortravelcommon.ops.context import actor_var, bind_call_context, request_id_var, writing_var
 from kortravelcommon.ops.events import LedgerConfig, purge_ledger
 from kortravelcommon.ops.log_handler import OpsLogHandler, ops_log_writer
-from kortravelcommon.ops.purge import purge_older_than
+from kortravelcommon.ops.purge import purge_older_than, run_purge_jobs, wait_and_purge
 from kortravelcommon.ops.redaction import redact_text
 from kortravelcommon.ops.request_id import RequestIdMiddleware
 from kortravelcommon.ops.request_log import request_log_writer, should_record
@@ -764,40 +767,37 @@ async def _purge_done_actions(engine: AsyncEngine, keep: timedelta, batch: int, 
 
 async def purge_once(engine: AsyncEngine, *, batch: int = 5000, budget_seconds: float = 30.0) -> dict[str, int]:
     """보존 기간이 지난 관측 행을 지운다(§11). 표마다 따로 실패한다 — 한 표의 실패가 다른 표를 막지 않는다."""
-    totals: dict[str, int] = {}
-    failed: list[str] = []
-    try:
-        _, totals["ops_event"] = await purge_ledger(engine, SCHEMA, keep=LEDGER_KEEP, batch=batch,
-                                                    budget_seconds=budget_seconds)
-    except Exception:  # noqa: BLE001 - 다음 표로 계속
-        failed.append("ops_event")
-    for table, (column, keep) in RETENTION.items():
-        try:
-            if table == "ops_action":
-                totals[table] = await _purge_done_actions(engine, keep, batch, budget_seconds)
-            else:
-                totals[table] = await purge_older_than(engine, f"{SCHEMA}.{table}", column, keep, batch=batch,
-                                                       budget_seconds=budget_seconds)
-        except Exception:  # noqa: BLE001 - 다음 표로 계속
-            failed.append(table)
+
+    async def ledger() -> int:
+        _, deleted = await purge_ledger(engine, SCHEMA, keep=LEDGER_KEEP, batch=batch, budget_seconds=budget_seconds)
+        return deleted
+
+    async def purge_table(table: str) -> int:
+        column, keep = RETENTION[table]
+        if table == "ops_action":
+            # 임대 만료 여부와 무관하게 진행 중인 동작은 보존한다.
+            return await _purge_done_actions(engine, keep, batch, budget_seconds)
+        return await purge_older_than(engine, f"{SCHEMA}.{table}", column, keep, batch=batch,
+                                      budget_seconds=budget_seconds)
+
+    totals, failed = await run_purge_jobs(
+        ("ops_event", ledger), [(name, partial(purge_table, name)) for name in RETENTION],
+    )
     if failed:
         _log.warning("ops console 보존 삭제 일부 실패: %s", ",".join(failed))
     return totals
 
 
 async def _purge_loop(engine: AsyncEngine, stop: asyncio.Event, interval: float) -> None:
-    # 첫 삭제는 기동 직후가 아니라 한 주기 뒤(배포 직후 부하를 피한다).
-    while not stop.is_set():
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), timeout=interval)
-        if stop.is_set():
-            return
-        try:
-            totals = await purge_once(engine)
-            if any(totals.values()):
-                _log.info("ops console 보존 삭제 %s", totals)
-        except Exception as exc:  # noqa: BLE001 - 보존 삭제 실패가 API를 멈추지 않는다
-            _log.warning("ops console 보존 삭제 실패(%s)", type(exc).__name__)
+    async def cycle() -> None:
+        totals = await purge_once(engine)
+        if any(totals.values()):
+            _log.info("ops console 보존 삭제 %s", totals)
+
+    def on_error(exc: Exception) -> None:
+        _log.warning("ops console 보존 삭제 실패(%s)", type(exc).__name__)
+
+    await wait_and_purge(stop, interval, cycle, on_error)
 
 
 # --- 수명 ------------------------------------------------------------------------------------

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """Transport REST와 동작의 인증, 범위, 멱등·복구 계약."""
 
 from __future__ import annotations
@@ -6,6 +8,7 @@ import asyncio
 import os
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -188,6 +191,50 @@ async def test_named_registry_rejects_foreign_origin(monkeypatch: pytest.MonkeyP
     assert (await dagster.catalog())["name"] == REPOSITORY
 
 
+@pytest.mark.asyncio
+async def test_scope_before_projection_preserves_raw_page_boundary() -> None:
+    fake = FakeDagster()
+    dagster = OpsDagster(LOCATION, "http://127.0.0.1:1/graphql")
+    other = fake.run(fake.outside, tags=dagster.run_filter()["tags"])
+    other["repositoryOrigin"]["repositoryName"] = "elsewhere"
+    local = fake.run(fake.run_id)
+    rows = [other, local, fake.run("bad-id"), None]
+    dagster.execute = AsyncMock(return_value={"runsOrError": {"__typename": "Runs", "results": rows}})
+    assert await dagster.runs(limit=4) == ([local], 4)
+    assert await dagster.run_page(page_size=1, cursor=None) == ([], fake.outside)
+    assert rows[0] is other and len(rows) == 4
+    with pytest.raises(DagsterUnavailable, match="CURSOR"):
+        await dagster.run_page(page_size=1, cursor=fake.outside)
+
+
+@pytest.mark.asyncio
+async def test_run_id_and_event_origin_must_still_match_after_lookup() -> None:
+    fake = FakeDagster()
+    dagster = OpsDagster(LOCATION, "http://127.0.0.1:1/graphql")
+    run_id = fake.run_id
+    node = fake.run(run_id)
+    good = {"__typename": "LogMessageEvent", "runId": run_id, "message": "ok", "level": "INFO"}
+    connection = {"__typename": "EventConnection", "cursor": "next", "hasMore": True, "events": [good]}
+
+    def page(row):
+        return {"runsOrError": {"__typename": "Runs", "results": [{**row, "eventConnection": connection}]}}
+
+    dagster.execute = AsyncMock(side_effect=[
+        {"runOrError": fake.run(fake.outside)},
+        {"runOrError": node}, page(fake.run(fake.outside)),
+        {"runOrError": node}, page({**node, "repositoryOrigin": {**origin(), "repositoryName": "other"}}),
+        {"runOrError": node}, page(node),
+    ])
+    for _ in range(3):
+        assert await dagster.events(run_id, None, 2) is None
+    assert await dagster.events(run_id, None, 2) == connection
+    for invalid in ({**good, "runId": fake.outside}, {k: v for k, v in good.items() if k != "runId"}):
+        connection["events"] = [good, invalid]
+        dagster.execute = AsyncMock(side_effect=[{"runOrError": node}, page(node)])
+        with pytest.raises(DagsterUnavailable, match="RUN_EVENTS_UNAVAILABLE"):
+            await dagster.events(run_id, None, 2)
+
+
 @needs_pg
 def test_action_store_replay_conflict_ownership_and_unknown_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeDagster()
@@ -304,8 +351,9 @@ def test_home_collection_diagnostics_are_authenticated_scoped_and_bounded(monkey
             run_id = variables["filter"]["runIds"][0]
             return {"runsOrError": {"__typename": "Runs", "results": [{
                 **fake.run(run_id, location="other" if run_id == fake.outside else LOCATION),
-                "eventConnection": {"hasMore": False, "events": [
-                    {"__typename": "ExecutionStepFailureEvent", "eventType": "STEP_FAILURE", "message": "Collection failed",
+                "eventConnection": {"__typename": "EventConnection", "hasMore": False, "events": [
+                    {"__typename": "ExecutionStepFailureEvent", "runId": run_id, "eventType": "STEP_FAILURE",
+                     "message": "Collection failed",
                      "timestamp": "1800000000000", "stepKey": "collect_fuel_transport", "level": "ERROR",
                      "failureMetadata": {"metadataEntries": [
                          {"label": "error_code", "text": "ALL_SOURCES_FAILED"},

@@ -35,11 +35,21 @@ test("real authenticated BFF reads scoped Dagster diagnostics and keeps the old 
   await page.goto("/collections");
   await expect(page.getByRole("region", { name: "최근 실행", exact: true })).toContainText("주유소·유가");
   expect(reads).not.toContain(events(runId));
-  await page.getByRole("button", { name: "실패 원인·진단 보기" }).click();
+  const [details] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === events(runId) && url.searchParams.get("errors_only") === "true";
+    }),
+    page.getByRole("button", { name: "실패 원인·진단 보기" }).click(),
+  ]);
+  expect(details.status()).toBe(200);
+  expect(await details.text()).not.toContain("server-only-canary");
   const selected = page.getByLabel("선택한 수집 실패 상세");
   await expect(selected).toContainText("ALL_SOURCES_FAILED");
   await expect(selected).toContainText("실패한 호출 수: 3");
-  expect(await (await page.request.get(events(runId))).text()).not.toContain("server-only-canary");
+  const allEvents = await page.request.get(events(runId));
+  expect(allEvents.status()).toBe(200);
+  expect(await allEvents.text()).not.toContain("server-only-canary");
   expect((await page.request.get(events(foreign))).status()).toBe(404);
 
   await page.goto("/admin/dagster");
