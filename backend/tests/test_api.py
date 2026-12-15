@@ -1506,6 +1506,51 @@ def test_admin_collector_status(client) -> None:
     assert payload["recent_runs"] == []
 
 
+def test_collector_status_filters_airport_runs_before_limit(client) -> None:
+    """같은 Dagster 실행의 고속도로 수집과 더 늦은 타 원천 실행이 공항 이력을 밀어내지 않는다."""
+
+    async def seed_runs() -> None:
+        started = now_utc() - timedelta(minutes=1)
+        async with client.app.state.session_factory() as session:
+            for trigger in ("manual", "scheduler", "dagster_airport", "transport_dagster_highway"):
+                running = trigger == "dagster_airport"
+                session.add(CollectionRun(
+                    trigger=trigger, started_at=started, finished_at=None if running else started,
+                    status="running" if running else "success",
+                    orchestrator_run_id="shared" if "dagster" in trigger else None,
+                ))
+            later = started + timedelta(seconds=30)
+            for trigger in (
+                "dagster_public_parking", "dagster_kric_timetable", "dagster_rail",
+                "dagsterXairport", "dagster_airport_extra", "dagster_ferry_timetable",
+            ):
+                session.add(CollectionRun(trigger=trigger, started_at=later, finished_at=later, status="success"))
+            await session.commit()
+
+    client.portal.call(seed_runs)
+    status = client.get("/v1/admin/collector-status").raise_for_status().json()
+    assert status["latest_snapshot_observed_at"] is not None
+    assert status["last_run"]["trigger"] == "dagster_airport"
+    assert status["last_run"]["status"] == "running"
+    assert status["last_run"]["raw_response_count"] == 0
+    assert status["last_run"] == status["recent_runs"][0]
+    assert [row["trigger"] for row in status["recent_runs"]] == ["dagster_airport", "scheduler", "manual"]
+    bootstrap = client.get("/v1/dashboard/bootstrap").raise_for_status().json()
+    assert bootstrap["collector"]["recent_runs"] == status["recent_runs"]
+    transport = client.get("/v1/transport/collector-status").raise_for_status().json()
+    assert transport["last_run"]["trigger"] == "transport_dagster_highway"
+
+
+def test_collector_status_without_airport_runs(tmp_path: Path) -> None:
+    with build_client(tmp_path, seed_sample_data=False) as client:
+        asyncio.run(insert_collection_run(
+            client, status="success", trigger="dagster_ferry_timetable", error_message=None,
+        ))
+        status = client.get("/v1/admin/collector-status").raise_for_status().json()
+        assert status["last_run"] is None
+        assert status["recent_runs"] == []
+
+
 def test_admin_collector_status_reports_upstream_rate_limit(tmp_path: Path) -> None:
     with build_client(
         tmp_path,

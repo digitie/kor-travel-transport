@@ -40,6 +40,9 @@ from app.services.parking_records import (
 )
 
 
+# 다른 원천도 dagster_로 시작하며 고속도로는 공항과 같은 Dagster 실행을 공유한다.
+# 공항 이력과 한도 원장이 없는 경우의 판정 모두 저장된 트리거를 정확히 대조한다.
+AIRPORT_RUN_FILTER = CollectionRun.trigger.in_(("dagster_airport", "scheduler", "manual"))
 KAC_QUOTA_SOURCE = "airport_kac_quota"
 KAC_FEE_REFRESH_CONTRACT = "kac_fee_daily:v1"
 
@@ -414,7 +417,7 @@ class CollectionService:
             )
         latest_run = await session.scalar(
             select(CollectionRun)
-            .where(CollectionRun.status != "skipped")
+            .where(AIRPORT_RUN_FILTER, CollectionRun.status != "skipped")
             .order_by(CollectionRun.started_at.desc(), CollectionRun.id.desc())
             .limit(1)
         )

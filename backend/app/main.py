@@ -251,7 +251,7 @@ from app.services.backup_restore import (
     restore_backup,
     save_uploaded_backup,
 )
-from app.services.collection import CollectionService, is_upstream_rate_limit_error
+from app.services.collection import AIRPORT_RUN_FILTER, CollectionService, is_upstream_rate_limit_error
 from app.services.fee_rules import quote_parking_fee
 from app.services.flight_status import FLIGHT_DATE_WINDOW_DAYS, FlightStatusService, sanitize_upstream_error
 from app.services.holidays import (
@@ -268,7 +268,7 @@ from app.services.transport_statistics import (
     incident_statistics_rows,
     traffic_statistics_rows,
 )
-from app.services.transport_collection import CollectionScope, OPINET_SOURCE, TRANSPORT_TRIGGER_PREFIX, TransportCollectionService, fuel_read_model_freshness
+from app.services.transport_collection import CollectionScope, OPINET_SOURCE, TransportCollectionService, fuel_read_model_freshness
 
 logger = logging.getLogger(__name__)
 # 장소 지도 200 응답에 실제로 적용한 limit을 알리는 header(공개 gateway 상한 900에 묶였는지 확인용).
@@ -4055,7 +4055,7 @@ async def _load_collection_run_statuses(
     runs = (
         await session.execute(
             select(CollectionRun)
-            .where(~CollectionRun.trigger.startswith(TRANSPORT_TRIGGER_PREFIX, autoescape=True))
+            .where(AIRPORT_RUN_FILTER)
             .order_by(CollectionRun.started_at.desc(), CollectionRun.id.desc())
             .limit(limit)
         )

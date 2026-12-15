@@ -24,13 +24,19 @@
   저장하며,
   `/v1/transport/bus/timetable`은 저장하지 않는 실시간 조회만 제공한다.
 
-통합 수집 실행은 기존 주차 수집과 별도 `CollectionRun.trigger=transport_scheduler`를
-사용한다. 따라서 기존 주차 dashboard의 최근 실행/신선도 집계에 섞이지 않는다. 소스별
+공항 주차 `/v1/admin/collector-status`와 `/v1/dashboard/bootstrap`의 `collector`는
+`dagster_airport`, `scheduler`, `manual` 실행만 시작 시각과 실행 ID의 내림차순으로 최대 5건 조회한다.
+진행 중인 공항 실행도 포함하며, 공항 이력이 없으면 `last_run`은 `null`, `recent_runs`는 빈 배열이다.
+같은 Dagster 실행의 고속도로 수집이나 더 늦은 여객선 시간표 수집은 이 목록에 섞이지 않는다.
+한국공항공사 호출 한도는 `airport_kac_quota` 원장을 우선한다. 원장이 없을 때만 위 세 실행 유형에서
+`skipped`를 제외한 가장 최근 실행의 한도 오류를 확인한다.
+
+`/v1/transport/collector-status`는 `transport_` 접두어가 붙은 통합 수집 실행을 별도로 조회한다. 소스별
 실행 상태는 `transport_collection_states`로 기록하며 실패 시 원본 오류도
 `raw_api_responses`에 남긴다. API는 외부 원본을 매 요청마다 호출하지 않는다.
 실행 transaction이 DB flush 단계에서 rollback되더라도 실패한
-`CollectionRun(trigger LIKE 'transport_%')`을 별도 transaction으로 보존한다.
-`collector-status.last_run`은 이 durable 실행 결과와 안정적인 오류 표지(`collection_failed`, 무효 행 격리만 있는
+통합 수집 실행을 별도 transaction으로 보존한다.
+이 응답의 `last_run`은 보존한 실행 결과와 안정적인 오류 표지(`collection_failed`, 무효 행 격리만 있는
 부분 성공은 `rows_isolated` — 아래 "무효 행 격리의 상태 표시")만 외부에 노출해, 이전 성공 상태를 현재 성공으로 오인하지 않게 한다.
 
 오피넷은 병합된 provider `8708f10`의 60초 화면 대기 상한을 transport 설정과 Compose에도

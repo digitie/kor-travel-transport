@@ -260,7 +260,7 @@ def test_live_blocked_runs_keep_marker_and_never_call_kac_twice(export_client):
     assert collector.client_mode == "live"
     async def previous_failure(s):
         now = now_utc()
-        s.add(CollectionRun(started_at=now, finished_at=now, status="partial_success", trigger="fixture",
+        s.add(CollectionRun(started_at=now, finished_at=now, status="partial_success", trigger="dagster_airport",
                             error_message=f"kac_parking API error 99: {UPSTREAM_RATE_LIMIT_MARKER}"))
     _run(c, previous_failure)
     for _ in range(2):
@@ -523,7 +523,7 @@ def test_quota_deferred_kac_is_not_an_attempted_source(export_client):
 
     async def previous_failure(s):
         now = now_utc()
-        s.add(CollectionRun(started_at=now, finished_at=now, status="partial_success", trigger="fixture",
+        s.add(CollectionRun(started_at=now, finished_at=now, status="partial_success", trigger="dagster_airport",
                             error_message=f"kac_parking API error 99: {UPSTREAM_RATE_LIMIT_MARKER}"))
     _run(c, previous_failure)
     result = _run(c, lambda s: collector.collect(s))
