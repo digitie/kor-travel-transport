@@ -16,7 +16,7 @@ from app.models import (
     TransportCollectionState,
 )
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents
-from app.services.rest_area_collection import REST_AREA_SOURCE
+from app.services.rest_area_collection import REST_AREA_SOURCE, REST_AREA_HOUR_KEYS
 
 RAIL_FACILITY_KEYS = ("환승역 여부", "유실물 취급여부", "안전발판 유무", "스크린도어 설치유무", "승강장 연결여부")
 
@@ -53,7 +53,11 @@ def place_queries(requested, coordinate_conditions, include_unlocated, has_bound
             continue
         model, names, order = specs[kind]
         columns = [getattr(model, name) for name in names.split()]
-        if kind == "rail_station":
+        if kind == "rest_area":
+            # 여러 종류를 한 번에 읽을 때에도 승인된 두 키만 조회한다. 숫자를 문자열로 바꾸지 않는다.
+            columns.append(func.json_build_object(*[part for key in REST_AREA_HOUR_KEYS
+                for part in (key, model.raw_item_json[key])]).label("raw_item_json"))
+        elif kind == "rail_station":
             columns.append(func.json_build_object(*[part for key in RAIL_FACILITY_KEYS
                 for part in (key, model.raw_item_json[key].as_string())]).label("raw_item_json"))
         elif kind in {"ferry_port", "bus_terminal"}:

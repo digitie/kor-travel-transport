@@ -179,6 +179,13 @@ class PublicFuelPageResponse(BaseModel):
     products: list[PublicFuelPageProduct]
 
 
+class RestAreaHours(BaseModel):
+    """휴게소 기준정보의 운영 시각. 적용 요일과 입점 시설별 시간은 확인되지 않는다."""
+
+    open: str | None = Field(default=None, description="운영 시작 시각 원문(operOpenHhmm)")
+    close: str | None = Field(default=None, description="운영 종료 시각 원문(operCloseHhmm)")
+
+
 class PublicParkingHours(BaseModel):
     weekday_open: str | None = None
     weekday_close: str | None = None
@@ -499,6 +506,9 @@ class TransportPlaceMapItem(BaseModel):
     location_point_count: int | None = None
     parking_capacity: int | None = None
     parking_fee_info: str | None = None
+    opening_hours: RestAreaHours | None = Field(
+        default=None, exclude_if=lambda value: value is None, description="고속도로 휴게소 기준정보에만 제공",
+    )
 
     @model_validator(mode="after")
     def valid_map_coordinates(self) -> "TransportPlaceMapItem":
@@ -1726,6 +1736,7 @@ class ExportRestArea(BaseModel):
     last_seen_at: datetime
     admin: ExportAdminAddress | None = None
     raw: dict | None = None
+    opening_hours: RestAreaHours | None = None
 
 
 class RestAreaExportPage(BaseModel):

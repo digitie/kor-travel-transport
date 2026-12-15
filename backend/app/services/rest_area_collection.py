@@ -25,6 +25,7 @@ import asyncio
 from datetime import timedelta
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -43,6 +44,7 @@ from app.models import (
     RestAreaFuelPrice,
     RestAreaReference,
 )
+from app.schemas import RestAreaHours
 from app.services.field_completeness import CompletenessSpec, acknowledged_fields, record_field_completeness
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.services.transport_collection import (
@@ -52,6 +54,22 @@ from app.services.transport_collection import (
 )
 
 logger = logging.getLogger(__name__)
+
+# python-krex-api c5b3160 tests/data/schema-drift/rest_area_std.json에서 확인한 두 필드.
+# 기준정보 원본은 그대로 저장한다. 요일 정보가 없어 매일 또는 24시간 영업으로 확장하지 않는다.
+REST_AREA_HOUR_KEYS = ("operOpenHhmm", "operCloseHhmm")
+
+
+def rest_area_hours(raw: object) -> RestAreaHours:
+    """기존 저장본에서도 시각만 투영한다. 임의 원문이나 다른 시설의 자료는 공개하지 않는다."""
+    def clock(key: str) -> str | None:
+        value = raw.get(key) if isinstance(raw, dict) else None
+        if isinstance(value, str) and re.fullmatch(r"(?:[01]?[0-9]|2[0-3]):?[0-5][0-9]|24:?00", value.strip()):
+            return value.strip()
+        return None
+
+    return RestAreaHours(open=clock(REST_AREA_HOUR_KEYS[0]), close=clock(REST_AREA_HOUR_KEYS[1]))
+
 
 REST_AREA_SOURCE = "krex_rest_area"
 REST_AREA_FUEL_SOURCE = "krex_rest_area_fuel"

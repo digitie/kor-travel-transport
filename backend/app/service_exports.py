@@ -88,7 +88,7 @@ from app.services.export_price_history import build_price_history_router
 from app.services.export_rail_timetable import build_rail_timetable_router
 from app.services.parking_history_cache import accepts_gzip
 from app.services.highway_incidents import current_incidents
-from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE, REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE
+from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE, REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE, rest_area_hours
 from app.services.transport_collection import (
     FUEL_FETCH_TIMEOUT_SECONDS,
     FUEL_STALE_AFTER,
@@ -685,15 +685,18 @@ def _rest_area_page(
     address_rows: Sequence[tuple[int, Any, Any]],
 ) -> RestAreaExportPage:
     addresses = build_admin_addresses(address_rows)
-    items = [ExportRestArea(
-        natural_key=row.identity_key, source=row.source, name=row.name, route_name=row.route_name,
-        direction=row.direction, longitude=row.longitude, latitude=row.latitude,
-        has_gas_station=row.has_gas_station, has_lpg_station=row.has_lpg_station,
-        has_ev_charger=row.has_ev_charger, phone_number=row.phone_number,
-        data_reference_date=row.data_reference_date, first_seen_at=serialize_utc(row.first_seen_at),
-        last_seen_at=serialize_utc(row.last_seen_at), admin=addresses.get(row.id),
-        raw=_loads(row.raw_item_json),
-    ) for row in page]
+    items = []
+    for row in page:
+        raw = _loads(row.raw_item_json)
+        items.append(ExportRestArea(
+            natural_key=row.identity_key, source=row.source, name=row.name, route_name=row.route_name,
+            direction=row.direction, longitude=row.longitude, latitude=row.latitude,
+            has_gas_station=row.has_gas_station, has_lpg_station=row.has_lpg_station,
+            has_ev_charger=row.has_ev_charger, phone_number=row.phone_number,
+            data_reference_date=row.data_reference_date, first_seen_at=serialize_utc(row.first_seen_at),
+            last_seen_at=serialize_utc(row.last_seen_at), admin=addresses.get(row.id),
+            raw=raw, opening_hours=rest_area_hours(raw),
+        ))
     return RestAreaExportPage(
         generated_at=now_utc(), collection=collection, items=items,
         next_cursor=str(page[-1].id) if has_more else None, has_more=has_more,
