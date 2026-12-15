@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """Transport 콘솔에서 허용하는 Dagster operation과 저장소 경계."""
 
 from __future__ import annotations
@@ -9,12 +11,12 @@ from uuid import UUID
 
 import httpx
 from kortravelcommon.dagster_ops import RunAction, execute_run_action, supports_full_reexecution
+from kortravelcommon.dagster_run_scope import matches_run
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 
-from app.core.ops_bridge import _graphql_url
+from app.core.ops_bridge import REPOSITORY, _graphql_url
 
-REPOSITORY = "__repository__"
 ACTIVE = frozenset({"QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING"})
 TERMINAL = frozenset({"SUCCESS", "FAILURE", "CANCELED"})
 LAUNCHABLE = frozenset({
@@ -85,9 +87,9 @@ query KtOpsTransportRunEvents($filter: RunsFilter!, $cursor: String, $limit: Int
     ... on Runs { results {
       runId repositoryOrigin { repositoryLocationName repositoryName }
       eventConnection(afterCursor: $cursor, limit: $limit) {
-        cursor hasMore events {
+        __typename cursor hasMore events {
           __typename
-          ... on MessageEvent { message timestamp level stepKey eventType }
+          ... on MessageEvent { runId message timestamp level stepKey eventType }
           ... on ExecutionStepFailureEvent { failureMetadata { metadataEntries {
             label ... on TextMetadataEntry { text } ... on IntMetadataEntry { intValue }
             ... on FloatMetadataEntry { floatValue } ... on BoolMetadataEntry { boolValue }
@@ -190,9 +192,8 @@ class OpsDagster:
     def selector(self) -> dict[str, str]:
         return {"repositoryLocationName": self.location, "repositoryName": REPOSITORY}
 
-    def owns(self, run: Mapping[str, Any]) -> bool:
-        origin = run.get("repositoryOrigin")
-        return isinstance(origin, dict) and all(origin.get(key) == val for key, val in self.selector.items())
+    def owns(self, run: object, *, expected_run_id: str | None = None) -> bool:
+        return matches_run(run, location=self.location, repository=REPOSITORY, expected_run_id=expected_run_id)
 
     def run_filter(self, **filters: Any) -> dict[str, Any]:
         return {
@@ -230,28 +231,67 @@ class OpsDagster:
         return repo
 
     async def run(self, run_id: str) -> dict[str, Any] | None:
-        node = (await self.execute("KtOpsTransportRunDetail", {"runId": run_id})).get("runOrError") or {}
-        if node.get("__typename") not in {"Run", "RunNotFoundError"}:
+        if not uuid_text(run_id):
+            return None
+        node = (await self.execute("KtOpsTransportRunDetail", {"runId": run_id})).get("runOrError")
+        if not isinstance(node, dict) or node.get("__typename") not in ("Run", "RunNotFoundError"):
             raise DagsterUnavailable("RUN_UNAVAILABLE")
-        return node if node.get("__typename") == "Run" and node.get("runId") == run_id and self.owns(node) else None
+        return node if node["__typename"] == "Run" and self.owns(node, expected_run_id=run_id) else None
 
-    async def runs(self, *, limit: int, cursor: str | None = None, **filters: Any) -> tuple[list[dict[str, Any]], int]:
+    async def _run_rows(self, limit: int, cursor: str | None, filters: dict[str, Any]) -> list[Any]:
         node = (await self.execute("KtOpsTransportRuns", {
             "filter": self.run_filter(**filters), "cursor": cursor, "limit": limit,
-        })).get("runsOrError") or {}
-        if node.get("__typename") != "Runs" or not isinstance(node.get("results"), list):
+        })).get("runsOrError")
+        if not isinstance(node, dict) or node.get("__typename") != "Runs" or not isinstance(node.get("results"), list):
             raise DagsterUnavailable("RUNS_UNAVAILABLE")
-        rows = node["results"]
-        return [row for row in rows if isinstance(row, dict) and self.owns(row) and uuid_text(row.get("runId"))], len(rows)
+        return node["results"]
+
+    def _owned_runs(self, rows: list[Any]) -> list[dict[str, Any]]:
+        return [row for row in rows if isinstance(row, dict) and self.owns(row) and uuid_text(row.get("runId"))]
+
+    async def runs(self, *, limit: int, cursor: str | None = None, **filters: Any) -> tuple[list[dict[str, Any]], int]:
+        rows = await self._run_rows(limit, cursor, filters)
+        return self._owned_runs(rows), len(rows)
+
+    async def run_page(self, *, page_size: int, cursor: str | None, **filters: Any) -> tuple[list[dict[str, Any]], str | None]:
+        # 외부 실행만 있는 쪽도 원본 경계에서 전진한다. 다음 쪽 확인용 한 행은 소비하지 않는다.
+        rows = await self._run_rows(page_size + 1, cursor, filters)
+        window = rows[:page_size]
+        next_key = None
+        if len(rows) > page_size:
+            last = window[-1]
+            next_key = last.get("runId") if isinstance(last, dict) else None
+            if not uuid_text(next_key) or next_key == cursor:
+                raise DagsterUnavailable("RUNS_CURSOR_UNAVAILABLE")
+        return self._owned_runs(window), next_key
 
     async def events(self, run_id: str, cursor: str | None, limit: int) -> dict[str, Any] | None:
+        if await self.run(run_id) is None:
+            return None
         node = (await self.execute("KtOpsTransportRunEvents", {
             "filter": self.run_filter(runIds=[run_id]), "cursor": cursor, "limit": limit,
-        })).get("runsOrError") or {}
-        if node.get("__typename") != "Runs":
+        })).get("runsOrError")
+        if not isinstance(node, dict) or node.get("__typename") != "Runs" or not isinstance(node.get("results"), list):
             raise DagsterUnavailable("RUN_EVENTS_UNAVAILABLE")
-        return next((r.get("eventConnection") or {} for r in node.get("results", [])
-                     if r.get("runId") == run_id and self.owns(r)), None)
+        rows = node["results"]
+        if not rows:
+            return None
+        if len(rows) != 1 or not isinstance(rows[0], dict):
+            raise DagsterUnavailable("RUN_EVENTS_UNAVAILABLE")
+        if not self.owns(rows[0], expected_run_id=run_id):
+            return None
+        connection = rows[0].get("eventConnection")
+        if (not isinstance(connection, dict) or connection.get("__typename") != "EventConnection"
+                or not isinstance(connection.get("events"), list)):
+            raise DagsterUnavailable("RUN_EVENTS_UNAVAILABLE")
+        for event in connection["events"]:
+            if (not isinstance(event, dict) or not isinstance(event.get("__typename"), str)
+                    or event.get("runId") != run_id or not isinstance(event.get("level"), str)
+                    or not isinstance(event.get("message"), str)
+                    or any(event.get(key) is not None and not isinstance(event[key], str)
+                           for key in ("stepKey", "eventType"))):
+                raise DagsterUnavailable("RUN_EVENTS_UNAVAILABLE")
+        return connection
 
     async def reexecute(self, run_id: str, correlation_tags: Mapping[str, str]) -> str:
         # Common이 원본 실행과 전체 실행 계획을 다시 확인하고 원본당 고정 제출 키를 사용한다.

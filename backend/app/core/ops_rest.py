@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """공용 운영 콘솔 REST. 관리 BFF 인증을 공용 live 라우터와 공유한다."""
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from kortravelcommon.ops.action_store import REPLAY_HEADERS, ActionRecord
 from kortravelcommon.ops.actions import action_problem, parse_idempotency_key, result_http_status
 from kortravelcommon.ops.cursor import CursorCodec, query_fingerprint
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
+from kortravelcommon.ops.dagster_events import EventCursorError, matches_event, next_event_cursor
 from kortravelcommon.ops.live import Principal, can_read_audit
 from kortravelcommon.ops.models import (
     OpsActionOutcome,
@@ -607,8 +610,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                 upstream["statuses"] = [status]
             if started_to:
                 upstream["createdBefore"] = started_to.timestamp()
-            rows, received = await rest.dagster.runs(limit=page_size + 1, cursor=after, **upstream)
-            window = rows[:page_size]
+            window, next_key = await rest.dagster.run_page(page_size=page_size, cursor=after, **upstream)
             items = []
             for row in window:
                 started = timestamp(row.get("startTime"))
@@ -617,7 +619,6 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                 if started_to and (started is None or started >= started_to):
                     continue
                 items.append(rest.run_item(row))
-            next_key = window[-1]["runId"] if received > page_size and window else None
         next_cursor = rest.reads.cursor.encode(kind="ops.runs", fingerprint=fp, key=next_key) if next_key else None
         return envelope(request, OpsRuns(items=items), snapshot=snap,
                         page=OpsPageMeta(page_size=page_size, next_cursor=next_cursor))
@@ -669,8 +670,10 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
             reason="NO_RECENT_DAGSTER_UPDATE" if stalled else None, last_update_at=updated,
         ), snapshot=snap)
 
-    async def read_events(run_id: str, cursor: str | None, page_size: int, min_level: str | None,
-                          step_key: str | None = None, errors_only: bool = False) -> tuple[list[OpsLogLine], str | None]:
+    async def read_events(
+        run_id: str, cursor: str | None, page_size: int, min_level: str | None,
+        step_key: str | None = None, errors_only: bool = False,
+    ) -> tuple[list[tuple[int, OpsLogLine]], str | None]:
         run_id = uuid_text(run_id)
         if not run_id:
             raise OpsError(404, "RUN_NOT_FOUND")
@@ -680,21 +683,28 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         node = await rest.dagster.events(run_id, after, page_size)
         if node is None:
             raise OpsError(404, "RUN_NOT_FOUND")
-        min_rank = max(LEVELS.index(min_level) if min_level in LEVELS else 0, 3 if errors_only else 0)
+        try:
+            next_key = next_event_cursor(after=after, has_more=node.get("hasMore"), cursor=node.get("cursor"))
+        except EventCursorError as exc:
+            raise DagsterUnavailable("RUN_EVENTS_CURSOR_UNAVAILABLE") from exc
+        allowed = LEVELS[LEVELS.index(min_level):] if min_level in LEVELS else LEVELS
+        steps = (step_key,) if step_key else ()
         result = []
-        for row in node.get("events", []):
-            level = row.get("level")
-            if level not in LEVELS or LEVELS.index(level) < min_rank or (step_key and row.get("stepKey") != step_key):
+        # 같은 밀리초에 여러 건이 있어도 필터 변경으로 원본 행 번호가 바뀌지 않게 한다.
+        for index, row in enumerate(node["events"]):
+            level = row["level"]
+            if not matches_event(level=level, allowed_levels=allowed, step=row.get("stepKey"),
+                                 steps=steps, errors_only=errors_only):
                 continue
-            result.append(OpsLogLine(at=timestamp(row.get("timestamp"), milliseconds=True), level=level,
-                                     step_key=row.get("stepKey"), event_type=row.get("eventType"),
-                                     event_kind=row.get("__typename"),
-                                     diagnostics=event_diagnostics(row),
-                                     message=scrub(str(row.get("message") or ""))[:2048]))
-        next_key = node.get("cursor") if node.get("hasMore") else None
-        if node.get("hasMore") and (not isinstance(next_key, str) or not next_key or next_key == after):
-            raise DagsterUnavailable("RUN_EVENTS_CURSOR_UNAVAILABLE")
+            line = OpsLogLine(at=timestamp(row.get("timestamp"), milliseconds=True), level=level,
+                              step_key=row.get("stepKey"), event_type=row.get("eventType"),
+                              event_kind=row["__typename"], diagnostics=event_diagnostics(row),
+                              message=scrub(row["message"])[:2048])
+            result.append((index, line))
         token = rest.reads.cursor.encode(kind="ops.events", fingerprint=fp, key=next_key) if next_key else None
+        # 공용 코덱의 ops.events 검증 한도를 넘는 위치는 다음 요청에서 사용할 수 없다.
+        if token and len(token) > 2048:
+            raise DagsterUnavailable("RUN_EVENTS_CURSOR_UNAVAILABLE")
         return result, token
 
     @router.get("/dagster/runs/{run_id}/events", response_model=OpsEnvelope[OpsRunEvents], responses=READ_ERRORS)
@@ -702,7 +712,8 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                      page_size: PageSize = 100, min_level: LogLevel | None = None,
                      step_key: Annotated[str | None, Query(max_length=200)] = None, errors_only: bool = False):
         snap = await rest.reads.snapshot()
-        rows, next_cursor = await read_events(run_id, cursor, page_size, min_level, step_key, errors_only)
+        indexed, next_cursor = await read_events(run_id, cursor, page_size, min_level, step_key, errors_only)
+        rows = [row for _, row in indexed]
         return envelope(request, OpsRunEvents(items=rows, step_counts=dict(Counter(row.step_key or "-" for row in rows)),
                                               error_counts=dict(Counter(row.step_key or "-" for row in rows
                                                                         if row.level in {"ERROR", "CRITICAL"}))),
@@ -849,7 +860,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
             items = [OpsLogRecord(log_id=f"{run_id}:{row.at.isoformat()}:{i}", source="run", at=row.at,
                                   app=rest.app, level=row.level, event=row.event_type, message=row.message,
                                   run_id=run_id, detail={"step_key": row.step_key})
-                     for i, row in enumerate(rows) if row.at]
+                     for i, row in rows if row.at]
             return envelope(request, OpsLogs(items=items), snapshot=snap,
                             page=OpsPageMeta(page_size=page_size, next_cursor=token))
         table = {"system": SYSTEM, "request": REQUESTS, "audit": AUDIT}[source]

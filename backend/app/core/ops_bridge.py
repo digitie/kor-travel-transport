@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 # Adapted from kor-travel-geo PR #672 (Youn-sok Choi).
 """공용 운영 콘솔 Dagster 브리지(OPS-CONSOLE-ADOPT) — run·step 원장 이벤트, run 요약, 실패 서명, 경보.
 
@@ -44,6 +45,7 @@ from kortravelcommon.dagster_monitoring import (
     run_failure_components,
     run_trigger,
 )
+from kortravelcommon.dagster_run_scope import matches_run
 from kortravelcommon.http import bounded_request
 from kortravelcommon.ops.alert_delivery import TelegramPolicy, telegram_request
 from kortravelcommon.ops.context import writing_var
@@ -53,6 +55,7 @@ from kortravelcommon.ops.dagster_bridge import (
     BridgeStats,
     DagsterBridge,
     DagsterUnavailable,
+    DeferBridgeRun,
 )
 from kortravelcommon.ops.events import emit_event
 from kortravelcommon.ops.grouped_alerts import (
@@ -84,6 +87,7 @@ __all__ = [
 
 _LOGGER = logging.getLogger(__name__)
 
+REPOSITORY = "__repository__"
 APP_PREFIXES = ("app",)
 ALERT_COALESCE = timedelta(hours=1)
 DELIVERY_TTL = timedelta(minutes=5)
@@ -91,7 +95,7 @@ DELIVERY_MAX_ATTEMPTS = 5
 DELIVERY_BACKOFF_BASE = timedelta(minutes=5)
 DELIVERY_BACKOFF_MAX = timedelta(hours=1)
 #: 끝난 run의 마지막 이벤트 몇 개를 읽는다(실패 이벤트는 끝에 있다). 다른 이벤트는
-#: `__typename`만이라 응답이 작다.
+#: 종류와 실행 ID만 받아 응답이 작다.
 TAIL_EVENTS = 1000  # Dagster logsForRun의 요청당 상한. 커서도 같은 폭으로 되감는다.
 UNAVAILABLE_RETRIES = 3
 
@@ -108,7 +112,7 @@ query KtOpsTransportRunFinished($runId: ID!) {
       endTime
       parentRunId
       tags { key value }
-      repositoryOrigin { repositoryLocationName }
+      repositoryOrigin { repositoryLocationName repositoryName }
     }
     ... on RunNotFoundError { message }
     ... on PythonError { message }
@@ -124,6 +128,7 @@ query KtOpsTransportRunTail($runId: ID!, $afterCursor: String, $limit: Int!) {
     ... on EventConnection {
       events {
         __typename
+          ... on MessageEvent { runId }
           ... on ExecutionStepFailureEvent {
             stepKey
             timestamp
@@ -148,6 +153,13 @@ query KtOpsTransportRunTail($runId: ID!, $afterCursor: String, $limit: Int!) {
 }
 """,
 }
+
+
+def _owns_events(events: object, run_id: str) -> bool:
+    # 한 줄이라도 출처가 다르면 그 쪽의 커서도 신뢰할 수 없다.
+    return isinstance(events, list) and all(
+        isinstance(event, dict) and event.get("runId") == run_id for event in events
+    )
 
 
 class TransportDagsterGraphQL:
@@ -189,6 +201,14 @@ class TransportDagsterGraphQL:
         data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, dict) or body.get("errors"):
             raise DagsterUnavailable("GRAPHQL_ERROR")
+        if operation in ("KtOpsRunEvents", "KtOpsTransportRunTail"):
+            logs = data.get("logsForRun")
+            if not isinstance(logs, dict) or logs.get("__typename") == "RunNotFoundError":
+                raise DeferBridgeRun
+            # 기본 로그는 공용 브리지가 행을 거르기 전에, 종료 꼬리는 기록기가 검증한다.
+            if (operation == "KtOpsRunEvents" and logs.get("__typename") == "EventConnection"
+                    and not _owns_events(logs.get("events"), variables["runId"])):
+                raise DeferBridgeRun
         return data
 
 
@@ -227,42 +247,43 @@ class FailureRecorder(TerminalRunMonitor):
         self.graphql = graphql
         self.telegram_enabled = telegram_enabled
 
-    async def _fetch(self, conn: AsyncConnection, run: BridgeRun) -> dict[str, Any]:
-        cursor = await conn.scalar(
-            text("SELECT log_cursor FROM ops_console.ops_bridge_run WHERE run_id = :r"), {"r": run.run_id}
-        )
+    async def _fetch(self, run: BridgeRun, cursor: str | None) -> dict[str, Any] | None:
         data = await self.graphql.execute("KtOpsTransportRunFinished", {"runId": run.run_id})
         node = data.get("runOrError")
-        if not isinstance(node, dict) or node.get("__typename") != "Run" or node.get("runId") != run.run_id:
+        if isinstance(node, dict) and node.get("__typename") == "PythonError":
             raise DagsterUnavailable("RUN_DETAILS_UNAVAILABLE")
-        if (node.get("repositoryOrigin") or {}).get("repositoryLocationName") != run.location:
-            return data
+        if not isinstance(node, dict) or node.get("__typename") != "Run":
+            return None
+        if node.get("jobName") != run.job_name or not matches_run(
+            node, location=run.location, repository=REPOSITORY, expected_run_id=run.run_id,
+        ):
+            return None  # 소유 범위 불일치는 일시 장애 재시도나 이전 관측값으로 대체하지 않는다.
         await self.load_tail(
             self.graphql, "KtOpsTransportRunTail", run_id=run.run_id, node=node,
             cursor=cursor, limit=TAIL_EVENTS,
         )
+        if not _owns_events(node["eventConnection"]["events"], run.run_id):
+            return None
         return data
 
-    async def __call__(self, conn: AsyncConnection, run: BridgeRun) -> None:
-        # Dagster를 못 읽으면 이 주기 전체를 되돌려 다음 주기가 다시 처리하게 한다(형식 없는 서명
-        # 으로 잘못 경보하고 occurrence가 남아 고쳐지지 않는 것보다 낫다). 같은 run이 커밋 전 3번
-        # 실패하면 확보한 정보만으로 기록하고 넘어간다 — 한 run이 브리지 전체를 멈추지 않게. 그 밖의
-        # 오류는 이 run만 savepoint로 되돌리고 ERROR로 남긴다(ops_log·log.tail로 보인다).
+    async def prepare_finished(self, run: BridgeRun, cursor: str | None) -> Mapping[str, Any] | None:
+        # 브리지가 이번 주기의 마지막 커서를 확정하기 전에 소유권과 종료 로그를 함께 검증한다.
+        # 출처 불일치는 해당 실행만 보류하고, 통신 장애만 커밋 전 3회까지 재시도한다.
         try:
-            data = await self._fetch(conn, run)
+            return await self._fetch(run, cursor)
         except DagsterUnavailable:
             available = self.fallback(run.run_id)
             if available is None:
                 raise
             _LOGGER.error("ops bridge: run %s incomplete — recording available facts", run.run_id)
-            data = available
-        node = data.get("runOrError") or {}
-        origin = (node.get("repositoryOrigin") or {}).get("repositoryLocationName")
-        if node.get("__typename") == "Run" and origin != run.location:
-            return  # 공용 instance의 다른 코드 위치 run은 기록하지 않는다(scope)
+            return available
+
+    async def __call__(self, conn: AsyncConnection, run: BridgeRun) -> None:
+        if run.terminal_payload is None:
+            raise RuntimeError("검증한 종료 실행 정보가 없습니다")
         try:
             async with conn.begin_nested():
-                await self._record(conn, run, data)
+                await self._record(conn, run, run.terminal_payload)
         except Exception:
             _LOGGER.error("ops bridge: run %s finish record failed", run.run_id, exc_info=True)
 
@@ -499,6 +520,8 @@ class OpsBridge:
             cfg=LEDGER,
             graphql=self.graphql,
             code_locations=[settings.ops_dagster_location],
+            repositories={settings.ops_dagster_location: REPOSITORY},
+            prepare_finished=self.recorder.prepare_finished,
             on_run_finished=self.recorder,
             hub=hub,  # dagster.run_log 휘발 줄은 이 프로세스의 구독자에게만
         )

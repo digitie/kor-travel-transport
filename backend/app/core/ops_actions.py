@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """Transport 운영 동작의 권한·확인·멱등 실행·복구."""
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from kortravelcommon.ops.actions import (
 from kortravelcommon.ops.dagster_actions import DAGSTER_TARGETS, validate_dagster_action
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 from kortravelcommon.ops.events import emit_event
-from kortravelcommon.ops.failure_actions import FAILURE_TARGETS, validate_failure_action
+from kortravelcommon.ops.failure_actions import FAILURE_TARGETS, validate_failure_alias
 from kortravelcommon.ops.models import OpsActionRequest, OpsActionTarget, OpsAllowedAction
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -149,14 +151,7 @@ def validate(request: OpsActionRequest, action_id: str) -> OpsActionRequest:
         reject(confirmation)
     normalized = request.model_copy(update={"target": OpsActionTarget(kind=request.target.kind, id=target)})
     if request.action in FAILURE_TARGETS:
-        # 공용 검증용 사본만 변환한다. 원장의 signature와 명시적인 null 메모는 그대로 둔다.
-        params = request.params
-        if request.action == "failure.ack" and params.get("memo") is None:
-            params = {key: value for key, value in params.items() if key != "memo"}
-        common = normalized.model_copy(update={
-            "target": OpsActionTarget(kind=FAILURE_TARGETS[request.action], id=target), "params": params,
-        })
-        if error := validate_failure_action(common):
+        if error := validate_failure_alias(normalized, expected_kind="signature"):
             reject(error)
     elif request.action in DAGSTER_TARGETS:
         if error := validate_dagster_action(normalized):

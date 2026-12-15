@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Transport Dagster location을 배포 전에 멈추고(pause·drain) 배포 뒤 원래대로 되돌린다(restore).
 
+승인된 source clone의 scripts/_common/dagster_deploy_runs.py도 함께 전달한다. 단독 복사는 거절한다.
 운영(Odroid) 호스트에서 표준 라이브러리만으로 돈다. 공용 webserver의 loopback GraphQL만 쓰고
 공용 daemon·다른 테넌트의 instigator는 건드리지 않는다.
 
@@ -32,9 +33,11 @@ snapshot·pause-long·pause는 다른 배포 도구(`apply-when-ready`·`rollout
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -42,6 +45,36 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
+
+# 승인된 clone의 scripts/_common도 함께 전달한다. 시스템 Python에서 외부 패키지를 찾지 않는다.
+_DEPLOY_RUNS_SHA256 = "521768d8c7dfe11bee4a613c3bd1b2308a73c859f85b75f060b61e39448c0649"
+
+
+def _load_deploy_runs():
+    """격리 실행과 runpy 모두 검증한 바이트만 실행한다. 캐시나 검색 경로를 쓰지 않는다."""
+    script = Path(__file__).absolute()
+    try:
+        if script.resolve(strict=True) != script:
+            raise OSError
+        directory = os.open(script.parent / "_common", os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open("dagster_deploy_runs.py", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, "rb") as source:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError
+                data = source.read(65536)
+        finally:
+            os.close(directory)
+        if len(data) == 65536 or hashlib.sha256(data).hexdigest() != _DEPLOY_RUNS_SHA256:
+            raise OSError
+    except (OSError, RuntimeError):
+        raise SystemExit("Common 활성 실행 판정 파일이 없거나 승인본과 다르다") from None
+    namespace = {"__name__": "_common.dagster_deploy_runs"}
+    exec(compile(data, "_common/dagster_deploy_runs.py", "exec", dont_inherit=True), namespace)
+    return namespace["assess_active_runs"], namespace["IncompleteActiveRuns"]
+
+
+assess_active_runs, IncompleteActiveRuns = _load_deploy_runs()
 
 LOCATION = "kor-travel-transport"
 DEFAULT_GRAPHQL_URL = "http://127.0.0.1:11002/graphql"
@@ -110,8 +143,10 @@ class Dagster:
             raise QuiesceError("GraphQL 응답 상한을 넘었다")
         try:
             payload = json.loads(raw)
-        except json.JSONDecodeError:
+        except ValueError:
             raise QuiesceError("GraphQL 응답이 JSON이 아니다") from None
+        if not isinstance(payload, dict):
+            raise QuiesceError("GraphQL 응답 형식이 잘못됐다")
         if payload.get("errors") or not isinstance(payload.get("data"), dict):
             raise QuiesceError(f"GraphQL 오류: {json.dumps(payload.get('errors'), ensure_ascii=False)[:500]}")
         return payload["data"]
@@ -198,23 +233,23 @@ def transport_runs(dagster: Dagster) -> list[dict]:
 
     각 행의 `schedule`·`sensor`는 run을 낸 instigator 이름(`dagster/schedule_name`·`dagster/sensor_name` tag)이다.
     """
-    runs = dagster.graphql(RUNS_QUERY)["runsOrError"]
-    if runs.get("__typename") != "Runs" or len(runs["results"]) >= RUN_LIMIT:
-        raise QuiesceError("active run 관측이 불완전하다")
+    runs = dagster.graphql(RUNS_QUERY).get("runsOrError")
+    try:
+        verdicts = assess_active_runs(runs, location=dagster.location, limit=RUN_LIMIT)
+    except IncompleteActiveRuns:
+        raise QuiesceError("active run 관측이 불완전하다") from None
     blocking = []
-    for row in runs["results"]:
-        origin = (row.get("repositoryOrigin") or {}).get("repositoryLocationName")
-        tags = [t["value"] for t in row.get("tags", []) if t["key"] == "dagster/code_location"]
-        if (
-            len(tags) > 1
-            or not (origin or tags)
-            or (origin and tags and origin != tags[0])
-            or (origin or tags[0]) == dagster.location
-        ):
-            named = {t["key"]: t["value"] for t in row.get("tags", [])}
-            blocking.append({"run_id": row["runId"], "status": row.get("status"), "location": origin or (tags or [None])[0],
-                             "job": row.get("pipelineName"),
-                             "schedule": named.get("dagster/schedule_name"), "sensor": named.get("dagster/sensor_name")})
+    for row, verdict in zip(runs["results"], verdicts, strict=True):
+        if verdict == "other":
+            continue
+        # 불명확한 실행은 짧은 job이라도 1단계 대기에서 제외하지 않는다.
+        named = {t["key"]: t["value"] for t in row["tags"]}
+        blocking.append({
+            "run_id": row["runId"], "status": row.get("status"),
+            "location": dagster.location if verdict == "target" else None,
+            "job": row.get("pipelineName"),
+            "schedule": named.get("dagster/schedule_name"), "sensor": named.get("dagster/sensor_name"),
+        })
     return blocking
 
 

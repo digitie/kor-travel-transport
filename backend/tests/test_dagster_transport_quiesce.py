@@ -1,7 +1,10 @@
 """배포 전 Transport pause·drain과 배포 뒤 restore 스크립트(T-DEPLOY-02)."""
 
+import hashlib
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -541,3 +544,80 @@ def test_drain_long_drift_says_restore_required(tmp_path):
     fake.items[("kor-travel-weather", "weather", "schedule", "alerts")]["stored"] = "STOPPED"
     message = _run(fake, "drain-long", "--snapshot", str(snap), "--timeout", "0", "--interval", "0")
     assert "RESTORE REQUIRED" in message and "restore --snapshot" in message
+
+
+@pytest.mark.parametrize("origin,tags", [
+    (LOC, ["weather"]), ("weather", [LOC]), (LOC, [LOC, LOC]),
+    (None, [LOC, LOC]), ("weather", ["weather", "weather"]), (None, []), (LOC, [" "]),
+])
+def test_ambiguous_short_job_waits_in_both_phases(origin, tags):
+    row = _run_row("r", job="airport_job", schedule="airport")
+    row["repositoryOrigin"] = None if origin is None else {"repositoryLocationName": origin}
+    row["tags"] = row["tags"][1:] + [{"key": "dagster/code_location", "value": tag} for tag in tags]
+    fake = FakeDagster(_two_phase_items(), runs=[row])
+    expected = [{"run_id": "r", "location": None, "status": "STARTED",
+                 "job": "airport_job", "schedule": "airport", "sensor": None}]
+    assert q.long_runs(fake) == expected
+    assert q.transport_runs(fake) == expected
+
+
+@pytest.mark.parametrize("payload", [
+    {}, {"runsOrError": {"__typename": "Runs"}},
+    {"runsOrError": {"__typename": "Runs", "results": [{"tags": []}]}},
+    {"runsOrError": {"__typename": "Runs", "results": [_run_row(str(i), location="weather") for i in range(1000)]}},
+])
+def test_incomplete_runs_do_not_clear_drain(payload):
+    fake = FakeDagster(_items())
+
+    def graphql(query):
+        assert "statuses:[NOT_STARTED,QUEUED,STARTING,STARTED,CANCELING]},limit:1000" in query
+        assert "runId status pipelineName repositoryOrigin{repositoryLocationName} tags{key value}" in query
+        return payload
+
+    fake.graphql = graphql
+    with pytest.raises(q.QuiesceError, match="불완전"):
+        q.transport_runs(fake)
+
+
+def test_graphql_errors_with_empty_runs_block(monkeypatch):
+    import io
+
+    body = {"errors": [{"message": "error"}], "data": {"runsOrError": {"__typename": "Runs", "results": []}}}
+    monkeypatch.setattr(q.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps(body).encode()))
+    with pytest.raises(q.QuiesceError, match="GraphQL"):
+        q.transport_runs(q.Dagster(q.DEFAULT_GRAPHQL_URL, "cs"))
+
+
+def test_deploy_runs_distribution(tmp_path):
+    # 승인 clone과 같은 상대 경로만 전달한다. 단독 복사·변조·링크는 명령 해석 전 차단한다.
+    script = Path(q.__file__)
+    copy = tmp_path / script.name
+    copy.write_bytes(script.read_bytes())
+    local = tmp_path / "_common"
+    local.mkdir()
+    module = local / "dagster_deploy_runs.py"
+    original = script.parent / "_common" / module.name
+    assert hashlib.sha256(original.read_bytes()).hexdigest() == q._DEPLOY_RUNS_SHA256
+
+    def invoke(*args):
+        return subprocess.run([sys.executable, "-IB", *args], cwd=tmp_path, capture_output=True, text=True)
+
+    def refused():
+        result = invoke(copy, "--help")
+        assert result.returncode != 0 and "승인본" in result.stderr
+
+    refused()
+    module.write_bytes(original.read_bytes() + b"\n")
+    refused()
+    module.unlink()
+    module.symlink_to(original)
+    refused()
+    module.unlink()
+    local.rmdir()
+    local.symlink_to(original.parent)
+    refused()
+    local.unlink()
+    local.mkdir()
+    module.write_bytes(original.read_bytes())
+    assert invoke(copy, "--help").returncode == 0
+    assert invoke("-c", "import runpy,sys; runpy.run_path(sys.argv[1])", copy).returncode == 0

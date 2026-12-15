@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """운영 콘솔 live 인증 경계와 PostgreSQL 원장 연결을 확인한다."""
 
 from __future__ import annotations
@@ -7,9 +9,11 @@ import json
 import os
 from base64 import urlsafe_b64encode
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
 from kortravelcommon.ops.events import emit_event
 from kortravelcommon.ops.ticket import issue_ticket
 from sqlalchemy import text
@@ -63,6 +67,35 @@ def test_live_disabled_and_http_admin_boundary(tmp_path: Path) -> None:
             "/v1/ops/live", headers={"Origin": ORIGIN},
         ):
             pytest.fail("disabled websocket accepted")
+
+
+def test_live_order_and_registered_topics_survive_cursor_outage(monkeypatch):
+    settings = Settings(_env_file=None, database_url="sqlite+aiosqlite:///:memory:",
+                        transport_admin_write_token=TOKEN, transport_ops_action_grants={})
+    runtime = ops_live.OpsRuntime(settings, fallback_engine=Mock())
+    runtime.live = True
+    runtime.engine = Mock()
+    runtime.engine.connect.side_effect = TimeoutError
+    runtime.hub.topics = {
+        spec.name: spec for spec in ops_live.DEFAULT_TOPICS
+        if spec.name in {"dagster.run", "log.tail", "action"}
+    }
+    app = FastAPI()
+    app.include_router(ops_live.build_ops_router(
+        runtime, not_found_detail="missing", rest_capabilities=("calls", "logs", "resources"),
+        actions=("run.cancel",),
+    ))
+    with TestClient(app, headers={ops_live.ADMIN_TOKEN_HEADER: TOKEN}) as client:
+        body = client.get("/capabilities").json()
+        assert "live_cursor" not in body["meta"]
+        assert body["data"] == {
+            "ops_contract": 1, "capabilities": ["live", "calls", "logs", "resources"],
+            "topics": ["action", "dagster.run", "log.tail"], "actions": [],
+        }
+        monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read"}))
+        assert client.get("/capabilities").json()["data"] == {
+            "ops_contract": 1, "capabilities": ["live", "calls"], "topics": ["dagster.run"], "actions": [],
+        }
 
 
 @pytest.mark.skipif(not PG_URL.startswith("postgres") or os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") != "1",
