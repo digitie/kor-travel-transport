@@ -5,7 +5,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dateTime, hasCoordinates, TransportError, transportGet } from "@/lib/journey";
-import { parkingHours, parkingNumber, type PublicParkingItem } from "@/lib/public-parking";
+import { ParkingOpeningHours } from "./place-opening-hours";
+import { parkingNumber, type PublicParkingItem } from "@/lib/public-parking";
 import { collectionSourceLabel } from "@/lib/transport-presentation";
 
 export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?: () => void }) {
@@ -47,13 +48,7 @@ export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?
       {row("월 정기권", parkingNumber(item.monthly_fee, "원"))}{row("결제 방법", item.payment_methods)}
     </dl>
     <h3>운영시간</h3>
-    <dl className="public-parking-data">
-      {row("운영 요일", item.operating_days)}
-      {row("평일", parkingHours(item.opening_hours.weekday_open, item.opening_hours.weekday_close))}
-      {row("토요일", parkingHours(item.opening_hours.saturday_open, item.opening_hours.saturday_close))}
-      {row("공휴일", parkingHours(item.opening_hours.holiday_open, item.opening_hours.holiday_close))}
-      {row("이용 안내", item.notes)}
-    </dl>
+    <ParkingOpeningHours item={item} />
     <p className="quiet">자료 기준일 {item.reference_date ?? "미제공"} · 저장 {dateTime(item.collected_at)}</p>
     <p className="quiet">출처 {collectionSourceLabel(item.source)}{item.provider_id ? ` · 관리번호 ${item.provider_id}` : ""}</p>
   </section>;

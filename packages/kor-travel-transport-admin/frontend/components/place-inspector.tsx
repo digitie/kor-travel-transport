@@ -18,6 +18,7 @@ import { useSeoulToday } from "@/lib/journey-hooks";
 import { collectionSourceLabel, placeKindLabel } from "@/lib/transport-presentation";
 import { FerryDepartures, PlaceDetails, PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { AirportDetails } from "./airport-details";
+import { RestAreaOpeningHours } from "./place-opening-hours";
 import { PublicParkingDetails } from "./public-parking-details";
 
 // 상세 패널 안의 구획: 위 구획과 hairline으로 나누고 제목은 본문보다 한 단계 크다(Map 상세 패널과 같은 리듬).
@@ -133,6 +134,10 @@ export function PlaceInspector({ place, onClose, onSaved, onReload, onShowMap, s
     {place.kind === "ferry_port" ? <PortDepartures key={place.id} place={place} /> : null}
     {place.kind === "airport" ? <AirportDetails key={place.id} place={place} /> : null}
     {place.kind === "public_parking_lot" ? <PublicParkingDetails key={place.id} id={place.id} onShowMap={onShowMap} /> : <section className={SECTION} aria-label="장소 정보"><PlaceDetails place={place} load={load} publicFuel={publicFuel} showHeading={false} onShowMap={onShowMap} /></section>}
+    {place.kind === "rest_area" ? <section className={SECTION}>
+      <h3 className={SECTION_TITLE}>운영시간</h3>
+      <RestAreaOpeningHours place={place} />
+    </section> : null}
     {((place.kind === "ferry_port" && place.source === "data_go_kr_maritime") ||
       (place.kind === "bus_terminal" && place.source === "data_go_kr_tago")) && place.provider_id && onSaved
       ? <ManualLocationEditor key={`${place.kind}:${place.id}`} place={place} onSaved={onSaved} onReload={onReload ?? onClose} /> : null}

@@ -39,6 +39,17 @@ def test_business_day_and_actual_opening_are_separate(close, saturday, carry):
     assert summary(at=at_end, close=close).today.status == "closed"
 
 
+@pytest.mark.parametrize("close", [None, "시각 미상", "20:00"])
+def test_unconfirmed_friday_close_cannot_prove_saturday_closed(close):
+    # 영업일 표의 휴무와 실제 새벽 영업 여부는 독립적이다.
+    closed_day = summary(close=close)
+    assert closed_day.week[5].text == "휴무"
+    assert closed_day.today.status == "unknown" and closed_day.today.carry_until is None
+    own = dict(days="평일+토요일", close=close, satOperOperOpenHhmm="09:00", satOperCloseHhmm="18:00")
+    assert summary(**own).today.status == "unknown"
+    assert summary(at=SATURDAY.replace(hour=9), **own).today.status == "open"
+
+
 def test_saturday_own_opening_missing_and_conflicting_hours():
     pair = dict(satOperOperOpenHhmm="09:00", satOperCloseHhmm="17:00")
     result = summary(days="평일+토요일", **pair)
