@@ -292,7 +292,7 @@ describe("공용 지도 마커 규격", () => {
     </>));
     const badges = [...host.querySelectorAll<HTMLElement>("[data-marker-icon]")];
     expect(badges.map(({ style }) => [style.width, style.height, style.fontSize])).toEqual([
-      ["22px", "22px", "13px"], ["24px", "24px", "14px"],
+      ["33px", "33px", "19.5px"], ["36px", "36px", "21px"],
     ]);
     expect(badges[1].style.outlineOffset).toBe("2px");
   });

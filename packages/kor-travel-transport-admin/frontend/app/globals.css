@@ -432,7 +432,9 @@
 .map-feedback p { margin-block: var(--space-sm); }
 .map-place-list { display: grid; align-content: start; max-height: 600px; overflow-y: auto; }
 
-.transport-map-marker { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; cursor: pointer; user-select: none; border-radius: 9999px; }
+.transport-map-marker { display: flex; align-items: center; justify-content: center; width: max-content; height: max-content; cursor: pointer; user-select: none; border-radius: 9999px; }
+/* 원형 배지는 공용 지름에 맞추고 가격표와 역 이름의 기준점은 유지한다. */
+.transport-map-marker:is(.fuel_station, .rail_station) { width: 24px; height: 24px; }
 .transport-map-marker:focus-visible,
 .map-cluster:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
 

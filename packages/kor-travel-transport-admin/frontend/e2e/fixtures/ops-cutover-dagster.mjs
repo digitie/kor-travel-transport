@@ -20,7 +20,11 @@ const catalog = {
     defaultStatus: "RUNNING", scheduleState: { status: "DECLARED_IN_CODE" } }],
 };
 
-function result(name, { filter, selector, limit }) {
+function result(name, { filter, selector, limit, runId: requestedId }) {
+  // 이벤트 조회 전 단건 질의로 소유권을 확인한다. 외부 실행도 실제 출처를 반환해 API가 거부하도록 한다.
+  if (name === "KtOpsTransportRunDetail" && [runId, foreignId].includes(requestedId)) {
+    return { runOrError: { __typename: "Run", ...(requestedId === runId ? recent : foreign) } };
+  }
   if (name === "KtOpsTransportCatalog" && selector?.repositoryLocationName === location && selector?.repositoryName === repository) {
     return { repositoryOrError: catalog };
   }
@@ -34,8 +38,8 @@ function result(name, { filter, selector, limit }) {
   if (name === "KtOpsTransportRunEvents" && [runId, foreignId].includes(filter.runIds?.[0])) {
     const row = filter.runIds[0] === runId ? recent : foreign;
     return { runsOrError: { __typename: "Runs", results: [{ ...row, eventConnection: {
-      cursor: null, hasMore: false, events: [{
-        __typename: "ExecutionStepFailureEvent", eventType: "STEP_FAILURE", level: "ERROR", timestamp: String(now * 1000),
+      __typename: "EventConnection", cursor: null, hasMore: false, events: [{
+        __typename: "ExecutionStepFailureEvent", runId: row.runId, eventType: "STEP_FAILURE", level: "ERROR", timestamp: String(now * 1000),
         stepKey: "collect_fuel_transport", message: "fixture failure",
         failureMetadata: { metadataEntries: [
           { label: "error_code", text: "ALL_SOURCES_FAILED" }, { label: "provider_failed", intValue: 3 },

@@ -448,12 +448,22 @@ test("서버 셀 12개는 셀 수 대신 전체 주유소 수를 표시하고 �
     await act(async () => bubble.click());
     expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
     const target = JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!);
-    expect(target.zoom).toBe(14);
+    expect(target.zoom).toBe(12);
     expect(target.center[0]).toBeCloseTo(127, 3);
+    const move = [...host.querySelectorAll("button")].find(button => button.textContent === "지도 이동 모의")!;
+    mapState.zoom = 11;
+    await act(async () => move.click());
+    expect(host.querySelectorAll(".map-cluster")).toHaveLength(1);
+    mapState.zoom = target.zoom;
+    await act(async () => move.click());
+    expect(bubble.isConnected).toBe(false);
+    expect(host.querySelectorAll(".map-cluster")).toHaveLength(clusters.length);
+    expect(host.querySelector(".transport-map-marker")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-test("도로 돌발은 건수로 묶고 화면의 소수점 줌에서 두 단계 확대한다", async () => {
+test("도로 돌발은 건수로 묶고 화면의 소수점 줌에서 세 단계 확대한다", async () => {
   Object.assign(mapState, { zoom: 7.25, useIndex: true });
   const places = [127, 127.2].map((longitude, id): Place => ({
     ...station, id, kind: "highway_incident", name: `돌발 ${id}`, longitude, line_names: [],
@@ -467,7 +477,7 @@ test("도로 돌발은 건수로 묶고 화면의 소수점 줌에서 두 단계
     await act(async () => bubble.click());
     expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
     const target = JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!);
-    expect(target.zoom).toBe(9.25);
+    expect(target.zoom).toBe(10.25);
     mapState.zoom = target.zoom;
     await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "지도 이동 모의")!.click());
     expect(bubble.isConnected).toBe(false);
@@ -506,7 +516,7 @@ test("집계만 바뀐 같은 좌표 묶음은 DOM과 키보드 초점을 유지
   cluster().focus();
   await act(async()=>cluster().click());
   expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
-  expect(JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!).zoom).toBe(9);
+  expect(JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!).zoom).toBe(10);
   const original=cluster();original.focus();expect(document.activeElement).toBe(original);
   count=3;Object.assign(mapState,{zoom:8});
   await act(async()=>[...host.querySelectorAll("button")].find(button=>button.textContent==="지도 이동 모의")!.click());
