@@ -65,7 +65,7 @@ test("실제 VWorld 묶음을 키보드로 확대하면 분리된 뒤에도 지�
   await page.setViewportSize({ width: 375, height: 900 });
   await isolatedSession(page);
   await localTiles(page);
-  // 줌 7에서는 22px, 줌 9에서는 87px 떨어져 있어 44px 반경의 합침이 풀린다.
+  // 줌 7에서는 22px, 줌 10에서는 175px 떨어져 있어 44px 반경의 합침이 풀린다.
   const clusters = [127.74, 127.86].map((longitude, i) => ({
     longitude, latitude: 36.2, count: i + 2, kind_counts: { fuel_station: i + 2 },
   }));
@@ -77,13 +77,21 @@ test("실제 VWorld 묶음을 키보드로 확대하면 분리된 뒤에도 지�
   await expect(merged).toBeVisible();
   await merged.focus();
   await expect(merged).toBeFocused();
-  const refreshed = page.waitForResponse(response => new URL(response.url()).searchParams.get("zoom") === "9");
-  await page.keyboard.press("Enter");
-  await refreshed;
-  await expect.poll(() => page.locator(".maplibregl-map").evaluate(element => {
+  const settledZoom = () => page.locator(".maplibregl-map").evaluate(element => {
     const map = (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap;
     return map.isMoving() ? null : map.getZoom();
-  })).toBeCloseTo(9, 2);
+  });
+  const initialZoom = 7;
+  const targetZoom = initialZoom + 3;
+  await expect.poll(settledZoom).toBeCloseTo(initialZoom, 2);
+  const refreshed = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/transport/transport/features/places" &&
+      url.searchParams.get("zoom") === String(targetZoom) && response.ok();
+  });
+  await page.keyboard.press("Enter");
+  await refreshed;
+  await expect.poll(settledZoom).toBeCloseTo(targetZoom, 2);
   await expect(merged).toHaveCount(0);
   for (const count of [2, 3]) await expect(page.getByRole("button", { name: `${count}곳 묶음 — 눌러 확대` })).toBeVisible();
   await expect(page.locator("canvas.maplibregl-canvas")).toBeFocused();
