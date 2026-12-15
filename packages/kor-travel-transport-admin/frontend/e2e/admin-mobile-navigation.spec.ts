@@ -1,3 +1,8 @@
+import {
+  expectAdminDrawerClosed,
+  expectAdminShellNavigation,
+  expectAdminShellWidth,
+} from "@kor-travel/ui/ops-browser-test";
 import { expect, test, type Page } from "@playwright/test";
 import { openIsolatedMenuPage, requireLoopbackOrigin } from "./mobile-navigation-fixture";
 
@@ -24,9 +29,9 @@ for (const width of [320, 375, 414, 768, 1023]) {
     } }));
     await isolatedPage(page, baseURL);
     const trigger = page.getByRole("button", { name: "메뉴 열기", exact: true });
-    await expect(trigger).toBeVisible();
+    await expectAdminShellNavigation(page, "mobile", trigger);
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await expectAdminShellWidth(page, { tolerance: 1 });
     await trigger.click();
     const drawer = page.getByRole("dialog");
     await expect(drawer).toBeVisible();
@@ -44,13 +49,11 @@ for (const width of [320, 375, 414, 768, 1023]) {
     if (width === 375 || width === 768) await page.screenshot({ path: test.info().outputPath("common-drawer-" + width + ".png") });
     await target.click();
     await expect(page).toHaveURL(/\/rail\/timetable$/);
-    await expect(drawer).toHaveCount(0);
-    await expect(page.locator("main")).toBeFocused();
+    await expectAdminDrawerClosed(drawer, "absent", page.locator("main"));
     await trigger.click();
     await expect(page.getByRole("dialog").locator('[aria-current="page"]')).toHaveAttribute("href", "/rail/timetable");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(trigger).toBeFocused();
+    await expectAdminDrawerClosed(drawer, "absent", trigger);
     await trigger.click();
     await page.route("**/api/ops/overview", route => route.fulfill({ json: {
       data: { provided: [], recent_actions: [] }, meta: { request_id: "menu", duration_ms: 1 },
@@ -60,8 +63,8 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await expect(page.getByRole("heading", { level: 1, name: "교통 - 운영 개요", exact: true })).toBeVisible();
     await expect(page.locator('[data-slot="ops-dashboard"]')).toBeVisible();
     await expect(page.locator("main")).toBeFocused();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(drawer).toHaveCount(0);
+    await expectAdminShellWidth(page, { width });
+    await expectAdminDrawerClosed(drawer, "absent");
     await trigger.click();
     await expect(ops).toHaveAttribute("aria-current", "page");
   });
@@ -69,7 +72,7 @@ for (const width of [320, 375, 414, 768, 1023]) {
 test("PC 세로 레일 접힘은 저장되고 접힌 링크도 이름과 툴팁을 가진다", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1024, height: 900 });
   await isolatedPage(page, baseURL);
-  const rail = page.locator('[data-slot="admin-shell-rail"]');
+  const { rail } = await expectAdminShellNavigation(page, "desktop");
   await expect(rail).toHaveCSS("width", "256px");
   await page.getByRole("button", { name: "좌측 메뉴 접기", exact: true }).click();
   await expect(rail).toHaveCSS("width", "64px");

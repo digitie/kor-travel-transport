@@ -7,7 +7,10 @@ import { FuelLongTrend, FuelPriceTrend, FuelStatisticsCard, FuelStatisticsPage, 
 import * as journey from "@/lib/journey";
 
 vi.mock("./fuel-price-chart-loader", async () => ({ default: (await import("./fuel-price-chart")).default }));
-vi.mock("./evilcharts/charts/echarts-line-chart", () => ({ EChartsLineChart: () => <div data-official-chart="true" /> }));
+vi.mock("@kor-travel/ui/echarts-line-chart", async importOriginal => ({
+  ...await importOriginal<typeof import("@kor-travel/ui/echarts-line-chart")>(),
+  EChartsLineChart: () => <div data-official-chart="true" />,
+}));
 
 const metrics: FuelViewportStatistics = { product_code: "B027", station_count: 1000, average_price: 1700,
   minimum_price: 1600, maximum_price: 1800, price_spread: 200, standard_deviation: 50,

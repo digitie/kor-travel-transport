@@ -1,14 +1,14 @@
 "use client";
 
-import { mountChart } from "@kor-travel/ui/chart-runtime";
+import { mountChart, normalizeColor } from "@kor-travel/ui/chart-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart, LineChart } from "echarts/charts";
 import { GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
-import { normalizeColor } from "./evilcharts/ui/echarts-chart";
+import { CanvasRenderer } from "echarts/renderers";
 import { CHART_TOKENS as TOKENS, distributionOption, type ChartPalette as Palette, type FuelDistributionChartProps } from "./fuel-distribution-chart-option";
 
-echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkPointComponent]);
+echarts.use([CanvasRenderer, BarChart, LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkPointComponent]);
 
 /** 시군구 가격 곡선(정렬 분위) + 가격 구간 막대. 공개 유가 화면에서만 지연 적재한다. */
 export default function FuelDistributionChart({ distribution, nationwide, productLabel, percent, compare, pinnedPrice, label }: FuelDistributionChartProps) {
