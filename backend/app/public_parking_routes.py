@@ -18,6 +18,7 @@ from app.schemas import (
     ExportCollectionState, PublicParkingExportItem, PublicParkingExportPage,
     PublicParkingItem, PublicParkingPage,
 )
+from app.services.parking_hours import parking_date_classes, parking_hours_summary
 from app.services.public_parking_collection import SOURCE
 
 STALE_AFTER = timedelta(days=90)  # 월간 기준정보. 기준일은 별도 reference_date로 보존한다.
@@ -34,7 +35,7 @@ def current_parking_conditions() -> list[Any]:
 
 def parking_item(row: PublicParkingLot, generation, *, export: bool = False):
     fields = {name: getattr(row, name) for name in PublicParkingItem.model_fields
-              if name not in {"opening_hours", "collected_at", "is_current"}}
+              if name not in {"opening_hours", "hours_summary", "collected_at", "is_current"}}
     fields.update(opening_hours=row.opening_hours_json, collected_at=serialize_utc(row.last_seen_at),
                   is_current=generation is not None and serialize_utc(row.last_seen_at) == serialize_utc(generation))
     if export:
@@ -109,13 +110,17 @@ def build_public_parking_router(get_db) -> APIRouter:
 
     @router.get("/{parking_id}", response_model=PublicParkingItem)
     async def detail_parking(parking_id: int = Path(ge=1, le=9223372036854775807), session=Depends(get_db)):
-        _, generation, _ = await parking_state(session)
+        _, generation, collection = await parking_state(session)
         row = await session.scalar(select(PublicParkingLot).options(defer(PublicParkingLot.raw_json)).where(
             PublicParkingLot.id == parking_id, PublicParkingLot.source == SOURCE,
         ))
         if row is None:
             raise HTTPException(404, "저장된 주차장이 없습니다.")
-        return parking_item(row, generation)
+        item = parking_item(row, generation)
+        at = now_utc()
+        classes = await parking_date_classes(session, at) if item.is_current and not collection.stale else {}
+        item.hours_summary = parking_hours_summary(item, at, classes)
+        return item
 
     return router
 

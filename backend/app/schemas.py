@@ -195,6 +195,25 @@ class PublicParkingHours(BaseModel):
     holiday_close: str | None = None
 
 
+class ParkingWeekRow(BaseModel):
+    day: int = Field(ge=0, le=6, description="일요일 0, 월요일 1부터 토요일 6")
+    label: str
+    text: str
+
+
+class ParkingToday(BaseModel):
+    date: date
+    status: Literal["open", "closed", "unknown"]
+    text: str = Field(description="오늘 시작하는 영업일 기준 안내. 전날 영업이 이어져도 휴무일 수 있다.")
+    carry_until: str | None = Field(description="전날 영업이 현재 이어지는 경우의 종료 시각. 06:00 미만만 해당")
+
+
+class ParkingHoursSummary(BaseModel):
+    as_of: datetime
+    today: ParkingToday
+    week: list[ParkingWeekRow]
+
+
 class PublicParkingItem(BaseModel):
     id: int
     source: str
@@ -217,6 +236,10 @@ class PublicParkingItem(BaseModel):
     monthly_fee: int | None
     operating_days: str | None
     opening_hours: PublicParkingHours
+    hours_summary: ParkingHoursSummary | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="주차장 상세의 한국 시각 기준 운영 안내. 실시간 잔여면이나 현장 관측이 아님",
+    )
     payment_methods: str | None
     notes: str | None
     phone: str | None
