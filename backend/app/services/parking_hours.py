@@ -51,7 +51,10 @@ def parking_hours_summary(
         # 명시적 운영 요일에서 제외되고 시각도 없는 경우만 휴무다. 누락·상충은 미확정이다.
         if declared and not pairs[start] and not pairs[end]:
             closed.add(group)
-        pairs[start] = pairs[end] = None
+        # 상충하는 쌍은 구간으로 인정하지 않되 한쪽 시각은 남긴다. 전날 분류가
+        # 빠져도 공용 판정기가 미완성 자료와 명시적인 휴무를 구분해야 한다.
+        if pairs[start]:
+            pairs[end] = None
 
     hours = from_day_groups(source_text=item.operating_days, **pairs)
     week = weekly_rows(hours)

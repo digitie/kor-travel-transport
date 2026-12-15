@@ -60,6 +60,21 @@ def test_explicit_friday_closure_rules_out_carry_without_closing_saturday():
     assert summary(**{**own, "start": "20:00"}).today.status == "unknown"
 
 
+@pytest.mark.parametrize(("start", "close"), [("20:00", None), (None, "02:00"), ("20:00", "02:00")])
+def test_missing_friday_class_does_not_hide_conflicting_weekday_hours(start, close):
+    lot = provider(operDay="토요일", weekdayOperOpenHhmm=start, weekdayOperColseHhmm=close,
+                   satOperOperOpenHhmm="09:00", satOperCloseHhmm="18:00")
+    row = PublicParkingLot(id=1, **parking_row(lot, SATURDAY))
+    item = parking_item(row, SATURDAY)
+    classes = {SATURDAY.date(): "saturday"}
+    result = parking_hours_summary(item, SATURDAY, classes)
+    assert result.week[4].text == "정보 없음"
+    assert result.today.status == "unknown" and result.today.carry_until is None
+    assert result.today.text == "09:00~18:00"
+    assert parking_hours_summary(item, SATURDAY.replace(hour=9), classes).today.status == "open"
+    assert (item.opening_hours.weekday_open, item.opening_hours.weekday_close) == (start, close)
+
+
 def test_saturday_own_opening_missing_and_conflicting_hours():
     pair = dict(satOperOperOpenHhmm="09:00", satOperCloseHhmm="17:00")
     result = summary(days="평일+토요일", **pair)
