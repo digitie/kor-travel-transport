@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { refreshPublicFuel, type FuelRefreshBounds, type FuelRefreshRequest } from "@/lib/public-fuel";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from "vworld-map-web";
+import { focusClusterCanvas, MapOverlapPicker, sumClusterCounts } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS, clusterCountLabel, clusterFlyZoom } from "@kor-travel/ui/map-markers";
 import { setWorkerUrl } from "maplibre-gl";
 import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
@@ -124,13 +125,18 @@ function MountCamera({ camera, children }: { camera: MapCamera; children: (camer
   return children(initial);
 }
 
-// Map `showCoincidentPopup`과 같은 겹친 지점 팝업: 제목·개수 칩과 색 점·종류 배지·이름 행.
-function OverlapList({ places, onSelect, listRef }: { places: Place[]; onSelect: (place: Place) => void; listRef: RefObject<HTMLElement | null> }) {
-  return <section ref={listRef} className="min-w-62 text-[13px] leading-snug text-text-primary" aria-label="겹친 장소 선택">
-    <header className="flex items-center justify-between gap-2.5 pt-0.5 pb-2.5"><span className="text-[13px] font-extrabold">겹친 지점</span><span className="shrink-0 rounded-full border border-brand-tint bg-brand-tint px-2 py-1 text-2xs leading-none font-extrabold text-brand">{places.length}개</span></header>
-    <div className="flex max-h-65 flex-col gap-1 overflow-y-auto">{places.map((place) => <button type="button" key={keyOf(place)} aria-label={place.name} className="flex min-h-10.5 w-full items-center gap-2 rounded-control border border-border bg-card px-2.5 py-2 text-left text-text-primary hover:border-(--marker-color) hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" style={{ "--marker-color": placeMarkerColor(place.kind) } as CSSProperties} onClick={() => onSelect(place)}>
-      <span className="size-2.25 shrink-0 rounded-full bg-(--marker-color) shadow-[0_0_0_3px_color-mix(in_srgb,var(--marker-color)_13%,transparent)]" aria-hidden="true" /><span className="shrink-0 rounded-full bg-surface-subtle px-1.5 py-1 text-[10px] leading-none font-extrabold text-text-secondary" aria-hidden="true">{placeKindLabel(place.kind)}</span><span className="min-w-0 flex-1 truncate font-semibold">{place.name}</span>
-    </button>)}</div>
+function OverlapList({ places, onSelect, onDismiss, listRef }: {
+  places: Place[]; onSelect: (place: Place) => void; onDismiss: () => void; listRef: RefObject<HTMLDivElement | null>;
+}) {
+  return <section className="min-w-62 text-text-primary" aria-label="겹친 장소 선택">
+    <MapOverlapPicker items={places} itemKey={keyOf} onSelect={onSelect} onDismiss={onDismiss} listRef={listRef}
+      popupRoot={panel => panel.closest<HTMLElement>(".maplibregl-popup")}
+      renderItem={place => <>
+        <span className="size-2.25 shrink-0 rounded-full bg-(--marker-color) shadow-[0_0_0_3px_color-mix(in_srgb,var(--marker-color)_13%,transparent)]"
+          style={{ "--marker-color": placeMarkerColor(place.kind) } as CSSProperties} aria-hidden="true" />
+        <span className="shrink-0 rounded-full bg-surface-subtle px-1.5 py-1 text-[10px] leading-none font-extrabold text-text-secondary" aria-hidden="true">{placeKindLabel(place.kind)}</span>
+        <span className="min-w-0 flex-1 truncate font-semibold">{place.name}</span>
+      </>} />
   </section>;
 }
 
@@ -472,7 +478,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const [cameraTarget, setCameraTarget] = useState<Omit<CameraTarget, "id"> | undefined>(initial.camera);
   const [focusStationCamera, setFocusStationCamera] = useState(true);
   const [cameraRequest, setCameraRequest] = useState(0);
-  const clusterList = useRef<HTMLElement | null>(null);
+  const clusterList = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [localView, setLocalView] = useState<"map" | "list">("map");
   const view = controlledView ?? localView;
@@ -1051,7 +1057,7 @@ function ClusterButton({ center, server = false, count, incidents, overlap = fal
 type SummaryPoint = { id: string; lngLat: Coordinates; count: number; incidents: boolean };
 
 function ServerClusters({ clusters, expand }: {
-  clusters: MapCluster[]; expand: (center: Coordinates, expansion?: number) => void;
+  clusters: MapCluster[]; expand: (trigger: HTMLElement, center: Coordinates, expansion?: number) => void;
 }) {
   const points = useMemo<SummaryPoint[]>(() => clusters
     .filter(item => Number.isSafeInteger(item.count) && item.count > 0)
@@ -1064,17 +1070,18 @@ function ServerClusters({ clusters, expand }: {
   return <ClusterLayer points={points} radius={MAP_MARKERS.clusterRadius} maxZoom={MAP_MARKERS.clusterMaxZoom}
     renderMarker={point => {
       const { lngLat, count, incidents } = point as SummaryPoint;
-      return <ClusterButton server center={lngLat} count={count} incidents={incidents} onClick={() => expand(lngLat)} />;
+      return <ClusterButton server center={lngLat} count={count} incidents={incidents} onClick={element => expand(element, lngLat)} />;
     }}
     renderCluster={(group, _, index) => {
       const id = group.properties.cluster_id;
       if (id == null) return null;
       const center = group.geometry.coordinates;
       const leaves = index.getLeaves(id, Infinity);
-      const count = leaves.reduce((sum, leaf) => sum + (leaf.properties as SummaryPoint).count, 0);
+      const count = sumClusterCounts(leaves, leaf => (leaf.properties as SummaryPoint).count);
+      if (!count) return null;
       const incidents = leaves.some(leaf => (leaf.properties as SummaryPoint).incidents);
       return <ClusterButton server center={center} count={count} incidents={incidents}
-        onClick={() => expand(center, index.getClusterExpansionZoom(id))} />;
+        onClick={element => expand(element, center, index.getClusterExpansionZoom(id))} />;
     }} />;
 }
 
@@ -1092,9 +1099,9 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
   const showProductName = !publicFuel || products.length !== 1;
   // 서버 재조회용 zoom은 지연되므로 클릭 시점의 마지막 지도 확대 수준을 우선한다.
   const currentZoom = mapViewport?.zoom ?? zoom;
-  const expand = (center: Coordinates, expansion?: number) => {
+  const expand = (trigger: HTMLElement, center: Coordinates, expansion?: number) => {
     // 확대하면 묶음 버튼이 사라지므로 카메라를 움직이기 전에 캔버스로 초점을 옮긴다.
-    mapContainer.current?.querySelector<HTMLCanvasElement>("canvas.maplibregl-canvas")?.focus({ preventScroll: true });
+    focusClusterCanvas(trigger, mapContainer.current?.querySelector<HTMLCanvasElement>("canvas.maplibregl-canvas") ?? null);
     setClusterPlaces([]);
     setCameraTarget({ center, zoom: clusterFlyZoom(currentZoom, expansion) });
     setCameraRequest(value => value + 1);
@@ -1130,7 +1137,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
               place.longitude === places[0].longitude && place.latitude === places[0].latitude);
             return <ClusterButton center={center} count={count} incidents={incidents} overlap={overlap}
               onClick={element => {
-                if (!overlap) return expand(center, expansion);
+                if (!overlap) return expand(element, center, expansion);
                 overlapOpener.current = element;
                 setClusterAnchor(center);
                 setClusterPlaces(places);
@@ -1140,7 +1147,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, setMapUnavailableMessag
           renderMarker={(point: ClusterPoint) => <MapMarker point={point as unknown as MapPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected={false} />} />}
         {selectedPoint ? <MapMarker point={selectedPoint} products={products} showProductName={showProductName} onSelect={selectPlace} selected passThrough={!publicFuel || publicDetailOpen} /> : null}
         {clusterPlaces.length ? <OverlapPopup lngLat={clusterAnchor} onClose={closeOverlap}>
-          <OverlapList places={clusterPlaces} onSelect={selectPlace} listRef={clusterList} />
+          <OverlapList places={clusterPlaces} onSelect={selectPlace} listRef={clusterList} onDismiss={closeOverlap} />
         </OverlapPopup> : null}
       </VWorldMapView>}</MountCamera>
       </div>);
