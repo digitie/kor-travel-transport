@@ -171,6 +171,8 @@ test.each([false, true])("권한 확인과 새 위치를 받은 뒤에만 실패
 test("교통 실패함은 기본 25건이고 필터와 크기 변경 시 첫 쪽으로 돌아간다", () => {
   render(<Failures {...props} />);
   expect(inbox.pageSize).toBe(25);
+  expect(inbox.pageSizes).toContain(25);
+  expect(requests.at(-1)?.url).toContain("page_size=25");
   act(() => inbox.onNext("second"));
   expect(inbox.hasPrev).toBe(true);
   act(() => inbox.onFiltersChange({ state: "open" }));

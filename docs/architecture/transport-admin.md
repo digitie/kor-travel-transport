@@ -42,6 +42,10 @@ TTL만큼 늦게 반영되고, 평균 속도는 float 합 순서 때문에 마�
 
 ## 화면과 지도 데이터 경계
 
+- 섹션 카드는 공용 `AdminSectionCard`에 교통 화면의 기본 크기와 제목 단계 범위를 지정한다.
+  주차장과 휴게소 상세는 `OpeningHoursList`에 [원천별 운영시간](collection.md#일반-주차장휴게소-운영시간)을 전달한다.
+  조회 시각의 운영 여부는 주차장 상세가 제공할 때만 표시한다.
+
 - 주유소 상세 카드와 공유 링크의 주유소 상세에서 `주소 공유`는 목적지 주소를 텍스트로 보내고
   `주소 복사`는 같은 주소를 클립보드에 담는다. 공유창이 없는 브라우저에서는 복사를 안내하고,
   클립보드 접근이 막히면 주소를 직접 선택해 복사할 수 있다. 주소가 없어도 `길찾기`는 저장된
@@ -90,8 +94,8 @@ TTL만큼 늦게 반영되고, 평균 속도는 float 합 순서 때문에 마�
     `map-init-error` 대체 화면이다. 둘 다 페이지는 깨지지 않는다.
   - 타일 오류: 타일 하나의 실패는 안내하지 않는다. `components/map-overlays.tsx`의
     `useVWorldBasemapHealth`가 `transformRequest`로 요청한 VWorld 타일을, `onError`로 실패한 타일을 세어
-    한 번의 그리기(`idle`)에서 요청한 타일이 모두 실패했을 때만 "VWorld 지도 타일을 불러오지 못했습니다"를
-    띄우고, 다음 그리기에서 하나라도 성공하면 거둔다. 실패는 키를 가린 요약 한 줄로만 남긴다.
+    공용 `mapTileState`로 한 번의 그리기(`idle`)에서 요청한 타일이 모두 실패했을 때만 경고한다.
+    요청이 없는 경우는 유지하고 하나라도 성공하면 거둔다. 실패는 키를 가린 요약 한 줄로만 남긴다.
   - 컨트롤: 확대/축소(나침반 없음) 오른쪽 위는 `useMap()`으로 단다(라이브러리 `navigation`은 나침반이
     붙는다). 축척(150px·미터) 오른쪽 아래는 라이브러리 `scale`이다. 출처 표기는 MapLibre 기본이다(좁은
     화면에서 접힌다).
@@ -103,9 +107,11 @@ TTL만큼 늦게 반영되고, 평균 속도는 float 합 순서 때문에 마�
     주유소 가격은 Map 가격 마커 라벨(`휘 1,650` 한 줄씩)로 쓴다. 이름은 배지에 쓰지 않고 hover 제목·접근 이름으로 준다.
     배지·묶음 원은 라이브러리 `Marker`의 children으로 그린다. `aria-pressed`와 선택 마커 포인터 통과는
     라이브러리에 prop이 없어 `MapMarkerButton`이 마커 요소에 직접 단다.
-  - 묶음: 라이브러리 `ClusterLayer`(supercluster)로 계산하고 Map `createClusterElement`와 같은 brand 원으로 그린다.
-    확대 한계 묶음은 Map 겹친 지점 팝업과 같은 라이브러리 `Popup`으로 고른다(Escape로 닫고 묶음 원으로 포커스를
-    돌려준다). 열린 팝업은 viewport 재조회로 닫지 않는다.
+  - 묶음: 라이브러리 `ClusterLayer`(supercluster)로 계산한다. 공용 `sumClusterCounts`로 서버 묶음의
+    원래 건수를 더하고 `MapClusterBubble`로 표시한다. 돌발 포함 시 단위는 건이다. 확대 직전에는
+    해당 버튼에 초점이 있을 때만 캔버스로 이동한다. 같은 좌표나 확대 한계에서는 라이브러리 `Popup` 안의
+    `MapOverlapPicker`로 장소를 고른다. Escape로 닫으면 묶음 원에 초점을 돌려준다.
+    열린 팝업은 지도 범위를 재조회해도 닫지 않는다.
 - VWorld 브라우저 키는 `NEXT_PUBLIC_VWORLD_API_KEY`로 Docker build 시점에 주입한다
   (`docker-compose.transport-admin.yml`의 `transport-admin-web` build arg → Dockerfile `ARG`/`ENV` →
   `next build`가 번들에 넣는다). compose는 값이 없으면 build를 거부한다(`:?`). 추적 파일에 값을 넣지 않는다.
@@ -175,6 +181,9 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
   same-origin POST, `/health`만 무인증 204)다. 옛 `transport-dagster-gateway`(12302)는 없어졌다(redirect 없음).
 
 ## 공용 운영 콘솔 채택 (kor-travel-common ops console, 2026-12-12)
+
+- 실패함은 공용 `useOpsFailurePaging`으로 25건씩 시작하고 필터나 쪽 크기를 바꾸면 첫 쪽으로 돌아간다.
+  수동 취소 숨김은 교통 화면에서 적용한다. 숨긴 상태에서는 전체 건수를 단정하지 않고 서버의 다음 커서를 유지한다.
 
 > 정본은 kor-travel-common이다 — 설계 [`docs/architecture/ops-console.md`](https://github.com/digitie/kor-travel-common/blob/main/docs/architecture/ops-console.md)(accepted 2026-12-12, common PR #112),
 > 결정 [ADR-022](https://github.com/digitie/kor-travel-common/blob/main/docs/adr/022-ops-live-websocket-protocol-and-fanout.md)(WS 실시간 채널·이벤트 원장·fan-out)·
