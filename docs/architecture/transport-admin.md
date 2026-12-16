@@ -42,6 +42,10 @@ TTL만큼 늦게 반영되고, 평균 속도는 float 합 순서 때문에 마�
 
 ## 화면과 지도 데이터 경계
 
+- 섹션 카드는 공용 `AdminSectionCard`에 교통 화면의 기본 크기와 제목 단계 범위를 지정한다.
+  주차장과 휴게소 상세는 `OpeningHoursList`에 [원천별 운영시간](collection.md#일반-주차장휴게소-운영시간)을 전달한다.
+  조회 시각의 운영 여부는 주차장 상세가 제공할 때만 표시한다.
+
 - 주유소 상세 카드와 공유 링크의 주유소 상세에서 `주소 공유`는 목적지 주소를 텍스트로 보내고
   `주소 복사`는 같은 주소를 클립보드에 담는다. 공유창이 없는 브라우저에서는 복사를 안내하고,
   클립보드 접근이 막히면 주소를 직접 선택해 복사할 수 있다. 주소가 없어도 `길찾기`는 저장된
@@ -90,8 +94,8 @@ TTL만큼 늦게 반영되고, 평균 속도는 float 합 순서 때문에 마�
     `map-init-error` 대체 화면이다. 둘 다 페이지는 깨지지 않는다.
   - 타일 오류: 타일 하나의 실패는 안내하지 않는다. `components/map-overlays.tsx`의
     `useVWorldBasemapHealth`가 `transformRequest`로 요청한 VWorld 타일을, `onError`로 실패한 타일을 세어
-    한 번의 그리기(`idle`)에서 요청한 타일이 모두 실패했을 때만 "VWorld 지도 타일을 불러오지 못했습니다"를
-    띄우고, 다음 그리기에서 하나라도 성공하면 거둔다. 실패는 키를 가린 요약 한 줄로만 남긴다.
+    공용 `mapTileState`로 한 번의 그리기(`idle`)에서 요청한 타일이 모두 실패했을 때만 경고한다.
+    요청이 없는 경우는 유지하고 하나라도 성공하면 거둔다. 실패는 키를 가린 요약 한 줄로만 남긴다.
   - 컨트롤: 확대/축소(나침반 없음) 오른쪽 위는 `useMap()`으로 단다(라이브러리 `navigation`은 나침반이
     붙는다). 축척(150px·미터) 오른쪽 아래는 라이브러리 `scale`이다. 출처 표기는 MapLibre 기본이다(좁은
     화면에서 접힌다).
@@ -103,9 +107,11 @@ TTL만큼 늦게 반영되고, 평균 속도는 float 합 순서 때문에 마�
     주유소 가격은 Map 가격 마커 라벨(`휘 1,650` 한 줄씩)로 쓴다. 이름은 배지에 쓰지 않고 hover 제목·접근 이름으로 준다.
     배지·묶음 원은 라이브러리 `Marker`의 children으로 그린다. `aria-pressed`와 선택 마커 포인터 통과는
     라이브러리에 prop이 없어 `MapMarkerButton`이 마커 요소에 직접 단다.
-  - 묶음: 라이브러리 `ClusterLayer`(supercluster)로 계산하고 Map `createClusterElement`와 같은 brand 원으로 그린다.
-    확대 한계 묶음은 Map 겹친 지점 팝업과 같은 라이브러리 `Popup`으로 고른다(Escape로 닫고 묶음 원으로 포커스를
-    돌려준다). 열린 팝업은 viewport 재조회로 닫지 않는다.
+  - 묶음: 라이브러리 `ClusterLayer`(supercluster)로 계산한다. 공용 `sumClusterCounts`로 서버 묶음의
+    원래 건수를 더하고 `MapClusterBubble`로 표시한다. 돌발 포함 시 단위는 건이다. 확대 직전에는
+    해당 버튼에 초점이 있을 때만 캔버스로 이동한다. 같은 좌표나 확대 한계에서는 라이브러리 `Popup` 안의
+    `MapOverlapPicker`로 장소를 고른다. Escape로 닫으면 묶음 원에 초점을 돌려준다.
+    열린 팝업은 지도 범위를 재조회해도 닫지 않는다.
 - VWorld 브라우저 키는 `NEXT_PUBLIC_VWORLD_API_KEY`로 Docker build 시점에 주입한다
   (`docker-compose.transport-admin.yml`의 `transport-admin-web` build arg → Dockerfile `ARG`/`ENV` →
   `next build`가 번들에 넣는다). compose는 값이 없으면 build를 거부한다(`:?`). 추적 파일에 값을 넣지 않는다.
@@ -150,7 +156,12 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
 ## 인증과 CSRF
 
 - `TRANSPORT_UI_PASSWORD`와 32자 이상 `TRANSPORT_UI_SESSION_SECRET`이 없으면
-  production 로그인은 fail-closed 한다.
+  production 로그인은 fail-closed 한다. 기존 암호 설정에서 `pbkdf2_sha256$` 접두사는
+  공용 검증기가 읽는 해시 전용이다. 해당 접두사 뒤에는 반복 횟수(10만~200만), 소금값,
+  32바이트 검증값을 달러 기호로 구분한다. 두 이진 값은 패딩 없는 Base64URL 형식이다.
+  달러 기호가 환경변수로 치환되지 않도록 설정값을 보존해야 한다. 올바르지 않은 해시나
+  해시 문자열 자체로는 로그인할 수 없다. 이 접두사가 없는 기존 설정은 그대로 대조한다.
+  관리자 이름·시도 제한·세션 검증과 쿠키 정책은 동일하다.
 - Next.js transport proxy는 upstream `Retry-After`를 그대로 전달한다. 항구 시간표 cache
   miss는 provider 전체에서 기본 30초의 보호 간격을 적용하며, 기간 중에는 `429`과 재시도
   초를 반환한다. 따라서 항구 목록을 순회하는 호출도 provider quota를 소진하지 않는다.
@@ -159,14 +170,23 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
   전달한다. 공개 API gateway는 이 경로를 열지 않는다. 토큰이 없는 환경에서는
   쓰기가 비활성화되며 기존 관리자 아이디·비밀번호 초기값은 바꾸지 않는다.
 - 로그인·로그아웃과 Dagster GraphQL POST는 `TRANSPORT_UI_PUBLIC_ORIGIN`과 exact
-  비교한다. reverse proxy가 client IP를 재작성하는 계약이 있을 때만
-  `TRANSPORT_UI_TRUST_PROXY=true`를 허용한다.
+  비교한다. 관리자 요청은 HTTP 또는 HTTPS 출처만 허용한다. 잘못된 포트, 경로, 빈 쿼리,
+  비표준 IPv4 주소를 거부하고 명시한 허용 목록이 잘못된 경우 개발용 기본값을 쓰지 않는다.
+  실시간 연결의 설정은 공용 출처 검사기를 사용하며 HTTP는 기존 로컬 호스트로 제한한다.
+  reverse proxy가 client IP를 재작성하는 계약이 있을 때만
+  `TRANSPORT_UI_TRUST_PROXY=true`를 허용한다. 신뢰한 클라이언트 키별로 한 프로세스에서
+  10분 창의 로그인 실패와 검증 중인 요청을 합쳐 5회까지 허용한다. 한도를 넘으면 검증 전에
+  429로 응답한다. 로그인에 성공해도 다른 요청의 검증 자리는 유지한다. 신뢰할 키가 없으면
+  관리자 전체가 공유하는 제한 키를 만들지 않는다.
 - Dagster는 Manager의 공용 제어 평면이다(ADR-54). 운영 UI의 `/api/dagster/graphql`은 브라우저의 GraphQL
   문서를 넘기지 않고, 이름 붙은 작업(`TransportDagsterOverview`)을 이 location(`kor-travel-transport`)으로 좁힌
   query로 바꿔 공용 webserver에 보낸다(`lib/dagster-scope.ts`). 외부 Dagster UI는 공용 gateway(Basic Auth,
   same-origin POST, `/health`만 무인증 204)다. 옛 `transport-dagster-gateway`(12302)는 없어졌다(redirect 없음).
 
 ## 공용 운영 콘솔 채택 (kor-travel-common ops console, 2026-12-12)
+
+- 실패함은 공용 `useOpsFailurePaging`으로 25건씩 시작하고 필터나 쪽 크기를 바꾸면 첫 쪽으로 돌아간다.
+  수동 취소 숨김은 교통 화면에서 적용한다. 숨긴 상태에서는 전체 건수를 단정하지 않고 서버의 다음 커서를 유지한다.
 
 > 정본은 kor-travel-common이다 — 설계 [`docs/architecture/ops-console.md`](https://github.com/digitie/kor-travel-common/blob/main/docs/architecture/ops-console.md)(accepted 2026-12-12, common PR #112),
 > 결정 [ADR-022](https://github.com/digitie/kor-travel-common/blob/main/docs/adr/022-ops-live-websocket-protocol-and-fanout.md)(WS 실시간 채널·이벤트 원장·fan-out)·

@@ -68,6 +68,7 @@ vi.mock("maplibre-gl", () => {
 });
 
 import { VWorldMapView } from "vworld-map-web";
+import { MapOverlapPicker } from "@kor-travel/ui/map-presentation";
 import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, MapUnavailable, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -265,9 +266,14 @@ describe("마커와 팝업 접근성", () => {
   });
   it("Escape로 팝업을 닫는다(목록 버튼에 포커스가 있어도)", () => {
     const onClose = vi.fn();
-    render(<OverlapPopup lngLat={[127, 37]} onClose={onClose}><button type="button">시험항</button></OverlapPopup>);
+    render(<OverlapPopup lngLat={[127, 37]} onClose={onClose}>
+      <MapOverlapPicker items={["시험항"]} itemKey={name => name} renderItem={name => name}
+        onSelect={vi.fn()} onDismiss={onClose} popupRoot={panel => panel.closest<HTMLElement>(".maplibregl-popup")} />
+    </OverlapPopup>);
     emit("load");
     const button = state.popups[0].element.querySelector("button")!;
+    act(() => { button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })); });
+    expect(onClose).not.toHaveBeenCalled();
     act(() => { button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(onClose).toHaveBeenCalledTimes(1);
     act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
@@ -281,6 +287,8 @@ describe("공용 지도 마커 규격", () => {
   ] as const)("묶음 %i%s의 지름과 원 안 표기", (count, unit, text, fontSize) => {
     act(() => root.render(<ClusterBubble count={count} unit={unit} />));
     const circle = host.querySelector<HTMLElement>(`[data-feature-count="${count}"]`)!;
+    expect(circle.dataset.slot).toBe("map-cluster-bubble");
+    expect(circle.getAttribute("aria-hidden")).toBe("true");
     expect(circle.textContent).toBe(text);
     expect([circle.style.width, circle.style.height, circle.style.fontSize]).toEqual(["44px", "44px", `${fontSize}px`]);
   });

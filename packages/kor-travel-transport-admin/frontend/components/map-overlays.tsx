@@ -12,7 +12,7 @@
 // - 카메라 요청: 라이브러리 `cameraTarget`은 값으로 비교해 같은 장소를 다시 눌러도 움직이지 않는다.
 //   요청 정체(id)로 비교하도록 `useMap()`으로 직접 옮긴다.
 // - 확대/축소 버튼: 라이브러리 `navigation`은 나침반이 붙는다. Map과 같이 나침반 없이 단다.
-// - 겹친 지점 팝업 Escape: 라이브러리 `Popup`에 없어 문서 keydown으로 닫는다.
+// - 겹친 지점 팝업 Escape: 공용 선택 목록이 라이브러리 닫기 버튼까지 처리한다.
 // - 타일 실패: 타일 하나의 실패는 라이브러리 protocol이 대체 이미지로 메운다. 한 번의 그리기(idle)에서
 //   요청한 VWorld 타일이 모두 실패했을 때만 배경지도를 불러오지 못한 것으로 본다.
 
@@ -21,9 +21,10 @@ import {
   isVWorldTileError, Marker, Popup, redactVWorldUrl, useMap,
   type MapErrorEvent, type RequestTransformFunction, type VWorldMapFallbackInfo,
 } from "vworld-map-web";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
-import { MAP_MARKERS, clusterBubbleFontSize, clusterBubbleText } from "@kor-travel/ui/map-markers";
+import { MapClusterBubble, mapTileState } from "@kor-travel/ui/map-presentation";
+import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
 
 import { redactVWorldText } from "@/lib/vworld-presentation";
 
@@ -107,12 +108,7 @@ export function MarkerBadge({ markerIcon, markerColor, incident, selected = fals
 
 /** 묶음은 원 안에서만 축약하고, 접근 이름과 실제 건수는 생략하지 않는다. */
 export function ClusterBubble({ count, unit }: { count: number; unit: string }) {
-  const text = clusterBubbleText(count, unit);
-  const style: CSSProperties = {
-    width: MAP_MARKERS.clusterSize, height: MAP_MARKERS.clusterSize, fontSize: clusterBubbleFontSize(text),
-  };
-  return <span data-feature-count={count} className="flex items-center justify-center rounded-full bg-brand leading-none font-bold tracking-tight whitespace-nowrap text-brand-foreground shadow-elevated ring-2 ring-card select-none"
-    style={style} aria-hidden="true">{text}</span>;
+  return <MapClusterBubble decorative count={count} unit={unit} />;
 }
 
 /**
@@ -120,23 +116,8 @@ export function ClusterBubble({ count, unit }: { count: number; unit: string }) 
  * Escape는 팝업 안 어디에 포커스가 있든(목록 버튼·닫기 버튼) 팝업을 닫는다.
  */
 export function OverlapPopup({ lngLat, onClose, children }: { lngLat: [number, number]; onClose: () => void; children: ReactNode }) {
-  const contentRef = useRef<HTMLDivElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  useLayoutEffect(() => { onCloseRef.current = onClose; });
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      const popup = contentRef.current?.closest(".maplibregl-popup");
-      if (!popup || !(event.target instanceof Node) || !popup.contains(event.target)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCloseRef.current();
-    };
-    document.addEventListener("keydown", handleKeyDown, true);
-    return () => document.removeEventListener("keydown", handleKeyDown, true);
-  }, []);
   return <Popup lngLat={lngLat} closeButton closeOnClick={false} maxWidth="260px" className="map-overlap-popup [&_.maplibregl-popup-content]:bg-card [&_.maplibregl-popup-content]:text-text-primary" onClose={onClose}>
-    <div ref={contentRef}>{children}</div>
+    {children}
   </Popup>;
 }
 
@@ -306,12 +287,13 @@ export function useVWorldBasemapHealth() {
   }, []);
   const onIdle = useCallback(() => {
     const requested = requestedRef.current.size;
-    const failures = [...failedRef.current].filter(([tile]) => requestedRef.current.has(tile));
+    const state = mapTileState(null, { type: "idle", policy: "all", tiles: requestedRef.current, failed: failedRef.current });
+    const sample = [...failedRef.current].find(([tile]) => requestedRef.current.has(tile));
     requestedRef.current = new Set();
     failedRef.current = new Map();
     if (requested === 0) return;
-    if (failures.length) console.warn(`[TransportMap] VWorld 타일 ${failures.length}/${requested}개를 불러오지 못했습니다(대체 이미지로 표시)`, failures[0][1]);
-    setBasemapFailed(failures.length >= requested);
+    if (sample) console.warn(`[TransportMap] VWorld 타일 ${state.failures}/${requested}개를 불러오지 못했습니다(대체 이미지로 표시)`, sample[1]);
+    setBasemapFailed(state.visible);
   }, []);
   return { basemapFailed, transformRequest, onError, onIdle };
 }

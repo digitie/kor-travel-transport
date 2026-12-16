@@ -25,7 +25,8 @@ async def seed_places(session, count=3, raw=None):
     from app.services.rest_area_collection import REST_AREA_SOURCE
     from sqlalchemy import insert
     now = now_utc()
-    raw = raw if raw is not None else {"unused": "폐기할 원문" * 1500, "환승역 여부": " 가능 ",
+    raw = raw if raw is not None else {"operOpenHhmm": "07:30", "operCloseHhmm": "21:00",
+           "unused": "폐기할 원문" * 1500, "환승역 여부": " 가능 ",
            "유실물 취급여부": "있음", "안전발판 유무": "없음",
            "스크린도어 설치유무": "있음", "승강장 연결여부": None,
            "_manual_location": {"revision": "검산-revision"}}
@@ -124,3 +125,6 @@ def test_all_kinds_sql_budget_and_exact_fallback_equivalence(client, monkeypatch
     old, new = baseline.json(), optimized.json()
     old.pop("generated_at"); new.pop("generated_at")
     assert new == old
+    if not params:
+        areas = [item for item in new["items"] if item["kind"] == "rest_area"]
+        assert areas and areas[0]["opening_hours"] == {"open": "07:30", "close": "21:00"}

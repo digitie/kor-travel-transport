@@ -396,6 +396,29 @@ class FakeKrex:
         self.closed = True
 
 
+def test_rest_area_hours_keep_source_without_exposing_raw_on_map(export_client: TestClient) -> None:
+    settings = export_client.app.state.settings
+    settings.rest_area_collection_enabled = True
+    settings.data_go_kr_service_key = "go-key"
+    areas = [_rest_area(name) for name in ("주간", "부분", "누락")]
+    areas[0].raw.update(operOpenHhmm="00:00", operCloseHhmm="23:59", extra="비공개 필드")
+    areas[1].raw.update(operOpenHhmm=900, operCloseHhmm="02:00")
+    service = RestAreaCollectionService(settings, client_factory=lambda **_: FakeKrex(areas, []))
+    assert _run(export_client, service.collect_references)["stored"] == 3
+
+    response = export_client.get("/v1/transport/features/places", params={"kind": "rest_area"})
+    assert response.status_code == 200 and "비공개 필드" not in response.text
+    expected = {
+        "주간": {"open": "00:00", "close": "23:59"},
+        "부분": {"open": None, "close": "02:00"},
+        "누락": {"open": None, "close": None},
+    }
+    assert {r["name"]: r["opening_hours"] for r in response.json()["items"]} == expected
+    exported = export_client.get("/v1/service/exports/rest-areas", headers=HEADERS).json()["items"]
+    assert {r["name"]: r["opening_hours"] for r in exported} == expected
+    assert {r["name"]: r["raw"] for r in exported} == {area.name: area.raw for area in areas}
+
+
 def test_rest_area_collection_and_exports(export_client: TestClient) -> None:
     settings = export_client.app.state.settings
     assert _run(export_client, RestAreaCollectionService(settings).collect_references)["status"] == "skipped"

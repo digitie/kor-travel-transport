@@ -58,6 +58,7 @@ from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
+from app.services.rest_area_collection import rest_area_hours
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
@@ -1942,6 +1943,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for row in rows:
                 items.append(dict(id=row.id, kind="rest_area", source=row.source, name=row.name,
                     longitude=row.longitude, latitude=row.latitude, subtitle=row.direction,
+                    opening_hours=rest_area_hours(row.raw_item_json),
                     line_names=[row.route_name] if row.route_name else [], phone=row.phone_number,
                     facilities=[label for field, label in (("has_gas_station", "주유소"), ("has_lpg_station", "LPG 충전"), ("has_ev_charger", "전기차 충전")) if getattr(row, field) is True],
                     updated_at=serialize_utc(row.last_seen_at)))

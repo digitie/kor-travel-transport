@@ -179,6 +179,13 @@ class PublicFuelPageResponse(BaseModel):
     products: list[PublicFuelPageProduct]
 
 
+class RestAreaHours(BaseModel):
+    """휴게소 기준정보의 운영 시각. 적용 요일과 입점 시설별 시간은 확인되지 않는다."""
+
+    open: str | None = Field(default=None, description="운영 시작 시각 원문(operOpenHhmm)")
+    close: str | None = Field(default=None, description="운영 종료 시각 원문(operCloseHhmm)")
+
+
 class PublicParkingHours(BaseModel):
     weekday_open: str | None = None
     weekday_close: str | None = None
@@ -186,6 +193,25 @@ class PublicParkingHours(BaseModel):
     saturday_close: str | None = None
     holiday_open: str | None = None
     holiday_close: str | None = None
+
+
+class ParkingWeekRow(BaseModel):
+    day: int = Field(ge=0, le=6, description="일요일 0, 월요일 1부터 토요일 6")
+    label: str
+    text: str
+
+
+class ParkingToday(BaseModel):
+    date: date
+    status: Literal["open", "closed", "unknown"]
+    text: str = Field(description="오늘 시작하는 영업일 기준 안내. 전날 영업이 이어져도 휴무일 수 있다.")
+    carry_until: str | None = Field(description="전날 영업이 현재 이어지는 경우의 종료 시각. 06:00 미만만 해당")
+
+
+class ParkingHoursSummary(BaseModel):
+    as_of: datetime
+    today: ParkingToday
+    week: list[ParkingWeekRow]
 
 
 class PublicParkingItem(BaseModel):
@@ -210,6 +236,10 @@ class PublicParkingItem(BaseModel):
     monthly_fee: int | None
     operating_days: str | None
     opening_hours: PublicParkingHours
+    hours_summary: ParkingHoursSummary | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="주차장 상세의 한국 시각 기준 운영 안내. 실시간 잔여면이나 현장 관측이 아님",
+    )
     payment_methods: str | None
     notes: str | None
     phone: str | None
@@ -499,6 +529,9 @@ class TransportPlaceMapItem(BaseModel):
     location_point_count: int | None = None
     parking_capacity: int | None = None
     parking_fee_info: str | None = None
+    opening_hours: RestAreaHours | None = Field(
+        default=None, exclude_if=lambda value: value is None, description="고속도로 휴게소 기준정보에만 제공",
+    )
 
     @model_validator(mode="after")
     def valid_map_coordinates(self) -> "TransportPlaceMapItem":
@@ -1726,6 +1759,7 @@ class ExportRestArea(BaseModel):
     last_seen_at: datetime
     admin: ExportAdminAddress | None = None
     raw: dict | None = None
+    opening_hours: RestAreaHours | None = None
 
 
 class RestAreaExportPage(BaseModel):

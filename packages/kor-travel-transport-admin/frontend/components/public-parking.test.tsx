@@ -177,3 +177,27 @@ test("검색어·선택이 없는 첫 지도는 목록 첫 페이지가 아니�
     expect(container.querySelector('[aria-label="일반 주차장 목록"]')?.textContent).toContain("저장주차장1");
   } finally { await done(); }
 });
+
+test("토요일 새벽에는 금요일 영업과 토요일 휴무, 원천의 부분 시간을 구분한다", async () => {
+  vi.mocked(fetch).mockResolvedValue(response(lot(1, {
+    operating_days: "평일+공휴일",
+    opening_hours: {
+      weekday_open: "20:00", weekday_close: "02:00", saturday_open: null, saturday_close: null,
+      holiday_open: "10:00", holiday_close: null,
+    },
+    hours_summary: {
+      as_of: "2026-12-11T16:00:00Z",
+      today: { date: "2026-12-12", text: "휴무", status: "open", carry_until: "02:00" },
+      week: [{ day: 5, label: "금요일", text: "20:00~익일 02:00" }, { day: 6, label: "토요일", text: "휴무" }],
+    },
+  })));
+  const { container, done } = await mount(<PublicParkingDetails id={1} />);
+  try {
+    const hours = container.querySelector('[aria-label="저장주차장1 운영시간"]');
+    expect(hours?.textContent).toContain("운영 중 · 전날 영업 02:00까지");
+    expect(hours?.textContent).toContain("오늘 일정 휴무");
+    expect(hours?.textContent).toContain("금요일20:00~익일 02:00");
+    expect(hours?.textContent).toContain("토요일휴무");
+    expect(hours?.textContent).toContain("10:00 ~ 종료 미제공");
+  } finally { await done(); }
+});

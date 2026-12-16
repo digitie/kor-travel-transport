@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useOpsFailurePaging } from "@kor-travel/ui/ops-failure-paging";
 import {
   OpsLiveBadge, DagsterCatalog, DatasetFreshness, FailureInbox, FailureSignatureDetail, JobDetail,
   RunDetail, ScheduleBoard, isOpsLogLevel, projectOpsRunDetail, useOpsRunEvents, type OpsGet,
-  type FailureInboxFilters, type OpsActionHandlers, type OpsActionStateStore, type OpsRunEvent,
+  type OpsActionHandlers, type OpsActionStateStore, type OpsRunEvent,
 } from "@kor-travel/ui/ops";
 
 import { describeCollectionEvent, type CollectionEvent } from "@/lib/dagster-failure-diagnostics";
@@ -118,9 +119,8 @@ function FailureConnection({ connection }: Pick<ReturnType<typeof useFailureReso
 
 export function Failures({ liveUrl, liveEnabled, verify, ...actions }: ActionProps & FailureLive) {
   const links = useOpsLinks();
-  const [filters, setFilters] = useState<FailureInboxFilters>({});
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [pageSize, setPageSize] = useState(25);
+  const { cursor, ...paging } = useOpsFailurePaging({ initialPageSize: 25 });
+  const { filters, pageSize } = paging;
   const { data, meta, connection, ...state } = useFailureResource<{ items: TransportFailure[] }>(
     failurePagePath(pageSize, cursor, filters.state), { liveUrl, liveEnabled, verify });
   const items = data && visibleFailures(data.items, filters.include_canceled);
@@ -136,9 +136,7 @@ export function Failures({ liveUrl, liveEnabled, verify, ...actions }: ActionPro
     <FailureInbox
       className={data?.items.length && items?.length === 0 ? "[&_[data-slot=table-container]]:hidden" : undefined}
       {...state} meta={pageMeta} {...refreshAfterAction(actions, state.onRetry)} items={items && items.map(failure)} links={links}
-      filters={filters} onFiltersChange={value => { setFilters(value); setCursor(null); }}
-      hasPrev={cursor !== null} onFirst={() => setCursor(null)} onNext={setCursor}
-      pageSize={pageSize} onPageSize={value => { setPageSize(value); setCursor(null); }} />
+      {...paging} />
   </>;
 }
 

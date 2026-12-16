@@ -1,23 +1,75 @@
+import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetLoginRateLimitForTests } from "@/lib/rate-limit";
 import { POST } from "./route";
 
-const saved = { password: process.env.TRANSPORT_UI_PASSWORD, secret: process.env.TRANSPORT_UI_SESSION_SECRET, origin: process.env.TRANSPORT_UI_PUBLIC_ORIGIN };
 function request(body: object) { return new NextRequest("http://transport.test/api/auth/login", { method: "POST", headers: { origin: "http://transport.test", "content-type": "application/json" }, body: JSON.stringify(body) }); }
 
-afterEach(() => { process.env.TRANSPORT_UI_PASSWORD = saved.password; process.env.TRANSPORT_UI_SESSION_SECRET = saved.secret; process.env.TRANSPORT_UI_PUBLIC_ORIGIN = saved.origin; });
+beforeEach(() => {
+  vi.stubEnv("TRANSPORT_UI_USER", "admin");
+  vi.stubEnv("TRANSPORT_UI_PASSWORD", "correct");
+  vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", "s".repeat(32));
+  vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGINS", undefined);
+  vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGIN", "http://transport.test");
+});
+afterEach(() => {
+  resetLoginRateLimitForTests();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe("POST /api/auth/login", () => {
   it("origin, credentials, local redirect, HttpOnly session을 함께 확인한다", async () => {
-    process.env.TRANSPORT_UI_PASSWORD = "correct"; process.env.TRANSPORT_UI_SESSION_SECRET = "s".repeat(32); process.env.TRANSPORT_UI_PUBLIC_ORIGIN = "http://transport.test";
     const response = await POST(request({ username: "admin", password: "correct", next: "https://bad.example" }));
     expect(response.status).toBe(200); expect((await response.json()).next).toBe("/");
     expect(response.headers.get("set-cookie")).toContain("HttpOnly");
   });
   it("다른 origin과 잘못된 암호를 거부한다", async () => {
-    process.env.TRANSPORT_UI_PASSWORD = "correct"; process.env.TRANSPORT_UI_SESSION_SECRET = "s".repeat(32); process.env.TRANSPORT_UI_PUBLIC_ORIGIN = "http://transport.test";
     expect((await POST(new NextRequest("http://transport.test/api/auth/login", { method: "POST", headers: { origin: "https://bad.example", "content-type": "application/json" }, body: "{}" }))).status).toBe(403);
     expect((await POST(request({ username: "admin", password: "wrong" }))).status).toBe(401);
+  });
+  it("공용 해시 설정에서는 원래 암호와 올바른 관리자 이름만 허용한다", async () => {
+    const salt = randomBytes(16);
+    const input = randomBytes(24).toString("base64url");
+    const digest = pbkdf2Sync(input, salt, 100_000, 32, "sha256");
+    const encoded = ["pbkdf2_sha256", 100_000, salt.toString("base64url"), digest.toString("base64url")].join("$");
+    vi.stubEnv("TRANSPORT_UI_PASSWORD", encoded);
+    const response = await POST(request({ username: "admin", password: input }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toContain("HttpOnly");
+    expect((await POST(request({ username: "other", password: input }))).status).toBe(401);
+    expect((await POST(request({ username: "admin", password: encoded }))).status).toBe(401);
+  });
+  it("동일한 신뢰 키의 동시 요청은 남은 횟수만큼만 해시를 검증한다", async () => {
+    vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", "true");
+    const salt = randomBytes(16);
+    const input = randomBytes(24).toString("base64url");
+    const digest = pbkdf2Sync(input, salt, 100_000, 32, "sha256");
+    vi.stubEnv("TRANSPORT_UI_PASSWORD", ["pbkdf2_sha256", 100_000, salt.toString("base64url"), digest.toString("base64url")].join("$"));
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const login = (client: string, password: string) => {
+      const attempt = request({ username: "admin", password });
+      attempt.headers.set("x-forwarded-for", client);
+      return POST(attempt);
+    };
+    const client = "192.0.2.1";
+    expect((await login(client, "wrong")).status).toBe(401);
+    const burst = await Promise.all(Array.from({ length: 7 }, () => login(client, "wrong")));
+    expect(burst.map(response => response.status).sort()).toEqual([401, 401, 401, 401, 429, 429, 429]);
+    expect(burst.every(response => !response.headers.has("set-cookie"))).toBe(true);
+    expect((await login(client, input)).status).toBe(429);
+    expect(derive).toHaveBeenCalledTimes(5);
+    const other = await login("192.0.2.2", input);
+    expect(other.status).toBe(200);
+    expect(other.headers.get("set-cookie")).toContain("HttpOnly");
+  });
+  it("잘못된 해시를 평문으로 대조하지 않고 세션을 발급하지 않는다", async () => {
+    const invalid = "pbkdf2_sha256$invalid";
+    vi.stubEnv("TRANSPORT_UI_PASSWORD", invalid);
+    const response = await POST(request({ username: "admin", password: invalid }));
+    expect(response.status).toBe(401);
+    expect(response.headers.has("set-cookie")).toBe(false);
   });
 });

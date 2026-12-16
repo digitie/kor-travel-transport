@@ -2,11 +2,31 @@ const WINDOW_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
+// 실패 창이 만료되거나 다른 요청이 성공해도 진행 중인 검증은 계속 센다.
+const verifying = new Map<string, number>();
+
 export function loginRateLimited(key: string | null, now = Date.now()) {
   if (!key) return false;
   const current = attempts.get(key);
-  if (!current || current.resetAt <= now) return false;
-  return current.count >= MAX_ATTEMPTS;
+  const failures = current && current.resetAt > now ? current.count : 0;
+  return failures + (verifying.get(key) ?? 0) >= MAX_ATTEMPTS;
+}
+
+/** 본문을 읽는 동안에도 한도가 바뀔 수 있어 검증 직전에 동기적으로 자리를 확보한다. */
+export async function verifyLoginAttempt(key: string | null, verify: () => Promise<boolean>) {
+  if (!key) return verify();
+  if (loginRateLimited(key)) return null;
+  verifying.set(key, (verifying.get(key) ?? 0) + 1);
+  try {
+    const valid = await verify();
+    if (valid) clearFailedLogins(key);
+    else recordFailedLogin(key);
+    return valid;
+  } finally {
+    const remaining = (verifying.get(key) ?? 1) - 1;
+    if (remaining) verifying.set(key, remaining);
+    else verifying.delete(key);
+  }
 }
 
 export function recordFailedLogin(key: string | null, now = Date.now()) {
@@ -28,4 +48,4 @@ export function loginClientKey(headers: Headers) {
   return null;
 }
 
-export function resetLoginRateLimitForTests() { attempts.clear(); }
+export function resetLoginRateLimitForTests() { attempts.clear(); verifying.clear(); }

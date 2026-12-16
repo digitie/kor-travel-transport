@@ -36,7 +36,6 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -47,6 +46,7 @@ from kortravelcommon.ops.events import read_live_position
 from kortravelcommon.ops.live import DEFAULT_TOPICS, LiveHub, LiveLimits, Principal, TopicSpec, build_live_router
 from kortravelcommon.ops.models import OpsCapabilities, OpsEnvelope, to_kst_iso
 from kortravelcommon.ops.request_id import current_request_id
+from kortravelcommon.origins import normalize_origin as normalize_configured_origin
 
 from app.core import ops_console
 from app.core.ops_actions import ADMIN_ACTIONS
@@ -79,8 +79,6 @@ LIVE_POOL_SIZE = 3
 LIVE_MAX_OVERFLOW = 2
 LIVE_LIMITS = LiveLimits(replay_concurrency=2)
 #: 복원으로 원장이 바뀌었는지(ledger_id) 보는 주기 — 열린 연결이 있을 때만 읽는다.
-#: http origin은 이 host에서만 받는다(개발 BFF). 운영 관리자 화면은 https다.
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
 
 _log = logging.getLogger("app.ops_live")
 
@@ -106,31 +104,12 @@ def ticket_keys(settings: Settings) -> tuple[bytes, ...]:
 
 
 def normalize_origin(raw: str) -> str | None:
-    """브라우저 `Origin` 꼴(scheme://host[:비기본 port], 소문자)로. 경로·query·userinfo·`null`·wildcard는 버린다.
-
-    http는 loopback host(개발 BFF)만 받는다 — 운영 관리자 화면은 https다.
-    """
-    value = raw.strip()
-    if not value or value == "null" or any(c in value for c in "*?#@\\") or any(c.isspace() for c in value):
+    """개발 BFF의 기존 루프백 표기만 HTTP로 허용한다. 요청 Origin은 정확히 대조한다."""
+    origin = normalize_configured_origin(raw, http="loopback")
+    # IPv6 정규화로 기존 HTTP 허용 목록에 없던 확장 표기가 추가되지 않게 한다.
+    if origin and origin.startswith("http://[") and not raw.strip(" ").lower().startswith("http://[::1]"):
         return None
-    try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
-        return None
-    if parts.scheme not in ("https", "http"):
-        return None
-    if not parts.hostname or port == 0 or parts.netloc.endswith(":"):
-        return None
-    if parts.path not in ("", "/"):
-        return None
-    host = parts.hostname.lower()
-    if ":" in host:
-        host = f"[{host}]"
-    if parts.scheme == "http" and host not in _LOCAL_HOSTS:
-        return None
-    default = 443 if parts.scheme == "https" else 80
-    return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
+    return origin
 
 
 def allowed_origins(settings: Settings) -> frozenset[str]:
