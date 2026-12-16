@@ -1488,6 +1488,7 @@ def refresh_rest_area_menu_recommendations(context) -> dict[str, int]:
     # 예약 평가 뒤 키가 제거됐거나 직접 실행한 경우에도 과금 없이 종료한다.
     key = _settings().openai_api_key
     if not key:
+        context.add_output_metadata({"values_skipped": 1})
         return {"skipped": 1, "failed": 0}
 
     from app.services.rest_area_menu_recommendations import refresh_menu_recommendations
@@ -1511,9 +1512,14 @@ def refresh_rest_area_menu_recommendations(context) -> dict[str, int]:
     if (not isinstance(counts, dict) or "failed" not in counts or not counts.keys() <= fields
             or any(type(value) is not int or value < 0 for value in counts.values())):
         raise Failure(description="휴게소 추천 메뉴 갱신 집계를 확인할 수 없습니다.", allow_retries=False)
-    if counts["failed"]:
-        raise Failure(description="휴게소 추천 메뉴 갱신에 실패했습니다.", metadata=counts, allow_retries=False)
-    context.add_output_metadata(counts)
+    metadata = {**counts, "total_count": counts.get("total", 0), "values_loaded": counts.get("updated", 0),
+                "values_skipped": counts.get("skipped", 0), "failed_requests": counts["failed"]}
+    if counts["failed"] or counts.get("pending"):
+        raise Failure(
+            description="추천이 미완료되었습니다. 공급자 상태와 15분 선점 만료를 확인한 후 다시 실행하세요.",
+            metadata=metadata, allow_retries=False,
+        )
+    context.add_output_metadata(metadata)
     return counts
 
 
@@ -2153,6 +2159,18 @@ transport_schedule = schedule_factory(
     'transport', 'kor-travel-transport', default_status=DefaultScheduleStatus.RUNNING,
 )
 
+
+def _menu_schedules():
+    # 유료 작업은 키를 주입한 코드 서버에서만 예약한다. 미설정 서버의 기존 일정 집합은 유지한다.
+    if not get_settings().openai_api_key:
+        return []
+    return [transport_schedule(
+        job=rest_area_menu_recommendations_job,
+        cron_schedule="35 6 1 * *",
+        should_execute=lambda _context: bool(get_settings().openai_api_key),
+    )]
+
+
 definitions = Definitions(
     sensors=[address_refresh_sensor, worker_recovery, *[
         infrastructure_retry_sensor(
@@ -2223,11 +2241,6 @@ definitions = Definitions(
         transport_schedule(job=rest_area_fuel_price_collection_job, cron_schedule="25 */4 * * *"),
         # 휴게소 먹거리(0615 코드 1회 + 0502 메뉴 약 74페이지)는 천천히 바뀐다. 하루 한 번이면 충분하다.
         transport_schedule(job=rest_area_food_collection_job, cron_schedule="50 3 * * *"),
-        # 월 1회, 새벽 메뉴 수집·보존 작업 이후에 실행한다. 키가 없으면 실행 자체를 만들지 않는다.
-        transport_schedule(
-            job=rest_area_menu_recommendations_job,
-            cron_schedule="35 6 1 * *",
-            should_execute=lambda _context: bool(get_settings().openai_api_key),
-        ),
+        *_menu_schedules(),
     ],
 )

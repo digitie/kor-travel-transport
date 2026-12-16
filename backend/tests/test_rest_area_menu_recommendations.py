@@ -123,3 +123,32 @@ async def test_search_has_no_open_transactions_and_bounded_concurrency(sessions,
     monkeypatch.setattr(jobs, "search_choices", lookup)
     assert (await jobs._refresh(sessions, KEY))["updated"] == 6
     assert peak == 3
+
+
+async def test_claim_without_completion_is_pending_and_not_billed(sessions, monkeypatch):
+    async with sessions.begin() as session:
+        assert await jobs.claim(session, AREAS[0].std_rest_code, date(2027, 1, 1), NOW - timedelta(minutes=1))
+
+    async def only_second(**kwargs):
+        assert kwargs["choices"] == AREAS[1].menus
+        return ()
+
+    monkeypatch.setattr(jobs, "search_choices", only_second)
+    counts = await jobs._refresh(sessions, KEY)
+    assert counts["pending"] == counts["empty"] == 1
+    assert counts["failed"] == counts["skipped"] == 0
+
+
+async def test_late_success_in_second_batch_does_not_reset_circuit_breaker(sessions, monkeypatch):
+    async def many(session):
+        return [MenuCandidate(str(i), "휴게소", None, None, (str(i),)) for i in range(9)]
+
+    async def lookup(**kwargs):
+        if kwargs["choices"][0] in {"1", "2", "3"}:
+            raise jobs.SearchError("실패")
+        return kwargs["choices"]
+
+    monkeypatch.setattr(jobs, "list_candidates", many)
+    monkeypatch.setattr(jobs, "search_choices", lookup)
+    counts = await jobs._refresh(sessions, KEY)
+    assert counts["pending"] == counts["failed"] == counts["updated"] == 3

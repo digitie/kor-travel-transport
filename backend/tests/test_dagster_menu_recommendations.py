@@ -31,7 +31,7 @@ def refresh(monkeypatch):
 
 def test_monthly_schedule_and_paid_job_policy(refresh):
     job = module.definitions.get_job_def(JOB)
-    schedule = module.definitions.get_schedule_def(JOB + "_schedule")
+    (schedule,) = module._menu_schedules()
     assert schedule.job_name == JOB
     assert schedule.default_status.name == "RUNNING"
     assert schedule.execution_timezone == "Asia/Seoul"
@@ -56,11 +56,12 @@ def test_monthly_schedule_and_paid_job_policy(refresh):
 
 @pytest.mark.parametrize("value", [None, "", "  "])
 def test_missing_key_skips_both_schedule_and_direct_run(refresh, monkeypatch, value):
+    (schedule,) = module._menu_schedules()
     if value is None:
         monkeypatch.delenv("OPENAI_API_KEY")
     else:
         monkeypatch.setenv("OPENAI_API_KEY", value)
-    schedule = module.definitions.get_schedule_def(JOB + "_schedule")
+    assert module._menu_schedules() == []
     with DagsterInstance.local_temp() as instance:
         assert schedule.evaluate_tick(build_schedule_context(instance=instance)).skip_message
     result = module.definitions.get_job_def(JOB).execute_in_process()
@@ -81,10 +82,12 @@ def test_key_stays_in_worker_and_only_counts_are_returned(refresh):
     assert KEY not in repr(result.all_events)
 
 
-@pytest.mark.parametrize("case", ["partial", "exception", "raw", "invalid_count"])
+@pytest.mark.parametrize("case", ["partial", "pending", "exception", "raw", "invalid_count"])
 def test_failure_never_retries_or_publishes_provider_data(refresh, case, capsys):
     if case == "partial":
         refresh.return_value = {"updated": 1, "failed": 1}
+    elif case == "pending":
+        refresh.return_value = {"failed": 0, "pending": 1}
     elif case == "exception":
         refresh.side_effect = RuntimeError(f"provider response {KEY}")
     elif case == "raw":
@@ -96,8 +99,9 @@ def test_failure_never_retries_or_publishes_provider_data(refresh, case, capsys)
     refresh.assert_called_once_with(api_key=KEY)
     assert not any(event.is_step_up_for_retry for event in result.all_events)
     failure = result.failure_data_for_node(OP).user_failure_data
-    if case == "partial":
-        assert {name: item.value for name, item in failure.metadata.items()} == refresh.return_value
+    if case in ("partial", "pending"):
+        assert all(failure.metadata[k].value == v for k, v in refresh.return_value.items())
+        assert failure.metadata["failed_requests"].value == refresh.return_value["failed"]
     logs = capsys.readouterr()
     for secret in (KEY, "provider response"):
         assert secret not in repr(result.all_events) + logs.out + logs.err

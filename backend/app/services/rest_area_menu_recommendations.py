@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.time_utils import now_utc, to_seoul
 from app.dagster.recovery import ensure_collection_owner_active
 from app.db.session import create_engine_and_session_factory
+from app.models import RestAreaMenuPick
 from app.services.rest_area_menu_store import MenuCandidate, claim, finish, list_candidates
 
 # 공사·관광·정책 자료, 지역 보도, 휴게소 전문 사이트, 지도와 방문 후기를 함께 찾는다.
@@ -57,8 +58,12 @@ async def _refresh(sessions: async_sessionmaker[AsyncSession], api_key: str) -> 
         claimed_at = now_utc()
         async with sessions.begin() as session:
             owned = await claim(session, area.std_rest_code, month, claimed_at)
-        if not owned:
-            return "skipped"
+            if not owned:
+                row = await session.get(RestAreaMenuPick, area.std_rest_code)
+                if row and row.completed_month and row.completed_month >= month:
+                    return "skipped"
+                return "pending"
+        ensure_collection_owner_active()
         # 외부 응답 대기 중에는 DB 연결을 점유하지 않는다.
         try:
             names = await search_choices(
@@ -79,13 +84,15 @@ async def _refresh(sessions: async_sessionmaker[AsyncSession], api_key: str) -> 
     for start in range(0, len(areas), 3):
         async with asyncio.TaskGroup() as group:
             tasks = [group.create_task(process(area)) for area in areas[start:start + 3]]
+        stop = False
         for task in tasks:
             result = task.result()
             counts[result] += 1
-            if result != "skipped":
+            if result not in ("skipped", "pending"):
                 consecutive_errors = consecutive_errors + 1 if result == "failed" else 0
-        if consecutive_errors >= 3:
-            counts["pending"] = len(areas) - start - len(tasks)
+                stop |= consecutive_errors >= 3
+        if stop:
+            counts["pending"] += len(areas) - start - len(tasks)
             break
     return counts
 
