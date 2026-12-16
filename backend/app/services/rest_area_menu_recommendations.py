@@ -2,8 +2,9 @@
 
 import asyncio
 import json
+import re
 
-from kortravelcommon.ai_search import SearchError, search_choices
+from kortravelcommon.ai_search import SearchError, search_choice_groups, search_choices
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
@@ -39,8 +40,67 @@ def _prompt(area: MenuCandidate) -> str:
         "괄호 안 목적지까지 구분하고 휴게소명과 노선·방향, 대표 음식·맛집·추천 메뉴를 조합해 "
         "가능한 한 여러 국내 사이트를 한국어로 검색하라. 도로공사와 관광 자료, 지역 기사와 최근 방문 후기를 "
         "교차 확인하라. 단순 판매 목록만으로 추천하지 마라. 해당 지점의 현행 메뉴 후보에서만 선택하라. "
+        "검색은 간결한 한국어 키워드로 지점당 한 번만 실행하라. 여러 출처의 검색 결과를 읽고 바로 답하라. "
+        "페이지 열기, 추가 검색은 금지한다. "
         "설명, 가격, 순위 숫자, 링크는 쓰지 마라.\n"
         + json.dumps(location, ensure_ascii=False)
+    )
+
+
+def _search_batches(areas: list[MenuCandidate]) -> list[list[MenuCandidate]]:
+    """같은 노선과 이름에서 서로 반대 방향인 두 지점만 묶고 첫 등장 순서를 유지한다."""
+    by_name: dict[tuple[str, str], list[int]] = {}
+    batches = [[area] for area in areas]
+    for index, area in enumerate(areas):
+        route = (area.route_name or "").strip()
+        base = re.sub(r"\s*\([^()]*\)\s*", "", area.name.strip())
+        by_name.setdefault((route, base), []).append(index)
+
+    for (route, base), indices in by_name.items():
+        if route in {"", "-", "미상", "미확인"} or base in {"", "휴게소"} or len(indices) != 2:
+            continue
+        first, second = indices
+        pair = [areas[first], areas[second]]
+        if {a.direction for a in pair} != {"up", "down"}:
+            continue
+        codes = {a.std_rest_code for a in pair}
+        if len(codes) != 2 or not all(re.fullmatch(r"[0-9]{6}", code) for code in codes):
+            continue
+        targets = {_destination(a.name) for a in pair}
+        if None in targets or len(targets) != 2:
+            continue
+        # 양쪽에 같은 메뉴가 있어도 각각의 응답 스키마에 들어가므로 두 번 센다.
+        menus = pair[0].menus + pair[1].menus
+        if len(menus) <= 500 and sum(map(len, menus)) <= 7500:
+            batches[first] = pair
+            batches[second] = []
+    return [batch for batch in batches if batch]
+
+
+def _destination(name: str) -> str | None:
+    match = re.fullmatch(r"[^()]+\(([^()]+)\)\s*(?:휴게소)?", name.strip())
+    if not match:
+        return None
+    target = "".join(match[1].split()).removesuffix("방향")
+    if target in {"상", "하", "양", "상하", "상하행", "상하행선", "상행", "하행", "상행선", "하행선", "공통", "미상"}:
+        return None
+    return target if target.isalnum() else None
+
+
+def _group_prompt(areas: list[MenuCandidate]) -> str:
+    locations = {
+        a.std_rest_code: {"휴게소": a.name, "노선": a.route_name, "방향": "상행" if a.direction == "up" else "하행"}
+        for a in areas
+    }
+    return (
+        "두 휴게소의 추천 음식을 국내 사이트에서 한국어로 검색하라. 코드별로 명칭·노선·괄호 안 목적지와 "
+        "상하행을 구분하고 도로공사·관광 자료, 지역 기사와 최근 방문 후기를 교차 확인하라. "
+        "반대편 지점, 다른 노선, 주변 식당의 근거를 섞지 마라. 단순 판매 목록만으로 추천하지 마라. "
+        "각 코드의 값에는 해당 코드의 후보 메뉴명만 원문 그대로 배열로 반환하고 근거가 부족하면 비워라. "
+        "검색은 간결한 한국어 키워드로 지점당 한 번만 실행하라. 여러 출처의 검색 결과를 읽고 바로 답하라. "
+        "페이지 열기, 추가 검색은 금지한다. "
+        "설명, 가격, 순위 숫자, 링크 등 다른 정보는 반환하지 마라.\n"
+        + json.dumps(locations, ensure_ascii=False)
     )
 
 
@@ -53,46 +113,67 @@ async def _refresh(sessions: async_sessionmaker[AsyncSession], api_key: str) -> 
 
     counts = {"total": len(areas), "updated": 0, "empty": 0, "skipped": 0, "failed": 0, "pending": 0}
 
-    async def process(area: MenuCandidate) -> str:
+    async def process(batch: list[MenuCandidate]) -> list[str]:
         ensure_collection_owner_active()
         claimed_at = now_utc()
+        owned = []
+        results = []
         async with sessions.begin() as session:
-            owned = await claim(session, area.std_rest_code, month, claimed_at)
-            if not owned:
-                row = await session.get(RestAreaMenuPick, area.std_rest_code)
-                if row and row.completed_month and row.completed_month >= month:
-                    return "skipped"
-                return "pending"
-        ensure_collection_owner_active()
-        # 외부 응답 대기 중에는 DB 연결을 점유하지 않는다.
-        try:
-            names = await search_choices(
-                api_key=api_key, prompt=_prompt(area), choices=area.menus, allowed_domains=_DOMAINS,
-            )
-        except SearchError:
-            names = None
-        ensure_collection_owner_active()
-        async with sessions.begin() as session:
-            saved = await finish(session, area.std_rest_code, month, claimed_at, names)
-        if not saved or names is None:
-            return "failed"
-        return "updated" if names else "empty"
+            for area in batch:
+                if await claim(session, area.std_rest_code, month, claimed_at):
+                    owned.append(area)
+                else:
+                    row = await session.get(RestAreaMenuPick, area.std_rest_code)
+                    completed = row and row.completed_month and row.completed_month >= month
+                    results.append("skipped" if completed else "pending")
+        if not owned:
+            return results
 
-    # 전국 순차 호출은 실행 상한(4시간)을 넘길 수 있다. 동시에 최대 3곳만 검색한다.
-    # 완료한 곳을 건너뛴 경우에도 실제 검색이 연속 세 번 실패하면 다음 묶음을 시작하지 않는다.
+        # 선점한 지점만 검색한다. 응답 대기 중에는 연결을 반환하고 실패 시 단독으로 재요청하지 않는다.
+        ensure_collection_owner_active()
+        try:
+            if len(owned) == 1:
+                area = owned[0]
+                names = await search_choices(
+                    api_key=api_key, prompt=_prompt(area), choices=area.menus, allowed_domains=_DOMAINS,
+                )
+                selections = {area.std_rest_code: names}
+            else:
+                selections = await search_choice_groups(
+                    api_key=api_key, prompt=_group_prompt(owned),
+                    groups={a.std_rest_code: a.menus for a in owned}, allowed_domains=_DOMAINS,
+                )
+        except SearchError:
+            selections = {}
+        ensure_collection_owner_active()
+        async with sessions.begin() as session:
+            for area in owned:
+                names = selections.get(area.std_rest_code)
+                saved = await finish(session, area.std_rest_code, month, claimed_at, names)
+                if not saved or names is None:
+                    results.append("failed")
+                else:
+                    results.append("updated" if names else "empty")
+        return results
+
+    # 동시 실행과 연속 실패는 요청 단위, 집계는 휴게소 단위다. 미호출은 실패 연속성을 바꾸지 않는다.
+    batches = _search_batches(areas)
     consecutive_errors = 0
-    for start in range(0, len(areas), 3):
+    for start in range(0, len(batches), 3):
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(process(area)) for area in areas[start:start + 3]]
+            tasks = [group.create_task(process(batch)) for batch in batches[start:start + 3]]
         stop = False
         for task in tasks:
-            result = task.result()
-            counts[result] += 1
-            if result not in ("skipped", "pending"):
-                consecutive_errors = consecutive_errors + 1 if result == "failed" else 0
+            results = task.result()
+            for result in results:
+                counts[result] += 1
+            if "failed" in results:
+                consecutive_errors += 1
                 stop |= consecutive_errors >= 3
+            elif "updated" in results or "empty" in results:
+                consecutive_errors = 0
         if stop:
-            counts["pending"] += len(areas) - start - len(tasks)
+            counts["pending"] += sum(len(batch) for batch in batches[start + len(tasks):])
             break
     return counts
 
