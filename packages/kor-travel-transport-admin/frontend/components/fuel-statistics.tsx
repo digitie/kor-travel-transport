@@ -643,6 +643,6 @@ function FuelRangeContent({ pending, failed, detailOpen, pricesStale = false, pr
       {!detailOpen ? <FuelPriceStatus stale={pricesStale} lastRefreshedAt={pricesLastRefreshedAt} /> : null}
       {selected ? <>
       {selected.update_pending ? <p role="status">최신 수집 통계 반영 대기</p> : null}
-      </> : <p>통계 없음 · 수집 완료 후 반영됩니다.</p>}
+      </> : <p className="text-balance break-keep">통계 없음 · 수집 완료 후 반영됩니다.</p>}
   </>;
 }
