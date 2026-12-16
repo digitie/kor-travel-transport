@@ -52,6 +52,7 @@ from app.schemas import (
     HighwayIncidentActiveSet,
     RestAreaExportPage,
     RestAreaFuelPriceExportPage,
+    RestAreaHours,
 )
 from app.services.export_addresses import export_admin_addresses
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE
@@ -65,6 +66,15 @@ PATHS = (
 )
 
 
+# 휴게소 원문과 기대값은 운영 파서에서 독립시킨다. 누락·부분 제공도 두 칸을 유지한다.
+_REST_HOURS = {
+    "휴게소0": ({}, {"open": None, "close": None}),
+    "휴게소1": ({"operOpenHhmm": "00:00", "operCloseHhmm": "23:59"}, {"open": "00:00", "close": "23:59"}),
+    "휴게소2": ({"operOpenHhmm": 900, "operCloseHhmm": "02:00"}, {"open": None, "close": "02:00"}),
+    "휴게소3": ({"operOpenHhmm": "20:00", "operCloseHhmm": "02:00"}, {"open": "20:00", "close": "02:00"}),
+}
+
+
 def _current(collection):
     """legacy router는 200 바이트 비교 전용이라 503 판정(`_require_current`, export 실패 계약이 바꾸는 곳)에 기대지 않는다."""
     assert collection.last_success_at is not None and not collection.failed and not collection.stale
@@ -72,7 +82,7 @@ def _current(collection):
 
 
 def _legacy_router() -> APIRouter:
-    """바뀌기 전(origin/main 156bf5c) 핸들러 본문 그대로 — 바이트 동등성의 기준이다.
+    """바뀌기 전(origin/main 156bf5c) 핸들러를 기준으로 휴게소 운영시간 필드만 반영한다.
 
     상태 판정·cursor·snapshot helper는 현재 모듈 것을 쓰지만 데이터 조회·DTO 구성·직렬화는 옛 방식이다
     (ORM 엔터티 적재, pydantic 반환 → FastAPI 기본 직렬화, 요청 끝까지 snapshot 유지).
@@ -153,7 +163,7 @@ def _legacy_router() -> APIRouter:
             has_ev_charger=row.has_ev_charger, phone_number=row.phone_number,
             data_reference_date=row.data_reference_date, first_seen_at=serialize_utc(row.first_seen_at),
             last_seen_at=serialize_utc(row.last_seen_at), admin=addresses.get(row.id),
-            raw=row.raw_item_json,
+            raw=row.raw_item_json, opening_hours=RestAreaHours(**_REST_HOURS[row.name][1]),
         ) for row in page]
         return RestAreaExportPage(
             generated_at=se.now_utc(), collection=collection, items=items,
@@ -331,14 +341,14 @@ async def _seed_all(session: AsyncSession, now) -> None:
                      last_error="TimeoutError: later attempt failed")
 
     areas = []
-    for index in range(4):
+    for index, (name, (raw_hours, _)) in enumerate(_REST_HOURS.items()):
         area = RestAreaReference(
-            source=REST_AREA_SOURCE, identity_key=f"휴게소{index}::노선::방향", name=f"휴게소{index}",
+            source=REST_AREA_SOURCE, identity_key=f"{name}::노선::방향", name=name,
             route_name="경부고속도로" if index else None, direction="부산방향", longitude=127.0 + index / 10,
             latitude=36.0 + index / 10, has_gas_station=bool(index % 2), has_lpg_station=None,
             has_ev_charger=True, phone_number=None if index else "031-000-0000",
             data_reference_date="2026-09-01" if index else None, first_seen_at=now - timedelta(days=9),
-            last_seen_at=now - timedelta(hours=2), raw_item_json={"restAreaNm": f"휴게소{index}", "n": index / 3},
+            last_seen_at=now - timedelta(hours=2), raw_item_json={"restAreaNm": name, "n": index / 3, **raw_hours},
         )
         session.add(area)
         await session.flush()
@@ -426,6 +436,31 @@ def test_t1_bodies_are_byte_identical_to_the_previous_implementation(
     assert [(item["identity_key"], item["raw"]) for item in incidents["items"]] == [
         ("A", {"seriesNM": "1", "accPointNM": "서울IC \"진입\""}), ("B", None), ("C", None),
     ]
+
+
+def test_rest_area_hours_follow_each_snapshot(render_client: TestClient) -> None:
+    """직렬화 어댑터를 재사용해도 같은 자연키의 이전 운영시간이 다음 요청에 남지 않는다."""
+    _run(render_client, lambda session: _seed_all(session, render_client.fixed_now))
+
+    async def change_raw(session: AsyncSession, raw: dict) -> None:
+        area = (await session.scalars(select(RestAreaReference).where(RestAreaReference.name == "휴게소0"))).one()
+        area.raw_item_json = raw
+
+    def first_page(encoding: str):
+        response = render_client.get("/v1/service/exports/rest-areas?limit=1",
+                                     headers={**HEADERS, "Accept-Encoding": encoding})
+        assert response.status_code == 200
+        return response
+
+    before = first_page("identity")
+    first, = before.json()["items"]
+    assert first["opening_hours"] == {"open": None, "close": None}
+    changed = {**first["raw"], "operOpenHhmm": "07:00", "operCloseHhmm": "19:30"}
+    _run(render_client, lambda session: change_raw(session, changed))
+    updated, = first_page("gzip").json()["items"]
+    assert updated == {**first, "raw": changed, "opening_hours": {"open": "07:00", "close": "19:30"}}
+    _run(render_client, lambda session: change_raw(session, first["raw"]))
+    assert first_page("gzip").content == before.content
 
 
 def test_t1_gzip_is_negotiated_with_vary(render_client: TestClient) -> None:
