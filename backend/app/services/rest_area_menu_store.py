@@ -1,5 +1,7 @@
 """휴게소 추천 후보 조회와 월별 갱신. 호출자가 각 호출 후 커밋하고 외부 요청은 트랜잭션 밖에서 한다."""
 
+import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import groupby
@@ -24,13 +26,30 @@ class MenuCandidate:
     route_name: str | None
     direction: str | None
     menus: tuple[str, ...]
+    guidance: frozenset[str] = frozenset()
+
+
+def recommendation_names(rows: Iterable[tuple[str, int | None]]) -> tuple[dict[str, str], frozenset[str]]:
+    """0원 매장 안내는 추천에서만 제외한다. 가격 미상이나 같은 이름의 판매 행은 유지한다."""
+    available: dict[str, str] = {}
+    guidance = set()
+    for raw, price in rows:
+        name = raw.strip()
+        if not name:
+            continue
+        key = unicodedata.normalize("NFC", name)
+        if price == 0:
+            guidance.add(key)
+        else:
+            available[key] = name
+    return available, frozenset(guidance.difference(available))
 
 
 async def list_candidates(session: AsyncSession) -> list[MenuCandidate]:
     """0615 코드와 0502 메뉴가 함께 저장된 마지막 성공 세대를 한 문장에서 읽는다."""
     code, menu, state = RestAreaCode, RestAreaFoodMenu, TransportCollectionState
     rows = await session.execute(
-        select(code.std_rest_code, code.name, code.route_name, code.direction, menu.food_name)
+        select(code.std_rest_code, code.name, code.route_name, code.direction, menu.food_name, menu.price)
         .select_from(code)
         .join(state, state.source == code.source)
         .join(menu, (menu.source == code.source) & (menu.std_rest_code == code.std_rest_code))
@@ -45,9 +64,11 @@ async def list_candidates(session: AsyncSession) -> list[MenuCandidate]:
     )
     candidates = []
     for (std_rest_code, name, route_name, direction), group in groupby(rows, key=lambda row: row[:4]):
-        menus = {row.food_name.strip() for row in group} - {""}
+        menus, guidance = recommendation_names((row.food_name, row.price) for row in group)
         if menus:
-            candidates.append(MenuCandidate(std_rest_code, name, route_name, direction, tuple(sorted(menus))))
+            candidates.append(MenuCandidate(
+                std_rest_code, name, route_name, direction, tuple(sorted(menus.values())), guidance,
+            ))
     return candidates
 
 

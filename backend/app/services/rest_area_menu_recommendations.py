@@ -155,6 +155,11 @@ async def _refresh(sessions: async_sessionmaker[AsyncSession], api_key: str) -> 
         async with sessions.begin() as session:
             for area in owned:
                 matches = selections.get(area.std_rest_code)
+                # 후보에서 뺀 0원 안내가 웹 미일치 추천으로 다시 들어오는 것도 막는다.
+                if matches and area.guidance:
+                    matches = tuple(
+                        item for item in matches if unicodedata.normalize("NFC", item.name) not in area.guidance
+                    )
                 saved = await finish(session, area.std_rest_code, month, claimed_at, matches)
                 if not saved or matches is None:
                     results.append("failed")

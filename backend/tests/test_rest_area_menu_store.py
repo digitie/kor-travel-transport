@@ -70,6 +70,37 @@ async def test_only_same_successful_food_generation_and_unique_nonempty_names(se
         ]
 
 
+async def test_zero_price_guidance_is_not_sent_or_saved_as_a_web_only_pick(sessions, monkeypatch):
+    from kortravelcommon.ai_search import ChoiceMatch
+    from app.services import rest_area_menu_recommendations as jobs
+
+    async with sessions.begin() as session:
+        session.add(TransportCollectionState(source=SOURCE, last_success_at=NOW, updated_at=NOW))
+        for code in (CODE, "000002"):
+            session.add(RestAreaCode(source=SOURCE, std_rest_code=code, name="서울만남",
+                                     first_seen_at=NOW, last_seen_at=NOW))
+            session.add(RestAreaFoodMenu(source=SOURCE, std_rest_code=code, seq="1",
+                                         food_name=" 매장 안내 ", price=0, first_seen_at=NOW, last_seen_at=NOW))
+        for seq, name, price in [("2", "우동", 0), ("3", "우동", 6000), ("4", "국밥", None)]:
+            session.add(RestAreaFoodMenu(source=SOURCE, std_rest_code=CODE, seq=seq, food_name=name,
+                                         price=price, first_seen_at=NOW, last_seen_at=NOW))
+
+    async def search(*, groups, prompt, **kwargs):
+        assert groups == {CODE: ("국밥", "우동")}
+        assert "매장 안내" not in prompt
+        return {CODE: (ChoiceMatch("매장 안내", False), ChoiceMatch("우동", True), ChoiceMatch("군밤", False))}
+
+    monkeypatch.setattr(jobs, "search_choice_matches", search)
+    monkeypatch.setattr(jobs, "now_utc", lambda: NOW)
+    counts = await jobs._refresh(sessions, "fixture")
+    assert counts["total"] == counts["updated"] == 1
+    async with sessions.begin() as session:
+        assert await session.get(RestAreaMenuPick, "000002") is None
+        assert (await session.get(RestAreaMenuPick, CODE)).menus == [
+            {"name": "우동", "matched": True}, {"name": "군밤", "matched": False},
+        ]
+
+
 async def test_concurrent_claim_has_one_winner_and_committed_completion_blocks_whole_month(sessions):
     async def compete(at):
         async with sessions.begin() as session:

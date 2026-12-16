@@ -92,6 +92,7 @@ from app.services.export_rail_timetable import build_rail_timetable_router
 from app.services.parking_history_cache import accepts_gzip
 from app.services.highway_incidents import current_incidents
 from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE, REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE, rest_area_hours
+from app.services.rest_area_menu_store import recommendation_names
 from app.services.transport_collection import (
     FUEL_FETCH_TIMEOUT_SECONDS,
     FUEL_STALE_AFTER,
@@ -731,10 +732,7 @@ def _menu_recommendations(
     """이전 문자열은 일치 항목으로 읽고, 판매 목록에서 사라진 추천을 미일치로 바꾸지 않는다."""
     if not isinstance(picks, list) or not current:
         return []
-    available = {
-        unicodedata.normalize("NFC", name): name
-        for menu in current if (name := menu.name.strip())
-    }
+    available, guidance = recommendation_names((menu.name, menu.price) for menu in current)
     if not available:
         return []
     result = []
@@ -749,7 +747,7 @@ def _menu_recommendations(
         if not isinstance(name, str) or not 1 <= len(name) <= 200 or not name.isprintable() or name != name.strip():
             continue
         key = unicodedata.normalize("NFC", name)
-        if key in seen or not isinstance(matched, bool) or matched != (key in available):
+        if key in guidance or key in seen or not isinstance(matched, bool) or matched != (key in available):
             continue
         result.append(ExportMenuRecommendation(name=available.get(key, name), matched=matched))
         seen.add(key)

@@ -230,6 +230,45 @@ def test_food_export_separates_web_only_picks_and_rechecks_each_directions_sales
     assert down["recommended_menus"] == ["국밥", "비빔밥"]
 
 
+def test_food_export_keeps_zero_price_rows_but_never_recommends_them(export_client: TestClient) -> None:
+    from app.models import RestAreaMenuPick
+
+    fake = FakeKrex([_code("000001", "서울만남(부산)휴게소"), _code("000002", "죽전휴게소")], [
+        _menu("000001", "1", "매장 안내", 0),
+        _menu("000001", "2", "우동", 0),
+        _menu("000001", "3", "우동", 6000),
+        _menu("000001", "4", "국밥", None),
+        _menu("000002", "1", "안내", 0),
+    ])
+    _run(export_client, _service(export_client, fake).collect_food)
+
+    async def save_picks(session):
+        now = now_utc()
+        month = now.date().replace(day=1)
+        session.add_all([
+            RestAreaMenuPick(std_rest_code="000001", completed_month=month, claimed_at=now, menus=[
+                "매장 안내", {"name": "매장 안내", "matched": True},
+                {"name": unicodedata.normalize("NFD", "매장 안내"), "matched": False},
+                "우동", {"name": "군밤", "matched": False}, "국밥",
+            ]),
+            RestAreaMenuPick(std_rest_code="000002", completed_month=month, claimed_at=now,
+                             menus=["안내", {"name": "군밤", "matched": False}]),
+        ])
+
+    _run(export_client, save_picks)
+    response = export_client.get(PATH, headers=HEADERS)
+    assert response.status_code == 200
+    items = {item["std_rest_code"]: item for item in response.json()["items"]}
+    item = items["000001"]
+    assert [menu["price"] for menu in item["menus"]] == [0, 0, 6000, None]
+    assert item["menu_recommendations"] == [
+        {"name": "우동", "matched": True}, {"name": "군밤", "matched": False},
+        {"name": "국밥", "matched": True},
+    ]
+    assert item["recommended_menus"] == ["우동", "국밥"]
+    assert items["000002"]["recommended_menus"] == items["000002"]["menu_recommendations"] == []
+
+
 def test_food_export_empty_picks_for_missing_invalid_and_gas_station(export_client: TestClient) -> None:
     from app.models import RestAreaMenuPick
 
