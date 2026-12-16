@@ -898,6 +898,19 @@ class RestAreaFoodMenu(Base):
     raw_item_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE, nullable=True)
 
 
+class RestAreaMenuPick(Base):
+    """표준 휴게소 코드별 마지막 추천과 월별 갱신 선점 상태. 수집 원본과 별도로 보존한다."""
+
+    __tablename__ = "rest_area_menu_picks"
+
+    std_rest_code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    menus: Mapped[list[str]] = mapped_column(JSON_TYPE)
+    completed_month: Mapped[date | None] = mapped_column(Date)
+    claim_month: Mapped[date | None] = mapped_column(Date)
+    # 선점 해제 후에도 마지막 시각은 남겨 같은 인수로 늦게 도착한 완료 요청과 재시도를 구별한다.
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class RestAreaFuelPrice(Base):
     """한국도로공사 EX `curStateStation`의 휴게소 주유소 현재 유가(휴게소별 최신 1행).
 

@@ -4,7 +4,7 @@ import ipaddress
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     #: 운영자가 확인한 결측(`원천:필드`, 쉼표 구분). 재기만 하고 판정하지 않는다 — `all_null`을 끄는 유일한 설정 경로.
     collection_field_completeness_acknowledged_csv: str = ""
     kex_ex_api_key: str | None = None
+    # 월간 추천 작업에서만 사용한다. 설정 덤프와 문자열 표현에는 포함하지 않는다.
+    openai_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
     # KRIC 인증 OpenAPI는 48시간 batch 전용이다. 공개 조회는 DB만 읽는다.
     kric_service_key: str | None = None
     kric_timetable_collection_enabled: bool = False
@@ -208,6 +210,12 @@ class Settings(BaseSettings):
     ops_dagster_graphql_url: str = "http://127.0.0.1:11002/graphql"
     #: 공용 instance에서 읽을 코드 위치(관리 UI `lib/dagster-scope.ts`의 `DAGSTER_LOCATION_NAME`과 같다).
     ops_dagster_location: str = "kor-travel-transport"
+
+    @field_validator("openai_api_key")
+    @classmethod
+    def normalize_openai_key(cls, value: SecretStr | None) -> SecretStr | None:
+        key = value.get_secret_value().strip() if value else ""
+        return SecretStr(key) if key else None
 
     @model_validator(mode="after")
     def validate_bus_timetable_cache_interval(self) -> "Settings":

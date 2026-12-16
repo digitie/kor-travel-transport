@@ -657,3 +657,23 @@ run은 `Failure`(`error_code=FIELD_COMPLETENESS_BLOCKED`, 설명에 필드·규�
   `opening_hours.open`·`close`를 제공한다. 원문 전체는 기존 서비스 내보내기에서만 제공한다.
   00:00~23:59를 24시간 연중무휴로 바꾸거나 개별 매장·주유소 영업을 추정하지 않는다.
   기존 저장본에서 조회하므로 스키마 변경이나 재수집은 필요 없다.
+
+## 월간 휴게소 추천 메뉴
+
+매월 1일 06:35 KST에 `rest_area_menu_recommendations_job`을 실행한다. 03:50 메뉴 수집과 새벽 보존 작업을 피한 시각이다. Dagster 실행 서버에 `OPENAI_API_KEY`가 없으면 예약과 수동 실행 모두 유료 호출을 건너뛴다. 설정 파일에서 키를 지우거나 바꾼 경우에는 코드 서버의 실행 환경도 갱신해야 한다.
+
+- 마지막 성공한 도로공사 0615·0502에서 표준 코드별 메뉴를 읽는다. 0502에만 있는 휴게소도 포함한다. 주유소와 이전 세대 메뉴는 제외한다.
+- Concierge처럼 Common에만 검색을 맡긴다. `ai_search.search_choices`가 GPT-6 Luna의 medium 추론과 Flex를 요청한다. 같은 이름의 반대편과 주변 식당을 구별하도록 휴게소 이름, 노선, 방향을 주고 국내 공공기관·언론·방문 후기 사이트에 걸쳐 검색한다. 실제 검색 도구의 허용 출처가 없는 답, 후보 밖의 메뉴, 중복과 임의의 추가 필드는 거부한다.
+- JSON 응답의 예는 `{"choices":["비빔밥","국밥"]}`이다. `rest_area_menu_picks.menus`에는 우선순위에 따른 0~3개 메뉴명만 저장한다. 설명·가격·주소·링크·응답 원문은 적재하지 않는다. 도로공사 원본 추천 표시와 기존 내보내기 계약은 유지한다.
+- 한국 시각 기준으로 해당 월에 완료한 코드는 다시 호출하지 않는다. 근거가 없는 정상 빈 목록은 지난 추천을 비운다. 실패하면 이전 성공분을 유지한다. 선점은 15분 후 회수할 수 있다. 응답 뒤 저장 직전에 작업이 끊기면 재실행 시 그 코드에 한해 재과금될 수 있다.
+- 동시 검색은 3곳으로 제한한다. 세 곳씩 처리한 뒤 연속 실패가 3건 이상이면 추가 검색을 중단한다. 실패 시 Dagster 메타데이터에서 실패·미처리 수를 확인하고 원인 해소 후 같은 달에 같은 작업을 수동으로 다시 실행한다. 다른 모델이나 요금제로 자동 전환하지 않는다.
+- 2026-12-16 [모델 요금](https://developers.openai.com/api/docs/models/gpt-6-luna)과 [검색 과금](https://developers.openai.com/api/docs/pricing) 기준으로 시간대별 할인은 확인되지 않았다. Flex 토큰 단가는 표준의 절반이다. 웹 검색은 별도 과금되며 휴게소당 한 요청에 도구 호출을 3회로 제한한다.
+
+운영 확인 시 이번 달 저장된 추천만 보려면 다음을 실행한다.
+
+```sql
+SELECT std_rest_code, menus
+FROM rest_area_menu_picks
+WHERE completed_month = date_trunc('month', now() AT TIME ZONE 'Asia/Seoul')::date
+ORDER BY std_rest_code;
+```

@@ -1,0 +1,152 @@
+"""외부 API 없이 휴게소 먹거리의 성공 세대와 월별 갱신 소유권을 검증한다."""
+
+import asyncio
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from app.core.time_utils import SEOUL_TZ
+from app.db.session import create_engine_and_session_factory
+from app.models import Base, RestAreaCode, RestAreaFoodMenu, RestAreaMenuPick, TransportCollectionState
+from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE
+from app.services.rest_area_menu_store import CLAIM_TTL, MenuCandidate, claim, finish, list_candidates
+
+NOW = datetime(2026, 11, 30, 15, 0, 0, 123456, tzinfo=UTC)
+MONTH = date(2026, 12, 1)
+NEXT = date(2027, 1, 1)
+CODE = "000001"
+SOURCE = REST_AREA_FOOD_SOURCE
+
+
+@pytest.fixture
+async def sessions(tmp_path: Path):
+    # 동시 선점 시험의 두 세션이 서로 다른 연결로 같은 데이터베이스에 접근한다.
+    engine, factory = create_engine_and_session_factory(f"sqlite+aiosqlite:///{tmp_path / 'menus.db'}")
+    tables = [model.__table__ for model in (TransportCollectionState, RestAreaCode, RestAreaFoodMenu, RestAreaMenuPick)]
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all, tables=tables)
+        yield factory
+    finally:
+        await engine.dispose()
+
+
+async def test_only_same_successful_food_generation_and_unique_nonempty_names(sessions):
+    old = NOW - timedelta(days=1)
+    later = NOW + timedelta(days=1)
+
+    def area(code, name, seen=NOW, kind="rest_area", source=SOURCE, **kwargs):
+        return RestAreaCode(source=source, std_rest_code=code, name=name, facility_class=kind,
+                            first_seen_at=old, last_seen_at=seen, **kwargs)
+
+    def food(code, seq, name, seen=NOW, source=SOURCE):
+        return RestAreaFoodMenu(source=source, std_rest_code=code, seq=seq, food_name=name,
+                                first_seen_at=old, last_seen_at=seen)
+
+    async with sessions.begin() as session:
+        session.add_all([
+            area(CODE, "서울만남", route_name="경부선", direction="down"),
+            food(CODE, "1", " 국밥 "), food(CODE, "2", "국밥"), food(CODE, "3", "우동"),
+            food(CODE, "4", "단종", old), food(CODE, "5", "다른 세대", later),
+            food(CODE, "6", "다른 원천", source="other"),
+            area("000002", "함양", kind=None), food("000002", "1", "호두과자"),
+            area("000003", "과거", old), food("000003", "1", "국밥"),
+            area("000004", "주유소", kind="gas_station"), food("000004", "1", "국밥"),
+            area("000005", "빈 메뉴"), food("000005", "1", " \t"),
+            area("000006", "다른 원천", source="other"), food("000006", "1", "국밥", source="other"),
+            TransportCollectionState(source="other", last_success_at=NOW, updated_at=NOW),
+        ])
+    async with sessions.begin() as session:
+        assert await list_candidates(session) == []
+    async with sessions.begin() as session:
+        session.add(TransportCollectionState(source=SOURCE, last_success_at=NOW, last_started_at=later,
+                                             last_error="후속 수집 실패", updated_at=later))
+    async with sessions.begin() as session:
+        assert await list_candidates(session) == [
+            MenuCandidate(CODE, "서울만남", "경부선", "down", ("국밥", "우동")),
+            MenuCandidate("000002", "함양", None, None, ("호두과자",)),
+        ]
+
+
+async def test_concurrent_claim_has_one_winner_and_committed_completion_blocks_whole_month(sessions):
+    async def compete(at):
+        async with sessions.begin() as session:
+            return await claim(session, CODE, MONTH, at)
+
+    times = [NOW, NOW + timedelta(seconds=1)]
+    won = await asyncio.gather(*(compete(at) for at in times))
+    assert won.count(True) == 1
+    owner = times[won.index(True)]
+    async with sessions.begin() as session:
+        assert await finish(session, CODE, MONTH, owner.astimezone(SEOUL_TZ), ("우동", "국밥"))
+    async with sessions.begin() as session:
+        assert not await claim(session, CODE, MONTH.replace(day=31), NOW + timedelta(days=30))
+    async with sessions.begin() as session:
+        pick = (await session.scalars(select(RestAreaMenuPick))).one()
+        assert (pick.completed_month, pick.menus, pick.claim_month) == (MONTH, ["우동", "국밥"], None)
+        assert await claim(session, "000002", MONTH, NOW)
+
+
+async def test_expired_claim_cannot_finish_or_release_new_owner(sessions):
+    takeover = NOW + CLAIM_TTL
+    async with sessions.begin() as session:
+        assert await claim(session, CODE, MONTH, NOW)
+    async with sessions.begin() as session:
+        assert not await claim(session, CODE, MONTH, takeover - timedelta(microseconds=1))
+    async with sessions.begin() as session:
+        assert await claim(session, CODE, MONTH, takeover)
+    for result in (None, ("늦은 응답",)):
+        async with sessions.begin() as session:
+            assert not await finish(session, CODE, MONTH, NOW, result)
+    async with sessions.begin() as session:
+        assert not await finish(session, CODE, NEXT, takeover, ("잘못된 달",))
+    async with sessions.begin() as session:
+        assert await finish(session, CODE, MONTH, takeover, ("국밥",))
+    async with sessions.begin() as session:
+        assert not await finish(session, CODE, MONTH, takeover, ())
+        assert (await session.get(RestAreaMenuPick, CODE)).menus == ["국밥"]
+
+
+async def test_failure_preserves_result_retry_can_complete_empty_and_never_regress(sessions):
+    later = NOW + timedelta(days=31)
+    retry = later + timedelta(microseconds=1)
+    async with sessions.begin() as session:
+        assert await claim(session, CODE, MONTH, NOW)
+    async with sessions.begin() as session:
+        assert await finish(session, CODE, MONTH, NOW, ("국밥",))
+    async with sessions.begin() as session:
+        assert await claim(session, CODE, NEXT, later)
+    async with sessions.begin() as session:
+        assert (await session.get(RestAreaMenuPick, CODE)).menus == ["국밥"]
+        assert await finish(session, CODE, NEXT, later, None)
+    async with sessions.begin() as session:
+        pick = await session.get(RestAreaMenuPick, CODE)
+        assert (pick.menus, pick.completed_month, pick.claim_month) == (["국밥"], MONTH, None)
+        assert not await claim(session, CODE, NEXT, later)
+    async with sessions.begin() as session:
+        assert await claim(session, CODE, NEXT, retry)
+    async with sessions.begin() as session:
+        assert not await finish(session, CODE, NEXT, later, ("늦은 응답",))
+    async with sessions.begin() as session:
+        assert await finish(session, CODE, NEXT, retry, ())
+    for month in (MONTH, NEXT):
+        async with sessions.begin() as session:
+            assert not await claim(session, CODE, month, retry + CLAIM_TTL)
+            pick = await session.get(RestAreaMenuPick, CODE)
+            assert (pick.completed_month, pick.menus) == (NEXT, [])
+
+
+async def test_caller_owns_both_transactions(sessions):
+    async with sessions() as session:
+        assert await claim(session, CODE, MONTH, NOW)
+        await session.rollback()
+        assert await session.get(RestAreaMenuPick, CODE) is None
+        assert await claim(session, CODE, MONTH, NOW)
+        await session.commit()
+        assert await finish(session, CODE, MONTH, NOW, ("국밥",))
+        await session.rollback()
+        assert await finish(session, CODE, MONTH, NOW, None)
+        await session.commit()
+        assert await claim(session, CODE, MONTH, NOW + timedelta(seconds=1))
