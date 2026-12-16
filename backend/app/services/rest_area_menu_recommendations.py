@@ -33,6 +33,7 @@ def _prompt(area: MenuCandidate) -> str:
     location = {
         "휴게소": area.name,
         "노선": area.route_name,
+        "현행 메뉴": area.menus,
         "방향": {"up": "상행", "down": "하행"}.get(area.direction or ""),
     }
     return (
@@ -89,7 +90,10 @@ def _destination(name: str) -> str | None:
 
 def _group_prompt(areas: list[MenuCandidate]) -> str:
     locations = {
-        a.std_rest_code: {"휴게소": a.name, "노선": a.route_name, "방향": "상행" if a.direction == "up" else "하행"}
+        a.std_rest_code: {
+            "휴게소": a.name, "노선": a.route_name, "방향": "상행" if a.direction == "up" else "하행",
+            "현행 메뉴": a.menus,
+        }
         for a in areas
     }
     return (
@@ -97,9 +101,10 @@ def _group_prompt(areas: list[MenuCandidate]) -> str:
         "상하행을 구분하고 도로공사·관광 자료, 지역 기사와 최근 방문 후기를 교차 확인하라. "
         "반대편 지점, 다른 노선, 주변 식당의 근거를 섞지 마라. 단순 판매 목록만으로 추천하지 마라. "
         "각 코드의 값에는 해당 코드의 후보 메뉴명만 원문 그대로 배열로 반환하고 근거가 부족하면 비워라. "
-        "검색은 간결한 한국어 키워드로 지점당 한 번만 실행하라. 여러 출처의 검색 결과를 읽고 바로 답하라. "
-        "페이지 열기, 추가 검색은 금지한다. "
-        "설명, 가격, 순위 숫자, 링크 등 다른 정보는 반환하지 마라.\n"
+        "각 방향을 별개 검색어로 한 번씩, 총 두 번 검색하라. 검색어는 '휴게소명 목적지방향 맛집 대표메뉴'처럼 "
+        "자연스럽게 쓰고, 국내 여러 사이트에서 해당 방향의 인기 음식과 대표 음식을 확인하라. "
+        "별칭이나 띄어쓰기가 달라도 같은 음식으로 확인되면 판매 메뉴의 정확한 이름을 사용하라. "
+        "두 번의 검색 후 페이지 열기나 추가 검색 없이 바로 답하라. 설명, 가격, 링크는 쓰지 마라.\n"
         + json.dumps(locations, ensure_ascii=False)
     )
 

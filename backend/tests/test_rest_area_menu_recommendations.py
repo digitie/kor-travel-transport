@@ -87,9 +87,13 @@ async def test_monthly_search_to_json_without_network(sessions, monkeypatch, pai
         assert fields[area.std_rest_code if paired else "choices"]["items"]["enum"] == list(area.menus)
         if paired:
             location = json.loads(body["input"].splitlines()[-1])[area.std_rest_code]
-            assert location == {"휴게소": area.name, "노선": area.route_name, "방향": ("상행", "하행")[index]}
+            assert location == {
+                "휴게소": area.name, "노선": area.route_name, "방향": ("상행", "하행")[index],
+                "현행 메뉴": list(area.menus),
+            }
         else:
             assert body["input"] == jobs._prompt(area)
+            assert json.loads(body["input"].splitlines()[-1])["현행 메뉴"] == list(area.menus)
     async with sessions.begin() as session:
         rows = (await session.scalars(select(RestAreaMenuPick).order_by(RestAreaMenuPick.std_rest_code))).all()
         assert [r.menus for r in rows] == [["비빔밥", "국밥"], []]
