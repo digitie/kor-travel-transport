@@ -68,6 +68,7 @@ x-dagster-execution-environment: &dagster-execution-environment
   KAKAO_PLACE_MAX_CALLS_PER_MONTH: "${KAKAO_PLACE_MAX_CALLS_PER_MONTH:-50000}"
   KAKAO_PLACE_REQUEST_INTERVAL_SECONDS: "${KAKAO_PLACE_REQUEST_INTERVAL_SECONDS:-0.2}"
   KEX_EX_API_KEY: "${KEX_EX_API_KEY:-}"
+  OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
   REST_AREA_COLLECTION_ENABLED: "${REST_AREA_COLLECTION_ENABLED:-false}"
   # 필드 채움률 게이트(docs/architecture/collection.md). 기본은 경보만, true면 degraded 배치를 저장하지 않고 실패로 남긴다.
   COLLECTION_FIELD_COMPLETENESS_MAX_DROP: "${COLLECTION_FIELD_COMPLETENESS_MAX_DROP:-0.3}"

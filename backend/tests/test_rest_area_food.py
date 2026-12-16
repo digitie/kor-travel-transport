@@ -125,6 +125,80 @@ def test_food_export_is_hidden_until_collected_then_serves_codes_with_menus(expo
     assert "000161" not in {item["std_rest_code"] for item in export_client.get(PATH, headers=HEADERS).json()["items"]}
 
 
+def test_food_export_filters_ranked_picks_by_current_direction(export_client: TestClient) -> None:
+    from app.models import RestAreaMenuPick
+
+    # 이름과 노선이 같은 양방향에서 국밥은 공통이고 우동은 상행에서만 판매한다.
+    fake = FakeKrex([
+        _code("000001", "함양휴게소", direction="1"),
+        _code("000002", "함양휴게소", direction="0"),
+    ], [
+        _menu("000001", "1", "국밥", 9000),
+        _menu("000001", "2", "비빔밥", 8000),
+        _menu("000001", "3", "냉면", 7500),
+        _menu("000001", "4", "라면", 5000).model_copy(update={"is_recommended": True}),
+        _menu("000002", "1", "국밥", 9000),
+        _menu("000002", "2", "우동", 7000),
+        _menu("000001", "5", "칼국수", 8000),
+    ])
+    service = _service(export_client, fake)
+    _run(export_client, service.collect_food)
+
+    async def save_picks(session):
+        now = now_utc()
+        month = now.date().replace(day=1)
+        session.add_all([
+            RestAreaMenuPick(std_rest_code="000001", completed_month=month, claimed_at=now,
+                             menus=["칼국수", "우동", None, 1, {"이름": "라면"}, "냉면", "냉면", "국밥", "비빔밥", "라면"]),
+            RestAreaMenuPick(std_rest_code="000002", completed_month=month, claimed_at=now, menus=["우동"]),
+        ])
+
+    _run(export_client, save_picks)
+    # 다음 수집에서 칼국수가 빠져도 저장된 월간 추천은 그대로 남는다.
+    fake.menus.pop()
+    _run(export_client, service.collect_food)
+    response = export_client.get(PATH, headers=HEADERS)
+    assert response.status_code == 200
+    items = {item["std_rest_code"]: item for item in response.json()["items"]}
+    down, up = items["000001"], items["000002"]
+    assert down["name"] == up["name"] and (down["direction"], up["direction"]) == ("down", "up")
+    assert down["recommended_menus"] == ["냉면", "국밥", "비빔밥"]
+    assert up["recommended_menus"] == ["우동"]
+    # 월간 추천에 들지 않은 라면에만 도로공사의 원본 추천 표시가 있다.
+    assert [(m["name"], m["is_recommended"]) for m in down["menus"]] == [
+        ("국밥", False), ("비빔밥", False), ("냉면", False), ("라면", True),
+    ]
+
+
+def test_food_export_empty_picks_for_missing_invalid_and_gas_station(export_client: TestClient) -> None:
+    from app.models import RestAreaMenuPick
+
+    fake = FakeKrex([
+        _code("000001", "죽전휴게소"),
+        _code("000002", "죽전주유소", cls="1"),
+        _code("000003", "안성휴게소"),
+        _code("000004", "천안휴게소"),
+    ], [_menu(f"{code:06d}", "1", "우동", 7000) for code in range(1, 5)])
+    _run(export_client, _service(export_client, fake).collect_food)
+
+    async def save_picks(session):
+        now = now_utc()
+        month = now.date().replace(day=1)
+        # 추천이 없는 코드, 주유소에 잘못 남은 추천, 배열이 아닌 값, 미완료 선점을 구분한다.
+        session.add_all([
+            RestAreaMenuPick(std_rest_code="000002", menus=["우동"], completed_month=month, claimed_at=now),
+            RestAreaMenuPick(std_rest_code="000003", menus={"우동": True}, completed_month=month, claimed_at=now),
+            RestAreaMenuPick(std_rest_code="000004", menus=["우동"], claim_month=month, claimed_at=now),
+        ])
+
+    _run(export_client, save_picks)
+    response = export_client.get(PATH, headers=HEADERS)
+    assert response.status_code == 200
+    assert {item["std_rest_code"]: item["recommended_menus"] for item in response.json()["items"]} == {
+        "000001": [], "000002": [], "000003": [], "000004": [],
+    }
+
+
 @pytest.mark.parametrize("codes, menus", [
     ([], [_menu("000001", "1", "우동", 7000)]),
     ([_code("000001", "서울만남(부산)휴게소")], []),

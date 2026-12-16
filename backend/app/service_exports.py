@@ -58,6 +58,7 @@ from app.models import (
     RestAreaCode,
     RestAreaFoodMenu,
     RestAreaFuelPrice,
+    RestAreaMenuPick,
     RestAreaReference,
     TransportCollectionState,
 )
@@ -327,7 +328,9 @@ def build_service_export_router(
         collection = _require_current(_reference_collection(REST_AREA_FOOD_SOURCE, state), state)
         seen_from = collection.last_success_at  # _require_current를 지났으면 None이 아니다
         rows = list((await session.execute(
-            select(*_REST_AREA_CODE_COLUMNS)
+            select(*_REST_AREA_CODE_COLUMNS, RestAreaMenuPick.menus.label("picks"))
+            .outerjoin(RestAreaMenuPick, (RestAreaMenuPick.std_rest_code == RestAreaCode.std_rest_code)
+                       & RestAreaMenuPick.completed_month.is_not(None))
             .where(RestAreaCode.source == REST_AREA_FOOD_SOURCE, RestAreaCode.id > _decode_cursor(cursor),
                    RestAreaCode.last_seen_at >= seen_from)
             .order_by(RestAreaCode.id).limit(limit + 1)
@@ -720,6 +723,18 @@ def _rest_area_fuel_page(
     )
 
 
+def _recommended_menus(
+    picks: object, current: Sequence[ExportRestAreaFoodMenu],
+) -> list[str]:
+    """월간 추천에서 일별 메뉴가 바뀌어 사라진 이름을 빼고 원래 순위를 유지한다."""
+    if not isinstance(picks, list) or not current:
+        return []
+    available = {menu.name.strip() for menu in current}
+    return list(dict.fromkeys(
+        name for name in picks if isinstance(name, str) and name and name in available
+    ))[:3]
+
+
 def _rest_area_food_page(
     collection: ExportCollectionState, page: Sequence[Any], has_more: bool, menu_rows: Sequence[Any],
 ) -> RestAreaFoodExportPage:
@@ -736,6 +751,9 @@ def _rest_area_food_page(
         route_name=row.route_name, service_area_code=row.service_area_code, address=row.address,
         phone_number=row.phone_number, first_seen_at=serialize_utc(row.first_seen_at),
         last_seen_at=serialize_utc(row.last_seen_at), menus=menus.get(row.std_rest_code, []),
+        recommended_menus=_recommended_menus(
+            row.picks if row.facility_class != "gas_station" else None, menus.get(row.std_rest_code, ()),
+        ),
     ) for row in page]
     return RestAreaFoodExportPage(
         generated_at=now_utc(), collection=collection, items=items,

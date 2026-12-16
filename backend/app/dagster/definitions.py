@@ -30,6 +30,7 @@ from kortravelcommon.deadline import call_with_deadline
 from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor, reconciliation_sensor
 from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.dagster_runtime import consolidated_job, escalate_run_tag
+from kortravelcommon.ops.context import bind_call_context
 from kortravelcommon.scheduling import staggered_cron
 
 from app.dagster import recovery
@@ -239,6 +240,8 @@ def _secret_forms() -> list[str]:
         secrets = [settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                    settings.vworld_api_key, settings.kakao_rest_api_key, settings.rustfs_secret_access_key,
                    settings.transport_admin_write_token, settings.transport_service_export_token]
+        if settings.openai_api_key:
+            secrets.append(settings.openai_api_key.get_secret_value())
         try:
             secrets.append(make_url(settings.database_url).password)
         except Exception:  # noqa: BLE001 — 해석할 수 없는 URL은 통째로 가린다.
@@ -1479,6 +1482,53 @@ def collect_rest_area_food(context) -> dict[str, Any]:
         return result
 
 
+@op
+@_redact_op_errors
+def refresh_rest_area_menu_recommendations(context) -> dict[str, int]:
+    # 예약 평가 뒤 키가 제거됐거나 직접 실행한 경우에도 과금 없이 종료한다.
+    key = _settings().openai_api_key
+    if not key:
+        context.add_output_metadata({"values_skipped": 1})
+        return {"skipped": 1, "failed": 0}
+
+    from app.services.rest_area_menu_recommendations import refresh_menu_recommendations
+
+    # 서비스가 조회·저장 트랜잭션을 소유한다. 외부 호출 중에는 여기서 DB 세션을 열지 않는다.
+    with collection_owner(context.run_id, context.instance):
+        ensure_collection_owner_active()
+        run_id, step_key, request_id = _ops_correlation()
+        with bind_call_context(run_id=run_id, step_key=step_key, request_id=request_id):
+            try:
+                counts = refresh_menu_recommendations(api_key=key.get_secret_value())
+            except _PASSTHROUGH_ERRORS:
+                raise
+            except BaseException:
+                # 공용 이벤트와 실행 로그에 원문이나 예외 사슬이 남지 않도록 블록 밖에서 실패시킨다.
+                counts = None
+    if counts is None:
+        raise Failure(description="휴게소 추천 메뉴 갱신 중 오류가 발생했습니다.", allow_retries=False)
+    # 응답 원문이나 휴게소별 식별자가 출력·실패 메타데이터에 섞이지 않게 집계만 허용한다.
+    fields = {"total", "updated", "empty", "skipped", "failed", "pending"}
+    if (not isinstance(counts, dict) or "failed" not in counts or not counts.keys() <= fields
+            or any(type(value) is not int or value < 0 for value in counts.values())):
+        raise Failure(description="휴게소 추천 메뉴 갱신 집계를 확인할 수 없습니다.", allow_retries=False)
+    metadata = {**counts, "total_count": counts.get("total", 0), "values_loaded": counts.get("updated", 0),
+                "values_skipped": counts.get("skipped", 0), "failed_requests": counts["failed"]}
+    if counts["failed"] or counts.get("pending"):
+        raise Failure(
+            description="추천이 미완료되었습니다. 공급자 상태와 15분 선점 만료를 확인한 후 다시 실행하세요.",
+            metadata=metadata, allow_retries=False,
+        )
+    context.add_output_metadata(metadata)
+    return counts
+
+
+# 유료 호출은 단일 op로 실행하고 인프라 자동 재시도 대상에도 넣지 않는다.
+@_jobs.job(tags=_REFERENCE_TAGS)
+def rest_area_menu_recommendations_job() -> None:
+    refresh_rest_area_menu_recommendations()
+
+
 @_jobs.job(tags=_REFERENCE_TAGS)
 def rest_area_reference_collection_job() -> None:
     collect_rest_area_reference()
@@ -2109,6 +2159,18 @@ transport_schedule = schedule_factory(
     'transport', 'kor-travel-transport', default_status=DefaultScheduleStatus.RUNNING,
 )
 
+
+def _menu_schedules():
+    # 유료 작업은 키를 주입한 코드 서버에서만 예약한다. 미설정 서버의 기존 일정 집합은 유지한다.
+    if not get_settings().openai_api_key:
+        return []
+    return [transport_schedule(
+        job=rest_area_menu_recommendations_job,
+        cron_schedule="35 6 1 * *",
+        should_execute=lambda _context: bool(get_settings().openai_api_key),
+    )]
+
+
 definitions = Definitions(
     sensors=[address_refresh_sensor, worker_recovery, *[
         infrastructure_retry_sensor(
@@ -2139,6 +2201,7 @@ definitions = Definitions(
         rest_area_reference_collection_job,
         rest_area_fuel_price_collection_job,
         rest_area_food_collection_job,
+        rest_area_menu_recommendations_job,
     ],
     schedules=[
         transport_schedule(job=public_parking_reference_job, cron_schedule="45 4 4 * *"),
@@ -2178,5 +2241,6 @@ definitions = Definitions(
         transport_schedule(job=rest_area_fuel_price_collection_job, cron_schedule="25 */4 * * *"),
         # 휴게소 먹거리(0615 코드 1회 + 0502 메뉴 약 74페이지)는 천천히 바뀐다. 하루 한 번이면 충분하다.
         transport_schedule(job=rest_area_food_collection_job, cron_schedule="50 3 * * *"),
+        *_menu_schedules(),
     ],
 )
