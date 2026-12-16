@@ -3400,6 +3400,15 @@
             ],
             "title": "Phone Number"
           },
+          "recommended_menus": {
+            "description": "국내 웹 검색 기반 월간 추천 메뉴명. 이 방향의 현행 판매 메뉴 중 우선순위 순이다. 도로공사 추천 표시와 독립적이다.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Recommended Menus",
+            "type": "array"
+          },
           "route_code": {
             "anyOf": [
               {

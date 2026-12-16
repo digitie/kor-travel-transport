@@ -1826,6 +1826,10 @@ class ExportRestAreaFood(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     menus: list[ExportRestAreaFoodMenu] = Field(description="현재 집합의 메뉴(`seq` 순). 주유소·메뉴 없는 휴게소는 빈 목록")
+    recommended_menus: list[str] = Field(
+        default_factory=list, max_length=3,
+        description="국내 웹 검색 기반 월간 추천 메뉴명. 이 방향의 현행 판매 메뉴 중 우선순위 순이다. 도로공사 추천 표시와 독립적이다.",
+    )
 
 
 class RestAreaFoodExportPage(BaseModel):
