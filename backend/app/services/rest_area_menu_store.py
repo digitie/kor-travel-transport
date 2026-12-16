@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import groupby
 
+from kortravelcommon.ai_search import ChoiceMatch
 from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -70,7 +71,8 @@ async def claim(session: AsyncSession, code: str, month: date, now: datetime) ->
 
 
 async def finish(
-    session: AsyncSession, code: str, month: date, claimed_at: datetime, menus: tuple[str, ...] | None,
+    session: AsyncSession, code: str, month: date, claimed_at: datetime,
+    menus: tuple[ChoiceMatch | str, ...] | None,
 ) -> bool:
     """현재 선점자만 해제한다. 실패(None)는 기존 결과 유지, 빈 성공(())은 이전 추천을 비우고 월 완료."""
     pick = RestAreaMenuPick
@@ -80,5 +82,9 @@ async def finish(
         pick.std_rest_code == code, pick.claim_month == month, pick.claimed_at == serialize_utc(claimed_at),
     ).values(claim_month=None)
     if menus is not None:
-        statement = statement.values(menus=list(menus), completed_month=month)
+        picks = [
+            item if isinstance(item, str) else {"name": item.name, "matched": item.matched}
+            for item in menus
+        ]
+        statement = statement.values(menus=picks, completed_month=month)
     return await session.scalar(statement.returning(pick).execution_options(populate_existing=True)) is not None

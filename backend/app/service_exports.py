@@ -30,6 +30,7 @@ import gzip
 import ipaddress
 import json
 import logging
+import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from functools import cache, partial, wraps
@@ -69,6 +70,7 @@ from app.schemas import (
     ExportFuelPrice,
     ExportFuelStation,
     ExportHighwayIncident,
+    ExportMenuRecommendation,
     ExportRestArea,
     ExportRestAreaFood,
     ExportRestAreaFoodMenu,
@@ -723,16 +725,37 @@ def _rest_area_fuel_page(
     )
 
 
-def _recommended_menus(
+def _menu_recommendations(
     picks: object, current: Sequence[ExportRestAreaFoodMenu],
-) -> list[str]:
-    """월간 추천에서 일별 메뉴가 바뀌어 사라진 이름을 빼고 원래 순위를 유지한다."""
+) -> list[ExportMenuRecommendation]:
+    """이전 문자열은 일치 항목으로 읽고, 판매 목록에서 사라진 추천을 미일치로 바꾸지 않는다."""
     if not isinstance(picks, list) or not current:
         return []
-    available = {menu.name.strip() for menu in current}
-    return list(dict.fromkeys(
-        name for name in picks if isinstance(name, str) and name and name in available
-    ))[:3]
+    available = {
+        unicodedata.normalize("NFC", name): name
+        for menu in current if (name := menu.name.strip())
+    }
+    if not available:
+        return []
+    result = []
+    seen = set()
+    for item in picks:
+        if isinstance(item, str):
+            name, matched = item, True
+        elif isinstance(item, dict) and item.keys() == {"name", "matched"}:
+            name, matched = item["name"], item["matched"]
+        else:
+            continue
+        if not isinstance(name, str) or not 1 <= len(name) <= 200 or not name.isprintable() or name != name.strip():
+            continue
+        key = unicodedata.normalize("NFC", name)
+        if key in seen or not isinstance(matched, bool) or matched != (key in available):
+            continue
+        result.append(ExportMenuRecommendation(name=available.get(key, name), matched=matched))
+        seen.add(key)
+        if len(result) == 3:
+            break
+    return result
 
 
 def _rest_area_food_page(
@@ -745,16 +768,21 @@ def _rest_area_food_page(
             is_recommended=row.is_recommended, season=row.season, app_listed=row.app_listed,
             menu_updated_on=row.menu_updated_on,
         ))
-    items = [ExportRestAreaFood(
-        std_rest_code=row.std_rest_code, source=row.source, name=row.name,
-        facility_class=row.facility_class, direction=row.direction, route_code=row.route_code,
-        route_name=row.route_name, service_area_code=row.service_area_code, address=row.address,
-        phone_number=row.phone_number, first_seen_at=serialize_utc(row.first_seen_at),
-        last_seen_at=serialize_utc(row.last_seen_at), menus=menus.get(row.std_rest_code, []),
-        recommended_menus=_recommended_menus(
-            row.picks if row.facility_class != "gas_station" else None, menus.get(row.std_rest_code, ()),
-        ),
-    ) for row in page]
+    items = []
+    for row in page:
+        current = menus.get(row.std_rest_code, [])
+        recommendations = _menu_recommendations(
+            row.picks if row.facility_class != "gas_station" else None, current,
+        )
+        items.append(ExportRestAreaFood(
+            std_rest_code=row.std_rest_code, source=row.source, name=row.name,
+            facility_class=row.facility_class, direction=row.direction, route_code=row.route_code,
+            route_name=row.route_name, service_area_code=row.service_area_code, address=row.address,
+            phone_number=row.phone_number, first_seen_at=serialize_utc(row.first_seen_at),
+            last_seen_at=serialize_utc(row.last_seen_at), menus=current,
+            menu_recommendations=recommendations,
+            recommended_menus=[item.name for item in recommendations if item.matched],
+        ))
     return RestAreaFoodExportPage(
         generated_at=now_utc(), collection=collection, items=items,
         next_cursor=str(page[-1].id) if has_more else None, has_more=has_more,

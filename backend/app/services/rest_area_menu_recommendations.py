@@ -1,10 +1,11 @@
-"""최근 도로공사 메뉴 중 국내 웹에서 추천 근거를 찾은 이름만 매월 갱신한다."""
+"""국내 웹에서 찾은 월간 추천 음식을 방향별 도로공사 메뉴와 대조한다."""
 
 import asyncio
 import json
 import re
+import unicodedata
 
-from kortravelcommon.ai_search import SearchError, search_choice_groups, search_choices
+from kortravelcommon.ai_search import ChoiceMatch, SearchError, search_choice_matches
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
@@ -29,22 +30,32 @@ _DOMAINS = (
 )
 
 
-def _prompt(area: MenuCandidate) -> str:
-    location = {
-        "휴게소": area.name,
-        "노선": area.route_name,
-        "현행 메뉴": area.menus,
-        "방향": {"up": "상행", "down": "하행"}.get(area.direction or ""),
+def _prompt(areas: list[MenuCandidate]) -> str:
+    # Common이 같은 코드로 공식 후보 목록을 덧붙인다.
+    locations = {
+        area.std_rest_code: {
+            "휴게소": area.name, "노선": area.route_name,
+            "방향": {"up": "상행", "down": "하행"}.get(area.direction or ""),
+        }
+        for area in areas
     }
+    searches = (
+        "이 지점만 한 번 검색하라."
+        if len(areas) == 1
+        else "두 방향을 각각 다른 검색어로 한 번씩, 총 두 번 검색하라. 한쪽의 추천을 다른 쪽에 옮기지 마라."
+    )
     return (
-        "다음 휴게소에서 추천할 음식을 찾아라. 동일 이름의 다른 노선, 반대편 휴게소, 주변 식당은 제외하라. "
-        "괄호 안 목적지까지 구분하고 휴게소명과 노선·방향, 대표 음식·맛집·추천 메뉴를 조합해 "
-        "가능한 한 여러 국내 사이트를 한국어로 검색하라. 도로공사와 관광 자료, 지역 기사와 최근 방문 후기를 "
-        "교차 확인하라. 단순 판매 목록만으로 추천하지 마라. 해당 지점의 현행 메뉴 후보에서만 선택하라. "
-        "검색은 간결한 한국어 키워드로 지점당 한 번만 실행하라. 여러 출처의 검색 결과를 읽고 바로 답하라. "
-        "페이지 열기, 추가 검색은 금지한다. "
+        "휴게소명과 괄호 안 목적지, 노선과 방향을 확인하고 국내 사이트에서 한국어로 대표 음식과 맛집을 찾아라. "
+        "같은 이름의 다른 노선, 반대편 지점, 주변 식당은 제외하라. "
+        f"{searches} 검색어는 '휴게소명 목적지방향 맛집 대표메뉴'처럼 짧게 쓰고 페이지 열기와 추가 검색은 하지 마라. "
+        "도로공사·관광 자료, 지역 기사와 최근 방문 후기를 교차 확인하라. 단순 판매 목록은 추천 근거가 아니다. "
+        "코드별로 먼저 웹에서 근거가 충분한 음식을 고른 다음 해당 방향의 도로공사 공식 메뉴와 대조하라. "
+        "별칭이나 띄어쓰기가 달라도 같은 음식임이 확실하면 name에 공식 메뉴명을 원문 그대로 쓰고 matched를 true로 하라. "
+        "이 지점의 추천 근거는 분명하지만 공식 메뉴와 대응되지 않으면 억지로 연결하지 말고 "
+        "name에 웹에서 확인한 음식명만 쓰고 matched를 false로 하라. 반대편 메뉴를 미일치 추천으로 넣지 마라. "
+        "코드별로 두 종류를 합쳐 추천 순서대로 최대 3개를 중복 없이 반환하라. 근거가 부족하면 빈 배열로 두어라. "
         "설명, 가격, 순위 숫자, 링크는 쓰지 마라.\n"
-        + json.dumps(location, ensure_ascii=False)
+        + json.dumps(locations, ensure_ascii=False)
     )
 
 
@@ -70,7 +81,7 @@ def _search_batches(areas: list[MenuCandidate]) -> list[list[MenuCandidate]]:
         targets = {_destination(a.name) for a in pair}
         if None in targets or len(targets) != 2:
             continue
-        # 양쪽에 같은 메뉴가 있어도 각각의 응답 스키마에 들어가므로 두 번 센다.
+        # 양쪽에 같은 메뉴가 있어도 각각의 후보 목록에 들어가므로 두 번 센다.
         menus = pair[0].menus + pair[1].menus
         if len(menus) <= 500 and sum(map(len, menus)) <= 7500:
             batches[first] = pair
@@ -88,25 +99,21 @@ def _destination(name: str) -> str | None:
     return target if target.isalnum() else None
 
 
-def _group_prompt(areas: list[MenuCandidate]) -> str:
-    locations = {
-        a.std_rest_code: {
-            "휴게소": a.name, "노선": a.route_name, "방향": "상행" if a.direction == "up" else "하행",
-            "현행 메뉴": a.menus,
-        }
-        for a in areas
-    }
-    return (
-        "두 휴게소의 추천 음식을 국내 사이트에서 한국어로 검색하라. 코드별로 명칭·노선·괄호 안 목적지와 "
-        "상하행을 구분하고 도로공사·관광 자료, 지역 기사와 최근 방문 후기를 교차 확인하라. "
-        "반대편 지점, 다른 노선, 주변 식당의 근거를 섞지 마라. 단순 판매 목록만으로 추천하지 마라. "
-        "각 코드의 값에는 해당 코드의 후보 메뉴명만 원문 그대로 배열로 반환하고 근거가 부족하면 비워라. "
-        "각 방향을 별개 검색어로 한 번씩, 총 두 번 검색하라. 검색어는 '휴게소명 목적지방향 맛집 대표메뉴'처럼 "
-        "자연스럽게 쓰고, 국내 여러 사이트에서 해당 방향의 인기 음식과 대표 음식을 확인하라. "
-        "별칭이나 띄어쓰기가 달라도 같은 음식으로 확인되면 판매 메뉴의 정확한 이름을 사용하라. "
-        "두 번의 검색 후 페이지 열기나 추가 검색 없이 바로 답하라. 설명, 가격, 링크는 쓰지 마라.\n"
-        + json.dumps(locations, ensure_ascii=False)
-    )
+def _validate_matches(
+    selections: dict[str, tuple[ChoiceMatch, ...]], owned: list[MenuCandidate], batch: list[MenuCandidate],
+) -> None:
+    """반대편 메뉴가 미일치 추천으로 섞이는 경우도 두 방향을 함께 거부한다."""
+    if selections.keys() != {area.std_rest_code for area in owned}:
+        raise SearchError("요청한 휴게소 코드와 응답이 다릅니다.")
+    all_menus = {unicodedata.normalize("NFC", name) for area in batch for name in area.menus}
+    for area in owned:
+        for choice in selections[area.std_rest_code]:
+            if choice.matched:
+                valid = choice.name in area.menus
+            else:
+                valid = unicodedata.normalize("NFC", choice.name) not in all_menus
+            if not valid:
+                raise SearchError("방향별 공식 메뉴와 일치 여부가 다릅니다.")
 
 
 async def _refresh(sessions: async_sessionmaker[AsyncSession], api_key: str) -> dict[str, int]:
@@ -137,28 +144,22 @@ async def _refresh(sessions: async_sessionmaker[AsyncSession], api_key: str) -> 
         # 선점한 지점만 검색한다. 응답 대기 중에는 연결을 반환하고 실패 시 단독으로 재요청하지 않는다.
         ensure_collection_owner_active()
         try:
-            if len(owned) == 1:
-                area = owned[0]
-                names = await search_choices(
-                    api_key=api_key, prompt=_prompt(area), choices=area.menus, allowed_domains=_DOMAINS,
-                )
-                selections = {area.std_rest_code: names}
-            else:
-                selections = await search_choice_groups(
-                    api_key=api_key, prompt=_group_prompt(owned),
-                    groups={a.std_rest_code: a.menus for a in owned}, allowed_domains=_DOMAINS,
-                )
+            selections = await search_choice_matches(
+                api_key=api_key, prompt=_prompt(owned),
+                groups={area.std_rest_code: area.menus for area in owned}, allowed_domains=_DOMAINS,
+            )
+            _validate_matches(selections, owned, batch)
         except SearchError:
             selections = {}
         ensure_collection_owner_active()
         async with sessions.begin() as session:
             for area in owned:
-                names = selections.get(area.std_rest_code)
-                saved = await finish(session, area.std_rest_code, month, claimed_at, names)
-                if not saved or names is None:
+                matches = selections.get(area.std_rest_code)
+                saved = await finish(session, area.std_rest_code, month, claimed_at, matches)
+                if not saved or matches is None:
                     results.append("failed")
                 else:
-                    results.append("updated" if names else "empty")
+                    results.append("updated" if matches else "empty")
         return results
 
     # 동시 실행과 연속 실패는 요청 단위, 집계는 휴게소 단위다. 미호출은 실패 연속성을 바꾸지 않는다.

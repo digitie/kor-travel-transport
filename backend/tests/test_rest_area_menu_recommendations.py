@@ -1,11 +1,13 @@
 """한 달에 휴게소당 한 번, Common의 실제 응답 파서부터 추천 저장까지 확인한다."""
 
 import json
+import unicodedata
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
+from kortravelcommon.ai_search import ChoiceMatch
 from sqlalchemy import select
 
 from app.db.session import create_engine_and_session_factory
@@ -44,7 +46,15 @@ async def sessions(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("paired", [True, False])
 async def test_monthly_search_to_json_without_network(sessions, monkeypatch, paired):
-    areas = AREAS if paired else [replace(a, route_name=None) for a in AREAS]
+    official = '명품 먹거리 "대야식당" 소고기무국'
+    areas = [replace(AREAS[0], menus=(official, "비빔밥")), AREAS[1]]
+    if not paired:
+        areas = [replace(a, route_name=None) for a in areas]
+    picks = [
+        {"name": "비빔밥", "matched": True},
+        {"name": "수제 호두과자", "matched": False},
+        {"name": official, "matched": True},
+    ]
 
     async def candidates(session):
         return areas
@@ -63,9 +73,8 @@ async def test_monthly_search_to_json_without_network(sessions, monkeypatch, pai
         assert body["max_tool_calls"] == 3
         if paired:
             assert sessions.kw["bind"].sync_engine.pool.checkedout() == 0
-            selected = {"000002": [], "000001": ["비빔밥", "국밥"]}
-        else:
-            selected = {"choices": ["비빔밥", "국밥"] if "대전)휴게소" in body["input"] else []}
+        fields = body["text"]["format"]["schema"]["properties"]
+        selected = {code: picks if code == "000001" else [] for code in fields}
         return httpx.Response(200, json={"status": "completed", "output": [
             {"type": "web_search_call", "status": "completed", "action": {
                 "type": "search", "sources": [{"type": "url", "url": "https://www.ex.co.kr/menu"}],
@@ -84,24 +93,85 @@ async def test_monthly_search_to_json_without_network(sessions, monkeypatch, pai
     for index, area in enumerate(areas):
         body = calls[0 if paired else index]
         fields = body["text"]["format"]["schema"]["properties"]
-        assert fields[area.std_rest_code if paired else "choices"]["items"]["enum"] == list(area.menus)
-        if paired:
-            location = json.loads(body["input"].splitlines()[-1])[area.std_rest_code]
-            assert location == {
-                "휴게소": area.name, "노선": area.route_name, "방향": ("상행", "하행")[index],
-                "현행 메뉴": list(area.menus),
-            }
-        else:
-            assert body["input"] == jobs._prompt(area)
-            assert json.loads(body["input"].splitlines()[-1])["현행 메뉴"] == list(area.menus)
+        field = fields[area.std_rest_code]
+        assert field["maxItems"] == 3
+        assert set(field["items"]["required"]) == {"name", "matched"}
+        requested = areas if paired else [area]
+        prompt = jobs._prompt(requested)
+        assert body["input"].startswith(prompt)
+        assert "도로공사 공식 메뉴" in prompt and "matched를 false" in prompt
+        assert ("총 두 번" if paired else "한 번 검색") in prompt
+        assert json.loads(prompt.splitlines()[-1])[area.std_rest_code] == {
+            "휴게소": area.name, "노선": area.route_name, "방향": ("상행", "하행")[index],
+        }
+        assert json.loads(body["input"].splitlines()[-1]) == {a.std_rest_code: list(a.menus) for a in requested}
     async with sessions.begin() as session:
         rows = (await session.scalars(select(RestAreaMenuPick).order_by(RestAreaMenuPick.std_rest_code))).all()
-        assert [r.menus for r in rows] == [["비빔밥", "국밥"], []]
+        assert [r.menus for r in rows] == [picks, []]
         assert all(r.completed_month == date(2027, 1, 1) for r in rows)
 
     monkeypatch.setattr(jobs, "now_utc", lambda: NOW + timedelta(days=31))
     assert (await jobs._refresh(sessions, KEY))["updated"] == 1
     assert len(calls) == (2 if paired else 4)
+
+
+@pytest.mark.parametrize("invalid", [
+    {"000001": (ChoiceMatch("우동", True),), "000002": ()},
+    {"000001": (ChoiceMatch("우동", False),), "000002": ()},
+    {"000001": (ChoiceMatch("없는 메뉴", True),), "000002": ()},
+    {"000001": (), "000003": ()},
+])
+async def test_invalid_direction_or_group_releases_both_claims_without_retry(sessions, monkeypatch, invalid):
+    calls = []
+
+    async def wrong(**kwargs):
+        calls.append(kwargs["groups"])
+        return invalid
+
+    monkeypatch.setattr(jobs, "search_choice_matches", wrong)
+    assert (await jobs._refresh(sessions, KEY))["failed"] == 2
+    assert calls == [{a.std_rest_code: a.menus for a in AREAS}]
+    async with sessions.begin() as session:
+        for area in AREAS:
+            row = await session.get(RestAreaMenuPick, area.std_rest_code)
+            assert row.completed_month is row.claim_month is None
+            assert row.menus == []
+
+
+async def test_single_search_rejects_a_menu_from_the_completed_direction(sessions, monkeypatch):
+    month = date(2027, 1, 1)
+    earlier = NOW - timedelta(minutes=1)
+    async with sessions.begin() as session:
+        assert await jobs.claim(session, "000002", month, earlier)
+        assert await jobs.finish(session, "000002", month, earlier, ("우동",))
+
+    async def wrong(*, groups, **kwargs):
+        assert groups == {"000001": AREAS[0].menus}
+        return {"000001": (ChoiceMatch(unicodedata.normalize("NFD", "우동"), False),)}
+
+    monkeypatch.setattr(jobs, "search_choice_matches", wrong)
+    counts = await jobs._refresh(sessions, KEY)
+    assert counts["failed"] == counts["skipped"] == 1
+
+
+async def test_unmatched_only_is_a_completed_result_and_survives_next_month_failure(sessions, monkeypatch):
+    async def lookup(**kwargs):
+        return {"000001": (ChoiceMatch("군밤", False),), "000002": ()}
+
+    monkeypatch.setattr(jobs, "search_choice_matches", lookup)
+    assert await jobs._refresh(sessions, KEY) == dict(total=2, updated=1, empty=1, skipped=0, failed=0, pending=0)
+    assert (await jobs._refresh(sessions, KEY))["skipped"] == 2
+
+    async def failed(**kwargs):
+        raise jobs.SearchError("검색 실패")
+
+    monkeypatch.setattr(jobs, "search_choice_matches", failed)
+    monkeypatch.setattr(jobs, "now_utc", lambda: NOW + timedelta(days=31))
+    assert (await jobs._refresh(sessions, KEY))["failed"] == 2
+    async with sessions.begin() as session:
+        row = await session.get(RestAreaMenuPick, "000001")
+        assert row.menus == [{"name": "군밤", "matched": False}]
+        assert row.completed_month == date(2027, 1, 1) and row.claim_month is None
 
 
 async def test_repeated_provider_outage_stops_billing_and_can_resume(sessions, monkeypatch):
@@ -115,14 +185,14 @@ async def test_repeated_provider_outage_stops_billing_and_can_resume(sessions, m
         raise jobs.SearchError("실패")
 
     monkeypatch.setattr(jobs, "list_candidates", many)
-    monkeypatch.setattr(jobs, "search_choices", fail)
+    monkeypatch.setattr(jobs, "search_choice_matches", fail)
     counts = await jobs._refresh(sessions, KEY)
     assert counts["failed"] == len(calls) == 3 and counts["pending"] == 2
 
     async def recover(**kwargs):
-        return ("국밥",)
+        return {code: (ChoiceMatch("국밥", True),) for code in kwargs["groups"]}
 
-    monkeypatch.setattr(jobs, "search_choices", recover)
+    monkeypatch.setattr(jobs, "search_choice_matches", recover)
     monkeypatch.setattr(jobs, "now_utc", lambda: NOW + timedelta(minutes=1))
     assert (await jobs._refresh(sessions, KEY))["updated"] == 5
 
@@ -144,10 +214,10 @@ async def test_search_has_no_open_transactions_and_bounded_concurrency(sessions,
         assert sessions.kw["bind"].sync_engine.pool.checkedout() == 0
         await asyncio.wait_for(barrier.wait(), timeout=5)
         active -= 1
-        return ("비빔밥",)
+        return {code: (ChoiceMatch("비빔밥", True),) for code in kwargs["groups"]}
 
     monkeypatch.setattr(jobs, "list_candidates", many)
-    monkeypatch.setattr(jobs, "search_choices", lookup)
+    monkeypatch.setattr(jobs, "search_choice_matches", lookup)
     assert (await jobs._refresh(sessions, KEY))["updated"] == 6
     assert peak == 3
 
@@ -157,10 +227,10 @@ async def test_claim_without_completion_is_pending_and_not_billed(sessions, monk
         assert await jobs.claim(session, AREAS[0].std_rest_code, date(2027, 1, 1), NOW - timedelta(minutes=1))
 
     async def only_second(**kwargs):
-        assert kwargs["choices"] == AREAS[1].menus
-        return ()
+        assert kwargs["groups"] == {"000002": AREAS[1].menus}
+        return {"000002": ()}
 
-    monkeypatch.setattr(jobs, "search_choices", only_second)
+    monkeypatch.setattr(jobs, "search_choice_matches", only_second)
     counts = await jobs._refresh(sessions, KEY)
     assert counts["pending"] == counts["empty"] == 1
     assert counts["failed"] == counts["skipped"] == 0
@@ -171,12 +241,13 @@ async def test_late_success_in_second_batch_does_not_reset_circuit_breaker(sessi
         return [MenuCandidate(str(i), "휴게소", None, None, (str(i),)) for i in range(9)]
 
     async def lookup(**kwargs):
-        if kwargs["choices"][0] in {"1", "2", "3"}:
+        (code,) = kwargs["groups"]
+        if code in {"1", "2", "3"}:
             raise jobs.SearchError("실패")
-        return kwargs["choices"]
+        return {code: (ChoiceMatch(code, True),)}
 
     monkeypatch.setattr(jobs, "list_candidates", many)
-    monkeypatch.setattr(jobs, "search_choices", lookup)
+    monkeypatch.setattr(jobs, "search_choice_matches", lookup)
     counts = await jobs._refresh(sessions, KEY)
     assert counts["pending"] == counts["failed"] == counts["updated"] == 3
 
@@ -216,11 +287,11 @@ async def test_completed_direction_leaves_only_the_other_single_search(sessions,
         assert await jobs.finish(session, "000002", month, earlier, ("우동",))
 
     async def remaining(**kwargs):
-        assert kwargs["choices"] == AREAS[0].menus
-        assert kwargs["prompt"] == jobs._prompt(AREAS[0])
-        return ("국밥",)
+        assert kwargs["groups"] == {"000001": AREAS[0].menus}
+        assert kwargs["prompt"] == jobs._prompt([AREAS[0]])
+        return {code: (ChoiceMatch("국밥", True),) for code in kwargs["groups"]}
 
-    monkeypatch.setattr(jobs, "search_choices", remaining)
+    monkeypatch.setattr(jobs, "search_choice_matches", remaining)
     assert await jobs._refresh(sessions, KEY) == dict(total=2, updated=1, empty=0, skipped=1, failed=0, pending=0)
 
 
@@ -244,10 +315,10 @@ async def test_three_failed_requests_not_three_failed_areas_stop_billing(session
             await asyncio.wait_for(barrier.wait(), timeout=5)
         if pair in failures:
             raise jobs.SearchError("검색 실패")
-        return {code: menus[:1] for code, menus in groups.items()}
+        return {code: (ChoiceMatch(menus[0], True),) for code, menus in groups.items()}
 
     monkeypatch.setattr(jobs, "list_candidates", pairs)
-    monkeypatch.setattr(jobs, "search_choice_groups", search)
+    monkeypatch.setattr(jobs, "search_choice_matches", search)
     counts = await jobs._refresh(sessions, KEY)
     if len(failures) == 3:
         assert sorted(calls) == [0, 1, 2]
