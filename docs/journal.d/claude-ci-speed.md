@@ -13,4 +13,11 @@
   바꾸지 않았다.
 - CI PostgreSQL 서비스 컨테이너에 `ALTER SYSTEM`으로 `fsync`·`synchronous_commit`·`full_page_writes`를 끈다.
 - `alembic check`·OpenAPI 검사·Common Python 정책 검사는 shard 1에서 한 번만 한다.
-- 다음: 시험 fixture(`backend/tests/conftest.py`) 고정 비용(표본 seed + 기본 분석 캐시 갱신이 기동의 대부분) 절감은 별도 PR로 검토한다.
+- CI workflow에 `concurrency`를 걸어 같은 PR의 이전 실행을 새 push 때 취소한다(main push·수동 실행은 취소하지 않음).
+- 첫 분할 실행(시험 수 기준 계획): shard 6분·14.5분·14.5분·14.5분, 3925개 전부 1회 실행 확인. 그 실행의 파일별
+  소요 합(2708초)으로 `scripts/ci/backend-test-durations.json`을 만들었다(계획상 shard당 677초로 균등).
+- 측정: pytest 단계 합 setup 1878초·call 818초·teardown 12초 — 고정 비용은 fixture setup이다. 1303개가 `test_settings`
+  (TRUNCATE), 450개가 `client`(기동 시 표본 seed + 기본 분석 캐시 갱신)를 쓴다. 로컬 기준 TRUNCATE 약 0.1초,
+  `client` 기동 약 2.7초(seed 약 1.1초 + 분석 캐시 갱신 약 1.6초).
+- 다음: `client` 기동의 표본 seed·분석 캐시 갱신 재사용은 현재 시각(10분 정렬·미정렬)에 의존하고, statement trigger가
+  목록 밖 표(`reference_export_input_revisions`, `parking_analytics_dirty`)에 쓰므로 안전한 재사용 설계가 필요하다(별도 PR).
