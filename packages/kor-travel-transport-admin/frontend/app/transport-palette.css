@@ -3,7 +3,7 @@
  * 이 파일이 색 값의 유일한 출처다. globals.css와 컴포넌트는 토큰 이름만 쓴다.
  *
  * 새 색을 더하지 않는다. Transport 팔레트에 없는 토큰은 기존 값을 참조한다.
- *   info → brand(같은 파랑 계열), text-disabled → control-line, chart-2..5 → 텍스트 단계,
+ *   info → brand(같은 자홍 계열), text-disabled → control-line, chart-2..5 → 텍스트 단계,
  *   compare-b → text-secondary, overlay·shadow-modal → text-primary 색조에 map의 alpha·고도만 옮긴 값.
  */
 :root {
@@ -20,10 +20,10 @@
   --control-line: oklch(61% .035 255);
 
   /* 브랜드 */
-  --brand: oklch(47% .14 255);
-  --brand-hover: oklch(41% .15 255);
-  --brand-tint: oklch(95% .025 250);
-  --brand-foreground: oklch(99% .002 250);
+  --brand: oklch(50% .16 330);
+  --brand-hover: oklch(44% .16 330);
+  --brand-tint: oklch(95.5% .025 330);
+  --brand-foreground: oklch(99% .002 330);
 
   /* 상태 */
   --success: oklch(46.9% .087 149);
@@ -36,7 +36,7 @@
   --destructive-tint: oklch(96% .03 25);
 
   /* 포커스 · 오버레이 · 비교 · 차트 */
-  --focus: oklch(43% .13 255);
+  --focus: oklch(46% .15 330);
   --overlay: oklch(30% .025 255 / .45);
   --compare-a: var(--brand);
   --compare-b: var(--text-secondary);
