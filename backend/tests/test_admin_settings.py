@@ -268,3 +268,25 @@ def test_auth_events_record_and_page_newest_first(tmp_path: Path) -> None:
             {"type": "login", "outcome": "success", "at": "2026-01-01T00:00:00Z"},
         ):
             assert client.post("/v1/admin/auth-events", headers=HEADERS, json=invalid).status_code == 422, invalid
+
+
+def test_refresh_sync_reads_postgres_override(test_settings: Settings) -> None:
+    """Dagster op 경로(`refresh_sync` 기본 loader)는 PostgreSQL의 DB 값을 실제로 읽는다(CI PostgreSQL에서만)."""
+    if not test_settings.database_url.startswith("postgresql"):
+        pytest.skip("PostgreSQL TEST_DATABASE_URL에서만 실행한다")
+    from app.db.session import create_engine_and_session_factory, init_database
+
+    async def seed() -> None:
+        engine, factory = create_engine_and_session_factory(test_settings.database_url)
+        try:
+            await init_database(engine)
+            async with factory() as session:
+                await runtime_settings.update_provider_keys(
+                    session, writes={"kric_service_key": "db-kric-key-4321"}, clear=[], actor="pytest")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(seed())
+    collector = Settings(database_url=test_settings.database_url, kric_service_key="env-kric-key")
+    runtime_settings.refresh_sync(collector)
+    assert collector.kric_service_key == "db-kric-key-4321"
