@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
+from kortravelcommon.settings import REDACTED, redact_secrets, secret_hint  # noqa: F401 — REDACTED는 시험 기준값
 from pydantic import SecretStr
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -60,8 +61,6 @@ PROVIDER_KEYS: tuple[ProviderKey, ...] = (
 PROVIDER_KEY_NAMES = frozenset(key.name for key in PROVIDER_KEYS)
 #: 저장할 수 있는 키 값: 공백·제어 문자 없는 출력 가능 ASCII 8~1024자(URL 인코딩된 data.go.kr 키 포함).
 SECRET_VALUE = re.compile(r"[!-~]{8,1024}")
-#: 감사 기록의 비밀 자리표시자(`kortravelcommon.settings.REDACTED`, 운영 콘솔 가림 규칙과 같다).
-REDACTED = "[REDACTED]"
 #: 같은 프로세스에서 DB 값을 다시 읽는 간격(초).
 REFRESH_TTL_SECONDS = 30.0
 #: Dagster op 시작 때 DB 값을 읽는 상한(초). 넘으면 마지막 값(처음이면 env)으로 진행한다.
@@ -188,17 +187,6 @@ def refresh_sync(
 # --- 관리 화면 상태·쓰기 -----------------------------------------------------------------------
 
 
-def secret_hint(value: str | None, *, length: int = 4) -> str | None:
-    """`kortravelcommon.settings.secret_hint`(1.7.0) 사본 — 배포 뒤 import로 바꾼다. 끝 `length`자, 값이 `length`의
-    3배(12자)보다 짧거나 비면 None이다."""
-    if length < 1:
-        raise ValueError("length는 1 이상이어야 합니다")
-    text = (value or "").strip()
-    if len(text) < length * 3:
-        return None
-    return text[-length:]
-
-
 @dataclass(frozen=True, slots=True)
 class ProviderKeyStatus:
     key: ProviderKey
@@ -275,7 +263,9 @@ async def update_provider_keys(
     if writes or clear_keys:
         session.add(RuntimeSettingAudit(
             at=at, actor=actor, action="settings.update",
-            payload={"provider_keys": {name: REDACTED for name in sorted(writes)}, "cleared": clear_keys},
+            # 정본 가림 규칙(`redact_secrets`)에 허용 목록 키를 더해 값 자리를 `[REDACTED]`로 바꾼다.
+            payload=redact_secrets({"provider_keys": dict(sorted(writes.items())), "cleared": clear_keys},
+                                   sorted(PROVIDER_KEY_NAMES)),
         ))
     await session.commit()
     if writes or clear_keys:
