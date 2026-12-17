@@ -58,6 +58,7 @@ from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
+from kortravelcommon.web.problems import ProblemException
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
 from app.services.rest_area_collection import rest_area_hours
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
@@ -701,7 +702,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # regardless of which route raised it. `detail` is kept so existing
         # clients reading `payload.detail` (frontend/src/lib/api.ts) still work.
         # `code`는 CodedHTTPException에만 있는 가산 확장이다(ADR-013 개정 2026-11-24). 없으면 본문이 예전과 같다.
-        code = exc.code if isinstance(exc, CodedHTTPException) else None
+        # 공용 `ProblemException`(앱 `CodedHTTPException`·`secret_key_missing_problem()` 등)의 `code`를 싣는다.
+        code = exc.code if isinstance(exc, ProblemException) else None
         if code is not None:
             # 503 사유가 응답 detail에만 있고 로그에는 status만 남던 문제(감사 T23-10).
             logger.warning("problem response status=%s code=%s path=%s detail=%s",

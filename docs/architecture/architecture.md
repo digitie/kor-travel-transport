@@ -351,8 +351,16 @@ legacy 병렬 요청 경로:
     행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
   - `GET /v1/admin/auth-events?limit=&before_id=` → `{items: [{id, at, type, outcome, username?, reason?, client?}],
     next_before_id}`(최신순). `POST /v1/admin/auth-events`는 관리 BFF의 login/logout route만 부른다(시각은 API가 정한다).
-- DB 키 저장은 공용 암호화(`kortravelcommon.secrets`, transport #422) 전까지 꺼져 있다. PATCH 값 저장은 503 `SECRET_KEY_MISSING`이고
-  응답은 `writable=false`이며, 화면은 읽기 전용 상태와 안내를 보인다. 지금 실효 키는 env다.
+- DB 키 저장은 공용 `kortravelcommon.secrets.SecretCipher`로 암호화한다(common AC-16). key는 env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`
+  (`credential_key_env_name("TRANSPORT_")`, 쉼표로 구분한 Fernet key 목록 — 첫 key로 암호화, 모두로 복호화)이고 `Settings`가
+  `.env`로도 받으므로 `SecretCipher.from_value`로 읽는다. API·Dagster code-server 둘 다 같은 값이 필요하다.
+  - key 없음: PATCH 값 저장은 503 `SECRET_KEY_MISSING`(`secret_key_missing_problem()`, 아무것도 쓰지 않고 감사도 없다), 응답은
+    `writable=false`, 화면은 읽기 전용 안내. 지우기와 상태 조회는 된다.
+  - 틀린 key 목록: `Settings` 검증이 기동을 막는다("key 없음"으로 넘기지 않는다).
+  - 저장값을 읽지 못함(key 없음·다른 key): 그 키는 env로 넘어가지 않고 비운다. 상태 응답 `error`가 `SECRET_KEY_MISSING`·
+    `SECRET_DECRYPT_FAILED`로 알린다(500 아님, 값·암호문 없음). 다시 저장하거나 지우면 풀린다.
+  - key 교체: ① 새 key를 맨 뒤에 더해 API·Dagster에 배포 → ② 새 key를 맨 앞으로 → ③ API 컨테이너에서
+    `python -m app.services.runtime_settings rotate` → ④ 옛 key 제거.
 - 실효 provider 키 = DB 값이 있으면 그 값, 없으면 env. 허용 목록은 `DATA_GO_KR_SERVICE_KEY`, `KEX_EX_API_KEY`,
   `KRIC_SERVICE_KEY`, `VWORLD_API_KEY`, `KAKAO_REST_API_KEY`, `OPENAI_API_KEY`다(`app/services/runtime_settings.py`).
   모든 소비자가 `Settings` 필드를 호출 때 읽으므로 그 객체의 필드를 제자리에서 바꿔 적용한다.

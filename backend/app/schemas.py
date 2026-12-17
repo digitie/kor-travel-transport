@@ -2276,17 +2276,20 @@ class ProviderKeySetting(BaseModel):
     key: str = Field(description="설정 키(허용 목록). PATCH 본문의 키와 같다.")
     label: str
     env_var: str = Field(description="DB 값이 없을 때 쓰는 env 이름")
-    source: Literal["db", "env", "none"] = Field(description="실효 값의 출처. db가 env보다 우선한다.")
+    source: Literal["db", "env", "none"] = Field(description="값의 출처. 저장값(db)이 env보다 우선한다(읽지 못하면 `error`).")
     status: SecretStatus
     updated_at: datetime | None = Field(default=None, description="DB 값을 마지막으로 바꾼 시각(UTC). env·none이면 null.")
     updated_by: str | None = None
+    error: Literal["SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"] | None = Field(default=None, description=(
+        "저장값을 읽지 못한 사유(마지막 확인 기준). `SECRET_KEY_MISSING`: 암호화 key 없음, `SECRET_DECRYPT_FAILED`: 다른 "
+        "key로 암호화됐거나 깨짐. 이때 그 키는 env로 넘어가지 않고 비어 있다(common AC-16). null이면 정상."))
 
 
 class AdminSettingsResponse(BaseModel):
     provider_keys: list[ProviderKeySetting]
     writable: bool = Field(description=(
-        "DB에 키를 저장할 수 있는가. 공용 암호화(`kortravelcommon.secrets`) 적용 전에는 false이고 PATCH 저장은 503 "
-        "`SECRET_KEY_MISSING`이다."))
+        "DB에 키를 저장할 수 있는가. 암호화 key(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`, 공용 `kortravelcommon.secrets`)가 "
+        "없거나 틀리면 false이고 PATCH 저장은 503 `SECRET_KEY_MISSING`이다(지우기·상태 조회는 된다)."))
 
 
 class AdminSettingsUpdate(BaseModel):

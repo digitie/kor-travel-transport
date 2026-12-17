@@ -30,8 +30,6 @@ class ProblemCode(StrEnum):
     EXPORT_SOURCE_NOT_CURRENT = "EXPORT_SOURCE_NOT_CURRENT"
     #: 근거 수집이 한 번도 성공하지 않았다(T2/T3는 설정에 활성인 scope의 승인 head가 아직 없다).
     EXPORT_NO_HISTORY = "EXPORT_NO_HISTORY"
-    #: 관리자 설정: provider 키를 DB에 저장할 공용 암호화(`kortravelcommon.secrets`)가 아직 없다 — 저장을 받지 않는다.
-    SECRET_KEY_MISSING = "SECRET_KEY_MISSING"
     #: T4 가격 분포: 공개 유가 통계 세대(`fuel_statistics_states`)가 아직 없다. 수집 이력 없음(`EXPORT_NO_HISTORY`, T4 가격
     #: 이력 503은 meta를 싣는다)과 달리 meta가 없다. 다음 수집 뒤 공개가 끝나면 풀린다.
     EXPORT_NO_PUBLISHED_STATISTICS = "EXPORT_NO_PUBLISHED_STATISTICS"
@@ -73,7 +71,6 @@ class ProblemCode(StrEnum):
 RETRY_AFTER_SECONDS: dict[ProblemCode, int] = {
     ProblemCode.EXPORT_SOURCE_NOT_CURRENT: 1800,
     ProblemCode.EXPORT_NO_HISTORY: 3600,
-    ProblemCode.SECRET_KEY_MISSING: 3600,
     ProblemCode.EXPORT_NO_PUBLISHED_STATISTICS: 3600,
     ProblemCode.EXPORT_INCIDENTS_NOT_CURRENT: 300,
     ProblemCode.EXPORT_EMPTY_SET: 300,

@@ -103,12 +103,24 @@ test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 �
   expect([...container.querySelectorAll("button")].some(button => button.textContent === "이전 기록 더 보기")).toBe(false);
 });
 
-test("저장이 꺼져 있으면(공용 암호화 전) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
+test("저장이 꺼져 있으면(암호화 key 없음) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
   stubApi(["viewer", "operator", "admin"], false);
   const container = await mount();
-  await waitFor(() => expect(container.textContent).toContain("제공기관 키 변경은 암호화 업데이트 뒤에 열립니다."));
+  await waitFor(() => expect(container.textContent).toContain("암호화 key(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아"));
   const forms = [...container.querySelectorAll('[data-slot="secret-settings-form"]')];
   expect(forms).toHaveLength(1);
   expect(forms[0].getAttribute("data-readonly")).toBe("true");
   expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
+});
+
+test("저장값을 읽지 못한 키는 사유를 보인다(값·암호문 없음)", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: [{ key: "viewer", label: "조회자" }] });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    return Response.json({ writable: false, provider_keys: keys.map(item => item.key === "kex_ex_api_key"
+      ? { ...item, source: "db", status: { configured: true, hint: "5678" }, error: "SECRET_KEY_MISSING" } : item) });
+  }));
+  const container = await mount();
+  await waitFor(() => expect(container.textContent).toContain("저장값을 읽지 못함(암호화 key 없음)"));
+  expect(container.textContent).toContain("KEX_EX_API_KEY · 관리 화면에서 저장한 값");
 });
