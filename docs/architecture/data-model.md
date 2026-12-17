@@ -139,7 +139,8 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
   돌아간다. 값은 평문이라 DB 백업에도 들어간다(env 파일과 같은 취급).
 - `runtime_setting_audits`: 설정 변경 감사(`at`, `actor`, `action`, `payload`). 비밀 값은 `[REDACTED]`로만 남긴다.
 - `admin_auth_events`: 관리 BFF가 남기는 로그인·로그아웃(`event_type` login/logout, `outcome` success/failure, 시도한
-  `username`, `reason`, `client`). 최신순 조회는 PK 역순이다. 보존 삭제는 아직 없다.
+  `username`, `reason`, `client`). 최신순 조회는 PK 역순이다. 기록할 때 `ADMIN_AUTH_EVENT_RETENTION_DAYS`(기본 365일)보다
+  오래된 행을 지운다(`ix_admin_auth_events_at`). 실패 기록은 관리 BFF가 프로세스마다 1분 20건(시도 초과 1건)으로 제한한다.
 
 ### 쓰기만 하는 인덱스·FK·중복 열 정리 (`0059_transport_write_diet`, 2026-12-11)
 

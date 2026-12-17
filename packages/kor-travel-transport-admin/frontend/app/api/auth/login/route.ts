@@ -43,9 +43,10 @@ export async function POST(request: NextRequest) {
     const validPassword = await passwordMatches(password);
     return equal(username, adminUsername()) && validPassword;
   });
-  if (valid === null) return tooManyAttempts(username);
+  if (valid === null) return tooManyAttempts(equal(username, adminUsername()) ? adminUsername() : null);
   if (!valid) {
-    await record("failure", username, "invalid_credentials");
+    // 입력한 아이디는 설정된 관리자 이름과 같을 때만 남긴다 — 아이디 칸에 잘못 넣은 비밀번호를 저장하지 않는다.
+    await record("failure", equal(username, adminUsername()) ? adminUsername() : null, "invalid_credentials");
     return NextResponse.json({ detail: "아이디 또는 비밀번호가 올바르지 않습니다." }, { status: 401 });
   }
   await record("success", adminUsername());

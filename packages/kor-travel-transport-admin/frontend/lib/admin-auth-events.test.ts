@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { recordAdminAuthEvent } from "./admin-auth-events";
+import { recordAdminAuthEvent, resetAuthEventLimitsForTests, shouldRecordFailure } from "./admin-auth-events";
 
 const TOKEN = "t".repeat(40);
 
 afterEach(() => {
+  resetAuthEventLimitsForTests();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -38,5 +39,21 @@ describe("recordAdminAuthEvent", () => {
     await expect(recordAdminAuthEvent({ type: "logout", outcome: "success" })).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls.flat().join(" ")).not.toContain(TOKEN);
+  });
+});
+
+describe("실패 기록 상한", () => {
+  it("창마다 실패는 20건, 시도 초과는 1건만 남기고 성공은 늘 남긴다", async () => {
+    const now = 1_000_000;
+    expect(Array.from({ length: 25 }, () => shouldRecordFailure("invalid_credentials", now)).filter(Boolean)).toHaveLength(20);
+    expect([shouldRecordFailure("rate_limited", now), shouldRecordFailure("rate_limited", now + 1)]).toEqual([true, false]);
+    expect(shouldRecordFailure("invalid_credentials", now + 60_000)).toBe(true);
+    vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", TOKEN);
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    resetAuthEventLimitsForTests();
+    for (let i = 0; i < 3; i += 1) await recordAdminAuthEvent({ type: "login", outcome: "failure", reason: "rate_limited" });
+    for (let i = 0; i < 3; i += 1) await recordAdminAuthEvent({ type: "login", outcome: "success", username: "admin" });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

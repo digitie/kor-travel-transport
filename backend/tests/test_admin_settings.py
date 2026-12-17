@@ -292,3 +292,45 @@ def test_refresh_sync_reads_postgres_override(test_settings: Settings) -> None:
     collector = Settings(database_url=test_settings.database_url, kric_service_key="env-kric-key")
     runtime_settings.refresh_sync(collector)
     assert collector.kric_service_key == "db-kric-key-4321"
+
+
+def test_secret_values_remember_rotated_keys() -> None:
+    settings = Settings(database_url="sqlite+aiosqlite://", kex_ex_api_key="env-highway-key")
+    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-highway-key-old"})
+    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-highway-key-new"})
+    runtime_settings.apply_overrides(settings, {})
+    # 교체로 물러난 키를 쥔 client가 남아 있을 수 있으므로 계속 가린다.
+    assert {"env-highway-key", "db-highway-key-old", "db-highway-key-new"} <= set(runtime_settings.secret_values(settings))
+
+
+def test_key_rotation_rebuilds_transport_service_and_decodes_actor(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, kex_ex_api_key="env-highway-key-1")
+    with TestClient(create_app(settings)) as client:
+        before = client.app.state.transport_collection_service
+        headers = {**HEADERS, "x-transport-admin-actor": "%EA%B4%80%EB%A6%AC%EC%9E%90"}
+        updated = _statuses(client.patch("/v1/admin/settings", headers=headers,
+                                         json={"provider_keys": {"kex_ex_api_key": DB_HIGHWAY_KEY}}))
+        assert updated["kex_ex_api_key"]["updated_by"] == "관리자"
+        # 고속도로·유가 provider는 생성 때 키를 잡으므로 새 키로 다시 만든다(옛 것은 유예 뒤 닫는다).
+        assert client.app.state.transport_collection_service is not before
+        assert [close.__self__ for close in client.app.state.retired_services.values()] == [before]
+
+
+def test_auth_event_retention_prunes_old_rows(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    from app.core.time_utils import now_utc
+    from app.models import AdminAuthEvent
+
+    with TestClient(create_app(_settings(tmp_path, admin_auth_event_retention_days=30))) as client:
+        async def seed_old() -> None:
+            async with client.app.state.session_factory() as session:
+                session.add(AdminAuthEvent(at=now_utc() - timedelta(days=31), event_type="login", outcome="success"))
+                session.add(AdminAuthEvent(at=now_utc() - timedelta(days=29), event_type="logout", outcome="success"))
+                await session.commit()
+
+        client.portal.call(seed_old)
+        assert client.post("/v1/admin/auth-events", headers=HEADERS,
+                           json={"type": "login", "outcome": "failure", "reason": "invalid_credentials"}).status_code == 201
+        items = client.get("/v1/admin/auth-events", headers=HEADERS).json()["items"]
+        assert [(item["type"], item["outcome"]) for item in items] == [("login", "failure"), ("logout", "success")]

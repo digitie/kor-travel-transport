@@ -150,7 +150,7 @@ test("브라우저 저장소가 막혀도 레일 접기와 링크를 사용할 �
   } finally { await dispose(); }
 });
 
-test("모바일 drawer는 20개 경로를 보이고 이동 뒤 닫으며 본문 입력을 보존한다", async () => {
+test("모바일 drawer는 21개 경로를 보이고 이동 뒤 닫으며 본문 입력을 보존한다", async () => {
   const { container, button, dispose } = await mount();
   try {
     const input = container.querySelector<HTMLInputElement>('input[aria-label="본문 입력"]')!;

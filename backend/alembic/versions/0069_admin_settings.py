@@ -2,7 +2,7 @@
 
 1. `runtime_settings` — 키-값. 값이 있으면 같은 이름의 env 설정보다 우선한다(`app.services.runtime_settings`).
 2. `runtime_setting_audits` — 설정 변경 감사. 비밀 값은 `***`로만 남긴다.
-3. `admin_auth_events` — 관리 BFF가 남기는 로그인·로그아웃 기록(최신순 조회는 PK 역순).
+3. `admin_auth_events` — 관리 BFF가 남기는 로그인·로그아웃 기록(최신순 조회는 PK 역순, 보존 정리용 `at` 인덱스).
 
 새 표만 만든다(기존 표 잠금 없음). downgrade는 세 표를 지운다.
 """
@@ -47,9 +47,11 @@ def upgrade() -> None:
         sa.CheckConstraint("event_type IN ('login', 'logout')", name="ck_admin_auth_events_type"),
         sa.CheckConstraint("outcome IN ('success', 'failure')", name="ck_admin_auth_events_outcome"),
     )
+    op.create_index("ix_admin_auth_events_at", "admin_auth_events", ["at"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_admin_auth_events_at", table_name="admin_auth_events")
     op.drop_table("admin_auth_events")
     op.drop_table("runtime_setting_audits")
     op.drop_table("runtime_settings")

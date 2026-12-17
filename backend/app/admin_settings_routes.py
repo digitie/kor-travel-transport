@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +30,11 @@ from app.schemas import (
     SecretStatus,
 )
 from app.services import runtime_settings
+
+
+def _actor(request: Request) -> str:
+    """관리 BFF는 세션 사용자를 퍼센트 인코딩해 싣는다(한글 이름도 HTTP 헤더에 실을 수 있게). 표시용으로 되돌린다."""
+    return unquote(ops_live.actor_from(request))[:ops_live.MAX_ACTOR_CHARS]
 
 
 def _auth_event(event: AdminAuthEvent) -> AuthEventRecord:
@@ -56,7 +62,7 @@ def build_admin_settings_router(
     @router.get("/admin/me", response_model=AdminIdentity)
     async def get_admin_identity(request: Request) -> AdminIdentity:
         """토큰·역할 판정을 지난 요청의 행위자와 역할(관리 미들웨어가 `request.state.admin_roles`에 둔다)."""
-        return AdminIdentity(actor=ops_live.actor_from(request),
+        return AdminIdentity(actor=_actor(request),
                              roles=admin_roles.role_labels(getattr(request.state, "admin_roles", frozenset())))
 
     @router.get("/admin/settings", response_model=AdminSettingsResponse)
@@ -72,7 +78,7 @@ def build_admin_settings_router(
         except runtime_settings.InvalidSettingsUpdate as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         await runtime_settings.update_provider_keys(
-            session, writes=writes, clear=clear, actor=ops_live.actor_from(request),
+            session, writes=writes, clear=clear, actor=_actor(request),
         )
         # 이 프로세스는 바로 적용한다. 다른 API 프로세스·Dagster는 다음 확인(최대 REFRESH_TTL_SECONDS)에 적용한다.
         await refresh_provider_keys()
@@ -93,7 +99,7 @@ def build_admin_settings_router(
     ) -> AuthEventRecord:
         event = await runtime_settings.record_auth_event(
             session, event_type=body.type, outcome=body.outcome, username=body.username, reason=body.reason,
-            client=body.client,
+            client=body.client, retention_days=settings.admin_auth_event_retention_days,
         )
         return _auth_event(event)
 

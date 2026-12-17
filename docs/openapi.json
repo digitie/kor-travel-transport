@@ -10028,6 +10028,211 @@
         "title": "OpsActionOutcome",
         "type": "object"
       },
+      "OpsActionParam": {
+        "additionalProperties": false,
+        "description": "동작 매개변수 하나의 명세(parity §3.1).\n\nUI는 명세대로 그리고 서버는 같은 명세로 다시 검사한다.\n\n- `when`: `{다른 매개변수 이름: [허용 값…]}`. 모두 맞을 때만 보이고 보낸다(숨은 값은 거절).\n- `min`·`max`: integer·number 값 범위. `max_length`: text·textarea·cron·list 항목 길이.\n- `max_items`: list 항목 수 상한. list는 줄바꿈·쉼표로 나눈 문자열 목록이다.\n- `min_minute_step`: cron 분 필드 제한(단일 값 또는 `*/N`, N ≥ 이 값).",
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "help": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Help"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "textarea",
+              "integer",
+              "number",
+              "select",
+              "boolean",
+              "cron",
+              "list"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "max_items": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Items"
+          },
+          "max_length": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "min_minute_step": {
+            "anyOf": [
+              {
+                "maximum": 59.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Minute Step"
+          },
+          "name": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpsActionParamOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "when": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "kind"
+        ],
+        "title": "OpsActionParam",
+        "type": "object"
+      },
+      "OpsActionParamOption": {
+        "additionalProperties": false,
+        "description": "select 선택지. `when`이 있으면 그 조건이 맞을 때만 보이고 허용된다(연쇄 선택).",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "when": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "OpsActionParamOption",
+        "type": "object"
+      },
       "OpsActionRequest": {
         "additionalProperties": false,
         "description": "`POST {ops}/actions` 본문. 멱등 키는 헤더 `Idempotency-Key`(= 응답 `action_id`).",
@@ -10100,7 +10305,7 @@
       },
       "OpsAllowedAction": {
         "additionalProperties": false,
-        "description": "서버가 판정한 가능한 동작. `disabled_reason`이 있으면 보이되 비활성.",
+        "description": "서버가 판정한 가능한 동작. `disabled_reason`이 있으면 보이되 비활성.\n\n`target`이 있으면 UI는 행 대상 대신 이 대상으로 보낸다(예: 스케줄 행의 `job.launch` → job).\n`params`가 있으면 UI가 확인 단계 안에 입력 칸을 그린다(parity §3.1).",
         "properties": {
           "action": {
             "title": "Action",
@@ -10144,6 +10349,30 @@
               }
             ],
             "title": "Label Key"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpsActionParam"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpsActionTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tier": {
             "enum": [
@@ -10713,6 +10942,17 @@
       "OpsContainer": {
         "additionalProperties": false,
         "properties": {
+          "container_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Id"
+          },
           "cpu_pct": {
             "anyOf": [
               {
@@ -10739,6 +10979,17 @@
           "host": {
             "title": "Host",
             "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
           },
           "mem_bytes": {
             "anyOf": [
@@ -10797,6 +11048,17 @@
             "title": "Sampled",
             "type": "boolean"
           },
+          "service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service"
+          },
           "shared_network": {
             "default": false,
             "title": "Shared Network",
@@ -10812,6 +11074,17 @@
               }
             ],
             "title": "State"
+          },
+          "status_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Text"
           }
         },
         "required": [

@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     #: 관리자 경로에서 관리 BFF의 역할 헤더(`x-transport-admin-roles`)를 반드시 요구한다(`app/core/admin_roles.py`).
     #: 운영 overlay가 true로 둔다. false면 헤더가 없을 때 예전 단일 관리자(admin)로 본다. 형식이 틀린 헤더는 늘 403이다.
     transport_admin_roles_required: bool = False
+    #: 관리 화면 로그인 기록(`admin_auth_events`) 보존 일수. 기록할 때 이보다 오래된 행을 지운다.
+    #: 기본 365일(Weather와 같다 — 소유자 최종 결정 대기, 2026-12-18).
+    admin_auth_event_retention_days: int = Field(default=365, ge=1, le=3650)
     # kor-travel-map 등 내부 서비스가 `/v1/service/exports/*`를 읽는 토큰(ADR-013). 32자 미만이면
     # 경로 전체가 404다. 허용 Host는 loopback 이름만 — 외부 reverse proxy(pr-api)를 거친 요청은
     # 토큰이 맞아도 닫힌다.

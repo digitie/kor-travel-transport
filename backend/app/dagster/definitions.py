@@ -237,7 +237,8 @@ _PASSTHROUGH_ERRORS = (KeyboardInterrupt, SystemExit, DagsterExecutionInterrupte
 def _secret_forms() -> list[str]:
     """가릴 비밀값의 원문·URL 디코딩형·인코딩형·이중 인코딩형(긴 것부터)."""
     try:
-        settings = get_settings()
+        # 관리자 설정의 DB 키를 먼저 적용해 둔다 — log forwarder는 op 본문의 `_settings()`보다 먼저 만들어진다.
+        settings = runtime_settings.refresh_sync(get_settings())
         secrets = [settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                    settings.vworld_api_key, settings.kakao_rest_api_key, settings.rustfs_secret_access_key,
                    settings.transport_admin_write_token, settings.transport_service_export_token]

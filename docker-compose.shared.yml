@@ -157,7 +157,9 @@ services:
       KAKAO_PLACE_COLLECTION_ENABLED: "${KAKAO_PLACE_COLLECTION_ENABLED:-false}"
       TRANSPORT_ADMIN_WRITE_TOKEN: "${TRANSPORT_ADMIN_WRITE_TOKEN:-}"
       # 운영 관리 경로는 관리 BFF의 역할 헤더(x-transport-admin-roles)를 반드시 요구한다(없으면 403, app/core/admin_roles.py).
-      TRANSPORT_ADMIN_ROLES_REQUIRED: "true"
+      TRANSPORT_ADMIN_ROLES_REQUIRED: "${TRANSPORT_ADMIN_ROLES_REQUIRED:-true}"
+      # 관리 화면 로그인 기록 보존 일수(기록할 때 더 오래된 행을 지운다).
+      ADMIN_AUTH_EVENT_RETENTION_DAYS: "${ADMIN_AUTH_EVENT_RETENTION_DAYS:-365}"
       KT_OPS_PROMETHEUS_URL: "${KT_OPS_PROMETHEUS_URL:-}"
       KT_OPS_APP: "${KT_OPS_APP:-transport}"
       KT_OPS_LIVE_ALLOWED_ORIGINS: "${KT_OPS_LIVE_ALLOWED_ORIGINS:-}"

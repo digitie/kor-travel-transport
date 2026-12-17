@@ -41,12 +41,15 @@ test("로그인 기록·키 상태를 보이고 조회 역할은 키를 바꿀 �
   stubApi(["viewer"]);
   const container = await mount();
   await waitFor(() => expect(container.querySelector('[data-slot="auth-event-row"]')).not.toBeNull());
-  expect(container.textContent).toContain("invalid_credentials");
+  // 사유 코드는 한국어 문구로 보인다.
+  expect(container.textContent).toContain("아이디 또는 비밀번호 불일치");
+  expect(container.textContent).not.toContain("invalid_credentials");
+  await waitFor(() => expect(container.textContent).toContain("관리자만 변경할 수 있습니다."));
+  // 조회 역할에는 읽기 전용 상태 하나만 보인다(같은 목록을 두 번 그리지 않는다).
   const forms = [...container.querySelectorAll('[data-slot="secret-settings-form"]')];
-  expect(forms).toHaveLength(2);
-  expect(forms.every(form => form.getAttribute("data-readonly") === "true")).toBe(true);
+  expect(forms).toHaveLength(1);
+  expect(forms[0].getAttribute("data-readonly")).toBe("true");
   expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
-  expect(container.textContent).toContain("관리자만 변경할 수 있습니다.");
   expect(container.textContent).toContain("DATA_GO_KR_SERVICE_KEY · 환경 변수");
 });
 
@@ -57,10 +60,45 @@ test("관리자는 입력한 키만 PATCH로 보낸다", async () => {
   const [, highway] = [...container.querySelectorAll<HTMLInputElement>('input[type="password"]')];
   await act(async () => { fireEvent.change(highway, { target: { value: "new-highway-key-5678" } }); });
   const form = container.querySelectorAll('[data-slot="secret-settings-form"]')[1];
+  expect(form.getAttribute("data-readonly")).toBeNull();
   const submit = [...form.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("저장"))!;
   await act(async () => { fireEvent.click(submit); });
   await waitFor(() => expect(calls.some(call => call.init?.method === "PATCH")).toBe(true));
   const patch = calls.find(call => call.init?.method === "PATCH")!;
   expect(patch.url).toBe("/api/admin/settings");
   expect(JSON.parse(String(patch.init?.body))).toEqual({ provider_keys: { kex_ex_api_key: "new-highway-key-5678" } });
+  // 저장 응답으로 상태가 바로 바뀌고 입력은 비워진다.
+  await waitFor(() => expect(container.textContent).toContain("5678"));
+  expect(container.textContent).toContain("KEX_EX_API_KEY · 관리 화면에서 저장한 값");
+  expect([...container.querySelectorAll<HTMLInputElement>('input[type="password"]')].every(input => input.value === "")).toBe(true);
+});
+
+test("권한 조회가 403이면 역할 설정 안내와 다시 시도를 보인다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/admin/me")) return new Response("{}", { status: 403 });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    return Response.json({ provider_keys: keys });
+  }));
+  const container = await mount();
+  await waitFor(() => expect(container.textContent).toContain("TRANSPORT_ADMIN_SESSION_ROLES"));
+  expect([...container.querySelectorAll('[role="alert"]')].some(alert => alert.textContent?.includes("다시 시도"))).toBe(true);
+});
+
+test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 지우지 않는다", async () => {
+  const urls: string[] = [];
+  const row = (id: string, at: string) => ({ id, at, type: "login", outcome: "success", username: "admin", reason: null, client: null });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
+    if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: [{ key: "viewer", label: "조회자" }] });
+    if (url.includes("before_id=5")) return Response.json({ items: [row("4", "2026-12-16T01:00:00Z")], next_before_id: null });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json({ items: [row("5", "2026-12-17T01:00:00Z")], next_before_id: 5 });
+    return Response.json({ provider_keys: keys });
+  }));
+  const container = await mount();
+  await waitFor(() => expect(container.querySelectorAll('[data-slot="auth-event-row"]')).toHaveLength(1));
+  const more = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "이전 기록 더 보기")!;
+  await act(async () => { fireEvent.click(more); });
+  await waitFor(() => expect(container.querySelectorAll('[data-slot="auth-event-row"]')).toHaveLength(2));
+  expect(urls).toContain("/api/admin/auth-events?limit=50&before_id=5");
+  expect([...container.querySelectorAll("button")].some(button => button.textContent === "이전 기록 더 보기")).toBe(false);
 });

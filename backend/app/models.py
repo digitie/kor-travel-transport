@@ -1739,6 +1739,8 @@ class AdminAuthEvent(Base):
     __table_args__ = (
         CheckConstraint("event_type IN ('login', 'logout')", name="ck_admin_auth_events_type"),
         CheckConstraint("outcome IN ('success', 'failure')", name="ck_admin_auth_events_outcome"),
+        # 보존 기간 정리(`record_auth_event`)가 오래된 행을 찾는다.
+        Index("ix_admin_auth_events_at", "at"),
     )
     id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), Identity(), primary_key=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

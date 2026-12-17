@@ -21,7 +21,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from kortravelcommon.settings import REDACTED, redact_secrets, secret_hint  # noqa: F401 — REDACTED는 시험 기준값
@@ -74,6 +74,10 @@ class _State:
     env: dict[str, str | None]
     checked_at: float | None = None
     overrides: dict[str, str] = field(default_factory=dict)
+    #: 이 프로세스에서 한 번이라도 적용한 값(교체된 옛 키를 쥔 client가 남아 있어도 계속 가린다).
+    seen: set[str] = field(default_factory=set)
+    #: 같은 event loop의 주기 확인과 PATCH 직후 확인이 겹쳐 옛 스냅숏이 새 값을 덮지 않게 순서를 세운다.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 def _plain(value: Any) -> str | None:
@@ -100,7 +104,7 @@ def secret_values(settings: Settings) -> tuple[str, ...]:
     if not isinstance(settings, Settings):
         return ()
     state = _state(settings)
-    values = {value for value in state.env.values() if value}
+    values = {value for value in state.env.values() if value} | state.seen
     values.update(value for value in (_plain(getattr(settings, key.name)) for key in PROVIDER_KEYS) if value)
     return tuple(sorted(values))
 
@@ -109,6 +113,7 @@ def apply_overrides(settings: Settings, overrides: Mapping[str, str]) -> set[str
     """DB 값(없으면 env 값)을 `settings`의 provider 키 필드에 제자리 적용하고 실효 값이 바뀐 키 이름을 돌려준다."""
     state = _state(settings)
     state.overrides = {name: value for name, value in overrides.items() if name in PROVIDER_KEY_NAMES and value}
+    state.seen.update(state.overrides.values())
     changed: set[str] = set()
     for key in PROVIDER_KEYS:
         value = state.overrides.get(key.name) or state.env[key.name]
@@ -134,10 +139,12 @@ async def refresh(
     state = _state(settings)
     if not force and state.checked_at is not None and time.monotonic() - state.checked_at < REFRESH_TTL_SECONDS:
         return set()
-    async with session_factory() as session:
-        overrides = await load_overrides(session)
-    state.checked_at = time.monotonic()
-    return apply_overrides(settings, overrides)
+    # 읽기와 적용을 한 단위로 묶는다: 먼저 시작한 읽기(커밋 전 스냅숏)가 나중 읽기의 결과를 덮지 못한다.
+    async with state.lock:
+        async with session_factory() as session:
+            overrides = await load_overrides(session)
+        state.checked_at = time.monotonic()
+        return apply_overrides(settings, overrides)
 
 
 async def _refresh_from_database(settings: Settings) -> set[str]:
@@ -280,11 +287,15 @@ AUTH_EVENT_PAGE_MAX = 200
 
 async def record_auth_event(
     session: AsyncSession, *, event_type: str, outcome: str, username: str | None, reason: str | None,
-    client: str | None,
+    client: str | None, retention_days: int | None = None,
 ) -> AdminAuthEvent:
-    event = AdminAuthEvent(at=now_utc(), event_type=event_type, outcome=outcome, username=username or None,
+    at = now_utc()
+    event = AdminAuthEvent(at=at, event_type=event_type, outcome=outcome, username=username or None,
                            reason=reason or None, client=client or None)
     session.add(event)
+    if retention_days:
+        # 보존 기간이 지난 기록은 쓰는 김에 지운다(`ix_admin_auth_events_at`). 별도 job 없이도 표가 끝없이 자라지 않는다.
+        await session.execute(delete(AdminAuthEvent).where(AdminAuthEvent.at < at - timedelta(days=retention_days)))
     await session.commit()
     return event
 

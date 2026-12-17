@@ -27,7 +27,8 @@ export async function proxyAdminApi(request: NextRequest, path: string, init: { 
       headers: {
         accept: "application/json, application/problem+json",
         "x-transport-admin-token": token,
-        "x-transport-admin-actor": actor,
+        // 한글 등 Latin-1 밖 이름도 HTTP 헤더에 실을 수 있게 퍼센트 인코딩한다(API가 표시용으로 되돌린다).
+        "x-transport-admin-actor": encodeURIComponent(actor),
         [ADMIN_ROLES_HEADER]: adminRolesHeaderValue(),
         ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
       },

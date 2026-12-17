@@ -19,7 +19,7 @@ import logging
 import secrets
 import traceback
 from collections import OrderedDict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from contextlib import suppress
 from dataclasses import dataclass
@@ -358,6 +358,8 @@ ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin", ops_live.OPS_PREFIX)
 ADMIN_NOT_FOUND_DETAIL = "사용할 수 없는 관리자 경로입니다."
 ADMIN_FORBIDDEN_DETAIL = "이 작업을 할 수 있는 관리 역할이 없습니다."
 MAX_TRANSPORT_STATISTICS_CACHE_ENTRIES = 128
+#: 관리자 설정의 키 교체로 다시 만든 서비스의 옛 인스턴스를 닫기 전 기다리는 시간(진행 중 요청 몫).
+RETIRED_SERVICE_GRACE_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -496,11 +498,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _install_exception_log_redaction(resolved_settings)
         ops_console.remember_secrets(runtime_settings.secret_values(resolved_settings))
         if had_public_key != bool(resolved_settings.data_go_kr_service_key) and hasattr(app.state, "holiday_service"):
-            # 진행 중인 요청은 옛 서비스로 끝낸다(옛 비행편 조회 task를 취소하지 않는다).
+            # 진행 중인 요청은 옛 서비스로 끝낸다. 옛 비행편 서비스는 유예 뒤 닫는다.
+            retire_later(app, app.state.flight_status_service.aclose)
             app.state.collection_service = CollectionService(resolved_settings)
             app.state.flight_status_service = FlightStatusService(resolved_settings)
             app.state.holiday_service = HolidayService(resolved_settings)
+        if changed & {"kex_ex_api_key", "data_go_kr_service_key"} and hasattr(app.state, "transport_collection_service"):
+            # 고속도로·유가 provider는 생성 때 키를 잡는다 — 새 키로 다시 만들고 옛 것은 유예 뒤 닫는다.
+            retire_later(app, app.state.transport_collection_service.close)
+            app.state.transport_collection_service = TransportCollectionService(resolved_settings)
         logger.info("provider_keys_applied changed=%s", ",".join(sorted(changed)))
+
+    def retire_later(app: FastAPI, close: Callable[[], Awaitable[Any]]) -> None:
+        """키 교체로 물러난 서비스를 진행 중 요청이 끝날 시간(`RETIRED_SERVICE_GRACE_SECONDS`) 뒤 닫는다."""
+        async def close_after_grace() -> None:
+            await asyncio.sleep(RETIRED_SERVICE_GRACE_SECONDS)
+            with suppress(Exception):
+                await close()
+
+        if not hasattr(app.state, "retired_services"):
+            app.state.retired_services = {}
+        retired = app.state.retired_services
+        task = asyncio.create_task(close_after_grace())
+        retired[task] = close
+        task.add_done_callback(lambda done: retired.pop(done, None))
 
     async def refresh_provider_keys_safely(app: FastAPI, *, force: bool) -> None:
         try:
@@ -627,6 +648,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.provider_key_task.cancel()
             with suppress(asyncio.CancelledError):
                 await app.state.provider_key_task
+            # 유예 중인 옛 서비스는 기다리지 않고 바로 닫는다.
+            for task, close in list(getattr(app.state, "retired_services", {}).items()):
+                task.cancel()
+                with suppress(Exception):
+                    await close()
             if startup_warmup_task is not None:
                 startup_warmup_task.cancel()
                 with suppress(asyncio.CancelledError):
