@@ -169,6 +169,18 @@ def configured_secrets(settings: Any) -> tuple[str, ...]:
     return tuple(sorted(values, key=len, reverse=True))
 
 
+def remember_secrets(values: Iterable[str | None]) -> None:
+    """기동 뒤 생긴 비밀(관리자 설정의 provider 키 DB 값)을 가림 목록에 더한다. 이미 있던 값은 빼지 않는다."""
+    global _secret_values
+    added: set[str] = set()
+    for value in values:
+        value = (value or "").strip()
+        if len(value) >= _MIN_SECRET_CHARS:
+            added |= _secret_variants(value)
+    if added - set(_secret_values):
+        _secret_values = tuple(sorted(set(_secret_values) | added, key=len, reverse=True))
+
+
 def scrub(value: str) -> str:
     """설정된 원천 키(인코딩 형태 포함)·DB 비밀번호·SQLAlchemy bind 값을 지운다(common 가림 뒤 한 번 더)."""
     for secret in _secret_values:

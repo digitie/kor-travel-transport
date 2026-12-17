@@ -139,6 +139,53 @@
         "title": "AddressRefreshSummary",
         "type": "object"
       },
+      "AdminSettingsResponse": {
+        "properties": {
+          "provider_keys": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderKeySetting"
+            },
+            "title": "Provider Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_keys"
+        ],
+        "title": "AdminSettingsResponse",
+        "type": "object"
+      },
+      "AdminSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "`provider_keys`의 빈 값은 '유지'다. `clear_provider_keys`는 DB 값을 지워 env로 되돌린다.",
+        "properties": {
+          "clear_provider_keys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Clear Provider Keys",
+            "type": "array"
+          },
+          "provider_keys": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Provider Keys",
+            "type": "object"
+          }
+        },
+        "title": "AdminSettingsUpdate",
+        "type": "object"
+      },
       "AirportExportResponse": {
         "properties": {
           "generated_at": {
@@ -412,6 +459,171 @@
           "fallback_after_seconds"
         ],
         "title": "AnalyticsRefreshStatus",
+        "type": "object"
+      },
+      "AuthEventCreate": {
+        "additionalProperties": false,
+        "description": "관리 BFF(서버 쪽 login/logout route)만 관리자 토큰으로 보낸다. 시각은 API가 정한다.",
+        "properties": {
+          "client": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "failure"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9_.:-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "type": {
+            "enum": [
+              "login",
+              "logout"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "type",
+          "outcome"
+        ],
+        "title": "AuthEventCreate",
+        "type": "object"
+      },
+      "AuthEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuthEventRecord"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_before_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음(더 오래된) 쪽을 읽을 `before_id`. 더 없으면 null.",
+            "title": "Next Before Id"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AuthEventPage",
+        "type": "object"
+      },
+      "AuthEventRecord": {
+        "properties": {
+          "at": {
+            "description": "기록 시각(UTC)",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "failure"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "type": {
+            "enum": [
+              "login",
+              "logout"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "type",
+          "outcome"
+        ],
+        "title": "AuthEventRecord",
         "type": "object"
       },
       "BackupFile": {
@@ -14257,6 +14469,70 @@
         "title": "ProviderCollectionStatus",
         "type": "object"
       },
+      "ProviderKeySetting": {
+        "properties": {
+          "env_var": {
+            "description": "DB 값이 없을 때 쓰는 env 이름",
+            "title": "Env Var",
+            "type": "string"
+          },
+          "key": {
+            "description": "설정 키(허용 목록). PATCH 본문의 키와 같다.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "description": "실효 값의 출처. db가 env보다 우선한다.",
+            "enum": [
+              "db",
+              "env",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SecretStatus"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "DB 값을 마지막으로 바꾼 시각(UTC). env·none이면 null.",
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "env_var",
+          "source",
+          "status"
+        ],
+        "title": "ProviderKeySetting",
+        "type": "object"
+      },
       "ProviderStatusResponse": {
         "properties": {
           "airport_analytics_cache": {
@@ -16585,6 +16861,31 @@
         "title": "RestAreaHours",
         "type": "object"
       },
+      "SecretStatus": {
+        "description": "비밀 값 상태. 원문은 내지 않는다 — `hint`는 끝 4자(12자 미만이면 `***`), 값이 없으면 null.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "SecretStatus",
+        "type": "object"
+      },
       "ServiceExportMeta": {
         "properties": {
           "generated_at": {
@@ -17870,6 +18171,143 @@
         "summary": "Health"
       }
     },
+    "/v1/admin/auth-events": {
+      "get": {
+        "operationId": "list_admin_auth_events_v1_admin_auth_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이 id보다 오래된 기록부터(최신순 다음 쪽)",
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이 id보다 오래된 기록부터(최신순 다음 쪽)",
+              "title": "Before Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthEventPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "List Admin Auth Events"
+      },
+      "post": {
+        "operationId": "create_admin_auth_event_v1_admin_auth_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthEventCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthEventRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Create Admin Auth Event"
+      }
+    },
     "/v1/admin/backups": {
       "get": {
         "operationId": "admin_backups_v1_admin_backups_get",
@@ -18203,6 +18641,100 @@
           }
         },
         "summary": "Admin Collector Status"
+      }
+    },
+    "/v1/admin/settings": {
+      "get": {
+        "operationId": "get_admin_settings_v1_admin_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Get Admin Settings"
+      },
+      "patch": {
+        "operationId": "update_admin_settings_v1_admin_settings_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Update Admin Settings"
       }
     },
     "/v1/airports": {
