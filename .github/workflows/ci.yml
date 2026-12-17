@@ -16,6 +16,11 @@ on:
         required: true
         type: string
 
+# 같은 PR의 이전 실행은 새 push가 오면 취소한다(계정 공용 runner 대기열 절약). main push·수동 실행은 취소하지 않는다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   common-policy:
     permissions:
