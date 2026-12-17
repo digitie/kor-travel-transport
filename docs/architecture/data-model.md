@@ -132,6 +132,15 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 - `rest_area_food_menus`: 0502 휴게소 푸드메뉴. `(source, std_rest_code, seq)` 고유. 가격·대표/프리미엄/추천·계절·메뉴 수정일.
 - 둘 다 `last_seen_at` = 수집 시각이고, export는 마지막 성공 수집 시각 이후 본 행만 낸다.
 
+### 관리자 설정·로그인 기록 (`0069_admin_settings`, 2026-12-17)
+
+- `runtime_settings`: 키-값(`key` PK, `value`, `updated_at`, `updated_by`). 지금은 provider 키 허용 목록
+  (`app/services/runtime_settings.py`의 `PROVIDER_KEYS`)만 쓴다. 값이 있으면 같은 이름의 env보다 우선하고, 행을 지우면 env로
+  돌아간다. 값은 평문이라 DB 백업에도 들어간다(env 파일과 같은 취급).
+- `runtime_setting_audits`: 설정 변경 감사(`at`, `actor`, `action`, `payload`). 비밀 값은 `***`로만 남긴다.
+- `admin_auth_events`: 관리 BFF가 남기는 로그인·로그아웃(`event_type` login/logout, `outcome` success/failure, 시도한
+  `username`, `reason`, `client`). 최신순 조회는 PK 역순이다. 보존 삭제는 아직 없다.
+
 ### 쓰기만 하는 인덱스·FK·중복 열 정리 (`0059_transport_write_diet`, 2026-12-11)
 
 운영 `pg_stat_statements`·`pg_stat_user_indexes` 근거로, 행을 쓸 때마다 비용만 내고 읽는 곳이 없던 것을 지우고 대상별 영수증 조회

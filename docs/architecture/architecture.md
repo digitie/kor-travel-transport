@@ -338,6 +338,30 @@ legacy 병렬 요청 경로:
   혼동하지 않는다.
 - 이 방식은 LAN IP와 `https://pr.digitie.mywire.org/` 외부 도메인을 같은 빌드로 처리하고, 외부 HTTPS 페이지가 HTTP API 포트를 직접 호출하는 문제를 피하기 위한 기본값이다.
 
+## 관리자 설정(provider 키·로그인 기록)
+
+소유자 결정(2026-12-17)에 따라 관리 화면에 설정 영역을 둔다. 공용 UI는 `@kor-travel/ui` `./settings`(common 1.5.0),
+공용 Python 계약은 `kortravelcommon.settings`(common 1.7.0, 미배포)이며 그 전까지 같은 모양을 이 저장소에 둔다.
+
+- API(모두 `/v1/admin/*` — 관리자 토큰 미들웨어가 먼저 닫는다. 토큰 미설정·32바이트 미만·불일치면 404):
+  - `GET /v1/admin/settings` → `{provider_keys: [{key, label, env_var, source: db|env|none, status: {configured, hint},
+    updated_at, updated_by}]}`. 원문은 내지 않는다(`hint`는 끝 4자, 12자 미만이면 `***`, 값이 없으면 null).
+  - `PATCH /v1/admin/settings` ← `{provider_keys: {key: value}, clear_provider_keys: [key]}`. 허용 목록 밖 키·형식 오류는
+    아무것도 쓰지 않고 422. 빈 값은 유지, clear는 DB 값을 지워 env로 되돌린다. `runtime_setting_audits`에 `***`로 감사한다.
+    행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
+  - `GET /v1/admin/auth-events?limit=&before_id=` → `{items: [{id, at, type, outcome, username?, reason?, client?}],
+    next_before_id}`(최신순). `POST /v1/admin/auth-events`는 관리 BFF의 login/logout route만 부른다(시각은 API가 정한다).
+- 실효 provider 키 = DB 값이 있으면 그 값, 없으면 env. 허용 목록은 `DATA_GO_KR_SERVICE_KEY`, `KEX_EX_API_KEY`,
+  `KRIC_SERVICE_KEY`, `VWORLD_API_KEY`, `KAKAO_REST_API_KEY`, `OPENAI_API_KEY`다(`app/services/runtime_settings.py`).
+  모든 소비자가 `Settings` 필드를 호출 때 읽으므로 그 객체의 필드를 제자리에서 바꿔 적용한다.
+  - API: 기동 때(서비스 생성 전), 30초마다, PATCH 직후 즉시. 공공데이터 키가 없다가 생기면(또는 반대) sample/실제 client를
+    생성 때 고르는 서비스(주차 수집·비행편·공휴일)만 다시 만든다. 가림 목록(예외 로그·운영 콘솔)에 새 값을 더한다.
+  - Dagster: op 시작 때 `_settings()`가 읽는다(같은 프로세스 30초 캐시, PostgreSQL만, 5초 상한). 주소 갱신 sensor·추천 메뉴
+    schedule의 실행 판정도 같은 값을 본다. 다만 추천 메뉴 schedule 등록 자체는 코드 서버 기동 때 env 키 기준이다.
+  - 읽기 실패는 마지막 값(처음이면 env)을 유지한다.
+- 관리 BFF `app/api/auth/login`·`logout`이 결과를 기록한다(`lib/admin-auth-events.ts`, 2초 상한). 기록 실패는 경고 로그만
+  남기고 로그인·로그아웃 결과를 바꾸지 않는다. 비밀번호는 보내지 않는다.
+
 ## 운영상 주의할 점
 
 - PostgreSQL 런타임 데이터는 공용 PostgreSQL(`127.0.0.1:11000`)의 `kor_travel_transport`에 있다. 쉬는
