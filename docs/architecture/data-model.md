@@ -132,6 +132,14 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 - `rest_area_food_menus`: 0502 휴게소 푸드메뉴. `(source, std_rest_code, seq)` 고유. 가격·대표/프리미엄/추천·계절·메뉴 수정일.
 - 둘 다 `last_seen_at` = 수집 시각이고, export는 마지막 성공 수집 시각 이후 본 행만 낸다.
 
+### 운영 콘솔 동작 저장소 운영자 확정 (`0070_ops_console_store_parity`, 2026-12-18)
+
+- Common Python 1.7.0의 `ActionStore`는 `ops_console.ops_action.resolution_actor`·`resolution_reason`을 읽는다. 그래서 앱을 올리기
+  전에 py-v1.7.0(`ddee2322`)의 `store_patch_sql`을 얼린 문장으로 실행한다(0067과 같은 방식). 바뀌는 내용은 운영자 확정 열 두 개,
+  `resolved_by` 허용값 `operator` 추가, 운영자 확정 일관성 검사, 대상별 감사 이력 색인 `ops_action_target_idx`, 감사 보호 함수 교체다.
+- downgrade는 먼저 0067의 감사 보호 함수로 되돌린 다음, 열·검사·색인을 지운다. 이미 남은 운영자 확정 행이 있어도 막히지 않도록
+  `resolved_by` 검사는 `NOT VALID`로 다시 단다.
+
 ### 관리자 설정·로그인 기록 (`0069_admin_settings`, 2026-12-17)
 
 - `runtime_settings`: 키-값(`key` PK, `value`, `updated_at`, `updated_by`). 지금은 provider 키 허용 목록
