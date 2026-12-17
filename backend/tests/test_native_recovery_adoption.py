@@ -1,6 +1,6 @@
 """Common native 복구 센서는 운영 origin ID를 준 경우에만 STOPPED로 등록하고 다른 정의를 바꾸지 않는다."""
-import importlib
 import logging
+import os
 from unittest.mock import Mock
 
 import pytest
@@ -58,7 +58,7 @@ def test_scope_matches_job_tags_and_workspace():
 
     from app.dagster.definitions import definitions
 
-    jobs = definitions.get_repository_def().get_all_jobs()
+    jobs = list(definitions.jobs)
     assert jobs
     for job in jobs:
         tags = job.tags
@@ -71,32 +71,32 @@ def test_scope_matches_job_tags_and_workspace():
 
 @pytest.mark.parametrize("value", [None, "private-invalid-origin", _VALID])
 def test_optional_registration_preserves_existing_definitions(value, monkeypatch):
-    from app.dagster import definitions as module
+    """module reload 없이 합치기만 본다(reload는 다른 시험의 Dagster instance 상태를 깨뜨린다)."""
+    from app.dagster.definitions import definitions as base
 
-    def snapshot():
-        repo = module.definitions.get_repository_def()
-        return {
-            "jobs": {job.name: (dict(job.tags), job.executor_def.name) for job in repo.get_all_jobs()},
-            "schedules": {s.name: (s.cron_schedule, s.default_status) for s in repo.schedule_defs},
-            "sensors": {s.name: s.default_status for s in repo.sensor_defs},
-        }
+    def names(items):
+        return {item.name for item in items}
 
-    monkeypatch.delenv(_ENV, raising=False)
-    baseline = snapshot()
     if value is None:
         monkeypatch.delenv(_ENV, raising=False)
     else:
         monkeypatch.setenv(_ENV, value)
-    try:
-        importlib.reload(module)
-        after = snapshot()
-    finally:
-        monkeypatch.delenv(_ENV, raising=False)
-        importlib.reload(module)
-    added = set(after["sensors"]) - set(baseline["sensors"])
-    assert added == ({"transport_native_incarnation_recovery"} if value == _VALID else set())
-    assert {k: v for k, v in after["sensors"].items() if k not in added} == baseline["sensors"]
-    assert after["jobs"] == baseline["jobs"]
-    assert after["schedules"] == baseline["schedules"]
-    if added:
-        assert after["sensors"]["transport_native_incarnation_recovery"] is DefaultSensorStatus.STOPPED
+    merged = native_recovery.with_native_recovery(base)
+    added = names(merged.sensors) - names(base.sensors)
+    if value == _VALID:
+        assert added == {"transport_native_incarnation_recovery"}
+        [sensor] = [s for s in merged.sensors if s.name in added]
+        assert sensor.default_status is DefaultSensorStatus.STOPPED
+    else:
+        assert merged is base
+    assert names(base.sensors) <= names(merged.sensors)
+    assert names(merged.jobs) == names(base.jobs)
+    assert {s.name: s.cron_schedule for s in merged.schedules} == {s.name: s.cron_schedule for s in base.schedules}
+
+
+def test_module_definitions_without_env_have_no_native_sensor():
+    if os.environ.get(_ENV, "").strip():
+        pytest.skip("운영 origin env가 설정된 셸")
+    from app.dagster.definitions import definitions
+
+    assert "transport_native_incarnation_recovery" not in {s.name for s in definitions.sensors}

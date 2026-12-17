@@ -22,7 +22,7 @@ import logging
 import os
 import re
 
-from dagster import SensorDefinition
+from dagster import Definitions, SensorDefinition
 from kortravelcommon.dagster_recovery import native_incarnation_recovery_sensor
 
 PROJECT = "transport"
@@ -50,3 +50,9 @@ def native_recovery_sensors() -> list[SensorDefinition]:
             repository_origin_id=origin_id,
         )
     ]
+
+
+def with_native_recovery(definitions: Definitions) -> Definitions:
+    """센서가 등록될 때만 합친 새 정의, 아니면 받은 정의 그대로."""
+    sensors = native_recovery_sensors()
+    return Definitions.merge(definitions, Definitions(sensors=sensors)) if sensors else definitions

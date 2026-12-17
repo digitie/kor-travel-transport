@@ -34,7 +34,7 @@ from kortravelcommon.ops.context import bind_call_context
 from kortravelcommon.scheduling import staggered_cron
 
 from app.dagster import recovery
-from app.dagster.native_recovery import native_recovery_sensors
+from app.dagster.native_recovery import with_native_recovery
 from app.dagster.recovery import (
     AIRPORT_TRIGGER, OWNER, OWNER_LEASE, RECOVERY_BUDGET_SECONDS, CollectionLeaseLost, FuelFreshnessAlerts,
     FuelFreshnessReport, ScanPosition, collection_owner, ensure_collection_owner_active, format_stall_alert,
@@ -2248,5 +2248,4 @@ definitions = Definitions(
 
 # 옛 컨테이너에 남은 native STARTED run 정산(opt-in, 기본 STOPPED) — `app.dagster.native_recovery`.
 # 정의 본문과 떨어진 끝에서 합쳐 다른 변경과 겹치지 않게 한다.
-if _native_recovery_sensors := native_recovery_sensors():
-    definitions = Definitions.merge(definitions, Definitions(sensors=_native_recovery_sensors))
+definitions = with_native_recovery(definitions)
