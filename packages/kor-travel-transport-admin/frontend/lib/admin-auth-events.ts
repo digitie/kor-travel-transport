@@ -13,7 +13,7 @@ export type AdminAuthEvent = {
 const RECORD_TIMEOUT_MS = 2_000;
 
 function printable(value: string | null | undefined, max: number) {
-  // eslint-disable-next-line no-control-regex -- 제어 문자를 지워 API 검증(출력 가능 문자)에 맞춘다.
+  // 제어 문자를 지워 API 검증(출력 가능 문자)에 맞춘다.
   const text = (value ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max);
   return text || null;
 }
