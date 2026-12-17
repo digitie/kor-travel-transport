@@ -908,7 +908,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/admin/backups/restore", "post"): (400, 404, 409, 503),
             ("/v1/admin/me", "get"): (404,),
             ("/v1/admin/settings", "get"): (404,),
-            ("/v1/admin/settings", "patch"): (404,),
+            ("/v1/admin/settings", "patch"): (404, 503),
             ("/v1/admin/auth-events", "get"): (404,),
             ("/v1/admin/auth-events", "post"): (404,),
             # 장소 지도는 혼잡(입장 거절)을 429, 25초 시한 초과를 504로 알린다(둘 다 Retry-After).

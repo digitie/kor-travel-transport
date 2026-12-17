@@ -14,14 +14,14 @@ const keys = [
 ];
 const events = { items: [{ id: "2", at: "2026-12-17T01:00:00Z", type: "login", outcome: "failure", username: "admin", reason: "invalid_credentials", client: null }], next_before_id: null };
 
-function stubApi(roles: string[]) {
+function stubApi(roles: string[], writable = true) {
   const calls: { url: string; init?: RequestInit }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
     if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: roles.map(key => ({ key, label: key })) });
     if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
-    if (init?.method === "PATCH") return Response.json({ provider_keys: keys.map(item => item.key === "kex_ex_api_key" ? { ...item, source: "db", status: { configured: true, hint: "5678" } } : item) });
-    return Response.json({ provider_keys: keys });
+    if (init?.method === "PATCH") return Response.json({ writable: true, provider_keys: keys.map(item => item.key === "kex_ex_api_key" ? { ...item, source: "db", status: { configured: true, hint: "5678" } } : item) });
+    return Response.json({ writable, provider_keys: keys });
   }));
   return calls;
 }
@@ -77,7 +77,7 @@ test("권한 조회가 403이면 역할 설정 안내와 다시 시도를 보인
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.startsWith("/api/admin/me")) return new Response("{}", { status: 403 });
     if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
-    return Response.json({ provider_keys: keys });
+    return Response.json({ writable: true, provider_keys: keys });
   }));
   const container = await mount();
   await waitFor(() => expect(container.textContent).toContain("TRANSPORT_ADMIN_SESSION_ROLES"));
@@ -92,7 +92,7 @@ test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 �
     if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: [{ key: "viewer", label: "조회자" }] });
     if (url.includes("before_id=5")) return Response.json({ items: [row("4", "2026-12-16T01:00:00Z")], next_before_id: null });
     if (url.startsWith("/api/admin/auth-events")) return Response.json({ items: [row("5", "2026-12-17T01:00:00Z")], next_before_id: 5 });
-    return Response.json({ provider_keys: keys });
+    return Response.json({ writable: true, provider_keys: keys });
   }));
   const container = await mount();
   await waitFor(() => expect(container.querySelectorAll('[data-slot="auth-event-row"]')).toHaveLength(1));
@@ -101,4 +101,14 @@ test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 �
   await waitFor(() => expect(container.querySelectorAll('[data-slot="auth-event-row"]')).toHaveLength(2));
   expect(urls).toContain("/api/admin/auth-events?limit=50&before_id=5");
   expect([...container.querySelectorAll("button")].some(button => button.textContent === "이전 기록 더 보기")).toBe(false);
+});
+
+test("저장이 꺼져 있으면(공용 암호화 전) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
+  stubApi(["viewer", "operator", "admin"], false);
+  const container = await mount();
+  await waitFor(() => expect(container.textContent).toContain("제공기관 키 변경은 암호화 업데이트 뒤에 열립니다."));
+  const forms = [...container.querySelectorAll('[data-slot="secret-settings-form"]')];
+  expect(forms).toHaveLength(1);
+  expect(forms[0].getAttribute("data-readonly")).toBe("true");
+  expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
 });

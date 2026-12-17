@@ -2284,6 +2284,9 @@ class ProviderKeySetting(BaseModel):
 
 class AdminSettingsResponse(BaseModel):
     provider_keys: list[ProviderKeySetting]
+    writable: bool = Field(description=(
+        "DB에 키를 저장할 수 있는가. 공용 암호화(`kortravelcommon.secrets`) 적용 전에는 false이고 PATCH 저장은 503 "
+        "`SECRET_KEY_MISSING`이다."))
 
 
 class AdminSettingsUpdate(BaseModel):

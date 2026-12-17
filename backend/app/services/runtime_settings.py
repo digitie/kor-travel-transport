@@ -19,6 +19,7 @@ import asyncio
 import logging
 import re
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -76,8 +77,10 @@ class _State:
     overrides: dict[str, str] = field(default_factory=dict)
     #: 이 프로세스에서 한 번이라도 적용한 값(교체된 옛 키를 쥔 client가 남아 있어도 계속 가린다).
     seen: set[str] = field(default_factory=set)
-    #: 같은 event loop의 주기 확인과 PATCH 직후 확인이 겹쳐 옛 스냅숏이 새 값을 덮지 않게 순서를 세운다.
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    #: 같은 event loop의 주기 확인과 PATCH 직후 확인이 겹쳐 옛 스냅숏이 새 값을 덮지 않게 순서를 세운다. lock은 loop마다
+    #: 따로 둔다 — Dagster 동기 경로는 호출마다 `asyncio.run`으로 새 loop를 만든다(다른 loop에 묶인 lock 오류 방지).
+    locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = field(
+        default_factory=weakref.WeakKeyDictionary)
 
 
 def _plain(value: Any) -> str | None:
@@ -140,7 +143,11 @@ async def refresh(
     if not force and state.checked_at is not None and time.monotonic() - state.checked_at < REFRESH_TTL_SECONDS:
         return set()
     # 읽기와 적용을 한 단위로 묶는다: 먼저 시작한 읽기(커밋 전 스냅숏)가 나중 읽기의 결과를 덮지 못한다.
-    async with state.lock:
+    loop = asyncio.get_running_loop()
+    lock = state.locks.get(loop)
+    if lock is None:
+        lock = state.locks[loop] = asyncio.Lock()
+    async with lock:
         async with session_factory() as session:
             overrides = await load_overrides(session)
         state.checked_at = time.monotonic()
@@ -249,10 +256,26 @@ def normalize_update(values: Mapping[str, str | None], clear: Iterable[str]) -> 
     return writes, clear_keys
 
 
+class SecretWritesDisabled(RuntimeError):
+    """provider 키 DB 저장이 꺼져 있다 — 공용 암호화(`kortravelcommon.secrets`) 적용 전이다."""
+
+
+#: provider 키 DB 저장(소유자 결정 2026-12-18). 평문이 DB에 남지 않도록 공용 암호화(transport #422)가 들어올 때까지 끈다
+#: (PATCH 저장은 503 `SECRET_KEY_MISSING`). 실효 키는 env다 — DB 조회 경로는 남지만 표가 비어 있다. 저장 열은
+#: `runtime_settings.value`다.
+SECRET_WRITES_ENABLED = False
+
+
 async def update_provider_keys(
     session: AsyncSession, *, writes: Mapping[str, str], clear: Iterable[str], actor: str | None,
 ) -> None:
-    """검증된 저장·지우기를 한 transaction으로 쓰고 마스킹한 감사 한 줄을 남긴다(commit은 여기서 한다)."""
+    """검증된 저장·지우기를 한 transaction으로 쓰고 마스킹한 감사 한 줄을 남긴다(commit은 여기서 한다).
+
+    값 저장은 `SECRET_WRITES_ENABLED`가 켜질 때까지 `SecretWritesDisabled`로 거절한다(아무것도 쓰지 않는다). 지우기는
+    env로 되돌리는 길이라 받는다.
+    """
+    if writes and not SECRET_WRITES_ENABLED:
+        raise SecretWritesDisabled("제공기관 키 저장은 공용 암호화 적용 뒤에 열립니다.")
     clear_keys = sorted(clear)
     at = now_utc()
     if writes:

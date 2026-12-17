@@ -155,6 +155,9 @@ def configured_secrets(settings: Any) -> tuple[str, ...]:
     )
     raw = {str(getattr(settings, name, None) or "").strip() for name in names}
     raw.add(str(getattr(settings, "kt_ops_telegram_bot_token", None) or "").strip())
+    openai_key = getattr(settings, "openai_api_key", None)
+    if openai_key is not None and hasattr(openai_key, "get_secret_value"):
+        raw.add(openai_key.get_secret_value().strip())
     raw.update(part.strip() for part in str(getattr(settings, "kt_ops_live_ticket_secret", None) or "").split(","))
     try:  # DB 비밀번호(예외 문장의 DSN)
         password = make_url(str(getattr(settings, "database_url", "") or "")).password

@@ -1710,8 +1710,8 @@ class ReferenceExportState(Base):
 class RuntimeSetting(Base):
     """관리자 설정 화면에서 바꾼 런타임 설정(키-값). 지금은 provider 키만 쓴다(`app.services.runtime_settings`).
 
-    값이 있으면 같은 이름의 env 설정보다 우선한다. 행이 없으면 env로 돌아간다. 값은 평문으로 저장되므로 DB 백업에도
-    들어간다(env 파일과 같은 취급).
+    값이 있으면 같은 이름의 env 설정보다 우선한다. 행이 없으면 env로 돌아간다. 공용 암호화(`kortravelcommon.secrets`)가
+    들어올 때까지 값 저장은 꺼져 있다(`SECRET_WRITES_ENABLED`) — 평문 키가 DB에 남지 않는다.
     """
 
     __tablename__ = "runtime_settings"

@@ -351,6 +351,8 @@ legacy 병렬 요청 경로:
     행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
   - `GET /v1/admin/auth-events?limit=&before_id=` → `{items: [{id, at, type, outcome, username?, reason?, client?}],
     next_before_id}`(최신순). `POST /v1/admin/auth-events`는 관리 BFF의 login/logout route만 부른다(시각은 API가 정한다).
+- DB 키 저장은 공용 암호화(`kortravelcommon.secrets`, transport #422) 전까지 꺼져 있다. PATCH 값 저장은 503 `SECRET_KEY_MISSING`이고
+  응답은 `writable=false`이며, 화면은 읽기 전용 상태와 안내를 보인다. 지금 실효 키는 env다.
 - 실효 provider 키 = DB 값이 있으면 그 값, 없으면 env. 허용 목록은 `DATA_GO_KR_SERVICE_KEY`, `KEX_EX_API_KEY`,
   `KRIC_SERVICE_KEY`, `VWORLD_API_KEY`, `KAKAO_REST_API_KEY`, `OPENAI_API_KEY`다(`app/services/runtime_settings.py`).
   모든 소비자가 `Settings` 필드를 호출 때 읽으므로 그 객체의 필드를 제자리에서 바꿔 적용한다.

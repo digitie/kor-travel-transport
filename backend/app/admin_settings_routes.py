@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import admin_roles, ops_live
 from app.core.config import Settings
+from app.core.problems import CodedHTTPException, ProblemCode
 from app.core.time_utils import serialize_utc
 from app.models import AdminAuthEvent
 from app.schemas import (
@@ -50,7 +51,7 @@ def build_admin_settings_router(
 
     async def settings_response(session: AsyncSession) -> AdminSettingsResponse:
         statuses = await runtime_settings.provider_key_statuses(session, settings)
-        return AdminSettingsResponse(provider_keys=[
+        return AdminSettingsResponse(writable=runtime_settings.SECRET_WRITES_ENABLED, provider_keys=[
             ProviderKeySetting(
                 key=item.key.name, label=item.key.label, env_var=item.key.env_var, source=item.source,
                 status=SecretStatus(configured=item.configured, hint=item.hint),
@@ -77,9 +78,13 @@ def build_admin_settings_router(
             writes, clear = runtime_settings.normalize_update(body.provider_keys, body.clear_provider_keys)
         except runtime_settings.InvalidSettingsUpdate as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        await runtime_settings.update_provider_keys(
-            session, writes=writes, clear=clear, actor=_actor(request),
-        )
+        try:
+            await runtime_settings.update_provider_keys(
+                session, writes=writes, clear=clear, actor=_actor(request),
+            )
+        except runtime_settings.SecretWritesDisabled as exc:
+            await session.rollback()
+            raise CodedHTTPException(status_code=503, detail=str(exc), code=ProblemCode.SECRET_KEY_MISSING) from None
         # 이 프로세스는 바로 적용한다. 다른 API 프로세스·Dagster는 다음 확인(최대 REFRESH_TTL_SECONDS)에 적용한다.
         await refresh_provider_keys()
         return await settings_response(session)

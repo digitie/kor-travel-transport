@@ -144,7 +144,8 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 
 - `runtime_settings`: 키-값(`key` PK, `value`, `updated_at`, `updated_by`). 지금은 provider 키 허용 목록
   (`app/services/runtime_settings.py`의 `PROVIDER_KEYS`)만 쓴다. 값이 있으면 같은 이름의 env보다 우선하고, 행을 지우면 env로
-  돌아간다. 값은 평문이라 DB 백업에도 들어간다(env 파일과 같은 취급).
+  돌아간다. 공용 암호화(`kortravelcommon.secrets`, transport #422) 전까지 값 저장은 꺼져 있다(503 `SECRET_KEY_MISSING`).
+  그래서 이 표는 비어 있고 평문 키가 남지 않는다.
 - `runtime_setting_audits`: 설정 변경 감사(`at`, `actor`, `action`, `payload`). 비밀 값은 `[REDACTED]`로만 남긴다.
 - `admin_auth_events`: 관리 BFF가 남기는 로그인·로그아웃(`event_type` login/logout, `outcome` success/failure, 시도한
   `username`, `reason`, `client`). 최신순 조회는 PK 역순이다. 기록할 때 `ADMIN_AUTH_EVENT_RETENTION_DAYS`(기본 365일)보다

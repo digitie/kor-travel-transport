@@ -1,7 +1,8 @@
 """관리자 설정: 런타임 설정(provider 키 덮어쓰기)·변경 감사·관리 화면 로그인 기록 표를 만든다.
 
 1. `runtime_settings` — 키-값. 값이 있으면 같은 이름의 env 설정보다 우선한다(`app.services.runtime_settings`).
-2. `runtime_setting_audits` — 설정 변경 감사. 비밀 값은 `***`로만 남긴다.
+   provider 키 저장은 공용 암호화(`kortravelcommon.secrets`) 전까지 꺼져 있어 이 표는 비어 있다(평문 저장 없음).
+2. `runtime_setting_audits` — 설정 변경 감사. 비밀 값은 `[REDACTED]`로만 남긴다.
 3. `admin_auth_events` — 관리 BFF가 남기는 로그인·로그아웃 기록(최신순 조회는 PK 역순, 보존 정리용 `at` 인덱스).
 
 새 표만 만든다(기존 표 잠금 없음). downgrade는 세 표를 지운다.

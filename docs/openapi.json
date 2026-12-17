@@ -194,10 +194,16 @@
             },
             "title": "Provider Keys",
             "type": "array"
+          },
+          "writable": {
+            "description": "DB에 키를 저장할 수 있는가. 공용 암호화(`kortravelcommon.secrets`) 적용 전에는 false이고 PATCH 저장은 503 `SECRET_KEY_MISSING`이다.",
+            "title": "Writable",
+            "type": "boolean"
           }
         },
         "required": [
-          "provider_keys"
+          "provider_keys",
+          "writable"
         ],
         "title": "AdminSettingsResponse",
         "type": "object"
@@ -19174,6 +19180,16 @@
             "description": "요청 검증 오류"
           },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {

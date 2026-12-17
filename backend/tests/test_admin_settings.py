@@ -160,7 +160,68 @@ def test_settings_routes_fail_closed(tmp_path: Path, token: str | None, headers:
         assert app_settings.kex_ex_api_key is None
 
 
-def test_patch_overrides_env_applies_immediately_and_audits_masked(tmp_path: Path) -> None:
+def _seed_overrides(client: TestClient, values: dict[str, str], actor: str = "ops-admin") -> None:
+    """DB 덮어쓰기 행을 시험에서 직접 만든다. 공개 쓰기 경로(PATCH)는 공용 암호화 전까지 막혀 있다 —
+    이 시험들은 조회·적용 경로(후속 공용 암호화 저장소가 같은 행을 채운다)를 검증한다."""
+    from app.core.time_utils import now_utc
+    from app.models import RuntimeSetting
+
+    async def seed() -> None:
+        async with client.app.state.session_factory() as session:
+            for key, value in values.items():
+                session.add(RuntimeSetting(key=key, value=value, updated_at=now_utc(), updated_by=actor))
+            await session.commit()
+
+    client.portal.call(seed)
+
+
+def _setting_rows(client: TestClient) -> list:
+    from app.models import RuntimeSetting
+
+    async def read() -> list:
+        async with client.app.state.session_factory() as session:
+            return list((await session.scalars(select(RuntimeSetting))).all())
+
+    return client.portal.call(read)
+
+
+def _audits(client: TestClient) -> list[RuntimeSettingAudit]:
+    async def read() -> list[RuntimeSettingAudit]:
+        async with client.app.state.session_factory() as session:
+            return list((await session.scalars(select(RuntimeSettingAudit).order_by(RuntimeSettingAudit.id))).all())
+
+    return client.portal.call(read)
+
+
+def test_key_writes_are_disabled_until_common_secrets(tmp_path: Path) -> None:
+    """공용 암호화(`kortravelcommon.secrets`) 전까지 provider 키 저장은 503 `SECRET_KEY_MISSING`이고 아무것도 쓰지 않는다."""
+    settings = _settings(tmp_path, data_go_kr_service_key=ENV_PUBLIC_KEY)
+    with TestClient(create_app(settings)) as client:
+        body = client.get("/v1/admin/settings", headers=HEADERS).json()
+        assert body["writable"] is False
+        response = client.patch("/v1/admin/settings", headers=HEADERS, json={
+            "provider_keys": {"kex_ex_api_key": DB_HIGHWAY_KEY, "data_go_kr_service_key": "db-public-key-5555"},
+        })
+        assert response.status_code == 503
+        assert response.json()["code"] == "SECRET_KEY_MISSING"
+        assert DB_HIGHWAY_KEY not in response.text and "db-public-key-5555" not in response.text
+        # 표·감사 어디에도 남지 않고 실효 키도 바뀌지 않는다.
+        assert _setting_rows(client) == []
+        assert _audits(client) == []
+        assert settings.kex_ex_api_key is None and settings.data_go_kr_service_key == ENV_PUBLIC_KEY
+
+        # 서비스 함수 수준에서도 막힌다(다른 호출자가 평문을 쓸 수 없다).
+        async def direct() -> None:
+            async with client.app.state.session_factory() as session:
+                await runtime_settings.update_provider_keys(
+                    session, writes={"kex_ex_api_key": DB_HIGHWAY_KEY}, clear=[], actor="pytest")
+
+        with pytest.raises(runtime_settings.SecretWritesDisabled):
+            client.portal.call(direct)
+        assert _setting_rows(client) == []
+
+
+def test_db_override_applies_immediately_and_clear_is_audited(tmp_path: Path) -> None:
     settings = _settings(tmp_path, data_go_kr_service_key=ENV_PUBLIC_KEY)
     with TestClient(create_app(settings)) as client:
         initial = _statuses(client.get("/v1/admin/settings", headers=HEADERS))
@@ -171,49 +232,36 @@ def test_patch_overrides_env_applies_immediately_and_audits_masked(tmp_path: Pat
         assert initial["kex_ex_api_key"]["status"] == {"configured": False, "hint": None}
         assert initial["kex_ex_api_key"]["env_var"] == "KEX_EX_API_KEY"
 
-        response = client.patch("/v1/admin/settings", headers=HEADERS, json={
-            "provider_keys": {"kex_ex_api_key": DB_HIGHWAY_KEY, "data_go_kr_service_key": "db-public-key-5555"},
-        })
+        _seed_overrides(client, {"kex_ex_api_key": DB_HIGHWAY_KEY, "data_go_kr_service_key": "db-public-key-5555"})
+        # 저장 없는 PATCH(빈 값 = 유지)도 즉시 다시 읽는다.
+        response = client.patch("/v1/admin/settings", headers=HEADERS, json={"provider_keys": {"kex_ex_api_key": ""}})
         updated = _statuses(response)
         assert DB_HIGHWAY_KEY not in response.text and "db-public-key-5555" not in response.text
         assert updated["kex_ex_api_key"]["source"] == "db"
         assert updated["kex_ex_api_key"]["status"] == {"configured": True, "hint": "9876"}
         assert updated["kex_ex_api_key"]["updated_by"] == "ops-admin"
         assert updated["kex_ex_api_key"]["updated_at"].endswith("Z")
-        assert updated["data_go_kr_service_key"]["source"] == "db"
         # 재시작 없이 같은 Settings 객체를 읽는 소비자가 새 값을 본다.
         assert settings.kex_ex_api_key == DB_HIGHWAY_KEY
         assert settings.data_go_kr_service_key == "db-public-key-5555"
 
-        # 빈 값은 유지, clear는 env로 되돌린다.
-        kept = _statuses(client.patch("/v1/admin/settings", headers=HEADERS, json={
-            "provider_keys": {"kex_ex_api_key": ""}, "clear_provider_keys": ["data_go_kr_service_key"],
-        }))
+        # clear는 env로 되돌린다.
+        kept = _statuses(client.patch("/v1/admin/settings", headers=HEADERS,
+                                      json={"clear_provider_keys": ["data_go_kr_service_key"]}))
         assert kept["kex_ex_api_key"]["source"] == "db"
-        assert settings.kex_ex_api_key == DB_HIGHWAY_KEY
         assert kept["data_go_kr_service_key"]["source"] == "env"
         assert kept["data_go_kr_service_key"]["updated_at"] is None
         assert settings.data_go_kr_service_key == ENV_PUBLIC_KEY
 
         # 허용 목록 밖의 키는 아무것도 쓰지 않고 422다.
         rejected = client.patch("/v1/admin/settings", headers=HEADERS, json={
-            "provider_keys": {"kex_ex_api_key": "another-key-0000", "transport_admin_write_token": "x" * 40},
+            "provider_keys": {"transport_admin_write_token": "x" * 40},
         })
         assert rejected.status_code == 422
-        assert settings.kex_ex_api_key == DB_HIGHWAY_KEY
 
-        async def audits() -> list[RuntimeSettingAudit]:
-            async with client.app.state.session_factory() as session:
-                return list((await session.scalars(select(RuntimeSettingAudit).order_by(RuntimeSettingAudit.id))).all())
-
-        rows = client.portal.call(audits)
-        assert [row.payload for row in rows] == [
-            {"provider_keys": {"data_go_kr_service_key": "[REDACTED]", "kex_ex_api_key": "[REDACTED]"}, "cleared": []},
-            {"provider_keys": {}, "cleared": ["data_go_kr_service_key"]},
-        ]
+        rows = _audits(client)
+        assert [row.payload for row in rows] == [{"provider_keys": {}, "cleared": ["data_go_kr_service_key"]}]
         assert all(row.actor == "ops-admin" for row in rows)
-        dumped = json.dumps([row.payload for row in rows])
-        assert DB_HIGHWAY_KEY not in dumped and "db-public-key-5555" not in dumped
 
 
 def test_db_value_is_loaded_at_startup_and_public_key_transition_rebuilds_clients(tmp_path: Path) -> None:
@@ -221,9 +269,8 @@ def test_db_value_is_loaded_at_startup_and_public_key_transition_rebuilds_client
     with TestClient(create_app(settings)) as client:
         assert client.app.state.collection_service.client_mode == "sample"
         before = client.app.state.holiday_service
-        response = client.patch("/v1/admin/settings", headers=HEADERS,
-                                json={"provider_keys": {"data_go_kr_service_key": "db-public-key-7777"}})
-        assert response.status_code == 200
+        _seed_overrides(client, {"data_go_kr_service_key": "db-public-key-7777"})
+        assert client.patch("/v1/admin/settings", headers=HEADERS, json={}).status_code == 200
         # 키가 없다가 생기면 sample/실제 client를 생성 때 고르는 서비스를 다시 만든다.
         assert client.app.state.holiday_service is not before
         assert isinstance(client.app.state.holiday_service.client, KasiHolidayClient)
@@ -283,8 +330,12 @@ def test_refresh_sync_reads_postgres_override(test_settings: Settings) -> None:
         try:
             await init_database(engine)
             async with factory() as session:
-                await runtime_settings.update_provider_keys(
-                    session, writes={"kric_service_key": "db-kric-key-4321"}, clear=[], actor="pytest")
+                from app.core.time_utils import now_utc
+                from app.models import RuntimeSetting
+
+                session.add(RuntimeSetting(key="kric_service_key", value="db-kric-key-4321", updated_at=now_utc(),
+                                           updated_by="pytest"))
+                await session.commit()
         finally:
             await engine.dispose()
 
@@ -308,9 +359,11 @@ def test_key_rotation_rebuilds_transport_service_and_decodes_actor(tmp_path: Pat
     with TestClient(create_app(settings)) as client:
         before = client.app.state.transport_collection_service
         headers = {**HEADERS, "x-transport-admin-actor": "%EA%B4%80%EB%A6%AC%EC%9E%90"}
-        updated = _statuses(client.patch("/v1/admin/settings", headers=headers,
-                                         json={"provider_keys": {"kex_ex_api_key": DB_HIGHWAY_KEY}}))
-        assert updated["kex_ex_api_key"]["updated_by"] == "관리자"
+        # 관리 BFF는 한글 행위자 이름을 퍼센트 인코딩해 싣는다.
+        assert client.get("/v1/admin/me", headers=headers).json()["actor"] == "관리자"
+        _seed_overrides(client, {"kex_ex_api_key": DB_HIGHWAY_KEY})
+        assert client.patch("/v1/admin/settings", headers=headers, json={}).status_code == 200
+        assert settings.kex_ex_api_key == DB_HIGHWAY_KEY
         # 고속도로·유가 provider는 생성 때 키를 잡으므로 새 키로 다시 만든다(옛 것은 유예 뒤 닫는다).
         assert client.app.state.transport_collection_service is not before
         assert [close.__self__ for close in client.app.state.retired_services.values()] == [before]
@@ -334,3 +387,13 @@ def test_auth_event_retention_prunes_old_rows(tmp_path: Path) -> None:
                            json={"type": "login", "outcome": "failure", "reason": "invalid_credentials"}).status_code == 201
         items = client.get("/v1/admin/auth-events", headers=HEADERS).json()["items"]
         assert [(item["type"], item["outcome"]) for item in items] == [("login", "failure"), ("logout", "success")]
+
+
+def test_settings_serialization_and_dagster_secret_forms_cover_db_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.dagster import definitions as dagster_definitions
+
+    settings = Settings(database_url="sqlite+aiosqlite://", scheduler_mode="dagster", openai_api_key="sk-openai-secret-123")
+    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-decrypted-kex-key-7777"})
+    assert "sk-openai-secret-123" not in repr(settings)
+    monkeypatch.setattr(dagster_definitions, "get_settings", lambda: settings)
+    assert "db-decrypted-kex-key-7777" in dagster_definitions._secret_forms()

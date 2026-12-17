@@ -17,6 +17,9 @@ type ProviderKeySetting = {
   updated_by: string | null;
 };
 type AuthEventPage = { items: AuthEventRow[]; next_before_id: number | null };
+/** `GET·PATCH /v1/admin/settings` 응답. `writable=false`면 DB 키 저장이 꺼져 있다(공용 암호화 적용 전). */
+type SettingsResponse = { provider_keys: ProviderKeySetting[]; writable: boolean };
+const WRITES_CLOSED_NOTICE = "제공기관 키 변경은 암호화 업데이트 뒤에 열립니다. 지금은 환경 변수 값을 씁니다.";
 type Identity = { roles: { key: string }[] };
 
 const SOURCE_LABEL = { db: "관리 화면에서 저장한 값", env: "환경 변수", none: "미설정" } as const;
@@ -160,12 +163,13 @@ function toFields(keys: readonly ProviderKeySetting[]) {
 
 /** 제공기관 키 상태(읽기 전용)와 변경(관리자). */
 function ProviderKeySections() {
-  const keysQuery = useOpsQuery(["admin-settings"],
-    signal => readJsonFrom<{ provider_keys: ProviderKeySetting[] }>("/api/admin/settings", signal));
+  const keysQuery = useOpsQuery(["admin-settings"], signal => readJsonFrom<SettingsResponse>("/api/admin/settings", signal));
   const identity = useOpsQuery(["admin-me"], signal => readJsonFrom<Identity>("/api/admin/me", signal));
   // 저장 응답은 같은 조회 결과 위에서만 쓴다. 다시 조회해 새 결과가 오면 서버 값이 이긴다.
-  const [saved, setSaved] = useState<{ base: unknown; keys: ProviderKeySetting[] } | null>(null);
-  const keys = (saved && saved.base === keysQuery.data ? saved.keys : null) ?? keysQuery.data?.provider_keys ?? null;
+  const [saved, setSaved] = useState<{ base: unknown; body: SettingsResponse } | null>(null);
+  const current = (saved && saved.base === keysQuery.data ? saved.body : null) ?? keysQuery.data ?? null;
+  const keys = current?.provider_keys ?? null;
+  const writable = current?.writable ?? false;
   const isAdmin = identity.data?.roles.some(role => role.key === "admin") ?? false;
 
   async function save(changed: Record<string, string>) {
@@ -174,8 +178,7 @@ function ProviderKeySections() {
       method: "PATCH", headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider_keys: changed }),
     });
-    const body = await readJson<{ provider_keys: ProviderKeySetting[] }>(response);
-    setSaved({ base, keys: body.provider_keys });
+    setSaved({ base, body: await readJson<SettingsResponse>(response) });
   }
 
   if (!keys) {
@@ -187,6 +190,14 @@ function ProviderKeySections() {
     );
   }
   const { fields, statusFields } = toFields(keys);
+  // 저장이 꺼져 있으면(공용 암호화 적용 전) 누구에게나 읽기 전용 상태와 안내만 보인다.
+  if (!writable) {
+    return (
+      <SecretSettingsForm title="제공기관 키 상태"
+        description="수집기와 API가 지금 쓰는 키의 설정 여부입니다."
+        fields={statusFields} canEdit={false} readOnlyNotice={WRITES_CLOSED_NOTICE} onSave={async () => undefined} />
+    );
+  }
   const notice = isAdmin || identity.loading ? "상태만 표시합니다. 원문은 표시하지 않습니다." : "관리자만 변경할 수 있습니다.";
   return (
     <>
