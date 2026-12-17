@@ -2265,7 +2265,8 @@ AdminPrintableText = Annotated[str, StringConstraints(strip_whitespace=True, pat
 
 
 class SecretStatus(BaseModel):
-    """비밀 값 상태. 원문은 내지 않는다 — `hint`는 끝 4자(12자 미만이면 `***`), 값이 없으면 null."""
+    """비밀 값 상태(`kortravelcommon.settings.SecretStatus`와 같은 모양). 원문은 내지 않는다 — `hint`는 끝 4자이고
+    값이 12자 미만이거나 없으면 null이다."""
 
     configured: bool
     hint: str | None = None
@@ -2294,7 +2295,9 @@ class AdminSettingsUpdate(BaseModel):
 
 
 class AuthEventRecord(BaseModel):
-    id: int
+    """`kortravelcommon.settings.AuthEventRecord`·UI `AuthEventRow`와 같은 모양(id는 문자열)."""
+
+    id: str
     at: datetime = Field(description="기록 시각(UTC)")
     type: Literal["login", "logout"]
     outcome: Literal["success", "failure"]
@@ -2319,8 +2322,15 @@ class AuthEventPage(BaseModel):
     next_before_id: int | None = Field(default=None, description="다음(더 오래된) 쪽을 읽을 `before_id`. 더 없으면 null.")
 
 
+class AdminRoleLabel(BaseModel):
+    """`@kor-travel/ui/admin-identity`의 `AdminIdentityRole`·`kortravelcommon.admin_roles.role_labels`와 같은 모양."""
+
+    key: Literal["viewer", "operator", "admin"]
+    label: str
+
+
 class AdminIdentity(BaseModel):
-    """관리 화면 하단 AdminIdentity 표시용. 역할은 위계 순서(viewer → operator → admin)다."""
+    """관리 화면 rail 하단 AdminIdentity 표시용. 역할은 위계 순서(viewer → operator → admin)다."""
 
     actor: str = Field(description="관리 BFF가 실은 세션 사용자(`x-transport-admin-actor`). 없으면 transport-admin.")
-    roles: list[Literal["viewer", "operator", "admin"]]
+    roles: list[AdminRoleLabel]

@@ -279,7 +279,7 @@ def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Calla
         request.state.actor = sub
         actor_var.set(sub)
         # 형식이 틀린 역할 헤더는 미들웨어가 먼저 403으로 닫는다. 여기서는 동작 없음(빈 역할)으로 둔다.
-        roles = admin_roles.parse_roles(request.headers.get(admin_roles.ROLES_HEADER),
+        roles = admin_roles.request_roles(request.headers.get(admin_roles.ROLES_HEADER),
                                         required=settings.transport_admin_roles_required)
         return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset())
 

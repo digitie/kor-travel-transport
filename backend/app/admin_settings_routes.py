@@ -32,7 +32,7 @@ from app.services import runtime_settings
 
 
 def _auth_event(event: AdminAuthEvent) -> AuthEventRecord:
-    return AuthEventRecord(id=event.id, at=serialize_utc(event.at), type=event.event_type, outcome=event.outcome,
+    return AuthEventRecord(id=str(event.id), at=serialize_utc(event.at), type=event.event_type, outcome=event.outcome,
                            username=event.username, reason=event.reason, client=event.client)
 
 
@@ -57,7 +57,7 @@ def build_admin_settings_router(
     async def get_admin_identity(request: Request) -> AdminIdentity:
         """토큰·역할 판정을 지난 요청의 행위자와 역할(관리 미들웨어가 `request.state.admin_roles`에 둔다)."""
         return AdminIdentity(actor=ops_live.actor_from(request),
-                             roles=admin_roles.ordered(getattr(request.state, "admin_roles", frozenset())))
+                             roles=admin_roles.role_labels(getattr(request.state, "admin_roles", frozenset())))
 
     @router.get("/admin/settings", response_model=AdminSettingsResponse)
     async def get_admin_settings(session: AsyncSession = Depends(get_db)) -> AdminSettingsResponse:

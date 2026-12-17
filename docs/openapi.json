@@ -140,7 +140,7 @@
         "type": "object"
       },
       "AdminIdentity": {
-        "description": "관리 화면 하단 AdminIdentity 표시용. 역할은 위계 순서(viewer → operator → admin)다.",
+        "description": "관리 화면 rail 하단 AdminIdentity 표시용. 역할은 위계 순서(viewer → operator → admin)다.",
         "properties": {
           "actor": {
             "description": "관리 BFF가 실은 세션 사용자(`x-transport-admin-actor`). 없으면 transport-admin.",
@@ -149,12 +149,7 @@
           },
           "roles": {
             "items": {
-              "enum": [
-                "viewer",
-                "operator",
-                "admin"
-              ],
-              "type": "string"
+              "$ref": "#/components/schemas/AdminRoleLabel"
             },
             "title": "Roles",
             "type": "array"
@@ -165,6 +160,30 @@
           "roles"
         ],
         "title": "AdminIdentity",
+        "type": "object"
+      },
+      "AdminRoleLabel": {
+        "description": "`@kor-travel/ui/admin-identity`의 `AdminIdentityRole`·`kortravelcommon.admin_roles.role_labels`와 같은 모양.",
+        "properties": {
+          "key": {
+            "enum": [
+              "viewer",
+              "operator",
+              "admin"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "AdminRoleLabel",
         "type": "object"
       },
       "AdminSettingsResponse": {
@@ -584,6 +603,7 @@
         "type": "object"
       },
       "AuthEventRecord": {
+        "description": "`kortravelcommon.settings.AuthEventRecord`·UI `AuthEventRow`와 같은 모양(id는 문자열).",
         "properties": {
           "at": {
             "description": "기록 시각(UTC)",
@@ -604,7 +624,7 @@
           },
           "id": {
             "title": "Id",
-            "type": "integer"
+            "type": "string"
           },
           "outcome": {
             "enum": [
@@ -16890,7 +16910,7 @@
         "type": "object"
       },
       "SecretStatus": {
-        "description": "비밀 값 상태. 원문은 내지 않는다 — `hint`는 끝 4자(12자 미만이면 `***`), 값이 없으면 null.",
+        "description": "비밀 값 상태(`kortravelcommon.settings.SecretStatus`와 같은 모양). 원문은 내지 않는다 — `hint`는 끝 4자이고\n값이 12자 미만이거나 없으면 null이다.",
         "properties": {
           "configured": {
             "title": "Configured",

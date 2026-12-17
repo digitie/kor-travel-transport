@@ -94,8 +94,9 @@ def test_normalize_update_blank_keeps_and_rejects_unknown_or_malformed() -> None
 def test_secret_hint_masks() -> None:
     assert runtime_settings.secret_hint(None) is None
     assert runtime_settings.secret_hint("   ") is None
-    assert runtime_settings.secret_hint("short-key") == "***"
-    assert runtime_settings.secret_hint("abcdefghijkl1234") == "***1234"
+    assert runtime_settings.secret_hint("short-key-1") is None  # 12자 미만은 힌트 없음(common 1.7.0)
+    assert runtime_settings.secret_hint("abcdefgh1234") == "1234"
+    assert runtime_settings.secret_hint("abcdefghijkl1234") == "1234"
 
 
 def test_refresh_sync_uses_ttl_and_keeps_last_value_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -165,7 +166,7 @@ def test_patch_overrides_env_applies_immediately_and_audits_masked(tmp_path: Pat
         initial = _statuses(client.get("/v1/admin/settings", headers=HEADERS))
         assert [key.name for key in runtime_settings.PROVIDER_KEYS] == list(initial)
         assert initial["data_go_kr_service_key"]["source"] == "env"
-        assert initial["data_go_kr_service_key"]["status"] == {"configured": True, "hint": "***0001"}
+        assert initial["data_go_kr_service_key"]["status"] == {"configured": True, "hint": "0001"}
         assert initial["kex_ex_api_key"]["source"] == "none"
         assert initial["kex_ex_api_key"]["status"] == {"configured": False, "hint": None}
         assert initial["kex_ex_api_key"]["env_var"] == "KEX_EX_API_KEY"
@@ -176,7 +177,7 @@ def test_patch_overrides_env_applies_immediately_and_audits_masked(tmp_path: Pat
         updated = _statuses(response)
         assert DB_HIGHWAY_KEY not in response.text and "db-public-key-5555" not in response.text
         assert updated["kex_ex_api_key"]["source"] == "db"
-        assert updated["kex_ex_api_key"]["status"] == {"configured": True, "hint": "***9876"}
+        assert updated["kex_ex_api_key"]["status"] == {"configured": True, "hint": "9876"}
         assert updated["kex_ex_api_key"]["updated_by"] == "ops-admin"
         assert updated["kex_ex_api_key"]["updated_at"].endswith("Z")
         assert updated["data_go_kr_service_key"]["source"] == "db"
@@ -207,7 +208,7 @@ def test_patch_overrides_env_applies_immediately_and_audits_masked(tmp_path: Pat
 
         rows = client.portal.call(audits)
         assert [row.payload for row in rows] == [
-            {"provider_keys": {"data_go_kr_service_key": "***", "kex_ex_api_key": "***"}, "cleared": []},
+            {"provider_keys": {"data_go_kr_service_key": "[REDACTED]", "kex_ex_api_key": "[REDACTED]"}, "cleared": []},
             {"provider_keys": {}, "cleared": ["data_go_kr_service_key"]},
         ]
         assert all(row.actor == "ops-admin" for row in rows)
@@ -247,6 +248,7 @@ def test_auth_events_record_and_page_newest_first(tmp_path: Path) -> None:
             created = client.post("/v1/admin/auth-events", headers=HEADERS, json=body)
             assert created.status_code == 201, created.text
             assert created.json()["at"].endswith("Z")
+            assert isinstance(created.json()["id"], str)
 
         first = client.get("/v1/admin/auth-events", headers=HEADERS, params={"limit": 2})
         assert first.status_code == 200

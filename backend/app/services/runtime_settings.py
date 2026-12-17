@@ -10,7 +10,7 @@
 - API는 기동 때와 `REFRESH_TTL_SECONDS`마다(그리고 설정 PATCH 직후 즉시) 다시 읽는다. Dagster op은 `refresh_sync`로
   op 시작 때 읽는다(같은 프로세스 안에서는 `REFRESH_TTL_SECONDS` 동안 다시 읽지 않는다).
 - 읽기에 실패하면(표 없음·DB 일시 불가) 마지막으로 적용한 값을 그대로 둔다. 처음부터 실패하면 env 값이다.
-- 응답·감사에는 비밀 원문을 내지 않는다: 상태는 `configured` + 짧은 `hint`(끝 4자, 짧은 키는 `***`만), 감사는 `***`.
+- 응답·감사에는 비밀 원문을 내지 않는다: 상태는 `configured` + 짧은 `hint`(끝 4자, 12자 미만이면 null), 감사는 `[REDACTED]`(common 1.7.0 규칙).
 """
 
 from __future__ import annotations
@@ -60,10 +60,8 @@ PROVIDER_KEYS: tuple[ProviderKey, ...] = (
 PROVIDER_KEY_NAMES = frozenset(key.name for key in PROVIDER_KEYS)
 #: 저장할 수 있는 키 값: 공백·제어 문자 없는 출력 가능 ASCII 8~1024자(URL 인코딩된 data.go.kr 키 포함).
 SECRET_VALUE = re.compile(r"[!-~]{8,1024}")
-#: 감사 기록의 비밀 자리표시자.
-MASK = "***"
-#: hint에 끝 4자를 보이는 최소 길이. 더 짧으면 `***`만 보인다.
-HINT_MIN_LENGTH = 12
+#: 감사 기록의 비밀 자리표시자(`kortravelcommon.settings.REDACTED`, 운영 콘솔 가림 규칙과 같다).
+REDACTED = "[REDACTED]"
 #: 같은 프로세스에서 DB 값을 다시 읽는 간격(초).
 REFRESH_TTL_SECONDS = 30.0
 #: Dagster op 시작 때 DB 값을 읽는 상한(초). 넘으면 마지막 값(처음이면 env)으로 진행한다.
@@ -190,11 +188,15 @@ def refresh_sync(
 # --- 관리 화면 상태·쓰기 -----------------------------------------------------------------------
 
 
-def secret_hint(value: str | None) -> str | None:
-    value = (value or "").strip()
-    if not value:
+def secret_hint(value: str | None, *, length: int = 4) -> str | None:
+    """`kortravelcommon.settings.secret_hint`(1.7.0) 사본 — 배포 뒤 import로 바꾼다. 끝 `length`자, 값이 `length`의
+    3배(12자)보다 짧거나 비면 None이다."""
+    if length < 1:
+        raise ValueError("length는 1 이상이어야 합니다")
+    text = (value or "").strip()
+    if len(text) < length * 3:
         return None
-    return MASK + value[-4:] if len(value) >= HINT_MIN_LENGTH else MASK
+    return text[-length:]
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,7 +275,7 @@ async def update_provider_keys(
     if writes or clear_keys:
         session.add(RuntimeSettingAudit(
             at=at, actor=actor, action="settings.update",
-            payload={"provider_keys": {name: MASK for name in sorted(writes)}, "cleared": clear_keys},
+            payload={"provider_keys": {name: REDACTED for name in sorted(writes)}, "cleared": clear_keys},
         ))
     await session.commit()
     if writes or clear_keys:

@@ -67,11 +67,20 @@ def test_required_role_table(method: str, path: str, expected: str | None) -> No
 
 
 def test_parse_roles_and_hierarchy() -> None:
-    assert admin_roles.parse_roles(None, required=True) is None
-    assert admin_roles.parse_roles(None, required=False) == frozenset({"admin"})
+    assert admin_roles.request_roles(None, required=True) is None
+    assert admin_roles.request_roles(None, required=False) == frozenset({"admin"})
     for invalid in ("", " , ", "root", "viewer,root", "x" * 300):
-        assert admin_roles.parse_roles(invalid, required=False) is None, invalid
-    assert admin_roles.parse_roles(" Viewer , operator ", required=True) == frozenset({"viewer", "operator"})
+        assert admin_roles.request_roles(invalid, required=False) is None, invalid
+    assert admin_roles.request_roles(" Viewer , operator ", required=True) == frozenset({"viewer", "operator"})
+    # common 1.7.0 이름·동작: 세션 env는 없으면 admin, 헤더는 없으면 빈 집합, 빈 값은 역할 없음.
+    assert admin_roles.roles_env_name("TRANSPORT_") == "TRANSPORT_ADMIN_SESSION_ROLES"
+    assert admin_roles.parse_session_roles(None) == frozenset({"admin"})
+    assert admin_roles.parse_session_roles("") == frozenset()
+    assert admin_roles.parse_roles_header(None) == frozenset()
+    with pytest.raises(ValueError):
+        admin_roles.parse_roles_header("viewer,root", allowed=admin_roles.BASELINE_ROLES)
+    assert admin_roles.role_labels({"admin", "viewer"}) == [{"key": "viewer", "label": "조회자"},
+                                                           {"key": "admin", "label": "관리자"}]
     assert admin_roles.has_role(frozenset({"admin"}), "viewer")
     assert admin_roles.has_role(frozenset({"operator"}), "operator")
     assert not admin_roles.has_role(frozenset({"operator"}), "admin")
@@ -167,12 +176,13 @@ def test_login_event_recording_needs_only_token(required_client: TestClient) -> 
 def test_admin_identity(required_client: TestClient) -> None:
     response = required_client.get("/v1/admin/me", headers=_headers("operator,viewer"))
     assert response.status_code == 200
-    assert response.json() == {"actor": "ops-admin", "roles": ["viewer", "operator"]}
+    assert response.json() == {"actor": "ops-admin", "roles": [{"key": "viewer", "label": "조회자"},
+                                                               {"key": "operator", "label": "운영자"}]}
 
 
 def test_without_production_flag_missing_header_is_legacy_admin(tmp_path: Path) -> None:
     with _client(tmp_path, required=False) as client:
-        assert client.get("/v1/admin/me", headers=_headers(None)).json()["roles"] == ["admin"]
+        assert client.get("/v1/admin/me", headers=_headers(None)).json()["roles"] == [{"key": "admin", "label": "관리자"}]
         assert client.patch("/v1/admin/settings", headers=_headers(None), json={}).status_code == 200
         # 형식이 틀린 헤더는 강제 여부와 무관하게 403이다.
         assert client.patch("/v1/admin/settings", headers=_headers("root"), json={}).status_code == 403

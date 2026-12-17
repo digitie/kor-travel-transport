@@ -1722,7 +1722,7 @@ class RuntimeSetting(Base):
 
 
 class RuntimeSettingAudit(Base):
-    """런타임 설정 변경 감사 기록. 비밀 값은 `***`로만 남긴다."""
+    """런타임 설정 변경 감사 기록. 비밀 값은 `[REDACTED]`로만 남긴다."""
 
     __tablename__ = "runtime_setting_audits"
     id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), Identity(), primary_key=True)

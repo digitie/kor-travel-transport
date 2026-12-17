@@ -756,7 +756,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """토큰이 맞은 관리자 요청의 역할 판정(`app/core/admin_roles.py`). 판정한 역할은 `request.state.admin_roles`에 둔다."""
         path = request.scope.get("path", "")
         required = admin_roles.required_role(request.method, path)
-        roles = admin_roles.parse_roles(request.headers.get(admin_roles.ROLES_HEADER),
+        roles = admin_roles.request_roles(request.headers.get(admin_roles.ROLES_HEADER),
                                         required=resolved_settings.transport_admin_roles_required)
         request.state.admin_roles = roles or frozenset()
         return required is None or (roles is not None and admin_roles.has_role(roles, required))
