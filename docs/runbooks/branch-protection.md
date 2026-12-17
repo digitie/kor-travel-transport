@@ -48,6 +48,11 @@ gateway-probe
 live-e2e
 ```
 
+`backend`는 2026-12-17부터 집계 job이다. 실제 pytest는 `backend-tests (1/4)`~`(4/4)` shard가 나눠 돌리고,
+`backend`가 모든 shard 성공·시험 합집합(누락·중복 없음)·경로 판정 검증을 요구한다. PR이 backend 영향 경로를
+바꾸지 않으면(`scripts/ci/backend_ci.py changes`, 프런트엔드·문서 일부) shard는 건너뛰고 `backend`는 성공으로
+끝난다. 그래서 required에는 shard 이름이 아니라 `backend`만 둔다(shard는 건너뛰면 `skipped`로 보고된다).
+
 `gateway-probe`는 12301·12307 gateway template을 운영 이미지로 렌더링해 `nginx -t`와 stub 동작 시험을 한다
 (`scripts/gateway-probe.py`, [요청 소요 시간 로그 읽기](request-timing-logs.md#ci-검증-gateway-probe)). 약 30초다.
 

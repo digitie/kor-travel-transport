@@ -67,14 +67,47 @@ jobs:
           path: backend/app/fuel_widget/index.html
           retention-days: 3
 
-  backend:
-    needs: fuel-mcp-ui
+  changes:
+    # PR이 backend 결과에 영향을 줄 수 있는 경로를 바꿨는지 판정한다(scripts/ci/backend_ci.py changes).
+    # push(main)·workflow_dispatch는 항상 backend를 실행한다. 판정이 실패하면 backend 집계가 실패한다(fail-closed).
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      backend: ${{ steps.classify.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # pull_request의 HEAD는 base tip(HEAD^1)과 PR을 합친 merge commit이다. 그 차이가 PR의 실제 변경이다.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "3" ]; then
+            python3 scripts/ci/backend_ci.py changes --base HEAD^1 --head HEAD
+          else
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  backend-tests:
+    name: backend-tests (${{ matrix.shard }}/4)
+    needs: [changes, fuel-mcp-ui]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       # Alembic은 Settings의 DATABASE_URL을 읽고, pytest fixture는 TEST_DATABASE_URL만 opt-in으로 쓴다.
       DATABASE_URL: postgresql+asyncpg://kor_travel_transport:kor_travel_transport@localhost:5432/kor_travel_transport_test
       TEST_DATABASE_URL: postgresql+asyncpg://kor_travel_transport:kor_travel_transport@localhost:5432/kor_travel_transport_test
       KOR_TRAVEL_TRANSPORT_TEST_DATABASE: "1"
+      SHARD_COUNT: "4"
     services:
       postgres:
         image: postgres:18
@@ -98,10 +131,25 @@ jobs:
         with:
           name: fuel-mcp-ui
           path: backend/app/fuel_widget
+      # 버리는 CI 데이터라 내구성 보장을 끈다. 서비스 컨테이너는 서버 인자를 못 받으므로 ALTER SYSTEM + reload로 건다
+      # (셋 다 재시작 없이 바뀌는 설정이다). 운영·로컬 compose 설정은 건드리지 않는다.
+      - name: Tune throwaway CI PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U kor_travel_transport -d kor_travel_transport_test \
+            -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
+          actual="$(docker exec "$PG_CONTAINER" psql -U kor_travel_transport -d kor_travel_transport_test -Atc \
+            "SELECT string_agg(name || '=' || setting, ',' ORDER BY name) FROM pg_settings
+             WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes')")"
+          echo "$actual"
+          test "$actual" = "fsync=off,full_page_writes=off,synchronous_commit=off"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Checkout immutable Common Python application policy
+        if: matrix.shard == 1
         uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
@@ -110,6 +158,7 @@ jobs:
           path: .common-python-policy
           persist-credentials: false
       - name: Check USED Python application versions
+        if: matrix.shard == 1
         run: >-
           python ../.common-python-policy/tools/check_versions.py .
           --repo kor-travel-transport --strict-python-application
@@ -119,10 +168,79 @@ jobs:
           version: "0.11.21"
       - run: uv sync --extra dev --locked
       - run: uv run alembic -c alembic.ini upgrade head
-      - run: uv run alembic -c alembic.ini check
+      # 스키마·계약 검사는 shard 1에서 한 번만 한다.
+      - if: matrix.shard == 1
+        run: uv run alembic -c alembic.ini check
       # docs/openapi.json은 Map 호출 계약의 정본이다(ADR-013 결정 6, Map은 vendoring하지 않는다).
-      - run: uv run python ../scripts/export_openapi.py --check
-      - run: uv run pytest tests -q --durations=25
+      - if: matrix.shard == 1
+        run: uv run python ../scripts/export_openapi.py --check
+      # 모든 shard가 같은 전체 수집 목록·저장 소요 시간으로 같은 파일 단위 계획을 만든다.
+      - name: Plan shard
+        env:
+          # 기록은 저장소 밖에 둔다(저장소 파일을 훑는 시험에 섞이지 않게).
+          RECORD_DIR: ${{ runner.temp }}/backend-ci-record
+        run: |
+          mkdir -p "$RECORD_DIR"
+          uv run pytest tests --collect-only -q -p no:cacheprovider > "$RECORD_DIR/collected.txt"
+          python ../scripts/ci/backend_ci.py plan --collected "$RECORD_DIR/collected.txt" \
+            --durations ../scripts/ci/backend-test-durations.json \
+            --shards "$SHARD_COUNT" --shard ${{ matrix.shard }} --out "$RECORD_DIR/files.txt"
+      - name: Run shard tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/scripts/ci
+          RECORD_DIR: ${{ runner.temp }}/backend-ci-record
+          BACKEND_CI_RECORD_DIR: ${{ runner.temp }}/backend-ci-record
+        run: uv run pytest -q --durations=25 -p pytest_ci_record $(cat "$RECORD_DIR/files.txt")
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/backend-ci-record/
+          retention-days: 7
+
+  backend:
+    # 기존 `backend` check 이름을 유지하는 집계 job이다. backend 영향 변경이 없으면 성공으로 끝나고,
+    # 있으면 모든 shard 성공 + 시험 합집합(누락·중복 없음) + 경로 판정 검증을 요구한다.
+    needs: [changes, backend-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Backend not affected
+        if: needs.changes.result == 'success' && needs.changes.outputs.backend == 'false'
+        run: echo "backend 영향 경로 변경이 없어 backend 시험을 건너뛰었다."
+      - name: Require all shards
+        if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SHARDS: ${{ needs.backend-tests.result }}
+        run: |
+          echo "changes=$CHANGES backend-tests=$SHARDS"
+          test "$CHANGES" = "success" && test "$SHARDS" = "success"
+      - if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: backend-shard-*
+          path: .backend-ci-records
+      - name: Verify shard union and path classification
+        if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
+        run: >-
+          python3 scripts/ci/backend_ci.py verify --records .backend-ci-records --shards 4
+          --durations-out backend-test-durations.json
+      - if: ${{ always() && !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-durations
+          path: backend-test-durations.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   gateway-probe:
     # 공개·export gateway(12301)·공개 유가 gateway(12307) template을 운영 이미지 entrypoint로 렌더링해
