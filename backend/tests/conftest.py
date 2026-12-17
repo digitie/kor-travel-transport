@@ -41,6 +41,7 @@ def test_settings(tmp_path: Path) -> Settings:
                         "highway_traffic_five_minute_statistics, highway_traffic_snapshots, "
                         "transport_collection_states, raw_api_responses, "
                         "parking_snapshots, parking_fee_rules, analytics_caches, collection_runs, parking_analytics_rollup_state, rest_area_menu_picks, "
+                        "runtime_settings, runtime_setting_audits, admin_auth_events, "
                         "fuel_stations, parking_lots, airports RESTART IDENTITY CASCADE"
                     )
                 )
