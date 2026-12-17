@@ -53,7 +53,23 @@ int4 밖 cursor 422, snapshot 상한 초과 503 + `Retry-After`)은 본문 JSON�
 `GET /v1/service/exports/rest-area-food`(T1 페이지 계약: `collection`/`items`/`next_cursor`/`has_more`, `limit` 기본 200)는
 한국도로공사 0615 휴게소코드정보와 0502 휴게소 푸드메뉴를 한 행(휴게소·주유소 표준 코드 하나)에 묶어 낸다.
 
-2026-12-16부터 `items[].recommended_menus`에 월간 웹 검색 추천을 우선순위순 이름 배열로 덧붙인다. 예를 들어 `["안성국밥"]`이다. Map과 PinVi는 이 값을 휴게소 먹거리 상세에 그대로 전달한다. 누락과 빈 배열은 추천 없음으로 읽는다. 같은 휴게소명으로 반대편 추천을 합치거나 도로공사 원본 `menus[].is_recommended`로 바꾸지 않는다. 추천 갱신 시각은 도로공사 수집 시각과 독립적이며 갱신 후 첫 Map 먹거리 적재에서 반영된다.
+월간 웹 검색 추천은 `items[].menu_recommendations`에 두 종류를 합쳐 최대 3개를 추천 순서대로 담는다.
+
+```json
+{
+  "menu_recommendations": [
+    {"name": "안성국밥", "matched": true},
+    {"name": "수제 호두과자", "matched": false}
+  ],
+  "recommended_menus": ["안성국밥"]
+}
+```
+
+Map과 PinVi가 먹거리 상세를 구성할 때 `matched=true`인 이름만 해당 표준 코드의 현행 공식 메뉴와 연결한다. `false`는 별도 목록으로 구분하며 현재 판매 여부나 가격을 표시하지 않는다. 같은 이름의 반대편 휴게소나 도로공사 원본 `menus[].is_recommended`에서 추천을 보충하지 않는다.
+
+원본 `menus`에는 0원 매장 안내도 있다. 같은 이름이 여러 행에 있으면 `price`가 0인 행을 건너뛰고 연결한다. 가격 미상(`null`)은 0원으로 간주하지 않는다. 0원 행에만 있는 이름은 두 추천 배열에서 모두 제외된다.
+
+기존 `recommended_menus`에는 공식 메뉴와 일치한 이름만 남는다. 새 필드가 없는 과거 응답에서만 기존 배열을 일치 항목으로 읽는다. 두 배열을 합치면 중복된다. 월간 추천은 도로공사 일별 메뉴와 별도로 갱신되며 갱신 후 첫 Map 먹거리 적재에서 반영된다.
 
 - 수집: `rest_area_food_collection_job`, 매일 03:50 KST. 0615 한 번(전체 583행) + 0502 전 페이지(99행 상한, 약 74페이지).
   두 원천을 한 transaction으로 저장하고, 어느 한쪽이 0건이면 실패다(직전 성공 집합을 유지).

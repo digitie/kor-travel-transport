@@ -1810,6 +1810,11 @@ class ExportRestAreaFoodMenu(BaseModel):
     menu_updated_on: date | None = Field(default=None, description="원천 메뉴 수정일 `lastDtime`")
 
 
+class ExportMenuRecommendation(BaseModel):
+    name: str = Field(description="일치하면 도로공사 공식 메뉴명, 미일치하면 웹에서 확인한 음식명")
+    matched: bool = Field(description="이 방향의 현행 도로공사 메뉴와 일치하는지 여부")
+
+
 class ExportRestAreaFood(BaseModel):
     std_rest_code: str = Field(description="한국도로공사 휴게소 표준 코드(6자리, 0615 `svarCd` = 0502 `stdRestCd`). 안정 자연키")
     source: str
@@ -1826,6 +1831,10 @@ class ExportRestAreaFood(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     menus: list[ExportRestAreaFoodMenu] = Field(description="현재 집합의 메뉴(`seq` 순). 주유소·메뉴 없는 휴게소는 빈 목록")
+    menu_recommendations: list[ExportMenuRecommendation] = Field(
+        default_factory=list, max_length=3,
+        description="월간 웹 검색 추천 순서. 미일치 음식은 현재 판매 여부를 확인할 수 없다.",
+    )
     recommended_menus: list[str] = Field(
         default_factory=list, max_length=3,
         description="국내 웹 검색 기반 월간 추천 메뉴명. 이 방향의 현행 판매 메뉴 중 우선순위 순이다. 도로공사 추천 표시와 독립적이다.",

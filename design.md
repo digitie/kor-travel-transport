@@ -8,16 +8,16 @@ parking-radar is an operational instrument, not a marketing landing page. The re
 
 ## Visual language
 
-- Family: modern-minimal workbench with a restrained airport-orange signal accent.
-- Canvas: warm neutral in light mode and deep blue-charcoal in dark mode.
+- 관리 화면과 같은 파란색(`--brand`)으로 선택 상태와 주요 동작을 표시한다. 주황색(`--warning`)은 주의가 필요한 상태에 쓴다.
+- 밝은 화면은 푸른 기가 도는 밝은 회색을 바탕으로 한다. 공개 앱은 운영체제의 다크 모드 설정에 따라 어두운 회청색 바탕으로 전환한다.
 - Surfaces: one raised level for primary panels; borders and spacing carry hierarchy instead of decorative gradients.
 - Typography: Korean-friendly sans for labels and body copy; monospace only for timestamps and operational values.
-- Shape: 16px panel corners, 10px controls, 1px borders, short purposeful status pills.
+- 모서리 반경은 패널에 `--radius-panel`(0.5rem), 컨트롤에 `--radius-control`(0.375rem)을 적용한다.
 - Motion: transitions are limited to 160ms opacity/transform changes; `prefers-reduced-motion` removes nonessential motion.
 
 ## Tokens
 
-The source of truth is `frontend/src/app/tokens.css`. Components consume semantic tokens through the existing CSS variables (`--bg`, `--surface`, `--ink`, `--line`, `--accent`) so the redesign can be applied without rewriting chart geometry. Colors use OKLCH tokens, not scattered hex values.
+색상은 `frontend/src/app/tokens.css`에서 OKLCH로 정의한다. 바탕은 `--surface-page`, 카드 면은 `--card`, 본문은 `--text-primary`, 입력 테두리는 `--control-line`을 사용한다. 밝은 화면의 공통 토큰은 `frontend/tests/parking-public-palette.test.ts`에서 관리자 팔레트와 대조한다.
 
 ## Layout contract
 

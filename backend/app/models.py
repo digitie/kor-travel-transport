@@ -904,7 +904,8 @@ class RestAreaMenuPick(Base):
     __tablename__ = "rest_area_menu_picks"
 
     std_rest_code: Mapped[str] = mapped_column(String(20), primary_key=True)
-    menus: Mapped[list[str]] = mapped_column(JSON_TYPE)
+    # 기존 문자열은 공식 메뉴와 일치한 추천이다. 새 항목에는 일치 여부도 기록한다.
+    menus: Mapped[list[str | dict[str, str | bool]]] = mapped_column(JSON_TYPE)
     completed_month: Mapped[date | None] = mapped_column(Date)
     claim_month: Mapped[date | None] = mapped_column(Date)
     # 선점 해제 후에도 마지막 시각은 남겨 같은 인수로 늦게 도착한 완료 요청과 재시도를 구별한다.

@@ -20,9 +20,9 @@ jobs:
   common-policy:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@dbfb9b8878d7ec1583b310027ffc3ae18012abbb
+    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@51a7a81c6b850bc06d422c99635cc363eb4e93e0
     with:
-      common-ref: dbfb9b8878d7ec1583b310027ffc3ae18012abbb
+      common-ref: 51a7a81c6b850bc06d422c99635cc363eb4e93e0
       frontends: >-
         [{"package":"frontend/package.json","lock":"frontend/package-lock.json","workspace":"","profile":"web"},{"package":"packages/kor-travel-transport-admin/frontend/package.json","lock":"packages/kor-travel-transport-admin/frontend/package-lock.json","workspace":"","profile":"web"}]
       toolchain-manifests: '[]'
@@ -45,7 +45,7 @@ jobs:
         with:
           repository: digitie/kor-travel-common
           # Fuel MCP UI의 도구 검사는 프런트엔드 정책과 같은 Common 커밋을 쓴다.
-          ref: dbfb9b8878d7ec1583b310027ffc3ae18012abbb
+          ref: 51a7a81c6b850bc06d422c99635cc363eb4e93e0
           path: .common-ui-policy
           persist-credentials: false
       - run: npm install --global npm@12.0.1
@@ -105,7 +105,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          ref: 11b53a6f4860ea60aa6c4a42cc264477a43699bc
+          ref: 51a7a81c6b850bc06d422c99635cc363eb4e93e0
           fetch-depth: 0
           path: .common-python-policy
           persist-credentials: false

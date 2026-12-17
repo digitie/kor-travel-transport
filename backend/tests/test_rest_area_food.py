@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -17,7 +18,10 @@ from app.services.rest_area_collection import (
 from fastapi.testclient import TestClient
 from krex import Direction, MenuSeason, RestAreaCode, RestAreaFoodMenu, ServiceAreaClass
 
-from test_service_exports import HEADERS, _run, _set_state, export_client  # noqa: F401 — fixture 재사용
+import test_service_exports as exports
+from test_service_exports import HEADERS, _run, _set_state
+
+export_client = exports.export_client
 
 PATH = "/v1/service/exports/rest-area-food"
 
@@ -164,10 +168,108 @@ def test_food_export_filters_ranked_picks_by_current_direction(export_client: Te
     assert down["name"] == up["name"] and (down["direction"], up["direction"]) == ("down", "up")
     assert down["recommended_menus"] == ["냉면", "국밥", "비빔밥"]
     assert up["recommended_menus"] == ["우동"]
+    assert down["menu_recommendations"] == [
+        {"name": name, "matched": True} for name in down["recommended_menus"]
+    ]
+    assert up["menu_recommendations"] == [{"name": "우동", "matched": True}]
     # 월간 추천에 들지 않은 라면에만 도로공사의 원본 추천 표시가 있다.
     assert [(m["name"], m["is_recommended"]) for m in down["menus"]] == [
         ("국밥", False), ("비빔밥", False), ("냉면", False), ("라면", True),
     ]
+
+
+def test_food_export_separates_web_only_picks_and_rechecks_each_directions_sales(export_client: TestClient) -> None:
+    from app.models import RestAreaMenuPick
+
+    fake = FakeKrex([
+        _code("000001", "함양(통영)휴게소", direction="1"),
+        _code("000002", "함양(대전)휴게소", direction="0"),
+    ], [
+        _menu("000001", "1", "국밥", 9000),
+        _menu("000001", "2", "비빔밥", 8000),
+        _menu("000002", "1", "우동", 7000),
+        _menu("000001", "3", "칼국수", 8000),
+    ])
+    service = _service(export_client, fake)
+    _run(export_client, service.collect_food)
+    web = {"name": "수제 호두과자", "matched": False}
+    soup = {"name": "국밥", "matched": True}
+    noodles = {"name": "칼국수", "matched": True}
+
+    async def save_picks(session):
+        now = now_utc()
+        month = now.date().replace(day=1)
+        session.add_all([
+            RestAreaMenuPick(std_rest_code="000001", completed_month=month, claimed_at=now, menus=[
+                {"name": "우동", "matched": True}, {"name": "비빔밥", "matched": "false"},
+                {"name": None, "matched": False}, {"name": "", "matched": False},
+                {"name": "비빔밥", "matched": 1}, {"name": "잘못된 값", "matched": False, "extra": 1},
+                web, web, {"name": unicodedata.normalize("NFD", "국밥"), "matched": True},
+                soup, noodles, "비빔밥",
+            ]),
+            RestAreaMenuPick(std_rest_code="000002", completed_month=month, claimed_at=now, menus=[
+                {"name": "군밤", "matched": False},
+            ]),
+        ])
+
+    _run(export_client, save_picks)
+
+    def read():
+        response = export_client.get(PATH, headers=HEADERS)
+        assert response.status_code == 200
+        return {item["std_rest_code"]: item for item in response.json()["items"]}
+
+    items = read()
+    assert items["000001"]["menu_recommendations"] == [web, soup, noodles]
+    assert items["000001"]["recommended_menus"] == ["국밥", "칼국수"]
+    assert items["000002"]["menu_recommendations"] == [{"name": "군밤", "matched": False}]
+    assert items["000002"]["recommended_menus"] == []
+
+    # 단종 메뉴를 미일치로 돌리지 않고, 나중에 공식 목록에 오른 음식도 임의로 승격하지 않는다.
+    fake.menus[-1] = _menu("000001", "3", "수제 호두과자", 5000)
+    _run(export_client, service.collect_food)
+    down = read()["000001"]
+    assert down["menu_recommendations"] == [soup, {"name": "비빔밥", "matched": True}]
+    assert down["recommended_menus"] == ["국밥", "비빔밥"]
+
+
+def test_food_export_keeps_zero_price_rows_but_never_recommends_them(export_client: TestClient) -> None:
+    from app.models import RestAreaMenuPick
+
+    fake = FakeKrex([_code("000001", "서울만남(부산)휴게소"), _code("000002", "죽전휴게소")], [
+        _menu("000001", "1", "매장 안내", 0),
+        _menu("000001", "2", "우동", 0),
+        _menu("000001", "3", "우동", 6000),
+        _menu("000001", "4", "국밥", None),
+        _menu("000002", "1", "안내", 0),
+    ])
+    _run(export_client, _service(export_client, fake).collect_food)
+
+    async def save_picks(session):
+        now = now_utc()
+        month = now.date().replace(day=1)
+        session.add_all([
+            RestAreaMenuPick(std_rest_code="000001", completed_month=month, claimed_at=now, menus=[
+                "매장 안내", {"name": "매장 안내", "matched": True},
+                {"name": unicodedata.normalize("NFD", "매장 안내"), "matched": False},
+                "우동", {"name": "군밤", "matched": False}, "국밥",
+            ]),
+            RestAreaMenuPick(std_rest_code="000002", completed_month=month, claimed_at=now,
+                             menus=["안내", {"name": "군밤", "matched": False}]),
+        ])
+
+    _run(export_client, save_picks)
+    response = export_client.get(PATH, headers=HEADERS)
+    assert response.status_code == 200
+    items = {item["std_rest_code"]: item for item in response.json()["items"]}
+    item = items["000001"]
+    assert [menu["price"] for menu in item["menus"]] == [0, 0, 6000, None]
+    assert item["menu_recommendations"] == [
+        {"name": "우동", "matched": True}, {"name": "군밤", "matched": False},
+        {"name": "국밥", "matched": True},
+    ]
+    assert item["recommended_menus"] == ["우동", "국밥"]
+    assert items["000002"]["recommended_menus"] == items["000002"]["menu_recommendations"] == []
 
 
 def test_food_export_empty_picks_for_missing_invalid_and_gas_station(export_client: TestClient) -> None:
@@ -194,6 +296,7 @@ def test_food_export_empty_picks_for_missing_invalid_and_gas_station(export_clie
     _run(export_client, save_picks)
     response = export_client.get(PATH, headers=HEADERS)
     assert response.status_code == 200
+    assert all(item["menu_recommendations"] == [] for item in response.json()["items"])
     assert {item["std_rest_code"]: item["recommended_menus"] for item in response.json()["items"]} == {
         "000001": [], "000002": [], "000003": [], "000004": [],
     }
@@ -368,3 +471,46 @@ def test_unmapped_direction_code_is_kept_flagged_and_counted_without_failing(exp
     assert stored["000003"][1]["_unmapped_codes"] == {"direction": "W"}
     served = {item["std_rest_code"]: item for item in export_client.get(PATH, headers=HEADERS).json()["items"]}
     assert served["000002"]["direction"] is None and served["000002"]["menus"][0]["name"] == "감자전"
+
+
+def test_export_filters_unverified_prices_sentences_and_opposite_across_pages(export_client: TestClient) -> None:
+    from app.models import RestAreaMenuPick
+
+    fake = FakeKrex([
+        _code("000001", "함양(통영)휴게소", direction="1", route_name="통영대전선"),
+        _code("000002", "함양(대전)휴게소", direction="0", route_name="통영대전선"),
+    ], [
+        _menu("000001", "1", "국밥", 8000), _menu("000002", "1", "우동", 7000),
+        _menu("000002", "2", "국밥", 8000), _menu("000002", "3", "한우국밥", 9000),
+        _menu("000001", "2", "수제 돈가스", 9000), _menu("000001", "3", "수제돈 가스", 9500),
+        _menu("000001", "4", "매장 안내", 0),
+    ])
+    _run(export_client, _service(export_client, fake).collect_food)
+
+    async def save(session):
+        now = now_utc()
+        names = ["수제비 8천원", "튀김우동 7,000원부터", "국밥이 맛있습니다",
+                 "국밥 8,000", "서울 방향 휴게소에서 가장 잘 팔리는 메뉴",
+                 "한우 국밥", unicodedata.normalize("NFD", "한 우국밥"), "수제돈가스", "매장안내",
+                 unicodedata.normalize("NFD", "우동"), "사이다", "원조 수제비"]
+        session.add(RestAreaMenuPick(std_rest_code="000001", completed_month=now.date().replace(day=1),
+                                     claimed_at=now, menus=[{"name": n, "matched": False} for n in names] + [
+                                         "수제돈가스", {"name": "수제돈가스", "matched": True}, "국밥",
+                                     ]))
+        session.add(RestAreaMenuPick(std_rest_code="000002", completed_month=now.date().replace(day=1),
+                                     claimed_at=now, menus=["한우국밥"]))
+
+    _run(export_client, save)
+    for limit in (1, 2):
+        response = export_client.get(PATH, params={"limit": limit}, headers=HEADERS)
+        assert response.status_code == 200
+        item = response.json()["items"][0]
+        assert item["std_rest_code"] == "000001"
+        assert item["menu_recommendations"] == [
+            {"name": "사이다", "matched": False}, {"name": "원조 수제비", "matched": False},
+            {"name": "국밥", "matched": True},
+        ]
+        assert item["recommended_menus"] == ["국밥"]
+        assert [m["name"] for m in item["menus"]] == ["국밥", "수제 돈가스", "수제돈 가스", "매장 안내"]
+        if limit == 2:
+            assert response.json()["items"][1]["recommended_menus"] == ["한우국밥"]
