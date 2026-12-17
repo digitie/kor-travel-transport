@@ -27,3 +27,8 @@
   관리 화면을 여는 구조라 그 시험 고정(유효 쿠키 발급)과 함께 후속으로 미뤘다(페이지·API는 이미 서명을 검증한다). `reference_payload_fingerprint`는 ETag가 아니라 artifact 재사용 키라 범위 밖(common 문서).
 - 의존: Python 고정 줄은 #418(common 고정 커밋 정렬)도 고친다. 이 PR은 main 기준이며 #418 머지 뒤 다시 맞춘다.
 - 다음: common 릴리스 뒤 Python·npm 재고정, #417·#419 머지 뒤 로그인 제한·problem handler 이관.
+- 2026-12-18 재고정: #418·#420 머지 뒤 main을 합쳤다. Python은 common `claude/secret-cipher-pii-uuid` `c4e728e679f7`(main `e0f905ce` =
+  py 1.7.0 + 2단계 PR 전부 머지 + `kortravelcommon.secrets`·UUID 가림 수정, 아직 릴리스 아님)로, 관리·공개 프런트 둘 다 같은 커밋에서
+  `npm pack`한 ui·tokens·toast `1.5.0` tgz로 바꿨다(공개 `frontend/`도 `@kor-travel/parking-ui` 의존 때문에 함께 1.5.0). common 1.7.0 운영
+  모델 변경으로 `docs/openapi.json`을 다시 만들었다. 1.7.0 동작 저장소 열 이관(0070)과 설정 구역·역할은 #419가 가져온다 — #419 머지 뒤
+  main을 합치고 provider 키 쓰기를 `SecretCipher`로 켠다.
