@@ -1705,3 +1705,47 @@ class ReferenceExportState(Base):
     proof: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE)
     last_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class RuntimeSetting(Base):
+    """관리자 설정 화면에서 바꾼 런타임 설정(키-값). 지금은 provider 키만 쓴다(`app.services.runtime_settings`).
+
+    값이 있으면 같은 이름의 env 설정보다 우선한다. 행이 없으면 env로 돌아간다. 공용 암호화(`kortravelcommon.secrets`)가
+    들어올 때까지 값 저장은 꺼져 있다(`SECRET_WRITES_ENABLED`) — 평문 키가 DB에 남지 않는다.
+    """
+
+    __tablename__ = "runtime_settings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class RuntimeSettingAudit(Base):
+    """런타임 설정 변경 감사 기록. 비밀 값은 `[REDACTED]`로만 남긴다."""
+
+    __tablename__ = "runtime_setting_audits"
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), Identity(), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    actor: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    action: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE)
+
+
+class AdminAuthEvent(Base):
+    """관리 화면 로그인·로그아웃 기록. 관리 BFF(서버 쪽 login/logout route)만 관리자 토큰으로 남긴다."""
+
+    __tablename__ = "admin_auth_events"
+    __table_args__ = (
+        CheckConstraint("event_type IN ('login', 'logout')", name="ck_admin_auth_events_type"),
+        CheckConstraint("outcome IN ('success', 'failure')", name="ck_admin_auth_events_outcome"),
+        # 보존 기간 정리(`record_auth_event`)가 오래된 행을 찾는다.
+        Index("ix_admin_auth_events_at", "at"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), Identity(), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    event_type: Mapped[str] = mapped_column(String(16))
+    outcome: Mapped[str] = mapped_column(String(16))
+    username: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    client: Mapped[str | None] = mapped_column(String(128), nullable=True)

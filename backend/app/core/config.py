@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import ipaddress
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     kakao_place_max_calls_per_month: int = Field(default=50000, ge=1, le=3000000)
     kakao_place_request_interval_seconds: float = Field(default=0.2, ge=0.1, le=60)
     transport_admin_write_token: str | None = None
+    #: 관리자 경로에서 관리 BFF의 역할 헤더(`x-transport-admin-roles`)를 반드시 요구한다(`app/core/admin_roles.py`).
+    #: 운영 overlay가 true로 둔다. false면 헤더가 없을 때 예전 단일 관리자(admin)로 본다. 형식이 틀린 헤더는 늘 403이다.
+    transport_admin_roles_required: bool = False
+    #: 관리 화면 로그인 기록(`admin_auth_events`) 보존 일수. 기록할 때 이보다 오래된 행을 지운다.
+    #: 기본 365일(Weather와 같다 — 소유자 최종 결정 대기, 2026-12-18).
+    admin_auth_event_retention_days: int = Field(default=365, ge=1, le=3650)
     # kor-travel-map 등 내부 서비스가 `/v1/service/exports/*`를 읽는 토큰(ADR-013). 32자 미만이면
     # 경로 전체가 404다. 허용 Host는 loopback 이름만 — 외부 reverse proxy(pr-api)를 거친 요청은
     # 토큰이 맞아도 닫힌다.
@@ -210,6 +216,8 @@ class Settings(BaseSettings):
     ops_dagster_graphql_url: str = "http://127.0.0.1:11002/graphql"
     #: 공용 instance에서 읽을 코드 위치(관리 UI `lib/dagster-scope.ts`의 `DAGSTER_LOCATION_NAME`과 같다).
     ops_dagster_location: str = "kor-travel-transport"
+    #: 관리자 설정의 provider 키 덮어쓰기 상태(env 원래 값·마지막 확인 시각). `app.services.runtime_settings`만 쓴다.
+    _provider_key_state: Any = PrivateAttr(default=None)
 
     @field_validator("openai_api_key")
     @classmethod

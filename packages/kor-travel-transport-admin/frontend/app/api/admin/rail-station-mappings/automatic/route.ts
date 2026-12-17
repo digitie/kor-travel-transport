@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { hasAdminSession } from "@/lib/auth";
 import { isAllowedOrigin } from "@/lib/origin";
 import { boundedText, fetchNoStore } from "@/lib/upstream";
+import { ADMIN_ROLES_HEADER, adminRolesHeaderValue } from "@/lib/admin-roles";
 
 const headers = { "cache-control": "no-store, private" };
 const denied = (detail: string, status: number) => NextResponse.json({ detail }, { status, headers });
@@ -10,7 +11,7 @@ async function forward(method: "GET" | "POST", body?: string) {
   if (token.length < 32) return denied("역 매핑 관리 기능이 설정되지 않았습니다.", 503);
   try {
     const target = new URL("/v1/transport/admin/rail-station-mappings/automatic", process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302");
-    const response = await fetchNoStore(target, { method, headers: { "x-transport-admin-token": token, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body } : {}) });
+    const response = await fetchNoStore(target, { method, headers: { "x-transport-admin-token": token, [ADMIN_ROLES_HEADER]: adminRolesHeaderValue(), ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body } : {}) });
     return new NextResponse(response.body, { status: response.status, headers: { ...headers, "content-type": response.headers.get("content-type") ?? "application/json" } });
   } catch { return denied("역 매핑 API에 연결하지 못했습니다.", 502); }
 }

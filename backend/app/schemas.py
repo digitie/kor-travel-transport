@@ -2256,3 +2256,84 @@ class ParkingCurrentExportPage(BaseModel):
     items: list[ExportParkingCurrent]
     next_cursor: str | None
     has_more: bool
+
+
+# --- 관리자 설정(provider 키·로그인 기록). 모양은 kor-travel-common `kortravelcommon.settings`(1.7.0 예정)에 맞춘다. ---
+
+#: 로그 줄·표에 그대로 보여도 안전한 출력 가능 문자(제어 문자 없음).
+AdminPrintableText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[^\x00-\x1f\x7f]*$")]
+
+
+class SecretStatus(BaseModel):
+    """비밀 값 상태(`kortravelcommon.settings.SecretStatus`와 같은 모양). 원문은 내지 않는다 — `hint`는 끝 4자이고
+    값이 12자 미만이거나 없으면 null이다."""
+
+    configured: bool
+    hint: str | None = None
+
+
+class ProviderKeySetting(BaseModel):
+    key: str = Field(description="설정 키(허용 목록). PATCH 본문의 키와 같다.")
+    label: str
+    env_var: str = Field(description="DB 값이 없을 때 쓰는 env 이름")
+    source: Literal["db", "env", "none"] = Field(description="실효 값의 출처. db가 env보다 우선한다.")
+    status: SecretStatus
+    updated_at: datetime | None = Field(default=None, description="DB 값을 마지막으로 바꾼 시각(UTC). env·none이면 null.")
+    updated_by: str | None = None
+
+
+class AdminSettingsResponse(BaseModel):
+    provider_keys: list[ProviderKeySetting]
+    writable: bool = Field(description=(
+        "DB에 키를 저장할 수 있는가. 공용 암호화(`kortravelcommon.secrets`) 적용 전에는 false이고 PATCH 저장은 503 "
+        "`SECRET_KEY_MISSING`이다."))
+
+
+class AdminSettingsUpdate(BaseModel):
+    """`provider_keys`의 빈 값은 '유지'다. `clear_provider_keys`는 DB 값을 지워 env로 되돌린다."""
+
+    model_config = ConfigDict(extra="forbid")
+    provider_keys: dict[str, str | None] = Field(default_factory=dict, max_length=16)
+    clear_provider_keys: list[str] = Field(default_factory=list, max_length=16)
+
+
+class AuthEventRecord(BaseModel):
+    """`kortravelcommon.settings.AuthEventRecord`·UI `AuthEventRow`와 같은 모양(id는 문자열)."""
+
+    id: str
+    at: datetime = Field(description="기록 시각(UTC)")
+    type: Literal["login", "logout"]
+    outcome: Literal["success", "failure"]
+    username: str | None = None
+    reason: str | None = None
+    client: str | None = None
+
+
+class AuthEventCreate(BaseModel):
+    """관리 BFF(서버 쪽 login/logout route)만 관리자 토큰으로 보낸다. 시각은 API가 정한다."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["login", "logout"]
+    outcome: Literal["success", "failure"]
+    username: Annotated[AdminPrintableText, Field(max_length=128)] | None = None
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_.:-]{1,64}$")] | None = None
+    client: Annotated[AdminPrintableText, Field(max_length=128)] | None = None
+
+
+class AuthEventPage(BaseModel):
+    items: list[AuthEventRecord]
+    next_before_id: int | None = Field(default=None, description="다음(더 오래된) 쪽을 읽을 `before_id`. 더 없으면 null.")
+
+
+class AdminRoleLabel(BaseModel):
+    """`@kor-travel/ui/admin-identity`의 `AdminIdentityRole`·`kortravelcommon.admin_roles.role_labels`와 같은 모양."""
+
+    key: Literal["viewer", "operator", "admin"]
+    label: str
+
+
+class AdminIdentity(BaseModel):
+    """관리 화면 rail 하단 AdminIdentity 표시용. 역할은 위계 순서(viewer → operator → admin)다."""
+
+    actor: str = Field(description="관리 BFF가 실은 세션 사용자(`x-transport-admin-actor`). 없으면 transport-admin.")
+    roles: list[AdminRoleLabel]

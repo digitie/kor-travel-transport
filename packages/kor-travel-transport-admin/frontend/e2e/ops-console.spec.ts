@@ -241,9 +241,13 @@ for (const width of [320, 390, 1440]) {
     await expect(dashboard.getByRole("heading", { level: 2, name: "운영 개요" })).toHaveCSS("font-size", "28px");
     await expect(dashboard.getByRole("cell").first()).toHaveCSS("font-size", "13.5px");
     if (width === 1440) {
+      // 공용 메뉴 순서(홈 → 도메인 → 운영 → 시스템)라 운영 항목은 rail 안에서 스크롤해 닿는다.
       const rail = page.getByRole("navigation", { name: "주요 메뉴" });
-      await expect(rail.getByRole("link", { name: "운영 개요" })).toBeInViewport();
-      await expect(rail.getByRole("link", { name: "주소 갱신" })).toBeInViewport();
+      for (const name of ["운영 개요", "주소 갱신"]) {
+        const link = rail.getByRole("link", { name });
+        await link.scrollIntoViewIfNeeded();
+        await expect(link).toBeInViewport();
+      }
     }
     await expect(dashboard).toContainText(requestId);
     await search.fill("fuel");

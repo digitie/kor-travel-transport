@@ -155,6 +155,9 @@ def configured_secrets(settings: Any) -> tuple[str, ...]:
     )
     raw = {str(getattr(settings, name, None) or "").strip() for name in names}
     raw.add(str(getattr(settings, "kt_ops_telegram_bot_token", None) or "").strip())
+    openai_key = getattr(settings, "openai_api_key", None)
+    if openai_key is not None and hasattr(openai_key, "get_secret_value"):
+        raw.add(openai_key.get_secret_value().strip())
     raw.update(part.strip() for part in str(getattr(settings, "kt_ops_live_ticket_secret", None) or "").split(","))
     try:  # DB 비밀번호(예외 문장의 DSN)
         password = make_url(str(getattr(settings, "database_url", "") or "")).password
@@ -167,6 +170,18 @@ def configured_secrets(settings: Any) -> tuple[str, ...]:
         if len(value) >= _MIN_SECRET_CHARS:
             values |= _secret_variants(value)
     return tuple(sorted(values, key=len, reverse=True))
+
+
+def remember_secrets(values: Iterable[str | None]) -> None:
+    """기동 뒤 생긴 비밀(관리자 설정의 provider 키 DB 값)을 가림 목록에 더한다. 이미 있던 값은 빼지 않는다."""
+    global _secret_values
+    added: set[str] = set()
+    for value in values:
+        value = (value or "").strip()
+        if len(value) >= _MIN_SECRET_CHARS:
+            added |= _secret_variants(value)
+    if added - set(_secret_values):
+        _secret_values = tuple(sorted(set(_secret_values) | added, key=len, reverse=True))
 
 
 def scrub(value: str) -> str:

@@ -10,14 +10,15 @@
 @layer admin {
   /* ── 셸: 좌측 레일 배경을 본문 끝까지 잇는다 ──────────────────────────────
      레일은 sticky h-dvh라 긴 화면 아래쪽(전체 화면 캡처·overscroll)에서 레일 열이 비었다.
-     셸 배경에 레일 폭만큼 카드 면 + 1px 경계를 깔아 레일 열이 끝까지 이어지게 한다. */
+     셸 배경에 레일 폭만큼 rail 면 + 1px 경계를 깔아 레일 열이 끝까지 이어지게 한다. 색은 공용 brand rail
+     (`AdminShell railTone="brand"`, `ADMIN_RAIL_TONE_CLASS`)과 같은 식이다 — 조정은 `--kt-rail-*`로만 한다. */
   @media (min-width: 64rem) {
     .ktt-admin {
       --ktt-rail-w: 16rem;
       background-image: linear-gradient(
         to right,
-        var(--card) calc(var(--ktt-rail-w) - 1px),
-        var(--border) calc(var(--ktt-rail-w) - 1px) var(--ktt-rail-w),
+        var(--kt-rail-bg, oklch(from var(--kt-brand) 0.29 calc(c * 0.6) h)) calc(var(--ktt-rail-w) - 1px),
+        var(--kt-rail-border, oklch(from var(--kt-brand) 0.38 calc(c * 0.5) h)) calc(var(--ktt-rail-w) - 1px) var(--ktt-rail-w),
         transparent var(--ktt-rail-w)
       );
     }

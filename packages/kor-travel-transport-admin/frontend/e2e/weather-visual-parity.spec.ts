@@ -19,6 +19,8 @@ async function loginWithFixtures(page: Page, pathname: string) {
       data: { capabilities: ["overview", "dagster"], topics: [], actions: [] },
     } });
     if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: dagster });
+    // rail 하단 계정·권한(AdminIdentity) — 공용 역할 라벨 모양.
+    if (url.pathname === "/api/admin/me") return route.fulfill({ json: { actor: "admin", roles: [{ key: "admin", label: "관리자" }] } });
     if (url.pathname === "/api/transport/transport/providers") return route.fulfill({ json: {
       items: [], generated_at: stamp, ferry_window_start: "2026-09-28", ferry_window_end: "2026-10-08",
       ferry_expected_snapshots: 0, ferry_stored_snapshots: 0,
@@ -112,7 +114,16 @@ for (const width of widths) {
       expect(content.x + content.width).toBeLessThanOrEqual(mainBox.x + mainBox.width + 1);
 
       if (width >= 1024) {
-        await expectColor(rail, "backgroundColor", "oklch(99.2% .002 250)");
+        // 공용 brand rail(AdminShell railTone="brand", common AC-7): 배경은 브랜드 hue에서 만든 어두운 면(`--_kt-rail-bg`)이다.
+        const railBg = await rail.evaluate(node => getComputedStyle(node).getPropertyValue("--_kt-rail-bg").trim());
+        expect(railBg).not.toBe("");
+        await expectColor(rail, "backgroundColor", railBg);
+        const [r, g, b] = await rail.evaluate(node => {
+          const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
+          const context = canvas.getContext("2d")!; context.fillStyle = getComputedStyle(node).backgroundColor; context.fillRect(0, 0, 1, 1);
+          return Array.from(context.getImageData(0, 0, 1, 1).data);
+        });
+        expect(Math.max(r, g, b), "brand rail은 어두운 면이다").toBeLessThan(110);
         const railBox = await rectangle(rail);
         expect(railBox.width).toBeCloseTo(256, 0);
         expect(mainBox.x).toBeCloseTo(railBox.x + railBox.width, 0);

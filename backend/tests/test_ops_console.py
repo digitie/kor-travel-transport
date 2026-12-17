@@ -71,6 +71,22 @@ def test_revision_0067_stays_frozen() -> None:
     assert downgrade_digest == "766bad46a99a28afc7c1eae563e197e364ce47bef00ad1354dbe3e502e70610b"
 
 
+def test_revision_0070_freezes_common_170_store_patch() -> None:
+    """0070은 py-v1.7.0의 `store_patch_sql`을 그대로 얼린다(설치된 Common과 어긋나면 이관을 다시 만든다)."""
+    from kortravelcommon.ops.store import store_patch_sql
+
+    path = BACKEND / "alembic/versions/0070_ops_console_store_parity.py"
+    spec = importlib.util.spec_from_file_location("ops_console_0070", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.down_revision == "0069_admin_settings"
+    assert module.UPGRADE_SQL == tuple(store_patch_sql(ops_console.LEDGER))
+    for statement in (*module.UPGRADE_SQL, *module.DOWNGRADE_SQL):
+        assert not re.search(r"(?<![:\w]):[A-Za-z_]", statement), statement[:120]
+
+
 def test_frozen_statements_have_no_bind_markers() -> None:
     """`op.execute(str)`는 SQLAlchemy `text()`라 `:name`을 bind로 읽는다. 얼린 문장에 그런 표식이 없어야 한다."""
     for statement in _migration().FROZEN_STATEMENTS:

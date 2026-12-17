@@ -19,7 +19,7 @@ import logging
 import secrets
 import traceback
 from collections import OrderedDict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from contextlib import suppress
 from dataclasses import dataclass
@@ -52,7 +52,8 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
-from app.core import ops_console, ops_live, ops_rest
+from app.core import admin_roles, ops_console, ops_live, ops_rest
+from app.admin_settings_routes import build_admin_settings_router
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
@@ -60,6 +61,7 @@ from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, pr
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
 from app.services.rest_area_collection import rest_area_hours
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
+from app.services import runtime_settings
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
@@ -320,7 +322,9 @@ def _install_exception_log_redaction(settings: Settings) -> None:
     secrets_to_hide = tuple(
         secret
         for secret in (settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
-                       settings.fuel_refresh_internal_token)
+                       settings.fuel_refresh_internal_token,
+                       # 관리자 설정의 provider 키(env 원래 값 + DB 덮어쓰기 값).
+                       *runtime_settings.secret_values(settings))
         if secret
     )
     for name in _REDACTED_EXCEPTION_LOGGERS:
@@ -352,7 +356,10 @@ PUBLIC_ADMIN_PATHS = frozenset({"/v1/admin/collector-status"})
 # 지나지 않고 `Origin` 허용 목록 + ticket으로 닫힌다(공개 gateway도 그 한 경로만 연다).
 ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin", ops_live.OPS_PREFIX)
 ADMIN_NOT_FOUND_DETAIL = "사용할 수 없는 관리자 경로입니다."
+ADMIN_FORBIDDEN_DETAIL = "이 작업을 할 수 있는 관리 역할이 없습니다."
 MAX_TRANSPORT_STATISTICS_CACHE_ENTRIES = 128
+#: 관리자 설정의 키 교체로 다시 만든 서비스의 옛 인스턴스를 닫기 전 기다리는 시간(진행 중 요청 몫).
+RETIRED_SERVICE_GRACE_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -478,9 +485,60 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     aclosing(ops_api), _app_lifespan(app)):
             yield
 
+    async def refresh_provider_keys(app: FastAPI, *, force: bool) -> None:
+        """관리자 설정의 provider 키 DB 값을 다시 읽어 `resolved_settings`에 제자리 적용한다(`runtime_settings`).
+
+        모든 서비스가 같은 `Settings` 객체를 호출 때 읽으므로 키 교체는 재시작 없이 반영된다. 공공데이터 키가 없다가
+        생기거나(또는 그 반대) 하면 sample/실제 client를 생성 때 고르는 서비스만 다시 만든다.
+        """
+        had_public_key = bool(resolved_settings.data_go_kr_service_key)
+        changed = await runtime_settings.refresh(resolved_settings, session_factory, force=force)
+        if not changed:
+            return
+        _install_exception_log_redaction(resolved_settings)
+        ops_console.remember_secrets(runtime_settings.secret_values(resolved_settings))
+        if had_public_key != bool(resolved_settings.data_go_kr_service_key) and hasattr(app.state, "holiday_service"):
+            # 진행 중인 요청은 옛 서비스로 끝낸다. 옛 비행편 서비스는 유예 뒤 닫는다.
+            retire_later(app, app.state.flight_status_service.aclose)
+            app.state.collection_service = CollectionService(resolved_settings)
+            app.state.flight_status_service = FlightStatusService(resolved_settings)
+            app.state.holiday_service = HolidayService(resolved_settings)
+        if changed & {"kex_ex_api_key", "data_go_kr_service_key"} and hasattr(app.state, "transport_collection_service"):
+            # 고속도로·유가 provider는 생성 때 키를 잡는다 — 새 키로 다시 만들고 옛 것은 유예 뒤 닫는다.
+            retire_later(app, app.state.transport_collection_service.close)
+            app.state.transport_collection_service = TransportCollectionService(resolved_settings)
+        logger.info("provider_keys_applied changed=%s", ",".join(sorted(changed)))
+
+    def retire_later(app: FastAPI, close: Callable[[], Awaitable[Any]]) -> None:
+        """키 교체로 물러난 서비스를 진행 중 요청이 끝날 시간(`RETIRED_SERVICE_GRACE_SECONDS`) 뒤 닫는다."""
+        async def close_after_grace() -> None:
+            await asyncio.sleep(RETIRED_SERVICE_GRACE_SECONDS)
+            with suppress(Exception):
+                await close()
+
+        if not hasattr(app.state, "retired_services"):
+            app.state.retired_services = {}
+        retired = app.state.retired_services
+        task = asyncio.create_task(close_after_grace())
+        retired[task] = close
+        task.add_done_callback(lambda done: retired.pop(done, None))
+
+    async def refresh_provider_keys_safely(app: FastAPI, *, force: bool) -> None:
+        try:
+            await refresh_provider_keys(app, force=force)
+        except Exception as exc:  # noqa: BLE001 — 읽기 실패는 마지막 값(처음이면 env)을 유지한다.
+            logger.warning("provider_key_refresh_failed error=%s", type(exc).__name__)
+
+    async def provider_key_refresh_loop(app: FastAPI) -> None:
+        while True:
+            await asyncio.sleep(runtime_settings.REFRESH_TTL_SECONDS)
+            await refresh_provider_keys_safely(app, force=True)
+
     @asynccontextmanager
     async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database(engine)
+        # 서비스를 만들기 전에 관리자 설정의 provider 키를 적용한다(그 뒤로는 주기 확인·PATCH 직후 적용).
+        await refresh_provider_keys_safely(app, force=True)
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.settings = resolved_settings
@@ -566,6 +624,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.info("in-process scheduler disabled; Dagster owns collection execution")
 
         startup_warmup_task = None
+        app.state.provider_key_task = asyncio.create_task(provider_key_refresh_loop(app))
         try:
             async with AsyncExitStack() as stack:
                 if fuel_mcp_http is not None:
@@ -586,6 +645,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ))
                 yield
         finally:
+            app.state.provider_key_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await app.state.provider_key_task
+            # 유예 중인 옛 서비스는 기다리지 않고 바로 닫는다.
+            for task, close in list(getattr(app.state, "retired_services", {}).items()):
+                task.cancel()
+                with suppress(Exception):
+                    await close()
             if startup_warmup_task is not None:
                 startup_warmup_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -711,25 +778,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings.transport_admin_write_token, request.headers.get("x-transport-admin-token")
         )
 
+    def admin_role_allowed(request: Request) -> bool:
+        """토큰이 맞은 관리자 요청의 역할 판정(`app/core/admin_roles.py`). 판정한 역할은 `request.state.admin_roles`에 둔다."""
+        path = request.scope.get("path", "")
+        required = admin_roles.required_role(request.method, path)
+        roles = admin_roles.request_roles(request.headers.get(admin_roles.ROLES_HEADER),
+                                        required=resolved_settings.transport_admin_roles_required)
+        request.state.admin_roles = roles or frozenset()
+        return required is None or (roles is not None and admin_roles.has_role(roles, required))
+
     @app.middleware("http")
     async def guard_admin_routes(request: Request, call_next):
         path = request.scope.get("path", "")
-        if (
-            path.lower().startswith(ADMIN_PATH_PREFIXES)
-            and path.rstrip("/") not in PUBLIC_ADMIN_PATHS
-            and not admin_token_valid(request)
-        ):
-            return JSONResponse(
-                status_code=404,
-                content={
-                    "type": "about:blank",
-                    "title": HTTPStatus.NOT_FOUND.phrase,
-                    "status": 404,
-                    "detail": ADMIN_NOT_FOUND_DETAIL,
-                    "instance": path,
-                },
-                media_type="application/problem+json",
-            )
+        if path.lower().startswith(ADMIN_PATH_PREFIXES) and path.rstrip("/") not in PUBLIC_ADMIN_PATHS:
+            if not admin_token_valid(request):
+                return JSONResponse(
+                    status_code=404,
+                    content={
+                        "type": "about:blank",
+                        "title": HTTPStatus.NOT_FOUND.phrase,
+                        "status": 404,
+                        "detail": ADMIN_NOT_FOUND_DETAIL,
+                        "instance": path,
+                    },
+                    media_type="application/problem+json",
+                )
+            # 역할 부족·역할 헤더 형식 오류(운영에서는 누락 포함)는 403이다 — 토큰이 맞은 BFF에는 경로가 이미 보인다.
+            if not admin_role_allowed(request):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "type": "about:blank",
+                        "title": HTTPStatus.FORBIDDEN.phrase,
+                        "status": 403,
+                        "detail": ADMIN_FORBIDDEN_DETAIL,
+                        "instance": path,
+                        "code": "ADMIN_ROLE_REQUIRED",
+                    },
+                    media_type="application/problem+json",
+                )
         return await call_next(request)
 
     @app.middleware("http")
@@ -819,6 +906,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/admin/backups", "post"): (404, 503),
             ("/v1/admin/backups/{filename}", "get"): (400, 404),
             ("/v1/admin/backups/restore", "post"): (400, 404, 409, 503),
+            ("/v1/admin/me", "get"): (404,),
+            ("/v1/admin/settings", "get"): (404,),
+            ("/v1/admin/settings", "patch"): (404, 503),
+            ("/v1/admin/auth-events", "get"): (404,),
+            ("/v1/admin/auth-events", "post"): (404,),
             # 장소 지도는 혼잡(입장 거절)을 429, 25초 시한 초과를 504로 알린다(둘 다 Retry-After).
             ("/v1/transport/features/places", "get"): (429, 504),
             # 실시간 TAGO 시간표는 설정·참조 데이터·상류 provider 상태를 함께 반영한다.
@@ -858,6 +950,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 codes = [code for code in operation["responses"] if str(code).startswith(("4", "5"))]
                 codes.extend(str(code) for code in documented_errors.get((path, method), ()))
+                if (path.startswith(("/v1/admin/", "/v1/transport/admin/")) and path not in PUBLIC_ADMIN_PATHS
+                        and admin_roles.required_role(method, path) is not None):
+                    codes.append("403")  # 관리 역할 부족(`app/core/admin_roles.py`)
                 codes.append("500")
                 if path.startswith(ops_live.OPS_PREFIX + "/"):
                     # 공용 운영 오류는 problem+json, 토큰을 숨기는 404는 앱 ProblemDetails도 가능하다.
@@ -940,6 +1035,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def require_admin_token(request: Request) -> None:
         if not admin_token_valid(request):
             raise HTTPException(status_code=404, detail=ADMIN_NOT_FOUND_DETAIL)
+        if not admin_role_allowed(request):
+            raise HTTPException(status_code=403, detail=ADMIN_FORBIDDEN_DETAIL)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(session: AsyncSession = Depends(get_db)) -> HealthResponse:
@@ -3902,6 +3999,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # fixed, everything else is versioned). All other routes live under `/v1`
     # (ADR-005) -- a clean-cut, no legacy unprefixed alias.
     app.include_router(router, prefix="/v1")
+    app.include_router(build_admin_settings_router(
+        resolved_settings, get_db, require_admin_token,
+        lambda: refresh_provider_keys_safely(app, force=True),
+    ), prefix="/v1")
     app.include_router(build_public_parking_router(get_db), prefix="/v1")
     app.include_router(build_general_rail_router(get_db), prefix="/v1")
     app.include_router(build_ferry_reference_router(get_db), prefix="/v1")
