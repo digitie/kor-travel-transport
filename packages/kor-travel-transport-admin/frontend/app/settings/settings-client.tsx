@@ -1,7 +1,8 @@
 "use client";
 
 import { AuthEventTable, SecretSettingsForm, SettingsSection, type AuthEventRow, type SecretFieldSpec } from "@kor-travel/ui/settings";
-import { useCallback, useEffect, useState } from "react";
+import { useOpsQuery } from "@kor-travel/ui/ops";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -34,38 +35,25 @@ async function readJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
+const PAGE = 50;
+const MAX_EVENTS = 200; // API `limit` 상한
+
+async function readJsonFrom<T>(url: string, signal: AbortSignal): Promise<T> {
+  return readJson<T>(await fetch(url, { cache: "no-store", signal }));
+}
+
 /** 설정: 로그인 기록 · 제공기관 키 상태(읽기 전용) · 제공기관 키 변경(관리자). 공용 `@kor-travel/ui/settings` 구역을 쓴다. */
 export function SettingsClient() {
-  const [keys, setKeys] = useState<ProviderKeySetting[] | null>(null);
-  const [keysError, setKeysError] = useState(false);
-  const [events, setEvents] = useState<AuthEventRow[] | null>(null);
-  const [nextBefore, setNextBefore] = useState<number | null>(null);
-  const [eventsError, setEventsError] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-
-  const loadKeys = useCallback(async () => {
-    setKeysError(false);
-    try { setKeys((await readJson<{ provider_keys: ProviderKeySetting[] }>(await fetch("/api/admin/settings", { cache: "no-store" }))).provider_keys); }
-    catch { setKeysError(true); }
-  }, []);
-  const loadEvents = useCallback(async (before?: number) => {
-    setEventsError(false);
-    try {
-      const query = new URLSearchParams({ limit: "50", ...(before ? { before_id: String(before) } : {}) });
-      const page = await readJson<AuthEventPage>(await fetch(`/api/admin/auth-events?${query}`, { cache: "no-store" }));
-      setEvents(previous => (before && previous ? [...previous, ...page.items] : page.items));
-      setNextBefore(page.next_before_id);
-    } catch { setEventsError(true); }
-  }, []);
-
-  useEffect(() => {
-    void loadKeys();
-    void loadEvents();
-    fetch("/api/admin/me", { cache: "no-store" })
-      .then(response => readJson<Identity>(response))
-      .then(identity => setIsAdmin(identity.roles.some(role => role.key === "admin")))
-      .catch(() => setIsAdmin(false));
-  }, [loadKeys, loadEvents]);
+  const [eventLimit, setEventLimit] = useState(PAGE);
+  const [saved, setSaved] = useState<ProviderKeySetting[] | null>(null);
+  const keysQuery = useOpsQuery(["admin-settings"],
+    signal => readJsonFrom<{ provider_keys: ProviderKeySetting[] }>("/api/admin/settings", signal));
+  const eventsQuery = useOpsQuery(["admin-auth-events", eventLimit],
+    signal => readJsonFrom<AuthEventPage>(`/api/admin/auth-events?limit=${eventLimit}`, signal));
+  const identityQuery = useOpsQuery(["admin-me"], signal => readJsonFrom<Identity>("/api/admin/me", signal));
+  const keys = saved ?? keysQuery.data?.provider_keys ?? null;
+  const events = eventsQuery.data?.items ?? null;
+  const isAdmin = identityQuery.data?.roles.some(role => role.key === "admin") ?? false;
 
   const fields: SecretFieldSpec[] = (keys ?? []).map(item => ({
     key: item.key, label: item.label, description: sourceText(item), status: item.status,
@@ -82,24 +70,26 @@ export function SettingsClient() {
       body: JSON.stringify({ provider_keys: changed }),
     });
     const body = await readJson<{ provider_keys: ProviderKeySetting[] }>(response);
-    setKeys(body.provider_keys);
+    setSaved(body.provider_keys);
   }
 
   return (
     <div className="grid gap-6" data-testid="transport-settings">
       <SettingsSection title="로그인 기록" description="관리 화면 로그인·로그아웃 결과입니다(최신순, KST).">
-        <AuthEventTable rows={events} loading={events === null && !eventsError} error={eventsError || undefined}
-          onRetry={() => void loadEvents()} />
-        {nextBefore ? (
+        <AuthEventTable rows={events} loading={eventsQuery.loading && events === null} error={eventsQuery.failed || undefined}
+          onRetry={eventsQuery.retry} />
+        {eventsQuery.data?.next_before_id && eventLimit < MAX_EVENTS ? (
           <div className="mt-3">
-            <Button type="button" variant="outline" size="sm" onClick={() => void loadEvents(nextBefore)}>이전 기록 더 보기</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setEventLimit(limit => Math.min(limit + PAGE, MAX_EVENTS))}>
+              이전 기록 더 보기
+            </Button>
           </div>
         ) : null}
       </SettingsSection>
 
-      {keysError ? (
+      {keysQuery.failed && !saved ? (
         <SettingsSection title="제공기관 키" description="제공기관 키 상태를 불러오지 못했습니다.">
-          <Button type="button" variant="outline" size="sm" onClick={() => void loadKeys()}>다시 시도</Button>
+          <Button type="button" variant="outline" size="sm" onClick={keysQuery.retry}>다시 시도</Button>
         </SettingsSection>
       ) : (
         <>

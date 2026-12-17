@@ -3,44 +3,21 @@
 "use client";
 
 import { AdminIdentity, type AdminIdentityRole } from "@kor-travel/ui/admin-identity";
-import { buildAdminMenu } from "@kor-travel/ui/admin-menu";
 import { AdminBrandLink, AdminLogoutButton, AdminShell as CommonAdminShell } from "@kor-travel/ui/admin-shell";
-import { AppMenu, type AppMenuGroup } from "@kor-travel/ui/app-menu";
+import { AppMenu } from "@kor-travel/ui/app-menu";
+import { useOpsQuery } from "@kor-travel/ui/ops";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 
-import { NAV_GROUPS, SYSTEM_NAV, getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
+import { getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
+import { transportMenuGroups } from "@/components/admin-menu-groups";
 import { activeOpsItem, opsQuery } from "./ops-menu";
 import { AdminMenuLink, OpsMenuProvider, useOpsGroups } from "./ops-navigation";
 import { notifyAdminLogout } from "@/lib/admin-logout";
 
 export { PageHeader } from "@/components/page-header";
 export type { PageHeaderProps, AdminBreadcrumb } from "@/components/page-header";
-
-type NavLink = { href: string; label: string; icon: (typeof NAV_GROUPS)[number]["items"][number]["icon"] };
-const menuItem = ({ href, label, icon: Icon }: NavLink) => ({ id: href, href, label, icon: <Icon aria-hidden="true" className="size-4" /> });
-
-const [HOME, ...DOMAINS] = NAV_GROUPS;
-const DOMAIN_GROUPS: AppMenuGroup[] = DOMAINS.map((group) => ({
-  id: `domain-${group.section}`, label: group.group, items: group.items.map(menuItem),
-}));
-const SYSTEM = {
-  settings: menuItem(SYSTEM_NAV.settings),
-  apiCheck: menuItem(SYSTEM_NAV.apiCheck),
-};
-
-/** 공용 표준 순서(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템, common AC-1). */
-export function transportMenuGroups(opsGroups: readonly AppMenuGroup[]): AppMenuGroup[] {
-  // 운영 메뉴 조회 실패 안내는 ops 그룹이 아니므로 표준 순서 밖에서 시스템 앞에 둔다.
-  const recovery = opsGroups.filter(group => group.id === "menu-recovery");
-  const groups = buildAdminMenu({
-    home: HOME.items.map(menuItem), domains: DOMAIN_GROUPS,
-    ops: opsGroups.filter(group => group.id !== "menu-recovery"), system: SYSTEM,
-  });
-  if (recovery.length) groups.splice(groups.length - 1, 0, ...recovery);
-  return groups;
-}
 
 function AdminMenu({ pathname, view }: { pathname: string; view?: string | null }) {
   const groups = useOpsGroups();
@@ -51,19 +28,11 @@ function AdminMenu({ pathname, view }: { pathname: string; view?: string | null 
 
 type Identity = { actor: string; roles: AdminIdentityRole[] };
 
-/** rail 하단 계정·권한(common AC-6). 조회 실패면 표시하지 않는다(로그아웃은 그대로). */
-function useAdminIdentity(enabled: boolean) {
-  const [identity, setIdentity] = useState<Identity | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
-    fetch("/api/admin/me", { cache: "no-store", signal: controller.signal })
-      .then(async response => (response.ok ? (await response.json()) as Identity : null))
-      .then(value => { if (value && Array.isArray(value.roles)) setIdentity(value); })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [enabled]);
-  return identity;
+async function readIdentity(signal: AbortSignal): Promise<Identity | null> {
+  const response = await fetch("/api/admin/me", { cache: "no-store", signal });
+  if (!response.ok) return null;
+  const value = (await response.json()) as Identity;
+  return Array.isArray(value?.roles) ? value : null;
 }
 
 // 검색 매개변수 구독만 경계 안에 두어 쿼리 이동에도 셸과 본문 노드를 유지한다.
@@ -83,7 +52,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const active = getActiveAdminItem(pathname);
   // 첫 서버 렌더도 페이지 PageHeader와 같은 정본(PAGE_HEADINGS)을 써서 hydration 뒤 제목·설명이 바뀌지 않는다.
   const heading = getAdminPageHeading(pathname);
-  const identity = useAdminIdentity(pathname !== "/login" && !pathname?.startsWith("/public"));
+  // rail 하단 계정·권한(common AC-6). 조회 실패면 표시하지 않는다(로그아웃은 그대로).
+  const identity = useOpsQuery(["admin-me"], readIdentity, { enabled: pathname !== "/login" && !pathname?.startsWith("/public") }).data ?? null;
 
   if (pathname === "/login") return <>{children}</>;
 
