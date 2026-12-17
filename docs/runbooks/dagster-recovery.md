@@ -221,6 +221,19 @@ CPU/RSS·다른 location health를 같은 길이의 전후 창으로 비교한�
 두 예약이 분리되었어도 실행시간이2분보다 길면 CPU peak가 겹칠 수 있다.
 실측 악화 시 원인과 provider 보호 상태를 확인하고, 수집 주기·동시성을 임의로 낮추지 않는다.
 
+## 옛 컨테이너 native run 정산 센서 (opt-in)
+
+`transport_native_incarnation_recovery`는 Common `native_incarnation_recovery_sensor`다(`app/dagster/native_recovery.py`).
+code-server 컨테이너가 바뀌어 `DefaultRunLauncher`가 띄운 run worker가 사라졌는데 STARTED로 남은 run을, 지금 컨테이너 init
+시작(시계 오차 포함)보다 먼저 시작했고 이 location·repository origin·launcher 태그가 정확히 맞을 때만 `RUN_WORKER_RESTART`
+실패로 닫는다. RunRequest·kill·DB 직접 쓰기는 없고 `collection_runs` 행 회수와 게시 fencing은 위 회수 sensor가 그대로 맡는다.
+
+- 등록: `TRANSPORT_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`에 운영 code location의 RemoteRepositoryOrigin ID(40자 소문자
+  hex)를 넣을 때만 등록되고 기본 STOPPED다. 비우면 등록하지 않고, 형식이 틀리면 값 없이 경고만 남긴다.
+- 켜기: 값을 넣어 배포한 뒤 Dagster UI에서 센서를 켜고 첫 tick이 cursor만 기록하는지, 이후 정산 건수 로그를 확인한다.
+- code-server heartbeat probe(`kortravelcommon.dagster_heartbeat`)도 첫 healthy 뒤 같은 location의 옛 STARTED run을 한 번
+  실패로 만든다. 대상이 겹치지만 둘 다 상태를 다시 읽은 뒤 기록한다. 하나로 모으는 결정은 Common·Manager 몫이다.
+
 ## 실제 instance와 배포 순서
 
 공용 운영은 Manager instance YAML을 사용한다. 소비자의 `backend/dagster_home/dagster.yaml`
