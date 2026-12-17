@@ -26,6 +26,21 @@ describe("POST /api/auth/login", () => {
     expect(response.status).toBe(200); expect((await response.json()).next).toBe("/");
     expect(response.headers.get("set-cookie")).toContain("HttpOnly");
   });
+  it("성공·실패 로그인을 기록하고 기록 API 오류로 로그인을 막지 않는다", async () => {
+    vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", "t".repeat(40));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await POST(request({ username: "admin", password: "wrong" }))).status).toBe(401);
+    expect((await POST(request({ username: "admin", password: "correct" }))).status).toBe(200);
+    const bodies = fetchMock.mock.calls.map(call => JSON.parse(String((call as unknown as [URL, RequestInit])[1].body)));
+    expect(bodies).toEqual([
+      { type: "login", outcome: "failure", username: "admin", reason: "invalid_credentials", client: null },
+      { type: "login", outcome: "success", username: "admin", reason: null, client: null },
+    ]);
+    expect(JSON.stringify(bodies)).not.toContain("correct");
+    vi.unstubAllGlobals();
+  });
   it("다른 origin과 잘못된 암호를 거부한다", async () => {
     expect((await POST(new NextRequest("http://transport.test/api/auth/login", { method: "POST", headers: { origin: "https://bad.example", "content-type": "application/json" }, body: "{}" }))).status).toBe(403);
     expect((await POST(request({ username: "admin", password: "wrong" }))).status).toBe(401);
