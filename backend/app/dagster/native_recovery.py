@@ -9,9 +9,11 @@ location·repository origin·launcher 태그가 정확히 맞고 시작 시각�
 상태를 읽어 `collection_runs` 행을 정리하고 게시 fencing(`OwnerLease`)을 지킨다. 이 센서가 run을 먼저
 FAILURE로 닫으면 회수 센서가 다음 tick에 그 run의 행을 더 빨리 정리할 뿐 fencing 규칙은 그대로다.
 
-code-server의 Common heartbeat probe도 첫 healthy 뒤 한 번 같은 location의 옛 STARTED run을 실패로
-만든다. 이 센서는 origin·launcher 태그·시계 오차까지 대조하는 더 엄격한 경로이고, 운영에서 origin ID를
-확인해 env로 준 경우에만 등록한다(geo와 같은 방식). 둘 다 상태를 다시 읽은 뒤에만 실패를 기록한다.
+code-server의 Common heartbeat probe도 첫 healthy 뒤 한 번 같은 location 태그의 옛 STARTED run을 다시
+읽지 않고 실패로 만든다. 그래서 평소에는 reaper가 먼저 닫고, 이 센서(새 컨테이너 첫 tick은 cursor만
+기록, 60초 grace)는 reaper가 실패했거나 놓친 run을 잡는 보조 경로다. 둘이 겹치면 같은 run에 실패 이벤트가
+두 번 남을 수 있다(인프라 재시도 sensor는 run_key로 중복을 막는다). 운영에서 origin ID를 확인해 env로 준
+경우에만 등록한다(geo와 같은 방식).
 """
 
 from __future__ import annotations
