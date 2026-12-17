@@ -338,6 +338,70 @@ legacy 병렬 요청 경로:
   혼동하지 않는다.
 - 이 방식은 LAN IP와 `https://pr.digitie.mywire.org/` 외부 도메인을 같은 빌드로 처리하고, 외부 HTTPS 페이지가 HTTP API 포트를 직접 호출하는 문제를 피하기 위한 기본값이다.
 
+## 관리자 설정(provider 키·로그인 기록)
+
+소유자 결정(2026-12-17)에 따라 관리 화면에 설정 영역을 둔다. 공용 UI는 `@kor-travel/ui` `./settings`(common 1.5.0),
+공용 Python 계약은 `kortravelcommon.settings`(common 1.7.0, 미배포)이며 그 전까지 같은 모양을 이 저장소에 둔다.
+
+- API(모두 `/v1/admin/*` — 관리자 토큰 미들웨어가 먼저 닫는다. 토큰 미설정·32바이트 미만·불일치면 404):
+  - `GET /v1/admin/settings` → `{provider_keys: [{key, label, env_var, source: db|env|none, status: {configured, hint},
+    updated_at, updated_by}]}`. 원문은 내지 않는다(`hint`는 끝 4자, 12자 미만이거나 값이 없으면 null — common `secret_hint`).
+  - `PATCH /v1/admin/settings` ← `{provider_keys: {key: value}, clear_provider_keys: [key]}`. 허용 목록 밖 키·형식 오류는
+    아무것도 쓰지 않고 422. 빈 값은 유지, clear는 DB 값을 지워 env로 되돌린다. `runtime_setting_audits`에 `[REDACTED]`로 감사한다.
+    행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
+  - `GET /v1/admin/auth-events?limit=&before_id=` → `{items: [{id, at, type, outcome, username?, reason?, client?}],
+    next_before_id}`(최신순). `POST /v1/admin/auth-events`는 관리 BFF의 login/logout route만 부른다(시각은 API가 정한다).
+- DB 키 저장은 공용 암호화(`kortravelcommon.secrets`, transport #422) 전까지 꺼져 있다. PATCH 값 저장은 503 `SECRET_KEY_MISSING`이고
+  응답은 `writable=false`이며, 화면은 읽기 전용 상태와 안내를 보인다. 지금 실효 키는 env다.
+- 실효 provider 키 = DB 값이 있으면 그 값, 없으면 env. 허용 목록은 `DATA_GO_KR_SERVICE_KEY`, `KEX_EX_API_KEY`,
+  `KRIC_SERVICE_KEY`, `VWORLD_API_KEY`, `KAKAO_REST_API_KEY`, `OPENAI_API_KEY`다(`app/services/runtime_settings.py`).
+  모든 소비자가 `Settings` 필드를 호출 때 읽으므로 그 객체의 필드를 제자리에서 바꿔 적용한다.
+  - API: 기동 때(서비스 생성 전), 30초마다, PATCH 직후 즉시. 공공데이터 키가 없다가 생기면(또는 반대) sample/실제 client를
+    생성 때 고르는 서비스(주차 수집·비행편·공휴일)만 다시 만든다. 가림 목록(예외 로그·운영 콘솔)에 새 값을 더한다.
+  - Dagster: op 시작 때 `_settings()`가 읽는다(같은 프로세스 30초 캐시, PostgreSQL만, 5초 상한). 주소 갱신 sensor·추천 메뉴
+    schedule의 실행 판정도 같은 값을 본다. 다만 추천 메뉴 schedule 등록 자체는 코드 서버 기동 때 env 키 기준이다.
+  - 읽기 실패는 마지막 값(처음이면 env)을 유지한다.
+- 관리 BFF `app/api/auth/login`·`logout`이 결과를 기록한다(`lib/admin-auth-events.ts`, 2초 상한). 기록 실패는 경고 로그만
+  남기고 로그인·로그아웃 결과를 바꾸지 않는다. 비밀번호는 보내지 않는다.
+
+## 관리 메뉴·설정 화면(공용 채택)
+
+- 메뉴: `components/admin-shell.tsx`의 `transportMenuGroups`가 공용 `buildAdminMenu`(common AC-1)로 만든다. 순서는 홈 →
+  도메인(교통·고속도로·유가·주차장·기차·버스·항공·여객선) → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템(설정·API 점검)이다.
+  운영 메뉴 조회 실패 안내 그룹은 시스템 앞에 둔다.
+- rail: `railTone="brand"`(브랜드 자홍 hue 330의 어두운 면). rail 안에는 `kt-` 토큰만 쓰고, 조정은 `--kt-rail-*`로 한다.
+  `app/admin-polish.css`의 rail 열 연장 배경도 같은 식을 쓴다. 하단은 `AdminIdentity`(`/api/admin/me` → `/v1/admin/me`)와 로그아웃이다.
+- 설정 화면 `/settings`(`app/settings/`): 로그인 기록 `AuthEventTable`(최신순, 더 보기), 제공기관 키 상태(읽기 전용
+  `SecretSettingsForm`), 제공기관 키 변경(`SecretSettingsForm`, `admin`만 편집 — API도 admin을 요구한다).
+  BFF `/api/admin/{settings,auth-events,me}`는 `lib/admin-api.ts`가 세션 사용자·세션 역할·관리자 토큰을 직접 싣는다.
+
+## 관리 역할(viewer·operator·admin)
+
+소유자 결정(2026-12-17). 공용 모델은 kor-travel-common에서 정의 중이다(미배포 — 같은 모양을 `backend/app/core/admin_roles.py`와
+관리 BFF `lib/admin-roles.ts`에 두고 배포 뒤 import만 바꾼다). 위계는 `admin ⊇ operator ⊇ viewer`다.
+
+- 세션 역할: 관리 BFF env `TRANSPORT_ADMIN_SESSION_ROLES`(쉼표 구분, 기본 `admin` — 예전 단일 관리자). 모르는 값이 섞이거나 비면
+  빈 헤더를 실어 API가 403으로 닫는다.
+- 전달: 관리 API 호출마다 `x-transport-admin-roles`(관리자 토큰 `x-transport-admin-token`·행위자 `x-transport-admin-actor`와
+  같은 신뢰 경로). API는 토큰이 맞은 요청에서만 이 헤더를 본다(토큰이 틀리면 지금처럼 404).
+- 강제: API env `TRANSPORT_ADMIN_ROLES_REQUIRED`(운영 overlay `docker-compose.shared.yml`이 `true`). true면 헤더 누락도 403,
+  false(개발·시험)면 누락을 `admin`으로 본다. 형식이 틀린 헤더는 늘 403(`code=ADMIN_ROLE_REQUIRED`)이다.
+- 경로별 최소 역할(`required_role`, 첫 일치. 모르는 쓰기는 admin):
+
+  | 요청 | 최소 역할 |
+  | --- | --- |
+  | 관리 GET 전체(`/v1/admin/*`, `/v1/transport/admin/*`, `/v1/ops/*`, `/v1/admin/me`) | viewer |
+  | `GET /v1/admin/backups/{filename}`(DB 덤프 — provider 키 포함) | admin |
+  | `POST /v1/admin/collect`, `POST /v1/admin/backups`, `POST /v1/transport/admin/*`(좌표 보정·역 매핑) | operator |
+  | `POST /v1/ops/actions`, `.../recover` | operator(동작별: `run.force_terminate`만 admin) |
+  | `PATCH /v1/admin/settings`, `POST /v1/admin/backups/restore`, 그 밖의 쓰기 | admin |
+  | `POST /v1/admin/auth-events`(로그인 전 BFF 시스템 기록) | 토큰만 |
+
+- 운영 콘솔: `AdminPrincipal.roles`로 허용 동작을 줄인다. 그래서 `/v1/ops/capabilities`의 허용 동작도 역할을 따른다.
+  `TRANSPORT_OPS_ACTION_GRANTS`가 있으면 그 역할 안에서 다시 줄인다.
+- BFF가 Dagster에 직접 예약하는 주소 갱신 실행(`POST /api/address-refresh`)은 BFF가 operator 이상인지 확인한다.
+- AdminIdentity 표시: `GET /v1/admin/me` → `{actor, roles}`.
+
 ## 운영상 주의할 점
 
 - PostgreSQL 런타임 데이터는 공용 PostgreSQL(`127.0.0.1:11000`)의 `kor_travel_transport`에 있다. 쉬는

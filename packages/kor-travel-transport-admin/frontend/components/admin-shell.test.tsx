@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
 import { AdminShell } from "./admin-shell";
 import { PageHeader } from "./page-header";
-import { NAV_GROUPS, PAGE_HEADINGS } from "./admin-nav";
+import { NAV_GROUPS, PAGE_HEADINGS, SYSTEM_NAV } from "./admin-nav";
 
 const navigation = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
@@ -25,6 +25,7 @@ test.each([
   ["/ops/x/address-refresh", "/ops/x/address-refresh"],
   ["/ops/x/address-refresh/runs/example", "/ops/x/address-refresh"],
   ["/api-test", "/api-test"],
+  ["/settings", "/settings"],
   ["/bus/express/terminal/1", "/bus/express"],
   ["/bus/intercity/terminal/1", "/bus/intercity"],
 ])("%s 경로는 %s 메뉴만 활성화한다", (pathname, href) => {
@@ -143,7 +144,7 @@ test.each([
 });
 
 test("모든 메뉴 항목은 페이지 제목·설명 정본을 가진다", () => {
-  const hrefs = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.href));
+  const hrefs = [...NAV_GROUPS.flatMap((group) => group.items.map((item) => item.href)), ...Object.values(SYSTEM_NAV).map((item) => item.href)];
   expect(Object.keys(PAGE_HEADINGS).sort()).toEqual([...hrefs, "/ops"].sort());
   for (const heading of Object.values(PAGE_HEADINGS)) {
     expect(heading.title.trim()).not.toBe("");

@@ -8,6 +8,8 @@ import { opsQuery } from "./ops-menu";
 import { HomeOpsMenu, OpsExtensionHeader } from "./ops-navigation";
 
 const route = vi.hoisted(() => ({ path: "/ops", view: "", id: "" }));
+// rail 계정 조회(`/api/admin/me`)는 이 시험의 fetch 순서·횟수와 무관하다.
+vi.mock("./admin-identity-query", () => ({ useAdminIdentity: () => null }));
 vi.mock("next/navigation", () => ({
   usePathname: () => route.path, useSearchParams: () => new URLSearchParams({ view: route.view, id: route.id }),
   useRouter: () => ({ push: vi.fn() }),
@@ -33,9 +35,12 @@ test("홈과 주요 메뉴가 공통 그룹·순서·라벨·경로를 공유하
   advertise("logs", "calls", "resources", "dagster", "datasets", "failures", "overview");
   render(<AdminShell><HomeOpsMenu /></AdminShell>);
   await nav().findByRole("link", { name: "운영 개요" });
-  expect(nav().getAllByRole("link").slice(0, 12).map(link => link.textContent)).toEqual([
-    "홈", "운영 개요", "Dagster 카탈로그", "실패 알림", "스케줄·센서", "데이터셋 신선도",
-    "자원·실시간 지표", "API 호출", "로그·요청 타임라인", "수집 상태", "주소 갱신", "교통 지도",
+  // 공용 buildAdminMenu 순서: 홈 → 도메인 → 운영 콘솔 그룹 → 시스템(설정·API 점검).
+  const texts = nav().getAllByRole("link").map(link => link.textContent);
+  expect(texts.slice(0, 2)).toEqual(["홈", "교통 지도"]);
+  expect(texts.slice(-12)).toEqual([
+    "운영 개요", "Dagster 카탈로그", "실패 알림", "스케줄·센서", "데이터셋 신선도",
+    "자원·실시간 지표", "API 호출", "로그·요청 타임라인", "수집 상태", "주소 갱신", "설정", "API 점검",
   ]);
   for (const menu of [nav(), nav("운영 바로가기")]) {
     const links = menu.getAllByRole("link").filter(link => link.getAttribute("href")?.startsWith("/ops"));

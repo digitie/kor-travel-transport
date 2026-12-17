@@ -35,10 +35,10 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await trigger.click();
     const drawer = page.getByRole("dialog");
     await expect(drawer).toBeVisible();
-    await expect(drawer.getByRole("link")).toHaveCount(21); // 브랜드 링크 + 메뉴 20개
+    await expect(drawer.getByRole("link")).toHaveCount(22); // 브랜드 링크 + 메뉴 21개(시스템 > 설정 포함)
     await expect(drawer.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
     const menu = drawer.getByRole("navigation", { name: "주요 메뉴", exact: true });
-    await expect(menu.getByRole("link")).toHaveCount(20);
+    await expect(menu.getByRole("link")).toHaveCount(21);
     const ops = menu.getByRole("link", { name: "운영 개요", exact: true });
     await expect(ops).toHaveAttribute("href", "/ops");
     await expect(menu.locator('[aria-current="page"]')).toHaveAttribute("href", "/fuel");

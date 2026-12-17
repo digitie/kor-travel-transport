@@ -56,12 +56,18 @@ test("닫힌 셸은 운영 콘솔과 기존 경로와 단일 공통 제목을 �
   try {
     // 운영 개요는 권한 조회가 끝난 뒤에만 메뉴에 추가된다.
     await waitFor(() => expect(nav().querySelector('a[href="/ops"]')).not.toBeNull());
-    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
-    for (const href of ["/parking-lots", "/rail/timetable", "/parking", "/ops"]) expect(nav().querySelector(`a[href="${href}"]`)).not.toBeNull();
-    expect([...nav().querySelectorAll('[data-slot="app-menu-group-label"]')].at(1)?.textContent).toBe("앱 확장 칸");
+    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(21);
+    for (const href of ["/parking-lots", "/rail/timetable", "/parking", "/ops", "/settings"]) expect(nav().querySelector(`a[href="${href}"]`)).not.toBeNull();
+    // 공용 buildAdminMenu 순서: 홈 → 도메인 7개 → 수집 파이프라인·모니터링·앱 확장 칸 → 시스템(common AC-1).
+    const labels = [...nav().querySelectorAll('[data-slot="app-menu-group-label"]')].map(label => label.textContent);
+    expect(labels.slice(0, 7)).toEqual(["교통", "고속도로", "유가", "주차장", "기차", "버스", "항공·여객선"]);
+    expect(labels.at(-2)).toBe("앱 확장 칸");
+    expect(labels.at(-1)).toBe("시스템");
+    expect(labels).not.toContain("운영");
     const links = [...nav().querySelectorAll("a")];
-    expect(links.slice(0, 5).map(link => link.getAttribute("href"))).toEqual(["/", "/ops", "/ops/x/collections", "/ops/x/address-refresh", "/map"]);
-    expect(links.slice(0, 5).map(link => link.textContent)).toEqual(["홈", "운영 개요", "수집 상태", "주소 갱신", "교통 지도"]);
+    expect(links.slice(0, 2).map(link => link.getAttribute("href"))).toEqual(["/", "/map"]);
+    expect(links.slice(-5).map(link => link.getAttribute("href"))).toEqual(["/ops", "/ops/x/collections", "/ops/x/address-refresh", "/settings", "/api-test"]);
+    expect(links.slice(-2).map(link => link.textContent)).toEqual(["설정", "API 점검"]);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.querySelectorAll("h1")).toHaveLength(1);
     expect(document.querySelector("h1")?.textContent).toBe("교통 - 교통 지도");
@@ -138,13 +144,13 @@ test("브라우저 저장소가 막혀도 레일 접기와 링크를 사용할 �
   try {
     await act(async () => button("좌측 메뉴 접기")!.click());
     expect(menu().dataset.collapsed).toBe("true");
-    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
+    expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(21);
     await act(async () => button("좌측 메뉴 펼치기")!.click());
     expect(menu().dataset.collapsed).not.toBe("true");
   } finally { await dispose(); }
 });
 
-test("모바일 drawer는 20개 경로를 보이고 이동 뒤 닫으며 본문 입력을 보존한다", async () => {
+test("모바일 drawer는 21개 경로를 보이고 이동 뒤 닫으며 본문 입력을 보존한다", async () => {
   const { container, button, dispose } = await mount();
   try {
     const input = container.querySelector<HTMLInputElement>('input[aria-label="본문 입력"]')!;
@@ -153,7 +159,7 @@ test("모바일 drawer는 20개 경로를 보이고 이동 뒤 닫으며 본문 
     const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(drawer).not.toBeNull();
     expectShellControls(drawer, false);
-    expect(drawer.querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(20);
+    expect(drawer.querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(21);
     await act(async () => drawer.querySelector<HTMLAnchorElement>('a[href="/parking-lots"]')!.click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(container.querySelector('input[aria-label="본문 입력"]')).toBe(input);

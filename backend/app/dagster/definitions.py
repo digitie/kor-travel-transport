@@ -44,6 +44,7 @@ from app.dagster.recovery import (
 from app.core.config import Settings, get_settings
 from app.core import ops_console
 from app.db.session import create_engine_and_session_factory
+from app.services import runtime_settings
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
     ANALYTICS_REFRESH_ALERT_STATUSES, analytics_refresh_health, refresh_default_analytics_cache,
@@ -237,12 +238,15 @@ _PASSTHROUGH_ERRORS = (KeyboardInterrupt, SystemExit, DagsterExecutionInterrupte
 def _secret_forms() -> list[str]:
     """가릴 비밀값의 원문·URL 디코딩형·인코딩형·이중 인코딩형(긴 것부터)."""
     try:
-        settings = get_settings()
+        # 관리자 설정의 DB 키를 먼저 적용해 둔다 — log forwarder는 op 본문의 `_settings()`보다 먼저 만들어진다.
+        settings = runtime_settings.refresh_sync(get_settings())
         secrets = [settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                    settings.vworld_api_key, settings.kakao_rest_api_key, settings.rustfs_secret_access_key,
                    settings.transport_admin_write_token, settings.transport_service_export_token]
         if settings.openai_api_key:
             secrets.append(settings.openai_api_key.get_secret_value())
+        # 관리자 설정의 provider 키: env 원래 값과 DB 덮어쓰기 값 모두 가린다.
+        secrets.extend(runtime_settings.secret_values(settings))
         try:
             secrets.append(make_url(settings.database_url).password)
         except Exception:  # noqa: BLE001 — 해석할 수 없는 URL은 통째로 가린다.
@@ -514,7 +518,8 @@ def _settings() -> Settings:
     settings = get_settings()
     if settings.scheduler_mode != "dagster":
         raise RuntimeError("Dagster code-server requires SCHEDULER_MODE=dagster")
-    return settings
+    # 관리자 설정에서 바꾼 provider 키(DB 값이 env보다 우선)를 op 시작 때 적용한다(`runtime_settings`).
+    return runtime_settings.refresh_sync(settings)
 
 
 async def _collect_airport_with_analytics(session, *, settings: Settings, trigger: str) -> dict[str, Any]:
@@ -2168,7 +2173,7 @@ def _menu_schedules():
     return [transport_schedule(
         job=rest_area_menu_recommendations_job,
         cron_schedule="35 6 1 * *",
-        should_execute=lambda _context: bool(get_settings().openai_api_key),
+        should_execute=lambda _context: bool(runtime_settings.refresh_sync(get_settings()).openai_api_key),
     )]
 
 

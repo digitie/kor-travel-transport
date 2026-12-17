@@ -2,13 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
+import { AdminIdentity } from "@kor-travel/ui/admin-identity";
 import { AdminBrandLink, AdminLogoutButton, AdminShell as CommonAdminShell } from "@kor-travel/ui/admin-shell";
 import { AppMenu } from "@kor-travel/ui/app-menu";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 
-import { NAV_GROUPS, getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
+import { getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
+import { useAdminIdentity } from "@/components/admin-identity-query";
+import { transportMenuGroups } from "@/components/admin-menu-groups";
 import { activeOpsItem, opsQuery } from "./ops-menu";
 import { AdminMenuLink, OpsMenuProvider, useOpsGroups } from "./ops-navigation";
 import { notifyAdminLogout } from "@/lib/admin-logout";
@@ -16,21 +19,10 @@ import { notifyAdminLogout } from "@/lib/admin-logout";
 export { PageHeader } from "@/components/page-header";
 export type { PageHeaderProps, AdminBreadcrumb } from "@/components/page-header";
 
-const [HOME_GROUP, ...DOMAIN_GROUPS] = NAV_GROUPS.map((group) => ({
-  id: group.group ?? "root",
-  label: group.group ?? undefined,
-  items: group.items.map(({ href, label, icon: Icon }) => ({
-    id: href,
-    href,
-    label,
-    icon: <Icon aria-hidden="true" className="size-4" />,
-  })),
-}));
-
 function AdminMenu({ pathname, view }: { pathname: string; view?: string | null }) {
   const groups = useOpsGroups();
   const selected = activeOpsItem(groups, pathname, view) ?? getActiveAdminItem(pathname)?.href;
-  return <AppMenu selection="solid" groups={[HOME_GROUP, ...groups, ...DOMAIN_GROUPS]} activeItemId={selected ?? null}
+  return <AppMenu selection="solid" groups={transportMenuGroups(groups)} activeItemId={selected ?? null}
     label="주요 메뉴" linkComponent={AdminMenuLink} testId="transport-common-menu" />;
 }
 
@@ -51,6 +43,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const active = getActiveAdminItem(pathname);
   // 첫 서버 렌더도 페이지 PageHeader와 같은 정본(PAGE_HEADINGS)을 써서 hydration 뒤 제목·설명이 바뀌지 않는다.
   const heading = getAdminPageHeading(pathname);
+  // rail 하단 계정·권한(common AC-6). 조회 실패면 표시하지 않는다(로그아웃은 그대로).
+  const identity = useAdminIdentity(pathname !== "/login" && !pathname?.startsWith("/public"));
 
   if (pathname === "/login") return <>{children}</>;
 
@@ -69,17 +63,21 @@ export function AdminShell({ children }: { children: ReactNode }) {
         className={pathname?.startsWith("/public") ? undefined : "ktt-admin"}
         mainId="main-content"
         mainClassName="px-6 py-6"
+        // Concierge식 브랜드 rail(common AC-7). rail 안에는 kt- 토큰만 쓴다.
+        railTone="brand"
         menu={<AdminMenu pathname={pathname} view={view} />}
         brand={({ collapsed }) => (
           <AdminBrandLink collapsed={collapsed} href="/" brand="교통" compact="교" ariaLabel="교통 홈" title="교통 홈"
-            linkComponent={Link} className="text-text-primary" />
+            linkComponent={Link} />
         )}
         railFooter={({ collapsed }) => (
-          // 스크립트 없이도 POST/303으로 로그아웃한다. 제출 시 기존 세션 알림을 유지한다.
-          <form action="/api/auth/logout" method="post" onSubmit={notifyAdminLogout}>
-            <AdminLogoutButton type="submit" collapsed={collapsed}
-              className="text-text-secondary hover:bg-surface-subtle hover:text-text-primary" />
-          </form>
+          <>
+            {identity ? <AdminIdentity name={identity.actor} roles={identity.roles} collapsed={collapsed} testId="admin-identity" /> : null}
+            {/* 스크립트 없이도 POST/303으로 로그아웃한다. 제출 시 기존 세션 알림을 유지한다. */}
+            <form action="/api/auth/logout" method="post" onSubmit={notifyAdminLogout}>
+              <AdminLogoutButton type="submit" collapsed={collapsed} />
+            </form>
+          </>
         )}
       >
         {children}

@@ -3,6 +3,7 @@ import { isAllowedOrigin } from "@/lib/origin";
 import { DAGSTER_LOCATION_NAME, DAGSTER_REPOSITORY_NAME,
   ADDRESS_REFRESH_PREVIOUS_QUERY, ADDRESS_REFRESH_ACTIVE_QUERY, ADDRESS_REFRESH_LAUNCH_MUTATION } from "@/lib/dagster-scope";
 import { hasAdminSession } from "@/lib/auth";
+import { ADMIN_ROLES_HEADER, adminRolesHeaderValue, hasAdminRole } from "@/lib/admin-roles";
 
 const headers = { "cache-control": "no-store, private" };
 const reply = (detail: string, status: number) => NextResponse.json({ detail }, { status, headers });
@@ -42,7 +43,7 @@ export async function GET(request: NextRequest) {
   if (token.length < 32) return reply("관리자 API 토큰이 설정되지 않았습니다.", 503);
   try {
     const response = await fetch(new URL("/v1/transport/admin/address-refresh", (process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302")), {
-      headers: { "x-transport-admin-token": token }, cache: "no-store", signal: AbortSignal.timeout(12_000),
+      headers: { "x-transport-admin-token": token, [ADMIN_ROLES_HEADER]: adminRolesHeaderValue() }, cache: "no-store", signal: AbortSignal.timeout(12_000),
     });
     if (!response.ok) return reply("주소 갱신 상태를 읽지 못했습니다.", response.status);
     const result = JSON.parse(await bounded(response.body, 262144));
@@ -52,6 +53,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   if (!(await authenticated(request))) return reply("로그인이 필요합니다.", 401);
   if (!isAllowedOrigin(request)) return reply("허용되지 않은 요청입니다.", 403);
+  // 주소 갱신 실행은 BFF가 Dagster에 직접 예약한다 — API 대신 여기서 operator 이상을 확인한다.
+  if (!hasAdminRole("operator")) return reply("주소 갱신을 실행할 관리 역할이 없습니다.", 403);
   if (!request.headers.get("content-type")?.startsWith("application/json")) return reply("JSON 요청만 허용합니다.", 415);
   let body: Record<string, unknown>;
   try { body = JSON.parse(await bounded(request.body, 1024)); } catch { return reply("요청 본문을 확인해 주세요.", 422); }

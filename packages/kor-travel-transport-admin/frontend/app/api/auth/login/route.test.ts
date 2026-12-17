@@ -2,6 +2,7 @@ import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetAuthEventLimitsForTests } from "@/lib/admin-auth-events";
 import { resetLoginRateLimitForTests } from "@/lib/rate-limit";
 import { POST } from "./route";
 
@@ -16,6 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   resetLoginRateLimitForTests();
+  resetAuthEventLimitsForTests();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
@@ -25,6 +27,30 @@ describe("POST /api/auth/login", () => {
     const response = await POST(request({ username: "admin", password: "correct", next: "https://bad.example" }));
     expect(response.status).toBe(200); expect((await response.json()).next).toBe("/");
     expect(response.headers.get("set-cookie")).toContain("HttpOnly");
+  });
+  it("성공·실패 로그인을 기록하고 기록 API 오류로 로그인을 막지 않는다", async () => {
+    vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", "t".repeat(40));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await POST(request({ username: "admin", password: "wrong" }))).status).toBe(401);
+    expect((await POST(request({ username: "admin", password: "correct" }))).status).toBe(200);
+    const bodies = fetchMock.mock.calls.map(call => JSON.parse(String((call as unknown as [URL, RequestInit])[1].body)));
+    expect(bodies).toEqual([
+      { type: "login", outcome: "failure", username: "admin", reason: "invalid_credentials", client: null },
+      { type: "login", outcome: "success", username: "admin", reason: null, client: null },
+    ]);
+    expect(JSON.stringify(bodies)).not.toContain("correct");
+    vi.unstubAllGlobals();
+  });
+  it("설정된 관리자 이름이 아닌 입력 아이디는 기록하지 않는다", async () => {
+    vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", "t".repeat(40));
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await POST(request({ username: "s3cret-typed-in-id", password: "wrong" }))).status).toBe(401);
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [URL, RequestInit])[1].body));
+    expect(body).toMatchObject({ type: "login", outcome: "failure", username: null, reason: "invalid_credentials" });
+    vi.unstubAllGlobals();
   });
   it("다른 origin과 잘못된 암호를 거부한다", async () => {
     expect((await POST(new NextRequest("http://transport.test/api/auth/login", { method: "POST", headers: { origin: "https://bad.example", "content-type": "application/json" }, body: "{}" }))).status).toBe(403);

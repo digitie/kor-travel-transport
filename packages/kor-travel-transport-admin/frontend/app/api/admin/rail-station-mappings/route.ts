@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { hasAdminSession } from "@/lib/auth";
 import { isAllowedOrigin } from "@/lib/origin";
 import { boundedText, fetchNoStore } from "@/lib/upstream";
+import { ADMIN_ROLES_HEADER, adminRolesHeaderValue } from "@/lib/admin-roles";
 
 const API_PATH = "/v1/transport/admin/rail-station-mappings";
 
@@ -17,7 +18,7 @@ async function forward(method: "GET" | "POST", body?: string) {
     const target = new URL(API_PATH, process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302");
     const response = await fetchNoStore(target, {
       method,
-      headers: { "x-transport-admin-token": token, ...(body ? { "content-type": "application/json" } : {}) },
+      headers: { "x-transport-admin-token": token, [ADMIN_ROLES_HEADER]: adminRolesHeaderValue(), ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body } : {}),
     });
     return new NextResponse(response.body, {

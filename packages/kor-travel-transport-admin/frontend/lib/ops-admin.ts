@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 
+import { ADMIN_ROLES_HEADER, adminRolesHeaderValue } from "./admin-roles";
+
 export function opsAdminHeaders(actor: string, token: string, requestId = randomUUID()) {
   return new Headers({
     accept: "application/json, application/problem+json",
     "x-request-id": requestId,
     "x-transport-admin-token": token,
     "x-transport-admin-actor": createHash("sha256").update("transport/ops/admin\0").update(actor).digest("hex"),
+    [ADMIN_ROLES_HEADER]: adminRolesHeaderValue(),
   });
 }
 
