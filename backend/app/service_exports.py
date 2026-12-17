@@ -42,7 +42,7 @@ from kortravelcommon.auth import constant_time_equal, peer_in_networks
 from kortravelcommon.pg_errors import pg_error_info
 from krairport import list_airports
 from pydantic import BaseModel, TypeAdapter
-from sqlalchemy import Text, cast, false, func, select
+from sqlalchemy import Text, cast, false, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -92,7 +92,9 @@ from app.services.export_rail_timetable import build_rail_timetable_router
 from app.services.parking_history_cache import accepts_gzip
 from app.services.highway_incidents import current_incidents
 from app.services.rest_area_collection import REST_AREA_FOOD_SOURCE, REST_AREA_FUEL_SOURCE, REST_AREA_SOURCE, rest_area_hours
-from app.services.rest_area_menu_store import recommendation_names
+from app.services.rest_area_menu_store import (
+    MenuCandidate, opposite_codes, recommendation_names, valid_web_name, web_name_key,
+)
 from app.services.transport_collection import (
     FUEL_FETCH_TIMEOUT_SECONDS,
     FUEL_STALE_AFTER,
@@ -340,17 +342,32 @@ def build_service_export_router(
         )).all())
         page, has_more = rows[:limit], len(rows) > limit
         menus: Sequence[Any] = ()
+        opposite: dict[str, str] = {}
         if page:
+            codes = {row.std_rest_code for row in page}
+            # 반대편 지점이 다른 페이지에 있어도 같은 스냅샷에서 검증한다.
+            web_codes = {
+                row.std_rest_code for row in page if isinstance(row.picks, list)
+                and any(isinstance(pick, dict) and pick.get("matched") is False for pick in row.picks)
+            }
+            if web_codes:
+                locations = await session.execute(
+                    select(RestAreaCode.std_rest_code, RestAreaCode.name, RestAreaCode.route_name, RestAreaCode.direction)
+                    .where(RestAreaCode.source == REST_AREA_FOOD_SOURCE, RestAreaCode.last_seen_at >= seen_from,
+                           or_(RestAreaCode.facility_class.is_(None), RestAreaCode.facility_class == "rest_area"))
+                )
+                opposite = opposite_codes(MenuCandidate(*location, ()) for location in locations)
+                codes.update(opposite[code] for code in web_codes if code in opposite)
             menus = (await session.execute(
                 select(*_REST_AREA_MENU_COLUMNS)
                 .where(RestAreaFoodMenu.source == REST_AREA_FOOD_SOURCE,
-                       RestAreaFoodMenu.std_rest_code.in_([row.std_rest_code for row in page]),
+                       RestAreaFoodMenu.std_rest_code.in_(codes),
                        RestAreaFoodMenu.last_seen_at >= seen_from)
                 .order_by(RestAreaFoodMenu.std_rest_code, func.length(RestAreaFoodMenu.seq), RestAreaFoodMenu.seq)
             )).all()
         await _end_snapshot(session)
         return await _render(request, session, render_limiter, partial(
-            _rest_area_food_page, collection, page, has_more, menus,
+            _rest_area_food_page, collection, page, has_more, menus, opposite,
         ))
 
     @router.get("/highway-incidents/active", response_model=HighwayIncidentActiveSet)
@@ -727,7 +744,7 @@ def _rest_area_fuel_page(
 
 
 def _menu_recommendations(
-    picks: object, current: Sequence[ExportRestAreaFoodMenu],
+    picks: object, current: Sequence[ExportRestAreaFoodMenu], opposite: Sequence[ExportRestAreaFoodMenu] = (),
 ) -> list[ExportMenuRecommendation]:
     """이전 문자열은 일치 항목으로 읽고, 판매 목록에서 사라진 추천을 미일치로 바꾸지 않는다."""
     if not isinstance(picks, list) or not current:
@@ -735,6 +752,8 @@ def _menu_recommendations(
     available, guidance = recommendation_names((menu.name, menu.price) for menu in current)
     if not available:
         return []
+    excluded = {web_name_key(menu.name) for menu in current}
+    excluded.update(web_name_key(menu.name) for menu in opposite)
     result = []
     seen = set()
     for item in picks:
@@ -749,6 +768,8 @@ def _menu_recommendations(
         key = unicodedata.normalize("NFC", name)
         if key in guidance or key in seen or not isinstance(matched, bool) or matched != (key in available):
             continue
+        if not matched and (web_name_key(name) in excluded or not valid_web_name(name)):
+            continue
         result.append(ExportMenuRecommendation(name=available.get(key, name), matched=matched))
         seen.add(key)
         if len(result) == 3:
@@ -758,6 +779,7 @@ def _menu_recommendations(
 
 def _rest_area_food_page(
     collection: ExportCollectionState, page: Sequence[Any], has_more: bool, menu_rows: Sequence[Any],
+    opposite: dict[str, str],
 ) -> RestAreaFoodExportPage:
     menus: dict[str, list[ExportRestAreaFoodMenu]] = {}
     for row in menu_rows:
@@ -771,6 +793,7 @@ def _rest_area_food_page(
         current = menus.get(row.std_rest_code, [])
         recommendations = _menu_recommendations(
             row.picks if row.facility_class != "gas_station" else None, current,
+            menus.get(opposite.get(row.std_rest_code, ""), []),
         )
         items.append(ExportRestAreaFood(
             std_rest_code=row.std_rest_code, source=row.source, name=row.name,
