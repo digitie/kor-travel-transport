@@ -9,14 +9,16 @@ import {
   ParkingCircleIcon,
   PlaneIcon,
   RouteIcon,
+  SettingsIcon,
   ShipWheelIcon,
   TrainFrontIcon,
   WaypointsIcon,
 } from "lucide-react";
 
 /**
- * 작업 지향 nav 그룹 — nav·섹션 라벨·헤더 섹션 라벨의 단일 정본.
- * 그룹 헤더는 비링크이며 href는 존치하는 화면만 가리킨다. 라우트와 라벨은 Transport 기존 메뉴를 그대로 둔다.
+ * 홈과 앱 도메인 nav 그룹 — nav·섹션 라벨·헤더 섹션 라벨의 단일 정본.
+ * 메뉴 순서는 공용 `buildAdminMenu`(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템, common AC-1)가 정한다.
+ * 시스템 그룹(설정·API 점검)은 `SYSTEM_NAV`에 둔다. 그룹 헤더는 비링크이며 href는 존치하는 화면만 가리킨다.
  */
 export const NAV_GROUPS = [
   {
@@ -81,23 +83,23 @@ export const NAV_GROUPS = [
       { href: "/ferry", label: "배편", icon: ShipWheelIcon },
     ],
   },
-  {
-    group: "운영",
-    section: "운영",
-    items: [
-      { href: "/api-test", label: "API 점검", icon: ChartNoAxesCombinedIcon },
-    ],
-  },
 ] as const;
+
+/** 시스템 그룹 항목. 라벨은 공용 `ADMIN_SYSTEM_MENU_LABELS`(설정·API 점검, 이 순서)와 같다. */
+export const SYSTEM_NAV = {
+  settings: { href: "/settings", label: "설정", icon: SettingsIcon },
+  apiCheck: { href: "/api-test", label: "API 점검", icon: ChartNoAxesCombinedIcon },
+} as const;
 
 export const OPS_EXTENSIONS = {
   collections: { href: "/ops/x/collections", title: "수집 상태", description: "모든 제공기관의 연결·수집 상태와 Dagster 실행 기록을 확인합니다. 활성 설정과 실제 수집 성공을 구분합니다." },
   "address-refresh": { href: "/ops/x/address-refresh", title: "주소 갱신", description: "주소 갱신 실행의 상태를 확인하거나 새 실행을 예약합니다." },
 } as const;
 
-const navItems = NAV_GROUPS.flatMap((group) =>
-  group.items.map((item) => ({ ...item, section: group.section })),
-);
+const navItems = [
+  ...NAV_GROUPS.flatMap((group) => group.items.map((item) => ({ ...item, section: group.section as string }))),
+  ...Object.values(SYSTEM_NAV).map((item) => ({ ...item, section: "시스템" })),
+];
 
 function isActive(pathname: string, href: string) {
   if (href === "/") {
@@ -136,8 +138,12 @@ export const PAGE_HEADINGS = {
   "/parking": { title: "공항 주차장", description: "현재 잔여면, 관측 이력, 요일·공휴일·임계치 패턴과 공개 기준 주차요금을 확인합니다. 과거 패턴은 입차 가능성을 보장하는 예측값이 아닙니다." },
   "/ferry": { title: "배편", description: "항구를 여러 곳 선택해 오늘부터 10일간의 저장 운항편을 비교합니다. 항로·터미널 기준자료도 함께 찾아볼 수 있습니다." },
   "/ops": { title: "운영 콘솔", description: "파이프라인, 수집 신선도, API 호출과 로그를 확인합니다." },
+  "/settings": { title: "설정", description: "관리 화면 로그인 기록과 제공기관 키 상태를 확인하고, 관리자는 제공기관 키를 바꿉니다." },
   "/api-test": { title: "API 점검", description: "이 화면은 저장 데이터 조회 경로만 테스트합니다. 수집·백업 API와 지도 상세의 별도 좌표 보정 경로는 여기에 노출하지 않습니다." },
-} as const satisfies Record<"/ops" | (typeof NAV_GROUPS)[number]["items"][number]["href"], { title: string; description: string }>;
+} as const satisfies Record<
+  "/ops" | (typeof NAV_GROUPS)[number]["items"][number]["href"] | (typeof SYSTEM_NAV)[keyof typeof SYSTEM_NAV]["href"],
+  { title: string; description: string }
+>;
 
 /** 현재 경로가 속한 메뉴 항목의 제목·설명(없으면 undefined). */
 export function getAdminPageHeading(pathname: string | null | undefined): { title: string; description: string } | undefined {

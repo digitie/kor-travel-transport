@@ -28,9 +28,9 @@ describe("주소 수동 갱신 BFF", () => {
     expect((await POST(request({ requestId, job: "other_project" }))).status).toBe(422);
     expect((await POST(request({ requestId: "invalid" }))).status).toBe(422);
     // 조회 역할(viewer)은 실행을 예약할 수 없다(operator 이상).
-    vi.stubEnv("TRANSPORT_UI_SESSION_ROLES", "viewer");
+    vi.stubEnv("TRANSPORT_ADMIN_SESSION_ROLES", "viewer");
     expect((await POST(request())).status).toBe(403);
-    vi.stubEnv("TRANSPORT_UI_SESSION_ROLES", "root");
+    vi.stubEnv("TRANSPORT_ADMIN_SESSION_ROLES", "root");
     expect((await POST(request())).status).toBe(403);
     expect(upstream).not.toHaveBeenCalled();
   });

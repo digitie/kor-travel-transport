@@ -345,9 +345,9 @@ legacy 병렬 요청 경로:
 
 - API(모두 `/v1/admin/*` — 관리자 토큰 미들웨어가 먼저 닫는다. 토큰 미설정·32바이트 미만·불일치면 404):
   - `GET /v1/admin/settings` → `{provider_keys: [{key, label, env_var, source: db|env|none, status: {configured, hint},
-    updated_at, updated_by}]}`. 원문은 내지 않는다(`hint`는 끝 4자, 12자 미만이면 `***`, 값이 없으면 null).
+    updated_at, updated_by}]}`. 원문은 내지 않는다(`hint`는 끝 4자, 12자 미만이거나 값이 없으면 null — common `secret_hint`).
   - `PATCH /v1/admin/settings` ← `{provider_keys: {key: value}, clear_provider_keys: [key]}`. 허용 목록 밖 키·형식 오류는
-    아무것도 쓰지 않고 422. 빈 값은 유지, clear는 DB 값을 지워 env로 되돌린다. `runtime_setting_audits`에 `***`로 감사한다.
+    아무것도 쓰지 않고 422. 빈 값은 유지, clear는 DB 값을 지워 env로 되돌린다. `runtime_setting_audits`에 `[REDACTED]`로 감사한다.
     행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
   - `GET /v1/admin/auth-events?limit=&before_id=` → `{items: [{id, at, type, outcome, username?, reason?, client?}],
     next_before_id}`(최신순). `POST /v1/admin/auth-events`는 관리 BFF의 login/logout route만 부른다(시각은 API가 정한다).
@@ -362,12 +362,23 @@ legacy 병렬 요청 경로:
 - 관리 BFF `app/api/auth/login`·`logout`이 결과를 기록한다(`lib/admin-auth-events.ts`, 2초 상한). 기록 실패는 경고 로그만
   남기고 로그인·로그아웃 결과를 바꾸지 않는다. 비밀번호는 보내지 않는다.
 
+## 관리 메뉴·설정 화면(공용 채택)
+
+- 메뉴: `components/admin-shell.tsx`의 `transportMenuGroups`가 공용 `buildAdminMenu`(common AC-1)로 만든다. 순서는 홈 →
+  도메인(교통·고속도로·유가·주차장·기차·버스·항공·여객선) → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템(설정·API 점검)이다.
+  운영 메뉴 조회 실패 안내 그룹은 시스템 앞에 둔다.
+- rail: `railTone="brand"`(브랜드 자홍 hue 330의 어두운 면). rail 안에는 `kt-` 토큰만 쓰고, 조정은 `--kt-rail-*`로 한다.
+  `app/admin-polish.css`의 rail 열 연장 배경도 같은 식을 쓴다. 하단은 `AdminIdentity`(`/api/admin/me` → `/v1/admin/me`)와 로그아웃이다.
+- 설정 화면 `/settings`(`app/settings/`): 로그인 기록 `AuthEventTable`(최신순, 더 보기), 제공기관 키 상태(읽기 전용
+  `SecretSettingsForm`), 제공기관 키 변경(`SecretSettingsForm`, `admin`만 편집 — API도 admin을 요구한다).
+  BFF `/api/admin/{settings,auth-events,me}`는 `lib/admin-api.ts`가 세션 사용자·세션 역할·관리자 토큰을 직접 싣는다.
+
 ## 관리 역할(viewer·operator·admin)
 
 소유자 결정(2026-12-17). 공용 모델은 kor-travel-common에서 정의 중이다(미배포 — 같은 모양을 `backend/app/core/admin_roles.py`와
 관리 BFF `lib/admin-roles.ts`에 두고 배포 뒤 import만 바꾼다). 위계는 `admin ⊇ operator ⊇ viewer`다.
 
-- 세션 역할: 관리 BFF env `TRANSPORT_UI_SESSION_ROLES`(쉼표 구분, 기본 `admin` — 예전 단일 관리자). 모르는 값이 섞이거나 비면
+- 세션 역할: 관리 BFF env `TRANSPORT_ADMIN_SESSION_ROLES`(쉼표 구분, 기본 `admin` — 예전 단일 관리자). 모르는 값이 섞이거나 비면
   빈 헤더를 실어 API가 403으로 닫는다.
 - 전달: 관리 API 호출마다 `x-transport-admin-roles`(관리자 토큰 `x-transport-admin-token`·행위자 `x-transport-admin-actor`와
   같은 신뢰 경로). API는 토큰이 맞은 요청에서만 이 헤더를 본다(토큰이 틀리면 지금처럼 404).
