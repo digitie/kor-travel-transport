@@ -2,15 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
-import { AdminIdentity, type AdminIdentityRole } from "@kor-travel/ui/admin-identity";
+import { AdminIdentity } from "@kor-travel/ui/admin-identity";
 import { AdminBrandLink, AdminLogoutButton, AdminShell as CommonAdminShell } from "@kor-travel/ui/admin-shell";
 import { AppMenu } from "@kor-travel/ui/app-menu";
-import { useOpsQuery } from "@kor-travel/ui/ops";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
+import { useAdminIdentity } from "@/components/admin-identity-query";
 import { transportMenuGroups } from "@/components/admin-menu-groups";
 import { activeOpsItem, opsQuery } from "./ops-menu";
 import { AdminMenuLink, OpsMenuProvider, useOpsGroups } from "./ops-navigation";
@@ -24,15 +24,6 @@ function AdminMenu({ pathname, view }: { pathname: string; view?: string | null 
   const selected = activeOpsItem(groups, pathname, view) ?? getActiveAdminItem(pathname)?.href;
   return <AppMenu selection="solid" groups={transportMenuGroups(groups)} activeItemId={selected ?? null}
     label="주요 메뉴" linkComponent={AdminMenuLink} testId="transport-common-menu" />;
-}
-
-type Identity = { actor: string; roles: AdminIdentityRole[] };
-
-async function readIdentity(signal: AbortSignal): Promise<Identity | null> {
-  const response = await fetch("/api/admin/me", { cache: "no-store", signal });
-  if (!response.ok) return null;
-  const value = (await response.json()) as Identity;
-  return Array.isArray(value?.roles) ? value : null;
 }
 
 // 검색 매개변수 구독만 경계 안에 두어 쿼리 이동에도 셸과 본문 노드를 유지한다.
@@ -53,7 +44,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   // 첫 서버 렌더도 페이지 PageHeader와 같은 정본(PAGE_HEADINGS)을 써서 hydration 뒤 제목·설명이 바뀌지 않는다.
   const heading = getAdminPageHeading(pathname);
   // rail 하단 계정·권한(common AC-6). 조회 실패면 표시하지 않는다(로그아웃은 그대로).
-  const identity = useOpsQuery(["admin-me"], readIdentity, { enabled: pathname !== "/login" && !pathname?.startsWith("/public") }).data ?? null;
+  const identity = useAdminIdentity(pathname !== "/login" && !pathname?.startsWith("/public"));
 
   if (pathname === "/login") return <>{children}</>;
 

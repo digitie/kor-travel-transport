@@ -69,63 +69,104 @@ function FailureNotice({ message, onRetry }: { message: string; onRetry: () => v
   );
 }
 
-/** 로그인 기록: 첫 쪽은 조회 훅, 이후 쪽은 커서(`before_id`)로 이어 붙인다. 더 보기 버튼과 이미 본 행은 유지한다. */
-function AuthEventsSection() {
-  const first = useOpsQuery(["admin-auth-events"], signal => readJsonFrom<AuthEventPage>(`/api/admin/auth-events?limit=${PAGE}`, signal));
+/** 이전 쪽을 커서(`before_id`)로 이어 붙인다. 첫 쪽 조회가 새로 오면(다시 시도) 이어 붙인 행을 버린다. */
+function useOlderEvents(first: AuthEventPage | undefined) {
   const [more, setMore] = useState<{ base: AuthEventPage; rows: AuthEventRow[]; next: number | null } | null>(null);
-  const [moreState, setMoreState] = useState<"idle" | "loading" | "error">("idle");
-  const extra = more && more.base === first.data ? more : null;
-  const rows = first.data ? [...first.data.items, ...(extra?.rows ?? [])] : null;
-  const next = extra ? extra.next : first.data?.next_before_id ?? null;
+  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+  const extra = more && more.base === first ? more : null;
+  const next = extra ? extra.next : first?.next_before_id ?? null;
 
   async function loadMore() {
-    if (!first.data || next === null) return;
-    setMoreState("loading");
+    if (!first || next === null) return;
+    setState("loading");
     try {
       const page = await readJsonFrom<AuthEventPage>(`/api/admin/auth-events?limit=${PAGE}&before_id=${next}`);
-      setMore({ base: first.data, rows: [...(extra?.rows ?? []), ...page.items], next: page.next_before_id });
-      setMoreState("idle");
+      setMore({ base: first, rows: [...(extra?.rows ?? []), ...page.items], next: page.next_before_id });
+      setState("idle");
     } catch {
-      setMoreState("error");
+      setState("error");
     }
   }
+  return { rows: extra?.rows ?? [], next, state, loadMore };
+}
 
+function LoadMoreEvents({ state, onLoad }: { state: "idle" | "loading" | "error"; onLoad: () => void }) {
+  const loading = state === "loading";
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <Button type="button" variant="outline" size="sm" disabled={loading} aria-busy={loading} onClick={onLoad}>
+        {loading ? "이전 기록 불러오는 중" : "이전 기록 더 보기"}
+      </Button>
+      {state === "error" ? <p role="alert" className="m-0 text-sm">이전 기록을 불러오지 못했습니다. 다시 시도하세요.</p> : null}
+    </div>
+  );
+}
+
+/** 로그인 기록: 첫 쪽은 조회 훅, 이후 쪽은 커서로 이어 붙인다. 더 보기 버튼과 이미 본 행은 유지한다. */
+function AuthEventsSection() {
+  const first = useOpsQuery(["admin-auth-events"], signal => readJsonFrom<AuthEventPage>(`/api/admin/auth-events?limit=${PAGE}`, signal));
+  const older = useOlderEvents(first.data);
+  const rows = first.data ? withReasonLabels([...first.data.items, ...older.rows]) : null;
+  const body = first.failed && !rows
+    ? <FailureNotice message={failureMessage(first.error, "로그인 기록")} onRetry={first.retry} />
+    : <AuthEventTable rows={rows} loading={first.loading && !rows} />;
   return (
     <SettingsSection title="로그인 기록" description="관리 화면 로그인·로그아웃 결과입니다(최신순, KST).">
-      {first.failed && !rows ? <FailureNotice message={failureMessage(first.error, "로그인 기록")} onRetry={first.retry} /> : (
-        <AuthEventTable rows={rows ? withReasonLabels(rows) : null} loading={first.loading && !rows} />
-      )}
-      {rows && next !== null ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" disabled={moreState === "loading"} aria-busy={moreState === "loading"}
-            onClick={() => void loadMore()}>
-            {moreState === "loading" ? "이전 기록 불러오는 중" : "이전 기록 더 보기"}
-          </Button>
-          {moreState === "error" ? <p role="alert" className="m-0 text-sm">이전 기록을 불러오지 못했습니다. 다시 시도하세요.</p> : null}
-        </div>
-      ) : null}
+      {body}
+      {rows && older.next !== null ? <LoadMoreEvents state={older.state} onLoad={() => void older.loadMore()} /> : null}
     </SettingsSection>
   );
 }
 
-/** 설정: 로그인 기록 · 제공기관 키 상태(읽기 전용) · 제공기관 키 변경(관리자). 공용 `@kor-travel/ui/settings` 구역을 쓴다. */
-export function SettingsClient() {
-  const keysQuery = useOpsQuery(["admin-settings"],
-    signal => readJsonFrom<{ provider_keys: ProviderKeySetting[] }>("/api/admin/settings", signal));
-  const identityQuery = useOpsQuery(["admin-me"], signal => readJsonFrom<Identity>("/api/admin/me", signal));
-  // 저장 응답은 같은 조회 결과 위에서만 쓴다. 다시 조회해 새 결과가 오면 서버 값이 이긴다.
-  const [saved, setSaved] = useState<{ base: unknown; keys: ProviderKeySetting[] } | null>(null);
-  const keys = (saved && saved.base === keysQuery.data ? saved.keys : null) ?? keysQuery.data?.provider_keys ?? null;
-  const isAdmin = identityQuery.data?.roles.some(role => role.key === "admin") ?? false;
+type Query<T> = ReturnType<typeof useOpsQuery<T>>;
 
-  const fields: SecretFieldSpec[] = (keys ?? []).map(item => ({
+/** 제공기관 키 변경: 관리자만 편집한다. 권한 확인 중·실패는 따로 알린다(조회 역할에는 그리지 않는다). */
+function KeyEditor({ identity, isAdmin, fields, onSave }: {
+  identity: Query<Identity>; isAdmin: boolean; fields: SecretFieldSpec[]; onSave: (changed: Record<string, string>) => Promise<void>;
+}) {
+  if (isAdmin) {
+    return (
+      <SecretSettingsForm title="제공기관 키 변경"
+        description="새 키를 입력한 칸만 바꿉니다. 비워 두면 기존 값을 유지하며, 저장한 값은 재시작 없이 30초 안에 수집기·API에 반영됩니다."
+        fields={fields} onSave={onSave} />
+    );
+  }
+  if (identity.failed) {
+    return (
+      <SettingsSection title="제공기관 키 변경">
+        <FailureNotice message={failureMessage(identity.error, "관리 권한")} onRetry={identity.retry} />
+      </SettingsSection>
+    );
+  }
+  if (!identity.loading) return null;
+  return (
+    <SettingsSection title="제공기관 키 변경">
+      <p role="status" className="m-0 text-sm text-muted-foreground">권한 확인 중</p>
+    </SettingsSection>
+  );
+}
+
+function toFields(keys: readonly ProviderKeySetting[]) {
+  const fields: SecretFieldSpec[] = keys.map(item => ({
     key: item.key, label: item.label, description: sourceText(item), status: item.status,
   }));
   // 읽기 전용 목록은 설명을 그리지 않으므로 출처(env 이름·DB/env·마지막 변경)를 라벨 아래에 붙인다.
-  const statusFields: SecretFieldSpec[] = (keys ?? []).map(item => ({
+  const statusFields: SecretFieldSpec[] = keys.map(item => ({
     key: item.key, status: item.status,
     label: <>{item.label}<span className="block text-xs font-normal text-muted-foreground">{sourceText(item)}</span></>,
   }));
+  return { fields, statusFields };
+}
+
+/** 제공기관 키 상태(읽기 전용)와 변경(관리자). */
+function ProviderKeySections() {
+  const keysQuery = useOpsQuery(["admin-settings"],
+    signal => readJsonFrom<{ provider_keys: ProviderKeySetting[] }>("/api/admin/settings", signal));
+  const identity = useOpsQuery(["admin-me"], signal => readJsonFrom<Identity>("/api/admin/me", signal));
+  // 저장 응답은 같은 조회 결과 위에서만 쓴다. 다시 조회해 새 결과가 오면 서버 값이 이긴다.
+  const [saved, setSaved] = useState<{ base: unknown; keys: ProviderKeySetting[] } | null>(null);
+  const keys = (saved && saved.base === keysQuery.data ? saved.keys : null) ?? keysQuery.data?.provider_keys ?? null;
+  const isAdmin = identity.data?.roles.some(role => role.key === "admin") ?? false;
 
   async function save(changed: Record<string, string>) {
     const base = keysQuery.data;
@@ -137,53 +178,32 @@ export function SettingsClient() {
     setSaved({ base, keys: body.provider_keys });
   }
 
-  let keySections;
   if (!keys) {
-    keySections = (
+    return (
       <SettingsSection title="제공기관 키 상태">
         {keysQuery.failed ? <FailureNotice message={failureMessage(keysQuery.error, "제공기관 키 상태")} onRetry={keysQuery.retry} />
           : <p role="status" className="m-0 text-sm text-muted-foreground">불러오는 중</p>}
       </SettingsSection>
     );
-  } else {
-    let editor;
-    if (isAdmin) {
-      editor = (
-        <SecretSettingsForm title="제공기관 키 변경"
-          description="새 키를 입력한 칸만 바꿉니다. 비워 두면 기존 값을 유지하며, 저장한 값은 재시작 없이 30초 안에 수집기·API에 반영됩니다."
-          fields={fields} onSave={save} />
-      );
-    } else if (identityQuery.failed) {
-      editor = (
-        <SettingsSection title="제공기관 키 변경">
-          <FailureNotice message={failureMessage(identityQuery.error, "관리 권한")} onRetry={identityQuery.retry} />
-        </SettingsSection>
-      );
-    } else if (identityQuery.loading) {
-      editor = (
-        <SettingsSection title="제공기관 키 변경">
-          <p role="status" className="m-0 text-sm text-muted-foreground">권한 확인 중</p>
-        </SettingsSection>
-      );
-    } else {
-      editor = null;
-    }
-    keySections = (
-      <>
-        <SecretSettingsForm title="제공기관 키 상태"
-          description="수집기와 API가 지금 쓰는 키의 설정 여부입니다. 관리 화면에서 저장한 값이 환경 변수보다 우선합니다."
-          fields={statusFields} canEdit={false}
-          readOnlyNotice={isAdmin || identityQuery.loading ? "상태만 표시합니다. 원문은 표시하지 않습니다." : "관리자만 변경할 수 있습니다."}
-          onSave={async () => undefined} />
-        {editor}
-      </>
-    );
   }
+  const { fields, statusFields } = toFields(keys);
+  const notice = isAdmin || identity.loading ? "상태만 표시합니다. 원문은 표시하지 않습니다." : "관리자만 변경할 수 있습니다.";
+  return (
+    <>
+      <SecretSettingsForm title="제공기관 키 상태"
+        description="수집기와 API가 지금 쓰는 키의 설정 여부입니다. 관리 화면에서 저장한 값이 환경 변수보다 우선합니다."
+        fields={statusFields} canEdit={false} readOnlyNotice={notice} onSave={async () => undefined} />
+      <KeyEditor identity={identity} isAdmin={isAdmin} fields={fields} onSave={save} />
+    </>
+  );
+}
 
+/** 설정: 로그인 기록 · 제공기관 키 상태(읽기 전용) · 제공기관 키 변경(관리자). 공용 `@kor-travel/ui/settings` 구역을 쓴다. */
+export function SettingsClient() {
   return (
     <div className="grid gap-6" data-testid="transport-settings">
       <AuthEventsSection />
-      {keySections}
+      <ProviderKeySections />
     </div>
   );
 }
