@@ -175,7 +175,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             durations[file] += seconds
         accessed.update(record["accessed"])
         print(f"{shard_dir.name}: 시험 {len(record['executed'])}개, 소요 합 {sum(record['file_durations'].values()):.0f}s, "
-              f"pytest 세션 {record['session_seconds']:.0f}s")
+              f"pytest 세션 {record['session_seconds']:.0f}s, 단계 {record.get('phase_seconds', {})}")
     missing = sorted(set(expected) - set(executed))
     extra = sorted(set(executed) - set(expected))
     duplicated = sorted(node for node, count in executed.items() if count > 1)
