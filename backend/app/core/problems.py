@@ -13,11 +13,11 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.responses import JSONResponse
-from kortravelcommon.pg_errors import pg_error_info
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from kortravelcommon.web import db_errors as _db_errors
+from kortravelcommon.web.db_errors import transient_cause
+from kortravelcommon.web.problems import ProblemException, problem_body
 
 from app.core.time_utils import serialize_utc
 
@@ -100,26 +100,20 @@ _START_RECORD_TOLERANCE = timedelta(seconds=5)
 FAST_SOURCE_RETRY_AFTER_SECONDS = 300
 
 TRANSIENT_DB_DETAIL = "데이터베이스에 잠시 연결할 수 없습니다. 잠시 후 다시 요청하세요."
-#: 일시 DB 불가로 보는 SQLSTATE. 57P01/57P02(관리자·충돌 종료)는 PG 재시작 창, 57P03은 기동 중,
-#: 53300은 접속 수 초과다. class 08(connection exception)은 접두어로 따로 보되 08P01(protocol_violation)은 뺀다 —
-#: driver·서버 버전 불일치 같은 결정적 문제라 다시 불러도 같다.
-TRANSIENT_SQLSTATES = frozenset({"57P01", "57P02", "57P03", "53300"})
-NON_TRANSIENT_CONNECTION_SQLSTATES = frozenset({"08P01"})
 
 
-class CodedHTTPException(HTTPException):
-    """`code`와 `Retry-After`를 싣는 HTTPException. problem handler가 본문에 `code`를 더한다."""
+class CodedHTTPException(ProblemException):
+    """앱 `ProblemCode`와 code별 기본 `Retry-After`를 쓰는 공용 `ProblemException`.
+
+    본문·헤더 규칙(`Retry-After`는 1 이상 정수 초, `code`는 있을 때만)은 `kortravelcommon.web.problems`가 정본이다.
+    """
 
     def __init__(
         self, status_code: int, detail: Any, *, code: ProblemCode, retry_after: int | None = None,
         headers: dict[str, str] | None = None,
     ) -> None:
         seconds = RETRY_AFTER_SECONDS[code] if retry_after is None else retry_after
-        seconds = max(1, int(seconds))
-        super().__init__(status_code=status_code, detail=detail,
-                         headers={**(headers or {}), "Retry-After": str(seconds)})
-        self.code = code
-        self.retry_after = seconds
+        super().__init__(status_code, detail, code=code, retry_after=seconds, headers=headers)
 
 
 def unavailable(code: ProblemCode, detail: str, *, retry_after: int | None = None) -> CodedHTTPException:
@@ -165,15 +159,6 @@ def source_retry_after_seconds(state: Any, expected_run: timedelta, *, now: date
     return _clamp_source_seconds((due - now + expected_run).total_seconds())
 
 
-def problem_body(*, status: int, title: str, detail: Any, instance: str, code: str | None = None) -> dict[str, Any]:
-    """RFC 7807 본문. `code`는 있을 때만 싣는다(없으면 기존 본문과 바이트까지 같다)."""
-    body: dict[str, Any] = {"type": "about:blank", "title": title, "status": status, "detail": detail,
-                            "instance": instance}
-    if code is not None:
-        body["code"] = str(code)
-    return body
-
-
 def coded_not_found(request: Request, code: str, detail: str) -> JSONResponse:
     """service export의 "대상 없음·제공 불가" 404 problem(가산 `code`). 인증 실패 404(code 없음)와 구분된다.
 
@@ -198,40 +183,22 @@ class DatabaseConnectTimeout(DatabaseConnectError, TimeoutError):
 
 
 def database_sqlstate(exc: BaseException) -> str | None:
-    """SQLAlchemy DBAPIError(또는 asyncpg 원래 예외를 감싼 것)의 SQLSTATE. 공용 분류기를 쓴다."""
-    info = pg_error_info(exc)
-    return info.sqlstate if info is not None else None
+    """`orig`→`__cause__` 사슬의 SQLSTATE(공용 `web.db_errors.sqlstate`). `__context__`는 보지 않는다."""
+    return _db_errors.sqlstate(exc)
 
 
 def is_transient_db_error(exc: BaseException) -> bool:
-    """잠시 뒤 다시 부르면 풀릴 DB 불가인가. 원인 불명 DB 오류·문장 오류는 False(계속 500)."""
-    if isinstance(exc, (PoolTimeoutError, DatabaseConnectError)):
-        return True
-    if isinstance(exc, DBAPIError):
-        code = database_sqlstate(exc)
-        if code in NON_TRANSIENT_CONNECTION_SQLSTATES:
-            return False
-        if exc.connection_invalidated:
-            return True
-        return code is not None and (code in TRANSIENT_SQLSTATES or code.startswith("08"))
-    return False
+    """잠시 뒤 다시 부르면 풀릴 DB 불가인가(공용 `web.db_errors`). 원인 불명 DB 오류·문장 오류는 False(계속 500).
+
+    문장 상한(57014)·경합(55P03·40P01·40001)은 export snapshot이 따로 code로 가르므로 `contention=False`다.
+    공용판은 SQLSTATE 없는 `OperationalError`(접속 거부·끊김)를 인증·접속 규칙 오류가 아니면 일시 장애로 본다.
+    """
+    return _db_errors.is_transient_db_error(exc, contention=False, extra_types=(DatabaseConnectError,))
 
 
-def transient_cause(exc: BaseException) -> str:
-    """로그용 원인 요약: 연쇄에서 처음 만난 driver·OS 예외의 종류와 errno. 원문(SQL·DSN·주소)은 싣지 않는다."""
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, OSError) and not isinstance(current, DatabaseConnectError):
-            return f"{type(current).__qualname__}(errno={current.errno})"
-        orig = getattr(current, "orig", None)
-        if orig is not None and orig is not current:
-            # SQLAlchemy asyncpg adapter의 오류(`AsyncAdapt_asyncpg_dbapi.Error`)는 원래 asyncpg 예외를 __cause__에 둔다.
-            driver = orig
-            while driver.__cause__ is not None and id(driver.__cause__) not in seen:
-                seen.add(id(driver))
-                driver = driver.__cause__
-            return type(driver).__qualname__
-        current = current.__cause__ or current.__context__
-    return type(exc).__qualname__
+__all__ = [
+    "FAST_SOURCE_RETRY_AFTER_SECONDS", "RETRY_AFTER_SECONDS", "SERVICE_EXPORT_PATH_PREFIX", "TRANSIENT_DB_DETAIL",
+    "CodedHTTPException", "DatabaseConnectError", "DatabaseConnectTimeout", "ProblemCode", "coded_not_found",
+    "database_sqlstate", "is_transient_db_error", "problem_body", "source_retry_after_seconds", "transient_cause",
+    "unavailable",
+]

@@ -1,10 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { SESSION_COOKIE } from "@/lib/session";
+import { SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 
 const PUBLIC_PATHS = new Set(["/login"]);
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (process.env.TRANSPORT_UI_MODE === "fuel") {
     const api = pathname.startsWith("/api/public/fuel/");
@@ -27,7 +27,8 @@ export function proxy(request: NextRequest) {
   if (pathname.startsWith("/api/") || pathname.startsWith("/_next/") || PUBLIC_PATHS.has(pathname)) {
     return NextResponse.next();
   }
-  if (request.cookies.has(SESSION_COOKIE)) return NextResponse.next();
+  // 쿠키 존재가 아니라 서명·만료·계정·폐기를 확인한다(@kor-travel/ui/admin-session).
+  if (await verifySessionValue(request.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
   const loginUrl = new URL("/login", request.url);
   loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
   return NextResponse.redirect(loginUrl);

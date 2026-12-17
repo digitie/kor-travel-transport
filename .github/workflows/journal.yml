@@ -7,24 +7,26 @@ on:
       - 'docs/journal.d/**'
       - 'docs/journal.md'
       - 'docs/resume.md'
-      - 'scripts/*fragment*.py'
+      - 'docs/fragments.toml'
+      - 'scripts/_common/**'
+      - 'kor-travel-common.vendored.json'
       - '.github/workflows/journal.yml'
 
 permissions:
   contents: read
 
+# 문서 조각 도구와 common 모듈 사본 검사는 kor-travel-common 재사용 workflow가 정본이다.
+# common-ref는 임시 통합 커밋(claude/commonize-integration)이며 common 릴리스 때 다시 고정한다.
 jobs:
-  journal:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: python3 scripts/assemble_fragments.py --check
-      - if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/check_fragment_policy.py "$BASE_SHA"
-      - run: python3 scripts/test_doc_fragments.py
+  fragments:
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@8b0797fe765762623ac8b14041634a75d29638a1
+    with:
+      name: journal
+      common-ref: 8b0797fe765762623ac8b14041634a75d29638a1
+      config: docs/fragments.toml
+  vendored:
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@8b0797fe765762623ac8b14041634a75d29638a1
+    with:
+      name: common copies
+      common-ref: 8b0797fe765762623ac8b14041634a75d29638a1
+      manifest: kor-travel-common.vendored.json

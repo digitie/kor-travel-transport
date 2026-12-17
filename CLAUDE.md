@@ -41,7 +41,7 @@ OpenAPI와 내부 통계로 즉시 제공한다. 현재 `parking-radar`는 그�
 
 ## 3. 표준 작업 흐름
 
-1. `docs/tasks.md`에서 task를 선택하고 최신 기록을 `python3 scripts/assemble_fragments.py --print journal`로 읽는다.
+1. `docs/tasks.md`에서 task를 선택하고 최신 기록을 `python3 ../kor-travel-common/tools/fragments.py --root . print journal`로 읽는다.
 2. `codex/` 브랜치에서 작고 검토 가능한 커밋을 만든다.
 3. WSL 로컬 테스트 → Docker Compose 테스트 → Draft PR → CI 순서로 검증한다.
 4. 적대적 리뷰 에이전트 2명의 지적을 재현하고 수정한다.

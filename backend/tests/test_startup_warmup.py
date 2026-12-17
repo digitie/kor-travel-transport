@@ -188,7 +188,7 @@ def test_shutdown_cancellation_does_not_start_history_cache():
 
 
 def test_prefill_skips_when_requests_already_hold_connections_and_tops_up_idle_ones():
-    """기동 직후 요청이 연결을 쓰고 있으면 채우기가 남은 슬롯을 붙잡지 않는다. 이미 풀에 있는 연결만큼은 덜 연다."""
+    """기동 직후 요청이 연결을 쓰고 있으면 채우기가 남은 슬롯을 붙잡지 않는다. 이미 풀에 있는 연결만큼은 덜 센다."""
     busy = _engine(5)
     busy.pool.checkedout = lambda: 1
     busy.pool.checkedin = lambda: 0
@@ -196,7 +196,8 @@ def test_prefill_skips_when_requests_already_hold_connections_and_tops_up_idle_o
     partly = _engine(5)
     partly.pool.checkedout = lambda: 0
     partly.pool.checkedin = lambda: 2
-    assert asyncio.run(startup_warmup.prefill_pool(partly)) == 3 and partly.state["max_active"] == 3
+    # 공용 prefill_pool은 쉬는 연결까지 pool_size개를 동시에 쥐고(쉬는 것을 먼저 내주므로), 새로 연 수만 센다.
+    assert asyncio.run(startup_warmup.prefill_pool(partly)) == 3 and partly.state["max_active"] == 5
     full = _engine(5)
     full.pool.checkedout = lambda: 0
     full.pool.checkedin = lambda: 5

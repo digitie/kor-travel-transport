@@ -74,7 +74,7 @@ def test_timing_counts_sql_and_uses_only_template(client):
 @pytest.mark.anyio
 async def test_slow_route_log_never_contains_path_or_query(caplog, monkeypatch):
     ticks = iter([0, 0.1, 1.2])
-    monkeypatch.setattr(read_timing, "perf_counter", lambda: next(ticks))
+    monkeypatch.setattr(read_timing._timing, "perf_counter", lambda: next(ticks))
     async def endpoint(scope, receive, send):
         scope["route"] = type("Route", (), {"path": "/items/{item_id}"})()
         await Response("ok")(scope, receive, send)
@@ -83,7 +83,7 @@ async def test_slow_route_log_never_contains_path_or_query(caplog, monkeypatch):
     messages = []
     async def send(message):
         messages.append(message)
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await read_timing.ReadTimingMiddleware(endpoint)({"type": "http", "path": "/items/secret-id",
             "query_string": b"api_key=secret-key&longitude=127"}, receive, send)
     assert "route=/items/{item_id}" in caplog.text and "duration_ms=1200.000" in caplog.text
