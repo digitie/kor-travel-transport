@@ -18,11 +18,12 @@
   `services/field_completeness.py`는 `evaluate`·`FieldDegradation`·`Evaluation`을, `services/schema_drift.py`는 판정·기록을
   common에 위임했다(`serviceKey=<redacted>` 가림 유지). 이전 상태 형식 오류는 이제 `ValueError`다.
 - 관리 UI(통합 tgz를 같은 이름 `vendor/kor-travel-*-1.4.0.tgz`로 덮어 vendor(공통 vendor 검사가 파일 이름을 고정한다), `common-artifacts.json` 갱신): `lib/session.ts`는
-  `@kor-travel/ui/admin-session`(쿠키 형식이 바뀌어 첫 배포 때 한 번 다시 로그인), `proxy.ts`는 쿠키 존재 대신 세션 검증,
+  `@kor-travel/ui/admin-session`(쿠키 형식이 바뀌어 첫 배포 때 한 번 다시 로그인),
   `lib/origin.ts`는 `admin-request`, `lib/format.ts`·`occurrence-key.ts`·`string-list.ts`는 `admin-format`·`admin-lists`
   재수출, maplibre worker 복사는 `@kor-travel/ui/copy-maplibre-worker.mjs`, VWorld 키 판정은 `vworld-key`.
 - 남김: 로그인 실패 제한(`lib/rate-limit.ts` → `admin-login-limit`)과 `main.py` problem handler 교체는 열린 PR #417·#419가 같은
   login route·`main.py`를 고치고 있어 그 머지 뒤로 미뤘다. VWorld 키의 실행 시 주입(`VWorldKeyProvider`·Dockerfile build ARG 제거)은
-  배포 설정을 바꾸므로 별도 PR. `reference_payload_fingerprint`는 ETag가 아니라 artifact 재사용 키라 범위 밖(common 문서).
+  배포 설정을 바꾸므로 별도 PR. `proxy.ts`의 쿠키 존재 확인을 세션 검증으로 바꾸는 일은 격리 e2e 18개 spec이 가짜 쿠키로
+  관리 화면을 여는 구조라 그 시험 고정(유효 쿠키 발급)과 함께 후속으로 미뤘다(페이지·API는 이미 서명을 검증한다). `reference_payload_fingerprint`는 ETag가 아니라 artifact 재사용 키라 범위 밖(common 문서).
 - 의존: Python 고정 줄은 #418(common 고정 커밋 정렬)도 고친다. 이 PR은 main 기준이며 #418 머지 뒤 다시 맞춘다.
 - 다음: common 릴리스 뒤 Python·npm 재고정, #417·#419 머지 뒤 로그인 제한·problem handler 이관.
