@@ -139,6 +139,34 @@
         "title": "AddressRefreshSummary",
         "type": "object"
       },
+      "AdminIdentity": {
+        "description": "관리 화면 하단 AdminIdentity 표시용. 역할은 위계 순서(viewer → operator → admin)다.",
+        "properties": {
+          "actor": {
+            "description": "관리 BFF가 실은 세션 사용자(`x-transport-admin-actor`). 없으면 transport-admin.",
+            "title": "Actor",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "enum": [
+                "viewer",
+                "operator",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "actor",
+          "roles"
+        ],
+        "title": "AdminIdentity",
+        "type": "object"
+      },
       "AdminSettingsResponse": {
         "properties": {
           "provider_keys": {
@@ -18218,6 +18246,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -18322,6 +18360,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -18357,6 +18405,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "404": {
             "content": {
@@ -18417,6 +18475,16 @@
             "description": "Successful Response"
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18513,6 +18581,16 @@
             },
             "description": "애플리케이션 오류"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -18560,6 +18638,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "404": {
             "content": {
@@ -18643,6 +18731,55 @@
         "summary": "Admin Collector Status"
       }
     },
+    "/v1/admin/me": {
+      "get": {
+        "description": "토큰·역할 판정을 지난 요청의 행위자와 역할(관리 미들웨어가 `request.state.admin_roles`에 둔다).",
+        "operationId": "get_admin_identity_v1_admin_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminIdentity"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Get Admin Identity"
+      }
+    },
     "/v1/admin/settings": {
       "get": {
         "operationId": "get_admin_settings_v1_admin_settings_get",
@@ -18656,6 +18793,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "404": {
             "content": {
@@ -18702,6 +18849,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "404": {
             "content": {
@@ -24806,6 +24963,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
             "content": {
               "application/problem+json": {
@@ -24844,6 +25011,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "422": {
             "content": {
@@ -24887,6 +25064,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
             "content": {
               "application/problem+json": {
@@ -24914,6 +25101,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "500": {
             "content": {
@@ -24950,6 +25147,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "422": {
             "content": {
@@ -24988,6 +25195,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "404": {
             "content": {
@@ -25054,6 +25271,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "404": {
             "content": {

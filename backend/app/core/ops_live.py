@@ -34,6 +34,7 @@ import logging
 import secrets as _secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -48,7 +49,7 @@ from kortravelcommon.ops.models import OpsCapabilities, OpsEnvelope, to_kst_iso
 from kortravelcommon.ops.request_id import current_request_id
 from kortravelcommon.origins import normalize_origin as normalize_configured_origin
 
-from app.core import ops_console
+from app.core import admin_roles, ops_console
 from app.core.ops_actions import ADMIN_ACTIONS
 
 if TYPE_CHECKING:
@@ -235,18 +236,28 @@ async def ops_lifespan(runtime: OpsRuntime) -> AsyncIterator[None]:
 # --- 라우터 ------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
 class AdminPrincipal(Principal):
-    """관리 BFF 토큰을 확인한 주체. 일반 읽기·live 주체에 관리자 권한을 추론하지 않는다."""
+    """관리 BFF 토큰을 확인한 주체. 일반 읽기·live 주체에 관리자 권한을 추론하지 않는다.
+
+    `roles`는 BFF가 실은 세션 역할(`admin_roles`)이다. 동작 허용은 역할별 최소 역할(`OPS_ACTION_ROLES`)로 줄인다.
+    """
+
+    roles: frozenset[str] = admin_roles.LEGACY_ROLES
 
 
 def action_access(settings: Settings, caller: Principal) -> ActionAccess:
     grants = settings.transport_ops_action_grants
     actions: frozenset[str] = frozenset()
     if isinstance(caller, AdminPrincipal):
+        by_role = frozenset(
+            name for name in ADMIN_ACTIONS
+            if admin_roles.has_role(caller.roles, admin_roles.OPS_ACTION_ROLES.get(name, "admin"))
+        )
         if grants is not None:
-            actions = frozenset(ADMIN_ACTIONS).intersection(grants.get(caller.sub, ()))
+            actions = by_role.intersection(grants.get(caller.sub, ()))
         elif _FULL_ADMIN_SCOPES <= caller.scopes:
-            actions = frozenset(ADMIN_ACTIONS)
+            actions = by_role
     return ActionAccess(caller.sub, caller.scopes, actions)
 
 
@@ -267,7 +278,10 @@ def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Calla
         sub = subject_for(settings, actor_from(request))
         request.state.actor = sub
         actor_var.set(sub)
-        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES)
+        # 형식이 틀린 역할 헤더는 미들웨어가 먼저 403으로 닫는다. 여기서는 동작 없음(빈 역할)으로 둔다.
+        roles = admin_roles.parse_roles(request.headers.get(admin_roles.ROLES_HEADER),
+                                        required=settings.transport_admin_roles_required)
+        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset())
 
     return ops_principal
 

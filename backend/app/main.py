@@ -52,7 +52,7 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
-from app.core import ops_console, ops_live, ops_rest
+from app.core import admin_roles, ops_console, ops_live, ops_rest
 from app.admin_settings_routes import build_admin_settings_router
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
@@ -356,6 +356,7 @@ PUBLIC_ADMIN_PATHS = frozenset({"/v1/admin/collector-status"})
 # 지나지 않고 `Origin` 허용 목록 + ticket으로 닫힌다(공개 gateway도 그 한 경로만 연다).
 ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin", ops_live.OPS_PREFIX)
 ADMIN_NOT_FOUND_DETAIL = "사용할 수 없는 관리자 경로입니다."
+ADMIN_FORBIDDEN_DETAIL = "이 작업을 할 수 있는 관리 역할이 없습니다."
 MAX_TRANSPORT_STATISTICS_CACHE_ENTRIES = 128
 
 
@@ -751,25 +752,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings.transport_admin_write_token, request.headers.get("x-transport-admin-token")
         )
 
+    def admin_role_allowed(request: Request) -> bool:
+        """토큰이 맞은 관리자 요청의 역할 판정(`app/core/admin_roles.py`). 판정한 역할은 `request.state.admin_roles`에 둔다."""
+        path = request.scope.get("path", "")
+        required = admin_roles.required_role(request.method, path)
+        roles = admin_roles.parse_roles(request.headers.get(admin_roles.ROLES_HEADER),
+                                        required=resolved_settings.transport_admin_roles_required)
+        request.state.admin_roles = roles or frozenset()
+        return required is None or (roles is not None and admin_roles.has_role(roles, required))
+
     @app.middleware("http")
     async def guard_admin_routes(request: Request, call_next):
         path = request.scope.get("path", "")
-        if (
-            path.lower().startswith(ADMIN_PATH_PREFIXES)
-            and path.rstrip("/") not in PUBLIC_ADMIN_PATHS
-            and not admin_token_valid(request)
-        ):
-            return JSONResponse(
-                status_code=404,
-                content={
-                    "type": "about:blank",
-                    "title": HTTPStatus.NOT_FOUND.phrase,
-                    "status": 404,
-                    "detail": ADMIN_NOT_FOUND_DETAIL,
-                    "instance": path,
-                },
-                media_type="application/problem+json",
-            )
+        if path.lower().startswith(ADMIN_PATH_PREFIXES) and path.rstrip("/") not in PUBLIC_ADMIN_PATHS:
+            if not admin_token_valid(request):
+                return JSONResponse(
+                    status_code=404,
+                    content={
+                        "type": "about:blank",
+                        "title": HTTPStatus.NOT_FOUND.phrase,
+                        "status": 404,
+                        "detail": ADMIN_NOT_FOUND_DETAIL,
+                        "instance": path,
+                    },
+                    media_type="application/problem+json",
+                )
+            # 역할 부족·역할 헤더 형식 오류(운영에서는 누락 포함)는 403이다 — 토큰이 맞은 BFF에는 경로가 이미 보인다.
+            if not admin_role_allowed(request):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "type": "about:blank",
+                        "title": HTTPStatus.FORBIDDEN.phrase,
+                        "status": 403,
+                        "detail": ADMIN_FORBIDDEN_DETAIL,
+                        "instance": path,
+                        "code": "ADMIN_ROLE_REQUIRED",
+                    },
+                    media_type="application/problem+json",
+                )
         return await call_next(request)
 
     @app.middleware("http")
@@ -859,6 +880,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/admin/backups", "post"): (404, 503),
             ("/v1/admin/backups/{filename}", "get"): (400, 404),
             ("/v1/admin/backups/restore", "post"): (400, 404, 409, 503),
+            ("/v1/admin/me", "get"): (404,),
             ("/v1/admin/settings", "get"): (404,),
             ("/v1/admin/settings", "patch"): (404,),
             ("/v1/admin/auth-events", "get"): (404,),
@@ -902,6 +924,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 codes = [code for code in operation["responses"] if str(code).startswith(("4", "5"))]
                 codes.extend(str(code) for code in documented_errors.get((path, method), ()))
+                if (path.startswith(("/v1/admin/", "/v1/transport/admin/")) and path not in PUBLIC_ADMIN_PATHS
+                        and admin_roles.required_role(method, path) is not None):
+                    codes.append("403")  # 관리 역할 부족(`app/core/admin_roles.py`)
                 codes.append("500")
                 if path.startswith(ops_live.OPS_PREFIX + "/"):
                     # 공용 운영 오류는 problem+json, 토큰을 숨기는 404는 앱 ProblemDetails도 가능하다.
@@ -984,6 +1009,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def require_admin_token(request: Request) -> None:
         if not admin_token_valid(request):
             raise HTTPException(status_code=404, detail=ADMIN_NOT_FOUND_DETAIL)
+        if not admin_role_allowed(request):
+            raise HTTPException(status_code=403, detail=ADMIN_FORBIDDEN_DETAIL)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(session: AsyncSession = Depends(get_db)) -> HealthResponse:

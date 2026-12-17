@@ -2317,3 +2317,10 @@ class AuthEventCreate(BaseModel):
 class AuthEventPage(BaseModel):
     items: list[AuthEventRecord]
     next_before_id: int | None = Field(default=None, description="다음(더 오래된) 쪽을 읽을 `before_id`. 더 없으면 null.")
+
+
+class AdminIdentity(BaseModel):
+    """관리 화면 하단 AdminIdentity 표시용. 역할은 위계 순서(viewer → operator → admin)다."""
+
+    actor: str = Field(description="관리 BFF가 실은 세션 사용자(`x-transport-admin-actor`). 없으면 transport-admin.")
+    roles: list[Literal["viewer", "operator", "admin"]]

@@ -1,7 +1,8 @@
 """관리자 설정 API: provider 키 상태·쓰기와 관리 화면 로그인 기록(`/v1/admin/settings`, `/v1/admin/auth-events`).
 
 모든 경로는 `/v1/admin/*`라 `app.main`의 관리자 토큰 미들웨어가 먼저 닫고(토큰 미설정·32바이트 미만·불일치면 404 —
-fail-closed), 라우트 의존성(`require_admin_token`)이 같은 판정을 한 번 더 한다. 행위자(`updated_by`·감사 actor)는
+fail-closed), 역할(`app/core/admin_roles.py`)이 모자라면 403이다. 라우트 의존성(`require_admin_token`)이 같은 판정을 한
+번 더 한다. 읽기는 viewer, 설정 쓰기는 admin, 로그인 기록 POST는 BFF 시스템 호출이라 토큰만 본다. 행위자(`updated_by`·감사 actor)는
 토큰이 맞은 요청의 `x-transport-admin-actor`(관리 BFF가 싣는 세션 사용자)만 믿는다.
 """
 
@@ -13,11 +14,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import ops_live
+from app.core import admin_roles, ops_live
 from app.core.config import Settings
 from app.core.time_utils import serialize_utc
 from app.models import AdminAuthEvent
 from app.schemas import (
+    AdminIdentity,
     AdminSettingsResponse,
     AdminSettingsUpdate,
     AuthEventCreate,
@@ -50,6 +52,12 @@ def build_admin_settings_router(
             )
             for item in statuses
         ])
+
+    @router.get("/admin/me", response_model=AdminIdentity)
+    async def get_admin_identity(request: Request) -> AdminIdentity:
+        """토큰·역할 판정을 지난 요청의 행위자와 역할(관리 미들웨어가 `request.state.admin_roles`에 둔다)."""
+        return AdminIdentity(actor=ops_live.actor_from(request),
+                             roles=admin_roles.ordered(getattr(request.state, "admin_roles", frozenset())))
 
     @router.get("/admin/settings", response_model=AdminSettingsResponse)
     async def get_admin_settings(session: AsyncSession = Depends(get_db)) -> AdminSettingsResponse:
