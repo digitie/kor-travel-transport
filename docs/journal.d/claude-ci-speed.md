@@ -21,3 +21,4 @@
   `client` 기동 약 2.7초(seed 약 1.1초 + 분석 캐시 갱신 약 1.6초).
 - 다음: `client` 기동의 표본 seed·분석 캐시 갱신 재사용은 현재 시각(10분 정렬·미정렬)에 의존하고, statement trigger가
   목록 밖 표(`reference_export_input_revisions`, `parking_analytics_dirty`)에 쓰므로 안전한 재사용 설계가 필요하다(별도 PR).
+- 경로 생략 시험용 문서 변경(머지하지 않는다).
