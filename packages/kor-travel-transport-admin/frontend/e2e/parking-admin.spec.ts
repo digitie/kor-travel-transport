@@ -68,7 +68,9 @@ for (const width of [320, 375, 414, 768, 1440]) test(`주차장 네 뷰·분석 
   if (width < 992) expect((await page.locator('[data-slot="admin-shell-header"]').boundingBox())!.height).toBeLessThan(120);
   // 셸은 메뉴 권한만 한 번 확인한다. 주차 화면이 개요·통계까지 미리 읽으면 실패한다.
   await expect.poll(() => requests.filter((path) => path === "/api/ops/capabilities")).toHaveLength(1);
-  expect(requests.filter((path) => !["dashboard/bootstrap", "admin/collector-status"].includes(path))).toEqual(["/api/ops/capabilities"]);
+  // rail 하단 계정 표시(`/api/admin/me`)도 셸이 한 번만 읽는다.
+  expect(requests.filter((path) => path === "/api/admin/me").length).toBeLessThanOrEqual(1);
+  expect(requests.filter((path) => !["dashboard/bootstrap", "admin/collector-status", "/api/admin/me"].includes(path))).toEqual(["/api/ops/capabilities"]);
   if (width >= 1024) { await expect(page.getByTestId("desktop-lot-table")).toBeVisible(); await expect(page.getByTestId("mobile-lot-grid")).not.toBeVisible(); } else { await expect(page.getByTestId("mobile-lot-grid")).toBeVisible(); await expect(page.getByTestId("desktop-lot-table")).not.toBeVisible(); }
   await page.screenshot({ path: `test-results/parking-${width}-${test.info().project.name}-current.png`, fullPage: true });
   await expect(page.getByRole("link", { name: "선택 공항의 항공편·지도" })).toHaveAttribute("href", "/flights?airport=GMP&lot=2");

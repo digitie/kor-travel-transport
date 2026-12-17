@@ -19,6 +19,8 @@ async function loginWithFixtures(page: Page, pathname: string) {
       data: { capabilities: ["overview", "dagster"], topics: [], actions: [] },
     } });
     if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: dagster });
+    // rail 하단 계정·권한(AdminIdentity) — 공용 역할 라벨 모양.
+    if (url.pathname === "/api/admin/me") return route.fulfill({ json: { actor: "admin", roles: [{ key: "admin", label: "관리자" }] } });
     if (url.pathname === "/api/transport/transport/providers") return route.fulfill({ json: {
       items: [], generated_at: stamp, ferry_window_start: "2026-09-28", ferry_window_end: "2026-10-08",
       ferry_expected_snapshots: 0, ferry_stored_snapshots: 0,
