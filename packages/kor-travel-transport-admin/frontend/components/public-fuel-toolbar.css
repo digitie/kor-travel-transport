@@ -134,7 +134,7 @@
 }
 @media (min-width: 1024px) { .public-fuel-detail-layer > .kt-map-detail { align-self: start; } }
 
-/* 공개 유가 버튼 색(팔레트 토큰만 쓴다): 위치는 파랑, 통계는 초록, 지역 이동은 황갈, 나머지 동작은 옅은 파랑. */
+/* 공개 유가 버튼 색(팔레트 토큰만 쓴다): 위치는 brand, 통계는 초록, 지역 이동은 황갈, 나머지 동작은 옅은 brand. */
 .public-fuel-locate > .public-fuel-locate-button { border-color: var(--brand); background: var(--brand); color: var(--brand-foreground); }
 .public-fuel-locate > .public-fuel-locate-button:hover { background: var(--brand-hover); }
 .public-fuel-surface :is(.fuel-station-center, .public-fuel-center-detail) svg { border: 1px solid color-mix(in srgb, var(--brand) 45%, var(--card)); background: var(--brand-tint); color: var(--brand); }

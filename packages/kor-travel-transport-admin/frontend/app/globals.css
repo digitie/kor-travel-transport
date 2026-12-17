@@ -1166,7 +1166,7 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 .fuel-sigungu-chips li:first-child { flex: 0 1 auto; }
 .fuel-sigungu-chips .fuel-sigungu-chip { max-width: 100%; }
 .fuel-sigungu-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* 사용자가 고른 지역 칩은 파랑(brand)으로 채워 자동(지도 중심) 칩과 구별한다. */
+/* 사용자가 고른 지역 칩은 brand 색으로 채워 자동(지도 중심) 칩과 구별한다. */
 .fuel-sigungu-chip[data-selected] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, var(--card)); color: var(--brand); }
 .fuel-sigungu-chip[data-selected] small { color: var(--brand); }
 .fuel-sigungu-chip.fuel-sigungu-clear { justify-content: center; width: 44px; padding: 0; color: var(--text-secondary); }

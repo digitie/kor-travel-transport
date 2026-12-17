@@ -3,7 +3,7 @@ import { isolatePublicFuel, openFuelMapTools } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 소유자 요청 2026-11-23 묶음(격리 응답):
 // 1) "오래됨"·"업데이트"를 유종·필터 옆 아이콘 하나로(오래됨=빨간 ClockAlert·누르면 업데이트, 최신·불가=포커스 가능한 비활성+툴팁 이유·시각)
-// 2) 장소 정보 영역을 낮게, 사용자가 고른 지역 칩은 파랑, 통계 대화상자·지역 이동 대화상자의 "해제"
+// 2) 장소 정보 영역을 낮게, 사용자가 고른 지역 칩은 brand 색, 통계 대화상자·지역 이동 대화상자의 "해제"
 // 3) 주유소 상세를 지도·목록 위에, 여러 유종이면 유종마다 시군구 등급 안내(한 번의 요청 product_grades)
 // 업데이트 버튼을 누를 수 있는 경우는 서버가 갱신 경로를 설정했을 때만이다(E2E_FUEL_REFRESH=true: 하네스가 FUEL_REFRESH_* 를 준다).
 // 스크린샷은 E2E_SCREENSHOT_DIR이 있으면 그곳에도 저장한다(ui2- 접두어).
@@ -167,7 +167,7 @@ for (const width of [320, 390, 1440]) {
     expect(refreshes).toHaveLength(0);
   });
 
-  test(`${width}px 장소 정보 영역은 낮고, 고른 지역 칩은 파랑이며 통계·지역 이동 대화상자의 '해제'로 자동 지역으로 돌아간다`, async ({ page }, testInfo) => {
+  test(`${width}px 장소 정보 영역은 낮고, 고른 지역 칩은 brand 색이며 통계·지역 이동 대화상자의 '해제'로 자동 지역으로 돌아간다`, async ({ page }, testInfo) => {
     await mockFuel(page);
     await page.setViewportSize(at(width));
     await page.goto(STATION_VIEW);
@@ -198,7 +198,7 @@ for (const width of [320, 390, 1440]) {
     await picker.getByRole("radio", { name: "종로구" }).check();
     await picker.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
     await expect(picker).toHaveCount(0);
-    // 고른 지역 칩은 파랑(채움·테두리)으로 자동 칩과 다르다.
+    // 고른 지역 칩은 brand 색(채움·테두리)으로 자동 칩과 다르다.
     await expect(chipName(page)).toHaveText("서울 종로구");
     await expect(chip(page)).toHaveAttribute("data-basis", "selected");
     const [selectedBackground, selectedColor, selectedBorder] = await chip(page).evaluate(node => {

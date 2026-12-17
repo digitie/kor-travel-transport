@@ -7,7 +7,7 @@
 kor-travel-geo와 kor-travel-weather 화면은 기준이 아니다.
 
 색 값만 다르다. 색은 `app/transport-palette.css`가 정본이며 Transport의 기존 값
-(표면·문자·파랑 brand·상태색)을 쓴다. 새 색은 더하지 않는다.
+(표면·문자·자홍 brand·상태색)을 쓴다. 새 색은 더하지 않는다.
 
 의도한 편차는 네 가지다.
 

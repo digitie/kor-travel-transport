@@ -20,17 +20,17 @@
   --control-line: oklch(61% .035 255);
 
   /* 브랜드·상태 */
-  --brand: oklch(47% .14 255);
-  --brand-hover: oklch(41% .15 255);
-  --brand-tint: oklch(95% .025 250);
-  --brand-foreground: oklch(99% .002 250);
+  --brand: oklch(50% .16 330);
+  --brand-hover: oklch(44% .16 330);
+  --brand-tint: oklch(95.5% .025 330);
+  --brand-foreground: oklch(99% .002 330);
   --success: oklch(46.9% .087 149);
   --success-tint: oklch(95% .03 150);
   --warning: oklch(50.9% .103 71);
   --warning-tint: oklch(96% .035 80);
   --destructive: oklch(51.4% .167 27);
   --destructive-tint: oklch(96% .03 25);
-  --focus: oklch(43% .13 255);
+  --focus: oklch(46% .15 330);
 
   /* 형태 — 관리자 globals.css :root와 같은 값(반경 두 개, 그림자 없음) */
   --radius-control: 0.375rem;
@@ -99,7 +99,7 @@
 }
 
 /* 관리자는 다크 프로필이 없다. 공개 앱은 OS 다크 설정을 계속 따르되, 값은 @kor-travel/tokens의
- * 다크 프로필(dark-media.css)을 쓰고 브랜드만 관리자 파랑 계열(--kt-info 다크 값)로 둔다. */
+ * 다크 프로필(dark-media.css)을 쓰고 브랜드만 관리자 자홍 계열로 둔다. */
 @media (prefers-color-scheme: dark) {
   :root {
     --surface-page: oklch(19% .006 250);
@@ -110,16 +110,16 @@
     --text-secondary: oklch(78% .01 250);
     --text-tertiary: oklch(68% .012 250);
     --control-line: oklch(58% .012 250);
-    --brand: oklch(75% .11 258);
-    --brand-hover: oklch(80% .11 258);
-    --brand-tint: oklch(30% .05 258);
-    --brand-foreground: oklch(20% .02 258);
+    --brand: oklch(76% .12 330);
+    --brand-hover: oklch(81% .11 330);
+    --brand-tint: oklch(30% .06 330);
+    --brand-foreground: oklch(20% .02 330);
     --success: oklch(75% .09 149);
     --success-tint: oklch(28% .04 150);
     --warning: oklch(77% .12 75);
     --warning-tint: oklch(30% .045 80);
     --destructive: oklch(72% .14 27);
     --destructive-tint: oklch(30% .06 27);
-    --focus: oklch(80% .1 258);
+    --focus: oklch(80% .1 330);
   }
 }
