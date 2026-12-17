@@ -274,6 +274,9 @@ services:
       # `code-server start`의 proxy→자식 heartbeat — Manager 공용 code-server와 같은 600초(Manager #456: 기본 30초는
       # n150 디스크 대기 급등에 짧아 멀쩡한 자식이 내려간다). 전환 스크립트가 Manager 값과 대조한다.
       DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS: "600"
+      # 옛 컨테이너 native STARTED run 정산 센서(`app.dagster.native_recovery`). 운영 origin ID를 확인해 넣을 때만
+      # 등록되고 기본 STOPPED다. 비우면 등록하지 않는다.
+      TRANSPORT_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID: "${TRANSPORT_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID:-}"
     volumes:
       - "${KOR_TRAVEL_DAGSTER_SHARED_INSTANCE_CONFIG:-/opt/kor-travel-docker-manager/config/dagster-shared/dagster.yaml}:/app/dagster_home/dagster.yaml:ro"
       - opinet-checkpoints:/app/collector-state
