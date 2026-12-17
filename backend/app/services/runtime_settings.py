@@ -99,7 +99,9 @@ def env_value(settings: Settings, name: str) -> str | None:
 
 
 def secret_values(settings: Settings) -> tuple[str, ...]:
-    """가림 대상: env 원래 값과 지금 적용된 값(DB 덮어쓰기 포함) 모두."""
+    """가림 대상: env 원래 값과 지금 적용된 값(DB 덮어쓰기 포함) 모두. `Settings`가 아닌 대역은 빈 목록이다."""
+    if not isinstance(settings, Settings):
+        return ()
     state = _state(settings)
     values = {value for value in state.env.values() if value}
     values.update(value for value in (_plain(getattr(settings, key.name)) for key in PROVIDER_KEYS) if value)
@@ -159,8 +161,11 @@ def refresh_sync(
 ) -> Settings:
     """Dagster op·sensor(동기 문맥)용. TTL 안이거나 이미 event loop 안이면 마지막 값 그대로 돌려준다.
 
-    기본 loader는 PostgreSQL에서만 읽는다(운영 경로). SQLite 등 다른 URL은 env 값 그대로다.
+    기본 loader는 PostgreSQL에서만 읽는다(운영 경로). SQLite 등 다른 URL은 env 값 그대로다. `Settings`가 아닌 대역(시험의
+    간이 객체)은 그대로 돌려준다.
     """
+    if not isinstance(settings, Settings):
+        return settings
     state = _state(settings)
     if state.checked_at is not None and time.monotonic() - state.checked_at < REFRESH_TTL_SECONDS:
         return settings
