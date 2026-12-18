@@ -72,6 +72,8 @@ for (const width of [1280, 375]) {
     expect(geometry.visibleRatio).toBeGreaterThanOrEqual(0.99);
     // 전경·배경 동일색 회귀만 검출하며 실제 4.5:1 대비 측정을 뜻하지 않는다.
     expect(geometry.color).not.toBe(geometry.backgroundColor);
-    await expect(loading).toHaveAttribute("role", "status");
+    // 공용 MapStatusOverlay(1.6.x)는 루트가 아니라 제목(`map-status-title`)에 role=status를 둔다(본문은 role=group).
+    await expect(loading.locator('[data-slot="map-status-title"]')).toHaveAttribute("role", "status");
+    await expect(loading.getByRole("status")).toHaveCount(1);
   });
 }
