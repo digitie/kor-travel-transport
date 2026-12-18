@@ -2,7 +2,7 @@
 공개 유가 gzip 계약.
 
 실제 nginx 동작(nginx -t, limit 상한·422, 공개 표지 덮어쓰기, Server-Timing 숨김, export·유가 places 동시 상한,
-temp file 경고, access log 형식)은 CI `gateway-probe` job이 nginx:1.27-alpine과 loopback stub으로 확인한다
+temp file 경고, access log 형식)은 CI `gateway-probe` job이 nginx:1.30-alpine(고정 digest)과 loopback stub으로 확인한다
 (`scripts/gateway-probe.py`). 이 시험은 그 동작을 만드는 설정 문장을 고정한다.
 """
 import json

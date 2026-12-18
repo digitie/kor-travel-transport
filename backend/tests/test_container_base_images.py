@@ -1,0 +1,144 @@
+"""컨테이너 베이스 이미지·다단계·non-root 계약(T-510, common `docs/standards/container-base-images.md`).
+
+권장안은 강제가 아니지만 이 저장소는 채택했다. 베이스는 tag(배포판 포함)와 multi-arch index digest를 함께 적고,
+backend runtime에는 컴파일러·헤더를 두지 않으며 uid·gid 10001로 돈다. 운영 볼륨 소유권은 배포 스크립트가 맞춘다.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND = ROOT / "backend/Dockerfile"
+DEPLOY = ROOT / "scripts/deploy-prod-remote.sh"
+
+PYTHON = "python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+NODE = "node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5"
+NGINX = "nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
+UV = "ghcr.io/astral-sh/uv:0.11.21@sha256:ff07b86af50d4d9391d9daf4ff89ce427bc544f9aae87057e69a1cc0aa369946"
+
+pytestmark = pytest.mark.skipif(not BACKEND.is_file(), reason="저장소 checkout에서만 본다(이미지 안 계약 사본에는 없다).")
+
+
+def _froms(path: Path) -> list[tuple[str, str | None]]:
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?$", line)
+        if match:
+            rows.append((match.group(1), match.group(2)))
+    return rows
+
+
+def _stages(path: Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    parts = re.split(r"(?m)^(?=FROM\s)", text)
+    stages = {}
+    for part in parts:
+        match = re.match(r"FROM\s+(?:--platform=\S+\s+)?\S+(?:\s+AS\s+(\S+))?", part)
+        if match:
+            stages[match.group(1) or f"#{len(stages)}"] = part
+    return stages
+
+
+@pytest.mark.parametrize(
+    ("dockerfile", "expected"),
+    [
+        ("backend/Dockerfile", {NODE, UV, PYTHON, "scratch"}),
+        ("frontend/Dockerfile", {NODE, "dependencies"}),
+        ("packages/kor-travel-transport-admin/frontend/Dockerfile", {NODE, "dependencies"}),
+        ("backend/Dockerfile.dagster-gateway", {NGINX}),
+        ("deploy/transport-fuel/Dockerfile.gateway", {NGINX}),
+    ],
+)
+def test_every_external_base_is_the_recommended_tag_and_index_digest(dockerfile: str, expected: set[str]) -> None:
+    images = {image for image, _ in _froms(ROOT / dockerfile)}
+    assert images == expected
+    for image in images - {"scratch", "dependencies"}:
+        assert re.fullmatch(r"[^@\s]+:[^@\s]+@sha256:[0-9a-f]{64}", image), image
+
+
+def test_admin_api_gateway_compose_image_matches_the_gateway_dockerfiles() -> None:
+    text = (ROOT / "docker-compose.transport-admin.yml").read_text(encoding="utf-8")
+    block = text.split("  transport-api-gateway:", 1)[1].split("\n  transport-admin-web:", 1)[0]
+    assert re.search(r"^\s+image:\s*(\S+)$", block, re.M).group(1) == NGINX
+
+
+def test_backend_is_builder_then_runtime_with_the_same_python_digest() -> None:
+    froms = _froms(BACKEND)
+    python = [(image, name) for image, name in froms if image.startswith("python:")]
+    assert python == [(PYTHON, "python-builder"), (PYTHON, "runtime")]
+    # build-images.py의 backend recipe는 target 없이 마지막 stage를 쓴다 — runtime이 마지막이어야 한다.
+    assert froms[-1] == (PYTHON, "runtime")
+    # JS 번들은 빌더 CPU에서 만든다(QEMU 회피, 권장안 §7.1).
+    assert "FROM --platform=$BUILDPLATFORM " + NODE + " AS fuel-mcp-ui" in BACKEND.read_text(encoding="utf-8")
+
+
+def test_compilers_headers_and_git_stay_in_the_builder() -> None:
+    stages = _stages(BACKEND)
+    builder, runtime = stages["python-builder"], stages["runtime"]
+    assert "apt-get install --no-install-recommends -y git libgdal-dev g++" in builder
+    code = "\n".join(line for line in runtime.splitlines() if not line.lstrip().startswith("#"))
+    for forbidden in ("libgdal-dev", "g++", "build-essential", "gdal-config", " git ", "gnupg", "COPY --from=uv"):
+        assert forbidden not in code, forbidden
+    # osgeo 바인딩(python-vadahub-api의 SHP 파서)이 runtime에서 로드할 공유 라이브러리만 둔다.
+    assert "apt-get install --no-install-recommends -y postgresql-client-18 libgdal36" in runtime
+    assert "COPY --from=python-builder /opt/venv /opt/venv" in runtime
+    # QEMU arm64에서 30분 넘는 GDAL 바인딩 컴파일은 arch별 wheel cache로 한 번만 한다.
+    assert "--mount=type=cache,id=transport-gdal-wheel-py312-${TARGETARCH}," in builder
+    assert "--no-cache-dir \"GDAL==" not in builder
+
+
+def test_runtime_runs_as_fixed_non_root_uid_after_the_last_root_step() -> None:
+    runtime = _stages(BACKEND)["runtime"]
+    assert "groupadd --system --gid 10001 appuser" in runtime
+    assert "useradd --system --uid 10001 --gid 10001" in runtime
+    users = re.findall(r"(?m)^USER\s+(\S+)$", runtime)
+    assert users == ["10001:10001"]
+    user = runtime.index("\nUSER 10001:10001\n")
+    assert not re.search(r"(?m)^(RUN|COPY|ADD)\s", runtime[user:])
+    # 쓰기 경로(백업·체크포인트 볼륨·공용 Dagster 로컬 쓰기·DAGSTER_HOME)만 appuser 소유다.
+    assert "chown 10001:10001 /app/backups /app/collector-state /opt/dagster/state /app/dagster_home" in runtime
+
+
+def test_runtime_keeps_playwright_chromium_outside_root_home() -> None:
+    runtime = _stages(BACKEND)["runtime"]
+    assert "PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright" in runtime
+    install = runtime.index("RUN playwright install --with-deps chromium \\\n    && rm -rf /var/lib/apt/lists/*")
+    assert runtime.index("COPY --from=python-builder /opt/venv /opt/venv") < install
+    assert "HOME=" not in runtime
+
+
+def test_deploy_aligns_volume_ownership_to_the_image_uid_before_each_replacement() -> None:
+    text = DEPLOY.read_text(encoding="utf-8")
+    assert "RUNTIME_UID=10001\nRUNTIME_GID=10001\n" in text
+    gate = text[text.index("# BEGIN replacement gate") : text.index("# END replacement gate")]
+    for start in [gate.index("strict_prebuilt_gate\n"), gate.index("capture_previous_code_server_image\n")]:
+        align = gate.index("align_runtime_volume_ownership || exit 1\n", start)
+        started = gate.index("DEPLOYMENT_REPLACEMENT_STARTED=true\n", start)
+        up = gate.index("compose up -d --no-build", start)
+        assert align < started < up
+
+
+def test_volume_ownership_alignment_runs_root_find_chown_on_the_mounted_paths(tmp_path: Path) -> None:
+    text = DEPLOY.read_text(encoding="utf-8")
+    start = text.index("RUNTIME_UID=10001\n")
+    function = text[start : text.index("\n}\n", start) + 3]
+    calls = tmp_path / "calls"
+    script = 'set -euo pipefail\ncompose() { printf "%s\\n" "$*" >> "$CALLS"; }\n' + function + "align_runtime_volume_ownership\n"
+    result = subprocess.run(["bash", "-c", script], env={**os.environ, "CALLS": str(calls)}, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    find = "find {} -xdev \\( ! -uid 10001 -o ! -gid 10001 \\) -exec chown -h 10001:10001 {{}} +"
+    assert calls.read_text().splitlines() == [
+        "run --rm --no-deps -T --user 0:0 --entrypoint /bin/sh dagster-code-server -c "
+        + find.format("/app/collector-state /opt/dagster/state"),
+        "run --rm --no-deps -T --user 0:0 --entrypoint /bin/sh backend -c " + find.format("/app/backups"),
+    ]
+    failing = 'set -euo pipefail\ncompose() { return 3; }\n' + function + "align_runtime_volume_ownership\n"
+    refused = subprocess.run(["bash", "-c", failing], capture_output=True, text=True)
+    assert refused.returncode == 1
+    assert "could not align dagster-code-server volume ownership" in refused.stderr
