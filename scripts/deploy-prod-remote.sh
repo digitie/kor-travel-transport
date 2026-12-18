@@ -275,26 +275,6 @@ shared_dagster_version() {
 database_at_release_head() {
   compose run --rm --no-deps -T migrate alembic current 2>/dev/null | grep -q '(head)'
 }
-# backend 이미지는 uid·gid 10001(appuser)로 돈다(T-510, backend/Dockerfile `USER 10001:10001`). 옛 root 이미지가 운영 볼륨에
-# 남긴 파일(Opinet 체크포인트·VadaHub 보관본, 공용 Dagster instance의 artifact·compute log, 백업)을 교체 직전에 그 소유로 맞춘다.
-# 새 release 이미지를 같은 compose 서비스 정의(같은 볼륨·bind)로 root 한 번만 띄워 10001이 아닌 항목만 고친다 — 이미 맞으면
-# 아무것도 바꾸지 않는다(멱등). 옛 root 이미지로 되돌려도 root는 이 파일을 그대로 읽고 쓴다. 실패하면 교체 전에 멈춘다.
-RUNTIME_UID=10001
-RUNTIME_GID=10001
-align_runtime_volume_ownership() {
-  local service paths
-  for service in dagster-code-server backend; do
-    case "${service}" in
-      dagster-code-server) paths="/app/collector-state /opt/dagster/state" ;;
-      backend) paths="/app/backups" ;;
-    esac
-    compose run --rm --no-deps -T --user 0:0 --entrypoint /bin/sh "${service}" -c \
-      "find ${paths} -xdev \( ! -uid ${RUNTIME_UID} -o ! -gid ${RUNTIME_GID} \) -exec chown -h ${RUNTIME_UID}:${RUNTIME_GID} {} +" || {
-        echo "Refusing production deployment: could not align ${service} volume ownership to ${RUNTIME_UID}:${RUNTIME_GID} (${paths})." >&2
-        return 1
-      }
-  done
-}
 
 # The manager workspace and registry pin this location to 12306. Validate the tracked overlay and its
 # rendered effect before any image build or container replacement; a missing overlay cannot fall back to 14005.
@@ -508,7 +488,6 @@ if [[ "${DEPLOY_MODE}" == "deploy-prebuilt" ]]; then
   # 이 probe와 Compose launch 사이에는 원자적 fence가 없다.
   verify_legacy_compose compose || exit 2
   strict_prebuilt_gate
-  align_runtime_volume_ownership || exit 1
   DEPLOYMENT_REPLACEMENT_STARTED=true
   compose up -d --no-build --pull never --no-deps backend frontend dagster-code-server
 else
@@ -534,7 +513,6 @@ fi
 verify_legacy_compose compose || exit 2
 capture_previous_code_server_image
 verify_manager_instance_config || exit 2
-align_runtime_volume_ownership || exit 1
 DEPLOYMENT_REPLACEMENT_STARTED=true
 compose up -d --no-build
 fi

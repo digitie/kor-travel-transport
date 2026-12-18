@@ -298,7 +298,6 @@ def test_official_strict_branch_has_no_build_wait_fallback_or_child_rollback(tmp
             + 'capture_previous_code_server_image() { echo capture >> "$CALLS"; }\n'
             + 'verify_manager_instance_config() { return 0; }\n'
             + 'verify_legacy_compose() { echo mount-check >> "$CALLS"; ' + ('return 2; ' if mounted else '') + '}\n'
-            + 'align_runtime_volume_ownership() { echo align >> "$CALLS"; }\n'
             + 'in_flight_runs() { echo unexpected >> "$CALLS"; return 2; }\n'
             + 'sleep() { echo unexpected-sleep >> "$CALLS"; exit 77; }\n'
             + branch)
@@ -309,8 +308,6 @@ def test_official_strict_branch_has_no_build_wait_fallback_or_child_rollback(tmp
         if not mounted:
             expected.append("probe")
         if not busy and not mounted:
-            # non-root 이미지(T-510)의 볼륨 소유권 정렬은 gate 통과 뒤·교체 직전에 한 번 한다.
-            expected.append("align")
             expected.append("up -d --no-build --pull never --no-deps backend frontend dagster-code-server")
         assert calls == expected
 

@@ -89,7 +89,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # runtime은 고정 uid의 시스템 사용자로 돈다(권장안 §6.2). uid·gid 10001은 Manager dagster-host·concierge dagster와 같다.
-# 운영 볼륨에 남은 옛 root 소유 파일은 scripts/deploy-prod-remote.sh의 align_runtime_volume_ownership이 교체 직전에 맞춘다.
+# 운영 볼륨에 남은 옛 root 소유 파일은 scripts/align-runtime-volume-ownership.sh가 맞춘다(배포 전후 한 번씩, 멱등).
 RUN groupadd --system --gid 10001 appuser \
     && useradd --system --uid 10001 --gid 10001 --home-dir /home/appuser --create-home --shell /usr/sbin/nologin appuser
 
@@ -140,11 +140,13 @@ COPY packages/kor-travel-transport-admin/frontend /app/compose-contract/packages
 
 COPY backend/entrypoint.sh /entrypoint.sh
 # 쓰기 경로만 appuser 소유로 둔다 — 백업(BACKUP_DIR), Opinet 체크포인트·VadaHub 보관본(opinet-checkpoints 볼륨),
-# 공용 Dagster instance의 로컬 쓰기(/opt/dagster/state, 공용 dagster.yaml의 artifact·compute log), DAGSTER_HOME.
-# 빈 named volume은 처음 붙을 때 이 소유권을 받는다. 앱 소스·venv·브라우저는 root 소유 읽기 전용이다.
+# 공용 Dagster instance의 로컬 쓰기(공용 dagster.yaml의 /opt/dagster/state/artifacts·compute_logs), DAGSTER_HOME.
+# /opt/dagster/state 자체는 root 0755로 둔다 — Odroid는 그 자리에 Manager가 검증하는 state volume(root 소유·group/other
+# 쓰기 없음, generation marker)을 nocopy로 붙인다. 빈 named volume은 처음 붙을 때 이 소유권을 받는다. 기존 운영 볼륨의
+# 옛 root 소유 파일은 scripts/align-runtime-volume-ownership.sh로 맞춘다. 앱 소스·venv·브라우저는 root 소유 읽기 전용이다.
 RUN chmod +x /entrypoint.sh \
-    && mkdir -p /app/backups /app/collector-state /opt/dagster/state \
-    && chown 10001:10001 /app/backups /app/collector-state /opt/dagster/state /app/dagster_home
+    && mkdir -p /app/backups /app/collector-state /opt/dagster/state/artifacts /opt/dagster/state/compute_logs \
+    && chown 10001:10001 /app/backups /app/collector-state /opt/dagster/state/artifacts /opt/dagster/state/compute_logs /app/dagster_home
 
 ARG RELEASE_SHA=unknown
 ENV RELEASE_SHA=${RELEASE_SHA}
