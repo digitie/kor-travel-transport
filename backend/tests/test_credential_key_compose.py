@@ -20,9 +20,23 @@ def _root() -> Path:
     return contract if contract.is_dir() else backend.parent
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """compose 전용 tag(`!reset`·`!override`)는 값만 읽는다. anchor·merge key(`<<: *…`)는 safe loader가 풀어 준다."""
+
+
+def _compose_tag(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node) -> object:
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_scalar(node)  # type: ignore[arg-type]
+
+
+_ComposeLoader.add_multi_constructor("!", _compose_tag)
+
+
 def _services(filename: str) -> dict:
-    # safe_load는 anchor·merge key(`<<: *…`)를 풀어 실제 environment를 돌려준다.
-    return yaml.safe_load((_root() / filename).read_text(encoding="utf-8"))["services"]
+    return yaml.load((_root() / filename).read_text(encoding="utf-8"), Loader=_ComposeLoader)["services"]  # noqa: S506
 
 
 def test_every_runtime_settings_process_receives_the_encryption_key() -> None:
