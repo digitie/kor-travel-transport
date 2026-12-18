@@ -70,7 +70,7 @@ x-dagster-execution-environment: &dagster-execution-environment
   KEX_EX_API_KEY: "${KEX_EX_API_KEY:-}"
   OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
   # 관리자 설정 provider 키 암호문을 푸는 key(API와 같은 값, 쉼표 목록 = 회전 중). 없으면 키 저장은 503이고, 이미 DB에 저장된 키는 env로 대신하지 않고 비운다.
-  TRANSPORT_CREDENTIAL_ENCRYPTION_KEY: "${TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-}"
+  TRANSPORT_CREDENTIAL_ENCRYPTION_KEY: "${KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-${TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-}}"
   REST_AREA_COLLECTION_ENABLED: "${REST_AREA_COLLECTION_ENABLED:-false}"
   # 필드 채움률 게이트(docs/architecture/collection.md). 기본은 경보만, true면 degraded 배치를 저장하지 않고 실패로 남긴다.
   COLLECTION_FIELD_COMPLETENESS_MAX_DROP: "${COLLECTION_FIELD_COMPLETENESS_MAX_DROP:-0.3}"
@@ -163,7 +163,7 @@ services:
       # 관리 화면 로그인 기록 보존 일수(기록할 때 더 오래된 행을 지운다).
       ADMIN_AUTH_EVENT_RETENTION_DAYS: "${ADMIN_AUTH_EVENT_RETENTION_DAYS:-365}"
       # 관리자 설정 provider 키 저장 시 암호화 key(kortravelcommon.secrets, Fernet; `NEW,OLD`로 회전). 없으면 키 저장은 503.
-      TRANSPORT_CREDENTIAL_ENCRYPTION_KEY: "${TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-}"
+      TRANSPORT_CREDENTIAL_ENCRYPTION_KEY: "${KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-${TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-}}"
       KT_OPS_PROMETHEUS_URL: "${KT_OPS_PROMETHEUS_URL:-}"
       KT_OPS_APP: "${KT_OPS_APP:-transport}"
       KT_OPS_LIVE_ALLOWED_ORIGINS: "${KT_OPS_LIVE_ALLOWED_ORIGINS:-}"

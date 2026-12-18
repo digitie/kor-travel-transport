@@ -23,3 +23,8 @@
   provider(키 없음 실패). 키가 읽히면 기존 재생성 경로가 실 client로 바꾼다. Dagster 작업 정리 sensor는 provider를 부르지 않으므로
   키를 다시 읽지 않는 `_base_settings()`를 쓴다(새 code-server에서 실행 중 loop 안 `refresh_sync` 예외 방지). log 가림은 키를 못 읽어도
   DB 비밀번호·토큰·env 원래 키를 계속 가린다. 키 저장(PATCH) 직후 확인이 실패해도 커밋된 저장을 503으로 보이지 않는다.
+- 키 이름·위치 정렬(#423을 소유자 결정으로 합침, 1번 방식): 컨테이너 안 이름은 그대로 두고 compose가 호스트 새 이름
+  `KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`(odroid 공용 `/opt/kor-travel-odroid/.env`)를 우선, 없으면 옛 이름으로 대체해 매핑한다
+  (backend·dagster-code-server·live backend). `deploy-prod-remote.sh`가 공용 `.env`에서 그 한 줄만 `sudo -n`으로 읽어 셸 env로 준다
+  (공용 `.env` 전체를 `--env-file`로 넘기지 않음). compose 계약 시험 `test_credential_key_compose.py`, 런북·`.env.prod.example`·계획 문서 갱신.
+  odroid `bringup.sh`(저장소 밖)의 같은 변경과 값 이전은 배포 담당 몫이다.
