@@ -191,10 +191,13 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## P2·백로그
 
-- [ ] **CRED-KEY-NAMING-ALIGN-20261218 / P3 / 향후** — 선행: common 1.8.1 채택(#422) 머지·배포. 호스트 키를 다른 앱 관례
-  `KOR_TRAVEL_<APP>_CREDENTIAL_ENCRYPTION_KEY`에 맞춰 `KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`로, 위치를 weather와 같은 odroid 공용
-  `/opt/kor-travel-odroid/.env`로 옮긴다(지금은 `transport.env`의 `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`). **키 재생성 금지**(같은 값 이전·값 출력 금지·env 백업),
-  한 릴리스 동안 새 이름 우선·옛 이름 대체+경고 뒤 제거. 권장: 컨테이너 안 이름 유지·compose 매핑(concierge 방식). [계획](plans/credential-key-naming-alignment.md).
+- [ ] **CRED-KEY-NAMING-ALIGN-20261218 / P3 / 향후** — 선행: common 1.8.1 채택(#422) 머지·배포. **결정(2026-12-18, 소유자 결정): 1번** —
+  컨테이너 안 이름 `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY` 유지, compose가 새 호스트 이름 `KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`에서
+  매핑(concierge 방식). 위치는 `transport.env`에서 weather 키와 같은 odroid 공용 `/opt/kor-travel-odroid/.env`로. **키 하나만 옮긴다**
+  (다른 transport 설정 이전은 소유자가 따로 정하지 않는 한 범위 밖). **키 재생성 금지**(같은 값 이전·값 출력 금지·env 3종 백업).
+  릴리스 N: compose 세 곳 `${KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-${TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-}}`(odroid compose 2.40.3 중첩 확인),
+  bringup.sh·`deploy-prod-remote.sh`는 공용 `.env`에서 **이 한 줄만** 읽어 셸 env로 전달(공용 `.env` 전체를 `--env-file`로 넘기면 `KT_OPS_*` 5개가
+  새로 들어가고 3개 이름이 겹친다 — 금지). 릴리스 N+1: `transport.env`·`.env.prod`의 옛 줄과 대체 구문 제거. [계획](plans/credential-key-naming-alignment.md).
 - [ ] **T-DOWNGRADE-GUARDS-20261113 / P2 / maintainer** — **어떤 downgrade/DB rollback보다 먼저.** fuel 0037(#188 보호, 실행 검증 미완)·
   0038/0039/0041/0042의 destructive downgrade 빈 상태 검사와 DDL 사이 race. RC 격리 확인 + 배타 잠금 + 실제 두 세션 경합 시험 전에는
   downgrade/DB rollback 금지. [스키마 인계 계약](design/2026-10-27-prebuilt-deploy-handoff.md).
