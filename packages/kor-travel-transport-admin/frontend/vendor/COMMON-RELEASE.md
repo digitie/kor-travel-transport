@@ -1,5 +1,15 @@
 # Common 프런트엔드 1.5.0 — 임시 고정본(릴리스 아님)
 
+- common main `c1c206bb763e`(#251 secrets·UUID 가림 수정까지 머지)에서 `npm pack`한 tgz다.
+  버전 문자열은 발행된 1.5.0과 같고 내용·integrity가 다르다(npm cache 혼동 주의). common 릴리스가 나오면 릴리스 tgz로 바꾼다.
+- kor-travel-tokens-1.5.0.tgz SHA-256 62c5956bfaf71dd299f8a5287e06d3493337b16f7fc9028bf3d520ab7b6ee441
+- kor-travel-ui-1.5.0.tgz SHA-256 db1116552cafc6e3329c321989c0787ee8f045e5467c38d9d99d62b1799a472a
+- kor-travel-toast-1.5.0.tgz SHA-256 ed594fd8cd3493bc315b7c4740867663d0fb8ea17ea40648ec0c100bbdd1b722
+
+## 이전 적용 기록
+
+# Common 프런트엔드 1.5.0 — 임시 고정본 c4e728e6(대체됨)
+
 - common 브랜치 `claude/secret-cipher-pii-uuid` c4e728e679f71c56e8250d58fad0ecc93a2d6fa0(main e0f905ce + secrets·UUID 가림 수정)에서 `npm pack`한 tgz다.
   버전 문자열은 발행된 1.5.0과 같고 내용·integrity가 다르다(npm cache 혼동 주의). common 릴리스가 나오면 릴리스 tgz로 바꾼다.
 - kor-travel-tokens-1.5.0.tgz SHA-256 62c5956bfaf71dd299f8a5287e06d3493337b16f7fc9028bf3d520ab7b6ee441
