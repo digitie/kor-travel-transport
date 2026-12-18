@@ -241,6 +241,20 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   [기록](runbooks/pr52-validation.md)), provider 브라우저 진단(비숫자 지역 순번, DOM/파싱·초기 navigation 오류).
 - [ ] **OPS-SMALL / P3** — `.env.example` `FERRY_TIMETABLE_MAX_DAYS_AHEAD=7`을 `.env.prod.example`의 9와 정렬하고 10일 조회 계약 검증,
   API 백업 `BACKUP_COMMAND_TIMEOUT_SECONDS`·`BACKUP_STORAGE_LIMIT_BYTES`를 실제 dump 크기에 맞춰 검토, 이미지 크기·빌드 시간(옛 #81).
+- [ ] **CONTAINER-BASE-T510 / P3 / Transport·[향후]** — 모든 이미지를 common T-510 권장 베이스로 통일하고 발견 사항 최적화를 함께 한다
+  (규모 M, 착수 시점 미정). **권장안이며 강제가 아니다** — 정본 [common 컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
+  (§3 권장 베이스·§4 digest·§6 다단계/non-root/런타임 최소·§7 QEMU·§8.2 transport 항목)과 common T-510. 따르지 않는 부분은 권장안 §10대로
+  예외 사유를 남긴다. OPS-SMALL의 "이미지 크기·빌드 시간(옛 #81)"도 여기서 함께 본다.
+  - backend(`backend/Dockerfile`): `python:3.12-slim@5e2bdb1b…` 단일 단계·root. `libgdal-dev g++` + GDAL 바인딩 컴파일이 있으나 backend
+    코드에 `osgeo`/`gdal` 사용이 없고 `uv.lock`에도 없다(2026-10-24 #129 VadaHub 때 추가) → 확인 후 제거(arm64 빌드의 가장 무거운 단계).
+    컴파일러가 런타임에 남음 → builder/runtime 분리, root → non-root. Playwright chromium `--with-deps`(오피넷 실험 수집기)가 운영 이미지에
+    상주 → 필요 여부 확인, 필요하면 별도 target. 권장 `python:3.12-slim-trixie@sha256:…`로 맞춘다 — pip cache `id=transport-pip-py312`
+    하위 경로가 바뀌고 `test_app_pip_cache_contract.py` 등 Dockerfile 문자열 비교 시험을 함께 고친다.
+  - frontend·admin(`node:26.13.1-alpine@6bd9ab43…`, BUILDPLATFORM builder 선례 이미 있음) → `node:26.13.1-trixie-slim@sha256:…`.
+  - gateway: `backend/Dockerfile.dagster-gateway` `nginx:1.27-alpine@65645c7b…`, `deploy/transport-fuel/Dockerfile.gateway` `nginx:1.27-alpine`(tag만)
+    → 권장 안정 줄 + digest. uv는 이미 `0.11.21@ff07b86a`.
+  - QEMU: JS는 `$BUILDPLATFORM`, Python은 wheel 우선(`--only-binary`), cache mount `id`에 `${TARGETARCH}`, 공용 buildx builder 하나(`kt-multiarch`).
+  - 완료 조건: amd64·arm64 빌드 + 이미지 안 기능 확인, 전후 이미지 크기·빌드 시간 기록. Dockerfile 변경은 착수 PR에서 한다.
 - [ ] **PARKING-RADAR-UI-LEFTOVERS / P3** — T-035~T-039가 남긴 사소한 UI 후속(analytics 라우트 간 캐시 없음, 백업 진행 상태 소실, 날짜범위
   팝오버 자동 닫힘, dark-mode 차트 팔레트, `transition-all` 3곳, 980–1024px 경계 시험, 320px 새로고침 tap target 등). 목록은 보관본 끝 절과
   tasks-done T-035~T-039.
