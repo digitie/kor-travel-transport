@@ -518,6 +518,14 @@ async def _run_with_session_body(
         await engine.dispose()
 
 
+def _openai_key_ready() -> bool:
+    """월간 추천 메뉴 schedule의 실행 조건. 키 설정을 아직 못 읽었으면 tick 오류 대신 조용히 건너뛴다(env로 대신하지 않음)."""
+    try:
+        return bool(runtime_settings.refresh_sync(get_settings()).openai_api_key)
+    except runtime_settings.ProviderKeysUnavailable:
+        return False
+
+
 def _base_settings() -> Settings:
     """provider 키를 다시 읽지 않는 설정(DB URL·운영 판단용). provider를 부르는 op은 `_settings()`를 쓴다."""
     settings = get_settings()
@@ -2185,7 +2193,7 @@ def _menu_schedules():
     return [transport_schedule(
         job=rest_area_menu_recommendations_job,
         cron_schedule="35 6 1 * *",
-        should_execute=lambda _context: bool(runtime_settings.refresh_sync(get_settings()).openai_api_key),
+        should_execute=lambda _context: _openai_key_ready(),
     )]
 
 
