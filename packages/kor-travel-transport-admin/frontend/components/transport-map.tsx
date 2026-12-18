@@ -1111,7 +1111,8 @@ function TransportMapCanvas({ mapContainer, mapViewport, basemap, setMapFailureC
   };
   const grouping = markerGrouping(groupedPoints, currentZoom, cluster, railOnly, fuelOnly);
   const errorFallback = useMemo(() => mapErrorFallback(listAvailable, setMapFailureCode), [listAvailable, setMapFailureCode]);
-  const onMapLoad = (map: MapLibreMap) => { setMapFailureCode(null); moved(map); };
+  // onLoad는 안정적인 참조여야 한다(엔진·시험 대역이 onLoad 변화에 다시 반응한다 — 매 렌더 새 함수면 moved→렌더→onLoad 반복).
+  const onMapLoad = useCallback((map: MapLibreMap) => { setMapFailureCode(null); moved(map); }, [setMapFailureCode, moved]);
   return (<div className="map-primary" ref={mapContainer} role="region" aria-label="지도" tabIndex={-1}><MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
 
         className="transport-map-canvas" layerType="Base" navigation={false} geolocate={false} scale
