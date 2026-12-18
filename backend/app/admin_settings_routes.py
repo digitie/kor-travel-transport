@@ -49,8 +49,8 @@ def build_admin_settings_router(
 ) -> APIRouter:
     router = APIRouter(dependencies=[Depends(require_admin_token)])
 
-    async def settings_response(session: AsyncSession) -> AdminSettingsResponse:
-        if not runtime_settings.loaded(settings):
+    async def settings_response(session: AsyncSession, *, after_write: bool = False) -> AdminSettingsResponse:
+        if not after_write and not runtime_settings.loaded(settings):
             # 이 프로세스가 아직 저장값을 읽지 못했다 — 키는 비어 있다(env로 대신하지 않음). 상태가 "정상"으로 보이지 않게
             # 한 번 더 읽어 보고, 그래도 못 읽으면 상태 대신 503이다.
             await refresh_provider_keys()
@@ -98,7 +98,8 @@ def build_admin_settings_router(
             ) from None
         # 이 프로세스는 바로 적용한다. 다른 API 프로세스·Dagster는 다음 확인(최대 REFRESH_TTL_SECONDS)에 적용한다.
         await refresh_provider_keys()
-        return await settings_response(session)
+        # 저장은 이미 커밋됐다 — 뒤이은 확인이 실패해도 저장 실패(503)로 보이지 않게 상태를 그대로 돌려준다.
+        return await settings_response(session, after_write=True)
 
     @router.get("/admin/auth-events", response_model=AuthEventPage)
     async def list_admin_auth_events(

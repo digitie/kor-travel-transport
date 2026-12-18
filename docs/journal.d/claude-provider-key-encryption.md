@@ -18,3 +18,8 @@
   30초 주기 확인을 기다리며(`fail_closed`), 설정 상태 조회는 아직 못 읽었으면 한 번 더 읽고 그래도 못 읽으면 503이다(상태가 "정상"으로
   보이지 않게). ③ 운영 문구(compose·`.env.prod.example`·설정 화면)를 실제 동작(저장된 키는 env로 대신하지 않고 비움)에 맞췄다.
   ④ `_State`의 평문 필드는 repr에서 뺐고, 형식이 틀린 `hint`(손으로 고친 값)는 500 대신 싣지 않는다.
+- 재리뷰 반영: 읽을 수 없어 빈 키(아직 못 읽음·복호화 불가)는 표본(fixture) client로도 대신하지 않는다(`runtime_settings.withheld`·
+  `sample_clients_allowed`) — 공공데이터 수집은 `WithheldPublicDataClient`로 실패, 비행편·공휴일은 client 없음, 고속도로·유가는 live
+  provider(키 없음 실패). 키가 읽히면 기존 재생성 경로가 실 client로 바꾼다. Dagster 작업 정리 sensor는 provider를 부르지 않으므로
+  키를 다시 읽지 않는 `_base_settings()`를 쓴다(새 code-server에서 실행 중 loop 안 `refresh_sync` 예외 방지). log 가림은 키를 못 읽어도
+  DB 비밀번호·토큰·env 원래 키를 계속 가린다. 키 저장(PATCH) 직후 확인이 실패해도 커밋된 저장을 503으로 보이지 않는다.

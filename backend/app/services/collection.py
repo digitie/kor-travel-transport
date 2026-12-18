@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.services import runtime_settings
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import Airport, CollectionRun, ParkingFeeRule, ParkingLot, ParkingSnapshot, RawApiResponse, TransportCollectionState
 from app.services.flight_status import sanitize_upstream_error
@@ -326,9 +327,29 @@ def redact_request_params(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class WithheldPublicDataClient(PublicDataClient):
+    """관리 화면에 저장한 공공데이터 키를 지금 읽을 수 없다(AC-16). env·표본 자료로 대신하지 않고 수집을 실패시킨다."""
+
+    _MESSAGE = "관리 화면에 저장한 DATA_GO_KR 키를 읽을 수 없어 수집하지 않습니다(env·표본으로 대신하지 않음)."
+
+    async def fetch_kac_parking(self) -> SourceResponse:
+        raise RuntimeError(self._MESSAGE)
+
+    async def fetch_incheon_parking(self) -> SourceResponse:
+        raise RuntimeError(self._MESSAGE)
+
+    async def fetch_incheon_fee(self) -> SourceResponse:
+        raise RuntimeError(self._MESSAGE)
+
+    async def fetch_kac_fee(self, airport_code: str) -> SourceResponse:
+        raise RuntimeError(self._MESSAGE)
+
+
 def build_public_data_client(settings: Settings) -> PublicDataClient:
     if settings.data_go_kr_service_key:
         return KrairportPublicDataClient(settings)
+    if runtime_settings.withheld(settings):
+        return WithheldPublicDataClient()
     if settings.use_sample_client_when_no_key:
         return FixturePublicDataClient()
     raise ValueError("DATA_GO_KR_SERVICE_KEY가 없으면 실데이터 수집을 시작할 수 없습니다.")

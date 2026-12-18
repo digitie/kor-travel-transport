@@ -239,7 +239,11 @@ def _secret_forms() -> list[str]:
     """가릴 비밀값의 원문·URL 디코딩형·인코딩형·이중 인코딩형(긴 것부터)."""
     try:
         # 관리자 설정의 DB 키를 먼저 적용해 둔다 — log forwarder는 op 본문의 `_settings()`보다 먼저 만들어진다.
-        settings = runtime_settings.refresh_sync(get_settings())
+        try:
+            settings = runtime_settings.refresh_sync(get_settings())
+        except runtime_settings.ProviderKeysUnavailable:
+            # 키를 못 읽어도 DB 비밀번호·토큰·env 원래 키(`secret_values`)는 계속 가린다.
+            settings = get_settings()
         secrets = [settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                    settings.vworld_api_key, settings.kakao_rest_api_key, settings.rustfs_secret_access_key,
                    settings.transport_admin_write_token, settings.transport_service_export_token]
@@ -514,12 +518,18 @@ async def _run_with_session_body(
         await engine.dispose()
 
 
-def _settings() -> Settings:
+def _base_settings() -> Settings:
+    """provider 키를 다시 읽지 않는 설정(DB URL·운영 판단용). provider를 부르는 op은 `_settings()`를 쓴다."""
     settings = get_settings()
     if settings.scheduler_mode != "dagster":
         raise RuntimeError("Dagster code-server requires SCHEDULER_MODE=dagster")
-    # 관리자 설정에서 바꾼 provider 키(DB 값이 env보다 우선)를 op 시작 때 적용한다(`runtime_settings`).
-    return runtime_settings.refresh_sync(settings)
+    return settings
+
+
+def _settings() -> Settings:
+    # 관리자 설정에서 바꾼 provider 키(DB 값이 env보다 우선)를 op 시작 때 적용한다(`runtime_settings`). 한 번도 못 읽었으면
+    # `ProviderKeysUnavailable`이다(env로 대신하지 않는다).
+    return runtime_settings.refresh_sync(_base_settings())
 
 
 async def _collect_airport_with_analytics(session, *, settings: Settings, trigger: str) -> dict[str, Any]:
@@ -2071,7 +2081,8 @@ async def _reconcile_workers(
 
     def fuel_monitored(source: str) -> bool:
         # 경고 이상인 원천에만 불린다. 확인할 예산이 없거나 확인이 실패하면 경보 쪽(감시 중)으로 본다.
-        if not _fuel_provider_enabled(_settings(), source):
+        # 감시 여부 판단만 한다(provider를 부르지 않는다) — 실행 중인 loop 안이라 키를 다시 읽지 않는 설정을 쓴다.
+        if not _fuel_provider_enabled(_base_settings(), source):
             return False
         if not fuel_stopped:
             if work_remaining() <= recovery.METADATA_TIMEOUT_SECONDS:
@@ -2085,7 +2096,8 @@ async def _reconcile_workers(
         return _FUEL_SCHEDULES[source] not in fuel_stopped[0]
 
     engine, factory = create_engine_and_session_factory(
-        _settings().database_url, collector=True, statement_timeout_seconds=recovery.RECOVERY_STATEMENT_TIMEOUT_SECONDS,
+        _base_settings().database_url, collector=True,
+        statement_timeout_seconds=recovery.RECOVERY_STATEMENT_TIMEOUT_SECONDS,
     )
     try:
         # 첫 접속의 dialect 초기화·빈 page 확인까지 포함한 작업 전체를 정리 시간 앞에서 끊는다.

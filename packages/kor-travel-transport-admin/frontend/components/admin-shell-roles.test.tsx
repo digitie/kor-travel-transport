@@ -9,7 +9,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/settings", useSearchPar
 vi.mock("./ops-navigation", () => ({
   OpsMenuProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   useOpsGroups: () => [],
-  AdminMenuLink: (props: ComponentProps<"a">) => <a {...props} />,
+  AdminMenuLink: ({ children, ...props }: ComponentProps<"a">) => <a {...props}>{children}</a>,
 }));
 
 import { AdminShell } from "./admin-shell";

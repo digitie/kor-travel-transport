@@ -585,3 +585,36 @@ def test_settings_serialization_and_dagster_secret_forms_cover_db_values(monkeyp
     assert "sk-openai-secret-123" not in repr(settings)
     monkeypatch.setattr(dagster_definitions, "get_settings", lambda: settings)
     assert "db-decrypted-kex-key-7777" in dagster_definitions._secret_forms()
+
+
+@pytest.mark.parametrize("make_withheld", ["unreadable", "never_loaded"])
+def test_withheld_keys_do_not_fall_back_to_sample_clients(make_withheld: str) -> None:
+    """읽을 수 없어 빈 키는 '설정 없음'이 아니다 — 표본(fixture) client로도 대신하지 않는다(가짜 자료 방지)."""
+    from app.services import collection, flight_status, holidays, transport_collection
+
+    settings = Settings(database_url="sqlite+aiosqlite:///unused.db", data_go_kr_service_key="env-public-key-0001",
+                        kex_ex_api_key="env-kex-key-00001", use_sample_client_when_no_key=True,
+                        transport_collection_enabled=True)
+    if make_withheld == "unreadable":
+        runtime_settings.apply_overrides(settings, {}, {"data_go_kr_service_key": "SECRET_DECRYPT_FAILED",
+                                                        "kex_ex_api_key": "SECRET_KEY_MISSING"})
+    else:
+        runtime_settings.fail_closed(settings)
+    assert settings.data_go_kr_service_key is None
+    assert runtime_settings.withheld(settings)
+    assert not runtime_settings.sample_clients_allowed(settings)
+    assert isinstance(collection.build_public_data_client(settings), collection.WithheldPublicDataClient)
+    assert flight_status._build_client(settings) is None
+    assert holidays._build_client(settings) is None
+    assert not isinstance(transport_collection.build_transport_provider(settings),
+                          transport_collection.FixtureTransportProvider)
+
+
+def test_missing_keys_still_use_sample_clients_when_allowed() -> None:
+    from app.services import collection
+
+    settings = Settings(database_url="sqlite+aiosqlite:///unused.db", data_go_kr_service_key=None,
+                        use_sample_client_when_no_key=True)
+    runtime_settings.apply_overrides(settings, {})
+    assert not runtime_settings.withheld(settings)
+    assert isinstance(collection.build_public_data_client(settings), collection.FixturePublicDataClient)

@@ -11,7 +11,8 @@
   op 시작 때 읽는다(같은 프로세스 안에서는 `REFRESH_TTL_SECONDS` 동안 다시 읽지 않는다).
 - 읽기에 실패하면(표 없음·DB 일시 불가) 마지막으로 적용한 값을 그대로 둔다. 한 번도 읽지 못했으면 env로 넘어가지 않는다
   (AC-16 — 저장한 키가 있을 수 있으므로 env가 몰래 대신하지 않는다): API는 provider 키를 모두 비운 채 다음 확인을
-  기다리고(`fail_closed`), Dagster op은 `ProviderKeysUnavailable`로 실패해 재시도한다.
+  기다리고(`fail_closed`), Dagster op은 `ProviderKeysUnavailable`로 실패한다(다음 실행에서 다시 읽는다). 읽을 수 없어 빈 키는
+  표본(fixture) client로도 대신하지 않는다(`sample_clients_allowed`).
 - 응답·감사에는 비밀 원문을 내지 않는다: 상태는 `configured` + 짧은 `hint`(끝 4자, 12자 미만이면 null), 감사는 `[REDACTED]`(common 1.7.0 규칙).
 - DB에는 암호문만 둔다(`runtime_settings.ciphertext`, 공용 `kortravelcommon.secrets.SecretCipher` — common AC-16).
   key는 env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`(`credential_key_env_name("TRANSPORT_")`, `Settings`가 `.env`로도 받으므로
@@ -105,6 +106,8 @@ class _State:
     seen: set[str] = field(default_factory=set, repr=False)
     #: DB 값을 한 번이라도 읽어 적용했는가. False면 env로 대신하지 않는다.
     loaded: bool = False
+    #: `fail_closed`가 키를 비웠다(아직 한 번도 못 읽음).
+    blanked: bool = False
     #: 같은 event loop의 주기 확인과 PATCH 직후 확인이 겹쳐 옛 스냅숏이 새 값을 덮지 않게 순서를 세운다. lock은 loop마다
     #: 따로 둔다 — Dagster 동기 경로는 호출마다 `asyncio.run`으로 새 loop를 만든다(다른 loop에 묶인 lock 오류 방지).
     locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = field(
@@ -224,6 +227,7 @@ async def refresh(
         state.checked_at = time.monotonic()
         changed = apply_overrides(settings, overrides, unreadable)
         state.loaded = True
+        state.blanked = False
         return changed
 
 
@@ -242,9 +246,28 @@ def fail_closed(settings: Settings) -> None:
     state = _state(settings)
     if state.loaded:
         return
+    state.blanked = True
     for key in PROVIDER_KEYS:
         if getattr(settings, key.name) is not None:
             setattr(settings, key.name, None)
+
+
+def withheld(settings: Settings) -> bool:
+    """비어 있는 provider 키가 '설정 없음'이 아니라 '읽을 수 없음'인가(아직 못 읽어 비움, 저장값 복호화 불가).
+
+    이때는 표본(fixture) client로도 대신하지 않는다 — 가짜 자료가 실자료 자리에 들어가지 않게(AC-16의 "몰래 바꾸지 않는다").
+    """
+    if not isinstance(settings, Settings):
+        return False
+    state = settings._provider_key_state
+    if state is None:
+        return False
+    return (state.blanked and not state.loaded) or bool(state.unreadable)
+
+
+def sample_clients_allowed(settings: Settings) -> bool:
+    """키가 없을 때 표본 client를 써도 되는가(`use_sample_client_when_no_key` + 키를 읽을 수 없는 상태가 아님)."""
+    return bool(settings.use_sample_client_when_no_key) and not withheld(settings)
 
 
 async def _refresh_from_database(settings: Settings) -> set[str]:
@@ -266,7 +289,7 @@ def refresh_sync(
     """Dagster op·sensor(동기 문맥)용. TTL 안이거나 이미 event loop 안이면 마지막 값 그대로 돌려준다.
 
     한 번도 읽지 못했는데 읽기가 실패했거나 읽을 수 없는 문맥(실행 중인 loop)이면 `ProviderKeysUnavailable`이다 — env 키로
-    수집하지 않는다(AC-16). 한 번 읽은 뒤의 실패는 마지막 값을 유지한다.
+    수집하지 않는다(AC-16). 그 op은 실패하고 다음 실행(또는 Dagster 재실행)에서 다시 읽는다. 한 번 읽은 뒤의 실패는 마지막 값을 유지한다.
 
     기본 loader는 PostgreSQL에서만 읽는다(운영 경로). SQLite 등 다른 URL은 env 값 그대로다. `Settings`가 아닌 대역(시험의
     간이 객체)은 그대로 돌려준다.
