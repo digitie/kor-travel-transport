@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { withAdminIdentity } from "./admin-identity-route";
 
 // #263 후속: 무효 원천 행만 격리한 부분 성공은 운영 상태 목록에서 공항·고속도로 모두 "부분 성공(격리 N건)"이다.
 // 실패 배지(destructive)나 "수집 실패" 안내로 보이지 않는다. provider 응답은 route로 고정한다.
@@ -18,7 +19,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-provider-e2e",
       url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
     await page.route("**://*.vworld.kr/**", (route) => route.abort());
-    await page.route("**/api/**", async (route) => {
+    await page.route("**/api/**", withAdminIdentity(async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith("/transport/providers")) return route.fulfill({ json: {
         generated_at: "2026-11-24T09:30:00Z", ferry_window_start: "2026-11-24", ferry_window_end: "2026-12-03",
@@ -30,7 +31,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
       if (url.pathname === "/api/address-refresh") return route.fulfill({ status: 503, json: {} });
       if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: { data: { recent_runs: [], active_runs: [], active_limit_reached: false, schedules: [] }, meta: {} } });
       return route.fulfill({ json: { items: [] } });
-    });
+    }));
     await page.goto("/collections");
     const airport = providerRow(page, "한국공항공사 주차");
     const highway = providerRow(page, "고속도로 소통");

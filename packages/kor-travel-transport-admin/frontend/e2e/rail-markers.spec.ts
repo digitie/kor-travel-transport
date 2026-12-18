@@ -7,7 +7,7 @@ const row = { place_id: 71, status: "stored", stale: false, collected_at: now, d
 async function waitForMap(page: import("@playwright/test").Page) {
   await page.locator(".embedded-map").scrollIntoViewIfNeeded();
   // WebGL 준비와 마커 데이터의 기대값은 별도 조건으로 검증한다.
-  await expect(page.getByText("지도를 준비하는 중입니다…", { exact: true })).toBeHidden({ timeout: 30_000 });
+  await expect(page.locator('[data-slot="map-status-overlay"][data-state="loading"]')).toHaveCount(0, { timeout: 30_000 });
 }
 test.beforeEach(async ({ page }) => {
   test.skip(!process.env.E2E_TRANSPORT_UI_PASSWORD, "운영 로그인 암호 필요");

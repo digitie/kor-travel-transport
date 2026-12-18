@@ -2,10 +2,20 @@ import {createElement} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {VWorldMapView,type MapLibreMap} from "vworld-map-web";
 import {Marker,Popup,setWorkerUrl,type GeoJSONSource} from "maplibre-gl";
+import {MapStatusOverlay,createMapStatusFallback} from "@kor-travel/ui/map-engine";
+import "@kor-travel/tokens/tokens.css";
+import "@kor-travel/ui/map-engine.css";
 import type {Station,Query} from "./model";
 import {money} from "./model";
 
 declare const __FUEL_MAP_WORKER__:string;
+// 지도를 열 수 없으면(키 없음·WebGL·스타일·시한) 공용 MapStatusOverlay가 지도 자리를 덮는다(common ui 1.6.0, vworld-map-web 1.1.0
+// errorFallback). 다시 시도할 수 없는 실패에는 목록을 안내한다. 원본 오류(VWorld 키가 URL 경로에 있다)는 남기지 않는다.
+const LIST_HINT="목록에서 가격·주소를 확인해 주세요.";
+const FUEL_MAP_FALLBACK=createMapStatusFallback({copy:{
+ "missing-api-key":{hint:LIST_HINT},
+ "webgl-unsupported":{hint:`브라우저의 하드웨어(그래픽) 가속을 켜거나 다른 브라우저를 써 주세요. ${LIST_HINT}`},
+}});
 let workerReady=false;
 export function mapKey(document:Document):string{
  try{const value=JSON.parse(document.getElementById("fuel-map-config")?.textContent??"{}");return typeof value.apiKey==="string"?value.apiKey.trim():"";}catch{return "";}
@@ -25,7 +35,7 @@ export class FuelMap{
    workerReady=true;
   }
   this.root.render(createElement(VWorldMapView,{apiKey:mapKey(document),center:[query.longitude,query.latitude],zoom:12,minZoom:5,maxZoom:19,geolocate:false,scale:false,animateCameraChanges:false,
-   fallback:createElement("p",{className:"muted",role:"status"},"VWorld 지도를 열 수 없습니다. 지도 키와 WebGL 지원을 확인하고 목록에서 가격·주소를 확인해 주세요."),
+   loadTimeoutMs:15_000,loadingSkeleton:createElement(MapStatusOverlay,{state:"loading"}),errorFallback:FUEL_MAP_FALLBACK,
    onError:()=>{if(!this.disposed)onTileError();},onLoad:map=>{if(this.disposed)return;this.map=map;this.paint();},onMoveEnd:()=>this.draw()}));
  }
  private draw(){

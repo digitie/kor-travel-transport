@@ -1,10 +1,12 @@
 // 출처: digitie/kor-travel-map, GPL-3.0-or-later.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
+
+// 복사 스크립트는 `@kor-travel/ui/copy-maplibre-worker.mjs`가 정본이다(앱 설치본 maplibre-gl을 찾는다).
+import { WORKER_FILES, copyMaplibreWorker } from "@kor-travel/ui/copy-maplibre-worker.mjs";
 
 /**
  * maplibre worker 배선이 **실제로 성립하는지** 센다.
@@ -16,20 +18,16 @@ import { describe, expect, it } from "vitest";
  * 경로로 import하는데 blob URL에서는 그것을 풀 수 없다.
  *
  * 그래서 이 검사들은 이름을 손으로 적지 않고 **세 조각이 서로 맞는지**를 센다:
- * 복사 스크립트가 옮기는 파일 목록, 소스가 가리키는 URL, 빌드 훅. 하나만 바뀌어도
+ * 공용 복사 스크립트가 옮기는 파일 목록, 소스가 가리키는 URL, 빌드 훅. 하나만 바뀌어도
  * 빨개진다.
  */
 
 const FRONTEND_ROOT = path.resolve(__dirname, "..");
-const SCRIPT = path.join(FRONTEND_ROOT, "scripts", "copy-maplibre-worker.mjs");
 const MAP_VIEW = path.join(FRONTEND_ROOT, "components", "transport-map.tsx");
 const PACKAGE_JSON = path.join(FRONTEND_ROOT, "package.json");
 
 function copiedFileNames(): string[] {
-  const source = readFileSync(SCRIPT, "utf8");
-  const match = source.match(/WORKER_FILES\s*=\s*\[([^\]]+)\]/);
-  if (match === null) throw new Error("복사 스크립트에서 WORKER_FILES를 찾지 못했다");
-  return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  return [...WORKER_FILES];
 }
 
 function configuredWorkerUrl(): string {
@@ -58,7 +56,7 @@ describe("maplibre worker 배선", () => {
       scripts: Record<string, string>;
     };
     for (const hook of ["prebuild", "predev"]) {
-      expect(pkg.scripts[hook] ?? "").toContain("copy-maplibre-worker.mjs");
+      expect(pkg.scripts[hook] ?? "").toContain("@kor-travel/ui/copy-maplibre-worker.mjs");
     }
   });
 
@@ -67,9 +65,9 @@ describe("maplibre worker 배선", () => {
     // 않으면(경로/이름 변경) 여기서 빨개진다. 그때는 배선 전체를 다시 봐야 한다.
     const workdir = mkdtempSync(path.join(tmpdir(), "maplibre-worker-"));
     try {
-      execFileSync(process.execPath, [SCRIPT], { cwd: workdir, stdio: "pipe" });
+      const target = copyMaplibreWorker({ cwd: FRONTEND_ROOT, dest: path.join(workdir, "public", "maplibre") });
       for (const file of copiedFileNames()) {
-        expect(existsSync(path.join(workdir, "public", "maplibre", file))).toBe(true);
+        expect(existsSync(path.join(target, file))).toBe(true);
       }
     } finally { rmSync(workdir, { recursive: true, force: true }); }
   });

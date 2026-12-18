@@ -40,6 +40,7 @@ from kortravelcommon.ops.models import (
 )
 from kortravelcommon.ops.request_id import current_request_id, is_valid_request_id
 from kortravelcommon.ops.resource_router import can_read_resources
+from kortravelcommon.sync_freshness import FreshnessInputs, freshness_state
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -196,6 +197,12 @@ def action_response(request: Request, record: ActionRecord, *, replay: bool = Fa
     payload = envelope(request, data.model_dump(mode="json"))
     payload["meta"] = payload["meta"].model_dump(mode="json", exclude_none=True)
     return JSONResponse(payload, status_code=record.http_status or 202, headers=headers)
+
+
+DatasetState = Literal["fresh", "due", "stale", "failing", "unknown"]
+_DATASET_STATES: dict[str, DatasetState] = {
+    "fresh": "fresh", "due": "due", "stale": "stale", "failing": "failing", "unknown": "unknown",
+}
 
 
 class OpsRest:
@@ -362,16 +369,20 @@ class OpsRest:
             "SELECT source, last_started_at, last_success_at, next_due_at, last_error IS NOT NULL AS failed "
             "FROM transport_collection_states ORDER BY source")
         datasets = []
+        now = datetime.now(UTC)
         for row in states:
             source = row["source"]
-            if row["failed"]:
-                state = "failing"
-            elif row["last_success_at"] is None:
-                state = "unknown"
-            elif source == OPINET_SOURCE and fuel_stale:
+            # 공용 판정(common 1.8.1 `sync_freshness.freshness_state`): 마지막 시도 실패 → failing(SLA 없이 곧바로,
+            # `failing_after_failures=1`), 성공 없음 → unknown, 다음 예정 시각이 지났으면 due, 그 밖 fresh.
+            # 유가만 읽기 모델 기준의 만료(`fuel_read_model_freshness`)를 stale로 덧씌운다 — 나이·SLA가 아니라 읽기 모델 판정이다.
+            # disabled·never_run은 그 근거(`enabled`·`ever_attempted`)를 넘기지 않아 나오지 않는다 — 나오면 unknown.
+            state: DatasetState = _DATASET_STATES.get(freshness_state(
+                FreshnessInputs(last_success_at=row["last_success_at"], failed=bool(row["failed"]),
+                                next_due_at=row["next_due_at"]),
+                now=now, failing_after_failures=1,
+            ), "unknown")
+            if source == OPINET_SOURCE and fuel_stale and state in {"fresh", "due"}:
                 state = "stale"
-            else:
-                state = "due" if row["next_due_at"] and row["next_due_at"] < datetime.now(UTC) else "fresh"
             datasets.append(OpsDataset(
                 dataset_key=source, label="전국 주유소 유가" if source == OPINET_SOURCE else source, state=state, flags={},
                 policy={"sla_ms": int(FUEL_STALE_AFTER.total_seconds() * 1000)} if source == OPINET_SOURCE else {},

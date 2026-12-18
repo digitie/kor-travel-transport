@@ -179,6 +179,19 @@ export BACKEND_RUNTIME_IMAGE="kor-travel-transport-backend:rel-${CANDIDATE_SHA:0
 # 우선하므로 runtime env에서 그 줄을 지운 것만으로는 옛 SHA가 이긴다. 셸 env도 candidate로 덮는다.
 export RELEASE_SHA="${CANDIDATE_SHA}"
 
+# provider 자격증명 암호화 key(common AC-16)는 odroid 공용 `/opt/kor-travel-odroid/.env`(root 0600)의
+# `KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY` **한 줄만** 읽어 셸 env로 준다(docs/plans/credential-key-naming-alignment.md).
+# 공용 .env 전체를 --env-file로 넘기지 않는다 — `KT_OPS_*` 등 다른 이름이 transport compose에 섞인다. 셸 env는 --env-file보다
+# 우선하고, compose가 컨테이너 안 이름 `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`로 매핑한다(없으면 옛 이름으로 대체, 릴리스 N 동안).
+# runtime env 사본에는 쓰지 않고 값은 출력하지 않는다.
+SHARED_ODROID_ENV_FILE="/opt/kor-travel-odroid/.env"
+if transport_credential_key="$(sudo -n sed -n 's/^KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY=//p'       "${SHARED_ODROID_ENV_FILE}" 2>/dev/null | tail -n 1)" && [[ -n "${transport_credential_key}" ]]; then
+  export KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY="${transport_credential_key}"
+else
+  echo "WARN: KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY missing in ${SHARED_ODROID_ENV_FILE}; falling back to TRANSPORT_CREDENTIAL_ENCRYPTION_KEY from ${REMOTE_ENV_FILE}." >&2
+fi
+unset transport_credential_key
+
 # 공용 Dagster 제어 평면(kor-travel-docker-manager ADR-54). 이 프로젝트의 Dagster 프로세스는 code-server
 # 하나이고, 공용 daemon·webserver가 그것을 location `kor-travel-transport`로 싣는다. 비밀번호는 Manager의
 # `x-dagster-shared-control-env`와 같은 규칙이다 — URL에 그대로 들어가므로 URI unreserved 문자만 받는다.

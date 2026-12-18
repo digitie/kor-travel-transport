@@ -83,7 +83,11 @@ def test_revision_0070_freezes_common_170_store_patch() -> None:
 
     assert module.down_revision == "0069_admin_settings"
     assert module.UPGRADE_SQL == tuple(store_patch_sql(ops_console.LEDGER))
-    for statement in (*module.UPGRADE_SQL, *module.DOWNGRADE_SQL):
+    # downgrade는 공용 `store_patch_downgrade_sql`(common #254)이다 — `op.execute(str)`가 bind로 읽을 표식이 없어야 한다.
+    from kortravelcommon.ops.store import store_patch_downgrade_sql
+
+    assert not hasattr(module, "DOWNGRADE_SQL")
+    for statement in (*module.UPGRADE_SQL, *store_patch_downgrade_sql(ops_console.LEDGER)):
         assert not re.search(r"(?<![:\w]):[A-Za-z_]", statement), statement[:120]
 
 

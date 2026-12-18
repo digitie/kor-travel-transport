@@ -13,11 +13,11 @@ from typing import Any
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from kortravelcommon.secrets import SecretKeyMissing, secret_key_missing_problem
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import admin_roles, ops_live
 from app.core.config import Settings
-from app.core.problems import CodedHTTPException, ProblemCode
 from app.core.time_utils import serialize_utc
 from app.models import AdminAuthEvent
 from app.schemas import (
@@ -49,12 +49,19 @@ def build_admin_settings_router(
 ) -> APIRouter:
     router = APIRouter(dependencies=[Depends(require_admin_token)])
 
-    async def settings_response(session: AsyncSession) -> AdminSettingsResponse:
+    async def settings_response(session: AsyncSession, *, after_write: bool = False) -> AdminSettingsResponse:
+        if not after_write and not runtime_settings.loaded(settings):
+            # 이 프로세스가 아직 저장값을 읽지 못했다 — 키는 비어 있다(env로 대신하지 않음). 상태가 "정상"으로 보이지 않게
+            # 한 번 더 읽어 보고, 그래도 못 읽으면 상태 대신 503이다.
+            await refresh_provider_keys()
+            if not runtime_settings.loaded(settings):
+                raise HTTPException(status_code=503, detail="제공기관 키 설정을 아직 읽지 못했습니다. 잠시 뒤 다시 시도하세요.")
         statuses = await runtime_settings.provider_key_statuses(session, settings)
-        return AdminSettingsResponse(writable=runtime_settings.SECRET_WRITES_ENABLED, provider_keys=[
+        writable = runtime_settings.cipher(settings) is not None
+        return AdminSettingsResponse(writable=writable, provider_keys=[
             ProviderKeySetting(
                 key=item.key.name, label=item.key.label, env_var=item.key.env_var, source=item.source,
-                status=SecretStatus(configured=item.configured, hint=item.hint),
+                status=SecretStatus(**item.status.to_dict()),
                 updated_at=item.updated_at, updated_by=item.updated_by,
             )
             for item in statuses
@@ -80,14 +87,19 @@ def build_admin_settings_router(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         try:
             await runtime_settings.update_provider_keys(
-                session, writes=writes, clear=clear, actor=_actor(request),
+                session, secret_cipher=runtime_settings.cipher(settings), writes=writes, clear=clear,
+                actor=_actor(request),
             )
-        except runtime_settings.SecretWritesDisabled as exc:
+        except SecretKeyMissing:
             await session.rollback()
-            raise CodedHTTPException(status_code=503, detail=str(exc), code=ProblemCode.SECRET_KEY_MISSING) from None
+            # 공용 계약(AC-16): key가 없으면 비밀값 쓰기는 503 `SECRET_KEY_MISSING`(읽기·상태는 그대로).
+            raise secret_key_missing_problem(
+                f"암호화 key({runtime_settings.CREDENTIAL_KEY_ENV})가 설정되지 않아 제공기관 키를 저장할 수 없습니다.",
+            ) from None
         # 이 프로세스는 바로 적용한다. 다른 API 프로세스·Dagster는 다음 확인(최대 REFRESH_TTL_SECONDS)에 적용한다.
         await refresh_provider_keys()
-        return await settings_response(session)
+        # 저장은 이미 커밋됐다 — 뒤이은 확인이 실패해도 저장 실패(503)로 보이지 않게 상태를 그대로 돌려준다.
+        return await settings_response(session, after_write=True)
 
     @router.get("/admin/auth-events", response_model=AuthEventPage)
     async def list_admin_auth_events(

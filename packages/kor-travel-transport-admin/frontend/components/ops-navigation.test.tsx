@@ -9,7 +9,10 @@ import { HomeOpsMenu, OpsExtensionHeader } from "./ops-navigation";
 
 const route = vi.hoisted(() => ({ path: "/ops", view: "", id: "" }));
 // rail 계정 조회(`/api/admin/me`)는 이 시험의 fetch 순서·횟수와 무관하다.
-vi.mock("./admin-identity-query", () => ({ useAdminIdentity: () => null }));
+vi.mock("./admin-identity-query", () => ({ useAdminIdentity: () => ({
+  received: false, actor: null, roles: { roles: [], status: "pending", issues: [], dropped: 0 },
+  query: { loading: false, failed: false, error: undefined, retry: () => undefined },
+}) }));
 vi.mock("next/navigation", () => ({
   usePathname: () => route.path, useSearchParams: () => new URLSearchParams({ view: route.view, id: route.id }),
   useRouter: () => ({ push: vi.fn() }),
@@ -51,8 +54,8 @@ test("홈과 주요 메뉴가 공통 그룹·순서·라벨·경로를 공유하
       ["API 호출", "/ops?view=calls"], ["로그·요청 타임라인", "/ops?view=logs"],
       ["수집 상태", "/ops/x/collections"], ["주소 갱신", "/ops/x/address-refresh"],
     ]);
-    expect(menu.getAllByText(/^(수집 파이프라인|모니터링|앱 확장 칸)$/).map(node => node.textContent))
-      .toEqual(["수집 파이프라인", "모니터링", "앱 확장 칸"]);
+    expect(menu.getAllByText(/^(수집 파이프라인|모니터링|교통 운영 도구)$/).map(node => node.textContent))
+      .toEqual(["수집 파이프라인", "모니터링", "교통 운영 도구"]);
   }
   expect(fetch).toHaveBeenCalledTimes(1);
 });

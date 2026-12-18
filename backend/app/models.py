@@ -1710,13 +1710,18 @@ class ReferenceExportState(Base):
 class RuntimeSetting(Base):
     """관리자 설정 화면에서 바꾼 런타임 설정(키-값). 지금은 provider 키만 쓴다(`app.services.runtime_settings`).
 
-    값이 있으면 같은 이름의 env 설정보다 우선한다. 행이 없으면 env로 돌아간다. 공용 암호화(`kortravelcommon.secrets`)가
-    들어올 때까지 값 저장은 꺼져 있다(`SECRET_WRITES_ENABLED`) — 평문 키가 DB에 남지 않는다.
+    값이 있으면 같은 이름의 env 설정보다 우선한다. 행이 없으면 env로 돌아간다. 값은 공용 `kortravelcommon.secrets`
+    `SecretCipher`(Fernet)의 암호문만 둔다 — 평문은 CHECK로도 막는다(Fernet token은 `gAAAAA`로 시작한다). `hint`는 상태 표시용
+    끝 4자(`secret_hint`, 짧으면 null)로, key 없이도 설정 상태를 답하려고 저장 때 남긴다.
     """
 
     __tablename__ = "runtime_settings"
+    __table_args__ = (
+        CheckConstraint("ciphertext LIKE 'gAAAAA%'", name="ck_runtime_settings_ciphertext"),
+    )
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
-    value: Mapped[str] = mapped_column(Text)
+    ciphertext: Mapped[str] = mapped_column(Text)
+    hint: Mapped[str | None] = mapped_column(String(8), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
 

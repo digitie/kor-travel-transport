@@ -1,21 +1,26 @@
 "use client";
 import type { ComponentProps } from "react";
 import { Badge as CommonBadge } from "@kor-travel/ui/badge";
-import { badgeVariants, type BadgeVariant } from "./badge-variants";
-import { cn } from "@/lib/utils";
-export type { BadgeVariant } from "./badge-variants";
 
-/** 상태색은 기존 Map 토큰을 유지하고 합성은 공통 shadcn 부품을 사용한다. */
+type CommonBadgeProps = ComponentProps<typeof CommonBadge>;
+/** 앱이 쓰는 이름. `destructive`는 공용 `destructive-tint`(불투명)로 그린다. */
+export type BadgeVariant = Exclude<NonNullable<CommonBadgeProps["variant"]>, "destructive-tint">;
+
+/**
+ * 공용 `badgeVariants`(common ui 1.6.x 상태 변형·`size`)를 그대로 쓴다. 앱 고유 recipe는 지웠다.
+ * 단 하나의 대응: 공용 `destructive`는 반투명 배경(`bg-destructive/10`)이라 지도·이미지 위 배지에서 대비가 바뀐다.
+ * design.md(M4/C2)가 alpha 팔레트를 금지하므로 앱의 `destructive`는 공용 불투명판 `destructive-tint`로 보낸다.
+ * 기본 크기는 관리 표 밀도인 `md`(24px, 옛 앱 recipe와 같은 높이)다.
+ */
 export function Badge({
   variant = "default",
-  className,
+  size = "md",
   ...props
-}: Omit<ComponentProps<typeof CommonBadge>, "variant"> & {
-  variant?: BadgeVariant;
-}) {
+}: Omit<CommonBadgeProps, "variant" | "tone"> & { variant?: BadgeVariant }) {
   return (
     <CommonBadge
-      className={cn(badgeVariants({ variant }), className)}
+      variant={variant === "destructive" ? "destructive-tint" : variant}
+      size={size}
       {...props}
     />
   );

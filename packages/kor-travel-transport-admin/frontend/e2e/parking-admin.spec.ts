@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { withAdminIdentity } from "./admin-identity-route";
 
 const observedAt = "2026-10-25T01:00:00Z";
 const lots = [1, 2].map((id) => ({ id, source_lot_id: `GMP-${id}`, legacy_source_lot_id: null, name: `국내선 제${id}주차장`, terminal: "국내선", category: "short", is_active: true }));
@@ -16,7 +17,7 @@ type FixtureState = { bootstrapError?: boolean; catalogEmpty?: boolean; empty?: 
 async function fixture(page: Page, state: FixtureState = {}) {
   const requests: string[] = []; const fees: unknown[] = []; const historyQueries: string[] = [];
   await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-parking-e2e", url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305", httpOnly: true, sameSite: "Strict" }]);
-  await page.route("**/api/**", async (route) => {
+  await page.route("**/api/**", withAdminIdentity(async (route) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname.replace(/^\/api\/(?:transport\/|backend\/v1\/)/, ""); requests.push(path);
     if (path === "/api/ops/capabilities") {
       expect(request.method()).toBe("GET");
@@ -34,7 +35,7 @@ async function fixture(page: Page, state: FixtureState = {}) {
     if (path === "flights/status") return route.fulfill({ json: { generated_at: observedAt, airport_code: airport, local_date: "2026-10-25", source: "fixture", status: "success", error_message: null, items: ["departure", "arrival"].map((direction, index) => ({ airport_code: airport, direction, flight_number: index ? "OZ1002" : "KE1001", airline: "시험 항공", scheduled_at: observedAt, estimated_at: null, marker_at: observedAt, origin_airport: "김포", destination_airport: "제주", status: "예정", line_type: "국내" })) } });
     if (path === "fees/calculate") { fees.push(request.postDataJSON()); if (state.feeMode === "error") return route.fulfill({ status: 503, json: { detail: "요금 조회 시험 오류" } }); if (state.feeMode === "unsupported") return route.fulfill({ json: { supported: false, airport_code: "GMP", vehicle_size: "small", total_fee: null, currency: "KRW", message: "현재 주차장의 요금 계산을 지원하지 않습니다.", breakdown: [] } }); return route.fulfill({ json: { supported: true, airport_code: "GMP", vehicle_size: "small", total_fee: 12000, currency: "KRW", message: null, breakdown: [{ date: "2026-10-25", day_type: "holiday", duration_minutes: 360, applied_fee: 12000 }] } }); }
     return route.fulfill({ status: 404, json: { detail: "fixture가 정의되지 않은 경로" } });
-  });
+  }));
   return { requests, fees, historyQueries };
 }
 // 분석 탭의 보이는 히트맵(차트). 수치 표(`weekday-hour-heatmap`·`holiday-pattern-heatmap`)는 "시간대별 수치 표" 접힘 안에 있다.

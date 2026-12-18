@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { withAdminIdentity } from "./admin-identity-route";
 
 // 필드 채움률 게이트(PR #326): 수집·저장은 성공했지만 채워져 있던 원천 필드가 비어 들어온 원천은 운영 상태 목록에서
 // 실패(destructive)가 아니라 경고 톤 "품질 확인"이고, 펼치면 degraded 필드와 원천 규격 확인 안내가 보인다. "확인 필요"에는 센다.
@@ -18,7 +19,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
     await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "field-completeness-e2e",
       url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
     await page.route("**://*.vworld.kr/**", (route) => route.abort());
-    await page.route("**/api/**", async (route) => {
+    await page.route("**/api/**", withAdminIdentity(async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith("/transport/providers")) return route.fulfill({ json: {
         generated_at: "2026-12-02T19:00:00Z", ferry_window_start: "2026-12-03", ferry_window_end: "2026-12-12",
@@ -34,7 +35,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 
       if (url.pathname === "/api/address-refresh") return route.fulfill({ status: 503, json: {} });
       if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: { data: { recent_runs: [], active_runs: [], active_limit_reached: false, schedules: [] }, meta: {} } });
       return route.fulfill({ json: { items: [] } });
-    });
+    }));
     await page.goto("/collections");
     const degraded = providerRow(page, "휴게소 기준정보");
     const healthy = providerRow(page, "휴게소 주유소 유가");

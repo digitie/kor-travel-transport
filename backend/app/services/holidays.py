@@ -7,6 +7,7 @@ from kasi import KasiClient
 from kasi.exceptions import KasiError
 
 from app.core.config import Settings
+from app.services import runtime_settings
 from app.core.time_utils import now_utc
 
 WEEKDAY_LABELS = ["월", "화", "수", "목", "금", "토", "일"]
@@ -221,6 +222,6 @@ def _deduplicate_holidays(items: list[HolidayItem]) -> list[HolidayItem]:
 def _build_client(settings: Settings) -> HolidayClient | None:
     if settings.data_go_kr_service_key:
         return KasiHolidayClient(settings)
-    if settings.use_sample_client_when_no_key:
+    if runtime_settings.sample_clients_allowed(settings):
         return FixtureHolidayClient()
     return None

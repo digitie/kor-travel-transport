@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Place } from "@/lib/journey";
+import { withAdminIdentity } from "./admin-identity-route";
 
 const at = "2026-10-25T01:00:00Z";
 const port: Place = { id: 1, provider_id: "U1", kind: "ferry_port", source: "data_go_kr_maritime", name: "좌표없는항구", address: "시험 섬 주소", phone: "061-123-4567", facilities: ["대합실"], line_names: [], prices: [], longitude: null, latitude: null, updated_at: at };
@@ -24,12 +25,12 @@ for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const terminals = ["서울", "부산", "대전"].map((name, index) => ({ id: index + 1, terminal_id: `T${index + 1}`, terminal_name: `${name} 시험터미널`, city_name: "시험도시", longitude: 127.1, latitude: 37.3, updated_at: at }));
     let catalogs = 0, connections = 0;
-    await page.route("**/api/**", (route) => {
+    await page.route("**/api/**", withAdminIdentity((route) => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith("/bus/terminals")) { catalogs++; return route.fulfill({ json: { items: terminals, next_offset: null } }); }
       if (url.pathname.endsWith("/bus/connections")) { connections++; return route.fulfill({ json: { items: [terminals[1]] } }); }
       return route.fulfill({ json: { items: [] } });
-    });
+    }));
     await page.goto("/bus/express"); const count = page.locator(".kt-map-count");
     await expect(count).toHaveText("3건 표시"); const initialCatalogs = catalogs; expect(initialCatalogs).toBeGreaterThan(0); expect(connections).toBe(0);
     await expect(page.getByLabel("출발 터미널", { exact: true })).toBeHidden();
@@ -55,7 +56,7 @@ for (const width of [375, 1440]) {
   test(`도시철도 검색 전 숨긴 역은 목록 건수에 포함하지 않는다 ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const station = { ...port, id: 71, kind: "rail_station", name: "시험역", source: "kric_public_file", subtitle: "시험기관", line_names: ["시험선"], longitude: 127.1, latitude: 37.3 };
-    await page.route("**/api/**", (route) => route.fulfill({ json: { items: [station] } }));
+    await page.route("**/api/**", withAdminIdentity((route) => route.fulfill({ json: { items: [station] } })));
     await page.goto("/rail/metro");
     const count = page.locator(".kt-map-count");
     await expect(count).toHaveText("1건 표시");
@@ -69,7 +70,7 @@ for (const width of [375, 1440]) {
   for (const path of ["/bus/express", "/bus/intercity"]) test(`${path} 목록 건수는 가까운 장소나 실제 검색 행만 센다 ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const terminal = { id: 1, terminal_id: "T1", terminal_name: "시험터미널", city_name: "시험도시", longitude: 127.1, latitude: 37.3, updated_at: at };
-    await page.route("**/api/**", (route) => route.fulfill({ json: { items: [terminal], next_offset: null } }));
+    await page.route("**/api/**", withAdminIdentity((route) => route.fulfill({ json: { items: [terminal], next_offset: null } })));
     await page.goto(path); const count = page.locator(".kt-map-count");
     await expect(count).toHaveText("1건 표시");
     await page.getByRole("tab", { name: "목록", exact: true }).click();
@@ -85,7 +86,7 @@ for (const width of [375, 1440]) {
   test(`항구 목록 건수는 상위 60개 표시 제한과 검색을 따른다 ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const ports = Array.from({ length: 61 }, (_, index) => ({ ...port, id: index + 1, provider_id: `U${index + 1}`, name: `항구${index + 1}` }));
-    await page.route("**/api/**", (route) => route.fulfill({ json: { items: ports } }));
+    await page.route("**/api/**", withAdminIdentity((route) => route.fulfill({ json: { items: ports } })));
     await page.goto("/ferry"); await page.getByRole("tab", { name: "목록", exact: true }).click();
     const count = page.locator(".kt-map-count");
     await expect(page.getByRole("checkbox")).toHaveCount(60); await expect(count).toHaveText("60건 표시");
@@ -99,11 +100,11 @@ for (const width of [375, 1440]) {
   test(`좌표 없는 항구 상세는 비교 선택과 독립적으로 열고 초점을 복원한다 ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     let ports = [port];
-    await page.route("**/api/**", (route) => {
+    await page.route("**/api/**", withAdminIdentity((route) => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith("/features/places")) return route.fulfill({ json: { items: ports } });
       return route.fulfill({ json: { service_date: url.searchParams.get("date"), items: [], missing_port_ids: [] } });
-    });
+    }));
     await page.goto("/ferry");
     await page.getByRole("tab", { name: "목록", exact: true }).click();
     const choices = page.getByRole("checkbox");
@@ -139,10 +140,10 @@ for (const width of [375, 1440]) {
   test(`항구 목록 건수는 좌표·지도 선택과 별개로 검색 결과를 센다 ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     let ports = [port];
-    await page.route("**/api/**", (route) => {
+    await page.route("**/api/**", withAdminIdentity((route) => {
       const url = new URL(route.request().url());
       return route.fulfill({ json: url.pathname.endsWith("/features/places") ? { items: ports } : { service_date: url.searchParams.get("date"), items: [], missing_port_ids: [] } });
-    });
+    }));
     await page.goto("/ferry"); await page.getByRole("tab", { name: "목록", exact: true }).click();
     const count = page.locator(".kt-map-count");
     await expect(page.getByRole("checkbox")).toHaveCount(1); await expect(count).toHaveText("1건 표시");
@@ -164,7 +165,7 @@ for (const width of [375, 1440]) {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const station = { id: 71, kind: "rail_station", source: "kric_public_file", name: "시험역", subtitle: "시험기관", provider_id: "S1", line_names: ["시험선"], facilities: [], prices: [], longitude: 127.1, latitude: 37.3, updated_at: at };
-    await page.route("**/api/**", async (route) => {
+    await page.route("**/api/**", withAdminIdentity(async (route) => {
       const url = new URL(route.request().url());
       // 도시철도는 2026-11-12(e5f9685)부터 역 목록을 `rail/stations`에서 읽는다.
       const target = url.pathname.endsWith(path === "/rail/metro" ? "/rail/stations" : "/rail/general/guide");
@@ -174,7 +175,7 @@ for (const width of [375, 1440]) {
         return route.fulfill({ json: path === "/rail/metro" ? { items: [station] } : { fetched_at: at, stale: false, kind: "ktx", category_code: "A", total: 1, categories: [{ code: "A", name: "시험선" }], items: [{ provider_id: "S1", station_name: "시험역", latitude: 37.3, longitude: 127.1 }] } });
       }
       return route.fulfill({ json: { fetched_at: at, cities: [], train_classes: [], items: [] } });
-    });
+    }));
     try {
       await page.goto(path); await page.getByRole("tab", { name: "목록", exact: true }).click();
       const list = page.locator(".map-place-list"), empty = list.getByText(/조건에 맞는 역이 없습니다/);

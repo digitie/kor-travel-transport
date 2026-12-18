@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { withAdminIdentity } from "./admin-identity-route";
 
 // ANALYTICS-REFRESH-ALERT-20261124: 공항 통계 사전집계 갱신이 밀리면 운영 요약(홈)에 경보와 운영 상태 행으로 보인다.
 // provider 응답은 route로 고정한다(실제 backend 판정은 backend 시험이 맡는다).
@@ -13,7 +14,7 @@ async function openHome(page: Page, viewport: { width: number; height: number },
   await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "analytics-refresh-e2e",
     url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
   await page.route("**://*.vworld.kr/**", (route) => route.abort());
-  await page.route("**/api/**", async (route) => {
+  await page.route("**/api/**", withAdminIdentity(async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/transport/providers")) return route.fulfill({ json: {
       generated_at: "2026-11-24T05:30:00Z", ferry_window_start: "2026-11-24", ferry_window_end: "2026-12-03",
@@ -21,7 +22,7 @@ async function openHome(page: Page, viewport: { width: number; height: number },
     if (url.pathname === "/api/ops/capabilities") return route.fulfill({ json: { data: { capabilities: ["dagster"] } } });
     if (url.pathname === "/api/ops/dagster/diagnostics") return route.fulfill({ json: { data: { recent_runs: [], active_runs: [], active_limit_reached: false, schedules: [] }, meta: {} } });
     return route.fulfill({ json: { items: [] } });
-  });
+  }));
   await page.goto("/");
   await expect(page.getByText("운영 상태", { exact: true })).toBeVisible({ timeout: 20_000 });
 }

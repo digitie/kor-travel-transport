@@ -147,12 +147,33 @@ def test_coded_exception_sets_integer_retry_after_and_defaults() -> None:
     (_db_error("55P03"), False),
     (_db_error("23505"), False),
     (_db_error("42601"), False),
-    (OperationalError("SELECT 1", {}, RuntimeError("no sqlstate")), False),
+    # 공용 web.db_errors: SQLSTATE 없는 OperationalError(접속 거부·끊김)는 일시 장애(503)다(예전에는 500).
+    (OperationalError("SELECT 1", {}, RuntimeError("no sqlstate")), True),
+    # 인증·접속 규칙·없는 DB처럼 기다려도 같은 접속 실패는 그대로 500이다.
+    (OperationalError("SELECT 1", {}, RuntimeError('password authentication failed for user "x"')), False),
+    (OperationalError("SELECT 1", {}, RuntimeError('database "x" does not exist')), False),
     (RuntimeError("other"), False),
     (ConnectionRefusedError("not from the DB engine"), False),
 ])
 def test_transient_db_classification(error, transient) -> None:
     assert is_transient_db_error(error) is transient
+
+
+def test_transient_classification_ignores_implicit_context() -> None:
+    """처리 중 새로 난 예외(`__context__`)의 SQLSTATE는 분류를 바꾸지 않는다(공용판, 예전에는 `__context__`까지 봤다)."""
+    try:
+        try:
+            raise _PgError("server closed the connection", "08006")
+        except _PgError:
+            raise DBAPIError("SELECT 1", {}, RuntimeError("no sqlstate")) from None
+    except DBAPIError as error:
+        assert error.__context__ is not None
+        assert problems.database_sqlstate(error) is None
+        assert is_transient_db_error(error) is False
+    adapter = RuntimeError("adapter error")  # SQLAlchemy asyncpg adapter처럼 driver 예외를 __cause__로 잇는다.
+    adapter.__cause__ = _PgError("server closed the connection", "08006")
+    explicit = DBAPIError("SELECT 1", {}, adapter)
+    assert problems.database_sqlstate(explicit) == "08006" and is_transient_db_error(explicit) is True
 
 
 def test_connect_errors_keep_their_builtin_bases() -> None:
@@ -264,16 +285,19 @@ def test_non_export_database_errors_keep_their_original_exception(test_settings)
 
 
 def test_export_outage_is_logged_as_error_once_per_window(raising_client, caplog, monkeypatch) -> None:
+    from kortravelcommon.web import transient_db
+
     from app.core import export_guard
-    monkeypatch.setattr(export_guard, "_outage_log", export_guard._OutageLog())
+    clock = [1e12]  # 앞선 시험의 창과 겹치지 않게 먼 시각에서 시작한다.
+    monkeypatch.setattr(transient_db, "monotonic", lambda: clock[0])
     with caplog.at_level("WARNING", logger="app.core.export_guard"):
         for _ in range(3):
             raising_client.get("/v1/service/exports/__synthetic-error", params={"kind": "connect"})
     records = [r for r in caplog.records if r.name == "app.core.export_guard"]
     assert [r.levelname for r in records] == ["ERROR", "WARNING", "WARNING"]
     message = records[0].getMessage()
-    assert "TRANSIENT_DB" in message and "type=DatabaseConnectError" in message
-    monkeypatch.setattr(export_guard, "OUTAGE_LOG_WINDOW_SECONDS", 0.0)
+    assert "mapped to 503" in message and "type=DatabaseConnectError" in message
+    clock[0] += export_guard.OUTAGE_LOG_WINDOW_SECONDS
     with caplog.at_level("WARNING", logger="app.core.export_guard"):
         raising_client.get("/v1/service/exports/__synthetic-error", params={"kind": "link"})
     last = [r for r in caplog.records if r.name == "app.core.export_guard"][-1]
@@ -603,9 +627,15 @@ def test_retry_statement_timeout_never_exceeds_the_remaining_budget(monkeypatch)
 def test_export_handler_deadline_returns_a_coded_503(export_client, monkeypatch, building, code) -> None:
     from time import monotonic
 
+    from types import SimpleNamespace
+
+    from kortravelcommon.web import deadline as common_deadline
+
     from app.core import export_guard
     _seeded_traffic(export_client)
-    monkeypatch.setattr(export_guard, "EXPORT_HANDLER_DEADLINE_SECONDS", 0.5)
+    # 상한은 route class를 만들 때 고정되므로 공용 route가 쓰는 asyncio.timeout만 짧게 바꾼다.
+    real_timeout = asyncio.timeout
+    monkeypatch.setattr(common_deadline, "asyncio", SimpleNamespace(timeout=lambda _seconds: real_timeout(0.5)))
 
     async def hang(session, scope, head):
         if building:

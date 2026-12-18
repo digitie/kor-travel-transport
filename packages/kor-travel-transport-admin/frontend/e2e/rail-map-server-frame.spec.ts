@@ -21,7 +21,8 @@ for (const width of [1280, 375]) {
     await expect(guide.getByRole("tab", { name: "지도", exact: true })).toBeVisible();
     await expect(guide.getByRole("tab", { name: "목록", exact: true })).toBeVisible();
     // isVisible()는 overflow로 완전히 잘린 기존 문구도 true였다. 실제 글자 영역을 검사한다.
-    const loading = guide.locator("p").filter({ hasText: /^지도를 준비하는 중입니다…$/ });
+    // 공용 지도 상태 판(@kor-travel/ui/map-engine MapStatusOverlay)의 로딩 상태.
+    const loading = guide.locator('[data-slot="map-status-overlay"][data-state="loading"]');
     await expect(loading).toBeVisible();
     const geometry = await loading.evaluate((element) => {
       if (!(element instanceof HTMLElement)) throw new Error("지도 로딩 문구가 HTML 요소가 아닙니다.");
@@ -71,6 +72,8 @@ for (const width of [1280, 375]) {
     expect(geometry.visibleRatio).toBeGreaterThanOrEqual(0.99);
     // 전경·배경 동일색 회귀만 검출하며 실제 4.5:1 대비 측정을 뜻하지 않는다.
     expect(geometry.color).not.toBe(geometry.backgroundColor);
-    await expect(loading).toHaveAttribute("role", "status");
+    // 공용 MapStatusOverlay(1.6.x)는 루트가 아니라 제목(`map-status-title`)에 role=status를 둔다(본문은 role=group).
+    await expect(loading.locator('[data-slot="map-status-title"]')).toHaveAttribute("role", "status");
+    await expect(loading.getByRole("status")).toHaveCount(1);
   });
 }

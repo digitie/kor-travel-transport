@@ -19,16 +19,29 @@ data.go.kr가 휴게소 표준데이터 필드 이름을 바꾼 뒤 provider 라
 
 기본은 기록·경보만 하고(export를 막지 않는다), `collection_field_completeness_blocking=true`면
 :class:`FieldCompletenessDegradedError`로 수집 transaction을 되돌려 실패로 남긴다.
+
+판정(`evaluate`·`FieldDegradation`·`Evaluation`)은 `kortravelcommon.field_completeness`가 정본이다. 이 모듈은 SQL 측정·
+`collection_runs` 저장·설정·차단 모드·고정 event·오류 코드만 둔다. 이전 상태(기준선·연속 횟수)의 형식이 틀리면
+공용 판정이 `ValueError`를 낸다.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from kortravelcommon import field_completeness as _common
+from kortravelcommon.field_completeness import (
+    COLLAPSED_RATIO,
+    POPULATED_RATIO,
+    Evaluation,
+    FieldDegradation,
+    evaluate,
+)
+from kortravelcommon.field_completeness import ratio as _ratio
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,10 +51,13 @@ from app.models import CollectionRun
 
 logger = logging.getLogger(__name__)
 
-#: 기준선이 이 이상이면 "채워지던 필드"로 본다(``collapsed`` 규칙의 전제).
-POPULATED_RATIO = 0.5
-#: 이 이하는 "거의 0"이다(``collapsed`` 규칙). 수백 행 배치에서 1~2행만 남은 경우도 붕괴로 본다.
-COLLAPSED_RATIO = 0.01
+__all__ = [
+    "BLOCKED_ERROR_CODE", "COLLAPSED_RATIO", "DEGRADED_ERROR_CODE", "DEGRADED_EVENT", "POPULATED_RATIO",
+    "REBASELINE_EVENT", "REPORT_RUN_STATUSES", "CompletenessReport", "CompletenessSpec", "Evaluation",
+    "FieldCompletenessDegradedError", "FieldDegradation", "acknowledged_fields", "evaluate", "latest_reports",
+    "measure_batch", "record_field_completeness",
+]
+
 #: 기준선을 읽는 직전 실행·운영 상태가 보고서를 읽는 실행의 상태. 휴게소 유가는 원천 저장 뒤 통계 발행만 실패하면 `partial_success`다.
 REPORT_RUN_STATUSES = ("success", "partial_success")
 #: 운영 로그·Dagster 이벤트에서 찾는 고정 event 이름.
@@ -73,34 +89,6 @@ class CompletenessSpec:
 
     def all_fields(self) -> tuple[str, ...]:
         return self.fields + tuple(name for name, _column in self.conditional)
-
-
-@dataclass(frozen=True)
-class FieldDegradation:
-    field: str
-    rule: str
-    ratio: float
-    baseline: float | None
-
-    def as_json(self) -> dict[str, Any]:
-        return {"field": self.field, "rule": self.rule, "ratio": self.ratio, "baseline": self.baseline}
-
-    def describe(self) -> str:
-        baseline = "-" if self.baseline is None else f"{self.baseline:.0%}"
-        return f"{self.field} {self.rule} {self.ratio:.0%} (baseline {baseline})"
-
-
-@dataclass(frozen=True)
-class Evaluation:
-    """필드별 판정 결과와 다음 실행이 쓸 상태(기준선·연속 degraded 횟수)."""
-
-    degraded: tuple[FieldDegradation, ...]
-    baseline: dict[str, float]
-    #: ``collapsed``/``dropped``가 연속된 횟수(필드 → 횟수). 재기준선·정상이면 빠진다.
-    streaks: dict[str, int]
-    #: 이번 실행에서 기준선을 새 값으로 옮긴 필드(필드 → (옛 기준선, 새 값)).
-    rebaselined: dict[str, tuple[float, float]] = field(default_factory=dict)
-    acknowledged: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -145,69 +133,9 @@ class FieldCompletenessDegradedError(RuntimeError):
     """차단 모드(`collection_field_completeness_blocking=true`)에서 채움률이 degraded인 배치. 문장에는 필드·비율만 있다."""
 
 
-def _ratio(populated: int, total: int) -> float:
-    return round(populated / total, 4) if total else 0.0
-
-
 def acknowledged_fields(settings: Settings, source: str) -> frozenset[str]:
     """설정 `collection_field_completeness_acknowledged_csv`(``원천:필드`` 목록)에서 이 원천의 확인된 필드."""
-    result = set()
-    for item in settings.collection_field_completeness_acknowledged_csv.split(","):
-        prefix, _, name = item.strip().partition(":")
-        if prefix == source and name:
-            result.add(name)
-    return frozenset(result)
-
-
-def evaluate(
-    counts: dict[str, tuple[int, int]],
-    previous_baseline: dict[str, float] | None,
-    *,
-    max_drop: float,
-    previous_streaks: dict[str, int] | None = None,
-    rebaseline_runs: int = 3,
-    acknowledged: frozenset[str] = frozenset(),
-) -> Evaluation:
-    """필드별 판정과 다음 실행이 쓸 기준선·연속 횟수(순수 함수, 테스트 정본).
-
-    배치 행이 0인 필드는 판정하지 않고 기준선·연속 횟수도 바꾸지 않는다(0건 배치는 각 수집기의 빈 집합 검사가 실패시킨다).
-    확인된(``acknowledged``) 필드는 재기만 하고 판정하지 않는다.
-    """
-    baseline = dict(previous_baseline or {})
-    old_streaks = dict(previous_streaks or {})
-    streaks: dict[str, int] = {}
-    degraded: list[FieldDegradation] = []
-    rebaselined: dict[str, tuple[float, float]] = {}
-    seen_acknowledged: list[str] = []
-    for name, (populated, total) in counts.items():
-        if total <= 0:
-            if name in old_streaks:
-                streaks[name] = old_streaks[name]
-            continue
-        ratio = _ratio(populated, total)
-        if name in acknowledged:
-            seen_acknowledged.append(name)
-            continue
-        before = baseline.get(name)
-        rule: str | None = None
-        if populated == 0:
-            rule = "all_null"
-        elif before is not None and before >= POPULATED_RATIO and ratio <= COLLAPSED_RATIO:
-            rule = "collapsed"
-        elif before is not None and before - ratio > max_drop:
-            rule = "dropped"
-        if rule is None:
-            baseline[name] = ratio
-        elif rule != "all_null" and old_streaks.get(name, 0) + 1 >= rebaseline_runs:
-            # 연속 N번째 같은 하락: 원천이 그 수준으로 바뀐 것으로 보고 기준선을 따라간다(경보는 로그로 남는다).
-            rebaselined[name] = (before if before is not None else ratio, ratio)
-            baseline[name] = ratio
-        else:
-            if rule != "all_null":
-                streaks[name] = old_streaks.get(name, 0) + 1
-            degraded.append(FieldDegradation(field=name, rule=rule, ratio=ratio, baseline=before))
-    return Evaluation(degraded=tuple(degraded), baseline=baseline, streaks=streaks, rebaselined=rebaselined,
-                      acknowledged=tuple(seen_acknowledged))
+    return _common.acknowledged_fields(settings.collection_field_completeness_acknowledged_csv, source)
 
 
 async def measure_batch(

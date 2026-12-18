@@ -351,8 +351,17 @@ legacy 병렬 요청 경로:
     행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
   - `GET /v1/admin/auth-events?limit=&before_id=` → `{items: [{id, at, type, outcome, username?, reason?, client?}],
     next_before_id}`(최신순). `POST /v1/admin/auth-events`는 관리 BFF의 login/logout route만 부른다(시각은 API가 정한다).
-- DB 키 저장은 공용 암호화(`kortravelcommon.secrets`, transport #422) 전까지 꺼져 있다. PATCH 값 저장은 503 `SECRET_KEY_MISSING`이고
-  응답은 `writable=false`이며, 화면은 읽기 전용 상태와 안내를 보인다. 지금 실효 키는 env다.
+- DB 키 저장은 공용 `kortravelcommon.secrets.SecretCipher`로 암호화한다(common AC-16). key는 env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`
+  (`credential_key_env_name("TRANSPORT_")`, 쉼표로 구분한 Fernet key 목록 — 첫 key로 암호화, 모두로 복호화)이고 `Settings`가
+  `.env`로도 받으므로 `SecretCipher.from_value`로 읽는다. API·Dagster code-server 둘 다 같은 값이 필요하다.
+  - key 없음: PATCH 값 저장은 503 `SECRET_KEY_MISSING`(`secret_key_missing_problem()`, 아무것도 쓰지 않고 감사도 없다), 응답은
+    `writable=false`, 화면은 읽기 전용 안내. 지우기와 상태 조회는 된다.
+  - 틀린 key 목록: `Settings` 검증이 기동을 막는다("key 없음"으로 넘기지 않는다).
+  - 저장값을 읽지 못함(key 없음·다른 key): 그 키는 env로 넘어가지 않고 비운다(수집기·API provider 호출도 env로 대체하지 않는다).
+    상태 응답은 공용 `SecretStatus.unreadable` — `status.error`가 `SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`다(500 아님, 값·암호문
+    없음). 공용 설정 구역이 "읽을 수 없음"과 사유를 보이고 그 칸은 저장에서 뺀다. key 목록을 맞추거나 값을 지우면(`clear_provider_keys`) 풀린다.
+  - key 교체: ① 새 key를 맨 뒤에 더해 API·Dagster에 배포 → ② 새 key를 맨 앞으로 → ③ API 컨테이너에서
+    `python -m app.services.runtime_settings rotate` → ④ 옛 key 제거.
 - 실효 provider 키 = DB 값이 있으면 그 값, 없으면 env. 허용 목록은 `DATA_GO_KR_SERVICE_KEY`, `KEX_EX_API_KEY`,
   `KRIC_SERVICE_KEY`, `VWORLD_API_KEY`, `KAKAO_REST_API_KEY`, `OPENAI_API_KEY`다(`app/services/runtime_settings.py`).
   모든 소비자가 `Settings` 필드를 호출 때 읽으므로 그 객체의 필드를 제자리에서 바꿔 적용한다.
@@ -367,7 +376,7 @@ legacy 병렬 요청 경로:
 ## 관리 메뉴·설정 화면(공용 채택)
 
 - 메뉴: `components/admin-shell.tsx`의 `transportMenuGroups`가 공용 `buildAdminMenu`(common AC-1)로 만든다. 순서는 홈 →
-  도메인(교통·고속도로·유가·주차장·기차·버스·항공·여객선) → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템(설정·API 점검)이다.
+  도메인(교통·고속도로·유가·주차장·기차·버스·항공·여객선) → 수집 파이프라인 → 모니터링 → 앱 전용 링크 그룹 "교통 운영 도구"(common `extensionsLabel`) → 시스템(설정·API 점검)이다.
   운영 메뉴 조회 실패 안내 그룹은 시스템 앞에 둔다.
 - rail: `railTone="brand"`(브랜드 자홍 hue 330의 어두운 면). rail 안에는 `kt-` 토큰만 쓰고, 조정은 `--kt-rail-*`로 한다.
   `app/admin-polish.css`의 rail 열 연장 배경도 같은 식을 쓴다. 하단은 `AdminIdentity`(`/api/admin/me` → `/v1/admin/me`)와 로그아웃이다.
