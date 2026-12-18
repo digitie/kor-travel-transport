@@ -18,7 +18,7 @@ on:
 permissions:
   contents: read
 
-# 문서 조각 도구와 common 모듈 사본 검사는 kor-travel-common 재사용 workflow가 정본이다.
+# common-ref는 common py 1.8.1·ui 1.6.1 릴리스 카탈로그 커밋(16147592)이다(프런트 정책 핀과 같다).
 # common-ref는 임시 common main 커밋이며 common 1.8.0 릴리스 때 다시 고정한다.
 jobs:
   fragments:

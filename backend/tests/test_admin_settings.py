@@ -108,6 +108,55 @@ def test_secret_hint_masks() -> None:
     assert runtime_settings.secret_hint("abcdefghijkl1234") == "1234"
 
 
+def test_refresh_sync_first_load_failure_does_not_fall_back_to_env() -> None:
+    """한 번도 DB 값을 읽지 못했으면 env 키로 수집하지 않는다(AC-16): 키를 비우고 op을 실패시킨다."""
+    settings = Settings(database_url="postgresql+asyncpg://unused@127.0.0.1:1/unused", kric_service_key="env-kric-key")
+
+    async def failing(_target: Settings) -> set[str]:
+        raise ConnectionError("db down secret-ish detail")
+
+    with pytest.raises(runtime_settings.ProviderKeysUnavailable) as raised:
+        runtime_settings.refresh_sync(settings, loader=failing)
+    assert "secret-ish" not in str(raised.value)
+    assert settings.kric_service_key is None
+    assert not runtime_settings.loaded(settings)
+
+    async def loader(target: Settings) -> set[str]:
+        target._provider_key_state.loaded = True
+        return runtime_settings.apply_overrides(target, {})
+
+    runtime_settings.refresh_sync(settings, loader=loader)  # 실패 뒤 바로 다시 읽는다(TTL 없음)
+    assert settings.kric_service_key == "env-kric-key"  # 읽은 뒤에는 DB 값이 없으면 env다
+
+
+def test_refresh_sync_inside_running_loop_before_first_load_fails_closed() -> None:
+    settings = Settings(database_url="postgresql+asyncpg://unused@127.0.0.1:1/unused", kric_service_key="env-kric-key")
+
+    async def inside_loop() -> None:
+        runtime_settings.refresh_sync(settings, loader=lambda _s: asyncio.sleep(0, set()))
+
+    with pytest.raises(runtime_settings.ProviderKeysUnavailable):
+        asyncio.run(inside_loop())
+    assert settings.kric_service_key is None
+
+
+def test_fail_closed_keeps_values_after_a_successful_load() -> None:
+    settings = Settings(database_url="sqlite+aiosqlite:///unused.db", kric_service_key="env-kric-key")
+    runtime_settings.fail_closed(settings)
+    assert settings.kric_service_key is None
+    settings._provider_key_state.loaded = True
+    runtime_settings.apply_overrides(settings, {"kric_service_key": "db-kric-key-0001"})
+    runtime_settings.fail_closed(settings)
+    assert settings.kric_service_key == "db-kric-key-0001"
+
+
+def test_state_repr_does_not_include_plaintext_keys() -> None:
+    settings = Settings(database_url="sqlite+aiosqlite:///unused.db", kric_service_key="env-kric-key-plain")
+    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-kex-key-plain-01"})
+    text = repr(settings._provider_key_state)
+    assert "env-kric-key-plain" not in text and "db-kex-key-plain-01" not in text
+
+
 def test_refresh_sync_uses_ttl_and_keeps_last_value_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings(database_url="postgresql+asyncpg://unused@127.0.0.1:1/unused", kric_service_key="env-kric-key")
     calls: list[str] = []
@@ -115,6 +164,7 @@ def test_refresh_sync_uses_ttl_and_keeps_last_value_on_failure(monkeypatch: pyte
     async def loader(target: Settings) -> set[str]:
         calls.append("load")
         target._provider_key_state.checked_at = runtime_settings.time.monotonic()
+        target._provider_key_state.loaded = True
         return runtime_settings.apply_overrides(target, {"kric_service_key": "db-kric-key-0001"})
 
     assert runtime_settings.refresh_sync(settings, loader=loader) is settings

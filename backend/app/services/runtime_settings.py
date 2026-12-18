@@ -9,7 +9,9 @@
   없이 새 값을 본다. env 원래 값은 처음 적용할 때 따로 보관해 DB 값이 지워지면 되돌린다.
 - API는 기동 때와 `REFRESH_TTL_SECONDS`마다(그리고 설정 PATCH 직후 즉시) 다시 읽는다. Dagster op은 `refresh_sync`로
   op 시작 때 읽는다(같은 프로세스 안에서는 `REFRESH_TTL_SECONDS` 동안 다시 읽지 않는다).
-- 읽기에 실패하면(표 없음·DB 일시 불가) 마지막으로 적용한 값을 그대로 둔다. 처음부터 실패하면 env 값이다.
+- 읽기에 실패하면(표 없음·DB 일시 불가) 마지막으로 적용한 값을 그대로 둔다. 한 번도 읽지 못했으면 env로 넘어가지 않는다
+  (AC-16 — 저장한 키가 있을 수 있으므로 env가 몰래 대신하지 않는다): API는 provider 키를 모두 비운 채 다음 확인을
+  기다리고(`fail_closed`), Dagster op은 `ProviderKeysUnavailable`로 실패해 재시도한다.
 - 응답·감사에는 비밀 원문을 내지 않는다: 상태는 `configured` + 짧은 `hint`(끝 4자, 12자 미만이면 null), 감사는 `[REDACTED]`(common 1.7.0 규칙).
 - DB에는 암호문만 둔다(`runtime_settings.ciphertext`, 공용 `kortravelcommon.secrets.SecretCipher` — common AC-16).
   key는 env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`(`credential_key_env_name("TRANSPORT_")`, `Settings`가 `.env`로도 받으므로
@@ -89,13 +91,20 @@ ENV_PREFIX = "TRANSPORT_"
 CREDENTIAL_KEY_ENV = credential_key_env_name(ENV_PREFIX)
 
 
+class ProviderKeysUnavailable(RuntimeError):
+    """provider 키 설정(DB)을 한 번도 읽지 못했다. env 키로 대신하지 않는다(AC-16). 원인 원문은 싣지 않는다."""
+
+
 @dataclass(slots=True)
 class _State:
-    env: dict[str, str | None]
+    # 평문 키를 담는 필드는 repr에서 뺀다(오류 보고기가 지역 변수를 찍어도 값이 나가지 않게).
+    env: dict[str, str | None] = field(repr=False)
     checked_at: float | None = None
-    overrides: dict[str, str] = field(default_factory=dict)
+    overrides: dict[str, str] = field(default_factory=dict, repr=False)
     #: 이 프로세스에서 한 번이라도 적용한 값(교체된 옛 키를 쥔 client가 남아 있어도 계속 가린다).
-    seen: set[str] = field(default_factory=set)
+    seen: set[str] = field(default_factory=set, repr=False)
+    #: DB 값을 한 번이라도 읽어 적용했는가. False면 env로 대신하지 않는다.
+    loaded: bool = False
     #: 같은 event loop의 주기 확인과 PATCH 직후 확인이 겹쳐 옛 스냅숏이 새 값을 덮지 않게 순서를 세운다. lock은 loop마다
     #: 따로 둔다 — Dagster 동기 경로는 호출마다 `asyncio.run`으로 새 loop를 만든다(다른 loop에 묶인 lock 오류 방지).
     locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = field(
@@ -213,7 +222,29 @@ async def refresh(
         async with session_factory() as session:
             overrides, unreadable = await load_overrides(session, state.cipher)
         state.checked_at = time.monotonic()
-        return apply_overrides(settings, overrides, unreadable)
+        changed = apply_overrides(settings, overrides, unreadable)
+        state.loaded = True
+        return changed
+
+
+def loaded(settings: Settings) -> bool:
+    """DB 값을 한 번이라도 읽어 적용했는가(`Settings`가 아닌 대역은 True)."""
+    return _state(settings).loaded if isinstance(settings, Settings) else True
+
+
+def fail_closed(settings: Settings) -> None:
+    """아직 DB 값을 읽지 못했으면 provider 키 필드를 모두 비운다(env로 대신하지 않는다, AC-16).
+
+    다음 확인이 성공하면 `apply_overrides`가 실효 값(DB, 없으면 env)으로 다시 채운다. 이미 읽은 적이 있으면 마지막 값을 둔다.
+    """
+    if not isinstance(settings, Settings):
+        return
+    state = _state(settings)
+    if state.loaded:
+        return
+    for key in PROVIDER_KEYS:
+        if getattr(settings, key.name) is not None:
+            setattr(settings, key.name, None)
 
 
 async def _refresh_from_database(settings: Settings) -> set[str]:
@@ -234,6 +265,9 @@ def refresh_sync(
 ) -> Settings:
     """Dagster op·sensor(동기 문맥)용. TTL 안이거나 이미 event loop 안이면 마지막 값 그대로 돌려준다.
 
+    한 번도 읽지 못했는데 읽기가 실패했거나 읽을 수 없는 문맥(실행 중인 loop)이면 `ProviderKeysUnavailable`이다 — env 키로
+    수집하지 않는다(AC-16). 한 번 읽은 뒤의 실패는 마지막 값을 유지한다.
+
     기본 loader는 PostgreSQL에서만 읽는다(운영 경로). SQLite 등 다른 URL은 env 값 그대로다. `Settings`가 아닌 대역(시험의
     간이 객체)은 그대로 돌려준다.
     """
@@ -251,12 +285,21 @@ def refresh_sync(
     except RuntimeError:
         pass
     else:
-        return settings  # 실행 중인 loop를 막을 수 없다 — 다음 동기 호출에서 읽는다.
+        # 실행 중인 loop를 막을 수 없다 — 다음 동기 호출에서 읽는다. 한 번도 읽지 못했으면 env로 진행하지 않는다.
+        if not state.loaded:
+            fail_closed(settings)
+            raise ProviderKeysUnavailable("provider 키 설정을 아직 읽지 못했습니다(실행 중인 event loop).")
+        return settings
     try:
         asyncio.run(loader(settings))
-    except Exception as exc:  # noqa: BLE001 — 설정 읽기 실패로 수집을 막지 않는다(마지막 값 유지).
+    except Exception as exc:  # noqa: BLE001 — 한 번 읽은 뒤의 실패는 마지막 값을 유지한다.
         state.checked_at = time.monotonic()
         logger.warning("provider_key_refresh_failed error=%s", type(exc).__name__)
+        if not state.loaded:
+            fail_closed(settings)
+            state.checked_at = None  # 다음 op이 바로 다시 읽는다
+            raise ProviderKeysUnavailable(
+                f"provider 키 설정을 읽지 못했습니다({type(exc).__name__}). env 키로 대신하지 않습니다.") from None
     return settings
 
 
@@ -293,7 +336,9 @@ async def provider_key_statuses(session: AsyncSession, settings: Settings) -> li
         if row is not None:
             source = "db"
             error = SECRET_KEY_MISSING if state.cipher is None else state.unreadable.get(key.name)
-            status = SecretStatus.unreadable(error, hint=row.hint) if error else SecretStatus(True, row.hint)
+            # 힌트는 저장 때 공용 규칙으로 만든 끝 4자다. 손으로 고친 값 등 형식이 틀리면 싣지 않는다(500 대신).
+            hint = row.hint if row.hint and len(row.hint) <= 4 else None
+            status = SecretStatus.unreadable(error, hint=hint) if error else SecretStatus(True, hint)
         elif env:
             source, status = "env", SecretStatus.from_value(env)
         else:

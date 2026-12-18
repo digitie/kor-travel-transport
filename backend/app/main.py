@@ -527,8 +527,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def refresh_provider_keys_safely(app: FastAPI, *, force: bool) -> None:
         try:
             await refresh_provider_keys(app, force=force)
-        except Exception as exc:  # noqa: BLE001 — 읽기 실패는 마지막 값(처음이면 env)을 유지한다.
+        except Exception as exc:  # noqa: BLE001 — 읽기 실패는 마지막 값을 유지한다.
             logger.warning("provider_key_refresh_failed error=%s", type(exc).__name__)
+            # 한 번도 읽지 못했으면 env 키로 대신하지 않고 비운다(AC-16). 주기 확인이 성공하면 다시 채운다.
+            runtime_settings.fail_closed(resolved_settings)
 
     async def provider_key_refresh_loop(app: FastAPI) -> None:
         while True:

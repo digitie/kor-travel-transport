@@ -31,9 +31,9 @@
       "integrity": "sha512-4tQdN9zGF18vhViBBV2nTzDgKucKd1z9NW8Du9ZmZa+b3WhVHqkG5qwBt+n0rMd3q3ySVgjr9+W8JRGs2zebJg=="
     },
     "vworld-map-rn": {
-      "version": "1.0.2",
-      "filename": "vworld-map-rn-1.0.2.tgz",
-      "integrity": "sha512-ZJ6WmcABs8Jia6VZUOKutSYBPaWp7Ws/9wEMEcHwrVlpUwiBysCYOmvaUDtBj2HaSN3CgUMjzRQW2KlJs4yElQ=="
+      "version": "1.1.0",
+      "filename": "vworld-map-rn-1.1.0.tgz",
+      "integrity": "sha512-iN8xptQvvoeuZkCZCrzrV8iyqOq+xEft6EaX1W4plPLYvxSHNqkUrv5gvcKpdQYUwoHpDaBN41+11OS0A0wVcA=="
     },
     "vworld-map-web": {
       "version": "1.1.0",

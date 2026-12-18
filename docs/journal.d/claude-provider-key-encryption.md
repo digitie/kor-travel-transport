@@ -12,3 +12,9 @@
 - `0070_ops_console_store_parity` downgrade를 공용 `kortravelcommon.ops.store.store_patch_downgrade_sql`(common #254)로 바꿨다. 0067이 이미
   dev10 모양이라 정확한 역연산이고(dev10 열은 남긴다), 운영자 확정 행이 있으면 55000으로 거절한다. PostgreSQL 왕복 시험
   `test_ops_console_store_parity_migration.py`를 더했다(downgrade 모양·재upgrade 동일·운영자 확정 행 거절).
+- 적대 리뷰(암호·키 렌즈) 반영: ① `0071` downgrade는 저장 행을 지운다 — 옛 코드가 `value`의 Fernet token을 provider 키로 읽어
+  원천 API에 보내는 경로를 막는다(런북 `migration.md`에 주의 추가). ② 한 번도 DB 값을 읽지 못한 프로세스는 env 키로 대신하지 않는다
+  — Dagster `refresh_sync`는 키를 비우고 `ProviderKeysUnavailable`로 op을 실패시키고(재시도), API는 기동 확인 실패 때 키를 비운 채
+  30초 주기 확인을 기다리며(`fail_closed`), 설정 상태 조회는 아직 못 읽었으면 한 번 더 읽고 그래도 못 읽으면 503이다(상태가 "정상"으로
+  보이지 않게). ③ 운영 문구(compose·`.env.prod.example`·설정 화면)를 실제 동작(저장된 키는 env로 대신하지 않고 비움)에 맞췄다.
+  ④ `_State`의 평문 필드는 repr에서 뺐고, 형식이 틀린 `hint`(손으로 고친 값)는 500 대신 싣지 않는다.

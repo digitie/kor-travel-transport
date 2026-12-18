@@ -50,6 +50,12 @@ def build_admin_settings_router(
     router = APIRouter(dependencies=[Depends(require_admin_token)])
 
     async def settings_response(session: AsyncSession) -> AdminSettingsResponse:
+        if not runtime_settings.loaded(settings):
+            # 이 프로세스가 아직 저장값을 읽지 못했다 — 키는 비어 있다(env로 대신하지 않음). 상태가 "정상"으로 보이지 않게
+            # 한 번 더 읽어 보고, 그래도 못 읽으면 상태 대신 503이다.
+            await refresh_provider_keys()
+            if not runtime_settings.loaded(settings):
+                raise HTTPException(status_code=503, detail="제공기관 키 설정을 아직 읽지 못했습니다. 잠시 뒤 다시 시도하세요.")
         statuses = await runtime_settings.provider_key_statuses(session, settings)
         writable = runtime_settings.cipher(settings) is not None
         return AdminSettingsResponse(writable=writable, provider_keys=[

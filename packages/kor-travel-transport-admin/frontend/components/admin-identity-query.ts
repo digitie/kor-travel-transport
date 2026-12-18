@@ -2,7 +2,7 @@
 
 import { useAdminRoles } from "@kor-travel/ui/admin-roles-notice";
 import { useOpsQuery } from "@kor-travel/ui/ops";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 /** `GET /api/admin/me` 실패(401·403·5xx). 본문은 담지 않는다. */
 export class AdminIdentityHttpError extends Error {
@@ -49,10 +49,16 @@ function actorOf(body: unknown): string | null {
  */
 export function useAdminIdentity(enabled = true) {
   const query = useOpsQuery(["admin-me"], readIdentity, { enabled });
-  const received = query.data !== undefined;
-  const body = useMemo(() => (received ? identityRoleKeys(query.data) : undefined), [received, query.data]);
+  // 다시 시도하는 동안 `useOpsQuery`는 이전 결과를 숨긴다. 마지막으로 받은 응답을 쥐고 있어야 안내가 사라지지 않고
+  // `retrying`으로 버튼만 잠긴다(초점은 버튼에 남는다 — 공용 `AdminRolesNotice` 계약).
+  const [last, setLast] = useState<{ data: unknown } | null>(null);
+  if (query.data !== undefined && last?.data !== query.data) setLast({ data: query.data });
+  const current = query.data !== undefined ? { data: query.data } : last;
+  const received = current !== null;
+  const data = current?.data;
+  const body = useMemo(() => (received ? identityRoleKeys(data) : undefined), [received, data]);
   const roles = useAdminRoles(body, { pending: !received });
-  return { received, actor: received ? actorOf(query.data) : null, roles, query };
+  return { received, actor: received ? actorOf(data) : null, roles, query };
 }
 
 export type AdminIdentityState = ReturnType<typeof useAdminIdentity>;

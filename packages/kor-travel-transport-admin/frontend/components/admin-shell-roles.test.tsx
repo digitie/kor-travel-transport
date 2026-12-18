@@ -47,9 +47,41 @@ test("정상 역할이면 안내 없이 공용 라벨로 표시한다", async ()
 });
 
 test("응답 전·조회 실패면 계정·안내를 보이지 않는다(관리자를 미리 보이지 않는다)", async () => {
-  const container = await mount(() => new Response("{}", { status: 503 }));
-  await waitFor(() => expect((globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBeGreaterThan(0));
+  let answered = false;
+  const container = await mount(() => { answered = true; return new Response("{}", { status: 503 }); });
+  await waitFor(() => expect(answered).toBe(true));
+  // 503 응답이 조회 상태까지 반영되도록 몇 tick 더 흘린다.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   expect(container.querySelector('[data-testid="admin-identity"]')).toBeNull();
   expect(container.querySelector('[data-testid="admin-roles-notice"]')).toBeNull();
   expect(container.querySelector('[data-testid="page-body"]')).not.toBeNull();
+});
+
+test("다시 시도하는 동안 안내는 남고 버튼만 잠기며 초점이 버튼에 남는다", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  let release: (() => void) | undefined;
+  let calls = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (!url.startsWith("/api/admin/me")) return Response.json({});
+    calls += 1;
+    if (calls > 1) await new Promise<void>(resolve => { release = resolve; });
+    return Response.json({ actor: "운영자", roles: "admin" });
+  }));
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<AdminShell><p data-testid="page-body">본문</p></AdminShell>));
+  await waitFor(() => expect(container.querySelector('[data-testid="admin-roles-notice"] button')).not.toBeNull());
+  const button = container.querySelector<HTMLButtonElement>('[data-testid="admin-roles-notice"] button')!;
+  button.focus();
+  await act(async () => { button.click(); });
+  await waitFor(() => expect(calls).toBe(2));
+  const during = container.querySelector<HTMLButtonElement>('[data-testid="admin-roles-notice"] button');
+  expect(during).not.toBeNull();
+  expect(during!.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(during);
+  expect(container.querySelector('[data-testid="admin-identity"]')).not.toBeNull();
+  await act(async () => { release?.(); });
+  await waitFor(() => expect(container.querySelector('[data-testid="admin-roles-notice"] button')?.getAttribute("aria-disabled")).not.toBe("true"));
+  expect(container.querySelector('[data-testid="admin-roles-notice"]')).not.toBeNull();
 });
