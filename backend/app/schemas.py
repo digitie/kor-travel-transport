@@ -2265,11 +2265,14 @@ AdminPrintableText = Annotated[str, StringConstraints(strip_whitespace=True, pat
 
 
 class SecretStatus(BaseModel):
-    """비밀 값 상태(`kortravelcommon.settings.SecretStatus`와 같은 모양). 원문은 내지 않는다 — `hint`는 끝 4자이고
+    """비밀 값 상태(`kortravelcommon.settings.SecretStatus.to_dict()`와 같은 모양). 원문은 내지 않는다 — `hint`는 끝 4자이고
     값이 12자 미만이거나 없으면 null이다."""
 
     configured: bool
     hint: str | None = None
+    error: Literal["SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"] | None = Field(default=None, description=(
+        "저장한 값은 있는데 지금 읽을 수 없는 이유(공용 `SecretStatusError`, common AC-16). `SECRET_KEY_MISSING`: 암호화 key 없음, "
+        "`SECRET_DECRYPT_FAILED`: 지금 key 목록으로 복호화 못 함. 이때 그 키는 env로 넘어가지 않고 비어 있다. 정상이면 null."))
 
 
 class ProviderKeySetting(BaseModel):
@@ -2280,9 +2283,6 @@ class ProviderKeySetting(BaseModel):
     status: SecretStatus
     updated_at: datetime | None = Field(default=None, description="DB 값을 마지막으로 바꾼 시각(UTC). env·none이면 null.")
     updated_by: str | None = None
-    error: Literal["SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"] | None = Field(default=None, description=(
-        "저장값을 읽지 못한 사유(마지막 확인 기준). `SECRET_KEY_MISSING`: 암호화 key 없음, `SECRET_DECRYPT_FAILED`: 다른 "
-        "key로 암호화됐거나 깨짐. 이때 그 키는 env로 넘어가지 않고 비어 있다(common AC-16). null이면 정상."))
 
 
 class AdminSettingsResponse(BaseModel):

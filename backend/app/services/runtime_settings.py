@@ -16,7 +16,8 @@
   `SecretCipher.from_value`)다. key가 없으면 쓰기는 503 `SECRET_KEY_MISSING`이고 상태 조회는 저장 때 남긴 힌트로 답한다.
   틀린 key 목록은 `Settings` 검증에서 기동을 막는다.
 - 저장값을 읽지 못하면(key 없음·다른 key) 그 키는 env로 넘어가지 않고 비운다(AC-16 — 관리 화면 값을 env가 몰래 대신하지
-  않는다). 상태 응답의 `error`가 `SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`로 알린다(값·암호문은 싣지 않는다).
+  않는다). 상태 응답은 공용 `SecretStatus.unreadable`(`error` = `SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`)로 알린다
+  (값·암호문은 싣지 않는다).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from kortravelcommon.secrets import (
+    SECRET_DECRYPT_FAILED,
     SECRET_KEY_MISSING,
     SecretCipher,
     SecretDecryptError,
@@ -81,9 +83,6 @@ REFRESH_TTL_SECONDS = 30.0
 SYNC_REFRESH_TIMEOUT_SECONDS = 5
 
 Source = Literal["db", "env", "none"]
-#: 저장값을 읽지 못한 사유(상태 응답 `error`). key 없음은 공용 `SECRET_KEY_MISSING`과 같은 code다.
-SECRET_DECRYPT_FAILED = "SECRET_DECRYPT_FAILED"
-ReadError = Literal["SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"]
 #: 관리 설정 env 접두 — 세션 역할(`TRANSPORT_ADMIN_SESSION_ROLES` = `roles_env_name("TRANSPORT_")`)과 같다.
 ENV_PREFIX = "TRANSPORT_"
 #: provider 키 암호화 key env(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`). 값은 쉼표로 구분한 Fernet key 목록(첫 key로 암호화).
@@ -268,18 +267,17 @@ def refresh_sync(
 class ProviderKeyStatus:
     key: ProviderKey
     source: Source
-    configured: bool
-    hint: str | None
+    #: 공용 상태(설정 여부·힌트, 저장값을 읽지 못하면 `error`). 값·암호문은 담지 않는다.
+    status: SecretStatus
     updated_at: datetime | None
     updated_by: str | None
-    #: 저장값을 읽지 못한 사유(마지막 확인 기준). None이면 정상.
-    error: str | None = None
 
 
 async def provider_key_statuses(session: AsyncSession, settings: Settings) -> list[ProviderKeyStatus]:
     """DB 행을 바로 읽어(캐시 아님) 키마다 출처와 마스킹 상태를 만든다. 복호화하지 않는다(저장 때 남긴 힌트, AC-16).
 
-    저장값이 있으면 출처는 db다. 읽지 못하면(key 없음·다른 key) `error`로 알린다 — 그 키는 env로 넘어가지 않는다.
+    저장값이 있으면 출처는 db다. 읽지 못하면(key 없음·다른 key) `SecretStatus.unreadable`로 알린다 — 그 키는 env로 넘어가지
+    않는다.
     """
     state = _state(settings)
     rows = {
@@ -291,14 +289,17 @@ async def provider_key_statuses(session: AsyncSession, settings: Settings) -> li
     for key in PROVIDER_KEYS:
         row = rows.get(key.name)
         env = (env_value(settings, key.name) or "").strip() or None
-        error: str | None = None
+        source: Source
         if row is not None:
-            source, hint = "db", row.hint
+            source = "db"
             error = SECRET_KEY_MISSING if state.cipher is None else state.unreadable.get(key.name)
+            status = SecretStatus.unreadable(error, hint=row.hint) if error else SecretStatus(True, row.hint)
+        elif env:
+            source, status = "env", SecretStatus.from_value(env)
         else:
-            source, hint = ("env", SecretStatus.from_value(env).hint) if env else ("none", None)
+            source, status = "none", SecretStatus(False)
         statuses.append(ProviderKeyStatus(
-            key=key, source=source, configured=source != "none", hint=hint, error=error,
+            key=key, source=source, status=status,
             updated_at=serialize_utc(row.updated_at) if row is not None else None,
             updated_by=row.updated_by if row is not None else None,
         ))

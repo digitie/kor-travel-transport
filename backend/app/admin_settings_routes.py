@@ -55,8 +55,8 @@ def build_admin_settings_router(
         return AdminSettingsResponse(writable=writable, provider_keys=[
             ProviderKeySetting(
                 key=item.key.name, label=item.key.label, env_var=item.key.env_var, source=item.source,
-                status=SecretStatus(configured=item.configured, hint=item.hint),
-                updated_at=item.updated_at, updated_by=item.updated_by, error=item.error,
+                status=SecretStatus(**item.status.to_dict()),
+                updated_at=item.updated_at, updated_by=item.updated_by,
             )
             for item in statuses
         ])

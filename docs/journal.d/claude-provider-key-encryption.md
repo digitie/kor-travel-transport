@@ -5,6 +5,7 @@
 - `0071_provider_key_ciphertext`: `runtime_settings.value` → `ciphertext`, `hint` 열, CHECK `ciphertext LIKE 'gAAAAA%'`(평문 차단).
   0069~0070 동안 값 저장이 꺼져 있었으므로 평문 행은 없다고 보고 데이터 이관은 없다(남아 있으면 CHECK 검증이 upgrade를 멈춘다).
 - key 없음: 쓰기 503 `SECRET_KEY_MISSING`(쓰기·감사 없음), `writable=false`, 지우기·상태 조회는 그대로. 틀린 key 목록은 `Settings`
-  검증 실패(기동 중단). 저장값을 읽지 못하면 env로 넘어가지 않고 비우며 상태 `error`(`SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`)로 알린다.
+  검증 실패(기동 중단). 저장값을 읽지 못하면 env로 넘어가지 않고 비우며 공용 `SecretStatus.unreadable`(common #254 `ba375e76`,
+  `status.error` = `SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`)로 알린다. 화면은 공용 설정 구역의 "읽을 수 없음" 표시를 그대로 쓴다.
 - key 교체: `python -m app.services.runtime_settings rotate`(AC-16 4단계 중 ③).
 - 응답 handler가 공용 `ProblemException`의 `code`를 모두 싣는다(`secret_key_missing_problem()`). #419의 앱 `ProblemCode.SECRET_KEY_MISSING`은 지웠다.

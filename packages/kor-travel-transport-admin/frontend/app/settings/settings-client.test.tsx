@@ -113,14 +113,15 @@ test("저장이 꺼져 있으면(암호화 key 없음) 관리자에게도 입력
   expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
 });
 
-test("저장값을 읽지 못한 키는 사유를 보인다(값·암호문 없음)", async () => {
+test("저장값을 읽지 못한 키는 공용 상태(읽을 수 없음·사유)로 보인다", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: [{ key: "viewer", label: "조회자" }] });
     if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
     return Response.json({ writable: false, provider_keys: keys.map(item => item.key === "kex_ex_api_key"
-      ? { ...item, source: "db", status: { configured: true, hint: "5678" }, error: "SECRET_KEY_MISSING" } : item) });
+      ? { ...item, source: "db", status: { configured: true, hint: "5678", error: "SECRET_KEY_MISSING" } } : item) });
   }));
   const container = await mount();
-  await waitFor(() => expect(container.textContent).toContain("저장값을 읽지 못함(암호화 key 없음)"));
+  await waitFor(() => expect(container.querySelector('[data-slot="secret-field"][data-state="error"]')).not.toBeNull());
+  expect(container.textContent).toContain("읽을 수 없음");
   expect(container.textContent).toContain("KEX_EX_API_KEY · 관리 화면에서 저장한 값");
 });

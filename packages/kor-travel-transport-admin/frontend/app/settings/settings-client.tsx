@@ -1,7 +1,9 @@
 "use client";
 
 import { useOpsQuery } from "@kor-travel/ui/ops";
-import { AuthEventTable, SecretSettingsForm, SettingsSection, type AuthEventRow, type SecretFieldSpec } from "@kor-travel/ui/settings";
+import {
+  AuthEventTable, SecretSettingsForm, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
+} from "@kor-travel/ui/settings";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,11 +14,10 @@ type ProviderKeySetting = {
   label: string;
   env_var: string;
   source: "db" | "env" | "none";
-  status: { configured: boolean; hint: string | null };
+  /** 공용 상태. `error`(저장값을 읽을 수 없음)면 공용 설정 구역이 "읽을 수 없음"·사유를 보이고 저장에서 뺀다. */
+  status: SecretStatus;
   updated_at: string | null;
   updated_by: string | null;
-  /** 저장값을 읽지 못한 사유(그 키는 env로 넘어가지 않고 비어 있다). */
-  error?: "SECRET_KEY_MISSING" | "SECRET_DECRYPT_FAILED" | null;
 };
 type AuthEventPage = { items: AuthEventRow[]; next_before_id: number | null };
 /** `GET·PATCH /v1/admin/settings` 응답. `writable=false`면 암호화 key가 없어 DB 키 저장이 꺼져 있다. */
@@ -25,10 +26,6 @@ const WRITES_CLOSED_NOTICE = "암호화 key(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)
 type Identity = { roles: { key: string }[] };
 
 const SOURCE_LABEL = { db: "관리 화면에서 저장한 값", env: "환경 변수", none: "미설정" } as const;
-const READ_ERROR_LABEL = {
-  SECRET_KEY_MISSING: "저장값을 읽지 못함(암호화 key 없음) — 지금 이 키는 쓰이지 않습니다",
-  SECRET_DECRYPT_FAILED: "저장값을 읽지 못함(다른 암호화 key) — 다시 저장하거나 지우세요",
-} as const;
 /** 로그인 기록 사유 코드의 화면 문구(API·BFF가 남기는 코드). */
 const REASON_LABEL: Record<string, string> = {
   invalid_credentials: "아이디 또는 비밀번호 불일치",
@@ -43,7 +40,7 @@ class HttpError extends Error {
 }
 
 function sourceText(item: ProviderKeySetting) {
-  const base = `${item.env_var} · ${SOURCE_LABEL[item.source]}${item.error ? ` · ${READ_ERROR_LABEL[item.error]}` : ""}`;
+  const base = `${item.env_var} · ${SOURCE_LABEL[item.source]}`;
   if (item.source !== "db" || !item.updated_at) return base;
   const at = new Date(item.updated_at);
   const when = Number.isNaN(at.getTime()) ? "" : ` · ${KST.format(at)}`;

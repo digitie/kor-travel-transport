@@ -357,8 +357,9 @@ legacy 병렬 요청 경로:
   - key 없음: PATCH 값 저장은 503 `SECRET_KEY_MISSING`(`secret_key_missing_problem()`, 아무것도 쓰지 않고 감사도 없다), 응답은
     `writable=false`, 화면은 읽기 전용 안내. 지우기와 상태 조회는 된다.
   - 틀린 key 목록: `Settings` 검증이 기동을 막는다("key 없음"으로 넘기지 않는다).
-  - 저장값을 읽지 못함(key 없음·다른 key): 그 키는 env로 넘어가지 않고 비운다. 상태 응답 `error`가 `SECRET_KEY_MISSING`·
-    `SECRET_DECRYPT_FAILED`로 알린다(500 아님, 값·암호문 없음). 다시 저장하거나 지우면 풀린다.
+  - 저장값을 읽지 못함(key 없음·다른 key): 그 키는 env로 넘어가지 않고 비운다(수집기·API provider 호출도 env로 대체하지 않는다).
+    상태 응답은 공용 `SecretStatus.unreadable` — `status.error`가 `SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`다(500 아님, 값·암호문
+    없음). 공용 설정 구역이 "읽을 수 없음"과 사유를 보이고 그 칸은 저장에서 뺀다. key 목록을 맞추거나 값을 지우면(`clear_provider_keys`) 풀린다.
   - key 교체: ① 새 key를 맨 뒤에 더해 API·Dagster에 배포 → ② 새 key를 맨 앞으로 → ③ API 컨테이너에서
     `python -m app.services.runtime_settings rotate` → ④ 옛 key 제거.
 - 실효 provider 키 = DB 값이 있으면 그 값, 없으면 env. 허용 목록은 `DATA_GO_KR_SERVICE_KEY`, `KEX_EX_API_KEY`,

@@ -200,7 +200,7 @@ def test_key_writes_return_503_without_cipher_key_and_status_still_works(tmp_pat
         body = client.get("/v1/admin/settings", headers=HEADERS).json()
         assert body["writable"] is False
         status = {item["key"]: item for item in body["provider_keys"]}["data_go_kr_service_key"]
-        assert status["source"] == "env" and status["status"] == {"configured": True, "hint": "0001"}
+        assert status["source"] == "env" and status["status"] == {"configured": True, "hint": "0001", "error": None}
         response = client.patch("/v1/admin/settings", headers=HEADERS, json={
             "provider_keys": {"kex_ex_api_key": DB_HIGHWAY_KEY, "data_go_kr_service_key": "db-public-key-5555"},
         })
@@ -250,8 +250,8 @@ def test_write_stores_only_ciphertext_and_read_decrypts(tmp_path: Path, caplog: 
         assert row.ciphertext.startswith("gAAAAA") and DB_HIGHWAY_KEY not in row.ciphertext
         assert row.hint == "9876"
         status = _statuses(client.get("/v1/admin/settings", headers=HEADERS))["kex_ex_api_key"]
-        assert status["source"] == "db" and status["error"] is None
-        assert status["status"] == {"configured": True, "hint": "9876"}
+        assert status["source"] == "db"
+        assert status["status"] == {"configured": True, "hint": "9876", "error": None}
         assert SecretCipher([CIPHER_KEY]).decrypt(row.ciphertext) == DB_HIGHWAY_KEY
         assert settings.kex_ex_api_key == DB_HIGHWAY_KEY
         # 감사·로그에도 평문·암호문이 없다.
@@ -285,14 +285,15 @@ def test_write_stores_only_ciphertext_and_read_decrypts(tmp_path: Path, caplog: 
         assert wrong.kex_ex_api_key is None
         response = client.get("/v1/admin/settings", headers=HEADERS)
         status = _statuses(response)["kex_ex_api_key"]
-        assert status["source"] == "db" and status["error"] == "SECRET_DECRYPT_FAILED"
-        assert status["status"] == {"configured": True, "hint": "9876"}
+        # 공용 `SecretStatus.unreadable`(common AC-16): 저장 때 남긴 힌트와 사유 code.
+        assert status["source"] == "db"
+        assert status["status"] == {"configured": True, "hint": "9876", "error": "SECRET_DECRYPT_FAILED"}
         assert response.json()["writable"] is True
         assert DB_HIGHWAY_KEY not in response.text and row.ciphertext not in response.text
         # 새 key로 다시 저장하면 풀린다.
         _seed_overrides(client, {"kex_ex_api_key": "db-highway-key-2468"})
         assert wrong.kex_ex_api_key == "db-highway-key-2468"
-        assert _statuses(client.get("/v1/admin/settings", headers=HEADERS))["kex_ex_api_key"]["error"] is None
+        assert _statuses(client.get("/v1/admin/settings", headers=HEADERS))["kex_ex_api_key"]["status"]["error"] is None
     assert "provider_key_unreadable kex_ex_api_key=SECRET_DECRYPT_FAILED" in caplog.text
     assert DB_HIGHWAY_KEY not in caplog.text and row.ciphertext not in caplog.text
 
@@ -302,8 +303,8 @@ def test_write_stores_only_ciphertext_and_read_decrypts(tmp_path: Path, caplog: 
         body = client.get("/v1/admin/settings", headers=HEADERS).json()
         status = {item["key"]: item for item in body["provider_keys"]}["kex_ex_api_key"]
         assert body["writable"] is False
-        assert status["source"] == "db" and status["error"] == "SECRET_KEY_MISSING"
-        assert status["status"] == {"configured": True, "hint": "2468"}
+        assert status["source"] == "db"
+        assert status["status"] == {"configured": True, "hint": "2468", "error": "SECRET_KEY_MISSING"}
         assert keyless.kex_ex_api_key is None
         # 지우기는 key 없이도 된다 — env로 돌아간다.
         cleared = client.patch("/v1/admin/settings", headers=HEADERS, json={"clear_provider_keys": ["kex_ex_api_key"]})
@@ -355,9 +356,9 @@ def test_db_override_applies_immediately_and_clear_is_audited(tmp_path: Path) ->
         initial = _statuses(client.get("/v1/admin/settings", headers=HEADERS))
         assert [key.name for key in runtime_settings.PROVIDER_KEYS] == list(initial)
         assert initial["data_go_kr_service_key"]["source"] == "env"
-        assert initial["data_go_kr_service_key"]["status"] == {"configured": True, "hint": "0001"}
+        assert initial["data_go_kr_service_key"]["status"] == {"configured": True, "hint": "0001", "error": None}
         assert initial["kex_ex_api_key"]["source"] == "none"
-        assert initial["kex_ex_api_key"]["status"] == {"configured": False, "hint": None}
+        assert initial["kex_ex_api_key"]["status"] == {"configured": False, "hint": None, "error": None}
         assert initial["kex_ex_api_key"]["env_var"] == "KEX_EX_API_KEY"
 
         _seed_overrides(client, {"kex_ex_api_key": DB_HIGHWAY_KEY, "data_go_kr_service_key": "db-public-key-5555"})
@@ -366,7 +367,7 @@ def test_db_override_applies_immediately_and_clear_is_audited(tmp_path: Path) ->
         updated = _statuses(response)
         assert DB_HIGHWAY_KEY not in response.text and "db-public-key-5555" not in response.text
         assert updated["kex_ex_api_key"]["source"] == "db"
-        assert updated["kex_ex_api_key"]["status"] == {"configured": True, "hint": "9876"}
+        assert updated["kex_ex_api_key"]["status"] == {"configured": True, "hint": "9876", "error": None}
         assert updated["kex_ex_api_key"]["updated_by"] == "ops-admin"
         assert updated["kex_ex_api_key"]["updated_at"].endswith("Z")
         # 재시작 없이 같은 Settings 객체를 읽는 소비자가 새 값을 본다.
