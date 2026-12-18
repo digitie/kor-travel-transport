@@ -604,6 +604,8 @@ def test_withheld_keys_do_not_fall_back_to_sample_clients(make_withheld: str) ->
     assert runtime_settings.withheld(settings)
     assert not runtime_settings.sample_clients_allowed(settings)
     assert isinstance(collection.build_public_data_client(settings), collection.WithheldPublicDataClient)
+    # 표본 적재(`seed_sample_data`)는 client_mode == "sample"일 때만 돈다 — 읽을 수 없는 키는 "withheld"라 적재하지 않는다.
+    assert collection.CollectionService(settings).client_mode == "withheld"
     assert flight_status._build_client(settings) is None
     assert holidays._build_client(settings) is None
     assert not isinstance(transport_collection.build_transport_provider(settings),

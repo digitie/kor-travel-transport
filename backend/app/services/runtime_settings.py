@@ -256,6 +256,7 @@ def withheld(settings: Settings) -> bool:
     """비어 있는 provider 키가 '설정 없음'이 아니라 '읽을 수 없음'인가(아직 못 읽어 비움, 저장값 복호화 불가).
 
     이때는 표본(fixture) client로도 대신하지 않는다 — 가짜 자료가 실자료 자리에 들어가지 않게(AC-16의 "몰래 바꾸지 않는다").
+    어느 키 하나라도 읽을 수 없으면 True다(예: OpenAI 키만 읽을 수 없어도 공공데이터 표본을 막는다) — 일부러 안전한 쪽이다.
     """
     if not isinstance(settings, Settings):
         return False

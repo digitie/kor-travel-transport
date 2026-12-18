@@ -493,18 +493,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         생기거나(또는 그 반대) 하면 sample/실제 client를 생성 때 고르는 서비스만 다시 만든다.
         """
         had_public_key = bool(resolved_settings.data_go_kr_service_key)
+        was_withheld = runtime_settings.withheld(resolved_settings)
         changed = await runtime_settings.refresh(resolved_settings, session_factory, force=force)
-        if not changed:
+        withheld_flipped = was_withheld != runtime_settings.withheld(resolved_settings)
+        if not changed and not withheld_flipped:
             return
         _install_exception_log_redaction(resolved_settings)
         ops_console.remember_secrets(runtime_settings.secret_values(resolved_settings))
-        if had_public_key != bool(resolved_settings.data_go_kr_service_key) and hasattr(app.state, "holiday_service"):
+        # 키가 생기거나 없어졌을 때, 그리고 "읽을 수 없음"이 풀리거나 생겼을 때(표본·실 client 선택이 바뀐다) 다시 만든다.
+        if ((had_public_key != bool(resolved_settings.data_go_kr_service_key) or withheld_flipped)
+                and hasattr(app.state, "holiday_service")):
             # 진행 중인 요청은 옛 서비스로 끝낸다. 옛 비행편 서비스는 유예 뒤 닫는다.
             retire_later(app, app.state.flight_status_service.aclose)
             app.state.collection_service = CollectionService(resolved_settings)
             app.state.flight_status_service = FlightStatusService(resolved_settings)
             app.state.holiday_service = HolidayService(resolved_settings)
-        if changed & {"kex_ex_api_key", "data_go_kr_service_key"} and hasattr(app.state, "transport_collection_service"):
+        if ((changed & {"kex_ex_api_key", "data_go_kr_service_key"} or withheld_flipped)
+                and hasattr(app.state, "transport_collection_service")):
             # 고속도로·유가 provider는 생성 때 키를 잡는다 — 새 키로 다시 만들고 옛 것은 유예 뒤 닫는다.
             retire_later(app, app.state.transport_collection_service.close)
             app.state.transport_collection_service = TransportCollectionService(resolved_settings)
@@ -595,7 +600,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.fuel_scheduler_task = None
         app.state.history_cache_task = None
 
-        if resolved_settings.seed_sample_data and app.state.collection_service.client_mode == "sample":
+        if (resolved_settings.seed_sample_data and app.state.collection_service.client_mode == "sample"
+                and not runtime_settings.withheld(resolved_settings)):
             async with session_factory() as session:
                 await seed_sample_database(session)
                 await refresh_default_analytics_cache(session, resolved_settings)

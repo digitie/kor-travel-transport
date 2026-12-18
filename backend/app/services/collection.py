@@ -406,6 +406,8 @@ class CollectionService:
 
     @property
     def client_mode(self) -> str:
+        if isinstance(self.client, WithheldPublicDataClient):
+            return "withheld"  # 저장한 키를 읽을 수 없다 — 표본도 실자료도 아니다(표본 적재 금지)
         return "live" if isinstance(self.client, KrairportPublicDataClient) else "sample"
 
     @property
