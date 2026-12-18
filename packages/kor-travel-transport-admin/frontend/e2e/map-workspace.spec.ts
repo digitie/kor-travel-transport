@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { withAdminIdentity } from "./admin-identity-route";
 
 const observedAt = "2026-10-25T01:00:00Z";
 const station = { id: 71, kind: "rail_station", source: "kric_public_file", name: "시험역", subtitle: "시험 운영기관", provider_id: "S1", line_names: ["시험선"], address: "시험 주소", phone: "031-000-0000", latitude: 37.3, longitude: 127.1, prices: [], facilities: ["엘리베이터"], updated_at: observedAt };
@@ -9,7 +10,7 @@ const metrics = { product_code: "B027", station_count: 10, average_price: 1700, 
 
 async function fixture(page: Page) {
   await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
-  await page.route("**/api/**", async (route) => {
+  await page.route("**/api/**", withAdminIdentity(async (route) => {
     const url = new URL(route.request().url()); let body: unknown = { items: [] };
     if (url.pathname.endsWith("/features/places")) {
       const kind = url.searchParams.get("kind");
@@ -27,7 +28,7 @@ async function fixture(page: Page) {
     else if (url.pathname.endsWith("/parking/outlook")) body = { generated_at: observedAt, items: [] };
     else if (url.pathname.endsWith("/ports/timetables")) body = { service_date: url.searchParams.get("date"), items: [], missing_port_ids: url.searchParams.get("port_ids")?.split(",") ?? [] };
     await route.fulfill({ json: body });
-  });
+  }));
 }
 
 async function clipping(locator: Locator) {

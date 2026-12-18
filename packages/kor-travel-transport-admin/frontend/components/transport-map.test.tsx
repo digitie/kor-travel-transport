@@ -52,6 +52,8 @@ vi.mock("./map-overlays", () => ({
 vi.mock("@/lib/map-error-fallback", () => ({
   mapErrorFallback: (listAvailable: boolean) => ({ code }: { code: string }) =>
     <p role="alert" data-code={code}>{listAvailable ? "지도 키 없음 · 목록 보기" : "지도 키 없음"}</p>,
+  mapUnavailableNotice: (code: string, listAvailable: boolean) =>
+    `${code === "missing-api-key" ? "지도 키 없음" : "지도 표시 불가"}${listAvailable ? " · 목록 보기" : ""}`,
 }));
 vi.mock("./filter-combobox", () => ({ FilterCombobox: ({ options, value, onChange, placeholder }: { options: {value:string;label:string}[]; value:string[]; onChange:(value:string[])=>void; placeholder:string }) => <select aria-label={placeholder} value={value[0] ?? ""} onChange={event=>onChange(event.target.value ? [event.target.value] : [])}><option value="">전체</option>{options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select> }));
 import { TransportMap } from "./transport-map";

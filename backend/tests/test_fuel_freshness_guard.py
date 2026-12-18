@@ -684,6 +684,7 @@ async def test_sensor_records_lost_attempt_in_the_same_tick_and_warns_without_ne
     test_settings, sensor_env, caplog, monkeypatch,  # noqa: F811
 ):
     monkeypatch.setattr(dagster_definitions, "_settings", lambda: _enabled(test_settings))
+    monkeypatch.setattr(dagster_definitions, "_base_settings", lambda: _enabled(test_settings))
     caplog.set_level(logging.WARNING, logger="app.dagster.recovery")
     engine, factory = await _database(test_settings)
     try:

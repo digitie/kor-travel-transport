@@ -8,6 +8,10 @@
 - vworld-map-web·core 1.1.0(release asset, integrity가 common 원장과 같음)과 source submodule `34b6b8be`. 관리 지도·MCP 유가 위젯의
   실패·로딩 표시를 공용 `MapStatusOverlay`·`createMapStatusFallback`(`lib/map-error-fallback.ts`)으로 바꿨다. 원본 오류는 VWorld 키가 URL
   경로에 있어 남기지 않고 code만 남긴다. 다시 시도할 수 없는 실패(키 없음·WebGL)는 목록 보기를 안내한다.
+  지도 판은 범위 요약 패널에 가릴 수 있어 예전 상태줄 알림("지도 키 없음·지도 표시 불가 · 목록 보기", `.map-feedback`)을 판의
+  `onFailure`로 함께 띄운다(목록 탭에서는 숨김, 지도가 열리면 지움).
+- 격리 e2e의 `**/api/**` 일괄 모의가 `/api/admin/me`에도 `{items: []}`를 주어 AC-17 권한 안내가 본문 위에 떠 375px 지도 위치 검사가
+  깨졌다. 제품 동작은 계약대로이고(형식 오류 → 안내), 모의를 정상 identity로 고쳤다(`e2e/admin-identity-route.ts`). 기준은 바꾸지 않았다.
 - roles fail-closed(common AC-17): rail 계정·설정 구역의 관리자 판정을 공용 `useAdminRoles`·`hasAdminRole`로 바꿨다. 서버 응답은 공용
   `role_labels` 모양(`{key, label}[]`)이라 역할 키만 뽑아 공용 해석기에 넘긴다(검사는 공용). 형식 오류면 rail에 "권한 확인 불가",
   본문 위에 `AdminRolesNotice`, 키 입력 없음. 응답 전·조회 실패에는 관리자를 미리 보이지 않는다. 메뉴·쓰기 버튼은 지금도 역할로

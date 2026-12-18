@@ -12,7 +12,7 @@ import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from
 import { focusClusterCanvas, MapOverlapPicker, sumClusterCounts } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS, clusterCountLabel, clusterFlyZoom } from "@kor-travel/ui/map-markers";
 import { MapStatusOverlay } from "@kor-travel/ui/map-engine";
-import { mapErrorFallback } from "@/lib/map-error-fallback";
+import { mapErrorFallback, mapUnavailableNotice } from "@/lib/map-error-fallback";
 import { setWorkerUrl } from "maplibre-gl";
 import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
 import { collectionSourceLabel, fuelProductLabel, placeKindLabel } from "@/lib/transport-presentation";
@@ -493,6 +493,8 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [fuelDetailScopeExpanded, setFuelDetailScopeExpanded] = useState(false);
   const basemap = useVWorldBasemapHealth();
+  // 지도를 열 수 없는 실패 code(키 없음·WebGL 등). 지도 판(공용 MapStatusOverlay)과 별도로 상태줄에 짧게 알린다.
+  const [mapFailureCode, setMapFailureCode] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const selectedEntry = selectedPlace === undefined ? selected : selectedPlace;
   const kindsKey = kinds.join(",");
@@ -604,7 +606,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
     requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
   };
-  return { workspace, embedded, detail, detailOpener, centerStation, centeredStation: stationCentered && Boolean(current), publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, initialCenter: initial.camera?.center, rankingViewport: visibleBounds?.ranking };
+  return { workspace, embedded, detail, detailOpener, centerStation, centeredStation: stationCentered && Boolean(current), publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, initialCenter: initial.camera?.center, rankingViewport: visibleBounds?.ranking };
 }
 
 function useMarkerSelection(markerPoints: MapPoint[], points: MapPoint[], current: Place | null) {
@@ -1095,7 +1097,7 @@ function markerGrouping(points: MapPoint[], zoom: number, cluster: boolean, rail
   return { radius: transport ? 60 : MAP_MARKERS.clusterRadius, maxZoom };
 }
 
-function TransportMapCanvas({ mapContainer, mapViewport, basemap, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel, listAvailable }: { fuelOnly: boolean; publicFuel: boolean; listAvailable: boolean } & Pick<ReturnType<typeof useTransportMap>, "mapContainer" | "mapViewport" | "basemap" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
+function TransportMapCanvas({ mapContainer, mapViewport, basemap, setMapFailureCode, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel, listAvailable }: { fuelOnly: boolean; publicFuel: boolean; listAvailable: boolean } & Pick<ReturnType<typeof useTransportMap>, "mapContainer" | "mapViewport" | "basemap" | "setMapFailureCode" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
   const regionProducts = publicFuel && products.length ? products : FUEL_PRODUCTS;
   const showProductName = !publicFuel || products.length !== 1;
   // 서버 재조회용 zoom은 지연되므로 클릭 시점의 마지막 지도 확대 수준을 우선한다.
@@ -1108,13 +1110,15 @@ function TransportMapCanvas({ mapContainer, mapViewport, basemap, moved, camera,
     setCameraRequest(value => value + 1);
   };
   const grouping = markerGrouping(groupedPoints, currentZoom, cluster, railOnly, fuelOnly);
+  const errorFallback = useMemo(() => mapErrorFallback(listAvailable, setMapFailureCode), [listAvailable, setMapFailureCode]);
+  const onMapLoad = (map: MapLibreMap) => { setMapFailureCode(null); moved(map); };
   return (<div className="map-primary" ref={mapContainer} role="region" aria-label="지도" tabIndex={-1}><MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
 
         className="transport-map-canvas" layerType="Base" navigation={false} geolocate={false} scale
         loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}
-        errorFallback={mapErrorFallback(listAvailable)}
+        errorFallback={errorFallback}
         unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }} transformRequest={basemap.transformRequest}
-        onError={basemap.onError} onIdle={basemap.onIdle} onLoad={moved} onMoveEnd={(event) => moved(event.target)}>
+        onError={basemap.onError} onIdle={basemap.onIdle} onLoad={onMapLoad} onMoveEnd={(event) => moved(event.target)}>
         <ZoomButtons position={publicFuel ? "bottom-right" : "top-right"} />
         {publicFuel && <CollapsedAttribution />}
         <CameraRequest target={camera} />
@@ -1198,11 +1202,14 @@ function MapInspectorHeading({ current, priceSummaryRef, locate }: { locate?: Re
 }
 
 /** 배경지도 알림 문구. 목록 보기가 없는 화면(공개 유가 지도, mapOnly)에서는 없는 목록으로 안내하지 않는다. */
-function basemapNotices(tileFailed: boolean | undefined, listAvailable: boolean) {
-  return tileFailed ? [`지도 타일 오류${listAvailable ? MAP_LIST_HINT : ""}`] : [];
+function basemapNotices(tileFailed: boolean | undefined, failureCode: string | null | undefined, listAvailable: boolean) {
+  return [
+    tileFailed ? `지도 타일 오류${listAvailable ? MAP_LIST_HINT : ""}` : null,
+    failureCode ? mapUnavailableNotice(failureCode, listAvailable) : null,
+  ].filter((text): text is string => Boolean(text));
 }
 
-function MapQueryStatus({ feedback, failed, failureNotice, setReload, basemap, view, fuelStatistics = false, listAvailable = true }: Pick<ReturnType<typeof useTransportMap>, "failed" | "failureNotice" | "setReload" | "basemap" | "view"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "feedback"> & { fuelStatistics?: boolean; listAvailable?: boolean }) {
+function MapQueryStatus({ feedback, failed, failureNotice, setReload, basemap, mapFailureCode, view, fuelStatistics = false, listAvailable = true }: Pick<ReturnType<typeof useTransportMap>, "failed" | "failureNotice" | "setReload" | "basemap" | "mapFailureCode" | "view"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "feedback"> & { fuelStatistics?: boolean; listAvailable?: boolean }) {
   // 혼잡·시한 실패는 서버 안내(범위를 좁히라는 등)를 함께 보이고, Retry-After가 지나기 전에는 다시 조회를 막는다.
   const retryReady = useRetryReady(failed.length ? failureNotice?.retryAt : undefined);
   return (<>
@@ -1211,6 +1218,6 @@ function MapQueryStatus({ feedback, failed, failureNotice, setReload, basemap, v
         목록 보기는 범위 통계를 묻지 않으므로 말하지 않는다. 버튼은 알림 밖에 둬서 "잠시 후 다시 조회" → "다시 조회"로 바뀔 때
         알림 전체가 다시 읽히지 않게 한다. */}
     {failed.length ? <div className="map-failure error"><p role="alert">{failed.map(placeKindLabel).join("·")}{fuelStatistics && view === "map" && failed.includes("fuel_station") ? "·범위 통계" : ""} 조회 실패{failureNotice ? ` · ${failureNotice.message}` : ""}</p> <Button variant="outline" type="button" disabled={!retryReady} onClick={() => setReload((value) => value + 1)}>{retryReady ? "다시 조회" : "잠시 후 다시 조회"}</Button></div> : null}
-    {view === "map" ? basemapNotices(basemap.basemapFailed, listAvailable).map(text => <p key={text} className="error" role="alert">{text}</p>) : null}
+    {view === "map" ? basemapNotices(basemap.basemapFailed, mapFailureCode, listAvailable).map(text => <p key={text} className="error" role="alert">{text}</p>) : null}
   </>);
 }
