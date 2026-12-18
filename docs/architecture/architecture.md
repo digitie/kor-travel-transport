@@ -376,7 +376,7 @@ legacy 병렬 요청 경로:
 ## 관리 메뉴·설정 화면(공용 채택)
 
 - 메뉴: `components/admin-shell.tsx`의 `transportMenuGroups`가 공용 `buildAdminMenu`(common AC-1)로 만든다. 순서는 홈 →
-  도메인(교통·고속도로·유가·주차장·기차·버스·항공·여객선) → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템(설정·API 점검)이다.
+  도메인(교통·고속도로·유가·주차장·기차·버스·항공·여객선) → 수집 파이프라인 → 모니터링 → 앱 전용 링크 그룹 "교통 운영 도구"(common `extensionsLabel`) → 시스템(설정·API 점검)이다.
   운영 메뉴 조회 실패 안내 그룹은 시스템 앞에 둔다.
 - rail: `railTone="brand"`(브랜드 자홍 hue 330의 어두운 면). rail 안에는 `kt-` 토큰만 쓰고, 조정은 `--kt-rail-*`로 한다.
   `app/admin-polish.css`의 rail 열 연장 배경도 같은 식을 쓴다. 하단은 `AdminIdentity`(`/api/admin/me` → `/v1/admin/me`)와 로그아웃이다.

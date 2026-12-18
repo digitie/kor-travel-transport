@@ -58,10 +58,10 @@ test("닫힌 셸은 운영 콘솔과 기존 경로와 단일 공통 제목을 �
     await waitFor(() => expect(nav().querySelector('a[href="/ops"]')).not.toBeNull());
     expect(nav().querySelectorAll('[data-slot="app-menu-link"]')).toHaveLength(21);
     for (const href of ["/parking-lots", "/rail/timetable", "/parking", "/ops", "/settings"]) expect(nav().querySelector(`a[href="${href}"]`)).not.toBeNull();
-    // 공용 buildAdminMenu 순서: 홈 → 도메인 7개 → 수집 파이프라인·모니터링·앱 확장 칸 → 시스템(common AC-1).
+    // 공용 buildAdminMenu 순서: 홈 → 도메인 7개 → 수집 파이프라인·모니터링·앱 전용 링크 → 시스템(common AC-1).
     const labels = [...nav().querySelectorAll('[data-slot="app-menu-group-label"]')].map(label => label.textContent);
     expect(labels.slice(0, 7)).toEqual(["교통", "고속도로", "유가", "주차장", "기차", "버스", "항공·여객선"]);
-    expect(labels.at(-2)).toBe("앱 확장 칸");
+    expect(labels.at(-2)).toBe("교통 운영 도구");
     expect(labels.at(-1)).toBe("시스템");
     expect(labels).not.toContain("운영");
     const links = [...nav().querySelectorAll("a")];

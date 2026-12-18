@@ -84,6 +84,37 @@ test("권한 조회가 403이면 역할 설정 안내와 다시 시도를 보인
   expect([...container.querySelectorAll('[role="alert"]')].some(alert => alert.textContent?.includes("다시 시도"))).toBe(true);
 });
 
+test.each([
+  ["역할 필드 없음", { actor: "admin" }],
+  ["역할이 배열이 아님", { actor: "admin", roles: "admin" }],
+  ["모르는 역할뿐", { actor: "admin", roles: [{ key: "superuser", label: "최고" }] }],
+  ["key가 문자열이 아닌 항목", { actor: "admin", roles: [{ key: "admin", label: "관리자" }, { key: 1, label: "?" }] }],
+])("identity 형식 오류(%s)면 관리자로 보지 않는다 — 키 입력이 없다(common AC-17)", async (_name, body) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/admin/me")) return Response.json(body);
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    return Response.json({ writable: true, provider_keys: keys });
+  }));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const container = await mount();
+  await waitFor(() => expect(container.textContent).toContain("관리자만 변경할 수 있습니다."));
+  expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
+  warn.mockRestore();
+});
+
+test("2xx인데 JSON이 아닌 identity 응답도 관리자로 보지 않는다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/admin/me")) return new Response("<html>", { status: 200 });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    return Response.json({ writable: true, provider_keys: keys });
+  }));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const container = await mount();
+  await waitFor(() => expect(container.textContent).toContain("관리자만 변경할 수 있습니다."));
+  expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
+  warn.mockRestore();
+});
+
 test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 지우지 않는다", async () => {
   const urls: string[] = [];
   const row = (id: string, at: string) => ({ id, at, type: "login", outcome: "success", username: "admin", reason: null, client: null });

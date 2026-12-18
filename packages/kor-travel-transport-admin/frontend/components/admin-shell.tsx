@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
-import { AdminIdentity } from "@kor-travel/ui/admin-identity";
+import { AdminIdentity, adminIdentityRoles } from "@kor-travel/ui/admin-identity";
+import { AdminRolesNotice } from "@kor-travel/ui/admin-roles-notice";
 import { AdminBrandLink, AdminLogoutButton, AdminShell as CommonAdminShell } from "@kor-travel/ui/admin-shell";
 import { AppMenu } from "@kor-travel/ui/app-menu";
 import Link from "next/link";
@@ -43,7 +44,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const active = getActiveAdminItem(pathname);
   // 첫 서버 렌더도 페이지 PageHeader와 같은 정본(PAGE_HEADINGS)을 써서 hydration 뒤 제목·설명이 바뀌지 않는다.
   const heading = getAdminPageHeading(pathname);
-  // rail 하단 계정·권한(common AC-6). 조회 실패면 표시하지 않는다(로그아웃은 그대로).
+  // rail 하단 계정·권한(common AC-6). 응답 전·조회 실패면 표시하지 않는다(로그아웃은 그대로). 역할 형식 오류는
+  // "권한 확인 불가"로 표시하고 본문 위에 공용 안내(AC-17)를 둔다 — 셸·로그아웃은 그대로다.
   const identity = useAdminIdentity(pathname !== "/login" && !pathname?.startsWith("/public"));
 
   if (pathname === "/login") return <>{children}</>;
@@ -72,7 +74,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
         )}
         railFooter={({ collapsed }) => (
           <>
-            {identity ? <AdminIdentity name={identity.actor} roles={identity.roles} collapsed={collapsed} testId="admin-identity" /> : null}
+            {identity.received ? (
+              <AdminIdentity name={identity.actor} roles={adminIdentityRoles(identity.roles)}
+                rolesStatus={identity.roles.status === "pending" ? undefined : identity.roles.status}
+                collapsed={collapsed} testId="admin-identity" />
+            ) : null}
             {/* 스크립트 없이도 POST/303으로 로그아웃한다. 제출 시 기존 세션 알림을 유지한다. */}
             <form action="/api/auth/logout" method="post" onSubmit={notifyAdminLogout}>
               <AdminLogoutButton type="submit" collapsed={collapsed} />
@@ -80,6 +86,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </>
         )}
       >
+        <AdminRolesNotice status={identity.roles.status} onRetry={identity.query.retry}
+          retrying={identity.query.loading} testId="admin-roles-notice" className="mb-4" />
         {children}
       </CommonAdminShell>
     </OpsMenuProvider>

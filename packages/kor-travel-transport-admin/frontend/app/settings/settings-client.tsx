@@ -1,11 +1,13 @@
 "use client";
 
+import { hasAdminRole } from "@kor-travel/ui/admin-identity";
 import { useOpsQuery } from "@kor-travel/ui/ops";
 import {
   AuthEventTable, SecretSettingsForm, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
 } from "@kor-travel/ui/settings";
 import { useState } from "react";
 
+import { useAdminIdentity, type AdminIdentityState } from "@/components/admin-identity-query";
 import { Button } from "@/components/ui/button";
 
 /** `GET /v1/admin/settings`의 provider 키 한 줄(원문 없음). */
@@ -23,7 +25,6 @@ type AuthEventPage = { items: AuthEventRow[]; next_before_id: number | null };
 /** `GET·PATCH /v1/admin/settings` 응답. `writable=false`면 암호화 key가 없어 DB 키 저장이 꺼져 있다. */
 type SettingsResponse = { provider_keys: ProviderKeySetting[]; writable: boolean };
 const WRITES_CLOSED_NOTICE = "암호화 key(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아 제공기관 키를 저장할 수 없습니다. 지금은 환경 변수 값을 씁니다.";
-type Identity = { roles: { key: string }[] };
 
 const SOURCE_LABEL = { db: "관리 화면에서 저장한 값", env: "환경 변수", none: "미설정" } as const;
 /** 로그인 기록 사유 코드의 화면 문구(API·BFF가 남기는 코드). */
@@ -61,7 +62,8 @@ const withReasonLabels = (rows: readonly AuthEventRow[]) =>
 
 /** 역할 설정 오류(403)는 일반 실패와 구분해 알린다. */
 function failureMessage(error: unknown, what: string) {
-  return error instanceof HttpError && error.status === 403
+  const status = error instanceof Error ? (error as { status?: unknown }).status : undefined;
+  return status === 403
     ? `${what}을(를) 볼 수 있는 관리 역할이 없습니다. 관리 화면 역할 설정(TRANSPORT_ADMIN_SESSION_ROLES)을 확인하세요.`
     : `${what}을(를) 불러오지 못했습니다.`;
 }
@@ -124,11 +126,9 @@ function AuthEventsSection() {
   );
 }
 
-type Query<T> = ReturnType<typeof useOpsQuery<T>>;
-
 /** 제공기관 키 변경: 관리자만 편집한다. 권한 확인 중·실패는 따로 알린다(조회 역할에는 그리지 않는다). */
 function KeyEditor({ identity, isAdmin, fields, onSave }: {
-  identity: Query<Identity>; isAdmin: boolean; fields: SecretFieldSpec[]; onSave: (changed: Record<string, string>) => Promise<void>;
+  identity: AdminIdentityState; isAdmin: boolean; fields: SecretFieldSpec[]; onSave: (changed: Record<string, string>) => Promise<void>;
 }) {
   if (isAdmin) {
     return (
@@ -137,14 +137,14 @@ function KeyEditor({ identity, isAdmin, fields, onSave }: {
         fields={fields} onSave={onSave} />
     );
   }
-  if (identity.failed) {
+  if (identity.query.failed) {
     return (
       <SettingsSection title="제공기관 키 변경">
-        <FailureNotice message={failureMessage(identity.error, "관리 권한")} onRetry={identity.retry} />
+        <FailureNotice message={failureMessage(identity.query.error, "관리 권한")} onRetry={identity.query.retry} />
       </SettingsSection>
     );
   }
-  if (!identity.loading) return null;
+  if (!identity.query.loading) return null;
   return (
     <SettingsSection title="제공기관 키 변경">
       <p role="status" className="m-0 text-sm text-muted-foreground">권한 확인 중</p>
@@ -167,13 +167,14 @@ function toFields(keys: readonly ProviderKeySetting[]) {
 /** 제공기관 키 상태(읽기 전용)와 변경(관리자). */
 function ProviderKeySections() {
   const keysQuery = useOpsQuery(["admin-settings"], signal => readJsonFrom<SettingsResponse>("/api/admin/settings", signal));
-  const identity = useOpsQuery(["admin-me"], signal => readJsonFrom<Identity>("/api/admin/me", signal));
+  // 역할은 공용 해석 결과로만 판정한다(common AC-17). 형식 오류·응답 전·조회 실패는 관리자가 아니다.
+  const identity = useAdminIdentity();
   // 저장 응답은 같은 조회 결과 위에서만 쓴다. 다시 조회해 새 결과가 오면 서버 값이 이긴다.
   const [saved, setSaved] = useState<{ base: unknown; body: SettingsResponse } | null>(null);
   const current = (saved && saved.base === keysQuery.data ? saved.body : null) ?? keysQuery.data ?? null;
   const keys = current?.provider_keys ?? null;
   const writable = current?.writable ?? false;
-  const isAdmin = identity.data?.roles.some(role => role.key === "admin") ?? false;
+  const isAdmin = hasAdminRole(identity.roles, "admin");
 
   async function save(changed: Record<string, string>) {
     const base = keysQuery.data;
@@ -201,7 +202,7 @@ function ProviderKeySections() {
         fields={statusFields} canEdit={false} readOnlyNotice={WRITES_CLOSED_NOTICE} onSave={async () => undefined} />
     );
   }
-  const notice = isAdmin || identity.loading ? "상태만 표시합니다. 원문은 표시하지 않습니다." : "관리자만 변경할 수 있습니다.";
+  const notice = isAdmin || identity.query.loading ? "상태만 표시합니다. 원문은 표시하지 않습니다." : "관리자만 변경할 수 있습니다.";
   return (
     <>
       <SecretSettingsForm title="제공기관 키 상태"

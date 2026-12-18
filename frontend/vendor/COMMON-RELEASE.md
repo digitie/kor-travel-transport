@@ -1,46 +1,23 @@
-# Common 프런트엔드 — 임시 고정본(릴리스 태그 전): common main 06e972e5(#257 1.8.0/ui 1.6.0 릴리스 PR 머지)에서 npm pack. 태그·카탈로그가 나오면 릴리스 tgz로 바꾼다.
+# Common 프런트엔드 1.6.1
 
-- kor-travel-tokens-1.6.0.tgz SHA-256 6d0e284e23ccfaae7fbefe9978e3f2a1d80780ed8eb42a3f44bb0ac2184364af
-- kor-travel-ui-1.6.0.tgz SHA-256 649763da200adb44565d319c1abb2df671ab595a6650f8cecc9ba21354f36151
-- kor-travel-toast-1.6.0.tgz SHA-256 f722a3826b1964d5df079fd16124f59fb6dcf1a7fcac5bee97554640f18b56cd
-
-## 이전 적용 기록
-
-# Common 프런트엔드 — 임시 고정본(릴리스 아님): common main 508f3397(#255 지도 안내까지)에서 npm pack. 버전 문자열은 발행본과 같고 integrity가 다르다. 1.8.0/ui 1.6.0 릴리스 tgz로 바꾼다.
-
-- kor-travel-tokens-1.5.0.tgz SHA-256 62c5956bfaf71dd299f8a5287e06d3493337b16f7fc9028bf3d520ab7b6ee441
-- kor-travel-ui-1.5.0.tgz SHA-256 2387e410ce70ffcb087354b32d13e02b0475573c82730eeedc98f7741d19b1a3
-- kor-travel-toast-1.5.0.tgz SHA-256 ed594fd8cd3493bc315b7c4740867663d0fb8ea17ea40648ec0c100bbdd1b722
+- 제작 커밋 ca529b50ebd9927924f54f7bb13b8f7bb27dd29f (태그 tokens-v1.6.1·ui-v1.6.1·toast-v1.6.1·py-v1.8.1, CI 제작 run 50263401207)
+- 카탈로그 및 정책 16147592bdc30fef2ced74b69162579edeb1498e
+- Python 1.8.1 tag py-v1.8.1
+- kor-travel-tokens-1.6.1.tgz SHA-256 ad155b20d974091f036c5cac8842058bf4841daa845a0f02765abacba9e04cf9
+- kor-travel-ui-1.6.1.tgz SHA-256 c672ba079b85f1580bef83c8f4006878c8b08b9fe2629623624f0c7be0dbb7c7
+- kor-travel-toast-1.6.1.tgz SHA-256 93b1f37c6ff845351bb01a29dd3c898ca6702263c75811187f3494780575f6ca
+- Release asset을 받아 카탈로그 SHA-256·SRI와 대조했다. 2단계 이관 중 쓴 임시 고정본(1.4.0 통합본·1.5.0/1.6.0 main pack)은 main에 들어가지 않아 기록에서 뺐다.
 
 ## 이전 적용 기록
 
-# Common 프런트엔드 1.5.0 — 임시 고정본(대체됨)
+# Common 프런트엔드 1.5.0
 
-- common main `ba375e7683fc`(#254 SecretStatus.error까지 머지)에서 `npm pack`한 tgz다.
-  버전 문자열은 발행된 1.5.0과 같고 내용·integrity가 다르다(npm cache 혼동 주의). common 릴리스가 나오면 릴리스 tgz로 바꾼다.
-- kor-travel-tokens-1.5.0.tgz SHA-256 62c5956bfaf71dd299f8a5287e06d3493337b16f7fc9028bf3d520ab7b6ee441
-- kor-travel-ui-1.5.0.tgz SHA-256 801e0026144f67c596ac2a38e77bc5dec5cf36751fe5b427941981e5510f6481
-- kor-travel-toast-1.5.0.tgz SHA-256 ed594fd8cd3493bc315b7c4740867663d0fb8ea17ea40648ec0c100bbdd1b722
-
-## 이전 적용 기록
-
-# Common 프런트엔드 1.5.0 — 임시 고정본 c1c206b(대체됨)
-
-- common main `c1c206bb763e`(#251 secrets·UUID 가림 수정까지 머지)에서 `npm pack`한 tgz다.
-  버전 문자열은 발행된 1.5.0과 같고 내용·integrity가 다르다(npm cache 혼동 주의). common 릴리스가 나오면 릴리스 tgz로 바꾼다.
-- kor-travel-tokens-1.5.0.tgz SHA-256 62c5956bfaf71dd299f8a5287e06d3493337b16f7fc9028bf3d520ab7b6ee441
-- kor-travel-ui-1.5.0.tgz SHA-256 db1116552cafc6e3329c321989c0787ee8f045e5467c38d9d99d62b1799a472a
-- kor-travel-toast-1.5.0.tgz SHA-256 ed594fd8cd3493bc315b7c4740867663d0fb8ea17ea40648ec0c100bbdd1b722
-
-## 이전 적용 기록
-
-# Common 프런트엔드 1.5.0 — 임시 고정본 c4e728e6(대체됨)
-
-- common 브랜치 `claude/secret-cipher-pii-uuid` c4e728e679f71c56e8250d58fad0ecc93a2d6fa0(main e0f905ce + secrets·UUID 가림 수정)에서 `npm pack`한 tgz다.
-  버전 문자열은 발행된 1.5.0과 같고 내용·integrity가 다르다(npm cache 혼동 주의). common 릴리스가 나오면 릴리스 tgz로 바꾼다.
-- kor-travel-tokens-1.5.0.tgz SHA-256 62c5956bfaf71dd299f8a5287e06d3493337b16f7fc9028bf3d520ab7b6ee441
-- kor-travel-ui-1.5.0.tgz SHA-256 1ae2e161b2ece2330a2c6d308c63ac3e96f51b062668240b307b2283bdd2cda8
-- kor-travel-toast-1.5.0.tgz SHA-256 ed594fd8cd3493bc315b7c4740867663d0fb8ea17ea40648ec0c100bbdd1b722
+- 제작 커밋 ddee2322418d5e71678e5dc9947d2cf1d15fc7d3 (태그 tokens-v1.5.0·ui-v1.5.0·toast-v1.5.0·py-v1.7.0, CI 제작 run 50096754889)
+- 카탈로그 및 정책 36d305bfbc091f011ca37a8d2de949c47095c438
+- Python 1.7.0 tag py-v1.7.0
+- kor-travel-tokens-1.5.0.tgz SHA-256 fe5d6cbf7f5b1fb4ccad89a72afd712df8051a917a083e49013f53ccc1e2d53e
+- kor-travel-ui-1.5.0.tgz SHA-256 800bae176e978b4eeaa7e266d882ae448999d79c2b1f1b78999ffed230a87d63
+- kor-travel-toast-1.5.0.tgz SHA-256 ed98c94e0d534331c136ceaff1071a0f33bf95b4f58ac0cc94d2440fae799002
 
 ## 이전 적용 기록
 
