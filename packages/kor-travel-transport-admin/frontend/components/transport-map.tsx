@@ -12,6 +12,7 @@ import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from
 import { focusClusterCanvas, MapOverlapPicker, sumClusterCounts } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS, clusterCountLabel, clusterFlyZoom } from "@kor-travel/ui/map-markers";
 import { MapStatusOverlay } from "@kor-travel/ui/map-engine";
+import { mapErrorFallback } from "@/lib/map-error-fallback";
 import { setWorkerUrl } from "maplibre-gl";
 import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
 import { collectionSourceLabel, fuelProductLabel, placeKindLabel } from "@/lib/transport-presentation";
@@ -21,7 +22,7 @@ import type { FuelAreaChoice } from "@/components/public-fuel-controls";
 import type { FuelCenterSigungu, FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { cn } from "@/lib/utils";
-import { CameraRequest, ClusterBubble, MAP_LIST_HINT, MapMarkerButton, MarkerBadge, mapErrorFallback, OverlapPopup, useVWorldBasemapHealth, CollapsedAttribution, ZoomButtons, type CameraTarget } from "./map-overlays";
+import { CameraRequest, ClusterBubble, MAP_LIST_HINT, MapMarkerButton, MarkerBadge, OverlapPopup, useVWorldBasemapHealth, CollapsedAttribution, ZoomButtons, type CameraTarget } from "./map-overlays";
 import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { FuelCertificationMarks, FuelQualityButton } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";

@@ -46,9 +46,12 @@ vi.mock("vworld-map-web", async () => {
 });
 const basemapHealth = vi.hoisted(() => ({ value: {} as { basemapFailed?: boolean } }));
 vi.mock("./map-overlays", () => ({
-  MAP_LIST_HINT: " · 목록 보기", vworldApiKey: () => undefined, useVWorldBasemapHealth: () => basemapHealth.value, ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, mapErrorFallback: (listAvailable: boolean) => ({ code }: { code: string }) =>
-    <p role="alert" data-code={code}>{listAvailable ? "지도 키 없음 · 목록 보기" : "지도 키 없음"}</p>, OverlapPopup: () => null,
+  MAP_LIST_HINT: " · 목록 보기", vworldApiKey: () => undefined, useVWorldBasemapHealth: () => basemapHealth.value, ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, OverlapPopup: () => null,
   MapMarkerButton: ({ ariaLabel, interactionId, onClick, children, className }: { ariaLabel: string; interactionId?: string; onClick: (opener: HTMLElement) => void; children: React.ReactNode; className?: string }) => <button className={className} data-interaction-id={interactionId} aria-label={ariaLabel} onClick={event => onClick(event.currentTarget)}>{children}</button>,
+}));
+vi.mock("@/lib/map-error-fallback", () => ({
+  mapErrorFallback: (listAvailable: boolean) => ({ code }: { code: string }) =>
+    <p role="alert" data-code={code}>{listAvailable ? "지도 키 없음 · 목록 보기" : "지도 키 없음"}</p>,
 }));
 vi.mock("./filter-combobox", () => ({ FilterCombobox: ({ options, value, onChange, placeholder }: { options: {value:string;label:string}[]; value:string[]; onChange:(value:string[])=>void; placeholder:string }) => <select aria-label={placeholder} value={value[0] ?? ""} onChange={event=>onChange(event.target.value ? [event.target.value] : [])}><option value="">전체</option>{options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select> }));
 import { TransportMap } from "./transport-map";

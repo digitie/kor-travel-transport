@@ -25,7 +25,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
 import { MapClusterBubble, mapTileState } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
-import { createMapStatusFallback } from "@kor-travel/ui/map-engine";
 
 import { redactVWorldText } from "@/lib/vworld-presentation";
 
@@ -234,24 +233,6 @@ export function CollapsedAttribution() {
 
 /** 배경지도(타일) 알림 끝의 목록 보기 안내. 목록 보기가 없는 화면(공개 유가 지도)은 이 꼬리를 떼고 보인다. */
 export const MAP_LIST_HINT = " · 목록 보기";
-
-// 지도를 열 수 없을 때(키 없음·WebGL·스타일·시한)는 공용 `MapStatusOverlay`가 지도 자리를 덮는다(common ui 1.6.0, vworld-map-web
-// 1.1.0 `errorFallback`). 원본 오류는 VWorld 키가 URL 경로에 있어 남기지 않고 code만 남긴다. 다시 시도할 수 없는 실패에는 목록 보기를 안내한다.
-const logMapFailure = ({ code }: { code: string }) => console.warn("[TransportMap] 지도를 표시할 수 없습니다", code);
-const LIST_FALLBACK = "목록 보기에서 장소를 확인할 수 있습니다.";
-const MAP_ERROR_FALLBACK = createMapStatusFallback({ onFailure: logMapFailure });
-const MAP_ERROR_FALLBACK_WITH_LIST = createMapStatusFallback({
-  onFailure: logMapFailure,
-  copy: {
-    "missing-api-key": { hint: `관리자에게 문의해 주세요. ${LIST_FALLBACK}` },
-    "webgl-unsupported": { hint: `하드웨어(그래픽) 가속을 켜거나 다른 브라우저로 접속해 주세요. ${LIST_FALLBACK}` },
-  },
-});
-
-/** `VWorldMapView errorFallback`. 목록 보기가 있는 화면은 다시 시도할 수 없는 실패(키 없음·WebGL)에 목록 보기를 안내한다. */
-export function mapErrorFallback(listAvailable: boolean) {
-  return listAvailable ? MAP_ERROR_FALLBACK_WITH_LIST : MAP_ERROR_FALLBACK;
-}
 
 // 타일 정체는 `z/y/x`다. 요청 URL(`vworld://…?fallback=…`)·실패 URL(`https://…`)·MapLibre 타일 좌표에서 같은 값을 만든다.
 const WMTS_TILE = /\/req\/wmts\/1\.0\.0\/[^/?#]+\/[^/?#]+\/(\d+)\/(\d+)\/(\d+)\.\w+/;

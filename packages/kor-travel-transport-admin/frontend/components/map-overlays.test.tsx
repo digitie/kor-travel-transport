@@ -69,7 +69,8 @@ vi.mock("maplibre-gl", () => {
 
 import { VWorldMapView } from "vworld-map-web";
 import { MapOverlapPicker } from "@kor-travel/ui/map-presentation";
-import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, mapErrorFallback, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
+import { mapErrorFallback } from "@/lib/map-error-fallback";
+import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
