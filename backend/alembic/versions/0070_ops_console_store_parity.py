@@ -4,11 +4,9 @@
 Common 1.7.0 `ActionStore` reads `ops_action.resolution_actor`·`resolution_reason`, so this must run before the app.
 The upgrade freezes Common `store_patch_sql` at ddee2322418d (py-v1.7.0) for
 `LedgerConfig(namespace_key=0x4B545452, schema="ops_console")` (no separate runtime role, as in 0067).
-Downgrade restores the 0067 (dev10) action guard and removes the operator-resolution columns, check and index.
+Downgrade runs Common `store_patch_downgrade_sql` (common #254): back to the 0067 (dev10) shape, refusing (SQLSTATE 55000)
+while operator-resolved rows exist.
 """
-
-import importlib.util
-from pathlib import Path
 
 from alembic import op
 
@@ -27,23 +25,20 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """공용 `store_patch_downgrade_sql`(common #254)로 1.7.0 패치를 되돌려 0067(dev10) 모양으로 돌린다.
+
+    0067이 이미 dev10 모양(재조회 확정 열·정비 UPDATE 권한)을 만들었으므로 정확한 역연산이다(dev10 열은 남긴다).
+    운영자 확정 행(`resolved_by = 'operator'`)이 있으면 감사 기록을 잃으므로 SQLSTATE 55000으로 거절하고 아무것도
+    바꾸지 않는다. 첫 문장이 `ops_action`을 잠그므로 alembic 트랜잭션 안에서 돈다. 앱(1.7 `ActionStore`)을 내린 뒤 실행한다.
+    """
     if op.get_context().dialect.name != "postgresql":
         return
+    from kortravelcommon.ops.events import LedgerConfig
+    from kortravelcommon.ops.store import store_patch_downgrade_sql
+
     op.execute("SET LOCAL lock_timeout = '5s'")
-    # 먼저 0067이 고정한 감사 보호 함수(재조회 확정만 허용)로 되돌린다 — 새 함수는 지울 열을 읽는다.
-    for statement in _store_patch_0067().UPGRADE_SQL:
-        if statement.startswith("CREATE OR REPLACE FUNCTION ops_console.ops_action_guard()"):
-            op.execute(statement)
-    for statement in DOWNGRADE_SQL:
+    for statement in store_patch_downgrade_sql(LedgerConfig(namespace_key=0x4B545452, schema="ops_console")):
         op.execute(statement)
-
-
-def _store_patch_0067():
-    path = Path(__file__).with_name("0067_ops_console_store_patch.py")
-    spec = importlib.util.spec_from_file_location("_ops_console_store_patch_0067", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 UPGRADE_SQL: tuple[str, ...] = (
@@ -114,14 +109,4 @@ BEGIN
     USING ERRCODE = 'insufficient_privilege';
 END
 $fn$""",
-)
-
-DOWNGRADE_SQL: tuple[str, ...] = (
-    """DROP INDEX IF EXISTS ops_console.ops_action_target_idx""",
-    """ALTER TABLE ops_console.ops_action DROP CONSTRAINT IF EXISTS ops_action_operator_resolution""",
-    """ALTER TABLE ops_console.ops_action DROP CONSTRAINT IF EXISTS ops_action_resolved_by_check""",
-    # 운영자 확정 행이 남아 있어도 되돌림이 막히지 않게 새 행부터만 검사한다(NOT VALID).
-    """ALTER TABLE ops_console.ops_action ADD CONSTRAINT ops_action_resolved_by_check CHECK (resolved_by IN ('requery')) NOT VALID""",
-    """ALTER TABLE ops_console.ops_action DROP COLUMN IF EXISTS resolution_reason""",
-    """ALTER TABLE ops_console.ops_action DROP COLUMN IF EXISTS resolution_actor""",
 )
