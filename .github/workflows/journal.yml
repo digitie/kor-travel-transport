@@ -8,6 +8,9 @@ on:
       - 'docs/journal.md'
       - 'docs/resume.md'
       - 'docs/fragments.toml'
+      - 'docs/tasks.md'
+      - 'docs/tasks-done.md'
+      - 'docs/task-ledger.toml'
       - 'scripts/_common/**'
       - 'kor-travel-common.vendored.json'
       - '.github/workflows/journal.yml'
@@ -16,17 +19,23 @@ permissions:
   contents: read
 
 # 문서 조각 도구와 common 모듈 사본 검사는 kor-travel-common 재사용 workflow가 정본이다.
-# common-ref는 임시 통합 커밋(claude/commonize-integration)이며 common 릴리스 때 다시 고정한다.
+# common-ref는 임시 common main 커밋이며 common 1.8.0 릴리스 때 다시 고정한다.
 jobs:
   fragments:
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@8b0797fe765762623ac8b14041634a75d29638a1
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@06e972e5e481a891bf3e7450c5125e0b36160d57
     with:
       name: journal
-      common-ref: 8b0797fe765762623ac8b14041634a75d29638a1
+      common-ref: 06e972e5e481a891bf3e7450c5125e0b36160d57
       config: docs/fragments.toml
   vendored:
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@8b0797fe765762623ac8b14041634a75d29638a1
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@06e972e5e481a891bf3e7450c5125e0b36160d57
     with:
       name: common copies
-      common-ref: 8b0797fe765762623ac8b14041634a75d29638a1
+      common-ref: 06e972e5e481a891bf3e7450c5125e0b36160d57
       manifest: kor-travel-common.vendored.json
+  task-ledger:
+    uses: digitie/kor-travel-common/.github/workflows/task-ledger-check.yml@06e972e5e481a891bf3e7450c5125e0b36160d57
+    with:
+      name: task ledger
+      common-ref: 06e972e5e481a891bf3e7450c5125e0b36160d57
+      config: docs/task-ledger.toml

@@ -1,4 +1,20 @@
-# Common 프런트엔드 1.5.0 — 임시 고정본(릴리스 아님)
+# Common 프런트엔드 — 임시 고정본(릴리스 태그 전): common main 06e972e5(#257 1.8.0/ui 1.6.0 릴리스 PR 머지)에서 npm pack. 태그·카탈로그가 나오면 릴리스 tgz로 바꾼다.
+
+- kor-travel-tokens-1.6.0.tgz SHA-256 6d0e284e23ccfaae7fbefe9978e3f2a1d80780ed8eb42a3f44bb0ac2184364af
+- kor-travel-ui-1.6.0.tgz SHA-256 649763da200adb44565d319c1abb2df671ab595a6650f8cecc9ba21354f36151
+- kor-travel-toast-1.6.0.tgz SHA-256 f722a3826b1964d5df079fd16124f59fb6dcf1a7fcac5bee97554640f18b56cd
+
+## 이전 적용 기록
+
+# Common 프런트엔드 — 임시 고정본(릴리스 아님): common main 508f3397(#255 지도 안내까지)에서 npm pack. 버전 문자열은 발행본과 같고 integrity가 다르다. 1.8.0/ui 1.6.0 릴리스 tgz로 바꾼다.
+
+- kor-travel-tokens-1.5.0.tgz SHA-256 62c5956bfaf71dd299f8a5287e06d3493337b16f7fc9028bf3d520ab7b6ee441
+- kor-travel-ui-1.5.0.tgz SHA-256 2387e410ce70ffcb087354b32d13e02b0475573c82730eeedc98f7741d19b1a3
+- kor-travel-toast-1.5.0.tgz SHA-256 ed594fd8cd3493bc315b7c4740867663d0fb8ea17ea40648ec0c100bbdd1b722
+
+## 이전 적용 기록
+
+# Common 프런트엔드 1.5.0 — 임시 고정본(대체됨)
 
 - common main `ba375e7683fc`(#254 SecretStatus.error까지 머지)에서 `npm pack`한 tgz다.
   버전 문자열은 발행된 1.5.0과 같고 내용·integrity가 다르다(npm cache 혼동 주의). common 릴리스가 나오면 릴리스 tgz로 바꾼다.

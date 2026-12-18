@@ -21,3 +21,6 @@
 .station-sharing[open]>:not(summary){margin-top:var(--space-2)}
 
 #summary{display:block;margin:var(--space-2) 0 0}.directions{background:var(--brand);border-color:var(--brand);color:var(--brand-foreground);margin:var(--space-2) 0}.directions:hover{background:var(--brand-hover)}
+/* 공용 지도 상태 판(@kor-travel/ui/map-engine.css)은 --kt-* 토큰을 읽는다. Transport 색조를 따르게 잇는다. */
+:root{--kt-brand:var(--brand);--kt-brand-tint:var(--brand-tint);--kt-focus:var(--focus)}
+#map{position:relative}

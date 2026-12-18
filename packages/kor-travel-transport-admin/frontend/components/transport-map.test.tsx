@@ -18,11 +18,11 @@ vi.mock("vworld-map-web", async () => {
   const React = await import("react");
   const { default: Supercluster } = await import("supercluster");
   return {
-    VWorldMapView: ({ children, onLoad, onMoveEnd, center, zoom, fallback }: { children: React.ReactNode; onLoad: (map: unknown) => void; onMoveEnd: (event: unknown) => void; center: number[]; zoom: number; fallback?: (info: unknown) => React.ReactNode }) => {
+    VWorldMapView: ({ children, onLoad, onMoveEnd, center, zoom, errorFallback }: { children: React.ReactNode; onLoad: (map: unknown) => void; onMoveEnd: (event: unknown) => void; center: number[]; zoom: number; errorFallback?: (state: { code: string }) => React.ReactNode }) => {
       const map = React.useMemo(() => ({ getBounds: () => ({ getWest: () => 124, getSouth: () => 32, getEast: () => 132, getNorth: () => 39 }), getZoom: () => mapState.zoom, getCenter: () => ({ lng: mapState.longitude, lat: mapState.latitude }) }), []);
-      const unavailable = mapState.unavailable && fallback;
+      const unavailable = mapState.unavailable && errorFallback;
       React.useEffect(() => { if (!unavailable) onLoad(map); }, [map, onLoad, unavailable]);
-      if (unavailable) return <>{fallback({ reason: "missing-api-key" })}</>;
+      if (unavailable) return <>{errorFallback({ code: "missing-api-key" })}</>;
       return <div data-testid="fixture-map" data-center={center.join(",")} data-zoom={zoom}>{mapState.useIndex && <canvas className="maplibregl-canvas" tabIndex={0} />}<button onClick={() => onMoveEnd({ target: map })}>지도 이동 모의</button>{children}</div>;
     },
     ClusterLayer: ({ points, radius, maxZoom, renderMarker, renderCluster }: ClusterLayerProps) => {
@@ -46,10 +46,8 @@ vi.mock("vworld-map-web", async () => {
 });
 const basemapHealth = vi.hoisted(() => ({ value: {} as { basemapFailed?: boolean } }));
 vi.mock("./map-overlays", () => ({
-  MAP_LIST_HINT: " · 목록 보기", vworldApiKey: () => undefined, useVWorldBasemapHealth: () => basemapHealth.value, ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, MapUnavailable: ({ onMessage }: { onMessage?: (message: string | null) => void }) => {
-    useEffect(() => { onMessage?.("지도 키 없음 · 목록 보기"); return () => onMessage?.(null); }, [onMessage]);
-    return null;
-  }, OverlapPopup: () => null,
+  MAP_LIST_HINT: " · 목록 보기", vworldApiKey: () => undefined, useVWorldBasemapHealth: () => basemapHealth.value, ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, mapErrorFallback: (listAvailable: boolean) => ({ code }: { code: string }) =>
+    <p role="alert" data-code={code}>{listAvailable ? "지도 키 없음 · 목록 보기" : "지도 키 없음"}</p>, OverlapPopup: () => null,
   MapMarkerButton: ({ ariaLabel, interactionId, onClick, children, className }: { ariaLabel: string; interactionId?: string; onClick: (opener: HTMLElement) => void; children: React.ReactNode; className?: string }) => <button className={className} data-interaction-id={interactionId} aria-label={ariaLabel} onClick={event => onClick(event.currentTarget)}>{children}</button>,
 }));
 vi.mock("./filter-combobox", () => ({ FilterCombobox: ({ options, value, onChange, placeholder }: { options: {value:string;label:string}[]; value:string[]; onChange:(value:string[])=>void; placeholder:string }) => <select aria-label={placeholder} value={value[0] ?? ""} onChange={event=>onChange(event.target.value ? [event.target.value] : [])}><option value="">전체</option>{options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select> }));

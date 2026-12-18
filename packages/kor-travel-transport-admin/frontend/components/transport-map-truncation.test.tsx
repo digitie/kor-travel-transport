@@ -11,7 +11,7 @@ vi.mock("vworld-map-web", () => ({
 }));
 vi.mock("./map-overlays", () => ({
   MAP_LIST_HINT: " · 목록 보기", CameraRequest: () => null, ClusterBubble: () => null, MapMarkerButton: () => null,
-  MapUnavailable: () => null, MarkerBadge: () => null, OverlapPopup: () => null,
+  mapErrorFallback: () => () => null, MarkerBadge: () => null, OverlapPopup: () => null,
   ZoomButtons: () => null, vworldApiKey: () => "",
   useVWorldBasemapHealth: () => ({ basemapFailed: false }),
 }));
