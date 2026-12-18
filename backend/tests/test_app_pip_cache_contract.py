@@ -13,7 +13,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = Path(os.environ.get("TRANSPORT_DOCKERFILE_UNDER_TEST", ROOT / "backend/Dockerfile"))
-CACHE_MOUNT = "--mount=type=cache,id=transport-pip-py312,target=/root/.cache/pip,sharing=locked"
+# cache id에 대상 arch를 넣는다(common 권장안 §7.3). 하위 경로의 SOABI·glibc·GDAL 범위는 그대로 둔다.
+CACHE_MOUNT = "--mount=type=cache,id=transport-pip-py312-${TARGETARCH},target=/root/.cache/pip,sharing=locked"
+# builder는 libgdal-dev의 gdal-config로, runtime은 libgdal36 위의 osgeo 바인딩으로 같은 GDAL 판을 읽는다.
+BUILDER_GDAL = 'GDAL_VERSION="$(gdal-config --version)"'
+RUNTIME_GDAL = 'GDAL_VERSION="$(python -I -c \'from osgeo import gdal; print(gdal.__version__)\')"'
 
 
 def runs(text: str) -> list[str]:
@@ -40,7 +44,6 @@ def validate(text: str) -> None:
     for block in blocks:
         assert block.startswith("RUN " + CACHE_MOUNT + " \\\n")
         assert "--no-cache-dir" not in block
-        assert 'GDAL_VERSION="$(gdal-config --version)"' in block
         assert 'sysconfig.get_config_var("SOABI")' in block
         assert 'os.confstr("CS_GNU_LIBC_VERSION")' in block
         assert "assert abi and libc" in block
@@ -48,6 +51,8 @@ def validate(text: str) -> None:
         expected = 'PIP_CACHE_DIR="/root/.cache/pip/' + '$' + '{WHEEL_CACHE_ABI}-gdal-' + '$' + '{GDAL_VERSION}"'
         assert expected in block
         assert "--no-deps" in block
+    assert BUILDER_GDAL in blocks[0] and RUNTIME_GDAL not in blocks[0]
+    assert RUNTIME_GDAL in blocks[1] and BUILDER_GDAL not in blocks[1]
     assert "--locked --extra dev --no-emit-project --no-hashes" in blocks[0]
     assert "--format requirements.txt --output-file /tmp/backend-requirements.txt" in blocks[0]
     assert "-r /tmp/backend-requirements.txt" in blocks[0]
@@ -66,7 +71,8 @@ class AppPipCacheContract(unittest.TestCase):
             python = bin_dir / "python"
             python.write_text(
                 "#!/usr/bin/python3\nimport json,os,sys\n"
-                "if sys.argv[1:3]==['-I','-c']:\n print(os.environ['TEST_ABI']);sys.exit(0)\n"
+                "if sys.argv[1:3]==['-I','-c']:\n"
+                " print(os.environ['TEST_GDAL'] if 'osgeo' in sys.argv[3] else os.environ['TEST_ABI']);sys.exit(0)\n"
                 "with open(os.environ['TEST_RECORD'],'a') as f: f.write(json.dumps({"
                 "'args':sys.argv[1:],'noCache':os.environ.get('PIP_NO_CACHE_DIR'),"
                 "'cache':os.environ.get('PIP_CACHE_DIR')})+'\\n')\n"
@@ -118,6 +124,8 @@ class AppPipCacheContract(unittest.TestCase):
             ('sysconfig.get_config_var("SOABI")', '"fixed-abi"'),
             ('os.confstr("CS_GNU_LIBC_VERSION")', '"fixed-libc"'),
             ('GDAL_VERSION="$(gdal-config --version)"', 'GDAL_VERSION="3.13.3"'),
+            ("from osgeo import gdal; print(gdal.__version__)", "print(1)"),
+            ("id=transport-pip-py312-${TARGETARCH}", "id=transport-pip-py312"),
             ("env -u PIP_NO_CACHE_DIR", "env"),
             ("--locked --extra dev", "--extra dev"),
             ("--no-deps -r", "-r"),
@@ -131,10 +139,10 @@ class AppPipCacheContract(unittest.TestCase):
 
 
     def test_non_app_run_instructions_remain_exact(self):
-        # 앞의 무비밀 UI 빌더는 별개 stage다. 기존 Python runtime RUN의 지문은 그대로 고정한다.
+        # 앞의 무비밀 UI 빌더는 별개 stage다. Python builder·runtime RUN의 지문을 고정한다(T-510에서 다단계로 다시 잡았다).
         runtime = DOCKERFILE.read_text().split("FROM ghcr.io/astral-sh/uv:", 1)[1]
         others = [block for block in runs(runtime) if block not in app_runs(runtime)]
-        self.assertEqual(hashlib.sha256("\n---\n".join(others).encode()).hexdigest(), "225e8a474a6f14b224291423d379c2a02c69ee60ba0fc3c102c803e3f435dc79")
+        self.assertEqual(hashlib.sha256("\n---\n".join(others).encode()).hexdigest(), "98a98b5965e8ff59a8701087ba0f2069234d38bd2b85dfff7a73a0fd0d3c2e29")
 
     def test_existing_final_interpreter_order_contract(self):
         filename = ROOT / "backend/tests/test_health_cpu_contract.py"

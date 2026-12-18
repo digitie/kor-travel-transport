@@ -56,7 +56,14 @@ def test_ui_runner_images_install_curl_for_the_probe(dockerfile: str) -> None:
     # Common Node guard는 정적 sh 스크립트를 받는다. 스크립트는 curl 설치만 한다(npm 우회로 쓰지 않는다).
     script = (ROOT / "deploy/healthcheck-curl/install.sh").read_text()
     commands = [line for line in script.splitlines() if line and not line.startswith("#")]
-    assert commands == ["set -eu", "apk add --no-cache curl", "curl --version >/dev/null"]
+    # runner는 node:26.13.1-trixie-slim(Debian)이다(T-510). 목록은 같은 단계에서 지운다.
+    assert commands == [
+        "set -eu",
+        "apt-get update",
+        "apt-get install --no-install-recommends -y curl",
+        "rm -rf /var/lib/apt/lists/*",
+        "curl --version >/dev/null",
+    ]
 
 
 @pytest.mark.parametrize(("filename", "role", "url", "interval", "retries"), _ROLES)
