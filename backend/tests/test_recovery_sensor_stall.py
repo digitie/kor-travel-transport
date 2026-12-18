@@ -272,6 +272,7 @@ def budget_sensor(monkeypatch):
     monkeypatch.setattr(recovery, "STEP_RESERVE_SECONDS", 0.8)
     monkeypatch.setattr(recovery, "CLEANUP_RESERVE_SECONDS", 1.0)
     monkeypatch.setattr(dagster_definitions, "_settings", lambda: SimpleNamespace(database_url="x"))
+    monkeypatch.setattr(dagster_definitions, "_base_settings", lambda: SimpleNamespace(database_url="x"))
     monkeypatch.setattr(dagster_definitions, "_RECOVERY_POSITION", ScanPosition())
 
     def run(db: _SlowDb, *, budget: float = 3, clock: VirtualClock | None = None):
@@ -374,6 +375,7 @@ def sensor_env(monkeypatch, test_settings):
     monkeypatch.setattr(dagster_definitions, "time", SimpleNamespace(time=lambda: clock.now))
     monkeypatch.setattr(dagster_definitions, "format_stall_alert", recording_format)
     monkeypatch.setattr(dagster_definitions, "_settings", lambda: test_settings)
+    monkeypatch.setattr(dagster_definitions, "_base_settings", lambda: test_settings)
     monkeypatch.setattr(dagster_definitions, "_RECOVERY_POSITION", ScanPosition())
     # 유가 신선도 경보의 마지막 단계 기억(프로세스 전역)을 테스트마다 비운다.
     monkeypatch.setattr(dagster_definitions, "_FUEL_FRESHNESS_ALERTS", recovery.FuelFreshnessAlerts())
@@ -626,6 +628,7 @@ async def test_five_minute_triggers_match_what_ops_and_services_store(monkeypatc
             return {"status": "success", "collection_run_id": 1}
 
         monkeypatch.setattr(dagster_definitions, "_settings", lambda: test_settings)
+        monkeypatch.setattr(dagster_definitions, "_base_settings", lambda: test_settings)
         monkeypatch.setattr(dagster_definitions, "_run_with_session", fake_run_with_session)
 
         def run_jobs():

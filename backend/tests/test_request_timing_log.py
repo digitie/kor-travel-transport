@@ -33,7 +33,7 @@ async def _call(middleware, scope):
 
 
 def _fields(caplog):
-    lines = [record.getMessage() for record in caplog.records if record.name == read_timing.__name__]
+    lines = [record.getMessage() for record in caplog.records if record.name == read_timing.LOGGER_NAME]
     assert len(lines) == 1, lines
     kind, _, rest = lines[0].partition(" ")
     return kind, dict(item.split("=", 1) for item in rest.split(" "))
@@ -43,9 +43,9 @@ async def test_fast_request_below_default_threshold_is_not_logged(caplog):
     async def endpoint(scope, receive, send):
         await Response("ok")(scope, receive, send)
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/transport/features/places"})
-    assert not [record for record in caplog.records if record.name == read_timing.__name__]
+    assert not [record for record in caplog.records if record.name == read_timing.LOGGER_NAME]
 
 
 async def test_threshold_is_configurable_and_line_carries_build_counts_and_start(caplog):
@@ -56,7 +56,7 @@ async def test_threshold_is_configurable_and_line_carries_build_counts_and_start
         read_timing.observe_fingerprint()
         await Response("ok", status_code=203)(scope, receive, send)
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint, slow_threshold_ms=0),
                     {"path": "/v1/transport/features/places"})
     kind, fields = _fields(caplog)
@@ -77,7 +77,7 @@ async def test_export_requests_are_always_logged_without_query_or_ids(caplog):
         scope["route"] = _route("/v1/service/exports/fuel-stations/{station_key}/price-history")
         await Response("not modified", status_code=304)(scope, receive, send)
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint), {
             "path": "/v1/service/exports/fuel-stations/opinet:SECRET-ID/price-history",
             "query_string": b"cursor=SECRET-CURSOR&limit=500",
@@ -94,12 +94,13 @@ async def test_status_distinguishes_unstarted_response_from_unhandled_error(capl
     async def endpoint(scope, receive, send):
         raise error()
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__), pytest.raises(error):
-        await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/service/exports/airports"})
+    middleware = read_timing.ReadTimingMiddleware(endpoint)
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME), pytest.raises(error):
+        await _call(middleware, {"path": "/v1/service/exports/airports"})
     fields = _fields(caplog)[1]
     assert fields["status"] == status
     assert fields["error"] == error.__name__
-    assert read_timing._current.get() is None and read_timing._inflight == 0
+    assert read_timing._current.get() is None and middleware._inflight == 0
 
 
 async def test_error_after_response_start_is_not_logged_as_plain_success(caplog):
@@ -108,7 +109,7 @@ async def test_error_after_response_start_is_not_logged_as_plain_success(caplog)
         await send({"type": "http.response.body", "body": b"{", "more_body": True})
         raise RuntimeError("SECRET-DSN")
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__), pytest.raises(RuntimeError):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME), pytest.raises(RuntimeError):
         await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/service/exports/fuel-stations"})
     fields = _fields(caplog)[1]
     assert fields["status"] == "200" and fields["error"] == "RuntimeError"
@@ -120,7 +121,7 @@ async def test_successful_request_logs_error_none(caplog):
     async def endpoint(scope, receive, send):
         await Response("ok")(scope, receive, send)
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/service/exports/airports"})
     assert _fields(caplog)[1]["error"] == "none"
 
@@ -138,20 +139,21 @@ async def test_route_label_is_never_empty(caplog, route, label):
             scope["route"] = route
         await Response("nf", status_code=404)(scope, receive, send)
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint, slow_threshold_ms=0), {"path": "/random/SECRET-ID"})
     assert _fields(caplog)[1]["route"] == label
     assert "SECRET" not in caplog.text
 
 
-async def test_server_timing_keeps_existing_fields_first_and_adds_pool_and_loop_cpu():
+async def test_server_timing_puts_app_counters_after_common_fields():
     async def endpoint(scope, receive, send):
         await Response("ok")(scope, receive, send)
 
     messages = await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/health"})
     timing = dict(messages[0]["headers"])[b"server-timing"].decode()
     names = [entry.split(";", 1)[0].strip() for entry in timing.split(",")]
-    assert names == ["app", "sql", "sql_count", "cpu", "page_builds", "fingerprint_calculations", "pool", "loop_cpu"]
+    # 공용 ServerTimingMiddleware 순서: 공통 필드 뒤에 등록한 앱 계수(0이어도 싣는다).
+    assert names == ["app", "sql", "sql_count", "cpu", "pool", "loop_cpu", "page_builds", "fingerprint_calculations"]
 
 
 async def test_loop_cpu_excludes_worker_thread_cpu_but_process_cpu_includes_it(caplog):
@@ -164,7 +166,7 @@ async def test_loop_cpu_excludes_worker_thread_cpu_but_process_cpu_includes_it(c
         await asyncio.to_thread(burn)
         await Response("ok")(scope, receive, send)
 
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint, slow_threshold_ms=0), {"path": "/health"})
     fields = _fields(caplog)[1]
     assert float(fields["cpu_ms"]) >= 200
@@ -205,7 +207,7 @@ def test_app_request_records_pool_checkout_in_log_and_header(test_settings, capl
     from fastapi.testclient import TestClient
 
     settings = test_settings.model_copy(update={"slow_request_threshold_ms": 0})
-    with TestClient(create_app(settings)) as client, caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with TestClient(create_app(settings)) as client, caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         caplog.clear()
         response = client.get("/health")
     assert response.status_code == 200
@@ -245,19 +247,19 @@ async def test_export_uses_its_own_slow_threshold(caplog, monkeypatch):
         await Response("ok")(scope, receive, send)
 
     clock = iter([0.0, 2.0, 2.0, 2.0])  # 시작 0초, 끝 2초(화면 기준 1초는 넘고 export 기준 5초는 못 넘는다)
-    monkeypatch.setattr(read_timing, "perf_counter", lambda: next(clock, 2.0))
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    monkeypatch.setattr(read_timing._timing, "perf_counter", lambda: next(clock, 2.0))
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/service/exports/fuel-stations"})
     assert _fields(caplog)[0] == "export_request"
 
     caplog.clear()
     clock = iter([0.0, 2.0, 2.0, 2.0])
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/transport/features/places"})
     assert _fields(caplog)[0] == "slow_request"
 
     caplog.clear()
     clock = iter([0.0, 6.0, 6.0, 6.0])
-    with caplog.at_level(logging.INFO, logger=read_timing.__name__):
+    with caplog.at_level(logging.INFO, logger=read_timing.LOGGER_NAME):
         await _call(read_timing.ReadTimingMiddleware(endpoint), {"path": "/v1/service/exports/fuel-stations"})
     assert _fields(caplog)[0] == "slow_request"

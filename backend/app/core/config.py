@@ -5,6 +5,7 @@ from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
+from kortravelcommon.secrets import SecretCipher, SecretKeyInvalid, credential_key_env_name
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -60,6 +61,10 @@ class Settings(BaseSettings):
     #: 관리 화면 로그인 기록(`admin_auth_events`) 보존 일수. 기록할 때 이보다 오래된 행을 지운다.
     #: 기본 365일(Weather와 같다 — 소유자 최종 결정 대기, 2026-12-18).
     admin_auth_event_retention_days: int = Field(default=365, ge=1, le=3650)
+    #: 관리자 설정 provider 키의 저장 시 암호화 key(env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY` =
+    #: `kortravelcommon.secrets.credential_key_env_name("TRANSPORT_")`). 쉼표로 구분한 Fernet key 목록, 첫 key로 암호화한다.
+    #: 없으면 키 저장(PATCH)은 503 `SECRET_KEY_MISSING`이고 실효 키는 env다. API·Dagster 둘 다 같은 값이 필요하다.
+    transport_credential_encryption_key: SecretStr | None = None
     # kor-travel-map 등 내부 서비스가 `/v1/service/exports/*`를 읽는 토큰(ADR-013). 32자 미만이면
     # 경로 전체가 404다. 허용 Host는 loopback 이름만 — 외부 reverse proxy(pr-api)를 거친 요청은
     # 토큰이 맞아도 닫힌다.
@@ -218,6 +223,20 @@ class Settings(BaseSettings):
     ops_dagster_location: str = "kor-travel-transport"
     #: 관리자 설정의 provider 키 덮어쓰기 상태(env 원래 값·마지막 확인 시각). `app.services.runtime_settings`만 쓴다.
     _provider_key_state: Any = PrivateAttr(default=None)
+
+    @field_validator("transport_credential_encryption_key")
+    @classmethod
+    def validate_credential_key(cls, value: SecretStr | None) -> SecretStr | None:
+        """틀린 key 목록은 기동에서 막는다(common AC-16 — "key 없음"으로 넘기지 않는다). 빈 값은 key 없음이다."""
+        raw = value.get_secret_value().strip() if value else ""
+        if not raw:
+            return None
+        try:
+            SecretCipher.from_value(raw, required=True, env_name=credential_key_env_name("TRANSPORT_"))
+        except SecretKeyInvalid as exc:
+            # 메시지에는 env 이름과 항목 순번만 있다(hide_input_in_errors로 입력값도 싣지 않는다).
+            raise ValueError(str(exc)) from None
+        return SecretStr(raw)
 
     @field_validator("openai_api_key")
     @classmethod

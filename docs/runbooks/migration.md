@@ -152,3 +152,11 @@ latest observed, latest collected, last run ID, 실제 elapsed seconds를 남긴
 ## rollback
 
 당시 rollback은 n150 컨테이너 중지와 pre-restore backup 또는 `pg_restore`를 사용했다. 현재 Odroid rollback은 현재 배포 런북·ADR-014의 소유 서비스와 보존 증거를 따른다.
+
+### schema downgrade 주의(0070·0071)
+
+- `0071_provider_key_ciphertext` downgrade는 `runtime_settings`의 저장 행을 **지운다**. 옛 코드(0070)는 그 값을 평문 키로 읽어
+  Fernet 암호문을 원천 API에 보내므로 남기지 않는다. 되돌린 뒤에는 env 키가 실효 값이고, 다시 올린 뒤 관리 화면에서 키를 다시 입력한다.
+- `0070_ops_console_store_parity` downgrade는 공용 `store_patch_downgrade_sql`을 쓴다. 운영자가 확정한 운영 원장 행
+  (`resolved_by = 'operator'`인 행 — 재조회로 닫힌 행은 해당하지 않는다)이 있으면 SQLSTATE 55000으로 **거절**한다(감사 기록 보호). 그때는 downgrade 대신
+  pre-restore backup 복구 경로를 쓴다.

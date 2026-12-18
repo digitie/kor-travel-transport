@@ -69,7 +69,8 @@ vi.mock("maplibre-gl", () => {
 
 import { VWorldMapView } from "vworld-map-web";
 import { MapOverlapPicker } from "@kor-travel/ui/map-presentation";
-import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, MapUnavailable, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
+import { mapErrorFallback } from "@/lib/map-error-fallback";
+import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -83,8 +84,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); document.body.replaceChildren(); });
 
 function render(children?: React.ReactNode, apiKey = "test-key") {
-  act(() => root.render(<VWorldMapView apiKey={apiKey} center={[127.8, 36.2]} zoom={7} navigation={false} geolocate={false} scale={false}
-    fallback={(info) => <MapUnavailable info={info} />}>{children}</VWorldMapView>));
+  act(() => root.render(<VWorldMapView apiKey={apiKey} center={[127.8, 36.2]} zoom={7} navigation={false} geolocate={false} scale={false}>{children}</VWorldMapView>));
 }
 function emit(type: string, event?: unknown) {
   act(() => { for (const handler of state.instances[0].handlers.get(type) ?? []) handler(event); });
@@ -134,39 +134,45 @@ describe("내 위치 점", () => {
   });
 });
 
-describe("지도 초기화 실패", () => {
-  it.each([{ name: "키 없음", throwOnCreate: false, apiKey: "" }, { name: "WebGL 생성 실패", throwOnCreate: true, apiKey: "test-key" }])("$name 안내를 외부에 전달하고 fallback 언마운트 때 해제하며 재렌더로 반복하지 않는다", ({ throwOnCreate, apiKey }) => {
-    state.throwOnCreate = throwOnCreate;
+describe("지도 초기화 실패(공용 MapStatusOverlay, vworld-map-web 1.1.0 errorFallback)", () => {
+  const show = (apiKey: string, listAvailable = true) => act(() => root.render(<VWorldMapView apiKey={apiKey} center={[127.8, 36.2]} zoom={7}
+    navigation={false} geolocate={false} scale={false} errorFallback={mapErrorFallback(listAvailable)} />));
+  const overlay = () => host.querySelector<HTMLElement>('[data-slot="map-status-overlay"]');
+  it.each(["", "  ", "CHANGE_ME", "replace-with-vworld-browser-key", undefined])("키가 %j이면 지도를 만들지 않고 공용 판으로 목록 보기를 안내한다", (key) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const onMessage = vi.fn();
-    const show = () => act(() => root.render(<VWorldMapView apiKey={apiKey} center={[127.8, 36.2]} zoom={7} navigation={false} geolocate={false} scale={false}
-      fallback={(info) => <MapUnavailable info={info} onMessage={onMessage} />} />));
     try {
-      show();
-      expect(onMessage).toHaveBeenCalledTimes(1);
-      expect(onMessage).toHaveBeenLastCalledWith(expect.stringContaining("목록 보기"));
-      expect(host.textContent).not.toContain("목록 보기");
-      show();
-      expect(onMessage).toHaveBeenCalledTimes(1);
-      act(() => root.render(<p>다른 화면</p>));
-      expect(onMessage).toHaveBeenLastCalledWith(null);
+      show(vworldApiKey(key) ?? "");
+      expect(state.instances).toHaveLength(0);
+      expect(overlay()?.dataset.code).toBe("missing-api-key");
+      expect(overlay()?.dataset.state).toBe("error");
+      expect(host.textContent).toContain("지도 키가 설정되지 않았습니다");
+      expect(host.textContent).toContain("목록 보기에서 장소를 확인할 수 있습니다.");
+      expect(warn).toHaveBeenCalledWith("[TransportMap] 지도를 표시할 수 없습니다", "missing-api-key");
     } finally { warn.mockRestore(); }
   });
-  it("WebGL이 없어 생성자가 던지면 페이지를 깨지 않고 대체 안내를 보이며 키를 가려 남긴다", () => {
+  it("목록 보기가 없는 화면은 목록 보기를 안내하지 않는다", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      show("");
+      act(() => root.render(<p>다른 화면</p>));
+      show("", false);
+      expect(overlay()?.dataset.code).toBe("missing-api-key");
+      expect(host.textContent).not.toContain("목록 보기");
+    } finally { warn.mockRestore(); }
+  });
+  it("지도를 만들 수 없으면 페이지를 깨지 않고 실패 판을 보이며 원본 오류(키 포함 URL)는 남기지 않는다", () => {
     state.throwOnCreate = true;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(() => render()).not.toThrow();
-    expect(host.textContent).toContain("지도 표시 불가");
-    expect(host.querySelector("[data-testid=vworld-map-container]")).toBeNull();
-    const logged = JSON.stringify(warn.mock.calls);
-    expect(logged).not.toContain("SECRET-KEY");
-    expect(logged).toContain("/req/wmts/1.0.0/***/Base");
-    warn.mockRestore();
-  });
-  it.each(["", "  ", "CHANGE_ME", "replace-with-vworld-browser-key", undefined])("키가 %j이면 지도를 만들지 않고 목록 보기로 안내한다", (key) => {
-    render(undefined, vworldApiKey(key));
-    expect(state.instances).toHaveLength(0);
-    expect(host.textContent).toContain("지도 키 없음");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() => show("test-key")).not.toThrow();
+      expect(overlay()?.dataset.state).toBe("error");
+      expect(overlay()?.getAttribute("role") ?? overlay()?.querySelector('[role="alert"]')).toBeTruthy();
+      expect(host.querySelector("[data-testid=vworld-map-container]")).toBeNull();
+      const logged = JSON.stringify([...warn.mock.calls, ...error.mock.calls]);
+      expect(logged).not.toContain("SECRET-KEY");
+      expect(host.innerHTML).not.toContain("SECRET-KEY");
+    } finally { warn.mockRestore(); error.mockRestore(); }
   });
 });
 

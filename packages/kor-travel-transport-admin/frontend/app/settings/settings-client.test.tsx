@@ -84,6 +84,37 @@ test("권한 조회가 403이면 역할 설정 안내와 다시 시도를 보인
   expect([...container.querySelectorAll('[role="alert"]')].some(alert => alert.textContent?.includes("다시 시도"))).toBe(true);
 });
 
+test.each([
+  ["역할 필드 없음", { actor: "admin" }],
+  ["역할이 배열이 아님", { actor: "admin", roles: "admin" }],
+  ["모르는 역할뿐", { actor: "admin", roles: [{ key: "superuser", label: "최고" }] }],
+  ["key가 문자열이 아닌 항목", { actor: "admin", roles: [{ key: "admin", label: "관리자" }, { key: 1, label: "?" }] }],
+])("identity 형식 오류(%s)면 관리자로 보지 않는다 — 키 입력이 없다(common AC-17)", async (_name, body) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/admin/me")) return Response.json(body);
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    return Response.json({ writable: true, provider_keys: keys });
+  }));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const container = await mount();
+  await waitFor(() => expect(container.textContent).toContain("관리자만 변경할 수 있습니다."));
+  expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
+  warn.mockRestore();
+});
+
+test("2xx인데 JSON이 아닌 identity 응답도 관리자로 보지 않는다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/admin/me")) return new Response("<html>", { status: 200 });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    return Response.json({ writable: true, provider_keys: keys });
+  }));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const container = await mount();
+  await waitFor(() => expect(container.textContent).toContain("관리자만 변경할 수 있습니다."));
+  expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
+  warn.mockRestore();
+});
+
 test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 지우지 않는다", async () => {
   const urls: string[] = [];
   const row = (id: string, at: string) => ({ id, at, type: "login", outcome: "success", username: "admin", reason: null, client: null });
@@ -103,12 +134,25 @@ test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 �
   expect([...container.querySelectorAll("button")].some(button => button.textContent === "이전 기록 더 보기")).toBe(false);
 });
 
-test("저장이 꺼져 있으면(공용 암호화 전) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
+test("저장이 꺼져 있으면(암호화 key 없음) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
   stubApi(["viewer", "operator", "admin"], false);
   const container = await mount();
-  await waitFor(() => expect(container.textContent).toContain("제공기관 키 변경은 암호화 업데이트 뒤에 열립니다."));
+  await waitFor(() => expect(container.textContent).toContain("암호화 key(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아"));
   const forms = [...container.querySelectorAll('[data-slot="secret-settings-form"]')];
   expect(forms).toHaveLength(1);
   expect(forms[0].getAttribute("data-readonly")).toBe("true");
   expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
+});
+
+test("저장값을 읽지 못한 키는 공용 상태(읽을 수 없음·사유)로 보인다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: [{ key: "viewer", label: "조회자" }] });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    return Response.json({ writable: false, provider_keys: keys.map(item => item.key === "kex_ex_api_key"
+      ? { ...item, source: "db", status: { configured: true, hint: "5678", error: "SECRET_KEY_MISSING" } } : item) });
+  }));
+  const container = await mount();
+  await waitFor(() => expect(container.querySelector('[data-slot="secret-field"][data-state="error"]')).not.toBeNull());
+  expect(container.textContent).toContain("읽을 수 없음");
+  expect(container.textContent).toContain("KEX_EX_API_KEY · 관리 화면에서 저장한 값");
 });

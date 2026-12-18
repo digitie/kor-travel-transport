@@ -9,8 +9,18 @@
   없이 새 값을 본다. env 원래 값은 처음 적용할 때 따로 보관해 DB 값이 지워지면 되돌린다.
 - API는 기동 때와 `REFRESH_TTL_SECONDS`마다(그리고 설정 PATCH 직후 즉시) 다시 읽는다. Dagster op은 `refresh_sync`로
   op 시작 때 읽는다(같은 프로세스 안에서는 `REFRESH_TTL_SECONDS` 동안 다시 읽지 않는다).
-- 읽기에 실패하면(표 없음·DB 일시 불가) 마지막으로 적용한 값을 그대로 둔다. 처음부터 실패하면 env 값이다.
+- 읽기에 실패하면(표 없음·DB 일시 불가) 마지막으로 적용한 값을 그대로 둔다. 한 번도 읽지 못했으면 env로 넘어가지 않는다
+  (AC-16 — 저장한 키가 있을 수 있으므로 env가 몰래 대신하지 않는다): API는 provider 키를 모두 비운 채 다음 확인을
+  기다리고(`fail_closed`), Dagster op은 `ProviderKeysUnavailable`로 실패한다(다음 실행에서 다시 읽는다). 읽을 수 없어 빈 키는
+  표본(fixture) client로도 대신하지 않는다(`sample_clients_allowed`).
 - 응답·감사에는 비밀 원문을 내지 않는다: 상태는 `configured` + 짧은 `hint`(끝 4자, 12자 미만이면 null), 감사는 `[REDACTED]`(common 1.7.0 규칙).
+- DB에는 암호문만 둔다(`runtime_settings.ciphertext`, 공용 `kortravelcommon.secrets.SecretCipher` — common AC-16).
+  key는 env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`(`credential_key_env_name("TRANSPORT_")`, `Settings`가 `.env`로도 받으므로
+  `SecretCipher.from_value`)다. key가 없으면 쓰기는 503 `SECRET_KEY_MISSING`이고 상태 조회는 저장 때 남긴 힌트로 답한다.
+  틀린 key 목록은 `Settings` 검증에서 기동을 막는다.
+- 저장값을 읽지 못하면(key 없음·다른 key) 그 키는 env로 넘어가지 않고 비운다(AC-16 — 관리 화면 값을 env가 몰래 대신하지
+  않는다). 상태 응답은 공용 `SecretStatus.unreadable`(`error` = `SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`)로 알린다
+  (값·암호문은 싣지 않는다).
 """
 
 from __future__ import annotations
@@ -25,7 +35,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from kortravelcommon.settings import REDACTED, redact_secrets, secret_hint  # noqa: F401 — REDACTED는 시험 기준값
+from kortravelcommon.secrets import (
+    SECRET_DECRYPT_FAILED,
+    SECRET_KEY_MISSING,
+    SecretCipher,
+    SecretDecryptError,
+    SecretKeyMissing,
+    credential_key_env_name,
+)
+from kortravelcommon.settings import REDACTED, SecretStatus, redact_secrets, secret_hint  # noqa: F401 — 시험 기준값
 from pydantic import SecretStr
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -68,19 +86,36 @@ REFRESH_TTL_SECONDS = 30.0
 SYNC_REFRESH_TIMEOUT_SECONDS = 5
 
 Source = Literal["db", "env", "none"]
+#: 관리 설정 env 접두 — 세션 역할(`TRANSPORT_ADMIN_SESSION_ROLES` = `roles_env_name("TRANSPORT_")`)과 같다.
+ENV_PREFIX = "TRANSPORT_"
+#: provider 키 암호화 key env(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`). 값은 쉼표로 구분한 Fernet key 목록(첫 key로 암호화).
+CREDENTIAL_KEY_ENV = credential_key_env_name(ENV_PREFIX)
+
+
+class ProviderKeysUnavailable(RuntimeError):
+    """provider 키 설정(DB)을 한 번도 읽지 못했다. env 키로 대신하지 않는다(AC-16). 원인 원문은 싣지 않는다."""
 
 
 @dataclass(slots=True)
 class _State:
-    env: dict[str, str | None]
+    # 평문 키를 담는 필드는 repr에서 뺀다(오류 보고기가 지역 변수를 찍어도 값이 나가지 않게).
+    env: dict[str, str | None] = field(repr=False)
     checked_at: float | None = None
-    overrides: dict[str, str] = field(default_factory=dict)
+    overrides: dict[str, str] = field(default_factory=dict, repr=False)
     #: 이 프로세스에서 한 번이라도 적용한 값(교체된 옛 키를 쥔 client가 남아 있어도 계속 가린다).
-    seen: set[str] = field(default_factory=set)
+    seen: set[str] = field(default_factory=set, repr=False)
+    #: DB 값을 한 번이라도 읽어 적용했는가. False면 env로 대신하지 않는다.
+    loaded: bool = False
+    #: `fail_closed`가 키를 비웠다(아직 한 번도 못 읽음).
+    blanked: bool = False
     #: 같은 event loop의 주기 확인과 PATCH 직후 확인이 겹쳐 옛 스냅숏이 새 값을 덮지 않게 순서를 세운다. lock은 loop마다
     #: 따로 둔다 — Dagster 동기 경로는 호출마다 `asyncio.run`으로 새 loop를 만든다(다른 loop에 묶인 lock 오류 방지).
     locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = field(
         default_factory=weakref.WeakKeyDictionary)
+    #: 저장 key(`Settings.transport_credential_encryption_key`)로 만든 공용 cipher. None이면 쓰기 503·DB 값 무시.
+    cipher: SecretCipher | None = None
+    #: 마지막 확인에서 저장값을 읽지 못한 키와 사유. 이 키는 env로 넘어가지 않고 비어 있다.
+    unreadable: dict[str, str] = field(default_factory=dict)
 
 
 def _plain(value: Any) -> str | None:
@@ -93,9 +128,21 @@ def _state(settings: Settings) -> _State:
     state = settings._provider_key_state
     if state is None:
         # 처음 적용하기 전의 필드 값이 env(·생성자 인자) 값이다.
-        state = _State(env={key.name: _plain(getattr(settings, key.name)) for key in PROVIDER_KEYS})
+        state = _State(env={key.name: _plain(getattr(settings, key.name)) for key in PROVIDER_KEYS},
+                       cipher=_cipher_from_settings(settings))
         settings._provider_key_state = state
     return state
+
+
+def _cipher_from_settings(settings: Settings) -> SecretCipher | None:
+    """key 해석은 공용 `SecretCipher.from_value`가 한다. 틀린 목록은 `Settings` 검증에서 이미 막혔다(여기서도 예외)."""
+    return SecretCipher.from_value(_plain(settings.transport_credential_encryption_key), required=False,
+                                   env_name=CREDENTIAL_KEY_ENV)
+
+
+def cipher(settings: Settings) -> SecretCipher | None:
+    """provider 키 저장용 cipher. None이면 key 없음·틀림이다(쓰기 503 `SECRET_KEY_MISSING`)."""
+    return _state(settings).cipher if isinstance(settings, Settings) else None
 
 
 def env_value(settings: Settings, name: str) -> str | None:
@@ -112,14 +159,20 @@ def secret_values(settings: Settings) -> tuple[str, ...]:
     return tuple(sorted(values))
 
 
-def apply_overrides(settings: Settings, overrides: Mapping[str, str]) -> set[str]:
-    """DB 값(없으면 env 값)을 `settings`의 provider 키 필드에 제자리 적용하고 실효 값이 바뀐 키 이름을 돌려준다."""
+def apply_overrides(
+    settings: Settings, overrides: Mapping[str, str], unreadable: Mapping[str, str] | None = None,
+) -> set[str]:
+    """DB 값(없으면 env 값)을 `settings`의 provider 키 필드에 제자리 적용하고 실효 값이 바뀐 키 이름을 돌려준다.
+
+    `unreadable`(저장값을 읽지 못한 키 → 사유)의 키는 env로 넘어가지 않고 비운다(AC-16).
+    """
     state = _state(settings)
     state.overrides = {name: value for name, value in overrides.items() if name in PROVIDER_KEY_NAMES and value}
+    state.unreadable = {name: code for name, code in (unreadable or {}).items() if name in PROVIDER_KEY_NAMES}
     state.seen.update(state.overrides.values())
     changed: set[str] = set()
     for key in PROVIDER_KEYS:
-        value = state.overrides.get(key.name) or state.env[key.name]
+        value = None if key.name in state.unreadable else (state.overrides.get(key.name) or state.env[key.name])
         if _plain(getattr(settings, key.name)) == value:
             continue
         setattr(settings, key.name, SecretStr(value) if key.name == "openai_api_key" and value else value)
@@ -127,12 +180,33 @@ def apply_overrides(settings: Settings, overrides: Mapping[str, str]) -> set[str
     return changed
 
 
-async def load_overrides(session: AsyncSession) -> dict[str, str]:
+async def load_overrides(
+    session: AsyncSession, secret_cipher: SecretCipher | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """DB 암호문을 복호화한 provider 키와, 읽지 못한 키 → 사유(`SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`)."""
     rows = await session.execute(
-        select(RuntimeSetting.key, RuntimeSetting.value).where(RuntimeSetting.key.in_(sorted(PROVIDER_KEY_NAMES)))
+        select(RuntimeSetting.key, RuntimeSetting.ciphertext).where(RuntimeSetting.key.in_(sorted(PROVIDER_KEY_NAMES)))
     )
-    # 형식이 깨진 값(직접 SQL 등)은 쓰지 않고 env로 둔다.
-    return {key: value for key, value in rows if value and SECRET_VALUE.fullmatch(value)}
+    overrides: dict[str, str] = {}
+    unreadable: dict[str, str] = {}
+    for key, token in rows:
+        if secret_cipher is None:
+            unreadable[key] = SECRET_KEY_MISSING
+            continue
+        try:
+            value = secret_cipher.decrypt(token)
+        except SecretDecryptError:
+            unreadable[key] = SECRET_DECRYPT_FAILED
+            continue
+        if SECRET_VALUE.fullmatch(value):
+            overrides[key] = value
+        else:
+            unreadable[key] = SECRET_DECRYPT_FAILED
+    if unreadable:
+        # 이름과 사유만 남긴다(암호문·평문은 로그에 싣지 않는다).
+        logger.warning("provider_key_unreadable %s",
+                       " ".join(f"{key}={code}" for key, code in sorted(unreadable.items())))
+    return overrides, unreadable
 
 
 async def refresh(
@@ -149,9 +223,52 @@ async def refresh(
         lock = state.locks[loop] = asyncio.Lock()
     async with lock:
         async with session_factory() as session:
-            overrides = await load_overrides(session)
+            overrides, unreadable = await load_overrides(session, state.cipher)
         state.checked_at = time.monotonic()
-        return apply_overrides(settings, overrides)
+        changed = apply_overrides(settings, overrides, unreadable)
+        state.loaded = True
+        state.blanked = False
+        return changed
+
+
+def loaded(settings: Settings) -> bool:
+    """DB 값을 한 번이라도 읽어 적용했는가(`Settings`가 아닌 대역은 True)."""
+    return _state(settings).loaded if isinstance(settings, Settings) else True
+
+
+def fail_closed(settings: Settings) -> None:
+    """아직 DB 값을 읽지 못했으면 provider 키 필드를 모두 비운다(env로 대신하지 않는다, AC-16).
+
+    다음 확인이 성공하면 `apply_overrides`가 실효 값(DB, 없으면 env)으로 다시 채운다. 이미 읽은 적이 있으면 마지막 값을 둔다.
+    """
+    if not isinstance(settings, Settings):
+        return
+    state = _state(settings)
+    if state.loaded:
+        return
+    state.blanked = True
+    for key in PROVIDER_KEYS:
+        if getattr(settings, key.name) is not None:
+            setattr(settings, key.name, None)
+
+
+def withheld(settings: Settings) -> bool:
+    """비어 있는 provider 키가 '설정 없음'이 아니라 '읽을 수 없음'인가(아직 못 읽어 비움, 저장값 복호화 불가).
+
+    이때는 표본(fixture) client로도 대신하지 않는다 — 가짜 자료가 실자료 자리에 들어가지 않게(AC-16의 "몰래 바꾸지 않는다").
+    어느 키 하나라도 읽을 수 없으면 True다(예: OpenAI 키만 읽을 수 없어도 공공데이터 표본을 막는다) — 일부러 안전한 쪽이다.
+    """
+    if not isinstance(settings, Settings):
+        return False
+    state = settings._provider_key_state
+    if state is None:
+        return False
+    return (state.blanked and not state.loaded) or bool(state.unreadable)
+
+
+def sample_clients_allowed(settings: Settings) -> bool:
+    """키가 없을 때 표본 client를 써도 되는가(`use_sample_client_when_no_key` + 키를 읽을 수 없는 상태가 아님)."""
+    return bool(settings.use_sample_client_when_no_key) and not withheld(settings)
 
 
 async def _refresh_from_database(settings: Settings) -> set[str]:
@@ -172,6 +289,9 @@ def refresh_sync(
 ) -> Settings:
     """Dagster op·sensor(동기 문맥)용. TTL 안이거나 이미 event loop 안이면 마지막 값 그대로 돌려준다.
 
+    한 번도 읽지 못했는데 읽기가 실패했거나 읽을 수 없는 문맥(실행 중인 loop)이면 `ProviderKeysUnavailable`이다 — env 키로
+    수집하지 않는다(AC-16). 그 op은 실패하고 다음 실행(또는 Dagster 재실행)에서 다시 읽는다. 한 번 읽은 뒤의 실패는 마지막 값을 유지한다.
+
     기본 loader는 PostgreSQL에서만 읽는다(운영 경로). SQLite 등 다른 URL은 env 값 그대로다. `Settings`가 아닌 대역(시험의
     간이 객체)은 그대로 돌려준다.
     """
@@ -189,12 +309,21 @@ def refresh_sync(
     except RuntimeError:
         pass
     else:
-        return settings  # 실행 중인 loop를 막을 수 없다 — 다음 동기 호출에서 읽는다.
+        # 실행 중인 loop를 막을 수 없다 — 다음 동기 호출에서 읽는다. 한 번도 읽지 못했으면 env로 진행하지 않는다.
+        if not state.loaded:
+            fail_closed(settings)
+            raise ProviderKeysUnavailable("provider 키 설정을 아직 읽지 못했습니다(실행 중인 event loop).")
+        return settings
     try:
         asyncio.run(loader(settings))
-    except Exception as exc:  # noqa: BLE001 — 설정 읽기 실패로 수집을 막지 않는다(마지막 값 유지).
+    except Exception as exc:  # noqa: BLE001 — 한 번 읽은 뒤의 실패는 마지막 값을 유지한다.
         state.checked_at = time.monotonic()
         logger.warning("provider_key_refresh_failed error=%s", type(exc).__name__)
+        if not state.loaded:
+            fail_closed(settings)
+            state.checked_at = None  # 다음 op이 바로 다시 읽는다
+            raise ProviderKeysUnavailable(
+                f"provider 키 설정을 읽지 못했습니다({type(exc).__name__}). env 키로 대신하지 않습니다.") from None
     return settings
 
 
@@ -205,14 +334,19 @@ def refresh_sync(
 class ProviderKeyStatus:
     key: ProviderKey
     source: Source
-    configured: bool
-    hint: str | None
+    #: 공용 상태(설정 여부·힌트, 저장값을 읽지 못하면 `error`). 값·암호문은 담지 않는다.
+    status: SecretStatus
     updated_at: datetime | None
     updated_by: str | None
 
 
 async def provider_key_statuses(session: AsyncSession, settings: Settings) -> list[ProviderKeyStatus]:
-    """DB 행을 바로 읽어(캐시 아님) 키마다 실효 출처와 마스킹 상태를 만든다."""
+    """DB 행을 바로 읽어(캐시 아님) 키마다 출처와 마스킹 상태를 만든다. 복호화하지 않는다(저장 때 남긴 힌트, AC-16).
+
+    저장값이 있으면 출처는 db다. 읽지 못하면(key 없음·다른 key) `SecretStatus.unreadable`로 알린다 — 그 키는 env로 넘어가지
+    않는다.
+    """
+    state = _state(settings)
     rows = {
         row.key: row for row in (await session.scalars(
             select(RuntimeSetting).where(RuntimeSetting.key.in_(sorted(PROVIDER_KEY_NAMES)))
@@ -221,11 +355,20 @@ async def provider_key_statuses(session: AsyncSession, settings: Settings) -> li
     statuses = []
     for key in PROVIDER_KEYS:
         row = rows.get(key.name)
-        db_value = row.value if row is not None and row.value and SECRET_VALUE.fullmatch(row.value) else None
         env = (env_value(settings, key.name) or "").strip() or None
-        value, source = (db_value, "db") if db_value else ((env, "env") if env else (None, "none"))
+        source: Source
+        if row is not None:
+            source = "db"
+            error = SECRET_KEY_MISSING if state.cipher is None else state.unreadable.get(key.name)
+            # 힌트는 저장 때 공용 규칙으로 만든 끝 4자다. 손으로 고친 값 등 형식이 틀리면 싣지 않는다(500 대신).
+            hint = row.hint if row.hint and len(row.hint) <= 4 else None
+            status = SecretStatus.unreadable(error, hint=hint) if error else SecretStatus(True, hint)
+        elif env:
+            source, status = "env", SecretStatus.from_value(env)
+        else:
+            source, status = "none", SecretStatus(False)
         statuses.append(ProviderKeyStatus(
-            key=key, source=source, configured=value is not None, hint=secret_hint(value),
+            key=key, source=source, status=status,
             updated_at=serialize_utc(row.updated_at) if row is not None else None,
             updated_by=row.updated_by if row is not None else None,
         ))
@@ -256,37 +399,32 @@ def normalize_update(values: Mapping[str, str | None], clear: Iterable[str]) -> 
     return writes, clear_keys
 
 
-class SecretWritesDisabled(RuntimeError):
-    """provider 키 DB 저장이 꺼져 있다 — 공용 암호화(`kortravelcommon.secrets`) 적용 전이다."""
-
-
-#: provider 키 DB 저장(소유자 결정 2026-12-18). 평문이 DB에 남지 않도록 공용 암호화(transport #422)가 들어올 때까지 끈다
-#: (PATCH 저장은 503 `SECRET_KEY_MISSING`). 실효 키는 env다 — DB 조회 경로는 남지만 표가 비어 있다. 저장 열은
-#: `runtime_settings.value`다.
-SECRET_WRITES_ENABLED = False
-
-
 async def update_provider_keys(
-    session: AsyncSession, *, writes: Mapping[str, str], clear: Iterable[str], actor: str | None,
+    session: AsyncSession, *, secret_cipher: SecretCipher | None, writes: Mapping[str, str], clear: Iterable[str],
+    actor: str | None,
 ) -> None:
     """검증된 저장·지우기를 한 transaction으로 쓰고 마스킹한 감사 한 줄을 남긴다(commit은 여기서 한다).
 
-    값 저장은 `SECRET_WRITES_ENABLED`가 켜질 때까지 `SecretWritesDisabled`로 거절한다(아무것도 쓰지 않는다). 지우기는
-    env로 되돌리는 길이라 받는다.
+    값은 공용 `SecretCipher`로 암호화해 `ciphertext`에만 쓰고, 상태 표시용 힌트(`secret_hint`)를 함께 남긴다. key가 없으면
+    값 저장을 `SecretKeyMissing`으로 거절한다(아무것도 쓰지 않는다 — 평문 대체 없음). 지우기는 env로 되돌리는 길이라 받는다.
     """
-    if writes and not SECRET_WRITES_ENABLED:
-        raise SecretWritesDisabled("제공기관 키 저장은 공용 암호화 적용 뒤에 열립니다.")
+    if writes and secret_cipher is None:
+        raise SecretKeyMissing(CREDENTIAL_KEY_ENV)
     clear_keys = sorted(clear)
     at = now_utc()
     if writes:
+        assert secret_cipher is not None
         insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
         statement = insert(RuntimeSetting).values([
-            {"key": name, "value": value, "updated_at": at, "updated_by": actor} for name, value in sorted(writes.items())
+            # 상태 힌트는 공용 `SecretStatus.from_value`로 저장 때 만든다(조회는 복호화하지 않는다).
+            {"key": name, "ciphertext": secret_cipher.encrypt(value), "hint": SecretStatus.from_value(value).hint,
+             "updated_at": at, "updated_by": actor}
+            for name, value in sorted(writes.items())
         ])
         await session.execute(statement.on_conflict_do_update(
             index_elements=[RuntimeSetting.key],
-            set_={"value": statement.excluded.value, "updated_at": statement.excluded.updated_at,
-                  "updated_by": statement.excluded.updated_by},
+            set_={"ciphertext": statement.excluded.ciphertext, "hint": statement.excluded.hint,
+                  "updated_at": statement.excluded.updated_at, "updated_by": statement.excluded.updated_by},
         ))
     if clear_keys:
         await session.execute(delete(RuntimeSetting).where(RuntimeSetting.key.in_(clear_keys)))
@@ -301,6 +439,40 @@ async def update_provider_keys(
     if writes or clear_keys:
         logger.info("runtime_settings_updated set=%s cleared=%s", ",".join(sorted(writes)) or "-",
                     ",".join(clear_keys) or "-")
+
+
+async def rotate_provider_keys(session: AsyncSession, secret_cipher: SecretCipher) -> int:
+    """저장된 암호문을 첫 key로 다시 암호화한다(AC-16 key 교체 ③단계).
+
+    순서: ① 새 key를 맨 뒤에 더해 모든 프로세스(API·Dagster)에 배포 → ② 새 key를 맨 앞으로 옮겨 배포 → ③ 이 함수
+    (`python -m app.services.runtime_settings rotate`) → ④ 옛 key 제거.
+
+    어느 key로도 풀리지 않는 행이 있으면 아무것도 바꾸지 않고 `SecretDecryptError`다. 바꾼 행 수를 돌려준다.
+    """
+    rows = list((await session.scalars(select(RuntimeSetting).with_for_update())).all())
+    rotated = [(row, secret_cipher.rotate(row.ciphertext)) for row in rows]
+    for row, token in rotated:
+        row.ciphertext = token
+    await session.commit()
+    if rotated:
+        logger.info("provider_keys_rotated count=%d", len(rotated))
+    return len(rotated)
+
+
+async def _rotate_main() -> int:
+    from app.core.config import get_settings
+    from app.db.session import create_engine_and_session_factory
+
+    settings = get_settings()
+    secret_cipher = cipher(settings)
+    if secret_cipher is None:
+        raise SecretKeyMissing(CREDENTIAL_KEY_ENV)
+    engine, factory = create_engine_and_session_factory(settings.database_url, collector=True)
+    try:
+        async with factory() as session:
+            return await rotate_provider_keys(session, secret_cipher)
+    finally:
+        await engine.dispose()
 
 
 # --- 관리 화면 로그인 기록 ---------------------------------------------------------------------
@@ -334,3 +506,11 @@ async def list_auth_events(
     more = len(rows) > limit
     rows = rows[:limit]
     return rows, (rows[-1].id if more and rows else None)
+
+
+if __name__ == "__main__":  # `python -m app.services.runtime_settings rotate` — key 교체 뒤 저장값 재암호화
+    import sys
+
+    if sys.argv[1:] != ["rotate"]:
+        raise SystemExit("usage: python -m app.services.runtime_settings rotate")
+    print(f"rotated={asyncio.run(_rotate_main())}")

@@ -1,31 +1,16 @@
+import { normalizeOrigin, parseOriginList } from "@kor-travel/ui/admin-request";
 import type { NextRequest } from "next/server";
 
-function normalizeOrigin(value: string) {
-  // URL 파서가 빈 쿼리, 상위 경로, 비표준 IPv4 표기를 지우기 전에 걸러 낸다.
-  const match = /^https?:\/\/(\[[a-f0-9:.]+\]|[a-z0-9.-]+)(?::[0-9]{1,5})?\/?$/i.exec(value);
-  if (!match) return null;
-  const host = match[1].toLowerCase();
-  try {
-    const parsed = new URL(value);
-    if (parsed.port === "0") return null;
-    if (!host.startsWith("[") && (parsed.hostname !== host || host.length > 253 ||
-      host.split(".").some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) return null;
-    return parsed.origin;
-  } catch {
-    return null;
-  }
-}
-
+/**
+ * 상태 변경 요청의 Origin이 설정한 공개 출처인가. 출처 정규화는 `@kor-travel/ui/admin-request`가 정본이다.
+ * 설정이 비었으면 개발에서만 요청 자신의 출처를 허용한다(운영은 거절).
+ */
 export function isAllowedOrigin(
   request: NextRequest,
   configuredOrigins = process.env.TRANSPORT_UI_PUBLIC_ORIGINS ?? process.env.TRANSPORT_UI_PUBLIC_ORIGIN ?? "",
 ) {
   const origin = normalizeOrigin(request.headers.get("origin") ?? "");
   if (!origin) return false;
-  const configured = configuredOrigins
-    .split(",")
-    .map((value) => normalizeOrigin(value.trim()))
-    .filter((value): value is string => Boolean(value));
-  if (configuredOrigins.trim()) return configured.includes(origin);
+  if (configuredOrigins.trim()) return parseOriginList(configuredOrigins).includes(origin);
   return process.env.NODE_ENV !== "production" && origin === request.nextUrl.origin;
 }

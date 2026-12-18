@@ -211,6 +211,20 @@ receipt의 세 image ID·전체 release·운영 schema·원본 CS CID·복사 �
 [ARM 관리자 번들 수용](../audits/2026-10-19-admin-bundle-acceptance.md)을 따른다.
 ADR accepted 여부는 별도 증거 정산 후 표시한다.
 
+## provider 자격증명 암호화 key 배치(#422, 2026-12-18)
+
+- 앱(API·Dagster code-server)은 컨테이너 안 `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`(common `credential_key_env_name("TRANSPORT_")`)를 읽는다.
+  운영 값의 정본 위치는 odroid 공용 `/opt/kor-travel-odroid/.env`(root 0600)의 `KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`다.
+- compose `environment:`(backend·dagster-code-server)가 `${KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-${TRANSPORT_CREDENTIAL_ENCRYPTION_KEY:-}}`로
+  매핑한다. 서비스에 `env_file`이 없으므로 이 전달이 있어야 컨테이너에 닿는다. 새 이름이 없으면 `transport.env`·`.env.prod`의 옛 이름으로
+  대체한다(이전 릴리스 동안만).
+- `scripts/deploy-prod-remote.sh`와 odroid `bringup.sh`는 공용 `.env`에서 **이 한 줄만** 읽어 compose 명령의 셸 env로 준다.
+  공용 `.env` 전체를 `--env-file`로 넘기지 않는다(`KT_OPS_*` 등 다른 이름이 섞인다). 값은 출력·로그·runtime env 사본에 남기지 않는다.
+- **키를 새로 만들지 않는다** — DB 암호문은 이 값으로 만들어졌다. 옮길 때는 같은 값을 파이프로만 옮기고 env 파일 3종을 백업한다.
+  절차·확인·다음 릴리스의 옛 이름 제거는 [계획](../plans/credential-key-naming-alignment.md).
+- 키가 없거나 틀리면: 없음 → 키 저장 503 + 저장된 키는 비어 있음(env·표본으로 대신하지 않음), 틀린 목록 → 기동 실패.
+  교체는 common AC-16 4단계(`python -m app.services.runtime_settings rotate`).
+
 ## Odroid 배포 전후 Transport pause·drain·restore(T-DEPLOY-02, 2026-11-30)
 
 Manager `apply-core-candidate transport`는 receipt의 `instigators`와 비교해 Transport schedule·sensor가 모두 STOPPED이고

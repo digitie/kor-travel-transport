@@ -6,3 +6,6 @@
 *.sh text eol=lf
 
 docs/journal.d/*.md text eol=lf
+
+# common 모듈 사본: 바이트 그대로 유지(kor-travel-common.vendored.json이 sha256으로 대조)
+scripts/_common/*.py -text

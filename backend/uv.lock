@@ -1266,8 +1266,8 @@ wheels = [
 
 [[package]]
 name = "kor-travel-common"
-version = "1.7.0"
-source = { git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=ddee2322418d5e71678e5dc9947d2cf1d15fc7d3#ddee2322418d5e71678e5dc9947d2cf1d15fc7d3" }
+version = "1.8.1"
+source = { git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=ca529b50ebd9927924f54f7bb13b8f7bb27dd29f#ca529b50ebd9927924f54f7bb13b8f7bb27dd29f" }
 
 [package.optional-dependencies]
 dagster = [
@@ -1284,6 +1284,14 @@ reverse-address = [
     { name = "python-vworld-api" },
     { name = "sqlalchemy" },
 ]
+secrets = [
+    { name = "cryptography" },
+]
+web = [
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
 
 [[package]]
 name = "kor-travel-transport-backend"
@@ -1299,7 +1307,7 @@ dependencies = [
     { name = "dagster-webserver" },
     { name = "fastapi" },
     { name = "httpx" },
-    { name = "kor-travel-common", extra = ["dagster", "ops", "reverse-address"] },
+    { name = "kor-travel-common", extra = ["dagster", "ops", "reverse-address", "secrets", "web"] },
     { name = "mcp" },
     { name = "psycopg2-binary" },
     { name = "pydantic" },
@@ -1340,7 +1348,7 @@ requires-dist = [
     { name = "dagster-webserver", specifier = "==1.13.24" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "httpx", specifier = "==0.28.1" },
-    { name = "kor-travel-common", extras = ["dagster", "ops", "reverse-address"], git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=ddee2322418d5e71678e5dc9947d2cf1d15fc7d3" },
+    { name = "kor-travel-common", extras = ["dagster", "ops", "reverse-address", "secrets", "web"], git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=ca529b50ebd9927924f54f7bb13b8f7bb27dd29f" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "psycopg2-binary", specifier = ">=2.9,<3.0" },
     { name = "pydantic", specifier = "==2.14.4" },

@@ -13,7 +13,7 @@ MUI-11 압축)을 메운 계약이다. 세 원천 모두 **query string·본문�
 |---|---|---|
 | 공개·export gateway(12301) | `deploy/transport-admin/api-gateway.conf.template` `log_format transport_timing` | `/health`를 뺀 모든 요청 |
 | 공개 유가 gateway(12307) | `deploy/transport-fuel/api-gateway.conf.template` `log_format fuel_timing` | `/health`를 뺀 모든 요청 |
-| backend 요청 로그 | `backend/app/core/read_timing.py` | `/v1/service/exports/*` 전부 + 임계 이상 모든 요청 |
+| backend 요청 로그 | `backend/app/core/read_timing.py`(구현은 `kortravelcommon.web.timing.ServerTimingMiddleware`) | `/v1/service/exports/*` 전부 + 임계 이상 모든 요청 |
 | Server-Timing 응답 header | 같은 middleware | 모든 HTTP 응답(공개 gateway는 응답에서 뺀다) |
 
 ## gateway access log
@@ -63,7 +63,7 @@ docker logs --since 24h kor-travel-transport-transport-api-gateway-1 2>/dev/null
 
 ## backend 요청 로그
 
-`app.core.read_timing` logger의 WARNING 한 줄이다. 운영 uvicorn은 app logger에 handler를 두지 않으므로
+`kortravelcommon.web.timing` logger의 WARNING 한 줄이다(2026-12-17 공용 미들웨어로 옮기기 전에는 `app.core.read_timing`). 운영 uvicorn은 app logger에 handler를 두지 않으므로
 `logging.lastResort`(stderr, 메시지만)로 나가고 시각이 붙지 않는다. 그래서 줄 안에 `start`(요청 시작 UTC)를 싣는다.
 `docker logs kor-travel-transport-backend-1 2>&1 | grep -E '^(slow|export)_request '`로 읽는다.
 
@@ -84,7 +84,7 @@ docker logs --since 24h kor-travel-transport-transport-api-gateway-1 2>/dev/null
 `SLOW_EXPORT_THRESHOLD_MS`로 정한다). 음수는 기동 시 설정 검증에서 거절된다.
 
 ```text
-export_request route=/v1/service/exports/rail-stations method=GET status=200 start=2026-11-24T04:10:00.123Z duration_ms=84.210 sql_count=4 sql_ms=12.402 cpu_ms=61.000 loop_cpu_ms=58.000 page_builds=1 fingerprint_calculations=0 pool_ms=0.091 pool_checkouts=1 pool_connects=0 pool_checkedout=2 inflight_start=1 inflight_end=0 error=none
+export_request route=/v1/service/exports/rail-stations method=GET status=200 start=2026-11-24T04:10:00.123Z duration_ms=84.210 sql_count=4 sql_ms=12.402 cpu_ms=61.000 loop_cpu_ms=58.000 pool_ms=0.091 pool_checkouts=1 pool_connects=0 pool_checkedout=2 inflight_start=1 inflight_end=0 error=none page_builds=1 fingerprint_calculations=0
 ```
 
 | 필드 | 뜻 |
@@ -148,8 +148,10 @@ export_request route=/v1/service/exports/rail-stations method=GET status=200 sta
 
 ## Server-Timing 응답 header
 
-`app;dur`, `sql;dur`, `sql_count;desc`, `cpu;dur`, `page_builds;desc`, `fingerprint_calculations;desc` 뒤에
-`pool;dur`, `loop_cpu;dur`를 덧붙인다. 기존 필드의 이름·순서는 바꾸지 않는다. 뜻은 위 표와 같고 응답 header를
+`app;dur`, `sql;dur`, `sql_count;desc`, `cpu;dur`, `pool;dur`, `loop_cpu;dur` 뒤에 앱 계수
+`page_builds;desc`, `fingerprint_calculations;desc`를 붙인다(공용 `ServerTimingMiddleware` 순서, 앱 계수는 0이어도 싣는다).
+2026-12-17 이전에는 앱 계수가 `cpu` 뒤·`pool` 앞에 있었다. 읽는 쪽은 위치가 아니라 이름으로 찾는다.
+로그 줄에서도 앱 계수는 `error=` 뒤에 `이름=값`으로 온다. 뜻은 위 표와 같고 응답 header를
 보내는 시점까지의 값이다(본문 전송 시간은 빠진다).
 
 내부 계측이므로 익명 호출자에게는 보내지 않는다. 12301은 `/health`·공개 조회·일반철도·MCP location에서,

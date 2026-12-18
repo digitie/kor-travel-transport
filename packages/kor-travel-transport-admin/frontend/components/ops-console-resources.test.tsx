@@ -8,7 +8,10 @@ import { OpsConsole } from "./ops-console";
 
 const at = "2026-12-13T07:00:00+09:00";
 // rail 계정 조회(`/api/admin/me`)는 이 시험의 fetch 순서·횟수와 무관하다.
-vi.mock("./admin-identity-query", () => ({ useAdminIdentity: () => null }));
+vi.mock("./admin-identity-query", () => ({ useAdminIdentity: () => ({
+  received: false, actor: null, roles: { roles: [], status: "pending", issues: [], dropped: 0 },
+  query: { loading: false, failed: false, error: undefined, retry: () => undefined },
+}) }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/ops", useSearchParams: () => new URLSearchParams("view=resources") }));
 const page = <AdminShell><OpsConsole view="resources" id="" liveUrl={null} /></AdminShell>;
 const capabilities = (names: string[]) => Response.json({ data: { capabilities: names, topics: [] } });

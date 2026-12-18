@@ -17,7 +17,7 @@ import {
 
 /**
  * 홈과 앱 도메인 nav 그룹 — nav·섹션 라벨·헤더 섹션 라벨의 단일 정본.
- * 메뉴 순서는 공용 `buildAdminMenu`(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 확장 칸 → 시스템, common AC-1)가 정한다.
+ * 메뉴 순서는 공용 `buildAdminMenu`(홈 → 도메인 → 수집 파이프라인 → 모니터링 → 앱 전용 링크(교통 운영 도구) → 시스템, common AC-1)가 정한다.
  * 시스템 그룹(설정·API 점검)은 `SYSTEM_NAV`에 둔다. 그룹 헤더는 비링크이며 href는 존치하는 화면만 가리킨다.
  */
 export const NAV_GROUPS = [
@@ -90,6 +90,9 @@ export const SYSTEM_NAV = {
   settings: { href: "/settings", label: "설정", icon: SettingsIcon },
   apiCheck: { href: "/api-test", label: "API 점검", icon: ChartNoAxesCombinedIcon },
 } as const;
+
+/** 운영 콘솔 앱 전용 링크 그룹(`ops-extensions`)의 표시 이름(common `opsMenuGroups({ extensionsLabel })`). */
+export const OPS_EXTENSIONS_LABEL = "교통 운영 도구";
 
 export const OPS_EXTENSIONS = {
   collections: { href: "/ops/x/collections", title: "수집 상태", description: "모든 제공기관의 연결·수집 상태와 Dagster 실행 기록을 확인합니다. 활성 설정과 실제 수집 성공을 구분합니다." },

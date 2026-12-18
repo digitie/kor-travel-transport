@@ -13,7 +13,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 
 import { onAdminLogout } from "@/lib/admin-logout";
 import { accessKey, opsHref, type TransportCapabilities } from "@/lib/ops-console-client";
-import { OPS_EXTENSIONS } from "./admin-nav";
+import { OPS_EXTENSIONS, OPS_EXTENSIONS_LABEL } from "./admin-nav";
 import { useOpsResource } from "./ops-console-resource";
 import { opsQuery } from "./ops-menu";
 import { PageHeader } from "./page-header";
@@ -100,7 +100,10 @@ export function useOpsAccess() {
 
 export function useOpsGroups() {
   const state = useContext(Capabilities);
-  const groups = opsMenuGroups({ capabilities: state?.data?.capabilities ?? [], routes, extensions, icons });
+  // 앱 전용 링크 그룹(id `ops-extensions`, common AC-2) 이름. 기본 "운영 도구" 대신 이 앱의 두 화면(수집 상태·주소 갱신)을 가리킨다.
+  const groups = opsMenuGroups({
+    capabilities: state?.data?.capabilities ?? [], routes, extensions, extensionsLabel: OPS_EXTENSIONS_LABEL, icons,
+  });
   if (state?.error || state?.denied) {
     groups.unshift({ id: "menu-recovery", label: "운영 메뉴 조회 실패", items: [
       { id: "retry-capabilities", label: "운영 메뉴 다시 시도", onSelect: state.onRetry },
