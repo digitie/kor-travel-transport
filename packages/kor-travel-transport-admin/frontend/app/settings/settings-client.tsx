@@ -1,13 +1,13 @@
 "use client";
 
 import { hasAdminRole } from "@kor-travel/ui/admin-identity";
-import { useOpsQuery } from "@kor-travel/ui/ops";
+import { useSettingsSession } from "@/components/settings-session";
 import {
-  AuthEventTable, SecretSettingsForm, AdminPasswordSettings, SettingsWorkspace, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
+  AuthEventSection, SettingsBoundary, useSettingsQuery, SecretSettingsForm, AdminPasswordSection, SettingsWorkspace, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
 } from "@kor-travel/ui/settings";
 import { useState } from "react";
 
-import { useAdminIdentity, type AdminIdentityState } from "@/components/admin-identity-query";
+import { type AdminIdentityState } from "@/components/admin-identity-query";
 import { Button } from "@/components/ui/button";
 
 /** `GET /v1/admin/settings`의 provider 키 한 줄(원문 없음). */
@@ -111,18 +111,24 @@ function LoadMoreEvents({ state, onLoad }: { state: "idle" | "loading" | "error"
 }
 
 /** 로그인 기록: 첫 쪽은 조회 훅, 이후 쪽은 커서로 이어 붙인다. 더 보기 버튼과 이미 본 행은 유지한다. */
-function AuthEventsSection() {
-  const first = useOpsQuery(["admin-auth-events"], signal => readJsonFrom<AuthEventPage>(`/api/admin/auth-events?limit=${PAGE}`, signal));
-  const older = useOlderEvents(first.data);
-  const rows = first.data ? withReasonLabels([...first.data.items, ...older.rows]) : null;
-  const body = first.failed && !rows
-    ? <FailureNotice message={failureMessage(first.error, "로그인 기록")} onRetry={first.retry} />
-    : <AuthEventTable rows={rows} loading={first.loading && !rows} />;
+function AuthEventsSection({ sessionKey }: { sessionKey: string }) {
+  const first = useSettingsQuery({
+    sessionKey, queryKey: "admin-auth-events",
+    read: async signal => ({
+      sessionKey,
+      page: await readJsonFrom<AuthEventPage>(`/api/admin/auth-events?limit=${PAGE}`, signal),
+    }),
+  });
+  const older = useOlderEvents(first.data?.page);
+  if (first.failed) {
+    return <FailureNotice message={failureMessage(first.error, "로그인 기록")} onRetry={first.retry} />;
+  }
   return (
-    <SettingsSection title="로그인 기록" description="관리 화면 로그인·로그아웃 결과입니다(최신순, KST).">
-      {body}
-      {rows && older.next !== null ? <LoadMoreEvents state={older.state} onLoad={() => void older.loadMore()} /> : null}
-    </SettingsSection>
+    <AuthEventSection sessionKey={sessionKey} rowsSessionKey={first.data?.sessionKey ?? null}
+      title="로그인 기록" description="관리 화면 로그인·로그아웃 결과입니다(최신순, KST)."
+      rows={first.data ? withReasonLabels([...first.data.page.items, ...older.rows]) : null} loading={first.loading}>
+      {first.data && older.next !== null ? <LoadMoreEvents state={older.state} onLoad={() => void older.loadMore()} /> : null}
+    </AuthEventSection>
   );
 }
 
@@ -165,8 +171,12 @@ function toFields(keys: readonly ProviderKeySetting[]) {
 }
 
 /** 제공기관 키 상태(읽기 전용)와 변경(관리자). */
-function ProviderKeySections({ identity }: { identity: AdminIdentityState }) {
-  const keysQuery = useOpsQuery(["admin-settings"], signal => readJsonFrom<SettingsResponse>("/api/admin/settings", signal));
+function ProviderKeySections({ access }: { access: ReturnType<typeof useSettingsSession> }) {
+  const { identity, sessionKey } = access;
+  const keysQuery = useSettingsQuery({
+    sessionKey, queryKey: "admin-settings",
+    read: signal => readJsonFrom<SettingsResponse>("/api/admin/settings", signal),
+  });
   // 역할은 공용 해석 결과로만 판정한다(common AC-17). 형식 오류·응답 전·조회 실패는 관리자가 아니다.
   // 저장 응답은 같은 조회 결과 위에서만 쓴다. 다시 조회해 새 결과가 오면 서버 값이 이긴다.
   const [saved, setSaved] = useState<{ base: unknown; body: SettingsResponse } | null>(null);
@@ -177,6 +187,7 @@ function ProviderKeySections({ identity }: { identity: AdminIdentityState }) {
   const isAdmin = identity.roles.status !== "pending" && hasAdminRole(identity.roles, "admin");
 
   async function save(changed: Record<string, string>) {
+    if (!access.isCurrent() || !isAdmin) throw new Error("세션이 만료되었습니다.");
     const base = keysQuery.data;
     const response = await fetch("/api/admin/settings", {
       method: "PATCH", headers: { "content-type": "application/json" },
@@ -215,25 +226,27 @@ function ProviderKeySections({ identity }: { identity: AdminIdentityState }) {
 
 /** 설정: 로그인 기록 · 제공기관 키 상태(읽기 전용) · 제공기관 키 변경(관리자). 공용 `@kor-travel/ui/settings` 구역을 쓴다. */
 export function SettingsClient({ view }: { view?: "audit" | "credentials" } = {}) {
-  const identity = useAdminIdentity();
-  const isAdmin = identity.roles.status !== "pending" && hasAdminRole(identity.roles, "admin");
+  const access = useSettingsSession();
+  const { sessionKey, identity, isAdmin } = access;
   return (
     <div data-testid="transport-settings">
-      <SettingsWorkspace sections={{
-        credentials: view !== "audit" && (
-          <div className="grid min-w-0 gap-5">
-            {isAdmin && identity.actor ? (
-              <SettingsSection title="관리자 비밀번호" description="현재 비밀번호와 다른 12자 이상의 새 비밀번호를 입력하세요.">
-                <AdminPasswordSettings sessionKey={identity.actor} />
-              </SettingsSection>
-            ) : null}
-            <ProviderKeySections identity={identity} />
-          </div>
-        ),
-        audit: view !== "credentials" && (
-          <AuthEventsSection />
-        ),
-      }} />
+      <SettingsBoundary sessionKey={sessionKey} state={access.state}
+        deniedMessage="관리자만 변경할 수 있습니다."
+        errorFallback={<FailureNotice message={failureMessage(identity.query.error, "관리 권한")} onRetry={access.retry} />}>
+        <SettingsWorkspace sections={{
+          credentials: view !== "audit" && (
+            <div className="grid min-w-0 gap-5">
+              {isAdmin ? (
+                <div onSubmitCapture={access.guardPasswordSubmit}>
+                  <AdminPasswordSection sessionKey={sessionKey} />
+                </div>
+              ) : null}
+              <ProviderKeySections access={access} />
+            </div>
+          ),
+          audit: view !== "credentials" && sessionKey && <AuthEventsSection sessionKey={sessionKey} />,
+        }} />
+      </SettingsBoundary>
     </div>
   );
 }

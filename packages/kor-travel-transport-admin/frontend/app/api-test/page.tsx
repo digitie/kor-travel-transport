@@ -1,8 +1,7 @@
 "use client";
 
-import { hasAdminRole } from "@kor-travel/ui/admin-identity";
-import { ApiCheckList, SettingsSection } from "@kor-travel/ui/settings";
-import { useAdminIdentity } from "@/components/admin-identity-query";
+import { useSettingsSession } from "@/components/settings-session";
+import { ApiCheckSection, SettingsBoundary } from "@kor-travel/ui/settings";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,10 +20,23 @@ const endpoints = [
 ];
 
 export default function ApiTestPage() {
-  const { actor, roles } = useAdminIdentity();
+  const access = useSettingsSession();
+  return (
+    <>
+      <PageHeader {...PAGE_HEADINGS["/api-test"]} />
+      <SettingsBoundary sessionKey={access.sessionKey} state={access.state}
+        errorFallback={<Button type="button" variant="outline" onClick={() => void access.retry()}>권한 확인 다시 시도</Button>}>
+        <ApiRequests access={access} />
+      </SettingsBoundary>
+    </>
+  );
+}
+
+function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession> }) {
   const router = useRouter();
   const [result, setResult] = useState<{ text: string; requestId?: string }>({ text: "조회할 endpoint를 선택하세요." });
   async function inspect(endpoint: string) {
+    if (!access.isCurrent()) return;
     try {
       const response = await fetch(`/api/transport/${endpoint}`);
       const id = response.headers.get("x-request-id");
@@ -42,19 +54,17 @@ export default function ApiTestPage() {
   }
 
   return <>
-    <PageHeader {...PAGE_HEADINGS["/api-test"]} />
-    {actor && roles.status !== "pending" && hasAdminRole(roles, "admin") ? (
-      <SettingsSection title="연결 점검">
-        <ApiCheckList
-          sessionKey={actor}
-          checks={[{ id: "database", label: "교통 데이터베이스" }]}
-          run={async (_id, signal) => {
-            const response = await fetch("/api/admin/api-checks/database", { method: "POST", signal });
-            if (!response.ok) throw new Error("점검 실패");
-            return response.json();
-          }}
-        />
-      </SettingsSection>
+    {access.isAdmin ? (
+      <ApiCheckSection
+        sessionKey={access.sessionKey}
+        checks={[{ id: "database", label: "교통 데이터베이스" }]}
+        run={async (_id, signal) => {
+          if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
+          const response = await fetch("/api/admin/api-checks/database", { method: "POST", signal });
+          if (!response.ok) throw new Error("점검 실패");
+          return response.json();
+        }}
+      />
     ) : null}
     <div className="mb-4">
       <RequestExplorer onOpen={id => router.push(opsHref("request", id))} />

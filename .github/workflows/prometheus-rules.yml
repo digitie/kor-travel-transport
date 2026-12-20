@@ -1,0 +1,17 @@
+name: Transport Prometheus rules
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    uses: digitie/kor-travel-common/.github/workflows/prometheus-rules-check.yml@bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb
+    with:
+      name: Transport alert rules
+      common-ref: bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb
+      promtool-image: prom/prometheus:v2.53.1

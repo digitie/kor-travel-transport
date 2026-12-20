@@ -44,7 +44,7 @@ from app.dagster.recovery import (
 from app.core.config import Settings, get_settings
 from app.core import ops_console
 from app.db.session import create_engine_and_session_factory
-from app.services import runtime_settings
+from app.services import mobility_collection, runtime_settings
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
     ANALYTICS_REFRESH_ALERT_STATUSES, analytics_refresh_health, refresh_default_analytics_cache,
@@ -2186,6 +2186,90 @@ transport_schedule = schedule_factory(
 )
 
 
+# Manager 교체 전후의 정지 검사를 통과한 뒤 운영자가 새 일정만 개별 시작한다.
+_mobility_schedule = schedule_factory(
+    "transport", "kor-travel-transport", default_status=DefaultScheduleStatus.STOPPED,
+)
+
+
+# 원천별 한 작업만 등록한다. EV 증분·단일 선박 미리보기는 예약하지 않는다.
+MOBILITY_CRONS = {
+    "parking": "10 2 5 * *",
+    "parking-live": "10 2 6 * *",
+    "shelters": "10 2 7 * *",
+    "ev": "10 2 8 * *",
+    "ferry": "10 2 9 * *",
+    "specs": "10 2 10 * *",
+    "forecast": "0 7 * * *",
+}
+
+
+@contextlib.contextmanager
+def _hide_mobility_http_queries():
+    # httpx INFO에는 serviceKey를 포함한 URL이 기록된다. 이번 op 동안만 해당 요청 로그를 버린다.
+    logger = logging.getLogger("httpx")
+
+    def safe(record: logging.LogRecord) -> bool:
+        return "servicekey=" not in record.getMessage().lower()
+
+    logger.addFilter(safe)
+    try:
+        yield
+    finally:
+        logger.removeFilter(safe)
+
+
+async def _run_mobility(dataset: str, settings: Settings, key: str | None) -> int:
+    # collect가 자체 트랜잭션으로 EV 호출 예산과 전체 교체를 각각 커밋한다.
+    ensure_collection_owner_active()
+    engine, factory = create_engine_and_session_factory(settings.database_url, collector=True)
+    try:
+        if OWNER.get() is not None:
+            factory = owned_session_factory(engine, OWNER.get())
+        async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
+            return await mobility_collection.collect(
+                factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active
+            )
+    finally:
+        await engine.dispose()
+
+
+def _mobility_job(dataset: str):
+    slug = dataset.replace("-", "_")
+
+    @op(name=f"collect_mobility_{slug}")
+    @_redact_op_errors
+    def collect_snapshot(context) -> int:
+        with collection_owner(context.run_id, context.instance):
+            try:
+                public = dataset in ("parking", "shelters")
+                settings = _base_settings() if public else _settings()
+                key = None if public else settings.data_go_kr_service_key
+                if not public and not (key or "").strip():
+                    raise Failure(description="교통 자료 수집에 공공데이터 서비스 키가 필요합니다.", allow_retries=False)
+                with _hide_mobility_http_queries():
+                    count = asyncio.run(_run_mobility(dataset, settings, key))
+            except (Failure, *_PASSTHROUGH_ERRORS):
+                raise
+            except Exception as error:
+                # HTTP 오류의 URL과 SQL 오류의 매개변수를 공용 이벤트 원장에 남기지 않는다.
+                failure = Failure(description=f"{dataset} 수집 실패", metadata={"error_type": _type_name(error)},
+                                  allow_retries=False)
+            else:
+                context.add_output_metadata({"dataset": dataset, "rows": count})
+                return count
+            raise failure
+
+    @_jobs.job(name=f"mobility_{slug}_collection_job", tags=_REFERENCE_TAGS)
+    def snapshot_job() -> None:
+        collect_snapshot()
+
+    return snapshot_job
+
+
+MOBILITY_JOBS = {dataset: _mobility_job(dataset) for dataset in MOBILITY_CRONS}
+
+
 def _menu_schedules():
     # 유료 작업은 키를 주입한 코드 서버에서만 예약한다. 미설정 서버의 기존 일정 집합은 유지한다.
     if not get_settings().openai_api_key:
@@ -2208,6 +2292,7 @@ definitions = Definitions(
         for retry_job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
     ]],
     jobs=[
+        *MOBILITY_JOBS.values(),
         public_parking_reference_job,
         address_refresh_job,
         realtime_collection_job,
@@ -2230,6 +2315,8 @@ definitions = Definitions(
         rest_area_menu_recommendations_job,
     ],
     schedules=[
+        *(_mobility_schedule(job=job, cron_schedule=MOBILITY_CRONS[dataset])
+          for dataset, job in MOBILITY_JOBS.items()),
         transport_schedule(job=public_parking_reference_job, cron_schedule="45 4 4 * *"),
         transport_schedule(
             job=realtime_collection_job,

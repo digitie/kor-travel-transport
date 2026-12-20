@@ -1,25 +1,81 @@
-"""프로세스 내 앱별 HTTP 집계. DB·기본 레지스트리 없이 Prometheus text 0.0.4로 제공한다."""
+"""앱별 HTTP 집계와 수집 시점의 DB 상태를 Prometheus text 0.0.4로 제공한다."""
 
 from __future__ import annotations
 
+import asyncio
 from threading import Lock
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from kortravelcommon.ops.live import Principal
 from kortravelcommon.ops.resource_router import can_read_resources
 from kortravelcommon.prometheus_http import HttpObservation, instrument_http, metric_route
+from kortravelcommon.secrets import SECRET_DECRYPT_FAILED, SECRET_KEY_MISSING
+from kortravelcommon.web.metrics_auth import bearer_metrics_dependency
 
-from app.core import ops_live
+from app.core import admin_roles, ops_live
+from app.core.config import Settings
+from app.dagster.recovery import fuel_freshness_levels
+from app.services.runtime_settings import provider_key_statuses
 
 _PATH = f"{ops_live.OPS_PREFIX}/metrics"
 _REQUESTS = "transport_http_requests_total"
 _DURATION = "transport_http_request_duration_seconds"
 
 
+_READ_TIMEOUT_SECONDS = 2.0
+
+
+async def _fuel_gauges(session_factory, settings: Settings) -> list[str]:
+    # 기존 센서와 같은 성공 이력·진행 중 판정과 원천별 기준을 쓴다. 성공 전 원천은 제외한다.
+    levels = await fuel_freshness_levels(session_factory)
+    lines = ["# TYPE transport_fuel_state_pairs gauge", f"transport_fuel_state_pairs {len(levels)}"]
+    for name, values in (
+        ("last_success_age_seconds", [item.age_seconds for item in levels]),
+        ("warning_threshold_seconds", [int(item.warning_after.total_seconds()) for item in levels]),
+        ("critical_threshold_seconds", [int(item.critical_after.total_seconds()) for item in levels]),
+        ("last_attempt_failed", [int(item.last_attempt_failed) for item in levels]),
+    ):
+        metric = f"transport_fuel_{name}"
+        lines.append(f"# TYPE {metric} gauge")
+        for item, value in zip(levels, values, strict=True):
+            lines.append(f'{metric}{{source="{item.source}"}} {value}')
+    return lines
+
+
+async def _secret_gauges(session_factory, settings: Settings) -> list[str]:
+    async with session_factory() as session:
+        statuses = await provider_key_statuses(session, settings)
+    errors = {item.status.error for item in statuses}
+    return [
+        "# TYPE transport_secret_unreadable gauge",
+        *(f'transport_secret_unreadable{{code="{code}"}} {int(code in errors)}'
+          for code in (SECRET_KEY_MISSING, SECRET_DECRYPT_FAILED)),
+    ]
+
+
+_READS = {"fuel_freshness": _fuel_gauges, "provider_keys": _secret_gauges}
+
+
 class HttpMetrics:
     def __init__(self) -> None:
         self._lock = Lock()
+        self._errors = dict.fromkeys(_READS, 0)
         self._samples: dict[tuple[str, str, int], tuple[int, float]] = {}
+
+    async def collect(self, request: Request, settings: Settings) -> str:
+        lines = []
+        for operation, read in _READS.items():
+            try:
+                async with asyncio.timeout(_READ_TIMEOUT_SECONDS):
+                    lines.extend(await read(request.app.state.session_factory, settings))
+            except Exception:
+                # 실패한 묶음은 0이나 마지막 값으로 위장하지 않는다. 오류 문구도 노출하지 않는다.
+                with self._lock:
+                    self._errors[operation] += 1
+        lines.append("# TYPE transport_metrics_errors_total counter")
+        with self._lock:
+            for operation, count in self._errors.items():
+                lines.append(f'transport_metrics_errors_total{{operation="{operation}"}} {count}')
+        return self.render() + "\n".join(lines) + "\n"
 
     async def measure(self, request: Request, call_next) -> Response:
         if request.url.path.rstrip("/") == _PATH:
@@ -53,8 +109,30 @@ def install_http_metrics(app: FastAPI, runtime: ops_live.OpsRuntime, *, not_foun
     app.middleware("http")(metrics.measure)
     principal = ops_live.principal_dependency(runtime, not_found_detail=not_found_detail)
 
-    @app.get(_PATH, include_in_schema=False)
-    def scrape(caller: Principal = Depends(principal)) -> Response:  # noqa: B008
+    settings = runtime.settings
+    secret = settings.transport_metrics_token
+    token = secret.get_secret_value() if secret else None
+    if token in {
+        (settings.transport_admin_write_token or "").strip(),
+        (settings.transport_service_export_token or "").strip(),
+        (settings.fuel_refresh_internal_token or "").strip(),
+    }:
+        token = None
+    bearer = bearer_metrics_dependency(token)
+
+    async def authorize(request: Request) -> None:
+        if "authorization" in request.headers:
+            if (len(request.headers.getlist("authorization")) != 1
+                    or ops_live.ADMIN_TOKEN_HEADER in request.headers
+                    or admin_roles.ROLES_HEADER in request.headers):
+                raise HTTPException(status_code=404, detail=not_found_detail)
+            bearer(request)
+            return
+        caller = await principal(request)
         if not can_read_resources(caller.scopes):
             raise HTTPException(status_code=403, detail="지표 조회 권한이 없습니다.")
-        return Response(metrics.render(), media_type="text/plain; version=0.0.4", headers={"Cache-Control": "no-store"})
+
+    @app.get(_PATH, include_in_schema=False, dependencies=[Depends(authorize)])
+    async def scrape(request: Request) -> Response:
+        return Response(await metrics.collect(request, settings), media_type="text/plain; version=0.0.4",
+                        headers={"Cache-Control": "no-store"})

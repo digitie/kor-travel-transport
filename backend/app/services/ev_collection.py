@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.time_utils import SEOUL_TZ, now_utc
+from app.mobility import lock_generation
 from app.models import EvDailyBudget, MobilityRecord
 from app.services.mobility_collection import coordinate, number
 
@@ -135,7 +136,7 @@ async def apply_delta(factory, indexed, at):
     changed = 0
     async with factory.begin() as session:
         condition = MobilityRecord.dataset == "ev"
-        if not await session.scalar(select(MobilityRecord.collected_at).where(condition).limit(1)):
+        if await lock_generation(session, "ev", at) is None:
             raise ValueError("충전기 원장 필요")
         keys = list(indexed)
         for start in range(0, len(keys), 500):

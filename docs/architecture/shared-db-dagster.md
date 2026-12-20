@@ -108,6 +108,8 @@ accepted)에서는 odroid의 PG에 이 DB를 **만들지 않는다**(Manager db-
 | `public_parking_reference_job` | 매월 4일 04:45 | 전국주차장 기준정보(`public_parking_lots`, 원천 `datagokr_parking_lots`) | data.go.kr 공식 파일 다운로드 페이지 순회(서비스키 미사용), run group `reference`. 다음 성공까지 직전 세대가 현재 집합이라 성공 간격은 정상이어도 28~31일(+run group 대기·같은 날 재실행)이다. 시스템은 90일(`public_parking_routes.STALE_AFTER`) 뒤에 stale로 표시한다. 운영 확인 기준: 이번 달 4일 04:45 KST 실행 뒤의 성공이 있는지(대략 마지막 성공 35일 이내) |
 | `ferry_timetable_collection_job` | 4시간마다 45분 | 항구별 운항일 시간표 snapshot | run당 최대 280건, 배치 전용 2초 간격, 다음 run 재개 |
 
+[신규 교통 원천 7개](../design/2026-12-20-mobility.md)는 `mobility_*_collection_job`에서 수집한다. 매월 5~10일 각각 02:10에 한 원천씩 실행하고, 운항예보는 매일 07:00에 당일분을 수집한다. 7개 모두 운영자 시작 전까지 기본 정지다.
+
 KRIC는 인증 OpenAPI도 과도한 GET 대신 하루 한 번 이하의 batch 호출을 요청한다. 철도
 기준정보 job은 매일 due만 평가하지만 마지막 성공 수집 뒤 **48시간**이 지나기 전에는
 provider를 호출하지 않는다. 따라서 월 경계도 실제 수집 간격은 2일 이상이다. 한 run은 공개
@@ -240,8 +242,8 @@ Basic Auth, 공개 host `https://dagster.digitie.mywire.org`)와 공용 instance
   `dagster/priority`는 5분 실시간 수집 10,
   유가·휴게소 유가·본문 준비 5, 나머지 0(공용 큐 전체에서 비교되는 값이라 음수는 두지 않는다). 이 저장소의
   `backend/dagster_home/dagster.yaml`은 legacy-dagster(되돌리기)만 쓴다.
-- schedule의 상태는 코드에 선언한다 — 10개 모두 `default_status=RUNNING`(2026-10-02 옛 instance의 RUNNING 집합과
-  같다). 이력은 새로 시작한다(D1). 옛 metadata DB `kor_travel_transport_dagster`는 30일 보존한다(지금 지우지 않는다).
+- 등록 작업은 27개, 일정은 기본 24개다. 코드 기본값은 기존 17개가 RUNNING, 새 교통 원천 7개가 STOPPED다. 메뉴 추천 키가 있으면 기존 RUNNING 일정 하나가 추가되어 25개다. 기존 명시 상태를 보존한다.
+  최초 공용 전환 시 이력은 새로 시작한다(D1). 옛 metadata DB `kor_travel_transport_dagster`는 30일 보존한다(지금 지우지 않는다).
 - 운영 UI(`kor-travel-transport-admin`)는 공용 webserver에 이 location으로 좁힌 이름 붙은 query만 보낸다
   (`packages/kor-travel-transport-admin/frontend/lib/dagster-scope.ts`). 브라우저의 GraphQL 문서는 넘기지 않는다
   — 공용 webserver에는 다른 프로젝트의 run·schedule이 있다. 옛 `transport-dagster-gateway`(12302,

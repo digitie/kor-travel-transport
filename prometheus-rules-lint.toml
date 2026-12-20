@@ -1,0 +1,12 @@
+version = 1
+alert_prefix = "KorTravelTransport"
+jobs = ["kor-travel-transport-backend"]
+traffic_counters = ["transport_http_requests_total"]
+preinitialized_counters = ["transport_metrics_errors_total"]
+
+[computed_gauges]
+transport_fuel_last_success_age_seconds = "transport_fuel_state_pairs"
+transport_fuel_warning_threshold_seconds = "transport_fuel_state_pairs"
+transport_fuel_critical_threshold_seconds = "transport_fuel_state_pairs"
+transport_fuel_last_attempt_failed = "transport_fuel_state_pairs"
+transport_secret_unreadable = "transport_secret_unreadable"

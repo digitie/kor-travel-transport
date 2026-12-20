@@ -111,11 +111,17 @@ async def shelters(client):
     return result
 
 
-async def pages(method, **kwargs):
+async def pages(method, *, allow_initial_denial=False, **kwargs):
     pagination = KomsaPagination()
     rows = []
     for n in range(1, 101):
-        page = await method(page_no=n, num_of_rows=100, pagination=pagination, **kwargs)
+        try:
+            page = await method(page_no=n, num_of_rows=100, pagination=pagination, **kwargs)
+        except KricAuthError:
+            # 한쪽만 승인된 경우 첫 페이지 거절만 대체한다. 중간에 끊긴 자료로는 교체하지 않는다.
+            if n == 1 and allow_initial_denial:
+                return []
+            raise
         rows.extend(
             {
                 f.name: getattr(x, f.name)
@@ -130,13 +136,189 @@ async def pages(method, **kwargs):
     raise ValueError("항로 페이지 한도 초과")
 
 
-async def maritime(client, dataset, day, vessel):
+_ROUTES = ("licensed", "operating")
+
+
+def _forecast_identity(row):
+    # 같은 원천에서는 코드가 있으면 이름 변경을 무시하고, 없으면 이름을 보존한다.
+    identity = []
+    for kind in _ROUTES:
+        code = text(row.get(f"{kind}_route_code"))
+        identity.append((code, "" if code else text(row.get(f"{kind}_route_name"))))
+    return tuple(identity)
+
+
+def _compatible_routes(left, right):
+    shared = False
+    for kind in _ROUTES:
+        a, b = (text(row.get(f"{kind}_route_code")) for row in (left, right))
+        if not (a and b):
+            a, b = (text(row.get(f"{kind}_route_name")) for row in (left, right))
+        if a and b:
+            if a != b:
+                return False
+            shared = True
+    # 양쪽 모두 항로 정보가 있으면 실제로 일치하는 차원이 필요하다.
+    # 한쪽이 완전히 비었을 때만 기존 선박·출항시각의 일대일 판정을 허용한다.
+    return shared or any(not any(code or name for code, name in _forecast_identity(row)) for row in (left, right))
+
+
+_ROUTE_NAMES = tuple(f"{kind}_route_name" for kind in _ROUTES)
+_FORECAST_IDS = ("branch_code", "departure_port_code", "direction_code", "route_category_code")
+_FORECAST_FLAGS = (
+    "operation_flag", "cancellation_flag", "non_operation_flag", "delay_flag", "review_flag",
+)
+_STATUS_PAIRS = tuple(
+    (f"{kind}_code", f"{kind}_name")
+    for kind in ("operation_type", "control_reason", "non_operation_reason", "delay_reason")
+)
+
+
+def _forecast_decision(row):
+    # 숫자 코드, 사유, 지연·검토 여부 또는 부정 플래그만으로 운항·결항을 추정하지 않는다.
+    label = text(row.get("operation_type_name")).replace(" ", "")
+    operating = label in {"운항", "정상운항"} or row.get("operation_flag") == "Y"
+    cancelled = label in {"결항", "비운항", "운항취소"} or any(
+        row.get(field) == "Y" for field in ("cancellation_flag", "non_operation_flag")
+    )
+    if operating and cancelled:
+        raise ValueError("예보 운항 여부가 모순됩니다.")
+    if operating or cancelled:
+        return operating
+    return None
+
+
+def _record_forecast(feed, row):
+    # 같은 원천의 모든 페이지에서 비어 있지 않은 근거를 누적한다. 항로 별칭만 관측한 쌍으로 보존한다.
+    evidence, aliases, witnessed = feed.setdefault(_forecast_identity(row), ({}, set(), set()))
+    witnessed.update(pair for pair in _STATUS_PAIRS if all(text(row.get(key)) for key in pair))
+    for field, raw in row.items():
+        if field in _ROUTE_NAMES:
+            evidence.setdefault(field, None)
+            continue
+        value = text(raw)
+        if field.endswith("_flag"):
+            value = value.upper()
+        if field == "departure_time" and value:
+            value = value.zfill(4)
+        if value and evidence.get(field) and evidence[field] != value:
+            raise ValueError("예보 운항 정보가 중복 행에서 다릅니다.")
+        if value or field not in evidence:
+            evidence[field] = value or None
+    _forecast_decision(evidence)
+    aliases.add(tuple(text(row.get(field)) for field in _ROUTE_NAMES))
+
+
+def _ordered_variants(group):
+    evidence, aliases, witnessed = group
+    # 같은 항목의 값 충돌은 이미 거부했다. 모든 페이지를 본 뒤 실제로 함께 나온 쌍인지 확인한다.
+    for pair in _STATUS_PAIRS:
+        if pair not in witnessed and all(evidence.get(key) for key in pair):
+            raise ValueError("예보 운항 코드와 명칭의 대응을 확인할 수 없습니다.")
+    return [
+        evidence | {field: value or None for field, value in zip(_ROUTE_NAMES, names) if value}
+        for names in sorted(aliases, key=lambda names: (names.count(""), names))
+    ]
+
+
+def _merge_status_pairs(merged, preferred, other, *, fill_empty_pairs):
+    for code, name in _STATUS_PAIRS:
+        selected = preferred
+        if not preferred.get(code) and not preferred.get(name):
+            if not fill_empty_pairs or not (other.get(code) or other.get(name)):
+                continue
+            selected = other
+        elif not preferred.get(code) or not preferred.get(name):
+            # 한쪽만 있으면 그 값이 일치하는 완전한 쌍에서만 보완한다.
+            key = code if preferred.get(code) else name
+            if other.get(key) == preferred[key] and other.get(code) and other.get(name):
+                selected = other
+        merged[code], merged[name] = selected.get(code), selected.get(name)
+
+
+def _merge_forecast_pair(detail, basic):
+    primary, fallback = _forecast_decision(detail), _forecast_decision(basic)
+    if primary is not None and fallback is not None and primary != fallback:
+        raise ValueError("예보 운항 여부가 모순됩니다.")
+    merged = detail.copy()
+    for field in _FORECAST_IDS:
+        if basic.get(field):
+            if detail.get(field) and detail[field] != basic[field]:
+                raise ValueError("예보 운항 식별자가 원천별로 다릅니다.")
+            merged[field] = basic[field]
+    for kind in ("branch", "departure_port"):
+        name, code = f"{kind}_name", f"{kind}_code"
+        if not basic.get(name):
+            continue
+        if detail.get(name) and detail[name] != basic[name] and not (detail.get(code) and basic.get(code)):
+            raise ValueError("예보 운항 식별 명칭이 원천별로 다릅니다.")
+        if not detail.get(name):
+            merged[name] = basic[name]
+    # 명확한 판정이 있는 원천을 우선하고, 양쪽 모두 판정이 없으면 상세의 빈 항목만 보완한다.
+    if primary is None:
+        for field in _FORECAST_FLAGS:
+            if basic.get(field) and (fallback is not None or not detail.get(field)):
+                merged[field] = basic[field]
+    if primary is None and fallback is not None:
+        _merge_status_pairs(merged, basic, detail, fill_empty_pairs=True)
+    else:
+        _merge_status_pairs(merged, detail, basic, fill_empty_pairs=primary is None)
+    for kind in _ROUTES:
+        field = f"{kind}_route_code"
+        if not text(detail.get(field)) and text(basic.get(field)):
+            merged[field] = basic[field]
+    return merged
+
+
+def _merge_sailing(detail, basic):
+    # 같은 날짜·선박·출항시각 안에서 코드로 확정된 쌍을 먼저 제외한다.
+    exact = {key for key in detail.keys() & basic.keys() if any(code for code, _ in key)}
+    remaining = {key: _ordered_variants(rows) for key, rows in basic.items() if key not in exact}
+    used = set()
+    result = []
+    for left, group in detail.items():
+        variants = _ordered_variants(group)
+        if left in exact:
+            result.append(_merge_forecast_pair(variants[0], _ordered_variants(basic[left])[0]))
+            continue
+        match = None
+        for right, candidates in remaining.items():
+            # 별칭 여러 개가 일치해도 같은 코드끼리는 한 쌍이다. 첫 행만 보면 다른 코드의 별칭을 놓친다.
+            pair = next(((a, b) for a in variants for b in candidates if _compatible_routes(a, b)), None)
+            if pair is None:
+                continue
+            if match is not None or right in used:
+                raise ValueError("예보 항로 대응이 모호합니다.")
+            match = pair
+            used.add(right)
+        if match is None:
+            result.append(variants[0])
+            continue
+        result.append(_merge_forecast_pair(*match))
+    result.extend(rows[0] for key, rows in remaining.items() if key not in used)
+    return result
+
+
+async def forecasts(client, target):
+    sailings = {}
+    for detailed in (True, False):
+        batch = await pages(
+            client.get_coastal_ferry_forecasts, forecast_date=target, detailed=detailed,
+            allow_initial_denial=detailed or bool(sailings),
+        )
+        for row in batch:
+            if row["forecast_date"] != target.strftime("%Y%m%d"):
+                raise ValueError("예보 대상일 불일치")
+            sailing = (row["vessel_code"], row["departure_time"].zfill(4))
+            detail, basic = sailings.setdefault(sailing, ({}, {}))
+            _record_forecast(detail if detailed else basic, row)
+    return [row for detail, basic in sailings.values() for row in _merge_sailing(detail, basic)]
+
+
+async def maritime(client, dataset, day, vessel, *, forecast_today=False):
     if dataset == "forecast":
-        tomorrow = day + timedelta(days=1)
-        try:
-            return await pages(client.get_coastal_ferry_forecasts, forecast_date=tomorrow)
-        except KricAuthError:
-            return await pages(client.get_coastal_ferry_forecasts, forecast_date=tomorrow, detailed=False)
+        # 07시 정기 수집은 전날 발표한 당일 운항분, 수동 CLI는 기존 익일 조회다.
+        return await forecasts(client, day if forecast_today else day + timedelta(days=1))
     if dataset == "specs" and vessel:
         return await pages(client.get_coastal_ferry_specs, vessel_name=vessel)
     rows = await pages(client.get_coastal_ferry_statuses, schedule_date=day)
@@ -156,7 +338,9 @@ async def maritime(client, dataset, day, vessel):
     return rows
 
 
-async def collect(factory, dataset, key=None, vessel=None, incremental=False):
+async def collect(
+    factory, dataset, key=None, vessel=None, incremental=False, *, forecast_today=False, check_owner=None
+):
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
     at = now_utc()
@@ -184,11 +368,18 @@ async def collect(factory, dataset, key=None, vessel=None, incremental=False):
         from kric import DataGoKrMaritimeClient
 
         async with DataGoKrMaritimeClient(key) as client:
-            items = await maritime(client, dataset, at.astimezone(SEOUL_TZ).date(), vessel)
+            items = await maritime(
+                client, dataset, at.astimezone(SEOUL_TZ).date(), vessel, forecast_today=forecast_today
+            )
     if vessel is not None:
         return len(items)
+    if check_owner is not None:
+        check_owner()
     async with factory.begin() as session:
         await publish(session, dataset, items, at)
+        # 잠금 대기나 대량 삽입 중 종료된 실행도 commit 전에 되돌린다.
+        if check_owner is not None:
+            check_owner()
     return len(items)
 
 
