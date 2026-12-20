@@ -158,3 +158,21 @@ test("저장값을 읽지 못한 키는 공용 상태(읽을 수 없음·사유)
   expect(container.textContent).toContain("읽을 수 없음");
   expect(container.textContent).toContain("KEX_EX_API_KEY · 관리 화면에서 저장한 값");
 });
+
+test("세션 폐기 후 늦은 기록 응답이 설정과 이전 쪽을 복구하지 않는다", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const read = vi.fn(() => pending);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/me")) return Response.json({ actor: "viewer", roles: [{ key: "viewer" }] });
+    if (url.includes("auth-events")) return read();
+    return Response.json({ writable: false, provider_keys: keys });
+  }));
+  const container = await mount();
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  await act(async () => { window.dispatchEvent(new Event("kor-travel-transport:admin-logout")); });
+  await act(async () => finish(Response.json({ ...events, next_before_id: 5 })));
+  expect(container.querySelector('[data-slot="auth-event-row"]')).toBeNull();
+  expect(container.querySelector('[data-slot="secret-settings-form"]')).toBeNull();
+  expect(container.textContent).not.toContain("이전 기록 더 보기");
+});
