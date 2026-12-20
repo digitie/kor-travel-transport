@@ -5,7 +5,7 @@ from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, false, insert, select, text, update
 
 from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import ProblemCode, unavailable
@@ -30,9 +30,29 @@ def match_key(name, address):
         return hashlib.sha256(f"{name.strip()}\n{address.strip()}".encode()).hexdigest()
 
 
+async def lock_generation(session, dataset, at):
+    """게시 트랜잭션 안에서만 잠근 뒤 0번 행의 세대(수집 시작 시각)를 확인한다."""
+    if session.get_bind().dialect.name == "postgresql":
+        # 빈 원장에는 잠글 행이 없다. 잠금을 얻은 다음 별도 READ COMMITTED 문장으로 최신 세대를 읽는다.
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('kor_travel_transport:mobility'), hashtext(:dataset))"),
+            {"dataset": dataset},
+        )
+    else:
+        # SQLite는 변경 행 없이 쓰기 트랜잭션을 먼저 시작해 판정과 교체 사이의 경합을 막는다.
+        await session.execute(update(Record).where(false()).values(collected_at=at))
+    current = await session.scalar(
+        select(Record.collected_at).where(Record.dataset == dataset, Record.ordinal == 0)
+    )
+    if current is not None and serialize_utc(current) >= serialize_utc(at):
+        raise ValueError("이미 같거나 더 최근 세대의 교통 자료가 있습니다.")
+    return current
+
+
 async def publish(session, dataset, items, at):
     if not items:
         raise ValueError("빈 수집 결과")
+    await lock_generation(session, dataset, at)
     await session.execute(delete(Record).where(Record.dataset == dataset))
     for start in range(0, len(items), 500):
         batch = []

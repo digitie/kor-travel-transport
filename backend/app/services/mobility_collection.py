@@ -188,7 +188,9 @@ async def maritime(client, dataset, day, vessel, *, forecast_today=False):
     return rows
 
 
-async def collect(factory, dataset, key=None, vessel=None, incremental=False, *, forecast_today=False):
+async def collect(
+    factory, dataset, key=None, vessel=None, incremental=False, *, forecast_today=False, check_owner=None
+):
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
     at = now_utc()
@@ -221,8 +223,13 @@ async def collect(factory, dataset, key=None, vessel=None, incremental=False, *,
             )
     if vessel is not None:
         return len(items)
+    if check_owner is not None:
+        check_owner()
     async with factory.begin() as session:
         await publish(session, dataset, items, at)
+        # 잠금 대기나 대량 삽입 중 종료된 실행도 commit 전에 되돌린다.
+        if check_owner is not None:
+            check_owner()
     return len(items)
 
 

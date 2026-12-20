@@ -29,6 +29,9 @@ def test_mobility_inventory_and_calendar():
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
     }
+    assert {s.name for s in defs.schedules if s.default_status.name == "STOPPED"} == {
+        job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
+    }
     for dataset, job in dag.MOBILITY_JOBS.items():
         assert job.name == f"mobility_{dataset.replace('-', '_')}_collection_job"
         assert job.tags["kortraveltransport/run_group"] == "reference"
@@ -36,7 +39,7 @@ def test_mobility_inventory_and_calendar():
         schedule = defs.get_schedule_def(job.name + "_schedule")
         assert schedule.job.name == job.name
         assert schedule.execution_timezone == "Asia/Seoul"
-        assert schedule.default_status.name == "RUNNING"
+        assert schedule.default_status.name == "STOPPED"
         start = datetime(2028, 2, 1, tzinfo=KST)
         ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, schedule.execution_timezone)
         if dataset == "forecast":
@@ -63,7 +66,9 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     public = dataset in {"parking", "shelters"}
     assert key == (None if public else "fixture")
     assert refresh.call_count == int(not public)
-    assert collect.await_args.kwargs == {"forecast_today": dataset == "forecast"}
+    assert collect.await_args.kwargs == {
+        "forecast_today": dataset == "forecast", "check_owner": dag.ensure_collection_owner_active,
+    }
 
 
 @pytest.mark.parametrize("key", [None, "fixture-private"])
@@ -98,3 +103,77 @@ def test_mobility_tick_coalesces_only_the_active_dataset():
         assert schedule.evaluate_tick(context).skip_message
         specs = dag.definitions.get_schedule_def("mobility_specs_collection_job_schedule")
         assert len(specs.evaluate_tick(context).run_requests) == 1
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+async def test_deferred_fetch_cannot_overwrite_replacement(client, monkeypatch, terminal):
+    import asyncio
+
+    from sqlalchemy import select
+
+    from app.core.time_utils import serialize_utc
+    from app.dagster.recovery import CollectionLeaseLost, collection_owner
+    from app.models import MobilityRecord
+
+    started, resume = asyncio.Event(), asyncio.Event()
+    source = dag.mobility_collection
+    first = datetime(2026, 12, 21, 2, 10, tzinfo=KST).astimezone(ZoneInfo("UTC"))
+    second = first.replace(minute=11)
+    monkeypatch.setattr(source, "now_utc", Mock(side_effect=[first, second]))
+
+    async def delayed(_client, _live, at):
+        if at == first:
+            started.set()
+            await resume.wait()
+            return [{"name": "A"}]
+        return [{"name": "B"}]
+
+    monkeypatch.setattr(source, "lots", delayed)
+    factory = client.app.state.session_factory
+    job = dag.MOBILITY_JOBS["parking"]
+    with DagsterInstance.local_temp() as instance:
+        run = instance.create_run_for_job(job, status=DagsterRunStatus.STARTED, tags=job.tags,
+                                          remote_job_origin=origin(job.name))
+        with collection_owner(run.run_id, instance):
+            old = asyncio.create_task(dag._run_mobility("parking", client.app.state.settings, None))
+        try:
+            await asyncio.wait_for(started.wait(), 10)
+            if terminal:
+                instance.report_run_failed(run)
+            # CLI와 정기 실행이 같은 DB 세대를 읽고 쓴다.
+            assert await source.collect(factory, "parking") == 1
+        finally:
+            resume.set()
+        with pytest.raises(CollectionLeaseLost if terminal else ValueError,
+                           match="종료된" if terminal else "최근 세대"):
+            await old
+    async with factory() as session:
+        stmt = select(MobilityRecord).where(MobilityRecord.dataset == "parking")
+        row, = list(await session.scalars(stmt))
+        assert row.payload == {"name": "B"}
+        assert serialize_utc(row.collected_at) == second
+
+
+async def test_owner_terminated_during_insert_rolls_back(client, monkeypatch):
+    from sqlalchemy import select
+
+    from app.dagster.recovery import CollectionLeaseLost, collection_owner
+    from app.models import MobilityRecord
+
+    source = dag.mobility_collection
+    monkeypatch.setattr(source, "lots", AsyncMock(return_value=[{"name": "A"}]))
+    with DagsterInstance.local_temp() as instance:
+        job = dag.MOBILITY_JOBS["parking"]
+        run = instance.create_run_for_job(job, status=DagsterRunStatus.STARTED, tags=job.tags,
+                                          remote_job_origin=origin(job.name))
+        publish = source.publish
+
+        async def terminate_after_insert(*args):
+            await publish(*args)
+            instance.report_run_failed(run)
+
+        monkeypatch.setattr(source, "publish", terminate_after_insert)
+        with collection_owner(run.run_id, instance), pytest.raises(CollectionLeaseLost):
+            await dag._run_mobility("parking", client.app.state.settings, None)
+    async with client.app.state.session_factory() as session:
+        assert await session.scalar(select(MobilityRecord).where(MobilityRecord.dataset == "parking")) is None

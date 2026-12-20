@@ -2186,6 +2186,12 @@ transport_schedule = schedule_factory(
 )
 
 
+# Manager 교체 전후의 정지 검사를 통과한 뒤 운영자가 새 일정만 개별 시작한다.
+_mobility_schedule = schedule_factory(
+    "transport", "kor-travel-transport", default_status=DefaultScheduleStatus.STOPPED,
+)
+
+
 # 원천별 한 작업만 등록한다. EV 증분·단일 선박 미리보기는 예약하지 않는다.
 MOBILITY_CRONS = {
     "parking": "10 2 5 * *",
@@ -2221,7 +2227,9 @@ async def _run_mobility(dataset: str, settings: Settings, key: str | None) -> in
         if OWNER.get() is not None:
             factory = owned_session_factory(engine, OWNER.get())
         async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
-            return await mobility_collection.collect(factory, dataset, key, forecast_today=dataset == "forecast")
+            return await mobility_collection.collect(
+                factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active
+            )
     finally:
         await engine.dispose()
 
@@ -2307,7 +2315,7 @@ definitions = Definitions(
         rest_area_menu_recommendations_job,
     ],
     schedules=[
-        *(transport_schedule(job=job, cron_schedule=MOBILITY_CRONS[dataset])
+        *(_mobility_schedule(job=job, cron_schedule=MOBILITY_CRONS[dataset])
           for dataset, job in MOBILITY_JOBS.items()),
         transport_schedule(job=public_parking_reference_job, cron_schedule="45 4 4 * *"),
         transport_schedule(

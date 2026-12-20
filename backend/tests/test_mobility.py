@@ -301,10 +301,11 @@ async def test_forecast_page_totals(client, monkeypatch, first, second, size, re
 
     factory = client.app.state.session_factory
     original = [{"vessel_name": name} for name in ("A", "B")]
+    at = datetime(2026, 12, 20, tzinfo=UTC)
     async with factory.begin() as session:
-        await publish(session, "forecast", original, now_utc())
+        await publish(session, "forecast", original, at - timedelta(days=1))
 
-    monkeypatch.setattr("app.services.mobility_collection.now_utc", lambda: datetime(2026, 12, 20, tzinfo=UTC))
+    monkeypatch.setattr("app.services.mobility_collection.now_utc", lambda: at)
     calls = []
 
     async def response(self, request, **kwargs):
@@ -515,3 +516,43 @@ async def test_basic_only_routes_with_missing_codes_remain_distinct(monkeypatch)
     monkeypatch.setattr(mobility_collection, "pages", AsyncMock(side_effect=[[], [*basic, basic[1]]]))
     api = SimpleNamespace(get_coastal_ferry_forecasts=AsyncMock())
     assert await maritime(api, "forecast", datetime(2026, 12, 20).date(), None) == basic
+
+
+async def test_ev_generation_fences_equal_and_out_of_order_writes(client):
+    from app.models import MobilityRecord
+    from app.services.ev_collection import apply_delta
+
+    factory = client.app.state.session_factory
+    at = now_utc()
+    station = {"provider_id": "S", "chargers": []}
+    async with factory.begin() as session:
+        await publish(session, "ev", [station], at)
+    with pytest.raises(ValueError, match="최근 세대"):
+        await apply_delta(factory, {}, at - timedelta(seconds=1))
+    newer = at + timedelta(seconds=1)
+    assert await apply_delta(factory, {}, newer) == 0
+    for start in (at, newer):
+        with pytest.raises(ValueError, match="최근 세대"):
+            async with factory.begin() as session:
+                await publish(session, "ev", [{"provider_id": "old"}], start)
+    async with factory() as session:
+        row = await session.get(MobilityRecord, ("ev", 0))
+        assert row.payload == station and serialize_utc(row.collected_at) == newer
+
+
+async def test_postgres_empty_dataset_publication_lock(client):
+    from sqlalchemy import text
+
+    factory = client.app.state.session_factory
+    async with factory.begin() as writer:
+        if writer.get_bind().dialect.name != "postgresql":
+            pytest.skip("PostgreSQL 트랜잭션 잠금")
+        at = now_utc()
+        await publish(writer, "shelters", [{"name": "B"}], at)
+        async with factory.begin() as other:
+            probe = text("SELECT pg_try_advisory_xact_lock(hashtext('kor_travel_transport:mobility'), hashtext(:dataset))")
+            assert not await other.scalar(probe, {"dataset": "shelters"})
+            assert await other.scalar(probe, {"dataset": "parking"})
+    with pytest.raises(ValueError, match="최근 세대"):
+        async with factory.begin() as older:
+            await publish(older, "shelters", [{"name": "A"}], at - timedelta(seconds=1))
