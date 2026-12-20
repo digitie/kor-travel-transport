@@ -1,4 +1,5 @@
 """교통 자료 동기화. 원문과 인증 정보는 저장하지 않는다."""
+
 import argparse
 import asyncio
 import hashlib
@@ -6,10 +7,12 @@ from dataclasses import fields
 from datetime import timedelta
 from typing import get_args
 
+from kric import KricAuthError
+
 from app.core.config import get_settings
 from app.core.time_utils import SEOUL_TZ, now_utc
 from app.db.session import create_engine_and_session_factory
-from app.mobility import Dataset, publish
+from app.mobility import Dataset, attach, publish
 
 
 def text(value):
@@ -43,44 +46,65 @@ def parking(row, at, operations=None, realtime=None):
     free = number(rt.get("pkfc_Available_ParkingLots_total"))
     if free is not None and capacity is not None and free > capacity:
         free = None
-    return dict(provider_id=identifier, source="15099883" if live else "15134478", name=name,
-                address=address or None, capacity=capacity, available_spaces=free,
-                availability_collected_at=at.isoformat() if free is not None else None,
-                free_minutes=number((operations or {}).get("opertn_bs_free_time")),
-                latitude=coordinate(row.get("prk_plce_entrc_la" if live else "주차장 입구위치 위도"),32,40),
-                longitude=coordinate(row.get("prk_plce_entrc_lo" if live else "주차장 입구위치 경도"),124,132))
+    return dict(
+        provider_id=identifier,
+        source="15099883" if live else "15134478",
+        name=name,
+        address=address or None,
+        capacity=capacity,
+        available_spaces=free,
+        availability_collected_at=at.isoformat() if free is not None else None,
+        free_minutes=number((operations or {}).get("opertn_bs_free_time")),
+        latitude=coordinate(row.get("prk_plce_entrc_la" if live else "주차장 입구위치 위도"), 32, 40),
+        longitude=coordinate(row.get("prk_plce_entrc_lo" if live else "주차장 입구위치 경도"), 124, 132),
+    )
 
 
 async def parking_index(method):
     index = {}
-    for page_no in range(1,10001):
-        page = await method(page_no=page_no,num_of_rows=100)
+    total = None
+    count = 0
+    for page_no in range(1, 10000):
+        page = await method(page_no=page_no, num_of_rows=100)
+        if total is None:
+            total = page.total_count
+        if total != page.total_count or page.page_no != page_no:
+            raise ValueError("주차장 페이지 변경")
+        count += len(page.items)
         for item in page.items:
             key = text(item.raw.get("prk_center_id"))
             if key:
                 index[key] = None if key in index else item.raw
         if page_no >= page.total_pages:
+            if count != total:
+                raise ValueError("주차장 응답 누락")
             return index
     raise ValueError("주차장 페이지 한도 초과")
 
 
 async def lots(client, live, at):
     if not live:
-        return [item async for row in client.file_data.iter_file_all("datagokr_parking_facilities")
-                if (item := parking(row.raw, at))]
+        return [
+            item
+            async for row in client.file_data.iter_file_all("datagokr_parking_facilities")
+            if (item := parking(row.raw, at))
+        ]
     api = client.parking_info
     facilities = await parking_index(api.facilities)
     operations = await parking_index(api.operations)
     realtime = await parking_index(api.realtime)
-    return [item for key,row in facilities.items() if row and
-            (item := parking(row, at, operations.get(key), realtime.get(key)))]
+    return [
+        item
+        for key, row in facilities.items()
+        if row and (item := parking(row, at, operations.get(key), realtime.get(key)))
+    ]
 
 
 async def shelters(client):
     result = []
     for row in (await client.facility.drowsy_shelters()).items:
-        item = row.model_dump(mode="json",exclude={"raw"})
-        identity = [row.name,row.route_no,row.direction,row.latitude,row.longitude]
+        item = row.model_dump(mode="json", exclude={"raw"})
+        identity = [row.name, row.route_no, row.direction, row.latitude, row.longitude]
         item["provider_id"] = hashlib.sha256(str(identity).encode()).hexdigest()
         result.append(item)
     return result
@@ -88,76 +112,95 @@ async def shelters(client):
 
 async def pages(method, **kwargs):
     rows = []
-    for n in range(1,101):
-        page = await method(page_no=n,num_of_rows=100,**kwargs)
-        rows.extend({f.name:getattr(x,f.name) for f in fields(x) if f.name != "raw"} for x in page)
-        if len(page)<100:
+    for n in range(1, 101):
+        page = await method(page_no=n, num_of_rows=100, **kwargs)
+        rows.extend(
+            {
+                f.name: getattr(x, f.name)
+                for f in fields(x)
+                if f.name
+                not in {"raw", "remarks", "cancellation_other_reason", "vessel_number", "operator_name"}
+            }
+            for x in page
+        )
+        if len(page) < 100:
             return rows
     raise ValueError("항로 페이지 한도 초과")
 
 
-def attach(rows, extra, keys, label):
-    index = {}
-    for item in extra:
-        key = tuple(item.get(k) for k in keys)
-        if all(key):
-            index[key] = None if key in index else item
-    for row in rows:
-        row[label] = index.get(tuple(row.get(k) for k in keys))
-
-
 async def maritime(client, dataset, day, vessel):
     if dataset == "forecast":
-        return await pages(client.get_coastal_ferry_forecasts,forecast_date=day+timedelta(days=1))
+        tomorrow = day + timedelta(days=1)
+        try:
+            return await pages(client.get_coastal_ferry_forecasts, forecast_date=tomorrow)
+        except KricAuthError:
+            return await pages(client.get_coastal_ferry_forecasts, forecast_date=tomorrow, detailed=False)
+    if dataset == "specs" and vessel:
+        return await pages(client.get_coastal_ferry_specs, vessel_name=vessel)
+    rows = await pages(client.get_coastal_ferry_statuses, schedule_date=day)
+    names = sorted({x["vessel_name"] for x in rows if x["vessel_name"]})
     if dataset == "specs":
-        return await pages(client.get_coastal_ferry_specs,vessel_name=vessel)
-    rows = await pages(client.get_coastal_ferry_statuses,schedule_date=day)
+        specs = []
+        for name in names:
+            specs.extend(await pages(client.get_coastal_ferry_specs, vessel_name=name))
+        return specs
     routes = await pages(client.get_coastal_ferry_routes)
-    keys = ["licensed_route_code","operating_route_code"]
-    attach(rows,routes,keys,"route")
+    keys = ["licensed_route_code", "operating_route_code"]
+    attach(rows, routes, keys, "route")
     schedules = []
-    for name in sorted({x["vessel_name"] for x in rows if x["vessel_name"]}):
-        schedules.extend(await pages(client.get_coastal_ferry_schedules,schedule_date=day,vessel_name=name))
-    attach(rows,schedules,[*keys,"vessel_code","schedule_date","departure_time"],"schedule")
+    for name in names:
+        schedules.extend(await pages(client.get_coastal_ferry_schedules, schedule_date=day, vessel_name=name))
+    attach(rows, schedules, [*keys, "vessel_code", "schedule_date", "departure_time"], "schedule")
     return rows
 
 
 async def collect(factory, dataset, key=None, vessel=None, incremental=False):
     at = now_utc()
-    if dataset not in ("shelters","parking") and not key:
+    if dataset not in ("shelters", "parking") and not key:
         raise ValueError("서비스 키 필요")
     if dataset == "shelters":
         from krex import KrexClient
+
         async with KrexClient() as client:
             items = await shelters(client)
     elif dataset.startswith("parking"):
         from datagokr import DataGoKrClient
-        async with DataGoKrClient(api_key=key if dataset=="parking-live" else None,timeout=60,max_rps=1) as client:
-            items = await lots(client,dataset=="parking-live",at)
+
+        async with DataGoKrClient(
+            api_key=key if dataset == "parking-live" else None, timeout=60, max_rps=1
+        ) as client:
+            items = await lots(client, dataset == "parking-live", at)
     elif dataset == "ev":
         from app.services.ev_collection import stations
-        items = await stations(factory,key,incremental,at)
+
+        items = await stations(factory, key, incremental, at)
         if incremental:
             return items
     else:
         from kric import DataGoKrMaritimeClient
+
         async with DataGoKrMaritimeClient(key) as client:
-            items = await maritime(client,dataset,at.astimezone(SEOUL_TZ).date(),vessel)
+            items = await maritime(client, dataset, at.astimezone(SEOUL_TZ).date(), vessel)
     async with factory.begin() as session:
-        await publish(session,dataset,items,at)
+        await publish(session, dataset, items, at)
     return len(items)
 
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("dataset",choices=get_args(Dataset))
+    parser.add_argument("dataset", choices=get_args(Dataset))
     parser.add_argument("--vessel")
-    parser.add_argument("--incremental",action="store_true")
+    parser.add_argument("--incremental", action="store_true")
     args = parser.parse_args()
     settings = get_settings()
-    engine,factory = create_engine_and_session_factory(settings.database_url,collector=True)
+    engine, factory = create_engine_and_session_factory(settings.database_url, collector=True)
     try:
-        print(args.dataset,await collect(factory,args.dataset,settings.data_go_kr_service_key,args.vessel,args.incremental))
+        print(
+            args.dataset,
+            await collect(
+                factory, args.dataset, settings.data_go_kr_service_key, args.vessel, args.incremental
+            ),
+        )
     except Exception as exc:
         raise SystemExit(type(exc).__name__) from None
     finally:

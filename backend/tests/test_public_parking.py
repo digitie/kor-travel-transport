@@ -412,3 +412,36 @@ def test_enrichment_unique_only_and_expiry(client):
     assert asyncio.run(refresh(age=12)).available_spaces is None
     assert asyncio.run(refresh(count=2)) is None
     assert "enrichment" not in client.get(path).json()
+
+
+def test_live_parking_enrichment(client):
+    import os
+    from app.services.mobility_collection import collect
+
+    if os.getenv("TRANSPORT_MOBILITY_LIVE") != "1":
+        pytest.skip("실측 선택 필요")
+    settings = client.app.state.settings.model_copy(update={
+        "public_parking_collection_enabled": True, "api_timeout_seconds": 60,
+    })
+
+    async def run():
+        factory = client.app.state.session_factory
+        await collect(factory, "parking")
+        async with factory() as session:
+            result = await PublicParkingCollectionService(settings).collect(session)
+            assert result["status"] == "success"
+        cursor = None
+        while True:
+            async with factory() as session:
+                page = await parking_page(session, 1000, cursor, None, export=True)
+                for item in page.items:
+                    if item.enrichment:
+                        return item.id, item.enrichment.provider_id
+                if not page.has_more:
+                    pytest.fail("일치하는 주차장 없음")
+                cursor = page.next_cursor
+
+    identifier, provider_id = asyncio.run(run())
+    detail = client.get(f"/v1/transport/parking-lots/{identifier}").json()
+    assert detail["enrichment"]["provider_id"] == provider_id
+    assert detail["enrichment"]["available_spaces"] is None
