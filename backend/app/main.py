@@ -941,6 +941,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # 일시 DB 불가(pool·접속·PG 기동 중)는 export 경로에서 503 TRANSIENT_DB다(ADR-013 개정 2026-11-24).
             ("/v1/service/exports/airports", "get"): (404, 503),
             ("/v1/service/exports/parking-lots", "get"): (404, 503),
+            ("/v1/service/exports/mobility/{dataset}", "get"): (404, 503),
         }
         components["ServiceExportProblemDetails"] = {
             "allOf": [{"$ref": "#/components/schemas/ProblemDetails"}, {

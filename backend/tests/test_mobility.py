@@ -1,0 +1,91 @@
+import asyncio
+import os
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.core.time_utils import now_utc
+from app.mobility import publish
+from app.models import EvDailyBudget
+from app.services.ev_collection import reserve
+from app.services.mobility_collection import attach, collect, lots
+
+
+def test_ev_budget_and_delta(client,monkeypatch):
+    factory = client.app.state.session_factory
+    calls = []
+    async def response(self,url,params):
+        calls.append(url)
+        status = "3" if "period" in params else "2"
+        return httpx.Response(200,request=httpx.Request("GET",url),text=f"""
+        <response><resultCode>00</resultCode><pageNo>1</pageNo><totalCount>1</totalCount>
+        <item><statId>S</statId><statNm>시청</statNm><chgerId>01</chgerId><stat>{status}</stat>
+        <output>100</output><statUpdDt>20261220130000</statUpdDt></item></response>""")
+    monkeypatch.setattr(httpx.AsyncClient,"get",response)
+    async def run():
+        assert await collect(factory,"ev","fixture")==1
+        assert await collect(factory,"ev","fixture",incremental=True)==1
+        async with factory.begin() as session:
+            counter = await session.scalar(select(EvDailyBudget))
+            assert counter.calls==2
+            counter.calls=900
+        with pytest.raises(RuntimeError):
+            await reserve(factory)
+    asyncio.run(run())
+    assert len(calls)==2
+    item = client.get("/v1/transport/mobility/ev?q=시청").json()["items"][0]
+    assert item["available"]==0 and item["max_kw"]==100 and item["total"]==1
+
+
+def test_mobility_export_boundary(test_settings):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    settings = test_settings.model_copy(update={"transport_service_export_token":"x"*40})
+    with TestClient(create_app(settings),client=("127.0.0.1",50000)) as client:
+        path = "/v1/service/exports/mobility/shelters"
+        headers = {"x-kor-travel-transport-service-token":"x"*40}
+        assert client.get(path).status_code==404
+        assert client.get(path,headers=headers).status_code==503
+        async def run():
+            async with client.app.state.session_factory.begin() as session:
+                await publish(session,"shelters",[dict(name="쉼터",direction=x) for x in ("상","하")],now_utc())
+        asyncio.run(run())
+        assert client.get(path+"?limit=1",headers=headers).json()["has_more"]
+        assert client.get(path+"?offset=1",headers=headers).json()["items"][0]["direction"]=="하"
+
+
+async def test_linked_parking():
+    def method(**row):
+        return AsyncMock(return_value=SimpleNamespace(total_pages=1,items=[SimpleNamespace(raw=row)]))
+    api = SimpleNamespace(facilities=method(prk_center_id="1",prk_plce_nm="청사"),
+        operations=method(prk_center_id="1",opertn_bs_free_time="15"),
+        realtime=method(prk_center_id="2",pkfc_Available_ParkingLots_total="0"))
+    row, = await lots(SimpleNamespace(parking_info=api),True,now_utc())
+    assert row["free_minutes"]==15 and row["available_spaces"] is None
+
+
+def test_ambiguous_and_missing_codes_never_join():
+    rows = [{"code":"A"},{"code":None},{"code":"C"}]
+    attach(rows,[*(row.copy() for row in rows),rows[0]],["code"],"spec")
+    assert rows[0]["spec"] is None and rows[1]["spec"] is None and rows[2]["spec"] == {"code":"C"}
+
+
+@pytest.mark.parametrize("dataset",["shelters","parking","ev","parking-live","ferry","forecast"])
+def test_live_collection_and_api(client,dataset):
+    if os.getenv("TRANSPORT_MOBILITY_LIVE")!="1":
+        pytest.skip("실측 선택 필요")
+    key = os.getenv("DATA_GO_KR_SERVICE_KEY")
+    if dataset not in ("shelters","parking") and not key:
+        pytest.skip("서비스 키 없음")
+    async def run():
+        try:
+            return await collect(client.app.state.session_factory,dataset,key)
+        except Exception as exc:
+            pytest.fail(type(exc).__name__,pytrace=False)
+    assert asyncio.run(run())>0
+    result = client.get("/v1/transport/mobility/"+dataset+"?limit=1").json()
+    assert len(result["items"])==1 and "raw" not in result["items"][0]

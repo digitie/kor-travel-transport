@@ -230,7 +230,7 @@ def build_service_export_router(
 
     router = APIRouter(prefix="/service/exports", dependencies=[Depends(require_service_token)],
                        tags=["service-exports"])
-    router.include_router(mobility_router(get_db))
+    router.include_router(mobility_router(get_db, export=True))
     router.include_router(build_public_parking_export_router(get_db))
     # app마다 하나. 기동 전(event loop 밖)에 만들어도 anyio가 첫 사용 때 backend에 묶는다(`fuel_map_limiter`와 같다).
     render_limiter = CapacityLimiter(RENDER_CONCURRENCY)

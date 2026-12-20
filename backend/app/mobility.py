@@ -3,7 +3,9 @@ import hashlib
 from datetime import timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
+from app.core.problems import ProblemCode, unavailable
+from app.core.export_guard import ExportDeadlineRoute
 from sqlalchemy import delete, insert, select
 
 from app.core.time_utils import now_utc, serialize_utc
@@ -37,8 +39,8 @@ def visible(row):
     return item
 
 
-def mobility_router(get_db):
-    router = APIRouter()
+def mobility_router(get_db, *, export=False):
+    router = APIRouter(route_class=ExportDeadlineRoute) if export else APIRouter()
 
     @router.get("/mobility/{dataset}")
     async def page(dataset: Dataset, limit: int = Query(100, ge=1, le=1000),
@@ -48,7 +50,7 @@ def mobility_router(get_db):
             await session.connection(execution_options={"isolation_level":"REPEATABLE READ"})
         at = await session.scalar(select(Record.collected_at).where(Record.dataset==dataset,Record.ordinal==0))
         if at is None:
-            raise HTTPException(503,"아직 수집된 자료가 없습니다.")
+            raise unavailable(ProblemCode.EXPORT_NO_HISTORY,"아직 수집된 자료가 없습니다.")
         stmt = select(Record).where(Record.dataset==dataset)
         if q.strip():
             stmt = stmt.where(Record.search_text.contains(q.strip(),autoescape=True))
