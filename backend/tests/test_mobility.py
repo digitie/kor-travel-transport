@@ -596,3 +596,71 @@ async def test_forecast_matches_like_route_fields_across_sdk_feeds(
     assert rows[0]["route_category_code"] == "1"
     if expected == 2:
         assert rows[1]["route_category_code"] is None
+
+
+@pytest.mark.parametrize("code,name", [("mhcd", "mhcdnm"), ("uhcd", "uhcdnm")])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("case", ["same_name", "blank", "exact", "exact_then_name"])
+async def test_forecast_pairing_is_unique_and_order_independent(monkeypatch, code, name, reverse, swap, case):
+    from kric import DataGoKrMaritimeClient
+
+    coded = [{code: "01", name: "서쪽"}, {code: "02", name: "서쪽"}]
+    partial = [{name: "서쪽"}]
+    if case == "blank":
+        coded[1][name] = "동쪽"
+        partial = [{}]
+    if case in {"exact", "exact_then_name"}:
+        exact = {code: "01", name: "구 명칭"}
+        partial = [exact] if case == "exact" else [*partial, exact]
+    if reverse:
+        coded.reverse()
+        partial.reverse()
+
+    async def respond(self, request, **kwargs):
+        detailed = "forecastnew" in request.url.path
+        routes = coded if detailed == swap else partial
+        rows = [dict(ilja="20261221", chtm="0700", ygcd="V", ygnm="시험", **route) for route in routes]
+        if detailed:
+            for row in rows:
+                row["hrgb"] = "1"
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"},
+            "body": {"totalCount": len(rows), "pageNo": 1, "dataList": rows},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    async with DataGoKrMaritimeClient("fixture") as client:
+        result = maritime(client, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+        if case in {"same_name", "blank"}:
+            with pytest.raises(ValueError, match="예보 항로"):
+                await result
+            return
+        rows = await result
+    field = "licensed_route_code" if code == "mhcd" else "operating_route_code"
+    assert sorted(r[field] for r in rows) == ["01", "02"]
+    assert next(r for r in rows if r[field] == "01")["route_category_code"] == "1"
+    if case == "exact_then_name":
+        assert all(r["route_category_code"] == "1" for r in rows)
+
+
+async def test_ambiguous_forecast_does_not_publish_partial_result(client, monkeypatch):
+    from app.models import MobilityRecord
+    from app.services import mobility_collection
+
+    factory = client.app.state.session_factory
+    before = now_utc() - timedelta(days=1)
+    original = [{"vessel_name": "기존"}]
+    async with factory.begin() as session:
+        await publish(session, "forecast", original, before)
+    common = dict(vessel_code="V", departure_time="0700", forecast_date="20261221", operating_route_name="서쪽")
+    detail = [dict(common, vessel_code="X"), common]
+    basic = [dict(common, operating_route_code=code) for code in ("01", "02")]
+    monkeypatch.setattr(mobility_collection, "now_utc", lambda: datetime(2026, 12, 20, 22, tzinfo=UTC))
+    monkeypatch.setattr(mobility_collection, "pages", AsyncMock(side_effect=[detail, basic]))
+    with pytest.raises(ValueError, match="예보 항로"):
+        await collect(factory, "forecast", "fixture", forecast_today=True)
+    async with factory() as session:
+        saved = list(await session.scalars(select(MobilityRecord).where(MobilityRecord.dataset == "forecast")))
+        assert [row.payload for row in saved] == original
+        assert serialize_utc(saved[0].collected_at) == before

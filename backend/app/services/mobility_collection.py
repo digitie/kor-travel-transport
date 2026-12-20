@@ -136,42 +136,70 @@ async def pages(method, *, allow_initial_denial=False, **kwargs):
     raise ValueError("항로 페이지 한도 초과")
 
 
-def _same_forecast_route(left, right):
-    # 양쪽에 코드가 있을 때만 코드로 판정한다. 한쪽이 생략했으면 공통 명칭을 대조한다.
-    for (code, name), (other_code, other_name) in zip(left, right, strict=True):
-        if code and other_code:
-            if code != other_code:
-                return False
-        elif name and other_name and name != other_name:
+_ROUTES = ("licensed", "operating")
+
+
+def _forecast_identity(row):
+    # 같은 원천에서는 코드가 있으면 이름 변경을 무시하고, 없으면 이름을 보존한다.
+    identity = []
+    for kind in _ROUTES:
+        code = text(row.get(f"{kind}_route_code"))
+        identity.append((code, "" if code else text(row.get(f"{kind}_route_name"))))
+    return tuple(identity)
+
+
+def _compatible_routes(left, right):
+    for kind in _ROUTES:
+        a, b = (text(row.get(f"{kind}_route_code")) for row in (left, right))
+        if not (a and b):
+            a, b = (text(row.get(f"{kind}_route_name")) for row in (left, right))
+        if a and b and a != b:
             return False
     return True
 
 
+def _merge_sailing(detail, basic):
+    # 같은 날짜·선박·출항시각 안에서 코드로 확정된 쌍을 먼저 제외한다.
+    exact = {key for key in detail.keys() & basic.keys() if any(code for code, _ in key)}
+    remaining = {key: row for key, row in basic.items() if key not in exact}
+    matches = {}
+    used = set()
+    for left, row in detail.items():
+        if left in exact:
+            continue
+        for right, candidate in remaining.items():
+            if not _compatible_routes(row, candidate):
+                continue
+            # 어느 방향으로든 후보가 둘이면 순서로 결정하거나 일부만 게시하지 않는다.
+            if left in matches or right in used:
+                raise ValueError("예보 항로 대응이 모호합니다.")
+            matches[left] = right
+            used.add(right)
+
+    for left, right in matches.items():
+        # 상세 예보를 우선하되 기본에만 있는 항로 코드는 버리지 않는다.
+        for kind in _ROUTES:
+            field = f"{kind}_route_code"
+            if not text(detail[left].get(field)) and text(basic[right].get(field)):
+                detail[left][field] = basic[right][field]
+    return [*detail.values(), *(row for key, row in remaining.items() if key not in used)]
+
+
 async def forecasts(client, target):
-    # 두 서비스가 같은 운항 건을 제공한다. 상세를 먼저 넣고 기본에만 있는 운항을 보충한다.
-    rows = {}
-    detail_routes = {}
+    sailings = {}
     for detailed in (True, False):
         batch = await pages(
             client.get_coastal_ferry_forecasts, forecast_date=target, detailed=detailed,
-            allow_initial_denial=detailed or bool(rows),
+            allow_initial_denial=detailed or bool(sailings),
         )
         for row in batch:
             if row["forecast_date"] != target.strftime("%Y%m%d"):
                 raise ValueError("예보 대상일 불일치")
             sailing = (row["vessel_code"], row["departure_time"].zfill(4))
-            route = tuple(
-                (text(row.get(f"{kind}_route_code")), text(row.get(f"{kind}_route_name")))
-                for kind in ("licensed", "operating")
-            )
-            # 선택 코드 누락 보정은 상세와 기본 사이에서만 한다. 기본끼리 다른 항로를 가리지 않는다.
-            if detailed:
-                detail_routes.setdefault(sailing, set()).add(route)
-            elif any(_same_forecast_route(route, other) for other in detail_routes.get(sailing, ())):
-                continue
-            identity = tuple((code, "" if code else name) for code, name in route)
-            rows.setdefault((sailing, identity), row)
-    return list(rows.values())
+            detail, basic = sailings.setdefault(sailing, ({}, {}))
+            feed = detail if detailed else basic
+            feed.setdefault(_forecast_identity(row), row)
+    return [row for detail, basic in sailings.values() for row in _merge_sailing(detail, basic)]
 
 
 async def maritime(client, dataset, day, vessel, *, forecast_today=False):
