@@ -234,3 +234,28 @@ test("상세 잔여면이 만료된 뒤 같은 저장본을 다시 읽어도 만
     expect(container.textContent).toContain("잔여 주차면미제공");
   } finally { await done(); vi.useRealTimers(); }
 });
+
+test.each(["유지", "사라짐", "이동"])("상세 잔여면 갱신 중 지도 버튼 포커스: %s", async mode => {
+  const item = lot(1, { enrichment: {
+    source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
+    entrance_latitude: null, entrance_longitude: null, available_spaces: 0,
+    availability_collected_at: new Date().toISOString(),
+  } });
+  let reply!: (body: Response) => void;
+  vi.mocked(fetch).mockResolvedValueOnce(response(item))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { reply = resolve; }));
+  const { container, done } = await mount(<PublicParkingDetails id={1} onShowMap={vi.fn()} />);
+  try {
+    const map = container.querySelector("button")!;
+    const phone = container.querySelector("a")!;
+    map.focus();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(document.activeElement).toBe(map);
+    expect(map.closest('[aria-busy="true"]')).toBeTruthy();
+    expect(container.textContent).not.toContain("만차");
+    if (mode === "이동") phone.focus();
+    await act(async () => { reply(response(mode === "유지" ? item : { ...item, latitude: null })); });
+    expect(document.activeElement).toBe(mode === "유지" ? map : mode === "이동" ? phone : container.querySelector("section"));
+    expect(container.textContent).toContain("만차 (0면)");
+  } finally { await done(); }
+});

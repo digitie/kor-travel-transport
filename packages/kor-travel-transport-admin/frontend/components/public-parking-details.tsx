@@ -10,30 +10,38 @@ import { ParkingOpeningHours } from "./place-opening-hours";
 import { parkingNumber, type PublicParkingItem } from "@/lib/public-parking";
 import { collectionSourceLabel } from "@/lib/transport-presentation";
 
+function mapButtonFocus(node: HTMLButtonElement | null) {
+  if (!node) return;
+  const section = node.closest("section");
+  return () => {
+    if (document.activeElement === node) section?.focus();
+  };
+}
+
 export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?: () => void }) {
   const [reload, setReload] = useState(0);
-  const key = `${id}:${reload}`;
-  const [state, setState] = useState<{ key: string; data?: PublicParkingItem; error?: string }>();
+  const [state, setState] = useState<{ id: number; reload: number; data?: PublicParkingItem; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
     transportGet<PublicParkingItem>(`transport/parking-lots/${id}`,
       AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]))
-      .then(data => { if (!controller.signal.aborted) setState({ key, data }); })
-      .catch(error => { if (!controller.signal.aborted) setState({ key, error: error instanceof TransportError ? error.message : "주차장 정보를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요." }); });
+      .then(data => { if (!controller.signal.aborted) setState({ id, reload, data }); })
+      .catch(error => { if (!controller.signal.aborted) setState({ id, reload, error: error instanceof TransportError ? error.message : "주차장 정보를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요." }); });
     return () => controller.abort();
-  }, [id, key]);
-  const current = state?.key === key ? state : undefined;
+  }, [id, reload]);
+  const current = state?.id === id ? state : undefined;
+  const busy = current?.reload !== reload;
   const live = current?.data?.enrichment?.source === "15099883";
   const refresh = useCallback(() => {
     if (live) setReload(value => value + 1);
   }, [live]);
-  const fresh = useParkingFreshness(current?.data?.enrichment?.availability_collected_at, refresh);
-  if (!current) return <section className="inspector-section" aria-label="주차장 상세" aria-busy="true"><p role="status">주차장 기준정보 확인 중…</p><Skeleton className="h-24 w-full" aria-hidden="true" /></section>;
-  if (!current.data) return <section className="inspector-section"><Alert variant="destructive"><AlertDescription><p>{current.error}</p><Button variant="outline" type="button" onClick={() => setReload(value => value + 1)}>주차장 정보 다시 조회</Button></AlertDescription></Alert></section>;
+  const fresh = useParkingFreshness(busy ? null : current?.data?.enrichment?.availability_collected_at, refresh);
+  if (!current || (busy && !current.data)) return <section className="inspector-section" aria-label="주차장 상세" aria-busy="true"><p role="status">주차장 기준정보 확인 중…</p><Skeleton className="h-24 w-full" aria-hidden="true" /></section>;
+  if (!current.data) return <section tabIndex={-1} aria-label="주차장 상세" className="inspector-section"><Alert variant="destructive"><AlertDescription><p>{current.error}</p><Button variant="outline" type="button" onClick={() => setReload(value => value + 1)}>주차장 정보 다시 조회</Button></AlertDescription></Alert></section>;
   const item = current.data;
   const phone = item.phone?.replace(/[^+\d]/g, "");
   const rate = (minutes: number | null, fee: number | null) => `${parkingNumber(minutes, "분")} / ${parkingNumber(fee, "원")}`;
-  return <section className="inspector-section public-parking-details" aria-label="주차장 상세">
+  return <section tabIndex={-1} aria-busy={busy} className="inspector-section public-parking-details" aria-label="주차장 상세">
     <ParkingAvailability enrichment={item.enrichment} fresh={fresh} />
     {!item.is_current ? <Alert><AlertDescription>현재 완료된 수집본에 포함되지 않은 이전 저장 정보입니다.</AlertDescription></Alert> : null}
     <h3>주차장 안내</h3>
@@ -44,7 +52,7 @@ export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?
       {row("전화", phone ? <a className="inline-link" href={`tel:${phone}`}>{item.phone}</a> : item.phone)}
       {row("관리기관", item.institution_name)}{row("장애인 주차", item.disabled_parking)}
     </dl>
-    {hasCoordinates(item) && onShowMap ? <Button type="button" variant="outline" onClick={onShowMap}>지도에서 위치 보기</Button> : !hasCoordinates(item) ? <p className="quiet">좌표 미등록 · 목록에서 기준정보를 확인할 수 있습니다.</p> : null}
+    {hasCoordinates(item) && onShowMap ? <Button ref={mapButtonFocus} type="button" variant="outline" onClick={onShowMap}>지도에서 위치 보기</Button> : !hasCoordinates(item) ? <p className="quiet">좌표 미등록 · 목록에서 기준정보를 확인할 수 있습니다.</p> : null}
     <h3>요금</h3>
     <dl className="public-parking-data">
       {row("요금 안내", item.fee_info)}{row("기본", rate(item.basic_minutes, item.basic_fee))}

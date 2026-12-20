@@ -1,7 +1,7 @@
 "use client";
 
 import { useParkingFreshness } from "./use-parking-freshness";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { dateTime, transportGet, TransportError } from "@/lib/journey";
 import { Button } from "./ui/button";
 
@@ -48,16 +48,27 @@ export function MobilityPanel({ dataset }: { dataset: Dataset }) {
   const [open, setOpen] = useState(false);
   return <details className="my-2 rounded-control border border-border bg-card p-3" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{titles[dataset]}</summary>
-    {open && <Results dataset={dataset} />}
+    {open && <Results key={dataset} dataset={dataset} />}
   </details>;
+}
+
+function paginationFocus(node: HTMLButtonElement | null) {
+  if (!node) return;
+  const input = node.closest("[aria-busy]")?.querySelector("input");
+  return () => {
+    if (document.activeElement === node) input?.focus();
+  };
 }
 
 function Results({ dataset }: { dataset: Dataset }) {
   const [query, setQuery] = useState("");
   const [request, setRequest] = useState<{ offset: number; q: string; snapshot?: string; reset?: boolean }>({ offset: 0, q: "" });
-  const [result, setResult] = useState<{ request: typeof request; data?: Page; error?: string }>();
+  const active = useRef<AbortController | null>(null);
+  const [reload, setReload] = useState(0);
+  const [result, setResult] = useState<{ request: typeof request; reload: number; data?: Page; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
+    active.current = controller;
     const params = new URLSearchParams({ limit: "5", offset: String(request.offset), q: request.q });
     transportGet<Page>(`transport/mobility/${dataset}?${params}`, AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]))
       .then(data => {
@@ -66,33 +77,38 @@ function Results({ dataset }: { dataset: Dataset }) {
           setRequest({ offset: 0, q: request.q, reset: true });
           return;
         }
-        setResult({ request, data });
+        setResult({ request, reload, data });
       })
-      .catch(error => { if (!controller.signal.aborted) setResult({ request, error: error instanceof TransportError ? error.message : "자료 조회 실패" }); });
+      .catch(error => { if (!controller.signal.aborted) setResult({ request, reload, error: error instanceof TransportError ? error.message : "자료 조회 실패" }); });
     return () => controller.abort();
-  }, [request, dataset]);
+  }, [request, dataset, reload]);
   const current = result?.request === request ? result : undefined;
+  const busy = current?.reload !== reload;
   const data = current?.data;
   const refresh = useCallback(() => {
-    if (dataset === "parking-live") setRequest(previous => ({ ...previous }));
+    if (dataset === "parking-live") setReload(value => value + 1);
   }, [dataset]);
-  const fresh = useParkingFreshness(dataset === "parking-live" ? data?.collected_at : null, refresh);
-  return <div className="mt-3 grid min-w-0 gap-3 text-sm">
-    <form className="flex gap-2" action={() => setRequest({ offset: 0, q: query.trim() })}>
+  const fresh = useParkingFreshness(!busy && dataset === "parking-live" ? data?.collected_at : null, refresh);
+  return <div aria-busy={busy} className="mt-3 grid min-w-0 gap-3 text-sm">
+    <form className="flex gap-2" action={() => {
+      // 폼 전환이 커밋되기 전에 이전 페이지가 검색어를 되돌리지 못하게 한다.
+      active.current?.abort();
+      setRequest({ offset: 0, q: query.trim() });
+    }}>
       <input className="min-w-0 flex-1 rounded-control border border-border px-3" name="q" value={query} onChange={e => setQuery(e.target.value)} maxLength={100}
         aria-label={titles[dataset] + " 검색"} placeholder="이름 또는 지역 검색" />
       <Button type="submit" variant="outline">검색</Button>
     </form>
     <p role="status" className="text-text-secondary">
-      {request.reset && "자료가 갱신되어 첫 페이지로 이동했습니다. "}{!current ? "조회 중…" : current.error ||
+      {request.reset && "자료가 갱신되어 첫 페이지로 이동했습니다. "}{busy ? "조회 중…" : current?.error ||
       (data?.items.length ? "저장 기준 " + dateTime(data.collected_at) : "검색 결과가 없습니다.")}</p>
     {data?.items.map((item, i) => <article key={request.offset + i} className="td-record border-t border-border pt-3 wrap-anywhere">
       <strong>{item.name || item.vessel_name || item.provider_id || "이름 미제공"}</strong>
       <p className="mt-1 text-text-secondary">{record(dataset, item, fresh).filter(Boolean).join(" · ")}</p>
     </article>)}
     {data && (request.offset > 0 || data.has_more) && <div className="flex gap-2">
-      <Button variant="outline" disabled={!request.offset} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset - 5 })}>이전</Button>
-      <Button variant="outline" disabled={!data.has_more} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset + 5 })}>다음</Button>
+      <Button ref={paginationFocus} variant="outline" disabled={!request.offset} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset - 5 })}>이전</Button>
+      <Button ref={data.has_more ? paginationFocus : undefined} variant="outline" disabled={!data.has_more} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset + 5 })}>다음</Button>
     </div>}
   </div>;
 }
