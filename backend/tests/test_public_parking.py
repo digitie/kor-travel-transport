@@ -380,7 +380,7 @@ def test_monthly_job_stays_out_of_realtime_parking_run_group():
     assert job.tags["kortraveltransport/run_group"] != REALTIME_RUN_GROUP
 
 
-def test_enrichment_unique_only_and_expiry(client):
+def test_enrichment_unique_only_and_expiry(client, monkeypatch):
     from datetime import timedelta
     from app.core.time_utils import now_utc
     from app.mobility import publish
@@ -395,8 +395,11 @@ def test_enrichment_unique_only_and_expiry(client):
             await PublicParkingCollectionService(settings, client_factory=client_for([[provider()]])).collect(session)
             return await session.scalar(select(PublicParkingLot.id))
 
-    async def refresh(count=1, age=0):
-        at = now_utc() - timedelta(minutes=age)
+    # 같은 세대의 관측값이 만료되는 시점만 이동한다. 과거 세대 발행은 허용하지 않는다.
+    at = now_utc()
+    monkeypatch.setattr("app.mobility.now_utc", lambda: at)
+
+    async def refresh(count=1):
         row = parking({"prk_center_id":"B","prk_plce_nm":"시청 주차장","prk_plce_adres":"서울 중구 1"},
                       at, {"opertn_bs_free_time":"0"}, {"pkfc_Available_ParkingLots_total":"0"})
         async with factory.begin() as session:
@@ -409,7 +412,12 @@ def test_enrichment_unique_only_and_expiry(client):
     data = client.get(path).json()["enrichment"]
     assert data["available_spaces"] == data["free_minutes"] == 0
     assert data["provider_id"] == "B"
-    assert asyncio.run(refresh(age=12)).available_spaces is None
+    at += timedelta(minutes=10)
+    assert client.get(path).json()["enrichment"]["available_spaces"] == 0
+    at += timedelta(seconds=1)
+    expired = client.get(path).json()["enrichment"]
+    assert expired.get("available_spaces") is None
+    assert expired["provider_id"] == "B"
     assert asyncio.run(refresh(count=2)) is None
     assert "enrichment" not in client.get(path).json()
 
