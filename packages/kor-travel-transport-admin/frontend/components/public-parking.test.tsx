@@ -206,7 +206,7 @@ test.each([0, null])("연계 잔여면 %s의 만차와 미제공을 구분한다
   vi.mocked(fetch).mockResolvedValue(response(lot(1, { enrichment: {
     source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
     entrance_latitude: null, entrance_longitude: null, available_spaces: available,
-    availability_collected_at: available == null ? null : "2026-12-20T00:00:00Z",
+    availability_collected_at: available == null ? null : new Date().toISOString(),
   } })));
   const { container, done } = await mount(<PublicParkingDetails id={1} />);
   try {
@@ -214,4 +214,23 @@ test.each([0, null])("연계 잔여면 %s의 만차와 미제공을 구분한다
     expect(container.textContent?.includes("잔여면 수집")).toBe(available === 0);
     expect(container.textContent).toContain("무료 시간0분");
   } finally { await done(); }
+});
+
+test("상세 잔여면이 만료된 뒤 같은 저장본을 다시 읽어도 만차로 표시하지 않는다", async () => {
+  vi.useFakeTimers();
+  const item = lot(1, { enrichment: {
+    source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
+    entrance_latitude: null, entrance_longitude: null, available_spaces: 0,
+    availability_collected_at: new Date(Date.now() - 599000).toISOString(),
+  } });
+  vi.mocked(fetch).mockImplementation(async () => response(item));
+  const { container, done } = await mount(<PublicParkingDetails id={1} />);
+  try {
+    expect(container.textContent).toContain("만차 (0면)");
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(container.textContent).toContain("잔여 주차면미제공");
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("잔여 주차면미제공");
+  } finally { await done(); vi.useRealTimers(); }
 });

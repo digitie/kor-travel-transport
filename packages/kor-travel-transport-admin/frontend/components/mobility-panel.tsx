@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useParkingFreshness } from "./use-parking-freshness";
+import { useCallback, useEffect, useState } from "react";
 import { dateTime, transportGet, TransportError } from "@/lib/journey";
 import { Button } from "./ui/button";
 
@@ -23,11 +24,11 @@ type Item = {
 type Page = { items: Item[]; collected_at: string; has_more: boolean };
 const units = (value?: number | string, unit = "면") => value == null ? "미제공" : value + unit;
 
-function record(dataset: Dataset, item: Item) {
+function record(dataset: Dataset, item: Item, fresh: boolean) {
   switch (dataset) {
     case "parking":
     case "parking-live":
-      return [item.address, "총 " + units(item.capacity), dataset === "parking-live" && "잔여 " + units(item.available_spaces),
+      return [item.address, "총 " + units(item.capacity), dataset === "parking-live" && "잔여 " + units(fresh ? item.available_spaces : undefined),
         item.free_minutes != null && "무료 " + units(item.free_minutes, "분")];
     case "ev":
       return [item.address, item.operator, item.hours, "대기 " + units(item.available, "대") + " / 총 " + units(item.total, "대"), "최대 " + units(item.max_kw, "kW")];
@@ -52,18 +53,29 @@ export function MobilityPanel({ dataset }: { dataset: Dataset }) {
 }
 
 function Results({ dataset }: { dataset: Dataset }) {
-  const [request, setRequest] = useState({ offset: 0, q: "" });
+  const [request, setRequest] = useState<{ offset: number; q: string; snapshot?: string; reset?: boolean }>({ offset: 0, q: "" });
   const [result, setResult] = useState<{ request: typeof request; data?: Page; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ limit: "5", offset: String(request.offset), q: request.q });
     transportGet<Page>(`transport/mobility/${dataset}?${params}`, AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]))
-      .then(data => { if (!controller.signal.aborted) setResult({ request, data }); })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (request.snapshot && request.snapshot !== data.collected_at) {
+          setRequest({ offset: 0, q: request.q, reset: true });
+          return;
+        }
+        setResult({ request, data });
+      })
       .catch(error => { if (!controller.signal.aborted) setResult({ request, error: error instanceof TransportError ? error.message : "자료 조회 실패" }); });
     return () => controller.abort();
   }, [request, dataset]);
   const current = result?.request === request ? result : undefined;
   const data = current?.data;
+  const refresh = useCallback(() => {
+    if (dataset === "parking-live") setRequest(previous => ({ ...previous }));
+  }, [dataset]);
+  const fresh = useParkingFreshness(dataset === "parking-live" ? data?.collected_at : null, refresh);
   return <div className="mt-3 grid min-w-0 gap-3 text-sm">
     <form className="flex gap-2" onSubmit={e => {
       e.preventDefault();
@@ -73,15 +85,16 @@ function Results({ dataset }: { dataset: Dataset }) {
         aria-label={titles[dataset] + " 검색"} placeholder="이름 또는 지역 검색" />
       <Button type="submit" variant="outline">검색</Button>
     </form>
-    <p role="status" className="text-text-secondary">{!current ? "조회 중…" : current.error ||
+    <p role="status" className="text-text-secondary">
+      {request.reset && "자료가 갱신되어 첫 페이지로 이동했습니다. "}{!current ? "조회 중…" : current.error ||
       (data?.items.length ? "저장 기준 " + dateTime(data.collected_at) : "검색 결과가 없습니다.")}</p>
     {data?.items.map((item, i) => <article key={request.offset + i} className="td-record border-t border-border pt-3 wrap-anywhere">
       <strong>{item.name || item.vessel_name || item.provider_id || "이름 미제공"}</strong>
-      <p className="mt-1 text-text-secondary">{record(dataset, item).filter(Boolean).join(" · ")}</p>
+      <p className="mt-1 text-text-secondary">{record(dataset, item, fresh).filter(Boolean).join(" · ")}</p>
     </article>)}
     {data && (request.offset > 0 || data.has_more) && <div className="flex gap-2">
-      <Button variant="outline" disabled={!request.offset} onClick={() => setRequest({ ...request, offset: request.offset - 5 })}>이전</Button>
-      <Button variant="outline" disabled={!data.has_more} onClick={() => setRequest({ ...request, offset: request.offset + 5 })}>다음</Button>
+      <Button variant="outline" disabled={!request.offset} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset - 5 })}>이전</Button>
+      <Button variant="outline" disabled={!data.has_more} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset + 5 })}>다음</Button>
     </div>}
   </div>;
 }
