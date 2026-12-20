@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import * as journey from "@/lib/journey";
 import { MobilityPanel } from "./mobility-panel";
@@ -17,6 +18,33 @@ async function openPanel(dataset: "parking-live" | "specs" | "ferry" | "forecast
   details.open = true;
   await act(async () => { fireEvent(details, new Event("toggle")); });
 }
+
+test("hydration 전에 이미 열린 충전소는 다시 누르지 않아도 한 번 조회한다", async () => {
+  const fetch = vi.fn(async () => Response.json({
+    items: [{ name: "시험 충전소" }], collected_at: "2026-12-20T00:00:00Z", has_more: false,
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const panel = <MobilityPanel dataset="ev" />;
+  const container = document.body.appendChild(document.createElement("div"));
+  container.innerHTML = renderToString(panel);
+  const details = container.querySelector("details")!;
+  const summary = details.querySelector("summary")!;
+  async function toggle() {
+    const toggled = new Promise(resolve => details.addEventListener("toggle", resolve, { once: true }));
+    summary.click();
+    await toggled;
+  }
+  await toggle();
+  expect(details.open).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+
+  render(panel, { container, hydrate: true });
+  expect(await screen.findByText("시험 충전소")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await act(toggle);
+  expect(details.open).toBe(false);
+  expect(screen.queryByText("시험 충전소")).toBeNull();
+});
 
 test.each(["ferry", "forecast"] as const)("KOMSA %s 출항 시각은 유효한 세 자리와 네 자리만 바꾼다", async dataset => {
   const cases = [

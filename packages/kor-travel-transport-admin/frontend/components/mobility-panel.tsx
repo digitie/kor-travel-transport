@@ -52,7 +52,12 @@ function record(dataset: Dataset, item: Item, fresh: boolean) {
 
 export function MobilityPanel({ dataset }: { dataset: Dataset }) {
   const [open, setOpen] = useState(false);
-  return <details className="my-2 min-w-0 rounded-control border border-border bg-card p-3" onToggle={e => setOpen(e.currentTarget.open)}>
+  // hydration 전에 사용자가 바꾼 open 속성은 브라우저가 관리한다. 이미 끝난 toggle도 반영한다.
+  const syncOpen = useCallback((node: HTMLDetailsElement | null) => {
+    if (node) setOpen(node.open);
+  }, []);
+  return <details ref={syncOpen} suppressHydrationWarning onToggle={e => syncOpen(e.currentTarget)}
+    className="my-2 min-w-0 rounded-control border border-border bg-card p-3">
     <summary className="cursor-pointer font-semibold">{titles[dataset]}</summary>
     {open && <Results key={dataset} dataset={dataset} />}
   </details>;
