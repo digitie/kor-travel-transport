@@ -117,13 +117,13 @@ async def stations(factory, key, incremental, at):
                     chargers={},
                 ),
             )
-            station["chargers"][cid] = dict(
-                id=cid,
-                kind=row.get("chgerType"),
-                kw=number(row.get("output")),
-                status=row.get("stat"),
-                updated=row.get("statUpdDt"),
+            charger = station["chargers"].setdefault(
+                cid,
+                dict(id=cid, kind=row.get("chgerType"), kw=number(row.get("output")), status=None, updated=None),
             )
+            stamp = valid_stamp(row.get("statUpdDt"))
+            if merge_status(charger, stamp, row.get("stat")) and charger["status"] is not None:
+                charger.update(kind=row.get("chgerType"), kw=number(row.get("output")))
     if incremental:
         return await apply_delta(factory, indexed, at)
     for station in indexed.values():

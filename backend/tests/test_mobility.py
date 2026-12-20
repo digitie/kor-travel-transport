@@ -173,7 +173,8 @@ async def test_scoped_specs_preview_keeps_snapshot(client, monkeypatch):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("conflict", [False, True])
-async def test_ev_delta_order(client, monkeypatch, reverse, conflict):
+@pytest.mark.parametrize("incremental", [False, True])
+async def test_ev_status_order(client, monkeypatch, reverse, conflict, incremental):
     from app.models import MobilityRecord
 
     factory = client.app.state.session_factory
@@ -186,10 +187,10 @@ async def test_ev_delta_order(client, monkeypatch, reverse, conflict):
 
     async def fetch(*args):
         for stamp, status in reversed(rows) if reverse else rows:
-            yield dict(statId="S", chgerId="1", statUpdDt=stamp, stat=status)
+            yield dict(statId="S", chgerId="1", statUpdDt=stamp, stat=status, statNm="충전소")
 
     monkeypatch.setattr("app.services.ev_collection.fetch", fetch)
-    assert await collect(factory, "ev", "fixture", incremental=True) == 1
+    assert await collect(factory, "ev", "fixture", incremental=incremental) == 1
     async with factory() as session:
         item = await session.scalar(select(MobilityRecord.payload).where(MobilityRecord.dataset == "ev"))
         assert item["available"] == 0
