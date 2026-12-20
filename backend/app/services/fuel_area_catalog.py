@@ -9,12 +9,13 @@ import math
 import time
 from collections.abc import AsyncIterator, Callable
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FuelStation
 from app.schemas import FuelAreaCatalogResponse
+from app.services.fuel_boundary import selected_boundary
 from app.services.fuel_station_filters import OPINET, sido_display_name
 
 CACHE_SECONDS = 600
@@ -75,5 +76,13 @@ def build_fuel_area_catalog_router(get_db: Callable[..., AsyncIterator[AsyncSess
     async def area_catalog(session: AsyncSession = Depends(get_db)) -> dict:
         """시도(오피넷 코드순) → 시군구(이름순) 목록과 각 시군구 주유소 좌표 범위 [서, 남, 동, 북]. 10분 캐시."""
         return await fuel_area_catalog(session)
+
+    @router.get("/transport/fuel/region-boundary", include_in_schema=False)
+    async def region_boundary(
+        request: Request, sido_value: str = Query(min_length=1, max_length=40),
+        sigungu_value: str = Query(min_length=1, max_length=80), session: AsyncSession = Depends(get_db),
+    ) -> dict:
+        boundary = await selected_boundary(session, request.app.state.settings.vworld_api_key, sido_value, sigungu_value)
+        return {"boundary": boundary}
 
     return router
