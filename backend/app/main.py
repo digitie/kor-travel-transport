@@ -103,6 +103,7 @@ from app.models import (
     RailStationReference,
     RestAreaReference,
 )
+from app.mobility import mobility_router
 from app.public_parking_routes import build_public_parking_router, current_parking_conditions
 from app.schemas import (
     AirportSummary,
@@ -4013,6 +4014,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved_settings, get_db, require_admin_token,
         lambda: refresh_provider_keys_safely(app, force=True),
     ), prefix="/v1")
+    app.include_router(mobility_router(get_db), prefix="/v1/transport")
     app.include_router(build_public_parking_router(get_db), prefix="/v1")
     app.include_router(build_general_rail_router(get_db), prefix="/v1")
     app.include_router(build_ferry_reference_router(get_db), prefix="/v1")
