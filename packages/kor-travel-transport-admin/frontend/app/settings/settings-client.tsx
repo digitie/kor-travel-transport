@@ -3,7 +3,7 @@
 import { hasAdminRole } from "@kor-travel/ui/admin-identity";
 import { useOpsQuery } from "@kor-travel/ui/ops";
 import {
-  AuthEventTable, SecretSettingsForm, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
+  AuthEventTable, SecretSettingsForm, AdminPasswordSettings, SettingsWorkspace, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
 } from "@kor-travel/ui/settings";
 import { useState } from "react";
 
@@ -165,10 +165,9 @@ function toFields(keys: readonly ProviderKeySetting[]) {
 }
 
 /** 제공기관 키 상태(읽기 전용)와 변경(관리자). */
-function ProviderKeySections() {
+function ProviderKeySections({ identity }: { identity: AdminIdentityState }) {
   const keysQuery = useOpsQuery(["admin-settings"], signal => readJsonFrom<SettingsResponse>("/api/admin/settings", signal));
   // 역할은 공용 해석 결과로만 판정한다(common AC-17). 형식 오류·응답 전·조회 실패는 관리자가 아니다.
-  const identity = useAdminIdentity();
   // 저장 응답은 같은 조회 결과 위에서만 쓴다. 다시 조회해 새 결과가 오면 서버 값이 이긴다.
   const [saved, setSaved] = useState<{ base: unknown; body: SettingsResponse } | null>(null);
   const current = (saved && saved.base === keysQuery.data ? saved.body : null) ?? keysQuery.data ?? null;
@@ -215,11 +214,26 @@ function ProviderKeySections() {
 }
 
 /** 설정: 로그인 기록 · 제공기관 키 상태(읽기 전용) · 제공기관 키 변경(관리자). 공용 `@kor-travel/ui/settings` 구역을 쓴다. */
-export function SettingsClient() {
+export function SettingsClient({ view }: { view?: "audit" | "credentials" } = {}) {
+  const identity = useAdminIdentity();
+  const isAdmin = identity.roles.status !== "pending" && hasAdminRole(identity.roles, "admin");
   return (
-    <div className="grid gap-6" data-testid="transport-settings">
-      <AuthEventsSection />
-      <ProviderKeySections />
+    <div data-testid="transport-settings">
+      <SettingsWorkspace sections={{
+        credentials: view !== "audit" && (
+          <div className="grid min-w-0 gap-5">
+            {isAdmin && identity.actor ? (
+              <SettingsSection title="관리자 비밀번호" description="현재 비밀번호와 다른 12자 이상의 새 비밀번호를 입력하세요.">
+                <AdminPasswordSettings sessionKey={identity.actor} />
+              </SettingsSection>
+            ) : null}
+            <ProviderKeySections identity={identity} />
+          </div>
+        ),
+        audit: view !== "credentials" && (
+          <AuthEventsSection />
+        ),
+      }} />
     </div>
   );
 }

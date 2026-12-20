@@ -86,6 +86,11 @@ export const NAV_GROUPS = [
 ] as const;
 
 /** 시스템 그룹 항목. 라벨은 공용 `ADMIN_SYSTEM_MENU_LABELS`(설정·API 점검, 이 순서)와 같다. */
+export const SECURITY_NAV = {
+  audit: { href: "/settings/audit", label: "로그인·관리자 감사", icon: ChartNoAxesCombinedIcon },
+  credentials: { href: "/settings/credentials", label: "비밀번호·키", icon: SettingsIcon },
+} as const;
+
 export const SYSTEM_NAV = {
   settings: { href: "/settings", label: "설정", icon: SettingsIcon },
   apiCheck: { href: "/api-test", label: "API 점검", icon: ChartNoAxesCombinedIcon },
@@ -101,6 +106,7 @@ export const OPS_EXTENSIONS = {
 
 const navItems = [
   ...NAV_GROUPS.flatMap((group) => group.items.map((item) => ({ ...item, section: group.section as string }))),
+  ...Object.values(SECURITY_NAV).map((item) => ({ ...item, section: "보안·감사" })),
   ...Object.values(SYSTEM_NAV).map((item) => ({ ...item, section: "시스템" })),
 ];
 
@@ -141,10 +147,12 @@ export const PAGE_HEADINGS = {
   "/parking": { title: "공항 주차장", description: "현재 잔여면, 관측 이력, 요일·공휴일·임계치 패턴과 공개 기준 주차요금을 확인합니다. 과거 패턴은 입차 가능성을 보장하는 예측값이 아닙니다." },
   "/ferry": { title: "배편", description: "항구를 여러 곳 선택해 오늘부터 10일간의 저장 운항편을 비교합니다. 항로·터미널 기준자료도 함께 찾아볼 수 있습니다." },
   "/ops": { title: "운영 콘솔", description: "파이프라인, 수집 신선도, API 호출과 로그를 확인합니다." },
+  "/settings/audit": { title: "로그인·관리자 감사", description: "관리 화면 로그인·로그아웃 결과를 확인합니다." },
+  "/settings/credentials": { title: "비밀번호·키", description: "관리자 비밀번호와 제공기관 키를 관리합니다." },
   "/settings": { title: "설정", description: "관리 화면 로그인 기록과 제공기관 키 상태를 확인하고, 관리자는 제공기관 키를 바꿉니다." },
   "/api-test": { title: "API 점검", description: "이 화면은 저장 데이터 조회 경로만 테스트합니다. 수집·백업 API와 지도 상세의 별도 좌표 보정 경로는 여기에 노출하지 않습니다." },
 } as const satisfies Record<
-  "/ops" | (typeof NAV_GROUPS)[number]["items"][number]["href"] | (typeof SYSTEM_NAV)[keyof typeof SYSTEM_NAV]["href"],
+  (typeof SECURITY_NAV)[keyof typeof SECURITY_NAV]["href"] | "/ops" | (typeof NAV_GROUPS)[number]["items"][number]["href"] | (typeof SYSTEM_NAV)[keyof typeof SYSTEM_NAV]["href"],
   { title: string; description: string }
 >;
 

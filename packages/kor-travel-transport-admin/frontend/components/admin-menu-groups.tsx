@@ -1,7 +1,7 @@
 import { buildAdminMenu } from "@kor-travel/ui/admin-menu";
 import type { AppMenuGroup } from "@kor-travel/ui/app-menu";
 
-import { NAV_GROUPS, SYSTEM_NAV } from "@/components/admin-nav";
+import { NAV_GROUPS, SECURITY_NAV, SYSTEM_NAV } from "@/components/admin-nav";
 
 type NavLink = { href: string; label: string; icon: (typeof NAV_GROUPS)[number]["items"][number]["icon"] };
 const menuItem = ({ href, label, icon: Icon }: NavLink) => ({ id: href, href, label, icon: <Icon aria-hidden="true" className="size-4" /> });
@@ -21,8 +21,9 @@ export function transportMenuGroups(opsGroups: readonly AppMenuGroup[]): AppMenu
   const recovery = opsGroups.filter(group => group.id === "menu-recovery");
   const groups = buildAdminMenu({
     home: HOME.items.map(menuItem), domains: DOMAIN_GROUPS,
+    security: { audit: menuItem(SECURITY_NAV.audit), credentials: menuItem(SECURITY_NAV.credentials) },
     ops: opsGroups.filter(group => group.id !== "menu-recovery"), system: SYSTEM,
   });
-  if (recovery.length) groups.splice(groups.length - 1, 0, ...recovery);
+  if (recovery.length) groups.splice(groups.findIndex(group => group.id === "system"), 0, ...recovery);
   return groups;
 }

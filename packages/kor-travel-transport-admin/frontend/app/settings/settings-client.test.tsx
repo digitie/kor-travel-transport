@@ -38,9 +38,10 @@ async function mount() {
 }
 
 test("로그인 기록·키 상태를 보이고 조회 역할은 키를 바꿀 수 없다", async () => {
-  stubApi(["viewer"]);
+  const calls = stubApi(["viewer"]);
   const container = await mount();
   await waitFor(() => expect(container.querySelector('[data-slot="auth-event-row"]')).not.toBeNull());
+  expect(calls.some(call => call.url === "/api/auth/password")).toBe(false);
   // 사유 코드는 한국어 문구로 보인다.
   expect(container.textContent).toContain("아이디 또는 비밀번호 불일치");
   expect(container.textContent).not.toContain("invalid_credentials");
@@ -57,6 +58,7 @@ test("관리자는 입력한 키만 PATCH로 보낸다", async () => {
   const calls = stubApi(["viewer", "operator", "admin"]);
   const container = await mount();
   await waitFor(() => expect(container.querySelectorAll('input[type="password"]').length).toBe(2));
+  await waitFor(() => expect(calls.some(call => call.url === "/api/auth/password")).toBe(true));
   const [, highway] = [...container.querySelectorAll<HTMLInputElement>('input[type="password"]')];
   await act(async () => { fireEvent.change(highway, { target: { value: "new-highway-key-5678" } }); });
   const form = container.querySelectorAll('[data-slot="secret-settings-form"]')[1];
