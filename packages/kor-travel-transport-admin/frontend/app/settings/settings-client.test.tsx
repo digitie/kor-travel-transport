@@ -26,14 +26,19 @@ function stubApi(roles: string[], writable = true) {
   return calls;
 }
 
+let mounted: ReturnType<typeof createRoot>;
 beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); });
-afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ""; });
+afterEach(async () => {
+  await act(async () => mounted.unmount());
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+});
 
 async function mount() {
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
-  await act(async () => root.render(<SettingsClient />));
+  mounted = createRoot(container);
+  await act(async () => mounted.render(<SettingsClient />));
   return container;
 }
 
@@ -175,4 +180,28 @@ test("세션 폐기 후 늦은 기록 응답이 설정과 이전 쪽을 복구�
   expect(container.querySelector('[data-slot="auth-event-row"]')).toBeNull();
   expect(container.querySelector('[data-slot="secret-settings-form"]')).toBeNull();
   expect(container.textContent).not.toContain("이전 기록 더 보기");
+});
+
+test("초점 복귀 후 응답 전에는 기록과 편집을 숨기고 조회 역할만 복원한다", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  let checking = false;
+  const request = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/me")) return checking ? pending : Response.json({ actor: "first", roles: [{ key: "admin" }] });
+    if (url.includes("auth-events")) return Response.json({ ...events, items: checking ? [] : events.items });
+    return Response.json({ writable: init?.method !== "PATCH", provider_keys: keys });
+  });
+  vi.stubGlobal("fetch", request);
+  const container = await mount();
+  const form = () => container.querySelector('[data-slot="secret-settings-form"]');
+  await waitFor(() => expect(form()).not.toBeNull());
+  await waitFor(() => expect(container.querySelector('[data-slot="auth-event-row"]')).not.toBeNull());
+  checking = true;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(container.querySelector('[data-slot="auth-event-row"]')).toBeNull();
+  expect(form()).toBeNull();
+  await act(async () => finish(Response.json({ actor: "second", roles: [{ key: "viewer" }] })));
+  await waitFor(() => expect(form()?.getAttribute("data-readonly")).toBe("true"));
+  expect(container.querySelector('[data-slot="auth-event-row"]')).toBeNull();
+  expect(request.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
 });

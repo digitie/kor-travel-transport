@@ -4,6 +4,7 @@
 import { hasAdminRole } from "@kor-travel/ui/admin-identity";
 import type { SettingsState } from "@kor-travel/ui/settings";
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { useAdminIdentity } from "@/components/admin-identity-query";
 import { onAdminLogout } from "@/lib/admin-logout";
@@ -21,7 +22,12 @@ export function useSettingsSession() {
   const generation = useMemo(() => ({ sessionKey }), [sessionKey]);
   const current = useRef<typeof generation | null>(null);
   const recheck = useEffectEvent(() => {
-    if (!expired && sessionKey) void identity.query.refresh();
+    if (expired) return;
+    // 다음 브라우저 이벤트 전에 이전 동작과 화면을 함께 폐기한다.
+    current.current = null;
+    flushSync(() => {
+      identity.query.retry();
+    });
   });
   useLayoutEffect(() => {
     current.current = generation;
