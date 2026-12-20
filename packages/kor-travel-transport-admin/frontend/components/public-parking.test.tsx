@@ -201,3 +201,17 @@ test("토요일 새벽에는 금요일 영업과 토요일 휴무, 원천의 부
     expect(hours?.textContent).toContain("10:00 ~ 종료 미제공");
   } finally { await done(); }
 });
+
+test.each([0, null])("연계 잔여면 %s의 만차와 미제공을 구분한다", async available => {
+  vi.mocked(fetch).mockResolvedValue(response(lot(1, { enrichment: {
+    source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
+    entrance_latitude: null, entrance_longitude: null, available_spaces: available,
+    availability_collected_at: available == null ? null : "2026-12-20T00:00:00Z",
+  } })));
+  const { container, done } = await mount(<PublicParkingDetails id={1} />);
+  try {
+    expect(container.textContent).toContain(available === 0 ? "만차 (0면)" : "잔여 주차면미제공");
+    expect(container.textContent?.includes("잔여면 수집")).toBe(available === 0);
+    expect(container.textContent).toContain("무료 시간0분");
+  } finally { await done(); }
+});
