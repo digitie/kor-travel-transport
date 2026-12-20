@@ -664,3 +664,78 @@ async def test_ambiguous_forecast_does_not_publish_partial_result(client, monkey
         saved = list(await session.scalars(select(MobilityRecord).where(MobilityRecord.dataset == "forecast")))
         assert [row.payload for row in saved] == original
         assert serialize_utc(saved[0].collected_at) == before
+
+
+@pytest.mark.parametrize("prefix,kind", [("mh", "licensed"), ("uh", "operating")])
+@pytest.mark.parametrize("coded_detail", [False, True])
+async def test_forecast_code_aliases_are_order_independent(client, monkeypatch, prefix, kind, coded_detail):
+    from kric import DataGoKrMaritimeClient
+
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    before = datetime(2026, 12, 20, 21, tzinfo=UTC)
+    original = [{"vessel_name": "기존"}]
+    async with factory.begin() as session:
+        await publish(session, "forecast", original, before)
+    monkeypatch.setattr("app.services.mobility_collection.now_utc", lambda: before + timedelta(hours=1))
+    feeds = {}
+
+    async def respond(self, request, **kwargs):
+        detailed = "forecastnew" in request.url.path
+        rows = [dict(ilja="20261221", chtm="0700", ygcd="V", ygnm="시험", **item) for item in feeds[detailed]]
+        if detailed:
+            for row in rows:
+                row["hrgb"] = "1"
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"},
+            "body": {"totalCount": len(rows), "pageNo": 1, "dataList": rows},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    async with DataGoKrMaritimeClient("fixture") as api:
+        code, name = prefix + "cd", prefix + "cdnm"
+        aliases = [{code: "02", name: "West"}, {code: "02", name: "East"}]
+        for order in (aliases, aliases[::-1]):
+            feeds[coded_detail] = [{code: "01", name: "West"}, *order]
+            feeds[not coded_detail] = [{name: "West"}]
+            with pytest.raises(ValueError, match="예보 항로"):
+                await collect(factory, "forecast", "fixture", forecast_today=True)
+            async with factory() as session:
+                stmt = select(MobilityRecord).where(MobilityRecord.dataset == "forecast")
+                saved = list(await session.scalars(stmt))
+                assert [r.payload for r in saved] == original
+                assert serialize_utc(saved[0].collected_at) == before
+
+            # 코드 01을 먼저 확정하면 West의 남은 후보는 02 하나다.
+            feeds[not coded_detail].append({code: "01", name: "이전 이름"})
+            day = datetime(2026, 12, 21).date()
+            rows = await maritime(api, "forecast", day, None, forecast_today=True)
+            assert sorted(r[f"{kind}_route_code"] for r in rows) == ["01", "02"]
+            assert all(r["route_category_code"] == "1" for r in rows)
+
+            feeds[coded_detail] = order
+            feeds[not coded_detail] = [{name: "West"}]
+            row, = await maritime(api, "forecast", day, None, forecast_today=True)
+            assert row[f"{kind}_route_code"] == "02"
+            assert row[f"{kind}_route_name"] == "West"
+
+
+@pytest.mark.parametrize("swap", [False, True])
+async def test_forecast_alias_pairs_cannot_be_combined_across_rows(monkeypatch, swap):
+    from app.services import mobility_collection
+
+    sailing = dict(vessel_code="V", departure_time="0700", forecast_date="20261221")
+    coded = dict(sailing, licensed_route_code="01", operating_route_code="02")
+    aliases = [
+        dict(coded, licensed_route_name="A", operating_route_name="West"),
+        dict(coded, licensed_route_name="B", operating_route_name="East"),
+    ]
+    other = [dict(sailing, licensed_route_name="A", operating_route_name="East")]
+    api = SimpleNamespace(get_coastal_ferry_forecasts=AsyncMock())
+    for order in (aliases, aliases[::-1]):
+        feeds = [other, order] if swap else [order, other]
+        monkeypatch.setattr(mobility_collection, "pages", AsyncMock(side_effect=feeds))
+        rows = await maritime(api, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+        assert len(rows) == 2
+        assert other[0] in rows

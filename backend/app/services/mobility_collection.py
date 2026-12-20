@@ -158,31 +158,44 @@ def _compatible_routes(left, right):
     return True
 
 
+def _ordered_variants(aliases):
+    # 원천에서 함께 관측한 면허·운항 명칭 쌍을 유지한다. 빈 명칭이 적은 행을 우선한다.
+    return [aliases[names] for names in sorted(aliases, key=lambda names: (names.count(""), names))]
+
+
 def _merge_sailing(detail, basic):
     # 같은 날짜·선박·출항시각 안에서 코드로 확정된 쌍을 먼저 제외한다.
     exact = {key for key in detail.keys() & basic.keys() if any(code for code, _ in key)}
-    remaining = {key: row for key, row in basic.items() if key not in exact}
-    matches = {}
+    remaining = {key: _ordered_variants(rows) for key, rows in basic.items() if key not in exact}
     used = set()
-    for left, row in detail.items():
+    result = []
+    for left, aliases in detail.items():
+        variants = _ordered_variants(aliases)
         if left in exact:
+            result.append(variants[0])
             continue
-        for right, candidate in remaining.items():
-            if not _compatible_routes(row, candidate):
+        match = None
+        for right, candidates in remaining.items():
+            # 별칭 여러 개가 일치해도 같은 코드끼리는 한 쌍이다. 첫 행만 보면 다른 코드의 별칭을 놓친다.
+            pair = next(((a, b) for a in variants for b in candidates if _compatible_routes(a, b)), None)
+            if pair is None:
                 continue
-            # 어느 방향으로든 후보가 둘이면 순서로 결정하거나 일부만 게시하지 않는다.
-            if left in matches or right in used:
+            if match is not None or right in used:
                 raise ValueError("예보 항로 대응이 모호합니다.")
-            matches[left] = right
+            match = pair
             used.add(right)
-
-    for left, right in matches.items():
-        # 상세 예보를 우선하되 기본에만 있는 항로 코드는 버리지 않는다.
+        if match is None:
+            result.append(variants[0])
+            continue
+        row, candidate = match
+        merged = row.copy()
         for kind in _ROUTES:
             field = f"{kind}_route_code"
-            if not text(detail[left].get(field)) and text(basic[right].get(field)):
-                detail[left][field] = basic[right][field]
-    return [*detail.values(), *(row for key, row in remaining.items() if key not in used)]
+            if not text(row.get(field)) and text(candidate.get(field)):
+                merged[field] = candidate[field]
+        result.append(merged)
+    result.extend(rows[0] for key, rows in remaining.items() if key not in used)
+    return result
 
 
 async def forecasts(client, target):
@@ -198,7 +211,8 @@ async def forecasts(client, target):
             sailing = (row["vessel_code"], row["departure_time"].zfill(4))
             detail, basic = sailings.setdefault(sailing, ({}, {}))
             feed = detail if detailed else basic
-            feed.setdefault(_forecast_identity(row), row)
+            names = tuple(text(row.get(f"{kind}_route_name")) for kind in _ROUTES)
+            feed.setdefault(_forecast_identity(row), {}).setdefault(names, row)
     return [row for detail, basic in sailings.values() for row in _merge_sailing(detail, basic)]
 
 
