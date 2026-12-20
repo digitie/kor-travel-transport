@@ -139,6 +139,7 @@ async def pages(method, *, allow_initial_denial=False, **kwargs):
 async def forecasts(client, target):
     # 두 서비스가 같은 운항 건을 제공한다. 상세를 먼저 넣고 기본에만 있는 운항을 보충한다.
     rows = {}
+    detail_routes = {}
     for detailed in (True, False):
         batch = await pages(
             client.get_coastal_ferry_forecasts, forecast_date=target, detailed=detailed,
@@ -148,16 +149,20 @@ async def forecasts(client, target):
             if row["forecast_date"] != target.strftime("%Y%m%d"):
                 raise ValueError("예보 대상일 불일치")
             sailing = (row["vessel_code"], row["departure_time"].zfill(4))
-            route = (row.get("licensed_route_code"), row.get("operating_route_code"))
-            # 기본 응답에서 선택 코드가 빠져도 같은 출항을 두 번 세지 않는다.
-            routes = rows.setdefault(sailing, {})
-            if not detailed and any(
+            route = tuple(
+                row.get(f"{kind}_route_code") or row.get(f"{kind}_route_name")
+                for kind in ("licensed", "operating")
+            )
+            # 선택 코드 누락 보정은 상세와 기본 사이에서만 한다. 기본끼리 다른 항로를 가리지 않는다.
+            if detailed:
+                detail_routes.setdefault(sailing, set()).add(route)
+            elif any(
                 all(not a or not b or a == b for a, b in zip(route, other, strict=True))
-                for other in routes
+                for other in detail_routes.get(sailing, ())
             ):
                 continue
-            routes.setdefault(route, row)
-    return [row for routes in rows.values() for row in routes.values()]
+            rows.setdefault((sailing, route), row)
+    return list(rows.values())
 
 
 async def maritime(client, dataset, day, vessel, *, forecast_today=False):

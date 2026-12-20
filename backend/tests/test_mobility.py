@@ -8,7 +8,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.core.time_utils import now_utc
+from app.core.time_utils import now_utc, serialize_utc
 from app.mobility import attach, publish
 from app.models import EvDailyBudget
 from app.services.ev_collection import reserve
@@ -471,8 +471,9 @@ async def test_late_forecast_denial_preserves_previous_snapshot(client, monkeypa
 
     factory = client.app.state.session_factory
     original = [{"vessel_name": "기존"}]
+    previous = now_utc() - timedelta(days=1)
     async with factory.begin() as session:
-        await publish(session, "forecast", original, now_utc() - timedelta(days=1))
+        await publish(session, "forecast", original, previous)
     calls = []
 
     async def respond(self, request, **kwargs):
@@ -496,4 +497,21 @@ async def test_late_forecast_denial_preserves_previous_snapshot(client, monkeypa
         await collect(factory, "forecast", "fixture", forecast_today=True)
     assert calls == ([(True, 1), (True, 2)] if denied_detail else [(True, 1), (False, 1), (False, 2)])
     async with factory() as session:
-        assert list(await session.scalars(select(MobilityRecord.payload).where(MobilityRecord.dataset == "forecast"))) == original
+        saved = list(await session.scalars(select(MobilityRecord).where(MobilityRecord.dataset == "forecast")))
+        assert [row.payload for row in saved] == original
+        assert serialize_utc(saved[0].collected_at) == previous
+
+
+async def test_basic_only_routes_with_missing_codes_remain_distinct(monkeypatch):
+    from app.services import mobility_collection
+
+    common = dict(vessel_code="A", departure_time="0700", forecast_date="20261221")
+    basic = [
+        dict(common, licensed_route_code="1"),
+        dict(common, operating_route_code="2"),
+        dict(common, operating_route_name="서쪽"),
+        dict(common, operating_route_name="동쪽"),
+    ]
+    monkeypatch.setattr(mobility_collection, "pages", AsyncMock(side_effect=[[], [*basic, basic[1]]]))
+    api = SimpleNamespace(get_coastal_ferry_forecasts=AsyncMock())
+    assert await maritime(api, "forecast", datetime(2026, 12, 20).date(), None) == basic
