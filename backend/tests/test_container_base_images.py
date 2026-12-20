@@ -114,6 +114,8 @@ def test_runtime_keeps_playwright_chromium_outside_root_home() -> None:
     assert "PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright" in runtime
     install = runtime.index("RUN playwright install --with-deps chromium \\\n    && rm -rf /var/lib/apt/lists/*")
     assert runtime.index("COPY --from=python-builder /opt/venv /opt/venv") < install
+    # ARM64에서는 Chromium 의존성을 설치하는 Playwright 자체가 libatomic.so.1을 쓴다.
+    assert re.search(r"apt-get install [^\n]*\blibatomic1\b", runtime[:install])
     assert "HOME=" not in runtime
 
 
