@@ -73,7 +73,9 @@ def test_app_local_samples_normalize_routes_and_preserve_response():
     assert '{method="other",route="__unmatched__",status="404"} 1' in text
     assert '{method="GET",route="/sample/error",status="500"} 1' in text
     assert "secret" not in text and "CUSTOM" not in text
-    assert client.get(PATH, headers=HEADERS).text == text
+    # 수명 주기 없이 만든 앱은 DB 읽기 오류만 늘고 자기 경로의 HTTP 표본은 늘지 않는다.
+    again = client.get(PATH, headers=HEADERS).text
+    assert again.split("# TYPE transport_metrics_errors_total")[0] == text.split("# TYPE transport_metrics_errors_total")[0]
     other = TestClient(application(prometheus_metrics_enabled=True))
     assert "/sample" not in other.get(PATH, headers=HEADERS).text
 
@@ -115,3 +117,76 @@ def test_scrape_token_is_redacted():
     assert SCRAPE_TOKEN not in repr(settings)
     assert "transport_metrics_token" not in settings.model_dump()
     assert SCRAPE_TOKEN in configured_secrets(settings)
+
+
+def test_scrape_fuel_and_secret_state(monkeypatch):
+    from datetime import timedelta
+
+    from kortravelcommon.testing.prometheus import assert_counter_preinitialized
+
+    from app.core.time_utils import now_utc
+    from app.dagster import recovery
+    from app.models import RuntimeSetting, TransportCollectionState
+
+    app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN)
+    now = now_utc()
+    with TestClient(app) as client:
+        initial = client.get(PATH, headers=BEARER).text
+        assert "transport_fuel_state_pairs 0" in initial
+        assert 'transport_fuel_last_success_age_seconds{' not in initial
+        assert_counter_preinitialized(initial, "transport_metrics_errors_total",
+                                      {"operation": ["fuel_freshness", "provider_keys"]})
+        for code in ("SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"):
+            assert f'transport_secret_unreadable{{code="{code}"}} 0' in initial
+
+        async def seed():
+            async with app.state.session_factory.begin() as session:
+                session.add(TransportCollectionState(
+                    source=recovery.OPINET_SOURCE, last_success_at=now - timedelta(hours=17),
+                    last_started_at=now - timedelta(hours=1), last_error="private-error", updated_at=now,
+                ))
+                session.add(TransportCollectionState(source=recovery.REST_AREA_FUEL_SOURCE, updated_at=now))
+                session.add(RuntimeSetting(key="vworld_api_key", ciphertext="gAAAAAprivatedata",
+                                           hint="HINT", updated_by="private-actor", updated_at=now))
+
+        client.portal.call(seed)
+        monkeypatch.setattr(recovery, "now_utc", lambda: now)
+        text = client.get(PATH, headers=BEARER).text
+        assert "transport_fuel_state_pairs 1" in text
+        assert 'transport_fuel_last_success_age_seconds{source="opinet_browser"} 61200' in text
+        assert 'transport_fuel_last_attempt_failed{source="opinet_browser"} 1' in text
+        warning, critical, _ = recovery.fuel_freshness_thresholds(recovery.OPINET_SOURCE)
+        for name, limit in (("warning", warning), ("critical", critical)):
+            assert f'transport_fuel_{name}_threshold_seconds{{source="opinet_browser"}} {int(limit.total_seconds())}' in text
+        assert 'transport_secret_unreadable{code="SECRET_KEY_MISSING"} 1' in text
+        assert not any(v in text for v in ("private", "HINT", "vworld_api_key", SCRAPE_TOKEN))
+        monkeypatch.setattr(recovery, "now_utc", lambda: now + timedelta(seconds=60))
+        assert 'transport_fuel_last_success_age_seconds{source="opinet_browser"} 61260' in client.get(PATH, headers=BEARER).text
+
+
+def test_independent_scrape_errors_and_recovery(monkeypatch):
+    import asyncio
+
+    from app.core import http_metrics
+
+    async def timeout(*args):
+        await asyncio.sleep(5)
+
+    async def broken(*args):
+        raise RuntimeError("private-error")
+
+    app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN)
+    with TestClient(app) as client:
+        with monkeypatch.context() as m:
+            m.setattr(http_metrics, "_READ_TIMEOUT_SECONDS", 0.1)
+            m.setattr(http_metrics, "fuel_freshness_levels", timeout)
+            assert client.get(PATH, headers={"Authorization": "Bearer wrong"}).status_code == 401
+            text = client.get(PATH, headers=BEARER).text
+            assert 'transport_metrics_errors_total{operation="fuel_freshness"} 1' in text
+            assert "transport_fuel_state_pairs" not in text
+            assert 'transport_secret_unreadable{code="SECRET_DECRYPT_FAILED"} 0' in text
+        monkeypatch.setattr(http_metrics, "provider_key_statuses", broken)
+        text = client.get(PATH, headers=BEARER).text
+        assert "transport_fuel_state_pairs 0" in text
+        assert 'transport_metrics_errors_total{operation="provider_keys"} 1' in text
+        assert "transport_secret_unreadable" not in text and "private-error" not in text
