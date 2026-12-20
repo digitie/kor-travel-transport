@@ -132,7 +132,8 @@ async def parking_page(session, limit: int, cursor: str | None, q: str | None, *
         next_cursor = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
     model = PublicParkingExportPage if export else PublicParkingPage
     items = [parking_item(row, generation, export=export) for row in rows]
-    await enrich(session, items)
+    if export:
+        await enrich(session, items)
     return model(generated_at=now_utc(), collection=collection, items=items,
                  next_cursor=next_cursor, has_more=has_more)
 
