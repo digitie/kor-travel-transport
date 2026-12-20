@@ -155,6 +155,8 @@ async def maritime(client, dataset, day, vessel):
 
 
 async def collect(factory, dataset, key=None, vessel=None, incremental=False):
+    if vessel is not None and (dataset != "specs" or not vessel.strip()):
+        raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
     at = now_utc()
     if dataset not in ("shelters", "parking") and not key:
         raise ValueError("서비스 키 필요")
@@ -181,6 +183,8 @@ async def collect(factory, dataset, key=None, vessel=None, incremental=False):
 
         async with DataGoKrMaritimeClient(key) as client:
             items = await maritime(client, dataset, at.astimezone(SEOUL_TZ).date(), vessel)
+    if vessel is not None:
+        return len(items)
     async with factory.begin() as session:
         await publish(session, dataset, items, at)
     return len(items)
@@ -189,14 +193,14 @@ async def collect(factory, dataset, key=None, vessel=None, incremental=False):
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("dataset", choices=get_args(Dataset))
-    parser.add_argument("--vessel")
+    parser.add_argument("--vessel", help="제원 건수만 확인하고 저장하지 않음")
     parser.add_argument("--incremental", action="store_true")
     args = parser.parse_args()
     settings = get_settings()
     engine, factory = create_engine_and_session_factory(settings.database_url, collector=True)
     try:
         print(
-            args.dataset,
+            "specs preview" if args.vessel is not None else args.dataset,
             await collect(
                 factory, args.dataset, settings.data_go_kr_service_key, args.vessel, args.incremental
             ),

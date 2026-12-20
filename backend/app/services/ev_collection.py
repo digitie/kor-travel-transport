@@ -1,5 +1,6 @@
 """환경공단 충전기 원장과 최근 10분 상태 반영."""
 
+from datetime import datetime
 from xml.etree import ElementTree
 
 import httpx
@@ -66,6 +67,29 @@ def summary(station):
     return station
 
 
+def valid_stamp(value):
+    if value and len(value) == 14 and value.isascii() and value.isdigit():
+        try:
+            datetime.strptime(value, "%Y%m%d%H%M%S")
+            return value
+        except ValueError:
+            pass
+    return ""
+
+
+def merge_status(charger, stamp, status):
+    previous = valid_stamp(charger.get("updated"))
+    if not stamp or stamp < previous:
+        return False
+    if stamp == previous:
+        if charger["status"] == status or charger["status"] is None:
+            return False
+        # 같은 시각에 상태가 충돌하면 다음 관측까지 대기 대수에서 제외한다.
+        status = None
+    charger.update(updated=stamp, status=status)
+    return True
+
+
 async def stations(factory, key, incremental, at):
     indexed = {}
     async with httpx.AsyncClient(timeout=60) as client:
@@ -74,7 +98,9 @@ async def stations(factory, key, incremental, at):
             if not sid or not cid:
                 raise ValueError("충전기 식별자 누락")
             if incremental:
-                indexed.setdefault(sid, {})[cid] = row
+                stamp = valid_stamp(row.get("statUpdDt"))
+                if stamp:
+                    merge_status(indexed.setdefault(sid, {}).setdefault(cid, {}), stamp, row["stat"])
                 continue
             if row.get("delYn") == "Y":
                 continue
@@ -121,8 +147,7 @@ async def apply_delta(factory, indexed, at):
                 chargers = [dict(c) for c in station["chargers"]]
                 for charger in chargers:
                     row = indexed[record.match_key].get(charger["id"])
-                    if row and row.get("statUpdDt") and row["statUpdDt"] >= (charger["updated"] or ""):
-                        charger.update(status=row["stat"], updated=row["statUpdDt"])
+                    if row and merge_status(charger, row["updated"], row["status"]):
                         changed += 1
                 station["chargers"] = chargers
                 record.payload = summary(station)

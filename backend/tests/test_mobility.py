@@ -142,3 +142,54 @@ async def test_maritime_code_join_and_basic_forecast():
     assert "raw" not in str(row)
     assert len(await maritime(api, "forecast", today, None)) == 1
     assert not api.get_coastal_ferry_forecasts.call_args.kwargs["detailed"]
+
+
+async def test_scoped_specs_preview_keeps_snapshot(client, monkeypatch):
+    from dataclasses import dataclass
+    from unittest.mock import MagicMock
+
+    from app.models import MobilityRecord
+
+    @dataclass
+    class Vessel:
+        vessel_name: str = "A"
+
+    factory = client.app.state.session_factory
+    original = [{"vessel_name": name} for name in ("A", "B")]
+    async with factory.begin() as session:
+        await publish(session, "specs", original, now_utc())
+    api = SimpleNamespace(get_coastal_ferry_specs=AsyncMock(return_value=[Vessel()]))
+    sdk = MagicMock()
+    sdk.return_value.__aenter__.return_value = api
+    monkeypatch.setattr("kric.DataGoKrMaritimeClient", sdk)
+    assert await collect(factory, "specs", "fixture", vessel="A") == 1
+    assert api.get_coastal_ferry_specs.call_args.kwargs["vessel_name"] == "A"
+    async with factory() as session:
+        stmt = select(MobilityRecord.payload).where(MobilityRecord.dataset == "specs")
+        assert list(await session.scalars(stmt.order_by(MobilityRecord.ordinal))) == original
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("conflict", [False, True])
+async def test_ev_delta_order(client, monkeypatch, reverse, conflict):
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    station = dict(provider_id="S", chargers=[dict(id="1", updated="20261220120000", status="2", kw=50)])
+    async with factory.begin() as session:
+        await publish(session, "ev", [station], now_utc())
+    rows = [("20261220121000", "3"), ("20261220120500", "2"), ("20261320121500", "2")]
+    if conflict:
+        rows.append(("20261220121000", "2"))
+
+    async def fetch(*args):
+        for stamp, status in reversed(rows) if reverse else rows:
+            yield dict(statId="S", chgerId="1", statUpdDt=stamp, stat=status)
+
+    monkeypatch.setattr("app.services.ev_collection.fetch", fetch)
+    assert await collect(factory, "ev", "fixture", incremental=True) == 1
+    async with factory() as session:
+        item = await session.scalar(select(MobilityRecord.payload).where(MobilityRecord.dataset == "ev"))
+        assert item["available"] == 0
+        assert item["chargers"][0]["updated"] == "20261220121000"
+        assert item["chargers"][0]["status"] == (None if conflict else "3")
