@@ -25,7 +25,7 @@ async def publish(session, dataset, items, at):
         batch = []
         for i, item in enumerate(items[start:start+500], start):
             batch.append(dict(dataset=dataset, ordinal=i, collected_at=at, payload=item,
-                              match_key=match_key(item.get("name"), item.get("address")),
+                              match_key=item["provider_id"] if dataset=="ev" else match_key(item.get("name"), item.get("address")),
                               search_text=" ".join(v for v in item.values() if isinstance(v,str))))
         await session.execute(insert(Record.__table__), batch)
 

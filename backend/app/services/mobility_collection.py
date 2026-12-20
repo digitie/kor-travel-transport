@@ -137,6 +137,8 @@ async def collect(factory, dataset, key=None, vessel=None, incremental=False):
     elif dataset == "ev":
         from app.services.ev_collection import stations
         items = await stations(factory,key,incremental,at)
+        if incremental:
+            return items
     else:
         from kric import DataGoKrMaritimeClient
         async with DataGoKrMaritimeClient(key) as client:
