@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { LocateFixed } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { CameraRequest, FitBoundsRequest, UserLocationMarker, type BoundsTarget, type CameraTarget } from "@/components/map-overlays";
+import { FuelRegionBoundary } from "./fuel-region-boundary";
 import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "@/components/public-fuel-controls";
 import { TransportMap } from "@/components/transport-map";
 import { Button } from "@/components/ui/button";
@@ -243,7 +244,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       onOpenRegion: (current, element, center) => {
         rememberOpener(element); setRegionCurrent(current); setRegionCenter(center); setRegionOpen(true);
       },
-    }} layers={<><CameraRequest target={location} /><UserLocationMarker position={userPosition} /><FitBoundsRequest target={regionTarget} /></>} />
+    }} layers={<><CameraRequest target={location} /><UserLocationMarker position={userPosition} /><FitBoundsRequest target={regionTarget} /><FuelRegionBoundary region={selectedRegion} /></>} />
     <FuelRegionPicker open={regionOpen} onOpenChange={setRegionOpen} load={loadFuel} current={regionCurrent} center={regionCenter}
       onConfirm={(bounds, region) => {
         setSelectedRegion(region);
