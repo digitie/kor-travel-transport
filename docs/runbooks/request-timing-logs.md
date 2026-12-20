@@ -275,7 +275,7 @@ location(Map)과 backend 직접(loopback 12302, 관리 BFF·측정 스크립트)
 ## CI 검증 (`gateway-probe`)
 
 CI `gateway-probe` job이 `scripts/gateway-probe.py`로 위 가드레일을 실제 nginx에서 확인한다(약 30초, 네트워크는 이미지
-pull만, pull은 한 번 재시도). 이미지는 compose·fuel Dockerfile의 `nginx:1.27-alpine` tag를 probe 안의 digest로 고정해
+pull만, pull은 한 번 재시도). 이미지는 compose·fuel Dockerfile이 적은 `nginx:1.30-alpine@sha256:…`(probe의 `NGINX_IMAGE`와 같은 값이어야 한다)로
 쓴다(tag가 바뀌면 probe가 먼저 실패한다). 12301은 그 이미지에 template·`19-export-allowlist.sh`를 mount하고, 12307은
 `deploy/transport-fuel/Dockerfile.gateway`를 template 하나만 든 문맥으로 빌드해 `--memory 64m --memory-swap 64m`과
 worker 4개(`--cpuset-cpus 0-3`, 운영 ODROID M1S와 같다)로 띄운다. 두 경우 모두 공식 entrypoint가 렌더링하며, 결과가
