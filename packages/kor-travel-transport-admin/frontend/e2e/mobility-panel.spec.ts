@@ -1,6 +1,8 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { ADMIN_IDENTITY } from "./admin-identity-route";
-import { openIsolatedMenuPage, requireLoopbackOrigin } from "./mobile-navigation-fixture";
+import type { PublicParkingPage } from "@/lib/public-parking";
+import type { HighwayRoadCatalog } from "@/lib/highway-map";
+import { requireLoopbackOrigin } from "./mobile-navigation-fixture";
 
 const panels = [
   ["/parking-lots", "parking", "전국 주차시설"],
@@ -30,12 +32,38 @@ for (const [path, dataset, title] of panels) {
   test(`${title} 긴 이름과 주소, 검색과 페이지 이동이 카드 안에 남는다`, async ({ page, baseURL }) => {
     const origin = requireLoopbackOrigin(baseURL);
     await page.route(url => url.origin !== origin, route => route.abort());
-    await page.route("**/api/admin/me", route => route.fulfill({ json: ADMIN_IDENTITY }));
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.name));
+    await page.context().addCookies([{
+      name: "kor_travel_transport_admin_session", value: "isolated-mobile-navigation",
+      url: origin, httpOnly: true, sameSite: "Strict",
+    }]);
+    // 메뉴 공통 모의 응답에는 주차장 수집 상태가 없어 첫 렌더링부터 경로별 응답이 필요하다.
+    const collected_at = new Date().toISOString();
+    const responses: Record<string, unknown> = {
+      "/api/admin/me": ADMIN_IDENTITY,
+      "/api/transport/transport/parking-lots": {
+        generated_at: collected_at, items: [], has_more: false, next_cursor: null,
+        collection: { source: "datagokr_parking_lots", last_success_at: collected_at,
+          failed: false, stale: false, last_attempt_failed: false },
+      } satisfies PublicParkingPage,
+      "/api/transport/transport/highways/roads": {
+        fetched_at: collected_at, stale: false, source_url: "https://example.invalid/roads", items: [],
+      } satisfies HighwayRoadCatalog,
+      "/api/transport/transport/highways/traffic": { items: [] },
+      "/api/transport/transport/highways/incidents": { items: [] },
+      "/api/transport/transport/ferry/reference": { items: [] },
+      "/api/transport/transport/features/places": {
+        items: [], total: 0, truncated: false, clustered: false, available_sources: [], fuel_regions: [],
+      },
+    };
+    await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), route => {
+      const json = responses[new URL(route.request().url()).pathname];
+      return json ? route.fulfill({ json }) : route.abort();
+    });
     await page.setViewportSize({ width: 390, height: 844 });
-    await openIsolatedMenuPage(page, baseURL, path);
     const name = "제주여객터미널".repeat(8) + "LongName".repeat(12);
     const address = "SeoulRoad".repeat(12) + "서울특별시".repeat(10);
-    const collected_at = new Date().toISOString();
     await page.route(url => url.origin === origin && url.pathname === `/api/transport/transport/mobility/${dataset}`, route => {
       const params = new URL(route.request().url()).searchParams;
       if (params.get("q")) return route.fulfill({ status: 422, json: { detail: "조회 오류 " + address } });
@@ -50,6 +78,7 @@ for (const [path, dataset, title] of panels) {
         }],
       } });
     });
+    await page.goto(origin + path);
     const summary = page.locator("summary").filter({ hasText: new RegExp(`^${title}$`) });
     const card = page.locator("details").filter({ has: summary });
     await summary.click();
@@ -68,5 +97,6 @@ for (const [path, dataset, title] of panels) {
     await card.getByRole("button", { name: "검색" }).click();
     await expect(card.getByRole("status")).toHaveText("조회 오류 " + address);
     await expectFit(card);
+    expect(errors).toEqual([]);
   });
 }
