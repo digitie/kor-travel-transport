@@ -207,3 +207,32 @@ test.each(["focus", "pageshow"])("%s 이후 응답 전에는 기록과 편집을
   expect(container.querySelector('[data-slot="auth-event-row"]')).toBeNull();
   expect(request.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
 });
+
+test.each(["active", "focus", "pageshow", "logout"])("비밀번호 제출 직전 세션 확인: %s", async event => {
+  let checking = false;
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST" || init?.method === "PATCH") writes.push(init.method);
+    if (url === "/api/auth/password") return Response.json({ version: init?.method === "POST" ? 2 : 1 });
+    if (url.endsWith("/me")) return Response.json({ actor: "first", roles: [{ key: checking ? "viewer" : "admin" }] });
+    if (url.includes("auth-events")) return Response.json(events);
+    return Response.json({ writable: true, provider_keys: keys });
+  });
+  const container = await mount();
+  const input = (name: string) => container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+  await waitFor(() => expect(input("current")).not.toBeNull());
+  input("current").value = "fixture-current";
+  input("next").value = input("repeat").value = "fixture-replacement";
+  const form = input("current").form!;
+  expect(form.checkValidity()).toBe(true);
+  await act(async () => {
+    checking = true;
+    if (event === "logout") window.dispatchEvent(new Event("kor-travel-transport:admin-logout"));
+    if (event === "focus") window.dispatchEvent(new Event("focus"));
+    if (event === "pageshow") window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    // 다시 그리기 전에 같은 작업에서 제출한다. 뒤늦은 요청 취소는 전송 차단이 아니다.
+    if (form.isConnected) form.requestSubmit();
+  });
+  expect(writes).toEqual(event === "active" ? ["POST"] : []);
+  if (event !== "active") expect(input("current")).toBeNull();
+});

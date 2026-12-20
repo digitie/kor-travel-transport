@@ -236,7 +236,11 @@ export function SettingsClient({ view }: { view?: "audit" | "credentials" } = {}
         <SettingsWorkspace sections={{
           credentials: view !== "audit" && (
             <div className="grid min-w-0 gap-5">
-              {isAdmin ? <AdminPasswordSection sessionKey={sessionKey} /> : null}
+              {isAdmin ? (
+                <div onSubmitCapture={access.guardPasswordSubmit}>
+                  <AdminPasswordSection sessionKey={sessionKey} />
+                </div>
+              ) : null}
               <ProviderKeySections access={access} />
             </div>
           ),
