@@ -1,3 +1,4 @@
+import { disableWebGL } from "./map-initialization";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function openFilters(page: Page) {
@@ -183,12 +184,7 @@ test("지도 요약 마커 수와 독립된 범위 통계를 같은 요청으로
 
 test("지도 초기화 오류는 범위 요약 바깥 위에 표시하고 목록에서는 숨긴다", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.addInitScript(() => {
-    const original = HTMLCanvasElement.prototype.getContext;
-    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { value: function (contextId: string, ...args: unknown[]) {
-      return contextId === "webgl" || contextId === "webgl2" ? null : Reflect.apply(original, this, [contextId, ...args]);
-    } });
-  });
+  await disableWebGL(page);
   await page.route("**/api/transport/transport/features/places?*", (route) => route.fulfill({ json: { items: [], total: 0, truncated: false, fuel_statistics: [{ ...metrics, product_code: "B027" }] } }));
   await page.goto("/fuel");
   const error = page.locator(".map-feedback").getByRole("alert");

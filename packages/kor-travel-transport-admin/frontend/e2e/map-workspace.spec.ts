@@ -1,3 +1,4 @@
+import { disableWebGL } from "./map-initialization";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { withAdminIdentity } from "./admin-identity-route";
 
@@ -53,6 +54,8 @@ const routes = ["/map", "/fuel", "/highways", "/rail", "/rail/metro", "/bus/expr
 for (const width of [320, 375, 1440]) for (const path of routes) test(`${path} ${width}px 남은 높이와 지도·목록 작업면`, async ({ page }, testInfo) => {
   const height = width === 320 ? 568 : width === 375 ? 812 : 900;
   await page.setViewportSize({ width, height });
+  // 지도 초기화 실패 안내까지 포함한 높이를 검사한다.
+  if (path === "/fuel") await disableWebGL(page);
   await page.goto(path);
   if (path === "/flights") {
     await expect(page.getByText("52", { exact: true }).first()).toBeVisible();
@@ -113,6 +116,7 @@ test.describe("터치 지도 접근", () => {
   test.use({ hasTouch: true });
   for (const width of [320, 375]) test(`유가 ${width}px 터치 컨트롤과 필수 정보`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 812 });
+    await disableWebGL(page);
     await page.goto("/fuel");
     const summary = page.getByRole("region", { name: "현재 지도 범위 유가 통계" });
     await expect(summary).toContainText("1,700");
@@ -124,6 +128,7 @@ test.describe("터치 지도 접근", () => {
 
   for (const variant of ["landscape", "text200"]) test(`유가 ${variant} 명시 확장으로 필수 정보·상세 접근`, async ({ page }, testInfo) => {
     await page.setViewportSize(variant === "landscape" ? { width: 812, height: 375 } : { width: 320, height: 568 });
+    await disableWebGL(page);
     await page.goto("/fuel");
     const summary = page.getByRole("region", { name: "현재 지도 범위 유가 통계" });
     await expect(summary).toContainText("1,700");
