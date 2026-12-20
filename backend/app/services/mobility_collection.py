@@ -136,6 +136,17 @@ async def pages(method, *, allow_initial_denial=False, **kwargs):
     raise ValueError("항로 페이지 한도 초과")
 
 
+def _same_forecast_route(left, right):
+    # 양쪽에 코드가 있을 때만 코드로 판정한다. 한쪽이 생략했으면 공통 명칭을 대조한다.
+    for (code, name), (other_code, other_name) in zip(left, right, strict=True):
+        if code and other_code:
+            if code != other_code:
+                return False
+        elif name and other_name and name != other_name:
+            return False
+    return True
+
+
 async def forecasts(client, target):
     # 두 서비스가 같은 운항 건을 제공한다. 상세를 먼저 넣고 기본에만 있는 운항을 보충한다.
     rows = {}
@@ -150,18 +161,16 @@ async def forecasts(client, target):
                 raise ValueError("예보 대상일 불일치")
             sailing = (row["vessel_code"], row["departure_time"].zfill(4))
             route = tuple(
-                row.get(f"{kind}_route_code") or row.get(f"{kind}_route_name")
+                (text(row.get(f"{kind}_route_code")), text(row.get(f"{kind}_route_name")))
                 for kind in ("licensed", "operating")
             )
             # 선택 코드 누락 보정은 상세와 기본 사이에서만 한다. 기본끼리 다른 항로를 가리지 않는다.
             if detailed:
                 detail_routes.setdefault(sailing, set()).add(route)
-            elif any(
-                all(not a or not b or a == b for a, b in zip(route, other, strict=True))
-                for other in detail_routes.get(sailing, ())
-            ):
+            elif any(_same_forecast_route(route, other) for other in detail_routes.get(sailing, ())):
                 continue
-            rows.setdefault((sailing, route), row)
+            identity = tuple((code, "" if code else name) for code, name in route)
+            rows.setdefault((sailing, identity), row)
     return list(rows.values())
 
 

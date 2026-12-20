@@ -556,3 +556,43 @@ async def test_postgres_empty_dataset_publication_lock(client):
     with pytest.raises(ValueError, match="최근 세대"):
         async with factory.begin() as older:
             await publish(older, "shelters", [{"name": "A"}], at - timedelta(seconds=1))
+
+
+@pytest.mark.parametrize("code_field,name_field", [("mhcd", "mhcdnm"), ("uhcd", "uhcdnm")])
+@pytest.mark.parametrize(
+    "detail_code,basic_code,basic_name,expected",
+    [
+        ("01", None, "서쪽", 1),
+        (None, "01", "서쪽", 1),
+        ("01", "02", "서쪽", 2),
+        ("01", None, "동쪽", 2),
+        (None, "01", "동쪽", 2),
+        ("01", "01", "이전 이름", 1),
+    ],
+)
+async def test_forecast_matches_like_route_fields_across_sdk_feeds(
+    monkeypatch, code_field, name_field, detail_code, basic_code, basic_name, expected
+):
+    from kric import DataGoKrMaritimeClient
+
+    async def respond(self, request, **kwargs):
+        detailed = "forecastnew" in request.url.path
+        row = dict(ilja="20261221", chtm="0700", ygcd="V", ygnm="시험")
+        row[name_field] = "서쪽" if detailed else basic_name
+        code = detail_code if detailed else basic_code
+        if code is not None:
+            row[code_field] = code
+        if detailed:
+            row["hrgb"] = "1"
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"},
+            "body": {"totalCount": 1, "pageNo": 1, "dataList": [row]},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    async with DataGoKrMaritimeClient("fixture") as client:
+        rows = await maritime(client, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+    assert len(rows) == expected
+    assert rows[0]["route_category_code"] == "1"
+    if expected == 2:
+        assert rows[1]["route_category_code"] is None
