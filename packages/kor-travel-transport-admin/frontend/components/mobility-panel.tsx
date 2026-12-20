@@ -53,6 +53,7 @@ export function MobilityPanel({ dataset }: { dataset: Dataset }) {
 }
 
 function Results({ dataset }: { dataset: Dataset }) {
+  const [query, setQuery] = useState("");
   const [request, setRequest] = useState<{ offset: number; q: string; snapshot?: string; reset?: boolean }>({ offset: 0, q: "" });
   const [result, setResult] = useState<{ request: typeof request; data?: Page; error?: string }>();
   useEffect(() => {
@@ -77,11 +78,8 @@ function Results({ dataset }: { dataset: Dataset }) {
   }, [dataset]);
   const fresh = useParkingFreshness(dataset === "parking-live" ? data?.collected_at : null, refresh);
   return <div className="mt-3 grid min-w-0 gap-3 text-sm">
-    <form className="flex gap-2" onSubmit={e => {
-      e.preventDefault();
-      setRequest({ offset: 0, q: String(new FormData(e.currentTarget).get("q")).trim() });
-    }}>
-      <input className="min-w-0 flex-1 rounded-control border border-border px-3" name="q" maxLength={100}
+    <form className="flex gap-2" action={() => setRequest({ offset: 0, q: query.trim() })}>
+      <input className="min-w-0 flex-1 rounded-control border border-border px-3" name="q" value={query} onChange={e => setQuery(e.target.value)} maxLength={100}
         aria-label={titles[dataset] + " 검색"} placeholder="이름 또는 지역 검색" />
       <Button type="submit" variant="outline">검색</Button>
     </form>

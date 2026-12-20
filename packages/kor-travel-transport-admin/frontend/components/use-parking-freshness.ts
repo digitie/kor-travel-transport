@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 export function useParkingFreshness(at: string | null | undefined, refresh: () => void) {
   const [freshAt, setFreshAt] = useState<string>();
@@ -12,9 +12,10 @@ export function useParkingFreshness(at: string | null | undefined, refresh: () =
     const timer = window.setTimeout(() => setFreshAt(undefined), remaining);
     return () => window.clearTimeout(timer);
   }, [at]);
+  const onFocus = useEffectEvent(refresh);
   useEffect(() => {
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [refresh]);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
   return !!at && freshAt === at;
 }

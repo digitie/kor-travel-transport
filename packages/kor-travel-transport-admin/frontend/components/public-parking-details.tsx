@@ -32,19 +32,9 @@ export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?
   if (!current.data) return <section className="inspector-section"><Alert variant="destructive"><AlertDescription><p>{current.error}</p><Button variant="outline" type="button" onClick={() => setReload(value => value + 1)}>주차장 정보 다시 조회</Button></AlertDescription></Alert></section>;
   const item = current.data;
   const phone = item.phone?.replace(/[^+\d]/g, "");
-  const row = (label: string, value: ReactNode) => <div key={label}><dt>{label}</dt><dd>{value == null || value === "" ? "미제공" : value}</dd></div>;
   const rate = (minutes: number | null, fee: number | null) => `${parkingNumber(minutes, "분")} / ${parkingNumber(fee, "원")}`;
   return <section className="inspector-section public-parking-details" aria-label="주차장 상세">
-    {item.enrichment ? <>
-      <h3>연계 주차시설 · {item.enrichment.source}</h3>
-      <dl className="public-parking-data">
-        {row("잔여 주차면", !fresh ? "미제공" : item.enrichment.available_spaces === 0 ? "만차 (0면)" : parkingNumber(item.enrichment.available_spaces, "면"))}
-        {row("시설 총면수", parkingNumber(item.enrichment.capacity, "면"))}
-        {row("무료 시간", parkingNumber(item.enrichment.free_minutes, "분"))}
-        {row("입구 위도·경도", item.enrichment.entrance_latitude && item.enrichment.entrance_longitude ? [item.enrichment.entrance_latitude, item.enrichment.entrance_longitude].join(", ") : null)}
-      </dl>
-      {fresh && item.enrichment.availability_collected_at ? <p className="quiet">잔여면 수집 {dateTime(item.enrichment.availability_collected_at)} · 현장과 다를 수 있습니다.</p> : null}
-    </> : <Alert><AlertDescription>총 주차면수는 정적 기준정보입니다. 실시간 잔여면·혼잡도는 제공하지 않습니다.</AlertDescription></Alert>}
+    <ParkingAvailability enrichment={item.enrichment} fresh={fresh} />
     {!item.is_current ? <Alert><AlertDescription>현재 완료된 수집본에 포함되지 않은 이전 저장 정보입니다.</AlertDescription></Alert> : null}
     <h3>주차장 안내</h3>
     <dl className="public-parking-data">
@@ -67,4 +57,22 @@ export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?
     <p className="quiet">자료 기준일 {item.reference_date ?? "미제공"} · 저장 {dateTime(item.collected_at)}</p>
     <p className="quiet">출처 {collectionSourceLabel(item.source)}{item.provider_id ? ` · 관리번호 ${item.provider_id}` : ""}</p>
   </section>;
+}
+
+const row = (label: string, value: ReactNode) => <div key={label}><dt>{label}</dt><dd>{value == null || value === "" ? "미제공" : value}</dd></div>;
+
+function ParkingAvailability({ enrichment, fresh }: {
+  enrichment: PublicParkingItem["enrichment"];
+  fresh: boolean;
+}) {
+  return enrichment ? <>
+    <h3>연계 주차시설 · {enrichment.source}</h3>
+    <dl className="public-parking-data">
+      {row("잔여 주차면", !fresh ? "미제공" : enrichment.available_spaces === 0 ? "만차 (0면)" : parkingNumber(enrichment.available_spaces, "면"))}
+      {row("시설 총면수", parkingNumber(enrichment.capacity, "면"))}
+      {row("무료 시간", parkingNumber(enrichment.free_minutes, "분"))}
+      {row("입구 위도·경도", enrichment.entrance_latitude && enrichment.entrance_longitude ? [enrichment.entrance_latitude, enrichment.entrance_longitude].join(", ") : null)}
+    </dl>
+    {fresh && enrichment.availability_collected_at ? <p className="quiet">잔여면 수집 {dateTime(enrichment.availability_collected_at)} · 현장과 다를 수 있습니다.</p> : null}
+  </> : <Alert><AlertDescription>총 주차면수는 정적 기준정보입니다. 실시간 잔여면·혼잡도는 제공하지 않습니다.</AlertDescription></Alert>;
 }

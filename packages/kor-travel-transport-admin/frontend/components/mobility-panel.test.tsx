@@ -47,3 +47,20 @@ test("잔여면은 10분에 만료하고 포커스 복귀 때 다시 조회한�
   await act(async () => { fireEvent.focus(window); });
   expect(screen.getByText(/잔여 2면/)).toBeTruthy();
 });
+
+test("검색은 앞뒤 공백을 빼고 첫 페이지에서 시작하며 입력값은 유지한다", async () => {
+  const requests: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", async (input: string) => {
+    requests.push(new URL(input, "http://test").searchParams);
+    return Response.json({ items: [{ name: "부산" }], collected_at: "2026-12-20T00:00:00Z", has_more: true });
+  });
+  await openPanel("specs");
+  await act(async () => { fireEvent.click(screen.getByText("다음")); });
+  const input = screen.getByRole<HTMLInputElement>("textbox");
+  fireEvent.change(input, { target: { value: " 부산 " } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "검색" })); });
+  expect(requests.map(params => [params.get("offset"), params.get("q")])).toEqual([
+    ["0", ""], ["5", ""], ["0", "부산"],
+  ]);
+  expect(input.value).toBe(" 부산 ");
+});
