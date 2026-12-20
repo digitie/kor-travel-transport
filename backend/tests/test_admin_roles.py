@@ -187,3 +187,12 @@ def test_without_production_flag_missing_header_is_legacy_admin(tmp_path: Path) 
         # 형식이 틀린 헤더는 강제 여부와 무관하게 403이다.
         assert client.patch("/v1/admin/settings", headers=_headers("root"), json={}).status_code == 403
         assert client.patch("/v1/admin/settings", headers=_headers("viewer"), json={}).status_code == 403
+
+
+def test_database_check(required_client: TestClient) -> None:
+    path = "/v1/admin/api-checks/"
+    assert required_client.post(path + "database", headers=_headers("operator")).status_code == 403
+    assert required_client.post(path + "Database", headers=_headers("admin")).status_code == 404
+    result = required_client.post(path + "database", headers=_headers("admin")).json()
+    assert result == {"id": "database", "status": "ok", "elapsed_ms": result["elapsed_ms"]}
+    assert result["elapsed_ms"] >= 0

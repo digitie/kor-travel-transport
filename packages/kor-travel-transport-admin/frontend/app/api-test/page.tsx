@@ -1,5 +1,9 @@
 "use client";
 
+import { hasAdminRole } from "@kor-travel/ui/admin-identity";
+import { ApiCheckList, SettingsSection } from "@kor-travel/ui/settings";
+import { useAdminIdentity } from "@/components/admin-identity-query";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -17,6 +21,7 @@ const endpoints = [
 ];
 
 export default function ApiTestPage() {
+  const { actor, roles } = useAdminIdentity();
   const router = useRouter();
   const [result, setResult] = useState<{ text: string; requestId?: string }>({ text: "조회할 endpoint를 선택하세요." });
   async function inspect(endpoint: string) {
@@ -38,6 +43,19 @@ export default function ApiTestPage() {
 
   return <>
     <PageHeader {...PAGE_HEADINGS["/api-test"]} />
+    {actor && roles.status !== "pending" && hasAdminRole(roles, "admin") ? (
+      <SettingsSection title="연결 점검">
+        <ApiCheckList
+          sessionKey={actor}
+          checks={[{ id: "database", label: "교통 데이터베이스" }]}
+          run={async (_id, signal) => {
+            const response = await fetch("/api/admin/api-checks/database", { method: "POST", signal });
+            if (!response.ok) throw new Error("점검 실패");
+            return response.json();
+          }}
+        />
+      </SettingsSection>
+    ) : null}
     <div className="mb-4">
       <RequestExplorer onOpen={id => router.push(opsHref("request", id))} />
     </div>
