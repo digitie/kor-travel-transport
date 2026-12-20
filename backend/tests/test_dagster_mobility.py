@@ -1,0 +1,76 @@
+"""신규 교통 스냅샷의 실제 Dagster 등록, 예약, op 실행 경계."""
+
+from datetime import datetime
+from types import SimpleNamespace
+from typing import get_args
+from unittest.mock import AsyncMock, Mock
+from zoneinfo import ZoneInfo
+
+import pytest
+from dagster import Definitions
+from dagster._utils.schedules import schedule_execution_time_iterator
+
+from app.dagster import definitions as dag
+from app.mobility import Dataset
+
+MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry", "specs")
+KST = ZoneInfo("Asia/Seoul")
+
+
+def test_mobility_inventory_and_calendar():
+    defs = dag.definitions
+    Definitions.validate_loadable(defs)
+    names = {s.name for s in defs.schedules}
+    assert len(defs.jobs) == 27
+    assert len(names) == len(defs.schedules) == 24 + int("rest_area_menu_recommendations_job_schedule" in names)
+    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, "forecast"}
+    assert {n for n in names if n.startswith("mobility_")} == {
+        job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
+    }
+    for dataset, job in dag.MOBILITY_JOBS.items():
+        assert job.name == f"mobility_{dataset.replace('-', '_')}_collection_job"
+        assert job.tags["kortraveltransport/run_group"] == "reference"
+        assert job.tags["dagster/max_retries"] == "0"
+        schedule = defs.get_schedule_def(job.name + "_schedule")
+        assert schedule.job.name == job.name
+        assert schedule.execution_timezone == "Asia/Seoul"
+        assert schedule.default_status.name == "RUNNING"
+        start = datetime(2028, 2, 1, tzinfo=KST)
+        ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, schedule.execution_timezone)
+        if dataset == "forecast":
+            assert schedule.cron_schedule == "0 7 * * *"
+            assert [next(ticks) for _ in range(29)] == [datetime(2028, 2, day, 7, tzinfo=KST) for day in range(1, 30)]
+        else:
+            day = 5 + MONTHLY.index(dataset)
+            assert [next(ticks) for _ in range(3)] == [datetime(2028, month, day, 2, 10, tzinfo=KST) for month in (2, 3, 4)]
+
+
+@pytest.mark.parametrize("dataset", get_args(Dataset))
+def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
+    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture")
+    monkeypatch.setattr(dag, "_base_settings", lambda: settings)
+    refresh = Mock(return_value=settings)
+    monkeypatch.setattr(dag.runtime_settings, "refresh_sync", refresh)
+    collect = AsyncMock(return_value=19)
+    monkeypatch.setattr(dag.mobility_collection, "collect", collect)
+    result = dag.MOBILITY_JOBS[dataset].execute_in_process()
+    assert result.output_for_node("collect_mobility_" + dataset.replace("-", "_")) == 19
+    assert collect.await_count == 1
+    _, actual, key = collect.await_args.args
+    assert actual == dataset
+    public = dataset in {"parking", "shelters"}
+    assert key == (None if public else "fixture")
+    assert refresh.call_count == int(not public)
+    assert collect.await_args.kwargs == {"forecast_today": dataset == "forecast"}
+
+
+@pytest.mark.parametrize("key", [None, "fixture-private"])
+def test_mobility_failures_do_not_expose_provider_details(monkeypatch, capsys, key):
+    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key=key)
+    monkeypatch.setattr(dag, "_settings", lambda: settings)
+    collect = AsyncMock(side_effect=RuntimeError("fixture-private"))
+    monkeypatch.setattr(dag.mobility_collection, "collect", collect)
+    result = dag.MOBILITY_JOBS["forecast"].execute_in_process(raise_on_error=False)
+    assert not result.success
+    assert collect.await_count == int(bool(key))
+    assert "fixture-private" not in str(result.all_events) + str(capsys.readouterr())
