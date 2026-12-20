@@ -130,13 +130,36 @@ async def pages(method, **kwargs):
     raise ValueError("항로 페이지 한도 초과")
 
 
-async def maritime(client, dataset, day, vessel):
-    if dataset == "forecast":
-        tomorrow = day + timedelta(days=1)
+async def forecasts(client, target):
+    # 두 서비스가 같은 운항 건을 제공한다. 상세를 먼저 넣고 기본에만 있는 운항을 보충한다.
+    rows = {}
+    for detailed in (True, False):
         try:
-            return await pages(client.get_coastal_ferry_forecasts, forecast_date=tomorrow)
+            batch = await pages(client.get_coastal_ferry_forecasts, forecast_date=target, detailed=detailed)
         except KricAuthError:
-            return await pages(client.get_coastal_ferry_forecasts, forecast_date=tomorrow, detailed=False)
+            if detailed or rows:  # 한쪽만 승인된 기존 환경
+                continue
+            raise
+        for row in batch:
+            if row["forecast_date"] != target.strftime("%Y%m%d"):
+                raise ValueError("예보 대상일 불일치")
+            sailing = (row["vessel_code"], row["departure_time"].zfill(4))
+            route = (row.get("licensed_route_code"), row.get("operating_route_code"))
+            # 기본 응답에서 선택 코드가 빠져도 같은 출항을 두 번 세지 않는다.
+            routes = rows.setdefault(sailing, {})
+            if not detailed and any(
+                all(not a or not b or a == b for a, b in zip(route, other, strict=True))
+                for other in routes
+            ):
+                continue
+            routes.setdefault(route, row)
+    return [row for routes in rows.values() for row in routes.values()]
+
+
+async def maritime(client, dataset, day, vessel, *, forecast_today=False):
+    if dataset == "forecast":
+        # 07시 정기 수집은 전날 발표한 당일 운항분, 수동 CLI는 기존 익일 조회다.
+        return await forecasts(client, day if forecast_today else day + timedelta(days=1))
     if dataset == "specs" and vessel:
         return await pages(client.get_coastal_ferry_specs, vessel_name=vessel)
     rows = await pages(client.get_coastal_ferry_statuses, schedule_date=day)
@@ -156,7 +179,7 @@ async def maritime(client, dataset, day, vessel):
     return rows
 
 
-async def collect(factory, dataset, key=None, vessel=None, incremental=False):
+async def collect(factory, dataset, key=None, vessel=None, incremental=False, *, forecast_today=False):
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
     at = now_utc()
@@ -184,7 +207,9 @@ async def collect(factory, dataset, key=None, vessel=None, incremental=False):
         from kric import DataGoKrMaritimeClient
 
         async with DataGoKrMaritimeClient(key) as client:
-            items = await maritime(client, dataset, at.astimezone(SEOUL_TZ).date(), vessel)
+            items = await maritime(
+                client, dataset, at.astimezone(SEOUL_TZ).date(), vessel, forecast_today=forecast_today
+            )
     if vessel is not None:
         return len(items)
     async with factory.begin() as session:

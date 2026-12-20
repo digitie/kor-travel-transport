@@ -1,5 +1,6 @@
 import asyncio
 import os
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -140,10 +141,13 @@ async def test_maritime_code_join_and_basic_forecast():
 
     from kric import KricAuthError
 
+    today = now_utc().date()
+
     @dataclass
     class Sailing:
         licensed_route_code: str = "01"
         operating_route_code: str = "02"
+        forecast_date: str = (today + timedelta(days=1)).strftime("%Y%m%d")
         schedule_date: str = "20261220"
         departure_time: str = "0940"
         vessel_code: str = "V"
@@ -160,7 +164,6 @@ async def test_maritime_code_join_and_basic_forecast():
             side_effect=[KricAuthError("denied"), [Sailing()]]
         ),
     )
-    today = now_utc().date()
     (row,) = await maritime(api, "ferry", today, None)
     assert (
         row["schedule"]["vessel_code"] == "V"
@@ -301,6 +304,7 @@ async def test_forecast_page_totals(client, monkeypatch, first, second, size, re
     async with factory.begin() as session:
         await publish(session, "forecast", original, now_utc())
 
+    monkeypatch.setattr("app.services.mobility_collection.now_utc", lambda: datetime(2026, 12, 20, tzinfo=UTC))
     calls = []
 
     async def response(self, request, **kwargs):
@@ -313,7 +317,7 @@ async def test_forecast_page_totals(client, monkeypatch, first, second, size, re
             body["totalCount"] = total
         if count:
             body["dataList"] = [
-                {"ilja": "20261221", "chtm": "0730", "ygcd": "001", "ygnm": f"{echoed_page}-{i}"}
+                {"ilja": "20261221", "chtm": "0730", "ygcd": f"{echoed_page}-{i}", "ygnm": f"{echoed_page}-{i}"}
                 for i in range(count)
             ]
         return httpx.Response(
@@ -328,7 +332,7 @@ async def test_forecast_page_totals(client, monkeypatch, first, second, size, re
             await collect(factory, "forecast", "fixture")
     else:
         assert await collect(factory, "forecast", "fixture") == expected
-    assert calls == ([1] if first == 100 else [1, 2])
+    assert calls == ([1] if first == 100 else [1, 2]) * (2 if expected else 1)
     async with factory() as session:
         stmt = select(MobilityRecord.payload).where(MobilityRecord.dataset == "forecast")
         saved = list(await session.scalars(stmt.order_by(MobilityRecord.ordinal)))
@@ -336,3 +340,40 @@ async def test_forecast_page_totals(client, monkeypatch, first, second, size, re
             assert saved == original
         else:
             assert len(saved) == expected
+
+
+async def test_morning_forecast_uses_kst_sailing_day_and_both_feeds(client, monkeypatch):
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    # 한국 시각 1월 1일 07:00
+    monkeypatch.setattr("app.services.mobility_collection.now_utc", lambda: datetime(2026, 12, 31, 22, tzinfo=UTC))
+    calls = []
+    mismatch = False
+
+    async def respond(self, request, **kwargs):
+        assert request.url.params["ilja"] == "20270101"
+        calls.append(request.url.path)
+        common = dict(ilja="20270101", chtm="0730", ygcd="001", ygnm="A")
+        if "forecastnew" in request.url.path:
+            rows = [dict(common, uhcd="1", hrgb="1"), dict(common, uhcd="2")]
+        else:
+            rows = [dict(common, chtm="730"), dict(common, uhcd="1"), dict(common, chtm="1200")]
+            if mismatch:
+                rows[-1]["ilja"] = "20261231"
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"}, "body": {"totalCount": len(rows), "dataList": rows}
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    assert await collect(factory, "forecast", "fixture", forecast_today=True) == 3
+    assert calls == ["/B554035/tmr-forecastnew/get_tmr_forecastnew", "/B554035/tmr-forecast/get_tmr-forecast"]
+    mismatch = True
+    with pytest.raises(ValueError, match="예보 대상일"):
+        await collect(factory, "forecast", "fixture", forecast_today=True)
+    async with factory() as session:
+        stmt = select(MobilityRecord.payload).where(MobilityRecord.dataset == "forecast")
+        saved = list(await session.scalars(stmt.order_by(MobilityRecord.ordinal)))
+    assert [r["departure_time"] for r in saved] == ["0730", "0730", "1200"]
+    assert saved[0]["route_category_code"] == "1"
+    assert all(r["forecast_date"] == "20270101" for r in saved)
