@@ -85,6 +85,9 @@ for (const [path, dataset, title] of panels) {
     const article = card.getByRole("article");
     await expect(article).toContainText("처음" + name);
     await expect(article).toContainText(address);
+    if (dataset === "ferry" || dataset === "forecast") {
+      await expect(article).toContainText("07:10");
+    }
     for (const width of [390, 320, 375, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await expectFit(card);
@@ -93,9 +96,12 @@ for (const [path, dataset, title] of panels) {
     await card.getByRole("button", { name: "다음" }).click();
     await expect(article).toContainText("후속" + name);
     await expectFit(card);
-    await card.getByRole("textbox").fill(name.slice(0, 100));
-    await card.getByRole("button", { name: "검색" }).click();
+    const search = card.getByRole("textbox");
+    await search.fill(name.slice(0, 100));
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(card.getByRole("status")).toHaveText("조회 오류 " + address);
+    await expect(search).toBeFocused();
     await expectFit(card);
     expect(errors).toEqual([]);
   });

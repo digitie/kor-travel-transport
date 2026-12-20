@@ -21,6 +21,7 @@ async function openPanel(dataset: "parking-live" | "specs" | "ferry" | "forecast
 test.each(["ferry", "forecast"] as const)("KOMSA %s 출항 시각은 유효한 세 자리와 네 자리만 바꾼다", async dataset => {
   const cases = [
     ["710", "07:10"], ["0810", "08:10"], [710, "07:10"], ["000", "00:00"], ["2359", "23:59"],
+    [" 710 ", "07:10"], ["1260", "1260"], ["2401", "2401"], [1260, "1260"], [2401, "2401"],
     ["2400", "2400"], ["760", "760"], [0, "0"], ["08:10:30", "08:10:30"], ["협의 후 출항", "협의 후 출항"], [null, ""],
   ] as const;
   vi.stubGlobal("fetch", async () => Response.json({
