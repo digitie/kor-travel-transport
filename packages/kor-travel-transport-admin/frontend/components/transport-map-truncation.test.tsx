@@ -10,10 +10,9 @@ vi.mock("vworld-map-web", () => ({
   ClusterLayer: () => null,
 }));
 vi.mock("./map-overlays", () => ({
-  MAP_LIST_HINT: " · 목록 보기", CameraRequest: () => null, ClusterBubble: () => null, MapMarkerButton: () => null,
+  CameraRequest: () => null, ClusterBubble: () => null, MapMarkerButton: () => null,
   MarkerBadge: () => null, OverlapPopup: () => null,
   ZoomButtons: () => null, vworldApiKey: () => "",
-  useVWorldBasemapHealth: () => ({ basemapFailed: false }),
 }));
 vi.mock("@/lib/journey", async (original) => ({
   ...await original<typeof import("@/lib/journey")>(), transportGet: mocks.get,

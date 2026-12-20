@@ -11,7 +11,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useStat
 import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from "vworld-map-web";
 import { focusClusterCanvas, MapOverlapPicker, sumClusterCounts } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS, clusterCountLabel, clusterFlyZoom } from "@kor-travel/ui/map-markers";
-import { MapStatusOverlay } from "@kor-travel/ui/map-engine";
+import { MapStatusOverlay, useMapBasemap } from "@kor-travel/ui/map-engine";
 import { mapErrorFallback, mapUnavailableNotice } from "@/lib/map-error-fallback";
 import { setWorkerUrl } from "maplibre-gl";
 import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
@@ -22,7 +22,7 @@ import type { FuelAreaChoice } from "@/components/public-fuel-controls";
 import type { FuelCenterSigungu, FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { cn } from "@/lib/utils";
-import { CameraRequest, ClusterBubble, MAP_LIST_HINT, MapMarkerButton, MarkerBadge, OverlapPopup, useVWorldBasemapHealth, CollapsedAttribution, ZoomButtons, type CameraTarget } from "./map-overlays";
+import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, CollapsedAttribution, ZoomButtons, type CameraTarget } from "./map-overlays";
 import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { FuelCertificationMarks, FuelQualityButton } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";
@@ -492,7 +492,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const workspace = useRef<HTMLDivElement | null>(null);
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [fuelDetailScopeExpanded, setFuelDetailScopeExpanded] = useState(false);
-  const basemap = useVWorldBasemapHealth();
+  const basemap = useMapBasemap();
   // 지도를 열 수 없는 실패 code(키 없음·WebGL 등). 지도 판(공용 MapStatusOverlay)과 별도로 상태줄에 짧게 알린다.
   const [mapFailureCode, setMapFailureCode] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -1115,11 +1115,11 @@ function TransportMapCanvas({ mapContainer, mapViewport, basemap, setMapFailureC
   const onMapLoad = useCallback((map: MapLibreMap) => { setMapFailureCode(null); moved(map); }, [setMapFailureCode, moved]);
   return (<div className="map-primary" ref={mapContainer} role="region" aria-label="지도" tabIndex={-1}><MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
 
-        className="transport-map-canvas" layerType="Base" navigation={false} geolocate={false} scale
+        className="transport-map-canvas" {...basemap.mapProps} navigation={false} geolocate={false} scale
         loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}
         errorFallback={errorFallback}
-        unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }} transformRequest={basemap.transformRequest}
-        onError={basemap.onError} onIdle={basemap.onIdle} onLoad={onMapLoad} onMoveEnd={(event) => moved(event.target)}>
+        unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }}
+        onLoad={onMapLoad} onMoveEnd={(event) => moved(event.target)}>
         <ZoomButtons position={publicFuel ? "bottom-right" : "top-right"} />
         {publicFuel && <CollapsedAttribution />}
         <CameraRequest target={camera} />
@@ -1157,6 +1157,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, basemap, setMapFailureC
           <OverlapList places={clusterPlaces} onSelect={selectPlace} listRef={clusterList} onDismiss={closeOverlap} />
         </OverlapPopup> : null}
       </VWorldMapView>}</MountCamera>
+      {publicFuel || !VWORLD_KEY ? basemap.notice : basemap.controls}
       </div>);
 }
 
@@ -1202,15 +1203,7 @@ function MapInspectorHeading({ current, priceSummaryRef, locate }: { locate?: Re
   return <div><span className="place-title"><PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />{current.brand_name ?? placeKindLabel(current.kind)}</span><h2>{current.name}</h2></div>;
 }
 
-/** 배경지도 알림 문구. 목록 보기가 없는 화면(공개 유가 지도, mapOnly)에서는 없는 목록으로 안내하지 않는다. */
-function basemapNotices(tileFailed: boolean | undefined, failureCode: string | null | undefined, listAvailable: boolean) {
-  return [
-    tileFailed ? `지도 타일 오류${listAvailable ? MAP_LIST_HINT : ""}` : null,
-    failureCode ? mapUnavailableNotice(failureCode, listAvailable) : null,
-  ].filter((text): text is string => Boolean(text));
-}
-
-function MapQueryStatus({ feedback, failed, failureNotice, setReload, basemap, mapFailureCode, view, fuelStatistics = false, listAvailable = true }: Pick<ReturnType<typeof useTransportMap>, "failed" | "failureNotice" | "setReload" | "basemap" | "mapFailureCode" | "view"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "feedback"> & { fuelStatistics?: boolean; listAvailable?: boolean }) {
+function MapQueryStatus({ feedback, failed, failureNotice, setReload, mapFailureCode, view, fuelStatistics = false, listAvailable = true }: Pick<ReturnType<typeof useTransportMap>, "failed" | "failureNotice" | "setReload" | "mapFailureCode" | "view"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "feedback"> & { fuelStatistics?: boolean; listAvailable?: boolean }) {
   // 혼잡·시한 실패는 서버 안내(범위를 좁히라는 등)를 함께 보이고, Retry-After가 지나기 전에는 다시 조회를 막는다.
   const retryReady = useRetryReady(failed.length ? failureNotice?.retryAt : undefined);
   return (<>
@@ -1219,6 +1212,6 @@ function MapQueryStatus({ feedback, failed, failureNotice, setReload, basemap, m
         목록 보기는 범위 통계를 묻지 않으므로 말하지 않는다. 버튼은 알림 밖에 둬서 "잠시 후 다시 조회" → "다시 조회"로 바뀔 때
         알림 전체가 다시 읽히지 않게 한다. */}
     {failed.length ? <div className="map-failure error"><p role="alert">{failed.map(placeKindLabel).join("·")}{fuelStatistics && view === "map" && failed.includes("fuel_station") ? "·범위 통계" : ""} 조회 실패{failureNotice ? ` · ${failureNotice.message}` : ""}</p> <Button variant="outline" type="button" disabled={!retryReady} onClick={() => setReload((value) => value + 1)}>{retryReady ? "다시 조회" : "잠시 후 다시 조회"}</Button></div> : null}
-    {view === "map" ? basemapNotices(basemap.basemapFailed, mapFailureCode, listAvailable).map(text => <p key={text} className="error" role="alert">{text}</p>) : null}
+    {view === "map" && mapFailureCode ? <p className="error" role="alert">{mapUnavailableNotice(mapFailureCode, listAvailable)}</p> : null}
   </>);
 }

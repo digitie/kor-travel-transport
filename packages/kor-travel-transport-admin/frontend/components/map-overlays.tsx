@@ -13,20 +13,17 @@
 //   요청 정체(id)로 비교하도록 `useMap()`으로 직접 옮긴다.
 // - 확대/축소 버튼: 라이브러리 `navigation`은 나침반이 붙는다. Map과 같이 나침반 없이 단다.
 // - 겹친 지점 팝업 Escape: 공용 선택 목록이 라이브러리 닫기 버튼까지 처리한다.
-// - 타일 실패: 타일 하나의 실패는 라이브러리 protocol이 대체 이미지로 메운다. 한 번의 그리기(idle)에서
-//   요청한 VWorld 타일이 모두 실패했을 때만 배경지도를 불러오지 못한 것으로 본다.
+// - 바탕지도 장애 감지와 복구는 SDK와 Common이 담당한다.
 
 import * as maplibregl from "maplibre-gl";
 import {
-  isVWorldTileError, Marker, Popup, redactVWorldUrl, useMap,
-  type MapErrorEvent, type RequestTransformFunction,
+  Marker, Popup, useMap,
 } from "vworld-map-web";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
-import { MapClusterBubble, mapTileState } from "@kor-travel/ui/map-presentation";
+import { MapClusterBubble } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
 
-import { redactVWorldText } from "@/lib/vworld-presentation";
 
 /** Map `SELECTED_OUTLINE` — 선택 강조는 불투명 focus 토큰 outline이다. */
 const SELECTED_OUTLINE = "3px solid var(--focus)";
@@ -229,56 +226,4 @@ export function CollapsedAttribution() {
     map?.getContainer().querySelector(".maplibregl-ctrl-attrib.maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
   }, [map]);
   return null;
-}
-
-/** 배경지도(타일) 알림 끝의 목록 보기 안내. 목록 보기가 없는 화면(공개 유가 지도)은 이 꼬리를 떼고 보인다. */
-export const MAP_LIST_HINT = " · 목록 보기";
-
-// 타일 정체는 `z/y/x`다. 요청 URL(`vworld://…?fallback=…`)·실패 URL(`https://…`)·MapLibre 타일 좌표에서 같은 값을 만든다.
-const WMTS_TILE = /\/req\/wmts\/1\.0\.0\/[^/?#]+\/[^/?#]+\/(\d+)\/(\d+)\/(\d+)\.\w+/;
-function tileKeyOf(url: string | undefined): string | undefined {
-  const match = url ? WMTS_TILE.exec(url) : null;
-  return match ? `${match[1]}/${match[2]}/${match[3]}` : undefined;
-}
-
-/**
- * VWorld 배경지도 상태. 라이브러리 `transformRequest`로 요청한 타일을, `onError`(타일 protocol이 대체
- * 이미지로 메운 실패도 여기로 온다)로 실패한 타일을 센다. `onIdle`마다 그 사이 요청한 타일이 모두 실패했으면
- * 배경지도를 불러오지 못한 것으로, 하나라도 성공했으면 회복한 것으로 본다. 타일 하나의 실패(서비스 영역
- * 밖·일시 오류)로는 화면 안내를 띄우지 않는다.
- */
-export function useVWorldBasemapHealth() {
-  const [basemapFailed, setBasemapFailed] = useState(false);
-  const requestedRef = useRef(new Set<string>());
-  const failedRef = useRef(new Map<string, string>());
-  const transformRequest = useCallback<RequestTransformFunction>((url) => {
-    const tile = tileKeyOf(url);
-    if (tile) requestedRef.current.add(tile);
-    return { url };
-  }, []);
-  const onError = useCallback((event: MapErrorEvent) => {
-    const error = event.error as { message?: string; url?: string } | undefined;
-    // 라이브러리 protocol은 HTTP 오류·제공 영역 밖 XML·예상 밖 XML을 대체 이미지로 메우고 URL을 실어 알린다.
-    // 200이지만 이미지가 아닌 본문(예: text/html)은 protocol을 통과해 MapLibre 디코드에서 실패하고 URL 없이
-    // `sourceId`·`tile`만 실려 온다. 그 타일 좌표로 같은 실패로 센다.
-    const canonical = (event as { tile?: { tileID?: { canonical?: { z: number; x: number; y: number } } } }).tile?.tileID?.canonical;
-    const tile = tileKeyOf(error?.url) ?? (canonical ? `${canonical.z}/${canonical.y}/${canonical.x}` : undefined);
-    if (tile && isVWorldTileError(event)) {
-      // 타일마다 남기지 않고 idle에 한 줄로 요약한다. URL은 키를 가린 것만 갖고 있는다.
-      failedRef.current.set(tile, redactVWorldUrl(error?.url) ?? `${(event as { sourceId?: string }).sourceId ?? "vworld"} ${tile}: ${redactVWorldText(error?.message) ?? ""}`);
-      return;
-    }
-    console.warn("[TransportMap]", redactVWorldText(error?.message) ?? "unknown map error", redactVWorldUrl(error?.url) ?? "");
-  }, []);
-  const onIdle = useCallback(() => {
-    const requested = requestedRef.current.size;
-    const state = mapTileState(null, { type: "idle", policy: "all", tiles: requestedRef.current, failed: failedRef.current });
-    const sample = [...failedRef.current].find(([tile]) => requestedRef.current.has(tile));
-    requestedRef.current = new Set();
-    failedRef.current = new Map();
-    if (requested === 0) return;
-    if (sample) console.warn(`[TransportMap] VWorld 타일 ${state.failures}/${requested}개를 불러오지 못했습니다(대체 이미지로 표시)`, sample[1]);
-    setBasemapFailed(state.visible);
-  }, []);
-  return { basemapFailed, transformRequest, onError, onIdle };
 }
