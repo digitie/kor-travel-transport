@@ -377,3 +377,59 @@ async def test_morning_forecast_uses_kst_sailing_day_and_both_feeds(client, monk
     assert [r["departure_time"] for r in saved] == ["0730", "0730", "1200"]
     assert saved[0]["route_category_code"] == "1"
     assert all(r["forecast_date"] == "20270101" for r in saved)
+
+
+async def test_three_parking_feeds_and_full_ship_specs_via_sdk(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from app.services import mobility_collection
+
+    called = []
+    saved = {}
+
+    @asynccontextmanager
+    async def begin():
+        yield None
+
+    async def save(session, dataset, items, at):
+        saved[dataset] = items
+
+    async def respond(self, request, **kwargs):
+        assert request.url.scheme == "https" and request.url.host == "apis.data.go.kr"
+        operation = request.url.path.split("/")[-1]
+        called.append(operation)
+        if operation.startswith("Prk"):
+            fields = {
+                "PrkSttusInfo": {"prk_plce_nm": "청사"},
+                "PrkOprInfo": {"opertn_bs_free_time": "15"},
+                "PrkRealtimeInfo": {"pkfc_ParkingLots_total": 50, "pkfc_Available_ParkingLots_total": 0},
+            }
+            kind = operation.removesuffix("_v1")
+            return httpx.Response(200, request=request, json={"response": {
+                "resultCode": "00", "pageNo": 1, "numOfRows": 100, "totalCount": 1,
+                kind: {"Prk": {"prk_center_id": "001", **fields[kind]}},
+            }})
+        ship = dict(psnshp_cd="001", psnshp_nm="바다")
+        if operation == "get-ferry-route-info-v4":
+            day = request.url.params["rlvtYmd"]
+            rows = [dict(ship, rlvt_ymd=day, sail_tm=t, nvg_stts_cd="01", lcns_seawy_cd="1", nvg_seawy_cd="2")
+                    for t in ("0700", "1700")]
+        else:
+            assert request.url.params["psnshpNm"] == "바다"
+            rows = [dict(ship, pasngr_pscp_cnt="200", vsl_no="excluded")]
+        return httpx.Response(200, request=request, json={"response": {
+            "header": {"resultCode": "200"},
+            "body": {"items": {"item": rows}, "totalCount": len(rows), "pageNo": 1},
+        }})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    monkeypatch.setattr(mobility_collection, "publish", save)
+    for dataset in ("parking-live", "specs"):
+        assert await collect(SimpleNamespace(begin=begin), dataset, "fixture") == 1
+    assert called == ["PrkSttusInfo_v1", "PrkOprInfo_v1", "PrkRealtimeInfo_v1",
+                      "get-ferry-route-info-v4", "get-psnshpspec-v3"]
+    lot, = saved["parking-live"]
+    assert (lot["capacity"], lot["available_spaces"], lot["free_minutes"]) == (50, 0, 15)
+    spec, = saved["specs"]
+    assert spec["passenger_capacity"] == "200"
+    assert "excluded" not in str(saved)
