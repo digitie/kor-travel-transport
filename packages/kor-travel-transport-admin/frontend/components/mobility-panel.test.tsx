@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import * as journey from "@/lib/journey";
 import { MobilityPanel } from "./mobility-panel";
@@ -11,12 +12,55 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openPanel(dataset: "parking-live" | "specs") {
+async function openPanel(dataset: "parking-live" | "specs" | "ferry" | "forecast") {
   const { container } = render(<MobilityPanel dataset={dataset} />);
   const details = container.querySelector("details")!;
   details.open = true;
   await act(async () => { fireEvent(details, new Event("toggle")); });
 }
+
+test("hydration 전에 이미 열린 충전소는 다시 누르지 않아도 한 번 조회한다", async () => {
+  const fetch = vi.fn(async () => Response.json({
+    items: [{ name: "시험 충전소" }], collected_at: "2026-12-20T00:00:00Z", has_more: false,
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const panel = <MobilityPanel dataset="ev" />;
+  const container = document.body.appendChild(document.createElement("div"));
+  container.innerHTML = renderToString(panel);
+  const details = container.querySelector("details")!;
+  const summary = details.querySelector("summary")!;
+  async function toggle() {
+    const toggled = new Promise(resolve => details.addEventListener("toggle", resolve, { once: true }));
+    summary.click();
+    await toggled;
+  }
+  await toggle();
+  expect(details.open).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+
+  render(panel, { container, hydrate: true });
+  expect(await screen.findByText("시험 충전소")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await act(toggle);
+  expect(details.open).toBe(false);
+  expect(screen.queryByText("시험 충전소")).toBeNull();
+});
+
+test.each(["ferry", "forecast"] as const)("KOMSA %s 출항 시각은 유효한 세 자리와 네 자리만 바꾼다", async dataset => {
+  const cases = [
+    ["710", "07:10"], ["0810", "08:10"], [710, "07:10"], ["000", "00:00"], ["2359", "23:59"],
+    [" 710 ", "07:10"], ["1260", "1260"], ["2401", "2401"], [1260, "1260"], [2401, "2401"],
+    ["2400", "2400"], ["760", "760"], [0, "0"], ["08:10:30", "08:10:30"], ["협의 후 출항", "협의 후 출항"], [null, ""],
+  ] as const;
+  vi.stubGlobal("fetch", async () => Response.json({
+    items: cases.map(([departure_time]) => ({ vessel_name: "시험호", departure_time })),
+    collected_at: "2026-12-20T00:00:00Z", has_more: false,
+  }));
+  await openPanel(dataset);
+  const fallback = dataset === "ferry" ? "상태 미상" : "예보 미상";
+  expect(screen.getAllByRole("article").map(row => row.querySelector("p")?.textContent))
+    .toEqual(cases.map(([, time]) => time ? `${time} · ${fallback}` : fallback));
+});
 
 test("새 수집본의 중간 페이지는 표시하지 않고 검색 결과 처음부터 읽는다", async () => {
   const offsets: string[] = [];
