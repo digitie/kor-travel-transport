@@ -11,12 +11,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openPanel(dataset: "parking-live" | "specs") {
+async function openPanel(dataset: "parking-live" | "specs" | "ferry" | "forecast") {
   const { container } = render(<MobilityPanel dataset={dataset} />);
   const details = container.querySelector("details")!;
   details.open = true;
   await act(async () => { fireEvent(details, new Event("toggle")); });
 }
+
+test.each(["ferry", "forecast"] as const)("KOMSA %s 출항 시각은 유효한 세 자리와 네 자리만 바꾼다", async dataset => {
+  const cases = [
+    ["710", "07:10"], ["0810", "08:10"], [710, "07:10"], ["000", "00:00"], ["2359", "23:59"],
+    ["2400", "2400"], ["760", "760"], [0, "0"], ["08:10:30", "08:10:30"], ["협의 후 출항", "협의 후 출항"], [null, ""],
+  ] as const;
+  vi.stubGlobal("fetch", async () => Response.json({
+    items: cases.map(([departure_time]) => ({ vessel_name: "시험호", departure_time })),
+    collected_at: "2026-12-20T00:00:00Z", has_more: false,
+  }));
+  await openPanel(dataset);
+  const fallback = dataset === "ferry" ? "상태 미상" : "예보 미상";
+  expect(screen.getAllByRole("article").map(row => row.querySelector("p")?.textContent))
+    .toEqual(cases.map(([, time]) => time ? `${time} · ${fallback}` : fallback));
+});
 
 test("새 수집본의 중간 페이지는 표시하지 않고 검색 결과 처음부터 읽는다", async () => {
   const offsets: string[] = [];

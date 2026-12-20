@@ -2,7 +2,7 @@
 
 import { useParkingFreshness } from "./use-parking-freshness";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dateTime, transportGet, TransportError } from "@/lib/journey";
+import { dateTime, serviceTime, transportGet, TransportError } from "@/lib/journey";
 import { Button } from "./ui/button";
 
 const titles = {
@@ -16,13 +16,19 @@ type Item = {
   capacity?: number; available_spaces?: number; free_minutes?: number; availability_collected_at?: string;
   total?: number; available?: number; max_kw?: number; hours?: string; operator?: string;
   route_name?: string; direction?: string; parking_spaces?: number; has_toilet?: boolean; amenities?: string;
-  vessel_name?: string; operating_route_name?: string; departure_time?: string; port_name?: string;
+  vessel_name?: string; operating_route_name?: string; departure_time?: string | number | null; port_name?: string;
   operation_status_name?: string; schedule_date?: string; forecast_date?: string; operation_type_name?: string;
   control_reason_name?: string; passenger_capacity?: string; gross_tonnage?: string; vessel_type_name?: string;
   schedule?: { control_reason_name?: string; destination_port_name?: string };
 };
 type Page = { items: Item[]; collected_at: string; has_more: boolean };
 const units = (value?: number | string, unit = "면") => value == null ? "미제공" : value + unit;
+
+function ferryDeparture(value: Item["departure_time"]) {
+  const raw = String(value ?? "");
+  const text = raw.trim();
+  return /^(?:[01]?\d|2[0-3])[0-5]\d$/.test(text) ? serviceTime(text.padStart(4, "0")) : raw;
+}
 
 function record(dataset: Dataset, item: Item, fresh: boolean) {
   switch (dataset) {
@@ -38,15 +44,15 @@ function record(dataset: Dataset, item: Item, fresh: boolean) {
     case "specs":
       return [item.vessel_type_name, "정원 " + units(item.passenger_capacity, "명"), "총톤수 " + units(item.gross_tonnage, "톤")];
     case "forecast":
-      return [item.forecast_date, item.departure_time, item.operation_type_name || "예보 미상", item.control_reason_name];
+      return [item.forecast_date, ferryDeparture(item.departure_time), item.operation_type_name || "예보 미상", item.control_reason_name];
     case "ferry":
-      return [item.schedule_date, item.departure_time, item.operating_route_name, item.port_name, item.operation_status_name || "상태 미상", item.schedule?.control_reason_name];
+      return [item.schedule_date, ferryDeparture(item.departure_time), item.operating_route_name, item.port_name, item.operation_status_name || "상태 미상", item.schedule?.control_reason_name];
   }
 }
 
 export function MobilityPanel({ dataset }: { dataset: Dataset }) {
   const [open, setOpen] = useState(false);
-  return <details className="my-2 rounded-control border border-border bg-card p-3" onToggle={e => setOpen(e.currentTarget.open)}>
+  return <details className="my-2 min-w-0 rounded-control border border-border bg-card p-3" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{titles[dataset]}</summary>
     {open && <Results key={dataset} dataset={dataset} />}
   </details>;
@@ -89,24 +95,24 @@ function Results({ dataset }: { dataset: Dataset }) {
     if (dataset === "parking-live") setReload(value => value + 1);
   }, [dataset]);
   const fresh = useParkingFreshness(!busy && dataset === "parking-live" ? data?.collected_at : null, refresh);
-  return <div aria-busy={busy} className="mt-3 grid min-w-0 gap-3 text-sm">
-    <form className="flex gap-2" action={() => {
+  return <div aria-busy={busy} className="mt-3 grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere">
+    <form className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2" action={() => {
       // 폼 전환이 커밋되기 전에 이전 페이지가 검색어를 되돌리지 못하게 한다.
       active.current?.abort();
       setRequest({ offset: 0, q: query.trim() });
     }}>
-      <input className="min-w-0 flex-1 rounded-control border border-border px-3" name="q" value={query} onChange={e => setQuery(e.target.value)} maxLength={100}
+      <input className="w-full min-w-0 rounded-control border border-border px-3" name="q" value={query} onChange={e => setQuery(e.target.value)} maxLength={100}
         aria-label={titles[dataset] + " 검색"} placeholder="이름 또는 지역 검색" />
       <Button type="submit" variant="outline">검색</Button>
     </form>
     <p role="status" className="text-text-secondary">
       {request.reset && "자료가 갱신되어 첫 페이지로 이동했습니다. "}{busy ? "조회 중…" : current?.error ||
       (data?.items.length ? "저장 기준 " + dateTime(data.collected_at) : "검색 결과가 없습니다.")}</p>
-    {data?.items.map((item, i) => <article key={request.offset + i} className="td-record border-t border-border pt-3 wrap-anywhere">
+    {data?.items.map((item, i) => <article key={request.offset + i} className="td-record min-w-0 border-t border-border pt-3 wrap-anywhere">
       <strong>{item.name || item.vessel_name || item.provider_id || "이름 미제공"}</strong>
       <p className="mt-1 text-text-secondary">{record(dataset, item, fresh).filter(Boolean).join(" · ")}</p>
     </article>)}
-    {data && (request.offset > 0 || data.has_more) && <div className="flex gap-2">
+    {data && (request.offset > 0 || data.has_more) && <div className="flex min-w-0 flex-wrap gap-2">
       <Button ref={paginationFocus} variant="outline" disabled={!request.offset} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset - 5 })}>이전</Button>
       <Button ref={data.has_more ? paginationFocus : undefined} variant="outline" disabled={!data.has_more} onClick={() => setRequest({ q: request.q, snapshot: data.collected_at, offset: request.offset + 5 })}>다음</Button>
     </div>}
