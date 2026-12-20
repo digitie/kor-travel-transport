@@ -165,10 +165,12 @@ def _compatible_routes(left, right):
 
 _ROUTE_NAMES = tuple(f"{kind}_route_name" for kind in _ROUTES)
 _FORECAST_IDS = ("branch_code", "departure_port_code", "direction_code", "route_category_code")
-_FORECAST_STATUS = (
+_FORECAST_FLAGS = (
     "operation_flag", "cancellation_flag", "non_operation_flag", "delay_flag", "review_flag",
-    "operation_type_code", "operation_type_name", "control_reason_code", "control_reason_name",
-    "non_operation_reason_code", "non_operation_reason_name", "delay_reason_code", "delay_reason_name",
+)
+_STATUS_PAIRS = tuple(
+    (f"{kind}_code", f"{kind}_name")
+    for kind in ("operation_type", "control_reason", "non_operation_reason", "delay_reason")
 )
 
 
@@ -188,7 +190,8 @@ def _forecast_decision(row):
 
 def _record_forecast(feed, row):
     # 같은 원천의 모든 페이지에서 비어 있지 않은 근거를 누적한다. 항로 별칭만 관측한 쌍으로 보존한다.
-    evidence, aliases = feed.setdefault(_forecast_identity(row), ({}, set()))
+    evidence, aliases, witnessed = feed.setdefault(_forecast_identity(row), ({}, set(), set()))
+    witnessed.update(pair for pair in _STATUS_PAIRS if all(text(row.get(key)) for key in pair))
     for field, raw in row.items():
         if field in _ROUTE_NAMES:
             evidence.setdefault(field, None)
@@ -207,11 +210,30 @@ def _record_forecast(feed, row):
 
 
 def _ordered_variants(group):
-    evidence, aliases = group
+    evidence, aliases, witnessed = group
+    # 같은 항목의 값 충돌은 이미 거부했다. 모든 페이지를 본 뒤 실제로 함께 나온 쌍인지 확인한다.
+    for pair in _STATUS_PAIRS:
+        if pair not in witnessed and all(evidence.get(key) for key in pair):
+            raise ValueError("예보 운항 코드와 명칭의 대응을 확인할 수 없습니다.")
     return [
         evidence | {field: value or None for field, value in zip(_ROUTE_NAMES, names) if value}
         for names in sorted(aliases, key=lambda names: (names.count(""), names))
     ]
+
+
+def _merge_status_pairs(merged, preferred, other, *, fill_empty_pairs):
+    for code, name in _STATUS_PAIRS:
+        selected = preferred
+        if not preferred.get(code) and not preferred.get(name):
+            if not fill_empty_pairs or not (other.get(code) or other.get(name)):
+                continue
+            selected = other
+        elif not preferred.get(code) or not preferred.get(name):
+            # 한쪽만 있으면 그 값이 일치하는 완전한 쌍에서만 보완한다.
+            key = code if preferred.get(code) else name
+            if other.get(key) == preferred[key] and other.get(code) and other.get(name):
+                selected = other
+        merged[code], merged[name] = selected.get(code), selected.get(name)
 
 
 def _merge_forecast_pair(detail, basic):
@@ -234,9 +256,13 @@ def _merge_forecast_pair(detail, basic):
             merged[name] = basic[name]
     # 명확한 판정이 있는 원천을 우선하고, 양쪽 모두 판정이 없으면 상세의 빈 항목만 보완한다.
     if primary is None:
-        for field in _FORECAST_STATUS:
+        for field in _FORECAST_FLAGS:
             if basic.get(field) and (fallback is not None or not detail.get(field)):
                 merged[field] = basic[field]
+    if primary is None and fallback is not None:
+        _merge_status_pairs(merged, basic, detail, fill_empty_pairs=True)
+    else:
+        _merge_status_pairs(merged, detail, basic, fill_empty_pairs=primary is None)
     for kind in _ROUTES:
         field = f"{kind}_route_code"
         if not text(detail.get(field)) and text(basic.get(field)):

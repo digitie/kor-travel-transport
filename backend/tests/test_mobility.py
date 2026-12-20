@@ -941,3 +941,96 @@ async def test_forecast_explicit_decision_outweighs_incomplete_indicators(monkey
                 assert row["departure_port_name"] == "다른 표기"
             else:
                 assert not row.get("review_flag") and row["departure_port_name"] == "출항지"
+
+
+async def test_forecast_decision_pairs_require_a_witness(client, monkeypatch):
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    at = datetime(2026, 12, 20, 22, tzinfo=UTC)
+    monkeypatch.setattr("app.services.mobility_collection.now_utc", lambda: at)
+    feeds = {True: [], False: []}
+    expected = {}
+    fields = {"uhgb": "operation_type", "tjsu": "control_reason",
+              "busu": "non_operation_reason", "wdsu": "delay_reason"}
+
+    async def respond(self, request, **kwargs):
+        rows = feeds["forecastnew" in request.url.path]
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"}, "body": {"totalCount": len(rows), "dataList": rows},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    for detail_decides, basic_decides in ((False, True), (False, False), (True, False), (True, True)):
+        for exact in (True, False):
+            for preferred, other, result in (
+                (("02", None), ("01", "old"), ("02", None)),
+                (("01", None), ("01", "old"), ("01", "old")),
+                ((None, "new"), ("01", "old"), (None, "new")),
+                ((None, "old"), ("01", "old"), ("01", "old")),
+                ((None, "new"), ("01", None), (None, "new")),
+                (("02", None), (None, "old"), ("02", None)),
+                (("02", "new"), ("01", "old"), ("02", "new")),
+            ):
+                vessel = str(100 + len(expected))
+                common = dict(ilja="20261221", chtm="0700", ygcd=vessel, ygnm="시험", mhcdnm="West")
+                detail = dict(common, mhcd="02", examyn="N")
+                basic = dict(common, mhcd="02") if exact else common
+                if detail_decides:
+                    detail["cancelyn"] = "Y"
+                if basic_decides:
+                    basic["cancelyn"] = "Y"
+                chosen = basic if basic_decides and not detail_decides else detail
+                for row in (detail, basic):
+                    code, label = preferred if row is chosen else other
+                    for key in fields:
+                        if code:
+                            row[key] = code
+                        if label:
+                            row[key + "nm"] = label
+                feeds[True].append(detail)
+                feeds[False].append(basic)
+                expected[vessel] = (result, "Y" if detail_decides or basic_decides else None)
+
+    assert await collect(factory, "forecast", "fixture", forecast_today=True) == len(expected)
+    stmt = select(MobilityRecord).where(MobilityRecord.dataset == "forecast")
+    async with factory() as session:
+        saved = {r.payload["vessel_code"]: r.payload for r in await session.scalars(stmt)}
+    assert saved.keys() == expected.keys()
+    for vessel, row in saved.items():
+        pair, cancellation = expected[vessel]
+        assert row["cancellation_flag"] == cancellation
+        for kind in fields.values():
+            assert (row[kind + "_code"], row[kind + "_name"]) == pair
+
+    at += timedelta(minutes=1)
+    duplicate = dict(ilja="20261221", chtm="0700", ygcd="V", ygnm="시험", mhcd="02")
+    for detailed in (False, True):
+        for key in fields:
+            first = dict(duplicate, **{key: "01"})
+            second = dict(duplicate, **{key + "nm": "orphan"})
+            for order in ([first, second], [second, first]):
+                feeds[detailed], feeds[not detailed] = order, [duplicate]
+                with pytest.raises(ValueError, match="예보 운항"):
+                    await collect(factory, "forecast", "fixture", forecast_today=True)
+    async with factory() as session:
+        rows = list(await session.scalars(stmt))
+        assert {r.payload["vessel_code"]: r.payload for r in rows} == saved
+        assert all(serialize_utc(r.collected_at) == at - timedelta(minutes=1) for r in rows)
+
+
+async def test_forecast_complete_duplicate_confirms_split_status_in_any_order(monkeypatch):
+    from itertools import permutations
+
+    from app.services import mobility_collection
+
+    common = dict(vessel_code="V", departure_time="0700", forecast_date="20261221", licensed_route_code="02")
+    code = dict(common, control_reason_code="01", cancellation_flag="Y")
+    name = dict(common, control_reason_name="시험", review_flag="N")
+    complete = dict(common, control_reason_code="01", control_reason_name="시험")
+    api = SimpleNamespace(get_coastal_ferry_forecasts=AsyncMock())
+    for order in permutations((code, name, complete)):
+        monkeypatch.setattr(mobility_collection, "pages", AsyncMock(side_effect=[order, []]))
+        row, = await maritime(api, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+        assert (row["control_reason_code"], row["control_reason_name"]) == ("01", "시험")
+        assert (row["cancellation_flag"], row["review_flag"]) == ("Y", "N")
