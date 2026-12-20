@@ -2198,6 +2198,21 @@ MOBILITY_CRONS = {
 }
 
 
+@contextlib.contextmanager
+def _hide_mobility_http_queries():
+    # httpx INFO에는 serviceKey를 포함한 URL이 기록된다. 이번 op 동안만 해당 요청 로그를 버린다.
+    logger = logging.getLogger("httpx")
+
+    def safe(record: logging.LogRecord) -> bool:
+        return "servicekey=" not in record.getMessage().lower()
+
+    logger.addFilter(safe)
+    try:
+        yield
+    finally:
+        logger.removeFilter(safe)
+
+
 async def _run_mobility(dataset: str, settings: Settings, key: str | None) -> int:
     # collect가 자체 트랜잭션으로 EV 호출 예산과 전체 교체를 각각 커밋한다.
     ensure_collection_owner_active()
@@ -2224,7 +2239,8 @@ def _mobility_job(dataset: str):
                 key = None if public else settings.data_go_kr_service_key
                 if not public and not (key or "").strip():
                     raise Failure(description="교통 자료 수집에 공공데이터 서비스 키가 필요합니다.", allow_retries=False)
-                count = asyncio.run(_run_mobility(dataset, settings, key))
+                with _hide_mobility_http_queries():
+                    count = asyncio.run(_run_mobility(dataset, settings, key))
             except (Failure, *_PASSTHROUGH_ERRORS):
                 raise
             except Exception as error:

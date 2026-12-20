@@ -1,5 +1,6 @@
 """신규 교통 스냅샷의 실제 Dagster 등록, 예약, op 실행 경계."""
 
+import logging
 from datetime import datetime
 from types import SimpleNamespace
 from typing import get_args
@@ -7,11 +8,12 @@ from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
 import pytest
-from dagster import Definitions
+from dagster import DagsterInstance, DagsterRunStatus, Definitions, build_schedule_context
 from dagster._utils.schedules import schedule_execution_time_iterator
 
 from app.dagster import definitions as dag
 from app.mobility import Dataset
+from test_common_recovery_adoption import origin
 
 MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry", "specs")
 KST = ZoneInfo("Asia/Seoul")
@@ -65,12 +67,34 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
 
 
 @pytest.mark.parametrize("key", [None, "fixture-private"])
-def test_mobility_failures_do_not_expose_provider_details(monkeypatch, capsys, key):
+def test_mobility_failures_do_not_expose_provider_details(monkeypatch, capsys, caplog, key):
     settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key=key)
     monkeypatch.setattr(dag, "_settings", lambda: settings)
-    collect = AsyncMock(side_effect=RuntimeError("fixture-private"))
+    logger = logging.getLogger("httpx")
+    caplog.set_level(logging.INFO, logger="httpx")
+    before = list(logger.filters)
+
+    async def fail(*args, **kwargs):
+        logger.info("HTTP Request: GET %s", "https://example.invalid/?serviceKey=fixture-private")
+        raise RuntimeError("fixture-private")
+
+    collect = AsyncMock(side_effect=fail)
     monkeypatch.setattr(dag.mobility_collection, "collect", collect)
     result = dag.MOBILITY_JOBS["forecast"].execute_in_process(raise_on_error=False)
     assert not result.success
     assert collect.await_count == int(bool(key))
-    assert "fixture-private" not in str(result.all_events) + str(capsys.readouterr())
+    assert logger.filters == before
+    assert "fixture-private" not in str(result.all_events) + str(capsys.readouterr()) + caplog.text
+
+
+def test_mobility_tick_coalesces_only_the_active_dataset():
+    with DagsterInstance.local_temp() as instance:
+        context = build_schedule_context(instance=instance)
+        job = dag.MOBILITY_JOBS["forecast"]
+        schedule = dag.definitions.get_schedule_def(job.name + "_schedule")
+        assert len(schedule.evaluate_tick(context).run_requests) == 1
+        instance.create_run_for_job(job, status=DagsterRunStatus.STARTED, tags=job.tags,
+                                    remote_job_origin=origin(job.name))
+        assert schedule.evaluate_tick(context).skip_message
+        specs = dag.definitions.get_schedule_def("mobility_specs_collection_job_schedule")
+        assert len(specs.evaluate_tick(context).run_requests) == 1
