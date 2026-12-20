@@ -1,5 +1,7 @@
 """HTTP 집계의 관리자 권한·격리와 기존 응답 계약."""
 
+from pathlib import Path
+
 import pytest
 from fastapi import APIRouter
 from starlette.testclient import TestClient
@@ -122,7 +124,7 @@ def test_scrape_token_is_redacted():
 def test_scrape_fuel_and_secret_state(monkeypatch):
     from datetime import timedelta
 
-    from kortravelcommon.testing.prometheus import assert_counter_preinitialized
+    from kortravelcommon.testing.prometheus import assert_counter_preinitialized, assert_rules_metrics_exposed
 
     from app.core.time_utils import now_utc
     from app.dagster import recovery
@@ -150,8 +152,13 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
                                            hint="HINT", updated_by="private-actor", updated_at=now))
 
         client.portal.call(seed)
+        client.get("/health")
         monkeypatch.setattr(recovery, "now_utc", lambda: now)
         text = client.get(PATH, headers=BEARER).text
+        root = Path(__file__).resolve().parents[2]
+        if not (Path(__file__).resolve().parents[1] / "compose-contract").is_dir():  # backend 전용 이미지에는 저장소 루트가 없다.
+            assert 'route="/health"' in text
+            assert_rules_metrics_exposed(root / "deploy/prometheus/alerts.yml", text)
         assert "transport_fuel_state_pairs 1" in text
         assert 'transport_fuel_last_success_age_seconds{source="opinet_browser"} 61200' in text
         assert 'transport_fuel_last_attempt_failed{source="opinet_browser"} 1' in text
@@ -190,3 +197,57 @@ def test_independent_scrape_errors_and_recovery(monkeypatch):
         assert "transport_fuel_state_pairs 0" in text
         assert 'transport_metrics_errors_total{operation="provider_keys"} 1' in text
         assert "transport_secret_unreadable" not in text and "private-error" not in text
+
+
+def test_decrypt_failure_and_recovery():
+    from cryptography.fernet import Fernet
+
+    from app.core.time_utils import now_utc
+    from app.models import RuntimeSetting
+    from app.services.runtime_settings import refresh
+
+    app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN,
+                      transport_credential_encryption_key=Fernet.generate_key().decode())
+
+    async def update(broken):
+        async with app.state.session_factory.begin() as session:
+            if broken:
+                session.add(RuntimeSetting(key="vworld_api_key", ciphertext="gAAAAAprivatedata",
+                                           hint="HINT", updated_by="private-actor", updated_at=now_utc()))
+            else:
+                await session.delete(await session.get(RuntimeSetting, "vworld_api_key"))
+        await refresh(app.state.settings, app.state.session_factory, force=True)
+
+    with TestClient(app) as client:
+        for broken in (True, False):
+            client.portal.call(update, broken)
+            text = client.get(PATH, headers=BEARER).text
+            assert f'transport_secret_unreadable{{code="SECRET_DECRYPT_FAILED"}} {int(broken)}' in text
+            assert 'transport_secret_unreadable{code="SECRET_KEY_MISSING"} 0' in text
+            assert not any(v in text for v in ("private", "HINT", "vworld_api_key"))
+
+
+@pytest.mark.parametrize("key", ["transport_service_export_token", "fuel_refresh_internal_token"])
+def test_metrics_refuses_shared_service_tokens(key):
+    app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN,
+                      **{key: SCRAPE_TOKEN})
+    assert TestClient(app).get(PATH, headers=BEARER).status_code == 404
+
+
+def test_metrics_compose_only_backend_opt_in():
+    import yaml
+
+    backend = Path(__file__).resolve().parents[1]
+    root = backend / "compose-contract"
+    if not root.is_dir():
+        root = backend.parent
+    base = ("docker-compose.yml", "docker-compose.shared.yml")
+    for filename in (*base, "docker-compose.transport-admin.yml", "docker-compose.fuel.yml"):
+        text = (root / filename).read_text()
+        services = yaml.load(text, Loader=yaml.BaseLoader)["services"]
+        for name, default in (("PROMETHEUS_METRICS_ENABLED", "false"), ("TRANSPORT_METRICS_TOKEN", "")):
+            if filename in base:
+                assert services["backend"]["environment"][name] == "${" + name + ":-" + default + "}"
+                assert text.count(name) == 2
+            else:
+                assert name not in text
