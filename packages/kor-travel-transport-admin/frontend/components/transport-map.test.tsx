@@ -18,8 +18,9 @@ vi.mock("vworld-map-web", async () => {
   const React = await import("react");
   const { default: Supercluster } = await import("supercluster");
   return {
-    VWorldMapView: ({ children, onLoad, onMoveEnd, center, zoom, errorFallback }: { children: React.ReactNode; onLoad: (map: unknown) => void; onMoveEnd: (event: unknown) => void; center: number[]; zoom: number; errorFallback?: (state: { code: string }) => React.ReactNode }) => {
+    VWorldMapView: ({ children, onLoad, onMoveEnd, center, zoom, errorFallback, onBasemapStatus }: { onBasemapStatus: typeof basemapHealth.emit; children: React.ReactNode; onLoad: (map: unknown) => void; onMoveEnd: (event: unknown) => void; center: number[]; zoom: number; errorFallback?: (state: { code: string }) => React.ReactNode }) => {
       const map = React.useMemo(() => ({ getBounds: () => ({ getWest: () => 124, getSouth: () => 32, getEast: () => 132, getNorth: () => 39 }), getZoom: () => mapState.zoom, getCenter: () => ({ lng: mapState.longitude, lat: mapState.latitude }) }), []);
+      basemapHealth.emit = onBasemapStatus;
       const unavailable = mapState.unavailable && errorFallback;
       React.useEffect(() => { if (!unavailable) onLoad(map); }, [map, onLoad, unavailable]);
       if (unavailable) return <>{errorFallback({ code: "missing-api-key" })}</>;
@@ -44,9 +45,9 @@ vi.mock("vworld-map-web", async () => {
     },
   };
 });
-const basemapHealth = vi.hoisted(() => ({ value: {} as { basemapFailed?: boolean } }));
+const basemapHealth = vi.hoisted(() => ({ emit: vi.fn() }));
 vi.mock("./map-overlays", () => ({
-  MAP_LIST_HINT: " · 목록 보기", vworldApiKey: () => undefined, useVWorldBasemapHealth: () => basemapHealth.value, ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, OverlapPopup: () => null,
+  ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, OverlapPopup: () => null,
   MapMarkerButton: ({ ariaLabel, interactionId, onClick, children, className }: { ariaLabel: string; interactionId?: string; onClick: (opener: HTMLElement) => void; children: React.ReactNode; className?: string }) => <button className={className} data-interaction-id={interactionId} aria-label={ariaLabel} onClick={event => onClick(event.currentTarget)}>{children}</button>,
 }));
 vi.mock("@/lib/map-error-fallback", () => ({
@@ -918,19 +919,22 @@ test("재조회 뒤에도 실패하면 '다시 조회 중…'을 지우고 실�
   });
 });
 
-test("목록 보기가 없는 공개 유가 지도는 타일 오류 알림에서 '목록 보기'로 안내하지 않는다(관리 지도는 그대로)", async () => {
-  basemapHealth.value = { basemapFailed: true };
+test("공개 유가 지도는 바탕지도 재시도와 복구만 표시하고 관리자 선택기를 숨긴다", async () => {
   vi.mocked(fetch).mockImplementation(async () => Response.json({ items: [], total: 0, truncated: false, clustered: false, clusters: [] }));
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
     await act(async () => root.render(<TransportMap mode="fuel" mapOnly publicFuel={{ products: [], onProductsChange: vi.fn() }} />));
-    const alerts = () => [...host.querySelectorAll('[role="alert"]')].map(node => node.textContent);
-    expect(alerts()).toContain("지도 타일 오류");
-    expect(alerts().join(" ")).not.toContain("목록 보기");
-    await act(async () => root.render(<TransportMap mode="fuel" />));
-    expect(alerts()).toContain("지도 타일 오류 · 목록 보기");
+    const retry = vi.fn();
+    act(() => basemapHealth.emit({ status: "degraded", failures: 8, since: 1, retry }));
+    expect(host.querySelector('[data-slot="basemap-picker"]')).toBeNull();
+    const notice = host.querySelector('[data-slot="basemap-notice"]')!;
+    expect(notice.textContent).toContain("바탕지도 다시 불러오기");
+    expect(notice.textContent).not.toContain("목록 보기");
+    act(() => notice.querySelector("button")!.click());
+    expect(retry).toHaveBeenCalledOnce();
+    act(() => basemapHealth.emit({ status: "ok", failures: 0, since: 2, retry }));
+    expect(host.querySelector('[data-slot="basemap-notice"]')).toBeNull();
   } finally {
-    basemapHealth.value = {};
     await act(async () => root.unmount()); host.remove();
   }
 });

@@ -12,6 +12,7 @@ export type ParkingHoursSummary = {
 };
 
 export type PublicParkingItem = {
+  enrichment?: { source: string; provider_id: string; capacity: number | null; available_spaces: number | null; availability_collected_at: string | null; free_minutes: number | null; entrance_latitude: number | null; entrance_longitude: number | null };
   id: number; source: string; provider_id: string | null; name: string;
   category: string | null; parking_type: string | null;
   road_address: string | null; land_address: string | null;

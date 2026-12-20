@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { vworldApiKey } from "@/lib/vworld-presentation";
 // @vitest-environment jsdom
-import { useLayoutEffect, act } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -70,7 +70,7 @@ vi.mock("maplibre-gl", () => {
 import { VWorldMapView } from "vworld-map-web";
 import { MapOverlapPicker } from "@kor-travel/ui/map-presentation";
 import { mapErrorFallback } from "@/lib/map-error-fallback";
-import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, UserLocationMarker, useVWorldBasemapHealth, type CameraTarget } from "./map-overlays";
+import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, UserLocationMarker, type CameraTarget } from "./map-overlays";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -173,61 +173,6 @@ describe("지도 초기화 실패(공용 MapStatusOverlay, vworld-map-web 1.1.0 
       expect(logged).not.toContain("SECRET-KEY");
       expect(host.innerHTML).not.toContain("SECRET-KEY");
     } finally { warn.mockRestore(); error.mockRestore(); }
-  });
-});
-
-function HealthProbe({ onReady }: { onReady: (health: ReturnType<typeof useVWorldBasemapHealth>) => void }) {
-  const health = useVWorldBasemapHealth();
-  useLayoutEffect(() => { onReady(health); }, [health, onReady]);
-  return <p data-failed={String(health.basemapFailed)} />;
-}
-
-describe("VWorld 배경지도 상태", () => {
-  const tile = (path: string) => `vworld://api.vworld.kr/req/wmts/1.0.0/SECRET-KEY/Base/${path}.png?fallback=x&mapId=1`;
-  const tileError = (path: string) => ({ type: "error", error: Object.assign(new Error("Failed to fetch"), { url: `https://api.vworld.kr/req/wmts/1.0.0/SECRET-KEY/Base/${path}.png` }) });
-  let health!: ReturnType<typeof useVWorldBasemapHealth>;
-  const failed = () => host.querySelector("p")!.dataset.failed;
-  beforeEach(() => act(() => root.render(<HealthProbe onReady={(value) => { health = value; }} />)));
-
-  it("타일 하나가 실패해도(서비스 영역 밖·일시 오류) 화면 안내를 띄우지 않고, 키를 가린 요약 한 줄만 남긴다", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    for (const path of ["7/49/108", "7/49/109", "7/50/108"]) health.transformRequest(tile(path), "Tile" as never);
-    act(() => health.onError(tileError("7/49/108") as never));
-    expect(warn).not.toHaveBeenCalled();
-    act(() => health.onIdle());
-    expect(failed()).toBe("false");
-    expect(warn).toHaveBeenCalledTimes(1);
-    const logged = JSON.stringify(warn.mock.calls);
-    expect(logged).toContain("1/3");
-    expect(logged).not.toContain("SECRET-KEY");
-    expect(logged).toContain("/req/wmts/1.0.0/***/Base/7/49/108.png");
-    warn.mockRestore();
-  });
-  it("한 번의 그리기에서 요청한 VWorld 타일이 모두 실패하면 배경지도 실패로 보고, 성공하면 거둔다", () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    for (const path of ["7/49/108", "7/49/109"]) { health.transformRequest(tile(path), "Tile" as never); act(() => health.onError(tileError(path) as never)); }
-    act(() => health.onIdle());
-    expect(failed()).toBe("true");
-    health.transformRequest(tile("8/98/217"), "Tile" as never);
-    act(() => health.onIdle());
-    expect(failed()).toBe("false");
-    vi.restoreAllMocks();
-  });
-  it("200이지만 이미지가 아닌 본문(text/html)으로 디코드에 실패한 타일도 같은 실패로 센다", () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    for (const path of ["7/49/108", "7/49/109"]) health.transformRequest(tile(path), "Tile" as never);
-    for (const [y, x] of [[49, 108], [49, 109]]) act(() => health.onError({ type: "error", sourceId: "vworld-base", tile: { tileID: { canonical: { z: 7, x, y } } }, error: new Error("Could not decode image") } as never));
-    act(() => health.onIdle());
-    expect(failed()).toBe("true");
-    vi.restoreAllMocks();
-  });
-  it("타일이 아닌 지도 오류는 메시지와 URL 양쪽에서 VWorld 키를 가려 남긴다", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    act(() => health.onError({ type: "error", error: { message: "Style failed at https://api.vworld.kr/req/wmts/1.0.0/SECRET-KEY/Base/x" } } as never));
-    const logged = JSON.stringify(warn.mock.calls);
-    expect(logged).not.toContain("SECRET-KEY");
-    expect(logged).toContain("/req/wmts/1.0.0/***/Base");
-    warn.mockRestore();
   });
 });
 

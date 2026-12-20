@@ -13,9 +13,10 @@ from sqlalchemy.orm import defer
 
 from app.core.problems import ProblemCode, source_retry_after_seconds, unavailable
 from app.core.time_utils import now_utc, serialize_utc
-from app.models import PublicParkingLot, TransportCollectionState
+from app.mobility import match_key, visible
+from app.models import MobilityRecord, PublicParkingLot, TransportCollectionState
 from app.schemas import (
-    ExportCollectionState, PublicParkingExportItem, PublicParkingExportPage,
+    ParkingEnrichment, ExportCollectionState, PublicParkingExportItem, PublicParkingExportPage,
     PublicParkingItem, PublicParkingPage,
 )
 from app.services.parking_hours import parking_date_classes, parking_hours_summary
@@ -35,12 +36,46 @@ def current_parking_conditions() -> list[Any]:
 
 def parking_item(row: PublicParkingLot, generation, *, export: bool = False):
     fields = {name: getattr(row, name) for name in PublicParkingItem.model_fields
-              if name not in {"opening_hours", "hours_summary", "collected_at", "is_current"}}
+              if name not in {"enrichment", "opening_hours", "hours_summary", "collected_at", "is_current"}}
     fields.update(opening_hours=row.opening_hours_json, collected_at=serialize_utc(row.last_seen_at),
                   is_current=generation is not None and serialize_utc(row.last_seen_at) == serialize_utc(generation))
     if export:
         return PublicParkingExportItem(**fields, source_key=row.source_key, raw=row.raw_json)
     return PublicParkingItem(**fields)
+
+
+async def enrich(session, items):
+    current = [item for item in items if item.is_current]
+    if not current:
+        return
+
+    def keys(item):
+        return {k for address in (item.road_address, item.land_address)
+                if (k := match_key(item.name, address))}
+
+    names = {item.name for item in current}
+    owners = {}
+    for row in await session.execute(select(
+        PublicParkingLot.id, PublicParkingLot.name, PublicParkingLot.road_address, PublicParkingLot.land_address
+    ).where(*current_parking_conditions(), PublicParkingLot.name.in_(names))):
+        for key in keys(row):
+            owners.setdefault(key, set()).add(row.id)
+    wanted = {key for item in current for key in keys(item) if owners.get(key) == {item.id}}
+    if not wanted:
+        return
+    candidates = {}
+    for row in await session.scalars(select(MobilityRecord).where(
+        MobilityRecord.dataset.in_(["parking", "parking-live"]), MobilityRecord.match_key.in_(wanted)
+    )):
+        candidates.setdefault((row.dataset, row.match_key), []).append(row)
+    for item in current:
+        for dataset in ("parking-live", "parking"):
+            rows = [r for k in keys(item) for r in candidates.get((dataset, k), [])]
+            if len(rows) == 1:
+                data = visible(rows[0])
+                item.enrichment = ParkingEnrichment(**data, entrance_latitude=data["latitude"],
+                                                    entrance_longitude=data["longitude"])
+                break
 
 
 async def parking_state(session):
@@ -96,7 +131,10 @@ async def parking_page(session, limit: int, cursor: str | None, q: str | None, *
         payload = {"g": serialize_utc(generation).isoformat(), "q": hashlib.sha256(query.encode()).hexdigest(), "id": rows[-1].id}
         next_cursor = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
     model = PublicParkingExportPage if export else PublicParkingPage
-    return model(generated_at=now_utc(), collection=collection, items=[parking_item(row, generation, export=export) for row in rows],
+    items = [parking_item(row, generation, export=export) for row in rows]
+    if export:
+        await enrich(session, items)
+    return model(generated_at=now_utc(), collection=collection, items=items,
                  next_cursor=next_cursor, has_more=has_more)
 
 
@@ -117,6 +155,7 @@ def build_public_parking_router(get_db) -> APIRouter:
         if row is None:
             raise HTTPException(404, "저장된 주차장이 없습니다.")
         item = parking_item(row, generation)
+        await enrich(session, [item])
         at = now_utc()
         classes = await parking_date_classes(session, at) if item.is_current and not collection.stale else {}
         item.hours_summary = parking_hours_summary(item, at, classes)

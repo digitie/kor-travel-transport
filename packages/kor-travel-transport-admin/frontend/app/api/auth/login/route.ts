@@ -1,3 +1,4 @@
+import { adminPasswordRotation } from "@/lib/password-rotation";
 import { verifyAdminPassword } from "@kor-travel/ui/admin-password";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -14,6 +15,9 @@ function equal(left: string, right: string) {
 }
 
 async function passwordMatches(password: string) {
+  if (process.env.TRANSPORT_UI_PASSWORD_DB !== undefined) {
+    return adminPasswordRotation().verify(password);
+  }
   const configured = configuredPassword();
   // 기존 필수 설정 안에서 해시 형식을 구분한다. 손상된 해시 자체를 암호로 허용하지 않는다.
   if (configured.startsWith("pbkdf2_sha256$")) {
@@ -42,7 +46,11 @@ export async function POST(request: NextRequest) {
   const valid = await verifyLoginAttempt(key, async () => {
     const validPassword = await passwordMatches(password);
     return equal(username, adminUsername()) && validPassword;
-  });
+  }).catch(() => undefined);
+  if (valid === undefined) {
+    await record("failure", null, "not_configured");
+    return NextResponse.json({ detail: "인증 저장소를 확인할 수 없습니다." }, { status: 503 });
+  }
   if (valid === null) return tooManyAttempts(equal(username, adminUsername()) ? adminUsername() : null);
   if (!valid) {
     // 입력한 아이디는 설정된 관리자 이름과 같을 때만 남긴다 — 아이디 칸에 잘못 넣은 비밀번호를 저장하지 않는다.

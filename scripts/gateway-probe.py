@@ -2,10 +2,10 @@
 """공개·export gateway(12301)와 공개 유가 gateway(12307)의 실제 nginx 동작 probe.
 
 운영 이미지와 같은 방식으로 두 template을 띄운다.
-- 12301: compose의 `nginx:1.27-alpine`(아래 NGINX_IMAGE digest로 고정)에 template과 `19-export-allowlist.sh`를
+- 12301: compose의 `nginx:1.30-alpine@sha256:…`(아래 NGINX_IMAGE와 같은 값)에 template과 `19-export-allowlist.sh`를
   같은 위치로 mount한다.
-- 12307: `deploy/transport-fuel/Dockerfile.gateway`를 template 하나만 든 빌드 문맥으로 빌드한다(FROM은 같은
-  digest로 고정). 운영 compose(`docker-compose.fuel.yml` gateway `mem_limit: 64m`·`memswap_limit: 65m`)와 같은
+- 12307: `deploy/transport-fuel/Dockerfile.gateway`를 template 하나만 든 빌드 문맥으로 빌드한다(FROM이 같은
+  tag@digest다). 운영 compose(`docker-compose.fuel.yml` gateway `mem_limit: 64m`·`memswap_limit: 65m`)와 같은
   `--memory 64m --memory-swap 65m`(swap 1MiB — systemd cgroup driver에서 `==`은 swap 무제한으로 풀린다)으로 띄우고
   끝에 cgroup memory.peak를 잰다.
 두 경우 모두 공식 entrypoint(20-envsubst-on-templates.sh)가 template을 렌더링하고, 렌더링 결과가
@@ -50,9 +50,10 @@ FUEL_DOCKERFILE = ROOT / "deploy/transport-fuel/Dockerfile.gateway"
 UPSTREAM_PORT = 12302
 FUEL_ORIGIN = "https://fuel.digitie.mywire.org"
 TEMP_FILE_WARNING = "buffered to a temporary file"
-# compose·fuel Dockerfile의 tag와 같은 이미지를 digest로 고정한다(backend/Dockerfile.dagster-gateway와 같은 digest).
-NGINX_TAG = "nginx:1.27-alpine"
-NGINX_IMAGE = NGINX_TAG + "@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
+# compose·fuel Dockerfile·backend/Dockerfile.dagster-gateway가 쓰는 것과 같은 tag@digest다(common 권장안 nginx 안정 줄,
+# multi-arch index digest). 셋 중 하나만 바꾸면 아래 첫 check가 실패한다.
+NGINX_TAG = "nginx:1.30-alpine"
+NGINX_IMAGE = NGINX_TAG + "@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
 # 운영 export 동시 상한·공개 유가 places 동시 상한(template과 같은 값이어야 한다).
 EXPORT_CONN_LIMIT = 6
 # 상세 시트 export(공항 출도착·주차, 역 시간표, 주유소 가격 분포)의 별도 동시 상한.
@@ -870,17 +871,16 @@ def main() -> int:
             if not port_free(port):
                 raise SetupFailure(f"port {port} 사용 중: 비어 있는 환경(CI runner 등)에서 실행한다")
         admin_image, fuel_base = compose_image(), dockerfile_image()
-        check(f"compose 12301 gateway·fuel Dockerfile이 probe 고정 이미지와 같은 tag({NGINX_TAG})",
-              admin_image.split("@")[0] == NGINX_TAG and fuel_base.split("@")[0] == NGINX_TAG, (admin_image, fuel_base))
+        check(f"compose 12301 gateway·fuel Dockerfile이 probe 고정 이미지와 같은 tag@digest({NGINX_IMAGE})",
+              admin_image == NGINX_IMAGE and fuel_base == NGINX_IMAGE, (admin_image, fuel_base))
         pull(NGINX_IMAGE)
 
-        # fuel 이미지는 운영과 같은 Dockerfile로 template 하나만 든 문맥에서 빌드한다. FROM tag를 고정 digest로 돌린다.
+        # fuel 이미지는 운영과 같은 Dockerfile로 template 하나만 든 문맥에서 빌드한다. FROM이 이미 고정 tag@digest다.
         with tempfile.TemporaryDirectory() as context:
             target = Path(context) / "deploy/transport-fuel"
             target.mkdir(parents=True)
             shutil.copy(FUEL_TEMPLATE, target / FUEL_TEMPLATE.name)
             built = run(["docker", "buildx", "build", "--load", "-q", "-t", fuel_tag,
-                         "--build-context", f"{fuel_base}=docker-image://{NGINX_IMAGE}",
                          "-f", str(FUEL_DOCKERFILE), context])
             if built.returncode:
                 raise SetupFailure(f"fuel gateway build: {built.stderr[-1500:]}")

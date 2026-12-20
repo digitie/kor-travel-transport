@@ -1194,6 +1194,35 @@
         "title": "BusTimetableResponse",
         "type": "object"
       },
+      "CheckResult": {
+        "properties": {
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failed",
+              "timeout",
+              "unconfigured"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "elapsed_ms"
+        ],
+        "title": "CheckResult",
+        "type": "object"
+      },
       "CollectionRunStatus": {
         "properties": {
           "error_message": {
@@ -3473,6 +3502,12 @@
               }
             ],
             "title": "Direction"
+          },
+          "facility_type": {
+            "const": "service_area",
+            "default": "service_area",
+            "title": "Facility Type",
+            "type": "string"
           },
           "first_seen_at": {
             "format": "date-time",
@@ -14096,6 +14131,101 @@
         "title": "ParkingCurrentResponse",
         "type": "object"
       },
+      "ParkingEnrichment": {
+        "properties": {
+          "availability_collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availability Collected At"
+          },
+          "available_spaces": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Spaces"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
+          "entrance_latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrance Latitude"
+          },
+          "entrance_longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrance Longitude"
+          },
+          "free_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Minutes"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "15134478",
+              "15099883"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "provider_id",
+          "capacity",
+          "available_spaces",
+          "availability_collected_at",
+          "free_minutes",
+          "entrance_latitude",
+          "entrance_longitude"
+        ],
+        "title": "ParkingEnrichment",
+        "type": "object"
+      },
       "ParkingHistoryResponse": {
         "properties": {
           "items": {
@@ -15497,6 +15627,16 @@
             ],
             "title": "Disabled Parking"
           },
+          "enrichment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkingEnrichment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fee_info": {
             "anyOf": [
               {
@@ -15959,6 +16099,16 @@
               }
             ],
             "title": "Disabled Parking"
+          },
+          "enrichment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkingEnrichment"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "fee_info": {
             "anyOf": [
@@ -18512,6 +18662,66 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/v1/admin/api-checks/{check_id}": {
+      "post": {
+        "description": "서버에서 허용한 읽기 전용 점검만 실행한다.",
+        "operationId": "run_admin_check_v1_admin_api_checks__check_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "title": "Check Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Run Admin Check"
       }
     },
     "/v1/admin/auth-events": {
@@ -24418,6 +24628,129 @@
         ]
       }
     },
+    "/v1/service/exports/mobility/{dataset}": {
+      "get": {
+        "operationId": "page_v1_service_exports_mobility__dataset__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "enum": [
+                "parking",
+                "parking-live",
+                "shelters",
+                "ev",
+                "ferry",
+                "forecast",
+                "specs"
+              ],
+              "title": "Dataset",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 100,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "현재 집합을 낼 수 없거나 잠시 준비할 수 없음. 선택 확장 code와 Retry-After를 본다",
+            "headers": {
+              "Retry-After": {
+                "description": "다시 요청하기 전 기다릴 초. 본문 code가 있을 때 함께 준다.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Page",
+        "tags": [
+          "service-exports"
+        ]
+      }
+    },
     "/v1/service/exports/parking-lots": {
       "get": {
         "operationId": "export_parking_v1_service_exports_parking_lots_get",
@@ -27735,6 +28068,97 @@
           }
         },
         "summary": "Transport Highway Traffic"
+      }
+    },
+    "/v1/transport/mobility/{dataset}": {
+      "get": {
+        "operationId": "page_v1_transport_mobility__dataset__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "enum": [
+                "parking",
+                "parking-live",
+                "shelters",
+                "ev",
+                "ferry",
+                "forecast",
+                "specs"
+              ],
+              "title": "Dataset",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 100,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Page"
       }
     },
     "/v1/transport/parking-lots": {

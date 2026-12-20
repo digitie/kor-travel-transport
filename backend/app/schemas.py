@@ -214,7 +214,19 @@ class ParkingHoursSummary(BaseModel):
     week: list[ParkingWeekRow]
 
 
+class ParkingEnrichment(BaseModel):
+    source: Literal["15134478", "15099883"]
+    provider_id: str
+    capacity: int | None
+    available_spaces: int | None
+    availability_collected_at: datetime | None
+    free_minutes: int | None
+    entrance_latitude: float | None
+    entrance_longitude: float | None
+
+
 class PublicParkingItem(BaseModel):
+    enrichment: ParkingEnrichment | None = Field(default=None, exclude_if=lambda value: value is None)
     id: int
     source: str
     provider_id: str | None
@@ -1743,6 +1755,7 @@ class FuelStationExportPage(BaseModel):
 
 
 class ExportRestArea(BaseModel):
+    facility_type: Literal["service_area"] = "service_area"
     natural_key: str = Field(description="`name::route_name::direction`(strip→lower). 원천에 안정 ID가 없다")
     source: str
     name: str

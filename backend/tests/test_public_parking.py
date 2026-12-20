@@ -378,3 +378,70 @@ def test_monthly_job_stays_out_of_realtime_parking_run_group():
     job = definitions.get_job_def("public_parking_reference_job")
     assert job.tags["kortraveltransport/run_group"] == "reference"
     assert job.tags["kortraveltransport/run_group"] != REALTIME_RUN_GROUP
+
+
+def test_enrichment_unique_only_and_expiry(client):
+    from datetime import timedelta
+    from app.core.time_utils import now_utc
+    from app.mobility import publish
+    from app.services.mobility_collection import parking
+
+    settings = client.app.state.settings.model_copy(update={
+        "public_parking_collection_enabled": True, "public_parking_service_key": "fake",
+    })
+    factory = client.app.state.session_factory
+    async def seed():
+        async with factory() as session:
+            await PublicParkingCollectionService(settings, client_factory=client_for([[provider()]])).collect(session)
+            return await session.scalar(select(PublicParkingLot.id))
+
+    async def refresh(count=1, age=0):
+        at = now_utc() - timedelta(minutes=age)
+        row = parking({"prk_center_id":"B","prk_plce_nm":"시청 주차장","prk_plce_adres":"서울 중구 1"},
+                      at, {"opertn_bs_free_time":"0"}, {"pkfc_Available_ParkingLots_total":"0"})
+        async with factory.begin() as session:
+            await publish(session,"parking-live",[row]*count,at)
+        async with factory() as session:
+            return (await parking_page(session,1,None,None,export=True)).items[0].enrichment
+
+    path = f"/v1/transport/parking-lots/{asyncio.run(seed())}"
+    assert asyncio.run(refresh()).available_spaces == 0
+    data = client.get(path).json()["enrichment"]
+    assert data["available_spaces"] == data["free_minutes"] == 0
+    assert data["provider_id"] == "B"
+    assert asyncio.run(refresh(age=12)).available_spaces is None
+    assert asyncio.run(refresh(count=2)) is None
+    assert "enrichment" not in client.get(path).json()
+
+
+def test_live_parking_enrichment(client):
+    import os
+    from app.services.mobility_collection import collect
+
+    if os.getenv("TRANSPORT_MOBILITY_LIVE") != "1":
+        pytest.skip("실측 선택 필요")
+    settings = client.app.state.settings.model_copy(update={
+        "public_parking_collection_enabled": True, "api_timeout_seconds": 60,
+    })
+
+    async def run():
+        factory = client.app.state.session_factory
+        await collect(factory, "parking")
+        async with factory() as session:
+            result = await PublicParkingCollectionService(settings).collect(session)
+            assert result["status"] == "success"
+        cursor = None
+        while True:
+            async with factory() as session:
+                page = await parking_page(session, 1000, cursor, None, export=True)
+                for item in page.items:
+                    if item.enrichment:
+                        return item.id, item.enrichment.provider_id
+                if not page.has_more:
+                    pytest.fail("일치하는 주차장 없음")
+                cursor = page.next_cursor
+
+    identifier, provider_id = asyncio.run(run())
+    detail = client.get(f"/v1/transport/parking-lots/{identifier}").json()
+    assert detail["enrichment"]["provider_id"] == provider_id
+    assert detail["enrichment"]["available_spaces"] is None

@@ -13,7 +13,9 @@ from typing import Any
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from kortravelcommon.admin_checks import CheckRegistry, CheckResult
 from kortravelcommon.secrets import SecretKeyMissing, secret_key_missing_problem
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import admin_roles, ops_live
@@ -66,6 +68,21 @@ def build_admin_settings_router(
             )
             for item in statuses
         ])
+
+    @router.post("/admin/api-checks/{check_id}")
+    async def run_admin_check(
+        check_id: str,
+        session: AsyncSession = Depends(get_db),
+    ) -> CheckResult:
+        """서버에서 허용한 읽기 전용 점검만 실행한다."""
+
+        async def database() -> bool:
+            return await session.scalar(text("SELECT 1")) == 1
+
+        try:
+            return await CheckRegistry({"database": database}).run(check_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="등록되지 않은 점검입니다.") from None
 
     @router.get("/admin/me", response_model=AdminIdentity)
     async def get_admin_identity(request: Request) -> AdminIdentity:

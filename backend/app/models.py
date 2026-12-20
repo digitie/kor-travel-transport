@@ -1754,3 +1754,21 @@ class AdminAuthEvent(Base):
     username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     client: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class MobilityRecord(Base):
+    __tablename__ = "mobility_records"
+    __table_args__ = (Index("ix_mobility_match", "dataset", "match_key"),)
+
+    dataset: Mapped[str] = mapped_column(String(20), primary_key=True)
+    ordinal: Mapped[int] = mapped_column(primary_key=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    match_key: Mapped[str | None] = mapped_column(String(64))
+    search_text: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
+class EvDailyBudget(Base):
+    __tablename__ = "ev_daily_budget"
+    day: Mapped[date] = mapped_column(primary_key=True)
+    calls: Mapped[int]

@@ -90,7 +90,9 @@ def test_public_cors_is_exact_and_preflight_never_reaches_upstream():
 
 def test_fuel_gateway_image_has_no_python_or_migration_role():
     text = (ROOT / "deploy/transport-fuel/Dockerfile.gateway").read_text()
-    assert text.startswith("FROM nginx:1.27-alpine")
+    # common 권장안 nginx 안정 줄 + multi-arch index digest. scripts/gateway-probe.py NGINX_IMAGE와 같은 값이다.
+    froms = [line for line in text.splitlines() if line.startswith("FROM ")]
+    assert froms == ["FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"]
     assert "org.opencontainers.image.revision=$RELEASE_SHA" in text
     assert "COPY --chmod=0644 deploy/transport-fuel/api-gateway.conf.template" in text
     assert "RUN " not in text and "uvicorn" not in text and "alembic" not in text

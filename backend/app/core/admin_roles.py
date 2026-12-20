@@ -50,6 +50,7 @@ _TOKEN_ONLY = {("POST", "/v1/admin/auth-events")}
 _ADMIN_READS = (re.compile(r"^/v1/admin/backups/[^/]+$"),)
 #: 쓰기별 최소 역할. 위에서부터 첫 일치. 없으면 admin.
 _WRITES: tuple[tuple[str, re.Pattern[str], Role], ...] = (
+    ("POST", re.compile(r"^/v1/admin/api-checks/[^/]+$"), "admin"),
     ("PATCH", re.compile(r"^/v1/admin/settings$"), "admin"),
     ("POST", re.compile(r"^/v1/admin/backups/restore$"), "admin"),
     ("POST", re.compile(r"^/v1/admin/backups$"), "operator"),

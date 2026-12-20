@@ -12,7 +12,8 @@ services:
     # 상주 peak와 worker 여유를 둔 초기 한도; 실제 Opinet 수용은 별도 기록한다.
     mem_limit: 64m
     memswap_limit: 65m
-    image: nginx:1.27-alpine
+    # common 권장안 nginx 안정 줄 + index digest. scripts/gateway-probe.py의 NGINX_IMAGE와 같은 값이어야 한다.
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     restart: unless-stopped
     network_mode: host
     environment:

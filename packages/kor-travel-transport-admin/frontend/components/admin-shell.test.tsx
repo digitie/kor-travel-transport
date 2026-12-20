@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
 import { AdminShell } from "./admin-shell";
 import { PageHeader } from "./page-header";
-import { NAV_GROUPS, PAGE_HEADINGS, SYSTEM_NAV } from "./admin-nav";
+import { NAV_GROUPS, PAGE_HEADINGS, SECURITY_NAV, SYSTEM_NAV } from "./admin-nav";
 
 const navigation = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
@@ -144,7 +144,7 @@ test.each([
 });
 
 test("모든 메뉴 항목은 페이지 제목·설명 정본을 가진다", () => {
-  const hrefs = [...NAV_GROUPS.flatMap((group) => group.items.map((item) => item.href)), ...Object.values(SYSTEM_NAV).map((item) => item.href)];
+  const hrefs = [...NAV_GROUPS.flatMap((group) => group.items.map((item) => item.href)), ...Object.values({ ...SYSTEM_NAV, ...SECURITY_NAV }).map((item) => item.href)];
   expect(Object.keys(PAGE_HEADINGS).sort()).toEqual([...hrefs, "/ops"].sort());
   for (const heading of Object.values(PAGE_HEADINGS)) {
     expect(heading.title.trim()).not.toBe("");

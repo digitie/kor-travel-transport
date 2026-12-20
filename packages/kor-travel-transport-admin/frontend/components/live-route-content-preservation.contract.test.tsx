@@ -28,10 +28,12 @@ beforeEach(()=>{
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();});
 // 모듈 로딩은 수집 단계에서 끝내고 기존 5초 상한은 실제 렌더링·계약 단언에 적용한다.
 async function page(path:string,params?:Record<string,string>){return path==="../app/parking-lots/page"?ParkingLotsPage():TimetablePage({searchParams:Promise.resolve(params??{})});}
-test("일반 주차장 주소는 공항 화면이 아니라 정적 기준정보와 검색·미완수집 안내를 연다",async()=>{
+test("일반 주차장 화면은 기준정보와 연계 잔여면을 구분하고 검색·미완수집 안내를 제공한다",async()=>{
  const node=await page("../app/parking-lots/page");await act(async()=>root.render(node));
  expect(host.querySelector("h1")?.textContent).toBe("교통 - 일반 주차장");expect(host.querySelector('form[aria-label="일반 주차장 검색"]')).not.toBeNull();
- expect(host.textContent).toContain("실시간 잔여면은 제공하지 않습니다");expect(host.textContent).toContain("완료된 주차장 기준정보가 아직 없습니다");
+ expect(host.textContent).toContain("총면수·요금·운영시간은 기준정보입니다. 연계된 잔여면은 상세에서 확인하세요.");
+ expect([...host.querySelectorAll("details > summary")].map(node=>node.textContent)).toEqual(["전국 주차시설","연계 주차장 잔여면"]);
+ expect(host.textContent).toContain("완료된 주차장 기준정보가 아직 없습니다");
  expect(api.get.mock.calls.some(([path])=>String(path).startsWith("transport/parking-lots?"))).toBe(true);
  expect(api.get.mock.calls.some(([path])=>String(path).includes("parking/current"))).toBe(false);
 });
