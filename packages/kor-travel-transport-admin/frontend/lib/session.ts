@@ -23,16 +23,16 @@ export function sessionSecret() {
   return process.env.TRANSPORT_UI_SESSION_SECRET ?? "";
 }
 
-/** 운영은 강한 비밀(32자 이상, 예시·반복 값 아님)이 필요하다. 개발은 비어 있지 않은 비밀이면 된다. */
+/** 운영과 비밀번호 저장소 사용 시 강한 비밀(32자 이상, 예시·반복 값 아님)이 필요하다. 개발은 비어 있지 않은 비밀이면 된다. */
 function usableSecret(): string | undefined {
   const secret = sessionSecret().trim();
   if (!secret) return undefined;
-  if (process.env.NODE_ENV === "production" && !isStrongSessionSecret(secret)) return undefined;
+  if ((process.env.NODE_ENV === "production" || process.env.TRANSPORT_UI_PASSWORD_DB !== undefined) && !isStrongSessionSecret(secret)) return undefined;
   return secret;
 }
 
 export function loginIsConfigured() {
-  return Boolean(configuredPassword()) && usableSecret() !== undefined;
+  return (process.env.TRANSPORT_UI_PASSWORD_DB !== undefined || Boolean(configuredPassword())) && usableSecret() !== undefined;
 }
 
 let session: AdminSession | undefined;
