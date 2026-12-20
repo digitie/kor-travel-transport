@@ -163,51 +163,80 @@ def _compatible_routes(left, right):
     return shared or any(not any(code or name for code, name in _forecast_identity(row)) for row in (left, right))
 
 
+_ROUTE_NAMES = tuple(f"{kind}_route_name" for kind in _ROUTES)
+_FORECAST_IDS = ("branch_code", "departure_port_code", "direction_code", "route_category_code")
 _FORECAST_STATUS = (
     "operation_flag", "cancellation_flag", "non_operation_flag", "delay_flag", "review_flag",
-    "operation_type_code", "operation_type_name",
+    "operation_type_code", "operation_type_name", "control_reason_code", "control_reason_name",
+    "non_operation_reason_code", "non_operation_reason_name", "delay_reason_code", "delay_reason_name",
 )
 
 
-def _check_forecast_decision(*rows):
-    # 운항구분의 숫자 코드나 부가 필드 차이로 취소 여부를 추정하지 않는다.
-    labels = {text(row.get("operation_type_name")).replace(" ", "") for row in rows}
-    operating = not labels.isdisjoint({"운항", "정상운항"}) or any(row.get("operation_flag") == "Y" for row in rows)
-    cancelled = not labels.isdisjoint({"결항", "비운항", "운항취소"}) or any(
-        row.get("cancellation_flag") == "Y" or row.get("non_operation_flag") == "Y" for row in rows
+def _forecast_decision(row):
+    # 숫자 코드, 사유, 지연·검토 여부 또는 부정 플래그만으로 운항·결항을 추정하지 않는다.
+    label = text(row.get("operation_type_name")).replace(" ", "")
+    operating = label in {"운항", "정상운항"} or row.get("operation_flag") == "Y"
+    cancelled = label in {"결항", "비운항", "운항취소"} or any(
+        row.get(field) == "Y" for field in ("cancellation_flag", "non_operation_flag")
     )
     if operating and cancelled:
         raise ValueError("예보 운항 여부가 모순됩니다.")
+    if operating or cancelled:
+        return operating
+    return None
 
 
 def _record_forecast(feed, row):
-    # 중복과 별칭을 접기 전 같은 원천·항로의 모든 페이지에서 명시된 운항 판정을 확인한다.
-    status, aliases = feed.setdefault(_forecast_identity(row), ({}, {}))
-    for field in _FORECAST_STATUS:
-        value = text(row.get(field))
-        if not value:
+    # 같은 원천의 모든 페이지에서 비어 있지 않은 근거를 누적한다. 항로 별칭만 관측한 쌍으로 보존한다.
+    evidence, aliases = feed.setdefault(_forecast_identity(row), ({}, set()))
+    for field, raw in row.items():
+        if field in _ROUTE_NAMES:
+            evidence.setdefault(field, None)
             continue
+        value = text(raw)
         if field.endswith("_flag"):
             value = value.upper()
-        if status.setdefault(field, value) != value:
-            raise ValueError("예보 운항 상태가 중복 행에서 다릅니다.")
-    _check_forecast_decision(status)
-    names = tuple(text(row.get(f"{kind}_route_name")) for kind in _ROUTES)
-    aliases.setdefault(names, row)
+        if field == "departure_time" and value:
+            value = value.zfill(4)
+        if value and evidence.get(field) and evidence[field] != value:
+            raise ValueError("예보 운항 정보가 중복 행에서 다릅니다.")
+        if value or field not in evidence:
+            evidence[field] = value or None
+    _forecast_decision(evidence)
+    aliases.add(tuple(text(row.get(field)) for field in _ROUTE_NAMES))
 
 
 def _ordered_variants(group):
-    # 원천에서 함께 관측한 면허·운항 명칭 쌍을 유지한다. 빈 명칭이 적은 행을 우선한다.
-    status, aliases = group
-    return [aliases[names] | status for names in sorted(aliases, key=lambda names: (names.count(""), names))]
+    evidence, aliases = group
+    return [
+        evidence | {field: value or None for field, value in zip(_ROUTE_NAMES, names) if value}
+        for names in sorted(aliases, key=lambda names: (names.count(""), names))
+    ]
 
 
 def _merge_forecast_pair(detail, basic):
-    # 기본·상세는 부가 정보가 다를 수 있다. 상세에 운항 판정이 전혀 없을 때만 기본 판정을 통째로 쓴다.
-    _check_forecast_decision(detail, basic)
+    primary, fallback = _forecast_decision(detail), _forecast_decision(basic)
+    if primary is not None and fallback is not None and primary != fallback:
+        raise ValueError("예보 운항 여부가 모순됩니다.")
     merged = detail.copy()
-    if not any(text(detail.get(field)) for field in _FORECAST_STATUS):
-        merged.update({field: basic[field] for field in _FORECAST_STATUS if field in basic})
+    for field in _FORECAST_IDS:
+        if basic.get(field):
+            if detail.get(field) and detail[field] != basic[field]:
+                raise ValueError("예보 운항 식별자가 원천별로 다릅니다.")
+            merged[field] = basic[field]
+    for kind in ("branch", "departure_port"):
+        name, code = f"{kind}_name", f"{kind}_code"
+        if not basic.get(name):
+            continue
+        if detail.get(name) and detail[name] != basic[name] and not (detail.get(code) and basic.get(code)):
+            raise ValueError("예보 운항 식별 명칭이 원천별로 다릅니다.")
+        if not detail.get(name):
+            merged[name] = basic[name]
+    # 명확한 판정이 있는 원천을 우선하고, 양쪽 모두 판정이 없으면 상세의 빈 항목만 보완한다.
+    if primary is None:
+        for field in _FORECAST_STATUS:
+            if basic.get(field) and (fallback is not None or not detail.get(field)):
+                merged[field] = basic[field]
     for kind in _ROUTES:
         field = f"{kind}_route_code"
         if not text(detail.get(field)) and text(basic.get(field)):
