@@ -151,6 +151,15 @@ def test_align_script_fixes_only_writable_mounts_as_root_from_the_live_container
     result = subprocess.run(args, env=env, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
     runs = [call for call in _calls(tmp_path) if call[0] == "run"]
+    assert len(runs) == 4
+    for root, check in zip(runs[::2], runs[1::2], strict=True):
+        assert root[6:-1] == check[6:-1]
+        assert check[:6] == ["run", "--rm", "--network", "none", "--user", "10001:10001"]
+        assert '[ -w "$p" ] && [ -x "$p" ]' in check[-1]
+        assert 'chown' not in check[-1]
+        assert '|| continue' not in root[-1]
+        assert 'Missing or unsafe directory' in root[-1]
+    runs = runs[::2]
     assert [call[call.index("--volumes-from") + 1] for call in runs] == [
         "kor-travel-transport-dagster-code-server-1",
         "kor-travel-transport-backend-1",
@@ -178,3 +187,18 @@ def test_align_script_refuses_an_image_that_does_not_run_as_10001(tmp_path: Path
     assert result.returncode == 2
     assert "expected 10001:10001" in result.stderr
     assert not [call for call in _calls(tmp_path) if call[0] == "run"]
+
+
+def test_align_refuses_missing_state_children(tmp_path: Path) -> None:
+    env = _fake_docker(tmp_path, "10001:10001")
+    subprocess.run(["bash", str(ALIGN), "test"], env=env, capture_output=True, check=True)
+    script = next(call[-1] for call in _calls(tmp_path) if call[0] == "run")
+    state = tmp_path / "state"
+    state.mkdir()
+    marker = state / "generation"
+    marker.write_text("current")
+    (tmp_path / "collector").mkdir()
+    script = script.replace("/app/collector-state", "./collector").replace("/opt/dagster/state", "./state")
+    result = subprocess.run(["sh", "-c", script], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode != 0 and "artifacts" in result.stderr
+    assert list(state.iterdir()) == [marker] and marker.read_text() == "current"

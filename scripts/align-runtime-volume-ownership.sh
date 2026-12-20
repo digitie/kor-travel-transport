@@ -58,7 +58,7 @@ for service in dagster-code-server backend; do
     exit 2
   fi
   paths="$(paths_for "${service}")"
-  script="set -eu; for p in ${paths}; do [ -d \"\$p\" ] || continue;"
+  script="set -eu; for p in ${paths}; do [ -d \"\$p\" ] && [ ! -L \"\$p\" ] || { echo \"Missing or unsafe directory: \$p\" >&2; exit 1; };"
   if [[ "${mode}" == "apply" ]]; then
     script+=" find \"\$p\" -xdev ${not_owned} -exec chown -h ${RUNTIME_UID}:${RUNTIME_GID} {} +;"
   fi
@@ -74,5 +74,11 @@ for service in dagster-code-server backend; do
       status=1
     fi
   done <<<"${output}"
+  check="set -eu; for p in ${paths}; do [ -w \"\$p\" ] && [ -x \"\$p\" ] || { echo \"Not writable: \$p\" >&2; exit 1; }; done"
+  if ! docker run --rm --network none --user "${RUNTIME_UID}:${RUNTIME_GID}" --volumes-from "${container}" \
+      --entrypoint /bin/sh "${image}" -c "${check}"; then
+    echo "Runtime user cannot write required directories for ${container}." >&2
+    status=1
+  fi
 done
 exit "${status}"
