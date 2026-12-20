@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, useEffect, type ReactNode } from "react";
+import { MapDetailOverlay } from "@kor-travel/ui/map-controls";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hasCoordinates, type Place } from "@/lib/journey";
@@ -235,27 +236,79 @@ test("상세 잔여면이 만료된 뒤 같은 저장본을 다시 읽어도 만
   } finally { await done(); vi.useRealTimers(); }
 });
 
-test.each(["유지", "사라짐", "이동"])("상세 잔여면 갱신 중 지도 버튼 포커스: %s", async mode => {
+function detailOverlay(id = 1) {
+  return <MapDetailOverlay aria-label="선택 장소 상세" header={<h2>주차장</h2>} collapsible onDismiss={vi.fn()}>
+    <PublicParkingDetails id={id} onShowMap={vi.fn()} />
+  </MapDetailOverlay>;
+}
+
+async function pendingDetail(initial: Response) {
+  let reply!: (body: Response) => void;
+  vi.mocked(fetch).mockResolvedValueOnce(initial)
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { reply = resolve; }));
+  const mounted = await mount(detailOverlay());
+  const section = mounted.container.querySelector<HTMLElement>('section[aria-label="주차장 상세"]')!;
+  const outside = mounted.container.querySelector<HTMLButtonElement>("aside button")!;
+  return { ...mounted, section, outside, finish: (body: Response) => act(async () => { reply(body); }) };
+}
+
+test.each(["전화", "지도"].flatMap(control =>
+  ["갱신", "삭제", "오류", "선택 변경", "삭제 전 이동", "오류 전 이동"].map(outcome => ({ control, outcome }))
+))("상세 갱신 중 $control 포커스: $outcome", async ({ control, outcome }) => {
   const item = lot(1, { enrichment: {
     source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
     entrance_latitude: null, entrance_longitude: null, available_spaces: 0,
     availability_collected_at: new Date().toISOString(),
   } });
-  let reply!: (body: Response) => void;
-  vi.mocked(fetch).mockResolvedValueOnce(response(item))
-    .mockImplementationOnce(() => new Promise<Response>(resolve => { reply = resolve; }));
-  const { container, done } = await mount(<PublicParkingDetails id={1} onShowMap={vi.fn()} />);
+  const { section, outside, root, done, finish } = await pendingDetail(response(item));
   try {
-    const map = container.querySelector("button")!;
-    const phone = container.querySelector("a")!;
-    map.focus();
-    await act(async () => { window.dispatchEvent(new Event("focus")); });
-    expect(document.activeElement).toBe(map);
-    expect(map.closest('[aria-busy="true"]')).toBeTruthy();
-    expect(container.textContent).not.toContain("만차");
-    if (mode === "이동") phone.focus();
-    await act(async () => { reply(response(mode === "유지" ? item : { ...item, latitude: null })); });
-    expect(document.activeElement).toBe(mode === "유지" ? map : mode === "이동" ? phone : container.querySelector("section"));
-    expect(container.textContent).toContain("만차 (0면)");
+    const selector = control === "전화" ? "a[href^='tel:']" : "button";
+    const target = section.querySelector<HTMLElement>(selector)!;
+    target.focus();
+    expect(document.activeElement).toBe(target);
+    const changed = outcome === "선택 변경";
+    if (changed) await act(async () => root.render(detailOverlay(2)));
+    else await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(document.activeElement).toBe(changed ? section : target);
+    expect(section.getAttribute("aria-busy")).toBe("true");
+    expect(section.textContent).not.toContain("만차");
+    const moved = outcome.endsWith("이동");
+    const failed = outcome.startsWith("오류");
+    const other = failed ? outside : section.querySelector<HTMLElement>(control === "전화" ? "button" : "a")!;
+    if (moved) {
+      other.focus();
+      expect(document.activeElement).toBe(other);
+    }
+    const updated = { ...item, phone: "02-123-4567", enrichment: { ...item.enrichment, available_spaces: 4 } };
+    const removed = control === "전화" ? { phone: null } : { latitude: null };
+    const data = outcome.startsWith("삭제") ? { ...updated, ...removed } : updated;
+    await finish(failed ? response({}, 503) : response(changed ? lot(2) : data));
+    expect(document.activeElement).toBe(moved ? other : outcome === "갱신" ? target : section);
+    expect(section.textContent).not.toContain("만차");
+    if (failed) expect(section.textContent).toContain("주차장 정보 다시 조회");
+    else if (changed) expect(section.textContent).toContain("관리번호 P2");
+    else {
+      expect(section.textContent).toContain("잔여 주차면4면");
+      if (outcome === "갱신") expect(section.querySelector("a")?.getAttribute("href")).toBe("tel:021234567");
+      else expect(section.querySelector(selector)).toBeNull();
+    }
+  } finally { await done(); }
+});
+
+test.each(["성공", "오류", "이동"])("주차장 상세 재조회 버튼 포커스: %s", async outcome => {
+  const { section, outside, done, finish } = await pendingDetail(response({}, 503));
+  try {
+    const retry = section.querySelector("button")!;
+    retry.focus();
+    await act(async () => { retry.click(); });
+    expect(document.activeElement).toBe(retry);
+    expect(section.getAttribute("aria-busy")).toBe("true");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { retry.click(); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    if (outcome === "이동") outside.focus();
+    await finish(outcome === "오류" ? response({}, 503) : response(lot()));
+    expect(document.activeElement).toBe(outcome === "이동" ? outside : outcome === "오류" ? retry : section);
+    expect(section.textContent).toContain(outcome === "오류" ? "주차장 정보 다시 조회" : "관리번호 P1");
   } finally { await done(); }
 });
