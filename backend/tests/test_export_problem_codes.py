@@ -313,9 +313,17 @@ def test_plain_http_exception_body_is_unchanged(raising_client) -> None:
     assert "retry-after" not in response.headers
 
 
-def test_unreachable_database_is_503_transient_on_export_and_500_elsewhere(export_client) -> None:
+@pytest.fixture
+def refused_database_url():
+    # 고정 포트는 방화벽이 응답 없이 차단할 수 있다. 임시 포트를 점유하되 listen하지 않는다.
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        yield f"postgresql+asyncpg://u:p@127.0.0.1:{reserved.getsockname()[1]}/unreachable"
+
+
+def test_unreachable_database_is_503_transient_on_export_and_500_elsewhere(export_client, refused_database_url) -> None:
     """실제 asyncpg 접속 거부: export는 503 TRANSIENT_DB, /health는 예전처럼 500."""
-    engine, factory = create_engine_and_session_factory("postgresql+asyncpg://u:p@127.0.0.1:1/unreachable")
+    engine, factory = create_engine_and_session_factory(refused_database_url)
     original = export_client.app.state.session_factory
     export_client.app.state.session_factory = factory
     lenient = TestClient(export_client.app, client=LOOPBACK_CLIENT, raise_server_exceptions=False)
@@ -1022,7 +1030,7 @@ _NO_DATABASE_ROUTES = {"/v1/service/exports/airports",
                        "/v1/service/exports/rest-area-fuel-prices/{station_key}/price-history"}
 
 
-def test_every_export_503_carries_a_code_at_runtime(export_client) -> None:
+def test_every_export_503_carries_a_code_at_runtime(export_client, refused_database_url) -> None:
     import re
 
     c = export_client
@@ -1033,7 +1041,10 @@ def test_every_export_503_carries_a_code_at_runtime(export_client) -> None:
     seen: dict[str, set[str]] = {}
 
     def call(path):
-        response = lenient.get(path.replace("{station_key}", "A0000001").replace("{iata}", "GMP"), headers=HEADERS)
+        target = path.format(
+            station_key="A0000001", iata="GMP", dataset="shelters", identity_key="서울교통공사|2호선|222|강남"
+        )
+        response = lenient.get(target, headers=HEADERS)
         if response.status_code == 503:
             body = response.json()
             assert re.fullmatch(r"[A-Z][A-Z0-9_]*", str(body.get("code"))), (path, body)
@@ -1047,13 +1058,14 @@ def test_every_export_503_carries_a_code_at_runtime(export_client) -> None:
         c.app.state.settings.transport_map_current_enabled = enabled
         for path in routes:
             call(path)
+    assert "EXPORT_NO_HISTORY" in seen["/v1/service/exports/mobility/{dataset}"]
     # 2) T4 이력 없음 503은 meta(source_status=failed)를 유지하면서 code도 싣는다.
     _run(c, lambda s: _seed_fuel_station(s, seen_at=now_utc()))
     t4 = call("/v1/service/exports/fuel-stations/{station_key}/price-history")
     assert t4.status_code == 503 and t4.json()["code"] == "EXPORT_NO_HISTORY"
     assert t4.json()["meta"]["source_status"] == "failed"
     # 3) DB에 닿지 못함(실제 asyncpg 접속 거부).
-    engine, factory = create_engine_and_session_factory("postgresql+asyncpg://u:p@127.0.0.1:1/unreachable")
+    engine, factory = create_engine_and_session_factory(refused_database_url)
     original = c.app.state.session_factory
     c.app.state.session_factory = factory
     try:
