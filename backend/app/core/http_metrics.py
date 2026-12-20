@@ -5,11 +5,12 @@ from __future__ import annotations
 from threading import Lock
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from kortravelcommon.ops.live import Principal
 from kortravelcommon.ops.resource_router import can_read_resources
 from kortravelcommon.prometheus_http import HttpObservation, instrument_http, metric_route
 
-from app.core import ops_live
+from kortravelcommon.web.metrics_auth import bearer_metrics_dependency
+
+from app.core import admin_roles, ops_live
 
 _PATH = f"{ops_live.OPS_PREFIX}/metrics"
 _REQUESTS = "transport_http_requests_total"
@@ -53,8 +54,29 @@ def install_http_metrics(app: FastAPI, runtime: ops_live.OpsRuntime, *, not_foun
     app.middleware("http")(metrics.measure)
     principal = ops_live.principal_dependency(runtime, not_found_detail=not_found_detail)
 
-    @app.get(_PATH, include_in_schema=False)
-    def scrape(caller: Principal = Depends(principal)) -> Response:  # noqa: B008
+    settings = runtime.settings
+    secret = settings.transport_metrics_token
+    token = secret.get_secret_value() if secret else None
+    if token in {
+        (settings.transport_admin_write_token or "").strip(),
+        (settings.transport_service_export_token or "").strip(),
+        (settings.fuel_refresh_internal_token or "").strip(),
+    }:
+        token = None
+    bearer = bearer_metrics_dependency(token)
+
+    async def authorize(request: Request) -> None:
+        if "authorization" in request.headers:
+            if (len(request.headers.getlist("authorization")) != 1
+                    or ops_live.ADMIN_TOKEN_HEADER in request.headers
+                    or admin_roles.ROLES_HEADER in request.headers):
+                raise HTTPException(status_code=404, detail=not_found_detail)
+            bearer(request)
+            return
+        caller = await principal(request)
         if not can_read_resources(caller.scopes):
             raise HTTPException(status_code=403, detail="지표 조회 권한이 없습니다.")
+
+    @app.get(_PATH, include_in_schema=False, dependencies=[Depends(authorize)])
+    def scrape() -> Response:
         return Response(metrics.render(), media_type="text/plain; version=0.0.4", headers={"Cache-Control": "no-store"})

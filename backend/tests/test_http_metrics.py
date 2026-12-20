@@ -76,3 +76,42 @@ def test_app_local_samples_normalize_routes_and_preserve_response():
     assert client.get(PATH, headers=HEADERS).text == text
     other = TestClient(application(prometheus_metrics_enabled=True))
     assert "/sample" not in other.get(PATH, headers=HEADERS).text
+
+
+SCRAPE_TOKEN = "only-for-prometheus-" * 2
+BEARER = {"Authorization": f"Bearer {SCRAPE_TOKEN}"}
+
+
+def test_scrape_bearer_only_exact_get_preserves_admin_roles(monkeypatch):
+    monkeypatch.setenv("TRANSPORT_METRICS_TOKEN", SCRAPE_TOKEN)
+    assert TestClient(application()).get(PATH, headers=BEARER).status_code == 404
+    client = TestClient(application(prometheus_metrics_enabled=True, transport_admin_roles_required=True))
+    assert client.get(PATH, headers=BEARER).status_code == 200
+    assert client.get(PATH, headers=HEADERS).status_code == 403
+    viewer = {**HEADERS, "x-transport-admin-roles": "viewer"}
+    assert client.get(PATH, headers=viewer).status_code == 200
+    assert client.get(PATH, headers={**viewer, **BEARER}).status_code == 404
+    assert client.get(PATH, headers=list(BEARER.items()) * 2).status_code == 404
+    for target in (PATH + "/", "/v1/ops/capabilities", "/v1/admin/settings"):
+        assert client.get(target, headers=BEARER, follow_redirects=False).status_code == 404
+    assert client.post(PATH, headers=BEARER).status_code == 404
+    bad = client.get(PATH, headers={"Authorization": "Bearer wrong"})
+    assert bad.status_code == 401 and bad.headers["www-authenticate"] == "Bearer"
+    assert SCRAPE_TOKEN not in bad.text
+
+
+@pytest.mark.parametrize("token", [None, "a" * 31, "a " * 32, "한" * 32, *HEADERS.values()])
+def test_unusable_scrape_token_fails_closed(token):
+    client = TestClient(application(prometheus_metrics_enabled=True, transport_metrics_token=token))
+    value = token if token and token.isascii() else SCRAPE_TOKEN
+    assert client.get(PATH, headers={"Authorization": f"Bearer {value}"}).status_code == 404
+    assert client.get(PATH, headers=HEADERS).status_code == 200
+
+
+def test_scrape_token_is_redacted():
+    from app.core.ops_console import configured_secrets
+
+    settings = Settings(_env_file=None, transport_metrics_token=SCRAPE_TOKEN)
+    assert SCRAPE_TOKEN not in repr(settings)
+    assert "transport_metrics_token" not in settings.model_dump()
+    assert SCRAPE_TOKEN in configured_secrets(settings)

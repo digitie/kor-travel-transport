@@ -801,6 +801,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def guard_admin_routes(request: Request, call_next):
         path = request.scope.get("path", "")
+        # 수집 전용 GET 하나만 라우트의 Bearer 인증으로 보낸다. 다른 경로·메서드는 기존 관리자 검사 유지.
+        if (resolved_settings.prometheus_metrics_enabled and request.method == "GET"
+                and path == f"{ops_live.OPS_PREFIX}/metrics" and "authorization" in request.headers):
+            return await call_next(request)
         if path.lower().startswith(ADMIN_PATH_PREFIXES) and path.rstrip("/") not in PUBLIC_ADMIN_PATHS:
             if not admin_token_valid(request):
                 return JSONResponse(
