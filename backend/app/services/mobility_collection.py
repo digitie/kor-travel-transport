@@ -149,18 +149,70 @@ def _forecast_identity(row):
 
 
 def _compatible_routes(left, right):
+    shared = False
     for kind in _ROUTES:
         a, b = (text(row.get(f"{kind}_route_code")) for row in (left, right))
         if not (a and b):
             a, b = (text(row.get(f"{kind}_route_name")) for row in (left, right))
-        if a and b and a != b:
-            return False
-    return True
+        if a and b:
+            if a != b:
+                return False
+            shared = True
+    # 양쪽 모두 항로 정보가 있으면 실제로 일치하는 차원이 필요하다.
+    # 한쪽이 완전히 비었을 때만 기존 선박·출항시각의 일대일 판정을 허용한다.
+    return shared or any(not any(code or name for code, name in _forecast_identity(row)) for row in (left, right))
 
 
-def _ordered_variants(aliases):
+_FORECAST_STATUS = (
+    "operation_flag", "cancellation_flag", "non_operation_flag", "delay_flag", "review_flag",
+    "operation_type_code", "operation_type_name",
+)
+
+
+def _check_forecast_decision(*rows):
+    # 운항구분의 숫자 코드나 부가 필드 차이로 취소 여부를 추정하지 않는다.
+    labels = {text(row.get("operation_type_name")).replace(" ", "") for row in rows}
+    operating = not labels.isdisjoint({"운항", "정상운항"}) or any(row.get("operation_flag") == "Y" for row in rows)
+    cancelled = not labels.isdisjoint({"결항", "비운항", "운항취소"}) or any(
+        row.get("cancellation_flag") == "Y" or row.get("non_operation_flag") == "Y" for row in rows
+    )
+    if operating and cancelled:
+        raise ValueError("예보 운항 여부가 모순됩니다.")
+
+
+def _record_forecast(feed, row):
+    # 중복과 별칭을 접기 전 같은 원천·항로의 모든 페이지에서 명시된 운항 판정을 확인한다.
+    status, aliases = feed.setdefault(_forecast_identity(row), ({}, {}))
+    for field in _FORECAST_STATUS:
+        value = text(row.get(field))
+        if not value:
+            continue
+        if field.endswith("_flag"):
+            value = value.upper()
+        if status.setdefault(field, value) != value:
+            raise ValueError("예보 운항 상태가 중복 행에서 다릅니다.")
+    _check_forecast_decision(status)
+    names = tuple(text(row.get(f"{kind}_route_name")) for kind in _ROUTES)
+    aliases.setdefault(names, row)
+
+
+def _ordered_variants(group):
     # 원천에서 함께 관측한 면허·운항 명칭 쌍을 유지한다. 빈 명칭이 적은 행을 우선한다.
-    return [aliases[names] for names in sorted(aliases, key=lambda names: (names.count(""), names))]
+    status, aliases = group
+    return [aliases[names] | status for names in sorted(aliases, key=lambda names: (names.count(""), names))]
+
+
+def _merge_forecast_pair(detail, basic):
+    # 기본·상세는 부가 정보가 다를 수 있다. 상세에 운항 판정이 전혀 없을 때만 기본 판정을 통째로 쓴다.
+    _check_forecast_decision(detail, basic)
+    merged = detail.copy()
+    if not any(text(detail.get(field)) for field in _FORECAST_STATUS):
+        merged.update({field: basic[field] for field in _FORECAST_STATUS if field in basic})
+    for kind in _ROUTES:
+        field = f"{kind}_route_code"
+        if not text(detail.get(field)) and text(basic.get(field)):
+            merged[field] = basic[field]
+    return merged
 
 
 def _merge_sailing(detail, basic):
@@ -169,10 +221,10 @@ def _merge_sailing(detail, basic):
     remaining = {key: _ordered_variants(rows) for key, rows in basic.items() if key not in exact}
     used = set()
     result = []
-    for left, aliases in detail.items():
-        variants = _ordered_variants(aliases)
+    for left, group in detail.items():
+        variants = _ordered_variants(group)
         if left in exact:
-            result.append(variants[0])
+            result.append(_merge_forecast_pair(variants[0], _ordered_variants(basic[left])[0]))
             continue
         match = None
         for right, candidates in remaining.items():
@@ -187,13 +239,7 @@ def _merge_sailing(detail, basic):
         if match is None:
             result.append(variants[0])
             continue
-        row, candidate = match
-        merged = row.copy()
-        for kind in _ROUTES:
-            field = f"{kind}_route_code"
-            if not text(row.get(field)) and text(candidate.get(field)):
-                merged[field] = candidate[field]
-        result.append(merged)
+        result.append(_merge_forecast_pair(*match))
     result.extend(rows[0] for key, rows in remaining.items() if key not in used)
     return result
 
@@ -210,9 +256,7 @@ async def forecasts(client, target):
                 raise ValueError("예보 대상일 불일치")
             sailing = (row["vessel_code"], row["departure_time"].zfill(4))
             detail, basic = sailings.setdefault(sailing, ({}, {}))
-            feed = detail if detailed else basic
-            names = tuple(text(row.get(f"{kind}_route_name")) for kind in _ROUTES)
-            feed.setdefault(_forecast_identity(row), {}).setdefault(names, row)
+            _record_forecast(detail if detailed else basic, row)
     return [row for detail, basic in sailings.values() for row in _merge_sailing(detail, basic)]
 
 

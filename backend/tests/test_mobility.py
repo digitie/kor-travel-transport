@@ -739,3 +739,120 @@ async def test_forecast_alias_pairs_cannot_be_combined_across_rows(monkeypatch, 
         rows = await maritime(api, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
         assert len(rows) == 2
         assert other[0] in rows
+
+
+@pytest.mark.parametrize("detailed", [True, False])
+async def test_conflicting_forecast_pages_preserve_snapshot(client, monkeypatch, detailed):
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    before = datetime(2026, 12, 20, 21, tzinfo=UTC)
+    original = {"vessel_name": "기존"}
+    async with factory.begin() as session:
+        await publish(session, "forecast", [original], before)
+    monkeypatch.setattr("app.services.mobility_collection.now_utc", lambda: before + timedelta(hours=1))
+    sailing = dict(ilja="20261221", chtm="0700", ygcd="V", ygnm="시험")
+    filler = [dict(sailing, ygcd=str(i)) for i in range(99)]
+    calls = []
+    feeds = {}
+
+    async def respond(self, request, **kwargs):
+        source = "forecastnew" in request.url.path
+        page = int(request.url.params["pageNo"])
+        calls.append((source, page))
+        rows = feeds[source]
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"},
+            "body": {"totalCount": len(rows), "pageNo": page, "dataList": rows[(page - 1) * 100:page * 100]},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    for code, name in (("mhcd", "mhcdnm"), ("uhcd", "uhcdnm")):
+        west = {**sailing, code: "02", name: "West"}
+        feeds[not detailed] = [{**sailing, name: "West"}]
+        operating = dict(west, uhyn="Y", cancelyn="N")
+        cancelled = dict(west, uhyn="N", cancelyn="Y")
+        for pair in ([operating, cancelled], [cancelled, operating]):
+            feeds[detailed] = [*filler, *pair, {**operating, name: "East"}]
+            calls.clear()
+            with pytest.raises(ValueError, match="예보 운항"):
+                await collect(factory, "forecast", "fixture", forecast_today=True)
+            assert (detailed, 2) in calls
+            async with factory() as session:
+                stmt = select(MobilityRecord).where(MobilityRecord.dataset == "forecast")
+                row, = list(await session.scalars(stmt))
+                assert row.payload == original and serialize_utc(row.collected_at) == before
+
+    feeds[detailed] = [*filler, cancelled, cancelled]
+    assert await collect(factory, "forecast", "fixture", forecast_today=True) == 100
+    async with factory() as session:
+        stmt = select(MobilityRecord.payload).where(MobilityRecord.dataset == "forecast")
+        row, = [r for r in await session.scalars(stmt) if r["vessel_code"] == "V"]
+        assert row["operation_flag"] == "N" and row["cancellation_flag"] == "Y"
+
+
+@pytest.mark.parametrize("swap", [False, True])
+async def test_forecast_disjoint_identifiers_do_not_invent_route(monkeypatch, swap):
+    from kric import DataGoKrMaritimeClient
+
+    async def respond(self, request, **kwargs):
+        detail = "forecastnew" in request.url.path
+        fields = {"mhcd": "01"} if detail == swap else {"uhcd": "02"}
+        rows = [dict(ilja="20261221", chtm="0700", ygcd="V", ygnm="시험", **fields),
+                dict(ilja="20261221", chtm="0700", ygcd="X", ygnm="시험")]
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"}, "body": {"totalCount": 2, "dataList": rows},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    async with DataGoKrMaritimeClient("fixture") as api:
+        rows = await maritime(api, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+    assert len(rows) == 3
+    assert {(r["licensed_route_code"], r["operating_route_code"]) for r in rows if r["vessel_code"] == "V"} == {
+        ("01", None), (None, "02")
+    }
+    assert sum(r["vessel_code"] == "X" for r in rows) == 1
+
+
+@pytest.mark.parametrize("exact", [False, True])
+@pytest.mark.parametrize("swap", [False, True])
+async def test_forecast_status_conflict_across_feeds_and_aliases(monkeypatch, exact, swap):
+    from app.services import mobility_collection
+
+    common = dict(vessel_code="V", departure_time="0700", forecast_date="20261221", operating_route_name="West")
+    operating = dict(common, operating_route_code="02", operation_flag="Y")
+    cancelled = dict(common, cancellation_flag="Y")
+    if exact:
+        cancelled["operating_route_code"] = "02"
+    alias = dict(operating, operating_route_name="East", operation_flag="N")
+    api = SimpleNamespace(get_coastal_ferry_forecasts=AsyncMock())
+    for feeds in (
+        [[operating], [cancelled]],
+        [[dict(operating, operation_flag=None, operation_type_name="정상 운항")],
+         [dict(cancelled, cancellation_flag=None, operation_type_name="운항 취소")]],
+        [[operating, alias], []],
+        [[dict(operating, cancellation_flag="Y")], []],
+        [[dict(operating, operation_type_name="결항")], []],
+    ):
+        monkeypatch.setattr(mobility_collection, "pages", AsyncMock(side_effect=feeds[::-1] if swap else feeds))
+        with pytest.raises(ValueError, match="예보 운항"):
+            await maritime(api, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_forecast_preserves_detail_status_without_mixing_optional_fields(monkeypatch, reverse):
+    from app.services import mobility_collection
+
+    common = dict(vessel_code="V", departure_time="0700", forecast_date="20261221", operating_route_code="02")
+    detail = [
+        dict(common, operation_type_name="결항", cancellation_flag="Y", direction_code="1"),
+        dict(common, operation_type_name="결항", operation_flag="N", direction_code="1"),
+    ]
+    basic = [dict(common, operation_type_name="운항 취소", cancellation_flag="Y", review_flag="N")]
+    feeds = [detail[::-1] if reverse else detail, basic]
+    monkeypatch.setattr(mobility_collection, "pages", AsyncMock(side_effect=feeds))
+    api = SimpleNamespace(get_coastal_ferry_forecasts=AsyncMock())
+    row, = await maritime(api, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+    assert row["operation_type_name"] == "결항" and row["direction_code"] == "1"
+    assert row["operation_flag"] == "N" and row["cancellation_flag"] == "Y"
+    assert not row.get("review_flag")
