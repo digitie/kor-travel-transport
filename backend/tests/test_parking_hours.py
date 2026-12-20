@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import json
 
 import pytest
-from datagokr.services.parking_file import iter_parking_file_pages
+from datagokr.services.standard import ParkingLotService
 
 from app.core.time_utils import SEOUL_TZ, serialize_utc
 from app.models import PublicParkingLot, RailServiceDay, TransportCollectionState
@@ -89,6 +89,11 @@ def test_saturday_own_opening_missing_and_conflicting_hours():
 
 def test_parking_file_to_detail_with_verified_calendar(client, monkeypatch):
     raw = {
+        **dict.fromkeys((
+            "PRKPLCE_SE PRKPLCE_TYPE PRKCMPRT FEEDING_SE ENFORCE_SE PARKINGCHRGE_INFO BASIC_TIME "
+            "BASIC_CHARGE ADD_UNIT_TIME ADD_UNIT_CHARGE DAY_CMMTKT_ADJ_TIME DAY_CMMTKT MONTH_CMMTKT "
+            "METPAY SPCMNT INSTITUTION_NM PHONE_NUMBER LATITUDE LONGITUDE PWDBS_PPK_ZONE_YN INSTT_CODE INSTT_NM"
+        ).split()),
         "PRKPLCE_NO": "P-1", "PRKPLCE_NM": "중앙 주차장", "RDNMADR": "중앙로", "LNMADR": None,
         "REFERENCE_DATE": "2026-12-01", "OPER_DAY": "평일+토요일+공휴일",
         "WEEKDAY_OPER_OPEN_HHMM": "20:00", "WEEKDAY_OPER_COLSE_HHMM": "02:00",
@@ -102,15 +107,17 @@ def test_parking_file_to_detail_with_verified_calendar(client, monkeypatch):
                 return json.dumps({"totalCount": 1, "tableVO": {
                     "publicDataPk": "15012896", "svcTableNm": "tn_pubr_prkplce_info_svc",
                     "colNmList": list(raw),
-                }})
-            return json.dumps([raw])
+                }}).encode()
+            return json.dumps([raw]).encode()
 
     now = serialize_utc(SATURDAY)
     monkeypatch.setattr("app.public_parking_routes.now_utc", lambda: now)
 
     async def seed():
         async with client.app.state.session_factory() as session:
-            pages = [page async for page in iter_parking_file_pages(LocalFile())]
+            transport = LocalFile()
+            service = ParkingLotService(transport=transport, public_transport=transport)
+            pages = [page async for page in service.iter_file_pages()]
             lot = PublicParkingLot(**parking_row(pages[0].items[0], now))
             assert lot.raw_json == raw
             session.add_all([lot, TransportCollectionState(source=SOURCE, last_success_at=now, updated_at=now)])
