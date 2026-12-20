@@ -55,7 +55,9 @@ def test_mobility_export_boundary(test_settings):
 
     from app.main import create_app
 
-    settings = test_settings.model_copy(update={"transport_service_export_token": "x" * 40})
+    settings = test_settings.model_copy(
+        update={"transport_service_export_token": "x" * 40}
+    )
     with TestClient(create_app(settings), client=("127.0.0.1", 50000)) as client:
         path = "/v1/service/exports/mobility/shelters"
         headers = {"x-kor-travel-transport-service-token": "x" * 40}
@@ -65,19 +67,30 @@ def test_mobility_export_boundary(test_settings):
         async def run():
             async with client.app.state.session_factory.begin() as session:
                 await publish(
-                    session, "shelters", [dict(name="쉼터", direction=x) for x in ("상", "하")], now_utc()
+                    session,
+                    "shelters",
+                    [{"name": "쉼터", "direction": x} for x in ("상", "하")],
+                    now_utc(),
                 )
 
         asyncio.run(run())
         assert client.get(path + "?limit=1", headers=headers).json()["has_more"]
-        assert client.get(path + "?offset=1", headers=headers).json()["items"][0]["direction"] == "하"
+        assert (
+            client.get(path + "?offset=1", headers=headers).json()["items"][0][
+                "direction"
+            ]
+            == "하"
+        )
 
 
 async def test_linked_parking():
     def method(**row):
         return AsyncMock(
             return_value=SimpleNamespace(
-                total_pages=1, total_count=1, page_no=1, items=[SimpleNamespace(raw=row)]
+                total_pages=1,
+                total_count=1,
+                page_no=1,
+                items=[SimpleNamespace(raw=row)],
             )
         )
 
@@ -93,11 +106,16 @@ async def test_linked_parking():
 def test_ambiguous_and_missing_codes_never_join():
     rows = [{"code": "A"}, {"code": None}, {"code": "C"}]
     attach(rows, [*(row.copy() for row in rows), rows[0]], ["code"], "spec")
-    assert rows[0]["spec"] is None and rows[1]["spec"] is None and rows[2]["spec"] == {"code": "C"}
+    assert (
+        rows[0]["spec"] is None
+        and rows[1]["spec"] is None
+        and rows[2]["spec"] == {"code": "C"}
+    )
 
 
 @pytest.mark.parametrize(
-    "dataset", ["shelters", "parking", "ev", "parking-live", "ferry", "forecast", "specs"]
+    "dataset",
+    ["shelters", "parking", "ev", "parking-live", "ferry", "forecast", "specs"],
 )
 def test_live_collection_and_api(client, dataset):
     if os.getenv("TRANSPORT_MOBILITY_LIVE") != "1":
@@ -109,7 +127,7 @@ def test_live_collection_and_api(client, dataset):
     async def run():
         try:
             return await collect(client.app.state.session_factory, dataset, key)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 외부 오류에서 키와 응답 원문을 노출하지 않는다.
             pytest.fail(type(exc).__name__, pytrace=False)
 
     assert asyncio.run(run()) > 0
@@ -135,12 +153,19 @@ async def test_maritime_code_join_and_basic_forecast():
     api = SimpleNamespace(
         get_coastal_ferry_statuses=AsyncMock(return_value=[Sailing()]),
         get_coastal_ferry_routes=AsyncMock(return_value=[Sailing()]),
-        get_coastal_ferry_schedules=AsyncMock(return_value=[Sailing(vessel_code="other"), Sailing()]),
-        get_coastal_ferry_forecasts=AsyncMock(side_effect=[KricAuthError("denied"), [Sailing()]]),
+        get_coastal_ferry_schedules=AsyncMock(
+            return_value=[Sailing(vessel_code="other"), Sailing()]
+        ),
+        get_coastal_ferry_forecasts=AsyncMock(
+            side_effect=[KricAuthError("denied"), [Sailing()]]
+        ),
     )
     today = now_utc().date()
     (row,) = await maritime(api, "ferry", today, None)
-    assert row["schedule"]["vessel_code"] == "V" and row["route"]["licensed_route_code"] == "01"
+    assert (
+        row["schedule"]["vessel_code"] == "V"
+        and row["route"]["licensed_route_code"] == "01"
+    )
     assert "raw" not in str(row)
     assert len(await maritime(api, "forecast", today, None)) == 1
     assert not api.get_coastal_ferry_forecasts.call_args.kwargs["detailed"]
@@ -168,7 +193,10 @@ async def test_scoped_specs_preview_keeps_snapshot(client, monkeypatch):
     assert api.get_coastal_ferry_specs.call_args.kwargs["vessel_name"] == "A"
     async with factory() as session:
         stmt = select(MobilityRecord.payload).where(MobilityRecord.dataset == "specs")
-        assert list(await session.scalars(stmt.order_by(MobilityRecord.ordinal))) == original
+        assert (
+            list(await session.scalars(stmt.order_by(MobilityRecord.ordinal)))
+            == original
+        )
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -178,7 +206,10 @@ async def test_ev_status_order(client, monkeypatch, reverse, conflict, increment
     from app.models import MobilityRecord
 
     factory = client.app.state.session_factory
-    station = dict(provider_id="S", chargers=[dict(id="1", updated="20261220120000", status="2", kw=50)])
+    station = {
+        "provider_id": "S",
+        "chargers": [{"id": "1", "updated": "20261220120000", "status": "2", "kw": 50}],
+    }
     async with factory.begin() as session:
         await publish(session, "ev", [station], now_utc())
     rows = [("20261220121000", "3"), ("20261220120500", "2"), ("20261320121500", "2")]
@@ -187,12 +218,119 @@ async def test_ev_status_order(client, monkeypatch, reverse, conflict, increment
 
     async def fetch(*args):
         for stamp, status in reversed(rows) if reverse else rows:
-            yield dict(statId="S", chgerId="1", statUpdDt=stamp, stat=status, statNm="충전소")
+            yield {
+                "statId": "S",
+                "chgerId": "1",
+                "statUpdDt": stamp,
+                "stat": status,
+                "statNm": "충전소",
+            }
 
     monkeypatch.setattr("app.services.ev_collection.fetch", fetch)
     assert await collect(factory, "ev", "fixture", incremental=incremental) == 1
     async with factory() as session:
-        item = await session.scalar(select(MobilityRecord.payload).where(MobilityRecord.dataset == "ev"))
+        item = await session.scalar(
+            select(MobilityRecord.payload).where(MobilityRecord.dataset == "ev")
+        )
         assert item["available"] == 0
         assert item["chargers"][0]["updated"] == "20261220121000"
         assert item["chargers"][0]["status"] == (None if conflict else "3")
+
+
+async def test_short_forecast_page_preserves_entire_snapshot(client, monkeypatch):
+    from kric import KricServerError
+
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    original = [{"vessel_name": name} for name in ("A", "B")]
+    async with factory.begin() as session:
+        await publish(session, "forecast", original, now_utc())
+
+    async def partial_response(self, request, **kwargs):
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "header": {"resultCode": "SC000"},
+                "body": {
+                    "totalCount": 2,
+                    "dataList": [
+                        {"ilja": "20261221", "chtm": "0730", "ygcd": "001", "ygnm": "A"}
+                    ],
+                },
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", partial_response)
+    with pytest.raises(KricServerError):
+        await collect(factory, "forecast", "fixture")
+    async with factory() as session:
+        stmt = select(MobilityRecord.payload).where(
+            MobilityRecord.dataset == "forecast"
+        )
+        assert (
+            list(await session.scalars(stmt.order_by(MobilityRecord.ordinal)))
+            == original
+        )
+
+
+@pytest.mark.parametrize(
+    "first,second,size,expected",
+    [
+        (200, 0, 0, None),
+        (200, 101, 1, None),
+        (102, None, 1, None),
+        (101, None, 1, None),
+        (200, None, 100, None),
+        (101, 200, 100, None),
+        (102, "102", 2, 102),
+        (200, 200, 100, 200),
+        (100, None, None, 100),
+        (None, None, 1, 101),
+    ],
+)
+async def test_forecast_page_totals(client, monkeypatch, first, second, size, expected):
+    from kric import KricServerError
+
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    original = [{"vessel_name": name} for name in ("A", "B")]
+    async with factory.begin() as session:
+        await publish(session, "forecast", original, now_utc())
+
+    calls = []
+
+    async def response(self, request, **kwargs):
+        page = int(request.url.params["pageNo"])
+        calls.append(page)
+        total, count = [(first, 100), (second, size)][page - 1]
+        body = {}
+        if total is not None:
+            body["totalCount"] = total
+        if count:
+            body["dataList"] = [
+                {"ilja": "20261221", "chtm": "0730", "ygcd": "001", "ygnm": f"{page}-{i}"}
+                for i in range(count)
+            ]
+        return httpx.Response(
+            200,
+            request=request,
+            json={"header": {"resultCode": "SC000" if count else "SC001"}, "body": body},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", response)
+    if expected is None:
+        with pytest.raises(KricServerError):
+            await collect(factory, "forecast", "fixture")
+    else:
+        assert await collect(factory, "forecast", "fixture") == expected
+    assert calls == ([1] if first == 100 else [1, 2])
+    async with factory() as session:
+        stmt = select(MobilityRecord.payload).where(MobilityRecord.dataset == "forecast")
+        saved = list(await session.scalars(stmt.order_by(MobilityRecord.ordinal)))
+        if expected is None:
+            assert saved == original
+        else:
+            assert len(saved) == expected

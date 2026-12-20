@@ -8,6 +8,7 @@ from datetime import timedelta
 from typing import get_args
 
 from kric import KricAuthError
+from kric.maritime import KomsaPagination
 
 from app.core.config import get_settings
 from app.core.time_utils import SEOUL_TZ, now_utc
@@ -111,9 +112,10 @@ async def shelters(client):
 
 
 async def pages(method, **kwargs):
+    pagination = KomsaPagination()
     rows = []
     for n in range(1, 101):
-        page = await method(page_no=n, num_of_rows=100, **kwargs)
+        page = await method(page_no=n, num_of_rows=100, pagination=pagination, **kwargs)
         rows.extend(
             {
                 f.name: getattr(x, f.name)
@@ -123,7 +125,7 @@ async def pages(method, **kwargs):
             }
             for x in page
         )
-        if len(page) < 100:
+        if pagination.complete or len(page) < 100:
             return rows
     raise ValueError("항로 페이지 한도 초과")
 
