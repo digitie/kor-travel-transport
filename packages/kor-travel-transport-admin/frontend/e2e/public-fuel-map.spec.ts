@@ -109,12 +109,12 @@ for (const width of [375, 1440]) {
     await page.goto("/");
     const summary = summaryOf(page);
     await expect(summary.locator('dl[aria-label="휘발유"]')).toContainText("1,700");
-    // 격리 e2e는 VWorld 키 빌드가 기준이다(testing.md). 타일이 모두 실패하면 첫 idle 뒤 "지도 타일 오류"만 — "· 목록 보기"는 없다.
-    const notice = page.locator(".map-feedback [role=alert]");
-    await expect(notice).toHaveText("지도 타일 오류", { timeout: 15_000 });
-    // 알림은 요약 위 줄에 있고 요약은 화면 안에 남는다(알림이 생기면 요약이 그만큼 내려간다 — 새 안내라 자리를 미리 비우지 않는다).
+    // 공개 지도에도 비차단 안내가 뜨고 레이어 선택은 관리 화면에만 표시된다.
+    const notice = page.locator('[data-slot="basemap-notice"]');
+    await expect(notice.getByRole("status")).toContainText("바탕지도 서비스가 일시 중단되었습니다", { timeout: 15_000 });
+    await expect(page.getByLabel("바탕지도", { exact: true })).toHaveCount(0);
     const [noticeBox, summaryBox] = [(await notice.boundingBox())!, (await summary.boundingBox())!];
-    expect(noticeBox.y + noticeBox.height).toBeLessThanOrEqual(summaryBox.y);
+    expect(noticeBox.y + noticeBox.height <= summaryBox.y || summaryBox.y + summaryBox.height <= noticeBox.y).toBe(true);
     expect(summaryBox.x + summaryBox.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });

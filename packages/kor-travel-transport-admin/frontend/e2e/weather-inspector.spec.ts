@@ -204,7 +204,7 @@ for (const tiles of ["즉시 실패", "지연 실패", "지연 성공"]) test(`�
   expect(tileRequests).toBeGreaterThan(0);
   expect(decodeErrors).toEqual([]);
   // 타일 실패 안내는 지도 위 짧은 경고(공통 문구)다.
-  if (tiles !== "지연 성공") await expect(page.getByRole("alert").filter({ hasText: "지도 타일 오류 · 목록 보기" })).toBeVisible();
+  if (tiles !== "지연 성공") await expect(page.getByRole("status").filter({ hasText: "바탕지도 서비스가 일시 중단되었습니다" })).toBeVisible();
   const choices = page.getByRole("region", { name: "겹친 장소 선택" });
   await expect(choices).toBeVisible();
   await expect(choices.getByRole("button").first()).toBeFocused();

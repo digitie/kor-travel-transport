@@ -185,8 +185,8 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
     expect(["min_longitude", "min_latitude", "max_longitude", "max_latitude"].every((key) => mapRequest.searchParams.has(key))).toBe(true);
     await mapPage.waitForTimeout(2_000);
     // 배경지도 타일이 모두 실패하면(국외 러너 등) 지도 대신 목록 보기로 안내해야 한다(transport-map basemapNotices).
-    const tileError = mapPage.getByRole("alert").filter({ hasText: "지도 타일 오류" }).first();
-    if (await tileError.isVisible()) await expect(tileError).toContainText("지도 타일 오류 · 목록 보기");
+    const tileError = mapPage.getByRole("status").filter({ hasText: "바탕지도 서비스가 일시 중단되었습니다" }).first();
+    if (await tileError.isVisible()) await expect(tileError).toContainText("지도 위 정보는 계속 볼 수 있습니다");
     await expect.poll(() => timetableRequests).toEqual([]);
     await mapPage.getByRole("tab", { name: "목록", exact: true }).click();
     // 장소 행만 센다(목록 영역의 재조회·안내 버튼 제외). 상세 제목은 선택한 장소 이름이다.
