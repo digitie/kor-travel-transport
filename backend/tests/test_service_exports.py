@@ -69,6 +69,7 @@ async def _set_state(session, source: str, **values) -> None:
 
 
 @pytest.mark.parametrize("path", [
+    "/v1/service/exports/mobility/ev",
     "/v1/service/exports/fuel-stations",
     "/v1/service/exports/rest-areas",
     "/v1/service/exports/rest-area-fuel-prices",

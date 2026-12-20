@@ -41,6 +41,8 @@ def test_ev_budget_and_delta(client, monkeypatch):
             counter.calls = 900
         with pytest.raises(RuntimeError):
             await reserve(factory)
+        with pytest.raises(RuntimeError, match="예산 소진"):
+            await collect(factory, "ev", "fixture", incremental=True)
 
     asyncio.run(run())
     assert len(calls) == 2
