@@ -13,7 +13,7 @@
 | # | 항목 | 공공데이터 / 원천 | 현행 구현 상태 (`main` 기준) | `python-*-api` 매핑 | 핵심 설계 포인트 |
 |---|---|---|---|---|---|
 | 1 | 전기차 충전소 + `ev.digitie.mywire.org` | `15076352` (한국환경공단) | 미구현 (`fuel` 패턴 참조 가능) | 미존재 → **일단 내장** (추후 `python-keco-ev-api` 또는 `python-datagokr-api` 검토) | **일 트래픽 최대 1,000건** 제약 대응(증분 상태 폴링·정적/동적 분리), `fuel` 아키텍처 복제 |
-| 2 | 전국 졸음쉼터 추가 & `map`/`pinvi` export | `ex.co.kr` (한국도로공사) | 휴게소(`rest_area_references`, `0011`/`0051`/`0068`) **기구축** | `python-krex-api` 확장 대상 | 휴게소 export에 `facility_type` (`rest_area` / `drowsy_shelter`) 구분 추가, `map`/`pinvi` 마커 분기 |
+| 2 | 전국 졸음쉼터 추가 & `map`/`pinvi` export | `ex.co.kr` (한국도로공사) | 휴게소(`rest_area_references`, `0011`/`0051`/`0068`) **기구축** | `python-krex-api` 확장 대상 | 휴게소 export에 `facility_type` (`service_area`=휴게소 / `rest_area`=졸음쉼터) 구분 추가, `map`/`pinvi` 마커 분기 |
 | 3 | 주차장 정보 강화 | `15134478`(시설정보) + `15099883`(실시간 주차정보) | 공영주차장(`public_parking_lots`, `0041`)·공항 실시간(`parking_current`, `0033`) **기구축** | `python-datagokr-api` 확장 대상 | `public_parking_lots` 다중 `source` 병합·매칭 키 설계, 실시간 가용면수 확장 |
 | 4 | 배 노선 기능 강화 | KOMSA `15142301`/`15142302`/`15142304` + `komsa.or.kr/kor/sub07_0207.do` | 항구·시간표·참조 export(`0009`/`0013`/`0035`, `ferry_reference_routes.py`) **기구축** | `python-kric-api` (`DataGoKrMaritimeClient`) 확장 또는 별도 KOMSA 모듈 검토 | 실시간 운항상태·통제사유 + **내일의 운항예보(`15131259`/`15144520`)·여객선 제원(`15142290`)** 보강 |
 
@@ -49,9 +49,9 @@
 ### TODO 및 설계 시 참고·보강 사항
 - [ ] **`python-krex-api` 확장 조사**: 한국도로공사 오픈API(`data.ex.co.kr`)의 졸음쉼터 목록/위치/편의시설(화장실·주차면수·파고라 등) 엔드포인트를 `python-krex-api`에 추가(없으면 1차로 `transport` 내장 후 이관).
 - [ ] **통합 모델 및 Export 계약**:
-  - 별도 export 엔드포인트를 늘리지 않고 기존 **휴게소 export**로 함께 내보내되, **`facility_type` (또는 `rest_area_type`: `'rest_area' | 'drowsy_shelter'`)** 필드로 명확히 구분한다.
-  - 졸음쉼터에는 주유소·식당·추천메뉴 등이 없으므로 해당 필드는 `null`/`false`로 일관 정규화한다.
-  - 기존 소비자(`map`, `pinvi`) 하위 호환을 위해 `facility_type` 누락 시 기본값 `'rest_area'` 계약을 유지한다.
+  - 별도 export 엔드포인트를 늘리지 않고 기존 **휴게소 export**로 함께 내보내되, **`facility_type` (`'service_area'` = 휴게소 / `'rest_area'` = 졸음쉼터)** 필드로 명확히 구분한다.
+  - 졸음쉼터(`rest_area`)에는 주유소·식당·추천메뉴 등이 없으므로 해당 필드는 `null`/`false`로 일관 정규화한다.
+  - 기존 소비자(`map`, `pinvi`) 하위 호환을 위해 `facility_type` 누락 시 기본값 `'service_area'`(기존 휴게소) 계약을 유지한다. *(주의: 기존 코드/레이어명 중 휴게소를 `rest_area`로 부르는 곳이 있으므로 신규 구분 필드 명칭·값 마이그레이션 시 혼동 방지를 명확히 문서화한다.)*
 - [ ] **`map` / `pinvi` 연동 요구사항 (후속 협업 항목)**:
   - 휴게소 보기 화면/레이어에서 휴게소와 졸음쉼터를 **모두 표시**하되, `facility_type`에 따라 **서로 다른 마커/아이콘**으로 시각적으로 구분한다.
   - 필터(전체 / 휴게소만 / 졸음쉼터만) 추가 여부도 UI 설계 시 함께 검토한다.
