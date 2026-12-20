@@ -47,6 +47,9 @@ tests:
       - eval_time: 29m
         alertname: KorTravelTransportFuelStateUnknown
         exp_alerts: []
+      - eval_time: 29m
+        alertname: KorTravelTransportSecretStateUnknown
+        exp_alerts: []
       - eval_time: 30m
         alertname: KorTravelTransportFuelStateUnknown
         exp_alerts:
@@ -102,6 +105,15 @@ tests:
             exp_annotations:
               summary: Transport cannot read a stored provider key
               description: 'Stored provider keys are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Collection that needs the key fails until it is restored.'
+      - eval_time: 20m
+        alertname: KorTravelTransportSecretUnreadable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              code: SECRET_DECRYPT_FAILED
+            exp_annotations:
+              summary: Transport cannot read a stored provider key
+              description: 'Stored provider keys are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Collection that needs the key fails until it is restored.'
       - eval_time: 21m
         alertname: KorTravelTransportSecretUnreadable
         exp_alerts: []
@@ -132,6 +144,9 @@ tests:
       - eval_time: 5m
         alertname: KorTravelTransportFuelDataAging
         exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelTransportFuelDataAging
+        exp_alerts: []
       - eval_time: 20m
         alertname: KorTravelTransportFuelDataStale
         exp_alerts:
@@ -148,16 +163,16 @@ tests:
   - interval: 1m
     input_series:
       - series: transport_fuel_last_success_age_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
-        values: 30x10
+        values: 30x25
       - series: transport_fuel_critical_threshold_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
-        values: 30x10
+        values: 30x25
       - series: transport_fuel_warning_threshold_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
-        values: 20x10
+        values: 20x25
       - series: transport_fuel_last_attempt_failed{job="kor-travel-transport-backend",source="opinet_browser"}
-        values: 1x10
+        values: 1x5 0x20
     alert_rule_test:
-      - eval_time: 6m
-        alertname: KorTravelTransportFuelDataStale
+      - eval_time: 4m
+        alertname: KorTravelTransportFuelDataAging
         exp_alerts: []
       - eval_time: 5m
         alertname: KorTravelTransportFuelDataAging
@@ -168,6 +183,21 @@ tests:
             exp_annotations:
               summary: Transport fuel collection is failing and the data is ageing
               description: opinet_browser has had no successful collection for over two schedule cycles and its latest attempt failed.
+      - eval_time: 6m
+        alertname: KorTravelTransportFuelDataStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KorTravelTransportFuelDataAging
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: opinet_browser
+            exp_annotations:
+              summary: Transport fuel collection is failing and the data is ageing
+              description: opinet_browser has had no successful collection for over two schedule cycles and its latest attempt failed.
+      - eval_time: 21m
+        alertname: KorTravelTransportFuelDataAging
+        exp_alerts: []
 
   - interval: 1m
     input_series:
@@ -192,14 +222,6 @@ tests:
       - eval_time: 10m
         alertname: KorTravelTransportApi5xxRatio
         exp_alerts: []
-      - eval_time: 16m
-        alertname: KorTravelTransportApi5xxRatio
-        exp_alerts:
-          - exp_labels:
-              severity: critical
-            exp_annotations:
-              summary: Transport backend is returning many server errors
-              description: More than 5% of non-health requests ended 5xx over 5 minutes, with at least 5 errors in 10 minutes.
       - eval_time: 10m
         alertname: KorTravelTransportApi5xxPresent
         exp_alerts: []
@@ -211,6 +233,14 @@ tests:
             exp_annotations:
               summary: Transport backend has been returning server errors
               description: 5xx responses have been observed for at least 10 minutes.
+      - eval_time: 16m
+        alertname: KorTravelTransportApi5xxRatio
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Transport backend is returning many server errors
+              description: More than 5% of non-health requests ended 5xx over 5 minutes, with at least 5 errors in 10 minutes.
 
   - interval: 1m
     input_series:
