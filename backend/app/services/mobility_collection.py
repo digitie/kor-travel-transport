@@ -111,11 +111,17 @@ async def shelters(client):
     return result
 
 
-async def pages(method, **kwargs):
+async def pages(method, *, allow_initial_denial=False, **kwargs):
     pagination = KomsaPagination()
     rows = []
     for n in range(1, 101):
-        page = await method(page_no=n, num_of_rows=100, pagination=pagination, **kwargs)
+        try:
+            page = await method(page_no=n, num_of_rows=100, pagination=pagination, **kwargs)
+        except KricAuthError:
+            # 한쪽만 승인된 경우 첫 페이지 거절만 대체한다. 중간에 끊긴 자료로는 교체하지 않는다.
+            if n == 1 and allow_initial_denial:
+                return []
+            raise
         rows.extend(
             {
                 f.name: getattr(x, f.name)
@@ -134,12 +140,10 @@ async def forecasts(client, target):
     # 두 서비스가 같은 운항 건을 제공한다. 상세를 먼저 넣고 기본에만 있는 운항을 보충한다.
     rows = {}
     for detailed in (True, False):
-        try:
-            batch = await pages(client.get_coastal_ferry_forecasts, forecast_date=target, detailed=detailed)
-        except KricAuthError:
-            if detailed or rows:  # 한쪽만 승인된 기존 환경
-                continue
-            raise
+        batch = await pages(
+            client.get_coastal_ferry_forecasts, forecast_date=target, detailed=detailed,
+            allow_initial_denial=detailed or bool(rows),
+        )
         for row in batch:
             if row["forecast_date"] != target.strftime("%Y%m%d"):
                 raise ValueError("예보 대상일 불일치")

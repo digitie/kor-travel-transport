@@ -433,3 +433,67 @@ async def test_three_parking_feeds_and_full_ship_specs_via_sdk(monkeypatch):
     spec, = saved["specs"]
     assert spec["passenger_capacity"] == "200"
     assert "excluded" not in str(saved)
+
+
+async def test_daily_forecast_two_seven_page_feeds_make_one_snapshot(monkeypatch):
+    """실측과 같은 페이지 수와 건수만 사용한다. 공급자 원문은 시험에 넣지 않는다."""
+    from kric import DataGoKrMaritimeClient
+
+    calls = {True: [], False: []}
+
+    async def respond(self, request, **kwargs):
+        detailed = "forecastnew" in request.url.path
+        page = int(request.url.params["pageNo"])
+        calls[detailed].append(page)
+        start = (page - 1) * 100
+        rows = [
+            dict(ilja="20261221", chtm="0710", ygcd=str(i), ygnm="시험", hrgb="1" if detailed else None)
+            for i in range(start, min(start + 100, 687))
+        ]
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"},
+            "body": {"totalCount": 687, "pageNo": page, "dataList": rows},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    async with DataGoKrMaritimeClient("fixture") as client:
+        rows = await maritime(client, "forecast", datetime(2026, 12, 21).date(), None, forecast_today=True)
+    assert calls[True] == calls[False] == list(range(1, 8))
+    assert len(rows) == len({row["vessel_code"] for row in rows}) == 687
+    assert all(row["route_category_code"] == "1" for row in rows)
+
+
+@pytest.mark.parametrize("denied_detail", [True, False])
+async def test_late_forecast_denial_preserves_previous_snapshot(client, monkeypatch, denied_detail):
+    from kric import KricAuthError
+
+    from app.models import MobilityRecord
+
+    factory = client.app.state.session_factory
+    original = [{"vessel_name": "기존"}]
+    async with factory.begin() as session:
+        await publish(session, "forecast", original, now_utc() - timedelta(days=1))
+    calls = []
+
+    async def respond(self, request, **kwargs):
+        detailed = "forecastnew" in request.url.path
+        page = int(request.url.params["pageNo"])
+        calls.append((detailed, page))
+        if detailed == denied_detail and page == 2:
+            return httpx.Response(403, request=request)
+        total = 101 if detailed == denied_detail else 1
+        rows = [
+            dict(ilja=request.url.params["ilja"], chtm="0710", ygcd=str(i), ygnm="시험")
+            for i in range(min(total, 100))
+        ]
+        return httpx.Response(200, request=request, json={
+            "header": {"resultCode": "SC000"},
+            "body": {"totalCount": total, "pageNo": page, "dataList": rows},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    with pytest.raises(KricAuthError):
+        await collect(factory, "forecast", "fixture", forecast_today=True)
+    assert calls == ([(True, 1), (True, 2)] if denied_detail else [(True, 1), (False, 1), (False, 2)])
+    async with factory() as session:
+        assert list(await session.scalars(select(MobilityRecord.payload).where(MobilityRecord.dataset == "forecast"))) == original
