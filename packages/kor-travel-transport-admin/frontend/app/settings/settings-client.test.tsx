@@ -182,7 +182,7 @@ test("세션 폐기 후 늦은 기록 응답이 설정과 이전 쪽을 복구�
   expect(container.textContent).not.toContain("이전 기록 더 보기");
 });
 
-test("초점 복귀 후 응답 전에는 기록과 편집을 숨기고 조회 역할만 복원한다", async () => {
+test.each(["focus", "pageshow"])("%s 이후 응답 전에는 기록과 편집을 숨기고 조회 역할만 복원한다", async event => {
   let finish!: (response: Response) => void;
   const pending = new Promise<Response>(resolve => { finish = resolve; });
   let checking = false;
@@ -197,7 +197,9 @@ test("초점 복귀 후 응답 전에는 기록과 편집을 숨기고 조회 �
   await waitFor(() => expect(form()).not.toBeNull());
   await waitFor(() => expect(container.querySelector('[data-slot="auth-event-row"]')).not.toBeNull());
   checking = true;
-  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => {
+    window.dispatchEvent(event === "focus" ? new Event("focus") : new PageTransitionEvent("pageshow", { persisted: true }));
+  });
   expect(container.querySelector('[data-slot="auth-event-row"]')).toBeNull();
   expect(form()).toBeNull();
   await act(async () => finish(Response.json({ actor: "second", roles: [{ key: "viewer" }] })));
