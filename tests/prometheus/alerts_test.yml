@@ -1,0 +1,288 @@
+rule_files:
+  - /etc/prometheus/alerts.yml
+evaluation_interval: 1m
+tests:
+
+  - interval: 1m
+    input_series:
+      - series: up{job="kor-travel-transport-backend",host="odroid"}
+        values: '0x35'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelTransportScrapeDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelTransportScrapeDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: kor-travel-transport-backend
+              host: odroid
+            exp_annotations:
+              summary: Transport backend metrics scrape target is down
+              description: kor-travel-transport-backend on odroid has not been scraped for 5 minutes (backend down, LAN or firewall, or metrics token mismatch).
+      - eval_time: 31m
+        alertname: KorTravelTransportFuelStateUnknown
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: KorTravelTransportSecretStateUnknown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: up{job="kor-travel-transport-backend",host="odroid"}
+        values: '0x10'
+      - series: up{job="kor-travel-node-exporter",host="odroid"}
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KorTravelTransportScrapeDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: up{job="kor-travel-transport-backend",host="odroid"}
+        values: 1x31
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: KorTravelTransportFuelStateUnknown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: KorTravelTransportFuelStateUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: kor-travel-transport-backend
+            exp_annotations:
+              summary: Transport has not reported fuel freshness
+              description: The backend omits the fuel freshness gauges when its database read fails (see transport_metrics_errors_total{operation="fuel_freshness"}), which would silence KorTravelTransportFuelDataStale and KorTravelTransportFuelDataAging.
+      - eval_time: 30m
+        alertname: KorTravelTransportSecretStateUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: kor-travel-transport-backend
+            exp_annotations:
+              summary: Transport has not reported provider key status
+              description: The backend is reachable but key readability is unknown. Check the provider_keys operation in transport_metrics_errors_total.
+
+  - interval: 1m
+    input_series:
+      - series: up{job="kor-travel-transport-backend",host="odroid"}
+        values: 1x31
+      - series: transport_fuel_state_pairs{job="kor-travel-transport-backend"}
+        values: '0x31'
+      - series: transport_secret_unreadable{job="kor-travel-transport-backend",code="SECRET_DECRYPT_FAILED"}
+        values: '0x31'
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: KorTravelTransportFuelStateUnknown
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: KorTravelTransportSecretStateUnknown
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: KorTravelTransportSecretUnreadable
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: transport_secret_unreadable{job="kor-travel-transport-backend",code="SECRET_DECRYPT_FAILED"}
+        values: 1x5 0x20
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelTransportSecretUnreadable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelTransportSecretUnreadable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              code: SECRET_DECRYPT_FAILED
+            exp_annotations:
+              summary: Transport cannot read a stored provider key
+              description: 'Stored provider keys are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Collection that needs the key fails until it is restored.'
+      - eval_time: 21m
+        alertname: KorTravelTransportSecretUnreadable
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: transport_fuel_last_success_age_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 50x5 40x20
+      - series: transport_fuel_critical_threshold_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 40x25
+      - series: transport_fuel_warning_threshold_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 20x25
+      - series: transport_fuel_last_attempt_failed{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelTransportFuelDataStale
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelTransportFuelDataStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              source: opinet_browser
+            exp_annotations:
+              summary: Transport fuel data is nearly stale
+              description: opinet_browser was last collected successfully 50s ago, past its critical threshold (80% of the export stale limit); exports return 503 at the limit. Check the Dagster fuel schedule and the provider.
+      - eval_time: 5m
+        alertname: KorTravelTransportFuelDataAging
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KorTravelTransportFuelDataStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              source: opinet_browser
+            exp_annotations:
+              summary: Transport fuel data is nearly stale
+              description: opinet_browser was last collected successfully 50s ago, past its critical threshold (80% of the export stale limit); exports return 503 at the limit. Check the Dagster fuel schedule and the provider.
+      - eval_time: 21m
+        alertname: KorTravelTransportFuelDataStale
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: transport_fuel_last_success_age_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 30x10
+      - series: transport_fuel_critical_threshold_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 30x10
+      - series: transport_fuel_warning_threshold_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 20x10
+      - series: transport_fuel_last_attempt_failed{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 1x10
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KorTravelTransportFuelDataStale
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelTransportFuelDataAging
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: opinet_browser
+            exp_annotations:
+              summary: Transport fuel collection is failing and the data is ageing
+              description: opinet_browser has had no successful collection for over two schedule cycles and its latest attempt failed.
+
+  - interval: 1m
+    input_series:
+      - series: transport_fuel_last_success_age_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 20x10
+      - series: transport_fuel_warning_threshold_seconds{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 20x10
+      - series: transport_fuel_last_attempt_failed{job="kor-travel-transport-backend",source="opinet_browser"}
+        values: 1x10
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KorTravelTransportFuelDataAging
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="503"}
+        values: 0+1x20
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="200"}
+        values: 0+9x20
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KorTravelTransportApi5xxRatio
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: KorTravelTransportApi5xxRatio
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Transport backend is returning many server errors
+              description: More than 5% of non-health requests ended 5xx over 5 minutes, with at least 5 errors in 10 minutes.
+      - eval_time: 10m
+        alertname: KorTravelTransportApi5xxPresent
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: KorTravelTransportApi5xxPresent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Transport backend has been returning server errors
+              description: 5xx responses have been observed for at least 10 minutes.
+
+  - interval: 1m
+    input_series:
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="503"}
+        values: 0+1x20
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="200"}
+        values: 0+19x20
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxRatio
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxPresent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Transport backend has been returning server errors
+              description: 5xx responses have been observed for at least 10 minutes.
+
+  - interval: 1m
+    input_series:
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="503"}
+        values: 0+1x20
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="200"}
+        values: 0+2x20
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxRatio
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxPresent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Transport backend has been returning server errors
+              description: 5xx responses have been observed for at least 10 minutes.
+
+  - interval: 1m
+    input_series:
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="503"}
+        values: 0+0.35x20
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/api",status="200"}
+        values: 0+4x20
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxRatio
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxPresent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Transport backend has been returning server errors
+              description: 5xx responses have been observed for at least 10 minutes.
+
+  - interval: 1m
+    input_series:
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/health",status="503"}
+        values: 0+5x20
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/v1/ops/live",status="503"}
+        values: 0+5x20
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/v1/ops/metrics",status="503"}
+        values: 0+5x20
+      - series: transport_http_requests_total{job="other",route="/api",status="503"}
+        values: 0+5x20
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxRatio
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KorTravelTransportApi5xxPresent
+        exp_alerts: []
