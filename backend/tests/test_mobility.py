@@ -276,21 +276,22 @@ async def test_short_forecast_page_preserves_entire_snapshot(client, monkeypatch
 
 
 @pytest.mark.parametrize(
-    "first,second,size,expected",
+    "first,second,size,replay,expected",
     [
-        (200, 0, 0, None),
-        (200, 101, 1, None),
-        (102, None, 1, None),
-        (101, None, 1, None),
-        (200, None, 100, None),
-        (101, 200, 100, None),
-        (102, "102", 2, 102),
-        (200, 200, 100, 200),
-        (100, None, None, 100),
-        (None, None, 1, 101),
+        (200, 0, 0, False, None),
+        (200, 101, 1, False, None),
+        (102, None, 1, False, None),
+        (101, None, 1, False, None),
+        (200, None, 100, False, None),
+        (101, 200, 100, False, None),
+        (102, "102", 2, False, 102),
+        (200, 200, 100, False, 200),
+        (200, 200, 100, True, None),
+        (100, None, None, False, 100),
+        (None, None, 1, False, 101),
     ],
 )
-async def test_forecast_page_totals(client, monkeypatch, first, second, size, expected):
+async def test_forecast_page_totals(client, monkeypatch, first, second, size, replay, expected):
     from kric import KricServerError
 
     from app.models import MobilityRecord
@@ -306,12 +307,13 @@ async def test_forecast_page_totals(client, monkeypatch, first, second, size, ex
         page = int(request.url.params["pageNo"])
         calls.append(page)
         total, count = [(first, 100), (second, size)][page - 1]
-        body = {}
+        echoed_page = 1 if replay else page
+        body = {"pageNo": echoed_page}
         if total is not None:
             body["totalCount"] = total
         if count:
             body["dataList"] = [
-                {"ilja": "20261221", "chtm": "0730", "ygcd": "001", "ygnm": f"{page}-{i}"}
+                {"ilja": "20261221", "chtm": "0730", "ygcd": "001", "ygnm": f"{echoed_page}-{i}"}
                 for i in range(count)
             ]
         return httpx.Response(
