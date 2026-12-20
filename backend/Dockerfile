@@ -5,7 +5,12 @@
 FROM --platform=$BUILDPLATFORM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS fuel-mcp-ui
 WORKDIR /ui/packages/kor-travel-fuel-mcp-ui
 COPY packages/kor-travel-fuel-mcp-ui/package.json packages/kor-travel-fuel-mcp-ui/package-lock.json packages/kor-travel-fuel-mcp-ui/.npmrc ./
-COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.7.0.tgz packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.7.0.tgz packages/kor-travel-transport-admin/frontend/vendor/vworld-map-core-1.2.0.tgz packages/kor-travel-transport-admin/frontend/vendor/vworld-map-web-1.2.0.tgz /ui/packages/kor-travel-transport-admin/frontend/vendor/
+# 패키지별로 필요한 묶음만 복사하고 정확한 버전과 무결성은 npm ci에서 잠금 파일로 확인한다.
+COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-*.tgz \
+     packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-*.tgz \
+     packages/kor-travel-transport-admin/frontend/vendor/vworld-map-core-*.tgz \
+     packages/kor-travel-transport-admin/frontend/vendor/vworld-map-web-*.tgz \
+     /ui/packages/kor-travel-transport-admin/frontend/vendor/
 RUN --mount=type=cache,id=kor-travel-web-npm-v2,target=/root/.npm,sharing=locked \
     npm install --global npm@12.0.1 \
     && npm ci --engine-strict --prefer-offline --no-audit --no-fund

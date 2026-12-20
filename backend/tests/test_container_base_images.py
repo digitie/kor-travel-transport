@@ -6,6 +6,9 @@ backend runtime에는 컴파일러·헤더를 두지 않으며 uid·gid 10001로
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -76,6 +79,43 @@ def test_backend_is_builder_then_runtime_with_the_same_python_digest() -> None:
     assert froms[-1] == (PYTHON, "runtime")
     # JS 번들은 빌더 CPU에서 만든다(QEMU 회피, 권장안 §7.1).
     assert "FROM --platform=$BUILDPLATFORM " + NODE + " AS fuel-mcp-ui" in BACKEND.read_text(encoding="utf-8")
+
+
+def test_fuel_mcp_ui_copies_only_the_locked_vendor_archives_before_npm_ci() -> None:
+    ui = Path("packages/kor-travel-fuel-mcp-ui")
+    vendor = Path("packages/kor-travel-transport-admin/frontend/vendor")
+    manifest = json.loads((ROOT / ui / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((ROOT / ui / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    catalog = json.loads((ROOT / vendor.parent / "common-artifacts.json").read_text(encoding="utf-8"))["packages"]
+    local = {name: spec for name, spec in manifest["dependencies"].items() if spec.startswith("file:")}
+    assert set(local) == {"@kor-travel/tokens", "@kor-travel/ui", "vworld-map-core", "vworld-map-web"}
+    assert lock[""]["dependencies"] == manifest["dependencies"]
+
+    stage = _stages(BACKEND)["fuel-mcp-ui"].replace("\\\n", " ")
+    before, _, commands = stage.partition("\nRUN ")
+    assert "npm ci " in commands.splitlines()[0]
+    assert f"WORKDIR /ui/{ui}\n" in before
+    copies = [line.split()[1:] for line in before.splitlines() if line.startswith("COPY ")]
+    assert [f"{ui}/package.json", f"{ui}/package-lock.json", f"{ui}/.npmrc", "./"] in copies
+    sources = [src for *paths, dest in copies if dest == f"/ui/{vendor}/" for src in paths]
+    # 버전은 npm이 결정한다. 고정 파일명이나 무관한 묶음까지 복사하는 *.tgz는 허용하지 않는다.
+    prefixes = {name: name.lstrip("@").replace("/", "-") for name in local}
+    assert sorted(sources) == sorted(f"{vendor}/{prefix}-*.tgz" for prefix in prefixes.values())
+    copied = sorted(path.name for pattern in sources for path in ROOT.glob(pattern))
+    assert copied == sorted(catalog[name]["filename"] for name in local)
+
+    for name, spec in local.items():
+        entry = lock[f"node_modules/{name}"]
+        package = catalog[name]
+        archive = ROOT / vendor / package["filename"]
+        assert spec == entry["resolved"] == "file:" + os.path.relpath(archive, ROOT / ui)
+        assert entry["version"] == package["version"]
+        assert archive.name == f"{prefixes[name]}-{entry['version']}.tgz"
+        assert archive.is_file() and not archive.is_symlink()
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
+        assert entry["integrity"] == package["integrity"] == integrity
+    peers = lock["node_modules/@kor-travel/ui"]["peerDependencies"]
+    assert peers["@kor-travel/tokens"] == catalog["@kor-travel/tokens"]["version"]
 
 
 def test_compilers_headers_and_git_stay_in_the_builder() -> None:
