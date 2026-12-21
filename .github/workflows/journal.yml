@@ -19,23 +19,23 @@ permissions:
   contents: read
 
 # 문서 조각 도구와 common 모듈 사본 검사는 kor-travel-common 재사용 workflow가 정본이다.
-# common-ref는 common py 1.9.0·ui 1.7.0 릴리스 카탈로그 커밋(6bb9d094)이다(프런트 정책 핀과 같다).
+# common-ref는 Common 1.9.1·UI 1.7.2 카탈로그 커밋(3d279d71)이다(프런트 정책 핀과 같다).
 jobs:
   fragments:
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@d5177ffd8b973a365bdd0bd7e371e2df83b4c861
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@3d279d7144474cfc58d89bba5af19a1e1973743b
     with:
       name: journal
-      common-ref: d5177ffd8b973a365bdd0bd7e371e2df83b4c861
+      common-ref: 3d279d7144474cfc58d89bba5af19a1e1973743b
       config: docs/fragments.toml
   vendored:
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@d5177ffd8b973a365bdd0bd7e371e2df83b4c861
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@3d279d7144474cfc58d89bba5af19a1e1973743b
     with:
       name: common copies
-      common-ref: d5177ffd8b973a365bdd0bd7e371e2df83b4c861
+      common-ref: 3d279d7144474cfc58d89bba5af19a1e1973743b
       manifest: kor-travel-common.vendored.json
   task-ledger:
-    uses: digitie/kor-travel-common/.github/workflows/task-ledger-check.yml@d5177ffd8b973a365bdd0bd7e371e2df83b4c861
+    uses: digitie/kor-travel-common/.github/workflows/task-ledger-check.yml@3d279d7144474cfc58d89bba5af19a1e1973743b
     with:
       name: task ledger
-      common-ref: d5177ffd8b973a365bdd0bd7e371e2df83b4c861
+      common-ref: 3d279d7144474cfc58d89bba5af19a1e1973743b
       config: docs/task-ledger.toml
