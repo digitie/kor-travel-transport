@@ -34,7 +34,7 @@ jobs:
       common-ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
       manifest: kor-travel-common.vendored.json
   task-ledger:
-    uses: digitie/kor-travel-common/.github/workflows/task-ledger-check.yml@b9239dac55388d343a9cc60bafeac1540fd4e40b
+    uses: digitie/kor-travel-common/.github/workflows/task-ledger-check.yml@078f5837fdeadb7d8ce1b95394d03de5d3dedec4
     with:
       name: task ledger
       common-ref: b9239dac55388d343a9cc60bafeac1540fd4e40b
