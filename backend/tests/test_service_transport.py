@@ -25,7 +25,6 @@ from test_service_exports import (
 from app.core.time_utils import now_utc
 from app.main import _ev_log_target
 from app.services.transport_valkey import Store
-from app.transport_ids import feature_id
 from app.transport_index import Index
 from app.transport_records import coordinate
 
@@ -143,7 +142,7 @@ def test_rest_alias_and_fuel_state(export_client):
     data = export_client.get(path, headers=HEADERS).json()["data"]
     assert data["fuel_price_freshness"]["item_count"] == 1
     (item,) = data["items"]
-    alias = feature_id("place", item["category"], "transport_rest_areas", "행담도휴게소::::")
+    alias = "f_global_p_f5998b08d219fe47"
     assert item["feature_id"] != alias
     detail = export_client.get(path + "/" + alias, headers=HEADERS).json()["data"]
     assert detail["item"]["feature_id"] == alias and detail["food_freshness"] is None

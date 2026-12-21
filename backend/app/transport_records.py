@@ -8,18 +8,15 @@ from hashlib import sha256
 from zoneinfo import ZoneInfo
 
 from kortravelcommon.feature import GeoPoint
-from kortravelcommon.feature.category import PlaceCategoryCode, get_category
 from kortravelcommon.feature.dto.notice import normalize_notice_type
+from kortravelcommon.feature.markers import AIRPORT, FUEL_STATION, HIGHWAY_INCIDENT
 from sqlalchemy import select
 
 from app import service_exports as se
 from app.core.time_utils import serialize_utc
 from app.services.current_projection import fuel_rows
 from app.services.fuel_search import PRODUCT_NAMES
-from app.transport_ids import feature_id
 
-FUEL = get_category(PlaceCategoryCode.TRANSPORT_FUEL).code
-AIRPORT = get_category(PlaceCategoryCode.TRANSPORT_AIRPORT).code
 PRODUCTS = {
     "B027": "gasoline",
     "D047": "diesel",
@@ -48,10 +45,7 @@ def coordinate(row):
 def station(row):
     key = row.source_station_id.strip()
     return dict(
-        feature_id=feature_id("place", FUEL, "transport_fuel_stations", key),
-        category=FUEL,
-        marker_icon="fuel",
-        marker_color="P-08",
+        **FUEL_STATION.fields(key),
         name=clean(row.name) or row.name,
         natural_key=key,
         coord=coordinate(row),
@@ -119,10 +113,7 @@ async def hydrate(session, selected):
 def airport(row):
     code = row.code.strip().upper()
     return dict(
-        feature_id=feature_id("place", AIRPORT, "transport_airports", code),
-        category=AIRPORT,
-        marker_icon="airport",
-        marker_color="P-10",
+        **AIRPORT.fields(code),
         iata_code=code,
         icao_code=row.icao_code,
         coord=coordinate(row),
@@ -173,11 +164,8 @@ def incident(row):
         else ((row.point_name or "").strip() or (row.message or "").strip() or "고속도로 교통정보")[:80]
     )
     return dict(
-        feature_id=feature_id("notice", "99000000", "transport_highway_incidents", key),
+        **HIGHWAY_INCIDENT.fields(key),
         natural_key=key,
-        category="99000000",
-        marker_icon="roadblock",
-        marker_color="P-13",
         title=clean(title),
         notice_type=notice,
         occurred_at=occurrence(row),

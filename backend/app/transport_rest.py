@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from datetime import datetime
 
-from kortravelcommon.feature.category import PlaceCategoryCode
+from kortravelcommon.feature.markers import REST_AREA, REST_AREA_FUEL_PRICE
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,10 +28,8 @@ from app.services.rest_area_collection import (
     rest_area_identity,
 )
 from app.services.rest_area_menu_store import MenuCandidate, opposite_codes
-from app.transport_ids import feature_id
 from app.transport_records import clean, coordinate, phone
 
-_CATEGORY = PlaceCategoryCode.TRANSPORT_REST_AREA_HIGHWAY_EX.value
 _MIN_RATE = 0.5
 
 
@@ -174,9 +172,7 @@ def _price(row: ExportRestAreaFuelPrice):
     if not key:
         raise ValueError("휴게소 유가 코드 누락")
     return dto.RestAreaFuelPriceState(
-        feature_id=feature_id(
-            "price", _CATEGORY, "transport_rest_area_fuel_prices", key
-        ),
+        feature_id=REST_AREA_FUEL_PRICE.feature_id(key),
         service_area_code=key,
         service_area_name=clean(row.service_area_name) or row.service_area_name,
         std_rest_code=(row.service_area_code2 or "").strip() or None,
@@ -191,10 +187,6 @@ def _price(row: ExportRestAreaFuelPrice):
         lpg_price=row.lpg_price,
         observed_at=row.observed_at,
     )
-
-
-def _place_id(key):
-    return feature_id("place", _CATEGORY, "transport_rest_areas", key)
 
 
 def _identity(areas):
@@ -214,7 +206,7 @@ def _identity(areas):
         if counts[row.natural_key] == 1 and row.natural_key not in owners
     }
     aliases = {
-        _place_id(legacy[key]): _place_id(key)
+        REST_AREA.feature_id(legacy[key]): REST_AREA.feature_id(key)
         for key in kept
         if key != legacy[key] and owners[legacy[key]] == 1
     }
@@ -271,10 +263,7 @@ def _assemble(
     for key, row in kept.items():
         link = fuel_links[key]
         items[key] = dto.RestAreaOut(
-            feature_id=_place_id(key),
-            category=_CATEGORY,
-            marker_icon="fast-food",
-            marker_color="P-06",
+            **REST_AREA.fields(key),
             name=_display(row.name),
             natural_key=key,
             route_name=row.route_name,

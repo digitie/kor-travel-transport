@@ -189,9 +189,13 @@ class Snapshot:
             (item,) = await records.hydrate(self.session, [item])
         data = dict(item=item, freshness=self.freshness(k, index))
         if k == REST:
+            food = index.extra["food"].get(current)
+            if food is not None and current != key:
+                # 저장한 옛 ID와 메뉴 소속을 맞추되 정본과 짝 주유소의 데이터는 보존한다.
+                food = dict(food, feature_id=key)
             data.update(
                 fuel_price_freshness=self.freshness(PRICES, index),
-                food=index.extra["food"].get(current),
+                food=food,
                 food_freshness=self.freshness(FOOD, index),
             )
         elif k == FUEL and not history and self.times[FOOD] and self.times[REST]:

@@ -45,3 +45,10 @@
 - WSL ext4 기존 venv와 Common 후보, 합성 SQLite에서 초기 129건 중 128건 성공. 유일한 실패인 구 휴게소 키 시험 수정 후 backend에서 python -m pytest -q tests/test_service_transport.py tests/test_export_openapi.py tests/test_transport_ids.py tests/test_transport_production_ports.py::test_gateway_and_admin_capability_use_current_api_port 성공(9건, exit 0). 교통 경로의 원격 peer 거절 시험도 통과했다.
 - python -m pytest -q tests/test_gateway_guard_rails.py tests/test_service_exports.py::test_gateway_requires_consumer_allowlist_for_service_exports tests/test_transport_rest.py tests/test_transport_valkey.py 성공(78건, exit 0). python ../scripts/export_openapi.py --check 성공(exit 0).
 - 다음: Common 1.10.0 고정 뒤 CI PostgreSQL·nginx 실제 probe 및 보안·계약 독립 리뷰 필요. Docker·실서비스·운영 전환 NOT_RUN(권한 범위 밖).
+
+### 공용 마커 실연결과 옛 휴게소 추천 보존
+
+- Common 후보의 주유소·공항·돌발·휴게소 마커 필드를 사용한다. 유가는 기존 응답대로 ID만 공용 함수에서 얻는다. 임시 식별자 어댑터를 제거했다. 기존 Map에서 산출한 다섯 종류의 합성 ID와 대조했다.
+- 옛 휴게소 ID는 상세 응답의 메뉴 소속에도 적용한다. 정본과 짝 주유소의 데이터는 수정하지 않는다. 추천만 변경되어도 재생성된 색인 세대에 반영한다.
+- WSL ext4 기존 환경과 cf322에서 backend 기준 python -m pytest -q tests/test_transport_ids.py tests/test_transport_rest.py tests/test_service_transport.py tests/test_export_openapi.py 성공(18건, exit 0). 추천 단독 변경과 동일 이름 다중 후보 2건 재시험 성공(exit 0). python ../scripts/export_openapi.py --check 성공(exit 0). 응답 스키마 변경 없음.
+- 다음: Pinvi와 별칭 교차 검토. 실제 배포·정식 공용 핀 NOT_RUN(소유자 담당).

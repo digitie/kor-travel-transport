@@ -88,6 +88,7 @@ def test_rest_snapshot_real_projection(export_client):
     assert list(data["aliases"].values()) == [item["feature_id"]]
     (price,) = item["fuel_prices"]
     assert price["gasoline_price"] == 1700
+    assert price["kind"] == "price" and not {"marker_icon", "marker_color", "category"}.intersection(price)
     assert price["feature_id"] == make_feature_id(
         bjd_code=None,
         kind="price",
@@ -188,3 +189,45 @@ def test_merged_food_filters_duplicates_and_removed_recommendations():
     (state,) = _assemble([_area()], [], [area, extra], [], NOW)["food"].values()
     assert state["link_method"] == "name_merged"
     assert state["menu_count"] == 1 and state["recommended_menus"] == ["국밥"]
+
+
+async def test_saved_alias_keeps_recommendations_without_mutating_current_or_paired(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app import transport_state as state
+    from app.transport_index import Index
+    from kortravelcommon.feature.markers import REST_AREA
+
+    monkeypatch.setattr(state, "now_utc", lambda: NOW)
+
+    def make(recommend):
+        food = ExportRestAreaFood(
+            first_seen_at=NOW, last_seen_at=NOW, source="test", name="중앙휴게소",
+            std_rest_code="a", facility_class="rest_area",
+            menus=[ExportRestAreaFoodMenu(seq="1", name="국밥", price=8000)],
+            menu_recommendations=[{"name": "국밥", "matched": True}] if recommend else [],
+        )
+        data = _assemble([_area("가")], [], [food], [], NOW)
+        (place,) = data.pop("items")
+        assert REST_AREA.matches(place["natural_key"], place)
+        (menu,) = data["food"].values()
+        data["paired"]["station"] = {"rest_area": menu}
+        return Index(state.REST, 1, [place], data)
+
+    rest = make(True)
+    ((alias, current),) = rest.extra["aliases"].items()
+    fuel = Index(state.FUEL, 1, [{"feature_id": "station"}])
+    snap = state.Snapshot(None, None, dict.fromkeys(state.SOURCES, NOW), {})
+    snap.index = AsyncMock(side_effect=lambda k: fuel if k == state.FUEL else rest)
+    monkeypatch.setattr(state.records, "hydrate", AsyncMock(side_effect=lambda session, rows: rows))
+    old = await snap.detail(state.REST, alias)
+    assert old["food"]["feature_id"] == old["item"]["feature_id"] == alias
+    assert old["food"]["recommended_menus"] == ["국밥"]
+    assert old["food"]["menu_recommendations"] == [{"name": "국밥", "matched": True}]
+    canonical = await snap.detail(state.REST, current)
+    paired = await snap.detail(state.FUEL, "station")
+    assert paired["rest_area_food"]["rest_area"] == canonical["food"]
+    assert canonical["food"]["feature_id"] == current != alias
+    assert old["food_freshness"] == canonical["food_freshness"] == paired["food_freshness"]
+    assert make(True).generation == rest.generation
+    assert make(False).generation != rest.generation
