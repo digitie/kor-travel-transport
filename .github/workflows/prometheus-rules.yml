@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   rules:
-    uses: digitie/kor-travel-common/.github/workflows/prometheus-rules-check.yml@bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb
+    uses: digitie/kor-travel-common/.github/workflows/prometheus-rules-check.yml@3d279d7144474cfc58d89bba5af19a1e1973743b
     with:
       name: Transport alert rules
-      common-ref: bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb
+      common-ref: 3d279d7144474cfc58d89bba5af19a1e1973743b
       promtool-image: prom/prometheus:v2.53.1
