@@ -20,7 +20,7 @@ function validQuery(search: URLSearchParams, list: boolean) {
     || !/^\d+$/.test(offset) || Number(offset) > 10_000_000) return false;
   if (!bounds.some(key => search.has(key))) return true;
   const values = bounds.map(key => search.get(key) ?? "");
-  if (!values.every(value => /^-?\d+(?:\.\d+)?$/.test(value))) return false;
+  if (!values.every(value => /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value))) return false;
   const [west, south, east, north] = values.map(Number);
   return west >= -180 && west <= east && east <= 180 && south >= -90 && south <= north && north <= 90;
 }
@@ -47,7 +47,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      if (response.status === 503) {
+        const text = await readBoundedText(response, 64 * 1024);
+        if (text && text.trimStart().startsWith("{") && JSON.parse(text)?.code === "EXPORT_NO_HISTORY") {
+          return NextResponse.json({ code: "EXPORT_NO_HISTORY" }, { status: 503, headers });
+        }
+      } else await response.body?.cancel();
       const output = new Headers(headers);
       const retry = response.headers.get("retry-after");
       if (retry && /^\d+$/.test(retry)) output.set("retry-after", retry);

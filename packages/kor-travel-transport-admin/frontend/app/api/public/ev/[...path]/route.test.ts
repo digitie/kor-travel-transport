@@ -44,3 +44,19 @@ it("관리자·유가 모드, 잘못된 경로·쿼리와 백엔드 직접 연�
   expect((await call("stations")).status).toBe(502);
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("409·429·미게시 503을 구분하고 내부 오류의 본문을 숨긴다", async () => {
+  vi.stubEnv("TRANSPORT_UI_MODE", "ev");
+  vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12309");
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  for (const status of [409, 429, 503]) {
+    fetcher.mockResolvedValueOnce(Response.json({ detail: "숨김", code: "EXPORT_NO_HISTORY" },
+      { status, headers: { "retry-after": "60", "set-cookie": "private" } }));
+    const result = await call("stations", "?q=서울&min_longitude=124&max_longitude=132&min_latitude=32&max_latitude=40&limit=1000");
+    expect(result.status).toBe(status);
+    expect(result.headers.has("set-cookie")).toBe(false);
+    expect(await result.text()).toBe(status === 503 ? '{"code":"EXPORT_NO_HISTORY"}' : "");
+    if (status === 429) expect(result.headers.get("retry-after")).toBe("60");
+  }
+});

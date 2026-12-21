@@ -54,7 +54,7 @@ describe("공개 전기차 지도", () => {
       "/api/public/ev/stations/%2f", "/public/fuel", "/_next/image", "/_next/data/build/admin.json"]) {
       expect(proxy(request(path)).status).toBe(404);
     }
-    for (const path of ["/_next/static/chunks/map.js", "/maplibre/maplibre-gl-worker.mjs", "/api/public/ev/stations/A_01"]) {
+    for (const path of ["/public/ev", "/_next/static/chunks/map.js", "/maplibre/maplibre-gl-worker.mjs", "/api/public/ev/stations/A_01"]) {
       expect(proxy(request(path)).headers.get("x-middleware-next")).toBe("1");
     }
     for (const method of ["GET", "HEAD", "OPTIONS"]) expect(proxy(request("/api/public/ev/stations", method)).status).toBe(200);

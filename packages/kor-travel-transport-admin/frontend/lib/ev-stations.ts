@@ -6,7 +6,7 @@ const power = z.number().nonnegative().nullable();
 const charger = z.object({
   id: z.string().min(1), kind: optionalText, kw: power, status: optionalText, updated: optionalText,
 });
-const station = z.object({
+export const station = z.object({
   station_id: z.string().min(1), name: z.string(), address: optionalText,
   operator: optionalText, hours: optionalText,
   latitude: z.number().nullable(), longitude: z.number().nullable(),
@@ -14,7 +14,7 @@ const station = z.object({
   max_kw: power, chargers: z.array(charger).min(1),
 }).refine(item => item.total === item.chargers.length && item.available <= item.total
   && new Set(item.chargers.map(c => c.id)).size === item.total);
-const page = z.object({
+export const page = z.object({
   collected_at: z.iso.datetime({ offset: true }),
   generation: z.string().min(1), has_more: z.boolean(), items: z.array(station),
 }).refine(data => new Set(data.items.map(item => item.station_id)).size === data.items.length);
