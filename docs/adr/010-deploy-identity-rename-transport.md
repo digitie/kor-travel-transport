@@ -70,7 +70,7 @@ Compose project, 컨테이너, 앱 디렉터리, 빌드 이미지, 백업 cron�
    backup으로 옮긴다(소유자 결정). 그 전까지의 복원 지점은 cutover의 직접 `pg_dump -Fc`다.
 8. Dagster healthcheck·`init` 반영(#45)은 따로 돌리지 않고 이 cutover의 전체 release에 접는다.
 9. 비밀값은 돌리지 않고 legacy volume은 지우지 않는다(소유자 결정).
-10. n150 cutover는 [`scripts/rename-deploy-identity-server14.sh`](../../scripts/rename-deploy-identity-server14.sh)
+10. n150 cutover는 [`scripts/rename-deploy-identity-server14.sh`](https://github.com/digitie/kor-travel-transport/blob/b75fca1c743d0ff011e087b59ae0f8da341ea7bf/scripts/rename-deploy-identity-server14.sh)
     (`prepare` → `restore-point` → stage → `prebuild` → `window` → `admin` → Manager 설치 → `finish`,
     되돌리기는 `rollback`)로 한다. 절차·타이밍은 [deployment.md](../runbooks/deployment.md)
     "운영 식별자 개명 cutover"가 정본이다. Manager target 개명은 별도 Manager PR이 한다.

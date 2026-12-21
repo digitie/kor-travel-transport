@@ -124,7 +124,10 @@ def test_scrape_token_is_redacted():
 def test_scrape_fuel_and_secret_state(monkeypatch):
     from datetime import timedelta
 
-    from kortravelcommon.testing.prometheus import assert_counter_preinitialized, assert_rules_metrics_exposed
+    from kortravelcommon.testing.prometheus import (
+        assert_counter_preinitialized,
+        assert_rules_metrics_exposed,
+    )
 
     from app.core.time_utils import now_utc
     from app.dagster import recovery
@@ -251,3 +254,25 @@ def test_metrics_compose_only_backend_opt_in():
                 assert text.count(name) == 2
             else:
                 assert name not in text
+
+
+def test_scrape_needs_explicit_destination_host_even_with_bearer():
+    host = "192.0.2.42"
+    headers = {**BEARER, "Host": f"{host}:12302"}
+    opts = {"prometheus_metrics_enabled": True, "transport_metrics_token": SCRAPE_TOKEN}
+    denied = TestClient(application(**opts))
+    assert denied.get(PATH, headers=headers).status_code == 400
+    allowed = TestClient(application(trusted_hosts_csv=f"localhost,{host}", **opts))
+    assert allowed.get(PATH, headers=headers).status_code == 200
+    assert allowed.get(PATH, headers={"Host": host}).status_code == 404
+    assert allowed.get(PATH, headers={**BEARER, "Host": "other.invalid"}).status_code == 400
+
+
+def test_metric_route_is_escaped_once_for_counter_and_summary():
+    from app.core.http_metrics import HttpMetrics
+
+    metrics = HttpMetrics()
+    metrics._samples[("GET", '/quote"/slash\\line\nother', 200)] = (1, 0.25)
+    body = metrics.render()
+    assert body.count(r'route="/quote\"/slash\\line\nother"') == 3
+    assert "\nother" not in body

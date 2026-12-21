@@ -1,7 +1,7 @@
 "use client";
 
 import { useSettingsSession } from "@/components/settings-session";
-import { ApiCheckSection, SettingsBoundary } from "@kor-travel/ui/settings";
+import { ApiCheckSection, SettingsWorkspace, SettingsBoundary } from "@kor-travel/ui/settings";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -55,16 +55,21 @@ function ApiRequests({ access }: { access: ReturnType<typeof useSettingsSession>
 
   return <>
     {access.isAdmin ? (
-      <ApiCheckSection
-        sessionKey={access.sessionKey}
-        checks={[{ id: "database", label: "교통 데이터베이스" }]}
-        run={async (_id, signal) => {
-          if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
-          const response = await fetch("/api/admin/api-checks/database", { method: "POST", signal });
-          if (!response.ok) throw new Error("점검 실패");
-          return response.json();
-        }}
-      />
+      <SettingsWorkspace sections={{
+        checks: (
+          <ApiCheckSection
+            title="연결 검사"
+            sessionKey={access.sessionKey}
+            checks={[{ id: "database", label: "교통 데이터베이스" }]}
+            run={async (_id, signal) => {
+              if (!access.isCurrent()) throw new Error("세션이 만료되었습니다.");
+              const response = await fetch("/api/admin/api-checks/database", { method: "POST", signal });
+              if (!response.ok) throw new Error("점검 실패");
+              return response.json();
+            }}
+          />
+        ),
+      }} />
     ) : null}
     <div className="mb-4">
       <RequestExplorer onOpen={id => router.push(opsHref("request", id))} />

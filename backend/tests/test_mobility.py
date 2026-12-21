@@ -148,7 +148,7 @@ async def test_maritime_code_join_and_basic_forecast():
         licensed_route_code: str = "01"
         operating_route_code: str = "02"
         forecast_date: str = (today + timedelta(days=1)).strftime("%Y%m%d")
-        schedule_date: str = "20261220"
+        schedule_date: str = today.strftime("%Y%m%d")
         departure_time: str = "0940"
         vessel_code: str = "V"
         vessel_name: str = "바다"
@@ -156,7 +156,12 @@ async def test_maritime_code_join_and_basic_forecast():
 
     api = SimpleNamespace(
         get_coastal_ferry_statuses=AsyncMock(return_value=[Sailing()]),
-        get_coastal_ferry_routes=AsyncMock(return_value=[Sailing()]),
+        _komsa_payload=AsyncMock(return_value={
+            "body": {
+                "items": {"item": [{"lcns_seawy_cd": "01", "nvg_seawy_cd": "02", "nvg_seawy_nm": "항로"}]},
+                "totalCount": 1,
+            },
+        }),
         get_coastal_ferry_schedules=AsyncMock(
             return_value=[Sailing(vessel_code="other"), Sailing()]
         ),

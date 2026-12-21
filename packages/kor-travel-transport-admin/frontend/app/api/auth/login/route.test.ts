@@ -23,6 +23,21 @@ afterEach(() => {
 });
 
 describe("POST /api/auth/login", () => {
+  it("상한 초과도 잘못된 로그인으로 집계하고 제한에 도달하면 본문을 읽지 않는다", async () => {
+    vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", "true");
+    const fromClient = (body: object) => {
+      const attempt = request(body);
+      attempt.headers.set("x-forwarded-for", "192.0.2.1");
+      return attempt;
+    };
+    const credentials = { username: "admin", password: "correct" };
+    const invalid = fromClient({ ...credentials, padding: "x".repeat(1_048_576) });
+    expect((await POST(invalid)).status).toBe(401);
+    for (let i = 0; i < 4; i++) expect((await POST(fromClient({}))).status).toBe(401);
+    const blocked = fromClient(credentials);
+    expect((await POST(blocked)).status).toBe(429);
+    expect(blocked.bodyUsed).toBe(false);
+  });
   it("origin, credentials, local redirect, HttpOnly session을 함께 확인한다", async () => {
     const response = await POST(request({ username: "admin", password: "correct", next: "https://bad.example" }));
     expect(response.status).toBe(200); expect((await response.json()).next).toBe("/");

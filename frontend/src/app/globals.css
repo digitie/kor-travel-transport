@@ -1,6 +1,6 @@
 /* parking-radar 공개 앱 전역 스타일. 형태·글자 크기·shadcn 별칭은 transport 관리자
  * (packages/kor-travel-transport-admin/frontend/app/globals.css)와 같게 둔다. 색 값은 ./tokens.css만 가진다. */
-@import "pretendard/dist/web/variable/pretendardvariable.css";
+@import "@kor-travel/tokens/font.css";
 @import "tailwindcss";
 @import "@kor-travel/tokens/theme.css";
 @import "@kor-travel/tokens/radix.css";
@@ -12,7 +12,8 @@
 @source "../../node_modules/@kor-travel/ui/dist";
 
 /* dark: 클래스 토글 없음 — 이 앱은 prefers-color-scheme만 사용한다(next-themes 미도입).
- * Tailwind v4 기본값(media query 기반 dark:)을 그대로 둔다. */
+ * radix.css의 .dark 변형을 이 앱의 OS 테마 조건에 맞춘다. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
 
 :root {
   color-scheme: light;

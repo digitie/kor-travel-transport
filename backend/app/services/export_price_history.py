@@ -23,6 +23,7 @@ from sqlalchemy import Select, and_, or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.conditional import matches_export_etag
 from app.core.config import Settings
 from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import RETRY_AFTER_SECONDS, SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, ProblemCode
@@ -150,8 +151,7 @@ def _response(
         digest = hashlib.sha256(json.dumps(semantic, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         etag = f'W/"{digest}"'
     headers = {"ETag": etag, "Vary": "Accept-Encoding", "Cache-Control": "private, no-cache"}
-    candidates = request.headers.get("if-none-match", "").split(",")
-    if any(tag.strip() == "*" or tag.strip().removeprefix("W/") == etag[2:] for tag in candidates):
+    if matches_export_etag(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=headers)
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     if len(body) >= 512 and accepts_gzip(request.headers.get("accept-encoding", "")):

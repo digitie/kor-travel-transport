@@ -1,3 +1,4 @@
+import { readBoundedText } from "@kor-travel/ui/admin-request";
 import { isAllowedTransportPath } from "./transport";
 
 // 공개 API gateway의 proxy_read_timeout(30초)과 일치시킨다. 저장된 7일 이상
@@ -27,8 +28,7 @@ export async function fetchNoStore(target: URL, init: RequestInit = {}) {
 }
 
 export async function boundedText(request: Request, maxBytes = 1_048_576) {
-  const declared = Number(request.headers.get("content-length") ?? 0);
-  if (Number.isFinite(declared) && declared > maxBytes) return null;
-  const text = await request.text();
-  return new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
+  const text = await readBoundedText(request, maxBytes);
+  // 잘못된 UTF-8이 대체 문자로 늘어나는 경우에도 기존 전송 크기를 넘지 않는다.
+  return text !== null && new TextEncoder().encode(text).byteLength <= maxBytes ? text : null;
 }

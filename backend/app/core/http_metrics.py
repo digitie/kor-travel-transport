@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from threading import Lock
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from kortravelcommon.ops.resource_router import can_read_resources
-from kortravelcommon.prometheus_http import HttpObservation, instrument_http, metric_route
+from kortravelcommon.prometheus_http import (
+    HttpObservation,
+    escape_label_value,
+    instrument_http,
+    metric_route,
+)
 from kortravelcommon.secrets import SECRET_DECRYPT_FAILED, SECRET_KEY_MISSING
+from kortravelcommon.sync_freshness_metrics import collect_scrape_group
 from kortravelcommon.web.metrics_auth import bearer_metrics_dependency
 
 from app.core import admin_roles, ops_live
@@ -62,15 +69,21 @@ class HttpMetrics:
         self._samples: dict[tuple[str, str, int], tuple[int, float]] = {}
 
     async def collect(self, request: Request, settings: Settings) -> str:
+        async def read_group(operation: str) -> list[str]:
+            async with asyncio.timeout(_READ_TIMEOUT_SECONDS):
+                return await _READS[operation](request.app.state.session_factory, settings)
+
+        def count_error(operation: str) -> None:
+            with self._lock:
+                self._errors[operation] += 1
+
         lines = []
-        for operation, read in _READS.items():
-            try:
-                async with asyncio.timeout(_READ_TIMEOUT_SECONDS):
-                    lines.extend(await read(request.app.state.session_factory, settings))
-            except Exception:
-                # 실패한 묶음은 0이나 마지막 값으로 위장하지 않는다. 오류 문구도 노출하지 않는다.
-                with self._lock:
-                    self._errors[operation] += 1
+        for operation in _READS:
+            group = await collect_scrape_group(
+                partial(read_group, operation), on_error=partial(count_error, operation)
+            )
+            if group is not None:
+                lines.extend(group)
         lines.append("# TYPE transport_metrics_errors_total counter")
         with self._lock:
             for operation, count in self._errors.items():
@@ -96,7 +109,7 @@ class HttpMetrics:
         counts = [f"# TYPE {_REQUESTS} counter"]
         durations = [f"# TYPE {_DURATION} summary"]
         for (method, route, status), (count, seconds) in sorted(snapshot.items()):
-            route = route.replace("\\", "\\\\").replace('"', '\\"').replace("\n", r"\n")
+            route = escape_label_value(route)
             labels = f'{{method="{method}",route="{route}",status="{status}"}}'
             counts.append(f"{_REQUESTS}{labels} {count}")
             durations.append(f"{_DURATION}_count{labels} {count}")

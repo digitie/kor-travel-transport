@@ -19,7 +19,7 @@ vi.mock("vworld-map-web", async () => {
   const { default: Supercluster } = await import("supercluster");
   return {
     VWorldMapView: ({ children, onLoad, onMoveEnd, center, zoom, errorFallback, onBasemapStatus }: { onBasemapStatus: typeof basemapHealth.emit; children: React.ReactNode; onLoad: (map: unknown) => void; onMoveEnd: (event: unknown) => void; center: number[]; zoom: number; errorFallback?: (state: { code: string }) => React.ReactNode }) => {
-      const map = React.useMemo(() => ({ getBounds: () => ({ getWest: () => 124, getSouth: () => 32, getEast: () => 132, getNorth: () => 39 }), getZoom: () => mapState.zoom, getCenter: () => ({ lng: mapState.longitude, lat: mapState.latitude }) }), []);
+      const map = React.useMemo(() => ({ isMoving: () => false, getBounds: () => ({ getWest: () => 124, getSouth: () => 32, getEast: () => 132, getNorth: () => 39 }), getZoom: () => mapState.zoom, getCenter: () => ({ lng: mapState.longitude, lat: mapState.latitude }) }), []);
       basemapHealth.emit = onBasemapStatus;
       const unavailable = mapState.unavailable && errorFallback;
       React.useEffect(() => { if (!unavailable) onLoad(map); }, [map, onLoad, unavailable]);
@@ -482,10 +482,18 @@ test("도로 돌발은 건수로 묶고 화면의 소수점 줌에서 세 단계
     expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
     const target = JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!);
     expect(target.zoom).toBe(10.25);
+    [mapState.longitude, mapState.latitude] = target.center;
+    host.querySelector<HTMLElement>(".map-primary")!.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    expect(host.textContent).not.toContain("확대했습니다.");
     mapState.zoom = target.zoom;
     await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "지도 이동 모의")!.click());
     expect(bubble.isConnected).toBe(false);
     expect(host.querySelectorAll(".transport-map-marker.highway_incident")).toHaveLength(2);
+    const markers = host.querySelectorAll<HTMLElement>(".transport-map-marker.highway_incident");
+    markers[0].getBoundingClientRect = () => new DOMRect(5, 5, 20, 20);
+    markers[1].getBoundingClientRect = () => new DOMRect(105, 5, 20, 20);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 90)); });
+    expect(host.textContent).toContain("확대했습니다. 지점 1개가 보입니다.");
     expect(document.activeElement).toBe(host.querySelector("canvas.maplibregl-canvas"));
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -955,6 +963,36 @@ test("목록 보기가 없는 공개 유가 지도는 지도 키 없음 안내�
     await act(async () => admin.unmount());
   } finally {
     mapState.unavailable = false;
+    host.remove();
+  }
+});
+
+test("서버 묶음 확대는 직전 120곳을 읽지 않고 새 범위 조회를 기다린다", async () => {
+  Object.assign(mapState, { zoom: 7, useIndex: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let finish!: (response: Response) => void;
+  const result = new Promise<Response>(resolve => { finish = resolve; });
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    items: [], total: 120, clustered: true, clusters: [{ longitude: 127, latitude: 37, count: 120 }],
+  })).mockReturnValue(result);
+  try {
+    await act(async () => root.render(<TransportMap mode="transport" />));
+    host.querySelector<HTMLElement>(".map-primary")!.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    await act(async () => host.querySelector<HTMLButtonElement>(".map-cluster")!.click());
+    const target = JSON.parse(host.querySelector("[data-camera-request]")!.getAttribute("data-camera-request")!);
+    [mapState.longitude, mapState.latitude] = target.center;
+    mapState.zoom = target.zoom;
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "지도 이동 모의")!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("확대했습니다.");
+    await act(async () => finish(Response.json({ total: 0, items: [] })));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 90)); });
+    expect(host.textContent).toContain("확대했습니다. 보이는 지점과 묶음이 없습니다.");
+  } finally {
+    await act(async () => root.unmount());
     host.remove();
   }
 });

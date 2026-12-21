@@ -25,6 +25,7 @@ from dagster import (
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
+from kortravelcommon.dagster_deadline import remaining_run_seconds
 from kortravelcommon.dagster_schedules import schedule_factory
 from kortravelcommon.deadline import call_with_deadline
 from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor, reconciliation_sensor
@@ -448,7 +449,9 @@ def _run_deadline_seconds(max_runtime_seconds: int) -> float:
         if record is None or record.start_time is None:
             return fallback
         limit = int((record.dagster_run.tags or {}).get("dagster/max_runtime", max_runtime_seconds))
-        remaining = limit - (time.time() - record.start_time) - RUN_DEADLINE_MARGIN_SECONDS
+        remaining = remaining_run_seconds(
+            limit, elapsed_seconds=time.time() - record.start_time, reserve_seconds=RUN_DEADLINE_MARGIN_SECONDS,
+        )
         return max(float(MIN_RUN_DEADLINE_SECONDS), min(remaining, fallback))
     except Exception:  # noqa: BLE001 — 예산 계산의 실패가 수집을 막지 않는다.
         return fallback
@@ -2219,19 +2222,25 @@ def _hide_mobility_http_queries():
         logger.removeFilter(safe)
 
 
-async def _run_mobility(dataset: str, settings: Settings, key: str | None) -> int:
+async def _run_mobility(
+    dataset: str, settings: Settings, key: str | None, *, maritime_log=None, parking_log=None,
+) -> int:
     # collect가 자체 트랜잭션으로 EV 호출 예산과 전체 교체를 각각 커밋한다.
     ensure_collection_owner_active()
-    engine, factory = create_engine_and_session_factory(settings.database_url, collector=True)
-    try:
-        if OWNER.get() is not None:
-            factory = owned_session_factory(engine, OWNER.get())
-        async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
-            return await mobility_collection.collect(
-                factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active
-            )
-    finally:
-        await engine.dispose()
+    run_id, step_key, request_id = _ops_correlation()
+    async with ops_console.run_telemetry(settings, run_id=run_id, step_key=step_key, request_id=request_id):
+        engine, factory = create_engine_and_session_factory(settings.database_url, collector=True)
+        try:
+            if OWNER.get() is not None:
+                factory = owned_session_factory(engine, OWNER.get())
+            async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
+                return await mobility_collection.collect(
+                    factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active,
+                    **({"maritime_log": maritime_log} if dataset in ("ferry", "specs") else {}),
+                    **({"parking_log": parking_log} if dataset == "parking-live" else {}),
+                )
+        finally:
+            await engine.dispose()
 
 
 def _mobility_job(dataset: str):
@@ -2248,7 +2257,9 @@ def _mobility_job(dataset: str):
                 if not public and not (key or "").strip():
                     raise Failure(description="교통 자료 수집에 공공데이터 서비스 키가 필요합니다.", allow_retries=False)
                 with _hide_mobility_http_queries():
-                    count = asyncio.run(_run_mobility(dataset, settings, key))
+                    count = asyncio.run(_run_mobility(
+                        dataset, settings, key, maritime_log=context.log, parking_log=context.log,
+                    ))
             except (Failure, *_PASSTHROUGH_ERRORS):
                 raise
             except Exception as error:

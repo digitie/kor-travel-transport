@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from kortravelcommon.ops.models import OpsAllowedAction, Instant
+from kortravelcommon.ops.log_models import OpsTimelineHttp
+from kortravelcommon.ops.models import Instant, OpsAllowedAction, TimelineKind
 from pydantic import BaseModel, ConfigDict, Field
+
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -278,17 +280,14 @@ class ConsoleLogs(OpsLogs):
     first_cursor: str
 
 
-class TimelineHttp(_Model):
-    method: str
-    route: str
-    status: int
-    duration_ms: int
+class TimelineHttp(OpsTimelineHttp):
+    pass
 
 
 class OpsTimelineItem(_Model):
     at: Instant
     app: str
-    kind: Literal["request", "call", "log", "action", "run_event"]
+    kind: TimelineKind
     ref: str
     summary: str
     level: str | None = None

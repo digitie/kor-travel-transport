@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from kortravelcommon.dagster_deadline import RunMetadataState, probe_run
+from kortravelcommon.dagster_diagnostics import RecoveryObservation
 from kortravelcommon.stall import StallClock
 from sqlalchemy import event, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -675,11 +676,22 @@ async def reconcile_collection_runs(
         if position is not None:
             position.set(value)
 
-    recovered = 0
+    def deferred() -> int:
+        save(cursor)
+        scan = RecoveryObservation(
+            scan_started=scan_started, scan_complete=False, recovered_count=recovered,
+        )
+        logging.getLogger(__name__).info(
+            "수집 회수 예산 소진 checked=%d recovered=%d", checked, recovered,
+            extra={"recovery_scan": scan.scan_state},
+        )
+        return recovered
+
+    checked = recovered = 0
+    scan_started = False
     while True:
         if not _has_budget(remaining):
-            save(cursor)
-            return recovered
+            return deferred()
         async with session_factory() as session:
             rows = (
                 await session.execute(
@@ -698,14 +710,15 @@ async def reconcile_collection_runs(
                     .limit(page_size)
                 )
             ).all()
+        # 첫 행을 처리하기 전에 예산이 끝나도 페이지 조회는 수행했다.
+        scan_started = True
         if not rows:
             save(0)
             return recovered
         for row in rows:
             # 예산이 끊은 뒤 남은 thread는 metadata를 더 부르지 않는다(common 계약).
             if not _has_budget(remaining):
-                save(cursor)
-                return recovered
+                return deferred()
             probe = probe_run(
                 lambda owner=row.orchestrator_run_id: instance.get_run_by_id(owner),
                 timeout_seconds=METADATA_TIMEOUT_SECONDS,
@@ -742,6 +755,7 @@ async def reconcile_collection_runs(
                     )
                     await session.commit()
                     recovered += result.rowcount
+            checked += 1
             cursor = row.id
         save(cursor)
 

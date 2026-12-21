@@ -144,7 +144,7 @@ E2E_BASE_URL=https://pr.digitie.mywire.org npm run test:e2e
 이 절은 과거 SQLite 스택의 이력이다. 현재 Odroid 작업은 위 배포 절차를 따른다.
 옛 M6 배포 파일 6개는 은퇴했다. 현재 배포 entry는 scripts/deploy-prod.sh이며 서비스·볼륨·HAProxy는 변경하지 않았다.
 
-배포 기준 정보는 루트의 [.env.odroid](.env.odroid)에 저장한다.
+배포 기준 정보는 루트의 `.env.odroid`([배포 파일 안내](docs/runbooks/deployment.md#odroid-m1s-배포-파일))에 저장한다.
 
 - 대상 IP: `192.168.1.13`
 - 기존 13번 외부 주소: [https://pr2.digitie.mywire.org/](https://pr2.digitie.mywire.org/)

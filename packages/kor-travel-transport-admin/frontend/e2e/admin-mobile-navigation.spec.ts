@@ -1,5 +1,6 @@
 import {
   expectAdminDrawerClosed,
+  expectAdminDrawerLeft,
   expectAdminShellNavigation,
   expectAdminShellWidth,
 } from "@kor-travel/ui/ops-browser-test";
@@ -35,6 +36,7 @@ for (const width of [320, 375, 414, 768, 1023]) {
     await trigger.click();
     const drawer = page.getByRole("dialog");
     await expect(drawer).toBeVisible();
+    await expectAdminDrawerLeft(drawer);
     await expect(drawer.getByRole("link")).toHaveCount(24); // 브랜드 링크 + 메뉴 23개(시스템 > 설정 포함)
     await expect(drawer.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
     const menu = drawer.getByRole("navigation", { name: "주요 메뉴", exact: true });
@@ -112,4 +114,29 @@ test("화면 높이만 바뀌어도 문서 위치와 입력 초점을 유지한�
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   expect(await page.evaluate(() => window.scrollY)).toBe(before);
   await expect(control).toBeFocused();
+});
+
+test("역할 응답 오류 뒤 재시도하면 조회자 표시와 본문 초점을 복구한다", async ({ page, baseURL }) => {
+  const origin = requireLoopbackOrigin(baseURL);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  let role: "admin" | "viewer" | null = "admin";
+  await page.route(url => url.origin === origin && url.pathname === "/api/admin/me", route =>
+    route.fulfill({ json: { actor: "fixture", roles: role ? [{ key: role }] : null } }));
+  await isolatedPage(page, baseURL);
+  const identity = page.getByTestId("admin-identity");
+  await expect(identity).toContainText("관리자");
+
+  role = null;
+  await page.reload();
+  const notice = page.getByTestId("admin-roles-notice");
+  await expect(notice).toBeVisible();
+  await expect(identity).toContainText("권한 확인 불가");
+  await expect(identity).not.toContainText("관리자");
+
+  role = "viewer";
+  await notice.getByRole("button", { name: "다시 시도" }).press("Enter");
+  await expect(identity).toContainText("조회자");
+  await expect(identity).not.toContainText("관리자");
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator("main")).toBeFocused();
 });

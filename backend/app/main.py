@@ -41,6 +41,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, Response
 from kortravelcommon.health import ProbeFailure, bounded_probe
 from kortravelcommon.validation import safe_validation_errors
+from kortravelcommon.web.security_headers import apply_security_headers
 from pydantic_core import to_json
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import DateTime, Integer, and_, bindparam, case, exists, func, or_, select, text as sql_text, true, union_all
@@ -54,6 +55,7 @@ from krairport import get_airport_or_none
 
 from app.core import admin_roles, ops_console, ops_live, ops_rest
 from app.admin_settings_routes import build_admin_settings_router
+from app.core.conditional import matches_export_etag
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
@@ -837,13 +839,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
         response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        forwarded_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-        if forwarded_proto == "https":
-            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        apply_security_headers(
+            response,
+            path=request.url.path,
+            secure_transport=request.headers.get("x-forwarded-proto", request.url.scheme) == "https",
+            csp=None,
+            extra={"Permissions-Policy": "camera=(), microphone=(), geolocation=()"},
+        )
         return response
 
     if resolved_settings.prometheus_metrics_enabled:
@@ -1614,8 +1616,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             running[lane] -= 1
         etag = f'W/"{hashlib.sha256(body).hexdigest()[:32]}"'
         headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
-        candidates = request.headers.get("if-none-match", "").split(",")
-        if any(tag.strip() == "*" or tag.strip().removeprefix("W/") == etag[2:] for tag in candidates):
+        if matches_export_etag(request.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers=headers)
         return Response(body, media_type="application/json", headers=headers)
 

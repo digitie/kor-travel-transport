@@ -1,4 +1,5 @@
 import { adminPasswordRotation } from "@/lib/password-rotation";
+import { readBoundedJsonObject } from "@kor-travel/ui/admin-request";
 import { verifyAdminPassword } from "@kor-travel/ui/admin-password";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -41,7 +42,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ detail: "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요." }, { status: 429 });
   };
   if (loginRateLimited(key)) return tooManyAttempts(null);
-  const body = await request.json().catch(() => null) as { username?: unknown; password?: unknown; next?: unknown } | null;
+  // 본문 실패도 같은 검증·실패 횟수·감사 경로를 거친다.
+  const parsed = await readBoundedJsonObject(request, 1_048_576);
+  const body = parsed.ok ? parsed.value : null;
   const username = typeof body?.username === "string" ? body.username : ""; const password = typeof body?.password === "string" ? body.password : "";
   const valid = await verifyLoginAttempt(key, async () => {
     const validPassword = await passwordMatches(password);

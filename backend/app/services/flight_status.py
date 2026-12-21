@@ -14,6 +14,8 @@ import httpx
 from krairport import AsyncTokenBucket, Flight, KrairportClient
 from krairport.exceptions import KrairportError, KrairportRateLimitError
 
+from kortravelcommon.web.timing_context import credit_load, detached_context, record_load_wait
+
 from app.core.config import Settings
 from app.services import runtime_settings
 from app.core.time_utils import now_utc, serialize_utc, to_seoul
@@ -202,11 +204,24 @@ class FlightStatusService:
             return cached
         key = (airport_code, local_date.isoformat())
         task = self._inflight.get(key)
-        if task is None:
-            task = asyncio.get_running_loop().create_task(self._refresh(airport_code, local_date))
-            self._inflight[key] = task
-            task.add_done_callback(partial(self._finished, key))
-        return await asyncio.shield(task)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        if task is not None:
+            try:
+                return await asyncio.shield(task)
+            finally:
+                record_load_wait(loop.time() - started)
+
+        # 공유 조회는 첫 요청의 읽기 마감·관측 문맥을 상속하지 않는다.
+        context, load = detached_context()
+        task = loop.create_task(self._refresh(airport_code, local_date), context=context)
+        self._inflight[key] = task
+        task.add_done_callback(partial(self._finished, key), context=context)
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if load is not None:
+                credit_load(load, loop.time() - started)
 
     def _finished(self, key: tuple[str, str], task: asyncio.Task[dict[str, Any]]) -> None:
         if self._inflight.get(key) is task:

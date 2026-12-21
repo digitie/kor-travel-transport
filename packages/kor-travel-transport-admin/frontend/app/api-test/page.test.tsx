@@ -19,12 +19,12 @@ test("다른 탭에서 역할이 바뀌면 점검 결과를 지우고 조회 역
     return Response.json({ result: "이전 응답" });
   }));
   render(<ApiTestPage />);
-  await screen.findByText("연결 점검");
+  await screen.findByText("연결 검사");
   fireEvent.click(screen.getByText("GET /v1/transport/collector-status"));
   await screen.findByText(/이전 응답/);
   role = "viewer";
   await act(async () => { window.dispatchEvent(new Event("focus")); });
-  await waitFor(() => expect(screen.queryByText("연결 점검")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("연결 검사")).toBeNull());
   expect(screen.queryByText(/이전 응답/)).toBeNull();
   expect(screen.getByText("GET /v1/transport/collector-status")).toBeTruthy();
   await act(async () => { window.dispatchEvent(new Event("kor-travel-transport:admin-logout")); });
