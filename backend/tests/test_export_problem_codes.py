@@ -664,7 +664,7 @@ def test_handler_deadline_covers_t2_t3_t4_but_not_t1(export_client) -> None:
     from app.core.export_guard import EXPORT_HANDLER_DEADLINE_SECONDS, ExportDeadlineRoute
     from app.service_exports import build_service_export_router
     assert EXPORT_HANDLER_DEADLINE_SECONDS < 30  # Map read timeout
-    t1 = {"/fuel-stations", "/rest-areas", "/rest-area-fuel-prices", "/rest-area-food", "/highway-incidents/active",
+    t1 = {"/ev-stations", "/fuel-stations", "/rest-areas", "/rest-area-fuel-prices", "/rest-area-food", "/highway-incidents/active",
           "/airports", "/parking-lots"}
     routes = {}
 
@@ -1059,6 +1059,7 @@ def test_every_export_503_carries_a_code_at_runtime(export_client, refused_datab
         for path in routes:
             call(path)
     assert "EXPORT_NO_HISTORY" in seen["/v1/service/exports/mobility/{dataset}"]
+    assert "EXPORT_NO_HISTORY" in seen["/v1/service/exports/ev-stations"]
     # 2) T4 이력 없음 503은 meta(source_status=failed)를 유지하면서 code도 싣는다.
     _run(c, lambda s: _seed_fuel_station(s, seen_at=now_utc()))
     t4 = call("/v1/service/exports/fuel-stations/{station_key}/price-history")

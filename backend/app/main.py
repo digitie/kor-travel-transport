@@ -909,6 +909,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/features/places", "get", "504"):
                 "장소 지도 시한(기본 25초) 초과. 계산을 취소했다. 범위를 좁히거나 Retry-After 초 뒤 다시 조회한다.",
         }
+        for code in ("429", "504"):
+            retry_after_errors[("/v1/transport/ev/stations", "get", code)] = retry_after_errors[
+                ("/v1/transport/features/places", "get", code)
+            ]
         retry_after_header = {
             "description": "다시 조회하기 전에 기다릴 초",
             "schema": {"type": "integer", "minimum": 0},
@@ -938,10 +942,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/rail/departures", "get"): (404,),
             ("/v1/transport/admin/rail-station-mappings/automatic", "get"): (404, 409, 503),
             ("/v1/transport/admin/rail-station-mappings/automatic", "post"): (404, 409, 503),
-            # 내부 서비스 export는 토큰·접속 주소가 맞지 않으면 경로를 숨기고(404), 근거 수집이
-            # 이력 없음·실패·stale이면 503이다(ADR-013).
             ("/v1/transport/ev/stations", "get"): (409, 429, 503, 504),
             ("/v1/transport/ev/stations/{station_id}", "get"): (404, 409, 503),
+            # 내부 서비스 export는 토큰·접속 주소가 맞지 않으면 경로를 숨기고(404), 근거 수집이
+            # 이력 없음·실패·stale이면 503이다(ADR-013).
+            ("/v1/service/exports/ev-stations", "get"): (404, 409, 503),
             ("/v1/service/exports/fuel-stations", "get"): (404, 503),
             ("/v1/service/exports/rest-areas", "get"): (404, 503),
             ("/v1/service/exports/rest-area-fuel-prices", "get"): (404, 503),

@@ -2397,3 +2397,26 @@ class EvStationPage(EvGeneration):
 
 class EvStationDetail(EvGeneration):
     item: EvStation
+
+
+class EvExportCollection(BaseModel):
+    """Map이 읽는 참조 집합 상태. EV 원장에는 실패 시도 이력이 없다."""
+
+    source: Literal["keco_ev"] = "keco_ev"
+    last_success_at: datetime
+    failed: Literal[False] = False
+    stale: Literal[False] = False
+    full_collected_at: datetime
+
+
+class ExportEvStation(EvStation):
+    natural_key: str
+    source: Literal["keco_ev"] = "keco_ev"
+
+
+class EvStationExportPage(EvGeneration):
+    generated_at: datetime
+    collection: EvExportCollection
+    items: list[ExportEvStation]
+    next_cursor: str | None
+    has_more: bool

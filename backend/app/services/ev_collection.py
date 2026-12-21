@@ -37,6 +37,8 @@ async def fetch(factory, client, key, incremental):
     if incremental:
         params["period"] = 10
     count = 0
+    expected = None
+    seen = set()
     for page in range(1, 901):
         await reserve(factory)
         response = await client.get(
@@ -47,9 +49,18 @@ async def fetch(factory, client, key, incremental):
         if root.findtext(".//resultCode") != "00" or int(root.findtext(".//pageNo")) != page:
             raise ValueError("충전기 응답 오류")
         total = int(root.findtext(".//totalCount"))
+        if expected is not None and total != expected:
+            raise ValueError("충전기 응답 총건수 변경")
+        expected = total
         items = root.findall(".//item")
         for item in items:
-            yield {c.tag: (c.text or "").strip() for c in item}
+            row = {c.tag: (c.text or "").strip() for c in item}
+            if not incremental:
+                pair = row.get("statId"), row.get("chgerId")
+                if pair in seen:
+                    raise ValueError("전량 응답 충전기 중복")
+                seen.add(pair)
+            yield row
         count += len(items)
         if count == total:
             return
@@ -109,7 +120,10 @@ async def stations(factory, key, incremental, at):
         return await apply_delta(factory, indexed, at)
     for station in indexed.values():
         station["chargers"] = list(station["chargers"].values())
-    return [summary(s) for s in indexed.values()]
+    items = [summary(s) for s in indexed.values()]
+    if items:
+        items[0]["full_collected_at"] = at.isoformat()
+    return items
 
 
 async def apply_delta(factory, indexed, at):
