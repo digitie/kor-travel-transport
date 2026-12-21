@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { evServer } from "../playwright.shared";
 import { MAP_FALLBACK_IMAGE } from "../lib/map-fallback";
 
-test.skip(process.env.E2E_PUBLIC_EV !== "true", "공개 충전소 지도 격리 서버 전용");
+if (evServer) test.use({ baseURL: evServer.origin });
+test.skip(!evServer && process.env.E2E_PUBLIC_EV !== "true", "공개 충전소 지도 격리 서버 전용");
 
 const station = {
   station_id: "A01", provider_id: "A01", name: "시청 공영주차장", address: "서울 중구 시험로 1",
