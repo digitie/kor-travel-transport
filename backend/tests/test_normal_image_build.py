@@ -199,6 +199,28 @@ class FakeDocker:
         monkeypatch.setattr(builder, "run", run)
 
 
+@pytest.mark.skipif(not (ROOT / ".git").exists(), reason="Git checkout의 실제 배포 입력 검사")
+def test_backend_copy_inputs_from_committed_recipe(builder, tmp_path):
+    revision = builder.git(ROOT, "rev-parse", "HEAD")
+    snapshot = builder.materialize(ROOT, revision, tmp_path)
+    source = tmp_path / "source"
+    builder.verify_context(source, snapshot)
+    dockerfile = builder.contract.BUILD_RECIPES["backend"][0]
+    copied = builder.copy_inputs(source, dockerfile, snapshot)
+
+    ui = source / "packages/kor-travel-fuel-mcp-ui"
+    lock = json.loads((ui / "package-lock.json").read_text(encoding="utf-8"))
+    archives = {
+        (ui / spec.removeprefix("file:")).resolve().relative_to(source).as_posix()
+        for spec in lock["packages"][""]["dependencies"].values()
+        if spec.startswith("file:")
+    }
+    # runtime도 관리자 디렉터리 전체를 복사하므로 files에만 있으면 빌더 누락을 놓친다.
+    assert archives
+    assert archives == {path for path in copied["selectors"] if path.endswith(".tgz")}
+    assert archives <= copied["files"].keys()
+
+
 def test_clean_archive_excludes_ignored_untracked_and_covers_shared_admin(
     builder, source, tmp_path
 ):
