@@ -15,7 +15,7 @@ map "$ev_route:$args" $ev_query {
     default 0;
     ~^(health|list|detail):$ 1;
     "~^detail:generation=[0-9a-f]{64}$" 1;
-    "~^list:(?:(?:q=(?:[A-Za-z0-9._~*+-]|%(?!00)[0-9a-fA-F]{2})*|limit=(?:[1-9][0-9]{0,2}|1000)|offset=(?:0|[1-9][0-9]{0,6}|10000000)|generation=[0-9a-f]{64}|(?:min|max)_(?:latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){1,8}$" 1;
+    "~^list:(?:(?:q=(?:[A-Za-z0-9._~*+-]|%(?!00)[0-9a-fA-F]{2})*|limit=0*(?:[1-9][0-9]{0,2}|1000)|offset=0*(?:0|[1-9][0-9]{0,6}|10000000)|generation=[0-9a-f]{64}|(?:min|max)_(?:latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){1,8}$" 1;
 }
 map "$arg_min_longitude:$arg_min_latitude:$arg_max_longitude:$arg_max_latitude" $ev_bounds {
     default 0;

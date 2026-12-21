@@ -15,9 +15,9 @@ services:
     mem_limit: 64m
     memswap_limit: 65m
     environment:
-      TRANSPORT_EV_API_PORT: "${TRANSPORT_EV_API_PORT:-12309}"
+      TRANSPORT_EV_API_PORT: "12309"
     healthcheck:
-      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${TRANSPORT_EV_API_PORT:-12309}/health"]
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:12309/health"]
       interval: 45s
       timeout: 5s
       retries: 5
@@ -37,15 +37,15 @@ services:
     memswap_limit: 513m
     environment:
       TRANSPORT_UI_MODE: ev
-      BACKEND_INTERNAL_URL: "http://127.0.0.1:${TRANSPORT_EV_API_PORT:-12309}"
+      BACKEND_INTERNAL_URL: "http://127.0.0.1:12309"
       TRANSPORT_UI_PUBLIC_ORIGIN: "https://ev.digitie.mywire.org"
-      TRANSPORT_EV_WEB_PORT: "${TRANSPORT_EV_WEB_PORT:-12310}"
-    command: ["npm", "run", "start", "--", "--hostname", "0.0.0.0", "--port", "${TRANSPORT_EV_WEB_PORT:-12310}"]
+      TRANSPORT_EV_WEB_PORT: "12310"
+    command: ["npm", "run", "start", "--", "--hostname", "0.0.0.0", "--port", "12310"]
     depends_on:
       ev-api-gateway:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${TRANSPORT_EV_WEB_PORT:-12310}/"]
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:12310/"]
       interval: 45s
       timeout: 5s
       retries: 5
