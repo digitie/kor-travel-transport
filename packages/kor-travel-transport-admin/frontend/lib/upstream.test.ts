@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { transportTimeoutMs, transportUpstreamUrl } from "./upstream";
+import { boundedText, transportTimeoutMs, transportUpstreamUrl } from "./upstream";
 
 describe("transport upstream URL", () => {
   it("전체 역 안내 최초 저장만 60초를 허용한다",()=>{
@@ -23,4 +23,15 @@ describe("새 지역 유가와 공식 코드 역 조회의 운영 중계",()=>{
  it.each(["transport/rail/stations/0/timetable","transport/rail/stations/274/delete","transport/rail/stations/admin/timetable"])("%s는 허용하지 않는다",path=>{
   expect(transportUpstreamUrl(path.split("/"),new URLSearchParams())).toBeNull();
  });
+});
+
+it("길이 없는 본문은 UTF-8 바이트 한도에서 중단하고 디코딩 후 한도도 보존한다", async () => {
+  function input(body: BodyInit) {
+    return new Request("http://transport.test", { method: "POST", body });
+  }
+  expect(await boundedText(input("한"), 3)).toBe("한");
+  expect(await boundedText(input("한"), 2)).toBeNull();
+  expect(await boundedText(input(new Uint8Array([255])), 1)).toBeNull();
+  const request = input("한글");
+  expect(await boundedText(request, 3)).toBeNull();
 });

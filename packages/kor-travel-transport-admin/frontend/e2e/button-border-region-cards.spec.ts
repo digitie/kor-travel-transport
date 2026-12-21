@@ -1,3 +1,4 @@
+import { expectAdminShellHeader } from "@kor-travel/ui/ops-browser-test";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openIsolatedMenuPage, requireLoopbackOrigin } from "./mobile-navigation-fixture";
 
@@ -142,8 +143,7 @@ test.describe("스크립트 실행 전 첫 화면", () => {
         const header = page.locator('[data-slot="admin-shell-header"]');
         await expect(header.locator("h1")).toHaveText(`교통 - ${name}`);
         await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-        const box = (await header.boundingBox())!;
-        expect(box.height).toBeLessThanOrEqual(56);
+        await expectAdminShellHeader(header);
         await expect(header.locator('[data-slot="admin-shell-description"]')).toHaveCount(1);
         await expect(page.getByText(/kor-travel-transport/)).toHaveCount(0);
       }
