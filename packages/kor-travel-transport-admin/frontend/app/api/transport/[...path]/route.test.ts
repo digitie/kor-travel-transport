@@ -20,12 +20,13 @@ describe("GET /api/transport/[...path]", () => {
     const response = await GET(request, { params: Promise.resolve({ path: ["transport", "highways", "traffic"] }) });
     expect(response.status).toBe(429); expect(response.headers.get("retry-after")).toBe("30"); expect(String(fetchMock.mock.calls[0][0])).toContain("/v1/transport/highways/traffic?route_no=1&route_no=10");
   });
-  it("장소 지도 조회에만 쓰기 토큰이 아닌 파생 증명을 붙이고, 짧은 토큰이면 아무것도 보내지 않는다", async () => {
+  it("장소 지도와 충전소 조회에만 쓰기 토큰이 아닌 파생 증명을 붙이고, 짧은 토큰이면 아무것도 보내지 않는다", async () => {
     const token = "t".repeat(40);
     vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", token);
     const fetchMock = vi.fn().mockImplementation(async (target: string | URL) => new Response("{}", { status: 200, headers: { "content-type": "application/json", ...(String(target).includes("features/places") ? { "x-limit-applied": "1000" } : {}) } })); vi.stubGlobal("fetch", fetchMock);
     const places = await GET(await protectedRequest("transport/features/places?kinds=rail_station"), { params: Promise.resolve({ path: ["transport", "features", "places"] }) });
     const traffic = await GET(await protectedRequest("transport/highways/traffic"), { params: Promise.resolve({ path: ["transport", "highways", "traffic"] }) });
+    const ev = await GET(await protectedRequest("transport/ev/stations"), { params: Promise.resolve({ path: ["transport", "ev", "stations"] }) });
     // 적용 limit header는 있으면 그대로 넘기고, 없는 경로에는 빈 값도 만들지 않는다.
     expect(places.headers.get("x-limit-applied")).toBe("1000"); expect(traffic.headers.has("x-limit-applied")).toBe(false);
     const sent = fetchMock.mock.calls.map(call => new Headers((call[1] as RequestInit).headers));
@@ -33,6 +34,8 @@ describe("GET /api/transport/[...path]", () => {
     const { createHmac } = await import("node:crypto");
     expect(sent[0].get("x-transport-places-lane")).toBe(createHmac("sha256", token).update("places-admin-lane").digest("hex"));
     expect(sent[1].get("x-transport-places-lane")).toBeNull();
+    expect(sent[2].get("x-transport-places-lane")).toBe(sent[0].get("x-transport-places-lane"));
+    expect(ev.headers.has("x-transport-places-lane")).toBe(false);
     // 쓰기 토큰 자체는 어느 요청에도 실리지 않고, 응답에도 없다.
     for (const headers of sent) { expect(headers.get("x-transport-admin-token")).toBeNull(); expect([...headers.values()].join(" ")).not.toContain(token); }
     expect([...places.headers.values()].join(" ")).not.toContain(createHmac("sha256", token).update("places-admin-lane").digest("hex"));

@@ -18,9 +18,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   if (!(await hasAdminSession(request))) return NextResponse.json({ detail: "로그인이 필요합니다." }, { status: 401 });
   const { path } = await context.params; const target = transportUpstreamUrl(path, request.nextUrl.searchParams);
   if (!target) return NextResponse.json({ detail: "허용되지 않은 transport API 경로입니다." }, { status: 404 });
-  // 장소 지도는 backend 입장 제한이 관리 화면 몫(공개 요청과 따로 센다)으로 세도록 관리 줄 증명을 붙인다.
+  // 장소 지도와 충전소 목록은 backend 입장 제한이 관리 화면 몫(공개 요청과 따로 센다)으로 세도록 관리 줄 증명을 붙인다.
   // 쓰기 토큰(백업 복원까지 할 수 있다) 자체는 보내지 않고 그것에서 파생한 HMAC만 보낸다. 다른 읽기 경로에는 붙이지 않는다.
-  const laneProof = path.join("/") === "transport/features/places" ? placesAdminLaneProof() : null;
+  const laneProof = ["transport/features/places", "transport/ev/stations"].includes(path.join("/")) ? placesAdminLaneProof() : null;
   try {
     // 브라우저가 이전 지도 조회를 취소하면(request.signal) upstream 요청·본문 스트림도 함께 끊는다. 30초 상한은 그대로다.
     const response = await fetchNoStore(target, { headers: { accept: request.headers.get("accept") ?? "application/json", "x-request-id": request.headers.get("x-request-id") ?? "", ...(laneProof ? { "x-transport-places-lane": laneProof } : {}) }, signal: request.signal });
