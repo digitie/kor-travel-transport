@@ -323,6 +323,25 @@ class _RedactExceptionLogFilter(logging.Filter):
 _REDACTED_EXCEPTION_LOGGERS = (__name__, "uvicorn.error")
 
 
+def _redact_ev_access_target(record: logging.LogRecord) -> bool:
+    # Uvicorn의 h11·httptools는 접근 로그의 세 번째 인자로 경로와 질의를 함께 전달한다.
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5 or not isinstance(args[2], str):
+        return True
+    path = args[2].partition("?")[0]
+    stations = "/v1/transport/ev/stations"
+    if path.startswith(stations + "/"):
+        target = stations + "/{station_id}"
+    elif path.rstrip("/") in (
+        stations, "/v1/transport/mobility/ev", "/v1/service/exports/mobility/ev", "/v1/service/exports/ev-stations",
+    ):
+        target = path.rstrip("/")
+    else:
+        return True
+    record.args = (*args[:2], target, *args[3:])
+    return True
+
+
 def _install_exception_log_redaction(settings: Settings) -> None:
     secrets_to_hide = tuple(
         secret
@@ -462,6 +481,7 @@ def cached_transport_statistics(handler):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
+    logging.getLogger("uvicorn.access").addFilter(_redact_ev_access_target)
     _install_exception_log_redaction(resolved_settings)
     engine, session_factory = create_engine_and_session_factory(resolved_settings.database_url)
     fuel_mcp_http = fuel_mcp_gate = None
