@@ -2360,3 +2360,40 @@ class AdminIdentity(BaseModel):
 
     actor: str = Field(description="관리 BFF가 실은 세션 사용자(`x-transport-admin-actor`). 없으면 transport-admin.")
     roles: list[AdminRoleLabel]
+
+
+class EvCharger(BaseModel):
+    id: str
+    kind: str | None = Field(pattern=r"^[0-9]{1,3}$")
+    kw: FiniteFloat | None = Field(ge=0)
+    status: str | None = Field(pattern=r"^[0-9]{1,2}$")
+    updated: str | None = Field(description="원천 상태 갱신 시각(KST YYYYMMDDhhmmss)")
+
+
+class EvStation(BaseModel):
+    station_id: str = Field(description="환경공단 statId. 세대가 바뀌어도 같은 충전소의 식별자")
+    provider_id: str
+    name: str
+    address: str | None
+    operator: str | None
+    hours: str | None
+    latitude: FiniteFloat | None = Field(ge=32, le=40)
+    longitude: FiniteFloat | None = Field(ge=124, le=132)
+    available: int = Field(description="수집 당시 상태 코드 2인 충전기 수. 실시간 보장 없음")
+    total: int
+    max_kw: FiniteFloat | None
+    chargers: list[EvCharger]
+
+
+class EvGeneration(BaseModel):
+    collected_at: datetime
+    generation: str
+
+
+class EvStationPage(EvGeneration):
+    items: list[EvStation]
+    has_more: bool
+
+
+class EvStationDetail(EvGeneration):
+    item: EvStation

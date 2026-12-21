@@ -1,6 +1,5 @@
 """환경공단 충전기 원장과 최근 10분 상태 반영."""
 
-from datetime import datetime
 from xml.etree import ElementTree
 
 import httpx
@@ -11,6 +10,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from app.core.time_utils import SEOUL_TZ, now_utc
 from app.mobility import lock_generation
 from app.models import EvDailyBudget, MobilityRecord
+from app.services.ev_values import summary, valid_stamp
 from app.services.mobility_collection import coordinate, number
 
 
@@ -56,26 +56,6 @@ async def fetch(factory, client, key, incremental):
         if not items or count > total:
             break
     raise ValueError("충전기 응답 누락")
-
-
-def summary(station):
-    chargers = station["chargers"]
-    station.update(
-        total=len(chargers),
-        available=sum(c["status"] == "2" for c in chargers),
-        max_kw=max((c["kw"] for c in chargers if c["kw"] is not None), default=None),
-    )
-    return station
-
-
-def valid_stamp(value):
-    if value and len(value) == 14 and value.isascii() and value.isdigit():
-        try:
-            datetime.strptime(value, "%Y%m%d%H%M%S")
-            return value
-        except ValueError:
-            pass
-    return ""
 
 
 def merge_status(charger, stamp, status):

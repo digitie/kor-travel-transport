@@ -105,6 +105,7 @@ from app.models import (
     RailStationReference,
     RestAreaReference,
 )
+from app.ev_stations import ev_router
 from app.mobility import mobility_router
 from app.public_parking_routes import build_public_parking_router, current_parking_conditions
 from app.schemas import (
@@ -939,6 +940,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/admin/rail-station-mappings/automatic", "post"): (404, 409, 503),
             # 내부 서비스 export는 토큰·접속 주소가 맞지 않으면 경로를 숨기고(404), 근거 수집이
             # 이력 없음·실패·stale이면 503이다(ADR-013).
+            ("/v1/transport/ev/stations", "get"): (409, 429, 503, 504),
+            ("/v1/transport/ev/stations/{station_id}", "get"): (404, 409, 503),
             ("/v1/service/exports/fuel-stations", "get"): (404, 503),
             ("/v1/service/exports/rest-areas", "get"): (404, 503),
             ("/v1/service/exports/rest-area-fuel-prices", "get"): (404, 503),
@@ -4020,6 +4023,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved_settings, get_db, require_admin_token,
         lambda: refresh_provider_keys_safely(app, force=True),
     ), prefix="/v1")
+    app.include_router(ev_router(get_db), prefix="/v1/transport")
     app.include_router(mobility_router(get_db), prefix="/v1/transport")
     app.include_router(build_public_parking_router(get_db), prefix="/v1")
     app.include_router(build_general_rail_router(get_db), prefix="/v1")
