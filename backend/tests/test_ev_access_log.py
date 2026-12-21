@@ -56,3 +56,14 @@ def test_ev_access_log(protocol, status, path, expected, monkeypatch):
     if expected:
         assert not any(value in line for value in ("sentinel", "127.001234", "SAMPLE_01", "서울", "%EC", "?"))
     assert scope["path"] == path and scope["query_string"] == query
+
+
+def test_ev_problem_log_does_not_repeat_detail_id(client, caplog):
+    path = LIST + "/SAMPLE_01"
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        response = client.get(path)
+    assert response.status_code == 503
+    assert response.json()["instance"] == path
+    warnings = [r.getMessage() for r in caplog.records if "problem response" in r.getMessage()]
+    assert any("EXPORT_NO_HISTORY" in line and LIST + "/{station_id}" in line for line in warnings)
+    assert all("SAMPLE_01" not in line for line in warnings)
