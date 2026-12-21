@@ -1,13 +1,11 @@
 "use client";
 
-import { hasAdminRole } from "@kor-travel/ui/admin-identity";
 import { useSettingsSession } from "@/components/settings-session";
 import {
   AuthEventSection, SettingsBoundary, useSettingsQuery, SecretSettingsForm, AdminPasswordSection, SettingsWorkspace, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
 } from "@kor-travel/ui/settings";
 import { useState } from "react";
 
-import { type AdminIdentityState } from "@/components/admin-identity-query";
 import { Button } from "@/components/ui/button";
 
 /** `GET /v1/admin/settings`의 provider 키 한 줄(원문 없음). */
@@ -121,7 +119,8 @@ function AuthEventsSection({ sessionKey }: { sessionKey: string }) {
   });
   const older = useOlderEvents(first.data?.page);
   if (first.failed) {
-    return <FailureNotice message={failureMessage(first.error, "로그인 기록")} onRetry={first.retry} />;
+    return <SettingsBoundary sessionKey={sessionKey} state="error"
+      errorMessage={failureMessage(first.error, "로그인 기록")} onRetry={first.retry} />;
   }
   return (
     <AuthEventSection sessionKey={sessionKey} rowsSessionKey={first.data?.sessionKey ?? null}
@@ -132,47 +131,20 @@ function AuthEventsSection({ sessionKey }: { sessionKey: string }) {
   );
 }
 
-/** 제공기관 키 변경: 관리자만 편집한다. 권한 확인 중·실패는 따로 알린다(조회 역할에는 그리지 않는다). */
-function KeyEditor({ identity, isAdmin, fields, onSave }: {
-  identity: AdminIdentityState; isAdmin: boolean; fields: SecretFieldSpec[]; onSave: (changed: Record<string, string>) => Promise<void>;
-}) {
-  if (isAdmin) {
-    return (
-      <SecretSettingsForm title="제공기관 키 변경"
-        description="새 키를 입력한 칸만 바꿉니다. 비워 두면 기존 값을 유지하며, 저장한 값은 재시작 없이 30초 안에 수집기·API에 반영됩니다."
-        fields={fields} onSave={onSave} />
-    );
-  }
-  if (identity.query.failed) {
-    return (
-      <SettingsSection title="제공기관 키 변경">
-        <FailureNotice message={failureMessage(identity.query.error, "관리 권한")} onRetry={identity.query.retry} />
-      </SettingsSection>
-    );
-  }
-  if (!identity.query.loading) return null;
-  return (
-    <SettingsSection title="제공기관 키 변경">
-      <p role="status" className="m-0 text-sm text-muted-foreground">권한 확인 중</p>
-    </SettingsSection>
-  );
-}
-
-function toFields(keys: readonly ProviderKeySetting[]) {
-  const fields: SecretFieldSpec[] = keys.map(item => ({
+function toFields(keys: readonly ProviderKeySetting[], editable: boolean): SecretFieldSpec[] {
+  if (editable) return keys.map(item => ({
     key: item.key, label: item.label, description: sourceText(item), status: item.status,
   }));
   // 읽기 전용 목록은 설명을 그리지 않으므로 출처(env 이름·DB/env·마지막 변경)를 라벨 아래에 붙인다.
-  const statusFields: SecretFieldSpec[] = keys.map(item => ({
+  return keys.map(item => ({
     key: item.key, status: item.status,
     label: <>{item.label}<span className="block text-xs font-normal text-muted-foreground">{sourceText(item)}</span></>,
   }));
-  return { fields, statusFields };
 }
 
 /** 제공기관 키 상태(읽기 전용)와 변경(관리자). */
 function ProviderKeySections({ access }: { access: ReturnType<typeof useSettingsSession> }) {
-  const { identity, sessionKey } = access;
+  const { sessionKey, isAdmin } = access;
   const keysQuery = useSettingsQuery({
     sessionKey, queryKey: "admin-settings",
     read: signal => readJsonFrom<SettingsResponse>("/api/admin/settings", signal),
@@ -183,44 +155,35 @@ function ProviderKeySections({ access }: { access: ReturnType<typeof useSettings
   const current = (saved && saved.base === keysQuery.data ? saved.body : null) ?? keysQuery.data ?? null;
   const keys = current?.provider_keys ?? null;
   const writable = current?.writable ?? false;
-  // 응답 전(`pending`)에는 부르지 않는다 — 공용 판정은 false지만 파서 밖 객체라는 개발자 경고를 남긴다.
-  const isAdmin = identity.roles.status !== "pending" && hasAdminRole(identity.roles, "admin");
 
   async function save(changed: Record<string, string>) {
-    if (!access.isCurrent() || !isAdmin) throw new Error("세션이 만료되었습니다.");
+    if (!access.isCurrent() || !isAdmin || !writable) throw new Error("세션이 만료되었습니다.");
     const base = keysQuery.data;
     const response = await fetch("/api/admin/settings", {
       method: "PATCH", headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider_keys: changed }),
     });
-    setSaved({ base, body: await readJson<SettingsResponse>(response) });
+    const body = await readJson<SettingsResponse>(response);
+    if (access.isCurrent()) setSaved({ base, body });
   }
 
   if (!keys) {
     return (
-      <SettingsSection title="제공기관 키 상태">
-        {keysQuery.failed ? <FailureNotice message={failureMessage(keysQuery.error, "제공기관 키 상태")} onRetry={keysQuery.retry} />
-          : <p role="status" className="m-0 text-sm text-muted-foreground">불러오는 중</p>}
+      <SettingsSection title="제공기관 API 키">
+        <SettingsBoundary sessionKey={sessionKey} state={keysQuery.failed ? "error" : "loading"}
+          errorMessage={failureMessage(keysQuery.error, "제공기관 키 상태")} onRetry={keysQuery.retry} />
       </SettingsSection>
     );
   }
-  const { fields, statusFields } = toFields(keys);
-  // 저장이 꺼져 있으면(암호화 key 없음) 누구에게나 읽기 전용 상태와 안내만 보인다.
-  if (!writable) {
-    return (
-      <SecretSettingsForm title="제공기관 키 상태"
-        description="수집기와 API가 지금 쓰는 키의 설정 여부입니다."
-        fields={statusFields} canEdit={false} readOnlyNotice={WRITES_CLOSED_NOTICE} onSave={async () => undefined} />
-    );
-  }
-  const notice = isAdmin || identity.query.loading ? "상태만 표시합니다. 원문은 표시하지 않습니다." : "관리자만 변경할 수 있습니다.";
+  // 같은 목록을 두 번 그리지 않는다. 조회 역할에도 출처·마지막 변경 시각을 남긴다.
+  const editable = writable && isAdmin;
   return (
-    <>
-      <SecretSettingsForm title="제공기관 키 상태"
-        description="수집기와 API가 지금 쓰는 키의 설정 여부입니다. 관리 화면에서 저장한 값이 환경 변수보다 우선합니다."
-        fields={statusFields} canEdit={false} readOnlyNotice={notice} onSave={async () => undefined} />
-      <KeyEditor identity={identity} isAdmin={isAdmin} fields={fields} onSave={save} />
-    </>
+    <SecretSettingsForm title="제공기관 API 키"
+      description={editable
+        ? "입력한 키만 변경합니다. 저장한 값은 환경 변수보다 우선하며 30초 안에 수집기와 API에 반영됩니다."
+        : "수집기와 API가 지금 쓰는 키의 설정 여부입니다. 관리 화면에서 저장한 값이 환경 변수보다 우선합니다."}
+      fields={toFields(keys, editable)} canEdit={editable}
+      readOnlyNotice={writable ? undefined : WRITES_CLOSED_NOTICE} onSave={save} />
   );
 }
 
@@ -234,14 +197,10 @@ export function SettingsClient({ view }: { view?: "audit" | "credentials" } = {}
         deniedMessage="관리자만 변경할 수 있습니다."
         errorFallback={<FailureNotice message={failureMessage(identity.query.error, "관리 권한")} onRetry={access.retry} />}>
         <SettingsWorkspace sections={{
-          credentials: view !== "audit" && (
-            <div className="grid min-w-0 gap-5">
-              {isAdmin ? (
-                <div onSubmitCapture={access.guardPasswordSubmit}>
-                  <AdminPasswordSection sessionKey={sessionKey} />
-                </div>
-              ) : null}
-              <ProviderKeySections access={access} />
+          providers: view !== "audit" && <ProviderKeySections access={access} />,
+          credentials: view !== "audit" && isAdmin && (
+            <div onSubmitCapture={access.guardPasswordSubmit}>
+              <AdminPasswordSection sessionKey={sessionKey} />
             </div>
           ),
           audit: view !== "credentials" && sessionKey && <AuthEventsSection sessionKey={sessionKey} />,

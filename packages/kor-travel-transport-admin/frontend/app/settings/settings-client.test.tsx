@@ -34,11 +34,11 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function mount() {
+async function mount(view?: "audit" | "credentials") {
   const container = document.createElement("div");
   document.body.append(container);
   mounted = createRoot(container);
-  await act(async () => mounted.render(<SettingsClient />));
+  await act(async () => mounted.render(<SettingsClient view={view} />));
   return container;
 }
 
@@ -66,7 +66,11 @@ test("관리자는 입력한 키만 PATCH로 보낸다", async () => {
   await waitFor(() => expect(calls.some(call => call.url === "/api/auth/password")).toBe(true));
   const [, highway] = [...container.querySelectorAll<HTMLInputElement>('input[type="password"]')];
   await act(async () => { fireEvent.change(highway, { target: { value: "new-highway-key-5678" } }); });
-  const form = container.querySelectorAll('[data-slot="secret-settings-form"]')[1];
+  const forms = container.querySelectorAll('[data-slot="secret-settings-form"]');
+  expect(forms).toHaveLength(1);
+  const form = forms[0];
+  expect(form.closest("[data-section]")?.getAttribute("data-section")).toBe("providers");
+  expect(form.textContent).toContain("DATA_GO_KR_SERVICE_KEY · 환경 변수");
   expect(form.getAttribute("data-readonly")).toBeNull();
   const submit = [...form.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("저장"))!;
   await act(async () => { fireEvent.click(submit); });
@@ -235,4 +239,15 @@ test.each(["active", "focus", "pageshow", "logout"])("비밀번호 제출 직전
   });
   expect(writes).toEqual(event === "active" ? ["POST"] : []);
   if (event !== "active") expect(input("current")).toBeNull();
+});
+
+test.each(["audit", "credentials"] as const)("전용 화면 %s은 다른 화면의 자료를 요청하지 않는다", async view => {
+  const calls = stubApi(["admin"]);
+  const container = await mount(view);
+  const sections = () => [...container.querySelectorAll("[data-section]")].map(node => node.getAttribute("data-section"));
+  await waitFor(() => expect(sections()).toEqual(view === "audit" ? ["audit"] : ["providers", "credentials"]));
+  await waitFor(() => expect(container.querySelector(view === "audit" ? '[data-slot="auth-event-row"]' : '[data-slot="secret-settings-form"]')).not.toBeNull());
+  const urls = calls.map(call => call.url);
+  expect(urls.some(url => url.startsWith("/api/admin/auth-events"))).toBe(view === "audit");
+  expect(urls.includes("/api/admin/settings")).toBe(view === "credentials");
 });

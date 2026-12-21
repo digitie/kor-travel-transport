@@ -69,6 +69,8 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     kwargs = collect.await_args.kwargs.copy()
     if dataset in ("ferry", "specs"):
         assert callable(kwargs.pop("maritime_log").warning)
+    if dataset == "parking-live":
+        assert callable(kwargs.pop("parking_log").warning)
     assert kwargs == {
         "forecast_today": dataset == "forecast", "check_owner": dag.ensure_collection_owner_active,
     }
@@ -180,3 +182,30 @@ async def test_owner_terminated_during_insert_rolls_back(client, monkeypatch):
             await dag._run_mobility("parking", client.app.state.settings, None)
     async with client.app.state.session_factory() as session:
         assert await session.scalar(select(MobilityRecord).where(MobilityRecord.dataset == "parking")) is None
+
+
+@pytest.mark.parametrize(("status", "count"), [(503, 6), (None, 6), (429, 3)])
+def test_parking_live_sdk_exhaustion_in_dagster(monkeypatch, capsys, caplog, status, count):
+    import httpx
+
+    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture-private")
+    monkeypatch.setattr(dag, "_settings", lambda: settings)
+    calls = []
+
+    async def send(self, request, **kwargs):
+        calls.append(request.url)
+        if status is None:
+            raise httpx.ReadTimeout("fixture-private", request=request)
+        return httpx.Response(status, request=request, text="fixture-private")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    result = dag.MOBILITY_JOBS["parking-live"].execute_in_process(raise_on_error=False)
+    assert not result.success
+    assert len(calls) == count and len(set(calls)) == 1
+    output = str(result.all_events) + str(capsys.readouterr()) + caplog.text
+    assert "fixture-private" not in output
+    assert "stage=facilities page=1 size=100 attempt=1" in output
+    reason = "reason=network_exhausted status=-" if status is None else f"reason=http status={status}"
+    assert f"{reason} retry=False" in output
+    assert (f"{reason} retry=True" in output) == (count == 6)
+    assert ("attempt=2" in output) == (count == 6)

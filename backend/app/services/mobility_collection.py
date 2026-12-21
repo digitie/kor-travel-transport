@@ -111,7 +111,27 @@ async def parking_index(method):
         page_no += 1
 
 
-async def lots(client, live, at):
+def _parking_failure(error):
+    from datagokr.exceptions import ApiErrorResponse, ResponseParseError, TransportError
+
+    if type(error) is TransportError:
+        status = error.status_code
+        if type(status) is int and 100 <= status <= 599:
+            return "http", status, status in (500, 502, 503, 504)
+        # 고정 SDK에서 전송 3회 소진에만 쓰는 표식. 다른 상태 없는 요청 오류는 제외한다.
+        if status is None and error.args == ("HTTP transport failed after 3 attempts",):
+            return "network_exhausted", "-", True
+        return "transport_other", "-", False
+    if isinstance(error, ApiErrorResponse):
+        return "provider_result", "-", False
+    if isinstance(error, ResponseParseError):
+        return "parse", "-", False
+    if isinstance(error, asyncio.CancelledError):
+        return "cancelled", "-", False
+    return "other", "-", False
+
+
+async def lots(client, live, at, *, check_owner=None, log=None):
     if not live:
         return [
             item
@@ -119,9 +139,44 @@ async def lots(client, live, at):
             if (item := parking(row.raw, at))
         ]
     api = client.parking_info
-    facilities = await parking_index(api.facilities)
-    operations = await parking_index(api.operations)
-    realtime = await parking_index(api.realtime)
+    log = log if log is not None else logging.getLogger(__name__)
+    retried = False
+
+    async def read(stage, method):
+        if check_owner is not None:
+            check_owner()
+
+        async def request(*, page_no, num_of_rows):
+            nonlocal retried
+            attempt = 1
+            while True:
+                try:
+                    page = await method(page_no=page_no, num_of_rows=num_of_rows)
+                except (Exception, asyncio.CancelledError) as error:
+                    reason, status, transient = _parking_failure(error)
+                    retry = transient and not retried
+                    log.warning(
+                        "datagokr parking-live stage=%s page=%d size=%d attempt=%d reason=%s status=%s retry=%s",
+                        stage, page_no, num_of_rows, attempt, reason, status, retry,
+                    )
+                    if not retry:
+                        raise
+                else:
+                    if attempt == 2:
+                        log.info("datagokr parking-live stage=%s page=%d attempt=2 recovered=True", stage, page_no)
+                    return page
+                # 세 자료가 추가 SDK 호출 한 번을 공유한다. 페이지 검증과 적재는 재시도하지 않는다.
+                retried = True
+                attempt += 1
+                await asyncio.sleep(2)
+                if check_owner is not None:
+                    check_owner()
+
+        return await parking_index(request)
+
+    facilities = await read("facilities", api.facilities)
+    operations = await read("operations", api.operations)
+    realtime = await read("realtime", api.realtime)
     return [
         item
         for key, row in facilities.items()
@@ -531,7 +586,8 @@ async def maritime(client, dataset, day, vessel, *, forecast_today=False, check_
 
 
 async def collect(
-    factory, dataset, key=None, vessel=None, incremental=False, *, forecast_today=False, check_owner=None, maritime_log=None
+    factory, dataset, key=None, vessel=None, incremental=False, *,
+    forecast_today=False, check_owner=None, maritime_log=None, parking_log=None,
 ):
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
@@ -549,7 +605,10 @@ async def collect(
         async with DataGoKrClient(
             api_key=key if dataset == "parking-live" else None, timeout=60, max_rps=1
         ) as client:
-            items = await lots(client, dataset == "parking-live", at)
+            if dataset == "parking-live":
+                items = await lots(client, True, at, check_owner=check_owner, log=parking_log)
+            else:
+                items = await lots(client, False, at)
     elif dataset == "ev":
         from app.services.ev_collection import stations
 

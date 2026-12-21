@@ -4,8 +4,15 @@ from datetime import date, datetime
 from math import isfinite
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, model_validator
-
+from kortravelcommon.settings import AuthEventOutcome, AuthEventType, SecretStatusError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StringConstraints,
+    model_validator,
+)
 
 FuelSearchProductCode = Literal["B027", "B034", "D047", "C004", "K015"]
 
@@ -2271,7 +2278,7 @@ class ParkingCurrentExportPage(BaseModel):
     has_more: bool
 
 
-# --- 관리자 설정(provider 키·로그인 기록). 모양은 kor-travel-common `kortravelcommon.settings`(1.7.0 예정)에 맞춘다. ---
+# --- 관리자 설정(provider 키·로그인 기록). 이벤트와 오류 값은 `kortravelcommon.settings`를 따른다. ---
 
 #: 로그 줄·표에 그대로 보여도 안전한 출력 가능 문자(제어 문자 없음).
 AdminPrintableText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[^\x00-\x1f\x7f]*$")]
@@ -2283,7 +2290,7 @@ class SecretStatus(BaseModel):
 
     configured: bool
     hint: str | None = None
-    error: Literal["SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"] | None = Field(default=None, description=(
+    error: SecretStatusError | None = Field(default=None, description=(
         "저장한 값은 있는데 지금 읽을 수 없는 이유(공용 `SecretStatusError`, common AC-16). `SECRET_KEY_MISSING`: 암호화 key 없음, "
         "`SECRET_DECRYPT_FAILED`: 지금 key 목록으로 복호화 못 함. 이때 그 키는 env로 넘어가지 않고 비어 있다. 정상이면 null."))
 
@@ -2318,8 +2325,8 @@ class AuthEventRecord(BaseModel):
 
     id: str
     at: datetime = Field(description="기록 시각(UTC)")
-    type: Literal["login", "logout"]
-    outcome: Literal["success", "failure"]
+    type: AuthEventType
+    outcome: AuthEventOutcome
     username: str | None = None
     reason: str | None = None
     client: str | None = None
@@ -2329,8 +2336,8 @@ class AuthEventCreate(BaseModel):
     """관리 BFF(서버 쪽 login/logout route)만 관리자 토큰으로 보낸다. 시각은 API가 정한다."""
 
     model_config = ConfigDict(extra="forbid")
-    type: Literal["login", "logout"]
-    outcome: Literal["success", "failure"]
+    type: AuthEventType
+    outcome: AuthEventOutcome
     username: Annotated[AdminPrintableText, Field(max_length=128)] | None = None
     reason: Annotated[str, StringConstraints(pattern=r"^[a-z0-9_.:-]{1,64}$")] | None = None
     client: Annotated[AdminPrintableText, Field(max_length=128)] | None = None
