@@ -2,7 +2,7 @@
 attrs==26.1.0
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
 cryptography==50.0.2
-httpcore2==2.16.0 ; sys_platform != 'emscripten'
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
 httpx2==2.16.0
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
 jsonschema==4.26.0
