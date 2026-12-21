@@ -48,7 +48,7 @@
 .ev-detail { padding:0 14px 16px; }
 .ev-detail .ev-time { margin:0 0 10px 4px; }
 @media(max-width:760px) {
-  .ev-view { grid-template-columns:minmax(0,1fr); grid-template-rows:auto min(34dvh,340px) minmax(0,1fr); }
+  .ev-view { grid-template-columns:minmax(0,1fr); grid-template-rows:auto clamp(260px,34dvh,340px) minmax(0,1fr); }
   .ev-map { grid-column:1; grid-row:2; }
   .ev-view > header { padding:12px 14px; }
   .ev-view h1 { font-size:18px; }

@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LocateFixed, ScanSearch, Zap } from "lucide-react";
 import { setWorkerUrl } from "maplibre-gl";
-import { ClusterLayer, VWorldMapView, type MapLibreMap } from "vworld-map-web";
+import { ClusterLayer, ClusterMarker, VWorldMapView, type MapLibreMap } from "vworld-map-web";
 import { MapStage } from "@kor-travel/ui/map-controls";
 import { MapStatusOverlay, useMapBasemap } from "@kor-travel/ui/map-engine";
 import { MapMarkerSkipLink, MapMarkerSkipTarget } from "@kor-travel/ui/map-marker-skip";
@@ -21,6 +21,7 @@ const center: [number, number] = [126.978, 37.5665];
 const fallback = mapErrorFallback(true);
 
 type Props = {
+  request: object;
   items: EvStation[];
   selected?: EvStation;
   fit: boolean;
@@ -38,10 +39,9 @@ function Pin({ item, active, select }: { item: EvStation; active: boolean; selec
   </MapMarkerButton>;
 }
 
-async function locatePosition() {
-  const controller = new AbortController();
+async function locatePosition(controller: AbortController) {
   const timeout = new Promise<never>((_, reject) => {
-    controller.signal.addEventListener("abort", () => reject(new Error("위치 요청 시간 초과")), { once: true });
+    controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
   });
   const timer = window.setTimeout(() => controller.abort(), LOCATE_WATCHDOG_MS);
   try {
@@ -51,22 +51,53 @@ async function locatePosition() {
   }
 }
 
-function Locate({ map }: { map: MapLibreMap }) {
-  const [message, setMessage] = useState("");
+function Locate({ map, request }: { map: MapLibreMap; request: object }) {
+  const [notice, setNotice] = useState<{ map: MapLibreMap; request: object; text: string }>();
+  const message = notice?.map === map && notice.request === request ? notice.text : "";
   const [user, setUser] = useState<[number, number]>();
+  const pending = useRef<AbortController | null>(null);
+
+  // 선택·검색 요청이 바뀌거나 지도를 직접 옮기면 이전 위치 응답의 성공과 실패를 모두 무시한다.
+  useLayoutEffect(() => {
+    function cancel() {
+      const active = pending.current;
+      pending.current = null;
+      active?.abort();
+    }
+    function moved() {
+      cancel();
+      setNotice(undefined);
+    }
+    map.on("movestart", moved);
+    map.on("remove", cancel);
+    return () => {
+      map.off("movestart", moved);
+      map.off("remove", cancel);
+      cancel();
+    };
+  }, [map, request]);
+
   async function locate() {
-    setMessage("위치 확인 중…");
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setNotice({ map, request, text: "위치 확인 중…" });
     try {
-      const { coords: { longitude, latitude } } = await locatePosition();
+      const { coords: { longitude, latitude } } = await locatePosition(controller);
+      if (pending.current !== controller) return;
       if (longitude < 124 || longitude > 132 || latitude < 32 || latitude > 40) {
-        setMessage("국내에서만 위치를 표시할 수 있습니다.");
+        setNotice({ map, request, text: "국내에서만 위치를 표시할 수 있습니다." });
         return;
       }
       setUser([longitude, latitude]);
+      setNotice(undefined);
       map.easeTo({ center: [longitude, latitude], zoom: 14 });
-      setMessage("");
     } catch {
-      setMessage("위치를 확인하지 못했습니다. 위치 권한을 확인하세요.");
+      if (pending.current === controller) {
+        setNotice({ map, request, text: "위치를 확인하지 못했습니다. 위치 권한을 확인하세요." });
+      }
+    } finally {
+      if (pending.current === controller) pending.current = null;
     }
   }
   return <>
@@ -86,7 +117,7 @@ function viewport(map: MapLibreMap): EvBounds {
   };
 }
 
-export default function PublicEvMap({ items, selected, fit, select, searchArea }: Props) {
+export default function PublicEvMap({ request, items, selected, fit, select, searchArea }: Props) {
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const basemap = useMapBasemap();
   const ready = useCallback((instance: MapLibreMap) => {
@@ -112,11 +143,19 @@ export default function PublicEvMap({ items, selected, fit, select, searchArea }
       loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}
       errorFallback={fallback} unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }}>
       <ZoomButtons /><CollapsedAttribution />
-      {map && <Locate map={map} />}
+      {map && <Locate map={map} request={request} />}
       {target && <CameraRequest key={selected.station_id} target={{ id: selected.station_id, center: target, zoom: 16 }} />}
       {fit && !selected && points.length > 0 && <FitBoundsRequest key={points.map(p => p.id).join(",")}
         target={{ id: "results", bounds: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)] }} />}
-      <ClusterLayer points={visible} radius={52} renderMarker={p => <Pin item={p.item as EvStation} active={false} select={select} />} />
+      <ClusterLayer points={visible} radius={52}
+        renderCluster={(group, count, index) => {
+          const id = group.properties.cluster_id;
+          if (id == null || !map) return null;
+          const coordinates = group.geometry.coordinates;
+          return <ClusterMarker lngLat={coordinates} count={count} size={44} color="var(--text-primary)"
+            onClick={() => map.flyTo({ center: coordinates, zoom: index.getClusterExpansionZoom(id), speed: 1.5 })} />;
+        }}
+        renderMarker={p => <Pin item={p.item as EvStation} active={false} select={select} />} />
       {selected && <Pin item={selected} active select={select} />}
     </VWorldMapView>
     {map && <button className="ev-area" type="button" onClick={() => searchArea(viewport(map))}>

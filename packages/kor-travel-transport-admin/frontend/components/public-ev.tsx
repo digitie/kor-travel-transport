@@ -107,7 +107,7 @@ export function PublicEv() {
       </form>
     </header>
     <div className="ev-map">
-      <MapView items={page?.items ?? empty} selected={selection?.item} select={select}
+      <MapView request={request} items={page?.items ?? empty} selected={selection?.item} select={select}
         fit={!search.bounds} searchArea={bounds => move({ q: "", offset: 0, bounds })} />
     </div>
     <section className="ev-results" aria-label={selection ? "충전소 상세" : "충전소 목록"} tabIndex={-1} ref={results}>

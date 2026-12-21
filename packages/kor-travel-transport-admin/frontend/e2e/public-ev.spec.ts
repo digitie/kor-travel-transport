@@ -104,3 +104,94 @@ test("관리자·유가 및 내부 API는 도달할 수 없다", async ({ reques
   expect((await request.post("/api/public/ev/stations")).status()).toBe(405);
   expect((await request.get("/api/public/ev/stations?limit=1001")).status()).toBe(422);
 });
+
+async function loadMap(page: Page, clustered = false) {
+  await isolate(page);
+  const items = clustered ? [station, { ...station, name: "시청 별관", station_id: "B02", provider_id: "B02", longitude: 126.9785 }] : [station];
+  await page.route("**/api/public/ev/**", route => route.fulfill({ json: new URL(route.request().url()).pathname.endsWith("/A01")
+    ? { ...snapshot, item: station } : { ...list, items } }));
+  await page.goto("/");
+  const locate = page.getByRole("button", { name: "내 위치로 이동" });
+  await expect(locate).toBeVisible({ timeout: 15_000 });
+  return locate;
+}
+
+test("가로 화면과 확대된 화면에서 지도·위치 버튼·목록이 겹치지 않는다", async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  const locate = await loadMap(page);
+  for (const [width, height] of [[667, 375], [334, 188]]) {
+    await page.setViewportSize({ width, height });
+    await locate.focus();
+    await expect(locate).toBeFocused();
+    await expect(locate).toBeInViewport({ ratio: 1 });
+    const map = await page.getByRole("region", { name: "충전소 지도" }).boundingBox();
+    const listBox = await page.getByRole("region", { name: "충전소 목록" }).boundingBox();
+    const button = await locate.boundingBox();
+    expect(map!.y + map!.height).toBeLessThanOrEqual(listBox!.y + 0.5);
+    expect(button!.y + button!.height).toBeLessThanOrEqual(listBox!.y);
+    await locate.click({ trial: true, timeout: 3000 });
+    const row = page.locator(".ev-row").first();
+    await row.focus();
+    await expect(row).toBeInViewport();
+    await expect(row).toBeFocused();
+  }
+});
+
+for (const key of ["Enter", "Space"]) {
+  test("묶음 숫자의 명암비와 키보드 확대 " + key, async ({ page }) => {
+    await loadMap(page, true);
+    const cluster = page.getByRole("button", { name: "2개 위치 묶음 펼치기" });
+    await expect(cluster).toBeVisible();
+    const contrast = await cluster.getByText("2", { exact: true }).evaluate(element => {
+      const context = document.createElement("canvas").getContext("2d")!;
+      function luminance(color: string) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, v => v / 255)
+          .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return r * 0.2126 + g * 0.7152 + b * 0.0722;
+      }
+      const style = getComputedStyle(element);
+      const a = luminance(style.color);
+      const b = luminance(style.backgroundColor);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    await cluster.press(key);
+    await expect(page.locator(".ev-pin")).toHaveCount(2);
+  });
+}
+
+test("늦은 위치 성공·거부가 충전소 선택, 검색과 직접 이동을 덮지 않는다", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "geolocation", { value: {
+      getCurrentPosition(success: PositionCallback, failure: PositionErrorCallback) {
+        window.addEventListener("ev-position", event => {
+          if ((event as CustomEvent).detail) success({ coords: { longitude: 129, latitude: 35 } } as GeolocationPosition);
+          else failure({ code: 1 } as GeolocationPositionError);
+        }, { once: true });
+      },
+    } });
+  });
+  const locate = await loadMap(page);
+  const respond = (success: boolean) => page.evaluate(value => window.dispatchEvent(new CustomEvent("ev-position", { detail: value })), success);
+  await locate.click();
+  await page.locator(".ev-row").first().click();
+  await expect(page.getByRole("region", { name: "충전소 상세" })).toBeVisible();
+  await respond(true);
+  await expect(locate).toBeEnabled();
+  await expect(page.locator(".user-location-marker")).toHaveCount(0);
+  await expect(page.locator('.ev-pin[aria-pressed="true"]')).toBeInViewport();
+  await locate.click();
+  await page.getByRole("searchbox").fill("시청");
+  await page.getByRole("searchbox").press("Enter");
+  await expect(page.getByText(/전국 검색/)).toBeVisible();
+  await respond(false);
+  await expect(locate).toBeEnabled();
+  await expect(page.getByText(/위치 권한/)).toHaveCount(0);
+  await locate.click();
+  await page.locator(".maplibregl-ctrl-zoom-in").click();
+  await expect(locate).toBeEnabled();
+  await respond(true);
+  await expect(page.locator(".user-location-marker")).toHaveCount(0);
+});
