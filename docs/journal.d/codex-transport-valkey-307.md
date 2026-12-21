@@ -21,3 +21,8 @@
 - 기존 장소 revision 증명에서 주유소·최신 가격·수동 갱신 트리거와 다음 만료 시각을 묶어 지도와 관리자 목록의 유종 전체를 공유한다. 증명 실패 또는 특정 유종 목록은 SQL로 조회한다.
 - python -m pytest -q tests/test_transport_valkey.py tests/test_ev_stations.py::test_shared_station_projection tests/test_fuel_viewport_ranking.py::test_shared_rank_keeps_sql_population_and_detects_same_stamp_edits tests/test_service_exports.py::test_station_projection_never_grants_export_or_retains_raw 성공(9건, exit 0). 별도 메모리 대역으로 기존 수동 갱신·이력 분리, 동일 건수 순위 교체와 EV 세대 오류 등 10건 성공(exit 0).
 - 다음: 선택형 사전 적재와 메모리 예산을 검증한다.
+
+### 별도 사전 적재와 용량
+
+- backend에서 python -m pytest -q tests/test_transport_valkey.py 성공(7건, exit 0). 쓰기 누락 중단과 적재 뒤 상세 재사용을 대조했다. PYTHONPATH=. python tests/benchmarks/transport_valkey.py 성공(exit 0). 합성 두 세대의 키와 서명 포함 값은 92719442 B다. 서버 메모리 실측은 아니다.
+- 다음: docs/architecture/transport-valkey.md의 원장 대조와 부하 검증 및 독립 리뷰 2건이 필요하다. 운영·신규 빌드·소비자 제거 NOT_RUN(범위 밖).

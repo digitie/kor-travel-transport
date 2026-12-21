@@ -144,3 +144,23 @@ def test_effective_station_prices_use_complete_rows_and_expire(client):
             assert expired[0][2] == 1600
 
     client.portal.call(check)
+
+
+def test_prewarm_reuses_public_keys_and_checks_writes(client, monkeypatch):
+    from app import warm_stations
+    from test_ev_stations import PUBLIC, example, save
+
+    memory = Memory()
+    store = vk.Store(memory, b"fixture")
+    monkeypatch.setattr(warm_stations, "PAGE", 1)
+    save(client, example(), example("B"))
+    factory = client.app.state.session_factory
+    assert client.portal.call(warm_stations.warm, factory, store, "ev", "release") == 2
+    assert len(memory.data) == 2
+    client.app.state.transport_store = store
+    calls = memory.calls
+    assert client.get(PUBLIC + "/A01").status_code == 200 and memory.calls == calls + 1
+    memory.data.clear()
+    memory.set = lambda *args, **kwargs: None
+    with pytest.raises(RuntimeError):
+        client.portal.call(warm_stations.warm, factory, store, "ev", "release")
