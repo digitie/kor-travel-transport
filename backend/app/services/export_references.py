@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from app.core.conditional import matches_export_etag
 from app.core.config import Settings
 from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import FAST_SOURCE_RETRY_AFTER_SECONDS, RETRY_AFTER_SECONDS, ProblemCode, unavailable
@@ -438,8 +439,7 @@ def build_reference_export_router(settings: Settings, get_db: Callable[..., Asyn
                         serialize_utc(snapshot.source_collected_at).isoformat(), snapshot.item_count,
                         after, limit, "stale" if stale else "ok"]
             etag = 'W/"' + hashlib.sha256(json.dumps(semantic, separators=(",", ":")).encode()).hexdigest() + '"'
-            candidates = request.headers.get("if-none-match", "").split(",")
-            if any(tag.strip() == "*" or tag.strip().removeprefix("W/") == etag[2:] for tag in candidates):
+            if matches_export_etag(request.headers.get("if-none-match"), etag):
                 await session.commit()
                 return Response(status_code=304, headers={"ETag": etag, "Vary": "Accept-Encoding",
                                 "Cache-Control": "private, no-cache"}), snapshot.content_digest, etag
