@@ -323,6 +323,29 @@ class _RedactExceptionLogFilter(logging.Filter):
 _REDACTED_EXCEPTION_LOGGERS = (__name__, "uvicorn.error")
 
 
+def _ev_log_target(target: str) -> str:
+    path = target.partition("?")[0].rstrip("/")
+    stations = "/v1/transport/ev/stations"
+    if path.startswith(stations + "/"):
+        return stations + "/{station_id}"
+    if path in (
+        stations, "/v1/transport/mobility/ev", "/v1/service/exports/mobility/ev", "/v1/service/exports/ev-stations",
+    ):
+        return path
+    return target
+
+
+def _redact_ev_access_target(record: logging.LogRecord) -> bool:
+    # Uvicorn의 h11·httptools는 접근 로그의 세 번째 인자로 경로와 질의를 함께 전달한다.
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5 or not isinstance(args[2], str):
+        return True
+    target = _ev_log_target(args[2])
+    if target != args[2]:
+        record.args = (*args[:2], target, *args[3:])
+    return True
+
+
 def _install_exception_log_redaction(settings: Settings) -> None:
     secrets_to_hide = tuple(
         secret
@@ -462,6 +485,7 @@ def cached_transport_statistics(handler):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
+    logging.getLogger("uvicorn.access").addFilter(_redact_ev_access_target)
     _install_exception_log_redaction(resolved_settings)
     engine, session_factory = create_engine_and_session_factory(resolved_settings.database_url)
     fuel_mcp_http = fuel_mcp_gate = None
@@ -719,7 +743,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if code is not None:
             # 503 사유가 응답 detail에만 있고 로그에는 status만 남던 문제(감사 T23-10).
             logger.warning("problem response status=%s code=%s path=%s detail=%s",
-                           exc.status_code, code, request.url.path, exc.detail)
+                           exc.status_code, code, _ev_log_target(request.url.path), exc.detail)
         return JSONResponse(
             status_code=exc.status_code,
             content=problem_body(status=exc.status_code, title=HTTPStatus(exc.status_code).phrase,
