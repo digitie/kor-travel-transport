@@ -66,7 +66,10 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     public = dataset in {"parking", "shelters"}
     assert key == (None if public else "fixture")
     assert refresh.call_count == int(not public)
-    assert collect.await_args.kwargs == {
+    kwargs = collect.await_args.kwargs.copy()
+    if dataset in ("ferry", "specs"):
+        assert callable(kwargs.pop("maritime_log").warning)
+    assert kwargs == {
         "forecast_today": dataset == "forecast", "check_owner": dag.ensure_collection_owner_active,
     }
 

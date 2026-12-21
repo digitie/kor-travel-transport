@@ -207,7 +207,7 @@ def _scrub_value(value: Any) -> Any:
 #: 역주소 `coord2address?x=&y=`, VWorld `point=` 등) — 30일 호출 로그에 사용자 위치를 남기지 않는다(§10 PII).
 LOCATION_QUERY_PARAMS = frozenset({
     "x", "y", "lat", "lon", "lng", "latitude", "longitude", "point", "coords", "coord", "q", "query", "keyword",
-    "address", "addr", "bbox", "radius",
+    "address", "addr", "bbox", "radius", "psnshpnm",
 })
 
 

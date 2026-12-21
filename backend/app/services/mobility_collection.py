@@ -4,12 +4,21 @@ import argparse
 import asyncio
 import hashlib
 import json
+import logging
 from dataclasses import fields
 from datetime import timedelta
 from typing import get_args
 
 from kortravelcommon.page_progress import check_page_progress
-from kric import KricAuthError
+from kric import (
+    KricAuthError,
+    KricError,
+    KricInvalidParameterError,
+    KricNetworkError,
+    KricRateLimitError,
+    KricSchemaDriftError,
+    KricServerError,
+)
 from kric.maritime import KomsaPagination
 
 from app.core.config import get_settings
@@ -130,6 +139,14 @@ async def shelters(client):
     return result
 
 
+def _maritime_fields(item):
+    return {
+        f.name: getattr(item, f.name)
+        for f in fields(item)
+        if f.name not in {"raw", "remarks", "cancellation_other_reason", "vessel_number", "operator_name"}
+    }
+
+
 async def pages(method, *, allow_initial_denial=False, **kwargs):
     pagination = KomsaPagination()
     rows = []
@@ -141,15 +158,7 @@ async def pages(method, *, allow_initial_denial=False, **kwargs):
             if n == 1 and allow_initial_denial:
                 return []
             raise
-        rows.extend(
-            {
-                f.name: getattr(x, f.name)
-                for f in fields(x)
-                if f.name
-                not in {"raw", "remarks", "cancellation_other_reason", "vessel_number", "operator_name"}
-            }
-            for x in page
-        )
+        rows.extend(_maritime_fields(x) for x in page)
         if pagination.complete or len(page) < 100:
             return rows
     raise ValueError("항로 페이지 한도 초과")
@@ -334,31 +343,195 @@ async def forecasts(client, target):
     return [row for detail, basic in sailings.values() for row in _merge_sailing(detail, basic)]
 
 
-async def maritime(client, dataset, day, vessel, *, forecast_today=False):
-    if dataset == "forecast":
-        # 07시 정기 수집은 전날 발표한 당일 운항분, 수동 CLI는 기존 익일 조회다.
-        return await forecasts(client, day if forecast_today else day + timedelta(days=1))
-    if dataset == "specs" and vessel:
-        return await pages(client.get_coastal_ferry_specs, vessel_name=vessel)
-    rows = await pages(client.get_coastal_ferry_statuses, schedule_date=day)
-    names = sorted({x["vessel_name"] for x in rows if x["vessel_name"]})
+# SDK는 오류 응답과 페이지·필드 검증 오류 모두 KricServerError로 전달한다.
+# 정확히 식별한 일시 오류만 재호출한다. 원문·선박명·인증 URL은 로그에 넣지 않는다.
+def _ferry_reason(error):
+    if isinstance(error, KricAuthError):
+        return "auth"
+    if isinstance(error, KricRateLimitError):
+        return "quota"
+    if isinstance(error, KricInvalidParameterError):
+        return "parameter"
+    if isinstance(error, KricSchemaDriftError):
+        return "schema"
+    if type(error) is KricNetworkError:
+        return "network"
+    if type(error) is not KricServerError:
+        return "other"
+    message = error.args[0] if len(error.args) == 1 else None
+    if not isinstance(message, str):
+        return "server_unknown"
+    if message in {f"data.go.kr maritime request failed: HTTP {n}" for n in (500, 502, 503, 504)}:
+        return "http_transient"
+    if message.startswith("data.go.kr maritime request failed: HTTP "):
+        return "http_other"
+    if message == "data.go.kr maritime API returned an error":
+        return "provider_result"
+    if message == "data.go.kr maritime response is not JSON":
+        return "invalid_json"
+    if message.startswith(("KOMSA 페이지", "KOMSA 누적", "KOMSA 전체", "KOMSA totalCount", "KOMSA 응답 pageNo")):
+        return "pagination"
+    if message == "KRIC KOMSA is missing required fields: nvg_seawy_cd":
+        return "missing_operating_code"
+    if message.startswith(("KRIC ", "KOMSA 응답 식별자")):
+        return "fields"
+    if message.startswith(("KOMSA ", "data.go.kr maritime ")):
+        return "response"
+    return "server_unknown"
+
+
+async def _ferry_routes(request, log):
+    # 코드 누락은 페이지 전체가 아닌 단일 행에서 재확인한 경우에만 제외한다.
+    # 페이지 크기를 바꿔도 원래 범위 밖을 읽지 않게 0 기반 절대 위치로 분할한다.
+    pagination = KomsaPagination()
+    omitted = 0
+
+    async def block(offset, size):
+        nonlocal pagination, omitted
+        try:
+            page = await request(page_no=offset // size + 1, num_of_rows=size, pagination=pagination)
+        except KricServerError as error:
+            if _ferry_reason(error) != "missing_operating_code":
+                raise
+        else:
+            return [_maritime_fields(item) for item in page], len(page)
+
+        # 실패한 페이지는 SDK의 누적 위치에 반영되지 않는다. 이후에는 SDK의
+        # 단일 페이지 검증을 사용하고, 빠진 행도 범위 길이에 포함한다.
+        pagination = None
+        if size == 1:
+            omitted += 1
+            return [], 1
+        width = {100: 25, 25: 5, 5: 1}[size]
+        rows = []
+        count = 0
+        before = omitted
+        for start in range(offset, offset + size, width):
+            part, scanned = await block(start, width)
+            rows.extend(part)
+            count += scanned
+            if scanned < width:
+                break
+        if omitted == before:
+            raise ValueError("분할 조회에서 누락 항로를 확인하지 못했습니다.")
+        return rows, count
+
+    routes = []
+    for offset in range(0, 10_000, 100):
+        batch, scanned = await block(offset, 100)
+        routes.extend(batch)
+        if scanned < 100 or (pagination is not None and pagination.complete):
+            if omitted:
+                log.warning("KOMSA ferry stage=route reason=missing_operating_code omitted=%d", omitted)
+            return routes
+    raise ValueError("항로 페이지 한도 초과")
+
+
+async def _ferry_snapshot(client, day, dataset, check_owner, log):
+    target = day.strftime("%Y%m%d")
+    retried = False
+
+    async def read(stage, method, *, ordinal=0, **params):
+        calls = 0
+        seen = set()
+
+        async def request(**kwargs):
+            nonlocal calls, retried
+            page_no = kwargs["page_no"]
+            while True:
+                if calls >= 100:
+                    log.warning("KOMSA %s stage=%s reason=request_limit", dataset, stage)
+                    raise ValueError("항로 페이지 한도 초과")
+                calls += 1
+                try:
+                    page = await method(**kwargs)
+                    break
+                except KricError as error:
+                    reason = _ferry_reason(error)
+                    retry = (
+                        dataset == "ferry" and not retried and calls < 100
+                        and reason in {"network", "http_transient"}
+                    )
+                    log.warning(
+                        "KOMSA %s stage=%s reason=%s page=%d size=%d vessel_index=%d retry=%s",
+                        dataset, stage, reason, page_no, kwargs["num_of_rows"], ordinal, retry,
+                    )
+                    if not retry:
+                        raise
+                # 실패한 요청은 SDK 페이지 상태를 전진시키지 않는다. 실행 전체에서 한 번만 재시도한다.
+                retried = True
+                await asyncio.sleep(2)
+                if check_owner is not None:
+                    check_owner()
+            if len(page) == 100:
+                data = json.dumps([_maritime_fields(x) for x in page], sort_keys=True)
+                fingerprint = hashlib.sha256(data.encode()).digest()
+                if fingerprint in seen:
+                    log.warning("KOMSA %s stage=%s reason=repeated_page page=%d", dataset, stage, page_no)
+                    raise ValueError("여객선 페이지 중복")
+                seen.add(fingerprint)
+            return page
+
+        if stage == "route":
+            return await _ferry_routes(request, log)
+        result = await pages(request, **params)
+        if not result and stage != "specs":
+            log.warning("KOMSA %s stage=%s reason=empty vessel_index=%d", dataset, stage, ordinal)
+            raise ValueError("여객선 조회 결과 누락")
+        return result
+
+    rows = await read("status", client.get_coastal_ferry_statuses, schedule_date=day)
+    vessels = {}
+    for row in rows:
+        name = text(row.get("vessel_name"))
+        code = text(row.get("vessel_code"))
+        if not name or not code or row.get("schedule_date") != target:
+            log.warning("KOMSA %s stage=status reason=identity", dataset)
+            raise ValueError("여객선 운항상태 식별 정보 불일치")
+        vessels.setdefault(name, set()).add(code)
+
     if dataset == "specs":
         specs = []
-        for name in names:
-            specs.extend(await pages(client.get_coastal_ferry_specs, vessel_name=name))
+        for ordinal, name in enumerate(sorted(vessels), 1):
+            specs.extend(await read("specs", client.get_coastal_ferry_specs, ordinal=ordinal, vessel_name=name))
         return specs
-    routes = await pages(client.get_coastal_ferry_routes)
+
+    routes = await read("route", client.get_coastal_ferry_routes)
     keys = ["licensed_route_code", "operating_route_code"]
     attach(rows, routes, keys, "route")
+    unmatched = sum(row["route"] is None for row in rows)
+    if unmatched:
+        log.warning("KOMSA ferry stage=route reason=unmatched status_rows=%d", unmatched)
     schedules = []
-    for name in names:
-        schedules.extend(await pages(client.get_coastal_ferry_schedules, schedule_date=day, vessel_name=name))
+    for ordinal, name in enumerate(sorted(vessels), 1):
+        batch = await read(
+            "schedule", client.get_coastal_ferry_schedules, ordinal=ordinal,
+            schedule_date=day, vessel_name=name,
+        )
+        # 선박명 검색은 부분 일치할 수 있다. 다른 선박의 행으로 이번 조회를 채우지 않는다.
+        matched = [row for row in batch if row.get("vessel_code") in vessels[name]]
+        if (any(row.get("schedule_date") != target for row in batch)
+                or {row["vessel_code"] for row in matched} != vessels[name]):
+            log.warning("KOMSA %s stage=schedule reason=identity vessel_index=%d", dataset, ordinal)
+            raise ValueError("여객선 스케줄 식별 정보 불일치")
+        schedules.extend(matched)
     attach(rows, schedules, [*keys, "vessel_code", "schedule_date", "departure_time"], "schedule")
     return rows
 
 
+async def maritime(client, dataset, day, vessel, *, forecast_today=False, check_owner=None, maritime_log=None):
+    if dataset == "forecast":
+        # 07시 정기 수집은 전날 발표한 당일 운항분, 수동 CLI는 기존 익일 조회다.
+        return await forecasts(client, day if forecast_today else day + timedelta(days=1))
+    if dataset not in ("specs", "ferry"):
+        raise ValueError("지원하지 않는 해양 자료")
+    if dataset == "specs" and vessel:
+        return await pages(client.get_coastal_ferry_specs, vessel_name=vessel)
+    return await _ferry_snapshot(client, day, dataset, check_owner, maritime_log or logging.getLogger(__name__))
+
+
 async def collect(
-    factory, dataset, key=None, vessel=None, incremental=False, *, forecast_today=False, check_owner=None
+    factory, dataset, key=None, vessel=None, incremental=False, *, forecast_today=False, check_owner=None, maritime_log=None
 ):
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
@@ -388,7 +561,8 @@ async def collect(
 
         async with DataGoKrMaritimeClient(key) as client:
             items = await maritime(
-                client, dataset, at.astimezone(SEOUL_TZ).date(), vessel, forecast_today=forecast_today
+                client, dataset, at.astimezone(SEOUL_TZ).date(), vessel, forecast_today=forecast_today,
+                check_owner=check_owner, maritime_log=maritime_log,
             )
     if vessel is not None:
         return len(items)

@@ -2222,7 +2222,7 @@ def _hide_mobility_http_queries():
         logger.removeFilter(safe)
 
 
-async def _run_mobility(dataset: str, settings: Settings, key: str | None) -> int:
+async def _run_mobility(dataset: str, settings: Settings, key: str | None, *, maritime_log=None) -> int:
     # collect가 자체 트랜잭션으로 EV 호출 예산과 전체 교체를 각각 커밋한다.
     ensure_collection_owner_active()
     run_id, step_key, request_id = _ops_correlation()
@@ -2233,7 +2233,8 @@ async def _run_mobility(dataset: str, settings: Settings, key: str | None) -> in
                 factory = owned_session_factory(engine, OWNER.get())
             async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
                 return await mobility_collection.collect(
-                    factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active
+                    factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active,
+                    **({"maritime_log": maritime_log} if dataset in ("ferry", "specs") else {}),
                 )
         finally:
             await engine.dispose()
@@ -2253,7 +2254,7 @@ def _mobility_job(dataset: str):
                 if not public and not (key or "").strip():
                     raise Failure(description="교통 자료 수집에 공공데이터 서비스 키가 필요합니다.", allow_retries=False)
                 with _hide_mobility_http_queries():
-                    count = asyncio.run(_run_mobility(dataset, settings, key))
+                    count = asyncio.run(_run_mobility(dataset, settings, key, maritime_log=context.log))
             except (Failure, *_PASSTHROUGH_ERRORS):
                 raise
             except Exception as error:

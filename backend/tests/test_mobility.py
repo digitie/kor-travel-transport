@@ -148,7 +148,7 @@ async def test_maritime_code_join_and_basic_forecast():
         licensed_route_code: str = "01"
         operating_route_code: str = "02"
         forecast_date: str = (today + timedelta(days=1)).strftime("%Y%m%d")
-        schedule_date: str = "20261220"
+        schedule_date: str = today.strftime("%Y%m%d")
         departure_time: str = "0940"
         vessel_code: str = "V"
         vessel_name: str = "바다"
