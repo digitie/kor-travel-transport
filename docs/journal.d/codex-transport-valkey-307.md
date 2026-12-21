@@ -32,3 +32,9 @@
 - 소유자 요청으로 Map 중계 의존을 종료한다. 기존 12개 경로와 응답, 휴게소 별칭·방향·메뉴, 세대·접근 경계를 Transport에서 제공한다. 기존 소비 경로의 운영 중지는 새 경로 검증 이후다. 저장 장소 ID는 공용 feature 모듈만 호출하고 구현을 복제하지 않는다.
 - backend에서 python -m pytest -q tests/test_transport_ids.py 성공(1건, exit 0). 공용 정식 핀 대조 NOT_RUN(후보 대기).
 - 다음: 실제 공급 라우터와 게이트웨이 및 PostgreSQL 읽기를 검증한다.
+
+### 공용 분류와 상태 색인
+
+- Common 1.10.0 후보 소스로 make_feature_id, GeoPoint, 분류표, 공지 유형을 연결했다. 기존 Map 함수와 합성 주유소·휴게소·돌발·공항 ID 4건 대조 일치. 서비스 토큰·좌표·원문은 공유 캐시 키와 값에서 제외한다.
+- backend에서 python -m pytest -q tests/test_transport_ids.py tests/test_service_transport.py::test_index_generation_and_bounds tests/test_transport_production_ports.py::test_gateway_and_admin_capability_use_current_api_port 성공(3건, exit 0). 초기 옛 휴게소 시험은 빈 노선·방향 구분자가 없는 잘못된 키로 실패하여 시험값을 수정했다.
+- 다음: 직접 공급 통합 시험과 API 정본, 별도 보안 리뷰. 의존성 고정 NOT_RUN(소유자 담당).
