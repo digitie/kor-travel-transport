@@ -30,6 +30,7 @@ import gzip
 import ipaddress
 import json
 import logging
+import re
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
@@ -49,7 +50,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.problems import FAST_SOURCE_RETRY_AFTER_SECONDS, ProblemCode, source_retry_after_seconds, unavailable
 from app.core.time_utils import now_utc, serialize_utc
+from app import ev_stations
 from app.models import (
+    MobilityRecord,
     Airport,
     FuelLatestPrice,
     FuelStation,
@@ -65,6 +68,9 @@ from app.models import (
 )
 from app.schemas import (
     AirportExportResponse,
+    EvExportCollection,
+    EvStationExportPage,
+    ExportEvStation,
     ExportAirport,
     ExportCollectionState,
     ExportFuelPrice,
@@ -234,6 +240,57 @@ def build_service_export_router(
     router.include_router(build_public_parking_export_router(get_db))
     # app마다 하나. 기동 전(event loop 밖)에 만들어도 anyio가 첫 사용 때 backend에 묶는다(`fuel_map_limiter`와 같다).
     render_limiter = CapacityLimiter(RENDER_CONCURRENCY)
+
+    @router.get("/ev-stations", response_model=EvStationExportPage)
+    @_bounded
+    async def export_ev_stations(
+        request: Request,
+        cursor: str | None = Query(default=None, max_length=75),
+        limit: int = Query(default=500, ge=1, le=MAX_PAGE_SIZE),
+        session: AsyncSession = Depends(get_db),
+    ) -> Response:
+        """충전소 전량 게시본. 세대가 바뀌면 이전 커서로 이어 읽을 수 없다."""
+        start = 0
+        if cursor is not None:
+            match = re.fullmatch(r"([0-9a-f]{64})[.]([1-9][0-9]{0,9})", cursor)
+            if match is None:
+                raise HTTPException(422, "이전 응답의 next_cursor를 그대로 보내세요.")
+            start = _decode_cursor(match[2])
+        await _begin_snapshot(session)
+        head = await ev_stations.current(session)
+        if cursor is not None and match[1] != head.generation:
+            raise HTTPException(409, "충전소 자료가 갱신되었습니다. 첫 페이지부터 다시 조회하세요.")
+        # 증분으로 0번 행 시각이 변경돼도 전량 원장의 유효 기간은 연장하지 않는다.
+        payload = await session.scalar(select(MobilityRecord.payload).where(
+            ev_stations.EV, MobilityRecord.ordinal == 0,
+        ))
+        if not isinstance(payload, dict):
+            raise ev_stations.inconsistent()
+        full_at = await ev_stations.full_time(session, payload, head.collected_at)
+        if full_at is None or head.collected_at > now_utc():
+            raise ev_stations.inconsistent()
+        expected = payload.get("full_count")
+        if expected is not None and (type(expected) is not int or expected < 1):
+            raise ev_stations.inconsistent()
+        # 참조 집합과 같이 정기 주기 3회(월 최대 31일)를 넘긴 원장으로 교체하지 않는다.
+        if now_utc() - full_at > timedelta(days=31 * 3):
+            raise unavailable(ProblemCode.EXPORT_SOURCE_NOT_CURRENT, "충전소 전량 자료가 오래되었습니다.")
+        rows = (await session.execute(select(
+            MobilityRecord.ordinal, MobilityRecord.match_key, _raw_text(MobilityRecord.payload),
+        ).where(ev_stations.EV, MobilityRecord.ordinal >= start).order_by(
+            MobilityRecord.ordinal,
+        ).limit(limit + 1))).all()
+        await ev_stations.require_unique(session, [r.match_key for r in rows[:limit]])
+        await _end_snapshot(session)
+        if expected is not None and start < expected and len(rows) != min(expected - start, limit + 1):
+            raise ev_stations.inconsistent()
+        if not rows:
+            raise HTTPException(422, "충전소 페이지 범위를 벗어났습니다.")
+        if any(row.ordinal != start + i for i, row in enumerate(rows)):
+            raise ev_stations.inconsistent()
+        return await _render(request, session, render_limiter, partial(
+            _ev_station_page, head, full_at, rows[:limit], len(rows) > limit,
+        ))
 
     @router.get("/fuel-stations", response_model=FuelStationExportPage)
     @_bounded
@@ -676,6 +733,18 @@ def _loads(value: str | None) -> Any:
 
 
 # 아래 구성 함수는 worker thread에서 돈다. 인자는 닫힌 snapshot에서 꺼낸 Core `Row`·평범한 값뿐이다.
+
+def _ev_station_page(head, full_at, rows, has_more) -> EvStationExportPage:
+    items = []
+    for row in rows:
+        item = ev_stations.station(row.match_key, _loads(row.payload))
+        items.append(ExportEvStation(**item.model_dump(), natural_key=item.station_id))
+    return EvStationExportPage(
+        **head.model_dump(), generated_at=now_utc(), items=items, has_more=has_more,
+        next_cursor=f"{head.generation}.{rows[-1].ordinal + 1}" if has_more else None,
+        collection=EvExportCollection(last_success_at=head.collected_at, full_collected_at=full_at),
+    )
+
 
 def _fuel_station_page(
     collection: ExportCollectionState, page: Sequence[Any], has_more: bool, price_rows: Sequence[Any],

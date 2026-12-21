@@ -7,6 +7,7 @@ export const TRANSPORT_ENDPOINTS = [
   "transport/highways/road-traffic",
   "transport/highways/incidents",
   "transport/fuel/stations",
+  "transport/ev/stations",
   "transport/fuel/statistics",
   "transport/fuel/statistics/history",
   "transport/fuel/regions",

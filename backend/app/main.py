@@ -105,6 +105,7 @@ from app.models import (
     RailStationReference,
     RestAreaReference,
 )
+from app.ev_stations import ev_router
 from app.mobility import mobility_router
 from app.public_parking_routes import build_public_parking_router, current_parking_conditions
 from app.schemas import (
@@ -322,6 +323,29 @@ class _RedactExceptionLogFilter(logging.Filter):
 _REDACTED_EXCEPTION_LOGGERS = (__name__, "uvicorn.error")
 
 
+def _ev_log_target(target: str) -> str:
+    path = target.partition("?")[0].rstrip("/")
+    stations = "/v1/transport/ev/stations"
+    if path.startswith(stations + "/"):
+        return stations + "/{station_id}"
+    if path in (
+        stations, "/v1/transport/mobility/ev", "/v1/service/exports/mobility/ev", "/v1/service/exports/ev-stations",
+    ):
+        return path
+    return target
+
+
+def _redact_ev_access_target(record: logging.LogRecord) -> bool:
+    # Uvicorn의 h11·httptools는 접근 로그의 세 번째 인자로 경로와 질의를 함께 전달한다.
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5 or not isinstance(args[2], str):
+        return True
+    target = _ev_log_target(args[2])
+    if target != args[2]:
+        record.args = (*args[:2], target, *args[3:])
+    return True
+
+
 def _install_exception_log_redaction(settings: Settings) -> None:
     secrets_to_hide = tuple(
         secret
@@ -461,6 +485,7 @@ def cached_transport_statistics(handler):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
+    logging.getLogger("uvicorn.access").addFilter(_redact_ev_access_target)
     _install_exception_log_redaction(resolved_settings)
     engine, session_factory = create_engine_and_session_factory(resolved_settings.database_url)
     fuel_mcp_http = fuel_mcp_gate = None
@@ -718,7 +743,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if code is not None:
             # 503 사유가 응답 detail에만 있고 로그에는 status만 남던 문제(감사 T23-10).
             logger.warning("problem response status=%s code=%s path=%s detail=%s",
-                           exc.status_code, code, request.url.path, exc.detail)
+                           exc.status_code, code, _ev_log_target(request.url.path), exc.detail)
         return JSONResponse(
             status_code=exc.status_code,
             content=problem_body(status=exc.status_code, title=HTTPStatus(exc.status_code).phrase,
@@ -908,6 +933,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/features/places", "get", "504"):
                 "장소 지도 시한(기본 25초) 초과. 계산을 취소했다. 범위를 좁히거나 Retry-After 초 뒤 다시 조회한다.",
         }
+        for code in ("429", "504"):
+            retry_after_errors[("/v1/transport/ev/stations", "get", code)] = retry_after_errors[
+                ("/v1/transport/features/places", "get", code)
+            ]
         retry_after_header = {
             "description": "다시 조회하기 전에 기다릴 초",
             "schema": {"type": "integer", "minimum": 0},
@@ -937,8 +966,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/rail/departures", "get"): (404,),
             ("/v1/transport/admin/rail-station-mappings/automatic", "get"): (404, 409, 503),
             ("/v1/transport/admin/rail-station-mappings/automatic", "post"): (404, 409, 503),
+            ("/v1/transport/ev/stations", "get"): (409, 429, 503, 504),
+            ("/v1/transport/ev/stations/{station_id}", "get"): (404, 409, 503),
             # 내부 서비스 export는 토큰·접속 주소가 맞지 않으면 경로를 숨기고(404), 근거 수집이
             # 이력 없음·실패·stale이면 503이다(ADR-013).
+            ("/v1/service/exports/ev-stations", "get"): (404, 409, 503),
             ("/v1/service/exports/fuel-stations", "get"): (404, 503),
             ("/v1/service/exports/rest-areas", "get"): (404, 503),
             ("/v1/service/exports/rest-area-fuel-prices", "get"): (404, 503),
@@ -4020,6 +4052,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved_settings, get_db, require_admin_token,
         lambda: refresh_provider_keys_safely(app, force=True),
     ), prefix="/v1")
+    app.include_router(ev_router(get_db), prefix="/v1/transport")
     app.include_router(mobility_router(get_db), prefix="/v1/transport")
     app.include_router(build_public_parking_router(get_db), prefix="/v1")
     app.include_router(build_general_rail_router(get_db), prefix="/v1")

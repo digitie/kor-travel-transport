@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.services.ev_values import CHARGER_KIND, CHARGER_STATUS
+
 FuelSearchProductCode = Literal["B027", "B034", "D047", "C004", "K015"]
 
 
@@ -2360,3 +2362,63 @@ class AdminIdentity(BaseModel):
 
     actor: str = Field(description="관리 BFF가 실은 세션 사용자(`x-transport-admin-actor`). 없으면 transport-admin.")
     roles: list[AdminRoleLabel]
+
+
+class EvCharger(BaseModel):
+    id: str
+    kind: str | None = Field(pattern=CHARGER_KIND)
+    kw: FiniteFloat | None = Field(ge=0)
+    status: str | None = Field(pattern=CHARGER_STATUS)
+    updated: str | None = Field(description="원천 상태 갱신 시각(KST YYYYMMDDhhmmss)")
+
+
+class EvStation(BaseModel):
+    station_id: str = Field(description="환경공단 statId. 세대가 바뀌어도 같은 충전소의 식별자")
+    provider_id: str
+    name: str
+    address: str | None
+    operator: str | None
+    hours: str | None
+    latitude: FiniteFloat | None = Field(ge=32, le=40)
+    longitude: FiniteFloat | None = Field(ge=124, le=132)
+    available: int = Field(description="수집 당시 상태 코드 2인 충전기 수. 실시간 보장 없음")
+    total: int
+    max_kw: FiniteFloat | None
+    chargers: list[EvCharger]
+
+
+class EvGeneration(BaseModel):
+    collected_at: datetime
+    generation: str
+
+
+class EvStationPage(EvGeneration):
+    items: list[EvStation]
+    has_more: bool
+
+
+class EvStationDetail(EvGeneration):
+    item: EvStation
+
+
+class EvExportCollection(BaseModel):
+    """Map이 읽는 참조 집합 상태. EV 원장에는 실패 시도 이력이 없다."""
+
+    source: Literal["keco_ev"] = "keco_ev"
+    last_success_at: datetime
+    failed: Literal[False] = False
+    stale: Literal[False] = False
+    full_collected_at: datetime
+
+
+class ExportEvStation(EvStation):
+    natural_key: str
+    source: Literal["keco_ev"] = "keco_ev"
+
+
+class EvStationExportPage(EvGeneration):
+    generated_at: datetime
+    collection: EvExportCollection
+    items: list[ExportEvStation]
+    next_cursor: str | None
+    has_more: bool

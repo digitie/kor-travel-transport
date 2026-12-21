@@ -1,16 +1,18 @@
 """환경공단 충전기 원장과 최근 10분 상태 반영."""
 
-from datetime import datetime
+import re
 from xml.etree import ElementTree
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.time_utils import SEOUL_TZ, now_utc
+from app.ev_stations import full_time
 from app.mobility import lock_generation
 from app.models import EvDailyBudget, MobilityRecord
+from app.services.ev_values import CHARGER_KIND, CHARGER_STATUS, STATION_ID, summary, valid_stamp
 from app.services.mobility_collection import coordinate, number
 
 
@@ -37,6 +39,8 @@ async def fetch(factory, client, key, incremental):
     if incremental:
         params["period"] = 10
     count = 0
+    expected = None
+    seen = set()
     for page in range(1, 901):
         await reserve(factory)
         response = await client.get(
@@ -47,9 +51,18 @@ async def fetch(factory, client, key, incremental):
         if root.findtext(".//resultCode") != "00" or int(root.findtext(".//pageNo")) != page:
             raise ValueError("충전기 응답 오류")
         total = int(root.findtext(".//totalCount"))
+        if expected is not None and total != expected:
+            raise ValueError("충전기 응답 총건수 변경")
+        expected = total
         items = root.findall(".//item")
         for item in items:
-            yield {c.tag: (c.text or "").strip() for c in item}
+            row = {c.tag: (c.text or "").strip() for c in item}
+            if not incremental:
+                pair = row.get("statId"), row.get("chgerId")
+                if pair in seen:
+                    raise ValueError("전량 응답 충전기 중복")
+                seen.add(pair)
+            yield row
         count += len(items)
         if count == total:
             return
@@ -58,27 +71,9 @@ async def fetch(factory, client, key, incremental):
     raise ValueError("충전기 응답 누락")
 
 
-def summary(station):
-    chargers = station["chargers"]
-    station.update(
-        total=len(chargers),
-        available=sum(c["status"] == "2" for c in chargers),
-        max_kw=max((c["kw"] for c in chargers if c["kw"] is not None), default=None),
-    )
-    return station
-
-
-def valid_stamp(value):
-    if value and len(value) == 14 and value.isascii() and value.isdigit():
-        try:
-            datetime.strptime(value, "%Y%m%d%H%M%S")
-            return value
-        except ValueError:
-            pass
-    return ""
-
-
 def merge_status(charger, stamp, status):
+    if status and not re.fullmatch(CHARGER_STATUS, status):
+        raise ValueError("충전기 상태 코드 오류")
     previous = valid_stamp(charger.get("updated"))
     if not stamp or stamp < previous:
         return False
@@ -96,15 +91,17 @@ async def stations(factory, key, incremental, at):
     async with httpx.AsyncClient(timeout=60) as client:
         async for row in fetch(factory, client, key, incremental):
             sid, cid = row["statId"], row["chgerId"]
-            if not sid or not cid:
-                raise ValueError("충전기 식별자 누락")
+            if not incremental and row.get("delYn") == "Y":
+                continue
+            if not re.fullmatch(STATION_ID, sid) or not re.fullmatch(STATION_ID, cid):
+                raise ValueError("충전기 식별자 오류")
             if incremental:
                 stamp = valid_stamp(row.get("statUpdDt"))
                 if stamp:
                     merge_status(indexed.setdefault(sid, {}).setdefault(cid, {}), stamp, row["stat"])
                 continue
-            if row.get("delYn") == "Y":
-                continue
+            if row.get("chgerType") and not re.fullmatch(CHARGER_KIND, row["chgerType"]):
+                raise ValueError("충전기 종류 코드 오류")
             station = indexed.setdefault(
                 sid,
                 dict(
@@ -129,7 +126,10 @@ async def stations(factory, key, incremental, at):
         return await apply_delta(factory, indexed, at)
     for station in indexed.values():
         station["chargers"] = list(station["chargers"].values())
-    return [summary(s) for s in indexed.values()]
+    items = [summary(s) for s in indexed.values()]
+    if items:
+        items[0].update(full_collected_at=at.isoformat(), full_count=len(items))
+    return items
 
 
 async def apply_delta(factory, indexed, at):
@@ -138,6 +138,11 @@ async def apply_delta(factory, indexed, at):
         condition = MobilityRecord.dataset == "ev"
         if await lock_generation(session, "ev", at) is None:
             raise ValueError("충전기 원장 필요")
+        head = await session.get(MobilityRecord, ("ev", 0), with_for_update=True)
+        if "full_collected_at" not in head.payload:
+            full_at = await full_time(session, head.payload, head.collected_at)
+            if full_at is not None:
+                head.payload = dict(head.payload, full_collected_at=full_at.isoformat())
         keys = list(indexed)
         for start in range(0, len(keys), 500):
             stmt = select(MobilityRecord).where(
@@ -152,7 +157,5 @@ async def apply_delta(factory, indexed, at):
                         changed += 1
                 station["chargers"] = chargers
                 record.payload = summary(station)
-        await session.execute(
-            update(MobilityRecord).where(condition, MobilityRecord.ordinal == 0).values(collected_at=at)
-        )
+        head.collected_at = at
     return changed
