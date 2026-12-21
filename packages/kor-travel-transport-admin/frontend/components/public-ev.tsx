@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Clock3, PlugZap, SearchIcon, Zap } from "lucide-react";
 import { dateTime } from "@/lib/journey";
 import type { EvPage, EvStation } from "@/lib/ev-stations";
@@ -45,8 +45,10 @@ function Summary({ page, label }: { page: EvPage; label: string }) {
   const total = page.items.reduce((n, s) => n + s.total, 0);
   const waiting = page.items.reduce((n, s) => n + s.available, 0);
   return <div className="ev-summary" role="status">
-    <h2>{label}</h2>
-    <p>이 페이지 <b>{page.items.length}곳</b> · 총 {total}대 · <strong>대기 {waiting}대</strong></p>
+    <h2>{page.items.length ? label : "검색 결과가 없습니다."}</h2>
+    {page.items.length
+      ? <p>이 페이지 <b>{page.items.length}곳</b> · 총 {total}대 · <strong>대기 {waiting}대</strong></p>
+      : <p>다른 이름이나 지도 범위로 찾아보세요.</p>}
     <p className="ev-time"><Clock3 aria-hidden size={14} /><time dateTime={page.collected_at}>{dateTime(page.collected_at)}</time> 수집 · 실시간 아님</p>
   </div>;
 }
@@ -81,6 +83,17 @@ export function PublicEv() {
   const { selection, search } = request;
   const [draft, setDraft] = useState("");
   const results = useRef<HTMLElement>(null);
+  const ready = Boolean(current);
+  // 낮은 화면은 문서도 스크롤된다. 응답을 기다리는 동안 다른 곳으로 옮긴 초점은 그대로 둔다.
+  useLayoutEffect(() => {
+    const panel = results.current;
+    if (!panel || document.activeElement !== panel) return;
+    const rect = panel.getBoundingClientRect();
+    if (rect.top < 0 || rect.bottom > window.innerHeight) {
+      panel.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [request, ready]);
+
   function focusResults() {
     results.current?.focus({ preventScroll: true });
     if (results.current) results.current.scrollTop = 0;
@@ -128,9 +141,8 @@ export function PublicEv() {
       {current?.page && <>
         {search.reset && <p role="status" className="ev-feedback">자료가 갱신되어 첫 페이지로 이동했습니다.</p>}
         <Summary page={current.page} label={label} />
-        {current.page.items.length ? <ul>{current.page.items.map(item =>
-          <StationRow key={item.station_id} item={item} select={select} />)}</ul>
-          : <p className="ev-feedback">검색 결과가 없습니다. 다른 이름이나 지도 범위로 찾아보세요.</p>}
+        {current.page.items.length > 0 && <ul>{current.page.items.map(item =>
+          <StationRow key={item.station_id} item={item} select={select} />)}</ul>}
         <Paging page={current.page} search={search} move={move} />
       </>}
     </section>

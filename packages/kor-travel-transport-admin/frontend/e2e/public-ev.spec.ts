@@ -195,3 +195,35 @@ test("늦은 위치 성공·거부가 충전소 선택, 검색과 직접 이동�
   await respond(true);
   await expect(page.locator(".user-location-marker")).toHaveCount(0);
 });
+
+for (const [width, height] of [[334, 188], [667, 375]]) {
+  test(width + "px 검색 직후 빈 결과에 초점이 있고 안내가 보인다", async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await loadMap(page);
+    await page.route("**/api/public/ev/stations?*", route => route.fulfill({ json: { ...list, items: [] } }));
+    const input = page.getByRole("searchbox");
+    await input.fill("없는 충전소");
+    await input.press("Enter");
+    const results = page.getByRole("region", { name: "충전소 목록" });
+    const message = results.getByText(/검색 결과가 없습니다/);
+    await expect(message).toBeVisible();
+    await expect(results).toBeFocused();
+    await expect(results).toBeInViewport();
+    await expect(message).toBeInViewport({ ratio: 1 });
+  });
+
+  test(width + "px 마커 선택 직후 상세의 목록 복귀 버튼이 보인다", async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await loadMap(page);
+    await page.getByRole("button", { name: /시청 공영주차장, 수집 당시/ }).click();
+    const detail = page.getByRole("region", { name: "충전소 상세" });
+    await expect(detail.getByText("충전기 상세", { exact: false })).toBeVisible();
+    await expect(detail).toBeFocused();
+    const back = detail.getByRole("button", { name: "목록으로" });
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await back.click();
+    const row = page.getByRole("button", { name: /시청 공영주차장 서울/ });
+    await expect(row).toBeFocused();
+    await expect(row).toBeInViewport();
+  });
+}
