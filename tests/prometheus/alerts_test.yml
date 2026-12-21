@@ -316,3 +316,20 @@ tests:
       - eval_time: 20m
         alertname: KorTravelTransportApi5xxPresent
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-transport-backend"}'
+        values: '1x40'
+      - series: 'transport_fuel_state_pairs{job="kor-travel-transport-backend"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: KorTravelTransportFuelStateUnknown
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: KorTravelTransportFuelDataStale
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: KorTravelTransportFuelDataAging
+        exp_alerts: []

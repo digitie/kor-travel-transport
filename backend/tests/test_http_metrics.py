@@ -251,3 +251,15 @@ def test_metrics_compose_only_backend_opt_in():
                 assert text.count(name) == 2
             else:
                 assert name not in text
+
+
+def test_scrape_needs_explicit_destination_host_even_with_bearer():
+    host = "192.0.2.42"
+    headers = {**BEARER, "Host": f"{host}:12302"}
+    opts = dict(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN)
+    denied = TestClient(application(**opts))
+    assert denied.get(PATH, headers=headers).status_code == 400
+    allowed = TestClient(application(trusted_hosts_csv=f"localhost,{host}", **opts))
+    assert allowed.get(PATH, headers=headers).status_code == 200
+    assert allowed.get(PATH, headers={"Host": host}).status_code == 404
+    assert allowed.get(PATH, headers={**BEARER, "Host": "other.invalid"}).status_code == 400
