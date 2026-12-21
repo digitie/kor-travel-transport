@@ -1,6 +1,7 @@
 """전기차 충전소 공개 조회와 Map 공급 계약. 외부 연결 없이 게시본으로 검증한다."""
 
 import asyncio
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -139,8 +140,6 @@ def test_ev_map_pages(map_client):
 
 
 def test_ev_export_stale_and_gap(map_client):
-    from datetime import timedelta
-
     from sqlalchemy import delete
 
     client = map_client
@@ -179,3 +178,124 @@ def test_ev_refuses_incomplete_generation(client, monkeypatch, total):
     with pytest.raises(ValueError, match="중복" if total == 2 else "총건수"):
         asyncio.run(collect(client.app.state.session_factory, "ev", "fixture"))
     assert client.get(PUBLIC).json() == before
+
+
+def test_ev_publication_through_export(map_client, monkeypatch):
+    """전량과 상태 증분의 시각을 구분하고 잘못된 신규 원장은 게시하지 않는다."""
+    from app.services.mobility_collection import collect
+
+    client = map_client
+    calls = []
+    values = {"statId": "S01", "chgerId": "01", "chgerType": "02", "stat": "2", "statUpdDt": "20261221090000"}
+
+    async def response(self, url, params):
+        calls.append(url.rsplit("/", 1)[1])
+        fields = "".join(f"<{k}>{v}</{k}>" for k, v in values.items())
+        return httpx.Response(200, request=httpx.Request("GET", url), text=f"""
+            <response><resultCode>00</resultCode><pageNo>1</pageNo><totalCount>1</totalCount>
+            <item>{fields}<statNm>시청</statNm><useTime>야간</useTime><output>50</output>
+            <busiCall>숨김</busiCall><raw>숨김</raw></item></response>""")
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", response)
+    factory = client.app.state.session_factory
+    assert asyncio.run(collect(factory, "ev", "fixture")) == 1
+    first = client.get(EXPORT, headers=HEADERS)
+    assert "숨김" not in first.text
+    assert first.json()["items"][0]["available"] == 1
+    assert client.get("/v1/transport/mobility/ev", params={"q": "야간"}).json()["items"]
+    values.update(stat="3", statUpdDt="20261221090100")
+    assert asyncio.run(collect(factory, "ev", "fixture", incremental=True)) == 1
+    second = client.get(EXPORT, headers=HEADERS).json()
+    assert second["generation"] != first.json()["generation"]
+    assert second["collection"]["full_collected_at"] == first.json()["collected_at"]
+    assert second["items"][0]["available"] == 0
+    assert second["items"][0]["chargers"][0]["updated"] == values["statUpdDt"]
+    assert calls == ["getChargerInfo", "getChargerStatus"]
+    for key in ("statId", "chgerId", "stat", "chgerType"):
+        with monkeypatch.context() as changes:
+            changes.setitem(values, key, "잘못된/값")
+            with pytest.raises(ValueError, match="충전기"):
+                asyncio.run(collect(factory, "ev", "fixture"))
+    with monkeypatch.context() as changes:
+        changes.setitem(values, "stat", "잘못된 상태")
+        with pytest.raises(ValueError, match="충전기 상태"):
+            asyncio.run(collect(factory, "ev", "fixture", incremental=True))
+    assert client.get(PUBLIC).json()["generation"] == second["generation"]
+
+
+@pytest.mark.parametrize("size,changed", [(1, False), (1, True), (2, False), (2, True)])
+def test_ev_legacy_delta_does_not_refresh_full_age(map_client, size, changed):
+    from app.services.ev_collection import apply_delta
+
+    client = map_client
+    old = now_utc() - timedelta(days=95)
+    save(client, *[example(str(i)) for i in range(size)], at=old)
+    expected = "EXPORT_SOURCE_INCONSISTENT" if size == 1 else "EXPORT_SOURCE_NOT_CURRENT"
+    assert client.get(EXPORT, headers=HEADERS).json()["code"] == expected
+    delta = {"0": {"01": dict(status="3", updated="20261222160000")}} if changed else {}
+    assert asyncio.run(apply_delta(client.app.state.session_factory, delta, now_utc())) == int(changed)
+    assert client.get(PUBLIC).json()["items"][0]["available"] == int(not changed)
+    old_export = client.get(EXPORT, headers=HEADERS)
+    assert old_export.status_code == 503 and old_export.json()["code"] == expected
+
+    async def head():
+        async with client.app.state.session_factory() as session:
+            return (await session.get(MobilityRecord, ("ev", 0))).payload
+
+    assert asyncio.run(head()).get("full_collected_at") == (old.isoformat() if size > 1 else None)
+
+
+def test_ev_legacy_already_updated_and_boundary(map_client, monkeypatch):
+    from app.core.time_utils import serialize_utc
+    from sqlalchemy import update
+
+    client = map_client
+    now = now_utc()
+    at = now - timedelta(days=93)
+    save(client, example(), example("B"), example("C"), at=at)
+
+    async def change(ordinal):
+        async with client.app.state.session_factory.begin() as session:
+            await session.execute(update(MobilityRecord).where(
+                MobilityRecord.dataset == "ev", MobilityRecord.ordinal == ordinal,
+            ).values(collected_at=now))
+
+    asyncio.run(change(0))
+    monkeypatch.setattr("app.service_exports.now_utc", lambda: now)
+    page = client.get(EXPORT, headers=HEADERS).json()
+    assert page["collection"]["full_collected_at"] == serialize_utc(at).isoformat().replace("+00:00", "Z")
+    monkeypatch.setattr("app.service_exports.now_utc", lambda: now + timedelta(microseconds=1))
+    assert client.get(EXPORT, headers=HEADERS).json()["code"] == "EXPORT_SOURCE_NOT_CURRENT"
+    asyncio.run(change(2))
+    assert client.get(EXPORT, headers=HEADERS).json()["code"] == "EXPORT_SOURCE_INCONSISTENT"
+
+
+def test_ev_duplicate_across_pages_and_missing_tail(map_client):
+    client = map_client
+    save(client, example(), example("B"), example())
+    for path, headers in ((PUBLIC, {}), (PUBLIC + "/A01", {}), (EXPORT, HEADERS)):
+        resp = client.get(path, params={"limit": 1}, headers=headers)
+        assert resp.status_code == 503 and resp.json()["code"] == "EXPORT_SOURCE_INCONSISTENT"
+    save(client, dict(example(), full_count=3, full_collected_at=now_utc().isoformat()), example("B"))
+    page = client.get(EXPORT, params={"limit": 1}, headers=HEADERS).json()
+    end = client.get(EXPORT, params={"cursor": page["next_cursor"]}, headers=HEADERS)
+    assert end.status_code == 503 and end.json()["code"] == "EXPORT_SOURCE_INCONSISTENT"
+
+
+def test_ev_invalid_delta_rolls_back_legacy_metadata(client):
+    from app.services.ev_collection import apply_delta
+
+    save(client, example(), example("B"))
+    factory = client.app.state.session_factory
+    before = client.get(PUBLIC).json()
+    delta = {"A01": {"01": dict(updated="20261222160000", status="bad")}}
+    with pytest.raises(ValueError, match="상태 코드"):
+        asyncio.run(apply_delta(factory, delta, now_utc()))
+    assert client.get(PUBLIC).json() == before
+
+    async def check():
+        async with factory() as session:
+            row = await session.get(MobilityRecord, ("ev", 0))
+            assert "full_collected_at" not in row.payload
+
+    asyncio.run(check())

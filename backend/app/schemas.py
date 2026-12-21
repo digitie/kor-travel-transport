@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.services.ev_values import CHARGER_KIND, CHARGER_STATUS
+
 FuelSearchProductCode = Literal["B027", "B034", "D047", "C004", "K015"]
 
 
@@ -2364,9 +2366,9 @@ class AdminIdentity(BaseModel):
 
 class EvCharger(BaseModel):
     id: str
-    kind: str | None = Field(pattern=r"^[0-9]{1,3}$")
+    kind: str | None = Field(pattern=CHARGER_KIND)
     kw: FiniteFloat | None = Field(ge=0)
-    status: str | None = Field(pattern=r"^[0-9]{1,2}$")
+    status: str | None = Field(pattern=CHARGER_STATUS)
     updated: str | None = Field(description="원천 상태 갱신 시각(KST YYYYMMDDhhmmss)")
 
 

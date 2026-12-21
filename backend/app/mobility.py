@@ -102,7 +102,7 @@ def mobility_router(get_db, *, export=False):
             raise unavailable(ProblemCode.EXPORT_NO_HISTORY, "아직 수집된 자료가 없습니다.")
         stmt = select(Record).where(Record.dataset == dataset)
         if dataset == "ev" and q.strip():
-            stmt = ev_search(stmt, q.strip())
+            stmt = ev_search(stmt, q.strip(), include_hours=True)
         elif q.strip():
             stmt = stmt.where(Record.search_text.contains(q.strip(), autoescape=True))
         rows = (await session.scalars(stmt.order_by(Record.ordinal).offset(offset).limit(limit + 1))).all()

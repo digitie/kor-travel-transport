@@ -2,19 +2,19 @@
 
 import hashlib
 import re
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import serialize_utc
 from app.models import MobilityRecord as Record
 from app.schemas import EvCharger, EvGeneration, EvStation, EvStationDetail, EvStationPage
-from app.services.ev_values import summary, valid_stamp
+from app.services.ev_values import STATION_ID, summary, valid_stamp
 from app.services.place_map_admission import place_map_admission
 
-STATION_ID = r"^[A-Za-z0-9_-]{1,64}$"
 EV = Record.dataset == "ev"
 
 
@@ -51,6 +51,36 @@ def station(key, payload):
         raise inconsistent() from None
 
 
+async def full_time(session, payload, at):
+    """구형 증분은 0번 시각만 바꿨다. 나머지 행이 증명하는 전량 시각만 복원한다."""
+    if "full_collected_at" in payload:
+        try:
+            value = datetime.fromisoformat(payload["full_collected_at"])
+        except (TypeError, ValueError):
+            return None
+        if value.tzinfo is None:
+            return None
+    else:
+        value, last = (await session.execute(
+            select(func.min(Record.collected_at), func.max(Record.collected_at)).where(EV, Record.ordinal > 0)
+        )).one()
+        if value is None or value != last:
+            return None
+    value = serialize_utc(value)
+    return value if value <= serialize_utc(at) else None
+
+
+async def require_unique(session, keys):
+    # 페이지 밖에 있는 중복도 기존 (dataset, match_key) 인덱스로 확인한다.
+    if not keys:
+        return
+    duplicate = select(Record.match_key).where(EV, Record.match_key.in_(keys)).group_by(
+        Record.match_key
+    ).having(func.count() > 1).limit(1)
+    if await session.scalar(duplicate) is not None:
+        raise inconsistent()
+
+
 async def current(session):
     at = await session.scalar(select(Record.collected_at).where(EV, Record.ordinal == 0))
     if at is None:
@@ -70,11 +100,13 @@ async def snapshot(session, expected):
     return head
 
 
-def search(query, term):
+def search(query, term, *, include_hours=False):
     if "\x00" in term:
         raise HTTPException(422, "검색어를 확인하세요.")
     # 비공개 원장 열이 검색 일치 여부로 노출되지 않게 한다.
     fields = [Record.match_key, *(Record.payload[k].as_string() for k in ("name", "address", "operator"))]
+    if include_hours:
+        fields.append(Record.payload["hours"].as_string())
     return query.where(or_(*(value.contains(term, autoescape=True) for value in fields)))
 
 
@@ -110,6 +142,7 @@ def ev_router(get_db):
             query = search(query, term)
         head = await snapshot(session, generation)
         rows = (await session.execute(query.order_by(Record.ordinal).offset(offset).limit(limit + 1))).all()
+        await require_unique(session, [r.match_key for r in rows[:limit]])
         return EvStationPage(**head.model_dump(), items=[station(*r) for r in rows[:limit]], has_more=len(rows) > limit)
 
     @router.get("/{station_id}", response_model=EvStationDetail)

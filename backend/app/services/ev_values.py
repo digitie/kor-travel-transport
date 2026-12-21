@@ -2,6 +2,10 @@
 
 from datetime import datetime
 
+STATION_ID = r"^[A-Za-z0-9_-]{1,64}$"
+CHARGER_KIND = r"^[0-9]{1,3}$"
+CHARGER_STATUS = r"^[0-9]{1,2}$"
+
 
 def summary(station):
     chargers = station["chargers"]

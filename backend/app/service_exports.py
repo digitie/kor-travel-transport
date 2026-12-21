@@ -261,14 +261,16 @@ def build_service_export_router(
         if cursor is not None and match[1] != head.generation:
             raise HTTPException(409, "충전소 자료가 갱신되었습니다. 첫 페이지부터 다시 조회하세요.")
         # 증분으로 0번 행 시각이 변경돼도 전량 원장의 유효 기간은 연장하지 않는다.
-        full = await session.scalar(select(MobilityRecord.payload["full_collected_at"].as_string()).where(
+        payload = await session.scalar(select(MobilityRecord.payload).where(
             ev_stations.EV, MobilityRecord.ordinal == 0,
         ))
-        try:
-            full_at = serialize_utc(datetime.fromisoformat(full)) if full is not None else head.collected_at
-        except (ValueError, TypeError):
-            raise ev_stations.inconsistent() from None
-        if not full_at <= head.collected_at <= now_utc():
+        if not isinstance(payload, dict):
+            raise ev_stations.inconsistent()
+        full_at = await ev_stations.full_time(session, payload, head.collected_at)
+        if full_at is None or head.collected_at > now_utc():
+            raise ev_stations.inconsistent()
+        expected = payload.get("full_count")
+        if expected is not None and (type(expected) is not int or expected < 1):
             raise ev_stations.inconsistent()
         # 참조 집합과 같이 정기 주기 3회(월 최대 31일)를 넘긴 원장으로 교체하지 않는다.
         if now_utc() - full_at > timedelta(days=31 * 3):
@@ -278,7 +280,10 @@ def build_service_export_router(
         ).where(ev_stations.EV, MobilityRecord.ordinal >= start).order_by(
             MobilityRecord.ordinal,
         ).limit(limit + 1))).all()
+        await ev_stations.require_unique(session, [r.match_key for r in rows[:limit]])
         await _end_snapshot(session)
+        if expected is not None and start < expected and len(rows) != min(expected - start, limit + 1):
+            raise ev_stations.inconsistent()
         if not rows:
             raise HTTPException(422, "충전소 페이지 범위를 벗어났습니다.")
         if any(row.ordinal != start + i for i, row in enumerate(rows)):
