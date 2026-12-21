@@ -3,10 +3,12 @@
 import argparse
 import asyncio
 import hashlib
+import json
 from dataclasses import fields
 from datetime import timedelta
 from typing import get_args
 
+from kortravelcommon.page_progress import check_page_progress
 from kric import KricAuthError
 from kric.maritime import KomsaPagination
 
@@ -61,26 +63,43 @@ def parking(row, at, operations=None, realtime=None):
     )
 
 
+PARKING_MAX_PAGES = 9999
+
+
 async def parking_index(method):
     index = {}
     total = None
     count = 0
-    for page_no in range(1, 10000):
+    previous = None
+    page_no = 1
+    while True:
         page = await method(page_no=page_no, num_of_rows=100)
         if total is None:
             total = page.total_count
         if total != page.total_count or page.page_no != page_no:
             raise ValueError("주차장 페이지 변경")
         count += len(page.items)
-        for item in page.items:
-            key = text(item.raw.get("prk_center_id"))
-            if key:
-                index[key] = None if key in index else item.raw
-        if page_no >= page.total_pages:
+        keys = [text(item.raw.get("prk_center_id")) for item in page.items]
+        fingerprint = json.dumps(keys, ensure_ascii=False)
+        has_next = page_no < page.total_pages
+        progress = check_page_progress(
+            previous, fingerprint, page_number=page_no, max_pages=PARKING_MAX_PAGES, has_next=has_next,
+        )
+        if progress.repeated:
+            # 같은 ID 목록도 응답 건수에는 포함하되 모두 중복이므로 다른 자료와 연결하지 않는다.
+            index.update(dict.fromkeys(key for key in keys if key))
+        else:
+            for key, item in zip(keys, page.items, strict=True):
+                if key:
+                    index[key] = None if key in index else item.raw
+        if not has_next:
             if count != total:
                 raise ValueError("주차장 응답 누락")
             return index
-    raise ValueError("주차장 페이지 한도 초과")
+        if progress.limit_exceeded:
+            raise ValueError("주차장 페이지 한도 초과")
+        previous = fingerprint
+        page_no += 1
 
 
 async def lots(client, live, at):

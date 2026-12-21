@@ -44,7 +44,11 @@ from app.models import (
 from app.services.field_completeness import CompletenessSpec, record_field_completeness
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
 from app.services.schema_drift import classified_error_name, is_schema_drift_error, provider_secrets, run_error_message
-from app.services.reference_exports import mark_reference_failure, promote_reference
+from app.services.reference_exports import (
+    mark_reference_failure,
+    promote_reference,
+    reference_below_quarter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -130,16 +134,16 @@ class RailMaritimeCollectionService:
         run_id = run.id
         try:
             stations, archive = await self._confirmed_rail_stations()
-            if previous_count and len(stations) < previous_count * 0.25:
+            if reference_below_quarter(previous_count, len(stations)):
                 stations, archive = await self._confirmed_rail_stations()
-                if len(stations) < previous_count * 0.25:
+                if reference_below_quarter(previous_count, len(stations)):
                     raise ValueError("철도 위치파일 급감 목록은 이전 성공집합을 보존합니다")
             # 파일 다운로드는 잠금 밖에서 끝내고, 기준 역 DB 반영 동안만 매핑 저장과 직렬화한다.
             await lock_rail_station_reference_catalog(session)
             current_head = await session.scalar(select(ReferenceExportState).where(
                 ReferenceExportState.kind == "rail-station", ReferenceExportState.scope_key == "nationwide",
             ).with_for_update())
-            if current_head and len(stations) < len(current_head.member_ids) * 0.25:
+            if current_head and reference_below_quarter(len(current_head.member_ids), len(stations)):
                 raise ValueError("최근 성공집합보다 급감한 철도 위치파일은 승인하지 않습니다")
             collected_at = now_utc()
             stored = 0
@@ -440,9 +444,9 @@ class RailMaritimeCollectionService:
             # Provider iterator는 page budget을 넘기면 오류로 끝나므로 첫 페이지 하나만
             # 성공으로 저장하는 일을 막는다. 실시간 운항시간표에는 사용하지 않는다.
             ports = await self._confirmed_ports(client)
-            if previous_count and len(ports) < previous_count * 0.25:
+            if reference_below_quarter(previous_count, len(ports)):
                 ports = await self._confirmed_ports(client)
-                if len(ports) < previous_count * 0.25:
+                if reference_below_quarter(previous_count, len(ports)):
                     raise ValueError("항구 급감 집합을 권위 있는 total receipt 없이 승인하지 않습니다")
             collected_at = now_utc()
             terminals = tuple([item async for item in client.iter_ferry_terminals(page_size=100, max_pages=20)])
@@ -455,7 +459,7 @@ class RailMaritimeCollectionService:
             current_head = await session.scalar(select(ReferenceExportState).where(
                 ReferenceExportState.kind == "ferry-port", ReferenceExportState.scope_key == "ports",
             ).with_for_update())
-            if current_head and len(ports) < len(current_head.member_ids) * 0.25:
+            if current_head and reference_below_quarter(len(current_head.member_ids), len(ports)):
                 raise ValueError("최근 성공집합보다 급감한 항구 목록은 보존합니다")
             for port in ports:
                 if port.port_id:

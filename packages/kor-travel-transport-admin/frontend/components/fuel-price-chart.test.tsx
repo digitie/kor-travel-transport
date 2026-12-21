@@ -71,3 +71,70 @@ test("주·월 버킷 점의 툴팁·키보드 안내는 시작일 하루가 아
     expect(differ).not.toContain("<strong>2026-01-05");
   } finally { await act(async () => root.unmount()); }
 });
+
+test("날짜 이동은 정렬한 고유 시각을 따르고 연속 입력·인덱스 축소·해제를 보존한다", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const zero = "1970-01-01T00:00:00Z";
+  const points = [
+    { time: zero, average: 1700, cheapest: { name: "시험점", longitude: 127, latitude: 37 } },
+    { time: "2026-11-02", average: 1702 },
+    { time: "2026-11-03", average: 1703 },
+    { time: "2026-11-04", average: 1704 },
+  ];
+  const render = async (rows: typeof points) => {
+    await act(async () => root.render(<FuelPriceChart label="이동 시험" series={[
+      { product: "B027", points: rows },
+      { product: "D047", points: rows.length > 1 ? [{ time: zero, average: 1500 }] : [] },
+    ]} />));
+  };
+  const status = () => container.querySelector('[role="status"]');
+  try {
+    await render([points[3], points[1], { time: "invalid", average: 99 }, points[0], points[2]]);
+    const button = container.querySelector<HTMLButtonElement>(".fuel-chart-keyboard")!;
+    button.focus();
+    const press = async (...keys: string[]) => {
+      await act(async () => {
+        for (const key of keys) {
+          const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+          button.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(key !== "Tab");
+        }
+      });
+      expect(document.activeElement).toBe(button);
+    };
+    expect(status()).toBeNull();
+    await press("ArrowLeft");
+    expect(status()?.textContent).toContain("1,703원/L");
+    await press("Escape", "ArrowRight");
+    expect(status()?.textContent).toContain("1,704원/L");
+    await press("Home", "ArrowLeft");
+    expect(status()?.textContent).toContain("1970-01-01 09:00");
+    expect(status()?.querySelectorAll("p")).toHaveLength(2);
+    expect(status()?.querySelector("a")?.getAttribute("href")).toBe("/fuel?longitude=127&latitude=37");
+    await press("ArrowRight", "ArrowRight", "Tab");
+    expect(status()?.textContent).toContain("1,703원/L");
+    await press("End", "ArrowRight");
+    await render(points.slice(0, 2));
+    await press("ArrowLeft");
+    expect(status()?.textContent).toContain("1,702원/L");
+    await press("ArrowLeft");
+    expect(status()?.textContent).toContain("1,700원/L");
+    await act(async () => button.click());
+    expect(status()?.textContent).toContain("1,702원/L");
+    await press("Escape");
+    expect(status()).toBeNull();
+    await render([]);
+    await press("ArrowRight");
+    expect(status()?.textContent).toBe("");
+    await render([points[0]]);
+    await press("ArrowLeft", "ArrowRight");
+    expect(status()?.textContent).toContain("1,700원/L");
+    await press("Escape");
+    expect(status()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

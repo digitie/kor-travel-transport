@@ -6,6 +6,7 @@ import * as echarts from "echarts/core";
 import { EChartsLineChart, escapeTooltipHtml as escapeHtml } from "@kor-travel/ui/echarts-line-chart";
 import Link from "next/link";
 import { Button } from "./ui/button";
+import { nextChartTime } from "@kor-travel/ui/chart-time-selector";
 import { normalizeColor } from "@kor-travel/ui/chart-runtime";
 import { fuelProductLabel } from "@/lib/transport-presentation";
 import { FUEL_CHART_ORDER, fuelChartTime, fuelInstant, fuelLineValues, fuelSpanText, fuelStationHref, type FuelChartPoint, type FuelChartSeries } from "@/lib/fuel-chart-model";
@@ -102,12 +103,19 @@ export default function FuelPriceChart({ series, label, window, showExtremes = t
       {palette.length ? <EChartsLineChart data={chartData} config={{}} xDataKey="time" animation={false} className="h-full" chartOptions={options} /> : <p role="status">차트 준비 중…</p>}
     </div>
     <Button type="button" variant="outline" size="sm" className="sr-only fuel-chart-keyboard" aria-label={`${label} 날짜 선택`} onClick={() => setActive(Math.max(0, times.length - 1))} onKeyDown={event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End", "Escape"].includes(event.key)) return;
+      const { key } = event;
+      if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End" && key !== "Escape") return;
       event.preventDefault();
-      if (event.key === "Escape") setActive(null);
-      else if (event.key === "Home") setActive(0);
-      else if (event.key === "End") setActive(Math.max(0, times.length - 1));
-      else setActive(value => Math.max(0, Math.min(times.length - 1, (value ?? times.length - 1) + (event.key === "ArrowLeft" ? -1 : 1))));
+      if (key === "Escape") {
+        setActive(null);
+        return;
+      }
+      setActive(index => {
+        // 목록이 줄어 선택 인덱스가 범위를 벗어나면 첫 왼쪽 이동은 마지막 점에 멈춘다.
+        const move = key === "ArrowLeft" && index !== null && index >= times.length ? "End" : key;
+        const next = nextChartTime(times, index === null ? null : times[index] ?? null, move);
+        return next === null ? 0 : times.indexOf(next);
+      });
     }}>날짜별 가격 확인 · 좌우 방향키 / Home / End</Button>
     <p className="sr-only">터치 또는 마우스로 날짜와 최저·최고·평균을 확인합니다. 좌우 방향키로 날짜를 선택할 수 있습니다.</p>
     <div className="fuel-chart-legend">{series.map((row, index) => <span key={row.product} style={{ borderLeft: `3px solid var(${tokens[(FUEL_CHART_ORDER.indexOf(row.product) < 0 ? index : FUEL_CHART_ORDER.indexOf(row.product)) % tokens.length]})`, paddingInlineStart: ".35rem" }}>{fuelProductLabel(row.product)}</span>)}</div>
