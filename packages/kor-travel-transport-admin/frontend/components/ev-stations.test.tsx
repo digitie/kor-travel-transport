@@ -49,9 +49,12 @@ test("검색과 페이지 이동에 같은 세대를 보내고 409 뒤 첫 쪽�
   const input = screen.getByRole("searchbox");
   fireEvent.change(input, { target: { value: " 중앙로 100% " } });
   fireEvent.click(screen.getByRole("button", { name: "검색" }));
-  fireEvent.click(await screen.findByRole("button", { name: "다음" }));
+  const next = await screen.findByRole("button", { name: "다음" });
+  fireEvent.change(input, { target: { value: "미제출" } });
+  fireEvent.click(next);
   expect(await screen.findByText(/첫 페이지로 이동/)).toBeTruthy();
-  expect(document.activeElement).toBe(input);
+  expect(screen.getByDisplayValue("미제출")).toBe(input);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "‘중앙로 100%’ 검색 결과 · 1페이지" }));
   expect(fetch.mock.calls.slice(1).map(([url]) => Object.fromEntries(new URL(url, "http://localhost").searchParams))).toEqual([
     { q: "중앙로 100%", limit: "10", offset: "0" },
     { q: "중앙로 100%", limit: "10", offset: "10", generation: page.generation },
@@ -71,4 +74,14 @@ test("취소한 첫 요청이 늦게 끝나도 검색 결과를 가리지 않는
   expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
   await act(async () => finish(Response.json({}, { status: 503 })));
   expect(screen.getByText("시청")).toBeTruthy();
+});
+
+test.each([
+  { items: [station, station] },
+  { items: [{ ...station, total: 2, chargers: [...station.chargers, ...station.chargers] }] },
+])("목록 내 충전소 또는 충전기 ID가 중복되면 잘못된 카드를 표시하지 않는다", async ({ items }) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...page, items })));
+  render(<EvStations />);
+  expect(await screen.findByText(/불러오지 못했습니다/)).toBeTruthy();
+  expect(screen.queryByRole("article")).toBeNull();
 });

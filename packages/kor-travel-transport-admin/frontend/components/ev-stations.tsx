@@ -55,20 +55,24 @@ function Results({ data, request, move }: { data: EvPage; request: EvQuery; move
 export function EvStations() {
   const { current, request, setRequest } = useEvStations();
   const [query, setQuery] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   function navigate(next: EvQuery) {
-    setQuery(next.q);
-    input.current?.focus();
+    // 페이징과 재시도는 제출한 조건만 사용하고 작성 중인 검색어는 보존한다.
     setRequest(next);
+    heading.current?.focus();
+    heading.current?.scrollIntoView?.({ block: "start" });
   }
   return <section aria-label="충전소 조회" className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere">
     <form role="search" className="flex min-w-0 gap-2" action={() => {
       setRequest({ offset: 0, q: query.trim() });
     }}>
-      <Input type="search" value={query} onChange={event => setQuery(event.target.value)} ref={input} maxLength={100} className="min-h-11! min-w-0 flex-1"
+      <Input type="search" value={query} onChange={event => setQuery(event.target.value)} maxLength={100} className="min-h-11! min-w-0 flex-1"
         aria-label="전기차 충전소 검색" placeholder="충전소명, 주소, 운영사, ID" />
       <Button type="submit" className="min-h-11!"><SearchIcon aria-hidden="true" />검색</Button>
     </form>
+    <h2 ref={heading} tabIndex={-1} className="scroll-mt-20 text-base font-semibold focus-visible:outline-2 focus-visible:outline-focus">
+      {request.q ? "‘" + request.q + "’ 검색 결과" : "전체 충전소"} · {request.offset / pageSize + 1}페이지
+    </h2>
     {!current && <p role="status">충전소 조회 중…</p>}
     {current?.error && <Alert><AlertDescription>
       <p>{current.error}</p>

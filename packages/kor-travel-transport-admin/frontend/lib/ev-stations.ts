@@ -11,12 +11,13 @@ const station = z.object({
   operator: optionalText, hours: optionalText,
   latitude: z.number().nullable(), longitude: z.number().nullable(),
   available: z.number().int().nonnegative(), total: z.number().int().nonnegative(),
-  max_kw: power, chargers: z.array(charger),
-}).refine(item => item.total === item.chargers.length && item.available <= item.total);
+  max_kw: power, chargers: z.array(charger).min(1),
+}).refine(item => item.total === item.chargers.length && item.available <= item.total
+  && new Set(item.chargers.map(c => c.id)).size === item.total);
 const page = z.object({
   collected_at: z.iso.datetime({ offset: true }),
   generation: z.string().min(1), has_more: z.boolean(), items: z.array(station),
-});
+}).refine(data => new Set(data.items.map(item => item.station_id)).size === data.items.length);
 
 export type EvStation = z.infer<typeof station>;
 export type EvPage = z.infer<typeof page>;

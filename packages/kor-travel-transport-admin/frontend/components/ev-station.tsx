@@ -34,7 +34,7 @@ export function EvStationCard({ station }: { station: EvStation }) {
   return <article className="@container min-w-0 rounded-control border border-border bg-card px-4 pt-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
-        <h2 className="text-base font-bold">{name}</h2>
+        <h3 className="text-base font-bold">{name}</h3>
         <p className="mt-1 text-text-secondary">{address || "주소 미제공"}</p>
       </div>
       {located ? <a href={stationAppShare({ name, latitude, longitude }).url} target="_blank" rel="noopener noreferrer"
