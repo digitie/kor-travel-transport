@@ -898,7 +898,7 @@ def probe_ev(gw: Gateway) -> None:
     origin = "https://ev.digitie.mywire.org"
     gen = "a" * 64
     query = ("q=%EC%84%9C%EC%9A%B8+probe-ev&limit=1000&offset=10000000&generation=" + gen
-             + "&min_longitude=126.9&max_latitude=38&min_latitude=37&max_longitude=127")
+             + "&min_longitude=126.912345&max_latitude=38&min_latitude=37&max_longitude=127")
     headers = [("Origin", origin), ("Authorization", "Bearer probe"), ("Cookie", "probe=1"),
                ("X-Transport-Admin-Token", "probe"), ("X-Transport-Listener", "internal"),
                ("X-Forwarded-For", "127.0.0.1"), ("X-Service-Token", "probe")]
@@ -933,7 +933,16 @@ def probe_ev(gw: Gateway) -> None:
                  base + "?q=%00", base + "?min_longitude=127", base + "?admin=1", base + "?generation=" + "A" * 64):
         check(f"ev: 잘못된 질의 차단 {path}", request(port, path)[0] == 422)
     check("ev: 차단·사전 요청이 backend에 닿지 않음", RECORDER.count() == before)
-    check("ev: 로그에 검색어 없음", "probe-ev" not in "".join(gw.logs()))
+    # 직접 호출과 BFF 모두 성공·오류 로그를 남기되 검색어·지도 범위·상세 ID는 남기지 않는다.
+    for source in (BFF_ADDR, "127.0.0.2"):
+        for target, expected in ((base + "?" + query, 200), (detail, 200),
+                                 (base + "?q=probe-ev&limit=0", 422), (base + "/backend-busy", 503)):
+            check(f"ev: 합성 접근 {source} {expected}", request(port, target, source=source)[0] == expected)
+    stdout, stderr = gw.logs()
+    check("ev: 정상·오류 접근 기록 확인", all(f"GET {entry} " in stdout for entry in
+          ("list 200", "detail 200", "list 422", "detail 503")))
+    check("ev: 로그에 검색어·좌표·상세 ID 없음", not any(value in stdout + stderr for value in
+          ("probe-ev", "%EC%84%9C", "서울", "126.912345", "AB-_09", "backend-busy")))
 
 
 def main() -> int:
