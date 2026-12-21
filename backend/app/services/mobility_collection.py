@@ -435,14 +435,21 @@ def _ferry_reason(error):
     return "server_unknown"
 
 
+class _RoutePagination(KomsaPagination):
+    def omit(self, offset: int) -> None:
+        # 고정 SDK는 변환에 성공한 페이지만 기록하고 공개 건너뛰기 메서드가 없다.
+        # 한 행 조회로 확인한 결측도 같은 누적 검증을 거친다. 아직 모르는 총건수는 추정하지 않는다.
+        self._record(offset + 1, 1, 1, self._total)
+
+
 async def _ferry_routes(request, log):
     # 코드 누락은 페이지 전체가 아닌 단일 행에서 재확인한 경우에만 제외한다.
     # 페이지 크기를 바꿔도 원래 범위 밖을 읽지 않게 0 기반 절대 위치로 분할한다.
-    pagination = KomsaPagination()
+    pagination = _RoutePagination()
     omitted = 0
 
     async def block(offset, size):
-        nonlocal pagination, omitted
+        nonlocal omitted
         try:
             page = await request(page_no=offset // size + 1, num_of_rows=size, pagination=pagination)
         except KricServerError as error:
@@ -451,10 +458,8 @@ async def _ferry_routes(request, log):
         else:
             return [_maritime_fields(item) for item in page], len(page)
 
-        # 실패한 페이지는 SDK의 누적 위치에 반영되지 않는다. 이후에는 SDK의
-        # 단일 페이지 검증을 사용하고, 빠진 행도 범위 길이에 포함한다.
-        pagination = None
         if size == 1:
+            pagination.omit(offset)
             omitted += 1
             return [], 1
         width = {100: 25, 25: 5, 5: 1}[size]
@@ -465,7 +470,7 @@ async def _ferry_routes(request, log):
             part, scanned = await block(start, width)
             rows.extend(part)
             count += scanned
-            if scanned < width:
+            if pagination.complete or scanned < width:
                 break
         if omitted == before:
             raise ValueError("분할 조회에서 누락 항로를 확인하지 못했습니다.")
@@ -475,7 +480,7 @@ async def _ferry_routes(request, log):
     for offset in range(0, 10_000, 100):
         batch, scanned = await block(offset, 100)
         routes.extend(batch)
-        if scanned < 100 or (pagination is not None and pagination.complete):
+        if pagination.complete or scanned < 100:
             if omitted:
                 log.warning("KOMSA ferry stage=route reason=missing_operating_code omitted=%d", omitted)
             return routes

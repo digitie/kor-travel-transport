@@ -46,7 +46,7 @@ def _ship(i, day):
     }
 
 
-def _provider(monkeypatch, routes, ships, *, schedule_error=None):
+def _provider(monkeypatch, routes, ships, *, schedule_error=None, split_routes=None):
     calls = []
 
     async def respond(self, request, **kwargs):
@@ -60,7 +60,7 @@ def _provider(monkeypatch, routes, ships, *, schedule_error=None):
                 for port, i in enumerate(ships)
             ]
         elif op == "get-oprt-rt-info-v3":
-            rows = routes
+            rows = split_routes if size < 100 and split_routes is not None else routes
         else:
             assert op == "get-oprt-schd-info-v2"
             i = int(params["psnshpNm"].removeprefix("선박"))
@@ -115,6 +115,82 @@ async def test_page_12_bad_route_retains_neighbors_and_all_statuses(
     assert "stage=route reason=missing_operating_code page=12 size=100" in caplog.text
     assert "omitted=1" in caplog.text and "unmatched status_rows=2" in caplog.text
     assert "private" not in caplog.text and "선박" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("total", "bad"), [(5, 0), (25, 0), (105, 104), (125, 124), (200, 100), (200, 199)]
+)
+async def test_split_stops_at_known_end(monkeypatch, total, bad):
+    routes = _routes(total)
+    del routes[bad]["nvg_seawy_cd"]
+    ships = [1, 177 if total == 200 else total - 2, bad]
+    calls = _provider(monkeypatch, routes, ships)
+    async with DataGoKrMaritimeClient("private") as client:
+        items = await source.maritime(client, "ferry", DAY, None)
+    assert [row["route"] and row["route"]["operating_route_code"] for row in items] == [
+        str(ships[0]),
+        str(ships[1]),
+        None,
+    ]
+    assert all(row["schedule"] for row in items)
+    assert all(
+        (page - 1) * size < total
+        for op, page, size in calls
+        if op == "get-oprt-rt-info-v3"
+    )
+
+
+@pytest.mark.parametrize("changed", [117, 251])
+def test_split_total_change_preserves_generation(client, monkeypatch, caplog, changed):
+    factory = client.app.state.session_factory
+    old = now_utc() - timedelta(days=2)
+    routes = _routes(251)
+    del routes[100]["nvg_seawy_cd"]
+    calls = _provider(
+        monkeypatch, routes[:250], [1, 177], split_routes=routes[:changed]
+    )
+
+    async def run():
+        async with factory.begin() as conn:
+            await publish(conn, "ferry", [{"name": "old"}], old)
+        with pytest.raises(KricServerError, match="totalCount"):
+            await source.collect(factory, "ferry", "private")
+        async with factory.begin() as conn:
+            (row,) = (
+                await conn.scalars(
+                    select(MobilityRecord).where(MobilityRecord.dataset == "ferry")
+                )
+            ).all()
+            assert row.payload == {"name": "old"}
+            assert serialize_utc(row.collected_at) == serialize_utc(old)
+
+    asyncio.run(run())
+    assert not any(op == "get-oprt-schd-info-v2" for op, _, _ in calls)
+    assert "stage=route reason=pagination" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("bad", "page", "size"), [(100, 102, 1), (0, 2, 100), (100, 3, 100)]
+)
+async def test_known_total_cannot_disappear_after_split(monkeypatch, bad, page, size):
+    routes = _routes(250)
+    del routes[bad]["nvg_seawy_cd"]
+    calls = _provider(monkeypatch, routes, [1, 177])
+    original = httpx.AsyncClient.send
+
+    async def missing_total(self, request, **kwargs):
+        response = await original(self, request, **kwargs)
+        if calls[-1] != ("get-oprt-rt-info-v3", page, size):
+            return response
+        payload = response.json()
+        del payload["response"]["body"]["totalCount"]
+        return httpx.Response(200, request=request, json=payload)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", missing_total)
+    async with DataGoKrMaritimeClient("private") as client:
+        with pytest.raises(KricServerError, match="totalCount"):
+            await source.maritime(client, "ferry", DAY, None)
+    assert calls[-1] == ("get-oprt-rt-info-v3", page, size)
 
 
 @pytest.mark.parametrize("field", ["lcns_seawy_cd", "nvg_seawy_nm"])
