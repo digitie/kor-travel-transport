@@ -98,11 +98,15 @@ def test_fuel_mcp_ui_copies_only_the_locked_vendor_archives_before_npm_ci() -> N
     copies = [line.split()[1:] for line in before.splitlines() if line.startswith("COPY ")]
     assert [f"{ui}/package.json", f"{ui}/package-lock.json", f"{ui}/.npmrc", "./"] in copies
     sources = [src for *paths, dest in copies if dest == f"/ui/{vendor}/" for src in paths]
-    # 버전은 npm이 결정한다. 고정 파일명이나 무관한 묶음까지 복사하는 *.tgz는 허용하지 않는다.
+    # Common 갱신 때 Dockerfile에 이전 버전이 남거나 무관한 묶음까지 들어가면 실패한다.
     prefixes = {name: name.lstrip("@").replace("/", "-") for name in local}
-    assert sorted(sources) == sorted(f"{vendor}/{prefix}-*.tgz" for prefix in prefixes.values())
-    copied = sorted(path.name for pattern in sources for path in ROOT.glob(pattern))
-    assert copied == sorted(catalog[name]["filename"] for name in local)
+    expected = sorted(str(vendor / catalog[name]["filename"]) for name in local)
+    assert sorted(sources) == expected
+    assert sorted(
+        str(path.relative_to(ROOT))
+        for prefix in prefixes.values()
+        for path in (ROOT / vendor).glob(f"{prefix}-*.tgz")
+    ) == expected
 
     for name, spec in local.items():
         entry = lock[f"node_modules/{name}"]
