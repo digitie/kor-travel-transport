@@ -68,7 +68,7 @@ from app.services import runtime_settings
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
-from app.services.current_projection import active, fuel_rows, projected_rows
+from app.services.current_projection import active, effective_rows, fuel_rows, price_version, projected_rows
 from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
@@ -1510,6 +1510,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> FuelStationResponse:
         read_at = now_utc()
         cutoff = read_at - timedelta(days=days)
+        if active(session) and session.bind.dialect.name == "postgresql" and not session.in_transaction():
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
         # 응답 전용 행에 ORM identity/state를 만들지 않고 원문 JSON도 읽지 않는다.
         query = select(*(column for column in FuelStation.__table__.columns
                          if column.name != "raw_item_json")).where(FuelStation.last_seen_at >= cutoff)
@@ -1521,7 +1523,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         stations = await fuel_rows(session, query)
         station_ids = [station.id for station in stations]
         price_rows = []
-        if station_ids:
+        version = await price_version(session, read_at, resolved_settings.release_sha) if station_ids and not product_code else None
+        if version:
+            price_rows = [
+                SimpleNamespace(fuel_station_id=pk, product_code=code, price=price, provider_updated_at=updated,
+                                observed_at=observed, collected_at=collected)
+                for pk, code, price, updated, observed, collected in await effective_rows(session, station_ids, read_at, version)
+                if serialize_utc(collected) >= cutoff
+            ]
+        elif station_ids:
             prices = effective_fuel_prices(station_ids, read_at)
             price_query = select(prices).where(prices.c.collected_at >= cutoff)
             if product_code:
@@ -1738,7 +1748,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 전용 유가 지도는 실제 10부터 가격을 공개한다. 혼합/다른 종류는 기존 경계다.
         detail_zoom = 10 if requested_kinds == ("fuel_station",) else 12
         read_at = now_utc()
-        page_key = page_boundary = None
+        page_key = page_boundary = proof = None
         # 통계/클러스터는 각자의 기존 신선도 경로를 유지한다.
         if not include_fuel_statistics and not include_viewport_sigungu and not include_center and (zoom is None or zoom >= detail_zoom):
             proof = await place_map_cache.snapshot(
@@ -2014,8 +2024,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 station_ids = [station.id for station in stations]
                 latest: dict[int, list[Any]] = {}
                 if station_ids:
-                    prices = effective_fuel_prices(station_ids, read_at)
-                    rows = (await session.execute(select(prices))).all()
+                    version = await price_version(session, read_at, resolved_settings.release_sha, proof) if shared else None
+                    rows = await effective_rows(session, station_ids, read_at, version)
                     # SQLAlchemy Row 필드 조회를 가격마다 반복하지 않고 한 번 풀어
                     # 현재 요청의 응답 투영을 만든다. 가격 조회·정렬·검증 경계는 유지한다.
                     for station_id, code, value, updated, observed, collected in rows:

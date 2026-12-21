@@ -99,3 +99,48 @@ def test_only_shared_api_receives_connection():
                 if key in service.get("environment", {}):
                     targets.append((filename, role, service["environment"][key]))
         assert targets == [("docker-compose.shared.yml", "backend", "${" + key + ":-}")]
+
+
+async def test_version_binds_trigger_revision_and_expiry():
+    from types import SimpleNamespace
+
+    from app.services.current_projection import price_version
+
+    session = SimpleNamespace(info={"transport_store": vk.Store(Memory(), b"fixture")},
+                              bind=SimpleNamespace(dialect=SimpleNamespace(name="postgresql")))
+    versions = [(f"places.fuel_{table}", "epoch", 1) for table in ("stations", "latest_prices", "refresh_prices")]
+    stamp = (None, (1, 2), ("trigger",), "release", versions, None)
+    version = await price_version(session, None, "release", (stamp, "future"))
+    assert version and version != await price_version(session, None, "release", (stamp, None))
+    versions[1] = ("places.fuel_latest_prices", "epoch", 2)
+    assert version != await price_version(session, None, "release", (stamp, "future"))
+    versions.pop()
+    assert await price_version(session, None, "release", (stamp, "future")) is None
+
+
+def test_effective_station_prices_use_complete_rows_and_expire(client):
+    from datetime import timedelta
+
+    from app.core.time_utils import now_utc
+    from app.models import FuelRefreshPrice
+    from app.services.current_projection import effective_rows
+    from test_fuel_statistics import seed
+
+    async def check():
+        async with client.app.state.session_factory.begin() as session:
+            at = now_utc()
+            await seed(session, at - timedelta(hours=1))
+            session.add(FuelRefreshPrice(fuel_station_id=2, product_code="B027", price=1510,
+                                         checked_at=at, observed_at=at, expires_at=at + timedelta(minutes=1)))
+            await session.flush()
+            memory = Memory()
+            session.info["transport_store"] = vk.Store(memory, b"fixture")
+            rows = await effective_rows(session, [2, 3], at, "first")
+            assert [r[2] for r in rows] == [1510, 1800]
+            calls = memory.calls
+            assert await effective_rows(session, [2], at, "first") == rows[:1]
+            assert memory.calls == calls + 1
+            expired = await effective_rows(session, [2], at + timedelta(minutes=1), "second")
+            assert expired[0][2] == 1600
+
+    client.portal.call(check)

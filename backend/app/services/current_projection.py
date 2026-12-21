@@ -1,5 +1,6 @@
 """원장이 선택한 현재 행만 읽는다. 검색 결과나 요청별 키는 만들지 않는다."""
 
+from hashlib import sha256
 from types import SimpleNamespace
 
 from pydantic_core import from_json, to_json
@@ -111,3 +112,59 @@ async def ranked_rows(session, query, generation, product):
             item["name"], item["brand_name"], item["price"] = values[row["station_key"]]
         result.append(item)
     return result
+
+
+async def price_version(session, at, release, proof=None):
+    """가격 원장·수동 덮어쓰기의 트리거와 다음 만료 경계가 모두 증명된 경우만 쓴다."""
+    from fastapi import HTTPException
+    from sqlalchemy.exc import DBAPIError
+
+    from app.services import place_map_cache
+
+    if not active(session) or session.bind.dialect.name != "postgresql":
+        return None
+    if proof is None:
+        try:
+            async with session.begin_nested():
+                proof = await place_map_cache.snapshot(session, at, release, False)
+        except (HTTPException, DBAPIError):
+            return None
+    if proof is None:
+        return None
+    stamp, boundary = proof
+    required = {"places.fuel_stations", "places.fuel_latest_prices", "places.fuel_refresh_prices"}
+    versions = [v for v in stamp[4] if v[0] in required]
+    if {v[0] for v in versions} != required:
+        return None
+    # 검색 조건·다른 수집 상태·엔진 참조는 포함하지 않는다.
+    return sha256(to_json([*stamp[1:4], versions, boundary])).hexdigest()
+
+
+async def effective_rows(session, station_ids, at, version):
+    """시설 검색과 무관하게 주유소 하나의 모든 유종을 같은 시점으로 읽는다."""
+    from datetime import datetime
+
+    from app.core.time_utils import serialize_utc
+    from app.services.fuel_refresh_prices import effective_fuel_prices
+
+    store = active(session)
+    if version is None or not store:
+        prices = effective_fuel_prices(station_ids, at)
+        return (await session.execute(select(prices).order_by(prices.c.fuel_station_id, prices.c.product_code))).all()
+
+    async def load(missing):
+        prices = effective_fuel_prices(missing, at)
+        rows = await session.execute(select(prices).order_by(prices.c.fuel_station_id, prices.c.product_code))
+        by_id = {pk: [] for pk in missing}
+        for pk, code, value, updated, observed, collected in rows:
+            by_id[pk].append([
+                code, float(value) if value is not None else None,
+                serialize_utc(updated).isoformat() if updated else None,
+                serialize_utc(observed).isoformat(), serialize_utc(collected).isoformat(),
+            ])
+        return by_id, by_id
+
+    values = await resolve(store, "fuel_effective", ((pk, version) for pk in station_ids), load)
+    return [(pk, code, price, datetime.fromisoformat(updated) if updated else None,
+             datetime.fromisoformat(observed), datetime.fromisoformat(collected))
+            for pk in station_ids for code, price, updated, observed, collected in values[pk]]

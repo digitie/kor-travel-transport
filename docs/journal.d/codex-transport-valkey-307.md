@@ -15,3 +15,9 @@
 - 충전소 목록·상세와 서비스 공급은 충전기 투영을 공유한다. 주유소 목록·비교·전용 지도와 서비스 공급은 표시명·시설을 공유하고 반경·화면 순위는 통계 세대별 가격을 읽는다. 휴게소·휴게소 유가·음식·돌발은 공급 API, 공항 명칭은 장소 API에 연결했다. 이력과 수동 유가 판정, 좌표·전화·원문, 공항 정적 번들은 원래 경로를 유지한다.
 - 기존 환경에서 python -m pytest -q tests/test_transport_valkey.py tests/test_ev_stations.py 변경 전 기준 18건과 추가 충전소 시험 1건 성공. 로컬 한정 pytest fixture로 open_store를 메모리 대역으로 고정해 반경·페이지·공급 5건, 동일 세대 정정·접근 제어·메뉴·비교·지도·공급 본문 일치 13건 성공(각 exit 0). PostgreSQL·실제 Valkey 성능과 운영 대조 NOT_RUN(합성 시험 범위).
 - 다음: 사전 적재와 세대 중첩 메모리 예산을 확인하고 전환 조건을 문서화한다.
+
+### 주유소 유효 가격
+
+- 기존 장소 revision 증명에서 주유소·최신 가격·수동 갱신 트리거와 다음 만료 시각을 묶어 지도와 관리자 목록의 유종 전체를 공유한다. 증명 실패 또는 특정 유종 목록은 SQL로 조회한다.
+- python -m pytest -q tests/test_transport_valkey.py tests/test_ev_stations.py::test_shared_station_projection tests/test_fuel_viewport_ranking.py::test_shared_rank_keeps_sql_population_and_detects_same_stamp_edits tests/test_service_exports.py::test_station_projection_never_grants_export_or_retains_raw 성공(9건, exit 0). 별도 메모리 대역으로 기존 수동 갱신·이력 분리, 동일 건수 순위 교체와 EV 세대 오류 등 10건 성공(exit 0).
+- 다음: 선택형 사전 적재와 메모리 예산을 검증한다.
