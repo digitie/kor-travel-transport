@@ -2,6 +2,10 @@
 # scripts/gateway-probe.py의 NGINX_IMAGE와 같은 값이어야 한다.
 FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
+# 64MiB에서 호스트 CPU 수에 따라 worker가 과다 생성되지 않도록 Odroid 기준에 맞춘다.
+RUN sed -i 's/^worker_processes .*;/worker_processes 4;/' /etc/nginx/nginx.conf \
+    && grep -qx 'worker_processes 4;' /etc/nginx/nginx.conf
+
 # Python/DB/수집기 없이 이미 검증된 ev reader 경로만 전달한다.
 ENV TRANSPORT_EV_API_PORT=12309
 COPY --chmod=0644 deploy/transport-ev/api-gateway.conf.template /etc/nginx/templates/default.conf.template

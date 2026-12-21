@@ -890,6 +890,8 @@ def check_ev_compose() -> None:
 
 def probe_ev(gw: Gateway) -> None:
     check_render(gw)
+    config = run(["docker", "exec", gw.container, "cat", "/etc/nginx/nginx.conf"])
+    check("ev: 호스트 크기와 무관하게 worker 4개", "worker_processes 4;" in config.stdout.splitlines())
     port = gw.port
     base = "/v1/transport/ev/stations"
     detail = base + "/AB-_09"
@@ -982,7 +984,7 @@ def main() -> int:
                        ["--memory", FUEL_MEMORY, "--memory-swap", FUEL_MEMORY_SWAP, *cpuset])
 
         ev = Gateway("ev", ev_tag, args.ev_port, "TRANSPORT_EV_API_PORT", EV_TEMPLATE,
-                     ["--memory", FUEL_MEMORY, "--memory-swap", FUEL_MEMORY_SWAP, *cpuset])
+                     ["--memory", FUEL_MEMORY, "--memory-swap", FUEL_MEMORY_SWAP])
         stub = start_stub()
         for gw in (admin, fuel, ev):
             result = gw.nginx_t()
