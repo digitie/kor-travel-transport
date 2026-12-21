@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from kortravelcommon.snapshot_shrink import check_snapshot_shrink
 from kortravelcommon.pg_errors import original_sqlstate
 
 from app.services.fuel_statistics import cleanup_fuel_statistics, try_publish_fuel_statistics
@@ -91,9 +92,9 @@ TRANSPORT_COLLECTION_ADVISORY_LOCK_KEY = 420040
 TRANSPORT_TRIGGER_PREFIX = "transport_"
 HIGHWAY_FETCH_TIMEOUT_SECONDS = 120
 # 직전 동일 scope 성공 집합의 25% 미만은 완결 증거를 재확인한다.
-HIGHWAY_ABNORMAL_DROP_FACTOR = 4
+HIGHWAY_MAX_DROP_RATIO = 0.75
 # 돌발은 직전 승인 집합의 60% 미만이면 재확인한다. 같은 작은 집합의 재조회는 한 tick의 증거 하나다.
-INCIDENT_SHRINK_PERCENT = 60
+INCIDENT_MAX_DROP_RATIO = 0.4
 INCIDENT_SHRINK_MIN_DROP_ROWS = 20
 INCIDENT_SHRINK_BASELINE_SAMPLES = 5
 INCIDENT_SHRINK_BASELINE_MAX_AGE = timedelta(hours=1)
@@ -1388,10 +1389,13 @@ class TransportCollectionService:
         if not result or baseline is None:
             return not result
         count = _highway_guard_count(source, result)
-        if count * HIGHWAY_ABNORMAL_DROP_FACTOR < baseline:
+        if check_snapshot_shrink(baseline, count, min_previous=1, max_drop_ratio=HIGHWAY_MAX_DROP_RATIO).below_floor:
             return True
-        return (source == INCIDENT_SOURCE and baseline - count >= INCIDENT_SHRINK_MIN_DROP_ROWS
-                and count * 100 < baseline * INCIDENT_SHRINK_PERCENT)
+        return (
+            source == INCIDENT_SOURCE
+            and baseline - count >= INCIDENT_SHRINK_MIN_DROP_ROWS
+            and check_snapshot_shrink(baseline, count, min_previous=1, max_drop_ratio=INCIDENT_MAX_DROP_RATIO).below_floor
+        )
 
     @staticmethod
     def _transient_parse_error(result: Any) -> bool:

@@ -16,7 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import BusTerminalReference, CollectionRun, RawApiResponse, ReferenceExportState
-from app.services.reference_exports import MAX_REFERENCE_MEMBERS, mark_reference_failure, promote_reference
+from app.services.reference_exports import (
+    MAX_REFERENCE_MEMBERS,
+    mark_reference_failure,
+    promote_reference,
+    reference_below_quarter,
+)
 from app.services.schema_drift import provider_secrets, run_error_message
 
 TAGO_BUS_SOURCE = "data_go_kr_tago"
@@ -197,7 +202,7 @@ class BusReferenceCollectionService:
             for service_type, provider in (("express", client.express_bus), ("intercity", client.intercity_bus)):
                 terminals, proof, identity = await self._confirmed_terminals(provider)
                 previous_count = previous_counts.get(service_type, 0)
-                if previous_count and len(terminals) < previous_count * 0.25:
+                if reference_below_quarter(previous_count, len(terminals)):
                     again, confirmation, confirmed_identity = await self._confirmed_terminals(provider)
                     if (not proof.get("complete") or not confirmation.get("complete") or confirmed_identity != identity):
                         raise ValueError("TAGO terminal 급감 집합의 완결 재확인이 필요합니다")

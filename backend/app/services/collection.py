@@ -28,6 +28,7 @@ from app.core.config import Settings
 from app.services import runtime_settings
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import Airport, CollectionRun, ParkingFeeRule, ParkingLot, ParkingSnapshot, RawApiResponse, TransportCollectionState
+from app.services.reference_exports import reference_below_quarter
 from app.services.flight_status import sanitize_upstream_error
 from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error
 from app.services.parking_records import (
@@ -1056,7 +1057,7 @@ class CollectionService:
                     response = await fetch()
                     payload = validate_parking_payload(self.settings, source, response)
                     history_rows, rows = payload.history_rows, payload.current_rows
-                    if not rows or len(rows) * 4 < previous[source]:
+                    if not rows or reference_below_quarter(previous[source], len(rows)):
                         raise ValueError("주차장 빈/급감 집합은 재확인이 필요합니다")
                     fetched.append((source, response, history_rows, rows, payload))
                     rejected.pop(source, None)

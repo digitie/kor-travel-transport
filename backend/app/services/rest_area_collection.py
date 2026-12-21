@@ -29,6 +29,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from kortravelcommon.snapshot_shrink import check_snapshot_shrink
 from krex import KrexClient, RestArea, RestAreaCode as KrexRestAreaCode, RestAreaFoodMenu as KrexRestAreaFoodMenu
 from krex import RestAreaFuelPrice as KrexRestAreaFuelPrice
 from sqlalchemy import func, select
@@ -84,18 +85,18 @@ FOOD_MENU_MAX_PAGES = 300
 #: 엄격 파서(krex)가 버린 행 비율의 상한. 넘으면 계약이 바뀐 것으로 보고 수집을 실패시킨다. 그 아래면 행만 빼고
 #: 건수를 경고로 남긴다 — 모르는 값 한 행이 매일 수집 전체를 막지 않게 한다.
 FOOD_MAX_INVALID_RATIO = 0.01
-#: 직전 성공 집합 대비 이보다 줄면 실패(상류가 일부만 준 날 Map이 메뉴를 대량 삭제로 읽지 않게).
-FOOD_MIN_KEEP_RATIO = {"codes": 0.9, "menus": 0.8}
+#: 직전 성공 집합 대비 허용 감소율을 넘으면 실패(상류가 일부만 준 날 Map이 메뉴를 대량 삭제로 읽지 않게).
+FOOD_MAX_DROP_RATIO = {"codes": 0.1, "menus": 0.2}
 #: 직전 집합이 이보다 작으면 비율 하한을 보지 않는다(운영은 코드 약 585·메뉴 약 7,300행).
 FOOD_KEEP_RATIO_BASELINE = 50
 #: 축소 가드가 **처음 거부한 실행**에서 이만큼 지나면 비율 하한을 보지 않는다 — 원천이 정당하게 크게 줄었을 때 매일
 #: 실패로 굳지 않고 다음날 수집이 새 집합을 받는다. export stale(3일)보다 먼저 풀린다. 기준은 마지막 성공이 아니라 첫
 #: 거부다: 무관한 며칠 장애 뒤 처음 온 축소 배치가 한 번도 거부되지 않고 받아지지 않게(2026-12-03 리뷰).
 FOOD_KEEP_RATIO_MAX_AGE = timedelta(hours=36)
-#: 휴게소 기준정보 현재 집합(마지막 성공 수집이 본 행) 대비 이보다 줄면 실패한다. 지도·목록은 마지막 성공 세대만
+#: 휴게소 기준정보 현재 집합(마지막 성공 수집이 본 행) 대비 허용 감소율을 넘으면 실패한다. 지도·목록은 마지막 성공 세대만
 #: 보이므로(place_map_reads.current_rest_area_conditions), 일부만 받은 성공 실행 하나가 곧바로 지도 집합을 줄인다.
 #: 운영은 215곳. 비율 하한은 먹거리와 같은 기준선·해제 시각을 쓴다.
-REFERENCE_MIN_KEEP_RATIO = 0.9
+REFERENCE_MAX_DROP_RATIO = 0.1
 #: 휴게소 자연키(`이름::노선::방향`)를 이루는 필드. 직전 집합에서 채워져 있던(≥50%) 필드가 이번 배치에서 무너지면(≤1%)
 #: 자연키가 통째로 바뀐다 — 2026-12 필드 이름 변경 사고에서 215곳이 `이름::::`로 다시 생겼다. 시간으로 풀지 않고
 #: `collection_field_completeness_acknowledged_csv`에 `krex_rest_area:<필드>`로 확인해야 받는다.
@@ -594,11 +595,13 @@ class RestAreaCollectionService:
                            f"fix the source, or acknowledge once with {REST_AREA_SOURCE}:{field}")
                 logger.warning("rest_area_reference_identity_collapsed %s", message)
                 raise CollapsedRestAreaIdentityError(message)
-        if len(items) >= previous * REFERENCE_MIN_KEEP_RATIO:
+        if not check_snapshot_shrink(
+            previous, len(items), min_previous=FOOD_KEEP_RATIO_BASELINE, max_drop_ratio=REFERENCE_MAX_DROP_RATIO,
+        ).below_floor:
             return
         if await self._first_refusal_released(session, ShrunkRestAreaReferenceCollectionError, seen_from, "rest_area_reference"):
             return
-        message = f"{REST_AREA_SOURCE}: {len(items)} < {REFERENCE_MIN_KEEP_RATIO:.0%} of previous {previous}"
+        message = f"{REST_AREA_SOURCE}: {len(items)} < {1 - REFERENCE_MAX_DROP_RATIO:.0%} of previous {previous}"
         logger.warning("rest_area_reference_shrink_refused %s", message)
         raise ShrunkRestAreaReferenceCollectionError(message)
 
@@ -615,9 +618,13 @@ class RestAreaCollectionService:
                 RestAreaFoodMenu.source == REST_AREA_FOOD_SOURCE, RestAreaFoodMenu.last_seen_at >= seen_from)) or 0,
         }
         current = {"codes": codes, "menus": menus}
-        shrunk = [f"{kind} {current[kind]} < {ratio:.0%} of previous {previous[kind]}"
-                  for kind, ratio in FOOD_MIN_KEEP_RATIO.items()
-                  if previous[kind] >= FOOD_KEEP_RATIO_BASELINE and current[kind] < previous[kind] * ratio]
+        shrunk = [
+            f"{kind} {current[kind]} < {1 - drop:.0%} of previous {previous[kind]}"
+            for kind, drop in FOOD_MAX_DROP_RATIO.items()
+            if check_snapshot_shrink(
+                previous[kind], current[kind], min_previous=FOOD_KEEP_RATIO_BASELINE, max_drop_ratio=drop,
+            ).below_floor
+        ]
         if not shrunk or await self._first_refusal_released(session, ShrunkRestAreaFoodCollectionError, seen_from, "rest_area_food"):
             return
         message = f"{REST_AREA_FOOD_SOURCE}: {'; '.join(shrunk)}"

@@ -311,3 +311,38 @@ def test_reference_freeze_reads_and_hashes_each_source_payload_once(export_clien
     repeated = c.get(PATH, headers={**HEADERS, "If-None-Match": first.headers["etag"]})
     assert repeated.status_code == 304
     assert passes == 2
+
+
+def test_shrunk_terminals_require_matching_complete_retry_per_scope(client):
+    settings = client.app.state.settings
+    settings.transport_map_current_enabled = True
+    settings.bus_reference_collection_enabled = True
+    settings.data_go_kr_service_key = "fixture"
+    pool = PoolCounter(client.app.state.engine)
+    initial = CompleteClient(pool)
+    for provider, size in ((initial.express_bus, 5), (initial.intercity_bus, 4)):
+        items = [TagoBusTerminal(terminalId=str(i), terminalNm=provider.scope) for i in range(size)]
+        provider.terminals = Pages([OpenApiPage(total_count=size, page_no=1, num_of_rows=100, items=items)])
+    changed = CompleteClient(pool)
+    confirmed = CompleteClient(pool)
+
+    names = iter(("express", "changed"))
+
+    async def one_page(**kwargs):
+        item = TagoBusTerminal(terminalId="001", terminalNm=next(names))
+        yield OpenApiPage(total_count=1, page_no=1, num_of_rows=100, items=[item])
+
+    changed.express_bus.iter_pages = one_page
+    clients = iter((initial, changed, confirmed))
+    service = BusReferenceCollectionService(settings, client_factory=lambda **kwargs: next(clients))
+
+    async def collect(session):
+        assert (await service.collect(session, trigger="initial"))["status"] == "success"
+        with pytest.raises(ValueError, match="^TAGO terminal 급감 집합의 완결 재확인이 필요합니다$"):
+            await service.collect(session, trigger="mismatch")
+        assert changed.intercity_bus.calls == 0
+        assert (await service.collect(session, trigger="confirmed"))["status"] == "success"
+
+    _run(client, collect)
+    assert confirmed.express_bus.calls == 2
+    assert confirmed.intercity_bus.calls == 1

@@ -5,12 +5,18 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import uuid4
 
+from kortravelcommon.snapshot_shrink import check_snapshot_shrink
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CollectionRun, ReferenceExportState
 
 MAX_REFERENCE_MEMBERS = 10000
+
+
+def reference_below_quarter(previous: int | None, current: int) -> bool:
+    """기준정보의 25% 유지 기준만 판정한다. 빈 응답과 재확인 정책은 원천별로 다르다."""
+    return check_snapshot_shrink(previous, current, min_previous=1, max_drop_ratio=0.75).below_floor
 
 
 async def promote_reference(

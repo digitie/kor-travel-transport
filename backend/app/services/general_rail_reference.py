@@ -10,7 +10,11 @@ from app.core.time_utils import now_utc, serialize_utc
 from app.models import CollectionRun, RailStationReference, ReferenceExportState
 from app.services.rail_locations import preserve_rail_address_location
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
-from app.services.reference_exports import mark_reference_failure, promote_reference
+from app.services.reference_exports import (
+    mark_reference_failure,
+    promote_reference,
+    reference_below_quarter,
+)
 from app.services.schema_drift import provider_secrets, run_error_message
 
 KRIC_GENERAL_SOURCE = "kric_general_portal"
@@ -46,7 +50,7 @@ class GeneralRailReferenceCollectionService:
                 ReferenceExportState.kind == "rail-station", ReferenceExportState.scope_key == KRIC_GENERAL_SCOPE,
             ).with_for_update())
             denominator = max(previous_count, len(current.member_ids) if current else 0)
-            if denominator and len(stations) < denominator * 0.25:
+            if reference_below_quarter(denominator, len(stations)):
                 raise ValueError("KRIC 일반철도 역 급감 집합은 이전 승인 목록을 보존합니다")
             collected_at = now_utc()
             saved = {row.identity_key: row for row in (await session.scalars(select(RailStationReference).where(

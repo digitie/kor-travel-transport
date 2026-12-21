@@ -16,7 +16,7 @@ from app.models import ParkingCurrent, ReferenceExportState
 from app.services.parking_records import (
     PARKING_SOURCE_PROVIDERS, parking_record, parking_row_identity, reported_capacity_is_zero, source_items,
 )
-from app.services.reference_exports import promote_reference
+from app.services.reference_exports import promote_reference, reference_below_quarter
 
 KIND = "parking-current"
 #: 한 주차 원천 응답에서 격리하고 나머지로 current를 승격할 수 있는 무효 행의 최대 비율.
@@ -155,7 +155,7 @@ async def store_parking_current(session, settings, *, source, run_id, observatio
     ).with_for_update())
     if old and old.attempt_order > run_id:
         raise ValueError("옛 주차 수집은 새 성공집합을 덮을 수 없습니다")
-    if not observations or (old and len(observations) * 4 < len(old.member_ids)):
+    if not observations or (old and reference_below_quarter(len(old.member_ids), len(observations))):
         raise ValueError("주차장 빈/급감 집합은 이전 성공을 보존합니다")
     now = now_utc()
     ids = []
