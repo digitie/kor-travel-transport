@@ -154,6 +154,7 @@ def test_gateway_requires_consumer_allowlist_for_service_exports() -> None:
     state = gateway.split("    location ^~ /v1/service/transport/ {", 1)[1].split("\n    }", 1)[0]
     assert "include /etc/nginx/transport-export-allow.conf;" in state
     assert "allow all;" not in state and 'proxy_set_header X-Forwarded-For "";' in state
+    assert "map_hash_bucket_size 128;" in gateway
     assert "if ($transport_state_allowed = 0) { return 405; }" in state
     assert "client_max_body_size 16k;" in state and "limit_conn transport_export_detail 8;" in state
     assert re.findall(r"POST:/v1/service/transport/([^ ]+) 1;", gateway) == [

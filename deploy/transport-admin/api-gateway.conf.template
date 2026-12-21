@@ -1,3 +1,6 @@
+# 긴 일괄 조회 경로가 64바이트 해시 버킷을 넘는다.
+map_hash_bucket_size 128;
+
 # 이 파일은 공식 nginx 이미지의 http 문맥(conf.d)에 들어간다. 소요 시간 access log 형식이다.
 # 요청 줄($request)·query($args) 대신 클라이언트가 보낸 경로(디코드 전, query 제외)만 남겨 export
 # cursor·query 값을 로그에 싣지 않는다. 경로 안의 공개 식별자(station_key, 주차장 id 등)는 남는다.
