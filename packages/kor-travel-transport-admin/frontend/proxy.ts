@@ -6,6 +6,20 @@ const PUBLIC_PATHS = new Set(["/login"]);
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (process.env.TRANSPORT_UI_MODE === "ev") {
+    const api = /^\/api\/public\/ev\/(?:health|stations(?:\/[A-Za-z0-9_-]{1,64})?)$/.test(pathname);
+    const asset = pathname.startsWith("/_next/static/") || pathname.startsWith("/maplibre/")
+      || (process.env.NODE_ENV === "development" && pathname === "/_next/webpack-hmr");
+    if (!api && !asset && pathname !== "/" && pathname !== "/public/ev") return new NextResponse(null, { status: 404 });
+    const methods = api ? ["GET", "HEAD", "OPTIONS"] : ["GET", "HEAD"];
+    if (!methods.includes(request.method)) {
+      return new NextResponse(null, { status: 405, headers: { Allow: methods.join(", ") } });
+    }
+    if (pathname !== "/") return NextResponse.next();
+    const target = request.nextUrl.clone();
+    target.pathname = "/public/ev";
+    return NextResponse.rewrite(target);
+  }
   if (process.env.TRANSPORT_UI_MODE === "fuel") {
     const api = pathname.startsWith("/api/public/fuel/");
     const allowed = pathname === "/" || pathname === "/public/fuel" || pathname === "/statistics" || pathname === "/public/fuel/statistics" || api

@@ -44,3 +44,20 @@ describe("공개 유가 전용 실행", () => {
     expect(result.headers.get("location")).toContain("/login?next=");
   });
 });
+
+describe("공개 전기차 지도", () => {
+  it("관리자 쿠키와 무관하게 루트·정적 자산·충전소 조회만 연다", () => {
+    vi.stubEnv("TRANSPORT_UI_MODE", "ev");
+    expect(proxy(request("/")).headers.get("x-middleware-rewrite")).toMatch(/\/public\/ev$/);
+    for (const path of ["/login", "/admin", "/ev-stations", "/api/auth/login", "/api/transport/transport/ev/stations",
+      "/api/public/fuel/places", "/v1/service/exports/ev-stations", "/api/public/ev/stations/A/collect",
+      "/api/public/ev/stations/%2f", "/public/fuel", "/_next/image", "/_next/data/build/admin.json"]) {
+      expect(proxy(request(path)).status).toBe(404);
+    }
+    for (const path of ["/public/ev", "/_next/static/chunks/map.js", "/maplibre/maplibre-gl-worker.mjs", "/api/public/ev/stations/A_01"]) {
+      expect(proxy(request(path)).headers.get("x-middleware-next")).toBe("1");
+    }
+    for (const method of ["GET", "HEAD", "OPTIONS"]) expect(proxy(request("/api/public/ev/stations", method)).status).toBe(200);
+    for (const path of ["/", "/api/public/ev/stations"]) expect(proxy(request(path, "POST")).status).toBe(405);
+  });
+});
