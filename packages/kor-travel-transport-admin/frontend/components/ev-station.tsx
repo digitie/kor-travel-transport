@@ -1,8 +1,7 @@
 import { MapPinIcon, ZapIcon } from "lucide-react";
 import { stationAppShare } from "@/lib/fuel-station-links";
-import { buttonVariants } from "./ui/button-variants";
-
 import type { EvStation } from "@/lib/ev-stations";
+import { buttonVariants } from "./ui/button-variants";
 
 function power(kw: number | null) {
   return kw == null ? "미제공" : kw + " kW";
@@ -15,7 +14,7 @@ function stamp(value: string | null) {
 }
 
 function ChargerRow({ charger }: { charger: EvStation["chargers"][number] }) {
-  return <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+  return <li className="grid grid-cols-1 items-center gap-x-4 gap-y-1 py-3 @sm:grid-cols-2">
     <div>
       <strong>{charger.id}번</strong> · {power(charger.kw)}
       <p className="text-text-secondary">유형 코드 {charger.kind || "미제공"}</p>
@@ -32,7 +31,7 @@ export function EvStationCard({ station }: { station: EvStation }) {
   const name = station.name || station_id;
   const located = typeof latitude === "number" && latitude >= 32 && latitude <= 40
     && typeof longitude === "number" && longitude >= 124 && longitude <= 132;
-  return <article className="min-w-0 rounded-control border border-border bg-card p-4">
+  return <article className="@container min-w-0 rounded-control border border-border bg-card px-4 pt-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
         <h2 className="text-base font-bold">{name}</h2>
