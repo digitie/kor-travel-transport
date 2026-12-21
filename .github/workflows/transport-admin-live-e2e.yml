@@ -25,7 +25,7 @@ on:
 
 jobs:
   live-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: packages/kor-travel-transport-admin/frontend

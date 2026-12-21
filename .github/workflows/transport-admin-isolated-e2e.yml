@@ -34,7 +34,7 @@ concurrency:
 jobs:
   isolated-e2e:
     name: isolated-e2e (${{ matrix.shard }}/2)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -204,7 +204,7 @@ jobs:
   # 주차장 앱을 따로 빌드해 127.0.0.1:12356에 띄운다. 두 서버 모두 loopback이고 BFF upstream은 닫힌 127.0.0.1:9다.
   parking-admin:
     name: parking-admin (chromium·firefox)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:

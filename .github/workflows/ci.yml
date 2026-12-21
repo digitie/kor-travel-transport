@@ -35,7 +35,7 @@ jobs:
         ["frontend/Dockerfile","packages/kor-travel-transport-admin/frontend/Dockerfile"]
 
   fuel-mcp-ui:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: packages/kor-travel-fuel-mcp-ui
@@ -309,7 +309,7 @@ jobs:
   live-e2e:
     needs: common-policy
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
