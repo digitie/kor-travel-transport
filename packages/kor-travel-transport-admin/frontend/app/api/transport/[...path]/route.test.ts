@@ -133,7 +133,7 @@ describe("POST /api/transport/fees/calculate", () => {
 });
 
 describe("새 역·지역 평균 읽기의 인증된 중계",()=>{
- it.each(["transport/fuel/regions","transport/rail/stations","transport/rail/stations/274/timetable","transport/parking-lots?q=수지&limit=100&cursor=abc%2F%3D","transport/parking-lots/12"])("%s는 인증 후 GET으로 중계한다",async path=>{
+ it.each(["transport/ev/stations?q=시청&limit=10&offset=10&generation=a%2Bb","transport/fuel/regions","transport/rail/stations","transport/rail/stations/274/timetable","transport/parking-lots?q=수지&limit=100&cursor=abc%2F%3D","transport/parking-lots/12"])("%s는 인증 후 GET으로 중계한다",async path=>{
   const fetchMock=vi.fn().mockResolvedValue(new Response('{"items":[]}',{headers:{"content-type":"application/json"}}));vi.stubGlobal("fetch",fetchMock);
   const context={params:Promise.resolve({path:path.split("?")[0].split("/")})};
   expect((await GET(new NextRequest(`http://transport.test/api/transport/${path}`),context)).status).toBe(401);
