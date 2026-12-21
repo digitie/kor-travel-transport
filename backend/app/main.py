@@ -68,6 +68,7 @@ from app.services import runtime_settings
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
+from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
 from app.general_rail_routes import build_general_rail_router
@@ -664,6 +665,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.provider_key_task = asyncio.create_task(provider_key_refresh_loop(app))
         try:
             async with AsyncExitStack() as stack:
+                app.state.transport_store = open_store(resolved_settings)
+                if app.state.transport_store is not None:
+                    stack.push_async_callback(app.state.transport_store.aclose)
                 if fuel_mcp_http is not None:
                     await stack.enter_async_context(fuel_mcp_http.router.lifespan_context(fuel_mcp_http))
                 # yield 전에는 기다리지 않는다(task만 만든다 — 포트 개방을 늦추지 않는다). 풀 채우기 → 철도·여객선 지문 →
@@ -1068,6 +1072,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
     ) -> AsyncIterator[AsyncSession]:
         async with session_factory() as session:
+            if app.state.transport_store is not None:
+                session.info["transport_store"] = app.state.transport_store
             yield session
 
     def get_collection_service(request: Request) -> CollectionService:
