@@ -26,3 +26,9 @@
 
 - backend에서 python -m pytest -q tests/test_transport_valkey.py 성공(7건, exit 0). 쓰기 누락 중단과 적재 뒤 상세 재사용을 대조했다. PYTHONPATH=. python tests/benchmarks/transport_valkey.py 성공(exit 0). 합성 두 세대의 키와 서명 포함 값은 92719442 B다. 서버 메모리 실측은 아니다.
 - 다음: docs/architecture/transport-valkey.md의 원장 대조와 부하 검증 및 독립 리뷰 2건이 필요하다. 운영·신규 빌드·소비자 제거 NOT_RUN(범위 밖).
+
+### 교통 직접 공급 계획과 응답 계약
+
+- 소유자 요청으로 Map 중계 의존을 종료한다. 기존 12개 경로와 응답, 휴게소 별칭·방향·메뉴, 세대·접근 경계를 Transport에서 제공한다. 기존 소비 경로의 운영 중지는 새 경로 검증 이후다. 저장 장소 ID는 공용 feature 모듈만 호출하고 구현을 복제하지 않는다.
+- backend에서 python -m pytest -q tests/test_transport_ids.py 성공(1건, exit 0). 공용 정식 핀 대조 NOT_RUN(후보 대기).
+- 다음: 실제 공급 라우터와 게이트웨이 및 PostgreSQL 읽기를 검증한다.
