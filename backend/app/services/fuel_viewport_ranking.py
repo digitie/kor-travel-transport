@@ -6,6 +6,7 @@ from app.models import FuelStation, FuelStatisticsPoint
 from app.schemas import (
     PublicFuelPageProduct, PublicFuelPageResponse, PublicFuelRadiusRequest, PublicFuelRankedStation, PublicFuelViewportRequest,
 )
+from app.services.current_projection import ranked_rows
 from app.services.fuel_search import PRODUCT_NAMES, circle_bounds_conditions, collection_metadata, distance_expression
 from app.services.fuel_station_filters import FLAG_COLUMNS, OPINET, FuelStationFilters, fixed_generation, station_for_point
 
@@ -58,7 +59,8 @@ async def public_fuel_page(session: AsyncSession, query: PublicFuelRadiusRequest
     product = PublicFuelPageProduct(product_code=query.product_code, product_name=PRODUCT_NAMES[query.product_code],
                                     station_count=None, cohort_revision=None, ranked_stations=[])
     if metadata.generated_at is not None:
-        rows = (await session.execute(fuel_page_statement(metadata.generated_at, query))).mappings()
+        rows = await ranked_rows(session, fuel_page_statement(metadata.generated_at, query),
+                                 metadata.generated_at, query.product_code)
         for row in rows:
             product.station_count = row["station_count"]
             product.cohort_revision = row["cohort_revision"]

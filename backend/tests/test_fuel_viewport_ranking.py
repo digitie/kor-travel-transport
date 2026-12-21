@@ -187,3 +187,33 @@ def test_unpublished_page_distinct_from_empty(client, code):
 ])
 def test_invalid_paged_body(client, body):
     assert client.post(PATH, json=body).status_code == 422
+
+
+def test_shared_rank_keeps_sql_population_and_detects_same_stamp_edits(client):
+    from app.services.transport_valkey import Store
+    from test_transport_valkey import Memory
+
+    stamp = datetime.now(UTC)
+    publish(client, stamp, [point(stamp, "1", 1600, address="비공유"), point(stamp, "2", 1650)])
+    original = group(client, VIEWPORT)
+    memory = Memory()
+    client.app.state.transport_store = Store(memory, b"fixture")
+    assert group(client, VIEWPORT) == original
+    calls = memory.calls
+    assert group(client, RADIUS) == original
+    assert memory.calls == calls + 1
+    assert len(memory.data) == 2
+    for raw in memory.data.values():
+        assert "비공유".encode() not in raw and b"127.0" not in raw
+
+    async def correct():
+        async with client.app.state.session_factory.begin() as session:
+            await session.execute(update(FuelStatisticsPoint).where(
+                FuelStatisticsPoint.station_key == "1",
+            ).values(name="정정", price=1700))
+
+    client.portal.call(correct)
+    assert [(r["name"], r["price"]) for r in group(client, VIEWPORT)["ranked_stations"]] == [
+        ("주유소 2", 1650), ("정정", 1700),
+    ]
+    assert len(memory.data) == 3

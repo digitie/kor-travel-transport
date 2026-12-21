@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Integrated domestic travel transport data API"
 requires-python = ">=3.12"
 dependencies = [
-  "kor-travel-common[dagster,ops,reverse-address,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@83dbe7af6904a31036fdcffad8e2b9b2ec825bf3#subdirectory=packages/py/kor-travel-common",
+  "kor-travel-common[dagster,ops,reverse-address,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@dae61aeb842829ba0107a42c097574122fa2cfeb#subdirectory=packages/py/kor-travel-common",
   "aiosqlite>=0.22,<1.0",
   "alembic==1.20.1",
   "asyncpg==0.32.0",
@@ -32,6 +32,7 @@ dependencies = [
   # 카카오 로컬 키워드 검색(HTTP·파싱·형식 변경 감지). digitie/python-places-api#1 머지 뒤 main 커밋.
   "python-places-api @ git+https://github.com/digitie/python-places-api@2863c2bc379b7b3995358b823161ae22706dc89c",
   "python-vworld-api @ git+https://github.com/digitie/python-vworld-api@f38411a5ef5e7ad72090d3bc74ef04d34f56cc20",
+  "redis==8.2.1",
   "python-vadahub-api @ git+https://github.com/digitie/python-vadahub-api@f4dbb0e754467d2f132b7aacdc8fe7c4dd6ffad7",
   "python-multipart>=0.0.32,<1.0",
   "pydantic==2.14.4",

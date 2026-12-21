@@ -68,8 +68,11 @@ from app.services import runtime_settings
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
+from app.services.current_projection import active, effective_rows, fuel_rows, price_version, projected_rows
+from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
+from app.service_transport import build_transport_router
 from app.general_rail_routes import build_general_rail_router
 from app.ferry_reference_routes import build_ferry_reference_router
 from app.highway_map_routes import build_highway_map_router
@@ -326,6 +329,8 @@ _REDACTED_EXCEPTION_LOGGERS = (__name__, "uvicorn.error")
 def _ev_log_target(target: str) -> str:
     path = target.partition("?")[0].rstrip("/")
     stations = "/v1/transport/ev/stations"
+    if path.startswith("/v1/service/transport/"):
+        return "/v1/service/transport/{resource}"
     if path.startswith(stations + "/"):
         return stations + "/{station_id}"
     if path in (
@@ -351,6 +356,8 @@ def _install_exception_log_redaction(settings: Settings) -> None:
         secret
         for secret in (settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                        settings.fuel_refresh_internal_token,
+                       *(v.get_secret_value() for v in (settings.transport_valkey_url,
+                                                        settings.transport_valkey_password) if v),
                        # 관리자 설정의 provider 키(env 원래 값 + DB 덮어쓰기 값).
                        *runtime_settings.secret_values(settings))
         if secret
@@ -664,6 +671,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.provider_key_task = asyncio.create_task(provider_key_refresh_loop(app))
         try:
             async with AsyncExitStack() as stack:
+                app.state.transport_store = open_store(resolved_settings)
+                if app.state.transport_store is not None:
+                    stack.push_async_callback(app.state.transport_store.aclose)
                 if fuel_mcp_http is not None:
                     await stack.enter_async_context(fuel_mcp_http.router.lifespan_context(fuel_mcp_http))
                 # yield 전에는 기다리지 않는다(task만 만든다 — 포트 개방을 늦추지 않는다). 풀 채우기 → 철도·여객선 지문 →
@@ -1068,6 +1078,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
     ) -> AsyncIterator[AsyncSession]:
         async with session_factory() as session:
+            if app.state.transport_store is not None:
+                session.info["transport_store"] = app.state.transport_store
             yield session
 
     def get_collection_service(request: Request) -> CollectionService:
@@ -1501,6 +1513,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> FuelStationResponse:
         read_at = now_utc()
         cutoff = read_at - timedelta(days=days)
+        if active(session) and session.bind.dialect.name == "postgresql" and not session.in_transaction():
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
         # 응답 전용 행에 ORM identity/state를 만들지 않고 원문 JSON도 읽지 않는다.
         query = select(*(column for column in FuelStation.__table__.columns
                          if column.name != "raw_item_json")).where(FuelStation.last_seen_at >= cutoff)
@@ -1509,10 +1523,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if sigungu_value:
             query = query.where(FuelStation.sigungu_value == sigungu_value.strip())
         query = query.order_by(FuelStation.last_seen_at.desc(), FuelStation.id.desc()).limit(limit)
-        stations = (await session.execute(query)).all()
+        stations = await fuel_rows(session, query)
         station_ids = [station.id for station in stations]
         price_rows = []
-        if station_ids:
+        version = await price_version(session, read_at, resolved_settings.release_sha) if station_ids and not product_code else None
+        if version:
+            price_rows = [
+                SimpleNamespace(fuel_station_id=pk, product_code=code, price=price, provider_updated_at=updated,
+                                observed_at=observed, collected_at=collected)
+                for pk, code, price, updated, observed, collected in await effective_rows(session, station_ids, read_at, version)
+                if serialize_utc(collected) >= cutoff
+            ]
+        elif station_ids:
             prices = effective_fuel_prices(station_ids, read_at)
             price_query = select(prices).where(prices.c.collected_at >= cutoff)
             if product_code:
@@ -1719,13 +1741,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         requested_kinds = tuple(sorted(selected_kinds)) if selected_kinds else (selected_kind,) if selected_kind else tuple(sorted(supported))
         if station_filters.active and requested_kinds != ("fuel_station",):
             raise HTTPException(status_code=422, detail="주유소 필터는 주유소만 조회할 때 사용할 수 있습니다.")
+        # 전용 지도에서 장소와 가격을 나누어 읽어도 같은 게시본이어야 한다.
+        share_fuel = requested_kinds == ("fuel_station",) and active(session) and not session.in_transaction()
+        if share_fuel and session.bind.dialect.name == "postgresql":
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
         station_filters = await resolve_price_ceiling(
             session, station_filters, bounds if min_longitude is not None else None, selected_products,
             selected_sources, query)
         # 전용 유가 지도는 실제 10부터 가격을 공개한다. 혼합/다른 종류는 기존 경계다.
         detail_zoom = 10 if requested_kinds == ("fuel_station",) else 12
         read_at = now_utc()
-        page_key = page_boundary = None
+        page_key = page_boundary = proof = None
         # 통계/클러스터는 각자의 기존 신선도 경로를 유지한다.
         if not include_fuel_statistics and not include_viewport_sigungu and not include_center and (zoom is None or zoom >= detail_zoom):
             proof = await place_map_cache.snapshot(
@@ -1988,18 +2014,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ).where(*conditions)
                 .order_by(FuelStation.last_seen_at.desc(), FuelStation.id.desc()).limit(per_kind_limit)
             )
-            if requested_kinds == ("fuel_station",) and session.get_bind().dialect.name == "postgresql":
+            # 작은 단일 범위만 행 단위로 공유한다. 전국 대량 응답은 기존 DB 집계를 유지한다.
+            single = requested_kinds == ("fuel_station",)
+            shared = share_fuel and min(kind_totals["fuel_station"], per_kind_limit) <= 1000
+            if single and not shared and session.get_bind().dialect.name == "postgresql":
                 # PostgreSQL이 만든 항목 JSON의 검증은 아래에서 모든 SQL을 끝내고 연결을 반납한 뒤 한다.
                 fuel_items_raw, validated_items_count = (await session.execute(
                     fuel_map_items_statement(station_query, read_at),
                 )).one()
             else:
-                stations = await rows_places("fuel_station", station_query)
+                stations = await fuel_rows(session, station_query) if shared else await rows_places("fuel_station", station_query)
                 station_ids = [station.id for station in stations]
                 latest: dict[int, list[Any]] = {}
                 if station_ids:
-                    prices = effective_fuel_prices(station_ids, read_at)
-                    rows = (await session.execute(select(prices))).all()
+                    version = await price_version(session, read_at, resolved_settings.release_sha, proof) if shared else None
+                    rows = await effective_rows(session, station_ids, read_at, version)
                     # SQLAlchemy Row 필드 조회를 가격마다 반복하지 않고 한 번 풀어
                     # 현재 요청의 응답 투영을 만든다. 가격 조회·정렬·검증 경계는 유지한다.
                     for station_id, code, value, updated, observed, collected in rows:
@@ -2024,6 +2053,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         is_kpetro=station.is_kpetro, is_electronic=station.is_electronic,
                         updated_at=serialize_utc(station.last_seen_at),
                     ))
+
+                if shared and session.get_bind().dialect.name == "postgresql":
+                    fuel_items_raw, validated_items_count = to_json(items).decode(), len(items)
+                    items.clear()
 
         if "rail_station" in requested_kinds:
             conditions = coordinate_conditions(RailStationReference)
@@ -2131,7 +2164,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     manual_location_revision=((terminal.raw_item_json or {}).get("_manual_location") or {}).get("revision") if terminal.location_source == "admin_manual" else None,
                 ))
         if "airport" in requested_kinds:
-            airports = (await session.scalars(select(Airport).order_by(Airport.code))).all()
+            airports = await projected_rows(session, select(
+                Airport.id, Airport.code, Airport.source, Airport.name_ko, Airport.name_en, Airport.updated_at,
+            ).order_by(Airport.code), Airport, "airports", ("name_ko", "name_en"))
             airport_items = []
             for airport in airports:
                 metadata = get_airport_or_none(airport.code)
@@ -4064,6 +4099,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_fuel_manual_refresh_router(resolved_settings, get_session_factory), prefix="/v1")
     # 내부 서비스 일괄 export(ADR-013) — 서비스 토큰과 접속한 쪽의 주소(peer, 기본 loopback)로 닫힌다.
     app.include_router(build_service_export_router(resolved_settings, get_db), prefix="/v1")
+    app.include_router(build_transport_router(resolved_settings, get_db), prefix="/v1")
     # 공용 운영 콘솔 `{ops}`(capabilities·WS live·polling). 마지막 fallback mount(/mcp)보다 앞에 둔다.
     app.include_router(ops_live.build_ops_router(
         ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL,

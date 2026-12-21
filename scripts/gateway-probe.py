@@ -508,6 +508,15 @@ def probe_admin(gw: Gateway) -> None:
                                     "/v1/transport/rail/general/catalog", "/mcp", HISTORY],
                         kept=["/v1/service/exports/airports"])
 
+    state = "/v1/service/transport/"
+    check("admin: 내부 교통 상태 GET", request(gw.port, state + "status")[0] == 200)
+    for dataset in ("fuel-stations", "highway-incidents"):
+        path = state + dataset + "/near-batch"
+        status, _, _ = request(gw.port, path, method="POST", payload=b"{}")
+        check("admin: 근처 일괄 POST", status == 200 and RECORDER.last()["path"] == path)
+        check("admin: 일괄 본문 상한", request(gw.port, path, method="POST", payload=b"x" * 16385)[0] == 413)
+    check("admin: 다른 교통 POST 거절", request(gw.port, state + "status", method="POST")[0] == 405)
+
     ws_path = "/v1/ops/live"
     ws_headers = [("Connection", "Upgrade"), ("Upgrade", "websocket"),
                   ("Origin", "https://transport-admin.example.test"),

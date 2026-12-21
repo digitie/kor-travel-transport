@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from types import SimpleNamespace
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -12,6 +13,7 @@ from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import serialize_utc
 from app.models import MobilityRecord as Record
 from app.schemas import EvCharger, EvGeneration, EvStation, EvStationDetail, EvStationPage
+from app.services.current_projection import active, fingerprint, resolve
 from app.services.ev_values import STATION_ID, summary, valid_stamp
 from app.services.place_map_admission import place_map_admission
 
@@ -49,6 +51,52 @@ def station(key, payload):
         )))
     except (AttributeError, KeyError, TypeError, ValidationError):
         raise inconsistent() from None
+
+
+async def station_rows(session, query, head):
+    """같은 스냅샷에서 고른 충전기만 복원한다. 좌표·주소·검색어는 저장소에 보내지 않는다."""
+    store = active(session)
+    if not store:
+        return (await session.execute(query)).all()
+    fields = ("provider_id", "name", "address", "operator", "hours", "latitude", "longitude")
+    slim = query.with_only_columns(
+        Record.ordinal, Record.match_key, fingerprint(session, Record.payload).label("version"),
+        *(Record.payload[field].label(field) for field in fields),
+    )
+    rows = (await session.execute(slim)).mappings().all()
+
+    async def load(missing):
+        fresh, safe = {}, {}
+        for ordinal, key, payload in await session.execute(select(
+            Record.ordinal, Record.match_key, Record.payload,
+        ).where(EV, Record.ordinal.in_(missing))):
+            try:
+                # 추가 원문 필드는 버리고 검증된 공개 충전기만 압축된 배열로 저장한다.
+                item = station(key, payload)
+            except HTTPException:
+                # 다음 페이지 확인용 한 행은 원래처럼 렌더링할 때만 오류가 된다.
+                fresh[ordinal] = None
+                continue
+            safe[ordinal] = fresh[ordinal] = [
+                [c.id, c.kind, c.kw, c.status, c.updated] for c in item.chargers
+            ]
+        return fresh, safe
+
+    values = await resolve(store, "ev_stations", (
+        (r["ordinal"], [head.generation, r["match_key"], r["version"]]) for r in rows
+    ), load)
+    result = []
+    for row in rows:
+        chargers = values.get(row["ordinal"])
+        if chargers is None:
+            return (await session.execute(query)).all()
+        payload = {k: row[k] for k in fields}
+        payload["chargers"] = [
+            dict(id=cid, kind=kind, kw=kw, status=status, updated=updated)
+            for cid, kind, kw, status, updated in chargers
+        ]
+        result.append(SimpleNamespace(ordinal=row["ordinal"], match_key=row["match_key"], payload=payload))
+    return result
 
 
 async def full_time(session, payload, at):
@@ -141,9 +189,9 @@ def ev_router(get_db):
         if term := q.strip():
             query = search(query, term)
         head = await snapshot(session, generation)
-        rows = (await session.execute(query.order_by(Record.ordinal).offset(offset).limit(limit + 1))).all()
+        rows = await station_rows(session, query.order_by(Record.ordinal).offset(offset).limit(limit + 1), head)
         await require_unique(session, [r.match_key for r in rows[:limit]])
-        return EvStationPage(**head.model_dump(), items=[station(*r) for r in rows[:limit]], has_more=len(rows) > limit)
+        return EvStationPage(**head.model_dump(), items=[station(r.match_key, r.payload) for r in rows[:limit]], has_more=len(rows) > limit)
 
     @router.get("/{station_id}", response_model=EvStationDetail)
     async def ev_station(
@@ -153,11 +201,13 @@ def ev_router(get_db):
     ):
         """선택한 세대의 충전소와 소속 충전기를 함께 조회한다."""
         head = await snapshot(session, generation)
-        rows = (await session.scalars(select(Record.payload).where(EV, Record.match_key == station_id).limit(2))).all()
+        rows = await station_rows(session, select(Record.match_key, Record.payload).where(
+            EV, Record.match_key == station_id,
+        ).limit(2), head)
         if not rows:
             raise HTTPException(404, "충전소가 없습니다.")
         if len(rows) != 1:
             raise inconsistent()
-        return EvStationDetail(**head.model_dump(), item=station(station_id, rows[0]))
+        return EvStationDetail(**head.model_dump(), item=station(station_id, rows[0].payload))
 
     return router

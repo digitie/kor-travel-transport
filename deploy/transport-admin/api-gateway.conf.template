@@ -1,3 +1,6 @@
+# 긴 일괄 조회 경로가 64바이트 해시 버킷을 넘는다.
+map_hash_bucket_size 128;
+
 # 이 파일은 공식 nginx 이미지의 http 문맥(conf.d)에 들어간다. 소요 시간 access log 형식이다.
 # 요청 줄($request)·query($args) 대신 클라이언트가 보낸 경로(디코드 전, query 제외)만 남겨 export
 # cursor·query 값을 로그에 싣지 않는다. 경로 안의 공개 식별자(station_key, 주차장 id 등)는 남는다.
@@ -46,6 +49,14 @@ limit_conn_zone $transport_fuel_history_slot zone=transport_fuel_history:1m;
 map $uri $transport_export_instance {
     default "/v1/service/exports/";
     ~^/v1/service/exports/[A-Za-z0-9._:/-]+$ $uri;
+}
+
+# 본문을 받는 읽기는 근처 일괄 조회 두 개뿐이다.
+map "$request_method:$uri" $transport_state_allowed {
+    default 0;
+    ~^GET:/v1/service/transport/ 1;
+    POST:/v1/service/transport/fuel-stations/near-batch 1;
+    POST:/v1/service/transport/highway-incidents/near-batch 1;
 }
 
 map $http_upgrade $transport_ops_connection {
@@ -213,6 +224,26 @@ server {
         default_type application/problem+json;
         add_header Retry-After 10 always;
         return 503 '{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"export 동시 요청 상한을 넘었습니다. Retry-After 뒤 다시 요청하세요.","instance":"$transport_export_instance","code":"EXPORT_BUSY"}';
+    }
+
+    # Pinvi 서버의 직접 교통 조회에 기존 export 접근 경계와 상세 동시 상한을 적용한다.
+    location ^~ /v1/service/transport/ {
+        include /etc/nginx/transport-export-allow.conf;
+        limit_except GET POST { deny all; }
+        if ($transport_state_allowed = 0) { return 405; }
+        client_max_body_size 16k;
+        client_body_buffer_size 16k;
+        proxy_pass http://127.0.0.1:12302;
+        proxy_http_version 1.1;
+        proxy_set_header Host 127.0.0.1;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_max_temp_file_size 0;
+        limit_conn transport_export_detail 8;
+        limit_conn_status 503;
+        error_page 503 = @transport_export_busy;
     }
 
     # 같은 API의 MCP. 별도 소비자 CIDR로 raw export의 허용 범위를 넓히지 않는다.

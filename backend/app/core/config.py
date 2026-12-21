@@ -191,6 +191,8 @@ class Settings(BaseSettings):
     ops_telemetry_enabled: bool = False
     # /v1/ops/metrics만 추가로 허용하는 수집 전용 Bearer. 관리자 권한과 분리한다.
     prometheus_metrics_enabled: bool = False
+    transport_valkey_url: SecretStr | None = Field(default=None, repr=False, exclude=True)
+    transport_valkey_password: SecretStr | None = Field(default=None, repr=False, exclude=True)
     transport_metrics_token: SecretStr | None = Field(default=None, repr=False, exclude=True)
     #: 기존 단일 관리자 역할은 미설정 시 유지한다. 설정 시 불투명한 세션 sub별로
     #: 열거한 동작만 허용한다. 빈 사전·누락된 주체는 읽기 전용이다.
