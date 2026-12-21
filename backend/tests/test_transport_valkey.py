@@ -86,3 +86,16 @@ async def test_outage_and_cancellation():
     client.execute.side_effect = asyncio.CancelledError
     with pytest.raises(asyncio.CancelledError):
         await vk.Store(client, b"fixture").read([b"a"])
+
+
+def test_only_shared_api_receives_connection():
+    from test_credential_key_compose import _services
+
+    for key in ("TRANSPORT_VALKEY_URL", "TRANSPORT_VALKEY_PASSWORD"):
+        targets = []
+        for filename in ("docker-compose.shared.yml", "docker-compose.transport-admin.yml", "docker-compose.fuel.yml"):
+            for role, service in _services(filename).items():
+                assert key not in str(service.get("build"))
+                if key in service.get("environment", {}):
+                    targets.append((filename, role, service["environment"][key]))
+        assert targets == [("docker-compose.shared.yml", "backend", "${" + key + ":-}")]

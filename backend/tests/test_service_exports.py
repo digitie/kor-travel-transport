@@ -744,3 +744,27 @@ def test_reference_export_admin_uses_only_the_current_coordinate(
         assert address["road_address"] == "도로 주소" and address["parcel_address"] == "지번 주소"
         assert address["provider"] == "vworld" and address["resolved_at"]
         assert "private_extra" not in address
+
+
+def test_station_projection_never_grants_export_or_retains_raw(export_client):
+    from app.services.transport_valkey import Store
+    from test_transport_valkey import Memory
+
+    async def seed(session):
+        stamp = now_utc()
+        await _seed_fuel_station(session, seen_at=stamp)
+        await _set_state(session, OPINET_SOURCE, last_success_at=stamp)
+
+    _run(export_client, seed)
+    memory = Memory()
+    export_client.app.state.transport_store = Store(memory, b"fixture")
+    url = "/v1/service/exports/fuel-stations"
+    page = export_client.get(url, headers=HEADERS).json()
+    assert page["items"][0]["raw"] == {"UNI_ID": "A0000001"}
+    calls = memory.calls
+    assert len(memory.data) == 1
+    assert export_client.get(url).status_code == 404 and memory.calls == calls
+    assert b"A0000001" not in b"".join(memory.data.values())
+    result = export_client.get("/v1/transport/fuel/stations").json()
+    assert result["items"][0]["name"] == page["items"][0]["name"]
+    assert memory.calls == calls + 1

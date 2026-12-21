@@ -68,6 +68,7 @@ from app.services import runtime_settings
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
+from app.services.current_projection import active, fuel_rows, projected_rows
 from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
@@ -352,6 +353,8 @@ def _install_exception_log_redaction(settings: Settings) -> None:
         secret
         for secret in (settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                        settings.fuel_refresh_internal_token,
+                       *(v.get_secret_value() for v in (settings.transport_valkey_url,
+                                                        settings.transport_valkey_password) if v),
                        # 관리자 설정의 provider 키(env 원래 값 + DB 덮어쓰기 값).
                        *runtime_settings.secret_values(settings))
         if secret
@@ -1515,7 +1518,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if sigungu_value:
             query = query.where(FuelStation.sigungu_value == sigungu_value.strip())
         query = query.order_by(FuelStation.last_seen_at.desc(), FuelStation.id.desc()).limit(limit)
-        stations = (await session.execute(query)).all()
+        stations = await fuel_rows(session, query)
         station_ids = [station.id for station in stations]
         price_rows = []
         if station_ids:
@@ -1725,6 +1728,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         requested_kinds = tuple(sorted(selected_kinds)) if selected_kinds else (selected_kind,) if selected_kind else tuple(sorted(supported))
         if station_filters.active and requested_kinds != ("fuel_station",):
             raise HTTPException(status_code=422, detail="주유소 필터는 주유소만 조회할 때 사용할 수 있습니다.")
+        # 전용 지도에서 장소와 가격을 나누어 읽어도 같은 게시본이어야 한다.
+        share_fuel = requested_kinds == ("fuel_station",) and active(session) and not session.in_transaction()
+        if share_fuel and session.bind.dialect.name == "postgresql":
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
         station_filters = await resolve_price_ceiling(
             session, station_filters, bounds if min_longitude is not None else None, selected_products,
             selected_sources, query)
@@ -1994,13 +2001,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ).where(*conditions)
                 .order_by(FuelStation.last_seen_at.desc(), FuelStation.id.desc()).limit(per_kind_limit)
             )
-            if requested_kinds == ("fuel_station",) and session.get_bind().dialect.name == "postgresql":
+            # 작은 단일 범위만 행 단위로 공유한다. 전국 대량 응답은 기존 DB 집계를 유지한다.
+            single = requested_kinds == ("fuel_station",)
+            shared = share_fuel and min(kind_totals["fuel_station"], per_kind_limit) <= 1000
+            if single and not shared and session.get_bind().dialect.name == "postgresql":
                 # PostgreSQL이 만든 항목 JSON의 검증은 아래에서 모든 SQL을 끝내고 연결을 반납한 뒤 한다.
                 fuel_items_raw, validated_items_count = (await session.execute(
                     fuel_map_items_statement(station_query, read_at),
                 )).one()
             else:
-                stations = await rows_places("fuel_station", station_query)
+                stations = await fuel_rows(session, station_query) if shared else await rows_places("fuel_station", station_query)
                 station_ids = [station.id for station in stations]
                 latest: dict[int, list[Any]] = {}
                 if station_ids:
@@ -2030,6 +2040,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         is_kpetro=station.is_kpetro, is_electronic=station.is_electronic,
                         updated_at=serialize_utc(station.last_seen_at),
                     ))
+
+                if shared and session.get_bind().dialect.name == "postgresql":
+                    fuel_items_raw, validated_items_count = to_json(items).decode(), len(items)
+                    items.clear()
 
         if "rail_station" in requested_kinds:
             conditions = coordinate_conditions(RailStationReference)
@@ -2137,7 +2151,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     manual_location_revision=((terminal.raw_item_json or {}).get("_manual_location") or {}).get("revision") if terminal.location_source == "admin_manual" else None,
                 ))
         if "airport" in requested_kinds:
-            airports = (await session.scalars(select(Airport).order_by(Airport.code))).all()
+            airports = await projected_rows(session, select(
+                Airport.id, Airport.code, Airport.source, Airport.name_ko, Airport.name_en, Airport.updated_at,
+            ).order_by(Airport.code), Airport, "airports", ("name_ko", "name_en"))
             airport_items = []
             for airport in airports:
                 metadata = get_airport_or_none(airport.code)

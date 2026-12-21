@@ -9,3 +9,9 @@
 - 공유 배포 API에만 선택 설정을 넣었다. 로컬 인증 연결과 행 서명·크기·만료·시간 제한을 두고, 실패 시 잠시 우회한다. 공용 관측 리더는 상태용이므로 응답 데이터는 별도 클라이언트를 쓴다.
 - WSL ext4에서 기존 Python 3.12 시험 환경과 로컬 redis 8.2.1 재사용. backend에서 uv lock --check --offline 및 python -m pytest -q tests/test_transport_valkey.py 성공(각 exit 0, 3건). CodeGraph 대신 rg와 시험 사용. 운영·이미지 빌드 NOT_RUN(범위 밖).
 - 다음: 게시 행 투영과 원장 대조를 연결한다.
+
+### 현재 조회 연결
+
+- 충전소 목록·상세와 서비스 공급은 충전기 투영을 공유한다. 주유소 목록·비교·전용 지도와 서비스 공급은 표시명·시설을 공유하고 반경·화면 순위는 통계 세대별 가격을 읽는다. 휴게소·휴게소 유가·음식·돌발은 공급 API, 공항 명칭은 장소 API에 연결했다. 이력과 수동 유가 판정, 좌표·전화·원문, 공항 정적 번들은 원래 경로를 유지한다.
+- 기존 환경에서 python -m pytest -q tests/test_transport_valkey.py tests/test_ev_stations.py 변경 전 기준 18건과 추가 충전소 시험 1건 성공. 로컬 한정 pytest fixture로 open_store를 메모리 대역으로 고정해 반경·페이지·공급 5건, 동일 세대 정정·접근 제어·메뉴·비교·지도·공급 본문 일치 13건 성공(각 exit 0). PostgreSQL·실제 Valkey 성능과 운영 대조 NOT_RUN(합성 시험 범위).
+- 다음: 사전 적재와 세대 중첩 메모리 예산을 확인하고 전환 조건을 문서화한다.

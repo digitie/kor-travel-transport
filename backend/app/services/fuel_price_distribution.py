@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.time_utils import serialize_utc
 from app.models import FuelStation, FuelStatisticsPoint, FuelStatisticsState, TransportCollectionState
 from app.schemas import FuelPriceDistributionResponse
+from app.services.current_projection import FUEL_FIELDS, active, fuel_rows
 from app.services.fuel_station_filters import (
     FuelStationFilters, fixed_generation, fuel_station_filter_params, point_station_id, sido_display_name, station_for_point,
 )
@@ -276,7 +277,14 @@ async def price_distribution(session: AsyncSession, *, product_code: str, sido_v
     state = await session.get(FuelStatisticsState, OPINET)
     station = None
     if station_id is not None:
-        station = await session.get(FuelStation, station_id)
+        if active(session):
+            rows = await fuel_rows(session, select(
+                s.id, s.source, s.sido_value, s.sigungu_value, s.sido_name, s.sigungu_name,
+                *(getattr(s, field) for field in FUEL_FIELDS),
+            ).where(s.id == station_id))
+            station = rows[0] if rows else None
+        else:
+            station = await session.get(FuelStation, station_id)
         if station is None or station.source != OPINET:
             raise HTTPException(status_code=404, detail="오피넷 주유소만 지역 가격 비교를 제공합니다.")
         sido_value, sigungu_value = station.sido_value, station.sigungu_value

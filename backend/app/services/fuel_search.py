@@ -11,6 +11,7 @@ from app.schemas import (
     FuelSearchCollection, FuelSearchProduct, FuelSearchRegion, FuelSearchResponse,
     FuelSearchStation, NearbyFuelQuery, RegionalFuelQuery, FuelRankedSearchProduct, FuelRankedSearchResponse,
 )
+from app.services.current_projection import ranked_rows
 from app.services.fuel_statistics import OPINET, _key
 from app.services.transport_collection import FUEL_STALE_AFTER
 
@@ -106,9 +107,11 @@ async def nearby_fuel(session: AsyncSession, query: NearbyFuelQuery, *,
                 order_by=order if ranked else (c.distance_m, c.station_key)).label("rank"),
         ).join(totals, c.product_code == t.product_code if ranked else
                and_(c.product_code == t.product_code, c.price == t.minimum_price)).cte("radius_cheapest")
-        rows = (await session.execute(select(totals, cheapest).join(cheapest,
+        page = (select(totals, cheapest).join(cheapest,
             cheapest.c.product_code == t.product_code).where(cheapest.c.rank <= query.limit_per_product)
-            .order_by(t.product_code, cheapest.c.rank))).mappings()
+            .order_by(t.product_code, cheapest.c.rank))
+        rows = (await ranked_rows(session, page, metadata.generated_at, next(iter(products)))
+                if len(products) == 1 else (await session.execute(page)).mappings())
         for row in rows:
             product = products[row["product_code"]]
             product.station_count = row["station_count"]

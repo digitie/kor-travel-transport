@@ -299,3 +299,35 @@ def test_ev_invalid_delta_rolls_back_legacy_metadata(client):
             assert "full_collected_at" not in row.payload
 
     asyncio.run(check())
+
+
+def test_shared_station_projection(map_client):
+    from app.services.transport_valkey import Store
+    from test_transport_valkey import Memory
+
+    client = map_client
+    memory = Memory()
+    client.app.state.transport_store = Store(memory, b"fixture")
+    save(client, example(), example("B", located=False))
+    assert client.get(EXPORT).status_code != 200 and not memory.data
+    params = dict(q="중앙로 100%", min_longitude=127.1, max_longitude=127.1, min_latitude=37.5, max_latitude=37.5)
+    first = client.get(PUBLIC, params=params).json()
+    item, = first["items"]
+    assert len(memory.data) == 1
+    raw = b"".join(memory.data) + b"".join(memory.data.values())
+    for value in ("숨김", "중앙로", "A01", "127.1", "37.5"):
+        assert value.encode() not in raw
+    calls = memory.calls
+    assert client.get(PUBLIC + "/A01").json()["item"] == item
+    assert memory.calls == calls + 1
+    page = client.get(EXPORT, headers=HEADERS).json()
+    assert page["items"][0] == dict(item, natural_key="A01", source="keco_ev")
+    assert len(memory.data) == 2
+    for key in memory.data:
+        memory.data[key] = b"invalid"
+    assert client.get(PUBLIC, params=params).json() == first
+    updated = example()
+    updated["chargers"][0]["status"] = "3"
+    save(client, updated)
+    assert client.get(PUBLIC + "/A01", params={"generation": first["generation"]}).status_code == 409
+    assert client.get(PUBLIC + "/A01").json()["item"]["available"] == 0

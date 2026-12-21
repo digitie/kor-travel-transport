@@ -87,6 +87,7 @@ from app.schemas import (
     RestAreaFoodExportPage,
     RestAreaFuelPriceExportPage,
 )
+from app.services.current_projection import fuel_rows, projected_rows
 from app.services.export_addresses import build_admin_addresses, fetch_admin_address_rows
 from app.services.export_airport_detail import build_airport_detail_router
 from app.mobility import mobility_router
@@ -275,11 +276,11 @@ def build_service_export_router(
         # 참조 집합과 같이 정기 주기 3회(월 최대 31일)를 넘긴 원장으로 교체하지 않는다.
         if now_utc() - full_at > timedelta(days=31 * 3):
             raise unavailable(ProblemCode.EXPORT_SOURCE_NOT_CURRENT, "충전소 전량 자료가 오래되었습니다.")
-        rows = (await session.execute(select(
+        rows = await ev_stations.station_rows(session, select(
             MobilityRecord.ordinal, MobilityRecord.match_key, _raw_text(MobilityRecord.payload),
         ).where(ev_stations.EV, MobilityRecord.ordinal >= start).order_by(
             MobilityRecord.ordinal,
-        ).limit(limit + 1))).all()
+        ).limit(limit + 1), head)
         await ev_stations.require_unique(session, [r.match_key for r in rows[:limit]])
         await _end_snapshot(session)
         if expected is not None and start < expected and len(rows) != min(expected - start, limit + 1):
@@ -312,7 +313,7 @@ def build_service_export_router(
             .order_by(FuelStation.id).limit(limit + 1)
         )
         query = _current_set(query, FuelStation.last_seen_at, state)
-        stations = list((await session.execute(query)).all())
+        stations = await fuel_rows(session, query)
         page, has_more = stations[:limit], len(stations) > limit
         prices: Sequence[Any] = ()
         if page:
@@ -342,7 +343,10 @@ def build_service_export_router(
             .where(RestAreaReference.source == REST_AREA_SOURCE, RestAreaReference.id > _decode_cursor(cursor))
             .order_by(RestAreaReference.id).limit(limit + 1)
         )
-        rows = list((await session.execute(_current_set(query, RestAreaReference.last_seen_at, state))).all())
+        rows = await projected_rows(
+            session, _current_set(query, RestAreaReference.last_seen_at, state), RestAreaReference,
+            "rest_areas", ("name", "route_name", "direction", "has_gas_station", "has_lpg_station", "has_ev_charger"),
+        )
         page, has_more = rows[:limit], len(rows) > limit
         addresses = await fetch_admin_address_rows(session, "rest_area", page)
         await _end_snapshot(session)
@@ -367,7 +371,10 @@ def build_service_export_router(
             .where(RestAreaFuelPrice.source == REST_AREA_FUEL_SOURCE, RestAreaFuelPrice.id > _decode_cursor(cursor))
             .order_by(RestAreaFuelPrice.id).limit(limit + 1)
         )
-        rows = list((await session.execute(_current_set(query, RestAreaFuelPrice.last_seen_at, state))).all())
+        rows = await projected_rows(
+            session, _current_set(query, RestAreaFuelPrice.last_seen_at, state), RestAreaFuelPrice,
+            "rest_area_fuel_prices", ("service_area_name", "route_name", "direction", "oil_company", "has_lpg", "gasoline_price", "diesel_price", "lpg_price"),
+        )
         page, has_more = rows[:limit], len(rows) > limit
         await _end_snapshot(session)
         return await _render(request, session, render_limiter, partial(
@@ -391,14 +398,16 @@ def build_service_export_router(
         state = await _state(session, REST_AREA_FOOD_SOURCE)
         collection = _require_current(_reference_collection(REST_AREA_FOOD_SOURCE, state), state)
         seen_from = collection.last_success_at  # _require_current를 지났으면 None이 아니다
-        rows = list((await session.execute(
+        query = (
             select(*_REST_AREA_CODE_COLUMNS, RestAreaMenuPick.menus.label("picks"))
             .outerjoin(RestAreaMenuPick, (RestAreaMenuPick.std_rest_code == RestAreaCode.std_rest_code)
                        & RestAreaMenuPick.completed_month.is_not(None))
             .where(RestAreaCode.source == REST_AREA_FOOD_SOURCE, RestAreaCode.id > _decode_cursor(cursor),
                    RestAreaCode.last_seen_at >= seen_from)
             .order_by(RestAreaCode.id).limit(limit + 1)
-        )).all())
+        )
+        rows = await projected_rows(session, query, RestAreaCode, "rest_area_food",
+                                    ("name", "facility_class", "direction", "route_name"))
         page, has_more = rows[:limit], len(rows) > limit
         menus: Sequence[Any] = ()
         opposite: dict[str, str] = {}
@@ -417,13 +426,17 @@ def build_service_export_router(
                 )
                 opposite = opposite_codes(MenuCandidate(*location, ()) for location in locations)
                 codes.update(opposite[code] for code in web_codes if code in opposite)
-            menus = (await session.execute(
+            menu_query = (
                 select(*_REST_AREA_MENU_COLUMNS)
                 .where(RestAreaFoodMenu.source == REST_AREA_FOOD_SOURCE,
                        RestAreaFoodMenu.std_rest_code.in_(codes),
                        RestAreaFoodMenu.last_seen_at >= seen_from)
                 .order_by(RestAreaFoodMenu.std_rest_code, func.length(RestAreaFoodMenu.seq), RestAreaFoodMenu.seq)
-            )).all()
+            )
+            menus = await projected_rows(
+                session, menu_query, RestAreaFoodMenu, "rest_area_menus",
+                ("food_name", "price", "is_best", "is_premium", "is_recommended", "season", "app_listed"),
+            )
         await _end_snapshot(session)
         return await _render(request, session, render_limiter, partial(
             _rest_area_food_page, collection, page, has_more, menus, opposite,
@@ -450,11 +463,13 @@ def build_service_export_router(
             raise unavailable(ProblemCode.EXPORT_INCIDENTS_NOT_CURRENT, "고속도로 돌발 수집이 최근에 성공하지 않았습니다.")
         collected_at = serialize_utc(state.last_success_at)
         # 마지막 성공 수집이 다시 본 사건(사건 행 `last_seen_at`)마다 최신 상태 행 하나(ADR-020).
-        rows = (await session.execute(
+        query = (
             current_incidents(_INCIDENT_COLUMN_NAMES, since=collected_at)
             .where(HighwayIncident.source == INCIDENT_SOURCE)
             .order_by(HighwayIncidentSnapshot.id)
-        )).all()
+        )
+        rows = await projected_rows(session, query, HighwayIncidentSnapshot, "highway_incidents",
+                                    ("incident_type", "direction", "route_name", "process_status"))
         # `state`는 ORM 객체라 snapshot을 닫으면(rollback) 만료된다 — 응답에 쓸 값은 그 전에 꺼낸다.
         collection = _collection(INCIDENT_SOURCE, state, False)
         await _end_snapshot(session)
@@ -737,7 +752,7 @@ def _loads(value: str | None) -> Any:
 def _ev_station_page(head, full_at, rows, has_more) -> EvStationExportPage:
     items = []
     for row in rows:
-        item = ev_stations.station(row.match_key, _loads(row.payload))
+        item = ev_stations.station(row.match_key, row.payload if isinstance(row.payload, dict) else _loads(row.payload))
         items.append(ExportEvStation(**item.model_dump(), natural_key=item.station_id))
     return EvStationExportPage(
         **head.model_dump(), generated_at=now_utc(), items=items, has_more=has_more,
