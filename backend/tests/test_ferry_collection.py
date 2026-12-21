@@ -140,15 +140,35 @@ async def test_split_stops_at_known_end(monkeypatch, total, bad):
     )
 
 
-@pytest.mark.parametrize("changed", [117, 251])
-def test_split_total_change_preserves_generation(client, monkeypatch, caplog, changed):
+@pytest.mark.parametrize(
+    ("initial", "changed"), [(250, 117), (250, 251), (101, 178), (101, None)]
+)
+def test_split_total_change_preserves_generation(
+    client, monkeypatch, caplog, initial, changed
+):
     factory = client.app.state.session_factory
     old = now_utc() - timedelta(days=2)
     routes = _routes(251)
     del routes[100]["nvg_seawy_cd"]
     calls = _provider(
-        monkeypatch, routes[:250], [1, 177], split_routes=routes[:changed]
+        monkeypatch,
+        routes[:initial],
+        [1, 177],
+        split_routes=routes[:changed] if changed else None,
     )
+
+    if changed is None:
+        original = httpx.AsyncClient.send
+
+        async def missing_last_total(self, request, **kwargs):
+            response = await original(self, request, **kwargs)
+            if calls[-1] != ("get-oprt-rt-info-v3", 101, 1):
+                return response
+            payload = response.json()
+            del payload["response"]["body"]["totalCount"]
+            return httpx.Response(200, request=request, json=payload)
+
+        monkeypatch.setattr(httpx.AsyncClient, "send", missing_last_total)
 
     async def run():
         async with factory.begin() as conn:
@@ -170,7 +190,17 @@ def test_split_total_change_preserves_generation(client, monkeypatch, caplog, ch
 
 
 @pytest.mark.parametrize(
-    ("bad", "page", "size"), [(100, 102, 1), (0, 2, 100), (100, 3, 100)]
+    ("bad", "page", "size"),
+    [
+        (100, 102, 1),
+        (0, 2, 100),
+        (100, 3, 100),
+        (100, 2, 100),
+        (100, 5, 25),
+        (100, 21, 5),
+        (100, 101, 1),
+        (0, 1, 100),
+    ],
 )
 async def test_known_total_cannot_disappear_after_split(monkeypatch, bad, page, size):
     routes = _routes(250)
@@ -191,6 +221,66 @@ async def test_known_total_cannot_disappear_after_split(monkeypatch, bad, page, 
         with pytest.raises(KricServerError, match="totalCount"):
             await source.maritime(client, "ferry", DAY, None)
     assert calls[-1] == ("get-oprt-rt-info-v3", page, size)
+
+
+@pytest.mark.parametrize(
+    ("total", "missing"),
+    [
+        (0, ()),
+        (1, (0,)),
+        (5, (0, 1, 2, 3, 4)),
+        (25, (0, 12, 24)),
+        (100, (0, 49, 99)),
+        (101, (100,)),
+    ],
+)
+async def test_empty_or_missing_routes_keep_status_and_schedule(
+    monkeypatch, total, missing
+):
+    routes = _routes(total)
+    for index in missing:
+        del routes[index]["nvg_seawy_cd"]
+    calls = _provider(monkeypatch, routes, [0, 3])
+    async with DataGoKrMaritimeClient("private") as client:
+        items = await source.maritime(client, "ferry", DAY, None)
+    assert len(items) == 2
+    assert all(row["schedule"] for row in items)
+    assert [row["route"] is not None for row in items] == [
+        i < total and i not in missing for i in (0, 3)
+    ]
+    pages = [(p, n) for op, p, n in calls if op == "get-oprt-rt-info-v3"]
+    assert 1 <= len(pages) <= 100
+    assert all((p - 1) * n < total for p, n in pages) if total else pages == [(1, 100)]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("totalCount", 178), ("totalCount", None), ("pageNo", None), ("pageNo", 102)],
+)
+async def test_last_invalid_row_must_match_page_metadata(monkeypatch, field, value):
+    routes = _routes(101)
+    del routes[-1]["nvg_seawy_cd"]
+    calls = _provider(monkeypatch, routes, [1, 100])
+    original = httpx.AsyncClient.send
+
+    async def changed(self, request, **kwargs):
+        response = await original(self, request, **kwargs)
+        if calls[-1] != ("get-oprt-rt-info-v3", 101, 1):
+            return response
+        payload = response.json()
+        body = payload["response"]["body"]
+        if value is None:
+            del body[field]
+        else:
+            body[field] = value
+        return httpx.Response(200, request=request, json=payload)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", changed)
+    async with DataGoKrMaritimeClient("private") as client:
+        with pytest.raises(KricServerError, match=field):
+            await source.maritime(client, "ferry", DAY, None)
+    assert calls[-1] == ("get-oprt-rt-info-v3", 101, 1)
+    assert len(calls) == 6  # 상태 1회와 항로 5회, 추가 재조회 없음
 
 
 @pytest.mark.parametrize("field", ["lcns_seawy_cd", "nvg_seawy_nm"])
@@ -248,7 +338,7 @@ def test_failed_second_ship_preserves_old_generation(client, monkeypatch, caplog
 def _client():
     return SimpleNamespace(
         get_coastal_ferry_statuses=AsyncMock(),
-        get_coastal_ferry_routes=AsyncMock(),
+        _komsa_payload=AsyncMock(),
         get_coastal_ferry_schedules=AsyncMock(),
     )
 

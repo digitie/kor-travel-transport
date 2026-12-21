@@ -19,6 +19,7 @@ from kric import (
     KricSchemaDriftError,
     KricServerError,
 )
+from kric import maritime as maritime_sdk
 from kric.maritime import KomsaPagination
 
 from app.core.config import get_settings
@@ -435,17 +436,44 @@ def _ferry_reason(error):
     return "server_unknown"
 
 
-class _RoutePagination(KomsaPagination):
-    def omit(self, offset: int) -> None:
-        # 고정 SDK는 변환에 성공한 페이지만 기록하고 공개 건너뛰기 메서드가 없다.
-        # 한 행 조회로 확인한 결측도 같은 누적 검증을 거친다. 아직 모르는 총건수는 추정하지 않는다.
-        self._record(offset + 1, 1, 1, self._total)
+def _route_reader(client):
+    # 고정 SDK의 공개 항로 메서드는 변환 실패 시 페이지 메타데이터를 반환하지 않는다.
+    # 같은 SDK의 요청·페이지 검증·행 변환을 사용하되 분할 전 부모 응답부터 총건수를 고정한다.
+    total = None
+    echoed_page = False
+
+    async def read_page(*, page_no, num_of_rows, pagination):
+        nonlocal total, echoed_page
+        params = maritime_sdk._page_params(page_no, num_of_rows)
+        payload = await client._komsa_payload("oprt-rt-info-v3", params)
+        missing = None
+        with maritime_sdk._komsa_page(payload, num_of_rows, page_no, pagination) as rows:
+            body = payload.get("response", payload)["body"]
+            if "totalCount" not in body:
+                raise KricServerError("KOMSA totalCount 변경 또는 누락")
+            current = maritime_sdk._total_count(payload)
+            if total is not None and current != total:
+                raise KricServerError("KOMSA totalCount 변경 또는 누락")
+            total = current
+            if echoed_page and "pageNo" not in body:
+                raise KricServerError("KOMSA 응답 pageNo 누락")
+            echoed_page = "pageNo" in body
+            try:
+                return tuple(maritime_sdk._parse_route(row) for row in rows)
+            except KricServerError as error:
+                if num_of_rows != 1 or _ferry_reason(error) != "missing_operating_code":
+                    raise
+                # 단일 결측만 정상적으로 문맥을 종료해 SDK가 실제 행 수와 총건수를 기록하게 한다.
+                missing = error
+        raise missing
+
+    return read_page
 
 
 async def _ferry_routes(request, log):
     # 코드 누락은 페이지 전체가 아닌 단일 행에서 재확인한 경우에만 제외한다.
     # 페이지 크기를 바꿔도 원래 범위 밖을 읽지 않게 0 기반 절대 위치로 분할한다.
-    pagination = _RoutePagination()
+    pagination = KomsaPagination()
     omitted = 0
 
     async def block(offset, size):
@@ -459,7 +487,6 @@ async def _ferry_routes(request, log):
             return [_maritime_fields(item) for item in page], len(page)
 
         if size == 1:
-            pagination.omit(offset)
             omitted += 1
             return [], 1
         width = {100: 25, 25: 5, 5: 1}[size]
@@ -556,7 +583,7 @@ async def _ferry_snapshot(client, day, dataset, check_owner, log):
             specs.extend(await read("specs", client.get_coastal_ferry_specs, ordinal=ordinal, vessel_name=name))
         return specs
 
-    routes = await read("route", client.get_coastal_ferry_routes)
+    routes = await read("route", _route_reader(client))
     keys = ["licensed_route_code", "operating_route_code"]
     attach(rows, routes, keys, "route")
     unmatched = sum(row["route"] is None for row in rows)
