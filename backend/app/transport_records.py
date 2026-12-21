@@ -2,7 +2,7 @@
 
 import json
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from hashlib import sha256
 from zoneinfo import ZoneInfo
@@ -138,7 +138,7 @@ def occurrence(row):
     return None
 
 
-def incident(row):
+def _incident_key(row):
     parts = (
         row.occurred_date,
         row.occurred_time,
@@ -152,6 +152,23 @@ def incident(row):
         raw = se._incident_raw(se._loads(row.raw_item_json)) or {}
         encoded = json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
         key = "raw::" + sha256(encoded.encode()).hexdigest()[:32]
+    return key
+
+
+def incidents(rows):
+    """전체 활성 집합에서 옛 키가 모호한 사건만 원장의 안정된 식별자로 구분한다."""
+    keys = [_incident_key(row) for row in rows]
+    counts = Counter(keys)
+    for row, key in zip(rows, keys, strict=True):
+        if counts[key] > 1:
+            # 순번·선택 범위에 의존하지 않고 원장 식별자 자체도 응답에 내보내지 않는다.
+            key = "identity::" + sha256(row.identity_key.encode()).hexdigest()
+        yield incident(row, key)
+
+
+def incident(row, key=None):
+    if key is None:
+        key = _incident_key(row)
     route = (row.route_name or row.route_no or "").strip()
     kind = (row.incident_type or "").strip()
     try:

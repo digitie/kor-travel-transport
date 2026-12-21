@@ -52,3 +52,8 @@
 - 옛 휴게소 ID는 상세 응답의 메뉴 소속에도 적용한다. 정본과 짝 주유소의 데이터는 수정하지 않는다. 추천만 변경되어도 재생성된 색인 세대에 반영한다.
 - WSL ext4 기존 환경과 cf322에서 backend 기준 python -m pytest -q tests/test_transport_ids.py tests/test_transport_rest.py tests/test_service_transport.py tests/test_export_openapi.py 성공(18건, exit 0). 추천 단독 변경과 동일 이름 다중 후보 2건 재시험 성공(exit 0). python ../scripts/export_openapi.py --check 성공(exit 0). 응답 스키마 변경 없음.
 - 다음: Pinvi와 별칭 교차 검토. 실제 배포·정식 공용 핀 NOT_RUN(소유자 담당).
+
+### 시각이 빠진 서로 다른 돌발 사건
+
+- 같은 날·노선·방향·지점·유형에 시각이 없고 문구만 다른 두 사건으로 전체 목록 503을 재현했다. 활성 집합에서 키가 겹치는 사건만 원장 identity_key의 SHA-256으로 분리한다. 모호한 옛 ID의 상세는 404이고 다시 단독이 되면 원래 ID가 돌아온다. 정상 건·수집·권한·응답 필드는 유지한다.
+- WSL ext4 기존 환경과 Common 후보에서 backend 기준 python -m pytest -q tests/test_service_transport.py -k partial_incident 수정 전 1 실패(503), 수정 후 1 성공. 역순·제3 사건·세대 커서 409·두 상세·근처 검색·단독 복귀를 확인했다. 실자료와 운영 전환은 미실행.

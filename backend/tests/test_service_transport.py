@@ -130,6 +130,66 @@ def test_incident_batch_and_detail(export_client):
     assert export_client.post(path + "/near-batch", headers=HEADERS, json=body).status_code == 422
 
 
+def test_partial_incident_identity_collision(export_client):
+    from kortravelcommon.feature.markers import HIGHWAY_INCIDENT
+
+    from app.services.transport_collection import _incident_identity
+    from app.transport_records import incidents
+
+    service = export_client.app.state.transport_collection_service
+    provider = IncidentProvider()
+    service.provider = provider
+    path = ROOT + "/highway-incidents"
+    first, second = [
+        _incident(n, "서울IC").model_copy(update={
+            "occurred_time": None, "latitude": 37.5, "message": f"{n}차로 작업",
+        })
+        for n in (1, 2)
+    ]
+    third = _incident(3, "수원IC")
+
+    async def collect(session):
+        await _set_state(session, INCIDENT_SOURCE, next_due_at=None)
+        return await service.collect(session, scope="highway", trigger="export_test")
+
+    def publish(*rows):
+        provider.incidents = list(rows)
+        assert _run(export_client, collect)["status"] == "success"
+        response = export_client.get(path, headers=HEADERS)
+        assert response.status_code == 200
+        items = response.json()["data"]["items"]
+        assert len(items) == len(rows)
+        assert all(HIGHWAY_INCIDENT.matches(x["natural_key"], x) for x in items)
+        return {x["message"]: x for x in items}
+
+    old = publish(first, third)
+    legacy = "f_global_n_611e651444f64179"
+    assert old[first.message]["feature_id"] == legacy
+    cursor = export_client.get(path + "?limit=1", headers=HEADERS).json()["meta"]["page"]["next_cursor"]
+    assert cursor
+    both = publish(first, second, third)
+    assert both[third.message] == old[third.message]
+    reversed_rows = [
+        SimpleNamespace(**r.model_dump(), identity_key=_incident_identity(r)) for r in (third, second, first)
+    ]
+    for projected in incidents(reversed_rows):
+        assert projected["feature_id"] == both[projected["message"]]["feature_id"]
+    assert export_client.get(path, headers=HEADERS, params={"cursor": cursor}).status_code == 409
+    assert export_client.get(path + "/" + legacy, headers=HEADERS).status_code == 404
+    ids = set()
+    for row in (first, second):
+        item = both[row.message]
+        ids.add(item["feature_id"])
+        assert item["natural_key"].startswith("identity::")
+        detail = export_client.get(path + "/" + item["feature_id"], headers=HEADERS)
+        assert detail.json()["data"]["item"] == item
+    body = {"points": [{"lon": 127, "lat": 37.5}], "radius_m": 1000}
+    near = export_client.post(path + "/near-batch", headers=HEADERS, json=body).json()["data"]["items"]
+    assert len(near) == len(ids) == 2 and {x["feature_id"] for x in near} == ids
+    assert publish(third, second, first) == both
+    assert publish(third, first) == old
+
+
 def test_rest_alias_and_fuel_state(export_client):
     settings = export_client.app.state.settings
     settings.rest_area_collection_enabled = True

@@ -117,18 +117,17 @@ class Snapshot:
                 )
                 .order_by(s.id)
             )
-            convert = records.station
         else:
             stmt = (
                 se.current_incidents(se._INCIDENT_COLUMN_NAMES, since=self.times[k])
                 .where(se.HighwayIncident.source == se.INCIDENT_SOURCE)
                 .order_by(se.HighwayIncidentSnapshot.id)
             )
-            convert = records.incident
         rows = (await self.session.execute(stmt.limit(MAX_ROWS + 1))).all()
         if len(rows) > MAX_ROWS:
             raise ValueError("교통 색인 상한 초과")
-        return await asyncio.to_thread(Index, k, stamp, map(convert, rows))
+        items = map(records.station, rows) if k == FUEL else records.incidents(rows)
+        return await asyncio.to_thread(Index, k, stamp, items)
 
     def freshness(self, k, index):
         source = self.times[k]
