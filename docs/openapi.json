@@ -239,6 +239,40 @@
         "title": "AdminSettingsUpdate",
         "type": "object"
       },
+      "AirportDetailData": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "item": {
+            "$ref": "#/components/schemas/AirportOut"
+          }
+        },
+        "required": [
+          "item",
+          "freshness"
+        ],
+        "title": "AirportDetailData",
+        "type": "object"
+      },
+      "AirportDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AirportDetailData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "AirportDetailResponse",
+        "type": "object"
+      },
       "AirportExportResponse": {
         "properties": {
           "generated_at": {
@@ -327,6 +361,147 @@
           "items"
         ],
         "title": "AirportFlightsExport",
+        "type": "object"
+      },
+      "AirportListData": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AirportOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "freshness"
+        ],
+        "title": "AirportListData",
+        "type": "object"
+      },
+      "AirportListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AirportListData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "AirportListResponse",
+        "type": "object"
+      },
+      "AirportOut": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/StateAddress"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "coord": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StateCoordinate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "iata_code": {
+            "title": "Iata Code",
+            "type": "string"
+          },
+          "icao_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icao Code"
+          },
+          "kind": {
+            "const": "place",
+            "default": "place",
+            "title": "Kind",
+            "type": "string"
+          },
+          "marker_color": {
+            "title": "Marker Color",
+            "type": "string"
+          },
+          "marker_icon": {
+            "title": "Marker Icon",
+            "type": "string"
+          },
+          "municipality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Municipality"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_english": {
+            "title": "Name English",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "category",
+          "marker_icon",
+          "marker_color",
+          "name",
+          "name_english",
+          "iata_code",
+          "coord",
+          "address"
+        ],
+        "title": "AirportOut",
         "type": "object"
       },
       "AirportParkingExport": {
@@ -5937,6 +6112,72 @@
         "title": "FuelPriceScopeSummary",
         "type": "object"
       },
+      "FuelPriceState": {
+        "additionalProperties": false,
+        "properties": {
+          "collected_at": {
+            "format": "date-time",
+            "title": "Collected At",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "product_code": {
+            "title": "Product Code",
+            "type": "string"
+          },
+          "product_key": {
+            "title": "Product Key",
+            "type": "string"
+          },
+          "product_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Name"
+          },
+          "provider_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Updated At"
+          },
+          "unit": {
+            "const": "KRW/L",
+            "default": "KRW/L",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_key",
+          "product_code",
+          "price",
+          "collected_at"
+        ],
+        "title": "FuelPriceState",
+        "type": "object"
+      },
       "FuelPriceStatistics": {
         "properties": {
           "average_price": {
@@ -6695,6 +6936,60 @@
         "title": "FuelSigunguPriceDistribution",
         "type": "object"
       },
+      "FuelStationDetailData": {
+        "additionalProperties": false,
+        "properties": {
+          "food_freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "item": {
+            "$ref": "#/components/schemas/FuelStationOut"
+          },
+          "rest_area_food": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PairedRestAreaFood"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "freshness"
+        ],
+        "title": "FuelStationDetailData",
+        "type": "object"
+      },
+      "FuelStationDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FuelStationDetailData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "FuelStationDetailResponse",
+        "type": "object"
+      },
       "FuelStationExportPage": {
         "properties": {
           "collection": {
@@ -7153,6 +7448,268 @@
           "prices"
         ],
         "title": "FuelStationItem",
+        "type": "object"
+      },
+      "FuelStationListData": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FuelStationOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "freshness"
+        ],
+        "title": "FuelStationListData",
+        "type": "object"
+      },
+      "FuelStationListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FuelStationListData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "FuelStationListResponse",
+        "type": "object"
+      },
+      "FuelStationOut": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/StateAddress"
+          },
+          "brand_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Code"
+          },
+          "brand_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Name"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "coord": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StateCoordinate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "has_carwash": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Carwash"
+          },
+          "has_cvs": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Cvs"
+          },
+          "has_maintenance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Maintenance"
+          },
+          "is_24h": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is 24H"
+          },
+          "is_self": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Self"
+          },
+          "kind": {
+            "const": "place",
+            "default": "place",
+            "title": "Kind",
+            "type": "string"
+          },
+          "lpg_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lpg Available"
+          },
+          "marker_color": {
+            "title": "Marker Color",
+            "type": "string"
+          },
+          "marker_icon": {
+            "title": "Marker Icon",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "natural_key": {
+            "title": "Natural Key",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/FuelPriceState"
+            },
+            "title": "Prices",
+            "type": "array"
+          },
+          "source_last_seen_at": {
+            "format": "date-time",
+            "title": "Source Last Seen At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "category",
+          "marker_icon",
+          "marker_color",
+          "name",
+          "natural_key",
+          "coord",
+          "address",
+          "prices",
+          "source_last_seen_at"
+        ],
+        "title": "FuelStationOut",
+        "type": "object"
+      },
+      "FuelStationPriceHistoryData": {
+        "additionalProperties": false,
+        "properties": {
+          "current_prices": {
+            "items": {
+              "$ref": "#/components/schemas/FuelPriceState"
+            },
+            "title": "Current Prices",
+            "type": "array"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "history": {
+            "$ref": "#/components/schemas/PriceHistoryBlock"
+          },
+          "natural_key": {
+            "title": "Natural Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "natural_key",
+          "current_prices",
+          "history",
+          "freshness"
+        ],
+        "title": "FuelStationPriceHistoryData",
         "type": "object"
       },
       "FuelStationPriceHistoryResponse": {
@@ -8444,6 +9001,40 @@
         "title": "HighwayIncidentActiveSet",
         "type": "object"
       },
+      "HighwayIncidentDetailData": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "item": {
+            "$ref": "#/components/schemas/HighwayIncidentOut"
+          }
+        },
+        "required": [
+          "item",
+          "freshness"
+        ],
+        "title": "HighwayIncidentDetailData",
+        "type": "object"
+      },
+      "HighwayIncidentDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HighwayIncidentDetailData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "HighwayIncidentDetailResponse",
+        "type": "object"
+      },
       "HighwayIncidentItem": {
         "properties": {
           "collected_at": {
@@ -8640,6 +9231,243 @@
           "collected_at"
         ],
         "title": "HighwayIncidentItem",
+        "type": "object"
+      },
+      "HighwayIncidentListData": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HighwayIncidentOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "freshness"
+        ],
+        "title": "HighwayIncidentListData",
+        "type": "object"
+      },
+      "HighwayIncidentListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HighwayIncidentListData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "HighwayIncidentListResponse",
+        "type": "object"
+      },
+      "HighwayIncidentOut": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "congestion_length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Congestion Length"
+          },
+          "coord": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StateCoordinate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "incident_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Type"
+          },
+          "incident_type_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Type Code"
+          },
+          "kind": {
+            "const": "notice",
+            "default": "notice",
+            "title": "Kind",
+            "type": "string"
+          },
+          "marker_color": {
+            "title": "Marker Color",
+            "type": "string"
+          },
+          "marker_icon": {
+            "title": "Marker Icon",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "natural_key": {
+            "title": "Natural Key",
+            "type": "string"
+          },
+          "notice_type": {
+            "title": "Notice Type",
+            "type": "string"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          },
+          "point_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point Name"
+          },
+          "process_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process Status"
+          },
+          "process_status_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process Status Code"
+          },
+          "route_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Name"
+          },
+          "route_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route No"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "category",
+          "marker_icon",
+          "marker_color",
+          "title",
+          "notice_type",
+          "natural_key",
+          "coord"
+        ],
+        "title": "HighwayIncidentOut",
         "type": "object"
       },
       "HighwayIncidentResponse": {
@@ -10391,6 +11219,38 @@
         "title": "ManualPlaceLocationRequest",
         "type": "object"
       },
+      "Meta": {
+        "properties": {
+          "cluster": {
+            "title": "Cluster",
+            "type": "null"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "duration_ms",
+          "request_id"
+        ],
+        "title": "Meta",
+        "type": "object"
+      },
       "MetroStationCatalog": {
         "properties": {
           "generated_at": {
@@ -10411,6 +11271,39 @@
           "items"
         ],
         "title": "MetroStationCatalog",
+        "type": "object"
+      },
+      "NearBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 100,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "maxItems": 60,
+            "minItems": 1,
+            "title": "Points",
+            "type": "array"
+          },
+          "radius_m": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 50000.0,
+            "title": "Radius M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "points",
+          "radius_m"
+        ],
+        "title": "NearBatch",
         "type": "object"
       },
       "OpsAction": {
@@ -14518,6 +15411,71 @@
         "title": "OpsValkey",
         "type": "object"
       },
+      "PageMeta": {
+        "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "page_size"
+        ],
+        "title": "PageMeta",
+        "type": "object"
+      },
+      "PairedRestAreaFood": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "distance_m": {
+            "title": "Distance M",
+            "type": "number"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "rest_area": {
+            "$ref": "#/components/schemas/RestAreaFoodState"
+          }
+        },
+        "required": [
+          "confidence",
+          "method",
+          "distance_m",
+          "rest_area"
+        ],
+        "title": "PairedRestAreaFood",
+        "type": "object"
+      },
       "ParkingCurrentExportPage": {
         "properties": {
           "has_more": {
@@ -15171,6 +16129,218 @@
           "text"
         ],
         "title": "ParkingWeekRow",
+        "type": "object"
+      },
+      "Point": {
+        "additionalProperties": false,
+        "properties": {
+          "lat": {
+            "maximum": 85.05112878,
+            "minimum": -85.05112878,
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lon",
+          "lat"
+        ],
+        "title": "Point",
+        "type": "object"
+      },
+      "PriceHistoryBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "generated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PriceHistoryPoint"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "disabled",
+                  "not_configured",
+                  "upstream_not_found",
+                  "upstream_unsupported",
+                  "request_rejected",
+                  "upstream_no_collection",
+                  "upstream_timeout",
+                  "upstream_unavailable",
+                  "upstream_rejected",
+                  "upstream_contract"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source_collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Collected At"
+          },
+          "source_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "stale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Status"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "generated_at",
+          "source_collected_at",
+          "source_status",
+          "has_more",
+          "next_cursor",
+          "truncated",
+          "items"
+        ],
+        "title": "PriceHistoryBlock",
+        "type": "object"
+      },
+      "PriceHistoryPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "product_code": {
+            "title": "Product Code",
+            "type": "string"
+          },
+          "product_key": {
+            "title": "Product Key",
+            "type": "string"
+          },
+          "product_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Name"
+          },
+          "provider_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Updated At"
+          }
+        },
+        "required": [
+          "product_key",
+          "product_code",
+          "product_name",
+          "price",
+          "provider_updated_at",
+          "observed_at",
+          "collected_at"
+        ],
+        "title": "PriceHistoryPoint",
         "type": "object"
       },
       "ProblemDetails": {
@@ -17643,6 +18813,71 @@
         "title": "RecoveryInput",
         "type": "object"
       },
+      "RestAreaDetailData": {
+        "additionalProperties": false,
+        "properties": {
+          "food": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestAreaFoodState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "food_freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "fuel_price_freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item": {
+            "$ref": "#/components/schemas/RestAreaOut"
+          }
+        },
+        "required": [
+          "item",
+          "freshness",
+          "fuel_price_freshness"
+        ],
+        "title": "RestAreaDetailData",
+        "type": "object"
+      },
+      "RestAreaDetailResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RestAreaDetailData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "RestAreaDetailResponse",
+        "type": "object"
+      },
       "RestAreaExportPage": {
         "properties": {
           "collection": {
@@ -17727,6 +18962,258 @@
         "title": "RestAreaFoodExportPage",
         "type": "object"
       },
+      "RestAreaFoodState": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution": {
+            "const": "한국도로공사",
+            "default": "한국도로공사",
+            "title": "Attribution",
+            "type": "string"
+          },
+          "coord": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StateCoordinate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "direction_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction Code"
+          },
+          "ex_name": {
+            "title": "Ex Name",
+            "type": "string"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "featured": {
+            "items": {
+              "$ref": "#/components/schemas/RestAreaMenuItemState"
+            },
+            "title": "Featured",
+            "type": "array"
+          },
+          "link_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Link Confidence",
+            "type": "number"
+          },
+          "link_method": {
+            "enum": [
+              "name_exact",
+              "name_merged"
+            ],
+            "title": "Link Method",
+            "type": "string"
+          },
+          "menu_count": {
+            "minimum": 0.0,
+            "title": "Menu Count",
+            "type": "integer"
+          },
+          "menu_recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/RestAreaMenuRecommendationState"
+            },
+            "maxItems": 3,
+            "title": "Menu Recommendations",
+            "type": "array"
+          },
+          "menu_updated_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Menu Updated On"
+          },
+          "menus": {
+            "items": {
+              "$ref": "#/components/schemas/RestAreaMenuItemState"
+            },
+            "title": "Menus",
+            "type": "array"
+          },
+          "natural_key": {
+            "title": "Natural Key",
+            "type": "string"
+          },
+          "price_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max"
+          },
+          "price_median": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Median"
+          },
+          "price_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Min"
+          },
+          "recommended_menus": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Recommended Menus",
+            "type": "array"
+          },
+          "rest_area_name": {
+            "title": "Rest Area Name",
+            "type": "string"
+          },
+          "route_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Code"
+          },
+          "route_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Name"
+          },
+          "seasonal": {
+            "items": {
+              "$ref": "#/components/schemas/RestAreaMenuItemState"
+            },
+            "title": "Seasonal",
+            "type": "array"
+          },
+          "source_collected_at": {
+            "format": "date-time",
+            "title": "Source Collected At",
+            "type": "string"
+          },
+          "stations": {
+            "items": {
+              "$ref": "#/components/schemas/RestAreaStationPairState"
+            },
+            "title": "Stations",
+            "type": "array"
+          },
+          "std_rest_code": {
+            "title": "Std Rest Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "rest_area_name",
+          "natural_key",
+          "coord",
+          "std_rest_code",
+          "ex_name",
+          "link_method",
+          "link_confidence",
+          "menu_count",
+          "featured",
+          "seasonal",
+          "source_collected_at"
+        ],
+        "title": "RestAreaFoodState",
+        "type": "object"
+      },
+      "RestAreaFuelLinkState": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "method": {
+            "enum": [
+              "name_route_code",
+              "name_only",
+              "name_prefix_route_code",
+              "ambiguous",
+              "route_conflict",
+              "shared_station",
+              "no_match"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "station_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Station Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "method",
+          "confidence",
+          "station_codes"
+        ],
+        "title": "RestAreaFuelLinkState",
+        "type": "object"
+      },
       "RestAreaFuelPriceExportPage": {
         "properties": {
           "collection": {
@@ -17769,6 +19256,164 @@
         "title": "RestAreaFuelPriceExportPage",
         "type": "object"
       },
+      "RestAreaFuelPriceState": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "diesel_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diesel Price"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "gasoline_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gasoline Price"
+          },
+          "kind": {
+            "const": "price",
+            "default": "price",
+            "title": "Kind",
+            "type": "string"
+          },
+          "lpg_price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lpg Price"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "oil_company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oil Company"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "route_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Code"
+          },
+          "route_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Name"
+          },
+          "service_area_code": {
+            "title": "Service Area Code",
+            "type": "string"
+          },
+          "service_area_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Area Name"
+          },
+          "std_rest_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Std Rest Code"
+          },
+          "unit": {
+            "const": "KRW/L",
+            "default": "KRW/L",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "service_area_code",
+          "observed_at"
+        ],
+        "title": "RestAreaFuelPriceState",
+        "type": "object"
+      },
       "RestAreaHours": {
         "description": "휴게소 기준정보의 운영 시각. 적용 요일과 입점 시설별 시간은 확인되지 않는다.",
         "properties": {
@@ -17798,6 +19443,330 @@
           }
         },
         "title": "RestAreaHours",
+        "type": "object"
+      },
+      "RestAreaListData": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "fuel_price_freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RestAreaOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "freshness",
+          "fuel_price_freshness"
+        ],
+        "title": "RestAreaListData",
+        "type": "object"
+      },
+      "RestAreaListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RestAreaListData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "RestAreaListResponse",
+        "type": "object"
+      },
+      "RestAreaMenuItemState": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "season": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all_year",
+                  "summer",
+                  "winter"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "tags": {
+            "items": {
+              "enum": [
+                "best",
+                "premium",
+                "recommended"
+              ],
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "price",
+          "tags"
+        ],
+        "title": "RestAreaMenuItemState",
+        "type": "object"
+      },
+      "RestAreaMenuRecommendationState": {
+        "additionalProperties": false,
+        "properties": {
+          "matched": {
+            "title": "Matched",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "matched"
+        ],
+        "title": "RestAreaMenuRecommendationState",
+        "type": "object"
+      },
+      "RestAreaOut": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/StateAddress"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "coord": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StateCoordinate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "fuel_link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestAreaFuelLinkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fuel_prices": {
+            "items": {
+              "$ref": "#/components/schemas/RestAreaFuelPriceState"
+            },
+            "title": "Fuel Prices",
+            "type": "array"
+          },
+          "has_ev_charger": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Ev Charger"
+          },
+          "has_gas_station": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Gas Station"
+          },
+          "has_lpg_station": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Lpg Station"
+          },
+          "kind": {
+            "const": "place",
+            "default": "place",
+            "title": "Kind",
+            "type": "string"
+          },
+          "marker_color": {
+            "title": "Marker Color",
+            "type": "string"
+          },
+          "marker_icon": {
+            "title": "Marker Icon",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "natural_key": {
+            "title": "Natural Key",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "route_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Name"
+          }
+        },
+        "required": [
+          "feature_id",
+          "category",
+          "marker_icon",
+          "marker_color",
+          "name",
+          "natural_key",
+          "coord",
+          "address"
+        ],
+        "title": "RestAreaOut",
+        "type": "object"
+      },
+      "RestAreaStationPairState": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic": {
+            "title": "Automatic",
+            "type": "boolean"
+          },
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "distance_m": {
+            "minimum": 0.0,
+            "title": "Distance M",
+            "type": "number"
+          },
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "name",
+          "distance_m",
+          "confidence",
+          "method",
+          "automatic"
+        ],
+        "title": "RestAreaStationPairState",
         "type": "object"
       },
       "SecretStatus": {
@@ -17902,6 +19871,86 @@
             "type": "object"
           }
         ]
+      },
+      "ServiceStationPriceHistoryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FuelStationPriceHistoryData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "ServiceStationPriceHistoryResponse",
+        "type": "object"
+      },
+      "StateAddress": {
+        "additionalProperties": false,
+        "properties": {
+          "bjd_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bjd Code"
+          },
+          "jibun": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jibun"
+          },
+          "road": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Road"
+          }
+        },
+        "title": "StateAddress",
+        "type": "object"
+      },
+      "StateCoordinate": {
+        "additionalProperties": false,
+        "properties": {
+          "lat": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lon",
+          "lat"
+        ],
+        "title": "StateCoordinate",
+        "type": "object"
       },
       "ThresholdDateHistoryItem": {
         "properties": {
@@ -18328,6 +20377,234 @@
           "enabled_sources"
         ],
         "title": "TransportCollectorStatus",
+        "type": "object"
+      },
+      "TransportDatasetStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loaded": {
+            "title": "Loaded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dataset",
+          "loaded",
+          "freshness"
+        ],
+        "title": "TransportDatasetStatus",
+        "type": "object"
+      },
+      "TransportFreshness": {
+        "additionalProperties": false,
+        "properties": {
+          "age_seconds": {
+            "title": "Age Seconds",
+            "type": "integer"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "string"
+          },
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "join": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransportJoinStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loaded_at": {
+            "format": "date-time",
+            "title": "Loaded At",
+            "type": "string"
+          },
+          "max_age_seconds": {
+            "title": "Max Age Seconds",
+            "type": "integer"
+          },
+          "source_collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Collected At"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dataset",
+          "generation",
+          "source_collected_at",
+          "loaded_at",
+          "age_seconds",
+          "max_age_seconds",
+          "stale",
+          "item_count"
+        ],
+        "title": "TransportFreshness",
+        "type": "object"
+      },
+      "TransportJoinStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ambiguous"
+          },
+          "joined_dataset": {
+            "const": "transport.rest_areas",
+            "default": "transport.rest_areas",
+            "title": "Joined Dataset",
+            "type": "string"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched"
+          },
+          "measured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured At"
+          },
+          "min_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Rate"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "below_min_rate",
+                  "no_matches",
+                  "not_measured"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "unmatched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unmatched"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TransportJoinStatus",
         "type": "object"
       },
       "TransportPlaceMapCluster": {
@@ -18895,6 +21172,46 @@
           "fuel_prices"
         ],
         "title": "TransportStatisticsResponse",
+        "type": "object"
+      },
+      "TransportStatusData": {
+        "additionalProperties": false,
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/TransportDatasetStatus"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "store": {
+            "const": "ok",
+            "title": "Store",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store",
+          "datasets"
+        ],
+        "title": "TransportStatusData",
+        "type": "object"
+      },
+      "TransportStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TransportStatusData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "TransportStatusResponse",
         "type": "object"
       },
       "ValidationError": {
@@ -26178,6 +28495,1292 @@
         "summary": "Export Rest Areas",
         "tags": [
           "service-exports"
+        ]
+      }
+    },
+    "/v1/service/transport/airports": {
+      "get": {
+        "operationId": "list_airports_v1_service_transport_airports_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "radius_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 50000,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Radius M"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AirportListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "List Airports",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/airports/{feature_id}": {
+      "get": {
+        "operationId": "detail_airports_v1_service_transport_airports__feature_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feature_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Feature Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AirportDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Detail Airports",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/fuel-stations": {
+      "get": {
+        "operationId": "list_fuel_stations_v1_service_transport_fuel_stations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "radius_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 50000,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Radius M"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelStationListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "List Fuel Stations",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/fuel-stations/near-batch": {
+      "post": {
+        "operationId": "near_fuel_stations_v1_service_transport_fuel_stations_near_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NearBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelStationListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Near Fuel Stations",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/fuel-stations/{feature_id}": {
+      "get": {
+        "operationId": "detail_fuel_stations_v1_service_transport_fuel_stations__feature_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feature_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Feature Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelStationDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Detail Fuel Stations",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/fuel-stations/{feature_id}/price-history": {
+      "get": {
+        "operationId": "transport_price_history_v1_service_transport_fuel_stations__feature_id__price_history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feature_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Feature Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "product_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Product Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceStationPriceHistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Transport Price History",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/highway-incidents": {
+      "get": {
+        "operationId": "list_highway_incidents_v1_service_transport_highway_incidents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "radius_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 50000,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Radius M"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighwayIncidentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "List Highway Incidents",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/highway-incidents/near-batch": {
+      "post": {
+        "operationId": "near_highway_incidents_v1_service_transport_highway_incidents_near_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NearBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighwayIncidentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Near Highway Incidents",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/highway-incidents/{feature_id}": {
+      "get": {
+        "operationId": "detail_highway_incidents_v1_service_transport_highway_incidents__feature_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feature_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Feature Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighwayIncidentDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Detail Highway Incidents",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/rest-areas": {
+      "get": {
+        "operationId": "list_rest_areas_v1_service_transport_rest_areas_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "radius_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 50000,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Radius M"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestAreaListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "List Rest Areas",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/rest-areas/{feature_id}": {
+      "get": {
+        "operationId": "detail_rest_areas_v1_service_transport_rest_areas__feature_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feature_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Feature Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestAreaDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Detail Rest Areas",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/status": {
+      "get": {
+        "operationId": "transport_status_v1_service_transport_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransportStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Transport Status",
+        "tags": [
+          "교통 상태"
         ]
       }
     },

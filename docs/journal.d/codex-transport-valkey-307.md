@@ -38,3 +38,10 @@
 - Common 1.10.0 후보 소스로 make_feature_id, GeoPoint, 분류표, 공지 유형을 연결했다. 기존 Map 함수와 합성 주유소·휴게소·돌발·공항 ID 4건 대조 일치. 서비스 토큰·좌표·원문은 공유 캐시 키와 값에서 제외한다.
 - backend에서 python -m pytest -q tests/test_transport_ids.py tests/test_service_transport.py::test_index_generation_and_bounds tests/test_transport_production_ports.py::test_gateway_and_admin_capability_use_current_api_port 성공(3건, exit 0). 초기 옛 휴게소 시험은 빈 노선·방향 구분자가 없는 잘못된 키로 실패하여 시험값을 수정했다.
 - 다음: 직접 공급 통합 시험과 API 정본, 별도 보안 리뷰. 의존성 고정 NOT_RUN(소유자 담당).
+
+### 교통 직접 공급 경로와 접근 경계
+
+- 내부 12개 경로와 게이트웨이를 연결했다. 본문 해석 전 export 토큰과 실제 peer 검사, 쿼리 로그 가림, near-batch만 POST, 별도 읽기 시간 상한을 적용했다. 기존 OpenAPI 경로·스키마 변경 없이 12경로와 43개 스키마를 추가했다.
+- WSL ext4 기존 venv와 Common 후보, 합성 SQLite에서 초기 129건 중 128건 성공. 유일한 실패인 구 휴게소 키 시험 수정 후 backend에서 python -m pytest -q tests/test_service_transport.py tests/test_export_openapi.py tests/test_transport_ids.py tests/test_transport_production_ports.py::test_gateway_and_admin_capability_use_current_api_port 성공(9건, exit 0). 교통 경로의 원격 peer 거절 시험도 통과했다.
+- python -m pytest -q tests/test_gateway_guard_rails.py tests/test_service_exports.py::test_gateway_requires_consumer_allowlist_for_service_exports tests/test_transport_rest.py tests/test_transport_valkey.py 성공(78건, exit 0). python ../scripts/export_openapi.py --check 성공(exit 0).
+- 다음: Common 1.10.0 고정 뒤 CI PostgreSQL·nginx 실제 probe 및 보안·계약 독립 리뷰 필요. Docker·실서비스·운영 전환 NOT_RUN(권한 범위 밖).

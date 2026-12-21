@@ -72,6 +72,7 @@ from app.services.current_projection import active, effective_rows, fuel_rows, p
 from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
+from app.service_transport import build_transport_router
 from app.general_rail_routes import build_general_rail_router
 from app.ferry_reference_routes import build_ferry_reference_router
 from app.highway_map_routes import build_highway_map_router
@@ -328,6 +329,8 @@ _REDACTED_EXCEPTION_LOGGERS = (__name__, "uvicorn.error")
 def _ev_log_target(target: str) -> str:
     path = target.partition("?")[0].rstrip("/")
     stations = "/v1/transport/ev/stations"
+    if path.startswith("/v1/service/transport/"):
+        return "/v1/service/transport/{resource}"
     if path.startswith(stations + "/"):
         return stations + "/{station_id}"
     if path in (
@@ -4096,6 +4099,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_fuel_manual_refresh_router(resolved_settings, get_session_factory), prefix="/v1")
     # 내부 서비스 일괄 export(ADR-013) — 서비스 토큰과 접속한 쪽의 주소(peer, 기본 loopback)로 닫힌다.
     app.include_router(build_service_export_router(resolved_settings, get_db), prefix="/v1")
+    app.include_router(build_transport_router(resolved_settings, get_db), prefix="/v1")
     # 공용 운영 콘솔 `{ops}`(capabilities·WS live·polling). 마지막 fallback mount(/mcp)보다 앞에 둔다.
     app.include_router(ops_live.build_ops_router(
         ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL,

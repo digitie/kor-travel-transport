@@ -69,6 +69,7 @@ async def _set_state(session, source: str, **values) -> None:
 
 
 @pytest.mark.parametrize("path", [
+    "/v1/service/transport/airports",
     "/v1/service/exports/mobility/ev",
     "/v1/service/exports/ev-stations",
     "/v1/service/exports/fuel-stations",
@@ -143,13 +144,20 @@ def test_gateway_requires_consumer_allowlist_for_service_exports() -> None:
     assert locations[5] == "~ ^/v1/transport/rail/general/(catalog|stations|timetable|guide)$"
     # @transport_export_busy는 export limit_conn 거절 전용 named location(외부 URI로 선택되지 않는다).
     assert locations[6:] == [
-        "^~ /v1/service/exports/", "@transport_export_busy", "= /mcp", "= /v1/ops/live", "/",
+        "^~ /v1/service/exports/", "@transport_export_busy", "^~ /v1/service/transport/", "= /mcp", "= /v1/ops/live", "/",
     ]
     export = gateway.split("    location ^~ /v1/service/exports/ {", 1)[1].split("\n    }", 1)[0]
     assert "include /etc/nginx/transport-export-allow.conf;" in export
     assert "limit_except GET { deny all; }" in export
     assert 'proxy_set_header X-Forwarded-For "";' in export
     assert "allow all;" not in export
+    state = gateway.split("    location ^~ /v1/service/transport/ {", 1)[1].split("\n    }", 1)[0]
+    assert "include /etc/nginx/transport-export-allow.conf;" in state
+    assert "allow all;" not in state and 'proxy_set_header X-Forwarded-For "";' in state
+    assert "if ($transport_state_allowed = 0) { return 405; }" in state
+    assert "client_max_body_size 16k;" in state and "limit_conn transport_export_detail 8;" in state
+    assert re.findall(r"POST:/v1/service/transport/([^ ]+) 1;", gateway) == [
+        "fuel-stations/near-batch", "highway-incidents/near-batch"]
     mcp = gateway.split("    location = /mcp {", 1)[1].split("\n    }", 1)[0]
     assert "include /etc/nginx/transport-mcp-allow.conf;" in mcp
     assert "limit_except GET POST { deny all; }" in mcp

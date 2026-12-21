@@ -413,7 +413,7 @@ class FuelStationPriceHistoryData(BaseModel):
     freshness: TransportFreshness
 
 
-class FuelStationPriceHistoryResponse(BaseModel):
+class ServiceStationPriceHistoryResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     data: FuelStationPriceHistoryData
     meta: Meta
