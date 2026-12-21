@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from kortravelcommon.dagster_deadline import RunMetadataState, probe_run
+from kortravelcommon.dagster_diagnostics import RecoveryObservation
 from kortravelcommon.stall import StallClock
 from sqlalchemy import event, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -677,12 +678,17 @@ async def reconcile_collection_runs(
 
     def deferred() -> int:
         save(cursor)
+        scan = RecoveryObservation(
+            scan_started=scan_started, scan_complete=False, recovered_count=recovered,
+        )
         logging.getLogger(__name__).info(
-            "수집 회수 예산 소진 checked=%d recovered=%d", checked, recovered
+            "수집 회수 예산 소진 checked=%d recovered=%d", checked, recovered,
+            extra={"recovery_scan": scan.scan_state},
         )
         return recovered
 
     checked = recovered = 0
+    scan_started = False
     while True:
         if not _has_budget(remaining):
             return deferred()
@@ -704,6 +710,8 @@ async def reconcile_collection_runs(
                     .limit(page_size)
                 )
             ).all()
+        # 첫 행을 처리하기 전에 예산이 끝나도 페이지 조회는 수행했다.
+        scan_started = True
         if not rows:
             save(0)
             return recovered

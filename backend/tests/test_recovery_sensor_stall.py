@@ -736,3 +736,26 @@ async def test_empty_budget_preserves_position_without_query(caplog):
     assert await reconcile_collection_runs(None, None, position=position, remaining=Budget(0)) == 0
     assert position.get() == 7
     assert "수집 회수 예산 소진 checked=0 recovered=0" in caplog.messages
+    assert caplog.records[-1].recovery_scan == "unchecked"
+
+
+async def test_budget_after_query_before_owner_is_partial(test_settings, caplog):
+    engine, factory = await _database(test_settings)
+    try:
+        now = now_utc()
+        await _add_runs(factory, [
+            {"started_at": now, "heartbeat_at": now, "status": "running",
+             "trigger": "t", "orchestrator_run_id": "r1"}
+        ])
+        position = ScanPosition()
+        instance = TerminalInstance()
+        caplog.set_level("INFO", logger="app.dagster.recovery")
+        assert await reconcile_collection_runs(
+            factory, instance, position=position, remaining=Budget(1)
+        ) == 0
+        assert instance.asked == [] and position.get() == 0
+        assert caplog.records[-1].recovery_scan == "partial"
+        assert await reconcile_collection_runs(factory, instance, position=position) == 1
+        assert instance.asked == ["r1"]
+    finally:
+        await engine.dispose()

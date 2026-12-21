@@ -10,6 +10,11 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+from kortravelcommon.dagster_diagnostics import (
+    ACTIVE_RUN_STATUSES,
+    TERMINAL_RUN_STATUSES,
+    TICK_STATUSES,
+)
 from kortravelcommon.dagster_ops import RunAction, execute_run_action, supports_full_reexecution
 from kortravelcommon.dagster_run_scope import matches_run, matches_run_events
 from kortravelcommon.http import bounded_request
@@ -17,8 +22,8 @@ from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 
 from app.core.ops_bridge import REPOSITORY, _graphql_url
 
-ACTIVE = frozenset({"QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING"})
-TERMINAL = frozenset({"SUCCESS", "FAILURE", "CANCELED"})
+ACTIVE = ACTIVE_RUN_STATUSES
+TERMINAL = TERMINAL_RUN_STATUSES
 LAUNCHABLE = frozenset({
     "realtime_collection_job", "fuel_collection_job", "address_refresh_job",
     "public_parking_reference_job", "rail_reference_collection_job", "maritime_reference_collection_job",
@@ -45,16 +50,16 @@ query KtOpsTransportCatalog($selector: RepositorySelector!) {
       assetNodes { id }
       schedules {
         name pipelineName cronSchedule executionTimezone defaultStatus
-        scheduleState { id status hasStartPermission hasStopPermission ticks(limit: 1, statuses: [STARTED, SKIPPED, SUCCESS, FAILURE]) { status timestamp runIds } }
+        scheduleState { id status hasStartPermission hasStopPermission ticks(limit: 1, statuses: [TICK_STATUSES]) { status timestamp runIds } }
         futureTicks(limit: 1) { results { timestamp } }
       }
       sensors {
         name defaultStatus targets { pipelineName }
-        sensorState { id status hasStartPermission hasStopPermission ticks(limit: 1, statuses: [STARTED, SKIPPED, SUCCESS, FAILURE]) { status timestamp runIds } nextTick { timestamp } }
+        sensorState { id status hasStartPermission hasStopPermission ticks(limit: 1, statuses: [TICK_STATUSES]) { status timestamp runIds } nextTick { timestamp } }
       }
     }
   }
-}""",
+}""".replace("TICK_STATUSES", ", ".join(TICK_STATUSES)),
     "KtOpsTransportRuns": """
 query KtOpsTransportRuns($filter: RunsFilter!, $cursor: String, $limit: Int!) {
   runsOrError(filter: $filter, cursor: $cursor, limit: $limit) {

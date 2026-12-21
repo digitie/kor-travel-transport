@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from app.core.ops_dagster import DOCUMENTS
+from app.core.ops_dagster import ACTIVE, DOCUMENTS, TERMINAL
 from app.core.ops_models import TimelineHttp
 from app.dagster import definitions as dag
 from app.db.session import collector_application_name
@@ -85,3 +85,9 @@ async def test_mobility_call_records_are_redacted_and_single(monkeypatch):
     assert "mock-private" not in str(record)
     assert record["error_class"] == "httpx.ReadTimeout"
     assert (record["run_id"], record["step_key"], record["request_id"]) == ("a1234567", "step", "request")
+
+
+def test_canceling_stays_active_and_managed_is_neither():
+    assert ACTIVE == {"QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING"}
+    assert TERMINAL == {"SUCCESS", "FAILURE", "CANCELED"}
+    assert "MANAGED" not in ACTIVE | TERMINAL
