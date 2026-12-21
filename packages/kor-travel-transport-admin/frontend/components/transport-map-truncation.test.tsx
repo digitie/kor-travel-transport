@@ -45,6 +45,9 @@ for (const mode of ["fuel", "transport"] as const) describe(`${mode} 목록 상�
         truncated: includes && partial, available_sources: ["fixture"] };
     });
     await act(async () => { root.render(<TransportMap mode={mode} />); });
+    const skip = container.querySelector<HTMLAnchorElement>('[data-slot="map-marker-skip-link"]')!;
+    skip.click();
+    expect(document.activeElement).toBe(container.querySelector('[data-slot="map-marker-skip-target"]'));
     const notice = () => container.querySelector<HTMLButtonElement>('button[aria-label="목록 일부 표시 안내"]');
     expect(notice()).toBeNull(); // 지도 응답의 truncated를 안내로 오인하지 않는다.
     const list = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]

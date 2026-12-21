@@ -33,6 +33,7 @@ SOURCE_RUN_TAG = "kortravel/operator-source-run"
 SUBMISSION_TAG = "kortravel/ops-submission"
 _NAME = re.compile(r"[A-Za-z0-9_]{1,200}")
 
+# 네 상태를 모두 지정해야 Dagster가 전체 이력 순위 계산 대신 대상별 최신 한 건을 읽는다.
 DOCUMENTS: Mapping[str, str] = {
     "KtOpsTransportCatalog": """
 query KtOpsTransportCatalog($selector: RepositorySelector!) {
@@ -44,12 +45,12 @@ query KtOpsTransportCatalog($selector: RepositorySelector!) {
       assetNodes { id }
       schedules {
         name pipelineName cronSchedule executionTimezone defaultStatus
-        scheduleState { id status hasStartPermission hasStopPermission ticks(limit: 1) { status timestamp runIds } }
+        scheduleState { id status hasStartPermission hasStopPermission ticks(limit: 1, statuses: [STARTED, SKIPPED, SUCCESS, FAILURE]) { status timestamp runIds } }
         futureTicks(limit: 1) { results { timestamp } }
       }
       sensors {
         name defaultStatus targets { pipelineName }
-        sensorState { id status hasStartPermission hasStopPermission ticks(limit: 1) { status timestamp runIds } nextTick { timestamp } }
+        sensorState { id status hasStartPermission hasStopPermission ticks(limit: 1, statuses: [STARTED, SKIPPED, SUCCESS, FAILURE]) { status timestamp runIds } nextTick { timestamp } }
       }
     }
   }

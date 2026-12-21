@@ -336,3 +336,18 @@ test("통계 대화상자 '해제' 뒤 보일 자동 지역이 없어 칩이 사
   expect(document.activeElement).toBe(fallback.current);
   fallback.current.remove();
 });
+
+test("통계 닫기 지연 중 다른 곳으로 이동한 초점을 칩이 빼앗지 않는다", async () => {
+  const load = vi.fn().mockResolvedValue(sampleDistribution);
+  const container = await mount(<FuelRegionStats region={okcheon} product="B027" load={load} />);
+  const chip = container.querySelector<HTMLButtonElement>(".fuel-sigungu-chip")!;
+  chip.focus();
+  await act(async () => chip.click());
+  await settle();
+  const next = document.createElement("button");
+  document.body.append(next);
+  await act(async () => document.querySelector<HTMLButtonElement>(".fuel-distribution-close")!.click());
+  next.focus();
+  await settle();
+  expect(document.activeElement).toBe(next);
+});

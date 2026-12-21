@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from kortravelcommon.ops.log_models import OpsTimelineHttp
 from kortravelcommon.ops.models import OpsAllowedAction, Instant
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -278,11 +279,8 @@ class ConsoleLogs(OpsLogs):
     first_cursor: str
 
 
-class TimelineHttp(_Model):
-    method: str
-    route: str
-    status: int
-    duration_ms: int
+class TimelineHttp(OpsTimelineHttp):
+    pass
 
 
 class OpsTimelineItem(_Model):

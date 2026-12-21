@@ -50,7 +50,7 @@ const desktopTabClass = (active: boolean) =>
 
 const tabbarLinkClass = (active: boolean) =>
   `flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-2xs font-medium ${
-    active ? "text-brand" : "text-muted-foreground"
+    active ? "text-brand underline underline-offset-4" : "text-muted-foreground"
   }`;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -69,6 +69,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="parking-radar parking-public flex min-h-dvh flex-col">
+      <a href="#parking-content" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:bg-card focus:p-3">
+        본문 바로가기
+      </a>
       <header className="border-b border-border bg-card">
         <div className="page-shell flex min-h-12 items-center gap-2">
           <h1 className="m-0 min-w-0 shrink truncate text-md font-semibold">공항 주차 현황</h1>
@@ -142,7 +145,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </MapFilterBar>
       </div>
 
-      <main className="flex-1 pb-20 lg:pb-0">{children}</main>
+      <main id="parking-content" tabIndex={-1} className="flex-1 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
 
       {/* 모바일 하단 탭바 — 조회 화면 4개. 데스크톱(lg)에서는 상단 탭이 대신한다. */}
       <nav

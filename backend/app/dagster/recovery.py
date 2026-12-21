@@ -675,11 +675,17 @@ async def reconcile_collection_runs(
         if position is not None:
             position.set(value)
 
-    recovered = 0
+    def deferred() -> int:
+        save(cursor)
+        logging.getLogger(__name__).info(
+            "수집 회수 예산 소진 checked=%d recovered=%d", checked, recovered
+        )
+        return recovered
+
+    checked = recovered = 0
     while True:
         if not _has_budget(remaining):
-            save(cursor)
-            return recovered
+            return deferred()
         async with session_factory() as session:
             rows = (
                 await session.execute(
@@ -704,8 +710,7 @@ async def reconcile_collection_runs(
         for row in rows:
             # 예산이 끊은 뒤 남은 thread는 metadata를 더 부르지 않는다(common 계약).
             if not _has_budget(remaining):
-                save(cursor)
-                return recovered
+                return deferred()
             probe = probe_run(
                 lambda owner=row.orchestrator_run_id: instance.get_run_by_id(owner),
                 timeout_seconds=METADATA_TIMEOUT_SECONDS,
@@ -742,6 +747,7 @@ async def reconcile_collection_runs(
                     )
                     await session.commit()
                     recovered += result.rowcount
+            checked += 1
             cursor = row.id
         save(cursor)
 

@@ -84,6 +84,11 @@ describe("AppShell", () => {
   test("marks the current route active in both the desktop and mobile nav", async () => {
     renderShell("/analytics");
 
+    const skip = await screen.findByRole("link", { name: "본문 바로가기" });
+    const main = screen.getByRole("main");
+    expect(skip).toHaveAttribute("href", "#" + main.id);
+    expect(main).toHaveAttribute("tabindex", "-1");
+    expect(main.className).toContain("safe-area-inset-bottom");
     const analyticsLinks = await screen.findAllByRole("link", { name: "분석" });
     expect(analyticsLinks.length).toBeGreaterThan(0);
     for (const link of analyticsLinks) {
@@ -102,7 +107,8 @@ describe("AppShell", () => {
     expect(screen.getAllByRole("link", { name: "분석" })).toHaveLength(2);
     expect(screen.getAllByRole("link", { name: "과거조회" })).toHaveLength(2);
     expect(screen.getAllByRole("link", { name: "요금계산" })).toHaveLength(2);
-    expect(screen.getAllByRole("link")).toHaveLength(8);
+    expect(screen.getAllByRole("link").filter(link => link.closest("nav"))).toHaveLength(8);
+    expect(screen.getAllByRole("link")).toHaveLength(9);
     expect(screen.queryByRole("link", { name: "백업" })).toBeNull();
     expect(screen.queryByRole("button", { name: "더보기" })).toBeNull();
     expect(document.querySelector('a[href="/backup"]')).toBeNull();

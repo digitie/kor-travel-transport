@@ -1,5 +1,7 @@
 "use client";
 
+import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
+
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowDownWideNarrow, ChartLine, ChevronDown, MapPinned, Menu, SlidersHorizontal, X } from "lucide-react";
 import { z } from "zod";
@@ -47,9 +49,10 @@ export function FuelRegionPicker({ open, onOpenChange, load, current, center, on
   /** 트리거 없이 여는 대화상자라 닫을 때 연 버튼으로 초점을 직접 돌려준다. */
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const focus = useDialogFocusReturn({ finalFocus: returnFocus });
   return <Dialog open={open} onOpenChange={onOpenChange}>
     {open ? <DialogContent className="fuel-region-picker" showCloseButton={false}
-      onCloseAutoFocus={event => { event.preventDefault(); returnFocus?.current?.focus(); }}>
+      {...focus}>
       <FuelRegionPickerBody load={load} current={current} center={center} onCancel={() => onOpenChange(false)}
         onRelease={onRelease ? () => { onRelease(); onOpenChange(false); } : undefined}
         onConfirm={(bounds, region) => { onConfirm(bounds, region); onOpenChange(false); }} />

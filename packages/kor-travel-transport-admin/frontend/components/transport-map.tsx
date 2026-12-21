@@ -12,6 +12,7 @@ import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from
 import { focusClusterCanvas, MapOverlapPicker, sumClusterCounts } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS, clusterCountLabel, clusterFlyZoom } from "@kor-travel/ui/map-markers";
 import { MapStatusOverlay, useMapBasemap } from "@kor-travel/ui/map-engine";
+import { MapMarkerSkipLink, MapMarkerSkipTarget } from "@kor-travel/ui/map-marker-skip";
 import { mapErrorFallback, mapUnavailableNotice } from "@/lib/map-error-fallback";
 import { setWorkerUrl } from "maplibre-gl";
 import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
@@ -1098,6 +1099,7 @@ function markerGrouping(points: MapPoint[], zoom: number, cluster: boolean, rail
 }
 
 function TransportMapCanvas({ mapContainer, mapViewport, basemap, setMapFailureCode, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel, listAvailable }: { fuelOnly: boolean; publicFuel: boolean; listAvailable: boolean } & Pick<ReturnType<typeof useTransportMap>, "mapContainer" | "mapViewport" | "basemap" | "setMapFailureCode" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
+  const skipId = useId();
   const regionProducts = publicFuel && products.length ? products : FUEL_PRODUCTS;
   const showProductName = !publicFuel || products.length !== 1;
   // 서버 재조회용 zoom은 지연되므로 클릭 시점의 마지막 지도 확대 수준을 우선한다.
@@ -1113,7 +1115,9 @@ function TransportMapCanvas({ mapContainer, mapViewport, basemap, setMapFailureC
   const errorFallback = useMemo(() => mapErrorFallback(listAvailable, setMapFailureCode), [listAvailable, setMapFailureCode]);
   // onLoad는 안정적인 참조여야 한다(엔진·시험 대역이 onLoad 변화에 다시 반응한다 — 매 렌더 새 함수면 moved→렌더→onLoad 반복).
   const onMapLoad = useCallback((map: MapLibreMap) => { setMapFailureCode(null); moved(map); }, [setMapFailureCode, moved]);
-  return (<div className="map-primary" ref={mapContainer} role="region" aria-label="지도" tabIndex={-1}><MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
+  return (<div className="map-primary relative" ref={mapContainer} role="region" aria-label="지도" tabIndex={-1}>
+      <MapMarkerSkipLink targetId={skipId} label="지도 건너뛰기" />
+      <MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
 
         className="transport-map-canvas" {...basemap.mapProps} navigation={false} geolocate={false} scale
         loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}
@@ -1157,6 +1161,7 @@ function TransportMapCanvas({ mapContainer, mapViewport, basemap, setMapFailureC
           <OverlapList places={clusterPlaces} onSelect={selectPlace} listRef={clusterList} onDismiss={closeOverlap} />
         </OverlapPopup> : null}
       </VWorldMapView>}</MountCamera>
+      <MapMarkerSkipTarget id={skipId} />
       {publicFuel || !VWORLD_KEY ? basemap.notice : basemap.controls}
       </div>);
 }

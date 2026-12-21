@@ -1,5 +1,7 @@
 "use client";
 
+import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
+
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChartColumn, X } from "lucide-react";
@@ -99,9 +101,10 @@ export function FuelDistributionDialog({ target, onClose, initialProduct, load, 
   /** 사용자가 고른 지역의 통계일 때만: "해제"로 선택을 풀고 자동(지도 중심) 지역으로 돌아간다. */
   onRelease?: () => void;
 }) {
+  const focus = useDialogFocusReturn({ finalFocus: returnFocus });
   return <Dialog open={target !== null} onOpenChange={open => { if (!open) onClose(); }}>
     {target ? <DialogContent className="fuel-distribution-dialog" showCloseButton={false}
-      onCloseAutoFocus={event => { event.preventDefault(); returnFocus?.current?.focus(); }}>
+      {...focus}>
       <FuelDistributionBody key={JSON.stringify(target)} target={target} initialProduct={initialProduct} load={load} productChoices={productChoices} filterQuery={filterQuery} />
       <div className="fuel-distribution-actions">
         {onRelease ? <Button type="button" variant="ghost" className="fuel-distribution-release" onClick={onRelease}

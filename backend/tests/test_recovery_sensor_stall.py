@@ -727,3 +727,12 @@ async def test_stopped_schedule_is_not_a_stall_but_running_one_still_alerts(
             assert sensor_env.alerts[0][0].last_failure == "CollectionStalled"
     finally:
         await engine.dispose()
+
+
+async def test_empty_budget_preserves_position_without_query(caplog):
+    position = ScanPosition()
+    position.set(7)
+    caplog.set_level("INFO", logger="app.dagster.recovery")
+    assert await reconcile_collection_runs(None, None, position=position, remaining=Budget(0)) == 0
+    assert position.get() == 7
+    assert "수집 회수 예산 소진 checked=0 recovered=0" in caplog.messages
