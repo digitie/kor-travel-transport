@@ -75,7 +75,6 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     if dataset in ("ferry", "specs"):
         assert callable(kwargs.pop("maritime_log").warning)
         assert kwargs.pop("komsa_daily_limit") == 70
-    if dataset == "ferry":
         assert kwargs.pop("report") == {}
     if dataset == "parking-live":
         assert callable(kwargs.pop("parking_log").warning)

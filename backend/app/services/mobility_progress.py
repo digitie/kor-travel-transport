@@ -89,6 +89,8 @@ class Progress:
         self.factory, self.check_owner = factory, check_owner
         #: 이전 KST 날짜에 시작한 회차를 이어받는 중인가.
         self.resumed = False
+        #: 이번 실행에서 잘못된 응답으로 받지 못한 항목 수.
+        self.failed = 0
         self.stages: dict[str, dict[str, object]] = {}
 
     @classmethod
@@ -150,6 +152,7 @@ class Progress:
                     raise CollectionIncomplete(name, sum(x in saved for x in items), len(items)) from None
                 except skip as error:
                     failures.append(error)
+                    self.failed += 1
                     if len(failures) > ITEM_FAILURES:
                         raise
                     continue

@@ -2270,9 +2270,9 @@ async def _run_mobility(
                     return None
                 return await mobility_collection.collect(
                     factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active,
-                    **({"maritime_log": maritime_log, "komsa_daily_limit": settings.komsa_daily_call_limit}
+                    **({"maritime_log": maritime_log, "komsa_daily_limit": settings.komsa_daily_call_limit,
+                        "report": report}
                        if dataset in ("ferry", "specs") else {}),
-                    **({"report": report} if dataset == "ferry" else {}),
                     **({"parking_log": parking_log} if dataset == "parking-live" else {}),
                 )
         finally:
@@ -2307,7 +2307,7 @@ def _mobility_job(dataset: str):
                 # 받은 만큼 저장했고 다음 날 정기 실행이 이어받는다. 공개 자료는 이전 완성본 그대로다.
                 restart = isinstance(progress, CollectionRestart)
                 metadata = {"dataset": dataset, "rows": 0, "complete": False, "stage": progress.stage,
-                            "done": progress.done, "total": progress.total, "restart": restart}
+                            "done": progress.done, "total": progress.total, "restart": restart, **report}
                 if mobility_collection.now_utc().astimezone(SEOUL_TZ).day >= _mobility_last_day(dataset):
                     raise Failure(description=f"{dataset} 수집을 끝내지 못했고 이달에 이어받을 정기 실행이 없습니다.",
                                   metadata=metadata, allow_retries=False) from None
@@ -2320,7 +2320,7 @@ def _mobility_job(dataset: str):
                 raise
             except Exception as error:
                 # HTTP 오류의 URL과 SQL 오류의 매개변수를 공용 이벤트 원장에 남기지 않는다.
-                failure = Failure(description=f"{dataset} 수집 실패", metadata={"error_type": _type_name(error)},
+                failure = Failure(description=f"{dataset} 수집 실패", metadata={"error_type": _type_name(error), **report},
                                   allow_retries=False)
             else:
                 if count is None:

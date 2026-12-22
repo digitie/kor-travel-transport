@@ -28,7 +28,7 @@ from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory
 from app.mobility import Dataset, attach, publish
 from app.models import MobilityRecord
-from app.services.mobility_progress import CollectionRestart, Progress, pending, reserve_call
+from app.services.mobility_progress import ITEM_FAILURES, CollectionRestart, Progress, pending, reserve_call
 
 #: 단계별로 저장해 이어받는 자료. 주차는 약 1시간, 여객선·제원은 하루 호출 한도 때문에 이틀 이상 걸린다.
 RESUMABLE = ("parking-live", "ferry", "specs")
@@ -617,8 +617,8 @@ async def _ferry_snapshot(client, day, dataset, check_owner, log, *, progress, r
     if unmatched:
         log.warning("KOMSA ferry stage=route reason=unmatched status_rows=%d", unmatched)
 
-    # 하루에 못 받는 만큼은 지난 날짜로 묻게 되므로 비어도 받아들인다. 재시도도 하루 한도에 들어 그만큼 더 밀릴 수 있다.
-    allowed = max(0, len(vessels) - daily_limit) + FERRY_STAGE_RETRIES
+    # 하루에 못 받는 만큼은 지난 날짜로 묻게 되므로 비어도 받아들인다. 재시도와 건너뛴 선박도 하루 한도에 들어 그만큼 더 밀릴 수 있다.
+    allowed = max(0, len(vessels) - daily_limit) + FERRY_STAGE_RETRIES + ITEM_FAILURES
 
     def past_empty():
         return sum(not saved for saved in progress.stages.get("schedule", {}).values())
@@ -738,6 +738,9 @@ async def collect(
             except CollectionRestart:
                 await progress.discard()
                 raise
+            finally:
+                if progress is not None and report is not None:
+                    report["failed_vessels"] = progress.failed
     if vessel is not None:
         return len(items)
     if check_owner is not None:

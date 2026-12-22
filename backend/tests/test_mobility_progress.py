@@ -252,7 +252,26 @@ async def test_ferry_restarts_instead_of_publishing_mostly_empty_schedules(clien
     clock.value, komsa.today = DAY1 + timedelta(days=3), "20270112"
     report = {}
     assert await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT, report=report) == SHIPS
-    assert report == {"past_schedule_empty": SHIPS - LIMIT}
+    assert report == {"past_schedule_empty": SHIPS - LIMIT, "failed_vessels": 0}
+
+
+@pytest.mark.parametrize("over", [0, 1])
+async def test_past_empty_limit_counts_retries_and_skipped_vessels(client, clock, komsa, over):
+    """하루에 못 받는 수에 재시도 3번과 건너뛴 선박 3척을 더한 만큼까지는 게시한다."""
+    factory = client.app.state.session_factory
+    allowed = SHIPS - LIMIT + 3 + 3
+    komsa.past_empty = True
+    with pytest.raises(CollectionIncomplete):
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=SHIPS - allowed - over)
+    clock.value, komsa.today = DAY1 + timedelta(days=1), "20270110"
+    report = {}
+    if over:
+        with pytest.raises(CollectionRestart):
+            await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT, report=report)
+        assert await _count(factory, MobilityRecord) == 0
+    else:
+        assert await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT, report=report) == SHIPS
+        assert report["past_schedule_empty"] == allowed
 
 
 async def test_recorded_calls_match_every_request(client, clock, komsa):
@@ -341,6 +360,27 @@ def test_unfinished_month_fails_on_its_last_scheduled_day(client, clock, komsa, 
     if not succeeds:
         failure = result.failure_data_for_node("collect_mobility_specs").user_failure_data
         assert failure.metadata["done"].value == LIMIT and "이달" in failure.description
+
+
+@pytest.mark.parametrize("limit", [LIMIT, 200])
+def test_run_reports_vessels_it_could_not_read(client, clock, komsa, monkeypatch, limit):
+    """건너뛴 선박이 있는 날 한도에도 걸리면 실행은 성공으로 끝나므로 metadata에 수를 남긴다."""
+    from app.dagster import definitions as dag
+
+    komsa.broken.update({0, 1})
+    settings = SimpleNamespace(database_url=client.app.state.settings.database_url, data_go_kr_service_key="private",
+                               komsa_daily_call_limit=limit)
+    monkeypatch.setattr(dag, "_settings", lambda: settings)
+    result = dag.MOBILITY_JOBS["specs"].execute_in_process(raise_on_error=False)
+    assert result.success is (limit == LIMIT)
+    if result.success:
+        event = next(e for e in result.all_events if e.event_type_value == "STEP_OUTPUT")
+        metadata = event.event_specific_data.metadata
+        assert metadata["done"].value == LIMIT - 2
+    else:
+        metadata = result.failure_data_for_node("collect_mobility_specs").user_failure_data.metadata
+        assert metadata["error_type"].value.endswith("KricServerError")
+    assert metadata["failed_vessels"].value == 2
 
 
 @pytest.mark.parametrize("dataset", source.RESUMABLE)
