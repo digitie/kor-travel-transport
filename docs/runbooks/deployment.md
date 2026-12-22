@@ -619,7 +619,6 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
 cd /home/digitie/apps/kor-travel-transport
 NEW=<승인된 release source clone>
 O=/opt/kor-travel-odroid/transport/transport.override.yml
-B=/opt/kor-travel-odroid/transport/before-$(date -u +%Y%m%dT%H%M%SZ)
 R() { docker compose --project-name kor-travel-transport --project-directory . --env-file .env.prod \
   -f "$1/docker-compose.yml" -f "$1/docker-compose.shared.yml" -f "$2" config --format json; }
 ```
@@ -634,8 +633,8 @@ R() { docker compose --project-name kor-travel-transport --project-directory . -
    |---|---|
    | 서비스, mount, 환경 변수가 없어지거나 빔 | 2, 이름 |
    | mount의 종류나 원본이 바뀜 | 2, 경로 |
-   | `*_ENABLED`가 켜짐에서 꺼짐 | 2, 이름과 `on -> off` |
-   | `*_ENABLED`가 꺼짐이나 없음에서 켜짐 | 0, 이름과 `off -> on` |
+   | 스위치(`*_ENABLED`, `ENABLE_*`)가 켜짐에서 꺼짐 | 2, 이름과 `on -> off` |
+   | 스위치가 꺼짐이나 없음에서 켜짐 | 0, 이름과 `off -> on` |
    | 그 밖의 환경 변수와 Compose 항목(메모리·CPU 상한, 로그, `extra_hosts`, `user`, `tmpfs`, `command` 등) | 0, 이름 |
 
    0이어도 `Override replacement changes`에 나온 이름은 모두 의도한 것인지 읽는다. 상한이나 로그 설정이 사라져도 0이다. 검사기는 이름만 낸다. `docker compose`가
@@ -647,7 +646,7 @@ R() { docker compose --project-name kor-travel-transport --project-directory . -
    수집이 켜지거나 꺼진다. 아무것도 나오지 않아야 한다. 나오면 이름을 보고 어느 쪽이 맞는지 정해 맞춘다.
 
    ```bash
-   S() { sudo -n grep -E '^[A-Z0-9_]+_ENABLED=' "$1" | tr -d "\"'" | sort; }
+   S() { sudo -n grep -E '^([A-Z0-9_]+_ENABLED|ENABLE_[A-Z0-9_]+)=' "$1" | tr -d "\"'" | sort; }
    diff <(S .env.prod) <(S /opt/kor-travel-odroid/transport.env) | sed -n 's/^\([<>] [A-Z0-9_]*\)=.*/\1/p'
    ```
 3. **지금 이미지와 되돌릴 이미지에 heartbeat 점검이 있는지 본다.** 새 override의 시작 명령과 상태 검사는 이것을 쓴다. 없는 이미지는 시작하지 못한다. 새 이미지로 바꾸는
@@ -659,28 +658,50 @@ R() { docker compose --project-name kor-travel-transport --project-directory . -
        | grep -c '^ *--escalate-ceiling'
    done
    ```
-4. **백업한다.**
+4. **백업하고, 나온 경로를 배포 기록에 적는다.** 되돌릴 때 이 경로가 있어야 한다. 경로가 나오지 않으면 백업이 되지 않은 것이므로 멈춘다.
 
    ```bash
-   sudo -n install -d -o root -g root -m 0700 "$B"
-   sudo -n cp -p docker-compose.yml docker-compose.shared.yml "$O" "$B/"
+   B=/opt/kor-travel-odroid/transport/before-$(date -u +%Y%m%dT%H%M%SZ)
+   sudo -n install -d -o root -g root -m 0700 "$B" \
+     && sudo -n cp -p docker-compose.yml docker-compose.shared.yml "$O" "$B/" && echo "백업 경로: $B"
    ```
 5. **바꾼다.** 스위치가 `docker-compose.shared.yml`에 있으므로 이 파일을 먼저 바꾸고 override를 나중에 바꾼다.
 
    ```bash
-   for f in docker-compose.yml docker-compose.shared.yml; do install -m "$(stat -c %a "$f")" "$NEW/$f" "$f"; done
-   sudo -n install -o root -g root -m 0644 "$NEW/transport.override.yml" "$O"
+   ( set -e
+     for f in docker-compose.yml docker-compose.shared.yml; do install -m "$(stat -c %a "$f")" "$NEW/$f" "$f"; done
+     sudo -n install -o root -g root -m 0644 "$NEW/transport.override.yml" "$O" )
    R . "$O" | python3 "$NEW/scripts/verify-transport-override.py"; echo $?
    ```
 6. **code server를 Manager 절차로 다시 만든다.** 파일을 바꾼 것만으로는 도는 컨테이너가 달라지지 않는다. 시작 명령과 상태 검사는 짝이므로 이때 함께 바뀐다.
    - 점검이 10분 넘게 이어서 실패하면 프로세스를 끝내고 컨테이너가 다시 뜬다. 처음 정상이 되기 전에는 30분을 기다린다.
    - 그때 수집이 돌고 있으면 최대 2시간까지 기다린다.
+   - Manager의 `apply-core-candidate`는 도는 컨테이너의 환경 변수를 그대로 옮긴다. 환경 파일에서 바꾼 값은 반영되지 않는다. `bringup.sh`는
+     `transport.env`, `service-release recreate`는 `.env.prod`의 값을 쓴다.
 
 **되돌리기.** override를 `docker-compose.shared.yml`보다 **먼저** 돌린다. 거꾸로 하면 옛 override에만 있던 스위치가 그 사이의 구성에서 빠진다.
 
+새 터미널이어도 이 블록만으로 된다. 백업 세 파일이 모두 있고 비어 있지 않은지 먼저 보고, 임시 파일로 옮긴 것이 백업과 같을 때만 바꾼다. 그 전에 멈추면 지금
+파일은 그대로다. `되돌림 끝`이 나와야 한다.
+
 ```bash
-sudo -n install -o root -g root -m 0644 "$B/transport.override.yml" "$O"
-for f in docker-compose.shared.yml docker-compose.yml; do sudo -n cat "$B/$f" > "$f"; done
+cd /home/digitie/apps/kor-travel-transport
+O=/opt/kor-travel-odroid/transport/transport.override.yml
+B='<4에서 기록한 백업 경로>'
+( set -e
+  : "${B:?백업 경로를 적는다}" "${O:?}"
+  for f in transport.override.yml docker-compose.shared.yml docker-compose.yml; do
+    sudo -n test -s "$B/$f" || { echo "멈춤: 백업이 없거나 비었다: $B/$f"; exit 1; }
+  done
+  T=$(mktemp -d ./.override-rollback.XXXXXX); trap 'rm -rf "$T"' EXIT
+  for f in docker-compose.shared.yml docker-compose.yml; do
+    sudo -n install -o "$(id -u)" -g "$(id -g)" -m "$(stat -c %a "$f")" "$B/$f" "$T/$f"; sudo -n cmp "$B/$f" "$T/$f"
+  done
+  sudo -n install -o root -g root -m 0644 "$B/transport.override.yml" "$O.rollback"
+  sudo -n cmp "$B/transport.override.yml" "$O.rollback"
+  sudo -n mv -fT "$O.rollback" "$O"
+  for f in docker-compose.shared.yml docker-compose.yml; do mv -fT "$T/$f" "$f"; done
+  echo "되돌림 끝" )
 ```
 
 그다음 되돌릴 이미지로 6을 다시 한다.

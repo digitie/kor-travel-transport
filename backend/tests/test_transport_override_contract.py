@@ -238,7 +238,11 @@ def test_every_collection_switch_of_the_backend_also_reaches_the_code_server() -
         **shared["backend"]["environment"],
     }
     code_server = shared["dagster-code-server"]["environment"]
-    switches = {key: value for key, value in backend.items() if key.endswith("_COLLECTION_ENABLED")}
+    switches = {
+        key: value for key, value in backend.items()
+        if key.endswith("_COLLECTION_ENABLED") or (key.startswith("ENABLE_") and key.endswith("_COLLECTION"))
+    }
+    assert {"ENABLE_FEE_COLLECTION", "ENABLE_INCHEON_FEE_COLLECTION", "ENABLE_INCHEON_COLLECTION"} <= switches.keys()
     assert switches["PUBLIC_PARKING_COLLECTION_ENABLED"] == "${PUBLIC_PARKING_COLLECTION_ENABLED:-false}"
     assert {key: code_server.get(key) for key in switches} == switches
     # 서버 전용 파일에 두면 저장소 파일로 바꿀 때 사라진다.
@@ -278,6 +282,8 @@ CHANGED = "Override replacement changes (names only): "
         ({"P_ENABLED": "true"}, {"P_ENABLED": "false"}, LOST + "dagster-code-server: P_ENABLED (on -> off)"),
         ({"P_ENABLED": "1"}, {"P_ENABLED": "No"}, LOST + "dagster-code-server: P_ENABLED (on -> off)"),
         ({"P_ENABLED": "True"}, {}, LOST + "dagster-code-server: P_ENABLED (on -> off)"),
+        ({"ENABLE_P_COLLECTION": "true"}, {"ENABLE_P_COLLECTION": "false"}, LOST + "dagster-code-server: ENABLE_P_COLLECTION (on -> off)"),
+        ({"ENABLE_P_COLLECTION": "0"}, {"ENABLE_P_COLLECTION": "1"}, CHANGED + "dagster-code-server: ENABLE_P_COLLECTION (off -> on)"),
         ({"P_ENABLED": "false"}, {"P_ENABLED": "true"}, CHANGED + "dagster-code-server: P_ENABLED (off -> on)"),
         ({}, {"P_ENABLED": "yes"}, CHANGED + "dagster-code-server: P_ENABLED (off -> on)"),
         ({"P_ENABLED": "true"}, {"P_ENABLED": "1"}, CHANGED + "dagster-code-server: P_ENABLED"),
