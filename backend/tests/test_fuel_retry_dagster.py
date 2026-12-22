@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
-from dagster import Backoff, Jitter, RetryPolicy, job
+from dagster import Backoff, DagsterInstance, Jitter, RetryPolicy, job, op
+from opinet.experimental import OpinetBrowserCollector
 from sqlalchemy.exc import DBAPIError
 
 from app.dagster import definitions as dagster_definitions
@@ -83,7 +85,8 @@ def test_definitions_attach_retry_policies_only_to_the_two_fuel_ops() -> None:
     }
     fuel = dagster_definitions.collect_fuel_transport.retry_policy
     rest = dagster_definitions.collect_rest_area_fuel_prices.retry_policy
-    assert (fuel.max_retries, fuel.delay, fuel.backoff, fuel.jitter) == (1, 300, Backoff.EXPONENTIAL, Jitter.PLUS_MINUS)
+    assert (fuel.max_retries, fuel.delay, fuel.backoff, fuel.jitter) == (1, 300, None, None)
+    assert fuel.calculate_delay(1) == 300  # 지터가 있으면 0초가 될 수 있다
     assert (rest.max_retries, rest.delay, rest.backoff, rest.jitter) == (2, 60, Backoff.EXPONENTIAL, Jitter.PLUS_MINUS)
     with_policy = {name for name, policy in policies.items() if policy is not None}
     assert with_policy == {"collect_fuel_transport", "collect_rest_area_fuel_prices"}
@@ -186,3 +189,39 @@ def test_rest_area_fuel_claim_lock_timeout_is_retried(monkeypatch) -> None:
 
     result = fixture_job.execute_in_process(raise_on_error=False)
     assert result.success and _retries(result) == 1 and len(calls) == 2
+
+
+def test_incomplete_sido_log_keeps_the_server_list_in_the_event_log(monkeypatch) -> None:
+    """전달기가 줄을 1,000자로 잘라도 화면과 서버 문서의 시도 목록이 모두 event log에 남아야 원인을 가른다."""
+    sidos = ["서울", "부산", "대구", "인천", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "경북", "경남", "제주",
+             "전남광주통합특별시"]
+    options = "".join(f'<option value="{i:02d}" class="sido-option">{name}</option>' for i, name in enumerate(sidos))
+
+    class Page:
+        async def evaluate(self, _script):
+            return {"ready": "complete", "title": "오피넷", "html_length": 900_000}
+
+    class Response:
+        async def text(self):
+            return ('<html><select id="SIDO_NM0"><option value="">시/도</option>' + options + "</select>" + "<p>본문</p>" * 5000
+                    + "</html>")
+
+    monkeypatch.setattr(dagster_definitions, "_secret_forms", lambda: [])
+    collector = OpinetBrowserCollector()
+    collector._search_response = Response()
+
+    @op
+    async def log_incomplete(context):
+        with dagster_definitions._forward_progress_logs(context):
+            await collector._log_incomplete_sidos(Page(), [(str(i), name) for i, name in enumerate(sidos[:9])])
+
+    @job(name="fuel_incomplete_log_fixture_job")
+    def fixture_job() -> None:
+        log_incomplete()
+
+    with DagsterInstance.ephemeral() as instance:
+        result = fixture_job.execute_in_process(instance=instance)
+        messages = [entry.user_message for entry in instance.all_logs(result.run_id) if "incomplete sido list" in entry.user_message]
+    states = {line.partition("(")[2].partition(")")[0]: json.loads(line.partition("): ")[2]) for line in messages}
+    assert (states["page"]["count"], states["page"]["names"]) == (9, sidos[:9])
+    assert (states["server"]["count"], states["server"]["names"]) == (16, sidos)

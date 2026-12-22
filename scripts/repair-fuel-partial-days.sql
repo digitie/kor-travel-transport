@@ -1,7 +1,6 @@
 -- 오피넷 수집이 시도 16곳 중 9곳만 모은 날(2026-11-10·11-18·12-05·12-16)의 일별 유가 통계를 바로잡는다. 1회용.
 -- 실행 전 docs/runbooks/deployment.md "일부 시도만 모은 날의 유가 통계 복구"를 읽는다. 기본은 미리 보기(ROLLBACK)다.
---   psql -v ON_ERROR_STOP=1 -f repair-fuel-partial-days.sql              미리 보기
---   psql -v ON_ERROR_STOP=1 -v apply=1 -f repair-fuel-partial-days.sql   적용
+-- 직접 돌리지 않고 repair-fuel-partial-days.sh(백업·미리 보기·적용·되돌리기)로 부른다. `-v apply=1`이 적용이다.
 -- 11-10·12-05: 같은 날(KST)의 완전한 수집 세대가 fuel_region_summaries에 영구 보존돼 있다. 시도·시군구 행은 그대로
 --   옮기고 전국 행은 시도 행을 합쳐 만든다.
 -- 11-18·12-16: 완전한 세대가 없다. 9곳의 시도·시군구 값은 맞으므로 두고, 틀린 전국 행만 지운다(그날 전국 점만 빈다).
@@ -30,6 +29,13 @@ GROUP BY day;
 
 DO $$
 BEGIN
+    -- 이 4일 말고도 일부 시도로 끝난 날이 있으면 그날까지 살핀 뒤 고친다.
+    IF (SELECT array_agg(day ORDER BY day) FROM (
+        SELECT day FROM fuel_statistics_daily
+        WHERE source = 'opinet_browser' AND scope = 'sido' AND product_code = 'B027' GROUP BY day HAVING count(*) <> 16
+    ) AS partial) IS DISTINCT FROM ARRAY['2026-11-10', '2026-11-18', '2026-12-05', '2026-12-16']::date[] THEN
+        RAISE EXCEPTION '시도 16곳이 아닌 날이 예상한 4일과 다르다(이미 고쳤거나 새로 생겼다)';
+    END IF;
     IF (SELECT array_agg((day, rebuild)::text ORDER BY day) FROM plan) IS DISTINCT FROM
        ARRAY['(2026-11-10,t)', '(2026-11-18,f)', '(2026-12-05,t)', '(2026-12-16,f)'] THEN
         RAISE EXCEPTION '완전한 세대가 예상과 다르다: %', (SELECT array_agg(plan::text) FROM plan);

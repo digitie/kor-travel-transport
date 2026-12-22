@@ -142,8 +142,9 @@ IDEMPOTENT_JOBS = frozenset({REALTIME_COLLECTION_JOB, "rest_area_reference_colle
 ADMIN_RETRY_TAG = "kortravel/admin-retry-of"
 #: 유가 op의 일시 오류 자동 재시도(같은 run 안의 step 재시도). provider 차단·쿼터·인증·파싱 오류는 재시도하지 않는다
 #: (`AUTO_RETRY_ERROR_CODES`만). 오피넷 브라우저 수집은 체크포인트에서 남은 지역만 이어 하고, 재시도는 정기 예약을
-#: 옮기지 않는다(`TransportCollectionService.collect(retry_failed_fuel=True)`).
-FUEL_RETRY_POLICY = RetryPolicy(max_retries=1, delay=300, backoff=Backoff.EXPONENTIAL, jitter=Jitter.PLUS_MINUS)
+#: 옮기지 않는다(`TransportCollectionService.collect(retry_failed_fuel=True)`). 지터는 두지 않는다 — PLUS_MINUS면 대기가 0~10분이라
+#: 곧바로 다시 읽어 같은 일부 화면을 볼 수 있고, 이 op는 한 번에 하나만 돌아 흩을 대상도 없다.
+FUEL_RETRY_POLICY = RetryPolicy(max_retries=1, delay=300)
 #: 휴게소 유가(KREX 1회 호출)는 상태 claim의 DB 잠금 경합만 재시도한다. 4시간 주기라 몇 분 뒤 재시도가 이득이다.
 REST_AREA_FUEL_RETRY_POLICY = RetryPolicy(max_retries=2, delay=60, backoff=Backoff.EXPONENTIAL, jitter=Jitter.PLUS_MINUS)
 #: 재시도는 같은 run 안에서 돈다. run 상한(`MAX_RUNTIME_SECONDS`)까지 남은 시간이 이보다 적으면 재시도하지 않는다
@@ -363,7 +364,7 @@ def _retry_budget_left(context: Any) -> bool:
         if started is None:
             return False
         delay = FUEL_RETRY_POLICY.delay or 0
-        return MAX_RUNTIME_SECONDS - (time.time() - started) - 2 * delay >= MIN_RETRY_BUDGET_SECONDS
+        return MAX_RUNTIME_SECONDS - (time.time() - started) - delay >= MIN_RETRY_BUDGET_SECONDS
     except Exception:  # noqa: BLE001 — 재시도 판단의 실패는 재시도하지 않는 쪽으로 닫는다.
         return False
 
