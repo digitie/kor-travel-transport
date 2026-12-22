@@ -128,7 +128,7 @@ class Cache:
         return Snapshot(self, session, {k: times.get(v) for k, v in SOURCES.items()}, versions, begun, order)
 
     async def refresh(self, session_factory):
-        """준비할 때가 된 색인 하나를 만들고 종류를 돌려준다. 없으면 None. 실패한 종류는 잠시 쉰다."""
+        """준비할 때가 된 색인 하나를 만들고 종류를 돌려준다. 없으면 None. 실패했거나 나아지지 않은 종류는 잠시 쉰다."""
         async with asyncio.timeout(CHECK_TIMEOUT) as checking, read_snapshot(session_factory) as session:
             current = await self.current(session)
             k = next((k for k in self.locks if current.due(k)), None)
@@ -142,6 +142,11 @@ class Cache:
                 self.failed[k] = current.stamp(k)
                 self.retry_at[k] = monotonic() + RETRY_SECONDS
                 logger.warning("교통 색인 준비 실패 %s %s", k, type(exc).__name__)
+            else:
+                if current.due(k):
+                    # 저장된 색인이 이 스냅샷보다 새로워 그대로 남았다(DB를 복원하면 순서 번호가 작아진다). 이 색인은 만료 뒤 새로
+                    # 만들어지므로, 그때까지 쉬지 않고 되풀이하거나 다른 색인을 막지 않게 한다.
+                    self.retry_at[k] = monotonic() + RETRY_SECONDS
             return k
 
     async def keep_warm(self, session_factory):

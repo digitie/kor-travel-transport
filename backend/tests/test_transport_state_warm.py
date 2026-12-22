@@ -342,6 +342,48 @@ async def test_keep_warm_survives_failures_and_cancels_cleanly(monkeypatch, capl
     assert not any(lock.locked() for lock in world.cache.locks.values())
 
 
+async def test_restored_database_does_not_spin_or_block_other_kinds(monkeypatch):
+    """DB를 복원해 스냅샷 순서가 작아지면 색인은 만료 뒤에 새로 만든다. 그때까지 쉬지 않고 돌지 않는다."""
+    world, refreshed, naps = World(monkeypatch), [], []
+
+    @asynccontextmanager
+    async def snapshots(_factory):
+        yield object()
+
+    async def current(_cache, _session):
+        return world.read()
+
+    async def nap(seconds):
+        naps.append(world.now)
+        world.now += seconds
+        if world.now >= 1310:
+            raise asyncio.CancelledError
+
+    real = state.Cache.refresh
+
+    async def refresh(cache, factory):
+        assert len(refreshed) < 60, "쉬지 않고 돈다"
+        refreshed.append((world.now, k := await real(cache, factory)))
+        return k
+
+    monkeypatch.setattr(state, "read_snapshot", snapshots)
+    monkeypatch.setattr(state.Cache, "current", current)
+    monkeypatch.setattr(state.Cache, "refresh", refresh)
+    world.reads = 1000
+    for k in world.cache.locks:
+        await world.read().index(k)
+    world.reads, before = 0, dict(world.cache.entries)  # 복원: 순서 번호가 처음부터 다시 는다.
+    world.now += 239
+    monkeypatch.setattr(state, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": nap}))
+    with pytest.raises(asyncio.CancelledError):
+        await world.cache.keep_warm(None)
+    kinds = list(world.cache.locks)
+    # 종류마다 240초, 270초에 한 번씩만 해 보고, 만료된 300초 뒤에 새로 만든다.
+    tried = [k for now, k in refreshed if k and now < 1299]
+    assert tried == kinds * 2 and naps
+    assert all(world.cache.entries[k] is not before[k] and world.cache.entries[k].order < (1000,) for k in kinds)
+
+
 def test_running_api_prepares_before_the_first_read(test_settings):
     if not test_settings.database_url.startswith("postgresql"):
         pytest.skip("미리 준비는 PostgreSQL API에서만 돈다")
