@@ -109,8 +109,7 @@ async def history_block(request, session, key, args, cursor_key, timeout_ms):
     )
 
 
-def build_transport_router(settings, get_db):
-    cache = state.Cache()
+def build_transport_router(settings, get_db, cache):
     cursor_key = sha256((settings.transport_service_export_token or "").encode()).digest()
 
     class ServiceRoute(APIRoute):

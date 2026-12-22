@@ -616,6 +616,8 @@ run은 `Failure`(`error_code=FIELD_COMPLETENESS_BLOCKED`, 설명에 필드·규�
   해당 역·요일 시도는 `pending`으로 묶지 않고 시각을 하루 앞으로 돌려 막힘이 풀리면 바로 대상이다. 실행은 끝에서 `failed`이고
   error_message에 drift 메시지가 남는다(다른 제공기관 저장분은 확정). SDK 필드가 사라지면(`kric_timetable_items`) `AttributeError`가 아니라
   필드 이름을 담은 `SourceSchemaDriftError("kric", endpoint, …)`다. 열차별 시간표에 원래 없는 기·종점 코드만 명시적 null이다.
+- **KRIC 노선별 역 순서**: 라이브러리는 역 이름 필드가 사라져도 경고만 하므로 수집이 직접 drift로 바꾼다. 첫 drift에서 실행을 멈추고
+  마지막 정상본을 유지하며, 시간표 수집은 막지 않는다.
 - **KOMSA 항구 좌표 보충**: 항구 기준정보의 부가 단계라 drift도 해양 갱신 전체를 멈추지 않는다. 영수증에 기록하고 `(None, False)`로
   넘기며 결과 `port_location_drift`로 센다.
 - **휴게소 코드**: 분류·방향·계절 매핑 표에 없는 SDK 코드(예: krex `Direction`의 방위값 E·W)는 흔적 없이 null로 두지 않는다(2026-12-02

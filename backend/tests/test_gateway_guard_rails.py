@@ -186,12 +186,14 @@ DETAIL_EXPORTS = (
     "/v1/service/exports/airports/GMP/flights", "/v1/service/exports/airports/icn/parking",
     "/v1/service/exports/rail-stations/서울교통공사|2호선|222|강남/timetable",
     "/v1/service/exports/rail-stations/a/b|c/timetable",
+    "/v1/service/exports/rail-stations/서울교통공사|2호선|222|강남/detail",
     "/v1/service/exports/fuel-stations/A0000001/price-distribution",
 )
 BULK_EXPORTS = (
     "/v1/service/exports/fuel-stations", "/v1/service/exports/airports", "/v1/service/exports/rail-stations",
     "/v1/service/exports/fuel-stations/A0000001/price-history", "/v1/service/exports/parking/current",
     "/v1/service/exports/airports/GMP/flights/x", "/v1/service/exports/rail-stations/timetable",
+    "/v1/service/exports/rail-stations/detail",
 )
 
 

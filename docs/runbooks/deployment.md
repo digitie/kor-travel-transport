@@ -238,6 +238,9 @@ clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을
 **쓸 수 있는 조건**: 새 release의 Transport schedule·sensor **집합이 운영과 같아야** 한다. Manager 사후 검사는 receipt와 키 집합을
 그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
 시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
+예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
+생긴 교체만 통과한다. 교체와 사후 검사는 한 명령 안에서 이어져 그 사이에 손으로 멈출 수 없으므로 **코드 기본값이 `STOPPED`여야 한다**.
+이때 `restore`는 기존 것을 모두 되돌린 뒤 "집합이 다르다"며 종료 코드 2로 끝난다. 추가된 이름만 다르면 정상이고, 새 schedule은 그 뒤에 따로 시작한다.
 
 **2단계 drain(2026-12-03부터 기본).** 전에는 `pause`(전부 정지) 뒤 긴 run을 기다려, 2시간짜리 run 하나가 남으면
 5분 주기 공항·고속도로 수집이 30~90분 끊겼다(2026-12-03 실측: 5분 주기 schedule 공백 11/11이 배포 교체와 겹침). 이제
@@ -551,6 +554,58 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
    같은 확인 시각이면 ID가 가장 작은 행을 택한다. **집합 차이가 있으면 배포를 보류한다**. 수집이 멈춰
    신선도 창을 넘기면 export가 503일 수 있으므로 우선 DB에서 대조한다. 호환 이미지가 올라오면 승인 절차에 따라
    수집을 복구하고 첫 성공 뒤 활성 export·Map 상태·지도/이력·통계가 새 계약대로인지 확인한다.
+
+## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
+
+`0073_rail_routes`는 새 표 하나(`kric_route_snapshots`)만 만든다. 기존 표를 바꾸지 않아 잠금과 소요 시간은 무시할 만하다.
+
+**먼저 배포돼 있어야 하는 것**: 새 schedule `kric_route_collection_job_schedule`의 추가를 허용하는 Manager(kor-travel-docker-manager #753). 그 전의
+Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 코드 기본값이 `STOPPED`라 교체 직후 돌지 않는다
+([조건](#odroid-배포-전후-transport-pausedrainrestoret-deploy-02-2026-11-30)).
+
+1. Transport의 schedule을 멈추고 돌던 run을 비운다([pause·drain·restore](#odroid-배포-전후-transport-pausedrainrestoret-deploy-02-2026-11-30)).
+2. 새 이미지로 one-shot `alembic upgrade head`를 돌린다. 이 순간부터 옛 backend는 재시작하면 새 head를 거부해 뜨지 않으므로 3을 바로 잇는다.
+3. backend와 code-server를 **같은 새 이미지**로 교체한다.
+   Manager의 교체 뒤 검사가 새 schedule이 `STOPPED`인지까지 본다.
+4. 12301 gateway를 재생성한다. 새 경로(`/v1/service/exports/rail-stations/{키}/detail`)는 재생성 전에도 `/v1/service/exports/` 규칙으로 열려 있다. 재생성으로
+   바뀌는 것은 동시 요청 상한이다. 일괄 export와 나눠 쓰는 6에서 상세 시트 몫 8로 옮겨 간다.
+5. 검사가 끝난 뒤 `restore`로 원래 schedule을 되살린다. 새 schedule 때문에 종료 코드가 2다. 출력에서 "snapshot에 없던 새 instigator"가
+   `kric_route_collection_job_schedule` 하나뿐이고 "restore 뒤 다름"·실패·없는 instigator가 없는지 확인한다.
+6. 새 schedule만 시작한다: 공용 Dagster UI의 `kor-travel-transport` → Schedules에서 `kric_route_collection_job_schedule`을 **Start**한다(전체 시작은 쓰지
+   않는다. Reset은 기본값인 정지로 돌아간다). **이 단계를 빠뜨리면 노선 수집이 돌지 않는다.** 다음 배포부터는 snapshot에 `RUNNING`으로 들어가 다른
+   schedule처럼 멈추고 되살아난다.
+7. 첫 노선 수집(`kric_route_collection_job`)은 다음 21:50이나 05:50에 돌고 37개 노선에 약 4분 걸린다. 그 전까지 역 상세의
+   `routes.status`는 `not_collected`다. 기다리지 않으려면 시간표 수집이 끝난 뒤 이 작업을 한 번 실행한다.
+
+**배포 뒤 확인**
+
+- PinVi에서 선행 호출 없이 상태 6종과 레이어 4종이 3초 안에 오는지. 로그에 `교통 색인 준비 실패`·`교통 색인 확인 실패`가 이어지지 않는지.
+- **event loop 지연**: 색인 조립은 별도 thread지만 CPU를 나눠 쓴다. Odroid에서 색인을 준비하는 동안(시작 직후와 그 뒤 약 4분마다) `/health`와 가벼운
+  조회의 응답 시간이 평소보다 얼마나 느려지는지 [요청 소요 시간 로그](request-timing-logs.md)로 본다. 개발 PC의 합성 자료에서는 휴게소 색인을 만들 때 최대 약 150ms, 나머지는 12ms 이하였다(시작 뒤 첫 공항 색인만 약 180ms).
+- **시작 직후 최대 메모리**: 색인 준비가 시작 warmup(풀 채우기·철도와 여객선 지문·주차 이력 캐시)과 겹친다. 시작 뒤 5분 동안 backend 컨테이너의
+  메모리 최댓값과 제한까지의 여유를 기록한다. 문제가 되면 색인 준비만 끈다(아래 "되돌리기"의 2).
+- `kric_route_collection_job_schedule`이 `RUNNING`인지. 수동 실행이 성공하면 이 일정이 멈춰 있어도 14일 동안(`source_status=stale`이 될 때까지) 드러나지 않는다.
+- 첫 노선 수집 뒤 `kric_route_snapshots`에 37행이 `stored`인지, 실행 로그의 `kric_routes`에서 `verified_neighbor_count`가 약 977인지. 크게 작으면 시간표가 빠진 역이 늘었는지 본다.
+
+**되돌리기** — 이전 release로 돌아가지 않고 **앞으로 고치는 배포**를 한다. 일정 이름(`kric_route_collection_job_schedule`)과 migration
+`0073_rail_routes`를 남기고 문제 코드만 되돌린 새 release를 만들어 평소 절차로 배포한다. 그동안 새 기능은 이렇게 멈춘다.
+
+1. **노선 수집**: 공용 Dagster UI에서 `kric_route_collection_job_schedule`만 **Stop**한다. 자동으로 이 작업을 띄우는 것은 이 일정뿐이다(재시도 sensor와
+   run 재시도 대상이 아니다). 이미 돌고 있는 run은 멈추지 않으므로 끝나기를 기다리거나 따로 종료하고, 수동 실행도 하지 않는다.
+2. **색인 준비**: `TRANSPORT_STATE_WARM_ENABLED=false`로 끈다. 값은 backend가 시작할 때 한 번 읽으므로 **컨테이너를 재생성해야** 하고 `docker restart`로는
+   바뀌지 않는다. 등록된 `docker-compose.shared.yml`에도 이 변수를 넘기는 줄이 있어야 한다(#455 전 파일에는 없다). Manager의
+   `apply-core-candidate`는 실행 중인 컨테이너의 환경을 그대로 물려주므로 env 파일만 고치고 새 release를 적용해서는 꺼지지 않는다. 앞으로 고치는
+   release에서 끄려면 코드 기본값(`app/core/config.py`의 `transport_state_warm_enabled`)을 `False`로 둔다. 컨테이너에 이 변수가 없을 때만 기본값이 쓰인다.
+
+두 스위치로 **멈추지 않는 것**: 역 상세 경로(`/v1/service/exports/rail-stations/{키}/detail`)는 저장된 노선 자료를 계속 준다. 교통 상태 조회는 준비 없이 요청이
+왔을 때 색인을 만들고(첫 조회가 다시 느려진다) 직전 세대를 주지 않지만, 색인을 읽고 바꾸는 코드는 새 코드 그대로다. 역 파일의 환승 `O` 판정도 남는다. 이
+부분이 문제면 코드를 되돌린 release가 필요하다.
+
+**비상 수단(권하지 않음)**: 새 이미지로 `alembic downgrade 0072_mobility`를 먼저 돌리고(노선 자료 표가 지워진다. 옛 backend는 0073을 거부한다) 옛 release를
+적용한다. 새 schedule의 시작 여부와 관계없이 Manager의 마지막 검사가 일정 집합 차이로 실패하고(새 release 뒤의 receipt에는 그 이름이 들어가는데 옛
+이미지에는 없다), 컨테이너는 옛 이미지로 바뀌었는데 **현재 release 표식은 새 release로 남는다.** 표식을 맞추는 명령
+(`ktdctl service-release adopt transport --confirm --replace-current`)은 이 상황에서 아직 실행해 보지 않았다. gateway도 옛 template으로 재생성하고 원래 일정을
+복구한다.
 
 ## Odroid Transport Dagster compute 로그 보존
 
@@ -1001,6 +1056,7 @@ n150 시계는 UTC이고 Dagster schedule은 `Asia/Seoul`이다(`backend/app/dag
 |---|---|---|---|
 | 공항 주차·고속도로 수집 | 5분마다 | 5분마다 | 고속도로 run이 17분까지 걸린 적이 있다 |
 | KRIC 시간표 | 매시 정각 | 매시 정각 | 48시간 guard라 대부분 곧 끝난다 |
+| KRIC 노선별 역 순서 | 05:50, 21:50 | 20:50, 12:50 | 일주일(6일 20시간)이 지난 노선만 부른다. 잠금 때문에 건너뛴 쪽을 다른 쪽이 잇는다 |
 | 유가 | 00:00·08:00·16:00 | 15:00·23:00·07:00 | 09-21~28 성공 run 0~52분(00:00·08:00 KST 회차가 길다), 09-25 16:00 KST 회차는 `max_runtime_seconds` 4시간에서 실패 |
 | 배편 시간표 | 00:45부터 4시간마다 | 15:45부터 4시간마다 | 04:45·08:45·12:45·16:45·20:45 KST. #44 배포(09-28) 뒤 약 10분, 그 전 140분 |
 | 철도·항구 기준정보 | 03:00(항구는 3일마다) | 18:00 | |
