@@ -1994,7 +1994,7 @@ def highway_retention_job() -> None:
     prune_highway_traffic_history()
 
 
-# 재시도 대기(300초 지수)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
+# 재시도 대기(고정 300초)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
 @_jobs.job(tags={"kortraveltransport/run_group": "fuel"})
 def fuel_collection_job() -> None:
     collect_fuel_transport()

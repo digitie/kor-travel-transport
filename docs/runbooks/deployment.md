@@ -1834,6 +1834,9 @@ curl http://localhost:8000/v1/admin/collector-status
    ./repair-fuel-partial-days.sh apply <백업 폴더>
    ```
 
+적용하다 연결이 끊겨도 컨테이너 안의 psql은 받은 SQL을 끝까지 COMMIT할 수 있다. 끊겼으면 `preview`로 상태를 본다. "예상한 4일과 다르다"가 나오면 이미
+적용됐을 수 있다.
+
 되돌릴 때는 `./repair-fuel-partial-days.sh rollback <백업 폴더>`를 쓴다. 두 파일의 행 수와 해시가 백업할 때와 다르면 DB에 손대지 않고 멈춘다.
 
 ## 현재 데이터 즉시 갱신
