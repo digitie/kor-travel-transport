@@ -21555,6 +21555,46 @@
         "title": "TransportStatusResponse",
         "type": "object"
       },
+      "UndeterminedFuelStation": {
+        "additionalProperties": false,
+        "properties": {
+          "feature_id": {
+            "title": "Feature Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "natural_key": {
+            "description": "오피넷 주유소 ID(uni_id)",
+            "title": "Natural Key",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "region_not_collected",
+              "mass_disappearance"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature_id",
+          "natural_key",
+          "name",
+          "last_seen_at",
+          "reason"
+        ],
+        "title": "UndeterminedFuelStation",
+        "type": "object"
+      },
       "UnobservedFuelEvaluation": {
         "additionalProperties": false,
         "description": "`unknown`이면 판정하지 못했다는 뜻이다. 소비자는 아무것도 숨기지 않는다.",
@@ -21563,6 +21603,12 @@
             "format": "date-time",
             "title": "Evaluated At",
             "type": "string"
+          },
+          "item_count": {
+            "description": "`items`의 수. 받은 수와 다르면 응답을 버린다.",
+            "minimum": 0.0,
+            "title": "Item Count",
+            "type": "integer"
           },
           "last_full_collection_at": {
             "anyOf": [
@@ -21604,6 +21650,12 @@
             "description": "전국을 다 모은 KST 날짜로 센다. 이 수를 넘게 나오지 않은 주유소가 대상이다.",
             "title": "Threshold Days",
             "type": "integer"
+          },
+          "undetermined_count": {
+            "description": "`undetermined`의 수. 받은 수와 다르면 응답을 버린다.",
+            "minimum": 0.0,
+            "title": "Undetermined Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -21611,7 +21663,9 @@
           "reason",
           "threshold_days",
           "last_full_collection_at",
-          "evaluated_at"
+          "evaluated_at",
+          "item_count",
+          "undetermined_count"
         ],
         "title": "UnobservedFuelEvaluation",
         "type": "object"
@@ -21636,38 +21690,12 @@
             "description": "오피넷 주유소 ID(uni_id)",
             "title": "Natural Key",
             "type": "string"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "enum": [
-                  "region_not_collected",
-                  "mass_disappearance"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "status": {
-            "description": "`check_required`만 숨기고 '운영 여부 확인 필요'로 표시한다. `unknown`은 숨기지 않는다.",
-            "enum": [
-              "check_required",
-              "unknown"
-            ],
-            "title": "Status",
-            "type": "string"
           }
         },
         "required": [
           "feature_id",
           "natural_key",
           "name",
-          "status",
-          "reason",
           "last_seen_at"
         ],
         "title": "UnobservedFuelStation",
@@ -21680,16 +21708,26 @@
             "$ref": "#/components/schemas/UnobservedFuelEvaluation"
           },
           "items": {
+            "description": "숨기고 '운영 여부 확인 필요'로 표시할 주유소.",
             "items": {
               "$ref": "#/components/schemas/UnobservedFuelStation"
             },
             "title": "Items",
             "type": "array"
+          },
+          "undetermined": {
+            "description": "오래 안 나왔지만 판정하지 못한 주유소. 숨기지 않는다.",
+            "items": {
+              "$ref": "#/components/schemas/UndeterminedFuelStation"
+            },
+            "title": "Undetermined",
+            "type": "array"
           }
         },
         "required": [
           "evaluation",
-          "items"
+          "items",
+          "undetermined"
         ],
         "title": "UnobservedFuelStationsData",
         "type": "object"
@@ -29604,7 +29642,7 @@
     },
     "/v1/service/transport/fuel-stations/unobserved": {
       "get": {
-        "description": "유가 자료에 90일 넘게 나오지 않은 주유소. 목록에 없으면 정상이고, 다시 관측되면 빠진다.",
+        "description": "유가 자료에 90일 넘게 나오지 않은 주유소. `items`만 숨길 대상이고 `undetermined`는 숨기지 않는다. 다시 관측되면 빠진다.",
         "operationId": "unobserved_fuel_stations_v1_service_transport_fuel_stations_unobserved_get",
         "responses": {
           "200": {

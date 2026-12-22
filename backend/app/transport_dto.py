@@ -427,22 +427,25 @@ class UnobservedFuelEvaluation(_StateModel):
     threshold_days: int = Field(description="전국을 다 모은 KST 날짜로 센다. 이 수를 넘게 나오지 않은 주유소가 대상이다.")
     last_full_collection_at: AwareDatetime | None
     evaluated_at: AwareDatetime
+    item_count: int = Field(ge=0, description="`items`의 수. 받은 수와 다르면 응답을 버린다.")
+    undetermined_count: int = Field(ge=0, description="`undetermined`의 수. 받은 수와 다르면 응답을 버린다.")
 
 
 class UnobservedFuelStation(_StateModel):
     feature_id: str
     natural_key: str = Field(description="오피넷 주유소 ID(uni_id)")
     name: str
-    status: Literal["check_required", "unknown"] = Field(
-        description="`check_required`만 숨기고 '운영 여부 확인 필요'로 표시한다. `unknown`은 숨기지 않는다.",
-    )
-    reason: Literal["region_not_collected", "mass_disappearance"] | None
     last_seen_at: AwareDatetime
+
+
+class UndeterminedFuelStation(UnobservedFuelStation):
+    reason: Literal["region_not_collected", "mass_disappearance"]
 
 
 class UnobservedFuelStationsData(_StateModel):
     evaluation: UnobservedFuelEvaluation
-    items: list[UnobservedFuelStation]
+    items: list[UnobservedFuelStation] = Field(description="숨기고 '운영 여부 확인 필요'로 표시할 주유소.")
+    undetermined: list[UndeterminedFuelStation] = Field(description="오래 안 나왔지만 판정하지 못한 주유소. 숨기지 않는다.")
 
 
 class UnobservedFuelStationsResponse(BaseModel):
