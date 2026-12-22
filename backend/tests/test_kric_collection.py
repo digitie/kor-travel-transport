@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from app.db.session import create_engine_and_session_factory, init_database
 from app.models import CollectionRun, KricStationCode, KricStationMappingRegistry, KricTimetableSnapshot, KricTimetableAttempt, RailServiceDay, RailStationReference
-from app.services.kric_collection import KricTimetableCollectionService, TRIGGER
+from app.services.kric_collection import KricTimetableCollectionService, TRIGGER, kric_lease
 from app.services.rail_timetable import stored_rail_timetables
 
 
@@ -531,12 +531,12 @@ async def test_postgres_lease_survives_commits_and_releases(test_settings):
         pytest.skip("PostgreSQL advisory lock 통합 검증")
     service = KricTimetableCollectionService(test_settings)
     async with factory() as first, factory() as second:
-        async with service._lease(first) as acquired:
+        async with kric_lease(first) as acquired:
             assert acquired
             await first.commit()
-            async with service._lease(second) as other:
+            async with kric_lease(second) as other:
                 assert not other
-        async with service._lease(second) as released:
+        async with kric_lease(second) as released:
             assert released
     await engine.dispose()
 

@@ -90,7 +90,9 @@ async def hydrate(session, selected):
         prices[row.fuel_station_id].append(price(row))
     result = []
     for item in selected:
-        row = stations[item.pop("_id")]
+        row = stations.get(item.pop("_id"))
+        if row is None:  # 색인이 이 요청의 스냅샷보다 새로워 아직 보이지 않는 주유소
+            continue
         group = prices[row.id]
         item.update(
             address={"road": clean(row.address)},

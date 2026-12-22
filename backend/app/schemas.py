@@ -2127,6 +2127,68 @@ class RailStationTimetableExport(BaseModel):
     groups: list[ExportRailDestinationGroup]
 
 
+class ExportRailRouteStop(BaseModel):
+    sequence: int = Field(description="원천이 준 순번(stinConsOrdr). 지선이 있으면 여러 역이 같은 순번을 갖는다")
+    operator_code: str
+    station_code: str
+    station_name: str | None = None
+    identity_key: str | None = Field(default=None, description="이 역의 철도역 export 키. 연결되지 않았으면 null")
+
+
+class ExportRailNeighbor(BaseModel):
+    """앞 또는 뒤 역. `known`이 아니면 `stop`은 null이고 화면은 이웃 역을 지어내지 않는다."""
+
+    status: Literal["known", "list_end", "branched", "sequence_gap", "unverified"] = Field(description=(
+        "known = 옆 순번의 역이 하나이고 저장된 시간표로 실제 이웃임을 확인함 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 "
+        "하나로 정할 수 없음 · sequence_gap = 옆 순번이 원천에 없음 · unverified = 순번은 이어지지만 실제 이웃인지 확인되지 않음"))
+    stop: ExportRailRouteStop | None = None
+
+
+class ExportRailRoute(BaseModel):
+    route_code: str
+    route_name: str | None = None
+    station_sequence: int | None = Field(description="이 역의 순번. 같은 노선에 두 번 이상 나오면 null")
+    has_branches: bool = Field(description="한 순번에 여러 역이 있다(지선이 섞여 있다)")
+    previous: ExportRailNeighbor = Field(description="순번이 하나 작은 역")
+    next: ExportRailNeighbor = Field(description="순번이 하나 큰 역")
+    stops: list[ExportRailRouteStop] = Field(description="노선 전체 역(순번 순)")
+
+
+class ExportRailRoutes(BaseModel):
+    status: Literal["unlinked", "not_collected", "no_data", "not_listed", "stored"] = Field(description=(
+        "unlinked = 공식 역 코드와 연결 안 됨 · not_collected = 아직 받지 못함 · no_data = 원천에 이 노선 자료가 없음 · "
+        "not_listed = 노선 자료에 이 역이 없음 · stored = 저장됨"))
+    collection_status: Literal["pending", "stored", "no_data", "error"] | None = Field(
+        default=None, description="최근 수집 시도의 결과")
+    last_attempt_at: datetime | None = None
+    collected_at: datetime | None = None
+    stale: bool = Field(default=False, description="마지막 정상 저장이 14일을 넘었다")
+    source_name: Literal["KRIC"] = "KRIC"
+    routes: list[ExportRailRoute] = Field(default_factory=list)
+
+
+class ExportRailStationFacility(BaseModel):
+    code: Literal["transfer", "lost_and_found", "safety_step", "screen_door", "platform_connection"]
+    name: str
+    available: bool | None = Field(description="true 있음 · false 원천이 없다고 표시 · null 자료 없음 또는 뜻이 확인되지 않은 표기")
+    source_value: str | None = Field(description="역 파일 원문 값")
+
+
+class RailStationDetailExport(BaseModel):
+    """도시철도 역의 노선 순서와 시설 표시(service export). 화장실·승강기 같은 편의시설 위치는 들어 있지 않다."""
+
+    meta: ServiceExportMeta = Field(description=(
+        "source_collected_at = 노선 순서 저장 시각(없으면 null). source_status: 저장본이 14일을 넘었으면 stale, 그 밖은 ok. "
+        "item_count = routes 안 stops 합"))
+    identity_key: str
+    station_name: str
+    line_name: str | None = None
+    routes: ExportRailRoutes
+    facilities: list[ExportRailStationFacility] = Field(description="KRIC 역 파일의 시설 표시. 다섯 항목이 항상 있다")
+    facilities_collected_at: datetime
+    facilities_reference_date: str | None = Field(description="원천의 데이터 기준일자(원문)")
+
+
 class FuelPriceHistoryWindow(BaseModel):
     from_at: datetime
     to_at: datetime

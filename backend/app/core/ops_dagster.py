@@ -28,6 +28,7 @@ LAUNCHABLE = frozenset({
     "realtime_collection_job", "fuel_collection_job", "address_refresh_job",
     "public_parking_reference_job", "rail_reference_collection_job", "maritime_reference_collection_job",
     "ferry_timetable_collection_job", "bus_reference_collection_job", "kric_timetable_collection_job",
+    "kric_route_collection_job",
     "general_rail_timetable_collection_job", "vadahub_reference_collection_job",
     "rest_area_reference_collection_job", "rest_area_food_collection_job", "rest_area_fuel_price_collection_job",
     "place_location_collection_job", "kakao_place_location_collection_job",

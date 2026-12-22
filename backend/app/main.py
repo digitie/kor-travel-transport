@@ -73,6 +73,7 @@ from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
 from app.service_exports import build_service_export_router
 from app.service_transport import build_transport_router
+from app.transport_state import Cache as TransportStateCache
 from app.general_rail_routes import build_general_rail_router
 from app.ferry_reference_routes import build_ferry_reference_router
 from app.highway_map_routes import build_highway_map_router
@@ -508,6 +509,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 운영 콘솔 실시간 채널·Dagster 브리지(PR②). 설정이 없으면 live는 꺼진 채 경로만 있다(OpenAPI 고정).
     ops_runtime = ops_live.OpsRuntime(resolved_settings, fallback_engine=engine)
     ops_api = ops_rest.OpsRest(ops_runtime)
+    transport_index = TransportStateCache()
     history_cursor_secret = hmac.new(
         resolved_settings.database_url.encode(),
         b"kor-travel-transport/parking-history-cursor/v1", hashlib.sha256,
@@ -667,7 +669,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif resolved_settings.enable_scheduler:
             logger.info("in-process scheduler disabled; Dagster owns collection execution")
 
-        startup_warmup_task = None
+        startup_warmup_task = transport_index_task = None
+        app.state.transport_index = transport_index
         app.state.provider_key_task = asyncio.create_task(provider_key_refresh_loop(app))
         try:
             async with AsyncExitStack() as stack:
@@ -680,6 +683,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # 주차 이력 캐시 순서다. 입력 revision은 RELEASE_SHA가 아니라 본문 코드 지문을 쓰므로(ADR-016) RELEASE_SHA
                 # 없이 띄운 컨테이너도 데운다. 지문을 만들 수 없는 배포(소스 없음)만 건너뛴다.
                 if engine.dialect.name == "postgresql":
+                    if (resolved_settings.transport_state_warm_enabled
+                            and len(resolved_settings.transport_service_export_token or "") >= 32):
+                        # 첫 준비가 끝나기 전의 요청은 같은 색인을 기다린다.
+                        transport_index_task = asyncio.create_task(transport_index.keep_warm(session_factory))
                     reference_identity = (resolved_settings.transport_map_current_enabled
                                           and export_references.REFERENCE_PAYLOAD_FINGERPRINT is not None)
                     startup_warmup_task = asyncio.create_task(run_startup_warmup(
@@ -700,10 +707,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 task.cancel()
                 with suppress(Exception):
                     await close()
-            if startup_warmup_task is not None:
-                startup_warmup_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await startup_warmup_task
+            for task in (startup_warmup_task, transport_index_task):
+                if task is not None:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
             history_cache_task = app.state.history_cache_task
             if history_cache_task is not None:
                 history_cache_task.cancel()
@@ -4099,7 +4107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_fuel_manual_refresh_router(resolved_settings, get_session_factory), prefix="/v1")
     # 내부 서비스 일괄 export(ADR-013) — 서비스 토큰과 접속한 쪽의 주소(peer, 기본 loopback)로 닫힌다.
     app.include_router(build_service_export_router(resolved_settings, get_db), prefix="/v1")
-    app.include_router(build_transport_router(resolved_settings, get_db), prefix="/v1")
+    app.include_router(build_transport_router(resolved_settings, get_db, transport_index), prefix="/v1")
     # 공용 운영 콘솔 `{ops}`(capabilities·WS live·polling). 마지막 fallback mount(/mcp)보다 앞에 둔다.
     app.include_router(ops_live.build_ops_router(
         ops_runtime, not_found_detail=ADMIN_NOT_FOUND_DETAIL,

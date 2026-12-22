@@ -3929,6 +3929,280 @@
         "title": "ExportRailDestinationGroup",
         "type": "object"
       },
+      "ExportRailNeighbor": {
+        "description": "앞 또는 뒤 역. `known`이 아니면 `stop`은 null이고 화면은 이웃 역을 지어내지 않는다.",
+        "properties": {
+          "status": {
+            "description": "known = 옆 순번의 역이 하나이고 저장된 시간표로 실제 이웃임을 확인함 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 하나로 정할 수 없음 · sequence_gap = 옆 순번이 원천에 없음 · unverified = 순번은 이어지지만 실제 이웃인지 확인되지 않음",
+            "enum": [
+              "known",
+              "list_end",
+              "branched",
+              "sequence_gap",
+              "unverified"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportRailRouteStop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ExportRailNeighbor",
+        "type": "object"
+      },
+      "ExportRailRoute": {
+        "properties": {
+          "has_branches": {
+            "description": "한 순번에 여러 역이 있다(지선이 섞여 있다)",
+            "title": "Has Branches",
+            "type": "boolean"
+          },
+          "next": {
+            "$ref": "#/components/schemas/ExportRailNeighbor",
+            "description": "순번이 하나 큰 역"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/ExportRailNeighbor",
+            "description": "순번이 하나 작은 역"
+          },
+          "route_code": {
+            "title": "Route Code",
+            "type": "string"
+          },
+          "route_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Name"
+          },
+          "station_sequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 역의 순번. 같은 노선에 두 번 이상 나오면 null",
+            "title": "Station Sequence"
+          },
+          "stops": {
+            "description": "노선 전체 역(순번 순)",
+            "items": {
+              "$ref": "#/components/schemas/ExportRailRouteStop"
+            },
+            "title": "Stops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "route_code",
+          "station_sequence",
+          "has_branches",
+          "previous",
+          "next",
+          "stops"
+        ],
+        "title": "ExportRailRoute",
+        "type": "object"
+      },
+      "ExportRailRouteStop": {
+        "properties": {
+          "identity_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 역의 철도역 export 키. 연결되지 않았으면 null",
+            "title": "Identity Key"
+          },
+          "operator_code": {
+            "title": "Operator Code",
+            "type": "string"
+          },
+          "sequence": {
+            "description": "원천이 준 순번(stinConsOrdr). 지선이 있으면 여러 역이 같은 순번을 갖는다",
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "station_code": {
+            "title": "Station Code",
+            "type": "string"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Name"
+          }
+        },
+        "required": [
+          "sequence",
+          "operator_code",
+          "station_code"
+        ],
+        "title": "ExportRailRouteStop",
+        "type": "object"
+      },
+      "ExportRailRoutes": {
+        "properties": {
+          "collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At"
+          },
+          "collection_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "stored",
+                  "no_data",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "최근 수집 시도의 결과",
+            "title": "Collection Status"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/ExportRailRoute"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "source_name": {
+            "const": "KRIC",
+            "default": "KRIC",
+            "title": "Source Name",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "description": "마지막 정상 저장이 14일을 넘었다",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "unlinked = 공식 역 코드와 연결 안 됨 · not_collected = 아직 받지 못함 · no_data = 원천에 이 노선 자료가 없음 · not_listed = 노선 자료에 이 역이 없음 · stored = 저장됨",
+            "enum": [
+              "unlinked",
+              "not_collected",
+              "no_data",
+              "not_listed",
+              "stored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ExportRailRoutes",
+        "type": "object"
+      },
+      "ExportRailStationFacility": {
+        "properties": {
+          "available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true 있음 · false 원천이 없다고 표시 · null 자료 없음 또는 뜻이 확인되지 않은 표기",
+            "title": "Available"
+          },
+          "code": {
+            "enum": [
+              "transfer",
+              "lost_and_found",
+              "safety_step",
+              "screen_door",
+              "platform_connection"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "역 파일 원문 값",
+            "title": "Source Value"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "available",
+          "source_value"
+        ],
+        "title": "ExportRailStationFacility",
+        "type": "object"
+      },
       "ExportRailStationReference": {
         "properties": {
           "admin": {
@@ -18298,6 +18572,73 @@
         "title": "RailDepartureSummaryResponse",
         "type": "object"
       },
+      "RailStationDetailExport": {
+        "description": "도시철도 역의 노선 순서와 시설 표시(service export). 화장실·승강기 같은 편의시설 위치는 들어 있지 않다.",
+        "properties": {
+          "facilities": {
+            "description": "KRIC 역 파일의 시설 표시. 다섯 항목이 항상 있다",
+            "items": {
+              "$ref": "#/components/schemas/ExportRailStationFacility"
+            },
+            "title": "Facilities",
+            "type": "array"
+          },
+          "facilities_collected_at": {
+            "format": "date-time",
+            "title": "Facilities Collected At",
+            "type": "string"
+          },
+          "facilities_reference_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "원천의 데이터 기준일자(원문)",
+            "title": "Facilities Reference Date"
+          },
+          "identity_key": {
+            "title": "Identity Key",
+            "type": "string"
+          },
+          "line_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Name"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ServiceExportMeta",
+            "description": "source_collected_at = 노선 순서 저장 시각(없으면 null). source_status: 저장본이 14일을 넘었으면 stale, 그 밖은 ok. item_count = routes 안 stops 합"
+          },
+          "routes": {
+            "$ref": "#/components/schemas/ExportRailRoutes"
+          },
+          "station_name": {
+            "title": "Station Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "meta",
+          "identity_key",
+          "station_name",
+          "routes",
+          "facilities",
+          "facilities_collected_at",
+          "facilities_reference_date"
+        ],
+        "title": "RailStationDetailExport",
+        "type": "object"
+      },
       "RailStationExportPage": {
         "properties": {
           "has_more": {
@@ -27968,6 +28309,109 @@
           }
         },
         "summary": "Rail Stations",
+        "tags": [
+          "service-exports"
+        ]
+      }
+    },
+    "/v1/service/exports/rail-stations/{identity_key}/detail": {
+      "get": {
+        "description": "도시철도 역의 노선별 역 순서·앞뒤 역과 역 파일의 시설 표시.\n\n404 problem의 `code`: `RAIL_STATION_NOT_FOUND`(모르는 키), `RAIL_STATION_DETAIL_UNSUPPORTED`(일반철도·KTX 키).\n노선 자료가 없으면 200이고 `routes.status`가 이유를 말한다. 문장 상한(5초) 초과는 503 `EXPORT_QUERY_TIMEOUT`.",
+        "operationId": "rail_station_detail_export_v1_service_exports_rail_stations__identity_key__detail_get",
+        "parameters": [
+          {
+            "description": "`/rail-stations` export의 natural_key. URL 인코딩해서 보낸다(`|`는 그대로 둬도 된다)",
+            "in": "path",
+            "name": "identity_key",
+            "required": true,
+            "schema": {
+              "description": "`/rail-stations` export의 natural_key. URL 인코딩해서 보낸다(`|`는 그대로 둬도 된다)",
+              "maxLength": 400,
+              "minLength": 1,
+              "title": "Identity Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RailStationDetailExport"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Content-Encoding": {
+                "description": "요청 시 gzip 지원",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "본문의 weak ETag(meta.generated_at 제외)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "같은 본문"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "현재 집합을 낼 수 없거나 잠시 준비할 수 없음. 선택 확장 code와 Retry-After를 본다",
+            "headers": {
+              "Retry-After": {
+                "description": "다시 요청하기 전 기다릴 초. 본문 code가 있을 때 함께 준다.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Rail Station Detail Export",
         "tags": [
           "service-exports"
         ]

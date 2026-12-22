@@ -82,7 +82,9 @@ class Index:
         self.dataset = "transport." + dataset
         self.stamp = stamp
         self.loaded = now_utc()
-        self.created = monotonic()
+        #: 입력을 읽은 스냅샷의 시작 시각(유효 시간)과 DB가 정한 순서(세대 순서). 게시할 때 채운다.
+        self.begun = monotonic()
+        self.order = ()
         self.extra = extra or {}
         self.by_id = {}
         self.grid = {}

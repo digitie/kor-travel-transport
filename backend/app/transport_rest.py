@@ -93,7 +93,8 @@ async def _foods(session, collection) -> list[ExportRestAreaFood]:
             "app_listed",
         ),
     )
-    return exports._rest_area_food_page(collection, codes, False, menus, opposite).items
+    page = await asyncio.to_thread(exports._rest_area_food_page, collection, codes, False, menus, opposite)
+    return page.items
 
 
 async def build_rest(session: AsyncSession, stations: list[dict]) -> dict:

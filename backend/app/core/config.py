@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     # 경로 전체가 404다. 허용 Host는 loopback 이름만 — 외부 reverse proxy(pr-api)를 거친 요청은
     # 토큰이 맞아도 닫힌다.
     transport_service_export_token: str | None = None
+    #: PinVi용 교통 상태 색인을 시작 직후와 만료 전에 미리 준비한다. export 토큰이 있는 PostgreSQL API에서만 돈다.
+    transport_state_warm_enabled: bool = True
     transport_fuel_mcp_enabled: bool = False
     transport_fuel_mcp_vworld_browser_key: str | None = None
     #: export에 접속할 수 있는 peer 주소 대역(CIDR). Host 헤더가 아니라 실제 접속 주소로 판정한다.
