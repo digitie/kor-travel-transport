@@ -81,9 +81,11 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 - `routes.routes[]`: `route_code`·`route_name`, 이 역의 `station_sequence`, `has_branches`, `previous`·`next`, 노선 전체 `stops[]`(순번 순).
   `stops[].identity_key`는 철도역 export에 있는 역만 채운다. 없으면 이름만 보이고 이동 링크를 만들지 않는다.
 - `previous`·`next`는 원천 순번이 하나 작은 역과 큰 역이다. 상행·하행이나 "이번 열차가 가는 쪽"을 뜻하지 않는다. `status=known`일 때만 `stop`이 있다.
-  - `known`: 옆 순번의 역이 하나이고, 실제 이웃임을 아래 근거로 확인했다.
+  - `known`: 옆 순번의 역 가운데 실제 이웃이 하나이고, 아래 근거로 확인했다. 지선이 섞인 순번이어도 이웃일 수 있는 역이 하나면 `known`이다.
   - `list_end`: 원천 목록의 끝이다. 종점일 수도, 순환선의 이음매일 수도 있어(2호선 시청·을지로입구) "종점"이라고 쓰지 않는다.
-  - `branched`: 지선 때문에 같은 순번에 여러 역이 있어 하나로 정할 수 없다(1호선 구로 부근, 2호선 신도림·성수 부근, 5호선 강동 부근, 경의중앙선 가좌 부근).
+  - `branched`: 지선 때문에 하나로 정할 수 없다. 확인된 이웃을 `stops[]`에 모두 준다(순서 없음). 둘 이상이면 노선이 실제로 갈라진다(1호선 구로·
+    금천구청·병점, 5호선 강동, 경춘선 상봉). 하나이거나 비어 있으면 확인하지 못한 역이 더 있을 수 있다(2호선 신도림·성수는 지선 역에 시간표가 없다).
+    다른 상태의 `stops`는 빈 목록이다.
   - `sequence_gap`: 옆 순번이 원천에 없다(5호선 48번).
   - `unverified`: 순번은 이어지지만 실제 이웃인지 확인되지 않았다. 이웃이 아닐 수 있다(6호선 구산과 새절 사이에는 응암이 있고, GTX-A
     동탄과 서울역은 끊긴 두 구간의 끝이다).
@@ -97,6 +99,9 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
   - 구산과 새절은 고정 거부 목록(`NOT_ADJACENT`)에도 있다. 응암은 목록의 1번이라, 응암의 시간표가 빠지면 순번으로는 둘 사이의 역임을 알 수 없다.
   - 부산 1~4호선은 저장된 시간표에 열차번호가 없고 신분당선은 시간표가 없다. 이 다섯 노선은 순서를 직접 확인한 역 목록(2026-12-22)과 순번·코드·이름이
     모두 같을 때만 인정하고, 위의 시간표 조건은 보지 않는다. 하나라도 달라지면 노선 전체가 `unverified`가 된다. 다시 확인한 뒤 `kric_route_neighbors.REVIEWED_ROUTES`의 지문을 바꾼다.
+  - 갈림 구간의 판정은 정차역의 `next_links`로 저장한다. 하루 한 번 저장본을 다시 확인할 때도 채우므로, 이 값이 없는 옛 저장본은 다음 실행까지만 빈 `branched`다.
+- **두 자료의 역을 잇는 방법**: 노선 자료와 역 코드 파일은 역 코드로 잇는다. 코드가 다르면(신분당선 12곳, 부산 1호선 다대포 쪽 5곳) 같은 운영기관·노선에서
+  코드로 이어지지 않은 역끼리 이름을 비교하고, 양쪽에 하나씩일 때만 잇는다.
 - **역 번호·좌표로 이웃을 채우지 않는다.** 소비자도 `known`이 아닌 쪽을 비워 둔다. 순서 목록(`stops[]`)은 판정과 관계없이 준다.
 - `facilities[]`는 `transfer`·`lost_and_found`·`safety_step`·`screen_door`·`platform_connection` 다섯 항목이 항상 있다.
   `available`은 `true`(있음), `false`(원천이 없다고 적음), `null`(빈칸이거나 뜻이 확인되지 않은 표기)이다. **`null`을 "없음"으로 보이지 않는다.**
@@ -108,10 +113,22 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 {"identity_key":"서울교통공사|2호선|222|강남","station_name":"강남","line_name":"2호선",
  "routes":{"status":"stored","collection_status":"stored","stale":false,"source_name":"KRIC","routes":[
   {"route_code":"2","route_name":"2호선","station_sequence":23,"has_branches":true,
-   "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"}},
-   "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"}},"stops":["…"]}]},
+   "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"},"stops":[]},
+   "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"},"stops":[]},"stops":["…"]}]},
  "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"]}
 ```
+
+## 철도역과 공식 역 코드의 연결
+
+시간표와 노선 순서는 공식 역 코드로 저장한다. 철도역 export의 역은 이름과 번호로 공식 역 코드에 잇는다(`rail_station_mapping.automatic_station_mappings`).
+앞 규칙이 이은 역은 뒤 규칙이 바꾸지 않고, 어느 규칙이든 양쪽에 후보가 하나일 때만 잇는다.
+
+1. `exact_identity`: 운영기관·노선·역 이름이 모두 같다.
+2. `station_number_and_name`: 역 번호가 같고, 괄호와 끝의 "역"을 뗀 이름이 같다.
+3. `line_and_name`(2026-12-23 추가): 운영기관·노선이 같고, 괄호·끝의 "역"·문장 부호를 뗀 이름이 같다. 두 파일이 운영기관이나 노선 이름을 다르게 적는 곳은
+   `OFFICIAL_LINES`에, 이름이 바뀐 역 세 곳은 `RENAMED_STATIONS`에 적는다. 좌표나 비슷한 이름으로는 잇지 않는다.
+
+이어지지 않은 역은 시간표와 앞뒤 역이 모두 `unlinked`다. 새 규칙은 다음 역 코드 동기화 때 적용된다. 관리 화면의 자동 연결 미리보기로 먼저 확인하고 적용할 수도 있다.
 
 ## 일반철도·KTX는 역 하나의 시간표가 없다
 
