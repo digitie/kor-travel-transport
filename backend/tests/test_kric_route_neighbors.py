@@ -34,7 +34,7 @@ def _verified(stops, trains, stations=None):
 def test_consecutive_stops_in_either_direction_confirm_neighbors():
     stops = [_stop(1, "가"), _stop(2, "나"), _stop(3, "다")]
     assert _verified(stops, _trains((1, "가나"), (1, "다나"))) == ["가", "나"]
-    assert _verified(stops, _trains((1, "가나"))) == ["가"]
+    assert _verified(stops, _trains((1, "가나"), (1, "다라"))) == ["가"]
     assert _verified(stops, TrainStops()) == []
     # 순번이 없는 자리는 열차가 이어져도 채우지 않는다.
     assert _verified([_stop(1, "가"), _stop(3, "다")], _trains((1, "가다"))) == []
@@ -72,6 +72,56 @@ def test_express_only_and_loops_need_every_train_to_agree():
     # 순환선은 한 바퀴 돌아 다시 만나도 이웃이다.
     circle = [_stop(1, "가"), _stop(2, "나"), _stop(3, "다"), _stop(4, "라")]
     assert _verified(circle, _trains((9, "가나다라가나"))) == ["가", "나", "다"]
+
+
+def test_station_without_a_timetable_is_not_skipped_over():
+    """시간표가 없는 역은 열차가 그냥 지나친 것처럼 보인다. 그 역이 낄 수 있는 구간은 확인하지 않는다."""
+    def rows(*names):
+        return [(name, "S1", name, name) for name in names]
+
+    # 노선 목록에 없어 어디 있는지 모르는 역이면 노선 전체를 확인하지 않는다.
+    stops = [_stop(1, "가"), _stop(2, "다"), _stop(3, "라")]
+    assert _verified(stops, _trains((20, "가다라"))) == ["가", "다"]
+    assert _verified(stops, _trains((20, "가다라")), rows(*"가나다라")) == []
+    assert _verified(stops, _trains((20, "가나다라")), rows(*"가나다라")) == ["다"]
+    # 목록에 있으면 그 역과 앞뒤 역이 낀 구간만 확인하지 않는다. 열차번호 없는 시간표도 없는 것과 같다.
+    line = [_stop(number, name) for number, name in enumerate("가나다라마바사", 1)]
+    trains = _trains((20, "가나다마바사"))
+    trains.add("라", "8", [{"departure_time": "0606", "train_number": None}])
+    assert _verified(line, trains) == ["가", "바"]
+    assert _verified(line, _trains((20, "가나다라마바사"))) == list("가나다라마바")
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_gusan_and_saejeol_are_never_neighbors(monkeypatch, seen):
+    # 응암은 6호선 목록의 1번이라 구산(6번)·새절(7번)과 순번이 떨어져 있다. 응암의 시간표가 빠져도 둘은 이웃이 아니다.
+    loop = [_stop(1, "응암", "2611"), _stop(2, "역촌", "2612"), _stop(3, "불광", "2613"), _stop(4, "독바위", "2614"),
+            _stop(5, "연신내", "2615"), _stop(6, "구산", "2616"), _stop(7, "새절", "2617"), _stop(8, "증산", "2618")]
+    codes = {stop["station_name"]: stop["station_code"] for stop in loop}
+    run = ["응암", "역촌", "불광", "독바위", "연신내", "구산", "응암", "새절", "증산"]
+    trains = _trains((20, [codes[name] for name in run if seen or name != "응암"]))
+    stations = [(code, "S1", code, name) for name, code in codes.items()]
+    answer = [stop["station_name"] for stop in verify_neighbors(("01", "6"), loop, stations, trains) if stop["next_verified"]]
+    assert answer == (["응암"] if seen else []) + (["역촌"] if seen else []) + ["불광", "독바위", "연신내", "새절"]
+    # 사람이 확인한 목록이라도 거부 목록이 먼저다.
+    monkeypatch.setitem(neighbors.REVIEWED_ROUTES, ("01", "6"), route_fingerprint(loop))
+    assert not verify_neighbors(("01", "6"), loop, stations, trains)[5]["next_verified"]
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_few_coinciding_trains_do_not_join_a_split_line(ends):
+    # 끊긴 두 구간에서 열차번호가 우연히 겹친 운행. 시발·종착까지 같거나 비어 있으면 한 열차로 이어진다.
+    split = [_stop(4, "대곡"), _stop(5, "서울역"), _stop(6, "수서"), _stop(7, "성남")]
+    parts = (10, ["대곡", "서울역"]), (10, ["수서", "성남"])
+    for count in (1, 9):
+        joined = _trains(*parts, (count, ["대곡", "서울역", "수서", "성남"]), ends=ends)
+        assert _verified(split, joined) == ["대곡", "수서"]
+    # 급행이 지나치는 역은 완행만 서도 이웃이다. 절반은 열차가 적은 쪽으로 잰다.
+    local = [_stop(1, "가"), _stop(2, "나"), _stop(3, "다")]
+    assert _verified(local, _trains((90, "가다"), (10, "가나다"))) == ["가", "나"]
+    # 앞 역에서 시작하는 열차와 뒤 역에서 시작하는 열차가 섞여도 절반이 이어지면 이웃이다.
+    assert _verified(local[:2], _trains((5, "가나"), (5, "가바"), (5, "바나"))) == ["가"]
+    assert _verified(local[:2], _trains((4, "가나"), (5, "가바"), (5, "바나"))) == []
 
 
 def test_rare_source_errors_are_tolerated_up_to_one_percent():

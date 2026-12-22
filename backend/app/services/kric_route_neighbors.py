@@ -18,6 +18,12 @@ Train = tuple[str, str, str | None, str | None]
 #: 두 역에 모두 서지만 연달아 서지 않는 열차가 연달아 서는 열차의 이 비율을 넘으면 이웃이 아니다. 0이 아닌 이유는 원천에 한 역의
 #: 시각만 어긋난 열차가 있어서다(2026-12-22 5호선 5056 등, 약 720편에 1~2편).
 MAX_CONFLICT_RATIO = 0.01
+#: 연달아 서는 열차가 두 역 중 열차가 적은 쪽의 이 비율에 못 미치면 이웃이 아니다. 끊긴 두 구간에서 열차번호 몇 개가 우연히 겹친
+#: 것을 거른다. 급행이 지나치는 역은 열차가 적은 쪽이라 비율이 낮아지지 않는다(2026-12-22 확인된 구간의 최솟값 0.994).
+MIN_DIRECT_RATIO = 0.5
+#: 순번이 이어지지만 이웃이 아닌 두 역: (권역, 노선, (운영기관, 역 코드) 둘). 6호선 구산과 새절 사이에는 응암이 있는데, 응암의
+#: 시간표가 빠지면 열차가 두 역에 연달아 서는 것으로 보인다.
+NOT_ADJACENT = frozenset({("01", "6", frozenset({("S1", "2616"), ("S1", "2617")}))})
 #: 시간표에 열차번호가 없거나(부산 1~4호선) 시간표가 없는(신분당선) 노선에서 순서를 직접 확인한 역 목록의 지문.
 #: 부산은 저장된 출발 시각이 모든 구간에서 일정하게 밀리는 것으로, 신분당선은 공개 역 순서로 확인했다(2026-12-22).
 REVIEWED_ROUTES: dict[tuple[str, str], str] = {
@@ -85,8 +91,9 @@ class _Neighbors:
 
     def confirmed(self, first: int, second: int) -> bool:
         direct = self.steps.get(frozenset((first, second)), set())
-        conflicts = (self.serving.get(first, set()) & self.serving.get(second, set())) - direct
-        return bool(direct) and len(conflicts) <= len(direct) * MAX_CONFLICT_RATIO
+        here, there = self.serving.get(first, set()), self.serving.get(second, set())
+        return (bool(direct) and len((here & there) - direct) <= len(direct) * MAX_CONFLICT_RATIO
+                and len(direct) >= min(len(here), len(there)) * MIN_DIRECT_RATIO)
 
 
 def _plain(name: str | None) -> str:
@@ -99,6 +106,8 @@ def verify_neighbors(
     """각 역에 `next_verified`(바로 다음 순번의 역이 실제 이웃인가)를 적어 돌려준다.
 
     `stations`는 (역 id, 운영기관, 역 코드, 역 이름)이다. 한 순번에 역이 여럿이면 하나로 정할 수 없어 확인하지 않는다.
+    시간표가 없는 역은 열차가 그냥 지나친 것처럼 보인다. 그 역과 순번의 앞뒤 역이 낀 구간은 확인하지 않고, 노선 목록에 없어 어디
+    있는지 모르면 노선 전체를 확인하지 않는다.
     """
     reviewed = REVIEWED_ROUTES.get(route) == route_fingerprint(stops)
     neighbors = trains.neighbors()
@@ -110,6 +119,11 @@ def verify_neighbors(
         ids = {row_id for row_id, *identity in stations if same_station(stop, *identity)}
         return ids.pop() if len(ids) == 1 else None
 
+    unseen = {row_id for row_id, *_ in stations if not neighbors.serving.get(row_id)}
+    located = {row_id: key for key, group in groups.items() for stop in group
+               for row_id, *identity in stations if row_id in unseen and same_station(stop, *identity)}
+    doubtful = {(code, sequence + step) for code, sequence in located.values() for step in (-1, 0, 1)}
+
     def verified(stop: dict[str, Any]) -> bool:
         here = groups[(stop["route_code"], stop["sequence"])]
         following = groups.get((stop["route_code"], stop["sequence"] + 1), [])
@@ -118,8 +132,13 @@ def verify_neighbors(
         names = _plain(stop["station_name"]), _plain(following[0]["station_name"])
         if not all(names) or names[0] == names[1]:
             return False  # 운영기관 경계역은 같은 역이 두 순번으로 실릴 수 있다.
+        pair = frozenset((item["operator_code"], item["station_code"]) for item in (stop, following[0]))
+        if (*route, pair) in NOT_ADJACENT:
+            return False
         if reviewed:
             return True
+        if len(located) < len(unseen) or {(stop["route_code"], stop["sequence"] + step) for step in (0, 1)} & doubtful:
+            return False
         first, second = station_id(stop), station_id(following[0])
         return first is not None and second is not None and neighbors.confirmed(first, second)
 
