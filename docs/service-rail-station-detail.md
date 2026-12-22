@@ -105,8 +105,6 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
     [서울시 지하철 노선도](https://mediahub.seoul.go.kr/archives/2009879)(2023-12)에서 순서가 같음을 확인했다. 지선 역에 시간표가 생기면 그 시간표가 목록과 같은 말을 할 때만 인정한다.
   - **고정 목록은 확인한 날의 역 목록(순번·코드·이름)에 묶여 있다.** 하나라도 달라지면 그 노선에는 쓰지 않아 해당 쪽이 비고, 수집 실행 기록의
     `outdated_review_routes`와 경고 로그에 노선이 나온다. 노선도를 다시 확인한 뒤 `REVIEWED_ROUTES`나 `REVIEWED_BRANCHES`의 지문을 바꾼다.
-- **노선 색**: `routes[].color`는 서울시가 공개한 [노선명 색상표](https://news.seoul.go.kr/culture/archives/522224)(2025-05)의 `RGB` 값이다. 수도권 23개 노선만 있고,
-  GTX-A·자기부상과 부산·대구·대전·광주·동해선·대경선은 숫자로 적힌 공식 값을 찾지 못해 `null`이다. 그림에서 뽑거나 위키의 값으로 채우지 않는다. 색 위의 글자 대비는 소비자가 맞춘다.
 - **두 자료의 역을 잇는 방법**: 노선 자료와 역 코드 파일은 역 코드로 잇는다. 코드가 다르면(신분당선 12곳, 부산 1호선 다대포 쪽 5곳) 같은 운영기관·노선에서
   코드로 이어지지 않은 역끼리 이름을 비교하고, 양쪽에 하나씩일 때만 잇는다.
 - **역 번호·좌표로 이웃을 채우지 않는다.** 소비자도 `known`이 아닌 쪽을 비워 둔다. 순서 목록(`stops[]`)은 판정과 관계없이 준다.
@@ -119,7 +117,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 ```json
 {"identity_key":"서울교통공사|2호선|222|강남","station_name":"강남","line_name":"2호선",
  "routes":{"status":"stored","collection_status":"stored","stale":false,"source_name":"KRIC","routes":[
-  {"route_code":"2","route_name":"2호선","color":"#00A23F","station_sequence":23,"has_branches":true,
+  {"route_code":"2","route_name":"2호선","station_sequence":23,"has_branches":true,
    "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"},"stops":[]},
    "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"},"stops":[]},"stops":["…"]}]},
  "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"]}

@@ -3971,19 +3971,6 @@
       },
       "ExportRailRoute": {
         "properties": {
-          "color": {
-            "anyOf": [
-              {
-                "pattern": "^#[0-9A-F]{6}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "서울시 공식 색상표의 노선 색. 공식 값을 확인하지 못한 노선은 null. 글자를 얹을 때 대비는 소비자가 맞춘다",
-            "title": "Color"
-          },
           "has_branches": {
             "description": "한 순번에 여러 역이 있다(지선이 섞여 있다)",
             "title": "Has Branches",
