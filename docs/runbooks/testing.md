@@ -174,7 +174,7 @@ CI는 `transport-admin-isolated-e2e.yml`이 같은 빌드를 `TRANSPORT_UI_MODE=
 ```bash
 cd packages/kor-travel-transport-admin/frontend
 NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build        # 키가 있어야 지도가 만들어진다(아무 값, 타일은 모의)
-TRANSPORT_UI_MODE=fuel BACKEND_INTERNAL_URL=http://127.0.0.1:9 npx next start --hostname localhost --port 12391
+TRANSPORT_UI_MODE=fuel BACKEND_INTERNAL_URL=http://127.0.0.1:9 npm run start -- --hostname localhost --port 12391
 E2E_PUBLIC_FUEL=true E2E_BASE_URL=http://localhost:12391 npx playwright test e2e/public-fuel- --project=chromium
 ```
 
@@ -210,7 +210,7 @@ node e2e/fixtures/native-delay-proxy.mjs &
 TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_ADMIN_WRITE_TOKEN=$TOKEN \
   TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:24305 TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:24302 \
   TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:24602 BACKEND_INTERNAL_URL=http://127.0.0.1:9 \
-  npx next start --hostname 127.0.0.1 --port 24305 &
+  npm run start -- --hostname 127.0.0.1 --port 24305 &
 ADDRESS_REFRESH_UI_E2E=1 ADDRESS_REFRESH_NATIVE_DELAY_E2E=1 E2E_BASE_URL=http://127.0.0.1:24305 E2E_TRANSPORT_UI_PASSWORD=e2e-pass \
   npx playwright test e2e/address-refresh --project=chromium --workers 1
 ```
@@ -229,7 +229,7 @@ CI는 `transport-admin-isolated-e2e.yml`의 `parking-admin` job이 두 앱을 �
 ```bash
 cd packages/kor-travel-transport-admin/frontend
 NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
-(cd ../../../frontend && npm ci --engine-strict && npm run build && BACKEND_INTERNAL_URL=http://127.0.0.1:9 npx next start --hostname 127.0.0.1 --port 12356 &)
+(cd ../../../frontend && npm ci --engine-strict && npm run build && BACKEND_INTERNAL_URL=http://127.0.0.1:9 npm run start -- --hostname 127.0.0.1 --port 12356 &)
 TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
   TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:9 BACKEND_INTERNAL_URL=http://127.0.0.1:9 TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:9 \
   npm run start &

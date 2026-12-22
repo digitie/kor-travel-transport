@@ -73,4 +73,4 @@ describe("maplibre worker 배선", () => {
   });
 });
 
- it("운영 runner에 worker 공개 파일을 포함한다", () => { expect(readFileSync(path.join(FRONTEND_ROOT, "Dockerfile"), "utf8")).toContain("COPY --from=builder /app/public ./public"); });
+ it("운영 runner에 worker 공개 파일을 포함한다", () => { expect(readFileSync(path.join(FRONTEND_ROOT, "Dockerfile"), "utf8")).toContain("COPY --from=builder --chown=node:node /app/public ./public"); });
