@@ -43,7 +43,7 @@ services:
       BACKEND_INTERNAL_URL: "http://127.0.0.1:${TRANSPORT_FUEL_API_PORT:-12307}"
       TRANSPORT_UI_PUBLIC_ORIGIN: "https://fuel.digitie.mywire.org"
       TRANSPORT_FUEL_WEB_PORT: "${TRANSPORT_FUEL_WEB_PORT:-12308}"
-    command: ["sh", "-c", "npm run start -- --hostname 0.0.0.0 --port ${TRANSPORT_FUEL_WEB_PORT:-12308}"]
+      PORT: "${TRANSPORT_FUEL_WEB_PORT:-12308}"
     depends_on:
       fuel-api-gateway:
         condition: service_healthy
