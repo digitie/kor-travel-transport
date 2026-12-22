@@ -55,7 +55,9 @@ def _call(tmp_path: Path, script: str, **env: str) -> tuple[subprocess.Completed
     result = subprocess.run(
         ["bash", "-c", f'set -euo pipefail; source "$1"; {script}', "_", str(_HELPER)],
         env={"PATH": f"{bin_dir}:/usr/bin:/bin", "FAKE_LOG": str(log), "FAKE_MIGRATE": _ID,
-             "RELEASE_POINTER_PUBLISH_ATTEMPTS": "3", "RELEASE_POINTER_PUBLISH_DELAY": "0", **env},
+             "RELEASE_POINTER_PUBLISH_ATTEMPTS": "3", "RELEASE_POINTER_PUBLISH_DELAY": "0",
+             "REMOTE_APP_DIR": str(tmp_path), "REMOTE_ENV_FILE": ".env.prod", "UI_PASSWORD_RECORD": str(tmp_path / "record"),
+             **env},
         capture_output=True,
         text=True,
         timeout=30,
@@ -69,6 +71,18 @@ def test_in_sync_pointer_lets_the_deploy_continue(tmp_path: Path) -> None:
     result, calls = _call(tmp_path, "require_release_pointer_in_sync")
     assert result.returncode == 0, result.stderr
     assert calls == [["-n", "ktdctl", "service-release", "verify", "transport", "--json"]]
+
+
+@pytest.mark.parametrize("sign", ["record", "env"])
+def test_an_enabled_password_store_is_declared_to_the_manager(tmp_path: Path, sign: str) -> None:
+    """켠 서버의 Manager는 이 옵션이 없는 배포(관문이 없던 커밋의 스크립트)를 멈춘다. 꺼진 서버에서는 옵션을 붙이지 않는다."""
+    if sign == "record":
+        (tmp_path / "record").write_text("{}")
+    else:
+        (tmp_path / ".env.prod").write_text("TRANSPORT_UI_PASSWORD_DB=/x\n")
+    result, calls = _call(tmp_path, "require_release_pointer_in_sync")
+    assert result.returncode == 0, result.stderr
+    assert calls == [["-n", "ktdctl", "service-release", "verify", "transport", "--ui-password-gated", "--json"]]
 
 
 @pytest.mark.parametrize(("code", "message"), [("1", "drift"), ("2", "cannot verify"), ("127", "cannot verify")])
