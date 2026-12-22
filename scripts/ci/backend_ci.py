@@ -6,8 +6,9 @@
 - `changes`: PR이 backend 결과에 영향을 줄 수 있는 경로를 하나라도 바꿨는지 판정한다.
   판정은 보수적이다. 아래 SKIP 영역(프런트엔드·문서·agent 문서) 밖의 경로는 모두 backend 영향으로 보고,
   SKIP 영역 안이어도 backend 시험이 읽는 파일(KEEP)은 영향으로 본다.
-- `plan`: `pytest --collect-only -q` 결과를 파일 단위로 묶어 저장된 파일별 소요 시간으로 N개 shard에
-  결정적으로 나눈다(LPT). 같은 입력이면 모든 shard가 같은 계획을 얻는다.
+- `run`: `pytest --collect-only -q` 결과를 파일 단위로 묶어 저장된 파일별 소요 시간으로 (runner 수 × WORKERS)개 조각에
+  결정적으로 나누고(LPT), 이 runner가 맡은 조각을 pytest 프로세스 여러 개로 함께 돌린다. 프로세스마다 데이터베이스와
+  임시 폴더가 따로다(시험이 표를 비우므로 데이터베이스 하나를 나눠 쓸 수 없다). 하나라도 실패하면 실패한다.
 - `verify`: 각 shard가 실제 실행한 node id의 합집합이 전체 수집 목록과 정확히 같은지(누락·중복 없음),
   shard가 읽은 저장소 파일이 모두 `changes`에서 backend 영향으로 판정되는지 검사한다.
 """
@@ -21,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
@@ -136,30 +138,72 @@ def build_plan(ids: list[str], durations: dict[str, float], shards: int) -> list
     return [sorted(files) for files in assigned]
 
 
-def cmd_plan(args: argparse.Namespace) -> int:
+def worker_shards(shard: int, shards: int, workers: int) -> list[int]:
+    """runner `shard`가 맡는 조각 번호(1부터). 모든 runner의 몫을 합치면 1..shards*workers가 한 번씩 나온다."""
+    return [shard + shards * index for index in range(workers)]
+
+
+def worker_database_url(url: str, worker: int) -> str:
+    """데이터베이스 이름 뒤에 `_w<번호>`를 붙인다. workflow가 같은 이름으로 미리 만들어 둔다."""
+    base, separator, query = url.partition("?")
+    if base.count("/") < 3 or base.endswith("/"):
+        raise SystemExit("데이터베이스 이름이 있는 URL이 필요하다")
+    return f"{base}_w{worker}{separator}{query}"
+
+
+def _relay(prefix: str, stream) -> None:
+    for line in stream:
+        print(f"{prefix} {line}", end="" if line.endswith("\n") else "\n", flush=True)
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    records = Path(args.records)
+    url = os.environ["TEST_DATABASE_URL"]
     ids = read_collected(Path(args.collected))
-    durations = json.loads(Path(args.durations).read_text(encoding="utf-8")) if Path(args.durations).is_file() else {}
-    plan = build_plan(ids, durations, args.shards)
-    if not 1 <= args.shard <= args.shards:
-        raise SystemExit(f"shard {args.shard}는 1..{args.shards} 범위가 아니다")
-    files = plan[args.shard - 1]
-    if not files:
-        raise SystemExit(f"shard {args.shard}에 배정된 파일이 없다")
-    Path(args.out).write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
-    counts = Counter(node.split("::", 1)[0] for node in ids)
-    for index, shard_files in enumerate(plan, start=1):
-        estimate = sum(durations.get(f, 0.0) for f in shard_files)
-        marker = " <- 이 shard" if index == args.shard else ""
-        print(f"shard {index}: 파일 {len(shard_files)}개, 시험 {sum(counts[f] for f in shard_files)}개, "
-              f"저장 소요 합 {estimate:.0f}s{marker}")
-    return 0
+    durations = json.loads(Path(args.durations).read_text(encoding="utf-8"))
+    plan = build_plan(ids, durations, args.shards * args.workers)
+    if not all(plan):
+        raise SystemExit("시험 파일이 조각 수보다 적다")
+    processes = []
+    for worker, piece in enumerate(worker_shards(args.shard, args.shards, args.workers), start=1):
+        files = plan[piece - 1]
+        print(f"worker {worker}: 파일 {len(files)}개, 저장 소요 합 {sum(durations.get(f, 0.0) for f in files):.0f}s")
+        record = (records / f"worker-{worker}").resolve()
+        record.mkdir(parents=True)
+        (record / "collected.txt").write_text(Path(args.collected).read_text(encoding="utf-8"), encoding="utf-8")
+        database = worker_database_url(url, worker)
+        environment = {**os.environ, "BACKEND_CI_RECORD_DIR": str(record), "DATABASE_URL": database,
+                       "TEST_DATABASE_URL": database, "PYTHONUNBUFFERED": "1"}
+        # 임시 폴더를 나눈다. 기본 위치는 세 번 전 것을 지우므로 함께 도는 프로세스가 서로 지울 수 있다.
+        command = ["pytest", "-q", "--durations=25", "-p", "pytest_ci_record",
+                   f"--basetemp={record.parent.parent / f'pytest-worker-{worker}'}", *files]
+        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace")
+        relay = threading.Thread(target=_relay, args=(f"[{worker}]", process.stdout), daemon=True)
+        relay.start()
+        processes.append((worker, process, relay))
+    failed = []
+    for worker, process, relay in processes:
+        code = process.wait()
+        relay.join()
+        print(f"worker {worker}: pytest 종료 코드 {code}", flush=True)
+        if code != 0:
+            failed.append(worker)
+    if failed:
+        print(f"::error::pytest가 실패한 worker: {failed} — 로그에서 줄 앞의 번호로 찾는다")
+    return 1 if failed else 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
     root = Path(args.records)
-    shard_dirs = sorted(p for p in root.iterdir() if p.is_dir())
+    # artifact마다 worker 폴더가 있다. record.json이 없는 worker(중간에 죽음)도 폴더로 세어 아래에서 실패시킨다.
+    shard_dirs = sorted(p.parent for p in root.rglob("collected.txt"))
+    dead = [p.relative_to(root).as_posix() for p in shard_dirs if not (p / "record.json").is_file()]
+    if dead:
+        raise SystemExit(f"실행 기록을 남기지 못한 조각: {dead}")
     if len(shard_dirs) != args.shards:
-        raise SystemExit(f"shard 기록 {len(shard_dirs)}개 — {args.shards}개가 필요하다: {[p.name for p in shard_dirs]}")
+        raise SystemExit(f"shard 기록 {len(shard_dirs)}개 — {args.shards}개가 필요하다: "
+                         f"{[p.relative_to(root).as_posix() for p in shard_dirs]}")
     failures: list[str] = []
     collected_sets = {tuple(read_collected(d / "collected.txt")) for d in shard_dirs}
     if len(collected_sets) != 1:
@@ -174,7 +218,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         for file, seconds in record["file_durations"].items():
             durations[file] += seconds
         accessed.update(record["accessed"])
-        print(f"{shard_dir.name}: 시험 {len(record['executed'])}개, 소요 합 {sum(record['file_durations'].values()):.0f}s, "
+        print(f"{shard_dir.relative_to(root).as_posix()}: 시험 {len(record['executed'])}개, 소요 합 {sum(record['file_durations'].values()):.0f}s, "
               f"pytest 세션 {record['session_seconds']:.0f}s, 단계 {record.get('phase_seconds', {})}")
     missing = sorted(set(expected) - set(executed))
     extra = sorted(set(executed) - set(expected))
@@ -209,13 +253,14 @@ def main() -> int:
     changes.add_argument("--base", required=True)
     changes.add_argument("--head", required=True)
     changes.set_defaults(func=cmd_changes)
-    plan = sub.add_parser("plan")
-    plan.add_argument("--collected", required=True)
-    plan.add_argument("--durations", required=True)
-    plan.add_argument("--shards", type=int, required=True)
-    plan.add_argument("--shard", type=int, required=True)
-    plan.add_argument("--out", required=True)
-    plan.set_defaults(func=cmd_plan)
+    run = sub.add_parser("run")
+    run.add_argument("--collected", required=True)
+    run.add_argument("--durations", required=True)
+    run.add_argument("--shards", type=int, required=True, help="runner 수")
+    run.add_argument("--shard", type=int, required=True)
+    run.add_argument("--workers", type=int, required=True, help="runner 하나에서 함께 도는 pytest 수")
+    run.add_argument("--records", required=True)
+    run.set_defaults(func=cmd_run)
     verify = sub.add_parser("verify")
     verify.add_argument("--records", required=True)
     verify.add_argument("--shards", type=int, required=True)
