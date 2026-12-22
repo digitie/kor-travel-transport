@@ -3933,13 +3933,13 @@
         "description": "앞 또는 뒤 역. `known`이 아니면 `stop`은 null이고 화면은 이웃 역을 지어내지 않는다.",
         "properties": {
           "status": {
-            "description": "known = 바로 옆 순번의 역이 하나 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 하나로 정할 수 없음 · sequence_gap = 옆 순번이 원천에 없음 · not_adjacent = 순번은 이어지지만 실제 이웃이 아님",
+            "description": "known = 옆 순번의 역이 하나이고 저장된 시간표로 실제 이웃임을 확인함 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 하나로 정할 수 없음 · sequence_gap = 옆 순번이 원천에 없음 · unverified = 순번은 이어지지만 실제 이웃인지 확인되지 않음",
             "enum": [
               "known",
               "list_end",
               "branched",
               "sequence_gap",
-              "not_adjacent"
+              "unverified"
             ],
             "title": "Status",
             "type": "string"
