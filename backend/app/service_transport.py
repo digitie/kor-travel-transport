@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from kortravelcommon.feature.markers import FUEL_STATION
 from pydantic import AwareDatetime
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -22,6 +23,7 @@ from app.services.export_price_history import (
     history_statement_deadline,
     read_price_history_page,
 )
+from app.services.fuel_unobserved import unobserved_stations
 from app.transport_index import NearBatch, query
 from app.transport_records import PRODUCTS, PRODUCT_NAMES
 
@@ -187,6 +189,15 @@ def build_transport_router(settings, get_db, cache):
         async def detail(request: Request, feature_id: FeatureId, current=Depends(snapshot)):
             data = await current.detail(dataset, feature_id)
             return response(request, data) if data else missing(request)
+
+    # `/fuel-stations/{feature_id}`보다 먼저 등록해야 상세 경로가 가로채지 않는다.
+    @router.get("/fuel-stations/unobserved", response_model=dto.UnobservedFuelStationsResponse)
+    async def unobserved_fuel_stations(request: Request, current=Depends(snapshot)):
+        """유가 자료에 90일 넘게 나오지 않은 주유소. 목록에 없으면 정상이고, 다시 관측되면 빠진다."""
+        data = await unobserved_stations(current.session)
+        for item in data["items"]:
+            item["feature_id"] = FUEL_STATION.fields(item["natural_key"])["feature_id"]
+        return response(request, data)
 
     register(state.FUEL, dto.FuelStationListResponse, dto.FuelStationDetailResponse)
     register(state.REST, dto.RestAreaListResponse, dto.RestAreaDetailResponse)

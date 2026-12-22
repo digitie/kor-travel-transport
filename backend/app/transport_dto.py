@@ -419,6 +419,38 @@ class ServiceStationPriceHistoryResponse(BaseModel):
     meta: Meta
 
 
+class UnobservedFuelEvaluation(_StateModel):
+    """`unknown`이면 판정하지 못했다는 뜻이다. 소비자는 아무것도 숨기지 않는다."""
+
+    status: Literal["ok", "unknown"]
+    reason: Literal["no_collection", "collection_stale", "insufficient_history"] | None
+    threshold_days: int = Field(description="전국을 다 모은 KST 날짜로 센다. 이 수를 넘게 나오지 않은 주유소가 대상이다.")
+    last_full_collection_at: AwareDatetime | None
+    evaluated_at: AwareDatetime
+
+
+class UnobservedFuelStation(_StateModel):
+    feature_id: str
+    natural_key: str = Field(description="오피넷 주유소 ID(uni_id)")
+    name: str
+    status: Literal["check_required", "unknown"] = Field(
+        description="`check_required`만 숨기고 '운영 여부 확인 필요'로 표시한다. `unknown`은 숨기지 않는다.",
+    )
+    reason: Literal["region_not_collected", "mass_disappearance"] | None
+    last_seen_at: AwareDatetime
+
+
+class UnobservedFuelStationsData(_StateModel):
+    evaluation: UnobservedFuelEvaluation
+    items: list[UnobservedFuelStation]
+
+
+class UnobservedFuelStationsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: UnobservedFuelStationsData
+    meta: Meta
+
+
 class TransportDatasetStatus(BaseModel):
     model_config = ConfigDict(extra="forbid")
     dataset: str
