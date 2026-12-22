@@ -1773,9 +1773,11 @@ curl http://localhost:8000/v1/admin/collector-status
 
 오피넷 화면이 시도·시군구 목록의 일부만 보인 회차다. 가격은 요청하지 않았고 직전 전국 자료를 그대로 둔다.
 
-- 다시 시도는 5분 뒤 한 번이고, 그 뒤는 다음 정기 수집(8시간)이다. 한 번에 읽는 것은 검색 화면과 지역 목록뿐이다.
-- 첫 실패부터 다음 성공까지 공개 지도와 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
-  (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다).
+- 정기 시각에서 15분, 1시간 15분, 3시간 15분 뒤에 새 run(`kortravel/fuel-retry-of-tick` 태그)으로 다시 시도하고, 그 뒤는 다음 정기
+  수집이다. 한 번에 읽는 것은 검색 화면과 지역 목록뿐이다.
+- 첫 실패부터 다음 성공까지 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
+  (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다). 공개 지도와 공개 주유소 화면은 마지막 성공 뒤 24시간이 넘어야
+  "가격 오래됨"과 지연 안내를 보인다.
 - 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
   `KorTravelTransportFuelDataStale`(위험)이 울린다. **27.5시간이 지나면 Map용 주유소 export가 503이 된다**
   ([service-exports §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예)). PinVi가 읽는 상태 API는

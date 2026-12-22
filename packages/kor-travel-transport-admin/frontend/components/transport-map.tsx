@@ -6,6 +6,7 @@ import { vworldApiKey } from "@/lib/vworld-presentation";
 
 import { MapPin } from "lucide-react";
 import { toast } from "sonner";
+import { publicFuelPricesStale } from "@/lib/public-fuel-freshness";
 import { refreshPublicFuel, type FuelRefreshBounds, type FuelRefreshRequest } from "@/lib/public-fuel";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from "vworld-map-web";
@@ -66,7 +67,7 @@ type PublicFuelControls = {
 
 type PublicFuelSummary = NonNullable<Parameters<typeof FuelViewportSummary>[0]["publicFuel"]>;
 
-type PlaceResponse = { fuel_regions?: FuelRegion[]; fuel_statistics?: FuelViewportStatistics[]; fuel_viewport_sigungu?: FuelViewportSigungu[]; fuel_viewport_sigungu_total?: number; fuel_center_sigungu?: FuelCenterSigungu | null; items: Place[]; total: number; truncated: boolean; clustered?: boolean; kind_totals?: Partial<Record<PlaceKind, number>>; clusters?: MapCluster[]; available_sources?: string[]; fuel_prices_stale?: boolean; fuel_prices_last_refreshed_at?: string | null };
+type PlaceResponse = { generated_at?: string; fuel_regions?: FuelRegion[]; fuel_statistics?: FuelViewportStatistics[]; fuel_viewport_sigungu?: FuelViewportSigungu[]; fuel_viewport_sigungu_total?: number; fuel_center_sigungu?: FuelCenterSigungu | null; items: Place[]; total: number; truncated: boolean; clustered?: boolean; kind_totals?: Partial<Record<PlaceKind, number>>; clusters?: MapCluster[]; available_sources?: string[]; fuel_prices_stale?: boolean; fuel_prices_last_refreshed_at?: string | null };
 const FUEL_PRODUCTS = ["B027", "D047", "B034", "C004", "K015"] as const;
 const KINDS: PlaceKind[] = ["fuel_station", "rail_station", "ferry_port", "bus_terminal", "airport", "rest_area", "highway_incident", "public_parking_lot"];
 type MapMode = "all" | "transport" | "fuel" | "parking";
@@ -809,8 +810,9 @@ function useTransportMapResults({
       if (isPublicFuel) setLoadedMapScope(fuelMapScope(viewport, zoom, filterQuery ? `${productsKey}|${filterQuery}` : productsKey));
       else setLoadedMapScope(JSON.stringify([viewport, zoom]));
       setFuelRegions({ rows: payload.fuel_regions ?? [], zoom });
-      if (isPublicFuel && typeof payload.fuel_prices_stale === "boolean") {
-        setFuelFreshness({ stale: payload.fuel_prices_stale, lastRefreshedAt: payload.fuel_prices_last_refreshed_at });
+      const publicStale = isPublicFuel ? publicFuelPricesStale(payload) : null;
+      if (publicStale !== null) {
+        setFuelFreshness({ stale: publicStale, lastRefreshedAt: payload.fuel_prices_last_refreshed_at });
       }
       setServerClusters(payload.clusters ?? []);
       setServerClustered(payload.clustered ?? false);

@@ -83,6 +83,8 @@ INCIDENT_SOURCE = "krex_traffic_incident"
 OPINET_SOURCE = "opinet_browser"
 # 정기 수집은 약 8시간 간격이다. 세 번 연속 성공하지 못하면 최신 유가를 오래됐다고 표시한다.
 FUEL_STALE_AFTER = timedelta(hours=24)
+#: 화면이 시도·시군구 일부만 보여 가격을 요청하기 전에 끝난 실패의 표지(`OpinetIncompleteRegionsError` 문장).
+OPINET_REGIONS_INCOMPLETE_MARKER = "Opinet browser region list is incomplete"
 KREX_PAGE_SIZE = 1000
 KREX_MAX_PAGES = 100
 KREX_MAX_FILTER_VALUES = 20
@@ -2654,6 +2656,21 @@ def _fuel_last_attempt_failed(state: TransportCollectionState | None) -> bool:
     if state is None or state.last_error is None or state.last_started_at is None:
         return False
     return state.last_success_at is None or serialize_utc(state.last_success_at) < serialize_utc(state.last_started_at)
+
+
+def fuel_retry_due(state: TransportCollectionState | None, *, regular_tick: datetime, now: datetime) -> bool:
+    """정기 시각(`regular_tick`) 뒤의 재시도 시각에 유가 run을 띄울 것인가. 정상으로 끝난 회차 뒤에는 늘 False다.
+
+    1. 마지막 시도가 지역 목록 부족으로 실패했다 — 가격을 요청하지 않았으므로 다시 시도한다.
+    2. 이 회차의 시도가 아직 시작되지 않았고 예정 시각이 지났다 — Dagster는 밀린 tick 가운데 마지막 하나만 평가하므로, 정기
+       시각에 멈춰 있었으면 그 회차를 여기서 시작한다. 이 조건이 없으면 재시도 시각이 정기 회차를 삼킨다.
+    """
+    if state is None or state.last_started_at is None:
+        return True
+    if _fuel_last_attempt_failed(state) and OPINET_REGIONS_INCOMPLETE_MARKER in (state.last_error or ""):
+        return True
+    return serialize_utc(state.last_started_at) < regular_tick and (
+        state.next_due_at is None or serialize_utc(state.next_due_at) <= now)
 
 
 def _claim_without_outcome(state: TransportCollectionState | None) -> bool:
