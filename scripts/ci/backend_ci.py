@@ -20,6 +20,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -164,18 +165,23 @@ def cmd_run(args: argparse.Namespace) -> int:
     plan = build_plan(ids, durations, args.shards * args.workers)
     if not all(plan):
         raise SystemExit("시험 파일이 조각 수보다 적다")
+    pieces = [plan[piece - 1] for piece in worker_shards(args.shard, args.shards, args.workers)]
+    # 옛 기록과 섞이면 verify가 틀린 결과를 낸다. pytest를 하나라도 띄우기 전에 멈춘다.
+    if used := [str(path) for path in sorted(records.glob("worker-*"))]:
+        raise SystemExit(f"--records 폴더에 전에 돌린 기록이 있다. 지우거나 새 폴더를 쓴다: {used}")
     processes = []
-    for worker, piece in enumerate(worker_shards(args.shard, args.shards, args.workers), start=1):
-        files = plan[piece - 1]
+    for worker, files in enumerate(pieces, start=1):
         print(f"worker {worker}: 파일 {len(files)}개, 저장 소요 합 {sum(durations.get(f, 0.0) for f in files):.0f}s")
         record = (records / f"worker-{worker}").resolve()
         record.mkdir(parents=True)
+        (record / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8")
         (record / "collected.txt").write_text(Path(args.collected).read_text(encoding="utf-8"), encoding="utf-8")
         database = worker_database_url(url, worker)
         environment = {**os.environ, "BACKEND_CI_RECORD_DIR": str(record), "DATABASE_URL": database,
                        "TEST_DATABASE_URL": database, "PYTHONUNBUFFERED": "1"}
         # 임시 폴더를 나눈다. 기본 위치는 세 번 전 것을 지우므로 함께 도는 프로세스가 서로 지울 수 있다.
-        command = ["pytest", "-q", "--durations=25", "-p", "pytest_ci_record",
+        # 한 시험이 5분 넘게 멈추면 모든 스레드의 위치를 로그에 남긴다. 끝내지는 않는다(job의 timeout-minutes가 끝낸다).
+        command = ["pytest", "-q", "--durations=25", "-o", "faulthandler_timeout=300", "-p", "pytest_ci_record",
                    f"--basetemp={record.parent.parent / f'pytest-worker-{worker}'}", *files]
         process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, encoding="utf-8", errors="replace")
@@ -185,12 +191,20 @@ def cmd_run(args: argparse.Namespace) -> int:
     failed = []
     for worker, process, relay in processes:
         code = process.wait()
-        relay.join()
+        # 시험이 남긴 자식 프로세스가 출력을 쥐고 있으면 끝나지 않는다. 결과는 이미 나왔으므로 더 기다리지 않는다.
+        relay.join(timeout=30)
+        if relay.is_alive():
+            print(f"::warning::worker {worker}: 끝난 뒤에도 출력을 쥔 프로세스가 있어 로그 끝이 빠질 수 있다", flush=True)
         print(f"worker {worker}: pytest 종료 코드 {code}", flush=True)
         if code != 0:
             failed.append(worker)
     if failed:
         print(f"::error::pytest가 실패한 worker: {failed} — 로그에서 줄 앞의 번호로 찾는다")
+        print("같은 순서로 다시 돌리기(backend 폴더, 비어 있는 시험용 PostgreSQL에 migration을 한 뒤). "
+              f"files.txt는 artifact backend-shard-{args.shard}에도 있다:")
+        for worker in failed:
+            path = (records / f"worker-{worker}" / "files.txt").resolve()
+            print(f"  worker {worker}: uv run pytest -q $(cat {shlex.quote(str(path))})")
     return 1 if failed else 0
 
 
