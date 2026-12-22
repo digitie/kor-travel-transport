@@ -248,6 +248,14 @@ install_transport_override() {
     echo "Refusing production deployment: transport.override.yml must be stored on NVMe." >&2
     return 2
   fi
+  # 서버 파일에만 있는 설정(예: 수집 스위치)이 이 교체로 사라지면 덮지 않는다. 렌더에는 비밀이 있어 파일로 남기지 않는다.
+  if sudo -n test -e "${TRANSPORT_OVERRIDE_FILE}"; then
+    TRANSPORT_OVERRIDE_FILE="${TRANSPORT_OVERRIDE_SOURCE}" compose config --format json \
+      | python3 "${SCRIPT_DIR}/verify-transport-override.py" --installed <(compose config --format json) || {
+        echo "Refusing production deployment: the installed transport.override.yml was not replaced." >&2
+        return 2
+      }
+  fi
   TRANSPORT_OVERRIDE_TMP="${TRANSPORT_OVERRIDE_DIR}/.transport.override.yml.${CANDIDATE_SHA:0:12}.$$"
   if sudo -n test -e "${TRANSPORT_OVERRIDE_TMP}" || sudo -n test -L "${TRANSPORT_OVERRIDE_TMP}"; then
     echo "Refusing production deployment: a transport override staging file already exists." >&2

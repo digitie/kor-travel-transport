@@ -1,6 +1,8 @@
 # Odroid의 공용 Dagster workspace/Manager registry는 transport location을 12306에 연결한다.
 # docker-compose.shared.yml은 n150 호환 기본값 14005를 유지하고, Odroid 배포가 이 파일을
 # /opt/kor-travel-odroid/transport/transport.override.yml에 설치해 명시적으로 함께 읽는다.
+# 수집 스위치 같은 환경 변수는 여기나 서버 파일에 더하지 않고 docker-compose.shared.yml에 둔다. 서버 파일에만 있으면 이 파일로
+# 바꿀 때 사라진다(`scripts/verify-transport-override.py --installed`가 막는다).
 services:
   dagster-code-server:
     command: ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat", "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--", "dagster", "code-server", "start", "-h", "127.0.0.1", "-p", "12306", "-m", "app.dagster.definitions", "--location-name", "kor-travel-transport", "--inject-env-vars-from-instance"]
