@@ -27,6 +27,43 @@ from app.schemas import (
 
 RAIL_STATION_REFERENCE_LOCK_KEY = 420054
 KRIC_TIMETABLE_LEASE_NAME = "transport:kric_timetable"
+#: 역 파일의 (운영기관, 노선) 이름이 공식 코드 파일의 이름과 다른 곳 → 공식 (운영기관 코드, 노선 코드). 이름이 같은 곳은 적지 않는다.
+#: 2026-12-23 저장된 두 파일의 노선별 역 이름을 모두 대조했다. 두 파일이 다르게 적는 노선이 새로 생기면 여기에 더한다.
+OFFICIAL_LINES: dict[tuple[str, str], tuple[str, str]] = {
+    ("㈜SR", "GTX-A"): ("SR", "A"),
+    ("공항철도", "공항철도선"): ("AR", "A1"),
+    ("김포골드라인", "김포골드라인"): ("GM", "G1"),
+    ("남서울경전철", "신림선"): ("SL", "L1"),
+    ("남양주도시공사", "진접선"): ("NU", "4"),
+    ("부산김해경전철", "부산김해선"): ("BG", "B1"),
+    ("서울교통공사", "9호선"): ("S9", "9"),
+    ("서울시메트로9호선㈜", "9호선"): ("S9", "9"),
+    ("서해철도㈜", "서해선"): ("SW", "WS"),
+    ("신분당선", "신분당선"): ("DX", "D1"),
+    ("용인경전철", "에버라인"): ("EV", "E1"),
+    ("우이신설도시철도㈜", "우이신설선"): ("UI", "UI"),
+    ("의정부경전철", "의정부"): ("UL", "U1"),
+    ("인천공항", "자기부상"): ("IA", "M1"),
+    ("코레일", "1호선"): ("KR", "1"),
+    ("코레일", "3호선"): ("KR", "3"),
+    ("코레일", "4호선"): ("KR", "4"),
+    ("코레일", "경강선"): ("KR", "K5"),
+    ("코레일", "경의중앙선"): ("KR", "K4"),
+    ("코레일", "경춘선"): ("KR", "K2"),
+    ("코레일", "대경선"): ("KR", "K7"),
+    ("코레일", "동해선"): ("KR", "K6"),
+    ("코레일", "분당선"): ("KR", "K1"),
+    ("코레일", "서해선"): ("KR", "WS"),
+    ("코레일", "수인분당선"): ("KR", "K1"),
+    ("코레일", "수인선"): ("KR", "K1"),
+}
+#: 두 파일이 같은 역을 다른 이름으로 적은 곳: (운영기관 코드, 노선 코드, 역 파일의 이름) → 공식 코드 파일의 이름. 역 번호가 같고, 그 노선에서
+#: 서로 짝이 없는 역이 이 둘뿐임을 확인했다(2026-12-23). 이름은 `line_station_name`으로 줄인 값이다.
+RENAMED_STATIONS: dict[tuple[str, str, str], str] = {
+    ("S1", "7", "이수"): "총신대입구",
+    ("IC", "I2", "서구청"): "서해구청",
+    ("EV", "E1", "용인중앙시장"): "운동장송담대",
+}
 
 
 class AutomaticMappingInputError(ValueError):
@@ -152,10 +189,37 @@ def normalized_station_name(value: str | None) -> str:
     return re.sub(r"\s+", "", name)
 
 
+def line_station_name(value: str | None) -> str:
+    """같은 운영기관·노선 안에서 비교할 역 이름. 첫 괄호부터 뒤, 끝의 "역", 공백, 가운뎃점·마침표를 뺀다."""
+    name = re.split(r"[（(]", unicodedata.normalize("NFKC", value or ""), maxsplit=1)[0]
+    return re.sub(r"[\s.·ㆍᆞ‧・]+", "", name).removesuffix("역")
+
+
+def _same_line_names(codes: Iterable[Any], places: Iterable[Any]) -> dict[tuple[str, str, str], Any]:
+    """공식 (운영기관, 노선)이 같고 그 안에서 줄인 이름이 양쪽에 하나씩인 역. 하나라도 둘 이상이면 잇지 않는다."""
+    codes_by_name: dict[tuple[str, str, str], list[Any]] = defaultdict(list)
+    lines: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for row in codes:
+        operator, line, _ = provider_key(row)
+        lines[source_key(row)[:2]].add((operator, line))
+        codes_by_name[(operator, line, line_station_name(row.station_name))].append(row)
+    places_by_name: dict[tuple[str, str, str], list[Any]] = defaultdict(list)
+    for place in places:
+        names = source_key(place)[:2]
+        official = {OFFICIAL_LINES[names]} if names in OFFICIAL_LINES else lines.get(names, set())
+        if len(official) != 1:
+            continue
+        operator, line = next(iter(official))
+        name = line_station_name(place.station_name)
+        places_by_name[(operator, line, RENAMED_STATIONS.get((operator, line, name), name))].append(place)
+    return {provider_key(rows[0]): places_by_name[key][0] for key, rows in codes_by_name.items()
+            if key[2] and len(rows) == 1 and len(places_by_name.get(key, [])) == 1}
+
+
 def automatic_station_mappings(
     codes: Iterable[Any], places: Iterable[Any],
 ) -> list[dict[str, str]]:
-    """정확한 이름 일치 또는 동일 역번·정규 역명 유일 일치만 JSON으로 만든다."""
+    """이름이 모두 같은 역, 역 번호와 줄인 이름이 같은 역, 같은 기관·노선에서 줄인 이름이 하나뿐인 역만 차례로 잇는다."""
     code_rows = list(codes)
     place_rows = list(places)
     code_name_counts = Counter(_composite_match_key(row, official=True) for row in code_rows)
@@ -203,6 +267,10 @@ def automatic_station_mappings(
             by_number[code] = candidates[0]
 
     target_counts = Counter(str(place.identity_key) for place in by_number.values())
+    by_number = {code: place for code, place in by_number.items() if target_counts[str(place.identity_key)] == 1}
+    taken = exact_targets | {str(place.identity_key) for place in by_number.values()}
+    by_line = {code: place for code, place in _same_line_names(code_rows, place_rows).items()
+               if code not in exact and code not in by_number and str(place.identity_key) not in taken}
     results: list[dict[str, str]] = []
     for row in code_rows:
         code = provider_key(row)
@@ -211,8 +279,9 @@ def automatic_station_mappings(
         if place is None:
             place = by_number.get(code)
             strategy = "station_number_and_name"
-            if place is not None and target_counts[str(place.identity_key)] != 1:
-                place = None
+        if place is None:
+            place = by_line.get(code)
+            strategy = "line_and_name"
         if place is None:
             continue
         results.append({
@@ -362,7 +431,7 @@ def build_automatic_mapping_plan(
     if any(item["rail_station_identity_key"] not in known_identities
             for records in (old_auto, manual) for item in records):
         raise AutomaticMappingInputError("저장 매핑이 현재 기준 역에 없는 대상을 참조합니다.")
-    if any(item.get("match_method", "exact_identity") not in ("exact_identity", "station_number_and_name")
+    if any(item.get("match_method", "exact_identity") not in ("exact_identity", "station_number_and_name", "line_and_name")
             for item in old_auto):
         raise AutomaticMappingInputError("저장된 자동 연결 방식이 유효하지 않습니다.")
     new_auto = sorted(automatic_station_mappings(code_rows, place_rows),

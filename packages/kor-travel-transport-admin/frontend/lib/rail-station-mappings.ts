@@ -1,5 +1,5 @@
 export type MappingCode = { operator_code: string; line_code: string; station_code: string };
-export type MappingTarget = { rail_station_id: number | null; rail_station_identity_key: string | null; match_method: "manual" | "exact_identity" | "station_number_and_name" | "unmatched" };
+export type MappingTarget = { rail_station_id: number | null; rail_station_identity_key: string | null; match_method: "manual" | "exact_identity" | "station_number_and_name" | "line_and_name" | "unmatched" };
 export type MappingStation = MappingCode & MappingTarget & { operator_name: string; line_name: string; station_name: string };
 export type MappingPlace = { id: number; identity_key: string; operator_name: string | null; line_name: string | null; station_number: string | null; station_name: string | null };
 export type ManualMapping = MappingCode & { rail_station_identity_key: string; note: string };

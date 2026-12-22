@@ -813,7 +813,7 @@ class KricStationMappingCode(BaseModel):
     station_name: str = Field(min_length=1, max_length=160)
     rail_station_id: int | None = None
     rail_station_identity_key: str | None = None
-    match_method: Literal["manual", "exact_identity", "station_number_and_name", "unmatched"]
+    match_method: Literal["manual", "exact_identity", "station_number_and_name", "line_and_name", "unmatched"]
 
 
 class KricStationPlaceOption(BaseModel):
@@ -873,7 +873,7 @@ class KricAutomaticMappingCodeKey(BaseModel):
 class KricAutomaticMappingTarget(BaseModel):
     rail_station_id: int | None = None
     rail_station_identity_key: str | None = None
-    match_method: Literal["manual", "exact_identity", "station_number_and_name", "unmatched"]
+    match_method: Literal["manual", "exact_identity", "station_number_and_name", "line_and_name", "unmatched"]
 
 
 class KricAutomaticMappingChange(KricAutomaticMappingCodeKey):
@@ -2139,9 +2139,11 @@ class ExportRailNeighbor(BaseModel):
     """앞 또는 뒤 역. `known`이 아니면 `stop`은 null이고 화면은 이웃 역을 지어내지 않는다."""
 
     status: Literal["known", "list_end", "branched", "sequence_gap", "unverified"] = Field(description=(
-        "known = 옆 순번의 역이 하나이고 저장된 시간표로 실제 이웃임을 확인함 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 "
-        "하나로 정할 수 없음 · sequence_gap = 옆 순번이 원천에 없음 · unverified = 순번은 이어지지만 실제 이웃인지 확인되지 않음"))
+        "known = 옆 순번의 역 가운데 실제 이웃이 하나임을 저장된 시간표로 확인함 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 "
+        "하나로 정할 수 없음(확인된 이웃은 stops) · sequence_gap = 옆 순번이 원천에 없음 · unverified = 순번은 이어지지만 실제 이웃인지 확인되지 않음"))
     stop: ExportRailRouteStop | None = None
+    stops: list[ExportRailRouteStop] = Field(default_factory=list, description=(
+        "branched일 때 확인된 이웃(순서 없음). 둘 이상이면 노선이 실제로 갈라진다. 하나이거나 비어 있으면 확인하지 못한 역이 더 있을 수 있다. 다른 상태는 빈 목록"))
 
 
 class ExportRailRoute(BaseModel):

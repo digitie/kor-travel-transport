@@ -189,10 +189,70 @@ def test_gyeongui_jungang_alias_keeps_other_lines_name_number_and_manual_guards(
     assert effective_station_mappings(codes, places, automatic, manual) == {
         ("AR", "A1", "A01"): (reference.identity_key, "manual"),
     }
-    # 역명 정규화는 기존 번호 분기에서만 허용한다. 별칭이 역명만으로 연결을 늘리지 않는다.
-    different_name = place("rail|different-name", "1251", "서울", line="경의중앙선", operator="코레일")
+    # 같은 이름이라도 다른 노선의 역은 잇지 않는다.
     other_line = place("rail|other-line", "1251", "서울역", line="경부선", operator="코레일")
-    assert automatic_station_mappings([official], [different_name, other_line]) == []
+    assert automatic_station_mappings([official], [other_line]) == []
+
+
+def _official(operator, line, station, name, operator_name, line_name):
+    row = code(operator, line, station, name, line_name=line_name)
+    row.rail_operator_name = operator_name
+    return row
+
+
+@pytest.mark.parametrize(("official", "reference"), [
+    # 2026-12-23 저장된 두 파일의 실제 표기. 역 번호는 다르거나 자리수가 다르다.
+    (("DJ", "1", "0101", "대동", "대전교통공사", "1호선"), ("대전교통공사", "1호선", "104", "대동역")),
+    (("KR", "K1", "K228", "수내(한국잡월드)", "한국철도공사", "수인분당"), ("코레일", "분당선", "k228", "수내")),
+    (("KR", "K2", "P139", "남춘천(강원대)", "한국철도공사", "경춘"), ("코레일", "경춘선", "p139", "남춘천역((강원대)")),
+    (("EV", "E1", "Y124", "전대.에버랜드", "용인경량전철주식회사", "에버라인"), ("용인경전철", "에버라인", "124", "전대·에버랜드")),
+    (("S9", "9", "4126", "언주", "서울시메트로9호선주식회사", "9호선"), ("서울교통공사", "9호선", "926", "언주")),
+    (("UL", "U1", "U110", "발곡", "의정부경량전철주식회사", "의정부"), ("의정부경전철", "의정부", "1", "발곡역")),
+    # 이름이 바뀐 역은 확인한 짝만 잇는다.
+    (("S1", "7", "2738", "총신대입구(이수)", "서울교통공사", "7호선"), ("서울교통공사", "7호선", "2738", "이수")),
+    (("IC", "I2", "210", "서해구청", "인천교통공사", "인천2호선"), ("인천교통공사", "인천2호선", "I210", "서구청")),
+    (("EV", "E1", "Y120", "운동장.송담대", "용인경량전철주식회사", "에버라인"), ("용인경전철", "에버라인", "Y120", "용인중앙시장(용인예술과학대)")),
+])
+def test_same_line_links_names_written_differently(official, reference):
+    operator, line, number, name = reference
+    target = place("rail|target", number, name, line=line, operator=operator)
+    (link,) = automatic_station_mappings([_official(*official)], [target])
+    assert link["rail_station_identity_key"] == "rail|target" and link["station_code"] == official[2]
+    assert link["match_method"] in {"line_and_name", "station_number_and_name"}
+    # 운영기관이나 노선이 다르면 같은 이름이어도 잇지 않는다. 역 번호가 같은 경우는 앞의 번호 규칙이 맡으므로 번호를 바꾼다.
+    for other in (place("rail|other", "999", name, line=line, operator="다른 기관"),
+                  place("rail|other", "999", name, line="다른 노선", operator=operator)):
+        assert automatic_station_mappings([_official(*official)], [other]) == []
+
+
+def test_same_line_name_needs_one_candidate_on_each_side():
+    yangpyeong = _official("KR", "K1", "K1", "안산", "한국철도공사", "수인분당")
+    twins = [place("rail|one", "11", "안산", line="수인분당선", operator="코레일"),
+             place("rail|two", "12", "안산역", line="수인선", operator="코레일")]
+    assert automatic_station_mappings([yangpyeong], twins) == []
+    assert automatic_station_mappings([yangpyeong], twins[:1])[0]["match_method"] == "line_and_name"
+    again = _official("KR", "K1", "K2", "안산(둘째)", "한국철도공사", "수인분당")
+    assert automatic_station_mappings([yangpyeong, again], twins[:1]) == []
+    # 이름이 비었거나 한 노선 이름이 공식 노선 둘을 가리키면 잇지 않는다.
+    blank = _official("KR", "K1", "K3", "(역)", "한국철도공사", "수인분당")
+    assert automatic_station_mappings([blank], [place("rail|blank", "13", "", line="수인선", operator="코레일")]) == []
+    shared = [code("OP", "L1", "1", "가"), code("OP", "L2", "2", "나")]
+    assert automatic_station_mappings(shared, [place("rail|ga", "91", "가역")]) == []
+
+
+def test_same_line_name_does_not_take_a_station_linked_by_a_stronger_rule():
+    # 이름이 모두 같은 역이 먼저다. 줄인 이름만 같은 코드는 그 역을 가져가지 못한다.
+    exact, near = code("OP", "L1", "1", "시청역"), code("OP", "L1", "2", "시청(둘째)")
+    result = automatic_station_mappings([exact, near], [place("rail|cityhall", "9", "시청역")])
+    assert [(row["station_code"], row["match_method"]) for row in result] == [("1", "exact_identity")]
+
+
+def test_official_line_table_only_lists_names_that_differ():
+    from app.services.rail_station_mapping import OFFICIAL_LINES, RENAMED_STATIONS, line_station_name
+
+    assert all(operator and line for operator, line in OFFICIAL_LINES.values())
+    for (_, _, source), official in RENAMED_STATIONS.items():
+        assert line_station_name(source) == source != official == line_station_name(official)
 
 
 def test_manual_mapping_is_validated_and_overrides_automatic_without_double_booking():

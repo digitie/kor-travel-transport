@@ -147,7 +147,7 @@ def test_unusable_times_and_ambiguous_stations_are_not_evidence():
     assert _verified(stops, other_day) == []
     # 한 순번에 맞는 역이 둘이면 어느 역의 시간표인지 정할 수 없다. 운영기관이 다르면 같은 역이 아니다.
     trains = _trains((9, "가나"))
-    assert _verified(stops, trains, [("가", "S1", "07", "가"), ("나", "S1", "나", "나")]) == []
+    assert _verified(stops, trains, [("가", "S1", "07", "다른역"), ("나", "S1", "나", "나")]) == []
     twins = [_stop(1, "가", "07"), _stop(2, "나")]
     assert _verified(twins, trains, [("가", "S1", "7", "가"), ("나", "S1", "나", "나")]) == ["가"]
     assert _verified(twins, trains, [("가", "S1", "7", "가"), ("짝", "S1", "007", "가"), ("나", "S1", "나", "나")]) == []
@@ -172,3 +172,66 @@ def test_reviewed_list_counts_only_while_unchanged(monkeypatch):
     for changed in ([*stops, _stop(4, "라")], stops[:2], [stops[0], _stop(2, "새역"), stops[2]],
                     [stops[0], {**stops[1], "station_code": "9"}, stops[2]], [stops[0], stops[2] | {"sequence": 2}, stops[1] | {"sequence": 3}]):
         assert _verified(changed, TrainStops()) == []
+
+
+def _links(stops, trains, stations=None):
+    """갈림 구간의 정차역 → 다음 순번의 이웃 후보. `?`는 근거가 없는 역이다."""
+    stations = stations or [(stop["station_name"], stop["operator_code"], stop["station_code"], stop["station_name"])
+                            for stop in stops]
+    names = {stop["station_code"]: stop["station_name"] for stop in stops}
+    return {stop["station_name"]: [names[link["station_code"]] + ("" if link["verified"] else "?") for link in stop["next_links"]]
+            for stop in verify_neighbors(ROUTE, stops, stations, trains) if "next_links" in stop}
+
+
+def test_branches_list_real_neighbors_on_the_next_sequence():
+    # 5호선 강동: 본선(길동)과 지선(둔촌동)이 같은 순번에 섞여 있다.
+    fork = [_stop(1, "천호"), _stop(2, "강동"), _stop(3, "길동"), _stop(3, "둔촌동"), _stop(4, "굽은다리"), _stop(4, "올림픽공원"),
+            _stop(5, "명일")]
+    trains = _trains((20, ["천호", "강동", "길동", "굽은다리", "명일"]), (20, ["천호", "강동", "둔촌동", "올림픽공원"]))
+    assert _links(fork, trains) == {"강동": ["길동", "둔촌동"], "길동": ["굽은다리"], "둔촌동": ["올림픽공원"],
+                                    "굽은다리": ["명일"], "올림픽공원": []}
+    assert _verified(fork, trains) == ["천호"]
+    # 다시 확인하면 지난 결과를 지우고 새로 적는다.
+    stations = [(stop["station_name"], "S1", stop["station_code"], stop["station_name"]) for stop in fork]
+    old = [{**stop, "next_links": ["지난 값"]} for stop in fork]
+    assert verify_neighbors(ROUTE, old, stations, trains) == verify_neighbors(ROUTE, fork, stations, trains)
+
+
+def test_branch_station_without_a_timetable_stays_a_candidate():
+    # 2호선 성수: 지선(용답·신답)은 시간표가 없어 이웃인지 알 수 없다. 본선은 나란한 갈래라 그대로 확인한다.
+    stops = [_stop(1, "건대입구"), _stop(2, "성수"), _stop(3, "뚝섬"), _stop(3, "용답"), _stop(4, "한양대"), _stop(4, "신답"), _stop(5, "왕십리")]
+    trains = _trains((20, ["건대입구", "성수", "뚝섬", "한양대", "왕십리"]))
+    assert _links(stops, trains) == {"성수": ["뚝섬", "용답?"], "뚝섬": ["한양대", "신답?"], "용답": ["한양대?", "신답?"],
+                                     "한양대": ["왕십리"], "신답": ["왕십리?"]}
+    # 시간표 없는 역이 순번에 홀로 있으면 본선의 두 역 사이에 낄 수 있어 그 앞뒤는 갈림 구간에서도 확인하지 않는다.
+    alone = [_stop(1, "가"), _stop(2, "나"), _stop(2, "다"), _stop(3, "라"), _stop(4, "마")]
+    run = _trains((20, ["가", "나", "라"]), (20, ["가", "다", "라"]))
+    assert _links(alone, run) == {"가": ["나", "다"], "나": ["라?"], "다": ["라?"]}
+    # 어디 있는지 모르는 역이 있으면 노선 전체를 확인하지 않는다.
+    everywhere = [(stop["station_name"], "S1", stop["station_code"], stop["station_name"]) for stop in stops]
+    assert _links(stops, trains, [*everywhere, ("없는역", "S1", "없는역", "없는역")])["성수"] == ["뚝섬?", "용답?"]
+
+
+def test_branch_never_links_denied_or_reviewed_only_pairs(monkeypatch):
+    stops = [_stop(1, "가"), _stop(2, "나"), _stop(2, "다"), _stop(3, "가", "gb")]
+    trains = _trains((20, ["가", "나"]), (20, ["가", "다"]))
+    monkeypatch.setattr(neighbors, "NOT_ADJACENT", frozenset({(*ROUTE, frozenset({("S1", "가"), ("S1", "나")}))}))
+    assert _links(stops, trains)["가"] == ["다"]
+    # 확인한 목록의 지문은 순번이 한 역씩 이어지는 구간만 보증한다.
+    monkeypatch.setitem(neighbors.REVIEWED_ROUTES, ROUTE, route_fingerprint(stops))
+    assert _links(stops, trains)["가"] == ["다?"]
+
+
+def test_codes_that_differ_match_by_name_only_when_unique():
+    stops = [_stop(1, "신사", "D004", "DX"), _stop(2, "논현", "D005", "DX"), _stop(3, "강남", "D007", "DX")]
+    match = neighbors.match_stations
+    assert match(stops, [("DX", "D04", "신사"), ("DX", "4305", "논현"), ("DX", "D007", "다른 이름")]) == [{0}, {1}, {2}]
+    # 운영기관이 다르거나, 어느 쪽이든 같은 이름이 둘이거나, 코드로 이미 이어진 역이면 잇지 않는다.
+    assert match(stops[:1], [("KR", "D04", "신사")]) == [set()]
+    assert match(stops[:1], [("DX", "D04", "신사"), ("DX", "D05", "신사")]) == [set()]
+    assert match([*stops[:1], _stop(9, "신사", "D099", "DX")], [("DX", "D04", "신사")]) == [set(), set()]
+    assert match([_stop(1, "신사", "D004", "DX"), _stop(9, "신사", "D04", "DX")], [("DX", "D04", "신사")]) == [set(), {0}]
+    # 같은 역이 두 순번에 실린 것은 한 역이다. 이름이 비면 비교하지 않는다.
+    assert match([stops[0], {**stops[0], "sequence": 9}], [("DX", "D04", "신사")]) == [{0}, {0}]
+    assert match([{**stops[0], "station_name": None}], [("DX", "D04", None)]) == [set()]
+    assert match([], []) == []
