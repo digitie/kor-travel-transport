@@ -889,7 +889,7 @@ def check_ev_compose() -> None:
     expected = {
         "ev-api-gateway": {"TRANSPORT_EV_API_PORT": "12309"},
         "ev-web": {"TRANSPORT_UI_MODE": "ev", "TRANSPORT_UI_PUBLIC_ORIGIN": "https://ev.digitie.mywire.org",
-                   "TRANSPORT_EV_WEB_PORT": "12310", "PORT": "12310", "BACKEND_INTERNAL_URL": "http://127.0.0.1:12309"},
+                   "TRANSPORT_EV_WEB_PORT": "12310", "BACKEND_INTERNAL_URL": "http://127.0.0.1:12309"},
     }
     for name, values in expected.items():
         service = services[name]

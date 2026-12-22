@@ -216,7 +216,7 @@ build-only 산출물이 될 수 있다. 운영 factory는 별도로 actual merge
 ## 웹 production runner 경로별 권한과 수용 조건(ADR-017 세부)
 
 결정은 [ADR-017](../adr/017-web-production-runner-non-root.md)에 있다. 아래는 2026-11-28 ADR에서 옮긴 이미지 세부다.
-두 웹 이미지는 Next standalone이 고른 실행 파일만 담고 `node server.js`로 뜬다. 포트는 Compose의 `PORT`로 정한다. 호스트 chmod·root ENV·volume·공유 DB·다른 역할은 바꾸지 않는다.
+두 웹 이미지는 Next standalone이 고른 실행 파일만 담고 `node server.js`로 뜬다. Compose의 시작 명령은 이미지에 `server.js`가 있는지 보고 새 이미지와 옛 이미지를 모두 띄운다. 호스트 chmod·root ENV·volume·공유 DB·다른 역할은 바꾸지 않는다.
 
 | 경로 | 내용과 권한 |
 |---|---|

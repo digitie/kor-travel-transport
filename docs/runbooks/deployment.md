@@ -137,6 +137,19 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 `TRANSPORT_ADMIN_WRITE_TOKEN` 32자 이상인지 본다). 공개 parking-radar 웹(:12303)·두 공개 gateway는 표지를 덮어쓰도록
 같은 릴리스에 들어 있다. 확인 절차는 [성능 기준](../architecture/performance.md) "25초 시한과 앞단 30초 여유".
 
+### 실행 파일만 담은 웹 이미지 — Compose 먼저, 이미지 나중(2026-12-22, PR #467)
+
+새 웹 이미지에는 `next`가 없고 `npm run start`도 돌지 않는다. **옛 Compose에 새 이미지를 붙이면 컨테이너가 재시작을 되풀이한다.** 새 Compose의
+시작 명령은 이미지에 `server.js`가 있으면 `node server.js`로, 없으면 전과 같은 명령으로 띄운다.
+
+관리 웹, 유가 웹, 충전소 웹은 한 이미지를 함께 쓴다. 이미지를 바꾸기 전에 세 곳의 Compose를 모두 새것으로 바꾼다. 유가와 충전소는 배포 폴더에
+따로 둔 사본(`docker-compose.fuel.yml`, `docker-compose.ev.yml`)을 쓰므로 관리 웹만 배포해서는 바뀌지 않는다.
+
+1. 새 Compose를 지금 이미지로 적용한다. 웹마다 `docker inspect -f '{{.State.Health.Status}} {{json .Config.Cmd}}' <컨테이너>`가 `healthy`와
+   `["sh","-ec",…]`인지 본다.
+2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
+3. 되돌릴 때는 이미지를 먼저 옛것으로 바꾸고 Compose를 되돌린다.
+
 ### H1 curl healthcheck — 이미지와 compose를 같은 배포에서(2026-12-12, PR #372)
 
 compose의 새 healthcheck은 `curl` exec이다. **curl이 없는 옛 이미지에 새 compose가 붙으면 건강한 서비스가 unhealthy가 된다.**

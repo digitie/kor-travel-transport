@@ -395,8 +395,14 @@ services:
     network_mode: host
     networks: !reset []
     ports: !reset []
+    # 실행 파일만 담은 이미지는 `server.js`로, 그 전 이미지는 전과 같은 명령으로 띄운다. 이미지와 Compose를 따로 바꾸고 되돌릴 수 있다.
+    command:
+      - sh
+      - -ec
+      - >-
+        if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${PUBLIC_WEB_PORT:-12303}; exec node server.js; fi;
+        exec ./node_modules/.bin/next start --hostname 0.0.0.0 --port ${PUBLIC_WEB_PORT:-12303}
     environment:
-      PORT: "${PUBLIC_WEB_PORT:-12303}"
       BACKEND_INTERNAL_URL: "http://127.0.0.1:${PUBLIC_API_PORT:-12302}"
     # Node 인터프리터를 점검마다 띄우지 않는다(H1). runner 이미지에 넣은 curl을 backend와 같은 argv로 부른다 —
     # 옛 `node -e` probe와 같은 판정(strict 2xx·redirect 비추종·1MiB 상한·전체 4초).
