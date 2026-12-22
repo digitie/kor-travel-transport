@@ -563,6 +563,7 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
 배포 뒤 확인:
 
 - 1월 6일 `parking-live`, 9일 `ferry`, 10일 `specs` 실행의 `complete`·`done`·`total`. 여객선과 제원은 첫날 `complete=false`가 정상이고 다음 날 끝난다.
+  예상 완료일은 주차 1월 6일, 여객선 1월 10일, 제원 1월 11일이다(선박 약 145척, 하루 100회 기준).
 - 기동 직후 `parking_history_rebuild` 종료 로그의 `full_load_ms`. 응답을 막지 않으려고 쉬면서 읽으므로 이전(약 80초)보다 길다.
 
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)

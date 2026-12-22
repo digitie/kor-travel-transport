@@ -94,6 +94,12 @@ Node bootstrap을 포함한 전체 상한은 기존 Docker5초가 담당한다.
 병합 판단은 CI와 같은 PostgreSQL 18 결과로 한다. DB를 쓰는 시험은 `TEST_DATABASE_URL`이 없으면 이유를 알리고 실패한다. 시험은 시작할 때 모든 표를
 비우므로 버릴 수 있는 전용 DB만 쓴다. 운영 DB 주소를 `TEST_DATABASE_URL`에 넣지 않는다. 같은 DB로 두 실행을 동시에 돌리지 않는다.
 
+유가 위젯 시험은 빌드 파일 `backend/app/fuel_widget/index.html`도 필요하다. 없으면 이유를 알리고 실패한다. 저장소 루트에서 먼저 만든다(Git에는 넣지 않는다).
+
+```bash
+docker build --target fuel-mcp-ui-export --output backend/app/fuel_widget -f backend/Dockerfile .
+```
+
 ```bash
 docker run -d --name transport-test-pg -p 127.0.0.1:55432:5432 \
   -e POSTGRES_DB=kor_travel_transport_test -e POSTGRES_USER=kor_travel_transport \
