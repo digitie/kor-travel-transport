@@ -482,6 +482,8 @@ class LiveTransportProvider:
         self.opinet = (
             OpinetBrowserCollector(
                 query_level=settings.opinet_query_level,
+                min_sido_count=settings.opinet_min_sido_count,
+                min_sigungu_count=settings.opinet_min_sigungu_count,
                 browser_channel=settings.opinet_browser_channel or None,
                 timeout_ms=settings.opinet_browser_timeout_ms,
                 checkpoint_path=settings.opinet_checkpoint_path or None,
