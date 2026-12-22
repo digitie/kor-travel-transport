@@ -98,7 +98,11 @@ def test_admin_deploy_uses_existing_project_without_removing_other_roles():
     script = (SCRIPTS / "deploy-transport-admin-prod.sh").read_text()
     assert "--project-name kor-travel-transport " in script
     assert "--project-name kor-travel-transport-admin" not in script
-    commands = [line for line in script.splitlines() if line.startswith("TRANSPORT_ADMIN_RELEASE_SHA=")]
+    prepared, *commands = [
+        line for line in script.splitlines() if line.startswith("TRANSPORT_ADMIN_RELEASE_SHA=")
+    ]
+    # 비밀번호 저장소 관문이 새 이미지를 봐야 하므로 관리 웹을 먼저 빌드한다. 컨테이너를 바꾸는 명령은 하나다.
+    assert prepared.endswith(" build transport-admin-web")
     assert len(commands) == 1
     assert commands[0].endswith("transport-api-gateway transport-admin-web")
     assert "--remove-orphans" not in commands[0]
