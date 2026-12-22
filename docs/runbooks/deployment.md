@@ -1667,6 +1667,37 @@ curl http://localhost:8000/v1/admin/collector-status
 - `data_go_kr_service_key_configured=true`인지
 - `upstream_rate_limited=false`인지
 
+### 유가 수집이 `OPINET_REGIONS_INCOMPLETE`로 실패할 때
+
+오피넷 화면이 시도·시군구 목록의 일부만 보인 회차다. 가격은 요청하지 않았고 직전 전국 자료를 그대로 둔다.
+
+- 다시 시도는 5분쯤 뒤 한 번이고, 그 뒤는 다음 정기 수집(8시간)이다. 한 번에 읽는 것은 검색 화면과 지역 목록뿐이다.
+- 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 19.2시간이 지나면
+  `KorTravelTransportFuelDataStale`(위험)이 울린다. **24시간이 지나면 유가 export가 503이 된다.** 일부 지역만 새것인
+  자료를 최신으로 내보내던 때와 다른 점이다.
+- 두 번 넘게 이어지면 오피넷 지역별 화면을 브라우저로 열어 시도 수를 센다.
+  - 화면에 16곳이 다 보이면 일시 현상이다. 관리자 "재시도"를 쓴다.
+  - 행정구역 개편으로 실제 수가 줄었으면 `OPINET_MIN_SIDO_COUNT`나 `OPINET_MIN_SIGUNGU_COUNT`를 실제 수에 맞춰 낮추고
+    dagster code-server를 다시 만든다. 오류 문구의 `found=`가 화면이 준 수다. 이미지는 다시 만들지 않는다.
+
+### 일부 시도만 모은 날의 유가 통계 복구
+
+2026-11-10·11-18·12-05·12-16의 일별 통계는 시도 9곳만으로 만들어졌다. `scripts/repair-fuel-partial-days.sql`이 한 번만
+바로잡는다. **운영 적용은 소유자 승인 뒤에만 한다.** 미리 보기도 잠금을 잡고 되돌리므로 승인 뒤에 돌린다.
+
+```bash
+P="docker exec -i kor-travel-shared-postgres psql -p 11000 -U shared_admin -d kor_travel_transport -X -v ON_ERROR_STOP=1"
+W="source='opinet_browser' AND day IN ('2026-11-10','2026-11-18','2026-12-05','2026-12-16')"
+# 1. 백업(표마다 2,732행)
+for t in daily history; do $P -Atc "COPY (SELECT * FROM fuel_statistics_$t WHERE $W) TO STDOUT" </dev/null > $t.copy; done; wc -l *.copy
+# 2. 미리 보기 → 3. 적용
+$P < repair-fuel-partial-days.sql
+$P -v apply=1 < repair-fuel-partial-days.sql
+# 되돌리기
+{ echo 'BEGIN;'; for t in daily history; do echo "DELETE FROM fuel_statistics_$t WHERE $W;"
+  echo "COPY fuel_statistics_$t FROM STDIN;"; cat $t.copy; echo '\.'; done; echo 'COMMIT;'; } | $P
+```
+
 ## 현재 데이터 즉시 갱신
 
 ```bash

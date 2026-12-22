@@ -151,7 +151,10 @@ REST_AREA_FUEL_RETRY_POLICY = RetryPolicy(max_retries=2, delay=60, backoff=Backo
 MIN_RETRY_BUDGET_SECONDS = 2 * 60 * 60
 #: 자동 재시도 대상 오류 코드(`_collection_failure_metadata`). 결과 metadata의 `retryable`(사람이 나중에 다시 해도
 #: 되는가)과 다르다 — 쿼터(`PROVIDER_RATE_LIMIT`)·전체 시간 초과(`COLLECTION_TIMEOUT`)는 자동으로 반복하지 않는다.
-AUTO_RETRY_ERROR_CODES = frozenset({"OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "DATABASE_RETRYABLE"})
+#: 지역 목록 부족(`OPINET_REGIONS_INCOMPLETE`)은 가격을 요청하기 전에 끝나므로 재시도 한 번은 지역 목록만 다시 읽는다.
+AUTO_RETRY_ERROR_CODES = frozenset({
+    "OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "OPINET_REGIONS_INCOMPLETE", "DATABASE_RETRYABLE",
+})
 
 
 def _record_collection_outcome(context, outcome: str) -> None:
@@ -779,6 +782,9 @@ def _collection_failure_metadata(result: dict[str, Any], scope: str) -> dict[str
         code, stage, hint = "TRAFFIC_FLOW_INVALID_RECORDS", "provider_parse", "CHECK_RESPONSE_CONTRACT"
     elif "traffic flow count must match" in messages or "incomplete total_count" in messages:
         code, stage, hint = "TRAFFIC_FLOW_COUNT", "provider_parse", "CHECK_RESPONSE_CONTRACT"
+    elif "Opinet browser region list is incomplete" in messages:
+        # 화면이 시도·시군구 일부만 보였다(2026-10-25~12-20 9회, 16곳 중 9곳). 가격을 요청하지 않았고 직전 전국 자료를 유지한다.
+        code, stage, hint, retryable = "OPINET_REGIONS_INCOMPLETE", "provider_fetch", "RETRY_AFTER_BACKOFF", True
     elif "Opinet browser action failed" in messages and "TimeoutError" in messages:
         code, stage, hint, retryable = "OPINET_BROWSER_TIMEOUT", "provider_fetch", "RETRY_AFTER_BACKOFF", True
     elif "Opinet browser resource policy failed" in messages:

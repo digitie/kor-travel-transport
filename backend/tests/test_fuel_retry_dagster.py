@@ -101,6 +101,7 @@ def test_claim_lock_timeout_is_retried_once_in_the_same_run(monkeypatch) -> None
 
 @pytest.mark.parametrize("message", [
     "Opinet browser resource policy failed command=Fetch.failRequest cause=Error reason=unclassified",
+    "Opinet browser region list is incomplete: level=sido found=9 expected>=16",
     "Opinet browser action failed: phase=reload:lpg:region=충청북도/증평군; cause=TimeoutError; events=none",
     "(sqlalchemy.dialects.postgresql.asyncpg.Error) canceling statement due to lock timeout",
 ])
