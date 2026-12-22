@@ -55,6 +55,15 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   고친 뒤 운영 자료로 짝을 다시 재서 전후를 비교한다. 규칙은 [휴게소 연결 규칙](architecture/rest-area-links.md#알려진-한계).
 - [ ] **REST-LINK-PREFIX-PAIR-20261222 / P2 / Transport** — 앞부분만 같은 이름의 자동 짝(예: 밀양주유소와 밀양영남루(함양), 서울주유소와 서울만남(부산), 모두 0.85)이
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
+- [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
+  경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
+- [ ] **OPINET-PARTIAL-SIDO-20261223 / P1 / python-opinet-api·Transport** — 전국 유가 수집이 시도 16곳 중 앞의 9곳(서울~경기)만 받고도 성공으로 끝난다.
+  2026-10-25~12-20 성공 138회 중 9회가 그랬고(지역 154개, 약 5,800곳) 빠진 곳은 늘 목록 뒤쪽 7곳(강원·충북·충남·전북·경북·경남·제주)이다.
+  `_discover_regions`가 시도 목록에 항목이 하나만 생겨도 바로 읽어, 화면이 다 오기 전의 앞부분만 받은 것으로 보인다(로그가 남지 않아 확정은 못 했다).
+  고칠 것: 라이브러리는 화면을 다 읽은 뒤 목록을 읽고, Transport는 지역 수가 최근보다 크게 줄면 게시하지 않는다.
+- [ ] **OPINET-DIP-20261104 / P3 / Transport** — 2026-11-04 09:35 KST 수집은 269개 지역을 모두 돌았지만 약 60곳 적었다. 직전 회차의 68곳이 전국에 흩어져 빠졌고
+  57곳은 다음 회차에 돌아왔다. 돌아온 57곳 중 55곳은 그 회차에 가격이 없었다. 특정 지역이나 탭의 누락은 아니어서 원천이 가격 없는 곳을 잠시 뺀 것으로 보인다(확정 아님).
+  다시 생기면 회차 사이에 빠진 주유소의 가격 유무를 본다.
 - [ ] **MAP-CALL-BASELINE / P1 / Transport** — odroid 운영 기준선([보고서](reports/2026-11-24-map-call-performance-reliability.md) §4.4):
   T1·T3 첫·warm 지연, places `proxy_margin_ms`, 통계 재대조·장기 복구 시간, 이력 재구성 `peak_rss_kib`(512MiB 한도 판단, §9 #4).
   함께: Map 상태 job의 export 503 code 분류 1~2주기(#277, MAP-CALL-DEPLOY-HOLD 해제 조건).
