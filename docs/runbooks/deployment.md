@@ -559,13 +559,16 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
 ## 0074 배포 — 교통 자료 이어받기
 
 `0074_mobility_resume`은 새 표 두 개만 만든다. 교체 순서는 0073 절의 1~5와 같고 새 schedule은 없다. `mobility_*` 세 schedule의 실행일만 늘어난다.
+그래서 0073과 달리 `restore`의 종료 코드는 0이 정상이다. 2가 나오면 멈추고 출력을 확인한다.
 2027-01-06 02:10 KST 전에 배포해야 첫 정기 수집부터 적용된다.
 
 **되돌리기**: 옛 backend는 0074 schema에서 기동을 거부한다(`init_database`의 head 검사). 그래서 schedule을 멈춘 뒤 **새 이미지로**
 `alembic downgrade 0073_rail_routes`를 먼저 돌리고 옛 release를 적용한다. 이어받기 저장본과 호출 수 기록만 지워진다. 0073 절의 명령
 (`alembic downgrade 0072_mobility`)을 쓰면 노선 자료 표까지 지워지므로 쓰지 않는다.
 
-**KOMSA 호출 한도를 올릴 때**: 운영계정 증량 승인을 받으면 env 파일의 `KOMSA_DAILY_CALL_LIMIT`을 고치고 backend와 code-server를 **compose로 재생성**한다.
+**KOMSA 호출 한도를 올릴 때**: 운영계정 증량 승인을 받으면 env 파일 **두 곳**의 `KOMSA_DAILY_CALL_LIMIT`을 같은 값으로 고치고 backend와 code-server를
+**compose로 재생성**한다. `service-release recreate`는 `.env.prod`를, 서버를 다시 올릴 때는 `/opt/kor-travel-odroid/transport.env`를 읽는다. 한 곳만
+고치면 다음 재생성이나 재기동 때 옛 한도로 돌아간다.
 Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물려주므로, env 파일만 고치고 새 release를 적용해서는 바뀌지 않는다.
 
 배포 뒤 확인:
