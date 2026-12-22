@@ -420,10 +420,11 @@ def test_dagster_definitions_enable_every_schedule_and_serialize_overlapping_gro
         "place_location_collection_job_schedule",
         "kakao_place_location_collection_job_schedule",
         "kric_timetable_collection_job_schedule",
-        "kric_route_collection_job_schedule",
         "general_rail_timetable_collection_job_schedule",
     }
     assert {definitions.get_schedule_def(name).default_status.name for name in schedule_names} == {"RUNNING"}
+    # 새 일정은 Manager의 교체 검사를 지나야 해서 기본값이 STOPPED다. 배포 뒤 운영자가 시작한다.
+    assert definitions.get_schedule_def("kric_route_collection_job_schedule").default_status.name == "STOPPED"
 
     dagster_yaml = (Path(__file__).parents[1] / "dagster_home" / "dagster.yaml").read_text(encoding="utf-8")
     assert "value: parking\n        limit: 1" in dagster_yaml

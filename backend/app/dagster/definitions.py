@@ -2215,8 +2215,8 @@ transport_schedule = schedule_factory(
 )
 
 
-# Manager 교체 전후의 정지 검사를 통과한 뒤 운영자가 새 일정만 개별 시작한다.
-_mobility_schedule = schedule_factory(
+# Manager 교체 전후의 정지 검사를 통과한 뒤 운영자가 새 일정만 개별 시작한다. 교체와 검사 사이에 멈출 틈이 없어 기본값이 STOPPED다.
+_added_schedule = schedule_factory(
     "transport", "kor-travel-transport", default_status=DefaultScheduleStatus.STOPPED,
 )
 
@@ -2353,7 +2353,7 @@ definitions = Definitions(
         rest_area_menu_recommendations_job,
     ],
     schedules=[
-        *(_mobility_schedule(job=job, cron_schedule=MOBILITY_CRONS[dataset])
+        *(_added_schedule(job=job, cron_schedule=MOBILITY_CRONS[dataset])
           for dataset, job in MOBILITY_JOBS.items()),
         transport_schedule(job=public_parking_reference_job, cron_schedule="45 4 4 * *"),
         transport_schedule(
@@ -2388,7 +2388,7 @@ definitions = Definitions(
         transport_schedule(job=kric_timetable_collection_job, cron_schedule="0 * * * *"),
         # 일주일이 지난 노선만 부른다. 매시 정각 시간표 수집과 같은 잠금이라, 시간표 수집이 거의 비는 밤 시각과 다음 날 아침 두 번
         # 시도한다. 한쪽이 잠금 때문에 건너뛰어도 다른 쪽이 이어서 부르고, 둘 다 돌면 뒤쪽은 부를 노선이 없다.
-        transport_schedule(job=kric_route_collection_job, cron_schedule="50 5,21 * * *"),
+        _added_schedule(job=kric_route_collection_job, cron_schedule="50 5,21 * * *"),
         transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
         # 휴게소 기준정보는 저변동(약 200행·1회 호출)이라 하루 한 번, 유가는 4시간마다 갱신한다(ADR-013).
         transport_schedule(job=rest_area_reference_collection_job, cron_schedule="40 3 * * *"),

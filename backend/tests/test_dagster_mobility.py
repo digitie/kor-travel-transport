@@ -29,9 +29,10 @@ def test_mobility_inventory_and_calendar():
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
     }
+    # Manager는 이 이름들이 STOPPED로 생긴 교체만 받는다. 다른 이름을 더하려면 Manager 허용 목록이 먼저다.
     assert {s.name for s in defs.schedules if s.default_status.name == "STOPPED"} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
-    }
+    } | {"kric_route_collection_job_schedule"}
     for dataset, job in dag.MOBILITY_JOBS.items():
         assert job.name == f"mobility_{dataset.replace('-', '_')}_collection_job"
         assert job.tags["kortraveltransport/run_group"] == "reference"
