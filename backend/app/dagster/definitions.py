@@ -2292,7 +2292,7 @@ def _fuel_tick_should_run(context) -> bool:
         state = asyncio.run(_fuel_retry_state())
     except Exception as exc:  # 접속 문자열이 tick 오류에 실리지 않게 종류만 남긴다.
         raise RuntimeError(f"유가 재시도 조건을 확인하지 못했습니다: {type(exc).__name__}") from None
-    return fuel_retry_due(state, regular_tick=regular, now=now)
+    return fuel_retry_due(state, now=now)
 
 
 def _fuel_tick_tags(context) -> dict[str, str]:

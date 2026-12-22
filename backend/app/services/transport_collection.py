@@ -2662,19 +2662,19 @@ def _fuel_last_attempt_failed(state: TransportCollectionState | None) -> bool:
     return state.last_success_at is None or serialize_utc(state.last_success_at) < serialize_utc(state.last_started_at)
 
 
-def fuel_retry_due(state: TransportCollectionState | None, *, regular_tick: datetime, now: datetime) -> bool:
-    """정기 시각(`regular_tick`) 뒤의 재시도 시각에 유가 run을 띄울 것인가. 정상으로 끝난 회차 뒤에는 늘 False다.
+def fuel_retry_due(state: TransportCollectionState | None, *, now: datetime) -> bool:
+    """정기 시각 뒤의 재시도 시각에 유가 run을 띄울 것인가. 정상으로 끝난 회차 뒤에는 늘 False다.
 
     1. 마지막 시도가 지역 목록 부족으로 실패했다 — 가격을 요청하지 않았으므로 다시 시도한다.
-    2. 이 회차의 시도가 아직 시작되지 않았고 예정 시각이 지났다 — Dagster는 밀린 tick 가운데 마지막 하나만 평가하므로, 정기
-       시각에 멈춰 있었으면 그 회차를 여기서 시작한다. 이 조건이 없으면 재시도 시각이 정기 회차를 삼킨다.
+    2. 예정 시각이 지났다 — 이 회차를 시작했으면 예정은 다음 정기 시각 15분 전이므로, 이 회차를 아직 시작하지 않았다는 뜻이다.
+       Dagster는 밀린 tick 가운데 마지막 하나만 평가하므로, 정기 시각에 멈춰 있었으면 그 회차를 여기서 시작한다. 이 조건이 없으면
+       재시도 시각이 정기 회차를 삼킨다.
     """
     if state is None or state.last_started_at is None:
         return True
     if _fuel_last_attempt_failed(state) and OPINET_REGIONS_INCOMPLETE_MARKER in (state.last_error or ""):
         return True
-    return serialize_utc(state.last_started_at) < regular_tick and (
-        state.next_due_at is None or serialize_utc(state.next_due_at) <= now)
+    return state.next_due_at is None or serialize_utc(state.next_due_at) <= now
 
 
 def _claim_without_outcome(state: TransportCollectionState | None) -> bool:
