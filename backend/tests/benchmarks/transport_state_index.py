@@ -11,7 +11,7 @@ import time
 import tracemalloc
 from datetime import timedelta
 
-from sqlalchemy import event, insert, text
+from sqlalchemy import event, insert, text, update
 
 from app import service_exports as se
 from app import transport_state as state
@@ -166,6 +166,39 @@ async def measure(factory, engine):
 
     waits = await asyncio.gather(*(one() for _ in range(5)))
     print(f"동시 5건 주유소 첫 조회: 전체={(time.perf_counter() - started) * 1000:.0f}ms 각각={[round(w * 1000) for w in waits]}")
+
+    async def status(cache):
+        begun = time.perf_counter()
+        async with factory() as session:
+            await se._begin_snapshot(session)
+            result = await (await cache.current(session)).status()
+        assert all(item["loaded"] for item in result["datasets"])
+        return (time.perf_counter() - begun) * 1000
+
+    cache = state.Cache()
+    print(f"상태 6종, 색인 없음: {await status(cache):.0f}ms")
+    cache = state.Cache()
+    held, most = set(), 0
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def checkout(_connection, record, _proxy):
+        nonlocal most
+        held.add(record)
+        most = max(most, len(held))
+
+    event.listen(engine.sync_engine, "checkin", lambda _connection, record: held.discard(record))
+    begun = time.perf_counter()
+    warmer = asyncio.create_task(cache.keep_warm(factory))
+    while len(cache.entries) < 4:
+        await asyncio.sleep(0.01)
+    print(f"미리 준비 4종: {(time.perf_counter() - begun) * 1000:.0f}ms 동시 연결 최대={most}")
+    print(f"상태 6종, 미리 준비 뒤: {await status(cache):.0f}ms")
+    async with factory() as session:
+        await session.execute(update(FuelStation).where(FuelStation.id == 1).values(name="바뀐 이름"))
+        await session.commit()
+    print(f"상태 6종, 새 입력 직후: {await status(cache):.0f}ms")
+    warmer.cancel()
+    await asyncio.gather(warmer, return_exceptions=True)
     cache = state.Cache()
     tracemalloc.start()
     await read(cache, state.REST)

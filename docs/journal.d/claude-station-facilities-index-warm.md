@@ -5,6 +5,7 @@
 - **변경**: API가 시작 직후, 새 수집 뒤, 만료 60초 전에 색인을 미리 준비한다. 유효한 색인은 잠금 없이 읽고, 옛 스냅샷의 빌드가 새 세대를
   덮지 않는다. 준비 중에는 유효 시간이 남은 직전 세대를 그 세대의 수집 시각과 함께 주며, 실패하거나 300초가 지나면 주지 않는다.
   규칙은 [교통 상태 색인](architecture/transport-valkey.md#색인-미리-준비)에 있다.
+- 합성 자료(운영 행 수, 개발 PC)에서 상태 6종 조회는 420ms에서 25ms로 줄었다. 준비 연결 1개, 교체 중 최대 메모리 36MB다.
 - **역 상세**: KRIC 노선별 역 순서를 주 1회 받아 저장하고(`0073_rail_routes`, `kric_route_collection_job`)
   `/v1/service/exports/rail-stations/{identity_key}/detail`로 앞뒤 역·노선 전체 순서·역 파일 시설을 낸다. 지선처럼 원천 순번으로 하나를 정할 수
   없으면 이웃을 비우고 이유를 준다. [계약](service-rail-station-detail.md#역-상세).
