@@ -165,7 +165,7 @@ Escape 및 실제 목록 opener focus 복귀를 검사한다. 제품 CSS나 공�
 - B2/B3: 승인된 격리 환경의 amd64/arm64 실제 정상 build, source/lock/C11 bytes,
   native worker·ABI·entrypoint 및 필요한 실제 실행 경로 검사. ignore-scripts 자체는 ABI PASS가 아니다.
 - B4: 공개·관리자 production runner를 분리하고 USER node와 이미지 내부 cache 소유권을 구현했다.
-  전체 node_modules/기존 start 계약을 보존한다. 실제 새 이미지의 uid/config/cache·정상 start·
+  2026-12-22부터 전체 node_modules 대신 Next standalone이 고른 실행 파일만 담고 `node server.js`로 뜬다(ADR-017 개정). 실제 새 이미지의 uid/config/cache·정상 start·
   로그인fixture·worker·routes·SSR/readiness는 미실행이며 적용 전 필수다.
   backend/CS/gateway UID는 역할별 예외로 유지한다.
   [ADR-017](../adr/017-web-production-runner-non-root.md)과 아래
@@ -189,8 +189,8 @@ docker run --rm --network none --entrypoint node <관리자immutable-imageID> /a
 ```
 
 host bind, 임의 --user, 키 값은 주지 않는다. 실행 사용자, 주소와 포트, 배포 revision, 컴파일된 route, 공개 웹의 전체 이력 API,
-관리 웹의 지도 worker를 본다. 개발 도구가 섞였는지, 다른 CPU의 파일이 있는지, 비밀번호 모듈을 불러올 수 있는지는
-공용 `@kor-travel/ui/check-web-image.cjs`가 본다. 서버 시작, HTTP, 로그인, 브라우저 확인을 대신하지 않는다.
+관리 웹의 지도 worker와 비밀번호 모듈, 정적 파일을 본다. 개발 도구가 섞였는지와 다른 CPU의 파일이 있는지는 공용
+`@kor-travel/ui/check-web-image.cjs`가 본다. 이 검사는 ui 1.9.0부터 있으므로 그 버전으로 올리기 전에는 돌지 않는다. 서버 시작, HTTP, 로그인, 브라우저 확인을 대신하지 않는다.
 probe 단위 fixture는 make frontend-check/CI에서 실제 temp 파일과 negative permission control로 검사한다.
 
 

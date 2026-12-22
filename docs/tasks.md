@@ -82,6 +82,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
   남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
+- [ ] **WEB-IMAGE-OLD-COMMAND-20261223 / P3** — 네 웹(공개, 관리, 유가, 충전소)이 모두 실행 파일만 담은 새 이미지로 돌고 옛 이미지로 되돌릴 일이
+  없어지면 네 Compose 시작 명령의 옛 갈래(`server.js`가 없을 때)와 그 시험을 지운다. [절차](runbooks/deployment.md).
+- [ ] **WEB-IMAGE-CI-SMOKE-20261223 / P2** — CI가 웹 이미지 두 개를 만들어 띄우고 `verify-web-runtime.cjs`, 공용 `check-web-image.cjs`(ui 1.9.0부터),
+  첫 화면 응답을 확인하게 한다. 지금은 만든 사람이 손으로 확인한다.
 - [ ] **PUBLIC-PARKING-MONTHLY-CHECK-20270104 / P2** — 전국주차장 월 1회 수집(매월 4일 04:45 KST)이 2027-01-04 KST 안에
   `transport_collection_states.source='datagokr_parking_lots'`의 `last_success_at`을 옮기는지. 2026-12-11 점검에서 장애 아님 확인
   ([journal](journal.md) 2026-12-11 전국주차장 점검).

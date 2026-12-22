@@ -19,6 +19,12 @@ function fixture(t) {
     ".next/server/pages/api/full-history.js": "",
     "public/maplibre/maplibre-gl-worker.mjs": "",
     "public/maplibre/maplibre-gl-shared.mjs": "",
+    ".next/static/chunks/main.js": "",
+    ".next/static/chunks/main.css": "",
+    "node_modules/@kor-travel/ui/package.json": JSON.stringify({
+      type: "module", exports: { "./admin-password": { import: "./dist/a.js" }, "./admin-password-rotation": { import: "./dist/b.js" } } }),
+    "node_modules/@kor-travel/ui/dist/a.js": "export const verifyAdminPassword = () => {};",
+    "node_modules/@kor-travel/ui/dist/b.js": "export const createPasswordRotation = () => {};",
   };
   for (const [name, content] of Object.entries(entries)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -28,7 +34,7 @@ function fixture(t) {
 }
 
 for (const role of ["frontend", "transport-admin-web"]) {
-  test("정상 산출물 허용: " + role, (t) => assert.deepEqual(inspectFiles(fixture(t), role), { compiledRoutes: 1 }));
+  test("정상 산출물 허용: " + role, async (t) => assert.deepEqual(await inspectFiles(fixture(t), role), { compiledRoutes: 1 }));
 }
 for (const [role, missing] of [
   ["transport-admin-web", "server.js"],
@@ -39,18 +45,34 @@ for (const [role, missing] of [
   test("누락된 실행 파일 거절: " + missing, (t) => {
     const root = fixture(t);
     fs.unlinkSync(path.join(root, missing));
-    assert.throws(() => inspectFiles(root, role), { code: "ENOENT" });
+    return assert.rejects(inspectFiles(root, role), { code: "ENOENT" });
   });
 }
+for (const type of ["js", "css"]) {
+  test("정적 파일 누락 거절: " + type, (t) => {
+    const root = fixture(t);
+    fs.unlinkSync(path.join(root, ".next/static/chunks/main." + type));
+    return assert.rejects(inspectFiles(root, "frontend"), { code: "RUNTIME_STATIC" });
+  });
+}
+test("관리 웹은 비밀번호 모듈을 불러올 수 있어야 한다", async (t) => {
+  const missing = fixture(t);
+  fs.unlinkSync(path.join(missing, "node_modules/@kor-travel/ui/dist/b.js"));
+  await assert.rejects(inspectFiles(missing, "transport-admin-web"), { code: "ENOENT" });
+  const renamed = fixture(t);
+  fs.writeFileSync(path.join(renamed, "node_modules/@kor-travel/ui/dist/a.js"), "export const other = () => {};");
+  await assert.rejects(inspectFiles(renamed, "transport-admin-web"), { code: "RUNTIME_PASSWORD_MODULE" });
+  assert.deepEqual(await inspectFiles(missing, "frontend"), { compiledRoutes: 1 });
+});
 test("공개 웹은 전체 이력 pages API가 있어야 한다", (t) => {
   const root = fixture(t);
   fs.writeFileSync(path.join(root, ".next/server/pages-manifest.json"), "{}");
-  assert.throws(() => inspectFiles(root, "frontend"), { code: "RUNTIME_FULL_HISTORY_ROUTE" });
+  return assert.rejects(inspectFiles(root, "frontend"), { code: "RUNTIME_FULL_HISTORY_ROUTE" });
 });
 test("산출물 폴더 밖을 가리키는 route는 거절", (t) => {
   const root = fixture(t);
   fs.writeFileSync(path.join(root, ".next/server/app-paths-manifest.json"), JSON.stringify({ "/page": "../../server.js" }));
-  assert.throws(() => inspectFiles(root, "frontend"), { code: "RUNTIME_PATH" });
+  return assert.rejects(inspectFiles(root, "frontend"), { code: "RUNTIME_PATH" });
 });
 
 const sha = "a".repeat(40);

@@ -142,16 +142,23 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 새 웹 이미지에는 `next`가 없고 `npm run start`도 돌지 않는다. **옛 Compose에 새 이미지를 붙이면 컨테이너가 재시작을 되풀이한다.** 새 Compose의
 시작 명령은 이미지에 `server.js`가 있으면 `node server.js`로, 없으면 전과 같은 명령으로 띄운다.
 
-관리 웹, 유가 웹, 충전소 웹은 한 이미지를 함께 쓴다. 이미지를 바꾸기 전에 세 곳의 Compose를 모두 새것으로 바꾼다. 유가와 충전소는 배포 폴더에
-따로 둔 사본(`docker-compose.fuel.yml`, `docker-compose.ev.yml`)을 쓰므로 관리 웹만 배포해서는 바뀌지 않는다.
+공개 웹은 이미지가 따로 있고 관리 웹, 유가 웹, 충전소 웹은 한 이미지를 함께 쓴다. 이미지를 바꾸기 전에 네 곳의 Compose를 모두 새것으로 바꾼다.
+유가와 충전소는 배포 폴더에 따로 둔 사본(`docker-compose.fuel.yml`, `docker-compose.ev.yml`)을 쓰므로 관리 웹만 배포해서는 바뀌지 않는다.
+
+**core 배포도 해당한다.** Manager의 `apply-core-candidate`는 backend, code-server, 공개 웹(`frontend`)을 같은 커밋으로 함께 바꾸고 Compose는 운영
+폴더의 것을 읽는다. backend만 고친 release라도 이 PR 뒤의 커밋이면 공개 웹이 새 이미지로 바뀌므로, **core를 배포하기 전에** 운영 폴더의
+`docker-compose.shared.yml`을 그 커밋의 것으로 먼저 바꾼다. 옛 Compose로 배포하면 공개 웹이 재시작을 되풀이하고 사전 점검은 이를 막지 못한다.
 
 | 웹 | Compose를 만드는 저장소 파일 | 바꾸는 방법 |
 |---|---|---|
-| 관리 | `docker-compose.transport-admin.yml` | `scripts/deploy-transport-admin-prod.sh`가 복사해 적용한다. Manager의 `service-release`는 이 파일로 만든 설정을 표준 입력으로 넘기므로 컨테이너의 `config_files` 라벨은 `-`다 |
-| 유가 | `docker-compose.fuel.yml` | 배포 폴더의 사본을 바꾼다 |
-| 충전소 | `docker-compose.ev.yml` | 배포 폴더의 사본은 JSON이다. `command`를 저장소 파일과 같게 바꾼다 |
+| 공개(12303) | `docker-compose.shared.yml`의 `frontend` | `DEPLOY_STAGE_ONLY=true scripts/deploy-prod.sh`가 운영 폴더에 복사한다(컨테이너는 그대로다). 적용은 core 배포가 한다 |
+| 관리 | `docker-compose.transport-admin.yml` | 같은 명령이 함께 복사한다. 적용: `ktdctl service-release recreate transport --group admin --only transport-admin-web --confirm`. `scripts/deploy-transport-admin-prod.sh`는 새 이미지까지 함께 바꾸므로 1단계에 쓰지 않는다. Manager는 이 파일로 만든 설정을 표준 입력으로 넘기므로 컨테이너의 `config_files` 라벨은 `-`다 |
+| 유가 | `docker-compose.fuel.yml` | 배포 폴더의 사본을 바꾼다. 적용: `ktdctl service-release recreate fuel --group public --confirm` |
+| 충전소 | `docker-compose.ev.yml` | 배포 폴더의 사본은 JSON이다. `command`를 저장소 파일과 같게 바꾼다. Manager에 등록돼 있지 않으므로 배포 폴더에서 직접 `docker compose -f docker-compose.ev.yml up -d --no-build`로 적용한다 |
 
-1. 새 Compose를 지금 이미지로 적용한다. 웹마다 `docker inspect -f '{{.State.Health.Status}} {{json .Config.Cmd}}' <컨테이너>`가 `healthy`와
+0. **배포 직전에 운영 폴더의 네 Compose 파일을 확인한다.** 옛것이 남아 있어도 어디에도 드러나지 않는다. 파일마다
+   `grep -c 'server.js' <파일>`이 1 이상이어야 한다. 0이면 그 파일부터 바꾼다.
+1. 새 Compose를 지금 이미지로 적용한다. 공개 웹은 core 배포 때 이미지와 함께 바뀌므로 파일만 먼저 바꿔 둔다. 나머지는 웹마다 `docker inspect -f '{{.State.Health.Status}} {{json .Config.Cmd}}' <컨테이너>`가 `healthy`와
    `["sh","-ec",…]`인지 본다.
 2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
 3. 되돌릴 때는 이미지를 먼저 옛것으로 바꾸고 Compose를 되돌린다.
