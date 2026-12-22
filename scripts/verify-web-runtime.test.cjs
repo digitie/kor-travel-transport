@@ -12,7 +12,7 @@ function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "transport-runtime-contract-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const entries = {
-    "package.json": JSON.stringify({ name: "fixture-only", dependencies: { next: "16.4.6" }, scripts: { start: "next start" } }),
+    "package.json": JSON.stringify({ name: "fixture-only", dependencies: { next: "16.5.3" }, scripts: { start: "next start" } }),
     "package-lock.json": "{}",
     ".npmrc": "engine-strict=true",
     "next.config.ts": "export default { reactStrictMode: true };",
@@ -24,7 +24,7 @@ function fixture(t) {
     ".next/server/app/page.js": "module.exports = {};",
     ".next/server/pages-manifest.json": JSON.stringify({ "/api/full-history": "pages/api/full-history.js" }),
     ".next/server/pages/api/full-history.js": "module.exports = {};",
-    "node_modules/next/package.json": JSON.stringify({ name: "next", version: "16.4.6" }),
+    "node_modules/next/package.json": JSON.stringify({ name: "next", version: "16.5.3" }),
     "node_modules/next/dist/bin/next.js": "fixture-not-a-server",
     "node_modules/typescript/package.json": JSON.stringify({ main: "index.js" }),
     "node_modules/typescript/index.js": "",
