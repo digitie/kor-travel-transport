@@ -557,13 +557,23 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
 
 ## 0074 배포 — 교통 자료 이어받기
 
-`0074_mobility_resume`은 새 표 두 개만 만든다. 순서와 되돌리기는 0073과 같고 새 schedule은 없다. `mobility_*` 세 schedule의 실행일만 늘어난다.
+`0074_mobility_resume`은 새 표 두 개만 만든다. 교체 순서는 0073 절의 1~5와 같고 새 schedule은 없다. `mobility_*` 세 schedule의 실행일만 늘어난다.
 2027-01-06 02:10 KST 전에 배포해야 첫 정기 수집부터 적용된다.
+
+**되돌리기**: 옛 backend는 0074 schema에서 기동을 거부한다(`init_database`의 head 검사). 그래서 schedule을 멈춘 뒤 **새 이미지로**
+`alembic downgrade 0073_rail_routes`를 먼저 돌리고 옛 release를 적용한다. 이어받기 저장본과 호출 수 기록만 지워진다. 0073 절의 명령
+(`alembic downgrade 0072_mobility`)을 쓰면 노선 자료 표까지 지워지므로 쓰지 않는다.
+
+**KOMSA 호출 한도를 올릴 때**: 운영계정 증량 승인을 받으면 env 파일의 `KOMSA_DAILY_CALL_LIMIT`을 고치고 backend와 code-server를 **compose로 재생성**한다.
+Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물려주므로, env 파일만 고치고 새 release를 적용해서는 바뀌지 않는다.
 
 배포 뒤 확인:
 
 - 1월 6일 `parking-live`, 9일 `ferry`, 10일 `specs` 실행의 `complete`·`done`·`total`. 여객선과 제원은 첫날 `complete=false`가 정상이고 다음 날 끝난다.
   예상 완료일은 주차 1월 6일, 여객선 1월 10일, 제원 1월 11일이다(선박 약 145척, 하루 100회 기준).
+  마지막 회차(주차 9일, 여객선 15일, 제원 16일)까지 못 끝내면 실패로 남는다.
+- 여객선이 끝난 실행의 `past_schedule_empty`. 0이면 공급자가 지난 날짜의 스케줄을 준다. 45 안팎이면 주지 않는 것이므로 수집 방식을 바꾼다
+  ([여러 날에 나눠 받기](../design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
 - 기동 직후 `parking_history_rebuild` 종료 로그의 `full_load_ms`. 응답을 막지 않으려고 쉬면서 읽으므로 이전(약 80초)보다 길다.
 
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)

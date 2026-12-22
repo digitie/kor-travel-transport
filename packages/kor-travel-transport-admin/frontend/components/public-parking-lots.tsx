@@ -65,7 +65,7 @@ function ViewportParkingNotice({ data }: { data?: PublicParkingPage }) {
 function PublicParkingFeedback({ state, viewport = false }: { state: ParkingState; viewport?: boolean }) {
   const { data, error, loading, setRequest, reset } = state;
   return <div className="public-parking-feedback">
-      <p className="quiet">총면수·요금·운영시간은 기준정보입니다. 연계된 잔여면은 상세에서 확인하세요.</p>
+      <p className="quiet">총면수·요금·운영시간은 기준정보입니다.</p>
       {viewport ? <ViewportParkingNotice data={data} /> : null}
       {data && !viewport ? <p className="quiet">불러온 {data.items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {data.items.filter(hasCoordinates).length.toLocaleString("ko-KR")}곳 · 마지막 완료 {dateTime(data.collection.last_success_at)}{data.has_more ? " · 목록에서 더 불러올 수 있습니다." : ""}</p> : null}
       {data?.collection.last_attempt_failed ? <Alert><AlertDescription>{data.collection.last_success_at

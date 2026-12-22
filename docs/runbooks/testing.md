@@ -29,6 +29,8 @@ Windows PowerShell에서 실행한 테스트는 참고용으로만 본다. 배�
 python -m pytest backend/tests -q
 ```
 
+PostgreSQL 18과 `TEST_DATABASE_URL`이 필요하다. [준비 방법](#postgresql-18로-실행)을 먼저 따른다.
+
 프론트엔드:
 
 ```bash
@@ -109,7 +111,7 @@ docker run -d --name transport-test-pg -p 127.0.0.1:55432:5432 \
 cd backend
 export TEST_DATABASE_URL=postgresql+asyncpg://kor_travel_transport:kor_travel_transport@localhost:55432/kor_travel_transport_test
 export DATABASE_URL="$TEST_DATABASE_URL" KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1
-uv sync --extra dev --locked
+uv sync --python 3.12 --extra dev --locked
 uv run alembic -c alembic.ini upgrade head
 uv run pytest -q
 ```

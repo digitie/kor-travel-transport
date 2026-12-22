@@ -151,6 +151,8 @@ services:
       ENABLE_SCHEDULER: "true"
       # 공개 실시간 여객선·TAGO 버스 시간표 endpoint도 data.go.kr provider를 호출한다.
       DATA_GO_KR_SERVICE_KEY: "${DATA_GO_KR_SERVICE_KEY:-}"
+      # 수동 수집 명령을 backend에서 돌려도 code-server와 같은 한도로 센다.
+      KOMSA_DAILY_CALL_LIMIT: "${KOMSA_DAILY_CALL_LIMIT:-100}"
       VWORLD_API_KEY: "${VWORLD_API_KEY:-}"
       PLACE_LOCATION_COLLECTION_ENABLED: "${PLACE_LOCATION_COLLECTION_ENABLED:-false}"
       KAKAO_REST_API_KEY: "${KAKAO_REST_API_KEY:-}"
