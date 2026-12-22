@@ -20,6 +20,8 @@ cross-schema FK를 만드는 것은 금지한다.
 | KREX 돌발/통제 | `notice` | `traffic`, `traffic_accident`, `road_closure`, `roadwork` | 발생시각·노선·위치·처리상태 |
 | 주유소/휴게소 가격 | `price` | `fuel` / product key | `observed_at`, 금액, `KRW/L`, 원천 유종 코드 |
 
+휴게소에 유가와 메뉴를 잇는 규칙은 [휴게소 연결 규칙](rest-area-links.md)에 있다.
+
 시간표와 편의정보는 공통 JSON 구조를 사용한다.
 
 ```json
