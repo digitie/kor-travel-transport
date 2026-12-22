@@ -1365,7 +1365,7 @@ requires-dist = [
     { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=46319b1dc6beade248bf436ed3015ab37cabf476" },
     { name = "python-krits-api", git = "https://github.com/digitie/python-krits-api?rev=417e3d5dc1a897f770e9c832eb39d8ff9c40e92a" },
     { name = "python-multipart", specifier = ">=0.0.32,<1.0" },
-    { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=2c6a683d855f52ccaa64975919aada344e7c7604" },
+    { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=25afabd7d514843f6c7d38772557dee27391f670" },
     { name = "python-places-api", git = "https://github.com/digitie/python-places-api?rev=2863c2bc379b7b3995358b823161ae22706dc89c" },
     { name = "python-vadahub-api", git = "https://github.com/digitie/python-vadahub-api?rev=f4dbb0e754467d2f132b7aacdc8fe7c4dd6ffad7" },
     { name = "python-vworld-api", git = "https://github.com/digitie/python-vworld-api?rev=f38411a5ef5e7ad72090d3bc74ef04d34f56cc20" },
@@ -2345,7 +2345,7 @@ wheels = [
 [[package]]
 name = "python-opinet-api"
 version = "0.2.0"
-source = { git = "https://github.com/digitie/python-opinet-api?rev=2c6a683d855f52ccaa64975919aada344e7c7604#2c6a683d855f52ccaa64975919aada344e7c7604" }
+source = { git = "https://github.com/digitie/python-opinet-api?rev=25afabd7d514843f6c7d38772557dee27391f670#25afabd7d514843f6c7d38772557dee27391f670" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },

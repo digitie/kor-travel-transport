@@ -1672,9 +1672,12 @@ curl http://localhost:8000/v1/admin/collector-status
 오피넷 화면이 시도·시군구 목록의 일부만 보인 회차다. 가격은 요청하지 않았고 직전 전국 자료를 그대로 둔다.
 
 - 다시 시도는 5분쯤 뒤 한 번이고, 그 뒤는 다음 정기 수집(8시간)이다. 한 번에 읽는 것은 검색 화면과 지역 목록뿐이다.
-- 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 19.2시간이 지나면
-  `KorTravelTransportFuelDataStale`(위험)이 울린다. **24시간이 지나면 유가 export가 503이 된다.** 일부 지역만 새것인
-  자료를 최신으로 내보내던 때와 다른 점이다.
+- 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
+  `KorTravelTransportFuelDataStale`(위험)이 울린다. **27.5시간이 지나면 Map용 주유소 export가 503이 된다**
+  ([service-exports §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예)). PinVi가 읽는 상태 API는
+  503이 되지 않고 마지막 전국 가격을 수집 시각과 함께 계속 준다.
+- Dagster 로그의 `Opinet browser incomplete sido list:` 줄에 화면과 서버 문서의 시도 선택 상자가 남는다. 서버 문서에도
+  일부만 있으면 오피넷이 덜 보낸 것이고, 서버 문서에는 다 있으면 화면에서 줄어든 것이다.
 - 두 번 넘게 이어지면 오피넷 지역별 화면을 브라우저로 열어 시도 수를 센다.
   - 화면에 16곳이 다 보이면 일시 현상이다. 관리자 "재시도"를 쓴다.
   - 행정구역 개편으로 실제 수가 줄었으면 `OPINET_MIN_SIDO_COUNT`나 `OPINET_MIN_SIGUNGU_COUNT`를 실제 수에 맞춰 낮추고
