@@ -23,8 +23,8 @@ def test_mobility_inventory_and_calendar():
     defs = dag.definitions
     Definitions.validate_loadable(defs)
     names = {s.name for s in defs.schedules}
-    assert len(defs.jobs) == 27
-    assert len(names) == len(defs.schedules) == 24 + int("rest_area_menu_recommendations_job_schedule" in names)
+    assert len(defs.jobs) == 28
+    assert len(names) == len(defs.schedules) == 25 + int("rest_area_menu_recommendations_job_schedule" in names)
     assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, "forecast"}
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
