@@ -564,6 +564,12 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 `stops_json`(JSONB)은 마지막 정상본이다. 둘은 함께 비거나 함께 찬다(CHECK). 실패와 빈 응답은 정상본을 바꾸지 않는다. 다른 표를 참조하지
 않으며 역은 읽을 때 `kric_station_codes`와 잇는다. 각 역의 `next_verified`는 다음 순번의 역이 실제 이웃인지 저장된 시간표로 확인한 결과다. downgrade는 표를 지우고 다음 수집이 다시 채운다.
 
+## 0074 교통 자료 이어받기
+
+`mobility_checkpoints`는 아직 게시하지 않은 회차의 끝난 단계다(자료·단계·항목 PK, `started_at`은 회차 시작 시각). 게시와 같은 트랜잭션에서 지운다.
+`provider_daily_calls`는 KST 날짜와 공급자 API별 호출 수다. 둘 다 새 표라 기존 표를 잠그지 않는다. downgrade는 두 표를 지우며, 받던 회차를 처음부터 다시
+받을 뿐 게시된 자료는 그대로다.
+
 ## 0039 시간표 파서 버전
 
 요청 원장의 nullable `provider_revision`은 SDK의 실제 파서 버전을 보존한다. 기존 행은 NULL로 남긴다. 정상본은 24시간 재사용하고 같은 파서의 실패는 재조회하지 않는다. 파서가 수정됐을 때 이전 파서의 error만 한 번 다시 읽으며 인증·할당량 전역 보호는 유지한다. 원 실패 CollectionRun·RawApiResponse를 삭제하거나 정상으로 바꾸지 않는다. 새 원문 기록에도 파서 버전을 남긴다.

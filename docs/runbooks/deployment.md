@@ -555,6 +555,16 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
    신선도 창을 넘기면 export가 503일 수 있으므로 우선 DB에서 대조한다. 호환 이미지가 올라오면 승인 절차에 따라
    수집을 복구하고 첫 성공 뒤 활성 export·Map 상태·지도/이력·통계가 새 계약대로인지 확인한다.
 
+## 0074 배포 — 교통 자료 이어받기
+
+`0074_mobility_resume`은 새 표 두 개만 만든다. 순서와 되돌리기는 0073과 같고 새 schedule은 없다. `mobility_*` 세 schedule의 실행일만 늘어난다.
+2027-01-06 02:10 KST 전에 배포해야 첫 정기 수집부터 적용된다.
+
+배포 뒤 확인:
+
+- 1월 6일 `parking-live`, 9일 `ferry`, 10일 `specs` 실행의 `complete`·`done`·`total`. 여객선과 제원은 첫날 `complete=false`가 정상이고 다음 날 끝난다.
+- 기동 직후 `parking_history_rebuild` 종료 로그의 `full_load_ms`. 응답을 막지 않으려고 쉬면서 읽으므로 이전(약 80초)보다 길다.
+
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
 
 `0073_rail_routes`는 새 표 하나(`kric_route_snapshots`)만 만든다. 기존 표를 바꾸지 않아 잠금과 소요 시간은 무시할 만하다.

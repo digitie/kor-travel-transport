@@ -53,6 +53,10 @@ MAX_PREPARED_RESPONSES = 8
 HISTORY_ENCODING_YIELD_ROWS = 400
 # DB 결과 변환이 API event loop를 한 번에 오래 점유하지 않게 한다.
 HISTORY_FETCH_ROWS = 2048
+#: 전체 재생성이 묶음마다 일한 시간만큼 쉬는 비율. 쉬지 않으면 기동 직후 약 90초 동안 같은 프로세스의 응답이 함께 늦어진다
+#: (2026-12-22 배포 실측). 그동안 이력 요청은 직접 SQL로 응답하므로 조금 늦게 끝나도 된다.
+FULL_LOAD_REST_RATIO = 1.0
+FULL_LOAD_MAX_REST_SECONDS = 0.5
 #: 증분 갱신 한 번이 다룰 (관측 시각, 주차장) 키 상한. 넘으면(대량 이관·복원) 전체 재생성으로 간다.
 INCREMENTAL_MAX_KEYS = 50_000
 #: 증분의 안전망. 마지막 전체 재생성이 이보다 오래되면 이용이 적은 새벽(KST)에 한 번 전체 재생성한다.
@@ -431,7 +435,13 @@ class ParkingHistorySnapshot:
         cls, earliest_observed_at: datetime, max_snapshot_id: int, rows: list,
         source_row_count: int | None = None, full_built_at: datetime | None = None,
     ) -> ParkingHistorySnapshot:
-        items = _encode_rows(rows)
+        return cls.from_items(earliest_observed_at, max_snapshot_id, _encode_rows(rows), source_row_count, full_built_at)
+
+    @classmethod
+    def from_items(
+        cls, earliest_observed_at: datetime, max_snapshot_id: int, items: list[CachedHistoryItem],
+        source_row_count: int | None = None, full_built_at: datetime | None = None,
+    ) -> ParkingHistorySnapshot:
         airports: dict[str, list[CachedHistoryItem]] = defaultdict(list)
         lots: dict[int, list[CachedHistoryItem]] = defaultdict(list)
         for item in items:
@@ -587,6 +597,26 @@ async def _stream_history_rows(session: AsyncSession, statement) -> list[_Histor
     return rows
 
 
+async def _stream_history_items(session: AsyncSession, statement) -> list[CachedHistoryItem]:
+    """전체 재생성용. 묶음마다 받아 바로 인코딩하고 그만큼 쉰다. 원본 행을 다 모으지 않아 최대 메모리도 준다."""
+    connection = await session.connection()
+    result = await connection.stream(statement.execution_options(yield_per=HISTORY_FETCH_ROWS))
+    items, codes = [], {}
+    try:
+        started = monotonic()
+        async for batch in result.partitions(HISTORY_FETCH_ROWS):
+            rows = [
+                _HistorySourceRow(observed, lot, codes.setdefault(code, code), occupied, total, available)
+                for observed, lot, code, occupied, total, available in batch
+            ]
+            items.extend(await _run_worker(_encode_rows, rows))
+            await asyncio.sleep(min((monotonic() - started) * FULL_LOAD_REST_RATIO, FULL_LOAD_MAX_REST_SECONDS))
+            started = monotonic()
+    finally:
+        await result.close()
+    return items
+
+
 async def load_snapshot(
     session_factory: async_sessionmaker[AsyncSession],
     *,
@@ -599,11 +629,11 @@ async def load_snapshot(
         max_id, row_count = (await session.execute(select(
             func.coalesce(func.max(ParkingSnapshot.id), 0), func.count(),
         ).select_from(ParkingSnapshot))).one()
-        rows = await _stream_history_rows(session, history_rows_statement(
+        items = await _stream_history_items(session, history_rows_statement(
             ParkingSnapshot.observed_at >= earliest, ParkingSnapshot.id <= max_id,
         ))
     return await _run_worker(
-        ParkingHistorySnapshot.from_rows, earliest, int(max_id), rows, int(row_count), built_at,
+        ParkingHistorySnapshot.from_items, earliest, int(max_id), items, int(row_count), built_at,
     )
 
 

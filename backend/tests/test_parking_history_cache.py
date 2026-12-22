@@ -293,7 +293,7 @@ def test_history_load_keeps_session_connection_and_closes_before_cpu(monkeypatch
     now = datetime(2026, 11, 19, tzinfo=UTC)
     events = []
     owner_thread = threading.get_ident()
-    original = history_cache.ParkingHistorySnapshot.from_rows
+    original = history_cache.ParkingHistorySnapshot.from_items
 
     class Result:
         async def partitions(self, size):
@@ -339,7 +339,7 @@ def test_history_load_keeps_session_connection_and_closes_before_cpu(monkeypatch
         assert threading.get_ident() != owner_thread
         return original(*args)
 
-    monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_rows", after_release)
+    monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_items", after_release)
     snapshot = asyncio.run(history_cache.load_snapshot(Session, earliest_observed_at=now))
     assert snapshot.max_snapshot_id == 42
     assert json.loads(snapshot.render(now, None, None))["items"] == [{
@@ -439,7 +439,7 @@ def test_failed_or_cancelled_history_fetch_closes_cursor_without_partial_snapsho
         def partial_not_allowed(*_args):
             raise AssertionError("불완전한 DB 결과로 snapshot을 만들 수 없습니다")
 
-        monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_rows", partial_not_allowed)
+        monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_items", partial_not_allowed)
         task = asyncio.create_task(history_cache.load_snapshot(Session, earliest_observed_at=now))
         if cancel:
             await asyncio.wait_for(waiting.wait(), timeout=1)

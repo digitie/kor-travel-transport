@@ -48,12 +48,16 @@ def test_mobility_inventory_and_calendar():
             assert [next(ticks) for _ in range(29)] == [datetime(2028, 2, day, 7, tzinfo=KST) for day in range(1, 30)]
         else:
             day = 5 + MONTHLY.index(dataset)
-            assert [next(ticks) for _ in range(3)] == [datetime(2028, month, day, 2, 10, tzinfo=KST) for month in (2, 3, 4)]
+            # 이어받는 자료는 며칠 동안 매일 부른다.
+            days = {"parking-live": 4, "ferry": 7, "specs": 7}.get(dataset, 1)
+            assert [next(ticks) for _ in range(days * 2)] == [
+                datetime(2028, month, day + n, 2, 10, tzinfo=KST) for month in (2, 3) for n in range(days)]
 
 
 @pytest.mark.parametrize("dataset", get_args(Dataset))
 def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
-    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture")
+    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture",
+                               komsa_daily_call_limit=70)
     monkeypatch.setattr(dag, "_base_settings", lambda: settings)
     refresh = Mock(return_value=settings)
     monkeypatch.setattr(dag.runtime_settings, "refresh_sync", refresh)
@@ -70,6 +74,7 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     kwargs = collect.await_args.kwargs.copy()
     if dataset in ("ferry", "specs"):
         assert callable(kwargs.pop("maritime_log").warning)
+        assert kwargs.pop("komsa_daily_limit") == 70
     if dataset == "parking-live":
         assert callable(kwargs.pop("parking_log").warning)
     assert kwargs == {
@@ -185,12 +190,14 @@ async def test_owner_terminated_during_insert_rolls_back(client, monkeypatch):
         assert await session.scalar(select(MobilityRecord).where(MobilityRecord.dataset == "parking")) is None
 
 
-@pytest.mark.parametrize(("status", "count"), [(503, 6), (None, 6), (429, 3)])
-def test_parking_live_sdk_exhaustion_in_dagster(monkeypatch, capsys, caplog, status, count):
+@pytest.mark.parametrize(("status", "count"), [(503, 18), (None, 18), (429, 3)])
+def test_parking_live_sdk_exhaustion_in_dagster(client, monkeypatch, capsys, caplog, status, count):
     import httpx
 
-    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture-private")
+    settings = SimpleNamespace(database_url=client.app.state.settings.database_url,
+                               data_go_kr_service_key="fixture-private")
     monkeypatch.setattr(dag, "_settings", lambda: settings)
+    monkeypatch.setattr(dag.mobility_collection.asyncio, "sleep", AsyncMock())
     calls = []
 
     async def send(self, request, **kwargs):
@@ -208,5 +215,5 @@ def test_parking_live_sdk_exhaustion_in_dagster(monkeypatch, capsys, caplog, sta
     assert "stage=facilities page=1 size=100 attempt=1" in output
     reason = "reason=network_exhausted status=-" if status is None else f"reason=http status={status}"
     assert f"{reason} retry=False" in output
-    assert (f"{reason} retry=True" in output) == (count == 6)
-    assert ("attempt=2" in output) == (count == 6)
+    assert (f"{reason} retry=True" in output) == (count == 18)
+    assert ("attempt=2" in output) == (count == 18)

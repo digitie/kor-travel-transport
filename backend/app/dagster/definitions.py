@@ -46,6 +46,7 @@ from app.core.config import Settings, get_settings
 from app.core import ops_console
 from app.db.session import create_engine_and_session_factory
 from app.services import mobility_collection, runtime_settings
+from app.services.mobility_progress import CollectionIncomplete
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
     ANALYTICS_REFRESH_ALERT_STATUSES, analytics_refresh_health, refresh_default_analytics_cache,
@@ -2224,11 +2225,12 @@ _added_schedule = schedule_factory(
 # 원천별 한 작업만 등록한다. EV 증분·단일 선박 미리보기는 예약하지 않는다.
 MOBILITY_CRONS = {
     "parking": "10 2 5 * *",
-    "parking-live": "10 2 6 * *",
+    # 이어받는 세 자료는 며칠 동안 매일 부른다. 이달 자료가 게시됐으면 공급자를 부르지 않고 끝낸다.
+    "parking-live": "10 2 6-9 * *",
     "shelters": "10 2 7 * *",
     "ev": "10 2 8 * *",
-    "ferry": "10 2 9 * *",
-    "specs": "10 2 10 * *",
+    "ferry": "10 2 9-15 * *",
+    "specs": "10 2 10-16 * *",
     "forecast": "0 7 * * *",
 }
 
@@ -2249,8 +2251,9 @@ def _hide_mobility_http_queries():
 
 
 async def _run_mobility(
-    dataset: str, settings: Settings, key: str | None, *, maritime_log=None, parking_log=None,
-) -> int:
+    dataset: str, settings: Settings, key: str | None, *, maritime_log=None, parking_log=None, scheduled=False,
+) -> int | None:
+    """게시한 행 수. 정기 실행에서 이달 자료가 이미 있으면 부르지 않고 None을 준다."""
     # collect가 자체 트랜잭션으로 EV 호출 예산과 전체 교체를 각각 커밋한다.
     ensure_collection_owner_active()
     run_id, step_key, request_id = _ops_correlation()
@@ -2260,9 +2263,13 @@ async def _run_mobility(
             if OWNER.get() is not None:
                 factory = owned_session_factory(engine, OWNER.get())
             async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
+                if (scheduled and dataset in mobility_collection.RESUMABLE
+                        and await mobility_collection.collected_this_month(factory, dataset)):
+                    return None
                 return await mobility_collection.collect(
                     factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active,
-                    **({"maritime_log": maritime_log} if dataset in ("ferry", "specs") else {}),
+                    **({"maritime_log": maritime_log, "komsa_daily_limit": settings.komsa_daily_call_limit}
+                       if dataset in ("ferry", "specs") else {}),
                     **({"parking_log": parking_log} if dataset == "parking-live" else {}),
                 )
         finally:
@@ -2285,7 +2292,15 @@ def _mobility_job(dataset: str):
                 with _hide_mobility_http_queries():
                     count = asyncio.run(_run_mobility(
                         dataset, settings, key, maritime_log=context.log, parking_log=context.log,
+                        scheduled="dagster/schedule_name" in (context.run.tags or {}),
                     ))
+            except CollectionIncomplete as progress:
+                # 실패가 아니다. 받은 만큼 저장했고 다음 날 정기 실행이 이어받는다. 공개 자료는 이전 완성본 그대로다.
+                context.log.warning("%s 수집을 하루 호출 한도에서 멈췄습니다: stage=%s %d/%d", dataset,
+                                    progress.stage, progress.done, progress.total)
+                context.add_output_metadata({"dataset": dataset, "rows": 0, "complete": False, "stage": progress.stage,
+                                             "done": progress.done, "total": progress.total})
+                return 0
             except (Failure, *_PASSTHROUGH_ERRORS):
                 raise
             except Exception as error:
@@ -2293,7 +2308,10 @@ def _mobility_job(dataset: str):
                 failure = Failure(description=f"{dataset} 수집 실패", metadata={"error_type": _type_name(error)},
                                   allow_retries=False)
             else:
-                context.add_output_metadata({"dataset": dataset, "rows": count})
+                if count is None:
+                    context.add_output_metadata({"dataset": dataset, "rows": 0, "skipped": "이달 자료가 이미 있습니다."})
+                    return 0
+                context.add_output_metadata({"dataset": dataset, "rows": count, "complete": True})
                 return count
             raise failure
 

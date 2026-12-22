@@ -122,6 +122,8 @@ class Settings(BaseSettings):
     opinet_checkpoint_path: str | None = None
     rail_reference_collection_enabled: bool = False
     maritime_reference_collection_enabled: bool = False
+    # KOMSA 연안여객선 API별 하루 호출 한도(KST). 공공데이터포털 개발계정 안내가 API마다 100회다. 운영계정 증량 승인을 받으면 올린다.
+    komsa_daily_call_limit: int = Field(default=100, ge=1, le=100_000)
     bus_reference_collection_enabled: bool = False
     port_guideline_collection_enabled: bool = True
     ferry_timetable_collection_enabled: bool = False

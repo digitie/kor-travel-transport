@@ -98,7 +98,6 @@ async def test_linked_parking():
     api = SimpleNamespace(
         facilities=method(prk_center_id="1", prk_plce_nm="청사"),
         operations=method(prk_center_id="1", opertn_bs_free_time="15"),
-        realtime=method(prk_center_id="2", pkfc_Available_ParkingLots_total="0"),
     )
     (row,) = await lots(SimpleNamespace(parking_info=api), True, now_utc())
     assert row["free_minutes"] == 15 and row["available_spaces"] is None
@@ -397,6 +396,14 @@ async def test_three_parking_feeds_and_full_ship_specs_via_sdk(monkeypatch):
     async def begin():
         yield None
 
+    async def memory_only(factory, dataset, at, check_owner):
+        progress = mobility_collection.Progress(dataset, at)
+        progress.clear = AsyncMock()
+        return progress
+
+    monkeypatch.setattr(mobility_collection.Progress, "open", memory_only)
+    monkeypatch.setattr(mobility_collection, "reserve_call", AsyncMock())
+
     async def save(session, dataset, items, at):
         saved[dataset] = items
 
@@ -406,9 +413,8 @@ async def test_three_parking_feeds_and_full_ship_specs_via_sdk(monkeypatch):
         called.append(operation)
         if operation.startswith("Prk"):
             fields = {
-                "PrkSttusInfo": {"prk_plce_nm": "청사"},
+                "PrkSttusInfo": {"prk_plce_nm": "청사", "prk_cmprt_co": "50"},
                 "PrkOprInfo": {"opertn_bs_free_time": "15"},
-                "PrkRealtimeInfo": {"pkfc_ParkingLots_total": 50, "pkfc_Available_ParkingLots_total": 0},
             }
             kind = operation.removesuffix("_v1")
             return httpx.Response(200, request=request, json={"response": {
@@ -432,10 +438,10 @@ async def test_three_parking_feeds_and_full_ship_specs_via_sdk(monkeypatch):
     monkeypatch.setattr(mobility_collection, "publish", save)
     for dataset in ("parking-live", "specs"):
         assert await collect(SimpleNamespace(begin=begin), dataset, "fixture") == 1
-    assert called == ["PrkSttusInfo_v1", "PrkOprInfo_v1", "PrkRealtimeInfo_v1",
+    assert called == ["PrkSttusInfo_v1", "PrkOprInfo_v1",
                       "get-ferry-route-info-v4", "get-psnshpspec-v3"]
     lot, = saved["parking-live"]
-    assert (lot["capacity"], lot["available_spaces"], lot["free_minutes"]) == (50, 0, 15)
+    assert (lot["capacity"], lot["available_spaces"], lot["free_minutes"]) == (50, None, 15)
     spec, = saved["specs"]
     assert spec["passenger_capacity"] == "200"
     assert "excluded" not in str(saved)

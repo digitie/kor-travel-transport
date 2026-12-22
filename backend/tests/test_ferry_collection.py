@@ -22,6 +22,7 @@ from app.core.time_utils import now_utc, serialize_utc
 from app.mobility import publish
 from app.models import MobilityRecord
 from app.services import mobility_collection as source
+from app.services.mobility_progress import CollectionIncomplete
 
 DAY = date(2026, 12, 21)
 
@@ -326,7 +327,7 @@ def test_failed_second_ship_preserves_old_generation(client, monkeypatch, caplog
             assert serialize_utc(row.collected_at) == serialize_utc(old)
 
     asyncio.run(run())
-    assert len(calls) == 5
+    assert len(calls) == 4 + source.FERRY_STAGE_RETRIES
     assert (
         "stage=schedule reason=http_transient page=1 size=100 vessel_index=2"
         in caplog.text
@@ -428,12 +429,13 @@ async def test_schedule_scope_mismatch_aborts(monkeypatch, wrong):
 
 
 def test_dagster_preserves_error_type_without_exception_message(
-    monkeypatch, capsys, caplog
+    client, monkeypatch, capsys, caplog
 ):
     from app.dagster import definitions as dag
 
     settings = SimpleNamespace(
-        database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="private"
+        database_url=client.app.state.settings.database_url, data_go_kr_service_key="private",
+        komsa_daily_call_limit=100,
     )
     monkeypatch.setattr(dag, "_settings", lambda: settings)
 
@@ -454,7 +456,7 @@ def test_dagster_preserves_error_type_without_exception_message(
 
 @pytest.mark.parametrize("stage", ["status", "specs"])
 @pytest.mark.parametrize("code", ["429", "22", "23", "117"])
-async def test_specs_quota_stops_at_first_denial(monkeypatch, caplog, stage, code):
+async def test_specs_quota_stops_at_first_denial(client, monkeypatch, caplog, stage, code):
     calls = []
 
     async def respond(self, request, **kwargs):
@@ -490,10 +492,12 @@ async def test_specs_quota_stops_at_first_denial(monkeypatch, caplog, stage, cod
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "send", respond)
-    factory = Mock()
-    with pytest.raises(KricRateLimitError):
+    # 운항상태에서 막히면 실패, 선박 하나라도 받았으면 받은 만큼 남기고 멈춘다.
+    factory = client.app.state.session_factory
+    with pytest.raises(KricRateLimitError if stage == "status" else CollectionIncomplete):
         await source.collect(factory, "specs", "private")
-    factory.begin.assert_not_called()
+    async with factory() as session:
+        assert await session.scalar(select(MobilityRecord)) is None
     assert calls == ([None] if stage == "status" else [None, "선박1", "선박2"])
     assert f"KOMSA specs stage={stage} reason=quota" in caplog.text
     assert "retry=False" in caplog.text
