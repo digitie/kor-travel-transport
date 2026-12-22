@@ -32,21 +32,22 @@ print("options", "faulthandler_timeout=300" in sys.argv)
 if {hold}:
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
 if "tests/test_{dead}.py" in files:
-    sys.exit(3)
+    os.kill(os.getpid(), 9)
 executed = [f"{{f}}::test_{{case}}" for f in files for case in (1, 2)]
 with open(os.path.join(os.environ["BACKEND_CI_RECORD_DIR"], "record.json"), "w") as handle:
     json.dump({{"executed": executed, "file_durations": {{f: 1.0 for f in files}}, "accessed": [],
                "session_seconds": 1.0}}, handle)
-sys.exit(1 if "tests/test_{failing}.py" in files else 0)
+sys.exit({code} if "tests/test_{failing}.py" in files else 0)
 """
 
 
 @pytest.fixture
 def run_all(tmp_path, monkeypatch):
-    def run(failing: str = "none", dead: str = "none", shards: int = 2, workers: int = 3, hold: bool = False) -> list[int]:
+    def run(failing: str = "none", dead: str = "none", shards: int = 2, workers: int = 3, hold: bool = False,
+            code: int = 1) -> list[int]:
         fake = tmp_path / "bin" / "pytest"
         fake.parent.mkdir(exist_ok=True)
-        fake.write_text(FAKE_PYTEST.format(python=sys.executable, failing=failing, dead=dead, hold=hold), encoding="utf-8")
+        fake.write_text(FAKE_PYTEST.format(python=sys.executable, failing=failing, dead=dead, hold=hold, code=code), encoding="utf-8")
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("TEST_DATABASE_URL", "postgresql+asyncpg://u:p@localhost:5432/ktt_test")
@@ -110,10 +111,48 @@ def test_a_leftover_child_does_not_hang_the_runner(run_all, monkeypatch, capfd) 
     assert capfd.readouterr().out.count("::warning::worker") == 3
 
 
-def test_worker_that_dies_without_a_record_is_not_a_pass(run_all, tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("code", [2, 3, 4, 5])
+def test_every_nonzero_exit_code_fails_even_with_a_record(run_all, code) -> None:
+    """5는 pytest가 시험을 하나도 고르지 못했을 때의 코드다."""
+    assert sorted(run_all(failing="a", code=code)) == [0, 1]
+
+
+def test_worker_killed_by_a_signal_is_not_a_pass(run_all, tmp_path, monkeypatch, capfd) -> None:
     assert sorted(run_all(dead="a")) == [0, 1]
+    assert "pytest 종료 코드 -9" in capfd.readouterr().out
     with pytest.raises(SystemExit, match="기록을 남기지 못한"):
         _verify(tmp_path, monkeypatch, 6)
+
+
+def _edit_record(tmp_path: Path, edit) -> None:
+    path = tmp_path / "records" / "backend-shard-1" / "worker-1" / "record.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    edit(record)
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("edit", "message"), [
+    (lambda record: record["executed"].pop(), "어느 shard도 실행하지 않은 시험 1개"),
+    (lambda record: record["executed"].append(record["executed"][0]), "두 shard 이상에서 실행된 시험 1개"),
+    (lambda record: record["executed"].append("tests/test_new.py::test_x"), "전체 수집에 없는 시험 1개"),
+    (lambda record: record["accessed"].append("docs/new-contract.md"), "docs/new-contract.md"),
+])
+def test_verify_rejects_a_wrong_union(run_all, tmp_path, monkeypatch, capfd, edit, message) -> None:
+    assert run_all() == [0, 0]
+    _edit_record(tmp_path, edit)
+    capfd.readouterr()
+    assert _verify(tmp_path, monkeypatch, 6) == 1
+    errors = [line for line in capfd.readouterr().out.splitlines() if line.startswith("::error::")]
+    assert len(errors) == 1 and message in errors[0]
+
+
+def test_verify_rejects_pieces_that_collected_different_tests(run_all, tmp_path, monkeypatch, capfd) -> None:
+    assert run_all() == [0, 0]
+    # 개수는 같고 이름만 다르다.
+    path = tmp_path / "records" / "backend-shard-2" / "worker-1" / "collected.txt"
+    path.write_text(COLLECTED.replace("test_a.py::test_1", "test_a.py::test_9"), encoding="utf-8")
+    assert _verify(tmp_path, monkeypatch, 6) == 1
+    assert "전체 수집 목록이 다르다" in capfd.readouterr().out
 
 
 def test_worker_database_url_keeps_the_query() -> None:
