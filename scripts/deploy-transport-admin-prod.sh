@@ -129,6 +129,13 @@ tar -xzf "${REMOTE_ARCHIVE}" -C "${stage}"
 # Manager current release 표식(ADR-60): checkout과 컨테이너를 바꾸기 전에 실행 이미지가 current와 같아야 한다.
 source "${stage}/scripts/manager-release-pointer.sh"
 require_release_pointer_in_sync || exit 2
+# 비밀번호 변경을 켠 서버면 새 구성과 저장소를 서버 파일을 바꾸기 전에 본다. 새 이미지는 아직 없으므로 지금 이미지로 보고, 교체 직전에
+# 새 이미지로 다시 본다.
+if ui_password_enabled; then
+  running_admin_id="$(docker container inspect --format '{{.Image}}' kor-travel-transport-transport-admin-web-1)" ||
+    { echo "Refusing production deployment: 실행 중인 관리 웹을 읽지 못했습니다." >&2; exit 2; }
+  require_ui_password_store "${running_admin_id}" -f "${stage}/docker-compose.transport-admin.yml" || exit 2
+fi
 # 두 배포가 같은 checkout을 쓴다. 관리자 동기화도 backend staging 증거를
 # 무효화해야 수동 remote 재시도에서 혼합 파일을 release로 오인하지 않는다.
 rm -f -- "${REMOTE_APP_DIR}/.staged-release-sha"
@@ -159,12 +166,16 @@ cd "${REMOTE_APP_DIR}"
 # 이전 설정에 머무르지 않게 한다. 같은 project의 backend/frontend/code-server를
 # orphan으로 지우지 않도록 아래 명시한 두 서비스만 갱신한다.
 # BEGIN admin replacement gate
+# 새 이미지로 한 번 더 본다. 비밀번호 변경을 켠 서버에서만 돈다(scripts/manager-release-pointer.sh).
 if [[ "${admin_deploy_mode}" == deploy-prebuilt ]]; then
   prebuilt_admin_compose="${stage}/prebuilt-admin-compose.json"
   python3 ./scripts/verify-prebuilt-handoff.py --admin-overlay --revision "${CANDIDATE_SHA}" \
     --admin-image-id "${prebuilt_admin_id}" --gateway-image-id "${prebuilt_gateway_id}" > "${prebuilt_admin_compose}"
+  require_ui_password_store "${prebuilt_admin_id}" -f docker-compose.transport-admin.yml -f "${prebuilt_admin_compose}" || exit 2
   TRANSPORT_ADMIN_RELEASE_SHA="${CANDIDATE_SHA}" docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" -f docker-compose.transport-admin.yml -f "${prebuilt_admin_compose}" up -d --no-build --pull never --no-deps --force-recreate transport-api-gateway transport-admin-web
 else
+TRANSPORT_ADMIN_RELEASE_SHA="${CANDIDATE_SHA}" docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" -f docker-compose.transport-admin.yml build transport-admin-web
+require_ui_password_store "$(docker image inspect --format '{{.Id}}' kor-travel-transport-transport-admin-web)" -f docker-compose.transport-admin.yml || exit 2
 TRANSPORT_ADMIN_RELEASE_SHA="${CANDIDATE_SHA}" docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" -f docker-compose.transport-admin.yml up -d --build --force-recreate transport-api-gateway transport-admin-web
 fi
 # END admin replacement gate
