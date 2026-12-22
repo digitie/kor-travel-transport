@@ -55,6 +55,7 @@ from app.services.highway_retention import prune_highway_history
 from app.services.flight_status import sanitize_upstream_error
 from app.services.bus_collection import BusReferenceCollectionService
 from app.services.kric_collection import KricTimetableCollectionService
+from app.services.kric_route_collection import KricRouteCollectionService
 from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error, mentions_schema_drift
 from app.services.general_rail_collection import GeneralRailCollectionService
 from app.services.general_rail_reference import GeneralRailReferenceCollectionService
@@ -1435,6 +1436,24 @@ def collect_kric_timetable(context) -> dict[str, Any]:
 
 @op
 @_redact_op_errors
+def collect_kric_routes(context) -> dict[str, Any]:
+    with collection_owner(context.run_id, context.instance):
+        settings = _settings()
+        result = asyncio.run(_run_with_session(settings, KricRouteCollectionService(settings).collect))
+        if result.get("status") in {"partial", "failed"}:
+            raise Failure(description="도시철도 노선 순서 일부를 받지 못했습니다. 정상 저장분은 유지했습니다.",
+                          metadata={**{name: result.get(name, 0) for name in (
+                                        "stored_route_count", "failed_route_count", "no_data_route_count",
+                                        "attempted_route_count", "deferred_route_count")},
+                                    **({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                                        "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
+                                       if result.get("error_code") == SOURCE_SCHEMA_DRIFT else {})},
+                          allow_retries=False)
+        return result
+
+
+@op
+@_redact_op_errors
 def collect_general_rail_timetable(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
@@ -1575,6 +1594,11 @@ def rest_area_fuel_price_collection_job() -> None:
 @_jobs.job(tags=_REFERENCE_TAGS)
 def kric_timetable_collection_job() -> None:
     collect_kric_timetable()
+
+
+@_jobs.job(tags=_REFERENCE_TAGS)
+def kric_route_collection_job() -> None:
+    collect_kric_routes()
 
 
 @_jobs.job(tags=_REFERENCE_TAGS)
@@ -2319,6 +2343,7 @@ definitions = Definitions(
         place_location_collection_job,
         kakao_place_location_collection_job,
         kric_timetable_collection_job,
+        kric_route_collection_job,
         general_rail_timetable_collection_job,
         rest_area_reference_collection_job,
         rest_area_fuel_price_collection_job,
@@ -2359,6 +2384,8 @@ definitions = Definitions(
         transport_schedule(job=kakao_place_location_collection_job, cron_schedule="30 6 * * *"),
         # 시간별로 미수집분을 이어가되 같은 역·운행 기준은 24시간 호출 원장으로 보호한다.
         transport_schedule(job=kric_timetable_collection_job, cron_schedule="0 * * * *"),
+        # 7일이 지난 노선만 부른다. 매시 정각 시간표 수집과 같은 잠금이라 정각을 피한다.
+        transport_schedule(job=kric_route_collection_job, cron_schedule="50 5 * * *"),
         transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
         # 휴게소 기준정보는 저변동(약 200행·1회 호출)이라 하루 한 번, 유가는 4시간마다 갱신한다(ADR-013).
         transport_schedule(job=rest_area_reference_collection_job, cron_schedule="40 3 * * *"),

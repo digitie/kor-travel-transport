@@ -812,6 +812,22 @@ class KricTimetableSnapshot(Base):
     items_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON_TYPE)
 
 
+class KricRouteSnapshot(Base):
+    """권역·노선별 역 순서의 마지막 정상본과 최근 시도 결과. 받은 적이 없으면 `collected_at`·`stops_json`이 비어 있다."""
+
+    __tablename__ = "kric_route_snapshots"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('pending', 'stored', 'no_data', 'error')", name="ck_kric_route_outcome"),
+        CheckConstraint("(collected_at IS NULL) = (stops_json IS NULL)", name="ck_kric_route_collected"),
+    )
+    area_code: Mapped[str] = mapped_column(Text, primary_key=True)
+    line_code: Mapped[str] = mapped_column(Text, primary_key=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(Text)
+    collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stops_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON_TYPE, nullable=True)
+
+
 class RestAreaReference(Base):
     """한국도로공사 공개 기준정보에서 동기화한 고속도로 휴게소."""
 

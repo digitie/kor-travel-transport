@@ -301,7 +301,9 @@ class Snapshot:
             return None
         item = dict(index.by_id[current], feature_id=key)
         if k == FUEL:
-            (item,) = await records.hydrate(self.session, [item])
+            item = next(iter(await records.hydrate(self.session, [item])), None)
+            if item is None:
+                return None
         data = dict(item=item, freshness=self.freshness(k, index))
         if k == REST:
             food = index.extra["food"].get(current)

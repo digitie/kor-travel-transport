@@ -62,6 +62,7 @@ EXPORT_CONN_LIMIT = 6
 EXPORT_DETAIL_CONN_LIMIT = 8
 EXPORT_DETAIL_PATHS = ("/v1/service/exports/airports/GMP/flights", "/v1/service/exports/airports/GMP/parking",
                        "/v1/service/exports/rail-stations/%EC%84%9C%EC%9A%B8%7C2%ED%98%B8%EC%84%A0%2F1/timetable",
+                       "/v1/service/exports/rail-stations/%EC%84%9C%EC%9A%B8%7C2%ED%98%B8%EC%84%A0%2F1/detail",
                        "/v1/service/exports/fuel-stations/A0000001/price-distribution")
 FUEL_BFF_CONN_LIMIT = 16
 FUEL_DIRECT_CONN_LIMIT = 8

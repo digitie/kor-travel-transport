@@ -69,6 +69,38 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
    "departures":["…"]},"…"]}
 ```
 
+## 역 상세
+
+`GET /v1/service/exports/rail-stations/{identity_key}/detail`
+
+2026-12-22 추가. 노선의 역 순서·앞뒤 역과 KRIC 역 파일의 시설 표시를 준다. 키·인증·ETag·503 규칙은 시간표와 같고 저장된 자료만 읽는다.
+일반철도·KTX 키는 404 `RAIL_STATION_DETAIL_UNSUPPORTED`다.
+
+- `routes.status`: `stored`, `not_collected`(아직 받지 못함), `no_data`(원천에 이 노선 자료가 없음), `not_listed`(노선 자료에 이 역이 없음),
+  `unlinked`(공식 역 코드와 연결 안 됨). `stored`가 아니면 `routes.routes`는 빈 목록이다. 최근 시도 결과는 `collection_status`에 따로 준다.
+- `routes.routes[]`: `route_code`·`route_name`, 이 역의 `station_sequence`, `has_branches`, `previous`·`next`, 노선 전체 `stops[]`(순번 순).
+  `stops[].identity_key`는 철도역 export에 있는 역만 채운다. 없으면 이름만 보이고 이동 링크를 만들지 않는다.
+- `previous`·`next`는 원천 순번이 하나 작은 역과 큰 역이다. 상행·하행이나 "이번 열차가 가는 쪽"을 뜻하지 않는다. `status=known`일 때만 `stop`이 있다.
+  - `list_end`: 원천 목록의 끝이다. 종점일 수도, 순환선의 이음매일 수도 있어(2호선 시청·을지로입구) "종점"이라고 쓰지 않는다.
+  - `branched`: 지선 때문에 같은 순번에 여러 역이 있어 하나로 정할 수 없다(1호선 구로 부근, 2호선 신도림·성수 부근, 5호선 강동 부근, 경의중앙선 가좌 부근).
+  - `sequence_gap`: 옆 순번이 원천에 없다(5호선 48번).
+  - `not_adjacent`: 순번은 이어지지만 실제 이웃이 아니다(6호선 구산과 새절. 사이에 응암이 있다).
+- **역 번호·좌표·시간표로 이웃을 채우지 않는다.** 소비자도 `known`이 아닌 쪽을 비워 둔다.
+- `facilities[]`는 `transfer`·`lost_and_found`·`safety_step`·`screen_door`·`platform_connection` 다섯 항목이 항상 있다.
+  `available`은 `true`(있음), `false`(원천이 없다고 적음), `null`(빈칸이거나 뜻이 확인되지 않은 표기)이다. **`null`을 "없음"으로 보이지 않는다.**
+  `source_value`는 원문이다.
+- 화장실·승강기·에스컬레이터·수유실·휠체어 시설은 **들어 있지 않다.** KRIC 편의정보의 이용 승인이 없어서다([신청 목록](research/kric-api-applications.md#2026-12-22-승인-확인)).
+- `meta.source_collected_at`은 노선 순서 저장 시각이다. 14일을 넘으면 `source_status=stale`이다. 시설의 저장 시각은 `facilities_collected_at`이다.
+
+```json
+{"identity_key":"서울교통공사|2호선|222|강남","station_name":"강남","line_name":"2호선",
+ "routes":{"status":"stored","collection_status":"stored","stale":false,"source_name":"KRIC","routes":[
+  {"route_code":"2","route_name":"2호선","station_sequence":23,"has_branches":true,
+   "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"}},
+   "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"}},"stops":["…"]}]},
+ "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"가능"},"…"]}
+```
+
 ## 일반철도·KTX는 역 하나의 시간표가 없다
 
 확인한 원천(2026-12-02): transport의 일반철도 조회는 TAGO 열차정보(`/v1/transport/rail/general/timetable`,
@@ -81,3 +113,4 @@ departure_date)`). 역 하나의 출발 안내판 API가 없고, 이 경로는 �
 
 검증: `backend/tests/test_service_rail_timetable.py`(행선지 묶음·다음 열차 3개·도착 전용 묶음·공개 시간표와 같은 행·`|` 원문/인코딩 키·
 direction 필터·미래 날짜 달력/달력 없음·날짜 범위 422·수집 전 200(`source_status=ok`)·stale·404 code 둘·membership 밖 404·ETag/gzip·인증).
+역 상세는 `backend/tests/test_service_rail_station_detail.py`, 노선 순서 수집은 `backend/tests/test_kric_route_collection.py`.

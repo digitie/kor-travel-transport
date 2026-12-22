@@ -394,6 +394,7 @@ def test_dagster_definitions_register_every_collection_domain() -> None:
         "place_location_collection_job",
         "kakao_place_location_collection_job",
         "kric_timetable_collection_job",
+        "kric_route_collection_job",
         "general_rail_timetable_collection_job",
     }
     assert {definitions.get_job_def(name).name for name in job_names} == job_names
@@ -419,6 +420,7 @@ def test_dagster_definitions_enable_every_schedule_and_serialize_overlapping_gro
         "place_location_collection_job_schedule",
         "kakao_place_location_collection_job_schedule",
         "kric_timetable_collection_job_schedule",
+        "kric_route_collection_job_schedule",
         "general_rail_timetable_collection_job_schedule",
     }
     assert {definitions.get_schedule_def(name).default_status.name for name in schedule_names} == {"RUNNING"}

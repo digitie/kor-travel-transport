@@ -66,6 +66,22 @@ def aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
+@asynccontextmanager
+async def kric_lease(session: AsyncSession) -> AsyncIterator[bool]:
+    """KRIC을 부르는 수집(시간표·노선 순서)이 함께 쓰는 잠금. 동시에 하나만 부른다."""
+    engine = session.bind
+    if engine is None or engine.dialect.name != "postgresql":
+        yield True
+        return
+    async with engine.connect() as connection:
+        acquired = bool(await connection.scalar(text("SELECT pg_try_advisory_lock(hashtext('transport:kric_timetable'))")))
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                await connection.execute(text("SELECT pg_advisory_unlock(hashtext('transport:kric_timetable'))"))
+
+
 class KricTimetableCollectionService:
     def __init__(
         self, settings: Settings, *, client_factory: Callable[..., Any] = KricClient,
@@ -79,24 +95,10 @@ class KricTimetableCollectionService:
         self.code_fetcher = code_fetcher or self._fetch_codes
         self.sleep = sleep
 
-    @asynccontextmanager
-    async def _lease(self, session: AsyncSession) -> AsyncIterator[bool]:
-        engine = session.bind
-        if engine is None or engine.dialect.name != "postgresql":
-            yield True
-            return
-        async with engine.connect() as connection:
-            acquired = bool(await connection.scalar(text("SELECT pg_try_advisory_lock(hashtext('transport:kric_timetable'))")))
-            try:
-                yield acquired
-            finally:
-                if acquired:
-                    await connection.execute(text("SELECT pg_advisory_unlock(hashtext('transport:kric_timetable'))"))
-
     async def collect(self, session: AsyncSession) -> dict[str, Any]:
         if not self.settings.kric_timetable_collection_enabled or not self.settings.kric_service_key:
             return {"status": "skipped", "reason": "KRIC timetable collection is disabled or unconfigured"}
-        async with self._lease(session) as acquired:
+        async with kric_lease(session) as acquired:
             if not acquired:
                 return {"status": "skipped", "reason": "another KRIC batch is active"}
             latest = await session.scalar(select(CollectionRun).where(CollectionRun.trigger == TRIGGER).order_by(CollectionRun.started_at.desc()).limit(1))

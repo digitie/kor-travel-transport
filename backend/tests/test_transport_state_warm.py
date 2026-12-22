@@ -154,6 +154,20 @@ async def test_previous_generation_is_labelled_and_never_hides_failure_or_expiry
     assert (await world.read().index(FUEL)).stamp == world.read().stamp(FUEL)
 
 
+async def test_station_newer_than_the_request_snapshot_is_skipped(monkeypatch):
+    from app import transport_records as records
+
+    class EmptySession:
+        async def execute(self, _statement):
+            return []
+
+    async def no_rows(_session, _statement):
+        return []
+
+    monkeypatch.setattr(records, "fuel_rows", no_rows)
+    assert await records.hydrate(EmptySession(), [{"_id": 7, "feature_id": "new"}]) == []
+
+
 async def test_changed_inputs_settle_and_failures_back_off(monkeypatch):
     world = World(monkeypatch)
     assert world.read().due(FUEL)

@@ -116,10 +116,8 @@ def build_rail_page(
     )
 
 
-async def read_station_timetable(
-    session: AsyncSession, identity_key: str, service_date: date | None, direction: str | None,
-    *, allow_holiday_fallback: bool = False,
-) -> RailStationTimetableExport:
+async def published_station(session: AsyncSession, identity_key: str, *, unsupported: str) -> RailStationReference:
+    """철도역 export가 지금 내는 도시철도역. 모르는 키와 일반철도 키(`unsupported`)는 `RailStationMissing`이다."""
     if session.bind.dialect.name == "postgresql":
         await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         await session.execute(text(f"SET LOCAL statement_timeout = {int(RAIL_STATEMENT_TIMEOUT_MS)}"))
@@ -127,12 +125,20 @@ async def read_station_timetable(
         known = await session.scalar(select(RailStationReference.id).where(
             RailStationReference.source == KRIC_GENERAL_SOURCE, RailStationReference.identity_key == identity_key))
         published = known is not None and await _published(session, KRIC_GENERAL_SCOPE, known)
-        raise RailStationMissing(RAIL_STATION_TIMETABLE_UNSUPPORTED if published else RAIL_STATION_NOT_FOUND)
+        raise RailStationMissing(unsupported if published else RAIL_STATION_NOT_FOUND)
     place = await session.scalar(select(RailStationReference).where(
         RailStationReference.source == KRIC_FILE_SOURCE, RailStationReference.identity_key == identity_key))
     # 철도역 export가 지금 내는 집합(승인 head의 membership)에 없는 역은 모르는 키로 본다.
     if place is None or not await _published(session, KRIC_FILE_SCOPE, place.id):
         raise RailStationMissing(RAIL_STATION_NOT_FOUND)
+    return place
+
+
+async def read_station_timetable(
+    session: AsyncSession, identity_key: str, service_date: date | None, direction: str | None,
+    *, allow_holiday_fallback: bool = False,
+) -> RailStationTimetableExport:
+    place = await published_station(session, identity_key, unsupported=RAIL_STATION_TIMETABLE_UNSUPPORTED)
     now = now_utc()
     today = to_seoul(now).date()
     day = service_date or today

@@ -97,5 +97,17 @@ PinVi처럼 두 필드를 전달하지 않는 소비자는 기본값을 유지�
   빈 응답만으로 실제 운행 시각이 같다고 판단할 수 없다. 대체표는 참고용으로 표시하고 공개 상세·요약과 service export에서
   다음 열차를 계산하지 않는다(`next_departures_available=false`).
 
+### 노선별 역 순서
+
+`trainUseInfo/subwayRouteInfo`를 `kric_route_collection_job`이 받아 `kric_route_snapshots`에 (권역, 노선)마다 한 행으로 저장한다.
+매일 05:50에 돌지만 마지막 시도가 7일 지난 노선만 부른다. 실패한 노선은 다음 날 다시 본다. 시간표와 같은 설정
+(`KRIC_TIMETABLE_COLLECTION_ENABLED`, 간격, 호출 상한)과 같은 잠금을 써서 KRIC 동시 호출은 하나다.
+
+- 대상은 활성 `kric_station_codes`의 운영기관·노선이다. 코드 파일에 권역이 없어 운영기관으로 정한다(부산·부산김해 02, 대구 03, 광주 04,
+  대전 05, 코레일 동해선 02·대경선 03, 나머지 01).
+- 실패·빈 응답·다른 노선의 응답은 마지막 정상 저장본을 바꾸지 않고 `outcome`만 남긴다.
+- 인증·한도 오류와 형식 변경은 이 수집만 하루 쉬게 한다. KRIC 이용 승인은 서비스마다 따로라서 시간표 수집에는 영향을 주지 않는다.
+- 지선은 한 `routCd` 안에 같은 순번으로 섞여 온다. 앞뒤 역 판정은 [철도역 상세 계약](../service-rail-station-detail.md#역-상세)을 따른다.
+
 현재 이 문서는 구현 계약이다. DB·Dagster·조회·UI·운영 검증의 실제 완료 상태는
 `docs/resume.md`와 해당 PR의 검증 기록으로 판단한다.
