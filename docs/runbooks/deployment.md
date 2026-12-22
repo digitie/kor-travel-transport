@@ -1508,7 +1508,7 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
    `sudo -n ktdctl targets validate --json`에서 `k = targets.transport.host`(hosts **키**, 예 `odroid` — `host:`를 생략한 default
    target에서도 resolve된 키가 실린다, 비어 있으면 거부)를 읽어 `hosts.<k>.addr == "192.168.1.13"`(두 스크립트 모두 같은 키;
    registry에 `transport-admin` target은 없다; `hosts` 필드 부재·키 없음도 거부 — Manager T-MGR-01a 출력 계약, ADR-014 "후속") ∧
-   `.env.prod`를 호출 사용자(digitie)가 읽을 수 있음 ∧ 이미지 dagster 버전 == odroid plane 버전(기존 검사 그대로) ∧ odroid webserver
+   `.env.prod`를 호출 사용자(digitie)가 읽을 수 있음 ∧ 이미지 dagster 버전이 odroid plane과 같은 minor이고 더 높지 않음(기존 검사 그대로) ∧ odroid webserver
    workspace에 location 있음(4a 마지막 단계의 결과 — 기존 가드 `remote.sh:222-226` 그대로). 이어서 fresh `migrate`(Alembic head) →
    backend·frontend·code-server 기동 → webserver가 code-server를 다시 로드해 `RepositoryLocation`(`wait_location_loaded`, 최대 3분 —
    ADR-014 결정 10 전제 ②; 당시 계획은 안 되면 odroid `ensure dagster` 1회로 webserver 재생성 뒤 재시도 — 현재는 Manager
