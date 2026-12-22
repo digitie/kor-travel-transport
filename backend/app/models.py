@@ -828,6 +828,45 @@ class KricRouteSnapshot(Base):
     stops_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON_TYPE, nullable=True)
 
 
+class RailAmenityFile(Base):
+    """역사 편의시설 공개 파일마다 마지막 확인 결과와 게시한 파일의 포털 수정일. 받은 적이 없으면 `collected_at`이 비어 있다."""
+
+    __tablename__ = "rail_amenity_files"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('pending', 'stored', 'unchanged', 'error')", name="ck_rail_amenity_file_outcome"),
+        CheckConstraint(
+            "(collected_at IS NULL) = (modified_on IS NULL) AND (collected_at IS NULL) = (row_count IS NULL)",
+            name="ck_rail_amenity_file_collected"),
+    )
+    dataset_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    amenity_code: Mapped[str] = mapped_column(Text)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: 내용이 이상해 게시하지 않은 파일의 수정일. 같은 파일을 다시 받지 않는다.
+    rejected_modified_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    parser_revision: Mapped[int] = mapped_column(Integer)
+    collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    modified_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    unlinked_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class RailAmenityStation(Base):
+    """편의시설 파일에 적힌 역 하나의 시설 목록. 이름은 맞추기용으로 정리한 값이고, 역을 정하지 못하면 `identity_key`가 비어 있다."""
+
+    __tablename__ = "rail_amenity_stations"
+    __table_args__ = (Index("ix_rail_amenity_station_identity", "identity_key"),)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("rail_amenity_files.dataset_id", ondelete="CASCADE"), primary_key=True)
+    operator_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    line_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    station_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    identity_key: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    #: 이 역의 행들에서 날짜로 읽힌 기준일 가운데 가장 이른 날.
+    reference_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    items_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON_TYPE)
+
+
 class RestAreaReference(Base):
     """한국도로공사 공개 기준정보에서 동기화한 고속도로 휴게소."""
 

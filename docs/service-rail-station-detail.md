@@ -73,7 +73,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 
 `GET /v1/service/exports/rail-stations/{identity_key}/detail`
 
-2026-12-22 추가. 노선의 역 순서·앞뒤 역과 KRIC 역 파일의 시설 표시를 준다. 키·인증·ETag·503 규칙은 시간표와 같고 저장된 자료만 읽는다.
+2026-12-22 추가. 노선의 역 순서·앞뒤 역, KRIC 역 파일의 시설 표시, 편의시설 목록(2026-12-23)을 준다. 키·인증·ETag·503 규칙은 시간표와 같고 저장된 자료만 읽는다.
 일반철도·KTX 키는 404 `RAIL_STATION_DETAIL_UNSUPPORTED`다.
 
 - `routes.status`: `stored`, `not_collected`(아직 받지 못함), `no_data`(원천에 이 노선 자료가 없음), `not_listed`(노선 자료에 이 역이 없음),
@@ -101,7 +101,16 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 - `facilities[]`는 `transfer`·`lost_and_found`·`safety_step`·`screen_door`·`platform_connection` 다섯 항목이 항상 있다.
   `available`은 `true`(있음), `false`(원천이 없다고 적음), `null`(빈칸이거나 뜻이 확인되지 않은 표기)이다. **`null`을 "없음"으로 보이지 않는다.**
   `source_value`는 원문이다. 서울교통공사 환승역은 `가능` 대신 `O`로 적혀 있다. 이 회사의 환승역이 아닌 역은 빈칸이라 `null`이다.
-- 화장실·승강기·에스컬레이터·수유실·휠체어 시설은 **들어 있지 않다.** KRIC 편의정보의 이용 승인이 없어서다([신청 목록](research/kric-api-applications.md#2026-12-22-승인-확인)).
+- `amenities[]`는 KRIC 편의시설 공개 파일의 16개 항목이 항상 있다: `elevator` 엘리베이터, `escalator` 에스컬레이터, `wheelchair_lift` 휠체어리프트,
+  `moving_walk` 무빙워크, `toilet` 화장실, `nursing_room` 수유실, `wheelchair_charger` 전동휠체어 충전, `phone_charger` 휴대전화 충전,
+  `customer_center` 고객센터, `mobility_helper` 교통약자 도우미, `lost_and_found` 유실물센터, `locker` 물품보관함, `civil_kiosk` 무인민원발급기,
+  `atm` ATM, `bicycle_rack` 자전거 보관소, `transfer_parking` 환승주차장. 무엇을 화면에 보일지는 소비자가 정한다.
+  - `status`: `listed`(이 역의 자료가 있음), `no_data`(파일에서 이 역을 찾지 못함), `not_collected`(파일을 아직 받지 못함).
+    **`no_data`를 "시설 없음"으로 보이지 않는다.** 파일에는 시설이 있는 역만 적힌 것으로 보이고, 이름이 달라 잇지 못한 역도 여기에 든다.
+  - `items[]`는 파일의 한 행이고 값은 원문 문자열이다(층, 상세 위치, 가까운 출입구, 운영 시간, 전화, 대수 등). 없는 값은 `null`이다.
+    `operation_status`는 파일 기준일의 상태이고 지금 상태가 아니다.
+  - 기준일은 시설마다, 역마다 다르다(2020~2026년). `reference_date`는 이 역 자료 가운데 가장 이른 기준일이고 각 행에도 있다. 날짜로 읽히지 않으면
+    `null`이다. **화면에는 기준일을 함께 보인다.** `collected_at`은 이 서비스가 파일을 게시한 시각이다.
 - `meta.source_collected_at`은 노선 순서 저장 시각이다. 14일을 넘으면 `source_status=stale`이다. 시설의 저장 시각은 `facilities_collected_at`이다.
 
 ```json
@@ -110,7 +119,10 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
   {"route_code":"2","route_name":"2호선","station_sequence":23,"has_branches":true,
    "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"}},
    "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"}},"stops":["…"]}]},
- "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"]}
+ "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"],
+ "amenities":[{"code":"toilet","name":"화장실","status":"listed","reference_date":"2025-12-31","collected_at":"2027-01-01T19:21:00Z",
+   "items":[{"location":"지하1층 대합실","ground":"지하","floor":"1","gate":"내부","exit_number":"1","reference_date":"2025-12-31","…":null}]},
+  {"code":"moving_walk","name":"무빙워크","status":"no_data","items":[],"reference_date":null,"collected_at":"2027-01-01T19:20:00Z"},"…"]}
 ```
 
 ## 일반철도·KTX는 역 하나의 시간표가 없다
@@ -125,4 +137,4 @@ departure_date)`). 역 하나의 출발 안내판 API가 없고, 이 경로는 �
 
 검증: `backend/tests/test_service_rail_timetable.py`(행선지 묶음·다음 열차 3개·도착 전용 묶음·공개 시간표와 같은 행·`|` 원문/인코딩 키·
 direction 필터·미래 날짜 달력/달력 없음·날짜 범위 422·수집 전 200(`source_status=ok`)·stale·404 code 둘·membership 밖 404·ETag/gzip·인증).
-역 상세는 `backend/tests/test_service_rail_station_detail.py`, 노선 순서 수집은 `backend/tests/test_kric_route_collection.py`, 이웃 확인은 `backend/tests/test_kric_route_neighbors.py`.
+역 상세는 `backend/tests/test_service_rail_station_detail.py`, 노선 순서 수집은 `backend/tests/test_kric_route_collection.py`, 이웃 확인은 `backend/tests/test_kric_route_neighbors.py`, 편의시설 파일 수집과 역 연결은 `backend/tests/test_rail_amenity_collection.py`.

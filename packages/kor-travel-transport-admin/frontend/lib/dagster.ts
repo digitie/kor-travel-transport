@@ -16,6 +16,7 @@ export function statusLabel(value: string): string {
 JOB_LABELS.general_rail_timetable_collection_job = "일반철도 예정 시간표";
 JOB_LABELS.kric_timetable_collection_job = "도시철도 예정 시간표";
 JOB_LABELS.kric_route_collection_job = "도시철도 노선별 역 순서";
+JOB_LABELS.rail_amenity_collection_job = "역사 편의시설 파일";
 JOB_LABELS.place_location_collection_job = "시설 좌표 보강 (VWorld)";
 JOB_LABELS.kakao_place_location_collection_job = "시설 좌표 보강 (Kakao)";
 JOB_LABELS.rest_area_reference_collection_job = "휴게소 기준정보";

@@ -1,4 +1,4 @@
-"""도시철도 역 상세 service export: 노선의 역 순서·앞뒤 역과 역 파일의 시설 표시.
+"""도시철도 역 상세 service export: 노선의 역 순서·앞뒤 역, 역 파일의 시설 표시, 편의시설 파일의 목록.
 
 키·인증·404·ETag 관례는 역 시간표(`export_rail_timetable`)와 같다. 저장된 자료만 읽는다.
 
@@ -13,16 +13,18 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any
 
 from fastapi import APIRouter, Depends, Path, Request, Response
-from kric import parse_station_file_facility_states
+from kric import STATION_AMENITY_DATASETS, parse_station_file_facility_states
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import coded_not_found
 from app.core.time_utils import now_utc, serialize_utc
-from app.models import KricRouteSnapshot, KricStationCode, RailStationReference, ReferenceExportState
+from app.models import (
+    KricRouteSnapshot, KricStationCode, RailAmenityFile, RailAmenityStation, RailStationReference, ReferenceExportState,
+)
 from app.schemas import (
-    ExportRailNeighbor, ExportRailRoute, ExportRailRouteStop, ExportRailRoutes, ExportRailStationFacility,
+    ExportRailAmenity, ExportRailAmenityItem, ExportRailNeighbor, ExportRailRoute, ExportRailRouteStop, ExportRailRoutes, ExportRailStationFacility,
     RailStationDetailExport, ServiceExportMeta,
 )
 from app.services.export_price_history import _response, history_statement_deadline
@@ -118,6 +120,24 @@ async def _routes(session: AsyncSession, place: RailStationReference) -> ExportR
         stale=route_age_stale(saved.collected_at, now_utc()), routes=routes, **attempt)
 
 
+async def _amenities(session: AsyncSession, identity_key: str) -> list[ExportRailAmenity]:
+    """시설 16개를 파일 번호 순서와 관계없이 정해진 순서로 준다. 파일에 없는 역을 "시설 없음"으로 바꾸지 않는다."""
+    collected = {row.dataset_id: serialize_utc(row.collected_at) for row in (await session.execute(
+        select(RailAmenityFile.dataset_id, RailAmenityFile.collected_at)
+        .where(RailAmenityFile.collected_at.is_not(None)))).all()}
+    mine = {row.dataset_id: row for row in (await session.scalars(
+        select(RailAmenityStation).where(RailAmenityStation.identity_key == identity_key))).all()}
+    amenities = []
+    for dataset_id, dataset in STATION_AMENITY_DATASETS.items():
+        row = mine.get(dataset_id)
+        amenities.append(ExportRailAmenity(
+            code=dataset.code, name=dataset.name, collected_at=collected.get(dataset_id),
+            status="listed" if row is not None else "no_data" if dataset_id in collected else "not_collected",
+            items=[ExportRailAmenityItem(**item) for item in row.items_json] if row is not None else [],
+            reference_date=row.reference_date if row is not None else None))
+    return amenities
+
+
 async def read_station_detail(session: AsyncSession, identity_key: str) -> RailStationDetailExport:
     place = await published_station(session, identity_key, unsupported=RAIL_STATION_DETAIL_UNSUPPORTED)
     routes = await _routes(session, place)
@@ -131,6 +151,7 @@ async def read_station_detail(session: AsyncSession, identity_key: str) -> RailS
         facilities=file_facilities(place.raw_item_json or {}),
         facilities_collected_at=serialize_utc(place.last_seen_at),
         facilities_reference_date=place.data_reference_date,
+        amenities=await _amenities(session, identity_key),
     )
 
 
@@ -151,7 +172,7 @@ def build_rail_station_detail_router(get_db: Callable[..., AsyncIterator[AsyncSe
             "`/rail-stations` export의 natural_key. URL 인코딩해서 보낸다(`|`는 그대로 둬도 된다)")),
         session: AsyncSession = Depends(get_db),
     ) -> Response:
-        """도시철도 역의 노선별 역 순서·앞뒤 역과 역 파일의 시설 표시.
+        """도시철도 역의 노선별 역 순서·앞뒤 역, 역 파일의 시설 표시, 편의시설 목록.
 
         404 problem의 `code`: `RAIL_STATION_NOT_FOUND`(모르는 키), `RAIL_STATION_DETAIL_UNSUPPORTED`(일반철도·KTX 키).
         노선 자료가 없으면 200이고 `routes.status`가 이유를 말한다. 문장 상한(5초) 초과는 503 `EXPORT_QUERY_TIMEOUT`.

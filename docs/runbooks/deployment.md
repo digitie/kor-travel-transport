@@ -239,7 +239,7 @@ clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을
 **쓸 수 있는 조건**: 새 release의 Transport schedule·sensor **집합이 운영과 같아야** 한다. Manager 사후 검사는 receipt와 키 집합을
 그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
 시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
-예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
+예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`, `rail_amenity_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
 생긴 교체만 통과한다. 교체와 사후 검사는 한 명령 안에서 이어져 그 사이에 손으로 멈출 수 없으므로 **코드 기본값이 `STOPPED`여야 한다**.
 이때 `restore`는 기존 것을 모두 되돌린 뒤 "집합이 다르다"며 종료 코드 2로 끝난다. 추가된 이름만 다르면 정상이고, 새 schedule은 그 뒤에 따로 시작한다.
 
@@ -579,6 +579,17 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 - 여객선이 끝난 실행의 `past_schedule_empty`. 0이면 공급자가 지난 날짜의 스케줄을 준다. 45 안팎이면 주지 않는 것이므로 수집 방식을 바꾼다
   ([여러 날에 나눠 받기](../design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
 - 기동 직후 `parking_history_rebuild` 종료 로그의 `full_load_ms`. 응답을 막지 않으려고 쉬면서 읽으므로 이전(약 80초)보다 길다.
+
+## 0075 배포 — 역사 편의시설 파일
+
+`0075_rail_amenities`는 새 표 두 개만 만든다. 교체 순서는 0073 절의 1~6과 같고 새 schedule은 `rail_amenity_collection_job_schedule` 하나다.
+
+**먼저 배포돼 있어야 하는 것**: 이 이름의 추가를 허용하는 Manager.
+
+- 일정을 시작한 뒤 이 작업을 한 번 실행한다(파일 16개, 요청 32회, 몇 분). 그 전까지 역 상세의 `amenities[].status`는 `not_collected`다.
+- 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지 본다.
+- **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
+  이미지로 `alembic downgrade 0074_mobility_resume`을 먼저 돌린다(편의시설 표가 지워지고, 다시 올리면 파일을 다시 받는다).
 
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
 

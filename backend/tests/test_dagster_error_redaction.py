@@ -117,6 +117,7 @@ JOB_CRASH_OPS = [
     ("kakao_place_location_collection_job", "collect_kakao_place_locations"),
     ("kric_timetable_collection_job", "collect_kric_timetable"),
     ("kric_route_collection_job", "collect_kric_routes"),
+    ("rail_amenity_collection_job", "collect_rail_amenities"),
     ("rest_area_reference_collection_job", "collect_rest_area_reference"),
     ("rest_area_fuel_price_collection_job", "collect_rest_area_fuel_prices"),
     ("rest_area_food_collection_job", "collect_rest_area_food"),
