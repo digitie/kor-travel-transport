@@ -5,6 +5,7 @@ import pytest
 from app.dagster import definitions
 from app.dagster.definitions import _collection_failure_metadata
 from dagster import Failure
+from opinet import OpinetIncompleteRegionsError
 
 
 def test_parse_diagnostics_keep_counts_without_raw_response_or_secrets():
@@ -33,6 +34,15 @@ def test_opinet_timeout_reports_bounded_retry_after_protection():
     assert detail["recovery_hint"] == "RETRY_AFTER_BACKOFF"
     assert detail["retryable"] is True
     assert "fuel_price_count" not in detail and "traffic_snapshot_count" not in detail
+
+
+def test_incomplete_opinet_regions_have_their_own_code():
+    detail = _collection_failure_metadata({
+        "collection_run_id": 13, "status": "failed",
+        "errors": [str(OpinetIncompleteRegionsError(level="sido", found=9, expected=16))],
+    }, "fuel")
+    assert (detail["error_code"], detail["stage"], detail["retryable"]) == (
+        "OPINET_REGIONS_INCOMPLETE", "provider_fetch", True)
 
 
 @pytest.mark.parametrize("provider_code", ["EXCEEDED_LIMIT", "INVALID_KEY", "EXPIRED_KEY", "NO_REGISTERED_KEY"])

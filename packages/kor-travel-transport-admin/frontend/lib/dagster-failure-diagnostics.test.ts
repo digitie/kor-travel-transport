@@ -47,6 +47,11 @@ describe("수집 실패 상세의 서버 정제", () => {
     expect(failureDiagnostic({ message: "ALERT_PROVIDER_RATE_LIMIT" })).toContain("한도 종류와 복구 정책");
     expect(failureDiagnostic({ message: "Opinet browser action failed: cause=TimeoutError" })).toContain("OPINET_BROWSER_TIMEOUT");
   });
+  it("오피넷 지역 목록이 일부만 온 실패를 따로 보여준다", () => {
+    const result = failureDiagnostic({ message: "교통정보 수집에 실패했습니다(status=failed): Opinet browser region list is incomplete: level=sido found=9 expected>=16" });
+    expect(result).toContain("오류 코드: OPINET_REGIONS_INCOMPLETE");
+    expect(result).toContain("직전 전국 자료를 유지");
+  });
   it("오피넷 시각 자원 차단 실패와 자동 재시도 여부를 구분한다", () => {
     const result = failureDiagnostic({ message: "교통정보 수집에 실패했습니다(status=failed): Opinet browser resource policy failed command=Fetch.failRequest cause=Error reason=unclassified" });
     expect(result).toContain("오류 코드: OPINET_BROWSER_RESOURCE_POLICY");

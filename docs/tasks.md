@@ -55,6 +55,13 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   고친 뒤 운영 자료로 짝을 다시 재서 전후를 비교한다. 규칙은 [휴게소 연결 규칙](architecture/rest-area-links.md#알려진-한계).
 - [ ] **REST-LINK-PREFIX-PAIR-20261222 / P2 / Transport** — 앞부분만 같은 이름의 자동 짝(예: 밀양주유소와 밀양영남루(함양), 서울주유소와 서울만남(부산), 모두 0.85)이
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
+- [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
+  경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
+- [ ] **OPINET-PARTIAL-DAYS-REPAIR-20261223 / P2 / 배포 담당** — 일부 시도로 만들어진 일별 통계 4일(11-10, 11-18, 12-05, 12-16)을 고친다. #468 배포와
+  소유자 승인 뒤에만 `scripts/repair-fuel-partial-days.sh`를 돌린다(미리 보기 포함).
+- [ ] **OPINET-DIP-20261104 / P3 / Transport** — 2026-11-04 09:35 KST 수집은 269개 지역을 모두 돌았지만 약 60곳 적었다. 직전 회차의 68곳이 전국에 흩어져 빠졌고
+  57곳은 다음 회차에 돌아왔다. 돌아온 57곳 중 55곳은 그 회차에 가격이 없었다. 특정 지역이나 탭의 누락은 아니어서 원천이 가격 없는 곳을 잠시 뺀 것으로 보인다(확정 아님).
+  다시 생기면 회차 사이에 빠진 주유소의 가격 유무를 본다.
 - [ ] **MAP-CALL-BASELINE / P1 / Transport** — odroid 운영 기준선([보고서](reports/2026-11-24-map-call-performance-reliability.md) §4.4):
   T1·T3 첫·warm 지연, places `proxy_margin_ms`, 통계 재대조·장기 복구 시간, 이력 재구성 `peak_rss_kib`(512MiB 한도 판단, §9 #4).
   함께: Map 상태 job의 export 503 code 분류 1~2주기(#277, MAP-CALL-DEPLOY-HOLD 해제 조건).
@@ -99,6 +106,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **DAGSTER-RUNTIME-PRIORITY-20261124 / P1** — 12-05(배포 뒤 1주)에 다시 본다. 12-01 중간: 최근 7일 `max_runtime` 종료 0건
   (공항 p95 371·최대 672초, 고속도로 p95 376·최대 705초 — 상한 1,800·1,200초), 고속도로 run 하루 약 180개(실효 주기 약 8분, 이전 약 9분).
   남은 것: 고속도로 `skipped` 수의 원천별 집계(이전 14일 498).
+- [ ] **OPINET-SIDO-SHRINK-20261223 / P2 / python-opinet-api·Transport** — 전체 하한(시도 16, 시군구 242)은 한 시도 안의 누락을 못 막는다. 269곳에서
+  27곳까지 빠져도 통과하므로 강원이 18곳 중 1곳만 와도 252곳으로 저장하고, 한 시도의 주유소가 0곳이어도 저장한다(운영에서 본 적은 없다).
+  직전 성공과 **시도별로** 비교한다: ① 시군구 수는 지역 목록을 읽은 직후, 가격을 요청하기 전에 본다. ② 주유소 수는 수집을 마친 뒤 게시하기 전에 본다.
+  정할 것: 줄었다고 볼 비율, 통합·분구처럼 실제로 줄었을 때 푸는 방법(휴게소 축소 가드처럼 같은 결과가 이어지면 풀지, 운영자가 풀지),
+  ②에서 막았을 때 2~3시간짜리 수집을 버릴지 그 시도만 직전 자료로 둘지.
 - [ ] **FUEL-RETRY-20261123 / P1** — 12-01 확인: 최근 7일 유가 run 20개에 `resource policy failed` 0건, PostgreSQL
   `reference_export_input_revisions` lock timeout 0건. 남은 것: 같은 run 안 step 재시도(`FUEL_RETRY_POLICY`)가 체크포인트에서 이어 하는지 —
   7일 동안 step 재시도 요청은 11-27 23:00 UTC run의 1건뿐이고 배포 중 run 취소로 생긴 것이라 재시도 전에 run이 끝났다(관찰 못 함).

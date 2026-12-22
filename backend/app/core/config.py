@@ -117,6 +117,11 @@ class Settings(BaseSettings):
     fuel_price_history_statement_timeout_ms: int = Field(default=3_000, ge=100, le=30_000)
     opinet_browser_enabled: bool = True
     opinet_query_level: str = "sigungu"
+    #: 유가 전국 수집이 읽어야 할 시도·시군구 목록의 하한. 모자라면 저장하지 않고 실패한다(일부 지역만 최신이 되는 것을 막는다).
+    #: 시도 16은 2026-12 현재 화면의 시도 수다. 시군구 242는 정상 회차가 늘 준 269의 90%로, 통합이나 주유소가 없는
+    #: 군이 몇 곳 생겨도 지나간다. 개편으로 실제 수가 하한보다 적어지면 값을 낮춘다(docs/runbooks/deployment.md).
+    opinet_min_sido_count: int = Field(default=16, ge=1)
+    opinet_min_sigungu_count: int = Field(default=242, ge=1)
     opinet_browser_channel: str | None = None
     opinet_browser_timeout_ms: int = Field(default=60_000, gt=0)
     opinet_checkpoint_path: str | None = None

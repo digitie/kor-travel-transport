@@ -13,16 +13,18 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+from opinet import OpinetIncompleteRegionsError
 from sqlalchemy import func, select
 
 from app.core.time_utils import now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory, init_database
-from app.models import HighwayIncident, TransportCollectionState
+from app.models import FuelLatestPrice, HighwayIncident, TransportCollectionState
 from app.services.transport_collection import (
     FUEL_NEXT_DUE_START_SLACK,
     INCIDENT_SOURCE,
     OPINET_SOURCE,
     TRAFFIC_SOURCE,
+    LiveTransportProvider,
     TransportCollectionService,
     _fuel_last_attempt_failed,
 )
@@ -100,6 +102,53 @@ def test_regular_run_does_not_bypass_the_reservation_after_a_failure(tmp_path: P
     assert (first["status"], second["status"], calls) == ("failed", "skipped", 1)
     due = serialize_utc(after.next_due_at)
     assert due == serialize_utc(before["last_started_at"]) + provider.next_fuel_interval() - FUEL_NEXT_DUE_START_SLACK
+
+
+def test_incomplete_regions_keep_the_previous_nationwide_prices(tmp_path: Path) -> None:
+    """일부 시도만 보인 회차(2026-10-25~12-20 9회)는 실패로 남고, 마지막 성공 시각과 가격을 바꾸지 않는다."""
+    settings = build_settings(tmp_path)
+    provider = FakeTransportProvider()
+
+    async def run():
+        engine, factory = create_engine_and_session_factory(settings.database_url)
+        await init_database(engine)
+        service = TransportCollectionService(settings, provider)
+
+        async def stored(session):
+            state = await session.scalar(select(TransportCollectionState).where(
+                TransportCollectionState.source == OPINET_SOURCE).execution_options(populate_existing=True))
+            prices = (await session.execute(select(
+                FuelLatestPrice.fuel_station_id, FuelLatestPrice.price, FuelLatestPrice.collected_at,
+            ).order_by(FuelLatestPrice.fuel_station_id, FuelLatestPrice.product_code))).all()
+            return state, [tuple(row) for row in prices]
+
+        async with factory() as session:
+            assert (await service.collect(session, trigger="test", scope="fuel"))["status"] == "success"
+            state, before = await stored(session)
+            success_at = state.last_success_at
+            state.next_due_at = now_utc() - timedelta(minutes=1)
+            await session.commit()
+            provider.collect_fuel = AsyncMock(
+                side_effect=OpinetIncompleteRegionsError(level="sido", found=9, expected=16))
+            failed = await service.collect(session, trigger="test", scope="fuel")
+            state, after = await stored(session)
+            result = (failed["status"], state.last_success_at == success_at, _fuel_last_attempt_failed(state))
+        await service.close()
+        await engine.dispose()
+        return result, before, after
+
+    result, before, after = asyncio.run(run())
+    assert result == ("failed", True, True)
+    assert before and after == before
+
+
+def test_live_provider_passes_the_region_minimums_to_the_collector(tmp_path: Path) -> None:
+    settings = build_settings(tmp_path)
+    assert (settings.opinet_min_sido_count, settings.opinet_min_sigungu_count) == (16, 242)
+    settings.opinet_browser_enabled = True
+    settings.opinet_min_sido_count, settings.opinet_min_sigungu_count = 15, 200
+    collector = LiveTransportProvider(settings).opinet
+    assert (collector.min_sido_count, collector.min_sigungu_count) == (15, 200)
 
 
 def test_last_attempt_failed_needs_an_error_newer_than_the_last_success() -> None:
