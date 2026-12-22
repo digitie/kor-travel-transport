@@ -583,13 +583,29 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
 - **event loop 지연**: 색인 조립은 별도 thread지만 CPU를 나눠 쓴다. Odroid에서 색인을 준비하는 동안(시작 직후와 그 뒤 약 4분마다) `/health`와 가벼운
   조회의 응답 시간이 평소보다 얼마나 느려지는지 [요청 소요 시간 로그](request-timing-logs.md)로 본다. 개발 PC의 합성 자료에서는 휴게소 색인을 만들 때 최대 약 150ms, 나머지는 12ms 이하였다(시작 뒤 첫 공항 색인만 약 180ms).
 - **시작 직후 최대 메모리**: 색인 준비가 시작 warmup(풀 채우기·철도와 여객선 지문·주차 이력 캐시)과 겹친다. 시작 뒤 5분 동안 backend 컨테이너의
-  메모리 최댓값과 제한까지의 여유를 기록한다. 문제가 되면 `TRANSPORT_STATE_WARM_ENABLED=false`로 색인 준비만 끄고 재시작한다.
+  메모리 최댓값과 제한까지의 여유를 기록한다. 문제가 되면 색인 준비만 끈다(아래 "되돌리기"의 2).
+- `kric_route_collection_job_schedule`이 `RUNNING`인지. 수동 실행이 성공하면 이 일정이 멈춰 있어도 14일 동안(`source_status=stale`이 될 때까지) 드러나지 않는다.
 - 첫 노선 수집 뒤 `kric_route_snapshots`에 37행이 `stored`인지, 실행 로그의 `kric_routes`에서 `verified_neighbor_count`가 약 977인지. 크게 작으면 시간표가 빠진 역이 늘었는지 본다.
 
-**되돌리기** — 반드시 **downgrade가 먼저**다. 옛 backend는 0073을 거부한다: schedule을 멈추고 비운 뒤, 새 이미지로
-`alembic downgrade 0072_mobility`(표 삭제, 노선 자료는 다시 받으면 된다) → backend·code-server를 옛 이미지로 교체 → gateway를 옛 template으로
-재생성 → schedule 복구. 새 schedule을 시작한 뒤에는 옛 이미지에 그 이름이 없어 Manager의 교체 뒤 검사가 집합 차이로 거절한다. 되돌리기 전에 Manager
-담당과 절차를 정한다.
+**되돌리기** — 이전 release로 돌아가지 않고 **앞으로 고치는 배포**를 한다. 일정 이름(`kric_route_collection_job_schedule`)과 migration
+`0073_rail_routes`를 남기고 문제 코드만 되돌린 새 release를 만들어 평소 절차로 배포한다. 그동안 새 기능은 이렇게 멈춘다.
+
+1. **노선 수집**: 공용 Dagster UI에서 `kric_route_collection_job_schedule`만 **Stop**한다. 자동으로 이 작업을 띄우는 것은 이 일정뿐이다(재시도 sensor와
+   run 재시도 대상이 아니다). 이미 돌고 있는 run은 멈추지 않으므로 끝나기를 기다리거나 따로 종료하고, 수동 실행도 하지 않는다.
+2. **색인 준비**: `TRANSPORT_STATE_WARM_ENABLED=false`로 끈다. 값은 backend가 시작할 때 한 번 읽으므로 **컨테이너를 재생성해야** 하고 `docker restart`로는
+   바뀌지 않는다. 등록된 `docker-compose.shared.yml`에도 이 변수를 넘기는 줄이 있어야 한다(#455 전 파일에는 없다). Manager의
+   `apply-core-candidate`는 실행 중인 컨테이너의 환경을 그대로 물려주므로 env 파일만 고치고 새 release를 적용해서는 꺼지지 않는다. 앞으로 고치는
+   release에서 끄려면 코드 기본값(`app/core/config.py`의 `transport_state_warm_enabled`)을 `False`로 둔다. 컨테이너에 이 변수가 없을 때만 기본값이 쓰인다.
+
+두 스위치로 **멈추지 않는 것**: 역 상세 경로(`/v1/service/exports/rail-stations/{키}/detail`)는 저장된 노선 자료를 계속 준다. 교통 상태 조회는 준비 없이 요청이
+왔을 때 색인을 만들고(첫 조회가 다시 느려진다) 직전 세대를 주지 않지만, 색인을 읽고 바꾸는 코드는 새 코드 그대로다. 역 파일의 환승 `O` 판정도 남는다. 이
+부분이 문제면 코드를 되돌린 release가 필요하다.
+
+**비상 수단(권하지 않음)**: 새 이미지로 `alembic downgrade 0072_mobility`를 먼저 돌리고(노선 자료 표가 지워진다. 옛 backend는 0073을 거부한다) 옛 release를
+적용한다. 새 schedule의 시작 여부와 관계없이 Manager의 마지막 검사가 일정 집합 차이로 실패하고(새 release 뒤의 receipt에는 그 이름이 들어가는데 옛
+이미지에는 없다), 컨테이너는 옛 이미지로 바뀌었는데 **현재 release 표식은 새 release로 남는다.** 표식을 맞추는 명령
+(`ktdctl service-release adopt transport --confirm --replace-current`)은 이 상황에서 아직 실행해 보지 않았다. gateway도 옛 template으로 재생성하고 원래 일정을
+복구한다.
 
 ## Odroid Transport Dagster compute 로그 보존
 
