@@ -102,6 +102,22 @@ Dagster code-server의 Odroid 포트는 공용 workspace/Manager registry와 같
 `/opt/kor-travel-odroid/transport/transport.override.yml`에 NVMe 저장 여부를 확인해 원자적으로 설치하고
 Compose에 명시적으로 추가한다. 렌더된 command와 healthcheck가 모두 12306인지 검증하기 전에는 이미지 빌드나
 컨테이너 교체를 시작하지 않는다. 기본 compose의 14005는 n150 호환 기본값으로만 유지한다.
+
+**override를 바꾸기 전에** 지금 설치된 파일에만 있는 설정이 사라지지 않는지 본다. 배포 도구는 설치 전에 스스로 보고, 사라지는
+설정이 있으면 파일을 덮지 않고 멈춘다. Manager 경로로 배포하면서 손으로 바꿀 때는 아래를 먼저 돌린다. 이름만 나오고 값은 나오지
+않는다. 0이면 바꿔도 된다. 렌더 결과에는 비밀이 있으므로 파일로 저장하지 않는다.
+
+```bash
+cd /home/digitie/apps/kor-travel-transport
+R() { docker compose --project-name kor-travel-transport --project-directory . --env-file .env.prod \
+  -f "$1/docker-compose.yml" -f "$1/docker-compose.shared.yml" -f "$2" config --format json; }
+NEW=<승인된 release source clone>
+R "$NEW" "$NEW/transport.override.yml" | python3 "$NEW/scripts/verify-transport-override.py" \
+  --installed <(R . /opt/kor-travel-odroid/transport/transport.override.yml); echo $?
+```
+
+`docker-compose.yml`과 `docker-compose.shared.yml`은 override와 함께 또는 먼저 바꾼다. 수집 스위치는 `docker-compose.shared.yml`의 Dagster 환경에
+둔다. 서버 파일에만 더하지 않는다. 새 heartbeat 상태 검사는 command와 healthcheck가 짝이므로 파일을 바꾼 다음 code server를 다시 만들 때 함께 적용된다.
 관리자 배포는 같은 project의 gateway/admin 두 역할만 선택하며 다른 역할을 제거하지 않는다.
 소비자 export는 GET과 기존 승인 IP/CIDR에 한정하고 빈 설정은 모두 거부한다.
 기존 env 보호 exclude를 지우거나 HAProxy를 직접 수정하지 않는다. 공용 daemon RUNNING을 유지한다. DB 조회·worker 확인에 상한을 두고, 배포 시간 초과로 하위 작업의 종료가 불명확하면 pause를 유지한 채 별도 정산한다. 종료를 증명하기 전에 자동 rollback과 정방향 배포를 겹치지 않는다.

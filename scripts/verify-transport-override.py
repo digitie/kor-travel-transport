@@ -101,8 +101,32 @@ def _allows_legacy_replacement(document: dict) -> bool:
     )
 
 
+def lost_settings(installed: dict, candidate: dict) -> list[str]:
+    """설치된 구성에는 있는데 새 구성에서 없어지거나 비는 환경 변수와 mount. 이름만 돌려주고 값은 싣지 않는다."""
+    lost = []
+    for name, service in installed["services"].items():
+        after = candidate["services"].get(name)
+        if after is None:
+            lost.append(name)
+            continue
+        environment = after.get("environment") or {}
+        lost += [
+            f"{name}: {key}" for key, value in (service.get("environment") or {}).items()
+            if value not in (None, "") and environment.get(key) in (None, "")
+        ]
+        targets = {mount["target"] for mount in after.get("volumes") or []}
+        lost += [
+            f"{name}: mount {mount['target']}" for mount in service.get("volumes") or []
+            if mount["target"] not in targets
+        ]
+    return sorted(lost)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--installed", help="지금 설치된 override로 렌더한 Compose JSON. 새 구성에서 사라지는 설정이 있으면 거절한다",
+    )
     parser.add_argument("--legacy-replacement", action="store_true")
     args = parser.parse_args()
     try:
@@ -116,6 +140,16 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    if args.installed:
+        try:
+            with open(args.installed, encoding="utf-8") as stream:
+                lost = lost_settings(json.load(stream), document)
+        except (AttributeError, KeyError, TypeError, ValueError, OSError):
+            print("Refusing override replacement: could not read the installed Compose configuration.", file=sys.stderr)
+            return 2
+        if lost:
+            print("Refusing override replacement: settings would be lost: " + ", ".join(lost), file=sys.stderr)
+            return 2
     if args.legacy_replacement:
         try:
             if _allows_legacy_replacement(document):

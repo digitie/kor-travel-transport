@@ -228,3 +228,98 @@ def test_rendered_compose_guard_rejects_an_unwrapped_code_server_or_another_prob
             [sys.executable, str(verifier)], input=json.dumps(document), capture_output=True, text=True, check=False
         )
         assert result.returncode == 2, document
+
+
+def test_every_collection_switch_of_the_backend_also_reaches_the_code_server() -> None:
+    """수집은 code-server가 한다. backend에만 선언한 스위치는 켜도 수집이 돌지 않는다(공영주차장 수집에서 있었던 일)."""
+    shared = _load(ROOT / "docker-compose.shared.yml")["services"]
+    backend = {
+        **_load(ROOT / "docker-compose.yml")["services"]["backend"]["environment"],
+        **shared["backend"]["environment"],
+    }
+    code_server = shared["dagster-code-server"]["environment"]
+    switches = {key: value for key, value in backend.items() if key.endswith("_COLLECTION_ENABLED")}
+    assert switches["PUBLIC_PARKING_COLLECTION_ENABLED"] == "${PUBLIC_PARKING_COLLECTION_ENABLED:-false}"
+    assert {key: code_server.get(key) for key in switches} == switches
+    # 서버 전용 파일에 두면 저장소 파일로 바꿀 때 사라진다.
+    assert "environment" not in _load(ROOT / "transport.override.yml")["services"]["dagster-code-server"]
+
+
+def _rendered(environment: dict[str, str], *, state: bool = True) -> dict[str, Any]:
+    service = _load(ROOT / "transport.override.yml")["services"]["dagster-code-server"]
+    volumes = service["volumes"] if state else []
+    return {"services": {"dagster-code-server": {**service, "volumes": volumes, "environment": environment}}}
+
+
+@pytest.mark.parametrize(
+    ("installed", "candidate", "lost"),
+    [
+        ({"PARKING": "SECRET-A"}, {"PARKING": "SECRET-A", "NEW": "1"}, None),
+        ({"PARKING": "SECRET-A"}, {"PARKING": "SECRET-B"}, None),
+        ({"PARKING": ""}, {}, None),
+        ({"PARKING": "SECRET-A"}, {}, "dagster-code-server: PARKING"),
+        ({"PARKING": "SECRET-A"}, {"PARKING": ""}, "dagster-code-server: PARKING"),
+    ],
+)
+def test_replacing_the_installed_override_refuses_to_lose_settings(tmp_path, installed, candidate, lost) -> None:
+    current = tmp_path / "installed.json"
+    current.write_text(json.dumps(_rendered(installed)), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / "verify-transport-override.py"), "--installed", str(current)],
+        input=json.dumps(_rendered(candidate)), capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == (2 if lost else 0), result.stderr
+    assert (lost or "") in result.stderr
+    assert "SECRET" not in result.stderr + result.stdout
+
+
+def test_replacing_the_installed_override_refuses_a_lost_mount_or_an_unreadable_render(tmp_path) -> None:
+    current = tmp_path / "installed.json"
+    for text, reason in ((json.dumps(_rendered({})), "mount /opt/dagster/state"), ("", "could not read"), ("[]", "could not read")):
+        current.write_text(text, encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / "verify-transport-override.py"), "--installed", str(current)],
+            input=json.dumps(_rendered({}, state=False)), capture_output=True, text=True, check=False,
+        )
+        assert result.returncode == 2 and reason in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("installed", "render_fails", "replaced"),
+    [("PARKING=1", False, False), ("KEPT=1", False, True), ("KEPT=1", True, False), (None, False, True)],
+)
+def test_deploy_script_does_not_overwrite_an_override_whose_settings_would_be_lost(
+    tmp_path, installed, render_fails, replaced
+) -> None:
+    remote = (SCRIPTS / "deploy-prod-remote.sh").read_text(encoding="utf-8")
+    start = remote.index("install_transport_override() {")
+    function = remote[start:remote.index("\n}\n", start) + 3]
+    source, target = tmp_path / "source.yml", tmp_path / "host" / "transport.override.yml"
+    source.write_text("KEPT=1\n", encoding="utf-8")
+    target.parent.mkdir()
+    if installed:
+        target.write_text(installed + "\n", encoding="utf-8")
+    template = tmp_path / "template.json"
+    template.write_text(json.dumps(_rendered({"@": "1"})), encoding="utf-8")
+    # compose는 고른 override의 키 하나를 가진 렌더를 낸다. sudo는 소유자 지정만 빼고 그대로 실행한다.
+    script = f"""set -euo pipefail
+SCRIPT_DIR={SCRIPTS}
+CANDIDATE_SHA={"c" * 40}
+TRANSPORT_OVERRIDE_SOURCE={source}
+TRANSPORT_OVERRIDE_DIR={target.parent}
+TRANSPORT_OVERRIDE_FILE={target}
+TRANSPORT_OVERRIDE_TMP=""
+findmnt() {{ echo /dev/nvme0n1; }}
+sudo() {{ shift; if [[ "$1" == install ]]; then cp -- "${{@: -2:1}}" "${{@: -1}}"; else "$@"; fi; }}
+compose() {{
+  [[ "$*" == "config --format json" ]] || return 9
+  if [[ "{int(render_fails)}" == 1 && "${{TRANSPORT_OVERRIDE_FILE}}" == "{target}" ]]; then return 1; fi
+  sed "s/@/$(cut -d= -f1 "${{TRANSPORT_OVERRIDE_FILE}}")/" {template}
+}}
+{function}
+install_transport_override
+"""
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    assert result.returncode == (0 if replaced else 2), result.stderr
+    assert target.read_text(encoding="utf-8") == ("KEPT=1\n" if replaced else f"{installed}\n")
+    assert sorted(path.name for path in target.parent.iterdir()) == [target.name]
