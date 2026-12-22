@@ -1137,6 +1137,18 @@ def _forward_progress_logs(context: Any, names: tuple[str, ...] = FUEL_PROGRESS_
         context.log.setLevel(previous_context_level)
 
 
+def _fuel_missed_tick(context: Any) -> datetime | None:
+    """재시도 시각에 띄운 run이 속한 정기 시각. 그 회차를 이제야 시작하면 다음 예정을 이 시각에서 잰다.
+
+    지난 회차의 run을 관리자가 다시 실행하면 태그가 함께 복사된다. 그 시각으로 재면 예정이 과거가 되므로 이번 회차일 때만 쓴다.
+    """
+    try:
+        tick = datetime.fromisoformat((context.run.tags or {})[FUEL_RETRY_TAG])
+        return tick if timedelta(0) <= now_utc() - tick < timedelta(hours=8) else None
+    except Exception:  # noqa: BLE001 — 정기 run에는 태그가 없다. 못 읽으면 시작 기준으로 잰다.
+        return None
+
+
 def _fuel_retry_requested(context: Any) -> bool:
     """이 시도가 실패한 유가 수집의 재시도인가(op 자동 재시도, 재시도 시각의 run, 관리자 "재시도" run)."""
     if int(getattr(context, "retry_number", 0) or 0) > 0:
@@ -1155,7 +1167,7 @@ def collect_fuel_transport(context) -> dict[str, Any]:
         retry = _fuel_retry_requested(context)
         if retry:
             context.log.warning("유가 수집 재시도: 직전 시도가 실패였을 때만 정기 예약을 앞당겨 체크포인트에서 이어 합니다.")
-        result = _collect_transport("fuel", retry_failed_fuel=retry,
+        result = _collect_transport("fuel", retry_failed_fuel=retry, scheduled_at=_fuel_missed_tick(context),
                                     retry_budget=functools.partial(_retry_budget_left, context))
         context.add_output_metadata({key: value for key, value in result.items()
                                      if key in {"status", "collection_run_id", "fuel_station_count", "fuel_price_count",

@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from itertools import takewhile
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,15 +18,12 @@ from dagster import DagsterInstance, DagsterRunStatus, build_schedule_context
 from dagster._core.remote_origin import GrpcServerCodeLocationOrigin, RemoteJobOrigin, RemoteRepositoryOrigin
 from dagster._utils.schedules import schedule_execution_time_iterator
 from opinet import OpinetIncompleteRegionsError
-from sqlalchemy import select
 
 from app.dagster import definitions as dagster_definitions
 from app.db.session import create_engine_and_session_factory, init_database
-from app.models import TransportCollectionState
 from app.services import transport_collection
 from app.services.transport_collection import (
     OPINET_REGIONS_INCOMPLETE_MARKER,
-    OPINET_SOURCE,
     TransportCollectionService,
 )
 from test_transport_collection import FakeTransportProvider, build_settings
@@ -59,6 +57,13 @@ def _state(started: datetime, *, error: str | None = None, success: datetime | N
                            next_due_at=due or started + timedelta(hours=7, minutes=45))
 
 
+def _active_run(status: DagsterRunStatus):
+    job = SCHEDULE.job
+    origin = RemoteJobOrigin(RemoteRepositoryOrigin(GrpcServerCodeLocationOrigin(
+        host="localhost", port=14005, location_name="kor-travel-transport"), "__repository__"), job.name)
+    return _shared["instance"].create_run_for_job(job, status=status, tags=job.tags, remote_job_origin=origin)
+
+
 def _evaluate(monkeypatch, tick: datetime, state=None, *, now: datetime | None = None, enabled: bool = True,
               active: DagsterRunStatus | None = None):
     """(run 요청 또는 None, 상태 조회 횟수)."""
@@ -74,12 +79,7 @@ def _evaluate(monkeypatch, tick: datetime, state=None, *, now: datetime | None =
     monkeypatch.setattr(dagster_definitions, "_base_settings", lambda: SimpleNamespace(
         transport_collection_enabled=enabled, opinet_browser_enabled=enabled))
     monkeypatch.setattr(dagster_definitions, "now_utc", lambda: now or tick + timedelta(seconds=5))
-    instance, run = _shared["instance"], None
-    if active is not None:
-        job = SCHEDULE.job
-        origin = RemoteJobOrigin(RemoteRepositoryOrigin(GrpcServerCodeLocationOrigin(
-            host="localhost", port=14005, location_name="kor-travel-transport"), "__repository__"), job.name)
-        run = instance.create_run_for_job(job, status=active, tags=job.tags, remote_job_origin=origin)
+    instance, run = _shared["instance"], None if active is None else _active_run(active)
     try:
         result = SCHEDULE.evaluate_tick(build_schedule_context(instance=instance, scheduled_execution_time=tick))
     finally:
@@ -184,23 +184,27 @@ def test_retry_tag_makes_the_op_ask_the_service_for_a_retry():
     assert requested({"dagster/schedule_name": SCHEDULE.name}) is False
 
 
-@pytest.mark.parametrize(("failures", "calls"), [(0, [0]), (1, [0, 1]), (3, [0, 1, 2, 3]), (9, [0, 1, 2, 3])])
-def test_provider_calls_over_one_regular_period(tmp_path: Path, monkeypatch, failures, calls):
-    """실제 cron·상태 행·서비스로 08시부터 16시까지 돌린다. 정상 회차 뒤 호출은 0회, 16시 회차는 그대로 돈다."""
+def _simulate(tmp_path: Path, monkeypatch, *, days: int, fails, down=(), seconds_per_run: int = 7200) -> list[tuple[datetime, datetime, bool]]:
+    """실제 cron·상태 행·서비스로 08시부터 돌린 오피넷 접속 [(시작, 끝, 가격까지 받았는가)].
+
+    `fails(순번)`이 참인 접속은 지역 목록에서 끝난다. `down`은 daemon이 멈춘 구간이다 — 그동안 밀린 tick은 Dagster처럼 마지막 하나만
+    돌아온 시각에 평가한다. 도는 run이 있으면 실제 run 기록을 남겨 schedule이 스스로 합치게 한다.
+    """
     settings = build_settings(tmp_path)
     settings.scheduler_mode = "dagster"
     settings.transport_collection_enabled = settings.opinet_browser_enabled = True
     provider = FakeTransportProvider()
     provider.next_fuel_interval = lambda: timedelta(hours=8)
     real_collect = provider.collect_fuel
-    clock = {"now": EIGHT}
-    called: list[datetime] = []
+    clock = {"now": EIGHT.astimezone(timezone.utc)}
+    visits: list[tuple[datetime, datetime, bool]] = []
 
     async def collect_fuel():
-        called.append(clock["now"])
-        if len(called) <= failures:
+        started, incomplete = clock["now"], fails(len(visits))
+        clock["now"] += timedelta(seconds=35 if incomplete else seconds_per_run)
+        visits.append((started, clock["now"], not incomplete))
+        if incomplete:
             raise OpinetIncompleteRegionsError(level="sido", found=9, expected=16)
-        clock["now"] += timedelta(hours=2)
         provider.observed_at = clock["now"]
         return await real_collect()
 
@@ -216,33 +220,90 @@ def test_provider_calls_over_one_regular_period(tmp_path: Path, monkeypatch, fai
         finally:
             await engine.dispose()
 
-    async def collect(engine, factory, retry):
+    async def collect(engine, factory, tags):
+        missed = tags.get(dagster_definitions.FUEL_RETRY_TAG)
         service = TransportCollectionService(settings, provider)
         async with factory() as session:
-            await service.collect(session, trigger="dagster_fuel", scope="fuel", retry_failed_fuel=retry)
+            await service.collect(session, trigger="dagster_fuel", scope="fuel", retry_failed_fuel=missed is not None,
+                                  scheduled_at=datetime.fromisoformat(missed) if missed else None)
         await service.close()
 
     asyncio.run(database(lambda engine, factory: init_database(engine)))
-    ticks = [tick for tick in _ticks(EIGHT, 1) if tick <= EIGHT + timedelta(hours=8)]
-    for tick in ticks:
-        if clock["now"] > tick + timedelta(minutes=1):
-            continue  # 앞 run이 도는 동안의 tick은 schedule이 합친다.
-        clock["now"] = tick + timedelta(seconds=20)
-        result = SCHEDULE.evaluate_tick(
-            build_schedule_context(instance=_shared["instance"], scheduled_execution_time=tick))
+    due: dict[datetime, datetime] = {}  # 평가 시각 → 그때 평가할 tick(밀렸으면 마지막 하나)
+    for tick in _ticks(EIGHT, days):
+        due[next((end for start, end in down if start <= tick < end), tick)] = tick
+    running = None  # (run, 끝나는 시각)
+    instance = _shared["instance"]
+    for at, tick in due.items():
+        if running is not None and running[1] <= at:
+            instance.report_run_failed(running[0])
+            running = None
+        clock["now"] = (at + timedelta(seconds=20)).astimezone(timezone.utc)  # 운영의 now_utc()처럼 UTC로 준다
+        result = SCHEDULE.evaluate_tick(build_schedule_context(instance=instance, scheduled_execution_time=tick))
         for request in result.run_requests or []:
-            retry = dagster_definitions.FUEL_RETRY_TAG in request.tags
-            asyncio.run(database(lambda engine, factory: collect(engine, factory, retry)))
+            assert running is None, "도는 수집이 있는데 새 run을 띄웠다"
+            asyncio.run(database(lambda engine, factory: collect(engine, factory, request.tags)))
+            running = (_active_run(DagsterRunStatus.STARTED), clock["now"])
+    if running is not None:
+        instance.report_run_failed(running[0])
+    return visits
 
-    times = [EIGHT, *RETRIES]
-    assert [tick.replace(second=0) for tick in called] == [*(times[index] for index in calls), EIGHT + timedelta(hours=8)]
 
-    async def state(engine, factory):
-        async with factory() as session:
-            return await session.scalar(select(TransportCollectionState).where(TransportCollectionState.source == OPINET_SOURCE))
+def _check_limits(visits) -> None:
+    """어떤 경우에도 지키는 것: 수집끼리 겹치지 않고, 전국 가격 수집은 정기 회차마다 한 번, KST 하루 3회까지다."""
+    assert all(end <= start for (_, end, _), (start, _, _) in zip(visits, visits[1:]))
+    prices = [start.astimezone(KST) for start, _, full in visits if full]
+    assert max(Counter(start.date() for start in prices).values(), default=0) <= 3
+    assert max(Counter((start.date(), start.hour // 8) for start in prices).values(), default=0) <= 1
 
-    last = asyncio.run(database(state))
-    assert (OPINET_REGIONS_INCOMPLETE_MARKER in (last.last_error or "")) is (failures > 4)
+
+@pytest.mark.parametrize(("failures", "calls"), [(0, [0]), (1, [0, 1]), (3, [0, 1, 2, 3]), (9, [0, 1, 2, 3])])
+def test_provider_calls_over_one_regular_period(tmp_path: Path, monkeypatch, failures, calls):
+    """정상 회차 뒤 접속은 0회, 계속 실패하면 네 번이고, 16시 회차는 그대로 돈다."""
+    visits = _simulate(tmp_path, monkeypatch, days=1, fails=lambda index: index < failures)
+    _check_limits(visits)
+    first_period = [start.replace(second=0) for start, _, _ in visits if start < EIGHT + timedelta(hours=8)]
+    assert first_period == [[EIGHT, *RETRIES][index] for index in calls]
+    assert EIGHT + timedelta(hours=8) in [start.replace(second=0) for start, _, _ in visits]
+
+
+@pytest.mark.parametrize("back", [
+    timedelta(minutes=5), timedelta(minutes=20), timedelta(hours=1, minutes=5), timedelta(hours=3, minutes=20),
+    timedelta(hours=7, minutes=50),
+])
+def test_missed_regular_collection_never_exceeds_the_limits(tmp_path: Path, monkeypatch, back):
+    """다음 날 08시에 daemon이 멈췄다 돌아와도 하루 3회와 겹침 금지를 지키고, 그 회차를 되도록 살린다. 수집은 상한(3.5시간)까지 걸린다."""
+    morning = EIGHT + timedelta(days=1)
+    visits = _simulate(tmp_path, monkeypatch, days=2, fails=lambda index: False, seconds_per_run=12_600,
+                       down=[(morning - timedelta(minutes=2), morning + back)])
+    _check_limits(visits)
+    caught_up = [start for start, _, _ in visits if morning <= start < morning + timedelta(hours=8)]
+    # 마지막 재시도 시각 30분 뒤까지 돌아오면 그 회차를 받는다. 더 늦으면 다음 정기 회차에 맡긴다.
+    assert len(caught_up) == (1 if back <= timedelta(hours=3, minutes=45) else 0)
+    # 늦게 시작했어도 다음 회차는 곧바로 정기 시각으로 돌아온다(예정을 놓친 정기 시각에서 잰다).
+    following = [start.replace(second=0) for start, _, _ in visits if start >= morning + timedelta(hours=8)]
+    assert following == [morning + timedelta(hours=8), morning + timedelta(hours=16)]
+
+
+def test_limits_hold_when_failures_and_outages_mix(tmp_path: Path, monkeypatch):
+    """실패와 멈춤이 섞인 이틀. 실패한 접속은 가격을 받지 않으므로 하루 3회에 들지 않는다."""
+    down = [(EIGHT + timedelta(hours=hours), EIGHT + timedelta(hours=hours + length)) for hours, length in (
+        (7.9, 1.4), (23.9, 0.5), (32.2, 1.2))]
+    visits = _simulate(tmp_path, monkeypatch, days=2, fails=lambda index: index % 3 != 2, down=down, seconds_per_run=12_600)
+    _check_limits(visits)
+    assert any(full for _, _, full in visits) and any(not full for _, _, full in visits)
+
+
+@pytest.mark.parametrize(("tag", "now", "used"), [
+    (EIGHT, EIGHT + timedelta(hours=3, minutes=15), True),
+    (EIGHT, EIGHT + timedelta(hours=8), False),  # 관리자가 지난 회차의 run을 다시 실행하면 태그가 복사된다
+    (None, EIGHT, False),
+])
+def test_only_the_current_period_tick_becomes_the_reservation_base(monkeypatch, tag, now, used):
+    monkeypatch.setattr(dagster_definitions, "now_utc", lambda: now)
+    tags = {} if tag is None else {dagster_definitions.FUEL_RETRY_TAG: tag.isoformat()}
+    context = SimpleNamespace(run=SimpleNamespace(tags=tags))
+    assert dagster_definitions._fuel_missed_tick(context) == (tag if used else None)
 
 
 def test_marker_matches_the_provider_message():

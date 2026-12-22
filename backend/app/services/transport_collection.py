@@ -692,6 +692,7 @@ class TransportCollectionService:
         """`retry_failed_fuel`은 직전 유가 시도가 **실패**로 끝났을 때만 그 시도의 예약을 앞당긴다.
 
         `scheduled_at`은 정기 schedule tick 시각이다. 고속도로 성공의 다음 예정을 그 tick 기준으로 잡는다(`HIGHWAY_TICK_SLACK`).
+        유가는 놓친 정기 회차를 늦게 시작할 때만 받는다. 시작 기준으로 잡으면 다음 정기 tick이 "아직 이르다"로 건너뛴다.
 
         Dagster의 일시 오류 재시도(op RetryPolicy)와 관리자 "재시도"(`kortravel/admin-retry-of`)가 쓴다.
         직전 시도가 성공했거나 아직 시작 전이면 아무것도 바꾸지 않는다(정기 예약·호출 예산 유지).
@@ -806,6 +807,8 @@ class TransportCollectionService:
         else:
             regular_due = False
         fuel_due = fuel_enabled and not fuel_checkpoint_busy and (fuel_storage_only or regular_due or fuel_retry)
+        # claim 때 확정한 예약을 결과 기록이 시작 기준으로 다시 덮지 않는다.
+        keep_fuel_due = fuel_storage_only or fuel_retry or scheduled_at is not None
         highway_baselines: dict[str, int | None] = {}
         highway_released: frozenset[str] = frozenset()
         claimed_sources = []
@@ -849,7 +852,8 @@ class TransportCollectionService:
                 # 재시도는 원래 정기 예약(다음 tick)을 그대로 둔다. 미래 시각이므로 다른 실행은 여전히 건너뛴다.
                 fuel_claim_after = fuel_state_version(state)
                 continue
-            state.next_due_at = serialize_utc(state.last_started_at) + reservation
+            state.next_due_at = (scheduled_at if source == OPINET_SOURCE and scheduled_at is not None
+                                 else serialize_utc(state.last_started_at)) + reservation
             if source == OPINET_SOURCE:
                 state.next_due_at -= FUEL_NEXT_DUE_START_SLACK
                 fuel_claim_after = fuel_state_version(state)
@@ -1130,12 +1134,12 @@ class TransportCollectionService:
                             logger.info("fuel checkpoint already committed or superseded run_id=%s; no data rewritten", run_id)
                             break
                         snapshot = await self._collect_fuel(session, run_id, errors, fuel_result,
-                                                            preserve_due=fuel_storage_only or fuel_retry)
+                                                            preserve_due=keep_fuel_due)
                         if snapshot is not None:
                             fuel_station_count, fuel_price_count = await self._store_fuel_snapshot(
                                 session, run_id, snapshot,
                             )
-                            await self._mark_fuel_success(session, snapshot.collected_at, preserve_due=fuel_storage_only or fuel_retry)
+                            await self._mark_fuel_success(session, snapshot.collected_at, preserve_due=keep_fuel_due)
                         await session.commit()
                         checkpoint_to_ack = snapshot
                         break
@@ -1158,7 +1162,7 @@ class TransportCollectionService:
                             del errors[error_mark:]
                             await session.commit()
                             break
-                        await self._collect_fuel(session, run_id, errors, exc, preserve_due=fuel_storage_only or fuel_retry)
+                        await self._collect_fuel(session, run_id, errors, exc, preserve_due=keep_fuel_due)
                         await session.commit()
                         snapshot = None
                         fuel_station_count = fuel_price_count = 0
