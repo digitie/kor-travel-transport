@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -24,9 +25,20 @@ from kortravelcommon.web.warmup import prefill_pool
 logger = logging.getLogger(__name__)
 
 POOL_PREFILL_TIMEOUT_SECONDS = 3
-__all__ = ["HISTORY_CACHE_START_DEADLINE_SECONDS", "POOL_PREFILL_TIMEOUT_SECONDS", "prefill_pool", "run_startup_warmup"]
+__all__ = ["HISTORY_CACHE_START_DEADLINE_SECONDS", "POOL_PREFILL_TIMEOUT_SECONDS", "freeze_startup_objects", "prefill_pool",
+           "run_startup_warmup"]
 #: 이력 캐시 구성은 warmup이 끝나거나 이 시간이 지나면 시작한다(warmup은 이 시간에 끊는다).
 HISTORY_CACHE_START_DEADLINE_SECONDS = 30
+
+
+def freeze_startup_objects() -> None:
+    """기동까지 만든 모듈·앱 객체를 이후 GC 대상에서 뺀다. 프로세스에서 한 번만 한다.
+
+    이 객체들은 끝까지 살아 있는데도 전체 GC마다 다시 훑어 그동안 모든 응답이 멈춘다. 참조 계수로 풀리는 것은 그대로 풀린다.
+    """
+    if gc.get_freeze_count() == 0:
+        gc.collect()
+        gc.freeze()
 
 
 async def run_startup_warmup(

@@ -1,5 +1,6 @@
 """대량 이력 구성 중의 협력 지점과 출력·범위 불변성을 검증한다."""
 
+import gc
 import threading
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -71,8 +72,8 @@ def test_large_conversion_exposes_checkpoint_before_completion_without_changing_
         assert snapshot.render(serialize_utc(values[0].observed_at), None, None) == expected_body(values)
         assert snapshot.times == tuple(serialize_utc(row.observed_at) for row in values)
         for lot in (1, 2, 3):
-            assert tuple(x.encoded for x in snapshot.lot_indexes[lot].items) == tuple(
-                item.encoded for item in snapshot.items if item.parking_lot_id == lot
+            assert tuple(x[history.ENCODED] for x in snapshot.lot_indexes[lot].items) == tuple(
+                item[history.ENCODED] for item in snapshot.items if item[history.PARKING_LOT_ID] == lot
             )
     finally:
         completed.set()
@@ -94,3 +95,10 @@ def test_checkpoint_boundaries_preserve_all_rows_times_and_filtered_bytes(monkey
     assert snapshot.render(start, "GMP", None) == expected_body([r for r in values if r.code == "GMP"])
     # lot 필터의 우선순위와 같은 시각의 원래 행 순서도 경계 전후에 유지된다.
     assert snapshot.render(start, "CJU", 2) == expected_body([r for r in values if r.parking_lot_id == 2])
+
+
+def test_cached_items_leave_garbage_collector_tracking():
+    """추적되는 항목 수십만 개는 전체 GC마다 프로세스를 멈춘다(기동 직후 응답 지연)."""
+    snapshot = history.ParkingHistorySnapshot.from_rows(datetime(2026, 11, 19, tzinfo=UTC), 500, rows(500))
+    gc.collect()
+    assert not any(gc.is_tracked(item) for item in snapshot.items)

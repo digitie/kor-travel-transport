@@ -164,10 +164,10 @@ def test_full_rebuild_finish_log_counts_conversion_and_gzip_cpu(monkeypatch, cap
     caplog.set_level("WARNING", logger=history_cache.__name__)
     asyncio.run(cache.refresh_once())
     (finish,) = _finish_events(caplog)
-    # 전체 적재의 from_rows와 30일 gzip 조립(render_gzip) 두 번의 worker 호출이 thread_time을 두 번씩 읽는다.
+    # 묶음 변환(_encode_rows), 색인(from_items), 30일 gzip 조립(render_gzip) 세 번의 worker 호출이 thread_time을 두 번씩 읽는다.
     assert finish["outcome"] == "published" and finish["mode"] == "full"
-    assert finish["worker_cpu_ms"] == pytest.approx(2 * 62.5)
-    assert len(callers) == 4 and threading.get_ident() not in callers
+    assert finish["worker_cpu_ms"] == pytest.approx(3 * 62.5)
+    assert len(callers) == 6 and threading.get_ident() not in callers
     assert finish["process_cpu_ms"] >= 0
     assert session.connection_options[0] == {"isolation_level": "REPEATABLE READ"}
 

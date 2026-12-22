@@ -284,7 +284,7 @@ def test_cache_load_query_prefers_live_and_caps_snapshot_id() -> None:
 
     snapshot = asyncio.run(history_cache.load_snapshot(FakeSession, earliest_observed_at=now - timedelta(days=1)))
     assert snapshot.max_snapshot_id == 42
-    assert snapshot.items[0].parking_lot_id == 3
+    assert snapshot.items[0][history_cache.PARKING_LOT_ID] == 3
     assert closed == [True]
 
 
@@ -394,7 +394,7 @@ def test_history_fetch_allows_other_api_work_before_last_batch() -> None:
         payload = json.loads(snapshot.render(now, None, None))
         assert [(item["parking_lot_id"], item["occupied_spaces"], item["available_spaces"])
                 for item in payload["items"]] == [(1, 12, 88), (2, 20, 80), (3, 30, 70)]
-        assert [item.airport_code for item in snapshot.items] == ["GMP", "CJU", "GMP"]
+        assert [item[history_cache.AIRPORT_CODE] for item in snapshot.items] == ["GMP", "CJU", "GMP"]
 
     asyncio.run(check())
 

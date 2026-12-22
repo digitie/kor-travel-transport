@@ -164,12 +164,10 @@ async def run_history_cpu(fn, *args):
         raise
 
 
-@dataclass(frozen=True, slots=True)
-class CachedHistoryItem:
-    observed_at: datetime
-    airport_code: str
-    parking_lot_id: int
-    encoded: bytes
+#: 캐시 항목 `(관측 시각, 공항 코드, 주차장 ID, JSON bytes)`. 클래스로 바꾸지 않는다. 순수 튜플만 GC가 추적을 그만둔다. 추적되는 객체
+#: 28만 개를 두면 전체 GC마다 프로세스가 멈춘다(개발 PC에서 최대 230ms, 운영 ARM은 그보다 훨씬 길다).
+type CachedHistoryItem = tuple[datetime, str, int, bytes]
+OBSERVED_AT, AIRPORT_CODE, PARKING_LOT_ID, ENCODED = range(4)
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -267,7 +265,7 @@ class HistoryChunk:
     def deflated(self) -> DeflatedSegment:
         segment = self._deflated
         if segment is None:
-            segment = deflate_segment(b"," + b",".join(item.encoded for item in self.items))
+            segment = deflate_segment(b"," + b",".join(item[ENCODED] for item in self.items))
             self._deflated = segment
         return segment
 
@@ -342,7 +340,7 @@ class HistoryScopeIndex:
         if changed_days:
             added: dict[int, list[CachedHistoryItem]] = defaultdict(list)
             for item in winners:
-                added[_day_of(item.observed_at)].append(item)
+                added[_day_of(item[OBSERVED_AT])].append(item)
             rebuilt = []
             for chunk in chunks:
                 if chunk.day in changed_days:
@@ -353,12 +351,12 @@ class HistoryScopeIndex:
                         kept.extend(extra)
                         kept.sort(key=_history_key)
                         if kept:
-                            rebuilt.append(HistoryChunk(chunk.day, tuple(kept), tuple(item.observed_at for item in kept)))
+                            rebuilt.append(HistoryChunk(chunk.day, tuple(kept), tuple(item[OBSERVED_AT] for item in kept)))
                         continue
                 rebuilt.append(chunk)
             for day, extra in added.items():  # 이 범위에 아직 없던 날짜
                 extra.sort(key=_history_key)
-                rebuilt.append(HistoryChunk(day, tuple(extra), tuple(item.observed_at for item in extra)))
+                rebuilt.append(HistoryChunk(day, tuple(extra), tuple(item[OBSERVED_AT] for item in extra)))
             rebuilt.sort(key=lambda chunk: chunk.day)
             chunks = rebuilt
         if len(chunks) == len(self.chunks) and all(new is old for new, old in zip(chunks, self.chunks, strict=True)):
@@ -374,11 +372,11 @@ def _cached_item(row) -> CachedHistoryItem:
     # 전체 재생성과 증분이 이 한 함수로 인코딩하므로 같은 행은 같은 bytes가 된다.
     observed_at = serialize_utc(row.observed_at)
     airport_code, parking_lot_id = row.code, row.parking_lot_id
-    return CachedHistoryItem(
-        observed_at=observed_at,
-        airport_code=airport_code,
-        parking_lot_id=parking_lot_id,
-        encoded=to_json({
+    return (
+        observed_at,
+        airport_code,
+        parking_lot_id,
+        to_json({
             "airport_code": airport_code,
             "parking_lot_id": parking_lot_id,
             "observed_at": observed_at,
@@ -401,7 +399,7 @@ def _encode_rows(rows) -> list[CachedHistoryItem]:
 
 def _history_key(item: CachedHistoryItem) -> tuple[datetime, int]:
     # 원본 SQL의 `ORDER BY observed_at, parking_lot_id`와 같은 전순서다(DISTINCT ON 키라 중복이 없다).
-    return item.observed_at, item.parking_lot_id
+    return item[OBSERVED_AT], item[PARKING_LOT_ID]
 
 
 @dataclass(frozen=True, slots=True)
@@ -445,11 +443,11 @@ class ParkingHistorySnapshot:
         airports: dict[str, list[CachedHistoryItem]] = defaultdict(list)
         lots: dict[int, list[CachedHistoryItem]] = defaultdict(list)
         for item in items:
-            airports[item.airport_code].append(item)
-            lots[item.parking_lot_id].append(item)
+            airports[item[AIRPORT_CODE]].append(item)
+            lots[item[PARKING_LOT_ID]].append(item)
         # 같은 인코딩 객체의 참조만 분할한다. 원본 순서·동일 시각 순서를 그대로 유지한다.
         def scope(group):
-            return HistoryScopeIndex.of(_chunks(group, [item.observed_at for item in group]))
+            return HistoryScopeIndex.of(_chunks(group, [item[OBSERVED_AT] for item in group]))
         return cls(earliest_observed_at, max_snapshot_id, scope(items),
                    MappingProxyType({key: scope(group) for key, group in airports.items()}),
                    MappingProxyType({key: scope(group) for key, group in lots.items()}),
@@ -467,7 +465,7 @@ class ParkingHistorySnapshot:
         압축 조각 포함)은 그대로 재사용한다.
         """
         earliest = max(earliest_observed_at, self.earliest_observed_at)
-        winners = sorted((item for item in _encode_rows(rows) if item.observed_at >= earliest), key=_history_key)
+        winners = sorted((item for item in _encode_rows(rows) if item[OBSERVED_AT] >= earliest), key=_history_key)
         keys = frozenset(key for key in changed_keys if key[0] >= earliest)
         changed_days = frozenset(_day_of(key[0]) for key in keys)
 
@@ -485,8 +483,8 @@ class ParkingHistorySnapshot:
 
         return ParkingHistorySnapshot(
             earliest, max_snapshot_id, self.everything.splice(earliest, changed_days, keys, winners),
-            scopes(self.airport_indexes, lambda item: item.airport_code),
-            scopes(self.lot_indexes, lambda item: item.parking_lot_id),
+            scopes(self.airport_indexes, lambda item: item[AIRPORT_CODE]),
+            scopes(self.lot_indexes, lambda item: item[PARKING_LOT_ID]),
             source_row_count, self.full_built_at,
         )
 
@@ -505,7 +503,7 @@ class ParkingHistorySnapshot:
         index, within = scope.locate(cutoff)
         # 타 공항 전체 순회 없이 선택된 범위의 항목만 읽는다.
         chunks = scope.chunks[index:]
-        parts = [b",".join([item.encoded for item in (chunk.items[within:] if position == 0 else chunk.items)])
+        parts = [b",".join([item[ENCODED] for item in (chunk.items[within:] if position == 0 else chunk.items)])
                  for position, chunk in enumerate(chunks)]
         return _BODY_PREFIX + b",".join(parts) + _BODY_SUFFIX
 
@@ -518,7 +516,7 @@ class ParkingHistorySnapshot:
         if not chunks:
             return assemble_gzip([deflate_segment(_BODY_PREFIX + _BODY_SUFFIX, HISTORY_GZIP_HEAD_LEVEL)])
         head = chunks[0]
-        segments = [deflate_segment(_BODY_PREFIX + b",".join(item.encoded for item in head.items[within:]),
+        segments = [deflate_segment(_BODY_PREFIX + b",".join(item[ENCODED] for item in head.items[within:]),
                                     HISTORY_GZIP_HEAD_LEVEL)]
         segments.extend(chunk.deflated() for chunk in chunks[1:])
         segments.append(deflate_segment(_BODY_SUFFIX, HISTORY_GZIP_HEAD_LEVEL))

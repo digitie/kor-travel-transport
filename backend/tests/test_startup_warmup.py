@@ -202,3 +202,13 @@ def test_prefill_skips_when_requests_already_hold_connections_and_tops_up_idle_o
     full.pool.checkedout = lambda: 0
     full.pool.checkedin = lambda: 5
     assert asyncio.run(startup_warmup.prefill_pool(full)) == 0
+
+
+def test_startup_objects_are_frozen_once(monkeypatch):
+    calls = []
+    counts = iter([0, 10])
+    monkeypatch.setattr(startup_warmup, "gc", SimpleNamespace(
+        get_freeze_count=lambda: next(counts), collect=lambda: calls.append("collect"), freeze=lambda: calls.append("freeze")))
+    startup_warmup.freeze_startup_objects()
+    startup_warmup.freeze_startup_objects()
+    assert calls == ["collect", "freeze"]
