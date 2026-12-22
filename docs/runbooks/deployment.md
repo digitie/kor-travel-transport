@@ -163,6 +163,11 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
 3. 되돌릴 때는 이미지를 먼저 옛것으로 바꾸고 Compose를 되돌린다.
 
+### 유가 재시도 시각 — Manager 먼저(2026-12-23, PR #471)
+
+PR #471이 든 release는 odroid에 Manager `e0888f71`(kor-travel-docker-manager #768) 이상을 설치한 뒤 배포한다. 그 전의 Manager는 재시도 시각 때문에
+유가 수집 간격을 짧게 재어 "주기 내 성공 없음" 경보를 일찍 울린다. 되돌릴 때는 transport를 먼저 되돌린다.
+
 ### H1 curl healthcheck — 이미지와 compose를 같은 배포에서(2026-12-12, PR #372)
 
 compose의 새 healthcheck은 `curl` exec이다. **curl이 없는 옛 이미지에 새 compose가 붙으면 건강한 서비스가 unhealthy가 된다.**
