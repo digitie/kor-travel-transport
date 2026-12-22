@@ -348,6 +348,7 @@ def test_official_admin_branch_has_no_build_and_never_falls_back(tmp_path, faile
     script = ('set -euo pipefail\nadmin_deploy_mode=deploy-prebuilt\n'
               + 'stage="$APP"\nCANDIDATE_SHA="$SHA"\nprebuilt_admin_id="$ID"\nprebuilt_gateway_id="$ID"\nREMOTE_ENV_FILE=.env.prod\n'
               + 'python3() { echo validate >> "$CALLS"; ' + ('return 2; ' if failed else 'echo "{}"; ') + '}\n'
+              + f'source "{_SCRIPTS / "manager-release-pointer.sh"}"\nREMOTE_APP_DIR="$APP"\n'
               + 'docker() { echo "$*" >> "$CALLS"; }\n' + branch)
     result = subprocess.run(["bash", "-c", script], env={**os.environ, "APP": str(tmp_path), "SHA": _SHA,
                             "ID": _ID, "CALLS": str(log)}, capture_output=True, text=True)
@@ -371,6 +372,7 @@ def test_admin_replacement_waits_for_the_enabled_password_store(tmp_path, mode, 
     log = tmp_path / "calls"
     script = ('set -euo pipefail\ncd "$APP"\nstage="$APP"\nCANDIDATE_SHA="$SHA"\nprebuilt_admin_id="$ID"\n'
               'prebuilt_gateway_id="$ID"\nREMOTE_ENV_FILE=.env.prod\n' + f"admin_deploy_mode={mode}\n"
+              + f'source "{_SCRIPTS / "manager-release-pointer.sh"}"\nREMOTE_APP_DIR="$APP"\n'
               + 'python3() { echo "{}"; }\n'
               'docker() { echo "docker $*" >> "$CALLS"; [[ "$1" != image ]] || echo "$ID"; }\n'
               f'sudo() {{ cat > /dev/null; echo "gate $*" >> "$CALLS"; return {0 if ready else 2}; }}\n' + branch)
@@ -382,3 +384,29 @@ def test_admin_replacement_waits_for_the_enabled_password_store(tmp_path, mode, 
     assert calls[gate] == f"gate -n ktdctl ui-password gate transport --image {_ID}"
     replaced = [index for index, call in enumerate(calls) if " up -d " in call]
     assert (len(replaced) == 1 and gate < replaced[0]) if ready else not replaced
+
+
+@pytest.mark.parametrize(("enabled", "ready", "code"), [(False, False, 0), (True, True, 0), (True, False, 2)])
+def test_an_unusable_password_store_stops_before_the_checkout_changes(tmp_path, enabled, ready, code):
+    """켠 서버에서는 rsync로 서버 파일을 바꾸기 전에 새 구성과 저장소를 지금 이미지로 먼저 본다."""
+    text = (_SCRIPTS / "deploy-transport-admin-prod.sh").read_text()
+    start = text.index("if ui_password_enabled; then")
+    branch = text[start:text.index("rsync -a --exclude=", start)]
+    (tmp_path / ".env.prod").write_text("TRANSPORT_UI_PASSWORD_DB=/x\n" if enabled else "TRANSPORT_UI_USER=admin\n")
+    (tmp_path / ".staged-release-sha").write_text(_SHA)
+    log = tmp_path / "calls"
+    script = ('set -euo pipefail\nREMOTE_APP_DIR="$APP"\nREMOTE_ENV_FILE=.env.prod\nstage="$APP/stage"\n'
+              f'source "{_SCRIPTS / "manager-release-pointer.sh"}"\n'
+              'docker() { echo "docker $*" >> "$CALLS"; [[ "$1" != container ]] || echo "$ID"; }\n'
+              f'sudo() {{ cat > /dev/null; echo "gate $*" >> "$CALLS"; return {0 if ready else 1}; }}\n' + branch)
+    log.write_text("")
+    result = subprocess.run(["bash", "-c", script], env={**os.environ, "APP": str(tmp_path), "ID": _ID,
+                            "CALLS": str(log)}, capture_output=True, text=True)
+    calls = log.read_text().splitlines()
+    assert result.returncode == code, result.stderr
+    assert (tmp_path / ".staged-release-sha").exists() is (code != 0)
+    if enabled:
+        assert f"-f {tmp_path}/stage/docker-compose.transport-admin.yml config" in calls[1]
+        assert calls[2] == f"gate -n ktdctl ui-password gate transport --image {_ID}"
+    else:
+        assert calls == []

@@ -129,6 +129,13 @@ tar -xzf "${REMOTE_ARCHIVE}" -C "${stage}"
 # Manager current release 표식(ADR-60): checkout과 컨테이너를 바꾸기 전에 실행 이미지가 current와 같아야 한다.
 source "${stage}/scripts/manager-release-pointer.sh"
 require_release_pointer_in_sync || exit 2
+# 비밀번호 변경을 켠 서버면 새 구성과 저장소를 서버 파일을 바꾸기 전에 본다. 새 이미지는 아직 없으므로 지금 이미지로 보고, 교체 직전에
+# 새 이미지로 다시 본다.
+if ui_password_enabled; then
+  running_admin_id="$(docker container inspect --format '{{.Image}}' kor-travel-transport-transport-admin-web-1)" ||
+    { echo "Refusing production deployment: 실행 중인 관리 웹을 읽지 못했습니다." >&2; exit 2; }
+  require_ui_password_store "${running_admin_id}" -f "${stage}/docker-compose.transport-admin.yml" || exit 2
+fi
 # 두 배포가 같은 checkout을 쓴다. 관리자 동기화도 backend staging 증거를
 # 무효화해야 수동 remote 재시도에서 혼합 파일을 release로 오인하지 않는다.
 rm -f -- "${REMOTE_APP_DIR}/.staged-release-sha"
@@ -159,18 +166,7 @@ cd "${REMOTE_APP_DIR}"
 # 이전 설정에 머무르지 않게 한다. 같은 project의 backend/frontend/code-server를
 # orphan으로 지우지 않도록 아래 명시한 두 서비스만 갱신한다.
 # BEGIN admin replacement gate
-# 비밀번호 변경을 켰으면 저장소와 볼륨이 있고 새 이미지가 그것을 읽을 때만 교체한다. 아니면 폐기한 처음 비밀번호가 다시
-# 통한다. 켠 기록과 판정은 Manager가 한다(kor-travel-docker-manager docs/ui-password.md).
-require_ui_password_store() {
-  local image_id="$1"; shift
-  if [[ ! -e /var/lib/kor-travel-docker-manager-public/ui-password/transport.json ]] &&
-      ! grep -Eqs '^[[:space:]]*(export[[:space:]]+)?TRANSPORT_UI_PASSWORD_DB[[:space:]]*=' "${REMOTE_ENV_FILE}"; then
-    return 0
-  fi
-  docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" "$@" config --format json |
-    sudo -n ktdctl ui-password gate transport --image "${image_id}" ||
-    { echo "Refusing production deployment: 관리자 비밀번호 저장소가 준비되지 않았습니다." >&2; return 2; }
-}
+# 새 이미지로 한 번 더 본다. 비밀번호 변경을 켠 서버에서만 돈다(scripts/manager-release-pointer.sh).
 if [[ "${admin_deploy_mode}" == deploy-prebuilt ]]; then
   prebuilt_admin_compose="${stage}/prebuilt-admin-compose.json"
   python3 ./scripts/verify-prebuilt-handoff.py --admin-overlay --revision "${CANDIDATE_SHA}" \

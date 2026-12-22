@@ -27,7 +27,10 @@ sudo ktdctl ui-password enable transport --confirm    # .env.prod에 TRANSPORT_U
   저장소는 그 아래 `auth/password.sqlite`다. 전용 디렉터리는 node 소유 0700, 파일은 0600이다.
 - `TRANSPORT_UI_PASSWORD_DB`는 값 없는 선언이라 `.env.prod`에 줄이 없으면 컨테이너에도 없다(꺼짐).
 - 켠 뒤 `scripts/deploy-transport-admin-prod.sh`는 컨테이너를 바꾸기 전에 `ktdctl ui-password gate transport`를 통과해야 한다.
-  저장소, 볼륨, 계정이 없거나 새 이미지에 이 기능이 없으면 멈춘다.
+  저장소, 볼륨, 계정이 없거나 새 이미지에 이 기능이 없으면 멈춘다. 같은 것을 서버 파일을 바꾸기 전에 지금 이미지로 먼저 본다.
+- **켠 뒤에는 이 관문이 들어오기 전의 커밋을 배포하지 않는다.** 그 compose에는 볼륨과 경로가 없어 처음 비밀번호가 다시 통한다. Manager는 켠
+  서버에서 관문을 부르지 않는 스크립트를 `service-release verify transport` 단계에서 멈춘다. 켜기 전으로 돌아가야 하면 버전 0일 때만
+  `ktdctl ui-password disable transport`를 하고 관리 웹을 다시 만든 뒤에 배포한다. 버전이 1 이상이면 돌아가지 않는다.
 - 다른 서비스와 공유하거나 네트워크 파일시스템에 두지 않는다. `docker compose down -v`로 볼륨을 지우지 않는다.
 
 ## 검증과 복구
@@ -40,5 +43,10 @@ sudo ktdctl ui-password enable transport --confirm    # .env.prod에 TRANSPORT_U
 `TRANSPORT_UI_PASSWORD`를 비우면 compose가 멈추므로 지우지 않는다.
 재시작 후에도 같은 계정, 마운트, DB 경로와 새 로그인을 확인한다.
 
-DB에는 해시와 감사 기록이 있다. 중지 상태에서 안전하게 백업하고 장애 시 같은 경로와 권한으로 복원한다.
-이전 백업은 당시 비밀번호를 다시 활성화할 수 있다. 초기화 재실행이나 경로 해제로 복구하지 않는다.
+**비밀번호를 바꾸면 GitHub Actions secret `TRANSPORT_ADMIN_E2E_PASSWORD`도 바꾼다.** 배포한 관리 화면을 시험하는 `Transport admin live E2E`가 이 값으로
+로그인한다. 언제나 지금 로그인되는 비밀번호여야 하고, `.env.prod`의 `TRANSPORT_UI_PASSWORD`(처음 해시나 폐기한 값)를 넣지 않는다.
+저장소 Settings > Secrets and variables > Actions에서 바꾸거나 `gh secret set TRANSPORT_ADMIN_E2E_PASSWORD`를 실행해 물어볼 때 입력한다. 값을 명령
+인자로 주지 않는다. 바꾼 뒤 시험을 한 번 돌린다. 옛 비밀번호가 남은 env 사본과 백업의 정리는 Manager `docs/ui-password.md` §3.7에 있다.
+
+DB에는 해시와 감사 기록이 있다. 백업과 복원은 `ktdctl ui-password backup`, `restore`로 한다. 이전 백업은 당시 비밀번호를 다시 활성화할 수 있다.
+쓸 백업이 없거나 비밀번호를 잊었으면 `ktdctl ui-password reset transport --confirm`으로 새로 정한다. 경로 해제로 복구하지 않는다.

@@ -12,15 +12,33 @@ release_pointer_cli() {
   sudo -n ktdctl service-release "$@"
 }
 
+# 관리자 비밀번호 저장소를 켠 서버인가. 켠 기록은 Manager가 쓰고, 기록을 잃어도 env의 경로로 안다.
+ui_password_enabled() {
+  [[ -e "${UI_PASSWORD_RECORD:-/var/lib/kor-travel-docker-manager-public/ui-password/transport.json}" ]] ||
+    grep -Eqs '^[[:space:]]*(export[[:space:]]+)?TRANSPORT_UI_PASSWORD_DB[[:space:]]*=' "${REMOTE_APP_DIR}/${REMOTE_ENV_FILE}"
+}
+
+# $1: 띄울 관리 웹 이미지 ID, 나머지: compose 파일 인자. 켠 서버에서만 본다. 저장소와 볼륨이 있고 이미지와 구성이 그것을 쓸 때만
+# 통과한다. 아니면 폐기한 처음 비밀번호가 다시 통한다. 판정은 Manager가 한다(kor-travel-docker-manager docs/ui-password.md).
+require_ui_password_store() {
+  local image_id="$1"; shift
+  ui_password_enabled || return 0
+  docker compose --project-name kor-travel-transport --env-file "${REMOTE_APP_DIR}/${REMOTE_ENV_FILE}" "$@" config --format json |
+    sudo -n ktdctl ui-password gate transport --image "${image_id}" ||
+    { echo "Refusing production deployment: 관리자 비밀번호 저장소가 준비되지 않았습니다." >&2; return 2; }
+}
+
 # ALLOW_RELEASE_POINTER_DRIFT=forward-fix: 직전 배포가 검증 뒤 실패해(migration 적용 등) 발행되지 않은
 # 이미지가 돌고 있을 때, 그 상태를 고치는 forward-fix 배포만 drift(exit 1)를 넘긴다. 표식 없음·CLI 없음은 넘기지 않는다.
 require_release_pointer_in_sync() {
-  local status=0 report
+  local status=0 report gated=()
   if ! sudo -n true 2>/dev/null; then
     echo "Refusing production deployment: passwordless sudo is required to read the Manager current release." >&2
     return 2
   fi
-  report="$(release_pointer_cli verify transport --json 2>&1)" || status=$?
+  # 켠 서버의 Manager는 관문을 부르는 배포만 통과시킨다. 관문이 없던 커밋의 스크립트는 여기서 멈춘다.
+  ui_password_enabled && gated=(--ui-password-gated)
+  report="$(release_pointer_cli verify transport "${gated[@]}" --json 2>&1)" || status=$?
   [[ "${status}" == 0 ]] && return 0
   printf '%s\n' "${report}" >&2
   if [[ "${status}" == 1 ]]; then
