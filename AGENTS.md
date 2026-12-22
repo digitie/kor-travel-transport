@@ -296,10 +296,10 @@ GitHub 운영은 `docs/runbooks/branch-protection.md`, `docs/runbooks/cross-repo
 - 이 저장소의 기본 작업/검증 기준은 `WSL2`이다.
 - Windows 로컬 테스트는 지양하며, 필요할 때도 참고 결과로만 취급한다.
 - 1차 테스트는 `WSL2` 셸에서 직접 실행한다.
-  - 백엔드: `python -m pytest backend/tests -q`
+  - 백엔드: `python -m pytest backend/tests -q`(PostgreSQL 18 필요, [준비 방법](docs/runbooks/testing.md#postgresql-18로-실행))
   - 프론트엔드: `npm run test -- --run`, `npm run build`
 - 2차 테스트는 `WSL2 + Docker`에서 실행한다.
-  - 백엔드: `docker compose run --rm --no-deps backend pytest -q`
+  - 백엔드: `docker compose run --rm --no-deps backend pytest -q`(같은 `TEST_DATABASE_URL`을 넘긴다)
   - 프론트엔드: `docker compose run --rm --no-deps frontend npm run test -- --run`
 - Odroid 배포는 1차/2차 테스트 이후 현재 배포 런북과 ADR-014 절차로 진행한다.
 - Windows PowerShell은 배포 스크립트 실행과 원격 상태 확인 보조 용도로 사용하고, 테스트 기준 환경으로 간주하지 않는다.
