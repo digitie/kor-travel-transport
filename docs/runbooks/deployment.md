@@ -145,6 +145,12 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 관리 웹, 유가 웹, 충전소 웹은 한 이미지를 함께 쓴다. 이미지를 바꾸기 전에 세 곳의 Compose를 모두 새것으로 바꾼다. 유가와 충전소는 배포 폴더에
 따로 둔 사본(`docker-compose.fuel.yml`, `docker-compose.ev.yml`)을 쓰므로 관리 웹만 배포해서는 바뀌지 않는다.
 
+| 웹 | Compose를 만드는 저장소 파일 | 바꾸는 방법 |
+|---|---|---|
+| 관리 | `docker-compose.transport-admin.yml` | `scripts/deploy-transport-admin-prod.sh`가 복사해 적용한다. Manager의 `service-release`는 이 파일로 만든 설정을 표준 입력으로 넘기므로 컨테이너의 `config_files` 라벨은 `-`다 |
+| 유가 | `docker-compose.fuel.yml` | 배포 폴더의 사본을 바꾼다 |
+| 충전소 | `docker-compose.ev.yml` | 배포 폴더의 사본은 JSON이다. `command`를 저장소 파일과 같게 바꾼다 |
+
 1. 새 Compose를 지금 이미지로 적용한다. 웹마다 `docker inspect -f '{{.State.Health.Status}} {{json .Config.Cmd}}' <컨테이너>`가 `healthy`와
    `["sh","-ec",…]`인지 본다.
 2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
