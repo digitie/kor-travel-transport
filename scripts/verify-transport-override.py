@@ -101,31 +101,64 @@ def _allows_legacy_replacement(document: dict) -> bool:
     )
 
 
-def lost_settings(installed: dict, candidate: dict) -> list[str]:
-    """설치된 구성에는 있는데 새 구성에서 없어지거나 비는 환경 변수와 mount. 이름만 돌려주고 값은 싣지 않는다."""
-    lost = []
-    for name, service in installed["services"].items():
-        after = candidate["services"].get(name)
+def _is_on(value: str) -> bool:
+    return value.strip().lower() in {"1", "true", "t", "yes", "y", "on"}
+
+
+def _mounts(document: dict, service: dict) -> dict[str, tuple[object, object]]:
+    """target마다 (type, 실제 source). 볼륨은 Compose 안의 key가 아니라 실제 이름으로 비교한다."""
+    volumes = document.get("volumes") or {}
+    return {
+        mount["target"]: (
+            mount.get("type"), (volumes.get(mount.get("source")) or {}).get("name", mount.get("source")),
+        )
+        for mount in service.get("volumes") or []
+    }
+
+
+def compare_settings(installed: dict, candidate: dict) -> tuple[list[str], list[str]]:
+    """(거절할 항목, 알리기만 할 항목). 이름과 방향만 돌려주고 값은 싣지 않는다.
+
+    거절: 서비스·mount·환경 변수가 사라지거나 빔, mount의 type·source가 바뀜, `*_ENABLED`가 켜짐에서 꺼짐으로 바뀜.
+    알림: 그 밖에 달라진 환경 변수와 Compose 항목 전부(mem_limit, logging, user, tmpfs 등).
+    """
+    lost, changed = [], []
+    for name in installed["services"].keys() | candidate["services"].keys():
+        before, after = installed["services"].get(name), candidate["services"].get(name)
         if after is None:
             lost.append(name)
             continue
-        environment = after.get("environment") or {}
-        lost += [
-            f"{name}: {key}" for key, value in (service.get("environment") or {}).items()
-            if value not in (None, "") and environment.get(key) in (None, "")
-        ]
-        targets = {mount["target"] for mount in after.get("volumes") or []}
-        lost += [
-            f"{name}: mount {mount['target']}" for mount in service.get("volumes") or []
-            if mount["target"] not in targets
-        ]
-    return sorted(lost)
+        if before is None:
+            changed.append(name)
+            continue
+        old, new = before.get("environment") or {}, after.get("environment") or {}
+        for key in old.keys() | new.keys():
+            was, now = ("" if value is None else str(value) for value in (old.get(key), new.get(key)))
+            if was == now:
+                continue
+            switch = key.endswith("_ENABLED") and _is_on(was) != _is_on(now)
+            label = f"{name}: {key}" + (f" ({'on -> off' if _is_on(was) else 'off -> on'})" if switch else "")
+            (lost if now == "" or (switch and _is_on(was)) else changed).append(label)
+        old_mounts, new_mounts = _mounts(installed, before), _mounts(candidate, after)
+        for target, mount in old_mounts.items():
+            if target not in new_mounts:
+                lost.append(f"{name}: mount {target}")
+            elif new_mounts[target] != mount:
+                lost.append(f"{name}: mount {target} (type or source)")
+        for key in before.keys() | after.keys():
+            if key != "environment" and before.get(key) != after.get(key):
+                changed.append(f"{name}: {key}")
+    for key in (installed.keys() | candidate.keys()) - {"services"}:
+        # `x-` 앵커는 서비스에 이미 펼쳐져 위에서 비교했다.
+        if not key.startswith("x-") and installed.get(key) != candidate.get(key):
+            changed.append(f"top-level {key}")
+    return sorted(lost), sorted(changed)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--installed", help="지금 설치된 override로 렌더한 Compose JSON. 새 구성에서 사라지는 설정이 있으면 거절한다",
+        "--installed", help="지금 설치된 override로 렌더한 Compose JSON. 새 구성에서 사라지거나 꺼지는 설정이 있으면 거절한다",
     )
     parser.add_argument("--legacy-replacement", action="store_true")
     args = parser.parse_args()
@@ -143,12 +176,14 @@ def main() -> int:
     if args.installed:
         try:
             with open(args.installed, encoding="utf-8") as stream:
-                lost = lost_settings(json.load(stream), document)
+                lost, changed = compare_settings(json.load(stream), document)
         except (AttributeError, KeyError, TypeError, ValueError, OSError):
             print("Refusing override replacement: could not read the installed Compose configuration.", file=sys.stderr)
             return 2
+        if changed:
+            print("Override replacement changes (names only): " + ", ".join(changed), file=sys.stderr)
         if lost:
-            print("Refusing override replacement: settings would be lost: " + ", ".join(lost), file=sys.stderr)
+            print("Refusing override replacement: settings would be lost or turned off: " + ", ".join(lost), file=sys.stderr)
             return 2
     if args.legacy_replacement:
         try:

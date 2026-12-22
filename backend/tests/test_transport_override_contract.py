@@ -251,37 +251,91 @@ def _rendered(environment: dict[str, str], *, state: bool = True) -> dict[str, A
     return {"services": {"dagster-code-server": {**service, "volumes": volumes, "environment": environment}}}
 
 
-@pytest.mark.parametrize(
-    ("installed", "candidate", "lost"),
-    [
-        ({"PARKING": "SECRET-A"}, {"PARKING": "SECRET-A", "NEW": "1"}, None),
-        ({"PARKING": "SECRET-A"}, {"PARKING": "SECRET-B"}, None),
-        ({"PARKING": ""}, {}, None),
-        ({"PARKING": "SECRET-A"}, {}, "dagster-code-server: PARKING"),
-        ({"PARKING": "SECRET-A"}, {"PARKING": ""}, "dagster-code-server: PARKING"),
-    ],
-)
-def test_replacing_the_installed_override_refuses_to_lose_settings(tmp_path, installed, candidate, lost) -> None:
+def _compare(tmp_path: Path, installed: object, candidate: dict[str, Any]) -> tuple[int, str]:
     current = tmp_path / "installed.json"
-    current.write_text(json.dumps(_rendered(installed)), encoding="utf-8")
+    current.write_text(installed if isinstance(installed, str) else json.dumps(installed), encoding="utf-8")
     result = subprocess.run(
         [sys.executable, str(SCRIPTS / "verify-transport-override.py"), "--installed", str(current)],
-        input=json.dumps(_rendered(candidate)), capture_output=True, text=True, check=False,
+        input=json.dumps(candidate), capture_output=True, text=True, check=False,
     )
-    assert result.returncode == (2 if lost else 0), result.stderr
-    assert (lost or "") in result.stderr
-    assert "SECRET" not in result.stderr + result.stdout
+    assert result.stdout == ""
+    return result.returncode, result.stderr
 
 
-def test_replacing_the_installed_override_refuses_a_lost_mount_or_an_unreadable_render(tmp_path) -> None:
-    current = tmp_path / "installed.json"
-    for text, reason in ((json.dumps(_rendered({})), "mount /opt/dagster/state"), ("", "could not read"), ("[]", "could not read")):
-        current.write_text(text, encoding="utf-8")
-        result = subprocess.run(
-            [sys.executable, str(SCRIPTS / "verify-transport-override.py"), "--installed", str(current)],
-            input=json.dumps(_rendered({}, state=False)), capture_output=True, text=True, check=False,
-        )
-        assert result.returncode == 2 and reason in result.stderr
+LOST = "Refusing override replacement: settings would be lost or turned off: "
+CHANGED = "Override replacement changes (names only): "
+
+
+@pytest.mark.parametrize(
+    ("installed", "candidate", "expected"),
+    [
+        ({"KEY": "SECRET-A"}, {"KEY": "SECRET-A"}, None),
+        ({"KEY": ""}, {}, None),
+        ({"KEY": None}, {"KEY": ""}, None),
+        ({"KEY": "SECRET-A"}, {}, LOST + "dagster-code-server: KEY"),
+        ({"KEY": "SECRET-A"}, {"KEY": ""}, LOST + "dagster-code-server: KEY"),
+        # 스위치가 꺼지면 값이 남아 있어도 거절한다. 값이 비는 것만 보면 놓친다.
+        ({"P_ENABLED": "true"}, {"P_ENABLED": "false"}, LOST + "dagster-code-server: P_ENABLED (on -> off)"),
+        ({"P_ENABLED": "1"}, {"P_ENABLED": "No"}, LOST + "dagster-code-server: P_ENABLED (on -> off)"),
+        ({"P_ENABLED": "True"}, {}, LOST + "dagster-code-server: P_ENABLED (on -> off)"),
+        ({"P_ENABLED": "false"}, {"P_ENABLED": "true"}, CHANGED + "dagster-code-server: P_ENABLED (off -> on)"),
+        ({}, {"P_ENABLED": "yes"}, CHANGED + "dagster-code-server: P_ENABLED (off -> on)"),
+        ({"P_ENABLED": "true"}, {"P_ENABLED": "1"}, CHANGED + "dagster-code-server: P_ENABLED"),
+        # 다른 값은 바꿀 수 있다. 이름은 알린다.
+        ({"KEY": "SECRET-A"}, {"KEY": "SECRET-B", "NEW": "SECRET-C"}, CHANGED + "dagster-code-server: KEY, dagster-code-server: NEW"),
+    ],
+)
+def test_replacing_the_installed_override_compares_every_environment_value(
+    tmp_path, installed, candidate, expected
+) -> None:
+    code, stderr = _compare(tmp_path, _rendered(installed), _rendered(candidate))
+    assert stderr == (f"{expected}\n" if expected else "")
+    assert code == (2 if expected and expected.startswith(LOST) else 0)
+    assert "SECRET" not in stderr
+
+
+def test_replacing_the_installed_override_refuses_a_lost_or_repointed_mount(tmp_path) -> None:
+    def document(**mount: Any) -> dict[str, Any]:
+        result = _rendered({})
+        result["services"]["dagster-code-server"]["volumes"][0].update(mount)
+        result["volumes"] = {"kor-travel-transport-dagster-state": {"name": "state"}, "alias": {"name": "state"}}
+        return result
+
+    installed = document()
+    other_name = document()
+    other_name["volumes"]["kor-travel-transport-dagster-state"]["name"] = "another"
+    for candidate, lost in (
+        (_rendered({}, state=False), "mount /opt/dagster/state"),
+        (document(type="bind"), "mount /opt/dagster/state (type or source)"),
+        (document(source="another"), "mount /opt/dagster/state (type or source)"),
+        (other_name, "mount /opt/dagster/state (type or source)"),
+    ):
+        code, stderr = _compare(tmp_path, installed, candidate)
+        assert code == 2
+        assert stderr.splitlines()[-1] == f"{LOST}dagster-code-server: {lost}"
+    # Compose 안의 이름만 다르고 실제 볼륨이 같으면 잃는 것이 없다.
+    assert _compare(tmp_path, installed, document(source="alias"))[0] == 0
+
+
+def test_replacing_the_installed_override_refuses_a_lost_service_and_an_unreadable_render(tmp_path) -> None:
+    installed = _rendered({})
+    installed["services"]["backend"] = {"image": "SECRET"}
+    assert _compare(tmp_path, installed, _rendered({})) == (2, f"{LOST}backend\n")
+    assert _compare(tmp_path, _rendered({}), installed) == (0, f"{CHANGED}backend\n")
+    for text in ("", "[]", "{}"):
+        code, stderr = _compare(tmp_path, text, _rendered({}))
+        assert code == 2 and "could not read" in stderr
+
+
+def test_replacing_the_installed_override_names_every_other_setting_that_changes(tmp_path) -> None:
+    settings = {
+        "mem_limit": "1", "cpus": 2, "logging": {"driver": "SECRET"}, "extra_hosts": ["SECRET"], "user": "SECRET", "tmpfs": ["SECRET"],
+    }
+    installed = _rendered({})
+    installed["services"]["dagster-code-server"].update(settings)
+    installed |= {"networks": {"default": {"name": "SECRET"}}, "x-anchor": {"KEY": "SECRET"}}
+    names = sorted(f"dagster-code-server: {key}" for key in settings) + ["top-level networks"]
+    assert _compare(tmp_path, installed, _rendered({})) == (0, CHANGED + ", ".join(names) + "\n")
 
 
 @pytest.mark.parametrize(

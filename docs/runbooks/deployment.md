@@ -102,22 +102,7 @@ Dagster code-server의 Odroid 포트는 공용 workspace/Manager registry와 같
 `/opt/kor-travel-odroid/transport/transport.override.yml`에 NVMe 저장 여부를 확인해 원자적으로 설치하고
 Compose에 명시적으로 추가한다. 렌더된 command와 healthcheck가 모두 12306인지 검증하기 전에는 이미지 빌드나
 컨테이너 교체를 시작하지 않는다. 기본 compose의 14005는 n150 호환 기본값으로만 유지한다.
-
-**override를 바꾸기 전에** 지금 설치된 파일에만 있는 설정이 사라지지 않는지 본다. 배포 도구는 설치 전에 스스로 보고, 사라지는
-설정이 있으면 파일을 덮지 않고 멈춘다. Manager 경로로 배포하면서 손으로 바꿀 때는 아래를 먼저 돌린다. 이름만 나오고 값은 나오지
-않는다. 0이면 바꿔도 된다. 렌더 결과에는 비밀이 있으므로 파일로 저장하지 않는다.
-
-```bash
-cd /home/digitie/apps/kor-travel-transport
-R() { docker compose --project-name kor-travel-transport --project-directory . --env-file .env.prod \
-  -f "$1/docker-compose.yml" -f "$1/docker-compose.shared.yml" -f "$2" config --format json; }
-NEW=<승인된 release source clone>
-R "$NEW" "$NEW/transport.override.yml" | python3 "$NEW/scripts/verify-transport-override.py" \
-  --installed <(R . /opt/kor-travel-odroid/transport/transport.override.yml); echo $?
-```
-
-`docker-compose.yml`과 `docker-compose.shared.yml`은 override와 함께 또는 먼저 바꾼다. 수집 스위치는 `docker-compose.shared.yml`의 Dagster 환경에
-둔다. 서버 파일에만 더하지 않는다. 새 heartbeat 상태 검사는 command와 healthcheck가 짝이므로 파일을 바꾼 다음 code server를 다시 만들 때 함께 적용된다.
+Manager 경로로 배포하면서 이 파일을 손으로 바꿀 때는 아래 [override를 손으로 바꾸기](#override를-손으로-바꾸기)를 따른다.
 관리자 배포는 같은 project의 gateway/admin 두 역할만 선택하며 다른 역할을 제거하지 않는다.
 소비자 export는 GET과 기존 승인 IP/CIDR에 한정하고 빈 설정은 모두 거부한다.
 기존 env 보호 exclude를 지우거나 HAProxy를 직접 수정하지 않는다. 공용 daemon RUNNING을 유지한다. DB 조회·worker 확인에 상한을 두고, 배포 시간 초과로 하위 작업의 종료가 불명확하면 pause를 유지한 채 별도 정산한다. 종료를 증명하기 전에 자동 rollback과 정방향 배포를 겹치지 않는다.
@@ -622,6 +607,86 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
 이미지에는 없다), 컨테이너는 옛 이미지로 바뀌었는데 **현재 release 표식은 새 release로 남는다.** 표식을 맞추는 명령
 (`ktdctl service-release adopt transport --confirm --replace-current`)은 이 상황에서 아직 실행해 보지 않았다. gateway도 옛 template으로 재생성하고 원래 일정을
 복구한다.
+
+## override를 손으로 바꾸기
+
+수집 스위치와 다른 환경 변수는 `docker-compose.shared.yml`의 Dagster 환경에 둔다. 서버의 override에만 더하면 저장소 파일로 바꿀 때 사라진다.
+
+실행 중인 Transport 작업이 없을 때 한다. code server를 다시 만들면 돌던 작업이 끊기고, 새 code server는 처음 정상이 된 뒤 남은 옛 실행을 실패로
+정리한다. 순서대로 하고, 하나라도 기대와 다르면 멈춘다.
+
+```bash
+cd /home/digitie/apps/kor-travel-transport
+NEW=<승인된 release source clone>
+O=/opt/kor-travel-odroid/transport/transport.override.yml
+B=/opt/kor-travel-odroid/transport/before-$(date -u +%Y%m%dT%H%M%SZ)
+R() { docker compose --project-name kor-travel-transport --project-directory . --env-file .env.prod \
+  -f "$1/docker-compose.yml" -f "$1/docker-compose.shared.yml" -f "$2" config --format json; }
+```
+
+1. **사라지거나 꺼지는 설정이 없는지 본다.** 0이면 바꿔도 된다. 렌더 결과에는 비밀이 있으므로 파일로 저장하지 않는다.
+
+   ```bash
+   R "$NEW" "$NEW/transport.override.yml" | python3 "$NEW/scripts/verify-transport-override.py" --installed <(R . "$O"); echo $?
+   ```
+
+   | 달라진 것 | 결과 |
+   |---|---|
+   | 서비스, mount, 환경 변수가 없어지거나 빔 | 2, 이름 |
+   | mount의 종류나 원본이 바뀜 | 2, 경로 |
+   | `*_ENABLED`가 켜짐에서 꺼짐 | 2, 이름과 `on -> off` |
+   | `*_ENABLED`가 꺼짐이나 없음에서 켜짐 | 0, 이름과 `off -> on` |
+   | 그 밖의 환경 변수와 Compose 항목(메모리·CPU 상한, 로그, `extra_hosts`, `user`, `tmpfs`, `command` 등) | 0, 이름 |
+
+   0이어도 `Override replacement changes`에 나온 이름은 모두 의도한 것인지 읽는다. 상한이나 로그 설정이 사라져도 0이다. 검사기는 이름만 낸다. `docker compose`가
+   내는 오류에는 값이 섞일 수 있으므로 그 출력을 그대로 옮기지 않는다. 비교하는 것은 두 파일로 만든 구성이고, 지금 도는 컨테이너는 보지 않는다.
+
+   **의도한 삭제나 이름 변경도 2다.** 넘기는 옵션은 없다. 나온 이름이 승인된 변경의 목록과 정확히 같은지 확인하고 배포 기록에 이름을 적은 뒤 2로 간다. 목록에
+   없는 이름이 하나라도 있으면 멈춘다. 이름을 바꾼 것이면 새 이름이 `changes`에 함께 나와야 한다.
+2. **스위치 값이 두 환경 파일에서 같은지 본다.** 위 비교는 `.env.prod`만 읽는다. 서버를 다시 올릴 때는 `/opt/kor-travel-odroid/transport.env`를 쓰므로, 다르면 그때
+   수집이 켜지거나 꺼진다. 아무것도 나오지 않아야 한다. 나오면 이름을 보고 어느 쪽이 맞는지 정해 맞춘다.
+
+   ```bash
+   S() { sudo -n grep -E '^[A-Z0-9_]+_ENABLED=' "$1" | tr -d "\"'" | sort; }
+   diff <(S .env.prod) <(S /opt/kor-travel-odroid/transport.env) | sed -n 's/^\([<>] [A-Z0-9_]*\)=.*/\1/p'
+   ```
+3. **지금 이미지와 되돌릴 이미지에 heartbeat 점검이 있는지 본다.** 새 override의 시작 명령과 상태 검사는 이것을 쓴다. 없는 이미지는 시작하지 못한다. 새 이미지로 바꾸는
+   배포면 그 이미지도 본다. 이미지마다 1이 나와야 한다.
+
+   ```bash
+   for image in <지금 이미지> <되돌릴 이미지>; do
+     docker run --rm --network none --entrypoint python "$image" -I -c 'import kortravelcommon.dagster_heartbeat, kortravelcommon.heartbeat as h; h.main(["check", "--help"])' \
+       | grep -c '^ *--escalate-ceiling'
+   done
+   ```
+4. **백업한다.**
+
+   ```bash
+   sudo -n install -d -o root -g root -m 0700 "$B"
+   sudo -n cp -p docker-compose.yml docker-compose.shared.yml "$O" "$B/"
+   ```
+5. **바꾼다.** 스위치가 `docker-compose.shared.yml`에 있으므로 이 파일을 먼저 바꾸고 override를 나중에 바꾼다.
+
+   ```bash
+   for f in docker-compose.yml docker-compose.shared.yml; do install -m "$(stat -c %a "$f")" "$NEW/$f" "$f"; done
+   sudo -n install -o root -g root -m 0644 "$NEW/transport.override.yml" "$O"
+   R . "$O" | python3 "$NEW/scripts/verify-transport-override.py"; echo $?
+   ```
+6. **code server를 Manager 절차로 다시 만든다.** 파일을 바꾼 것만으로는 도는 컨테이너가 달라지지 않는다. 시작 명령과 상태 검사는 짝이므로 이때 함께 바뀐다.
+   - 점검이 10분 넘게 이어서 실패하면 프로세스를 끝내고 컨테이너가 다시 뜬다. 처음 정상이 되기 전에는 30분을 기다린다.
+   - 그때 수집이 돌고 있으면 최대 2시간까지 기다린다.
+
+**되돌리기.** override를 `docker-compose.shared.yml`보다 **먼저** 돌린다. 거꾸로 하면 옛 override에만 있던 스위치가 그 사이의 구성에서 빠진다.
+
+```bash
+sudo -n install -o root -g root -m 0644 "$B/transport.override.yml" "$O"
+for f in docker-compose.shared.yml docker-compose.yml; do sudo -n cat "$B/$f" > "$f"; done
+```
+
+그다음 되돌릴 이미지로 6을 다시 한다.
+
+`deploy-prod-remote.sh`도 설치된 override를 덮기 전에 1의 비교를 부른다. 다만 **지금은 실행되지 않는다.** 저장소 override에 Dagster 상태 볼륨이 있어 그 앞의
+상태 볼륨 검사에서 먼저 멈춘다.
 
 ## Odroid Transport Dagster compute 로그 보존
 
