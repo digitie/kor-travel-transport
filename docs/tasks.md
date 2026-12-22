@@ -51,6 +51,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   최근 11-30 18:50 UTC), 현재 집합 표준 코드 586·메뉴 7,293행, gateway 로그 export 200 24건(11-28~30 UTC, 내부 소비자 한 곳 — Map으로 추정).
   T1 smoke 추가는 #319에서 했다 — 원래 조건 "Map 소비 PR 머지·배포 뒤"는 Map 쪽 확인 없이 완화했다(조건의 이유였던 첫 성공 전
   EXPORT_NO_HISTORY가 사라졌고 smoke 실패는 경고뿐이다). 남은 것: 다음 배포 smoke 줄 `GET .../rest-area-food 200`, Map 소비 PR 확인.
+- [ ] **REST-LINK-BIDIRECTIONAL-20261222 / P2 / Transport** — 주유소 이름의 "(양방향)"을 알아보는 분기가 동작하지 않는다("방향"을 먼저 걷어 "양"만 남는다).
+  고친 뒤 운영 자료로 짝을 다시 재서 전후를 비교한다. 규칙은 [휴게소 연결 규칙](architecture/rest-area-links.md#알려진-한계).
+- [ ] **REST-LINK-PREFIX-PAIR-20261222 / P2 / Transport** — 앞부분만 같은 이름의 자동 짝(예: 밀양주유소와 밀양영남루(함양), 서울주유소와 서울만남(부산), 모두 0.85)이
+  실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
 - [ ] **MAP-CALL-BASELINE / P1 / Transport** — odroid 운영 기준선([보고서](reports/2026-11-24-map-call-performance-reliability.md) §4.4):
   T1·T3 첫·warm 지연, places `proxy_margin_ms`, 통계 재대조·장기 복구 시간, 이력 재구성 `peak_rss_kib`(512MiB 한도 판단, §9 #4).
   함께: Map 상태 job의 export 503 code 분류 1~2주기(#277, MAP-CALL-DEPLOY-HOLD 해제 조건).
