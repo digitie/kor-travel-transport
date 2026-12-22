@@ -2149,6 +2149,8 @@ class ExportRailNeighbor(BaseModel):
 class ExportRailRoute(BaseModel):
     route_code: str
     route_name: str | None = None
+    color: str | None = Field(default=None, pattern=r"^#[0-9A-F]{6}$", description=(
+        "서울시 공식 색상표의 노선 색. 공식 값을 확인하지 못한 노선은 null. 글자를 얹을 때 대비는 소비자가 맞춘다"))
     station_sequence: int | None = Field(description="이 역의 순번. 같은 노선에 두 번 이상 나오면 null")
     has_branches: bool = Field(description="한 순번에 여러 역이 있다(지선이 섞여 있다)")
     previous: ExportRailNeighbor = Field(description="순번이 하나 작은 역")

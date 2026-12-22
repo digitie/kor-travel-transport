@@ -249,6 +249,7 @@ async def test_neighbors_follow_the_stored_timetable(world):
     world.now += timedelta(hours=1)
     result = await world.collect(world.session)
     assert (result["status"], result["verified_neighbor_count"], result["route_stop_count"]) == ("skipped", 1, 6)
+    assert result["outdated_review_routes"] == ["01:2", "02:1"]  # 직접 확인한 때와 역 목록이 다른 노선은 실행 결과에 남는다.
     assert world.calls == [] and await verified() == [True, False]
     # 새로 받은 노선은 저장할 때 이미 확인돼 있다(다음 실행까지 비지 않는다).
     world.now = START + timedelta(days=7)

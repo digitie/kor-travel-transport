@@ -31,6 +31,7 @@ from app.services.export_rail_timetable import (
 )
 from app.services.kric_route_collection import metro_area, route_age_stale
 from app.services.kric_route_neighbors import match_stations
+from app.services.rail_line_colors import line_color
 
 RAIL_STATION_DETAIL_UNSUPPORTED = "RAIL_STATION_DETAIL_UNSUPPORTED"
 _NOT_FOUND_DETAILS = {
@@ -111,6 +112,7 @@ def build_routes(code: KricStationCode, stops: list[dict[str, Any]],
         unclear = ExportRailNeighbor(status="branched")
         routes.append(ExportRailRoute(
             route_code=route_code, route_name=rows[0]["route_name"], station_sequence=sequence,
+            color=line_color(metro_area(code.operator_code, code.line_code), code.line_code),
             has_branches=any(len(group) > 1 for group in by_sequence.values()),
             previous=unclear if here is None else _neighbor(by_sequence, verified, links, here, -1),
             next=unclear if here is None else _neighbor(by_sequence, verified, links, here, 1),

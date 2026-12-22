@@ -235,3 +235,79 @@ def test_codes_that_differ_match_by_name_only_when_unique():
     assert match([stops[0], {**stops[0], "sequence": 9}], [("DX", "D04", "신사")]) == [{0}, {0}]
     assert match([{**stops[0], "station_name": None}], [("DX", "D04", None)]) == [set()]
     assert match([], []) == []
+
+
+#: 2026-12-23에 저장된 2호선 역 목록: 순번/역 코드/역 이름. 성수지선과 신정지선이 본선의 순번에 섞여 있다.
+LINE_2 = """
+1/201/시청 2/243/충정로(경기대입구) 3/242/아현 4/241/이대 5/240/신촌 6/239/홍대입구 7/238/합정 8/237/당산 9/236/영등포구청 10/235/문래
+11/234/신도림 12/233/대림(구로구청) 12/247/도림천 13/248/양천구청 13/232/구로디지털단지 14/231/신대방 14/249/신정네거리 15/230/신림
+15/234-4/까치산 16/229/봉천 17/228/서울대입구(관악구청) 18/227/낙성대 19/226/사당 20/225/방배 21/224/서초 22/223/교대(법원.검찰청)
+23/222/강남 24/221/역삼 25/220/선릉 26/219/삼성(무역센터) 27/218/종합운동장 28/217/잠실새내 29/216/잠실(송파구청) 30/215/잠실나루
+31/214/강변(동서울터미널) 32/213/구의(광진구청) 33/212/건대입구 34/211/성수 35/210/뚝섬 35/244/용답 36/209/한양대 36/245/신답
+37/250/용두(동대문구청) 37/208/왕십리 38/246/신설동 38/207/상왕십리 39/206/신당 40/205/동대문역사문화공원 41/204/을지로4가 42/203/을지로3가
+43/202/을지로입구
+"""
+BRANCH = ("용답", "신답", "용두", "신설동", "도림천", "양천구청", "신정네거리", "까치산")
+
+
+def _line_2():
+    rows = [token.split("/") for token in LINE_2.split()]
+    return [_stop(int(sequence), name, code, route="2") | {"route_name": "2호선"} for sequence, code, name in rows]
+
+
+def _line_2_links(stops, trains):
+    stations = [(stop["station_name"], "S1", stop["station_code"], stop["station_name"]) for stop in stops]
+    names = {stop["station_code"]: stop["station_name"].split("(")[0] for stop in stops}
+    return {names[stop["station_code"]]: [(names[link["station_code"]], link["verified"]) for link in stop["next_links"]]
+            for stop in verify_neighbors(("01", "2"), stops, stations, trains) if "next_links" in stop}
+
+
+def _main_line(stops):
+    return [stop["station_name"] for stop in stops if not stop["station_name"].startswith(BRANCH)]
+
+
+def test_line_2_branches_use_the_reviewed_order_where_no_timetable_exists():
+    stops = _line_2()
+    trains = _trains((20, _main_line(stops)))
+    links = _line_2_links(stops, trains)
+    # 본선 쪽은 하나로 정해지고, 지선이 갈라지는 두 역은 둘 다 이웃이다.
+    assert links == {
+        "신도림": [("대림", True), ("도림천", True)], "대림": [("구로디지털단지", True)], "구로디지털단지": [("신대방", True)],
+        "신대방": [("신림", True)], "신림": [("봉천", True)], "성수": [("뚝섬", True), ("용답", True)], "뚝섬": [("한양대", True)],
+        "한양대": [("왕십리", True)], "왕십리": [("상왕십리", True)], "상왕십리": [("신당", True)],
+        "도림천": [("양천구청", True)], "양천구청": [("신정네거리", True)], "신정네거리": [("까치산", True)], "까치산": [],
+        "용답": [("신답", True)], "신답": [("용두", True)], "용두": [("신설동", True)], "신설동": [],
+    }
+    # 지선 역의 자리를 알고 있으므로 지선과 순번이 맞닿은 본선 구간도 시간표로 확인한다.
+    stations = [(stop["station_name"], "S1", stop["station_code"], stop["station_name"]) for stop in stops]
+    single = {stop["station_name"] for stop in verify_neighbors(("01", "2"), stops, stations, trains) if stop["next_verified"]}
+    assert single >= {"문래", "봉천", "건대입구", "신당"} and len(single) == 32
+    assert not neighbors.outdated_reviews(("01", "2"), stops)
+
+
+@pytest.mark.parametrize("change", [
+    lambda stops: [{**stop, "station_name": "새이름"} if stop["station_code"] == "245" else stop for stop in stops],
+    lambda stops: [stop for stop in stops if stop["station_code"] != "250"],
+    lambda stops: [*stops, {**stops[0], "sequence": 44, "station_code": "299", "station_name": "새역"}],
+])
+def test_line_2_review_stops_applying_when_the_station_list_changes(change):
+    stops = change(_line_2())
+    links = _line_2_links(stops, _trains((20, _main_line(stops))))
+    assert neighbors.outdated_reviews(("01", "2"), stops)
+    assert ("도림천", True) not in links["신도림"] and links["대림"] != [("구로디지털단지", True)]
+
+
+def test_line_2_timetable_that_disagrees_with_the_review_is_left_open():
+    stops = _line_2()
+    # 도림천에만 시간표가 생겼는데 신도림에 서지 않고 양천구청도 거치지 않는다.
+    trains = _trains((20, _main_line(stops)), (20, ["도림천", "까치산"]))
+    links = _line_2_links(stops, trains)
+    assert links["신도림"] == [("대림", True), ("도림천", None)] and links["도림천"] == [("양천구청", True)]
+    # 시간표가 같은 말을 하면 그대로 확인된 이웃이다.
+    trains = _trains((20, _main_line(stops)), (20, ["도림천", "신도림"]))
+    assert _line_2_links(stops, trains)["신도림"] == [("대림", True), ("도림천", True)]
+
+
+def test_routes_without_a_review_are_never_outdated():
+    assert not neighbors.outdated_reviews(ROUTE, [_stop(1, "가")])
+    assert neighbors.outdated_reviews(("01", "D1"), [_stop(1, "가")])

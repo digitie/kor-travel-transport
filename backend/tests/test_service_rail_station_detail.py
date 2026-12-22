@@ -113,6 +113,11 @@ def test_neighbors_need_one_verified_stop_on_the_next_sequence(client):
     assert _neighbors(client, "6", "새절") == (("unverified", None), ("unverified", None))
 
 
+def test_route_color_comes_only_from_the_official_table(client):
+    assert _route(client, "2", "신도림")["color"] == "#00A23F"
+    assert _route(client, "1", "서면")["color"] is None  # 부산 1호선: 서울 1호선의 색을 쓰지 않는다.
+
+
 def test_branches_name_the_only_neighbor_and_list_the_rest(client):
     def links(*rows):
         return [{"operator_code": "S1", "station_code": code, "verified": verified} for code, verified in rows]

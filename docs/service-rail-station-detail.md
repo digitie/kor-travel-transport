@@ -84,7 +84,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
   - `known`: 옆 순번의 역 가운데 실제 이웃이 하나이고, 아래 근거로 확인했다. 지선이 섞인 순번이어도 이웃일 수 있는 역이 하나면 `known`이다.
   - `list_end`: 원천 목록의 끝이다. 종점일 수도, 순환선의 이음매일 수도 있어(2호선 시청·을지로입구) "종점"이라고 쓰지 않는다.
   - `branched`: 지선 때문에 하나로 정할 수 없다. 확인된 이웃을 `stops[]`에 모두 준다(순서 없음). 둘 이상이면 노선이 실제로 갈라진다(1호선 구로·
-    금천구청·병점, 5호선 강동, 경춘선 상봉). 하나이거나 비어 있으면 확인하지 못한 역이 더 있을 수 있다(2호선 신도림·성수는 지선 역에 시간표가 없다).
+    금천구청·병점, 5호선 강동, 경춘선 상봉). 2호선 신도림·성수도 그렇다. 하나이거나 비어 있으면 확인하지 못한 역이 더 있을 수 있다.
     다른 상태의 `stops`는 빈 목록이다.
   - `sequence_gap`: 옆 순번이 원천에 없다(5호선 48번).
   - `unverified`: 순번은 이어지지만 실제 이웃인지 확인되지 않았다. 이웃이 아닐 수 있다(6호선 구산과 새절 사이에는 응암이 있고, GTX-A
@@ -100,6 +100,13 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
   - 부산 1~4호선은 저장된 시간표에 열차번호가 없고 신분당선은 시간표가 없다. 이 다섯 노선은 순서를 직접 확인한 역 목록(2026-12-22)과 순번·코드·이름이
     모두 같을 때만 인정하고, 위의 시간표 조건은 보지 않는다. 하나라도 달라지면 노선 전체가 `unverified`가 된다. 다시 확인한 뒤 `kric_route_neighbors.REVIEWED_ROUTES`의 지문을 바꾼다.
   - 갈림 구간의 판정은 정차역의 `next_links`로 저장한다. 하루 한 번 저장본을 다시 확인할 때도 채우므로, 이 값이 없는 옛 저장본은 다음 실행까지만 빈 `branched`다.
+  - **2호선의 두 지선**은 시간표가 없어 공식 순서를 고정 목록(`REVIEWED_BRANCHES`)으로 둔다: 성수-용답-신답-용두-신설동, 신도림-도림천-양천구청-신정네거리-까치산.
+    2026-12-23에 [서울교통공사 사이버 노선도](http://www.seoulmetro.co.kr/kr/cyberStation.do), [서울교통공사 역간거리 파일](https://data.seoul.go.kr/dataList/OA-12034/F/1/datasetView.do)(2024-08-10),
+    [서울시 지하철 노선도](https://mediahub.seoul.go.kr/archives/2009879)(2023-12)에서 순서가 같음을 확인했다. 지선 역에 시간표가 생기면 그 시간표가 목록과 같은 말을 할 때만 인정한다.
+  - **고정 목록은 확인한 날의 역 목록(순번·코드·이름)에 묶여 있다.** 하나라도 달라지면 그 노선에는 쓰지 않아 해당 쪽이 비고, 수집 실행 기록의
+    `outdated_review_routes`와 경고 로그에 노선이 나온다. 노선도를 다시 확인한 뒤 `REVIEWED_ROUTES`나 `REVIEWED_BRANCHES`의 지문을 바꾼다.
+- **노선 색**: `routes[].color`는 서울시가 공개한 [노선명 색상표](https://news.seoul.go.kr/culture/archives/522224)(2025-05)의 `RGB` 값이다. 수도권 23개 노선만 있고,
+  GTX-A·자기부상과 부산·대구·대전·광주·동해선·대경선은 숫자로 적힌 공식 값을 찾지 못해 `null`이다. 그림에서 뽑거나 위키의 값으로 채우지 않는다. 색 위의 글자 대비는 소비자가 맞춘다.
 - **두 자료의 역을 잇는 방법**: 노선 자료와 역 코드 파일은 역 코드로 잇는다. 코드가 다르면(신분당선 12곳, 부산 1호선 다대포 쪽 5곳) 같은 운영기관·노선에서
   코드로 이어지지 않은 역끼리 이름을 비교하고, 양쪽에 하나씩일 때만 잇는다.
 - **역 번호·좌표로 이웃을 채우지 않는다.** 소비자도 `known`이 아닌 쪽을 비워 둔다. 순서 목록(`stops[]`)은 판정과 관계없이 준다.
@@ -112,7 +119,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 ```json
 {"identity_key":"서울교통공사|2호선|222|강남","station_name":"강남","line_name":"2호선",
  "routes":{"status":"stored","collection_status":"stored","stale":false,"source_name":"KRIC","routes":[
-  {"route_code":"2","route_name":"2호선","station_sequence":23,"has_branches":true,
+  {"route_code":"2","route_name":"2호선","color":"#00A23F","station_sequence":23,"has_branches":true,
    "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"},"stops":[]},
    "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"},"stops":[]},"stops":["…"]}]},
  "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"]}
