@@ -1681,6 +1681,7 @@ curl http://localhost:8000/v1/admin/collector-status
 - Dagster 로그에 `Opinet browser incomplete sido list` 줄이 두 개 남는다. `(page)`는 화면이, `(server)`는 서버가 처음 보낸
   문서가 가진 시도 수와 이름이다. 서버 문서도 모자라면 오피넷이 덜 보낸 것이고(`document_closed=false`면 전송이 끊겼을 수 있다),
   서버 문서에는 다 있으면 화면에서 줄어든 것이다.
+  시군구가 모자라면 `Opinet browser incomplete sigungu list` 줄에 시도별 시군구 수가 남는다.
 - 두 번 넘게 이어지면 오피넷 지역별 화면을 브라우저로 열어 시도 수를 센다.
   - 화면에 16곳이 다 보이면 일시 현상이다. 관리자 "재시도"를 쓴다.
   - 행정구역 개편으로 실제 수가 줄었으면 아래처럼 하한을 낮춘다. 오류 문구의 `found=`가 화면이 준 수다.
