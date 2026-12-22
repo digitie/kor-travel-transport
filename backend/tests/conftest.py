@@ -61,6 +61,8 @@ def test_settings(tmp_path: Path) -> Settings:
         cors_origins_csv="http://localhost:3000",
         # 운영 콘솔 관측 기록은 tests/test_ops_console.py가 직접 켠다(다른 시험이 root logger·httpx 훅을 공유하지 않게).
         ops_telemetry_enabled=False,
+        # 색인 미리 준비는 tests/test_transport_state_warm.py가 직접 돌린다. 다른 시험은 바꾼 자료를 바로 읽어야 한다.
+        transport_state_warm_enabled=False,
     )
 
 

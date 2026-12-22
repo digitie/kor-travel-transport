@@ -212,12 +212,13 @@ async def test_saved_alias_keeps_recommendations_without_mutating_current_or_pai
         assert REST_AREA.matches(place["natural_key"], place)
         (menu,) = data["food"].values()
         data["paired"]["station"] = {"rest_area": menu}
-        return Index(state.REST, 1, [place], data)
+        return Index(state.REST, stamp, [place], data)
 
+    stamp = tuple((name, NOW, ()) for name in state.SOURCES)
     rest = make(True)
     ((alias, current),) = rest.extra["aliases"].items()
-    fuel = Index(state.FUEL, 1, [{"feature_id": "station"}])
-    snap = state.Snapshot(None, None, dict.fromkeys(state.SOURCES, NOW), {})
+    fuel = Index(state.FUEL, stamp, [{"feature_id": "station"}])
+    snap = state.Snapshot(None, None, dict.fromkeys(state.SOURCES, NOW), {}, 0)
     snap.index = AsyncMock(side_effect=lambda k: fuel if k == state.FUEL else rest)
     monkeypatch.setattr(state.records, "hydrate", AsyncMock(side_effect=lambda session, rows: rows))
     old = await snap.detail(state.REST, alias)
