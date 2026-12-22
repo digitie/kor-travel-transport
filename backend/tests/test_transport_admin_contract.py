@@ -141,6 +141,22 @@ def test_transport_runtime_forwards_port_guideline_and_timetable_limits() -> Non
     assert 'DATA_GO_KR_SERVICE_KEY: "${DATA_GO_KR_SERVICE_KEY:-}"' in shared_compose
 
 
+def test_transport_admin_password_store_is_mounted_and_off_until_configured() -> None:
+    import yaml
+
+    compose = yaml.safe_load((ROOT / "docker-compose.transport-admin.yml").read_text(encoding="utf-8"))
+    service = compose["services"]["transport-admin-web"]
+    # 값 없는 선언: env 파일에 줄이 없으면 컨테이너에 변수가 없다. 빈 문자열은 로그인을 막는다.
+    assert service["environment"]["TRANSPORT_UI_PASSWORD_DB"] is None
+    assert service["volumes"] == [{
+        "type": "volume", "source": "kor-travel-transport-ui-auth", "target": "/var/lib/kor-travel/transport-ui",
+        "volume": {"nocopy": True},
+    }]
+    assert compose["volumes"] == {"kor-travel-transport-ui-auth": {}}
+    env = (ROOT / ".env.prod.example").read_text(encoding="utf-8")
+    assert "\nTRANSPORT_UI_PASSWORD_DB=" not in env and "TRANSPORT_UI_PASSWORD_DB" in env
+
+
 def test_transport_admin_builder_receives_public_dagster_origin() -> None:
     import yaml
 

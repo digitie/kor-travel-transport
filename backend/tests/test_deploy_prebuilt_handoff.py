@@ -359,3 +359,26 @@ def test_official_admin_branch_has_no_build_and_never_falls_back(tmp_path, faile
         assert "--no-build --pull never --no-deps --force-recreate transport-api-gateway transport-admin-web" in calls[1]
         assert "--build" not in calls[1]
         assert "dagster" not in calls[1]
+
+
+@pytest.mark.parametrize("mode", ["deploy", "deploy-prebuilt"])
+@pytest.mark.parametrize("ready", [True, False])
+def test_admin_replacement_waits_for_the_enabled_password_store(tmp_path, mode, ready):
+    """비밀번호 변경을 켠 env에서는 Manager 관문이 통과해야 컨테이너를 바꾼다."""
+    text = (_SCRIPTS / "deploy-transport-admin-prod.sh").read_text()
+    branch = text[text.index("# BEGIN admin replacement gate"):text.index("# END admin replacement gate")]
+    (tmp_path / ".env.prod").write_text("TRANSPORT_UI_PASSWORD_DB=/var/lib/kor-travel/transport-ui/auth/password.sqlite\n")
+    log = tmp_path / "calls"
+    script = ('set -euo pipefail\ncd "$APP"\nstage="$APP"\nCANDIDATE_SHA="$SHA"\nprebuilt_admin_id="$ID"\n'
+              'prebuilt_gateway_id="$ID"\nREMOTE_ENV_FILE=.env.prod\n' + f"admin_deploy_mode={mode}\n"
+              + 'python3() { echo "{}"; }\n'
+              'docker() { echo "docker $*" >> "$CALLS"; [[ "$1" != image ]] || echo "$ID"; }\n'
+              f'sudo() {{ cat > /dev/null; echo "gate $*" >> "$CALLS"; return {0 if ready else 2}; }}\n' + branch)
+    result = subprocess.run(["bash", "-c", script], env={**os.environ, "APP": str(tmp_path), "SHA": _SHA,
+                            "ID": _ID, "CALLS": str(log)}, capture_output=True, text=True)
+    calls = log.read_text().splitlines()
+    assert result.returncode == (0 if ready else 2), result.stderr
+    gate, = [index for index, call in enumerate(calls) if call.startswith("gate ")]
+    assert calls[gate] == f"gate -n ktdctl ui-password gate transport --image {_ID}"
+    replaced = [index for index, call in enumerate(calls) if " up -d " in call]
+    assert (len(replaced) == 1 and gate < replaced[0]) if ready else not replaced

@@ -159,12 +159,27 @@ cd "${REMOTE_APP_DIR}"
 # 이전 설정에 머무르지 않게 한다. 같은 project의 backend/frontend/code-server를
 # orphan으로 지우지 않도록 아래 명시한 두 서비스만 갱신한다.
 # BEGIN admin replacement gate
+# 비밀번호 변경을 켰으면 저장소와 볼륨이 있고 새 이미지가 그것을 읽을 때만 교체한다. 아니면 폐기한 처음 비밀번호가 다시
+# 통한다. 켠 기록과 판정은 Manager가 한다(kor-travel-docker-manager docs/ui-password.md).
+require_ui_password_store() {
+  local image_id="$1"; shift
+  if [[ ! -e /var/lib/kor-travel-docker-manager-public/ui-password/transport.json ]] &&
+      ! grep -Eqs '^[[:space:]]*(export[[:space:]]+)?TRANSPORT_UI_PASSWORD_DB[[:space:]]*=' "${REMOTE_ENV_FILE}"; then
+    return 0
+  fi
+  docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" "$@" config --format json |
+    sudo -n ktdctl ui-password gate transport --image "${image_id}" ||
+    { echo "Refusing production deployment: 관리자 비밀번호 저장소가 준비되지 않았습니다." >&2; return 2; }
+}
 if [[ "${admin_deploy_mode}" == deploy-prebuilt ]]; then
   prebuilt_admin_compose="${stage}/prebuilt-admin-compose.json"
   python3 ./scripts/verify-prebuilt-handoff.py --admin-overlay --revision "${CANDIDATE_SHA}" \
     --admin-image-id "${prebuilt_admin_id}" --gateway-image-id "${prebuilt_gateway_id}" > "${prebuilt_admin_compose}"
+  require_ui_password_store "${prebuilt_admin_id}" -f docker-compose.transport-admin.yml -f "${prebuilt_admin_compose}" || exit 2
   TRANSPORT_ADMIN_RELEASE_SHA="${CANDIDATE_SHA}" docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" -f docker-compose.transport-admin.yml -f "${prebuilt_admin_compose}" up -d --no-build --pull never --no-deps --force-recreate transport-api-gateway transport-admin-web
 else
+TRANSPORT_ADMIN_RELEASE_SHA="${CANDIDATE_SHA}" docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" -f docker-compose.transport-admin.yml build transport-admin-web
+require_ui_password_store "$(docker image inspect --format '{{.Id}}' kor-travel-transport-transport-admin-web)" -f docker-compose.transport-admin.yml || exit 2
 TRANSPORT_ADMIN_RELEASE_SHA="${CANDIDATE_SHA}" docker compose --project-name kor-travel-transport --env-file "${REMOTE_ENV_FILE}" -f docker-compose.transport-admin.yml up -d --build --force-recreate transport-api-gateway transport-admin-web
 fi
 # END admin replacement gate

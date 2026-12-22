@@ -9,40 +9,35 @@
 - `TRANSPORT_UI_SESSION_SECRET`에는 독립적인 무작위 비밀을 유지한다. 계정은 `TRANSPORT_UI_USER`의 앞뒤 공백을 제거한 값이며 기본값은 admin이다.
 - `TRANSPORT_ADMIN_SESSION_ROLES`에서 admin 역할이 있는 세션만 교체할 수 있다. 프록시가 외부 Host와 전달 헤더를 검증하고 덮어써야 한다. POST에는 허용된 Origin이 필수다.
 
-기존 평문 설정 `TRANSPORT_UI_PASSWORD`만으로는 저장소를 초기 사용하지 못한다.
-활성화 전에 동일 비밀번호를 비밀 관리 도구에서 PBKDF2 해시로 변환해 `TRANSPORT_UI_PASSWORD`에 넣고 기존 로그인으로 검증한다.
-반복 상한은 2,000,000회다. 평문 대체 설정은 제거한다.
+기존 평문 설정 `TRANSPORT_UI_PASSWORD`만으로는 저장소를 초기 사용하지 못한다. 활성화 전에 같은 비밀번호의 PBKDF2 해시로 바꾼다.
+반복 상한은 2,000,000회다.
 로그인 제한에는 TRANSPORT_UI_TRUST_PROXY=true 및 신뢰 프록시가 덮어쓴 X-Forwarded-For가 필요하다. 공개 fuel 모드에는 이 저장소를 연결하지 않는다.
 
-단일 호스트의 전용 영속 디렉터리 `/var/lib/kor-travel/transport-ui/auth`를 컨테이너의 같은 경로에 읽기·쓰기로 연결한다.
-UI 실행 사용자 node 소유, 모드 0700으로 준비한다. SQLite 저널도 함께 쓸 수 있도록 디렉터리 전체를 연결한다.
-다른 서비스와 공유하거나 네트워크 파일시스템에 두지 않는다.
+## 운영에서 켜기
 
-서버 시작 전에 동일 마운트와 계정 설정을 사용해 한 번만 실행한다.
-Node 26과 해당 릴리스의 전체 UI 의존성이 있는 /app에서 node 사용자로 실행한다.
+운영 서버에서는 Manager 명령이 해시 전환, 볼륨, 저장소 초기화, 확인을 함께 한다. 순서와 되돌리기는
+`kor-travel-docker-manager`의 `docs/ui-password.md`가 정본이다.
 
 ```sh
-cd /app
-umask 077
-node --input-type=module <<'NODE'
-import { initializePasswordStore } from "@kor-travel/ui/admin-password-rotation";
-const actor = process.env.TRANSPORT_UI_USER?.trim() || "admin";
-initializePasswordStore("/var/lib/kor-travel/transport-ui/auth/password.sqlite", actor);
-NODE
+sudo ktdctl ui-password prepare transport --confirm   # 현재 비밀번호의 해시, 볼륨, 저장소. 다시 돌려도 안전하다.
+sudo ktdctl ui-password enable transport --confirm    # .env.prod에 TRANSPORT_UI_PASSWORD_DB를 넣고 켠 것으로 기록한다.
 ```
 
-기존 파일은 덮어쓰지 않는다. 파일 소유자와 모드 0600을 확인하고 UI 서버에 다음 값을 설정한다.
-
-```dotenv
-TRANSPORT_UI_PASSWORD_DB=/var/lib/kor-travel/transport-ui/auth/password.sqlite
-```
+- `docker-compose.transport-admin.yml`이 볼륨 `kor-travel-transport-ui-auth`를 `/var/lib/kor-travel/transport-ui`에 늘 연결한다.
+  저장소는 그 아래 `auth/password.sqlite`다. 전용 디렉터리는 node 소유 0700, 파일은 0600이다.
+- `TRANSPORT_UI_PASSWORD_DB`는 값 없는 선언이라 `.env.prod`에 줄이 없으면 컨테이너에도 없다(꺼짐).
+- 켠 뒤 `scripts/deploy-transport-admin-prod.sh`는 컨테이너를 바꾸기 전에 `ktdctl ui-password gate transport`를 통과해야 한다.
+  저장소, 볼륨, 계정이 없거나 새 이미지에 이 기능이 없으면 멈춘다.
+- 다른 서비스와 공유하거나 네트워크 파일시스템에 두지 않는다. `docker compose down -v`로 볼륨을 지우지 않는다.
 
 ## 검증과 복구
 
 로그인 후 `GET /api/auth/password`의 버전 0을 확인한다. 같은 경로에 JSON으로
 `current_password`, `new_password`, `expected_version`을 POST한다.
 10분 동안 처리 중이거나 거부된 시도 5건부터 429가 적용된다. 로그인 제한은 별도다.
-기존 세션은 유지된다. 버전 1과 새 로그인 성공, 이전 비밀번호 거부를 확인한 다음 초기 해시를 환경에서 제거한다.
+기존 세션은 유지된다. 버전 1과 새 로그인 성공, 이전 비밀번호 거부를 확인한 다음
+`sudo ktdctl ui-password retire-initial transport --confirm`으로 초기 해시를 폐기하고 한 번 더 재생성한다.
+`TRANSPORT_UI_PASSWORD`를 비우면 compose가 멈추므로 지우지 않는다.
 재시작 후에도 같은 계정, 마운트, DB 경로와 새 로그인을 확인한다.
 
 DB에는 해시와 감사 기록이 있다. 중지 상태에서 안전하게 백업하고 장애 시 같은 경로와 권한으로 복원한다.
