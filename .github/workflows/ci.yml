@@ -102,7 +102,8 @@ jobs:
     needs: [changes, fuel-mcp-ui]
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # 가장 느린 shard가 약 10분이다. 멈춘 시험의 위치는 5분 뒤 로그에 남는다(backend_ci.py).
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -113,6 +114,8 @@ jobs:
       TEST_DATABASE_URL: postgresql+asyncpg://kor_travel_transport:kor_travel_transport@localhost:5432/kor_travel_transport_test
       KOR_TRAVEL_TRANSPORT_TEST_DATABASE: "1"
       SHARD_COUNT: "4"
+      # runner 하나(4코어)에서 함께 도는 pytest 수. 집계 job의 `--shards`는 SHARD_COUNT × WORKERS다.
+      WORKERS: "3"
     services:
       postgres:
         image: postgres:18
@@ -179,23 +182,27 @@ jobs:
       # docs/openapi.json은 Map 호출 계약의 정본이다(ADR-013 결정 6, Map은 vendoring하지 않는다).
       - if: matrix.shard == 1
         run: uv run python ../scripts/export_openapi.py --check
-      # 모든 shard가 같은 전체 수집 목록·저장 소요 시간으로 같은 파일 단위 계획을 만든다.
-      - name: Plan shard
+      # 시험이 표를 비우므로 pytest마다 데이터베이스가 따로 있어야 한다. migration은 한 번만 하고 그대로 복제한다.
+      - name: Clone database per worker
         env:
-          # 기록은 저장소 밖에 둔다(저장소 파일을 훑는 시험에 섞이지 않게).
-          RECORD_DIR: ${{ runner.temp }}/backend-ci-record
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          mkdir -p "$RECORD_DIR"
-          uv run pytest tests --collect-only -q -p no:cacheprovider > "$RECORD_DIR/collected.txt"
-          python ../scripts/ci/backend_ci.py plan --collected "$RECORD_DIR/collected.txt" \
-            --durations ../scripts/ci/backend-test-durations.json \
-            --shards "$SHARD_COUNT" --shard ${{ matrix.shard }} --out "$RECORD_DIR/files.txt"
+          for worker in $(seq "$WORKERS"); do
+            docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U kor_travel_transport -d postgres \
+              -c "CREATE DATABASE kor_travel_transport_test_w$worker TEMPLATE kor_travel_transport_test"
+          done
+      - name: Collect tests
+        run: uv run pytest tests --collect-only -q -p no:cacheprovider > "$RUNNER_TEMP/collected.txt"
+      # 모든 shard가 같은 전체 수집 목록·저장 소요 시간으로 같은 파일 단위 계획을 만든다.
       - name: Run shard tests
         env:
           PYTHONPATH: ${{ github.workspace }}/scripts/ci
+          # 기록은 저장소 밖에 둔다(저장소 파일을 훑는 시험에 섞이지 않게).
           RECORD_DIR: ${{ runner.temp }}/backend-ci-record
-          BACKEND_CI_RECORD_DIR: ${{ runner.temp }}/backend-ci-record
-        run: uv run pytest -q --durations=25 -p pytest_ci_record $(cat "$RECORD_DIR/files.txt")
+        run: >-
+          uv run python ../scripts/ci/backend_ci.py run --collected "$RUNNER_TEMP/collected.txt"
+          --durations ../scripts/ci/backend-test-durations.json
+          --shards "$SHARD_COUNT" --shard ${{ matrix.shard }} --workers "$WORKERS" --records "$RECORD_DIR"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -237,7 +244,7 @@ jobs:
       - name: Verify shard union and path classification
         if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
         run: >-
-          python3 scripts/ci/backend_ci.py verify --records .backend-ci-records --shards 4
+          python3 scripts/ci/backend_ci.py verify --records .backend-ci-records --shards 12
           --durations-out backend-test-durations.json
       - if: ${{ always() && !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
         uses: actions/upload-artifact@v4
