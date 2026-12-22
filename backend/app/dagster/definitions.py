@@ -144,8 +144,9 @@ IDEMPOTENT_JOBS = frozenset({REALTIME_COLLECTION_JOB, "rest_area_reference_colle
 ADMIN_RETRY_TAG = "kortravel/admin-retry-of"
 #: 유가 op의 일시 오류 자동 재시도(같은 run 안의 step 재시도). provider 차단·쿼터·인증·파싱 오류는 재시도하지 않는다
 #: (`AUTO_RETRY_ERROR_CODES`만). 오피넷 브라우저 수집은 체크포인트에서 남은 지역만 이어 하고, 재시도는 정기 예약을
-#: 옮기지 않는다(`TransportCollectionService.collect(retry_failed_fuel=True)`).
-FUEL_RETRY_POLICY = RetryPolicy(max_retries=1, delay=300, backoff=Backoff.EXPONENTIAL, jitter=Jitter.PLUS_MINUS)
+#: 옮기지 않는다(`TransportCollectionService.collect(retry_failed_fuel=True)`). 지터는 두지 않는다 — PLUS_MINUS면 대기가 0~10분이라
+#: 곧바로 다시 읽어 같은 일부 화면을 볼 수 있고, 이 op는 한 번에 하나만 돌아 흩을 대상도 없다.
+FUEL_RETRY_POLICY = RetryPolicy(max_retries=1, delay=300)
 #: 휴게소 유가(KREX 1회 호출)는 상태 claim의 DB 잠금 경합만 재시도한다. 4시간 주기라 몇 분 뒤 재시도가 이득이다.
 REST_AREA_FUEL_RETRY_POLICY = RetryPolicy(max_retries=2, delay=60, backoff=Backoff.EXPONENTIAL, jitter=Jitter.PLUS_MINUS)
 #: 재시도는 같은 run 안에서 돈다. run 상한(`MAX_RUNTIME_SECONDS`)까지 남은 시간이 이보다 적으면 재시도하지 않는다
@@ -153,7 +154,10 @@ REST_AREA_FUEL_RETRY_POLICY = RetryPolicy(max_retries=2, delay=60, backoff=Backo
 MIN_RETRY_BUDGET_SECONDS = 2 * 60 * 60
 #: 자동 재시도 대상 오류 코드(`_collection_failure_metadata`). 결과 metadata의 `retryable`(사람이 나중에 다시 해도
 #: 되는가)과 다르다 — 쿼터(`PROVIDER_RATE_LIMIT`)·전체 시간 초과(`COLLECTION_TIMEOUT`)는 자동으로 반복하지 않는다.
-AUTO_RETRY_ERROR_CODES = frozenset({"OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "DATABASE_RETRYABLE"})
+#: 지역 목록 부족(`OPINET_REGIONS_INCOMPLETE`)은 가격을 요청하기 전에 끝나므로 재시도 한 번은 지역 목록만 다시 읽는다.
+AUTO_RETRY_ERROR_CODES = frozenset({
+    "OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "OPINET_REGIONS_INCOMPLETE", "DATABASE_RETRYABLE",
+})
 
 
 def _record_collection_outcome(context, outcome: str) -> None:
@@ -362,7 +366,7 @@ def _retry_budget_left(context: Any) -> bool:
         if started is None:
             return False
         delay = FUEL_RETRY_POLICY.delay or 0
-        return MAX_RUNTIME_SECONDS - (time.time() - started) - 2 * delay >= MIN_RETRY_BUDGET_SECONDS
+        return MAX_RUNTIME_SECONDS - (time.time() - started) - delay >= MIN_RETRY_BUDGET_SECONDS
     except Exception:  # noqa: BLE001 — 재시도 판단의 실패는 재시도하지 않는 쪽으로 닫는다.
         return False
 
@@ -781,6 +785,9 @@ def _collection_failure_metadata(result: dict[str, Any], scope: str) -> dict[str
         code, stage, hint = "TRAFFIC_FLOW_INVALID_RECORDS", "provider_parse", "CHECK_RESPONSE_CONTRACT"
     elif "traffic flow count must match" in messages or "incomplete total_count" in messages:
         code, stage, hint = "TRAFFIC_FLOW_COUNT", "provider_parse", "CHECK_RESPONSE_CONTRACT"
+    elif "Opinet browser region list is incomplete" in messages:
+        # 화면이 시도·시군구 일부만 보였다(2026-10-25~12-20 9회, 16곳 중 9곳). 가격을 요청하지 않았고 직전 전국 자료를 유지한다.
+        code, stage, hint, retryable = "OPINET_REGIONS_INCOMPLETE", "provider_fetch", "RETRY_AFTER_BACKOFF", True
     elif "Opinet browser action failed" in messages and "TimeoutError" in messages:
         code, stage, hint, retryable = "OPINET_BROWSER_TIMEOUT", "provider_fetch", "RETRY_AFTER_BACKOFF", True
     elif "Opinet browser resource policy failed" in messages:
@@ -1989,7 +1996,7 @@ def highway_retention_job() -> None:
     prune_highway_traffic_history()
 
 
-# 재시도 대기(300초 지수)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
+# 재시도 대기(고정 300초)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
 @_jobs.job(tags={"kortraveltransport/run_group": "fuel"})
 def fuel_collection_job() -> None:
     collect_fuel_transport()

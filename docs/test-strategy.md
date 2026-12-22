@@ -15,7 +15,7 @@
 Alembic 스키마 검증(`alembic upgrade head`, `alembic check`)은 CI의 `backend` job 안에서
 매 PR마다 실행되어 로컬 SQLite 기준 통과와 실제 PostgreSQL 스키마 상태를 분리해서 검증한다.
 
-CI backend 시험은 `backend-tests` 4개 shard가 파일 단위로 나눠 실행한다(`scripts/ci/backend_ci.py plan`,
+CI backend 시험은 `backend-tests` 4개 shard가 파일 단위로 나누고, shard마다 pytest 3개를 함께 돌린다(`scripts/ci/backend_ci.py run`,
 저장 소요 시간 `scripts/ci/backend-test-durations.json`). `alembic check`·OpenAPI 검사는 shard 1에서 한 번만 한다.
 집계 job `backend`가 shard 합집합이 전체 수집 목록과 같은지 확인하고, 다음 소요 시간 파일을 artifact
 `backend-test-durations`로 남긴다. 시험 파일이 크게 바뀌어 shard 균형이 무너지면 그 artifact로 파일을 갱신한다.

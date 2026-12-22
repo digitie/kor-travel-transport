@@ -113,6 +113,7 @@ const reasons: Record<string, [string, string]> = {
   PARTIAL_SOURCE_FAILURE: ["일부 원천 또는 데이터셋 수집에 실패했습니다.", "성공 저장분과 마지막 정상 자료를 유지합니다. 실패한 원천의 후속 실행을 확인하세요."],
   OPINET_BROWSER_TIMEOUT: ["오피넷 브라우저의 지역·유종 조회가 제한 시간을 넘었습니다.", "저장한 정상 결과와 호출 보호를 유지합니다. 다음 정기 재시도 결과를 확인하세요."],
   OPINET_BROWSER_RESOURCE_POLICY: ["오피넷 브라우저의 이미지·글꼴 차단 명령이 실패했습니다.", "저장한 정상 결과와 진행분을 유지합니다. 자동 재시도 또는 재시도가 남은 지역부터 이어 합니다."],
+  OPINET_REGIONS_INCOMPLETE: ["오피넷 화면이 시도·시군구 목록의 일부만 보여 유가 수집을 멈췄습니다.", "가격은 요청하지 않았고 직전 전국 자료를 유지합니다. 한 번 자동으로 다시 시도하며, 계속되면 오피넷 화면의 지역 목록과 행정구역 개편을 확인하세요."],
   COLLECTION_TIMEOUT: ["수집 실행이 허용된 시간 예산을 넘었습니다.", "실패 단계와 처리 건수를 확인하세요. 호출 보호 간격을 지켜 재시도합니다."],
   COLLECTION_FAILED: ["수집을 완료하지 못했습니다.", "실패 단계와 성공 저장 건수를 확인하세요. 성공 저장분은 유지합니다."],
   VADAHUB_SCHEMA_CHANGED: ["배편 기준자료의 공식 파일 형식이 기존 규격과 달라졌습니다.", "실패한 데이터셋의 파일 규격을 확인해야 합니다. 마지막 정상 자료는 보존합니다."],
@@ -182,6 +183,7 @@ function codeFor(message: string, data: ObjectValue): string {
   if (/quota|rate.limit|429/i.test(message)) return "PROVIDER_RATE_LIMIT";
   if (/AuthError|인증.*거절|등록되지 않은 서비스키/.test(message)) return "PROVIDER_AUTH";
   if (/deadlock detected|LockNotAvailable|lock timeout|statement timeout/.test(message)) return "DATABASE_RETRYABLE";
+  if (/Opinet browser region list is incomplete/.test(message)) return "OPINET_REGIONS_INCOMPLETE";
   if (/Opinet browser resource policy failed/.test(message)) return "OPINET_BROWSER_RESOURCE_POLICY";
   if (/Opinet.*TimeoutError|Opinet.*timeout/i.test(message)) return "OPINET_BROWSER_TIMEOUT";
   if (/TimeoutError|timed out|시간.*초과/.test(message)) return "REQUEST_TIMEOUT";

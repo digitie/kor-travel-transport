@@ -1793,6 +1793,76 @@ curl http://localhost:8000/v1/admin/collector-status
 - `data_go_kr_service_key_configured=true`인지
 - `upstream_rate_limited=false`인지
 
+### 유가 수집이 `OPINET_REGIONS_INCOMPLETE`로 실패할 때
+
+오피넷 화면이 시도·시군구 목록의 일부만 보인 회차다. 가격은 요청하지 않았고 직전 전국 자료를 그대로 둔다.
+
+- 다시 시도는 5분 뒤 한 번이고, 그 뒤는 다음 정기 수집(8시간)이다. 한 번에 읽는 것은 검색 화면과 지역 목록뿐이다.
+- 첫 실패부터 다음 성공까지 공개 지도와 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
+  (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다).
+- 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
+  `KorTravelTransportFuelDataStale`(위험)이 울린다. **27.5시간이 지나면 Map용 주유소 export가 503이 된다**
+  ([service-exports §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예)). PinVi가 읽는 상태 API는
+  503이 되지 않고 마지막 전국 가격을 수집 시각과 함께 계속 준다.
+- Dagster 로그에 `Opinet browser incomplete sido list` 줄이 두 개 남는다. `(page)`는 화면이, `(server)`는 서버가 처음 보낸
+  문서가 가진 시도 수와 이름이다. 서버 문서도 모자라면 오피넷이 덜 보낸 것이고(`document_closed=false`면 전송이 끊겼을 수 있다),
+  서버 문서에는 다 있으면 화면에서 줄어든 것이다.
+  시군구가 모자라면 `Opinet browser incomplete sigungu list` 줄에 시도별 시군구 수가 남는다.
+- 두 번 넘게 이어지면 오피넷 지역별 화면을 브라우저로 열어 시도 수를 센다.
+  - 화면에 16곳이 다 보이면 일시 현상이다. 관리자 "재시도"를 쓴다.
+  - 행정구역 개편으로 실제 수가 줄었으면 아래처럼 하한을 낮춘다. 오류 문구의 `found=`가 화면이 준 수다.
+
+**하한 낮추기(odroid).** 이미지는 다시 만들지 않는다. `apply-core-candidate`는 도는 컨테이너의 환경 변수를 옮기므로 새 값이 들어가지 않고,
+`bringup.sh`는 쓰지 않는다. code-server를 다시 만들면 돌던 작업이 끊기므로 Transport 실행이 없을 때 한다.
+
+1. `/home/digitie/apps/kor-travel-transport/.env.prod`와 `/opt/kor-travel-odroid/transport.env` **둘 다**에
+   `OPINET_MIN_SIDO_COUNT=<실제 수>`(시군구면 `OPINET_MIN_SIGUNGU_COUNT`)를 적는다. 다시 만들 때는 앞의 파일을, 서버를 다시 올릴 때는 뒤의 파일을 읽는다.
+2. 바뀔 환경 변수의 이름을 본다. 방금 적은 이름만 나와야 한다. 아무것도 나오지 않으면 서버의 `docker-compose.shared.yml`이 이 변수를 넘기지 않는
+   옛 파일이다. 먼저 [override를 손으로 바꾸기](#override를-손으로-바꾸기)로 새 파일을 설치한다. 다른 이름이 섞이면 멈춘다.
+
+   ```bash
+   cd /home/digitie/apps/kor-travel-transport
+   docker compose --project-name kor-travel-transport --project-directory . --env-file .env.prod -f docker-compose.yml \
+     -f docker-compose.shared.yml -f /opt/kor-travel-odroid/transport/transport.override.yml config --format json | python3 -c '
+   import json, subprocess, sys
+   new = json.load(sys.stdin)["services"]["dagster-code-server"]["environment"]
+   now = json.loads(subprocess.check_output(["docker", "inspect", "kor-travel-transport-dagster-code-server-1"]))[0]["Config"]["Env"]
+   now = dict(item.split("=", 1) for item in now)
+   print(sorted(k for k, v in new.items() if str(v or "").replace("$$", "$") != now.get(k, "")))'
+   ```
+3. code-server만 다시 만들고 값을 확인한다. 그다음 관리자 "재시도"를 쓴다.
+
+   ```bash
+   sudo ktdctl service-release recreate transport --group core --only dagster-code-server --confirm --wait-timeout 180 --json
+   docker exec kor-travel-transport-dagster-code-server-1 printenv OPINET_MIN_SIDO_COUNT
+   ```
+
+### 일부 시도만 모은 날의 유가 통계 복구
+
+2026-11-10·11-18·12-05·12-16의 일별 통계는 시도 9곳만으로 만들어졌다. `scripts/repair-fuel-partial-days.sh`가 한 번만
+바로잡는다(같은 폴더의 `.sql`을 쓴다). **운영 적용은 소유자 승인 뒤에만 한다.** 미리 보기도 잠금을 잡고 되돌리므로 승인 뒤에 돌린다.
+
+1. **일부 시도를 막는 release를 배포한 뒤에 한다.** 그 전에는 같은 날이 또 생길 수 있다.
+2. 마지막 회차가 시도 16곳이 아닌 날을 다시 조회한다. 위 4일만 나와야 한다(2026-12-23에는 58일 중 4일이었다). 다른 날이 있으면 그날을 살펴
+   스크립트에 더한 뒤 시작한다. 스크립트도 같은 검사를 하고, 다르면 바꾸지 않고 멈춘다.
+
+   ```bash
+   docker exec -i kor-travel-shared-postgres psql -p 11000 -U shared_admin -d kor_travel_transport -XAtc "SELECT day, count(*) FROM fuel_statistics_daily
+     WHERE source='opinet_browser' AND scope='sido' AND product_code='B027' GROUP BY day HAVING count(*) <> 16 ORDER BY day"
+   ```
+3. 백업하고, 미리 보고, 적용한다. 백업은 시각이 든 새 폴더에 만들고 표마다 2,732행이 아니면 실패한다. 나온 폴더를 배포 기록에 적는다.
+
+   ```bash
+   ./repair-fuel-partial-days.sh backup
+   ./repair-fuel-partial-days.sh preview
+   ./repair-fuel-partial-days.sh apply <백업 폴더>
+   ```
+
+적용하다 연결이 끊겨도 컨테이너 안의 psql은 받은 SQL을 끝까지 COMMIT할 수 있다. 끊겼으면 `preview`로 상태를 본다. "예상한 4일과 다르다"가 나오면 이미
+적용됐을 수 있다.
+
+되돌릴 때는 `./repair-fuel-partial-days.sh rollback <백업 폴더>`를 쓴다. 두 파일의 행 수와 해시가 백업할 때와 다르면 DB에 손대지 않고 멈춘다.
+
 ## 현재 데이터 즉시 갱신
 
 ```bash

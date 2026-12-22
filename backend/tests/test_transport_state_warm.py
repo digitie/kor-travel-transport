@@ -152,9 +152,11 @@ async def test_postgresql_snapshots_are_ordered_by_what_they_see(test_settings):
         async with state.read_snapshot(factory) as before:
             await commit(writer)
             async with state.read_snapshot(factory) as after, state.read_snapshot(factory) as same:
-                # 읽는 순서를 뒤집어도 잡은 순서대로다. 사이에 바뀐 것이 없으면 같다.
-                late, twin, early = [await state.snapshot_order(s) for s in (after, same, before)]
-                assert early < late == twin
+                # 읽는 순서를 뒤집어도 잡은 순서대로다. transaction 번호는 클러스터가 함께 써서, 다른 데이터베이스에
+                # 쓰기가 있으면 나중에 잡은 쪽이 더 클 수 있다. 같은 스냅샷은 다시 읽어도 같다.
+                late, twin, early, again = [await state.snapshot_order(s) for s in (after, same, before, after)]
+                assert early < late <= twin
+                assert again == late
         # 먼저 시작한 transaction이 나중에 끝나도 끝나기 전의 스냅샷이 더 옛것이다.
         await open_writer.execute(text("SELECT pg_current_xact_id()"))
         await commit(writer)

@@ -213,7 +213,7 @@ def test_fresh_checkpoint_completion_survives_failure_before_result_return(test_
     async def exercise():
         provider = FakeTransportProvider()
         original = await provider.collect_fuel()
-        collector = OpinetBrowserCollector(checkpoint_path=tmp_path / "completed-before-return.sqlite3")
+        collector = OpinetBrowserCollector(checkpoint_path=tmp_path / "completed-before-return.sqlite3", min_sido_count=1)
         completed, fail, error_lock, release = [asyncio.Event() for _ in range(4)]
         async def finish_before_cleanup(checkpoint):
             checkpoint.save_regions(list(original.regions))
