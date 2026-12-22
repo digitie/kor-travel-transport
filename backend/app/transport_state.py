@@ -9,7 +9,8 @@ import logging
 from contextlib import asynccontextmanager
 from time import monotonic
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.types import Text
 
 from app import service_exports as se
 from app import transport_records as records
@@ -56,6 +57,10 @@ POLL_SECONDS = 5
 RETRY_SECONDS = 30
 #: 색인 하나를 미리 준비하는 상한(초).
 BUILD_TIMEOUT = 120
+#: 준비할 색인이 있는지 보는 상한(초). 연결을 얻어 세대를 읽는 데까지다.
+CHECK_TIMEOUT = 15
+#: 스냅샷을 닫는 상한(초). 멈춘 연결의 rollback을 끝없이 기다리지 않고 버린다.
+CLOSE_TIMEOUT = 5
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +72,24 @@ async def read_snapshot(session_factory):
         try:
             yield session
         finally:
-            await se._end_snapshot(session)
+            try:
+                async with asyncio.timeout(CLOSE_TIMEOUT):
+                    await se._end_snapshot(session)
+            except TimeoutError:
+                logger.warning("교통 색인 스냅샷을 닫지 못해 연결을 버립니다")
+                await session.invalidate()
+
+
+async def snapshot_order(session):
+    """이 스냅샷의 순서. DB가 정하므로 요청이 언제 시계를 읽었는지와 무관하다.
+
+    뒤에 잡은 스냅샷은 xmax와 xmin이 작아지지 않고, 둘이 같으면 진행 중이던 transaction이 줄기만 한다. 셋이 모두 같으면 보이는
+    내용도 같다.
+    """
+    if session.bind.dialect.name != "postgresql":
+        return (monotonic(),)
+    xmin, xmax, active = (await session.scalar(select(func.pg_current_snapshot().cast(Text)))).split(":")
+    return int(xmax), int(xmin), -len([xid for xid in active.split(",") if xid])
 
 
 class Missing(Exception):
@@ -102,13 +124,15 @@ class Cache:
                 )
             )
         }
-        return Snapshot(self, session, {k: times.get(v) for k, v in SOURCES.items()}, versions, begun)
+        order = await snapshot_order(session)
+        return Snapshot(self, session, {k: times.get(v) for k, v in SOURCES.items()}, versions, begun, order)
 
     async def refresh(self, session_factory):
         """준비할 때가 된 색인 하나를 만들고 종류를 돌려준다. 없으면 None. 실패한 종류는 잠시 쉰다."""
-        async with read_snapshot(session_factory) as session:
+        async with asyncio.timeout(CHECK_TIMEOUT) as checking, read_snapshot(session_factory) as session:
             current = await self.current(session)
             k = next((k for k in self.locks if current.due(k)), None)
+            checking.reschedule(None)  # 여기부터는 준비와 닫기의 상한이 따로 있다.
             if k is None:
                 return None
             try:
@@ -136,10 +160,12 @@ class Cache:
 
 
 class Snapshot:
-    def __init__(self, cache, session, times, versions, begun):
+    def __init__(self, cache, session, times, versions, begun, order):
         self.cache, self.session, self.times, self.versions = cache, session, times, versions
-        #: 이 스냅샷을 잡기 직전의 시각. 어느 스냅샷이 더 새로운지 이 값으로 가른다.
+        #: 이 스냅샷을 읽기 시작한 시각. 유효 시간만 이 값으로 잰다.
         self.begun = begun
+        #: 어느 스냅샷이 더 새로운지는 DB가 정한 순서로 가른다.
+        self.order = order
 
     def stamp(self, k):
         deps = (REST, PRICES, FOOD, FUEL) if k == REST else (k,)
@@ -166,7 +192,7 @@ class Snapshot:
         if entry is None or monotonic() - entry.begun >= TTL:
             return None
         # 나보다 늦은 스냅샷에서 만든 색인은 내 입력보다 새롭다. 옛 입력으로 다시 만들어 덮어쓰지 않는다.
-        if entry.stamp == stamp or entry.begun > self.begun:
+        if entry.stamp == stamp or entry.order > self.order:
             return entry
         # 새 세대는 뒤에서 준비 중이다. 유효 시간이 남은 직전 세대를 그 세대의 수집 시각과 함께 준다.
         # 새 세대 준비가 실패했으면 직전 세대로 가리지 않고 요청이 직접 만들어 오류를 드러낸다.
@@ -194,11 +220,11 @@ class Snapshot:
         async with self.cache.locks[k]:
             # 기다리는 동안 다른 요청이나 미리 준비가 끝냈을 수 있다.
             entry = self.usable(k, stamp, exact or refresh)
-            if entry and not (refresh and monotonic() - entry.begun >= REFRESH_AGE):
+            if entry and (not refresh or entry.order > self.order or monotonic() - entry.begun < REFRESH_AGE):
                 return entry
             entry = self.cache.entries.get(k)
             if self.unchanged(k, entry, stamp):
-                entry.begun = max(entry.begun, self.begun)
+                entry.begun, entry.order = max(entry.begun, self.begun), max(entry.order, self.order)
                 return entry
             try:
                 entry = await self.build(k, stamp)
@@ -207,7 +233,7 @@ class Snapshot:
             except Exception:
                 self.cache.failed[k] = stamp
                 raise
-            entry.begun = self.begun
+            entry.begun, entry.order = self.begun, self.order
             self.cache.entries[k] = entry
             self.cache.failed.pop(k, None)
             return entry
@@ -244,9 +270,9 @@ class Snapshot:
         items = map(records.station, rows) if k == FUEL else records.incidents(rows)
         return await asyncio.to_thread(Index, k, stamp, items)
 
-    def freshness(self, k, index):
-        # 색인이 읽은 수집 시각이다. 이 요청이 본 더 새로운 시각을 직전 세대에 붙이지 않는다.
-        source = next((time for name, time, _ in index.stamp if name == k), None)
+    def freshness(self, k, index, *, hydrated=False):
+        """색인의 수집 시각. `hydrated`는 값을 이 요청의 스냅샷에서 다시 읽은 응답이라 그 스냅샷의 수집 시각을 쓴다."""
+        source = self.times[k] if hydrated else next((time for name, time, _ in index.stamp if name == k), None)
         if k != AIR and source is None:
             return None
         age = max(0, int((now_utc() - (source or index.loaded)).total_seconds()))
@@ -289,7 +315,7 @@ class Snapshot:
         items = [dict(index.by_id[key], distance_m=d) for key, d in selected]
         if k == FUEL:
             items = await records.hydrate(self.session, items)
-        data = dict(items=items, truncated=truncated, freshness=self.freshness(k, index))
+        data = dict(items=items, truncated=truncated, freshness=self.freshness(k, index, hydrated=k == FUEL))
         if k == REST:
             data["fuel_price_freshness"] = self.freshness(PRICES, index)
         return data, cursor
@@ -304,7 +330,7 @@ class Snapshot:
             item = next(iter(await records.hydrate(self.session, [item])), None)
             if item is None:
                 return None
-        data = dict(item=item, freshness=self.freshness(k, index))
+        data = dict(item=item, freshness=self.freshness(k, index, hydrated=k == FUEL))
         if k == REST:
             food = index.extra["food"].get(current)
             if food is not None and current != key:

@@ -552,6 +552,30 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
    신선도 창을 넘기면 export가 503일 수 있으므로 우선 DB에서 대조한다. 호환 이미지가 올라오면 승인 절차에 따라
    수집을 복구하고 첫 성공 뒤 활성 export·Map 상태·지도/이력·통계가 새 계약대로인지 확인한다.
 
+## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
+
+`0073_rail_routes`는 새 표 하나(`kric_route_snapshots`)만 만든다. 기존 표를 바꾸지 않아 잠금과 소요 시간은 무시할 만하다.
+
+1. Transport의 schedule을 멈추고 돌던 run을 비운다([pause·drain·restore](#odroid-배포-전후-transport-pausedrainrestoret-deploy-02-2026-11-30)).
+2. 새 이미지로 one-shot `alembic upgrade head`를 돌린다. 이 순간부터 옛 backend는 재시작하면 새 head를 거부해 뜨지 않으므로 3을 바로 잇는다.
+3. backend와 code-server를 **같은 새 이미지**로 교체한다.
+4. 12301 gateway를 재생성한다. template이 bind mount라 재생성해야 새 경로(`/v1/service/exports/rail-stations/{키}/detail`)가 열린다.
+5. schedule을 되살린다. 첫 노선 수집(`kric_route_collection_job`)은 다음 21:50이나 05:50에 돌고 37개 노선에 약 4분 걸린다. 그 전까지 역 상세의
+   `routes.status`는 `not_collected`다. 기다리지 않으려면 시간표 수집이 끝난 뒤 이 작업을 한 번 실행한다.
+
+**배포 뒤 확인**
+
+- PinVi에서 선행 호출 없이 상태 6종과 레이어 4종이 3초 안에 오는지. 로그에 `교통 색인 준비 실패`·`교통 색인 확인 실패`가 이어지지 않는지.
+- **event loop 지연**: 색인 조립은 별도 thread지만 CPU를 나눠 쓴다. Odroid에서 색인을 준비하는 동안(시작 직후와 그 뒤 약 4분마다) `/health`와 가벼운
+  조회의 응답 시간이 평소보다 얼마나 느려지는지 [요청 소요 시간 로그](request-timing-logs.md)로 본다. 개발 PC에서는 재지 않았다.
+- **시작 직후 최대 메모리**: 색인 준비가 시작 warmup(풀 채우기·철도와 여객선 지문·주차 이력 캐시)과 겹친다. 시작 뒤 5분 동안 backend 컨테이너의
+  메모리 최댓값과 제한까지의 여유를 기록한다. 문제가 되면 `TRANSPORT_STATE_WARM_ENABLED=false`로 색인 준비만 끄고 재시작한다.
+- 첫 노선 수집 뒤 `kric_route_snapshots`에 37행이 `stored`인지, 실행 로그의 `kric_routes`에서 `verified_neighbor_count`가 약 980인지.
+
+**되돌리기** — 반드시 **downgrade가 먼저**다. 옛 backend는 0073을 거부한다: schedule을 멈추고 비운 뒤, 새 이미지로
+`alembic downgrade 0072_mobility`(표 삭제, 노선 자료는 다시 받으면 된다) → backend·code-server를 옛 이미지로 교체 → gateway를 옛 template으로
+재생성 → schedule 복구.
+
 ## Odroid Transport Dagster compute 로그 보존
 
 Odroid의 `transport.override.yml`은 `dagster-code-server`에만 기존 Docker local 볼륨
@@ -1001,7 +1025,7 @@ n150 시계는 UTC이고 Dagster schedule은 `Asia/Seoul`이다(`backend/app/dag
 |---|---|---|---|
 | 공항 주차·고속도로 수집 | 5분마다 | 5분마다 | 고속도로 run이 17분까지 걸린 적이 있다 |
 | KRIC 시간표 | 매시 정각 | 매시 정각 | 48시간 guard라 대부분 곧 끝난다 |
-| KRIC 노선별 역 순서 | 05:50 | 20:50 | 7일이 지난 노선만 부른다 |
+| KRIC 노선별 역 순서 | 05:50, 21:50 | 20:50, 12:50 | 일주일(6일 20시간)이 지난 노선만 부른다. 잠금 때문에 건너뛴 쪽을 다른 쪽이 잇는다 |
 | 유가 | 00:00·08:00·16:00 | 15:00·23:00·07:00 | 09-21~28 성공 run 0~52분(00:00·08:00 KST 회차가 길다), 09-25 16:00 KST 회차는 `max_runtime_seconds` 4시간에서 실패 |
 | 배편 시간표 | 00:45부터 4시간마다 | 15:45부터 4시간마다 | 04:45·08:45·12:45·16:45·20:45 KST. #44 배포(09-28) 뒤 약 10분, 그 전 140분 |
 | 철도·항구 기준정보 | 03:00(항구는 3일마다) | 18:00 | |

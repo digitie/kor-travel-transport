@@ -562,7 +562,7 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 
 `kric_route_snapshots`는 (권역, 노선)마다 한 행이다. `attempted_at`·`outcome`(pending/stored/no_data/error)은 최근 시도, `collected_at`·
 `stops_json`(JSONB)은 마지막 정상본이다. 둘은 함께 비거나 함께 찬다(CHECK). 실패와 빈 응답은 정상본을 바꾸지 않는다. 다른 표를 참조하지
-않으며 역은 읽을 때 `kric_station_codes`와 잇는다. downgrade는 표를 지우고 다음 수집이 다시 채운다.
+않으며 역은 읽을 때 `kric_station_codes`와 잇는다. 각 역의 `next_verified`는 다음 순번의 역이 실제 이웃인지 저장된 시간표로 확인한 결과다. downgrade는 표를 지우고 다음 수집이 다시 채운다.
 
 ## 0039 시간표 파서 버전
 

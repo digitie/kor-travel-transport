@@ -21,7 +21,12 @@ LINE2 = [(1, "201", "시청"), (2, "243", "충정로"), (11, "234", "신도림")
          (13, "232", "구로디지털단지"), (43, "202", "을지로입구")]
 LINE6 = [(1, "2611", "응암"), (2, "2612", "역촌"), (6, "2616", "구산"), (7, "2617", "새절"), (8, "2618", "증산")]
 BUSAN1 = [(24, "0118", "범내골"), (25, "0119", "서면"), (26, "0120", "부전")]
-RAW = {"환승역 여부": "가능", "유실물 취급여부": "없음", "안전발판 유무": "있음", "스크린도어 설치유무": "O", "승강장 연결여부": ""}
+#: 역 파일(2026-12-22)의 2호선 강남 값.
+RAW = {"환승역 여부": "O", "환승노선명": "신분당선", "유실물 취급여부": "없음", "안전발판 유무": "있음",
+       "스크린도어 설치유무": "있음", "승강장 연결여부": None}
+#: 순번은 이어지지만 시간표로 이웃임을 확인하지 못한 역(다음 역 쪽).
+UNVERIFIED = {"구산"}
+SEEN, FILE_SEEN = NOW - timedelta(days=1), NOW - timedelta(hours=5)
 
 
 def _key(line, name):
@@ -35,7 +40,8 @@ def _get(client, key, **headers):
 
 def _stops(rows, line, operator):
     return [{"route_code": line, "route_name": f"{line}호선", "sequence": sequence, "operator_code": operator,
-             "station_code": code, "station_name": name} for sequence, code, name in rows]
+             "station_code": code, "station_name": name, "next_verified": name not in UNVERIFIED}
+            for sequence, code, name in rows]
 
 
 async def _seed(session):
@@ -44,7 +50,7 @@ async def _seed(session):
         for _, code, name in rows:
             place = RailStationReference(
                 source=KRIC_FILE_SOURCE, identity_key=_key(line, name), station_name=name, operating_line_name=f"{line}호선",
-                rail_operator_name="운영기관", first_seen_at=NOW, last_seen_at=NOW, raw_item_json=RAW,
+                rail_operator_name="운영기관", first_seen_at=NOW, last_seen_at=FILE_SEEN, raw_item_json=RAW,
                 data_reference_date="20260531")
             session.add(place)
             await session.flush()
@@ -54,7 +60,7 @@ async def _seed(session):
                 operator_code=operator, line_code=line, station_code=code.lstrip("0"), operator_name="운영기관",
                 line_name=f"{line}호선", station_name=name, rail_station_id=place.id, active=True, last_seen_at=NOW))
         session.add(KricRouteSnapshot(area_code=area, line_code=line, attempted_at=NOW, outcome="stored",
-                                      collected_at=NOW - timedelta(days=1), stops_json=_stops(rows, line, operator)))
+                                      collected_at=SEEN, stops_json=_stops(rows, line, operator)))
     general = RailStationReference(source=KRIC_GENERAL_SOURCE, identity_key=GENERAL_KEY, station_name="서울",
                                    first_seen_at=NOW, last_seen_at=NOW)
     session.add(general)
@@ -87,7 +93,7 @@ def _neighbors(client, line, name):
                  for side in (route["previous"], route["next"]))
 
 
-def test_neighbors_use_only_unambiguous_source_sequences(client):
+def test_neighbors_need_one_verified_stop_on_the_next_sequence(client):
     # 번호가 이어지지 않아도(201 → 243) 원천 순번이 이웃을 정한다.
     assert _neighbors(client, "2", "시청") == (("list_end", None), ("known", "충정로"))
     # 지선이 갈라지는 순번에서는 앞뒤를 고르지 않는다.
@@ -95,9 +101,43 @@ def test_neighbors_use_only_unambiguous_source_sequences(client):
     assert _neighbors(client, "2", "도림천") == (("branched", None), ("branched", None))
     assert _neighbors(client, "2", "구로디지털단지") == (("branched", None), ("sequence_gap", None))
     assert _neighbors(client, "2", "을지로입구") == (("sequence_gap", None), ("list_end", None))
-    # 6호선 응암 순환은 순번이 이어져도 구산 다음이 새절이 아니다.
-    assert _neighbors(client, "6", "구산") == (("sequence_gap", None), ("not_adjacent", None))
-    assert _neighbors(client, "6", "새절") == (("not_adjacent", None), ("known", "증산"))
+    # 6호선 응암 순환은 순번이 이어져도 구산 다음이 새절이 아니다. 순서 목록은 그대로 준다.
+    assert _neighbors(client, "6", "구산") == (("sequence_gap", None), ("unverified", None))
+    assert _neighbors(client, "6", "새절") == (("unverified", None), ("known", "증산"))
+    assert len(_route(client, "6", "구산")["stops"]) == len(LINE6)
+
+    async def forget(session):  # 확인 결과가 없는 저장본은 모두 미확인이다.
+        row = await session.get(KricRouteSnapshot, ("01", "6"))
+        row.stops_json = [{key: value for key, value in stop.items() if key != "next_verified"} for stop in row.stops_json]
+    _run(client, forget)
+    assert _neighbors(client, "6", "새절") == (("unverified", None), ("unverified", None))
+
+
+def test_repeated_station_and_shared_codes_stay_unresolved(client):
+    async def change(session):
+        row = await session.get(KricRouteSnapshot, ("02", "1"))
+        # 같은 역이 두 순번에 실리고, 다른 운영기관이 같은 코드와 이름을 쓴다.
+        row.stops_json = [*row.stops_json, {**row.stops_json[1], "sequence": 30},
+                          {**row.stops_json[0], "sequence": 31, "operator_code": "XX"}]
+        # 한 순번의 역에 철도역 키가 둘 연결된다.
+        place = RailStationReference(source=KRIC_FILE_SOURCE, identity_key="운영기관|1|둘째", station_name="부전",
+                                     first_seen_at=NOW, last_seen_at=NOW)
+        session.add(place)
+        await session.flush()
+        session.add(KricStationCode(operator_code="BS", line_code="1", station_code="0120", operator_name="운영기관",
+                                    line_name="1호선", station_name="부전", rail_station_id=place.id, active=True,
+                                    last_seen_at=NOW))
+        head = await session.get(ReferenceExportState, ("rail-station", "nationwide"))
+        head.member_ids = [*head.member_ids, place.id]
+    _run(client, change)
+    route = _route(client, "1", "서면")
+    assert route["station_sequence"] is None
+    assert {side["status"] for side in (route["previous"], route["next"])} == {"branched"}
+    keys = {(stop["sequence"], stop["operator_code"]): stop["identity_key"] for stop in route["stops"]}
+    assert keys[(26, "BS")] is None and keys[(25, "BS")] == keys[(30, "BS")] == _key("1", "서면")
+    assert keys[(24, "BS")] == _key("1", "범내골") and keys[(31, "XX")] is None
+    # 다른 운영기관의 같은 코드는 범내골이 두 번 나온 것으로 세지 않는다.
+    assert _route(client, "1", "범내골")["station_sequence"] == 24
 
 
 def test_route_keeps_source_order_and_links_published_stations(client):
@@ -157,9 +197,20 @@ def test_old_route_is_stale_and_failed_refresh_keeps_it(client):
 def test_facilities_separate_absent_from_unknown(client):
     body = _get(client, _key("2", "시청")).json()
     assert {row["code"]: (row["available"], row["source_value"]) for row in body["facilities"]} == {
-        "transfer": (True, "가능"), "lost_and_found": (False, "없음"), "safety_step": (True, "있음"),
-        "screen_door": (None, "O"), "platform_connection": (None, None)}
+        "transfer": (True, "O"), "lost_and_found": (False, "없음"), "safety_step": (True, "있음"),
+        "screen_door": (True, "있음"), "platform_connection": (None, None)}
     assert body["facilities_reference_date"] == "20260531"
+    # 시설의 저장 시각은 역 파일의 것이고 노선 순서의 것이 아니다.
+    assert datetime.fromisoformat(body["facilities_collected_at"]) == FILE_SEEN
+    assert datetime.fromisoformat(body["meta"]["source_collected_at"]) == SEEN
+
+    async def other_marks(session):
+        place = await session.scalar(select(RailStationReference).where(RailStationReference.identity_key == _key("2", "시청")))
+        place.raw_item_json = {"환승역 여부": "불가능", "유실물 취급여부": "X", "안전발판 유무": "없음",
+                               "스크린도어 설치유무": "O", "승강장 연결여부": "Y"}
+    _run(client, other_marks)
+    assert [(row["available"], row["source_value"]) for row in _get(client, _key("2", "시청")).json()["facilities"]] == [
+        (False, "불가능"), (False, "X"), (False, "없음"), (True, "O"), (None, "Y")]
 
     async def forget(session):
         place = await session.scalar(select(RailStationReference).where(RailStationReference.identity_key == _key("2", "시청")))

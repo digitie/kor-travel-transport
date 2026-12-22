@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from test_service_exports import (
     HEADERS,
@@ -21,6 +22,7 @@ from test_service_exports import (
 
 from app import transport_state as state
 from app.core.time_utils import now_utc
+from app.db.session import create_engine_and_session_factory
 from app.main import create_app
 from app.transport_index import Index
 
@@ -32,7 +34,7 @@ class World:
     """시계와 원장 세대를 손으로 움직이고 조립 횟수를 센다."""
 
     def __init__(self, monkeypatch, dialect="sqlite"):
-        self.now, self.generation, self.dialect = 1000.0, 0, dialect
+        self.now, self.generation, self.dialect, self.reads = 1000.0, 0, dialect, 0
         self.cache = state.Cache()
         self.builds, self.error, self.gate, self.started = [], None, None, asyncio.Event()
         monkeypatch.setattr(state, "monotonic", lambda: self.now)
@@ -53,7 +55,8 @@ class World:
         times = {k: None if k == AIR else when for k in state.SOURCES}
         versions = {"places." + n: ("e", self.generation) for names in state.INPUTS.values() for n in names}
         session = SimpleNamespace(bind=SimpleNamespace(dialect=SimpleNamespace(name=self.dialect)))
-        return state.Snapshot(self.cache, session, times, versions, self.now)
+        self.reads += 1
+        return state.Snapshot(self.cache, session, times, versions, self.now, (self.reads,))
 
 
 async def test_ttl_boundary_and_unchanged_inputs(monkeypatch):
@@ -119,6 +122,118 @@ async def test_slow_old_snapshot_never_replaces_a_newer_generation(monkeypatch):
     assert world.cache.entries[FUEL] is second and len(world.builds) == 2
     # 게시된 뒤에 온 옛 스냅샷도 새 세대를 그대로 쓴다.
     assert await old.index(FUEL) is second and len(world.builds) == 2
+
+
+async def test_database_order_decides_even_when_clocks_disagree(monkeypatch):
+    world = World(monkeypatch)
+    old = world.read()
+    world.generation += 1
+    new = world.read()
+    # 옛 스냅샷이 세대를 늦게 읽어 시계로는 더 새것처럼 보인다.
+    old.begun, new.begun = world.now + 10, world.now
+    newest = await new.index(FUEL)
+    assert await old.index(FUEL) is newest and len(world.builds) == 1
+    # 만료가 가까워 다시 준비할 때도 옛 스냅샷은 새 세대를 덮지 않는다.
+    world.now += 250
+    assert await old.index(FUEL, refresh=True) is newest and world.cache.entries[FUEL] is newest
+    assert len(world.builds) == 1
+
+
+async def test_postgresql_snapshots_are_ordered_by_what_they_see(test_settings):
+    if not test_settings.database_url.startswith("postgresql"):
+        pytest.skip("스냅샷 순서는 PostgreSQL이 정한다")
+    engine, factory = create_engine_and_session_factory(test_settings.database_url)
+
+    async def commit(session):
+        await _set_state(session, OPINET_SOURCE, last_success_at=now_utc())
+        await session.commit()
+
+    async with factory() as writer, factory() as open_writer:
+        async with state.read_snapshot(factory) as before:
+            await commit(writer)
+            async with state.read_snapshot(factory) as after, state.read_snapshot(factory) as same:
+                # 읽는 순서를 뒤집어도 잡은 순서대로다. 사이에 바뀐 것이 없으면 같다.
+                late, twin, early = [await state.snapshot_order(s) for s in (after, same, before)]
+                assert early < late == twin
+        # 먼저 시작한 transaction이 나중에 끝나도 끝나기 전의 스냅샷이 더 옛것이다.
+        await open_writer.execute(text("SELECT pg_current_xact_id()"))
+        await commit(writer)
+        async with state.read_snapshot(factory) as before:
+            await open_writer.commit()
+            async with state.read_snapshot(factory) as after:
+                assert await state.snapshot_order(before) < await state.snapshot_order(after)
+    await engine.dispose()
+
+
+async def test_values_and_collection_time_come_from_the_same_snapshot(monkeypatch):
+    from app import transport_records as records
+
+    async def hydrate(session, items):
+        return [dict(item, prices=[session.generation]) for item in items]
+
+    monkeypatch.setattr(records, "hydrate", hydrate)
+    monkeypatch.setattr(state, "now_utc", lambda: T0 + timedelta(hours=1))
+    world = World(monkeypatch)
+
+    def read():
+        snapshot = world.read()
+        snapshot.session.generation = world.generation
+        return snapshot
+
+    old = read()
+    world.generation += 1
+    new = read()
+    index = await new.index(FUEL)
+    # 새 색인을 쓰더라도 옛 스냅샷에서 읽은 가격에는 그 스냅샷의 수집 시각을 붙인다.
+    for snapshot, generation in ((old, 0), (new, 1)):
+        page, _ = await snapshot.page(FUEL, (10, None, None))
+        detail = await snapshot.detail(FUEL, index.keys[0], history=True)
+        for item, fresh in ((page["items"][0], page["freshness"]), (detail["item"], detail["freshness"])):
+            assert item["prices"] == [generation]
+            assert fresh["source_collected_at"] == T0 + timedelta(hours=generation)
+            assert fresh["age_seconds"] == 3600 * (1 - generation)
+    # 상태는 색인에서만 읽으므로 색인의 시각이다.
+    status = {row["dataset"]: row for row in (await old.status())["datasets"]}
+    assert status["transport." + FUEL]["freshness"]["source_collected_at"] == T0 + timedelta(hours=1)
+
+
+@pytest.mark.parametrize("stuck", ["open", "read", "close"])
+async def test_stuck_connection_is_logged_and_preparation_resumes(monkeypatch, caplog, stuck):
+    world = World(monkeypatch)
+    hang, invalidated, stuck_once = asyncio.Event(), [], [stuck]
+
+    async def step(name):
+        if stuck_once == [name]:
+            stuck_once.clear()
+            await hang.wait()
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def invalidate(self):
+            invalidated.append(1)
+
+    async def current(_cache, _session):
+        await step("read")
+        return world.read()
+
+    monkeypatch.setattr(state.se, "_begin_snapshot", lambda _session: step("open"))
+    monkeypatch.setattr(state.se, "_end_snapshot", lambda _session: step("close"))
+    monkeypatch.setattr(state.Cache, "current", current)
+    for name, value in (("CHECK_TIMEOUT", 0.05), ("CLOSE_TIMEOUT", 0.05), ("POLL_SECONDS", 0)):
+        monkeypatch.setattr(state, name, value)
+    task = asyncio.create_task(world.cache.keep_warm(Session))
+    async with asyncio.timeout(5):
+        while len(world.cache.entries) < 4:
+            await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ("닫지 못해" in caplog.text and invalidated == [1]) if stuck == "close" else "TimeoutError" in caplog.text
 
 
 async def test_previous_generation_is_labelled_and_never_hides_failure_or_expiry(monkeypatch):

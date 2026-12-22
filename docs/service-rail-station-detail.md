@@ -81,14 +81,21 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 - `routes.routes[]`: `route_code`·`route_name`, 이 역의 `station_sequence`, `has_branches`, `previous`·`next`, 노선 전체 `stops[]`(순번 순).
   `stops[].identity_key`는 철도역 export에 있는 역만 채운다. 없으면 이름만 보이고 이동 링크를 만들지 않는다.
 - `previous`·`next`는 원천 순번이 하나 작은 역과 큰 역이다. 상행·하행이나 "이번 열차가 가는 쪽"을 뜻하지 않는다. `status=known`일 때만 `stop`이 있다.
+  - `known`: 옆 순번의 역이 하나이고, 실제 이웃임을 아래 근거로 확인했다.
   - `list_end`: 원천 목록의 끝이다. 종점일 수도, 순환선의 이음매일 수도 있어(2호선 시청·을지로입구) "종점"이라고 쓰지 않는다.
   - `branched`: 지선 때문에 같은 순번에 여러 역이 있어 하나로 정할 수 없다(1호선 구로 부근, 2호선 신도림·성수 부근, 5호선 강동 부근, 경의중앙선 가좌 부근).
   - `sequence_gap`: 옆 순번이 원천에 없다(5호선 48번).
-  - `not_adjacent`: 순번은 이어지지만 실제 이웃이 아니다(6호선 구산과 새절. 사이에 응암이 있다).
-- **역 번호·좌표·시간표로 이웃을 채우지 않는다.** 소비자도 `known`이 아닌 쪽을 비워 둔다.
+  - `unverified`: 순번은 이어지지만 실제 이웃인지 확인되지 않았다. 이웃이 아닐 수 있다(6호선 구산과 새절 사이에는 응암이 있고, GTX-A
+    동탄과 서울역은 끊긴 두 구간의 끝이다).
+- **이웃의 근거**: 순번만으로는 지선·끊긴 구간·두 번 실린 경계역에서 틀린 역이 나온다. 그래서 저장된 시간표에서 같은 열차(요일·열차번호·시발역·
+  종착역이 같은 운행)가 두 역에 연달아 설 때만 인정한다. 두 역에 모두 서면서 연달아 서지 않는 열차가 연달아 서는 열차의 1%를 넘으면 인정하지
+  않는다(급행만 연달아 서는 역을 거른다. 1%는 원천의 시각 오류 몫으로, 5호선은 약 720편 가운데 1~2편이다). 이름이 같은 두 역도 이웃이 아니다.
+  - 부산 1~4호선은 저장된 시간표에 열차번호가 없고 신분당선은 시간표가 없다. 이 다섯 노선은 순서를 직접 확인한 역 목록(2026-12-22)과 순번·코드·이름이
+    모두 같을 때만 인정한다. 하나라도 달라지면 노선 전체가 `unverified`가 된다. 다시 확인한 뒤 `kric_route_neighbors.REVIEWED_ROUTES`의 지문을 바꾼다.
+- **역 번호·좌표로 이웃을 채우지 않는다.** 소비자도 `known`이 아닌 쪽을 비워 둔다. 순서 목록(`stops[]`)은 판정과 관계없이 준다.
 - `facilities[]`는 `transfer`·`lost_and_found`·`safety_step`·`screen_door`·`platform_connection` 다섯 항목이 항상 있다.
   `available`은 `true`(있음), `false`(원천이 없다고 적음), `null`(빈칸이거나 뜻이 확인되지 않은 표기)이다. **`null`을 "없음"으로 보이지 않는다.**
-  `source_value`는 원문이다.
+  `source_value`는 원문이다. 서울교통공사 환승역은 `가능` 대신 `O`로 적혀 있다. 이 회사의 환승역이 아닌 역은 빈칸이라 `null`이다.
 - 화장실·승강기·에스컬레이터·수유실·휠체어 시설은 **들어 있지 않다.** KRIC 편의정보의 이용 승인이 없어서다([신청 목록](research/kric-api-applications.md#2026-12-22-승인-확인)).
 - `meta.source_collected_at`은 노선 순서 저장 시각이다. 14일을 넘으면 `source_status=stale`이다. 시설의 저장 시각은 `facilities_collected_at`이다.
 
@@ -98,7 +105,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
   {"route_code":"2","route_name":"2호선","station_sequence":23,"has_branches":true,
    "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"}},
    "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"}},"stops":["…"]}]},
- "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"가능"},"…"]}
+ "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"]}
 ```
 
 ## 일반철도·KTX는 역 하나의 시간표가 없다
@@ -113,4 +120,4 @@ departure_date)`). 역 하나의 출발 안내판 API가 없고, 이 경로는 �
 
 검증: `backend/tests/test_service_rail_timetable.py`(행선지 묶음·다음 열차 3개·도착 전용 묶음·공개 시간표와 같은 행·`|` 원문/인코딩 키·
 direction 필터·미래 날짜 달력/달력 없음·날짜 범위 422·수집 전 200(`source_status=ok`)·stale·404 code 둘·membership 밖 404·ETag/gzip·인증).
-역 상세는 `backend/tests/test_service_rail_station_detail.py`, 노선 순서 수집은 `backend/tests/test_kric_route_collection.py`.
+역 상세는 `backend/tests/test_service_rail_station_detail.py`, 노선 순서 수집은 `backend/tests/test_kric_route_collection.py`, 이웃 확인은 `backend/tests/test_kric_route_neighbors.py`.
