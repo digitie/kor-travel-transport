@@ -567,7 +567,7 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
 
 - PinVi에서 선행 호출 없이 상태 6종과 레이어 4종이 3초 안에 오는지. 로그에 `교통 색인 준비 실패`·`교통 색인 확인 실패`가 이어지지 않는지.
 - **event loop 지연**: 색인 조립은 별도 thread지만 CPU를 나눠 쓴다. Odroid에서 색인을 준비하는 동안(시작 직후와 그 뒤 약 4분마다) `/health`와 가벼운
-  조회의 응답 시간이 평소보다 얼마나 느려지는지 [요청 소요 시간 로그](request-timing-logs.md)로 본다. 개발 PC에서는 재지 않았다.
+  조회의 응답 시간이 평소보다 얼마나 느려지는지 [요청 소요 시간 로그](request-timing-logs.md)로 본다. 개발 PC의 합성 자료에서는 휴게소 색인을 만들 때 최대 약 150ms, 나머지는 12ms 이하였다(시작 뒤 첫 공항 색인만 약 180ms).
 - **시작 직후 최대 메모리**: 색인 준비가 시작 warmup(풀 채우기·철도와 여객선 지문·주차 이력 캐시)과 겹친다. 시작 뒤 5분 동안 backend 컨테이너의
   메모리 최댓값과 제한까지의 여유를 기록한다. 문제가 되면 `TRANSPORT_STATE_WARM_ENABLED=false`로 색인 준비만 끄고 재시작한다.
 - 첫 노선 수집 뒤 `kric_route_snapshots`에 37행이 `stored`인지, 실행 로그의 `kric_routes`에서 `verified_neighbor_count`가 약 980인지.
