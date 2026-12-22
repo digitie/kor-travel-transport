@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.services import runtime_settings
+from app.core.problems import START_RECORD_TOLERANCE
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import (
     COLLECTION_RUN_RUNNING,
@@ -2665,14 +2666,17 @@ def _fuel_last_attempt_failed(state: TransportCollectionState | None) -> bool:
 def fuel_retry_due(state: TransportCollectionState | None, *, now: datetime) -> bool:
     """정기 시각 뒤의 재시도 시각에 유가 run을 띄울 것인가. 정상으로 끝난 회차 뒤에는 늘 False다.
 
-    1. 마지막 시도가 지역 목록 부족으로 실패했다 — 가격을 요청하지 않았으므로 다시 시도한다.
+    1. 마지막 시도가 지역 목록 부족으로 실패했다 — 가격을 요청하지 않았으므로 다시 시도한다. 시작은 이전 회차의 오류 문장을 지우지 않으므로
+       오류가 이번 시작 뒤에 적혔는지도 본다. 가격을 받다가 강제 종료된 회차를 지역 부족으로 보면 전국 수집이 두 번 된다.
     2. 예정 시각이 지났다 — 이 회차를 시작했으면 예정은 다음 정기 시각 15분 전이므로, 이 회차를 아직 시작하지 않았다는 뜻이다.
        Dagster는 밀린 tick 가운데 마지막 하나만 평가하므로, 정기 시각에 멈춰 있었으면 그 회차를 여기서 시작한다. 이 조건이 없으면
        재시도 시각이 정기 회차를 삼킨다.
     """
     if state is None or state.last_started_at is None:
         return True
-    if _fuel_last_attempt_failed(state) and OPINET_REGIONS_INCOMPLETE_MARKER in (state.last_error or ""):
+    recorded = state.updated_at is not None and serialize_utc(state.updated_at) > (
+        serialize_utc(state.last_started_at) + START_RECORD_TOLERANCE)
+    if recorded and _fuel_last_attempt_failed(state) and OPINET_REGIONS_INCOMPLETE_MARKER in (state.last_error or ""):
         return True
     return state.next_due_at is None or serialize_utc(state.next_due_at) <= now
 
