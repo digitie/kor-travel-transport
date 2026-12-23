@@ -882,3 +882,38 @@ async def test_new_tables_update_the_neighbors_of_their_own_line_only(test_setti
         clock[0] += timedelta(hours=1)
         assert "verified_neighbor_count" not in await service.collect(session) and len(seen) == 1
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_failed_neighbor_check_keeps_the_run_successful_and_is_repeated_next_hour(test_settings, monkeypatch):
+    clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": 20})
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    codes = (code(line="Z1"), code(line="Z2"))
+    fake = FakeClient()
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=(codes, None)), client_factory=lambda *a, **kw: fake, sleep=AsyncMock())
+    broken = {"Z1"}
+    async def verified(session, area, line, stops):
+        if line in broken:
+            raise ValueError("시간표 형식")
+        return [{**stop, "next_verified": True} for stop in stops]
+    monkeypatch.setattr("app.services.kric_route_verification.verified_stops", verified)
+    async with factory() as session:
+        session.add_all([KricRouteSnapshot(area_code="01", line_code=line, attempted_at=clock[0], outcome="stored", collected_at=clock[0],
+                                           stops_json=[{"sequence": 1, "next_verified": False}]) for line in ("Z1", "Z2")])
+        await session.commit()
+        async def neighbors():
+            return {row.line_code: row.stops_json[0]["next_verified"] for row in (await session.scalars(select(KricRouteSnapshot))).all()}
+        for hour, unverified in ((0, ["01:Z1"]), (1, ["01:Z1"]), (2, None), (3, None)):
+            clock[0] = datetime(2026, 12, 11, 1 + hour, 0, tzinfo=UTC)
+            if hour == 2:
+                broken.clear()
+            fake.calls.clear()
+            result = await service.collect(session)
+            # 시간표는 저장했고 실행도 성공이다. 다음 정각에는 KRIC을 다시 부르지 않고 확인만 이어서 한다.
+            assert (result["status"], result.get("unverified_routes"), len(fake.calls)) == ("success", unverified, 0 if hour else 6)
+            assert ("verified_neighbor_count" in result) is (hour < 3)
+            assert await neighbors() == {"Z1": hour >= 2, "Z2": True}
+    await engine.dispose()

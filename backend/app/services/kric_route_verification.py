@@ -47,24 +47,33 @@ async def verify_saved_routes(
 ) -> dict[str, Any]:
     """저장된 노선(`only`를 주면 그 (권역, 노선)만)의 이웃 역을 지금 시간표로 다시 확인해 적는다.
 
-    KRIC을 부르지 않는다. 부르는 쪽이 `kric_lease`를 쥐고 있어야 한다.
+    KRIC을 부르지 않는다. 부르는 쪽이 `kric_lease`를 쥐고 있어야 한다. 한 노선의 확인이 실패하면 지난 결과를 그대로 두고 `unverified_routes`로 알린다.
+    실패하면 session을 rollback하므로 부르는 쪽은 그 전에 읽은 행을 다시 쓰지 않는다.
     """
     verified = total = 0
     outdated: list[str] = []
+    failed: list[str] = []
     for area, line in (await session.execute(
             select(KricRouteSnapshot.area_code, KricRouteSnapshot.line_code)
             .where(KricRouteSnapshot.collected_at.is_not(None))
             .order_by(KricRouteSnapshot.area_code, KricRouteSnapshot.line_code))).all():
         if only is not None and (area, line) not in only:
             continue
-        row = await session.get(KricRouteSnapshot, (area, line))
-        stops = await verified_stops(session, area, line, row.stops_json)
+        try:
+            row = await session.get(KricRouteSnapshot, (area, line))
+            stops = await verified_stops(session, area, line, row.stops_json)
+            if stops != row.stops_json:
+                row.stops_json = stops
+            await session.commit()
+        except Exception as exc:  # noqa: BLE001 — 이웃 역 확인 하나가 이미 저장한 시간표의 수집을 실패로 만들지 않는다.
+            await session.rollback()
+            failed.append(f"{area}:{line}")
+            logger.warning("이웃 역 확인 실패: 노선 %s:%s, %s", area, line, type(exc).__name__)
+            continue
         if outdated_reviews((area, line), stops):
             outdated.append(f"{area}:{line}")
-        if stops != row.stops_json:
-            row.stops_json = stops
-        await session.commit()
         verified, total = verified + sum(stop["next_verified"] for stop in stops), total + len(stops)
     if outdated:
         logger.warning("역 목록이 바뀌어 직접 확인한 앞뒤 역을 쓰지 않는 노선: %s", ", ".join(outdated))
-    return {"verified_neighbor_count": verified, "route_stop_count": total, "outdated_review_routes": outdated}
+    return {"verified_neighbor_count": verified, "route_stop_count": total, "outdated_review_routes": outdated,
+            **({"unverified_routes": failed} if failed else {})}

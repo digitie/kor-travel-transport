@@ -104,6 +104,15 @@ def missed_slot(last: datetime, slot: int, now: datetime) -> bool:
     return aware(last) < slot_started(slot, now) - SLOT_TOLERANCE
 
 
+def unverified_routes(run: CollectionRun | None) -> set[tuple[str, str]]:
+    """앞 실행이 이웃 역을 확인하지 못했다고 적어 둔 (권역, 노선). 이번 실행이 이어서 확인한다."""
+    try:
+        saved = json.loads(run.error_message or "")["unverified_routes"] if run else []
+        return {(area, line) for area, _, line in (item.partition(":") for item in saved)}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return set()  # 이 형식이 아닌 오류 문구다.
+
+
 @asynccontextmanager
 async def kric_lease(session: AsyncSession) -> AsyncIterator[bool]:
     """KRIC을 부르는 수집(시간표·노선 순서)이 함께 쓰는 잠금. 동시에 하나만 부른다."""
@@ -253,7 +262,7 @@ class KricTimetableCollectionService:
                     pair[1] != preferred_day, pair[0].id, pair[1],
                 ))
                 count = 0
-                refreshed: set[tuple[str, str]] = set()
+                refreshed = unverified_routes(latest)
                 attempted = 0
                 failures = 0
                 no_data = 0
@@ -459,11 +468,15 @@ class KricTimetableCollectionService:
                         count += 1
                         refreshed.add((metro_area(station.operator_code, station.line_code), station.line_code))
                 # 새 시간표로 이웃 역을 다시 확인한다. 노선 순서는 3개월에 한 번만 받으므로 그 수집에 맡기면 늦다.
+                linked = sum(station.rail_station_id is not None for station in stations)
                 neighbors = await verify_saved_routes(session, refreshed) if refreshed else {}
+                await session.refresh(run)  # 확인이 실패하면 rollback으로 앞서 읽은 행이 모두 만료된다.
+                unverified = {"unverified_routes": neighbors["unverified_routes"]} if "unverified_routes" in neighbors else {}
                 run.status = "partial" if failures and count else "failed" if failures else "success"
                 run.finished_at = now_utc()
                 run.error_message = json.dumps({"failed_snapshot_count": failures,
-                    "stopped_after_consecutive_failures": consecutive_failures >= 3}) if failures else None
+                    "stopped_after_consecutive_failures": consecutive_failures >= 3, **unverified}) if failures else (
+                    json.dumps(unverified) if unverified else None)
                 if drift_messages:
                     # 형식 변경은 정상 저장분이 있어도 실행 실패다(다른 제공기관 저장분은 이미 확정했다).
                     run.status = "failed"
@@ -472,7 +485,7 @@ class KricTimetableCollectionService:
                 return {"status": run.status, "run_id": run_id, "station_count": len(stations),
                         **({"error_code": SOURCE_SCHEMA_DRIFT, "schema_drift_providers": sorted(drift_messages)}
                            if drift_messages else {}),
-                        "linked_station_count": sum(station.rail_station_id is not None for station in stations),
+                        "linked_station_count": linked,
                         "stored_snapshot_count": count, "failed_snapshot_count": failures,
                         "no_data_snapshot_count": no_data,
                         "provider_call_count": provider_calls, "alternate_stored_snapshot_count": alternate_stored,
