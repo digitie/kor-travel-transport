@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 import hashlib
+from io import BytesIO
 import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -11,8 +13,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from kric import (
     STATION_AMENITY_DATASETS, KricFileDatasetInfo, KricNetworkError, KricRateLimitError, KricSchemaDriftError, StationAmenity,
-    StationAmenityFile,
+    StationAmenityFile, parse_station_amenity_xlsx,
 )
+from openpyxl import Workbook
 from sqlalchemy import select
 
 from app.db.session import create_engine_and_session_factory, init_database
@@ -273,6 +276,28 @@ async def test_unknown_headers_are_counted_not_named(world):
     texts = [row.parse_error for row in await world.rows(RawApiResponse, parse_status="schema_drift")]
     texts += [row.error_message for row in await world.rows(CollectionRun)]
     assert "상세위치" in texts[0] and "2개" in texts[0] and not any("홍길동" in text or "대합실" in text for text in texts)
+
+
+async def test_unknown_headers_do_not_reach_the_library_warning_either(world, monkeypatch, caplog):
+    # 제목 줄의 한 칸에 자료 값이 들어온 파일을 실제 해석기로 읽는다.
+    book = Workbook()
+    book.active.append(["철도운영기관명", "운영기관코드", "운영노선명", "노선코드", "역명", "역 코드", "관리번호", "지상/지하 구분", "역층",
+                        "게이트 내외 구분", "(근접) 출입구번호", "홍길동 010-0000-0000", "화장실 구분", "데이터 기준일자", "참고사항"])
+    book.active.append(["운영사", "A", "1호선", "1", "역", "1", 1, "지하", "1", "내부", 1, "대합실", "공용", 20251231, None])
+    stream = BytesIO()
+    book.save(stream)
+    fake = world.parse_station_amenities
+    monkeypatch.setattr(world, "parse_station_amenities", lambda download: fake(download) if download.dataset_id != TOILET
+                        else parse_station_amenity_xlsx(stream.getvalue(), dataset_id=TOILET), raising=False)
+    with caplog.at_level("DEBUG"):
+        await world.collect()
+    warnings = [record.getMessage() for record in caplog.records if record.name == "kric"]
+    assert len(warnings) == 1 and "상세위치" in warnings[0] and "1개" in warnings[0]
+    assert "홍길동" not in caplog.text and "0000" not in caplog.text
+    # API 응답의 필드 이름은 자료 값이 아니라서 그대로 남긴다.
+    caplog.clear()
+    logging.getLogger("kric").warning("%s", KricSchemaDriftError("trainUseInfo/x", {"name": ("stinNm",)}, ("newField",)))
+    assert "newField" in caplog.text
 
 
 async def test_a_network_failure_is_retried_the_next_day_for_that_file_only(world):

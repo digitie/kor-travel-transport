@@ -51,6 +51,25 @@ PARSER_REVISION = 1
 ROW_DROP = "ROW_COUNT_DROP"
 
 
+def _count_unknown_headers(exc: KricSchemaDriftError) -> KricSchemaDriftError:
+    """모르는 열 이름은 개수만 남긴다. 제목 줄이 밀리면 그 자리에 자료 값(이름, 전화번호)이 올 수 있다."""
+    if not exc.unexpected_keys:
+        return exc
+    return KricSchemaDriftError(exc.endpoint, exc.missing_fields, (f"{len(exc.unexpected_keys)}개",), unverified_fields=exc.unverified_fields)
+
+
+def _hide_unknown_headers(record: logging.LogRecord) -> bool:
+    """라이브러리가 파일의 열이 바뀌었을 때 남기는 경고에서도 모르는 열 이름을 뺀다. API 응답의 필드 이름은 그대로 둔다."""
+    if isinstance(record.args, tuple):
+        record.args = tuple(_count_unknown_headers(value) if isinstance(value, KricSchemaDriftError) and value.endpoint.startswith("KRIC dataset")
+                            else value for value in record.args)
+    return True
+
+
+# python-kric-api가 이 경고를 남기는 logger. 파일은 다른 thread에서 읽으므로 읽는 동안만 붙였다 떼지 않는다.
+logging.getLogger("kric").addFilter(_hide_unknown_headers)
+
+
 class AmenityFileRejected(Exception):
     """받은 파일의 내용이 이상해 게시하지 않는다."""
 
@@ -89,13 +108,6 @@ async def relink_amenity_stations(session: AsyncSession) -> int:
             file.unlinked_count = counts.get(file.dataset_id, 0)
     await session.commit()
     return len(changed)
-
-
-def _count_unknown_headers(exc: Exception) -> Exception:
-    """모르는 열 이름은 개수만 남긴다. 제목 줄이 밀리면 그 자리에 자료 값(이름, 전화번호)이 올 수 있다."""
-    if not isinstance(exc, KricSchemaDriftError) or not exc.unexpected_keys:
-        return exc
-    return KricSchemaDriftError(exc.endpoint, exc.missing_fields, (f"{len(exc.unexpected_keys)}개",), unverified_fields=exc.unverified_fields)
 
 
 def window_start(now: datetime) -> datetime | None:
@@ -216,7 +228,8 @@ class RailAmenityCollectionService:
                                                       **files[code]})))
                     except (KricNetworkError, KricServerError, KricRateLimitError, AmenityFileRejected) as exc:
                         await session.rollback()
-                        changed = run_error_message(_count_unknown_headers(exc), secrets=secrets) if is_schema_drift_error(exc) else None
+                        safe = _count_unknown_headers(exc) if isinstance(exc, KricSchemaDriftError) else exc
+                        changed = run_error_message(safe, secrets=secrets) if is_schema_drift_error(exc) else None
                         drift = drift or changed
                         row = await session.get(RailAmenityFile, dataset_id)
                         row.outcome = "error"
