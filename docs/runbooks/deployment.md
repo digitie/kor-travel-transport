@@ -144,7 +144,8 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 시작 명령은 이미지에 `server.js`가 있으면 `node server.js`로, 없으면 전과 같은 명령으로 띄운다.
 
 공개 웹은 이미지가 따로 있고 관리 웹, 유가 웹, 충전소 웹은 한 이미지를 함께 쓴다. 이미지를 바꾸기 전에 네 곳의 Compose를 모두 새것으로 바꾼다.
-유가와 충전소는 배포 폴더에 따로 둔 사본(`docker-compose.fuel.yml`, `docker-compose.ev.yml`)을 쓰므로 관리 웹만 배포해서는 바뀌지 않는다.
+유가와 충전소는 배포 폴더에 따로 둔 사본을 쓰므로 관리 웹만 배포해서는 바뀌지 않는다. odroid의 사본은
+`/opt/kor-travel-odroid/transport-fuel/docker-compose.fuel.yml`과 `/opt/kor-travel-odroid/transport-ev/compose.json`이다.
 
 **core 배포도 해당한다.** Manager의 `apply-core-candidate`는 backend, code-server, 공개 웹(`frontend`)을 같은 커밋으로 함께 바꾸고 Compose는 운영
 폴더의 것을 읽는다. backend만 고친 release라도 이 PR 뒤의 커밋이면 공개 웹이 새 이미지로 바뀌므로, **core를 배포하기 전에** 운영 폴더의
@@ -155,11 +156,11 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 | 공개(12303) | `docker-compose.shared.yml`의 `frontend` | `DEPLOY_STAGE_ONLY=true scripts/deploy-prod.sh`가 운영 폴더에 복사한다(컨테이너는 그대로다). 적용은 core 배포가 한다 |
 | 관리 | `docker-compose.transport-admin.yml` | 같은 명령이 함께 복사한다. 적용: `ktdctl service-release recreate transport --group admin --only transport-admin-web --confirm`. `scripts/deploy-transport-admin-prod.sh`는 새 이미지까지 함께 바꾸므로 1단계에 쓰지 않는다. Manager는 이 파일로 만든 설정을 표준 입력으로 넘기므로 컨테이너의 `config_files` 라벨은 `-`다 |
 | 유가 | `docker-compose.fuel.yml` | 배포 폴더의 사본을 바꾼다. 적용: `ktdctl service-release recreate fuel --group public --confirm` |
-| 충전소 | `docker-compose.ev.yml` | 배포 폴더의 사본은 JSON이다. `command`를 저장소 파일과 같게 바꾼다. Manager에 등록돼 있지 않으므로 배포 폴더에서 직접 `docker compose -f docker-compose.ev.yml up -d --no-build`로 적용한다 |
+| 충전소 | `docker-compose.ev.yml` | 배포 폴더의 사본 `compose.json`(root만 읽음)에서 `ev-web`의 `command`를 저장소 파일과 같게 바꾼다. 이미지도 이 파일에 ID로 고정돼 있어 새 이미지로 바꿀 때 `image`도 바꾸고 gateway의 ID는 둔다. Manager에 등록돼 있지 않으므로 `docker compose -p kor-travel-transport-ev --env-file /dev/null -f compose.json up -d --no-deps --no-build --force-recreate ev-web`으로 적용한다 |
 
 0. **배포 직전에 운영 폴더의 네 Compose 파일을 확인한다.** 옛것이 남아 있어도 어디에도 드러나지 않는다. 파일마다
    `grep -c 'server.js' <파일>`이 1 이상이어야 한다. 0이면 그 파일부터 바꾼다.
-1. 새 Compose를 지금 이미지로 적용한다. 공개 웹은 core 배포 때 이미지와 함께 바뀌므로 파일만 먼저 바꿔 둔다. 나머지는 웹마다 `docker inspect -f '{{.State.Health.Status}} {{json .Config.Cmd}}' <컨테이너>`가 `healthy`와
+1. 새 Compose를 지금 이미지로 적용한다. 네 파일을 먼저 바꿔 두고 이미지를 바꿀 때 함께 적용해도 된다. 한 번 덜 끊기지만 새 Compose와 옛 이미지의 조합을 운영에서 미리 보지는 못한다. 공개 웹은 core 배포 때 이미지와 함께 바뀌므로 파일만 먼저 바꿔 둔다. 나머지는 웹마다 `docker inspect -f '{{.State.Health.Status}} {{json .Config.Cmd}}' <컨테이너>`가 `healthy`와
    `["sh","-ec",…]`인지 본다.
 2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
 3. 되돌릴 때는 이미지를 먼저 옛것으로 바꾸고 Compose를 되돌린다.
@@ -622,9 +623,12 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 다른 수집이 도는 동안에는 시작하지 않는다.
 
 1. 새 이미지 여섯(backend, code-server, 공개 웹, 관리, 유가, 충전소)을 올리고 arm64 웹 이미지를 실제로 띄워 첫 화면을 확인한다.
-2. [네 웹의 Compose](#실행-파일만-담은-웹-이미지--compose-먼저-이미지-나중2026-12-22-pr-467)를 새것으로 바꾼다. 관리, 유가, 충전소는 지금 이미지로 다시 띄워 정상인지 본다. 공개 웹은 파일만 바꾼다.
+2. 지금 파일을 백업하고 [네 웹의 Compose](#실행-파일만-담은-웹-이미지--compose-먼저-이미지-나중2026-12-22-pr-467)와 `transport.override.yml`을 새것으로 바꾼다. override는
+   [이 절](#override를-손으로-바꾸기)의 1~5를 따른다(code server는 5단계에서 한 번만 다시 만든다). 파일만 바꾸고 컨테이너는 5에서 새 이미지와 함께 바꾼다. 필요한 파일만
+   바꾼다. `DEPLOY_STAGE_ONLY=true`는 운영 폴더 전체를 `rsync --delete`로 맞추므로 쓰려면 지워질 목록을 `rsync -n`으로 먼저 본다.
 3. Transport 일정을 멈추고 돌던 run을 비운다.
-4. 새 backend 이미지로 `alembic upgrade head`를 한 번 돌린다(0073 → 0075). 곧바로 5를 잇는다.
+4. 새 backend 이미지로 `alembic upgrade head`를 한 번 돌린다(0073 → 0075). 이미지 여섯과 5의 명령이 준비된 뒤에 시작하고 곧바로 5를 잇는다. 그 사이에 옛 backend가
+   재시작되면 뜨지 못한다. 1분을 넘기면 멈추고 0073으로 내린다.
 5. core(backend, code-server, 공개 웹)를 바꾼 뒤 관리, 유가, 충전소 웹 이미지를 바꾼다.
 6. 일정을 되살린다. 새 일정 하나 때문에 종료 코드가 2다. 추가된 이름이 `rail_amenity_collection_job_schedule` 하나인지 본다.
 7. `rail_amenity_collection_job`을 손으로 한 번 성공시키고 [휴대전화 꼴이 0건인지](#0075-배포--역사-편의시설-파일) 본 뒤 그 일정을 켜고 `RUNNING`인지 확인한다. 성공 기록 없이
@@ -634,7 +638,8 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
    빈 `branched`다.
 
 **되돌리기**: core를 바꾸기 전이면 새 이미지로 `alembic downgrade 0073_rail_routes`를 돌리고 일정을 되살린다. 옛 컨테이너는 그대로 돈다. 바꾼 뒤에는 문제 코드만 되돌린
-새 release를 배포한다. 웹만 문제면 그 웹의 이미지를 옛것으로 되돌린다. 새 Compose는 옛 이미지도 띄우므로 Compose는 두어도 된다.
+새 release를 배포한다. **core 교체가 중간에 실패하면** Manager는 스스로 되돌리지 않고 current를 바꾸지 않은 채 끝난다. 새 이미지로 `alembic downgrade 0073_rail_routes` →
+`ktdctl service-release recreate transport --group core --confirm`(아직 옛 이미지를 가리킨다) → 일정 복구 순서로 돌아간다. 이 순서는 실행해 본 적이 없다. 웹만 문제면 그 웹의 이미지를 옛것으로 되돌린다. 새 Compose는 옛 이미지도 띄우므로 Compose는 두어도 된다.
 옛 backend로 돌아가면 새 규칙(`line_and_name`)으로 이은 역 때문에 관리 화면의 역 연결 조회가 다음 역 코드 동기화까지 500이 될 수 있다.
 
 ## 0075 배포 — 역사 편의시설 파일
