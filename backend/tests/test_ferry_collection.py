@@ -20,9 +20,8 @@ from sqlalchemy import select
 from app.core import ops_console
 from app.core.time_utils import now_utc, serialize_utc
 from app.mobility import publish
-from app.models import MobilityRecord
+from app.models import FerryVesselSpec, MobilityRecord
 from app.services import mobility_collection as source
-from app.services.mobility_progress import CollectionIncomplete
 
 DAY = date(2026, 12, 21)
 
@@ -494,10 +493,14 @@ async def test_specs_quota_stops_at_first_denial(client, monkeypatch, caplog, st
     monkeypatch.setattr(httpx.AsyncClient, "send", respond)
     # 운항상태에서 막히면 실패, 선박 하나라도 받았으면 받은 만큼 남기고 멈춘다.
     factory = client.app.state.session_factory
-    with pytest.raises(KricRateLimitError if stage == "status" else CollectionIncomplete):
-        await source.collect(factory, "specs", "private")
+    if stage == "status":
+        with pytest.raises(KricRateLimitError):
+            await source.collect(factory, "specs", "private")
+    else:
+        assert await source.collect(factory, "specs", "private") == 1
     async with factory() as session:
-        assert await session.scalar(select(MobilityRecord)) is None
+        received = await session.scalars(select(FerryVesselSpec.vessel_code).where(FerryVesselSpec.payload.is_not(None)))
+        assert list(received) == ([] if stage == "status" else ["1"])
     assert calls == ([None] if stage == "status" else [None, "선박1", "선박2"])
     assert f"KOMSA specs stage={stage} reason=quota" in caplog.text
     assert "retry=False" in caplog.text

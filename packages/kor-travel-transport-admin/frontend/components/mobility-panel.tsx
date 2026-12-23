@@ -18,6 +18,8 @@ type Item = {
   vessel_name?: string; operating_route_name?: string; departure_time?: string | number | null; port_name?: string;
   operation_status_name?: string; schedule_date?: string; forecast_date?: string; operation_type_name?: string;
   control_reason_name?: string; passenger_capacity?: string; gross_tonnage?: string; vessel_type_name?: string;
+  /** 제원만 있다. 배마다 받은 날이 다르다. */
+  collected_at?: string;
   schedule?: { control_reason_name?: string; destination_port_name?: string };
 };
 type Page = { items: Item[]; collected_at: string; has_more: boolean };
@@ -41,7 +43,8 @@ function record(dataset: Dataset, item: Item) {
       return [item.route_name, item.direction, item.road_address || item.lot_address, "주차 " + units(item.parking_spaces),
         item.has_toilet == null ? "화장실 미확인" : item.has_toilet ? "화장실 있음" : "화장실 없음", item.amenities];
     case "specs":
-      return [item.vessel_type_name, "정원 " + units(item.passenger_capacity, "명"), "총톤수 " + units(item.gross_tonnage, "톤")];
+      return [item.vessel_type_name, "정원 " + units(item.passenger_capacity, "명"), "총톤수 " + units(item.gross_tonnage, "톤"),
+        item.collected_at && "수집 시각 " + dateTime(item.collected_at)];
     case "forecast":
       return [item.forecast_date, ferryDeparture(item.departure_time), item.operation_type_name || "예보 미상", item.control_reason_name];
     case "ferry":
@@ -106,7 +109,7 @@ function Results({ dataset }: { dataset: Dataset }) {
     </form>
     <p role="status" className="text-text-secondary">
       {request.reset && "자료가 갱신되어 첫 페이지로 이동했습니다. "}{busy ? "조회 중…" : current?.error ||
-      (data?.items.length ? "저장 기준 " + dateTime(data.collected_at) : "검색 결과가 없습니다.")}</p>
+      (data?.items.length ? (dataset === "specs" ? "가장 최근 수집 " : "저장 기준 ") + dateTime(data.collected_at) : "검색 결과가 없습니다.")}</p>
     {data?.items.map((item, i) => <article key={request.offset + i} className="td-record min-w-0 border-t border-border pt-3 wrap-anywhere">
       <strong>{item.name || item.vessel_name || item.provider_id || "이름 미제공"}</strong>
       <p className="mt-1 text-text-secondary">{record(dataset, item).filter(Boolean).join(" · ")}</p>

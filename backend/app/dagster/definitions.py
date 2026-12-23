@@ -2233,12 +2233,13 @@ _added_schedule = schedule_factory(
 # 원천별 한 작업만 등록한다. EV 증분·단일 선박 미리보기는 예약하지 않는다.
 MOBILITY_CRONS = {
     "parking": "10 2 5 * *",
-    # 이어받는 세 자료는 며칠 동안 매일 부른다. 이달 자료가 게시됐으면 공급자를 부르지 않고 끝낸다.
+    # 이어받는 두 자료는 며칠 동안 매일 부른다. 이달 자료가 게시됐으면 공급자를 부르지 않고 끝낸다.
     "parking-live": "10 2 6-9 * *",
     "shelters": "10 2 7 * *",
     "ev": "10 2 8 * *",
     "ferry": "10 2 9-15 * *",
-    "specs": "10 2 10-16 * *",
+    # 날마다 두 척씩 돈다. 여객선 운항(02:10)이 그날의 호출을 먼저 쓴다.
+    "specs": "30 5 * * *",
     "forecast": "0 7 * * *",
 }
 
@@ -2280,6 +2281,7 @@ async def _run_mobility(
                     **({"maritime_log": maritime_log, "komsa_daily_limit": settings.komsa_daily_call_limit,
                         "report": report}
                        if dataset in ("ferry", "specs") else {}),
+                    **({"specs_per_day": settings.komsa_specs_vessels_per_day} if dataset == "specs" else {}),
                     **({"parking_log": parking_log} if dataset == "parking-live" else {}),
                 )
         finally:

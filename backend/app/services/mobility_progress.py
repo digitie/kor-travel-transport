@@ -1,6 +1,6 @@
 """여러 날에 나눠 받는 교통 자료의 이어받기.
 
-끝난 단계(또는 선박 하나)를 바로 commit해 두고, 다음 실행은 남은 것만 부른다. 게시는 모든 단계가 끝난 뒤 한 번에 하고 같은
+끝난 단계(또는 선박 하나의 스케줄)를 바로 commit해 두고, 다음 실행은 남은 것만 부른다. 게시는 모든 단계가 끝난 뒤 한 번에 하고 같은
 트랜잭션에서 저장본을 지운다. 그래서 공개 자료는 언제나 이전 완성본이거나 새 완성본이다.
 """
 
@@ -20,7 +20,6 @@ from app.models import ProviderDailyCalls
 MAX_AGE = {
     "parking-live": timedelta(days=4),
     "ferry": timedelta(days=7),
-    "specs": timedelta(days=7),
 }
 #: 한 행에 담는 원소 수. 주차 시설은 약 9만 건이라 JSON 하나로 두지 않는다.
 CHUNK = 2000

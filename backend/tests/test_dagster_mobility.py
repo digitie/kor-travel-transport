@@ -15,7 +15,8 @@ from app.dagster import definitions as dag
 from app.mobility import Dataset
 from test_common_recovery_adoption import origin
 
-MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry", "specs")
+MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry")
+DAILY = {"forecast": (7, 0), "specs": (5, 30)}
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -25,7 +26,7 @@ def test_mobility_inventory_and_calendar():
     names = {s.name for s in defs.schedules}
     assert len(defs.jobs) == 28
     assert len(names) == len(defs.schedules) == 25 + int("rest_area_menu_recommendations_job_schedule" in names)
-    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, "forecast"}
+    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, *DAILY}
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
     }
@@ -43,13 +44,13 @@ def test_mobility_inventory_and_calendar():
         assert schedule.default_status.name == "STOPPED"
         start = datetime(2028, 2, 1, tzinfo=KST)
         ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, schedule.execution_timezone)
-        if dataset == "forecast":
-            assert schedule.cron_schedule == "0 7 * * *"
-            assert [next(ticks) for _ in range(29)] == [datetime(2028, 2, day, 7, tzinfo=KST) for day in range(1, 30)]
+        if dataset in DAILY:
+            assert [next(ticks) for _ in range(29)] == [
+                datetime(2028, 2, day, *DAILY[dataset], tzinfo=KST) for day in range(1, 30)]
         else:
             day = 5 + MONTHLY.index(dataset)
             # 이어받는 자료는 며칠 동안 매일 부른다.
-            days = {"parking-live": 4, "ferry": 7, "specs": 7}.get(dataset, 1)
+            days = {"parking-live": 4, "ferry": 7}.get(dataset, 1)
             assert [next(ticks) for _ in range(days * 2)] == [
                 datetime(2028, month, day + n, 2, 10, tzinfo=KST) for month in (2, 3) for n in range(days)]
 
@@ -57,7 +58,7 @@ def test_mobility_inventory_and_calendar():
 @pytest.mark.parametrize("dataset", get_args(Dataset))
 def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture",
-                               komsa_daily_call_limit=70)
+                               komsa_daily_call_limit=70, komsa_specs_vessels_per_day=3)
     monkeypatch.setattr(dag, "_base_settings", lambda: settings)
     refresh = Mock(return_value=settings)
     monkeypatch.setattr(dag.runtime_settings, "refresh_sync", refresh)
@@ -76,6 +77,8 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
         assert callable(kwargs.pop("maritime_log").warning)
         assert kwargs.pop("komsa_daily_limit") == 70
         assert kwargs.pop("report") == {}
+    if dataset == "specs":
+        assert kwargs.pop("specs_per_day") == 3
     if dataset == "parking-live":
         assert callable(kwargs.pop("parking_log").warning)
     assert kwargs == {

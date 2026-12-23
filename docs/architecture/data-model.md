@@ -567,8 +567,9 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 ## 0074 교통 자료 이어받기
 
 `mobility_checkpoints`는 아직 게시하지 않은 회차의 끝난 단계다(자료·단계·항목 PK, `started_at`은 회차 시작 시각). 게시와 같은 트랜잭션에서 지운다.
-`provider_daily_calls`는 KST 날짜와 공급자 API별 호출 수다. 둘 다 새 표라 기존 표를 잠그지 않는다. downgrade는 두 표를 지우며, 받던 회차를 처음부터 다시
-받을 뿐 게시된 자료는 그대로다.
+`provider_daily_calls`는 KST 날짜와 공급자 API별 호출 수다. `ferry_vessel_specs`는 여객선 한 척이 한 행이다(선박 코드 PK). 목록에 마지막으로 나온 시각, 마지막으로 물은 시각, 이어서 받지 못한 횟수, 제원과 받은
+시각을 담는다. 받지 못한 배도 행이 있고 `payload`와 `collected_at`이 함께 비어 있다(CHECK). 제원은 `mobility_records`에 넣지 않는다.
+셋 다 새 표라 기존 표를 잠그지 않는다. downgrade는 세 표를 지운다. 받던 회차와 제원은 처음부터 다시 받고 나머지 게시된 자료는 그대로다.
 
 ## 0039 시간표 파서 버전
 

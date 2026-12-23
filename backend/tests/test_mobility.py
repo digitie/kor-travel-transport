@@ -178,20 +178,17 @@ async def test_maritime_code_join_and_basic_forecast():
     assert not api.get_coastal_ferry_forecasts.call_args.kwargs["detailed"]
 
 
-async def test_scoped_specs_preview_keeps_snapshot(client, monkeypatch):
+async def test_scoped_specs_preview_saves_nothing(client, monkeypatch):
     from dataclasses import dataclass
     from unittest.mock import MagicMock
 
-    from app.models import MobilityRecord
+    from app.models import FerryVesselSpec
 
     @dataclass
     class Vessel:
         vessel_name: str = "A"
 
     factory = client.app.state.session_factory
-    original = [{"vessel_name": name} for name in ("A", "B")]
-    async with factory.begin() as session:
-        await publish(session, "specs", original, now_utc())
     api = SimpleNamespace(get_coastal_ferry_specs=AsyncMock(return_value=[Vessel()]))
     sdk = MagicMock()
     sdk.return_value.__aenter__.return_value = api
@@ -199,11 +196,7 @@ async def test_scoped_specs_preview_keeps_snapshot(client, monkeypatch):
     assert await collect(factory, "specs", "fixture", vessel="A") == 1
     assert api.get_coastal_ferry_specs.call_args.kwargs["vessel_name"] == "A"
     async with factory() as session:
-        stmt = select(MobilityRecord.payload).where(MobilityRecord.dataset == "specs")
-        assert (
-            list(await session.scalars(stmt.order_by(MobilityRecord.ordinal)))
-            == original
-        )
+        assert await session.scalar(select(FerryVesselSpec)) is None
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -384,7 +377,7 @@ async def test_morning_forecast_uses_kst_sailing_day_and_both_feeds(client, monk
     assert all(r["forecast_date"] == "20270101" for r in saved)
 
 
-async def test_three_parking_feeds_and_full_ship_specs_via_sdk(monkeypatch):
+async def test_parking_feeds_and_ship_specs_via_sdk(client, monkeypatch):
     from contextlib import asynccontextmanager
 
     from app.services import mobility_collection
@@ -436,15 +429,15 @@ async def test_three_parking_feeds_and_full_ship_specs_via_sdk(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "send", respond)
     monkeypatch.setattr(mobility_collection, "publish", save)
-    for dataset in ("parking-live", "specs"):
-        assert await collect(SimpleNamespace(begin=begin), dataset, "fixture") == 1
+    assert await collect(SimpleNamespace(begin=begin), "parking-live", "fixture") == 1
+    assert await collect(client.app.state.session_factory, "specs", "fixture") == 1
     assert called == ["PrkSttusInfo_v1", "PrkOprInfo_v1",
                       "get-ferry-route-info-v4", "get-psnshpspec-v3"]
     lot, = saved["parking-live"]
     assert (lot["capacity"], lot["available_spaces"], lot["free_minutes"]) == (50, None, 15)
-    spec, = saved["specs"]
+    spec, = client.get("/v1/transport/mobility/specs").json()["items"]
     assert spec["passenger_capacity"] == "200"
-    assert "excluded" not in str(saved)
+    assert "excluded" not in str(saved) + str(spec)
 
 
 async def test_daily_forecast_two_seven_page_feeds_make_one_snapshot(monkeypatch):

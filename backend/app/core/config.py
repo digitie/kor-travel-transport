@@ -129,6 +129,8 @@ class Settings(BaseSettings):
     maritime_reference_collection_enabled: bool = False
     # KOMSA 연안여객선 API별 하루 호출 한도(KST). 공공데이터포털 개발계정 안내가 API마다 100회다. 운영계정 증량 승인을 받으면 올린다.
     komsa_daily_call_limit: int = Field(default=100, ge=1, le=100_000)
+    # 여객선 제원을 하루에 다시 받는 배의 수. 한 번도 받지 못한 배는 이 수와 별도로 하루 한도 안에서 먼저 받는다.
+    komsa_specs_vessels_per_day: int = Field(default=2, ge=1, le=100)
     bus_reference_collection_enabled: bool = False
     port_guideline_collection_enabled: bool = True
     ferry_timetable_collection_enabled: bool = False

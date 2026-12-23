@@ -81,22 +81,22 @@ async def _count(factory, model):
         return await session.scalar(select(func.count()).select_from(model))
 
 
-async def test_specs_finish_over_two_days_within_the_daily_limit(client, clock, komsa):
+async def test_ferry_finishes_over_two_days_within_the_daily_limit(client, clock, komsa):
     factory = client.app.state.session_factory
     with pytest.raises(CollectionIncomplete) as stopped:
-        await source.collect(factory, "specs", "private", komsa_daily_limit=LIMIT)
-    assert (stopped.value.stage, stopped.value.done, stopped.value.total) == ("specs", LIMIT, SHIPS)
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT)
+    assert (stopped.value.stage, stopped.value.done, stopped.value.total) == ("schedule", LIMIT, SHIPS)
     assert await _count(factory, MobilityRecord) == 0
     # 같은 날 다시 돌려도 공급자를 더 부르지 않는다.
     before = komsa.calls.copy()
     with pytest.raises(CollectionIncomplete):
-        await source.collect(factory, "specs", "private", komsa_daily_limit=LIMIT)
-    assert komsa.calls == before and before["get-psnshpspec-v3"] == LIMIT
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT)
+    assert komsa.calls == before and before["get-oprt-schd-info-v2"] == LIMIT
 
     clock.value = DAY1 + timedelta(days=1)
-    assert await source.collect(factory, "specs", "private", komsa_daily_limit=LIMIT) == SHIPS
-    # 운항상태는 첫날 한 번만 읽고, 선박마다 정확히 한 번씩 물었다.
-    assert komsa.calls == {"get-ferry-route-info-v4": 1, "get-psnshpspec-v3": SHIPS}
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT) == SHIPS
+    # 운항상태와 항로는 첫날 한 번만 읽고, 선박마다 정확히 한 번씩 물었다.
+    assert komsa.calls == {"get-ferry-route-info-v4": 1, "get-oprt-rt-info-v3": 1, "get-oprt-schd-info-v2": SHIPS}
     assert await _count(factory, MobilityCheckpoint) == 0
     async with factory() as session:
         at = await session.scalar(select(MobilityRecord.collected_at).limit(1))
@@ -119,10 +119,10 @@ async def test_ferry_keeps_the_first_day_and_survives_missing_past_schedules(cli
 
 async def test_provider_denial_keeps_progress_but_no_progress_is_a_failure(client, clock, komsa):
     """한도 오류로 하나도 받지 못한 실행은 이어받는 중으로 숨기지 않고 실패로 남긴다."""
-    komsa.deny.add("get-psnshpspec-v3")
+    komsa.deny.add("get-oprt-schd-info-v2")
     with pytest.raises(KricRateLimitError):
-        await source.collect(client.app.state.session_factory, "specs", "private", komsa_daily_limit=LIMIT)
-    assert komsa.calls["get-psnshpspec-v3"] == 1
+        await source.collect(client.app.state.session_factory, "ferry", "private", komsa_daily_limit=LIMIT)
+    assert komsa.calls["get-oprt-schd-info-v2"] == 1
 
 
 async def test_old_progress_is_discarded(client, clock, komsa):
@@ -155,7 +155,7 @@ async def test_terminated_owner_does_not_save_progress(client, clock, komsa):
         raise RuntimeError("revoked")
 
     with pytest.raises(RuntimeError, match="revoked"):
-        await source.collect(factory, "specs", "private", check_owner=revoked)
+        await source.collect(factory, "ferry", "private", check_owner=revoked)
     assert await _count(factory, MobilityCheckpoint) == 0
 
 
@@ -165,7 +165,7 @@ def test_dagster_reports_partial_and_skips_a_finished_month(client, clock, komsa
     settings = SimpleNamespace(database_url=client.app.state.settings.database_url, data_go_kr_service_key="private",
                                komsa_daily_call_limit=LIMIT)
     monkeypatch.setattr(dag, "_settings", lambda: settings)
-    job, tags = dag.MOBILITY_JOBS["specs"], {"dagster/schedule_name": "mobility_specs_collection_job_schedule"}
+    job, tags = dag.MOBILITY_JOBS["ferry"], {"dagster/schedule_name": "mobility_ferry_collection_job_schedule"}
 
     def run():
         result = job.execute_in_process(tags=tags)
@@ -295,37 +295,37 @@ async def test_recorded_calls_match_every_request(client, clock, komsa):
 
 async def test_same_month_of_last_year_is_not_this_month(client, clock, komsa):
     factory = client.app.state.session_factory
-    await source.collect(factory, "specs", "private", komsa_daily_limit=200)
-    assert await source.collected_this_month(factory, "specs")
+    await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+    assert await source.collected_this_month(factory, "ferry")
     clock.value = DAY1.replace(year=2028)
-    assert not await source.collected_this_month(factory, "specs")
+    assert not await source.collected_this_month(factory, "ferry")
 
 
 async def test_manual_refresh_after_publication_is_finished_by_the_schedule(client, clock, komsa):
     factory = client.app.state.session_factory
-    await source.collect(factory, "specs", "private", komsa_daily_limit=200)
-    assert await source.finished_this_month(factory, "specs")
+    await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+    assert await source.finished_this_month(factory, "ferry")
     clock.value = DAY1 + timedelta(days=1)
     with pytest.raises(CollectionIncomplete):
-        await source.collect(factory, "specs", "private", komsa_daily_limit=LIMIT)
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT)
     clock.value = DAY1 + timedelta(days=2)
-    assert not await source.finished_this_month(factory, "specs")
-    assert await source.collect(factory, "specs", "private", komsa_daily_limit=LIMIT) == SHIPS
-    assert await source.finished_this_month(factory, "specs")
+    assert not await source.finished_this_month(factory, "ferry")
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT) == SHIPS
+    assert await source.finished_this_month(factory, "ferry")
 
 
 async def test_checkpoint_older_than_the_published_generation_is_discarded(client, clock, komsa):
     """게시가 거절할 저장본이다. 이어받으면 남은 호출을 다 쓰고 실패한다."""
     factory = client.app.state.session_factory
-    await source.collect(factory, "specs", "private", komsa_daily_limit=200)
-    old = Progress("specs", DAY1 - timedelta(days=1), factory)
+    await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+    old = Progress("ferry", DAY1 - timedelta(days=1), factory)
 
     async def rows():
         return []
 
     await old.stage("status", rows)
-    assert await source.finished_this_month(factory, "specs")
-    progress = await Progress.open(factory, "specs", DAY1 + timedelta(hours=1))
+    assert await source.finished_this_month(factory, "ferry")
+    progress = await Progress.open(factory, "ferry", DAY1 + timedelta(hours=1))
     assert progress.stages == {} and await _count(factory, MobilityCheckpoint) == 0
 
 
@@ -333,21 +333,21 @@ async def test_one_bad_vessel_does_not_block_the_others(client, clock, komsa):
     factory = client.app.state.session_factory
     komsa.broken.add(1)
     with pytest.raises(KricServerError):
-        await source.collect(factory, "specs", "private", komsa_daily_limit=200)
-    assert komsa.calls["get-psnshpspec-v3"] == SHIPS
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+    assert komsa.calls["get-oprt-schd-info-v2"] == SHIPS
     komsa.broken.clear()
-    assert await source.collect(factory, "specs", "private", komsa_daily_limit=200) == SHIPS
-    assert komsa.calls["get-psnshpspec-v3"] == SHIPS + 1
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=200) == SHIPS
+    assert komsa.calls["get-oprt-schd-info-v2"] == SHIPS + 1
 
 
 async def test_many_bad_vessels_stop_the_run(client, clock, komsa):
     komsa.broken.update(range(SHIPS))
     with pytest.raises(KricServerError):
-        await source.collect(client.app.state.session_factory, "specs", "private", komsa_daily_limit=200)
-    assert komsa.calls["get-psnshpspec-v3"] == mobility_progress.ITEM_FAILURES + 1
+        await source.collect(client.app.state.session_factory, "ferry", "private", komsa_daily_limit=200)
+    assert komsa.calls["get-oprt-schd-info-v2"] == mobility_progress.ITEM_FAILURES + 1
 
 
-@pytest.mark.parametrize(("day", "succeeds"), [(15, True), (16, False)])
+@pytest.mark.parametrize(("day", "succeeds"), [(14, True), (15, False)])
 def test_unfinished_month_fails_on_its_last_scheduled_day(client, clock, komsa, monkeypatch, day, succeeds):
     from app.dagster import definitions as dag
 
@@ -355,10 +355,10 @@ def test_unfinished_month_fails_on_its_last_scheduled_day(client, clock, komsa, 
                                komsa_daily_call_limit=LIMIT)
     monkeypatch.setattr(dag, "_settings", lambda: settings)
     clock.value = datetime(2027, 1, day - 1, 17, 10, tzinfo=UTC)
-    result = dag.MOBILITY_JOBS["specs"].execute_in_process(raise_on_error=False)
+    result = dag.MOBILITY_JOBS["ferry"].execute_in_process(raise_on_error=False)
     assert result.success is succeeds
     if not succeeds:
-        failure = result.failure_data_for_node("collect_mobility_specs").user_failure_data
+        failure = result.failure_data_for_node("collect_mobility_ferry").user_failure_data
         assert failure.metadata["done"].value == LIMIT and "이달" in failure.description
 
 
@@ -371,14 +371,14 @@ def test_run_reports_vessels_it_could_not_read(client, clock, komsa, monkeypatch
     settings = SimpleNamespace(database_url=client.app.state.settings.database_url, data_go_kr_service_key="private",
                                komsa_daily_call_limit=limit)
     monkeypatch.setattr(dag, "_settings", lambda: settings)
-    result = dag.MOBILITY_JOBS["specs"].execute_in_process(raise_on_error=False)
+    result = dag.MOBILITY_JOBS["ferry"].execute_in_process(raise_on_error=False)
     assert result.success is (limit == LIMIT)
     if result.success:
         event = next(e for e in result.all_events if e.event_type_value == "STEP_OUTPUT")
         metadata = event.event_specific_data.metadata
         assert metadata["done"].value == LIMIT - 2
     else:
-        metadata = result.failure_data_for_node("collect_mobility_specs").user_failure_data.metadata
+        metadata = result.failure_data_for_node("collect_mobility_ferry").user_failure_data.metadata
         assert metadata["error_type"].value.endswith("KricServerError")
     assert metadata["failed_vessels"].value == 2
 

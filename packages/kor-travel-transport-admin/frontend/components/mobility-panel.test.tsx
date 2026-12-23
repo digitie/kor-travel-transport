@@ -62,6 +62,20 @@ test.each(["ferry", "forecast"] as const)("KOMSA %s 출항 시각은 유효한 �
     .toEqual(cases.map(([, time]) => time ? `${time} · ${fallback}` : fallback));
 });
 
+test("여객선 제원은 배마다 받은 시각을 보인다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    items: [
+      { vessel_name: "먼저 받은 배", passenger_capacity: "100", collected_at: "2027-01-03T20:30:00Z" },
+      { vessel_name: "나중에 받은 배", passenger_capacity: "200", collected_at: "2027-01-10T20:30:00Z" },
+    ], collected_at: "2027-01-10T20:30:00Z", has_more: false,
+  })));
+  await openPanel("specs");
+  const text = async (name: string) => (await screen.findByText(name)).closest("article")!.textContent;
+  expect(await text("먼저 받은 배")).toContain("수집 시각 " + journey.dateTime("2027-01-03T20:30:00Z"));
+  expect(await text("나중에 받은 배")).toContain("수집 시각 " + journey.dateTime("2027-01-10T20:30:00Z"));
+  expect(screen.getByRole("status").textContent).toContain("가장 최근 수집");
+});
+
 test("새 수집본의 중간 페이지는 표시하지 않고 검색 결과 처음부터 읽는다", async () => {
   const offsets: string[] = [];
   vi.stubGlobal("fetch", async (input: string) => {

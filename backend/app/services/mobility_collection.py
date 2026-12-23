@@ -28,10 +28,11 @@ from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory
 from app.mobility import Dataset, attach, publish
 from app.models import MobilityRecord
+from app.services import ferry_specs
 from app.services.mobility_progress import ITEM_FAILURES, CollectionRestart, Progress, pending, reserve_call
 
-#: 단계별로 저장해 이어받는 자료. 주차는 약 1시간, 여객선·제원은 하루 호출 한도 때문에 이틀 이상 걸린다.
-RESUMABLE = ("parking-live", "ferry", "specs")
+#: 단계별로 저장해 이어받는 자료. 주차는 약 1시간, 여객선은 하루 호출 한도 때문에 이틀 이상 걸린다.
+RESUMABLE = ("parking-live", "ferry")
 
 
 def text(value):
@@ -534,8 +535,8 @@ FERRY_OPERATIONS = {
 }
 
 
-async def _ferry_snapshot(client, day, dataset, check_owner, log, *, progress, reserve, daily_limit, report):
-    target = day.strftime("%Y%m%d")
+def _ferry_reader(dataset, check_owner, log, reserve, *, resumed=False):
+    """KOMSA 단계 하나를 끝까지 읽는 함수. 호출 수를 세고 일시 오류만 단계마다 정한 횟수까지 다시 부른다."""
     retries = dict.fromkeys(FERRY_OPERATIONS, 0)
 
     async def read(stage, method, *, ordinal=0, **params):
@@ -583,7 +584,7 @@ async def _ferry_snapshot(client, day, dataset, check_owner, log, *, progress, r
         if stage == "route":
             return await _ferry_routes(request, log)
         result = await pages(request, **params)
-        if not result and stage == "schedule" and progress.resumed:
+        if not result and stage == "schedule" and resumed:
             # 며칠째 이어받는 회차다. 공급자가 지난 날짜의 스케줄을 주지 않으면 이 선박의 스케줄만 비운다.
             log.warning("KOMSA %s stage=schedule reason=past_day_empty vessel_index=%d", dataset, ordinal)
             return []
@@ -592,23 +593,30 @@ async def _ferry_snapshot(client, day, dataset, check_owner, log, *, progress, r
             raise ValueError("여객선 조회 결과 누락")
         return result
 
-    async def statuses():
-        batch = await read("status", client.get_coastal_ferry_statuses, schedule_date=day)
-        if any(not text(row.get("vessel_name")) or not text(row.get("vessel_code")) or row.get("schedule_date") != target
-               for row in batch):
-            log.warning("KOMSA %s stage=status reason=identity", dataset)
-            raise ValueError("여객선 운항상태 식별 정보 불일치")
-        return batch
+    return read
 
-    rows = await progress.stage("status", statuses)
+
+async def _ferry_statuses(client, read, day, dataset, log):
+    batch = await read("status", client.get_coastal_ferry_statuses, schedule_date=day)
+    if any(not text(row.get("vessel_name")) or not text(row.get("vessel_code"))
+           or row.get("schedule_date") != day.strftime("%Y%m%d") for row in batch):
+        log.warning("KOMSA %s stage=status reason=identity", dataset)
+        raise ValueError("여객선 운항상태 식별 정보 불일치")
+    return batch
+
+
+def _vessels(rows) -> dict[str, set[str]]:
     vessels = {}
     for row in rows:
         vessels.setdefault(text(row["vessel_name"]), set()).add(text(row["vessel_code"]))
+    return vessels
 
-    if dataset == "specs":
-        return await progress.each("specs", sorted(vessels), lambda ordinal, name: read(
-            "specs", client.get_coastal_ferry_specs, ordinal=ordinal, vessel_name=name),
-            quota=KricRateLimitError, skip=(KricServerError, ValueError))
+
+async def _ferry_snapshot(client, day, check_owner, log, *, progress, reserve, daily_limit, report):
+    dataset, target = "ferry", day.strftime("%Y%m%d")
+    read = _ferry_reader(dataset, check_owner, log, reserve, resumed=progress.resumed)
+    rows = await progress.stage("status", lambda: _ferry_statuses(client, read, day, dataset, log))
+    vessels = _vessels(rows)
 
     routes = await progress.stage("route", lambda: read("route", _route_reader(client)))
     keys = ["licensed_route_code", "operating_route_code"]
@@ -662,17 +670,34 @@ async def maritime(
         return await forecasts(client, day if forecast_today else day + timedelta(days=1))
     if dataset not in ("specs", "ferry"):
         raise ValueError("지원하지 않는 해양 자료")
-    if dataset == "specs" and vessel:
+    if dataset == "specs":
         async def counted(**kwargs):
             await reserve(FERRY_OPERATIONS["specs"])
             return await client.get_coastal_ferry_specs(**kwargs)
 
         return await pages(counted, vessel_name=vessel)
     return await _ferry_snapshot(
-        client, day, dataset, check_owner, maritime_log or logging.getLogger(__name__),
+        client, day, check_owner, maritime_log or logging.getLogger(__name__),
         progress=progress or Progress(dataset, now_utc()), reserve=reserve, daily_limit=daily_limit,
         report={} if report is None else report,
     )
+
+
+async def _refresh_specs(factory, key, at, *, check_owner, log, daily_limit, per_day, report) -> int:
+    """오늘 차례인 배의 제원을 받아 배마다 저장하고, 받은 배의 수를 준다."""
+    from kric import DataGoKrMaritimeClient
+
+    log = log or logging.getLogger(__name__)
+    async with DataGoKrMaritimeClient(key) as client:
+        read = _ferry_reader("specs", check_owner, log, lambda operation: reserve_call(factory, operation, daily_limit))
+        statuses = await _ferry_statuses(client, read, at.astimezone(SEOUL_TZ).date(), "specs", log)
+        result = await ferry_specs.refresh(
+            factory, _vessels(statuses),
+            lambda ordinal, name: read("specs", client.get_coastal_ferry_specs, ordinal=ordinal, vessel_name=name),
+            at=at, per_day=per_day, check_owner=check_owner, log=log)
+    if report is not None:
+        report.update(result)
+    return result["received"]
 
 
 async def finished_this_month(factory, dataset) -> bool:
@@ -691,15 +716,19 @@ async def collected_this_month(factory, dataset) -> bool:
 async def collect(
     factory, dataset, key=None, vessel=None, incremental=False, *,
     forecast_today=False, check_owner=None, maritime_log=None, parking_log=None, komsa_daily_limit=100,
-    report=None,
+    specs_per_day=2, report=None,
 ):
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
     at = now_utc()
     if dataset not in ("shelters", "parking") and not key:
         raise ValueError("서비스 키 필요")
+    if dataset == "specs" and vessel is None:
+        return await _refresh_specs(
+            factory, key, at, check_owner=check_owner, log=maritime_log, daily_limit=komsa_daily_limit,
+            per_day=specs_per_day, report=report)
     progress = None
-    if dataset in RESUMABLE and vessel is None:
+    if dataset in RESUMABLE:
         progress = await Progress.open(factory, dataset, at, check_owner)
         # 세대 시각은 회차를 시작한 때다. 며칠에 걸쳐 받아도 가장 오래된 자료의 시각을 말한다.
         at = progress.started_at
@@ -771,7 +800,7 @@ async def main():
             "specs preview" if args.vessel is not None else args.dataset,
             await collect(
                 factory, args.dataset, settings.data_go_kr_service_key, args.vessel, args.incremental,
-                komsa_daily_limit=settings.komsa_daily_call_limit,
+                komsa_daily_limit=settings.komsa_daily_call_limit, specs_per_day=settings.komsa_specs_vessels_per_day,
             ),
         )
     except Exception as exc:
