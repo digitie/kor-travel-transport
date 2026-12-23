@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0 --port 3000",
     "build": "next build",
-    "start": "next start --hostname 0.0.0.0 --port 3000",
+    "start": "node ../scripts/start-standalone-web.mjs --hostname 0.0.0.0 --port 3000",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "e2e:install": "playwright install chromium",

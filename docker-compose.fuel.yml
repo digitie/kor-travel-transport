@@ -43,7 +43,13 @@ services:
       BACKEND_INTERNAL_URL: "http://127.0.0.1:${TRANSPORT_FUEL_API_PORT:-12307}"
       TRANSPORT_UI_PUBLIC_ORIGIN: "https://fuel.digitie.mywire.org"
       TRANSPORT_FUEL_WEB_PORT: "${TRANSPORT_FUEL_WEB_PORT:-12308}"
-    command: ["sh", "-c", "npm run start -- --hostname 0.0.0.0 --port ${TRANSPORT_FUEL_WEB_PORT:-12308}"]
+    # 실행 파일만 담은 이미지는 `server.js`로, 그 전 이미지는 전과 같은 명령으로 띄운다. 이미지와 Compose를 따로 바꾸고 되돌릴 수 있다.
+    command:
+      - sh
+      - -ec
+      - >-
+        if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${TRANSPORT_FUEL_WEB_PORT:-12308}; exec node server.js; fi;
+        exec npm run start -- --hostname 0.0.0.0 --port ${TRANSPORT_FUEL_WEB_PORT:-12308}
     depends_on:
       fuel-api-gateway:
         condition: service_healthy

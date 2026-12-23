@@ -19,6 +19,11 @@ const nextConfig: NextConfig = {
   // CLAUDE.md §1). Next.js 16이 자동 생성하는 frontend/AGENTS.md·CLAUDE.md는 끈다.
   agentRules: false,
   experimental: { agentUpgrade: false },
+  // 웹 이미지에는 실행에 필요한 파일만 담는다(common container-base-images §6.4).
+  output: "standalone",
+  // next/image를 쓰지 않는다. 최적화 주소와 CPU별 sharp를 함께 뺀다.
+  images: { unoptimized: true },
+  outputFileTracingExcludes: { "*": ["node_modules/sharp/**/*", "node_modules/@img/**/*"] },
   async rewrites() {
     return {
       // 30일 전체 이력(limit 없음)은 pages API가 backend 압축 본문(br·gzip)을 그대로 넘긴다. App Router route handler는

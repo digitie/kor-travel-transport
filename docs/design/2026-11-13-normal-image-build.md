@@ -165,7 +165,7 @@ Escape 및 실제 목록 opener focus 복귀를 검사한다. 제품 CSS나 공�
 - B2/B3: 승인된 격리 환경의 amd64/arm64 실제 정상 build, source/lock/C11 bytes,
   native worker·ABI·entrypoint 및 필요한 실제 실행 경로 검사. ignore-scripts 자체는 ABI PASS가 아니다.
 - B4: 공개·관리자 production runner를 분리하고 USER node와 이미지 내부 cache 소유권을 구현했다.
-  전체 node_modules/기존 start 계약을 보존한다. 실제 새 이미지의 uid/config/cache·정상 start·
+  2026-12-22부터 전체 node_modules 대신 Next standalone이 고른 실행 파일만 담고 `node server.js`로 뜬다(ADR-017 개정). 실제 새 이미지의 uid/config/cache·정상 start·
   로그인fixture·worker·routes·SSR/readiness는 미실행이며 적용 전 필수다.
   backend/CS/gateway UID는 역할별 예외로 유지한다.
   [ADR-017](../adr/017-web-production-runner-non-root.md)과 아래
@@ -188,9 +188,9 @@ docker run --rm --network none --entrypoint node <공개immutable-imageID> /app/
 docker run --rm --network none --entrypoint node <관리자immutable-imageID> /app/verify-web-runtime.cjs transport-admin-web <전체mergedSHA>
 ```
 
-검사는 image 자체의 /app과 /home/node cache에서만 실행한다. host bind·임의 --user·키 값은 주지 않는다.
-기본 node의 파일 읽기/캐시 쓰기·Next config/native loader·worker 파일 동일성 범위이며
-서버 시작·HTTP/로그인·worker 실행/browser의 별도 실제 수용을 대체하지 않는다.
+host bind, 임의 --user, 키 값은 주지 않는다. 실행 사용자, 주소와 포트, 배포 revision, 컴파일된 route, 공개 웹의 전체 이력 API,
+관리 웹의 지도 worker와 비밀번호 모듈, 정적 파일을 본다. 개발 도구가 섞였는지와 다른 CPU의 파일이 있는지는 공용
+`@kor-travel/ui/check-web-image.cjs`가 본다. 이 검사는 ui 1.9.0부터 있으므로 그 버전으로 올리기 전에는 돌지 않는다. 서버 시작, HTTP, 로그인, 브라우저 확인을 대신하지 않는다.
 probe 단위 fixture는 make frontend-check/CI에서 실제 temp 파일과 negative permission control로 검사한다.
 
 
@@ -216,24 +216,17 @@ build-only 산출물이 될 수 있다. 운영 factory는 별도로 actual merge
 ## 웹 production runner 경로별 권한과 수용 조건(ADR-017 세부)
 
 결정은 [ADR-017](../adr/017-web-production-runner-non-root.md)에 있다. 아래는 2026-11-28 ADR에서 옮긴 이미지 세부다.
-두 웹 이미지는 기존 Node22.23.1 Alpine digest/npm12.0.1과 npm start, 공개 shared Compose의 직접 next start 명령을
-유지한다. 호스트 chmod·root ENV·volume·공유 DB·다른 역할은 바꾸지 않는다.
+두 웹 이미지는 Next standalone이 고른 실행 파일만 담고 `node server.js`로 뜬다. Compose의 시작 명령은 이미지에 `server.js`가 있는지 보고 새 이미지와 옛 이미지를 모두 띄운다. 호스트 chmod·root ENV·volume·공유 DB·다른 역할은 바꾸지 않는다.
 
 | 경로 | 내용과 권한 |
 |---|---|
-| /app/package.json·lock·.npmrc | 기존 start/설치 메타데이터. root 소유, node 읽기 |
-| /app/node_modules | 기존 lock의 전체 설치 산출물. root 소유, node 읽기/필요 파일 실행 |
-| /app/.next | 빌드 산출물. node 소유; 서버의 cache/재검증 쓰기 계약 보존 |
+| /app/server.js, package.json, node_modules | Next standalone이 고른 실행 파일. node 소유 |
+| /app/.next | 빌드 산출물. node 소유, 서버가 캐시를 쓴다 |
 | /app/public | node 읽기. 공개는 tracked public이 없어 builder가 빈 디렉터리를 명시 생성; 관리자는 기존 worker·정적 자산 복사 |
-| /app/next.config.ts·tsconfig.json | node 읽기. 실제 Next loader로 검증 |
-| /app/proxy.ts | 관리자 기존 파일을 그대로 복사. 실제 인증/proxy 동작은 HTTP/browser QA로 별도 확인 |
-| /home/node/.npm·.cache | 이미지 안에서만 생성·node 소유. HOME/npm/XDG cache 위치를 명시 |
 
-**standalone을 쓰지 않는 근거(세부)**: 현재 Next config는 TypeScript이며 설치된 Next loader는 tsconfig와 SWC/native
-binding을 읽는 경로가 있다. Compose는 공개의 직접 next binary와 관리자의 npm start를 사용한다. 관리자 parking-ui는
-install-links=true로 설치된 package를 transpile하며 기존 worker는 prebuild가 생성한 두 public 파일을 함께 요구한다.
-이를 별도 tracing 검증 없이 server.js/의존성 prune으로 바꾸지 않는다. 원본 UI·config 내용·인증 정책·공통 C11 bytes·
-공유 frontend root context는 유지한다.
+설정(`next.config.ts`)과 인증 확인(`proxy.ts`)은 빌드할 때 산출물에 들어간다. 관리 웹의 parking-ui는 번들에 들어가고,
+지도 worker는 prebuild가 public에 만든 두 파일을 쓴다. 코드가 문자열 경로로 읽는 비밀번호 모듈은
+`outputFileTracingIncludes`로 담는다.
 
 **역할별 예외의 현재 계약**: backend/CS는 같은 Python 이미지를 쓰며 entrypoint·이미지 내 bootstrap과 collector-state/
 backup·root 소유 bind config 읽기 계약이 따로 있다. migrate는 이 이미지의 one-shot 역할이다. 비활성 LEGACY Dagster
@@ -242,10 +235,8 @@ nginx gateway Dockerfile은 시작 때 /etc/nginx/.htpasswd를 작성하고 mast
 coverage로 세지 않는다. 정상 build-only wrapper는 migration/downgrade/운영 lifecycle을 실행하지 않는다.
 
 **검증과 적용 조건**: 소스 검사는 final runner 선택과 실제 image Config.User=node를 요구한다. 이미지에 포함한
-verify-web-runtime.cjs는 해당 이미지의 기본 USER로 실행해야 하며 관측 uid/gid·Node/npm·baked release·config/manifest/
-entry 파일·parking package·worker 원본 hash·cache의 실제 쓰기/삭제를 검사하고 실제 Next production loader도 실행한다
-(명령은 위 "새 웹 이미지의 production probe"). 원문 config/ENV/key나 compiled JS는 출력하지 않는다. probe의 PASS는
-파일/config/cache 범위다. 별도 새 amd64/arm64 이미지에서 정상 start·기존 Compose command·HTTP health·공개 proxy·관리자
+verify-web-runtime.cjs는 해당 이미지의 기본 USER로 실행한다(항목은 위 "새 웹 이미지의 production probe"). 원문 config, ENV,
+key, compiled JS는 출력하지 않는다. 별도 새 amd64/arm64 이미지에서 정상 start·기존 Compose command·HTTP health·공개 proxy·관리자
 로그인fixture/보호 경로·logout·SSR·worker 실행/browser를 검증해야 한다. 권한을 가짜로 넘기거나 --user root로 실행한
 결과는 non-root 수용으로 쓰지 않는다. 기존 native QA/2db의100PASS는 새 Docker 이미지 수용으로 소급하지 않는다.
 Common 실제 guard ref·원2리뷰·exact CI·머지 source의 새 이미지·공식 SDK 수용 전에는 적용하지 않는다.
