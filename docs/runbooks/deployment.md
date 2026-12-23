@@ -638,9 +638,51 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
    빈 `branched`다.
 
 **되돌리기**: core를 바꾸기 전이면 새 이미지로 `alembic downgrade 0073_rail_routes`를 돌리고 일정을 되살린다. 옛 컨테이너는 그대로 돈다. 바꾼 뒤에는 문제 코드만 되돌린
-새 release를 배포한다. **core 교체가 중간에 실패하면** Manager는 스스로 되돌리지 않고 current를 바꾸지 않은 채 끝난다. 새 이미지로 `alembic downgrade 0073_rail_routes` →
-`ktdctl service-release recreate transport --group core --confirm`(아직 옛 이미지를 가리킨다) → 일정 복구 순서로 돌아간다. 이 순서는 실행해 본 적이 없다. 웹만 문제면 그 웹의 이미지를 옛것으로 되돌린다. 새 Compose는 옛 이미지도 띄우므로 Compose는 두어도 된다.
+새 release를 배포한다. core 교체가 중간에 실패하면 [아래 순서](#core-교체가-중간에-실패했을-때)를 따른다. 웹만 문제면 그 웹의 이미지를 옛것으로 되돌린다. 새 Compose는 옛 이미지도 띄우므로 Compose는 두어도 된다.
 옛 backend로 돌아가면 새 규칙(`line_and_name`)으로 이은 역 때문에 관리 화면의 역 연결 조회가 다음 역 코드 동기화까지 500이 될 수 있다.
+
+### core 교체가 중간에 실패했을 때
+
+Manager는 스스로 되돌리지 않고 current(옛 이미지)도 바꾸지 않는다. 이때 `service-release recreate`와 `apply-core-candidate`는 쓸 수 없다. 둘 다 지금 도는 이미지가 current와
+같고 healthy일 때만 시작한다. current의 이미지를 고정한 `compose-args` 인자로 직접 만든다. 이 명령은 Manager 배포 잠금을 잡지 않으므로 다른 배포가 없을 때만 한다.
+
+**교체 전(4단계 앞)에 지금 값을 보관한다.** `compose-args`로 만든 컨테이너의 환경은 env 파일에서만 온다. `configure-transport`와 `apply-core-candidate`가 실행 중인 컨테이너에서
+물려준 값은 들어가지 않는다. 2026-12-23 운영에서 재 보니 backend의 `TRANSPORT_VALKEY_URL`, `TRANSPORT_VALKEY_PASSWORD`, `RELEASE_SHA`가 달랐고, 그대로 띄우면 캐시를 쓰지 못한다.
+`PROMETHEUS_METRICS_ENABLED`와 `TRANSPORT_STATE_WARM_ENABLED`는 컨테이너에 없지만 Compose의 값이 코드 기본값과 같아 동작은 같다. code-server와 공개 웹은 같았고 암호화
+키(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`)도 같았다.
+아래 명령은 다른 값을 root만 읽는 파일에 담고 변수 **이름만** 보여 준다. 암호화 키가 목록에 나오면 env 파일의 키가 다르다는 뜻이므로 교체 전에 원인을 먼저 찾는다.
+
+```bash
+cat > /tmp/core-env.py <<'PY'
+import json, subprocess, sys
+services = {}
+for name, service in json.load(sys.stdin)["services"].items():
+    if name in ("backend", "dagster-code-server", "frontend"):
+        row = json.loads(subprocess.check_output(["docker", "inspect", f"kor-travel-transport-{name}-1"]))[0]
+        now = dict(item.split("=", 1) for item in row["Config"]["Env"])
+        new = {key: str(value or "").replace("$$", "$") for key, value in (service.get("environment") or {}).items()}
+        differ = sorted(key for key in new if new[key] != now.get(key, ""))
+        print(name, "이미지 같음" if service["image"] == row["Image"] else "이미지 다름", differ, file=sys.stderr)
+        # 지금 컨테이너에 없는 변수는 null로 적어 빼 둔다. 빈 값을 넣으면 참·거짓 설정을 읽지 못한다.
+        services[name] = {"environment": {key: now[key].replace("$", "$$") if key in now else None for key in differ}}
+print(json.dumps({"services": services}))
+PY
+K=/root/transport-core-env.json
+mapfile -t C < <(sudo ktdctl service-release compose-args transport --group core | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["argv"]))')
+sudo "${C[@]}" config --format json | python3 /tmp/core-env.py | sudo sh -c "umask 077; cat > $K"
+sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/null   # 세 줄 모두 "이미지 같음 []"
+```
+
+두 번째 명령에서 세 서비스의 이미지가 같고 목록이 비어야 돌아갈 준비가 된 것이다. 배포가 끝나면 `$K`를 지운다. 새 Compose 파일로 바꾸기 **전에** 만든 `config` 결과를 따로 보관했다면
+그것으로 띄워도 된다.
+
+1. 새 컨테이너를 멈춘다: `sudo docker stop kor-travel-transport-backend-1 kor-travel-transport-dagster-code-server-1 kor-travel-transport-frontend-1`.
+2. **새** backend 이미지로 `alembic downgrade 0073_rail_routes`를 돌리고 `alembic_version`이 `0073_rail_routes`인지 본다. 옛 이미지는 0074와 0075를 몰라 내리지 못한다.
+3. `sudo "${C[@]}" -f "$K" up -d --no-deps --no-build --pull never --wait --wait-timeout 240 backend dagster-code-server frontend`.
+4. `sudo ktdctl service-release verify transport --json`이 healthy인지 보고 일정을 되살린다.
+
+**해 본 것(2026-12-23)**: 개발 PC에서 0073 → 0075 → 0073을 오간 DB에 옛 코드(`79e85f93`)가 다시 기동 검사를 통과했다. 0075에서는 옛 코드가 기동을 거부하고 옛 코드로는 내리지도 못했다.
+운영에서는 읽기만으로 위의 비교와 `up --dry-run`까지 통과했다. **해 보지 않은 것**: core 교체가 실제로 실패한 상태에서 컨테이너를 다시 만드는 것.
 
 ## 0075 배포 — 역사 편의시설 파일
 
@@ -651,11 +693,17 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 - 일정을 켜기 전에 이 작업을 손으로 한 번 실행해 성공시킨다(파일 16개, 요청 32회, 몇 분). 그 전까지 역 상세의 `amenities[].status`는 `not_collected`다.
 - 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지, `removed_facilities` 합이 약 22인지 본다.
 - 손으로 받았어도 1월 2~8일의 실행은 날마다 수정일을 다시 본다(16개 화면). 바뀐 파일만 받는다.
-- **일정을 켜기 전에** 휴대전화 꼴이 남지 않았는지 센다. 0이어야 한다. RustFS의 사본 16개도 같은 꼴을 센다.
+- **일정을 켜기 전에** 휴대전화 꼴이 남지 않았는지 센다. 0이어야 한다. RustFS의 사본 16개도 `rail_amenity_copy`의 같은 규칙으로 센다. 아래 식은 그 규칙
+  (`_MOBILE`, `_LOST_ZERO_MOBILE`)과 같다(숫자를 감싸는 네모처럼 겹쳐 찍는 글자는 보지 못한다). 규칙을 고치면 함께 고친다.
 
   ```sql
-  SELECT count(*) FROM rail_amenity_stations s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
-   WHERE v.value ~ '(^|\D)(82\D{0,3})?0?1[016789]\D{0,3}\d{3,4}\D{0,3}\d{4}(\D|$)';
+  SELECT count(*) FROM (
+    SELECT concat_ws(' / ', operator_name, line_name, station_name) AS value FROM rail_amenity_stations
+    UNION ALL
+    SELECT v.value FROM rail_amenity_stations s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
+  ) t, LATERAL (VALUES (normalize(value, NFKC)), (normalize(regexp_replace(value, '[①-⑳⁰¹²³⁴-⁹₀-₉]', ' ', 'g'), NFKC))) r(text)
+   WHERE text ~ '(?<!\d)(?:0*82(?:[\W_]*|\D{0,3})0?(?:[\W_]*|\D{0,3})1|0\)?\s*1|0\s+1\s+)[016789](?:(?:[\W_]*|\D{0,3})\d{3,4}(?:[\W_]*|\D{0,3})\d{4}|(?:[\W_]*\d){7})'
+      OR text ~ '(?<!\d)(?:10(?:[^\w,]|_)*\d{4}(?:[^\w,]|_)*\d{4}|1[016789]-?\d{3,4}-?\d{4})(?!\d)';
   ```
 - **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
   이미지로 그 이미지가 받는 migration까지 내린다. 2026-12-23 운영 이미지(`79e85f93`)는 0073까지만 받으므로 `alembic downgrade 0073_rail_routes`다
