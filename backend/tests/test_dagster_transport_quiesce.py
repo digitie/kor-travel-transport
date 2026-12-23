@@ -257,10 +257,38 @@ def test_restore_reports_removed_and_new_instigators(tmp_path, capsys):
     _run(fake, "pause", "--snapshot", str(snap))
     del fake.items[(LOC, "transport", "sensor", "recovery")]
     fake.items[(LOC, "transport", "schedule", "brand_new")] = {"stored": None, "default": "RUNNING"}
-    assert "집합이 snapshot과 다르다" in _run(fake, "restore", "--snapshot", str(snap))
+    assert "집합이 snapshot과 다르고" in _run(fake, "restore", "--snapshot", str(snap))
     out = capsys.readouterr().out
     assert "sensor recovery" in out and "schedule brand_new" in out
     assert fake.items[(LOC, "transport", "schedule", "brand_new")]["stored"] is None
+
+
+@pytest.mark.parametrize(("removed", "added", "argv", "expected"), [
+    (["old"], [], ["--expect-removed", "old"], 0),
+    ([], ["new"], ["--expect-added", "new"], 0),
+    (["old"], ["new"], ["--expect-removed", "old", "--expect-added", "new"], 0),
+    (["old"], [], [], "예상한 이름과도 다르다"),
+    (["old", "manual_only"], [], ["--expect-removed", "old"], "예상한 이름과도 다르다"),
+    (["old"], ["new"], ["--expect-removed", "old"], "예상한 이름과도 다르다"),
+    ([], [], ["--expect-removed", "old"], "예상한 이름과도 다르다"),
+    (["old"], [], ["--expect-added", "old"], "예상한 이름과도 다르다"),
+    (["airport"], [], ["--expect-removed", "airport"], "사라진 schedule airport의 원래 상태가 RUNNING"),
+    ([], ["loud"], ["--expect-added", "loud"], "새로 생긴 schedule loud의 상태가 RUNNING"),
+])
+def test_restore_accepts_only_the_named_changes(tmp_path, removed, added, argv, expected):
+    fake = FakeDagster({**_items(), (LOC, "transport", "schedule", "old"): {"stored": "STOPPED", "default": "RUNNING"}})
+    snap = tmp_path / "snap.json"
+    _run(fake, "snapshot", "--out", str(snap), "--expect-stopped", "manual_only", "--expect-stopped", "old")
+    _run(fake, "pause", "--snapshot", str(snap))
+    for name in removed:
+        del fake.items[LOC, "transport", "schedule", name]
+    for name in added:
+        fake.items[LOC, "transport", "schedule", name] = {"stored": None, "default": "RUNNING" if name == "loud" else "STOPPED"}
+    result = _run(fake, "restore", "--snapshot", str(snap), *argv)
+    assert result == expected if expected == 0 else expected in result
+    # 결과와 관계없이 남은 것은 되돌린다.
+    assert fake.items[LOC, "transport", "sensor", "recovery"]["stored"] == "RUNNING"
+    assert fake.items[LOC, "transport", "schedule", "fuel"]["stored"] is None
 
 
 def test_only_loopback_graphql_is_accepted():

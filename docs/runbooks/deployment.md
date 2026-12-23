@@ -273,7 +273,9 @@ clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을
 시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
 예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`, `rail_amenity_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
 생긴 교체만 통과한다. 교체와 사후 검사는 한 명령 안에서 이어져 그 사이에 손으로 멈출 수 없으므로 **코드 기본값이 `STOPPED`여야 한다**.
-이때 `restore`는 기존 것을 모두 되돌린 뒤 "집합이 다르다"며 종료 코드 2로 끝난다. 추가된 이름만 다르면 정상이고, 새 schedule은 그 뒤에 따로 시작한다.
+이때 `restore`에는 `--expect-added NAME`(여러 번)으로 새 이름을 모두 준다. 없어지는 일정은 `--expect-removed NAME`으로 준다. 실제로 달라진 이름이 준 것과
+정확히 같으면 0으로 끝난다. 하나라도 다르거나, 켜져 있던 일정이 사라졌거나, 새 schedule이 켜진 채 생겼으면 2다. 배포 스크립트에서 2를 성공으로 넘기지 않는다.
+새 schedule은 그 뒤에 따로 시작한다.
 
 **2단계 drain(2026-12-03부터 기본).** 전에는 `pause`(전부 정지) 뒤 긴 run을 기다려, 2시간짜리 run 하나가 남으면
 5분 주기 공항·고속도로 수집이 30~90분 끊겼다(2026-12-03 실측: 5분 주기 schedule 공백 11/11이 배포 교체와 겹침). 이제
@@ -337,8 +339,8 @@ $Q restore --snapshot "$S"
 - `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —
   원인을 본 뒤 다시 `drain`하거나 배포를 접고 `restore`한다. QUEUED run도 기다린다(공용 daemon이 꺼내 실행하고 끝낸다).
 - `restore`는 원래 코드 기본값을 따르던 instigator는 reset으로 기본값 추종에 돌리고, 명시 RUNNING은 start, 명시 STOPPED는 그대로
-  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고
-  2로 끝난다. 다시 실행해도 안전하다.
+  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고,
+  다른 이름이 `--expect-removed`·`--expect-added`로 준 것과 정확히 같을 때만 0으로 끝난다. 다시 실행해도 안전하다.
 - **실패 처리**: `--confirm`까지 간 apply는 성공이든 rollback이든 끝난 뒤 반드시 `restore`한다. Manager가
   `rollbackDeferredForQuiet=true`로 rollback을 미뤘으면 run·worker가 스스로 끝나 rollback이 마무리될 때까지 pause를 유지하고,
   그 뒤 `restore`한다. 배포를 시작하지 않고 접을 때도 `restore`한다.
@@ -634,7 +636,7 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 4. 새 backend 이미지로 `alembic upgrade head`를 한 번 돌린다(0073 → 0075). 이미지 여섯과 5의 명령이 준비된 뒤에 시작하고 곧바로 5를 잇는다. 그 사이에 옛 backend가
    재시작되면 뜨지 못한다. 1분을 넘기면 멈추고 0073으로 내린다.
 5. core(backend, code-server, 공개 웹)를 바꾼 뒤 관리, 유가, 충전소 웹 이미지를 바꾼다.
-6. 일정을 되살린다. 새 일정 하나 때문에 종료 코드가 2다. 추가된 이름이 `rail_amenity_collection_job_schedule` 하나인지 본다.
+6. `restore --expect-added rail_amenity_collection_job_schedule`로 일정을 되살린다. 종료 코드가 0인지 본다.
 7. `rail_amenity_collection_job`을 손으로 한 번 성공시키고 [휴대전화 꼴이 0건인지](#0075-배포--역사-편의시설-파일) 본 뒤 그 일정을 켜고 `RUNNING`인지 확인한다. 성공 기록 없이
    켜면 첫 실패에서 바로 경보가 난다.
 8. 시도가 16곳이 아닌 유가 통계 날을 한 번 조회한다([절차](#일부-시도만-모은-날의-유가-통계-복구)).
@@ -764,8 +766,7 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
    Manager의 교체 뒤 검사가 새 schedule이 `STOPPED`인지까지 본다.
 4. 12301 gateway를 재생성한다. 새 경로(`/v1/service/exports/rail-stations/{키}/detail`)는 재생성 전에도 `/v1/service/exports/` 규칙으로 열려 있다. 재생성으로
    바뀌는 것은 동시 요청 상한이다. 일괄 export와 나눠 쓰는 6에서 상세 시트 몫 8로 옮겨 간다.
-5. 검사가 끝난 뒤 `restore`로 원래 schedule을 되살린다. 새 schedule 때문에 종료 코드가 2다. 출력에서 "snapshot에 없던 새 instigator"가
-   `kric_route_collection_job_schedule` 하나뿐이고 "restore 뒤 다름"·실패·없는 instigator가 없는지 확인한다.
+5. 검사가 끝난 뒤 `restore --expect-added kric_route_collection_job_schedule`로 원래 schedule을 되살린다. 종료 코드가 0인지 확인한다.
 6. 새 schedule만 시작한다: 공용 Dagster UI의 `kor-travel-transport` → Schedules에서 `kric_route_collection_job_schedule`을 **Start**한다(전체 시작은 쓰지
    않는다. Reset은 기본값인 정지로 돌아간다). **이 단계를 빠뜨리면 노선 수집이 돌지 않는다.** 다음 배포부터는 snapshot에 `RUNNING`으로 들어가 다른
    schedule처럼 멈추고 되살아난다.

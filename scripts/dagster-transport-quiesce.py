@@ -19,7 +19,9 @@ code-server worker 0). 멈추고 되돌리는 일은 배포 담당이 이 스크
     pause    --snapshot S   2단계: 이 location의 RUNNING schedule·sensor를 모두 멈추고 결과를 다시 확인한다.
     drain    --snapshot S   2단계 대기: active run·worker가 0이 될 때까지 기다린다(상한 넘으면 pause 유지, 종료 3).
     check    --snapshot S   Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과).
-    restore  --snapshot S   저장한 상태로 되돌린다. 코드 기본값을 따르던 것은 reset으로 기본값 추종에 돌려놓는다.
+    restore  --snapshot S [--expect-removed NAME] [--expect-added NAME]
+                       저장한 상태로 되돌린다. 코드 기본값을 따르던 것은 reset으로 기본값 추종에 돌려놓는다.
+                       교체로 사라지거나 생긴 이름이 준 것과 정확히 같으면 0, 하나라도 다르면 2다.
     status             읽기 전용 요약.
 
 `--location`(기본 kor-travel-transport)·`--code-server`로 같은 공용 plane의 다른 location에도 쓴다. 기본 location이 아니면
@@ -612,11 +614,18 @@ def cmd_restore(dagster: Dagster, args) -> int:
     if added:
         print("snapshot에 없던 새 instigator(코드 기본값 그대로): " + ", ".join(f"{k} {n}" for k, n in added))
     problems = failures + [f"restore 뒤 다름: {w}" for w in wrong]
-    if missing or added:
-        problems.append("instigator 집합이 snapshot과 다르다 — Manager 사후 검사도 거절하는 경우다. 남은 것은 되돌렸고 차이는 손으로 정산한다")
+    removed = [s for s in snapshot["transport"] if (s["kind"], s["name"]) not in after]
+    if (sorted(s["name"] for s in removed) != sorted(set(args.expect_removed))
+            or sorted(name for _, name in added) != sorted(set(args.expect_added))):
+        problems.append("instigator 집합이 snapshot과 다르고 예상한 이름과도 다르다"
+                        f"(사라질 것으로 준 이름 {sorted(set(args.expect_removed))}, 생길 것으로 준 이름 {sorted(set(args.expect_added))})"
+                        " — 남은 것은 되돌렸고 차이는 손으로 정산한다")
+    problems += [f"사라진 {s['kind']} {s['name']}의 원래 상태가 {s['status']} — 멈춘 일정만 없앨 수 있다" for s in removed if s["status"] != "STOPPED"]
+    problems += [f"새로 생긴 schedule {name}의 상태가 {after[kind, name]['status']} — 멈춘 뒤 확인한다"
+                 for kind, name in added if kind == "schedule" and after[kind, name]["status"] != "STOPPED"]
     if problems:
         raise QuiesceError("; ".join(problems))
-    print(f"restore: {changed}개를 되돌렸다. Transport instigator가 snapshot과 같다.")
+    print(f"restore: {changed}개를 되돌렸다. " + ("예상한 이름만 달라졌다." if removed or added else "Transport instigator가 snapshot과 같다."))
     return 0
 
 
@@ -641,8 +650,14 @@ def parse(argv: list[str]):
     snap.add_argument("--out", type=Path, required=True)
     snap.add_argument("--expect-stopped", action="append", default=[], metavar="NAME",
                       help="원래 STOPPED인 이 location의 schedule·sensor 이름(정확히 이 집합이어야 한다, 여러 번)")
-    for name in ("pause", "check", "restore"):
+    for name in ("pause", "check"):
         sub.add_parser(name).add_argument("--snapshot", type=Path, required=True)
+    restore = sub.add_parser("restore")
+    restore.add_argument("--snapshot", type=Path, required=True)
+    restore.add_argument("--expect-removed", action="append", default=[], metavar="NAME",
+                         help="새 release가 지운 schedule·sensor 이름(정확히 이 집합이어야 한다, 여러 번)")
+    restore.add_argument("--expect-added", action="append", default=[], metavar="NAME",
+                         help="새 release에 생긴 schedule·sensor 이름(정확히 이 집합이어야 한다, 여러 번)")
     drain = sub.add_parser("drain")
     drain.add_argument("--snapshot", type=Path, required=True)
     drain.add_argument("--timeout", type=int, default=1800)
