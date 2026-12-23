@@ -240,7 +240,7 @@ def test_missing_routes_say_why(client):
 
 def test_old_route_is_stale_and_failed_refresh_keeps_it(client):
     async def age(session):
-        await session.execute(update(KricRouteSnapshot).values(collected_at=NOW - timedelta(days=14, seconds=1),
+        await session.execute(update(KricRouteSnapshot).values(collected_at=NOW - timedelta(days=100, seconds=1),
                                                                outcome="error"))
     _run(client, age)
     body = _get(client, _key("2", "시청")).json()

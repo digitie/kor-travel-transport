@@ -35,9 +35,9 @@ SOURCE = "kric_subway_route"
 ENDPOINT = "trainUseInfo/subwayRouteInfo"
 #: 노선 순서를 새로 받는 기간(소유자 결정 2026-12-23: 3개월에 한 번). 분기 첫 달의 이 날짜에 날마다 돌고, 받은 노선은 그 분기에 다시
 #: 부르지 않는다. 편의시설 파일(1월·7월 2~8일)과 겹치지 않는다.
-WINDOW_MONTHS, WINDOW_DAYS = (1, 4, 7, 10), range(9, 16)
-#: 한 분기를 통째로 받지 못하면 오래된 자료다. 정상일 때 가장 긴 간격은 98일이다(분기 첫날에 받고 다음 분기 마지막 날에 받는 경우).
-STALE_AFTER = timedelta(days=110)
+WINDOW_MONTHS, WINDOW_DAYS = (1, 4, 7, 10), range(12, 17)
+#: 한 분기를 통째로 받지 못하면 오래된 자료다. 정상일 때 가장 긴 간격은 96일이다(기간 첫날에 받고 다음 분기 기간의 마지막 날에 받는 경우).
+STALE_AFTER = timedelta(days=100)
 #: 실패한 노선을 다시 부르기까지의 최소 간격. 실행 시각이 흔들려도 다음 날 부르도록 24시간보다 짧다.
 RETRY_AFTER = timedelta(hours=20)
 SOURCE_WIDE_ERRORS = (KricAuthError, KricRateLimitError)

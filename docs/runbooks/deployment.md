@@ -722,7 +722,7 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
     UNION ALL
     SELECT v.value FROM part s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
   ) t, LATERAL (VALUES (normalize(value, NFKC)), (normalize(regexp_replace(value, '[①-⑳⁰¹²³⁴-⁹₀-₉]', ' ', 'g'), NFKC))) r(text)
-   WHERE text ~ '(?<!\d)(?:0*82(?:[\W_]*|\D{0,3})0?(?:[\W_]*|\D{0,3})1|0\)?\s*1|0\s+1\s+)[016789](?:(?:[\W_]*|\D{0,3})\d{3,4}(?:[\W_]*|\D{0,3})\d{4}|(?:[\W_]*\d){7})'
+   WHERE text ~ '(?<!\d)(?:0*82(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*)(?:0(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*))?1|0\)?\s*1|0\s+1\s+)[016789](?:(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*)\d{3,4}(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*)\d{4}|(?:[\W_]*\d){7})'
       OR text ~ '(?<!\d)(?:10(?:[^\w,]|_)*\d{4}(?:[^\w,]|_)*\d{4}|1[016789]-?\d{3,4}-?\d{4})(?!\d)'
   );
   SQL
@@ -734,6 +734,16 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
 - **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
   이미지로 그 이미지가 받는 migration까지 내린다. 2026-12-23 운영 이미지(`79e85f93`)는 0073까지만 받으므로 `alembic downgrade 0073_rail_routes`다
   (편의시설과 0074의 표가 지워지고, 다시 올리면 자료를 다시 받는다).
+
+## 시간표 7일·노선 3개월 주기 배포(PR #476)
+
+DB 구조와 환경 변수는 바뀌지 않고 새 일정도 없다. 노선 일정은 이름이 같고 실행 시각만 바뀐다. 평소 절차로 배포한 뒤 다음을 본다.
+
+- **배포한 날부터 8일 동안 하루 한 번**: 가장 오래된 시간표가 8일을 넘지 않는지, 하루 호출이 약 600회(최대 약 850회)로 줄었는지. 앞의 값은 관리 화면의 수집 상태에 있다.
+- `kric_route_collection_job_schedule`이 `RUNNING`이고 다음 실행이 2027-01-12 21:50인지(1월 기간이 지난 뒤 배포하면 2027-04-12).
+- 그 기간이 끝난 17일에 노선 37개가 모두 12일 이후에 받은 것인지. 아니면 관리 화면에서 직접 실행한다.
+
+**되돌리기**: 옛 이미지로 돌아가면 24시간이 지난 시간표를 모두 다시 받는다. 시간당 500회 상한이 있어 다섯 시간쯤 걸리고, 그동안 다음 열차가 비는 역이 있다.
 
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
 
@@ -754,8 +764,8 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
 6. 새 schedule만 시작한다: 공용 Dagster UI의 `kor-travel-transport` → Schedules에서 `kric_route_collection_job_schedule`을 **Start**한다(전체 시작은 쓰지
    않는다. Reset은 기본값인 정지로 돌아간다). **이 단계를 빠뜨리면 노선 수집이 돌지 않는다.** 다음 배포부터는 snapshot에 `RUNNING`으로 들어가 다른
    schedule처럼 멈추고 되살아난다.
-7. 첫 노선 수집(`kric_route_collection_job`)은 다음 21:50이나 05:50에 돌고 37개 노선에 약 4분 걸린다. 그 전까지 역 상세의
-   `routes.status`는 `not_collected`다. 기다리지 않으려면 시간표 수집이 끝난 뒤 이 작업을 한 번 실행한다.
+7. 시간표 수집이 끝난 뒤 노선 수집(`kric_route_collection_job`)을 한 번 실행한다. 37개 노선에 약 4분 걸린다. 일정은 1·4·7·10월 12~16일에만 부르므로 기다리면
+   그때까지 역 상세의 `routes.status`가 `not_collected`다.
 
 **배포 뒤 확인**
 
@@ -764,7 +774,7 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
   조회의 응답 시간이 평소보다 얼마나 느려지는지 [요청 소요 시간 로그](request-timing-logs.md)로 본다. 개발 PC의 합성 자료에서는 휴게소 색인을 만들 때 최대 약 150ms, 나머지는 12ms 이하였다(시작 뒤 첫 공항 색인만 약 180ms).
 - **시작 직후 최대 메모리**: 색인 준비가 시작 warmup(풀 채우기·철도와 여객선 지문·주차 이력 캐시)과 겹친다. 시작 뒤 5분 동안 backend 컨테이너의
   메모리 최댓값과 제한까지의 여유를 기록한다. 문제가 되면 색인 준비만 끈다(아래 "되돌리기"의 2).
-- `kric_route_collection_job_schedule`이 `RUNNING`인지. 수동 실행이 성공하면 이 일정이 멈춰 있어도 14일 동안(`source_status=stale`이 될 때까지) 드러나지 않는다.
+- `kric_route_collection_job_schedule`이 `RUNNING`인지. 수동 실행이 성공하면 이 일정이 멈춰 있어도 100일 동안(`source_status=stale`이 될 때까지) 드러나지 않는다.
 - 첫 노선 수집 뒤 `kric_route_snapshots`에 37행이 `stored`인지, 실행 로그의 `kric_routes`에서 `verified_neighbor_count`가 약 977인지. 크게 작으면 시간표가 빠진 역이 늘었는지 본다.
 
 **되돌리기** — 이전 release로 돌아가지 않고 **앞으로 고치는 배포**를 한다. 일정 이름(`kric_route_collection_job_schedule`)과 migration

@@ -38,7 +38,8 @@ def _holiday_reference(
 def can_show_next(basis: str, item: RailTimetableItem) -> bool:
     # 토요일 자료가 없다는 응답만으로 실제 토요일 운행 시각이 휴일과 같다고 볼 수 없다.
     return (basis == "calendar" and item.status == "stored" and item.day_fallback is None
-            and not item.stale and item.collection_status in (None, "stored"))
+            # 새로 받기에 한 번 실패해도 기한 안의 저장본은 그대로 쓴다. 원천이 시간표가 없다고 답한 역만 쓰지 않는다.
+            and not item.stale and item.collection_status != "no_data")
 
 
 def _clock_key(value):

@@ -11,9 +11,13 @@ from sqlalchemy import delete, select
 from app.db.session import create_engine_and_session_factory, init_database
 from app.models import CollectionRun, KricRouteSnapshot, KricStationCode, KricTimetableSnapshot, RawApiResponse
 from app.services.kric_collection import kric_lease
-from app.services.kric_route_collection import KricRouteCollectionService, metro_area
+from app.services.kric_route_collection import KricRouteCollectionService
+from app.services.kric_route_verification import metro_area
 
-START = datetime(2026, 12, 22, 20, 50, tzinfo=UTC)
+#: 2027년 1월 12일 21:50(KST), 분기 수집 기간의 첫 실행.
+START = datetime(2027, 1, 12, 12, 50, tzinfo=UTC)
+#: 4월 12일 21:50(KST), 다음 분기의 첫 실행.
+NEXT_QUARTER = datetime(2027, 4, 12, 12, 50, tzinfo=UTC)
 KEY = "route-secret-key"
 
 
@@ -59,10 +63,10 @@ class World:
         answer = self.answers.get(key, _ok([_row(*key, 1, "101", "가"), _row(*key, 2, "102", "나")]))
         return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
 
-    async def collect(self, session):
+    async def collect(self, session, *, manual=False):
         self.calls = []
         client = lambda key, **_: KricClient(key, client=httpx.AsyncClient(transport=httpx.MockTransport(self.respond)))  # noqa: E731
-        return await KricRouteCollectionService(self.settings, client_factory=client, sleep=self.sleep).collect(session)
+        return await KricRouteCollectionService(self.settings, client_factory=client, sleep=self.sleep).collect(session, manual=manual)
 
 
 @pytest.fixture
@@ -93,7 +97,7 @@ def test_metro_area_follows_operator_and_korail_line():
         "01", "01", "02", "03", "02", "03", "04", "05"]
 
 
-async def test_each_line_is_called_once_a_week(world):
+async def test_each_line_is_called_once_a_quarter(world):
     result = await world.collect(world.session)
     assert (result["status"], result["stored_route_count"], result["attempted_route_count"]) == ("success", 3, 3)
     # 운행하지 않는 역의 노선은 부르지 않고, 같은 노선의 두 역은 한 번만 부른다.
@@ -106,20 +110,41 @@ async def test_each_line_is_called_once_a_week(world):
     receipts = (await world.session.scalars(select(RawApiResponse))).all()
     assert {row.parse_status for row in receipts} == {"success"} and all(KEY not in (row.body_text or "") for row in receipts)
 
-    world.now = START + timedelta(days=6, hours=19)
-    assert (await world.collect(world.session))["status"] == "skipped" and world.calls == []
-    world.now = START + timedelta(days=7)
+    # 같은 기간의 나머지 날과 다음 분기 전까지는 부르지 않는다.
+    for now in (START + timedelta(hours=16), START + timedelta(days=1), START + timedelta(days=6), START + timedelta(days=60)):
+        world.now = now
+        assert (await world.collect(world.session))["status"] == "skipped" and world.calls == []
+    world.now = NEXT_QUARTER
     assert (await world.collect(world.session))["stored_route_count"] == 3
 
 
-async def test_every_line_comes_due_in_the_same_weekly_run(world):
-    # 노선마다 시도 시각이 늦어지고(호출과 간격) 다음 주 실행이 1분 일찍 시작해도 하루씩 밀리지 않는다.
-    keys, world.call_seconds = await world.lines(world.session, 6), 20
-    for week in range(3):
-        world.now = START + timedelta(days=7 * week, minutes=-week)
-        assert (await world.collect(world.session))["stored_route_count"] == 6 and world.calls == keys
-        world.now = START + timedelta(days=7 * week + 6, hours=16)
-        assert (await world.collect(world.session))["status"] == "skipped"
+async def test_nothing_is_called_outside_the_window_unless_a_person_starts_it(world):
+    world.now = START - timedelta(days=1)
+    assert (await world.collect(world.session))["status"] == "skipped" and world.calls == []
+    assert (await world.collect(world.session, manual=True))["stored_route_count"] == 3
+    # 방금 받았어도 사람이 다시 실행하면 모두 다시 받는다. 정기 수집은 기간 전에 받은 자료로 그 분기를 건너뛰지 않는다.
+    world.now += timedelta(minutes=10)
+    assert (await world.collect(world.session, manual=True))["stored_route_count"] == 3
+    world.now = START
+    assert (await world.collect(world.session))["stored_route_count"] == 3
+    # 기간 안에 사람이 받았으면 그 분기의 정기 수집은 부르지 않는다.
+    world.now = NEXT_QUARTER - timedelta(hours=2)
+    assert (await world.collect(world.session, manual=True))["stored_route_count"] == 3
+    world.now = NEXT_QUARTER
+    assert (await world.collect(world.session))["status"] == "skipped" and world.calls == []
+
+
+async def test_failed_lines_are_retried_daily_until_the_window_ends(world):
+    # 노선마다 시도 시각이 늦어지고(호출과 간격) 다음 날 실행이 1분 일찍 시작해도 하루씩 밀리지 않는다.
+    keys, world.call_seconds = await world.lines(world.session, 3), 20
+    world.answers = {keys[0]: _ok([_row("01", "다른노선", 1, "101", "가")]), keys[1]: NO_DATA}
+    assert (await world.collect(world.session))["stored_route_count"] == 1
+    for day in range(1, 5):
+        world.now = START + timedelta(days=day, minutes=-day)
+        await world.collect(world.session)
+        assert world.calls == keys[:2]
+    world.now = START + timedelta(days=5)  # 17일
+    assert (await world.collect(world.session))["status"] == "skipped" and world.calls == []
 
 
 async def test_broken_lines_never_block_the_others(world):
@@ -129,7 +154,7 @@ async def test_broken_lines_never_block_the_others(world):
     world.answers = {keys[0]: _ok([nameless]), keys[1]: _ok([no_sequence]),
                      **dict.fromkeys(keys[2:5], httpx.Response(500))}
     stored = {}
-    for day in range(16):
+    for day in range(5):
         world.now = START + timedelta(days=day)
         await world.collect(world.session)
         for key, row in (await _saved(world.session)).items():
@@ -141,8 +166,8 @@ async def test_broken_lines_never_block_the_others(world):
         if day == 1:
             # 부른 적 없는 노선이 먼저다.
             assert world.calls[:3] == keys[5:]
-    # 정상 노선은 계속 실패하는 다섯 노선과 무관하게 매주 갱신된다.
-    assert set(stored) == set(keys[5:]) and all(len(times) == 3 for times in stored.values())
+    # 정상 노선은 계속 실패하는 다섯 노선과 무관하게 한 번씩 받는다.
+    assert set(stored) == set(keys[5:]) and all(len(times) == 1 for times in stored.values())
 
 
 async def test_oldest_attempt_goes_first_within_the_call_limit(world):
@@ -155,12 +180,12 @@ async def test_oldest_attempt_goes_first_within_the_call_limit(world):
         assert len(world.calls) == result["attempted_route_count"] <= 2
         seen += world.calls
     assert seen == keys and result["deferred_route_count"] == 0
-    # 일주일 뒤에도 시도한 지 오래된 순서다.
+    # 다음 분기에도 시도한 지 오래된 순서다.
     order = {("01", "L0"): 1, ("01", "L1"): 3, ("01", "L2"): 0, ("01", "L3"): 4, ("01", "L4"): 2}
     for key, row in (await _saved(world.session)).items():
         row.attempted_at = START + timedelta(hours=order[key])
     await world.session.commit()
-    world.now, world.settings.kric_timetable_max_calls = START + timedelta(days=9), 3
+    world.now, world.settings.kric_timetable_max_calls = NEXT_QUARTER, 3
     await world.collect(world.session)
     assert world.calls == [("01", "L2"), ("01", "L0"), ("01", "L4")]
 
@@ -177,7 +202,7 @@ async def test_outage_stops_after_three_and_resets_on_success(world):
 async def test_failure_and_empty_answers_keep_the_last_good_route(world):
     await world.collect(world.session)
     before = {key: (row.collected_at, row.stops_json) for key, row in (await _saved(world.session)).items()}
-    world.now += timedelta(days=7)
+    world.now = NEXT_QUARTER
     world.answers = {("01", "2"): httpx.Response(500), ("02", "K6"): NO_DATA, ("02", "1"): _ok([])}
     result = await world.collect(world.session)
     assert (result["status"], result["failed_route_count"], result["no_data_route_count"]) == ("failed", 1, 2)
@@ -185,12 +210,12 @@ async def test_failure_and_empty_answers_keep_the_last_good_route(world):
     assert {key: (row.collected_at, row.stops_json) for key, row in saved.items()} == before
     assert {key: row.outcome for key, row in saved.items()} == {
         ("01", "2"): "error", ("02", "K6"): "no_data", ("02", "1"): "no_data"}
-    # 실패한 노선만 다음 날 다시 부른다.
+    # 받지 못한 노선은 다음 날 다시 부른다.
     world.now += timedelta(hours=19)
     assert (await world.collect(world.session))["status"] == "skipped"
     world.now += timedelta(hours=1)
     world.answers = {}
-    assert (await world.collect(world.session))["status"] == "success" and world.calls == [("01", "2")]
+    assert (await world.collect(world.session))["status"] == "success" and len(world.calls) == 3
 
 
 async def test_wrong_line_in_the_answer_is_not_stored(world):
@@ -210,6 +235,9 @@ async def test_missing_approval_stops_after_one_call_and_waits(world):
     assert (run.trigger, run.status, run.error_message) == ("dagster_kric_routes", "failed", "KricAuthError")
     world.now += timedelta(hours=19)
     assert (await world.collect(world.session))["status"] == "skipped" and world.calls == []
+    # 승인을 고친 사람이 직접 실행하면 기다리지 않는다.
+    world.answers = {}
+    assert (await world.collect(world.session, manual=True))["stored_route_count"] == 3
 
 
 async def test_renamed_source_field_is_reported_without_losing_other_lines(world):
@@ -229,7 +257,7 @@ async def test_renamed_source_field_is_reported_without_losing_other_lines(world
     assert world.calls == [("01", "2")]
 
 
-async def test_neighbors_follow_the_stored_timetable(world):
+async def test_neighbors_follow_the_stored_timetable(world, monkeypatch):
     ids = {row.station_code: row.id for row in (await world.session.scalars(
         select(KricStationCode).where(KricStationCode.line_code == "2"))).all()}
     world.answers = {("01", "2"): _ok([_row("01", "2", 1, "201", "가"), _row("01", "2", 2, "202", "나")])}
@@ -252,13 +280,9 @@ async def test_neighbors_follow_the_stored_timetable(world):
     assert result["outdated_review_routes"] == ["01:2", "02:1"]  # 직접 확인한 때와 역 목록이 다른 노선은 실행 결과에 남는다.
     assert world.calls == [] and await verified() == [True, False]
     # 새로 받은 노선은 저장할 때 이미 확인돼 있다(다음 실행까지 비지 않는다).
-    world.now = START + timedelta(days=7)
-    service = KricRouteCollectionService
-    original, service._verify_saved = service._verify_saved, AsyncMock(return_value={})
-    try:
-        await world.collect(world.session)
-    finally:
-        service._verify_saved = original
+    world.now = NEXT_QUARTER
+    monkeypatch.setattr("app.services.kric_route_collection.verify_saved_routes", AsyncMock(return_value={}))
+    await world.collect(world.session)
     assert world.calls and await verified() == [True, False]
 
 

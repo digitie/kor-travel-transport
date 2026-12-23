@@ -2100,7 +2100,7 @@ class RailStationTimetableExport(BaseModel):
     """도시철도 역 하루 예정 시간표(service export). 공개 `/v1/transport/rail/timetables`와 같은 저장 시간표·같은 계산이다."""
 
     meta: ServiceExportMeta = Field(description=(
-        "source_collected_at = 시간표 저장 시각(없으면 null). source_status: 저장본이 24시간을 넘었으면 stale, 그 밖은 ok "
+        "source_collected_at = 시간표 저장 시각(없으면 null). source_status: 저장본이 8일을 넘었으면 stale, 그 밖은 ok "
         "(시간표가 없는 이유는 status가 말한다 — 원천 실패가 아니다). item_count = groups 안 departures 합"))
     identity_key: str = Field(description=(
         "요청한 철도역 키 identity_key(= /rail-stations export item의 natural_key 값)"))
@@ -2123,7 +2123,7 @@ class RailStationTimetableExport(BaseModel):
     day_fallback: Literal["saturday_uses_holiday"] | None = Field(default=None, description=(
         "saturday_uses_holiday = 달력상 토요일에 KRIC 토요일 자료가 없어 휴일표를 참고용으로 표시한다. 다음 열차는 계산하지 않는다"))
     next_departures_available: bool = Field(description=(
-        "다음 열차를 계산했는가(basis=calendar, 요일 대체 없음, 저장본 24시간 이내, 최근 수집 정상). false면 전체 시간표만 참고"))
+        "다음 열차를 계산했는가(basis=calendar, 요일 대체 없음, 저장본 8일 이내, 최근 수집이 no_data가 아님). false면 전체 시간표만 참고"))
     groups: list[ExportRailDestinationGroup]
 
 
@@ -2215,7 +2215,7 @@ class RailStationDetailExport(BaseModel):
     """도시철도 역의 노선 순서, 역 파일의 시설 표시, 편의시설 목록(service export)."""
 
     meta: ServiceExportMeta = Field(description=(
-        "source_collected_at = 노선 순서 저장 시각(없으면 null). source_status: 저장본이 14일을 넘었으면 stale, 그 밖은 ok. "
+        "source_collected_at = 노선 순서 저장 시각(없으면 null). source_status: 저장본이 100일을 넘었으면 stale, 그 밖은 ok. "
         "item_count = routes 안 stops 합"))
     identity_key: str
     station_name: str

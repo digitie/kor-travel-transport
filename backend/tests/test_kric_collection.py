@@ -1,3 +1,4 @@
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -6,9 +7,10 @@ import pytest
 from kric import StationCodeInfo, KricAuthError, KricNoDataError, KricRateLimitError, KricServerError
 from sqlalchemy import func, select
 
+from app.core.time_utils import SEOUL_TZ
 from app.db.session import create_engine_and_session_factory, init_database
-from app.models import CollectionRun, KricStationCode, KricStationMappingRegistry, KricTimetableSnapshot, KricTimetableAttempt, RailServiceDay, RailStationReference
-from app.services.kric_collection import KricTimetableCollectionService, TRIGGER, kric_lease
+from app.models import CollectionRun, KricRouteSnapshot, KricStationCode, KricStationMappingRegistry, KricTimetableSnapshot, KricTimetableAttempt, RailServiceDay, RailStationReference
+from app.services.kric_collection import KricTimetableCollectionService, TRIGGER, kric_lease, refresh_slots, slot_started
 from app.services.rail_timetable import stored_rail_timetables
 
 
@@ -82,7 +84,7 @@ async def test_explicit_no_data_continues_other_stations_and_preserves_last_good
     service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=((code(), code("0313", "다른역")), None)), client_factory=lambda *a, **kw: fake, sleep=AsyncMock())
     async with factory() as session:
         stations = await service._sync_codes(session, (code(), code("0313", "다른역")))
-        old_time = datetime.now(UTC) - timedelta(hours=25)
+        old_time = datetime.now(UTC) - timedelta(days=9)
         session.add(KricTimetableSnapshot(station_id=stations[0].id, day_code="8", collected_at=old_time,
             items_json=[{"departure_time": "090000", "train_number": "old"}]))
         await session.commit()
@@ -357,7 +359,7 @@ async def test_read_models_avoid_invented_next_train(test_settings, monkeypatch,
         station = KricStationCode(operator_code="S1", line_code="03", station_code="0312", operator_name="운영기관", line_name="3호선", station_name="테스트역", rail_station_id=target.id, active=True, last_seen_at=now)
         session.add(station)
         await session.flush()
-        session.add(KricTimetableSnapshot(station_id=station.id, day_code=period or "9", collected_at=now - timedelta(hours=49 if stale else 1), items_json=[
+        session.add(KricTimetableSnapshot(station_id=station.id, day_code=period or "9", collected_at=now - (timedelta(days=8, seconds=1) if stale else timedelta(days=7, hours=23)), items_json=[
             {"departure_time": "000030", "train_number": "0001"},
             {"departure_time": "235960", "train_number": "bad"},
             {"departure_time": "140030", "train_number": "0012"},
@@ -637,7 +639,7 @@ def test_provider_coverage_counts_active_codes_and_freshness(client):
                 station = KricStationCode(operator_code="S1", line_code="03", station_code=str(index), operator_name="운영기관", line_name="3호선", station_name=f"역{index}", rail_station_id=target.id if index == 0 else None, active=index < 2, last_seen_at=now)
                 session.add(station)
                 await session.flush()
-                session.add(KricTimetableSnapshot(station_id=station.id, day_code="9", collected_at=now - timedelta(hours=49 if index == 1 else 1), items_json=[]))
+                session.add(KricTimetableSnapshot(station_id=station.id, day_code="9", collected_at=now - (timedelta(days=8, hours=1) if index == 1 else timedelta(days=7, hours=23)), items_json=[]))
             await session.commit()
     asyncio.run(seed())
     coverage = client.get("/v1/transport/providers").json()["kric_coverage"]
@@ -672,8 +674,8 @@ async def test_skipped_kric_guard_is_visible_without_claiming_collection(test_se
 
 
 @pytest.mark.asyncio
-async def test_confirmed_no_data_station_waits_a_week_but_budget_deferred_one_returns_next_day(test_settings, monkeypatch):
-    # 저장본이 없는 역·요일이 두 조회 모두 03이면 7일 동안 다시 묻지 않는다. 예산 때문에 대체 조회를
+async def test_confirmed_no_data_waits_for_the_weekly_slot_but_budget_deferred_one_returns_next_day(test_settings, monkeypatch):
+    # 저장본이 없는 역·요일이 두 조회 모두 03이면 노선의 차례까지 다시 묻지 않는다. 예산 때문에 대체 조회를
     # 못 한 역은 확정이 아니므로 다음 날 다시 묻는다(시간당 예산을 저장본 갱신에 돌려준다).
     clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
     monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
@@ -695,10 +697,14 @@ async def test_confirmed_no_data_station_waits_a_week_but_budget_deferred_one_re
         fake.calls.clear()
         await service.collect(session)
         assert {row["day_code"] for row in fake.calls} == {deferred_day}
-        clock[0] += timedelta(days=6)  # 처음 확정한 두 요일만 7일이 지났다. 다음 날 확정한 요일은 아직 쉰다.
-        fake.calls.clear()
-        await service.collect(session)
-        assert {row["day_code"] for row in fake.calls} == {"7", "8", "9"} - {deferred_day}
+        # 노선이 하나뿐이라 차례는 월요일 0시(KST)다. 그 직전에는 쉬고, 차례에 한 번만 묻고, 다음 날에는 다시 쉰다.
+        for now, days in ((datetime(2026, 12, 13, 14, tzinfo=UTC), set()), (datetime(2026, 12, 13, 15, tzinfo=UTC), {"7", "8", "9"}),
+                          (datetime(2026, 12, 14, 15, tzinfo=UTC), set())):
+            clock[0] = now
+            fake.calls.clear()
+            service.settings = settings.model_copy(update={"kric_timetable_max_calls": 20})
+            await service.collect(session)
+            assert {row["day_code"] for row in fake.calls} == days
     await engine.dispose()
 
 
@@ -719,7 +725,7 @@ async def test_no_data_for_station_with_previous_table_is_retried_next_day(test_
             fake.calls.append(params)
             raise KricNoDataError("03")
         fake.get_station_timetable = fake.get_subway_timetable = no_data
-        clock[0] += timedelta(hours=25)
+        clock[0] += timedelta(days=7)
         await service.collect(session)
         assert [row.outcome for row in (await session.scalars(select(KricTimetableAttempt))).all()] == ["no_data"] * 3
         clock[0] += timedelta(hours=25)
@@ -731,7 +737,7 @@ async def test_no_data_for_station_with_previous_table_is_retried_next_day(test_
 
 @pytest.mark.asyncio
 async def test_week_old_no_data_recheck_waits_behind_expired_stored_tables(test_settings, monkeypatch):
-    # 7일 보류가 끝난 "데이터 없음" 역은 저장본이 없어도 만료된 저장본 갱신보다 먼저 예산을 쓰지 않는다.
+    # 차례가 된 "데이터 없음" 역은 저장본이 없어도 만료된 저장본 갱신보다 먼저 예산을 쓰지 않는다.
     clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
     monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
     settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": 20})
@@ -754,4 +760,123 @@ async def test_week_old_no_data_recheck_waits_behind_expired_stored_tables(test_
         service.settings = settings.model_copy(update={"kric_timetable_max_calls": 3})
         await service.collect(session)
         assert [row["station_code"] for row in fake.calls] == ["0312"] * 3
+    await engine.dispose()
+
+
+def test_weekly_slots_keep_a_line_together_and_spread_lines_over_the_week():
+    # 운영과 비슷한 크기: 노선 46개, 역 1,108개(가장 긴 노선 80역).
+    sizes = [80, 60, 60, 50, 50, 40, 40, 40] + [688 // 38] * 37 + [688 - 37 * (688 // 38)]
+    stations = [KricStationCode(id=line * 1000 + index, operator_code="S1", line_code=f"L{line:02}", station_code=str(index))
+                for line, size in enumerate(sizes) for index in range(size)]
+    slots = refresh_slots(reversed(stations))
+    assert slots == refresh_slots(stations) and set(slots) == {row.id for row in stations}
+    assert all(len({slots[row.id] for row in stations if row.line_code == line}) == 1 for line in {row.line_code for row in stations})
+    per_day = Counter(slot // 24 for slot in slots.values())
+    assert set(per_day) == set(range(7)) and max(per_day.values()) <= 1.5 * len(stations) / 7
+    assert refresh_slots([]) == {}
+
+
+@pytest.mark.parametrize("now,slot,expected", [
+    (datetime(2026, 12, 21, 0, 0, tzinfo=SEOUL_TZ), 0, datetime(2026, 12, 21, tzinfo=SEOUL_TZ)),
+    (datetime(2026, 12, 20, 23, 59, tzinfo=SEOUL_TZ), 0, datetime(2026, 12, 14, tzinfo=SEOUL_TZ)),
+    (datetime(2026, 12, 23, 14, 0, tzinfo=SEOUL_TZ), 62, datetime(2026, 12, 23, 14, tzinfo=SEOUL_TZ)),
+    (datetime(2026, 12, 23, 13, 0, tzinfo=SEOUL_TZ), 62, datetime(2026, 12, 16, 14, tzinfo=SEOUL_TZ)),
+    (datetime(2027, 1, 1, 9, 0, tzinfo=SEOUL_TZ), 167, datetime(2026, 12, 27, 23, tzinfo=SEOUL_TZ)),
+])
+def test_slot_started_is_the_latest_turn_in_korean_time(now, slot, expected):
+    assert slot_started(slot, now.astimezone(UTC)) == expected
+
+
+@pytest.mark.asyncio
+async def test_switching_to_weekly_refresh_spreads_calls_and_never_lets_a_table_expire(test_settings, monkeypatch):
+    # 하루에 한 번 받던 저장본이 모두 새것인 상태에서 바꾼 뒤 3주를 돌린다. 노선 14개에 역이 하나씩이다.
+    start = datetime(2026, 12, 23, 13, tzinfo=UTC)
+    clock = [start]
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake"})
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    fake = FakeClient()
+    codes = tuple(code("0312", f"역{index}", f"{index:02}") for index in range(14))
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=(codes, None)), client_factory=lambda *a, **kw: fake, sleep=AsyncMock())
+    async with factory() as session:
+        for index in range(14):
+            station = KricStationCode(operator_code="S1", line_code=f"{index:02}", station_code="0312", operator_name="운영기관",
+                                      line_name="3호선", station_name=f"역{index}", active=True, last_seen_at=start)
+            session.add(station)
+            await session.flush()
+            for day in ("7", "8", "9"):
+                at = start - timedelta(hours=(index * 5) % 24)
+                session.add_all([KricTimetableSnapshot(station_id=station.id, day_code=day, collected_at=at, items_json=[]),
+                                 KricTimetableAttempt(station_id=station.id, day_code=day, attempted_at=at, outcome="stored", provider="kric")])
+        await session.commit()
+        per_day, times = Counter(), defaultdict(list)
+        while clock[0] < start + timedelta(days=21):
+            oldest = await session.scalar(select(func.min(KricTimetableSnapshot.collected_at)))
+            assert clock[0] - (oldest if oldest.tzinfo else oldest.replace(tzinfo=UTC)) <= timedelta(days=7, hours=6)
+            fake.calls.clear()
+            await service.collect(session)
+            per_day[(clock[0] - start).days] += len(fake.calls)
+            for row in fake.calls:
+                times[(row["line_code"], row["day_code"])].append(clock[0])
+            clock[0] += timedelta(hours=6)
+    await engine.dispose()
+    # 바꾼 첫 주에도 하루 평균(6회)의 두 배를 넘지 않는다. 그 뒤로는 날마다 똑같이 6회이고, 같은 요일에 몰리지 않은 채 정확히 7일마다 받는다.
+    assert len(times) == 42 and max(per_day.values()) <= 12
+    assert [per_day[day] for day in range(7, 21)] == [6] * 14
+    settled = [[at for at in row if at >= start + timedelta(days=7)] for row in times.values()]
+    assert all(len(row) == 2 and row[1] - row[0] == timedelta(days=7) for row in settled)
+
+
+@pytest.mark.asyncio
+async def test_failed_refresh_is_retried_after_half_a_day_and_keeps_the_table(test_settings, monkeypatch):
+    clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": 20})
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    fake = FakeClient()
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=((code(),), None)), client_factory=lambda *a, **kw: fake, sleep=AsyncMock())
+    async with factory() as session:
+        await service.collect(session)
+        async def broken(**params):
+            fake.calls.append(params)
+            if params["day_code"] == "8":
+                raise KricServerError("bad")
+            return []
+        fake.get_station_timetable = broken
+        clock[0] = datetime(2026, 12, 13, 15, 0, tzinfo=UTC)  # 월요일 0시(KST), 이 노선의 차례
+        for hours, days in ((0, ["7", "8", "9"]), (11, []), (12, ["8"])):
+            clock[0] = datetime(2026, 12, 13, 15, 0, tzinfo=UTC) + timedelta(hours=hours)
+            fake.calls.clear()
+            await service.collect(session)
+            assert sorted(row["day_code"] for row in fake.calls) == days
+        assert await session.scalar(select(func.count()).select_from(KricTimetableSnapshot)) == 3
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_new_tables_update_the_neighbors_of_their_own_line_only(test_settings, monkeypatch):
+    clock = [datetime(2026, 12, 11, 1, 0, tzinfo=UTC)]
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: clock[0])
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake", "kric_timetable_max_calls": 20})
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    service = KricTimetableCollectionService(settings, code_fetcher=AsyncMock(return_value=((code(line="Z1"),), None)), client_factory=lambda *a, **kw: FakeClient(), sleep=AsyncMock())
+    seen = []
+    async def verified(session, area, line, stops):
+        seen.append((area, line))
+        return [{**stop, "next_verified": True} for stop in stops]
+    monkeypatch.setattr("app.services.kric_route_verification.verified_stops", verified)
+    async with factory() as session:
+        for line, collected in (("Z1", clock[0]), ("Z2", clock[0])):
+            session.add(KricRouteSnapshot(area_code="01", line_code=line, attempted_at=clock[0], outcome="stored", collected_at=collected,
+                                          stops_json=[{"sequence": 1, "next_verified": False}]))
+        await session.commit()
+        assert (await service.collect(session))["verified_neighbor_count"] == 1 and seen == [("01", "Z1")]
+        saved = {row.line_code: row.stops_json[0]["next_verified"] for row in (await session.scalars(select(KricRouteSnapshot))).all()}
+        assert saved == {"Z1": True, "Z2": False}
+        # 받은 시간표가 없는 시각에는 다시 확인하지 않는다.
+        clock[0] += timedelta(hours=1)
+        assert "verified_neighbor_count" not in await service.collect(session) and len(seen) == 1
     await engine.dispose()

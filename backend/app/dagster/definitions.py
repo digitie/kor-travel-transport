@@ -2535,8 +2535,8 @@ definitions = Definitions(
         transport_schedule(job=kakao_place_location_collection_job, cron_schedule="30 6 * * *"),
         # 매시 차례가 된 노선만 새로 받아 7일에 한 바퀴를 돈다(`kric_collection.refresh_slots`). 차례가 없는 시각에는 부르지 않는다.
         transport_schedule(job=kric_timetable_collection_job, cron_schedule="0 * * * *"),
-        # 3개월에 한 번(1·4·7·10월), 9~15일에 돌고 이번 기간에 받은 노선은 부르지 않는다. 매시 정각 시간표 수집과 같은 잠금이라 하루 두 번 시도한다.
-        _added_schedule(job=kric_route_collection_job, cron_schedule="50 5,21 9-15 1,4,7,10 *"),
+        # 3개월에 한 번(1·4·7·10월), 12~16일에 돌고 이번 기간에 받은 노선은 부르지 않는다. 시간표 수집과 같은 잠금이라 매시 정각을 피한다.
+        _added_schedule(job=kric_route_collection_job, cron_schedule="50 21 12-16 1,4,7,10 *"),
         # 6개월에 한 번(1월·7월), 2~8일에 돌고 이미 확인한 파일은 부르지 않는다. 정상이면 2일에만 포털을 부르고 접속에 실패한 파일만 다음 날 이어서 본다.
         _added_schedule(job=rail_amenity_collection_job, cron_schedule="20 4 2-8 1,7 *"),
         transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
