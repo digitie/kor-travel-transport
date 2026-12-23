@@ -2176,8 +2176,43 @@ class ExportRailStationFacility(BaseModel):
     source_value: str | None = Field(description="역 파일 원문 값")
 
 
+class ExportRailAmenityItem(BaseModel):
+    """편의시설 파일의 한 행. 전화번호 말고는 원문 그대로이고 파일에 없는 값은 null이다."""
+
+    facility_name: str | None = Field(default=None, description="금융기관명·환승주차장명")
+    kind: str | None = Field(default=None, description="화장실 구분(남녀·교통약자), 충전 커넥터, 자전거 보관소 형태")
+    ground: str | None = Field(default=None, description="지상·지하. 승강기류는 시작 쪽")
+    floor: str | None = None
+    exit_number: str | None = Field(default=None, description="가까운 출입구 번호")
+    location: str | None = None
+    end_ground: str | None = None
+    end_floor: str | None = None
+    end_location: str | None = None
+    direction: str | None = Field(default=None, description="에스컬레이터 상행·하행")
+    gate: str | None = Field(default=None, description="화장실이 개찰구 안쪽(내부)인지 바깥쪽(외부)인지")
+    quantity: str | None = None
+    capacity: str | None = Field(default=None, description="엘리베이터 정원(명)")
+    operating_hours: str | None = None
+    fee: str | None = None
+    phone_number: str | None = Field(default=None, description="기관 번호만 싣는다. 여러 개면 쉼표로 잇는다")
+    operation_status: str | None = Field(default=None, description="파일 기준일의 운행 상태. 실시간 상태가 아니다")
+    reference_date: date | None = Field(default=None, description="이 행의 데이터 기준일. 날짜로 읽히지 않으면 null")
+
+
+class ExportRailAmenity(BaseModel):
+    code: Literal["elevator", "escalator", "wheelchair_lift", "moving_walk", "toilet", "nursing_room", "wheelchair_charger",
+                  "phone_charger", "customer_center", "mobility_helper", "lost_and_found", "locker", "civil_kiosk", "atm",
+                  "bicycle_rack", "transfer_parking"]
+    name: str
+    status: Literal["listed", "no_data", "not_collected"] = Field(description=(
+        "listed 파일에 이 역이 있음 · no_data 파일에서 이 역을 찾지 못함(시설이 없다는 뜻이 아니다) · not_collected 파일을 아직 받지 못함"))
+    items: list[ExportRailAmenityItem] = Field(default_factory=list)
+    reference_date: date | None = Field(default=None, description="이 역 자료의 데이터 기준일 가운데 가장 이른 날. 화면에 함께 표시한다")
+    collected_at: datetime | None = Field(default=None, description="이 파일을 게시한 시각")
+
+
 class RailStationDetailExport(BaseModel):
-    """도시철도 역의 노선 순서와 시설 표시(service export). 화장실·승강기 같은 편의시설 위치는 들어 있지 않다."""
+    """도시철도 역의 노선 순서, 역 파일의 시설 표시, 편의시설 목록(service export)."""
 
     meta: ServiceExportMeta = Field(description=(
         "source_collected_at = 노선 순서 저장 시각(없으면 null). source_status: 저장본이 14일을 넘었으면 stale, 그 밖은 ok. "
@@ -2189,6 +2224,7 @@ class RailStationDetailExport(BaseModel):
     facilities: list[ExportRailStationFacility] = Field(description="KRIC 역 파일의 시설 표시. 다섯 항목이 항상 있다")
     facilities_collected_at: datetime
     facilities_reference_date: str | None = Field(description="원천의 데이터 기준일자(원문)")
+    amenities: list[ExportRailAmenity] = Field(description="KRIC 편의시설 파일. 16개 항목이 항상 있다")
 
 
 class FuelPriceHistoryWindow(BaseModel):

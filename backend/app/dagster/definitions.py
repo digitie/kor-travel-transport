@@ -64,6 +64,7 @@ from app.services.general_rail_collection import GeneralRailCollectionService
 from app.services.general_rail_reference import GeneralRailReferenceCollectionService
 from app.services.kakao_place_locations import KakaoPlaceCollectionService
 from app.services.place_locations import PlaceLocationCollectionService
+from app.services.rail_amenity_collection import RailAmenityCollectionService
 from app.services.rail_maritime_collection import RailMaritimeCollectionService
 from app.services.vadahub_collection import VadaHubCollectionService
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, RestAreaCollectionService
@@ -1493,6 +1494,26 @@ def collect_kric_routes(context) -> dict[str, Any]:
 
 @op
 @_redact_op_errors
+def collect_rail_amenities(context) -> dict[str, Any]:
+    with collection_owner(context.run_id, context.instance):
+        settings = _settings()
+        result = asyncio.run(_run_with_session(settings, RailAmenityCollectionService(settings).collect))
+        context.log.info(json.dumps({"event": "rail_amenities", **{name: value for name, value in result.items()
+                                                                   if name != "error_code"}}, ensure_ascii=False))
+        counts = {name: result.get(name, 0) for name in (
+            "stored_file_count", "unchanged_file_count", "error_file_count", "unlinked_station_count", "unlinked_increased")}
+        if result.get("status") in {"partial", "failed"}:
+            raise Failure(description=("역사 편의시설 파일 일부를 게시하지 못했거나 못 이은 역이 크게 늘었습니다. 게시하지 못한 파일은 "
+                                       "옛 자료를 유지했습니다."),
+                          metadata={**counts, **({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                                                  "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
+                                                 if result.get("error_code") == SOURCE_SCHEMA_DRIFT else {})},
+                          allow_retries=False)
+        return result
+
+
+@op
+@_redact_op_errors
 def collect_general_rail_timetable(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
@@ -1638,6 +1659,11 @@ def kric_timetable_collection_job() -> None:
 @_jobs.job(tags=_REFERENCE_TAGS)
 def kric_route_collection_job() -> None:
     collect_kric_routes()
+
+
+@_jobs.job(tags=_REFERENCE_TAGS)
+def rail_amenity_collection_job() -> None:
+    collect_rail_amenities()
 
 
 @_jobs.job(tags=_REFERENCE_TAGS)
@@ -2460,6 +2486,7 @@ definitions = Definitions(
         kakao_place_location_collection_job,
         kric_timetable_collection_job,
         kric_route_collection_job,
+        rail_amenity_collection_job,
         general_rail_timetable_collection_job,
         rest_area_reference_collection_job,
         rest_area_fuel_price_collection_job,
@@ -2505,6 +2532,8 @@ definitions = Definitions(
         # 일주일이 지난 노선만 부른다. 매시 정각 시간표 수집과 같은 잠금이라, 시간표 수집이 거의 비는 밤 시각과 다음 날 아침 두 번
         # 시도한다. 한쪽이 잠금 때문에 건너뛰어도 다른 쪽이 이어서 부르고, 둘 다 돌면 뒤쪽은 부를 노선이 없다.
         _added_schedule(job=kric_route_collection_job, cron_schedule="50 5,21 * * *"),
+        # 6개월에 한 번(1월·7월), 2~8일에 돌고 이미 확인한 파일은 부르지 않는다. 정상이면 2일에만 포털을 부르고 접속에 실패한 파일만 다음 날 이어서 본다.
+        _added_schedule(job=rail_amenity_collection_job, cron_schedule="20 4 2-8 1,7 *"),
         transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
         # 휴게소 기준정보는 저변동(약 200행·1회 호출)이라 하루 한 번, 유가는 4시간마다 갱신한다(ADR-013).
         transport_schedule(job=rest_area_reference_collection_job, cron_schedule="40 3 * * *"),

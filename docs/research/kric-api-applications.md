@@ -39,7 +39,7 @@
 | 서비스 | 결과 |
 |---|---|
 | `trainUseInfo/subwayRouteInfo` | **승인됨**. 수도권 1·2·5·6호선·경의중앙선, 부산 1호선 6회 모두 정상. 필드 `mreaWideCd`·`lnCd`·`routCd`·`routNm`·`stinConsOrdr`·`railOprIsttCd`·`stinCd`·`stinNm` |
-| `convenientInfo/stationCnvFacl` | **승인 안 됨**. 서울 강남과 부산 서면 2회 모두 `resultCode 30`(등록되지 않은 서비스키) |
+| `convenientInfo/stationCnvFacl` | **승인 안 됨**(2026-12-23부터 같은 시설을 [공개 파일](../architecture/kric-timetable.md#역사-편의시설-파일)로 받는다). 서울 강남과 부산 서면 2회 모두 `resultCode 30`(등록되지 않은 서비스키) |
 
 부산 1호선은 노선 자료의 역 코드가 `0119`, 코드 파일은 `119`다. 역 이름까지 같을 때만 같은 역으로 잇는다.
 

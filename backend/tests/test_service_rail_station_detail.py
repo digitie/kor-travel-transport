@@ -10,7 +10,9 @@ from sqlalchemy import delete, select, update
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
 
 from app.main import create_app
-from app.models import KricRouteSnapshot, KricStationCode, RailStationReference, ReferenceExportState
+from app.models import (
+    KricRouteSnapshot, KricStationCode, RailAmenityFile, RailAmenityStation, RailStationReference, ReferenceExportState,
+)
 from app.services.general_rail_reference import KRIC_GENERAL_SCOPE, KRIC_GENERAL_SOURCE
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
 
@@ -276,3 +278,34 @@ def test_keys_auth_and_etag_follow_the_timetable_export(client):
     assert _get(client, _key("2", "시청"), **{"If-None-Match": first.headers["etag"]}).status_code == 304
     denied = client.get("/v1/service/exports/rail-stations/{}/detail".format(quote(_key("2", "시청"), safe="")))
     assert denied.status_code == 404 and "code" not in denied.json()
+
+
+def test_amenities_say_listed_missing_or_not_collected(client):
+    def amenities():
+        body = _get(client, _key("2", "시청")).json()
+        assert len(body["amenities"]) == 16
+        return {item["code"]: item for item in body["amenities"]}
+
+    assert {item["status"] for item in amenities().values()} == {"not_collected"}
+
+    async def store(session):
+        for dataset_id, code, collected in ((941, "toilet", NOW), (933, "elevator", NOW), (929, "nursing_room", None)):
+            session.add(RailAmenityFile(
+                dataset_id=dataset_id, amenity_code=code, checked_at=NOW, outcome="stored" if collected else "error", parser_revision=1,
+                collected_at=collected, modified_on=NOW.date() if collected else None, row_count=1 if collected else None))
+        await session.flush()
+        for dataset_id, name, key in ((941, "시청", _key("2", "시청")), (933, "신도림", _key("2", "신도림")), (933, "시청", None)):
+            session.add(RailAmenityStation(
+                dataset_id=dataset_id, operator_name="운영기관", line_name="2호선", station_name=name, identity_key=key,
+                reference_date=NOW.date(), items_json=[
+                    {"location": "대합실", "gate": "내부", "reference_date": "2026-12-22"}, {"location": "승강장", "reference_date": None}]))
+    _run(client, store)
+    found = amenities()
+    toilet = found["toilet"]
+    assert (toilet["name"], toilet["status"], toilet["reference_date"]) == ("화장실", "listed", "2026-12-22")
+    assert [(item["location"], item["gate"], item["reference_date"]) for item in toilet["items"]] == [
+        ("대합실", "내부", "2026-12-22"), ("승강장", None, None)]
+    assert datetime.fromisoformat(toilet["collected_at"]) == NOW
+    # 파일에 없는 역은 "시설 없음"이 아니라 "자료 없음"이다. 이름만 같고 잇지 못한 행은 보이지 않는다.
+    assert (found["elevator"]["status"], found["elevator"]["items"], found["elevator"]["reference_date"]) == ("no_data", [], None)
+    assert (found["nursing_room"]["status"], found["nursing_room"]["collected_at"]) == ("not_collected", None)

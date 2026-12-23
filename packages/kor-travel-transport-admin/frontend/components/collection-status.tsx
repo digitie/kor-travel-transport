@@ -35,6 +35,7 @@ function jobRunHref(jobName: string, dagster: DagsterOverview | null) {
 
 function intervalLabel(seconds: number | null) {
   if (!seconds) return "정기 수집 없음";
+  if (seconds >= 30 * 86400) return `${seconds / 86400}일`;
   return seconds / 3600 >= 1 ? `${seconds / 3600}시간` : `${seconds / 60}분`;
 }
 

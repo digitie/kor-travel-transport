@@ -30,6 +30,7 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
         ("kric_public_file", "KRIC 역·노선 파일", "rail_reference_collection_job", "dagster_rail", settings.rail_reference_collection_enabled, 172800),
         ("kric_timetable", "KRIC 예정 시간표", "kric_timetable_collection_job", "dagster_kric_timetable", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 86400),
         ("kric_routes", "KRIC 노선별 역 순서", "kric_route_collection_job", "dagster_kric_routes", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 604800),
+        ("kric_station_amenities", "KRIC 편의시설 파일", "rail_amenity_collection_job", "dagster_rail_amenities", settings.rail_reference_collection_enabled, 15897600),
         ("general_rail_timetable", "일반철도 예정 시간표", "general_rail_timetable_collection_job", "dagster_general_rail_timetable", bool(settings.data_go_kr_service_key), 86400),
         ("data_go_kr_maritime", "여객항구·선종", "maritime_reference_collection_job", "dagster_maritime", keyed and settings.maritime_reference_collection_enabled, 259200),
         ("ferry_timetable", "여객선 10일 운항시간표", "ferry_timetable_collection_job", "dagster_ferry_timetable", keyed and settings.ferry_timetable_collection_enabled, 14400),

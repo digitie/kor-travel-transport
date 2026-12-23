@@ -98,6 +98,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   ([journal](journal.md) 2026-12-11 전국주차장 점검).
 - [ ] **FERRY-PAST-SCHEDULE-20270110 / P1 / Transport** — 기한 2027-02-09. 1월 여객선 실행의 `past_schedule_empty`를 본다. 0이면 닫는다. 아니면 다음 수집
   (2월 9일) 전에 선박마다 받은 날의 상태와 스케줄을 짝지어 저장하도록 바꾼다([여러 날에 나눠 받기](design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
+- [ ] **RAIL-AMENITIES-20261223 / P2 / 배포 담당** — 0075 배포와 새 일정의 Manager 허용 뒤 `rail_amenity_collection_job`을 한 번 실행하고 게시한 파일 16개와
+  시설별 `unlinked`를 본다([절차](runbooks/deployment.md#0075-배포--역사-편의시설-파일)).
 - [ ] **PARKING-HISTORY-REST-20261223 / P2 / 배포 담당** — 0074 배포 뒤 기동 직후와 새벽 정기 재생성의 `phases_ms.full_load_ms`를 본다(예상 최대 약 150초).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.

@@ -571,6 +571,13 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 시각을 담는다. 받지 못한 배도 행이 있고 `payload`와 `collected_at`이 함께 비어 있다(CHECK). 제원은 `mobility_records`에 넣지 않는다.
 셋 다 새 표라 기존 표를 잠그지 않는다. downgrade는 세 표를 지운다. 받던 회차와 제원은 처음부터 다시 받고 나머지 게시된 자료는 그대로다.
 
+## 0075 역사 편의시설 파일
+
+`rail_amenity_files`는 공개 파일마다 한 행이다. `checked_at`·`outcome`(pending/stored/unchanged/error)·`error`는 최근 확인, `collected_at`·`modified_on`(포털
+수정일)·`row_count`는 게시한 파일이고 셋은 함께 비거나 함께 찬다(CHECK). `rejected_modified_on`은 내용이 이상해 게시하지 않은 파일의 수정일이다.
+`rail_amenity_stations`는 (파일, 운영기관, 노선, 역명)마다 한 행이고 이름은 맞추기용으로 정리한 값이다. 시설 목록은 `items_json`(JSONB)이고, 역을 정하지 못하면
+`identity_key`가 비어 있다. 역 목록과는 `identity_key` 값으로만 잇고 FK는 없다. downgrade는 두 표를 지운다.
+
 ## 0039 시간표 파서 버전
 
 요청 원장의 nullable `provider_revision`은 SDK의 실제 파서 버전을 보존한다. 기존 행은 NULL로 남긴다. 정상본은 24시간 재사용하고 같은 파서의 실패는 재조회하지 않는다. 파서가 수정됐을 때 이전 파서의 error만 한 번 다시 읽으며 인증·할당량 전역 보호는 유지한다. 원 실패 CollectionRun·RawApiResponse를 삭제하거나 정상으로 바꾸지 않는다. 새 원문 기록에도 파서 버전을 남긴다.
