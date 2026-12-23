@@ -132,6 +132,7 @@ def create_engine_and_session_factory(
 
     engine_options: dict[str, object] = {
         "future": True,
+        "hide_parameters": True,  # DB 오류 문장에 조회 값을 싣지 않는다.
         "pool_pre_ping": True,
         "pool_recycle": 1800,
     }
