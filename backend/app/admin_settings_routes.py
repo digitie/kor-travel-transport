@@ -111,7 +111,7 @@ def build_admin_settings_router(
             await session.rollback()
             # 공용 계약(AC-16): key가 없으면 비밀값 쓰기는 503 `SECRET_KEY_MISSING`(읽기·상태는 그대로).
             raise secret_key_missing_problem(
-                f"암호화 key({runtime_settings.CREDENTIAL_KEY_ENV})가 설정되지 않아 제공기관 키를 저장할 수 없습니다.",
+                f"암호화 키({runtime_settings.CREDENTIAL_KEY_ENV})가 설정되지 않아 제공기관 키를 저장할 수 없습니다.",
             ) from None
         # 이 프로세스는 바로 적용한다. 다른 API 프로세스·Dagster는 다음 확인(최대 REFRESH_TTL_SECONDS)에 적용한다.
         await refresh_provider_keys()

@@ -88,7 +88,7 @@ SYNC_REFRESH_TIMEOUT_SECONDS = 5
 Source = Literal["db", "env", "none"]
 #: 관리 설정 env 접두 — 세션 역할(`TRANSPORT_ADMIN_SESSION_ROLES` = `roles_env_name("TRANSPORT_")`)과 같다.
 ENV_PREFIX = "TRANSPORT_"
-#: provider 키 암호화 key env(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`). 값은 쉼표로 구분한 Fernet key 목록(첫 key로 암호화).
+#: provider 키 암호화 키 env(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`). 값은 쉼표로 구분한 Fernet key 목록(첫 key로 암호화).
 CREDENTIAL_KEY_ENV = credential_key_env_name(ENV_PREFIX)
 
 

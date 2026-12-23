@@ -1,3 +1,13 @@
+# Common UI 1.10.0 · Python 1.12.0
+
+- 제작 커밋 077057c7506e095b49091d49b3c1cdd9e2ba721b (CI 제작 run 51303964796)
+- Common 카탈로그·CI 정책 (카탈로그 커밋이 나오면 적는다)
+- kor-travel-toast-1.10.0.tgz SHA-256 963eb62531318f635dca87fd530d8aaf2210a2677700c97d2ddb8a567431647c
+- kor-travel-tokens-1.10.0.tgz SHA-256 8a1b12e8fb61d5d75519da6c275c0229bde4eb54ebcfcab6ceafddc6664fe9cd
+- kor-travel-ui-1.10.0.tgz SHA-256 c2bf9a6f29827b579376bddee83081ab86a2e848643eb3970c11b540cf54f860
+
+## 이전 기록
+
 # Common UI 1.7.4
 
 - 제작 커밋 1a4bfbd039c3fd303aab3b0d7e829a5da65887d1

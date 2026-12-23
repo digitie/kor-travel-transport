@@ -1,3 +1,4 @@
+import { BackDismissRoot } from "@kor-travel/ui/back-dismiss";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
@@ -18,6 +19,8 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
   return (
     <html lang="ko" className="font-sans">
       <body>
+        {/* 로그 화면의 창을 뒤로 가기로 닫는다. 앱 라우터보다 먼저 popstate를 받도록 맨 앞에 둔다. */}
+        <BackDismissRoot />
         <ConfirmDialogProvider>
           {(process.env.TRANSPORT_UI_MODE === "fuel" || process.env.TRANSPORT_UI_MODE === "ev") ? children : <AdminShell>{children}</AdminShell>}
         </ConfirmDialogProvider>

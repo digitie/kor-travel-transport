@@ -145,10 +145,10 @@ test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 �
   expect([...container.querySelectorAll("button")].some(button => button.textContent === "이전 기록 더 보기")).toBe(false);
 });
 
-test("저장이 꺼져 있으면(암호화 key 없음) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
+test("저장이 꺼져 있으면(암호화 키 없음) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
   stubApi(["viewer", "operator", "admin"], false);
   const container = await mount();
-  await waitFor(() => expect(container.textContent).toContain("암호화 key(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아"));
+  await waitFor(() => expect(container.textContent).toContain("암호화 키(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아"));
   const forms = [...container.querySelectorAll('[data-slot="secret-settings-form"]')];
   expect(forms).toHaveLength(1);
   expect(forms[0].getAttribute("data-readonly")).toBe("true");

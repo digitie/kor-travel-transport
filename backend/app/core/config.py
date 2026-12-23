@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     #: 관리 화면 로그인 기록(`admin_auth_events`) 보존 일수. 기록할 때 이보다 오래된 행을 지운다.
     #: 기본 365일(Weather와 같다 — 소유자 최종 결정 대기, 2026-12-18).
     admin_auth_event_retention_days: int = Field(default=365, ge=1, le=3650)
-    #: 관리자 설정 provider 키의 저장 시 암호화 key(env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY` =
+    #: 관리자 설정 provider 키의 저장 시 암호화 키(env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY` =
     #: `kortravelcommon.secrets.credential_key_env_name("TRANSPORT_")`). 쉼표로 구분한 Fernet key 목록, 첫 key로 암호화한다.
     #: 없으면 키 저장(PATCH)은 503 `SECRET_KEY_MISSING`이고 실효 키는 env다. API·Dagster 둘 다 같은 값이 필요하다.
     transport_credential_encryption_key: SecretStr | None = None

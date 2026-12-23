@@ -2401,7 +2401,7 @@ class SecretStatus(BaseModel):
     configured: bool
     hint: str | None = None
     error: SecretStatusError | None = Field(default=None, description=(
-        "저장한 값은 있는데 지금 읽을 수 없는 이유(공용 `SecretStatusError`, common AC-16). `SECRET_KEY_MISSING`: 암호화 key 없음, "
+        "저장한 값은 있는데 지금 읽을 수 없는 이유(공용 `SecretStatusError`, common AC-16). `SECRET_KEY_MISSING`: 암호화 키 없음, "
         "`SECRET_DECRYPT_FAILED`: 지금 key 목록으로 복호화 못 함. 이때 그 키는 env로 넘어가지 않고 비어 있다. 정상이면 null."))
 
 
@@ -2418,7 +2418,7 @@ class ProviderKeySetting(BaseModel):
 class AdminSettingsResponse(BaseModel):
     provider_keys: list[ProviderKeySetting]
     writable: bool = Field(description=(
-        "DB에 키를 저장할 수 있는가. 암호화 key(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`, 공용 `kortravelcommon.secrets`)가 "
+        "DB에 키를 저장할 수 있는가. 암호화 키(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`, 공용 `kortravelcommon.secrets`)가 "
         "없거나 틀리면 false이고 PATCH 저장은 503 `SECRET_KEY_MISSING`이다(지우기·상태 조회는 된다)."))
 
 

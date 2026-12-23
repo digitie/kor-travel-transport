@@ -43,7 +43,7 @@ npm run build
 
 ## 백엔드 이미지 의존성 확인
 
-backend Dockerfile은 uv 0.11.21과 backend/uv.lock으로 새 /opt/venv에
+backend Dockerfile은 uv 0.14.0과 backend/uv.lock으로 새 /opt/venv에
 dev extra까지 설치한다. uv sync --locked는 pyproject와 lock 불일치를 거절하며,
 기존 이미지 site-packages 위에 소스만 덮어 검증하지 않는다. apt·Chromium·entrypoint는 유지한다.
 uv sync --no-cache로 다운로드·VCS 캐시를 최종 이미지에 남기지 않는다.

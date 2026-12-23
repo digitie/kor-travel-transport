@@ -1,18 +1,18 @@
 # MCP Apps는 빌더 CPU에서 무비밀 단일 HTML로 묶고, Python 런타임에는 결과만 복사한다.
 # 베이스 이미지는 common 권장안(docs/standards/container-base-images.md §3·§4)을 따른다 — tag에 배포판을 적고
 # multi-arch index digest(linux/amd64·linux/arm64 포함, 2026-12-19 `docker buildx imagetools inspect`로 확인)를 병기한다.
-# node:26.13.1-trixie-slim(Debian 13) · python:3.12-slim-trixie(Python 3.12, Debian 13). 갱신 절차는 권장안 §4.3.
-FROM --platform=$BUILDPLATFORM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS fuel-mcp-ui
+# node:26.15.1-trixie-slim(Debian 13) · python:3.12-slim-trixie(Python 3.12, Debian 13). 갱신 절차는 권장안 §4.3.
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS fuel-mcp-ui
 WORKDIR /ui/packages/kor-travel-fuel-mcp-ui
 COPY packages/kor-travel-fuel-mcp-ui/package.json packages/kor-travel-fuel-mcp-ui/package-lock.json packages/kor-travel-fuel-mcp-ui/.npmrc ./
 # 배포 입력 검사는 정적 COPY만 허용한다. 패키지 갱신 시 MCP UI 잠금 파일과 함께 아래 파일명을 바꾼다.
-COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.7.4.tgz \
-     packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.7.4.tgz \
+COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.10.0.tgz \
+     packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.10.0.tgz \
      packages/kor-travel-transport-admin/frontend/vendor/vworld-map-core-1.2.0.tgz \
      packages/kor-travel-transport-admin/frontend/vendor/vworld-map-web-1.2.0.tgz \
      /ui/packages/kor-travel-transport-admin/frontend/vendor/
 RUN --mount=type=cache,id=kor-travel-web-npm-v2,target=/root/.npm,sharing=locked \
-    npm install --global npm@12.0.1 \
+    npm install --global npm@12.2.3 \
     && npm ci --engine-strict --prefer-offline --no-audit --no-fund
 COPY packages/kor-travel-fuel-mcp-ui/build.mjs packages/kor-travel-fuel-mcp-ui/tsconfig.json ./
 COPY packages/kor-travel-fuel-mcp-ui/src ./src
@@ -24,7 +24,7 @@ RUN npm run type-check && npm run build
 FROM scratch AS fuel-mcp-ui-export
 COPY --from=fuel-mcp-ui /ui/backend/app/fuel_widget/index.html /index.html
 
-FROM ghcr.io/astral-sh/uv:0.11.21@sha256:ff07b86af50d4d9391d9daf4ff89ce427bc544f9aae87057e69a1cc0aa369946 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # ── builder: 컴파일러·헤더·git은 여기에만 둔다(권장안 §6.1). 결과(/opt/venv)만 runtime으로 복사한다. ──
 FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS python-builder

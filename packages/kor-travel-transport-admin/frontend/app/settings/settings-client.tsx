@@ -20,9 +20,9 @@ type ProviderKeySetting = {
   updated_by: string | null;
 };
 type AuthEventPage = { items: AuthEventRow[]; next_before_id: number | null };
-/** `GET·PATCH /v1/admin/settings` 응답. `writable=false`면 암호화 key가 없어 DB 키 저장이 꺼져 있다. */
+/** `GET·PATCH /v1/admin/settings` 응답. `writable=false`면 암호화 키가 없어 DB 키 저장이 꺼져 있다. */
 type SettingsResponse = { provider_keys: ProviderKeySetting[]; writable: boolean };
-const WRITES_CLOSED_NOTICE = "암호화 key(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아 제공기관 키를 저장할 수 없습니다. 저장된 값이 없는 키는 환경 변수 값을 쓰고, 저장된 값은 읽지 못해 비어 있습니다.";
+const WRITES_CLOSED_NOTICE = "암호화 키(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아 제공기관 키를 저장할 수 없습니다. 저장된 값이 없는 키는 환경 변수 값을 쓰고, 저장된 값은 읽지 못해 비어 있습니다.";
 
 const SOURCE_LABEL = { db: "관리 화면에서 저장한 값", env: "환경 변수", none: "미설정" } as const;
 /** 로그인 기록 사유 코드의 화면 문구(API·BFF가 남기는 코드). */
