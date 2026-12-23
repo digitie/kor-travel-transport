@@ -3939,7 +3939,7 @@
         "type": "object"
       },
       "ExportRailAmenityItem": {
-        "description": "편의시설 파일의 한 행. 값은 원문 그대로이고 파일에 없는 값은 null이다.",
+        "description": "편의시설 파일의 한 행. 전화번호 말고는 원문 그대로이고 파일에 없는 값은 null이다.",
         "properties": {
           "capacity": {
             "anyOf": [
@@ -4091,17 +4091,6 @@
             ],
             "title": "Location"
           },
-          "note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          },
           "operating_hours": {
             "anyOf": [
               {
@@ -4134,6 +4123,7 @@
                 "type": "null"
               }
             ],
+            "description": "기관 번호만 싣는다. 여러 개면 쉼표로 잇는다",
             "title": "Phone Number"
           },
           "quantity": {

@@ -179,6 +179,8 @@ class RailAmenityCollectionService:
                             source = copy["source"]
                             files[code] = await self._publish(session, row, copy, modified)
                             files[code]["rows_without_station"] = parsed.rows_without_station
+                            # 읽지 않은 뒤 시트에만 있는 행 수. None은 그 시트를 읽지 못해 모른다는 뜻이라 0으로 바꾸지 않는다.
+                            files[code]["rows_only_in_other_sheets"] = parsed.rows_only_in_other_sheets
                             # 게시할 수 있는 파일만 보관한다. 보관에 실패하면 게시도 되돌린다.
                             stored = await store.put_bytes(
                                 object_key=store.prefixed_key("kric", "station-amenities", str(dataset_id),

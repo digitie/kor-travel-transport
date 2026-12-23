@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -66,6 +67,7 @@ class World:
         self.store_error: Exception | None = None
         #: 행 번호 → 그 행에 더 적을 값.
         self.extra: dict[int, dict[str, str]] = {}
+        self.other_sheets: int | None = 0
         self.modified: dict[int, date | Exception] = {}
         self.files: dict[int, list[tuple[str, str, str]] | Exception] = {}
         self.settings = settings.model_copy(update={"rail_reference_collection_enabled": True})
@@ -113,7 +115,7 @@ class World:
                 dataset_id=dataset.dataset_id, amenity_code=dataset.code, operator_name=operator, line_name=line,
                 station_name=name, location=f"위치{index}", reference_date=date(2025, 12, 31 - index) if index < 3 else None,
                 **self.extra.get(index, {}))
-                for index, (operator, line, name) in enumerate(rows)))
+                for index, (operator, line, name) in enumerate(rows)), rows_only_in_other_sheets=self.other_sheets)
 
     async def collect(self):
         self.pages, self.downloads = [], []
@@ -320,6 +322,14 @@ async def test_a_file_that_cannot_be_stored_is_not_published(world):
     world.store_error = None
     world.now += timedelta(days=1)
     assert (await world.collect())["stored_file_count"] == 16
+
+
+@pytest.mark.parametrize("rows", [0, 1, None])
+async def test_unread_later_sheets_are_reported_as_unknown_not_zero(world, rows):
+    world.other_sheets = rows
+    assert (await world.collect())["files"]["toilet"]["rows_only_in_other_sheets"] == rows
+    receipt = (await world.rows(RawApiResponse, source="kric_station_amenities"))[0]
+    assert json.loads(receipt.body_text)["rows_only_in_other_sheets"] == rows
 
 
 async def test_a_rejected_file_leaves_no_copy(world):
