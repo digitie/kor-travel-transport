@@ -24,6 +24,13 @@ def test_settings(tmp_path: Path) -> Settings:
     # 테스트는 운영 DATABASE_URL을 절대 상속하지 않는다. PostgreSQL 통합 검증은
     # TEST_DATABASE_URL과 명시적인 안전 표지를 함께 준 경우에만 허용한다.
     database_url = None if force_temp_sqlite else os.getenv("TEST_DATABASE_URL")
+    if not database_url and not force_temp_sqlite:
+        # 조용히 SQLite로 넘어가면 시간대가 빠지는 등 운영·CI와 다른 결과를 고장으로 오해한다.
+        pytest.fail(
+            "이 시험에는 PostgreSQL 18이 필요합니다. TEST_DATABASE_URL과 KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1을 지정하세요. "
+            "준비 방법은 docs/runbooks/testing.md의 '백엔드 테스트'에 있습니다.",
+            pytrace=False,
+        )
     if not database_url:
         database_url = f"sqlite+aiosqlite:///{tmp_path / 'test.sqlite3'}"
     if database_url.startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
@@ -35,7 +42,7 @@ def test_settings(tmp_path: Path) -> Settings:
             async with engine.begin() as connection:
                 await connection.execute(
                     text(
-                        "TRUNCATE TABLE kric_route_snapshots, mobility_records, ev_daily_budget, reference_export_artifact_heads, reference_export_artifact_items, reference_export_artifacts, public_parking_lots, fuel_region_summaries, kric_timetable_attempts, parking_archive_issues, parking_global_statistics_buckets, parking_latest_states, parking_statistics_buckets, ferry_reference_snapshots, general_rail_query_snapshots, parking_current, reference_export_states, reference_export_revision_memos, service_export_snapshot_items, service_export_snapshots, highway_traffic_current, highway_traffic_current_states, reverse_address_entries, reverse_address_control, fuel_statistics_states, fuel_statistics_points, fuel_statistics_daily, fuel_statistics_history, bus_timetable_snapshots, rail_service_days, kric_timetable_snapshots, kric_station_codes, kric_station_mapping_registry, bus_terminal_references, ferry_timetable_snapshots, ferry_ship_type_references, ferry_terminal_references, "
+                        "TRUNCATE TABLE ferry_vessel_specs, mobility_checkpoints, provider_daily_calls, kric_route_snapshots, mobility_records, ev_daily_budget, reference_export_artifact_heads, reference_export_artifact_items, reference_export_artifacts, public_parking_lots, fuel_region_summaries, kric_timetable_attempts, parking_archive_issues, parking_global_statistics_buckets, parking_latest_states, parking_statistics_buckets, ferry_reference_snapshots, general_rail_query_snapshots, parking_current, reference_export_states, reference_export_revision_memos, service_export_snapshot_items, service_export_snapshots, highway_traffic_current, highway_traffic_current_states, reverse_address_entries, reverse_address_control, fuel_statistics_states, fuel_statistics_points, fuel_statistics_daily, fuel_statistics_history, bus_timetable_snapshots, rail_service_days, kric_timetable_snapshots, kric_station_codes, kric_station_mapping_registry, bus_terminal_references, ferry_timetable_snapshots, ferry_ship_type_references, ferry_terminal_references, "
                         "ferry_ports, rail_station_references, rest_area_references, rest_area_fuel_prices, "
                         "fuel_refresh_prices, fuel_refresh_station_gates, fuel_refresh_budget, fuel_latest_prices, fuel_price_snapshots, highway_incident_snapshots, highway_incidents, "
                         "highway_traffic_five_minute_statistics, highway_traffic_snapshots, "

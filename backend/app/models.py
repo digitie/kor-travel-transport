@@ -1784,6 +1784,47 @@ class MobilityRecord(Base):
     payload: Mapped[dict] = mapped_column(JSON)
 
 
+class MobilityCheckpoint(Base):
+    """아직 게시하지 않은 회차의 끝난 단계. 게시와 같은 트랜잭션에서 지운다(`app.services.mobility_progress`)."""
+
+    __tablename__ = "mobility_checkpoints"
+
+    dataset: Mapped[str] = mapped_column(String(20), primary_key=True)
+    stage: Mapped[str] = mapped_column(String(20), primary_key=True)
+    item: Mapped[str] = mapped_column(String(200), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    payload: Mapped[Any] = mapped_column(JSON)
+
+
+class ProviderDailyCalls(Base):
+    """공급자 API별 KST 하루 호출 수."""
+
+    __tablename__ = "provider_daily_calls"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    operation: Mapped[str] = mapped_column(String(80), primary_key=True)
+    calls: Mapped[int]
+
+
+class FerryVesselSpec(Base):
+    """여객선 한 척의 제원과 갱신 순서(`app.services.ferry_specs`). 받지 못한 배도 행이 있고 `payload`가 비어 있다."""
+
+    __tablename__ = "ferry_vessel_specs"
+    __table_args__ = (
+        CheckConstraint("(payload IS NULL) = (collected_at IS NULL)", name="ck_ferry_vessel_specs_collected"),
+    )
+
+    vessel_code: Mapped[str] = mapped_column(String(40), primary_key=True)
+    vessel_name: Mapped[str] = mapped_column(String(200))
+    #: 운항상태 목록에 마지막으로 나온 시각.
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 마지막으로 받은 뒤 이어서 받지 못한 횟수.
+    failures: Mapped[int]
+    collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    payload: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+
 class EvDailyBudget(Base):
     __tablename__ = "ev_daily_budget"
     day: Mapped[date] = mapped_column(primary_key=True)

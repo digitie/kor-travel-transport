@@ -4,6 +4,7 @@ import base64
 import gzip
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +13,7 @@ from kortravelcommon.address_providers import VworldKakaoAddressResolver
 from kortravelcommon.reverse_address import AddressTarget, reverse_address_tables
 from sqlalchemy import event, func, insert, select, text, update
 
+from app import fuel_mcp as fuel_mcp_module
 from app.main import create_app
 from app.models import Base, FuelStation, FuelLatestPrice, FuelPriceSnapshot, FuelStatisticsState, TransportCollectionState
 from app.schemas import NearbyFuelQuery, RegionalFuelQuery
@@ -260,6 +262,12 @@ def test_postgres_read_only_snapshot_does_not_mix_publication_generations(fuel_m
 
 
 def test_widget_resource_and_data_tools_remain_separate_and_authenticated(fuel_mcp):
+    if not (Path(fuel_mcp_module.__file__).parent / "fuel_widget" / "index.html").is_file():
+        pytest.fail(
+            "위젯 빌드 파일 backend/app/fuel_widget/index.html이 없습니다. "
+            "만드는 방법은 docs/runbooks/testing.md의 'PostgreSQL 18로 실행'에 있습니다.",
+            pytrace=False,
+        )
     client, _ = fuel_mcp
     tools = {tool["name"]: tool for tool in rpc(client, "tools/list").json()["result"]["tools"]}
     uri = tools["render_fuel_widget"]["_meta"]["ui"]["resourceUri"]

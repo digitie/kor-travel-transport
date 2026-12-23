@@ -401,7 +401,9 @@ def test_enrichment_unique_only_and_expiry(client, monkeypatch):
 
     async def refresh(count=1):
         row = parking({"prk_center_id":"B","prk_plce_nm":"시청 주차장","prk_plce_adres":"서울 중구 1"},
-                      at, {"opertn_bs_free_time":"0"}, {"pkfc_Available_ParkingLots_total":"0"})
+                      {"opertn_bs_free_time":"0"})
+        # 정기 수집은 잔여면을 채우지 않는다. 채운 자료가 들어와도 10분 뒤 숨기는 읽기 규칙을 확인한다.
+        row.update(available_spaces=0, availability_collected_at=at.isoformat())
         async with factory.begin() as session:
             await publish(session,"parking-live",[row]*count,at)
         async with factory() as session:

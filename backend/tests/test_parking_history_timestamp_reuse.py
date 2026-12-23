@@ -47,5 +47,5 @@ def test_history_converts_each_row_once_and_preserves_index_and_json(monkeypatch
         "items": [], "next_cursor": None,
     })
     assert snapshot.times == (expected,) * 3
-    assert all(item.observed_at is timestamp for item, timestamp in zip(snapshot.items, snapshot.times))
+    assert all(item[history.OBSERVED_AT] is timestamp for item, timestamp in zip(snapshot.items, snapshot.times))
     assert len(calls) == len(rows)

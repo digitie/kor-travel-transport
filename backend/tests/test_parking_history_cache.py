@@ -284,7 +284,7 @@ def test_cache_load_query_prefers_live_and_caps_snapshot_id() -> None:
 
     snapshot = asyncio.run(history_cache.load_snapshot(FakeSession, earliest_observed_at=now - timedelta(days=1)))
     assert snapshot.max_snapshot_id == 42
-    assert snapshot.items[0].parking_lot_id == 3
+    assert snapshot.items[0][history_cache.PARKING_LOT_ID] == 3
     assert closed == [True]
 
 
@@ -293,7 +293,7 @@ def test_history_load_keeps_session_connection_and_closes_before_cpu(monkeypatch
     now = datetime(2026, 11, 19, tzinfo=UTC)
     events = []
     owner_thread = threading.get_ident()
-    original = history_cache.ParkingHistorySnapshot.from_rows
+    original = history_cache.ParkingHistorySnapshot.from_items
 
     class Result:
         async def partitions(self, size):
@@ -339,7 +339,7 @@ def test_history_load_keeps_session_connection_and_closes_before_cpu(monkeypatch
         assert threading.get_ident() != owner_thread
         return original(*args)
 
-    monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_rows", after_release)
+    monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_items", after_release)
     snapshot = asyncio.run(history_cache.load_snapshot(Session, earliest_observed_at=now))
     assert snapshot.max_snapshot_id == 42
     assert json.loads(snapshot.render(now, None, None))["items"] == [{
@@ -394,7 +394,7 @@ def test_history_fetch_allows_other_api_work_before_last_batch() -> None:
         payload = json.loads(snapshot.render(now, None, None))
         assert [(item["parking_lot_id"], item["occupied_spaces"], item["available_spaces"])
                 for item in payload["items"]] == [(1, 12, 88), (2, 20, 80), (3, 30, 70)]
-        assert [item.airport_code for item in snapshot.items] == ["GMP", "CJU", "GMP"]
+        assert [item[history_cache.AIRPORT_CODE] for item in snapshot.items] == ["GMP", "CJU", "GMP"]
 
     asyncio.run(check())
 
@@ -439,7 +439,7 @@ def test_failed_or_cancelled_history_fetch_closes_cursor_without_partial_snapsho
         def partial_not_allowed(*_args):
             raise AssertionError("불완전한 DB 결과로 snapshot을 만들 수 없습니다")
 
-        monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_rows", partial_not_allowed)
+        monkeypatch.setattr(history_cache.ParkingHistorySnapshot, "from_items", partial_not_allowed)
         task = asyncio.create_task(history_cache.load_snapshot(Session, earliest_observed_at=now))
         if cancel:
             await asyncio.wait_for(waiting.wait(), timeout=1)

@@ -203,37 +203,17 @@ test("토요일 새벽에는 금요일 영업과 토요일 휴무, 원천의 부
   } finally { await done(); }
 });
 
-test.each([0, null])("연계 잔여면 %s의 만차와 미제공을 구분한다", async available => {
+test("연계 주차시설은 받지 않는 잔여면을 보이지 않는다", async () => {
   vi.mocked(fetch).mockResolvedValue(response(lot(1, { enrichment: {
     source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
-    entrance_latitude: null, entrance_longitude: null, available_spaces: available,
-    availability_collected_at: available == null ? null : new Date().toISOString(),
+    entrance_latitude: null, entrance_longitude: null, available_spaces: null, availability_collected_at: null,
   } })));
   const { container, done } = await mount(<PublicParkingDetails id={1} />);
   try {
-    expect(container.textContent).toContain(available === 0 ? "만차 (0면)" : "잔여 주차면미제공");
-    expect(container.textContent?.includes("잔여면 수집")).toBe(available === 0);
+    expect(container.textContent).toContain("시설 총면수30면");
     expect(container.textContent).toContain("무료 시간0분");
+    expect(container.textContent).not.toContain("잔여");
   } finally { await done(); }
-});
-
-test("상세 잔여면이 만료된 뒤 같은 저장본을 다시 읽어도 만차로 표시하지 않는다", async () => {
-  vi.useFakeTimers();
-  const item = lot(1, { enrichment: {
-    source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
-    entrance_latitude: null, entrance_longitude: null, available_spaces: 0,
-    availability_collected_at: new Date(Date.now() - 599000).toISOString(),
-  } });
-  vi.mocked(fetch).mockImplementation(async () => response(item));
-  const { container, done } = await mount(<PublicParkingDetails id={1} />);
-  try {
-    expect(container.textContent).toContain("만차 (0면)");
-    await act(async () => { vi.advanceTimersByTime(1000); });
-    expect(container.textContent).toContain("잔여 주차면미제공");
-    await act(async () => { window.dispatchEvent(new Event("focus")); });
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("잔여 주차면미제공");
-  } finally { await done(); vi.useRealTimers(); }
 });
 
 function detailOverlay(id = 1) {
@@ -252,46 +232,18 @@ async function pendingDetail(initial: Response) {
   return { ...mounted, section, outside, finish: (body: Response) => act(async () => { reply(body); }) };
 }
 
-test.each(["전화", "지도"].flatMap(control =>
-  ["갱신", "삭제", "오류", "선택 변경", "삭제 전 이동", "오류 전 이동"].map(outcome => ({ control, outcome }))
-))("상세 갱신 중 $control 포커스: $outcome", async ({ control, outcome }) => {
-  const item = lot(1, { enrichment: {
-    source: "15099883", provider_id: "C1", capacity: 30, free_minutes: 0,
-    entrance_latitude: null, entrance_longitude: null, available_spaces: 0,
-    availability_collected_at: new Date().toISOString(),
-  } });
-  const { section, outside, root, done, finish } = await pendingDetail(response(item));
+test.each(["전화", "지도"])("상세를 바꾸는 동안 $0 포커스를 상세 영역이 받는다", async control => {
+  const { section, root, done, finish } = await pendingDetail(response(lot(1)));
   try {
-    const selector = control === "전화" ? "a[href^='tel:']" : "button";
-    const target = section.querySelector<HTMLElement>(selector)!;
+    const target = section.querySelector<HTMLElement>(control === "전화" ? "a[href^='tel:']" : "button")!;
     target.focus();
     expect(document.activeElement).toBe(target);
-    const changed = outcome === "선택 변경";
-    if (changed) await act(async () => root.render(detailOverlay(2)));
-    else await act(async () => { window.dispatchEvent(new Event("focus")); });
-    expect(document.activeElement).toBe(changed ? section : target);
+    await act(async () => root.render(detailOverlay(2)));
+    expect(document.activeElement).toBe(section);
     expect(section.getAttribute("aria-busy")).toBe("true");
-    expect(section.textContent).not.toContain("만차");
-    const moved = outcome.endsWith("이동");
-    const failed = outcome.startsWith("오류");
-    const other = failed ? outside : section.querySelector<HTMLElement>(control === "전화" ? "button" : "a")!;
-    if (moved) {
-      other.focus();
-      expect(document.activeElement).toBe(other);
-    }
-    const updated = { ...item, phone: "02-123-4567", enrichment: { ...item.enrichment, available_spaces: 4 } };
-    const removed = control === "전화" ? { phone: null } : { latitude: null };
-    const data = outcome.startsWith("삭제") ? { ...updated, ...removed } : updated;
-    await finish(failed ? response({}, 503) : response(changed ? lot(2) : data));
-    expect(document.activeElement).toBe(moved ? other : outcome === "갱신" ? target : section);
-    expect(section.textContent).not.toContain("만차");
-    if (failed) expect(section.textContent).toContain("주차장 정보 다시 조회");
-    else if (changed) expect(section.textContent).toContain("관리번호 P2");
-    else {
-      expect(section.textContent).toContain("잔여 주차면4면");
-      if (outcome === "갱신") expect(section.querySelector("a")?.getAttribute("href")).toBe("tel:021234567");
-      else expect(section.querySelector(selector)).toBeNull();
-    }
+    await finish(response(lot(2)));
+    expect(document.activeElement).toBe(section);
+    expect(section.textContent).toContain("관리번호 P2");
   } finally { await done(); }
 });
 
