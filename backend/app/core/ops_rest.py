@@ -504,7 +504,8 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
             raise OpsError(409, "IDEMPOTENCY_IN_PROGRESS", result="blocked", action_id=action_id)
         checked(caller, record)
         outcome = await rest.actions.finalize(actor=caller.sub, action_id=action_id, token=token, req=retry,
-                                              request_id=record.request_id, observed=observed)
+                                              request_id=record.request_id, observed=observed,
+                                              actor_name=access_for(caller).actor_name)
         return action_response(request, checked(caller, outcome))
 
     async def collection_reader(auth: Principal = Depends(authenticate)) -> ActionAccess | None:
