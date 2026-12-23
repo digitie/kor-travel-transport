@@ -57,6 +57,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
 - [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
   경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
+- [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
+  손으로 다시 돌렸을 때 이미 받은 수를 빼고 받을지 정한다.
+- [ ] **FUEL-RERUN-ALERT-20261223 / P3 / Transport** — 유가 재시도 run을 사람이 다시 실행하면 회차 태그가 함께 복사돼, 그 회차를 이미 알렸으면 새 실패를 Telegram으로 알리지
+  않는다. 운영 화면에는 남는다. 손으로 띄운 run은 태그를 보지 않게 할지 정한다.
 - [ ] **OPINET-PARTIAL-DAYS-CHECK-20261223 / P2 / 배포 담당** — 일부 시도로 만들어진 일별 통계 4일은 2026-12-23에 정정했다. 재발을 막는 #468이 든 release를 배포한
   직후 시도가 16곳이 아닌 날을 한 번 조회한다. 11-18과 12-16만 나와야 한다([절차](runbooks/deployment.md#일부-시도만-모은-날의-유가-통계-복구)).
 - [ ] **OPINET-DIP-20261104 / P3 / Transport** — 2026-11-04 09:35 KST 수집은 269개 지역을 모두 돌았지만 약 60곳 적었다. 직전 회차의 68곳이 전국에 흩어져 빠졌고
@@ -163,6 +167,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 다른 저장소·Common·Manager 의존
 
+- [ ] **DAGSTER-1-13-35 / P2 / Transport·Manager** — 공용 Dagster 호스트가 1.13.35로 바뀐 뒤 Transport의 Dagster 고정도 올린다. 같은 PR에서
+  `backend/tests/shared_dagster.py`의 버전 검사 예외를 지우고 두 시험이 Common의 `create_schema()`를 바로 쓰게 되돌린다.
 - [ ] **COMMON-UI-0210-DEV8 / P2 / Transport·Common** — guard·정책 ref를 Common #119 릴리스 기록 `02d08af`로, vendored UI 0.2.10·Tokens 0.1.11, backend 핀 py 0.1.0.dev8(`060ee844`) — PR(`claude/common-ui-0.2.10-dev8`) 병합 뒤 frontend·admin-web·backend 이미지 재빌드를 다음 배포에 함께 올린다.
 
 - [ ] **H1-HEARTBEAT-REPIN / P1 / Transport·Common** — code server healthcheck heartbeat 전환 PR(`claude/h1-code-server-heartbeat`)을

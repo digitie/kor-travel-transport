@@ -627,11 +627,15 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 4. 새 backend 이미지로 `alembic upgrade head`를 한 번 돌린다(0073 → 0075). 곧바로 5를 잇는다.
 5. core(backend, code-server, 공개 웹)를 바꾼 뒤 관리, 유가, 충전소 웹 이미지를 바꾼다.
 6. 일정을 되살린다. 새 일정 하나 때문에 종료 코드가 2다. 추가된 이름이 `rail_amenity_collection_job_schedule` 하나인지 본다.
-7. `rail_amenity_collection_job`을 손으로 한 번 성공시킨 뒤 그 일정을 켜고 `RUNNING`인지 확인한다. 성공 기록 없이 켜면 첫 실패에서 바로 경보가 난다.
+7. `rail_amenity_collection_job`을 손으로 한 번 성공시키고 [휴대전화 꼴이 0건인지](#0075-배포--역사-편의시설-파일) 본 뒤 그 일정을 켜고 `RUNNING`인지 확인한다. 성공 기록 없이
+   켜면 첫 실패에서 바로 경보가 난다.
 8. 시도가 16곳이 아닌 유가 통계 날을 한 번 조회한다([절차](#일부-시도만-모은-날의-유가-통계-복구)).
+9. 노선 확인(`kric_route_collection_job`)이 한 번 돈 뒤 강동, 구로, 금천구청, 병점, 상봉, 신도림, 성수의 역 상세에서 앞뒤 역의 `stops`가 둘 이상인지 본다. 그 전의 저장본은
+   빈 `branched`다.
 
 **되돌리기**: core를 바꾸기 전이면 새 이미지로 `alembic downgrade 0073_rail_routes`를 돌리고 일정을 되살린다. 옛 컨테이너는 그대로 돈다. 바꾼 뒤에는 문제 코드만 되돌린
 새 release를 배포한다. 웹만 문제면 그 웹의 이미지를 옛것으로 되돌린다. 새 Compose는 옛 이미지도 띄우므로 Compose는 두어도 된다.
+옛 backend로 돌아가면 새 규칙(`line_and_name`)으로 이은 역 때문에 관리 화면의 역 연결 조회가 다음 역 코드 동기화까지 500이 될 수 있다.
 
 ## 0075 배포 — 역사 편의시설 파일
 
@@ -641,9 +645,16 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 
 - 일정을 켜기 전에 이 작업을 손으로 한 번 실행해 성공시킨다(파일 16개, 요청 32회, 몇 분). 그 전까지 역 상세의 `amenities[].status`는 `not_collected`다.
 - 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지, `removed_facilities` 합이 약 22인지 본다.
-- 이 실행이 20일 안에 있었으면 1월 회차는 파일을 부르지 않고 건너뛴다. 다음 확인은 7월 2일이다.
+- 손으로 받았어도 1월 2~8일의 실행은 날마다 수정일을 다시 본다(16개 화면). 바뀐 파일만 받는다.
+- **일정을 켜기 전에** 휴대전화 꼴이 남지 않았는지 센다. 0이어야 한다. RustFS의 사본 16개도 같은 꼴을 센다.
+
+  ```sql
+  SELECT count(*) FROM rail_amenity_stations s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
+   WHERE v.value ~ '(^|\D)(82\D{0,3})?0?1[016789]\D{0,3}\d{3,4}\D{0,3}\d{4}(\D|$)';
+  ```
 - **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
-  이미지로 `alembic downgrade 0074_mobility_resume`을 먼저 돌린다(편의시설 표가 지워지고, 다시 올리면 파일을 다시 받는다).
+  이미지로 그 이미지가 받는 migration까지 내린다. 2026-12-23 운영 이미지(`79e85f93`)는 0073까지만 받으므로 `alembic downgrade 0073_rail_routes`다
+  (편의시설과 0074의 표가 지워지고, 다시 올리면 자료를 다시 받는다).
 
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
 
@@ -691,7 +702,8 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
 왔을 때 색인을 만들고(첫 조회가 다시 느려진다) 직전 세대를 주지 않지만, 색인을 읽고 바꾸는 코드는 새 코드 그대로다. 역 파일의 환승 `O` 판정도 남는다. 이
 부분이 문제면 코드를 되돌린 release가 필요하다.
 
-**비상 수단(권하지 않음)**: 새 이미지로 `alembic downgrade 0072_mobility`를 먼저 돌리고(노선 자료 표가 지워진다. 옛 backend는 0073을 거부한다) 옛 release를
+**비상 수단(권하지 않음)**: 0074나 0075가 올라간 뒤에는 이 명령을 쓰지 않고 [함께 배포 절의 되돌리기](#0074와-0075를-함께-배포pr-474)를 따른다. 새 이미지로
+`alembic downgrade 0072_mobility`를 먼저 돌리고(노선 자료 표가 지워진다. 옛 backend는 0073을 거부한다) 옛 release를
 적용한다. 새 schedule의 시작 여부와 관계없이 Manager의 마지막 검사가 일정 집합 차이로 실패하고(새 release 뒤의 receipt에는 그 이름이 들어가는데 옛
 이미지에는 없다), 컨테이너는 옛 이미지로 바뀌었는데 **현재 release 표식은 새 release로 남는다.** 표식을 맞추는 명령
 (`ktdctl service-release adopt transport --confirm --replace-current`)은 이 상황에서 아직 실행해 보지 않았다. gateway도 옛 template으로 재생성하고 원래 일정을
@@ -1908,8 +1920,8 @@ curl http://localhost:8000/v1/admin/collector-status
 
 2026-11-10·11-18·12-05·12-16의 일별 통계는 시도 9곳만으로 만들어졌다. `scripts/repair-fuel-partial-days.sh`가 한 번만
 바로잡는다(같은 폴더의 `.sql`을 쓴다). **2026-12-23 09:33 KST에 운영에 적용했다**(소유자 승인). 11-10과 12-05는 같은 날의 전국 회차로 다시 계산했고,
-11-18과 12-16은 전국 값만 지웠다. 적용한 뒤에는 "예상한 4일과 다르다"며 멈추므로 다시 돌리지 않는다. 백업은 odroid의
-`/home/digitie/fuel-repair-20261223/fuel-partial-days-20261223T002512Z`에 있다. 아래는 그때 쓴 절차이고, 되돌리거나 비슷한 날이 또 생겼을 때 참고한다.
+11-18과 12-16은 전국 값만 지웠다. 적용한 뒤에는 "예상한 4일과 다르다"며 멈추므로 다시 돌리지 않는다. 백업(`fuel-partial-days-20261223T002512Z`)은
+odroid의 배포 담당 홈 폴더에 있다. 아래는 그때 쓴 절차이고, 되돌리거나 비슷한 날이 또 생겼을 때 참고한다.
 
 1. 일부 시도를 막는 release(#468)를 배포하기 전에는 같은 날이 또 생길 수 있다. 2026-12-23에는 정정을 먼저 했으므로 배포 직후 2의 조회를 한 번 더 한다.
    11-18과 12-16만 나와야 한다.

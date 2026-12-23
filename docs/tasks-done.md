@@ -2,7 +2,9 @@
 
 - [x] **OPINET-PARTIAL-SIDO-20261223 / P1** — 시도 16곳이나 시군구 242곳보다 적으면 가격을 요청하기 전에 실패하고 직전 자료를 유지한다
   (python-opinet-api#35, [#468](https://github.com/digitie/kor-travel-transport/pull/468)). 화면에 9곳만 있던 까닭은 확인하지 못했다. 다시 나면 화면과
-  서버 문서의 시도 목록이 로그에 남는다. 통계 4일은 같은 날 정정했고 배포 뒤 확인이 [진행 항목](tasks.md) OPINET-PARTIAL-DAYS-CHECK-20261223, 시도별 비교는 OPINET-SIDO-SHRINK-20261223이다.
+  서버 문서의 시도 목록이 로그에 남는다. 배포 뒤 확인은 [진행 항목](tasks.md) OPINET-PARTIAL-DAYS-CHECK-20261223, 시도별 비교는 OPINET-SIDO-SHRINK-20261223이다.
+- [x] **OPINET-PARTIAL-DAYS-REPAIR-20261223 / P2** — 일부 시도로 만들어진 일별 통계 4일을 2026-12-23 09:33 KST에 정정했다(소유자 승인). 11-10과 12-05는 같은 날의
+  전국 회차로 다시 계산했고 11-18과 12-16은 전국 값만 지웠다. 다른 날은 바뀌지 않았다([절차](runbooks/deployment.md#일부-시도만-모은-날의-유가-통계-복구)).
 
 ## 2026-12-13 — Odroid 메모리 설정 동기화
 
