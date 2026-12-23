@@ -1,6 +1,6 @@
 # Transport 관리 UI 비밀번호 교체
 
-`TRANSPORT_UI_PASSWORD_DB`를 생략하면 기존 로그인 설정을 사용하고 교체는 503으로 닫힌다.
+`TRANSPORT_UI_PASSWORD_DB`를 생략하면 기존 로그인 설정을 사용한다. 조회는 200과 `state: "unconfigured"`, 교체는 503이다.
 빈 값도 설정으로 간주한다. 활성화한 뒤에는 파일 누락, 권한 오류, 계정 불일치 시 로그인을 거부한다.
 
 ## 최초 준비
@@ -11,7 +11,7 @@
 
 기존 평문 설정 `TRANSPORT_UI_PASSWORD`만으로는 저장소를 초기 사용하지 못한다. 활성화 전에 같은 비밀번호의 PBKDF2 해시로 바꾼다.
 반복 상한은 2,000,000회다.
-주소마다 로그인을 제한하려면 TRANSPORT_UI_TRUST_PROXY=true 및 신뢰 프록시가 덮어쓴 X-Forwarded-For가 필요하다. 아니면 전체를 묶어 1분에 20회로 제한한다. 공개 fuel 모드에는 이 저장소를 연결하지 않는다.
+주소마다 로그인을 제한하려면 앞단 프록시가 쓴 X-Forwarded-For와 그 단 수(`TRANSPORT_UI_TRUSTED_PROXY_HOPS`, 비었으면 옛 `TRANSPORT_UI_TRUST_PROXY`)가 필요하다. 아니면 전체를 묶어 1분에 20회로 제한한다. 공개 fuel 모드에는 이 저장소를 연결하지 않는다.
 
 ## 운영에서 켜기
 
@@ -38,7 +38,7 @@ sudo ktdctl ui-password enable transport --confirm    # .env.prod에 TRANSPORT_U
 로그인 후 `GET /api/auth/password`의 버전 0을 확인한다. 같은 경로에 JSON으로
 `current_password`, `new_password`, `expected_version`을 POST한다.
 10분 동안 처리 중이거나 거부된 시도 5건부터 429가 적용된다. 로그인 제한은 별도다.
-기존 세션은 유지된다. 버전 1과 새 로그인 성공, 이전 비밀번호 거부를 확인한 다음
+바꾼 기기는 새 세션을 받고 다른 기기의 로그인은 끝난다. 버전 1과 새 로그인 성공, 이전 비밀번호 거부를 확인한 다음
 `sudo ktdctl ui-password retire-initial transport --confirm`으로 초기 해시를 폐기하고 한 번 더 재생성한다.
 `TRANSPORT_UI_PASSWORD`를 비우면 compose가 멈추므로 지우지 않는다.
 재시작 후에도 같은 계정, 마운트, DB 경로와 새 로그인을 확인한다.

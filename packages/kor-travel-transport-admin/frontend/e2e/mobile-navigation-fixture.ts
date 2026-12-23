@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { adminSessionValue } from "./admin-session";
 
 export function requireLoopbackOrigin(baseURL: string | undefined): string {
   let url: URL;
@@ -17,7 +18,7 @@ export async function openIsolatedMenuPage(page: Page, baseURL: string | undefin
   }
   // caller의 실제 baseURL과 경로를 검사한 후에만 모의 쿠키·응답을 설치한다.
   await page.context().addCookies([{
-    name: "kor_travel_transport_admin_session", value: "isolated-mobile-navigation",
+    name: "kor_travel_transport_admin_session", value: await adminSessionValue(),
     url: origin, httpOnly: true, sameSite: "Strict",
   }]);
   await page.route("https://api.vworld.kr/**", (route) => route.abort());

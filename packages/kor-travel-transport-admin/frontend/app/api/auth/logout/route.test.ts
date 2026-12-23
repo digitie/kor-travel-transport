@@ -1,24 +1,30 @@
 import { NextRequest } from "next/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { createSessionValue, SESSION_COOKIE, verifySessionValue } from "@/lib/session";
 import { POST } from "./route";
 
-const savedOrigin = process.env.TRANSPORT_UI_PUBLIC_ORIGIN;
-afterEach(() => {
-  if (savedOrigin === undefined) delete process.env.TRANSPORT_UI_PUBLIC_ORIGIN;
-  else process.env.TRANSPORT_UI_PUBLIC_ORIGIN = savedOrigin;
+const origin = "https://transport.test";
+const request = (cookie = "", from = origin) => new NextRequest("http://127.0.0.1:12305/api/auth/logout", { method: "POST", headers: { origin: from, cookie } });
+
+beforeEach(() => {
+  vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGINS", origin);
+  vi.stubEnv("TRANSPORT_UI_USER", "admin");
+  vi.stubEnv("TRANSPORT_UI_PASSWORD", "password");
+  vi.stubEnv("TRANSPORT_UI_PASSWORD_DB", undefined);
+  vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", "x".repeat(32));
+});
+afterEach(() => vi.unstubAllEnvs());
+
+it("세션을 폐기하고 지금 주소를 바꾸지 않는 상대 경로로 로그인 화면에 보낸다", async () => {
+  const session = await createSessionValue("admin");
+  expect(await verifySessionValue(session)).toBe(true);
+  const response = await POST(request(`${SESSION_COOKIE}=${session}`));
+  expect([response.status, response.headers.get("location")]).toEqual([303, "/login"]);
+  expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+  expect(await verifySessionValue(session)).toBe(false);
 });
 
-describe("POST /api/auth/logout", () => {
-  it("허용 origin의 세션을 지우고 현재 HTTPS origin을 보존하는 상대 redirect를 반환한다", async () => {
-    process.env.TRANSPORT_UI_PUBLIC_ORIGIN = "https://transport.test";
-    const response = await POST(new NextRequest("http://127.0.0.1:12305/api/auth/logout", {
-      method: "POST",
-      headers: { origin: "https://transport.test" },
-    }));
-
-    expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/login");
-    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
-  });
+it("다른 출처의 로그아웃은 거절한다", async () => {
+  expect((await POST(request("", "https://other.test"))).status).toBe(403);
 });

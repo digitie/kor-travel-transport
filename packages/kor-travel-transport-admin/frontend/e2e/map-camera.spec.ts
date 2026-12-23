@@ -1,11 +1,12 @@
 import { expect, test, type Locator } from "@playwright/test";
 import type { Map as MapLibreMap } from "maplibre-gl";
+import { adminSessionValue } from "./admin-session";
 
 // 공개 키·운영 타일 없이 실제 SDK/MapLibre 엔진의 재마운트를 검증한다.
 // QA dev 서버에는 운영 키 대신 NEXT_PUBLIC_VWORLD_API_KEY=transport-layout-local-fixture를 준다.
 test.beforeEach(async ({ page }) => {
   test.skip(process.env.E2E_MAP_SDK !== "true", "격리 SDK 지도·타일 fixture 필요");
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12352", httpOnly: true, sameSite: "Strict" }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12352", httpOnly: true, sameSite: "Strict" }]);
   await page.route("**/api/transport/**", (route) => route.fulfill({ json: { items: [], total: 0, truncated: false } }));
   const tile = await page.evaluate(() => { const canvas = document.createElement("canvas"); canvas.width = 256; canvas.height = 256; return canvas.toDataURL("image/png").split(",")[1]; });
   await page.route("https://api.vworld.kr/**", (route) => route.fulfill({ contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: Buffer.from(tile, "base64") }));

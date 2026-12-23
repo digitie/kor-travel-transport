@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { adminSessionValue } from "./admin-session";
 
 const origin = process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305";
 const runId = "6a1f2b3c-4d5e-4f60-8a71-92b3c4d5e6f7";
@@ -14,7 +15,7 @@ const meta = { request_id: runId, duration_ms: 0, generated_at: at };
 const diagnostics = { data: { recent_runs: [failureRun, partialRun], active_runs: [], active_limit_reached: false, schedules: [] }, meta };
 
 async function fixtures(page: Page, capabilities = ["dagster"]) {
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: origin, httpOnly: true }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: origin, httpOnly: true }]);
   await page.route("**/api/transport/transport/providers", route => route.fulfill({ json: {
     items: [], generated_at: at, ferry_window_start: "2026-12-13", ferry_window_end: "2026-12-23",
     ferry_expected_snapshots: 0, ferry_stored_snapshots: 0,

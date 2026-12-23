@@ -7,9 +7,11 @@ import {
   isStrongSessionSecret,
 } from "@kor-travel/ui/admin-session";
 
+import { adminPasswordRotation } from "./password-rotation";
+
 export const SESSION_COOKIE = "kor_travel_transport_admin_session";
 export const SESSION_MAX_AGE = 60 * 60 * 8;
-const SESSION_AUDIENCE = "kor-travel-transport-admin-ui";
+export const SESSION_AUDIENCE = "kor-travel-transport-admin-ui";
 
 export function adminUsername() {
   return process.env.TRANSPORT_UI_USER?.trim() || "admin";
@@ -42,13 +44,15 @@ export function adminSession(): AdminSession {
   session ??= createAdminSession({
     audience: SESSION_AUDIENCE,
     cookieName: SESSION_COOKIE,
-    // 강도 판정은 usableSecret이 환경(운영·개발)에 맞춰 한다.
-    secret: usableSecret,
+    // 강도 판정은 usableSecret이 환경(운영·개발)에 맞춰 한다. 비밀번호 설정이 없으면 세션도 받지 않는다.
+    secret: () => (loginIsConfigured() ? usableSecret() : undefined),
     allowWeakSecret: true,
     ttlSeconds: SESSION_MAX_AGE,
     // 예전 쿠키처럼 User-Agent에 묶지 않는다(호출부가 요청 없이 값만 넘긴다).
     bindUserAgent: false,
     expectedSubject: adminUsername,
+    // 비밀번호를 바꾸면 그 전에 받은 세션을 끝낸다. 바꾼 기기에는 새 세션을 준다.
+    validFrom: () => adminPasswordRotation().changedAt(),
     // 단일 replica다. 번들 층(route·페이지·proxy)이 globalThis의 같은 폐기 표를 공유한다.
     revocations: createMemoryRevocationStore({ key: SESSION_AUDIENCE }),
     https: { forceSecure: process.env.NODE_ENV === "production" },
@@ -66,12 +70,7 @@ export async function verifySessionValue(value: string | undefined) {
 
 /** 서명·만료·계정·폐기를 검증한 세션의 사용자 이름. 검증 실패·저장소 장애는 null이다. */
 export async function verifiedSessionUser(value: string | undefined): Promise<string | null> {
-  if (!value || !loginIsConfigured()) return null;
+  if (!value) return null;
   const result = await adminSession().verify(value);
   return result.status === "valid" ? result.subject : null;
-}
-
-/** 이 앱이 발급한 세션을 폐기한다. `unavailable`이면 쿠키를 지우지 말고 503으로 다시 시도하게 한다. */
-export async function revokeSessionValue(value: string | undefined) {
-  return adminSession().revoke(value);
 }

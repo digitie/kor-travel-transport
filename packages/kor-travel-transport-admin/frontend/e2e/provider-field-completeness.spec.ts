@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { withAdminIdentity } from "./admin-identity-route";
+import { adminSessionValue } from "./admin-session";
 
 // 필드 채움률 게이트(PR #326): 수집·저장은 성공했지만 채워져 있던 원천 필드가 비어 들어온 원천은 운영 상태 목록에서
 // 실패(destructive)가 아니라 경고 톤 "품질 확인"이고, 펼치면 degraded 필드와 원천 규격 확인 안내가 보인다. "확인 필요"에는 센다.
@@ -16,7 +17,7 @@ const item = (source: string, name: string, job: string, extra: Record<string, u
 for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
   test(`필드 채움률 저하를 실패가 아닌 품질 확인으로 보인다 ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "field-completeness-e2e",
+    await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(),
       url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
     await page.route("**://*.vworld.kr/**", (route) => route.abort());
     await page.route("**/api/**", withAdminIdentity(async (route) => {

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { withAdminIdentity } from "./admin-identity-route";
+import { adminSessionValue } from "./admin-session";
 
 const observedAt = "2026-10-25T01:00:00Z";
 const lots = [1, 2].map((id) => ({ id, source_lot_id: `GMP-${id}`, legacy_source_lot_id: null, name: `국내선 제${id}주차장`, terminal: "국내선", category: "short", is_active: true }));
@@ -16,7 +17,7 @@ function bundle(airport: string, lot: number | null) {
 type FixtureState = { bootstrapError?: boolean; catalogEmpty?: boolean; empty?: boolean; analyticsError?: boolean; historyError?: boolean; historyDelayMs?: number; available?: number; marker?: string; feeMode?: "success" | "unsupported" | "error" };
 async function fixture(page: Page, state: FixtureState = {}) {
   const requests: string[] = []; const fees: unknown[] = []; const historyQueries: string[] = [];
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-parking-e2e", url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305", httpOnly: true, sameSite: "Strict" }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305", httpOnly: true, sameSite: "Strict" }]);
   await page.route("**/api/**", withAdminIdentity(async (route) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname.replace(/^\/api\/(?:transport\/|backend\/v1\/)/, ""); requests.push(path);
     if (path === "/api/ops/capabilities") {

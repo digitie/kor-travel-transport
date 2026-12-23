@@ -29,8 +29,18 @@ const SOURCE_LABEL = { db: "관리 화면에서 저장한 값", env: "환경 변
 const REASON_LABEL: Record<string, string> = {
   invalid_credentials: "아이디 또는 비밀번호 불일치",
   rate_limited: "시도 횟수 초과",
+  misconfigured: "로그인 설정 없음",
   not_configured: "로그인 설정 없음",
+  password_state_unavailable: "비밀번호 저장소를 읽지 못함",
+  session_state_unavailable: "세션 저장소를 읽지 못함",
+  rate_limit_unavailable: "시도 횟수를 확인하지 못함",
+  invalid_origin: "허용하지 않은 주소에서 요청",
+  invalid_json: "잘못된 요청",
+  body_too_large: "너무 큰 요청",
 };
+/** 1분 상한을 넘어 한 줄로 줄인 기록. 뒤에 건수가 붙는다. */
+const DROPPED = /^records_dropped\.(\d+)$/;
+const reasonText = (reason: string) => REASON_LABEL[reason] ?? reason.replace(DROPPED, "실패 $1건을 줄여서 기록");
 const KST = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
 const PAGE = 50;
 
@@ -56,7 +66,7 @@ async function readJsonFrom<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 const withReasonLabels = (rows: readonly AuthEventRow[]) =>
-  rows.map(row => ({ ...row, reason: row.reason ? REASON_LABEL[row.reason] ?? row.reason : row.reason }));
+  rows.map(row => ({ ...row, reason: row.reason && reasonText(row.reason) }));
 
 /** 역할 설정 오류(403)는 일반 실패와 구분해 알린다. */
 function failureMessage(error: unknown, what: string) {

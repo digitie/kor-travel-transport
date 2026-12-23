@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { adminSessionValue } from "./admin-session";
 
 async function session(page: Page) {
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-domain-fixture", url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
   await page.route("**://*.vworld.kr/**", route => route.abort());
 }
 const terminals = [

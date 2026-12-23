@@ -1,16 +1,15 @@
-import { normalizeOrigin, parseOriginList } from "@kor-travel/ui/admin-request";
-import type { NextRequest } from "next/server";
+import { isSameOriginRequest, parseOriginList, type RequestHeadersLike, type SameOriginOptions } from "@kor-travel/ui/admin-request";
 
-/**
- * 상태 변경 요청의 Origin이 설정한 공개 출처인가. 출처 정규화는 `@kor-travel/ui/admin-request`가 정본이다.
- * 설정이 비었으면 개발에서만 요청 자신의 출처를 허용한다(운영은 거절).
- */
-export function isAllowedOrigin(
-  request: NextRequest,
-  configuredOrigins = process.env.TRANSPORT_UI_PUBLIC_ORIGINS ?? process.env.TRANSPORT_UI_PUBLIC_ORIGIN ?? "",
-) {
-  const origin = normalizeOrigin(request.headers.get("origin") ?? "");
-  if (!origin) return false;
-  if (configuredOrigins.trim()) return parseOriginList(configuredOrigins).includes(origin);
-  return process.env.NODE_ENV !== "production" && origin === request.nextUrl.origin;
+const publicOrigins = () => process.env.TRANSPORT_UI_PUBLIC_ORIGINS ?? process.env.TRANSPORT_UI_PUBLIC_ORIGIN ?? "";
+
+/** 설정한 공개 출처만 받는다. 설정이 비었으면 개발에서만 요청 자신의 출처를 받고 운영은 거절한다. */
+export function adminOrigin(configured = publicOrigins()): SameOriginOptions {
+  return {
+    publicOrigins: parseOriginList(configured),
+    matchRequestOrigin: !configured.trim() && process.env.NODE_ENV !== "production",
+  };
 }
+
+/** 상태를 바꾸는 요청의 Origin이 허용한 출처인가. 판정은 `@kor-travel/ui/admin-request`가 한다. */
+export const isAllowedOrigin = (request: RequestHeadersLike, configured?: string) =>
+  isSameOriginRequest(request, adminOrigin(configured));

@@ -2,6 +2,7 @@ import { expectAdminShellWidth } from "@kor-travel/ui/ops-browser-test";
 import { expect, test } from "@playwright/test";
 import { ADMIN_IDENTITY } from "./admin-identity-route";
 import { requireLoopbackOrigin } from "./mobile-navigation-fixture";
+import { adminSessionValue } from "./admin-session";
 
 const station = {
   station_id: "EV001", provider_id: "EV001", name: "한빛도서관", address: "한빛로 12",
@@ -15,7 +16,7 @@ for (const width of [320, 390, 1440]) {
     const origin = requireLoopbackOrigin(baseURL);
     await page.setViewportSize({ width, height: width === 320 ? 568 : 900 });
     await page.context().addCookies([{
-      name: "kor_travel_transport_admin_session", value: "isolated-mobile-navigation",
+      name: "kor_travel_transport_admin_session", value: await adminSessionValue(),
       url: origin, httpOnly: true, sameSite: "Strict",
     }]);
     await page.route(url => url.origin !== origin, route => route.abort());

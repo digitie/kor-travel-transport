@@ -39,11 +39,13 @@ it("관리자 세션과 Origin을 검증하고 교체 뒤 초기 해시로 돌�
   vi.stubEnv("TRANSPORT_UI_PASSWORD_DB", undefined);
   vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", undefined);
   const signIn = (password: string) => login(request("login", "", { username: actor, password }));
+  const cookieOf = (response: Response) => response.headers.get("set-cookie")!.split(";")[0];
   try {
     const session = await signIn(current);
     expect(session.status).toBe(200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const read = () => GET(request("password", cookie));
+    let cookie = cookieOf(session);
+    const other = cookieOf(await signIn(current));
+    const read = (from = cookie) => GET(request("password", from));
     expect(await (await read()).json()).toEqual({ state: "unconfigured" });
     vi.stubEnv("TRANSPORT_UI_PASSWORD_DB", path);
     expect((await signIn(current)).status).toBe(503);
@@ -71,7 +73,13 @@ it("관리자 세션과 Origin을 검증하고 교체 뒤 초기 해시로 돌�
     cross.headers.set("origin", "https://other.test");
     expect((await POST(cross)).status).toBe(403);
     expect(await (await read()).json()).toEqual({ version: 0 });
-    expect(await (await POST(change())).json()).toEqual({ version: 1 });
+    const changed = await POST(change());
+    expect(await changed.json()).toEqual({ version: 1 });
+    // 바꾼 기기는 새 세션을 받고, 그 전에 받은 세션은 모두 끝난다.
+    expect((await read()).status).toBe(401);
+    expect((await read(other)).status).toBe(401);
+    cookie = cookieOf(changed);
+    expect(await (await read()).json()).toEqual({ version: 1 });
     expect((await POST(change())).status).toBe(409);
     expect((await signIn(current)).status).toBe(401);
     vi.stubEnv("TRANSPORT_UI_PASSWORD", undefined);
