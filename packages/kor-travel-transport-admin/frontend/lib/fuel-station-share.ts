@@ -1,4 +1,7 @@
 import { z } from "zod";
+
+import { publicFuelPricesStale } from "./public-fuel-freshness";
+
 const product=z.enum(["B027","D047","B034","K015"]);
 const requestSchema=z.object({station:z.string().regex(/^[1-9][0-9]{0,15}$/).refine(v=>Number.isSafeInteger(Number(v))),latitude:z.coerce.number().finite().min(32).max(39.5),longitude:z.coerce.number().finite().min(124).max(132),product});
 export type SharedStationRequest=z.infer<typeof requestSchema>;
@@ -14,8 +17,8 @@ const station=z.object({id:z.number().int().positive().refine(Number.isSafeInteg
 export type SharedFuelStation=z.infer<typeof station>;
 /** URL의 ID와 위치가 일치하는 실제 저장 행만 표시한다. URL의 이름·가격은 받지 않는다. */
 export function readSharedStation(payload:unknown,q:SharedStationRequest):{station:SharedFuelStation|null;stale:boolean|null}{
- const data=z.object({items:z.array(station).max(1000),fuel_prices_stale:z.boolean().optional()}).parse(payload);
- const stale=data.fuel_prices_stale??null;
+ const data=z.object({items:z.array(station).max(1000),fuel_prices_stale:z.boolean().optional(),fuel_prices_last_refreshed_at:z.string().max(100).nullish(),generated_at:z.string().max(100).optional()}).parse(payload);
+ const stale=publicFuelPricesStale(data);
  const matches=data.items.filter(item=>String(item.id)===q.station);
  if(matches.length!==1)return {station:null,stale};
  const item=matches[0];if(Math.abs(item.latitude-q.latitude)>.00101||Math.abs(item.longitude-q.longitude)>.00101)return {station:null,stale};

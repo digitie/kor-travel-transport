@@ -133,7 +133,8 @@ def test_recovery_module_does_not_import_the_export_routers():
 def test_fuel_freshness_cycles_and_schedules_follow_the_definitions():
     """경고 기준(2주기)은 정기 schedule 주기에서 온다. cron이 바뀌면 `FUEL_FRESHNESS_CYCLES`도 고쳐야 한다."""
     schedules = {schedule.job_name: schedule for schedule in dagster_definitions.definitions.schedules}
-    assert schedules["fuel_collection_job"].cron_schedule == "0 */8 * * *"
+    # 정기 회차 사이의 재시도 시각은 주기에 넣지 않는다(`test_fuel_region_retry.py`가 달력을 고정한다).
+    assert dagster_definitions.FUEL_REGULAR_HOURS == (0, 8, 16)
     assert schedules["rest_area_fuel_price_collection_job"].cron_schedule == "25 */4 * * *"
     assert FUEL_FRESHNESS_CYCLES == {OPINET_SOURCE: timedelta(hours=8), REST_AREA_FUEL_SOURCE: timedelta(hours=4)}
     # STOPPED 판정이 보는 schedule 이름이 실제 이름과 같다(다르면 STOPPED여도 계속 경보한다).

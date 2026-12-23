@@ -83,6 +83,8 @@ INCIDENT_SOURCE = "krex_traffic_incident"
 OPINET_SOURCE = "opinet_browser"
 # 정기 수집은 약 8시간 간격이다. 세 번 연속 성공하지 못하면 최신 유가를 오래됐다고 표시한다.
 FUEL_STALE_AFTER = timedelta(hours=24)
+#: 화면이 시도·시군구 일부만 보여 가격을 요청하기 전에 끝난 실패의 표지(`OpinetIncompleteRegionsError` 문장).
+OPINET_REGIONS_INCOMPLETE_MARKER = "Opinet browser region list is incomplete"
 KREX_PAGE_SIZE = 1000
 KREX_MAX_PAGES = 100
 KREX_MAX_FILTER_VALUES = 20
@@ -690,6 +692,7 @@ class TransportCollectionService:
         """`retry_failed_fuel`은 직전 유가 시도가 **실패**로 끝났을 때만 그 시도의 예약을 앞당긴다.
 
         `scheduled_at`은 정기 schedule tick 시각이다. 고속도로 성공의 다음 예정을 그 tick 기준으로 잡는다(`HIGHWAY_TICK_SLACK`).
+        유가는 놓친 정기 회차를 늦게 시작할 때만 받는다. 시작 기준으로 잡으면 다음 정기 tick이 "아직 이르다"로 건너뛴다.
 
         Dagster의 일시 오류 재시도(op RetryPolicy)와 관리자 "재시도"(`kortravel/admin-retry-of`)가 쓴다.
         직전 시도가 성공했거나 아직 시작 전이면 아무것도 바꾸지 않는다(정기 예약·호출 예산 유지).
@@ -804,6 +807,8 @@ class TransportCollectionService:
         else:
             regular_due = False
         fuel_due = fuel_enabled and not fuel_checkpoint_busy and (fuel_storage_only or regular_due or fuel_retry)
+        # claim 때 확정한 예약을 결과 기록이 시작 기준으로 다시 덮지 않는다.
+        keep_fuel_due = fuel_storage_only or fuel_retry or scheduled_at is not None
         highway_baselines: dict[str, int | None] = {}
         highway_released: frozenset[str] = frozenset()
         claimed_sources = []
@@ -847,7 +852,8 @@ class TransportCollectionService:
                 # 재시도는 원래 정기 예약(다음 tick)을 그대로 둔다. 미래 시각이므로 다른 실행은 여전히 건너뛴다.
                 fuel_claim_after = fuel_state_version(state)
                 continue
-            state.next_due_at = serialize_utc(state.last_started_at) + reservation
+            state.next_due_at = (scheduled_at if source == OPINET_SOURCE and scheduled_at is not None
+                                 else serialize_utc(state.last_started_at)) + reservation
             if source == OPINET_SOURCE:
                 state.next_due_at -= FUEL_NEXT_DUE_START_SLACK
                 fuel_claim_after = fuel_state_version(state)
@@ -1128,12 +1134,12 @@ class TransportCollectionService:
                             logger.info("fuel checkpoint already committed or superseded run_id=%s; no data rewritten", run_id)
                             break
                         snapshot = await self._collect_fuel(session, run_id, errors, fuel_result,
-                                                            preserve_due=fuel_storage_only or fuel_retry)
+                                                            preserve_due=keep_fuel_due)
                         if snapshot is not None:
                             fuel_station_count, fuel_price_count = await self._store_fuel_snapshot(
                                 session, run_id, snapshot,
                             )
-                            await self._mark_fuel_success(session, snapshot.collected_at, preserve_due=fuel_storage_only or fuel_retry)
+                            await self._mark_fuel_success(session, snapshot.collected_at, preserve_due=keep_fuel_due)
                         await session.commit()
                         checkpoint_to_ack = snapshot
                         break
@@ -1156,7 +1162,7 @@ class TransportCollectionService:
                             del errors[error_mark:]
                             await session.commit()
                             break
-                        await self._collect_fuel(session, run_id, errors, exc, preserve_due=fuel_storage_only or fuel_retry)
+                        await self._collect_fuel(session, run_id, errors, exc, preserve_due=keep_fuel_due)
                         await session.commit()
                         snapshot = None
                         fuel_station_count = fuel_price_count = 0
@@ -2654,6 +2660,21 @@ def _fuel_last_attempt_failed(state: TransportCollectionState | None) -> bool:
     if state is None or state.last_error is None or state.last_started_at is None:
         return False
     return state.last_success_at is None or serialize_utc(state.last_success_at) < serialize_utc(state.last_started_at)
+
+
+def fuel_retry_due(state: TransportCollectionState | None, *, now: datetime) -> bool:
+    """정기 시각 뒤의 재시도 시각에 유가 run을 띄울 것인가. 정상으로 끝난 회차 뒤에는 늘 False다.
+
+    1. 마지막 시도가 지역 목록 부족으로 실패했다 — 가격을 요청하지 않았으므로 다시 시도한다.
+    2. 예정 시각이 지났다 — 이 회차를 시작했으면 예정은 다음 정기 시각 15분 전이므로, 이 회차를 아직 시작하지 않았다는 뜻이다.
+       Dagster는 밀린 tick 가운데 마지막 하나만 평가하므로, 정기 시각에 멈춰 있었으면 그 회차를 여기서 시작한다. 이 조건이 없으면
+       재시도 시각이 정기 회차를 삼킨다.
+    """
+    if state is None or state.last_started_at is None:
+        return True
+    if _fuel_last_attempt_failed(state) and OPINET_REGIONS_INCOMPLETE_MARKER in (state.last_error or ""):
+        return True
+    return state.next_due_at is None or serialize_utc(state.next_due_at) <= now
 
 
 def _claim_without_outcome(state: TransportCollectionState | None) -> bool:
