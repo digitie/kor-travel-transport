@@ -6,6 +6,7 @@ import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from kric import (
@@ -162,7 +163,7 @@ async def test_first_run_stores_every_file_and_the_next_round_downloads_only_cha
     assert station.items_json[0] == {"location": "위치0", "reference_date": "2025-12-31"}
     assert station.items_json[4]["reference_date"] is None
 
-    # 같은 달의 나머지 실행은 포털을 부르지 않는다.
+    # 이번 기간에 받은 파일은 기간이 끝날 때까지 다시 보지 않는다.
     world.now += timedelta(days=1)
     assert (await world.collect())["status"] == "skipped" and world.pages == []
 
@@ -195,10 +196,10 @@ async def test_a_broken_file_keeps_the_old_data_and_fails_every_day_without_anot
     [station] = await world.rows(RailAmenityStation, dataset_id=TOILET)
     assert len(station.items_json) == 5
 
-    # 다음 날에는 그 파일의 수정일만 보고 같은 이유로 다시 실패한다. "할 일 없음"으로 성공하면 반년 동안 아무도 모른다.
+    # 다음 날에는 수정일만 보고 같은 이유로 다시 실패한다. "할 일 없음"으로 성공하면 반년 동안 아무도 모른다.
     world.now += timedelta(days=1)
     result = await world.collect()
-    assert (result["status"], world.pages, world.downloads) == ("failed", [TOILET], [])
+    assert (result["status"], len(world.pages), world.downloads) == ("partial", 16, [])
     [saved] = await world.rows(RailAmenityFile, dataset_id=TOILET)
     assert (saved.outcome, saved.error) == ("error", error)
 
@@ -219,6 +220,59 @@ async def test_a_new_parser_reads_the_rejected_file_again(world, monkeypatch):
     world.now += timedelta(hours=1)
     assert (await world.collect())["stored_file_count"] == 16
     assert TOILET in world.downloads
+
+
+async def test_the_window_is_checked_every_day_until_a_new_file_arrives(world):
+    """배포하며 12월에 손으로 받아도 1월 기간을 건너뛰지 않고, 포털이 기간 중간에 올린 파일도 받는다."""
+    world.now = datetime(2026, 12, 23, 3, tzinfo=UTC)
+    assert (await world.collect())["stored_file_count"] == 16
+    for day in (2, 3):
+        world.now = datetime(2027, 1, day - 1, 19, 20, tzinfo=UTC)
+        result = await world.collect()
+        assert (result["status"], len(world.pages), world.downloads) == ("success", 16, [])
+    world.modified[TOILET] = date(2027, 1, 3)
+    world.now += timedelta(days=1)
+    await world.collect()
+    assert (len(world.pages), world.downloads) == (16, [TOILET])
+    # 같은 날 다시 돌리면 부르지 않고, 다음 날부터 새로 받은 파일은 빼고 본다.
+    world.now += timedelta(hours=1)
+    assert (await world.collect())["status"] == "skipped"
+    world.now += timedelta(hours=23)
+    await world.collect()
+    assert TOILET not in world.pages and len(world.pages) == 15
+
+
+@pytest.mark.parametrize(("local", "inside"), [
+    ((2027, 1, 1, 23), False), ((2027, 1, 2, 0), True), ((2027, 1, 8, 23), True), ((2027, 1, 9, 0), False), ((2027, 7, 2, 4), True),
+    ((2027, 2, 2, 4), False),
+])
+def test_the_window_is_the_first_week_of_january_and_july_in_korea(local, inside):
+    now = datetime(*local, tzinfo=ZoneInfo("Asia/Seoul"))
+    start = rail_amenity_collection.window_start(now.astimezone(UTC))
+    assert start == (datetime(local[0], local[1], 2, tzinfo=ZoneInfo("Asia/Seoul")) if inside else None)
+
+
+async def test_a_new_parser_reads_the_file_again_even_after_a_network_failure(world, monkeypatch):
+    await world.collect()
+    monkeypatch.setattr(rail_amenity_collection, "PARSER_REVISION", 2)
+    world.modified[TOILET] = KricNetworkError("KRIC dataset page request failed")
+    world.now += timedelta(days=1)
+    assert (await world.collect())["stored_file_count"] == 15
+    [saved] = await world.rows(RailAmenityFile, dataset_id=TOILET)
+    assert saved.parser_revision == 1
+    del world.modified[TOILET]
+    world.now += timedelta(days=1)
+    await world.collect()
+    [saved] = await world.rows(RailAmenityFile, dataset_id=TOILET)
+    assert (world.downloads, saved.parser_revision) == ([TOILET], 2)
+
+
+async def test_unknown_headers_are_counted_not_named(world):
+    world.files[TOILET] = KricSchemaDriftError("KRIC dataset 941 XLSX", {"location": ("상세위치",)}, ("홍길동 010-0000-0000", "대합실"))
+    await world.collect()
+    texts = [row.parse_error for row in await world.rows(RawApiResponse, parse_status="schema_drift")]
+    texts += [row.error_message for row in await world.rows(CollectionRun)]
+    assert "상세위치" in texts[0] and "2개" in texts[0] and not any("홍길동" in text or "대합실" in text for text in texts)
 
 
 async def test_a_network_failure_is_retried_the_next_day_for_that_file_only(world):
@@ -274,6 +328,15 @@ async def test_a_new_station_is_linked_without_downloading(world):
     assert (result["status"], result["relinked_station_count"], world.pages) == ("skipped", 1, [])
     [saved] = await world.rows(RailAmenityFile, dataset_id=TOILET)
     assert saved.unlinked_count == 0
+    # 역 파일을 새로 받아 역 키가 바뀌면 그 수집이 끝날 때 다시 잇는다. 포털은 부르지 않는다.
+    world.pages = []
+    async with world.factory() as session:
+        place = await session.scalar(select(RailStationReference).where(RailStationReference.station_name == "새역"))
+        place.identity_key = "공항철도|공항철도선|새 키"
+        await session.commit()
+        assert await rail_amenity_collection.relink_amenity_stations(session) == 1
+    [station] = await world.rows(RailAmenityStation, dataset_id=TOILET)
+    assert (station.identity_key, world.pages) == ("공항철도|공항철도선|새 키", [])
 
 
 async def test_disabled_collection_does_nothing(world):
@@ -289,7 +352,7 @@ async def test_receipts_do_not_hold_the_file(world):
 
 async def test_the_copy_is_stored_instead_of_the_original_and_gives_the_same_stations(world):
     world.extra = {0: {"note": "담당 홍길동 010-0000-0000", "phone_number": "010-0000-0000"},
-                   1: {"note": "폐쇄(삭제요청)"}, 2: {"phone_number": "(02)000-0000 / 010-0000-0000"}}
+                   1: {"note": "폐쇄(삭제요청)"}, 2: {"phone_number": "(02)000-0000"}, 3: {"phone_number": "02-000-0000 / 010-0000-0000"}}
     result = await world.collect()
     assert result["files"]["toilet"]["rows"] == 5 and result["files"]["toilet"]["removed_facilities"] == 1
     [key] = [key for key in world.objects if f"/{TOILET}/" in key]

@@ -10,19 +10,19 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from kortravelcommon.snapshot_shrink import check_snapshot_shrink
 from kric import (
-    STATION_AMENITY_DATASETS, KricFileClient, KricFileDatasetInfo, KricNetworkError, KricRateLimitError, KricServerError,
-    RustfsObjectStore,
+    STATION_AMENITY_DATASETS, KricFileClient, KricFileDatasetInfo, KricNetworkError, KricRateLimitError, KricSchemaDriftError,
+    KricServerError, RustfsObjectStore,
 )
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.time_utils import now_utc
+from app.core.time_utils import SEOUL_TZ, now_utc
 from app.models import CollectionRun, RailAmenityFile, RailAmenityStation, RailStationReference, RawApiResponse, ReferenceExportState
 from app.services.export_rail_timetable import KRIC_FILE_SCOPE, RAIL_REFERENCE_KIND
 from app.services.kric_collection import aware
@@ -35,11 +35,11 @@ logger = logging.getLogger(__name__)
 
 TRIGGER = "dagster_rail_amenities"
 SOURCE = "kric_station_amenities"
-#: 확인을 마친 파일을 다시 확인하는 간격. 일정은 1월과 7월의 2~8일에 돌아 정상이면 그달 첫 실행만 포털을 부른다.
-#: 배포 뒤 손으로 한 번 받은 자료가 이보다 새것이면 다음 일정은 건너뛴다.
-CHECK_AFTER = timedelta(days=20)
-#: 게시하지 못한 파일은 다음 날 다시 확인한다. 실행 시각이 흔들려 24시간보다 짧게 둔다.
-RETRY_AFTER = timedelta(hours=20)
+#: 확인 기간(KST). 일정 `20 4 2-8 1,7 *`과 같다. 이 기간에는 날마다 수정일을 보고, 기간 안에 새 파일을 받은 자료는 더 보지 않는다.
+#: 포털이 기간 중간에 파일을 올려도 반년을 기다리지 않는다. 기간 밖에 손으로 받은 자료는 다음 기간을 건너뛰게 하지 않는다.
+WINDOW_MONTHS, WINDOW_DAYS = (1, 7), range(2, 9)
+#: 같은 날 다시 돌리면 확인한 파일은 부르지 않는다. 실행 시각이 흔들려 24시간보다 짧게 둔다.
+RECHECK_AFTER = timedelta(hours=20)
 #: 파일 사이의 쉬는 시간.
 REQUEST_INTERVAL_SECONDS = 5
 #: 새 파일의 행이 이 비율보다 많이 줄면 게시하지 않는다.
@@ -65,6 +65,45 @@ async def published_station_names(session: AsyncSession) -> dict[StationName, st
     return unique_station_keys(
         (row.identity_key, row.rail_operator_name, row.operating_line_name, row.station_name)
         for row in (await session.execute(query)).all() if members is None or row.id in members)
+
+
+async def relink_amenity_stations(session: AsyncSession) -> int:
+    """저장한 편의시설 역을 지금 역 목록에 다시 잇는다. DB만 읽는다. 역 파일을 새로 받은 뒤와 편의시설 수집을 시작할 때 부른다."""
+    names = await published_station_names(session)
+    if not names:  # 역 목록이 비면 연결을 지우지 않는다.
+        await session.commit()
+        return 0
+    station = RailAmenityStation
+    changed = [
+        {"dataset_id": row.dataset_id, "operator_name": row.operator_name, "line_name": row.line_name, "station_name": row.station_name,
+         "identity_key": identity_key}
+        for row in (await session.execute(select(
+            station.dataset_id, station.operator_name, station.line_name, station.station_name, station.identity_key))).all()
+        # 저장된 이름은 이미 정리한 값이라 별칭이 늘어도 다시 정리할 수 있다.
+        if row.identity_key != (identity_key := names.get(amenity_station_key(row.operator_name, row.line_name, row.station_name)))]
+    if changed:
+        await session.execute(update(station), changed)
+        counts = dict((await session.execute(
+            select(station.dataset_id, func.count()).where(station.identity_key.is_(None)).group_by(station.dataset_id))).tuples().all())
+        for file in (await session.scalars(select(RailAmenityFile).where(RailAmenityFile.collected_at.is_not(None)))).all():
+            file.unlinked_count = counts.get(file.dataset_id, 0)
+    await session.commit()
+    return len(changed)
+
+
+def _count_unknown_headers(exc: Exception) -> Exception:
+    """모르는 열 이름은 개수만 남긴다. 제목 줄이 밀리면 그 자리에 자료 값(이름, 전화번호)이 올 수 있다."""
+    if not isinstance(exc, KricSchemaDriftError) or not exc.unexpected_keys:
+        return exc
+    return KricSchemaDriftError(exc.endpoint, exc.missing_fields, (f"{len(exc.unexpected_keys)}개",), unverified_fields=exc.unverified_fields)
+
+
+def window_start(now: datetime) -> datetime | None:
+    """지금이 확인 기간이면 그 시작(KST 자정)."""
+    local = now.astimezone(SEOUL_TZ)
+    if local.month not in WINDOW_MONTHS or local.day not in WINDOW_DAYS:
+        return None
+    return local.replace(day=WINDOW_DAYS[0], hour=0, minute=0, second=0, microsecond=0)
 
 
 class RailAmenityCollectionService:
@@ -95,40 +134,23 @@ class RailAmenityCollectionService:
         if not self.settings.rail_reference_collection_enabled:
             return {"status": "skipped", "reason": "rail reference collection is disabled"}
         # 역 목록이나 별칭이 바뀌었을 수 있어 파일을 받지 않는 날에도 연결을 다시 맞춘다.
-        relinked = await self._relink(session)
+        relinked = await relink_amenity_stations(session)
         due = await self._due(session)
         if not due:
             return {"status": "skipped", "reason": "no amenity file is due", "relinked_station_count": relinked}
         return {**await self._collect(session, due), "relinked_station_count": relinked}
 
-    async def _relink(self, session: AsyncSession) -> int:
-        names = await published_station_names(session)
-        changed = 0
-        if names:  # 역 목록이 비면 연결을 지우지 않는다.
-            for row in (await session.scalars(select(RailAmenityStation))).all():
-                # 저장된 이름은 이미 정리한 값이라 별칭이 늘어도 다시 정리할 수 있다.
-                identity_key = names.get(amenity_station_key(row.operator_name, row.line_name, row.station_name))
-                if row.identity_key != identity_key:
-                    row.identity_key, changed = identity_key, changed + 1
-            if changed:
-                await session.flush()
-                counts = dict((await session.execute(
-                    select(RailAmenityStation.dataset_id, func.count()).where(RailAmenityStation.identity_key.is_(None))
-                    .group_by(RailAmenityStation.dataset_id))).tuples().all())
-                for file in (await session.scalars(select(RailAmenityFile).where(RailAmenityFile.collected_at.is_not(None)))).all():
-                    file.unlinked_count = counts.get(file.dataset_id, 0)
-        await session.commit()
-        return changed
-
     async def _due(self, session: AsyncSession) -> list[int]:
         saved = {row.dataset_id: row for row in (await session.scalars(select(RailAmenityFile))).all()}
         now, due = now_utc(), []
+        start = window_start(now)
         for dataset_id in STATION_AMENITY_DATASETS:
             row = saved.get(dataset_id)
             if row is not None and row.parser_revision == PARSER_REVISION:
-                # 게시하지 못한 파일은 그달의 남은 날에 다시 본다. 내용이 이상한 파일은 수정일이 그대로면 받지 않고 실패만 이어 간다.
-                # 다음 확인이 반년 뒤라, 한 번 실패하고 조용히 끝나면 아무도 모른다.
-                if now - aware(row.checked_at) < (CHECK_AFTER if row.outcome in {"stored", "unchanged"} else RETRY_AFTER):
+                # 내용이 이상한 파일은 수정일이 그대로면 받지 않고 실패만 이어 간다. 다음 확인이 반년 뒤라 조용히 끝내지 않는다.
+                received = (start is not None and row.outcome in {"stored", "unchanged"} and row.collected_at is not None
+                            and aware(row.collected_at) >= start)
+                if received or now - aware(row.checked_at) < RECHECK_AFTER:
                     continue
             due.append(dataset_id)
         await session.commit()
@@ -151,11 +173,12 @@ class RailAmenityCollectionService:
                                "request_params_json": {"dataset_id": dataset_id}}
                     row = await session.get(RailAmenityFile, dataset_id)
                     if row is None:
-                        row = RailAmenityFile(dataset_id=dataset_id, amenity_code=code)
+                        row = RailAmenityFile(dataset_id=dataset_id, amenity_code=code, parser_revision=0)
                         session.add(row)
                     same_parser = row.parser_revision == PARSER_REVISION
                     previous_error = row.error
-                    row.checked_at, row.outcome, row.error, row.parser_revision = now_utc(), "pending", None, PARSER_REVISION
+                    # 읽는 방법의 번호는 게시하거나 거절할 때만 적는다. 접속만 실패했는데 적으면 옛 방법으로 읽은 자료가 최신으로 보인다.
+                    row.checked_at, row.outcome, row.error = now_utc(), "pending", None
                     known, rejected = (row.modified_on, row.rejected_modified_on) if same_parser else (None, None)
                     row.rejected_modified_on = rejected
                     await session.commit()
@@ -193,13 +216,13 @@ class RailAmenityCollectionService:
                                                       **files[code]})))
                     except (KricNetworkError, KricServerError, KricRateLimitError, AmenityFileRejected) as exc:
                         await session.rollback()
-                        changed = run_error_message(exc, secrets=secrets) if is_schema_drift_error(exc) else None
+                        changed = run_error_message(_count_unknown_headers(exc), secrets=secrets) if is_schema_drift_error(exc) else None
                         drift = drift or changed
                         row = await session.get(RailAmenityFile, dataset_id)
                         row.outcome = "error"
                         row.error = str(exc) if isinstance(exc, AmenityFileRejected) else type(exc).__name__
                         if changed or isinstance(exc, AmenityFileRejected):
-                            row.rejected_modified_on = modified
+                            row.rejected_modified_on, row.parser_revision = modified, PARSER_REVISION
                         files[code] = {"outcome": "error", "error": row.error}
                         session.add(RawApiResponse(
                             **receipt, status_code=0, received_at=now_utc(),
@@ -258,7 +281,7 @@ class RailAmenityCollectionService:
                                    default=None),
                 items_json=items))
         row.outcome, row.collected_at, row.modified_on, row.rejected_modified_on = "stored", now_utc(), modified, None
-        row.row_count, row.unlinked_count = row_count, unlinked
+        row.row_count, row.unlinked_count, row.parser_revision = row_count, unlinked, PARSER_REVISION
         return {"outcome": "stored", "rows": row_count, "stations": len(grouped), "unlinked": unlinked,
                 "removed_facilities": copy["removed_facility_count"],
                 "previous_rows": previous_rows,

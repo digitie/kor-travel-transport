@@ -1,6 +1,7 @@
 """편의시설 파일의 사본: 남기는 번호, 빼는 시설, 임시 파일. 이름과 번호는 모두 지어낸 것이다."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from io import BytesIO
 import tempfile
@@ -20,7 +21,14 @@ from app.services.rail_amenity_copy import ITEM_FIELDS, build_copy, office_phone
     ("051-000-0000~4", "051-000-0000"),
     # 휴대전화, 지역번호가 없는 번호, 이름, 자릿수가 모자란 번호는 버린다.
     ("010-0000-0000", None), ("1000000000", None), ("010 0000 0000", None), ("016-000-0000", None), ("2000-0000", None),
-    ("홍길동", None), ("1588-00", None), ("02-000-0000(홍길동 010-0000-0000)", "02-000-0000"),
+    ("010/1588-0000", None), ("010~1588-0000", None), ("010\u20131588-0000", None), ("010\n1588-0000", None), ("+82 10-1588-0000", None),
+    ("02\u2013000\u20130000", "02-000-0000"), ("０２－０００－００００", "02-000-0000"),
+    ("홍길동", None), ("1588-00", None), ("02-000-0000(홍길동)", "02-000-0000"),
+    # 휴대전화가 섞인 칸은 기관 번호까지 통째로 비운다.
+    ("02-000-0000(홍길동 010-0000-0000)", None), ("1588-0000 / 010-0000-0000", None),
+    # 정상 기관 번호는 지워지지 않는다.
+    ("052-000-0000", "052-000-0000"), ("064-000-0000", "064-000-0000"), ("1644-0000", "1644-0000"), ("1899-0000", "1899-0000"),
+    ("0502-000-0000", "0502-000-0000"), ("031-0000-1016", "031-0000-1016"), ("02-1016-0000", "02-1016-0000"), ("1588-0000, 02-0000-0000", "1588-0000, 02-0000-0000"),
 ])
 def test_only_office_numbers_are_kept(value, expected):
     assert office_phone_numbers(value) == expected
@@ -49,6 +57,28 @@ def test_facilities_noted_as_gone_are_removed_and_counted(note, removed):
 def test_the_note_never_leaves_and_a_text_with_a_mobile_number_is_dropped():
     copy = _copy({"location": "역무실 010-0000-0000", "operating_hours": "09:00~18:00", "note": "담당 홍길동"})
     assert "note" not in ITEM_FIELDS and copy["rows"][0]["item"] == {"operating_hours": "09:00~18:00", "reference_date": None}
+
+
+@pytest.mark.parametrize("number", [
+    "010\u20130000\u20130000", "010\u20100000\u20100000", "010－0000－0000", "010~0000~0000", "010/0000/0000", "010_0000_0000", "010·0000·0000",
+    "010\u00a00000\u00a00000", "010\n0000\n0000", "０１０-００００-００００", "+821000000000", "+82 10-0000-0000", "8210 0000 0000", "(010) 0000 - 0000",
+])
+def test_a_mobile_number_is_found_whatever_separates_the_digits(number):
+    copy = _copy({"location": f"역무실 {number}", "operating_hours": f"09:00~18:00 {number}", "phone_number": number, "floor": "1"})
+    assert copy["rows"][0]["item"] == {"floor": "1", "reference_date": None}
+
+
+@pytest.mark.parametrize("field", ["operator_name", "line_name", "station_name"])
+def test_a_facility_whose_station_names_hold_a_mobile_number_is_removed(field):
+    file = _file({"location": "대합실"}, {"location": "승강장"})
+    file = replace(file, rows=(replace(file.rows[0], **{field: "역 010-0000-0000"}), file.rows[1]))
+    copy = read_copy(build_copy(file, content=b"original", modified_on=date(2026, 4, 9)))
+    assert [row["item"]["location"] for row in copy["rows"]] == ["승강장"] and copy["removed_facility_count"] == 1
+
+
+@pytest.mark.parametrize("value", ["05:30~24:00", "평일 10:00~19:00, 토 10:00~17:00", "1번 출구 앞 100m", "10-1, 10-2", "02-1019-0000", "2016.10.01 1200x1500"])
+def test_other_numbers_are_not_mistaken_for_a_mobile_number(value):
+    assert _copy({"location": value})["rows"][0]["item"]["location"] == value
 
 
 @pytest.mark.parametrize("broken", [False, True])

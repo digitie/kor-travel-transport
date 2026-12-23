@@ -65,7 +65,7 @@ from app.services.general_rail_collection import GeneralRailCollectionService
 from app.services.general_rail_reference import GeneralRailReferenceCollectionService
 from app.services.kakao_place_locations import KakaoPlaceCollectionService
 from app.services.place_locations import PlaceLocationCollectionService
-from app.services.rail_amenity_collection import RailAmenityCollectionService
+from app.services.rail_amenity_collection import RailAmenityCollectionService, relink_amenity_stations
 from app.services.rail_maritime_collection import RailMaritimeCollectionService
 from app.services.vadahub_collection import VadaHubCollectionService
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, RestAreaCollectionService
@@ -1326,7 +1326,11 @@ def _collect_bus_reference() -> dict[str, Any]:
 @_redact_op_errors
 def collect_rail_reference(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
-        return _emit_field_completeness(context, _run_field_gated(lambda: _collect_reference("rail")))
+        result = _run_field_gated(lambda: _collect_reference("rail"))
+        # 역 키가 바뀌면 편의시설이 끊긴다. 저장된 자료만 다시 잇고 파일은 받지 않는다. 역 파일을 받지 않은 회차에도 앞 회차의 몫까지 맞춘다.
+        if (relinked := asyncio.run(_run_with_session(_settings(), relink_amenity_stations))):
+            context.log.info(f"rail amenity stations relinked: {relinked}")
+        return _emit_field_completeness(context, result)
 
 
 @op
