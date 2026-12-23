@@ -24,9 +24,12 @@ test("다른 탭에서 역할이 바뀌면 점검 결과를 지우고 조회 역
   await screen.findByText(/이전 응답/);
   role = "viewer";
   await act(async () => { window.dispatchEvent(new Event("focus")); });
-  await waitFor(() => expect(screen.queryByText("연결 검사")).toBeNull());
+  // 권한을 다시 확인하는 동안에는 화면 전체가 "불러오는 중"이다. 점검이 사라진 것만 보면 그 순간에 통과해 요청 도구를 찾지 못한다.
+  await waitFor(() => {
+    expect(screen.queryByText("연결 검사")).toBeNull();
+    expect(screen.getByText("GET /v1/transport/collector-status")).toBeTruthy();
+  });
   expect(screen.queryByText(/이전 응답/)).toBeNull();
-  expect(screen.getByText("GET /v1/transport/collector-status")).toBeTruthy();
   await act(async () => { window.dispatchEvent(new Event("kor-travel-transport:admin-logout")); });
   expect(screen.queryByText("GET /v1/transport/collector-status")).toBeNull();
 });
