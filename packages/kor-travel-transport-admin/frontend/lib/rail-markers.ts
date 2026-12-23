@@ -1,5 +1,8 @@
 import { seoulDate, serviceTime } from "./journey";
 
+/** 이보다 오래된 시간표로는 예정 시각을 보여 주지 않는다. 서버의 `TIMETABLE_STALE_AFTER`와 같다. */
+const TIMETABLE_STALE_AFTER_MS = 8 * 24 * 3600_000;
+
 export type RailSummary = {
   place_id: number; status: "unlinked" | "day_unresolved" | "not_collected" | "stored";
   stale: boolean; collected_at: string | null; departure_count: number;
@@ -15,7 +18,7 @@ export function railMarkerLabel(data: RailSummaries | undefined, row: RailSummar
   if (data.basis !== "calendar" || row.status === "day_unresolved") return "운행일 확인 필요";
   if (row.status === "not_collected") return "시간표 수집 대기";
   const collected = row.collected_at ? Date.parse(row.collected_at) : NaN;
-  if (row.stale || !Number.isFinite(collected) || now - collected > 48 * 3600_000 || collected > now + 5_000) return "시간표 갱신 필요";
+  if (row.stale || !Number.isFinite(collected) || now - collected > TIMETABLE_STALE_AFTER_MS || collected > now + 5_000) return "시간표 갱신 필요";
   const value = row.next_departure?.departure_time;
   if (!value) return row.departure_count ? "다음 예정 확인 필요" : "저장 운행편 없음";
   if (!/^(?:0[5-9]|1\d|2[0-3])[0-5]\d[0-5]\d$/.test(value)) return "예정 시각 확인 필요";

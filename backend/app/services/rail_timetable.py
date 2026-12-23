@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.time_utils import now_utc, to_seoul
 from app.models import KricStationCode, KricTimetableAttempt, KricTimetableSnapshot, RailServiceDay, RailStationReference
 from app.schemas import RailDepartureItem, RailTimetableItem, RailTimetableResponse
-from app.services.kric_collection import aware
+from app.services.kric_collection import TIMETABLE_STALE_AFTER, aware
 
 #: 공휴일 달력(`rail_service_days`)의 운행 요일을 믿는 확인 나이 상한. 넘으면 날짜로 요일을 정하지 않는다.
 CALENDAR_MAX_AGE = timedelta(hours=48)
@@ -137,7 +137,7 @@ async def stored_rail_timetables(
             if snapshot.day_code != day_code:
                 item.day_fallback = "saturday_uses_holiday"
             item.collected_at = aware(snapshot.collected_at)
-            item.stale = now - item.collected_at > timedelta(hours=24)
+            item.stale = now - item.collected_at > TIMETABLE_STALE_AFTER
             item.departure_count = len(snapshot.items_json)
             humetro = bool(snapshot.items_json) and all(row.get("provider_operation") == "humetro/stationtime" for row in snapshot.items_json)
             item.source_name = "부산교통공사" if humetro else "KRIC"

@@ -45,7 +45,7 @@ function MetroNotices({ loading, failed, data, table }: Pick<SummaryProps, "load
     <MetroRequestNotice loading={loading} failed={failed} hasData={Boolean(data)} />
     {data?.basis === "calendar_unavailable" ? <p className="quiet">공휴일 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : data?.basis === "overnight_unresolved" ? <p className="quiet">새벽 운행일은 확인이 필요합니다. 운행 기준을 선택해 주세요.</p> : null}
     {table?.day_fallback ? <p className="quiet">{holidayNotice}</p> : null}
-    {table?.stale ? <p className="quiet">24시간이 지난 저장본입니다. 이후 예정은 표시하지 않습니다.</p> : null}
+    {table?.stale ? <p className="quiet">8일이 지난 저장본입니다. 이후 예정은 표시하지 않습니다.</p> : null}
     <MetroCollectionNotice table={table} />
     {table && table.status !== "stored" ? <p className="quiet">{table.status === "day_unresolved" ? "선택한 운행 기준을 확인해 주세요." : "저장 시간표가 아직 없습니다. 운행이 없다는 뜻은 아닙니다."}</p> : null}
     {table?.status === "stored" && !table.items.length ? <p className="quiet">마지막 정상 응답에 시간표가 없습니다. 운행 중단을 의미하지 않습니다.</p> : null}
