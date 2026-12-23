@@ -12,6 +12,7 @@ from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import now_utc, serialize_utc
 from app.ev_stations import search as ev_search, station as ev_station
 from app.models import MobilityRecord as Record
+from app.services import ferry_specs
 
 Dataset = Literal["parking", "parking-live", "shelters", "ev", "ferry", "forecast", "specs"]
 
@@ -95,6 +96,14 @@ def mobility_router(get_db, *, export=False):
     ):
         if session.bind.dialect.name == "postgresql":
             await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        if dataset == "specs":
+            # 배마다 받은 시각이 다르다. 응답의 collected_at은 그중 가장 최근이고, 각 배의 시각은 항목의 collected_at이다.
+            specs = await ferry_specs.listed(session)
+            if not specs:
+                raise unavailable(ProblemCode.EXPORT_NO_HISTORY, "아직 수집된 자료가 없습니다.")
+            found = [item for item in specs if q.strip() in " ".join(v for v in item.values() if isinstance(v, str))]
+            return dict(items=found[offset:offset + limit], collected_at=max(item["collected_at"] for item in specs),
+                        has_more=len(found) > offset + limit)
         at = await session.scalar(
             select(Record.collected_at).where(Record.dataset == dataset, Record.ordinal == 0)
         )
@@ -108,8 +117,7 @@ def mobility_router(get_db, *, export=False):
         rows = (await session.scalars(stmt.order_by(Record.ordinal).offset(offset).limit(limit + 1))).all()
         items = [visible(r) for r in rows[:limit]]
         if dataset == "ferry" and items:
-            specs = await session.scalars(select(Record.payload).where(Record.dataset == "specs"))
-            attach(items, specs, ["vessel_code"], "spec")
+            attach(items, await ferry_specs.listed(session), ["vessel_code"], "spec")
         return dict(items=items, collected_at=serialize_utc(at), has_more=len(rows) > limit)
 
     return router

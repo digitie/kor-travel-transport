@@ -104,7 +104,6 @@ def test_claim_lock_timeout_is_retried_once_in_the_same_run(monkeypatch) -> None
 
 @pytest.mark.parametrize("message", [
     "Opinet browser resource policy failed command=Fetch.failRequest cause=Error reason=unclassified",
-    "Opinet browser region list is incomplete: level=sido found=9 expected>=16",
     "Opinet browser action failed: phase=reload:lpg:region=충청북도/증평군; cause=TimeoutError; events=none",
     "(sqlalchemy.dialects.postgresql.asyncpg.Error) canceling statement due to lock timeout",
 ])
@@ -118,6 +117,8 @@ def test_transient_collection_failures_are_retried(monkeypatch, message) -> None
 
 @pytest.mark.parametrize("message", [
     "Opinet browser response rate limited: HTTP 429",
+    # 지역 목록 부족은 같은 run이 아니라 재시도 시각의 새 run이 맡는다(`test_fuel_region_retry.py`).
+    "Opinet browser region list is incomplete: level=sido found=9 expected>=16",
     "Opinet browser response appears to be an access-block page",
     "Opinet browser response denied access: HTTP 403",
     "python-opinet-api returned no usable fuel prices",

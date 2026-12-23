@@ -10,7 +10,9 @@ from sqlalchemy import delete, select, update
 from test_service_exports import HEADERS, LOOPBACK_CLIENT, TOKEN, _run
 
 from app.main import create_app
-from app.models import KricRouteSnapshot, KricStationCode, RailStationReference, ReferenceExportState
+from app.models import (
+    KricRouteSnapshot, KricStationCode, RailAmenityFile, RailAmenityStation, RailStationReference, ReferenceExportState,
+)
 from app.services.general_rail_reference import KRIC_GENERAL_SCOPE, KRIC_GENERAL_SOURCE
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
 
@@ -111,6 +113,58 @@ def test_neighbors_need_one_verified_stop_on_the_next_sequence(client):
         row.stops_json = [{key: value for key, value in stop.items() if key != "next_verified"} for stop in row.stops_json]
     _run(client, forget)
     assert _neighbors(client, "6", "새절") == (("unverified", None), ("unverified", None))
+
+
+def test_branches_name_the_only_neighbor_and_list_the_rest(client):
+    def links(*rows):
+        return [{"operator_code": "S1", "station_code": code, "verified": verified} for code, verified in rows]
+
+    def save(by_name, end=None):
+        async def change(session):
+            row = await session.get(KricRouteSnapshot, ("01", "2"))
+            row.stops_json = [{**stop, "next_links": links(*by_name[stop["station_name"]]), "branch_end": stop["station_name"] == end}
+                              if stop["station_name"] in by_name else
+                              {key: value for key, value in stop.items() if key != "next_links"} for stop in row.stops_json]
+        _run(client, change)
+
+    # 본선만 이웃임을 확인했고 지선은 근거가 없다. 하나로 줄이지 않고 확인된 역만 목록으로 준다.
+    save({"신도림": [("233", True), ("247", None)], "대림": [("232", True)], "도림천": []})
+    route = _route(client, "2", "신도림")
+    assert (route["next"]["status"], route["next"]["stop"]) == ("branched", None)
+    assert [(stop["station_name"], stop["identity_key"]) for stop in route["next"]["stops"]] == [("대림", _key("2", "대림"))]
+    assert route["previous"] == {"status": "sequence_gap", "stop": None, "stops": []}
+    # 이웃일 수 있는 역이 하나이고 확인했으면 앞뒤 역이다. 이웃이 아닌 지선 역은 후보에서 빠진다.
+    assert _neighbors(client, "2", "대림") == (("known", "신도림"), ("known", "구로디지털단지"))
+    assert _neighbors(client, "2", "구로디지털단지")[0] == ("known", "대림")
+    assert _neighbors(client, "2", "도림천") == (("branched", None), ("branched", None))
+    # 둘 다 확인되면 실제로 갈라지는 역이다.
+    save({"신도림": [("233", True), ("247", True)]})
+    side = _route(client, "2", "신도림")["next"]
+    assert (side["status"], [stop["station_name"] for stop in side["stops"]]) == ("branched", ["대림", "도림천"])
+    assert _neighbors(client, "2", "도림천")[0] == ("known", "신도림")
+    # 지선이 끝나는 역은 후보가 없는 쪽이 끝이다. 표시가 없거나 후보가 남으면 끝이라고 하지 않는다.
+    save({"신도림": [("233", True), ("247", True)], "도림천": []}, end="도림천")
+    assert _neighbors(client, "2", "도림천") == (("known", "신도림"), ("list_end", None))
+    save({"신도림": [("233", True), ("247", True)], "도림천": [("232", None)]}, end="도림천")
+    assert _neighbors(client, "2", "도림천")[1] == ("branched", None)
+    # 확인하지 못한 후보 하나는 이웃으로 내지 않는다.
+    save({"신도림": [("233", None)]})
+    assert _route(client, "2", "대림")["previous"] == {"status": "branched", "stop": None, "stops": []}
+
+
+def test_codes_from_two_files_match_by_unique_name(client):
+    async def recode(session):  # 부산 1호선 다대포 쪽처럼 두 자료의 코드가 전혀 다르다.
+        await session.execute(update(KricStationCode).where(KricStationCode.station_name == "서면").values(station_code="195"))
+    _run(client, recode)
+    assert _neighbors(client, "1", "서면") == (("known", "범내골"), ("known", "부전"))
+    keys = {stop["station_name"]: stop["identity_key"] for stop in _route(client, "1", "범내골")["stops"]}
+    assert keys["서면"] == _key("1", "서면")
+
+    async def twin(session):  # 철도역과 이어지지 않은 코드라도 같은 이름이 둘이면 정하지 않는다.
+        session.add(KricStationCode(operator_code="BS", line_code="1", station_code="196", operator_name="운영기관",
+                                    line_name="1호선", station_name="서면", active=True, last_seen_at=NOW))
+    _run(client, twin)
+    assert _get(client, _key("1", "서면")).json()["routes"]["status"] == "not_listed"
 
 
 def test_repeated_station_and_shared_codes_stay_unresolved(client):
@@ -230,3 +284,34 @@ def test_keys_auth_and_etag_follow_the_timetable_export(client):
     assert _get(client, _key("2", "시청"), **{"If-None-Match": first.headers["etag"]}).status_code == 304
     denied = client.get("/v1/service/exports/rail-stations/{}/detail".format(quote(_key("2", "시청"), safe="")))
     assert denied.status_code == 404 and "code" not in denied.json()
+
+
+def test_amenities_say_listed_missing_or_not_collected(client):
+    def amenities():
+        body = _get(client, _key("2", "시청")).json()
+        assert len(body["amenities"]) == 16
+        return {item["code"]: item for item in body["amenities"]}
+
+    assert {item["status"] for item in amenities().values()} == {"not_collected"}
+
+    async def store(session):
+        for dataset_id, code, collected in ((941, "toilet", NOW), (933, "elevator", NOW), (929, "nursing_room", None)):
+            session.add(RailAmenityFile(
+                dataset_id=dataset_id, amenity_code=code, checked_at=NOW, outcome="stored" if collected else "error", parser_revision=1,
+                collected_at=collected, modified_on=NOW.date() if collected else None, row_count=1 if collected else None))
+        await session.flush()
+        for dataset_id, name, key in ((941, "시청", _key("2", "시청")), (933, "신도림", _key("2", "신도림")), (933, "시청", None)):
+            session.add(RailAmenityStation(
+                dataset_id=dataset_id, operator_name="운영기관", line_name="2호선", station_name=name, identity_key=key,
+                reference_date=NOW.date(), items_json=[
+                    {"location": "대합실", "gate": "내부", "reference_date": "2026-12-22"}, {"location": "승강장", "reference_date": None}]))
+    _run(client, store)
+    found = amenities()
+    toilet = found["toilet"]
+    assert (toilet["name"], toilet["status"], toilet["reference_date"]) == ("화장실", "listed", "2026-12-22")
+    assert [(item["location"], item["gate"], item["reference_date"]) for item in toilet["items"]] == [
+        ("대합실", "내부", "2026-12-22"), ("승강장", None, None)]
+    assert datetime.fromisoformat(toilet["collected_at"]) == NOW
+    # 파일에 없는 역은 "시설 없음"이 아니라 "자료 없음"이다. 이름만 같고 잇지 못한 행은 보이지 않는다.
+    assert (found["elevator"]["status"], found["elevator"]["items"], found["elevator"]["reference_date"]) == ("no_data", [], None)
+    assert (found["nursing_room"]["status"], found["nursing_room"]["collected_at"]) == ("not_collected", None)

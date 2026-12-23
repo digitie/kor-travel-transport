@@ -138,6 +138,38 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 `TRANSPORT_ADMIN_WRITE_TOKEN` 32자 이상인지 본다). 공개 parking-radar 웹(:12303)·두 공개 gateway는 표지를 덮어쓰도록
 같은 릴리스에 들어 있다. 확인 절차는 [성능 기준](../architecture/performance.md) "25초 시한과 앞단 30초 여유".
 
+### 실행 파일만 담은 웹 이미지 — Compose 먼저, 이미지 나중(2026-12-22, PR #467)
+
+새 웹 이미지에는 `next`가 없고 `npm run start`도 돌지 않는다. **옛 Compose에 새 이미지를 붙이면 컨테이너가 재시작을 되풀이한다.** 새 Compose의
+시작 명령은 이미지에 `server.js`가 있으면 `node server.js`로, 없으면 전과 같은 명령으로 띄운다.
+
+공개 웹은 이미지가 따로 있고 관리 웹, 유가 웹, 충전소 웹은 한 이미지를 함께 쓴다. 이미지를 바꾸기 전에 네 곳의 Compose를 모두 새것으로 바꾼다.
+유가와 충전소는 배포 폴더에 따로 둔 사본을 쓰므로 관리 웹만 배포해서는 바뀌지 않는다. odroid의 사본은
+`/opt/kor-travel-odroid/transport-fuel/docker-compose.fuel.yml`과 `/opt/kor-travel-odroid/transport-ev/compose.json`이다.
+
+**core 배포도 해당한다.** Manager의 `apply-core-candidate`는 backend, code-server, 공개 웹(`frontend`)을 같은 커밋으로 함께 바꾸고 Compose는 운영
+폴더의 것을 읽는다. backend만 고친 release라도 이 PR 뒤의 커밋이면 공개 웹이 새 이미지로 바뀌므로, **core를 배포하기 전에** 운영 폴더의
+`docker-compose.shared.yml`을 그 커밋의 것으로 먼저 바꾼다. 옛 Compose로 배포하면 공개 웹이 재시작을 되풀이하고 사전 점검은 이를 막지 못한다.
+
+| 웹 | Compose를 만드는 저장소 파일 | 바꾸는 방법 |
+|---|---|---|
+| 공개(12303) | `docker-compose.shared.yml`의 `frontend` | `DEPLOY_STAGE_ONLY=true scripts/deploy-prod.sh`가 운영 폴더에 복사한다(컨테이너는 그대로다). 적용은 core 배포가 한다 |
+| 관리 | `docker-compose.transport-admin.yml` | 같은 명령이 함께 복사한다. 적용: `ktdctl service-release recreate transport --group admin --only transport-admin-web --confirm`. `scripts/deploy-transport-admin-prod.sh`는 새 이미지까지 함께 바꾸므로 1단계에 쓰지 않는다. Manager는 이 파일로 만든 설정을 표준 입력으로 넘기므로 컨테이너의 `config_files` 라벨은 `-`다 |
+| 유가 | `docker-compose.fuel.yml` | 배포 폴더의 사본을 바꾼다. 적용: `ktdctl service-release recreate fuel --group public --confirm` |
+| 충전소 | `docker-compose.ev.yml` | 배포 폴더의 사본 `compose.json`(root만 읽음)에서 `ev-web`의 `command`를 저장소 파일과 같게 바꾼다. 이미지도 이 파일에 ID로 고정돼 있어 새 이미지로 바꿀 때 `image`도 바꾸고 gateway의 ID는 둔다. Manager에 등록돼 있지 않으므로 `docker compose -p kor-travel-transport-ev --env-file /dev/null -f compose.json up -d --no-deps --no-build --force-recreate ev-web`으로 적용한다 |
+
+0. **배포 직전에 운영 폴더의 네 Compose 파일을 확인한다.** 옛것이 남아 있어도 어디에도 드러나지 않는다. 파일마다
+   `grep -c 'server.js' <파일>`이 1 이상이어야 한다. 0이면 그 파일부터 바꾼다.
+1. 새 Compose를 지금 이미지로 적용한다. 네 파일을 먼저 바꿔 두고 이미지를 바꿀 때 함께 적용해도 된다. 한 번 덜 끊기지만 새 Compose와 옛 이미지의 조합을 운영에서 미리 보지는 못한다. 공개 웹은 core 배포 때 이미지와 함께 바뀌므로 파일만 먼저 바꿔 둔다. 나머지는 웹마다 `docker inspect -f '{{.State.Health.Status}} {{json .Config.Cmd}}' <컨테이너>`가 `healthy`와
+   `["sh","-ec",…]`인지 본다.
+2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
+3. 되돌릴 때는 이미지를 먼저 옛것으로 바꾸고 Compose를 되돌린다.
+
+### 유가 재시도 시각 — Manager 먼저(2026-12-23, PR #471)
+
+PR #471이 든 release는 odroid에 Manager `e0888f71`(kor-travel-docker-manager #768) 이상을 설치한 뒤 배포한다. 그 전의 Manager는 재시도 시각 때문에
+유가 수집 간격을 짧게 재어 "주기 내 성공 없음" 경보를 일찍 울린다. 되돌릴 때는 transport를 먼저 되돌린다.
+
 ### H1 curl healthcheck — 이미지와 compose를 같은 배포에서(2026-12-12, PR #372)
 
 compose의 새 healthcheck은 `curl` exec이다. **curl이 없는 옛 이미지에 새 compose가 붙으면 건강한 서비스가 unhealthy가 된다.**
@@ -171,7 +203,7 @@ places 동시 상한 거절(`limiting connections by zone`) 평소 0, 메모리 
 `docs/service-current-release.md`). 두 배포 스크립트는 공용 helper
 [`scripts/manager-release-pointer.sh`](../../scripts/manager-release-pointer.sh)로 다음을 한다.
 
-- **교체 전**: `sudo -n ktdctl service-release verify transport`가 exit 0이어야 한다. drift(exit 1)·표식 없음·
+- **교체 전**: `sudo -n ktdctl service-release verify transport --ui-password-gated`가 exit 0이어야 한다. drift(exit 1)·표식 없음·
   `service-release`가 없는 Manager(exit 2)·비밀번호 없는 sudo 불가면 공유 checkout(`deploy-prod.sh`·관리자 배포의
   rsync 전)·override·컨테이너를 바꾸기 전에 멈춘다. `deploy-prod-remote.sh`도 수동 실행에 대비해 다시 본다.
   `prepare-shared-dagster-cutover`와 stage-only는 컨테이너를 바꾸지 않으므로 보지 않는다.
@@ -239,7 +271,7 @@ clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을
 **쓸 수 있는 조건**: 새 release의 Transport schedule·sensor **집합이 운영과 같아야** 한다. Manager 사후 검사는 receipt와 키 집합을
 그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
 시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
-예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
+예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`, `rail_amenity_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
 생긴 교체만 통과한다. 교체와 사후 검사는 한 명령 안에서 이어져 그 사이에 손으로 멈출 수 없으므로 **코드 기본값이 `STOPPED`여야 한다**.
 이때 `restore`는 기존 것을 모두 되돌린 뒤 "집합이 다르다"며 종료 코드 2로 끝난다. 추가된 이름만 다르면 정상이고, 새 schedule은 그 뒤에 따로 시작한다.
 
@@ -556,6 +588,132 @@ trigger 네 개 중 하나라도 없거나 꺼짐(`tgenabled <> 'O'`)·갱신 �
    신선도 창을 넘기면 export가 503일 수 있으므로 우선 DB에서 대조한다. 호환 이미지가 올라오면 승인 절차에 따라
    수집을 복구하고 첫 성공 뒤 활성 export·Map 상태·지도/이력·통계가 새 계약대로인지 확인한다.
 
+## 0074 배포 — 교통 자료 이어받기
+
+`0074_mobility_resume`은 새 표 세 개만 만든다. 교체 순서는 0073 절의 1~5와 같고 새 schedule은 없다. `mobility_*` 세 schedule의 실행일만 바뀐다
+(주차 6~9일, 여객선 9~15일, 제원은 매일 05:30). 이름이 그대로라 Manager 허용 목록은 바꾸지 않는다.
+그래서 0073과 달리 `restore`의 종료 코드는 0이 정상이다. 2가 나오면 멈추고 출력을 확인한다.
+2027-01-06 02:10 KST 전에 배포해야 첫 정기 수집부터 적용된다.
+`restore`는 제원 schedule을 배포 전 상태로 되돌린다. 제원은 1월 9일 여객선 수집 전에 다 받도록 배포 뒤 이 schedule이 켜져 있는지 확인하고, 꺼져 있으면 켠다.
+켠 다음 날 05:30부터 이틀이면 약 145척을 모두 받는다. 손으로 앞당기려면 공용 Dagster에서 `mobility_specs_collection_job`을 한 번 실행한다(하루 100회 한도는 함께 센다).
+Manager의 "주기 내 성공 없음" 경보는 일정에서 주기를 읽으므로 제원은 마지막 성공 뒤 3일 30분이 기준이 된다.
+
+**되돌리기**: 옛 backend는 0074 schema에서 기동을 거부한다(`init_database`의 head 검사). 그래서 schedule을 멈춘 뒤 **새 이미지로**
+`alembic downgrade 0073_rail_routes`를 먼저 돌리고 옛 release를 적용한다. 이어받기 저장본, 호출 수 기록, 받아 둔 제원이 지워진다. 제원은 다시 켜면 이틀 안에 다시 받는다. 0073 절의 명령
+(`alembic downgrade 0072_mobility`)을 쓰면 노선 자료 표까지 지워지므로 쓰지 않는다.
+
+**KOMSA 호출 한도를 올릴 때**: 운영계정 증량 승인을 받으면 env 파일 **두 곳**의 `KOMSA_DAILY_CALL_LIMIT`을 같은 값으로 고치고 backend와 code-server를
+**compose로 재생성**한다. `service-release recreate`는 `.env.prod`를, 서버를 다시 올릴 때는 `/opt/kor-travel-odroid/transport.env`를 읽는다. 한 곳만
+고치면 다음 재생성이나 재기동 때 옛 한도로 돌아간다.
+Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물려주므로, env 파일만 고치고 새 release를 적용해서는 바뀌지 않는다.
+
+배포 뒤 확인:
+
+- `mobility_specs_collection_job` 실행의 `received`·`waiting_vessels`·`missing_vessels`. 첫날 약 100척, 다음 날 나머지를 받고 그 뒤로는 하루 두 척이다.
+- 1월 6일 `parking-live`, 9일 `ferry` 실행의 `complete`·`done`·`total`. 여객선은 첫날 `complete=false`가 정상이고 다음 날 끝난다.
+  예상 완료일은 주차 1월 6일, 여객선 1월 10일이다(선박 약 145척, 하루 100회 기준).
+  마지막 회차(주차 9일, 여객선 15일)까지 못 끝내면 실패로 남는다.
+- 여객선이 끝난 실행의 `past_schedule_empty`. 0이면 공급자가 지난 날짜의 스케줄을 준다. 45 안팎이면 주지 않는 것이므로 수집 방식을 바꾼다
+  ([여러 날에 나눠 받기](../design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
+- 기동 직후 `parking_history_rebuild` 종료 로그의 `full_load_ms`. 응답을 막지 않으려고 쉬면서 읽으므로 이전(약 80초)보다 길다.
+
+## 0074와 0075를 함께 배포(PR #474)
+
+웹 이미지 모양, migration 두 개, 새 일정이 한 release에 들어 있다. 각 절의 확인 항목은 그대로 쓰고 순서만 여기서 정한다. 유가 정기 회차(KST 0·8·16시부터 약 80분)와
+다른 수집이 도는 동안에는 시작하지 않는다.
+
+이 배포에서 꼭 확인할 것 셋: 교체 전 환경 값 비교에서 세 서비스가 모두 `이미지 같음 []`([아래](#core-교체가-중간에-실패했을-때)), 정상으로 끝난 뒤 그 값 파일을 지운 것, 편의시설 첫 수집 뒤
+휴대전화 확인 SQL이 0인 것.
+
+1. 새 이미지 여섯(backend, code-server, 공개 웹, 관리, 유가, 충전소)을 올리고 arm64 웹 이미지를 실제로 띄워 첫 화면을 확인한다.
+2. 지금 파일을 백업하고 [네 웹의 Compose](#실행-파일만-담은-웹-이미지--compose-먼저-이미지-나중2026-12-22-pr-467)와 `transport.override.yml`을 새것으로 바꾼다. override는
+   [이 절](#override를-손으로-바꾸기)의 1~5를 따른다(code server는 5단계에서 한 번만 다시 만든다). 파일만 바꾸고 컨테이너는 5에서 새 이미지와 함께 바꾼다. 필요한 파일만
+   바꾼다. `DEPLOY_STAGE_ONLY=true`는 운영 폴더 전체를 `rsync --delete`로 맞추므로 쓰려면 지워질 목록을 `rsync -n`으로 먼저 본다.
+3. Transport 일정을 멈추고 돌던 run을 비운다.
+4. 새 backend 이미지로 `alembic upgrade head`를 한 번 돌린다(0073 → 0075). 이미지 여섯과 5의 명령이 준비된 뒤에 시작하고 곧바로 5를 잇는다. 그 사이에 옛 backend가
+   재시작되면 뜨지 못한다. 1분을 넘기면 멈추고 0073으로 내린다.
+5. core(backend, code-server, 공개 웹)를 바꾼 뒤 관리, 유가, 충전소 웹 이미지를 바꾼다.
+6. 일정을 되살린다. 새 일정 하나 때문에 종료 코드가 2다. 추가된 이름이 `rail_amenity_collection_job_schedule` 하나인지 본다.
+7. `rail_amenity_collection_job`을 손으로 한 번 성공시키고 [휴대전화 꼴이 0건인지](#0075-배포--역사-편의시설-파일) 본 뒤 그 일정을 켜고 `RUNNING`인지 확인한다. 성공 기록 없이
+   켜면 첫 실패에서 바로 경보가 난다.
+8. 시도가 16곳이 아닌 유가 통계 날을 한 번 조회한다([절차](#일부-시도만-모은-날의-유가-통계-복구)).
+9. 노선 확인(`kric_route_collection_job`)이 한 번 돈 뒤 강동, 구로, 금천구청, 병점, 상봉, 신도림, 성수의 역 상세에서 앞뒤 역의 `stops`가 둘 이상인지 본다. 그 전의 저장본은
+   빈 `branched`다.
+
+**되돌리기**: core를 바꾸기 전이면 새 이미지로 `alembic downgrade 0073_rail_routes`를 돌리고 일정을 되살린다. 옛 컨테이너는 그대로 돈다. 바꾼 뒤에는 문제 코드만 되돌린
+새 release를 배포한다. core 교체가 중간에 실패하면 [아래 순서](#core-교체가-중간에-실패했을-때)를 따른다. 웹만 문제면 그 웹의 이미지를 옛것으로 되돌린다. 새 Compose는 옛 이미지도 띄우므로 Compose는 두어도 된다.
+옛 backend로 돌아가면 새 규칙(`line_and_name`)으로 이은 역 때문에 관리 화면의 역 연결 조회가 다음 역 코드 동기화까지 500이 될 수 있다.
+
+### core 교체가 중간에 실패했을 때
+
+Manager는 스스로 되돌리지 않고 current(옛 이미지)도 바꾸지 않는다. 이때 `service-release recreate`와 `apply-core-candidate`는 쓸 수 없다. 둘 다 지금 도는 이미지가 current와
+같고 healthy일 때만 시작한다. current의 이미지를 고정한 `compose-args` 인자로 직접 만든다. 이 명령은 Manager 배포 잠금을 잡지 않으므로 다른 배포가 없을 때만 한다.
+
+**교체 전(4단계 앞)에 지금 값을 보관한다.** `compose-args`로 만든 컨테이너의 환경은 env 파일에서만 온다. `configure-transport`와 `apply-core-candidate`가 실행 중인 컨테이너에서
+물려준 값은 들어가지 않는다. 2026-12-23 운영에서 재 보니 backend의 `TRANSPORT_VALKEY_URL`, `TRANSPORT_VALKEY_PASSWORD`, `RELEASE_SHA`가 달랐고, 그대로 띄우면 캐시를 쓰지 못한다.
+`PROMETHEUS_METRICS_ENABLED`와 `TRANSPORT_STATE_WARM_ENABLED`는 컨테이너에 없지만 Compose의 값이 코드 기본값과 같아 동작은 같다. code-server와 공개 웹은 같았고 암호화
+키(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`)도 같았다.
+아래 명령은 다른 값을 root만 읽는 파일에 담고 변수 **이름만** 보여 준다. 암호화 키가 목록에 나오면 env 파일의 키가 다르다는 뜻이므로 교체 전에 원인을 먼저 찾는다.
+
+```bash
+cat > /tmp/core-env.py <<'PY'
+import json, subprocess, sys
+services = {}
+for name, service in json.load(sys.stdin)["services"].items():
+    if name in ("backend", "dagster-code-server", "frontend"):
+        row = json.loads(subprocess.check_output(["docker", "inspect", f"kor-travel-transport-{name}-1"]))[0]
+        now = dict(item.split("=", 1) for item in row["Config"]["Env"])
+        new = {key: str(value or "").replace("$$", "$") for key, value in (service.get("environment") or {}).items()}
+        differ = sorted(key for key in new if new[key] != now.get(key, ""))
+        print(name, "이미지 같음" if service["image"] == row["Image"] else "이미지 다름", differ, file=sys.stderr)
+        # 지금 컨테이너에 없는 변수는 null로 적어 빼 둔다. 빈 값을 넣으면 참·거짓 설정을 읽지 못한다.
+        services[name] = {"environment": {key: now[key].replace("$", "$$") if key in now else None for key in differ}}
+print(json.dumps({"services": services}))
+PY
+K=/root/transport-core-env.json
+mapfile -t C < <(sudo ktdctl service-release compose-args transport --group core | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["argv"]))')
+sudo "${C[@]}" config --format json | python3 /tmp/core-env.py | sudo sh -c "umask 077; cat > $K"
+sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/null   # 세 줄 모두 "이미지 같음 []"
+```
+
+두 번째 명령에서 세 서비스가 모두 `이미지 같음 []`이어야 돌아갈 준비가 된 것이다. 아니면 교체를 시작하지 않는다. `$K`에는 Valkey 비밀번호가 들어 있다. 배포가 정상으로 끝나면
+`sudo rm -f "$K"`로 지우고 배포 기록에 지웠다고 적는다. 새 Compose 파일로 바꾸기 **전에** 만든 `config` 결과를 따로 보관했다면
+그것으로 띄워도 된다.
+
+1. 새 컨테이너를 멈춘다: `sudo docker stop kor-travel-transport-backend-1 kor-travel-transport-dagster-code-server-1 kor-travel-transport-frontend-1`.
+2. **새** backend 이미지로 `alembic downgrade 0073_rail_routes`를 돌리고 `alembic_version`이 `0073_rail_routes`인지 본다. 옛 이미지는 0074와 0075를 몰라 내리지 못한다.
+3. `sudo "${C[@]}" -f "$K" up -d --no-deps --no-build --pull never --wait --wait-timeout 240 backend dagster-code-server frontend`.
+4. `sudo ktdctl service-release verify transport --ui-password-gated --json`이 healthy인지 보고 일정을 되살린다.
+
+**해 본 것(2026-12-23)**: 개발 PC에서 0073 → 0075 → 0073을 오간 DB에 옛 코드(`79e85f93`)가 다시 기동 검사를 통과했다. 0075에서는 옛 코드가 기동을 거부하고 옛 코드로는 내리지도 못했다.
+운영에서는 읽기만으로 위의 비교와 `up --dry-run`까지 통과했다. **해 보지 않은 것**: core 교체가 실제로 실패한 상태에서 컨테이너를 다시 만드는 것.
+
+## 0075 배포 — 역사 편의시설 파일
+
+`0075_rail_amenities`는 새 표 두 개만 만든다. 교체 순서는 0073 절의 1~6과 같고 새 schedule은 `rail_amenity_collection_job_schedule` 하나다(1월과 7월의 2~8일 04:20).
+
+**먼저 배포돼 있어야 하는 것**: 이 이름의 추가를 허용하는 Manager(`e0888f71` 이상. odroid에는 2026-12-23에 설치했다).
+
+- 일정을 켜기 전에 이 작업을 손으로 한 번 실행해 성공시킨다(파일 16개, 요청 32회, 몇 분). 그 전까지 역 상세의 `amenities[].status`는 `not_collected`다.
+- 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지, `removed_facilities` 합이 약 22인지 본다.
+- 손으로 받았어도 1월 2~8일의 실행은 날마다 수정일을 다시 본다(16개 화면). 바뀐 파일만 받는다.
+- **일정을 켜기 전에** 휴대전화 꼴이 남지 않았는지 센다. 0이어야 한다. RustFS의 사본 16개도 `rail_amenity_copy`의 같은 규칙으로 센다. 아래 식은 그 규칙
+  (`_MOBILE`, `_LOST_ZERO_MOBILE`)과 같다(숫자를 감싸는 네모처럼 겹쳐 찍는 글자는 보지 못한다). 규칙을 고치면 함께 고친다. 한 칸이
+  두 가지 읽기에 다 걸리면 2로 세므로 0인지만 본다. 운영 DB의 로캘은 `en_US.utf8`이라 한글을 글자로 본다(2026-12-23 확인). 로캘이 C인 DB에서는 정상 글도 세어질 수 있다.
+
+  ```sql
+  SELECT count(*) FROM (
+    SELECT concat_ws(' / ', operator_name, line_name, station_name) AS value FROM rail_amenity_stations
+    UNION ALL
+    SELECT v.value FROM rail_amenity_stations s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
+  ) t, LATERAL (VALUES (normalize(value, NFKC)), (normalize(regexp_replace(value, '[①-⑳⁰¹²³⁴-⁹₀-₉]', ' ', 'g'), NFKC))) r(text)
+   WHERE text ~ '(?<!\d)(?:0*82(?:[\W_]*|\D{0,3})0?(?:[\W_]*|\D{0,3})1|0\)?\s*1|0\s+1\s+)[016789](?:(?:[\W_]*|\D{0,3})\d{3,4}(?:[\W_]*|\D{0,3})\d{4}|(?:[\W_]*\d){7})'
+      OR text ~ '(?<!\d)(?:10(?:[^\w,]|_)*\d{4}(?:[^\w,]|_)*\d{4}|1[016789]-?\d{3,4}-?\d{4})(?!\d)';
+  ```
+- **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
+  이미지로 그 이미지가 받는 migration까지 내린다. 2026-12-23 운영 이미지(`79e85f93`)는 0073까지만 받으므로 `alembic downgrade 0073_rail_routes`다
+  (편의시설과 0074의 표가 지워지고, 다시 올리면 자료를 다시 받는다).
+
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
 
 `0073_rail_routes`는 새 표 하나(`kric_route_snapshots`)만 만든다. 기존 표를 바꾸지 않아 잠금과 소요 시간은 무시할 만하다.
@@ -602,7 +760,8 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
 왔을 때 색인을 만들고(첫 조회가 다시 느려진다) 직전 세대를 주지 않지만, 색인을 읽고 바꾸는 코드는 새 코드 그대로다. 역 파일의 환승 `O` 판정도 남는다. 이
 부분이 문제면 코드를 되돌린 release가 필요하다.
 
-**비상 수단(권하지 않음)**: 새 이미지로 `alembic downgrade 0072_mobility`를 먼저 돌리고(노선 자료 표가 지워진다. 옛 backend는 0073을 거부한다) 옛 release를
+**비상 수단(권하지 않음)**: 0074나 0075가 올라간 뒤에는 이 명령을 쓰지 않고 [함께 배포 절의 되돌리기](#0074와-0075를-함께-배포pr-474)를 따른다. 새 이미지로
+`alembic downgrade 0072_mobility`를 먼저 돌리고(노선 자료 표가 지워진다. 옛 backend는 0073을 거부한다) 옛 release를
 적용한다. 새 schedule의 시작 여부와 관계없이 Manager의 마지막 검사가 일정 집합 차이로 실패하고(새 release 뒤의 receipt에는 그 이름이 들어가는데 옛
 이미지에는 없다), 컨테이너는 옛 이미지로 바뀌었는데 **현재 release 표식은 새 release로 남는다.** 표식을 맞추는 명령
 (`ktdctl service-release adopt transport --confirm --replace-current`)은 이 상황에서 아직 실행해 보지 않았다. gateway도 옛 template으로 재생성하고 원래 일정을
@@ -1508,7 +1667,7 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
    `sudo -n ktdctl targets validate --json`에서 `k = targets.transport.host`(hosts **키**, 예 `odroid` — `host:`를 생략한 default
    target에서도 resolve된 키가 실린다, 비어 있으면 거부)를 읽어 `hosts.<k>.addr == "192.168.1.13"`(두 스크립트 모두 같은 키;
    registry에 `transport-admin` target은 없다; `hosts` 필드 부재·키 없음도 거부 — Manager T-MGR-01a 출력 계약, ADR-014 "후속") ∧
-   `.env.prod`를 호출 사용자(digitie)가 읽을 수 있음 ∧ 이미지 dagster 버전 == odroid plane 버전(기존 검사 그대로) ∧ odroid webserver
+   `.env.prod`를 호출 사용자(digitie)가 읽을 수 있음 ∧ 이미지 dagster 버전이 odroid plane과 같은 minor이고 더 높지 않음(기존 검사 그대로) ∧ odroid webserver
    workspace에 location 있음(4a 마지막 단계의 결과 — 기존 가드 `remote.sh:222-226` 그대로). 이어서 fresh `migrate`(Alembic head) →
    backend·frontend·code-server 기동 → webserver가 code-server를 다시 로드해 `RepositoryLocation`(`wait_location_loaded`, 최대 3분 —
    ADR-014 결정 10 전제 ②; 당시 계획은 안 되면 odroid `ensure dagster` 1회로 webserver 재생성 뒤 재시도 — 현재는 Manager
@@ -1773,9 +1932,11 @@ curl http://localhost:8000/v1/admin/collector-status
 
 오피넷 화면이 시도·시군구 목록의 일부만 보인 회차다. 가격은 요청하지 않았고 직전 전국 자료를 그대로 둔다.
 
-- 다시 시도는 5분 뒤 한 번이고, 그 뒤는 다음 정기 수집(8시간)이다. 한 번에 읽는 것은 검색 화면과 지역 목록뿐이다.
-- 첫 실패부터 다음 성공까지 공개 지도와 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
-  (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다).
+- 정기 시각에서 15분, 1시간 15분, 3시간 15분 뒤에 새 run(`kortravel/fuel-retry-of-tick` 태그)으로 다시 시도하고, 그 뒤는 다음 정기
+  수집이다. 한 번에 읽는 것은 검색 화면과 지역 목록뿐이다. 같은 회차의 재시도 실패는 Telegram으로 다시 알리지 않는다.
+- 첫 실패부터 다음 성공까지 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
+  (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다). 공개 지도와 공개 주유소 화면은 마지막 성공 뒤 24시간이 넘어야
+  "가격 오래됨"과 지연 안내를 보인다.
 - 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
   `KorTravelTransportFuelDataStale`(위험)이 울린다. **27.5시간이 지나면 Map용 주유소 export가 503이 된다**
   ([service-exports §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예)). PinVi가 읽는 상태 API는
@@ -1816,9 +1977,12 @@ curl http://localhost:8000/v1/admin/collector-status
 ### 일부 시도만 모은 날의 유가 통계 복구
 
 2026-11-10·11-18·12-05·12-16의 일별 통계는 시도 9곳만으로 만들어졌다. `scripts/repair-fuel-partial-days.sh`가 한 번만
-바로잡는다(같은 폴더의 `.sql`을 쓴다). **운영 적용은 소유자 승인 뒤에만 한다.** 미리 보기도 잠금을 잡고 되돌리므로 승인 뒤에 돌린다.
+바로잡는다(같은 폴더의 `.sql`을 쓴다). **2026-12-23 09:33 KST에 운영에 적용했다**(소유자 승인). 11-10과 12-05는 같은 날의 전국 회차로 다시 계산했고,
+11-18과 12-16은 전국 값만 지웠다. 적용한 뒤에는 "예상한 4일과 다르다"며 멈추므로 다시 돌리지 않는다. 백업(`fuel-partial-days-20261223T002512Z`)은
+odroid의 배포 담당 홈 폴더에 있다. 아래는 그때 쓴 절차이고, 되돌리거나 비슷한 날이 또 생겼을 때 참고한다.
 
-1. **일부 시도를 막는 release를 배포한 뒤에 한다.** 그 전에는 같은 날이 또 생길 수 있다.
+1. 일부 시도를 막는 release(#468)를 배포하기 전에는 같은 날이 또 생길 수 있다. 2026-12-23에는 정정을 먼저 했으므로 배포 직후 2의 조회를 한 번 더 한다.
+   11-18과 12-16만 나와야 한다.
 2. 마지막 회차가 시도 16곳이 아닌 날을 다시 조회한다. 위 4일만 나와야 한다(2026-12-23에는 58일 중 4일이었다). 다른 날이 있으면 그날을 살펴
    스크립트에 더한 뒤 시작한다. 스크립트도 같은 검사를 하고, 다르면 바꾸지 않고 멈춘다.
 

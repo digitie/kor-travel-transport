@@ -73,7 +73,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 
 `GET /v1/service/exports/rail-stations/{identity_key}/detail`
 
-2026-12-22 추가. 노선의 역 순서·앞뒤 역과 KRIC 역 파일의 시설 표시를 준다. 키·인증·ETag·503 규칙은 시간표와 같고 저장된 자료만 읽는다.
+2026-12-22 추가. 노선의 역 순서·앞뒤 역, KRIC 역 파일의 시설 표시, 편의시설 목록(2026-12-23)을 준다. 키·인증·ETag·503 규칙은 시간표와 같고 저장된 자료만 읽는다.
 일반철도·KTX 키는 404 `RAIL_STATION_DETAIL_UNSUPPORTED`다.
 
 - `routes.status`: `stored`, `not_collected`(아직 받지 못함), `no_data`(원천에 이 노선 자료가 없음), `not_listed`(노선 자료에 이 역이 없음),
@@ -81,9 +81,12 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 - `routes.routes[]`: `route_code`·`route_name`, 이 역의 `station_sequence`, `has_branches`, `previous`·`next`, 노선 전체 `stops[]`(순번 순).
   `stops[].identity_key`는 철도역 export에 있는 역만 채운다. 없으면 이름만 보이고 이동 링크를 만들지 않는다.
 - `previous`·`next`는 원천 순번이 하나 작은 역과 큰 역이다. 상행·하행이나 "이번 열차가 가는 쪽"을 뜻하지 않는다. `status=known`일 때만 `stop`이 있다.
-  - `known`: 옆 순번의 역이 하나이고, 실제 이웃임을 아래 근거로 확인했다.
+  - `known`: 옆 순번의 역 가운데 실제 이웃이 하나이고, 아래 근거로 확인했다. 지선이 섞인 순번이어도 이웃일 수 있는 역이 하나면 `known`이다.
   - `list_end`: 원천 목록의 끝이다. 종점일 수도, 순환선의 이음매일 수도 있어(2호선 시청·을지로입구) "종점"이라고 쓰지 않는다.
-  - `branched`: 지선 때문에 같은 순번에 여러 역이 있어 하나로 정할 수 없다(1호선 구로 부근, 2호선 신도림·성수 부근, 5호선 강동 부근, 경의중앙선 가좌 부근).
+    사람이 확인한 지선이 끝나는 역(2호선 신설동·까치산)도 끝 쪽은 `list_end`다.
+  - `branched`: 지선 때문에 하나로 정할 수 없다. 확인된 이웃을 `stops[]`에 모두 준다(순서 없음). 둘 이상이면 노선이 실제로 갈라진다(1호선 구로·
+    금천구청·병점, 5호선 강동, 경춘선 상봉). 2호선 신도림·성수도 그렇다. 하나이거나 비어 있으면 확인하지 못한 역이 더 있을 수 있다.
+    다른 상태의 `stops`는 빈 목록이다.
   - `sequence_gap`: 옆 순번이 원천에 없다(5호선 48번).
   - `unverified`: 순번은 이어지지만 실제 이웃인지 확인되지 않았다. 이웃이 아닐 수 있다(6호선 구산과 새절 사이에는 응암이 있고, GTX-A
     동탄과 서울역은 끊긴 두 구간의 끝이다).
@@ -97,21 +100,56 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
   - 구산과 새절은 고정 거부 목록(`NOT_ADJACENT`)에도 있다. 응암은 목록의 1번이라, 응암의 시간표가 빠지면 순번으로는 둘 사이의 역임을 알 수 없다.
   - 부산 1~4호선은 저장된 시간표에 열차번호가 없고 신분당선은 시간표가 없다. 이 다섯 노선은 순서를 직접 확인한 역 목록(2026-12-22)과 순번·코드·이름이
     모두 같을 때만 인정하고, 위의 시간표 조건은 보지 않는다. 하나라도 달라지면 노선 전체가 `unverified`가 된다. 다시 확인한 뒤 `kric_route_neighbors.REVIEWED_ROUTES`의 지문을 바꾼다.
+  - 갈림 구간에서 "이웃이 아니다"는 두 역이 모두 그쪽의 다른 역과 이웃으로 확인됐을 때만 적는다. 그쪽에 이웃이 하나도 없는 역은 갈래의 끝일 수도, 시간표가 개정 전 것이어서
+    어긋난 것일 수도 있어 미확인으로 둔다. 그래서 갈래의 끝과 나란한 역의 반대쪽(관악의 앞, 하남풍산의 앞 등 9곳, 2026-12-23)은 확인된 역이 하나여도 `branched`다.
+  - 갈림 구간의 판정은 정차역의 `next_links`로 저장한다. 하루 한 번 저장본을 다시 확인할 때도 채우므로, 이 값이 없는 옛 저장본은 다음 실행까지만 빈 `branched`다.
+  - **2호선의 두 지선**은 시간표가 없어 공식 순서를 고정 목록(`REVIEWED_BRANCHES`)으로 둔다: 성수-용답-신답-용두-신설동, 신도림-도림천-양천구청-신정네거리-까치산.
+    2026-12-23에 [서울교통공사 사이버 노선도](http://www.seoulmetro.co.kr/kr/cyberStation.do), [서울교통공사 역간거리 파일](https://data.seoul.go.kr/dataList/OA-12034/F/1/datasetView.do)(2024-08-10),
+    [서울시 지하철 노선도](https://mediahub.seoul.go.kr/archives/2009879)(2023-12)에서 순서가 같음을 확인했다. 지선 역에 시간표가 생기면 그 시간표가 목록과 같은 말을 할 때만 인정한다.
+  - **고정 목록은 확인한 날의 역 목록(순번·코드·이름)에 묶여 있다.** 하나라도 달라지면 그 노선에는 쓰지 않아 해당 쪽이 비고, 수집 실행 기록의
+    `outdated_review_routes`와 경고 로그에 노선이 나온다. 노선도를 다시 확인한 뒤 `REVIEWED_ROUTES`나 `REVIEWED_BRANCHES`의 지문을 바꾼다.
+- **두 자료의 역을 잇는 방법**: 노선 자료와 역 코드 파일은 역 코드로 잇는다. 코드가 다르면(신분당선 12곳, 부산 1호선 다대포 쪽 5곳) 같은 운영기관·노선에서
+  코드로 이어지지 않은 역끼리 이름을 비교하고, 양쪽에 하나씩일 때만 잇는다.
 - **역 번호·좌표로 이웃을 채우지 않는다.** 소비자도 `known`이 아닌 쪽을 비워 둔다. 순서 목록(`stops[]`)은 판정과 관계없이 준다.
 - `facilities[]`는 `transfer`·`lost_and_found`·`safety_step`·`screen_door`·`platform_connection` 다섯 항목이 항상 있다.
   `available`은 `true`(있음), `false`(원천이 없다고 적음), `null`(빈칸이거나 뜻이 확인되지 않은 표기)이다. **`null`을 "없음"으로 보이지 않는다.**
   `source_value`는 원문이다. 서울교통공사 환승역은 `가능` 대신 `O`로 적혀 있다. 이 회사의 환승역이 아닌 역은 빈칸이라 `null`이다.
-- 화장실·승강기·에스컬레이터·수유실·휠체어 시설은 **들어 있지 않다.** KRIC 편의정보의 이용 승인이 없어서다([신청 목록](research/kric-api-applications.md#2026-12-22-승인-확인)).
+- `amenities[]`는 KRIC 편의시설 공개 파일의 16개 항목이 항상 있다: `elevator` 엘리베이터, `escalator` 에스컬레이터, `wheelchair_lift` 휠체어리프트,
+  `moving_walk` 무빙워크, `toilet` 화장실, `nursing_room` 수유실, `wheelchair_charger` 전동휠체어 충전, `phone_charger` 휴대전화 충전,
+  `customer_center` 고객센터, `mobility_helper` 교통약자 도우미, `lost_and_found` 유실물센터, `locker` 물품보관함, `civil_kiosk` 무인민원발급기,
+  `atm` ATM, `bicycle_rack` 자전거 보관소, `transfer_parking` 환승주차장. 무엇을 화면에 보일지는 소비자가 정한다.
+  - `status`: `listed`(이 역의 자료가 있음), `no_data`(파일에서 이 역을 찾지 못함), `not_collected`(파일을 아직 받지 못함).
+    **`no_data`를 "시설 없음"으로 보이지 않는다.** 파일에는 시설이 있는 역만 적힌 것으로 보이고, 이름이 달라 잇지 못한 역도 여기에 든다.
+  - `items[]`는 파일의 한 행이고 값은 원문 문자열이다(층, 상세 위치, 가까운 출입구, 운영 시간, 대수 등). 없는 값은 `null`이다.
+    `phone_number`는 기관 번호만 `02-123-4567` 꼴로 싣고 여러 개면 쉼표로 잇는다. 휴대전화와 참고사항은 싣지 않는다. 없어졌다고 적힌 시설은 뺐다.
+    `operation_status`는 파일 기준일의 상태이고 지금 상태가 아니다.
+  - 기준일은 시설마다, 역마다 다르다(2020~2026년). `reference_date`는 이 역 자료 가운데 가장 이른 기준일이고 각 행에도 있다. 날짜로 읽히지 않으면
+    `null`이다. **화면에는 기준일을 함께 보인다.** `collected_at`은 이 서비스가 파일을 게시한 시각이다.
 - `meta.source_collected_at`은 노선 순서 저장 시각이다. 14일을 넘으면 `source_status=stale`이다. 시설의 저장 시각은 `facilities_collected_at`이다.
 
 ```json
 {"identity_key":"서울교통공사|2호선|222|강남","station_name":"강남","line_name":"2호선",
  "routes":{"status":"stored","collection_status":"stored","stale":false,"source_name":"KRIC","routes":[
   {"route_code":"2","route_name":"2호선","station_sequence":23,"has_branches":true,
-   "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"}},
-   "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"}},"stops":["…"]}]},
- "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"]}
+   "previous":{"status":"known","stop":{"sequence":22,"operator_code":"S1","station_code":"223","station_name":"교대(법원.검찰청)","identity_key":"…"},"stops":[]},
+   "next":{"status":"known","stop":{"sequence":24,"operator_code":"S1","station_code":"221","station_name":"역삼","identity_key":"…"},"stops":[]},"stops":["…"]}]},
+ "facilities":[{"code":"transfer","name":"환승 가능","available":true,"source_value":"O"},"…"],
+ "amenities":[{"code":"toilet","name":"화장실","status":"listed","reference_date":"2025-12-31","collected_at":"2027-01-01T19:21:00Z",
+   "items":[{"location":"지하1층 대합실","ground":"지하","floor":"1","gate":"내부","exit_number":"1","reference_date":"2025-12-31","…":null}]},
+  {"code":"moving_walk","name":"무빙워크","status":"no_data","items":[],"reference_date":null,"collected_at":"2027-01-01T19:20:00Z"},"…"]}
 ```
+
+## 철도역과 공식 역 코드의 연결
+
+시간표와 노선 순서는 공식 역 코드로 저장한다. 철도역 export의 역은 이름과 번호로 공식 역 코드에 잇는다(`rail_station_mapping.automatic_station_mappings`).
+앞 규칙이 이은 역은 뒤 규칙이 바꾸지 않고, 어느 규칙이든 양쪽에 후보가 하나일 때만 잇는다.
+
+1. `exact_identity`: 운영기관·노선·역 이름이 모두 같다.
+2. `station_number_and_name`: 역 번호가 같고, 괄호와 끝의 "역"을 뗀 이름이 같다.
+3. `line_and_name`(2026-12-23 추가): 운영기관·노선이 같고, 괄호·끝의 "역"·문장 부호를 뗀 이름이 같다. 두 파일이 운영기관이나 노선 이름을 다르게 적는 곳은
+   `OFFICIAL_LINES`에, 이름이 바뀐 역 세 곳은 `RENAMED_STATIONS`에 적는다. 좌표나 비슷한 이름으로는 잇지 않는다.
+
+이어지지 않은 역은 시간표와 앞뒤 역이 모두 `unlinked`다. 새 규칙은 다음 역 코드 동기화 때 적용된다. 관리 화면의 자동 연결 미리보기로 먼저 확인하고 적용할 수도 있다.
 
 ## 일반철도·KTX는 역 하나의 시간표가 없다
 
@@ -125,4 +163,4 @@ departure_date)`). 역 하나의 출발 안내판 API가 없고, 이 경로는 �
 
 검증: `backend/tests/test_service_rail_timetable.py`(행선지 묶음·다음 열차 3개·도착 전용 묶음·공개 시간표와 같은 행·`|` 원문/인코딩 키·
 direction 필터·미래 날짜 달력/달력 없음·날짜 범위 422·수집 전 200(`source_status=ok`)·stale·404 code 둘·membership 밖 404·ETag/gzip·인증).
-역 상세는 `backend/tests/test_service_rail_station_detail.py`, 노선 순서 수집은 `backend/tests/test_kric_route_collection.py`, 이웃 확인은 `backend/tests/test_kric_route_neighbors.py`.
+역 상세는 `backend/tests/test_service_rail_station_detail.py`, 노선 순서 수집은 `backend/tests/test_kric_route_collection.py`, 이웃 확인은 `backend/tests/test_kric_route_neighbors.py`, 편의시설 파일 수집과 역 연결은 `backend/tests/test_rail_amenity_collection.py`.

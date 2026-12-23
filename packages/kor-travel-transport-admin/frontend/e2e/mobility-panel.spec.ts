@@ -6,7 +6,7 @@ import { requireLoopbackOrigin } from "./mobile-navigation-fixture";
 
 const panels = [
   ["/parking-lots", "parking", "전국 주차시설"],
-  ["/parking-lots", "parking-live", "연계 주차장 잔여면"],
+  ["/parking-lots", "parking-live", "연계 주차시설"],
   ["/highways", "shelters", "졸음쉼터"],
   ["/fuel", "ev", "전기차 충전소"],
   ["/ferry", "ferry", "여객선 운항 현황"],

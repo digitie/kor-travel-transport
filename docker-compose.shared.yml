@@ -100,6 +100,8 @@ x-dagster-execution-environment: &dagster-execution-environment
   KRIC_SERVICE_KEY: "${KRIC_SERVICE_KEY:-}"
   KRIC_TIMETABLE_COLLECTION_ENABLED: "${KRIC_TIMETABLE_COLLECTION_ENABLED:-false}"
   KRIC_TIMETABLE_MAX_CALLS: "${KRIC_TIMETABLE_MAX_CALLS:-500}"
+  KOMSA_DAILY_CALL_LIMIT: "${KOMSA_DAILY_CALL_LIMIT:-100}"
+  KOMSA_SPECS_VESSELS_PER_DAY: "${KOMSA_SPECS_VESSELS_PER_DAY:-2}"
   KRIC_TIMETABLE_REQUEST_INTERVAL_SECONDS: "${KRIC_TIMETABLE_REQUEST_INTERVAL_SECONDS:-5}"
   MARITIME_REFERENCE_COLLECTION_ENABLED: "${MARITIME_REFERENCE_COLLECTION_ENABLED:-false}"
   BUS_REFERENCE_COLLECTION_ENABLED: "${BUS_REFERENCE_COLLECTION_ENABLED:-false}"
@@ -153,6 +155,9 @@ services:
       ENABLE_SCHEDULER: "true"
       # 공개 실시간 여객선·TAGO 버스 시간표 endpoint도 data.go.kr provider를 호출한다.
       DATA_GO_KR_SERVICE_KEY: "${DATA_GO_KR_SERVICE_KEY:-}"
+      # 수동 수집 명령을 backend에서 돌려도 code-server와 같은 한도로 센다.
+      KOMSA_DAILY_CALL_LIMIT: "${KOMSA_DAILY_CALL_LIMIT:-100}"
+      KOMSA_SPECS_VESSELS_PER_DAY: "${KOMSA_SPECS_VESSELS_PER_DAY:-2}"
       VWORLD_API_KEY: "${VWORLD_API_KEY:-}"
       PLACE_LOCATION_COLLECTION_ENABLED: "${PLACE_LOCATION_COLLECTION_ENABLED:-false}"
       KAKAO_REST_API_KEY: "${KAKAO_REST_API_KEY:-}"
@@ -398,7 +403,13 @@ services:
     network_mode: host
     networks: !reset []
     ports: !reset []
-    command: ["./node_modules/.bin/next", "start", "--hostname", "0.0.0.0", "--port", "${PUBLIC_WEB_PORT:-12303}"]
+    # 실행 파일만 담은 이미지는 `server.js`로, 그 전 이미지는 전과 같은 명령으로 띄운다. 이미지와 Compose를 따로 바꾸고 되돌릴 수 있다.
+    command:
+      - sh
+      - -ec
+      - >-
+        if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${PUBLIC_WEB_PORT:-12303}; exec node server.js; fi;
+        exec ./node_modules/.bin/next start --hostname 0.0.0.0 --port ${PUBLIC_WEB_PORT:-12303}
     environment:
       BACKEND_INTERNAL_URL: "http://127.0.0.1:${PUBLIC_API_PORT:-12302}"
     # Node 인터프리터를 점검마다 띄우지 않는다(H1). runner 이미지에 넣은 curl을 backend와 같은 argv로 부른다 —

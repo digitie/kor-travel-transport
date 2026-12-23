@@ -108,7 +108,7 @@ accepted)에서는 odroid의 PG에 이 DB를 **만들지 않는다**(Manager db-
 | `public_parking_reference_job` | 매월 4일 04:45 | 전국주차장 기준정보(`public_parking_lots`, 원천 `datagokr_parking_lots`) | data.go.kr 공식 파일 다운로드 페이지 순회(서비스키 미사용), run group `reference`. 다음 성공까지 직전 세대가 현재 집합이라 성공 간격은 정상이어도 28~31일(+run group 대기·같은 날 재실행)이다. 시스템은 90일(`public_parking_routes.STALE_AFTER`) 뒤에 stale로 표시한다. 운영 확인 기준: 이번 달 4일 04:45 KST 실행 뒤의 성공이 있는지(대략 마지막 성공 35일 이내) |
 | `ferry_timetable_collection_job` | 4시간마다 45분 | 항구별 운항일 시간표 snapshot | run당 최대 280건, 배치 전용 2초 간격, 다음 run 재개 |
 
-[신규 교통 원천 7개](../design/2026-12-20-mobility.md)는 `mobility_*_collection_job`에서 수집한다. 매월 5~10일 각각 02:10에 한 원천씩 실행하고, 운항예보는 매일 07:00에 당일분을 수집한다. 7개 모두 운영자 시작 전까지 기본 정지다.
+[신규 교통 원천 7개](../design/2026-12-20-mobility.md)는 `mobility_*_collection_job`에서 수집한다. 매월 02:10에 주차 5일, 연계 주차 6~9일, 졸음쉼터 7일, 전기차 8일, 여객선 9~15일에 실행한다(여러 날인 자료는 이어받으며 끝나면 건너뛴다). 여객선 제원은 매일 05:30에 두 척씩, 운항예보는 매일 07:00에 당일분을 수집한다. 7개 모두 운영자 시작 전까지 기본 정지다.
 
 KRIC는 인증 OpenAPI도 과도한 GET 대신 하루 한 번 이하의 batch 호출을 요청한다. 철도
 기준정보 job은 매일 due만 평가하지만 마지막 성공 수집 뒤 **48시간**이 지나기 전에는

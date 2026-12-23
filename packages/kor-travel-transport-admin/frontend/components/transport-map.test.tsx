@@ -646,6 +646,26 @@ test("가격 아이콘 하나: 오래된 가격은 보이는 주유소 9곳이�
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+test("마지막 수집이 실패해도 공개 지도는 마지막 성공 뒤 24시간까지 최신으로, 관리 지도는 바로 지연으로 알린다", async () => {
+  Object.assign(mapState, { zoom: 12.5 });
+  const refreshed = "2026-12-23T00:00:00Z";
+  const label = async (generated: string, isPublic: boolean) => {
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ generated_at: generated, items: [], total: 0, truncated: false,
+      fuel_statistics: [], fuel_prices_stale: true, fuel_prices_last_refreshed_at: refreshed }));
+    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+    try {
+      await act(async () => root.render(isPublic
+        ? <TransportMap mode="fuel" mapOnly publicFuel={{ products: ["B027"], onProductsChange: vi.fn(), refreshEnabled: true }} />
+        : <TransportMap mode="fuel" />));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+      return isPublic ? host.querySelector(".public-fuel-price-button")?.getAttribute("aria-label") : host.innerHTML;
+    } finally { await act(async () => root.unmount()); host.remove(); }
+  };
+  expect(await label("2026-12-23T09:00:00Z", true)).toMatch(/^가격 최신/);
+  expect(await label("2026-12-24T00:01:00Z", true)).toMatch(/^가격 오래됨/);
+  expect(await label("2026-12-23T09:00:00Z", false)).toContain("유가 갱신 지연");
+});
+
 // 장소 지도 입장 제한(backend 429·504)과 한 번 자동 재조회(lib/place-retry.ts). 가짜 timer로 Retry-After 경계를 잰다.
 const placesCalls = () => vi.mocked(fetch).mock.calls.map(call => String(call[0])).filter(url => url.includes("places"));
 const countOf = (url: string) => placesCalls().filter(entry => entry === url).length;

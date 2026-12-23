@@ -83,7 +83,7 @@ function StationEditor({
 function AutomaticPreviewContent({ preview }: { preview: AutomaticMappingPreview }) {
   const codeText = (code: MappingCode) => [code.operator_code, code.line_code, code.station_code].join(" / ");
   const labels = { added: "연결 추가", removed: "연결 해제", retargeted: "대상 변경", method_changed: "연결 기준 변경" };
-  const methods = { manual: "수동 연결", exact_identity: "기준정보 일치", station_number_and_name: "역 번호·이름 일치", unmatched: "미연결" };
+  const methods = { manual: "수동 연결", exact_identity: "기준정보 일치", station_number_and_name: "역 번호·이름 일치", line_and_name: "기관·노선·이름 일치", unmatched: "미연결" };
   return <>
     <VirtualTable ariaLabel="연결 변경 건수" virtualized={false}
       data={([ ["전체 역", "station_count"], ["연결", "mapped_count"], ["자동 연결", "automatic_mapped_count"], ["수동 연결", "manual_mapped_count"], ["미연결", "unmatched_count"] ] as const).map(([label, key]) => ({ key, label, before: preview.before[key], after: preview.after[key] }))}

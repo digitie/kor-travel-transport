@@ -11,6 +11,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -28,6 +29,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.core.config import Settings
 from app.core.ops_bridge import (
+    FUEL_RETRY_TAG,
     REPOSITORY,
     TRANSPORT_OPERATIONS,
     FailureRecorder,
@@ -179,6 +181,33 @@ async def test_failure_signature_lifecycle_and_alert_delivery(engine: AsyncEngin
             "SELECT status FROM ops_console.ops_alert_delivery WHERE signature = :s"),
             {"s": sig[0]})).scalars())
     assert statuses == {"sent"}
+
+
+async def test_fuel_retry_failures_alert_once_per_regular_tick(engine: AsyncEngine) -> None:
+    """같은 회차의 재시도 실패는 다시 알리지 않는다. 다음 정기 회차의 실패와, 아직 알리지 않은 회차의 실패는 알린다."""
+    fake, job = FakeGraphQL(), f"t329_job_{uuid.uuid4().hex[:8]}"
+    recorder = FailureRecorder(fake, telegram_enabled=True)  # type: ignore[arg-type]
+    now = datetime.now(UTC)
+    statuses = []
+    for tick, last_alert in (
+        (None, None),  # 정기 회차
+        (now - timedelta(hours=3), now - timedelta(hours=2)),  # 그 회차의 재시도. 묶음 1시간은 지났다
+        (None, now - timedelta(hours=2)),  # 다음 정기 회차
+        (now - timedelta(hours=1), now - timedelta(hours=2)),  # 정기 회차를 놓치고 재시도 시각이 처음 시작한 회차
+    ):
+        run = _failed_run(str(uuid.uuid4()), job)
+        if tick is not None:
+            run["tags"].append({"key": FUEL_RETRY_TAG, "value": tick.isoformat()})
+        if last_alert is not None:
+            async with engine.begin() as conn:
+                await conn.execute(text("UPDATE ops_console.ops_failure_signature SET last_alerted_at = :at "
+                                        "WHERE CAST(:job AS text) = ANY(job_keys)"),
+                                   {"at": last_alert, "job": f"{LOCATION}:{job}"})
+        await _finish(engine, recorder, fake, run)
+        async with engine.connect() as conn:
+            statuses.append(await conn.scalar(text(
+                "SELECT status FROM ops_console.ops_alert_delivery WHERE run_id = :r"), {"r": run["runId"]}))
+    assert statuses == ["pending", None, "pending", "pending"]  # 알리지 않는 실패에는 발송 행이 없다.
 
 
 async def test_infra_failures_get_a_fixed_signature_without_telegram(engine: AsyncEngine) -> None:

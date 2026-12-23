@@ -3858,6 +3858,302 @@
         "title": "ExportPriceHistoryItem",
         "type": "object"
       },
+      "ExportRailAmenity": {
+        "properties": {
+          "code": {
+            "enum": [
+              "elevator",
+              "escalator",
+              "wheelchair_lift",
+              "moving_walk",
+              "toilet",
+              "nursing_room",
+              "wheelchair_charger",
+              "phone_charger",
+              "customer_center",
+              "mobility_helper",
+              "lost_and_found",
+              "locker",
+              "civil_kiosk",
+              "atm",
+              "bicycle_rack",
+              "transfer_parking"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 파일을 게시한 시각",
+            "title": "Collected At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExportRailAmenityItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 역 자료의 데이터 기준일 가운데 가장 이른 날. 화면에 함께 표시한다",
+            "title": "Reference Date"
+          },
+          "status": {
+            "description": "listed 파일에 이 역이 있음 · no_data 파일에서 이 역을 찾지 못함(시설이 없다는 뜻이 아니다) · not_collected 파일을 아직 받지 못함",
+            "enum": [
+              "listed",
+              "no_data",
+              "not_collected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "status"
+        ],
+        "title": "ExportRailAmenity",
+        "type": "object"
+      },
+      "ExportRailAmenityItem": {
+        "description": "편의시설 파일의 한 행. 전화번호 말고는 원문 그대로이고 파일에 없는 값은 null이다.",
+        "properties": {
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "엘리베이터 정원(명)",
+            "title": "Capacity"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "에스컬레이터 상행·하행",
+            "title": "Direction"
+          },
+          "end_floor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Floor"
+          },
+          "end_ground": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Ground"
+          },
+          "end_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Location"
+          },
+          "exit_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "가까운 출입구 번호",
+            "title": "Exit Number"
+          },
+          "facility_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "금융기관명·환승주차장명",
+            "title": "Facility Name"
+          },
+          "fee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "화장실이 개찰구 안쪽(내부)인지 바깥쪽(외부)인지",
+            "title": "Gate"
+          },
+          "ground": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "지상·지하. 승강기류는 시작 쪽",
+            "title": "Ground"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "화장실 구분(남녀·교통약자), 충전 커넥터, 자전거 보관소 형태",
+            "title": "Kind"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "operating_hours": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operating Hours"
+          },
+          "operation_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "파일 기준일의 운행 상태. 실시간 상태가 아니다",
+            "title": "Operation Status"
+          },
+          "phone_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "기관 번호만 싣는다. 여러 개면 쉼표로 잇는다",
+            "title": "Phone Number"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 행의 데이터 기준일. 날짜로 읽히지 않으면 null",
+            "title": "Reference Date"
+          }
+        },
+        "title": "ExportRailAmenityItem",
+        "type": "object"
+      },
       "ExportRailDestinationGroup": {
         "description": "행선지(종착역) 하나의 시간표. 관리 화면 역 상세의 행선지 카드와 같은 묶음이다.",
         "properties": {
@@ -3933,7 +4229,7 @@
         "description": "앞 또는 뒤 역. `known`이 아니면 `stop`은 null이고 화면은 이웃 역을 지어내지 않는다.",
         "properties": {
           "status": {
-            "description": "known = 옆 순번의 역이 하나이고 저장된 시간표로 실제 이웃임을 확인함 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 하나로 정할 수 없음 · sequence_gap = 옆 순번이 원천에 없음 · unverified = 순번은 이어지지만 실제 이웃인지 확인되지 않음",
+            "description": "known = 옆 순번의 역 가운데 실제 이웃이 하나임을 저장된 시간표로 확인함 · list_end = 원천 목록의 끝(종점이거나 순환선의 이음매) · branched = 지선 때문에 하나로 정할 수 없음(확인된 이웃은 stops) · sequence_gap = 옆 순번이 원천에 없음 · unverified = 순번은 이어지지만 실제 이웃인지 확인되지 않음",
             "enum": [
               "known",
               "list_end",
@@ -3953,6 +4249,14 @@
                 "type": "null"
               }
             ]
+          },
+          "stops": {
+            "description": "branched일 때 확인된 이웃(순서 없음). 둘 이상이면 노선이 실제로 갈라진다. 하나이거나 비어 있으면 확인하지 못한 역이 더 있을 수 있다. 다른 상태는 빈 목록",
+            "items": {
+              "$ref": "#/components/schemas/ExportRailRouteStop"
+            },
+            "title": "Stops",
+            "type": "array"
           }
         },
         "required": [
@@ -10967,6 +11271,7 @@
               "manual",
               "exact_identity",
               "station_number_and_name",
+              "line_and_name",
               "unmatched"
             ],
             "title": "Match Method",
@@ -11107,6 +11412,7 @@
               "manual",
               "exact_identity",
               "station_number_and_name",
+              "line_and_name",
               "unmatched"
             ],
             "title": "Match Method",
@@ -18573,8 +18879,16 @@
         "type": "object"
       },
       "RailStationDetailExport": {
-        "description": "도시철도 역의 노선 순서와 시설 표시(service export). 화장실·승강기 같은 편의시설 위치는 들어 있지 않다.",
+        "description": "도시철도 역의 노선 순서, 역 파일의 시설 표시, 편의시설 목록(service export).",
         "properties": {
+          "amenities": {
+            "description": "KRIC 편의시설 파일. 16개 항목이 항상 있다",
+            "items": {
+              "$ref": "#/components/schemas/ExportRailAmenity"
+            },
+            "title": "Amenities",
+            "type": "array"
+          },
           "facilities": {
             "description": "KRIC 역 파일의 시설 표시. 다섯 항목이 항상 있다",
             "items": {
@@ -18634,7 +18948,8 @@
           "routes",
           "facilities",
           "facilities_collected_at",
-          "facilities_reference_date"
+          "facilities_reference_date",
+          "amenities"
         ],
         "title": "RailStationDetailExport",
         "type": "object"
@@ -28510,7 +28825,7 @@
     },
     "/v1/service/exports/rail-stations/{identity_key}/detail": {
       "get": {
-        "description": "도시철도 역의 노선별 역 순서·앞뒤 역과 역 파일의 시설 표시.\n\n404 problem의 `code`: `RAIL_STATION_NOT_FOUND`(모르는 키), `RAIL_STATION_DETAIL_UNSUPPORTED`(일반철도·KTX 키).\n노선 자료가 없으면 200이고 `routes.status`가 이유를 말한다. 문장 상한(5초) 초과는 503 `EXPORT_QUERY_TIMEOUT`.",
+        "description": "도시철도 역의 노선별 역 순서·앞뒤 역, 역 파일의 시설 표시, 편의시설 목록.\n\n404 problem의 `code`: `RAIL_STATION_NOT_FOUND`(모르는 키), `RAIL_STATION_DETAIL_UNSUPPORTED`(일반철도·KTX 키).\n노선 자료가 없으면 200이고 `routes.status`가 이유를 말한다. 문장 상한(5초) 초과는 503 `EXPORT_QUERY_TIMEOUT`.",
         "operationId": "rail_station_detail_export_v1_service_exports_rail_stations__identity_key__detail_get",
         "parameters": [
           {

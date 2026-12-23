@@ -29,6 +29,8 @@ Windows PowerShell에서 실행한 테스트는 참고용으로만 본다. 배�
 python -m pytest backend/tests -q
 ```
 
+PostgreSQL 18과 `TEST_DATABASE_URL`이 필요하다. [준비 방법](#postgresql-18로-실행)을 먼저 따른다.
+
 프론트엔드:
 
 ```bash
@@ -89,22 +91,33 @@ Node bootstrap을 포함한 전체 상한은 기존 Docker5초가 담당한다.
 - 한국공항공사 `15113771` ODCloud 비행편 응답 정규화
 - 인천공항 도착/출발 비행편 응답 정규화
 
-2차 Docker 실행:
+### PostgreSQL 18로 실행
+
+병합 판단은 CI와 같은 PostgreSQL 18 결과로 한다. DB를 쓰는 시험은 `TEST_DATABASE_URL`이 없으면 이유를 알리고 실패한다. 시험은 시작할 때 모든 표를
+비우므로 버릴 수 있는 전용 DB만 쓴다. 운영 DB 주소를 `TEST_DATABASE_URL`에 넣지 않는다. 같은 DB로 두 실행을 동시에 돌리지 않는다.
+
+유가 위젯 시험은 빌드 파일 `backend/app/fuel_widget/index.html`도 필요하다. 없으면 이유를 알리고 실패한다. 저장소 루트에서 먼저 만든다(Git에는 넣지 않는다).
 
 ```bash
-docker compose run --rm --no-deps -e DATABASE_URL=sqlite+aiosqlite:///:memory: -e KOR_TRAVEL_TRANSPORT_TEST_SQLITE_TEMP=1 backend pytest -q
+docker build --target fuel-mcp-ui-export --output backend/app/fuel_widget -f backend/Dockerfile .
 ```
-
-이 명령은 로컬 Docker 또는 n150의 `kor-travel-transport` Compose project에서만 실행한다. 13번에는 보내지 않는다.
-테스트 fixture는 운영 `DATABASE_URL`을 읽지 않으며, 위 명령은 테스트별 임시 SQLite를 강제한다.
-PostgreSQL 통합 검증이 꼭 필요할 때만 전용 DB DSN과 안전 표지를 모두 명시한다. 운영 DB DSN을
-`TEST_DATABASE_URL`에 넣는 행위는 금지한다.
 
 ```bash
-TEST_DATABASE_URL=postgresql+asyncpg://.../kor_travel_transport_test \
-KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1 \
-docker compose run --rm --no-deps backend pytest -q
+docker run -d --name transport-test-pg -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_DB=kor_travel_transport_test -e POSTGRES_USER=kor_travel_transport \
+  -e POSTGRES_PASSWORD=kor_travel_transport \
+  postgres:18 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+
+cd backend
+export TEST_DATABASE_URL=postgresql+asyncpg://kor_travel_transport:kor_travel_transport@localhost:55432/kor_travel_transport_test
+export DATABASE_URL="$TEST_DATABASE_URL" KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1
+uv sync --python 3.12 --extra dev --locked
+uv run alembic -c alembic.ini upgrade head
+uv run pytest -q
 ```
+
+끝나면 `docker rm -fv transport-test-pg`로 지운다. SQLite로 돌려야 할 때만 `KOR_TRAVEL_TRANSPORT_TEST_SQLITE_TEMP=1`을 명시한다. 응답 시각의 시간대가
+빠지는 등 PostgreSQL과 다른 결과가 나오므로 병합 근거로 쓰지 않는다. 운영 `DATABASE_URL`은 어느 경우에도 읽지 않는다.
 
 ## 프론트엔드 테스트
 
@@ -174,7 +187,7 @@ CI는 `transport-admin-isolated-e2e.yml`이 같은 빌드를 `TRANSPORT_UI_MODE=
 ```bash
 cd packages/kor-travel-transport-admin/frontend
 NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build        # 키가 있어야 지도가 만들어진다(아무 값, 타일은 모의)
-TRANSPORT_UI_MODE=fuel BACKEND_INTERNAL_URL=http://127.0.0.1:9 npx next start --hostname localhost --port 12391
+TRANSPORT_UI_MODE=fuel BACKEND_INTERNAL_URL=http://127.0.0.1:9 npm run start -- --hostname localhost --port 12391
 E2E_PUBLIC_FUEL=true E2E_BASE_URL=http://localhost:12391 npx playwright test e2e/public-fuel- --project=chromium
 ```
 
@@ -210,7 +223,7 @@ node e2e/fixtures/native-delay-proxy.mjs &
 TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_ADMIN_WRITE_TOKEN=$TOKEN \
   TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:24305 TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:24302 \
   TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:24602 BACKEND_INTERNAL_URL=http://127.0.0.1:9 \
-  npx next start --hostname 127.0.0.1 --port 24305 &
+  npm run start -- --hostname 127.0.0.1 --port 24305 &
 ADDRESS_REFRESH_UI_E2E=1 ADDRESS_REFRESH_NATIVE_DELAY_E2E=1 E2E_BASE_URL=http://127.0.0.1:24305 E2E_TRANSPORT_UI_PASSWORD=e2e-pass \
   npx playwright test e2e/address-refresh --project=chromium --workers 1
 ```
@@ -229,7 +242,7 @@ CI는 `transport-admin-isolated-e2e.yml`의 `parking-admin` job이 두 앱을 �
 ```bash
 cd packages/kor-travel-transport-admin/frontend
 NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
-(cd ../../../frontend && npm ci --engine-strict && npm run build && BACKEND_INTERNAL_URL=http://127.0.0.1:9 npx next start --hostname 127.0.0.1 --port 12356 &)
+(cd ../../../frontend && npm ci --engine-strict && npm run build && BACKEND_INTERNAL_URL=http://127.0.0.1:9 npm run start -- --hostname 127.0.0.1 --port 12356 &)
 TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
   TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:9 BACKEND_INTERNAL_URL=http://127.0.0.1:9 TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:9 \
   npm run start &

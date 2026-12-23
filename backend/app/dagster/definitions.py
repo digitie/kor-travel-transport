@@ -22,7 +22,7 @@ from dagster import (
     Backoff, DagsterExecutionInterruptedError, DefaultScheduleStatus, Definitions, Failure, Field, Jitter, RetryPolicy,
     op,
 )
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from kortravelcommon.dagster_deadline import remaining_run_seconds
@@ -44,8 +44,12 @@ from app.dagster.recovery import (
 
 from app.core.config import Settings, get_settings
 from app.core import ops_console
+from app.core.ops_bridge import FUEL_RETRY_TAG
+from app.core.time_utils import SEOUL_TZ, now_utc
 from app.db.session import create_engine_and_session_factory
+from app.models import TransportCollectionState
 from app.services import mobility_collection, runtime_settings
+from app.services.mobility_progress import CollectionIncomplete, CollectionRestart
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
     ANALYTICS_REFRESH_ALERT_STATUSES, analytics_refresh_health, refresh_default_analytics_cache,
@@ -61,10 +65,12 @@ from app.services.general_rail_collection import GeneralRailCollectionService
 from app.services.general_rail_reference import GeneralRailReferenceCollectionService
 from app.services.kakao_place_locations import KakaoPlaceCollectionService
 from app.services.place_locations import PlaceLocationCollectionService
+from app.services.rail_amenity_collection import RailAmenityCollectionService, relink_amenity_stations
 from app.services.rail_maritime_collection import RailMaritimeCollectionService
 from app.services.vadahub_collection import VadaHubCollectionService
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, RestAreaCollectionService
 from app.services.public_parking_collection import PublicParkingCollectionService
+from app.services.fuel_unobserved import KST
 from app.services.field_completeness import (
     BLOCKED_ERROR_CODE, DEGRADED_ERROR_CODE, DEGRADED_EVENT, FieldCompletenessDegradedError,
 )
@@ -73,8 +79,8 @@ from app.services.reference_export_preparation import (
 )
 from app.services.reference_export_preparation import prepare_reference_exports as prepare_reference_export_bodies
 from app.services.transport_collection import (
-    DATABASE_FAILURE_REASONS, OPINET_SOURCE, TRAFFIC_STORE_STEPS, CollectionScope, TransportCollectionService,
-    _is_transient_database_error,
+    DATABASE_FAILURE_REASONS, FUEL_NEXT_DUE_START_SLACK, OPINET_SOURCE, TRAFFIC_STORE_STEPS, CollectionScope, TransportCollectionService,
+    _is_transient_database_error, OPINET_REGIONS_INCOMPLETE_MARKER, fuel_retry_due,
 )
 from app.services.traffic_statistics import REPAIR_DEFER_REASONS, REPAIR_STATUSES
 
@@ -142,8 +148,8 @@ IDEMPOTENT_JOBS = frozenset({REALTIME_COLLECTION_JOB, "rest_area_reference_colle
 ADMIN_RETRY_TAG = "kortravel/admin-retry-of"
 #: 유가 op의 일시 오류 자동 재시도(같은 run 안의 step 재시도). provider 차단·쿼터·인증·파싱 오류는 재시도하지 않는다
 #: (`AUTO_RETRY_ERROR_CODES`만). 오피넷 브라우저 수집은 체크포인트에서 남은 지역만 이어 하고, 재시도는 정기 예약을
-#: 옮기지 않는다(`TransportCollectionService.collect(retry_failed_fuel=True)`). 지터는 두지 않는다 — PLUS_MINUS면 대기가 0~10분이라
-#: 곧바로 다시 읽어 같은 일부 화면을 볼 수 있고, 이 op는 한 번에 하나만 돌아 흩을 대상도 없다.
+#: 옮기지 않는다(`TransportCollectionService.collect(retry_failed_fuel=True)`). 지터는 두지 않는다 — PLUS_MINUS면 대기가 0~10분이고,
+#: 이 op는 한 번에 하나만 돌아 흩을 대상도 없다. 지역 목록 부족은 여기서 되풀이하지 않고 `FUEL_RETRY_OFFSETS`가 맡는다.
 FUEL_RETRY_POLICY = RetryPolicy(max_retries=1, delay=300)
 #: 휴게소 유가(KREX 1회 호출)는 상태 claim의 DB 잠금 경합만 재시도한다. 4시간 주기라 몇 분 뒤 재시도가 이득이다.
 REST_AREA_FUEL_RETRY_POLICY = RetryPolicy(max_retries=2, delay=60, backoff=Backoff.EXPONENTIAL, jitter=Jitter.PLUS_MINUS)
@@ -152,10 +158,20 @@ REST_AREA_FUEL_RETRY_POLICY = RetryPolicy(max_retries=2, delay=60, backoff=Backo
 MIN_RETRY_BUDGET_SECONDS = 2 * 60 * 60
 #: 자동 재시도 대상 오류 코드(`_collection_failure_metadata`). 결과 metadata의 `retryable`(사람이 나중에 다시 해도
 #: 되는가)과 다르다 — 쿼터(`PROVIDER_RATE_LIMIT`)·전체 시간 초과(`COLLECTION_TIMEOUT`)는 자동으로 반복하지 않는다.
-#: 지역 목록 부족(`OPINET_REGIONS_INCOMPLETE`)은 가격을 요청하기 전에 끝나므로 재시도 한 번은 지역 목록만 다시 읽는다.
+#: 지역 목록 부족(`OPINET_REGIONS_INCOMPLETE`)은 몇 분으로 풀리지 않아 같은 run에서 되풀이하지 않는다. 뒤의 재시도 시각에
+#: 새 run으로 다시 한다(`FUEL_RETRY_OFFSETS`).
 AUTO_RETRY_ERROR_CODES = frozenset({
-    "OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "OPINET_REGIONS_INCOMPLETE", "DATABASE_RETRYABLE",
+    "OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "DATABASE_RETRYABLE",
 })
+#: 유가 정기 시각은 KST 0·8·16시다. 아래는 지역 목록이 모자라 실패한 회차를 그 시각에서 다시 시도하는 간격이다(소유자 승인 2026-12-23, ADR-013 개정).
+#: 마지막 재시도(3시간 15분 뒤)가 run 상한 4시간을 다 써도 다음 정기 시각 45분 전에 끝난다.
+FUEL_RETRY_OFFSETS = (timedelta(minutes=15), timedelta(hours=1, minutes=15), timedelta(hours=3, minutes=15))
+#: 위 시각을 모두 담은 cron 하나. 새 schedule을 더하면 Manager의 배포 허용 목록도 바꿔야 한다. 조합에 딸려 온 정각(1시·3시 등)은
+#: `_fuel_tick_should_run`이 버린다.
+FUEL_CRON = "0,15 0,1,3,8,9,11,16,17,19 * * *"
+#: 재시도 시각보다 이만큼 늦게 평가된 tick은 버린다. 늦게 시작한 재시도가 다음 정기 회차와 겹치지 않게 한다.
+FUEL_RETRY_MAX_LATENESS = timedelta(minutes=30)
+FUEL_RETRY_CHECK_TIMEOUT_SECONDS = 20
 
 
 def _record_collection_outcome(context, outcome: str) -> None:
@@ -783,7 +799,7 @@ def _collection_failure_metadata(result: dict[str, Any], scope: str) -> dict[str
         code, stage, hint = "TRAFFIC_FLOW_INVALID_RECORDS", "provider_parse", "CHECK_RESPONSE_CONTRACT"
     elif "traffic flow count must match" in messages or "incomplete total_count" in messages:
         code, stage, hint = "TRAFFIC_FLOW_COUNT", "provider_parse", "CHECK_RESPONSE_CONTRACT"
-    elif "Opinet browser region list is incomplete" in messages:
+    elif OPINET_REGIONS_INCOMPLETE_MARKER in messages:
         # 화면이 시도·시군구 일부만 보였다(2026-10-25~12-20 9회, 16곳 중 9곳). 가격을 요청하지 않았고 직전 전국 자료를 유지한다.
         code, stage, hint, retryable = "OPINET_REGIONS_INCOMPLETE", "provider_fetch", "RETRY_AFTER_BACKOFF", True
     elif "Opinet browser action failed" in messages and "TimeoutError" in messages:
@@ -1121,12 +1137,26 @@ def _forward_progress_logs(context: Any, names: tuple[str, ...] = FUEL_PROGRESS_
         context.log.setLevel(previous_context_level)
 
 
+def _fuel_missed_tick(context: Any) -> datetime | None:
+    """재시도 시각에 띄운 run이 속한 정기 시각. 그 회차를 이제야 시작하면 다음 예정을 이 시각에서 잰다.
+
+    지난 회차의 run을 관리자가 다시 실행하면 태그가 함께 복사되고, 대기열에서 오래 기다린 run은 다음 정기 시각 직전에 시작할 수 있다.
+    그 시각으로 재면 예정이 이미 지나 다음 회차에 전국 수집이 두 번 된다. 예정이 아직 미래일 때만 쓴다.
+    """
+    try:
+        tick = datetime.fromisoformat((context.run.tags or {})[FUEL_RETRY_TAG])
+        return tick if timedelta(0) <= now_utc() - tick < timedelta(hours=8) - FUEL_NEXT_DUE_START_SLACK else None
+    except Exception:  # noqa: BLE001 — 정기 run에는 태그가 없다. 못 읽으면 시작 기준으로 잰다.
+        return None
+
+
 def _fuel_retry_requested(context: Any) -> bool:
-    """이 시도가 실패한 유가 수집의 재시도인가(op 자동 재시도 또는 관리자 "재시도" run)."""
+    """이 시도가 실패한 유가 수집의 재시도인가(op 자동 재시도, 재시도 시각의 run, 관리자 "재시도" run)."""
     if int(getattr(context, "retry_number", 0) or 0) > 0:
         return True
     try:
-        return bool((context.run.tags or {}).get(ADMIN_RETRY_TAG))
+        tags = context.run.tags or {}
+        return bool(tags.get(ADMIN_RETRY_TAG) or tags.get(FUEL_RETRY_TAG))
     except Exception:  # noqa: BLE001 — 태그를 못 읽으면 정기 실행으로 본다(예약을 앞당기지 않는 쪽).
         return False
 
@@ -1138,7 +1168,7 @@ def collect_fuel_transport(context) -> dict[str, Any]:
         retry = _fuel_retry_requested(context)
         if retry:
             context.log.warning("유가 수집 재시도: 직전 시도가 실패였을 때만 정기 예약을 앞당겨 체크포인트에서 이어 합니다.")
-        result = _collect_transport("fuel", retry_failed_fuel=retry,
+        result = _collect_transport("fuel", retry_failed_fuel=retry, scheduled_at=_fuel_missed_tick(context),
                                     retry_budget=functools.partial(_retry_budget_left, context))
         context.add_output_metadata({key: value for key, value in result.items()
                                      if key in {"status", "collection_run_id", "fuel_station_count", "fuel_price_count",
@@ -1296,7 +1326,11 @@ def _collect_bus_reference() -> dict[str, Any]:
 @_redact_op_errors
 def collect_rail_reference(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
-        return _emit_field_completeness(context, _run_field_gated(lambda: _collect_reference("rail")))
+        result = _run_field_gated(lambda: _collect_reference("rail"))
+        # 역 키가 바뀌면 편의시설이 끊긴다. 저장된 자료만 다시 잇고 파일은 받지 않는다. 역 파일을 받지 않은 회차에도 앞 회차의 몫까지 맞춘다.
+        if (relinked := asyncio.run(_run_with_session(_settings(), relink_amenity_stations))):
+            context.log.info(f"rail amenity stations relinked: {relinked}")
+        return _emit_field_completeness(context, result)
 
 
 @op
@@ -1463,6 +1497,26 @@ def collect_kric_routes(context) -> dict[str, Any]:
 
 @op
 @_redact_op_errors
+def collect_rail_amenities(context) -> dict[str, Any]:
+    with collection_owner(context.run_id, context.instance):
+        settings = _settings()
+        result = asyncio.run(_run_with_session(settings, RailAmenityCollectionService(settings).collect))
+        context.log.info(json.dumps({"event": "rail_amenities", **{name: value for name, value in result.items()
+                                                                   if name != "error_code"}}, ensure_ascii=False))
+        counts = {name: result.get(name, 0) for name in (
+            "stored_file_count", "unchanged_file_count", "error_file_count", "unlinked_station_count", "unlinked_increased")}
+        if result.get("status") in {"partial", "failed"}:
+            raise Failure(description=("역사 편의시설 파일 일부를 게시하지 못했거나 못 이은 역이 크게 늘었습니다. 게시하지 못한 파일은 "
+                                       "옛 자료를 유지했습니다."),
+                          metadata={**counts, **({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                                                  "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
+                                                 if result.get("error_code") == SOURCE_SCHEMA_DRIFT else {})},
+                          allow_retries=False)
+        return result
+
+
+@op
+@_redact_op_errors
 def collect_general_rail_timetable(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
@@ -1608,6 +1662,11 @@ def kric_timetable_collection_job() -> None:
 @_jobs.job(tags=_REFERENCE_TAGS)
 def kric_route_collection_job() -> None:
     collect_kric_routes()
+
+
+@_jobs.job(tags=_REFERENCE_TAGS)
+def rail_amenity_collection_job() -> None:
+    collect_rail_amenities()
 
 
 @_jobs.job(tags=_REFERENCE_TAGS)
@@ -2228,14 +2287,60 @@ _added_schedule = schedule_factory(
 )
 
 
+def _fuel_regular_tick(tick: datetime) -> datetime | None:
+    """유가 cron tick이 속한 회차의 정기 시각. 정기 시각이면 자신이고, 재시도 시각이 아닌 tick이면 None이다."""
+    local = tick.astimezone(KST)
+    regular = local.replace(hour=local.hour - local.hour % 8, minute=0, second=0, microsecond=0)
+    return regular if local == regular or local - regular in FUEL_RETRY_OFFSETS else None
+
+
+async def _fuel_retry_state() -> TransportCollectionState | None:
+    engine, factory = create_engine_and_session_factory(
+        _base_settings().database_url, collector=True,
+        statement_timeout_seconds=recovery.RECOVERY_STATEMENT_TIMEOUT_SECONDS)
+    try:
+        async with asyncio.timeout(FUEL_RETRY_CHECK_TIMEOUT_SECONDS), factory() as session:
+            return await session.scalar(select(TransportCollectionState).where(
+                TransportCollectionState.source == OPINET_SOURCE))
+    finally:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(engine.dispose(), timeout=5)
+
+
+def _fuel_tick_should_run(context) -> bool:
+    """정기 시각에는 늘 실행하고, 재시도 시각에는 `fuel_retry_due`일 때만 실행한다. 그 밖에는 provider를 부르지 않는다."""
+    tick = context.scheduled_execution_time
+    regular = _fuel_regular_tick(tick)
+    if regular is None:
+        return False
+    if regular == tick:
+        return True
+    now = now_utc()
+    if now - tick > FUEL_RETRY_MAX_LATENESS or not _fuel_provider_enabled(_base_settings(), OPINET_SOURCE):
+        return False
+    try:
+        state = asyncio.run(_fuel_retry_state())
+    except Exception as exc:  # 접속 문자열이 tick 오류에 실리지 않게 종류만 남긴다.
+        raise RuntimeError(f"유가 재시도 조건을 확인하지 못했습니다: {type(exc).__name__}") from None
+    return fuel_retry_due(state, now=now)
+
+
+def _fuel_tick_tags(context) -> dict[str, str]:
+    tick = context.scheduled_execution_time
+    regular = _fuel_regular_tick(tick)
+    return {} if regular is None or regular == tick else {FUEL_RETRY_TAG: regular.isoformat()}
+
+
 # 원천별 한 작업만 등록한다. EV 증분·단일 선박 미리보기는 예약하지 않는다.
 MOBILITY_CRONS = {
     "parking": "10 2 5 * *",
-    "parking-live": "10 2 6 * *",
+    # 이어받는 두 자료는 며칠 동안 매일 부른다. 이달 자료가 게시됐으면 공급자를 부르지 않고 끝낸다.
+    "parking-live": "10 2 6-9 * *",
     "shelters": "10 2 7 * *",
     "ev": "10 2 8 * *",
-    "ferry": "10 2 9 * *",
-    "specs": "10 2 10 * *",
+    "ferry": "10 2 9-15 * *",
+    # 날마다 두 척씩 돈다. 여객선 운항(02:10)이 그날의 호출을 먼저 쓴다.
+    "specs": "30 5 * * *",
     "forecast": "0 7 * * *",
 }
 
@@ -2256,8 +2361,10 @@ def _hide_mobility_http_queries():
 
 
 async def _run_mobility(
-    dataset: str, settings: Settings, key: str | None, *, maritime_log=None, parking_log=None,
-) -> int:
+    dataset: str, settings: Settings, key: str | None, *, maritime_log=None, parking_log=None, scheduled=False,
+    report: dict[str, Any] | None = None,
+) -> int | None:
+    """게시한 행 수. 정기 실행에서 이달 자료가 이미 있으면 부르지 않고 None을 준다."""
     # collect가 자체 트랜잭션으로 EV 호출 예산과 전체 교체를 각각 커밋한다.
     ensure_collection_owner_active()
     run_id, step_key, request_id = _ops_correlation()
@@ -2267,13 +2374,24 @@ async def _run_mobility(
             if OWNER.get() is not None:
                 factory = owned_session_factory(engine, OWNER.get())
             async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
+                if (scheduled and dataset in mobility_collection.RESUMABLE
+                        and await mobility_collection.finished_this_month(factory, dataset)):
+                    return None
                 return await mobility_collection.collect(
                     factory, dataset, key, forecast_today=dataset == "forecast", check_owner=ensure_collection_owner_active,
-                    **({"maritime_log": maritime_log} if dataset in ("ferry", "specs") else {}),
+                    **({"maritime_log": maritime_log, "komsa_daily_limit": settings.komsa_daily_call_limit,
+                        "report": report}
+                       if dataset in ("ferry", "specs") else {}),
+                    **({"specs_per_day": settings.komsa_specs_vessels_per_day} if dataset == "specs" else {}),
                     **({"parking_log": parking_log} if dataset == "parking-live" else {}),
                 )
         finally:
             await engine.dispose()
+
+
+def _mobility_last_day(dataset: str) -> int:
+    """이달 마지막 정기 실행일. 이날까지 못 끝내면 이어받을 실행이 없다."""
+    return int(MOBILITY_CRONS[dataset].split()[2].split("-")[-1])
 
 
 def _mobility_job(dataset: str):
@@ -2282,6 +2400,7 @@ def _mobility_job(dataset: str):
     @op(name=f"collect_mobility_{slug}")
     @_redact_op_errors
     def collect_snapshot(context) -> int:
+        report: dict[str, Any] = {}
         with collection_owner(context.run_id, context.instance):
             try:
                 public = dataset in ("parking", "shelters")
@@ -2292,15 +2411,32 @@ def _mobility_job(dataset: str):
                 with _hide_mobility_http_queries():
                     count = asyncio.run(_run_mobility(
                         dataset, settings, key, maritime_log=context.log, parking_log=context.log,
+                        scheduled="dagster/schedule_name" in (context.run.tags or {}), report=report,
                     ))
+            except CollectionIncomplete as progress:
+                # 받은 만큼 저장했고 다음 날 정기 실행이 이어받는다. 공개 자료는 이전 완성본 그대로다.
+                restart = isinstance(progress, CollectionRestart)
+                metadata = {"dataset": dataset, "rows": 0, "complete": False, "stage": progress.stage,
+                            "done": progress.done, "total": progress.total, "restart": restart, **report}
+                if mobility_collection.now_utc().astimezone(SEOUL_TZ).day >= _mobility_last_day(dataset):
+                    raise Failure(description=f"{dataset} 수집을 끝내지 못했고 이달에 이어받을 정기 실행이 없습니다.",
+                                  metadata=metadata, allow_retries=False) from None
+                context.log.warning("%s 수집을 %s: stage=%s %d/%d", dataset,
+                                    "처음부터 다시 받습니다" if restart else "하루 호출 한도에서 멈췄습니다",
+                                    progress.stage, progress.done, progress.total)
+                context.add_output_metadata(metadata)
+                return 0
             except (Failure, *_PASSTHROUGH_ERRORS):
                 raise
             except Exception as error:
                 # HTTP 오류의 URL과 SQL 오류의 매개변수를 공용 이벤트 원장에 남기지 않는다.
-                failure = Failure(description=f"{dataset} 수집 실패", metadata={"error_type": _type_name(error)},
+                failure = Failure(description=f"{dataset} 수집 실패", metadata={"error_type": _type_name(error), **report},
                                   allow_retries=False)
             else:
-                context.add_output_metadata({"dataset": dataset, "rows": count})
+                if count is None:
+                    context.add_output_metadata({"dataset": dataset, "rows": 0, "skipped": "이달 자료가 이미 있습니다."})
+                    return 0
+                context.add_output_metadata({"dataset": dataset, "rows": count, "complete": True, **report})
                 return count
             raise failure
 
@@ -2353,6 +2489,7 @@ definitions = Definitions(
         kakao_place_location_collection_job,
         kric_timetable_collection_job,
         kric_route_collection_job,
+        rail_amenity_collection_job,
         general_rail_timetable_collection_job,
         rest_area_reference_collection_job,
         rest_area_fuel_price_collection_job,
@@ -2367,7 +2504,9 @@ definitions = Definitions(
             job=realtime_collection_job,
             cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=REALTIME_PHASE_MINUTES),
         ),
-        transport_schedule(job=fuel_collection_job, cron_schedule="0 */8 * * *"),
+        # KST 00·08·16시가 정기 회차다. 나머지 시각은 지역 목록 부족으로 실패한 회차의 재시도다(`FUEL_RETRY_OFFSETS`).
+        transport_schedule(job=fuel_collection_job, cron_schedule=FUEL_CRON, should_execute=_fuel_tick_should_run,
+                           tags_fn=_fuel_tick_tags),
         # 고속도로 분할 유지·보존 정리. 시각·run group 근거는 `HIGHWAY_RETENTION_*` 주석.
         transport_schedule(
             job=highway_retention_job,
@@ -2396,6 +2535,8 @@ definitions = Definitions(
         # 일주일이 지난 노선만 부른다. 매시 정각 시간표 수집과 같은 잠금이라, 시간표 수집이 거의 비는 밤 시각과 다음 날 아침 두 번
         # 시도한다. 한쪽이 잠금 때문에 건너뛰어도 다른 쪽이 이어서 부르고, 둘 다 돌면 뒤쪽은 부를 노선이 없다.
         _added_schedule(job=kric_route_collection_job, cron_schedule="50 5,21 * * *"),
+        # 6개월에 한 번(1월·7월), 2~8일에 돌고 이미 확인한 파일은 부르지 않는다. 정상이면 2일에만 포털을 부르고 접속에 실패한 파일만 다음 날 이어서 본다.
+        _added_schedule(job=rail_amenity_collection_job, cron_schedule="20 4 2-8 1,7 *"),
         transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
         # 휴게소 기준정보는 저변동(약 200행·1회 호출)이라 하루 한 번, 유가는 4시간마다 갱신한다(ADR-013).
         transport_schedule(job=rest_area_reference_collection_job, cron_schedule="40 3 * * *"),

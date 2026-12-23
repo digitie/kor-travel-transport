@@ -40,7 +40,13 @@ services:
       BACKEND_INTERNAL_URL: "http://127.0.0.1:12309"
       TRANSPORT_UI_PUBLIC_ORIGIN: "https://ev.digitie.mywire.org"
       TRANSPORT_EV_WEB_PORT: "12310"
-    command: ["npm", "run", "start", "--", "--hostname", "0.0.0.0", "--port", "12310"]
+    # 실행 파일만 담은 이미지는 `server.js`로, 그 전 이미지는 전과 같은 명령으로 띄운다. 이미지와 Compose를 따로 바꾸고 되돌릴 수 있다.
+    command:
+      - sh
+      - -ec
+      - >-
+        if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=12310; exec node server.js; fi;
+        exec npm run start -- --hostname 0.0.0.0 --port 12310
     depends_on:
       ev-api-gateway:
         condition: service_healthy

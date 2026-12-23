@@ -310,6 +310,8 @@ WSL 1차 백엔드:
 python -m pytest backend/tests -q
 ```
 
+`TEST_DATABASE_URL`이 없으면 DB를 쓰는 시험이 실패한다. [준비 방법](docs/runbooks/testing.md#postgresql-18로-실행)을 먼저 따른다.
+
 WSL 1차 프론트엔드:
 
 ```bash
@@ -321,8 +323,10 @@ npm run build
 WSL Docker 2차 백엔드:
 
 ```bash
-docker compose run --rm --no-deps backend pytest -q
+docker compose run --rm --no-deps -e TEST_DATABASE_URL -e KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1 backend pytest -q
 ```
+
+`TEST_DATABASE_URL`은 컨테이너 안에서 닿는 주소여야 한다. 컨테이너의 `localhost`는 호스트가 아니다.
 
 WSL Docker 2차 프론트엔드:
 

@@ -13,7 +13,7 @@ export default defineConfig({
   ...shared,
   testIgnore: LIVE_SPECS,
   webServer: evServer && {
-    command: `node node_modules/next/dist/bin/next start --hostname ${evServer.hostname} --port ${evServer.port}`,
+    command: `npm run start -- --hostname ${evServer.hostname} --port ${evServer.port}`,
     wait: { stdout: /Ready in/ },
     reuseExistingServer: false,
     env: {

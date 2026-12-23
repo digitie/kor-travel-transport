@@ -10,4 +10,5 @@ describe("공유 주유소 읽기 경계",()=>{
  it("변형된 가격 응답·중복 유종을 거부한다",()=>{const q=parseSharedStation(query)!;expect(()=>readSharedStation({items:[{...item,prices:[{...item.prices[0],price:"1700"}]}]},q)).toThrow();expect(()=>readSharedStation({items:[{...item,prices:[...item.prices,...item.prices]}]},q)).toThrow();});
 });
 
+it("마지막 수집이 실패했어도 마지막 성공 뒤 24시간 안이면 지연을 알리지 않는다",()=>{const q=parseSharedStation(query)!;const at=(generated_at:string)=>readSharedStation({items:[item],fuel_prices_stale:true,fuel_prices_last_refreshed_at:"2026-12-23T00:00:00Z",generated_at},q).stale;expect(at("2026-12-23T09:00:00Z")).toBe(false);expect(at("2026-12-24T00:01:00Z")).toBe(true);});
 it("공개 읽기 모델 지연과 상태 미제공을 구분한다",()=>{const q=parseSharedStation(query)!;expect(readSharedStation({items:[item],fuel_prices_stale:true},q).stale).toBe(true);expect(readSharedStation({items:[item],fuel_prices_stale:false},q).stale).toBe(false);expect(readSharedStation({items:[item]},q).stale).toBeNull();expect(()=>readSharedStation({items:[item],fuel_prices_stale:"true"},q)).toThrow();});

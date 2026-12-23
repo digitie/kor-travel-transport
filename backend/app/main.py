@@ -195,7 +195,7 @@ from app.services.fuel_map_validation import validated_fuel_map_items, validated
 from app.services.place_map_admission import PlaceMapGate, place_map_admission, run_in_thread_holding
 from app.services.rail_catalog import metro_station_catalog
 from app.services.reference_export_preparation import warm_reference_revisions
-from app.services.startup_warmup import run_startup_warmup
+from app.services.startup_warmup import freeze_startup_objects, run_startup_warmup
 from app.services.analytics import (
     SpecialDayHourAggregate,
     build_special_day_patterns_from_aggregates,
@@ -669,6 +669,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif resolved_settings.enable_scheduler:
             logger.info("in-process scheduler disabled; Dagster owns collection execution")
 
+        freeze_startup_objects()
         startup_warmup_task = transport_index_task = None
         app.state.transport_index = transport_index
         app.state.provider_key_task = asyncio.create_task(provider_key_refresh_loop(app))

@@ -57,8 +57,12 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
 - [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
   경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
-- [ ] **OPINET-PARTIAL-DAYS-REPAIR-20261223 / P2 / 배포 담당** — 일부 시도로 만들어진 일별 통계 4일(11-10, 11-18, 12-05, 12-16)을 고친다. #468 배포와
-  소유자 승인 뒤에만 `scripts/repair-fuel-partial-days.sh`를 돌린다(미리 보기 포함).
+- [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
+  손으로 다시 돌렸을 때 이미 받은 수를 빼고 받을지 정한다.
+- [ ] **FUEL-RERUN-ALERT-20261223 / P3 / Transport** — 유가 재시도 run을 사람이 다시 실행하면 회차 태그가 함께 복사돼, 그 회차를 이미 알렸으면 새 실패를 Telegram으로 알리지
+  않는다. 운영 화면에는 남는다. 손으로 띄운 run은 태그를 보지 않게 할지 정한다.
+- [ ] **OPINET-PARTIAL-DAYS-CHECK-20261223 / P2 / 배포 담당** — 일부 시도로 만들어진 일별 통계 4일은 2026-12-23에 정정했다. 재발을 막는 #468이 든 release를 배포한
+  직후 시도가 16곳이 아닌 날을 한 번 조회한다. 11-18과 12-16만 나와야 한다([절차](runbooks/deployment.md#일부-시도만-모은-날의-유가-통계-복구)).
 - [ ] **OPINET-DIP-20261104 / P3 / Transport** — 2026-11-04 09:35 KST 수집은 269개 지역을 모두 돌았지만 약 60곳 적었다. 직전 회차의 68곳이 전국에 흩어져 빠졌고
   57곳은 다음 회차에 돌아왔다. 돌아온 57곳 중 55곳은 그 회차에 가격이 없었다. 특정 지역이나 탭의 누락은 아니어서 원천이 가격 없는 곳을 잠시 뺀 것으로 보인다(확정 아님).
   다시 생기면 회차 사이에 빠진 주유소의 가격 유무를 본다.
@@ -89,9 +93,18 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
   남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
+- [ ] **WEB-IMAGE-OLD-COMMAND-20261223 / P3** — 네 웹(공개, 관리, 유가, 충전소)이 모두 실행 파일만 담은 새 이미지로 돌고 옛 이미지로 되돌릴 일이
+  없어지면 네 Compose 시작 명령의 옛 갈래(`server.js`가 없을 때)와 그 시험을 지운다. [절차](runbooks/deployment.md).
+- [ ] **WEB-IMAGE-CI-SMOKE-20261223 / P2** — CI가 웹 이미지 두 개를 만들어 띄우고 `verify-web-runtime.cjs`, 공용 `check-web-image.cjs`(ui 1.9.0부터),
+  첫 화면 응답을 확인하게 한다. 지금은 만든 사람이 손으로 확인한다.
 - [ ] **PUBLIC-PARKING-MONTHLY-CHECK-20270104 / P2** — 전국주차장 월 1회 수집(매월 4일 04:45 KST)이 2027-01-04 KST 안에
   `transport_collection_states.source='datagokr_parking_lots'`의 `last_success_at`을 옮기는지. 2026-12-11 점검에서 장애 아님 확인
   ([journal](journal.md) 2026-12-11 전국주차장 점검).
+- [ ] **FERRY-PAST-SCHEDULE-20270110 / P1 / Transport** — 기한 2027-02-09. 1월 여객선 실행의 `past_schedule_empty`를 본다. 0이면 닫는다. 아니면 다음 수집
+  (2월 9일) 전에 선박마다 받은 날의 상태와 스케줄을 짝지어 저장하도록 바꾼다([여러 날에 나눠 받기](design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
+- [ ] **RAIL-AMENITIES-20261223 / P2 / 배포 담당** — 0075 배포 뒤 `rail_amenity_collection_job`을 한 번 성공시키고 일정을 켠다. 게시한 파일 16개와
+  시설별 `unlinked`를 본다([절차](runbooks/deployment.md#0075-배포--역사-편의시설-파일)).
+- [ ] **PARKING-HISTORY-REST-20261223 / P2 / 배포 담당** — 0074 배포 뒤 기동 직후와 새벽 정기 재생성의 `phases_ms.full_load_ms`를 본다(예상 최대 약 150초).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.
 - [ ] **ISOLATION-FOLLOWUP-20261124 / P1** — #269. 관리 화면에서 격리만 있는 공항·고속도로가 "부분 성공(격리 N건)"으로 보이는지,
@@ -154,6 +167,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 다른 저장소·Common·Manager 의존
 
+- [ ] **DAGSTER-1-13-35 / P2 / Transport·Manager** — 공용 Dagster 호스트가 1.13.35로 바뀐 뒤 Transport의 Dagster 고정도 올린다. 같은 PR에서
+  `backend/tests/shared_dagster.py`의 버전 검사 예외를 지우고 두 시험이 Common의 `create_schema()`를 바로 쓰게 되돌린다.
 - [ ] **COMMON-UI-0210-DEV8 / P2 / Transport·Common** — guard·정책 ref를 Common #119 릴리스 기록 `02d08af`로, vendored UI 0.2.10·Tokens 0.1.11, backend 핀 py 0.1.0.dev8(`060ee844`) — PR(`claude/common-ui-0.2.10-dev8`) 병합 뒤 frontend·admin-web·backend 이미지 재빌드를 다음 배포에 함께 올린다.
 
 - [ ] **H1-HEARTBEAT-REPIN / P1 / Transport·Common** — code server healthcheck heartbeat 전환 PR(`claude/h1-code-server-heartbeat`)을
@@ -232,6 +247,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).
 - [ ] **T-OPINET-30 / P2** — 전국 오피넷 수집 약 62분(2026-10-25)의 추가 병목 확인과 30분 목표 검증. [원장](reports/2026-10-24-vadahub-ferry.md).
 - [ ] **T-RAIL-04 / P3** — 퇴역한 `rail_station_references` 행의 현재 집합 정의·수동 매핑 의미·FK 재계산·Map 철도 export 정합(별도 PR).
+- [ ] **AMENITY-NUMBER-MASK / P2** — 편의시설 자료의 번호 가림 규칙 보강.
+- [ ] **KRIC-FILE-DRIFT-COUNT / P3 / python-kric-api** — 파일의 열이 바뀌었을 때 `check_schema_drift`가 모르는 열 이름 대신 개수만 남기게 한다. 받아 오면
+  `rail_amenity_collection`의 로그 filter를 지운다.
+- [ ] **RAIL-ANSAN-DUPLICATE / P3** — KRIC 역 파일에 안산역이 수인분당선과 수인선으로 두 번 실려 있고(번호는 둘 다 K255) 공식 역 코드는 하나다. 수인선 쪽 안산역은
+  공식 코드와 이어지지 않아 시간표와 앞뒤 역이 비어 있다. 두 행을 한 역으로 다룰지 정하고 Map 카탈로그의 중복도 함께 본다.
 - [ ] **T-RAIL-GUIDE-LINK-A/B / P3** — 단계 A(Guide 출발/도착 의도→이름 hint→TAGO 실제 후보 명시 확인): 원장은 WSL/Docker 14·타입·린트·
   빌드·375/1440 Next/Firefox 대역 32항목 통과라 적었으나 main에서 구현 커밋은 확인되지 않았다(시험 파일 `general-rail-station-intent.test.tsx`만 있음).
   남은 것: 구현 위치 확인, 독립 두 리뷰·최종 CI·실제 VWorld/운영 데이터 수용. 단계 B: 비재진입 lock·총 deadline·API 확정 ID/city

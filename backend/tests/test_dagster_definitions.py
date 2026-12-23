@@ -10,6 +10,7 @@ import pytest
 from app.core.config import Settings
 from app.dagster import definitions as dagster_definitions
 from app.dagster.definitions import definitions
+from app.services import rail_amenity_collection
 from app.services.transport_collection import TransportCollectionService
 
 
@@ -395,6 +396,7 @@ def test_dagster_definitions_register_every_collection_domain() -> None:
         "kakao_place_location_collection_job",
         "kric_timetable_collection_job",
         "kric_route_collection_job",
+        "rail_amenity_collection_job",
         "general_rail_timetable_collection_job",
     }
     assert {definitions.get_job_def(name).name for name in job_names} == job_names
@@ -424,7 +426,12 @@ def test_dagster_definitions_enable_every_schedule_and_serialize_overlapping_gro
     }
     assert {definitions.get_schedule_def(name).default_status.name for name in schedule_names} == {"RUNNING"}
     # 새 일정은 Manager의 교체 검사를 지나야 해서 기본값이 STOPPED다. 배포 뒤 운영자가 시작한다.
-    assert definitions.get_schedule_def("kric_route_collection_job_schedule").default_status.name == "STOPPED"
+    amenity = definitions.get_schedule_def("rail_amenity_collection_job_schedule")
+    months, days = rail_amenity_collection.WINDOW_MONTHS, rail_amenity_collection.WINDOW_DAYS
+    assert amenity.cron_schedule == f"20 4 {days[0]}-{days[-1]} {','.join(map(str, months))} *"
+    assert amenity.execution_timezone == "Asia/Seoul"
+    for name in ("kric_route_collection_job_schedule", "rail_amenity_collection_job_schedule"):
+        assert definitions.get_schedule_def(name).default_status.name == "STOPPED"
 
     dagster_yaml = (Path(__file__).parents[1] / "dagster_home" / "dagster.yaml").read_text(encoding="utf-8")
     assert "value: parking\n        limit: 1" in dagster_yaml

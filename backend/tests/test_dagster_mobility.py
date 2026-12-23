@@ -15,7 +15,8 @@ from app.dagster import definitions as dag
 from app.mobility import Dataset
 from test_common_recovery_adoption import origin
 
-MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry", "specs")
+MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry")
+DAILY = {"forecast": (7, 0), "specs": (5, 30)}
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -23,16 +24,16 @@ def test_mobility_inventory_and_calendar():
     defs = dag.definitions
     Definitions.validate_loadable(defs)
     names = {s.name for s in defs.schedules}
-    assert len(defs.jobs) == 28
-    assert len(names) == len(defs.schedules) == 25 + int("rest_area_menu_recommendations_job_schedule" in names)
-    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, "forecast"}
+    assert len(defs.jobs) == 29
+    assert len(names) == len(defs.schedules) == 26 + int("rest_area_menu_recommendations_job_schedule" in names)
+    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, *DAILY}
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
     }
     # Manager는 이 이름들이 STOPPED로 생긴 교체만 받는다. 다른 이름을 더하려면 Manager 허용 목록이 먼저다.
     assert {s.name for s in defs.schedules if s.default_status.name == "STOPPED"} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
-    } | {"kric_route_collection_job_schedule"}
+    } | {"kric_route_collection_job_schedule", "rail_amenity_collection_job_schedule"}
     for dataset, job in dag.MOBILITY_JOBS.items():
         assert job.name == f"mobility_{dataset.replace('-', '_')}_collection_job"
         assert job.tags["kortraveltransport/run_group"] == "reference"
@@ -43,17 +44,21 @@ def test_mobility_inventory_and_calendar():
         assert schedule.default_status.name == "STOPPED"
         start = datetime(2028, 2, 1, tzinfo=KST)
         ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, schedule.execution_timezone)
-        if dataset == "forecast":
-            assert schedule.cron_schedule == "0 7 * * *"
-            assert [next(ticks) for _ in range(29)] == [datetime(2028, 2, day, 7, tzinfo=KST) for day in range(1, 30)]
+        if dataset in DAILY:
+            assert [next(ticks) for _ in range(29)] == [
+                datetime(2028, 2, day, *DAILY[dataset], tzinfo=KST) for day in range(1, 30)]
         else:
             day = 5 + MONTHLY.index(dataset)
-            assert [next(ticks) for _ in range(3)] == [datetime(2028, month, day, 2, 10, tzinfo=KST) for month in (2, 3, 4)]
+            # 이어받는 자료는 며칠 동안 매일 부른다.
+            days = {"parking-live": 4, "ferry": 7}.get(dataset, 1)
+            assert [next(ticks) for _ in range(days * 2)] == [
+                datetime(2028, month, day + n, 2, 10, tzinfo=KST) for month in (2, 3) for n in range(days)]
 
 
 @pytest.mark.parametrize("dataset", get_args(Dataset))
 def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
-    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture")
+    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture",
+                               komsa_daily_call_limit=70, komsa_specs_vessels_per_day=3)
     monkeypatch.setattr(dag, "_base_settings", lambda: settings)
     refresh = Mock(return_value=settings)
     monkeypatch.setattr(dag.runtime_settings, "refresh_sync", refresh)
@@ -70,6 +75,10 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     kwargs = collect.await_args.kwargs.copy()
     if dataset in ("ferry", "specs"):
         assert callable(kwargs.pop("maritime_log").warning)
+        assert kwargs.pop("komsa_daily_limit") == 70
+        assert kwargs.pop("report") == {}
+    if dataset == "specs":
+        assert kwargs.pop("specs_per_day") == 3
     if dataset == "parking-live":
         assert callable(kwargs.pop("parking_log").warning)
     assert kwargs == {
@@ -185,12 +194,14 @@ async def test_owner_terminated_during_insert_rolls_back(client, monkeypatch):
         assert await session.scalar(select(MobilityRecord).where(MobilityRecord.dataset == "parking")) is None
 
 
-@pytest.mark.parametrize(("status", "count"), [(503, 6), (None, 6), (429, 3)])
-def test_parking_live_sdk_exhaustion_in_dagster(monkeypatch, capsys, caplog, status, count):
+@pytest.mark.parametrize(("status", "count"), [(503, 18), (None, 18), (429, 3)])
+def test_parking_live_sdk_exhaustion_in_dagster(client, monkeypatch, capsys, caplog, status, count):
     import httpx
 
-    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture-private")
+    settings = SimpleNamespace(database_url=client.app.state.settings.database_url,
+                               data_go_kr_service_key="fixture-private")
     monkeypatch.setattr(dag, "_settings", lambda: settings)
+    monkeypatch.setattr(dag.mobility_collection.asyncio, "sleep", AsyncMock())
     calls = []
 
     async def send(self, request, **kwargs):
@@ -208,5 +219,5 @@ def test_parking_live_sdk_exhaustion_in_dagster(monkeypatch, capsys, caplog, sta
     assert "stage=facilities page=1 size=100 attempt=1" in output
     reason = "reason=network_exhausted status=-" if status is None else f"reason=http status={status}"
     assert f"{reason} retry=False" in output
-    assert (f"{reason} retry=True" in output) == (count == 6)
-    assert ("attempt=2" in output) == (count == 6)
+    assert (f"{reason} retry=True" in output) == (count == 18)
+    assert ("attempt=2" in output) == (count == 18)

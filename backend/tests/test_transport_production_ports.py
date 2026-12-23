@@ -1,8 +1,11 @@
 """Odroid 실제 포트와 공식 배포·gateway·관리 UI의 단일 계약."""
+import os
 import re
+import subprocess
 from pathlib import Path
 
 from test_dagster_healthcheck_contract import ROOT, _ComposeLoader
+import pytest
 import yaml
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -87,11 +90,36 @@ def test_shared_and_admin_defaults_follow_current_role_ports():
     shared = yaml.load((ROOT / "docker-compose.shared.yml").read_text(), Loader=_ComposeLoader)["services"]
     admin = yaml.load((ROOT / "docker-compose.transport-admin.yml").read_text(), Loader=_ComposeLoader)["services"]
     backend_command = shared["backend"]["command"]
-    frontend_command = shared["frontend"]["command"]
     assert backend_command[backend_command.index("--port") + 1] == "${PUBLIC_API_PORT:-12302}"
-    assert frontend_command[frontend_command.index("--port") + 1] == "${PUBLIC_WEB_PORT:-12303}"
     assert shared["frontend"]["environment"]["BACKEND_INTERNAL_URL"] == "http://127.0.0.1:${PUBLIC_API_PORT:-12302}"
     assert admin["transport-admin-web"]["environment"]["TRANSPORT_API_INTERNAL_URL"] == "${TRANSPORT_API_INTERNAL_URL:-http://127.0.0.1:12302}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="셸 명령")
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize(("compose", "service", "port", "legacy"), [
+    ("shared", "frontend", "12303", "next start"),
+    ("transport-admin", "transport-admin-web", "12305", "npm run start --"),
+    ("fuel", "fuel-web", "12308", "npm run start --"),
+    ("ev", "ev-web", "12310", "npm run start --"),
+])
+def test_the_image_decides_how_each_web_starts(tmp_path, compose, service, port, legacy, standalone):
+    command = yaml.load((ROOT / f"docker-compose.{compose}.yml").read_text(), Loader=_ComposeLoader)["services"][service]["command"]
+    tools = tmp_path / "node_modules/.bin"
+    tools.mkdir(parents=True)
+    for name in ("node", "npm", "next"):
+        (tools / name).write_text(f'#!/bin/sh\necho "$$ ${{HOSTNAME-}} ${{PORT-}} {name} $*"\n')
+        (tools / name).chmod(0o755)
+    if standalone:
+        (tmp_path / "server.js").touch()
+    process = subprocess.Popen(command, cwd=tmp_path, env={"PATH": f"{tools}:{os.environ['PATH']}"}, stdout=subprocess.PIPE, text=True)
+    pid, host, used_port, started = process.communicate(timeout=20)[0].strip().split(" ", 3)
+    # exec로 넘겨야 컨테이너의 첫 프로세스가 종료 신호를 직접 받는다.
+    assert (process.returncode, int(pid)) == (0, process.pid)
+    if standalone:
+        assert (host, used_port, started) == ("0.0.0.0", port, "node server.js")
+    else:
+        assert started == f"{legacy} --hostname 0.0.0.0 --port {port}"
 
 
 def test_admin_deploy_uses_existing_project_without_removing_other_roles():

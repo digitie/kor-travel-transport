@@ -5,7 +5,10 @@
 import asyncio
 import json
 import logging
+import subprocess
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -202,3 +205,22 @@ def test_prefill_skips_when_requests_already_hold_connections_and_tops_up_idle_o
     full.pool.checkedout = lambda: 0
     full.pool.checkedin = lambda: 5
     assert asyncio.run(startup_warmup.prefill_pool(full)) == 0
+
+
+def test_startup_objects_are_really_frozen_once():
+    """새 프로세스의 진짜 GC로 본다. CPython 3.12는 시작부터 얼린 객체가 있어 가짜 GC로는 얼리지 않는 결함을 못 잡는다."""
+    code = """
+import gc
+from app.services.startup_warmup import freeze_startup_objects
+before = gc.get_freeze_count()
+freeze_startup_objects()
+first = gc.get_freeze_count()
+later = [[] for _ in range(1000)]
+freeze_startup_objects()
+print(before, first, gc.get_freeze_count())
+"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1], capture_output=True, text=True,
+                          timeout=120, check=True)
+    before, first, second = map(int, done.stdout.split())
+    assert first > before + 10_000
+    assert second <= first

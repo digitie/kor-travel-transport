@@ -21,11 +21,18 @@ from kric import (
 )
 from kric import maritime as maritime_sdk
 from kric.maritime import KomsaPagination
+from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.core.time_utils import SEOUL_TZ, now_utc
+from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory
 from app.mobility import Dataset, attach, publish
+from app.models import MobilityRecord
+from app.services import ferry_specs
+from app.services.mobility_progress import ITEM_FAILURES, CollectionRestart, Progress, pending, reserve_call
+
+#: 단계별로 저장해 이어받는 자료. 주차는 약 1시간, 여객선은 하루 호출 한도 때문에 이틀 이상 걸린다.
+RESUMABLE = ("parking-live", "ferry")
 
 
 def text(value):
@@ -45,28 +52,23 @@ def coordinate(value, low, high):
         return None
 
 
-def parking(row, at, operations=None, realtime=None):
+def parking(row, operations=None):
     live = "prk_center_id" in row
     identifier = text(row.get("prk_center_id" if live else "주차장 관리번호"))
     name = text(row.get("prk_plce_nm" if live else "주차장명"))
     address = text(row.get("prk_plce_adres" if live else "주차장 주소"))
     if not identifier or not name or text(row.get("주차장 폐지일자")):
         return None
-    rt = realtime or {}
-    capacity = number(rt.get("pkfc_ParkingLots_total"))
-    if capacity is None:
-        capacity = number(row.get("prk_cmprt_co" if live else "주차장의 총 주차구획 수"))
-    free = number(rt.get("pkfc_Available_ParkingLots_total"))
-    if free is not None and capacity is not None and free > capacity:
-        free = None
+    capacity = number(row.get("prk_cmprt_co" if live else "주차장의 총 주차구획 수"))
     return dict(
         provider_id=identifier,
         source="15099883" if live else "15134478",
         name=name,
         address=address or None,
         capacity=capacity,
-        available_spaces=free,
-        availability_collected_at=at.isoformat() if free is not None else None,
+        # 잔여면은 받지 않는다. 전체 조회가 10분 표시 기한보다 오래 걸려 화면에 나올 수 없다.
+        available_spaces=None,
+        availability_collected_at=None,
         free_minutes=number((operations or {}).get("opertn_bs_free_time")),
         latitude=coordinate(row.get("prk_plce_entrc_la" if live else "주차장 입구위치 위도"), 32, 40),
         longitude=coordinate(row.get("prk_plce_entrc_lo" if live else "주차장 입구위치 경도"), 124, 132),
@@ -132,30 +134,38 @@ def _parking_failure(error):
     return "other", "-", False
 
 
-async def lots(client, live, at, *, check_owner=None, log=None):
+#: 단계(시설·운영)마다 추가로 부를 수 있는 횟수. 단계 하나가 약 900쪽이라 일시 오류 한 번에 약 15분치를 버리지 않는다.
+PARKING_STAGE_RETRIES = 5
+_FACILITY_FIELDS = (
+    "prk_center_id", "prk_plce_nm", "prk_plce_adres", "prk_cmprt_co", "prk_plce_entrc_la", "prk_plce_entrc_lo",
+)
+
+
+async def lots(client, live, at, *, check_owner=None, log=None, progress=None):
     if not live:
         return [
             item
             async for row in client.file_data.iter_file_all("datagokr_parking_facilities")
-            if (item := parking(row.raw, at))
+            if (item := parking(row.raw))
         ]
     api = client.parking_info
     log = log if log is not None else logging.getLogger(__name__)
-    retried = False
+    progress = progress or Progress("parking-live", at)
 
-    async def read(stage, method):
+    async def read(stage, method, names):
         if check_owner is not None:
             check_owner()
+        retries = 0
 
         async def request(*, page_no, num_of_rows):
-            nonlocal retried
+            nonlocal retries
             attempt = 1
             while True:
                 try:
                     page = await method(page_no=page_no, num_of_rows=num_of_rows)
                 except (Exception, asyncio.CancelledError) as error:
                     reason, status, transient = _parking_failure(error)
-                    retry = transient and not retried
+                    retry = transient and retries < PARKING_STAGE_RETRIES
                     log.warning(
                         "datagokr parking-live stage=%s page=%d size=%d attempt=%d reason=%s status=%s retry=%s",
                         stage, page_no, num_of_rows, attempt, reason, status, retry,
@@ -163,26 +173,26 @@ async def lots(client, live, at, *, check_owner=None, log=None):
                     if not retry:
                         raise
                 else:
-                    if attempt == 2:
-                        log.info("datagokr parking-live stage=%s page=%d attempt=2 recovered=True", stage, page_no)
+                    if attempt > 1:
+                        log.info("datagokr parking-live stage=%s page=%d attempt=%d recovered=True", stage, page_no, attempt)
                     return page
-                # 세 자료가 추가 SDK 호출 한 번을 공유한다. 페이지 검증과 적재는 재시도하지 않는다.
-                retried = True
+                # 페이지 검증과 적재는 재시도하지 않는다. 같은 쪽이 거듭 실패하면 2·4·8초로 늘려 기다린다.
+                retries += 1
                 attempt += 1
-                await asyncio.sleep(2)
+                await asyncio.sleep(2 ** (attempt - 1))
                 if check_owner is not None:
                     check_owner()
 
-        return await parking_index(request)
+        # 쓰는 항목만 남긴다. 중복 ID는 None으로 두어 다른 자료와 잇지 않는다.
+        index = await parking_index(request)
+        if not index:
+            raise ValueError("주차장 조회 결과 누락")
+        return [[key, row and {name: row.get(name) for name in names}] for key, row in index.items()]
 
-    facilities = await read("facilities", api.facilities)
-    operations = await read("operations", api.operations)
-    realtime = await read("realtime", api.realtime)
-    return [
-        item
-        for key, row in facilities.items()
-        if row and (item := parking(row, at, operations.get(key), realtime.get(key)))
-    ]
+    facilities = await progress.stage("facilities", lambda: read("facilities", api.facilities, _FACILITY_FIELDS))
+    operations = dict(await progress.stage(
+        "operations", lambda: read("operations", api.operations, ("opertn_bs_free_time",))))
+    return [item for key, row in facilities if row and (item := parking(row, operations.get(key)))]
 
 
 async def shelters(client):
@@ -514,29 +524,41 @@ async def _ferry_routes(request, log):
     raise ValueError("항로 페이지 한도 초과")
 
 
-async def _ferry_snapshot(client, day, dataset, check_owner, log):
-    target = day.strftime("%Y%m%d")
-    retried = False
+#: 단계마다 추가로 부를 수 있는 횟수. 일시 오류만 다시 부르고, 이 호출도 하루 한도에 든다.
+FERRY_STAGE_RETRIES = 3
+#: 단계별 KOMSA API. 하루 호출 수를 이 이름으로 센다. 상태는 `ferry`와 `specs`가 함께 쓴다.
+FERRY_OPERATIONS = {
+    "status": "komsa/ferry-route-info-v4",
+    "route": "komsa/oprt-rt-info-v3",
+    "schedule": "komsa/oprt-schd-info-v2",
+    "specs": "komsa/psnshpspec-v3",
+}
+
+
+def _ferry_reader(dataset, check_owner, log, reserve, *, resumed=False):
+    """KOMSA 단계 하나를 끝까지 읽는 함수. 호출 수를 세고 일시 오류만 단계마다 정한 횟수까지 다시 부른다."""
+    retries = dict.fromkeys(FERRY_OPERATIONS, 0)
 
     async def read(stage, method, *, ordinal=0, **params):
         calls = 0
         seen = set()
 
         async def request(**kwargs):
-            nonlocal calls, retried
+            nonlocal calls
             page_no = kwargs["page_no"]
             while True:
                 if calls >= 100:
                     log.warning("KOMSA %s stage=%s reason=request_limit", dataset, stage)
                     raise ValueError("항로 페이지 한도 초과")
                 calls += 1
+                await reserve(FERRY_OPERATIONS[stage])
                 try:
                     page = await method(**kwargs)
                     break
                 except KricError as error:
                     reason = _ferry_reason(error)
                     retry = (
-                        dataset == "ferry" and not retried and calls < 100
+                        retries[stage] < FERRY_STAGE_RETRIES and calls < 100
                         and reason in {"network", "http_transient"}
                     )
                     log.warning(
@@ -545,8 +567,8 @@ async def _ferry_snapshot(client, day, dataset, check_owner, log):
                     )
                     if not retry:
                         raise
-                # 실패한 요청은 SDK 페이지 상태를 전진시키지 않는다. 실행 전체에서 한 번만 재시도한다.
-                retried = True
+                # 실패한 요청은 SDK 페이지 상태를 전진시키지 않는다.
+                retries[stage] += 1
                 await asyncio.sleep(2)
                 if check_owner is not None:
                     check_owner()
@@ -562,70 +584,154 @@ async def _ferry_snapshot(client, day, dataset, check_owner, log):
         if stage == "route":
             return await _ferry_routes(request, log)
         result = await pages(request, **params)
+        if not result and stage == "schedule" and resumed:
+            # 며칠째 이어받는 회차다. 공급자가 지난 날짜의 스케줄을 주지 않으면 이 선박의 스케줄만 비운다.
+            log.warning("KOMSA %s stage=schedule reason=past_day_empty vessel_index=%d", dataset, ordinal)
+            return []
         if not result and stage != "specs":
             log.warning("KOMSA %s stage=%s reason=empty vessel_index=%d", dataset, stage, ordinal)
             raise ValueError("여객선 조회 결과 누락")
         return result
 
-    rows = await read("status", client.get_coastal_ferry_statuses, schedule_date=day)
+    return read
+
+
+async def _ferry_statuses(client, read, day, dataset, log):
+    batch = await read("status", client.get_coastal_ferry_statuses, schedule_date=day)
+    if any(not text(row.get("vessel_name")) or not text(row.get("vessel_code"))
+           or row.get("schedule_date") != day.strftime("%Y%m%d") for row in batch):
+        log.warning("KOMSA %s stage=status reason=identity", dataset)
+        raise ValueError("여객선 운항상태 식별 정보 불일치")
+    return batch
+
+
+def _vessels(rows) -> dict[str, set[str]]:
     vessels = {}
     for row in rows:
-        name = text(row.get("vessel_name"))
-        code = text(row.get("vessel_code"))
-        if not name or not code or row.get("schedule_date") != target:
-            log.warning("KOMSA %s stage=status reason=identity", dataset)
-            raise ValueError("여객선 운항상태 식별 정보 불일치")
-        vessels.setdefault(name, set()).add(code)
+        vessels.setdefault(text(row["vessel_name"]), set()).add(text(row["vessel_code"]))
+    return vessels
 
-    if dataset == "specs":
-        specs = []
-        for ordinal, name in enumerate(sorted(vessels), 1):
-            specs.extend(await read("specs", client.get_coastal_ferry_specs, ordinal=ordinal, vessel_name=name))
-        return specs
 
-    routes = await read("route", _route_reader(client))
+async def _ferry_snapshot(client, day, check_owner, log, *, progress, reserve, daily_limit, report):
+    dataset, target = "ferry", day.strftime("%Y%m%d")
+    read = _ferry_reader(dataset, check_owner, log, reserve, resumed=progress.resumed)
+    rows = await progress.stage("status", lambda: _ferry_statuses(client, read, day, dataset, log))
+    vessels = _vessels(rows)
+
+    routes = await progress.stage("route", lambda: read("route", _route_reader(client)))
     keys = ["licensed_route_code", "operating_route_code"]
     attach(rows, routes, keys, "route")
     unmatched = sum(row["route"] is None for row in rows)
     if unmatched:
         log.warning("KOMSA ferry stage=route reason=unmatched status_rows=%d", unmatched)
-    schedules = []
-    for ordinal, name in enumerate(sorted(vessels), 1):
+
+    # 하루에 못 받는 만큼은 지난 날짜로 묻게 되므로 비어도 받아들인다. 재시도와 건너뛴 선박도 하루 한도에 들어 그만큼 더 밀릴 수 있다.
+    allowed = max(0, len(vessels) - daily_limit) + FERRY_STAGE_RETRIES + ITEM_FAILURES
+
+    def past_empty():
+        return sum(not saved for saved in progress.stages.get("schedule", {}).values())
+
+    async def schedule(ordinal, name):
         batch = await read(
             "schedule", client.get_coastal_ferry_schedules, ordinal=ordinal,
             schedule_date=day, vessel_name=name,
         )
         # 선박명 검색은 부분 일치할 수 있다. 다른 선박의 행으로 이번 조회를 채우지 않는다.
+        if not batch:
+            if past_empty() + 1 > allowed:
+                log.warning("KOMSA %s stage=schedule reason=past_day_unavailable empty=%d allowed=%d", dataset,
+                            past_empty() + 1, allowed)
+                raise CollectionRestart("schedule", 0, len(vessels))
+            return []
         matched = [row for row in batch if row.get("vessel_code") in vessels[name]]
         if (any(row.get("schedule_date") != target for row in batch)
                 or {row["vessel_code"] for row in matched} != vessels[name]):
             log.warning("KOMSA %s stage=schedule reason=identity vessel_index=%d", dataset, ordinal)
             raise ValueError("여객선 스케줄 식별 정보 불일치")
-        schedules.extend(matched)
+        return matched
+
+    schedules = await progress.each(
+        "schedule", sorted(vessels), schedule, quota=KricRateLimitError, skip=(KricServerError, ValueError))
+    report["past_schedule_empty"] = past_empty()
     attach(rows, schedules, [*keys, "vessel_code", "schedule_date", "departure_time"], "schedule")
     return rows
 
 
-async def maritime(client, dataset, day, vessel, *, forecast_today=False, check_owner=None, maritime_log=None):
+async def _unlimited(operation):
+    """호출 수를 세지 않는 미리보기와 단위 시험용."""
+
+
+async def maritime(
+    client, dataset, day, vessel, *, forecast_today=False, check_owner=None, maritime_log=None,
+    progress=None, reserve=_unlimited, daily_limit=100, report=None,
+):
     if dataset == "forecast":
         # 07시 정기 수집은 전날 발표한 당일 운항분, 수동 CLI는 기존 익일 조회다.
         return await forecasts(client, day if forecast_today else day + timedelta(days=1))
     if dataset not in ("specs", "ferry"):
         raise ValueError("지원하지 않는 해양 자료")
-    if dataset == "specs" and vessel:
-        return await pages(client.get_coastal_ferry_specs, vessel_name=vessel)
-    return await _ferry_snapshot(client, day, dataset, check_owner, maritime_log or logging.getLogger(__name__))
+    if dataset == "specs":
+        async def counted(**kwargs):
+            await reserve(FERRY_OPERATIONS["specs"])
+            return await client.get_coastal_ferry_specs(**kwargs)
+
+        return await pages(counted, vessel_name=vessel)
+    return await _ferry_snapshot(
+        client, day, check_owner, maritime_log or logging.getLogger(__name__),
+        progress=progress or Progress(dataset, now_utc()), reserve=reserve, daily_limit=daily_limit,
+        report={} if report is None else report,
+    )
+
+
+async def _refresh_specs(factory, key, at, *, check_owner, log, daily_limit, per_day, report) -> int:
+    """오늘 차례인 배의 제원을 받아 배마다 저장하고, 받은 배의 수를 준다."""
+    from kric import DataGoKrMaritimeClient
+
+    log = log or logging.getLogger(__name__)
+    async with DataGoKrMaritimeClient(key) as client:
+        read = _ferry_reader("specs", check_owner, log, lambda operation: reserve_call(factory, operation, daily_limit))
+        statuses = await _ferry_statuses(client, read, at.astimezone(SEOUL_TZ).date(), "specs", log)
+        result = await ferry_specs.refresh(
+            factory, _vessels(statuses),
+            lambda ordinal, name: read("specs", client.get_coastal_ferry_specs, ordinal=ordinal, vessel_name=name),
+            at=at, per_day=per_day, check_owner=check_owner, log=log)
+    if report is not None:
+        report.update(result)
+    return result["received"]
+
+
+async def finished_this_month(factory, dataset) -> bool:
+    """이달 자료를 게시했고 이어받을 회차도 없는가."""
+    return await collected_this_month(factory, dataset) and not await pending(factory, dataset, now_utc())
+
+
+async def collected_this_month(factory, dataset) -> bool:
+    async with factory() as session:
+        at = await session.scalar(select(MobilityRecord.collected_at).where(
+            MobilityRecord.dataset == dataset, MobilityRecord.ordinal == 0))
+    now = now_utc().astimezone(SEOUL_TZ)
+    return at is not None and serialize_utc(at).astimezone(SEOUL_TZ).strftime("%Y%m") == now.strftime("%Y%m")
 
 
 async def collect(
     factory, dataset, key=None, vessel=None, incremental=False, *,
-    forecast_today=False, check_owner=None, maritime_log=None, parking_log=None,
+    forecast_today=False, check_owner=None, maritime_log=None, parking_log=None, komsa_daily_limit=100,
+    specs_per_day=2, report=None,
 ):
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
     at = now_utc()
     if dataset not in ("shelters", "parking") and not key:
         raise ValueError("서비스 키 필요")
+    if dataset == "specs" and vessel is None:
+        return await _refresh_specs(
+            factory, key, at, check_owner=check_owner, log=maritime_log, daily_limit=komsa_daily_limit,
+            per_day=specs_per_day, report=report)
+    progress = None
+    if dataset in RESUMABLE:
+        progress = await Progress.open(factory, dataset, at, check_owner)
+        # 세대 시각은 회차를 시작한 때다. 며칠에 걸쳐 받아도 가장 오래된 자료의 시각을 말한다.
+        at = progress.started_at
     if dataset == "shelters":
         from krex import KrexClient
 
@@ -638,7 +744,7 @@ async def collect(
             api_key=key if dataset == "parking-live" else None, timeout=60, max_rps=1
         ) as client:
             if dataset == "parking-live":
-                items = await lots(client, True, at, check_owner=check_owner, log=parking_log)
+                items = await lots(client, True, at, check_owner=check_owner, log=parking_log, progress=progress)
             else:
                 items = await lots(client, False, at)
     elif dataset == "ev":
@@ -651,16 +757,30 @@ async def collect(
         from kric import DataGoKrMaritimeClient
 
         async with DataGoKrMaritimeClient(key) as client:
-            items = await maritime(
-                client, dataset, at.astimezone(SEOUL_TZ).date(), vessel, forecast_today=forecast_today,
-                check_owner=check_owner, maritime_log=maritime_log,
-            )
+            try:
+                items = await maritime(
+                    client, dataset, at.astimezone(SEOUL_TZ).date(), vessel, forecast_today=forecast_today,
+                    check_owner=check_owner, maritime_log=maritime_log, progress=progress,
+                    reserve=lambda operation: reserve_call(factory, operation, komsa_daily_limit),
+                    daily_limit=komsa_daily_limit, report=report,
+                )
+            except CollectionRestart:
+                await progress.discard()
+                raise
+            finally:
+                if progress is not None and report is not None:
+                    report["failed_vessels"] = progress.failed
     if vessel is not None:
         return len(items)
     if check_owner is not None:
         check_owner()
+    if not items and progress is not None:
+        # 게시가 거절할 저장본을 남기면 다음 실행도 부르지 않고 같은 곳에서 실패한다.
+        await progress.discard()
     async with factory.begin() as session:
         await publish(session, dataset, items, at)
+        if progress is not None:
+            await progress.clear(session)
         # 잠금 대기나 대량 삽입 중 종료된 실행도 commit 전에 되돌린다.
         if check_owner is not None:
             check_owner()
@@ -679,7 +799,8 @@ async def main():
         print(
             "specs preview" if args.vessel is not None else args.dataset,
             await collect(
-                factory, args.dataset, settings.data_go_kr_service_key, args.vessel, args.incremental
+                factory, args.dataset, settings.data_go_kr_service_key, args.vessel, args.incremental,
+                komsa_daily_limit=settings.komsa_daily_call_limit, specs_per_day=settings.komsa_specs_vessels_per_day,
             ),
         )
     except Exception as exc:

@@ -179,7 +179,7 @@ Linux CPython3.12에는 그중 16개가 적용되며 `httpx2-jsfetch`는 emscrip
 |---|---|
 | attrs | 26.1.0 |
 | cffi | 2.1.1 |
-| cryptography | 50.0.2 |
+| cryptography | 51.0.1 (아래 wheel 기록은 50.0.2) |
 | httpcore2 | 2.16.0 |
 | httpx2 | 2.16.0 |
 | httpx2-jsfetch | 1.0 (emscripten 전용) |
@@ -204,7 +204,8 @@ uv tool run --from pip pip download --only-binary=:all: --no-deps \
   -r backend/fuel-mcp-additions.txt -d <신규-wheel-디렉터리>
 ```
 
-개인 작업 원장의 `arm64-cp312-wheels/manifest.json`에 정확 파일명·버전·SHA를 기록했다.
+개인 작업 원장의 `arm64-cp312-wheels/manifest.json`에 정확 파일명·버전·SHA를 기록했다. 이 기록과 아래 tgz는 cryptography 50.0.2로 만든
+것이다. 2026-12-23에 목록만 51.0.1로 올렸고 wheel 묶음은 다시 만들지 않았다. 지금 이미지는 이 목록이 아니라 `uv.lock`으로 설치한다.
 `transport-fuel-mcp-arm64-cp312-wheels.tgz` SHA256은
 `3e58f08c8cf1836bd2e6040902ca456e591659cea6d4f01da2f58e39410d9b3f`다.
 Root가 지정한 기존 ARM64 API 기준 이미지는

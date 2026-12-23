@@ -66,13 +66,13 @@ def _winners(rows: list[SourceRow], max_id: int, earliest: datetime, keys=None) 
 def _assert_same(left: history_cache.ParkingHistorySnapshot, right: history_cache.ParkingHistorySnapshot) -> None:
     assert left.max_snapshot_id == right.max_snapshot_id
     assert left.source_row_count == right.source_row_count
-    assert [item.encoded for item in left.items] == [item.encoded for item in right.items]
+    assert [item[history_cache.ENCODED] for item in left.items] == [item[history_cache.ENCODED] for item in right.items]
     assert left.times == right.times
     for name in ("airport_indexes", "lot_indexes"):
         mine, theirs = getattr(left, name), getattr(right, name)
         assert set(mine) == set(theirs)
         for key in mine:
-            assert [item.encoded for item in mine[key].items] == [item.encoded for item in theirs[key].items]
+            assert [item[history_cache.ENCODED] for item in mine[key].items] == [item[history_cache.ENCODED] for item in theirs[key].items]
             assert mine[key].times == theirs[key].times
     earliest = max(left.earliest_observed_at, right.earliest_observed_at)
     # start_index 전수 대조(조각 경계·자정 포함).
@@ -159,7 +159,7 @@ def test_incremental_reuses_unchanged_encoded_objects_and_drops_window_prefix() 
         NOW - timedelta(minutes=35), 6, 6, frozenset({(new.observed_at, 3)}), [new],
     )
     # 앞 2행(50·40분 전)은 기간 밖으로 빠지고, 남은 항목은 같은 객체를 재사용한다.
-    assert [item.parking_lot_id for item in updated.items] == [1, 2, 1, 3]
+    assert [item[history_cache.PARKING_LOT_ID] for item in updated.items] == [1, 2, 1, 3]
     assert updated.items[0] is snapshot.items[2]
     assert updated.lot_indexes[2].items[0] is snapshot.items[3]
     assert set(updated.airport_indexes) == {"GMP", "CJU"}
