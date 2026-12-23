@@ -5,7 +5,7 @@ import {
   OPS_NAV_ITEMS, opsMenuGroups,
 } from "@kor-travel/ui/ops";
 import {
-  BellIcon, CalendarClockIcon, CalendarRangeIcon, ChartNoAxesCombinedIcon, HeartPulseIcon, LayoutDashboardIcon, ListTreeIcon,
+  BellIcon, CalendarClockIcon, ChartNoAxesCombinedIcon, HeartPulseIcon, LayoutDashboardIcon, ListTreeIcon,
   ListChecksIcon, MapPinIcon, NetworkIcon, WorkflowIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -87,10 +87,10 @@ const icons = {
 };
 const extensionIcons = {
   collections: <ListChecksIcon aria-hidden="true" className="size-4" />,
-  schedules: <CalendarRangeIcon aria-hidden="true" className="size-4" />,
   "address-refresh": <MapPinIcon aria-hidden="true" className="size-4" />,
 };
-const extensions = (Object.keys(OPS_EXTENSIONS) as (keyof typeof OPS_EXTENSIONS)[]).map(id => ({
+// 역할과 관계없이 볼 수 있다. 수집 일정은 공용 메뉴의 자리(스케줄·센서 다음)에 보인다.
+const extensions = (["collections", "address-refresh"] as const).map(id => ({
   id, href: OPS_EXTENSIONS[id].href, label: OPS_EXTENSIONS[id].title, icon: extensionIcons[id],
 }));
 
@@ -105,9 +105,11 @@ export function useOpsAccess() {
 
 export function useOpsGroups() {
   const state = useContext(Capabilities);
-  // 앱 전용 링크 그룹(id `ops-extensions`, common AC-2) 이름. 기본 "운영 도구" 대신 이 앱의 화면(수집 상태·수집 일정·주소 갱신)을 가리킨다.
+  // 앱 전용 링크 그룹(id `ops-extensions`, common AC-2) 이름. 기본 "운영 도구" 대신 이 앱의 화면(수집 상태·주소 갱신)을 가리킨다.
   const groups = opsMenuGroups({
-    capabilities: state?.data?.capabilities ?? [], routes, extensions, extensionsLabel: OPS_EXTENSIONS_LABEL, icons,
+    capabilities: state?.data?.capabilities ?? [], routes, icons,
+    collections: OPS_EXTENSIONS.schedules.href,
+    extensions, extensionsLabel: OPS_EXTENSIONS_LABEL,
   });
   if (state?.error || state?.denied) {
     groups.unshift({ id: "menu-recovery", label: "운영 메뉴 조회 실패", items: [

@@ -13,22 +13,6 @@ type AuthEventPage = { items: AuthEventRow[]; next_before_id: number | null };
 type SettingsResponse = { provider_keys: ProviderKeyItem[]; writable: boolean };
 const WRITES_CLOSED_NOTICE = "암호화 키(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아 제공기관 키를 저장할 수 없습니다. 저장된 값이 없는 키는 환경 변수 값을 쓰고, 저장된 값은 읽지 못해 비어 있습니다. 저장된 값은 지울 수 있습니다.";
 
-/** 로그인 기록 사유 코드의 화면 문구(API·BFF가 남기는 코드). */
-const REASON_LABEL: Record<string, string> = {
-  invalid_credentials: "아이디 또는 비밀번호 불일치",
-  rate_limited: "시도 횟수 초과",
-  misconfigured: "로그인 설정 없음",
-  not_configured: "로그인 설정 없음",
-  password_state_unavailable: "비밀번호 저장소를 읽지 못함",
-  session_state_unavailable: "세션 저장소를 읽지 못함",
-  rate_limit_unavailable: "시도 횟수를 확인하지 못함",
-  invalid_origin: "허용하지 않은 주소에서 요청",
-  invalid_json: "잘못된 요청",
-  body_too_large: "너무 큰 요청",
-};
-/** 1분 상한을 넘어 한 줄로 줄인 기록. 뒤에 건수가 붙는다. */
-const DROPPED = /^records_dropped\.(\d+)$/;
-const reasonText = (reason: string) => REASON_LABEL[reason] ?? reason.replace(DROPPED, "실패 $1건을 줄여서 기록");
 const PAGE = 50;
 
 /** 키 저장을 거절한 이유(API의 `code`). 모르는 코드는 공용 화면의 기본 문구로 보인다. */
@@ -53,9 +37,6 @@ async function readJson<T>(response: Response): Promise<T> {
 async function readJsonFrom<T>(url: string, signal?: AbortSignal): Promise<T> {
   return readJson<T>(await fetch(url, { cache: "no-store", signal }));
 }
-
-const withReasonLabels = (rows: readonly AuthEventRow[]) =>
-  rows.map(row => ({ ...row, reason: row.reason && reasonText(row.reason) }));
 
 /** 역할 설정 오류(403)는 일반 실패와 구분해 알린다. */
 function failureMessage(error: unknown, what: string) {
@@ -124,7 +105,7 @@ function AuthEventsSection({ sessionKey }: { sessionKey: string }) {
   return (
     <AuthEventSection sessionKey={sessionKey} rowsSessionKey={first.data?.sessionKey ?? null}
       title="로그인 기록" description="관리 화면 로그인·로그아웃 결과입니다(최신순, KST)."
-      rows={first.data ? withReasonLabels([...first.data.page.items, ...older.rows]) : null} loading={first.loading}>
+      rows={first.data ? [...first.data.page.items, ...older.rows] : null} loading={first.loading}>
       {first.data && older.next !== null ? <LoadMoreEvents state={older.state} onLoad={() => void older.loadMore()} /> : null}
     </AuthEventSection>
   );
