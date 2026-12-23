@@ -57,7 +57,7 @@ describe("Ops BFF", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
     const request = await adminRequest("logs?source=system&page_size=10",
-      { headers: { "x-request-id": "browser", "x-transport-admin-token": "fake", "x-transport-admin-actor": "fake" } });
+      { headers: { "x-request-id": "browser", "x-transport-admin-token": "fake", "x-transport-admin-actor": "fake", "x-transport-admin-actor-name": "fake" } });
     const response = await GET(request, context("logs"));
     expect(response.status).toBe(200);
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
@@ -67,6 +67,7 @@ describe("Ops BFF", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("x-transport-admin-token")).toBe(token);
     expect(headers.get("x-transport-admin-actor")).toMatch(/^[a-f0-9]{64}$/);
+    expect(headers.get("x-transport-admin-actor-name")).toBe("admin");
     expect(headers.get("x-request-id")).not.toBe("browser");
     expect(headers.get("cookie")).toBeNull();
     expect(response.headers.get("x-request-id")).toBe(headers.get("x-request-id"));

@@ -8,6 +8,8 @@ export function opsAdminHeaders(actor: string, token: string, requestId = random
     "x-request-id": requestId,
     "x-transport-admin-token": token,
     "x-transport-admin-actor": createHash("sha256").update("transport/ops/admin\0").update(actor).digest("hex"),
+    // 바꾼 기록에 보일 이름. 권한과 소유 확인은 위의 해시로만 한다.
+    "x-transport-admin-actor-name": encodeURIComponent(actor),
     [ADMIN_ROLES_HEADER]: adminRolesHeaderValue(),
   });
 }

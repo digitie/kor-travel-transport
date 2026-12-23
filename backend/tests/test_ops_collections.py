@@ -137,7 +137,8 @@ def client(monkeypatch: pytest.MonkeyPatch):
 
 
 def _headers(roles: str) -> dict[str, str]:
-    return {"X-Transport-Admin-Token": TOKEN, "X-Transport-Admin-Actor": "tester", "X-Transport-Admin-Roles": roles}
+    return {"X-Transport-Admin-Token": TOKEN, "X-Transport-Admin-Actor": "0" * 64,
+            "X-Transport-Admin-Actor-Name": "%EA%B4%80%EB%A6%AC%EC%9E%90", "X-Transport-Admin-Roles": roles}
 
 
 def _change(client, schedule: str, *, roles: str = "admin", action: str = "schedule.set_cron", **params: Any):
@@ -157,7 +158,7 @@ def test_admin_moves_a_collection_and_puts_it_back(client) -> None:
     assert detail["collection"]["current"]["cron"] == "40 4 * * *" and detail["collection"]["applied"] is True
     assert detail["collection"]["allowed_actions"] == []
     assert detail["changes"][0]["reason"] == "다른 작업과 겹쳐 옮깁니다"
-    assert detail["changes"][0]["actor"] == "tester"
+    assert detail["changes"][0]["actor"] == "관리자"
     assert detail["about"]["source"] == "한국도로공사"
 
     stale = _change(client, REST_AREA, cron="40 5 * * *", expected_revision=0, expected_cron=default)
