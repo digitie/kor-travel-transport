@@ -57,8 +57,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
 - [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
   경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
-- [ ] **OPINET-PARTIAL-DAYS-REPAIR-20261223 / P2 / 배포 담당** — 일부 시도로 만들어진 일별 통계 4일(11-10, 11-18, 12-05, 12-16)을 고친다. #468 배포와
-  소유자 승인 뒤에만 `scripts/repair-fuel-partial-days.sh`를 돌린다(미리 보기 포함).
+- [ ] **OPINET-PARTIAL-DAYS-CHECK-20261223 / P2 / 배포 담당** — 일부 시도로 만들어진 일별 통계 4일은 2026-12-23에 정정했다. 재발을 막는 #468이 든 release를 배포한
+  직후 시도가 16곳이 아닌 날을 한 번 조회한다. 11-18과 12-16만 나와야 한다([절차](runbooks/deployment.md#일부-시도만-모은-날의-유가-통계-복구)).
 - [ ] **OPINET-DIP-20261104 / P3 / Transport** — 2026-11-04 09:35 KST 수집은 269개 지역을 모두 돌았지만 약 60곳 적었다. 직전 회차의 68곳이 전국에 흩어져 빠졌고
   57곳은 다음 회차에 돌아왔다. 돌아온 57곳 중 55곳은 그 회차에 가격이 없었다. 특정 지역이나 탭의 누락은 아니어서 원천이 가격 없는 곳을 잠시 뺀 것으로 보인다(확정 아님).
   다시 생기면 회차 사이에 빠진 주유소의 가격 유무를 본다.
@@ -98,7 +98,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   ([journal](journal.md) 2026-12-11 전국주차장 점검).
 - [ ] **FERRY-PAST-SCHEDULE-20270110 / P1 / Transport** — 기한 2027-02-09. 1월 여객선 실행의 `past_schedule_empty`를 본다. 0이면 닫는다. 아니면 다음 수집
   (2월 9일) 전에 선박마다 받은 날의 상태와 스케줄을 짝지어 저장하도록 바꾼다([여러 날에 나눠 받기](design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
-- [ ] **RAIL-AMENITIES-20261223 / P2 / 배포 담당** — 0075 배포와 새 일정의 Manager 허용 뒤 `rail_amenity_collection_job`을 한 번 실행하고 게시한 파일 16개와
+- [ ] **RAIL-AMENITIES-20261223 / P2 / 배포 담당** — 0075 배포 뒤 `rail_amenity_collection_job`을 한 번 성공시키고 일정을 켠다. 게시한 파일 16개와
   시설별 `unlinked`를 본다([절차](runbooks/deployment.md#0075-배포--역사-편의시설-파일)).
 - [ ] **PARKING-HISTORY-REST-20261223 / P2 / 배포 담당** — 0074 배포 뒤 기동 직후와 새벽 정기 재생성의 `phases_ms.full_load_ms`를 본다(예상 최대 약 150초).
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
