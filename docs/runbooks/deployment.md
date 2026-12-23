@@ -625,7 +625,8 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 이 배포에서 꼭 확인할 것 셋: 교체 전 환경 값 비교에서 세 서비스가 모두 `이미지 같음 []`([아래](#core-교체가-중간에-실패했을-때)), 정상으로 끝난 뒤 그 값 파일을 지운 것, 편의시설 첫 수집 뒤
 휴대전화 확인 SQL이 0인 것.
 
-1. 새 이미지 여섯(backend, code-server, 공개 웹, 관리, 유가, 충전소)을 올리고 arm64 웹 이미지를 실제로 띄워 첫 화면을 확인한다.
+1. 이미지를 만들 소스는 `umask 022`로 풀고 다른 사용자가 읽지 못하는 파일이 없는지 본다(`find . ! -perm -o=r`가 비어야 한다). `umask 077`로 풀면 앱 사용자가 읽지 못하는 파일이
+   이미지에 들어간다. 새 이미지 여섯(backend, code-server, 공개 웹, 관리, 유가, 충전소)을 올리고 arm64 웹 이미지를 실제로 띄워 첫 화면을 확인한다.
 2. 지금 파일을 백업하고 [네 웹의 Compose](#실행-파일만-담은-웹-이미지--compose-먼저-이미지-나중2026-12-22-pr-467)와 `transport.override.yml`을 새것으로 바꾼다. override는
    [이 절](#override를-손으로-바꾸기)의 1~5를 따른다(code server는 5단계에서 한 번만 다시 만든다). 파일만 바꾸고 컨테이너는 5에서 새 이미지와 함께 바꾼다. 필요한 파일만
    바꾼다. `DEPLOY_STAGE_ONLY=true`는 운영 폴더 전체를 `rsync --delete`로 맞추므로 쓰려면 지워질 목록을 `rsync -n`으로 먼저 본다.
@@ -651,7 +652,8 @@ Manager는 스스로 되돌리지 않고 current(옛 이미지)도 바꾸지 않
 
 **교체 전(4단계 앞)에 지금 값을 보관한다.** `compose-args`로 만든 컨테이너의 환경은 env 파일에서만 온다. `configure-transport`와 `apply-core-candidate`가 실행 중인 컨테이너에서
 물려준 값은 들어가지 않는다. 2026-12-23 운영에서 재 보니 backend의 `TRANSPORT_VALKEY_URL`, `TRANSPORT_VALKEY_PASSWORD`, `RELEASE_SHA`가 달랐고, 그대로 띄우면 캐시를 쓰지 못한다.
-`PROMETHEUS_METRICS_ENABLED`와 `TRANSPORT_STATE_WARM_ENABLED`는 컨테이너에 없지만 Compose의 값이 코드 기본값과 같아 동작은 같다. code-server와 공개 웹은 같았고 암호화
+`PROMETHEUS_METRICS_ENABLED`와 `TRANSPORT_STATE_WARM_ENABLED`는 컨테이너에 없지만 Compose의 값이 코드 기본값과 같아 동작은 같다. 새 Compose가 더한 `KOMSA_DAILY_CALL_LIMIT`,
+`KOMSA_SPECS_VESSELS_PER_DAY`, `OPINET_MIN_SIDO_COUNT`, `OPINET_MIN_SIGUNGU_COUNT`도 "지금 없는 변수"로 나온다. 옛 코드는 이 넷을 읽지 않는다. code-server와 공개 웹은 같았고 암호화
 키(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`)도 같았다.
 아래 명령은 다른 값을 root만 읽는 파일에 담고 변수 **이름만** 보여 준다. 암호화 키가 목록에 나오면 env 파일의 키가 다르다는 뜻이므로 교체 전에 원인을 먼저 찾는다.
 
@@ -662,12 +664,13 @@ services = {}
 for name, service in json.load(sys.stdin)["services"].items():
     if name in ("backend", "dagster-code-server", "frontend"):
         row = json.loads(subprocess.check_output(["docker", "inspect", f"kor-travel-transport-{name}-1"]))[0]
-        now = dict(item.split("=", 1) for item in row["Config"]["Env"])
+        now = dict(item.split("=", 1) for item in row["Config"]["Env"] if "=" in item)
         new = {key: str(value or "").replace("$$", "$") for key, value in (service.get("environment") or {}).items()}
-        differ = sorted(key for key in new if new[key] != now.get(key, ""))
-        print(name, "이미지 같음" if service["image"] == row["Image"] else "이미지 다름", differ, file=sys.stderr)
-        # 지금 컨테이너에 없는 변수는 null로 적어 빼 둔다. 빈 값을 넣으면 참·거짓 설정을 읽지 못한다.
-        services[name] = {"environment": {key: now[key].replace("$", "$$") if key in now else None for key in differ}}
+        differ = sorted(key for key in new if key in now and new[key] != now[key])
+        # 지금 컨테이너에 없는 변수는 덮어쓰지 않는다. null로 빼면 값 없는 항목이 남아 Manager가 다음 교체를 거부한다.
+        absent = sorted(key for key in new if key not in now and new[key])
+        print(name, "이미지 같음" if service["image"] == row["Image"] else "이미지 다름", differ, "| 지금 없는 변수(Compose 값으로 뜬다)", absent, file=sys.stderr)
+        services[name] = {"environment": {key: now[key].replace("$", "$$") for key in differ}}
 print(json.dumps({"services": services}))
 PY
 K=/root/transport-core-env.json
@@ -676,7 +679,8 @@ sudo "${C[@]}" config --format json | python3 /tmp/core-env.py | sudo sh -c "uma
 sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/null   # 세 줄 모두 "이미지 같음 []"
 ```
 
-두 번째 명령에서 세 서비스가 모두 `이미지 같음 []`이어야 돌아갈 준비가 된 것이다. 아니면 교체를 시작하지 않는다. `$K`에는 Valkey 비밀번호가 들어 있다. 배포가 정상으로 끝나면
+두 번째 명령에서 세 서비스가 모두 `이미지 같음 []`이어야 돌아갈 준비가 된 것이다. 아니면 교체를 시작하지 않는다. "지금 없는 변수"에 위에 적지 않은 이름이 있으면 옛 코드가 그것을
+읽는지 먼저 확인한다. 없는 변수를 `null`로 빼지 않는다. 값 없는 항목이 컨테이너에 남아 Manager가 다음 core 교체를 거부한다. `$K`에는 Valkey 비밀번호가 들어 있다. 배포가 정상으로 끝나면
 `sudo rm -f "$K"`로 지우고 배포 기록에 지웠다고 적는다. 새 Compose 파일로 바꾸기 **전에** 만든 `config` 결과를 따로 보관했다면
 그것으로 띄워도 된다.
 
@@ -685,8 +689,9 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
 3. `sudo "${C[@]}" -f "$K" up -d --no-deps --no-build --pull never --wait --wait-timeout 240 backend dagster-code-server frontend`.
 4. `sudo ktdctl service-release verify transport --ui-password-gated --json`이 healthy인지 보고 일정을 되살린다.
 
-**해 본 것(2026-12-23)**: 개발 PC에서 0073 → 0075 → 0073을 오간 DB에 옛 코드(`79e85f93`)가 다시 기동 검사를 통과했다. 0075에서는 옛 코드가 기동을 거부하고 옛 코드로는 내리지도 못했다.
-운영에서는 읽기만으로 위의 비교와 `up --dry-run`까지 통과했다. **해 보지 않은 것**: core 교체가 실제로 실패한 상태에서 컨테이너를 다시 만드는 것.
+**해 본 것(2026-12-23)**: 개발 PC에서 arm64 이미지로 처음부터 끝까지 해 봤다. 옛 이미지(`79e85f93`) 셋을 0073에서 띄우고, 0075로 올려 새 backend와 code-server로 바꾼 뒤
+위의 1~3으로 되돌렸다. 약 1분 30초 만에 옛 이미지 셋이 healthy가 됐고 환경도 교체 전과 같았다(에뮬레이션에서 잰 시간이다). 0075에서는 옛 코드가 기동을 거부하고 옛 코드로는
+내리지도 못한다. 운영에서는 교체 직전에 비교와 저장까지 했고 되돌릴 일은 없었다. **해 보지 않은 것**: 운영 서버에서 실제로 되돌리는 것과 4의 Manager `verify`.
 
 ## 0075 배포 — 역사 편의시설 파일
 
@@ -694,21 +699,37 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
 
 **먼저 배포돼 있어야 하는 것**: 이 이름의 추가를 허용하는 Manager(`e0888f71` 이상. odroid에는 2026-12-23에 설치했다).
 
-- 일정을 켜기 전에 이 작업을 손으로 한 번 실행해 성공시킨다(파일 16개, 요청 32회, 몇 분). 그 전까지 역 상세의 `amenities[].status`는 `not_collected`다.
+- 일정을 켜기 전에 이 작업을 손으로 한 번 실행해 성공시킨다(파일 16개, 요청 32회. 2026-12-23 운영에서 약 19분). 그 전까지 역 상세의 `amenities[].status`는 `not_collected`다.
 - 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지, `removed_facilities` 합이 약 22인지 본다.
 - 손으로 받았어도 1월 2~8일의 실행은 날마다 수정일을 다시 본다(16개 화면). 바뀐 파일만 받는다.
 - **일정을 켜기 전에** 휴대전화 꼴이 남지 않았는지 센다. 0이어야 한다. RustFS의 사본 16개도 `rail_amenity_copy`의 같은 규칙으로 센다. 아래 식은 그 규칙
-  (`_MOBILE`, `_LOST_ZERO_MOBILE`)과 같다(숫자를 감싸는 네모처럼 겹쳐 찍는 글자는 보지 못한다). 규칙을 고치면 함께 고친다. 한 칸이
+  (`_MOBILE`, `_LOST_ZERO_MOBILE`)과 같다(숫자를 감싸는 네모처럼 겹쳐 찍는 글자는 보지 못한다). 규칙을 고치면 함께 고친다. 한 번에 세면 운영의 10초
+  제한에 걸려(2026-12-23) 40조각으로 나눈다. 사본을 읽는 임시 컨테이너는 `backend`가 아니라 `dagster-code-server` 서비스로 띄운다. RustFS 설정은 그쪽에만 있다. 한 칸이
   두 가지 읽기에 다 걸리면 2로 세므로 0인지만 본다. 운영 DB의 로캘은 `en_US.utf8`이라 한글을 글자로 본다(2026-12-23 확인). 로캘이 C인 DB에서는 정상 글도 세어질 수 있다.
 
-  ```sql
+  ```bash
+  seen=0; found=0
+  for i in $(seq 0 39); do
+    r=$(docker exec -i kor-travel-shared-postgres psql -p 11000 -U shared_admin -d kor_travel_transport -XqAt -v ON_ERROR_STOP=1 -v i="$i" <<'SQL'
+  SET statement_timeout='10s';
+  WITH part AS MATERIALIZED (
+    SELECT * FROM rail_amenity_stations
+     WHERE abs(hashtext(concat_ws('|', dataset_id, operator_name, line_name, station_name))::bigint) % 40 = :i
+  )
+  SELECT (SELECT count(*) FROM part), (
   SELECT count(*) FROM (
-    SELECT concat_ws(' / ', operator_name, line_name, station_name) AS value FROM rail_amenity_stations
+    SELECT concat_ws(' / ', operator_name, line_name, station_name) AS value FROM part
     UNION ALL
-    SELECT v.value FROM rail_amenity_stations s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
+    SELECT v.value FROM part s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
   ) t, LATERAL (VALUES (normalize(value, NFKC)), (normalize(regexp_replace(value, '[①-⑳⁰¹²³⁴-⁹₀-₉]', ' ', 'g'), NFKC))) r(text)
    WHERE text ~ '(?<!\d)(?:0*82(?:[\W_]*|\D{0,3})0?(?:[\W_]*|\D{0,3})1|0\)?\s*1|0\s+1\s+)[016789](?:(?:[\W_]*|\D{0,3})\d{3,4}(?:[\W_]*|\D{0,3})\d{4}|(?:[\W_]*\d){7})'
-      OR text ~ '(?<!\d)(?:10(?:[^\w,]|_)*\d{4}(?:[^\w,]|_)*\d{4}|1[016789]-?\d{3,4}-?\d{4})(?!\d)';
+      OR text ~ '(?<!\d)(?:10(?:[^\w,]|_)*\d{4}(?:[^\w,]|_)*\d{4}|1[016789]-?\d{3,4}-?\d{4})(?!\d)'
+  );
+  SQL
+    ) || { echo "조각 $i 실패"; break; }
+    seen=$((seen + ${r%|*})); found=$((found + ${r#*|}))
+  done
+  echo "역 $seen, 휴대전화 꼴 $found"   # 역 수가 표의 행 수와 같고 휴대전화 꼴이 0이어야 한다
   ```
 - **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
   이미지로 그 이미지가 받는 migration까지 내린다. 2026-12-23 운영 이미지(`79e85f93`)는 0073까지만 받으므로 `alembic downgrade 0073_rail_routes`다

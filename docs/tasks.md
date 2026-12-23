@@ -102,9 +102,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   ([journal](journal.md) 2026-12-11 전국주차장 점검).
 - [ ] **FERRY-PAST-SCHEDULE-20270110 / P1 / Transport** — 기한 2027-02-09. 1월 여객선 실행의 `past_schedule_empty`를 본다. 0이면 닫는다. 아니면 다음 수집
   (2월 9일) 전에 선박마다 받은 날의 상태와 스케줄을 짝지어 저장하도록 바꾼다([여러 날에 나눠 받기](design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
-- [ ] **RAIL-AMENITIES-20261223 / P2 / 배포 담당** — 0075 배포 뒤 `rail_amenity_collection_job`을 한 번 성공시키고 일정을 켠다. 게시한 파일 16개와
-  시설별 `unlinked`를 본다([절차](runbooks/deployment.md#0075-배포--역사-편의시설-파일)).
-- [ ] **PARKING-HISTORY-REST-20261223 / P2 / 배포 담당** — 0074 배포 뒤 기동 직후와 새벽 정기 재생성의 `phases_ms.full_load_ms`를 본다(예상 최대 약 150초).
+- [ ] **TR474-AFTER-DEPLOY-20261223 / P2 / 배포 담당** — #474 배포 뒤 남은 확인. 노선 확인(`kric_route_collection_job`)이 한 번 돈 뒤 강동, 구로, 금천구청, 병점, 상봉,
+  신도림, 성수의 앞뒤 역 `stops`가 둘 이상인지, 관리 화면에 로그인해 제공자 키 목록이 열리는지([순서](runbooks/deployment.md#0074와-0075를-함께-배포pr-474)).
+- [ ] **PARKING-HISTORY-REST-20261223 / P2 / 배포 담당** — 새벽 정기 재생성의 `phases_ms.full_load_ms`를 본다(예상 최대 약 150초). 0074 배포 직후 기동에서는 85초였다.
 - [ ] **PARKING-HISTORY-INCREMENTAL-20261124 / P1** — #284. odroid 로그 `parking_history_rebuild mode=incremental` 시간과 수집 직후
   ICN·GMP p95·504. 공개 전체 이력이 br 대신 gzip(약 1.7배)인 것은 소유자 확인. [journal](journal.md) 2026-11-24.
 - [ ] **ISOLATION-FOLLOWUP-20261124 / P1** — #269. 관리 화면에서 격리만 있는 공항·고속도로가 "부분 성공(격리 N건)"으로 보이는지,
