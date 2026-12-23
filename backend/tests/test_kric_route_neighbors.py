@@ -197,6 +197,18 @@ def test_branches_list_real_neighbors_on_the_next_sequence():
     assert verify_neighbors(ROUTE, old, stations, trains) == verify_neighbors(ROUTE, fork, stations, trains)
 
 
+def test_a_branch_neighbor_just_over_the_conflict_limit_stays_a_candidate():
+    # 둔촌동 쪽 50편 가운데 1편(2%)이 원천 오류로 다른 역을 사이에 끼고 선다. 이웃이 아니라고 지우면 길동 하나만 남아 갈림이 사라진다.
+    fork = [_stop(1, "천호"), _stop(2, "강동"), _stop(3, "길동"), _stop(3, "둔촌동"), _stop(4, "굽은다리"), _stop(4, "올림픽공원")]
+    trains = _trains((50, ["천호", "강동", "길동", "굽은다리"]), (49, ["천호", "강동", "둔촌동", "올림픽공원"]),
+                     (1, ["강동", "천호", "둔촌동", "올림픽공원"]))
+    assert _links(fork, trains)["강동"] == ["길동", "둔촌동?"]
+    # 연달아 서는 열차가 없으면 이웃이 아니다.
+    assert _links(fork, trains)["길동"] == ["굽은다리"]
+    # 순번이 하나로 이어지는 구간은 전처럼 확인된 이웃만 준다.
+    assert _verified([_stop(1, "강동"), _stop(2, "둔촌동")], trains) == []
+
+
 def test_branch_station_without_a_timetable_stays_a_candidate():
     # 2호선 성수: 지선(용답·신답)은 시간표가 없어 이웃인지 알 수 없다. 본선은 나란한 갈래라 그대로 확인한다.
     stops = [_stop(1, "건대입구"), _stop(2, "성수"), _stop(3, "뚝섬"), _stop(3, "용답"), _stop(4, "한양대"), _stop(4, "신답"), _stop(5, "왕십리")]
@@ -283,6 +295,8 @@ def test_line_2_branches_use_the_reviewed_order_where_no_timetable_exists():
     single = {stop["station_name"] for stop in verify_neighbors(("01", "2"), stops, stations, trains) if stop["next_verified"]}
     assert single >= {"문래", "봉천", "건대입구", "신당"} and len(single) == 32
     assert not neighbors.outdated_reviews(("01", "2"), stops)
+    saved = verify_neighbors(("01", "2"), stops, stations, trains)
+    assert [stop["station_name"].split("(")[0] for stop in saved if stop.get("branch_end")] == ["까치산", "신설동"]
 
 
 @pytest.mark.parametrize("change", [

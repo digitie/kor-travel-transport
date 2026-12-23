@@ -57,22 +57,24 @@ def _code(stop: ExportRailRouteStop) -> Code:
     return stop.operator_code, stop.station_code
 
 
-def _branch(stop: ExportRailRouteStop, there: list[ExportRailRouteStop], links: Links, step: int) -> ExportRailNeighbor:
-    """갈림 구간. 이웃일 수 있는 역이 하나이고 그 역을 확인했을 때만 앞뒤 역으로 준다."""
+def _branch(stop: ExportRailRouteStop, there: list[ExportRailRouteStop], links: Links, ends: set[Code], step: int) -> ExportRailNeighbor:
+    """갈림 구간. 이웃일 수 있는 역이 하나이고 그 역을 확인했을 때만 앞뒤 역으로 준다. 지선이 끝나는 역은 후보가 없는 쪽이 끝이다."""
     pairs = [(item, (_code(stop), _code(item)) if step > 0 else (_code(item), _code(stop))) for item in there]
     possible = [(item, links[pair]) for item, pair in pairs if pair in links]
     confirmed = [item for item, verified in possible if verified]
     if len(possible) == len(confirmed) == 1:
         return ExportRailNeighbor(status="known", stop=confirmed[0])
+    if not possible and _code(stop) in ends:
+        return ExportRailNeighbor(status="list_end")
     return ExportRailNeighbor(status="branched", stops=confirmed)
 
 
-def _neighbor(by_sequence: Mapping[int, list[ExportRailRouteStop]], verified: set[int], links: Links,
+def _neighbor(by_sequence: Mapping[int, list[ExportRailRouteStop]], verified: set[int], links: Links, ends: set[Code],
               stop: ExportRailRouteStop, step: int) -> ExportRailNeighbor:
     sequence = stop.sequence
     there = by_sequence.get(sequence + step, [])
     if there and max(len(by_sequence[sequence]), len(there)) > 1:
-        return _branch(stop, there, links, step)
+        return _branch(stop, there, links, ends, step)
     if not there:
         beyond = any((other - sequence) * step > 0 for other in by_sequence)
         return ExportRailNeighbor(status="sequence_gap" if beyond else "list_end")
@@ -106,6 +108,7 @@ def build_routes(code: KricStationCode, stops: list[dict[str, Any]],
         verified = {row["sequence"] for row in rows if row.get("next_verified")}
         links = {((row["operator_code"], row["station_code"]), (link["operator_code"], link["station_code"])): link["verified"]
                  for row in rows for link in row.get("next_links") or ()}
+        ends = {(row["operator_code"], row["station_code"]) for row in rows if row.get("branch_end")}
         # 한 노선에 같은 역이 여러 순번으로 나오면 어느 쪽이 앞뒤인지 정할 수 없다.
         sequence = mine[0]["sequence"] if len({row["sequence"] for row in mine}) == 1 else None
         here = next((item for item in items if item.sequence == sequence
@@ -114,8 +117,8 @@ def build_routes(code: KricStationCode, stops: list[dict[str, Any]],
         routes.append(ExportRailRoute(
             route_code=route_code, route_name=rows[0]["route_name"], station_sequence=sequence,
             has_branches=any(len(group) > 1 for group in by_sequence.values()),
-            previous=unclear if here is None else _neighbor(by_sequence, verified, links, here, -1),
-            next=unclear if here is None else _neighbor(by_sequence, verified, links, here, 1),
+            previous=unclear if here is None else _neighbor(by_sequence, verified, links, ends, here, -1),
+            next=unclear if here is None else _neighbor(by_sequence, verified, links, ends, here, 1),
             stops=items))
     return routes
 

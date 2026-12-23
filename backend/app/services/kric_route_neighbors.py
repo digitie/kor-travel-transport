@@ -128,11 +128,14 @@ class _Neighbors:
     def __init__(self, serving: dict[int, set[int]], steps: dict[frozenset[int], set[int]]) -> None:
         self.serving, self.steps = serving, steps
 
-    def confirmed(self, first: int, second: int) -> bool:
+    def confirmed(self, first: int, second: int) -> bool | None:
+        """이웃이면 True, 연달아 서는 열차가 하나도 없으면 False. 있는데 비율에 못 미치면 어느 쪽도 아니므로 None이다."""
         direct = self.steps.get(frozenset((first, second)), set())
+        if not direct:
+            return False
         here, there = self.serving.get(first, set()), self.serving.get(second, set())
-        return (bool(direct) and len((here & there) - direct) <= len(direct) * MAX_CONFLICT_RATIO
-                and len(direct) >= min(len(here), len(there)) * MIN_DIRECT_RATIO)
+        return (len((here & there) - direct) <= len(direct) * MAX_CONFLICT_RATIO
+                and len(direct) >= min(len(here), len(there)) * MIN_DIRECT_RATIO) or None
 
 
 def _plain(name: str | None) -> str:
@@ -145,7 +148,8 @@ def verify_neighbors(
     """각 역에 `next_verified`(바로 다음 순번의 역이 실제 이웃인가)를 적어 돌려준다.
 
     한쪽 순번에 역이 여럿이면 `next_verified`는 거짓이다. 대신 다음 순번의 역에서 이웃이 아닌 것을 뺀 나머지를 `next_links`에 적는다.
-    `next_links[].verified`는 이웃임을 확인했으면 true, 근거가 없으면 null이다. `stations`는 (역 id, 운영기관, 역 코드, 역 이름)이다.
+    `next_links[].verified`는 이웃임을 확인했으면 true, 근거가 없거나 모자라면 null이다. `stations`는 (역 id, 운영기관, 역 코드, 역 이름)이다.
+    고정 목록의 지선이 끝나는 역에는 `branch_end`를 적는다. 그 역의 한쪽에는 이웃이 없다.
     시간표가 없는 역은 열차가 그냥 지나친 것처럼 보인다. 그 역과 순번의 앞뒤 역이 낀 구간은 확인하지 않고, 노선 목록에 없어 어디
     있는지 모르면 노선 전체를 확인하지 않는다.
     """
@@ -154,6 +158,7 @@ def verify_neighbors(
     reviewed_print, chains = REVIEWED_BRANCHES.get(route, ("", ()))
     if reviewed_print != fingerprint:
         chains = ()
+    branch_ends = {chain[-1] for chain in chains}
     branch_codes = {code for chain in chains for code in chain[1:]}
     branch_pairs = {frozenset(pair) for chain in chains for pair in zip(chain, chain[1:], strict=False)}
     neighbors = trains.neighbors()
@@ -205,10 +210,12 @@ def verify_neighbors(
         following = groups.get((stop["route_code"], stop["sequence"] + 1), [])
         single = len(groups[(stop["route_code"], stop["sequence"])]) == len(following) == 1
         verdicts = [(stops[there], adjacent(index, there, single)) for there in following]
-        saved = {key: value for key, value in stop.items() if key != "next_links"}
+        saved = {key: value for key, value in stop.items() if key not in ("next_links", "branch_end")}
         saved["next_verified"] = single and verdicts[0][1] is True
         if verdicts and not single:
             saved["next_links"] = [{"operator_code": other["operator_code"], "station_code": other["station_code"], "verified": verdict}
                                    for other, verdict in verdicts if verdict is not False]
+        if stop["station_code"] in branch_ends:
+            saved["branch_end"] = True
         result.append(saved)
     return result

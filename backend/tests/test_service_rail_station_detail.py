@@ -119,10 +119,11 @@ def test_branches_name_the_only_neighbor_and_list_the_rest(client):
     def links(*rows):
         return [{"operator_code": "S1", "station_code": code, "verified": verified} for code, verified in rows]
 
-    def save(by_name):
+    def save(by_name, end=None):
         async def change(session):
             row = await session.get(KricRouteSnapshot, ("01", "2"))
-            row.stops_json = [{**stop, "next_links": links(*by_name[stop["station_name"]])} if stop["station_name"] in by_name else
+            row.stops_json = [{**stop, "next_links": links(*by_name[stop["station_name"]]), "branch_end": stop["station_name"] == end}
+                              if stop["station_name"] in by_name else
                               {key: value for key, value in stop.items() if key != "next_links"} for stop in row.stops_json]
         _run(client, change)
 
@@ -141,6 +142,11 @@ def test_branches_name_the_only_neighbor_and_list_the_rest(client):
     side = _route(client, "2", "신도림")["next"]
     assert (side["status"], [stop["station_name"] for stop in side["stops"]]) == ("branched", ["대림", "도림천"])
     assert _neighbors(client, "2", "도림천")[0] == ("known", "신도림")
+    # 지선이 끝나는 역은 후보가 없는 쪽이 끝이다. 표시가 없거나 후보가 남으면 끝이라고 하지 않는다.
+    save({"신도림": [("233", True), ("247", True)], "도림천": []}, end="도림천")
+    assert _neighbors(client, "2", "도림천") == (("known", "신도림"), ("list_end", None))
+    save({"신도림": [("233", True), ("247", True)], "도림천": [("232", None)]}, end="도림천")
+    assert _neighbors(client, "2", "도림천")[1] == ("branched", None)
     # 확인하지 못한 후보 하나는 이웃으로 내지 않는다.
     save({"신도림": [("233", None)]})
     assert _route(client, "2", "대림")["previous"] == {"status": "branched", "stop": None, "stops": []}
