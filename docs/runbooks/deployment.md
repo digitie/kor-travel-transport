@@ -746,7 +746,8 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
 이 PR이 들어 있지 않으면 주기와 시각이 예전으로 돌아간다. 배포할 커밋에 이 PR이 있는지 먼저 확인한다. 그때 24시간이 지난 시간표를 모두 다시 받는다.
 
 **교체 전에 접근 키를 확인한다.** 새 API는 `TRANSPORT_SERVICE_EXPORT_TOKEN`, `FUEL_REFRESH_INTERNAL_TOKEN`, `TRANSPORT_ADMIN_WRITE_TOKEN` 가운데 하나라도 32자보다 짧거나, 예시 값이거나, 서로 같으면 뜨지 않는다. 새 이미지를 올린 뒤
-교체하기 전에 아래를 실행한다. 값은 출력하지 않는다. 종료 코드가 0이 아니면 교체하지 말고 키부터 바꾼다. `없음`은 문제가 아니다.
+교체하기 전에 아래를 실행한다. 값은 출력하지 않는다. 종료 코드가 0이 아니면 교체하지 말고 키부터 바꾼다. 쓰는 키가 `없음`으로 나오면
+컨테이너 이름이 틀렸을 수 있으므로 멈추고 이름부터 확인한다(이때도 종료 코드는 0이다). `_NEXT`는 키를 바꾸는 중이 아니면 `없음`이 맞다.
 
 ```bash
 docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <지금 도는 API 컨테이너> \
