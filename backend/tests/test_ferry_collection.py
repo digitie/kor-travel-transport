@@ -445,6 +445,11 @@ def test_dagster_preserves_error_type_without_exception_message(
     async def denied(*args, **kwargs):
         raise KricServerError("private https://invalid.test/?serviceKey=secret")
 
+    async def forecast():
+        async with client.app.state.session_factory.begin() as conn:
+            await publish(conn, "forecast", [{"vessel_code": "1", "vessel_name": "선박1"}], now_utc())
+
+    asyncio.run(forecast())
     monkeypatch.setattr(DataGoKrMaritimeClient, "get_coastal_ferry_statuses", denied)
     result = dag.MOBILITY_JOBS["ferry"].execute_in_process(raise_on_error=False)
     assert not result.success

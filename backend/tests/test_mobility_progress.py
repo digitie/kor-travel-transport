@@ -84,7 +84,8 @@ def komsa(monkeypatch):
 async def forecast(client):
     """매일 07시에 받아 둔 운항예보. 여객선 수를 이 배들과 비교한다."""
     async with client.app.state.session_factory.begin() as session:
-        await publish(session, "forecast", [{"vessel_code": str(i), "vessel_name": f"선박{i}"} for i in range(SHIPS)],
+        await publish(session, "forecast", [
+            {"vessel_code": str(i), "vessel_name": f"선박{i}", "departure_time": "1920" if i else "900"} for i in range(SHIPS)],
                       DAY1 - timedelta(hours=15, minutes=20))
 
 
@@ -180,9 +181,10 @@ async def test_a_few_early_sailings_do_not_replace_the_published_ferries(client,
     factory = client.app.state.session_factory
     async with factory.begin() as session:
         await publish(session, "ferry", [{"vessel_code": "0", "vessel_name": "지난달"}], DAY1 - timedelta(days=30))
-    komsa.sailed = 2
+    komsa.sailed, report = 2, {}
     with pytest.raises(CollectionRestart) as stopped:
-        await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=200, report=report)
+    assert report == {"reason": "too_few", "forecast_collected_at": "2027-01-08T22:00:00+00:00", "failed_vessels": 0}
     assert (stopped.value.stage, stopped.value.done, stopped.value.total) == ("status", 2, SHIPS)
     assert komsa.calls == {"get-ferry-route-info-v4": 1}
     assert await _count(factory, MobilityCheckpoint) == 0
@@ -275,6 +277,29 @@ async def test_ferry_is_not_published_without_a_forecast_to_compare(client, cloc
     with pytest.raises(ValueError):
         await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
     assert await _count(factory, MobilityRecord) == await _count(factory, MobilityCheckpoint) == 0
+
+
+@pytest.mark.parametrize(("last", "kst", "accepted"), [
+    ("1920", (13, 0), False), ("1920", (19, 20), False), ("1920", (19, 21), True),
+    ("2330", (21, 59), False), ("2330", (22, 20), True),
+])
+async def test_ferry_waits_for_the_last_departure(client, clock, komsa, last, kst, accepted):
+    """배마다 첫 편이 떠난 낮에는 배 수가 다 차도 오후 편이 없다. 손으로 돌려도 부르지 않고 이달 자료를 확정하지 않는다."""
+    factory, hour, report = client.app.state.session_factory, kst[0], {}
+    async with factory.begin() as session:
+        await session.execute(delete(MobilityRecord))
+        await publish(session, "forecast", [
+            {"vessel_code": str(i), "vessel_name": f"선박{i}", "departure_time": "0900"} for i in range(SHIPS)
+        ] + [{"vessel_code": "0", "vessel_name": "선박0", "departure_time": last}], DAY1 - timedelta(hours=15, minutes=20))
+    clock.value = datetime(2027, 1, 9, hour - 9, kst[1], tzinfo=UTC)
+    if accepted:
+        assert await source.collect(factory, "ferry", "private", komsa_daily_limit=200, report=report) == SHIPS
+        assert report["forecast_collected_at"] and "reason" not in report
+    else:
+        with pytest.raises(CollectionRestart):
+            await source.collect(factory, "ferry", "private", komsa_daily_limit=200, report=report)
+        assert report["reason"] == "too_early" and not komsa.calls
+        assert not await source.finished_this_month(factory, "ferry")
 
 
 @pytest.mark.parametrize("last_day", [False, True])

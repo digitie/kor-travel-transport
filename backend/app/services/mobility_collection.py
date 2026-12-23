@@ -5,8 +5,8 @@ import asyncio
 import hashlib
 import json
 import logging
-from dataclasses import fields
-from datetime import timedelta
+from dataclasses import dataclass, fields
+from datetime import datetime, timedelta
 from typing import get_args
 
 from kortravelcommon.page_progress import check_page_progress
@@ -535,6 +535,8 @@ FERRY_STAGE_RETRIES = 3
 #: 운항상태의 배 수가 운항예보의 이 비율보다 적으면 여객선 자료를 게시하지 않는다. 운항상태에는 그 시각까지 출항한 배만 나오는 것으로
 #: 보인다(2026-12-24 실측: 05:31 2척, 05:41 3척. 전날 예보는 147척). 이른 시각이나 자정 뒤에 받은 일부로 그달 자료를 확정하지 않는다.
 FERRY_MIN_SHARE = 0.8
+#: 예보의 마지막 배가 떠나기 전에는 운항상태를 받지 않는다. 배 수만으로는 오후 편이 빠진 것을 모른다. 아주 늦은 배가 있어도 이 시각부터는 받는다.
+FERRY_LATEST_START = "2200"
 #: 단계별 KOMSA API. 하루 호출 수를 이 이름으로 센다. 상태는 `ferry`와 `specs`가 함께 쓴다.
 FERRY_OPERATIONS = {
     "status": "komsa/ferry-route-info-v4",
@@ -625,28 +627,52 @@ def _vessels(rows) -> dict[str, set[str]]:
     return vessels
 
 
-async def _forecast_vessels(factory):
-    """저장된 운항예보의 배와 그 수집 시각. 예보가 없으면 빈 목록과 None이다."""
+@dataclass
+class Forecast:
+    """저장된 운항예보. 배(이름 → 코드), 마지막 출항 시각(`HHMM`), 수집 시각. 예보가 없으면 비어 있다."""
+
+    vessels: dict[str, set[str]]
+    last_departure: str
+    collected_at: datetime | None
+
+    @property
+    def count(self) -> int:
+        return len(set().union(*self.vessels.values()))
+
+
+async def _saved_forecast(factory) -> Forecast:
     async with factory() as session:
         saved = (await session.execute(select(MobilityRecord.payload, MobilityRecord.collected_at).where(
             MobilityRecord.dataset == "forecast"))).all()
     named = [row for row, _ in saved if text(row.get("vessel_name")) and text(row.get("vessel_code"))]
-    return _vessels(named), max((serialize_utc(at) for _, at in saved), default=None)
+    return Forecast(
+        _vessels(named), max((text(_clock(row.get("departure_time"))) for row in named), default=""),
+        max((serialize_utc(at) for _, at in saved), default=None))
 
 
-def _check_ferry_size(rows, expected: int, log):
-    """운항상태가 하루 전체인지 예보의 배 수로 확인한다. 저장하기 전에 불러 다음 실행이 새로 받게 한다."""
-    found = len({text(row["vessel_code"]) for row in rows})
-    if not expected:
-        log.warning("KOMSA ferry stage=status reason=no_forecast vessels=%d", found)
+async def _whole_day(fetch, forecast: Forecast, day, log, report):
+    """운항상태가 하루 전체일 때만 준다. 저장하기 전에 거절해 다음 실행이 새로 받게 한다."""
+    if not forecast.count:
+        log.warning("KOMSA ferry stage=status reason=no_forecast")
         raise ValueError("운항예보가 없어 여객선 수를 확인하지 못했습니다.")
-    if found < expected * FERRY_MIN_SHARE:
-        log.warning("KOMSA ferry stage=status reason=too_few vessels=%d forecast=%d", found, expected)
-        raise CollectionRestart("status", found, expected)
+    report["forecast_collected_at"] = forecast.collected_at.isoformat()
+
+    def reject(reason, found):
+        report["reason"] = reason
+        log.warning("KOMSA ferry stage=status reason=%s vessels=%d forecast=%d", reason, found, forecast.count)
+        raise CollectionRestart("status", found, forecast.count)
+
+    now = now_utc().astimezone(SEOUL_TZ)
+    if now.date() == day and now.strftime("%H%M") <= min(forecast.last_departure, FERRY_LATEST_START):
+        reject("too_early", 0)
+    rows = await fetch()
+    found = len({text(row["vessel_code"]) for row in rows})
+    if found < forecast.count * FERRY_MIN_SHARE:
+        reject("too_few", found)
     return rows
 
 
-async def _ferry_snapshot(client, day, check_owner, log, *, progress, reserve, daily_limit, report, expected):
+async def _ferry_snapshot(client, day, check_owner, log, *, progress, reserve, daily_limit, report, forecast):
     dataset, target = "ferry", day.strftime("%Y%m%d")
     read = _ferry_reader(dataset, check_owner, log, reserve, day=day)
 
@@ -654,9 +680,10 @@ async def _ferry_snapshot(client, day, check_owner, log, *, progress, reserve, d
         batch = await _ferry_statuses(client, read, day, dataset, log)
         for row in batch:
             row["departure_time"] = _clock(row.get("departure_time"))
-        return batch if expected is None else _check_ferry_size(batch, expected, log)
+        return batch
 
-    rows = await progress.stage("status", statuses)
+    rows = await progress.stage(
+        "status", statuses if forecast is None else lambda: _whole_day(statuses, forecast, day, log, report))
     vessels = _vessels(rows)
 
     routes = await progress.stage("route", lambda: read("route", _route_reader(client)))
@@ -706,9 +733,9 @@ async def _unlimited(operation):
 
 async def maritime(
     client, dataset, day, vessel, *, forecast_today=False, check_owner=None, maritime_log=None,
-    progress=None, reserve=_unlimited, daily_limit=100, report=None, expected=None,
+    progress=None, reserve=_unlimited, daily_limit=100, report=None, forecast=None,
 ):
-    """`expected`는 예보의 배 수다. 게시하지 않는 단독 호출은 주지 않아도 된다."""
+    """`forecast`는 하루 전체를 받았는지 비교할 예보다. 게시하지 않는 단독 호출은 주지 않아도 된다."""
     if dataset == "forecast":
         # 07시 정기 수집은 전날 발표한 당일 운항분, 수동 CLI는 기존 익일 조회다.
         return await forecasts(client, day if forecast_today else day + timedelta(days=1))
@@ -723,7 +750,7 @@ async def maritime(
     return await _ferry_snapshot(
         client, day, check_owner, maritime_log or logging.getLogger(__name__),
         progress=progress or Progress(dataset, now_utc()), reserve=reserve, daily_limit=daily_limit,
-        report={} if report is None else report, expected=expected,
+        report={} if report is None else report, forecast=forecast,
     )
 
 
@@ -732,15 +759,15 @@ async def _refresh_specs(factory, key, at, *, check_owner, log, daily_limit, per
     from kric import DataGoKrMaritimeClient
 
     log = log or logging.getLogger(__name__)
-    planned, planned_at = await _forecast_vessels(factory)
+    forecast = await _saved_forecast(factory)
     async with DataGoKrMaritimeClient(key) as client:
         read = _ferry_reader("specs", check_owner, log, lambda operation: reserve_call(factory, operation, daily_limit))
         statuses = await _ferry_statuses(client, read, at.astimezone(SEOUL_TZ).date(), "specs", log)
-        if not statuses and not planned:
+        if not statuses and not forecast.vessels:
             raise ValueError("운항상태와 운항예보에 여객선이 없습니다.")
         # 05:30의 운항상태에는 새벽에 떠난 배만 있다. 날마다 07시에 받아 둔 예보의 배를 먼저 더하고 운항상태로 덮는다.
-        if planned:
-            await ferry_specs.see(factory, planned, planned_at, check_owner)
+        if forecast.vessels:
+            await ferry_specs.see(factory, forecast.vessels, forecast.collected_at, check_owner)
         result = await ferry_specs.refresh(
             factory, _vessels(statuses),
             lambda ordinal, name: read("specs", client.get_coastal_ferry_specs, ordinal=ordinal, vessel_name=name),
@@ -806,17 +833,14 @@ async def collect(
     else:
         from kric import DataGoKrMaritimeClient
 
-        expected = None
-        if dataset == "ferry":
-            planned, _ = await _forecast_vessels(factory)
-            expected = len(set().union(*planned.values()))
+        forecast = await _saved_forecast(factory) if dataset == "ferry" else None
         async with DataGoKrMaritimeClient(key) as client:
             try:
                 items = await maritime(
                     client, dataset, at.astimezone(SEOUL_TZ).date(), vessel, forecast_today=forecast_today,
                     check_owner=check_owner, maritime_log=maritime_log, progress=progress,
                     reserve=lambda operation: reserve_call(factory, operation, komsa_daily_limit),
-                    daily_limit=komsa_daily_limit, report=report, expected=expected,
+                    daily_limit=komsa_daily_limit, report=report, forecast=forecast,
                 )
             except CollectionRestart:
                 await progress.discard()
