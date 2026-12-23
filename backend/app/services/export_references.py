@@ -25,6 +25,7 @@ from app.core.config import Settings
 from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import FAST_SOURCE_RETRY_AFTER_SECONDS, RETRY_AFTER_SECONDS, ProblemCode, unavailable
 from app.core.read_timing import observe_fingerprint, observe_page_build
+from app.core.service_keys import cursor_keys
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import BusTerminalReference, FerryPort, RailStationReference, ParkingCurrent, ReferenceExportState, ReferenceExportArtifact, ReferenceExportArtifactItem, ServiceExportSnapshot, ServiceExportSnapshotItem
 from app.schemas import BusTerminalExportPage, FerryPortExportPage, RailStationExportPage, ParkingCurrentExportPage, ServiceExportMeta
@@ -377,7 +378,7 @@ def reference_specs(settings):
 
 def build_reference_export_router(settings: Settings, get_db: Callable[..., AsyncIterator[AsyncSession]]) -> APIRouter:
     router = APIRouter(route_class=ExportDeadlineRoute)
-    key = hashlib.sha256((settings.transport_service_export_token or "").encode()).digest()
+    keys = cursor_keys(settings)
 
     def endpoint_for(spec):
         async def endpoint(request: Request, limit: int = Query(default=1000, ge=1, le=5000),
@@ -397,7 +398,7 @@ def build_reference_export_router(settings: Settings, get_db: Callable[..., Asyn
             after = 0
             artifact = None
             if cursor:
-                value = _decode_cursor(cursor, key)
+                value = _decode_cursor(cursor, keys)
                 try:
                     snapshot_id = str(UUID(value["snapshot"]))
                     after = value["after"]
@@ -452,7 +453,7 @@ def build_reference_export_router(settings: Settings, get_db: Callable[..., Asyn
                 raise unavailable(ProblemCode.EXPORT_SOURCE_INCONSISTENT, "snapshot membership이 일치하지 않습니다.")
             items, has_more = [row.payload for row in rows[:limit]], len(rows) > limit
             next_cursor = _encode_cursor({"v": 1, "kind": spec.kind, "scope": spec.scope, "snapshot": snapshot.id,
-                                          "after": after + len(items), "limit": limit}, key) if has_more else None
+                                          "after": after + len(items), "limit": limit}, keys) if has_more else None
             page = spec.page_model(
                 meta=ServiceExportMeta(generated_at=now_utc(), source_collected_at=serialize_utc(snapshot.source_collected_at),
                                        source_status="stale" if stale else "ok", item_count=len(items)),

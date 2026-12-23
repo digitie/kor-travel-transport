@@ -38,7 +38,7 @@ from app.main import create_app
 
 BACKEND = Path(__file__).resolve().parents[1]
 MIGRATION = BACKEND / "alembic/versions/0064_ops_console.py"
-TOKEN = "a" * 40
+TOKEN = "aDm5-" * 8
 
 
 def _migration() -> Any:
@@ -414,6 +414,7 @@ async def test_retention_order_budget_and_partial_failure(monkeypatch, fail):
     monkeypatch.setattr(ops_console, "purge_ledger", ledger)
     monkeypatch.setattr(ops_console, "purge_older_than", ordinary)
     monkeypatch.setattr(ops_console, "_purge_done_actions", done)
+    monkeypatch.setattr(ops_console, "_purge_loads", AsyncMock(return_value=4))
     totals = await ops_console.purge_once(engine, batch=7, budget_seconds=0.5)
     assert calls == [
         ("ops_event", engine, "ops_console", timedelta(hours=24), 7, 0.5),
@@ -427,7 +428,7 @@ async def test_retention_order_budget_and_partial_failure(monkeypatch, fail):
         ("ops_console.ops_failure_signature", engine, "last_seen_at", timedelta(days=180), 7, 0.5),
     ]
     expected = dict.fromkeys(ops_console.RETENTION, 2)
-    expected.update(ops_event=3, ops_action=1)
+    expected.update(ops_event=3, ops_action=1, collection_run_load=4)
     if fail:
         del expected["ops_event"], expected["ops_request_log"]
     assert totals == expected

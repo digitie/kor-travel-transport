@@ -60,7 +60,7 @@ export function CollectionStatus() {
         <DetailList columns={2} items={[
           { label: "위치 연결 역사", value: `${providers.kric_coverage.linked_station_count.toLocaleString()} / ${providers.kric_coverage.station_count.toLocaleString()}역` },
           { label: "저장 시간표", value: `${providers.kric_coverage.stored_snapshots.toLocaleString()} / ${providers.kric_coverage.expected_snapshots.toLocaleString()}개` },
-          { label: "48시간 이내 저장본", value: `${providers.kric_coverage.fresh_snapshots.toLocaleString()}개` },
+          { label: "8일 이내 저장본", value: `${providers.kric_coverage.fresh_snapshots.toLocaleString()}개` },
           { label: "가장 오래된 저장 시각", value: dateTime(providers.kric_coverage.oldest_collected_at) },
         ]} />
         <p className="text-xs text-text-secondary">활성 역사 × 평일·토요일·휴일 기준입니다. 빈 정상 응답도 포함하며, 미연결 역사와 오래된 저장본은 다음 열차 안내가 제한됩니다.</p>

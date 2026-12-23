@@ -34,9 +34,10 @@ import logging
 import secrets as _secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -67,6 +68,8 @@ _FULL_ADMIN_SCOPES = frozenset({SCOPE_READ, SCOPE_LOGS, SCOPE_METRICS})
 ADMIN_SCOPES = _FULL_ADMIN_SCOPES
 ADMIN_TOKEN_HEADER = "x-transport-admin-token"
 ACTOR_HEADER = "x-transport-admin-actor"
+#: 바꾼 기록에 보일 계정 이름(URL 인코딩). BFF의 주체 헤더는 해시라 이름을 알 수 없다. 권한 판단에는 쓰지 않는다.
+ACTOR_NAME_HEADER = "x-transport-admin-actor-name"
 #: 주체 헤더가 없을 때(BFF가 아직 싣지 않는 경로)의 이름 — HMAC을 거치므로 원문으로 남지 않는다.
 DEFAULT_ACTOR = "transport-admin"
 MAX_ACTOR_CHARS = 200
@@ -158,6 +161,12 @@ def actor_from(request: Request) -> str:
     return raw
 
 
+def actor_name_from(request: Request) -> str | None:
+    raw = request.headers.get(ACTOR_NAME_HEADER, "").strip()
+    name = unquote(raw) if len(raw) <= MAX_ACTOR_CHARS * 9 else ""
+    return name if name and len(name) <= MAX_ACTOR_CHARS and name.isprintable() else None
+
+
 # --- 런타임 ------------------------------------------------------------------------------------
 
 
@@ -190,6 +199,8 @@ class OpsRuntime:
             limits=LIVE_LIMITS,
         )
         self.bridge: OpsBridge | None = None
+        #: 저장한 수집 주기를 다시 반영하는 함수. 브리지 leader가 부른다.
+        self.reconcile_schedules: Callable[[], Awaitable[None]] | None = None
 
     def capabilities(self) -> list[str]:
         return ["live"] if self.live else []
@@ -203,7 +214,8 @@ class OpsRuntime:
             try:
                 from app.core.ops_bridge import OpsBridge
 
-                self.bridge = OpsBridge(self.settings, engine=self.engine, hub=self.hub if self.live else None)
+                self.bridge = OpsBridge(self.settings, engine=self.engine, hub=self.hub if self.live else None,
+                                        reconcile=self.reconcile_schedules)
                 self.bridge.start()
             except Exception as exc:  # noqa: BLE001 - 브리지 실패가 API를 멈추지 않는다
                 _log.warning("운영 콘솔 Dagster 브리지를 켜지 못했다(%s) — 브리지 없이 기동한다", type(exc).__name__)
@@ -244,6 +256,8 @@ class AdminPrincipal(Principal):
     """
 
     roles: frozenset[str] = admin_roles.LEGACY_ROLES
+    #: 바꾼 기록에 보일 계정 이름(`ACTOR_NAME_HEADER`). 권한 판단에는 쓰지 않는다.
+    name: str | None = field(default=None, compare=False)
 
 
 def action_access(settings: Settings, caller: Principal) -> ActionAccess:
@@ -258,7 +272,7 @@ def action_access(settings: Settings, caller: Principal) -> ActionAccess:
             actions = by_role.intersection(grants.get(caller.sub, ()))
         elif _FULL_ADMIN_SCOPES <= caller.scopes:
             actions = by_role
-    return ActionAccess(caller.sub, caller.scopes, actions)
+    return ActionAccess(caller.sub, caller.scopes, actions, actor_name=getattr(caller, "name", None))
 
 
 def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Callable[..., Awaitable[Principal]]:
@@ -281,7 +295,7 @@ def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Calla
         # 형식이 틀린 역할 헤더는 미들웨어가 먼저 403으로 닫는다. 여기서는 동작 없음(빈 역할)으로 둔다.
         roles = admin_roles.request_roles(request.headers.get(admin_roles.ROLES_HEADER),
                                         required=settings.transport_admin_roles_required)
-        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset())
+        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset(), name=actor_name_from(request))
 
     return ops_principal
 

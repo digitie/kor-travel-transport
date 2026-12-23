@@ -32,18 +32,18 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 - `direction`(선택): 행선지(종착역) 이름 하나로 `groups`를 거른다. 값은 응답 `groups[].destination_name`을 그대로 쓴다(모르는 값은 빈 `groups`).
 - 본문: `station_name`·`line_name`, `service_date`, `day_code`(7 토요일·8 평일·9 휴일, 못 정하면 null), `basis`, `status`
   (`stored`·`not_collected`·`unlinked`·`day_unresolved`), `collection_status`(최근 수집 결과 `stored`·`no_data`·`error`·`pending`),
-  `last_attempt_at`, `collected_at`, `stale`(저장본 24시간 초과), `source_name`(KRIC·부산교통공사), `time_precision`,
+  `last_attempt_at`, `collected_at`, `stale`(저장본 8일 초과), `source_name`(KRIC·부산교통공사), `time_precision`,
   `next_departures_available`, `groups[]`.
 - `groups[]`: 관리 화면 역 상세의 행선지 카드와 같은 묶음(행선지 이름별, 첫 시각 순). 각 묶음은 `destination_name`(없으면 null),
   `arrival_only`(도착 시각만 있는 종착 열차), `first_time`·`last_time`(첫차·막차, 원문 표기 `HHMMSS` 또는 `HH:MM`),
   `next_departures`(지금 이후 최대 3개), `departures`(전체 예정, 시각 순). 행은 공개 시간표의 `RailDepartureItem`
   (`train_number`·`departure_time`·`arrival_time`·`origin_name`·`destination_name`)과 같다.
-- `next_departures_available=true`는 `basis=calendar`, `status=stored`, 저장본 24시간 이내, 최근 수집이 정상(`collection_status`가 null 또는
-  `stored`)일 때만이다. 다음 열차 규칙은 공개 시간표와 같다 — 날짜 없는 계획 시각은 같은 날 05~23시 범위만 다음 열차로 본다.
+- `next_departures_available=true`는 `basis=calendar`, `status=stored`, 저장본 8일 이내이고 `collection_status`가 `no_data`가 아닐 때만이다.
+  시간표는 7일마다 새로 받으므로 한 번 실패해도(`error`) 기한 안의 저장본으로 계산한다. 다음 열차 규칙은 공개 시간표와 같다 — 날짜 없는 계획 시각은 같은 날 05~23시 범위만 다음 열차로 본다.
   false면 `next_departures`는 모두 빈 목록이고 전체 시간표만 참고한다.
 - 시간표가 없는 경우도 **200**이다: `status=not_collected`(아직 수집 전), `unlinked`(공식 역 코드와 연결 안 됨), `day_unresolved`.
   `collection_status=no_data`는 "제공기관이 시간표를 주지 않음"이지 운행 없음이 아니다.
-- `meta`: `source_collected_at` = 시간표 저장 시각(없으면 null), `source_status` = 저장본이 24시간을 넘었으면 `stale`, 그 밖은 `ok`
+- `meta`: `source_collected_at` = 시간표 저장 시각(없으면 null), `source_status` = 저장본이 8일을 넘었으면 `stale`, 그 밖은 `ok`
   — 시간표가 없는 상태(`not_collected`·`unlinked`·`day_unresolved`)는 원천 실패가 아니라 `status`가 이유를 말한다. `item_count` = `groups`
   안 `departures` 합.
 
@@ -102,7 +102,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
     모두 같을 때만 인정하고, 위의 시간표 조건은 보지 않는다. 하나라도 달라지면 노선 전체가 `unverified`가 된다. 다시 확인한 뒤 `kric_route_neighbors.REVIEWED_ROUTES`의 지문을 바꾼다.
   - 갈림 구간에서 "이웃이 아니다"는 두 역이 모두 그쪽의 다른 역과 이웃으로 확인됐을 때만 적는다. 그쪽에 이웃이 하나도 없는 역은 갈래의 끝일 수도, 시간표가 개정 전 것이어서
     어긋난 것일 수도 있어 미확인으로 둔다. 그래서 갈래의 끝과 나란한 역의 반대쪽(관악의 앞, 하남풍산의 앞 등 9곳, 2026-12-23)은 확인된 역이 하나여도 `branched`다.
-  - 갈림 구간의 판정은 정차역의 `next_links`로 저장한다. 하루 한 번 저장본을 다시 확인할 때도 채우므로, 이 값이 없는 옛 저장본은 다음 실행까지만 빈 `branched`다.
+  - 갈림 구간의 판정은 정차역의 `next_links`로 저장한다. 노선이나 그 노선의 시간표를 새로 받을 때마다 채운다.
   - **2호선의 두 지선**은 시간표가 없어 공식 순서를 고정 목록(`REVIEWED_BRANCHES`)으로 둔다: 성수-용답-신답-용두-신설동, 신도림-도림천-양천구청-신정네거리-까치산.
     2026-12-23에 [서울교통공사 사이버 노선도](http://www.seoulmetro.co.kr/kr/cyberStation.do), [서울교통공사 역간거리 파일](https://data.seoul.go.kr/dataList/OA-12034/F/1/datasetView.do)(2024-08-10),
     [서울시 지하철 노선도](https://mediahub.seoul.go.kr/archives/2009879)(2023-12)에서 순서가 같음을 확인했다. 지선 역에 시간표가 생기면 그 시간표가 목록과 같은 말을 할 때만 인정한다.
@@ -125,7 +125,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
     `operation_status`는 파일 기준일의 상태이고 지금 상태가 아니다.
   - 기준일은 시설마다, 역마다 다르다(2020~2026년). `reference_date`는 이 역 자료 가운데 가장 이른 기준일이고 각 행에도 있다. 날짜로 읽히지 않으면
     `null`이다. **화면에는 기준일을 함께 보인다.** `collected_at`은 이 서비스가 파일을 게시한 시각이다.
-- `meta.source_collected_at`은 노선 순서 저장 시각이다. 14일을 넘으면 `source_status=stale`이다. 시설의 저장 시각은 `facilities_collected_at`이다.
+- `meta.source_collected_at`은 노선 순서 저장 시각이다. 노선 순서는 3개월에 한 번 받고, 100일을 넘으면 `source_status=stale`이다. 시설의 저장 시각은 `facilities_collected_at`이다.
 
 ```json
 {"identity_key":"서울교통공사|2호선|222|강남","station_name":"강남","line_name":"2호선",

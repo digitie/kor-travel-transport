@@ -57,7 +57,7 @@ describe("Ops BFF", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
     const request = await adminRequest("logs?source=system&page_size=10",
-      { headers: { "x-request-id": "browser", "x-transport-admin-token": "fake", "x-transport-admin-actor": "fake" } });
+      { headers: { "x-request-id": "browser", "x-transport-admin-token": "fake", "x-transport-admin-actor": "fake", "x-transport-admin-actor-name": "fake" } });
     const response = await GET(request, context("logs"));
     expect(response.status).toBe(200);
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
@@ -67,6 +67,7 @@ describe("Ops BFF", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("x-transport-admin-token")).toBe(token);
     expect(headers.get("x-transport-admin-actor")).toMatch(/^[a-f0-9]{64}$/);
+    expect(headers.get("x-transport-admin-actor-name")).toBe("admin");
     expect(headers.get("x-request-id")).not.toBe("browser");
     expect(headers.get("cookie")).toBeNull();
     expect(response.headers.get("x-request-id")).toBe(headers.get("x-request-id"));
@@ -98,6 +99,17 @@ describe("Ops BFF", () => {
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0][0])).toBe(`http://127.0.0.1:12302/v1/ops/${path}`);
     expect(upstream.mock.calls[0][1].headers.get("x-transport-admin-token")).toBe(token);
+  });
+
+  it("forwards a cron with spaces to the collection preview and nothing else", async () => {
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+    vi.stubGlobal("fetch", upstream);
+    const path = "collections/rest_area_reference_collection_job_schedule";
+    expect((await GET(await adminRequest(`${path}/preview?cron=40+4+*+*+*`), context(`${path}/preview`))).status).toBe(200);
+    expect(upstream.mock.calls[0][0].searchParams.get("cron")).toBe("40 4 * * *");
+    expect((await GET(await adminRequest(`${path}?cron=x`), context(path))).status).toBe(422);
+    expect((await GET(await adminRequest(`${path}/edit`), context(`${path}/edit`))).status).toBe(404);
+    expect(upstream).toHaveBeenCalledTimes(1);
   });
 
   it("requires first-party JSON actions and forwards idempotency and replay", async () => {

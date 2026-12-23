@@ -30,6 +30,7 @@ from math import isfinite
 from time import monotonic
 from types import SimpleNamespace
 from typing import Any, Literal
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from anyio import CapacityLimiter, WouldBlock
@@ -40,6 +41,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, Response
 from kortravelcommon.health import ProbeFailure, bounded_probe
+from kortravelcommon.service_tokens import require_usable_service_keys
 from kortravelcommon.validation import safe_validation_errors
 from kortravelcommon.web.security_headers import apply_security_headers
 from pydantic_core import to_json
@@ -53,7 +55,7 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
-from app.core import admin_roles, ops_console, ops_live, ops_rest
+from app.core import admin_roles, ops_console, ops_live, ops_rest, service_keys
 from app.admin_settings_routes import build_admin_settings_router
 from app.core.conditional import matches_export_etag
 from app.core.config import Settings, get_settings
@@ -61,10 +63,11 @@ from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
 from kortravelcommon.web.problems import ProblemException
+from app.services.ferry_service import FOREIGN_PORTS, saved_departures
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
 from app.services.rest_area_collection import rest_area_hours
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
-from app.services import runtime_settings
+from app.services import provider_keys
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
@@ -328,7 +331,8 @@ _REDACTED_EXCEPTION_LOGGERS = (__name__, "uvicorn.error")
 
 
 def _ev_log_target(target: str) -> str:
-    path = target.partition("?")[0].rstrip("/")
+    # 접근 로그의 경로는 부른 쪽이 보낸 그대로라 일부만 %로 적었을 수 있다. 풀어서 견준다.
+    path = unquote(target.partition("?")[0]).rstrip("/")
     stations = "/v1/transport/ev/stations"
     if path.startswith("/v1/service/transport/"):
         return "/v1/service/transport/{resource}"
@@ -356,11 +360,12 @@ def _install_exception_log_redaction(settings: Settings) -> None:
     secrets_to_hide = tuple(
         secret
         for secret in (settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
-                       settings.fuel_refresh_internal_token,
+                       settings.fuel_refresh_internal_token, settings.transport_service_export_token,
+                       settings.transport_service_export_token_next,
                        *(v.get_secret_value() for v in (settings.transport_valkey_url,
                                                         settings.transport_valkey_password) if v),
-                       # 관리자 설정의 provider 키(env 원래 값 + DB 덮어쓰기 값).
-                       *runtime_settings.secret_values(settings))
+                       # 관리 화면에서 저장한 키와 환경 설정의 키.
+                       *provider_keys.secret_values(settings))
         if secret
     )
     for name in _REDACTED_EXCEPTION_LOGGERS:
@@ -493,9 +498,14 @@ def cached_transport_statistics(handler):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
+    # 짧거나 예시 값인 접근 키와, 용도가 다른 키가 같은 값인 설정은 요청을 받기 전에 막는다.
+    require_usable_service_keys([service_keys.export_key(resolved_settings),
+                                 service_keys.fuel_refresh_key(resolved_settings),
+                                 service_keys.admin_key(resolved_settings)])
     logging.getLogger("uvicorn.access").addFilter(_redact_ev_access_target)
-    _install_exception_log_redaction(resolved_settings)
     engine, session_factory = create_engine_and_session_factory(resolved_settings.database_url)
+    key_store = provider_keys.api_keys(engine, resolved_settings, on_change=lambda changed: apply_provider_keys(changed))
+    _install_exception_log_redaction(resolved_settings)
     fuel_mcp_http = fuel_mcp_gate = None
     if resolved_settings.transport_fuel_mcp_enabled:
         from app.fuel_mcp import build_fuel_mcp
@@ -523,30 +533,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     aclosing(ops_api), _app_lifespan(app)):
             yield
 
-    async def refresh_provider_keys(app: FastAPI, *, force: bool) -> None:
-        """관리자 설정의 provider 키 DB 값을 다시 읽어 `resolved_settings`에 제자리 적용한다(`runtime_settings`).
+    def client_mode() -> tuple[bool, bool]:
+        return bool(resolved_settings.data_go_kr_service_key), provider_keys.withheld(resolved_settings)
 
-        모든 서비스가 같은 `Settings` 객체를 호출 때 읽으므로 키 교체는 재시작 없이 반영된다. 공공데이터 키가 없다가
-        생기거나(또는 그 반대) 하면 sample/실제 client를 생성 때 고르는 서비스만 다시 만든다.
-        """
-        had_public_key = bool(resolved_settings.data_go_kr_service_key)
-        was_withheld = runtime_settings.withheld(resolved_settings)
-        changed = await runtime_settings.refresh(resolved_settings, session_factory, force=force)
-        withheld_flipped = was_withheld != runtime_settings.withheld(resolved_settings)
-        if not changed and not withheld_flipped:
-            return
+    def apply_provider_keys(changed: frozenset[str]) -> None:
+        """쓸 키가 달라지면 로그 가림 목록을 고치고, 만들 때 키나 표본 여부를 정하는 서비스를 다시 만든다."""
         _install_exception_log_redaction(resolved_settings)
-        ops_console.remember_secrets(runtime_settings.secret_values(resolved_settings))
-        # 키가 생기거나 없어졌을 때, 그리고 "읽을 수 없음"이 풀리거나 생겼을 때(표본·실 client 선택이 바뀐다) 다시 만든다.
-        if ((had_public_key != bool(resolved_settings.data_go_kr_service_key) or withheld_flipped)
-                and hasattr(app.state, "holiday_service")):
+        ops_console.remember_secrets(provider_keys.secret_values(resolved_settings))
+        before = app.state.client_mode
+        if before is None:
+            return  # 기동 중이다. 서비스는 이 뒤에 만든다.
+        app.state.client_mode = client_mode()
+        switched = before != app.state.client_mode
+        if switched:
             # 진행 중인 요청은 옛 서비스로 끝낸다. 옛 비행편 서비스는 유예 뒤 닫는다.
             retire_later(app, app.state.flight_status_service.aclose)
             app.state.collection_service = CollectionService(resolved_settings)
             app.state.flight_status_service = FlightStatusService(resolved_settings)
             app.state.holiday_service = HolidayService(resolved_settings)
-        if ((changed & {"kex_ex_api_key", "data_go_kr_service_key"} or withheld_flipped)
-                and hasattr(app.state, "transport_collection_service")):
+        if switched or changed & {"kex_ex_api_key", "data_go_kr_service_key"}:
             # 고속도로·유가 provider는 생성 때 키를 잡는다 — 새 키로 다시 만들고 옛 것은 유예 뒤 닫는다.
             retire_later(app, app.state.transport_collection_service.close)
             app.state.transport_collection_service = TransportCollectionService(resolved_settings)
@@ -566,24 +571,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         retired[task] = close
         task.add_done_callback(lambda done: retired.pop(done, None))
 
-    async def refresh_provider_keys_safely(app: FastAPI, *, force: bool) -> None:
-        try:
-            await refresh_provider_keys(app, force=force)
-        except Exception as exc:  # noqa: BLE001 — 읽기 실패는 마지막 값을 유지한다.
-            logger.warning("provider_key_refresh_failed error=%s", type(exc).__name__)
-            # 한 번도 읽지 못했으면 env 키로 대신하지 않고 비운다(AC-16). 주기 확인이 성공하면 다시 채운다.
-            runtime_settings.fail_closed(resolved_settings)
-
-    async def provider_key_refresh_loop(app: FastAPI) -> None:
-        while True:
-            await asyncio.sleep(runtime_settings.REFRESH_TTL_SECONDS)
-            await refresh_provider_keys_safely(app, force=True)
-
     @asynccontextmanager
     async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_database(engine)
         # 서비스를 만들기 전에 관리자 설정의 provider 키를 적용한다(그 뒤로는 주기 확인·PATCH 직후 적용).
-        await refresh_provider_keys_safely(app, force=True)
+        app.state.client_mode = None
+        await key_store.refresh(force=True)
+        app.state.client_mode = client_mode()
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.settings = resolved_settings
@@ -638,7 +632,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.history_cache_task = None
 
         if (resolved_settings.seed_sample_data and app.state.collection_service.client_mode == "sample"
-                and not runtime_settings.withheld(resolved_settings)):
+                and not provider_keys.withheld(resolved_settings)):
             async with session_factory() as session:
                 await seed_sample_database(session)
                 await refresh_default_analytics_cache(session, resolved_settings)
@@ -672,7 +666,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         freeze_startup_objects()
         startup_warmup_task = transport_index_task = None
         app.state.transport_index = transport_index
-        app.state.provider_key_task = asyncio.create_task(provider_key_refresh_loop(app))
+        app.state.provider_key_task = asyncio.create_task(key_store.watch())
         try:
             async with AsyncExitStack() as stack:
                 app.state.transport_store = open_store(resolved_settings)
@@ -685,7 +679,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # 없이 띄운 컨테이너도 데운다. 지문을 만들 수 없는 배포(소스 없음)만 건너뛴다.
                 if engine.dialect.name == "postgresql":
                     if (resolved_settings.transport_state_warm_enabled
-                            and len(resolved_settings.transport_service_export_token or "") >= 32):
+                            and service_keys.export_key(resolved_settings).configured):
                         # 첫 준비가 끝나기 전의 요청은 같은 색인을 기다린다.
                         transport_index_task = asyncio.create_task(transport_index.keep_warm(session_factory))
                     reference_identity = (resolved_settings.transport_map_current_enabled
@@ -744,6 +738,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if resolved_settings.enable_api_docs else None,
         openapi_url="/openapi.json" if resolved_settings.enable_api_docs else None,
     )
+    app.state.provider_keys = key_store
     # 대량 marker JSON 변환은 두 건만 병행하고 event loop를 직접 막지 않는다.
     app.state.fuel_map_limiter = CapacityLimiter(2)
     # 12307과 같은 상한. 직접 API 호출도 같은 두 자리를 쓰며 DB 연결을 기다리는 줄을 만들지 않는다.
@@ -1761,8 +1756,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         detail_zoom = 10 if requested_kinds == ("fuel_station",) else 12
         read_at = now_utc()
         page_key = page_boundary = proof = None
+        # 항구 전체 목록에는 하루 출발 수를 싣는다. 시간표는 아래 재사용 판정의 입력 표가 아니라서 이 목록은 재사용하지 않는다.
+        list_ports = include_unlocated and requested_kinds == ("ferry_port",)
         # 통계/클러스터는 각자의 기존 신선도 경로를 유지한다.
-        if not include_fuel_statistics and not include_viewport_sigungu and not include_center and (zoom is None or zoom >= detail_zoom):
+        if not list_ports and not include_fuel_statistics and not include_viewport_sigungu and not include_center and (zoom is None or zoom >= detail_zoom):
             proof = await place_map_cache.snapshot(
                 session, read_at, resolved_settings.release_sha, "highway_incident" in requested_kinds,
                 fuel="fuel_station" in requested_kinds,
@@ -2090,15 +2087,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             total += kind_totals["ferry_port"]
             rows = await rows_places("ferry_port", select(FerryPort).where(*conditions)
                 .order_by(FerryPort.last_seen_at.desc(), FerryPort.id.desc()).limit(per_kind_limit), entities=True)
+            daily = await saved_departures(session) if list_ports else {}
             for port in rows:
+                located = port.latitude is not None and port.location_source != "data_go_kr_port_guideline"
                 items.append(dict(
+                    daily_departures=daily.get(port.port_id),
+                    location_needed=(not located and bool(daily.get(port.port_id)) and port.port_name not in FOREIGN_PORTS)
+                    if list_ports else None,
                     id=port.id, kind="ferry_port", source=port.source, name=port.port_name or port.port_id,
                     provider_id=port.port_id,
                     longitude=None if port.location_source == "data_go_kr_port_guideline" else port.longitude,
                     latitude=None if port.location_source == "data_go_kr_port_guideline" else port.latitude,
                     subtitle=("관리자가 검증한 위치" if port.location_source == "admin_manual"
                               else "공식 기항지 위치" if port.location_source == "komsa_port_call"
+                              else "도로명주소의 터미널·대합실 위치" if port.location_source == "juso_building"
                               else "지도 시설 위치 · 승선 장소 확인 필요" if port.location_source in ("vworld_place", "kakao_place")
+                              else "외국 항구" if port.port_name in FOREIGN_PORTS
                               else "위치 확인 필요"),
                     updated_at=serialize_utc(port.last_seen_at), location_source=port.location_source,
                     manual_location_revision=((port.raw_item_json or {}).get("_manual_location") or {}).get("revision") if port.location_source == "admin_manual" else None,
@@ -4093,8 +4097,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # (ADR-005) -- a clean-cut, no legacy unprefixed alias.
     app.include_router(router, prefix="/v1")
     app.include_router(build_admin_settings_router(
-        resolved_settings, get_db, require_admin_token,
-        lambda: refresh_provider_keys_safely(app, force=True),
+        resolved_settings, get_db, require_admin_token, key_store,
     ), prefix="/v1")
     app.include_router(ev_router(get_db), prefix="/v1/transport")
     app.include_router(mobility_router(get_db), prefix="/v1/transport")

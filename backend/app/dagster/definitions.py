@@ -23,16 +23,19 @@ from dagster import (
     op,
 )
 from sqlalchemy import select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import DBAPIError
+from kortravelcommon.collection_sampler import mark_current_run, start_collection_sampler
 from kortravelcommon.dagster_deadline import remaining_run_seconds
+from kortravelcommon.dagster_schedule_settings import load_schedule_settings
 from kortravelcommon.dagster_schedules import schedule_factory
 from kortravelcommon.deadline import call_with_deadline
 from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor, reconciliation_sensor
 from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.dagster_runtime import consolidated_job, escalate_run_tag
 from kortravelcommon.ops.context import bind_call_context
-from kortravelcommon.scheduling import staggered_cron
+from kortravelcommon.provider_keys import ProviderKeyUnavailable
+from kortravelcommon.schedule_settings import ScheduleSetting, read_settings
 
 from app.dagster import recovery
 from app.dagster.native_recovery import with_native_recovery
@@ -46,9 +49,10 @@ from app.core.config import Settings, get_settings
 from app.core import ops_console
 from app.core.ops_bridge import FUEL_RETRY_TAG
 from app.core.time_utils import SEOUL_TZ, now_utc
-from app.db.session import create_engine_and_session_factory
-from app.models import TransportCollectionState
-from app.services import mobility_collection, runtime_settings
+from app.db.session import create_engine_and_session_factory, create_sync_engine
+from app.models import TransportCollectionState, collection_loads, schedule_settings
+from app.services import mobility_collection, provider_keys
+from app.services.collection_catalog import CATALOG, DEFAULT_CRONS, MOBILITY_CRONS
 from app.services.mobility_progress import CollectionIncomplete, CollectionRestart
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
@@ -111,8 +115,6 @@ MAX_RUNTIME_SECONDS = 14400
 #:   backfill은 실행할 때 `dagster/max_runtime` 태그를 늘린다 — op가 run 기록의 태그로 배치 시한을 잰다(`_archive_remaining_runtime`).
 #: 5분 실시간 수집 job(공항 주차·요금 + 고속도로 소통·돌발). 사슬 구성은 `realtime_collection_job` 정의.
 REALTIME_COLLECTION_JOB = "realtime_collection_job"
-#: 5분 실시간 수집의 schedule 위상(분). `staggered_cron(5, 1)` = 매시 1·6·11…분.
-REALTIME_PHASE_MINUTES = 1
 #: 5분 실시간 수집과 그 표를 건드리는 DB 유지 job(주차 통계 보관·고속도로 분할 정리)이 함께 쓰는 run group. 공용 instance
 #: (Manager `config/dagster-shared/dagster.yaml`)에 `kortraveltransport/run_group=parking` 상한 1이 이미 있어 그 값을 쓴다 —
 #: 새 값을 쓰면 Manager 설정이 바뀌기 전까지 상한이 없다. 옛 `highway` group은 더 쓰지 않는다.
@@ -166,9 +168,6 @@ AUTO_RETRY_ERROR_CODES = frozenset({
 #: 유가 정기 시각은 KST 0·8·16시다. 아래는 지역 목록이 모자라 실패한 회차를 그 시각에서 다시 시도하는 간격이다(소유자 승인 2026-12-23, ADR-013 개정).
 #: 마지막 재시도(3시간 15분 뒤)가 run 상한 4시간을 다 써도 다음 정기 시각 45분 전에 끝난다.
 FUEL_RETRY_OFFSETS = (timedelta(minutes=15), timedelta(hours=1, minutes=15), timedelta(hours=3, minutes=15))
-#: 위 시각을 모두 담은 cron 하나. 새 schedule을 더하면 Manager의 배포 허용 목록도 바꿔야 한다. 조합에 딸려 온 정각(1시·3시 등)은
-#: `_fuel_tick_should_run`이 버린다.
-FUEL_CRON = "0,15 0,1,3,8,9,11,16,17,19 * * *"
 #: 재시도 시각보다 이만큼 늦게 평가된 tick은 버린다. 늦게 시작한 재시도가 다음 정기 회차와 겹치지 않게 한다.
 FUEL_RETRY_MAX_LATENESS = timedelta(minutes=30)
 FUEL_RETRY_CHECK_TIMEOUT_SECONDS = 20
@@ -262,17 +261,18 @@ def _secret_forms() -> list[str]:
     try:
         # 관리자 설정의 DB 키를 먼저 적용해 둔다 — log forwarder는 op 본문의 `_settings()`보다 먼저 만들어진다.
         try:
-            settings = runtime_settings.refresh_sync(get_settings())
-        except runtime_settings.ProviderKeysUnavailable:
+            settings = provider_keys.refresh_worker_keys(get_settings())
+        except ProviderKeyUnavailable:
             # 키를 못 읽어도 DB 비밀번호·토큰·env 원래 키(`secret_values`)는 계속 가린다.
             settings = get_settings()
         secrets = [settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                    settings.vworld_api_key, settings.kakao_rest_api_key, settings.rustfs_secret_access_key,
-                   settings.transport_admin_write_token, settings.transport_service_export_token]
+                   settings.transport_admin_write_token, settings.transport_service_export_token,
+                   settings.transport_service_export_token_next]
         if settings.openai_api_key:
             secrets.append(settings.openai_api_key.get_secret_value())
         # 관리자 설정의 provider 키: env 원래 값과 DB 덮어쓰기 값 모두 가린다.
-        secrets.extend(runtime_settings.secret_values(settings))
+        secrets.extend(provider_keys.secret_values(settings))
         try:
             secrets.append(make_url(settings.database_url).password)
         except Exception:  # noqa: BLE001 — 해석할 수 없는 URL은 통째로 가린다.
@@ -402,6 +402,8 @@ def _redact_op_errors(fn: Callable[..., Any] | None = None, *, retry_transient: 
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
+        if args and hasattr(args[0], "run_id"):  # 코드 서버가 이 프로세스의 부하를 어느 수집에 적을지 안다.
+            mark_current_run(args[0].run_id, args[0].job_name)
         try:
             return fn(*args, **kwargs)
         except (Failure, *_PASSTHROUGH_ERRORS):
@@ -545,8 +547,8 @@ async def _run_with_session_body(
 def _openai_key_ready() -> bool:
     """월간 추천 메뉴 schedule의 실행 조건. 키 설정을 아직 못 읽었으면 tick 오류 대신 조용히 건너뛴다(env로 대신하지 않음)."""
     try:
-        return bool(runtime_settings.refresh_sync(get_settings()).openai_api_key)
-    except runtime_settings.ProviderKeysUnavailable:
+        return bool(provider_keys.refresh_worker_keys(get_settings()).openai_api_key)
+    except ProviderKeyUnavailable:
         return False
 
 
@@ -559,9 +561,8 @@ def _base_settings() -> Settings:
 
 
 def _settings() -> Settings:
-    # 관리자 설정에서 바꾼 provider 키(DB 값이 env보다 우선)를 op 시작 때 적용한다(`runtime_settings`). 한 번도 못 읽었으면
-    # `ProviderKeysUnavailable`이다(env로 대신하지 않는다).
-    return runtime_settings.refresh_sync(_base_settings())
+    # 관리 화면에서 저장한 키를 op 시작 때 적용한다. 한 번도 읽지 못했으면 `ProviderKeyUnavailable`이다(env로 대신하지 않는다).
+    return provider_keys.refresh_worker_keys(_base_settings())
 
 
 async def _collect_airport_with_analytics(session, *, settings: Settings, trigger: str) -> dict[str, Any]:
@@ -1480,7 +1481,10 @@ def collect_kric_timetable(context) -> dict[str, Any]:
 def collect_kric_routes(context) -> dict[str, Any]:
     with collection_owner(context.run_id, context.instance):
         settings = _settings()
-        result = asyncio.run(_run_with_session(settings, KricRouteCollectionService(settings).collect))
+        # 일정이 아니라 사람이 실행했으면 기간과 관계없이 모든 노선을 받는다(새 노선이 개통했을 때).
+        manual = "dagster/schedule_name" not in (context.run.tags or {})
+        result = asyncio.run(_run_with_session(
+            settings, functools.partial(KricRouteCollectionService(settings).collect, manual=manual)))
         context.log.info(json.dumps({"event": "kric_routes", **{name: value for name, value in result.items()
                                                                 if name != "error_code"}}, ensure_ascii=False))
         if result.get("status") in {"partial", "failed"}:
@@ -1825,7 +1829,6 @@ def reference_export_prepare_job() -> None:
 #: 적재해 매주 약 5.5일씩 밀렸다. 하루 새 분량은 배치 하나(약 2~3분)라 매일이면 예산 안에서 따라간다. 밀린 분량은 수동 backfill 한 번으로
 #: 따라잡는다(docs/architecture/parking-retention.md). 매일 05:10 KST: 유가 브라우저 수집(00:00 시작, 보통 1~2시간·최대 3.5시간)과
 #: 새벽 기준정보 job(02:30~04:45)이 끝난 뒤다. 늘 도는 것은 5분 공항·고속도로와 매시 정각 KRIC 시간표뿐이다.
-PARKING_ARCHIVE_SCHEDULE_CRON = "10 5 * * *"
 #: 수동 실행 기본값(예전 동작: 배치 1개, 공항 버킷 144, busy면 바로 끝냄).
 PARKING_ARCHIVE_DEFAULT_BUCKETS = 144
 #: 정기 실행 설정. 하루 공항 수집은 2,016 버킷(공항 14곳 x 10분 144)이라 기본값(144)으로는 하루 분량도 못 한다.
@@ -2012,7 +2015,6 @@ REALTIME_HIGHWAY_OPS = ("collect_highway_transport",)
 #: 고속도로 분할 유지·보존 정리(`app.services.highway_retention`). 매일 04:20 KST: 새벽 기준정보 job 사이 한가한 시각이다.
 #: 5분 실시간 수집과 같은 run group(`REALTIME_RUN_GROUP`, 상한 1)이라 분할 DDL이 수집 INSERT와 겹치지 않는다. 그동안 5분 수집 tick은 대기열에서
 #: 기다린다 — 평소 수 초(하루 분할 하나 떼기·만들기, 돌발·원본 응답 수천 행), 원본 행 삭제는 예산 안에서만 한다.
-HIGHWAY_RETENTION_SCHEDULE_CRON = "20 4 * * *"
 HIGHWAY_RETENTION_BUDGET_SECONDS = 240
 HIGHWAY_RETENTION_METADATA_FIELDS = ("traffic_cutoff", "incident_cutoff", "partitioned", "partition_count",
                                      "legacy_autovacuum_disabled",
@@ -2287,6 +2289,30 @@ _added_schedule = schedule_factory(
 )
 
 
+@functools.cache
+def _sync_engine() -> Engine:
+    """코드 서버가 저장한 주기를 읽고 부하를 적는 연결. 쓸 때만 하나 연다."""
+    return create_sync_engine(get_settings().database_url)
+
+
+def _saved_schedules() -> dict[str, ScheduleSetting]:
+    with _sync_engine().begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL statement_timeout = '5s'"))
+        return read_settings(conn, schedule_settings)
+
+
+_saved = load_schedule_settings(_saved_schedules, CATALOG.specs)
+
+
+def _collection_schedule(job: Any, factory: Callable[..., Any] = transport_schedule, *,
+                         also: Callable[[Any], bool] | None = None, **options: Any) -> Any:
+    """관리 화면에서 바꾼 주기가 있으면 그것으로, 없으면 `DEFAULT_CRONS`로 만든다."""
+    name = f"{job.name}_schedule"
+    return factory(job=job, name=name, cron_schedule=_saved.cron(name, DEFAULT_CRONS[name]),
+                   metadata=_saved.metadata(name), should_execute=_saved.should_execute(name, also), **options)
+
+
 def _fuel_regular_tick(tick: datetime) -> datetime | None:
     """유가 cron tick이 속한 회차의 정기 시각. 정기 시각이면 자신이고, 재시도 시각이 아닌 tick이면 None이다."""
     local = tick.astimezone(KST)
@@ -2332,17 +2358,6 @@ def _fuel_tick_tags(context) -> dict[str, str]:
 
 
 # 원천별 한 작업만 등록한다. EV 증분·단일 선박 미리보기는 예약하지 않는다.
-MOBILITY_CRONS = {
-    "parking": "10 2 5 * *",
-    # 이어받는 두 자료는 며칠 동안 매일 부른다. 이달 자료가 게시됐으면 공급자를 부르지 않고 끝낸다.
-    "parking-live": "10 2 6-9 * *",
-    "shelters": "10 2 7 * *",
-    "ev": "10 2 8 * *",
-    "ferry": "10 2 9-15 * *",
-    # 날마다 두 척씩 돈다. 여객선 운항(02:10)이 그날의 호출을 먼저 쓴다.
-    "specs": "30 5 * * *",
-    "forecast": "0 7 * * *",
-}
 
 
 @contextlib.contextmanager
@@ -2401,6 +2416,7 @@ def _mobility_job(dataset: str):
     @_redact_op_errors
     def collect_snapshot(context) -> int:
         report: dict[str, Any] = {}
+        started_day = mobility_collection.now_utc().astimezone(SEOUL_TZ).day
         with collection_owner(context.run_id, context.instance):
             try:
                 public = dataset in ("parking", "shelters")
@@ -2418,7 +2434,8 @@ def _mobility_job(dataset: str):
                 restart = isinstance(progress, CollectionRestart)
                 metadata = {"dataset": dataset, "rows": 0, "complete": False, "stage": progress.stage,
                             "done": progress.done, "total": progress.total, "restart": restart, **report}
-                if mobility_collection.now_utc().astimezone(SEOUL_TZ).day >= _mobility_last_day(dataset):
+                # 저녁에 시작한 회차가 자정을 넘겨도 시작한 날로 본다. 마지막 날의 회차가 아직 남아 있다.
+                if started_day >= _mobility_last_day(dataset):
                     raise Failure(description=f"{dataset} 수집을 끝내지 못했고 이달에 이어받을 정기 실행이 없습니다.",
                                   metadata=metadata, allow_retries=False) from None
                 context.log.warning("%s 수집을 %s: stage=%s %d/%d", dataset,
@@ -2454,12 +2471,10 @@ def _menu_schedules():
     # 유료 작업은 키를 주입한 코드 서버에서만 예약한다. 미설정 서버의 기존 일정 집합은 유지한다.
     if not get_settings().openai_api_key:
         return []
-    return [transport_schedule(
-        job=rest_area_menu_recommendations_job,
-        cron_schedule="35 6 1 * *",
-        should_execute=lambda _context: _openai_key_ready(),
-    )]
+    return [_collection_schedule(rest_area_menu_recommendations_job, also=lambda _context: _openai_key_ready())]
 
+
+start_collection_sampler(_sync_engine, collection_loads)
 
 definitions = Definitions(
     sensors=[address_refresh_sensor, worker_recovery, *[
@@ -2496,53 +2511,34 @@ definitions = Definitions(
         rest_area_food_collection_job,
         rest_area_menu_recommendations_job,
     ],
+    # 주기와 그 이유는 `collection_catalog`에 있다. 관리 화면에서 바꾼 주기가 있으면 그것을 쓴다.
     schedules=[
-        *(_added_schedule(job=job, cron_schedule=MOBILITY_CRONS[dataset])
-          for dataset, job in MOBILITY_JOBS.items()),
-        transport_schedule(job=public_parking_reference_job, cron_schedule="45 4 4 * *"),
-        transport_schedule(
-            job=realtime_collection_job,
-            cron_schedule=staggered_cron(interval_minutes=5, phase_minutes=REALTIME_PHASE_MINUTES),
-        ),
-        # KST 00·08·16시가 정기 회차다. 나머지 시각은 지역 목록 부족으로 실패한 회차의 재시도다(`FUEL_RETRY_OFFSETS`).
-        transport_schedule(job=fuel_collection_job, cron_schedule=FUEL_CRON, should_execute=_fuel_tick_should_run,
-                           tags_fn=_fuel_tick_tags),
-        # 고속도로 분할 유지·보존 정리. 시각·run group 근거는 `HIGHWAY_RETENTION_*` 주석.
-        transport_schedule(
-            job=highway_retention_job,
-            cron_schedule=HIGHWAY_RETENTION_SCHEDULE_CRON,
-        ),
+        *(_collection_schedule(job, _added_schedule) for job in MOBILITY_JOBS.values()),
+        _collection_schedule(public_parking_reference_job),
+        _collection_schedule(realtime_collection_job),
+        _collection_schedule(fuel_collection_job, also=_fuel_tick_should_run, tags_fn=_fuel_tick_tags),
+        _collection_schedule(highway_retention_job),
         # 주차 통계 보관 적재만 매일(정리·원본 삭제는 수동). 설정·시각 근거는 `PARKING_ARCHIVE_*` 주석.
-        transport_schedule(
-            job=parking_statistics_archive_job,
-            cron_schedule=PARKING_ARCHIVE_SCHEDULE_CRON,
-            run_config={"ops": {"archive_airport_parking_statistics": {
-                                "config": dict(PARKING_ARCHIVE_SCHEDULED_CONFIG)}}},
-        ),
-        # 매일 due를 평가하되 service가 마지막 성공 뒤 48시간 전에는 provider를 호출하지 않는다.
-        transport_schedule(job=rail_reference_collection_job, cron_schedule="0 3 * * *"),
-        transport_schedule(job=maritime_reference_collection_job, cron_schedule="0 3 */3 * *"),
-        # 매일 누락/실패 원천만 보충하고 정상 자료는 7일간 재호출하지 않는다.
-        transport_schedule(job=vadahub_reference_collection_job, cron_schedule="15 3 * * *"),
+        _collection_schedule(parking_statistics_archive_job, run_config={
+            "ops": {"archive_airport_parking_statistics": {"config": dict(PARKING_ARCHIVE_SCHEDULED_CONFIG)}}}),
+        _collection_schedule(rail_reference_collection_job),
+        _collection_schedule(maritime_reference_collection_job),
+        _collection_schedule(vadahub_reference_collection_job),
         # 한 run의 provider 호출 예산을 지키면서 오늘 포함 10일 범위의 초기 backfill을 재개한다.
-        transport_schedule(job=ferry_timetable_collection_job, cron_schedule="45 */4 * * *"),
-        # 매일 due를 평가하되 service가 마지막 성공 뒤 72시간 전에는 provider를 호출하지 않는다.
-        transport_schedule(job=bus_reference_collection_job, cron_schedule="30 3 * * *"),
-        transport_schedule(job=place_location_collection_job, cron_schedule="30 4 * * *"),
-        transport_schedule(job=kakao_place_location_collection_job, cron_schedule="30 6 * * *"),
-        # 시간별로 미수집분을 이어가되 같은 역·운행 기준은 24시간 호출 원장으로 보호한다.
-        transport_schedule(job=kric_timetable_collection_job, cron_schedule="0 * * * *"),
-        # 일주일이 지난 노선만 부른다. 매시 정각 시간표 수집과 같은 잠금이라, 시간표 수집이 거의 비는 밤 시각과 다음 날 아침 두 번
-        # 시도한다. 한쪽이 잠금 때문에 건너뛰어도 다른 쪽이 이어서 부르고, 둘 다 돌면 뒤쪽은 부를 노선이 없다.
-        _added_schedule(job=kric_route_collection_job, cron_schedule="50 5,21 * * *"),
-        # 6개월에 한 번(1월·7월), 2~8일에 돌고 이미 확인한 파일은 부르지 않는다. 정상이면 2일에만 포털을 부르고 접속에 실패한 파일만 다음 날 이어서 본다.
-        _added_schedule(job=rail_amenity_collection_job, cron_schedule="20 4 2-8 1,7 *"),
-        transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
-        # 휴게소 기준정보는 저변동(약 200행·1회 호출)이라 하루 한 번, 유가는 4시간마다 갱신한다(ADR-013).
-        transport_schedule(job=rest_area_reference_collection_job, cron_schedule="40 3 * * *"),
-        transport_schedule(job=rest_area_fuel_price_collection_job, cron_schedule="25 */4 * * *"),
-        # 휴게소 먹거리(0615 코드 1회 + 0502 메뉴 약 74페이지)는 천천히 바뀐다. 하루 한 번이면 충분하다.
-        transport_schedule(job=rest_area_food_collection_job, cron_schedule="50 3 * * *"),
+        _collection_schedule(ferry_timetable_collection_job),
+        _collection_schedule(bus_reference_collection_job),
+        _collection_schedule(place_location_collection_job),
+        _collection_schedule(kakao_place_location_collection_job),
+        # 매시 차례가 된 노선만 새로 받는다(`kric_collection.refresh_slots`). 차례가 없는 시각에는 부르지 않는다.
+        _collection_schedule(kric_timetable_collection_job),
+        # 시간표 수집과 같은 잠금이라 매시 정각을 피한다. 이번 기간에 받은 노선은 부르지 않는다.
+        _collection_schedule(kric_route_collection_job, _added_schedule),
+        # 정상이면 2일에만 포털을 부르고 접속에 실패한 파일만 다음 날 이어서 본다.
+        _collection_schedule(rail_amenity_collection_job, _added_schedule),
+        _collection_schedule(general_rail_timetable_collection_job),
+        _collection_schedule(rest_area_reference_collection_job),
+        _collection_schedule(rest_area_fuel_price_collection_job),
+        _collection_schedule(rest_area_food_collection_job),
         *_menu_schedules(),
     ],
 )

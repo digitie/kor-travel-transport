@@ -1,10 +1,10 @@
-"""KRIC 예정 시간표를 역·운행일별 하루 한 번 저장하고 미수집분은 다음 배치로 이어간다."""
+"""KRIC 예정 시간표를 역·운행일별로 7일마다 새로 저장하고 미수집분은 다음 배치로 이어간다."""
 from __future__ import annotations
 
 import asyncio
 import heapq
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,6 +19,7 @@ from app.models import (
     CollectionRun, KricStationCode, KricStationMappingRegistry, KricTimetableSnapshot,
     RailServiceDay, RailStationReference, RawApiResponse, KricTimetableAttempt,
 )
+from app.services.kric_route_verification import metro_area, verify_saved_routes
 from app.services.rail_station_mapping import (
     automatic_station_mappings,
     catalog_digest,
@@ -40,9 +41,17 @@ KRIC_TIMETABLE_FIELDS = ("arrival_time", "departure_time", "origin_station_code"
 KRIC_SUBWAY_TIMETABLE_ABSENT_FIELDS = frozenset({"origin_station_code", "terminal_station_code"})
 #: 원천 형식 변경으로 막힌 제공기관을 다음 실행에서도 쉬게 하는 시간과 그 영수증 상태. 다른 제공기관은 계속 돈다.
 SCHEMA_DRIFT_BLOCK = timedelta(hours=24)
-# 저장본이 한 번도 없는 역·요일이 원천에서 "데이터 없음"(03)으로 확정되면 매일 다시 묻지 않는다.
-# 대체 조회까지 2회를 쓰는 이 역들이 시간당 호출 예산을 먼저 소진해 저장본 갱신이 밀리는 것을 막는다.
-KRIC_NO_DATA_RETRY = timedelta(days=7)
+#: 저장한 시간표를 새로 받는 주기(소유자 결정 2026-12-23). 노선마다 한 주의 정해진 시각에 받아 날마다 나눠 부른다(`refresh_slots`).
+TIMETABLE_REFRESH_EVERY = timedelta(days=7)
+#: 이보다 오래된 시간표로는 다음 열차를 계산하지 않는다. 받을 차례에 한 번 실패해도 12시간 뒤에 다시 받아 넘지 않는다.
+TIMETABLE_STALE_AFTER = timedelta(days=8)
+#: 실패했거나 결과를 모르는 역·요일을 다시 부르기까지의 간격.
+TIMETABLE_RETRY_AFTER = timedelta(hours=12)
+#: 저장본이 있는데 원천이 "데이터 없음"이라고 답한 역·요일을 다시 묻는 간격.
+NO_DATA_RETRY_AFTER = timedelta(hours=24)
+#: 차례보다 이만큼까지 먼저 받은 시간표는 그 차례에 다시 받지 않는다. 역이 늘어 차례가 조금 밀려도 두 번 받지 않는다.
+SLOT_TOLERANCE = timedelta(hours=12)
+HOURS_PER_WEEK = 7 * 24
 SCHEMA_DRIFT_STATUS = "schema_drift"
 #: 제공기관 이름 → 영수증 source.
 TIMETABLE_SOURCES = {"kric": "kric_timetable", "humetro": "humetro_timetable"}
@@ -64,6 +73,44 @@ def kric_timetable_items(rows, endpoint: str) -> list[dict[str, Any]]:
 
 def aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def refresh_slots(stations: Iterable[KricStationCode]) -> dict[int, int]:
+    """역 id마다 한 주(KST 월요일 0시부터)의 몇 번째 시각에 새로 받는지 정한다.
+
+    한 노선은 한 번에 받는다. 이웃 역 확인(`kric_route_neighbors`)이 같은 노선의 열차 시각을 서로 맞춰 보므로, 나눠 받으면 시간표가
+    개정된 주에 새 표와 옛 표가 섞인다. 노선은 역 수에 비례해 한 주에 고르게 놓는다.
+    """
+    lines: dict[tuple[str, str], list[int]] = {}
+    for station in stations:
+        lines.setdefault((station.operator_code, station.line_code), []).append(station.id)
+    total, before = sum(map(len, lines.values())), 0
+    slots = {}
+    for line in sorted(lines):
+        slots.update(dict.fromkeys(lines[line], before * HOURS_PER_WEEK // total))
+        before += len(lines[line])
+    return slots
+
+
+def slot_started(slot: int, now: datetime) -> datetime:
+    """가장 최근에 돌아온 차례의 시각."""
+    local = to_seoul(now)
+    monday = local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=local.weekday())
+    started = monday + timedelta(hours=slot)
+    return started if started <= local else started - TIMETABLE_REFRESH_EVERY
+
+
+def missed_slot(last: datetime, slot: int, now: datetime) -> bool:
+    return aware(last) < slot_started(slot, now) - SLOT_TOLERANCE
+
+
+def unverified_routes(run: CollectionRun | None) -> set[tuple[str, str]]:
+    """앞 실행이 이웃 역을 확인하지 못했다고 적어 둔 (권역, 노선). 이번 실행이 이어서 확인한다."""
+    try:
+        saved = json.loads(run.error_message or "")["unverified_routes"] if run else []
+        return {(area, line) for area, _, line in (item.partition(":") for item in saved)}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return set()  # 이 형식이 아닌 오류 문구다.
 
 
 @asynccontextmanager
@@ -166,7 +213,7 @@ class KricTimetableCollectionService:
                     drift_messages.setdefault(name, message)
                     blocked.add(name)
                     for row in affected:
-                        # `pending`·방금 시각으로 남기면 그 역·요일이 24시간 묶인다. 형식 변경은 역의 잘못이 아니다 —
+                        # `pending`·방금 시각으로 남기면 그 역·요일이 12시간 묶인다. 형식 변경은 역의 잘못이 아니다 —
                         # 시도 시각을 하루 앞으로 돌려 제공기관 막힘이 풀리는 즉시 다시 대상이 되게 한다.
                         row.outcome = "error"
                         row.attempted_at = now_utc() - timedelta(hours=24)
@@ -175,18 +222,27 @@ class KricTimetableCollectionService:
                         body_text=json.dumps({"error_type": type(exc).__name__})))
                     await session.commit()
 
+                slots = refresh_slots(stations)
+
                 def due(station, day):
-                    previous = snapshots.get((station.id, day))
-                    attempt = attempts.get((station.id, day))
                     if provider(station) in blocked:
                         return False
-                    return ((previous is None or now_utc() - aware(previous.collected_at) >= timedelta(hours=24))
-                        and (attempt is None or attempt.provider != provider(station)
-                            or (provider(station) == "humetro" and attempt.outcome == "error" and attempt.provider_revision != HUMETRO_PARSER_REVISION)
-                            or now_utc() - aware(attempt.attempted_at) >= retry_after(previous, attempt)))
-                def retry_after(previous, attempt):
-                    return (KRIC_NO_DATA_RETRY if previous is None and attempt.provider == "kric" and attempt.outcome == "no_data"
-                        else timedelta(hours=24))
+                    now, slot = now_utc(), slots[station.id]
+                    previous = snapshots.get((station.id, day))
+                    attempt = attempts.get((station.id, day))
+                    # 차례가 돌아왔거나 7일이 찼으면 새로 받는다. 7일 조건이 있어 주기를 바꾼 첫 주에도 차례가 늦은 역이 오래되지 않는다.
+                    if previous is not None and not (missed_slot(previous.collected_at, slot, now)
+                                                     or now - aware(previous.collected_at) >= TIMETABLE_REFRESH_EVERY):
+                        return False
+                    if (attempt is None or attempt.provider != provider(station)
+                            or (provider(station) == "humetro" and attempt.outcome == "error" and attempt.provider_revision != HUMETRO_PARSER_REVISION)):
+                        return True
+                    if attempt.outcome == "no_data":
+                        # 저장본이 없는데 원천이 "데이터 없음"(03)으로 확정한 역·요일은 차례에만 다시 묻는다. 대체 조회까지 2회를 쓴다.
+                        if previous is None and attempt.provider == "kric":
+                            return missed_slot(attempt.attempted_at, slot, now)
+                        return now - aware(attempt.attempted_at) >= NO_DATA_RETRY_AFTER
+                    return now - aware(attempt.attempted_at) >= TIMETABLE_RETRY_AFTER
                 def eligible_candidates():
                     nonlocal candidate_count
                     for station in stations:
@@ -196,7 +252,7 @@ class KricTimetableCollectionService:
                                 yield station, day
                 candidates = eligible_candidates()
                 def confirmed_empty(pair):
-                    # 7일 보류가 끝난 "데이터 없음" 재확인은 만료된 저장본 갱신 뒤로 미룬다(한꺼번에 돌아와 예산을 먼저 쓰지 않게).
+                    # "데이터 없음" 재확인은 저장본 갱신 뒤로 미룬다(예산을 먼저 쓰지 않게).
                     attempt = attempts.get((pair[0].id, pair[1]))
                     return ((pair[0].id, pair[1]) not in snapshots and attempt is not None
                         and attempt.provider == "kric" and attempt.outcome == "no_data")
@@ -206,6 +262,7 @@ class KricTimetableCollectionService:
                     pair[1] != preferred_day, pair[0].id, pair[1],
                 ))
                 count = 0
+                refreshed = unverified_routes(latest)
                 attempted = 0
                 failures = 0
                 no_data = 0
@@ -293,6 +350,7 @@ class KricTimetableCollectionService:
                                     snapshots[(station.id,value)] = snapshot
                                     attempt.outcome = "stored"
                                     count += 1
+                                    refreshed.add((metro_area(station.operator_code, station.line_code), station.line_code))
                                     humetro_stored += 1
                                 await session.commit()
                                 consecutive_failures = 0
@@ -325,7 +383,7 @@ class KricTimetableCollectionService:
                             attempt.outcome = "pending"
                             attempt.provider = "kric"
                             attempt.provider_revision = None
-                        await session.commit()  # 실패/강제 종료 때도 같은 역을 하루에 반복 호출하지 않는다.
+                        await session.commit()  # 실패/강제 종료 때도 같은 역을 다음 시간에 바로 다시 부르지 않는다.
                         endpoint = "convenientInfo/stationTimetable"
                         try:
                             provider_calls += 1
@@ -408,10 +466,17 @@ class KricTimetableCollectionService:
                             await session.execute(update(KricTimetableSnapshot).where(KricTimetableSnapshot.id == snapshot.id).values(collected_at=now_utc(), items_json=items))
                         await session.commit()  # 다음 역 실패가 앞서 검증한 정상 저장본을 없애지 않는다.
                         count += 1
+                        refreshed.add((metro_area(station.operator_code, station.line_code), station.line_code))
+                # 새 시간표로 이웃 역을 다시 확인한다. 노선 순서는 3개월에 한 번만 받으므로 그 수집에 맡기면 늦다.
+                linked = sum(station.rail_station_id is not None for station in stations)
+                neighbors = await verify_saved_routes(session, refreshed) if refreshed else {}
+                await session.refresh(run)  # 확인이 실패하면 rollback으로 앞서 읽은 행이 모두 만료된다.
+                unverified = {"unverified_routes": neighbors["unverified_routes"]} if "unverified_routes" in neighbors else {}
                 run.status = "partial" if failures and count else "failed" if failures else "success"
                 run.finished_at = now_utc()
                 run.error_message = json.dumps({"failed_snapshot_count": failures,
-                    "stopped_after_consecutive_failures": consecutive_failures >= 3}) if failures else None
+                    "stopped_after_consecutive_failures": consecutive_failures >= 3, **unverified}) if failures else (
+                    json.dumps(unverified) if unverified else None)
                 if drift_messages:
                     # 형식 변경은 정상 저장분이 있어도 실행 실패다(다른 제공기관 저장분은 이미 확정했다).
                     run.status = "failed"
@@ -420,13 +485,14 @@ class KricTimetableCollectionService:
                 return {"status": run.status, "run_id": run_id, "station_count": len(stations),
                         **({"error_code": SOURCE_SCHEMA_DRIFT, "schema_drift_providers": sorted(drift_messages)}
                            if drift_messages else {}),
-                        "linked_station_count": sum(station.rail_station_id is not None for station in stations),
+                        "linked_station_count": linked,
                         "stored_snapshot_count": count, "failed_snapshot_count": failures,
                         "no_data_snapshot_count": no_data,
                         "provider_call_count": provider_calls, "alternate_stored_snapshot_count": alternate_stored,
                         "humetro_stored_snapshot_count":humetro_stored,"humetro_provider_call_count":humetro_calls,
                         "alternate_deferred_snapshot_count": alternate_deferred,
-                        "attempted_snapshot_count": attempted, "deferred_snapshot_count": candidate_count - attempted}
+                        "attempted_snapshot_count": attempted, "deferred_snapshot_count": candidate_count - attempted,
+                        **neighbors}
             except (Exception, asyncio.CancelledError) as exc:
                 await session.rollback()
                 stored_run = await session.get(CollectionRun, run_id)

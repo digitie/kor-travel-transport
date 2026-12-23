@@ -40,6 +40,16 @@ def test_consecutive_stops_in_either_direction_confirm_neighbors():
     assert _verified([_stop(1, "가"), _stop(3, "다")], _trains((1, "가다"))) == []
 
 
+def test_new_station_missing_from_the_saved_route_makes_its_place_unknown():
+    # 노선 순서는 3개월마다 받으므로 그사이 생긴 역은 저장된 순서에 없다.
+    stops = [_stop(1, "가"), _stop(2, "나"), _stop(3, "다")]
+    stations = [(name, "S1", name, name) for name in ("가", "나", "다", "새")]
+    # 시간표가 아직 없으면 어디 있는 역인지 몰라 노선 전체를 확인하지 않는다.
+    assert _verified(stops, _trains((9, "가나다")), stations) == []
+    # 시간표를 받으면 그 역이 낀 자리만 확인되지 않는다.
+    assert _verified(stops, _trains((9, "가새나다")), stations) == ["나"]
+
+
 def test_split_line_branch_hole_and_repeated_station_are_not_neighbors():
     # GTX-A처럼 끊긴 두 구간. 같은 번호를 쓰는 두 운행도 시발·종착이 달라 이어지지 않는다.
     split = [_stop(4, "대곡"), _stop(5, "서울역"), _stop(6, "수서"), _stop(7, "성남")]

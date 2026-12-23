@@ -25,7 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.services import runtime_settings
+from app.services import provider_keys
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import Airport, CollectionRun, ParkingFeeRule, ParkingLot, ParkingSnapshot, RawApiResponse, TransportCollectionState
 from app.services.reference_exports import reference_below_quarter
@@ -349,7 +349,7 @@ class WithheldPublicDataClient(PublicDataClient):
 def build_public_data_client(settings: Settings) -> PublicDataClient:
     if settings.data_go_kr_service_key:
         return KrairportPublicDataClient(settings)
-    if runtime_settings.withheld(settings):
+    if provider_keys.withheld(settings):
         return WithheldPublicDataClient()
     if settings.use_sample_client_when_no_key:
         return FixturePublicDataClient()

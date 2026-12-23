@@ -57,6 +57,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
 - [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
   경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
+- [ ] **FERRY-CANCELLATION-20261223 / P2 / Transport** — 항구 시간표에 운항예보의 비운항을 붙인다. 두 원천은 번호가 다르지만 `ferry_port_codes.csv`로
+  이을 수 있다. 12-23 예보의 출발 기항지 코드 116개가 모두 KOMSA 목록에 있었다. 배 이름과 시각까지 맞을 때만 표시하고, 예보가 없으면 "모름"으로 둔다.
+- [ ] **FERRY-PORT-LINKS-20261223 / P2 / Transport** — 출발편이 있는데 좌표가 없는 국내 항구 42곳의 위치를 확인한다. 관리 화면 `/ferry`의
+  "위치 확인 필요"가 시간표가 많은 순서로 보여 준다. 규칙은 [좌표 운영 규칙](runbooks/port-coordinates.md#짝-표를-만든-방법-2026-12-23).
 - [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
   손으로 다시 돌렸을 때 이미 받은 수를 빼고 받을지 정한다.
 - [ ] **FUEL-RERUN-ALERT-20261223 / P3 / Transport** — 유가 재시도 run을 사람이 다시 실행하면 회차 태그가 함께 복사돼, 그 회차를 이미 알렸으면 새 실패를 Telegram으로 알리지
@@ -161,7 +165,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **MAP-CALL-OWNER / 소유자** — [보고서](reports/2026-11-24-map-call-performance-reliability.md) §9: 돌발 유예, T1 stale 200, 원본 보존
   기한(디스크 고갈 P1), API 메모리 한도 값(ADR-014 결정 11 — 상한은 11-30 적용), Manager 협의(`cpu_shares`·`log_lock_waits`·디스크 경보),
   유가 신선도 보호 재시도, 고속도로 창 busy를 partial로 둘지, drift 자동 경보 기준, 이력 재구성 중 이전 캐시 30초 초과 제공.
-- [ ] **OWNER-DECISIONS-20261027 / 소유자** — KRIC 계획 시간표 48시간 신선도와 수집 예산, 고속도로 통계 전체 주기 서버 집계(새 API),
+- [ ] **OWNER-DECISIONS-20261027 / 소유자** — 고속도로 통계 전체 주기 서버 집계(새 API),
   Map T2~T4 `last_attempt_failed`·급감 override·parking 신선도 기준, 일반철도·ITS 결정적 오류의 provider 실패 분류. 세부는 리뷰 통합 PR
   (`review/codex-10d-transport`) 본문의 보류 표.
 
@@ -247,7 +251,12 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).
 - [ ] **T-OPINET-30 / P2** — 전국 오피넷 수집 약 62분(2026-10-25)의 추가 병목 확인과 30분 목표 검증. [원장](reports/2026-10-24-vadahub-ferry.md).
 - [ ] **T-RAIL-04 / P3** — 퇴역한 `rail_station_references` 행의 현재 집합 정의·수동 매핑 의미·FK 재계산·Map 철도 export 정합(별도 PR).
-- [ ] **AMENITY-NUMBER-MASK / P2** — 편의시설 자료의 번호 가림 규칙 보강.
+- [ ] **METRO-NEW-STATION / P1** — 매일 받는 역 코드 파일에서 역이 새로 생기거나 없어진 노선만 노선 순서와 시간표를 한 번 다시 받는다. 새 역에 시간표가 없으면 다음 분기까지 그
+  노선 전체의 앞뒤 역이 미확인으로 남기 때문이다. 이름만 바뀌거나 파일이 일부만 온 날에는 받지 않고, 실패하면 다음 날 몇 번까지만 다시 한다. 노선마다 지난 역 목록을 저장할 표가 필요하다.
+- [ ] **CADENCE-TEMP-IMAGE / P0 / 배포 담당** — 운영 백엔드는 수집 주기와 시각만 바꾼 임시 이미지다. 다음 배포에 PR #476이 들어 있지 않으면 예전 주기로 돌아가므로,
+  #476을 넣은 정식 이미지로 바꾼 뒤 이 항목을 닫는다([설명](runbooks/deployment.md#시간표-7일노선-3개월-주기-배포pr-476)).
+- [ ] **METRO-CADENCE-CHECK / P2 / 배포 담당** — 시간표 7일·노선 3개월 주기를 배포한 뒤 가장 오래된 시간표와 하루 호출 수, 첫 분기 노선 수집 결과를 본다
+  ([순서](runbooks/deployment.md#시간표-7일노선-3개월-주기-배포pr-476)).
 - [ ] **KRIC-FILE-DRIFT-COUNT / P3 / python-kric-api** — 파일의 열이 바뀌었을 때 `check_schema_drift`가 모르는 열 이름 대신 개수만 남기게 한다. 받아 오면
   `rail_amenity_collection`의 로그 filter를 지운다.
 - [ ] **RAIL-ANSAN-DUPLICATE / P3** — KRIC 역 파일에 안산역이 수인분당선과 수인선으로 두 번 실려 있고(번호는 둘 다 K255) 공식 역 코드는 하나다. 수인선 쪽 안산역은

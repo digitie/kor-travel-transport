@@ -1,7 +1,7 @@
 """당일 여객선 전량 교체와 KOMSA 보조 항로의 국소 결측."""
 
 import asyncio
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -173,6 +173,7 @@ def test_split_total_change_preserves_generation(
     async def run():
         async with factory.begin() as conn:
             await publish(conn, "ferry", [{"name": "old"}], old)
+            await publish(conn, "forecast", [{"vessel_code": "1", "vessel_name": "선박1"}], old)
         with pytest.raises(KricServerError, match="totalCount"):
             await source.collect(factory, "ferry", "private")
         async with factory.begin() as conn:
@@ -314,6 +315,7 @@ def test_failed_second_ship_preserves_old_generation(client, monkeypatch, caplog
     async def run():
         async with factory.begin() as conn:
             await publish(conn, "ferry", [{"name": "old"}], old)
+            await publish(conn, "forecast", [{"vessel_code": "1", "vessel_name": "선박1"}], old)
         with pytest.raises(KricServerError):
             await source.collect(factory, "ferry", "private")
         async with factory.begin() as conn:
@@ -409,6 +411,8 @@ async def test_full_scale_one_query_per_vessel_and_page_local_retry(monkeypatch)
 
 @pytest.mark.parametrize("wrong", ["date", "vessel", "empty"])
 async def test_schedule_scope_mismatch_aborts(monkeypatch, wrong):
+    # 기준일 당일에 부른다. 지난 날짜면 빈 스케줄을 받아들인다.
+    monkeypatch.setattr(source, "now_utc", lambda: datetime(2026, 12, 21, 3, tzinfo=UTC))
     _provider(monkeypatch, _routes(2), [1])
     async with DataGoKrMaritimeClient("private") as client:
         original = client.get_coastal_ferry_schedules
@@ -441,6 +445,11 @@ def test_dagster_preserves_error_type_without_exception_message(
     async def denied(*args, **kwargs):
         raise KricServerError("private https://invalid.test/?serviceKey=secret")
 
+    async def forecast():
+        async with client.app.state.session_factory.begin() as conn:
+            await publish(conn, "forecast", [{"vessel_code": "1", "vessel_name": "선박1"}], now_utc())
+
+    asyncio.run(forecast())
     monkeypatch.setattr(DataGoKrMaritimeClient, "get_coastal_ferry_statuses", denied)
     result = dag.MOBILITY_JOBS["ferry"].execute_in_process(raise_on_error=False)
     assert not result.success

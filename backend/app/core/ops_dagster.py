@@ -209,14 +209,15 @@ class OpsDagster:
                      *filters.get("tags", [])],
         }
 
-    async def _send(self, name: str, document: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+    async def _send(self, name: str, document: str, variables: Mapping[str, Any], *, seconds: float = 10) -> dict[str, Any]:
         try:
             url = _graphql_url(self.url)
             if self.client is None:
                 self.client = httpx.AsyncClient(follow_redirects=False, trust_env=False)
             response = await bounded_request(
                 self.client, "POST", url, json={"query": document, "operationName": name, "variables": variables},
-                max_response_bytes=4 * 1024 * 1024, total_timeout_seconds=10,
+                max_response_bytes=4 * 1024 * 1024, total_timeout_seconds=seconds,
+                timeout=httpx.Timeout(seconds, connect=5),
             )
             response.raise_for_status()
             payload = response.json()
@@ -228,6 +229,14 @@ class OpsDagster:
 
     async def execute(self, name: str, variables: Mapping[str, Any]) -> dict[str, Any]:
         return await self._send(name, DOCUMENTS[name], variables)
+
+    async def common(self, document: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+        """공용 코드가 만든 문서를 보내고 응답 본문을 돌려준다. 사용자 입력은 변수에만 들어간다."""
+        match = re.match(r"\s*(?:query|mutation)\s+(\w+)", document)
+        if match is None:
+            raise ValueError("이름 없는 Dagster 문서입니다.")
+        # 코드 위치를 다시 읽는 데 20초가 넘기도 한다. 전체 시간은 공용 화면이 25초로 묶는다.
+        return {"data": await self._send(match.group(1), document, variables, seconds=30)}
 
     async def catalog(self) -> dict[str, Any]:
         data = await self.execute("KtOpsTransportCatalog", {"selector": self.selector})

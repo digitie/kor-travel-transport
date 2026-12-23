@@ -102,7 +102,7 @@ if running "${backend}"; then
   smoke_status=$?
   case "${smoke_status}" in
     0) log "export smoke passed" ;;
-    3) warn "export smoke: configuration mismatch (404 with a configured token, or a token shorter than 32 characters) — check TRANSPORT_SERVICE_EXPORT_TOKEN, SERVICE_EXPORT_ALLOWED_CLIENTS_CSV and router settings" ;;
+    3) warn "export smoke: configuration mismatch (404 with a configured token) — check SERVICE_EXPORT_ALLOWED_CLIENTS_CSV and router settings; a token shorter than 32 characters also reports this and keeps the API from starting" ;;
     4) warn "export smoke skipped: no service export token in the backend container (exports are intentionally closed)" ;;
     5) warn "export smoke: some T1 exports are not available (see the problem code per route: source not current or disabled) — not a deploy failure" ;;
     1) warn "export smoke: a Map T3 first page was not 2xx, or a route timed out/was unreachable; the next Map call may rebuild in-request or get 503" ;;

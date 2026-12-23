@@ -161,6 +161,11 @@ class _MaritimeClient:
         assert (page_size, max_pages) == (100, 20)
         yield FerryShipType(ship_type_id="S001", ship_type_name="카페리", raw={"shipKndId": "S001"})
 
+    async def get_all_port_calls(self):
+        from test_port_call_collection import port_calls
+
+        return port_calls()
+
 
 def test_maritime_reference_collection_stores_only_stable_reference_data(tmp_path: Path) -> None:
     settings = _settings(
@@ -192,6 +197,7 @@ def test_maritime_reference_collection_stores_only_stable_reference_data(tmp_pat
             "ship_type_count": 1,
             "port_location_count": 0,
             "port_location_deferred_count": 0,
+            "port_location_missing_count": 0,
             "port_guideline_object_stored": 0,
             "port_location_failed_calls": 0,
             "port_location_drift": 0,
@@ -240,7 +246,7 @@ def test_maritime_quota_cooldown_keeps_later_runs_partial_without_retrying(tmp_p
             yield DomesticFerryPort("SEA10100", "인천", {})
             yield DomesticFerryPort("SEA42010", "부산", {})
 
-        async def get_port_calls(self, **_kwargs):
+        async def get_all_port_calls(self):
             nonlocal calls
             calls += 1
             raise KricRateLimitError("quota")

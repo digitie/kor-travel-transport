@@ -76,7 +76,7 @@ function PortDepartures({ place }: { place: Place }) {
   </section>;
 }
 
-function ManualLocationEditor({ place, onSaved, onReload }: { place: Place; onSaved: (updated: Place) => void; onReload: () => void }) {
+export function ManualLocationEditor({ place, onSaved, onReload }: { place: Place; onSaved: (updated: Place) => void; onReload: () => void }) {
   const id = useId();
   const [latitude, setLatitude] = useState(String(place.latitude ?? ""));
   const [longitude, setLongitude] = useState(String(place.longitude ?? ""));

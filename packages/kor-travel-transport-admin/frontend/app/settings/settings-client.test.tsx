@@ -48,7 +48,7 @@ test("로그인 기록·키 상태를 보이고 조회 역할은 키를 바꿀 �
   await waitFor(() => expect(container.querySelector('[data-slot="auth-event-row"]')).not.toBeNull());
   expect(calls.some(call => call.url === "/api/auth/password")).toBe(false);
   // 사유 코드는 한국어 문구로 보인다.
-  expect(container.textContent).toContain("아이디 또는 비밀번호 불일치");
+  expect(container.textContent).toContain("아이디나 비밀번호가 틀림");
   expect(container.textContent).not.toContain("invalid_credentials");
   await waitFor(() => expect(container.textContent).toContain("관리자만 변경할 수 있습니다."));
   // 조회 역할에는 읽기 전용 상태 하나만 보인다(같은 목록을 두 번 그리지 않는다).
@@ -56,7 +56,7 @@ test("로그인 기록·키 상태를 보이고 조회 역할은 키를 바꿀 �
   expect(forms).toHaveLength(1);
   expect(forms[0].getAttribute("data-readonly")).toBe("true");
   expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
-  expect(container.textContent).toContain("DATA_GO_KR_SERVICE_KEY · 환경 변수");
+  expect(container.textContent).toContain("환경 변수 DATA_GO_KR_SERVICE_KEY");
 });
 
 test("관리자는 입력한 키만 PATCH로 보낸다", async () => {
@@ -70,7 +70,7 @@ test("관리자는 입력한 키만 PATCH로 보낸다", async () => {
   expect(forms).toHaveLength(1);
   const form = forms[0];
   expect(form.closest("[data-section]")?.getAttribute("data-section")).toBe("providers");
-  expect(form.textContent).toContain("DATA_GO_KR_SERVICE_KEY · 환경 변수");
+  expect(form.textContent).toContain("환경 변수 DATA_GO_KR_SERVICE_KEY");
   expect(form.getAttribute("data-readonly")).toBeNull();
   const submit = [...form.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("저장"))!;
   await act(async () => { fireEvent.click(submit); });
@@ -80,7 +80,7 @@ test("관리자는 입력한 키만 PATCH로 보낸다", async () => {
   expect(JSON.parse(String(patch.init?.body))).toEqual({ provider_keys: { kex_ex_api_key: "new-highway-key-5678" } });
   // 저장 응답으로 상태가 바로 바뀌고 입력은 비워진다.
   await waitFor(() => expect(container.textContent).toContain("5678"));
-  expect(container.textContent).toContain("KEX_EX_API_KEY · 관리 화면에서 저장한 값");
+  expect(container.querySelector('[data-slot="secret-field-clear"]')).not.toBeNull();
   expect([...container.querySelectorAll<HTMLInputElement>('input[type="password"]')].every(input => input.value === "")).toBe(true);
 });
 
@@ -145,10 +145,10 @@ test("이전 기록 더 보기는 커서로 이어 붙이고 이미 본 행을 �
   expect([...container.querySelectorAll("button")].some(button => button.textContent === "이전 기록 더 보기")).toBe(false);
 });
 
-test("저장이 꺼져 있으면(암호화 key 없음) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
+test("저장이 꺼져 있으면(암호화 키 없음) 관리자에게도 입력 없이 읽기 전용 상태와 안내만 보인다", async () => {
   stubApi(["viewer", "operator", "admin"], false);
   const container = await mount();
-  await waitFor(() => expect(container.textContent).toContain("암호화 key(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아"));
+  await waitFor(() => expect(container.textContent).toContain("암호화 키(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아"));
   const forms = [...container.querySelectorAll('[data-slot="secret-settings-form"]')];
   expect(forms).toHaveLength(1);
   expect(forms[0].getAttribute("data-readonly")).toBe("true");
@@ -165,7 +165,41 @@ test("저장값을 읽지 못한 키는 공용 상태(읽을 수 없음·사유)
   const container = await mount();
   await waitFor(() => expect(container.querySelector('[data-slot="secret-field"][data-state="error"]')).not.toBeNull());
   expect(container.textContent).toContain("읽을 수 없음");
-  expect(container.textContent).toContain("KEX_EX_API_KEY · 관리 화면에서 저장한 값");
+  // 조회 역할에는 지우기를 보이지 않는다.
+  expect(container.querySelector('[data-slot="secret-field-clear"]')).toBeNull();
+});
+
+test("저장이 꺼져 있어도 관리자는 저장한 값을 지울 수 있다", async () => {
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: [{ key: "admin", label: "관리자" }] });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    if (init?.method === "PATCH") bodies.push(JSON.parse(String(init.body)));
+    return Response.json({ writable: false, provider_keys: keys.map(item => item.key === "kex_ex_api_key" && !bodies.length
+      ? { ...item, source: "db", status: { configured: true, hint: "5678", error: "SECRET_KEY_MISSING" } } : item) });
+  }));
+  const container = await mount();
+  await waitFor(() => expect(container.querySelector('[data-slot="secret-field-clear"]')).not.toBeNull());
+  await act(async () => { fireEvent.click(container.querySelector('[data-slot="secret-field-clear"]')!); });
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(button => button.textContent === "지우기")!;
+  await act(async () => { fireEvent.click(confirm); });
+  await waitFor(() => expect(bodies).toEqual([{ provider_keys: { kex_ex_api_key: null } }]));
+  await waitFor(() => expect(container.querySelector('[data-slot="secret-field-clear"]')).toBeNull());
+});
+
+test("저장을 거절한 이유를 보인다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/admin/me")) return Response.json({ actor: "admin", roles: [{ key: "admin", label: "관리자" }] });
+    if (url.startsWith("/api/admin/auth-events")) return Response.json(events);
+    if (init?.method === "PATCH") return Response.json({ code: "INVALID_PROVIDER_KEY", detail: "x" }, { status: 422 });
+    return Response.json({ writable: true, provider_keys: keys });
+  }));
+  const container = await mount();
+  await waitFor(() => expect(container.querySelectorAll('input[type="password"]').length).toBeGreaterThan(0));
+  const input = container.querySelector<HTMLInputElement>('[data-slot="secret-settings-form"] input[type="password"]')!;
+  await act(async () => { fireEvent.change(input, { target: { value: "short" } }); });
+  await act(async () => { fireEvent.submit(input.form!); });
+  await waitFor(() => expect(container.textContent).toContain("키는 공백 없는 영문·숫자·기호 8~1024자로 입력하세요."));
 });
 
 test("세션 폐기 후 늦은 기록 응답이 설정과 이전 쪽을 복구하지 않는다", async () => {

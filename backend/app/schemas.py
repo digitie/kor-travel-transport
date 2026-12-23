@@ -4,7 +4,7 @@ from datetime import date, datetime
 from math import isfinite
 from typing import Annotated, Any, Literal
 
-from kortravelcommon.settings import AuthEventOutcome, AuthEventType, SecretStatusError
+from kortravelcommon.settings import AuthEventOutcome, AuthEventType
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -548,6 +548,14 @@ class TransportPlaceMapItem(BaseModel):
     location_source: str | None = None
     manual_location_revision: str | None = None
     location_point_count: int | None = None
+    daily_departures: int | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="항구의 하루 최대 출발 시간표 행 수(목적지마다 한 행). 좌표 없는 곳까지 항구만 조회할 때 제공",
+    )
+    location_needed: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="배가 있는데 좌표를 확인하지 못한 국내 항구. 좌표 없는 곳까지 항구만 조회할 때 제공",
+    )
     parking_capacity: int | None = None
     parking_fee_info: str | None = None
     opening_hours: RestAreaHours | None = Field(
@@ -2100,7 +2108,7 @@ class RailStationTimetableExport(BaseModel):
     """도시철도 역 하루 예정 시간표(service export). 공개 `/v1/transport/rail/timetables`와 같은 저장 시간표·같은 계산이다."""
 
     meta: ServiceExportMeta = Field(description=(
-        "source_collected_at = 시간표 저장 시각(없으면 null). source_status: 저장본이 24시간을 넘었으면 stale, 그 밖은 ok "
+        "source_collected_at = 시간표 저장 시각(없으면 null). source_status: 저장본이 8일을 넘었으면 stale, 그 밖은 ok "
         "(시간표가 없는 이유는 status가 말한다 — 원천 실패가 아니다). item_count = groups 안 departures 합"))
     identity_key: str = Field(description=(
         "요청한 철도역 키 identity_key(= /rail-stations export item의 natural_key 값)"))
@@ -2123,7 +2131,7 @@ class RailStationTimetableExport(BaseModel):
     day_fallback: Literal["saturday_uses_holiday"] | None = Field(default=None, description=(
         "saturday_uses_holiday = 달력상 토요일에 KRIC 토요일 자료가 없어 휴일표를 참고용으로 표시한다. 다음 열차는 계산하지 않는다"))
     next_departures_available: bool = Field(description=(
-        "다음 열차를 계산했는가(basis=calendar, 요일 대체 없음, 저장본 24시간 이내, 최근 수집 정상). false면 전체 시간표만 참고"))
+        "다음 열차를 계산했는가(basis=calendar, 요일 대체 없음, 저장본 8일 이내, 최근 수집이 no_data가 아님). false면 전체 시간표만 참고"))
     groups: list[ExportRailDestinationGroup]
 
 
@@ -2215,7 +2223,7 @@ class RailStationDetailExport(BaseModel):
     """도시철도 역의 노선 순서, 역 파일의 시설 표시, 편의시설 목록(service export)."""
 
     meta: ServiceExportMeta = Field(description=(
-        "source_collected_at = 노선 순서 저장 시각(없으면 null). source_status: 저장본이 14일을 넘었으면 stale, 그 밖은 ok. "
+        "source_collected_at = 노선 순서 저장 시각(없으면 null). source_status: 저장본이 100일을 넘었으면 stale, 그 밖은 ok. "
         "item_count = routes 안 stops 합"))
     identity_key: str
     station_name: str
@@ -2384,42 +2392,6 @@ class ParkingCurrentExportPage(BaseModel):
 
 #: 로그 줄·표에 그대로 보여도 안전한 출력 가능 문자(제어 문자 없음).
 AdminPrintableText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[^\x00-\x1f\x7f]*$")]
-
-
-class SecretStatus(BaseModel):
-    """비밀 값 상태(`kortravelcommon.settings.SecretStatus.to_dict()`와 같은 모양). 원문은 내지 않는다 — `hint`는 끝 4자이고
-    값이 12자 미만이거나 없으면 null이다."""
-
-    configured: bool
-    hint: str | None = None
-    error: SecretStatusError | None = Field(default=None, description=(
-        "저장한 값은 있는데 지금 읽을 수 없는 이유(공용 `SecretStatusError`, common AC-16). `SECRET_KEY_MISSING`: 암호화 key 없음, "
-        "`SECRET_DECRYPT_FAILED`: 지금 key 목록으로 복호화 못 함. 이때 그 키는 env로 넘어가지 않고 비어 있다. 정상이면 null."))
-
-
-class ProviderKeySetting(BaseModel):
-    key: str = Field(description="설정 키(허용 목록). PATCH 본문의 키와 같다.")
-    label: str
-    env_var: str = Field(description="DB 값이 없을 때 쓰는 env 이름")
-    source: Literal["db", "env", "none"] = Field(description="값의 출처. 저장값(db)이 env보다 우선한다(읽지 못하면 `error`).")
-    status: SecretStatus
-    updated_at: datetime | None = Field(default=None, description="DB 값을 마지막으로 바꾼 시각(UTC). env·none이면 null.")
-    updated_by: str | None = None
-
-
-class AdminSettingsResponse(BaseModel):
-    provider_keys: list[ProviderKeySetting]
-    writable: bool = Field(description=(
-        "DB에 키를 저장할 수 있는가. 암호화 key(`TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`, 공용 `kortravelcommon.secrets`)가 "
-        "없거나 틀리면 false이고 PATCH 저장은 503 `SECRET_KEY_MISSING`이다(지우기·상태 조회는 된다)."))
-
-
-class AdminSettingsUpdate(BaseModel):
-    """`provider_keys`의 빈 값은 '유지'다. `clear_provider_keys`는 DB 값을 지워 env로 되돌린다."""
-
-    model_config = ConfigDict(extra="forbid")
-    provider_keys: dict[str, str | None] = Field(default_factory=dict, max_length=16)
-    clear_provider_keys: list[str] = Field(default_factory=list, max_length=16)
 
 
 class AuthEventRecord(BaseModel):

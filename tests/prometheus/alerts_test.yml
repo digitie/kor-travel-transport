@@ -67,7 +67,7 @@ tests:
               job: kor-travel-transport-backend
             exp_annotations:
               summary: Transport has not reported provider key status
-              description: The backend is reachable but key readability is unknown. Check the provider_keys operation in transport_metrics_errors_total.
+              description: The backend is reachable but key readability is unknown. The running image may be older than this rule.
 
   - interval: 1m
     input_series:
@@ -104,7 +104,7 @@ tests:
               code: SECRET_DECRYPT_FAILED
             exp_annotations:
               summary: Transport cannot read a stored provider key
-              description: 'Stored provider keys are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Collection that needs the key fails until it is restored.'
+              description: 'Stored provider keys are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value; PROVIDER_KEYS_NOT_LOADED: the key table has not been read since startup). Collection that needs the key fails until it is restored.'
       - eval_time: 20m
         alertname: KorTravelTransportSecretUnreadable
         exp_alerts:
@@ -113,7 +113,7 @@ tests:
               code: SECRET_DECRYPT_FAILED
             exp_annotations:
               summary: Transport cannot read a stored provider key
-              description: 'Stored provider keys are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Collection that needs the key fails until it is restored.'
+              description: 'Stored provider keys are unreadable with code SECRET_DECRYPT_FAILED (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value; PROVIDER_KEYS_NOT_LOADED: the key table has not been read since startup). Collection that needs the key fails until it is restored.'
       - eval_time: 21m
         alertname: KorTravelTransportSecretUnreadable
         exp_alerts: []

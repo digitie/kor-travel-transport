@@ -14,23 +14,29 @@ import { useSeoulToday } from "@/lib/journey-hooks";
 import { loadWithTransientRetry, retryNotice, useRetryReady, type RetryNotice } from "@/lib/place-retry";
 import { dateTime, hasCoordinates, seoulDate, transportGet, type Place, type StoredFerry } from "@/lib/journey";
 import { FerryDepartures, MultiSearch, PlaceDetails } from "./journey-controls";
+import { ManualLocationEditor } from "./place-inspector";
 import { RailTimetables } from "./rail-timetables";
 
 const TransportMap = dynamic(() => import("./transport-map").then((module) => module.TransportMap), { ssr: false, loading: () => <p className="py-11 text-xs text-text-secondary">지도를 준비하는 중입니다…</p> });
-import { effectiveFerryServiceDate, referenceDescription } from "@/lib/reference-places";
+import { effectiveFerryServiceDate, portsNeedingLocation, referenceDescription } from "@/lib/reference-places";
 
 export function TransportReferenceList({ kind, children }: { kind: "rail_station" | "ferry_port"; children?: ReactNode }) {
-  const { mapItems, activePlace, view, setView, focusRevision, inspect, selectedIds, keyOf, setSelectedIds, displayName, setActivePlace, effectiveDate, selected, rail, today, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, message, error, filtered, items, query, setQuery, toggle, routeQuery, setRouteQuery, stored } = useTransportReferenceList({ kind, children });
+  const { mapItems, activePlace, view, setView, focusRevision, inspect, selectedIds, keyOf, setSelectedIds, displayName, setActivePlace, effectiveDate, selected, rail, today, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, message, error, filtered, items, query, setQuery, toggle, routeQuery, setRouteQuery, stored, needed, neededOnly, setNeededOnly, saveLocation } = useTransportReferenceList({ kind, children });
   return <section className="journey-workbench map-route">
     <div id="ferry-map" className="map-route-primary" tabIndex={-1}><TransportMap places={mapItems} selectedPlace={activePlace} view={view} onViewChange={setView} focusRevision={focusRevision}
       onSelectPlace={(place) => { inspect(place); if (!selectedIds.includes(keyOf(place)) && selectedIds.length < 5) setSelectedIds((current) => [...current, keyOf(place)]); }}
       detailTitle={activePlace ? displayName(activePlace) : undefined}
-      onCloseDetails={() => setActivePlace(null)} details={activePlace ? <PlaceDetails place={activePlace} showHeading={false} onShowMap={() => setView("map")} /> : undefined}
+      onCloseDetails={() => setActivePlace(null)} details={activePlace ? <>
+        <PlaceDetails place={activePlace} showHeading={false} onShowMap={() => setView("map")} />
+        {!rail && activePlace.provider_id && (activePlace.location_needed || activePlace.location_source === "admin_manual")
+          ? <ManualLocationEditor key={activePlace.id} place={activePlace} onSaved={saveLocation} onReload={() => { setActivePlace(null); setReload((value) => value + 1); }} /> : null}
+      </> : undefined}
       filterSummary={`${effectiveDate} · ${selected.length}/5곳 선택`}
       toolbar={<ReferenceFilters rail={rail} today={today} effectiveDate={effectiveDate} setServiceDate={setServiceDate} line={line} setLine={setLine} lines={lines} loading={loading} reloadReady={reloadReady} setReload={setReload} setView={setView} />}
       feedback={<>{message ? <p className="text-xs text-text-secondary" role="status">{message}</p> : null}{error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}</>}
       listPlaces={false} listCount={Math.min(filtered.length, 60)} listContent={<>
       <p className="text-xs text-text-secondary">저장된 {rail ? "역" : "항구"} {items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {items.filter(hasCoordinates).length}곳</p>
+        {needed.length || neededOnly ? <Button type="button" variant="outline" size="sm" className="w-fit" aria-pressed={neededOnly} onClick={() => setNeededOnly((value) => !value)}>위치 확인 필요 {needed.length}곳{neededOnly ? " · 전체 보기" : ""}</Button> : null}
         <MultiSearch label={rail ? "역 또는 노선 검색" : "항구 검색"} query={query} onQuery={setQuery}
           options={filtered.map((item) => ({ id: keyOf(item), name: displayName(item), description: referenceDescription(item, rail) }))}
           selected={selected.map((item) => ({ id: keyOf(item), name: displayName(item) }))} onSelect={toggle} onInspect={(id) => { const place = items.find((item) => keyOf(item) === id); if (place) inspect(place); }} scrollable={false} />
@@ -59,6 +65,7 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
   const [loading, setLoading] = useState(false);
   const [routeQuery, setRouteQuery] = useState("");
   const [line, setLine] = useState("");
+  const [neededOnly, setNeededOnly] = useState(false);
   const rail = kind === "rail_station";
   const restoredPort = useRef(false);
   const today = useSeoulToday();
@@ -115,15 +122,21 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
   }, [rail, selectedKey, effectiveDate, reload]);
 
   const lines = useMemo(() => [...new Set(items.flatMap((item) => item.line_names))].sort(), [items]);
-  const filtered = useMemo(() => items.filter((item) => (!line || item.line_names.includes(line)) && query.trim().split(/\s+/).every((term) => [item.name, item.provider_id, item.subtitle, item.address, ...item.line_names].join(" ").includes(term))), [items, query, line]);
+  const needed = useMemo(() => portsNeedingLocation(items), [items]);
+  const filtered = useMemo(() => (neededOnly ? needed : items).filter((item) => (!line || item.line_names.includes(line)) && query.trim().split(/\s+/).every((term) => [item.name, item.provider_id, item.subtitle, item.address, ...item.line_names].join(" ").includes(term))), [items, needed, neededOnly, query, line]);
   function toggle(id: string) {
     setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : current.length < 5 ? [...current, id] : current);
     if (activePlace && keyOf(activePlace) === id) setActivePlace(null);
   }
   function inspect(place: Place) { setActivePlace(place); setFocusRevision((value) => value + 1); }
+  function saveLocation(updated: Place) {
+    const saved = { ...updated, location_needed: false };
+    setItems((current) => current.map((item) => item.id === saved.id ? saved : item));
+    setActivePlace(saved);
+  }
   const mapItems = (selected.length ? selected : filtered).filter(hasCoordinates);
 
-  return { mapItems, activePlace, view, setView, focusRevision, inspect, selectedIds, keyOf, setSelectedIds, displayName, setActivePlace, effectiveDate, selected, rail, today, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, message, error, filtered, items, query, setQuery, toggle, routeQuery, setRouteQuery, stored };
+  return { mapItems, activePlace, view, setView, focusRevision, inspect, selectedIds, keyOf, setSelectedIds, displayName, setActivePlace, effectiveDate, selected, rail, today, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, message, error, filtered, items, query, setQuery, toggle, routeQuery, setRouteQuery, stored, needed, neededOnly, setNeededOnly, saveLocation };
 }
 
 

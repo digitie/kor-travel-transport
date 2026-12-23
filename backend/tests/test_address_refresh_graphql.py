@@ -5,8 +5,7 @@ import re
 from pathlib import Path
 
 from graphql import parse, validate
-
-from shared_dagster import shared_webserver_schema
+from kortravelcommon.dagster_webserver import create_schema
 
 
 def test_address_refresh_documents_match_installed_dagster_schema():
@@ -16,7 +15,7 @@ def test_address_refresh_documents_match_installed_dagster_schema():
     source = path.read_text()
     documents = re.findall(r"export const ADDRESS_REFRESH_\w+ = ('[^\n]+');", source)
     assert len(documents) == 3
-    schema = shared_webserver_schema()
+    schema = create_schema().graphql_schema
     for raw in documents:
         errors = validate(schema, parse(ast.literal_eval(raw)))
         assert not errors, [error.message for error in errors]

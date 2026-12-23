@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, test } from "@playwright/test";
+import { adminSessionValue } from "./admin-session";
 
 for (const width of [320, 375, 768, 1440]) test(`공통 RHF 로그인·실패 재시도·폰트 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
@@ -30,7 +31,7 @@ for (const width of [320, 375, 768, 1440]) test(`공통 RHF 로그인·실패 �
 
 for (const width of [375, 1440]) test(`지도 다중 필터 입력·칩·Escape·10개 상한 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-common-ui", url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
   const sources = Array.from({ length: 11 }, (_, index) => `fixture-source-${String(index).padStart(2, "0")}`);
   await page.route("**://*.vworld.kr/**", (route) => route.abort());
   await page.route("**/api/transport/**", (route) => route.fulfill({ json: { items: [], total: 0, truncated: false, available_sources: sources } }));
@@ -53,7 +54,7 @@ for (const width of [375, 1440]) test(`지도 다중 필터 입력·칩·Escape�
 
 // 공통 패키지 수정 뒤에도 남겨 둘 실제 CSS/Radix 회귀 게이트다.
 test("공통 지도 탭은 활성 작업면 하나만 노출한다", async ({ page }) => {
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-common-ui", url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
   await page.route("**/api/transport/**", (route) => route.fulfill({ json: { items: [], total: 0, truncated: false } }));
   await page.route("**://*.vworld.kr/**", (route) => route.abort());
   await page.goto("/fuel");
@@ -65,7 +66,7 @@ test("공통 지도 탭은 활성 작업면 하나만 노출한다", async ({ pa
 
 test("공통 수평 탭은 탭 목록 아래 본문을 배치한다", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-common-ui", url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: test.info().project.use.baseURL!, httpOnly: true, sameSite: "Strict" }]);
   await page.route("**/api/transport/**", (route) => route.fulfill({ json: {
     airports: [], current: { items: [] }, collector: { latest_snapshot_observed_at: null, latest_snapshot_collected_at: null }, holidays: null,
   } }));

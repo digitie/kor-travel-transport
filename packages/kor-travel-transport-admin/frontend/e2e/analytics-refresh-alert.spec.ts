@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { withAdminIdentity } from "./admin-identity-route";
+import { adminSessionValue } from "./admin-session";
 
 // ANALYTICS-REFRESH-ALERT-20261124: 공항 통계 사전집계 갱신이 밀리면 운영 요약(홈)에 경보와 운영 상태 행으로 보인다.
 // provider 응답은 route로 고정한다(실제 backend 판정은 backend 시험이 맡는다).
@@ -11,7 +12,7 @@ const analytics = (status: string, alerting: boolean, pendingSeconds: number | n
 
 async function openHome(page: Page, viewport: { width: number; height: number }, cache: unknown) {
   await page.setViewportSize(viewport);
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "analytics-refresh-e2e",
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(),
     url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
   await page.route("**://*.vworld.kr/**", (route) => route.abort());
   await page.route("**/api/**", withAdminIdentity(async (route) => {

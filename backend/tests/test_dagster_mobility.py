@@ -51,8 +51,10 @@ def test_mobility_inventory_and_calendar():
             day = 5 + MONTHLY.index(dataset)
             # 이어받는 자료는 며칠 동안 매일 부른다.
             days = {"parking-live": 4, "ferry": 7}.get(dataset, 1)
+            # 주차 운영 정보와 여객선은 저녁에 받는다(2026-12-23, 12-24 소유자 승인).
+            at = {"parking-live": (19, 20), "ferry": (22, 20)}.get(dataset, (2, 10))
             assert [next(ticks) for _ in range(days * 2)] == [
-                datetime(2028, month, day + n, 2, 10, tzinfo=KST) for month in (2, 3) for n in range(days)]
+                datetime(2028, month, day + n, *at, tzinfo=KST) for month in (2, 3) for n in range(days)]
 
 
 @pytest.mark.parametrize("dataset", get_args(Dataset))
@@ -61,7 +63,7 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
                                komsa_daily_call_limit=70, komsa_specs_vessels_per_day=3)
     monkeypatch.setattr(dag, "_base_settings", lambda: settings)
     refresh = Mock(return_value=settings)
-    monkeypatch.setattr(dag.runtime_settings, "refresh_sync", refresh)
+    monkeypatch.setattr(dag.provider_keys, "refresh_worker_keys", refresh)
     collect = AsyncMock(return_value=19)
     monkeypatch.setattr(dag.mobility_collection, "collect", collect)
     result = dag.MOBILITY_JOBS[dataset].execute_in_process()

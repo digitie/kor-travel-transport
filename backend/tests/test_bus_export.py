@@ -10,10 +10,18 @@ from sqlalchemy import event, select, update
 
 from app.core.time_utils import now_utc
 from app.models import BusTerminalReference, ReferenceExportState
+from app.services import export_current
 from app.services.bus_collection import BusReferenceCollectionService, TAGO_BUS_SOURCE
 from test_service_exports import HEADERS, _run, export_client  # noqa: F401
 
 PATH = "/v1/service/exports/bus-terminals"
+
+
+@pytest.fixture(autouse=True)
+def _one_epoch(monkeypatch):
+    """15분 경계를 넘으면 같은 내용도 새 snapshot이 된다. 시험 도중에 경계를 만나지 않게 한다."""
+    epoch = export_current._cache_epoch(now_utc())
+    monkeypatch.setattr(export_current, "_cache_epoch", lambda _now: epoch)
 
 
 class Pages:

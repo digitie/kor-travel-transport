@@ -686,7 +686,10 @@ async function withMapClock(run: (host: HTMLDivElement, root: ReturnType<typeof 
   try {
     await run(host, root, unmount);
   } finally {
-    await unmount(); host.remove(); random.mockRestore(); vi.useRealTimers();
+    await unmount(); host.remove(); random.mockRestore();
+    // jsdom의 화면 갱신 예약도 가짜 시계에 걸린다. 남겨 두면 다음 시험에서 requestAnimationFrame이 돌지 않는다.
+    await vi.advanceTimersByTimeAsync(20);
+    vi.useRealTimers();
   }
 }
 const alerts = (host: HTMLElement) => [...host.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? "").join("|");
@@ -1009,7 +1012,8 @@ test("서버 묶음 확대는 직전 120곳을 읽지 않고 새 범위 조회�
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(host.textContent).not.toContain("확대했습니다.");
     await act(async () => finish(Response.json({ total: 0, items: [] })));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 90)); });
+    // 화면은 두 프레임 뒤에 읽는다. 시간으로 기다리면 느린 PC에서 순서가 바뀌므로 프레임을 센다.
+    await act(async () => { for (let frame = 0; frame < 4; frame++) await new Promise(requestAnimationFrame); });
     expect(host.textContent).toContain("확대했습니다. 보이는 지점과 묶음이 없습니다.");
   } finally {
     await act(async () => root.unmount());

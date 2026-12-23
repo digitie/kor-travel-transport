@@ -1,10 +1,12 @@
+import { createAdminPageGate } from "@kor-travel/ui/admin-auth";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { SESSION_COOKIE } from "@/lib/session";
+import { adminAuth } from "@/lib/admin-auth";
+import { sanitizeLocalPath } from "@/lib/navigation";
 
-const PUBLIC_PATHS = new Set(["/login"]);
+const gate = createAdminPageGate({ ...adminAuth, sanitizeNext: sanitizeLocalPath });
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (process.env.TRANSPORT_UI_MODE === "ev") {
     const api = /^\/api\/public\/ev\/(?:health|stations(?:\/[A-Za-z0-9_-]{1,64})?)$/.test(pathname);
@@ -38,13 +40,9 @@ export function proxy(request: NextRequest) {
     }
     return NextResponse.next();
   }
-  if (pathname.startsWith("/api/") || pathname.startsWith("/_next/") || PUBLIC_PATHS.has(pathname)) {
-    return NextResponse.next();
-  }
-  if (request.cookies.has(SESSION_COOKIE)) return NextResponse.next();
-  const loginUrl = new URL("/login", request.url);
-  loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
-  return NextResponse.redirect(loginUrl);
+  // API는 저마다 세션을 확인한다. 화면은 여기서 서명과 폐기까지 확인하고, `/login`도 `gate`에 맡긴다.
+  if (pathname.startsWith("/api/") || pathname.startsWith("/_next/")) return NextResponse.next();
+  return (await gate(request)) ?? NextResponse.next();
 }
 
 export const config = { matcher: ["/((?!favicon.ico).*)"] };

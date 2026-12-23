@@ -389,7 +389,7 @@ def test_komsa_drift_is_counted_without_failing_the_maritime_refresh(tmp_path: P
         async def iter_ports(self, **kwargs):
             yield DomesticFerryPort(port_id="SEA10100", port_name="인천", raw={})
 
-        async def get_port_calls(self, **_kwargs):
+        async def get_all_port_calls(self):
             raise KrexSchemaDriftError(f"port call 응답: lat(lat) 없음 serviceKey={SECRET}")
 
     settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'komsa.sqlite3'}", seed_sample_data=False,

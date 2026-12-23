@@ -143,7 +143,7 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 ### 관리자 설정·로그인 기록 (`0069_admin_settings`, 2026-12-17)
 
 - `runtime_settings`: provider 키 저장(`key` PK, `ciphertext`, `hint`, `updated_at`, `updated_by`). provider 키 허용 목록
-  (`app/services/runtime_settings.py`의 `PROVIDER_KEYS`)만 쓴다. 값이 있으면 같은 이름의 env보다 우선하고, 행을 지우면 env로
+  (`app/services/provider_keys.py`의 `KEYS`)만 쓴다. 값이 있으면 같은 이름의 env보다 우선하고, 행을 지우면 env로
   돌아간다. `0071_provider_key_ciphertext`(2026-12-18)가 `value`를 `ciphertext`로 바꿨다 — 공용 `kortravelcommon.secrets.SecretCipher`
   (Fernet, key env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`)의 암호문만 두고 CHECK `ciphertext LIKE 'gAAAAA%'`로 평문을 막는다.
   `hint`는 저장 때 공용 `SecretStatus.from_value`로 만든 끝 4자(짧으면 null)로, 상태 조회가 복호화하지 않게 한다(common AC-16).
@@ -364,10 +364,10 @@ SQLite dialect를 허용한다.
 
 - 공공데이터포털 국내선박운항정보의 항구, 여객선 터미널, 선박종류 기준정보
 - 원천 ID와 source의 조합으로 중복을 막고 최초/최종 확인 시각을 기록
-- 항구 지도 위치는 KOMSA 기항지 코드/행정구역을 정확 대조한 결과 또는 VWorld에서
+- 항구 지도 위치는 사람이 확인한 짝 표로 이은 KOMSA 기항지, 도로명주소의 터미널·대합실 건물 또는 VWorld에서
   이름이 정확히 일치하는 단일 페리/해운 시설만 연결한다. 후자는 승선 장소를 보장하지
   않으므로 출처를 구분한다. 항만가이드라인 항로 안내 점은 지도에서 제외한다. 원문은
-  `raw_item_json._komsa_port_call`·`_vworld_place`, 호출 예약/결과/확인 시각은
+  `raw_item_json._komsa_port_call`·`_juso_building`·`_vworld_place`, 호출 예약/결과/확인 시각은
   `raw_api_responses`에 둔다.
   기존 테이블 스키마는 유지하며 상세는 [좌표 운영 규칙](../runbooks/port-coordinates.md)을 따른다.
 
@@ -413,8 +413,8 @@ provider 원본(주유소는 Opinet `katec_x/y`·경위도 `services/transport_c
 **proposed, 미구현**)의 재지오코딩 대상이고(price·notice asset은 reverse를 넘기지 않는다 — 어느 asset이 넘기는지의
 정본은 Map `dagster/assets.py`), 본 서비스 책임이 아니다 — 그 설계는 그 ADR이 정본이고 여기에 복제하지 않는다.
 
-단, 하드코딩 시도 표 `_province()`(`services/place_locations.py:25-35`)와 KOMSA 대상 표
-`PORT_CALL_TARGETS`(`services/rail_maritime_collection.py:51-71`)는 행정구역 개편(시도 명칭·통합) 때 사람이 갱신한다.
+단, 하드코딩 시도 표 `_province()`(`services/place_locations.py`)는 행정구역 개편(시도 명칭·통합) 때 사람이 갱신한다. KOMSA 기항지는
+2026-12-23부터 시도 이름이 아니라 코드로 이으므로(`services/ferry_port_codes.csv`) 개편의 영향을 받지 않는다.
 geo 릴리스는 이를 알려 주지 않는다.
 
 ### 주차 분석 누적 집계 (`0062_parking_analytics_rollup`, 2026-12-11)
@@ -552,11 +552,11 @@ source 식별자를 섞지 않으며 실패·인증키·원문 오류는 저장�
 
 ## 0037 지역 유가·철도 일일 수집
 
-fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 영구 요약이며 공개 포인터와 같은 트랜잭션으로 발행한다. fuel_statistics_daily의 이전 7일 보관 제한은 제거하고 조회 창은 2026-11-13부터 마지막 공개일 포함 30일이다. 일별 metrics_json에는 정상 수집 세대의 최저가 10곳과 이름·주소·좌표를 함께 저장한다. 과거 순위·극값 누락은 재계산하지 않고 미제공으로 구분한다. kric_timetable_attempts는 역/운행 기준별 24시간 요청 원장이며 pending/stored/no_data/error 결과와 호출 시각을 보존한다. 예외로 저장본이 한 번도 없는 역/운행 기준이 KRIC 두 조회 모두 03이면 7일 뒤에 다시 묻고, 그 재확인은 만료된 저장본 갱신보다 뒤에 둔다. 예산 때문에 대체 조회 전에 멈춘 기준은 확정이 아니므로 pending으로 남긴다(2026-12-11). 강제로 다시 물으려면 해당 행의 attempted_at을 7일 전으로 되돌리거나 행을 지운다. 03 응답은 정상 저장 시간표를 덮어쓰지 않는다. [상세 계약](../design/2026-11-01-rail-daily-fuel-summary.md).
+fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 영구 요약이며 공개 포인터와 같은 트랜잭션으로 발행한다. fuel_statistics_daily의 이전 7일 보관 제한은 제거하고 조회 창은 2026-11-13부터 마지막 공개일 포함 30일이다. 일별 metrics_json에는 정상 수집 세대의 최저가 10곳과 이름·주소·좌표를 함께 저장한다. 과거 순위·극값 누락은 재계산하지 않고 미제공으로 구분한다. kric_timetable_attempts는 역/운행 기준별 요청 원장이며 pending/stored/no_data/error 결과와 호출 시각을 보존한다. 예외로 저장본이 한 번도 없는 역/운행 기준이 KRIC 두 조회 모두 03이면 그 노선의 다음 주간 차례에 다시 묻고, 그 재확인은 만료된 저장본 갱신보다 뒤에 둔다. 예산 때문에 대체 조회 전에 멈춘 기준은 확정이 아니므로 pending으로 남긴다(2026-12-11). 강제로 다시 물으려면 해당 행의 attempted_at을 7일 전으로 되돌리거나 행을 지운다. 03 응답은 정상 저장 시간표를 덮어쓰지 않는다. [상세 계약](../design/2026-11-01-rail-daily-fuel-summary.md).
 
 ## 0038 철도 시간표 원천 구분
 
-`kric_timetable_attempts.provider`는 kric/humetro CHECK와 kric 기본값을 갖는다. 기존 역/요일 PK와 24시간 요청 원장을 유지하며 원천 전환 때만 이전 원천의 자료 없음과 새 요청을 구분한다. 정상 저장본의 24시간 재사용은 원천 전환으로 무효화하지 않는다. 새 원천 이력이 있으면 downgrade로 열을 제거할 수 없다. 부산 공식 분 단위 시간표는 기존 JSONB snapshot에 원천·원문 시각·행선지를 함께 보존하며 초·도착시각·열차번호를 만들어 넣지 않는다.
+`kric_timetable_attempts.provider`는 kric/humetro CHECK와 kric 기본값을 갖는다. 기존 역/요일 PK와 요청 원장을 유지하며 원천 전환 때만 이전 원천의 자료 없음과 새 요청을 구분한다. 정상 저장본의 7일 재사용은 원천 전환으로 무효화하지 않는다. 새 원천 이력이 있으면 downgrade로 열을 제거할 수 없다. 부산 공식 분 단위 시간표는 기존 JSONB snapshot에 원천·원문 시각·행선지를 함께 보존하며 초·도착시각·열차번호를 만들어 넣지 않는다.
 
 ## 0073 도시철도 노선별 역 순서
 
@@ -578,9 +578,15 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 `rail_amenity_stations`는 (파일, 운영기관, 노선, 역명)마다 한 행이고 이름은 맞추기용으로 정리한 값이다. 시설 목록은 `items_json`(JSONB)이고, 역을 정하지 못하면
 `identity_key`가 비어 있다. 역 목록과는 `identity_key` 값으로만 잇고 FK는 없다. downgrade는 두 표를 지운다.
 
+## 0076 수집 일정과 부하
+
+수집 일정 화면의 표 세 개다. 열은 공용(`kortravelcommon.schedule_settings`, `collection_load`)이 정한다. `dagster_schedule_settings`는 관리 화면에서 바꾼 주기를
+일정마다 한 행으로 두고 `revision`과 `applied_revision`으로 반영됐는지 안다. `collection_run_load`는 실행마다 한 행의 자원 사용량이고 90일 뒤 지운다.
+`collection_run_load_watch`는 실시간 화면을 보는 동안만 자주 적게 하는 한 행이다. downgrade는 세 표를 지우고, 수집은 코드의 기본 주기로 돈다.
+
 ## 0039 시간표 파서 버전
 
-요청 원장의 nullable `provider_revision`은 SDK의 실제 파서 버전을 보존한다. 기존 행은 NULL로 남긴다. 정상본은 24시간 재사용하고 같은 파서의 실패는 재조회하지 않는다. 파서가 수정됐을 때 이전 파서의 error만 한 번 다시 읽으며 인증·할당량 전역 보호는 유지한다. 원 실패 CollectionRun·RawApiResponse를 삭제하거나 정상으로 바꾸지 않는다. 새 원문 기록에도 파서 버전을 남긴다.
+요청 원장의 nullable `provider_revision`은 SDK의 실제 파서 버전을 보존한다. 기존 행은 NULL로 남긴다. 정상본은 7일 재사용하고 같은 파서의 실패는 12시간 뒤에 다시 조회한다. 파서가 수정됐을 때 이전 파서의 error만 한 번 다시 읽으며 인증·할당량 전역 보호는 유지한다. 원 실패 CollectionRun·RawApiResponse를 삭제하거나 정상으로 바꾸지 않는다. 새 원문 기록에도 파서 버전을 남긴다.
 
 ## 참조 export 입력 revision (0043)
 

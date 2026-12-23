@@ -25,9 +25,9 @@ jobs:
   common-policy:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@607b8ae89c87dbd63f1eded423d47df119c1f0b1
+    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@a2cb7f65fe8bec251cd8af3b0dd67daa044c970c
     with:
-      common-ref: 607b8ae89c87dbd63f1eded423d47df119c1f0b1
+      common-ref: a2cb7f65fe8bec251cd8af3b0dd67daa044c970c
       frontends: >-
         [{"package":"frontend/package.json","lock":"frontend/package-lock.json","workspace":"","profile":"web"},{"package":"packages/kor-travel-transport-admin/frontend/package.json","lock":"packages/kor-travel-transport-admin/frontend/package-lock.json","workspace":"","profile":"web"}]
       toolchain-manifests: '[]'
@@ -43,17 +43,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: packages/kor-travel-fuel-mcp-ui/package-lock.json
       - uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
           # Fuel MCP UI의 도구 검사는 프런트엔드 정책과 같은 Common 커밋을 쓴다.
-          ref: 607b8ae89c87dbd63f1eded423d47df119c1f0b1
+          ref: a2cb7f65fe8bec251cd8af3b0dd67daa044c970c
           path: .common-ui-policy
           persist-credentials: false
-      - run: npm install --global npm@12.0.1
+      - run: npm install --global npm@12.2.3
       - run: npm ci --ignore-scripts --engine-strict --prefix ../../.common-ui-policy
       # 중앙 Node 검사는 Python RUN을 해석하지 않는다. 유일한 실제 Node stage 전부를 전달한다.
       - name: Verify MCP UI toolchain and actual Node builder
@@ -161,7 +161,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: digitie/kor-travel-common
-          ref: 607b8ae89c87dbd63f1eded423d47df119c1f0b1
+          ref: a2cb7f65fe8bec251cd8af3b0dd67daa044c970c
           fetch-depth: 0
           path: .common-python-policy
           persist-credentials: false
@@ -173,7 +173,7 @@ jobs:
           --json common-python-application-report.json
       - uses: astral-sh/setup-uv@v6
         with:
-          version: "0.11.21"
+          version: "0.14.0"
       - run: uv sync --extra dev --locked
       - run: uv run alembic -c alembic.ini upgrade head
       # 스키마·계약 검사는 shard 1에서 한 번만 한다.
@@ -275,12 +275,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: node --test ../scripts/verify-web-runtime.test.cjs
       - run: |
-          npm install --global npm@12.0.1
+          npm install --global npm@12.2.3
           npm ci --engine-strict
       - run: npm run check:dependencies
       - run: npm run doctor
@@ -299,11 +299,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: packages/kor-travel-transport-admin/frontend/package-lock.json
       - run: |
-          npm install --global npm@12.0.1
+          npm install --global npm@12.2.3
           npm ci --engine-strict
       - run: npm run check:dependencies
       - run: npm run doctor
@@ -327,11 +327,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: |
-          npm install --global npm@12.0.1
+          npm install --global npm@12.2.3
           npm ci --engine-strict
       - run: npm run check:dependencies
       - run: npm run doctor

@@ -245,7 +245,7 @@ def test_incomplete_catalog_is_not_published(tmp_path, pages, code):
 
 def test_public_and_service_api_auth_boundaries(tmp_path):
     settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path}/parking.db", seed_sample_data=False,
-        enable_scheduler=False, transport_service_export_token="x" * 40)
+        enable_scheduler=False, transport_service_export_token="x4Pw" * 10)
     engine, factory = create_engine_and_session_factory(settings.database_url)
     asyncio.run(init_database(engine))
     async def get_db():
@@ -260,7 +260,7 @@ def test_public_and_service_api_auth_boundaries(tmp_path):
         assert client.get("/v1/transport/parking-lots?cursor=invalid").status_code == 422
         path = "/v1/service/exports/parking-lots"
         assert client.get(path).status_code == 404
-        assert client.get(path, headers={"x-kor-travel-transport-service-token": "x" * 40}).status_code == 503
+        assert client.get(path, headers={"x-kor-travel-transport-service-token": "x4Pw" * 10}).status_code == 503
     asyncio.run(engine.dispose())
 
 

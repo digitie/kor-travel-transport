@@ -80,7 +80,7 @@ async def test_no_partial_direction_publish_or_budget_overrun(test_settings,budg
     fake=FakeHumetro(fail_second);collector,codes=service(settings,fake)
     async with factory() as session:
         station=(await collector._sync_codes(session,codes))[0]
-        old=datetime.now(UTC)-timedelta(days=2)
+        old=datetime.now(UTC)-timedelta(days=8)
         session.add(KricTimetableSnapshot(station_id=station.id,day_code="9",collected_at=old,items_json=[{"train_number":"last-good","departure_time":"090000"}]))
         await session.commit()
         result=await collector.collect(session)

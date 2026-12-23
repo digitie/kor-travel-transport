@@ -344,33 +344,27 @@ legacy 병렬 요청 경로:
 공용 Python 계약은 `kortravelcommon.settings`(common 1.7.0, 미배포)이며 그 전까지 같은 모양을 이 저장소에 둔다.
 
 - API(모두 `/v1/admin/*` — 관리자 토큰 미들웨어가 먼저 닫는다. 토큰 미설정·32바이트 미만·불일치면 404):
-  - `GET /v1/admin/settings` → `{provider_keys: [{key, label, env_var, source: db|env|none, status: {configured, hint},
-    updated_at, updated_by}]}`. 원문은 내지 않는다(`hint`는 끝 4자, 12자 미만이거나 값이 없으면 null — common `secret_hint`).
-  - `PATCH /v1/admin/settings` ← `{provider_keys: {key: value}, clear_provider_keys: [key]}`. 허용 목록 밖 키·형식 오류는
-    아무것도 쓰지 않고 422. 빈 값은 유지, clear는 DB 값을 지워 env로 되돌린다. `runtime_setting_audits`에 `[REDACTED]`로 감사한다.
-    행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
+  - `GET /v1/admin/settings`, `PATCH /v1/admin/settings` ← `{provider_keys: {이름: 새 값 또는 null}}`. 모양과 오류 코드는 공용
+    `kortravelcommon.provider_keys.api`가 정한다. 빠진 이름과 빈 값은 그대로 두고 `null`은 저장한 값을 지운다. 하나라도 틀리면 아무것도
+    바꾸지 않는다. `runtime_setting_audits`에는 이름만 남긴다. 행위자는 토큰이 맞은 요청의 `x-transport-admin-actor`다.
   - `GET /v1/admin/auth-events?limit=&before_id=` → `{items: [{id, at, type, outcome, username?, reason?, client?}],
     next_before_id}`(최신순). `POST /v1/admin/auth-events`는 관리 BFF의 login/logout route만 부른다(시각은 API가 정한다).
-- DB 키 저장은 공용 `kortravelcommon.secrets.SecretCipher`로 암호화한다(common AC-16). key는 env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`
-  (`credential_key_env_name("TRANSPORT_")`, 쉼표로 구분한 Fernet key 목록 — 첫 key로 암호화, 모두로 복호화)이고 `Settings`가
-  `.env`로도 받으므로 `SecretCipher.from_value`로 읽는다. API·Dagster code-server 둘 다 같은 값이 필요하다.
-  - key 없음: PATCH 값 저장은 503 `SECRET_KEY_MISSING`(`secret_key_missing_problem()`, 아무것도 쓰지 않고 감사도 없다), 응답은
-    `writable=false`, 화면은 읽기 전용 안내. 지우기와 상태 조회는 된다.
-  - 틀린 key 목록: `Settings` 검증이 기동을 막는다("key 없음"으로 넘기지 않는다).
-  - 저장값을 읽지 못함(key 없음·다른 key): 그 키는 env로 넘어가지 않고 비운다(수집기·API provider 호출도 env로 대체하지 않는다).
-    상태 응답은 공용 `SecretStatus.unreadable` — `status.error`가 `SECRET_KEY_MISSING`·`SECRET_DECRYPT_FAILED`다(500 아님, 값·암호문
-    없음). 공용 설정 구역이 "읽을 수 없음"과 사유를 보이고 그 칸은 저장에서 뺀다. key 목록을 맞추거나 값을 지우면(`clear_provider_keys`) 풀린다.
-  - key 교체: ① 새 key를 맨 뒤에 더해 API·Dagster에 배포 → ② 새 key를 맨 앞으로 → ③ API 컨테이너에서
-    `python -m app.services.runtime_settings rotate` → ④ 옛 key 제거.
+- 저장, 암호화, 다시 읽기는 공용 `kortravelcommon.provider_keys`가 한다(`app/services/provider_keys.py`는 키 목록, 감사 기록, 연결만 갖는다).
+  암호화 키 목록 `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`는 API와 Dagster code-server가 같은 값을 받는다. 형식이 틀리면 기동하지 않는다.
+  - 암호화 키가 없으면 저장은 503 `SECRET_KEY_MISSING`이고 지우기와 조회는 된다.
+  - 저장한 값을 풀 수 없거나 한 번도 읽지 못했으면 환경 변수나 표본 자료로 대신하지 않고 그 키를 비운다.
+  - 암호화 키 교체: 새 키를 맨 뒤에 더해 배포 → 맨 앞으로 옮겨 배포 → API 컨테이너에서 `python -m app.services.provider_keys rotate` →
+    `rotate --check`가 `pending=0`이면 옛 키 제거. `status`는 이름마다 상태를 보인다(값은 출력하지 않는다).
 - 실효 provider 키 = DB 값이 있으면 그 값, 없으면 env. 허용 목록은 `DATA_GO_KR_SERVICE_KEY`, `KEX_EX_API_KEY`,
-  `KRIC_SERVICE_KEY`, `VWORLD_API_KEY`, `KAKAO_REST_API_KEY`, `OPENAI_API_KEY`다(`app/services/runtime_settings.py`).
+  `KRIC_SERVICE_KEY`, `VWORLD_API_KEY`, `KAKAO_REST_API_KEY`, `OPENAI_API_KEY`다(`app/services/provider_keys.py`).
   모든 소비자가 `Settings` 필드를 호출 때 읽으므로 그 객체의 필드를 제자리에서 바꿔 적용한다.
   - API: 기동 때(서비스 생성 전), 30초마다, PATCH 직후 즉시. 공공데이터 키가 없다가 생기면(또는 반대) sample/실제 client를
     생성 때 고르는 서비스(주차 수집·비행편·공휴일)만 다시 만든다. 가림 목록(예외 로그·운영 콘솔)에 새 값을 더한다.
   - Dagster: op 시작 때 `_settings()`가 읽는다(같은 프로세스 30초 캐시, PostgreSQL만, 5초 상한). 주소 갱신 sensor·추천 메뉴
     schedule의 실행 판정도 같은 값을 본다. 다만 추천 메뉴 schedule 등록 자체는 코드 서버 기동 때 env 키 기준이다.
-  - 읽기 실패는 마지막 값(처음이면 env)을 유지한다.
-- 관리 BFF `app/api/auth/login`·`logout`이 결과를 기록한다(`lib/admin-auth-events.ts`, 2초 상한). 기록 실패는 경고 로그만
+  - 읽기 실패는 마지막 값을 유지한다. 한 번도 읽지 못했거나 저장한 값을 풀 수 없으면 그 키는 비우고, 환경 설정이나 표본 자료로
+    대신하지 않는다. 작업은 한 번도 읽지 못하면 실패한다.
+- 관리 BFF `app/api/auth/login`·`logout`이 결과를 기록한다(공용 `admin-auth`). 기록 실패는 경고 로그만
   남기고 로그인·로그아웃 결과를 바꾸지 않는다. 비밀번호는 보내지 않는다.
 
 ## 관리 메뉴·설정 화면(공용 채택)

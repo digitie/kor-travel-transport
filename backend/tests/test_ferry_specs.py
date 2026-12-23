@@ -28,9 +28,11 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def komsa(monkeypatch, clock):
-    """`ships`는 운항상태 목록(코드 → 이름)이다. `asked`는 제원을 물은 이름, `reply`는 이름별 응답을 바꾼다. `took`은 제원 한 번에 걸린 시간이다."""
+    """`ships`는 운항상태 목록(코드 → 이름)이다. `asked`는 제원을 물은 이름, `reply`는 이름별 응답을 바꾼다. `took`은 제원 한 번에 걸린 시간이다.
+
+    `sailed`를 주면 운항상태에는 그 배만 나온다."""
     state = SimpleNamespace(ships={f"{i:03d}": f"선박{i:03d}" for i in range(7)}, asked=[], statuses=0, reply={},
-                            capacity="100", took=timedelta(0))
+                            capacity="100", took=timedelta(0), sailed=None)
 
     async def respond(self, request, **kwargs):
         params, operation = request.url.params, request.url.path.split("/")[-1]
@@ -38,7 +40,7 @@ def komsa(monkeypatch, clock):
         if operation == STATUS:
             state.statuses += 1
             rows = [{"psnshp_cd": key, "psnshp_nm": name, "rlvt_ymd": params["rlvtYmd"], "sail_tm": "1030",
-                     "lcns_seawy_cd": "L", "nvg_seawy_cd": "N", "nvg_stts_cd": "01"} for key, name in state.ships.items()]
+                     "lcns_seawy_cd": "L", "nvg_seawy_cd": "N", "nvg_stts_cd": "01"} for key, name in (state.ships if state.sailed is None else state.sailed).items()]
         else:
             assert operation == SPECS
             name = params["psnshpNm"]
@@ -104,6 +106,53 @@ async def test_first_fill_uses_the_daily_limit_then_two_vessels_a_day_take_turns
     assert (await run())[2] == _names(5, 6)
     assert (await run())[2] == _names(0, 1)
     assert (await run(per_day=3))[2] == _names(2, 3, 4)
+
+
+async def _forecast(client, ships, at):
+    async with client.app.state.session_factory.begin() as session:
+        await publish(session, "forecast", [{"vessel_code": code, "vessel_name": name} for code, name in ships.items()], at)
+
+
+async def test_vessels_that_have_not_sailed_yet_come_from_the_saved_forecast(client, clock, komsa, run):
+    """새벽의 운항상태에 두 척뿐이어도 예보의 배를 하루 한도 안에서 모두 채운 뒤 두 척씩 돈다."""
+    everyone = dict(komsa.ships)
+    await _forecast(client, everyone, DAY1 - timedelta(hours=22))
+    sailed = {code: everyone[code] for code in ("000", "001")}
+    komsa.sailed = sailed
+    count, report, asked = await run(limit=4)
+    assert (count, asked) == (4, _names(0, 1, 2, 3))
+    assert (report["waiting_vessels"], report["total"]) == (3, 7)
+    count, report, asked = await run()
+    assert asked[:3] == _names(4, 5, 6) and report["waiting_vessels"] == 0
+    assert len((await run())[2]) == 2
+
+    # 예보에서 빠진 배도 저장된 목록에 남고, 새 배는 바로 받는다.
+    komsa.ships = {**everyone, "100": "새 배"}
+    await _forecast(client, {"100": "새 배"}, clock.value - timedelta(hours=22))
+    count, report, asked = await run()
+    assert asked[0] == "새 배" and report["total"] == 8
+    assert len(client.get("/v1/transport/mobility/specs").json()["items"]) == 8
+
+
+async def test_specs_continue_before_the_first_departure_but_not_without_any_list(client, clock, komsa, run):
+    komsa.sailed = {}
+    with pytest.raises(ValueError):
+        await run()
+    assert await _rows(client) == {} and komsa.asked == []
+    await _forecast(client, komsa.ships, clock.value - timedelta(hours=22))
+    assert (await run())[0] == 7
+
+
+async def test_an_old_forecast_neither_renames_a_vessel_nor_makes_it_look_recent(client, clock, komsa, run):
+    old = DAY1 - timedelta(days=100)
+    await _forecast(client, {"000": "옛 이름", "900": "그만둔 배"}, old)
+    await run()
+    await run()
+    rows = await _rows(client)
+    assert rows["000"].vessel_name == "선박000"
+    assert serialize_utc(rows["900"].last_seen_at) == old
+    # 90일 넘게 확인하지 못한 배는 묻지 않는다.
+    assert rows["900"].attempted_at is None
 
 
 async def test_only_the_refreshed_vessel_changes_and_shows_its_own_time(client, clock, komsa, run):
@@ -190,7 +239,7 @@ async def test_same_name_vessels_share_one_call_and_a_shared_code_is_one_row(cli
     count, report, asked = await run()
     assert (count, asked, report["total"]) == (2, ["같은 배"], 2)
     async with client.app.state.session_factory() as session:
-        await ferry_specs._see(client.app.state.session_factory, {"가": {"9"}, "나": {"9"}}, clock.value, None)
+        await ferry_specs.see(client.app.state.session_factory, {"가": {"9"}, "나": {"9"}}, clock.value, None)
         assert (await session.get(FerryVesselSpec, "9")).vessel_name == "나"
 
 

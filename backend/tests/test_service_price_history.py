@@ -19,7 +19,7 @@ REST = "/v1/service/exports/rest-area-fuel-prices/test/price-history"
 
 @pytest.fixture
 def history_client(test_settings):
-    test_settings.transport_service_export_token = "s" * 40
+    test_settings.transport_service_export_token = "s7Kq" * 10
     test_settings.trusted_hosts_csv = "testserver,127.0.0.1"
     with TestClient(create_app(test_settings), client=("127.0.0.1", 50123)) as client:
         async def seed(session):

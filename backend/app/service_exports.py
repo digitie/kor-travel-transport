@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import gzip
-import ipaddress
 import json
 import logging
 import re
@@ -39,7 +38,8 @@ from typing import Any
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from kortravelcommon.auth import constant_time_equal, peer_in_networks
+from kortravelcommon.service_tokens import ServiceTokenRejected
+from kortravelcommon.web.service_tokens import check_service_token, hidden_rejection
 from kortravelcommon.pg_errors import pg_error_info
 from krairport import list_airports
 from pydantic import BaseModel, TypeAdapter
@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.problems import FAST_SOURCE_RETRY_AFTER_SECONDS, ProblemCode, source_retry_after_seconds, unavailable
+from app.core.service_keys import USAGE, export_key
 from app.core.time_utils import now_utc, serialize_utc
 from app import ev_stations
 from app.models import (
@@ -112,7 +113,6 @@ from app.services.transport_collection import (
 )
 
 SERVICE_TOKEN_HEADER = "x-kor-travel-transport-service-token"
-MIN_SERVICE_TOKEN_LENGTH = 32
 #: 참조 데이터는 마지막 성공 수집보다 이만큼 이전까지 본 행을 현재 집합으로 본다. 한 번의 부분
 #: 수집(일부 지역 실패)으로 행이 사라졌다고 판단하지 않기 위한 여유다.
 CURRENT_SET_WINDOW = timedelta(days=3)
@@ -233,7 +233,7 @@ _INCIDENT_COLUMN_NAMES = (
 def build_service_export_router(
     settings: Settings, get_db: Callable[..., AsyncIterator[AsyncSession]],
 ) -> APIRouter:
-    def require_service_token(request: Request) -> None:
+    async def require_service_token(request: Request) -> None:
         require_service_access(request, settings)
 
     router = APIRouter(prefix="/service/exports", dependencies=[Depends(require_service_token)],
@@ -503,25 +503,11 @@ def build_service_export_router(
 
 def require_service_access(request: Request, settings: Settings) -> None:
     """내부 export와 같은 토큰·실제 peer 경계를 MCP에도 적용한다."""
-    configured = settings.transport_service_export_token or ""
-    provided = request.headers.get(SERVICE_TOKEN_HEADER, "")
-    if len(configured) < MIN_SERVICE_TOKEN_LENGTH or not constant_time_equal(
-        provided.encode(), configured.encode(),
-    ) or not _client_allowed(request, settings):
-        raise HTTPException(status_code=404, detail="Not Found")
-
-
-def _client_allowed(request: Request, settings: Settings) -> bool:
-    """접속한 peer 주소가 허용 대역 안인가. IPv4-mapped IPv6는 IPv4로 본다."""
-    if request.client is None:
-        return False
     try:
-        address = ipaddress.ip_address(request.client.host)
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    return peer_in_networks(address, settings.service_export_allowed_client_networks)
+        check_service_token(request, [export_key(settings)], header=SERVICE_TOKEN_HEADER,
+                            networks=settings.service_export_allowed_client_networks, usage=USAGE)
+    except ServiceTokenRejected as rejected:
+        raise hidden_rejection(rejected) from None
 
 
 def _busy() -> HTTPException:

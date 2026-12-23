@@ -22,7 +22,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.time_utils import SEOUL_TZ, now_utc
+from app.core.time_utils import month_window_start, now_utc
 from app.models import CollectionRun, RailAmenityFile, RailAmenityStation, RailStationReference, RawApiResponse, ReferenceExportState
 from app.services.export_rail_timetable import KRIC_FILE_SCOPE, RAIL_REFERENCE_KIND
 from app.services.kric_collection import aware
@@ -112,10 +112,7 @@ async def relink_amenity_stations(session: AsyncSession) -> int:
 
 def window_start(now: datetime) -> datetime | None:
     """지금이 확인 기간이면 그 시작(KST 자정)."""
-    local = now.astimezone(SEOUL_TZ)
-    if local.month not in WINDOW_MONTHS or local.day not in WINDOW_DAYS:
-        return None
-    return local.replace(day=WINDOW_DAYS[0], hour=0, minute=0, second=0, microsecond=0)
+    return month_window_start(now, WINDOW_MONTHS, WINDOW_DAYS)
 
 
 class RailAmenityCollectionService:

@@ -30,6 +30,7 @@ from app.core.problems import (
     database_sqlstate,
     unavailable,
 )
+from app.core.service_keys import cursor_keys
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import (
     HighwayTrafficCurrent, HighwayTrafficCurrentState, ServiceExportSnapshot,
@@ -319,7 +320,7 @@ def build_current_export_router(
     settings: Settings, get_db: Callable[..., AsyncIterator[AsyncSession]],
 ) -> APIRouter:
     router = APIRouter(route_class=ExportDeadlineRoute)
-    key = hashlib.sha256((settings.transport_service_export_token or "").encode()).digest()
+    keys = cursor_keys(settings)
 
     @router.get("/highway-traffic/current", response_model=HighwayTrafficCurrentExportPage,
                 responses={304: {}, 404: {}, 410: {}, 422: {}, 503: {}})
@@ -344,7 +345,7 @@ def build_current_export_router(
                               retry_after=FAST_SOURCE_RETRY_AFTER_SECONDS)
         after = 0
         if cursor:
-            value = _decode_cursor(cursor, key)
+            value = _decode_cursor(cursor, keys)
             try:
                 snapshot_id = str(UUID(value["snapshot"]))
                 after = value["after"]
@@ -378,7 +379,7 @@ def build_current_export_router(
         next_cursor = _encode_cursor({
             "v": 1, "kind": KIND, "scope": scope, "snapshot": snapshot.id,
             "after": after + len(items), "limit": limit,
-        }, key) if has_more else None
+        }, keys) if has_more else None
         page = HighwayTrafficCurrentExportPage(
             meta=ServiceExportMeta(generated_at=now_utc(), source_collected_at=serialize_utc(snapshot.source_collected_at),
                                    source_status=source_status, item_count=len(items)),

@@ -3,6 +3,7 @@ import { ADMIN_IDENTITY } from "./admin-identity-route";
 import type { PublicParkingPage } from "@/lib/public-parking";
 import type { HighwayRoadCatalog } from "@/lib/highway-map";
 import { requireLoopbackOrigin } from "./mobile-navigation-fixture";
+import { adminSessionValue } from "./admin-session";
 
 const panels = [
   ["/parking-lots", "parking", "전국 주차시설"],
@@ -35,7 +36,7 @@ for (const [path, dataset, title] of panels) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.name));
     await page.context().addCookies([{
-      name: "kor_travel_transport_admin_session", value: "isolated-mobile-navigation",
+      name: "kor_travel_transport_admin_session", value: await adminSessionValue(),
       url: origin, httpOnly: true, sameSite: "Strict",
     }]);
     // 메뉴 공통 모의 응답에는 주차장 수집 상태가 없어 첫 렌더링부터 경로별 응답이 필요하다.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,14 @@ def ensure_tz(value: datetime, tz_name: str = "Asia/Seoul") -> datetime:
 
 def to_seoul(value: datetime) -> datetime:
     return ensure_tz(value).astimezone(SEOUL_TZ)
+
+
+def month_window_start(now: datetime, months: Collection[int], days: Sequence[int]) -> datetime | None:
+    """몇 달에 한 번 며칠 동안 확인하는 수집에서, 지금이 그 기간이면 기간의 시작(KST 자정)이고 아니면 None이다."""
+    local = to_seoul(now)
+    if local.month not in months or local.day not in days:
+        return None
+    return local.replace(day=days[0], hour=0, minute=0, second=0, microsecond=0)
 
 
 def seconds_until_next_seoul_midnight(value: datetime) -> int:

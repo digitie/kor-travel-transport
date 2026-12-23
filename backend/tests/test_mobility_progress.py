@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from kric import KricRateLimitError, KricServerError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
+from app.mobility import publish
 from app.models import MobilityCheckpoint, MobilityRecord, ProviderDailyCalls
 from app.services import mobility_collection as source
 from app.services import mobility_progress
@@ -20,7 +21,7 @@ from app.services.mobility_progress import (
     reserve_call,
 )
 
-DAY1 = datetime(2027, 1, 8, 17, 10, tzinfo=UTC)  # KST 1월 9일 02:10
+DAY1 = datetime(2027, 1, 9, 13, 20, tzinfo=UTC)  # KST 1월 9일 22:20
 LIMIT = 20
 SHIPS = 29
 
@@ -36,15 +37,18 @@ def clock(monkeypatch):
 @pytest.fixture
 def komsa(monkeypatch):
     """선박 `SHIPS`척. API마다 부른 횟수를 세고, `deny`에 든 API는 한도 오류를 낸다."""
-    state = SimpleNamespace(calls=Counter(), deny=set(), past_empty=False, today="20270109",
+    state = SimpleNamespace(calls=Counter(), deny=set(), past_empty=False, today="20270109", sailed=SHIPS, before=None,
+                            sail_tm={},
                             status_day=None, empty=set(), broken=set(), transient=0)
 
-    def ship(i, day):
-        return {"psnshp_cd": str(i), "psnshp_nm": f"선박{i}", "rlvt_ymd": day, "sail_tm": "1030", "lcns_seawy_cd": "L",
+    def ship(i, day, operation):
+        return {"psnshp_cd": str(i), "psnshp_nm": f"선박{i}", "rlvt_ymd": day, "sail_tm": state.sail_tm.get(operation, "1030"), "lcns_seawy_cd": "L",
                 "nvg_seawy_cd": "N", "nvg_stts_cd": "01", "oport_cd": "P"}
 
     async def respond(self, request, **kwargs):
         params, operation = request.url.params, request.url.path.split("/")[-1]
+        if state.before is not None:
+            state.before(operation)
         state.calls[operation] += 1
         page, size = int(params["pageNo"]), int(params["numOfRows"])
         code = "200"
@@ -56,13 +60,13 @@ def komsa(monkeypatch):
         elif operation in state.deny:
             code, rows = "22", []
         elif operation == "get-ferry-route-info-v4":
-            rows = [ship(i, state.status_day or params["rlvtYmd"]) for i in range(SHIPS)]
+            rows = [ship(i, state.status_day or params["rlvtYmd"], operation) for i in range(state.sailed)]
         elif operation == "get-oprt-rt-info-v3":
             rows = [{"lcns_seawy_cd": "L", "nvg_seawy_cd": "N", "nvg_seawy_nm": "항로"}]
         else:
             i = int(params["psnshpNm"].removeprefix("선박"))
             past = params.get("rlvtYmd", state.today) != state.today
-            rows = [] if past and state.past_empty else [ship(i, params.get("rlvtYmd"))]
+            rows = [] if past and state.past_empty else [ship(i, params.get("rlvtYmd"), operation)]
             if i in state.broken:
                 code = "99"
         return httpx.Response(200, request=request, json={"response": {"header": {"resultCode": code}, "body": {
@@ -76,9 +80,21 @@ def komsa(monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+async def forecast(client):
+    """매일 07시에 받아 둔 운항예보. 여객선 수를 이 배들과 비교한다."""
+    async with client.app.state.session_factory.begin() as session:
+        await publish(session, "forecast", [
+            {"vessel_code": str(i), "vessel_name": f"선박{i}", "departure_time": "1920" if i else "900"} for i in range(SHIPS)],
+                      DAY1 - timedelta(hours=15, minutes=20))
+
+
 async def _count(factory, model):
     async with factory() as session:
-        return await session.scalar(select(func.count()).select_from(model))
+        query = select(func.count()).select_from(model)
+        if model is MobilityRecord:
+            query = query.where(MobilityRecord.dataset != "forecast")
+        return await session.scalar(query)
 
 
 async def test_ferry_finishes_over_two_days_within_the_daily_limit(client, clock, komsa):
@@ -99,7 +115,7 @@ async def test_ferry_finishes_over_two_days_within_the_daily_limit(client, clock
     assert komsa.calls == {"get-ferry-route-info-v4": 1, "get-oprt-rt-info-v3": 1, "get-oprt-schd-info-v2": SHIPS}
     assert await _count(factory, MobilityCheckpoint) == 0
     async with factory() as session:
-        at = await session.scalar(select(MobilityRecord.collected_at).limit(1))
+        at = await session.scalar(select(MobilityRecord.collected_at).where(MobilityRecord.dataset == "ferry").limit(1))
     assert at.replace(tzinfo=UTC) == DAY1
 
 
@@ -112,7 +128,8 @@ async def test_ferry_keeps_the_first_day_and_survives_missing_past_schedules(cli
     clock.value, komsa.today = DAY1 + timedelta(days=1), "20270110"
     assert await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT) == SHIPS
     async with factory() as session:
-        rows = [row.payload for row in await session.scalars(select(MobilityRecord))]
+        rows = [row.payload for row in await session.scalars(
+            select(MobilityRecord).where(MobilityRecord.dataset == "ferry"))]
     assert {row["schedule_date"] for row in rows} == {"20270109"}
     assert sum(row["schedule"] is not None for row in rows) == (LIMIT if past_empty else SHIPS)
 
@@ -157,6 +174,155 @@ async def test_terminated_owner_does_not_save_progress(client, clock, komsa):
     with pytest.raises(RuntimeError, match="revoked"):
         await source.collect(factory, "ferry", "private", check_owner=revoked)
     assert await _count(factory, MobilityCheckpoint) == 0
+
+
+async def test_a_few_early_sailings_do_not_replace_the_published_ferries(client, clock, komsa):
+    """이른 시각의 운항상태에 두 척만 있으면 이전 자료를 두고, 다음 실행이 운항상태부터 새로 받는다."""
+    factory = client.app.state.session_factory
+    async with factory.begin() as session:
+        await publish(session, "ferry", [{"vessel_code": "0", "vessel_name": "지난달"}], DAY1 - timedelta(days=30))
+    komsa.sailed, report = 2, {}
+    with pytest.raises(CollectionRestart) as stopped:
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=200, report=report)
+    assert report == {"reason": "too_few", "forecast_collected_at": "2027-01-08T22:00:00+00:00", "failed_vessels": 0}
+    assert (stopped.value.stage, stopped.value.done, stopped.value.total) == ("status", 2, SHIPS)
+    assert komsa.calls == {"get-ferry-route-info-v4": 1}
+    assert await _count(factory, MobilityCheckpoint) == 0
+    async with factory() as session:
+        kept, = await session.scalars(select(MobilityRecord).where(MobilityRecord.dataset == "ferry"))
+        assert kept.payload["vessel_name"] == "지난달"
+
+    komsa.sailed = SHIPS
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=200) == SHIPS
+
+
+@pytest.mark.parametrize(("status", "schedule"), [("530", "0530"), ("530", "530"), ("0530", "530")])
+async def test_morning_departure_joins_its_schedule_whatever_the_width(client, clock, komsa, status, schedule):
+    """운항상태는 아침 출항을 세 자리로 준다. 자릿수가 달라 스케줄을 잃지 않는다."""
+    factory = client.app.state.session_factory
+    komsa.sail_tm = {"get-ferry-route-info-v4": status, "get-oprt-schd-info-v2": schedule}
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=200) == SHIPS
+    async with factory() as session:
+        rows = [row.payload for row in await session.scalars(
+            select(MobilityRecord).where(MobilityRecord.dataset == "ferry"))]
+    assert {row["departure_time"] for row in rows} == {"0530"} and all(row["schedule"] for row in rows)
+
+
+@pytest.mark.parametrize("past_empty", [False, True])
+async def test_a_run_that_crosses_midnight_keeps_the_day_it_started(client, clock, komsa, past_empty):
+    """23:55에 시작해 배 18척을 받고 자정을 넘긴다. 기준일은 그대로이고 호출은 실제로 부른 날에 센다."""
+    factory = client.app.state.session_factory
+    clock.value, komsa.past_empty = datetime(2027, 1, 9, 14, 55, tzinfo=UTC), past_empty
+
+    def before(operation):
+        if operation == "get-oprt-schd-info-v2" and komsa.calls[operation] == 18:
+            clock.value, komsa.today = datetime(2027, 1, 9, 15, 1, tzinfo=UTC), "20270110"
+
+    komsa.before = before
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT) == SHIPS
+    async with factory() as session:
+        rows = [row.payload for row in await session.scalars(
+            select(MobilityRecord).where(MobilityRecord.dataset == "ferry"))]
+        calls = {row.day.isoformat(): row.calls for row in await session.scalars(select(ProviderDailyCalls).where(
+            ProviderDailyCalls.operation == source.FERRY_OPERATIONS["schedule"]))}
+    assert {row["schedule_date"] for row in rows} == {"20270109"}
+    # 부르기 직전에 센다. 19번째 호출은 자정 전에 세고 나갔다.
+    assert calls == {"2027-01-09": 19, "2027-01-10": SHIPS - 19}
+    assert sum(row["schedule"] is not None for row in rows) == (18 if past_empty else SHIPS)
+
+
+async def test_a_run_that_starts_after_midnight_waits_for_the_evening(client, clock, komsa):
+    """앞 작업을 기다리다 자정을 넘겨 시작하면 새 날짜의 배가 거의 없다. 게시하지 않고 그날 저녁에 처음부터 받는다."""
+    factory = client.app.state.session_factory
+    clock.value, komsa.today, komsa.sailed = datetime(2027, 1, 9, 15, 5, tzinfo=UTC), "20270110", 1
+    with pytest.raises(CollectionRestart):
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+    clock.value, komsa.sailed = DAY1 + timedelta(days=1), SHIPS
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=200) == SHIPS
+    async with factory() as session:
+        dates = {row.payload["schedule_date"] for row in await session.scalars(
+            select(MobilityRecord).where(MobilityRecord.dataset == "ferry"))}
+    assert dates == {"20270110"}
+
+
+async def test_three_evenings_when_the_daily_limit_is_small(client, clock, komsa):
+    """세 번 나눠 받아도 배마다 한 번씩만 묻고 첫날을 기준일로 게시한다."""
+    factory, done = client.app.state.session_factory, []
+    for evening in range(2):
+        clock.value, komsa.today = DAY1 + timedelta(days=evening), f"202701{9 + evening:02d}"
+        with pytest.raises(CollectionIncomplete) as stopped:
+            await source.collect(factory, "ferry", "private", komsa_daily_limit=12)
+        done.append(stopped.value.done)
+    assert done == [12, 24]
+    clock.value, komsa.today = DAY1 + timedelta(days=2), "20270111"
+    assert await source.collect(factory, "ferry", "private", komsa_daily_limit=12) == SHIPS
+    assert komsa.calls == {"get-ferry-route-info-v4": 1, "get-oprt-rt-info-v3": 1, "get-oprt-schd-info-v2": SHIPS}
+
+
+@pytest.mark.parametrize(("sailed", "accepted"), [(23, False), (24, True)])
+async def test_ferry_size_boundary(client, clock, komsa, sailed, accepted):
+    """29척의 80%는 23.2척이다. 쉬는 배가 몇 척 있는 날은 게시한다."""
+    factory, komsa.sailed = client.app.state.session_factory, sailed
+    if accepted:
+        assert await source.collect(factory, "ferry", "private", komsa_daily_limit=200) == sailed
+    else:
+        with pytest.raises(CollectionRestart):
+            await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+
+
+async def test_ferry_is_not_published_without_a_forecast_to_compare(client, clock, komsa):
+    factory = client.app.state.session_factory
+    async with factory.begin() as session:
+        await session.execute(delete(MobilityRecord))
+    with pytest.raises(ValueError):
+        await source.collect(factory, "ferry", "private", komsa_daily_limit=200)
+    assert await _count(factory, MobilityRecord) == await _count(factory, MobilityCheckpoint) == 0
+
+
+@pytest.mark.parametrize(("last", "kst", "accepted"), [
+    ("1920", (13, 0), False), ("1920", (19, 20), False), ("1920", (19, 21), True),
+    ("2330", (21, 59), False), ("2330", (22, 20), True),
+])
+async def test_ferry_waits_for_the_last_departure(client, clock, komsa, last, kst, accepted):
+    """배마다 첫 편이 떠난 낮에는 배 수가 다 차도 오후 편이 없다. 손으로 돌려도 부르지 않고 이달 자료를 확정하지 않는다."""
+    factory, hour, report = client.app.state.session_factory, kst[0], {}
+    async with factory.begin() as session:
+        await session.execute(delete(MobilityRecord))
+        await publish(session, "forecast", [
+            {"vessel_code": str(i), "vessel_name": f"선박{i}", "departure_time": "0900"} for i in range(SHIPS)
+        ] + [{"vessel_code": "0", "vessel_name": "선박0", "departure_time": last}], DAY1 - timedelta(hours=15, minutes=20))
+    clock.value = datetime(2027, 1, 9, hour - 9, kst[1], tzinfo=UTC)
+    if accepted:
+        assert await source.collect(factory, "ferry", "private", komsa_daily_limit=200, report=report) == SHIPS
+        assert report["forecast_collected_at"] and "reason" not in report
+    else:
+        with pytest.raises(CollectionRestart):
+            await source.collect(factory, "ferry", "private", komsa_daily_limit=200, report=report)
+        assert report["reason"] == "too_early" and not komsa.calls
+        assert not await source.finished_this_month(factory, "ferry")
+
+
+@pytest.mark.parametrize("last_day", [False, True])
+def test_dagster_reports_too_few_ferries(client, clock, komsa, monkeypatch, last_day):
+    from app.dagster import definitions as dag
+
+    settings = SimpleNamespace(database_url=client.app.state.settings.database_url, data_go_kr_service_key="private",
+                               komsa_daily_call_limit=LIMIT)
+    monkeypatch.setattr(dag, "_settings", lambda: settings)
+    komsa.sailed = 2
+    if last_day:
+        clock.value = DAY1 + timedelta(days=6)
+    result = dag.MOBILITY_JOBS["ferry"].execute_in_process(
+        tags={"dagster/schedule_name": "mobility_ferry_collection_job_schedule"}, raise_on_error=False)
+    assert result.success is not last_day
+    if last_day:
+        failure, = result.get_step_failure_events()
+        metadata = failure.step_failure_data.user_failure_data.metadata
+    else:
+        event, = [e for e in result.all_events if e.event_type_value == "STEP_OUTPUT"]
+        metadata = event.step_output_data.metadata
+    assert {key: metadata[key].value for key in ("complete", "restart", "stage", "done", "total")} == {
+        "complete": False, "restart": True, "stage": "status", "done": 2, "total": SHIPS}
 
 
 def test_dagster_reports_partial_and_skips_a_finished_month(client, clock, komsa, monkeypatch):
@@ -242,7 +408,8 @@ async def test_ferry_restarts_instead_of_publishing_mostly_empty_schedules(clien
         await source.collect(factory, "ferry", "private", komsa_daily_limit=LIMIT)
     assert await _count(factory, MobilityCheckpoint) == 0
     async with factory() as session:
-        rows = [row.payload for row in await session.scalars(select(MobilityRecord))]
+        rows = [row.payload for row in await session.scalars(
+            select(MobilityRecord).where(MobilityRecord.dataset == "ferry"))]
     assert {row["schedule_date"] for row in rows} == {"20261210"} and all(row["schedule"] for row in rows)
 
     clock.value, komsa.today = DAY1 + timedelta(days=2), "20270111"
@@ -354,7 +521,7 @@ def test_unfinished_month_fails_on_its_last_scheduled_day(client, clock, komsa, 
     settings = SimpleNamespace(database_url=client.app.state.settings.database_url, data_go_kr_service_key="private",
                                komsa_daily_call_limit=LIMIT)
     monkeypatch.setattr(dag, "_settings", lambda: settings)
-    clock.value = datetime(2027, 1, day - 1, 17, 10, tzinfo=UTC)
+    clock.value = datetime(2027, 1, day, 13, 20, tzinfo=UTC)
     result = dag.MOBILITY_JOBS["ferry"].execute_in_process(raise_on_error=False)
     assert result.success is succeeds
     if not succeeds:
@@ -389,3 +556,18 @@ def test_checkpoint_lasts_until_the_last_scheduled_day(dataset):
 
     first = int(dag.MOBILITY_CRONS[dataset].split()[2].split("-")[0])
     assert mobility_progress.MAX_AGE[dataset] > timedelta(days=dag._mobility_last_day(dataset) - first)
+
+
+def test_a_run_that_passes_midnight_belongs_to_the_day_it_started(clock, monkeypatch):
+    """8일 저녁에 시작해 9일에 멈춘 회차는 마지막 날의 실패가 아니다. 9일 저녁 회차가 이어받는다."""
+    from app.dagster import definitions as dag
+
+    async def stops_after_midnight(*_args, **_kwargs):
+        clock.value += timedelta(hours=3)
+        raise CollectionIncomplete("lots", 1, 2)
+
+    monkeypatch.setattr(dag, "_settings", lambda: SimpleNamespace(data_go_kr_service_key="private"))
+    monkeypatch.setattr(dag, "_run_mobility", stops_after_midnight)
+    for started, succeeds in ((datetime(2027, 1, 8, 14, tzinfo=UTC), True), (datetime(2027, 1, 9, 10, 20, tzinfo=UTC), False)):
+        clock.value = started
+        assert dag.MOBILITY_JOBS["parking-live"].execute_in_process(raise_on_error=False).success is succeeds

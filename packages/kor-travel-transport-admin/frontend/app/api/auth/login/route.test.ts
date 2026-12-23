@@ -2,115 +2,104 @@ import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetAuthEventLimitsForTests } from "@/lib/admin-auth-events";
-import { resetLoginRateLimitForTests } from "@/lib/rate-limit";
-import { POST } from "./route";
+const origin = "http://transport.test";
+const correct = { username: "admin", password: "correct" };
+const wrong = { username: "admin", password: "wrong" };
+let POST: typeof import("./route").POST;
 
-function request(body: object) { return new NextRequest("http://transport.test/api/auth/login", { method: "POST", headers: { origin: "http://transport.test", "content-type": "application/json" }, body: JSON.stringify(body) }); }
+function request(body: object, client?: string) {
+  return new NextRequest(`${origin}/api/auth/login`, {
+    method: "POST", body: JSON.stringify(body),
+    headers: { origin, "content-type": "application/json", ...(client ? { "x-forwarded-for": client } : {}) },
+  });
+}
 
-beforeEach(() => {
+function hashed(password: string, iterations = 100_000) {
+  const salt = randomBytes(16);
+  return ["pbkdf2_sha256", iterations, salt.toString("base64url"), pbkdf2Sync(password, salt, iterations, 32, "sha256").toString("base64url")].join("$");
+}
+
+beforeEach(async () => {
   vi.stubEnv("TRANSPORT_UI_USER", "admin");
   vi.stubEnv("TRANSPORT_UI_PASSWORD", "correct");
+  vi.stubEnv("TRANSPORT_UI_PASSWORD_DB", undefined);
   vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", "s".repeat(32));
   vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGINS", undefined);
-  vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGIN", "http://transport.test");
+  vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGIN", origin);
+  vi.stubEnv("TRANSPORT_UI_TRUSTED_PROXY_HOPS", undefined);
+  vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", undefined);
+  // 실패 횟수를 세는 저장소는 만들 때의 시계를 쓰므로 모듈보다 먼저 바꾼다.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  // 기록 상한은 모듈마다, 실패 횟수는 프로세스마다 센다. 시험마다 새로 시작한다.
+  vi.resetModules();
+  const root = globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>;
+  for (const scope of ["client", "shared"]) root[Symbol.for(`kor-travel.admin-login-limit:kor-travel-transport-admin-ui:${scope}`)]?.clear();
+  ({ POST } = await import("./route"));
 });
-afterEach(() => {
-  resetLoginRateLimitForTests();
-  resetAuthEventLimitsForTests();
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("POST /api/auth/login", () => {
-  it("상한 초과도 잘못된 로그인으로 집계하고 제한에 도달하면 본문을 읽지 않는다", async () => {
+  it("맞으면 화면 안의 경로와 HttpOnly 세션을 준다", async () => {
+    const response = await POST(request({ ...correct, next: "https://bad.example" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, next: "/" });
+    expect(response.headers.get("set-cookie")).toMatch(/^kor_travel_transport_admin_session=.+HttpOnly; SameSite=Strict/);
+  });
+  it.each([undefined, "", "0", "false", "typo"])("프록시 설정이 %s면 주소를 바꿔 가며 틀려도 스무 번 뒤에 막고 1분 뒤에 푼다", async value => {
+    vi.stubEnv("TRANSPORT_UI_TRUSTED_PROXY_HOPS", value);
+    for (let index = 0; index < 20; index += 1) expect((await POST(request(wrong, `192.0.2.${index}`))).status).toBe(401);
+    const blocked = await POST(request(wrong, "192.0.2.99"));
+    expect([blocked.status, blocked.headers.get("retry-after")]).toEqual([429, "60"]);
+    expect((await POST(request(correct))).status).toBe(429);
+    vi.setSystemTime(Date.now() + 60_000);
+    expect((await POST(request(correct))).status).toBe(200);
+  });
+  it("프록시를 믿으면 주소마다 다섯 번까지 받고, 겹친 요청은 해시를 계산하지 않는다", async () => {
     vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", "true");
-    const fromClient = (body: object) => {
-      const attempt = request(body);
-      attempt.headers.set("x-forwarded-for", "192.0.2.1");
-      return attempt;
-    };
-    const credentials = { username: "admin", password: "correct" };
-    const invalid = fromClient({ ...credentials, padding: "x".repeat(1_048_576) });
-    expect((await POST(invalid)).status).toBe(401);
-    for (let i = 0; i < 4; i++) expect((await POST(fromClient({}))).status).toBe(401);
-    const blocked = fromClient(credentials);
-    expect((await POST(blocked)).status).toBe(429);
-    expect(blocked.bodyUsed).toBe(false);
+    vi.stubEnv("TRANSPORT_UI_PASSWORD", hashed("correct"));
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const burst = await Promise.all(Array.from({ length: 5 }, () => POST(request(wrong, "192.0.2.1"))));
+    expect(burst.map(response => response.status).sort()).toEqual([401, 429, 429, 429, 429]);
+    for (let index = 0; index < 4; index += 1) expect((await POST(request(wrong, "192.0.2.1"))).status).toBe(401);
+    expect((await POST(request(correct, "192.0.2.1"))).status).toBe(429);
+    expect(derive).toHaveBeenCalledTimes(5);
+    expect((await POST(request(correct, "192.0.2.2"))).status).toBe(200);
   });
-  it("origin, credentials, local redirect, HttpOnly session을 함께 확인한다", async () => {
-    const response = await POST(request({ username: "admin", password: "correct", next: "https://bad.example" }));
-    expect(response.status).toBe(200); expect((await response.json()).next).toBe("/");
-    expect(response.headers.get("set-cookie")).toContain("HttpOnly");
+  it("다른 출처, 잘못된 본문, 너무 큰 본문은 비밀번호를 보지 않고 거절하고 실패로 세지 않는다", async () => {
+    const other = request(correct);
+    other.headers.set("origin", "https://bad.example");
+    expect((await POST(other)).status).toBe(403);
+    const broken = () => new NextRequest(`${origin}/api/auth/login`, { method: "POST", headers: { origin }, body: "{" });
+    for (let index = 0; index < 21; index += 1) expect((await POST(broken())).status).toBe(400);
+    expect((await POST(request({ ...correct, padding: "x".repeat(20_000) }))).status).toBe(413);
+    expect((await POST(request(correct))).status).toBe(200);
   });
-  it("성공·실패 로그인을 기록하고 기록 API 오류로 로그인을 막지 않는다", async () => {
+  it("결과를 기록하되 비밀번호와 모르는 아이디는 남기지 않고, 기록 오류로 로그인을 막지 않는다", async () => {
     vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", "t".repeat(40));
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fetchMock = vi.fn(async () => new Response("{}", { status: 503 }));
     vi.stubGlobal("fetch", fetchMock);
-    expect((await POST(request({ username: "admin", password: "wrong" }))).status).toBe(401);
-    expect((await POST(request({ username: "admin", password: "correct" }))).status).toBe(200);
+    expect((await POST(request({ username: "s3cret-typed-in-id", password: "wrong" }))).status).toBe(401);
+    expect((await POST(request(wrong))).status).toBe(401);
+    expect((await POST(request(correct))).status).toBe(200);
     const bodies = fetchMock.mock.calls.map(call => JSON.parse(String((call as unknown as [URL, RequestInit])[1].body)));
     expect(bodies).toEqual([
+      { type: "login", outcome: "failure", username: "다른 아이디", reason: "invalid_credentials", client: null },
       { type: "login", outcome: "failure", username: "admin", reason: "invalid_credentials", client: null },
       { type: "login", outcome: "success", username: "admin", reason: null, client: null },
     ]);
-    expect(JSON.stringify(bodies)).not.toContain("correct");
-    vi.unstubAllGlobals();
   });
-  it("설정된 관리자 이름이 아닌 입력 아이디는 기록하지 않는다", async () => {
-    vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", "t".repeat(40));
-    const fetchMock = vi.fn(async () => new Response("{}", { status: 201 }));
-    vi.stubGlobal("fetch", fetchMock);
-    expect((await POST(request({ username: "s3cret-typed-in-id", password: "wrong" }))).status).toBe(401);
-    const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [URL, RequestInit])[1].body));
-    expect(body).toMatchObject({ type: "login", outcome: "failure", username: null, reason: "invalid_credentials" });
-    vi.unstubAllGlobals();
-  });
-  it("다른 origin과 잘못된 암호를 거부한다", async () => {
-    expect((await POST(new NextRequest("http://transport.test/api/auth/login", { method: "POST", headers: { origin: "https://bad.example", "content-type": "application/json" }, body: "{}" }))).status).toBe(403);
-    expect((await POST(request({ username: "admin", password: "wrong" }))).status).toBe(401);
-  });
-  it("공용 해시 설정에서는 원래 암호와 올바른 관리자 이름만 허용한다", async () => {
-    const salt = randomBytes(16);
-    const input = randomBytes(24).toString("base64url");
-    const digest = pbkdf2Sync(input, salt, 100_000, 32, "sha256");
-    const encoded = ["pbkdf2_sha256", 100_000, salt.toString("base64url"), digest.toString("base64url")].join("$");
+  it("해시로 설정하면 원래 비밀번호와 맞는 아이디만 받고 해시 글자는 받지 않는다", async () => {
+    const encoded = hashed("correct");
     vi.stubEnv("TRANSPORT_UI_PASSWORD", encoded);
-    const response = await POST(request({ username: "admin", password: input }));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("set-cookie")).toContain("HttpOnly");
-    expect((await POST(request({ username: "other", password: input }))).status).toBe(401);
-    expect((await POST(request({ username: "admin", password: encoded }))).status).toBe(401);
+    expect((await POST(request(correct))).status).toBe(200);
+    expect((await POST(request({ ...correct, username: "other" }))).status).toBe(401);
+    expect((await POST(request({ ...correct, password: encoded }))).status).toBe(401);
   });
-  it("동일한 신뢰 키의 동시 요청은 남은 횟수만큼만 해시를 검증한다", async () => {
-    vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", "true");
-    const salt = randomBytes(16);
-    const input = randomBytes(24).toString("base64url");
-    const digest = pbkdf2Sync(input, salt, 100_000, 32, "sha256");
-    vi.stubEnv("TRANSPORT_UI_PASSWORD", ["pbkdf2_sha256", 100_000, salt.toString("base64url"), digest.toString("base64url")].join("$"));
-    const derive = vi.spyOn(crypto.subtle, "deriveBits");
-    const login = (client: string, password: string) => {
-      const attempt = request({ username: "admin", password });
-      attempt.headers.set("x-forwarded-for", client);
-      return POST(attempt);
-    };
-    const client = "192.0.2.1";
-    expect((await login(client, "wrong")).status).toBe(401);
-    const burst = await Promise.all(Array.from({ length: 7 }, () => login(client, "wrong")));
-    expect(burst.map(response => response.status).sort()).toEqual([401, 401, 401, 401, 429, 429, 429]);
-    expect(burst.every(response => !response.headers.has("set-cookie"))).toBe(true);
-    expect((await login(client, input)).status).toBe(429);
-    expect(derive).toHaveBeenCalledTimes(5);
-    const other = await login("192.0.2.2", input);
-    expect(other.status).toBe(200);
-    expect(other.headers.get("set-cookie")).toContain("HttpOnly");
-  });
-  it("잘못된 해시를 평문으로 대조하지 않고 세션을 발급하지 않는다", async () => {
-    const invalid = "pbkdf2_sha256$invalid";
-    vi.stubEnv("TRANSPORT_UI_PASSWORD", invalid);
-    const response = await POST(request({ username: "admin", password: invalid }));
-    expect(response.status).toBe(401);
+  it.each(["", "pbkdf2_sha256$invalid", hashed("correct", 1000).replace("$1000$", "$2000001$")])("비밀번호 설정이 없거나 읽을 수 없으면 503이다(%#)", async value => {
+    vi.stubEnv("TRANSPORT_UI_PASSWORD", value);
+    const response = await POST(request({ ...correct, password: value || "correct" }));
+    expect(response.status).toBe(503);
     expect(response.headers.has("set-cookie")).toBe(false);
   });
 });

@@ -19,7 +19,7 @@ from app.core import ops_actions, ops_console, ops_live, ops_rest
 from app.core.config import Settings
 from app.core.ops_reads import OpsReads
 
-TOKEN = "t" * 40
+TOKEN = "aDm5-" * 8
 ACTOR = "operator"
 BODY = {"action": "failure.ack", "target": {"kind": "signature", "id": "sig"}}
 
@@ -150,7 +150,7 @@ async def test_foreign_record_and_revocation_during_observation(api):
     rest.actions.observed.assert_not_awaited()
     rest.actions.store.get.return_value = record
 
-    async def revoke(_record):
+    async def revoke(_record, _actor_name):
         settings.transport_ops_action_grants = {}
         return ops_actions.Decision("unchanged")
 
@@ -211,10 +211,12 @@ async def test_permitted_launch_requires_fresh_confirmation_before_reopening(api
     rest.actions.observed.assert_not_awaited()
     rest.actions.store.reopen_for_recover.assert_not_awaited()
     reason = "수집 범위를 확인했습니다"
-    assert (await client.post(url, json={"reason": reason})).status_code == 202
+    named = {"X-Transport-Admin-Actor-Name": "%EA%B4%80%EB%A6%AC%EC%9E%90"}
+    assert (await client.post(url, headers=named, json={"reason": reason})).status_code == 202
     kwargs = rest.actions.finalize.await_args.kwargs
     assert kwargs["req"].reason == reason
     assert (kwargs["actor"], kwargs["token"], kwargs["request_id"]) == (sub, "new-token", record.request_id)
+    assert kwargs["actor_name"] == "관리자"
 
 
 async def test_mismatch_hides_revoked_record_and_tier_drift_blocks_observation(api):

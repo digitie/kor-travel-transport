@@ -10,7 +10,7 @@ import pytest
 from app.core.config import Settings
 from app.dagster import definitions as dagster_definitions
 from app.dagster.definitions import definitions
-from app.services import rail_amenity_collection
+from app.services import kric_route_collection, rail_amenity_collection
 from app.services.transport_collection import TransportCollectionService
 
 
@@ -365,8 +365,8 @@ def test_dagster_definitions_evaluates_kric_rail_due_daily_with_a_48_hour_guard(
     assert general_schedule.default_status.name == "RUNNING"
 
     assert rail_schedule.cron_schedule == "0 3 * * *"
-    assert maritime_schedule.cron_schedule == "0 3 */3 * *"
-    assert ferry_timetable_schedule.cron_schedule == "45 */4 * * *"
+    assert maritime_schedule.cron_schedule == "12 4 */3 * *"
+    assert ferry_timetable_schedule.cron_schedule == "45 2-22/4 * * *"
     assert bus_schedule.cron_schedule == "30 3 * * *"
     assert place_schedule.cron_schedule == "30 4 * * *"
     assert kakao_schedule.cron_schedule == "30 6 * * *"
@@ -430,6 +430,10 @@ def test_dagster_definitions_enable_every_schedule_and_serialize_overlapping_gro
     months, days = rail_amenity_collection.WINDOW_MONTHS, rail_amenity_collection.WINDOW_DAYS
     assert amenity.cron_schedule == f"20 4 {days[0]}-{days[-1]} {','.join(map(str, months))} *"
     assert amenity.execution_timezone == "Asia/Seoul"
+    route = definitions.get_schedule_def("kric_route_collection_job_schedule")
+    months, days = kric_route_collection.WINDOW_MONTHS, kric_route_collection.WINDOW_DAYS
+    assert route.cron_schedule == f"50 21 {days[0]}-{days[-1]} {','.join(map(str, months))} *"
+    assert route.execution_timezone == "Asia/Seoul"
     for name in ("kric_route_collection_job_schedule", "rail_amenity_collection_job_schedule"):
         assert definitions.get_schedule_def(name).default_status.name == "STOPPED"
 
@@ -444,6 +448,26 @@ def test_dagster_definitions_enable_every_schedule_and_serialize_overlapping_gro
     assert 'RUSTFS_RAW_PREFIX: "${RUSTFS_RAW_PREFIX:-provider-raw}"' in shared_compose
     assert 'RUN_DB_MIGRATIONS: "false"' in shared_compose
     assert 'image: "${BACKEND_RUNTIME_IMAGE:-kor-travel-transport-backend:latest}"' in shared_compose
+
+
+@pytest.mark.parametrize("tags,manual", [({}, True), ({"dagster/schedule_name": "kric_route_collection_job_schedule"}, False)])
+def test_a_person_starting_the_route_job_ignores_the_quarterly_window(monkeypatch, tags, manual) -> None:
+    calls = []
+
+    class Service:
+        def __init__(self, _settings) -> None: ...
+
+        async def collect(self, _session, *, manual=False):
+            calls.append(manual)
+            return {"status": "success"}
+
+    async def run(_settings, action):
+        return await action(None)
+
+    monkeypatch.setattr(dagster_definitions, "_settings", lambda: None)
+    monkeypatch.setattr(dagster_definitions, "KricRouteCollectionService", Service)
+    monkeypatch.setattr(dagster_definitions, "_run_with_session", run)
+    assert dagster_definitions.kric_route_collection_job.execute_in_process(tags=tags).success and calls == [manual]
 
 
 def _run_maritime_with(monkeypatch, reference: dict):

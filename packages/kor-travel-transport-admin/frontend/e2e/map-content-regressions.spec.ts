@@ -1,13 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Place } from "@/lib/journey";
 import { withAdminIdentity } from "./admin-identity-route";
+import { adminSessionValue } from "./admin-session";
 
 const at = "2026-10-25T01:00:00Z";
 const port: Place = { id: 1, provider_id: "U1", kind: "ferry_port", source: "data_go_kr_maritime", name: "좌표없는항구", address: "시험 섬 주소", phone: "061-123-4567", facilities: ["대합실"], line_names: [], prices: [], longitude: null, latitude: null, updated_at: at };
 const mixedPorts = [port, ...Array.from({ length: 5 }, (_, i) => ({ ...port, id: i + 2, provider_id: `P${i + 2}`, name: `시험항구${i + 2}`, longitude: i % 2 ? null : 127.1, latitude: i % 2 ? null : 37.3 }))];
 
 async function session(page: Page) {
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12351", httpOnly: true, sameSite: "Strict" }]);
 }
 async function openFilters(page: Page) {
   const workspace = page.locator('[data-slot="map-workspace"]');

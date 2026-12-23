@@ -11,6 +11,7 @@ from app.models import CollectionRun, FerryPort, FerryTimetableSnapshot, KricSta
 from app.schemas import AnalyticsRefreshStatus, KricCoverage, ProviderCollectionStatus, ProviderStatusResponse
 from app.services.analytics_cache import ANALYTICS_REFRESH_WARN_AFTER, DASHBOARD_REFRESH_GRACE, analytics_refresh_health
 from app.services.field_completeness import latest_reports
+from app.services.kric_collection import TIMETABLE_STALE_AFTER
 from app.services.transport_collection import LOST_FUEL_ATTEMPT_ERROR, parse_isolated_rows
 
 logger = logging.getLogger(__name__)
@@ -28,8 +29,8 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
         ("krex_traffic_incident", "고속도로 돌발", "realtime_collection_job", "transport_dagster_highway", transport and bool(settings.kex_ex_api_key), settings.transport_collect_interval_seconds),
         ("opinet_browser", "오피넷 주유소·유가", "fuel_collection_job", "transport_dagster_fuel", transport and settings.opinet_browser_enabled, 28800),
         ("kric_public_file", "KRIC 역·노선 파일", "rail_reference_collection_job", "dagster_rail", settings.rail_reference_collection_enabled, 172800),
-        ("kric_timetable", "KRIC 예정 시간표", "kric_timetable_collection_job", "dagster_kric_timetable", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 86400),
-        ("kric_routes", "KRIC 노선별 역 순서", "kric_route_collection_job", "dagster_kric_routes", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 604800),
+        ("kric_timetable", "KRIC 예정 시간표", "kric_timetable_collection_job", "dagster_kric_timetable", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 604800),
+        ("kric_routes", "KRIC 노선별 역 순서", "kric_route_collection_job", "dagster_kric_routes", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 7776000),
         ("kric_station_amenities", "KRIC 편의시설 파일", "rail_amenity_collection_job", "dagster_rail_amenities", settings.rail_reference_collection_enabled, 15897600),
         ("general_rail_timetable", "일반철도 예정 시간표", "general_rail_timetable_collection_job", "dagster_general_rail_timetable", bool(settings.data_go_kr_service_key), 86400),
         ("data_go_kr_maritime", "여객항구·선종", "maritime_reference_collection_job", "dagster_maritime", keyed and settings.maritime_reference_collection_enabled, 259200),
@@ -122,7 +123,7 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
     stations, linked = (await session.execute(select(func.count(KricStationCode.id), func.count(KricStationCode.rail_station_id)).where(KricStationCode.active.is_(True)))).one()
     count, fresh, oldest = (await session.execute(select(
         func.count(KricTimetableSnapshot.id),
-        func.count(KricTimetableSnapshot.id).filter(KricTimetableSnapshot.collected_at >= now_utc() - timedelta(hours=48)),
+        func.count(KricTimetableSnapshot.id).filter(KricTimetableSnapshot.collected_at >= now_utc() - TIMETABLE_STALE_AFTER),
         func.min(KricTimetableSnapshot.collected_at),
     ).join(KricStationCode, KricStationCode.id == KricTimetableSnapshot.station_id).where(KricStationCode.active.is_(True)))).one()
     coverage = KricCoverage(station_count=stations, linked_station_count=linked, expected_snapshots=stations * 3,

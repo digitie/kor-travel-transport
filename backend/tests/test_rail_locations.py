@@ -37,6 +37,9 @@ def test_complete_road_address_and_province_aliases():
     assert rail_address_query(SimpleNamespace(road_address="전남광주 여수시 덕충동", lot_address=None)) is None
     for short, full in [("경북", "경상북도"), ("전북", "전북특별자치도"), ("충남", "충청남도")]:
         assert _province(short) == _province(full)
+    # 합쳐진 시도는 옛 이름 둘과 새 이름이 모두 같다. 경기도 광주시는 아니다.
+    assert {_province(name) for name in ("광주", "광주광역시", "전남", "전라남도 목포시", "전남광주통합특별시 광산구")} == {"전남광주"}
+    assert _province("경기 광주시") == "경기"
 
 
 @pytest.mark.parametrize("change", [

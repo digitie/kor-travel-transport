@@ -1,33 +1,31 @@
 """관리자 설정(provider 키 덮어쓰기·로그인 기록) 회귀 테스트.
 
-- 실효 키 = DB 값이 있으면 그 값, 없으면 env. 빈 값 PATCH는 기존 값을 유지하고, clear는 env로 되돌린다.
-- 같은 `Settings` 객체를 잡은 소비자는 재시작 없이 새 값을 본다(API는 PATCH 직후 즉시).
-- 응답·감사에는 원문이 없다(`hint`·`***`). 관리자 토큰이 없거나 틀리면 경로 자체가 404다(fail-closed).
-- DB에는 공용 `kortravelcommon.secrets.SecretCipher` 암호문만 남는다. key가 없으면 쓰기는 503 `SECRET_KEY_MISSING`,
-  상태 조회는 그대로다. key 회전(`rotate_provider_keys`)은 새 key 하나로도 읽히게 다시 암호화한다.
+- 저장, 암호화, 다시 읽기는 공용 계약 시험(`PROVIDER_KEY_CASES`)이 API와 Dagster 저장소를 모두 본다.
+- 응답·감사에는 원문이 없다. 관리자 토큰이 없거나 틀리면 경로 자체가 404다(fail-closed).
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, insert, select
 
-from kortravelcommon.secrets import SecretCipher, SecretDecryptError, SecretKeyMissing
+from kortravelcommon.provider_keys import PROVIDER_KEYS_NOT_LOADED, ProviderKeyUnavailable
+from kortravelcommon.secrets import SecretCipher
+from kortravelcommon.settings import REDACTED
+from kortravelcommon.testing.provider_keys import PROVIDER_KEY_CASES, run_provider_key_case
 
 from app.core.config import Settings
 from app.main import create_app
-from app.models import RuntimeSettingAudit
-from app.services.runtime_settings import REDACTED
-from app.services import runtime_settings
+from app.db.session import create_engine_and_session_factory, create_sync_engine
+from app.models import RuntimeSetting, RuntimeSettingAudit
+from app.services import provider_keys
 from app.services.holidays import KasiHolidayClient
 
-TOKEN = "a" * 40
+TOKEN = "aDm5-" * 8
 HEADERS = {"x-transport-admin-token": TOKEN, "x-transport-admin-actor": "ops-admin"}
 ENV_PUBLIC_KEY = "env-public-key-0001"
 DB_HIGHWAY_KEY = "db-highway-key-9876"
@@ -60,138 +58,41 @@ def _statuses(response) -> dict[str, dict]:
 # --- 적용 규칙(단위) -------------------------------------------------------------------------------
 
 
-def test_db_value_overrides_env_and_falls_back_when_removed() -> None:
-    settings = Settings(database_url="sqlite+aiosqlite://", kex_ex_api_key="env-highway-key",
-                        openai_api_key=None)
+@pytest.mark.parametrize("kind", ["api", "worker"])
+@pytest.mark.parametrize("case", PROVIDER_KEY_CASES, ids=lambda case: case.__name__)
+def test_common_provider_key_contract(case, kind: str, test_settings: Settings) -> None:
+    url = test_settings.database_url
+    if not url.startswith("postgresql"):
+        pytest.skip("PostgreSQL TEST_DATABASE_URL에서만 실행한다")
 
-    changed = runtime_settings.apply_overrides(settings, {"kex_ex_api_key": DB_HIGHWAY_KEY,
-                                                          "openai_api_key": "sk-db-openai-key",
-                                                          "not_allowed": "ignored-value"})
-    assert changed == {"kex_ex_api_key", "openai_api_key"}
-    assert settings.kex_ex_api_key == DB_HIGHWAY_KEY
-    assert isinstance(settings.openai_api_key, SecretStr)
-    assert settings.openai_api_key.get_secret_value() == "sk-db-openai-key"
-    assert not hasattr(settings, "not_allowed")
+    def make(encryption_key, environment):
+        settings = Settings(database_url=url, transport_credential_encryption_key=encryption_key,
+                            **{"kric_service_key": None, "vworld_api_key": None, **environment})
+        if kind == "worker":
+            return provider_keys.worker_keys(settings)
+        return provider_keys.api_keys(create_engine_and_session_factory(url)[0], settings, on_change=lambda _changed: None)
 
-    # 같은 값이면 바뀐 것이 없다. DB 값이 지워지면 env 원래 값으로 돌아간다.
-    assert runtime_settings.apply_overrides(settings, {"kex_ex_api_key": DB_HIGHWAY_KEY,
-                                                       "openai_api_key": "sk-db-openai-key"}) == set()
-    assert runtime_settings.apply_overrides(settings, {}) == {"kex_ex_api_key", "openai_api_key"}
-    assert settings.kex_ex_api_key == "env-highway-key"
-    assert settings.openai_api_key is None
-    # 가림 목록에는 env 원래 값이 남는다.
-    assert "env-highway-key" in runtime_settings.secret_values(settings)
+    def audit_count() -> int:
+        with create_sync_engine(url).connect() as connection:
+            return connection.scalar(select(func.count()).select_from(RuntimeSettingAudit))
+
+    run_provider_key_case(case, make, names=("vworld_api_key", "kric_service_key"), audit_count=audit_count)
 
 
-def test_normalize_update_blank_keeps_and_rejects_unknown_or_malformed() -> None:
-    writes, clear = runtime_settings.normalize_update(
-        {"kex_ex_api_key": "  ", "kric_service_key": None, "vworld_api_key": " vworld-key-1234 "}, ["kakao_rest_api_key"],
-    )
-    assert writes == {"vworld_api_key": "vworld-key-1234"}
-    assert clear == ["kakao_rest_api_key"]
-    for values, clear_keys in (
-        ({"transport_admin_write_token": "x" * 40}, []),
-        ({}, ["database_url"]),
-        ({"kex_ex_api_key": "has space inside"}, []),
-        ({"kex_ex_api_key": "short"}, []),
-        ({"kex_ex_api_key": "valid-key-12345"}, ["kex_ex_api_key"]),
-    ):
-        with pytest.raises(runtime_settings.InvalidSettingsUpdate):
-            runtime_settings.normalize_update(values, clear_keys)
-
-
-def test_secret_hint_masks() -> None:
-    assert runtime_settings.secret_hint(None) is None
-    assert runtime_settings.secret_hint("   ") is None
-    assert runtime_settings.secret_hint("short-key-1") is None  # 12자 미만은 힌트 없음(common 1.7.0)
-    assert runtime_settings.secret_hint("abcdefgh1234") == "1234"
-    assert runtime_settings.secret_hint("abcdefghijkl1234") == "1234"
-
-
-def test_refresh_sync_first_load_failure_does_not_fall_back_to_env() -> None:
-    """한 번도 DB 값을 읽지 못했으면 env 키로 수집하지 않는다(AC-16): 키를 비우고 op을 실패시킨다."""
-    settings = Settings(database_url="postgresql+asyncpg://unused@127.0.0.1:1/unused", kric_service_key="env-kric-key")
-
-    async def failing(_target: Settings) -> set[str]:
-        raise ConnectionError("db down secret-ish detail")
-
-    with pytest.raises(runtime_settings.ProviderKeysUnavailable) as raised:
-        runtime_settings.refresh_sync(settings, loader=failing)
-    assert "secret-ish" not in str(raised.value)
+def test_worker_does_not_use_environment_until_the_store_is_read() -> None:
+    settings = Settings(database_url="postgresql+asyncpg://unused:private-password@127.0.0.1:1/unused",
+                        kric_service_key="env-kric-key")
+    with pytest.raises(ProviderKeyUnavailable) as raised:
+        provider_keys.refresh_worker_keys(settings)
+    assert raised.value.code == PROVIDER_KEYS_NOT_LOADED and "private-password" not in str(raised.value)
     assert settings.kric_service_key is None
-    assert not runtime_settings.loaded(settings)
-
-    async def loader(target: Settings) -> set[str]:
-        target._provider_key_state.loaded = True
-        return runtime_settings.apply_overrides(target, {})
-
-    runtime_settings.refresh_sync(settings, loader=loader)  # 실패 뒤 바로 다시 읽는다(TTL 없음)
-    assert settings.kric_service_key == "env-kric-key"  # 읽은 뒤에는 DB 값이 없으면 env다
+    assert "env-kric-key" in provider_keys.secret_values(settings)
+    assert "env-kric-key" not in repr(settings) + repr(settings._provider_keys)
 
 
-def test_refresh_sync_inside_running_loop_before_first_load_fails_closed() -> None:
-    settings = Settings(database_url="postgresql+asyncpg://unused@127.0.0.1:1/unused", kric_service_key="env-kric-key")
-
-    async def inside_loop() -> None:
-        runtime_settings.refresh_sync(settings, loader=lambda _s: asyncio.sleep(0, set()))
-
-    with pytest.raises(runtime_settings.ProviderKeysUnavailable):
-        asyncio.run(inside_loop())
-    assert settings.kric_service_key is None
-
-
-def test_fail_closed_keeps_values_after_a_successful_load() -> None:
-    settings = Settings(database_url="sqlite+aiosqlite:///unused.db", kric_service_key="env-kric-key")
-    runtime_settings.fail_closed(settings)
-    assert settings.kric_service_key is None
-    settings._provider_key_state.loaded = True
-    runtime_settings.apply_overrides(settings, {"kric_service_key": "db-kric-key-0001"})
-    runtime_settings.fail_closed(settings)
-    assert settings.kric_service_key == "db-kric-key-0001"
-
-
-def test_state_repr_does_not_include_plaintext_keys() -> None:
-    settings = Settings(database_url="sqlite+aiosqlite:///unused.db", kric_service_key="env-kric-key-plain")
-    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-kex-key-plain-01"})
-    text = repr(settings._provider_key_state)
-    assert "env-kric-key-plain" not in text and "db-kex-key-plain-01" not in text
-
-
-def test_refresh_sync_uses_ttl_and_keeps_last_value_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = Settings(database_url="postgresql+asyncpg://unused@127.0.0.1:1/unused", kric_service_key="env-kric-key")
-    calls: list[str] = []
-
-    async def loader(target: Settings) -> set[str]:
-        calls.append("load")
-        target._provider_key_state.checked_at = runtime_settings.time.monotonic()
-        target._provider_key_state.loaded = True
-        return runtime_settings.apply_overrides(target, {"kric_service_key": "db-kric-key-0001"})
-
-    assert runtime_settings.refresh_sync(settings, loader=loader) is settings
-    assert settings.kric_service_key == "db-kric-key-0001"
-    runtime_settings.refresh_sync(settings, loader=loader)  # TTL 안 — 다시 읽지 않는다
-    assert calls == ["load"]
-
-    async def failing(_target: Settings) -> set[str]:
-        raise ConnectionError("db down")
-
-    settings._provider_key_state.checked_at = None
-    runtime_settings.refresh_sync(settings, loader=failing)
-    assert settings.kric_service_key == "db-kric-key-0001"  # 실패하면 마지막 값을 유지한다
-
-    # 실행 중인 event loop 안에서는 막지 않고 그대로 돌려준다.
-    settings._provider_key_state.checked_at = None
-
-    async def inside_loop() -> None:
-        runtime_settings.refresh_sync(settings, loader=loader)
-
-    asyncio.run(inside_loop())
-    assert calls == ["load"]
-
-
-def test_refresh_sync_skips_non_postgres_without_loader(tmp_path: Path) -> None:
+def test_worker_leaves_other_databases_alone(tmp_path: Path) -> None:
     settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'never.sqlite3'}", kex_ex_api_key="env-key-1")
-    runtime_settings.refresh_sync(settings)
+    assert provider_keys.refresh_worker_keys(settings) is settings
     assert settings.kex_ex_api_key == "env-key-1"
     assert not (tmp_path / "never.sqlite3").exists()
 
@@ -201,7 +102,6 @@ def test_refresh_sync_skips_non_postgres_without_loader(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("token, headers", [
     (None, HEADERS),
-    ("short-token", {"x-transport-admin-token": "short-token"}),
     (TOKEN, {}),
     (TOKEN, {"x-transport-admin-token": "b" * 40}),
 ])
@@ -226,8 +126,6 @@ def _seed_overrides(client: TestClient, values: dict[str, str], headers: dict[st
 
 
 def _setting_rows(client: TestClient) -> list:
-    from app.models import RuntimeSetting
-
     async def read() -> list:
         async with client.app.state.session_factory() as session:
             return list((await session.scalars(select(RuntimeSetting))).all())
@@ -264,17 +162,7 @@ def test_key_writes_return_503_without_cipher_key_and_status_still_works(tmp_pat
         assert settings.kex_ex_api_key is None and settings.data_go_kr_service_key == ENV_PUBLIC_KEY
         # 지우기(env로 되돌리기)는 key 없이도 된다.
         assert client.patch("/v1/admin/settings", headers=HEADERS,
-                            json={"clear_provider_keys": ["kex_ex_api_key"]}).status_code == 200
-
-        # 서비스 함수 수준에서도 막힌다(다른 호출자가 평문을 쓸 수 없다).
-        async def direct() -> None:
-            async with client.app.state.session_factory() as session:
-                await runtime_settings.update_provider_keys(
-                    session, secret_cipher=None, writes={"kex_ex_api_key": DB_HIGHWAY_KEY}, clear=[], actor="pytest")
-
-        with pytest.raises(SecretKeyMissing):
-            client.portal.call(direct)
-        assert _setting_rows(client) == []
+                            json={"provider_keys": {"kex_ex_api_key": None}}).status_code == 200
 
 
 def test_invalid_cipher_key_fails_startup_without_leaking() -> None:
@@ -312,7 +200,6 @@ def test_write_stores_only_ciphertext_and_read_decrypts(tmp_path: Path, caplog: 
         from sqlalchemy.exc import IntegrityError
 
         from app.core.time_utils import now_utc
-        from app.models import RuntimeSetting
 
         async def plaintext_insert() -> None:
             async with client.app.state.session_factory() as session:
@@ -357,54 +244,17 @@ def test_write_stores_only_ciphertext_and_read_decrypts(tmp_path: Path, caplog: 
         assert status["status"] == {"configured": True, "hint": "2468", "error": "SECRET_KEY_MISSING"}
         assert keyless.kex_ex_api_key is None
         # 지우기는 key 없이도 된다 — env로 돌아간다.
-        cleared = client.patch("/v1/admin/settings", headers=HEADERS, json={"clear_provider_keys": ["kex_ex_api_key"]})
+        cleared = client.patch("/v1/admin/settings", headers=HEADERS, json={"provider_keys": {"kex_ex_api_key": None}})
         assert cleared.status_code == 200
         assert _statuses(cleared)["kex_ex_api_key"]["source"] == "env"
         assert keyless.kex_ex_api_key == "env-highway-key-1"
-
-
-def test_key_rotation_reencrypts_with_first_key(tmp_path: Path) -> None:
-    settings = _settings(tmp_path)
-    with TestClient(create_app(settings)) as client:
-        _seed_overrides(client, {"kex_ex_api_key": DB_HIGHWAY_KEY, "kric_service_key": "db-kric-key-4321"})
-        old_tokens = {row.key: row.ciphertext for row in _setting_rows(client)}
-        rotating = SecretCipher([OTHER_CIPHER_KEY, CIPHER_KEY])  # 새 key를 맨 앞에(`NEW,OLD`)
-
-        async def rotate() -> int:
-            async with client.app.state.session_factory() as session:
-                return await runtime_settings.rotate_provider_keys(session, rotating)
-
-        assert client.portal.call(rotate) == 2
-        rows = {row.key: row for row in _setting_rows(client)}
-        assert all(rows[key].ciphertext != token for key, token in old_tokens.items())
-        new_only = SecretCipher([OTHER_CIPHER_KEY])
-        assert new_only.decrypt(rows["kex_ex_api_key"].ciphertext) == DB_HIGHWAY_KEY
-        assert new_only.decrypt(rows["kric_service_key"].ciphertext) == "db-kric-key-4321"
-        with pytest.raises(SecretDecryptError):
-            SecretCipher([CIPHER_KEY]).decrypt(rows["kex_ex_api_key"].ciphertext)
-        assert rows["kex_ex_api_key"].hint == "9876"  # 힌트는 그대로
-
-        # 어느 key로도 풀리지 않으면 아무것도 바꾸지 않는다.
-        async def rotate_wrong() -> int:
-            async with client.app.state.session_factory() as session:
-                return await runtime_settings.rotate_provider_keys(session, SecretCipher([SecretCipher.generate_key()]))
-
-        with pytest.raises(SecretDecryptError):
-            client.portal.call(rotate_wrong)
-        assert {row.key: row.ciphertext for row in _setting_rows(client)} == {
-            key: row.ciphertext for key, row in rows.items()}
-
-    # 옛 key를 뺀 새 key만으로 뜬 프로세스가 값을 읽는다.
-    rotated = _settings(tmp_path, transport_credential_encryption_key=OTHER_CIPHER_KEY)
-    with TestClient(create_app(rotated)):
-        assert rotated.kex_ex_api_key == DB_HIGHWAY_KEY
 
 
 def test_db_override_applies_immediately_and_clear_is_audited(tmp_path: Path) -> None:
     settings = _settings(tmp_path, data_go_kr_service_key=ENV_PUBLIC_KEY)
     with TestClient(create_app(settings)) as client:
         initial = _statuses(client.get("/v1/admin/settings", headers=HEADERS))
-        assert [key.name for key in runtime_settings.PROVIDER_KEYS] == list(initial)
+        assert [key.name for key in provider_keys.KEYS] == list(initial)
         assert initial["data_go_kr_service_key"]["source"] == "env"
         assert initial["data_go_kr_service_key"]["status"] == {"configured": True, "hint": "0001", "error": None}
         assert initial["kex_ex_api_key"]["source"] == "none"
@@ -426,7 +276,7 @@ def test_db_override_applies_immediately_and_clear_is_audited(tmp_path: Path) ->
 
         # clear는 env로 되돌린다.
         kept = _statuses(client.patch("/v1/admin/settings", headers=HEADERS,
-                                      json={"clear_provider_keys": ["data_go_kr_service_key"]}))
+                                      json={"provider_keys": {"data_go_kr_service_key": None}}))
         assert kept["kex_ex_api_key"]["source"] == "db"
         assert kept["data_go_kr_service_key"]["source"] == "env"
         assert kept["data_go_kr_service_key"]["updated_at"] is None
@@ -436,7 +286,10 @@ def test_db_override_applies_immediately_and_clear_is_audited(tmp_path: Path) ->
         rejected = client.patch("/v1/admin/settings", headers=HEADERS, json={
             "provider_keys": {"transport_admin_write_token": "x" * 40},
         })
-        assert rejected.status_code == 422
+        assert rejected.status_code == 422 and rejected.json()["code"] == "INVALID_PROVIDER_KEY"
+        # 이름을 잘못 적은 요청의 값이 응답에 되돌아오지 않는다.
+        malformed = client.patch("/v1/admin/settings", headers=HEADERS, json={"vworld_api_key": "pasted-secret-value"})
+        assert malformed.status_code == 422 and "pasted-secret-value" not in malformed.text
 
         rows = _audits(client)
         assert [row.payload for row in rows] == [
@@ -452,7 +305,6 @@ def test_db_value_is_loaded_at_startup_and_public_key_transition_rebuilds_client
         assert client.app.state.collection_service.client_mode == "sample"
         before = client.app.state.holiday_service
         _seed_overrides(client, {"data_go_kr_service_key": "db-public-key-7777"})
-        assert client.patch("/v1/admin/settings", headers=HEADERS, json={}).status_code == 200
         # 키가 없다가 생기면 sample/실제 client를 생성 때 고르는 서비스를 다시 만든다.
         assert client.app.state.holiday_service is not before
         assert isinstance(client.app.state.holiday_service.client, KasiHolidayClient)
@@ -501,69 +353,6 @@ def test_auth_events_record_and_page_newest_first(tmp_path: Path) -> None:
             assert client.post("/v1/admin/auth-events", headers=HEADERS, json=invalid).status_code == 422, invalid
 
 
-def test_refresh_sync_reads_postgres_override(test_settings: Settings) -> None:
-    """Dagster op 경로(`refresh_sync` 기본 loader)는 PostgreSQL의 DB 값을 실제로 읽는다(CI PostgreSQL에서만)."""
-    if not test_settings.database_url.startswith("postgresql"):
-        pytest.skip("PostgreSQL TEST_DATABASE_URL에서만 실행한다")
-    from app.db.session import create_engine_and_session_factory, init_database
-
-    async def seed() -> None:
-        engine, factory = create_engine_and_session_factory(test_settings.database_url)
-        try:
-            await init_database(engine)
-            async with factory() as session:
-                from app.core.time_utils import now_utc
-                from app.models import RuntimeSetting
-
-                session.add(RuntimeSetting(key="kric_service_key",
-                                           ciphertext=SecretCipher([CIPHER_KEY]).encrypt("db-kric-key-4321"),
-                                           hint="4321", updated_at=now_utc(), updated_by="pytest"))
-                await session.commit()
-        finally:
-            await engine.dispose()
-
-    asyncio.run(seed())
-    collector = Settings(database_url=test_settings.database_url, kric_service_key="env-kric-key",
-                         transport_credential_encryption_key=CIPHER_KEY)
-    runtime_settings.refresh_sync(collector)
-    assert collector.kric_service_key == "db-kric-key-4321"
-    # key 없는 Dagster 프로세스는 DB 값을 읽지 못하고, env로 넘어가지 않는다(AC-16).
-    keyless = Settings(database_url=test_settings.database_url, kric_service_key="env-kric-key")
-    runtime_settings.refresh_sync(keyless)
-    assert keyless.kric_service_key is None
-
-
-@pytest.mark.parametrize("key", ["+//+AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=", "-__-AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw="])
-def test_values_sealed_by_cryptography_50_are_read_from_the_settings_table(tmp_path: Path, key: str) -> None:
-    """cryptography 50.0.2가 만든 고정 값(공통 규칙 AC-16. 이 앱은 ASCII 값만 받아 공통 예시와 원문이 다르다). 두 key는 같은 32바이트이고 시험용이다. 51의 `Fernet`은 `+`나 `/`가 든 key를 거절한다."""
-    sealed = ("gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAFBegPnI8womqYGWWCN08UKQ-vy7GAYhoIDpAZYmBGN0"
-              "7DYEWv0U3KWBA3jvH-g_QQW-xDDn3yZvlVWIYuWUAZU=")
-    from app.core.time_utils import now_utc
-    from app.models import RuntimeSetting
-
-    settings = _settings(tmp_path, transport_credential_encryption_key=key)
-    with TestClient(create_app(settings)) as client:
-        async def refresh() -> None:
-            async with client.app.state.session_factory() as session:
-                session.add(RuntimeSetting(key="kric_service_key", ciphertext=sealed, hint="0001",
-                                           updated_at=now_utc(), updated_by="pytest"))
-                await session.commit()
-            await runtime_settings.refresh(settings, client.app.state.session_factory, force=True)
-
-        client.portal.call(refresh)
-        assert settings.kric_service_key == "test-provider-key-0001"
-        assert _statuses(client.get("/v1/admin/settings", headers=HEADERS))["kric_service_key"]["status"]["error"] is None
-
-
-def test_secret_values_remember_rotated_keys() -> None:
-    settings = Settings(database_url="sqlite+aiosqlite://", kex_ex_api_key="env-highway-key")
-    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-highway-key-old"})
-    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-highway-key-new"})
-    runtime_settings.apply_overrides(settings, {})
-    # 교체로 물러난 키를 쥔 client가 남아 있을 수 있으므로 계속 가린다.
-    assert {"env-highway-key", "db-highway-key-old", "db-highway-key-new"} <= set(runtime_settings.secret_values(settings))
-
-
 def test_key_rotation_rebuilds_transport_service_and_decodes_actor(tmp_path: Path) -> None:
     settings = _settings(tmp_path, kex_ex_api_key="env-highway-key-1")
     with TestClient(create_app(settings)) as client:
@@ -572,7 +361,6 @@ def test_key_rotation_rebuilds_transport_service_and_decodes_actor(tmp_path: Pat
         # 관리 BFF는 한글 행위자 이름을 퍼센트 인코딩해 싣는다.
         assert client.get("/v1/admin/me", headers=headers).json()["actor"] == "관리자"
         _seed_overrides(client, {"kex_ex_api_key": DB_HIGHWAY_KEY})
-        assert client.patch("/v1/admin/settings", headers=headers, json={}).status_code == 200
         assert settings.kex_ex_api_key == DB_HIGHWAY_KEY
         # 고속도로·유가 provider는 생성 때 키를 잡으므로 새 키로 다시 만든다(옛 것은 유예 뒤 닫는다).
         assert client.app.state.transport_collection_service is not before
@@ -599,11 +387,24 @@ def test_auth_event_retention_prunes_old_rows(tmp_path: Path) -> None:
         assert [(item["type"], item["outcome"]) for item in items] == [("login", "failure"), ("logout", "success")]
 
 
+def _worker_with_row(settings: Settings, name: str, ciphertext: str) -> None:
+    """저장한 행이 하나 있는 메모리 DB를 읽은 저장소를 설정에 붙인다."""
+    from app.core.time_utils import now_utc
+
+    keys = provider_keys.worker_keys(settings)
+    RuntimeSetting.__table__.create(keys.engine)
+    with keys.engine.begin() as connection:
+        connection.execute(insert(RuntimeSetting).values(key=name, ciphertext=ciphertext, updated_at=now_utc()))
+    keys.refresh(force=True)
+
+
 def test_settings_serialization_and_dagster_secret_forms_cover_db_values(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.dagster import definitions as dagster_definitions
 
-    settings = Settings(database_url="sqlite+aiosqlite://", scheduler_mode="dagster", openai_api_key="sk-openai-secret-123")
-    runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-decrypted-kex-key-7777"})
+    settings = Settings(database_url="sqlite+aiosqlite://", scheduler_mode="dagster", openai_api_key="sk-openai-secret-123",
+                        transport_credential_encryption_key=CIPHER_KEY)
+    _worker_with_row(settings, "kex_ex_api_key", SecretCipher([CIPHER_KEY]).encrypt("db-decrypted-kex-key-7777"))
+    assert settings.kex_ex_api_key == "db-decrypted-kex-key-7777"
     assert "sk-openai-secret-123" not in repr(settings)
     monkeypatch.setattr(dagster_definitions, "get_settings", lambda: settings)
     assert "db-decrypted-kex-key-7777" in dagster_definitions._secret_forms()
@@ -614,17 +415,17 @@ def test_withheld_keys_do_not_fall_back_to_sample_clients(make_withheld: str) ->
     """읽을 수 없어 빈 키는 '설정 없음'이 아니다 — 표본(fixture) client로도 대신하지 않는다(가짜 자료 방지)."""
     from app.services import collection, flight_status, holidays, transport_collection
 
-    settings = Settings(database_url="sqlite+aiosqlite:///unused.db", data_go_kr_service_key="env-public-key-0001",
+    settings = Settings(database_url="sqlite+aiosqlite://", data_go_kr_service_key="env-public-key-0001",
                         kex_ex_api_key="env-kex-key-00001", use_sample_client_when_no_key=True,
                         transport_collection_enabled=True)
     if make_withheld == "unreadable":
-        runtime_settings.apply_overrides(settings, {}, {"data_go_kr_service_key": "SECRET_DECRYPT_FAILED",
-                                                        "kex_ex_api_key": "SECRET_KEY_MISSING"})
+        # 다른 키 하나만 풀 수 없어도 막는다.
+        _worker_with_row(settings, "data_go_kr_service_key", SecretCipher([OTHER_CIPHER_KEY]).encrypt("db-public-key-5555"))
     else:
-        runtime_settings.fail_closed(settings)
+        provider_keys.worker_keys(settings)
     assert settings.data_go_kr_service_key is None
-    assert runtime_settings.withheld(settings)
-    assert not runtime_settings.sample_clients_allowed(settings)
+    assert provider_keys.withheld(settings)
+    assert not provider_keys.sample_clients_allowed(settings)
     assert isinstance(collection.build_public_data_client(settings), collection.WithheldPublicDataClient)
     # 표본 적재(`seed_sample_data`)는 client_mode == "sample"일 때만 돈다 — 읽을 수 없는 키는 "withheld"라 적재하지 않는다.
     assert collection.CollectionService(settings).client_mode == "withheld"
@@ -639,6 +440,6 @@ def test_missing_keys_still_use_sample_clients_when_allowed() -> None:
 
     settings = Settings(database_url="sqlite+aiosqlite:///unused.db", data_go_kr_service_key=None,
                         use_sample_client_when_no_key=True)
-    runtime_settings.apply_overrides(settings, {})
-    assert not runtime_settings.withheld(settings)
+    provider_keys.worker_keys(settings)._apply({}, 0)
+    assert not provider_keys.withheld(settings)
     assert isinstance(collection.build_public_data_client(settings), collection.FixturePublicDataClient)

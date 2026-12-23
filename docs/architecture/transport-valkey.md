@@ -32,6 +32,8 @@ Odroid에서 먼저 동일 원장에 대한 사용 전후 응답·오류·페이
 - 단순 목록은 다음 커서를 사용한다. 근처와 경계 상자 검색은 커서를 쓰지 않는다.
   주유소·돌발의 POST `/near-batch`는 최대 60개 중심, 반경 50 km, 최대 500개 결과다.
   같은 장소는 최소 거리 한 건으로 반환한다. 세대가 만료되면 409 이후 첫 페이지부터 다시 읽는다.
+- GET `/ferry-ports`와 `/ferry-ports/{port_key}/timetable`은 PostgreSQL에서 직접 읽는다. Valkey 색인을 쓰지 않고 `/status`에도 나오지 않는다.
+  규칙은 [서비스 내보내기 11절](service-exports.md#11-여객선-항구와-계획-시간표-2026-12-23)에 있다.
 - GET `/fuel-stations/unobserved`는 유가 자료에 90일 넘게 나오지 않은 주유소를 PostgreSQL에서 판정해 한 번에 준다. Valkey 색인을 쓰지 않는다.
   규칙은 [서비스 내보내기 10절](service-exports.md#10-오래-나오지-않은-주유소-2026-12-22)에 있다.
 - GET `/fuel-stations/{feature_id}/price-history`는 PostgreSQL 이력 조회와 서명 커서를 그대로 쓴다.

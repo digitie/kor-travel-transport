@@ -29,7 +29,7 @@ from app.services.place_map_admission import (
 )
 
 PLACES = "/v1/transport/features/places"
-TOKEN = "a" * 40
+TOKEN = "aDm5-" * 8
 # 관리 BFF(route.ts)와 같은 방식으로 만든 증명. 쓰기 토큰 자체는 조회 경로에 실리지 않는다.
 PROOF = hmac.new(TOKEN.encode(), b"places-admin-lane", hashlib.sha256).hexdigest()
 LANE = "x-transport-places-lane"

@@ -23,9 +23,16 @@
 - T1 경로: `GET /v1/service/exports/{fuel-stations,rest-areas,rest-area-fuel-prices,highway-incidents/active,airports,rest-area-food}`.
   모양은 kor-travel-concierge export와 같은 무-envelope `{items, next_cursor, has_more}` + `collection`(근거 수집의 마지막
   성공·실패·stale) + `generated_at`. cursor는 불투명 문자열이고 각 item은 안정 자연키와 원본 provider 행(`raw`)을 담는다.
-- 인증: 헤더 `X-Kor-Travel-Transport-Service-Token`(설정 `TRANSPORT_SERVICE_EXPORT_TOKEN`, 32자 이상, 상수 시간 비교)
+- 인증: 헤더 `X-Kor-Travel-Transport-Service-Token`(설정 `TRANSPORT_SERVICE_EXPORT_TOKEN`, 공용 `service_tokens`가 확인)
   **그리고** 접속한 peer 주소(`request.client.host`)가 `SERVICE_EXPORT_ALLOWED_CLIENTS_CSV`(CIDR, 기본 `127.0.0.1/32,::1/128`)
-  안이어야 한다. 하나라도 어긋나면 404다. 토큰이 비면 export 전체가 404다.
+  안이어야 한다. 하나라도 어긋나면 404다. 토큰이 비면 export 전체가 404다. 같은 헤더가 둘이어도 404다.
+  32자 미만이거나 예시 값, 다른 용도의 키와 같은 값이면 API가 뜨지 않는다. 값을 보이지 않고 확인하는 명령은
+  `python -m kortravelcommon.service_tokens TRANSPORT_SERVICE_EXPORT_TOKEN FUEL_REFRESH_INTERNAL_TOKEN TRANSPORT_ADMIN_WRITE_TOKEN`이다.
+  관리 화면의 `TRANSPORT_ADMIN_WRITE_TOKEN`도 같은 규칙으로 본다.
+- 토큰 교체: `TRANSPORT_SERVICE_EXPORT_TOKEN_NEXT`에 새 값을 넣으면 두 값을 모두 받는다. 부르는 앱(Map, PinVi)을 새 값으로 바꾼 뒤
+  지표 `transport_service_token_last_used_timestamp_seconds{key="exports",slot="current"}`가 멈춘 것을 보고 지금 값을 새 값으로 바꾼다.
+  cursor는 다음 값이 있으면 그 값으로 서명하고 두 값으로 확인하므로 바꾸는 동안에도 이어 읽는다. 순서의 정본은 common의
+  `docs/runbooks/api-callers.md`다.
 - **Odroid 운영의 실제 경계(2026-10-19, 7e4e652a)**: Map(n150)은 backend에 직접 붙지 않고 API gateway(12301)의
   `location ^~ /v1/service/exports/`(`deploy/transport-admin/api-gateway.conf.template`)를 거친다. 이 location은
   `TRANSPORT_EXPORT_CONSUMER_CIDR`로 만든 allowlist(`deploy/transport-admin/19-export-allowlist.sh`, 빈 값이면 모두 거부)와 GET만
@@ -255,6 +262,27 @@ Map 호출 감사(T1-03·T1-04·T1-05·T1-06·T1-08·T1-09·RT-04)에 따른 T1�
   이 응답을 근거로 아무것도 숨기지 않는다.
 - 판정 불가일 때 직전 목록은 마지막 성공에서 24시간까지만 쓴다. 그 뒤에는 숨김을 모두 푼다.
 - 성공 응답의 `evaluation.status="unknown"`은 판정 불가가 아니라 새 답이다. 직전 목록을 쓰지 않고 바로 숨김을 모두 푼다.
+
+## 11. 여객선 항구와 계획 시간표 (2026-12-23)
+
+`GET /v1/service/transport/ferry-ports`와 `GET /v1/service/transport/ferry-ports/{port_key}/timetable?date=`를 PinVi가 직접 읽는다. Map은
+항구를 더 싣지 않는다(Map ADR-138). 구현은 `app/services/ferry_service.py`다.
+
+- `port_key`는 Map 장소의 `transport_ref.port_key`와 같다(`data_go_kr_maritime:SEA…`).
+- **장소 번호(`feature_id`)는 소문자 UUID이고 항상 있다. 한 번 정해지면 바뀌지 않는다.** 두 경로가 같은 값을 준다.
+  - Map에 있던 137곳은 Map의 번호를 그대로 쓴다(`app/services/ferry_port_map_ids.csv`, 2026-12-23 추출). 옛 번호(`f_…`)는 `previous_feature_ids`로 준다.
+  - 나머지는 `uuid5(NAMESPACE_URL, "kor-travel-transport:ferry-port:" + port_key)`다. 다시 수집하거나 DB를 새로 만들어도 같다.
+  - 표의 행을 지우거나 규칙을 바꾸지 않는다. 저장된 여행이 항구를 잃는다.
+- **좌표가 없는 항구도 전체 목록에는 있다**(`coord=null`). 어림한 좌표는 주지 않는다. 항로 안내 점(항만 가이드라인)도 좌표로 주지 않는다.
+- **원천에서 사라진 항구도 전체 목록에 남긴다.** 마지막 이름과 좌표, 마지막으로 본 시각(`retired_at`)을 준다. 저장된 여행이 열려야 하기 때문이다.
+  영역·근처 검색에는 나오지 않는다. 다시 나타나면 `retired_at`이 null로 돌아온다.
+- **전체 목록은 `next_cursor`가 null일 때까지 읽는다.** 모은 수가 `freshness.item_count`와 다르면 덜 받은 것이다. 덜 받은 목록으로 "없는 항구"라고
+  판단하지 않는다. 읽는 중에 자료가 바뀌면 409이니 처음부터 다시 읽는다.
+- **시간표는 계획이다.** 운항·결항은 이 원천에 없다. `operation_status_basis="timetable_only"`를 항상 주며, 소비자는 "운항 중"으로 표시하지 않는다.
+- 도착 시각은 주지 않는다. 원천은 목적지가 여럿인 출발편에 도착 시각을 하나만 준다(2026-12-23 운영 1,004편 전부).
+- 원천이 목적지마다 한 줄로 주는 것을 같은 배·같은 시각으로 묶는다. 기항 순서가 없어 목적지는 이름순이다. 운임 0은 뜻을 알 수 없어 null이다.
+- `status`는 출발편이 없는 날(`no_departures`)과 아직 받지 못한 날(`not_collected`)을 가른다. 저장하지 않는 날짜는 422다.
+- 오늘 자료는 30시간, 내일 이후는 8일이 지나면 `stale=true`다. 내일 이후는 처음 한 번만 받는다.
 
 ## 개정 이력
 

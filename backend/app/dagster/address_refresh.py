@@ -6,8 +6,8 @@ from kortravelcommon.address_dagster import address_refresh_definitions
 from kortravelcommon.dagster_deadline import remaining_run_seconds
 
 from app.core.config import get_settings
-from app.services import runtime_settings
 from app.services.address_refresh import address_source, configured, run_address_refresh
+from app.services.provider_keys import refresh_worker_keys
 
 #: 주소 갱신 run 상한(공용 `address_refresh_definitions`의 `dagster/max_runtime`)까지 이만큼 남기고 준비를 끝낸다.
 _PREPARE_RESERVE_SECONDS = 30
@@ -42,7 +42,7 @@ def _prepare_budget(context, cap: float) -> float:
 
 def _run(force):
     # 관리자 설정에서 바꾼 VWorld·카카오 키(DB 값이 env보다 우선)를 적용한다.
-    settings = runtime_settings.refresh_sync(get_settings())
+    settings = refresh_worker_keys(get_settings())
     result = run_address_refresh(settings, force=force)
     if settings.transport_map_current_enabled and configured(settings):
         from app.services.reference_export_preparation import (
@@ -66,7 +66,7 @@ def _run(force):
 
 def _pending():
     # 관리자 설정에서 바꾼 VWorld·카카오 키(DB 값이 env보다 우선)를 적용한다.
-    settings = runtime_settings.refresh_sync(get_settings())
+    settings = refresh_worker_keys(get_settings())
     if not configured(settings):
         return False
     with address_source(settings) as source:

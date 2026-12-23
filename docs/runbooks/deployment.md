@@ -256,7 +256,7 @@ ADR accepted 여부는 별도 증거 정산 후 표시한다.
 - **키를 새로 만들지 않는다** — DB 암호문은 이 값으로 만들어졌다. 옮길 때는 같은 값을 파이프로만 옮기고 env 파일 3종을 백업한다.
   절차·확인·다음 릴리스의 옛 이름 제거는 [계획](../plans/credential-key-naming-alignment.md).
 - 키가 없거나 틀리면: 없음 → 키 저장 503 + 저장된 키는 비어 있음(env·표본으로 대신하지 않음), 틀린 목록 → 기동 실패.
-  교체는 common AC-16 4단계(`python -m app.services.runtime_settings rotate`).
+  교체는 common AC-16 4단계(`python -m app.services.provider_keys rotate`).
 
 ## Odroid 배포 전후 Transport pause·drain·restore(T-DEPLOY-02, 2026-11-30)
 
@@ -273,7 +273,9 @@ clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을
 시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
 예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`, `rail_amenity_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
 생긴 교체만 통과한다. 교체와 사후 검사는 한 명령 안에서 이어져 그 사이에 손으로 멈출 수 없으므로 **코드 기본값이 `STOPPED`여야 한다**.
-이때 `restore`는 기존 것을 모두 되돌린 뒤 "집합이 다르다"며 종료 코드 2로 끝난다. 추가된 이름만 다르면 정상이고, 새 schedule은 그 뒤에 따로 시작한다.
+이때 `restore`에는 `--expect-added NAME`(여러 번)으로 새 이름을 모두 준다. 없어지는 일정은 `--expect-removed NAME`으로 준다. 실제로 달라진 이름이 준 것과
+정확히 같으면 0으로 끝난다. 하나라도 다르거나, 켜져 있던 일정이 사라졌거나, 새 schedule이 켜진 채 생겼으면 2다. 배포 스크립트에서 2를 성공으로 넘기지 않는다.
+새 schedule은 그 뒤에 따로 시작한다.
 
 **2단계 drain(2026-12-03부터 기본).** 전에는 `pause`(전부 정지) 뒤 긴 run을 기다려, 2시간짜리 run 하나가 남으면
 5분 주기 공항·고속도로 수집이 30~90분 끊겼다(2026-12-03 실측: 5분 주기 schedule 공백 11/11이 배포 교체와 겹침). 이제
@@ -337,8 +339,8 @@ $Q restore --snapshot "$S"
 - `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —
   원인을 본 뒤 다시 `drain`하거나 배포를 접고 `restore`한다. QUEUED run도 기다린다(공용 daemon이 꺼내 실행하고 끝낸다).
 - `restore`는 원래 코드 기본값을 따르던 instigator는 reset으로 기본값 추종에 돌리고, 명시 RUNNING은 start, 명시 STOPPED는 그대로
-  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고
-  2로 끝난다. 다시 실행해도 안전하다.
+  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고,
+  다른 이름이 `--expect-removed`·`--expect-added`로 준 것과 정확히 같을 때만 0으로 끝난다. 다시 실행해도 안전하다.
 - **실패 처리**: `--confirm`까지 간 apply는 성공이든 rollback이든 끝난 뒤 반드시 `restore`한다. Manager가
   `rollbackDeferredForQuiet=true`로 rollback을 미뤘으면 run·worker가 스스로 끝나 rollback이 마무리될 때까지 pause를 유지하고,
   그 뒤 `restore`한다. 배포를 시작하지 않고 접을 때도 `restore`한다.
@@ -613,6 +615,8 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 - 1월 6일 `parking-live`, 9일 `ferry` 실행의 `complete`·`done`·`total`. 여객선은 첫날 `complete=false`가 정상이고 다음 날 끝난다.
   예상 완료일은 주차 1월 6일, 여객선 1월 10일이다(선박 약 145척, 하루 100회 기준).
   마지막 회차(주차 9일, 여객선 15일)까지 못 끝내면 실패로 남는다.
+- `ferry` 실행의 `restart=true`, `stage=status`. 운항상태의 배가 예보의 80%보다 적어 게시하지 않았다는 뜻이다. 이전 자료는 그대로다. `reason`이 `too_early`면 마지막 배가 떠나기 전에 돌린 것이다. 손으로 돌릴 때도 22시 이후에 한다
+  ([배가 너무 적으면 게시하지 않는다](../design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
 - 여객선이 끝난 실행의 `past_schedule_empty`. 0이면 공급자가 지난 날짜의 스케줄을 준다. 45 안팎이면 주지 않는 것이므로 수집 방식을 바꾼다
   ([여러 날에 나눠 받기](../design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
 - 기동 직후 `parking_history_rebuild` 종료 로그의 `full_load_ms`. 응답을 막지 않으려고 쉬면서 읽으므로 이전(약 80초)보다 길다.
@@ -634,7 +638,7 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 4. 새 backend 이미지로 `alembic upgrade head`를 한 번 돌린다(0073 → 0075). 이미지 여섯과 5의 명령이 준비된 뒤에 시작하고 곧바로 5를 잇는다. 그 사이에 옛 backend가
    재시작되면 뜨지 못한다. 1분을 넘기면 멈추고 0073으로 내린다.
 5. core(backend, code-server, 공개 웹)를 바꾼 뒤 관리, 유가, 충전소 웹 이미지를 바꾼다.
-6. 일정을 되살린다. 새 일정 하나 때문에 종료 코드가 2다. 추가된 이름이 `rail_amenity_collection_job_schedule` 하나인지 본다.
+6. `restore --expect-added rail_amenity_collection_job_schedule`로 일정을 되살린다. 종료 코드가 0인지 본다.
 7. `rail_amenity_collection_job`을 손으로 한 번 성공시키고 [휴대전화 꼴이 0건인지](#0075-배포--역사-편의시설-파일) 본 뒤 그 일정을 켜고 `RUNNING`인지 확인한다. 성공 기록 없이
    켜면 첫 실패에서 바로 경보가 난다.
 8. 시도가 16곳이 아닌 유가 통계 날을 한 번 조회한다([절차](#일부-시도만-모은-날의-유가-통계-복구)).
@@ -722,7 +726,7 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
     UNION ALL
     SELECT v.value FROM part s, jsonb_array_elements(s.items_json) i, jsonb_each_text(i) v
   ) t, LATERAL (VALUES (normalize(value, NFKC)), (normalize(regexp_replace(value, '[①-⑳⁰¹²³⁴-⁹₀-₉]', ' ', 'g'), NFKC))) r(text)
-   WHERE text ~ '(?<!\d)(?:0*82(?:[\W_]*|\D{0,3})0?(?:[\W_]*|\D{0,3})1|0\)?\s*1|0\s+1\s+)[016789](?:(?:[\W_]*|\D{0,3})\d{3,4}(?:[\W_]*|\D{0,3})\d{4}|(?:[\W_]*\d){7})'
+   WHERE text ~ '(?<!\d)(?:0*82(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*)(?:0(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*))?1|0\)?\s*1|0\s+1\s+)[016789](?:(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*)\d{3,4}(?:[\W_]*|\D{0,3}|[\W_]*[(\[][^()\[\]\d]{0,20}[)\]][\W_]*)\d{4}|(?:[\W_]*\d){7})'
       OR text ~ '(?<!\d)(?:10(?:[^\w,]|_)*\d{4}(?:[^\w,]|_)*\d{4}|1[016789]-?\d{3,4}-?\d{4})(?!\d)'
   );
   SQL
@@ -734,6 +738,43 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
 - **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
   이미지로 그 이미지가 받는 migration까지 내린다. 2026-12-23 운영 이미지(`79e85f93`)는 0073까지만 받으므로 `alembic downgrade 0073_rail_routes`다
   (편의시설과 0074의 표가 지워지고, 다시 올리면 자료를 다시 받는다).
+
+## 시간표 7일·노선 3개월 주기 배포(PR #476)
+
+새 일정은 없다. 다섯 일정의 실행 시각만 바뀐다(노선, 주차 운영 정보, 여객선 시간표, 해운 기준정보, 여객선 운항). DB는 `0076_collection_schedules`가 새 표 세 개를 만든다(수집 일정 화면). 기존 표를
+바꾸지 않는다. 교체 순서는 0073 절과 같다. 코드 서버가 부하를 적거나 외부 API 키를 읽을 때 DB 접속을 잠깐 두 개까지 더 쓴다. 배포 전에 공용 PostgreSQL의 최근 최고 접속 수에 이만큼 여유가 있는지 본다.
+
+**운영에는 이 변경만 얹은 임시 백엔드 이미지가 먼저 올라가 있다**(소유자 지시 2026-12-23. 이미지 label `io.kor-travel-transport.temporary`). 다음 배포가 그 이미지를 덮어쓰므로
+이 PR이 들어 있지 않으면 주기와 시각이 예전으로 돌아간다. 배포할 커밋에 이 PR이 있는지 먼저 확인한다. 그때 24시간이 지난 시간표를 모두 다시 받는다.
+
+**교체 전에 접근 키를 확인한다.** 새 API는 `TRANSPORT_SERVICE_EXPORT_TOKEN`, `FUEL_REFRESH_INTERNAL_TOKEN`, `TRANSPORT_ADMIN_WRITE_TOKEN` 가운데 하나라도 32자보다 짧거나, 예시 값이거나, 서로 같으면 뜨지 않는다. 새 이미지를 올린 뒤
+교체하기 전에 아래를 실행한다. 값은 출력하지 않는다. 종료 코드가 0이 아니면 교체하지 말고 키부터 바꾼다. 쓰는 키가 `없음`으로 나오면
+컨테이너 이름이 틀렸을 수 있으므로 멈추고 이름부터 확인한다(이때도 종료 코드는 0이다). `_NEXT`는 키를 바꾸는 중이 아니면 `없음`이 맞다.
+
+```bash
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <지금 도는 API 컨테이너> \
+  | grep -E '^(TRANSPORT_SERVICE_EXPORT_TOKEN|FUEL_REFRESH_INTERNAL_TOKEN|TRANSPORT_ADMIN_WRITE_TOKEN)(_NEXT)?=' \
+  | docker run --rm --network none --env-file /dev/stdin --entrypoint python <새 API 이미지 ID> \
+      -m kortravelcommon.service_tokens TRANSPORT_SERVICE_EXPORT_TOKEN FUEL_REFRESH_INTERNAL_TOKEN TRANSPORT_ADMIN_WRITE_TOKEN
+```
+
+env 파일의 키를 고친 뒤 재생성하는 배포라면 컨테이너 대신 그 파일에서 같은 `grep`으로 읽는다.
+
+관리 화면의 `TRANSPORT_UI_TRUSTED_PROXY_HOPS`에는 0을 넣지 않는다.
+
+평소 절차로 배포한 뒤 다음을 본다.
+
+- **배포한 날부터 8일 동안 하루 한 번**: 가장 오래된 시간표가 8일을 넘지 않는지, 하루 호출이 약 600회(최대 약 850회)로 줄었는지. 앞의 값은 관리 화면의 수집 상태에 있다.
+- `kric_route_collection_job_schedule`이 `RUNNING`이고 다음 실행이 2027-01-12 21:50인지(1월 기간이 지난 뒤 배포하면 2027-04-12).
+- `mobility_ferry_collection_job_schedule`의 다음 실행이 9~15일 22:20인지. **1월 9일 02:10까지 배포하지 못하면** 옛 이미지가 새벽에 받은 한두 척을 그달 자료로 게시하고, 이달 자료가 있다고 보아
+  나머지 날을 건너뛴다. 그 전에 이 일정의 처리를 정한다.
+- 배포한 다음 날 05:30의 `mobility_specs_collection_job`에서 `received`가 약 100척인지. 그다음 날 나머지를 받고 이후 하루 두 척이다.
+- 그 기간이 끝난 17일에 노선 37개가 모두 12일 이후에 받은 것인지. 아니면 관리 화면에서 직접 실행한다.
+
+- 관리 화면의 수집 일정에 27개가 보이고, 시각만 바꿀 수 있는 수집 하나를 옮기면 1분 안에 Dagster의 다음 실행이 바뀌는지. 확인한 뒤 기본값으로 되돌린다.
+
+**되돌리기**: 옛 backend는 0076 schema에서 기동을 거부한다. 새 이미지로 `alembic downgrade 0075_rail_amenities`를 먼저 돌린다. 화면에서 바꾼 주기와 부하 기록이 지워지고 다시 올려도
+돌아오지 않으므로 바꾼 주기는 내리기 전에 적어 둔다. 옛 이미지로 돌아가면 24시간이 지난 시간표를 모두 다시 받는다. 시간당 500회 상한이 있어 다섯 시간쯤 걸리고, 그동안 다음 열차가 비는 역이 있다.
 
 ## 0073 배포 — 교통 상태 색인 준비와 역 노선 순서(PR #455)
 
@@ -749,13 +790,12 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
    Manager의 교체 뒤 검사가 새 schedule이 `STOPPED`인지까지 본다.
 4. 12301 gateway를 재생성한다. 새 경로(`/v1/service/exports/rail-stations/{키}/detail`)는 재생성 전에도 `/v1/service/exports/` 규칙으로 열려 있다. 재생성으로
    바뀌는 것은 동시 요청 상한이다. 일괄 export와 나눠 쓰는 6에서 상세 시트 몫 8로 옮겨 간다.
-5. 검사가 끝난 뒤 `restore`로 원래 schedule을 되살린다. 새 schedule 때문에 종료 코드가 2다. 출력에서 "snapshot에 없던 새 instigator"가
-   `kric_route_collection_job_schedule` 하나뿐이고 "restore 뒤 다름"·실패·없는 instigator가 없는지 확인한다.
+5. 검사가 끝난 뒤 `restore --expect-added kric_route_collection_job_schedule`로 원래 schedule을 되살린다. 종료 코드가 0인지 확인한다.
 6. 새 schedule만 시작한다: 공용 Dagster UI의 `kor-travel-transport` → Schedules에서 `kric_route_collection_job_schedule`을 **Start**한다(전체 시작은 쓰지
    않는다. Reset은 기본값인 정지로 돌아간다). **이 단계를 빠뜨리면 노선 수집이 돌지 않는다.** 다음 배포부터는 snapshot에 `RUNNING`으로 들어가 다른
    schedule처럼 멈추고 되살아난다.
-7. 첫 노선 수집(`kric_route_collection_job`)은 다음 21:50이나 05:50에 돌고 37개 노선에 약 4분 걸린다. 그 전까지 역 상세의
-   `routes.status`는 `not_collected`다. 기다리지 않으려면 시간표 수집이 끝난 뒤 이 작업을 한 번 실행한다.
+7. 시간표 수집이 끝난 뒤 노선 수집(`kric_route_collection_job`)을 한 번 실행한다. 37개 노선에 약 4분 걸린다. 일정은 1·4·7·10월 12~16일에만 부르므로 기다리면
+   그때까지 역 상세의 `routes.status`가 `not_collected`다.
 
 **배포 뒤 확인**
 
@@ -764,7 +804,7 @@ Manager는 교체 뒤 검사에서 이 release를 거절한다. 이 schedule은 
   조회의 응답 시간이 평소보다 얼마나 느려지는지 [요청 소요 시간 로그](request-timing-logs.md)로 본다. 개발 PC의 합성 자료에서는 휴게소 색인을 만들 때 최대 약 150ms, 나머지는 12ms 이하였다(시작 뒤 첫 공항 색인만 약 180ms).
 - **시작 직후 최대 메모리**: 색인 준비가 시작 warmup(풀 채우기·철도와 여객선 지문·주차 이력 캐시)과 겹친다. 시작 뒤 5분 동안 backend 컨테이너의
   메모리 최댓값과 제한까지의 여유를 기록한다. 문제가 되면 색인 준비만 끈다(아래 "되돌리기"의 2).
-- `kric_route_collection_job_schedule`이 `RUNNING`인지. 수동 실행이 성공하면 이 일정이 멈춰 있어도 14일 동안(`source_status=stale`이 될 때까지) 드러나지 않는다.
+- `kric_route_collection_job_schedule`이 `RUNNING`인지. 수동 실행이 성공하면 이 일정이 멈춰 있어도 100일 동안(`source_status=stale`이 될 때까지) 드러나지 않는다.
 - 첫 노선 수집 뒤 `kric_route_snapshots`에 37행이 `stored`인지, 실행 로그의 `kric_routes`에서 `verified_neighbor_count`가 약 977인지. 크게 작으면 시간표가 빠진 역이 늘었는지 본다.
 
 **되돌리기** — 이전 release로 돌아가지 않고 **앞으로 고치는 배포**를 한다. 일정 이름(`kric_route_collection_job_schedule`)과 migration
@@ -1054,8 +1094,8 @@ Manager 자동 warm의 결과가 `clean: true`면 이 수동 절차는 필요 �
 | (wrapper만) | — | `WARN backend reference artifacts are DISABLED` | API `/health`의 지문이 `null`(`reference_artifacts: "disabled"`) — 매 Map 첫 페이지가 요청 안에서 완전 구성한다. 이미지에 소스가 있는지 확인 |
 | (wrapper만) | — | `WARN backend /health reference_payload_fingerprint is unavailable` | API가 다운이거나 값 형식이 이상하다. 준비를 건너뛰고 smoke만 한다 |
 
-smoke 종료 코드: 0 = 모두 2xx. 3 = 설정 불일치(토큰이 있는데 404, 또는 토큰이 32자 미만이라 export가 닫힘 — 토큰·
-`SERVICE_EXPORT_ALLOWED_CLIENTS_CSV`·라우터 확인). 1 = rail·ferry 첫 페이지가 2xx가 아니거나 시간 초과·연결 실패(다음 Map
+smoke 종료 코드: 0 = 모두 2xx. 3 = 설정 불일치(토큰이 있는데 404 —
+`SERVICE_EXPORT_ALLOWED_CLIENTS_CSV`와 라우터 확인. 32자 미만인 토큰도 3이지만, 그런 토큰으로는 이제 API가 뜨지 않으므로 교체 전에 접근 키부터 확인한다). 1 = rail·ferry 첫 페이지가 2xx가 아니거나 시간 초과·연결 실패(다음 Map
 호출이 요청 안 구성·503을 볼 수 있다. 연결 실패면 포트·기동 상태 확인). 5 = T1 일부가 2xx가 아니다. 줄마다 붙은
 problem `code`(예: `EXPORT_SOURCE_NOT_CURRENT`·`EXPORT_EMPTY_SET`)로 원천 신선도·비활성을 가르며, 배포 문제가 아니다.
 4 = 토큰이 없어 건너뜀(export가 의도적으로 닫혀 있다 — 통과가 아니다).
@@ -1337,11 +1377,11 @@ n150 시계는 UTC이고 Dagster schedule은 `Asia/Seoul`이다(`backend/app/dag
 | 작업 | KST | UTC | 비고 |
 |---|---|---|---|
 | 공항 주차·고속도로 수집 | 5분마다 | 5분마다 | 고속도로 run이 17분까지 걸린 적이 있다 |
-| KRIC 시간표 | 매시 정각 | 매시 정각 | 48시간 guard라 대부분 곧 끝난다 |
-| KRIC 노선별 역 순서 | 05:50, 21:50 | 20:50, 12:50 | 일주일(6일 20시간)이 지난 노선만 부른다. 잠금 때문에 건너뛴 쪽을 다른 쪽이 잇는다 |
+| KRIC 시간표 | 매시 정각 | 매시 정각 | 차례가 된 노선만 7일마다 받는다. 보통 몇 분, 긴 노선의 차례에는 40분쯤 걸린다 |
+| KRIC 노선별 역 순서 | 1·4·7·10월 12~16일 21:50 | 12:50 | 이번 기간에 받은 노선은 부르지 않는다 |
 | 유가 | 00:00·08:00·16:00 | 15:00·23:00·07:00 | 09-21~28 성공 run 0~52분(00:00·08:00 KST 회차가 길다), 09-25 16:00 KST 회차는 `max_runtime_seconds` 4시간에서 실패 |
-| 배편 시간표 | 00:45부터 4시간마다 | 15:45부터 4시간마다 | 04:45·08:45·12:45·16:45·20:45 KST. #44 배포(09-28) 뒤 약 10분, 그 전 140분 |
-| 철도·항구 기준정보 | 03:00(항구는 3일마다) | 18:00 | |
+| 배편 시간표 | 02:45부터 4시간마다 | 17:45부터 4시간마다 | #44 배포(09-28) 뒤 약 10분, 그 전 140분 |
+| 철도·항구 기준정보 | 03:00, 항구는 3일마다 04:12 | 18:00, 19:12 | |
 | 버스 기준정보 | 03:30 | 18:30 | |
 | 옛 transport 백업 cron | 03:00, 3일마다 | 18:00 | `finish`가 지운다 |
 | Manager standalone 백업(geo_dagster·concierge·pinvi) | 12:15~12:55 | 03:15~03:55 | 디스크 I/O가 크다 |

@@ -31,8 +31,9 @@ from app.services.export_price_history import _response, history_statement_deadl
 from app.services.export_rail_timetable import (
     KRIC_FILE_SCOPE, RAIL_REFERENCE_KIND, RAIL_STATION_NOT_FOUND, RailStationMissing, published_station,
 )
-from app.services.kric_route_collection import metro_area, route_age_stale
+from app.services.kric_route_collection import route_age_stale
 from app.services.kric_route_neighbors import match_stations
+from app.services.kric_route_verification import metro_area
 
 RAIL_STATION_DETAIL_UNSUPPORTED = "RAIL_STATION_DETAIL_UNSUPPORTED"
 _NOT_FOUND_DETAILS = {

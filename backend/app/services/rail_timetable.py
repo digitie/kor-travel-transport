@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.time_utils import now_utc, to_seoul
 from app.models import KricStationCode, KricTimetableAttempt, KricTimetableSnapshot, RailServiceDay, RailStationReference
 from app.schemas import RailDepartureItem, RailTimetableItem, RailTimetableResponse
-from app.services.kric_collection import aware
+from app.services.kric_collection import TIMETABLE_STALE_AFTER, aware
 
 #: 공휴일 달력(`rail_service_days`)의 운행 요일을 믿는 확인 나이 상한. 넘으면 날짜로 요일을 정하지 않는다.
 CALENDAR_MAX_AGE = timedelta(hours=48)
@@ -38,7 +38,8 @@ def _holiday_reference(
 def can_show_next(basis: str, item: RailTimetableItem) -> bool:
     # 토요일 자료가 없다는 응답만으로 실제 토요일 운행 시각이 휴일과 같다고 볼 수 없다.
     return (basis == "calendar" and item.status == "stored" and item.day_fallback is None
-            and not item.stale and item.collection_status in (None, "stored"))
+            # 새로 받기에 한 번 실패해도 기한 안의 저장본은 그대로 쓴다. 원천이 시간표가 없다고 답한 역만 쓰지 않는다.
+            and not item.stale and item.collection_status != "no_data")
 
 
 def _clock_key(value):
@@ -137,7 +138,7 @@ async def stored_rail_timetables(
             if snapshot.day_code != day_code:
                 item.day_fallback = "saturday_uses_holiday"
             item.collected_at = aware(snapshot.collected_at)
-            item.stale = now - item.collected_at > timedelta(hours=24)
+            item.stale = now - item.collected_at > TIMETABLE_STALE_AFTER
             item.departure_count = len(snapshot.items_json)
             humetro = bool(snapshot.items_json) and all(row.get("provider_operation") == "humetro/stationtime" for row in snapshot.items_json)
             item.source_name = "부산교통공사" if humetro else "KRIC"

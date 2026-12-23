@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "npm@12.0.1",
+  "packageManager": "npm@12.2.3",
   "engines": {
-    "node": "26.13.1",
-    "npm": "12.0.1"
+    "node": "26.15.1",
+    "npm": "12.2.3"
   },
   "scripts": {
     "build": "node build.mjs",
@@ -18,19 +18,19 @@
     "zod": "4.6.7",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "maplibre-gl": "6.17.0",
-    "@kor-travel/tokens": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.7.4.tgz",
-    "@kor-travel/ui": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.7.4.tgz",
+    "maplibre-gl": "6.23.1",
+    "@kor-travel/tokens": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.10.0.tgz",
+    "@kor-travel/ui": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.10.0.tgz",
     "vworld-map-core": "file:../kor-travel-transport-admin/frontend/vendor/vworld-map-core-1.2.0.tgz",
     "vworld-map-web": "file:../kor-travel-transport-admin/frontend/vendor/vworld-map-web-1.2.0.tgz"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
-    "@playwright/test": "1.65.0",
+    "@types/node": "26.6.12",
+    "@playwright/test": "1.66.1",
     "esbuild": "0.28.2",
-    "typescript": "5.9.3",
-    "vitest": "5.1.0",
-    "@types/react": "19.3.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0"
   },
   "allowScripts": {

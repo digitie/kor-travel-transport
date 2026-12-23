@@ -454,6 +454,71 @@ class UnobservedFuelStationsResponse(BaseModel):
     meta: Meta
 
 
+class FerryPortOut(_StateModel):
+    port_key: str = Field(description="Map 장소의 `transport_ref.port_key`와 같다. 시간표 경로에도 이 값을 쓴다.")
+    feature_id: str = Field(
+        description="장소 번호(소문자 UUID). Map에 있던 항구는 Map의 번호이고, 한 번 정해지면 바뀌지 않는다.")
+    previous_feature_ids: list[str] = Field(
+        description="같은 항구를 가리키던 옛 번호. 옛 번호로 저장한 항구도 이 값으로 찾는다. 없으면 빈 목록.")
+    name: str
+    category: str
+    coord: StateCoordinate | None = Field(description="확인한 승선 위치가 없으면 null. 어림한 좌표를 주지 않는다.")
+    coord_source: str | None
+    address: StateAddress
+    has_departures: bool | None = Field(description="저장된 날짜에 출발편이 있는가. 시간표를 받은 적이 없으면 null.")
+    retired_at: AwareDatetime | None = Field(
+        description="원천 목록에서 사라진 항구를 마지막으로 본 시각. 지금도 있으면 null. 전체 목록에만 나오고 영역·근처 검색에는 없다.")
+    distance_m: float | None = None
+
+
+class FerryPortListData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[FerryPortOut]
+    truncated: bool
+    freshness: TransportFreshness
+
+
+class FerryPortListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: FerryPortListData
+    meta: Meta
+
+
+class FerryDestination(_StateModel):
+    port_name: str
+    fare_krw: int | None = Field(description="원천이 0이거나 비어 있으면 null. 무료라는 뜻이 아니다.")
+
+
+class FerryDeparture(_StateModel):
+    departure_time: AwareDatetime
+    vessel_name: str | None
+    destinations: list[FerryDestination] = Field(description="이름순이다. 기항 순서가 아니다.")
+
+
+class FerryTimetableData(_StateModel):
+    port_key: str
+    feature_id: str = Field(
+        description="장소 번호(소문자 UUID). Map에 있던 항구는 Map의 번호이고, 한 번 정해지면 바뀌지 않는다.")
+    previous_feature_ids: list[str] = Field(
+        description="같은 항구를 가리키던 옛 번호. 옛 번호로 저장한 항구도 이 값으로 찾는다. 없으면 빈 목록.")
+    port_name: str
+    service_date: date
+    status: Literal["available", "no_departures", "not_collected"] = Field(
+        description="`no_departures`는 원천이 준 출발편이 0개, `not_collected`는 그 날짜를 아직 받지 못했다는 뜻이다.")
+    collected_at: AwareDatetime | None
+    stale: bool = Field(description="받은 지 오래됐는가. 오늘은 30시간, 내일 이후는 8일이 기준이다.")
+    source_name: str | None
+    operation_status_basis: Literal["timetable_only"] = Field(
+        description="계획 시간표뿐이고 실제 운항·결항은 모른다. '운항 중'으로 표시하지 않는다.")
+    departures: list[FerryDeparture]
+
+
+class FerryTimetableResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: FerryTimetableData
+    meta: Meta
+
+
 class TransportDatasetStatus(BaseModel):
     model_config = ConfigDict(extra="forbid")
     dataset: str

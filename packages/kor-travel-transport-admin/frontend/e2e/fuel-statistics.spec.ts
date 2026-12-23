@@ -1,5 +1,6 @@
 import { disableWebGL } from "./map-initialization";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { adminSessionValue } from "./admin-session";
 
 async function openFilters(page: Page) {
   const trigger = page.locator('[data-slot="map-filter-trigger"]');
@@ -16,7 +17,7 @@ const metrics = { station_count: 12000, average_price: 1700, minimum_price: 1600
 
 test.beforeEach(async ({ page }) => {
   test.skip(process.env.E2E_FUEL_STATISTICS !== "true", "격리 유가 통계 UI 테스트");
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-e2e",
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(),
     url: process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305", httpOnly: true, sameSite: "Strict" }]);
 });
 

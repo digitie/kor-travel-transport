@@ -152,11 +152,24 @@ def test_timetable_station_without_snapshot_is_200_not_collected(rail_client):
 
 def test_timetable_stale_snapshot_has_no_next_departures(rail_client):
     async def age(session):
-        await session.execute(update(KricTimetableSnapshot).values(collected_at=NOW - timedelta(hours=49)))
+        await session.execute(update(KricTimetableSnapshot).values(collected_at=NOW - timedelta(days=8, seconds=1)))
     _run(rail_client, age)
     body = rail_client.get(_url(KEY), headers=HEADERS).json()
     assert body["stale"] is True and body["meta"]["source_status"] == "stale"
     assert body["next_departures_available"] is False and all(not group["next_departures"] for group in body["groups"])
+
+
+@pytest.mark.parametrize("outcome,available", [("error", True), ("pending", True), ("no_data", False)])
+def test_one_failed_refresh_keeps_next_departures_of_a_week_old_table(rail_client, outcome, available):
+    async def fail(session):
+        await session.execute(update(KricTimetableSnapshot).values(collected_at=NOW - timedelta(days=8)))
+        station_ids = (await session.scalars(select(KricTimetableSnapshot.station_id).distinct())).all()
+        session.add_all(KricTimetableAttempt(station_id=station_id, day_code="8", attempted_at=NOW, outcome=outcome, provider="kric")
+                        for station_id in station_ids)
+    _run(rail_client, fail)
+    body = rail_client.get(_url(KEY), headers=HEADERS).json()
+    assert (body["stale"], body["collection_status"], body["next_departures_available"]) == (False, outcome, available)
+    assert any(group["next_departures"] for group in body["groups"]) is available
 
 
 def _not_found(response, code):
@@ -330,7 +343,7 @@ def test_saturday_summary_keeps_station_and_source_metadata_separate(saturday_cl
         other = await session.scalar(select(KricStationCode).where(KricStationCode.station_code == "0223"))
         session.add(KricTimetableSnapshot(station_id=other.id, day_code="7", collected_at=SATURDAY_NOW, items_json=ITEMS))
         await session.execute(update(KricTimetableSnapshot).where(KricTimetableSnapshot.day_code == "9")
-                              .values(collected_at=SATURDAY_NOW - timedelta(hours=25)))
+                              .values(collected_at=SATURDAY_NOW - timedelta(days=8, seconds=1)))
         await session.execute(update(KricTimetableAttempt).where(KricTimetableAttempt.day_code == "9")
                               .values(outcome="error", attempted_at=SATURDAY_NOW))
     _run(saturday_client, prepare)

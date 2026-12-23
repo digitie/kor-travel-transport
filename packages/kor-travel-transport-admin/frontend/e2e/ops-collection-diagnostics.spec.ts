@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { adminSessionValue } from "./admin-session";
 
 const origin = process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305";
 const runId = "6a1f2b3c-4d5e-4f60-8a71-92b3c4d5e6f7";
@@ -14,7 +15,7 @@ const meta = { request_id: runId, duration_ms: 0, generated_at: at };
 const diagnostics = { data: { recent_runs: [failureRun, partialRun], active_runs: [], active_limit_reached: false, schedules: [] }, meta };
 
 async function fixtures(page: Page, capabilities = ["dagster"]) {
-  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: "isolated-e2e", url: origin, httpOnly: true }]);
+  await page.context().addCookies([{ name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: origin, httpOnly: true }]);
   await page.route("**/api/transport/transport/providers", route => route.fulfill({ json: {
     items: [], generated_at: at, ferry_window_start: "2026-12-13", ferry_window_end: "2026-12-23",
     ferry_expected_snapshots: 0, ferry_stored_snapshots: 0,
@@ -36,13 +37,13 @@ test("320px에서 전체 운영 메뉴의 확장 링크를 키보드로 전환�
   const nav = page.getByRole("navigation", { name: "주요 메뉴" });
   const current = nav.locator('[aria-current="page"]');
   await expect(current).toHaveText("로그·요청 타임라인");
-  await expect(nav.getByRole("link")).toHaveCount(31);
+  await expect(nav.getByRole("link")).toHaveCount(32);
   // 공용 buildAdminMenu 순서: 홈 → 도메인 → 운영 콘솔(수집 파이프라인·모니터링·앱 전용 링크(교통 운영 도구)) → 시스템.
   const texts = await nav.getByRole("link").allTextContents();
   expect(texts.slice(0, 3)).toEqual(["홈", "교통 지도", "전기차 충전소"]);
   await expect(nav.getByRole("link", { name: "전기차 충전소", exact: true })).toHaveAttribute("href", "/ev-stations");
-  expect(texts.slice(-14)).toEqual([
-    "운영 개요", "Dagster 카탈로그", "실패 알림", "스케줄·센서", "데이터셋 신선도",
+  expect(texts.slice(-15)).toEqual([
+    "운영 개요", "Dagster 카탈로그", "실패 알림", "스케줄·센서", "수집 일정", "데이터셋 신선도",
     "자원·실시간 지표", "API 호출", "로그·요청 타임라인", "수집 상태", "주소 갱신", "설정", "API 점검", "로그인·관리자 감사", "비밀번호·키",
   ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);

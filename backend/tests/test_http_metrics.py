@@ -10,7 +10,7 @@ from app.core import ops_live
 from app.core.config import Settings
 from app.main import create_app
 
-HEADERS = {"x-transport-admin-token": "test-secret-" * 4}
+HEADERS = {"x-transport-admin-token": "aDm5-" * 8}
 PATH = "/v1/ops/metrics"
 
 
@@ -74,7 +74,7 @@ def test_app_local_samples_normalize_routes_and_preserve_response():
     assert f"transport_http_request_duration_seconds_sum{labels} " in text
     assert '{method="other",route="__unmatched__",status="404"} 1' in text
     assert '{method="GET",route="/sample/error",status="500"} 1' in text
-    assert "secret" not in text and "CUSTOM" not in text
+    assert "secret-" not in text and "CUSTOM" not in text
     # 수명 주기 없이 만든 앱은 DB 읽기 오류만 늘고 자기 경로의 HTTP 표본은 늘지 않는다.
     again = client.get(PATH, headers=HEADERS).text
     assert again.split("# TYPE transport_metrics_errors_total")[0] == text.split("# TYPE transport_metrics_errors_total")[0]
@@ -140,8 +140,8 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
         assert "transport_fuel_state_pairs 0" in initial
         assert 'transport_fuel_last_success_age_seconds{' not in initial
         assert_counter_preinitialized(initial, "transport_metrics_errors_total",
-                                      {"operation": ["fuel_freshness", "provider_keys"]})
-        for code in ("SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"):
+                                      {"operation": ["fuel_freshness"]})
+        for code in ("SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED", "PROVIDER_KEYS_NOT_LOADED"):
             assert f'transport_secret_unreadable{{code="{code}"}} 0' in initial
 
         async def seed():
@@ -153,6 +153,7 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
                 session.add(TransportCollectionState(source=recovery.REST_AREA_FUEL_SOURCE, updated_at=now))
                 session.add(RuntimeSetting(key="vworld_api_key", ciphertext="gAAAAAprivatedata",
                                            hint="HINT", updated_by="private-actor", updated_at=now))
+            await app.state.provider_keys.refresh(force=True)
 
         client.portal.call(seed)
         client.get("/health")
@@ -182,9 +183,6 @@ def test_independent_scrape_errors_and_recovery(monkeypatch):
     async def timeout(*args):
         await asyncio.sleep(5)
 
-    async def broken(*args):
-        raise RuntimeError("private-error")
-
     app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN)
     with TestClient(app) as client:
         with monkeypatch.context() as m:
@@ -195,11 +193,6 @@ def test_independent_scrape_errors_and_recovery(monkeypatch):
             assert 'transport_metrics_errors_total{operation="fuel_freshness"} 1' in text
             assert "transport_fuel_state_pairs" not in text
             assert 'transport_secret_unreadable{code="SECRET_DECRYPT_FAILED"} 0' in text
-        monkeypatch.setattr(http_metrics, "provider_key_statuses", broken)
-        text = client.get(PATH, headers=BEARER).text
-        assert "transport_fuel_state_pairs 0" in text
-        assert 'transport_metrics_errors_total{operation="provider_keys"} 1' in text
-        assert "transport_secret_unreadable" not in text and "private-error" not in text
 
 
 def test_decrypt_failure_and_recovery():
@@ -207,7 +200,6 @@ def test_decrypt_failure_and_recovery():
 
     from app.core.time_utils import now_utc
     from app.models import RuntimeSetting
-    from app.services.runtime_settings import refresh
 
     app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN,
                       transport_credential_encryption_key=Fernet.generate_key().decode())
@@ -219,7 +211,7 @@ def test_decrypt_failure_and_recovery():
                                            hint="HINT", updated_by="private-actor", updated_at=now_utc()))
             else:
                 await session.delete(await session.get(RuntimeSetting, "vworld_api_key"))
-        await refresh(app.state.settings, app.state.session_factory, force=True)
+        await app.state.provider_keys.refresh(force=True)
 
     with TestClient(app) as client:
         for broken in (True, False):
@@ -230,7 +222,8 @@ def test_decrypt_failure_and_recovery():
             assert not any(v in text for v in ("private", "HINT", "vworld_api_key"))
 
 
-@pytest.mark.parametrize("key", ["transport_service_export_token", "fuel_refresh_internal_token"])
+@pytest.mark.parametrize("key", ["transport_service_export_token", "transport_service_export_token_next",
+                                 "fuel_refresh_internal_token"])
 def test_metrics_refuses_shared_service_tokens(key):
     app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN,
                       **{key: SCRAPE_TOKEN})

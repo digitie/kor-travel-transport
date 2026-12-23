@@ -28,9 +28,9 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-it("공개 Fuel에서 수동 갱신 경로만 POST를 허용한다", () => {
-  expect(proxy(post()).headers.get("x-middleware-next")).toBe("1");
-  expect(proxy(new NextRequest(`${origin}/api/public/fuel/places`, { method: "POST" })).status).toBe(405);
+it("공개 Fuel에서 수동 갱신 경로만 POST를 허용한다", async () => {
+  expect((await proxy(post())).headers.get("x-middleware-next")).toBe("1");
+  expect((await proxy(new NextRequest(`${origin}/api/public/fuel/places`, { method: "POST" }))).status).toBe(405);
 });
 
 it("지정한 내부 경로에 서버 전용 토큰과 JSON만 전달한다", async () => {

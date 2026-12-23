@@ -69,12 +69,12 @@ def test_admin_summary_is_read_only_and_fail_closed(test_settings, monkeypatch):
         raise AssertionError("상태 조회에서 provider를 호출했습니다.")
 
     monkeypatch.setattr(VworldKakaoAddressResolver, "reverse", no_provider)
-    settings = test_settings.model_copy(update={"transport_admin_write_token": "a" * 40,
+    settings = test_settings.model_copy(update={"transport_admin_write_token": "aDm5-" * 8,
                                                "vworld_api_key": "private-provider-key"})
     with TestClient(create_app(settings)) as client:
         path = "/v1/transport/admin/address-refresh"
         assert client.get(path).status_code == 404
-        result = client.get(path, headers={"x-transport-admin-token": "a" * 40})
+        result = client.get(path, headers={"x-transport-admin-token": "aDm5-" * 8})
         assert result.status_code == 200
         assert result.json()["refresh_months"] == 6
         assert result.json()["configured"] is True

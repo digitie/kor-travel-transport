@@ -5,12 +5,13 @@ from dataclasses import replace
 from datetime import date
 from io import BytesIO
 import tempfile
+import time
 
 from kric import KricServerError, StationAmenity, StationAmenityFile, parse_station_amenity_xlsx
 from openpyxl import Workbook
 import pytest
 
-from app.services.rail_amenity_copy import ITEM_FIELDS, build_copy, office_phone_numbers, read_copy
+from app.services.rail_amenity_copy import ITEM_FIELDS, _has_mobile, build_copy, office_phone_numbers, read_copy
 
 
 @pytest.mark.parametrize(("value", "expected"), [
@@ -27,7 +28,7 @@ from app.services.rail_amenity_copy import ITEM_FIELDS, build_copy, office_phone
     # 휴대전화가 섞인 칸은 기관 번호까지 통째로 비운다.
     ("02-000-0000(홍길동 010-0000-0000)", None), ("1588-0000 / 010-0000-0000", None),
     ("010    1588-0000", None), ("010 -- 1588-0000", None), ("①010-1588-0000", None), ("00821015880000", None), ("10 1588 0000", None),
-    ("016 1588-0000", None), ("16 / 1588-0000", None), ("담당 10(직)1588-0000", None),
+    ("016 1588-0000", None), ("16 / 1588-0000", None), ("담당 10(직)1588-0000", None), ("010 (직통) 1588-0000", None), ("010(휴대폰)1588-0000", None), ("담당 10 [직통] 1588-0000", None),
     # 정상 기관 번호는 지워지지 않는다.
     ("1899-0000, 1644-0000", "1899-0000, 1644-0000"), ("032-1600-0000", "032-1600-0000"), ("①02-000-0000", "02-000-0000"),
     ("052-000-0000", "052-000-0000"), ("064-000-0000", "064-000-0000"), ("1644-0000", "1644-0000"), ("1899-0000", "1899-0000"),
@@ -67,7 +68,7 @@ def test_the_note_never_leaves_and_a_text_with_a_mobile_number_is_dropped():
     "010\u00a00000\u00a00000", "010\n0000\n0000", "０１０-００００-００００", "+821000000000", "+82 10-0000-0000", "8210 0000 0000", "(010) 0000 - 0000",
     # 구분자가 길거나 섞였거나 보이지 않는 것, 다르게 끊어 적은 것
     "010    0000    0000", "010 -- 0000 -- 0000", "010\u200b0000\u200b0000", "010 - (0000) - 0000", "0 1 0 0 0 0 0 0 0 0 0", "010-00-00-00-00",
-    "010.000.00000", "010(직)0000-0000", "010-0000-0000(내선 0)", "010-0000-00000", "0\ufe0f\u20e31\ufe0f\u20e30\ufe0f\u20e300000000",
+    "010.000.00000", "010(직)0000-0000", "010(직통)0000-0000", "010-0000 (업무용) 0000", "+82 [휴대폰] 10-0000-0000", "010-0000-0000(내선 0)", "010-0000-00000", "0\ufe0f\u20e31\ufe0f\u20e30\ufe0f\u20e300000000",
     # 앞에 붙은 순번과 각주, 국가 번호
     "①010-0000-0000", "²010-0000-0000", "①０１０-００００-００００", "⑴010-0000-0000", "01⓪-0000-0000", "00821000000000", "0082-10-0000-0000",
     "+82 (0)10-0000-0000", "+82)010-0000-0000", "0)10-0000-0000",
@@ -77,6 +78,12 @@ def test_the_note_never_leaves_and_a_text_with_a_mobile_number_is_dropped():
 def test_a_mobile_number_is_found_whatever_separates_the_digits(number):
     copy = _copy({"location": f"역무실 {number}", "operating_hours": f"09:00~18:00 {number}", "phone_number": number, "floor": "1"})
     assert copy["rows"][0]["item"] == {"floor": "1", "reference_date": None}
+
+
+def test_a_long_blank_does_not_slow_the_search():
+    started = time.perf_counter()
+    assert not _has_mobile("82" + " " * 30_000 + "가", "010" + "-" * 30_000 + "가", "82" + "(" * 30_000)
+    assert time.perf_counter() - started < 5
 
 
 @pytest.mark.parametrize("field", ["operator_name", "line_name", "station_name"])

@@ -44,6 +44,8 @@ test.each([
 test.each(["http://127.0.0.1:12305", "https://localhost:3456", "http://[::1]:12305"])(
   "검증한 실제 caller %s에만 쿠키·API 모의 응답·절대 경로를 결박한다", async (baseURL) => {
     vi.stubEnv("E2E_BASE_URL", "https://ignored-environment.invalid");
+    vi.stubEnv("TRANSPORT_UI_PASSWORD", "fixture");
+    vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", "f".repeat(32));
     const fake = fakePage();
     await openIsolatedMenuPage(fake.page, baseURL);
     const origin = requireLoopbackOrigin(baseURL);

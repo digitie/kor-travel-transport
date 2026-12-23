@@ -41,7 +41,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.services import runtime_settings
+from app.services import provider_keys
 from app.core.problems import START_RECORD_TOLERANCE
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import (
@@ -649,7 +649,7 @@ def build_transport_provider(settings: Settings) -> TransportProvider:
     if not settings.transport_collection_enabled:
         return DisabledTransportProvider()
     if (
-        runtime_settings.sample_clients_allowed(settings)
+        provider_keys.sample_clients_allowed(settings)
         and not settings.kex_ex_api_key
         and not settings.data_go_kr_service_key
     ):
