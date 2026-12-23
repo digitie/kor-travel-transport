@@ -51,8 +51,8 @@ def test_mobility_inventory_and_calendar():
             day = 5 + MONTHLY.index(dataset)
             # 이어받는 자료는 며칠 동안 매일 부른다.
             days = {"parking-live": 4, "ferry": 7}.get(dataset, 1)
-            # 주차 운영 정보는 저녁에 받는다(2026-12-23 소유자 승인).
-            at = (19, 20) if dataset == "parking-live" else (2, 10)
+            # 주차 운영 정보와 여객선은 저녁에 받는다(2026-12-23, 12-24 소유자 승인).
+            at = {"parking-live": (19, 20), "ferry": (22, 20)}.get(dataset, (2, 10))
             assert [next(ticks) for _ in range(days * 2)] == [
                 datetime(2028, month, day + n, *at, tzinfo=KST) for month in (2, 3) for n in range(days)]
 

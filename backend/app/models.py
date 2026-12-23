@@ -1845,7 +1845,7 @@ class FerryVesselSpec(Base):
 
     vessel_code: Mapped[str] = mapped_column(String(40), primary_key=True)
     vessel_name: Mapped[str] = mapped_column(String(200))
-    #: 운항상태 목록에 마지막으로 나온 시각.
+    #: 운항예보나 운항상태에 마지막으로 나온 시각.
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     #: 마지막으로 받은 뒤 이어서 받지 못한 횟수.

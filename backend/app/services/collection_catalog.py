@@ -38,8 +38,9 @@ MOBILITY_CRONS = {
     "parking-live": "20 19 6-9 * *",
     "shelters": "10 2 7 * *",
     "ev": "10 2 8 * *",
-    "ferry": "10 2 9-15 * *",
-    # 날마다 두 척씩 돈다. 여객선 운항(02:10)이 그날의 호출을 먼저 쓴다.
+    # 운항상태에는 떠난 배만 나오는 것으로 보여 마지막 배가 떠난 뒤에 받는다(2026-12-24 소유자 승인).
+    "ferry": "20 22 9-15 * *",
+    # 날마다 두 척씩 돈다.
     "specs": "30 5 * * *",
     "forecast": "0 7 * * *",
 }
@@ -148,7 +149,7 @@ _ENTRIES = (
     _spec("mobility_ev_collection", "전기차 충전소", "place", "충전소의 위치, 충전기 종류, 이용 시간", MOBILITY_CRONS["ev"],
           "7분이면 끝난다.", api="15076352", source="한국환경공단", terms="공공저작물 출처표시(제1유형)", edit=_MONTHLY_LOCK),
     _spec("mobility_ferry_collection", "여객선 운항", "timetable", "여객선의 운항 일정과 상태", MOBILITY_CRONS["ferry"],
-          "하루 호출 한도가 작아 나눠 받는다.", api="15142302", source="한국해양교통안전공단", quota=_KOMSA_QUOTA,
+          "그날 배가 모두 떠난 뒤에 받는다(소유자 결정). 호출 한도가 작아 나눠 받는다.", owner=True, api="15142302", source="한국해양교통안전공단", quota=_KOMSA_QUOTA,
           cadence=Cadence(every="한 달에 한 번", mode="resume"), edit=_MONTHLY_LOCK),
     _spec("mobility_specs_collection", "여객선 제원", "reference", "여객선의 크기, 정원, 속력", MOBILITY_CRONS["specs"],
           "하루에 두 척씩 받는다(소유자 결정).", owner=True, api="15142290", source="한국해양교통안전공단", quota=_KOMSA_QUOTA),
