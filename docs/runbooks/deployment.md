@@ -203,7 +203,7 @@ places 동시 상한 거절(`limiting connections by zone`) 평소 0, 메모리 
 `docs/service-current-release.md`). 두 배포 스크립트는 공용 helper
 [`scripts/manager-release-pointer.sh`](../../scripts/manager-release-pointer.sh)로 다음을 한다.
 
-- **교체 전**: `sudo -n ktdctl service-release verify transport`가 exit 0이어야 한다. drift(exit 1)·표식 없음·
+- **교체 전**: `sudo -n ktdctl service-release verify transport --ui-password-gated`가 exit 0이어야 한다. drift(exit 1)·표식 없음·
   `service-release`가 없는 Manager(exit 2)·비밀번호 없는 sudo 불가면 공유 checkout(`deploy-prod.sh`·관리자 배포의
   rsync 전)·override·컨테이너를 바꾸기 전에 멈춘다. `deploy-prod-remote.sh`도 수동 실행에 대비해 다시 본다.
   `prepare-shared-dagster-cutover`와 stage-only는 컨테이너를 바꾸지 않으므로 보지 않는다.
@@ -622,6 +622,9 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 웹 이미지 모양, migration 두 개, 새 일정이 한 release에 들어 있다. 각 절의 확인 항목은 그대로 쓰고 순서만 여기서 정한다. 유가 정기 회차(KST 0·8·16시부터 약 80분)와
 다른 수집이 도는 동안에는 시작하지 않는다.
 
+이 배포에서 꼭 확인할 것 셋: 교체 전 환경 값 비교에서 세 서비스가 모두 `이미지 같음 []`([아래](#core-교체가-중간에-실패했을-때)), 정상으로 끝난 뒤 그 값 파일을 지운 것, 편의시설 첫 수집 뒤
+휴대전화 확인 SQL이 0인 것.
+
 1. 새 이미지 여섯(backend, code-server, 공개 웹, 관리, 유가, 충전소)을 올리고 arm64 웹 이미지를 실제로 띄워 첫 화면을 확인한다.
 2. 지금 파일을 백업하고 [네 웹의 Compose](#실행-파일만-담은-웹-이미지--compose-먼저-이미지-나중2026-12-22-pr-467)와 `transport.override.yml`을 새것으로 바꾼다. override는
    [이 절](#override를-손으로-바꾸기)의 1~5를 따른다(code server는 5단계에서 한 번만 다시 만든다). 파일만 바꾸고 컨테이너는 5에서 새 이미지와 함께 바꾼다. 필요한 파일만
@@ -673,13 +676,14 @@ sudo "${C[@]}" config --format json | python3 /tmp/core-env.py | sudo sh -c "uma
 sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/null   # 세 줄 모두 "이미지 같음 []"
 ```
 
-두 번째 명령에서 세 서비스의 이미지가 같고 목록이 비어야 돌아갈 준비가 된 것이다. 배포가 끝나면 `$K`를 지운다. 새 Compose 파일로 바꾸기 **전에** 만든 `config` 결과를 따로 보관했다면
+두 번째 명령에서 세 서비스가 모두 `이미지 같음 []`이어야 돌아갈 준비가 된 것이다. 아니면 교체를 시작하지 않는다. `$K`에는 Valkey 비밀번호가 들어 있다. 배포가 정상으로 끝나면
+`sudo rm -f "$K"`로 지우고 배포 기록에 지웠다고 적는다. 새 Compose 파일로 바꾸기 **전에** 만든 `config` 결과를 따로 보관했다면
 그것으로 띄워도 된다.
 
 1. 새 컨테이너를 멈춘다: `sudo docker stop kor-travel-transport-backend-1 kor-travel-transport-dagster-code-server-1 kor-travel-transport-frontend-1`.
 2. **새** backend 이미지로 `alembic downgrade 0073_rail_routes`를 돌리고 `alembic_version`이 `0073_rail_routes`인지 본다. 옛 이미지는 0074와 0075를 몰라 내리지 못한다.
 3. `sudo "${C[@]}" -f "$K" up -d --no-deps --no-build --pull never --wait --wait-timeout 240 backend dagster-code-server frontend`.
-4. `sudo ktdctl service-release verify transport --json`이 healthy인지 보고 일정을 되살린다.
+4. `sudo ktdctl service-release verify transport --ui-password-gated --json`이 healthy인지 보고 일정을 되살린다.
 
 **해 본 것(2026-12-23)**: 개발 PC에서 0073 → 0075 → 0073을 오간 DB에 옛 코드(`79e85f93`)가 다시 기동 검사를 통과했다. 0075에서는 옛 코드가 기동을 거부하고 옛 코드로는 내리지도 못했다.
 운영에서는 읽기만으로 위의 비교와 `up --dry-run`까지 통과했다. **해 보지 않은 것**: core 교체가 실제로 실패한 상태에서 컨테이너를 다시 만드는 것.
@@ -694,7 +698,8 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
 - 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지, `removed_facilities` 합이 약 22인지 본다.
 - 손으로 받았어도 1월 2~8일의 실행은 날마다 수정일을 다시 본다(16개 화면). 바뀐 파일만 받는다.
 - **일정을 켜기 전에** 휴대전화 꼴이 남지 않았는지 센다. 0이어야 한다. RustFS의 사본 16개도 `rail_amenity_copy`의 같은 규칙으로 센다. 아래 식은 그 규칙
-  (`_MOBILE`, `_LOST_ZERO_MOBILE`)과 같다(숫자를 감싸는 네모처럼 겹쳐 찍는 글자는 보지 못한다). 규칙을 고치면 함께 고친다.
+  (`_MOBILE`, `_LOST_ZERO_MOBILE`)과 같다(숫자를 감싸는 네모처럼 겹쳐 찍는 글자는 보지 못한다). 규칙을 고치면 함께 고친다. 한 칸이
+  두 가지 읽기에 다 걸리면 2로 세므로 0인지만 본다. 운영 DB의 로캘은 `en_US.utf8`이라 한글을 글자로 본다(2026-12-23 확인). 로캘이 C인 DB에서는 정상 글도 세어질 수 있다.
 
   ```sql
   SELECT count(*) FROM (

@@ -247,6 +247,7 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).
 - [ ] **T-OPINET-30 / P2** — 전국 오피넷 수집 약 62분(2026-10-25)의 추가 병목 확인과 30분 목표 검증. [원장](reports/2026-10-24-vadahub-ferry.md).
 - [ ] **T-RAIL-04 / P3** — 퇴역한 `rail_station_references` 행의 현재 집합 정의·수동 매핑 의미·FK 재계산·Map 철도 export 정합(별도 PR).
+- [ ] **AMENITY-NUMBER-MASK / P2** — 편의시설 자료의 번호 가림 규칙 보강.
 - [ ] **KRIC-FILE-DRIFT-COUNT / P3 / python-kric-api** — 파일의 열이 바뀌었을 때 `check_schema_drift`가 모르는 열 이름 대신 개수만 남기게 한다. 받아 오면
   `rail_amenity_collection`의 로그 filter를 지운다.
 - [ ] **RAIL-ANSAN-DUPLICATE / P3** — KRIC 역 파일에 안산역이 수인분당선과 수인선으로 두 번 실려 있고(번호는 둘 다 K255) 공식 역 코드는 하나다. 수인선 쪽 안산역은
