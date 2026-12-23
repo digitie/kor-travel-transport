@@ -68,7 +68,7 @@ def provider(monkeypatch):
 def api(test_settings, provider):
     def make(limit=10, *, peer="127.0.0.1", **overrides):
         values = dict(opinet_browser_enabled=True, fuel_refresh_internal_token=TOKEN,
-                      fuel_refresh_daily_limit=limit, transport_admin_write_token="separate-test-secret",
+                      fuel_refresh_daily_limit=limit, transport_admin_write_token="sEpArAtE-aDm5-aDm5-aDm5-aDm5-aDm5-aDm5-",
                       release_sha="fixture-refresh")
         return TestClient(main.create_app(test_settings.model_copy(update={**values, **overrides})),
                           client=(peer, 50000))
@@ -118,9 +118,8 @@ def map_get(client, **overrides):
 
 @pytest.mark.parametrize("overrides", [
     {"opinet_browser_enabled": False}, {"fuel_refresh_daily_limit": 0}, {"fuel_refresh_internal_token": None},
-    {"transport_admin_write_token": TOKEN},
 ])
-def test_disabled_without_browser_separate_token_and_positive_limit(api, provider, overrides):
+def test_disabled_without_browser_token_and_positive_limit(api, provider, overrides):
     with api(**overrides) as client:
         post(client, {"station_id": 1}, 404)
     assert provider[0] == []
@@ -159,7 +158,7 @@ def test_lpg_stations_in_the_same_region_share_one_tab_search(api, provider):
 def test_auth_and_exact_target_schema(api, provider):
     with api() as client:
         assert client.post(PATH, json={"station_id": 1}).status_code == 401
-        assert client.post(PATH, headers={"Authorization": "Bearer separate-test-secret"},
+        assert client.post(PATH, headers={"Authorization": "Bearer sEpArAtE-aDm5-aDm5-aDm5-aDm5-aDm5-aDm5-"},
                            json={"station_id": 1}).status_code == 401
         for invalid in ({"station_id": 1, "viewport": VIEWPORT}, {"station_id": True},
                         {"viewport": {**VIEWPORT, "count": 9}}, {"viewport": {**VIEWPORT, "max_longitude": 126}}):

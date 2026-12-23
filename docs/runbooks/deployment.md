@@ -745,6 +745,20 @@ sudo "${C[@]}" -f "$K" config --format json | python3 /tmp/core-env.py > /dev/nu
 **운영에는 이 변경만 얹은 임시 백엔드 이미지가 먼저 올라가 있다**(소유자 지시 2026-12-23. 이미지 label `io.kor-travel-transport.temporary`). 다음 배포가 그 이미지를 덮어쓰므로
 이 PR이 들어 있지 않으면 주기와 시각이 예전으로 돌아간다. 배포할 커밋에 이 PR이 있는지 먼저 확인한다. 그때 24시간이 지난 시간표를 모두 다시 받는다.
 
+**교체 전에 접근 키를 확인한다.** 새 API는 `TRANSPORT_SERVICE_EXPORT_TOKEN`, `FUEL_REFRESH_INTERNAL_TOKEN`, `TRANSPORT_ADMIN_WRITE_TOKEN` 가운데 하나라도 32자보다 짧거나, 예시 값이거나, 서로 같으면 뜨지 않는다. 새 이미지를 올린 뒤
+교체하기 전에 아래를 실행한다. 값은 출력하지 않는다. 종료 코드가 0이 아니면 교체하지 말고 키부터 바꾼다. `없음`은 문제가 아니다.
+
+```bash
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <지금 도는 API 컨테이너> \
+  | grep -E '^(TRANSPORT_SERVICE_EXPORT_TOKEN|FUEL_REFRESH_INTERNAL_TOKEN|TRANSPORT_ADMIN_WRITE_TOKEN)(_NEXT)?=' \
+  | docker run --rm --network none --env-file /dev/stdin --entrypoint python <새 API 이미지 ID> \
+      -m kortravelcommon.service_tokens TRANSPORT_SERVICE_EXPORT_TOKEN FUEL_REFRESH_INTERNAL_TOKEN TRANSPORT_ADMIN_WRITE_TOKEN
+```
+
+env 파일의 키를 고친 뒤 재생성하는 배포라면 컨테이너 대신 그 파일에서 같은 `grep`으로 읽는다.
+
+관리 화면의 `TRANSPORT_UI_TRUSTED_PROXY_HOPS`에는 0을 넣지 않는다.
+
 평소 절차로 배포한 뒤 다음을 본다.
 
 - **배포한 날부터 8일 동안 하루 한 번**: 가장 오래된 시간표가 8일을 넘지 않는지, 하루 호출이 약 600회(최대 약 850회)로 줄었는지. 앞의 값은 관리 화면의 수집 상태에 있다.
@@ -1074,8 +1088,8 @@ Manager 자동 warm의 결과가 `clean: true`면 이 수동 절차는 필요 �
 | (wrapper만) | — | `WARN backend reference artifacts are DISABLED` | API `/health`의 지문이 `null`(`reference_artifacts: "disabled"`) — 매 Map 첫 페이지가 요청 안에서 완전 구성한다. 이미지에 소스가 있는지 확인 |
 | (wrapper만) | — | `WARN backend /health reference_payload_fingerprint is unavailable` | API가 다운이거나 값 형식이 이상하다. 준비를 건너뛰고 smoke만 한다 |
 
-smoke 종료 코드: 0 = 모두 2xx. 3 = 설정 불일치(토큰이 있는데 404, 또는 토큰이 32자 미만이라 export가 닫힘 — 토큰·
-`SERVICE_EXPORT_ALLOWED_CLIENTS_CSV`·라우터 확인). 1 = rail·ferry 첫 페이지가 2xx가 아니거나 시간 초과·연결 실패(다음 Map
+smoke 종료 코드: 0 = 모두 2xx. 3 = 설정 불일치(토큰이 있는데 404 —
+`SERVICE_EXPORT_ALLOWED_CLIENTS_CSV`와 라우터 확인. 32자 미만인 토큰도 3이지만, 그런 토큰으로는 이제 API가 뜨지 않으므로 교체 전에 접근 키부터 확인한다). 1 = rail·ferry 첫 페이지가 2xx가 아니거나 시간 초과·연결 실패(다음 Map
 호출이 요청 안 구성·503을 볼 수 있다. 연결 실패면 포트·기동 상태 확인). 5 = T1 일부가 2xx가 아니다. 줄마다 붙은
 problem `code`(예: `EXPORT_SOURCE_NOT_CURRENT`·`EXPORT_EMPTY_SET`)로 원천 신선도·비활성을 가르며, 배포 문제가 아니다.
 4 = 토큰이 없어 건너뜀(export가 의도적으로 닫혀 있다 — 통과가 아니다).

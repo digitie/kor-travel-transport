@@ -58,6 +58,10 @@ def test_cursors_survive_every_step_of_a_key_change(test_settings, namespace):
     {"transport_service_export_token": "sh0rt-key"},
     {"transport_service_export_token": OLD, "transport_service_export_token_next": "change-me-" * 4},
     {"fuel_refresh_internal_token": "sh0rt-key"},
+    {"transport_admin_write_token": "sh0rt-key"},
+    {"transport_admin_write_token": "change-me-" * 4},
+    {"transport_service_export_token": OLD, "transport_admin_write_token": OLD},
+    {"fuel_refresh_internal_token": OLD, "transport_admin_write_token": OLD},
     {"transport_service_export_token": OLD, "fuel_refresh_internal_token": OLD},
     {"transport_service_export_token": OLD, "transport_service_export_token_next": NEW,
      "fuel_refresh_internal_token": NEW},
@@ -96,7 +100,7 @@ def test_a_foreign_key_opens_no_internal_route(test_settings):
 
     def public(method: str, path: str) -> bool:
         return method == MOUNT or path in PUBLIC_ADMIN_PATHS or not path.startswith(("/v1/service/", "/v1/internal/", "/v1/admin/",
-                                                       "/v1/transport/admin/"))
+                                                       "/v1/transport/admin/", "/v1/ops/"))
 
     with TestClient(create_app(settings), client=LOOPBACK) as client:
         assert assert_external_key_stays_outside(

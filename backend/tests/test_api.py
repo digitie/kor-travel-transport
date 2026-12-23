@@ -30,7 +30,7 @@ def assert_is_utc_iso(value: str | None) -> None:
     assert value.endswith("Z") or value.endswith("+00:00")
 
 
-ADMIN_TOKEN = "a" * 40
+ADMIN_TOKEN = "aDm5-" * 8
 ADMIN_HEADERS = {"x-transport-admin-token": ADMIN_TOKEN}
 
 

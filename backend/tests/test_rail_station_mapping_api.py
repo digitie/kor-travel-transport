@@ -6,7 +6,7 @@ from app.main import create_app
 from app.models import KricStationCode, RailStationReference
 from fastapi.testclient import TestClient
 
-ADMIN_TOKEN = "m" * 40
+ADMIN_TOKEN = "aDm5-" * 8
 ADMIN_HEADERS = {"x-transport-admin-token": ADMIN_TOKEN}
 
 

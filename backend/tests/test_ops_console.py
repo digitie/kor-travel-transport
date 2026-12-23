@@ -38,7 +38,7 @@ from app.main import create_app
 
 BACKEND = Path(__file__).resolve().parents[1]
 MIGRATION = BACKEND / "alembic/versions/0064_ops_console.py"
-TOKEN = "a" * 40
+TOKEN = "aDm5-" * 8
 
 
 def _migration() -> Any:

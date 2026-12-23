@@ -14,7 +14,7 @@ from test_rail_automatic_mapping_db import seed
 
 PATH = "/v1/transport/admin/rail-station-mappings/automatic"
 MANUAL_PATH = "/v1/transport/admin/rail-station-mappings"
-TOKEN = "automatic-test-" + "a" * 32
+TOKEN = "automatic-" + "aDm5-" * 8
 HEADERS = {"x-transport-admin-token": TOKEN}
 
 

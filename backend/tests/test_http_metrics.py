@@ -10,7 +10,7 @@ from app.core import ops_live
 from app.core.config import Settings
 from app.main import create_app
 
-HEADERS = {"x-transport-admin-token": "test-secret-" * 4}
+HEADERS = {"x-transport-admin-token": "aDm5-" * 8}
 PATH = "/v1/ops/metrics"
 
 

@@ -15,11 +15,11 @@ from app.services.rail_maritime_collection import PortLocation, RailMaritimeColl
 
 
 def test_manual_place_location_requires_token_and_existing_matching_reference(test_settings):
-    app = create_app(test_settings.model_copy(update={"transport_admin_write_token": "s" * 40}))
+    app = create_app(test_settings.model_copy(update={"transport_admin_write_token": "aDm5-" * 8}))
     with TestClient(app) as client:
         assert client.get("/v1/transport/admin/place-locations/capability").status_code == 404
         assert client.get("/v1/transport/admin/place-locations/capability",
-            headers={"x-transport-admin-token": "s" * 40}).json() == {"contract": "coordinate-write-v1"}
+            headers={"x-transport-admin-token": "aDm5-" * 8}).json() == {"contract": "coordinate-write-v1"}
         now = now_utc()
 
         async def seed():
@@ -50,7 +50,7 @@ def test_manual_place_location_requires_token_and_existing_matching_reference(te
             "note": "공식 항구 주소와 시설점 대조"}
         assert client.post(path, json=payload).status_code == 404
         assert client.post(path, json=payload, headers={"x-transport-admin-token": "wrong"}).status_code == 404
-        headers = {"x-transport-admin-token": "s" * 40}
+        headers = {"x-transport-admin-token": "aDm5-" * 8}
         assert client.post(path, json={**payload, "id": 999999}, headers=headers).status_code == 404
         assert client.post(path, json={**payload, "provider_id": "other"}, headers=headers).status_code == 409
         assert client.post(path, json={**payload, "latitude": 45}, headers=headers).status_code == 422

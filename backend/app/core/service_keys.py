@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 EXPORTS = "exports"
 FUEL_REFRESH = "fuel-refresh"
+ADMIN = "admin-write"
 #: 어느 키로 들어왔는지 세는 지표. 프로세스마다 하나다.
 USAGE = ServiceTokenUsage("transport", [EXPORTS])
 
@@ -27,6 +28,11 @@ def export_key(settings: Settings) -> ServiceKey:
 
 def fuel_refresh_key(settings: Settings) -> ServiceKey:
     return ServiceKey(FUEL_REFRESH, settings.fuel_refresh_internal_token, actor="service:transport-ui")
+
+
+def admin_key(settings: Settings) -> ServiceKey:
+    """관리 화면 서버의 토큰. 요청마다의 확인은 `app.main`이 하고, 여기서는 기동 때의 확인에만 쓴다."""
+    return ServiceKey(ADMIN, settings.transport_admin_write_token, actor="service:transport-admin-ui")
 
 
 def cursor_keys(settings: Settings, namespace: str = "") -> tuple[bytes, ...]:

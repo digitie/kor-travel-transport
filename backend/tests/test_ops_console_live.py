@@ -26,7 +26,7 @@ from app.db.ops_console_restore import reset_restored_ledger
 from app.main import create_app
 
 ORIGIN = "https://transport-admin.test"
-TOKEN = "a" * 40
+TOKEN = "aDm5-" * 8
 KEY = "x" * 40
 PG_URL = os.getenv("TEST_DATABASE_URL", "")
 

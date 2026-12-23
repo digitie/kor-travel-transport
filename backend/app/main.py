@@ -500,7 +500,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     # 짧거나 예시 값인 접근 키와, 용도가 다른 키가 같은 값인 설정은 요청을 받기 전에 막는다.
     require_usable_service_keys([service_keys.export_key(resolved_settings),
-                                 service_keys.fuel_refresh_key(resolved_settings)])
+                                 service_keys.fuel_refresh_key(resolved_settings),
+                                 service_keys.admin_key(resolved_settings)])
     logging.getLogger("uvicorn.access").addFilter(_redact_ev_access_target)
     engine, session_factory = create_engine_and_session_factory(resolved_settings.database_url)
     key_store = provider_keys.api_keys(engine, resolved_settings, on_change=lambda changed: apply_provider_keys(changed))

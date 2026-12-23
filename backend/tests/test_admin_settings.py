@@ -25,7 +25,7 @@ from app.models import RuntimeSetting, RuntimeSettingAudit
 from app.services import provider_keys
 from app.services.holidays import KasiHolidayClient
 
-TOKEN = "a" * 40
+TOKEN = "aDm5-" * 8
 HEADERS = {"x-transport-admin-token": TOKEN, "x-transport-admin-actor": "ops-admin"}
 ENV_PUBLIC_KEY = "env-public-key-0001"
 DB_HIGHWAY_KEY = "db-highway-key-9876"
@@ -102,7 +102,6 @@ def test_worker_leaves_other_databases_alone(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("token, headers", [
     (None, HEADERS),
-    ("short-token", {"x-transport-admin-token": "short-token"}),
     (TOKEN, {}),
     (TOKEN, {"x-transport-admin-token": "b" * 40}),
 ])

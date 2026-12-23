@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 
-TOKEN = "t" * 40
+TOKEN = "aDm5-" * 8
 
 PROTECTED_REQUESTS = [
     ("GET", "/v1/admin/backups"),
@@ -110,7 +110,7 @@ def test_admin_routes_hide_without_valid_token(guarded_client: TestClient, metho
         fake.assert_not_called()
 
 
-@pytest.mark.parametrize("configured", [None, "", "short-token"])
+@pytest.mark.parametrize("configured", [None, ""])
 def test_admin_routes_closed_when_token_unset_or_weak(tmp_path: Path, configured) -> None:
     create = AsyncMock()
     with patch("app.main.create_backup", create), _client(tmp_path, configured) as client:

@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.core.ops_actions import ADMIN_ACTIONS
 from app.main import create_app
 
-TOKEN = "r" * 40
+TOKEN = "aDm5-" * 8
 
 
 def _client(tmp_path: Path, *, required: bool) -> TestClient:

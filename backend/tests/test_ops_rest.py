@@ -27,7 +27,7 @@ from app.core.ops_dagster import DOCUMENTS, REPOSITORY, SUBMISSION_TAG, OpsDagst
 from app.main import create_app
 
 LOCATION = "kor-travel-transport"
-TOKEN = "v" * 40
+TOKEN = "aDm5-" * 8
 PG_URL = os.getenv("TEST_DATABASE_URL", "")
 needs_pg = pytest.mark.skipif(not PG_URL.startswith("postgres") or os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") != "1",
                              reason="PostgreSQL 운영 콘솔 통합 시험")

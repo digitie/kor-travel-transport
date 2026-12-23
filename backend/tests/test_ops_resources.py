@@ -19,7 +19,7 @@ from app.main import create_app
 
 PATH = "/v1/ops/resources"
 CAPS = "/v1/ops/capabilities"
-ADMIN = {"X-Transport-Admin-Token": "a" * 40}
+ADMIN = {"X-Transport-Admin-Token": "aDm5-" * 8}
 
 
 def settings(**overrides):
