@@ -21,7 +21,7 @@ from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import CollectionRun, KricRouteSnapshot, KricStationCode, KricTimetableSnapshot, RawApiResponse
 from app.services.kric_collection import aware, kric_lease
-from app.services.kric_route_neighbors import TrainStops, verify_neighbors
+from app.services.kric_route_neighbors import TrainStops, outdated_reviews, verify_neighbors
 from app.services.schema_drift import (
     SOURCE_SCHEMA_DRIFT, SourceSchemaDriftError, classified_error_name, is_schema_drift_error, provider_secrets, run_error_message,
 )
@@ -110,20 +110,25 @@ class KricRouteCollectionService:
                 trains.add(station_id, day, items or [])
         return verify_neighbors((area, line), stops, stations, trains)
 
-    async def _verify_saved(self, session: AsyncSession) -> dict[str, int]:
+    async def _verify_saved(self, session: AsyncSession) -> dict[str, Any]:
         """시간표는 노선 순서보다 자주 바뀌므로 노선을 부르지 않은 날에도 저장본의 이웃을 다시 확인한다."""
         verified = total = 0
+        outdated: list[str] = []
         for area, line in (await session.execute(
                 select(KricRouteSnapshot.area_code, KricRouteSnapshot.line_code)
                 .where(KricRouteSnapshot.collected_at.is_not(None))
                 .order_by(KricRouteSnapshot.area_code, KricRouteSnapshot.line_code))).all():
             row = await session.get(KricRouteSnapshot, (area, line))
             stops = await self._verified(session, area, line, row.stops_json)
+            if outdated_reviews((area, line), stops):
+                outdated.append(f"{area}:{line}")
             if stops != row.stops_json:
                 row.stops_json = stops
             await session.commit()
             verified, total = verified + sum(stop["next_verified"] for stop in stops), total + len(stops)
-        return {"verified_neighbor_count": verified, "route_stop_count": total}
+        if outdated:
+            logger.warning("역 목록이 바뀌어 직접 확인한 앞뒤 역을 쓰지 않는 노선: %s", ", ".join(outdated))
+        return {"verified_neighbor_count": verified, "route_stop_count": total, "outdated_review_routes": outdated}
 
     async def _due(self, session: AsyncSession) -> list[tuple[str, str]]:
         """부를 (권역, 노선). 부른 적 없는 노선부터, 그다음 시도한 지 오래된 순서다. 계속 실패하는 노선은 뒤로 밀려 남을 막지 않는다."""

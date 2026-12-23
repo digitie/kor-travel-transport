@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
 from typing import Any
 
@@ -34,6 +34,14 @@ REVIEWED_ROUTES: dict[tuple[str, str], str] = {
     ("02", "4"): "dad34eb4465acba0d50ae4f4ee4bc71ac363aeda2467aa803c1e6661e83a2e98",
 }
 
+#: 시간표가 없는 지선 역의 실제 이웃: (권역, 노선) → (확인할 때의 역 목록 지문, 지선마다 갈라지는 본선 역부터 차례로 적은 역 코드).
+#: 2호선 성수지선(성수-용답-신답-용두-신설동)과 신정지선(신도림-도림천-양천구청-신정네거리-까치산). 2026-12-23에 세 공식 자료에서 순서가
+#: 같음을 확인했다: 서울교통공사 사이버 노선도, 서울교통공사 역간거리 파일(서울 열린데이터광장 OA-12034, 2024-08-10), 서울시 지하철 노선도(2023-12).
+REVIEWED_BRANCHES: dict[tuple[str, str], tuple[str, tuple[tuple[str, ...], ...]]] = {
+    ("01", "2"): ("e83ae05bb990e300bc3948ea1c7ad1d9514e19b4b9699987ac7f1544fe7ffb47",
+                  (("211", "244", "245", "250", "246"), ("234", "247", "248", "249", "234-4"))),
+}
+
 
 def same_station(stop: Mapping[str, Any], operator: str, code: str, name: str | None) -> bool:
     """같은 원천의 두 자료가 앞자리 0만 다르게 적은 역 코드(부산 `0119`·`119`)는 역 이름까지 같을 때만 같은 역이다."""
@@ -43,10 +51,41 @@ def same_station(stop: Mapping[str, Any], operator: str, code: str, name: str | 
         stop["station_code"].lstrip("0") == code.lstrip("0") and stop["station_name"] == name)
 
 
+def match_stations(
+    stops: Sequence[Mapping[str, Any]], stations: Sequence[Sequence[Any]],
+) -> list[set[int]]:
+    """한 노선의 정차역마다 맞는 역의 자리(`stations`의 순서)를 찾는다. `stations`는 (운영기관, 역 코드, 역 이름)이다.
+
+    역 코드로 찾는다. 노선 자료와 역 코드 파일의 코드가 다르면(신분당선 `D016`·`4316`, 부산 `0095`·`195`) 같은 운영기관에서 코드로
+    이어지지 않은 것끼리 이름을 비교하고, 양쪽에 하나씩일 때만 잇는다.
+    """
+    matched = [{number for number, identity in enumerate(stations) if same_station(stop, *identity)} for stop in stops]
+    used = set().union(*matched)
+    codes: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for stop, numbers in zip(stops, matched, strict=True):
+        if not numbers and stop["station_name"]:
+            codes[(stop["operator_code"], stop["station_name"])].add(stop["station_code"])
+    names: dict[tuple[str, str], set[int]] = defaultdict(set)
+    for number, (operator, _, name) in enumerate(stations):
+        if number not in used and name:
+            names[(operator, name)].add(number)
+    for stop, numbers in zip(stops, matched, strict=True):
+        key = stop["operator_code"], stop["station_name"]
+        if not numbers and len(codes.get(key, ())) == 1 and len(names.get(key, ())) == 1:
+            numbers |= names[key]
+    return matched
+
+
 def route_fingerprint(stops: Iterable[Mapping[str, Any]]) -> str:
     rows = sorted([stop["route_code"], stop["sequence"], stop["operator_code"], stop["station_code"], stop["station_name"]]
                   for stop in stops)
     return sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def outdated_reviews(route: tuple[str, str], stops: Iterable[Mapping[str, Any]]) -> bool:
+    """사람이 확인한 뒤 역 목록이 바뀐 노선인가. 그 노선은 다시 확인할 때까지 고정 목록을 쓰지 않는다."""
+    reviewed = {REVIEWED_ROUTES.get(route), REVIEWED_BRANCHES.get(route, (None,))[0]} - {None}
+    return bool(reviewed) and route_fingerprint(stops) not in reviewed
 
 
 def clock_seconds(item: Mapping[str, Any]) -> int | None:
@@ -105,41 +144,71 @@ def verify_neighbors(
 ) -> list[dict[str, Any]]:
     """각 역에 `next_verified`(바로 다음 순번의 역이 실제 이웃인가)를 적어 돌려준다.
 
-    `stations`는 (역 id, 운영기관, 역 코드, 역 이름)이다. 한 순번에 역이 여럿이면 하나로 정할 수 없어 확인하지 않는다.
+    한쪽 순번에 역이 여럿이면 `next_verified`는 거짓이다. 대신 다음 순번의 역에서 이웃이 아닌 것을 뺀 나머지를 `next_links`에 적는다.
+    `next_links[].verified`는 이웃임을 확인했으면 true, 근거가 없으면 null이다. `stations`는 (역 id, 운영기관, 역 코드, 역 이름)이다.
     시간표가 없는 역은 열차가 그냥 지나친 것처럼 보인다. 그 역과 순번의 앞뒤 역이 낀 구간은 확인하지 않고, 노선 목록에 없어 어디
     있는지 모르면 노선 전체를 확인하지 않는다.
     """
-    reviewed = REVIEWED_ROUTES.get(route) == route_fingerprint(stops)
+    fingerprint = route_fingerprint(stops)
+    reviewed = REVIEWED_ROUTES.get(route) == fingerprint
+    reviewed_print, chains = REVIEWED_BRANCHES.get(route, ("", ()))
+    if reviewed_print != fingerprint:
+        chains = ()
+    branch_codes = {code for chain in chains for code in chain[1:]}
+    branch_pairs = {frozenset(pair) for chain in chains for pair in zip(chain, chain[1:], strict=False)}
     neighbors = trains.neighbors()
-    groups: dict[tuple[str, int], list[dict[str, Any]]] = defaultdict(list)
-    for stop in stops:
-        groups[(stop["route_code"], stop["sequence"])].append(stop)
+    matched = match_stations(stops, [identity for _, *identity in stations])
+    groups: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for index, stop in enumerate(stops):
+        groups[(stop["route_code"], stop["sequence"])].append(index)
 
-    def station_id(stop: Mapping[str, Any]) -> int | None:
-        ids = {row_id for row_id, *identity in stations if same_station(stop, *identity)}
-        return ids.pop() if len(ids) == 1 else None
+    def station_id(index: int) -> int | None:
+        return stations[next(iter(matched[index]))][0] if len(matched[index]) == 1 else None
 
     unseen = {row_id for row_id, *_ in stations if not neighbors.serving.get(row_id)}
-    located = {row_id: key for key, group in groups.items() for stop in group
-               for row_id, *identity in stations if row_id in unseen and same_station(stop, *identity)}
-    doubtful = {(code, sequence + step) for code, sequence in located.values() for step in (-1, 0, 1)}
+    located = {stations[number][0]: key for key, group in groups.items() for index in group
+               for number in matched[index] if stations[number][0] in unseen}
+    # 고정 목록의 지선 역은 자리를 알고 있어 본선의 두 역 사이에 끼지 않는다.
+    known_place = {row_id for row_id, _, code, _ in stations if code in branch_codes}
+    doubted = [key for row_id, key in located.items() if row_id not in known_place]
+    doubtful = {(code, sequence + step) for code, sequence in doubted for step in (-1, 0, 1)}
+    # 다른 역과 순번을 나눠 쓰는 역은 나란한 갈래에 있어 본선의 두 역 사이에 끼지 않는다. 갈림 구간에서는 순번에 홀로 있는 역만 본다.
+    alone = {(code, sequence + step) for code, sequence in doubted if len(groups[(code, sequence)]) == 1
+             for step in (-1, 0, 1)}
 
-    def verified(stop: dict[str, Any]) -> bool:
-        here = groups[(stop["route_code"], stop["sequence"])]
-        following = groups.get((stop["route_code"], stop["sequence"] + 1), [])
-        if len(here) != 1 or len(following) != 1:
-            return False
-        names = _plain(stop["station_name"]), _plain(following[0]["station_name"])
+    def adjacent(here: int, there: int, single: bool) -> bool | None:
+        """바로 다음 순번의 역이 실제 이웃이면 True, 아니면 False, 근거가 없으면 None."""
+        first, second = stops[here], stops[there]
+        names = _plain(first["station_name"]), _plain(second["station_name"])
         if not all(names) or names[0] == names[1]:
             return False  # 운영기관 경계역은 같은 역이 두 순번으로 실릴 수 있다.
-        pair = frozenset((item["operator_code"], item["station_code"]) for item in (stop, following[0]))
+        pair = frozenset((item["operator_code"], item["station_code"]) for item in (first, second))
         if (*route, pair) in NOT_ADJACENT:
             return False
         if reviewed:
-            return True
-        if len(located) < len(unseen) or {(stop["route_code"], stop["sequence"] + step) for step in (0, 1)} & doubtful:
-            return False
-        first, second = station_id(stop), station_id(following[0])
-        return first is not None and second is not None and neighbors.confirmed(first, second)
+            return True if single else None
+        keys = {(first["route_code"], first["sequence"] + step) for step in (0, 1)}
+        if len(located) < len(unseen) or keys & (doubtful if single else alone):
+            return None
+        one, two = station_id(here), station_id(there)
+        if one is None or two is None:
+            return None
+        codes = frozenset((first["station_code"], second["station_code"]))
+        listed = codes in branch_pairs if codes & branch_codes else None
+        if one in unseen or two in unseen:
+            return listed
+        confirmed = neighbors.confirmed(one, two)
+        return confirmed if listed in (None, confirmed) else None  # 고정 목록과 시간표가 다르면 어느 쪽도 쓰지 않는다.
 
-    return [{**stop, "next_verified": verified(stop)} for stop in stops]
+    result = []
+    for index, stop in enumerate(stops):
+        following = groups.get((stop["route_code"], stop["sequence"] + 1), [])
+        single = len(groups[(stop["route_code"], stop["sequence"])]) == len(following) == 1
+        verdicts = [(stops[there], adjacent(index, there, single)) for there in following]
+        saved = {key: value for key, value in stop.items() if key != "next_links"}
+        saved["next_verified"] = single and verdicts[0][1] is True
+        if verdicts and not single:
+            saved["next_links"] = [{"operator_code": other["operator_code"], "station_code": other["station_code"], "verified": verdict}
+                                   for other, verdict in verdicts if verdict is not False]
+        result.append(saved)
+    return result

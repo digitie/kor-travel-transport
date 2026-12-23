@@ -113,6 +113,52 @@ def test_neighbors_need_one_verified_stop_on_the_next_sequence(client):
     assert _neighbors(client, "6", "새절") == (("unverified", None), ("unverified", None))
 
 
+def test_branches_name_the_only_neighbor_and_list_the_rest(client):
+    def links(*rows):
+        return [{"operator_code": "S1", "station_code": code, "verified": verified} for code, verified in rows]
+
+    def save(by_name):
+        async def change(session):
+            row = await session.get(KricRouteSnapshot, ("01", "2"))
+            row.stops_json = [{**stop, "next_links": links(*by_name[stop["station_name"]])} if stop["station_name"] in by_name else
+                              {key: value for key, value in stop.items() if key != "next_links"} for stop in row.stops_json]
+        _run(client, change)
+
+    # 본선만 이웃임을 확인했고 지선은 근거가 없다. 하나로 줄이지 않고 확인된 역만 목록으로 준다.
+    save({"신도림": [("233", True), ("247", None)], "대림": [("232", True)], "도림천": []})
+    route = _route(client, "2", "신도림")
+    assert (route["next"]["status"], route["next"]["stop"]) == ("branched", None)
+    assert [(stop["station_name"], stop["identity_key"]) for stop in route["next"]["stops"]] == [("대림", _key("2", "대림"))]
+    assert route["previous"] == {"status": "sequence_gap", "stop": None, "stops": []}
+    # 이웃일 수 있는 역이 하나이고 확인했으면 앞뒤 역이다. 이웃이 아닌 지선 역은 후보에서 빠진다.
+    assert _neighbors(client, "2", "대림") == (("known", "신도림"), ("known", "구로디지털단지"))
+    assert _neighbors(client, "2", "구로디지털단지")[0] == ("known", "대림")
+    assert _neighbors(client, "2", "도림천") == (("branched", None), ("branched", None))
+    # 둘 다 확인되면 실제로 갈라지는 역이다.
+    save({"신도림": [("233", True), ("247", True)]})
+    side = _route(client, "2", "신도림")["next"]
+    assert (side["status"], [stop["station_name"] for stop in side["stops"]]) == ("branched", ["대림", "도림천"])
+    assert _neighbors(client, "2", "도림천")[0] == ("known", "신도림")
+    # 확인하지 못한 후보 하나는 이웃으로 내지 않는다.
+    save({"신도림": [("233", None)]})
+    assert _route(client, "2", "대림")["previous"] == {"status": "branched", "stop": None, "stops": []}
+
+
+def test_codes_from_two_files_match_by_unique_name(client):
+    async def recode(session):  # 부산 1호선 다대포 쪽처럼 두 자료의 코드가 전혀 다르다.
+        await session.execute(update(KricStationCode).where(KricStationCode.station_name == "서면").values(station_code="195"))
+    _run(client, recode)
+    assert _neighbors(client, "1", "서면") == (("known", "범내골"), ("known", "부전"))
+    keys = {stop["station_name"]: stop["identity_key"] for stop in _route(client, "1", "범내골")["stops"]}
+    assert keys["서면"] == _key("1", "서면")
+
+    async def twin(session):  # 철도역과 이어지지 않은 코드라도 같은 이름이 둘이면 정하지 않는다.
+        session.add(KricStationCode(operator_code="BS", line_code="1", station_code="196", operator_name="운영기관",
+                                    line_name="1호선", station_name="서면", active=True, last_seen_at=NOW))
+    _run(client, twin)
+    assert _get(client, _key("1", "서면")).json()["routes"]["status"] == "not_listed"
+
+
 def test_repeated_station_and_shared_codes_stay_unresolved(client):
     async def change(session):
         row = await session.get(KricRouteSnapshot, ("02", "1"))
