@@ -28,6 +28,8 @@ beforeEach(async () => {
   vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGIN", origin);
   vi.stubEnv("TRANSPORT_UI_TRUSTED_PROXY_HOPS", undefined);
   vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", undefined);
+  // 실패 횟수를 세는 저장소는 만들 때의 시계를 쓰므로 모듈보다 먼저 바꾼다.
+  vi.useFakeTimers({ toFake: ["Date"] });
   // 기록 상한은 모듈마다, 실패 횟수는 프로세스마다 센다. 시험마다 새로 시작한다.
   vi.resetModules();
   const root = globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>;
@@ -45,7 +47,6 @@ describe("POST /api/auth/login", () => {
   });
   it.each([undefined, "", "0", "false", "typo"])("프록시 설정이 %s면 주소를 바꿔 가며 틀려도 스무 번 뒤에 막고 1분 뒤에 푼다", async value => {
     vi.stubEnv("TRANSPORT_UI_TRUSTED_PROXY_HOPS", value);
-    vi.useFakeTimers({ toFake: ["Date"] });
     for (let index = 0; index < 20; index += 1) expect((await POST(request(wrong, `192.0.2.${index}`))).status).toBe(401);
     const blocked = await POST(request(wrong, "192.0.2.99"));
     expect([blocked.status, blocked.headers.get("retry-after")]).toEqual([429, "60"]);

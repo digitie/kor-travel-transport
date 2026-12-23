@@ -1009,8 +1009,7 @@ test("서버 묶음 확대는 직전 120곳을 읽지 않고 새 범위 조회�
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(host.textContent).not.toContain("확대했습니다.");
     await act(async () => finish(Response.json({ total: 0, items: [] })));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 90)); });
-    expect(host.textContent).toContain("확대했습니다. 보이는 지점과 묶음이 없습니다.");
+    await vi.waitFor(() => act(async () => { expect(host.textContent).toContain("확대했습니다. 보이는 지점과 묶음이 없습니다."); }));
   } finally {
     await act(async () => root.unmount());
     host.remove();
