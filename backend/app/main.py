@@ -61,6 +61,7 @@ from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
 from kortravelcommon.web.problems import ProblemException
+from app.services.ferry_service import FOREIGN_PORTS, saved_departures
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
 from app.services.rest_area_collection import rest_area_hours
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
@@ -1761,8 +1762,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         detail_zoom = 10 if requested_kinds == ("fuel_station",) else 12
         read_at = now_utc()
         page_key = page_boundary = proof = None
+        # 항구 전체 목록에는 하루 출발 수를 싣는다. 시간표는 아래 재사용 판정의 입력 표가 아니라서 이 목록은 재사용하지 않는다.
+        list_ports = include_unlocated and requested_kinds == ("ferry_port",)
         # 통계/클러스터는 각자의 기존 신선도 경로를 유지한다.
-        if not include_fuel_statistics and not include_viewport_sigungu and not include_center and (zoom is None or zoom >= detail_zoom):
+        if not list_ports and not include_fuel_statistics and not include_viewport_sigungu and not include_center and (zoom is None or zoom >= detail_zoom):
             proof = await place_map_cache.snapshot(
                 session, read_at, resolved_settings.release_sha, "highway_incident" in requested_kinds,
                 fuel="fuel_station" in requested_kinds,
@@ -2090,15 +2093,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             total += kind_totals["ferry_port"]
             rows = await rows_places("ferry_port", select(FerryPort).where(*conditions)
                 .order_by(FerryPort.last_seen_at.desc(), FerryPort.id.desc()).limit(per_kind_limit), entities=True)
+            daily = await saved_departures(session) if list_ports else {}
             for port in rows:
+                located = port.latitude is not None and port.location_source != "data_go_kr_port_guideline"
                 items.append(dict(
+                    daily_departures=daily.get(port.port_id),
+                    location_needed=(not located and bool(daily.get(port.port_id)) and port.port_name not in FOREIGN_PORTS)
+                    if list_ports else None,
                     id=port.id, kind="ferry_port", source=port.source, name=port.port_name or port.port_id,
                     provider_id=port.port_id,
                     longitude=None if port.location_source == "data_go_kr_port_guideline" else port.longitude,
                     latitude=None if port.location_source == "data_go_kr_port_guideline" else port.latitude,
                     subtitle=("관리자가 검증한 위치" if port.location_source == "admin_manual"
                               else "공식 기항지 위치" if port.location_source == "komsa_port_call"
+                              else "도로명주소의 터미널·대합실 위치" if port.location_source == "juso_building"
                               else "지도 시설 위치 · 승선 장소 확인 필요" if port.location_source in ("vworld_place", "kakao_place")
+                              else "외국 항구" if port.port_name in FOREIGN_PORTS
                               else "위치 확인 필요"),
                     updated_at=serialize_utc(port.last_seen_at), location_source=port.location_source,
                     manual_location_revision=((port.raw_item_json or {}).get("_manual_location") or {}).get("revision") if port.location_source == "admin_manual" else None,

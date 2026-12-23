@@ -7,6 +7,7 @@
 import logging
 from datetime import date, datetime, timedelta
 from time import monotonic
+from uuid import NAMESPACE_URL, uuid5
 
 from kortravelcommon.feature.category import PlaceCategoryCode
 from sqlalchemy import func, select
@@ -14,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc, to_seoul
 from app.models import FerryPort, FerryTimetableSnapshot
-from app.services.rail_maritime_collection import MARITIME_SOURCE, PORT_GUIDELINE_SOURCE
+from app.services.rail_maritime_collection import (
+    MARITIME_SOURCE,
+    PORT_BUILDING_SOURCE,
+    PORT_GUIDELINE_SOURCE,
+    port_table,
+)
 from app.transport_index import Index, NearBatch
 from app.transport_records import clean, coordinate
 
@@ -28,6 +34,10 @@ TODAY_MAX_AGE = timedelta(hours=30)
 LATER_MAX_AGE = timedelta(days=8)
 #: 목록은 드물게 바뀐다. 항구 수(약 750)가 적어 만료되면 요청이 직접 다시 만든다.
 INDEX_TTL = 300.0
+#: 원천이 국내 항구와 함께 주는 외국 항구. 좌표를 채우지 않고 "확인 필요"로도 세지 않는다.
+FOREIGN_PORTS = frozenset({"블라디보스톡", "사카이미나토", "이즈하라", "히타카츠", "후쿠오카"})
+#: Map이 항구를 실을 때 쓴 장소 번호(2026-12-23 추출, 137곳). 저장된 여행이 이 번호를 갖고 있어 그대로 이어받는다.
+MAP_IDS = port_table("ferry_port_map_ids.csv")
 
 
 def port_key(source: str, port_id: str) -> str:
@@ -35,18 +45,38 @@ def port_key(source: str, port_id: str) -> str:
     return f"{source}:{port_id}"
 
 
+def feature_ids(source: str, port_id: str) -> dict:
+    """항구의 장소 번호. DB가 아니라 표와 규칙에서 나와, 다시 수집하거나 DB를 새로 만들어도 같다. 규칙을 바꾸지 않는다."""
+    if source == MARITIME_SOURCE and (saved := MAP_IDS.get(port_id)):
+        return dict(feature_id=saved["feature_id"], previous_feature_ids=[saved["previous_feature_id"]])
+    name = "kor-travel-transport:ferry-port:" + port_key(source, port_id)
+    return dict(feature_id=str(uuid5(NAMESPACE_URL, name)), previous_feature_ids=[])
+
+
+async def saved_departures(session: AsyncSession) -> dict[str, int]:
+    """항구 → 오늘 이후 저장된 날 가운데 가장 많은 행 수(목적지마다 한 행). 시간표를 받은 적 없는 항구는 없다."""
+    length = func.jsonb_array_length if session.get_bind().dialect.name == "postgresql" else func.json_array_length
+    return dict((await session.execute(select(
+        FerryTimetableSnapshot.departure_port_id, func.max(length(FerryTimetableSnapshot.items_json)),
+    ).where(FerryTimetableSnapshot.source == MARITIME_SOURCE,
+            FerryTimetableSnapshot.service_date >= to_seoul(now_utc()).date(),
+            ).group_by(FerryTimetableSnapshot.departure_port_id))).all())
+
+
 def _row(row, departures: int | None, retired: bool) -> dict:
     # 항만 가이드라인 좌표는 항로 안내 점이라 승선 위치가 아니다.
     point = None if row.location_source == PORT_GUIDELINE_SOURCE else coordinate(row)
     place = next((found for name in ("_vworld_place", "_kakao_place")
                   if row.location_source == name[1:] and isinstance(found := (row.raw_item_json or {}).get(name), dict)), {})
+    building = (row.raw_item_json or {}).get("_juso_building") if row.location_source == PORT_BUILDING_SOURCE else None
     return dict(
-        feature_id=port_key(row.source, row.port_id), name=row.port_name or row.port_id,
+        # 색인의 열쇠는 `port_key`다. 내보낼 때 `ids`의 장소 번호로 바꾼다.
+        feature_id=port_key(row.source, row.port_id), ids=feature_ids(row.source, row.port_id), name=row.port_name or row.port_id,
         # 색인은 `coord`만 본다. 사라진 항구는 영역·근처 검색에 나오지 않게 비워 두고 내보낼 때 채운다.
         category=PlaceCategoryCode.TRANSPORT_FERRY_TERMINAL.value, coord=None if retired else point, last_coord=point,
         retired_at=serialize_utc(row.last_seen_at) if retired else None,
         coord_source=row.location_source if point else None,
-        address={"jibun": clean(place.get("address"))} if point else {},
+        address={"jibun": clean(place.get("address")), "road": clean((building or {}).get("road_address"))} if point else {},
         has_departures=None if departures is None else departures > 0,
     )
 
@@ -57,12 +87,7 @@ async def build_ports(session: AsyncSession) -> Index | None:
     if seen is None:
         return None
     rows = (await session.scalars(select(FerryPort).where(FerryPort.source == MARITIME_SOURCE))).all()
-    length = func.jsonb_array_length if session.get_bind().dialect.name == "postgresql" else func.json_array_length
-    departures = dict((await session.execute(select(
-        FerryTimetableSnapshot.departure_port_id, func.max(length(FerryTimetableSnapshot.items_json)),
-    ).where(FerryTimetableSnapshot.source == MARITIME_SOURCE,
-            FerryTimetableSnapshot.service_date >= to_seoul(now_utc()).date(),
-            ).group_by(FerryTimetableSnapshot.departure_port_id))).all())
+    departures = await saved_departures(session)
     return Index(DATASET, serialize_utc(seen), [
         _row(row, departures.get(row.port_id), row.last_seen_at < seen) for row in rows])
 
@@ -83,6 +108,7 @@ class FerryPorts:
         for key, distance in selected:
             row = dict(index.by_id[key], distance_m=distance)
             row["port_key"], row["coord"] = row.pop("feature_id"), row.pop("last_coord")
+            row.update(row.pop("ids"))
             items.append(row)
         age = max(0, int((now_utc() - index.stamp).total_seconds()))
         limit = int(PORTS_MAX_AGE.total_seconds())
@@ -141,7 +167,7 @@ async def timetable(session: AsyncSession, key: str, day: date, *, now: datetime
     collected = serialize_utc(saved.collected_at) if saved else None
     limit = TODAY_MAX_AGE if day <= to_seoul(now).date() else LATER_MAX_AGE
     return dict(
-        port_key=port_key(source, port_id), port_name=port.port_name or port_id, service_date=day,
+        port_key=port_key(source, port_id), **feature_ids(source, port_id), port_name=port.port_name or port_id, service_date=day,
         status="not_collected" if saved is None else "available" if rows else "no_departures",
         collected_at=collected, stale=collected is not None and now - collected > limit,
         source_name=SOURCE_NAME, operation_status_basis="timetable_only", departures=rows,

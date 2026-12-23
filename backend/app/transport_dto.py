@@ -456,6 +456,10 @@ class UnobservedFuelStationsResponse(BaseModel):
 
 class FerryPortOut(_StateModel):
     port_key: str = Field(description="Map 장소의 `transport_ref.port_key`와 같다. 시간표 경로에도 이 값을 쓴다.")
+    feature_id: str = Field(
+        description="장소 번호(소문자 UUID). Map에 있던 항구는 Map의 번호이고, 한 번 정해지면 바뀌지 않는다.")
+    previous_feature_ids: list[str] = Field(
+        description="같은 항구를 가리키던 옛 번호. 옛 번호로 저장한 항구도 이 값으로 찾는다. 없으면 빈 목록.")
     name: str
     category: str
     coord: StateCoordinate | None = Field(description="확인한 승선 위치가 없으면 null. 어림한 좌표를 주지 않는다.")
@@ -493,6 +497,10 @@ class FerryDeparture(_StateModel):
 
 class FerryTimetableData(_StateModel):
     port_key: str
+    feature_id: str = Field(
+        description="장소 번호(소문자 UUID). Map에 있던 항구는 Map의 번호이고, 한 번 정해지면 바뀌지 않는다.")
+    previous_feature_ids: list[str] = Field(
+        description="같은 항구를 가리키던 옛 번호. 옛 번호로 저장한 항구도 이 값으로 찾는다. 없으면 빈 목록.")
     port_name: str
     service_date: date
     status: Literal["available", "no_departures", "not_collected"] = Field(

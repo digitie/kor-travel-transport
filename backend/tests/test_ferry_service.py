@@ -1,17 +1,20 @@
 """PinVi용 항구 목록과 계획 시간표."""
 
 from datetime import datetime, timedelta
+from uuid import UUID
 
 import pytest
 from test_service_exports import HEADERS, _run, export_client  # noqa: F401
 
 from app.core.time_utils import SEOUL_TZ, now_utc, to_seoul
 from app.models import FerryPort, FerryTimetableSnapshot
-from app.services.ferry_service import departures, timetable
+from app.services.ferry_service import FOREIGN_PORTS, MAP_IDS, departures, feature_ids, timetable
 from app.services.rail_maritime_collection import MARITIME_SOURCE, PORT_GUIDELINE_SOURCE
 
 PATH = "/v1/service/transport/ferry-ports"
 KEY = MARITIME_SOURCE + ":SEA1"
+#: `SEA1`의 장소 번호. 규칙이 바뀌면 저장된 여행이 항구를 잃으므로 값을 그대로 적는다.
+NEW_ID = "460967ea-4e6b-5ef3-933e-e11b1d0cd260"
 
 
 def _item(at, vessel, to, fare="1000"):
@@ -61,7 +64,7 @@ def test_full_list_keeps_ports_without_coordinates_and_vanished_ones(seeded):
     # 원천에서 사라진 항구도 마지막 이름과 좌표를 준다. 저장된 여행이 열려야 한다.
     assert items["SEA5"]["retired_at"] and items["SEA5"]["coord"] == {"lon": 126.39, "lat": 34.8}
     assert items["SEA1"] == {
-        "port_key": KEY, "name": "항구1", "category": "06060000", "coord": {"lon": 126.38, "lat": 34.78},
+        "port_key": KEY, "feature_id": NEW_ID, "previous_feature_ids": [], "name": "항구1", "category": "06060000", "coord": {"lon": 126.38, "lat": 34.78},
         "coord_source": "kakao_place", "address": {"road": None, "jibun": "전남광주통합특별시 목포시", "bjd_code": None},
         "has_departures": True, "retired_at": None, "distance_m": None,
     }
@@ -100,7 +103,7 @@ def test_timetable_groups_destinations_and_says_it_is_only_a_plan(seeded):
     assert departure["destinations"] == [{"port_name": "가도", "fare_krw": None}, {"port_name": "나도", "fare_krw": 1000}]
     assert "arrival" not in str(departure)
     assert data.pop("collected_at")
-    assert data == {"port_key": KEY, "port_name": "항구1", "service_date": today.isoformat(), "status": "available",
+    assert data == {"port_key": KEY, "feature_id": NEW_ID, "previous_feature_ids": [], "port_name": "항구1", "service_date": today.isoformat(), "status": "available",
                     "stale": False, "source_name": "국내선박운항정보", "operation_status_basis": "timetable_only"}
 
 
@@ -138,3 +141,34 @@ def test_default_day_is_the_korean_day(seeded):
         return await timetable(session, KEY, today, now=midnight + timedelta(days=1, hours=8))
 
     assert _run(client, read)["service_date"] == today
+
+
+def test_place_ids_keep_the_map_numbers_and_never_collide():
+    # Map이 쓰던 번호는 규칙으로 다시 만들 수 없다. 표가 줄거나 바뀌면 저장된 여행이 항구를 잃는다.
+    assert len(MAP_IDS) == 137
+    assert feature_ids(MARITIME_SOURCE, "SEA10050") == {
+        "feature_id": "01a1c3a2-43fa-74ec-9447-74248879489e", "previous_feature_ids": ["f_2872038021_p_028b0a4c480e33ab"]}
+    ids = [row["feature_id"] for row in MAP_IDS.values()]
+    assert all(str(UUID(value)) == value for value in ids)
+    ruled = [feature_ids("other", key)["feature_id"] for key in MAP_IDS] + [feature_ids(MARITIME_SOURCE, "SEA1")["feature_id"]]
+    old = [row["previous_feature_id"] for row in MAP_IDS.values()]
+    assert len({*ids, *ruled, *old}) == len(ids) + len(ruled) + len(old)
+
+
+def test_admin_list_counts_only_domestic_ports_with_departures(seeded):
+    client, today = seeded
+
+    async def seed(session):
+        foreign = _port(7, now_utc())
+        foreign.port_name = min(FOREIGN_PORTS)
+        rows = [_item(today.strftime("%Y%m%d") + "0900", "나호", "다도")]
+        session.add_all([foreign, _saved(7, today, rows, now_utc()), _saved(3, today, rows * 3, now_utc()), _saved(4, today, rows, now_utc())])
+
+    _run(client, seed)
+    path = "/v1/transport/features/places"
+    params = {"kind": "ferry_port", "include_unlocated": True, "limit": 5000}
+    items = {row["provider_id"]: row for row in client.get(path, params=params).json()["items"]}
+    assert {key: row.get("daily_departures") for key, row in items.items() if row["location_needed"]} == {"SEA3": 3, "SEA4": 1}
+    assert items["SEA7"]["subtitle"] == "외국 항구" and items["SEA1"]["daily_departures"] == 2
+    located = client.get(path, params={"kind": "ferry_port"}).json()["items"]
+    assert located and not any({"location_needed", "daily_departures"} & set(row) for row in located)

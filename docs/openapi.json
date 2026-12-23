@@ -5782,6 +5782,11 @@
             ],
             "title": "Distance M"
           },
+          "feature_id": {
+            "description": "장소 번호(소문자 UUID). Map에 있던 항구는 Map의 번호이고, 한 번 정해지면 바뀌지 않는다.",
+            "title": "Feature Id",
+            "type": "string"
+          },
           "has_departures": {
             "anyOf": [
               {
@@ -5803,6 +5808,14 @@
             "title": "Port Key",
             "type": "string"
           },
+          "previous_feature_ids": {
+            "description": "같은 항구를 가리키던 옛 번호. 옛 번호로 저장한 항구도 이 값으로 찾는다. 없으면 빈 목록.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Previous Feature Ids",
+            "type": "array"
+          },
           "retired_at": {
             "anyOf": [
               {
@@ -5819,6 +5832,8 @@
         },
         "required": [
           "port_key",
+          "feature_id",
+          "previous_feature_ids",
           "name",
           "category",
           "coord",
@@ -6124,6 +6139,11 @@
             "title": "Departures",
             "type": "array"
           },
+          "feature_id": {
+            "description": "장소 번호(소문자 UUID). Map에 있던 항구는 Map의 번호이고, 한 번 정해지면 바뀌지 않는다.",
+            "title": "Feature Id",
+            "type": "string"
+          },
           "operation_status_basis": {
             "const": "timetable_only",
             "description": "계획 시간표뿐이고 실제 운항·결항은 모른다. '운항 중'으로 표시하지 않는다.",
@@ -6137,6 +6157,14 @@
           "port_name": {
             "title": "Port Name",
             "type": "string"
+          },
+          "previous_feature_ids": {
+            "description": "같은 항구를 가리키던 옛 번호. 옛 번호로 저장한 항구도 이 값으로 찾는다. 없으면 빈 목록.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Previous Feature Ids",
+            "type": "array"
           },
           "service_date": {
             "format": "date",
@@ -6172,6 +6200,8 @@
         },
         "required": [
           "port_key",
+          "feature_id",
+          "previous_feature_ids",
           "port_name",
           "service_date",
           "status",
@@ -21642,6 +21672,18 @@
             ],
             "title": "City Name"
           },
+          "daily_departures": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "항구의 하루 최대 출발 시간표 행 수(목적지마다 한 행). 좌표 없는 곳까지 항구만 조회할 때 제공",
+            "title": "Daily Departures"
+          },
           "facilities": {
             "items": {
               "type": "string"
@@ -21719,6 +21761,18 @@
             },
             "title": "Line Names",
             "type": "array"
+          },
+          "location_needed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "배가 있는데 좌표를 확인하지 못한 국내 항구. 좌표 없는 곳까지 항구만 조회할 때 제공",
+            "title": "Location Needed"
           },
           "location_point_count": {
             "anyOf": [

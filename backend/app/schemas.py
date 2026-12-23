@@ -548,6 +548,14 @@ class TransportPlaceMapItem(BaseModel):
     location_source: str | None = None
     manual_location_revision: str | None = None
     location_point_count: int | None = None
+    daily_departures: int | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="항구의 하루 최대 출발 시간표 행 수(목적지마다 한 행). 좌표 없는 곳까지 항구만 조회할 때 제공",
+    )
+    location_needed: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="배가 있는데 좌표를 확인하지 못한 국내 항구. 좌표 없는 곳까지 항구만 조회할 때 제공",
+    )
     parking_capacity: int | None = None
     parking_fee_info: str | None = None
     opening_hours: RestAreaHours | None = Field(

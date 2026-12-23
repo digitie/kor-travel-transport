@@ -261,8 +261,11 @@ Map 호출 감사(T1-03·T1-04·T1-05·T1-06·T1-08·T1-09·RT-04)에 따른 T1�
 `GET /v1/service/transport/ferry-ports`와 `GET /v1/service/transport/ferry-ports/{port_key}/timetable?date=`를 PinVi가 직접 읽는다. Map은
 항구를 더 싣지 않는다(Map ADR-138). 구현은 `app/services/ferry_service.py`다.
 
-- `port_key`는 Map 장소의 `transport_ref.port_key`와 같다(`data_go_kr_maritime:SEA…`). 장소 번호(`feature_id`)는 Map의 번호를 옮긴 뒤에 준다.
-  그 전에는 응답에 넣지 않는다.
+- `port_key`는 Map 장소의 `transport_ref.port_key`와 같다(`data_go_kr_maritime:SEA…`).
+- **장소 번호(`feature_id`)는 소문자 UUID이고 항상 있다. 한 번 정해지면 바뀌지 않는다.** 두 경로가 같은 값을 준다.
+  - Map에 있던 137곳은 Map의 번호를 그대로 쓴다(`app/services/ferry_port_map_ids.csv`, 2026-12-23 추출). 옛 번호(`f_…`)는 `previous_feature_ids`로 준다.
+  - 나머지는 `uuid5(NAMESPACE_URL, "kor-travel-transport:ferry-port:" + port_key)`다. 다시 수집하거나 DB를 새로 만들어도 같다.
+  - 표의 행을 지우거나 규칙을 바꾸지 않는다. 저장된 여행이 항구를 잃는다.
 - **좌표가 없는 항구도 전체 목록에는 있다**(`coord=null`). 어림한 좌표는 주지 않는다. 항로 안내 점(항만 가이드라인)도 좌표로 주지 않는다.
 - **원천에서 사라진 항구도 전체 목록에 남긴다.** 마지막 이름과 좌표, 마지막으로 본 시각(`retired_at`)을 준다. 저장된 여행이 열려야 하기 때문이다.
   영역·근처 검색에는 나오지 않는다. 다시 나타나면 `retired_at`이 null로 돌아온다.

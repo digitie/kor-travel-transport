@@ -13,7 +13,13 @@ from app.core.time_utils import now_utc
 from app.db.session import create_engine_and_session_factory, init_database
 from app.models import CollectionRun, FerryPort, RawApiResponse
 from app.services import rail_maritime_collection as module
-from app.services.rail_maritime_collection import PORT_CALL_SOURCE, PORT_LINKS, RailMaritimeCollectionService
+from app.services.rail_maritime_collection import (
+    PORT_BUILDING_SOURCE,
+    PORT_BUILDINGS,
+    PORT_CALL_SOURCE,
+    PORT_LINKS,
+    RailMaritimeCollectionService,
+)
 
 MOKPO = "SEA31010"
 
@@ -69,7 +75,14 @@ def test_link_table_has_one_reason_per_port_and_keeps_known_wrong_places_out():
     # 이름 검색이 부산과 다른 군의 같은 이름을 골랐던 곳, 이름과 시도로 물어 늘 0건이던 곳
     assert {PORT_LINKS[key].komsa_code for key in ("SEA96470", "SEA36140", MOKPO)} == {"D040", "E014", "F000"}
     # 부두를 하나로 정하지 못한 곳은 넣지 않는다
-    assert not {"SEA35992", "SEA96141", "SEA33411"} & set(PORT_LINKS)
+    assert not {"SEA35992", "SEA96141", "SEA33411"} & (set(PORT_LINKS) | set(PORT_BUILDINGS))
+
+
+def test_building_table_has_an_address_and_reason_for_every_port():
+    assert PORT_BUILDINGS and not set(PORT_BUILDINGS) & set(PORT_LINKS)
+    for row in PORT_BUILDINGS.values():
+        assert all(value.strip() == value != "" for value in row.values())
+        assert 33 < float(row["latitude"]) < 38.7 and 124.5 < float(row["longitude"]) < 131
 
 
 def test_list_is_read_once_and_reused_for_thirty_days(tmp_path):
@@ -134,7 +147,8 @@ def test_only_the_confirmed_code_with_the_same_name_gives_a_location(changed, co
 def test_collection_fills_links_keeps_admin_and_unlinks_the_rest(tmp_path):
     from test_rail_maritime_collection import _MaritimeClient
 
-    names = {MOKPO: "목포", "SEA96470": "하리", "SEA10100": "인천", "SEA30010": "군산(이름 바뀜)", "SEA96141": "여수_신월", "SEA32030": "다물도"}
+    names = {MOKPO: "목포", "SEA96470": "하리", "SEA10100": "인천", "SEA30010": "군산(이름 바뀜)", "SEA96141": "여수_신월", "SEA32030": "다물도",
+             "SEA31012": "목포국제", "SEA40511": "사량_덕동(이름 바뀜)"}
 
     class Maritime(_MaritimeClient):
         failed = False
@@ -165,16 +179,17 @@ def test_collection_fills_links_keeps_admin_and_unlinks_the_rest(tmp_path):
         try:
             async with factory() as session:
                 session.add_all([port("SEA96470", "kakao_place", _kakao_place={}), port("SEA10100", "admin_manual", _manual_location={"revision": 1}),
-                                 port("SEA96141", PORT_CALL_SOURCE), port("SEA32030", "kakao_place", _kakao_place={})])
+                                 port("SEA96141", PORT_CALL_SOURCE), port("SEA40511", PORT_BUILDING_SOURCE), port("SEA32030", "kakao_place", _kakao_place={})])
                 await session.commit()
                 result = await service.collect_maritime_reference(session)
-                assert (result["status"], result["port_location_count"], result["port_location_deferred_count"]) == ("success", 3, 0)
+                assert (result["status"], result["port_location_count"], result["port_location_deferred_count"]) == ("success", 4, 0)
 
                 async def places():
                     return {row.port_id: (row.latitude, row.location_source) for row in await session.scalars(
                         select(FerryPort).execution_options(populate_existing=True))}
                 expected = {MOKPO: (34.5, PORT_CALL_SOURCE), "SEA96470": (37.7, PORT_CALL_SOURCE), "SEA10100": (35.0, "admin_manual"),
-                            "SEA30010": (None, None), "SEA96141": (None, None), "SEA32030": (35.0, "kakao_place")}
+                            "SEA30010": (None, None), "SEA96141": (None, None), "SEA32030": (35.0, "kakao_place"),
+                            "SEA31012": (34.78023, PORT_BUILDING_SOURCE), "SEA40511": (None, None)}
                 assert await places() == expected
                 # 목록을 못 받은 날에는 지난 좌표를 그대로 둔다
                 saved = await session.scalar(select(RawApiResponse).where(RawApiResponse.source == PORT_CALL_SOURCE))

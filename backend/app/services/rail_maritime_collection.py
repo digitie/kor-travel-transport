@@ -71,15 +71,29 @@ class PortLink:
     komsa_name: str
 
 
-def _load_port_links() -> dict[str, PortLink]:
-    with resources.files("app.services").joinpath("ferry_port_codes.csv").open(encoding="utf-8", newline="") as file:
-        return {row["port_id"]: PortLink(row["port_name"], row["komsa_code"], row["komsa_name"])
-                for row in csv.DictReader(file)}
+@dataclass(frozen=True, slots=True)
+class PortLocation:
+    latitude: float
+    longitude: float
+    source: str
+    provenance: dict[str, Any]
+
+
+def port_table(name: str) -> dict[str, dict[str, str]]:
+    """사람이 확인해 저장소에 둔 항구 표. `port_id`가 열쇠다."""
+    with resources.files("app.services").joinpath(name).open(encoding="utf-8", newline="") as file:
+        return {row["port_id"]: row for row in csv.DictReader(file)}
 
 
 #: TAGO 항구 → KOMSA 기항지. 두 원천의 코드는 다르다. 사람이 확인한 짝만 담고 행마다 근거(`evidence`)를 남긴다.
-#: 이름만 비슷한 곳은 넣지 않는다. 확인 방법은 `docs/architecture/ferry-port-locations.md`.
-PORT_LINKS = _load_port_links()
+#: 이름만 비슷한 곳은 넣지 않는다. 확인 방법은 `docs/runbooks/port-coordinates.md`.
+PORT_LINKS = {key: PortLink(row["port_name"], row["komsa_code"], row["komsa_name"])
+              for key, row in port_table("ferry_port_codes.csv").items()}
+#: KOMSA 목록에는 없고 도로명주소 건물 자료에 터미널·대합실이 있는 항구.
+PORT_BUILDINGS = port_table("ferry_port_buildings.csv")
+PORT_BUILDING_SOURCE = "juso_building"
+#: `raw_item_json`에 좌표의 근거를 남기는 이름.
+PORT_PROVENANCE = {PORT_CALL_SOURCE: "_komsa_port_call", PORT_BUILDING_SOURCE: "_juso_building"}
 #: 받은 목록에서 이 비율보다 적게 찾으면 정상 결과로 보지 않는다. 0건도 오류 없이 오는 원천이다.
 PORT_LINK_MIN_RATIO = 0.9
 PORT_CALL_ENDPOINT = "komsa:port-call:all"
@@ -439,7 +453,7 @@ class RailMaritimeCollectionService:
         await session.rollback()
         _guidelines, archive = await self._fetch_port_guidelines()
         # 항만가이드라인은 항로 안내 자료로만 보관한다. 어느 한 점도 승선 항구로 쓰지 않는다.
-        locations: dict[str, tuple[PortCall | None, bool]] = {}
+        locations: dict[str, tuple[PortLocation | None, bool]] = {}
         async with self._maritime_client_factory(key, timeout=self.settings.api_timeout_seconds) as client:
             # 공공데이터 호출량을 예측 가능하게 유지하려고 동시에 세 요청을 보내지 않는다.
             # Provider iterator는 page budget을 넘기면 오류로 끝나므로 첫 페이지 하나만
@@ -457,13 +471,19 @@ class RailMaritimeCollectionService:
             for port in ports:
                 if not port.port_id:
                     continue
+                building = PORT_BUILDINGS.get(port.port_id)
+                if building and building["port_name"] == port.port_name:
+                    locations[port.port_id] = PortLocation(
+                        float(building["latitude"]), float(building["longitude"]), PORT_BUILDING_SOURCE, dict(building)), True
+                    continue
                 link = PORT_LINKS.get(port.port_id)
                 if link is None or link.port_name != port.port_name:
                     # 짝이 없거나 이름이 바뀐 항구. 목록을 확인했으면 예전에 이은 KOMSA 좌표를 푼다.
                     if calls is not None:
                         locations[port.port_id] = None, True
                     continue
-                location = _linked_call(calls, link) if calls is not None else None
+                call = _linked_call(calls, link) if calls is not None else None
+                location = PortLocation(call.latitude, call.longitude, PORT_CALL_SOURCE, dict(call.raw)) if call else None
                 locations[port.port_id] = location, calls is not None and location is not None
                 missing += calls is not None and location is None
             if missing:
@@ -672,7 +692,7 @@ class RailMaritimeCollectionService:
 
     async def _upsert_port(
         self, session: AsyncSession, item: DomesticFerryPort, collected_at: Any,
-        location: PortCall | None,
+        location: PortLocation | None,
         *, location_verified: bool = False,
     ) -> None:
         assert item.port_id is not None
@@ -686,15 +706,15 @@ class RailMaritimeCollectionService:
             values["raw_item_json"]["_manual_location"] = (row.raw_item_json or {}).get("_manual_location")
         elif location is not None:
             values.update(latitude=location.latitude, longitude=location.longitude,
-                          location_source=PORT_CALL_SOURCE, location_point_count=1)
-            values["raw_item_json"]["_komsa_port_call"] = dict(location.raw)
+                          location_source=location.source, location_point_count=1)
+            values["raw_item_json"][PORT_PROVENANCE[location.source]] = location.provenance
         elif (row is None or row.location_source == PORT_GUIDELINE_SOURCE or
               row.port_name != item.port_name or
               (location_verified and row.location_source not in ("vworld_place", "kakao_place"))):
             # KOMSA 무결과는 KOMSA 연결만 해제한다. 별도 장소 검색에서 검증한 시설 좌표는 보존한다.
             values.update(latitude=None, longitude=None, location_source=None, location_point_count=0)
         elif row.raw_item_json:
-            for provenance in ("_komsa_port_call", "_vworld_place", "_kakao_place"):
+            for provenance in (*PORT_PROVENANCE.values(), "_vworld_place", "_kakao_place"):
                 if provenance in row.raw_item_json:
                     values["raw_item_json"][provenance] = row.raw_item_json[provenance]
         if row is None:

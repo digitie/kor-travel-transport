@@ -1,7 +1,6 @@
 """공식 항구·버스터미널에 대한 관리자 수동 좌표 보정 계약."""
 
 import asyncio
-from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from datagokr import TagoBusTerminal
@@ -12,7 +11,7 @@ from app.core.time_utils import now_utc
 from app.main import create_app
 from app.models import BusTerminalReference, FerryPort
 from app.services.bus_collection import BusReferenceCollectionService
-from app.services.rail_maritime_collection import RailMaritimeCollectionService
+from app.services.rail_maritime_collection import PortLocation, RailMaritimeCollectionService
 
 
 def test_manual_place_location_requires_token_and_existing_matching_reference(test_settings):
@@ -95,7 +94,7 @@ def test_manual_place_location_requires_token_and_existing_matching_reference(te
 
                 await RailMaritimeCollectionService(app.state.settings)._upsert_port(session,
                     DomesticFerryPort(port_id="P1", port_name="시험항", raw={"official": "updated"}),
-                    now_utc(), SimpleNamespace(latitude=35.0, longitude=128.0, raw={"official": "komsa"}),
+                    now_utc(), PortLocation(35.0, 128.0, "komsa_port_call", {"official": "komsa"}),
                     location_verified=True)
                 await BusReferenceCollectionService(app.state.settings)._upsert_terminal(session, "express",
                     TagoBusTerminal(terminalId="B1", terminalNm="시험터미널"), now_utc())
