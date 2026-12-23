@@ -11,7 +11,7 @@
 
 기존 평문 설정 `TRANSPORT_UI_PASSWORD`만으로는 저장소를 초기 사용하지 못한다. 활성화 전에 같은 비밀번호의 PBKDF2 해시로 바꾼다.
 반복 상한은 2,000,000회다.
-로그인 제한에는 TRANSPORT_UI_TRUST_PROXY=true 및 신뢰 프록시가 덮어쓴 X-Forwarded-For가 필요하다. 공개 fuel 모드에는 이 저장소를 연결하지 않는다.
+주소마다 로그인을 제한하려면 TRANSPORT_UI_TRUST_PROXY=true 및 신뢰 프록시가 덮어쓴 X-Forwarded-For가 필요하다. 아니면 전체를 묶어 1분에 20회로 제한한다. 공개 fuel 모드에는 이 저장소를 연결하지 않는다.
 
 ## 운영에서 켜기
 

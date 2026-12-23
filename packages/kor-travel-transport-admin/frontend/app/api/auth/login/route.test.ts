@@ -18,6 +18,7 @@ beforeEach(() => {
 afterEach(() => {
   resetLoginRateLimitForTests();
   resetAuthEventLimitsForTests();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
@@ -37,6 +38,23 @@ describe("POST /api/auth/login", () => {
     const blocked = fromClient(credentials);
     expect((await POST(blocked)).status).toBe(429);
     expect(blocked.bodyUsed).toBe(false);
+  });
+  it("주소를 믿지 못하면 스무 번 실패한 뒤 막고 1분 뒤에 다시 받는다", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const correct = { username: "admin", password: "correct" };
+    for (let index = 0; index < 20; index += 1) {
+      const attempt = request({ username: "admin", password: "wrong" });
+      attempt.headers.set("x-forwarded-for", `192.0.2.${index}`);
+      expect((await POST(attempt)).status).toBe(401);
+    }
+    const blocked = await POST(request({ username: "admin", password: "wrong" }));
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("retry-after"))).toBe(60);
+    expect((await POST(request(correct))).status).toBe(429);
+    vi.setSystemTime(Date.now() + 60_000);
+    const response = await POST(request(correct));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toContain("HttpOnly");
   });
   it("origin, credentials, local redirect, HttpOnly session을 함께 확인한다", async () => {
     const response = await POST(request({ username: "admin", password: "correct", next: "https://bad.example" }));
@@ -83,7 +101,7 @@ describe("POST /api/auth/login", () => {
     expect((await POST(request({ username: "other", password: input }))).status).toBe(401);
     expect((await POST(request({ username: "admin", password: encoded }))).status).toBe(401);
   });
-  it("동일한 신뢰 키의 동시 요청은 남은 횟수만큼만 해시를 검증한다", async () => {
+  it("동일한 신뢰 키의 동시 요청은 하나만 해시를 검증한다", async () => {
     vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", "true");
     const salt = randomBytes(16);
     const input = randomBytes(24).toString("base64url");
@@ -97,9 +115,11 @@ describe("POST /api/auth/login", () => {
     };
     const client = "192.0.2.1";
     expect((await login(client, "wrong")).status).toBe(401);
+    // 같은 키의 검증은 한 번에 하나만 한다. 겹친 요청은 해시를 계산하지 않고 1초 뒤에 다시 하라고 답한다.
     const burst = await Promise.all(Array.from({ length: 7 }, () => login(client, "wrong")));
-    expect(burst.map(response => response.status).sort()).toEqual([401, 401, 401, 401, 429, 429, 429]);
+    expect(burst.map(response => response.status).sort()).toEqual([401, 429, 429, 429, 429, 429, 429]);
     expect(burst.every(response => !response.headers.has("set-cookie"))).toBe(true);
+    for (let index = 0; index < 3; index += 1) expect((await login(client, "wrong")).status).toBe(401);
     expect((await login(client, input)).status).toBe(429);
     expect(derive).toHaveBeenCalledTimes(5);
     const other = await login("192.0.2.2", input);

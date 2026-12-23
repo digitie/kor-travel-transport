@@ -174,10 +174,9 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
   비표준 IPv4 주소를 거부하고 명시한 허용 목록이 잘못된 경우 개발용 기본값을 쓰지 않는다.
   실시간 연결의 설정은 공용 출처 검사기를 사용하며 HTTP는 기존 로컬 호스트로 제한한다.
   reverse proxy가 client IP를 재작성하는 계약이 있을 때만
-  `TRANSPORT_UI_TRUST_PROXY=true`를 허용한다. 신뢰한 클라이언트 키별로 한 프로세스에서
-  10분 창의 로그인 실패와 검증 중인 요청을 합쳐 5회까지 허용한다. 한도를 넘으면 검증 전에
-  429로 응답한다. 로그인에 성공해도 다른 요청의 검증 자리는 유지한다. 신뢰할 키가 없으면
-  관리자 전체가 공유하는 제한 키를 만들지 않는다.
+  `TRANSPORT_UI_TRUST_PROXY=true`를 허용한다. 로그인 실패는 신뢰한 클라이언트 주소마다
+  10분에 5회, 주소를 신뢰하지 않으면 전체를 묶어 1분에 20회까지 허용한다(공용 `admin-login-limit`,
+  한 프로세스 기준). 같은 키의 검증은 한 번에 하나만 한다. 한도를 넘으면 검증 전에 429와 `Retry-After`로 답한다.
 - Dagster는 Manager의 공용 제어 평면이다(ADR-54). 운영 UI의 `/api/dagster/graphql`은 브라우저의 GraphQL
   문서를 넘기지 않고, 이름 붙은 작업(`TransportDagsterOverview`)을 이 location(`kor-travel-transport`)으로 좁힌
   query로 바꿔 공용 webserver에 보낸다(`lib/dagster-scope.ts`). 외부 Dagster UI는 공용 gateway(Basic Auth,

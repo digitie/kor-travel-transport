@@ -821,9 +821,11 @@ async def test_switching_to_weekly_refresh_spreads_calls_and_never_lets_a_table_
                 times[(row["line_code"], row["day_code"])].append(clock[0])
             clock[0] += timedelta(hours=6)
     await engine.dispose()
-    # 바꾼 첫 주에도 하루 평균(6회)의 두 배를 넘지 않는다. 그 뒤로는 날마다 똑같이 6회이고, 같은 요일에 몰리지 않은 채 정확히 7일마다 받는다.
+    # 바꾼 첫 주에도 하루 평균(6회)의 두 배를 넘지 않는다. 그 뒤로는 날마다 6회 안팎(한 노선은 3회)이고, 같은 요일에 몰리지 않은 채
+    # 정확히 7일마다 받는다. 차례 직전에 받은 노선은 차례보다 조금 이른 그 시각을 계속 지키므로 하루 경계에서 한 노선이 앞뒤 날로 갈릴 수 있다.
     assert len(times) == 42 and max(per_day.values()) <= 12
-    assert [per_day[day] for day in range(7, 21)] == [6] * 14
+    assert all(3 <= per_day[day] <= 9 for day in range(7, 21))
+    assert [sum(per_day[day] for day in range(week, week + 7)) for week in (7, 14)] == [42, 42]
     settled = [[at for at in row if at >= start + timedelta(days=7)] for row in times.values()]
     assert all(len(row) == 2 and row[1] - row[0] == timedelta(days=7) for row in settled)
 
