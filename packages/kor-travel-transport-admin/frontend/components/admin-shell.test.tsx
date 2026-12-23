@@ -23,6 +23,7 @@ test.each([
   ["/rail/mapping/variant", "/rail/mapping"],
   ["/collections", "/ops/x/collections"],
   ["/ops/x/collections", "/ops/x/collections"],
+  ["/ops/x/schedules/load", "/ops/x/schedules"],
   ["/ops/x/address-refresh", "/ops/x/address-refresh"],
   ["/ops/x/address-refresh/runs/example", "/ops/x/address-refresh"],
   ["/api-test", "/api-test"],

@@ -1,0 +1,218 @@
+"""수집 화면: 수집 설명, 저장한 주기를 일정에 싣는 것, 주기를 바꾸는 권한과 경계."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from kortravelcommon.collection_spec import check_collections, locked_reason
+from kortravelcommon.dagster_schedule_settings import load_schedule_settings
+from kortravelcommon.schedule_settings import stored_cron_problem
+from sqlalchemy import delete, insert, select, text
+
+from app.core import ops_console
+from app.core.config import Settings
+from app.core.ops_bridge import OpsBridge
+from app.core.ops_dagster import REPOSITORY, OpsDagster
+from app.dagster import definitions as dagster_definitions
+from app.main import create_app
+from app.models import collection_loads, schedule_settings
+from app.services.collection_catalog import CATALOG
+
+TOKEN = "v" * 40
+PG_URL = os.getenv("TEST_DATABASE_URL", "")
+needs_pg = pytest.mark.skipif(not PG_URL.startswith("postgres") or os.getenv("KOR_TRAVEL_TRANSPORT_TEST_DATABASE") != "1",
+                             reason="PostgreSQL 운영 콘솔 통합 시험")
+REST_AREA, METRO = "rest_area_reference_collection_job_schedule", "kric_timetable_collection_job_schedule"
+MENU = "rest_area_menu_recommendations_job_schedule"
+#: 소유자가 정한 주기. 기본값이 바뀌면 여기도 소유자의 결정으로 고친다.
+OWNER_DECIDED = {
+    "fuel_collection": "0,15 0,1,3,8,9,11,16,17,19 * * *", "kric_timetable_collection": "0 * * * *",
+    "kric_route_collection": "50 21 12-16 1,4,7,10 *", "ferry_timetable_collection": "45 2-22/4 * * *",
+    "maritime_reference_collection": "12 4 */3 * *", "rail_amenity_collection": "20 4 2-8 1,7 *",
+    "mobility_parking_live_collection": "20 19 6-9 * *", "mobility_specs_collection": "30 5 * * *",
+}
+
+
+def test_catalog_describes_every_schedule() -> None:
+    assert check_collections(CATALOG) == []
+    # 추천 메뉴는 키를 넣은 코드 서버에만 있다.
+    registered = {s.name: s.cron_schedule for s in dagster_definitions.definitions.schedules}
+    assert dict(CATALOG.schedules) | registered == dict(CATALOG.schedules)
+    assert CATALOG.schedules.keys() - registered.keys() <= {MENU}
+
+
+def test_owner_decided_schedules_are_locked() -> None:
+    locked = {spec.schedule: CATALOG.schedules[spec.schedule] for spec in CATALOG.specs
+              if locked_reason(spec) == "소유자가 정한 주기"}
+    assert locked == {f"{name}_job_schedule": cron for name, cron in OWNER_DECIDED.items()}
+
+
+@pytest.mark.parametrize("spec", [s for s in CATALOG.specs if locked_reason(s) is None], ids=lambda spec: spec.schedule)
+def test_editable_collections_cannot_run_more_often(spec) -> None:
+    default = CATALOG.schedules[spec.schedule]
+
+    def problem(cron: str) -> str | None:
+        found = stored_cron_problem(spec, cron, default_cron=default)
+        return found and found.code
+
+    minute, rest = default.split(" ", 1)
+    assert problem(f"{int(minute) + 1} {rest}") is None
+    assert problem("5 * * * *") in {"SCHEDULE_LOCKED", "INTERVAL_OUT_OF_RANGE"}
+    # 신선도 기준이 간격에 묶여 있어 두 장소 찾기만 간격을 늘린다.
+    assert (problem("30 4 * * 1") is None) == ("place_location" in spec.schedule)
+
+
+def _settings(**values: Any) -> Settings:
+    return Settings(_env_file=None, database_url=PG_URL, enable_scheduler=False, ops_telemetry_enabled=True,
+                    ops_purge_interval_seconds=0, transport_admin_write_token=TOKEN, **values)
+
+
+class FakeDagster:
+    """다시 읽으면 저장한 주기를 싣는 공유 Dagster."""
+
+    def __init__(self) -> None:
+        self.reloads = 0
+        self.loaded: dict[str, Any] = {}
+
+    async def send(self, client: OpsDagster, name: str, document: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if name == "OpsServerSchedules":
+            return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [{
+                "name": REPOSITORY, "location": {"name": client.location}, "schedules": [self.schedule(s) for s in CATALOG.schedules],
+            }]}}
+        if name == "OpsReloadLocation":
+            self.reloads += 1
+            await asyncio.to_thread(self.load)
+            return {"change": {"locationOrLoadError": {"__typename": "RepositoryLocation"}}}
+        return {}
+
+    def load(self) -> None:
+        saved = load_schedule_settings(dagster_definitions._saved_schedules, CATALOG.specs, is_code_server=lambda: True)
+        for name, cron in CATALOG.schedules.items():
+            self.loaded[name] = (saved.cron(name, cron), saved.metadata(name))
+
+    def schedule(self, name: str) -> dict[str, Any]:
+        if not self.loaded:
+            self.load()
+        cron, metadata = self.loaded[name]
+        return {"name": name, "cronSchedule": cron if isinstance(cron, str) else str(cron), "executionTimezone": "Asia/Seoul",
+                "pipelineName": name.removesuffix("_schedule"), "scheduleState": {"status": "RUNNING"},
+                "metadataEntries": [{"label": key, "text": value} for key, value in metadata.items()]}
+
+
+def _database(*statements: Any) -> list[Any]:
+    async def run() -> list[Any]:
+        engine = ops_console.ops_engine(PG_URL, application_name="transport-collections-test")
+        try:
+            async with engine.begin() as conn:
+                results = [await conn.execute(statement) for statement in statements]
+                return list(results[-1]) if results[-1].returns_rows else []
+        finally:
+            await engine.dispose()
+    return asyncio.run(run())
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch):
+    clean = [delete(table) for table in (schedule_settings, *collection_loads)]
+    _database(*clean)
+    fake = FakeDagster()
+
+    async def send(client, name, document, variables, **_limits):
+        return await fake.send(client, name, document, variables)
+
+    dagster_definitions._sync_engine.cache_clear()
+    monkeypatch.setattr(dagster_definitions, "get_settings", _settings)
+    monkeypatch.setattr(OpsDagster, "_send", send)
+    with TestClient(create_app(_settings())) as found:
+        yield SimpleNamespace(http=found, dagster=fake)
+    dagster_definitions._sync_engine.cache_clear()
+    _database(*clean)
+
+
+def _headers(roles: str) -> dict[str, str]:
+    return {"X-Transport-Admin-Token": TOKEN, "X-Transport-Admin-Actor": "tester", "X-Transport-Admin-Roles": roles}
+
+
+def _change(client, schedule: str, *, roles: str = "admin", action: str = "schedule.set_cron", **params: Any):
+    return client.http.post("/v1/ops/actions", headers={**_headers(roles), "Idempotency-Key": str(uuid4())}, json={
+        "action": action, "target": {"kind": "schedule", "id": schedule}, "reason": "다른 작업과 겹쳐 옮깁니다", "params": params})
+
+
+@needs_pg
+def test_admin_moves_a_collection_and_puts_it_back(client) -> None:
+    default = CATALOG.schedules[REST_AREA]
+    moved = _change(client, REST_AREA, cron="40 4 * * *", expected_revision=0, expected_cron=default)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["data"]["effect"] | {"applied": True, "after_cron": "40 4 * * *"} == moved.json()["data"]["effect"]
+    assert client.dagster.reloads == 1
+
+    detail = client.http.get(f"/v1/ops/collections/{REST_AREA}", headers=_headers("viewer")).json()["data"]
+    assert detail["collection"]["current"]["cron"] == "40 4 * * *" and detail["collection"]["applied"] is True
+    assert detail["collection"]["allowed_actions"] == []
+    assert detail["changes"][0]["reason"] == "다른 작업과 겹쳐 옮깁니다"
+    assert detail["about"]["source"] == "한국도로공사"
+
+    stale = _change(client, REST_AREA, cron="40 5 * * *", expected_revision=0, expected_cron=default)
+    assert (stale.status_code, stale.json()["code"]) == (409, "REVISION_CONFLICT")
+    back = _change(client, REST_AREA, action="schedule.clear_cron", expected_revision=1, expected_cron="40 4 * * *")
+    assert back.status_code == 200 and client.dagster.loaded[REST_AREA][0] == default
+    [row] = _database(select(schedule_settings.c.cron, schedule_settings.c.revision, schedule_settings.c.applied_revision))
+    assert tuple(row) == (None, 2, 2)
+
+
+@needs_pg
+def test_what_cannot_change_stays_closed_without_the_screen(client) -> None:
+    default = CATALOG.schedules[REST_AREA]
+    change = {"cron": "40 4 * * *", "expected_revision": 0, "expected_cron": default}
+    assert _change(client, REST_AREA, roles="operator", **change).status_code == 403
+    assert _change(client, REST_AREA, roles="viewer", **change).status_code == 403
+    more = _change(client, REST_AREA, **{**change, "cron": "40 */4 * * *"})
+    assert (more.status_code, more.json()["code"]) == (409, "SCHEDULE_LOCKED")
+    metro = _change(client, METRO, **{**change, "expected_cron": CATALOG.schedules[METRO]})
+    assert (metro.status_code, metro.json()["code"]) == (409, "SCHEDULE_LOCKED")
+    assert _change(client, REST_AREA, cron="40 4 * * *").json()["code"] == "BAD_PARAMS"
+    assert _change(client, "transport_worker_recovery", **change).status_code == 404
+    assert _database(select(schedule_settings)) == [] and client.dagster.reloads == 0
+    assert client.http.get("/v1/ops/collections").status_code == 404
+
+
+@needs_pg
+def test_old_load_records_are_deleted(client) -> None:
+    loads = collection_loads[0]
+    numbers = {column.name: 0 for column in loads.columns if column.name not in ("run_id", "job_name", "started_at", "sampled_at", "finished")}
+    rows = [{"run_id": name, "job_name": "rest_area_reference_collection_job", "finished": True, **numbers,
+             "started_at": text(f"now() - interval '{days} days'"), "sampled_at": text("now()")} for name, days in (("old", 91), ("new", 1))]
+    _database(*(insert(loads).values(**row) for row in rows))
+
+    async def purge() -> int:
+        engine = ops_console.ops_engine(PG_URL, application_name="transport-collections-test")
+        try:
+            return await ops_console._purge_loads(engine, 100)
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(purge()) == 1
+    assert [row.run_id for row in _database(select(loads.c.run_id))] == ["new"]
+
+
+async def test_bridge_checks_saved_schedules_once_a_minute_and_survives_failure() -> None:
+    reconcile = AsyncMock(side_effect=RuntimeError("http://내부주소"))
+    engine = ops_console.ops_engine("postgresql+asyncpg://u:p@db.invalid/x", application_name="test")
+    bridge = OpsBridge(Settings(_env_file=None), engine=engine, hub=Mock(), reconcile=reconcile)
+    try:
+        await bridge._reconcile_schedules()
+        await bridge._reconcile_schedules()
+        assert reconcile.await_count == 1
+        bridge._next_reconcile = 0.0
+        await bridge._reconcile_schedules()
+        assert reconcile.await_count == 2
+    finally:
+        await bridge.stop()
+        await engine.dispose()

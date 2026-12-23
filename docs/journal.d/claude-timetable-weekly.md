@@ -23,4 +23,5 @@
 - 관리 화면의 로그인, 로그아웃, 비밀번호 교체를 공용 `admin-auth`로 바꾸고 자체 코드를 지웠다. 화면 진입 검사도 공용 규칙을 쓴다. 비밀번호를 바꾸면 다른 기기의 로그인은 끝난다. 앞단 프록시의 단 수는 `TRANSPORT_UI_TRUSTED_PROXY_HOPS`로 정한다.
 - 외부 API 키의 저장, 암호화, 다시 읽기를 공용 `provider_keys`로 바꾸고 자체 코드를 지웠다. 표와 저장한 값은 그대로다. 관리 화면에서 저장한 값을 지울 수 있고, 암호화 키 교체 명령은 `python -m app.services.provider_keys`다.
 - 내보내기와 주유소 수동 갱신의 접근 키를 공용 `service_tokens`로 확인한다. `TRANSPORT_SERVICE_EXPORT_TOKEN_NEXT`로 다음 키를 함께 받아 부르는 앱과 따로 바꾼다. 바꾸는 동안에도 다음 쪽 표시가 끊기지 않는다. 쓸 수 없는 키를 넣으면 API가 뜨지 않는다.
+- 관리 화면에 수집 일정(`/ops/x/schedules`)을 더했다. 언제 무엇을 받는지, 다른 작업과 겹치는지, 부하를 보고 받는 시각을 바꾼다. 기본 주기와 수집 설명은 `backend/app/services/collection_catalog.py`로 모았고, 소유자가 정한 주기는 화면과 서버가 함께 막는다. 바꾼 주기는 새 표(`0076_collection_schedules`)에 남아 배포 뒤에도 유지된다.
 - 다음: 새 역이 보인 노선만 노선 순서와 시간표를 다시 받게 하기(METRO-NEW-STATION), 배포 뒤 첫 주의 하루 호출 수와 가장 오래된 시간표 확인

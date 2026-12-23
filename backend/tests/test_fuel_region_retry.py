@@ -22,6 +22,7 @@ from opinet import OpinetIncompleteRegionsError
 from app.dagster import definitions as dagster_definitions
 from app.db.session import create_engine_and_session_factory, init_database
 from app.services import transport_collection
+from app.services.collection_catalog import FUEL_CRON
 from app.services.transport_collection import (
     OPINET_REGIONS_INCOMPLETE_MARKER,
     TransportCollectionService,
@@ -318,4 +319,4 @@ def test_marker_matches_the_provider_message():
 def test_admin_screen_describes_the_same_cron():
     source = (Path(__file__).resolve().parents[2]
               / "packages/kor-travel-transport-admin/frontend/lib/dagster.ts").read_text(encoding="utf-8")
-    assert f'const FUEL_CRON = "{dagster_definitions.FUEL_CRON}";' in source
+    assert f'const FUEL_CRON = "{FUEL_CRON}";' in source

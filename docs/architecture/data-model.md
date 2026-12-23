@@ -578,6 +578,12 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 `rail_amenity_stations`는 (파일, 운영기관, 노선, 역명)마다 한 행이고 이름은 맞추기용으로 정리한 값이다. 시설 목록은 `items_json`(JSONB)이고, 역을 정하지 못하면
 `identity_key`가 비어 있다. 역 목록과는 `identity_key` 값으로만 잇고 FK는 없다. downgrade는 두 표를 지운다.
 
+## 0076 수집 일정과 부하
+
+수집 일정 화면의 표 세 개다. 열은 공용(`kortravelcommon.schedule_settings`, `collection_load`)이 정한다. `dagster_schedule_settings`는 관리 화면에서 바꾼 주기를
+일정마다 한 행으로 두고 `revision`과 `applied_revision`으로 반영됐는지 안다. `collection_run_load`는 실행마다 한 행의 자원 사용량이고 90일 뒤 지운다.
+`collection_run_load_watch`는 실시간 화면을 보는 동안만 자주 적게 하는 한 행이다. downgrade는 세 표를 지우고, 수집은 코드의 기본 주기로 돈다.
+
 ## 0039 시간표 파서 버전
 
 요청 원장의 nullable `provider_revision`은 SDK의 실제 파서 버전을 보존한다. 기존 행은 NULL로 남긴다. 정상본은 7일 재사용하고 같은 파서의 실패는 12시간 뒤에 다시 조회한다. 파서가 수정됐을 때 이전 파서의 error만 한 번 다시 읽으며 인증·할당량 전역 보호는 유지한다. 원 실패 CollectionRun·RawApiResponse를 삭제하거나 정상으로 바꾸지 않는다. 새 원문 기록에도 파서 버전을 남긴다.

@@ -5,7 +5,7 @@ import {
   OPS_NAV_ITEMS, opsMenuGroups,
 } from "@kor-travel/ui/ops";
 import {
-  BellIcon, CalendarClockIcon, ChartNoAxesCombinedIcon, HeartPulseIcon, LayoutDashboardIcon, ListTreeIcon,
+  BellIcon, CalendarClockIcon, CalendarRangeIcon, ChartNoAxesCombinedIcon, HeartPulseIcon, LayoutDashboardIcon, ListTreeIcon,
   ListChecksIcon, MapPinIcon, NetworkIcon, WorkflowIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -85,8 +85,13 @@ const icons = {
   calls: <NetworkIcon aria-hidden="true" className="size-4" />,
   logs: <ListTreeIcon aria-hidden="true" className="size-4" />,
 };
-const extensions = Object.entries(OPS_EXTENSIONS).map(([id, { href, title }]) => ({
-  id, href, label: title, icon: id === "collections" ? <ListChecksIcon aria-hidden="true" className="size-4" /> : <MapPinIcon aria-hidden="true" className="size-4" />,
+const extensionIcons = {
+  collections: <ListChecksIcon aria-hidden="true" className="size-4" />,
+  schedules: <CalendarRangeIcon aria-hidden="true" className="size-4" />,
+  "address-refresh": <MapPinIcon aria-hidden="true" className="size-4" />,
+};
+const extensions = (Object.keys(OPS_EXTENSIONS) as (keyof typeof OPS_EXTENSIONS)[]).map(id => ({
+  id, href: OPS_EXTENSIONS[id].href, label: OPS_EXTENSIONS[id].title, icon: extensionIcons[id],
 }));
 
 export function useOpsAccess() {
@@ -100,7 +105,7 @@ export function useOpsAccess() {
 
 export function useOpsGroups() {
   const state = useContext(Capabilities);
-  // 앱 전용 링크 그룹(id `ops-extensions`, common AC-2) 이름. 기본 "운영 도구" 대신 이 앱의 두 화면(수집 상태·주소 갱신)을 가리킨다.
+  // 앱 전용 링크 그룹(id `ops-extensions`, common AC-2) 이름. 기본 "운영 도구" 대신 이 앱의 화면(수집 상태·수집 일정·주소 갱신)을 가리킨다.
   const groups = opsMenuGroups({
     capabilities: state?.data?.capabilities ?? [], routes, extensions, extensionsLabel: OPS_EXTENSIONS_LABEL, icons,
   });

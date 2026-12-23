@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from kortravelcommon.collection_load import collection_load_tables
 from kortravelcommon.provider_keys import provider_key_table
+from kortravelcommon.schedule_settings import schedule_settings_table
 from kortravelcommon.reverse_address import reverse_address_tables
 
 from datetime import date, datetime
@@ -1856,3 +1858,8 @@ class EvDailyBudget(Base):
     __tablename__ = "ev_daily_budget"
     day: Mapped[date] = mapped_column(primary_key=True)
     calls: Mapped[int]
+
+
+#: 관리 화면에서 바꾼 수집 주기, 수집 실행이 쓴 자원과 실시간 화면을 보는 중인지. 열은 공용이 정한다.
+schedule_settings = schedule_settings_table(Base.metadata)
+collection_loads = collection_load_tables(Base.metadata)
