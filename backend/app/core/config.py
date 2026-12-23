@@ -235,8 +235,8 @@ class Settings(BaseSettings):
     ops_dagster_graphql_url: str = "http://127.0.0.1:11002/graphql"
     #: 공용 instance에서 읽을 코드 위치(관리 UI `lib/dagster-scope.ts`의 `DAGSTER_LOCATION_NAME`과 같다).
     ops_dagster_location: str = "kor-travel-transport"
-    #: 관리자 설정의 provider 키 덮어쓰기 상태(env 원래 값·마지막 확인 시각). `app.services.runtime_settings`만 쓴다.
-    _provider_key_state: Any = PrivateAttr(default=None)
+    #: 이 프로세스의 외부 API 키 저장소. `app.services.provider_keys`만 쓴다.
+    _provider_keys: Any = PrivateAttr(default=None)
 
     @field_validator("transport_credential_encryption_key")
     @classmethod

@@ -2,29 +2,17 @@
 
 import { useSettingsSession } from "@/components/settings-session";
 import {
-  AuthEventSection, SettingsBoundary, useSettingsQuery, SecretSettingsForm, AdminPasswordSection, SettingsWorkspace, SettingsSection, type AuthEventRow, type SecretFieldSpec, type SecretStatus,
+  AuthEventSection, SettingsBoundary, useSettingsQuery, SecretSettingsForm, AdminPasswordSection, SettingsWorkspace, SettingsSection, providerKeyField, type AuthEventRow, type ProviderKeyItem,
 } from "@kor-travel/ui/settings";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
-/** `GET /v1/admin/settings`의 provider 키 한 줄(원문 없음). */
-type ProviderKeySetting = {
-  key: string;
-  label: string;
-  env_var: string;
-  source: "db" | "env" | "none";
-  /** 공용 상태. `error`(저장값을 읽을 수 없음)면 공용 설정 구역이 "읽을 수 없음"·사유를 보이고 저장에서 뺀다. */
-  status: SecretStatus;
-  updated_at: string | null;
-  updated_by: string | null;
-};
 type AuthEventPage = { items: AuthEventRow[]; next_before_id: number | null };
 /** `GET·PATCH /v1/admin/settings` 응답. `writable=false`면 암호화 키가 없어 DB 키 저장이 꺼져 있다. */
-type SettingsResponse = { provider_keys: ProviderKeySetting[]; writable: boolean };
-const WRITES_CLOSED_NOTICE = "암호화 키(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아 제공기관 키를 저장할 수 없습니다. 저장된 값이 없는 키는 환경 변수 값을 쓰고, 저장된 값은 읽지 못해 비어 있습니다.";
+type SettingsResponse = { provider_keys: ProviderKeyItem[]; writable: boolean };
+const WRITES_CLOSED_NOTICE = "암호화 키(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아 제공기관 키를 저장할 수 없습니다. 저장된 값이 없는 키는 환경 변수 값을 쓰고, 저장된 값은 읽지 못해 비어 있습니다. 저장된 값은 지울 수 있습니다.";
 
-const SOURCE_LABEL = { db: "관리 화면에서 저장한 값", env: "환경 변수", none: "미설정" } as const;
 /** 로그인 기록 사유 코드의 화면 문구(API·BFF가 남기는 코드). */
 const REASON_LABEL: Record<string, string> = {
   invalid_credentials: "아이디 또는 비밀번호 불일치",
@@ -41,23 +29,24 @@ const REASON_LABEL: Record<string, string> = {
 /** 1분 상한을 넘어 한 줄로 줄인 기록. 뒤에 건수가 붙는다. */
 const DROPPED = /^records_dropped\.(\d+)$/;
 const reasonText = (reason: string) => REASON_LABEL[reason] ?? reason.replace(DROPPED, "실패 $1건을 줄여서 기록");
-const KST = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
 const PAGE = 50;
 
-class HttpError extends Error {
-  constructor(readonly status: number) { super(String(status)); }
-}
+/** 키 저장을 거절한 이유(API의 `code`). 모르는 코드는 공용 화면의 기본 문구로 보인다. */
+const KEY_ERRORS: Record<string, string> = {
+  INVALID_PROVIDER_KEY: "키는 공백 없는 영문·숫자·기호 8~1024자로 입력하세요.",
+  PROVIDER_KEYS_BUSY: "다른 요청이 키를 바꾸는 중입니다. 잠시 뒤 다시 시도하세요.",
+  SECRET_KEY_MISSING: "암호화 키가 없어 저장할 수 없습니다.",
+};
 
-function sourceText(item: ProviderKeySetting) {
-  const base = `${item.env_var} · ${SOURCE_LABEL[item.source]}`;
-  if (item.source !== "db" || !item.updated_at) return base;
-  const at = new Date(item.updated_at);
-  const when = Number.isNaN(at.getTime()) ? "" : ` · ${KST.format(at)}`;
-  return `${base}${when}${item.updated_by ? ` · ${item.updated_by}` : ""}`;
+class HttpError extends Error {
+  constructor(readonly status: number, readonly code?: unknown) { super(String(status)); }
 }
 
 async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new HttpError(response.status);
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null) as { code?: unknown } | null;
+    throw new HttpError(response.status, problem?.code);
+  }
   return (await response.json()) as T;
 }
 
@@ -141,17 +130,6 @@ function AuthEventsSection({ sessionKey }: { sessionKey: string }) {
   );
 }
 
-function toFields(keys: readonly ProviderKeySetting[], editable: boolean): SecretFieldSpec[] {
-  if (editable) return keys.map(item => ({
-    key: item.key, label: item.label, description: sourceText(item), status: item.status,
-  }));
-  // 읽기 전용 목록은 설명을 그리지 않으므로 출처(env 이름·DB/env·마지막 변경)를 라벨 아래에 붙인다.
-  return keys.map(item => ({
-    key: item.key, status: item.status,
-    label: <>{item.label}<span className="block text-xs font-normal text-muted-foreground">{sourceText(item)}</span></>,
-  }));
-}
-
 /** 제공기관 키 상태(읽기 전용)와 변경(관리자). */
 function ProviderKeySections({ access }: { access: ReturnType<typeof useSettingsSession> }) {
   const { sessionKey, isAdmin } = access;
@@ -166,8 +144,9 @@ function ProviderKeySections({ access }: { access: ReturnType<typeof useSettings
   const keys = current?.provider_keys ?? null;
   const writable = current?.writable ?? false;
 
-  async function save(changed: Record<string, string>) {
-    if (!access.isCurrent() || !isAdmin || !writable) throw new Error("세션이 만료되었습니다.");
+  /** `null`은 저장한 값을 지운다. */
+  async function change(changed: Record<string, string | null>) {
+    if (!access.isCurrent() || !isAdmin) throw new Error("세션이 만료되었습니다.");
     const base = keysQuery.data;
     const response = await fetch("/api/admin/settings", {
       method: "PATCH", headers: { "content-type": "application/json" },
@@ -192,8 +171,10 @@ function ProviderKeySections({ access }: { access: ReturnType<typeof useSettings
       description={editable
         ? "입력한 키만 변경합니다. 저장한 값은 환경 변수보다 우선하며 30초 안에 수집기와 API에 반영됩니다."
         : "수집기와 API가 지금 쓰는 키의 설정 여부입니다. 관리 화면에서 저장한 값이 환경 변수보다 우선합니다."}
-      fields={toFields(keys, editable)} canEdit={editable}
-      readOnlyNotice={writable ? undefined : WRITES_CLOSED_NOTICE} onSave={save} />
+      fields={keys.map(providerKeyField)} canEdit={editable}
+      readOnlyNotice={writable ? undefined : WRITES_CLOSED_NOTICE} onSave={change}
+      onClear={isAdmin ? key => change({ [key]: null }) : undefined}
+      errorMessage={error => error instanceof HttpError ? KEY_ERRORS[String(error.code)] : null} />
   );
 }
 

@@ -143,7 +143,7 @@ KST 일별 범주/유종 집계 `fuel_statistics_daily`를 분리한다. 원본 
 ### 관리자 설정·로그인 기록 (`0069_admin_settings`, 2026-12-17)
 
 - `runtime_settings`: provider 키 저장(`key` PK, `ciphertext`, `hint`, `updated_at`, `updated_by`). provider 키 허용 목록
-  (`app/services/runtime_settings.py`의 `PROVIDER_KEYS`)만 쓴다. 값이 있으면 같은 이름의 env보다 우선하고, 행을 지우면 env로
+  (`app/services/provider_keys.py`의 `KEYS`)만 쓴다. 값이 있으면 같은 이름의 env보다 우선하고, 행을 지우면 env로
   돌아간다. `0071_provider_key_ciphertext`(2026-12-18)가 `value`를 `ciphertext`로 바꿨다 — 공용 `kortravelcommon.secrets.SecretCipher`
   (Fernet, key env `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`)의 암호문만 두고 CHECK `ciphertext LIKE 'gAAAAA%'`로 평문을 막는다.
   `hint`는 저장 때 공용 `SecretStatus.from_value`로 만든 끝 4자(짧으면 null)로, 상태 조회가 복호화하지 않게 한다(common AC-16).

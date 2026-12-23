@@ -7,7 +7,7 @@ import ssl
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-from sqlalchemy import event, text
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -33,6 +33,8 @@ API_STATEMENT_TIMEOUT_SECONDS = 120
 #: 이미 pool에 있는 연결의 pre-ping·멈춘 문장은 이 상한이 덮지 않는다 — API 엔진에는 클라이언트 command_timeout이
 #: 없다. export는 handler 전체 상한(T2/T3/T4 25초 `app/core/export_guard.py`, T1은 T1 export 작업)이 끊는다.
 API_CONNECT_TIMEOUT_SECONDS = 10
+#: 동기 엔진(psycopg2)의 접속 상한(초).
+SYNC_CONNECT_TIMEOUT_SECONDS = 5
 #: API 엔진 pool checkout 대기 상한(초). SQLAlchemy 기본 30초는 Map read timeout과 같아 소비자가 먼저 끊었다
 #: (감사 RT-02). 넘으면 `sqlalchemy.exc.TimeoutError`로 export 경로는 503 TRANSIENT_DB다. **엔진 전체 설정이라
 #: 공개·관리 경로도 바뀐다**: 예전에 10~30초 기다려 성공하던 요청이 이제 10초에 500으로 끝난다. 장소 지도 입장
@@ -178,6 +180,17 @@ def create_engine_and_session_factory(
 
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     return engine, session_factory
+
+
+def create_sync_engine(database_url: str) -> Engine:
+    """Dagster의 동기 코드가 쓰는 짧은 연결. 쓸 때 열고 바로 닫아 접속 수를 늘리지 않는다."""
+    url = make_url(database_url)
+    if not url.drivername.startswith("postgres"):
+        return create_engine(url.set(drivername="sqlite"))
+    return create_engine(url.set(drivername="postgresql+psycopg2"), poolclass=NullPool, hide_parameters=True, connect_args={
+        "connect_timeout": SYNC_CONNECT_TIMEOUT_SECONDS, "application_name": COLLECTOR_APPLICATION_NAME,
+        "options": f"-c lock_timeout=5s -c statement_timeout={COLLECTOR_STATEMENT_TIMEOUT_SECONDS}s -c jit={SERVER_JIT}",
+    })
 
 
 async def init_database(engine: AsyncEngine) -> None:

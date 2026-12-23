@@ -17,7 +17,7 @@ from krairport.exceptions import KrairportError, KrairportRateLimitError
 from kortravelcommon.web.timing_context import credit_load, detached_context, record_load_wait
 
 from app.core.config import Settings
-from app.services import runtime_settings
+from app.services import provider_keys
 from app.core.time_utils import now_utc, serialize_utc, to_seoul
 
 #: 공개 요청 경로의 인천 조회 SDK 재시도: 한 번(짧은 backoff)만, Retry-After는 3초까지만 기다린다(python-krairport-api #15).
@@ -406,7 +406,7 @@ def _sample_time(local_date: date, hhmm: str) -> datetime:
 def _build_client(settings: Settings) -> FlightStatusClient | None:
     if settings.data_go_kr_service_key:
         return KrairportFlightStatusClient(settings)
-    if runtime_settings.sample_clients_allowed(settings):
+    if provider_keys.sample_clients_allowed(settings):
         return FixtureFlightStatusClient()
     return None
 

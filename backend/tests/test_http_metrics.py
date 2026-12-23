@@ -74,7 +74,7 @@ def test_app_local_samples_normalize_routes_and_preserve_response():
     assert f"transport_http_request_duration_seconds_sum{labels} " in text
     assert '{method="other",route="__unmatched__",status="404"} 1' in text
     assert '{method="GET",route="/sample/error",status="500"} 1' in text
-    assert "secret" not in text and "CUSTOM" not in text
+    assert "secret-" not in text and "CUSTOM" not in text
     # 수명 주기 없이 만든 앱은 DB 읽기 오류만 늘고 자기 경로의 HTTP 표본은 늘지 않는다.
     again = client.get(PATH, headers=HEADERS).text
     assert again.split("# TYPE transport_metrics_errors_total")[0] == text.split("# TYPE transport_metrics_errors_total")[0]
@@ -140,11 +140,12 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
         assert "transport_fuel_state_pairs 0" in initial
         assert 'transport_fuel_last_success_age_seconds{' not in initial
         assert_counter_preinitialized(initial, "transport_metrics_errors_total",
-                                      {"operation": ["fuel_freshness", "provider_keys"]})
-        for code in ("SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED"):
+                                      {"operation": ["fuel_freshness"]})
+        for code in ("SECRET_KEY_MISSING", "SECRET_DECRYPT_FAILED", "PROVIDER_KEYS_NOT_LOADED"):
             assert f'transport_secret_unreadable{{code="{code}"}} 0' in initial
 
         async def seed():
+            await app.state.provider_keys.refresh(force=True)  # 메모리 DB는 연결이 하나라 시작할 때의 읽기를 먼저 끝낸다.
             async with app.state.session_factory.begin() as session:
                 session.add(TransportCollectionState(
                     source=recovery.OPINET_SOURCE, last_success_at=now - timedelta(hours=17),
@@ -153,6 +154,7 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
                 session.add(TransportCollectionState(source=recovery.REST_AREA_FUEL_SOURCE, updated_at=now))
                 session.add(RuntimeSetting(key="vworld_api_key", ciphertext="gAAAAAprivatedata",
                                            hint="HINT", updated_by="private-actor", updated_at=now))
+            await app.state.provider_keys.refresh(force=True)
 
         client.portal.call(seed)
         client.get("/health")
@@ -182,9 +184,6 @@ def test_independent_scrape_errors_and_recovery(monkeypatch):
     async def timeout(*args):
         await asyncio.sleep(5)
 
-    async def broken(*args):
-        raise RuntimeError("private-error")
-
     app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN)
     with TestClient(app) as client:
         with monkeypatch.context() as m:
@@ -195,11 +194,6 @@ def test_independent_scrape_errors_and_recovery(monkeypatch):
             assert 'transport_metrics_errors_total{operation="fuel_freshness"} 1' in text
             assert "transport_fuel_state_pairs" not in text
             assert 'transport_secret_unreadable{code="SECRET_DECRYPT_FAILED"} 0' in text
-        monkeypatch.setattr(http_metrics, "provider_key_statuses", broken)
-        text = client.get(PATH, headers=BEARER).text
-        assert "transport_fuel_state_pairs 0" in text
-        assert 'transport_metrics_errors_total{operation="provider_keys"} 1' in text
-        assert "transport_secret_unreadable" not in text and "private-error" not in text
 
 
 def test_decrypt_failure_and_recovery():
@@ -207,19 +201,19 @@ def test_decrypt_failure_and_recovery():
 
     from app.core.time_utils import now_utc
     from app.models import RuntimeSetting
-    from app.services.runtime_settings import refresh
 
     app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN,
                       transport_credential_encryption_key=Fernet.generate_key().decode())
 
     async def update(broken):
+        await app.state.provider_keys.refresh(force=True)  # 메모리 DB는 연결이 하나라 시작할 때의 읽기를 먼저 끝낸다.
         async with app.state.session_factory.begin() as session:
             if broken:
                 session.add(RuntimeSetting(key="vworld_api_key", ciphertext="gAAAAAprivatedata",
                                            hint="HINT", updated_by="private-actor", updated_at=now_utc()))
             else:
                 await session.delete(await session.get(RuntimeSetting, "vworld_api_key"))
-        await refresh(app.state.settings, app.state.session_factory, force=True)
+        await app.state.provider_keys.refresh(force=True)
 
     with TestClient(app) as client:
         for broken in (True, False):

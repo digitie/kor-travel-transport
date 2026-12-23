@@ -32,6 +32,7 @@ from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor,
 from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.dagster_runtime import consolidated_job, escalate_run_tag
 from kortravelcommon.ops.context import bind_call_context
+from kortravelcommon.provider_keys import ProviderKeyUnavailable
 from kortravelcommon.scheduling import staggered_cron
 
 from app.dagster import recovery
@@ -48,7 +49,7 @@ from app.core.ops_bridge import FUEL_RETRY_TAG
 from app.core.time_utils import SEOUL_TZ, now_utc
 from app.db.session import create_engine_and_session_factory
 from app.models import TransportCollectionState
-from app.services import mobility_collection, runtime_settings
+from app.services import mobility_collection, provider_keys
 from app.services.mobility_progress import CollectionIncomplete, CollectionRestart
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
@@ -262,8 +263,8 @@ def _secret_forms() -> list[str]:
     try:
         # 관리자 설정의 DB 키를 먼저 적용해 둔다 — log forwarder는 op 본문의 `_settings()`보다 먼저 만들어진다.
         try:
-            settings = runtime_settings.refresh_sync(get_settings())
-        except runtime_settings.ProviderKeysUnavailable:
+            settings = provider_keys.refresh_worker_keys(get_settings())
+        except ProviderKeyUnavailable:
             # 키를 못 읽어도 DB 비밀번호·토큰·env 원래 키(`secret_values`)는 계속 가린다.
             settings = get_settings()
         secrets = [settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
@@ -272,7 +273,7 @@ def _secret_forms() -> list[str]:
         if settings.openai_api_key:
             secrets.append(settings.openai_api_key.get_secret_value())
         # 관리자 설정의 provider 키: env 원래 값과 DB 덮어쓰기 값 모두 가린다.
-        secrets.extend(runtime_settings.secret_values(settings))
+        secrets.extend(provider_keys.secret_values(settings))
         try:
             secrets.append(make_url(settings.database_url).password)
         except Exception:  # noqa: BLE001 — 해석할 수 없는 URL은 통째로 가린다.
@@ -545,8 +546,8 @@ async def _run_with_session_body(
 def _openai_key_ready() -> bool:
     """월간 추천 메뉴 schedule의 실행 조건. 키 설정을 아직 못 읽었으면 tick 오류 대신 조용히 건너뛴다(env로 대신하지 않음)."""
     try:
-        return bool(runtime_settings.refresh_sync(get_settings()).openai_api_key)
-    except runtime_settings.ProviderKeysUnavailable:
+        return bool(provider_keys.refresh_worker_keys(get_settings()).openai_api_key)
+    except ProviderKeyUnavailable:
         return False
 
 
@@ -559,9 +560,8 @@ def _base_settings() -> Settings:
 
 
 def _settings() -> Settings:
-    # 관리자 설정에서 바꾼 provider 키(DB 값이 env보다 우선)를 op 시작 때 적용한다(`runtime_settings`). 한 번도 못 읽었으면
-    # `ProviderKeysUnavailable`이다(env로 대신하지 않는다).
-    return runtime_settings.refresh_sync(_base_settings())
+    # 관리 화면에서 저장한 키를 op 시작 때 적용한다. 한 번도 읽지 못했으면 `ProviderKeyUnavailable`이다(env로 대신하지 않는다).
+    return provider_keys.refresh_worker_keys(_base_settings())
 
 
 async def _collect_airport_with_analytics(session, *, settings: Settings, trigger: str) -> dict[str, Any]:

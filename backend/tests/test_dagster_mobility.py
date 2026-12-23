@@ -63,7 +63,7 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
                                komsa_daily_call_limit=70, komsa_specs_vessels_per_day=3)
     monkeypatch.setattr(dag, "_base_settings", lambda: settings)
     refresh = Mock(return_value=settings)
-    monkeypatch.setattr(dag.runtime_settings, "refresh_sync", refresh)
+    monkeypatch.setattr(dag.provider_keys, "refresh_worker_keys", refresh)
     collect = AsyncMock(return_value=19)
     monkeypatch.setattr(dag.mobility_collection, "collect", collect)
     result = dag.MOBILITY_JOBS[dataset].execute_in_process()

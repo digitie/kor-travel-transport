@@ -8,20 +8,19 @@ from threading import Lock
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from kortravelcommon.ops.resource_router import can_read_resources
+from kortravelcommon.provider_keys.metrics import provider_keys_exposition
 from kortravelcommon.prometheus_http import (
     HttpObservation,
     escape_label_value,
     instrument_http,
     metric_route,
 )
-from kortravelcommon.secrets import SECRET_DECRYPT_FAILED, SECRET_KEY_MISSING
 from kortravelcommon.sync_freshness_metrics import collect_scrape_group
 from kortravelcommon.web.metrics_auth import bearer_metrics_dependency
 
 from app.core import admin_roles, ops_live
 from app.core.config import Settings
 from app.dagster.recovery import fuel_freshness_levels
-from app.services.runtime_settings import provider_key_statuses
 
 _PATH = f"{ops_live.OPS_PREFIX}/metrics"
 _REQUESTS = "transport_http_requests_total"
@@ -48,18 +47,7 @@ async def _fuel_gauges(session_factory, settings: Settings) -> list[str]:
     return lines
 
 
-async def _secret_gauges(session_factory, settings: Settings) -> list[str]:
-    async with session_factory() as session:
-        statuses = await provider_key_statuses(session, settings)
-    errors = {item.status.error for item in statuses}
-    return [
-        "# TYPE transport_secret_unreadable gauge",
-        *(f'transport_secret_unreadable{{code="{code}"}} {int(code in errors)}'
-          for code in (SECRET_KEY_MISSING, SECRET_DECRYPT_FAILED)),
-    ]
-
-
-_READS = {"fuel_freshness": _fuel_gauges, "provider_keys": _secret_gauges}
+_READS = {"fuel_freshness": _fuel_gauges}
 
 
 class HttpMetrics:
@@ -88,7 +76,8 @@ class HttpMetrics:
         with self._lock:
             for operation, count in self._errors.items():
                 lines.append(f'transport_metrics_errors_total{{operation="{operation}"}} {count}')
-        return self.render() + "\n".join(lines) + "\n"
+        keys = provider_keys_exposition("transport", request.app.state.provider_keys).decode()
+        return self.render() + "\n".join(lines) + "\n" + keys
 
     async def measure(self, request: Request, call_next) -> Response:
         if request.url.path.rstrip("/") == _PATH:
