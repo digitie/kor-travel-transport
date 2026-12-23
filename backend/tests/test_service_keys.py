@@ -84,6 +84,7 @@ class _RefusalClient:
 
     def __init__(self, client: TestClient, details: set[str]) -> None:
         self._client, self._details = client, details
+        self.websocket_connect = client.websocket_connect
 
     def request(self, method: str, url: str, **options):
         response = self._client.request(method, url, **options)
