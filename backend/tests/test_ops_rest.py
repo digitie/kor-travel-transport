@@ -14,10 +14,10 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from graphql import parse, validate as validate_graphql
-from kortravelcommon.dagster_webserver import create_schema
 from kortravelcommon.ops.actions import dagster_submission_key
 from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 from kortravelcommon.ops.models import OpsActionRequest, OpsActionTarget
+from shared_dagster import shared_webserver_schema
 from sqlalchemy import text
 
 from app.core import ops_console
@@ -34,7 +34,7 @@ needs_pg = pytest.mark.skipif(not PG_URL.startswith("postgres") or os.getenv("KO
 
 
 def test_dagster_registry_matches_shared_server_schema() -> None:
-    schema = create_schema().graphql_schema
+    schema = shared_webserver_schema()
     for name, document in DOCUMENTS.items():
         parsed = parse(document)
         assert parsed.definitions[0].name.value == name

@@ -179,7 +179,7 @@ Linux CPython3.12에는 그중 16개가 적용되며 `httpx2-jsfetch`는 emscrip
 |---|---|
 | attrs | 26.1.0 |
 | cffi | 2.1.1 |
-| cryptography | 50.0.2 |
+| cryptography | 51.0.1 |
 | httpcore2 | 2.16.0 |
 | httpx2 | 2.16.0 |
 | httpx2-jsfetch | 1.0 (emscripten 전용) |

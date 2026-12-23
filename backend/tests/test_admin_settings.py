@@ -533,6 +533,28 @@ def test_refresh_sync_reads_postgres_override(test_settings: Settings) -> None:
     assert keyless.kric_service_key is None
 
 
+@pytest.mark.parametrize("key", ["+//+AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=", "-__-AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw="])
+def test_values_sealed_by_cryptography_50_are_read_from_the_settings_table(tmp_path: Path, key: str) -> None:
+    """cryptography 50.0.2가 만든 고정 값(공통 규칙 AC-16. 이 앱은 ASCII 값만 받아 공통 예시와 원문이 다르다). 두 key는 같은 32바이트이고 시험용이다. 51의 `Fernet`은 `+`나 `/`가 든 key를 거절한다."""
+    sealed = ("gAAAAABlU_EAAAAAAAAAAAAAAAAAAAAAAFBegPnI8womqYGWWCN08UKQ-vy7GAYhoIDpAZYmBGN0"
+              "7DYEWv0U3KWBA3jvH-g_QQW-xDDn3yZvlVWIYuWUAZU=")
+    from app.core.time_utils import now_utc
+    from app.models import RuntimeSetting
+
+    settings = _settings(tmp_path, transport_credential_encryption_key=key)
+    with TestClient(create_app(settings)) as client:
+        async def refresh() -> None:
+            async with client.app.state.session_factory() as session:
+                session.add(RuntimeSetting(key="kric_service_key", ciphertext=sealed, hint="0001",
+                                           updated_at=now_utc(), updated_by="pytest"))
+                await session.commit()
+            await runtime_settings.refresh(settings, client.app.state.session_factory, force=True)
+
+        client.portal.call(refresh)
+        assert settings.kric_service_key == "test-provider-key-0001"
+        assert _statuses(client.get("/v1/admin/settings", headers=HEADERS))["kric_service_key"]["status"]["error"] is None
+
+
 def test_secret_values_remember_rotated_keys() -> None:
     settings = Settings(database_url="sqlite+aiosqlite://", kex_ex_api_key="env-highway-key")
     runtime_settings.apply_overrides(settings, {"kex_ex_api_key": "db-highway-key-old"})
