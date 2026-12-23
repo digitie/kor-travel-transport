@@ -52,8 +52,10 @@ def _ticks(start: datetime, days: int) -> list[datetime]:
         start.timestamp(), SCHEDULE.cron_schedule, SCHEDULE.execution_timezone)))
 
 
-def _state(started: datetime, *, error: str | None = None, success: datetime | None = None, due: datetime | None = None):
+def _state(started: datetime, *, error: str | None = None, success: datetime | None = None, due: datetime | None = None,
+           updated: datetime | None = None):
     return SimpleNamespace(last_started_at=started, last_error=error, last_success_at=success,
+                           updated_at=updated or started + timedelta(seconds=35),
                            next_due_at=due or started + timedelta(hours=7, minutes=45))
 
 
@@ -94,7 +96,6 @@ def test_calendar_is_three_regular_runs_and_three_retries_for_each():
     ticks = _ticks(datetime(2026, 12, 31, tzinfo=KST), 3)
     regular = [tick for tick in ticks if dagster_definitions._fuel_regular_tick(tick) == tick]
     assert [(tick.hour, tick.minute) for tick in regular] == [(0, 0), (8, 0), (16, 0)] * 3
-    assert dagster_definitions.FUEL_REGULAR_HOURS == (0, 8, 16)
     by_regular = {tick: [other - tick for other in ticks
                          if other != tick and dagster_definitions._fuel_regular_tick(other) == tick] for tick in regular}
     assert set(map(tuple, by_regular.values())) == {dagster_definitions.FUEL_RETRY_OFFSETS}
@@ -132,6 +133,8 @@ def test_retry_runs_only_after_an_incomplete_region_failure(monkeypatch, tick):
         _state(EIGHT, error="Opinet browser action failed: cause=TimeoutError", success=earlier),
         _state(EIGHT, error="Opinet browser response rate limited: HTTP 429", success=earlier),
         _state(EIGHT, success=earlier),  # 결과를 잃은 시도
+        # 앞 회차의 오류 문장이 남은 채 가격을 받다가 강제 종료된 시도. 시작은 시각만 바꾼다.
+        _state(EIGHT, error=INCOMPLETE, success=earlier, updated=EIGHT + timedelta(milliseconds=20)),
     ):
         assert _evaluate(monkeypatch, tick, state) == (None, 1)
 
@@ -296,6 +299,8 @@ def test_limits_hold_when_failures_and_outages_mix(tmp_path: Path, monkeypatch):
 
 @pytest.mark.parametrize(("tag", "now", "used"), [
     (EIGHT, EIGHT + timedelta(hours=3, minutes=15), True),
+    (EIGHT, EIGHT + timedelta(hours=7, minutes=44), True),
+    (EIGHT, EIGHT + timedelta(hours=7, minutes=45), False),  # 대기열에서 기다리다 다음 정기 시각 직전에 시작했다
     (EIGHT, EIGHT + timedelta(hours=8), False),  # 관리자가 지난 회차의 run을 다시 실행하면 태그가 복사된다
     (None, EIGHT, False),
 ])

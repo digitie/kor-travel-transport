@@ -90,6 +90,8 @@ _LOGGER = logging.getLogger(__name__)
 REPOSITORY = "__repository__"
 APP_PREFIXES = ("app",)
 ALERT_COALESCE = timedelta(hours=1)
+#: 재시도 시각에 띄운 유가 run의 태그. 값은 그 회차의 정기 시각이다(`app.dagster.definitions`).
+FUEL_RETRY_TAG = "kortravel/fuel-retry-of-tick"
 DELIVERY_TTL = timedelta(minutes=5)
 DELIVERY_MAX_ATTEMPTS = 5
 DELIVERY_BACKOFF_BASE = timedelta(minutes=5)
@@ -223,6 +225,14 @@ def _sqlstate(error: Mapping[str, Any] | None) -> str:
                 return code
         current = current.get("cause")
     return ""
+
+
+def _alerted_for_same_tick(tags: Mapping[str, str], last_alert: datetime | None) -> bool:
+    """유가 재시도의 실패이고 그 회차의 정기 시각 뒤에 같은 서명을 이미 알렸는가. 회차마다 한 번만 알린다."""
+    try:
+        return last_alert is not None and last_alert >= datetime.fromisoformat(tags[FUEL_RETRY_TAG])
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _sample_message(facts: RunFacts) -> str | None:
@@ -391,7 +401,8 @@ class FailureRecorder(TerminalRunMonitor):
         muted = prev is not None and prev[1] is not None and prev[1] > now
         delivery = await queue_group_alert(
             conn, LEDGER, signature=signature, run_id=facts.run_id, now=now,
-            muted=muted, acked=state == "acked",
+            muted=muted or _alerted_for_same_tick(facts.tags, prev[2] if prev is not None else None),
+            acked=state == "acked",
             reopened=prev is not None and prev[0] == "resolved",
             last_alert=prev[2] if prev is not None else None, enabled=self.telegram_enabled,
             coalesce=ALERT_COALESCE, ttl=DELIVERY_TTL,

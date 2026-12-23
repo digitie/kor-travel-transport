@@ -95,7 +95,7 @@ SOURCE_RETRY_AFTER_MAX_SECONDS = 3600
 #: 진행 중인 수집이 예상 수행 시간을 넘겼을 때 다시 볼 간격(초).
 SOURCE_RUN_OVERRUN_RETRY_SECONDS = 300
 #: 진행 중 판정에서 실패 기록(`updated_at`)과 시작 기록(`last_started_at`)의 시계 차이 허용(같은 claim의 두 now_utc()).
-_START_RECORD_TOLERANCE = timedelta(seconds=5)
+START_RECORD_TOLERANCE = timedelta(seconds=5)
 #: 5분 주기 집합(교통 current·주차장 current·고속도로 돌발)의 이력 없음 Retry-After(초).
 FAST_SOURCE_RETRY_AFTER_SECONDS = 300
 
@@ -148,7 +148,7 @@ def source_retry_after_seconds(state: Any, expected_run: timedelta, *, now: date
     started, success = _aware(state.last_started_at), _aware(state.last_success_at)
     updated = _aware(getattr(state, "updated_at", None))
     failed_after_start = (state.last_error is not None and updated is not None and started is not None
-                          and updated > started + _START_RECORD_TOLERANCE)
+                          and updated > started + START_RECORD_TOLERANCE)
     if (started is not None and (success is None or started > success) and not failed_after_start
             and now - started < 3 * expected_run):
         remaining = (started + expected_run - now).total_seconds()

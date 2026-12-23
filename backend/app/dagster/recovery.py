@@ -90,7 +90,7 @@ FUEL_LOST_STEP_SECONDS = 2 * RECOVERY_STATEMENT_TIMEOUT_SECONDS
 FUEL_LEVEL_STEP_SECONDS = 2 * RECOVERY_STATEMENT_TIMEOUT_SECONDS
 #: 유가 신선도 event 이름 접두(로그 검색·런북 기준). 형식은 `FuelFreshnessAlerts`·`format_fuel_freshness`가 정본이다.
 FUEL_FRESHNESS_EVENT = "transport_fuel_freshness"
-#: 정기 수집 주기. 경고 기준(2주기)에 쓴다. `definitions`의 유가 `0 */8 * * *`·휴게소 유가 `25 */4 * * *`와 같아야 한다
+#: 정기 수집 주기. 경고 기준(2주기)에 쓴다. `definitions`의 유가 정기 시각(KST 0·8·16시)·휴게소 유가 `25 */4 * * *`와 같아야 한다
 #: (`test_fuel_freshness_cycles_follow_the_schedules`).
 FUEL_FRESHNESS_CYCLES = {OPINET_SOURCE: timedelta(hours=8), REST_AREA_FUEL_SOURCE: timedelta(hours=4)}
 #: 경고: 마지막 성공 나이 > 이만큼의 주기이고 마지막으로 **끝난** 시도가 실패(진행 중인 실행이 있으면 실패로 세지 않는다).

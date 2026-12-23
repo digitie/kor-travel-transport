@@ -44,6 +44,7 @@ from app.dagster.recovery import (
 
 from app.core.config import Settings, get_settings
 from app.core import ops_console
+from app.core.ops_bridge import FUEL_RETRY_TAG
 from app.core.time_utils import SEOUL_TZ, now_utc
 from app.db.session import create_engine_and_session_factory
 from app.models import TransportCollectionState
@@ -78,7 +79,7 @@ from app.services.reference_export_preparation import (
 )
 from app.services.reference_export_preparation import prepare_reference_exports as prepare_reference_export_bodies
 from app.services.transport_collection import (
-    DATABASE_FAILURE_REASONS, OPINET_SOURCE, TRAFFIC_STORE_STEPS, CollectionScope, TransportCollectionService,
+    DATABASE_FAILURE_REASONS, FUEL_NEXT_DUE_START_SLACK, OPINET_SOURCE, TRAFFIC_STORE_STEPS, CollectionScope, TransportCollectionService,
     _is_transient_database_error, OPINET_REGIONS_INCOMPLETE_MARKER, fuel_retry_due,
 )
 from app.services.traffic_statistics import REPAIR_DEFER_REASONS, REPAIR_STATUSES
@@ -162,17 +163,14 @@ MIN_RETRY_BUDGET_SECONDS = 2 * 60 * 60
 AUTO_RETRY_ERROR_CODES = frozenset({
     "OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "DATABASE_RETRYABLE",
 })
-#: 유가 정기 시각(KST)과, 지역 목록이 모자라 실패한 회차를 다시 시도하는 간격(소유자 승인 2026-12-23, ADR-013 개정).
+#: 유가 정기 시각은 KST 0·8·16시다. 아래는 지역 목록이 모자라 실패한 회차를 그 시각에서 다시 시도하는 간격이다(소유자 승인 2026-12-23, ADR-013 개정).
 #: 마지막 재시도(3시간 15분 뒤)가 run 상한 4시간을 다 써도 다음 정기 시각 45분 전에 끝난다.
-FUEL_REGULAR_HOURS = (0, 8, 16)
 FUEL_RETRY_OFFSETS = (timedelta(minutes=15), timedelta(hours=1, minutes=15), timedelta(hours=3, minutes=15))
 #: 위 시각을 모두 담은 cron 하나. 새 schedule을 더하면 Manager의 배포 허용 목록도 바꿔야 한다. 조합에 딸려 온 정각(1시·3시 등)은
 #: `_fuel_tick_should_run`이 버린다.
 FUEL_CRON = "0,15 0,1,3,8,9,11,16,17,19 * * *"
 #: 재시도 시각보다 이만큼 늦게 평가된 tick은 버린다. 늦게 시작한 재시도가 다음 정기 회차와 겹치지 않게 한다.
 FUEL_RETRY_MAX_LATENESS = timedelta(minutes=30)
-#: 재시도 시각에 띄운 유가 run의 태그. 값은 그 회차의 정기 시각이다.
-FUEL_RETRY_TAG = "kortravel/fuel-retry-of-tick"
 FUEL_RETRY_CHECK_TIMEOUT_SECONDS = 20
 
 
@@ -1142,11 +1140,12 @@ def _forward_progress_logs(context: Any, names: tuple[str, ...] = FUEL_PROGRESS_
 def _fuel_missed_tick(context: Any) -> datetime | None:
     """재시도 시각에 띄운 run이 속한 정기 시각. 그 회차를 이제야 시작하면 다음 예정을 이 시각에서 잰다.
 
-    지난 회차의 run을 관리자가 다시 실행하면 태그가 함께 복사된다. 그 시각으로 재면 예정이 과거가 되므로 이번 회차일 때만 쓴다.
+    지난 회차의 run을 관리자가 다시 실행하면 태그가 함께 복사되고, 대기열에서 오래 기다린 run은 다음 정기 시각 직전에 시작할 수 있다.
+    그 시각으로 재면 예정이 이미 지나 다음 회차에 전국 수집이 두 번 된다. 예정이 아직 미래일 때만 쓴다.
     """
     try:
         tick = datetime.fromisoformat((context.run.tags or {})[FUEL_RETRY_TAG])
-        return tick if timedelta(0) <= now_utc() - tick < timedelta(hours=8) else None
+        return tick if timedelta(0) <= now_utc() - tick < timedelta(hours=8) - FUEL_NEXT_DUE_START_SLACK else None
     except Exception:  # noqa: BLE001 — 정기 run에는 태그가 없다. 못 읽으면 시작 기준으로 잰다.
         return None
 
