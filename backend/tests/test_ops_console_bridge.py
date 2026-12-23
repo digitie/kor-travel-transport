@@ -207,7 +207,7 @@ async def test_fuel_retry_failures_alert_once_per_regular_tick(engine: AsyncEngi
         async with engine.connect() as conn:
             statuses.append(await conn.scalar(text(
                 "SELECT status FROM ops_console.ops_alert_delivery WHERE run_id = :r"), {"r": run["runId"]}))
-    assert statuses == ["pending", "suppressed", "pending", "pending"]
+    assert statuses == ["pending", None, "pending", "pending"]  # 알리지 않는 실패에는 발송 행이 없다.
 
 
 async def test_infra_failures_get_a_fixed_signature_without_telegram(engine: AsyncEngine) -> None:

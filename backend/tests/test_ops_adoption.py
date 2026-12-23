@@ -50,7 +50,7 @@ async def test_mobility_run_scope(monkeypatch, dataset, error):
 
     monkeypatch.setattr(dag, "create_engine_and_session_factory", create)
     monkeypatch.setattr(dag.mobility_collection, "collect", collect)
-    settings = SimpleNamespace(database_url="offline", ops_telemetry_enabled=False, komsa_daily_call_limit=100)
+    settings = SimpleNamespace(database_url="offline", ops_telemetry_enabled=False, komsa_daily_call_limit=100, komsa_specs_vessels_per_day=2)
     before = (run_id_var.get(), step_key_var.get(), request_id_var.get())
     if error:
         with pytest.raises(error):
