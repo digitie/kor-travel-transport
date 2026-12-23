@@ -1,7 +1,8 @@
-"""KRIC 역사 편의시설 공개 파일 16개를 한 달에 한 번 확인해 바뀐 것만 받는다.
+"""KRIC 역사 편의시설 공개 파일 16개를 6개월에 한 번(1월·7월) 확인해 바뀐 것만 받는다.
 
 포털 상세 화면의 수정일이 게시한 파일과 같으면 받지 않는다. 포털은 자동 반복 호출을 자제해 달라고 안내한다. 역마다 부르지 않으며 인증키도
 쓰지 않는다. 열이 바뀌거나 행이 크게 준 파일은 게시하지 않고 옛 자료를 유지한다. 역을 정하지 못한 파일 역도 그대로 저장하고 수를 남긴다.
+받은 원본은 메모리에서만 읽고 저장하지 않는다. 개인 정보를 뺀 사본(`rail_amenity_copy`)만 RustFS에 두고 게시도 그 사본으로 한다.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from typing import Any
 from kortravelcommon.snapshot_shrink import check_snapshot_shrink
 from kric import (
     STATION_AMENITY_DATASETS, KricFileClient, KricFileDatasetInfo, KricNetworkError, KricRateLimitError, KricServerError,
-    RustfsObjectStore, StationAmenity,
+    RustfsObjectStore,
 )
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +26,7 @@ from app.core.time_utils import now_utc
 from app.models import CollectionRun, RailAmenityFile, RailAmenityStation, RailStationReference, RawApiResponse, ReferenceExportState
 from app.services.export_rail_timetable import KRIC_FILE_SCOPE, RAIL_REFERENCE_KIND
 from app.services.kric_collection import aware
+from app.services.rail_amenity_copy import build_copy, read_copy
 from app.services.rail_amenity_names import StationName, amenity_station_key, unique_station_keys
 from app.services.rail_maritime_collection import KRIC_FILE_SOURCE
 from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error, provider_secrets, run_error_message
@@ -33,9 +35,10 @@ logger = logging.getLogger(__name__)
 
 TRIGGER = "dagster_rail_amenities"
 SOURCE = "kric_station_amenities"
-#: 확인을 마친 파일을 다시 확인하는 간격. 일정은 매월 2~8일에 돌아 정상이면 그달 첫 실행만 포털을 부른다.
+#: 확인을 마친 파일을 다시 확인하는 간격. 일정은 1월과 7월의 2~8일에 돌아 정상이면 그달 첫 실행만 포털을 부른다.
+#: 배포 뒤 손으로 한 번 받은 자료가 이보다 새것이면 다음 일정은 건너뛴다.
 CHECK_AFTER = timedelta(days=20)
-#: 접속 실패한 파일은 다음 날 다시 확인한다. 실행 시각이 흔들려 24시간보다 짧게 둔다.
+#: 게시하지 못한 파일은 다음 날 다시 확인한다. 실행 시각이 흔들려 24시간보다 짧게 둔다.
 RETRY_AFTER = timedelta(hours=20)
 #: 파일 사이의 쉬는 시간.
 REQUEST_INTERVAL_SECONDS = 5
@@ -46,20 +49,10 @@ UNLINKED_INCREASE_ALERT = 10
 #: 읽는 방법이나 저장 항목을 바꾸면 올린다. 수정일이 같은 파일도 다시 받아 읽는다.
 PARSER_REVISION = 1
 ROW_DROP = "ROW_COUNT_DROP"
-#: 시설 항목으로 저장하는 값. 모두 원문 문자열이고 없으면 저장하지 않는다.
-ITEM_FIELDS = (
-    "facility_name", "kind", "ground", "floor", "exit_number", "location", "end_ground", "end_floor", "end_location", "direction",
-    "gate", "quantity", "capacity", "operating_hours", "fee", "phone_number", "operation_status", "note",
-)
 
 
 class AmenityFileRejected(Exception):
     """받은 파일의 내용이 이상해 게시하지 않는다."""
-
-
-def amenity_item(row: StationAmenity) -> dict[str, Any]:
-    item = {name: value for name in ITEM_FIELDS if (value := getattr(row, name)) is not None}
-    return {**item, "reference_date": row.reference_date.isoformat() if row.reference_date else None}
 
 
 async def published_station_names(session: AsyncSession) -> dict[StationName, str]:
@@ -133,9 +126,9 @@ class RailAmenityCollectionService:
         for dataset_id in STATION_AMENITY_DATASETS:
             row = saved.get(dataset_id)
             if row is not None and row.parser_revision == PARSER_REVISION:
-                # 내용이 이상해 게시하지 않은 파일은 포털이 고칠 때까지 같으므로 다음 달에 본다.
-                settled = row.outcome in {"stored", "unchanged"} or row.rejected_modified_on is not None
-                if now - aware(row.checked_at) < (CHECK_AFTER if settled else RETRY_AFTER):
+                # 게시하지 못한 파일은 그달의 남은 날에 다시 본다. 내용이 이상한 파일은 수정일이 그대로면 받지 않고 실패만 이어 간다.
+                # 다음 확인이 반년 뒤라, 한 번 실패하고 조용히 끝나면 아무도 모른다.
+                if now - aware(row.checked_at) < (CHECK_AFTER if row.outcome in {"stored", "unchanged"} else RETRY_AFTER):
                     continue
             due.append(dataset_id)
         await session.commit()
@@ -178,16 +171,25 @@ class RailAmenityCollectionService:
                             raise AmenityFileRejected(previous_error or ROW_DROP)
                         else:
                             await self.sleep(REQUEST_INTERVAL_SECONDS)
-                            download, stored = await client.download_dataset_to_rustfs(store, dataset_id=dataset_id)
+                            download = await client.download_dataset(dataset_id=dataset_id)
                             # 큰 파일을 읽는 동안 event loop를 막지 않는다.
                             parsed = await asyncio.to_thread(client.parse_station_amenities, download)
-                            files[code] = await self._publish(session, row, parsed.rows, modified)
+                            content = build_copy(parsed, content=download.content, modified_on=modified)
+                            copy = read_copy(content)
+                            source = copy["source"]
+                            files[code] = await self._publish(session, row, copy, modified)
                             files[code]["rows_without_station"] = parsed.rows_without_station
+                            # 게시할 수 있는 파일만 보관한다. 보관에 실패하면 게시도 되돌린다.
+                            stored = await store.put_bytes(
+                                object_key=store.prefixed_key("kric", "station-amenities", str(dataset_id),
+                                                              f"{source['sha256']}-r{PARSER_REVISION}.json"),
+                                body=content, content_type="application/json")
                             session.add(RawApiResponse(
                                 **receipt, status_code=200, received_at=now_utc(), parse_status="success",
-                                body_text=json.dumps({"object_key": stored.object_key, "sha256": stored.checksum_sha256,
-                                                      "modified_on": modified.isoformat(), **files[code]})))
-                    except (KricNetworkError, KricServerError, AmenityFileRejected) as exc:
+                                body_text=json.dumps({"object_key": stored.object_key, "source_sha256": source["sha256"],
+                                                      "source_byte_size": source["byte_size"], "modified_on": modified.isoformat(),
+                                                      **files[code]})))
+                    except (KricNetworkError, KricServerError, KricRateLimitError, AmenityFileRejected) as exc:
                         await session.rollback()
                         changed = run_error_message(exc, secrets=secrets) if is_schema_drift_error(exc) else None
                         drift = drift or changed
@@ -230,16 +232,18 @@ class RailAmenityCollectionService:
                 "unlinked_increased": ",".join(increased),
                 **({"error_code": SOURCE_SCHEMA_DRIFT} if drift else {})}
 
-    async def _publish(self, session: AsyncSession, row: RailAmenityFile, rows: tuple[StationAmenity, ...],
-                       modified: date) -> dict[str, Any]:
+    async def _publish(self, session: AsyncSession, row: RailAmenityFile, copy: dict[str, Any], modified: date) -> dict[str, Any]:
         """새 파일로 한 번에 바꾼다. 행이 없거나 크게 줄면 `AmenityFileRejected`를 내고 옛 자료를 그대로 둔다."""
+        # 행 수는 없어진 시설을 빼기 전의 것이다. 참고사항만 늘어난 파일을 줄어든 파일로 보지 않는다.
+        rows, row_count = copy["rows"], copy["source"]["row_count"]
         previous_rows, previous_unlinked = row.row_count, row.unlinked_count
-        if not rows or check_snapshot_shrink(previous_rows, len(rows), min_previous=1, max_drop_ratio=MAX_DROP_RATIO).below_floor:
-            logger.warning("편의시설 파일 %s의 행이 %s에서 %s로 줄어 게시하지 않습니다.", row.dataset_id, previous_rows, len(rows))
+        if not rows or check_snapshot_shrink(previous_rows, row_count, min_previous=1, max_drop_ratio=MAX_DROP_RATIO).below_floor:
+            logger.warning("편의시설 파일 %s의 행이 %s에서 %s로 줄어 게시하지 않습니다.", row.dataset_id, previous_rows, row_count)
             raise AmenityFileRejected(ROW_DROP)
-        grouped: dict[StationName, list[StationAmenity]] = {}
-        for item in rows:
-            grouped.setdefault(amenity_station_key(item.operator_name, item.line_name, item.station_name), []).append(item)
+        grouped: dict[StationName, list[dict[str, Any]]] = {}
+        for entry in rows:
+            grouped.setdefault(
+                amenity_station_key(entry["operator_name"], entry["line_name"], entry["station_name"]), []).append(entry["item"])
         names = await published_station_names(session)
         await session.execute(delete(RailAmenityStation).where(RailAmenityStation.dataset_id == row.dataset_id))
         unlinked = 0
@@ -248,10 +252,12 @@ class RailAmenityCollectionService:
             unlinked += identity_key is None
             session.add(RailAmenityStation(
                 dataset_id=row.dataset_id, operator_name=key[0], line_name=key[1], station_name=key[2], identity_key=identity_key,
-                reference_date=min((item.reference_date for item in items if item.reference_date), default=None),
-                items_json=[amenity_item(item) for item in items]))
+                reference_date=min((date.fromisoformat(item["reference_date"]) for item in items if item["reference_date"]),
+                                   default=None),
+                items_json=items))
         row.outcome, row.collected_at, row.modified_on, row.rejected_modified_on = "stored", now_utc(), modified, None
-        row.row_count, row.unlinked_count = len(rows), unlinked
-        return {"outcome": "stored", "rows": len(rows), "stations": len(grouped), "unlinked": unlinked,
+        row.row_count, row.unlinked_count = row_count, unlinked
+        return {"outcome": "stored", "rows": row_count, "stations": len(grouped), "unlinked": unlinked,
+                "removed_facilities": copy["removed_facility_count"],
                 "previous_rows": previous_rows,
                 "unlinked_increased": previous_unlinked is not None and unlinked > previous_unlinked + UNLINKED_INCREASE_ALERT}

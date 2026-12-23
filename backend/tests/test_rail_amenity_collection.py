@@ -1,7 +1,8 @@
-"""역사 편의시설 파일 수집: 이름 연결, 월간 확인, 게시하지 않는 조건, 못 이은 역 수."""
+"""역사 편의시설 파일 수집: 이름 연결, 6개월 확인, 게시하지 않는 조건, 보관하는 사본, 못 이은 역 수."""
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -16,10 +17,12 @@ from app.db.session import create_engine_and_session_factory, init_database
 from app.models import CollectionRun, RailAmenityFile, RailAmenityStation, RailStationReference, RawApiResponse, ReferenceExportState
 from app.services import rail_amenity_collection
 from app.services.rail_amenity_collection import RailAmenityCollectionService
+from app.services.rail_amenity_copy import read_copy
 from app.services.rail_amenity_names import amenity_station_key, unique_station_keys
 
 START = datetime(2027, 1, 1, 19, 20, tzinfo=UTC)
 TOILET = 941
+ORIGINAL = "담당 홍길동 010-0000-0000".encode()  # 원본에만 있어야 하는 값(지어낸 것)
 #: (운영기관, 노선, 역명): 우리 철도역 자료의 실제 표기.
 STATIONS = [
     ("공항철도", "공항철도선", "서울역"), ("코레일", "1호선", "서울역"), ("서울교통공사", "9호선", "언주"),
@@ -59,6 +62,10 @@ def test_file_station_is_linked_only_when_one_station_has_the_name(file_name, ex
 class World:
     def __init__(self, settings, monkeypatch):
         self.now, self.pages, self.downloads = START, [], []
+        self.objects: dict[str, bytes] = {}
+        self.store_error: Exception | None = None
+        #: 행 번호 → 그 행에 더 적을 값.
+        self.extra: dict[int, dict[str, str]] = {}
         self.modified: dict[int, date | Exception] = {}
         self.files: dict[int, list[tuple[str, str, str]] | Exception] = {}
         self.settings = settings.model_copy(update={"rail_reference_collection_enabled": True})
@@ -80,9 +87,20 @@ class World:
             raise value
         return KricFileDatasetInfo(dataset_id=dataset_id, title="현황", registered_on=date(2022, 11, 14), modified_on=value)
 
-    async def download_dataset_to_rustfs(self, store, *, dataset_id):
+    async def download_dataset(self, *, dataset_id):
         self.downloads.append(dataset_id)
-        return SimpleNamespace(dataset_id=dataset_id), SimpleNamespace(object_key=f"kric/{dataset_id}", checksum_sha256="0" * 64)
+        return SimpleNamespace(dataset_id=dataset_id, content=ORIGINAL)
+
+    @staticmethod
+    def prefixed_key(*parts):
+        return "/".join(parts)
+
+    async def put_bytes(self, *, object_key, body, content_type):
+        if self.store_error:
+            raise self.store_error
+        assert content_type == "application/json"
+        self.objects[object_key] = body
+        return SimpleNamespace(object_key=object_key)
 
     def parse_station_amenities(self, download):
         rows = self.files.get(download.dataset_id, [("공항철도", "공항철도선", "서울역")] * 5)
@@ -93,7 +111,8 @@ class World:
             dataset_id=dataset.dataset_id, amenity_code=dataset.code, amenity_name=dataset.name, worksheet_title="자료",
             rows=tuple(StationAmenity(
                 dataset_id=dataset.dataset_id, amenity_code=dataset.code, operator_name=operator, line_name=line,
-                station_name=name, location=f"위치{index}", reference_date=date(2025, 12, 31 - index) if index < 3 else None)
+                station_name=name, location=f"위치{index}", reference_date=date(2025, 12, 31 - index) if index < 3 else None,
+                **self.extra.get(index, {}))
                 for index, (operator, line, name) in enumerate(rows)))
 
     async def collect(self):
@@ -132,7 +151,7 @@ async def world(test_settings, monkeypatch):
     await engine.dispose()
 
 
-async def test_first_run_stores_every_file_and_the_next_month_downloads_only_changed_ones(world):
+async def test_first_run_stores_every_file_and_the_next_round_downloads_only_changed_ones(world):
     result = await world.collect()
     assert (result["status"], result["stored_file_count"]) == ("success", 16)
     assert sorted(world.pages) == sorted(world.downloads) == sorted(STATION_AMENITY_DATASETS)
@@ -145,7 +164,7 @@ async def test_first_run_stores_every_file_and_the_next_month_downloads_only_cha
     world.now += timedelta(days=1)
     assert (await world.collect())["status"] == "skipped" and world.pages == []
 
-    world.now += timedelta(days=30)
+    world.now += timedelta(days=180)
     world.modified[TOILET] = date(2027, 1, 20)
     world.files[TOILET] = [("한국철도공사", "1호선", "서울")] * 5
     result = await world.collect()
@@ -161,7 +180,7 @@ async def test_first_run_stores_every_file_and_the_next_month_downloads_only_cha
     ([], "ROW_COUNT_DROP"),
     (KricSchemaDriftError("KRIC dataset 941 XLSX", {"location": ("상세위치",)}, ()), "KricSchemaDriftError"),
 ])
-async def test_a_broken_file_keeps_the_old_data_and_is_not_downloaded_again(world, broken, error):
+async def test_a_broken_file_keeps_the_old_data_and_fails_every_day_without_another_download(world, broken, error):
     await world.collect()
     world.now += timedelta(days=30)
     good, world.files[TOILET] = world.files.get(TOILET), broken
@@ -174,12 +193,10 @@ async def test_a_broken_file_keeps_the_old_data_and_is_not_downloaded_again(worl
     [station] = await world.rows(RailAmenityStation, dataset_id=TOILET)
     assert len(station.items_json) == 5
 
-    # 다음 날에는 부르지 않고, 다음 달에는 수정일만 보고 같은 이유를 다시 알린다.
+    # 다음 날에는 그 파일의 수정일만 보고 같은 이유로 다시 실패한다. "할 일 없음"으로 성공하면 반년 동안 아무도 모른다.
     world.now += timedelta(days=1)
-    assert (await world.collect())["status"] == "skipped"
-    world.now += timedelta(days=30)
     result = await world.collect()
-    assert (result["status"], world.downloads) == ("partial", [])
+    assert (result["status"], world.pages, world.downloads) == ("failed", [TOILET], [])
     [saved] = await world.rows(RailAmenityFile, dataset_id=TOILET)
     assert (saved.outcome, saved.error) == ("error", error)
 
@@ -266,3 +283,46 @@ async def test_receipts_do_not_hold_the_file(world):
     await world.collect()
     receipts = await world.rows(RawApiResponse, source="kric_station_amenities")
     assert len(receipts) == 16 and all(len(row.body_text) < 500 and "kric/" in row.body_text for row in receipts)
+
+
+async def test_the_copy_is_stored_instead_of_the_original_and_gives_the_same_stations(world):
+    world.extra = {0: {"note": "담당 홍길동 010-0000-0000", "phone_number": "010-0000-0000"},
+                   1: {"note": "폐쇄(삭제요청)"}, 2: {"phone_number": "(02)000-0000 / 010-0000-0000"}}
+    result = await world.collect()
+    assert result["files"]["toilet"]["rows"] == 5 and result["files"]["toilet"]["removed_facilities"] == 1
+    [key] = [key for key in world.objects if f"/{TOILET}/" in key]
+    source = {"sha256": hashlib.sha256(ORIGINAL).hexdigest(), "byte_size": len(ORIGINAL), "modified_on": "2026-04-09", "row_count": 5}
+    copy = read_copy(world.objects[key])
+    assert key == f"kric/station-amenities/{TOILET}/{source['sha256']}-r1.json" and copy["source"] == source
+    [station] = await world.rows(RailAmenityStation, dataset_id=TOILET)
+    assert [(item["location"], item.get("phone_number")) for item in station.items_json] == [
+        ("위치0", None), ("위치2", "02-000-0000"), ("위치3", None), ("위치4", None)]
+    receipts = await world.rows(RawApiResponse, source="kric_station_amenities")
+    everything = "".join(body.decode() for body in world.objects.values()) + str([row.items_json for row in await world.rows(
+        RailAmenityStation)]) + str([(row.body_text, row.parse_error) for row in receipts])
+    assert "홍길동" not in everything and "010-0000" not in everything and "삭제요청" not in everything
+
+    # 보관한 사본을 다시 게시해도 같은 자료가 된다.
+    before = [(row.station_name, row.identity_key, row.reference_date, row.items_json) for row in await world.rows(RailAmenityStation, dataset_id=TOILET)]
+    async with world.factory() as session:
+        file = await session.get(RailAmenityFile, TOILET)
+        await RailAmenityCollectionService(world.settings)._publish(session, file, copy, file.modified_on)
+        await session.commit()
+    after = [(row.station_name, row.identity_key, row.reference_date, row.items_json) for row in await world.rows(RailAmenityStation, dataset_id=TOILET)]
+    assert after == before
+
+
+async def test_a_file_that_cannot_be_stored_is_not_published(world):
+    world.store_error = KricNetworkError("storage is not reachable")
+    result = await world.collect()
+    assert (result["status"], result["error_file_count"], world.objects) == ("failed", 16, {})
+    assert await world.rows(RailAmenityStation) == []
+    world.store_error = None
+    world.now += timedelta(days=1)
+    assert (await world.collect())["stored_file_count"] == 16
+
+
+async def test_a_rejected_file_leaves_no_copy(world):
+    world.files[TOILET] = []
+    await world.collect()
+    assert len(world.objects) == 15 and not any(f"/{TOILET}/" in key for key in world.objects)

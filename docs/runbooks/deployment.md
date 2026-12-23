@@ -582,12 +582,13 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 
 ## 0075 배포 — 역사 편의시설 파일
 
-`0075_rail_amenities`는 새 표 두 개만 만든다. 교체 순서는 0073 절의 1~6과 같고 새 schedule은 `rail_amenity_collection_job_schedule` 하나다.
+`0075_rail_amenities`는 새 표 두 개만 만든다. 교체 순서는 0073 절의 1~6과 같고 새 schedule은 `rail_amenity_collection_job_schedule` 하나다(1월과 7월의 2~8일 04:20).
 
 **먼저 배포돼 있어야 하는 것**: 이 이름의 추가를 허용하는 Manager.
 
 - 일정을 시작한 뒤 이 작업을 한 번 실행한다(파일 16개, 요청 32회, 몇 분). 그 전까지 역 상세의 `amenities[].status`는 `not_collected`다.
-- 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지 본다.
+- 실행 로그의 `rail_amenities`에서 `stored_file_count`가 16이고 시설별 `unlinked`가 30을 넘지 않는지, `removed_facilities` 합이 약 22인지 본다.
+- 이 실행이 20일 안에 있었으면 1월 회차는 파일을 부르지 않고 건너뛴다. 다음 확인은 7월 2일이다.
 - **되돌리기**: 일정을 멈추고 문제 코드만 되돌린 새 release를 배포한다. 옛 backend는 0075 schema에서 기동을 거부한다. 꼭 옛 이미지로 가야 하면 새
   이미지로 `alembic downgrade 0074_mobility_resume`을 먼저 돌린다(편의시설 표가 지워지고, 다시 올리면 파일을 다시 받는다).
 

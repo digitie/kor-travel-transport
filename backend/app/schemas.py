@@ -2175,7 +2175,7 @@ class ExportRailStationFacility(BaseModel):
 
 
 class ExportRailAmenityItem(BaseModel):
-    """편의시설 파일의 한 행. 값은 원문 그대로이고 파일에 없는 값은 null이다."""
+    """편의시설 파일의 한 행. 전화번호 말고는 원문 그대로이고 파일에 없는 값은 null이다."""
 
     facility_name: str | None = Field(default=None, description="금융기관명·환승주차장명")
     kind: str | None = Field(default=None, description="화장실 구분(남녀·교통약자), 충전 커넥터, 자전거 보관소 형태")
@@ -2192,9 +2192,8 @@ class ExportRailAmenityItem(BaseModel):
     capacity: str | None = Field(default=None, description="엘리베이터 정원(명)")
     operating_hours: str | None = None
     fee: str | None = None
-    phone_number: str | None = None
+    phone_number: str | None = Field(default=None, description="기관 번호만 싣는다. 여러 개면 쉼표로 잇는다")
     operation_status: str | None = Field(default=None, description="파일 기준일의 운행 상태. 실시간 상태가 아니다")
-    note: str | None = None
     reference_date: date | None = Field(default=None, description="이 행의 데이터 기준일. 날짜로 읽히지 않으면 null")
 
 

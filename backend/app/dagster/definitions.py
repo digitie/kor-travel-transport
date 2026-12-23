@@ -2456,8 +2456,8 @@ definitions = Definitions(
         # 일주일이 지난 노선만 부른다. 매시 정각 시간표 수집과 같은 잠금이라, 시간표 수집이 거의 비는 밤 시각과 다음 날 아침 두 번
         # 시도한다. 한쪽이 잠금 때문에 건너뛰어도 다른 쪽이 이어서 부르고, 둘 다 돌면 뒤쪽은 부를 노선이 없다.
         _added_schedule(job=kric_route_collection_job, cron_schedule="50 5,21 * * *"),
-        # 매월 2~8일에 돌고, 이미 확인한 파일은 부르지 않는다. 정상이면 2일에만 포털을 부르고 접속에 실패한 파일만 다음 날 이어서 본다.
-        _added_schedule(job=rail_amenity_collection_job, cron_schedule="20 4 2-8 * *"),
+        # 6개월에 한 번(1월·7월), 2~8일에 돌고 이미 확인한 파일은 부르지 않는다. 정상이면 2일에만 포털을 부르고 접속에 실패한 파일만 다음 날 이어서 본다.
+        _added_schedule(job=rail_amenity_collection_job, cron_schedule="20 4 2-8 1,7 *"),
         transport_schedule(job=general_rail_timetable_collection_job, cron_schedule="30 2 * * *"),
         # 휴게소 기준정보는 저변동(약 200행·1회 호출)이라 하루 한 번, 유가는 4시간마다 갱신한다(ADR-013).
         transport_schedule(job=rest_area_reference_collection_job, cron_schedule="40 3 * * *"),
