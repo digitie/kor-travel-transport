@@ -85,7 +85,7 @@ def test_vadahub_partial_exposes_selected_source_and_preserved_success(monkeypat
     monkeypatch.setattr(definitions, "_settings", lambda: None)
     monkeypatch.setattr(definitions, "collection_owner", lambda *args: nullcontext())
     recorded = {}
-    context = SimpleNamespace(run_id="fixture", instance=None, add_output_metadata=recorded.update,
+    context = SimpleNamespace(run_id="fixture", job_name="fixture_job", instance=None, add_output_metadata=recorded.update,
                               log=SimpleNamespace(warning=lambda *args: None, info=lambda *args: None))
     if counts:
         output = definitions.collect_vadahub_reference.compute_fn.decorated_fn(context)

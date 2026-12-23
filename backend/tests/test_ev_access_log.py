@@ -4,6 +4,7 @@ import asyncio
 import io
 import logging
 from unittest.mock import Mock
+from urllib.parse import quote, unquote
 
 import h11
 import pytest
@@ -20,6 +21,8 @@ LIST = "/v1/transport/ev/stations"
     (LIST, LIST),
     (LIST + "/SAMPLE_01", LIST + "/{station_id}"),
     (LIST + "/서울/", LIST + "/{station_id}"),
+    ("/v1/transport/ev/%73tations", LIST),
+    ("/v1/transport/ev/%73tations/SAMPLE_01", LIST + "/{station_id}"),
     ("/v1/transport/mobility/ev", "/v1/transport/mobility/ev"),
     ("/v1/service/exports/mobility/ev", "/v1/service/exports/mobility/ev"),
     ("/v1/service/exports/ev-stations", "/v1/service/exports/ev-stations"),
@@ -28,7 +31,9 @@ LIST = "/v1/transport/ev/stations"
 ])
 def test_ev_access_log(protocol, status, path, expected, monkeypatch):
     query = b"q=sentinel%EC%84%9C%EC%9A%B8&min_longitude=127.001234"
-    scope = dict(path=path, query_string=query, client=("127.0.0.1", 1234), method="GET",
+    raw = quote(path, safe="/%")
+    path = unquote(raw)
+    scope = dict(path=path, raw_path=raw.encode(), query_string=query, client=("127.0.0.1", 1234), method="GET",
                  http_version="1.1", headers=[])
     output = io.StringIO()
     handler = logging.StreamHandler(output)

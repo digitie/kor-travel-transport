@@ -30,6 +30,7 @@ from math import isfinite
 from time import monotonic
 from types import SimpleNamespace
 from typing import Any, Literal
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from anyio import CapacityLimiter, WouldBlock
@@ -330,7 +331,8 @@ _REDACTED_EXCEPTION_LOGGERS = (__name__, "uvicorn.error")
 
 
 def _ev_log_target(target: str) -> str:
-    path = target.partition("?")[0].rstrip("/")
+    # 접근 로그의 경로는 부른 쪽이 보낸 그대로라 일부만 %로 적었을 수 있다. 풀어서 견준다.
+    path = unquote(target.partition("?")[0]).rstrip("/")
     stations = "/v1/transport/ev/stations"
     if path.startswith("/v1/service/transport/"):
         return "/v1/service/transport/{resource}"
