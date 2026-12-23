@@ -44,8 +44,8 @@ class CollectionRestart(CollectionIncomplete):
     """받은 것이 게시할 만하지 않다. 저장본을 버리고 다음 실행이 그날 기준으로 처음부터 받는다."""
 
 
-async def reserve_call(factory, operation: str, limit: int) -> None:
-    """KST 하루 호출 수를 부르기 전에 센다. 같은 API를 쓰는 작업은 합쳐서 센다."""
+async def reserve_call(factory, operation: str, limit: int) -> int:
+    """KST 하루 호출 수를 부르기 전에 세고 이번 호출까지의 수를 준다. 같은 API를 쓰는 작업은 합쳐서 센다."""
     day = now_utc().astimezone(SEOUL_TZ).date()
     async with factory.begin() as session:
         dialect_insert = pg_insert if session.bind.dialect.name == "postgresql" else sqlite_insert
@@ -59,6 +59,7 @@ async def reserve_call(factory, operation: str, limit: int) -> None:
         )
     if calls is None:
         raise DailyLimitReached(operation)
+    return calls
 
 
 async def _resumable_start(session, dataset: str, at: datetime) -> datetime | None:
