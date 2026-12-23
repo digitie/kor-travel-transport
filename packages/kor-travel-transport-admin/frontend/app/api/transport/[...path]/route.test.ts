@@ -66,11 +66,14 @@ describe("GET /api/transport/[...path]", () => {
     expect((await pending).status).toBe(502);
   });
   it("upstream이 헤더를 30초 안에 주지 않으면 브라우저 취소 없이도 끊는다", async () => {
-    // vi.waitFor는 가짜 timer를 앞으로 돌리므로 쓰지 않는다. setTimeout만 가짜로 두고 setImmediate로 기다린다.
+    // vi.waitFor는 가짜 timer를 앞으로 돌리므로 쓰지 않는다. setTimeout만 가짜로 두고 실제로 불릴 때까지 기다린다.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       let upstreamSignal: AbortSignal | undefined;
+      let markCalled = () => {};
+      const called = new Promise<void>(resolve => { markCalled = resolve; });
       const fetchMock = vi.fn((_target: URL, init: RequestInit) => {
+        markCalled();
         upstreamSignal = init.signal ?? undefined;
         return new Promise<Response>((_resolve, reject) => {
           init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
@@ -78,7 +81,7 @@ describe("GET /api/transport/[...path]", () => {
       });
       vi.stubGlobal("fetch", fetchMock);
       const pending = GET(await protectedRequest("transport/features/places?kinds=rail_station"), { params: Promise.resolve({ path: ["transport", "features", "places"] }) });
-      for (let turn = 0; turn < 1000 && !fetchMock.mock.calls.length; turn += 1) await new Promise(resolve => setImmediate(resolve));
+      await called;
       expect(fetchMock).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(29_999);
       expect(upstreamSignal?.aborted).toBe(false);
