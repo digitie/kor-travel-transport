@@ -87,7 +87,7 @@ _ENTRIES = (
           edit=EditRule(locked_reason="실시간 화면과 지연 판정이 5분 간격을 기준으로 한다")),
     _spec("fuel_collection", "전국 주유소 유가", "price", "주유소와 충전소의 위치, 유종별 가격", FUEL_CRON,
           "하루 세 번 받고 다른 큰 작업과 겹치지 않는다(소유자 결정).",
-          text="하루 3번 00·08·16시, 실패하면 15분, 1시간 15분, 3시간 15분 뒤 다시", owner=True,
+          regular_cron="0 0,8,16 * * *", text="하루 3번 00·08·16시, 실패하면 15분, 1시간 15분, 3시간 15분 뒤 다시", owner=True,
           source="한국석유공사 오피넷", quota=_NO_QUOTA, apply_url=NOT_REQUIRED,
           docs_url="https://www.opinet.co.kr/searRgSelect.do"),
     _spec("kric_timetable_collection", "도시철도 시간표", "timetable", "도시철도 역마다 요일별 열차 시각", "0 * * * *",

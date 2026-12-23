@@ -13160,6 +13160,16 @@
             ],
             "title": "Cadence"
           },
+          "crowd": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpsCollectionCrowd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "crowded_runs": {
             "anyOf": [
               {
@@ -13257,6 +13267,17 @@
             "title": "Provides",
             "type": "string"
           },
+          "recent_together": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recent Together"
+          },
           "recommended": {
             "$ref": "#/components/schemas/OpsRecommendedCron"
           },
@@ -13291,6 +13312,8 @@
           "last_run",
           "last_load",
           "crowded_runs",
+          "crowd",
+          "recent_together",
           "edit",
           "revision",
           "applied",
@@ -13431,6 +13454,37 @@
           "applied"
         ],
         "title": "OpsCollectionChange",
+        "type": "object"
+      },
+      "OpsCollectionCrowd": {
+        "additionalProperties": false,
+        "description": "많이 겹치는 회차. 가장 많이 겹치는 회차의 수와 상대를 적는다.",
+        "properties": {
+          "at": {
+            "items": {
+              "type": "string"
+            },
+            "title": "At",
+            "type": "array"
+          },
+          "others": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Others",
+            "type": "array"
+          },
+          "together": {
+            "title": "Together",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "together",
+          "others"
+        ],
+        "title": "OpsCollectionCrowd",
         "type": "object"
       },
       "OpsCollectionDetail": {
@@ -13910,8 +13964,15 @@
             "type": "array"
           },
           "crowd_limit": {
-            "title": "Crowd Limit",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crowd Limit"
           },
           "end": {
             "title": "End",
@@ -13927,6 +13988,17 @@
           "now": {
             "title": "Now",
             "type": "string"
+          },
+          "recent_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recent Max"
           },
           "rows": {
             "items": {
@@ -13945,6 +14017,7 @@
           "end",
           "now",
           "crowd_limit",
+          "recent_max",
           "rows",
           "counts",
           "missing"

@@ -157,6 +157,7 @@ def test_admin_moves_a_collection_and_puts_it_back(client) -> None:
     assert detail["collection"]["current"]["cron"] == "40 4 * * *" and detail["collection"]["applied"] is True
     assert detail["collection"]["allowed_actions"] == []
     assert detail["changes"][0]["reason"] == "다른 작업과 겹쳐 옮깁니다"
+    assert detail["changes"][0]["actor"] == "tester"
     assert detail["about"]["source"] == "한국도로공사"
 
     stale = _change(client, REST_AREA, cron="40 5 * * *", expected_revision=0, expected_cron=default)

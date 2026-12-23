@@ -34,7 +34,7 @@ import logging
 import secrets as _secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -247,6 +247,8 @@ class AdminPrincipal(Principal):
     """
 
     roles: frozenset[str] = admin_roles.LEGACY_ROLES
+    #: 바꾼 기록에 보일 계정 이름. `sub`는 해시라 화면에서 누구인지 알 수 없다. 권한 판단에는 쓰지 않는다.
+    name: str | None = field(default=None, compare=False)
 
 
 def action_access(settings: Settings, caller: Principal) -> ActionAccess:
@@ -261,7 +263,7 @@ def action_access(settings: Settings, caller: Principal) -> ActionAccess:
             actions = by_role.intersection(grants.get(caller.sub, ()))
         elif _FULL_ADMIN_SCOPES <= caller.scopes:
             actions = by_role
-    return ActionAccess(caller.sub, caller.scopes, actions)
+    return ActionAccess(caller.sub, caller.scopes, actions, actor_name=getattr(caller, "name", None))
 
 
 def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Callable[..., Awaitable[Principal]]:
@@ -278,13 +280,14 @@ def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Calla
         if not ops_console.admin_token_matches(settings.transport_admin_write_token,
                                                request.headers.get(ADMIN_TOKEN_HEADER)):
             raise HTTPException(status_code=404, detail=not_found_detail)
-        sub = subject_for(settings, actor_from(request))
+        name = actor_from(request)
+        sub = subject_for(settings, name)
         request.state.actor = sub
         actor_var.set(sub)
         # 형식이 틀린 역할 헤더는 미들웨어가 먼저 403으로 닫는다. 여기서는 동작 없음(빈 역할)으로 둔다.
         roles = admin_roles.request_roles(request.headers.get(admin_roles.ROLES_HEADER),
                                         required=settings.transport_admin_roles_required)
-        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset())
+        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset(), name=name)
 
     return ops_principal
 
