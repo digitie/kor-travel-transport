@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, fields
 from datetime import UTC, timedelta
+from importlib import resources
 from typing import Any
 
 from kric import (
@@ -59,29 +62,27 @@ PORT_CALL_SOURCE = "komsa_port_call"
 #: KRIC 역사 위치파일의 필드 채움률 게이트 선언 필드(`services/field_completeness.py`). 영문명·전화처럼 원래 듬성한 필드는 뺀다.
 RAIL_STATION_COMPLETENESS = (CompletenessSpec(RailStationReference, KRIC_FILE_SOURCE, (
     "operating_line_name", "station_type", "latitude", "longitude", "road_address", "data_reference_date")),)
-# TAGO와 KOMSA 코드는 서로 다르다. 지역을 확정한 TAGO 항구만 조회하며 이름 부분일치나
-# 터미널 주소로 지역을 추정하지 않는다(원본 터미널 주소에 타 지역 값이 존재한다).
-PORT_CALL_TARGETS = {
-    "SEA10100": ("인천", "인천광역시"),
-    "SEA30010": ("군산", "전북특별자치도"),
-    "SEA31010": ("목포", "전라남도"),
-    "SEA40010": ("마산", "경상남도"),
-    "SEA42010": ("부산", "부산광역시"),
-    "SEA43010": ("포항", "경상북도"),
-    "SEA44010": ("동해", "강원특별자치도"),
-    "SEA96140": ("여수", "전라남도"),
-    "SEA44030": ("묵호", "강원특별자치도"),
-    "SEA44060": ("강릉", "강원특별자치도"),
-    "SEA22010": ("대천", "충청남도"),
-    "SEA22040": ("평택", "경기도"),
-    "SEA43030": ("후포", "경상북도"),
-    "SEA40050": ("통영", "경상남도"),
-    "SEA30020": ("격포", "전북특별자치도"),
-    "SEA31020": ("완도", "전라남도"),
-    "SEA31910": ("녹동", "전라남도"),
-    "SEA35490": ("진도", "전라남도"),
-    "SEA50110": ("여수엑스포", "전라남도"),
-}
+
+
+@dataclass(frozen=True, slots=True)
+class PortLink:
+    port_name: str
+    komsa_code: str
+    komsa_name: str
+
+
+def _load_port_links() -> dict[str, PortLink]:
+    with resources.files("app.services").joinpath("ferry_port_codes.csv").open(encoding="utf-8", newline="") as file:
+        return {row["port_id"]: PortLink(row["port_name"], row["komsa_code"], row["komsa_name"])
+                for row in csv.DictReader(file)}
+
+
+#: TAGO 항구 → KOMSA 기항지. 두 원천의 코드는 다르다. 사람이 확인한 짝만 담고 행마다 근거(`evidence`)를 남긴다.
+#: 이름만 비슷한 곳은 넣지 않는다. 확인 방법은 `docs/architecture/ferry-port-locations.md`.
+PORT_LINKS = _load_port_links()
+#: 받은 목록에서 이 비율보다 적게 찾으면 정상 결과로 보지 않는다. 0건도 오류 없이 오는 원천이다.
+PORT_LINK_MIN_RATIO = 0.9
+PORT_CALL_ENDPOINT = "komsa:port-call:all"
 
 
 class RailMaritimeCollectionService:
@@ -451,10 +452,22 @@ class RailMaritimeCollectionService:
             collected_at = now_utc()
             terminals = tuple([item async for item in client.iter_ferry_terminals(page_size=100, max_pages=20)])
             ship_types = tuple([item async for item in client.iter_ferry_ship_types(page_size=100, max_pages=20)])
+            calls = await self._port_calls(session, run_id, client)
+            missing = 0
             for port in ports:
-                target = PORT_CALL_TARGETS.get(port.port_id or "")
-                if target and port.port_name == target[0]:
-                    locations[port.port_id] = await self._port_call_location(session, run_id, client, port.port_id, target)
+                if not port.port_id:
+                    continue
+                link = PORT_LINKS.get(port.port_id)
+                if link is None or link.port_name != port.port_name:
+                    # 짝이 없거나 이름이 바뀐 항구. 목록을 확인했으면 예전에 이은 KOMSA 좌표를 푼다.
+                    if calls is not None:
+                        locations[port.port_id] = None, True
+                    continue
+                location = _linked_call(calls, link) if calls is not None else None
+                locations[port.port_id] = location, calls is not None and location is not None
+                missing += calls is not None and location is None
+            if missing:
+                logger.warning("KOMSA 기항지 목록에서 찾지 못한 항구 %s곳. 지금 좌표를 그대로 둡니다", missing)
             # 좌표 보충의 별도 receipt commit이 모두 끝난 뒤 마지막 성공 범위를 다시 잠근다.
             current_head = await session.scalar(select(ReferenceExportState).where(
                 ReferenceExportState.kind == "ferry-port", ReferenceExportState.scope_key == "ports",
@@ -492,6 +505,7 @@ class RailMaritimeCollectionService:
             "ship_type_count": len(ship_types),
             "port_location_count": sum(location is not None for location, _verified in locations.values()),
             "port_location_deferred_count": sum(not verified for _location, verified in locations.values()),
+            "port_location_missing_count": missing,
             "port_guideline_object_stored": int(archive is not None),
             "port_location_failed_calls": int(await session.scalar(select(func.count()).select_from(RawApiResponse).where(
                 RawApiResponse.collection_run_id == run_id, RawApiResponse.source == PORT_CALL_SOURCE,
@@ -504,78 +518,55 @@ class RailMaritimeCollectionService:
             )) or 0),
         }
 
-    async def _port_call_location(
+    async def _port_calls(
         self, session: AsyncSession, run_id: int, client: DataGoKrMaritimeClient,
-        port_id: str, target: tuple[str, str],
-    ) -> tuple[PortCall | None, bool]:
-        """좌표와 정상 재검증 여부를 반환한다. 실패/유예와 정상 무결과를 구분한다."""
-        endpoint = f"komsa:port-call:{port_id}"
-        # 예약과 예산 검사만 잠근다. 네트워크 대기 중 트랜잭션을 잡고 있지 않는다.
+    ) -> dict[str, PortCall] | None:
+        """전국 기항지(코드 → 기항지). 성공은 30일, 실패는 하루 동안 다시 부르지 않는다. 쓸 목록이 없으면 None."""
+        # 예약만 잠근다. 네트워크 대기 중 트랜잭션을 잡고 있지 않는다.
         if session.bind is not None and session.bind.dialect.name == "postgresql":
             await session.execute(text("SELECT pg_advisory_xact_lock(420052)"))
         previous = await session.scalar(select(RawApiResponse).where(
-            RawApiResponse.source == PORT_CALL_SOURCE, RawApiResponse.endpoint == endpoint,
+            RawApiResponse.source == PORT_CALL_SOURCE, RawApiResponse.endpoint == PORT_CALL_ENDPOINT,
         ).order_by(RawApiResponse.received_at.desc(), RawApiResponse.id.desc()).limit(1))
         now = now_utc()
         if previous is not None:
             received = previous.received_at.replace(tzinfo=UTC) if previous.received_at.tzinfo is None else previous.received_at
-            ttl = timedelta(days=30 if previous.parse_status == "success" else 1)
-            if now - received < ttl and previous.request_params_json == {"name": target[0], "province": target[1]}:
+            done = previous.parse_status == "success"
+            if now - received < timedelta(days=30 if done else 1):
+                body = previous.body_text
                 await session.commit()
-                if previous.parse_status == "success":
-                    data = json.loads(previous.body_text)["selected"]
-                    return (_unique_port_call((PortCall(**data),), target) if data else None), True
-                return None, False
-        # 제공자 한도는 같은 키의 다른 소비자도 사용한다. 한 번 한도에 도달하면
-        # 개별 항구 캐시와 무관하게 이 서비스의 신규 요청을 24시간 유예한다.
-        limited = await session.scalar(select(RawApiResponse.id).where(
-            RawApiResponse.source == PORT_CALL_SOURCE,
-            RawApiResponse.parse_status == "failed",
-            RawApiResponse.parse_error == "KricRateLimitError",
-            RawApiResponse.received_at >= now - timedelta(days=1),
-        ).limit(1))
-        if limited is not None:
-            await session.commit()
-            return None, False
-        attempts = await session.scalar(select(func.count()).select_from(RawApiResponse).where(
-            RawApiResponse.source == PORT_CALL_SOURCE, RawApiResponse.received_at >= now - timedelta(days=1),
-        ))
-        if (attempts or 0) >= 80:
-            await session.commit()
-            return None, False
-        reservation = RawApiResponse(collection_run_id=run_id, source=PORT_CALL_SOURCE, endpoint=endpoint,
-            request_params_json={"name": target[0], "province": target[1]}, status_code=0,
+                if not done:
+                    return None
+                calls = {item["port_code"]: PortCall(**item) for item in json.loads(body)}
+                if _enough_links(calls):
+                    return calls
+                # 짝 표가 바뀌어 저장한 목록으로는 모자란다. 새로 받는다.
+        reservation = RawApiResponse(collection_run_id=run_id, source=PORT_CALL_SOURCE, endpoint=PORT_CALL_ENDPOINT,
+            request_params_json={}, status_code=0,
             body_text="null", received_at=now, parse_status="pending", parse_error=None)
         session.add(reservation)
         await session.commit()
         try:
-            candidates = await client.get_port_calls(name=target[0], province=target[1])
-            location = _unique_port_call(candidates, target)
-            selected = {
-                "port_code": location.port_code, "port_name": location.port_name,
-                "province_code": location.province_code, "province_name": location.province_name,
-                "district_name": location.district_name, "latitude": location.latitude,
-                "longitude": location.longitude, "raw": dict(location.raw),
-            } if location else None
-            reservation.body_text = json.dumps({"selected": selected, "candidates": [dict(item.raw) for item in candidates]}, ensure_ascii=False)
+            items = await client.get_all_port_calls()
+            calls = {item.port_code: item for item in items}
+            if not _enough_links(calls):
+                raise ValueError(f"KOMSA 기항지 {len(calls)}곳에서 이어 둔 항구를 대부분 찾지 못했습니다")
+            reservation.body_text = json.dumps([_port_call_json(item) for item in items], ensure_ascii=False)
             reservation.status_code = 200
             reservation.parse_status = "success"
             await session.commit()
-            return location, True
+            return calls
         except Exception as exc:
             # 기본 항구/시간표 수집은 계속한다. 서비스키가 들어간 예외 문자열은 저장하지 않는다.
             reservation.parse_status = "failed"
-            # 한도 대기 조회는 `KricRateLimitError` 이름으로 찾는다 — 하위 클래스도 기반 이름으로 남긴다.
             reservation.parse_error = (classified_error_name(exc, (KricRateLimitError,))
                                        or run_error_message(exc, secrets=provider_secrets(self.settings)))
             await session.commit()
-            if is_schema_drift_error(exc):
-                # 좌표 보충은 항구 기준정보의 부가 단계다. 형식 변경도 항구 전체 갱신을 멈추지 않고 기록·집계한다
-                # (`port_location_drift`, 영수증 parse_error에 사라진 필드).
-                logger.warning("port call lookup schema drift port_id=%s %s", port_id, reservation.parse_error)
-                return None, False
-            logger.warning("port call lookup failed port_id=%s error_type=%s", port_id, type(exc).__name__)
-            return None, False
+            # 좌표 보충은 항구 기준정보의 부가 단계다. 형식 변경도 항구 전체 갱신을 멈추지 않고 기록·집계한다
+            # (`port_location_drift`, 영수증 parse_error에 사라진 필드).
+            logger.warning("port call list failed error_type=%s %s", type(exc).__name__,
+                           reservation.parse_error if is_schema_drift_error(exc) else "")
+            return None
 
     async def _fetch_port_guidelines(self) -> tuple[tuple[PortGuidelineLocation, ...], StoredObject | None]:
         if not self.settings.port_guideline_collection_enabled:
@@ -830,12 +821,17 @@ async def _upsert_ferry_timetable_snapshot(
     await session.execute(statement)
 
 
-def _unique_port_call(candidates: tuple[PortCall, ...], target: tuple[str, str]) -> PortCall | None:
-    """지역·이름 정확 일치 한 건만 허용한다. 동명·중복은 임의 대표점으로 합치지 않는다."""
-    matches = [item for item in candidates if (item.port_name, item.province_name) == target]
-    if len(matches) != 1:
+def _port_call_json(item: PortCall) -> dict[str, Any]:
+    return {field.name: getattr(item, field.name) for field in fields(item)} | {"raw": dict(item.raw)}
+
+
+def _linked_call(calls: Mapping[str, PortCall], link: PortLink) -> PortCall | None:
+    """확인해 둔 코드의 기항지. 코드가 다른 곳에 다시 쓰였거나 국내 좌표가 아니면 쓰지 않는다."""
+    item = calls.get(link.komsa_code)
+    if item is None or item.port_name != link.komsa_name or item.latitude is None or item.longitude is None:
         return None
-    item = matches[0]
-    if item.latitude is None or item.longitude is None or not (32 <= item.latitude <= 39.5 and 124 <= item.longitude <= 132):
-        return None
-    return item
+    return item if 32 <= item.latitude <= 39.5 and 124 <= item.longitude <= 132 else None
+
+
+def _enough_links(calls: Mapping[str, PortCall]) -> bool:
+    return sum(_linked_call(calls, link) is not None for link in PORT_LINKS.values()) >= len(PORT_LINKS) * PORT_LINK_MIN_RATIO

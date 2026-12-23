@@ -364,7 +364,7 @@ SQLite dialect를 허용한다.
 
 - 공공데이터포털 국내선박운항정보의 항구, 여객선 터미널, 선박종류 기준정보
 - 원천 ID와 source의 조합으로 중복을 막고 최초/최종 확인 시각을 기록
-- 항구 지도 위치는 KOMSA 기항지 코드/행정구역을 정확 대조한 결과 또는 VWorld에서
+- 항구 지도 위치는 사람이 확인한 짝 표로 이은 KOMSA 기항지 또는 VWorld에서
   이름이 정확히 일치하는 단일 페리/해운 시설만 연결한다. 후자는 승선 장소를 보장하지
   않으므로 출처를 구분한다. 항만가이드라인 항로 안내 점은 지도에서 제외한다. 원문은
   `raw_item_json._komsa_port_call`·`_vworld_place`, 호출 예약/결과/확인 시각은
@@ -413,8 +413,8 @@ provider 원본(주유소는 Opinet `katec_x/y`·경위도 `services/transport_c
 **proposed, 미구현**)의 재지오코딩 대상이고(price·notice asset은 reverse를 넘기지 않는다 — 어느 asset이 넘기는지의
 정본은 Map `dagster/assets.py`), 본 서비스 책임이 아니다 — 그 설계는 그 ADR이 정본이고 여기에 복제하지 않는다.
 
-단, 하드코딩 시도 표 `_province()`(`services/place_locations.py:25-35`)와 KOMSA 대상 표
-`PORT_CALL_TARGETS`(`services/rail_maritime_collection.py:51-71`)는 행정구역 개편(시도 명칭·통합) 때 사람이 갱신한다.
+단, 하드코딩 시도 표 `_province()`(`services/place_locations.py`)는 행정구역 개편(시도 명칭·통합) 때 사람이 갱신한다. KOMSA 기항지는
+2026-12-23부터 시도 이름이 아니라 코드로 이으므로(`services/ferry_port_codes.csv`) 개편의 영향을 받지 않는다.
 geo 릴리스는 이를 알려 주지 않는다.
 
 ### 주차 분석 누적 집계 (`0062_parking_analytics_rollup`, 2026-12-11)

@@ -5464,6 +5464,69 @@
         "title": "FeeCalculationResponse",
         "type": "object"
       },
+      "FerryDeparture": {
+        "additionalProperties": false,
+        "properties": {
+          "departure_time": {
+            "format": "date-time",
+            "title": "Departure Time",
+            "type": "string"
+          },
+          "destinations": {
+            "description": "이름순이다. 기항 순서가 아니다.",
+            "items": {
+              "$ref": "#/components/schemas/FerryDestination"
+            },
+            "title": "Destinations",
+            "type": "array"
+          },
+          "vessel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vessel Name"
+          }
+        },
+        "required": [
+          "departure_time",
+          "vessel_name",
+          "destinations"
+        ],
+        "title": "FerryDeparture",
+        "type": "object"
+      },
+      "FerryDestination": {
+        "additionalProperties": false,
+        "properties": {
+          "fare_krw": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "원천이 0이거나 비어 있으면 null. 무료라는 뜻이 아니다.",
+            "title": "Fare Krw"
+          },
+          "port_name": {
+            "title": "Port Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port_name",
+          "fare_krw"
+        ],
+        "title": "FerryDestination",
+        "type": "object"
+      },
       "FerryOperationItem": {
         "properties": {
           "arrival_planned_time": {
@@ -5631,6 +5694,140 @@
           "has_more"
         ],
         "title": "FerryPortExportPage",
+        "type": "object"
+      },
+      "FerryPortListData": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/TransportFreshness"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FerryPortOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "freshness"
+        ],
+        "title": "FerryPortListData",
+        "type": "object"
+      },
+      "FerryPortListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FerryPortListData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "FerryPortListResponse",
+        "type": "object"
+      },
+      "FerryPortOut": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/StateAddress"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "coord": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StateCoordinate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "확인한 승선 위치가 없으면 null. 어림한 좌표를 주지 않는다."
+          },
+          "coord_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coord Source"
+          },
+          "distance_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
+          },
+          "has_departures": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "저장된 날짜에 출발편이 있는가. 시간표를 받은 적이 없으면 null.",
+            "title": "Has Departures"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "port_key": {
+            "description": "Map 장소의 `transport_ref.port_key`와 같다. 시간표 경로에도 이 값을 쓴다.",
+            "title": "Port Key",
+            "type": "string"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "원천 목록에서 사라진 항구를 마지막으로 본 시각. 지금도 있으면 null. 전체 목록에만 나오고 영역·근처 검색에는 없다.",
+            "title": "Retired At"
+          }
+        },
+        "required": [
+          "port_key",
+          "name",
+          "category",
+          "coord",
+          "coord_source",
+          "address",
+          "has_departures",
+          "retired_at"
+        ],
+        "title": "FerryPortOut",
         "type": "object"
       },
       "FerryReferenceData": {
@@ -5903,6 +6100,105 @@
           "missing_port_ids"
         ],
         "title": "FerryStoredTimetableResponse",
+        "type": "object"
+      },
+      "FerryTimetableData": {
+        "additionalProperties": false,
+        "properties": {
+          "collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At"
+          },
+          "departures": {
+            "items": {
+              "$ref": "#/components/schemas/FerryDeparture"
+            },
+            "title": "Departures",
+            "type": "array"
+          },
+          "operation_status_basis": {
+            "const": "timetable_only",
+            "description": "계획 시간표뿐이고 실제 운항·결항은 모른다. '운항 중'으로 표시하지 않는다.",
+            "title": "Operation Status Basis",
+            "type": "string"
+          },
+          "port_key": {
+            "title": "Port Key",
+            "type": "string"
+          },
+          "port_name": {
+            "title": "Port Name",
+            "type": "string"
+          },
+          "service_date": {
+            "format": "date",
+            "title": "Service Date",
+            "type": "string"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "stale": {
+            "description": "받은 지 오래됐는가. 오늘은 30시간, 내일 이후는 8일이 기준이다.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`no_departures`는 원천이 준 출발편이 0개, `not_collected`는 그 날짜를 아직 받지 못했다는 뜻이다.",
+            "enum": [
+              "available",
+              "no_departures",
+              "not_collected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port_key",
+          "port_name",
+          "service_date",
+          "status",
+          "collected_at",
+          "stale",
+          "source_name",
+          "operation_status_basis",
+          "departures"
+        ],
+        "title": "FerryTimetableData",
+        "type": "object"
+      },
+      "FerryTimetableResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FerryTimetableData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "FerryTimetableResponse",
         "type": "object"
       },
       "FlightStatusItem": {
@@ -29700,6 +29996,281 @@
           }
         },
         "summary": "Detail Airports",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/ferry-ports": {
+      "get": {
+        "description": "여객선 항구. 좌표가 없거나 원천에서 사라진 항구는 전체 목록에만 나온다.\n\n전체 목록은 `next_cursor`가 null일 때까지 읽는다. 다 읽은 수는 `freshness.item_count`와 같다.",
+        "operationId": "list_ferry_ports_v1_service_transport_ferry_ports_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "radius_m",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 50000,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Radius M"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Lat"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lon"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 85.05112878,
+                  "minimum": -85.05112878,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Lat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FerryPortListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "List Ferry Ports",
+        "tags": [
+          "교통 상태"
+        ]
+      }
+    },
+    "/v1/service/transport/ferry-ports/{port_key}/timetable": {
+      "get": {
+        "description": "그날의 계획 출발편. 실제 운항·결항 정보가 아니다. 저장된 자료만 읽고 원천을 부르지 않는다.",
+        "operationId": "ferry_timetable_v1_service_transport_ferry_ports__port_key__timetable_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "port_key",
+            "required": true,
+            "schema": {
+              "maxLength": 161,
+              "minLength": 3,
+              "pattern": "^[a-z0-9_]+:[A-Za-z0-9_-]+$",
+              "title": "Port Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "운항일(KST). 비우면 오늘이다.",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "운항일(KST). 비우면 오늘이다.",
+              "title": "Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FerryTimetableResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "Ferry Timetable",
         "tags": [
           "교통 상태"
         ]

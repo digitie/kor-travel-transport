@@ -57,6 +57,12 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
 - [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
   경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
+- [ ] **FERRY-CANCELLATION-20261223 / P2 / Transport** — 항구 시간표에 운항예보의 비운항을 붙인다. 두 원천은 번호가 다르지만 `ferry_port_codes.csv`로
+  이을 수 있다. 12-23 예보의 출발 기항지 코드 116개가 모두 KOMSA 목록에 있었다. 배 이름과 시각까지 맞을 때만 표시하고, 예보가 없으면 "모름"으로 둔다.
+- [ ] **FERRY-PORT-LINKS-20261223 / P2 / Transport** — 출발편이 있는데 KOMSA 기항지와 잇지 못한 항구 59곳(그중 50곳은 좌표 없음)을 확인한다. 하루 출발편이
+  많은 곳부터 본다. 규칙은 [좌표 운영 규칙](runbooks/port-coordinates.md#짝-표를-만든-방법-2026-12-23).
+- [ ] **FERRY-FEATURE-ID-20261223 / P1 / Transport** — Map이 항구를 내보낼 때 쓰던 장소 번호와 `port_key`의 짝을 받아 항구에 저장하고 목록과 시간표로 준다.
+  짝을 넣기 전에는 번호를 내보내지 않는다. 새 항구의 번호는 `port_key`에서 정해진 규칙으로 만들고, 합쳐진 항구는 옛 번호도 함께 준다.
 - [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
   손으로 다시 돌렸을 때 이미 받은 수를 빼고 받을지 정한다.
 - [ ] **FUEL-RERUN-ALERT-20261223 / P3 / Transport** — 유가 재시도 run을 사람이 다시 실행하면 회차 태그가 함께 복사돼, 그 회차를 이미 알렸으면 새 실패를 Telegram으로 알리지

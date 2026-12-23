@@ -130,8 +130,8 @@ def test_coordinate_deferral_does_not_erase_core_port_success(export_client):
     settings.data_go_kr_service_key = "fixture"
     service = RailMaritimeCollectionService(settings, maritime_client_factory=lambda *args, **kwargs: IncheonPorts())
     async def deferred(*args):
-        return None, False
-    service._port_call_location = deferred
+        return None
+    service._port_calls = deferred
     async def collect(s):
         result = await service.collect_maritime_reference(s)
         assert result["status"] == "partial_success"

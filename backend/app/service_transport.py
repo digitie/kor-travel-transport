@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import date, timedelta
 from hashlib import sha256
 from time import monotonic
 from typing import Annotated
@@ -18,15 +19,18 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import service_exports as se
 from app import transport_dto as dto
 from app import transport_state as state
+from app.core.time_utils import now_utc, to_seoul
 from app.services.export_price_history import (
     PriceHistoryUnavailable,
     history_statement_deadline,
     read_price_history_page,
 )
+from app.services.ferry_service import FerryPorts, page_size, timetable
 from app.services.fuel_unobserved import unobserved_stations
 from app.transport_index import NearBatch, query
 from app.transport_records import PRODUCTS, PRODUCT_NAMES
 
+PortKey = Annotated[str, Path(min_length=3, max_length=161, pattern=r"^[a-z0-9_]+:[A-Za-z0-9_-]+$")]
 FeatureId = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 logger = logging.getLogger(__name__)
 
@@ -203,6 +207,42 @@ def build_transport_router(settings, get_db, cache):
     register(state.REST, dto.RestAreaListResponse, dto.RestAreaDetailResponse)
     register(state.INCIDENTS, dto.HighwayIncidentListResponse, dto.HighwayIncidentDetailResponse)
     register(state.AIR, dto.AirportListResponse, dto.AirportDetailResponse)
+
+    ferry_ports = FerryPorts()
+
+    async def reading(session=Depends(get_db)):
+        await se._begin_snapshot(session)
+        try:
+            yield session
+        finally:
+            await se._end_snapshot(session)
+
+    @router.get("/ferry-ports", response_model=dto.FerryPortListResponse)
+    async def list_ferry_ports(request: Request, selection=Depends(query), session=Depends(reading)):
+        """여객선 항구. 좌표가 없거나 원천에서 사라진 항구는 전체 목록에만 나온다.
+
+        전체 목록은 `next_cursor`가 null일 때까지 읽는다. 다 읽은 수는 `freshness.item_count`와 같다.
+        """
+        found = await ferry_ports.page(session, selection)
+        if found is None:
+            raise state.Missing
+        data, cursor = found
+        return response(request, data, page_size(selection), cursor)
+
+    @router.get("/ferry-ports/{port_key}/timetable", response_model=dto.FerryTimetableResponse)
+    async def ferry_timetable(
+        request: Request,
+        port_key: PortKey,
+        service_date: date | None = Query(None, alias="date", description="운항일(KST). 비우면 오늘이다."),
+        session=Depends(reading),
+    ):
+        """그날의 계획 출발편. 실제 운항·결항 정보가 아니다. 저장된 자료만 읽고 원천을 부르지 않는다."""
+        today = to_seoul(now_utc()).date()
+        day = service_date or today
+        if not today <= day < today + timedelta(days=settings.ferry_timetable_storage_days):
+            raise HTTPException(422, "저장하는 날짜 범위가 아닙니다.")
+        data = await timetable(session, port_key, day)
+        return response(request, data) if data else missing(request)
 
     @router.get(
         "/fuel-stations/{feature_id}/price-history", response_model=dto.ServiceStationPriceHistoryResponse
