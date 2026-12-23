@@ -145,7 +145,6 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
             assert f'transport_secret_unreadable{{code="{code}"}} 0' in initial
 
         async def seed():
-            await app.state.provider_keys.refresh(force=True)  # 메모리 DB는 연결이 하나라 시작할 때의 읽기를 먼저 끝낸다.
             async with app.state.session_factory.begin() as session:
                 session.add(TransportCollectionState(
                     source=recovery.OPINET_SOURCE, last_success_at=now - timedelta(hours=17),
@@ -206,7 +205,6 @@ def test_decrypt_failure_and_recovery():
                       transport_credential_encryption_key=Fernet.generate_key().decode())
 
     async def update(broken):
-        await app.state.provider_keys.refresh(force=True)  # 메모리 DB는 연결이 하나라 시작할 때의 읽기를 먼저 끝낸다.
         async with app.state.session_factory.begin() as session:
             if broken:
                 session.add(RuntimeSetting(key="vworld_api_key", ciphertext="gAAAAAprivatedata",

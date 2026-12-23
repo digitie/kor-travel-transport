@@ -6,11 +6,24 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from kortravelcommon.provider_keys import AsyncProviderKeys
 from sqlalchemy import text
 
 from app.core.config import Settings
 from app.db.session import create_engine_and_session_factory
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def _no_background_key_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """저장한 외부 API 키를 앱이 뒤에서 다시 읽지 않게 한다. 기동할 때의 읽기는 그대로다.
+
+    여러 시험이 앱의 설정에 키를 직접 넣는다. 그 뒤에 다시 읽으면 저장한 값이 없어 넣은 키가 지워진다.
+    """
+    async def idle(_keys: AsyncProviderKeys) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(AsyncProviderKeys, "watch", idle)
 
 
 @pytest.fixture
