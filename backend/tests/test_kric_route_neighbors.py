@@ -189,7 +189,7 @@ def test_branches_list_real_neighbors_on_the_next_sequence():
             _stop(5, "명일")]
     trains = _trains((20, ["천호", "강동", "길동", "굽은다리", "명일"]), (20, ["천호", "강동", "둔촌동", "올림픽공원"]))
     assert _links(fork, trains) == {"강동": ["길동", "둔촌동"], "길동": ["굽은다리"], "둔촌동": ["올림픽공원"],
-                                    "굽은다리": ["명일"], "올림픽공원": []}
+                                    "굽은다리": ["명일"], "올림픽공원": ["명일?"]}  # 갈래의 끝인지 시간표가 어긋난 것인지 가릴 수 없다.
     assert _verified(fork, trains) == ["천호"]
     # 다시 확인하면 지난 결과를 지우고 새로 적는다.
     stations = [(stop["station_name"], "S1", stop["station_code"], stop["station_name"]) for stop in fork]
@@ -207,6 +207,18 @@ def test_a_branch_neighbor_just_over_the_conflict_limit_stays_a_candidate():
     assert _links(fork, trains)["길동"] == ["굽은다리"]
     # 순번이 하나로 이어지는 구간은 전처럼 확인된 이웃만 준다.
     assert _verified([_stop(1, "강동"), _stop(2, "둔촌동")], trains) == []
+
+
+def test_a_branch_station_that_joins_nobody_stays_a_candidate():
+    # 5호선 강동. 길동의 저장본만 열차번호가 다르거나(개정 전 자료) 시각이 어긋나 연달아 서는 열차가 하나도 없다.
+    fork = [_stop(1, "천호"), _stop(2, "강동"), _stop(3, "길동"), _stop(3, "둔촌동"), _stop(4, "굽은다리"), _stop(4, "올림픽공원")]
+    branch = (100, ["천호", "강동", "둔촌동", "올림픽공원"])
+    renumbered = _trains(branch, (100, ["천호", "강동", "굽은다리"]), (100, ["길동"]))
+    assert _links(fork, renumbered)["강동"] == ["길동?", "둔촌동"]
+    # 반대쪽도 같다. 굽은다리의 앞 역이 올림픽공원 쪽 하나로 좁혀지지 않는다.
+    assert _links(fork, renumbered)["길동"] == ["굽은다리?", "올림픽공원?"]
+    # 두 역이 저마다 이웃이 있으면 서로는 이웃이 아니다.
+    assert _links(fork, _trains(branch, (100, ["천호", "강동", "길동", "굽은다리"])))["길동"] == ["굽은다리"]
 
 
 def test_branch_station_without_a_timetable_stays_a_candidate():

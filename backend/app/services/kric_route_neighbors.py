@@ -181,6 +181,12 @@ def verify_neighbors(
     alone = {(code, sequence + step) for code, sequence in doubted if len(groups[(code, sequence)]) == 1
              for step in (-1, 0, 1)}
 
+    def joined(index: int, step: int) -> bool:
+        """바로 다음(1)이나 앞(-1) 순번에 열차로 확인된 이웃이 있는가."""
+        mine, key = station_id(index), (stops[index]["route_code"], stops[index]["sequence"] + step)
+        return mine is not None and any(
+            other is not None and neighbors.confirmed(mine, other) for other in map(station_id, groups.get(key, ())))
+
     def adjacent(here: int, there: int, single: bool) -> bool | None:
         """바로 다음 순번의 역이 실제 이웃이면 True, 아니면 False, 근거가 없으면 None."""
         first, second = stops[here], stops[there]
@@ -203,7 +209,10 @@ def verify_neighbors(
         if one in unseen or two in unseen:
             return listed
         confirmed = neighbors.confirmed(one, two)
-        return confirmed if listed in (None, confirmed) else None  # 고정 목록과 시간표가 다르면 어느 쪽도 쓰지 않는다.
+        if listed is None:
+            # 이웃이 아니라고 하려면 두 역 모두 그쪽의 다른 역과 이웃이어야 한다. 이웃이 하나도 없는 역은 시간표가 어긋난 것일 수 있다.
+            return None if confirmed is False and not (joined(here, 1) and joined(there, -1)) else confirmed
+        return confirmed if listed == confirmed else None  # 고정 목록과 시간표가 다르면 어느 쪽도 쓰지 않는다.
 
     result = []
     for index, stop in enumerate(stops):
