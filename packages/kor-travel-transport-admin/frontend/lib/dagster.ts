@@ -34,6 +34,8 @@ export function scheduleDescription(cron: string) {
   if (day !== "*" || month !== "*" || weekday !== "*") return "개별 실행 규칙 (상세 확인)";
   if (minute?.startsWith("*/") && hour === "*") return `${minute.slice(2)}분마다`;
   if (/^\d+$/.test(minute ?? "") && hour?.startsWith("*/")) return `${hour.slice(2)}시간마다 ${minute}분`;
+  const every = /^(\d+)-\d+\/(\d+)$/.exec(hour ?? "");
+  if (/^\d+$/.test(minute ?? "") && every) return `${every[1].padStart(2, "0")}:${minute.padStart(2, "0")}부터 ${every[2]}시간마다`;
   if (/^\d+$/.test(minute ?? "") && /^\d+(,\d+)*$/.test(hour ?? "")) return `매일 ${hour.split(",").map((value) => `${value.padStart(2, "0")}:${minute.padStart(2, "0")}`).join(" · ")}`;
   return "개별 실행 규칙 (상세 확인)";
 }

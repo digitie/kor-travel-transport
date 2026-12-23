@@ -389,3 +389,18 @@ def test_checkpoint_lasts_until_the_last_scheduled_day(dataset):
 
     first = int(dag.MOBILITY_CRONS[dataset].split()[2].split("-")[0])
     assert mobility_progress.MAX_AGE[dataset] > timedelta(days=dag._mobility_last_day(dataset) - first)
+
+
+def test_a_run_that_passes_midnight_belongs_to_the_day_it_started(clock, monkeypatch):
+    """8일 저녁에 시작해 9일에 멈춘 회차는 마지막 날의 실패가 아니다. 9일 저녁 회차가 이어받는다."""
+    from app.dagster import definitions as dag
+
+    async def stops_after_midnight(*_args, **_kwargs):
+        clock.value += timedelta(hours=3)
+        raise CollectionIncomplete("lots", 1, 2)
+
+    monkeypatch.setattr(dag, "_settings", lambda: SimpleNamespace(data_go_kr_service_key="private"))
+    monkeypatch.setattr(dag, "_run_mobility", stops_after_midnight)
+    for started, succeeds in ((datetime(2027, 1, 8, 14, tzinfo=UTC), True), (datetime(2027, 1, 9, 10, 20, tzinfo=UTC), False)):
+        clock.value = started
+        assert dag.MOBILITY_JOBS["parking-live"].execute_in_process(raise_on_error=False).success is succeeds

@@ -365,8 +365,8 @@ def test_dagster_definitions_evaluates_kric_rail_due_daily_with_a_48_hour_guard(
     assert general_schedule.default_status.name == "RUNNING"
 
     assert rail_schedule.cron_schedule == "0 3 * * *"
-    assert maritime_schedule.cron_schedule == "0 3 */3 * *"
-    assert ferry_timetable_schedule.cron_schedule == "45 */4 * * *"
+    assert maritime_schedule.cron_schedule == "12 4 */3 * *"
+    assert ferry_timetable_schedule.cron_schedule == "45 2-22/4 * * *"
     assert bus_schedule.cron_schedule == "30 3 * * *"
     assert place_schedule.cron_schedule == "30 4 * * *"
     assert kakao_schedule.cron_schedule == "30 6 * * *"

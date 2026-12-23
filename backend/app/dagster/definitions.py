@@ -2338,7 +2338,7 @@ def _fuel_tick_tags(context) -> dict[str, str]:
 MOBILITY_CRONS = {
     "parking": "10 2 5 * *",
     # 이어받는 두 자료는 며칠 동안 매일 부른다. 이달 자료가 게시됐으면 공급자를 부르지 않고 끝낸다.
-    "parking-live": "10 2 6-9 * *",
+    "parking-live": "20 19 6-9 * *",
     "shelters": "10 2 7 * *",
     "ev": "10 2 8 * *",
     "ferry": "10 2 9-15 * *",
@@ -2404,6 +2404,7 @@ def _mobility_job(dataset: str):
     @_redact_op_errors
     def collect_snapshot(context) -> int:
         report: dict[str, Any] = {}
+        started_day = mobility_collection.now_utc().astimezone(SEOUL_TZ).day
         with collection_owner(context.run_id, context.instance):
             try:
                 public = dataset in ("parking", "shelters")
@@ -2421,7 +2422,8 @@ def _mobility_job(dataset: str):
                 restart = isinstance(progress, CollectionRestart)
                 metadata = {"dataset": dataset, "rows": 0, "complete": False, "stage": progress.stage,
                             "done": progress.done, "total": progress.total, "restart": restart, **report}
-                if mobility_collection.now_utc().astimezone(SEOUL_TZ).day >= _mobility_last_day(dataset):
+                # 저녁에 시작한 회차가 자정을 넘겨도 시작한 날로 본다. 마지막 날의 회차가 아직 남아 있다.
+                if started_day >= _mobility_last_day(dataset):
                     raise Failure(description=f"{dataset} 수집을 끝내지 못했고 이달에 이어받을 정기 실행이 없습니다.",
                                   metadata=metadata, allow_retries=False) from None
                 context.log.warning("%s 수집을 %s: stage=%s %d/%d", dataset,
@@ -2524,11 +2526,11 @@ definitions = Definitions(
         ),
         # 매일 due를 평가하되 service가 마지막 성공 뒤 48시간 전에는 provider를 호출하지 않는다.
         transport_schedule(job=rail_reference_collection_job, cron_schedule="0 3 * * *"),
-        transport_schedule(job=maritime_reference_collection_job, cron_schedule="0 3 */3 * *"),
+        transport_schedule(job=maritime_reference_collection_job, cron_schedule="12 4 */3 * *"),
         # 매일 누락/실패 원천만 보충하고 정상 자료는 7일간 재호출하지 않는다.
         transport_schedule(job=vadahub_reference_collection_job, cron_schedule="15 3 * * *"),
         # 한 run의 provider 호출 예산을 지키면서 오늘 포함 10일 범위의 초기 backfill을 재개한다.
-        transport_schedule(job=ferry_timetable_collection_job, cron_schedule="45 */4 * * *"),
+        transport_schedule(job=ferry_timetable_collection_job, cron_schedule="45 2-22/4 * * *"),
         # 매일 due를 평가하되 service가 마지막 성공 뒤 72시간 전에는 provider를 호출하지 않는다.
         transport_schedule(job=bus_reference_collection_job, cron_schedule="30 3 * * *"),
         transport_schedule(job=place_location_collection_job, cron_schedule="30 4 * * *"),

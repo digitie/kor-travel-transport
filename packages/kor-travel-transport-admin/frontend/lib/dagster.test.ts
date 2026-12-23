@@ -20,6 +20,7 @@ test("유가 cron은 정기 시각과 재시도 시각을 나눠 설명한다", 
   expect(scheduleDescription("0,15 0,1,3,8,9,11,16,17,19 * * *")).toBe(
     "매일 00:00 · 08:00 · 16:00 (지역 목록이 모자라 실패하면 15분, 1시간 15분, 3시간 15분 뒤 다시 시도)");
   expect(scheduleDescription("25 */4 * * *")).toBe("4시간마다 25분");
+  expect(scheduleDescription("45 2-22/4 * * *")).toBe("02:45부터 4시간마다");
 });
 
 test("job 실행 상한 태그가 오래 걸리는 정상 작업의 오탐을 막는다", () => {
