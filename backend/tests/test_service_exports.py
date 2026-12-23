@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 from krex import Incident, RestArea, RestAreaFuelPrice
 from sqlalchemy import select
 
-TOKEN = "s" * 40
+TOKEN = "s7Kq" * 10
 HEADERS = {"X-Kor-Travel-Transport-Service-Token": TOKEN}
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -114,12 +114,12 @@ def test_allowed_clients_widen_only_by_cidr(test_settings: Settings) -> None:
         Settings(service_export_allowed_clients_csv="127.0.0.1,not-a-network")
 
 
-def test_exports_stay_closed_when_the_token_is_short(test_settings: Settings) -> None:
-    test_settings.transport_service_export_token = "short"
+def test_exports_stay_closed_without_a_token(test_settings: Settings) -> None:
+    test_settings.transport_service_export_token = None
     with TestClient(create_app(test_settings), client=LOOPBACK_CLIENT) as client:
-        response = client.get("/v1/service/exports/airports",
-                              headers={"X-Kor-Travel-Transport-Service-Token": "short"})
-    assert response.status_code == 404
+        for token in ("", "short", TOKEN):
+            assert client.get("/v1/service/exports/airports",
+                              headers={"X-Kor-Travel-Transport-Service-Token": token}).status_code == 404
 
 
 def test_public_proxy_never_forwards_service_exports() -> None:

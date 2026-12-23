@@ -117,7 +117,7 @@ def map_get(client, **overrides):
 
 
 @pytest.mark.parametrize("overrides", [
-    {"opinet_browser_enabled": False}, {"fuel_refresh_daily_limit": 0}, {"fuel_refresh_internal_token": "weak"},
+    {"opinet_browser_enabled": False}, {"fuel_refresh_daily_limit": 0}, {"fuel_refresh_internal_token": None},
     {"transport_admin_write_token": TOKEN},
 ])
 def test_disabled_without_browser_separate_token_and_positive_limit(api, provider, overrides):

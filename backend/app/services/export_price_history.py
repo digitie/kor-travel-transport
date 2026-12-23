@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import json
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -27,6 +27,7 @@ from app.core.conditional import matches_export_etag
 from app.core.config import Settings
 from app.core.export_guard import ExportDeadlineRoute
 from app.core.problems import RETRY_AFTER_SECONDS, SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, ProblemCode
+from app.core.service_keys import cursor_keys
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import FuelPriceSnapshot, FuelStation, TransportCollectionState
 from app.schemas import (
@@ -112,18 +113,19 @@ def _revision(state: TransportCollectionState) -> str:
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()
 
 
-def _encode_cursor(value: dict, key: bytes) -> str:
+def _encode_cursor(value: dict, keys: Sequence[bytes]) -> str:
+    """첫 키로 서명한다(`service_keys.cursor_keys`)."""
     body = json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
-    signed = hmac.new(key, body, hashlib.sha256).hexdigest().encode() + b"." + body
+    signed = hmac.new(keys[0], body, hashlib.sha256).hexdigest().encode() + b"." + body
     return base64.urlsafe_b64encode(signed).decode().rstrip("=")
 
 
-def _decode_cursor(value: str, key: bytes) -> dict:
+def _decode_cursor(value: str, keys: Sequence[bytes]) -> dict:
     try:
         signed = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
         signature, body = signed.split(b".", 1)
-        expected = hmac.new(key, body, hashlib.sha256).hexdigest().encode()
-        if not hmac.compare_digest(signature, expected):
+        if not any(hmac.compare_digest(signature, hmac.new(key, body, hashlib.sha256).hexdigest().encode())
+                   for key in keys):
             raise ValueError("signature")
         result = json.loads(body)
         if not isinstance(result, dict) or result.get("v") != 1:
@@ -217,7 +219,7 @@ async def history_statement_deadline(
 async def read_price_history_page(
     request: Request, station_key: str, product: str | None,
     from_at: datetime | None, to_at: datetime | None, limit: int, cursor: str | None,
-    session: AsyncSession, cursor_key: bytes, *, statement_timeout_ms: int, native_station_id: int | None = None,
+    session: AsyncSession, signing_keys: Sequence[bytes], *, statement_timeout_ms: int, native_station_id: int | None = None,
     default_days: int = 30, max_window: timedelta = MAX_HISTORY_WINDOW,
     cursor_scope: str | None = None,
 ) -> PriceHistoryRead:
@@ -259,7 +261,7 @@ async def read_price_history_page(
     after_id = None
     try:
         if cursor is not None:
-            saved = _decode_cursor(cursor, cursor_key)
+            saved = _decode_cursor(cursor, signing_keys)
             if saved["station"] != station_key or saved["product"] != product or saved.get("scope") != cursor_scope:
                 raise ValueError("cursor 필터가 다릅니다.")
             if saved["revision"] != revision:
@@ -308,7 +310,7 @@ async def read_price_history_page(
             "v": 1, "station": station_key, "product": product, "revision": revision,
             "from": start.isoformat(), "to": end.isoformat(), "issued": issued.isoformat(),
             "at": serialize_utc(page[-1].observed_at).isoformat(), "id": page[-1].id,
-        }, cursor_key)
+        }, signing_keys)
     source_clock = min(serialize_utc(row.collected_at) for row in page) if page else serialize_utc(state.last_success_at)
     source_status = "stale" if (state.last_error or now - serialize_utc(state.last_success_at) > FUEL_STALE_AFTER) else "ok"
     result = FuelPriceHistoryExportPage(
@@ -328,7 +330,7 @@ def build_price_history_router(
 ) -> APIRouter:
     # 상위 service router의 기존 token/peer Depends를 그대로 상속한다. handler 전체 상한(25초)은 T4 export에만 둔다.
     router = APIRouter(route_class=ExportDeadlineRoute)
-    cursor_key = hashlib.sha256((settings.transport_service_export_token or "").encode()).digest()
+    signing_keys = cursor_keys(settings)
     statement_timeout_ms = settings.fuel_price_history_statement_timeout_ms
 
     @router.get("/fuel-stations/{station_key}/price-history", response_model=FuelPriceHistoryExportPage,
@@ -355,7 +357,7 @@ def build_price_history_router(
         try:
             async with history_statement_deadline(session, request):
                 read = await read_price_history_page(
-                    request, station_key, product, from_at, to_at, limit, cursor, session, cursor_key,
+                    request, station_key, product, from_at, to_at, limit, cursor, session, signing_keys,
                     statement_timeout_ms=statement_timeout_ms,
                 )
         except PriceHistoryUnavailable as exc:

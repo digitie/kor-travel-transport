@@ -33,7 +33,7 @@ def test_price_item_preserves_missing_zero_and_kst_midnight_as_utc(price):
 @pytest.fixture
 def native_history(test_settings, monkeypatch):
     monkeypatch.setattr(export_price_history, "now_utc", lambda: NOW)
-    test_settings.transport_service_export_token = "s" * 40
+    test_settings.transport_service_export_token = "s7Kq" * 10
     test_settings.trusted_hosts_csv = "testserver,127.0.0.1"
     with TestClient(create_app(test_settings), client=("127.0.0.1", 50123)) as client:
         async def seed(session):
@@ -83,7 +83,7 @@ def test_native_history_multifuel_actual_window_latest_and_no_token(native_histo
     assert "future" not in latest
     assert body["source_last_success_at"] == "2026-10-28T15:00:00Z"
     assert len(body["source_revision"]) == 64
-    assert "secret_raw" not in response.text and "never-public" not in response.text and "s" * 40 not in response.text
+    assert "secret_raw" not in response.text and "never-public" not in response.text and "s7Kq" * 10 not in response.text
     # 같은 read라도 원 service route는 계속 토큰이 필요하다.
     assert client.get("/v1/service/exports/fuel-stations/A0000001/price-history").status_code == 404
 
@@ -132,11 +132,11 @@ def test_native_cursor_cannot_move_its_recent_window_even_with_valid_signature(n
     client, path, _ = native_history
     params = {"source": OPINET_SOURCE, "limit": 1}
     first = client.get(path, params=params).json()
-    key = hashlib.sha256(("native-fuel-history:" + "s" * 40).encode()).digest()
-    saved = export_price_history._decode_cursor(first["next_cursor"], key)
+    key = hashlib.sha256(("native-fuel-history:" + "s7Kq" * 10).encode()).digest()
+    saved = export_price_history._decode_cursor(first["next_cursor"], (key,))
     saved["from"] = (NOW - timedelta(days=30)).isoformat()
     saved["to"] = (NOW - timedelta(days=23)).isoformat()
-    cursor = export_price_history._encode_cursor(saved, key)
+    cursor = export_price_history._encode_cursor(saved, (key,))
     assert client.get(path, params=params | {"cursor": cursor}).status_code == 422
 
 

@@ -187,6 +187,8 @@ services:
       OPS_DAGSTER_GRAPHQL_URL: "${OPS_DAGSTER_GRAPHQL_URL:-${TRANSPORT_DAGSTER_INTERNAL_URL:-http://127.0.0.1:11002}/graphql}"
       # kor-travel-map이 읽는 내부 export 토큰(ADR-013). 비면 /v1/service/exports/*는 404다.
       TRANSPORT_SERVICE_EXPORT_TOKEN: "${TRANSPORT_SERVICE_EXPORT_TOKEN:-}"
+      # 키를 바꾸는 동안 함께 받는 다음 키. 평소에는 비운다.
+      TRANSPORT_SERVICE_EXPORT_TOKEN_NEXT: "${TRANSPORT_SERVICE_EXPORT_TOKEN_NEXT:-}"
       TRANSPORT_FUEL_MCP_ENABLED: "${TRANSPORT_FUEL_MCP_ENABLED:-false}"
       TRANSPORT_FUEL_MCP_VWORLD_BROWSER_KEY: "${NEXT_PUBLIC_VWORLD_API_KEY:-}"
       # export에 접속할 수 있는 peer 대역(CIDR). 운영은 Map이 host network라 loopback만 연다.

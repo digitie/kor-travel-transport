@@ -94,7 +94,7 @@ def test_ev_missing_head_is_not_no_history(client):
 
 
 EXPORT = "/v1/service/exports/ev-stations"
-HEADERS = {"X-Kor-Travel-Transport-Service-Token": "x" * 40}
+HEADERS = {"X-Kor-Travel-Transport-Service-Token": "x4Pw" * 10}
 
 
 @pytest.fixture
@@ -103,7 +103,7 @@ def map_client(test_settings):
 
     from app.main import create_app
 
-    test_settings.transport_service_export_token = "x" * 40
+    test_settings.transport_service_export_token = "x4Pw" * 10
     with TestClient(create_app(test_settings), client=("127.0.0.1", 50000)) as client:
         yield client
 

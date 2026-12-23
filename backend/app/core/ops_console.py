@@ -150,6 +150,7 @@ def configured_secrets(settings: Any) -> tuple[str, ...]:
     names = (
         "data_go_kr_service_key", "public_parking_service_key", "kric_service_key", "kex_ex_api_key",
         "vworld_api_key", "kakao_rest_api_key", "transport_admin_write_token", "transport_service_export_token",
+        "transport_service_export_token_next",
         "fuel_refresh_internal_token", "rustfs_secret_access_key", "rustfs_access_key_id",
         "transport_fuel_mcp_vworld_browser_key",
     )

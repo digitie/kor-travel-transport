@@ -1,7 +1,6 @@
 """지도 주유소 ID로 읽는 저장 유가 이력. export 인증이나 외부 provider를 사용하지 않는다."""
 from __future__ import annotations
 
-import hashlib
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta
 
@@ -10,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.core.service_keys import cursor_keys
 from app.core.time_utils import serialize_utc
 from app.models import FuelLatestPrice, FuelPriceSnapshot
 from app.schemas import FuelPriceHistoryWindow, FuelPriceItem, FuelStationPriceHistoryResponse
@@ -59,9 +59,7 @@ def build_fuel_price_history_router(
 ) -> APIRouter:
     router = APIRouter()
     # namespace와 key를 export와 분리한다. 토큰은 HTTP에 반환하거나 브라우저에서 요구하지 않는다.
-    cursor_key = hashlib.sha256(
-        ("native-fuel-history:" + (settings.transport_service_export_token or "")).encode(),
-    ).digest()
+    signing_keys = cursor_keys(settings, "native-fuel-history:")
     statement_timeout_ms = settings.fuel_price_history_statement_timeout_ms
 
     @router.get(
@@ -98,7 +96,7 @@ def build_fuel_price_history_router(
             # 화면은 503을 '성공한 수집 이력 없음'으로 안내한다. 일시적인 조회 지연은 504로 구분한다.
             async with history_statement_deadline(session, request, status_code=504):
                 read = await read_price_history_page(
-                    request, str(station_id), product, None, None, limit, cursor, session, cursor_key,
+                    request, str(station_id), product, None, None, limit, cursor, session, signing_keys,
                     statement_timeout_ms=statement_timeout_ms, native_station_id=station_id, default_days=days, max_window=timedelta(days=days),
                     cursor_scope=f"native:{station_id}:{source}:{days}",
                 )

@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from datetime import date, timedelta
-from hashlib import sha256
 from time import monotonic
 from typing import Annotated
 from uuid import uuid4
@@ -19,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import service_exports as se
 from app import transport_dto as dto
 from app import transport_state as state
+from app.core.service_keys import cursor_keys
 from app.core.time_utils import now_utc, to_seoul
 from app.services.export_price_history import (
     PriceHistoryUnavailable,
@@ -60,12 +60,12 @@ def missing(request):
     return problem(request, 404, "NOT_FOUND", "해당 항목이 없습니다.")
 
 
-async def history_block(request, session, key, args, cursor_key, timeout_ms):
+async def history_block(request, session, key, args, signing_keys, timeout_ms):
     reason = None
     try:
         async with history_statement_deadline(session, request):
             read = await read_price_history_page(
-                request, key, *args, session, cursor_key, statement_timeout_ms=timeout_ms
+                request, key, *args, session, signing_keys, statement_timeout_ms=timeout_ms
             )
     except PriceHistoryUnavailable:
         reason = "upstream_no_collection"
@@ -116,7 +116,7 @@ async def history_block(request, session, key, args, cursor_key, timeout_ms):
 
 
 def build_transport_router(settings, get_db, cache):
-    cursor_key = sha256((settings.transport_service_export_token or "").encode()).digest()
+    signing_keys = cursor_keys(settings)
 
     class ServiceRoute(APIRoute):
         def get_route_handler(self):
@@ -269,7 +269,7 @@ def build_transport_router(settings, get_db, cache):
             current.session,
             item["natural_key"],
             (product_code, since, until, limit, cursor),
-            cursor_key,
+            signing_keys,
             settings.fuel_price_history_statement_timeout_ms,
         )
         data = dict(

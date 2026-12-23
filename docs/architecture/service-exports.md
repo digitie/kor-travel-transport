@@ -23,9 +23,15 @@
 - T1 경로: `GET /v1/service/exports/{fuel-stations,rest-areas,rest-area-fuel-prices,highway-incidents/active,airports,rest-area-food}`.
   모양은 kor-travel-concierge export와 같은 무-envelope `{items, next_cursor, has_more}` + `collection`(근거 수집의 마지막
   성공·실패·stale) + `generated_at`. cursor는 불투명 문자열이고 각 item은 안정 자연키와 원본 provider 행(`raw`)을 담는다.
-- 인증: 헤더 `X-Kor-Travel-Transport-Service-Token`(설정 `TRANSPORT_SERVICE_EXPORT_TOKEN`, 32자 이상, 상수 시간 비교)
+- 인증: 헤더 `X-Kor-Travel-Transport-Service-Token`(설정 `TRANSPORT_SERVICE_EXPORT_TOKEN`, 공용 `service_tokens`가 확인)
   **그리고** 접속한 peer 주소(`request.client.host`)가 `SERVICE_EXPORT_ALLOWED_CLIENTS_CSV`(CIDR, 기본 `127.0.0.1/32,::1/128`)
-  안이어야 한다. 하나라도 어긋나면 404다. 토큰이 비면 export 전체가 404다.
+  안이어야 한다. 하나라도 어긋나면 404다. 토큰이 비면 export 전체가 404다. 같은 헤더가 둘이어도 404다.
+  32자 미만이거나 예시 값, 다른 용도의 키와 같은 값이면 API가 뜨지 않는다. 값을 보이지 않고 확인하는 명령은
+  `python -m kortravelcommon.service_tokens TRANSPORT_SERVICE_EXPORT_TOKEN FUEL_REFRESH_INTERNAL_TOKEN`이다.
+- 토큰 교체: `TRANSPORT_SERVICE_EXPORT_TOKEN_NEXT`에 새 값을 넣으면 두 값을 모두 받는다. 부르는 앱(Map, PinVi)을 새 값으로 바꾼 뒤
+  지표 `transport_service_token_last_used_timestamp_seconds{key="exports",slot="current"}`가 멈춘 것을 보고 지금 값을 새 값으로 바꾼다.
+  cursor는 다음 값이 있으면 그 값으로 서명하고 두 값으로 확인하므로 바꾸는 동안에도 이어 읽는다. 순서의 정본은 common의
+  `docs/runbooks/api-callers.md`다.
 - **Odroid 운영의 실제 경계(2026-10-19, 7e4e652a)**: Map(n150)은 backend에 직접 붙지 않고 API gateway(12301)의
   `location ^~ /v1/service/exports/`(`deploy/transport-admin/api-gateway.conf.template`)를 거친다. 이 location은
   `TRANSPORT_EXPORT_CONSUMER_CIDR`로 만든 allowlist(`deploy/transport-admin/19-export-allowlist.sh`, 빈 값이면 모두 거부)와 GET만

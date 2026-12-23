@@ -57,11 +57,11 @@ def test_mobility_export_boundary(test_settings):
     from app.main import create_app
 
     settings = test_settings.model_copy(
-        update={"transport_service_export_token": "x" * 40}
+        update={"transport_service_export_token": "x4Pw" * 10}
     )
     with TestClient(create_app(settings), client=("127.0.0.1", 50000)) as client:
         path = "/v1/service/exports/mobility/shelters"
-        headers = {"x-kor-travel-transport-service-token": "x" * 40}
+        headers = {"x-kor-travel-transport-service-token": "x4Pw" * 10}
         assert client.get(path).status_code == 404
         assert client.get(path, headers=headers).status_code == 503
 

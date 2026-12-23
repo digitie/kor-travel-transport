@@ -65,10 +65,12 @@ class Settings(BaseSettings):
     #: `kortravelcommon.secrets.credential_key_env_name("TRANSPORT_")`). 쉼표로 구분한 Fernet key 목록, 첫 key로 암호화한다.
     #: 없으면 키 저장(PATCH)은 503 `SECRET_KEY_MISSING`이고 실효 키는 env다. API·Dagster 둘 다 같은 값이 필요하다.
     transport_credential_encryption_key: SecretStr | None = None
-    # kor-travel-map 등 내부 서비스가 `/v1/service/exports/*`를 읽는 토큰(ADR-013). 32자 미만이면
-    # 경로 전체가 404다. 허용 Host는 loopback 이름만 — 외부 reverse proxy(pr-api)를 거친 요청은
+    # kor-travel-map 등 내부 서비스가 `/v1/service/exports/*`를 읽는 토큰(ADR-013). 비면 경로 전체가 404이고,
+    # 32자 미만이거나 예시 값이면 API가 뜨지 않는다. 허용 Host는 loopback 이름만 — 외부 reverse proxy(pr-api)를 거친 요청은
     # 토큰이 맞아도 닫힌다.
     transport_service_export_token: str | None = None
+    #: 키를 바꾸는 동안 함께 받는 다음 키(`app/core/service_keys.py`). 평소에는 비워 둔다.
+    transport_service_export_token_next: str | None = None
     #: PinVi용 교통 상태 색인을 시작 직후와 만료 전에 미리 준비한다. export 토큰이 있는 PostgreSQL API에서만 돈다.
     transport_state_warm_enabled: bool = True
     transport_fuel_mcp_enabled: bool = False

@@ -269,7 +269,8 @@ def _secret_forms() -> list[str]:
             settings = get_settings()
         secrets = [settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                    settings.vworld_api_key, settings.kakao_rest_api_key, settings.rustfs_secret_access_key,
-                   settings.transport_admin_write_token, settings.transport_service_export_token]
+                   settings.transport_admin_write_token, settings.transport_service_export_token,
+                   settings.transport_service_export_token_next]
         if settings.openai_api_key:
             secrets.append(settings.openai_api_key.get_secret_value())
         # 관리자 설정의 provider 키: env 원래 값과 DB 덮어쓰기 값 모두 가린다.

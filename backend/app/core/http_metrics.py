@@ -20,6 +20,7 @@ from kortravelcommon.web.metrics_auth import bearer_metrics_dependency
 
 from app.core import admin_roles, ops_live
 from app.core.config import Settings
+from app.core.service_keys import USAGE
 from app.dagster.recovery import fuel_freshness_levels
 
 _PATH = f"{ops_live.OPS_PREFIX}/metrics"
@@ -77,7 +78,7 @@ class HttpMetrics:
             for operation, count in self._errors.items():
                 lines.append(f'transport_metrics_errors_total{{operation="{operation}"}} {count}')
         keys = provider_keys_exposition("transport", request.app.state.provider_keys).decode()
-        return self.render() + "\n".join(lines) + "\n" + keys
+        return self.render() + "\n".join(lines) + "\n" + keys + USAGE.exposition().decode()
 
     async def measure(self, request: Request, call_next) -> Response:
         if request.url.path.rstrip("/") == _PATH:
@@ -117,6 +118,7 @@ def install_http_metrics(app: FastAPI, runtime: ops_live.OpsRuntime, *, not_foun
     if token in {
         (settings.transport_admin_write_token or "").strip(),
         (settings.transport_service_export_token or "").strip(),
+        (settings.transport_service_export_token_next or "").strip(),
         (settings.fuel_refresh_internal_token or "").strip(),
     }:
         token = None

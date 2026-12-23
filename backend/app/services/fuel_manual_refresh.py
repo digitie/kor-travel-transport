@@ -4,12 +4,13 @@ from collections import defaultdict
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from kortravelcommon.auth import constant_time_equal, is_loopback_peer
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from kortravelcommon.auth import is_loopback_peer
+from kortravelcommon.service_tokens import ServiceTokenRejected, match_service_token
 from opinet import OpinetAuthError, OpinetError, OpinetRateLimitError
 from opinet.experimental.browser import BrowserRegion, OpinetBrowserCollector, OpinetBrowserThrottle
 from playwright.async_api import Error as PlaywrightError
@@ -18,6 +19,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.service_keys import fuel_refresh_key
 from app.core.time_utils import now_utc, serialize_utc
 from app.models import FuelLatestPrice, FuelRefreshBudget, FuelRefreshPrice, FuelRefreshStationGate, FuelStation
 from app.schemas import FuelRefreshRequest, FuelRefreshResponse, FuelRefreshResult
@@ -36,19 +38,23 @@ PROVIDER_BACKOFF = timedelta(minutes=5)
 
 def build_fuel_manual_refresh_router(settings, get_session_factory):
     router = APIRouter()
-    token = (settings.fuel_refresh_internal_token or "").strip()
+    key = fuel_refresh_key(settings)
     daily_limit = settings.fuel_refresh_daily_limit
-    other_tokens = (settings.transport_admin_write_token, settings.transport_service_export_token)
-    enabled = bool(settings.opinet_browser_enabled and len(token) >= 32 and daily_limit and token not in other_tokens)
+    enabled = bool(settings.opinet_browser_enabled and key.configured and daily_limit
+                   and settings.fuel_refresh_internal_token != settings.transport_admin_write_token)
 
-    def require_private_access(request: Request, authorization: Annotated[str | None, Header()] = None):
+    async def require_private_access(request: Request):
         peer_host = request.client.host if request.client is not None else None
         # Uvicorn can rewrite the ASGI peer from X-Forwarded-For. The direct BFF sends neither header.
         if not enabled or not is_loopback_peer(peer_host) or {"forwarded", "x-forwarded-for"}.intersection(request.headers):
             raise HTTPException(404, "주유소 수동 갱신을 사용할 수 없습니다.")
-        if not constant_time_equal((authorization or "").encode(), f"Bearer {token}".encode()):
+        presented = [value.removeprefix("Bearer ") if value.startswith("Bearer ") else ""
+                     for value in request.headers.getlist("authorization")]
+        try:
+            match_service_token([key], presented)
+        except ServiceTokenRejected:
             raise HTTPException(401, "주유소 수동 갱신 인증이 필요합니다.",
-                                headers={"WWW-Authenticate": "Bearer"})
+                                headers={"WWW-Authenticate": "Bearer"}) from None
 
     @router.post("/internal/fuel/refresh", response_model=FuelRefreshResponse,
                  include_in_schema=False, dependencies=[Depends(require_private_access)])

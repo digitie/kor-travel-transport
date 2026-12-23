@@ -224,7 +224,8 @@ def test_decrypt_failure_and_recovery():
             assert not any(v in text for v in ("private", "HINT", "vworld_api_key"))
 
 
-@pytest.mark.parametrize("key", ["transport_service_export_token", "fuel_refresh_internal_token"])
+@pytest.mark.parametrize("key", ["transport_service_export_token", "transport_service_export_token_next",
+                                 "fuel_refresh_internal_token"])
 def test_metrics_refuses_shared_service_tokens(key):
     app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN,
                       **{key: SCRAPE_TOKEN})

@@ -286,7 +286,7 @@ def test_postgres_history_transaction_sets_local_timeout_without_xid(history_cli
     async def read(session):
         read = await read_price_history_page(
             SimpleNamespace(url=SimpleNamespace(path="/test")), "A0000001", None, None, None, 1000, None,
-            session, b"k" * 32, statement_timeout_ms=DEFAULT_TIMEOUT_MS,
+            session, (b"k" * 32,), statement_timeout_ms=DEFAULT_TIMEOUT_MS,
         )
         assert read.station.source_station_id == "A0000001" and read.rows
         timeout = await session.scalar(text("SHOW statement_timeout"))
@@ -326,7 +326,7 @@ def test_postgres_set_local_timeout_does_not_leak_to_next_pooled_checkout(histor
 
         async def history(session, timeout_ms):
             return await read_price_history_page(
-                request, "A0000001", None, None, None, 1000, None, session, b"k" * 32, statement_timeout_ms=timeout_ms,
+                request, "A0000001", None, None, None, 1000, None, session, (b"k" * 32,), statement_timeout_ms=timeout_ms,
             )
 
         try:

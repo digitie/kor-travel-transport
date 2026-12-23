@@ -40,6 +40,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, Response
 from kortravelcommon.health import ProbeFailure, bounded_probe
+from kortravelcommon.service_tokens import require_usable_service_keys
 from kortravelcommon.validation import safe_validation_errors
 from kortravelcommon.web.security_headers import apply_security_headers
 from pydantic_core import to_json
@@ -53,7 +54,7 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
-from app.core import admin_roles, ops_console, ops_live, ops_rest
+from app.core import admin_roles, ops_console, ops_live, ops_rest, service_keys
 from app.admin_settings_routes import build_admin_settings_router
 from app.core.conditional import matches_export_etag
 from app.core.config import Settings, get_settings
@@ -357,7 +358,8 @@ def _install_exception_log_redaction(settings: Settings) -> None:
     secrets_to_hide = tuple(
         secret
         for secret in (settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
-                       settings.fuel_refresh_internal_token,
+                       settings.fuel_refresh_internal_token, settings.transport_service_export_token,
+                       settings.transport_service_export_token_next,
                        *(v.get_secret_value() for v in (settings.transport_valkey_url,
                                                         settings.transport_valkey_password) if v),
                        # 관리 화면에서 저장한 키와 환경 설정의 키.
@@ -494,6 +496,9 @@ def cached_transport_statistics(handler):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
+    # 짧거나 예시 값인 접근 키와, 용도가 다른 키가 같은 값인 설정은 요청을 받기 전에 막는다.
+    require_usable_service_keys([service_keys.export_key(resolved_settings),
+                                 service_keys.fuel_refresh_key(resolved_settings)])
     logging.getLogger("uvicorn.access").addFilter(_redact_ev_access_target)
     engine, session_factory = create_engine_and_session_factory(resolved_settings.database_url)
     key_store = provider_keys.api_keys(engine, resolved_settings, on_change=lambda changed: apply_provider_keys(changed))
@@ -671,7 +676,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # 없이 띄운 컨테이너도 데운다. 지문을 만들 수 없는 배포(소스 없음)만 건너뛴다.
                 if engine.dialect.name == "postgresql":
                     if (resolved_settings.transport_state_warm_enabled
-                            and len(resolved_settings.transport_service_export_token or "") >= 32):
+                            and service_keys.export_key(resolved_settings).configured):
                         # 첫 준비가 끝나기 전의 요청은 같은 색인을 기다린다.
                         transport_index_task = asyncio.create_task(transport_index.keep_warm(session_factory))
                     reference_identity = (resolved_settings.transport_map_current_enabled
