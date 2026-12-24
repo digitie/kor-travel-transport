@@ -72,7 +72,7 @@ test("주·월 버킷 점의 툴팁·키보드 안내는 시작일 하루가 아
   } finally { await act(async () => root.unmount()); }
 });
 
-test("날짜 이동은 정렬한 고유 시각을 따르고 연속 입력·인덱스 축소·해제를 보존한다", async () => {
+test("날짜 이동은 정렬한 고유 시각을 따르고 연속 입력·사라진 시각 해제를 지킨다", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -95,13 +95,12 @@ test("날짜 이동은 정렬한 고유 시각을 따르고 연속 입력·인�
     const button = container.querySelector<HTMLButtonElement>(".fuel-chart-keyboard")!;
     button.focus();
     const press = async (...keys: string[]) => {
-      await act(async () => {
-        for (const key of keys) {
-          const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-          button.dispatchEvent(event);
-          expect(event.defaultPrevented).toBe(key !== "Tab");
-        }
-      });
+      // 브라우저는 키마다 화면을 고친 뒤 다음 키를 넘긴다.
+      for (const key of keys) {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        await act(async () => { button.dispatchEvent(event); });
+        expect(event.defaultPrevented).toBe(key !== "Tab");
+      }
       expect(document.activeElement).toBe(button);
     };
     expect(status()).toBeNull();
@@ -117,8 +116,8 @@ test("날짜 이동은 정렬한 고유 시각을 따르고 연속 입력·인�
     expect(status()?.textContent).toContain("1,703원/L");
     await press("End", "ArrowRight");
     await render(points.slice(0, 2));
-    await press("ArrowLeft");
-    expect(status()?.textContent).toContain("1,702원/L");
+    // 고른 날짜가 목록에서 사라지면 다른 날짜로 옮기지 않고 푼다.
+    expect(status()).toBeNull();
     await press("ArrowLeft");
     expect(status()?.textContent).toContain("1,700원/L");
     await act(async () => button.click());
@@ -127,7 +126,7 @@ test("날짜 이동은 정렬한 고유 시각을 따르고 연속 입력·인�
     expect(status()).toBeNull();
     await render([]);
     await press("ArrowRight");
-    expect(status()?.textContent).toBe("");
+    expect(status()).toBeNull();
     await render([points[0]]);
     await press("ArrowLeft", "ArrowRight");
     expect(status()?.textContent).toContain("1,700원/L");

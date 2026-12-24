@@ -50,7 +50,7 @@ export function FuelRegionPicker({ open, onOpenChange, load, current, center, on
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const focus = useDialogFocusReturn({ finalFocus: returnFocus });
-  return <Dialog open={open} onOpenChange={onOpenChange}>
+  return <Dialog backDismiss open={open} onOpenChange={onOpenChange}>
     {open ? <DialogContent className="fuel-region-picker" showCloseButton={false}
       {...focus}>
       <FuelRegionPickerBody load={load} current={current} center={center} onCancel={() => onOpenChange(false)}
@@ -207,7 +207,7 @@ export function PublicFuelFilterMenu({ products, onProductsChange, filters = DEF
   const count = onFiltersChange ? activeFilterCount(filters, products) : 0;
   const productText = productListText(products);
   const noteId = useId();
-  return <Popover open={open} onOpenChange={setOpen} modal>
+  return <Popover backDismiss open={open} onOpenChange={setOpen} modal>
     <PopoverTrigger asChild>
       <button type="button" className="public-fuel-filter-trigger"
         aria-label={`유종·필터: ${productText}${linked ? " (통계 화면에서 연 유종)" : ""}${count ? `, 조건 ${count}개 적용 중` : ""}`}

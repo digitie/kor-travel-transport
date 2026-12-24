@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { publicFuelGet } from "@/lib/public-fuel";
 import { dateTime } from "@/lib/journey";
+import { copyText, shareText } from "@kor-travel/ui/share-text";
 import { StationAddressActions } from "./station-address-actions";
 import { stationShareUrl, stationAppShare, type FuelStationLinkTarget } from "@/lib/fuel-station-links";
 import { parseSharedStation, sharedStationPath, readSharedStation, SHARED_FUEL_PRODUCTS, type SharedFuelStation } from "@/lib/fuel-station-share";
@@ -51,7 +52,11 @@ function StationPriceCard({station,stale}:{station:SharedFuelStation;stale:boole
 function StationSharing({target,shareUrl}:{target:FuelStationLinkTarget;shareUrl:string|null}){
  const [notice,inform]=useState("");const linkInput=useRef<HTMLInputElement>(null);const shareId=useId();
  const selectLink=()=>{linkInput.current?.focus();linkInput.current?.select();inform("공유 링크를 길게 누르거나 선택해서 복사해 주세요.");};
- async function copy(){if(!shareUrl)return;if(!navigator.clipboard){selectLink();return;}try{await navigator.clipboard.writeText(shareUrl);inform("주유소 상세 공유 링크를 복사했습니다.");}catch{selectLink();}}
- async function share(myHyundai:boolean){inform("공유창에서 앱을 선택해 주세요.");if(!navigator.share){inform("앱 공유창을 지원하지 않는 브라우저입니다. 목적지 주소나 공유 링크를 복사해 주세요.");return;}try{await navigator.share(myHyundai?stationAppShare(target):{title:target.name,text:target.address??target.name,url:shareUrl??undefined});inform("공유창에 위치 정보를 전달했습니다.");}catch(error){if(error instanceof DOMException&&error.name==="AbortError"){inform("공유를 취소했습니다.");return;}inform("공유창을 열지 못했습니다. 목적지 주소나 공유 링크를 복사해 주세요.");}}
+ async function copy(){if(!shareUrl)return;if(await copyText(shareUrl))inform("주유소 상세 공유 링크를 복사했습니다.");else selectLink();}
+ async function share(myHyundai:boolean){
+  inform("공유창에서 앱을 선택해 주세요.");
+  const result=await shareText(myHyundai?stationAppShare(target):{title:target.name,text:target.address??target.name,url:shareUrl??undefined});
+  inform({shared:"공유창에 위치 정보를 전달했습니다.",copied:"",cancelled:"공유를 취소했습니다.",unsupported:"앱 공유창을 지원하지 않는 브라우저입니다. 목적지 주소나 공유 링크를 복사해 주세요.",failed:"공유창을 열지 못했습니다. 목적지 주소나 공유 링크를 복사해 주세요."}[result]);
+ }
  return <Card><CardHeader><CardTitle>공유</CardTitle></CardHeader><CardContent className="flex flex-col gap-3"><Field><FieldLabel htmlFor={shareId}>주유소 상세 링크</FieldLabel><Input id={shareId} ref={linkInput} readOnly value={shareUrl??""} /></Field><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>void copy()}>링크 복사</Button><Button size="sm" onClick={()=>void share(true)}>마이현대로 위치 공유</Button><Button size="sm" variant="outline" onClick={()=>void share(false)}>다른 앱으로 공유</Button></div><p className="text-sm text-text-secondary">휴대폰 공유창에서 마이현대를 선택해 지도에서 위치를 확인하세요. 공유 목록에 없으면 주유소 주소를 복사해 앱 지도에서 검색할 수 있습니다.</p><p role="status" aria-live="polite" className="text-sm">{notice}</p></CardContent></Card>;
 }

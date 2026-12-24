@@ -465,3 +465,88 @@ test("390px 오래된 가격에서 유종을 바꿔 재조회하는 동안에도
   // 재조회 동안 한 번도 회색(최신)·확인 중으로 바뀌지 않았다.
   expect(states.filter(value => value !== "stale")).toEqual([]);
 });
+
+test.describe("휴대폰에서 닫기", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  /** 손가락 한 번으로 민다. */
+  async function swipe(page: Page, from: { x: number; y: number }, distance: number) {
+    const cdp = await page.context().newCDPSession(page);
+    const point = (y: number) => [{ x: from.x, y }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(from.y) });
+    for (let step = 1; step <= 8; step++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(from.y + distance * step / 8) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  }
+  async function openDetail(page: Page) {
+    const marker = page.getByRole("button", { name: /중구시험주유소.*상세 보기/ });
+    await expect(marker).toBeVisible({ timeout: 20_000 });
+    await marker.click();
+    const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
+    await expect(detail).toBeVisible();
+    return { marker, detail };
+  }
+
+  test("뒤로 가기는 맨 위의 풍선·창·상세를 하나씩 닫고, 다 닫힌 뒤에야 화면을 떠난다", async ({ page }) => {
+    await mockFuel(page, { stations: true });
+    await page.goto("/statistics");
+    await page.goto(STATION_VIEW);
+    const { marker, detail } = await openDetail(page);
+    const url = page.url();
+    // 상세 위의 가격 분포 창 → 상세
+    await detail.locator(".fuel-grade-open").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(detail).toBeVisible();
+    await page.goBack();
+    await expect(detail).toHaveCount(0);
+    await expect(marker).toBeFocused();
+    // 유종·필터 풍선: 안에서 유종을 바꿔도 풍선만 닫히고 고른 유종은 남는다.
+    const trigger = summaryOf(page).locator(".public-fuel-filter-trigger");
+    await trigger.click();
+    const menu = page.getByRole("dialog", { name: "유종·필터" });
+    await menu.getByText("경유", { exact: true }).click();
+    await page.goBack();
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toContainText("경유");
+    // 지역 이동 창
+    await openFuelMapTools(page);
+    await page.getByRole("button", { name: /지역 이동/ }).click();
+    await expect(dialog).toBeVisible();
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    expect(page.url()).toBe(url);
+    // 닫기 버튼으로 닫아도 빈 방문 기록이 남지 않는다.
+    await openDetail(page);
+    await detail.getByRole("button", { name: "상세 닫기" }).click();
+    await expect(detail).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/statistics/);
+  });
+
+  test("상세의 머리나 내용의 맨 위에서 아래로 밀면 닫히고, 내용을 읽던 중에는 스크롤한다", async ({ page }) => {
+    await mockFuel(page, { stations: true });
+    await page.goto(STATION_VIEW);
+    let { detail } = await openDetail(page);
+    const head = (await detail.getByRole("heading", { name: station.name, exact: true }).boundingBox())!;
+    await swipe(page, { x: head.x + 20, y: head.y + 8 }, 260);
+    await expect(detail).toHaveCount(0);
+
+    ({ detail } = await openDetail(page));
+    // 화면을 낮춰 상세가 스크롤되게 한다.
+    await page.setViewportSize({ width: 390, height: 440 });
+    const body = detail.locator(".kt-map-detail-body");
+    await expect.poll(() => body.evaluate(node => node.scrollHeight > node.clientHeight + 120)).toBe(true);
+    await body.evaluate(node => { node.scrollTop = 100; });
+    const box = (await body.boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + 60 };
+    await swipe(page, middle, 60);
+    await expect(detail).toBeVisible();
+    expect(await body.evaluate(node => node.scrollTop)).toBeLessThan(100);
+    await body.evaluate(node => { node.scrollTop = 0; });
+    await swipe(page, middle, 200);
+    await expect(detail).toHaveCount(0);
+  });
+});
