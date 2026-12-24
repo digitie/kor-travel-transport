@@ -111,7 +111,7 @@ docker run -d --name transport-test-pg -p 127.0.0.1:55432:5432 \
 cd backend
 export TEST_DATABASE_URL=postgresql+asyncpg://kor_travel_transport:kor_travel_transport@localhost:55432/kor_travel_transport_test
 export DATABASE_URL="$TEST_DATABASE_URL" KOR_TRAVEL_TRANSPORT_TEST_DATABASE=1
-uv sync --python 3.12 --extra dev --locked
+uv sync --python 3.14 --extra dev --locked
 uv run alembic -c alembic.ini upgrade head
 uv run pytest -q
 ```

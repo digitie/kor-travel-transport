@@ -11,7 +11,7 @@ Manager SDK508의 기존 Transport core/public/admin 역할 지원을 재사용�
 
 ## 실행
 
-Python3.12와 Docker/Buildx를 선택한 격리 Linux 빌드 환경에서 실행한다.
+Python3.14와 Docker/Buildx를 선택한 격리 Linux 빌드 환경에서 실행한다.
 repo는 canonical GitHub HTTPS origin의 전체 소스이며 clean HEAD를 사용한다.
 SHA와 tree는 검토 대상의 전체40자리 값이다. branch 이름·HEAD 같은 이동 참조는 받지 않는다.
 output은 repo 밖의 새 디렉터리여야 한다. CLI는 설치·fetch·clone·SSH를 대신 실행하지 않는다.

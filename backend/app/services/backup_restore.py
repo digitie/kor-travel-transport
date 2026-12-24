@@ -41,18 +41,28 @@ def _backup_path(backup_dir: str, filename: str) -> Path:
     return path
 
 
+def regular_file_info(path: Path) -> os.stat_result | None:
+    """심볼릭 링크가 아닌 일반 파일의 정보. 없거나 다른 것이면 None이다.
+
+    `is_file()`은 읽을 권한이 없어도 거짓이라 파일이 없는 것처럼 보인다. 여기서는 그 오류를 그대로 올린다.
+    """
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info if S_ISREG(info.st_mode) else None
+
+
 def _cleanup_staging_backups_sync(backup_dir: str) -> None:
     directory = Path(backup_dir)
     directory.mkdir(parents=True, exist_ok=True)
     cutoff = time.time() - STAGING_BACKUP_MAX_AGE_SECONDS
     for path in directory.iterdir():
-        if path.is_symlink() or not path.name.startswith(STAGING_BACKUP_PREFIX) or path.suffix != ".dump":
+        if not path.name.startswith(STAGING_BACKUP_PREFIX) or path.suffix != ".dump":
             continue
-        try:
-            if path.stat().st_mtime < cutoff:
-                path.unlink(missing_ok=True)
-        except FileNotFoundError:
-            continue
+        info = regular_file_info(path)
+        if info is not None and info.st_mtime < cutoff:
+            path.unlink(missing_ok=True)
 
 
 def _database_url_without_async_driver(database_url: str) -> str:
@@ -88,18 +98,14 @@ def _list_backups_sync(backup_dir: str) -> list[BackupFileInfo]:
     for path in directory.iterdir():
         if not BACKUP_NAME_PATTERN.fullmatch(path.name):
             continue
-        try:
-            # `is_file()`은 읽을 권한이 없어도 거짓이라 빈 목록이 된다. 그때는 오류로 알린다.
-            stat = path.lstat()
-        except FileNotFoundError:
-            continue
-        if not S_ISREG(stat.st_mode):
+        info = regular_file_info(path)
+        if info is None:
             continue
         items.append(
             BackupFileInfo(
                 filename=path.name,
-                size_bytes=stat.st_size,
-                created_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
+                size_bytes=info.st_size,
+                created_at=datetime.fromtimestamp(info.st_mtime, tz=timezone.utc),
             )
         )
     return sorted(items, key=lambda item: item.created_at, reverse=True)
@@ -308,9 +314,10 @@ async def restore_backup(
     path = _backup_path(backup_dir, filename)
 
     def run() -> BackupFileInfo:
-        if path.is_symlink() or not path.is_file():
+        info = regular_file_info(path)
+        if info is None:
             raise FileNotFoundError(filename)
-        if path.stat().st_size > MAX_BACKUP_BYTES:
+        if info.st_size > MAX_BACKUP_BYTES:
             raise ValueError("백업 파일 크기가 허용 한도를 초과했습니다.")
         if expected_revision is not None:
             _require_restore_revision(path, expected_revision, timeout_seconds)
