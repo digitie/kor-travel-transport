@@ -570,7 +570,9 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         if not can_read_audit(caller.scopes) or not names:
             return []
         return await rest.reads.rows(
-            "SELECT action_id::text, action, target_kind, target_id, result, "
+            "SELECT action_id::text, action, target_kind, target_id, "
+            # 처리하던 프로세스가 끝을 남기지 못한 동작은 처리 중이 아니다.
+            "CASE WHEN result IS NULL AND lease_until < now() THEN 'unknown' ELSE result END AS result, "
             "coalesce(effect->>'actor_name', actor) AS actor, created_at AS at "
             f"FROM ops_console.ops_action WHERE {ACTION_VISIBLE_SQL} AND action = ANY(CAST(:names AS text[])) "
             "ORDER BY created_at DESC LIMIT 10",

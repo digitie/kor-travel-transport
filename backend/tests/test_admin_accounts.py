@@ -86,6 +86,22 @@ def test_actions_keep_the_name_of_each_account() -> None:
 
 
 @needs_pg
+def test_overview_tells_abandoned_actions_from_running_ones() -> None:
+    """처리하던 프로세스가 끝을 남기지 못한 동작은 "결과 미확정", 아직 처리하는 동작은 "처리 중"(null)이다."""
+    owner = account(f"owner-{uuid4().hex[:8]}", "admin")
+    abandoned, running = str(uuid4()), str(uuid4())
+    with TestClient(create_app(settings(PG_URL))) as client:
+        for action_id, lease in ((abandoned, "now() - interval '1 minute'"), (running, "now() + interval '1 minute'")):
+            database("INSERT INTO ops_console.ops_action (actor, action_id, action, target_kind, target_id, tier, "
+                     "request_fingerprint, state, lease_until, attempt_token) VALUES (:actor, CAST(:id AS uuid), 'failure.ack', "
+                     f"'signature', 'sig', 1, 'test', 'in_progress', {lease}, gen_random_uuid())",
+                     {"actor": owner["X-Transport-Admin-Actor"], "id": action_id})
+        recent = client.get("/v1/ops/overview", headers=owner).json()["data"]["recent_actions"]
+        found = {row["action_id"]: row["result"] for row in recent}
+    assert (found[abandoned], found[running]) == ("unknown", None)
+
+
+@needs_pg
 def test_refused_actions_keep_the_account_name() -> None:
     """거절된 동작은 동작 기록에 남지 않는다. 요청 로그에 계정 이름, 상태, 사유 코드가 남는다."""
     name = f"운영자-{uuid4().hex[:8]}"
