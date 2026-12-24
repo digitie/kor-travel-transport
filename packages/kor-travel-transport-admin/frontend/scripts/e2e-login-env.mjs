@@ -16,6 +16,7 @@ initializePasswordStore(store, "admin");
 const password = randomBytes(16).toString("hex");
 console.log([
   "TRANSPORT_UI_USER=admin",
+  "TRANSPORT_UI_TRUSTED_PROXY_HOPS=1",
   `TRANSPORT_UI_PASSWORD_DB=${store}`,
   `E2E_TRANSPORT_UI_PASSWORD=${password}`,
   `TRANSPORT_UI_PASSWORD=${await hashAdminPassword(password)}`,
