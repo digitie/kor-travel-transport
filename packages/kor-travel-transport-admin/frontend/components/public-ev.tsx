@@ -134,7 +134,7 @@ function NearRows({ rows, from, stale, onSelect }: { rows: ReturnType<typeof row
 function Results({ query, hidden, now, onSelect }: { query: string; hidden: boolean; now: number; onSelect: (item: EvItem) => void }) {
   const found = usePublicEv(searchPath(query), readSearch);
   const stale = isStale(found.data?.status_received_at, now);
-  return <MapSearchResults label="검색 결과" status={resultText(found, query)} hidden={hidden}>
+  return <MapSearchResults open={query !== ""} label="검색 결과" status={resultText(found, query)} hidden={hidden}>
     <Retry of={found} />
     <MapRows>{found.data?.items.map(item => <StationRow key={item.station_id} item={item} stale={stale} onSelect={onSelect} />)}</MapRows>
   </MapSearchResults>;
@@ -146,7 +146,7 @@ function useDetailDrag(enabled: boolean, close: () => void) {
   const [expanded, setExpanded] = useState(false);
   const swiping = useSheetSwipe({
     sheet, scrollSelector: '[data-slot="detail-sheet-body"]', enabled, onClose: close,
-    expanded, fullHeight: () => window.innerHeight - 72, onExpand: () => setExpanded(true),
+    expanded, fullHeight: () => sheet ? parseFloat(getComputedStyle(sheet).maxHeight) : window.innerHeight, onExpand: () => setExpanded(true),
   });
   return {
     fold: () => setExpanded(false),
@@ -215,7 +215,7 @@ export function PublicEv() {
           foot={map.data ? <span>{statusNote(map.data.status_received_at, now)}</span> : null}>
           <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={select} />
         </MapListSheet>
-        {searching ? <Results query={query} hidden={opened !== undefined} now={now} onSelect={select} /> : null}
+        <Results query={query} hidden={opened !== undefined} now={now} onSelect={select} />
         <DetailSheet {...drag.props} open={opened !== undefined} contentKey={opened?.id} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
           <DetailSheetHandle><span /></DetailSheetHandle>
           <StationDetail loaded={detail} name={name} now={now} onShare={title => void share(title, say)} />
