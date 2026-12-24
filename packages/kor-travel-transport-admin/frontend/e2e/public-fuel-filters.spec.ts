@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
-import { isolatePublicFuel, openFuelMapTools } from "./public-fuel-isolation";
+import { isolatePublicFuel } from "./public-fuel-isolation";
 
-// 공개 유가(TRANSPORT_UI_MODE=fuel) 맨 위 줄(지역 아이콘 + 유종·필터 한 곳 선택, 필터 버튼·서랍 없음)과 지역 칩 하나
+// 공개 유가(TRANSPORT_UI_MODE=fuel) 맨 위 줄(지역 이동 단추 + 유종·필터 한 곳 선택, 필터 버튼·서랍 없음)과 지역 칩 하나
 // (고른 지역, 고르기 전에는 지도 중심 시군구, 중심을 모르면 화면에서 주유소가 가장 많은 시군구).
 // 필터는 서버가 적용하므로 places 요청 query로 확인하고, 응답은 그 query를 흉내 낸 격리 응답이다.
 // 스크린샷은 E2E_SCREENSHOT_DIR이 있으면 그곳에도 저장한다.
@@ -84,7 +84,7 @@ for (const width of [320, 390, 1440]) {
     await shot(page, `fuel-ui3-top-row-${width}.png`, testInfo);
   });
 
-  test(`${width}px 지역 이동: 아이콘 → 시/도 → 구/군/시 → 확인하면 지도가 옮겨지고 그 지역 하나만 보인다`, async ({ page }, testInfo) => {
+  test(`${width}px 지역 이동: 단추 → 시/도 → 구/군/시 → 확인하면 지도가 옮겨지고 그 지역 하나만 보인다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
     // 고르기 전에는 지도 중심 시군구(서버 fuel_center_sigungu) 하나만 보인다. 화면 1순위(옥천군)가 아니다.
@@ -92,7 +92,6 @@ for (const width of [320, 390, 1440]) {
     await expect(regionChips(page)).toHaveText("충북 영동군");
     await expect(summaryOf(page).locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     const opener = page.getByRole("button", { name: "지역 이동" });
-    await openFuelMapTools(page);
     await opener.click();
     const dialog = page.getByRole("dialog", { name: "지역 이동" });
     await expect(dialog).toBeVisible();
@@ -105,11 +104,10 @@ for (const width of [320, 390, 1440]) {
     const box = (await dialog.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width);
     await shot(page, `fuel-ui3-region-picker-${width}.png`, testInfo);
-    // 취소하면 아이콘 버튼으로 초점이 돌아온다.
+    // 취소하면 지역 이동 단추로 초점이 돌아온다.
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(opener).toBeFocused();
-    await openFuelMapTools(page);
     await opener.click();
     await dialog.getByRole("radio", { name: "서울" }).check();
     await expect(dialog.getByRole("button", { name: "구/군/시 선택" })).toBeDisabled();
@@ -122,7 +120,7 @@ for (const width of [320, 390, 1440]) {
     await expect(dialog).toHaveCount(0);
     const request = new URL((await moved).url());
     expect(Number(request.searchParams.get("zoom"))).toBeGreaterThanOrEqual(10);
-    // 마우스로 닫아 초점이 아이콘으로 돌아와도 툴팁이 열려 아래 지역 칩을 가리지 않는다.
+    // 마우스로 닫아 초점이 단추로 돌아와도 툴팁이 열려 아래 지역 칩을 가리지 않는다.
     await expect(opener).toBeFocused();
     await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0);
     // 서버가 화면 안 시군구로 옥천군을 돌려줘도, 고른 지역(서울 종로구) 하나만 보인다.
@@ -135,7 +133,6 @@ for (const width of [320, 390, 1440]) {
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `fuel-ui3-region-selected-${width}.png`, testInfo);
     // 다시 열면 고른 지역이 선택돼 있다.
-    await openFuelMapTools(page);
     await opener.click();
     await expect(dialog.getByRole("radio", { name: "종로구" })).toBeChecked();
     await dialog.getByRole("button", { name: "취소" }).click();

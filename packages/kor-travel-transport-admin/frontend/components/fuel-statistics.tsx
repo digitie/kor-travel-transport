@@ -15,7 +15,7 @@ import FuelPriceChart from "./fuel-price-chart-loader";
 import { FUEL_CHART_ORDER, fuelStationHref, type FuelChartStation } from "@/lib/fuel-chart-model";
 import { StatStrip } from "./stat-strip";
 import { FuelRegionStats } from "./fuel-price-distribution";
-import { PublicFuelFilterMenu, PublicFuelMapDisclosure, type PublicFuelMapToolOptions, type FuelAreaChoice, type FuelSelectedRegion, type PublicFuelLinkedProduct } from "./public-fuel-controls";
+import { PublicFuelFilterMenu, PublicFuelMapDisclosure, PublicFuelRegionButton, type PublicFuelMapToolOptions, type FuelAreaChoice, type FuelSelectedRegion, type PublicFuelLinkedProduct } from "./public-fuel-controls";
 import { displayedRegion, type FuelCenterSigungu, type FuelRegionChip, type FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import type { PublicFuelFilters } from "@/lib/public-fuel-filters";
 import { Button } from "./ui/button";
@@ -238,13 +238,13 @@ function PublicFuelSummaryHeader({
 }) {
   const { products, onProductsChange, filters, onFiltersChange, onOpenRegion, linkedProduct } = controls;
   return <header className="public-fuel-summary-header">
-    <PublicFuelMapDisclosure tools={controls.mapTools} triggerRef={toolsButton}
-      onOpenRegion={onOpenRegion && (opener => onOpenRegion(region ?? undefined, opener))} />
+    <PublicFuelMapDisclosure tools={controls.mapTools} triggerRef={toolsButton} />
     <div className="public-fuel-summary-products">
       <PublicFuelFilterMenu products={products} onProductsChange={onProductsChange} filters={filters} onFiltersChange={onFiltersChange} linked={linkedProduct} />
     </div>
     <PublicFuelPriceButton state={priceState} lastRefreshedAt={lastRefreshedAt} onRefresh={controls.onRefresh}
       refreshing={controls.refreshing} blocked={controls.refreshBlocked} />
+    {onOpenRegion && <PublicFuelRegionButton onOpen={opener => onOpenRegion(region ?? undefined, opener)} />}
     {controls.mapTools?.locationStatus}
   </header>;
 }

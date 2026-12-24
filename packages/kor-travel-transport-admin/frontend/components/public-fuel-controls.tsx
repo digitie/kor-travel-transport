@@ -3,7 +3,7 @@
 import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowDownWideNarrow, ChartLine, ChevronDown, MapPinned, Menu, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownWideNarrow, ChartLine, ChevronDown, Menu, SlidersHorizontal, X } from "lucide-react";
 import { z } from "zod";
 import Link from "next/link";
 import { buttonVariants } from "./ui/button-variants";
@@ -135,15 +135,14 @@ export type PublicFuelMapToolOptions = {
   onTogglePriceOrder: () => void;
 };
 
-export function PublicFuelMapDisclosure({ tools, onOpenRegion, triggerRef }: {
+export function PublicFuelMapDisclosure({ tools, triggerRef }: {
   tools?: PublicFuelMapToolOptions;
-  onOpenRegion?: (opener: HTMLElement) => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
   const hydrated = useHydrated();
   const [open, setOpen] = useState(false);
   const id = useId();
-  if (!tools && !onOpenRegion) return null;
+  if (!tools) return null;
   function closeOnEscape(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Escape" || !open) return;
     event.preventDefault();
@@ -158,17 +157,21 @@ export function PublicFuelMapDisclosure({ tools, onOpenRegion, triggerRef }: {
       {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
     </Button>
     <div id={id} className="public-fuel-disclosure-actions" hidden={!open}>
-      {tools && <>
-        <Link className={buttonVariants({ variant: "outline", size: "icon" })} href={tools.statisticsHref}
-          onKeyDown={closeOnEscape} aria-label="지역별 유가 통계" title="지역별 유가 통계"><ChartLine aria-hidden="true" /></Link>
-        <Button type="button" size="icon" variant={tools.priceOrder ? "default" : "outline"} onClick={tools.onTogglePriceOrder}
-          onKeyDown={closeOnEscape} aria-label="최저가순" title="최저가순" aria-pressed={tools.priceOrder}><ArrowDownWideNarrow aria-hidden="true" /></Button>
-      </>}
-      {onOpenRegion && <Button type="button" size="icon" variant="outline" className="public-fuel-region-button"
-        aria-haspopup="dialog" aria-label="지역 이동" title="지역 이동" onKeyDown={closeOnEscape}
-        onClick={event => onOpenRegion(event.currentTarget)}><MapPinned aria-hidden="true" size={18} /></Button>}
+      <Link className={buttonVariants({ variant: "outline", size: "icon" })} href={tools.statisticsHref}
+        onKeyDown={closeOnEscape} aria-label="지역별 유가 통계" title="지역별 유가 통계"><ChartLine aria-hidden="true" /></Link>
+      <Button type="button" size="icon" variant={tools.priceOrder ? "default" : "outline"} onClick={tools.onTogglePriceOrder}
+        onKeyDown={closeOnEscape} aria-label="최저가순" title="최저가순" aria-pressed={tools.priceOrder}><ArrowDownWideNarrow aria-hidden="true" /></Button>
     </div>
   </div>;
+}
+
+/** 가격 상태 단추 옆의 "지역 이동". 좁은 화면에서 유종 칸을 덜 줄이도록 두 줄로 적는다. */
+export function PublicFuelRegionButton({ onOpen }: { onOpen: (opener: HTMLElement) => void }) {
+  const hydrated = useHydrated();
+  return <Button type="button" variant="outline" className="public-fuel-region-button" aria-haspopup="dialog" aria-label="지역 이동"
+    disabled={!hydrated} disabledReason="버튼을 준비하고 있습니다." onClick={event => onOpen(event.currentTarget)}>
+    <span aria-hidden="true">지역<br />이동</span>
+  </Button>;
 }
 
 const PRODUCT_CHOICES = FUEL_CHART_ORDER.map(code => ({ code, label: fuelProductLabel(code) }));

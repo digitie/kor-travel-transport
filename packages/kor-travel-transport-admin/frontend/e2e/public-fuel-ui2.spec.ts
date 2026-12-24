@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
-import { isolatePublicFuel, openFuelMapTools } from "./public-fuel-isolation";
+import { isolatePublicFuel } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 소유자 요청 2026-11-23 묶음(격리 응답):
 // 1) "오래됨"·"업데이트"를 유종·필터 옆 아이콘 하나로(오래됨=빨간 ClockAlert·누르면 업데이트, 최신·불가=포커스 가능한 비활성+툴팁 이유·시각)
@@ -191,7 +191,6 @@ for (const width of [320, 390, 1440]) {
     await shot(page, `ui2-summary-auto-chip-${width}.png`, testInfo);
     // 지역 이동: 고른 지역이 없으면 해제가 없다.
     const opener = page.getByRole("button", { name: "지역 이동" });
-    await openFuelMapTools(page);
     await opener.click();
     const picker = page.getByRole("dialog", { name: "지역 이동" });
     await expect(picker.getByRole("button", { name: /해제/ })).toHaveCount(0);
@@ -220,12 +219,10 @@ for (const width of [320, 390, 1440]) {
     await expect(chipName(page)).toHaveText("서울 중구");
     await expect(summary.locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     // 지역 이동 대화상자의 해제: 고른 지역이 있을 때만 확인 버튼 바로 옆.
-    await openFuelMapTools(page);
     await opener.click();
     await picker.getByRole("radio", { name: "종로구" }).check();
     await picker.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
     await expect(chipName(page)).toHaveText("서울 종로구");
-    await openFuelMapTools(page);
     await opener.click();
     const pickerRelease = picker.getByRole("button", { name: /해제/ });
     await expect(pickerRelease).toBeVisible();
@@ -466,6 +463,39 @@ test("390px 오래된 가격에서 유종을 바꿔 재조회하는 동안에도
   expect(states.filter(value => value !== "stale")).toEqual([]);
 });
 
+for (const width of [320, 360, 390, 768, 1440]) for (const text of [100, 200]) {
+  test(`${width}px 글자 ${text}%: 지역 이동은 가격 상태 옆에 두 줄로 있고 맨 위 줄이 넘치거나 겹치지 않는다`, async ({ page }, testInfo) => {
+    await mockFuel(page, { stale: true, stations: true });
+    await page.setViewportSize(at(width));
+    await page.goto(STATION_VIEW);
+    await expect(summaryOf(page)).toContainText("1,883");
+    if (text === 200) await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    const region = page.getByRole("button", { name: "지역 이동", exact: true });
+    await expect(region).toBeEnabled();
+    // 글자는 "지역"과 "이동" 두 줄이고 단추 안에 다 들어간다.
+    const label = await region.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const box = node.getBoundingClientRect(), rects = [...range.getClientRects()].filter(rect => rect.width);
+      return { lines: new Set(rects.map(rect => Math.round(rect.y))).size, text: (node as HTMLElement).innerText.split("\n"),
+        inside: rects.every(rect => rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom) };
+    });
+    expect(label).toEqual({ lines: 2, text: ["지역", "이동"], inside: true });
+    const summaryBox = (await summaryOf(page).boundingBox())!;
+    const controls = [page.getByRole("button", { name: "지도 도구", exact: true }), summaryOf(page).locator(".public-fuel-filter-trigger"), priceButton(page), region];
+    const boxes = await Promise.all(controls.map(async control => (await control.boundingBox())!));
+    boxes.forEach((box, index) => {
+      expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
+      if (index) expect(box.x).toBeGreaterThanOrEqual(boxes[index - 1].x + boxes[index - 1].width);
+    });
+    expect(boxes[3].x - (boxes[2].x + boxes[2].width)).toBeLessThanOrEqual(12);
+    expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(summaryBox.x + summaryBox.width);
+    // 글자를 키워도 유종 이름이 잘리지 않는다.
+    expect(await summaryOf(page).locator(".public-fuel-filter-trigger-value").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await noHorizontalScroll(page)).toBe(true);
+    await shot(page, `ui2-region-button-${width}-${text}.png`, testInfo);
+  });
+}
+
 test.describe("휴대폰에서 닫기", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -512,7 +542,6 @@ test.describe("휴대폰에서 닫기", () => {
     await expect(menu).toHaveCount(0);
     await expect(trigger).toContainText("경유");
     // 지역 이동 창
-    await openFuelMapTools(page);
     await page.getByRole("button", { name: /지역 이동/ }).click();
     await expect(dialog).toBeVisible();
     await page.goBack();

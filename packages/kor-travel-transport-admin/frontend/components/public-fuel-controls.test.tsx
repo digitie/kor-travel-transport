@@ -65,7 +65,7 @@ test("지역 칩이 없으면(places 실패·대기) 첫 시/도(서울)가 아�
   expect(button("구/군/시 선택").disabled).toBe(true);
 });
 
-test("지역 목록이 아직 조회 중이어도 첫 Escape로 대화상자를 닫고 열린 도구의 지역 버튼에 초점을 돌린다", async () => {
+test("지역 목록이 아직 조회 중이어도 첫 Escape로 대화상자를 닫고 지역 이동 단추에 초점을 돌린다", async () => {
   function MapWithPicker() {
     const [open, setOpen] = useState(false);
     const opener = useRef<HTMLElement | null>(null);
@@ -81,11 +81,9 @@ test("지역 목록이 아직 조회 중이어도 첫 Escape로 대화상자를 
     </>;
   }
   const { container } = await mount(<MapWithPicker />);
-  const tools = container.querySelector<HTMLButtonElement>('button[aria-label="지도 도구"]')!;
-  await act(async () => tools.click());
   const region = container.querySelector<HTMLButtonElement>('button[aria-label="지역 이동"]')!;
   await act(async () => region.focus());
-  expect(region.title).toBe("지역 이동");
+  expect(region.textContent).toBe("지역이동");
   await act(async () => region.click());
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog.contains(document.activeElement)).toBe(true);
@@ -94,7 +92,6 @@ test("지역 목록이 아직 조회 중이어도 첫 Escape로 대화상자를 
   })));
   await settle();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(tools.getAttribute("aria-expanded")).toBe("true");
   expect(document.activeElement).toBe(region);
 });
 
@@ -202,7 +199,7 @@ test("맨 위 유종·필터 선택: 유종(여럿)·최저가·조건·품질�
   vi.unstubAllGlobals();
 });
 
-test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고, 공개 요약은 유종 필터를 표시하고 지역 이동은 접힌 지도 도구에 둔다", () => {
+test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고, 공개 요약은 유종 필터와 가격 상태 옆의 지역 이동을 표시한다", () => {
   const items = [{ product_code: "B027", station_count: 3, average_price: 1700, minimum_price: 1600, maximum_price: 1800, price_spread: 200,
     standard_deviation: 10, saving_50l: 5000, cheapest_station_count: 1, cheapest_station: null, generated_at: "2026-11-21T22:00:00Z" }];
   const admin = renderToStaticMarkup(<FuelViewportSummary items={items} pending={false} />);
@@ -216,9 +213,9 @@ test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고,
   expect(markup).not.toContain("<h2");
   const summary = document.createElement("div");
   summary.innerHTML = markup;
-  const tools = summary.querySelector('button[aria-label="지도 도구"]');
-  expect(tools?.getAttribute("aria-expanded")).toBe("false");
-  expect(summary.querySelector('button[aria-label="지역 이동"]')?.closest("[hidden]")?.id).toBe(tools?.getAttribute("aria-controls"));
+  const region = summary.querySelector('button[aria-label="지역 이동"]')!;
+  expect(region.closest("[hidden]")).toBeNull();
+  expect(region.parentElement?.querySelector(":scope > .public-fuel-price-button")).not.toBeNull();
 });
 
 test("통계 링크로 연 유종은 트리거에 '통계'로 표시하고, 팝오버가 저장 안내와 '저장한 유종으로 보기'를 보인다", async () => {
