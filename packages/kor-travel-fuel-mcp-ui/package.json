@@ -19,8 +19,8 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "maplibre-gl": "6.23.1",
-    "@kor-travel/tokens": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.11.0.tgz",
-    "@kor-travel/ui": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.11.0.tgz",
+    "@kor-travel/tokens": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.11.1.tgz",
+    "@kor-travel/ui": "file:../kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.11.1.tgz",
     "vworld-map-core": "file:../kor-travel-transport-admin/frontend/vendor/vworld-map-core-1.2.0.tgz",
     "vworld-map-web": "file:../kor-travel-transport-admin/frontend/vendor/vworld-map-web-1.2.0.tgz"
   },
