@@ -28,7 +28,8 @@ needs_pg = pytest.mark.skipif(
 LOGS = "/v1/ops/logs/console"
 TIMELINE = "/v1/ops/timeline/"
 CALLS = "/v1/ops/calls"
-ADMIN = {"X-Transport-Admin-Token": "aDm5-" * 8, "X-Transport-Admin-Actor": "operator"}
+ADMIN = {"X-Transport-Admin-Token": "aDm5-" * 8, "X-Transport-Admin-Actor": "operator",
+         "X-Transport-Admin-Roles": "operator"}
 
 
 def config(url: str) -> Settings:
@@ -71,7 +72,7 @@ async def test_anonymous_and_disabled_console() -> None:
 async def test_both_scopes_required_before_reads(api, monkeypatch, scope, status):
     client, _, _ = api
     monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({scope}))
-    monkeypatch.setattr(ops_live.OpsRuntime, "topic_names", lambda self: ["action", "log.tail", "dagster.run_log"])
+    monkeypatch.setattr(ops_live.OpsRuntime, "topic_names", lambda self: ["log.tail", "dagster.run_log"])
     caps = (await client.get("/v1/ops/capabilities")).json()["data"]
     assert "logs" not in caps["capabilities"]
     assert caps["topics"] == []

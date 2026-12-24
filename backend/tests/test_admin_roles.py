@@ -119,7 +119,7 @@ def test_request_log_names_the_account(tmp_path: Path, account: str, role: str, 
         assert response.status_code == status
         # 토큰이 틀린 요청의 이름은 믿지 않는다.
         client.post("/v1/transport/admin/place-locations", headers={**headers, "x-transport-admin-token": "z" * 40}, json={})
-    assert seen == [None if status == 403 else unquote(account), None]
+    assert seen == [unquote(account), None]
 
 
 def test_parse_roles_and_hierarchy() -> None:

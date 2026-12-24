@@ -861,6 +861,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                     media_type="application/problem+json",
                 )
+            # 요청 로그에 계정 이름을 남긴다. 아래에서 거절해도 남는다.
+            ops_path = path.lower().startswith(ops_live.OPS_PREFIX)
+            request.state.actor = (ops_live.actor_name_from(request) if ops_path
+                                   else unquote(ops_live.actor_from(request)))
             # 역할 부족·역할 헤더 형식 오류(운영에서는 누락 포함)는 403이다 — 토큰이 맞은 BFF에는 경로가 이미 보인다.
             if not admin_role_allowed(request):
                 return JSONResponse(
@@ -875,9 +879,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                     media_type="application/problem+json",
                 )
-            if not path.lower().startswith(ops_live.OPS_PREFIX):
-                # 요청 로그에 바꾼 계정을 남긴다. `/v1/ops`는 주체를 해시로 남기고 이름은 동작 원장에 둔다.
-                request.state.actor = unquote(ops_live.actor_from(request))
         return await call_next(request)
 
     @app.middleware("http")
