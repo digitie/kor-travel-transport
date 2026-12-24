@@ -1044,13 +1044,11 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
   .public-fuel-stats-trend-head .public-fuel-segmented { flex: 1 1 100%; }
   .public-fuel-segmented label { padding: 0 6px; }
   .public-fuel-stats [data-slot="stat-strip"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .public-fuel-stats [data-slot="stat-strip"] > :nth-child(odd) { border-left: 0; padding-left: 0; }
 }
 @media (max-width: 480px) { .public-fuel-stats-chart-placeholder { min-height: var(--fuel-chart-height-mobile); } }
 /* 아주 좁은 화면(360px 미만)은 숫자가 잘리지 않게 한 줄에 하나씩 둔다. */
 @media (max-width: 22.49rem) {
   .public-fuel-stats [data-slot="stat-strip"] { grid-template-columns: minmax(0, 1fr); }
-  .public-fuel-stats [data-slot="stat-strip"] > * { border-left: 0; padding-left: 0; }
 }
 .public-fuel-stats-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--text-sm); cursor: pointer; }
 .public-fuel-stats-toggle input { width: 20px; height: 20px; accent-color: var(--brand); }

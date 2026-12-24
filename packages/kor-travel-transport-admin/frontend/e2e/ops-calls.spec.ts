@@ -98,6 +98,24 @@ for (const width of [320, 390, 414, 768, 1100, 1440]) {
   });
 }
 
+for (const width of [390, 1100]) {
+  test("터치 화면의 호출 표 링크와 단추는 44px 이상이다 " + width + "px", async ({ browser }) => {
+    const context = await browser.newContext({ ...shared.use, viewport: { width, height: 850 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await setup(page);
+    await page.goto("/ops?view=calls");
+    const explorer = page.getByRole("region", { name: "API 호출", exact: true });
+    await explorer.getByRole("button", { name: target }).click();
+    for (const element of [explorer.getByRole("link", { name: "호출 c_1 상세" }),
+      explorer.getByRole("button", { name: "호출 c_1 JSON 보기" }), explorer.getByRole("link", { name: id })]) {
+      await expect(element).toBeVisible();
+      expect((await element.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await fits(page);
+    await context.close();
+  });
+}
+
 test("호출 상세와 원천 응답 JSON에 주소와 미허용 열을 전달하지 않는다", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 850 });
   await setup(page);
