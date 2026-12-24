@@ -208,7 +208,7 @@ def test_prefill_skips_when_requests_already_hold_connections_and_tops_up_idle_o
 
 
 def test_startup_objects_are_really_frozen_once():
-    """새 프로세스의 진짜 GC로 본다. CPython 3.12는 시작부터 얼린 객체가 있어 가짜 GC로는 얼리지 않는 결함을 못 잡는다."""
+    """새 프로세스의 진짜 GC로 본다. 시작부터 얼린 객체가 있는 Python 판(3.12)이 있어 가짜 GC로는 얼리지 않는 결함을 못 잡는다."""
     code = """
 import gc
 from app.services.startup_warmup import freeze_startup_objects

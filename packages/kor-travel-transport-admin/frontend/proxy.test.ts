@@ -52,7 +52,10 @@ describe("관리 화면", () => {
     vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", "x".repeat(32));
   });
   it("세션이 없거나 서명이 틀리면 로그인 화면으로 보낸다. 쿠키 이름만으로는 들어가지 못한다", async () => {
-    for (const session of [undefined, "old-admin-cookie", `${await createSessionValue("admin")}x`, await createSessionValue("other")]) {
+    vi.stubEnv("TRANSPORT_UI_USER", "other");
+    const other = await createSessionValue("other");
+    vi.stubEnv("TRANSPORT_UI_USER", "admin");
+    for (const session of [undefined, "old-admin-cookie", `${await createSessionValue("admin")}x`, other]) {
       const response = await visit("/fuel?tab=map", session);
       expect(response.status).toBe(307);
       expect(new URL(response.headers.get("location")!).href).toBe("https://transport.test/login?next=%2Ffuel%3Ftab%3Dmap");

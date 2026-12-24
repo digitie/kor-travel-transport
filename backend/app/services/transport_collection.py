@@ -2598,6 +2598,10 @@ def _parse_provider_datetime(value: str | None, timezone_name: str) -> datetime 
     except ValueError:
         digits = re.sub(r"\D", "", text)
         parsed = None
+        # 24시 0분은 다음 날 0시다. ISO 형식은 `fromisoformat`이 그렇게 읽는다.
+        end_of_day = digits[8:14] in {"2400", "240000"}
+        if end_of_day:
+            digits = digits[:8]
         for length, fmt in ((14, "%Y%m%d%H%M%S"), (12, "%Y%m%d%H%M"), (8, "%Y%m%d")):
             if len(digits) >= length:
                 try:
@@ -2607,6 +2611,8 @@ def _parse_provider_datetime(value: str | None, timezone_name: str) -> datetime 
                     continue
         if parsed is None:
             return None
+        if end_of_day:
+            parsed += timedelta(days=1)
     return serialize_utc(parsed, timezone_name)
 def _enum_value(value: Any) -> str | None:
     if value is None:

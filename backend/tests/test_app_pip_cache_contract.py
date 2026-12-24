@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = Path(os.environ.get("TRANSPORT_DOCKERFILE_UNDER_TEST", ROOT / "backend/Dockerfile"))
 # cache id에 대상 arch를 넣는다(common 권장안 §7.3). 하위 경로의 SOABI·glibc·GDAL 범위는 그대로 둔다.
-CACHE_MOUNT = "--mount=type=cache,id=transport-pip-py312-${TARGETARCH},target=/root/.cache/pip,sharing=locked"
+CACHE_MOUNT = "--mount=type=cache,id=transport-pip-py314-${TARGETARCH},target=/root/.cache/pip,sharing=locked"
 # builder는 libgdal-dev의 gdal-config로, runtime은 libgdal36 위의 osgeo 바인딩으로 같은 GDAL 판을 읽는다.
 BUILDER_GDAL = 'GDAL_VERSION="$(gdal-config --version)"'
 RUNTIME_GDAL = 'GDAL_VERSION="$(python -I -c \'from osgeo import gdal; print(gdal.__version__)\')"'
@@ -125,7 +125,7 @@ class AppPipCacheContract(unittest.TestCase):
             ('os.confstr("CS_GNU_LIBC_VERSION")', '"fixed-libc"'),
             ('GDAL_VERSION="$(gdal-config --version)"', 'GDAL_VERSION="3.13.3"'),
             ("from osgeo import gdal; print(gdal.__version__)", "print(1)"),
-            ("id=transport-pip-py312-${TARGETARCH}", "id=transport-pip-py312"),
+            ("id=transport-pip-py314-${TARGETARCH}", "id=transport-pip-py314"),
             ("env -u PIP_NO_CACHE_DIR", "env"),
             ("--locked --extra dev", "--extra dev"),
             ("--no-deps -r", "-r"),
@@ -142,7 +142,7 @@ class AppPipCacheContract(unittest.TestCase):
         # 앞의 무비밀 UI 빌더는 별개 stage다. Python builder·runtime RUN의 지문을 고정한다(T-510에서 다단계로 다시 잡았다).
         runtime = DOCKERFILE.read_text().split("FROM ghcr.io/astral-sh/uv:", 1)[1]
         others = [block for block in runs(runtime) if block not in app_runs(runtime)]
-        self.assertEqual(hashlib.sha256("\n---\n".join(others).encode()).hexdigest(), "cb8c9a0026fbacae65ec51da53e0ee8270d605cc4be39863a039b144ccb7f3f5")
+        self.assertEqual(hashlib.sha256("\n---\n".join(others).encode()).hexdigest(), "a10201a180ff746404672f56b3b6df57fbf5387769790b4f23ec2145e60109e5")
 
     def test_existing_final_interpreter_order_contract(self):
         filename = ROOT / "backend/tests/test_health_cpu_contract.py"

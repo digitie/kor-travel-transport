@@ -32,12 +32,12 @@ export OPS_BRIDGE_ENABLED=false OPS_DAGSTER_GRAPHQL_URL=http://127.0.0.1:12554/g
 export E2E_BASE_URL=http://127.0.0.1:12551 TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12551
 export TRANSPORT_UI_PUBLIC_ORIGINS="$TRANSPORT_UI_PUBLIC_ORIGIN" TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:12552
 export TRANSPORT_ADMIN_WRITE_TOKEN="$(openssl rand -hex 32)"
-export TRANSPORT_UI_USER=admin TRANSPORT_UI_PASSWORD="$(openssl rand -hex 24)"
-export E2E_TRANSPORT_UI_PASSWORD="$TRANSPORT_UI_PASSWORD" TRANSPORT_UI_SESSION_SECRET="$(openssl rand -hex 32)"
+login="$(node "$admin_root/scripts/e2e-login-env.mjs" "$(mktemp -d)/auth")"
+while IFS='=' read -r name value; do export "$name=$value"; done <<< "$login"
 unset TRANSPORT_UI_MODE
 
 cd "$backend_root"
-uv sync --python 3.12 --locked --extra dev >"$test_dir/setup.log" 2>&1
+uv sync --python 3.14 --locked --extra dev >"$test_dir/setup.log" 2>&1
 uv run --no-sync alembic upgrade head >>"$test_dir/setup.log" 2>&1
 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 12552 >"$test_dir/backend.log" 2>&1 &
 backend_pid=$!

@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
 from app.core import admin_roles, ops_live
@@ -43,7 +45,7 @@ def _headers(roles: str | None) -> dict[str, str]:
 
 @pytest.mark.parametrize("method, path, expected", [
     ("GET", "/v1/admin/settings", "viewer"),
-    ("GET", "/v1/admin/auth-events", "viewer"),
+    ("GET", "/v1/admin/auth-events", "admin"),
     ("GET", "/v1/admin/backups", "viewer"),
     ("GET", "/v1/admin/backups/", "viewer"),
     ("GET", "/v1/admin/backups/kor-travel-transport-20261217T000000Z.dump", "admin"),
@@ -66,16 +68,66 @@ def test_required_role_table(method: str, path: str, expected: str | None) -> No
     assert admin_roles.required_role(method, path) == expected
 
 
+#: 운영자(operator)도 하는 쓰기 — 수집·실행과 좌표·매핑 보정, 백업 만들기.
+OPERATOR_WRITES = {
+    ("POST", "/v1/admin/backups"),
+    ("POST", "/v1/admin/collect"),
+    ("POST", "/v1/ops/actions"),
+    ("POST", "/v1/ops/actions/{action_id}/recover"),
+    ("POST", "/v1/transport/admin/place-locations"),
+    ("POST", "/v1/transport/admin/rail-station-mappings"),
+    ("POST", "/v1/transport/admin/rail-station-mappings/automatic"),
+}
+#: 관리자(admin)만 하는 쓰기 — 키, 복원, DB 점검.
+ADMIN_WRITES = {
+    ("PATCH", "/v1/admin/settings"),
+    ("POST", "/v1/admin/api-checks/{check_id}"),
+    ("POST", "/v1/admin/backups/restore"),
+}
+
+
+def test_every_admin_write_has_a_known_role(tmp_path: Path) -> None:
+    """쓰기 API가 늘면 여기서 운영자에게 열지 관리자만 둘지 정한다."""
+    app = _client(tmp_path, required=True).app
+    writes = {
+        (method, route.path): admin_roles.required_role(method, route.path)
+        for route in iter_route_contexts(app.routes)
+        for method in sorted((getattr(route, "methods", None) or set()) - {"GET", "HEAD", "OPTIONS"})
+        if route.path.startswith(("/v1/admin", "/v1/transport/admin", "/v1/ops"))
+    }
+    by_role = {role: {key for key, value in writes.items() if value == role} for role in (None, "operator", "admin")}
+    assert by_role[None] == {("POST", "/v1/admin/auth-events")}
+    assert by_role["operator"] == OPERATOR_WRITES
+    assert by_role["admin"] == ADMIN_WRITES
+
+
+@pytest.mark.parametrize("account, role, status", [("first-admin", "admin", 422), ("%EB%91%98%EC%A7%B8", "operator", 422),
+                                                   ("viewer-only", "viewer", 403)])
+def test_request_log_names_the_account(tmp_path: Path, account: str, role: str, status: int) -> None:
+    client = _client(tmp_path, required=True)
+    seen: list[str | None] = []
+
+    @client.app.middleware("http")
+    async def observe(request, call_next):
+        response = await call_next(request)
+        seen.append(getattr(request.state, "actor", None))
+        return response
+
+    headers = {**_headers(role), "x-transport-admin-actor": account}
+    with client:
+        response = client.post("/v1/transport/admin/place-locations", headers=headers, json={})
+        assert response.status_code == status
+        # 토큰이 틀린 요청의 이름은 믿지 않는다.
+        client.post("/v1/transport/admin/place-locations", headers={**headers, "x-transport-admin-token": "z" * 40}, json={})
+    assert seen == [None if status == 403 else unquote(account), None]
+
+
 def test_parse_roles_and_hierarchy() -> None:
     assert admin_roles.request_roles(None, required=True) is None
     assert admin_roles.request_roles(None, required=False) == frozenset({"admin"})
     for invalid in ("", " , ", "root", "viewer,root", "x" * 300):
         assert admin_roles.request_roles(invalid, required=False) is None, invalid
     assert admin_roles.request_roles(" Viewer , operator ", required=True) == frozenset({"viewer", "operator"})
-    # common 1.7.0 이름·동작: 세션 env는 없으면 admin, 헤더는 없으면 빈 집합, 빈 값은 역할 없음.
-    assert admin_roles.roles_env_name("TRANSPORT_") == "TRANSPORT_ADMIN_SESSION_ROLES"
-    assert admin_roles.parse_session_roles(None) == frozenset({"admin"})
-    assert admin_roles.parse_session_roles("") == frozenset()
     assert admin_roles.parse_roles_header(None) == frozenset()
     with pytest.raises(ValueError):
         admin_roles.parse_roles_header("viewer,root", allowed=admin_roles.BASELINE_ROLES)
@@ -125,7 +177,7 @@ MATRIX = [
     # (method, path, 허용되는 최소 역할)
     ("GET", "/v1/admin/me", "viewer"),
     ("GET", "/v1/admin/settings", "viewer"),
-    ("GET", "/v1/admin/auth-events", "viewer"),
+    ("GET", "/v1/admin/auth-events", "admin"),
     ("GET", "/v1/admin/backups", "viewer"),
     ("GET", f"/v1/admin/backups/{BACKUP_FILE}", "admin"),
     ("GET", "/v1/transport/admin/address-refresh", "viewer"),

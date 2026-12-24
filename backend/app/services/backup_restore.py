@@ -11,6 +11,7 @@ from uuid import uuid4
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from stat import S_ISREG
 
 from sqlalchemy.engine import make_url
 
@@ -85,9 +86,15 @@ def _list_backups_sync(backup_dir: str) -> list[BackupFileInfo]:
     _cleanup_staging_backups_sync(backup_dir)
     items: list[BackupFileInfo] = []
     for path in directory.iterdir():
-        if path.is_symlink() or not path.is_file() or not BACKUP_NAME_PATTERN.fullmatch(path.name):
+        if not BACKUP_NAME_PATTERN.fullmatch(path.name):
             continue
-        stat = path.stat()
+        try:
+            # `is_file()`은 읽을 권한이 없어도 거짓이라 빈 목록이 된다. 그때는 오류로 알린다.
+            stat = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not S_ISREG(stat.st_mode):
+            continue
         items.append(
             BackupFileInfo(
                 filename=path.name,

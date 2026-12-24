@@ -156,12 +156,10 @@ backend 직접(12302) 상한은 5000 그대로라 관리 UI의 목록 검색(500
 ## 인증과 CSRF
 
 - `TRANSPORT_UI_PASSWORD`와 32자 이상 `TRANSPORT_UI_SESSION_SECRET`이 없으면
-  production 로그인은 fail-closed 한다. 기존 암호 설정에서 `pbkdf2_sha256$` 접두사는
-  공용 검증기가 읽는 해시 전용이다. 해당 접두사 뒤에는 반복 횟수(10만~200만), 소금값,
-  32바이트 검증값을 달러 기호로 구분한다. 두 이진 값은 패딩 없는 Base64URL 형식이다.
-  달러 기호가 환경변수로 치환되지 않도록 설정값을 보존해야 한다. 올바르지 않은 해시나
-  해시 문자열 자체로는 로그인할 수 없다. 이 접두사가 없는 기존 설정은 그대로 대조한다.
-  관리자 이름·시도 제한·세션 검증과 쿠키 정책은 동일하다.
+  production 로그인은 fail-closed 한다. `TRANSPORT_UI_PASSWORD`는 첫 계정의 처음 비밀번호의 해시
+  `pbkdf2_sha256$반복수$salt$hash`다. 달러 기호가 환경변수로 치환되지 않게 넣는다. 원문이거나 올바르지 않은 해시면
+  로그인은 503이고, 해시 문자열 자체로는 로그인할 수 없다.
+- 계정과 권한은 비밀번호 저장소에 있고 `설정 > 비밀번호·키`에서 관리한다([admin-password-rotation.md](../admin-password-rotation.md)).
 - Next.js transport proxy는 upstream `Retry-After`를 그대로 전달한다. 항구 시간표 cache
   miss는 provider 전체에서 기본 30초의 보호 간격을 적용하며, 기간 중에는 `429`과 재시도
   초를 반환한다. 따라서 항구 목록을 순회하는 호출도 provider quota를 소진하지 않는다.

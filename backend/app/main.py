@@ -773,7 +773,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # FastAPI raises RequestValidationError separately from HTTPException
         # for bad query/body params, so it needs its own RFC 7807 handler
         # to keep the "every error response uses the same shape" contract.
-        status_code = HTTPStatus.UNPROCESSABLE_ENTITY
+        status_code = HTTPStatus.UNPROCESSABLE_CONTENT
         return JSONResponse(
             status_code=status_code,
             content={
@@ -873,6 +873,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                     media_type="application/problem+json",
                 )
+            if not path.lower().startswith(ops_live.OPS_PREFIX):
+                # 요청 로그에 바꾼 계정을 남긴다. `/v1/ops`는 주체를 해시로 남기고 이름은 동작 원장에 둔다.
+                request.state.actor = unquote(ops_live.actor_from(request))
         return await call_next(request)
 
     @app.middleware("http")

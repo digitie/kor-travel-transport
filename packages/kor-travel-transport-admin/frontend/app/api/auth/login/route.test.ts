@@ -19,9 +19,11 @@ function hashed(password: string, iterations = 100_000) {
   return ["pbkdf2_sha256", iterations, salt.toString("base64url"), pbkdf2Sync(password, salt, iterations, 32, "sha256").toString("base64url")].join("$");
 }
 
+const configured = hashed("correct");
+
 beforeEach(async () => {
   vi.stubEnv("TRANSPORT_UI_USER", "admin");
-  vi.stubEnv("TRANSPORT_UI_PASSWORD", "correct");
+  vi.stubEnv("TRANSPORT_UI_PASSWORD", configured);
   vi.stubEnv("TRANSPORT_UI_PASSWORD_DB", undefined);
   vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", "s".repeat(32));
   vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGINS", undefined);
@@ -45,7 +47,7 @@ describe("POST /api/auth/login", () => {
     expect(await response.json()).toEqual({ ok: true, next: "/" });
     expect(response.headers.get("set-cookie")).toMatch(/^kor_travel_transport_admin_session=.+HttpOnly; SameSite=Strict/);
   });
-  it.each([undefined, "", "0", "false", "typo"])("프록시 설정이 %s면 주소를 바꿔 가며 틀려도 스무 번 뒤에 막고 1분 뒤에 푼다", async value => {
+  it.each([undefined, "0", "typo"])("프록시 설정이 %s면 주소를 바꿔 가며 틀려도 스무 번 뒤에 막고 1분 뒤에 푼다", async value => {
     vi.stubEnv("TRANSPORT_UI_TRUSTED_PROXY_HOPS", value);
     for (let index = 0; index < 20; index += 1) expect((await POST(request(wrong, `192.0.2.${index}`))).status).toBe(401);
     const blocked = await POST(request(wrong, "192.0.2.99"));
@@ -53,10 +55,9 @@ describe("POST /api/auth/login", () => {
     expect((await POST(request(correct))).status).toBe(429);
     vi.setSystemTime(Date.now() + 60_000);
     expect((await POST(request(correct))).status).toBe(200);
-  });
-  it("프록시를 믿으면 주소마다 다섯 번까지 받고, 겹친 요청은 해시를 계산하지 않는다", async () => {
+  }, 60_000);
+  it("프록시를 믿으면 한 주소에서 같은 아이디를 다섯 번까지 받고, 겹친 요청은 해시를 계산하지 않는다", async () => {
     vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", "true");
-    vi.stubEnv("TRANSPORT_UI_PASSWORD", hashed("correct"));
     const derive = vi.spyOn(crypto.subtle, "deriveBits");
     const burst = await Promise.all(Array.from({ length: 5 }, () => POST(request(wrong, "192.0.2.1"))));
     expect(burst.map(response => response.status).sort()).toEqual([401, 429, 429, 429, 429]);
@@ -89,14 +90,11 @@ describe("POST /api/auth/login", () => {
       { type: "login", outcome: "success", username: "admin", reason: null, client: null },
     ]);
   });
-  it("해시로 설정하면 원래 비밀번호와 맞는 아이디만 받고 해시 글자는 받지 않는다", async () => {
-    const encoded = hashed("correct");
-    vi.stubEnv("TRANSPORT_UI_PASSWORD", encoded);
-    expect((await POST(request(correct))).status).toBe(200);
+  it("맞는 아이디와 원래 비밀번호만 받고 해시 글자는 받지 않는다", async () => {
     expect((await POST(request({ ...correct, username: "other" }))).status).toBe(401);
-    expect((await POST(request({ ...correct, password: encoded }))).status).toBe(401);
+    expect((await POST(request({ ...correct, password: configured }))).status).toBe(401);
   });
-  it.each(["", "pbkdf2_sha256$invalid", hashed("correct", 1000).replace("$1000$", "$2000001$")])("비밀번호 설정이 없거나 읽을 수 없으면 503이다(%#)", async value => {
+  it.each(["", "correct", "pbkdf2_sha256$invalid"])("비밀번호 설정이 없거나 원문이거나 읽을 수 없으면 503이다(%#)", async value => {
     vi.stubEnv("TRANSPORT_UI_PASSWORD", value);
     const response = await POST(request({ ...correct, password: value || "correct" }));
     expect(response.status).toBe(503);

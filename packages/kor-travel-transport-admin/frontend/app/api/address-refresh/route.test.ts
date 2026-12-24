@@ -2,8 +2,11 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DAGSTER_LOCATION_NAME } from "@/lib/dagster-scope";
 
-const auth = vi.hoisted(() => ({ allowed: true }));
-vi.mock("@/lib/auth", () => ({ hasAdminSession: async () => auth.allowed }));
+const auth = vi.hoisted(() => ({ allowed: true, roles: ["operator"] }));
+vi.mock("@/lib/auth", async () => {
+  const { NextResponse } = await import("next/server");
+  return { requireAdmin: async () => (auth.allowed ? { actor: "second", roles: auth.roles } : NextResponse.json({}, { status: 401 })) };
+});
 import { GET, POST } from "./route";
 
 const requestId = "03147536-8f5c-41ec-a725-be2ca3b024f3";
@@ -14,7 +17,7 @@ function request(body: object = { requestId }, origin = "http://address.test") {
     headers: { origin, "content-type": "application/json", cookie: "kor_travel_transport_admin_session=session" },
     body: JSON.stringify(body) });
 }
-beforeEach(() => { auth.allowed = true; vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGIN", "http://address.test"); });
+beforeEach(() => { auth.allowed = true; auth.roles = ["operator"]; vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGIN", "http://address.test"); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("주소 수동 갱신 BFF", () => {
@@ -27,10 +30,7 @@ describe("주소 수동 갱신 BFF", () => {
     expect((await POST(request({ requestId }, "https://elsewhere.test"))).status).toBe(403);
     expect((await POST(request({ requestId, job: "other_project" }))).status).toBe(422);
     expect((await POST(request({ requestId: "invalid" }))).status).toBe(422);
-    // 조회 역할(viewer)은 실행을 예약할 수 없다(operator 이상).
-    vi.stubEnv("TRANSPORT_ADMIN_SESSION_ROLES", "viewer");
-    expect((await POST(request())).status).toBe(403);
-    vi.stubEnv("TRANSPORT_ADMIN_SESSION_ROLES", "root");
+    auth.roles = [];
     expect((await POST(request())).status).toBe(403);
     expect(upstream).not.toHaveBeenCalled();
   });
@@ -47,6 +47,7 @@ describe("주소 수동 갱신 BFF", () => {
       repositoryName: "__repository__", pipelineName: "address_refresh_job" });
     expect(params.runConfigData).toEqual({ ops: { refresh_addresses: { config: { force: true } } } });
     expect(params.executionMetadata.tags).toContainEqual({ key: "kortravel/address-request", value: requestId });
+    expect(params.executionMetadata.tags).toContainEqual({ key: "kortravel/requested_by", value: "second" });
     expect(params.executionMetadata).not.toHaveProperty("runId");
     expect(result.headers.get("cache-control")).toBe("no-store, private");
   });

@@ -162,14 +162,16 @@ docker compose run --rm --no-deps frontend npm run test -- --run
 | `npm run test:e2e` | `playwright.config.ts` | 나머지 전부 — `page.route`로 응답을 모의하는 격리 회귀 | loopback만(아니면 설정이 즉시 오류) |
 
 격리 회귀는 backend 없이 로컬 서버를 띄워 돈다(서버 쪽 조회는 실패하고 브라우저 요청만 모의한다).
+로그인은 운영과 같은 방식이다. `scripts/e2e-login-env.mjs`가 시험용 비밀번호와 해시, 계정 저장소, 세션 비밀을 만든다.
 
 ```bash
 cd packages/kor-travel-transport-admin/frontend
 NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
-TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
+set -a; . <(node scripts/e2e-login-env.mjs "$(mktemp -d)/auth" | sed "s/=\(.*\)/='\1'/"); set +a
+TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
   TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:9 BACKEND_INTERNAL_URL=http://127.0.0.1:9 TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:9 \
   npm run start &
-E2E_TRANSPORT_UI_PASSWORD=e2e-pass npm run test:e2e -- --project=chromium
+npm run test:e2e -- --project=chromium
 ```
 
 - 이 격리 회귀는 CI job이 없다. 2026-12-03 위 방식으로 돌린 결과 loopback에서도 13개 파일 약 135건이 실패한다(운영과 같은 줄) —
@@ -217,14 +219,15 @@ CI는 `transport-admin-isolated-e2e.yml` shard 1이 같은 빌드를 `127.0.0.1:
 ```bash
 cd packages/kor-travel-transport-admin/frontend
 NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
+set -a; . <(node scripts/e2e-login-env.mjs "$(mktemp -d)/auth" | sed "s/=\(.*\)/='\1'/"); set +a
 TOKEN=$(openssl rand -hex 24)
 FIXTURE_ADMIN_TOKEN=$TOKEN node e2e/fixtures/address-refresh-fixtures.mjs &
 node e2e/fixtures/native-delay-proxy.mjs &
-TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_ADMIN_WRITE_TOKEN=$TOKEN \
+TRANSPORT_ADMIN_WRITE_TOKEN=$TOKEN \
   TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:24305 TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:24302 \
   TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:24602 BACKEND_INTERNAL_URL=http://127.0.0.1:9 \
   npm run start -- --hostname 127.0.0.1 --port 24305 &
-ADDRESS_REFRESH_UI_E2E=1 ADDRESS_REFRESH_NATIVE_DELAY_E2E=1 E2E_BASE_URL=http://127.0.0.1:24305 E2E_TRANSPORT_UI_PASSWORD=e2e-pass \
+ADDRESS_REFRESH_UI_E2E=1 ADDRESS_REFRESH_NATIVE_DELAY_E2E=1 E2E_BASE_URL=http://127.0.0.1:24305 \
   npx playwright test e2e/address-refresh --project=chromium --workers 1
 ```
 
@@ -242,8 +245,9 @@ CI는 `transport-admin-isolated-e2e.yml`의 `parking-admin` job이 두 앱을 �
 ```bash
 cd packages/kor-travel-transport-admin/frontend
 NEXT_PUBLIC_VWORLD_API_KEY=e2e-dummy-key npm run build
+set -a; . <(node scripts/e2e-login-env.mjs "$(mktemp -d)/auth" | sed "s/=\(.*\)/='\1'/"); set +a
 (cd ../../../frontend && npm ci --engine-strict && npm run build && BACKEND_INTERNAL_URL=http://127.0.0.1:9 npm run start -- --hostname 127.0.0.1 --port 12356 &)
-TRANSPORT_UI_PASSWORD=e2e-pass TRANSPORT_UI_SESSION_SECRET=<32자 이상 임의값> TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
+TRANSPORT_UI_PUBLIC_ORIGIN=http://127.0.0.1:12305 \
   TRANSPORT_API_INTERNAL_URL=http://127.0.0.1:9 BACKEND_INTERNAL_URL=http://127.0.0.1:9 TRANSPORT_DAGSTER_INTERNAL_URL=http://127.0.0.1:9 \
   npm run start &
 npx playwright install chromium firefox

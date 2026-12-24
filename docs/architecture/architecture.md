@@ -376,15 +376,15 @@ legacy 병렬 요청 경로:
   `app/admin-polish.css`의 rail 열 연장 배경도 같은 식을 쓴다. 하단은 `AdminIdentity`(`/api/admin/me` → `/v1/admin/me`)와 로그아웃이다.
 - 설정 화면 `/settings`(`app/settings/`): 로그인 기록 `AuthEventTable`(최신순, 더 보기), 제공기관 키 상태(읽기 전용
   `SecretSettingsForm`), 제공기관 키 변경(`SecretSettingsForm`, `admin`만 편집 — API도 admin을 요구한다).
-  BFF `/api/admin/{settings,auth-events,me}`는 `lib/admin-api.ts`가 세션 사용자·세션 역할·관리자 토큰을 직접 싣는다.
+  BFF `/api/admin/{settings,auth-events,me}`는 `lib/admin-api.ts`가 로그인한 계정의 이름·권한과 관리자 토큰을 직접 싣는다.
 
 ## 관리 역할(viewer·operator·admin)
 
-소유자 결정(2026-12-17). 공용 모델은 kor-travel-common에서 정의 중이다(미배포 — 같은 모양을 `backend/app/core/admin_roles.py`와
-관리 BFF `lib/admin-roles.ts`에 두고 배포 뒤 import만 바꾼다). 위계는 `admin ⊇ operator ⊇ viewer`다.
+역할의 뜻과 헤더 해석은 공용 `kortravelcommon.admin_roles`를 쓴다. 위계는 `admin ⊇ operator ⊇ viewer`다.
 
-- 세션 역할: 관리 BFF env `TRANSPORT_ADMIN_SESSION_ROLES`(쉼표 구분, 기본 `admin` — 예전 단일 관리자). 모르는 값이 섞이거나 비면
-  빈 헤더를 실어 API가 403으로 닫는다.
+- 계정: 관리 화면의 계정마다 권한(`admin`, `operator`)이 있다. 저장소는 `lib/session.ts`의 `adminAccounts()`이고, BFF의 `lib/auth.ts`가
+  요청마다 계정의 이름과 권한을 읽는다. 읽지 못하면 503, 없거나 멈춘 계정은 401, 임시 비밀번호는 403이다. 계정 관리는
+  [admin-password-rotation.md](../admin-password-rotation.md)에 있다.
 - 전달: 관리 API 호출마다 `x-transport-admin-roles`(관리자 토큰 `x-transport-admin-token`·행위자 `x-transport-admin-actor`와
   같은 신뢰 경로). API는 토큰이 맞은 요청에서만 이 헤더를 본다(토큰이 틀리면 지금처럼 404).
 - 강제: API env `TRANSPORT_ADMIN_ROLES_REQUIRED`(운영 overlay `docker-compose.shared.yml`이 `true`). true면 헤더 누락도 403,
@@ -394,9 +394,9 @@ legacy 병렬 요청 경로:
   | 요청 | 최소 역할 |
   | --- | --- |
   | 관리 GET 전체(`/v1/admin/*`, `/v1/transport/admin/*`, `/v1/ops/*`, `/v1/admin/me`) | viewer |
-  | `GET /v1/admin/backups/{filename}`(DB 덤프 — provider 키 포함) | admin |
+  | `GET /v1/admin/backups/{filename}`(DB 덤프 — provider 키 포함), `GET /v1/admin/auth-events` | admin |
   | `POST /v1/admin/collect`, `POST /v1/admin/backups`, `POST /v1/transport/admin/*`(좌표 보정·역 매핑) | operator |
-  | `POST /v1/ops/actions`, `.../recover` | operator(동작별: `run.force_terminate`만 admin) |
+  | `POST /v1/ops/actions`, `.../recover` | operator(강제 종료와 수집 시각 변경은 admin) |
   | `PATCH /v1/admin/settings`, `POST /v1/admin/backups/restore`, 그 밖의 쓰기 | admin |
   | `POST /v1/admin/auth-events`(로그인 전 BFF 시스템 기록) | 토큰만 |
 

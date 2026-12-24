@@ -1,8 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { ADMIN_ROLES_HEADER, adminRolesHeaderValue } from "./admin-roles";
+import type { Admin } from "./auth";
 
-export function opsAdminHeaders(actor: string, token: string, requestId = randomUUID()) {
+/** 계정의 권한. 판정은 API(`backend/app/core/admin_roles.py`)가 한다. */
+const ADMIN_ROLES_HEADER = "x-transport-admin-roles";
+
+/** 관리 API(`/v1/admin/*`, `/v1/transport/admin/*`)에 싣는 토큰, 계정 이름, 권한. */
+export function adminHeaders({ actor, roles }: Admin, token: string) {
+  return {
+    "x-transport-admin-token": token,
+    // 한글 등 Latin-1 밖 이름도 HTTP 헤더에 실을 수 있게 퍼센트 인코딩한다(API가 표시용으로 되돌린다).
+    "x-transport-admin-actor": encodeURIComponent(actor),
+    [ADMIN_ROLES_HEADER]: roles.join(","),
+  };
+}
+
+export function opsAdminHeaders({ actor, roles }: Admin, token: string, requestId = randomUUID()) {
   return new Headers({
     accept: "application/json, application/problem+json",
     "x-request-id": requestId,
@@ -10,7 +23,7 @@ export function opsAdminHeaders(actor: string, token: string, requestId = random
     "x-transport-admin-actor": createHash("sha256").update("transport/ops/admin\0").update(actor).digest("hex"),
     // 바꾼 기록에 보일 이름. 권한과 소유 확인은 위의 해시로만 한다.
     "x-transport-admin-actor-name": encodeURIComponent(actor),
-    [ADMIN_ROLES_HEADER]: adminRolesHeaderValue(),
+    [ADMIN_ROLES_HEADER]: roles.join(","),
   });
 }
 

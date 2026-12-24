@@ -64,20 +64,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # 로그인 암호·세션 비밀은 실행마다 무작위로 만든다(운영값과 무관, 이 runner의 next start에만 쓴다).
-      # 관리자 자격증명 키를 workflow에 평문으로 두지 않는다(backend/tests/test_no_plaintext_admin_credentials.py).
-      - name: Generate per-run dummy login
-        working-directory: .
-        run: |
-          password="$(openssl rand -hex 16)"
-          secret="$(openssl rand -hex 32)"
-          echo "::add-mask::${password}"
-          echo "::add-mask::${secret}"
-          {
-            echo "TRANSPORT_UI_PASSWORD=${password}"
-            echo "E2E_TRANSPORT_UI_PASSWORD=${password}"
-            echo "TRANSPORT_UI_SESSION_SECRET=${secret}"
-          } >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: "26.15.1"
@@ -86,6 +72,15 @@ jobs:
       - run: |
           npm install --global npm@12.2.3
           npm ci --engine-strict
+      # 로그인 비밀번호, 해시, 계정 저장소, 세션 비밀은 실행마다 새로 만든다(운영값과 무관).
+      # 관리자 자격증명 키를 workflow에 평문으로 두지 않는다(backend/tests/test_no_plaintext_admin_credentials.py).
+      - name: Generate per-run dummy login
+        run: |
+          login="$(node scripts/e2e-login-env.mjs "$RUNNER_TEMP/transport-admin-auth")"
+          while IFS='=' read -r name value; do
+            case "$name" in *PASSWORD|*SECRET) echo "::add-mask::${value}" ;; esac
+          done <<< "$login"
+          echo "$login" >> "$GITHUB_ENV"
       - name: Resolve Playwright version
         id: playwright
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
@@ -180,7 +175,7 @@ jobs:
       - uses: actions/setup-python@v5
         if: ${{ matrix.shard == 1 && !cancelled() }}
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
         if: ${{ matrix.shard == 1 && !cancelled() }}
         with:
@@ -224,18 +219,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # 관리 서버 기동에 필요한 로그인 암호·세션 비밀(실행마다 무작위). spec은 로그인하지 않고 이 비밀로 서명한 세션 쿠키를 쓴다.
-      - name: Generate per-run dummy login
-        working-directory: .
-        run: |
-          password="$(openssl rand -hex 16)"
-          secret="$(openssl rand -hex 32)"
-          echo "::add-mask::${password}"
-          echo "::add-mask::${secret}"
-          {
-            echo "TRANSPORT_UI_PASSWORD=${password}"
-            echo "TRANSPORT_UI_SESSION_SECRET=${secret}"
-          } >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: "26.15.1"
@@ -246,6 +229,15 @@ jobs:
       - run: |
           npm install --global npm@12.2.3
           npm ci --engine-strict
+      # 로그인 비밀번호, 해시, 계정 저장소, 세션 비밀은 실행마다 새로 만든다(운영값과 무관).
+      # 관리자 자격증명 키를 workflow에 평문으로 두지 않는다(backend/tests/test_no_plaintext_admin_credentials.py).
+      - name: Generate per-run dummy login
+        run: |
+          login="$(node scripts/e2e-login-env.mjs "$RUNNER_TEMP/transport-admin-auth")"
+          while IFS='=' read -r name value; do
+            case "$name" in *PASSWORD|*SECRET) echo "::add-mask::${value}" ;; esac
+          done <<< "$login"
+          echo "$login" >> "$GITHUB_ENV"
       - name: Install public parking app dependencies
         working-directory: frontend
         run: npm ci --engine-strict
