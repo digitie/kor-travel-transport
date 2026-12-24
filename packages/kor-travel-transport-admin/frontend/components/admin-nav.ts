@@ -17,8 +17,8 @@ import {
 
 /** 메뉴, 로그인, 첫 비밀번호 화면이 함께 쓰는 공용 색. */
 export const RAIL_SERVICE = "transport";
-/** 로그인과 첫 비밀번호 화면의 앱 이름. */
-export const LOGIN_BRAND = "kor-travel-transport admin";
+/** 메뉴, 로그인, 첫 비밀번호 화면이 함께 쓰는 앱 이름. 로그인하면 같은 자리에 이어진다. */
+export const BRAND = "교통";
 
 /** 첫 메뉴. 이름과 아이콘은 공용 `adminHomeItem()`이 정한다. */
 export const HOME_NAV = { href: "/", label: ADMIN_HOME_MENU_LABEL } as const;

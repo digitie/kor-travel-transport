@@ -72,3 +72,13 @@ test("홈은 실행 중과 대기열을 분리하고 시작·취소 중인 실�
   expect(metric).toContain("1건");
   expect(metric).toContain("대기열 2건");
 });
+
+test("홈의 오류 안내는 오류 코드 없이 설명과 요청 번호를 보인다", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { capabilities: ["dagster"] } })));
+  vi.mocked(transportGet).mockResolvedValue(providers);
+  vi.mocked(getDagsterOverview).mockRejectedValue(Object.assign(new Error("조회 실패 (DAGSTER_UNAVAILABLE)"), { status: 503, requestId: "req-1" }));
+  await act(async () => root.render(<OpsMenuProvider scope="/"><OperationsHome /></OpsMenuProvider>));
+  const alert = host.querySelector('[data-slot="alert"]')?.textContent;
+  expect(alert).toContain("Dagster에서 실행 상태를 가져오지 못했습니다. 요청 ID req-1");
+  expect(alert).not.toContain("DAGSTER_UNAVAILABLE");
+});

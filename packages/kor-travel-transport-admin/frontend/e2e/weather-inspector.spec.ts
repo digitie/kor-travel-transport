@@ -145,7 +145,7 @@ for (const width of [320, 375, 414, 768, 1440]) test(`수집 실행과 스케줄
   await expect(page.getByText("4시간마다 45분 · 한국 시각")).toBeVisible();
   failRefresh = true;
   await page.getByRole("button", { name: "새로고침", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "DAGSTER_UNAVAILABLE" })).toContainText("마지막 성공 조회");
+  await expect(page.getByRole("alert").filter({ hasText: "Dagster에서 실행 상태를 가져오지 못했습니다." })).toContainText("마지막 성공 조회");
   await expect(recent).toContainText("성공");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -154,7 +154,7 @@ test("수집 최초 실패를 빈 실행 목록으로 표시하지 않는다", a
   await page.route("**/api/ops/capabilities", route => route.fulfill({ json: { data: { capabilities: ["dagster"] } } }));
   await page.route("**/api/ops/dagster/diagnostics", route => route.fulfill({ status: 503, json: { code: "DAGSTER_UNAVAILABLE" } }));
   await page.goto("/collections");
-  await expect(page.getByRole("alert").filter({ hasText: "DAGSTER_UNAVAILABLE" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Dagster에서 실행 상태를 가져오지 못했습니다." })).toBeVisible();
   await expect(page.getByText("최근 실행 기록이 없습니다.")).toHaveCount(0);
 });
 
