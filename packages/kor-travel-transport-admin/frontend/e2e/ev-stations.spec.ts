@@ -88,6 +88,7 @@ for (const width of [320, 390, 1440]) {
     await box.fill("빈 검색");
     await box.press("Enter");
     await expect(main.getByText(/검색 결과가 없습니다/)).toBeVisible();
-    await expect(main.locator("time")).toHaveAttribute("datetime", "2026-11-19T01:00:00Z");
+    await expect(main.getByText(/^상태 수신/).locator("time")).toHaveCount(1);
+    await expect(main.getByText(/^충전소 수집/).locator("time")).toHaveAttribute("datetime", "2026-11-19T01:00:00Z");
   });
 }
