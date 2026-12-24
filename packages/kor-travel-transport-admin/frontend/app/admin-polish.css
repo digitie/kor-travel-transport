@@ -199,7 +199,7 @@
 
   /* 터치 44px: 아이콘 크기 버튼(칩 해제 등 size=icon*)과 링크 모양 버튼은 제외한다(정사각형·글줄이 늘어나지 않게). */
   @media (pointer: coarse) {
-    :is(.ktt-admin main, body:has(.ktt-admin) :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"])) :is([data-slot="button"]:not([data-size^="icon"], [data-variant="link"]), [data-slot="input"], [data-slot="native-select"], select, input:not([type="checkbox"], [type="radio"])):not(.parking-admin *) {
+    :is(.ktt-admin main, body:has(.ktt-admin) :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"])) :is([data-slot="button"]:not([data-size^="icon"], [data-variant="link"]), [data-slot="input"], [data-slot="native-select"], [data-slot="select-trigger"], select, input:not([type="checkbox"], [type="radio"])):not(.parking-admin *) {
       min-height: 2.75rem;
     }
   }

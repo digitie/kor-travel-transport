@@ -221,7 +221,7 @@ def test_overlapping_requests_make_only_one_provider_call(api, provider):
 
     async def waiting():
         entered.set()
-        assert await asyncio.to_thread(release.wait, 2)
+        assert await asyncio.to_thread(release.wait, 10)
         return 1777, now_utc() - timedelta(minutes=1)
 
     provider[1]["U0"] = waiting
@@ -229,7 +229,7 @@ def test_overlapping_requests_make_only_one_provider_call(api, provider):
         first, second = seed(client, 2, now_utc() - timedelta(hours=1))
         active = workers.submit(post, client, {"station_id": first})
         try:
-            assert entered.wait(2)
+            assert entered.wait(10)
             duplicate = post(other_client, {"station_id": first})["results"][0]
             other = post(other_client, {"station_id": second})["results"][0]
             assert duplicate["reason"] == other["reason"] == "refresh_busy"

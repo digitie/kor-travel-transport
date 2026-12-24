@@ -4,6 +4,8 @@ map $request_uri $ev_route {
     ~^/health$ health;
     ~^/v1/transport/ev/stations(?:[?]|$) list;
     "~^/v1/transport/ev/stations/[A-Za-z0-9_-]{1,64}(?:[?]|$)" detail;
+    ~^/v1/transport/ev/map(?:[?]|$) map;
+    ~^/v1/transport/ev/search(?:[?]|$) search;
 }
 # 원래 키 표기만 허용한다. Starlette가 중복 키의 마지막 값만 사용하는 우회를 막는다.
 map $args $ev_duplicate {
@@ -16,6 +18,8 @@ map "$ev_route:$args" $ev_query {
     ~^(health|list|detail):$ 1;
     "~^detail:generation=[0-9a-f]{64}$" 1;
     "~^list:(?:(?:q=(?:[A-Za-z0-9._~*+-]|%(?!00)[0-9a-fA-F]{2})*|limit=0*(?:[1-9][0-9]{0,2}|1000)|offset=0*(?:0|[1-9][0-9]{0,6}|10000000)|generation=[0-9a-f]{64}|(?:min|max)_(?:latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){1,8}$" 1;
+    "~^map:(?:(?:zoom=(?:[4-9]|1[0-9]|20)|speed=(?:slow|fast|rapid)(?:(?:,|%2[Cc])(?:slow|fast|rapid)){0,2}|(?:min|max|center)_(?:latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){5,8}$" 1;
+    "~^search:(?:(?:q=(?:[A-Za-z0-9._~*+-]|%(?!00)[0-9a-fA-F]{2})+|speed=(?:slow|fast|rapid)(?:(?:,|%2[Cc])(?:slow|fast|rapid)){0,2})(?:&(?=.)|$)){1,2}$" 1;
 }
 map "$arg_min_longitude:$arg_min_latitude:$arg_max_longitude:$arg_max_latitude" $ev_bounds {
     default 0;

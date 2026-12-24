@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { statusIsFresh } from "./ev-stations";
 
 /** 충전 속도. 서버가 최대 출력으로 정한다(40kW 미만, 40kW 이상 100kW 미만, 100kW 이상). 출력을 모르면 null이다. */
 const speed = z.enum(["slow", "fast", "rapid"]);
@@ -92,9 +93,8 @@ export const MIN_QUERY = 2;
 export const detailPath = (stationId: string) => "stations/" + encodeURIComponent(stationId);
 export const searchPath = (query: string) => [...query].length < MIN_QUERY ? null : "search?" + new URLSearchParams({ q: query });
 
-/** 대기 수를 보일 수 있는 시간. 이보다 오래 상태를 받지 못하면 전체 대수만 보인다. */
-const FRESH_MS = 30 * 60_000;
-export const isStale = (receivedAt: string | null | undefined, now: number) => !receivedAt || now - Date.parse(receivedAt) > FRESH_MS;
+/** 상태를 오래 받지 못하면 대기 수를 숨기고 전체 대수만 보인다. */
+export const isStale = (receivedAt: string | null | undefined, now: number) => !statusIsFresh(receivedAt, now);
 
 const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit", hour12: true });
 const day = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric" });

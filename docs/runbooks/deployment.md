@@ -2134,3 +2134,12 @@ curl -X POST http://localhost:8000/v1/admin/collect
 기존 기본 공개 origin을 사용한다. 내부 GraphQL 주소와 admin token은 이 공개 변수에 넣지 않는다.
 주소를 바꾸면 관리자 UI 이미지를 재빌드해야 하며 실행 중 컨테이너의 env만 바꿔서는 링크가 바뀌지 않는다.
 최소 배포 인수 뒤 실제 로그인·Dagster 화면에서 링크 목적지를 확인하고 live gate를 남긴다.
+
+## 전기차 충전기 상태 받기 배포(PR #480)
+
+- **DB:** `0077_ev_live_status`가 표 네 개를 더한다. 기존 표는 바꾸지 않는다.
+- **환경변수:** `EV_STATUS_POLL_ENABLED`(기본 false). 켜면 API가 하루 840회까지 상태를 부른다. 같은 키로 다른 곳에서 함께 켜지 않는다.
+- **순서:** migration, API와 코드 서버(상태 받기는 켠 채로), 전기차 충전소 전량 한 번, 공개 게이트웨이, 공개 화면이다. 전량은 7분쯤이고 유가 수집(00·08·16시와 그 뒤의 재시도)과 겹치지 않게 한다. 전량이 끝나기 전에는 상태를 부르지 않고 새 지도는 503 `EXPORT_NO_HISTORY`다.
+- **일정:** 새 일정은 없다. `mobility_ev_collection_job_schedule`이 매시 22분에 확인한다. 실제로 받는 때는 매월 8일 02:22와, 상태가 끊겼을 때 하루 한 번이다.
+- **확인:** 10분 뒤 `/v1/transport/ev/stations?limit=1`의 `status_received_at`이 앞으로 가는지, `ev_status_runs`의 마지막 회차가 `ok`인지 본다. API의 최고 메모리를 배포 전과 견준다. 20MB 넘게 늘었으면 끄고 별도 프로세스로 옮긴다.
+- **되돌리기:** 받기만 멈추려면 환경변수를 끄고 API를 다시 만든다. 이전 이미지로 가려면 새 migrate 이미지로 `alembic downgrade 0076_collection_schedules`를 먼저 실행한다.

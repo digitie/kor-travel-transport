@@ -51,8 +51,8 @@ from app.core.ops_bridge import FUEL_RETRY_TAG
 from app.core.time_utils import SEOUL_TZ, now_utc
 from app.db.session import create_engine_and_session_factory, create_sync_engine
 from app.models import TransportCollectionState, collection_loads, schedule_settings
-from app.services import mobility_collection, provider_keys
-from app.services.collection_catalog import CATALOG, DEFAULT_CRONS, MOBILITY_CRONS
+from app.services import ev_status, mobility_collection, provider_keys
+from app.services.collection_catalog import CATALOG, DEFAULT_CRONS, EV_REGULAR_CRON, MOBILITY_CRONS
 from app.services.mobility_progress import CollectionIncomplete, CollectionRestart
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
@@ -2357,7 +2357,33 @@ def _fuel_tick_tags(context) -> dict[str, str]:
     return {} if regular is None or regular == tick else {FUEL_RETRY_TAG: regular.isoformat()}
 
 
-# 원천별 한 작업만 등록한다. EV 증분·단일 선박 미리보기는 예약하지 않는다.
+async def _ev_recovery_due() -> bool:
+    engine, factory = create_engine_and_session_factory(
+        _base_settings().database_url, collector=True,
+        statement_timeout_seconds=recovery.RECOVERY_STATEMENT_TIMEOUT_SECONDS)
+    try:
+        async with asyncio.timeout(FUEL_RETRY_CHECK_TIMEOUT_SECONDS):
+            return await ev_status.claim_recovery(factory)
+    finally:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(engine.dispose(), timeout=5)
+
+
+def _ev_tick_should_run(context) -> bool:
+    """매월 8일의 정기 시각에는 늘 실행한다. 그 밖에는 충전기 상태가 끊겼을 때만 하루 한 번 실행한다."""
+    local = context.scheduled_execution_time.astimezone(KST)
+    minute, hour, day = map(int, EV_REGULAR_CRON.split()[:3])
+    if (local.minute, local.hour, local.day) == (minute, hour, day):
+        return True
+    if now_utc() - context.scheduled_execution_time > FUEL_RETRY_MAX_LATENESS:
+        return False
+    try:
+        return asyncio.run(_ev_recovery_due())
+    except Exception as exc:  # 접속 문자열이 tick 오류에 실리지 않게 종류만 남긴다.
+        raise RuntimeError(f"충전기 상태를 확인하지 못했습니다: {type(exc).__name__}") from None
+
+
+# 원천별 한 작업만 등록한다. 단일 선박 미리보기는 예약하지 않는다.
 
 
 @contextlib.contextmanager
@@ -2513,7 +2539,8 @@ definitions = Definitions(
     ],
     # 주기와 그 이유는 `collection_catalog`에 있다. 관리 화면에서 바꾼 주기가 있으면 그것을 쓴다.
     schedules=[
-        *(_collection_schedule(job, _added_schedule) for job in MOBILITY_JOBS.values()),
+        *(_collection_schedule(job, _added_schedule, also=_ev_tick_should_run if dataset == "ev" else None)
+          for dataset, job in MOBILITY_JOBS.items()),
         _collection_schedule(public_parking_reference_job),
         _collection_schedule(realtime_collection_job),
         _collection_schedule(fuel_collection_job, also=_fuel_tick_should_run, tags_fn=_fuel_tick_tags),

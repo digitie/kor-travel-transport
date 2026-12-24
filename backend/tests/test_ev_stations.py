@@ -49,12 +49,15 @@ def test_ev_read_only_contract(client, monkeypatch):
         station_id="A01", provider_id="A01", name="시청_A01", address="중앙로 100%", operator="공단",
         hours="24시간", latitude=37.5, longitude=127.1, total=2, max_kw=100, available=1,
         chargers=[
-            dict(id="01", kind="04", kw=100, status="2", updated="20261221160000"),
-            dict(id="02", kind=None, kw=None, status=None, updated=None),
+            dict(id="01", kind="04", kw=100, status="2", updated="20261221160000", speed="rapid",
+                 kind_name="DC콤보", status_name="충전 대기"),
+            dict(id="02", kind=None, kw=None, status=None, updated=None, speed=None, kind_name=None, status_name=None),
         ],
     )
+    assert page["status_received_at"] is None
     pin = {"generation": page["generation"]}
-    assert client.get(PUBLIC + "/A01", params=pin).json() == dict(item=item, collected_at=page["collected_at"], **pin)
+    assert client.get(PUBLIC + "/A01", params=pin).json() == dict(
+        item=item, collected_at=page["collected_at"], status_received_at=None, **pin)
     assert client.get(PUBLIC + "/unknown").status_code == 404
     second = client.get(PUBLIC, params=dict(pin, offset=1)).json()
     assert not second["has_more"] and second["items"][0]["latitude"] is None
@@ -97,6 +100,12 @@ EXPORT = "/v1/service/exports/ev-stations"
 HEADERS = {"X-Kor-Travel-Transport-Service-Token": "x4Pw" * 10}
 
 
+def exported(item, key):
+    """Map이 읽는 모양. 화면 조회에만 있는 이름과 속도는 싣지 않는다."""
+    keep = ("id", "kind", "kw", "status", "updated")
+    return dict(item, natural_key=key, source="keco_ev", chargers=[{k: c[k] for k in keep} for c in item["chargers"]])
+
+
 @pytest.fixture
 def map_client(test_settings):
     from fastapi.testclient import TestClient
@@ -125,11 +134,11 @@ def test_ev_map_pages(map_client):
     }
     public = client.get(PUBLIC).json()
     assert page["generation"] == public["generation"]
-    assert page["items"] == [dict(public["items"][0], natural_key="A01", source="keco_ev")]
+    assert page["items"] == [exported(public["items"][0], "A01")]
     cursor = {"cursor": page["next_cursor"]}
     second = client.get(EXPORT, params=cursor, headers=HEADERS).json()
     assert second["collection"] == page["collection"]
-    assert second["items"] == [dict(public["items"][1], natural_key="B", source="keco_ev")]
+    assert second["items"] == [exported(public["items"][1], "B")]
     assert second["has_more"] is False and second["next_cursor"] is None
     for bad in ("", "1", "bogus", page["generation"] + ".2147483648", page["generation"] + ".3"):
         assert client.get(EXPORT, params={"cursor": bad}, headers=HEADERS).status_code == 422
@@ -161,7 +170,7 @@ def test_ev_export_stale_and_gap(map_client):
 
 
 @pytest.mark.parametrize("total", [2, 3])
-def test_ev_refuses_incomplete_generation(client, monkeypatch, total):
+def test_ev_refuses_incomplete_generation(client, monkeypatch, no_status_tail, total):
     from app.services.mobility_collection import collect
 
     save(client, example())
@@ -180,8 +189,8 @@ def test_ev_refuses_incomplete_generation(client, monkeypatch, total):
     assert client.get(PUBLIC).json() == before
 
 
-def test_ev_publication_through_export(map_client, monkeypatch):
-    """전량과 상태 증분의 시각을 구분하고 잘못된 신규 원장은 게시하지 않는다."""
+def test_ev_publication_through_export(map_client, monkeypatch, no_status_tail):
+    """받은 전량을 내보내고 잘못된 신규 원장은 게시하지 않는다."""
     from app.services.mobility_collection import collect
 
     client = map_client
@@ -203,46 +212,13 @@ def test_ev_publication_through_export(map_client, monkeypatch):
     assert "숨김" not in first.text
     assert first.json()["items"][0]["available"] == 1
     assert client.get("/v1/transport/mobility/ev", params={"q": "야간"}).json()["items"]
-    values.update(stat="3", statUpdDt="20261221090100")
-    assert asyncio.run(collect(factory, "ev", "fixture", incremental=True)) == 1
-    second = client.get(EXPORT, headers=HEADERS).json()
-    assert second["generation"] != first.json()["generation"]
-    assert second["collection"]["full_collected_at"] == first.json()["collected_at"]
-    assert second["items"][0]["available"] == 0
-    assert second["items"][0]["chargers"][0]["updated"] == values["statUpdDt"]
-    assert calls == ["getChargerInfo", "getChargerStatus"]
+    assert calls == ["getChargerInfo"]
     for key in ("statId", "chgerId", "stat", "chgerType"):
         with monkeypatch.context() as changes:
             changes.setitem(values, key, "잘못된/값")
             with pytest.raises(ValueError, match="충전기"):
                 asyncio.run(collect(factory, "ev", "fixture"))
-    with monkeypatch.context() as changes:
-        changes.setitem(values, "stat", "잘못된 상태")
-        with pytest.raises(ValueError, match="충전기 상태"):
-            asyncio.run(collect(factory, "ev", "fixture", incremental=True))
-    assert client.get(PUBLIC).json()["generation"] == second["generation"]
-
-
-@pytest.mark.parametrize("size,changed", [(1, False), (1, True), (2, False), (2, True)])
-def test_ev_legacy_delta_does_not_refresh_full_age(map_client, size, changed):
-    from app.services.ev_collection import apply_delta
-
-    client = map_client
-    old = now_utc() - timedelta(days=95)
-    save(client, *[example(str(i)) for i in range(size)], at=old)
-    expected = "EXPORT_SOURCE_INCONSISTENT" if size == 1 else "EXPORT_SOURCE_NOT_CURRENT"
-    assert client.get(EXPORT, headers=HEADERS).json()["code"] == expected
-    delta = {"0": {"01": dict(status="3", updated="20261222160000")}} if changed else {}
-    assert asyncio.run(apply_delta(client.app.state.session_factory, delta, now_utc())) == int(changed)
-    assert client.get(PUBLIC).json()["items"][0]["available"] == int(not changed)
-    old_export = client.get(EXPORT, headers=HEADERS)
-    assert old_export.status_code == 503 and old_export.json()["code"] == expected
-
-    async def head():
-        async with client.app.state.session_factory() as session:
-            return (await session.get(MobilityRecord, ("ev", 0))).payload
-
-    assert asyncio.run(head()).get("full_collected_at") == (old.isoformat() if size > 1 else None)
+    assert client.get(PUBLIC).json()["generation"] == first.json()["generation"]
 
 
 def test_ev_legacy_already_updated_and_boundary(map_client, monkeypatch):
@@ -282,25 +258,6 @@ def test_ev_duplicate_across_pages_and_missing_tail(map_client):
     assert end.status_code == 503 and end.json()["code"] == "EXPORT_SOURCE_INCONSISTENT"
 
 
-def test_ev_invalid_delta_rolls_back_legacy_metadata(client):
-    from app.services.ev_collection import apply_delta
-
-    save(client, example(), example("B"))
-    factory = client.app.state.session_factory
-    before = client.get(PUBLIC).json()
-    delta = {"A01": {"01": dict(updated="20261222160000", status="bad")}}
-    with pytest.raises(ValueError, match="상태 코드"):
-        asyncio.run(apply_delta(factory, delta, now_utc()))
-    assert client.get(PUBLIC).json() == before
-
-    async def check():
-        async with factory() as session:
-            row = await session.get(MobilityRecord, ("ev", 0))
-            assert "full_collected_at" not in row.payload
-
-    asyncio.run(check())
-
-
 def test_shared_station_projection(map_client):
     from app.services.transport_valkey import Store
     from test_transport_valkey import Memory
@@ -321,7 +278,7 @@ def test_shared_station_projection(map_client):
     assert client.get(PUBLIC + "/A01").json()["item"] == item
     assert memory.calls == calls + 1
     page = client.get(EXPORT, headers=HEADERS).json()
-    assert page["items"][0] == dict(item, natural_key="A01", source="keco_ev")
+    assert page["items"][0] == exported(item, "A01")
     assert len(memory.data) == 2
     for key in memory.data:
         memory.data[key] = b"invalid"

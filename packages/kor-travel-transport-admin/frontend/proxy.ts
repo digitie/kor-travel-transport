@@ -9,7 +9,7 @@ const gate = createAdminPageGate({ ...adminAuth, sanitizeNext: sanitizeLocalPath
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (process.env.TRANSPORT_UI_MODE === "ev") {
-    const api = /^\/api\/public\/ev\/(?:health|stations(?:\/[A-Za-z0-9_-]{1,64})?)$/.test(pathname);
+    const api = /^\/api\/public\/ev\/(?:health|map|search|stations(?:\/[A-Za-z0-9_-]{1,64})?)$/.test(pathname);
     const asset = pathname.startsWith("/_next/static/") || pathname.startsWith("/maplibre/")
       || (process.env.NODE_ENV === "development" && pathname === "/_next/webpack-hmr");
     if (!api && !asset && pathname !== "/" && pathname !== "/public/ev") return new NextResponse(null, { status: 404 });

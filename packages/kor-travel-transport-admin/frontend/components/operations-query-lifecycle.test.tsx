@@ -27,6 +27,15 @@ test("홈은 Dagster가 늦어도 먼저 완료된 제공기관 요약을 표시
   expect(host.querySelector('[data-testid="home-stat-pipeline"]')?.textContent).toContain("상태 확인 중");
 });
 
+test("홈의 숫자 요약은 읽지 못한 값을 확인 중이라고 하지 않는다", async () => {
+  vi.mocked(transportGet).mockRejectedValue(new Error("실패")); vi.mocked(getDagsterOverview).mockRejectedValue(new Error("실패"));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { capabilities: ["dagster"] } })));
+  await act(async () => root.render(<OpsMenuProvider scope="/"><OperationsHome /></OpsMenuProvider>));
+  const text = [...host.querySelectorAll('[data-testid^="home-stat-"]')].map(node => node.textContent).join(" ");
+  expect(text.match(/확인 불가/g)).toHaveLength(4);
+  expect(text).not.toContain("확인 중");
+});
+
 test("수집 상태는 한 조회가 늦어도 성공한 조회를 표시하고 해제 시 두 요청을 취소한다", async () => {
   const pipeline = deferred<DagsterOverview>();
   vi.mocked(transportGet).mockResolvedValue(providers); vi.mocked(getDagsterOverview).mockReturnValue(pipeline.promise);

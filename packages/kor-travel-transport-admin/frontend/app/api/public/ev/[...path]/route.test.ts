@@ -60,3 +60,26 @@ it("409·429·미게시 503을 구분하고 내부 오류의 본문을 숨긴다
     if (status === 429) expect(result.headers.get("retry-after")).toBe("60");
   }
 });
+
+it("지도와 검색은 정한 질의만 보내고 1분 동안 다시 쓰게 한다", async () => {
+  vi.stubEnv("TRANSPORT_UI_MODE", "ev");
+  vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12309");
+  const fetcher = vi.fn().mockImplementation(async () => Response.json({ items: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  const box = "?min_longitude=126.9&min_latitude=37&max_longitude=127&max_latitude=38";
+  for (const [path, query] of [["map", box + "&zoom=12"],
+    ["map", box + "&zoom=4&speed=slow%2Crapid&center_longitude=127&center_latitude=37.5"], ["search", "?q=%EC%8B%9C%EC%B2%AD&speed=fast"]]) {
+    const result = await call(path, query);
+    expect(result.status).toBe(200);
+    expect(result.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(String(fetcher.mock.lastCall![0])).toBe("http://127.0.0.1:12309/v1/transport/ev/" + path + query);
+  }
+  fetcher.mockClear();
+  for (const query of ["", "?zoom=7", box, box + "&zoom=3", box + "&zoom=21", box + "&zoom=7&speed=all", box + "&zoom=7&zoom=8",
+    box + "&zoom=7&center_longitude=127", box + "&zoom=7&q=x"]) expect((await call("map", query)).status).toBe(422);
+  for (const query of ["", "?q=a", "?q=%20a%20", "?q=ab&zoom=7", "?q=ab%00", "?q=" + "a".repeat(101)]) {
+    expect((await call("search", query)).status).toBe(422);
+  }
+  expect((await call("map/x", box + "&zoom=7")).status).toBe(404);
+  expect(fetcher).not.toHaveBeenCalled();
+});

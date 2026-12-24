@@ -15,40 +15,28 @@ from app.services.ev_collection import reserve
 from app.services.mobility_collection import collect, lots, maritime
 
 
-def test_ev_budget_and_delta(client, monkeypatch):
+async def test_ev_full_budget(client, monkeypatch, no_status_tail):
     factory = client.app.state.session_factory
     calls = []
 
     async def response(self, url, params):
         calls.append(url)
-        status = "3" if "period" in params else "2"
-        return httpx.Response(
-            200,
-            request=httpx.Request("GET", url),
-            text=f"""
+        return httpx.Response(200, request=httpx.Request("GET", url), text="""
         <response><resultCode>00</resultCode><pageNo>1</pageNo><totalCount>1</totalCount>
-        <item><statId>S</statId><statNm>시청</statNm><chgerId>01</chgerId><stat>{status}</stat>
-        <output>100</output><statUpdDt>20261220130000</statUpdDt></item></response>""",
-        )
+        <item><statId>S</statId><statNm>시청</statNm><chgerId>01</chgerId><stat>2</stat>
+        <output>100</output><statUpdDt>20261220130000</statUpdDt></item></response>""")
 
     monkeypatch.setattr(httpx.AsyncClient, "get", response)
-
-    async def run():
-        assert await collect(factory, "ev", "fixture") == 1
-        assert await collect(factory, "ev", "fixture", incremental=True) == 1
-        async with factory.begin() as session:
-            counter = await session.scalar(select(EvDailyBudget))
-            assert counter.calls == 2
-            counter.calls = 900
-        with pytest.raises(RuntimeError):
-            await reserve(factory)
-        with pytest.raises(RuntimeError, match="예산 소진"):
-            await collect(factory, "ev", "fixture", incremental=True)
-
-    asyncio.run(run())
-    assert len(calls) == 2
-    item = client.get("/v1/transport/mobility/ev?q=시청").json()["items"][0]
-    assert item["available"] == 0 and item["max_kw"] == 100 and item["total"] == 1
+    assert await collect(factory, "ev", "fixture") == 1
+    async with factory.begin() as session:
+        counter = await session.scalar(select(EvDailyBudget))
+        assert counter.calls == 1
+        counter.calls = 900
+    with pytest.raises(RuntimeError):
+        await reserve(factory)
+    with pytest.raises(RuntimeError, match="예산 소진"):
+        await collect(factory, "ev", "fixture")
+    assert len(calls) == 1
 
 
 def test_mobility_export_boundary(test_settings):
@@ -201,8 +189,7 @@ async def test_scoped_specs_preview_saves_nothing(client, monkeypatch):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("conflict", [False, True])
-@pytest.mark.parametrize("incremental", [False, True])
-async def test_ev_status_order(client, monkeypatch, reverse, conflict, incremental):
+async def test_ev_status_order(client, monkeypatch, no_status_tail, reverse, conflict):
     from app.models import MobilityRecord
 
     factory = client.app.state.session_factory
@@ -227,7 +214,7 @@ async def test_ev_status_order(client, monkeypatch, reverse, conflict, increment
             }
 
     monkeypatch.setattr("app.services.ev_collection.fetch", fetch)
-    assert await collect(factory, "ev", "fixture", incremental=incremental) == 1
+    assert await collect(factory, "ev", "fixture") == 1
     async with factory() as session:
         item = await session.scalar(
             select(MobilityRecord.payload).where(MobilityRecord.dataset == "ev")
@@ -524,24 +511,19 @@ async def test_basic_only_routes_with_missing_codes_remain_distinct(monkeypatch)
 
 async def test_ev_generation_fences_equal_and_out_of_order_writes(client):
     from app.models import MobilityRecord
-    from app.services.ev_collection import apply_delta
 
     factory = client.app.state.session_factory
     at = now_utc()
     station = {"provider_id": "S", "chargers": []}
     async with factory.begin() as session:
         await publish(session, "ev", [station], at)
-    with pytest.raises(ValueError, match="최근 세대"):
-        await apply_delta(factory, {}, at - timedelta(seconds=1))
-    newer = at + timedelta(seconds=1)
-    assert await apply_delta(factory, {}, newer) == 0
-    for start in (at, newer):
+    for start in (at - timedelta(seconds=1), at):
         with pytest.raises(ValueError, match="최근 세대"):
             async with factory.begin() as session:
                 await publish(session, "ev", [{"provider_id": "old"}], start)
     async with factory() as session:
         row = await session.get(MobilityRecord, ("ev", 0))
-        assert row.payload == station and serialize_utc(row.collected_at) == newer
+        assert row.payload == station and serialize_utc(row.collected_at) == at
 
 
 async def test_postgres_empty_dataset_publication_lock(client):

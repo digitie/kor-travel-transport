@@ -5,6 +5,26 @@ const bounds = ["min_longitude", "min_latitude", "max_longitude", "max_latitude"
 const listKeys = new Set(["q", "limit", "offset", "generation", ...bounds]);
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
+const mapKeys = new Set(["zoom", "speed", "center_longitude", "center_latitude", ...bounds]);
+const number = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const speeds = /^(?:slow|fast|rapid)(?:,(?:slow|fast|rapid)){0,2}$/;
+
+/** 지도와 검색의 질의. 범위의 순서와 값은 뒤에서 한 번 더 확인한다. */
+function validRead(search: URLSearchParams, map: boolean) {
+  if (search.size !== new Set(search.keys()).size) return false;
+  const speed = search.get("speed");
+  if (speed !== null && !speeds.test(speed)) return false;
+  if (!map) {
+    const q = search.get("q") ?? "";
+    return [...search.keys()].every(key => key === "q" || key === "speed")
+      && [...q.trim()].length >= 2 && [...q].length <= 100 && !q.includes("\0");
+  }
+  return [...search.keys()].every(key => mapKeys.has(key)) && /^(?:[4-9]|1\d|20)$/.test(search.get("zoom") ?? "")
+    && bounds.every(key => number.test(search.get(key) ?? ""))
+    && search.has("center_longitude") === search.has("center_latitude")
+    && ["center_longitude", "center_latitude"].every(key => !search.has(key) || number.test(search.get(key)!));
+}
+
 function validQuery(search: URLSearchParams, list: boolean) {
   if (search.size !== new Set(search.keys()).size) return false;
   for (const [key, value] of search) {
@@ -20,7 +40,7 @@ function validQuery(search: URLSearchParams, list: boolean) {
     || !/^\d+$/.test(offset) || Number(offset) > 10_000_000) return false;
   if (!bounds.some(key => search.has(key))) return true;
   const values = bounds.map(key => search.get(key) ?? "");
-  if (!values.every(value => /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value))) return false;
+  if (!values.every(value => number.test(value))) return false;
   const [west, south, east, north] = values.map(Number);
   return west >= -180 && west <= east && east <= 180 && south >= -90 && south <= north && north <= 90;
 }
@@ -31,9 +51,13 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   const health = path.length === 1 && path[0] === "health";
   const list = path.length === 1 && path[0] === "stations";
   const detail = path.length === 2 && path[0] === "stations" && /^[A-Za-z0-9_-]{1,64}$/.test(path[1]);
-  if (!health && !list && !detail) return new NextResponse(null, { status: 404 });
+  const map = path.length === 1 && path[0] === "map";
+  const found = path.length === 1 && path[0] === "search";
+  if (!health && !list && !detail && !map && !found) return new NextResponse(null, { status: 404 });
   const search = request.nextUrl.searchParams;
-  if (health ? search.size !== 0 : !validQuery(search, list)) return new NextResponse(null, { status: 422, headers });
+  if (health ? search.size !== 0 : map || found ? !validRead(search, map) : !validQuery(search, list)) {
+    return new NextResponse(null, { status: 422, headers });
+  }
 
   try {
     // 관리자 백엔드로 직접 우회하지 않는다. 공개 게이트웨이로만 새 요청을 보낸다.
@@ -62,7 +86,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     if (body === null || !response.headers.get("content-type")?.startsWith("application/json")) {
       throw new Error("충전소 응답 오류");
     }
-    return new NextResponse(body, { headers: { ...headers, "content-type": "application/json" } });
+    // 지도와 검색은 상태를 받는 간격보다 짧게 다시 쓴다.
+    const cache = map || found ? { "cache-control": "public, max-age=60" } : {};
+    return new NextResponse(body, { headers: { ...headers, ...cache, "content-type": "application/json" } });
   } catch {
     return new NextResponse(null, { status: 502, headers });
   }

@@ -569,6 +569,9 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 `mobility_checkpoints`는 아직 게시하지 않은 회차의 끝난 단계다(자료·단계·항목 PK, `started_at`은 회차 시작 시각). 게시와 같은 트랜잭션에서 지운다.
 `provider_daily_calls`는 KST 날짜와 공급자 API별 호출 수다. `ferry_vessel_specs`는 여객선 한 척이 한 행이다(선박 코드 PK). 목록에 마지막으로 나온 시각, 마지막으로 물은 시각, 이어서 받지 못한 횟수, 제원과 받은
 시각을 담는다. 받지 못한 배도 행이 있고 `payload`와 `collected_at`이 함께 비어 있다(CHECK). 제원은 `mobility_records`에 넣지 않는다.
+
+`ev_stations`와 `ev_charger_status`는 전기차 충전소의 지도용 표다. `mobility_records`의 전량을 게시할 때 함께 바꾸고, 5분마다 받는 상태 회차는 충전기의 상태와 충전소의 대기 수만
+고친다. `ev_status_feed`는 한 행이며 어디까지 받았는지와 지금 받는 프로세스의 임대를 담는다. `ev_status_runs`는 회차의 기록을 7일 둔다([설계](../design/ev-live-status.md)).
 셋 다 새 표라 기존 표를 잠그지 않는다. downgrade는 세 표를 지운다. 받던 회차와 제원은 처음부터 다시 받고 나머지 게시된 자료는 그대로다.
 
 ## 0075 역사 편의시설 파일

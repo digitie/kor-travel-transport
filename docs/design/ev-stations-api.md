@@ -10,6 +10,7 @@ Map 수신기·Valkey 게시·Pinvi 표시는 후속 작업이다.
 
 | GET 경로 | 용도 | 응답 |
 |---|---|---|
+| `/v1/transport/ev/map`, `/v1/transport/ev/search` | 지도 범위의 묶음과 가까운 곳, 이름 검색 | [충전기 상태 받기와 지도 조회](ev-live-status.md) |
 | `/v1/transport/ev/stations` | 목록·검색·지도 범위 | `{collected_at, generation, items, has_more}` |
 | `/v1/transport/ev/stations/{station_id}` | 충전소 한 곳 | `{collected_at, generation, item}` |
 

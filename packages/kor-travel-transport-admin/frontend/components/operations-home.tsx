@@ -152,7 +152,7 @@ function OperationsSummary({ errors, activeProviders, providers, attention, acti
         </AlertActions>
       </Alert> : null}
       <AnalyticsRefreshAlert providers={providers} />
-      <OperationsMetrics activeProviders={activeProviders} providers={providers} attention={attention} activeRuns={activeRuns} dagster={dagster} runningSchedules={runningSchedules} failedRuns={failedRuns} recentRuns={recentRuns} coverage={coverage} />
+      <OperationsMetrics activeProviders={activeProviders} providers={providers} attention={attention} activeRuns={activeRuns} dagster={dagster} runningSchedules={runningSchedules} failedRuns={failedRuns} recentRuns={recentRuns} coverage={coverage} errors={errors} />
       <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-6">
           {canDagster && <RecentOperations recentRuns={recentRuns} dagster={dagster} loading={loading} />}
@@ -175,23 +175,27 @@ function OperationsSummary({ errors, activeProviders, providers, attention, acti
 
 type SummaryProps = NonNullable<Parameters<typeof OperationsSummary>[0]>;
 
-function pipelineCaption(counts: SummaryProps["activeRuns"], dagster: SummaryProps["dagster"], schedules: SummaryProps["runningSchedules"]) {
-  if (!dagster) return "파이프라인 상태 확인 중";
+/** 값이 없을 때의 글. 읽지 못했으면 기다리라고 하지 않는다. */
+const absent = (failed: string | undefined) => failed ? "확인 불가" : "확인 중";
+
+function pipelineCaption(counts: SummaryProps["activeRuns"], dagster: SummaryProps["dagster"], schedules: SummaryProps["runningSchedules"], failed?: string) {
+  if (!dagster) return "파이프라인 상태 " + absent(failed);
   const queued = counts.queued == null ? "확인 불가" : counts.queued + "건";
   return `대기열 ${queued} · 스케줄 ${schedules ?? 0} / ${dagster.schedules.length}개 사용`;
 }
 
-function OperationsMetrics({ activeProviders, providers, attention, activeRuns, dagster, runningSchedules, failedRuns, recentRuns, coverage }: Pick<SummaryProps, "activeProviders" | "providers" | "attention" | "activeRuns" | "dagster" | "runningSchedules" | "failedRuns" | "recentRuns" | "coverage">) {
+function OperationsMetrics({ activeProviders, providers, attention, activeRuns, dagster, runningSchedules, failedRuns, recentRuns, coverage, errors }: Pick<SummaryProps, "errors" | "activeProviders" | "providers" | "attention" | "activeRuns" | "dagster" | "runningSchedules" | "failedRuns" | "recentRuns" | "coverage">) {
   const { canDagster, canFailures } = useOpsAccess();
+  const sources = errors["수집 상태"], pipeline = errors["파이프라인"];
   return (<Card size="sm">
       <CardContent>
         <StatStrip size="lg" ariaLabel="운영 요약" className={HOME_STAT_COLUMNS} items={[
-          { key: "sources", label: "활성 수집 소스", value: activeProviders?.length, unit: "개", href: "/collections", caption: providers ? `전체 ${providers.items.length}개 소스 · 확인 필요 ${attention?.length ?? 0}개` : "수집 상태 확인 중", testId: "home-stat-sources" },
+          { key: "sources", label: "활성 수집 소스", value: activeProviders?.length, unit: "개", href: "/collections", caption: providers ? `전체 ${providers.items.length}개 소스 · 확인 필요 ${attention?.length ?? 0}개` : "수집 상태 " + absent(sources), testId: "home-stat-sources" },
           ...(canDagster ? [
-            { key: "pipeline", label: "실행 중", value: activeRuns.running, unit: "건", href: opsHref("dagster"), caption: pipelineCaption(activeRuns, dagster, runningSchedules), testId: "home-stat-pipeline" },
-            { key: "failures", label: "최근 실행 실패", value: failedRuns, unit: "건", href: canFailures ? opsHref("failures") : undefined, caption: dagster ? `조회한 최근 ${recentRuns.length}건 기준` : "최근 실행 확인 중", tone: failedRuns ? "destructive" as const : "neutral" as const, testId: "home-stat-failures" },
+            { key: "pipeline", label: "실행 중", value: activeRuns.running, unit: "건", href: opsHref("dagster"), caption: pipelineCaption(activeRuns, dagster, runningSchedules, pipeline), testId: "home-stat-pipeline" },
+            { key: "failures", label: "최근 실행 실패", value: failedRuns, unit: "건", href: canFailures ? opsHref("failures") : undefined, caption: dagster ? `조회한 최근 ${recentRuns.length}건 기준` : "최근 실행 " + absent(pipeline), tone: failedRuns ? "destructive" as const : "neutral" as const, testId: "home-stat-failures" },
           ] : []),
-          { key: "timetables", label: "도시철도 시간표", value: coverage?.fresh_snapshots, unit: "역·요일", href: "/rail/metro", caption: coverage ? `필요 ${coverage.expected_snapshots.toLocaleString()}개 · 저장 ${coverage.stored_snapshots.toLocaleString()}개` : "저장 범위 확인 중", testId: "home-stat-timetables" },
+          { key: "timetables", label: "도시철도 시간표", value: coverage?.fresh_snapshots, unit: "역·요일", href: "/rail/metro", caption: coverage ? `필요 ${coverage.expected_snapshots.toLocaleString()}개 · 저장 ${coverage.stored_snapshots.toLocaleString()}개` : "저장 범위 " + absent(sources ?? (providers ? "없음" : undefined)), testId: "home-stat-timetables" },
         ]} />
       </CardContent>
       </Card>);
