@@ -5,7 +5,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import get_args
@@ -240,7 +240,7 @@ async def pages(method, *, allow_initial_denial=False, **kwargs):
 class StatusPages:
     """읽는 동안 늘어나는 운항상태의 쪽 상태(SDK `KomsaPagination` 대신 넘긴다).
 
-    운항상태는 배가 항구를 지날 때마다 행이 늘고 출항 시각 순서로 온다(2026-12-24 실측: 05:41 10행, 08:08 495행). 새 행은 이미 읽은
+    운항상태는 배의 상태가 바뀔 때마다 행이 늘고 출항 시각 순서로 온다(2026-12-24 실측: 08:08 495행, 22:20 4,625행). 새 행은 이미 읽은
     쪽에도 끼어들어 뒤의 행을 다음 쪽으로 민다. 그래서 총 건수가 느는 것은 받아들이고, 주는 것은 읽지 못한 행이 생기므로 거절한다.
     """
 
@@ -265,8 +265,17 @@ class StatusPages:
         self.complete = count < limit if total is None else page_no * limit >= total
 
 
+#: 한 행은 배의 상태가 한 번 바뀐 기록이다. 항차와 바뀐 시각이 같으면 같은 행이다. 승하선 인원과 이름은 나중에 바뀔 수 있어 넣지 않는다.
+_STATUS_KEY = (
+    "schedule_date", "vessel_code", "departure_time", "licensed_route_code", "operating_route_code", "direction_code",
+    "port_code", "operation_status_code", "status_changed_at",
+)
+
+
 def _status_identity(row):
-    # 승하선 인원은 같은 행에서도 바뀔 수 있다.
+    if text(row.get("status_changed_at")):
+        return tuple(text(row.get(k)) for k in _STATUS_KEY)
+    # 바뀐 시각이 없으면 서로 다른 기록인지 알 수 없어 승하선 인원을 뺀 모든 값이 같을 때만 같은 행으로 본다.
     return json.dumps({k: v for k, v in row.items() if k not in {"embarked_count", "disembarked_count"}}, sort_keys=True)
 
 
@@ -274,22 +283,23 @@ async def status_pages(method, *, check_budget, **kwargs):
     """운항상태 전체와 `{읽는 동안 는 행, 다시 나와 뺀 행, 끼어들어 못 받은 행}`.
 
     읽기 시작할 때 있던 행은 모두 받는다. 새 행이 끼어들면 뒤의 행은 뒤로만 밀려 다음 쪽에서 다시 나올 뿐 건너뛰지 않는다. 다시 나온
-    행은 는 만큼까지만 뺀다. 공급자가 원래 두 번 주는 행은 그대로 둔다. 못 받는 것은 이미 읽은 쪽에 그 뒤 끼어든 행뿐이라 다시 읽지
+    행은 는 만큼까지만 빼고 값은 나중 것을 쓴다. 공급자가 원래 두 번 주는 행은 그대로 둔다. 못 받는 것은 이미 읽은 쪽에 그 뒤 끼어든 행뿐이라 다시 읽지
     않고 수만 남긴다.
     """
-    state, rows, seen, repeated = StatusPages(), [], Counter(), 0
+    state, rows, seen, repeated = StatusPages(), [], defaultdict(list), 0
     for n in range(1, 101):
         page = [_maritime_fields(x) for x in await method(page_no=n, num_of_rows=100, pagination=state, **kwargs)]
         fresh = []
         for row in page:
             key = _status_identity(row)
             if repeated < state.grown and seen[key]:
-                seen[key] -= 1
+                rows[seen[key].pop(0)] = row
                 repeated += 1
             else:
                 fresh.append((key, row))
-        seen.update(key for key, _ in fresh)
-        rows.extend(row for _, row in fresh)
+        for key, row in fresh:
+            seen[key].append(len(rows))
+            rows.append(row)
         if state.complete or len(page) < 100:
             break
         if state.total is not None:

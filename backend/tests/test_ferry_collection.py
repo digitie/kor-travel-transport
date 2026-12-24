@@ -529,7 +529,8 @@ def _growing(monkeypatch, versions):
         return httpx.Response(200, request=request, json={"response": {
             "header": {"resultCode": "200"},
             "body": {"items": {"item": [
-                {**_ship(ship, params["rlvtYmd"]), "portcl_cd": port} for ship, port in rows[(n - 1) * size : n * size]
+                {**_ship(ship, params["rlvtYmd"]), "portcl_cd": port, **(more[0] if more else {})}
+                for ship, port, *more in rows[(n - 1) * size : n * size]
             ]}, "totalCount": len(rows), "pageNo": n},
         }})
 
@@ -580,6 +581,26 @@ async def test_status_growth_can_add_a_page_and_keeps_provider_duplicates(monkey
     rows, report = await _read_status()
     assert calls == [1, 2, 3] and len(rows) == 221
     assert report == {"status_rows_grown": 120, "status_rows_repeated": 0, "status_rows_missed": 0}
+
+
+def _event(at, status="5", **values):
+    return {"nvg_stts_cd": status, "nvg_stts_chg_dt": at, **values}
+
+
+async def test_status_repeated_event_keeps_later_values_and_other_events(monkeypatch):
+    # 같은 배가 같은 항구에서 상태만 바꾼 행은 서로 다른 기록이고, 인원과 이름만 달라져 다시 나온 행은 같은 기록이다.
+    start = [(i, "A") for i in range(97)] + [
+        (500, "A", _event("20261224075148")), (500, "A", _event("20261224075407", "4")),
+        (500, "A", _event("20261224081126", emkt_nope="1", portcl_nm="항구")), (501, "A")]
+    again = start[:99] + [(500, "A", _event("20261224081126", emkt_nope="7", portcl_nm="새 이름")), (501, "A")]
+    _growing(monkeypatch, [start, [(900, "B"), *again]])
+    async with DataGoKrMaritimeClient("private") as client:
+        rows, counts = await source.status_pages(
+            client.get_coastal_ferry_statuses, check_budget=lambda *_: None, schedule_date=DAY)
+    events = [(row["status_changed_at"], row["embarked_count"]) for row in rows if row["vessel_code"] == "500"]
+    assert events == [("20261224075148", None), ("20261224075407", None), ("20261224081126", "7")]
+    assert len(rows) == 101
+    assert counts == {"status_rows_grown": 1, "status_rows_repeated": 1, "status_rows_missed": 1}
 
 
 async def test_status_shrinking_is_rejected(monkeypatch):

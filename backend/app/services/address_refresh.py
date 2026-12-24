@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 
 from kortravelcommon.address_providers import VworldKakaoAddressResolver
+from kortravelcommon.collection_spec import CollectionTargets
 from kortravelcommon.reverse_address import (
     DatabaseAddressSource,
     ReverseAddressStore,
@@ -58,6 +59,14 @@ def address_summary(settings):
     with address_source(settings) as source:
         return {**source.summary(), "configured": configured(settings),
                 "auto_enabled": settings.address_refresh_auto_enabled}
+
+
+def address_targets(settings) -> CollectionTargets:
+    """수집 화면에 보일 대상의 수와 다음 확인 때. 키가 없으면 감지기가 돌지 않으므로 대상이 없다."""
+    if not configured(settings):
+        return CollectionTargets(count=0, due=0)
+    with address_source(settings) as source:
+        return source.targets(automatic=settings.address_refresh_auto_enabled)
 
 
 def run_address_refresh(settings, *, force=False, resolver=None):

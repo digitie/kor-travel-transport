@@ -56,12 +56,11 @@ describe("POST /api/auth/login", () => {
     vi.setSystemTime(Date.now() + 60_000);
     expect((await POST(request(correct))).status).toBe(200);
   }, 60_000);
-  it("프록시를 믿으면 한 주소에서 같은 아이디를 다섯 번까지 받고, 겹친 요청은 해시를 계산하지 않는다", async () => {
+  it("프록시를 믿으면 한 주소에서 같은 아이디를 다섯 번까지 받고, 겹친 요청은 차례로 확인한다", async () => {
     vi.stubEnv("TRANSPORT_UI_TRUST_PROXY", "true");
     const derive = vi.spyOn(crypto.subtle, "deriveBits");
     const burst = await Promise.all(Array.from({ length: 5 }, () => POST(request(wrong, "192.0.2.1"))));
-    expect(burst.map(response => response.status).sort()).toEqual([401, 429, 429, 429, 429]);
-    for (let index = 0; index < 4; index += 1) expect((await POST(request(wrong, "192.0.2.1"))).status).toBe(401);
+    expect(burst.map(response => response.status).sort()).toEqual([401, 401, 401, 401, 401]);
     expect((await POST(request(correct, "192.0.2.1"))).status).toBe(429);
     expect(derive).toHaveBeenCalledTimes(5);
     expect((await POST(request(correct, "192.0.2.2"))).status).toBe(200);

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
 import httpx
+from kortravelcommon.collection_spec import CollectionTargets
 from kortravelcommon.ops.action_store import ActionStore
 from kortravelcommon.ops.collection_console import CollectionConsole
 from kortravelcommon.ops.resources import read_available_memory
@@ -19,7 +21,8 @@ from app.core.ops_bridge import TelegramAlertSender
 from app.core.ops_dagster import OpsDagster
 from app.core.ops_resources import ResourceReader
 from app.models import collection_loads, schedule_settings
-from app.services.collection_catalog import CATALOG
+from app.services.address_refresh import address_targets
+from app.services.collection_catalog import ADDRESS_REFRESH, CATALOG
 
 HOST = "odroid"
 #: 같은 Dagster를 쓰는 다른 앱의 코드 위치와 화면에 보일 이름.
@@ -57,9 +60,12 @@ def build_collections(
         async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
             return await read_available_memory(client, url, HOST)
 
+    async def addresses() -> CollectionTargets:
+        return await asyncio.to_thread(address_targets, settings)
+
     applier = ScheduleApplier(dagster.common, location=dagster.location, read=read, mark=mark, on_failure=alert)
     return CollectionConsole(
         CATALOG, location=dagster.location, graphql=dagster.common, engine=engine, settings_table=schedule_settings,
         load_tables=collection_loads, applier=applier, audit=audit, resources=resources, host=HOST,
-        app_labels=APP_LABELS, memory_history=memory_history,
+        app_labels=APP_LABELS, memory_history=memory_history, targets={ADDRESS_REFRESH.name: addresses},
     ), applier

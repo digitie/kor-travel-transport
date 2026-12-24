@@ -6,8 +6,8 @@ FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5
 WORKDIR /ui/packages/kor-travel-fuel-mcp-ui
 COPY packages/kor-travel-fuel-mcp-ui/package.json packages/kor-travel-fuel-mcp-ui/package-lock.json packages/kor-travel-fuel-mcp-ui/.npmrc ./
 # 배포 입력 검사는 정적 COPY만 허용한다. 패키지 갱신 시 MCP UI 잠금 파일과 함께 아래 파일명을 바꾼다.
-COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.10.0.tgz \
-     packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.10.0.tgz \
+COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.11.1.tgz \
+     packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.11.1.tgz \
      packages/kor-travel-transport-admin/frontend/vendor/vworld-map-core-1.2.0.tgz \
      packages/kor-travel-transport-admin/frontend/vendor/vworld-map-web-1.2.0.tgz \
      /ui/packages/kor-travel-transport-admin/frontend/vendor/

@@ -19,6 +19,7 @@ from kortravelcommon.collection_spec import (
     EditRule,
     Quota,
     Recommendation,
+    SensorCollection,
 )
 
 from app.core.config import get_settings
@@ -182,7 +183,18 @@ _TO_CONFIRM = {
               "mobility_parking_live_collection", "mobility_ev_collection"),
 }
 
+#: 일정 없이 감지기가 때가 된 곳을 골라 도는 수집. 이름은 화면 주소에 쓰므로 바꾸지 않는다.
+ADDRESS_REFRESH = SensorCollection(
+    name="address_refresh", sensor="transport_address_refresh", job="address_refresh_job",
+    label="도로명과 지번 주소 갱신", kind="place",
+    provides="좌표가 있는 주유소, 버스터미널, 항구, 철도역, 휴게소의 주소. 곳마다 6개월에 한 번 다시 확인한다",
+    source="국토교통부 브이월드, 카카오", source_update=TO_CONFIRM, terms=TO_CONFIRM, quota=Quota(daily_limit=TO_CONFIRM),
+    apply_url="https://www.vworld.kr/dev/v4apiRefer.do", docs_url="https://www.vworld.kr/dev/v4apiRefer.do",
+)
+
 CATALOG = CollectionCatalog(
     specs=tuple(spec for _, spec in _ENTRIES), schedules=DEFAULT_CRONS,
-    to_confirm=frozenset((f"{name}_job_schedule", field) for field, names in _TO_CONFIRM.items() for name in names),
+    to_confirm=frozenset((f"{name}_job_schedule", field) for field, names in _TO_CONFIRM.items() for name in names)
+    | {(ADDRESS_REFRESH.name, field) for field in _TO_CONFIRM},
+    sensors=(ADDRESS_REFRESH,), sensor_names=frozenset({ADDRESS_REFRESH.sensor}), jobs=frozenset({ADDRESS_REFRESH.job}),
 )

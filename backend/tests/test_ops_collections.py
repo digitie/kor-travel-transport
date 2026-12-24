@@ -23,7 +23,7 @@ from app.core.ops_dagster import REPOSITORY, OpsDagster
 from app.dagster import definitions as dagster_definitions
 from app.main import create_app
 from app.models import collection_loads, schedule_settings
-from app.services.collection_catalog import CATALOG
+from app.services.collection_catalog import ADDRESS_REFRESH, CATALOG
 
 TOKEN = "aDm5-" * 8
 PG_URL = os.getenv("TEST_DATABASE_URL", "")
@@ -46,6 +46,8 @@ def test_catalog_describes_every_schedule() -> None:
     registered = {s.name: s.cron_schedule for s in dagster_definitions.definitions.schedules}
     assert dict(CATALOG.schedules) | registered == dict(CATALOG.schedules)
     assert CATALOG.schedules.keys() - registered.keys() <= {MENU}
+    sensors = {s.name: s for s in dagster_definitions.definitions.sensors}
+    assert {s.name: sensors[s.sensor].job_name for s in CATALOG.sensors} == {s.name: s.job for s in CATALOG.sensors}
 
 
 def test_owner_decided_schedules_are_locked() -> None:
@@ -86,6 +88,10 @@ class FakeDagster:
             return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [{
                 "name": REPOSITORY, "location": {"name": client.location}, "schedules": [self.schedule(s) for s in CATALOG.schedules],
             }]}}
+        if name == "OpsSensors":
+            return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [{
+                "location": {"name": client.location},
+                "sensors": [{"name": ADDRESS_REFRESH.sensor, "sensorState": {"status": "RUNNING"}}]}]}}
         if name == "OpsReloadLocation":
             self.reloads += 1
             await asyncio.to_thread(self.load)
@@ -183,6 +189,17 @@ def test_what_cannot_change_stays_closed_without_the_screen(client) -> None:
     assert _change(client, "transport_worker_recovery", **change).status_code == 404
     assert _database(select(schedule_settings)) == [] and client.dagster.reloads == 0
     assert client.http.get("/v1/ops/collections").status_code == 404
+
+
+@needs_pg
+def test_address_refresh_is_listed_but_cannot_be_moved(client) -> None:
+    listed = client.http.get("/v1/ops/collections", headers=_headers("viewer")).json()["data"]["items"]
+    [item] = [item for item in listed if item["targets"] is not None]
+    assert (item["schedule"], item["enabled"], item["next_run_at"]) == ("address_refresh", True, None)
+    # 키가 없는 서버는 스스로 확인하는 곳이 없다.
+    assert (item["targets"]["count"], item["targets"]["due"]) == (0, 0)
+    moved = _change(client, "address_refresh", cron="0 3 * * *", expected_revision=0, expected_cron="0 3 * * *")
+    assert moved.status_code == 404 and _database(select(schedule_settings)) == []
 
 
 @needs_pg

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import asyncpg
+from kortravelcommon.ops.action_store import ACTION_VISIBLE_SQL
 from kortravelcommon.ops.cursor import CursorTampered
 from kortravelcommon.ops.log_query import (
     LogQuery,
@@ -51,12 +52,12 @@ SELECT at, request_log_id AS log_id, 'request' AS source,
        request_id, NULL::text AS run_id
 FROM ops_console.ops_request_log
 """
-_AUDIT = """
+_AUDIT = f"""
 SELECT created_at AS at, action_id::text AS log_id, 'audit' AS source, 'INFO' AS level,
        NULL::text AS logger, reason_code AS event,
        concat_ws(' ', effect->>'actor_name', action, target_id, coalesce(result, '-')) AS message,
        request_id, NULL::text AS run_id
-FROM ops_console.ops_action WHERE (CAST(:actor AS text) IS NULL OR actor = :actor)
+FROM ops_console.ops_action WHERE {ACTION_VISIBLE_SQL}
 """
 _TIMELINE = {
     "request": f"""
@@ -73,12 +74,12 @@ _TIMELINE = {
         SELECT at, 'log' AS kind, log_id AS ref, message AS summary, level,
                NULL::text AS method, NULL::text AS route, NULL::int AS status, NULL::int AS duration_ms
         FROM ops_console.ops_log WHERE request_id = :rid""",
-    "action": """
+    "action": f"""
         SELECT created_at AS at, 'action' AS kind, action_id::text AS ref,
                concat_ws(' ', effect->>'actor_name', action, coalesce(result, 'in_progress')) AS summary, 'INFO' AS level,
                NULL::text AS method, NULL::text AS route, NULL::int AS status, NULL::int AS duration_ms
         FROM ops_console.ops_action
-        WHERE (CAST(:actor AS text) IS NULL OR actor = :actor)
+        WHERE {ACTION_VISIBLE_SQL}
           AND (request_id = :rid OR recovered_request_id = :rid OR resolved_request_id = :rid)""",
 }
 
@@ -168,11 +169,11 @@ async def stored_logs(
                                  search_window=_SEARCH_LIMIT, redact_extra=_extra)
         return await engine.read_logs(
             reads.engine, app, reads.cursor, query, scope={"app": app, "actor": actor},
-            bindings=lambda: {"actor": actor}, status=status,
+            bindings=lambda: {"audit_actor": actor}, status=status,
         )
 
     try:
-        (data, page), sources = await _combined(reads, branches, {"actor": actor}, app, load)
+        (data, page), sources = await _combined(reads, branches, {"audit_actor": actor}, app, load)
     except (CursorTampered, RecursionError) as exc:
         raise OpsError(422, "CURSOR_TAMPERED") from exc
     if status.truncated:
@@ -192,10 +193,10 @@ async def stored_timeline(reads: OpsReads, *, app: str, actor: str | None, reque
                           ) -> tuple[OpsTimeline, list[OpsSourceStatus]]:
     async def load(union: str):
         engine = LogQueryEngine(rows_sql="", timeline_sql=union, timeline_limit=200, redact_extra=_extra)
-        return await engine.read_timeline(reads.engine, app, request_id, bindings={"actor": actor})
+        return await engine.read_timeline(reads.engine, app, request_id, bindings={"audit_actor": actor})
 
     (data, truncated), sources = await _combined(
-        reads, _TIMELINE, {"rid": request_id, "actor": actor}, app, load,
+        reads, _TIMELINE, {"rid": request_id, "audit_actor": actor}, app, load,
     )
     sources[0] = timeline_source(app, truncated)
     if len(sources) > 1:
