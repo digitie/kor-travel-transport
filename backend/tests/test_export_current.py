@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import delete, func, select, update
@@ -284,3 +284,21 @@ def test_authoritative_three_to_zero_keeps_old_snapshot_and_allows_retirement(ex
     old = c.get(PATH, headers=HEADERS, params={"limit": 1, "cursor": before["next_cursor"]})
     assert old.status_code == 200 and old.json()["total_count"] == 3
     assert old.json()["snapshot_id"] == before["snapshot_id"]
+
+
+def test_large_snapshot_keeps_order_values_and_utc(export_client):
+    c = export_client
+    _enable(c)
+    count = 801
+    _run(c, lambda s: _seed(s, c.app.state.settings, count=count))
+    page = c.get(PATH, headers=HEADERS, params={"limit": 5000}).json()
+    keys = [item["identity_key"] for item in page["items"]]
+    assert page["total_count"] == count and keys == sorted(f"road-{i}" for i in range(count))
+    assert all(item["speed"] == 80.0 + int(item["conzone_id"]) and item["route_name"] == "경부" for item in page["items"])
+    for field in ("observed_at", "collected_at"):
+        assert {datetime.fromisoformat(item[field]).utcoffset() for item in page["items"]} == {timedelta(0)}
+        assert abs(datetime.fromisoformat(page["items"][0][field]) - now_utc()) < timedelta(minutes=5)
+
+    async def ordinals(s):
+        return list(await s.scalars(select(ServiceExportSnapshotItem.ordinal).order_by(ServiceExportSnapshotItem.ordinal)))
+    assert _run(c, ordinals) == list(range(1, count + 1))

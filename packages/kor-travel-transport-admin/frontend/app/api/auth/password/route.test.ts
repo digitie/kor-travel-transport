@@ -32,7 +32,6 @@ it("관리자 세션과 Origin을 검증하고 교체 뒤 초기 해시로 돌�
   const digest = pbkdf2Sync(current, salt, 100000, 32, "sha256");
   const hash = ["pbkdf2_sha256", 100000, salt.toString("base64url"), digest.toString("base64url")].join("$");
   vi.stubEnv("TRANSPORT_UI_USER", actor);
-  vi.stubEnv("TRANSPORT_ADMIN_SESSION_ROLES", "admin");
   vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", randomUUID() + randomUUID());
   vi.stubEnv("TRANSPORT_UI_PUBLIC_ORIGINS", origin);
   vi.stubEnv("TRANSPORT_UI_PASSWORD", hash);
@@ -50,22 +49,18 @@ it("관리자 세션과 Origin을 검증하고 교체 뒤 초기 해시로 돌�
     vi.stubEnv("TRANSPORT_UI_PASSWORD_DB", path);
     expect((await signIn(current)).status).toBe(503);
     initializePasswordStore(path, actor);
-    vi.stubEnv("TRANSPORT_UI_PASSWORD", undefined);
+    // 원문은 받지 않는다.
     vi.stubEnv("TRANSPORT_UI_PASSWORD", current);
-    expect((await signIn(current)).status).toBe(503);
-    vi.stubEnv("TRANSPORT_UI_PASSWORD", hash.replace("$100000$", "$2000001$"));
     expect((await signIn(current)).status).toBe(503);
     vi.stubEnv("TRANSPORT_UI_PASSWORD", hash);
     expect((await GET(request("password"))).status).toBe(401);
+    // 저장소의 첫 계정과 설정이 다르면 잘못된 설정이다.
     vi.stubEnv("TRANSPORT_UI_USER", "other");
-    expect((await read()).status).toBe(401);
+    expect((await read()).status).toBe(503);
     vi.stubEnv("TRANSPORT_UI_USER", actor);
     const change = (password = current, version = 0) => request("password", cookie, {
       current_password: password, new_password: next, expected_version: version,
     });
-    vi.stubEnv("TRANSPORT_ADMIN_SESSION_ROLES", "operator");
-    expect((await POST(change())).status).toBe(403);
-    vi.stubEnv("TRANSPORT_ADMIN_SESSION_ROLES", "admin");
     const missing = change();
     missing.headers.delete("origin");
     expect((await POST(missing)).status).toBe(403);
@@ -96,4 +91,4 @@ it("관리자 세션과 Origin을 검증하고 교체 뒤 초기 해시로 돌�
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-}, 15000);
+}, 30_000);

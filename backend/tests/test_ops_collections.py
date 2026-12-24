@@ -70,7 +70,7 @@ def test_editable_collections_cannot_run_more_often(spec) -> None:
 
 
 def _settings(**values: Any) -> Settings:
-    return Settings(_env_file=None, database_url=PG_URL, enable_scheduler=False, ops_telemetry_enabled=True,
+    return Settings(_env_file=None, database_url=PG_URL, seed_sample_data=False, enable_scheduler=False, ops_telemetry_enabled=True,
                     ops_purge_interval_seconds=0, transport_admin_write_token=TOKEN, **values)
 
 

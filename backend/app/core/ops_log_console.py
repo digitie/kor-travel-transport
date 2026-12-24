@@ -53,9 +53,10 @@ FROM ops_console.ops_request_log
 """
 _AUDIT = """
 SELECT created_at AS at, action_id::text AS log_id, 'audit' AS source, 'INFO' AS level,
-       NULL::text AS logger, reason_code AS event, concat_ws(' ', action, target_id, coalesce(result, '-')) AS message,
+       NULL::text AS logger, reason_code AS event,
+       concat_ws(' ', effect->>'actor_name', action, target_id, coalesce(result, '-')) AS message,
        request_id, NULL::text AS run_id
-FROM ops_console.ops_action WHERE actor = :actor
+FROM ops_console.ops_action WHERE (CAST(:actor AS text) IS NULL OR actor = :actor)
 """
 _TIMELINE = {
     "request": f"""
@@ -74,10 +75,11 @@ _TIMELINE = {
         FROM ops_console.ops_log WHERE request_id = :rid""",
     "action": """
         SELECT created_at AS at, 'action' AS kind, action_id::text AS ref,
-               action || ' ' || coalesce(result, 'in_progress') AS summary, 'INFO' AS level,
+               concat_ws(' ', effect->>'actor_name', action, coalesce(result, 'in_progress')) AS summary, 'INFO' AS level,
                NULL::text AS method, NULL::text AS route, NULL::int AS status, NULL::int AS duration_ms
         FROM ops_console.ops_action
-        WHERE actor = :actor AND (request_id = :rid OR recovered_request_id = :rid OR resolved_request_id = :rid)""",
+        WHERE (CAST(:actor AS text) IS NULL OR actor = :actor)
+          AND (request_id = :rid OR recovered_request_id = :rid OR resolved_request_id = :rid)""",
 }
 
 
@@ -143,9 +145,10 @@ async def _combined(reads: OpsReads, branches: dict[str, str], params: dict[str,
 
 
 async def stored_logs(
-    reads: OpsReads, *, app: str, actor: str, source: Source, minutes: int,
+    reads: OpsReads, *, app: str, actor: str | None, source: Source, minutes: int,
     page_size: int, cursor: str | None, q: str | None, min_level: LogLevel | None,
 ) -> tuple[ConsoleLogs, OpsPageMeta, datetime, list[OpsSourceStatus]]:
+    # actor가 없으면 모든 계정의 동작을 읽는다(관리자).
     try:
         query = LogQuery(source=source, minutes=minutes, page_size=page_size, cursor=cursor,
                          q=q or "", min_level=min_level or "DEBUG")
@@ -185,7 +188,7 @@ async def stored_logs(
             status.anchor, sources)
 
 
-async def stored_timeline(reads: OpsReads, *, app: str, actor: str, request_id: str
+async def stored_timeline(reads: OpsReads, *, app: str, actor: str | None, request_id: str
                           ) -> tuple[OpsTimeline, list[OpsSourceStatus]]:
     async def load(union: str):
         engine = LogQueryEngine(rows_sql="", timeline_sql=union, timeline_limit=200, redact_extra=_extra)

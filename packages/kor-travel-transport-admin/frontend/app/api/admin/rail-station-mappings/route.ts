@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { hasAdminSession } from "@/lib/auth";
+import { type Admin, requireAdmin } from "@/lib/auth";
+import { adminHeaders } from "@/lib/ops-admin";
 import { isAllowedOrigin } from "@/lib/origin";
 import { boundedText, fetchNoStore } from "@/lib/upstream";
-import { ADMIN_ROLES_HEADER, adminRolesHeaderValue } from "@/lib/admin-roles";
 
 const API_PATH = "/v1/transport/admin/rail-station-mappings";
 
@@ -11,14 +11,14 @@ function deniedConfiguration() {
   return NextResponse.json({ detail: "역 매핑 관리 기능이 설정되지 않았습니다." }, { status: 503 });
 }
 
-async function forward(method: "GET" | "POST", body?: string) {
+async function forward(admin: Admin, method: "GET" | "POST", body?: string) {
   const token = process.env.TRANSPORT_ADMIN_WRITE_TOKEN ?? "";
   if (token.length < 32) return deniedConfiguration();
   try {
     const target = new URL(API_PATH, process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302");
     const response = await fetchNoStore(target, {
       method,
-      headers: { "x-transport-admin-token": token, [ADMIN_ROLES_HEADER]: adminRolesHeaderValue(), ...(body ? { "content-type": "application/json" } : {}) },
+      headers: { ...adminHeaders(admin, token), ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body } : {}),
     });
     return new NextResponse(response.body, {
@@ -31,12 +31,14 @@ async function forward(method: "GET" | "POST", body?: string) {
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await hasAdminSession(request))) return NextResponse.json({ detail: "로그인이 필요합니다." }, { status: 401 });
-  return forward("GET");
+  const admin = await requireAdmin(request);
+  if (admin instanceof NextResponse) return admin;
+  return forward(admin, "GET");
 }
 
 export async function POST(request: NextRequest) {
-  if (!(await hasAdminSession(request))) return NextResponse.json({ detail: "로그인이 필요합니다." }, { status: 401 });
+  const admin = await requireAdmin(request);
+  if (admin instanceof NextResponse) return admin;
   if (!isAllowedOrigin(request)) return NextResponse.json({ detail: "허용되지 않은 요청입니다." }, { status: 403 });
   if (!request.headers.get("content-type")?.startsWith("application/json")) {
     return NextResponse.json({ detail: "JSON 요청만 허용합니다." }, { status: 415 });
@@ -60,5 +62,5 @@ export async function POST(request: NextRequest) {
       })) {
     return NextResponse.json({ detail: "역 코드와 매핑 형식을 확인해 주세요." }, { status: 422 });
   }
-  return forward("POST", JSON.stringify({ expected_revision: body.expected_revision, mappings: body.mappings }));
+  return forward(admin, "POST", JSON.stringify({ expected_revision: body.expected_revision, mappings: body.mappings }));
 }

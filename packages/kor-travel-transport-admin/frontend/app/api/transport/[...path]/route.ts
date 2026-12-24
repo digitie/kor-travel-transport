@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 
 import { NextRequest, NextResponse } from "next/server";
 
-import { hasAdminSession } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { isAllowedOrigin } from "@/lib/origin";
 import { fetchNoStore, transportUpstreamUrl } from "@/lib/upstream";
 
@@ -15,7 +15,8 @@ function placesAdminLaneProof(): string | null {
 }
 
 export async function GET(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
-  if (!(await hasAdminSession(request))) return NextResponse.json({ detail: "로그인이 필요합니다." }, { status: 401 });
+  const admin = await requireAdmin(request);
+  if (admin instanceof NextResponse) return admin;
   const { path } = await context.params; const target = transportUpstreamUrl(path, request.nextUrl.searchParams);
   if (!target) return NextResponse.json({ detail: "허용되지 않은 transport API 경로입니다." }, { status: 404 });
   // 장소 지도와 충전소 목록은 backend 입장 제한이 관리 화면 몫(공개 요청과 따로 센다)으로 세도록 관리 줄 증명을 붙인다.
@@ -34,7 +35,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
 /** 요금 계산만 허용한다. 수집·DB 변경을 수행하는 admin POST는 중계하지 않는다. */
 export async function POST(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const noStore = { "cache-control": "no-store, private" };
-  if (!(await hasAdminSession(request))) return NextResponse.json({ detail: "로그인이 필요합니다." }, { status: 401, headers: noStore });
+  const admin = await requireAdmin(request);
+  if (admin instanceof NextResponse) return admin;
   const { path } = await context.params;
   if (path.join("/") !== "fees/calculate") return NextResponse.json({ detail: "허용되지 않은 transport API 경로입니다." }, { status: 404, headers: noStore });
   if (!isAllowedOrigin(request)) return NextResponse.json({ detail: "허용되지 않은 요청입니다." }, { status: 403, headers: noStore });

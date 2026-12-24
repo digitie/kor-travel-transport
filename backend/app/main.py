@@ -220,12 +220,15 @@ from app.services.rail_station_mapping import (
     catalog_digest,
     effective_station_mappings,
     lock_rail_station_reference_catalog,
+    keep_hidden_manual_mappings,
+    manual_mapping_change_count,
     mapping_revision,
     load_kric_station_mapping,
     provider_key,
     reference_catalog_digest,
     station_catalog,
     validate_manual_mappings,
+    visible_manual_mappings,
 )
 from app.services.bus_timetable_storage import save_bus_timetable, stored_bus_timetable
 from app.services.rail_timetable import HOLIDAY_FALLBACK_DESCRIPTION, stored_rail_timetables
@@ -262,6 +265,7 @@ from app.services.backup_restore import (
     backup_path_for_download,
     create_backup,
     list_backups,
+    regular_file_info,
     remove_backup,
     restore_backup,
     save_uploaded_backup,
@@ -773,7 +777,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # FastAPI raises RequestValidationError separately from HTTPException
         # for bad query/body params, so it needs its own RFC 7807 handler
         # to keep the "every error response uses the same shape" contract.
-        status_code = HTTPStatus.UNPROCESSABLE_ENTITY
+        status_code = HTTPStatus.UNPROCESSABLE_CONTENT
         return JSONResponse(
             status_code=status_code,
             content={
@@ -859,6 +863,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                     media_type="application/problem+json",
                 )
+            # 요청 로그에 계정 이름을 남긴다. 아래에서 거절해도 남는다.
+            ops_path = path.lower().startswith(ops_live.OPS_PREFIX)
+            request.state.actor = (ops_live.actor_name_from(request) if ops_path
+                                   else unquote(ops_live.actor_from(request)))
             # 역할 부족·역할 헤더 형식 오류(운영에서는 누락 포함)는 403이다 — 토큰이 맞은 BFF에는 경로가 이미 보인다.
             if not admin_role_allowed(request):
                 return JSONResponse(
@@ -1137,17 +1145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_rail_station_mappings(session: AsyncSession = Depends(get_db)) -> KricStationMappingResponse:
         registry, codes, places, catalog_sha256, automatic, manual_raw, effective = await load_kric_station_mapping(session)
         catalog_keys = {provider_key(row) for row in codes}
-        place_groups: dict[str, list[RailStationReference]] = {}
-        for place in places:
-            place_groups.setdefault(place.identity_key, []).append(place)
-        visible_manual: list[dict[str, str]] = []
-        for item in manual_raw:
-            try:
-                valid = validate_manual_mappings([item], catalog_keys)
-            except (TypeError, ValueError):
-                continue
-            if valid and len(place_groups.get(valid[0]["rail_station_identity_key"], [])) == 1:
-                visible_manual.extend(valid)
+        visible_manual = visible_manual_mappings(manual_raw, catalog_keys, places)
         auto_by_key = {
             (item["operator_code"], item["line_code"], item["station_code"]): item
             for item in automatic
@@ -1209,6 +1207,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def save_rail_station_mappings(
         payload: KricStationMappingSaveRequest,
+        request: Request,
         session: AsyncSession = Depends(get_db),
     ) -> KricStationMappingResponse:
         await lock_rail_station_reference_catalog(session)
@@ -1241,6 +1240,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             place_groups.setdefault(place.identity_key, []).append(place)
         if any(len(place_groups.get(item["rail_station_identity_key"], [])) != 1 for item in mappings):
             raise HTTPException(status_code=422, detail="현재 KRIC 기준정보에 없는 역입니다.")
+        # 본문이 목록 전체라 빈 목록이면 수동 연결이 모두 지워진다. 운영자는 화면처럼 한 번에 한 역만 바꾼다.
+        visible = visible_manual_mappings(manual_raw, catalog_keys, places)
+        changes = manual_mapping_change_count(visible, mappings)
+        if changes > 1 and not admin_roles.has_role(request.state.admin_roles, admin_roles.ADMIN):
+            raise HTTPException(status_code=403, detail="여러 역의 연결을 한 번에 바꾸는 것은 관리자만 할 수 있습니다.")
+        mappings = keep_hidden_manual_mappings(manual_raw, visible, mappings)
 
         for row in codes:
             row.rail_station_id = None
@@ -3546,7 +3551,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path = backup_path_for_download(resolved_settings.backup_dir, filename)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if path.is_symlink() or not path.is_file():
+        if regular_file_info(path) is None:
             raise HTTPException(status_code=404, detail="백업 파일을 찾지 못했습니다.")
         return FileResponse(path, media_type="application/octet-stream", filename=filename)
 

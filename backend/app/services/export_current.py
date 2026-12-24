@@ -15,9 +15,10 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from kortravelcommon.pg_errors import original_sqlstate
-from sqlalchemy import case, delete, insert, literal, select, text
+from sqlalchemy import Text, case, cast, delete, func, insert, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -248,6 +249,33 @@ async def expire_snapshots(session: AsyncSession, *, limit: int = 1) -> int:
     return len(ids)
 
 
+async def _store_in_database(session: AsyncSession, snapshot_id: str, columns, rows) -> tuple[int, int, str]:
+    """항목을 DB 안에서 JSON으로 만들어 문장 하나로 저장하고 `(행 수, 바이트, 지문)`을 준다.
+
+    행을 Python으로 가져와 다시 넣으면 느린 서버에서는 준비 시간 상한에 닿고, 그동안 다른 요청도 막는다.
+    """
+    def value(field, column):
+        if field not in ("observed_at", "collected_at"):
+            return column
+        return func.to_char(func.timezone("UTC", column), 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')
+
+    source = rows.with_only_columns(
+        literal(snapshot_id).label("snapshot_id"),
+        func.row_number().over(order_by=HighwayTrafficCurrent.identity_key).label("ordinal"),
+        func.jsonb_build_object(*(part for field, column in zip(_FIELDS, columns, strict=True)
+                                  for part in (cast(literal(field), Text), value(field, column)))).label("payload"),
+    )
+    item = ServiceExportSnapshotItem
+    stored = insert(item).from_select(["snapshot_id", "ordinal", "payload"], source).returning(
+        item.ordinal, cast(item.payload, Text).label("body")).cte("stored")
+    body = func.string_agg(stored.c.body, aggregate_order_by(literal("\n"), stored.c.ordinal))
+    count, size, digest = (await session.execute(select(
+        func.count(), func.coalesce(func.sum(func.octet_length(stored.c.body)), 0),
+        func.encode(func.sha256(func.convert_to(func.coalesce(body, ""), "UTF8")), "hex"),
+    ))).one()
+    return count, int(size), digest
+
+
 async def _freeze_traffic(
     session: AsyncSession, scope: str, head: HighwayTrafficCurrentState,
 ) -> ServiceExportSnapshot:
@@ -285,33 +313,33 @@ async def _freeze_traffic(
         if field == "collected_at" else getattr(HighwayTrafficCurrent, field)
         for field in _FIELDS
     ]
-    query = select(*columns).where(
+    rows = select(*columns).where(
         HighwayTrafficCurrent.source == TRAFFIC_SOURCE,
         HighwayTrafficCurrent.scope_key == scope,
-    ).order_by(HighwayTrafficCurrent.identity_key).limit(MAX_SNAPSHOT_ITEMS + 1)
-    stream = await session.stream(query.execution_options(yield_per=BATCH_SIZE))
-    try:
-        async for partition in stream.mappings().partitions(BATCH_SIZE):
-            if budget_exceeded(started):
-                raise unavailable(ProblemCode.EXPORT_PREPARE_TIMEOUT, STATEMENT_TIMEOUT_DETAIL)
-            items = []
-            for row in partition:
-                payload = dict(row)
-                for field in ("observed_at", "collected_at"):
-                    payload[field] = serialize_utc(payload[field]).isoformat()
-                body = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-                count += 1
-                size += len(body)
-                if count > MAX_SNAPSHOT_ITEMS or size > MAX_SNAPSHOT_BYTES:
-                    raise unavailable(ProblemCode.EXPORT_TOO_LARGE, "교통 snapshot 크기 상한을 초과했습니다.")
-                digest.update(body + b"\n")
-                items.append({"snapshot_id": snapshot_id, "ordinal": count, "payload": payload})
+    )
+    if session.bind.dialect.name == "postgresql":
+        count, size, content_digest = await _store_in_database(session, snapshot_id, columns, rows)
+        if budget_exceeded(started):
+            raise unavailable(ProblemCode.EXPORT_PREPARE_TIMEOUT, STATEMENT_TIMEOUT_DETAIL)
+    else:
+        items = []
+        for row in (await session.execute(rows.order_by(HighwayTrafficCurrent.identity_key))).mappings():
+            payload = dict(row)
+            for field in ("observed_at", "collected_at"):
+                payload[field] = serialize_utc(payload[field]).isoformat()
+            body = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+            count += 1
+            size += len(body)
+            digest.update(body + b"\n")
+            items.append({"snapshot_id": snapshot_id, "ordinal": count, "payload": payload})
+        if items:
             await session.execute(insert(ServiceExportSnapshotItem), items)
-    finally:
-        await stream.close()
+        content_digest = digest.hexdigest()
+    if count > MAX_SNAPSHOT_ITEMS or size > MAX_SNAPSHOT_BYTES:
+        raise unavailable(ProblemCode.EXPORT_TOO_LARGE, "교통 snapshot 크기 상한을 초과했습니다.")
     if count != head.member_count:
         raise unavailable(ProblemCode.EXPORT_SOURCE_INCONSISTENT, "교통 성공 집합의 membership이 일치하지 않습니다.")
-    snapshot.content_digest = digest.hexdigest()
+    snapshot.content_digest = content_digest
     await session.flush()
     return snapshot
 

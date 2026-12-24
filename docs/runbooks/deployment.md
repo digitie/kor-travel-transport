@@ -170,6 +170,19 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 PR #471이 든 release는 odroid에 Manager `e0888f71`(kor-travel-docker-manager #768) 이상을 설치한 뒤 배포한다. 그 전의 Manager는 재시도 시각 때문에
 유가 수집 간격을 짧게 재어 "주기 내 성공 없음" 경보를 일찍 울린다. 되돌릴 때는 transport를 먼저 되돌린다.
 
+### 관리자 계정 여러 개와 Python 3.14(PR #477)
+
+1. **Manager를 먼저 올린다.** 여러 계정을 아는 비밀번호 명령(`reset`, `disable`, `restore`)이 든 Manager #780 이상을 그 서버에 설치한다.
+2. **관리자 비밀번호가 해시인지 본다.** 원문이면 배포한 뒤 로그인이 503이다. 아래 명령은 값을 출력하지 않는다. `1`이면 해시이고, `0`이면 해시로 바꾼 다음 배포한다.
+
+   ```bash
+   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(docker ps -q --filter label=com.docker.compose.service=transport-admin-web)" | grep -c '^TRANSPORT_UI_PASSWORD=pbkdf2_sha256\$'
+   ```
+
+3. backend, code server, 관리 웹을 같은 배포에서 바꾼다. DB migration은 없다. 관리 웹만 먼저 바뀌면 백업 만들기와 로그인 기록의 권한이 화면 설명과 다르다.
+4. 배포한 뒤 기존 비밀번호로 로그인하고 `설정 > 비밀번호·키`의 계정 목록이 열리는지 본다. 계정 목록을 쓸 수 없다고 나오면 되돌린다.
+5. 이전 이미지로 되돌리면 첫 계정만 로그인된다. 더한 계정은 저장소에 남아 다시 올리면 그대로 쓴다.
+
 ### H1 curl healthcheck — 이미지와 compose를 같은 배포에서(2026-12-12, PR #372)
 
 compose의 새 healthcheck은 `curl` exec이다. **curl이 없는 옛 이미지에 새 compose가 붙으면 건강한 서비스가 unhealthy가 된다.**
@@ -615,7 +628,8 @@ Manager의 `apply-core-candidate`는 실행 중인 컨테이너의 환경을 물
 - 1월 6일 `parking-live`, 9일 `ferry` 실행의 `complete`·`done`·`total`. 여객선은 첫날 `complete=false`가 정상이고 다음 날 끝난다.
   예상 완료일은 주차 1월 6일, 여객선 1월 10일이다(선박 약 145척, 하루 100회 기준).
   마지막 회차(주차 9일, 여객선 15일)까지 못 끝내면 실패로 남는다.
-- `ferry` 실행의 `restart=true`, `stage=status`. 운항상태의 배가 예보의 80%보다 적어 게시하지 않았다는 뜻이다. 이전 자료는 그대로다. `reason`이 `too_early`면 마지막 배가 떠나기 전에 돌린 것이다. 손으로 돌릴 때도 22시 이후에 한다
+- 매월 15일 낮에 `ferry`를 손으로 돌리면 "이달에 이어받을 정기 실행이 없습니다"라는 실패가 나온다. 그날 22:20 정기 실행이 남아 있으므로 틀린 문구다. 자료에는 영향이 없으니 22:20 실행의 결과를 본다.
+- `ferry` 실행의 `restart=true`, `stage=status`. 운항상태의 배가 예보의 80%보다 적어 게시하지 않았다는 뜻이다. 이전 자료는 그대로다. `reason`이 `too_early`면 마지막 배가 떠나기 전에 돌린 것이다. `call_limit`이면 남은 호출로 하루치를 다 읽을 수 없어 멈춘 것이고 `status_pages_needed`가 필요한 쪽 수다([읽는 동안 행이 늘어난다](../design/2026-12-20-mobility.md#운항상태를-읽는-동안-행이-늘어난다)). 손으로 돌릴 때도 22시 이후에 한다
   ([배가 너무 적으면 게시하지 않는다](../design/2026-12-20-mobility.md#여러-날에-나눠-받기)).
 - 여객선이 끝난 실행의 `past_schedule_empty`. 0이면 공급자가 지난 날짜의 스케줄을 준다. 45 안팎이면 주지 않는 것이므로 수집 방식을 바꾼다
   ([여러 날에 나눠 받기](../design/2026-12-20-mobility.md#여러-날에-나눠-받기)).

@@ -86,7 +86,7 @@ def test_live_order_and_registered_topics_survive_cursor_outage(monkeypatch):
     runtime.engine.connect.side_effect = TimeoutError
     runtime.hub.topics = {
         spec.name: spec for spec in ops_live.DEFAULT_TOPICS
-        if spec.name in {"dagster.run", "log.tail", "action"}
+        if spec.name in {"dagster.run", "log.tail"}
     }
     app = FastAPI()
     app.include_router(ops_live.build_ops_router(
@@ -98,7 +98,7 @@ def test_live_order_and_registered_topics_survive_cursor_outage(monkeypatch):
         assert "live_cursor" not in body["meta"]
         assert body["data"] == {
             "ops_contract": 1, "capabilities": ["live", "calls", "logs", "resources"],
-            "topics": ["action", "dagster.run", "log.tail"], "actions": [],
+            "topics": ["dagster.run", "log.tail"], "actions": [],
         }
         monkeypatch.setattr(ops_live, "ADMIN_SCOPES", frozenset({"ops:read"}))
         assert client.get("/capabilities").json()["data"] == {
@@ -147,7 +147,7 @@ def test_live_ticket_replay_polling_and_ledger_replacement() -> None:
 
     with TestClient(create_app(settings)) as client:
         caps = client.get("/v1/ops/capabilities", headers=headers).json()
-        assert caps["data"]["topics"] == ["action", "log.tail"]
+        assert caps["data"]["topics"] == ["log.tail"]
         spec = {
             "sub_id": "logs",
             "topic": "log.tail",

@@ -46,9 +46,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const heading = getAdminPageHeading(pathname);
   // rail 하단 계정·권한(common AC-6). 응답 전·조회 실패면 표시하지 않는다(로그아웃은 그대로). 역할 형식 오류는
   // "권한 확인 불가"로 표시하고 본문 위에 공용 안내(AC-17)를 둔다 — 셸·로그아웃은 그대로다.
-  const identity = useAdminIdentity(pathname !== "/login" && !pathname?.startsWith("/public"));
+  // 로그인 화면과 임시 비밀번호를 바꾸는 화면(`/password`)에는 메뉴를 두지 않는다.
+  const bare = pathname === "/login" || pathname === "/password";
+  const identity = useAdminIdentity(!bare && !pathname?.startsWith("/public"));
 
-  if (pathname === "/login") return <>{children}</>;
+  if (bare) return <>{children}</>;
 
   return (
     <OpsMenuProvider scope={navigationKey}>

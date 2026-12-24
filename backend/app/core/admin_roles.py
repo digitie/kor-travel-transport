@@ -5,7 +5,7 @@
 기준 역할·위계·헤더 해석은 `kortravelcommon.admin_roles`(Python 1.7.0)를 그대로 다시 내보낸다. 이 모듈은 Transport 고유의
 경로·동작별 최소 역할만 정한다(라우트 등급은 앱이 주입한다 — AC-12).
 
-- 세션 역할: 관리 BFF env `TRANSPORT_ADMIN_SESSION_ROLES`(`roles_env_name("TRANSPORT_")`, 없으면 `admin`, 빈 값은 역할 없음).
+- 역할은 관리 화면에 로그인한 계정의 권한(`admin`, `operator`)이다. 관리 BFF가 요청마다 계정에서 읽는다.
 - 전달: 관리 BFF가 `x-transport-admin-roles`(쉼표 구분)로 싣는다. OpenAPI M8.1 형식 그대로다 — AppId `Transport-Admin`의
   `roles_header_name("Transport-Admin")` = `X-Transport-Admin-Roles`, 행위자 `actor_header_name("Transport-Admin")` =
   `X-Transport-Admin-Actor`(HTTP 헤더 이름은 대소문자를 가리지 않는다). 토큰이 맞은 요청에서만 읽는다(AC-14).
@@ -23,16 +23,13 @@ from kortravelcommon.admin_roles import (  # noqa: F401 — 공용 API를 이 �
     BASELINE_ROLES,
     OPERATOR,
     ROLE_LABELS,
-    ROLES_ENV_SUFFIX,
     VIEWER,
     actor_header_name,
     expand_roles,
     has_role,
     parse_roles,
     parse_roles_header,
-    parse_session_roles,
     role_labels,
-    roles_env_name,
     roles_header_name,
 )
 
@@ -46,14 +43,15 @@ _MAX_HEADER_CHARS = 200
 
 #: 관리 BFF 시스템 호출(로그인 전 기록)이라 세션 역할이 없다 — 토큰만 본다.
 _TOKEN_ONLY = {("POST", "/v1/admin/auth-events")}
-#: 읽기지만 admin만: 백업 파일 내려받기(DB 전체 — 런타임 설정의 provider 키 포함).
-_ADMIN_READS = (re.compile(r"^/v1/admin/backups/[^/]+$"),)
-#: 쓰기별 최소 역할. 위에서부터 첫 일치. 없으면 admin.
+#: 읽기지만 admin만: 백업 파일 내려받기(DB 전체 — 런타임 설정의 provider 키 포함), 로그인 기록.
+_ADMIN_READS = (re.compile(r"^/v1/admin/backups/[^/]+$"), re.compile(r"^/v1/admin/auth-events$"))
+#: 쓰기별 최소 역할. 위에서부터 첫 일치. 없으면 admin. 자료를 지우는 것은 메서드와 관계없이 operator로 두지 않는다
+#: (백업 만들기도 용량을 넘으면 오래된 백업을 지운다).
 _WRITES: tuple[tuple[str, re.Pattern[str], Role], ...] = (
     ("POST", re.compile(r"^/v1/admin/api-checks/[^/]+$"), "admin"),
     ("PATCH", re.compile(r"^/v1/admin/settings$"), "admin"),
     ("POST", re.compile(r"^/v1/admin/backups/restore$"), "admin"),
-    ("POST", re.compile(r"^/v1/admin/backups$"), "operator"),
+    ("POST", re.compile(r"^/v1/admin/backups$"), "admin"),
     ("POST", re.compile(r"^/v1/admin/collect$"), "operator"),
     # 좌표 보정·역 매핑 수동/자동 적용(운영 데이터 보정).
     ("POST", re.compile(r"^/v1/transport/admin/.+$"), "operator"),

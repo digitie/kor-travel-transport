@@ -4,6 +4,7 @@ import { useSettingsSession } from "@/components/settings-session";
 import {
   AuthEventSection, SettingsBoundary, useSettingsQuery, SecretSettingsForm, AdminPasswordSection, SettingsWorkspace, SettingsSection, providerKeyField, type AuthEventRow, type ProviderKeyItem,
 } from "@kor-travel/ui/settings";
+import { AdminAccountsSection, type AdminRoleOption } from "@kor-travel/ui/settings-accounts";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,12 @@ type SettingsResponse = { provider_keys: ProviderKeyItem[]; writable: boolean };
 const WRITES_CLOSED_NOTICE = "암호화 키(TRANSPORT_CREDENTIAL_ENCRYPTION_KEY)가 설정되지 않아 제공기관 키를 저장할 수 없습니다. 저장된 값이 없는 키는 환경 변수 값을 쓰고, 저장된 값은 읽지 못해 비어 있습니다. 저장된 값은 지울 수 있습니다.";
 
 const PAGE = 50;
+
+// API가 실제로 나눈 권한(`backend/app/core/admin_roles.py`)을 적는다. id는 계정의 권한과 같아야 한다.
+const ACCOUNT_ROLES: readonly AdminRoleOption[] = [
+  { id: "admin", label: "관리자", description: "모든 화면. 계정, 키, 수집 시각 변경, 강제 종료, 백업, 로그인 기록" },
+  { id: "operator", label: "운영자", description: "조회, 수집과 작업 실행, 좌표와 역 매핑 보정" },
+];
 
 /** 키 저장을 거절한 이유(API의 `code`). 모르는 코드는 공용 화면의 기본 문구로 보인다. */
 const KEY_ERRORS: Record<string, string> = {
@@ -38,11 +45,11 @@ async function readJsonFrom<T>(url: string, signal?: AbortSignal): Promise<T> {
   return readJson<T>(await fetch(url, { cache: "no-store", signal }));
 }
 
-/** 역할 설정 오류(403)는 일반 실패와 구분해 알린다. */
+/** 권한이 없는 것(403)은 일반 실패와 구분해 알린다. */
 function failureMessage(error: unknown, what: string) {
   const status = error instanceof Error ? (error as { status?: unknown }).status : undefined;
   return status === 403
-    ? `${what}을(를) 볼 수 있는 관리 역할이 없습니다. 관리 화면 역할 설정(TRANSPORT_ADMIN_SESSION_ROLES)을 확인하세요.`
+    ? `${what}을(를) 볼 권한이 없습니다. 관리자에게 이 계정의 권한을 확인해 달라고 하세요.`
     : `${what}을(를) 불러오지 못했습니다.`;
 }
 
@@ -159,23 +166,29 @@ function ProviderKeySections({ access }: { access: ReturnType<typeof useSettings
   );
 }
 
-/** 설정: 로그인 기록 · 제공기관 키 상태(읽기 전용) · 제공기관 키 변경(관리자). 공용 `@kor-travel/ui/settings` 구역을 쓴다. */
+/** 설정: 제공기관 키, 비밀번호와 계정, 로그인 기록. 공용 `@kor-travel/ui/settings` 구역을 쓴다. 바꾸는 일과 로그인 기록은 관리자만 한다. */
 export function SettingsClient({ view }: { view?: "audit" | "credentials" } = {}) {
   const access = useSettingsSession();
   const { sessionKey, identity, isAdmin } = access;
+  // "비밀번호·키"에서 관리자의 비밀번호는 계정 구역 안에 있다.
+  const ownPassword = view !== "audit" && !(view === "credentials" && isAdmin);
   return (
-    <div data-testid="transport-settings">
+    <div data-testid="transport-settings" className="grid min-w-0 gap-4">
+      {/* 창에 돌아와도 열린 임시 비밀번호 창이 남도록 세션 경계 밖에 둔다. */}
+      {view === "credentials" ? <AdminAccountsSection session={access} roles={ACCOUNT_ROLES} /> : null}
       <SettingsBoundary sessionKey={sessionKey} state={access.state}
         deniedMessage="관리자만 변경할 수 있습니다."
         errorFallback={<FailureNotice message={failureMessage(identity.query.error, "관리 권한")} onRetry={access.retry} />}>
         <SettingsWorkspace sections={{
           providers: view !== "audit" && <ProviderKeySections access={access} />,
-          credentials: view !== "audit" && isAdmin && (
+          credentials: ownPassword && (
             <div onSubmitCapture={access.guardPasswordSubmit}>
-              <AdminPasswordSection sessionKey={sessionKey} />
+              <AdminPasswordSection sessionKey={sessionKey} title="내 비밀번호" />
             </div>
           ),
-          audit: view !== "credentials" && sessionKey && <AuthEventsSection sessionKey={sessionKey} />,
+          audit: view !== "credentials" && sessionKey && (isAdmin
+            ? <AuthEventsSection sessionKey={sessionKey} />
+            : view === "audit" && <p role="status" className="m-0 text-sm">로그인 기록은 관리자만 볼 수 있습니다.</p>),
         }} />
       </SettingsBoundary>
     </div>

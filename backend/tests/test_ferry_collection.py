@@ -1,6 +1,7 @@
 """당일 여객선 전량 교체와 KOMSA 보조 항로의 국소 결측."""
 
 import asyncio
+import logging
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -514,3 +515,87 @@ async def test_specs_quota_stops_at_first_denial(client, monkeypatch, caplog, st
     assert f"KOMSA specs stage={stage} reason=quota" in caplog.text
     assert "retry=False" in caplog.text
     assert "private" not in caplog.text and "선박2" not in caplog.text
+
+
+def _growing(monkeypatch, versions):
+    """운항상태를 부를 때마다 `versions`의 다음 목록을 준다."""
+    calls = []
+
+    async def respond(self, request, **kwargs):
+        params = request.url.params
+        n, size = int(params["pageNo"]), int(params["numOfRows"])
+        rows = versions[min(len(calls), len(versions) - 1)]
+        calls.append(n)
+        return httpx.Response(200, request=request, json={"response": {
+            "header": {"resultCode": "200"},
+            "body": {"items": {"item": [
+                {**_ship(ship, params["rlvtYmd"]), "portcl_cd": port} for ship, port in rows[(n - 1) * size : n * size]
+            ]}, "totalCount": len(rows), "pageNo": n},
+        }})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    return calls
+
+
+async def _read_status(limit=100, spent=0):
+    report, used = {}, spent
+
+    async def reserve(_operation):
+        nonlocal used
+        used += 1
+        return used
+
+    async with DataGoKrMaritimeClient("private") as client:
+        read = source._ferry_reader("ferry", None, logging.getLogger("ferry"), reserve, day=DAY, daily_limit=limit,
+                                    report=report)
+        rows = await read("status", client.get_coastal_ferry_statuses, schedule_date=DAY)
+    return [(int(row["vessel_code"]), row["port_code"]) for row in rows], report
+
+
+@pytest.mark.parametrize("at", [0, 50, 98, 99, 100, 150, 250])
+async def test_status_growing_while_read_keeps_every_starting_row_once(monkeypatch, at):
+    start = [(i, "A") for i in range(250)]
+    added = [(900, "B"), (901, "B")]
+    calls = _growing(monkeypatch, [start, start[:at] + added + start[at:]])
+    rows, report = await _read_status()
+    assert calls == [1, 2, 3]
+    assert len(rows) == len(set(rows)) and set(start) <= set(rows)
+    late = len(set(rows) - set(start))
+    # 이미 읽은 첫 쪽에 끼어든 행만 받지 못한다.
+    assert late == (0 if at < 99 else 1 if at == 99 else 2)
+    assert report == {"status_rows_grown": 2, "status_rows_repeated": 2 - late, "status_rows_missed": 2 - late}
+
+
+async def test_status_growth_can_add_a_page_and_keeps_provider_duplicates(monkeypatch):
+    # 공급자가 원래 두 번 준 행은 늘어난 것이 없으면 빼지 않는다.
+    start = [(i, "A") for i in range(99)] + [(7, "A"), (7, "A")]
+    calls = _growing(monkeypatch, [start])
+    rows, report = await _read_status()
+    assert (calls, rows, report) == ([1, 2], start, {})
+    grown = [(i, "A") for i in range(101)]
+    calls = _growing(monkeypatch, [grown, grown, grown + [(500 + i, "B") for i in range(120)]])
+    rows, report = await _read_status()
+    assert (calls, rows, report) == ([1, 2], grown, {})
+    calls = _growing(monkeypatch, [grown, grown + [(500 + i, "B") for i in range(120)]])
+    rows, report = await _read_status()
+    assert calls == [1, 2, 3] and len(rows) == 221
+    assert report == {"status_rows_grown": 120, "status_rows_repeated": 0, "status_rows_missed": 0}
+
+
+async def test_status_shrinking_is_rejected(monkeypatch):
+    rows = [(i, "A") for i in range(250)]
+    _growing(monkeypatch, [rows, rows[1:]])
+    with pytest.raises(KricServerError, match="totalCount"):
+        await _read_status()
+
+
+@pytest.mark.parametrize(("limit", "spent", "stopped"), [(100, 0, False), (6, 0, False), (5, 0, True), (100, 95, True)])
+async def test_status_stops_before_daily_limit_when_pages_do_not_fit(monkeypatch, caplog, limit, spent, stopped):
+    calls = _growing(monkeypatch, [[(i, "A") for i in range(250)]])
+    if not stopped:
+        assert len((await _read_status(limit, spent))[0]) == 250
+        return
+    with pytest.raises(source.CollectionRestart) as error:
+        await _read_status(limit, spent)
+    assert calls == [1] and (error.value.stage, error.value.done, error.value.total) == ("status", 1, 3)
+    assert "reason=call_limit pages=3" in caplog.text

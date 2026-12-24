@@ -12,6 +12,8 @@ if (!LOOPBACK_HOSTS.includes(baseURL.hostname)) {
 export default defineConfig({
   ...shared,
   testIgnore: LIVE_SPECS,
+  // 한 주소에서는 로그인을 한 번에 하나만 확인한다. 함께 도는 worker가 서로 막지 않게 주소를 나눈다(`scripts/e2e-login-env.mjs`가 프록시 한 단을 켠다).
+  use: { ...shared.use, extraHTTPHeaders: { "x-forwarded-for": `198.51.100.${Number(process.env.TEST_PARALLEL_INDEX ?? 0) + 1}` } },
   webServer: evServer && {
     command: `npm run start -- --hostname ${evServer.hostname} --port ${evServer.port}`,
     wait: { stdout: /Ready in/ },

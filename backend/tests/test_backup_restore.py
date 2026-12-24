@@ -12,7 +12,9 @@ from app.services.backup_restore import (
     BACKUP_NAME_PATTERN,
     _postgres_command_database,
     list_backups,
+    regular_file_info,
     remove_backup,
+    restore_backup,
     save_uploaded_backup,
 )
 
@@ -56,6 +58,31 @@ async def test_uploaded_backup_is_safely_named_and_listed(tmp_path: Path) -> Non
     assert uploaded.size_bytes == 8
     items = await list_backups(str(tmp_path))
     assert [item.filename for item in items] == [uploaded.filename]
+
+
+@pytest.mark.asyncio
+async def test_listing_reports_unreadable_backups_instead_of_an_empty_list(tmp_path: Path, monkeypatch) -> None:
+    uploaded = await save_uploaded_backup(FakeUpload([b"dump"]), str(tmp_path))
+    link = "kor-travel-transport-20261224T000000Z.dump"
+    (tmp_path / link).symlink_to(tmp_path / uploaded.filename)
+    assert [item.filename for item in await list_backups(str(tmp_path))] == [uploaded.filename]
+
+    original = Path.lstat
+
+    def denied(path: Path):
+        if path.name == uploaded.filename:
+            raise PermissionError(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", denied)
+    with pytest.raises(PermissionError):
+        await list_backups(str(tmp_path))
+    # 복원과 내려받기도 "파일이 없다"로 답하지 않는다.
+    with pytest.raises(PermissionError):
+        await restore_backup(str(tmp_path), "postgresql://localhost:1/none", uploaded.filename, 1)
+    monkeypatch.setattr(Path, "lstat", original)
+    assert regular_file_info(tmp_path / uploaded.filename) is not None
+    assert regular_file_info(tmp_path / link) is None and regular_file_info(tmp_path / "none.dump") is None
 
 
 def test_pg_dump_url_does_not_expose_password_in_argv() -> None:

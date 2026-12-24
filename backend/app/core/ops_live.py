@@ -7,9 +7,9 @@
 
 - **인증(REST·polling)**: 관리 BFF가 이미 쓰는 `x-transport-admin-token`. `/v1/ops`는 `app.main`의 관리자 경로 미들웨어
   (`ADMIN_PATH_PREFIXES`)에도 들어 있어 토큰 없는 요청은 다른 관리자 경로처럼 404다. 라우트 의존성이 같은 판정을 한 번
-  더 한다(정본). 주체는 BFF가 싣는 `x-transport-admin-actor`(세션 사용자 이름)의 **HMAC**(`u_…`)이고 원문 이름은 남기지
-  않는다(§10 — ticket payload는 base64라 proxy 로그에 보일 수 있다). 관리자 역할이 하나라 scope는 `ops:read`·`ops:logs`·
-  `ops:metrics` 셋 다.
+  더 한다(정본). 주체는 BFF가 싣는 `x-transport-admin-actor`의 **HMAC**(`u_…`)이고 ticket에는 원문 이름을 싣지
+  않는다(§10 — ticket payload는 base64라 proxy 로그에 보일 수 있다). 계정 이름은 동작 기록과 요청 로그에만 남긴다.
+  scope는 계정의 역할과 관계없이 `ops:read`·`ops:logs`·`ops:metrics` 셋 다다.
 - **WS `/v1/ops/live`**: 브라우저가 API origin에 직접 붙는다(설계 Q1 — 공개 gateway 12301의 `location = /v1/ops/live`만
   열린다). HTTP 미들웨어(관리자 토큰 판정 포함)는 WebSocket scope를 지나치므로 경계는 `Origin` 허용 목록
   (`KT_OPS_LIVE_ALLOWED_ORIGINS`, accept 전 HTTP 403)과 BFF가 발급한 30초 1회용 ticket(`Sec-WebSocket-Protocol`)이다.
@@ -63,7 +63,7 @@ OPS_PREFIX = "/v1/ops"
 SCOPE_READ = "ops:read"
 SCOPE_LOGS = "ops:logs"
 SCOPE_METRICS = "ops:metrics"
-#: 관리자 역할이 하나라(BFF 비밀번호 로그인) 세션 하나가 셋 다 갖는다(§10.1 — 앱 역할 정책).
+#: 로그인한 계정은 셋 다 갖는다(§10.1 — 앱 역할 정책). 계정마다 다른 것은 실시간으로 보내지 않는다.
 _FULL_ADMIN_SCOPES = frozenset({SCOPE_READ, SCOPE_LOGS, SCOPE_METRICS})
 ADMIN_SCOPES = _FULL_ADMIN_SCOPES
 ADMIN_TOKEN_HEADER = "x-transport-admin-token"
@@ -75,7 +75,8 @@ DEFAULT_ACTOR = "transport-admin"
 MAX_ACTOR_CHARS = 200
 MIN_TICKET_KEY_BYTES = 32
 #: PR①이 내는 원장 topic(`ops_log`와 같은 transaction의 `log.tail`).
-TELEMETRY_TOPICS = ("log.tail", "action")
+#: `action`은 뺀다. 공용 채널은 계정으로 거르지 않아 운영자에게 다른 계정의 동작이 가고, 구독하는 화면도 없다.
+TELEMETRY_TOPICS = ("log.tail",)
 #: 브리지가 켜졌을 때만 내는 topic.
 BRIDGE_TOPICS = ("dagster.run", "dagster.step", "dagster.run_log", "failure.signature")
 #: hub·브리지 전용 pool — 재전송 동시(2) + tailer + ticket claim·hello + 브리지 fenced transaction.
@@ -150,7 +151,7 @@ def _subject_key(settings: Settings) -> bytes:
 
 
 def subject_for(settings: Settings, actor: str) -> str:
-    """주체 = 관리자 이름의 HMAC(불투명 id, 설계 §10). 원문 이름은 `actor`·ticket·요청 로그에 남지 않는다."""
+    """주체 = 관리자 이름의 HMAC(불투명 id, 설계 §10). 화면에 보일 이름은 `AdminPrincipal.name`으로 따로 남긴다."""
     return "u_" + hmac.new(_subject_key(settings), actor.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
 
 
@@ -290,12 +291,13 @@ def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Calla
                                                request.headers.get(ADMIN_TOKEN_HEADER)):
             raise HTTPException(status_code=404, detail=not_found_detail)
         sub = subject_for(settings, actor_from(request))
-        request.state.actor = sub
+        name = actor_name_from(request)
+        request.state.actor = name or sub
         actor_var.set(sub)
         # 형식이 틀린 역할 헤더는 미들웨어가 먼저 403으로 닫는다. 여기서는 동작 없음(빈 역할)으로 둔다.
         roles = admin_roles.request_roles(request.headers.get(admin_roles.ROLES_HEADER),
                                         required=settings.transport_admin_roles_required)
-        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset(), name=actor_name_from(request))
+        return AdminPrincipal(sub=sub, scopes=ADMIN_SCOPES, roles=roles or frozenset(), name=name)
 
     return ops_principal
 

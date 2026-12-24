@@ -1,16 +1,26 @@
-# Transport 관리 UI 비밀번호 교체
+# Transport 관리 UI 계정과 비밀번호
 
-`TRANSPORT_UI_PASSWORD_DB`를 생략하면 기존 로그인 설정을 사용한다. 조회는 200과 `state: "unconfigured"`, 교체는 503이다.
+## 계정과 권한
+
+- `설정 > 비밀번호·키`에서 관리자가 계정을 더하고, 권한을 바꾸고, 사용을 중지한다. 저장소가 켜져 있어야 한다.
+- 권한은 두 가지다. 관리자(`admin`)는 모든 화면을, 운영자(`operator`)는 조회, 수집과 작업 실행, 좌표와 역 매핑 보정을 쓴다. 수동으로 이은 역을 여러 개 한 번에 바꾸거나 지우는 것은 관리자만 한다.
+  계정, 키, 수집 시각 변경, 강제 종료, 백업, 로그인 기록은 관리자만 한다. 경로별 권한은 `backend/app/core/admin_roles.py`가 정한다.
+- 새 계정은 임시 비밀번호로 로그인해 `/password`에서 새 비밀번호를 정한다. 그 전에는 다른 화면과 API가 열리지 않는다.
+- 권한 변경과 사용 중지는 다음 요청부터 적용된다. 첫 계정(`TRANSPORT_UI_USER`)은 멈출 수 없다.
+- 누구나 자기 비밀번호를 바꾼다.
+- 관리 API는 요청한 계정의 이름을 받는다. 쓰기 요청의 이름은 거절된 것까지 요청 로그(7일 보관), 운영 동작은 동작 원장, 키 변경은 키 목록에 남는다. 동작 기록은 관리자가 모든 계정의 것을, 운영자가 자기 것만 본다.
+- 이 기능이 없는 이전 이미지로 돌아가면 첫 계정만 로그인된다. 더한 계정은 저장소에 남는다.
+
+`TRANSPORT_UI_PASSWORD_DB`를 생략하면 `TRANSPORT_UI_PASSWORD`의 계정 하나로 동작한다. 조회는 200과 `state: "unconfigured"`, 교체는 503이다.
 빈 값도 설정으로 간주한다. 활성화한 뒤에는 파일 누락, 권한 오류, 계정 불일치 시 로그인을 거부한다.
 
 ## 최초 준비
 
-- 기존 `TRANSPORT_UI_PASSWORD`에 `pbkdf2_sha256$반복수$salt$hash` 해시를 사용한다. salt와 32바이트 해시의 인코딩은 패딩 없는 Base64URL이다.
+- `TRANSPORT_UI_PASSWORD`에 `pbkdf2_sha256$반복수$salt$hash` 해시를 사용한다. salt와 32바이트 해시의 인코딩은 패딩 없는 Base64URL이다.
 - `TRANSPORT_UI_SESSION_SECRET`에는 독립적인 무작위 비밀을 유지한다. 계정은 `TRANSPORT_UI_USER`의 앞뒤 공백을 제거한 값이며 기본값은 admin이다.
-- `TRANSPORT_ADMIN_SESSION_ROLES`에서 admin 역할이 있는 세션만 교체할 수 있다. 프록시가 외부 Host와 전달 헤더를 검증하고 덮어써야 한다. POST에는 허용된 Origin이 필수다.
+- 프록시가 외부 Host와 전달 헤더를 검증하고 덮어써야 한다. POST에는 허용된 Origin이 필수다.
 
-기존 평문 설정 `TRANSPORT_UI_PASSWORD`만으로는 저장소를 초기 사용하지 못한다. 활성화 전에 같은 비밀번호의 PBKDF2 해시로 바꾼다.
-반복 상한은 2,000,000회다.
+원문 비밀번호는 받지 않는다. `TRANSPORT_UI_PASSWORD`에 원문이 있으면 로그인은 503이다.
 주소마다 로그인을 제한하려면 앞단 프록시가 쓴 X-Forwarded-For와 그 단 수(`TRANSPORT_UI_TRUSTED_PROXY_HOPS`, 비었으면 옛 `TRANSPORT_UI_TRUST_PROXY`)가 필요하다. 아니면 전체를 묶어 1분에 20회로 제한한다. 공개 fuel 모드에는 이 저장소를 연결하지 않는다.
 
 ## 운영에서 켜기

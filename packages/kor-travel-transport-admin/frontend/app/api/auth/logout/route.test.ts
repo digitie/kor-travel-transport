@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { createSessionValue, SESSION_COOKIE, verifySessionValue } from "@/lib/session";
+import { adminSession, createSessionValue, SESSION_COOKIE } from "@/lib/session";
 import { POST } from "./route";
 
 const origin = "https://transport.test";
@@ -18,11 +18,12 @@ afterEach(() => vi.unstubAllEnvs());
 
 it("세션을 폐기하고 지금 주소를 바꾸지 않는 상대 경로로 로그인 화면에 보낸다", async () => {
   const session = await createSessionValue("admin");
-  expect(await verifySessionValue(session)).toBe(true);
+  const status = async () => (await adminSession().verify(session)).status;
+  expect(await status()).toBe("valid");
   const response = await POST(request(`${SESSION_COOKIE}=${session}`));
   expect([response.status, response.headers.get("location")]).toEqual([303, "/login"]);
   expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
-  expect(await verifySessionValue(session)).toBe(false);
+  expect(await status()).toBe("invalid");
 });
 
 it("다른 출처의 로그아웃은 거절한다", async () => {

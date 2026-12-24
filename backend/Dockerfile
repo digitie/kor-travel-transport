@@ -1,7 +1,7 @@
 # MCP Apps는 빌더 CPU에서 무비밀 단일 HTML로 묶고, Python 런타임에는 결과만 복사한다.
 # 베이스 이미지는 common 권장안(docs/standards/container-base-images.md §3·§4)을 따른다 — tag에 배포판을 적고
 # multi-arch index digest(linux/amd64·linux/arm64 포함, 2026-12-19 `docker buildx imagetools inspect`로 확인)를 병기한다.
-# node:26.15.1-trixie-slim(Debian 13) · python:3.12-slim-trixie(Python 3.12, Debian 13). 갱신 절차는 권장안 §4.3.
+# node:26.15.1-trixie-slim(Debian 13) · python:3.14-slim-trixie(Python 3.14, Debian 13, 2026-12-24 확인). 갱신 절차는 권장안 §4.3.
 FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS fuel-mcp-ui
 WORKDIR /ui/packages/kor-travel-fuel-mcp-ui
 COPY packages/kor-travel-fuel-mcp-ui/package.json packages/kor-travel-fuel-mcp-ui/package-lock.json packages/kor-travel-fuel-mcp-ui/.npmrc ./
@@ -27,7 +27,7 @@ COPY --from=fuel-mcp-ui /ui/backend/app/fuel_widget/index.html /index.html
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # ── builder: 컴파일러·헤더·git은 여기에만 둔다(권장안 §6.1). 결과(/opt/venv)만 runtime으로 복사한다. ──
-FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS python-builder
+FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS python-builder
 ARG TARGETARCH
 
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -49,7 +49,7 @@ RUN apt-get update \
 # GDAL binding은 시스템 ABI에 맞추되 소스 변경마다 native 재컴파일하지 않는다. PyPI GDAL은 sdist뿐이라 C++ 컴파일이
 # arm64(QEMU)에서 30분을 넘는다 — pip가 빌드한 wheel을 arch별 cache mount(SOABI·glibc·GDAL 판 하위 경로)에 남겨, 베이스나
 # apt 레이어가 바뀌어도 같은 조합이면 다시 컴파일하지 않는다(common 권장안 §7.2).
-RUN --mount=type=cache,id=transport-gdal-wheel-py312-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
+RUN --mount=type=cache,id=transport-gdal-wheel-py314-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
     pip install --no-cache-dir --upgrade pip \
     && GDAL_VERSION="$(gdal-config --version)" \
     && WHEEL_CACHE_ABI="$(python -I -c 'import os, sysconfig; abi=sysconfig.get_config_var("SOABI"); libc=os.confstr("CS_GNU_LIBC_VERSION"); assert abi and libc; print(abi+"-"+libc.replace(" ", "-"))')" \
@@ -59,7 +59,7 @@ RUN --mount=type=cache,id=transport-gdal-wheel-py312-${TARGETARCH},target=/root/
 
 COPY --chmod=0644 backend/pyproject.toml backend/uv.lock /app/
 
-RUN --mount=type=cache,id=transport-pip-py312-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
+RUN --mount=type=cache,id=transport-pip-py314-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
     uv export --locked --extra dev --no-emit-project --no-hashes \
         --format requirements.txt --output-file /tmp/backend-requirements.txt \
     && GDAL_VERSION="$(gdal-config --version)" \
@@ -69,7 +69,7 @@ RUN --mount=type=cache,id=transport-pip-py312-${TARGETARCH},target=/root/.cache/
          python -m pip install --no-deps -r /tmp/backend-requirements.txt
 
 # ── runtime: 마지막 stage다(build-images.py의 backend recipe는 target 없이 마지막 stage를 쓴다). ──
-FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 AS runtime
+FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS runtime
 ARG TARGETARCH
 
 # uv는 builder에만 있다. HOME은 USER의 passwd 항목(/home/appuser)에서 Docker가 정한다.
@@ -115,7 +115,7 @@ COPY docker-compose.shared.yml /app/compose-contract/docker-compose.shared.yml
 
 # 앱만 editable로 설치한다(의존은 builder의 /opt/venv). GDAL 판은 runtime의 osgeo에서 읽어 builder와 같은 cache 범위를 쓰고,
 # 그 import가 libgdal36 위에서 바인딩이 실제로 로드되는지도 확인한다(gdal-config는 builder의 libgdal-dev에만 있다).
-RUN --mount=type=cache,id=transport-pip-py312-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
+RUN --mount=type=cache,id=transport-pip-py314-${TARGETARCH},target=/root/.cache/pip,sharing=locked \
     GDAL_VERSION="$(python -I -c 'from osgeo import gdal; print(gdal.__version__)')" \
     && WHEEL_CACHE_ABI="$(python -I -c 'import os, sysconfig; abi=sysconfig.get_config_var("SOABI"); libc=os.confstr("CS_GNU_LIBC_VERSION"); assert abi and libc; print(abi+"-"+libc.replace(" ", "-"))')" \
     && env -u PIP_NO_CACHE_DIR \

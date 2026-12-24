@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from kortravelcommon.pg_errors import original_sqlstate
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
@@ -326,6 +326,55 @@ def validate_manual_mappings(mappings: Any, catalog_keys: set[tuple[str, str, st
             "note": note,
         })
     return sorted(validated, key=lambda row: (row["operator_code"], row["line_code"], row["station_code"]))
+
+
+def visible_manual_mappings(
+    manual_raw: Any, catalog_keys: set[tuple[str, str, str]], places: Iterable[Any],
+) -> list[dict[str, str]]:
+    """저장된 수동 연결 가운데 지금 코드와 장소로 확인되는 것. 관리 화면이 보고 다시 보내는 목록이다."""
+    place_counts = Counter(str(place.identity_key) for place in places)
+    visible: list[dict[str, str]] = []
+    for item in manual_raw or []:
+        try:
+            valid = validate_manual_mappings([item], catalog_keys)
+        except (TypeError, ValueError):
+            continue
+        visible.extend(row for row in valid if place_counts[row["rail_station_identity_key"]] == 1)
+    return visible
+
+
+def keep_hidden_manual_mappings(
+    manual_raw: Any, visible: list[dict[str, str]], saved: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    """화면에 보이지 않는 기존 연결을 저장할 목록에 남긴다.
+
+    원천 목록에서 잠깐 빠진 코드나 역의 연결은 화면에 없어 본문에도 없다. 그대로 바꾸면 되살아나도 돌아오지 않는다.
+    이번에 저장하는 역 코드나 대상 역과 겹치는 것만 버린다.
+    """
+    def identity(row: Mapping[str, Any]) -> tuple[tuple[str, ...], str]:
+        return (tuple(row[field].strip() for field in ("operator_code", "line_code", "station_code")),
+                row["rail_station_identity_key"].strip())
+
+    kept: list[dict[str, Any]] = list(saved)
+    known = {identity(row)[0] for row in (*visible, *saved)}
+    targets = {identity(row)[1] for row in saved}
+    for row in manual_raw or []:
+        if not isinstance(row, dict) or any(not isinstance(row.get(field), str) or not row[field].strip() for field in (
+                "operator_code", "line_code", "station_code", "rail_station_identity_key")):
+            continue
+        code, target = identity(row)
+        if code not in known and target not in targets:
+            kept.append(row)
+            known.add(code)
+            targets.add(target)
+    return sorted(kept, key=lambda row: identity(row)[0])
+
+
+def manual_mapping_change_count(before: list[dict[str, str]], after: list[dict[str, str]]) -> int:
+    """새로 잇거나, 바꾸거나, 지운 역 코드 수."""
+    old, new = ({(row["operator_code"], row["line_code"], row["station_code"]):
+                 (row["rail_station_identity_key"], row["note"]) for row in rows} for rows in (before, after))
+    return sum(old.get(key) != new.get(key) for key in old.keys() | new.keys())
 
 
 def effective_station_mappings(
@@ -675,6 +724,12 @@ async def persisted_station_links(session, ids, context):
         key = (row.operator_code, row.line_code, row.station_code)
         manual = context["manual"].get(key)
         automatic = context["automatic"].get(key)
+        if (manual and automatic and automatic.get("rail_station_identity_key") == row.identity_key
+                and manual.get("rail_station_identity_key") != row.identity_key
+                and await session.scalar(select(func.count()).select_from(RailStationReference).where(
+                    RailStationReference.source == "kric_public_file",
+                    RailStationReference.identity_key == manual.get("rail_station_identity_key"))) != 1):
+            manual = None  # 대상 역이 지금 기준정보에 없는 수동 연결은 자동 연결로 대신한다(effective_station_mappings).
         mapping = manual or automatic
         method = "persisted"
         if mapping:

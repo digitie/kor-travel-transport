@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import get_args
@@ -234,6 +235,69 @@ async def pages(method, *, allow_initial_denial=False, **kwargs):
         if pagination.complete or len(page) < 100:
             return rows
     raise ValueError("항로 페이지 한도 초과")
+
+
+class StatusPages:
+    """읽는 동안 늘어나는 운항상태의 쪽 상태(SDK `KomsaPagination` 대신 넘긴다).
+
+    운항상태는 배가 항구를 지날 때마다 행이 늘고 출항 시각 순서로 온다(2026-12-24 실측: 05:41 10행, 08:08 495행). 새 행은 이미 읽은
+    쪽에도 끼어들어 뒤의 행을 다음 쪽으로 민다. 그래서 총 건수가 느는 것은 받아들이고, 주는 것은 읽지 못한 행이 생기므로 거절한다.
+    """
+
+    def __init__(self) -> None:
+        self.first: int | None = None
+        self.total: int | None = None
+        self.pages = 0
+        self.complete = False
+
+    @property
+    def grown(self) -> int:
+        return (self.total or 0) - (self.first or 0)
+
+    def _record(self, page_no: int, limit: int, count: int, total: int | None) -> None:
+        if self.complete or page_no != self.pages + 1:
+            raise KricInvalidParameterError("KOMSA 페이지 순서 오류")
+        if self.pages and (total is None) != (self.total is None) or total is not None and total < (self.total or 0):
+            raise KricServerError("KOMSA totalCount 변경 또는 누락")
+        if not self.pages:
+            self.first = total
+        self.total, self.pages = total, page_no
+        self.complete = count < limit if total is None else page_no * limit >= total
+
+
+def _status_identity(row):
+    # 승하선 인원은 같은 행에서도 바뀔 수 있다.
+    return json.dumps({k: v for k, v in row.items() if k not in {"embarked_count", "disembarked_count"}}, sort_keys=True)
+
+
+async def status_pages(method, *, check_budget, **kwargs):
+    """운항상태 전체와 `{읽는 동안 는 행, 다시 나와 뺀 행, 끼어들어 못 받은 행}`.
+
+    읽기 시작할 때 있던 행은 모두 받는다. 새 행이 끼어들면 뒤의 행은 뒤로만 밀려 다음 쪽에서 다시 나올 뿐 건너뛰지 않는다. 다시 나온
+    행은 는 만큼까지만 뺀다. 공급자가 원래 두 번 주는 행은 그대로 둔다. 못 받는 것은 이미 읽은 쪽에 그 뒤 끼어든 행뿐이라 다시 읽지
+    않고 수만 남긴다.
+    """
+    state, rows, seen, repeated = StatusPages(), [], Counter(), 0
+    for n in range(1, 101):
+        page = [_maritime_fields(x) for x in await method(page_no=n, num_of_rows=100, pagination=state, **kwargs)]
+        fresh = []
+        for row in page:
+            key = _status_identity(row)
+            if repeated < state.grown and seen[key]:
+                seen[key] -= 1
+                repeated += 1
+            else:
+                fresh.append((key, row))
+        seen.update(key for key, _ in fresh)
+        rows.extend(row for _, row in fresh)
+        if state.complete or len(page) < 100:
+            break
+        if state.total is not None:
+            check_budget(n, -(-state.total // 100))
+    else:
+        raise ValueError("운항상태 페이지 한도 초과")
+    missed = max(0, (state.total or 0) - len(rows))
+    return rows, {"status_rows_grown": state.grown, "status_rows_repeated": repeated, "status_rows_missed": missed}
 
 
 _ROUTES = ("licensed", "operating")
@@ -546,7 +610,7 @@ FERRY_OPERATIONS = {
 }
 
 
-def _ferry_reader(dataset, check_owner, log, reserve, *, day=None):
+def _ferry_reader(dataset, check_owner, log, reserve, *, day=None, daily_limit=None, report=None):
     """KOMSA 단계 하나를 끝까지 읽는 함수. 호출 수를 세고 일시 오류만 단계마다 정한 횟수까지 다시 부른다.
 
     `day`는 회차의 기준일(KST)이다. 부르는 날이 그보다 뒤면 지난 날짜를 묻는 것으로 본다.
@@ -554,18 +618,18 @@ def _ferry_reader(dataset, check_owner, log, reserve, *, day=None):
     retries = dict.fromkeys(FERRY_OPERATIONS, 0)
 
     async def read(stage, method, *, ordinal=0, **params):
-        calls = 0
+        calls = spent = 0
         seen = set()
 
         async def request(**kwargs):
-            nonlocal calls
+            nonlocal calls, spent
             page_no = kwargs["page_no"]
             while True:
                 if calls >= 100:
                     log.warning("KOMSA %s stage=%s reason=request_limit", dataset, stage)
                     raise ValueError("항로 페이지 한도 초과")
                 calls += 1
-                await reserve(FERRY_OPERATIONS[stage])
+                spent = await reserve(FERRY_OPERATIONS[stage]) or 0
                 try:
                     page = await method(**kwargs)
                     break
@@ -595,9 +659,27 @@ def _ferry_reader(dataset, check_owner, log, reserve, *, day=None):
                 seen.add(fingerprint)
             return page
 
+        def check_budget(done, needed):
+            """남은 쪽을 다 읽을 호출이 오늘 남아 있지 않으면 한도를 채우기 전에 멈춘다. 일부만 받은 날은 어차피 게시하지 못한다."""
+            if dataset != "ferry" or not daily_limit or spent + needed - done + FERRY_STAGE_RETRIES <= daily_limit:
+                return
+            if report is not None:
+                report.update(reason="call_limit", status_pages_needed=needed, status_calls_today=spent,
+                              daily_call_limit=daily_limit)
+            log.warning("KOMSA %s stage=%s reason=call_limit pages=%d calls=%d limit=%d", dataset, stage, needed, spent,
+                        daily_limit)
+            raise CollectionRestart(stage, done, needed)
+
         if stage == "route":
             return await _ferry_routes(request, log)
-        result = await pages(request, **params)
+        if stage == "status":
+            result, counts = await status_pages(request, check_budget=check_budget, **params)
+            if counts["status_rows_grown"]:
+                log.info("KOMSA %s stage=status grown=%d repeated=%d missed=%d", dataset, *counts.values())
+                if report is not None:
+                    report.update(counts)
+        else:
+            result = await pages(request, **params)
         if not result and stage == "schedule" and day and now_utc().astimezone(SEOUL_TZ).date() > day:
             # 다음 날 이어받거나 실행 중에 자정을 넘겼다. 공급자가 지난 날짜의 스케줄을 주지 않으면 이 선박의 스케줄만 비운다.
             log.warning("KOMSA %s stage=schedule reason=past_day_empty vessel_index=%d", dataset, ordinal)
@@ -674,7 +756,7 @@ async def _whole_day(fetch, forecast: Forecast, day, log, report):
 
 async def _ferry_snapshot(client, day, check_owner, log, *, progress, reserve, daily_limit, report, forecast):
     dataset, target = "ferry", day.strftime("%Y%m%d")
-    read = _ferry_reader(dataset, check_owner, log, reserve, day=day)
+    read = _ferry_reader(dataset, check_owner, log, reserve, day=day, daily_limit=daily_limit, report=report)
 
     async def statuses():
         batch = await _ferry_statuses(client, read, day, dataset, log)

@@ -412,3 +412,31 @@ async def test_dispatch_never_mutates_foreign_runs_and_requires_success_typename
     decision = await actions.dispatch(OpsActionRequest(action="schedule.start", target=schedule), "actor", str(uuid4()), None)
     assert (decision.result, decision.reason_code) == ("blocked", "DAGSTER_REJECTED")
     assert fake.toggles == 1
+
+
+@needs_pg
+def test_operator_cannot_pass_run_options_or_an_actor_in_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDagster()
+
+    async def execute(client, operation, variables):
+        return await fake.send(client, operation, variables)
+
+    monkeypatch.setattr(OpsDagster, "execute", execute)
+    body = {"action": "job.launch", "target": {"kind": "job", "id": "address_refresh_job"},
+            "reason": "수집 범위를 확인했습니다"}
+    options = {"force": True, "run_config": {"ops": {}}, "tags": {"kortravel/actor": "other"}, "actor": "other"}
+    with TestClient(create_app(settings(PG_URL))) as client:
+        for request in ([{**body, "params": {key: value}} for key, value in options.items()]
+                        + [{**body, key: value} for key, value in options.items()]
+                        + [{**body, "action": action, "target": {"kind": "run", "id": fake.run_id}, "params": options}
+                           for action in ("run.reexecute", "run.cancel")]):
+            headers = {**admin(), "X-Transport-Admin-Roles": "operator", "Idempotency-Key": str(uuid4())}
+            response = client.post("/v1/ops/actions", headers=headers, json=request)
+            assert response.status_code == 422, (request, response.text)
+        # 자료를 지우는 job은 실행 목록에 없다.
+        for job in ("highway_retention_job", "parking_statistics_archive_job"):
+            headers = {**admin(), "X-Transport-Admin-Roles": "operator", "Idempotency-Key": str(uuid4())}
+            response = client.post("/v1/ops/actions", headers=headers,
+                                   json={**body, "target": {"kind": "job", "id": job}})
+            assert (response.json().get("data") or response.json())["result"] == "blocked", response.text
+    assert fake.submissions == []
