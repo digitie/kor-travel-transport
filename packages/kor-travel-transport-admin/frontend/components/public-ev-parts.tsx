@@ -7,7 +7,7 @@ const BOLT = "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1
 /** 충전 속도의 번개 수. 색을 구별하지 못해도 하나, 둘, 셋으로 알아본다. */
 export function Bolts({ speed }: { speed: EvSpeed | null }) {
   if (!speed) return <CircleHelpIcon aria-hidden="true" />;
-  return EV_SPEEDS.slice(0, EV_SPEEDS.find(item => item.speed === speed)!.bolts).map(item =>
+  return EV_SPEEDS.slice(0, EV_SPEEDS.findIndex(item => item.speed === speed) + 1).map(item =>
     <svg key={item.speed} viewBox="4 2 16 20" fill="currentColor" aria-hidden="true"><path d={BOLT} /></svg>);
 }
 

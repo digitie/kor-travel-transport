@@ -4,13 +4,14 @@ import { statusIsFresh } from "./ev-stations";
 /** 충전 속도. 서버가 최대 출력으로 정한다(40kW 미만, 40kW 이상 100kW 미만, 100kW 이상). 출력을 모르면 null이다. */
 const speed = z.enum(["slow", "fast", "rapid"]);
 export type EvSpeed = z.infer<typeof speed>;
-export const EV_SPEEDS: readonly { speed: EvSpeed; name: string; bolts: number }[] = [
-  { speed: "slow", name: "느린", bolts: 1 },
-  { speed: "fast", name: "빠른", bolts: 2 },
-  { speed: "rapid", name: "아주 빠른", bolts: 3 },
+/** 느린 것부터 적는다. 번개 수는 이 차례(하나, 둘, 셋)다. */
+export const EV_SPEEDS: readonly { speed: EvSpeed; name: string }[] = [
+  { speed: "slow", name: "느린" },
+  { speed: "fast", name: "빠른" },
+  { speed: "rapid", name: "아주 빠른" },
 ];
 const speedOf = (value: EvSpeed | null) => EV_SPEEDS.find(item => item.speed === value);
-export const speedLabel = (value: EvSpeed | null) => value ? `${speedOf(value)!.name} 충전` : "충전 속도를 알 수 없음";
+export const speedLabel = (value: EvSpeed | null) => value ? `${speedOf(value)?.name} 충전` : "충전 속도를 알 수 없음";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const text = z.string().nullable();
@@ -96,20 +97,25 @@ export const searchPath = (query: string) => [...query].length < MIN_QUERY ? nul
 /** 상태를 오래 받지 못하면 대기 수를 숨기고 전체 대수만 보인다. */
 export const isStale = (receivedAt: string | null | undefined, now: number) => !statusIsFresh(receivedAt, now);
 
-const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit", hour12: true });
-const day = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric" });
+const seoul = (at: number) => new Date(at + 9 * 3_600_000);
+/** 실행 환경의 언어 자료에 따라 "PM"으로 나오지 않도록 직접 적는다. */
+function clock(at: number) {
+  const time = seoul(at), hour = time.getUTCHours();
+  return `${hour < 12 ? "오전" : "오후"} ${hour % 12 || 12}:${String(time.getUTCMinutes()).padStart(2, "0")}`;
+}
+const day = (at: number) => `${seoul(at).getUTCMonth() + 1}월 ${seoul(at).getUTCDate()}일`;
 export function statusNote(receivedAt: string | null | undefined, now: number) {
   if (!receivedAt) return "대기 상태를 받지 못해 대기 수를 숨겼습니다";
   if (isStale(receivedAt, now)) return "대기 상태를 30분 넘게 받지 못해 대기 수를 숨겼습니다";
   const at = Date.parse(receivedAt);
-  return `대기 상태 ${day.format(at)} ${clock.format(at)}에 받음`;
+  return `대기 상태 ${day(at)} ${clock(at)}에 받음`;
 }
 /** 원천의 `20261221141700`(한국 시각). 오늘이면 시각만 적는다. */
 export function changedAt(value: string | null, now: number) {
   const match = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(value ?? "");
   const at = match ? Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}+09:00`) : NaN;
   if (Number.isNaN(at)) return null;
-  return day.format(at) === day.format(now) && now - at < 86_400_000 ? clock.format(at) : `${day.format(at)} ${clock.format(at)}`;
+  return day(at) === day(now) && now - at < 86_400_000 ? clock(at) : `${day(at)} ${clock(at)}`;
 }
 
 export const kilowatts = (value: number | null) => value === null ? "알 수 없음" : `${value} kW`;

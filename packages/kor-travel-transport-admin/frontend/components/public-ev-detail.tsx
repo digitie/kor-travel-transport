@@ -24,12 +24,12 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
   const place = itemOf(data);
   const name = station.name || station.station_id;
   return <>
-    <DetailSheetHeader className="ev-detail-head">
-      <div><span className="ev-tag">{speedLabel(place?.speed ?? null)}</span><DetailSheetTitle className="ev-detail-title">{name}</DetailSheetTitle></div>
+    <DetailSheetHeader>
+      <div><span className="kt-map-tag">{speedLabel(place?.speed ?? null)}</span><DetailSheetTitle>{name}</DetailSheetTitle></div>
       <DetailSheetClose />
     </DetailSheetHeader>
-    <DetailSheetBody className="ev-detail-body">
-      <div className="ev-actions">
+    <DetailSheetBody>
+      <div className="kt-map-actions">
         {place ? <>
           <a className={BUTTON} href={directionsLinks({ ...place, name }, { appName: "" }).kakao} target="_blank" rel="noopener noreferrer">길찾기<span className="sr-only"> (새 창)</span></a>
           <a className={BUTTON} href={kakaoPlaceLink({ ...place, name })} target="_blank" rel="noopener noreferrer">카카오맵<span className="sr-only"> (새 창)</span></a>
@@ -45,7 +45,7 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
         ["주소", station.address || "정보 없음"],
         ["충전소 ID", station.station_id],
       ]} />
-      <h3 className="ev-section">충전기 {station.total}대</h3>
+      <h3 className="kt-map-section">충전기 {station.total}대</h3>
       <MapRows>{station.chargers.map(charger => <ChargerRow key={charger.id} charger={charger} stale={stale} now={now} />)}</MapRows>
     </DetailSheetBody>
     <p className="kt-map-shell-foot"><span>{statusNote(status_received_at, now)}</span></p>
@@ -56,12 +56,12 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
 function Pending({ loaded, name }: { loaded: Loaded<EvDetail>; name?: string }) {
   const missing = isMissing(loaded.error);
   return <>
-    <DetailSheetHeader className="ev-detail-head">
-      <div><DetailSheetTitle className="ev-detail-title">{missing ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle></div>
+    <DetailSheetHeader>
+      <div><DetailSheetTitle>{missing ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle></div>
       <DetailSheetClose />
     </DetailSheetHeader>
-    <DetailSheetBody className="ev-detail-body">
-      <div className="ev-state" role={loaded.error ? "alert" : "status"}>
+    <DetailSheetBody>
+      <div className="kt-map-state" role={loaded.error ? "alert" : "status"}>
         <p>{missing ? "주소가 바뀌었거나 없는 충전소입니다." : loaded.error ? publicEvError(loaded.error) : "불러오는 중입니다."}</p>
         {loaded.error && !missing ? <button type="button" className={BUTTON} onClick={loaded.retry}>다시 시도</button> : null}
       </div>
