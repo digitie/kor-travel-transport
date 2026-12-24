@@ -9,10 +9,12 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 from sqlalchemy import text
+from test_transport_valkey import Memory
 
 from app.core.time_utils import SEOUL_TZ, now_utc
+from app import ev_map
 from app.mobility import publish
-from app.services import ev_status
+from app.services import ev_status, transport_valkey as vk
 from app.services.ev_values import summary
 
 KEY = "secret-key-value"
@@ -381,7 +383,9 @@ async def test_map_counts_match_a_direct_count(client, factory):
                     (e[0]["provider_id"], e[1], e[2]) for e in expected}
             else:
                 assert not found["items"] and 0 < len(found["clusters"]) <= 300
-                assert sum(c["count"] for c in found["clusters"]) == len(expected)
+                # 가장자리의 칸은 범위 밖의 곳까지 센다. 범위의 합은 `counts`가 정확하다.
+                inside = sum(c["count"] for c in found["clusters"])
+                assert inside >= len(expected)
             center = ((west + east) / 2, 37.0)
             near = sorted(expected, key=lambda e: ((e[0]["longitude"] - center[0]) * 0.7986) ** 2 + (e[0]["latitude"] - 37) ** 2)
             assert [i["station_id"] for i in found["nearest"]] == [e[0]["provider_id"] for e in near[:20]]
@@ -394,7 +398,144 @@ async def test_map_switches_at_300(client, factory):
     assert len(found["items"]) == 300 and not found["clusters"]
     await ledger(factory, *items)
     found = client.get(MAP, params=dict(KOREA, zoom=20)).json()
-    assert not found["items"] and found["clusters"] and len(found["nearest"]) == 20
+    assert not found["items"] and sum(c["count"] for c in found["clusters"]) == 301 and len(found["nearest"]) == 20
+
+
+def bodies(client):
+    """지도와 검색의 답 여럿. 저장소를 켠 답과 끈 답을 견준다."""
+    asks = [(MAP, dict(min_longitude=w, max_longitude=e, min_latitude=36.1, max_latitude=37.9, zoom=zoom, **speed))
+            for w, e in ((126, 128), (126.03, 128), (126.9, 127)) for zoom in (6, 9, 13) for speed in ({}, {"speed": "slow,rapid"})]
+    asks += [(SEARCH, dict(q=q, **speed)) for q in ("충전소 s01", "공단", "없는말") for speed in ({}, {"speed": "fast"})]
+    answers = [client.get(path, params=params) for path, params in asks]
+    assert {a.status_code for a in answers} == {200}
+    return [a.content for a in answers]
+
+
+def scattered(count=700, **values):
+    pick = random.Random(11)
+    return [station(f"S{i:04}", *[pick.choice((7, 50, 100)) for _ in range(2)], lng=round(pick.uniform(126, 128), 5),
+                    lat=round(pick.uniform(36, 38), 5), status=pick.choice("23"), **values) for i in range(count)]
+
+
+@pytest.fixture
+def shared(client):
+    """켜고 끄는 저장소. 시험용 서버의 자료를 함께 준다."""
+    memory = Memory()
+    store = vk.Store(memory, b"synthetic")
+
+    def switch(on):
+        client.app.state.transport_store = store if on else None
+
+    yield memory, store, switch
+    switch(False)
+
+
+async def test_valkey_answers_match_postgres(client, factory, shared):
+    memory, _, switch = shared
+    await ledger(factory, *scattered())
+    plain = bodies(client)
+    switch(True)
+    assert bodies(client) == plain and memory.data
+    size = len(memory.data)
+    assert bodies(client) == plain and len(memory.data) == size
+    assert all("충전소".encode() not in key and b"126" not in key for key in memory.data)
+    # 상태만 바뀌면 타일과 검색 결과는 그대로 쓰고 범위의 합만 새로 쓴다.
+    assert await poll(factory, Source(*[(f"S{i:04}", "01", "3", "20261225010000") for i in range(0, 700, 2)])) == "ok"
+    changed = bodies(client)
+    assert changed != plain and 0 < len(memory.data) - size <= 12
+    switch(False)
+    assert bodies(client) == changed
+    # 전량을 다시 받으면 앞 세대의 값은 남아 있어도 찾지 않는다.
+    await ledger(factory, *scattered(500))
+    replaced = bodies(client)
+    switch(True)
+    assert bodies(client) == replaced and bodies(client) == replaced
+    # 표를 내렸다 올리면 상태 번호가 되돌아간다. 받은 시각이 달라 남은 키를 쓰지 않는다.
+    async with factory.begin() as session:
+        await session.execute(text("UPDATE ev_stations SET slow_available = 0"))
+    await set_feed(factory, status_received_at=now_utc() + timedelta(seconds=1))
+    again_on = bodies(client)
+    switch(False)
+    assert bodies(client) == again_on != replaced
+
+
+async def test_valkey_failures_only_slow_the_answer(client, factory, shared, monkeypatch):
+    memory, store, switch = shared
+    await ledger(factory, *scattered())
+    plain = bodies(client)
+    switch(True)
+    assert bodies(client) == plain
+    kept = dict(memory.data)
+    # 고친 값, 자리를 바꾼 값, 서명은 맞지만 읽을 수 없는 값
+    keys = list(kept)
+    memory.data = {key: value[:-1] + bytes([value[-1] ^ 1]) for key, value in kept.items()}
+    assert bodies(client) == plain
+    memory.data = dict(zip(keys, [*list(kept.values())[1:], kept[keys[0]]], strict=True))
+    assert bodies(client) == plain
+    memory.data = {key: store.seal(key, b"x") for key in keys}
+    assert bodies(client) == plain
+    # 가득 차 쓰기만 거절한다
+    memory.data = {}
+    run = memory.execute
+
+    async def full():
+        if any(command is None for command in memory.commands) or not memory.commands:
+            raise ConnectionError("OOM command not allowed")
+        return await run()
+
+    monkeypatch.setattr(memory, "execute", full)
+    monkeypatch.setattr(memory, "set", lambda *_a, **_k: memory.commands.append(None))
+    assert bodies(client) == plain and not memory.data
+    # 느림: 읽기 상한을 넘기면 5초 동안 묻지 않는다
+    calls = []
+
+    async def slow():
+        calls.append(1)
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(memory, "execute", slow)
+    store._retry_at = 0
+    begun = time.perf_counter()
+    assert client.get(MAP, params=dict(KOREA, zoom=6)).status_code == 200
+    assert len(calls) == 1 and time.perf_counter() - begun < 2 and not store.available
+
+
+async def test_valkey_never_serves_a_round_before_or_after_its_own(client, factory, shared):
+    """옛 스냅샷으로 읽던 요청이 회차가 끝난 뒤에 저장해도 새 요청은 그 값을 보지 않는다."""
+    _, store, switch = shared
+    await ledger(factory, *scattered())
+    box = dict(west=124.0, south=32.0, east=132.0, north=40.0)
+    async with factory() as session:
+        session.info["transport_store"] = store
+        head, revision, received = await ev_map._head(session)
+        assert await poll(factory, Source(*[(f"S{i:04}", "01", "3", "20261225010000") for i in range(700)])) == "ok"
+        old = await ev_map.read_map(session, ev_map.Shared(), (head.generation, revision, received), box, 6, (), (127, 37))
+    switch(True)
+    found = client.get(MAP, params=dict(KOREA, zoom=6)).json()
+    async with factory() as session:
+        free = await session.scalar(text("SELECT sum(slow_available + fast_available + rapid_available) FROM ev_stations"))
+    assert found["counts"]["available"] == free < old["counts"].available
+    assert found["counts"]["stations"] == old["counts"].stations == 700
+
+
+async def test_valkey_writes_are_bounded(client, factory, shared, monkeypatch):
+    memory, _, switch = shared
+    await ledger(factory, *scattered())
+    monkeypatch.setattr(ev_map, "SHARED_WRITES", 5)
+    switch(True)
+    for i in range(20):
+        assert client.get(SEARCH, params={"q": f"없는말{i}"}).status_code == 200
+    assert len(memory.data) == 5
+
+
+async def test_clusters_hold_still_while_the_map_moves(client, factory):
+    await ledger(factory, *scattered(2000))
+    found = []
+    for step in range(5):
+        box = dict(min_longitude=126.2 + step / 50, max_longitude=127.2 + step / 50, min_latitude=36.2, max_latitude=37.8)
+        found.append({(c["longitude"], c["latitude"], c["count"]) for c in client.get(MAP, params=dict(box, zoom=9)).json()["clusters"]})
+    # 한 줄의 칸이 들고 나는 것 말고는 같은 묶음이다.
+    assert all(len(a & b) >= len(a) * 0.7 for a, b in zip(found, found[1:]))
 
 
 async def test_map_etag_and_inputs(client, factory):

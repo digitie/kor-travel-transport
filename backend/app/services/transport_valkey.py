@@ -62,8 +62,12 @@ class Store:
     def key(self, dataset: str, identity: bytes) -> bytes:
         return b"tr:1:" + dataset.encode() + b":" + hashlib.sha256(identity).digest()
 
-    def seal(self, key, body):
-        message = (int(time.time()) + TTL).to_bytes(8) + body
+    def private_key(self, dataset: str, identity: bytes) -> bytes:
+        """검색어나 지도 범위처럼 짐작해 맞춰 볼 수 있는 값에 쓴다. 저장소만 보아서는 되짚지 못한다."""
+        return b"tr:1:" + dataset.encode() + b":" + hmac.digest(self._signing, identity, "sha256")
+
+    def seal(self, key, body, ttl=TTL):
+        message = (int(time.time()) + ttl).to_bytes(8) + body
         return hmac.digest(self._signing, key + message, "sha256") + message
 
     def unpack(self, key, value):
@@ -93,7 +97,7 @@ class Store:
             self._retry_at = time.monotonic() + 5
         return hits
 
-    async def write(self, entries):
+    async def write(self, entries, ttl=TTL):
         if not self.available or not 0 < len(entries) <= MAX_ROWS:
             return
         try:
@@ -103,7 +107,7 @@ class Store:
                     async with self.client.pipeline(transaction=False) as pipe:
                         for key, body in items[start:start + BATCH]:
                             if 0 < len(body) <= MAX_VALUE - 40:
-                                pipe.set(key, self.seal(key, body), ex=TTL, nx=True)
+                                pipe.set(key, self.seal(key, body, ttl), ex=ttl, nx=True)
                         await pipe.execute()
         except Exception:
             self._retry_at = time.monotonic() + 5

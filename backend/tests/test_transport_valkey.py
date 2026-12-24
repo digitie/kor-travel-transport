@@ -30,7 +30,7 @@ class Memory:
         self.commands.append(self.data.get(key, b"")[begin:end + 1])
 
     def set(self, key, value, *, ex, nx):
-        assert ex == vk.TTL and nx
+        assert 0 < ex <= vk.TTL and nx
         self.data.setdefault(key, value)
 
     async def execute(self):

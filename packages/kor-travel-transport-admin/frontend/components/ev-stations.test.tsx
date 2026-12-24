@@ -31,7 +31,7 @@ test("미게시와 일시 실패, 잘못된 응답, 검색 0건을 구분한다"
     fireEvent.click(screen.getByRole("button", { name: "다시 조회" }));
   }
   expect(await screen.findByText(/검색 결과가 없습니다/)).toBeTruthy();
-  expect(screen.getByText(/한국 시각/).textContent).toContain("11. 19.");
+  expect(screen.getByText(/충전소 수집/).textContent).toContain("11. 19.");
 });
 
 test("상태를 30분 넘게 받지 못하면 대기 대수를 숨기고, 모르는 코드는 코드를 보인다", async () => {
