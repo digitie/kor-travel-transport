@@ -37,6 +37,8 @@ OWNER_DECIDED = {
     "kric_route_collection": "50 21 12-16 1,4,7,10 *", "ferry_timetable_collection": "45 2-22/4 * * *",
     "maritime_reference_collection": "12 4 */3 * *", "rail_amenity_collection": "20 4 2-8 1,7 *",
     "mobility_parking_live_collection": "20 19 6-9 * *", "mobility_specs_collection": "30 5 * * *",
+    # 매시 확인만 한다. 받는 때는 매월 8일과, 상태가 끊긴 날의 한 번이다.
+    "mobility_ev_collection": "22 * * * *",
 }
 
 

@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     transport_service_export_token_next: str | None = None
     #: PinVi용 교통 상태 색인을 시작 직후와 만료 전에 미리 준비한다. export 토큰이 있는 PostgreSQL API에서만 돈다.
     transport_state_warm_enabled: bool = True
+    #: 전기차 충전기 상태를 5분마다 받는다(`app.services.ev_status`). 하루 호출 한도가 있는 키를 쓰므로 운영에서만 켠다.
+    ev_status_poll_enabled: bool = False
     transport_fuel_mcp_enabled: bool = False
     transport_fuel_mcp_vworld_browser_key: str | None = None
     #: export에 접속할 수 있는 peer 주소 대역(CIDR). Host 헤더가 아니라 실제 접속 주소로 판정한다.

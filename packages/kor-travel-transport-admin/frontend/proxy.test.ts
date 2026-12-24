@@ -81,10 +81,11 @@ describe("공개 전기차 지도", () => {
     expect((await proxy(request("/"))).headers.get("x-middleware-rewrite")).toMatch(/\/public\/ev$/);
     for (const path of ["/login", "/admin", "/ev-stations", "/api/auth/login", "/api/transport/transport/ev/stations",
       "/api/public/fuel/places", "/v1/service/exports/ev-stations", "/api/public/ev/stations/A/collect",
-      "/api/public/ev/stations/%2f", "/public/fuel", "/_next/image", "/_next/data/build/admin.json"]) {
+      "/api/public/ev/stations/%2f", "/api/public/ev/map/x", "/public/fuel", "/_next/image", "/_next/data/build/admin.json"]) {
       expect((await proxy(request(path))).status).toBe(404);
     }
-    for (const path of ["/public/ev", "/_next/static/chunks/map.js", "/maplibre/maplibre-gl-worker.mjs", "/api/public/ev/stations/A_01"]) {
+    for (const path of ["/public/ev", "/_next/static/chunks/map.js", "/maplibre/maplibre-gl-worker.mjs", "/api/public/ev/stations/A_01", "/api/public/ev/map",
+      "/api/public/ev/search"]) {
       expect((await proxy(request(path))).headers.get("x-middleware-next")).toBe("1");
     }
     for (const method of ["GET", "HEAD", "OPTIONS"]) expect((await proxy(request("/api/public/ev/stations", method))).status).toBe(200);

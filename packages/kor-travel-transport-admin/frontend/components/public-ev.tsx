@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Clock3, PlugZap, SearchIcon, Zap } from "lucide-react";
 import { dateTime } from "@/lib/journey";
-import type { EvPage, EvStation } from "@/lib/ev-stations";
+import { statusIsFresh, type EvPage, type EvStation } from "@/lib/ev-stations";
 import { initialSearch, limit, loadDetail, loadPage, position, publicEvError, Updated, type Search } from "@/lib/public-ev";
 import { EvStationCard } from "./ev-station";
 import "./public-ev.css";
@@ -136,7 +136,7 @@ export function PublicEv() {
       </div>}
       {current?.detail && page && <div className="ev-detail">
         <p className="ev-time">{dateTime(page.collected_at)} 수집 · 실시간 아님</p>
-        <EvStationCard station={current.detail} />
+        <EvStationCard station={current.detail} fresh={statusIsFresh(page.status_received_at)} />
       </div>}
       {current?.page && <>
         {search.reset && <p role="status" className="ev-feedback">자료가 갱신되어 첫 페이지로 이동했습니다.</p>}

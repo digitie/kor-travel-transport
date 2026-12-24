@@ -5,6 +5,8 @@ const optionalText = z.string().nullable();
 const power = z.number().nonnegative().nullable();
 const charger = z.object({
   id: z.string().min(1), kind: optionalText, kw: power, status: optionalText, updated: optionalText,
+  // 배포하는 동안 이전 백엔드의 응답에는 없다.
+  kind_name: optionalText.optional(), status_name: optionalText.optional(),
 });
 export const station = z.object({
   station_id: z.string().min(1), name: z.string(), address: optionalText,
@@ -16,6 +18,7 @@ export const station = z.object({
   && new Set(item.chargers.map(c => c.id)).size === item.total);
 export const page = z.object({
   collected_at: z.iso.datetime({ offset: true }),
+  status_received_at: z.iso.datetime({ offset: true }).nullish(),
   generation: z.string().min(1), has_more: z.boolean(), items: z.array(station),
 }).refine(data => new Set(data.items.map(item => item.station_id)).size === data.items.length);
 
@@ -23,6 +26,12 @@ export type EvStation = z.infer<typeof station>;
 export type EvPage = z.infer<typeof page>;
 export type EvQuery = { q: string; offset: number; generation?: string; reset?: boolean };
 export const pageSize = 10;
+
+/** 이보다 오래 상태를 이어 받지 못했으면 대기 수를 믿지 않는다. 백엔드의 `STALE_AFTER`와 같다. */
+const staleAfter = 30 * 60_000;
+export function statusIsFresh(received: string | null | undefined, now = Date.now()) {
+  return received != null && now - Date.parse(received) <= staleAfter;
+}
 
 export async function fetchEvStations(query: EvQuery, signal: AbortSignal) {
   const params = new URLSearchParams({ q: query.q, limit: String(pageSize), offset: String(query.offset) });

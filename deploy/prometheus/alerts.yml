@@ -54,6 +54,19 @@ groups:
           summary: "Transport fuel data is nearly stale"
           description: "{{ $labels.source }} was last collected successfully {{ $value | humanizeDuration }} ago, past its critical threshold (80% of the export stale limit); exports return 503 at the limit. Check the Dagster fuel schedule and the provider."
 
+      # 충전기 상태를 30분 넘게 이어 받지 못했다. 이때부터 화면은 대기 수를 숨긴다(app/services/ev_status.py `STALE_AFTER`).
+      # 새로 켠 뒤 아직 전량을 받지 않았으면 나이가 없어 울리지 않는다.
+      - alert: KorTravelTransportEvStatusStale
+        expr: |
+          max(transport_ev_status_age_seconds{job="kor-travel-transport-backend"}) > 1800
+        for: 1m
+        keep_firing_for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "EV charger status is not being received"
+          description: "EV charger status was last received completely {{ $value | humanizeDuration }} ago; screens hide available counts. Check ev_status_runs and the daily call budget. A full collection repairs a gap once a day."
+
       # 경고: 위험 기준 전이라도 마지막 시도가 실패했고 나이가 경고 기준(2주기)을 넘었다.
       - alert: KorTravelTransportFuelDataAging
         expr: |

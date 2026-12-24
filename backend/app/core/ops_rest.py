@@ -446,7 +446,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         if not access.all_actors or not can_read_audit(caller.scopes) or not names:
             return None
         rows = await rest.reads.rows(
-            "SELECT action, target_kind, target_id, result, effect, reason_code, "
+            "SELECT action, target_kind, target_id, result, effect, reason_code, lease_until < now() AS expired, "
             "coalesce(effect->>'actor_name', actor) AS actor_name FROM ops_console.ops_action "
             "WHERE action_id = CAST(:action_id AS uuid) AND actor <> :self "
             "AND action = ANY(CAST(:names AS text[])) LIMIT 2",
@@ -456,7 +456,8 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         if len(rows) != 1 or TARGETS.get(rows[0]["action"]) != rows[0]["target_kind"]:
             return None
         row = rows[0]
-        code = row["reason_code"] if row["result"] else "IDEMPOTENCY_IN_PROGRESS"
+        # 처리하던 프로세스가 끝을 남기지 못했으면 처리 중이 아니라 결과를 모르는 동작이다.
+        code = row["reason_code"] if row["result"] or row["expired"] else "IDEMPOTENCY_IN_PROGRESS"
         effect = json.loads(row["effect"]) if isinstance(row["effect"], str) else row["effect"]
         return ActionState(action_id=action_id, action=row["action"],
                            target=OpsActionTarget(kind=row["target_kind"], id=row["target_id"]),

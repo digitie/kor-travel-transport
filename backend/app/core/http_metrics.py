@@ -22,6 +22,7 @@ from app.core import admin_roles, ops_live
 from app.core.config import Settings
 from app.core.service_keys import USAGE
 from app.dagster.recovery import fuel_freshness_levels
+from app.services import ev_status
 
 _PATH = f"{ops_live.OPS_PREFIX}/metrics"
 _REQUESTS = "transport_http_requests_total"
@@ -48,7 +49,20 @@ async def _fuel_gauges(session_factory, settings: Settings) -> list[str]:
     return lines
 
 
-_READS = {"fuel_freshness": _fuel_gauges}
+async def _ev_status_gauges(session_factory, settings: Settings) -> list[str]:
+    # 받기를 켠 곳에서만 나이를 낸다. 값은 DB에서 읽으므로 반복 작업이 멈춰도 나이가 늘어 경보가 울린다.
+    lines = ["# TYPE transport_ev_status_enabled gauge", f"transport_ev_status_enabled {int(settings.ev_status_poll_enabled)}"]
+    if settings.ev_status_poll_enabled:
+        async with session_factory() as session:
+            age, calls = await ev_status.freshness(session)
+        lines += ["# TYPE transport_ev_status_age_seconds gauge", "# TYPE transport_ev_daily_calls gauge",
+                  f"transport_ev_daily_calls {calls}"]
+        if age is not None:
+            lines.insert(-1, f"transport_ev_status_age_seconds {age}")
+    return lines
+
+
+_READS = {"fuel_freshness": _fuel_gauges, "ev_status": _ev_status_gauges}
 
 
 class HttpMetrics:

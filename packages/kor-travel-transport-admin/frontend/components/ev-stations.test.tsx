@@ -14,7 +14,7 @@ const station = {
   chargers: [{ id: "01", kind: null, kw: null, status: null, updated: null }],
 };
 const page = {
-  collected_at: "2026-11-18T15:00:00Z", items: [station], has_more: false, generation: "a".repeat(64),
+  collected_at: "2026-11-18T15:00:00Z", status_received_at: new Date().toISOString(), items: [station], has_more: false, generation: "a".repeat(64),
 };
 
 test("미게시와 일시 실패, 잘못된 응답, 검색 0건을 구분한다", async () => {
@@ -32,6 +32,25 @@ test("미게시와 일시 실패, 잘못된 응답, 검색 0건을 구분한다"
   }
   expect(await screen.findByText(/검색 결과가 없습니다/)).toBeTruthy();
   expect(screen.getByText(/한국 시각/).textContent).toContain("11. 19.");
+});
+
+test("상태를 30분 넘게 받지 못하면 대기 대수를 숨기고, 모르는 코드는 코드를 보인다", async () => {
+  const old = new Date(Date.now() - 31 * 60_000).toISOString();
+  const chargers = [
+    { ...station.chargers[0], kind: "04", kind_name: "DC콤보", status: "2", status_name: "충전 대기" },
+    { ...station.chargers[0], id: "02", kind: "99", kind_name: null, status: "77", status_name: null },
+  ];
+  const known = { ...station, available: 1, total: 2, chargers };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...page, items: [known], status_received_at: old }))
+    .mockResolvedValueOnce(Response.json({ ...page, items: [known] }));
+  vi.stubGlobal("fetch", fetch);
+  render(<EvStations />);
+  expect(await screen.findByText("대기 확인 불가 / 총 2대")).toBeTruthy();
+  expect(screen.getByText(/30분 넘게 받지 못해/)).toBeTruthy();
+  for (const text of ["DC콤보", "충전 대기", "알 수 없는 유형 99", "알 수 없는 상태 77"]) expect(screen.getByText(text)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "검색" }));
+  expect(await screen.findByText("대기 1대 / 총 2대")).toBeTruthy();
 });
 
 test("검색과 페이지 이동에 같은 세대를 보내고 409 뒤 첫 쪽부터 다시 조회한다", async () => {

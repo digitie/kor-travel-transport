@@ -26,6 +26,7 @@ from sqlalchemy import (
     Numeric,
     PrimaryKeyConstraint,
     String,
+    SmallInteger,
     Text,
     UniqueConstraint,
     event,
@@ -1858,6 +1859,84 @@ class EvDailyBudget(Base):
     __tablename__ = "ev_daily_budget"
     day: Mapped[date] = mapped_column(primary_key=True)
     calls: Mapped[int]
+
+
+class EvStationRow(Base):
+    """지도와 검색이 읽는 충전소 한 곳. 전량을 게시할 때 바꾸고, 대기 수만 상태 회차가 고친다(`app.services.ev_status`)."""
+
+    __tablename__ = "ev_stations"
+    __table_args__ = (
+        # SQLite에는 `point`가 없다.
+        Index("ix_ev_stations_position", text("point(longitude * 0.8, latitude)"), postgresql_using="gist")
+        .ddl_if(dialect="postgresql"),
+        {"postgresql_with": {"fillfactor": 70}},
+    )
+
+    station_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(500))
+    address: Mapped[str | None] = mapped_column(String(1000))
+    longitude: Mapped[float | None]
+    latitude: Mapped[float | None]
+    max_kw: Mapped[float | None]
+    #: 소문자로 바꾼 이름, 주소, 운영사, 충전소 ID.
+    search_text: Mapped[str] = mapped_column(Text)
+    slow_total: Mapped[int] = mapped_column(SmallInteger)
+    fast_total: Mapped[int] = mapped_column(SmallInteger)
+    rapid_total: Mapped[int] = mapped_column(SmallInteger)
+    unknown_total: Mapped[int] = mapped_column(SmallInteger)
+    slow_available: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+    fast_available: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+    rapid_available: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+    unknown_available: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+
+
+class EvChargerStatus(Base):
+    __tablename__ = "ev_charger_status"
+    __table_args__ = ({"postgresql_with": {"fillfactor": 70}},)
+
+    station_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    charger_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    #: `ev_values.SPEEDS`의 자리. 0은 출력을 모르는 충전기다.
+    speed: Mapped[int] = mapped_column(SmallInteger)
+    status: Mapped[str | None] = mapped_column(String(2))
+    updated: Mapped[str | None] = mapped_column(String(14))
+
+
+class EvStatusFeed(Base):
+    """상태를 어디까지 받았는지와 지금 받는 프로세스. 행은 하나다."""
+
+    __tablename__ = "ev_status_feed"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_ev_status_feed_one_row"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    #: 상태나 충전소가 바뀔 때마다 오른다. 조회 ETag가 쓴다.
+    revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    #: 이 시각까지의 변경을 모두 받았다.
+    status_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 지금 이어지는 회차가 시작된 때.
+    contiguous_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_round_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(server_default="0")
+    #: 끊긴 상태를 전량으로 되살리려고 한 마지막 날(KST). 실패해도 하루에 한 번이다.
+    recovery_on: Mapped[date | None]
+    lease_owner: Mapped[str | None] = mapped_column(String(36))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EvStatusRun(Base):
+    """상태를 받은 회차의 기록."""
+
+    __tablename__ = "ev_status_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), Identity(), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(String(16))
+    calls: Mapped[int] = mapped_column(server_default="0")
+    received: Mapped[int] = mapped_column(server_default="0")
+    changed: Mapped[int] = mapped_column(server_default="0")
+    error: Mapped[str | None] = mapped_column(String(64))
 
 
 #: 관리 화면에서 바꾼 수집 주기, 수집 실행이 쓴 자원과 실시간 화면을 보는 중인지. 열은 공용이 정한다.

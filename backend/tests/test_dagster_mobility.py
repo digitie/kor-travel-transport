@@ -1,7 +1,7 @@
 """신규 교통 스냅샷의 실제 Dagster 등록, 예약, op 실행 경계."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import AsyncMock, Mock
@@ -47,6 +47,9 @@ def test_mobility_inventory_and_calendar():
         if dataset in DAILY:
             assert [next(ticks) for _ in range(29)] == [
                 datetime(2028, 2, day, *DAILY[dataset], tzinfo=KST) for day in range(1, 30)]
+        elif dataset == "ev":
+            # 매시 확인하고, 실제로 받는 때는 정기 시각과 회복뿐이다(test_mobility의 ev 일정 시험).
+            assert [next(ticks) for _ in range(3)] == [datetime(2028, 2, 1, hour, 22, tzinfo=KST) for hour in range(3)]
         else:
             day = 5 + MONTHLY.index(dataset)
             # 이어받는 자료는 며칠 동안 매일 부른다.
@@ -120,6 +123,30 @@ def test_mobility_tick_coalesces_only_the_active_dataset():
         assert schedule.evaluate_tick(context).skip_message
         specs = dag.definitions.get_schedule_def("mobility_specs_collection_job_schedule")
         assert len(specs.evaluate_tick(context).run_requests) == 1
+
+
+def test_ev_runs_monthly_or_when_status_broke(monkeypatch):
+    schedule = dag.definitions.get_schedule_def("mobility_ev_collection_job_schedule")
+    due = AsyncMock(return_value=False)
+    monkeypatch.setattr(dag, "_ev_recovery_due", due)
+
+    def tick(day, hour, late=0):
+        at = datetime(2028, 2, day, hour, 22, tzinfo=KST)
+        monkeypatch.setattr(dag, "now_utc", lambda: (at + timedelta(minutes=late)).astimezone(ZoneInfo("UTC")))
+        with DagsterInstance.local_temp() as instance:
+            result = schedule.evaluate_tick(build_schedule_context(instance=instance, scheduled_execution_time=at))
+        return len(result.run_requests or [])
+
+    assert tick(8, 2) == 1 and due.await_count == 0
+    assert [tick(8, 3), tick(9, 2)] == [0, 0] and due.await_count == 2
+    due.return_value = True
+    assert tick(9, 3) == 1
+    # 오래 밀린 확인으로 오늘의 한 번을 쓰지 않는다.
+    assert tick(9, 4, late=600) == 0 and due.await_count == 3
+    due.side_effect = OSError("postgresql://user:secret@db")
+    with pytest.raises(Exception, match="충전기 상태를 확인하지 못했습니다: OSError") as caught:
+        tick(9, 5)
+    assert "secret" not in str(caught.value)
 
 
 @pytest.mark.parametrize("terminal", [True, False])

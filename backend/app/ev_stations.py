@@ -7,14 +7,22 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 
 from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import serialize_utc
 from app.models import MobilityRecord as Record
-from app.schemas import EvCharger, EvGeneration, EvStation, EvStationDetail, EvStationPage
+from app.schemas import (
+    EvCharger,
+    EvGeneration,
+    EvLiveCharger,
+    EvLiveStation,
+    EvStation,
+    EvStationDetail,
+    EvStationPage,
+)
 from app.services.current_projection import active, fingerprint, resolve
-from app.services.ev_values import STATION_ID, summary, valid_stamp
+from app.services.ev_values import KIND_NAMES, STATION_ID, STATUS_NAMES, speed_name, summary, valid_stamp
 from app.services.place_map_admission import place_map_admission
 
 EV = Record.dataset == "ev"
@@ -158,6 +166,29 @@ def search(query, term, *, include_hours=False):
     return query.where(or_(*(value.contains(term, autoescape=True) for value in fields)))
 
 
+async def live(session, items):
+    """전량 게시본에 그 뒤 받은 상태를 얹는다. (상태를 받은 시각, 충전소 목록)을 준다. 내보내기는 게시본 그대로다."""
+    received, latest = None, {}
+    if items and session.bind.dialect.name == "postgresql":
+        received = await session.scalar(text("SELECT status_received_at FROM ev_status_feed WHERE id = 1"))
+        latest = {(r.station_id, r.charger_id): r for r in await session.execute(text(
+            "SELECT station_id, charger_id, status, updated FROM ev_charger_status"
+            " WHERE station_id = ANY(CAST(:ids AS text[]))"), {"ids": [item.station_id for item in items]})}
+    result = []
+    for item in items:
+        chargers = []
+        for charger in item.chargers:
+            row = latest.get((item.station_id, charger.id))
+            values = charger.model_dump()
+            if row is not None and row.updated:
+                values.update(status=row.status, updated=row.updated)
+            chargers.append(EvLiveCharger(
+                **values, speed=speed_name(charger.kw), kind_name=KIND_NAMES.get(charger.kind),
+                status_name=STATUS_NAMES.get(values["status"])).model_dump())
+        result.append(EvLiveStation(**summary({**item.model_dump(), "chargers": chargers})))
+    return received and serialize_utc(received), result
+
+
 def ev_router(get_db):
     router = APIRouter(prefix="/ev/stations")
     generation_query = Query(None, pattern=r"^[0-9a-f]{64}$")
@@ -191,7 +222,8 @@ def ev_router(get_db):
         head = await snapshot(session, generation)
         rows = await station_rows(session, query.order_by(Record.ordinal).offset(offset).limit(limit + 1), head)
         await require_unique(session, [r.match_key for r in rows[:limit]])
-        return EvStationPage(**head.model_dump(), items=[station(r.match_key, r.payload) for r in rows[:limit]], has_more=len(rows) > limit)
+        received, items = await live(session, [station(r.match_key, r.payload) for r in rows[:limit]])
+        return EvStationPage(**head.model_dump(), status_received_at=received, items=items, has_more=len(rows) > limit)
 
     @router.get("/{station_id}", response_model=EvStationDetail)
     async def ev_station(
@@ -208,6 +240,7 @@ def ev_router(get_db):
             raise HTTPException(404, "충전소가 없습니다.")
         if len(rows) != 1:
             raise inconsistent()
-        return EvStationDetail(**head.model_dump(), item=station(station_id, rows[0].payload))
+        received, (item,) = await live(session, [station(station_id, rows[0].payload)])
+        return EvStationDetail(**head.model_dump(), status_received_at=received, item=item)
 
     return router
