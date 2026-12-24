@@ -59,6 +59,9 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
 - [ ] **FERRY-CANCELLATION-20261223 / P2 / Transport** — 항구 시간표에 운항예보의 비운항을 붙인다. 두 원천은 번호가 다르지만 `ferry_port_codes.csv`로
   이을 수 있다. 12-23 예보의 출발 기항지 코드 116개가 모두 KOMSA 목록에 있었다. 배 이름과 시각까지 맞을 때만 표시하고, 예보가 없으면 "모름"으로 둔다.
+- [ ] **FERRY-STATUS-KEY-20261224 / P2 / Transport** — 운항상태를 읽는 사이에 이미 받은 행의 값이 바뀌고 그 행이 다음 쪽에서 다시 나오면 두 행이 남는다.
+  배, 항로, 방향, 출항 시각, 항구가 같으면 한 행인지 응답으로 확인한 뒤 나중 것만 남긴다. 한 배가 같은 항구를 두 번 들르거나 도착과 출발을 따로 줄 수 있어 확인 전에는 합치지 않는다.
+- [ ] **GATEWAY-422-TITLE-20261224 / P3 / Transport** — gateway 템플릿의 422 제목(`Unprocessable Entity`)을 Python 3.14 API가 주는 `Unprocessable Content`와 맞춘다.
 - [ ] **FERRY-PORT-LINKS-20261223 / P2 / Transport** — 출발편이 있는데 좌표가 없는 국내 항구 42곳의 위치를 확인한다. 관리 화면 `/ferry`의
   "위치 확인 필요"가 시간표가 많은 순서로 보여 준다. 규칙은 [좌표 운영 규칙](runbooks/port-coordinates.md#짝-표를-만든-방법-2026-12-23).
 - [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
