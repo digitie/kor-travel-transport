@@ -59,6 +59,12 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
 - [ ] **FERRY-CANCELLATION-20261223 / P2 / Transport** — 항구 시간표에 운항예보의 비운항을 붙인다. 두 원천은 번호가 다르지만 `ferry_port_codes.csv`로
   이을 수 있다. 12-23 예보의 출발 기항지 코드 116개가 모두 KOMSA 목록에 있었다. 배 이름과 시각까지 맞을 때만 표시하고, 예보가 없으면 "모름"으로 둔다.
+- [ ] **OPS-CALLS-JSON-HEIGHT-20261224 / P3 / Transport** — 운영 콘솔의 바깥 호출 표에서 JSON 단추가 768px 이상에서 24px다(전에는 30px). 옆의 "상세" 링크는 30px다.
+  관리 화면 `app/ops-calls.css`에서 좁은 화면의 44px를 덮지 않게 30px로 맞춘다.
+- [ ] **ADDRESS-TARGETS-OFF-20261224 / P3 / Transport** — 주소 갱신의 키가 없거나 자동 갱신을 껐을 때도 수집 목록에는 "대상 없음"으로 보인다. 정말 대상이 없는 것과
+  구별되게 꺼진 까닭을 보인다(`services/address_refresh.py`의 `address_targets`). 공용 화면이 까닭을 받지 못하면 common에 먼저 알린다.
+- [ ] **OPS-OVERVIEW-ACTIONS-20261224 / P3 / Transport** — 운영 개요의 최근 동작은 관리자에게도 자기 것만 보인다. 동작 기록 화면처럼 관리자는 모두, 운영자는 자기 것만 보게
+  `core/ops_rest.py`의 `recent_actions`에 `ACTION_VISIBLE_SQL`과 `audit_actor`를 쓴다.
 - [ ] **FERRY-PORT-LINKS-20261223 / P2 / Transport** — 출발편이 있는데 좌표가 없는 국내 항구 42곳의 위치를 확인한다. 관리 화면 `/ferry`의
   "위치 확인 필요"가 시간표가 많은 순서로 보여 준다. 규칙은 [좌표 운영 규칙](runbooks/port-coordinates.md#짝-표를-만든-방법-2026-12-23).
 - [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
