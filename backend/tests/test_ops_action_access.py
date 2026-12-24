@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from kortravelcommon.ops.action_store import ActionBegin, ActionRecord
+from kortravelcommon.ops.action_store import ACTION_VISIBLE_SQL, ActionBegin, ActionRecord
 from kortravelcommon.ops.cursor import CursorCodec
 from kortravelcommon.ops.live import Principal
 from kortravelcommon.ops.models import OpsActionRequest
@@ -233,16 +233,19 @@ async def test_mismatch_hides_revoked_record_and_tier_drift_blocks_observation(a
     rest.actions.finalize.assert_not_awaited()
 
 
-async def test_overview_limits_recent_history_to_current_actor_and_action_grants(api):
+@pytest.mark.parametrize("role", ["admin", "operator"])
+async def test_overview_recent_history_follows_role_and_action_grants(api, role):
+    """관리자는 모두의 최근 동작을, 운영자는 자기 것만 본다. 동작 기록 화면과 같다."""
     client, settings, sub, rest = api
+    client.headers["X-Transport-Admin-Roles"] = role
     settings.transport_ops_action_grants = {sub: frozenset({"failure.ack"})}
     rest.datasets = AsyncMock(return_value=ops_rest.OpsDatasets(items=[]))
     rest.dagster.runs = AsyncMock(return_value=([], 0))
 
     async def rows(sql, params=None):
         if "ops_action" in sql:
-            assert "actor = :actor" in sql and "action = ANY" in sql
-            assert params == {"actor": sub, "names": ["failure.ack"]}
+            assert ACTION_VISIBLE_SQL in sql and "action = ANY" in sql
+            assert params == {"audit_actor": None if role == "admin" else sub, "names": ["failure.ack"]}
             return [{"action_id": str(uuid4()), "action": "failure.ack", "target_kind": "signature",
                      "target_id": "sig", "result": "accepted", "actor": sub, "at": datetime.now(UTC)}]
         return [{"n": 0}]

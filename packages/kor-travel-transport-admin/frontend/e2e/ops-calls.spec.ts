@@ -72,6 +72,8 @@ for (const width of [320, 390, 414, 768, 1100, 1440]) {
     await choose.click();
     const detail = explorer.getByRole("link", { name: "호출 c_1 상세" });
     await expect(detail).toHaveAttribute("href", "/ops?view=call&id=c_1");
+    const json = explorer.getByRole("button", { name: "호출 c_1 JSON 보기" });
+    expect((await json.boundingBox())!.height).toBe((await detail.boundingBox())!.height);
     expect(reads.at(-1)?.searchParams.get("target")).toBe(target);
     await fits(page);
     await explorer.getByRole("button", { name: "호출 c_1 JSON 보기" }).click();

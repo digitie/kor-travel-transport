@@ -30,6 +30,10 @@
     min-height: var(--control-h-sm);
     @media (width < 48rem) { min-height: 2.75rem; }
   }
+  /* 좁은 화면의 44px는 단추가 스스로 정한다. */
+  & [data-slot="ops-json-button"] {
+    @media (width >= 48rem) { min-height: var(--control-h-sm); }
+  }
   & td:last-child > span { flex-wrap: wrap; }
 }
 

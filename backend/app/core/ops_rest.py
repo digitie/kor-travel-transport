@@ -531,15 +531,16 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         return envelope(request, data, sources=sources, generated_at=generated_at)
 
     async def recent_actions(caller: Principal) -> list[dict[str, Any]]:
-        names = access_for(caller).visible(TIERS)
+        access = access_for(caller)
+        names = access.visible(TIERS)
         if not can_read_audit(caller.scopes) or not names:
             return []
         return await rest.reads.rows(
             "SELECT action_id::text, action, target_kind, target_id, result, "
             "coalesce(effect->>'actor_name', actor) AS actor, created_at AS at "
-            "FROM ops_console.ops_action WHERE actor = :actor AND action = ANY(CAST(:names AS text[])) "
+            f"FROM ops_console.ops_action WHERE {ACTION_VISIBLE_SQL} AND action = ANY(CAST(:names AS text[])) "
             "ORDER BY created_at DESC LIMIT 10",
-            {"actor": caller.sub, "names": names},
+            {"audit_actor": access.audit_actor, "names": names},
         )
 
     @router.get("/overview", response_model=OpsEnvelope[OpsOverview], responses=READ_ERRORS)
