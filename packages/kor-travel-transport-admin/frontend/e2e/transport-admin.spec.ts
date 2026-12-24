@@ -51,9 +51,9 @@ async function login(page: Page) {
   await expect(page).toHaveURL(/\/$/);
 }
 
-// 로그인 뒤 홈(운영 홈). 옛 `TransportDashboard`("교통정보 찾아보기")는 2026-10-24부터 어느 경로에도 그려지지 않았고 2026-12-03 삭제했다.
+// 로그인 뒤 홈. 옛 `TransportDashboard`("교통정보 찾아보기")는 2026-10-24부터 어느 경로에도 그려지지 않았고 2026-12-03 삭제했다.
 function homeHeading(page: Page) {
-  return page.getByRole("heading", { level: 1, name: "교통 - 운영 홈", exact: true });
+  return page.getByRole("heading", { level: 1, name: "교통 - 홈", exact: true });
 }
 
 // 시간표 API 호출만 센다. Next.js가 메뉴 링크 `/rail/timetable`을 RSC로 미리 읽는 요청은 제외한다.
@@ -118,7 +118,7 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
   });
   test.afterAll(async () => { await context?.close(); });
 
-  test("release SHA와 운영 홈을 표시한다", async () => {
+  test("release SHA와 홈을 표시한다", async () => {
     if (expectedReleaseSha) {
       const release = await page.request.get("/api/release");
       expect(release.status()).toBe(200);
@@ -147,7 +147,7 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
       const mobileContext = await browser.newContext({ baseURL: webBase, viewport: { width, height: 900 } });
       const mobilePage = await mobileContext.newPage();
       await login(mobilePage);
-      for (const [path, heading] of [["/", "운영 홈"], ["/rail", "철도"], ["/ferry", "배편"], ["/map", "교통 지도"], ["/fuel", "유가 지도"]] as const) {
+      for (const [path, heading] of [["/", "홈"], ["/rail", "철도"], ["/ferry", "배편"], ["/map", "교통 지도"], ["/fuel", "유가 지도"]] as const) {
         await mobilePage.goto(path);
         await expect(mobilePage.getByRole("heading", { level: 1, name: `교통 - ${heading}`, exact: true })).toBeVisible();
         expect(await mobilePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

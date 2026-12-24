@@ -205,17 +205,7 @@
   }
 
 
-  /* ── 숫자 요약(StatStrip): 줄바꿈해도 구분선·들여쓰기가 맞게 ─────────────────
-     모든 항목에 왼쪽 hairline을 두고 줄 맨 앞 항목의 선만 1px 잘라 숨긴다(공개 유가 화면은 공용 모양 유지). */
-  .ktt-admin main [data-slot="stat-strip"]:not(.rounded-panel) {
-    margin-left: -1rem;
-    clip-path: inset(-0.5rem -0.5rem -0.5rem 1px);
-    row-gap: 1.25rem;
-  }
-  .ktt-admin main [data-slot="stat-strip"]:not(.rounded-panel) > * {
-    padding-left: 1rem;
-    border-left: 1px solid var(--border);
-  }
+  /* 숫자 요약(StatStrip): 이름과 숫자 사이의 간격만 정한다. 구분선과 들여쓰기는 공용이 맡는다. */
   .ktt-admin main [data-slot="stat-strip"] > * {
     gap: 0.375rem;
   }
@@ -281,7 +271,7 @@
     color: var(--destructive);
   }
   /* 본문에서 글자만 빨갛던 조회 실패 문구도 같은 오류 상자로 보인다(지도 작업면의 겹침 안내는 제외). */
-  :is(.ktt-admin main, body:has(.ktt-admin) :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"])) :is(p, div)[role="alert"].text-destructive:not(.kt-map-workspace *) {
+  :is(.ktt-admin main, body:has(.ktt-admin) :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"])) :is(p, div)[role="alert"].text-destructive:not([data-slot="alert"], .kt-map-workspace *) {
     margin: 0;
     padding: 0.625rem 0.875rem;
     border: 1px solid color-mix(in oklch, var(--destructive) 35%, transparent);

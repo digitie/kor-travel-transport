@@ -165,6 +165,10 @@ for (const width of [375, 1440]) test(`자동 연결 Dialog 경계·Tab 순환·
   await page.goto("/rail/mapping", { waitUntil: "domcontentloaded" });
   const trigger = page.getByRole("button", { name: "자동 연결 미리보기", exact: true });
   await expect(trigger).toBeEnabled();
+  // 요약 네 칸은 넓은 화면에서 한 줄이다.
+  const tops = await page.locator(".rail-map-metrics dt").evaluateAll(cells => cells.map(cell => Math.round(cell.getBoundingClientRect().top)));
+  expect(tops).toHaveLength(4);
+  if (width === 1440) expect(new Set(tops).size).toBe(1);
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "자동 연결 미리보기", exact: true });
   await expect(dialog).toBeVisible();

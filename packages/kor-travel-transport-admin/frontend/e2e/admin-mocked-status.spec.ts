@@ -33,10 +33,10 @@ test("유가 읽기 모델 갱신 실패를 수집 화면 상단에 별도 경�
   await expect(page.getByText("유가 원본은 저장됐지만 최신 가격 읽기 모델 갱신이 지연됩니다.")).toBeVisible();
 });
 
-// 옛 "느린 7일 통계가 수집 상태 화면을 가로막지 않는다"(TransportDashboard)의 후속. 지금 홈(운영 홈)은 7일 통계를 부르지
+// 옛 "느린 7일 통계가 수집 상태 화면을 가로막지 않는다"(TransportDashboard)의 후속. 지금 홈은 7일 통계를 부르지
 // 않고 수집 상태(`/transport/providers`)와 Dagster 요약을 따로 읽는다. 느린 수집 상태 조회(운영 공개 통계는 최대 45초가
 // 관측됐다)가 홈의 다른 영역을 가로막지 않고, 늦게 와도 반영되는지 본다.
-test("느린 수집 상태 조회가 운영 홈을 가로막지 않는다", async ({ page }) => {
+test("느린 수집 상태 조회가 홈을 가로막지 않는다", async ({ page }) => {
   let release: (() => void) | undefined;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let started: (() => void) | undefined;
@@ -50,7 +50,7 @@ test("느린 수집 상태 조회가 운영 홈을 가로막지 않는다", asyn
   await login(page);
   await providersStarted;
   try {
-    await expect(page.getByRole("heading", { level: 1, name: "교통 - 운영 홈", exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("heading", { level: 1, name: "교통 - 홈", exact: true })).toBeVisible({ timeout: 5_000 });
     await expect(page.getByRole("navigation", { name: "교통 정보 바로가기" })).toBeVisible();
     await expect(page.getByText("수집 상태를 확인하는 중입니다…")).toBeVisible();
   } finally {

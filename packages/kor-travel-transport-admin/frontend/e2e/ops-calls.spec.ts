@@ -72,6 +72,8 @@ for (const width of [320, 390, 414, 768, 1100, 1440]) {
     await choose.click();
     const detail = explorer.getByRole("link", { name: "호출 c_1 상세" });
     await expect(detail).toHaveAttribute("href", "/ops?view=call&id=c_1");
+    const json = explorer.getByRole("button", { name: "호출 c_1 JSON 보기" });
+    expect((await json.boundingBox())!.height).toBe((await detail.boundingBox())!.height);
     expect(reads.at(-1)?.searchParams.get("target")).toBe(target);
     await fits(page);
     await explorer.getByRole("button", { name: "호출 c_1 JSON 보기" }).click();
@@ -93,6 +95,24 @@ for (const width of [320, 390, 414, 768, 1100, 1440]) {
     expect(Object.fromEntries(reads.at(-1)!.searchParams)).toEqual({ page_size: "50", cursor: "next+/=" });
     await explorer.getByRole("button", { name: "처음" }).click();
     await expectCallTimeline(page, request, href, "요청 추적 결과");
+  });
+}
+
+for (const width of [390, 1100]) {
+  test("터치 화면의 호출 표 링크와 단추는 44px 이상이다 " + width + "px", async ({ browser }) => {
+    const context = await browser.newContext({ ...shared.use, viewport: { width, height: 850 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await setup(page);
+    await page.goto("/ops?view=calls");
+    const explorer = page.getByRole("region", { name: "API 호출", exact: true });
+    await explorer.getByRole("button", { name: target }).click();
+    for (const element of [explorer.getByRole("link", { name: "호출 c_1 상세" }),
+      explorer.getByRole("button", { name: "호출 c_1 JSON 보기" }), explorer.getByRole("link", { name: id })]) {
+      await expect(element).toBeVisible();
+      expect((await element.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await fits(page);
+    await context.close();
   });
 }
 

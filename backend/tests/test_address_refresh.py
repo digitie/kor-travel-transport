@@ -230,8 +230,18 @@ def test_targets_count_what_the_sensor_would_pick(tmp_path):
             summary = source.summary()
         assert (found.count, found.due) == (summary["total"], summary["due"]) == (7, 5)
         assert found.next_check_at == soon
+        assert found.none_reason is None
         # 자동 갱신을 끄면 감지기가 스스로 고르는 곳이 없다.
-        assert address_targets(settings.model_copy(update={"address_refresh_auto_enabled": False})).count == 0
-        assert address_targets(settings.model_copy(update={"vworld_api_key": None, "kakao_rest_api_key": None})).count == 0
+        off = settings.model_copy(update={"address_refresh_auto_enabled": False})
+        stopped = address_targets(off)
+        assert (stopped.count, stopped.none_reason) == (0, "자동 갱신을 꺼 둠")
+        keyless = address_targets(settings.model_copy(update={"vworld_api_key": None, "kakao_rest_api_key": None}))
+        assert (keyless.count, keyless.none_reason) == (0, "인증키를 넣지 않음")
+        # 꺼 두었어도 수동 갱신이 도는 동안에는 남은 곳을 센다.
+        with address_source(off) as source:
+            assert source.store.claim("manual", now)
+            source.store.prepare("manual", True, now)
+        running = address_targets(off)
+        assert running.count > 0 and running.none_reason is None
     finally:
         engine.dispose()

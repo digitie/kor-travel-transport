@@ -24,12 +24,6 @@
     overflow-wrap: anywhere;
   }
   & [data-slot="ops-ref"] { max-width: 100%; }
-  & a {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--control-h-sm);
-    @media (width < 48rem) { min-height: 2.75rem; }
-  }
   & td:last-child > span { flex-wrap: wrap; }
 }
 
