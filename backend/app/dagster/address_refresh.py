@@ -3,7 +3,6 @@ import asyncio
 import time
 
 from kortravelcommon.address_dagster import address_refresh_definitions
-from kortravelcommon.collection_sampler import mark_current_run
 from kortravelcommon.dagster_deadline import remaining_run_seconds
 
 from app.core.config import get_settings
@@ -42,8 +41,6 @@ def _prepare_budget(context, cap: float) -> float:
 
 
 def _run(force):
-    if context := _current_context():  # 코드 서버가 이 프로세스의 부하를 주소 갱신에 적는다.
-        mark_current_run(context.run_id, context.job_name)
     # 관리자 설정에서 바꾼 VWorld·카카오 키(DB 값이 env보다 우선)를 적용한다.
     settings = refresh_worker_keys(get_settings())
     result = run_address_refresh(settings, force=force)

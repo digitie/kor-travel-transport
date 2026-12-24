@@ -229,8 +229,9 @@ def test_targets_count_what_the_sensor_would_pick(tmp_path):
         with address_source(settings) as source:
             summary = source.summary()
         assert (found.count, found.due) == (summary["total"], summary["due"]) == (7, 5)
-        assert found.next_check_at.replace(tzinfo=UTC) == soon
+        assert found.next_check_at == soon
         # 자동 갱신을 끄면 감지기가 스스로 고르는 곳이 없다.
         assert address_targets(settings.model_copy(update={"address_refresh_auto_enabled": False})).count == 0
+        assert address_targets(settings.model_copy(update={"vworld_api_key": None, "kakao_rest_api_key": None})).count == 0
     finally:
         engine.dispose()

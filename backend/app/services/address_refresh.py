@@ -1,6 +1,5 @@
 """수집 원천·관리자 좌표와 독립적인 최신 주소 갱신."""
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
 
 from kortravelcommon.address_providers import VworldKakaoAddressResolver
 from kortravelcommon.collection_spec import CollectionTargets
@@ -10,7 +9,7 @@ from kortravelcommon.reverse_address import (
     address_engine,
     refresh_reverse_addresses,
 )
-from sqlalchemy import String, and_, case, cast, func, literal, or_, select, union_all
+from sqlalchemy import String, cast, literal, or_, select, union_all
 
 from app.models import (
     BusTerminalReference,
@@ -19,10 +18,6 @@ from app.models import (
     RailStationReference,
     RestAreaReference,
 )
-
-
-#: 마지막 확인일부터 달력 6개월(공용 `six_months_after`)이다. 수집 화면에는 날수로 보인다.
-REFRESH_INTERVAL = timedelta(days=183)
 
 
 @contextmanager
@@ -67,23 +62,11 @@ def address_summary(settings):
 
 
 def address_targets(settings) -> CollectionTargets:
-    """수집 화면에 보일 대상의 수와 다음 확인 때. 감지기가 스스로 시작하지 않는 설정이면 대상이 없다."""
-    if not (configured(settings) and settings.address_refresh_auto_enabled):
+    """수집 화면에 보일 대상의 수와 다음 확인 때. 키가 없으면 감지기가 돌지 않으므로 대상이 없다."""
+    if not configured(settings):
         return CollectionTargets(count=0, due=0)
-    now = datetime.now(UTC)
-    with address_source(settings) as addresses:
-        place, entries = addresses.source, addresses.store.entries
-        wait = case((entries.c.status == "error", entries.c.next_retry_at), else_=entries.c.next_refresh_at)
-        # 아직 때가 되지 않은 곳만 맞댄다. 새 장소, 좌표가 바뀐 곳, 때가 지난 곳은 비어서 남는다(공용 `has_work`와 같은 판정).
-        joined = place.outerjoin(entries, and_(
-            entries.c.provider_id == addresses.store.provider_id, entries.c.target_key == place.c.target_key,
-            entries.c.longitude == place.c.longitude, entries.c.latitude == place.c.latitude, wait > now,
-        ))
-        with addresses.store.engine.connect() as conn:
-            count, waiting, first = conn.execute(select(
-                func.count(), func.count(entries.c.target_key), func.min(wait)).select_from(joined)).one()
-    return CollectionTargets(count=count, due=count - waiting, min_interval=REFRESH_INTERVAL,
-                             max_interval=REFRESH_INTERVAL, next_check_at=first)
+    with address_source(settings) as source:
+        return source.targets(automatic=settings.address_refresh_auto_enabled)
 
 
 def run_address_refresh(settings, *, force=False, resolver=None):
