@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 # 문서 조각 도구와 common 모듈 사본 검사는 kor-travel-common 재사용 workflow가 정본이다.
-# common-ref는 UI 1.11.1과 Python 1.13.1 카탈로그 커밋이다(프런트 정책 핀과 같다). 패키지 제작 커밋과 다르다.
+# common-ref는 common 카탈로그 커밋이다(프런트 정책 핀과 같다). 패키지 제작 커밋과 다르다.
 jobs:
   fragments:
     uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@7c6ef82167886afd90692b19037587fa6632791e

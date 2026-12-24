@@ -138,7 +138,8 @@ async def test_revocation_blocks_replay_lookup_and_recovery_before_lease_expiry(
     assert (await client.post(url + "/recover", json={})).status_code == 404
     expected = call.store.get(sub, record.action_id, allowed_actions=remaining)
     assert rest.actions.mock_calls == ([expected, expected] if remaining else [])
-    rest.reads.rows.assert_not_awaited()
+    # 관리자가 남의 동작을 찾는 조회도 남은 권한 안에서만 한다.
+    assert [c.args[1]["names"] for c in rest.reads.rows.await_args_list] == ([list(remaining)] if remaining else [])
 
 
 async def test_foreign_record_and_revocation_during_observation(api):
@@ -161,6 +162,49 @@ async def test_foreign_record_and_revocation_during_observation(api):
     rest.actions.store.resolve_unknown.assert_not_awaited()
     rest.actions.store.reopen_for_recover.assert_not_awaited()
     rest.actions.finalize.assert_not_awaited()
+
+
+@pytest.mark.parametrize("result", ["accepted", "blocked", "unknown", None])
+async def test_admin_reads_others_action_but_never_settles_it(api, result):
+    """관리자는 남의 동작을 읽기만 한다. 결과가 미확정이어도 확인하거나 확정하지 않는다."""
+    client, _, sub, rest = api
+    action_id = str(uuid4())
+    rest.actions.store.get.return_value = None
+    rest.reads.rows.return_value = [{
+        "action": "failure.ack", "target_kind": "signature", "target_id": "sig", "result": result,
+        "effect": '{"actor_name": "다른 관리자"}', "reason_code": None, "actor_name": "다른 관리자",
+    }]
+    response = await client.get("/actions/" + action_id)
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert (data["action_id"], data["result"], data["actor_name"], data["read_only"]) == (
+        action_id, result or "unknown", "다른 관리자", True)
+    assert data["effect"] == {"actor_name": "다른 관리자"}
+    assert data["reason_code"] == (None if result else "IDEMPOTENCY_IN_PROGRESS")
+    params = rest.reads.rows.await_args.args[1]
+    assert (params["action_id"], params["self"]) == (action_id, sub)
+    # 결과를 되돌리는 요청의 권한은 그대로다.
+    assert (await client.post(f"/actions/{action_id}/recover", json={})).status_code == 404
+    rest.reads.rows.assert_awaited_once()
+    rest.actions.observed.assert_not_awaited()
+    rest.actions.store.resolve_unknown.assert_not_awaited()
+    rest.actions.store.reopen_for_recover.assert_not_awaited()
+
+
+async def test_operator_gets_404_for_others_action_without_reading_it(api):
+    client, _, _, rest = api
+    client.headers["X-Transport-Admin-Roles"] = "operator"
+    rest.actions.store.get.return_value = None
+    response = await client.get("/actions/" + str(uuid4()))
+    assert (response.status_code, response.json()["code"]) == (404, "ACTION_NOT_FOUND")
+    rest.reads.rows.assert_not_awaited()
+
+
+async def test_same_number_from_two_accounts_is_not_guessed(api):
+    client, _, _, rest = api
+    rest.actions.store.get.return_value = None
+    rest.reads.rows.return_value = [{}, {}]
+    assert (await client.get("/actions/" + str(uuid4()))).status_code == 404
 
 
 async def test_failure_unknown_never_resends_and_explicit_null_memo_is_preserved(api):
@@ -253,6 +297,7 @@ async def test_overview_recent_history_follows_role_and_action_grants(api, role)
     rest.reads.rows.side_effect = rows
     data = (await client.get("/overview")).json()["data"]
     assert [row["action"] for row in data["recent_actions"]] == ["failure.ack"]
+    assert data["recent_actions_scope"] == ("all" if role == "admin" else "own")
     settings.transport_ops_action_grants = {}
     data = (await client.get("/overview")).json()["data"]
     assert "recent_actions" not in data["provided"] and not data["recent_actions"]

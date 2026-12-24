@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { OpsJsonButton, OpsScreenFallback, type OpsActionOutcome } from "@kor-travel/ui/ops";
 
-import { readActionDetail, recoverOpsAction } from "@/lib/ops-console-client";
+import { opsHref, readActionDetail, recoverOpsAction } from "@/lib/ops-console-client";
 import { Button } from "@/components/ui/button";
 import { useOpsQuery } from "./ops-console-resource";
 
@@ -41,6 +42,11 @@ export function ActionRecovery({ id }: { id: string }) {
   }
   if (!action) return <OpsScreenFallback {...state} slot="transport-action" />;
   const retry = <Button type="button" variant="outline" disabled={state.loading} onClick={state.onRetry}>상태 다시 조회</Button>;
+  if (action.result === "missing") return <section className="space-y-3">
+    <h2>동작 결과</h2>
+    <p role="status">동작을 찾을 수 없습니다.</p>
+    <p><Link className="underline" href={opsHref("overview")}>운영 개요로 돌아가기</Link></p>
+  </section>;
   if (!("action" in action)) {
     const status = { processing: "처리 중", blocked: "차단됨" };
     return <section className="space-y-3">
@@ -56,7 +62,8 @@ export function ActionRecovery({ id }: { id: string }) {
     <p>동작 ID <code>{id}</code></p>
     {action.observed && <p>원천에서 확인한 상태 · {labels[action.observed.result]}</p>}
     {action.effect && <OpsJsonButton value={action.effect} />}
-    {action.result === "unknown" && <form onSubmit={recover} className="max-w-lg space-y-3">
+    {action.read_only && <p>{action.actor_name} 계정이 한 동작입니다. 읽기만 할 수 있습니다.</p>}
+    {action.result === "unknown" && !action.read_only && <form onSubmit={recover} className="max-w-lg space-y-3">
       {action.mayBeProcessing && <p role="status">동작이 아직 처리 중일 수 있습니다. 복구를 요청하면 서버가 복구 가능 여부를 다시 확인합니다.</p>}
       <label className="block">복구 사유
         <input name="reason" required maxLength={500} className="block w-full rounded-control border border-border p-2" />
