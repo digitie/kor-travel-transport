@@ -1,60 +1,150 @@
 import { z } from "zod";
-import { page, station, type EvPage, type EvStation } from "./ev-stations";
 
-export type EvBounds = { min_longitude: string; min_latitude: string; max_longitude: string; max_latitude: string };
-export type Search = { q: string; bounds?: EvBounds; offset: number; generation?: string; reset?: boolean };
-export const limit = 40;
-export const initialSearch: Search = {
-  q: "", offset: 0,
-  bounds: { min_longitude: "126.967", max_longitude: "126.989", min_latitude: "37.559", max_latitude: "37.574" },
-};
+/** 충전 속도. 서버가 최대 출력으로 정한다(40kW 미만, 40kW 이상 100kW 미만, 100kW 이상). 출력을 모르면 null이다. */
+const speed = z.enum(["slow", "fast", "rapid"]);
+export type EvSpeed = z.infer<typeof speed>;
+export const EV_SPEEDS: readonly { speed: EvSpeed; name: string; bolts: number }[] = [
+  { speed: "slow", name: "느린", bolts: 1 },
+  { speed: "fast", name: "빠른", bolts: 2 },
+  { speed: "rapid", name: "아주 빠른", bolts: 3 },
+];
+const speedOf = (value: EvSpeed | null) => EV_SPEEDS.find(item => item.speed === value);
+export const speedLabel = (value: EvSpeed | null) => value ? `${speedOf(value)!.name} 충전` : "충전 속도를 알 수 없음";
 
-export function position(item: EvStation): [number, number] | undefined {
-  const { longitude, latitude } = item;
-  if (longitude !== null && latitude !== null && longitude >= 124 && longitude <= 132 && latitude >= 32 && latitude <= 40) {
-    return [longitude, latitude];
-  }
-}
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const text = z.string().nullable();
+const count = z.number().int().nonnegative();
+const power = z.number().nonnegative().nullable();
+const time = z.iso.datetime({ offset: true });
+const received = { status_received_at: time.nullable() };
 
-const detail = z.object({ item: station, collected_at: z.iso.datetime({ offset: true }), generation: z.string() });
-export class Updated extends Error {}
+const item = z.object({
+  station_id: id, name: z.string(), address: text, longitude: z.number(), latitude: z.number(),
+  speed: speed.nullable(), max_kw: power, available: count, total: count,
+});
+const map = z.object({
+  ...received,
+  counts: z.object({ stations: count, chargers: count, available: count }),
+  clusters: z.array(z.object({ longitude: z.number(), latitude: z.number(), count: z.number().int().positive() })),
+  items: z.array(item), nearest: z.array(item),
+});
+const search = z.object({ ...received, items: z.array(item), truncated: z.boolean() });
+const charger = z.object({
+  id: z.string().min(1), kw: power, status: text, updated: text,
+  speed: speed.nullable(), kind_name: text, status_name: text,
+});
+const detail = z.object({
+  ...received,
+  item: z.object({
+    station_id: id, name: z.string(), address: text, operator: text, hours: text,
+    longitude: z.number().nullable(), latitude: z.number().nullable(),
+    available: count, total: count, max_kw: power, chargers: z.array(charger).min(1),
+  }),
+});
+export type EvItem = z.infer<typeof item>;
+export type EvMap = z.infer<typeof map>;
+export type EvSearch = z.infer<typeof search>;
+export type EvDetail = z.infer<typeof detail>;
+export type EvCharger = z.infer<typeof charger>;
+export const readMap = (value: unknown): EvMap => map.parse(value);
+export const readSearch = (value: unknown): EvSearch => search.parse(value);
+export const readDetail = (value: unknown): EvDetail => detail.parse(value);
+
 class NotPublished extends Error {}
 class Busy extends Error {}
-
+class Missing extends Error {}
+export const isMissing = (error: unknown) => error instanceof Missing;
 export function publicEvError(error: unknown) {
   if (error instanceof NotPublished) return "아직 공개된 충전소 자료가 없습니다.";
   if (error instanceof Busy) return "조회가 몰리고 있습니다. 잠시 후 다시 시도해 주세요.";
   return "충전소 정보를 불러오지 못했습니다.";
 }
 
-async function read(path: string, params: URLSearchParams, signal: AbortSignal) {
-  const response = await fetch("/api/public/ev/stations" + path + "?" + params, {
-    credentials: "omit", cache: "no-store", redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+export async function loadPublicEv(path: string, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch("/api/public/ev/" + path, {
+    credentials: "omit", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
   });
-  if (response.status === 409 && params.has("generation")) throw new Updated();
+  if (response.status === 404) throw new Missing();
   if (response.status === 429) throw new Busy();
-  if (response.status === 503 && (await response.json())?.code === "EXPORT_NO_HISTORY") throw new NotPublished();
-  if (!response.ok) throw new Error("조회 실패");
-  return response.json() as Promise<unknown>;
-}
-
-export async function loadPage(search: Search, signal: AbortSignal) {
-  const params = new URLSearchParams({ ...search.bounds, limit: String(limit), offset: String(search.offset) });
-  if (search.q) params.set("q", search.q);
-  if (search.generation) params.set("generation", search.generation);
-  const data = page.parse(await read("", params, signal));
-  if (search.generation && data.generation !== search.generation) throw new Updated();
-  if (!/^[0-9a-f]{64}$/.test(data.generation) || data.items.some(item => !/^[A-Za-z0-9_-]{1,64}$/.test(item.station_id))) {
-    throw new Error("자료 형식 오류");
+  if (response.status === 503) {
+    const body = await response.json().catch(() => null) as { code?: unknown } | null;
+    throw body?.code === "EXPORT_NO_HISTORY" ? new NotPublished() : new Busy();
   }
-  return data;
+  if (!response.ok) throw new Error("조회 실패");
+  return response.json();
 }
 
-export async function loadDetail(id: string, source: EvPage, signal: AbortSignal) {
-  const params = new URLSearchParams({ generation: source.generation });
-  const data = detail.parse(await read("/" + encodeURIComponent(id), params, signal));
-  if (data.generation !== source.generation || data.collected_at !== source.collected_at) throw new Updated();
-  if (data.item.station_id !== id) throw new Error("충전소 식별자 불일치");
-  return data.item;
+/** 지도에서 시트에 가리지 않은 부분. */
+export type EvView = { west: number; south: number; east: number; north: number; zoom: number; center: [number, number] };
+
+/** 모두 고르면 속도를 빼서 출력을 모르는 충전소도 나오게 한다. 하나도 고르지 않으면 묻지 않는다. */
+export function mapPath(view: EvView | null, speeds: readonly EvSpeed[]) {
+  if (!view || !speeds.length) return null;
+  const params = new URLSearchParams({
+    min_longitude: view.west.toFixed(5), min_latitude: view.south.toFixed(5),
+    max_longitude: view.east.toFixed(5), max_latitude: view.north.toFixed(5),
+    zoom: String(Math.min(20, Math.max(4, Math.floor(view.zoom)))),
+  });
+  if (speeds.length < EV_SPEEDS.length) params.set("speed", speeds.join(","));
+  return "map?" + params;
 }
+export const MIN_QUERY = 2;
+export const detailPath = (stationId: string) => "stations/" + encodeURIComponent(stationId);
+export const searchPath = (query: string) => [...query].length < MIN_QUERY ? null : "search?" + new URLSearchParams({ q: query });
+
+/** 대기 수를 보일 수 있는 시간. 이보다 오래 상태를 받지 못하면 전체 대수만 보인다. */
+const FRESH_MS = 30 * 60_000;
+export const isStale = (receivedAt: string | null | undefined, now: number) => !receivedAt || now - Date.parse(receivedAt) > FRESH_MS;
+
+const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit", hour12: true });
+const day = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric" });
+export function statusNote(receivedAt: string | null | undefined, now: number) {
+  if (!receivedAt) return "대기 상태를 받지 못해 대기 수를 숨겼습니다";
+  if (isStale(receivedAt, now)) return "대기 상태를 30분 넘게 받지 못해 대기 수를 숨겼습니다";
+  const at = Date.parse(receivedAt);
+  return `대기 상태 ${day.format(at)} ${clock.format(at)}에 받음`;
+}
+/** 원천의 `20261221141700`(한국 시각). 오늘이면 시각만 적는다. */
+export function changedAt(value: string | null, now: number) {
+  const match = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(value ?? "");
+  const at = match ? Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}+09:00`) : NaN;
+  if (Number.isNaN(at)) return null;
+  return day.format(at) === day.format(now) && now - at < 86_400_000 ? clock.format(at) : `${day.format(at)} ${clock.format(at)}`;
+}
+
+export const kilowatts = (value: number | null) => value === null ? "알 수 없음" : `${value} kW`;
+export const waitingText = ({ available, total }: { available: number; total: number }, stale: boolean) =>
+  stale ? `총 ${total}대` : `대기 ${available} / ${total}대`;
+export function countsText({ stations, chargers, available }: EvMap["counts"], stale: boolean) {
+  if (!stations) return "이 화면에는 없습니다. 지도를 옮기거나 넓혀 보세요.";
+  const parts = [`충전소 ${stations.toLocaleString("ko-KR")}곳`, `충전기 ${chargers.toLocaleString("ko-KR")}대`];
+  return [...parts, ...stale ? [] : [`대기 ${available.toLocaleString("ko-KR")}대`]].join(", ");
+}
+/** 빠른 것부터 "아주 빠른 2대, 느린 1대". */
+export function speedMix(chargers: readonly Pick<EvCharger, "speed">[]) {
+  const parts = [...EV_SPEEDS].reverse().map(({ speed: value, name }) => [name, chargers.filter(item => item.speed === value).length] as const);
+  return [...parts, ["알 수 없음", chargers.filter(item => item.speed === null).length] as const]
+    .flatMap(([name, amount]) => amount ? [`${name} ${amount}대`] : []).join(", ");
+}
+
+function meters([longitude, latitude]: [number, number], to: { longitude: number; latitude: number }) {
+  const rad = Math.PI / 180;
+  const a = Math.sin((to.latitude - latitude) * rad / 2) ** 2
+    + Math.cos(latitude * rad) * Math.cos(to.latitude * rad) * Math.sin((to.longitude - longitude) * rad / 2) ** 2;
+  return 12_742_000 * Math.asin(Math.sqrt(a));
+}
+export const byDistance = (items: readonly EvItem[], from: [number, number]) =>
+  items.map(value => ({ item: value, meters: meters(from, value) })).sort((a, b) => a.meters - b.meters);
+export const distanceText = (value: number) => value < 100 ? "0.1km" : value < 10_000 ? `${(value / 1000).toFixed(1)}km` : `${Math.round(value / 1000)}km`;
+
+/** 상세의 응답을 지도 표식의 모양으로 바꾼다. 좌표가 없으면 표식이 없다. */
+export function itemOf({ item: station }: EvDetail): EvItem | null {
+  const { station_id, name, address, longitude, latitude, max_kw, available, total, chargers } = station;
+  if (longitude === null || latitude === null) return null;
+  const top = [...EV_SPEEDS].reverse().find(({ speed: value }) => chargers.some(charger => charger.speed === value));
+  return { station_id, name, address, longitude, latitude, max_kw, available, total, speed: top?.speed ?? null };
+}
+
+/** 공유 주소. 보던 자리나 거르기는 넣지 않는다. */
+export const stationFromQuery = (query: string) => id.safeParse(new URLSearchParams(query).get("station")).data;
+export const stationQuery = (stationId: string | undefined) => stationId ? "?" + new URLSearchParams({ station: stationId }) : "";
