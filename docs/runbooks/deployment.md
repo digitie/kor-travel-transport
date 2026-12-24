@@ -2143,3 +2143,4 @@ curl -X POST http://localhost:8000/v1/admin/collect
 - **일정:** 새 일정은 없다. `mobility_ev_collection_job_schedule`이 매시 22분에 확인한다. 실제로 받는 때는 매월 8일 02:22와, 상태가 끊겼을 때 하루 한 번이다.
 - **확인:** 10분 뒤 `/v1/transport/ev/stations?limit=1`의 `status_received_at`이 앞으로 가는지, `ev_status_runs`의 마지막 회차가 `ok`인지 본다. API의 최고 메모리를 배포 전과 견준다. 20MB 넘게 늘었으면 끄고 별도 프로세스로 옮긴다.
 - **되돌리기:** 받기만 멈추려면 환경변수를 끄고 API를 다시 만든다. 이전 이미지로 가려면 새 migrate 이미지로 `alembic downgrade 0076_collection_schedules`를 먼저 실행한다.
+  지워지는 것은 새 표 넷(5분마다 받은 상태, 회차의 기록, 지도용 사본)뿐이다. `mobility_records`의 충전소 전량은 남는다. 다시 올리면 전량을 한 번 더 받아야 지도가 열린다.

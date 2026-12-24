@@ -144,9 +144,10 @@ def test_ev_runs_monthly_or_when_status_broke(monkeypatch):
     # 오래 밀린 확인으로 오늘의 한 번을 쓰지 않는다.
     assert tick(9, 4, late=600) == 0 and due.await_count == 3
     due.side_effect = OSError("postgresql://user:secret@db")
-    with pytest.raises(Exception, match="충전기 상태를 확인하지 못했습니다: OSError") as caught:
+    with pytest.raises(Exception, match="should_execute") as caught:
         tick(9, 5)
-    assert "secret" not in str(caught.value)
+    # Dagster가 감싼 안쪽 오류까지 접속 주소를 남기지 않는다.
+    assert str(caught.value.__cause__) == "충전기 상태를 확인하지 못했습니다: OSError"
 
 
 @pytest.mark.parametrize("terminal", [True, False])
