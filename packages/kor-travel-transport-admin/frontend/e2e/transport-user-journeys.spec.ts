@@ -24,11 +24,11 @@ async function openMapFilters(page: Page) {
   if (await trigger.isVisible() && await trigger.getAttribute("aria-expanded") === "false") await trigger.click();
 }
 
-for (const width of [375, 1440]) test(`운영 홈·노선 중심 도시철도·이후 시간표 ${width}px`, async ({ page }) => {
+for (const width of [375, 1440]) test(`홈·노선 중심 도시철도·이후 시간표 ${width}px`, async ({ page }) => {
   test.setTimeout(90_000); test.skip(!password, "로그인 암호 필요");
   await page.setViewportSize({ width, height: 1000 });
   await login(page);
-  await expect(page.getByRole("heading", { level: 1, name: "교통 - 운영 홈", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "교통 - 홈", exact: true })).toBeVisible();
   await expect(page.getByTestId("home-stat-sources")).toContainText("1");
   // 공통 AdminShell: 1024px 미만은 주요 메뉴를 "메뉴 열기" drawer에 둔다.
   if (width === 375) {

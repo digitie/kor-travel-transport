@@ -1,5 +1,6 @@
 """수집 원천·관리자 좌표와 독립적인 최신 주소 갱신."""
 from contextlib import contextmanager
+from dataclasses import replace
 
 from kortravelcommon.address_providers import VworldKakaoAddressResolver
 from kortravelcommon.collection_spec import CollectionTargets
@@ -62,11 +63,17 @@ def address_summary(settings):
 
 
 def address_targets(settings) -> CollectionTargets:
-    """수집 화면에 보일 대상의 수와 다음 확인 때. 키가 없으면 감지기가 돌지 않으므로 대상이 없다."""
+    """수집 화면에 보일 대상의 수와 다음 확인 때. 키가 없거나 자동 갱신을 꺼 두었으면 그 까닭을 함께 준다.
+
+    운영자도 보는 글이므로 키나 환경변수의 이름은 적지 않는다.
+    """
     if not configured(settings):
-        return CollectionTargets(count=0, due=0)
+        return CollectionTargets(count=0, due=0, none_reason="인증키를 넣지 않음")
+    automatic = settings.address_refresh_auto_enabled
     with address_source(settings) as source:
-        return source.targets(automatic=settings.address_refresh_auto_enabled)
+        found = source.targets(automatic=automatic)
+    # 꺼 두었어도 수동 갱신이 도는 동안에는 남은 곳이 있다.
+    return replace(found, none_reason="자동 갱신을 꺼 둠") if found.count == 0 and not automatic else found
 
 
 def run_address_refresh(settings, *, force=False, resolver=None):

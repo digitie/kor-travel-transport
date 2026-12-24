@@ -10,7 +10,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 
-import { getActiveAdminItem, getAdminPageHeading } from "@/components/admin-nav";
+import { getActiveAdminItem, getAdminPageHeading, RAIL_SERVICE } from "@/components/admin-nav";
 import { useAdminIdentity } from "@/components/admin-identity-query";
 import { transportMenuGroups } from "@/components/admin-menu-groups";
 import { activeOpsItem, opsQuery } from "./ops-menu";
@@ -69,7 +69,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         mainClassName="px-6 py-6"
         // Concierge식 브랜드 rail(common AC-7). rail 안에는 kt- 토큰만 쓴다.
         railTone="brand"
-        railService="transport"
+        railService={RAIL_SERVICE}
         menu={<AdminMenu pathname={pathname} view={view} />}
         brand={({ collapsed }) => (
           <AdminBrandLink collapsed={collapsed} href="/" brand="교통" compact="교" ariaLabel="교통 홈" title="교통 홈"

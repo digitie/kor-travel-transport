@@ -138,7 +138,7 @@ test.describe("스크립트 실행 전 첫 화면", () => {
   for (const [label, width, height] of VIEWPORTS) {
     test(`${label} ${width}px 맨 위 한 줄 제목은 첫 서버 렌더부터 '교통 - 페이지'이고 앱 설명 문구가 없다`, async ({ page, baseURL }) => {
       await page.setViewportSize({ width, height });
-      for (const [path, name] of [["/", "운영 홈"], ["/fuel", "유가 지도"], ["/highways", "고속도로"], ["/rail/mapping", "지하철역 코드 매핑"]] as const) {
+      for (const [path, name] of [["/", "홈"], ["/fuel", "유가 지도"], ["/highways", "고속도로"], ["/rail/mapping", "지하철역 코드 매핑"]] as const) {
         await openIsolatedMenuPage(page, baseURL, path);
         const header = page.locator('[data-slot="admin-shell-header"]');
         await expect(header.locator("h1")).toHaveText(`교통 - ${name}`);
