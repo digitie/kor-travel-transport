@@ -7,6 +7,7 @@ temp file 경고, access log 형식)은 CI `gateway-probe` job이 nginx:1.30-alp
 """
 import json
 import re
+from http import HTTPStatus
 from pathlib import Path
 
 import pytest
@@ -92,7 +93,7 @@ def test_places_limit_is_the_last_upstream_query_value_and_invalid_is_problem_js
     # ADR-005: 다섯 항목 모두, backend의 query 검증 오류와 같은 422, instance는 클라이언트가 부른 경로.
     problem = _returned_json(block, 422)
     assert set(problem) == {"type", "title", "status", "detail", "instance"}
-    assert problem["type"] == "about:blank" and problem["title"] == "Unprocessable Entity"
+    assert problem["type"] == "about:blank" and problem["title"] == HTTPStatus(422).phrase
     assert problem["status"] == 422 and problem["instance"] == location
     assert "900" in problem["detail"] and re.search(r"[가-힣]", problem["detail"])
     assert "return 400" not in block

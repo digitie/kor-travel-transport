@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from kortravelcommon.ops.action_store import ACTION_VISIBLE_SQL
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -538,8 +539,8 @@ async def test_partial_query_keeps_actor_binding_and_scoped_cursor(monkeypatch):
 
         @asynccontextmanager
         async def stream(self, statement, params):
-            seen.append(params["actor"])
-            assert "actor = :actor" in str(statement)
+            seen.append(params["audit_actor"])
+            assert ACTION_VISIBLE_SQL in str(statement)
 
             async def rows():
                 for key in ("b", "a"):

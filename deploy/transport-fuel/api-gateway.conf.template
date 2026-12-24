@@ -130,7 +130,7 @@ server {
         default_type application/problem+json;
         # ADR-005 problem+json 다섯 항목. backend가 같은 종류의 query 검증 오류에 쓰는 422와 맞춘다.
         if ($fuel_places_limit = "") {
-            return 422 '{"type":"about:blank","title":"Unprocessable Entity","status":422,"detail":"limit은 1 이상 900 이하의 정수여야 합니다(공개 gateway 상한 900).","instance":"/v1/transport/fuel/places"}';
+            return 422 '{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"limit은 1 이상 900 이하의 정수여야 합니다(공개 gateway 상한 900).","instance":"/v1/transport/fuel/places"}';
         }
         # Starlette/FastAPI는 반복 query의 마지막 값을 사용한다.
         # kinds 혼용은 기존 reader가 422로 거절한다. 실제 zoom/bbox는 변경하지 않는다.

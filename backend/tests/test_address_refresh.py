@@ -1,5 +1,5 @@
 """원천 주소·정방향 좌표를 보존하며 Geo 없이 파생 주소를 갱신한다."""
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from kortravelcommon.reverse_address import (
     AddressResolver,
@@ -17,7 +17,7 @@ from app.models import (
     RailStationReference,
     RestAreaReference,
 )
-from app.services.address_refresh import address_source, run_address_refresh
+from app.services.address_refresh import address_source, address_targets, run_address_refresh
 
 
 class Resolver(AddressResolver):
@@ -192,3 +192,45 @@ def test_dagster_prepare_budget_reserves_time_and_preserves_fallback(monkeypatch
     assert address_refresh._prepare_budget(context, 90.0) == 0.0
     record.start_time = None
     assert address_refresh._prepare_budget(context, 90.0) == 90.0
+
+
+def test_targets_count_what_the_sensor_would_pick(tmp_path):
+    url = "sqlite:///" + str(tmp_path / "targets.db")
+    settings = Settings(_env_file=None, database_url=url, vworld_api_key="fixture")
+    engine = create_engine(url)
+    models = (FuelStation, BusTerminalReference, FerryPort, RailStationReference, RestAreaReference)
+    entries = Base.metadata.tables["reverse_address_entries"]
+    Base.metadata.create_all(engine, tables=[
+        *(model.__table__ for model in models), entries, Base.metadata.tables["reverse_address_control"]])
+    now = datetime.now(UTC)
+    soon, later = now + timedelta(hours=1), now + timedelta(days=90)
+    try:
+        with engine.begin() as conn:
+            conn.execute(insert(BusTerminalReference), [{
+                "id": number, "terminal_id": f"t{number}", "terminal_name": "터미널", "service_type": "express", "source": "fixture",
+                "longitude": 127, "latitude": 36 + number / 100, "first_seen_at": now, "last_seen_at": now,
+            } for number in range(1, 8)])
+
+            def entry(number, **values):
+                conn.execute(insert(entries), {
+                    "provider_id": Resolver.provider_id, "target_key": f"bus_terminal:{number}", "coordinate_key": "0" * 64,
+                    "longitude": 127, "latitude": 36 + number / 100, "status": "ok", "checked_at": now, "failures": 0,
+                    "next_refresh_at": later, **values,
+                })
+
+            entry(1)  # 아직 때가 되지 않았다
+            entry(2, status="error", next_refresh_at=None, next_retry_at=soon)  # 실패해 기다린다
+            entry(3, next_refresh_at=now - timedelta(days=1))
+            entry(4, latitude=35)  # 확인한 뒤 좌표가 바뀌었다
+            entry(5, status="error", next_retry_at=now - timedelta(minutes=1))
+            entry(6, provider_id="다른 제공자")
+            entry(99)  # 원천에서 사라진 곳
+        found = address_targets(settings)
+        with address_source(settings) as source:
+            summary = source.summary()
+        assert (found.count, found.due) == (summary["total"], summary["due"]) == (7, 5)
+        assert found.next_check_at.replace(tzinfo=UTC) == soon
+        # 자동 갱신을 끄면 감지기가 스스로 고르는 곳이 없다.
+        assert address_targets(settings.model_copy(update={"address_refresh_auto_enabled": False})).count == 0
+    finally:
+        engine.dispose()

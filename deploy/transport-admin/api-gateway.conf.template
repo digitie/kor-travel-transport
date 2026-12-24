@@ -94,7 +94,7 @@ server {
         default_type application/problem+json;
         # ADR-005 problem+json 다섯 항목. backend가 같은 종류의 query 검증 오류에 쓰는 422와 맞춘다.
         if ($transport_places_limit = "") {
-            return 422 '{"type":"about:blank","title":"Unprocessable Entity","status":422,"detail":"limit은 1 이상 900 이하의 정수여야 합니다(공개 gateway 상한 900).","instance":"/v1/transport/features/places"}';
+            return 422 '{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"limit은 1 이상 900 이하의 정수여야 합니다(공개 gateway 상한 900).","instance":"/v1/transport/features/places"}';
         }
         proxy_pass http://127.0.0.1:12302/v1/transport/features/places?$args&limit=$transport_places_limit;
         proxy_http_version 1.1;

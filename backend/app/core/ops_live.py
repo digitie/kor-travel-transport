@@ -264,6 +264,8 @@ class AdminPrincipal(Principal):
 def action_access(settings: Settings, caller: Principal) -> ActionAccess:
     grants = settings.transport_ops_action_grants
     actions: frozenset[str] = frozenset()
+    # 관리자가 아니면 동작 기록에서 자기 것만 본다.
+    admin = isinstance(caller, AdminPrincipal) and admin_roles.has_role(caller.roles, admin_roles.ADMIN)
     if isinstance(caller, AdminPrincipal):
         by_role = frozenset(
             name for name in ADMIN_ACTIONS
@@ -273,7 +275,8 @@ def action_access(settings: Settings, caller: Principal) -> ActionAccess:
             actions = by_role.intersection(grants.get(caller.sub, ()))
         elif _FULL_ADMIN_SCOPES <= caller.scopes:
             actions = by_role
-    return ActionAccess(caller.sub, caller.scopes, actions, actor_name=getattr(caller, "name", None))
+    return ActionAccess(caller.sub, caller.scopes, actions, actor_name=getattr(caller, "name", None),
+                        all_actors=admin)
 
 
 def principal_dependency(runtime: OpsRuntime, *, not_found_detail: str) -> Callable[..., Awaitable[Principal]]:
