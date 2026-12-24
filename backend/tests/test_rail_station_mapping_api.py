@@ -86,3 +86,36 @@ def test_admin_mapping_api_lists_catalog_saves_manual_links_and_rejects_stale_up
         assert cleared.json()["manual_mapped_count"] == 0
         assert cleared.json()["automatic_mapped_count"] == 1
         assert cleared.json()["unmatched_count"] == 1
+
+
+def test_operator_changes_one_link_at_a_time(test_settings):
+    settings: Settings = test_settings.model_copy(update={"transport_admin_write_token": ADMIN_TOKEN})
+    path = "/v1/transport/admin/rail-station-mappings"
+    links = [{"operator_code": "OP", "line_code": line, "station_code": code, "rail_station_identity_key": key, "note": ""}
+             for line, code, key in (("L1", "001", "rail|line-1|exact"), ("L2", "002", "rail|line-2|manual"))]
+    with TestClient(create_app(settings)) as client:
+        seed(client)
+
+        def save(role: str, mappings: list[dict[str, str]]):
+            headers = {**ADMIN_HEADERS, "x-transport-admin-roles": role}
+            revision = client.get(path, headers=headers).json()["revision"]
+            return client.post(path, headers=headers, json={"expected_revision": revision, "mappings": mappings})
+
+        def saved() -> list[dict[str, str]]:
+            return client.get(path, headers=ADMIN_HEADERS).json()["mappings"]
+
+        assert save("operator", links).status_code == 403
+        assert saved() == []
+        assert save("operator", links[:1]).status_code == 200
+        assert save("operator", links).status_code == 200
+        # 두 역의 메모 변경, 서로 바꾸기, 모두 지우기는 관리자만 한다.
+        swapped = [{**links[0], "rail_station_identity_key": links[1]["rail_station_identity_key"]},
+                   {**links[1], "rail_station_identity_key": links[0]["rail_station_identity_key"]}]
+        for many in ([{**link, "note": "확인"} for link in links], swapped, []):
+            assert save("operator", many).status_code == 403
+            assert saved() == links
+        assert save("operator", [links[0], {**links[1], "note": "확인"}]).status_code == 200
+        assert save("operator", links[:1]).status_code == 200
+        assert save("admin", links).status_code == 200
+        assert save("admin", []).status_code == 200
+        assert saved() == []

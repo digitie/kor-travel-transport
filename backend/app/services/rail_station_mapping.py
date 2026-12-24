@@ -328,6 +328,28 @@ def validate_manual_mappings(mappings: Any, catalog_keys: set[tuple[str, str, st
     return sorted(validated, key=lambda row: (row["operator_code"], row["line_code"], row["station_code"]))
 
 
+def visible_manual_mappings(
+    manual_raw: Any, catalog_keys: set[tuple[str, str, str]], places: Iterable[Any],
+) -> list[dict[str, str]]:
+    """저장된 수동 연결 가운데 지금 코드와 장소로 확인되는 것. 관리 화면이 보고 다시 보내는 목록이다."""
+    place_counts = Counter(str(place.identity_key) for place in places)
+    visible: list[dict[str, str]] = []
+    for item in manual_raw or []:
+        try:
+            valid = validate_manual_mappings([item], catalog_keys)
+        except (TypeError, ValueError):
+            continue
+        visible.extend(row for row in valid if place_counts[row["rail_station_identity_key"]] == 1)
+    return visible
+
+
+def manual_mapping_change_count(before: list[dict[str, str]], after: list[dict[str, str]]) -> int:
+    """새로 잇거나, 바꾸거나, 지운 역 코드 수."""
+    old, new = ({(row["operator_code"], row["line_code"], row["station_code"]):
+                 (row["rail_station_identity_key"], row["note"]) for row in rows} for rows in (before, after))
+    return sum(old.get(key) != new.get(key) for key in old.keys() | new.keys())
+
+
 def effective_station_mappings(
     codes: Iterable[Any],
     places: Iterable[Any],

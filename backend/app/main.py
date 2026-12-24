@@ -220,12 +220,14 @@ from app.services.rail_station_mapping import (
     catalog_digest,
     effective_station_mappings,
     lock_rail_station_reference_catalog,
+    manual_mapping_change_count,
     mapping_revision,
     load_kric_station_mapping,
     provider_key,
     reference_catalog_digest,
     station_catalog,
     validate_manual_mappings,
+    visible_manual_mappings,
 )
 from app.services.bus_timetable_storage import save_bus_timetable, stored_bus_timetable
 from app.services.rail_timetable import HOLIDAY_FALLBACK_DESCRIPTION, stored_rail_timetables
@@ -1140,17 +1142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_rail_station_mappings(session: AsyncSession = Depends(get_db)) -> KricStationMappingResponse:
         registry, codes, places, catalog_sha256, automatic, manual_raw, effective = await load_kric_station_mapping(session)
         catalog_keys = {provider_key(row) for row in codes}
-        place_groups: dict[str, list[RailStationReference]] = {}
-        for place in places:
-            place_groups.setdefault(place.identity_key, []).append(place)
-        visible_manual: list[dict[str, str]] = []
-        for item in manual_raw:
-            try:
-                valid = validate_manual_mappings([item], catalog_keys)
-            except (TypeError, ValueError):
-                continue
-            if valid and len(place_groups.get(valid[0]["rail_station_identity_key"], [])) == 1:
-                visible_manual.extend(valid)
+        visible_manual = visible_manual_mappings(manual_raw, catalog_keys, places)
         auto_by_key = {
             (item["operator_code"], item["line_code"], item["station_code"]): item
             for item in automatic
@@ -1212,6 +1204,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     async def save_rail_station_mappings(
         payload: KricStationMappingSaveRequest,
+        request: Request,
         session: AsyncSession = Depends(get_db),
     ) -> KricStationMappingResponse:
         await lock_rail_station_reference_catalog(session)
@@ -1244,6 +1237,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             place_groups.setdefault(place.identity_key, []).append(place)
         if any(len(place_groups.get(item["rail_station_identity_key"], [])) != 1 for item in mappings):
             raise HTTPException(status_code=422, detail="현재 KRIC 기준정보에 없는 역입니다.")
+        # 본문이 목록 전체라 빈 목록이면 수동 연결이 모두 지워진다. 운영자는 화면처럼 한 번에 한 역만 바꾼다.
+        changes = manual_mapping_change_count(visible_manual_mappings(manual_raw, catalog_keys, places), mappings)
+        if changes > 1 and not admin_roles.has_role(request.state.admin_roles, admin_roles.ADMIN):
+            raise HTTPException(status_code=403, detail="여러 역의 연결을 한 번에 바꾸는 것은 관리자만 할 수 있습니다.")
 
         for row in codes:
             row.rail_station_id = None
