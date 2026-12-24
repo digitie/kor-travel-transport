@@ -45,12 +45,13 @@ _MAX_HEADER_CHARS = 200
 _TOKEN_ONLY = {("POST", "/v1/admin/auth-events")}
 #: 읽기지만 admin만: 백업 파일 내려받기(DB 전체 — 런타임 설정의 provider 키 포함), 로그인 기록.
 _ADMIN_READS = (re.compile(r"^/v1/admin/backups/[^/]+$"), re.compile(r"^/v1/admin/auth-events$"))
-#: 쓰기별 최소 역할. 위에서부터 첫 일치. 없으면 admin. 자료를 지우는 것은 메서드와 관계없이 operator로 두지 않는다.
+#: 쓰기별 최소 역할. 위에서부터 첫 일치. 없으면 admin. 자료를 지우는 것은 메서드와 관계없이 operator로 두지 않는다
+#: (백업 만들기도 용량을 넘으면 오래된 백업을 지운다).
 _WRITES: tuple[tuple[str, re.Pattern[str], Role], ...] = (
     ("POST", re.compile(r"^/v1/admin/api-checks/[^/]+$"), "admin"),
     ("PATCH", re.compile(r"^/v1/admin/settings$"), "admin"),
     ("POST", re.compile(r"^/v1/admin/backups/restore$"), "admin"),
-    ("POST", re.compile(r"^/v1/admin/backups$"), "operator"),
+    ("POST", re.compile(r"^/v1/admin/backups$"), "admin"),
     ("POST", re.compile(r"^/v1/admin/collect$"), "operator"),
     # 좌표 보정·역 매핑 수동/자동 적용(운영 데이터 보정).
     ("POST", re.compile(r"^/v1/transport/admin/.+$"), "operator"),

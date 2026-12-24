@@ -395,9 +395,9 @@ legacy 병렬 요청 경로:
   | --- | --- |
   | 관리 GET 전체(`/v1/admin/*`, `/v1/transport/admin/*`, `/v1/ops/*`, `/v1/admin/me`) | viewer |
   | `GET /v1/admin/backups/{filename}`(DB 덤프 — provider 키 포함), `GET /v1/admin/auth-events` | admin |
-  | `POST /v1/admin/collect`, `POST /v1/admin/backups`, `POST /v1/transport/admin/*`(좌표 보정·역 매핑) | operator |
+  | `POST /v1/admin/collect`, `POST /v1/transport/admin/*`(좌표 보정·역 매핑) | operator |
   | `POST /v1/ops/actions`, `.../recover` | operator(강제 종료와 수집 시각 변경은 admin) |
-  | `PATCH /v1/admin/settings`, `POST /v1/admin/backups/restore`, 그 밖의 쓰기 | admin |
+  | `PATCH /v1/admin/settings`, `POST /v1/admin/backups`(오래된 백업을 지울 수 있다)·`/restore`, 그 밖의 쓰기 | admin |
   | `POST /v1/admin/auth-events`(로그인 전 BFF 시스템 기록) | 토큰만 |
 
 - 운영 콘솔: `AdminPrincipal.roles`로 허용 동작을 줄인다. 그래서 `/v1/ops/capabilities`의 허용 동작도 역할을 따른다.

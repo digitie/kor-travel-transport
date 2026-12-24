@@ -53,7 +53,7 @@ def _headers(roles: str | None) -> dict[str, str]:
     ("GET", "/v1/transport/admin/rail-station-mappings", "viewer"),
     ("PATCH", "/v1/admin/settings", "admin"),
     ("POST", "/v1/admin/backups/restore", "admin"),
-    ("POST", "/v1/admin/backups", "operator"),
+    ("POST", "/v1/admin/backups", "admin"),
     ("POST", "/v1/admin/collect", "operator"),
     ("POST", "/v1/transport/admin/place-locations", "operator"),
     ("POST", "/v1/transport/admin/rail-station-mappings/automatic", "operator"),
@@ -68,9 +68,8 @@ def test_required_role_table(method: str, path: str, expected: str | None) -> No
     assert admin_roles.required_role(method, path) == expected
 
 
-#: 운영자(operator)도 하는 쓰기 — 수집·실행과 좌표·매핑 보정, 백업 만들기.
+#: 운영자(operator)도 하는 쓰기 — 수집·실행과 좌표·매핑 보정.
 OPERATOR_WRITES = {
-    ("POST", "/v1/admin/backups"),
     ("POST", "/v1/admin/collect"),
     ("POST", "/v1/ops/actions"),
     ("POST", "/v1/ops/actions/{action_id}/recover"),
@@ -78,8 +77,9 @@ OPERATOR_WRITES = {
     ("POST", "/v1/transport/admin/rail-station-mappings"),
     ("POST", "/v1/transport/admin/rail-station-mappings/automatic"),
 }
-#: 관리자(admin)만 하는 쓰기 — 키, 복원, DB 점검.
+#: 관리자(admin)만 하는 쓰기 — 키, 백업, DB 점검.
 ADMIN_WRITES = {
+    ("POST", "/v1/admin/backups"),
     ("PATCH", "/v1/admin/settings"),
     ("POST", "/v1/admin/api-checks/{check_id}"),
     ("POST", "/v1/admin/backups/restore"),

@@ -18,8 +18,8 @@ const PAGE = 50;
 
 // API가 실제로 나눈 권한(`backend/app/core/admin_roles.py`)을 적는다. id는 계정의 권한과 같아야 한다.
 const ACCOUNT_ROLES: readonly AdminRoleOption[] = [
-  { id: "admin", label: "관리자", description: "모든 화면. 계정, 키, 수집 시각 변경과 강제 종료, 로그인 기록" },
-  { id: "operator", label: "운영자", description: "조회, 수집과 작업 실행, 좌표와 역 매핑 보정, 백업 만들기" },
+  { id: "admin", label: "관리자", description: "모든 화면. 계정, 키, 수집 시각 변경, 강제 종료, 백업, 로그인 기록" },
+  { id: "operator", label: "운영자", description: "조회, 수집과 작업 실행, 좌표와 역 매핑 보정" },
 ];
 
 /** 키 저장을 거절한 이유(API의 `code`). 모르는 코드는 공용 화면의 기본 문구로 보인다. */
