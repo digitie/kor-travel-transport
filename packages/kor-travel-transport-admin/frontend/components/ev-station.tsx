@@ -13,14 +13,14 @@ function stamp(value: string | null) {
     : "미제공";
 }
 
-function ChargerRow({ charger }: { charger: EvStation["chargers"][number] }) {
+function ChargerRow({ charger, fresh }: { charger: EvStation["chargers"][number]; fresh: boolean }) {
   return <li className="grid grid-cols-1 items-center gap-x-4 gap-y-1 py-3 @sm:grid-cols-2">
     <div>
       <strong>{charger.id}번</strong> · {power(charger.kw)}
       <p className="text-text-secondary">{charger.kind_name ?? (charger.kind ? "알 수 없는 유형 " + charger.kind : "유형 미제공")}</p>
     </div>
     <div>
-      {charger.status_name ?? (charger.status ? "알 수 없는 상태 " + charger.status : "상태 미확인")}
+      {!fresh ? "상태 확인 안 됨" : charger.status_name ?? (charger.status ? "알 수 없는 상태 " + charger.status : "상태 미확인")}
       <p className="text-text-secondary">상태 갱신 {stamp(charger.updated)}</p>
     </div>
   </li>;
@@ -53,7 +53,7 @@ export function EvStationCard({ station, fresh }: { station: EvStation; fresh: b
       </summary>
       <p className="text-text-secondary">충전소 ID {station_id}</p>
       <ul className="divide-y divide-border">
-        {station.chargers.map(charger => <ChargerRow key={charger.id} charger={charger} />)}
+        {station.chargers.map(charger => <ChargerRow key={charger.id} charger={charger} fresh={fresh} />)}
       </ul>
     </details>
   </article>;

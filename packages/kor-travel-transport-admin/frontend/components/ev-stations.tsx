@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { SearchIcon } from "lucide-react";
 import { evError, fetchEvStations, pageSize, statusIsFresh, type EvPage, type EvQuery } from "@/lib/ev-stations";
 import { dateTime, TransportError } from "@/lib/journey";
+import { useNow } from "@/lib/use-public-ev";
 import { EvStationCard } from "./ev-station";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -34,7 +35,7 @@ function useEvStations() {
 
 function Results({ data, request, move }: { data: EvPage; request: EvQuery; move: (offset: number) => void }) {
   const { items, has_more, collected_at, status_received_at } = data;
-  const fresh = statusIsFresh(status_received_at);
+  const fresh = statusIsFresh(status_received_at, useNow());
   const { offset } = request;
   return <>
     <p role="status" className="text-text-secondary">
@@ -42,7 +43,7 @@ function Results({ data, request, move }: { data: EvPage; request: EvQuery; move
       <span className="block">충전소 수집 <time dateTime={collected_at}>{dateTime(collected_at)} (한국 시각)</time></span>
       {status_received_at && <span className="block">상태 수신 <time dateTime={status_received_at}>{dateTime(status_received_at)} (한국 시각)</time></span>}
       {!items.length ? "검색 결과가 없습니다." : fresh ? "대기 대수는 몇 분 전의 상태라 실제와 다를 수 있습니다."
-        : "충전기 상태를 30분 넘게 받지 못해 대기 대수를 숨깁니다."}
+        : "충전기 상태를 30분 넘게 받지 못해 대기 대수와 상태를 숨깁니다."}
     </p>
     <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-2">
       {items.map(station => <EvStationCard key={station.station_id} station={station} fresh={fresh} />)}
