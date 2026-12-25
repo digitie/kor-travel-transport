@@ -7,4 +7,5 @@
 - 오류 본문에 `request_id`와 `errors[]`를 더하고 `/readyz`와 `/version`을 만들었다. 명세에 인증과 빠졌던 오류 응답을 선언했다.
 - 주차 화면과 지도 표시의 색을 변수로 옮겼다. 그려진 색은 같다. 가져온 차트 코드는 [예외](architecture/dependencies.md#밖에서-가져온-차트-코드)로 둔다.
 - CI가 웹 이미지 두 개를 만들어 띄우고 첫 화면을 확인한다.
+- 필수 검사를 [`gate` 하나](runbooks/branch-protection.md#required-status-checks)로 모았다.
 - 다음: 공용 1.16을 채택한다. 배포 뒤 합치는 시간을 기록에서 확인한다.

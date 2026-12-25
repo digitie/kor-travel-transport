@@ -1,19 +1,7 @@
 name: Journal
 on:
-  pull_request:
-  push:
-    branches: [main]
-    paths:
-      - 'docs/journal.d/**'
-      - 'docs/journal.md'
-      - 'docs/resume.md'
-      - 'docs/fragments.toml'
-      - 'docs/tasks.md'
-      - 'docs/tasks-done.md'
-      - 'docs/task-ledger.toml'
-      - 'scripts/_common/**'
-      - 'kor-travel-common.vendored.json'
-      - '.github/workflows/journal.yml'
+  # ci.yml이 부른다. 결과는 필수 검사 `gate`가 모은다.
+  workflow_call:
 
 permissions:
   contents: read

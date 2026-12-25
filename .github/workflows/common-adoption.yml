@@ -1,16 +1,11 @@
 name: Common adoption
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  # ci.yml이 부른다. 결과는 필수 검사 `gate`가 모은다.
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: common-adoption-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dependencies:
@@ -32,7 +27,7 @@ jobs:
       - name: Check Common adoption
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: |
           cd consumer && python3 -IB ../common/tools/consumer_adoption.py --base "$BASE" \
           --repo kor-travel-transport --app frontend \

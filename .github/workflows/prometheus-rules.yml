@@ -1,8 +1,7 @@
 name: Transport Prometheus rules
 on:
-  pull_request:
-  push:
-    branches: [main]
+  # ci.yml이 부른다. 결과는 필수 검사 `gate`가 모은다.
+  workflow_call:
   workflow_dispatch:
 
 permissions:

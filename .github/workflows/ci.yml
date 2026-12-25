@@ -81,6 +81,8 @@ jobs:
       contents: read
     outputs:
       backend: ${{ steps.classify.outputs.backend }}
+      e2e: ${{ steps.classify.outputs.e2e }}
+      live: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,7 +96,7 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ] && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "3" ]; then
             python3 scripts/ci/backend_ci.py changes --base HEAD^1 --head HEAD
           else
-            echo "backend=true" >> "$GITHUB_OUTPUT"
+            printf 'backend=true\ne2e=true\n' >> "$GITHUB_OUTPUT"
           fi
 
   backend-tests:
@@ -313,6 +315,20 @@ jobs:
       - run: npm run test
       - run: npm run build
 
+  common-adoption:
+    uses: ./.github/workflows/common-adoption.yml
+
+  journal:
+    uses: ./.github/workflows/journal.yml
+
+  prometheus-rules:
+    uses: ./.github/workflows/prometheus-rules.yml
+
+  isolated-e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    uses: ./.github/workflows/transport-admin-isolated-e2e.yml
+
   web-images:
     # 두 웹 이미지를 만들어 네트워크 없이 띄우고, 실행 파일과 첫 화면을 확인한다. 올리지는 않는다.
     needs: common-policy
@@ -331,8 +347,8 @@ jobs:
       - run: bash scripts/ci/web-image-smoke.sh "${{ matrix.role }}" "$GITHUB_SHA"
 
   live-e2e:
-    needs: common-policy
-    if: github.event_name == 'workflow_dispatch'
+    needs: [common-policy, changes]
+    if: needs.changes.outputs.live == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -354,3 +370,33 @@ jobs:
       - run: npm run doctor
       - run: npm run e2e:install
       - run: npm run test:e2e
+
+  gate:
+    # 필수 검사를 하나로 모은다. 다른 job이 모두 성공해야 통과한다. 건너뛴 job은 `changes`가 필요 없다고
+    # 했을 때만 인정한다. job을 더하면 needs에도 더한다.
+    needs:
+      - common-policy
+      - fuel-mcp-ui
+      - changes
+      - backend-tests
+      - backend
+      - gateway-probe
+      - frontend
+      - transport-admin
+      - common-adoption
+      - journal
+      - prometheus-rules
+      - isolated-e2e
+      - web-images
+      - live-e2e
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: digitie/kor-travel-common/.github/actions/gate@4a4c003ce2429293adf480b5cd91934ddc19978c
+        with:
+          needs: ${{ toJSON(needs) }}
+          skippable: |
+            backend-tests: backend
+            isolated-e2e: e2e
+            live-e2e: live
