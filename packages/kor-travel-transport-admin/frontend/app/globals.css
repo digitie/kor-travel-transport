@@ -208,14 +208,6 @@
   --control-h-sm: 1.875rem; /* 30px */
   --rail: 22rem; /* right inspector rail */
 
-  /* 지도 위의 표시. 바탕지도 위에 놓이므로 화면의 밝기 설정을 따르지 않는다. */
-  --map-marker-paper: #ffffff;
-  --map-marker-ink: #111827;
-  --map-marker-shade: #000000;
-  --map-marker-fallback: #3b82f6;
-  --map-marker-kind-size: 10px;
-  --fuel-grade-ink: oklch(22% 0.02 60);
-
   /* motion */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);

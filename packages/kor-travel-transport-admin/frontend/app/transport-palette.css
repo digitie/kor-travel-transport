@@ -89,6 +89,14 @@
   --parking-night-saturday: #5eead4;
   --parking-night-sunday: #fda4af;
 
+  /* 지도 위의 표시. 바탕지도 위에 놓이므로 화면의 밝기 설정을 따르지 않는다. */
+  --map-marker-paper: #ffffff;
+  --map-marker-ink: #111827;
+  --map-marker-shade: #000000;
+  --map-marker-fallback: #3b82f6;
+  --map-marker-kind-size: 10px;
+  --fuel-grade-ink: oklch(22% 0.02 60);
+
   /* 유가 통계 차트 높이 */
   --fuel-chart-height: 20rem;
   --fuel-chart-height-mobile: 17rem;
