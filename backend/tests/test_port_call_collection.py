@@ -81,6 +81,11 @@ def test_link_table_has_one_reason_per_port_and_keeps_known_wrong_places_out():
     assert not {"SEA96530", "SEA31013", "SEA32111"} & (set(PORT_LINKS) | set(PORT_BUILDINGS) | set(PORT_PIERS))
 
 
+def test_only_unconfirmed_piers_are_marked_as_estimates():
+    assert {row["estimated"] for row in PORT_PIERS.values()} == {"Y", "N"}
+    assert {row["port_name"] for row in PORT_PIERS.values() if row["estimated"] == "Y"} == {"여수_신월", "장도", "대둔_오리"}
+
+
 @pytest.mark.parametrize("table", [PORT_BUILDINGS, PORT_PIERS])
 def test_place_tables_have_an_address_and_reason_for_every_port(table):
     assert table and len({*PORT_LINKS, *PORT_BUILDINGS, *PORT_PIERS}) == len(PORT_LINKS) + len(PORT_BUILDINGS) + len(PORT_PIERS)
