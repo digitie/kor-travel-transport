@@ -247,7 +247,7 @@ describe("공용 지도 마커 규격", () => {
   it("일반 장소와 도로 돌발의 배지·글리프 크기를 구분하고 선택 표시를 남긴다", () => {
     act(() => root.render(<>
       <MarkerBadge markerIcon="parking" markerColor="P-04" incident={false} />
-      <MarkerBadge markerIcon="roadblock" markerColor="P-13" incident selected />
+      <MarkerBadge markerIcon="roadblock" markerColor="P-01" incident selected />
     </>));
     const badges = [...host.querySelectorAll<HTMLElement>("[data-marker-icon]")];
     expect(badges.map(({ style }) => [style.width, style.height, style.fontSize])).toEqual([

@@ -17,7 +17,7 @@ describe("Map 마커 매핑", () => {
   it("Map provider가 같은 데이터에 쓰는 maki·팔레트를 그대로 쓴다", () => {
     expect(PLACE_MARKER_STYLE.fuel_station).toEqual({ markerIcon: "fuel", markerColor: "P-08" });
     expect(PLACE_MARKER_STYLE.rest_area).toEqual({ markerIcon: "fast-food", markerColor: "P-06" });
-    expect(PLACE_MARKER_STYLE.highway_incident).toEqual({ markerIcon: "roadblock", markerColor: "P-13" });
+    expect(PLACE_MARKER_STYLE.highway_incident).toEqual({ markerIcon: "roadblock", markerColor: "P-01" });
     expect(PLACE_MARKER_STYLE.airport).toEqual({ markerIcon: "airport", markerColor: "P-10" });
   });
   it("모든 종류가 첫 글자 배지가 아닌 maki 글리프와 서로 다른 색을 받는다", () => {
@@ -25,7 +25,7 @@ describe("Map 마커 매핑", () => {
     for (const kind of Object.keys(PLACE_MARKER_STYLE)) expect(getMakiGlyph(placeMarkerStyle(kind).markerIcon), kind).not.toBeNull();
     const colors = Object.values(PLACE_MARKER_STYLE).map((style) => style.markerColor);
     expect(new Set(colors).size).toBe(colors.length);
-    expect(placeMarkerColor("rail_station")).toBe(PALETTE["P-01"]);
+    expect(placeMarkerColor("rail_station")).toBe(PALETTE["P-09"]);
   });
   it("모르는 종류는 Map 기본 마커로 떨어진다", () => expect(placeMarkerStyle("unknown")).toEqual({ markerIcon: "marker", markerColor: null }));
 });
