@@ -254,5 +254,8 @@ describe("공용 지도 마커 규격", () => {
       ["33px", "33px", "19.5px"], ["36px", "36px", "21px"],
     ]);
     expect(badges[1].style.outlineOffset).toBe("2px");
+    expect(badges.map(({ style }) => [style.background, style.color])).toEqual([
+      ["rgb(124, 179, 66)", "rgb(0, 0, 0)"], ["rgb(229, 57, 53)", "rgb(0, 0, 0)"],
+    ]);
   });
 });

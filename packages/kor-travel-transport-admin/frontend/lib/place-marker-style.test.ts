@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { describe, expect, it } from "vitest";
-import { PLACE_MARKER_STYLE, placeMarkerColor, placeMarkerStyle, priceMarkerLabel, priceSpeech } from "./place-marker-style";
-import { getMakiGlyph, PALETTE } from "./vendor/map-marker-react";
+import { MARKER_PALETTE } from "@kor-travel/ui/map-markers";
+import { PLACE_MARKER_STYLE, markerColors, placeMarkerColor, placeMarkerStyle, priceMarkerLabel, priceSpeech } from "./place-marker-style";
+import { getMakiGlyph } from "./vendor/map-marker-react";
 
 const observed = "2026-10-08T00:00:00Z";
 const prices = [
@@ -25,7 +26,12 @@ describe("Map 마커 매핑", () => {
     for (const kind of Object.keys(PLACE_MARKER_STYLE)) expect(getMakiGlyph(placeMarkerStyle(kind).markerIcon), kind).not.toBeNull();
     const colors = Object.values(PLACE_MARKER_STYLE).map((style) => style.markerColor);
     expect(new Set(colors).size).toBe(colors.length);
-    expect(placeMarkerColor("rail_station")).toBe(PALETTE["P-09"]);
+    expect(placeMarkerColor("rail_station")).toBe(MARKER_PALETTE["P-09"].hex);
+  });
+  it("돌발은 공용 색표의 빨강이고, 밝은 색 위에는 어두운 글자를 쓴다", () => {
+    expect(MARKER_PALETTE[PLACE_MARKER_STYLE.highway_incident.markerColor].name).toBe("빨강");
+    expect(markerColors("P-03").labelColor).not.toBe(markerColors("P-09").labelColor);
+    expect(markerColors(null).labelColor).toBe("#FFFFFF");
   });
   it("모르는 종류는 Map 기본 마커로 떨어진다", () => expect(placeMarkerStyle("unknown")).toEqual({ markerIcon: "marker", markerColor: null }));
 });

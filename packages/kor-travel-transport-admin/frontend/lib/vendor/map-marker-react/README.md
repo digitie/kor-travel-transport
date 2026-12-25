@@ -2,7 +2,7 @@
 
 이 폴더의 `*.ts`는 [`digitie/kor-travel-map`](https://github.com/digitie/kor-travel-map)의
 `packages/map-marker-react/src/`를 **수정 없이** 복사한 것이다. transport 교통 지도가 Map과
-같은 마커(24px 원형 배지 + maki 글리프 + P-01~P-16 팔레트)를 쓰기 위해서다.
+같은 마커(원형 배지 + maki 글리프)를 쓰기 위해서다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -30,5 +30,6 @@ MIT 코드를 포함해도 문제가 없다.
 
 - 이 폴더의 파일을 직접 고치지 않는다. Map 쪽을 고친 뒤 같은 경로에서 다시 복사하고 위 표의
   commit을 바꾼다.
+- 색은 여기 `palette.ts`를 쓰지 않는다. 공용 `@kor-travel/ui/map-markers`의 `MARKER_PALETTE`에서 읽어 hex로 넘긴다.
 - transport 고유의 매핑(장소 종류 → maki 이름·팔레트 코드, 가격 라벨)은
   `lib/place-marker-style.ts`에 둔다.
