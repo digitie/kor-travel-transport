@@ -128,6 +128,27 @@ for (const [width, height] of [[320, 568], [375, 812], [568, 320], [620, 360], [
   });
 }
 
+// 노치가 있는 휴대폰을 눕히면 요약과 단추가 노치만큼 밀린다. 안내도 같이 밀려야 요약 뒤에 깔리지 않는다.
+for (const [width, height] of [[740, 360], [812, 375], [844, 390], [932, 430]] as const) {
+  test(`${width}px 노치가 있는 눕힌 휴대폰에서도 바탕지도 안내가 요약과 노치를 피한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const client = await page.context().newCDPSession(page);
+    await client.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, left: 47, right: 47, bottom: 21 } });
+    await page.route("https://api.vworld.kr/req/wmts/**", route => route.abort());
+    await page.goto("/");
+    const summary = summaryOf(page);
+    await expect(summary.locator('dl[aria-label="휘발유"]')).toContainText("1,700");
+    const notice = page.locator('[data-slot="basemap-notice"]');
+    await expect(notice.getByRole("status")).toContainText("바탕지도 서비스가 일시 중단되었습니다", { timeout: 15_000 });
+    const [noticeBox, summaryBox, locateBox] = [(await notice.boundingBox())!, (await summary.boundingBox())!, (await locateButton(page).boundingBox())!];
+    expect(summaryBox.x).toBeGreaterThanOrEqual(47);
+    expect(summaryBox.y + summaryBox.height <= noticeBox.y || summaryBox.x + summaryBox.width <= noticeBox.x).toBe(true);
+    expect(locateBox.x + locateBox.width <= noticeBox.x || noticeBox.y + noticeBox.height <= locateBox.y).toBe(true);
+    expect(noticeBox.x + noticeBox.width).toBeLessThanOrEqual(width - 47);
+    await notice.getByRole("button", { name: "바탕지도 다시 불러오기" }).click();
+  });
+}
+
 test.describe("내 위치 · 권한 허용", () => {
   test.use({ permissions: ["geolocation"], geolocation: SEOUL });
   test("콜드 SSR에서 내 위치는 비활성이고, 첫 활성 클릭은 순위 응답 전에 위치를 찾는다", async ({ page }) => {

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
-import { failureRequestId } from "@/lib/failure-text";
+import { failureRequestId, failureText } from "@/lib/failure-text";
 import { withRequestId } from "@kor-travel/ui/request-id";
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { vworldApiKey } from "@/lib/vworld-presentation";
@@ -23,7 +23,7 @@ import { useMediaQuery } from "@kor-travel/ui/use-media-query";
 import { MapMarkerSkipLink, MapMarkerSkipTarget } from "@kor-travel/ui/map-marker-skip";
 import { mapErrorFallback, mapUnavailableNotice } from "@/lib/map-error-fallback";
 import { setWorkerUrl } from "maplibre-gl";
-import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
+import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, transportGet, type Place, type PlaceKind } from "@/lib/journey";
 import { collectionSourceLabel, fuelProductLabel, placeKindLabel } from "@/lib/transport-presentation";
 import { placeMarkerColor, placeMarkerStyle, priceMarkerLabel, priceSpeech } from "@/lib/place-marker-style";
 import { FuelPriceStatus, FuelViewportSummary, type FuelViewportStatistics } from "@/components/fuel-statistics";
@@ -340,7 +340,7 @@ function usePublicFuelRefresh(enabled: boolean | undefined, setReload: ReturnTyp
       else if (successful.every(({ status }) => status === "unchanged")) toast.info("새로 받은 가격이 앞의 가격과 같습니다.");
       // 값이 바뀌었으면 지도와 목록이 새 가격을 보이므로 따로 알리지 않는다.
     } catch (error) {
-      toast.error(error instanceof TransportError ? error.message : "유가를 업데이트하지 못했습니다.");
+      toast.error(<ErrorText>{failureText(error, "유가를 업데이트하지 못했습니다.")}</ErrorText>);
     } finally {
       refreshInFlight.current = false;
       setRefreshing(false);
