@@ -45,6 +45,7 @@ from kortravelcommon.service_tokens import require_usable_service_keys
 from kortravelcommon.validation import safe_validation_errors
 from kortravelcommon.web.security_headers import apply_security_headers
 from pydantic_core import to_json
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import DateTime, Integer, and_, bindparam, case, exists, func, or_, select, text as sql_text, true, union_all
 from sqlalchemy.exc import IntegrityError
@@ -759,8 +760,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 장기 유가 추이 동시 실행 수(PR #302). 기다리지 않고 넘치면 429 + Retry-After 2다. gateway(12301·12307) 상한과 같은 값이며
     # gateway를 지나지 않는 관리 BFF·공개 BFF가 한꺼번에 불러도 DB 풀을 이 경로가 다 쓰지 않는다.
     app.state.fuel_history_running = {lane: 0 for lane in FUEL_HISTORY_MAX_RUNNING}
-    @app.exception_handler(HTTPException)
-    async def problem_json_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    # 없는 경로와 메서드의 404·405는 Starlette의 예외다. FastAPI의 HTTPException은 그 하위 클래스다.
+    @app.exception_handler(StarletteHTTPException)
+    async def problem_json_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         # RFC 7807 (ADR-005): every error response uses the same shape,
         # regardless of which route raised it. `detail` is kept so existing
         # clients reading `payload.detail` (frontend/src/lib/api.ts) still work.

@@ -34,6 +34,8 @@ def test_every_kind_of_error_carries_the_request_id(client):
         # 인증 실패와 "대상 없음"은 `code`가 있는지로 가른다. 없던 `code`를 만들지 않는다.
         assert "code" not in body
     assert hidden.json()["request_id"] != missing.json()["request_id"]
+    wrong_method = client.delete("/health")
+    assert wrong_method.status_code == 405 and wrong_method.json()["errors"] == []
 
 
 def test_only_problem_bodies_are_touched(client):
