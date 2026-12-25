@@ -186,11 +186,12 @@ test("미게시와 혼잡을 구분하고 다시 시도한다", async ({ page })
   let state = "history";
   await open(page, { map: async (_params, route) => {
     if (state === "ok") return undefined;
-    await route.fulfill(state === "history" ? { status: 503, json: { code: "EXPORT_NO_HISTORY" } } : { status: 429, headers: { "retry-after": "1" } });
+    await route.fulfill(state === "history" ? { status: 503, json: { code: "EXPORT_NO_HISTORY" } } : { status: 429, headers: { "retry-after": "10" } });
     return "handled";
   } });
   const status = list(page).getByRole("status");
   await expect(status).toHaveText("아직 공개된 충전소 자료가 없습니다.");
+  // 되묻는 때가 5초보다 멀면 기다리지 않고 바로 알린다.
   state = "busy";
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(status).toContainText("몰리고");
@@ -198,6 +199,192 @@ test("미게시와 혼잡을 구분하고 다시 시도한다", async ({ page })
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(status).toContainText("충전소 4곳");
 });
+
+test("혼잡하면 보이던 표식과 목록을 두고 Retry-After 뒤 한 번만 다시 묻는다", async ({ page }) => {
+  let busy = false;
+  const asked: { path: string; at: number }[] = [];
+  await open(page, { onQuery: (name, params) => { if (name === "map") asked.push({ path: params.toString(), at: Date.now() }); }, map: async (_params, route) => {
+    if (!busy) return undefined;
+    await route.fulfill({ status: 429, headers: { "retry-after": "2" } });
+    return "handled";
+  } });
+  const status = list(page).getByRole("status");
+  const chip = (name: string) => page.getByRole("button", { name, exact: true });
+  const again = page.getByRole("button", { name: "다시 시도" });
+  const kept = async () => {
+    await expect(pin(page, /가온 공영주차장/)).toBeVisible();
+    await expect(list(page).getByRole("button", { name: /가온 공영주차장/ })).toBeVisible();
+    await expect(again).toHaveCount(0);
+  };
+  await expect(status).toContainText("충전소 4곳");
+  await expect(pin(page, /가온 공영주차장/)).toBeVisible({ timeout: 15_000 });
+
+  // 다시 물어 답이 오면 이어서 보인다.
+  busy = true;
+  let from = asked.length;
+  await chip("느린").click();
+  await expect.poll(() => asked.length).toBe(from + 1);
+  await page.waitForTimeout(600);
+  await kept();
+  busy = false;
+  await expect(status).toContainText("충전소 2곳", { timeout: 6_000 });
+  expect(asked).toHaveLength(from + 2);
+  expect(asked[from + 1].path).toBe(asked[from].path);
+  expect(asked[from + 1].at - asked[from].at).toBeGreaterThanOrEqual(1_900);
+
+  // 기다리는 동안 조건이 바뀌면 예약한 요청은 보내지 않는다.
+  busy = true;
+  from = asked.length;
+  await chip("빠른").click();
+  await expect.poll(() => asked.length).toBe(from + 1);
+  await kept();
+  busy = false;
+  await chip("느린").click();
+  await expect(status).toContainText("충전소 2곳");
+  await page.waitForTimeout(3_500);
+  expect(asked).toHaveLength(from + 2);
+  expect(asked[from + 1].path).not.toBe(asked[from].path);
+
+  // 또 실패하면 그만두고 단추를 보인다.
+  busy = true;
+  from = asked.length;
+  await chip("빠른").click();
+  await expect(again).toBeVisible({ timeout: 6_000 });
+  await page.waitForTimeout(3_500);
+  expect(asked).toHaveLength(from + 2);
+});
+
+test("다시 시도를 키보드로 눌러도 초점이 그 자리에 남는다", async ({ page }) => {
+  let failing = true;
+  const fail = async (route: Route) => { if (failing) await route.fulfill({ status: 500 }); else await route.fallback(); };
+  await open(page);
+  await page.route("**/api/public/ev/search?**", fail);
+  await page.route("**/api/public/ev/stations/**", fail);
+  await page.route("**/api/public/ev/map?**", fail);
+  await page.reload();
+  const again = page.getByRole("button", { name: "다시 시도" });
+  const press = async () => { await again.focus(); await page.keyboard.press("Enter"); };
+  const inside = (selector: string) => page.evaluate(value => !!document.activeElement?.closest(value), selector);
+
+  // 목록: 또 실패해도, 성공해도 초점은 시트에 있고 Tab은 그다음 줄로 간다.
+  await expect(again).toBeVisible();
+  await press();
+  await expect(again).toBeVisible();
+  expect(await inside(".kt-map-shell-list")).toBe(true);
+  await page.keyboard.press("Tab");
+  await expect(again).toBeFocused();
+  failing = false;
+  await press();
+  await expect(list(page).getByRole("status")).toContainText("충전소 4곳");
+  expect(await inside(".kt-map-shell-list")).toBe(true);
+  await page.keyboard.press("Tab");
+  expect(await inside(".kt-map-shell-list .kt-map-shell-scroll")).toBe(true);
+
+  // 상세: 창으로 초점이 간다.
+  failing = true;
+  await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+  await press();
+  await expect(again).toBeVisible();
+  await expect(detail(page)).toBeFocused();
+  failing = false;
+  await press();
+  await expect(detail(page)).toContainText("시험충전");
+  await expect(detail(page)).toBeFocused();
+  await page.goBack();
+  await expect(detail(page)).toHaveCount(0);
+
+  // 검색 결과
+  const found = page.getByRole("region", { name: "검색 결과" });
+  const retry = found.getByRole("button", { name: "다시 시도" });
+  failing = true;
+  await page.getByRole("searchbox").fill("가온");
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(retry).toBeVisible();
+  expect(await inside(".kt-map-shell-results")).toBe(true);
+  failing = false;
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(found.getByRole("button", { name: /가온/ })).toBeVisible();
+  expect(await inside(".kt-map-shell-results")).toBe(true);
+});
+
+/** 안내의 모서리와 단추를 실제로 누를 수 있는지. 안내의 안쪽 스크롤 밖에 있는 단추는 먼저 보이게 옮긴다. */
+const coveredBy = (page: Page) => page.locator('[data-slot="basemap-notice"]').evaluate(notice => {
+  const at = (element: Element, points: number[][]) => {
+    const box = element.getBoundingClientRect();
+    return points.flatMap(([x, y]) => {
+      const top = document.elementFromPoint(box.x + box.width * x, box.y + box.height * y);
+      return notice.contains(top) ? [] : [`${element.tagName}: ${top?.outerHTML.slice(0, 80)}`];
+    });
+  };
+  const corners = [[.5, .5], [.04, .15], [.96, .15], [.04, .85], [.96, .85]];
+  const covered = at(notice, corners);
+  for (const button of notice.querySelectorAll("button")) {
+    button.scrollIntoView({ block: "nearest" });
+    covered.push(...at(button, corners));
+  }
+  notice.scrollTop = 0;
+  return covered;
+});
+const overlaps = (page: Page, selector: string) => page.evaluate(value => {
+  const a = document.querySelector('[data-slot="basemap-notice"]')!.getBoundingClientRect();
+  return [...document.querySelectorAll(value)].filter(element => element.checkVisibility()).filter(element => {
+    const b = element.getBoundingClientRect();
+    return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  }).map(element => element.className);
+}, selector);
+
+for (const [width, height] of [[390, 844], [390, 667], [320, 568], [390, 480], [768, 1024], [844, 390], [1440, 900]] as const) {
+  test(`${width}x${height} 바탕지도가 끊기면 목록과 상세에서 안내와 다시 불러오기가 보이고 눌린다`, async ({ page }, testInfo) => {
+    const wide = width >= 1024 || (width >= 600 && height <= 480);
+    await page.setViewportSize({ width, height });
+    let tiles = 0;
+    await open(page);
+    await page.route("https://api.vworld.kr/**", route => { tiles += 1; return route.fulfill({ status: 503, body: "" }); });
+    await page.reload();
+    const notice = page.locator('[data-slot="basemap-notice"]');
+    const reload = notice.getByRole("button", { name: "바탕지도 다시 불러오기" });
+    const shot = async (name: string) => { await page.screenshot({ path: testInfo.outputPath(`ev-basemap-${name}-${width}x${height}.png`) }); };
+    const clear = async (name: string) => {
+      await expect(notice).toBeVisible({ timeout: 30_000 });
+      await expect.poll(() => coveredBy(page), { message: `${name}: 안내를 덮은 것` }).toEqual([]);
+      expect(await overlaps(page, ".maplibregl-ctrl-attrib, .kt-map-shell-locate, .kt-map-shell-search"), `${name}: 안내가 덮은 것`).toEqual([]);
+      await shot(name);
+    };
+    await expect(list(page).getByRole("status")).toContainText("충전소 4곳");
+    await clear("list");
+    const before = tiles;
+    await reload.click();
+    await expect.poll(() => tiles).toBeGreaterThan(before);
+    await clear("list");
+
+    if (!wide) {
+      // 크게 펼친 목록은 지도와 안내를 함께 덮는다. 가린 단추에는 초점이 가지 않고, 줄이면 다시 보인다.
+      await page.getByRole("button", { name: "목록 크게 보기" }).click();
+      await expect(notice).toBeHidden();
+      await page.waitForTimeout(400);
+      await shot("list-expanded");
+      await page.getByRole("button", { name: "목록 줄이기" }).click();
+      await clear("list");
+    }
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    await expect(detail(page)).toContainText("시험충전");
+    await clear("detail");
+    await reload.click();
+    if (!wide) {
+      await detail(page).getByRole("button", { name: "상세 크게 보기" }).click();
+      await expect(notice).toBeHidden();
+      await page.waitForTimeout(400);
+      await shot("detail-expanded");
+      await page.goBack();
+      await clear("detail");
+    }
+    await notice.getByRole("button", { name: "바탕지도 안내 닫기" }).click();
+    await expect(notice).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+}
 
 test("늦게 온 위치는 고른 충전소를 덮지 않고, 거부하면 까닭을 알린다", async ({ page }) => {
   await page.addInitScript(() => {

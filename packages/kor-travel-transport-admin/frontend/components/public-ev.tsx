@@ -115,13 +115,18 @@ function useQuery() {
   return { query: query.text, queryKey: query.key, change, clear };
 }
 
+/** 다시 묻는 동안 단추가 사라진다. 늘 있는 바깥 상자로 초점을 먼저 옮겨 키보드로 이어 쓰게 한다. */
 function Retry({ of }: { of: Pick<Loaded<unknown>, "error" | "retry"> }) {
-  return of.error ? <button type="button" className="kt-map-tag ev-retry" onClick={of.retry}>다시 시도</button> : null;
+  const box = useRef<HTMLDivElement>(null);
+  const again = () => { box.current?.focus({ preventScroll: true }); of.retry(); };
+  return <div ref={box} tabIndex={-1} className="ev-retry-box">
+    {of.error ? <button type="button" className="kt-map-tag ev-retry" onClick={again}>다시 시도</button> : null}
+  </div>;
 }
 
 function ListHead({ map, speeds, stale }: { map: Loaded<EvMap>; speeds: readonly EvSpeed[]; stale: boolean }) {
   return <><h2>이 화면</h2><p className="kt-map-quiet" role="status">{summaryOf(map, speeds, stale)}</p>
-    {map.data?.clusters.length ? <p className="kt-map-quiet">가까운 {map.data.nearest.length}곳만 보입니다. 확대하면 모두 나옵니다.</p> : null}
+    {map.data?.clusters.length ? <p className="kt-map-quiet">지도 가운데에서 가까운 {map.data.nearest.length}곳만 보입니다. 확대하면 모두 나옵니다.</p> : null}
     <Retry of={map} /></>;
 }
 

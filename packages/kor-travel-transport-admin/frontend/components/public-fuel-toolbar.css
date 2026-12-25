@@ -7,6 +7,15 @@
 }
 .public-fuel-locate > .public-fuel-locate-button { width: 44px; height: 44px; background: var(--card); box-shadow: var(--shadow-map); }
 
+/* 바탕지도 중단 안내는 현재 위치 단추(아래 10px, 높이 44px)보다 8px 위에 둔다. 눕힌 휴대폰은 위아래가 좁아 요약의 오른쪽에 둔다. */
+.public-fuel-surface { --kt-basemap-bottom: 62px; }
+@media (min-width: 37.5rem) and (max-height: 30rem) {
+  .public-fuel-surface { --kt-basemap-bottom: 2.5rem; }
+  .public-fuel-surface [data-slot="basemap-notice"] {
+    inset-inline-start: 404px; inline-size: min(26rem, calc(100% - 404px - 56px)); max-block-size: calc(100% - 2.5rem - .5rem); overflow-y: auto;
+  }
+}
+
 /* 축척은 오른쪽 아래 ⓘ의 왼쪽 같은 줄. 출처를 펼치면 그 위로 비킨다. */
 .public-fuel-surface .maplibregl-ctrl-bottom-right > .maplibregl-ctrl-scale {
   position: absolute;

@@ -3,6 +3,7 @@ import {
   byDistance, changedAt, countsText, isMissing, itemOf, loadPublicEv, mapPath, publicEvError, readDetail, readMap, searchPath, speedMix, stationFromQuery, statusNote, waitingText,
   type EvItem,
 } from "./public-ev";
+import { transientRetryDelay } from "./place-retry";
 
 const now = Date.parse("2026-12-21T10:20:00Z");
 const item: EvItem = { station_id: "A01", name: "시청", address: null, longitude: 126.978, latitude: 37.5665, speed: "rapid", max_kw: 200, available: 2, total: 5 };
@@ -61,8 +62,8 @@ test("응답을 확인하고 상세를 표식으로 바꾼다", () => {
 });
 
 test("오류를 까닭별로 나눈다", async () => {
-  const fail = async (status: number, body = "{}") => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status })));
+  const fail = async (status: number, body = "{}", headers?: HeadersInit) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status, headers })));
     return loadPublicEv("map?x=1", new AbortController().signal).catch((error: unknown) => error);
   };
   expect(isMissing(await fail(404))).toBe(true);
@@ -70,4 +71,11 @@ test("오류를 까닭별로 나눈다", async () => {
   expect(publicEvError(await fail(503, '{"code":"EXPORT_NO_HISTORY"}'))).toContain("아직 공개된");
   expect(publicEvError(await fail(503, "준비 안 됨"))).toContain("몰리고");
   expect(publicEvError(await fail(504))).toBe("충전소 정보를 불러오지 못했습니다.");
+  // 혼잡만 스스로 다시 묻고, 먼 때를 받으면 바로 알린다.
+  const delay = async (...args: Parameters<typeof fail>) => transientRetryDelay(await fail(...args), () => 0);
+  expect(await delay(429, "", { "retry-after": "2" })).toBe(2000);
+  expect(await delay(503, "")).toBe(1000);
+  expect(await delay(429, "", { "retry-after": "60" })).toBeNull();
+  expect(await delay(503, '{"code":"EXPORT_NO_HISTORY"}', { "retry-after": "2" })).toBeNull();
+  expect(await delay(504)).toBeNull();
 });

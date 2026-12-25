@@ -1124,6 +1124,8 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 /* 글자를 크게 키운 좁은 화면에서는 유종 이름을 자르지 않고 두 줄로 적는다. */
 .public-fuel-summary-products { container-type: inline-size; }
 @container (width < 6.5rem) { .public-fuel-filter-trigger-value { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.25; } }
+/* 좁은 화면에서 "통계" 표시와 조건 수가 함께 붙어도 유종 이름이 들어가게 여백을 줄인다. */
+@container (width < 10rem) { .public-fuel-filter-trigger[data-linked] { padding-inline: 5px; } .public-fuel-filter-linked-mark { padding-inline: 4px; } }
 .public-fuel-summary .public-fuel-summary-body { padding-inline: 4px; }
 
 /* 주유소 상세의 30일 추이는 지도 위 패널에서 기존 높이의 절반만 쓴다. */

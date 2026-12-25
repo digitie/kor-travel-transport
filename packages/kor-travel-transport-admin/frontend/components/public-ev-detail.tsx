@@ -1,5 +1,6 @@
 "use client";
 
+import type { MouseEvent } from "react";
 import { DetailSheetBody, DetailSheetClose, DetailSheetHeader, DetailSheetTitle } from "@kor-travel/ui/detail-sheet";
 import { directionsLinks, kakaoPlaceLink } from "@kor-travel/ui/map-directions";
 import { MapFacts, MapRow, MapRows } from "@kor-travel/ui/map-shell";
@@ -55,6 +56,11 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
 /** 아직 못 받았거나 받지 못한 상세. 제목은 늘 있어야 초점을 받은 창이 무엇인지 읽힌다. */
 function Pending({ loaded, name }: { loaded: Loaded<EvDetail>; name?: string }) {
   const missing = isMissing(loaded.error);
+  // 다시 묻는 동안 단추가 사라지므로 초점을 상세 창으로 먼저 옮긴다.
+  const again = (event: MouseEvent<HTMLElement>) => {
+    event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+    loaded.retry();
+  };
   return <>
     <DetailSheetHeader>
       <div><DetailSheetTitle>{missing ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle></div>
@@ -63,7 +69,7 @@ function Pending({ loaded, name }: { loaded: Loaded<EvDetail>; name?: string }) 
     <DetailSheetBody>
       <div className="kt-map-state" role={loaded.error ? "alert" : "status"}>
         <p>{missing ? "주소가 바뀌었거나 없는 충전소입니다." : loaded.error ? publicEvError(loaded.error) : "불러오는 중입니다."}</p>
-        {loaded.error && !missing ? <button type="button" className={BUTTON} onClick={loaded.retry}>다시 시도</button> : null}
+        {loaded.error && !missing ? <button type="button" className={BUTTON} onClick={again}>다시 시도</button> : null}
       </div>
     </DetailSheetBody>
   </>;
