@@ -12,14 +12,16 @@ PROBLEM = "application/problem+json"
 
 
 def test_validation_error_names_the_field(client):
-    response = client.get("/v1/transport/ev/search", params={"q": ""})
+    response = client.get("/v1/transport/ev/map", params={"zoom": "x"})
     body = response.json()
     assert response.status_code == 422 and response.headers["content-type"] == PROBLEM
     assert int(response.headers["content-length"]) == len(response.content)
     assert body["request_id"] == response.headers["x-request-id"]
-    assert [error["field"] for error in body["errors"]] == ["query.q"] and body["errors"][0]["message"]
+    assert [error["field"] for error in body["errors"]] == [
+        "query.min_longitude", "query.min_latitude", "query.max_longitude", "query.max_latitude", "query.zoom"]
+    assert all(error["message"] for error in body["errors"])
     # 있던 필드는 그대로다.
-    assert body["detail"][0]["loc"] == ["query", "q"] and body["instance"] == "/v1/transport/ev/search"
+    assert body["detail"][0]["loc"] == ["query", "min_longitude"] and body["instance"] == "/v1/transport/ev/map"
 
 
 def test_every_kind_of_error_carries_the_request_id(client):
