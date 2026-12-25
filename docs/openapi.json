@@ -5837,6 +5837,28 @@
             "title": "Destinations",
             "type": "array"
           },
+          "forecast_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "예보가 준 비운항·통제 사유(원문). `not_operating`일 때만 있다.",
+            "title": "Forecast Reason"
+          },
+          "forecast_status": {
+            "description": "그날 운항예보가 말한 이 편의 운항 여부. 항구·배 이름·출발 시각이 모두 같은 예보가 하나일 때만 값이 있고, 그 밖에는 모두 `unknown`이다. `unknown`은 정상 운항이라는 뜻이 아니다. 실제 운항 결과도 아니다.",
+            "enum": [
+              "not_operating",
+              "operating",
+              "unknown"
+            ],
+            "title": "Forecast Status",
+            "type": "string"
+          },
           "vessel_name": {
             "anyOf": [
               {
@@ -5852,7 +5874,9 @@
         "required": [
           "departure_time",
           "vessel_name",
-          "destinations"
+          "destinations",
+          "forecast_status",
+          "forecast_reason"
         ],
         "title": "FerryDeparture",
         "type": "object"
@@ -6501,6 +6525,30 @@
             "title": "Feature Id",
             "type": "string"
           },
+          "forecast_collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`service_date`의 운항예보를 받은 시각. 예보는 아침에 그날 것만 받는다. null이면 그날 예보가 없고 모든 출발편이 `unknown`이다.",
+            "title": "Forecast Collected At"
+          },
+          "forecast_source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Source Name"
+          },
           "operation_status_basis": {
             "const": "timetable_only",
             "description": "계획 시간표뿐이고 실제 운항·결항은 모른다. '운항 중'으로 표시하지 않는다.",
@@ -6566,6 +6614,8 @@
           "stale",
           "source_name",
           "operation_status_basis",
+          "forecast_collected_at",
+          "forecast_source_name",
           "departures"
         ],
         "title": "FerryTimetableData",
@@ -33329,7 +33379,7 @@
     },
     "/v1/service/transport/ferry-ports/{port_key}/timetable": {
       "get": {
-        "description": "그날의 계획 출발편. 실제 운항·결항 정보가 아니다. 저장된 자료만 읽고 원천을 부르지 않는다.",
+        "description": "그날의 계획 출발편과 확실한 편의 운항예보. 실제 운항·결항 결과가 아니다. 저장된 자료만 읽고 원천을 부르지 않는다.",
         "operationId": "ferry_timetable_v1_service_transport_ferry_ports__port_key__timetable_get",
         "parameters": [
           {

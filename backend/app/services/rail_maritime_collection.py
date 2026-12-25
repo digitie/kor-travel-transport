@@ -92,8 +92,11 @@ PORT_LINKS = {key: PortLink(row["port_name"], row["komsa_code"], row["komsa_name
 #: KOMSA 목록에는 없고 도로명주소 건물 자료에 터미널·대합실이 있는 항구.
 PORT_BUILDINGS = port_table("ferry_port_buildings.csv")
 PORT_BUILDING_SOURCE = "juso_building"
+#: 두 자료에 없거나 항구와 이름이 다르지만 공공 선착장 자료에 같은 배·같은 이름의 선착장이 있는 항구.
+PORT_PIERS = port_table("ferry_port_piers.csv")
+PORT_PIER_SOURCE = "public_pier"
 #: `raw_item_json`에 좌표의 근거를 남기는 이름.
-PORT_PROVENANCE = {PORT_CALL_SOURCE: "_komsa_port_call", PORT_BUILDING_SOURCE: "_juso_building"}
+PORT_PROVENANCE = {PORT_CALL_SOURCE: "_komsa_port_call", PORT_BUILDING_SOURCE: "_juso_building", PORT_PIER_SOURCE: "_public_pier"}
 #: 받은 목록에서 이 비율보다 적게 찾으면 정상 결과로 보지 않는다. 0건도 오류 없이 오는 원천이다.
 PORT_LINK_MIN_RATIO = 0.9
 PORT_CALL_ENDPOINT = "komsa:port-call:all"
@@ -471,10 +474,13 @@ class RailMaritimeCollectionService:
             for port in ports:
                 if not port.port_id:
                     continue
-                building = PORT_BUILDINGS.get(port.port_id)
-                if building and building["port_name"] == port.port_name:
-                    locations[port.port_id] = PortLocation(
-                        float(building["latitude"]), float(building["longitude"]), PORT_BUILDING_SOURCE, dict(building)), True
+                for table, source in ((PORT_BUILDINGS, PORT_BUILDING_SOURCE), (PORT_PIERS, PORT_PIER_SOURCE)):
+                    place = table.get(port.port_id)
+                    if place and place["port_name"] == port.port_name:
+                        locations[port.port_id] = PortLocation(
+                            float(place["latitude"]), float(place["longitude"]), source, dict(place)), True
+                        break
+                if port.port_id in locations:
                     continue
                 link = PORT_LINKS.get(port.port_id)
                 if link is None or link.port_name != port.port_name:

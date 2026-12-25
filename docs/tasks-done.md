@@ -4,6 +4,13 @@
   ([#481](https://github.com/digitie/kor-travel-transport/pull/481), [계약](architecture/architecture.md#에러-응답-계약problemjson)).
 - [x] **WEB-IMAGE-CI-SMOKE-20261223 / P2** — CI가 웹 이미지 두 개를 만들어 네트워크 없이 띄우고 실행 파일과 첫 화면을 확인한다(#481).
 
+## 2026-12-25 — 여객선 비운항과 항구 위치
+
+- [x] **FERRY-CANCELLATION-20261223 / P2** — 항구 시간표의 출발편에 운항예보의 비운항을 붙인다. 같은 편이 확실하지 않으면 `unknown`이다
+  ([#481](https://github.com/digitie/kor-travel-transport/pull/481), [계약](architecture/service-exports.md#11-여객선-항구와-계획-시간표-2026-12-23)).
+- [x] **FERRY-PORT-LINKS-20261223 / P2** — 좌표가 없던 국내 항구 42곳 가운데 37곳의 위치를 공개 자료로 넣었다(#481,
+  [근거](runbooks/port-coordinates.md#남은-42곳을-확인한-결과-2026-12-25)). 남은 5곳은 FERRY-PORT-LINKS-REST-20261225로 옮겼다.
+
 ## 2026-12-24 — 여객선 운항상태의 같은 행 기준과 gateway 422 제목
 
 - [x] **FERRY-STATUS-KEY-20261224 / P2** — 한 행은 상태가 한 번 바뀐 기록이다. 항차, 항구, 상태, 바뀐 시각이 같으면 같은 행으로 본다

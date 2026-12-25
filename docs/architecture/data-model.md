@@ -364,10 +364,10 @@ SQLite dialect를 허용한다.
 
 - 공공데이터포털 국내선박운항정보의 항구, 여객선 터미널, 선박종류 기준정보
 - 원천 ID와 source의 조합으로 중복을 막고 최초/최종 확인 시각을 기록
-- 항구 지도 위치는 사람이 확인한 짝 표로 이은 KOMSA 기항지, 도로명주소의 터미널·대합실 건물 또는 VWorld에서
+- 항구 지도 위치는 사람이 확인한 짝 표로 이은 KOMSA 기항지, 도로명주소의 터미널·대합실 건물, 공공 선착장 자료 또는 VWorld에서
   이름이 정확히 일치하는 단일 페리/해운 시설만 연결한다. 후자는 승선 장소를 보장하지
   않으므로 출처를 구분한다. 항만가이드라인 항로 안내 점은 지도에서 제외한다. 원문은
-  `raw_item_json._komsa_port_call`·`_juso_building`·`_vworld_place`, 호출 예약/결과/확인 시각은
+  `raw_item_json._komsa_port_call`·`_juso_building`·`_public_pier`·`_vworld_place`, 호출 예약/결과/확인 시각은
   `raw_api_responses`에 둔다.
   기존 테이블 스키마는 유지하며 상세는 [좌표 운영 규칙](../runbooks/port-coordinates.md)을 따른다.
 

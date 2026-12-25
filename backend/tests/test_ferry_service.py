@@ -7,7 +7,8 @@ import pytest
 from test_service_exports import HEADERS, _run, export_client  # noqa: F401
 
 from app.core.time_utils import SEOUL_TZ, now_utc, to_seoul
-from app.models import FerryPort, FerryTimetableSnapshot
+from app.models import FerryPort, FerryTimetableSnapshot, MobilityRecord
+from app.services import ferry_forecast
 from app.services.ferry_service import FOREIGN_PORTS, MAP_IDS, departures, feature_ids, timetable
 from app.services.rail_maritime_collection import MARITIME_SOURCE, PORT_GUIDELINE_SOURCE
 
@@ -104,7 +105,9 @@ def test_timetable_groups_destinations_and_says_it_is_only_a_plan(seeded):
     assert "arrival" not in str(departure)
     assert data.pop("collected_at")
     assert data == {"port_key": KEY, "feature_id": NEW_ID, "previous_feature_ids": [], "port_name": "항구1", "service_date": today.isoformat(), "status": "available",
-                    "stale": False, "source_name": "국내선박운항정보", "operation_status_basis": "timetable_only"}
+                    "stale": False, "source_name": "국내선박운항정보", "operation_status_basis": "timetable_only",
+                    "forecast_collected_at": None, "forecast_source_name": None}
+    assert (departure["forecast_status"], departure["forecast_reason"]) == ("unknown", None)
 
 
 def test_timetable_tells_no_departures_from_not_collected(seeded):
@@ -172,3 +175,77 @@ def test_admin_list_counts_only_domestic_ports_with_departures(seeded):
     assert items["SEA7"]["subtitle"] == "외국 항구" and items["SEA1"]["daily_departures"] == 2
     located = client.get(path, params={"kind": "ferry_port"}).json()["items"]
     assert located and not any({"location_needed", "daily_departures"} & set(row) for row in located)
+
+
+def _forecast(ordinal, day, vessel, at, port="F000", *, received, **values):
+    row = {"forecast_date": day.strftime("%Y%m%d"), "vessel_name": vessel, "departure_time": at, "departure_port_code": port,
+           "operation_type_name": "정상", "operation_flag": "Y"}
+    return MobilityRecord(dataset="forecast", ordinal=ordinal, collected_at=received, match_key=None, search_text="", payload=row | values)
+
+
+def _off(**values):
+    return {"operation_type_name": "비운항", "operation_flag": None, "non_operation_flag": "Y", **values}
+
+
+def _mokpo(client, today, rows, sailings):
+    """목포(`F000`)의 오늘 시간표와 예보를 넣고 읽는다."""
+    now = now_utc()
+
+    async def seed(session):
+        port = _port(31010, now)
+        port.port_name = "목포"
+        items = [_item(today.strftime("%Y%m%d") + at, vessel, "가도") for vessel, at in sailings]
+        session.add_all([port, _saved(31010, today, items, now), _saved(31010, today + timedelta(days=1), items and [
+            _item((today + timedelta(days=1)).strftime("%Y%m%d") + at, vessel, "가도") for vessel, at in sailings], now),
+            *(_forecast(index, received=now, **row) for index, row in enumerate(rows))])
+
+    _run(client, seed)
+    path = f"{PATH}/{MARITIME_SOURCE}:SEA31010/timetable"
+
+    def read(day):
+        data = client.get(path, headers=HEADERS, params={"date": day.isoformat()}).json()["data"]
+        return data, [(row["vessel_name"], row["forecast_status"], row["forecast_reason"]) for row in data["departures"]]
+    return read
+
+
+def test_forecast_is_attached_only_when_port_vessel_and_minute_agree(seeded):
+    client, today = seeded
+    read = _mokpo(client, today, [
+        dict(day=today, vessel="가 호", at="0700", **_off(control_reason_name="풍랑주의보")),
+        dict(day=today, vessel="나호", at="800"),
+        dict(day=today, vessel="다호", at="0901", **_off()),  # 1분 다르다
+        dict(day=today, vessel="라호", at="1000", port="F028", **_off()),  # 다른 항구에서 떠난다
+        dict(day=today, vessel="마호", at="1100", review_flag="Y"),  # 띄울지 검토 중이다
+        dict(day=today, vessel="바호", at="1200", operation_type_name=None, operation_flag=None),  # 판정이 없다
+    ], [("가호", "0700"), ("나호(100톤)", "0800"), ("다호", "0900"), ("라호", "1000"), ("마호", "1100"), ("바호", "1200")])
+    data, rows = read(today)
+    assert rows == [("가호", "not_operating", "풍랑주의보"), ("나호(100톤)", "operating", None), ("다호", "unknown", None),
+                    ("라호", "unknown", None), ("마호", "unknown", None), ("바호", "unknown", None)]
+    assert data["forecast_collected_at"] and data["forecast_source_name"] == ferry_forecast.FORECAST_SOURCE_NAME
+    # 계획 시간표라는 뜻은 그대로다. 이 값을 보는 소비자가 깨지지 않는다.
+    assert data["operation_status_basis"] == "timetable_only"
+
+
+def test_forecast_of_another_day_says_nothing(seeded):
+    client, today = seeded
+    read = _mokpo(client, today, [dict(day=today - timedelta(days=1), vessel="가호", at="0700", **_off())], [("가호", "0700")])
+    for day in (today, today + timedelta(days=1)):
+        data, rows = read(day)
+        assert rows == [("가호", "unknown", None)] and data["forecast_collected_at"] is None and data["forecast_source_name"] is None
+
+
+def test_ambiguous_forecast_or_timetable_is_not_attached(seeded):
+    client, today = seeded
+    read = _mokpo(client, today, [
+        dict(day=today, vessel="가호", at="0700", **_off()), dict(day=today, vessel="가호(신)", at="0700"),
+        dict(day=today, vessel="나호", at="0800", **_off()),
+        dict(day=today, vessel="다호", at="0900", **_off(operation_flag="Y")),  # 뜬다와 안 뜬다가 함께 왔다
+    ], [("가호", "0700"), ("나호", "0800"), ("나호(신)", "0800"), ("다호", "0900")])
+    assert {status for _, status, _ in read(today)[1]} == {"unknown"}
+
+
+def test_forecast_codes_cover_ports_whose_two_codes_differ():
+    assert ferry_forecast.port_codes(MARITIME_SOURCE, "SEA10110") == ("D059", "D015")
+    assert ferry_forecast.port_codes(MARITIME_SOURCE, "SEA31010") == ("F000",)
+    assert ferry_forecast.port_codes(MARITIME_SOURCE, "SEA1") == () == ferry_forecast.port_codes("other", "SEA31010")
+    assert ferry_forecast.vessel_key("뉴-장보고 호") == "뉴장보고" and ferry_forecast.vessel_key(None) == ""
