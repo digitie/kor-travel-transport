@@ -40,13 +40,13 @@ jobs:
       run:
         working-directory: packages/kor-travel-fuel-mcp-ui
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
           cache: npm
           cache-dependency-path: packages/kor-travel-fuel-mcp-ui/package-lock.json
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: digitie/kor-travel-common
           # Fuel MCP UI의 도구 검사는 프런트엔드 정책과 같은 Common 커밋을 쓴다.
@@ -66,7 +66,7 @@ jobs:
       - run: npm run type-check && npm test && npm run build
       - run: node node_modules/@playwright/test/cli.js install --with-deps chromium
       - run: node node_modules/@playwright/test/cli.js test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuel-mcp-ui
           path: backend/app/fuel_widget/index.html
@@ -84,7 +84,7 @@ jobs:
       e2e: ${{ steps.classify.outputs.e2e }}
       live: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # pull_request의 HEAD는 base tip(HEAD^1)과 PR을 합친 merge commit이다. 그 차이가 PR의 실제 변경이다.
           fetch-depth: 2
@@ -136,8 +136,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fuel-mcp-ui
           path: backend/app/fuel_widget
@@ -155,12 +155,12 @@ jobs:
              WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes')")"
           echo "$actual"
           test "$actual" = "fsync=off,full_page_writes=off,synchronous_commit=off"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.14"
       - name: Checkout immutable Common Python application policy
         if: matrix.shard == 1
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: digitie/kor-travel-common
           ref: 4a4c003ce2429293adf480b5cd91934ddc19978c
@@ -173,7 +173,7 @@ jobs:
           python ../.common-python-policy/tools/check_versions.py .
           --repo kor-travel-transport --strict-python-application
           --json common-python-application-report.json
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.14.0"
       - run: uv sync --extra dev --locked
@@ -206,7 +206,7 @@ jobs:
           --durations ../scripts/ci/backend-test-durations.json
           --shards "$SHARD_COUNT" --shard ${{ matrix.shard }} --workers "$WORKERS" --records "$RECORD_DIR"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backend-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/backend-ci-record/
@@ -234,12 +234,12 @@ jobs:
           echo "changes=$CHANGES backend-tests=$SHARDS"
           test "$CHANGES" = "success" && test "$SHARDS" = "success"
       - if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: scripts/ci
           persist-credentials: false
       - if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: backend-shard-*
           path: .backend-ci-records
@@ -249,7 +249,7 @@ jobs:
           python3 scripts/ci/backend_ci.py verify --records .backend-ci-records --shards 12
           --durations-out backend-test-durations.json
       - if: ${{ always() && !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backend-test-durations
           path: backend-test-durations.json
@@ -264,7 +264,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: python3 scripts/gateway-probe.py
 
   frontend:
@@ -274,8 +274,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
           cache: npm
@@ -298,8 +298,8 @@ jobs:
       run:
         working-directory: packages/kor-travel-transport-admin/frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
           cache: npm
@@ -341,7 +341,7 @@ jobs:
       matrix:
         role: [frontend, transport-admin-web]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - run: bash scripts/ci/web-image-smoke.sh "${{ matrix.role }}" "$GITHUB_SHA"
@@ -357,8 +357,8 @@ jobs:
       E2E_BASE_URL: ${{ inputs.e2e_base_url }}
       EXPECTED_RELEASE_SHA: ${{ inputs.expected_release_sha }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
           cache: npm

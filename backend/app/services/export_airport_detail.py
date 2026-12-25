@@ -66,7 +66,7 @@ TYPICAL_MIN_SAMPLE_DAYS = 2
 COMPARISON_THRESHOLD_POINTS = 10.0
 COMPARISON_LABELS = {"busier": "평소보다 붐빔", "usual": "평소와 비슷", "quieter": "평소보다 여유"}
 
-#: 404 problem의 가산 `code`. 인증 실패 404에는 code가 없다.
+#: 404 problem의 가산 `code`. 인증 실패 404의 code는 공통 값 `ROUTE_NOT_FOUND`다.
 AIRPORT_NOT_FOUND = "AIRPORT_NOT_FOUND"
 AIRPORT_FLIGHTS_UNSUPPORTED = "AIRPORT_FLIGHTS_UNSUPPORTED"
 AIRPORT_NO_PARKING_DATA = "AIRPORT_NO_PARKING_DATA"
