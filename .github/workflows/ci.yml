@@ -22,17 +22,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  common-policy:
+  policy:
+    # 공통 정책 검사를 한 번에 돌린다. 무엇을 볼지는 `kor-travel-common.policy.toml`이 정한다.
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/frontend-consumer-guard.yml@b021bf742e74e126792864dd6e6c938caea79df2
-    with:
-      common-ref: b021bf742e74e126792864dd6e6c938caea79df2
-      frontends: >-
-        [{"package":"frontend/package.json","lock":"frontend/package-lock.json","workspace":"","profile":"web"},{"package":"packages/kor-travel-transport-admin/frontend/package.json","lock":"packages/kor-travel-transport-admin/frontend/package-lock.json","workspace":"","profile":"web"}]
-      toolchain-manifests: '[]'
-      node-dockerfiles: >-
-        ["frontend/Dockerfile","packages/kor-travel-transport-admin/frontend/Dockerfile"]
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@b021bf742e74e126792864dd6e6c938caea79df2
 
   fuel-mcp-ui:
     runs-on: ubuntu-24.04
@@ -158,21 +152,6 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.14"
-      - name: Checkout immutable Common Python application policy
-        if: matrix.shard == 1
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: digitie/kor-travel-common
-          ref: b021bf742e74e126792864dd6e6c938caea79df2
-          fetch-depth: 0
-          path: .common-python-policy
-          persist-credentials: false
-      - name: Check USED Python application versions
-        if: matrix.shard == 1
-        run: >-
-          python ../.common-python-policy/tools/check_versions.py .
-          --repo kor-travel-transport --strict-python-application
-          --json common-python-application-report.json
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.14.0"
@@ -268,7 +247,6 @@ jobs:
       - run: python3 scripts/gateway-probe.py
 
   frontend:
-    needs: common-policy
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -292,7 +270,6 @@ jobs:
       - run: npm run build
 
   transport-admin:
-    needs: common-policy
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -315,15 +292,6 @@ jobs:
       - run: npm run test
       - run: npm run build
 
-  common-adoption:
-    uses: ./.github/workflows/common-adoption.yml
-
-  journal:
-    uses: ./.github/workflows/journal.yml
-
-  prometheus-rules:
-    uses: ./.github/workflows/prometheus-rules.yml
-
   isolated-e2e:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
@@ -331,7 +299,6 @@ jobs:
 
   web-images:
     # 두 웹 이미지를 만들어 네트워크 없이 띄우고, 실행 파일과 첫 화면을 확인한다. 올리지는 않는다.
-    needs: common-policy
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -347,7 +314,7 @@ jobs:
       - run: bash scripts/ci/web-image-smoke.sh "${{ matrix.role }}" "$GITHUB_SHA"
 
   live-e2e:
-    needs: [common-policy, changes]
+    needs: changes
     if: needs.changes.outputs.live == 'true'
     runs-on: ubuntu-24.04
     defaults:
@@ -375,7 +342,7 @@ jobs:
     # 필수 검사를 하나로 모은다. 다른 job이 모두 성공해야 통과한다. 건너뛴 job은 `changes`가 필요 없다고
     # 했을 때만 인정한다. job을 더하면 needs에도 더한다.
     needs:
-      - common-policy
+      - policy
       - fuel-mcp-ui
       - changes
       - backend-tests
@@ -383,9 +350,6 @@ jobs:
       - gateway-probe
       - frontend
       - transport-admin
-      - common-adoption
-      - journal
-      - prometheus-rules
       - isolated-e2e
       - web-images
       - live-e2e

@@ -1,7 +1,7 @@
 # PR별 작업 기록
 
-조각 도구는 `kor-travel-common`의 `tools/fragments.py`가 정본이다(설정 `docs/fragments.toml`, CI는 common 재사용
-workflow `fragments-check.yml`). 형제 체크아웃(`../kor-travel-common`)을 `.github/workflows/journal.yml`이 고정한 커밋으로 맞춘 뒤 쓴다.
+조각 도구는 `kor-travel-common`의 `tools/fragments.py`가 정본이다(설정 `docs/fragments.toml`, CI는 공통 정책 검사
+`policy`). 형제 체크아웃(`../kor-travel-common`)을 `.github/workflows/ci.yml`의 `policy`가 고정한 커밋으로 맞춘 뒤 쓴다.
 
 최신 인계 내용은 아래 명령으로 읽은 다음 [기존 기록](../journal.md)과 [최근 우선순위](../resume.md)를 확인한다.
 

@@ -8,7 +8,7 @@
 | API | [backend/app/main.py](../backend/app/main.py) | 잘못된 입력의 응답과 공개 필드, 관리자 권한을 확인한다. |
 | 관리 화면 | [packages/kor-travel-transport-admin/frontend/app/layout.tsx](../packages/kor-travel-transport-admin/frontend/app/layout.tsx) | 세션 변경 후 이전 데이터가 남는지 확인한다. |
 | 수집 | [backend/app/dagster/definitions.py](../backend/app/dagster/definitions.py) | 예약 상태와 실행 주체가 둘 이상 생기지 않는지 확인한다. |
-| 검사 | [.github/workflows/common-adoption.yml](../.github/workflows/common-adoption.yml) | 공용 검사기의 고정 리비전과 이 저장소의 실제 검사 범위를 확인한다. |
+| 검사 | [kor-travel-common.policy.toml](../kor-travel-common.policy.toml) | 공용 검사기의 고정 리비전과 이 저장소의 실제 검사 범위를 확인한다. |
 
 ## 공용 패키지를 갱신할 때
 
@@ -22,14 +22,14 @@ Common의 `docs/evidence/releases/frontend-artifact-update.md`에 따라 제작 
 | npm 잠금 | [frontend/package-lock.json](../frontend/package-lock.json) · [packages/kor-travel-transport-admin/frontend/package-lock.json](../packages/kor-travel-transport-admin/frontend/package-lock.json) · [packages/kor-travel-fuel-mcp-ui/package-lock.json](../packages/kor-travel-fuel-mcp-ui/package-lock.json) |
 | 산출물 기록 | [frontend/common-artifacts.json](../frontend/common-artifacts.json) · [packages/kor-travel-transport-admin/frontend/common-artifacts.json](../packages/kor-travel-transport-admin/frontend/common-artifacts.json) |
 | Python 잠금과 제약 | [backend/uv.lock](../backend/uv.lock) |
-| 프런트 정책 호출과 `common-ref` | [ci.yml](../.github/workflows/ci.yml) · [common-frontend-policy.yml](../.github/workflows/common-frontend-policy.yml) |
+| 정책 검사의 호출과 고정 커밋 | [ci.yml](../.github/workflows/ci.yml)의 `policy` |
 | 본문·보조문과 페이지 배경의 대비 | [frontend/src/app/tokens.css (both)](../frontend/src/app/tokens.css) · [packages/kor-travel-transport-admin/frontend/app/transport-palette.css (light)](../packages/kor-travel-transport-admin/frontend/app/transport-palette.css) |
 
-1. [채택 명세](../kor-travel-common.lock.json)의 종류·경로·범위를 [채택 검사](../.github/workflows/common-adoption.yml)의 `--lock` 순서와 대조한다. 정책 호출 SHA와 해당 `common-ref`를 맞추고 별도 체크아웃에 `tools/consumer_adoption.py`가 있는지 확인한다.
-2. Common #286 검사기는 `--palette`에 지정한 색상 두 쌍과 `--ux`의 변경분을 검사한다. Common `docs/standards/ux-guide.md` UX-G9에 따라 실제 화면에서 키보드 이동과 초점 표시도 확인한다.
-3. 운영 정보 가림은 [저장소 도구](../.github/workflows/common-adoption.yml)의 docs-check에서 `docs` 범위를 확인한다. Common #286은 문서 링크 전체와 변경 문서의 새 가림 대상을 따로 검사한다.
+1. [채택 명세](../kor-travel-common.lock.json)의 종류·경로·범위를 [정책 설정](../kor-travel-common.policy.toml)의 `lock`과 대조한다. `policy`, `gate`, 도구를 쓰려고 받는 common checkout의 커밋은 같아야 한다.
+2. `policy`는 `palette`에 적은 색상 두 쌍과 `ux` 폴더의 변경분을 검사한다. `external`에 적은 폴더(받아 온 차트 코드)는 따로 세고 막지 않는다. Common `docs/standards/ux-guide.md` UX-G9에 따라 실제 화면에서 키보드 이동과 초점 표시도 확인한다.
+3. 운영 정보 가림은 `policy`의 `[redaction]`이 `docs` 범위를 확인한다. 배포한 migration의 수정은 `[[deployed]]`와 [목록](../backend/alembic/deployed.sha256)이 막는다. 새 migration을 배포했으면 다음 migration을 더하기 전에 common의 `tools/deployed_migrations.py`로 목록에 줄을 더한다.
 4. 워크플로 버전 정책은 소비자 루트에서 Common의 `tools/check_versions.py`에 `. --manifest kor-travel-common.lock.json`을 넘겨 별도로 확인한다. 루트 경로를 생략하면 엄격 검사 범위가 달라진다.
-5. [OpenAPI 검사](../.github/workflows/ci.yml)와 [경보 규칙 검사](../.github/workflows/prometheus-rules.yml)의 [규칙 설정](../prometheus-rules-lint.toml)은 별도로 확인한다. 채택 명세만으로 API 응답이나 경보 규칙을 검증할 수 없다.
+5. [OpenAPI 검사](../.github/workflows/ci.yml)와 [경보 규칙 설정](../prometheus-rules-lint.toml)은 별도로 확인한다. 채택 명세만으로 API 응답이나 경보 규칙을 검증할 수 없다.
 
 ### 관리자 설정과 접근성
 
