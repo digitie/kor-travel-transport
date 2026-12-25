@@ -689,47 +689,68 @@ def test_segment_refill_is_chunked_and_resumes_after_a_deadline(test_settings: S
     asyncio.run(scenario())
 
 
-BATCH = 0.5
-
-
 def test_short_request_interleaves_with_a_long_refill(test_settings: Settings, monkeypatch) -> None:
-    """긴 기간의 채우기가 도는 동안 짧은 요청은 묶음 하나만 기다리고 먼저 끝난다(잠금을 채우기 전체 동안 쥐지 않는다)."""
+    """긴 기간의 채우기가 끝나지 않아도 짧은 요청은 묶음 하나만 기다리고 끝난다(잠금을 채우기 전체 동안 쥐지 않는다).
+
+    시간을 재지 않고 순서를 정해 확인한다. 긴 요청의 첫 묶음은 짧은 요청이 잠금을 기다릴 때까지, 둘째 묶음은 짧은 요청이
+    끝날 때까지 멈춘다. 잠금을 채우기 전체 동안 쥐면 짧은 요청이 끝나지 못한다.
+    """
     _postgres(test_settings)
     from app.services import transport_statistics as module
 
     async def scenario() -> None:
         engine, session_factory = create_engine_and_session_factory(test_settings.database_url)
-        original_traffic = module._fetch_traffic_run
-        original_fuel = module._load_fuel_partials
+        original = module._fetch_traffic_run
+        long_started, short_waiting, short_done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        steps: list[str] = []
 
-        async def slow_traffic(session, length, start, end):
-            await asyncio.sleep(BATCH)
-            return await original_traffic(session, length, start, end)
+        def requester() -> str:
+            task = asyncio.current_task()
+            return task.get_name() if task is not None else ""
 
-        async def slow_fuel(session, generation, values):
-            await asyncio.sleep(BATCH)
-            await original_fuel(session, generation, values)
+        class ObservedPartials(TransportStatisticsPartials):
+            def lock(self, kind: str) -> asyncio.Lock:
+                # 돌려준 잠금은 곧바로 `async with`에 쓰인다. 사이에 멈추는 곳이 없어 이 신호 뒤에는 이미 줄을 섰다.
+                if (requester(), kind) == ("short", "traffic"):
+                    short_waiting.set()
+                return super().lock(kind)
+
+        async def gated(session, length, start, end):
+            name = requester()
+            steps.append(f"{name} 묶음")
+            if name == "long":
+                long_started.set()
+                await (short_waiting if steps.count("long 묶음") == 1 else short_done).wait()
+            return await original(session, length, start, end)
 
         try:
             await _seed(session_factory)
             monkeypatch.setitem(module.MAX_SEGMENT_RUN, DAY, 1)
-            monkeypatch.setattr(module, "_fetch_traffic_run", slow_traffic)
-            monkeypatch.setattr(module, "_load_fuel_partials", slow_fuel)
-            partials = TransportStatisticsPartials()
-            finished: dict[str, float] = {}
-            loop = asyncio.get_running_loop()
-            begin = loop.time()
+            monkeypatch.setattr(module, "_fetch_traffic_run", gated)
+            partials = ObservedPartials()
 
-            async def run(name: str, days: int, delay: float) -> None:
-                await asyncio.sleep(delay)
-                await _statistics(session_factory, partials, days, None)
-                finished[name] = loop.time() - begin
+            async def short_request() -> None:
+                await long_started.wait()
+                await _statistics(session_factory, partials, 1, None)
+                steps.append("short 끝")
+                short_done.set()
 
-            # 긴 요청의 교통 채우기만 4묶음 × BATCH. 짧은 요청은 묶음 하나(+자기 유가 한 묶음)만 기다려야 한다 —
-            # 잠금을 채우기 전체 동안 쥐면 짧은 요청은 교통 4묶음이 끝난 뒤에야 끝난다.
-            await asyncio.gather(run("long", 4, 0), run("short", 1, 0.1))
-            assert finished["short"] < 4 * BATCH, finished
-            assert finished["short"] < finished["long"], finished
+            async def long_request() -> None:
+                await _statistics(session_factory, partials, 4, None)
+                steps.append("long 끝")
+
+            tasks = [asyncio.create_task(long_request(), name="long"), asyncio.create_task(short_request(), name="short")]
+            # 시한은 서로 기다리다 멈춘 경우를 실패로 끝내기 위한 것이다. 통과 여부는 순서로만 정한다.
+            _done, pending = await asyncio.wait(tasks, timeout=60)
+            for task in pending:
+                task.cancel()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            assert not pending, f"짧은 요청이 긴 채우기 뒤에서 기다렸다: {steps}"
+            assert results == [None, None]
+            # 짧은 요청의 구간은 긴 요청의 첫 묶음에 모두 있어 스스로 읽는 묶음이 없다.
+            assert "short 묶음" not in steps
+            assert steps.index("short 끝") <= 2 and steps.count("long 묶음") == 4 and steps[-1] == "long 끝", steps
+            monkeypatch.setattr(module, "_fetch_traffic_run", original)
             await _assert_matches_direct(session_factory, partials, 1, None)
             await _assert_matches_direct(session_factory, partials, 4, None)
         finally:
