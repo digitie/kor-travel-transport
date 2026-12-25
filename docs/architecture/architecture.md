@@ -223,7 +223,9 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
 에러 응답은 RFC7807 `application/problem+json`이다([에러 응답 계약](#에러-응답-계약problemjson)). 기계 정본은
 `docs/openapi.json`(`scripts/export_openapi.py`로 재생성).
 
-- `GET /health` — 비버저닝 고정
+- `GET /health`, `GET /readyz`, `GET /version` — 비버저닝 고정
+  - `/readyz`는 DB에 닿지 않으면 503이다. `/version`은 이미지를 만든 커밋을 준다. 공개 게이트웨이는 두 경로를 열지 않는다.
+  - 컨테이너와 배포 도구는 아직 `/health`를 본다. `/readyz`로 옮긴 뒤 `/health`에서 DB 조회를 뺀다.
 - `GET /v1/parking/current`
   - 현재 주차 현황
 - `GET /v1/parking/analytics/timeseries`
@@ -278,8 +280,16 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
   있는 응답에만 `code`(패턴 `^[A-Z][A-Z0-9_]*$`)를 더한다. 사유가 "잠시 뒤 다시"인 503은 HTTP `Retry-After: <정수 초>`를
   함께 준다.
 - **구현**: `backend/app/core/problems.py`(`CodedHTTPException`, `problem_body`). 공용 `HTTPException` handler는 `code`가
-  있을 때만 본문에 더한다 — `code`가 없는 응답은 키 집합까지 예전과 같다. `docs/openapi.json`의 `ProblemDetails`에 선택
+  있을 때만 본문에 더한다. `docs/openapi.json`의 `ProblemDetails`에 선택
   속성 `code`를 선언하고, 내부 export 경로의 503에 `Retry-After` 헤더를 선언한다.
+- **`request_id`와 `errors[]`** (2026-12-25): backend가 만드는 모든 problem 본문에 있다. `request_id`는 응답 헤더
+  `X-Request-ID`와 같다. `errors`는 검증 오류의 `{field, message}` 목록이고 다른 오류에서는 비어 있다. 검증 오류의
+  `detail` 목록도 그대로 둔다. 응답이 나가는 한 곳(`backend/app/core/problem_fields.py`)에서 더한다.
+  게이트웨이(nginx)가 만든 오류에는 두 필드가 없다.
+- **`code`를 모든 오류에 붙이지 않는 까닭**: 내부 export의 404는 `code`가 없으면 인증 실패, 있으면 대상 없음이다. 소비자가
+  이 차이를 쓴다.
+- **인증 선언**: `docs/openapi.json`의 `TransportServiceToken`과 `TransportAdminToken`이다. 토큰이 맞지 않으면 401이 아니라
+  404로 경로를 숨긴다.
 - **현재 `code`를 내는 곳**: `/v1/service/exports/*` 503뿐이다. code 사전과 의미·`Retry-After` 힌트는
   [Map 인계 문서](../map-service-exports-handoff.md)와 [ADR-013](../adr/013-internal-service-exports-for-map.md)이 정본이다.
 - **소비자 규칙**: `code`가 없거나, 모르는 값이거나, 공통 사전의 기본값(예: `SERVICE_UNAVAILABLE`)이면 상태 코드만의

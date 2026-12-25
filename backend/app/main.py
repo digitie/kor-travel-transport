@@ -74,7 +74,7 @@ from app.db.ops_console_restore import reset_restored_ledger
 from app.services.current_projection import active, effective_rows, fuel_rows, price_version, projected_rows
 from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
-from app.service_exports import build_service_export_router
+from app.service_exports import SERVICE_TOKEN_HEADER, build_service_export_router
 from app.service_transport import build_transport_router
 from app.transport_state import Cache as TransportStateCache
 from app.general_rail_routes import build_general_rail_router
@@ -148,6 +148,8 @@ from app.schemas import (
     FuelStationItem,
     FuelStationResponse,
     HealthResponse,
+    ReadyResponse,
+    VersionResponse,
     HighwayIncidentItem,
     HighwayIncidentResponse,
     HighwayIncidentStatistics,
@@ -939,6 +941,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ],
                 },
                 "instance": {"type": "string"},
+                "request_id": {
+                    "type": "string",
+                    "description": "응답 헤더 X-Request-ID와 같은 값. 게이트웨이가 만든 오류에는 없다.",
+                },
+                "errors": {
+                    "type": "array",
+                    "description": "검증 오류의 자리와 문구. 다른 오류에서는 비어 있다. 게이트웨이가 만든 오류에는 없다.",
+                    "items": {
+                        "type": "object", "required": ["field", "message"],
+                        "properties": {"field": {"type": "string"}, "message": {"type": "string"}},
+                    },
+                },
                 "code": {
                     "type": "string",
                     "pattern": "^[A-Z][A-Z0-9_]*$",
@@ -975,6 +989,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/fuel/nearby", "post"): (400, 429),
             ("/v1/parking/analytics/timeseries", "get"): (400,),
             ("/v1/holidays/summary", "get"): (400,),
+            # 저장된 자료가 없을 때 제공기관을 부르는 조회와, 혼잡하거나 늦으면 거절하는 집계.
+            ("/v1/transport/rail/general/catalog", "get"): (429, 502, 503),
+            ("/v1/transport/rail/general/stations", "get"): (429, 502, 503),
+            ("/v1/transport/rail/general/timetable", "get"): (404, 429, 502, 503),
+            ("/v1/transport/rail/general/guide", "get"): (429, 502),
+            ("/v1/transport/highways/road-traffic", "get"): (429, 502, 504),
+            ("/v1/transport/statistics", "get"): (429, 504),
+            ("/v1/transport/ports/{port_id}/timetable", "get"): (503,),
             ("/v1/flights/status", "get"): (400,),
             ("/v1/fees/calculate", "post"): (404,),
             ("/v1/admin/collect", "post"): (404, 409, 429, 502),
@@ -1032,6 +1054,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 codes = [code for code in operation["responses"] if str(code).startswith(("4", "5"))]
                 codes.extend(str(code) for code in documented_errors.get((path, method), ()))
+                if path.startswith("/v1/service/transport/"):
+                    # 토큰이나 접속 주소가 맞지 않거나 대상이 없으면 404, 자료가 바뀌면 409, 읽지 못하면 503이다.
+                    codes += ["404", "409", "503"]
+                if path == "/readyz":
+                    codes.append("503")
+                if path.startswith("/v1/service/"):
+                    operation["security"] = [{"TransportServiceToken": []}]
+                elif path.startswith(ADMIN_PATH_PREFIXES) and path not in PUBLIC_ADMIN_PATHS:
+                    operation["security"] = [{"TransportAdminToken": []}]
                 if (path.startswith(("/v1/admin/", "/v1/transport/admin/")) and path not in PUBLIC_ADMIN_PATHS
                         and admin_roles.required_role(method, path) is not None):
                     codes.append("403")  # 관리 역할 부족(`app/core/admin_roles.py`)
@@ -1087,6 +1118,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 "schema": {"type": "integer", "minimum": 1, "maximum": 5000},
             }
+        # 어떤 응답도 쓰지 않는 FastAPI의 기본 검증 오류 모양을 뺀다. 실제 본문은 ProblemDetails다.
+        for name in ("HTTPValidationError", "ValidationError"):
+            components.pop(name, None)
+        schema["components"]["securitySchemes"] = {
+            "TransportServiceToken": {
+                "type": "apiKey", "in": "header", "name": SERVICE_TOKEN_HEADER,
+                "description": "내부 서비스가 쓰는 토큰. 맞지 않으면 404다.",
+            },
+            "TransportAdminToken": {
+                "type": "apiKey", "in": "header", "name": ops_live.ADMIN_TOKEN_HEADER,
+                "description": "관리 화면의 서버가 쓰는 토큰. 맞지 않으면 404다.",
+            },
+        }
         document_history_retry_after(schema)
         app.openapi_schema = schema
         return schema
@@ -1142,6 +1186,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             reference_payload_fingerprint=export_references.REFERENCE_PAYLOAD_FINGERPRINT,
             reference_artifacts="enabled" if export_references.REFERENCE_PAYLOAD_FINGERPRINT else "disabled",
         )
+
+    @app.get("/readyz", response_model=ReadyResponse)
+    async def readyz(session: AsyncSession = Depends(get_db)) -> ReadyResponse:
+        """요청을 받을 수 있는가. 지금은 DB만 본다."""
+        if isinstance(await bounded_probe(lambda: session.scalar(select(1))), ProbeFailure):
+            raise HTTPException(status_code=503, detail="DB에 연결할 수 없습니다.")
+        return ReadyResponse(status="ok", ready=True)
+
+    @app.get("/version", response_model=VersionResponse)
+    async def version() -> VersionResponse:
+        return VersionResponse(service=app.title, version=app.version, commit=resolved_settings.release_sha)
 
     router = APIRouter()
 
@@ -4107,7 +4162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             conditions.append(Airport.code == airport_code.upper())
         return await load_compact_analytics_rows(session, conditions)
 
-    # `/health` stays unversioned (kor-travel-map convention: health/version are
+    # `/health`, `/readyz`, `/version` stay unversioned (kor-travel-map convention: health/version are
     # fixed, everything else is versioned). All other routes live under `/v1`
     # (ADR-005) -- a clean-cut, no legacy unprefixed alias.
     app.include_router(router, prefix="/v1")

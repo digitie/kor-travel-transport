@@ -676,6 +676,7 @@ def test_unhandled_exception_returns_sanitized_problem_json(tmp_path: Path) -> N
         "status": 500,
         "detail": "서버 내부 오류가 발생했습니다.",
         "instance": "/v1/test-unhandled-error",
+        "request_id": response.headers["x-request-id"], "errors": [],
     }
     for private_value in ("synthetic-secret", "synthetic-query-secret", "exception-body", "SELECT"):
         assert private_value not in response.text
@@ -701,6 +702,7 @@ def test_transport_database_error_returns_sanitized_problem_json(tmp_path: Path)
         "status": 500,
         "detail": "서버 내부 오류가 발생했습니다.",
         "instance": "/v1/transport/highways/traffic",
+        "request_id": response.headers["x-request-id"], "errors": [],
     }
     for private_value in (
         "SELECT", "private_column", "highway_traffic_snapshots", "synthetic-db-secret",

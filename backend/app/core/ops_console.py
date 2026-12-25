@@ -64,6 +64,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from app.core.problem_fields import ProblemFieldsMiddleware
 from app.models import collection_loads
 
 APP_NAME = "transport"
@@ -752,7 +753,10 @@ class TransportRequestLogMiddleware:
 
 
 def install_request_middleware(app: Any, settings: Any) -> None:
-    """요청 로그(안쪽)와 요청 ID(가장 바깥, `ServerErrorMiddleware`보다 바깥)를 단다. 관측이 꺼져도 요청 ID는 단다."""
+    """요청 로그(안쪽)와 요청 ID(가장 바깥, `ServerErrorMiddleware`보다 바깥)를 단다. 관측이 꺼져도 요청 ID는 단다.
+
+    오류 본문의 `request_id`와 `errors[]`는 요청 ID의 바로 안쪽에서 더한다.
+    """
     if enabled_for(settings):
         app.add_middleware(TransportRequestLogMiddleware, sink=request_sink, client_key=request_client_key(settings),
                            sample_rate=float(settings.ops_request_log_sample_rate),
@@ -761,7 +765,7 @@ def install_request_middleware(app: Any, settings: Any) -> None:
     trusted = trust_request_id(settings)
 
     def build_middleware_stack() -> Any:
-        return RequestIdMiddleware(original(), trust_incoming=trusted)
+        return RequestIdMiddleware(ProblemFieldsMiddleware(original()), trust_incoming=trusted)
 
     app.build_middleware_stack = build_middleware_stack
 

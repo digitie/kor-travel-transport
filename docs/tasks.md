@@ -55,8 +55,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   고친 뒤 운영 자료로 짝을 다시 재서 전후를 비교한다. 규칙은 [휴게소 연결 규칙](architecture/rest-area-links.md#알려진-한계).
 - [ ] **REST-LINK-PREFIX-PAIR-20261222 / P2 / Transport** — 앞부분만 같은 이름의 자동 짝(예: 밀양주유소와 밀양영남루(함양), 서울주유소와 서울만남(부산), 모두 0.85)이
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
-- [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
-  경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
 - [ ] **FERRY-CANCELLATION-20261223 / P2 / Transport** — 항구 시간표에 운항예보의 비운항을 붙인다. 두 원천은 번호가 다르지만 `ferry_port_codes.csv`로
   이을 수 있다. 12-23 예보의 출발 기항지 코드 116개가 모두 KOMSA 목록에 있었다. 배 이름과 시각까지 맞을 때만 표시하고, 예보가 없으면 "모름"으로 둔다.
 - [ ] **FERRY-PORT-LINKS-20261223 / P2 / Transport** — 출발편이 있는데 좌표가 없는 국내 항구 42곳의 위치를 확인한다. 관리 화면 `/ferry`의
@@ -99,8 +97,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
 - [ ] **WEB-IMAGE-OLD-COMMAND-20261223 / P3** — 네 웹(공개, 관리, 유가, 충전소)이 모두 실행 파일만 담은 새 이미지로 돌고 옛 이미지로 되돌릴 일이
   없어지면 네 Compose 시작 명령의 옛 갈래(`server.js`가 없을 때)와 그 시험을 지운다. [절차](runbooks/deployment.md).
-- [ ] **WEB-IMAGE-CI-SMOKE-20261223 / P2** — CI가 웹 이미지 두 개를 만들어 띄우고 `verify-web-runtime.cjs`, 공용 `check-web-image.cjs`(ui 1.9.0부터),
-  첫 화면 응답을 확인하게 한다. 지금은 만든 사람이 손으로 확인한다.
 - [ ] **PUBLIC-PARKING-MONTHLY-CHECK-20270104 / P2** — 전국주차장 월 1회 수집(매월 4일 04:45 KST)이 2027-01-04 KST 안에
   `transport_collection_states.source='datagokr_parking_lots'`의 `last_success_at`을 옮기는지. 2026-12-11 점검에서 장애 아님 확인
   ([journal](journal.md) 2026-12-11 전국주차장 점검).

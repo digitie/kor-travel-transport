@@ -1623,6 +1623,18 @@ class CollectorStatusResponse(BaseModel):
     recent_runs: list[CollectionRunStatus]
 
 
+class ReadyResponse(BaseModel):
+    status: Literal["ok"]
+    ready: Literal[True]
+
+
+class VersionResponse(BaseModel):
+    service: str
+    version: str
+    #: 이미지를 만든 커밋.
+    commit: str
+
+
 class HealthResponse(BaseModel):
     status: str
     database: str

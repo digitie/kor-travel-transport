@@ -303,6 +303,8 @@ tests:
     input_series:
       - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/health",status="503"}
         values: 0+5x20
+      - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/readyz",status="503"}
+        values: 0+5x20
       - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/v1/ops/live",status="503"}
         values: 0+5x20
       - series: transport_http_requests_total{job="kor-travel-transport-backend",route="/v1/ops/metrics",status="503"}

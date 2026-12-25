@@ -231,13 +231,14 @@ def test_transient_db_errors_are_503_only_on_export_routes(raising_client, kind)
     # 공개·관리 경로는 일시 DB 오류도 예전과 같은 500 본문이다(관리 유가 화면은 모든 503을 "이력 없음"으로 읽는다).
     assert public.status_code == 500 and "retry-after" not in public.headers
     assert public.json() == {"type": "about:blank", "title": "Internal Server Error", "status": 500,
-                             "detail": "서버 내부 오류가 발생했습니다.", "instance": "/v1/transport/__synthetic-error"}
+                             "detail": "서버 내부 오류가 발생했습니다.", "instance": "/v1/transport/__synthetic-error",
+                             "request_id": public.headers["x-request-id"], "errors": []}
     if kind in _TRANSIENT:
         assert export.status_code == 503
         assert export.json() == {
             "type": "about:blank", "title": "Service Unavailable", "status": 503,
             "detail": problems.TRANSIENT_DB_DETAIL, "instance": "/v1/service/exports/__synthetic-error",
-            "code": "TRANSIENT_DB",
+            "code": "TRANSIENT_DB", "request_id": export.headers["x-request-id"], "errors": [],
         }
         assert export.headers["retry-after"] == "15"
     else:
@@ -306,10 +307,10 @@ def test_export_outage_is_logged_as_error_once_per_window(raising_client, caplog
 
 
 def test_plain_http_exception_body_is_unchanged(raising_client) -> None:
-    # code 없는 오류는 예전과 바이트 단위로 같은 키 집합이다(가산 확장).
+    # `code`가 없는 404는 인증 실패라는 뜻이다. 요청 번호와 검증 오류만 더해지고 `code`는 생기지 않는다.
     response = raising_client.get(FUEL_PATH)  # 토큰 없음 → 404로 경로를 숨긴다
     assert response.status_code == 404
-    assert set(response.json()) == {"type", "title", "status", "detail", "instance"}
+    assert set(response.json()) == {"type", "title", "status", "detail", "instance", "request_id", "errors"}
     assert "retry-after" not in response.headers
 
 
