@@ -305,94 +305,40 @@ ADR accepted 여부는 별도 증거 정산 후 표시한다.
 - 키가 없거나 틀리면: 없음 → 키 저장 503 + 저장된 키는 비어 있음(env·표본으로 대신하지 않음), 틀린 목록 → 기동 실패.
   교체는 common AC-16 4단계(`python -m app.services.provider_keys rotate`).
 
-## Odroid 배포 전후 Transport pause·drain·restore(T-DEPLOY-02, 2026-11-30)
+## Odroid 배포 전후 일정과 감지기 멈추기·되살리기
 
-Manager `apply-core-candidate transport`는 receipt의 `instigators`와 비교해 Transport schedule·sensor가 모두 STOPPED이고
-나머지 테넌트는 그대로인지, Transport active run(`NOT_STARTED`·`QUEUED`·`STARTING`·`STARTED`·`CANCELING`, 출처 불명 포함)과
-code-server worker가 0인지 **검사만** 한다(교체 전과 새 code-server 기동 뒤 두 번). 멈추고 되돌리는 일은 배포 담당이
-[`scripts/dagster-transport-quiesce.py`](../../scripts/dagster-transport-quiesce.py)로 한다(소유자 결정 2026-11-30).
-운영 호스트에서 `digitie`로(빌드 폴더 0700·`docker exec` 필요, 권한을 넓히지 않는다) `python3`(표준 라이브러리)로 돌리고 공용
-webserver loopback GraphQL(`127.0.0.1:11002`)만 쓴다. 공용 daemon은 RUNNING 그대로 둔다. 스크립트는 승인된 release source
-clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을 쓴다.
+Manager `apply-core-candidate transport`는 receipt의 `instigators`와 견줘 Transport의 일정과 감지기가 모두 멈췄는지, 다른 앱의 상태가
+그대로인지, Transport의 실행과 코드 서버 worker가 0인지 **검사만** 한다(교체 전과 새 코드 서버가 뜬 뒤 두 번). 멈추고 되살리는 일은
+배포 담당이 common의 도구 사본 [`scripts/_common/dagster_quiesce.py`](../../scripts/_common/dagster_quiesce.py)로 한다. 옵션과 종료 코드,
+실패했을 때 할 일은 common `docs/runbooks/dagster-quiesce.md`가 정본이다. 여기에는 Transport에서 정한 것만 적는다.
 
-**쓸 수 있는 조건**: 새 release의 Transport schedule·sensor **집합이 운영과 같아야** 한다. Manager 사후 검사는 receipt와 키 집합을
-그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
-시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
-예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`, `rail_amenity_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
-생긴 교체만 통과한다. 교체와 사후 검사는 한 명령 안에서 이어져 그 사이에 손으로 멈출 수 없으므로 **코드 기본값이 `STOPPED`여야 한다**.
-이때 `restore`에는 `--expect-added NAME`(여러 번)으로 새 이름을 모두 준다. 없어지는 일정은 `--expect-removed NAME`으로 준다. 실제로 달라진 이름이 준 것과
-정확히 같으면 0으로 끝난다. 하나라도 다르거나, 켜져 있던 일정이 사라졌거나, 새 schedule이 켜진 채 생겼으면 2다. 배포 스크립트에서 2를 성공으로 넘기지 않는다.
-새 schedule은 그 뒤에 따로 시작한다.
-
-**2단계 drain(2026-12-03부터 기본).** 전에는 `pause`(전부 정지) 뒤 긴 run을 기다려, 2시간짜리 run 하나가 남으면
-5분 주기 공항·고속도로 수집이 30~90분 끊겼다(2026-12-03 실측: 5분 주기 schedule 공백 11/11이 배포 교체와 겹침). 이제
-긴 run을 기다리는 동안에는 짧은 주기 schedule을 멈추지 않는다. code-server 교체가 run worker(컨테이너 안 프로세스)를
-죽이므로 마지막에 모두 멈추고 비우는 것은 그대로다 — 모두 멈춘 시간만 짧아진다.
+운영 서버에서 `digitie`로 돌린다. 승인된 release source clone의 `scripts/_common/`을 그대로 쓴다. 옆의 `dagster_deploy_runs.py`가 있어야 한다.
 
 ```bash
+set -o pipefail
 SRC=<승인된 release source clone>
-Q="python3 $SRC/scripts/dagster-transport-quiesce.py"
-S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
-ls /mnt/media/kor-travel/build/transport/quiesce-*.json   # 앞선 배포가 남긴 snapshot이 있으면 그것으로 restore부터
-# 0. 다른 배포 도구와 겹치지 않는다(스크립트도 snapshot·pause-long·pause에서 같은 검사로 거절한다).
-pgrep -af 'apply-when-ready|rollout\.py' && echo "중단: 다른 배포 도구가 돈다"
-systemctl list-units --no-legend --plain 'codex-*'      # 출력이 있으면 중단
-$Q status
-$Q snapshot --out "$S"          # 원래 상태. $S 경로를 배포 기록에 바로 적는다. 원래 STOPPED가 있으면 --expect-stopped NAME
-# 1단계 — 긴 것만 멈추고 긴 run을 기다린다. 5분 주기(연속 tick 간격 15분 이하) schedule은 계속 돈다.
-$Q pause-long --snapshot "$S"   # 멈춘 것·계속 도는 것을 출력한다
-$Q drain-long --snapshot "$S"   # 기본 상한 3시간, 30초 간격. 상한을 넘어도 짧은 주기는 돌고 있다(종료 3)
-# 2단계 — 나머지까지 멈추고 짧은 run을 비운다. 여기부터 교체·restore까지가 "모두 멈춘" 창이다.
-$Q pause --snapshot "$S"
-$Q drain --snapshot "$S" --timeout 600
+S=/mnt/media/kor-travel/build/transport/quiesce-<배포 이름>.json      # 배포마다 새 이름. 경로를 배포 기록에 적는다
+q() { python3 "$SRC/scripts/_common/dagster_quiesce.py" --location kor-travel-transport \
+  --code-server kor-travel-transport-dagster-code-server-1 "$@"; }
+ls /mnt/media/kor-travel/build/transport/quiesce-*.json                # 앞 배포가 남긴 파일이 있으면 먼저 확인한다
+q status
+q pause --state "$S" --long-first --timeout 600                       # 원래 꺼 둔 이름은 없다. 있으면 --expect-stopped로 적는다
+q check --state "$S"
 #   receipt의 instigators 값: python3 -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["instigators"]))' "$S"
-#   apply-core-candidate --dry-run → --confirm   (빌드·이미지 적재는 1단계 전에 끝내 둔다)
-$Q restore --snapshot "$S"
+#   apply-core-candidate --dry-run → --confirm
+q restore --state "$S"
 ```
 
-- `pause-long`은 이 location의 RUNNING instigator 중 다음만 남기고 멈춘다(출력에 남긴 것·멈춘 것이 나온다).
-  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 5분 실시간 수집(`realtime_collection_job`, 공항·고속도로).
-  - **그 schedule들의 job만 겨누는 sensor, run을 내지 않는 sensor** — 5분 수집을 지키는 `transport_worker_recovery`(회수, 겨누는
-    job 없음)·`transport_infra_retry_realtime_collection_job`가 자동으로 남는다.
-    긴 job을 하나라도 겨누는 sensor(`transport_infra_retry_rest_area_*`, address refresh)는 멈춘다 — 1단계 동안 긴 run을 다시
-    띄우면 대기가 끝나지 않는다.
-  - `--keep NAME`(여러 번). 없는 이름·schedule과 sensor에 같은 이름이 있는 경우는 거절(종료 2), 이미 STOPPED면 경고만 한다.
-  다른 테넌트는 건드리지 않고, snapshot 뒤 바뀐 것이 있으면 아무것도 바꾸지 않고 거절한다.
-- `drain-long`은 이 location(또는 출처 불명)의 active run 중 **짧은 job**(지금 RUNNING인 schedule의 job)이 아닌 run이 0이
-  되기를 기다린다. instigator가 아니라 job으로 가른다 — 남겨 둔 sensor가 낸 run이라도 긴 job이면 기다린다. job을 모르는 run,
-  손으로 띄운 긴 job run도 기다린다. 상한을 넘으면 종료 3 — 짧은 주기는 계속 돌고 있으므로 급할 것이 없다. 다시 `drain-long`
-  하거나 배포를 접고 `restore`한다.
-- **종료 코드 2는 멈춤 신호다**(snapshot 뒤 instigator drift, 잘못된 `--keep`, code-server 불일치, GraphQL 오류). 다음 단계로 가지
-  말고 원인을 본 뒤 `restore`로 되돌린다(1단계 중이면 멈춘 긴 instigator가 그대로 멈춰 있다).
-- 2단계 `drain` 상한은 짧게(600초) 둔다. 짧은 run이 그 안에 끝나지 않으면(걸린 run) 모두 멈춘 채 오래 기다리지 말고 `restore`로
-  되돌린 뒤 원인을 본다.
-- **빌드·이미지 적재·dry-run은 1단계 전에 끝낸다.** 모두 멈춘 창에 넣으면 그만큼 5분 주기 공백이 길어진다.
-- 같은 스크립트를 같은 공용 plane의 weather location에도 쓴다(`--location kortravelweather_dagster.definitions
-  --code-server kor-travel-weather-dagster-code-server-latest`) — 절차는 weather 저장소 `docs/runbooks/odroid-deploy-drain.md`.
-  기본 location이 아니면 `--code-server`가 **필수**다(기본 transport 컨테이너로 worker를 보면 drain이 거짓 통과한다). snapshot이
-  code-server를 적어 두고, 다른 값으로 부른 drain·check·restore는 거절한다.
-- 옛 순서(`pause` → `drain`)도 그대로 동작한다. 긴 run이 없음을 `status`로 확인했다면 1단계를 건너뛰어도 된다.
-
-- `snapshot`은 이미 파일이 있거나, STOPPED 집합이 `--expect-stopped NAME`(여러 번) 목록과 **정확히** 같지 않으면 거절한다
-  (옛 `--allow-stopped`는 없앴다 — 무엇이든 받으면 앞선 pause 잔재를 원래 상태로 굳힌다). 2026-12-03 transport는 원래 STOPPED가
-  없다(옵션 없이). 명시 STOPPED는 앞선 배포의 pause 잔재일 수 있고, 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돈다.
-- **다른 배포 도구와 절대 함께 돌리지 않는다.** Codex의 `apply-when-ready.sh`·`rollout.py`(와 `codex-*` systemd unit)는 자체
-  pause→drain→restore를 한다. 둘이 겹치면 한쪽이 다른 쪽의 pause를 "원래 상태"로 저장하거나 상대가 멈춘 것을 되살린다.
-  `snapshot`·`pause-long`·`pause`는 `pgrep -af 'apply-when-ready|rollout\.py'`·`systemctl list-units 'codex-*'`에 무엇이 있거나
-  확인할 수 없으면 거절한다(종료 2). `drain`·`check`·`restore`는 막지 않는다(사고 중에도 되돌릴 수 있게).
-- `drain-long`이 drift·오류로 끝나면 `RESTORE REQUIRED`를 출력한다 — 1단계 pause가 남아 있으니 원인을 본 뒤 `restore`.
-- `pause`는 snapshot 뒤 다른 테넌트나 Transport 상태가 바뀌었으면 아무것도 바꾸지 않고 멈춘다(Manager 검사도 거절한다).
-  일부만 멈춘 뒤 다시 실행해도 된다. 끝나면 다시 읽어 기대 상태인지 확인한다.
-- `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —
-  원인을 본 뒤 다시 `drain`하거나 배포를 접고 `restore`한다. QUEUED run도 기다린다(공용 daemon이 꺼내 실행하고 끝낸다).
-- `restore`는 원래 코드 기본값을 따르던 instigator는 reset으로 기본값 추종에 돌리고, 명시 RUNNING은 start, 명시 STOPPED는 그대로
-  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고,
-  다른 이름이 `--expect-removed`·`--expect-added`로 준 것과 정확히 같을 때만 0으로 끝난다. 다시 실행해도 안전하다.
-- **실패 처리**: `--confirm`까지 간 apply는 성공이든 rollback이든 끝난 뒤 반드시 `restore`한다. Manager가
-  `rollbackDeferredForQuiet=true`로 rollback을 미뤘으면 run·worker가 스스로 끝나 rollback이 마무리될 때까지 pause를 유지하고,
-  그 뒤 `restore`한다. 배포를 시작하지 않고 접을 때도 `restore`한다.
-- `check`는 Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과, 2 오류).
-- snapshot 파일에는 비밀이 없다(instigator 이름·상태). 배포 기록과 함께 두고 git에는 넣지 않는다.
+- **빌드와 이미지 적재는 `pause` 전에 끝낸다.** `--long-first`는 5분 주기 수집을 돌게 두고 긴 수집이 끝나기를 먼저 기다린다. 모두 멈춘
+  시간은 짧은 수집이 끝나기를 기다리는 시간과 교체, 되살리기뿐이다. 유가처럼 오래 걸리는 수집은 끊지 않고 기다린다.
+- **`pause`가 0으로 끝났을 때만 교체한다.** 시간을 넘기면(3) 도구가 이미 되살렸다. 4는 꺼진 것이 남았다는 뜻이니 적힌 이름을 먼저 본다.
+- `--confirm`까지 간 교체는 성공이든 되돌리기든 끝난 뒤 반드시 `restore`한다. Manager가 `rollbackDeferredForQuiet=true`로 되돌리기를
+  미뤘으면, 되돌리기가 끝날 때까지 멈춘 채로 두고 그 뒤 `restore`한다.
+- **이름이 달라지는 release**: Manager의 사후 검사는 receipt와 이름의 집합을 그대로 견주므로, 추가나 삭제가 있으면 교체 뒤에 거절된다.
+  예외는 Manager가 이름을 정해 허용한 새 일정뿐이고(`mobility_*` 7개, `kric_route_collection_job_schedule`,
+  `rail_amenity_collection_job_schedule`), 코드의 기본값이 `STOPPED`여야 한다. 이때 `restore`에 `--expect-added`로 새 이름을 모두 적는다.
+  새 일정은 그 뒤에 따로 켠다.
+- 같은 공용 Dagster를 쓰는 다른 앱의 배포와 동시에 하지 않는다.
 
 ## 고속도로 이력 유일 키·원본 열·하루 분할 배포(창 B·C0·C1·C2, 2026-12, PR #349·#350·#351)
 
