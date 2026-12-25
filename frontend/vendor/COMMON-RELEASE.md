@@ -1,10 +1,10 @@
-# Common UI 1.12.1 · Python 1.14.1
+# Common UI 1.13.0 · Python 1.15.0
 
-- 제작 커밋 2580ed42f08d5945f4e1ebc45ff9ff69bedc0b29
-- Common 카탈로그·CI 정책 84829748eb41b48bca812483b7ec5d844f4f567c
-- kor-travel-toast-1.12.1.tgz SHA-256 7c8e254585f2c4c7141b0d87175a60474bd79368142ee2cd2855f5e150e42a39
-- kor-travel-tokens-1.12.1.tgz SHA-256 ce89a1490765706312ab3b1bb09ca46a4604b86474e9170ee2036f76129a1172
-- kor-travel-ui-1.12.1.tgz SHA-256 b404e8614463259812cbc19709960ebd6c91911298199ae76646a1a43f0591d7
+- 제작 커밋 7f6f163744504348d6eaf96652534814764de77f
+- Common 카탈로그·CI 정책 3bb99bee97d64e87beab2a279f1f219e09fb35e0
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
 
 ## 이전 기록
 
@@ -12,9 +12,9 @@
 
 - 제작 커밋 153f356090ccaa007522b6a9bad5e9a7db41123d
 - Common 카탈로그·CI 정책 efa7d358a5e47fcb07ef0084a467116482d49d75
-- kor-travel-toast-1.11.1.tgz SHA-256 41988c130302e7e891ea8b9775e8af6dbe7355020279d4b6ffdfeb5b62217720
-- kor-travel-tokens-1.11.1.tgz SHA-256 bb0c40c4e308f427a5c7b79bb888d9ca084222e692c4c6581708f6d71d6d76a8
-- kor-travel-ui-1.11.1.tgz SHA-256 5fcf908b5bd9f7f623dd4e85f6803b062fced9262d8e4b18fe4751d871e14749
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
 
 ## 이전 기록
 
@@ -22,9 +22,9 @@
 
 - 제작 커밋 921bb02bf8ca8affde867f4aa4f0e4ead1f6c512
 - Common 카탈로그·CI 정책 a2cb7f65fe8bec251cd8af3b0dd67daa044c970c
-- kor-travel-toast-1.10.0.tgz SHA-256 963eb62531318f635dca87fd530d8aaf2210a2677700c97d2ddb8a567431647c
-- kor-travel-tokens-1.10.0.tgz SHA-256 8a1b12e8fb61d5d75519da6c275c0229bde4eb54ebcfcab6ceafddc6664fe9cd
-- kor-travel-ui-1.10.0.tgz SHA-256 260d66bb4f5954f84ee2a631b58273ce472b1fb7b7559d66470475ad1f86d5a9
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
 
 ## 이전 기록
 
@@ -32,9 +32,9 @@
 
 - 제작 커밋 1a4bfbd039c3fd303aab3b0d7e829a5da65887d1
 - Common 카탈로그·CI 정책 #303 8e98114307f909668340200973a3b80cead90969
-- kor-travel-toast-1.7.4.tgz SHA-256 efd61cb0344a2eec6ced6b3c182bf68158349094cf97fda357f6907a150d14ac
-- kor-travel-tokens-1.7.4.tgz SHA-256 de14bc3aaefcac4100afdce372cebd3c16388f14e4d7f27f255f1833a528aa03
-- kor-travel-ui-1.7.4.tgz SHA-256 584f859640912b47c85a5a5a0d6dde0943298bafcca3edc8876e4689078b4212
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
 
 ## 이전 기록
 
@@ -42,9 +42,9 @@
 
 - 제작 커밋 83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
 - Common 카탈로그·CI 정책 #287 167e20f0fa6000f9e4b76c7b4467a52db9d4f89b
-- kor-travel-toast-1.7.3.tgz SHA-256 097404189991a194dc02eaff5834a153d630d944a5bf7c5d91149ce5f7db0a1e
-- kor-travel-tokens-1.7.3.tgz SHA-256 11ea6704f28d07d8899cc1b67ee41ef0b6cf48369173f90bccb0535e238108c3
-- kor-travel-ui-1.7.3.tgz SHA-256 b43205478ff5536db2658169423baf61df316a8807c2825f97c6e608d7053c50
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
 
 ## 이전 기록
 
@@ -52,9 +52,9 @@
 
 - 제작 커밋 4ac3230964295d161f95fa0fb1b03221f850bc22
 - Common 카탈로그·CI 정책 #284 3d279d7144474cfc58d89bba5af19a1e1973743b
-- kor-travel-toast-1.7.2.tgz SHA-256 94717809e54f295f3655af9dddb5c2b86d1151282cd87fb01856f9c93d2def14
-- kor-travel-tokens-1.7.2.tgz SHA-256 689b5c06285c47de6360a5186d6b61f15805c2327b47562b037e816bad07adb0
-- kor-travel-ui-1.7.2.tgz SHA-256 ef7a575881281713c70e86eef2f1dbf6474c0f9f36226bb6c57554c33376713a
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
 
 ## 이전 기록
 
@@ -73,9 +73,9 @@
 - 제작 커밋 ca529b50ebd9927924f54f7bb13b8f7bb27dd29f (태그 tokens-v1.6.1·ui-v1.6.1·toast-v1.6.1·py-v1.8.1, CI 제작 run 50263401207)
 - 카탈로그 및 정책 16147592bdc30fef2ced74b69162579edeb1498e
 - Python 1.8.1 tag py-v1.8.1
-- kor-travel-tokens-1.6.1.tgz SHA-256 ad155b20d974091f036c5cac8842058bf4841daa845a0f02765abacba9e04cf9
-- kor-travel-ui-1.6.1.tgz SHA-256 c672ba079b85f1580bef83c8f4006878c8b08b9fe2629623624f0c7be0dbb7c7
-- kor-travel-toast-1.6.1.tgz SHA-256 93b1f37c6ff845351bb01a29dd3c898ca6702263c75811187f3494780575f6ca
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 - Release asset을 받아 카탈로그 SHA-256·SRI와 대조했다. 2단계 이관 중 쓴 임시 고정본(1.4.0 통합본·1.5.0/1.6.0 main pack)은 main에 들어가지 않아 기록에서 뺐다.
 
 ## 이전 적용 기록
@@ -85,9 +85,9 @@
 - 제작 커밋 ddee2322418d5e71678e5dc9947d2cf1d15fc7d3 (태그 tokens-v1.5.0·ui-v1.5.0·toast-v1.5.0·py-v1.7.0, CI 제작 run 50096754889)
 - 카탈로그 및 정책 36d305bfbc091f011ca37a8d2de949c47095c438
 - Python 1.7.0 tag py-v1.7.0
-- kor-travel-tokens-1.5.0.tgz SHA-256 fe5d6cbf7f5b1fb4ccad89a72afd712df8051a917a083e49013f53ccc1e2d53e
-- kor-travel-ui-1.5.0.tgz SHA-256 800bae176e978b4eeaa7e266d882ae448999d79c2b1f1b78999ffed230a87d63
-- kor-travel-toast-1.5.0.tgz SHA-256 ed98c94e0d534331c136ceaff1071a0f33bf95b4f58ac0cc94d2440fae799002
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 
 ## 이전 적용 기록
 
@@ -96,9 +96,9 @@
 - 제작 커밋 da4e37ac580bafdf89514d05074ffb501c4d8f6b
 - 카탈로그 및 정책 51a7a81c6b850bc06d422c99635cc363eb4e93e0
 - Python 1.6.0 기준 04c7ea365623bf6ef3ea04fb925e89f028d862f2
-- kor-travel-tokens-1.4.0.tgz SHA-256 bff7468418abcc12a6c20ccab257c387500f254a5155138340b824df128aef41
-- kor-travel-ui-1.4.0.tgz SHA-256 68ce2f25c8ff187f21f6a49c6613c5455daa77032f128b99da61362e74bb25e2
-- kor-travel-toast-1.4.0.tgz SHA-256 ea0d1692c1dd0c121d262ed254e99765b7f0b3e08edce909a4886623b4c7d72c
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 
 ## 이전 적용 기록
 
@@ -108,9 +108,9 @@
 - 카탈로그 및 프런트 CI 정책 dbfb9b8878d7ec1583b310027ffc3ae18012abbb
 - Python 1.3.0 유지 · 제작 커밋 52fab28e32f3caa629ef3532165cb8e02c93fe7b, 패키지 트리 7d46dceeaecf5c24d5b018672b8a76545219015b
 - 제작 시 원장 상태 CANDIDATE_NOT_RELEASED · 공개본 재다운로드 대조 완료
-- kor-travel-tokens-1.3.1.tgz SHA-256 c98800d899548b4d572b541b8bc2b82d51dc08482fc4b3a2a0387f60c9496732
-- kor-travel-ui-1.3.1.tgz SHA-256 6f84808628dc2f47e9947414a4d8d52f6a3cd579affd11d017647500bba0fa12
-- kor-travel-toast-1.3.1.tgz SHA-256 6af6181f8bad032b01b0343b012f8e7d8a6acaa23e0c263457abc4d4ad36bc44
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 
 ## 이전 적용 기록
 
@@ -120,9 +120,9 @@
 - 카탈로그 3f0dc89f9781522751dea4dd7f8bab9f144e536a, CI 정책 3f0dc89f9781522751dea4dd7f8bab9f144e536a
 - Python 1.3.0 제작 커밋 52fab28e32f3caa629ef3532165cb8e02c93fe7b, 패키지 트리 7d46dceeaecf5c24d5b018672b8a76545219015b
 - 제작본 상태 CANDIDATE_NOT_RELEASED
-- kor-travel-tokens-1.3.0.tgz SHA-256 fb25be0f5edcd0c3a4d7d8b53d768dd27451f5b3fa719e9519f1888e8ad015dd
-- kor-travel-ui-1.3.0.tgz SHA-256 2c5277925bda6747991f4d59ab4455ec8ddd23339e7d794a269486731e799f4e
-- kor-travel-toast-1.3.0.tgz SHA-256 bd650964fe76ad3c555a60f6aca36aac6a746880e483fc4d4a0f2e539faea52e
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 
 ## 이전 적용 기록
 
@@ -132,9 +132,9 @@
 - 카탈로그 040c97d538923ca9471a6d7d05bbac9ee5024043, CI 정책 040c97d538923ca9471a6d7d05bbac9ee5024043
 - Python 1.2.0 제작 커밋 51691c4120f47f480f2f84f287ae6ef9236711a6, 패키지 트리 827889dfed7d19de6d2e53e9cdac8b772593bae7
 - 제작본 상태 CANDIDATE_NOT_RELEASED
-- kor-travel-tokens-1.2.0.tgz SHA-256 018852912e4e7b5db2bd6cb2fca1132b233178e6a03b3466fc0464afa070e3d3
-- kor-travel-ui-1.2.0.tgz SHA-256 20e6b92d27b3f5fd0a510c8dce00977448ebc32a377aacfb20b3b96010809560
-- kor-travel-toast-1.2.0.tgz SHA-256 c1779662eb85cec638d8ac253cf48facae49e6285a43b40fc70eef47813ba683
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 
 ## 이전 적용 기록
 
@@ -144,9 +144,9 @@
 - 카탈로그 98714cddd81fe9d1c3907a0f0a581ffee037ae31, CI 정책 98714cddd81fe9d1c3907a0f0a581ffee037ae31
 - Python 1.2.0 제작 커밋 786849af9df78b69ff38a9521f3c4a03e09f177d, 패키지 트리 827889dfed7d19de6d2e53e9cdac8b772593bae7
 - 제작본 상태 CANDIDATE_NOT_RELEASED
-- kor-travel-tokens-1.2.0.tgz SHA-256 05adbb66c2de37c2cb43ebadbe9f488d9cc4a27ecdb44be1fb06c49c2431249f
-- kor-travel-ui-1.2.0.tgz SHA-256 559a0ad0c94d49bebf90541da878ac95196699e5cf5fac232202c5c4f26fe879
-- kor-travel-toast-1.2.0.tgz SHA-256 c1779662eb85cec638d8ac253cf48facae49e6285a43b40fc70eef47813ba683
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 
 ## 이전 적용 기록
 
@@ -156,9 +156,9 @@
 - 카탈로그 991f06aa46ded98557c09ae965099383b2bc5ffc, CI 정책 991f06aa46ded98557c09ae965099383b2bc5ffc
 - Python 1.0.0 제작 커밋 c0001652f24c51ab06c81183c116f28db0c7470e, 패키지 트리 83ea8d94de3bff80e6da7b059a90099f8adbec15
 - 제작본 상태 CANDIDATE_NOT_RELEASED
-- kor-travel-tokens-1.1.0.tgz SHA-256 33b629d014992b877951081a552e8c7e517c5d981f45cc2acecec8c527646eac
-- kor-travel-ui-1.1.0.tgz SHA-256 c2cb8694a0d8fa8ca86b94fabe2741658e8f190a581ddcf88624202d874af657
-- kor-travel-toast-1.1.0.tgz SHA-256 4ecaa6182d9f0dc862e05d79696512fa27771f8a45ab46df7b73ed0d2b48a2e8
+- kor-travel-tokens-1.13.0.tgz SHA-256 c655fb0171e639eaf933d882fb7825f15968cfeb7d392447623be9a07b444838
+- kor-travel-ui-1.13.0.tgz SHA-256 56b19c9a6294b33efbcaa4a1bf60735df6c6407c0490d405d8925dec721511aa
+- kor-travel-toast-1.13.0.tgz SHA-256 801e58d002e06903976687b8541f167ce240d24a34dea3c3f81b00648d1f310a
 
 ## 이전 적용 기록
 
