@@ -702,6 +702,12 @@
 .public-fuel-surface .fuel-region-label > strong, .public-fuel-surface .fuel-region-price { gap:8px; }
 .fuel-region-price b { font-weight:600; font-variant-numeric:tabular-nums; }
 .fuel-map-stage .kt-map-stage-summary { pointer-events:none; }
+/* 조회 안내는 지도 종류 단추를 가리지 않는다. 넓으면 옆, 좁으면 단추 아래에 둔다. 상세를 열면 상세가 단추 위에 놓인다. */
+.kt-map-stage:has([data-slot="basemap-picker"]) .kt-map-stage-summary { margin-inline-end:9rem; }
+@media (max-width: 47.9375rem) {
+  .kt-map-stage:has([data-slot="basemap-picker"]) .kt-map-stage-summary { margin-inline-end:0; }
+  .kt-map-stage:has([data-slot="basemap-picker"]) .kt-map-stage-overlays:not(:has(.kt-map-stage-detail)) > .kt-map-stage-summary:has(.map-feedback:not(:empty), .fuel-viewport-summary) { margin-block-start:3.5rem; }
+}
 .fuel-map-stage .kt-map-stage-summary > * { pointer-events:auto; }
 .public-fuel-surface .fuel-region-label { min-height:44px; justify-content:center; padding:4px 8px; line-height:1.4; }
 .fuel-region-marker .fuel-region-label { translate:var(--region-offset-x, 0px) var(--region-offset-y, 0px); pointer-events:auto; }

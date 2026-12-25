@@ -174,6 +174,20 @@ test.describe("터치 지도 접근", () => {
   });
 });
 
+for (const path of ["/highways", "/fuel"]) for (const width of [375, 768, 1440]) test(`${path} ${width}px 조회 안내가 지도 종류 단추를 가리지 않는다`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto(path);
+  const picker = page.locator('[data-slot="basemap-picker"]');
+  await expect(picker).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(path === "/fuel" ? ".fuel-viewport-summary" : ".highway-map-summary").first()).toBeVisible();
+  const covered = await picker.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return [[2, 2], [box.width - 2, 2], [box.width / 2, box.height / 2], [2, box.height - 2], [box.width - 2, box.height - 2]]
+      .filter(([x, y]) => !element.contains(document.elementFromPoint(box.left + x, box.top + y))).length;
+  });
+  expect(covered).toBe(0);
+});
+
 test("고속도로 장소 없는 구간 상세는 목록에서 열고 닫아도 조회 조건을 유지한다", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/highways");
