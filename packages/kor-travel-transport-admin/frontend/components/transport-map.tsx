@@ -127,7 +127,8 @@ const DEFAULT_CAMERA: MapCamera = { center: [127.8, 36.2], zoom: 7 };
 
 // 지도 mount 때 한 번 잡은 카메라만 VWorldMapView에 넘긴다. 실시간 카메라를 center/zoom prop으로 되먹이면 SDK가
 // prop 변화마다 pending camera(기본 smooth easeTo 300ms)를 만들어, 연속 확대나 묶음·장소 연속 선택에서 옛 위치로
-// 되돌아가거나 흔들린다. 목록→지도 재mount 때는 그때의 마지막 카메라로 다시 시작한다.
+// 되돌아가거나 흔들린다. 목록→지도 재mount 때는 그때의 마지막 카메라로 다시 시작한다. 주소에 좌표가 있으면 처음부터 거기서
+// 연다. 전국에서 열어 옮기면 그 사이의 지도 중심(지역 이동의 기본 지역)이 주소와 다르다.
 function MountCamera({ camera, children }: { camera: MapCamera; children: (camera: MapCamera) => ReactNode }) {
   const [initial] = useState(camera);
   return children(initial);
@@ -156,7 +157,7 @@ function useFuelMapActions(controls: PublicFuelControls | undefined, map: Transp
   return publicFuelActions({
     controls, bounds: map.refreshViewport, current: map.current, refreshing, refreshPrices, freshness: map.fuelFreshness,
     loading: map.pending.length > 0, failed: map.failed.length > 0, clearSelection: () => map.setSelected(null),
-    mapCenter: map.mapViewport ? [map.mapViewport.longitude, map.mapViewport.latitude] : map.initialCenter ?? DEFAULT_CAMERA.center,
+    mapCenter: map.mapViewport ? [map.mapViewport.longitude, map.mapViewport.latitude] : map.linkedCamera?.center ?? DEFAULT_CAMERA.center,
   });
 }
 
@@ -623,7 +624,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
     requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
   };
-  return { zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, centeredStation: stationCentered && Boolean(current), publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, initialCenter: initial.camera?.center, rankingViewport: visibleBounds?.ranking };
+  return { zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, centeredStation: stationCentered && Boolean(current), publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
 }
 
 function useMarkerSelection(markerPoints: MapPoint[], points: MapPoint[], current: Place | null) {
@@ -1119,7 +1120,7 @@ function markerGrouping(points: MapPoint[], zoom: number, cluster: boolean, rail
 
 const CLUSTER_ZOOM = { markers: ".transport-map-marker, .map-cluster", isCluster: (marker: HTMLElement) => marker.classList.contains("map-cluster") };
 
-function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedded, mapContainer, mapViewport, basemap, setMapFailureCode, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel, listAvailable }: { fuelOnly: boolean; publicFuel: boolean; listAvailable: boolean } & Pick<ReturnType<typeof useTransportMap>, "zoomScope" | "loadedMapScope" | "pending" | "failed" | "embedded" | "mapContainer" | "mapViewport" | "basemap" | "setMapFailureCode" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
+function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedded, mapContainer, mapViewport, linkedCamera, basemap, setMapFailureCode, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel, listAvailable }: { fuelOnly: boolean; publicFuel: boolean; listAvailable: boolean } & Pick<ReturnType<typeof useTransportMap>, "zoomScope" | "loadedMapScope" | "pending" | "failed" | "embedded" | "mapContainer" | "mapViewport" | "linkedCamera" | "basemap" | "setMapFailureCode" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
   const skipId = useId();
   const { begin, token, settle, status } = useClusterZoom(zoomScope, CLUSTER_ZOOM);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -1154,7 +1155,7 @@ function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedd
   const onMapLoad = useCallback((map: MapLibreMap) => { mapRef.current = map; setMapFailureCode(null); moved(map); }, [setMapFailureCode, moved]);
   return (<div className="map-primary relative" ref={mapContainer} role="region" aria-label="지도" tabIndex={-1}>
       <MapMarkerSkipLink targetId={skipId} label="지도 건너뛰기" />
-      <MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
+      <MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : linkedCamera ?? DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
 
         className="transport-map-canvas" {...basemap.mapProps} navigation={false} geolocate={false} scale
         loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}

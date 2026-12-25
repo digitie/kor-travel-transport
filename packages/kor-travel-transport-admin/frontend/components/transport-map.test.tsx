@@ -240,6 +240,18 @@ test("지역은 유종 선택과 무관하게 함께 읽고 확대된 주유소�
   } finally {await act(async()=>root.unmount());container.remove();}
 });
 
+test("주소에 좌표가 있으면 지도를 처음부터 그 자리에서 연다", async () => {
+  // 전국에서 열어 옮기면 그 사이에 누른 "지역 이동"이 전국 중심에서 가까운 시군구를 고른다.
+  const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);
+  window.history.replaceState(null, "", "/?longitude=126.99&latitude=37.585");
+  try {
+    await act(async () => root.render(<TransportMap mode="fuel" />));
+    const map = container.querySelector('[data-testid="fixture-map"]')!;
+    expect(map.getAttribute("data-center")).toBe("126.99,37.585");
+    expect(map.getAttribute("data-zoom")).toBe("15");
+  } finally { await act(async () => root.unmount()); container.remove(); window.history.replaceState(null, "", "/"); }
+});
+
 test("외부 장소 지도는 자체 API를 호출하지 않고 이동을 카메라 prop으로 되먹이지 않으며 목록 왕복에는 마지막 카메라로 다시 연다", async () => {
   const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);
   try {
