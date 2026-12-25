@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { ReactNode } from "react";
 
 import { FeeCalculator } from "../fee-calculator";
@@ -20,7 +21,7 @@ export function FeesView({ scopeControls = true, help }: { scopeControls?: boole
         </p>
         {error ? (
           <Alert className="notice error" variant="destructive">
-            {error}
+            <ErrorText>{error}</ErrorText>
           </Alert>
         ) : (
           <p className="notice" aria-hidden="true">

@@ -27,6 +27,7 @@
     "hooks/use-analytics-data.ts",
     "lib/api.ts",
     "lib/analytics-basis.ts",
+    "lib/failure-text.ts",
     "lib/types.ts",
     "lib/format.ts",
     "lib/dashboard-context.tsx",

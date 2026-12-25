@@ -88,11 +88,12 @@ test.each([null, "2026-12-13T08:00:00+09:00"])("다음 실행 시각 %s에서 �
 });
 
 test("개요 조회 장애 시 독립적인 데이터셋 공지를 유지하고 합계는 확인 불가로 둔다", async () => {
-  setup(Response.json({}, { status: 503 }), response({ items: [
+  setup(Response.json({}, { status: 503, headers: { "x-request-id": "req-overview" } }), response({ items: [
     { label: "철도", state: "failing", actual: { last_success_at: null } },
   ] }));
   render(<Overview capabilities={["overview", "datasets"]} />);
-  await screen.findByText("개요 조회 실패");
+  await screen.findByText("개요 조회 실패 (503)");
+  expect(screen.getByText("req-overview")).toBeTruthy();
   expect(screen.getByRole("link", { name: /신선도 위반/ }).textContent).toContain("확인 불가");
   expect(screen.getByText(/철도 · 수집 실패/)).toBeTruthy();
 });

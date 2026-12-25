@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useEffect, useState } from "react";
 import { ParkingPatternCellDetails, ParkingPatternHeatmap } from "../parking-pattern-heatmap";
 import { DailyFlightOverlayChart } from "../daily-flight-overlay-chart";
@@ -73,7 +74,7 @@ export function AnalyticsView({ active = true }: { active?: boolean }) {
 
       {error ? (
         <Alert className="notice error" variant="destructive">
-          {error}
+          <ErrorText>{error}</ErrorText>
         </Alert>
       ) : null}
       {loading ? <p className="notice" role="status">분석 자료를 불러오는 중입니다.</p> : null}

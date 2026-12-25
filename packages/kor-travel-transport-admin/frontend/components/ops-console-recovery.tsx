@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { OpsJsonButton, OpsScreenFallback, type OpsActionOutcome } from "@kor-travel/ui/ops";
@@ -35,8 +37,8 @@ function ActionDetail({ id, state, action, retry }: { id: string; state: DetailQ
       }
       setMessage(`${labels[result.result]}${result.reason_code ? ` · ${result.reason_code}` : ""}`);
       state.onRetry();
-    } catch {
-      setMessage("복구 결과를 확인하지 못했습니다. 상태를 다시 조회하세요.");
+    } catch (reason) {
+      setMessage(failureNote("복구 결과를 확인하지 못했습니다. 상태를 다시 조회하세요.", reason));
     } finally {
       setBusy(false);
     }
@@ -59,7 +61,7 @@ function ActionDetail({ id, state, action, retry }: { id: string; state: DetailQ
       <Button type="submit" disabled={state.loading} loading={busy}>복구 요청</Button>
     </form>}
     {retry}
-    {message && <p role="status">{message}</p>}
+    {message && <p role="status"><ErrorText>{message}</ErrorText></p>}
   </section>;
 }
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getRunFailure, type DagsterRunFailureDetail } from "@/lib/dagster";
@@ -15,14 +17,14 @@ export function CollectionRunFailure({ runId, expanded: selected, onExpandedChan
     const controller = new AbortController();
     getRunFailure(runId, controller.signal)
       .then(result => { if (!controller.signal.aborted) setDetail({ runId, loading: false, result }); })
-      .catch(() => { if (!controller.signal.aborted) setDetail({ runId, loading: false, error: "실패 상세를 읽지 못했습니다. 다시 조회해 주세요." }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setDetail({ runId, loading: false, error: failureNote("실패 상세를 읽지 못했습니다. 다시 조회해 주세요.", reason) }); });
     return () => controller.abort();
   }, [expanded, revision, runId]);
   return <div className="flex min-w-0 flex-col items-start gap-2">
     <Button aria-expanded={expanded} onClick={() => { if (!expanded) setDetail({ runId, loading: true }); if (onExpandedChange) onExpandedChange(!expanded); else setLocalExpanded(!expanded); }} size="sm" type="button" variant="ghost">{expanded ? "실패 상세 접기" : "실패 원인·진단 보기"}</Button>
     {expanded ? <div aria-label="선택한 수집 실패 상세" className="flex max-w-full flex-col gap-2 text-xs">
       {detail.runId !== runId || detail.loading ? <p role="status">실패 단계와 원인을 확인하는 중…</p> : detail.error ? <>
-        <p role="alert">{detail.error}</p><Button onClick={() => { setDetail({ runId, loading: true }); setRevision(value => value + 1); }} size="sm" type="button" variant="outline">상세 다시 조회</Button>
+        <p role="alert"><ErrorText>{detail.error}</ErrorText></p><Button onClick={() => { setDetail({ runId, loading: true }); setRevision(value => value + 1); }} size="sm" type="button" variant="outline">상세 다시 조회</Button>
       </> : <>
         <p className="break-words whitespace-pre-wrap">{detail.result?.message ?? "확인할 수 있는 실패 이벤트가 없습니다."}</p>
         {detail.result && !detail.result.complete ? <p>조회 상한에 도달했습니다. 전체 로그는 Dagster 실행 상세에서 확인하세요.</p> : null}

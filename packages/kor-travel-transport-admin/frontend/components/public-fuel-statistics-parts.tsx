@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useEffect, useId, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "./ui/button";
 import type { StatisticsLoadError } from "@/lib/public-fuel-statistics";
@@ -29,7 +30,7 @@ export function RetryAlert({ error, onRetry, what, focusTarget }: { error: Stati
     return () => clearTimeout(timer);
   }, [retryIn]);
   return <div className="public-fuel-stats-alert" role="alert">
-    <p>{error.message}</p>
+    <p><ErrorText>{error.message}</ErrorText></p>
     <Button type="button" variant="outline" size="sm" disabled={retryIn > 0} onClick={() => { onRetry(); focusTarget.current?.focus(); }}>
       {what} 다시 조회{retryIn > 0 ? ` (${retryIn}초 후)` : ""}
     </Button>

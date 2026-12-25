@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { parkingCounts } from "@kor-travel/parking-ui/parking-chart-model";
 import { flightMoment } from "@/lib/flight-time";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
@@ -33,7 +35,7 @@ export function FlightJourney() {
   const { mapOpener, setView, setMapInspected, selected, setMapOpen, airport, parkingLot, errors, freshParking, parkingState, key, unavailable, flights, clock, parking, id, select, direction, setDirection, filter, setFilter, futureOnly, setFutureOnly, rows, flightState, arrival, setArrival, outlook, outlookState, outlookKey, mapOpen, items, mapInspected, view, closeMap, catalogError, setReload, retryCatalog, catalogRetryReady } = useFlightJourney();
   const airportControls = <MapFilterBar><MapFilterField label="공항" htmlFor={`${id}-airport`}><select id={`${id}-airport`} value={selected?.id ?? ""} onChange={(event) => { const place = items.find((item) => item.id === Number(event.target.value)); if (place) select(place); }}>{!selected ? <option value="">공항 선택</option> : null}{items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></MapFilterField><Button type="button" variant="outline" onClick={() => { setReload((value) => value + 1); if (catalogError && catalogRetryReady) retryCatalog(); }}>주차·항공편 새로고침</Button></MapFilterBar>;
   // 공항 목록 실패는 전체 새로고침 없이 다시 조회할 수 있다. 혼잡 안내의 Retry-After가 지나기 전에는 막는다.
-  const catalogFeedback = catalogError ? <Alert variant="destructive" key={catalogError}><AlertDescription>{catalogError} <Button type="button" variant="outline" disabled={!catalogRetryReady} onClick={retryCatalog}>{catalogRetryReady ? "공항 목록 다시 조회" : "잠시 후 다시 조회"}</Button></AlertDescription></Alert> : null;
+  const catalogFeedback = catalogError ? <Alert variant="destructive" key={catalogError}><AlertDescription><ErrorText>{catalogError}</ErrorText> <Button type="button" variant="outline" disabled={!catalogRetryReady} onClick={retryCatalog}>{catalogRetryReady ? "공항 목록 다시 조회" : "잠시 후 다시 조회"}</Button></AlertDescription></Alert> : null;
 if (mapOpen) return <section className="journey-workbench flight-journey map-route">
     <FlightMapWorkspace items={items} mapInspected={mapInspected} selected={selected} select={select} setMapInspected={setMapInspected} view={view} setView={setView} airportControls={airportControls} closeMap={closeMap} catalogFeedback={catalogFeedback} freshParking={freshParking} />
   </section>;
@@ -41,7 +43,7 @@ return <section className="journey-workbench flight-journey flex flex-col gap-6"
     <nav className="flex flex-wrap items-center gap-2" aria-label="공항 화면 바로가기"><Button ref={mapOpener} type="button" variant="outline" onClick={() => { setView("map"); setMapInspected(Boolean(selected)); setMapOpen(true); }}>공항 지도</Button><a className={shortcutLink} href="#airport-flights">이후 항공편</a><a className={shortcutLink} href="#parking-pattern">주차 패턴</a>{airport ? <a className={shortcutLink} href={`/parking?${new URLSearchParams({ airport, ...(parkingLot ? { lot: parkingLot } : {}) })}`}>공항 주차장 전체 보기</a> : null}</nav>
     {airportControls}
     {catalogFeedback}
-    {errors.map((error) => <Alert variant="destructive" key={error}><AlertDescription>{error}</AlertDescription></Alert>)}
+    {errors.map((error) => <Alert variant="destructive" key={error}><AlertDescription><ErrorText>{error}</ErrorText></AlertDescription></Alert>)}
     <FlightParkingNow selected={selected} freshParking={freshParking} parkingState={parkingState} resourceKey={key} airport={airport} unavailable={unavailable} flights={flights} clock={clock} parking={parking} />
     <div id="airport-flights" className="journey-map-target scroll-mt-6"><AirportDepartures id={id} direction={direction} setDirection={setDirection} filter={filter} setFilter={setFilter} futureOnly={futureOnly} setFutureOnly={setFutureOnly} flights={flights} rows={rows} flightState={flightState} resourceKey={key} airport={airport} unavailable={unavailable} /></div>
     <div id="parking-pattern" className="journey-map-target scroll-mt-6"><AirportParkingPatterns arrival={arrival} setArrival={setArrival} outlook={outlook} outlookState={outlookState} outlookKey={outlookKey} airport={airport} unavailable={unavailable} /></div>
@@ -95,7 +97,7 @@ function useFlightJourney() {
       if (controller.signal.aborted) return;
       const notice = retryNotice(reason);
       setCatalogLoaded(true); setCatalogNotice(notice);
-      setCatalogError(notice ? `공항 목록을 불러오지 못했습니다. ${notice.message}` : "공항 목록을 불러오지 못했습니다.");
+      setCatalogError(failureNote(notice ? `공항 목록을 불러오지 못했습니다. ${notice.message}` : "공항 목록을 불러오지 못했습니다.", reason));
     });
     return () => controller.abort();
   }, [catalogReload]);
@@ -106,10 +108,10 @@ function useFlightJourney() {
     const controller = new AbortController();
     transportGet<{ items: Parking[] }>(`parking/current?airport_code=${encodeURIComponent(airport)}`, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setParking({ key, data: data.items }); })
-      .catch(() => { if (!controller.signal.aborted) setParking({ key, error: "주차 현황을 불러오지 못했습니다." }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setParking({ key, error: failureNote("주차 현황을 불러오지 못했습니다.", reason) }); });
     transportGet<Flights>(`flights/status?airport_code=${encodeURIComponent(airport)}&local_date=${today}`, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setFlights({ key, data }); })
-      .catch(() => { if (!controller.signal.aborted) setFlights({ key, error: "항공편 정보를 불러오지 못했습니다." }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setFlights({ key, error: failureNote("항공편 정보를 불러오지 못했습니다.", reason) }); });
     return () => controller.abort();
   }, [airport, today, key]);
   useEffect(() => {
@@ -118,7 +120,7 @@ function useFlightJourney() {
     const timer = setTimeout(() => {
       transportGet<Outlook>(`parking/outlook?${new URLSearchParams({ airport_code: airport, arrival_at: `${arrival}:00+09:00`, days: "28" })}`, controller.signal)
         .then((data) => { if (!controller.signal.aborted) setOutlook({ key: outlookKey, data }); })
-        .catch(() => { if (!controller.signal.aborted) setOutlook({ key: outlookKey, error: "과거 주차 패턴을 불러오지 못했습니다." }); });
+        .catch((reason: unknown) => { if (!controller.signal.aborted) setOutlook({ key: outlookKey, error: failureNote("과거 주차 패턴을 불러오지 못했습니다.", reason) }); });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [airport, arrival, outlookKey]);
@@ -130,7 +132,7 @@ function useFlightJourney() {
   const rows = flights?.items.filter((row) => (!direction || row.direction === direction) && (!futureOnly || flightMoment(row) >= clock) && [row.flight_number, row.airline, row.origin_airport, row.destination_airport].join(" ").toLocaleLowerCase().includes(filter.toLocaleLowerCase())).sort((a, b) => flightMoment(a) - flightMoment(b));
   // 현재 잔여 합계는 최근 15분 관측이면서 면수가 유효한(parkingCounts) 주차장만 더한다. 카드가 "확인 필요"로 표시하는 행은 빼서 합계와 카드가 어긋나지 않게 한다.
   const freshParking = parking?.filter((row) => clock - Date.parse(row.observed_at) >= -2 * 60_000 && clock - Date.parse(row.observed_at) <= 15 * 60_000 && parkingCounts(row) !== null);
-  const errors = [parkingState.key === key ? parkingState.error : null, flightState.key === key ? flightState.error : null, outlookState.key === outlookKey ? outlookState.error : null].filter(Boolean);
+  const errors = [parkingState.key === key ? parkingState.error : null, flightState.key === key ? flightState.error : null, outlookState.key === outlookKey ? outlookState.error : null].filter((error) => error != null);
   const closeMap = () => { setMapOpen(false); requestAnimationFrame(() => mapOpener.current?.focus({ preventScroll: true })); };
   return { mapOpener, setView, setMapInspected, selected, setMapOpen, airport, parkingLot, errors, freshParking, parkingState, key, unavailable, flights, clock, parking, id, select, direction, setDirection, filter, setFilter, futureOnly, setFutureOnly, rows, flightState, arrival, setArrival, outlook, outlookState, outlookKey, mapOpen, items, mapInspected, view, closeMap, catalogError, setReload, retryCatalog, catalogRetryReady };
 }

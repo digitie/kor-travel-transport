@@ -1,4 +1,6 @@
 "use client";
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TransportError, transportGet, type Place } from "@/lib/journey";
@@ -52,7 +54,7 @@ function HistoryRetryAlert({ message, retryAfter, onRetry }: { message: string; 
     const timer = setTimeout(() => setRetryIn(value => Math.max(0, value - 1)), 1000);
     return () => clearTimeout(timer);
   }, [retryIn]);
-  return <div role="alert"><p>{message}</p><Button type="button" variant="outline" size="sm" disabled={retryIn > 0} onClick={onRetry}>가격 이력 다시 조회{retryIn > 0 ? ` (${retryIn}초 후)` : ""}</Button></div>;
+  return <div role="alert"><p><ErrorText>{message}</ErrorText></p><Button type="button" variant="outline" size="sm" disabled={retryIn > 0} onClick={onRetry}>가격 이력 다시 조회{retryIn > 0 ? ` (${retryIn}초 후)` : ""}</Button></div>;
 }
 
 /** 서버 `Retry-After`를 존중하되 화면에서 오래 막지 않는다. */
@@ -80,7 +82,7 @@ function useFuelStationHistory({ place, load }: { load: typeof transportGet; pla
     loadFuelStationHistory(place.id, place.source, AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]), load)
       .then((data) => { if (!controller.signal.aborted) setState({ key, data }); })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) setState({ key, error: historyErrorMessage(error), retryAfter: error instanceof TransportError ? Math.min(error.retryAfter, MAX_RETRY_WAIT_SECONDS) : 0 });
+        if (!controller.signal.aborted) setState({ key, error: failureNote(historyErrorMessage(error), error), retryAfter: error instanceof TransportError ? Math.min(error.retryAfter, MAX_RETRY_WAIT_SECONDS) : 0 });
       });
     return () => controller.abort();
   }, [key, place.id, place.source, supported, load]);

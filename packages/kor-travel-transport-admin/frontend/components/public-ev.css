@@ -35,7 +35,7 @@
 
   .ev-view .ev-retry-box:focus { outline: none; }
   .ev-view .ev-retry { min-height: 44px; margin: 8px 0 0; padding-inline: 14px; }
-  .kt-map-shell-results .ev-retry { margin-left: 18px; }
+  .kt-map-shell-results :is(.ev-retry, [data-slot="request-id-note"]) { margin-left: 18px; }
   .ev-view .kt-map-shell-foot { padding-block: 9px max(9px, env(safe-area-inset-bottom, 0px)); }
   .ev-view .kt-map-shell-list .kt-map-shell-foot { padding-block: 10px max(10px, env(safe-area-inset-bottom, 0px)); }
 

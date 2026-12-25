@@ -1,7 +1,7 @@
 "use client";
 
 import { ErrorText } from "@kor-travel/ui/request-id-note";
-import { failureText } from "@/lib/failure-text";
+import { failureNote, failureText } from "@/lib/failure-text";
 import Link from "next/link";
 import { X } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
@@ -36,13 +36,13 @@ function PortDepartures({ place }: { place: Place }) {
   const serviceDate = date.toISOString().slice(0, 10);
   const [reload, setReload] = useState(0);
   const key = `${place.provider_id}/${serviceDate}/${reload}`;
-  const [state, setState] = useState<{ key: string; data?: StoredFerry; error?: boolean }>();
+  const [state, setState] = useState<{ key: string; data?: StoredFerry; error?: string }>();
   useEffect(() => {
     if (!place.provider_id) return;
     const controller = new AbortController();
     transportGet<StoredFerry>(`transport/ports/timetables?${new URLSearchParams({ port_ids: place.provider_id, date: serviceDate })}`, AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]))
       .then((data) => { if (!controller.signal.aborted) setState({ key, data }); })
-      .catch(() => { if (!controller.signal.aborted) setState({ key, error: true }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setState({ key, error: failureNote("시간표를 불러오지 못했습니다.", reason) }); });
     return () => controller.abort();
   }, [key, place.provider_id, serviceDate]);
   const current = state?.key === key ? state : undefined;
@@ -67,7 +67,7 @@ function PortDepartures({ place }: { place: Place }) {
     ) : current.error ? (
       <Alert variant="destructive">
         <AlertDescription className="flex flex-col items-start gap-3">
-          <p>시간표를 불러오지 못했습니다.</p>
+          <p><ErrorText>{current.error}</ErrorText></p>
           <Button variant="outline" type="button" onClick={() => setReload((value) => value + 1)}>다시 조회</Button>
         </AlertDescription>
       </Alert>

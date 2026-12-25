@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 
 import { createPortal } from "react-dom";
@@ -27,7 +29,7 @@ const REGION_GROUP_LABEL: Record<FuelRegionChip["basis"], string> = {
 };
 
 // unavailable: 서버가 이 주유소·지역을 비교할 수 없다고 답했다(404·422). 재시도 대신 조용한 안내를 보인다.
-type LoadState = { key: string; data?: FuelPriceDistribution; error?: boolean; unavailable?: boolean };
+type LoadState = { key: string; data?: FuelPriceDistribution; error?: string; unavailable?: boolean };
 
 function useDistribution(load: Loader, target: FuelDistributionTarget | null, product: string, filterQuery = "") {
   const key = target ? `${JSON.stringify(target)}:${product}:${filterQuery}` : "";
@@ -41,7 +43,7 @@ function useDistribution(load: Loader, target: FuelDistributionTarget | null, pr
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         const unavailable = error instanceof TransportError && (error.status === 404 || error.status === 422);
-        setState({ key, error: !unavailable, unavailable });
+        setState({ key, error: unavailable ? undefined : failureNote("주변 대비 가격을 불러오지 못했습니다.", error), unavailable });
       });
     return () => controller.abort();
     // key는 target·product의 값 표현이다.
@@ -296,7 +298,7 @@ function StationPositionState({ current, retry, productLabel, onOpen, opener, ac
 }) {
   if (!current) return <p className="quiet" role="status">주변 대비 가격 확인 중…</p>;
   if (current.unavailable) return <p className="quiet">이 주유소는 지역 가격 비교를 제공하지 않습니다.</p>;
-  if (current.error) return <div role="alert"><p>주변 대비 가격을 불러오지 못했습니다.</p><Button type="button" variant="outline" size="sm" onClick={retry}>다시 시도</Button></div>;
+  if (current.error) return <div role="alert"><p><ErrorText>{current.error}</ErrorText></p><Button type="button" variant="outline" size="sm" onClick={retry}>다시 시도</Button></div>;
   const station = current.data?.station;
   if (!station?.comparisons.length || station.price == null) return <p className="quiet">이번 통계에 이 주유소의 {productLabel} 가격이 없어 비교하지 않습니다.</p>;
   const action = <Button ref={opener} type="button" variant="outline" size="sm" className="fuel-grade-open" onClick={onOpen}>

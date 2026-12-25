@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
+import { failureRequestId } from "@/lib/failure-text";
+import { withRequestId } from "@kor-travel/ui/request-id";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { vworldApiKey } from "@/lib/vworld-presentation";
 
 import { MapPin } from "lucide-react";
@@ -533,7 +536,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const clusterPlaces = overlap.scope === overlapScope ? overlap.places : [];
   const setClusterPlaces = (places: Place[]) => setOverlap({ scope: overlapScope, places });
   const perKindLimit = Math.min(300, Math.floor(900 / Math.max(1, kinds.length)));
-  const { loaded, knownSources, fuelRegions, fuelFreshness, serverClusters, serverClustered, serverTotal, loadedMapScope, pending, failed, failureNotice, retrying } = useTransportMapResults({
+  const { loaded, knownSources, fuelRegions, fuelFreshness, serverClusters, serverClustered, serverTotal, loadedMapScope, pending, failed, failureNotice, failureId, retrying } = useTransportMapResults({
     embedded, kindsKey, perKindLimit, viewport, zoom, reload, sourcesKey, searchQuery, productsKey, filterQuery, view, mode, isPublicFuel, load,
   });
   const regionMarkers = useFuelRegionCards({
@@ -632,7 +635,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
     requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
   };
-  return { zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, centeredStation: stationCentered && Boolean(current), publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
+  return { zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, centeredStation: stationCentered && Boolean(current), publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, failureId, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
 }
 
 function useMarkerSelection(markerPoints: MapPoint[], points: MapPoint[], current: Place | null) {
@@ -800,6 +803,7 @@ function useTransportMapResults({
   const [failed, setFailed] = useState<string[]>([]);
   // 혼잡·시한 실패의 서버 안내와 "다시 조회"를 허락할 시각(Retry-After). 여러 종류가 실패하면 가장 늦은 시각을 쓴다.
   const [failureNotice, setFailureNotice] = useState<RetryNotice | null>(null);
+  const [failureId, setFailureId] = useState<string | null>(null);
   // 일시 혼잡으로 자동 재조회를 기다리는 종류(lib/place-retry.ts). 지도 단위 "다시 조회 중…" 표시에 쓴다.
   const [retrying, setRetrying] = useState<string[]>([]);
   const mapResponseCache = useRef(new Map<string, { expiresAt: number; payload: PlaceResponse }>());
@@ -827,7 +831,7 @@ function useTransportMapResults({
       setLoaded({}); setServerClusters([]); setServerClustered(false); setServerTotal(0);
       mapFilterSignature.current = filterSignature;
     }
-    setPending(selectedKinds); setFailed([]); setFailureNotice(null); setRetrying([]);
+    setPending(selectedKinds); setFailed([]); setFailureNotice(null); setFailureId(null); setRetrying([]);
 
     const applyPayload = (payload: PlaceResponse) => {
       setLoaded(partitionMapPayload(payload, selectedKinds, isPublicFuel));
@@ -873,7 +877,7 @@ function useTransportMapResults({
         }
         applyPayload(payload);
       }).catch((reason: unknown) => {
-        if (!controller.signal.aborted) { setFailed(selectedKinds); setFailureNotice(retryNotice(reason)); setPending([]); setRetrying([]); }
+        if (!controller.signal.aborted) { setFailed(selectedKinds); setFailureNotice(retryNotice(reason)); setFailureId(failureRequestId(reason)); setPending([]); setRetrying([]); }
       });
       return () => controller.abort();
     }
@@ -898,6 +902,7 @@ function useTransportMapResults({
         if (controller.signal.aborted) return;
         setFailed((value) => [...value, kind]);
         const notice = retryNotice(reason);
+        setFailureId((current) => current ?? failureRequestId(reason));
         if (notice) setFailureNotice((current) => current && current.retryAt >= notice.retryAt ? current : notice);
       })
         .finally(() => { if (!controller.signal.aborted) { setPending((value) => value.filter((entry) => entry !== kind)); setRetrying((value) => value.filter((entry) => entry !== kind)); } });
@@ -905,7 +910,7 @@ function useTransportMapResults({
     return () => controller.abort();
   }, [embedded, kindsKey, perKindLimit, viewport, zoom, reload, sourcesKey, searchQuery, productsKey, filterQuery, view, mode, isPublicFuel, load]);
 
-  return { loaded, knownSources, fuelRegions, fuelFreshness, serverClusters, serverClustered, serverTotal, loadedMapScope, pending, failed, failureNotice, retrying };
+  return { loaded, knownSources, fuelRegions, fuelFreshness, serverClusters, serverClustered, serverTotal, loadedMapScope, pending, failed, failureNotice, failureId, retrying };
 }
 
 // 유가 지역 카드의 배치·넘침·접기 수명은 장소 조회와 겹친 장소 선택에서 분리한다.
@@ -1255,7 +1260,7 @@ function MapInspectorHeading({ current, priceSummaryRef, locate }: { locate?: Re
   return <div><span className="place-title"><PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />{current.brand_name ?? placeKindLabel(current.kind)}</span><h2>{current.name}</h2></div>;
 }
 
-function MapQueryStatus({ feedback, failed, failureNotice, setReload, mapFailureCode, view, fuelStatistics = false, listAvailable = true }: Pick<ReturnType<typeof useTransportMap>, "failed" | "failureNotice" | "setReload" | "mapFailureCode" | "view"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "feedback"> & { fuelStatistics?: boolean; listAvailable?: boolean }) {
+function MapQueryStatus({ feedback, failed, failureNotice, failureId, setReload, mapFailureCode, view, fuelStatistics = false, listAvailable = true }: Pick<ReturnType<typeof useTransportMap>, "failed" | "failureNotice" | "failureId" | "setReload" | "mapFailureCode" | "view"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "feedback"> & { fuelStatistics?: boolean; listAvailable?: boolean }) {
   // 혼잡·시한 실패는 서버 안내(범위를 좁히라는 등)를 함께 보이고, Retry-After가 지나기 전에는 다시 조회를 막는다.
   const retryReady = useRetryReady(failed.length ? failureNotice?.retryAt : undefined);
   return (<>
@@ -1263,7 +1268,7 @@ function MapQueryStatus({ feedback, failed, failureNotice, setReload, mapFailure
     {/* 유가 지도의 범위 통계는 같은 응답에 실려 오므로 그 실패도 이 한 알림에 담는다(범위 요약은 글만 보이고 따로 알리지 않는다).
         목록 보기는 범위 통계를 묻지 않으므로 말하지 않는다. 버튼은 알림 밖에 둬서 "잠시 후 다시 조회" → "다시 조회"로 바뀔 때
         알림 전체가 다시 읽히지 않게 한다. */}
-    {failed.length ? <div className="map-failure error"><p role="alert">{failed.map(placeKindLabel).join("·")}{fuelStatistics && view === "map" && failed.includes("fuel_station") ? "·범위 통계" : ""} 조회 실패{failureNotice ? ` · ${failureNotice.message}` : ""}</p> <Button variant="outline" type="button" disabled={!retryReady} onClick={() => setReload((value) => value + 1)}>{retryReady ? "다시 조회" : "잠시 후 다시 조회"}</Button></div> : null}
+    {failed.length ? <div className="map-failure error"><p role="alert"><ErrorText>{withRequestId(`${failed.map(placeKindLabel).join("·")}${fuelStatistics && view === "map" && failed.includes("fuel_station") ? "·범위 통계" : ""} 조회 실패${failureNotice ? ` · ${failureNotice.message}` : ""}`, failureId)}</ErrorText></p> <Button variant="outline" type="button" disabled={!retryReady} onClick={() => setReload((value) => value + 1)}>{retryReady ? "다시 조회" : "잠시 후 다시 조회"}</Button></div> : null}
     {view === "map" && mapFailureCode ? <p className="error" role="alert">{mapUnavailableNotice(mapFailureCode, listAvailable)}</p> : null}
   </>);
 }

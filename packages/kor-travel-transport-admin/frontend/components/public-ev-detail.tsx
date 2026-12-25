@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { MouseEvent } from "react";
 import { DetailSheetBody, DetailSheetClose, DetailSheetHeader, DetailSheetTitle } from "@kor-travel/ui/detail-sheet";
 import { directionsLinks, kakaoPlaceLink } from "@kor-travel/ui/map-directions";
@@ -68,7 +70,7 @@ function Pending({ loaded, name }: { loaded: Loaded<EvDetail>; name?: string }) 
     </DetailSheetHeader>
     <DetailSheetBody>
       <div className="kt-map-state" role={loaded.error ? "alert" : "status"}>
-        <p>{missing ? "주소가 바뀌었거나 없는 충전소입니다." : loaded.error ? publicEvError(loaded.error) : "불러오는 중입니다."}</p>
+        <p>{missing ? "주소가 바뀌었거나 없는 충전소입니다." : loaded.error ? <ErrorText>{failureNote(publicEvError(loaded.error), loaded.error)}</ErrorText> : "불러오는 중입니다."}</p>
         {loaded.error && !missing ? <button type="button" className={BUTTON} onClick={again}>다시 시도</button> : null}
       </div>
     </DetailSheetBody>

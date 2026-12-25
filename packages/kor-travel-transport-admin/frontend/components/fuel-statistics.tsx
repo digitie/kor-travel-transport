@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote, failureText } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { VirtualTable, type ColumnDef } from "@kor-travel/ui/virtual-table";
 
 import { CircleHelp, Clock, ClockAlert, LoaderCircle } from "lucide-react";
@@ -434,7 +436,7 @@ function FuelLongTrendSection({ period, trend }: { period: Exclude<Period, "30">
     if (trend.error && document.activeElement === section.current) section.current?.querySelector<HTMLButtonElement>(".fuel-long-trend-retry")?.focus();
   }, [trend.pending, trend.error]);
   const body = trend.pending ? <p role="status" className="text-sm text-text-secondary">추이 조회 중…</p>
-    : trend.error ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive">{trend.error}</p>
+    : trend.error ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive"><ErrorText>{trend.error}</ErrorText></p>
       <Button type="button" variant="outline" size="sm" className="fuel-long-trend-retry" onClick={() => { retried.current = true; section.current?.focus(); trend.retry(); }}>추이 다시 조회</Button></div>
     : trend.data ? <FuelLongTrend trend={trend.data} period={period} /> : null;
   return <div ref={section} tabIndex={-1} className="fuel-long-trend outline-hidden" aria-busy={trend.pending}>{body}</div>;
@@ -491,16 +493,16 @@ function useFuelStatistics() {
   const [data, setData] = useState<Statistics | null>(null);
   // 페이지 응답이 새로 올 때마다 올린다. 장기 추이는 이 값으로 다시 읽는다(새로고침 직후 옛 응답으로 한 번 더 읽지 않는다).
   const [dataVersion, setDataVersion] = useState(0);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [pending, setPending] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    setPending(true); setError(false);
+    setPending(true); setError("");
     const search = new URLSearchParams({ scope, product_code: product });
     if (scopeKey) search.set("scope_key", scopeKey);
     transportGet<Statistics>(`transport/fuel/statistics?${search}`, controller.signal).then((value) => {
       if (!controller.signal.aborted) { setData(value); setDataVersion(version => version + 1); setDataContext(`${scope}/${product}`); setPending(false); }
-    }).catch(() => { if (!controller.signal.aborted) { setError(true); setPending(false); } });
+    }).catch((reason: unknown) => { if (!controller.signal.aborted) { setError(failureNote("통계를 불러오지 못했습니다. 새로고침해 주세요.", reason)); setPending(false); } });
     return () => controller.abort();
   }, [scope, product, scopeKey, reload]);
   const shownData = dataContext === `${scope}/${product}` ? data : null;
@@ -535,7 +537,7 @@ function useFuelLongTrend(period: Period, scope: string, product: string, shownD
     transportGet<Trend>(`transport/fuel/statistics/history?${search}`, controller.signal).then(data => {
       if (!controller.signal.aborted) setState({ pending: false, error: null, data, context });
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setState({ pending: false, error: error instanceof Error && /[가-힣]/.test(error.message) ? error.message : "장기 추이를 불러오지 못했습니다.", data: null, context });
+      if (!controller.signal.aborted) setState({ pending: false, error: failureText(error, "장기 추이를 불러오지 못했습니다."), data: null, context });
     });
     return () => controller.abort();
   }, [context, key, to, scope, product, period]);
@@ -620,7 +622,7 @@ function FuelPriceComparison({ metrics, history }: Pick<Parameters<typeof FuelSt
 
 function FuelStatisticsResult({ pending, error, shownData, selected, product, comparisonRows, period, trend }: Pick<ReturnType<typeof useFuelStatistics>, "pending" | "error" | "shownData" | "selected" | "product" | "comparisonRows" | "period" | "trend">) {
   if (pending) return <p role="status" className="text-sm text-text-secondary">통계 조회 중…</p>;
-  if (error) return <p role="alert" className="text-sm text-destructive">통계를 불러오지 못했습니다. 새로고침해 주세요.</p>;
+  if (error) return <p role="alert" className="text-sm text-destructive"><ErrorText>{error}</ErrorText></p>;
   if (!shownData) return null;
   return <>
       <p className="fuel-collection-basis">{shownData.generated_at ? `수집 기준 ${dateTime(shownData.generated_at)}` : "첫 수집 완료 후 통계가 생성됩니다."}{shownData.update_pending ? " · 최신 수집 통계 반영 대기" : ""}</p>

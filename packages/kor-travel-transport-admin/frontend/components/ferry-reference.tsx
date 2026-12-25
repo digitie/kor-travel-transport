@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useEffect, useState } from "react";
 import { transportGet, dateTime } from "@/lib/journey";
 import { Button } from "@/components/ui/button";
@@ -25,13 +27,13 @@ export type FerryReferencePayload = { items: ReferenceState[] };
 export function FerryReference() {
   const [payload, setPayload] = useState<FerryReferencePayload | null>(null);
   const [query, setQuery] = useState("");
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     transportGet<FerryReferencePayload>("transport/ferry/reference", controller.signal)
-      .then((data) => { if (!controller.signal.aborted) { setPayload(data); setError(false); } })
-      .catch(() => { if (!controller.signal.aborted) setError(true); });
+      .then((data) => { if (!controller.signal.aborted) { setPayload(data); setError(""); } })
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(failureNote("기준자료를 불러오지 못했습니다. 다시 조회해 주세요.", reason)); });
     return () => controller.abort();
   }, [reload]);
   return <section aria-labelledby="ferry-reference-title" className="flex min-w-0 flex-col gap-4">
@@ -41,7 +43,7 @@ export function FerryReference() {
       <Input id="ferry-reference-search" type="search" placeholder="예: 제주, 목포, 터미널" value={query} onChange={(event) => setQuery(event.target.value)} />
     </Field></FieldGroup>
     <div><Button variant="outline" onClick={() => setReload((value) => value + 1)}>기준자료 다시 조회</Button></div>
-    {error ? <Alert variant="destructive"><AlertDescription>기준자료를 불러오지 못했습니다. 다시 조회해 주세요.</AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertDescription><ErrorText>{error}</ErrorText></AlertDescription></Alert> : null}
     {!payload && !error ? <Skeleton className="h-32 w-full" aria-label="배편 기준자료를 읽는 중" /> : null}
     {payload?.items.map((state) => <ReferenceDataset key={state.dataset} state={state} query={query} />)}
   </section>;

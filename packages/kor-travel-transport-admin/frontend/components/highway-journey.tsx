@@ -1,7 +1,7 @@
 "use client";
 
 import { ErrorText } from "@kor-travel/ui/request-id-note";
-import { failureText } from "@/lib/failure-text";
+import { failureNote, failureText } from "@/lib/failure-text";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -77,8 +77,8 @@ function useHighwayJourney() {
     transportGet<HighwayRoadCatalog>("transport/highways/roads", controller.signal).then((data) => {
       if (!controller.signal.aborted) { setCatalog(data); setRoadId((previous) => previous || data.items[0]?.road_id || ""); }
     }).catch((error: unknown) => fail(failureText(error, "도로 정보를 불러오지 못했습니다.")));
-    transportGet<{ items: Traffic[] }>("transport/highways/traffic?days=1&limit=1000", controller.signal).then((data) => { if (!controller.signal.aborted) setTraffic(data.items.filter((row, index) => data.items.findIndex((other) => row.identity_key === other.identity_key) === index)); }).catch(() => fail("저장 소통 조회 실패"));
-    transportGet<{ items: Incident[] }>("transport/highways/incidents?days=1&limit=1000", controller.signal).then((data) => { if (!controller.signal.aborted) setIncidents(data.items.filter((row, index) => data.items.findIndex((other) => row.identity_key === other.identity_key) === index)); }).catch(() => fail("저장 돌발 조회 실패"));
+    transportGet<{ items: Traffic[] }>("transport/highways/traffic?days=1&limit=1000", controller.signal).then((data) => { if (!controller.signal.aborted) setTraffic(data.items.filter((row, index) => data.items.findIndex((other) => row.identity_key === other.identity_key) === index)); }).catch((error: unknown) => fail(failureNote("저장 소통 조회 실패", error)));
+    transportGet<{ items: Incident[] }>("transport/highways/incidents?days=1&limit=1000", controller.signal).then((data) => { if (!controller.signal.aborted) setIncidents(data.items.filter((row, index) => data.items.findIndex((other) => row.identity_key === other.identity_key) === index)); }).catch((error: unknown) => fail(failureNote("저장 돌발 조회 실패", error)));
     return () => controller.abort();
   }, [reload]);
   const queryKey = `${roadId}:${direction}:${reload}`;

@@ -1,4 +1,6 @@
 "use client";
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -16,16 +18,18 @@ import { StationAddressActions } from "./station-address-actions";
 import { stationShareUrl, stationAppShare, type FuelStationLinkTarget } from "@/lib/fuel-station-links";
 import { parseSharedStation, sharedStationPath, readSharedStation, SHARED_FUEL_PRODUCTS, type SharedFuelStation } from "@/lib/fuel-station-share";
 
+const STATION_FAILED="해당 주유소 정보를 불러오지 못했습니다. 지점 정보가 변경되었거나 잠시 조회할 수 없습니다.";
+
 export function PublicFuelStation(){
  const search=useSearchParams();const key=search.toString();const request=useMemo(()=>parseSharedStation(new URLSearchParams(key)),[key]);
  const [reload,setReload]=useState(0);const identity=`${key}:${reload}`;
- const [state,setState]=useState<{key:string;station?:SharedFuelStation|null;stale?:boolean|null;error?:boolean}>();
+ const [state,setState]=useState<{key:string;station?:SharedFuelStation|null;stale?:boolean|null;error?:string}>();
  useEffect(()=>{
   if(!request)return;
   const controller=new AbortController();
   publicFuelGet<unknown>(sharedStationPath(request),AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]))
    .then(payload=>{if(!controller.signal.aborted)setState({key:identity,...readSharedStation(payload,request)});})
-   .catch(()=>{if(!controller.signal.aborted)setState({key:identity,error:true});});
+   .catch((reason:unknown)=>{if(!controller.signal.aborted)setState({key:identity,error:failureNote(STATION_FAILED,reason)});});
   return()=>controller.abort();
  },[identity,request]);
  const current=state?.key===identity?state:undefined;const station=current?.station;
@@ -34,7 +38,7 @@ export function PublicFuelStation(){
  const mapHref=request?`/?${new URLSearchParams({latitude:String(request.latitude),longitude:String(request.longitude),product:request.product})}`:"/";
  return <main className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col gap-4 p-4" aria-label="공유한 주유소 상세">
   <header className="flex items-center justify-between gap-3"><h1 className="text-xl font-semibold">주유소 상세</h1><Link className={buttonVariants({variant:"outline",size:"sm"})} href={mapHref}>유가 지도</Link></header>
-  {!request?<Alert variant="destructive"><AlertDescription>주유소 공유 링크가 올바르지 않습니다.</AlertDescription></Alert>:!current?<section aria-label="주유소 조회 중"><p role="status">저장된 주유소 정보를 확인하고 있습니다.</p><Skeleton className="mt-3 h-40 w-full" /></section>:current.error||!station?<Alert variant="destructive"><AlertDescription><p>해당 주유소 정보를 불러오지 못했습니다. 지점 정보가 변경되었거나 잠시 조회할 수 없습니다.</p><Button variant="outline" size="sm" onClick={()=>setReload(v=>v+1)}>다시 조회</Button></AlertDescription></Alert>:<>
+  {!request?<Alert variant="destructive"><AlertDescription>주유소 공유 링크가 올바르지 않습니다.</AlertDescription></Alert>:!current?<section aria-label="주유소 조회 중"><p role="status">저장된 주유소 정보를 확인하고 있습니다.</p><Skeleton className="mt-3 h-40 w-full" /></section>:current.error||!station?<Alert variant="destructive"><AlertDescription><p><ErrorText>{current.error??STATION_FAILED}</ErrorText></p><Button variant="outline" size="sm" onClick={()=>setReload(v=>v+1)}>다시 조회</Button></AlertDescription></Alert>:<>
    <StationPriceCard station={station} stale={current.stale} />
    {target&&<StationSharing key={identity} target={target} shareUrl={shareUrl} />}
    <Card><CardHeader><CardTitle>주소와 길찾기</CardTitle></CardHeader><CardContent><StationAddressActions station={station} /></CardContent></Card>

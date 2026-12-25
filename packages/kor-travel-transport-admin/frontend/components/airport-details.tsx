@@ -1,7 +1,7 @@
 "use client";
 
 import { ErrorText } from "@kor-travel/ui/request-id-note";
-import { failureText } from "@/lib/failure-text";
+import { failureNote, failureText } from "@/lib/failure-text";
 import { useEffect, useId, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -42,7 +42,7 @@ export function AirportDetails({ place }: { place: Place }) {
     {!place.provider_id ? (
       <EmptyState title="공항 코드가 없어 주차 현황을 조회할 수 없습니다." />
     ) : parking.error ? (
-      <Alert variant="destructive"><AlertDescription>주차 현황 조회에 실패했습니다.</AlertDescription></Alert>
+      <Alert variant="destructive"><AlertDescription><ErrorText>{parking.error}</ErrorText></AlertDescription></Alert>
     ) : !parking.items ? (
       <div className="flex flex-col gap-3" role="status">
         <p className="flex items-center gap-2"><Spinner aria-hidden="true" />주차 현황 확인 중…</p>
@@ -59,7 +59,7 @@ export function AirportDetails({ place }: { place: Place }) {
 function useAirportDetails({ place }: { place: Place }) {
   const directionId = useId();
   const today = useSeoulToday();
-  const [parking, setParking] = useState<{ items?: Parking[]; error?: boolean }>({});
+  const [parking, setParking] = useState<{ items?: Parking[]; error?: string }>({});
   const [result, setResult] = useState<{ date: string; data: FlightResult }>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -70,7 +70,7 @@ function useAirportDetails({ place }: { place: Place }) {
     const controller = new AbortController();
     if (place.provider_id) transportGet<{ items: Parking[] }>(`parking/current?airport_code=${encodeURIComponent(place.provider_id)}`, AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]))
       .then((value) => { if (!controller.signal.aborted) setParking(value); })
-      .catch(() => { if (!controller.signal.aborted) setParking({ error: true }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setParking({ error: failureNote("주차 현황 조회에 실패했습니다.", reason) }); });
     return () => { controller.abort(); request.current?.abort(); };
   }, [place.provider_id]);
   async function load() {

@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
@@ -10,6 +11,7 @@ import { Info } from "lucide-react";
 import { Alert } from "./ui/alert";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popover";
+import { failureText } from "../lib/failure-text";
 import { formatCurrency, formatDateTimeWithZone, formatSeoulDateKey } from "../lib/format";
 import type { Airport, FeeCalculationRequest, FeeCalculationResponse } from "../lib/types";
 
@@ -75,7 +77,7 @@ export function FeeCalculator({ airports, initialAirportCode, initialParkingLotI
 
       {error ? (
         <Alert className="notice error" variant="destructive">
-          {error}
+          <ErrorText>{error}</ErrorText>
         </Alert>
       ) : null}
 
@@ -176,7 +178,7 @@ function useFeeQuote({ airportCode, parkingLotId, vehicleSize, entryAt, exitAt, 
       });
       if (currentRequest === requestId.current) setResult(quote);
     } catch (caughtError) {
-      if (currentRequest === requestId.current) setError(caughtError instanceof Error ? caughtError.message : "요금 계산에 실패했습니다.");
+      if (currentRequest === requestId.current) setError(failureText(caughtError, "요금 계산에 실패했습니다."));
     } finally {
       if (sending.current === inputKey) sending.current = null;
       if (currentRequest === requestId.current) setPending(false);
