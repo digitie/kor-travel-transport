@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { loadWithTransientRetry } from "./place-retry";
 import { loadPublicEv } from "./public-ev";
 
 export type Loaded<T> = {
@@ -15,7 +16,10 @@ export type Loaded<T> = {
 type Answer<T> = { path: string; data: T | null; error?: unknown };
 const LATE_MS = 400;
 
-/** `path`가 바뀌면 앞 요청을 취소하고 새로 묻는다. `beat`가 바뀌면 보이던 답을 둔 채 다시 묻는다. */
+/**
+ * `path`가 바뀌면 앞 요청과 예약한 재조회를 취소하고 새로 묻는다. `beat`가 바뀌면 보이던 답을 둔 채 다시 묻는다.
+ * 잠깐 혼잡하면 보이던 답을 둔 채 `Retry-After` 뒤에 한 번만 더 묻는다.
+ */
 export function usePublicEv<T>(path: string | null, read: (value: unknown) => T, beat = 0): Loaded<T> {
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<Answer<T>>();
@@ -24,7 +28,7 @@ export function usePublicEv<T>(path: string | null, read: (value: unknown) => T,
     if (!path) return;
     const controller = new AbortController();
     const timer = setTimeout(() => setLate(path), LATE_MS);
-    loadPublicEv(path, controller.signal).then(read).then(
+    loadWithTransientRetry<unknown>(loadPublicEv, path, controller.signal).then(read).then(
       data => { if (!controller.signal.aborted) setAnswer({ path, data }); },
       (error: unknown) => {
         // 다시 묻다가 실패하면 보이던 답을 둔다. 오래되면 화면이 대기 수를 숨긴다.

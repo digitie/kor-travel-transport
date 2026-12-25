@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { statusIsFresh } from "./ev-stations";
+import { TransportError } from "./journey";
 
 /** 충전 속도. 서버가 최대 출력으로 정한다(40kW 미만, 40kW 이상 100kW 미만, 100kW 이상). 출력을 모르면 null이다. */
 const speed = z.enum(["slow", "fast", "rapid"]);
@@ -53,7 +54,10 @@ export const readSearch = (value: unknown): EvSearch => search.parse(value);
 export const readDetail = (value: unknown): EvDetail => detail.parse(value);
 
 class NotPublished extends Error {}
-class Busy extends Error {}
+/** 혼잡. 상태와 `Retry-After`를 담아 `loadWithTransientRetry`가 다시 물을 때를 정한다. */
+class Busy extends TransportError {
+  constructor(response: Response) { super("조회 혼잡", response.status, Number(response.headers.get("retry-after")) || 0); }
+}
 class Missing extends Error {}
 export const isMissing = (error: unknown) => error instanceof Missing;
 export function publicEvError(error: unknown) {
@@ -62,15 +66,15 @@ export function publicEvError(error: unknown) {
   return "충전소 정보를 불러오지 못했습니다.";
 }
 
-export async function loadPublicEv(path: string, signal: AbortSignal): Promise<unknown> {
+export async function loadPublicEv<T = unknown>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch("/api/public/ev/" + path, {
-    credentials: "omit", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+    credentials: "omit", redirect: "error", signal: AbortSignal.any([...signal ? [signal] : [], AbortSignal.timeout(30_000)]),
   });
   if (response.status === 404) throw new Missing();
-  if (response.status === 429) throw new Busy();
+  if (response.status === 429) throw new Busy(response);
   if (response.status === 503) {
     const body = await response.json().catch(() => null) as { code?: unknown } | null;
-    throw body?.code === "EXPORT_NO_HISTORY" ? new NotPublished() : new Busy();
+    throw body?.code === "EXPORT_NO_HISTORY" ? new NotPublished() : new Busy(response);
   }
   if (!response.ok) throw new Error("조회 실패");
   return response.json();
