@@ -305,7 +305,7 @@ Common `has_work` count 전환(#107, `ebae0766`)으로 핀을 올린다(코드 �
 
 ## 현재 상태 — 2026-11-30 배포 전후 pause·drain·restore 스크립트(T-DEPLOY-02)
 
-- 배포 담당은 Odroid 배포 때 `scripts/_common/dagster_quiesce.py` pause→check→apply→restore를 쓴다(`deployment.md`).
+- 배포 담당은 Odroid 배포 때 `scripts/dagster-transport-quiesce.py` snapshot→pause→drain→apply→restore를 쓴다(`deployment.md`).
   snapshot의 `instigators`가 Manager receipt 값이다. 첫 실사용 결과는 T-DEPLOY-02-FIRST-USE로 받는다.
 - 관리자 UI 비밀번호는 바꾸지 않는다(소유자 위험 수용, T-SEC-UIPW-01 종료). 이 절차는 release의 instigator 집합이 운영과 같을 때만 쓴다.
 
