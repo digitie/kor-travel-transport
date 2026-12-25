@@ -20,7 +20,7 @@ from app.services import ferry_forecast
 from app.services.rail_maritime_collection import (
     MARITIME_SOURCE,
     PORT_BUILDING_SOURCE,
-    PORT_GUIDELINE_SOURCE,
+    PORT_UNCONFIRMED_SOURCES,
     port_table,
 )
 from app.transport_index import Index, NearBatch
@@ -66,8 +66,8 @@ async def saved_departures(session: AsyncSession) -> dict[str, int]:
 
 
 def _row(row, departures: int | None, retired: bool) -> dict:
-    # 항만 가이드라인 좌표는 항로 안내 점이라 승선 위치가 아니다.
-    point = None if row.location_source == PORT_GUIDELINE_SOURCE else coordinate(row)
+    # 항만 가이드라인 좌표는 항로 안내 점이고, 추정 위치는 관리 화면에서만 추정이라고 밝혀 보인다.
+    point = None if row.location_source in PORT_UNCONFIRMED_SOURCES else coordinate(row)
     place = next((found for name in ("_vworld_place", "_kakao_place")
                   if row.location_source == name[1:] and isinstance(found := (row.raw_item_json or {}).get(name), dict)), {})
     building = (row.raw_item_json or {}).get("_juso_building") if row.location_source == PORT_BUILDING_SOURCE else None

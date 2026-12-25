@@ -18,6 +18,7 @@ from app.services.rail_maritime_collection import (
     PORT_BUILDINGS,
     PORT_CALL_SOURCE,
     PORT_LINKS,
+    PORT_PIER_ESTIMATE_SOURCE,
     PORT_PIER_SOURCE,
     PORT_PIERS,
     RailMaritimeCollectionService,
@@ -150,7 +151,7 @@ def test_only_the_confirmed_code_with_the_same_name_gives_a_location(changed, co
 def test_collection_fills_links_keeps_admin_and_unlinks_the_rest(tmp_path):
     from test_rail_maritime_collection import _MaritimeClient
 
-    names = {MOKPO: "목포", "SEA96470": "하리", "SEA10100": "인천", "SEA30010": "군산(이름 바뀜)", "SEA96141": "여수_신월(이름 바뀜)", "SEA97151": "소경도_소경", "SEA32030": "다물도",
+    names = {MOKPO: "목포", "SEA96470": "하리", "SEA10100": "인천", "SEA30010": "군산(이름 바뀜)", "SEA96141": "여수_신월(이름 바뀜)", "SEA34960": "장도", "SEA97151": "소경도_소경", "SEA32030": "다물도",
              "SEA31012": "목포국제", "SEA40511": "사량_덕동(이름 바뀜)"}
 
     class Maritime(_MaritimeClient):
@@ -185,7 +186,7 @@ def test_collection_fills_links_keeps_admin_and_unlinks_the_rest(tmp_path):
                                  port("SEA96141", PORT_CALL_SOURCE), port("SEA40511", PORT_BUILDING_SOURCE), port("SEA32030", "kakao_place", _kakao_place={})])
                 await session.commit()
                 result = await service.collect_maritime_reference(session)
-                assert (result["status"], result["port_location_count"], result["port_location_deferred_count"]) == ("success", 5, 0)
+                assert (result["status"], result["port_location_count"], result["port_location_deferred_count"]) == ("success", 6, 0)
 
                 async def places():
                     return {row.port_id: (row.latitude, row.location_source) for row in await session.scalars(
@@ -193,7 +194,7 @@ def test_collection_fills_links_keeps_admin_and_unlinks_the_rest(tmp_path):
                 expected = {MOKPO: (34.5, PORT_CALL_SOURCE), "SEA96470": (37.7, PORT_CALL_SOURCE), "SEA10100": (35.0, "admin_manual"),
                             "SEA30010": (None, None), "SEA96141": (None, None), "SEA32030": (35.0, "kakao_place"),
                             "SEA31012": (34.78023, PORT_BUILDING_SOURCE), "SEA40511": (None, None),
-                            "SEA97151": (34.71028, PORT_PIER_SOURCE)}
+                            "SEA97151": (34.71028, PORT_PIER_SOURCE), "SEA34960": (34.67944, PORT_PIER_ESTIMATE_SOURCE)}
                 assert await places() == expected
                 # 목록을 못 받은 날에는 지난 좌표를 그대로 둔다
                 saved = await session.scalar(select(RawApiResponse).where(RawApiResponse.source == PORT_CALL_SOURCE))

@@ -45,10 +45,16 @@ def _status(row: dict) -> str:
         operating = forecast_decision(row)
     except ValueError:
         return "unknown"
+    label = text(row.get("operation_type_name"))
+    if operating is None and label == "비운" and text(row.get("non_operation_reason_name")):
+        # 비운항 표시(`non_operation_flag`)가 빠진 채 오는 "비운"이 있다. 2026-12-25 예보에서 표시가 있는 "비운"은 모두 비운항이었고
+        # 운항으로 표시된 "비운"은 없었다. 비운항 사유까지 있을 때만 비운항으로 본다.
+        return "not_operating"
     if operating is None:
         return "unknown"
     if not operating:
-        return "not_operating"
+        # 구분은 운항인데 결항 표시가 함께 온 편은 어느 쪽이 맞는지 모른다.
+        return "unknown" if label in ("정상", "증회", "증선") else "not_operating"
     # 지연이나 운항 여부를 검토 중인 편은 뜬다고 하지 않는다.
     return "unknown" if "Y" in (row.get("delay_flag"), row.get("review_flag")) else "operating"
 

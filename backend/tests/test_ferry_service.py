@@ -8,7 +8,7 @@ from test_service_exports import HEADERS, _run, export_client  # noqa: F401
 
 from app.core.time_utils import SEOUL_TZ, now_utc, to_seoul
 from app.models import FerryPort, FerryTimetableSnapshot, MobilityRecord
-from app.services import ferry_forecast
+from app.services import ferry_forecast, ferry_service
 from app.services.ferry_service import FOREIGN_PORTS, MAP_IDS, departures, feature_ids, timetable
 from app.services.rail_maritime_collection import MARITIME_SOURCE, PORT_GUIDELINE_SOURCE
 
@@ -55,6 +55,14 @@ def seeded(export_client):  # noqa: F811
 
     _run(export_client, seed)
     return export_client, today
+
+
+def test_estimated_pier_has_no_coordinate_for_other_apps():
+    ports = {}
+    for row in (_port(1, now_utc(), lat=34.7, lon=127.7, source="public_pier_estimate"), _port(2, now_utc(), lat=34.7, lon=127.7, source="public_pier")):
+        found = ferry_service._row(row, 1, False)
+        ports[row.port_id] = (found["coord"] is not None, found["coord_source"])
+    assert ports == {"SEA1": (False, None), "SEA2": (True, "public_pier")}
 
 
 def test_full_list_keeps_ports_without_coordinates_and_vanished_ones(seeded):
@@ -224,6 +232,21 @@ def test_forecast_is_attached_only_when_port_vessel_and_minute_agree(seeded):
     assert data["forecast_collected_at"] and data["forecast_source_name"] == ferry_forecast.FORECAST_SOURCE_NAME
     # 계획 시간표라는 뜻은 그대로다. 이 값을 보는 소비자가 깨지지 않는다.
     assert data["operation_status_basis"] == "timetable_only"
+
+
+@pytest.mark.parametrize(("row", "expected"), [
+    ({"operation_type_name": "비운", "non_operation_flag": "Y", "non_operation_reason_name": "선박정비"}, "not_operating"),
+    ({"operation_type_name": "비운", "non_operation_reason_name": "휴항(30일 미만)"}, "not_operating"),  # 표시 없이 사유만 온다
+    ({"operation_type_name": "비운"}, "unknown"),
+    ({"operation_type_name": "비운", "non_operation_reason_name": "기타", "operation_flag": "Y"}, "operating"),
+    ({"operation_type_name": "통제", "cancellation_flag": "Y", "control_reason_name": "풍랑주의보"}, "not_operating"),
+    ({"operation_type_name": "통제", "review_flag": "Y"}, "unknown"),
+    ({"operation_type_name": "정상", "cancellation_flag": "Y"}, "unknown"),  # 구분과 표시가 어긋난다
+    ({"operation_type_name": "정상", "review_flag": "Y"}, "unknown"),
+    ({"operation_type_name": "증회", "operation_flag": "Y"}, "operating"),
+])
+def test_forecast_status_follows_the_values_the_source_sends(row, expected):
+    assert ferry_forecast._status(row) == expected
 
 
 def test_forecast_of_another_day_says_nothing(seeded):

@@ -22,6 +22,11 @@ describe("항구 위치 출처 안내", () => {
     expect(html).toContain("해양경찰청이나 시·군이 공개한 선착장 위치");
     expect(html).toContain("승선 부두·탑승구는 운항사에 확인");
   });
+  it("확신이 낮은 선착장 좌표는 추정이라고 밝힌다", () => {
+    const html = renderToStaticMarkup(<PlaceDetails place={{ ...port, location_source: "public_pier_estimate" }} />);
+    expect(html).toContain("추정 위치입니다");
+    expect(html).toContain("다른 자료로 충분히 확인하지 못했습니다");
+  });
   it("좌표 없는 항구도 운항 목록 이용을 안내한다", () => {
     const html = renderToStaticMarkup(<PlaceDetails place={{ ...port, latitude: null, longitude: null }} />);
     expect(html).toContain("좌표 미등록");
