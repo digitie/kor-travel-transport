@@ -41,10 +41,10 @@ jobs:
       E2E_MAP_SDK: "true"
       E2E_KRIC_MAPPING_E2E: "true"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
           cache: npm
@@ -66,7 +66,7 @@ jobs:
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         id: browser-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -152,11 +152,11 @@ jobs:
         run: >-
           npx playwright test e2e/address-refresh --project=chromium --workers 1
           --output test-results/address-refresh --reporter list,json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         if: ${{ matrix.shard == 1 && !cancelled() }}
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         if: ${{ matrix.shard == 1 && !cancelled() }}
         with:
           version: "0.14.0"
@@ -170,7 +170,7 @@ jobs:
           tail -n 100 next-start-address.log address-fixtures.log address-proxy.log 2>/dev/null || true
       # 모의 응답·CI 더미 암호만 담긴다(운영 자격증명 없음).
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: transport-admin-isolated-e2e-${{ matrix.shard }}
           path: packages/kor-travel-transport-admin/frontend/test-results/
@@ -196,10 +196,10 @@ jobs:
       FUEL_REFRESH_INTERNAL_URL: http://127.0.0.1:9
       BACKEND_INTERNAL_URL: http://127.0.0.1:9
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
           cache: npm
@@ -226,7 +226,7 @@ jobs:
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         id: browser-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-firefox-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -259,7 +259,7 @@ jobs:
           tail -n 200 next-start.log
           tail -n 200 next-start-public.log
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: transport-parking-admin-isolated-e2e
           path: packages/kor-travel-transport-admin/frontend/test-results/
