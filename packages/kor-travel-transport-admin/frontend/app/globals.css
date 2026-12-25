@@ -208,6 +208,14 @@
   --control-h-sm: 1.875rem; /* 30px */
   --rail: 22rem; /* right inspector rail */
 
+  /* 지도 위의 표시. 바탕지도 위에 놓이므로 화면의 밝기 설정을 따르지 않는다. */
+  --map-marker-paper: #ffffff;
+  --map-marker-ink: #111827;
+  --map-marker-shade: #000000;
+  --map-marker-fallback: #3b82f6;
+  --map-marker-kind-size: 10px;
+  --fuel-grade-ink: oklch(22% 0.02 60);
+
   /* motion */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
@@ -436,7 +444,7 @@
 .map-cluster::before { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); border-radius: 9999px; }
 }
 
-.map-marker-price { position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); min-width: 58px; padding: 3px 6px; border-radius: 6px; background: rgba(255, 255, 255, .96); border: 1px solid var(--marker-color, #3b82f6); box-shadow: 0 1px 4px rgba(0, 0, 0, .24); color: #111827; font-size: 11px; font-weight: 700; line-height: 1.18; white-space: pre; text-align: left; pointer-events: none; font-variant-numeric: tabular-nums; }
+.map-marker-price { position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); min-width: 58px; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--map-marker-paper) 96%, transparent); border: 1px solid var(--marker-color, var(--map-marker-fallback)); box-shadow: 0 1px 4px color-mix(in srgb, var(--map-marker-shade) 24%, transparent); color: var(--map-marker-ink); font-size: 11px; font-weight: 700; line-height: 1.18; white-space: pre; text-align: left; pointer-events: none; font-variant-numeric: tabular-nums; }
 .map-cluster { display: block; cursor: pointer; border-radius: 9999px; }
 
 .ops-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-lg); }
@@ -1136,7 +1144,7 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
    아이콘 모양과 색을 함께 달리하고, 내 위치(파란 점)와 겹치지 않게 파랑을 쓰지 않는다. */
 .fuel-marker-brand { position: relative; display: inline-flex; }
 .fuel-cert-marks { position: absolute; top: -8px; left: -8px; display: inline-flex; gap: 1px; pointer-events: none; }
-.fuel-cert-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1.5px solid #fff; border-radius: 9999px; color: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+.fuel-cert-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1.5px solid var(--map-marker-paper); border-radius: 9999px; color: var(--map-marker-paper); box-shadow: 0 1px 2px color-mix(in srgb, var(--map-marker-shade) 30%, transparent); }
 .fuel-cert-mark[data-tone="quality"], .fuel-cert-badge[data-tone="quality"] { --cert-color: var(--success); }
 .fuel-cert-mark[data-tone="trust"], .fuel-cert-badge[data-tone="trust"] { --cert-color: var(--warning); }
 .fuel-cert-mark { background: var(--cert-color); }
@@ -1146,7 +1154,7 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 /* 내 위치: 파란 점과 옅은 고리. 지도 조작을 막지 않는다. */
 .user-location-marker { position: relative; width: 18px; height: 18px; pointer-events: none; }
 .user-location-marker::before { content: ""; position: absolute; inset: -9px; border-radius: 9999px; background: color-mix(in srgb, var(--brand) 22%, transparent); }
-.user-location-marker::after { content: ""; position: absolute; inset: 0; border: 3px solid #fff; border-radius: 9999px; background: var(--brand); box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.user-location-marker::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--map-marker-paper); border-radius: 9999px; background: var(--brand); box-shadow: 0 1px 4px color-mix(in srgb, var(--map-marker-shade) 35%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
   .user-location-marker::before { animation: user-location-pulse 2s ease-out infinite; }
 }
@@ -1223,7 +1231,7 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
   font-size: 10px; font-weight: 650; white-space: nowrap; max-width: 64px; overflow: hidden; text-overflow: ellipsis;
 }
 /* 주황(warning) 바탕에는 밝은 글자 대비가 모자라 어두운 글자를 쓴다. */
-.fuel-grade:is([data-tone="price"], [data-tone="pricey"]) .fuel-grade-circle small { color: oklch(22% 0.02 60); }
+.fuel-grade:is([data-tone="price"], [data-tone="pricey"]) .fuel-grade-circle small { color: var(--fuel-grade-ink); }
 .fuel-grade[data-tone="none"] .fuel-grade-circle small { color: var(--text-primary); }
 .fuel-grade-caption { margin-top: 4px; color: var(--text-primary); font-size: var(--text-xs); font-weight: 600; }
 .fuel-grade-diff { color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }

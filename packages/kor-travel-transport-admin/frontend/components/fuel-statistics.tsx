@@ -437,7 +437,7 @@ function FuelLongTrendSection({ period, trend }: { period: Exclude<Period, "30">
     : trend.error ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive">{trend.error}</p>
       <Button type="button" variant="outline" size="sm" className="fuel-long-trend-retry" onClick={() => { retried.current = true; section.current?.focus(); trend.retry(); }}>추이 다시 조회</Button></div>
     : trend.data ? <FuelLongTrend trend={trend.data} period={period} /> : null;
-  return <div ref={section} tabIndex={-1} className="fuel-long-trend outline-none" aria-busy={trend.pending}>{body}</div>;
+  return <div ref={section} tabIndex={-1} className="fuel-long-trend outline-hidden" aria-busy={trend.pending}>{body}</div>;
 }
 const productOrder = (code: string) => FUEL_CHART_ORDER.includes(code) ? FUEL_CHART_ORDER.indexOf(code) : FUEL_CHART_ORDER.length;
 function StationAddress({ station }: { station?: FuelChartStation | null }) {

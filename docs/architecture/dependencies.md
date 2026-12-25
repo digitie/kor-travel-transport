@@ -26,3 +26,8 @@
 작업으로 추적한다. 운영은 Linux이지만 AVIF 이미지 처리 취약점의 영향까지 없다고
 판정한 것은 아니다. 검토할 공지는 GHSA-p293-qw3h-jr36, GHSA-2xp9-vwfh-vxw4,
 GHSA-rgj7-g3m4-5g8c다.
+
+## 밖에서 가져온 차트 코드
+
+`frontend/src/components/evilcharts/`는 EvilCharts의 공개 소스를 가져온 것이다. 공용 화면 규칙(`ux_lint`)에 걸리는 줄이 있어도
+고치지 않고 예외로 둔다. 고치면 다음에 새 버전을 가져올 때 우리 변경과 갈리기 때문이다. 이 폴더 밖의 차트 화면은 규칙을 따른다.

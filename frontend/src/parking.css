@@ -5,6 +5,19 @@
    특이도를 지켜, 관리자 `.parking-admin` override(0,2,0)가 `.lot-card p` 같은 규칙에 계속 이긴다
    (`parking-css.test.ts`가 재도입을 막는다). */
 :where(.parking-radar) {
+/* 이 파일의 색은 여기서 한 번만 정한다. 옅은 색은 `color-mix`로 투명도만 준다. `night-`는 어두운 화면의 색이다. */
+  --parking-ink: #1f2530;
+  --parking-paper: #fffcf7;
+  --parking-white: #ffffff;
+  --parking-red: #bc3a2d;
+  --parking-night: #1f242e;
+  --parking-night-critical: #ff8b80;
+  --parking-night-warning: #f0c45a;
+  --parking-night-busy: #f19a48;
+  --parking-night-stable: #39d1bf;
+  --parking-night-holiday: #8ab4ff;
+  --parking-night-saturday: #5eead4;
+  --parking-night-sunday: #fda4af;
 [data-slot="tabs-content"][hidden] { display: none !important; }
 button,
 input,
@@ -237,7 +250,7 @@ select {
   border-radius: 999px;
   font-size: 0.8rem;
   font-weight: 700;
-  background: rgba(31, 37, 48, 0.08);
+  background: color-mix(in srgb, var(--parking-ink) 8%, transparent);
   color: var(--ink);
 }
 
@@ -433,7 +446,7 @@ select {
 }
 
 .history-active-line {
-  stroke: rgba(31, 37, 48, 0.18);
+  stroke: color-mix(in srgb, var(--parking-ink) 18%, transparent);
   stroke-width: 2;
   stroke-dasharray: 6 8;
 }
@@ -464,14 +477,14 @@ select {
 }
 
 .flight-marker-line {
-  stroke: rgba(31, 37, 48, 0.28);
+  stroke: color-mix(in srgb, var(--parking-ink) 28%, transparent);
   stroke-width: 1.4;
   stroke-dasharray: 4 5;
 }
 
 .flight-marker-dot {
   fill: var(--surface-strong);
-  stroke: rgba(31, 37, 48, 0.34);
+  stroke: color-mix(in srgb, var(--parking-ink) 34%, transparent);
   stroke-width: 1.8;
 }
 
@@ -523,9 +536,9 @@ select {
   max-width: 240px;
   padding: 9px 11px;
   border-radius: 12px;
-  border: 1px solid rgba(31, 37, 48, 0.14);
-  background: rgba(255, 252, 247, 0.97);
-  box-shadow: 0 14px 28px rgba(31, 37, 48, 0.13);
+  border: 1px solid color-mix(in srgb, var(--parking-ink) 14%, transparent);
+  background: color-mix(in srgb, var(--parking-paper) 97%, transparent);
+  box-shadow: 0 14px 28px color-mix(in srgb, var(--parking-ink) 13%, transparent);
   transform: translateX(-50%);
   pointer-events: none;
 }
@@ -574,7 +587,7 @@ select {
 .flight-chip {
   flex: 0 0 auto;
   min-width: 138px;
-  border: 1px solid rgba(31, 37, 48, 0.1);
+  border: 1px solid color-mix(in srgb, var(--parking-ink) 10%, transparent);
   border-radius: 12px;
   background: var(--surface-strong);
   padding: 8px 10px;
@@ -621,9 +634,9 @@ select {
   max-width: 180px;
   padding: 10px 12px;
   border-radius: 14px;
-  border: 1px solid rgba(31, 37, 48, 0.12);
-  background: rgba(255, 252, 247, 0.96);
-  box-shadow: 0 14px 28px rgba(31, 37, 48, 0.12);
+  border: 1px solid color-mix(in srgb, var(--parking-ink) 12%, transparent);
+  background: color-mix(in srgb, var(--parking-paper) 96%, transparent);
+  box-shadow: 0 14px 28px color-mix(in srgb, var(--parking-ink) 12%, transparent);
   transform: translate(-50%, -100%);
   pointer-events: none;
 }
@@ -783,7 +796,7 @@ select {
   flex: 0 0 auto;
   min-width: 118px;
   padding: 8px 10px;
-  border: 1px solid rgba(31, 37, 48, 0.1);
+  border: 1px solid color-mix(in srgb, var(--parking-ink) 10%, transparent);
   border-radius: 12px;
   background: var(--surface-strong);
   color: inherit;
@@ -962,7 +975,7 @@ select {
 .spark-track {
   height: 10px;
   border-radius: 999px;
-  background: rgba(31, 37, 48, 0.08);
+  background: color-mix(in srgb, var(--parking-ink) 8%, transparent);
   overflow: hidden;
 }
 
@@ -979,7 +992,7 @@ select {
 .quote-box {
   border-radius: 14px;
   background: var(--surface-strong);
-  border: 1px solid rgba(31, 37, 48, 0.08);
+  border: 1px solid color-mix(in srgb, var(--parking-ink) 8%, transparent);
   padding: 14px;
 }
 
@@ -1051,7 +1064,7 @@ select {
 }
 
 .heatmap-table tbody th {
-  background: rgba(31, 37, 48, 0.05);
+  background: color-mix(in srgb, var(--parking-ink) 5%, transparent);
   color: var(--ink);
   font-size: 0.84rem;
 }
@@ -1073,7 +1086,7 @@ select {
 }
 
 .heatmap-table td {
-  background: rgba(31, 37, 48, 0.06);
+  background: color-mix(in srgb, var(--parking-ink) 6%, transparent);
   font-size: 0.82rem;
   font-weight: 700;
 }
@@ -1199,14 +1212,14 @@ select {
   margin: 12px 0;
   padding: 14px 16px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.82);
+  background: color-mix(in srgb, var(--parking-white) 82%, transparent);
   border: 1px solid var(--line);
 }
 
 .notice.error {
   color: var(--red);
-  border-color: rgba(188, 58, 45, 0.2);
-  background: rgba(188, 58, 45, 0.08);
+  border-color: color-mix(in srgb, var(--parking-red) 20%, transparent);
+  background: color-mix(in srgb, var(--parking-red) 8%, transparent);
 }
 
 
@@ -1489,12 +1502,12 @@ select {
   .notice,
   .history-tooltip,
   .flight-highlight-label {
-    background: rgba(31, 36, 46, 0.96);
+    background: color-mix(in srgb, var(--parking-night) 96%, transparent);
     border-color: var(--line);
   }
 
   .pill {
-    background: rgba(255, 255, 255, 0.1);
+    background: color-mix(in srgb, var(--parking-white) 10%, transparent);
   }
 
   .button.secondary {
@@ -1504,27 +1517,27 @@ select {
 
   .tone-full,
   .tone-critical {
-    background: rgba(255, 139, 128, 0.14);
+    background: color-mix(in srgb, var(--parking-night-critical) 14%, transparent);
     color: var(--red);
   }
 
   .tone-warning {
-    background: rgba(240, 196, 90, 0.16);
+    background: color-mix(in srgb, var(--parking-night-warning) 16%, transparent);
     color: var(--yellow);
   }
 
   .tone-busy {
-    background: rgba(241, 154, 72, 0.16);
+    background: color-mix(in srgb, var(--parking-night-busy) 16%, transparent);
     color: var(--color-accent);
   }
 
   .tone-stable {
-    background: rgba(57, 209, 191, 0.14);
+    background: color-mix(in srgb, var(--parking-night-stable) 14%, transparent);
     color: var(--teal);
   }
 
   .heatmap-table td {
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--parking-white) 8%, transparent);
   }
 
   .holiday-band-label,
@@ -1532,18 +1545,18 @@ select {
   .daily-date-toggle.special-day small,
   .daily-date-toggle.holiday,
   .daily-date-toggle small {
-    color: #8ab4ff;
-    fill: #8ab4ff;
+    color: var(--parking-night-holiday);
+    fill: var(--parking-night-holiday);
   }
 
   .daily-date-toggle.saturday,
   .daily-date-toggle.saturday small {
-    color: #5eead4;
+    color: var(--parking-night-saturday);
   }
 
   .daily-date-toggle.sunday,
   .daily-date-toggle.sunday small {
-    color: #fda4af;
+    color: var(--parking-night-sunday);
   }
 
   .history-point,

@@ -142,7 +142,7 @@ function OverlapList({ places, onSelect, onDismiss, listRef }: {
       renderItem={place => <>
         <span className="size-2.25 shrink-0 rounded-full bg-(--marker-color) shadow-[0_0_0_3px_color-mix(in_srgb,var(--marker-color)_13%,transparent)]"
           style={{ "--marker-color": placeMarkerColor(place.kind) } as CSSProperties} aria-hidden="true" />
-        <span className="shrink-0 rounded-full bg-surface-subtle px-1.5 py-1 text-[10px] leading-none font-extrabold text-text-secondary" aria-hidden="true">{placeKindLabel(place.kind)}</span>
+        <span className="shrink-0 rounded-full bg-surface-subtle px-1.5 py-1 text-(length:--map-marker-kind-size) leading-none font-extrabold text-text-secondary" aria-hidden="true">{placeKindLabel(place.kind)}</span>
         <span className="min-w-0 flex-1 truncate font-semibold">{place.name}</span>
       </>} />
   </section>;
