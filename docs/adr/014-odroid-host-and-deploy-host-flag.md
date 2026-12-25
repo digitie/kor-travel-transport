@@ -85,7 +85,7 @@ compose 메모리 한도 부재 등 여러 자리에서 단일 호스트에 결�
     `MemorySwapMax=infinity`가 남아, unit 재적용 뒤 swap이 무제한이 된다(Manager PR #690 `docs/memswap-systemd.md`) —
     `oom_score_adj`는 두지 않는다. 한도는 compose를 가진 이 저장소만 걸 수 있고, Manager의 등록은 측정일 뿐이다. 운영 값이 이 리터럴과
     다르면 drift다 — 2026-10-19(6d095ed7)부터 code-server(2560m)와 웹 세 역할(frontend 384m + 관리 web 512m + gateway 64m)이,
-    2026-11-24부터 backend(512m)도 다르다([런타임 메모리 검토](../reviews/2026-10-19-runtime-memory.md)). 되돌릴지 이 결정을 고칠지는 소유자 결정으로 열려 있다
+    2026-11-24부터 backend(512m, 2026-12-25부터 640m)도 다르다([런타임 메모리 검토](../reviews/2026-10-19-runtime-memory.md)). 되돌릴지 이 결정을 고칠지는 소유자 결정으로 열려 있다
     ([2026-11-24 보고서](../reports/2026-11-24-map-call-performance-reliability.md) §9 #4).
     → 세부: [원문 결정 11](../audits/2026-10-13-odroid-transition-design.md#결정) (B11), `docs/tasks.md` T-TRN-05
 
