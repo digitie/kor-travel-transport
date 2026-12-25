@@ -285,7 +285,8 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
 - **`request_id`와 `errors[]`** (2026-12-25): backend가 만드는 모든 problem 본문에 있다. `request_id`는 응답 헤더
   `X-Request-ID`와 같다. `errors`는 검증 오류의 `{field, message}` 목록이고 다른 오류에서는 비어 있다. 검증 오류의
   `detail` 목록도 그대로 둔다. 응답이 나가는 한 곳(`backend/app/core/problem_fields.py`)에서 더한다.
-  게이트웨이(nginx)가 만든 오류에는 두 필드가 없다.
+  명세의 `ProblemDetails`도 두 필드를 필수로 적는다. 게이트웨이(nginx)가 만든 오류에는 두 필드가 없다.
+- **다른 출처의 브라우저**: CORS가 `ETag`, `Retry-After`, `X-Request-ID`를 읽을 수 있게 노출한다.
 - **`code`를 모든 오류에 붙이지 않는 까닭**: 내부 export의 404는 `code`가 없으면 인증 실패, 있으면 대상 없음이다. 소비자가
   이 차이를 쓴다.
 - **인증 선언**: `docs/openapi.json`의 `TransportServiceToken`과 `TransportAdminToken`이다. 토큰이 맞지 않으면 401이 아니라
@@ -297,8 +298,7 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
 - **프록시 `code`와 충돌 없음**: parking-radar 웹의 Next.js 프록시는 소문자 `code`(`backend_busy`·`backend_timeout`·
   `backend_unavailable`, `frontend/src/lib/full-history-proxy.ts`)를 낸다. 프록시가 만든 본문이고 값 공간(소문자 vs
   UPPER_SNAKE)이 겹치지 않으므로 건드리지 않았다.
-- **남은 정렬(Common T-482)**: 모든 4xx/5xx의 기본 `code`(공통 S7.1 사전), `request_id`, `errors[]{field,message}`,
-  `HTTPValidationError` 제거, `default` 응답 선언.
+- **남은 정렬(Common T-482)**: 모든 4xx/5xx의 기본 `code`(공통 S7.1 사전), `default` 응답 선언.
 
 ## 프론트 화면 구조
 

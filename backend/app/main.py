@@ -423,6 +423,11 @@ class DashboardSourceMetrics:
     generated_at: datetime
 
 
+def _seconds_until(moment: datetime) -> str:
+    """`Retry-After`에 넣을 초. 이미 지났으면 1이다."""
+    return str(max(1, int((serialize_utc(moment) - now_utc()).total_seconds())))
+
+
 def cached_transport_statistics(handler):
     @wraps(handler)
     async def wrapped(
@@ -439,7 +444,8 @@ def cached_transport_statistics(handler):
             # asyncio.Semaphore는 값이 남아 있을 때 acquire가 suspend하지 않는다.
             # 따라서 이 admission check는 요청을 대기열에 쌓지 않고 포화 시 즉시 거절한다.
             if semaphore.locked():
-                raise HTTPException(status_code=429, detail="교통 통계 집계가 혼잡합니다. 잠시 후 다시 시도하세요.")
+                raise HTTPException(status_code=429, detail="교통 통계 집계가 혼잡합니다. 잠시 후 다시 시도하세요.",
+                                    headers={"Retry-After": "2"})
             await semaphore.acquire()
             try:
                 # 프록시가 포기한 뒤에도 집계가 계속 슬롯과 DB 연결을 점유하지 않게 한다.
@@ -834,6 +840,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
+        expose_headers=["ETag", "Retry-After", "X-Request-ID"],
     )
 
     # 2026-10-02 사고(ADR-012): /v1/admin/backups*가 인증 없이 공개됐다. collector-status(공개
@@ -929,7 +936,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         components = schema.setdefault("components", {}).setdefault("schemas", {})
         components["ProblemDetails"] = {
             "type": "object",
-            "required": ["type", "title", "status", "detail", "instance"],
+            "required": ["type", "title", "status", "detail", "instance", "request_id", "errors"],
+            "description": "backend가 만드는 오류 본문. 게이트웨이가 만든 오류에는 `request_id`와 `errors`가 없다.",
             "properties": {
                 "type": {"type": "string", "format": "uri-reference"},
                 "title": {"type": "string"},
@@ -945,11 +953,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "instance": {"type": "string"},
                 "request_id": {
                     "type": "string",
-                    "description": "응답 헤더 X-Request-ID와 같은 값. 게이트웨이가 만든 오류에는 없다.",
+                    "description": "응답 헤더 X-Request-ID와 같은 값.",
                 },
                 "errors": {
                     "type": "array",
-                    "description": "검증 오류의 자리와 문구. 다른 오류에서는 비어 있다. 게이트웨이가 만든 오류에는 없다.",
+                    "description": "검증 오류의 자리와 문구. 다른 오류에서는 비어 있다.",
                     "items": {
                         "type": "object", "required": ["field", "message"],
                         "properties": {"field": {"type": "string"}, "message": {"type": "string"}},
@@ -977,6 +985,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "장소 지도 혼잡(입장 거절). 계산을 시작하지 않았으며 Retry-After 초 뒤 같은 조건으로 다시 조회할 수 있다.",
             ("/v1/transport/features/places", "get", "504"):
                 "장소 지도 시한(기본 25초) 초과. 계산을 취소했다. 범위를 좁히거나 Retry-After 초 뒤 다시 조회한다.",
+            ("/v1/transport/statistics", "get", "429"): "다른 집계가 돌고 있다. Retry-After 초 뒤 다시 조회한다.",
+            ("/v1/admin/collect", "post", "429"): "제공기관의 호출 제한이 풀리지 않았다. Retry-After 초 뒤 다시 실행한다.",
         }
         for code in ("429", "504"):
             for name in ("stations", "map", "search"):
@@ -3503,6 +3513,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "공공데이터 API 요청 한도에 도달해 현재 수집을 잠시 멈췄습니다. "
                     f"{blocked_until_kst} 이후에 다시 시도해 주세요."
                 ),
+                headers={"Retry-After": _seconds_until(rate_limit_state.blocked_until)},
             )
 
         latest_snapshot = await _load_latest_snapshot_metadata(session)
@@ -3536,6 +3547,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "공공데이터 API 요청 한도에 도달해 현재 수집을 잠시 멈췄습니다. "
                         f"{blocked_until_kst} 이후에 다시 시도해 주세요."
                     ),
+                    headers={"Retry-After": _seconds_until(rate_limit_state.blocked_until)},
                 )
             raise HTTPException(
                 status_code=502,

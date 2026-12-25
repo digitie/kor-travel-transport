@@ -19464,6 +19464,7 @@
         "type": "object"
       },
       "ProblemDetails": {
+        "description": "backend가 만드는 오류 본문. 게이트웨이가 만든 오류에는 `request_id`와 `errors`가 없다.",
         "properties": {
           "code": {
             "description": "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·TRANSIENT_DB이며 Retry-After(초) 헤더를 함께 준다.",
@@ -19487,7 +19488,7 @@
             ]
           },
           "errors": {
-            "description": "검증 오류의 자리와 문구. 다른 오류에서는 비어 있다. 게이트웨이가 만든 오류에는 없다.",
+            "description": "검증 오류의 자리와 문구. 다른 오류에서는 비어 있다.",
             "items": {
               "properties": {
                 "field": {
@@ -19509,7 +19510,7 @@
             "type": "string"
           },
           "request_id": {
-            "description": "응답 헤더 X-Request-ID와 같은 값. 게이트웨이가 만든 오류에는 없다.",
+            "description": "응답 헤더 X-Request-ID와 같은 값.",
             "type": "string"
           },
           "status": {
@@ -19528,7 +19529,9 @@
           "title",
           "status",
           "detail",
-          "instance"
+          "instance",
+          "request_id",
+          "errors"
         ],
         "type": "object"
       },
@@ -25570,7 +25573,16 @@
                 }
               }
             },
-            "description": "애플리케이션 오류"
+            "description": "제공기관의 호출 제한이 풀리지 않았다. Retry-After 초 뒤 다시 실행한다.",
+            "headers": {
+              "Retry-After": {
+                "description": "다시 조회하기 전에 기다릴 초",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -39143,7 +39155,16 @@
                 }
               }
             },
-            "description": "애플리케이션 오류"
+            "description": "다른 집계가 돌고 있다. Retry-After 초 뒤 다시 조회한다.",
+            "headers": {
+              "Retry-After": {
+                "description": "다시 조회하기 전에 기다릴 초",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {

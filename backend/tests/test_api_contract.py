@@ -1,5 +1,7 @@
 """공용 OpenAPI 규약과의 대조: 오류 본문, 운영 경로, 인증 선언."""
 
+import asyncio
+
 import pytest
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.testclient import TestClient
@@ -106,3 +108,21 @@ def test_errors_are_declared(test_settings, path, codes):
     assert codes <= set(responses)
     for code in codes:
         assert responses[code]["content"] == {PROBLEM: {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}}
+
+
+def test_problem_schema_requires_what_every_backend_error_carries(test_settings, client):
+    required = create_app(test_settings).openapi()["components"]["schemas"]["ProblemDetails"]["required"]
+    assert {"request_id", "errors"} <= set(required) and "code" not in required
+    assert set(required) <= set(client.get("/v1/none").json())
+
+
+def test_other_origins_can_read_the_response_headers(client):
+    origin = client.app.state.settings.cors_origins[0]
+    response = client.get("/version", headers={"Origin": origin})
+    assert response.headers["access-control-expose-headers"] == "ETag, Retry-After, X-Request-ID"
+
+
+def test_busy_statistics_say_when_to_retry(client):
+    client.app.state.transport_statistics_miss_semaphore = asyncio.Semaphore(0)
+    response = client.get("/v1/transport/statistics")
+    assert response.status_code == 429 and response.headers["retry-after"] == "2"

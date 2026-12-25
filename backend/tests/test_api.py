@@ -1628,6 +1628,7 @@ def test_admin_collect_returns_upstream_rate_limit_error(tmp_path: Path) -> None
         response = client.post("/v1/admin/collect", headers=ADMIN_HEADERS)
         assert response.status_code == 429
         assert "공공데이터 API 요청 한도" in response.json()["detail"]
+        assert int(response.headers["retry-after"]) >= 1
 
 
 def test_admin_collect_continues_incheon_when_kac_rate_limited(tmp_path: Path) -> None:
@@ -1749,3 +1750,4 @@ def test_admin_collect_raises_429_when_collection_fails_due_to_rate_limit(tmp_pa
 
         assert response.status_code == 429
         assert "공공데이터 API 요청 한도" in response.json()["detail"]
+        assert int(response.headers["retry-after"]) >= 1
