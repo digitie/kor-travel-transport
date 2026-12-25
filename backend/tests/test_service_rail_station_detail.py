@@ -283,7 +283,7 @@ def test_keys_auth_and_etag_follow_the_timetable_export(client):
     assert first.headers["cache-control"] == "private, no-cache"
     assert _get(client, _key("2", "시청"), **{"If-None-Match": first.headers["etag"]}).status_code == 304
     denied = client.get("/v1/service/exports/rail-stations/{}/detail".format(quote(_key("2", "시청"), safe="")))
-    assert denied.status_code == 404 and "code" not in denied.json()
+    assert denied.status_code == 404 and denied.json()["code"] == "ROUTE_NOT_FOUND"
 
 
 def test_amenities_say_listed_missing_or_not_collected(client):

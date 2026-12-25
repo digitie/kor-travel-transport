@@ -51,7 +51,7 @@ DISTRIBUTION_STATEMENT_TIMEOUT_MS = 12_000
 DISTRIBUTION_TIMEOUT_DETAIL = "가격 분포 조회가 제시간에 끝나지 않았습니다. 잠시 후 다시 조회하세요."
 NO_GENERATION_DETAIL = "공개된 유가 통계 세대가 없습니다."
 
-#: 404 problem의 가산 `code`. 인증·접속 주소가 맞지 않아 경로를 숨긴 404에는 code가 없다.
+#: 404 problem의 가산 `code`. 인증·접속 주소가 맞지 않아 경로를 숨긴 404의 code는 공통 값 `ROUTE_NOT_FOUND`다.
 STATION_NOT_FOUND = "STATION_NOT_FOUND"
 STATION_REGION_UNKNOWN = "STATION_REGION_UNKNOWN"
 STATION_NOT_PRICED = "STATION_NOT_PRICED"
@@ -178,7 +178,7 @@ def build_price_distribution_router(get_db: Callable[..., AsyncIterator[AsyncSes
         시군구 분포도 `sufficient=false`(그래프를 그리지 않는다)다 — 이것은 200이다. 명시한 유종을 팔지 않으면
         `station.sells_product=false`, `price=null`, `comparisons=[]`다.
         404 problem의 `code`: `STATION_NOT_FOUND`(모르는 자연키), `STATION_REGION_UNKNOWN`(지역 정보 없음),
-        `STATION_NOT_PRICED`(현재 공개 세대에 가격 없음). 인증 실패 404에는 code가 없다. 공개 통계 세대가 없으면 503
+        `STATION_NOT_PRICED`(현재 공개 세대에 가격 없음). 인증 실패 404의 code는 공통 값 `ROUTE_NOT_FOUND`다. 공개 통계 세대가 없으면 503
         `EXPORT_NO_PUBLISHED_STATISTICS`, 문장 상한(12초) 초과는 503 `EXPORT_QUERY_TIMEOUT`이며 둘 다 `meta`가 없다.
         """
         try:
