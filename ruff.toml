@@ -1,0 +1,2 @@
+# common 원본과 바이트까지 같아야 하는 사본. 고치면 사본 대조가 막으므로 lint에서 뺀다.
+extend-exclude = ["scripts/_common"]

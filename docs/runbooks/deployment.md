@@ -172,6 +172,27 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 
 - **올릴 때:** backend(core)를 먼저 바꾸고 관리, 유가, 전기차의 화면과 게이트웨이를 바꾼다.
 - **되돌릴 때:** 관리, 유가, 전기차의 화면과 게이트웨이를 이미지와 Compose까지 먼저 되돌리고 backend를 되돌린다.
+- 공용 1.16 앞뒤의 화면과 API가 섞이면 수집의 미리 보기가 422다. 위 순서를 지키면 새 화면이 옛 API를 부르는 때가 없다.
+
+### 설정값 — core 교체는 지금 컨테이너의 환경을 물려받는다(2026-12-26, PR #481)
+
+`apply-core-candidate`는 Compose로 만든 설정에서 `environment`를 지금 컨테이너의 값으로 바꿔 넣는다. 그래서 `.env.prod`나 Compose에 새로 적은
+환경값은 새 컨테이너에 들어가지 않는다. 환경이 아닌 메모리 한도와 healthcheck는 운영 폴더의 Compose에서 읽는다.
+
+| 이 release에서 바뀐 것 | 들어가는 길 |
+|---|---|
+| backend 메모리 한도 640 MiB, healthcheck의 `/readyz` | core를 바꾸기 **전에** 운영 폴더의 `docker-compose.shared.yml`을 이 release의 것으로 바꾼다. 빠뜨리면 한도가 앞의 값으로 돌아간다 |
+| `RELEASE_SHA` | Manager가 새 이미지의 값으로 바꾼다 |
+| 새 환경값 | 없다 |
+
+지표를 처음 켤 때는 `PROMETHEUS_METRICS_ENABLED`, `TRANSPORT_METRICS_TOKEN`, `TRUSTED_HOSTS_CSV` 셋이 필요하다. `--enable-transport-metrics`만 이 셋을
+`.env.prod`에서 읽어 backend에 넣는다. 조건은 다음과 같고, 하나라도 어긋나면 교체하지 않는다.
+
+- 세 이름이 `.env.prod`에 한 번씩, 따옴표와 보간 없이 있다. `PROMETHEUS_METRICS_ENABLED`는 `true`다.
+- `TRUSTED_HOSTS_CSV`는 지금 컨테이너의 목록에 이 서버의 주소를 더한 것이다. 이미 들어 있으면 목록 그대로다.
+- 이 옵션은 처음 한 번만 쓴다. 그 뒤의 교체는 물려받는다. 서버를 다시 올릴 때 읽는 `transport.env`에도 같은 값을 둔다.
+
+교체한 뒤 `docker inspect`로 메모리 한도와 healthcheck를 보고, `/v1/ops/metrics`가 토큰 없이는 거절되고 토큰이 있으면 답하는지 본다. 값은 출력하지 않는다.
 
 ### 유가 06:40 — 바꾸는 날의 아침 회차(2026-12-25, PR #481)
 
@@ -312,13 +333,16 @@ Manager `apply-core-candidate transport`는 receipt의 `instigators`와 견줘 T
 배포 담당이 common의 도구 사본 [`scripts/_common/dagster_quiesce.py`](../../scripts/_common/dagster_quiesce.py)로 한다. 옵션과 종료 코드,
 실패했을 때 할 일은 common `docs/runbooks/dagster-quiesce.md`가 정본이다. 여기에는 Transport에서 정한 것만 적는다.
 
-운영 서버에서 `digitie`로 돌린다. 승인된 release source clone의 `scripts/_common/`을 그대로 쓴다. 옆의 `dagster_deploy_runs.py`가 있어야 한다.
+운영 서버에서 `digitie`로 돌린다. 승인된 release source clone의 `scripts/_common/`에서 두 파일을 **저장소 밖의 배포 폴더로 복사한 뒤** 그것으로 멈추고
+되살린다. 저장소를 앞 커밋으로 되돌리면 도구가 사라져 `restore`를 부를 수 없다.
 
 ```bash
 set -o pipefail
 SRC=<승인된 release source clone>
 S=/mnt/media/kor-travel/build/transport/quiesce-<배포 이름>.json      # 배포마다 새 이름. 경로를 배포 기록에 적는다
-q() { python3 "$SRC/scripts/_common/dagster_quiesce.py" --location kor-travel-transport \
+Q=/mnt/media/kor-travel/build/transport/quiesce-tool-<배포 이름>       # 저장소 밖. 되살린 뒤에도 남겨 둔다
+mkdir "$Q" && cp "$SRC"/scripts/_common/{dagster_quiesce,dagster_deploy_runs}.py "$Q"/
+q() { python3 "$Q/dagster_quiesce.py" --location kor-travel-transport \
   --code-server kor-travel-transport-dagster-code-server-1 "$@"; }
 ls /mnt/media/kor-travel/build/transport/quiesce-*.json                # 앞 배포가 남긴 파일이 있으면 먼저 확인한다
 q status
