@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TransportError } from "./journey";
+import { errorRequestId, TransportError } from "./journey";
 
 /**
  * `Retry-After`(RFC 9110: 0 이상 정수 초 또는 HTTP-date)를 초로 바꾼다. 없거나 읽을 수 없으면 0이다.
@@ -30,7 +30,7 @@ export async function publicFuelGet<T>(path: string, signal?: AbortSignal): Prom
     const body = await response.json().catch(() => null) as { detail?: unknown } | null;
     const message = typeof body?.detail === "string" && /[가-힣]/.test(body.detail)
       ? body.detail : "유가 정보를 불러오지 못했습니다. 다시 확인해 주세요.";
-    throw new TransportError(message, response.status, Number.isFinite(seconds) ? Math.max(0, seconds) : 0);
+    throw new TransportError(message, response.status, Number.isFinite(seconds) ? Math.max(0, seconds) : 0, undefined, errorRequestId(response, body));
   }
   return response.json() as Promise<T>;
 }
@@ -61,18 +61,18 @@ export async function refreshPublicFuel(target: FuelRefreshRequest) {
     cache: "no-store",
     credentials: "omit",
   });
-  if (!response.ok) throw refreshError(response.status);
+  if (!response.ok) throw refreshError(response.status, errorRequestId(response));
   const payload: unknown = await response.json();
   const streamedError = streamedRefreshError.safeParse(payload);
-  if (streamedError.success) throw refreshError(streamedError.data.error_status);
+  if (streamedError.success) throw refreshError(streamedError.data.error_status, errorRequestId(response, payload));
   return fuelRefreshResponse.parse(payload);
 }
 
 const streamedRefreshError = z.object({ error_status: z.number().int().min(400).max(599) });
 
-function refreshError(status: number) {
+function refreshError(status: number, requestId?: string) {
   const detail = status === 429 ? "잠시 뒤 다시 시도해 주세요."
     : status === 409 || status === 422 ? "지도 범위를 좁힌 뒤 다시 시도해 주세요."
     : "유가를 업데이트하지 못했습니다.";
-  return new TransportError(detail, status, 0);
+  return new TransportError(detail, status, 0, undefined, requestId);
 }

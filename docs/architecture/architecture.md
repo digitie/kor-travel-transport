@@ -224,8 +224,11 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
 `docs/openapi.json`(`scripts/export_openapi.py`로 재생성).
 
 - `GET /health`, `GET /readyz`, `GET /version` — 비버저닝 고정
-  - `/readyz`는 DB에 닿지 않으면 503이다. `/version`은 이미지를 만든 커밋을 준다. 공개 게이트웨이는 두 경로를 열지 않는다.
-  - 컨테이너와 배포 도구는 아직 `/health`를 본다. `/readyz`로 옮긴 뒤 `/health`에서 DB 조회를 뺀다.
+  - `/health`는 프로세스가 살아 있는지만 본다(DB를 읽지 않는다). 배포 도구가 `release_sha`와 `reference_payload_fingerprint`를 읽는다.
+  - `/readyz`는 DB에 닿지 않으면 503이다. 컨테이너 healthcheck, 배포의 기다리기, 공개 화면의 상태 확인이 이것을 본다.
+  - `/version`은 이미지를 만든 커밋을 준다. 공개 게이트웨이는 열지 않는다.
+- 지도 범위와 중심의 질의는 `min_lon,min_lat,max_lon,max_lat`과 `center_lon,center_lat`이다(장소 지도, 전기차 지도와 목록).
+  옛 이름(`min_longitude` 등)도 받는다. 한 요청에 두 벌을 섞거나 일부만 주면 422다.
 - `GET /v1/parking/current`
   - 현재 주차 현황
 - `GET /v1/parking/analytics/timeseries`
@@ -279,19 +282,20 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
 - **형태**: RFC 7807 본문(`type`/`title`/`status`/`detail`/`instance`)과 한국어 `detail`은 그대로다. 기계 판독 사유가
   있는 응답에만 `code`(패턴 `^[A-Z][A-Z0-9_]*$`)를 더한다. 사유가 "잠시 뒤 다시"인 503은 HTTP `Retry-After: <정수 초>`를
   함께 준다.
-- **구현**: `backend/app/core/problems.py`(`CodedHTTPException`, `problem_body`). 공용 `HTTPException` handler는 `code`가
-  있을 때만 본문에 더한다. `docs/openapi.json`의 `ProblemDetails`에 선택
-  속성 `code`를 선언하고, 내부 export 경로의 503에 `Retry-After` 헤더를 선언한다.
+- **구현**: `backend/app/core/problems.py`(`CodedHTTPException`, `problem_body`). `docs/openapi.json`의 `ProblemDetails`에
+  필수 속성 `code`를 선언하고, 내부 export 경로의 503에 `Retry-After` 헤더를 선언한다.
 - **`request_id`와 `errors[]`** (2026-12-25): backend가 만드는 모든 problem 본문에 있다. `request_id`는 응답 헤더
   `X-Request-ID`와 같다. `errors`는 검증 오류의 `{field, message}` 목록이고 다른 오류에서는 비어 있다. 검증 오류의
   `detail` 목록도 그대로 둔다. 응답이 나가는 한 곳(`backend/app/core/problem_fields.py`)에서 더한다.
   명세의 `ProblemDetails`도 두 필드를 필수로 적는다. 게이트웨이(nginx)가 만든 오류에는 두 필드가 없다.
 - **다른 출처의 브라우저**: CORS가 `ETag`, `Retry-After`, `X-Request-ID`를 읽을 수 있게 노출한다.
-- **`code`를 모든 오류에 붙이지 않는 까닭**: 내부 export의 404는 `code`가 없으면 인증 실패, 있으면 대상 없음이다. 소비자가
-  이 차이를 쓴다.
+- **공통 `code`** (2026-12-25): 고유한 사유가 없는 오류에는 상태별 공통 값이 들어간다(`COMMON_CODES`). 401 `UNAUTHORIZED`,
+  403 `FORBIDDEN`, 404 `ROUTE_NOT_FOUND`, 405 `METHOD_NOT_ALLOWED`, 409 `CONFLICT`, 422 `VALIDATION_ERROR`, 429 `RATE_LIMITED`,
+  500 `INTERNAL_ERROR`, 502 `BAD_GATEWAY`, 503 `SERVICE_UNAVAILABLE`, 504 `GATEWAY_TIMEOUT`, 그 밖은 `HTTP_ERROR`다. 없는 경로와
+  토큰이 맞지 않는 요청은 같은 값이라 구별되지 않는다. 게이트웨이가 만드는 problem 본문에도 `code`가 있다.
 - **인증 선언**: `docs/openapi.json`의 `TransportServiceToken`과 `TransportAdminToken`이다. 토큰이 맞지 않으면 401이 아니라
   404로 경로를 숨긴다.
-- **현재 `code`를 내는 곳**: `/v1/service/exports/*` 503뿐이다. code 사전과 의미·`Retry-After` 힌트는
+- **고유한 `code`**: `/v1/service/exports/*` 503 등이 낸다. code 사전과 의미·`Retry-After` 힌트는
   [Map 인계 문서](../map-service-exports-handoff.md)와 [ADR-013](../adr/013-internal-service-exports-for-map.md)이 정본이다.
 - **소비자 규칙**: `code`가 없거나, 모르는 값이거나, 공통 사전의 기본값(예: `SERVICE_UNAVAILABLE`)이면 상태 코드만의
   뜻으로 다룬다. 새 code 추가는 가산, 있는 code의 뜻 변경은 계약 변경이다.
@@ -395,8 +399,9 @@ legacy 병렬 요청 경로:
 - 계정: 관리 화면의 계정마다 권한(`admin`, `operator`)이 있다. 저장소는 `lib/session.ts`의 `adminAccounts()`이고, BFF의 `lib/auth.ts`가
   요청마다 계정의 이름과 권한을 읽는다. 읽지 못하면 503, 없거나 멈춘 계정은 401, 임시 비밀번호는 403이다. 계정 관리는
   [admin-password-rotation.md](../admin-password-rotation.md)에 있다.
-- 전달: 관리 API 호출마다 `x-transport-admin-roles`(관리자 토큰 `x-transport-admin-token`·행위자 `x-transport-admin-actor`와
-  같은 신뢰 경로). API는 토큰이 맞은 요청에서만 이 헤더를 본다(토큰이 틀리면 지금처럼 404).
+- 전달: 관리 API 호출마다 `X-Kor-Travel-Transport-Roles`(관리자 토큰 `X-Kor-Travel-Transport-Admin-Proxy-Secret`, 행위자
+  `X-Kor-Travel-Transport-Actor`·`-Actor-Name`과 같은 신뢰 경로). 옛 이름 `x-transport-admin-roles`·`-token`·`-actor`·`-actor-name`도
+  받는다. BFF는 두 이름을 같은 값으로 보내고, 값이 다르면 토큰이 없을 때와 같은 404다(`backend/app/core/admin_headers.py`). API는 토큰이 맞은 요청에서만 이 헤더를 본다(토큰이 틀리면 지금처럼 404).
 - 강제: API env `TRANSPORT_ADMIN_ROLES_REQUIRED`(운영 overlay `docker-compose.shared.yml`이 `true`). true면 헤더 누락도 403,
   false(개발·시험)면 누락을 `admin`으로 본다. 형식이 틀린 헤더는 늘 403(`code=ADMIN_ROLE_REQUIRED`)이다.
 - 경로별 최소 역할(`required_role`, 첫 일치. 모르는 쓰기는 admin):

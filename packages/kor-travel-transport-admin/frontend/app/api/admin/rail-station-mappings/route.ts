@@ -23,7 +23,7 @@ async function forward(admin: Admin, method: "GET" | "POST", body?: string) {
     });
     return new NextResponse(response.body, {
       status: response.status,
-      headers: { "cache-control": "no-store, private", "content-type": response.headers.get("content-type") ?? "application/json" },
+      headers: { "cache-control": "no-store, private", "content-type": response.headers.get("content-type") ?? "application/json", "x-request-id": response.headers.get("x-request-id") ?? "" },
     });
   } catch {
     return NextResponse.json({ detail: "역 매핑 API에 연결하지 못했습니다." }, { status: 502, headers: { "cache-control": "no-store, private" } });

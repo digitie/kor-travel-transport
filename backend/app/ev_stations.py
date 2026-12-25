@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, select, text
 
 from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import serialize_utc
+from app.core.viewport import Bounds, map_bounds
 from app.models import MobilityRecord as Record
 from app.schemas import (
     EvCharger,
@@ -201,17 +202,14 @@ def ev_router(get_db):
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0, le=10000000),
         generation: str | None = generation_query,
-        min_longitude: float | None = Query(None, ge=-180, le=180),
-        min_latitude: float | None = Query(None, ge=-90, le=90),
-        max_longitude: float | None = Query(None, ge=-180, le=180),
-        max_latitude: float | None = Query(None, ge=-90, le=90),
+        bounds: Bounds | None = Depends(map_bounds),
         session=Depends(get_db),
     ):
         """이름·주소·운영사·충전소 ID 검색. 지도 범위는 네 경계를 모두 지정한다."""
         query = select(Record.match_key, Record.payload).where(EV)
-        bounds = (min_longitude, min_latitude, max_longitude, max_latitude)
-        if any(v is not None for v in bounds):
-            if (None in bounds or min_longitude > max_longitude or min_latitude > max_latitude):
+        if bounds:
+            min_longitude, min_latitude, max_longitude, max_latitude = bounds
+            if min_longitude > max_longitude or min_latitude > max_latitude:
                 raise HTTPException(422, "지도 범위의 네 경계와 순서를 확인하세요.")
             query = query.where(
                 Record.payload["longitude"].as_float().between(max(124, min_longitude), min(132, max_longitude)),

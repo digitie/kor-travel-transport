@@ -1,13 +1,14 @@
 """공용 OpenAPI 규약과의 대조: 오류 본문, 운영 경로, 인증 선언."""
 
 import asyncio
+import json
 
 import pytest
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.problem_fields import field_errors
+from app.core.problem_fields import COMMON_CODES, ProblemFieldsMiddleware, field_errors
 from app.main import create_app
 
 PROBLEM = "application/problem+json"
@@ -19,11 +20,11 @@ def test_validation_error_names_the_field(client):
     assert response.status_code == 422 and response.headers["content-type"] == PROBLEM
     assert int(response.headers["content-length"]) == len(response.content)
     assert body["request_id"] == response.headers["x-request-id"]
-    assert [error["field"] for error in body["errors"]] == [
-        "query.min_longitude", "query.min_latitude", "query.max_longitude", "query.max_latitude", "query.zoom"]
+    assert body["code"] == "VALIDATION_ERROR"
+    assert [error["field"] for error in body["errors"]] == ["query.zoom"]
     assert all(error["message"] for error in body["errors"])
     # 있던 필드는 그대로다.
-    assert body["detail"][0]["loc"] == ["query", "min_longitude"] and body["instance"] == "/v1/transport/ev/map"
+    assert body["detail"][0]["loc"] == ["query", "zoom"] and body["instance"] == "/v1/transport/ev/map"
 
 
 def test_every_kind_of_error_carries_the_request_id(client):
@@ -33,11 +34,39 @@ def test_every_kind_of_error_carries_the_request_id(client):
         body = response.json()
         assert response.status_code == 404 and body["errors"] == []
         assert body["request_id"] == response.headers["x-request-id"] != "-"
-        # 인증 실패와 "대상 없음"은 `code`가 있는지로 가른다. 없던 `code`를 만들지 않는다.
-        assert "code" not in body
+        assert body["code"] == "ROUTE_NOT_FOUND"
     assert hidden.json()["request_id"] != missing.json()["request_id"]
     wrong_method = client.delete("/health")
     assert wrong_method.status_code == 405 and wrong_method.json()["errors"] == []
+    assert wrong_method.json()["code"] == "METHOD_NOT_ALLOWED"
+
+
+@pytest.mark.parametrize("prefix", ["/v1/admin", "/v1/transport/admin", "/v1/ops"])
+def test_a_missing_route_and_a_refused_token_look_the_same(client, prefix):
+    real = {"/v1/admin": "/settings", "/v1/transport/admin": "/rail-station-mappings", "/v1/ops": "/capabilities"}
+    bodies = [client.get(prefix + path).json() for path in (real[prefix], "/none")]
+    for body in bodies:
+        del body["instance"], body["request_id"]
+    assert bodies[0] == bodies[1] and bodies[0]["code"] == "ROUTE_NOT_FOUND"
+
+
+@pytest.mark.parametrize("status,code", [*COMMON_CODES.items(), (400, "HTTP_ERROR"), (413, "HTTP_ERROR")])
+def test_common_codes_fill_only_what_is_missing(status, code):
+    async def body(given):
+        sent = []
+
+        async def app(_scope, _receive, send):
+            await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", PROBLEM.encode())]})
+            await send({"type": "http.response.body", "body": json.dumps(given).encode()})
+
+        async def send(message):
+            sent.append(message)
+
+        await ProblemFieldsMiddleware(app)({"type": "http", "method": "GET"}, None, send)
+        return json.loads(sent[1]["body"])["code"]
+
+    assert asyncio.run(body({})) == asyncio.run(body({"code": None})) == code
+    assert asyncio.run(body({"code": "STATION_NOT_FOUND"})) == "STATION_NOT_FOUND"
 
 
 def test_only_problem_bodies_are_touched(client):
@@ -56,7 +85,8 @@ def test_only_problem_bodies_are_touched(client):
     added = app.router.routes[-len(routes):]
     app.router.routes[:] = [*added, *app.router.routes[:-len(routes)]]
     assert client.get("/__plain").json() == {"a": 1}
-    assert client.get("/__chunks").json() == {"type": "about:blank", "request_id": "mine", "errors": []}
+    assert client.get("/__chunks").json() == {
+        "type": "about:blank", "request_id": "mine", "code": "SERVICE_UNAVAILABLE", "errors": []}
     assert client.get("/__text").content == b"not json"
 
 
@@ -112,7 +142,7 @@ def test_errors_are_declared(test_settings, path, codes):
 
 def test_problem_schema_requires_what_every_backend_error_carries(test_settings, client):
     required = create_app(test_settings).openapi()["components"]["schemas"]["ProblemDetails"]["required"]
-    assert {"request_id", "errors"} <= set(required) and "code" not in required
+    assert {"code", "request_id", "errors"} <= set(required)
     assert set(required) <= set(client.get("/v1/none").json())
 
 
@@ -126,3 +156,43 @@ def test_busy_statistics_say_when_to_retry(client):
     client.app.state.transport_statistics_miss_semaphore = asyncio.Semaphore(0)
     response = client.get("/v1/transport/statistics")
     assert response.status_code == 429 and response.headers["retry-after"] == "2"
+
+
+NEW = {"min_lon": "126", "min_lat": "37", "max_lon": "128", "max_lat": "38"}
+OLD = {"min_longitude": "126", "min_latitude": "37", "max_longitude": "128", "max_latitude": "38"}
+
+
+@pytest.mark.parametrize("path,extra", [
+    ("/v1/transport/ev/stations", {}), ("/v1/transport/ev/map", {"zoom": "9"}),
+    ("/v1/transport/features/places", {"kind": "airport", "zoom": "13"}),
+])
+def test_map_reads_take_either_set_of_names_but_not_both(client, path, extra):
+    # 자료가 없으면 503일 수 있다. 여기서는 질의를 받아들였는지만 본다.
+    new, old = (client.get(path, params={**extra, **box}) for box in (NEW, OLD))
+    assert new.status_code == old.status_code != 422
+    if new.status_code == 200:
+        assert new.json().get("items") == old.json().get("items")
+    for wrong in ({**NEW, **OLD}, {**NEW, "min_longitude": "126"}, {"min_lon": "126"}, {"min_longitude": "126"},
+                  {"min_lon": "126", "min_latitude": "37", "max_lon": "128", "max_latitude": "38"},
+                  {**NEW, "min_lon": "129"}, {**NEW, "max_lat": "91"}, {**NEW, "min_lat": "nan"}):
+        assert client.get(path, params={**extra, **wrong}).status_code == 422, wrong
+
+
+def test_map_center_takes_either_set_of_names(client):
+    path, area = "/v1/transport/features/places", {"kind": "fuel_station", "zoom": "13", **NEW}
+    for center in ({"center_lon": "127", "center_lat": "37.5"}, {"center_longitude": "127", "center_latitude": "37.5"}):
+        assert "fuel_center_sigungu" in client.get(path, params={**area, **center}).json()
+    for wrong in ({"center_lon": "127"}, {"center_lon": "127", "center_latitude": "37.5"},
+                  {"center_lon": "127", "center_lat": "37.5", "center_longitude": "127", "center_latitude": "37.5"}):
+        assert client.get(path, params={**area, **wrong}).status_code == 422, wrong
+
+
+def test_the_map_bounds_are_required_for_the_ev_map(client):
+    assert client.get("/v1/transport/ev/map", params={"zoom": "9"}).status_code == 422
+
+
+def test_readable_names_come_first_in_the_schema(test_settings):
+    paths = create_app(test_settings).openapi()["paths"]
+    for path in ("/v1/transport/ev/stations", "/v1/transport/ev/map", "/v1/transport/features/places"):
+        found = {item["name"]: item.get("deprecated", False) for item in paths[path]["get"]["parameters"]}
+        assert [found[name] for name in NEW] == [False] * 4 and [found[name] for name in OLD] == [True] * 4

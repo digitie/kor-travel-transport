@@ -541,7 +541,9 @@ CODE_SERVER_ROLLBACK_ELIGIBLE=false
 CODE_SERVER_ROLLBACK_BLOCKER="code-server·location 검증 뒤 backend·frontend 검증이 실패했다"
 health_payload=""
 for attempt in $(seq 1 30); do
-  if health_payload="$(curl -fsS "http://127.0.0.1:${PUBLIC_API_PORT:-12302}/health" 2>/dev/null)"; then
+  # /readyz는 DB까지 보고, release는 /health에서 읽는다.
+  if curl -fsS -o /dev/null "http://127.0.0.1:${PUBLIC_API_PORT:-12302}/readyz" 2>/dev/null \
+    && health_payload="$(curl -fsS "http://127.0.0.1:${PUBLIC_API_PORT:-12302}/health" 2>/dev/null)"; then
     break
   fi
   if [[ "${attempt}" == "30" ]]; then

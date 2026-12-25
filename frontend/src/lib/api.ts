@@ -22,7 +22,9 @@ const DEFAULT_API_BASE_PATH = "/api/backend";
 export class ApiError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    /** 서버가 매긴 요청 번호. 기록에서 이 실패를 찾을 때 쓴다. */
+    readonly requestId?: string
   ) {
     super(message);
     this.name = "ApiError";
@@ -70,16 +72,14 @@ function buildAnalyticsUrl(
   return `${baseUrl}${path}?${params.toString()}`;
 }
 
-async function readErrorMessage(response: Response): Promise<string> {
-  try {
-    const payload = (await response.json()) as { detail?: string };
-    if (payload.detail) {
-      return payload.detail;
-    }
-  } catch {
-    // Ignore JSON parse failures and fall back to a generic message.
-  }
-  return `API request failed: ${response.status}`;
+async function readError(response: Response): Promise<ApiError> {
+  // 본문이 JSON이 아니면 상태만 담은 문구를 쓴다.
+  const payload = (await response.json().catch(() => null)) as { detail?: string; request_id?: string } | null;
+  return new ApiError(
+    payload?.detail || `API request failed: ${response.status}`,
+    response.status,
+    response.headers?.get("x-request-id") || payload?.request_id || undefined
+  );
 }
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -95,7 +95,7 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    throw new ApiError(await readErrorMessage(response), response.status);
+    throw await readError(response);
   }
 
   return response.json() as Promise<T>;

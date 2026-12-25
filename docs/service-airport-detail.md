@@ -10,13 +10,13 @@
   transport service export를 **서버 대 서버로 직접** 부른다. 공항 키는 Map이 준 IATA 코드(`/v1/service/exports/airports`의
   `code`)다. 시트를 열 때 두 경로를 병렬로 한 번씩 부른다.
 - 인증·경계는 다른 export와 같다([생산자 운영 계약](architecture/service-exports.md) §1): 토큰
-  `X-Kor-Travel-Transport-Service-Token`과 허용 대역 peer가 모두 맞아야 하고, 어긋나면 **code 없는 404**다. 운영은 API gateway
+  `X-Kor-Travel-Transport-Service-Token`과 허용 대역 peer가 모두 맞아야 하고, 어긋나면 **404 `ROUTE_NOT_FOUND`**(공통 값)다. 운영은 API gateway
   (12301) export location이 앞단이며 PinVi 호스트가 `TRANSPORT_EXPORT_CONSUMER_CIDR` allowlist에 있어야 한다(운영 작업, 이 변경 밖).
 - **gateway 동시 상한**: 상세 시트 경로(이 두 경로, 역 시간표, 주유소 가격 분포)는 운영 API gateway(12301)에서 Map 일괄 paging과
   **다른 몫**(`transport_export_detail`, listener 전체 8)을 쓴다. 넘으면 gateway가 503 problem `code=EXPORT_BUSY`, `Retry-After: 10`을
   낸다(backend에 닿지 않는다). 같은 요청을 Retry-After 뒤 짧게 유한 재시도한다.
 - 응답 공통: weak ETag(`meta.generated_at` 제외 본문) — `If-None-Match` 일치 시 304, 512바이트 이상 gzip, `Cache-Control: private, no-cache`.
-  404 problem의 가산 `code`가 "대상 없음"을 가른다(인증 404에는 code가 없다). 503은 모두 `code`와 `Retry-After`가 있다
+  404 problem의 고유한 `code`가 "대상 없음"을 가른다(인증 404는 공통 값 `ROUTE_NOT_FOUND`다). 503은 모두 `code`와 `Retry-After`가 있다
   ([503 code 표](map-service-exports-handoff.md#503-사유-code와-retry-after-2026-11-24)).
 
 | 시트 요소 | 요청 | 쓰는 필드 |

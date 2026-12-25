@@ -134,6 +134,7 @@ def test_gateway_requires_consumer_allowlist_for_service_exports() -> None:
     gateway = (_GATEWAY_ROOT / "deploy/transport-admin/api-gateway.conf.template").read_text(encoding="utf-8")
     # 운영 소비자 전용 경로만 예외이며, 공개 프록시는 계속 service 경로를 전달하지 않는다.
     locations = re.findall(r"^    location (.+?) \{", gateway, re.MULTILINE)
+    assert locations.pop(1) == "= /readyz"
     assert locations[0] == "= /health"
     # 공개 장소 조회는 limit 상한을 고정하는 정확 일치 location이 정규식보다 먼저 선택된다.
     assert locations[1] == "= /v1/transport/features/places"

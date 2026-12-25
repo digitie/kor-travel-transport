@@ -1,6 +1,7 @@
 {
   "name": "kor-travel-transport-admin-frontend",
   "version": "0.1.0-dev",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 12305",

@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
       redirect: "error", signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]) });
     const outputHeaders = new Headers(NO_STORE);
     // x-limit-applied: places 200에 backend가 붙인 적용 limit(gateway 상한 900에 묶였는지).
-    for (const name of ["content-type", "etag", "retry-after", "x-limit-applied"]) {
+    for (const name of ["content-type", "etag", "retry-after", "x-limit-applied", "x-request-id"]) {
       const value = response.headers.get(name); if (value !== null) outputHeaders.set(name, value);
     }
     if (response.status === 304 || response.status === 204) {

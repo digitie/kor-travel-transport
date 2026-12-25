@@ -95,7 +95,7 @@ API 프로세스 안의 반복 작업(`app/services/ev_status.py`의 `keep_polli
 
 ### `GET /v1/transport/ev/map`
 
-- 입력: `min_longitude`, `min_latitude`, `max_longitude`, `max_latitude`, `zoom`(4~20), `speed`(쉼표로 잇는다. 생략하면 모두), `center_longitude`와 `center_latitude`(생략하면 범위의 가운데)
+- 입력: `min_lon`, `min_lat`, `max_lon`, `max_lat`, `zoom`(4~20), `speed`(쉼표로 잇는다. 생략하면 모두), `center_lon`과 `center_lat`(생략하면 범위의 가운데). 좌표는 옛 이름(`min_longitude` 등)도 받는다
 - 출력: `status_received_at`, `collected_at`, `generation`, `counts{stations, chargers, available}`, `clusters[{longitude, latitude, count}]`, `items[…]`, `nearest[…]`
 - `items`의 한 곳: `station_id`, `name`, `address`, `longitude`, `latitude`, `speed`, `max_kw`, `available`, `total`
 - `counts`는 늘 범위 전체의 합이다.

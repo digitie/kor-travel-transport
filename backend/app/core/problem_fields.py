@@ -1,8 +1,8 @@
-"""오류 본문에 `request_id`와 `errors[]`를 더한다(공용 OpenAPI 규약 M3).
+"""오류 본문에 `request_id`와 `errors[]`를 더하고 빠진 `code`를 채운다(공용 OpenAPI 규약 M3).
 
 problem+json을 만드는 곳이 여럿이라(예외 handler, 관리자 문지기, export 응답) 응답이 나가는 한 곳에서 더한다.
-이미 있는 필드는 바꾸지 않는다. `code`도 새로 붙이지 않는다. 내보내기의 404는 `code`가 없으면 인증 실패, 있으면 대상
-없음이라는 뜻이다(`app/core/problems.py`).
+이미 있는 필드는 바꾸지 않는다. `code`가 없으면 상태마다 정한 공통 값을 넣는다. 공통 값은 사유가 아니라 상태를 되풀이한
+것이라, 읽는 쪽은 `code`가 없는 것과 똑같이 다룬다.
 """
 
 from __future__ import annotations
@@ -13,6 +13,12 @@ from typing import Any
 from kortravelcommon.ops.request_id import current_request_id
 
 _MEDIA_TYPE = b"application/problem+json"
+#: 고유한 사유가 없는 오류의 `code`. 앱마다 같은 이름을 쓴다. 404는 인증 실패, 없는 경로, 대상 없음이 모두 같은 값이다.
+COMMON_CODES = {
+    401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "ROUTE_NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 409: "CONFLICT",
+    422: "VALIDATION_ERROR", 429: "RATE_LIMITED", 500: "INTERNAL_ERROR", 502: "BAD_GATEWAY",
+    503: "SERVICE_UNAVAILABLE", 504: "GATEWAY_TIMEOUT",
+}
 
 
 def field_errors(detail: Any) -> list[dict[str, str]]:
@@ -23,13 +29,15 @@ def field_errors(detail: Any) -> list[dict[str, str]]:
             for item in detail if isinstance(item, dict)]
 
 
-def _extend(body: bytes) -> bytes:
+def _extend(body: bytes, status: int) -> bytes:
     try:
         content = json.loads(body)
     except ValueError:
         return body
     if not isinstance(content, dict):
         return body
+    if content.get("code") is None:
+        content["code"] = COMMON_CODES.get(status, "HTTP_ERROR")
     content.setdefault("request_id", current_request_id() or "-")
     content.setdefault("errors", field_errors(content.get("detail")))
     return json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()
@@ -59,7 +67,7 @@ class ProblemFieldsMiddleware:
                 chunks.append(message.get("body", b""))
                 if message.get("more_body"):
                     return
-                body = _extend(b"".join(chunks))
+                body = _extend(b"".join(chunks), start["status"])
                 headers = [(name, value) for name, value in start["headers"] if name.lower() != b"content-length"]
                 await send({**start, "headers": [*headers, (b"content-length", str(len(body)).encode())]})
                 start = None

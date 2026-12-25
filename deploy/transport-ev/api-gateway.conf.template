@@ -2,6 +2,7 @@
 map $request_uri $ev_route {
     default "";
     ~^/health$ health;
+    ~^/readyz$ ready;
     ~^/v1/transport/ev/stations(?:[?]|$) list;
     "~^/v1/transport/ev/stations/[A-Za-z0-9_-]{1,64}(?:[?]|$)" detail;
     ~^/v1/transport/ev/map(?:[?]|$) map;
@@ -15,16 +16,18 @@ map $args $ev_duplicate {
 # 좌표 범위·순서와 디코딩한 검색어의 길이는 기존 FastAPI 검증을 그대로 거친다.
 map "$ev_route:$args" $ev_query {
     default 0;
-    ~^(health|list|detail):$ 1;
+    ~^(health|ready|list|detail):$ 1;
     "~^detail:generation=[0-9a-f]{64}$" 1;
-    "~^list:(?:(?:q=(?:[A-Za-z0-9._~*+-]|%(?!00)[0-9a-fA-F]{2})*|limit=0*(?:[1-9][0-9]{0,2}|1000)|offset=0*(?:0|[1-9][0-9]{0,6}|10000000)|generation=[0-9a-f]{64}|(?:min|max)_(?:latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){1,8}$" 1;
-    "~^map:(?:(?:zoom=(?:[4-9]|1[0-9]|20)|speed=(?:slow|fast|rapid)(?:(?:,|%2[Cc])(?:slow|fast|rapid)){0,2}|(?:min|max|center)_(?:latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){5,8}$" 1;
+    "~^list:(?:(?:q=(?:[A-Za-z0-9._~*+-]|%(?!00)[0-9a-fA-F]{2})*|limit=0*(?:[1-9][0-9]{0,2}|1000)|offset=0*(?:0|[1-9][0-9]{0,6}|10000000)|generation=[0-9a-f]{64}|(?:min|max)_(?:lat|lon|latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){1,8}$" 1;
+    "~^map:(?:(?:zoom=(?:[4-9]|1[0-9]|20)|speed=(?:slow|fast|rapid)(?:(?:,|%2[Cc])(?:slow|fast|rapid)){0,2}|(?:min|max|center)_(?:lat|lon|latitude|longitude)=-?[0-9]+(?:[.][0-9]+)?(?:[eE](?:-|%2[Bb])?[0-9]+)?)(?:&(?=.)|$)){5,8}$" 1;
     "~^search:(?:(?:q=(?:[A-Za-z0-9._~*+-]|%(?!00)[0-9a-fA-F]{2})+|speed=(?:slow|fast|rapid)(?:(?:,|%2[Cc])(?:slow|fast|rapid)){0,2})(?:&(?=.)|$)){1,2}$" 1;
 }
-map "$arg_min_longitude:$arg_min_latitude:$arg_max_longitude:$arg_max_latitude" $ev_bounds {
+# 네 경계를 새 이름이나 옛 이름 한 벌로만 받는다.
+map "$arg_min_lon:$arg_min_lat:$arg_max_lon:$arg_max_lat|$arg_min_longitude:$arg_min_latitude:$arg_max_longitude:$arg_max_latitude" $ev_bounds {
     default 0;
-    ":::" 1;
-    ~^[^:]+:[^:]+:[^:]+:[^:]+$ 1;
+    ":::|:::" 1;
+    "~^[^:|]+:[^:|]+:[^:|]+:[^:|]+[|]:::$" 1;
+    "~^:::[|][^:|]+:[^:|]+:[^:|]+:[^:|]+$" 1;
 }
 map $http_origin $ev_origin {
     default "";

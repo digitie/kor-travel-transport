@@ -195,7 +195,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                        "TEST_DATABASE_URL": database, "PYTHONUNBUFFERED": "1"}
         # 임시 폴더를 나눈다. 기본 위치는 세 번 전 것을 지우므로 함께 도는 프로세스가 서로 지울 수 있다.
         # 한 시험이 5분 넘게 멈추면 모든 스레드의 위치를 로그에 남긴다. 끝내지는 않는다(job의 timeout-minutes가 끝낸다).
-        command = ["pytest", "-q", "--durations=25", "-o", "faulthandler_timeout=300", "-p", "pytest_ci_record",
+        command = ["pytest", "-q", "-rs", "--durations=25", "-o", "faulthandler_timeout=300", "-p", "pytest_ci_record",
                    f"--basetemp={record.parent.parent / f'pytest-worker-{worker}'}", *files]
         process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, encoding="utf-8", errors="replace")

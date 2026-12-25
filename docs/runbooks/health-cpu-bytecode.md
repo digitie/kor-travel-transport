@@ -16,8 +16,7 @@ PUBLIC_API_PORT(shared overlay 기본 12302, #90 이후)를 각 Compose의 실�
 body EOF 읽기는 제거된다. 새 CLI는 loopback GET, 최대16KiB 완전한 헤더, 전체4초 예산,
 2xx만 성공이며 redirect/retry를 하지 않는다. 4초는 모듈 시작 이후 HTTP 논리 예산이다.
 Python cold startup/import를 포함하는 Docker timeout5초의 성공 보장이 아니다. 헤더만 읽으므로 body 완전성 검증과 동등하지 않다.
-/health handler의 DB 조회·seeded DTO·오류 상태는 바꾸지 않는다. DB 없는 liveness로
-표현하지 않는다. Common 없는 구 이미지에 선언부터 적용하면 모듈 없음으로 실패하므로
+2026-12-25부터 `/health`는 DB를 읽지 않고 healthcheck는 `/readyz`를 본다. Common 없는 구 이미지에 선언부터 적용하면 모듈 없음으로 실패하므로
 **소비 이미지에 CLI 존재를 확인한 뒤 Compose 선언을 적용**한다.
 
 ## 전체 운영 점검 간격

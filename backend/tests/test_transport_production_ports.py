@@ -59,7 +59,7 @@ def test_gateway_and_admin_capability_use_current_api_port():
     admin = (SCRIPTS / "deploy-transport-admin-prod.sh").read_text()
     locations = dict(re.findall(r"^    location ([^\n]+) \{\n(.*?)^    }", gateway, re.MULTILINE | re.DOTALL))
     assert {
-        "= /health", "^~ /v1/service/exports/", "= /mcp",
+        "= /health", "= /readyz", "^~ /v1/service/exports/", "= /mcp",
         "~ ^/v1/transport/rail/general/(catalog|stations|timetable|guide)$",
     } <= locations.keys()
     assert any(location.startswith("~ ^/v1/transport/(") for location in locations)

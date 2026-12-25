@@ -9,7 +9,7 @@ export function parseSharedStation(search:Pick<URLSearchParams,"get">):SharedSta
  const parsed=requestSchema.safeParse({station:search.get("station"),latitude:search.get("latitude"),longitude:search.get("longitude"),product:product.safeParse(search.get("product")).success?search.get("product"):"B027"});return parsed.success?parsed.data:null;
 }
 export function sharedStationPath(q:Pick<SharedStationRequest,"latitude"|"longitude">){
- const params=new URLSearchParams({kind:"fuel_station",source:"opinet_browser",cluster:"false",zoom:"19",limit:"100",days:"30",min_latitude:String(q.latitude-.001),max_latitude:String(q.latitude+.001),min_longitude:String(q.longitude-.001),max_longitude:String(q.longitude+.001)});
+ const params=new URLSearchParams({kind:"fuel_station",source:"opinet_browser",cluster:"false",zoom:"19",limit:"100",days:"30",min_lat:String(q.latitude-.001),max_lat:String(q.latitude+.001),min_lon:String(q.longitude-.001),max_lon:String(q.longitude+.001)});
  return `fuel/places?${params}`;
 }
 const price=z.object({product_code:z.string().max(20),price:z.number().finite().nullable(),observed_at:z.string().max(100),collected_at:z.string().max(100).nullable().optional()});

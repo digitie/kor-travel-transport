@@ -1,9 +1,9 @@
 """RFC 7807 problem의 기계 판독 사유 `code`와 `Retry-After` (ADR-013 개정 2026-11-24).
 
 오류 본문은 지금처럼 `type/title/status/detail/instance` problem+json이고 한국어 `detail` 문장도 그대로다.
-여기에 가산 확장 멤버 `code`(UPPER_SNAKE 문자열)와 HTTP `Retry-After: <정수 초>` 헤더를 더한다. `code`가 없는
-응답은 지금까지와 정확히 같은 뜻이다 — 소비자(kor-travel-map)는 `code`가 없거나 모르는 값이면 기존 동작으로
-돌아간다. 계약 전문은 `docs/map-service-exports-handoff.md`의 "503 사유 code와 Retry-After" 절이다.
+여기에 가산 확장 멤버 `code`(UPPER_SNAKE 문자열)와 HTTP `Retry-After: <정수 초>` 헤더를 더한다. 고유한 `code`가 없는
+오류에는 상태별 공통 값(`app/core/problem_fields.py`)이 들어가고, 소비자는 공통 값이나 모르는 값이면 `code`가 없는 것과
+같게 다룬다. 계약 전문은 `docs/map-service-exports-handoff.md`의 "503 사유 code와 Retry-After" 절이다.
 """
 
 from __future__ import annotations
@@ -160,7 +160,7 @@ def source_retry_after_seconds(state: Any, expected_run: timedelta, *, now: date
 
 
 def coded_not_found(request: Request, code: str, detail: str) -> JSONResponse:
-    """service export의 "대상 없음·제공 불가" 404 problem(가산 `code`). 인증 실패 404(code 없음)와 구분된다.
+    """service export의 "대상 없음·제공 불가" 404 problem(가산 `code`). 인증 실패 404(공통 값)와 구분된다.
 
     detail 응답처럼 캐시하지 않게 `Cache-Control: private, no-cache`를 싣는다(가격 분포 export의 404와 같다).
     """

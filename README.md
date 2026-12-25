@@ -165,7 +165,7 @@ n150 배포와 상태 확인은 [n150 배포 런북](docs/runbooks/deployment.md
 - `TRUSTED_HOSTS_CSV`는 운영 도메인/내부 호스트만 허용한다.
 - `ENABLE_API_DOCS=false`로 공개 API 문서를 닫는다.
 - 백업/복원·수동 수집·좌표 보정 API(`/v1/admin/*`·`/v1/transport/admin/*`, `collector-status` 제외)는
-  `x-transport-admin-token` 관리자 토큰이 있어야 열리고, 공개 웹 앱에는 백업·수동 수집 UI가 없다(ADR-012).
+  `X-Kor-Travel-Transport-Admin-Proxy-Secret` 관리자 토큰(옛 이름 `x-transport-admin-token`)이 있어야 열리고, 공개 웹 앱에는 백업·수동 수집 UI가 없다(ADR-012).
   수동 수집은 운영자가 호스트에서 토큰과 함께 직접 호출한다.
 
 ## 실데이터 수집
@@ -237,7 +237,7 @@ OPINET_BROWSER_TIMEOUT_MS=60000
 현재 데이터 즉시 갱신:
 
 ```bash
-curl -X POST -H "x-transport-admin-token: $TRANSPORT_ADMIN_WRITE_TOKEN" http://localhost:8000/v1/admin/collect
+curl -X POST -H "X-Kor-Travel-Transport-Admin-Proxy-Secret: $TRANSPORT_ADMIN_WRITE_TOKEN" http://localhost:8000/v1/admin/collect
 ```
 
 상태 확인:

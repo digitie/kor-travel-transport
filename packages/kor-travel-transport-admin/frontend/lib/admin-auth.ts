@@ -4,13 +4,13 @@ import { createAuthAuditRecorder, createHttpAuthAuditSink } from "@kor-travel/ui
 import { createAdminLoginLimit } from "@kor-travel/ui/admin-login-limit";
 import { trustedProxyHopsSetting } from "@kor-travel/ui/admin-request";
 
-import { opsAdminToken } from "./ops-admin";
+import { adminTokenHeaders, opsAdminToken } from "./ops-admin";
 import { adminOrigin } from "./origin";
 import { adminAccounts, adminSession, SESSION_AUDIENCE } from "./session";
 
 const send = createHttpAuthAuditSink({
   url: () => new URL("/v1/admin/auth-events", process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302"),
-  headers: () => ({ "x-transport-admin-token": opsAdminToken() ?? "" }),
+  headers: () => adminTokenHeaders(opsAdminToken() ?? ""),
   format: "record",
 });
 

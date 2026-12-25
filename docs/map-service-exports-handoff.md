@@ -142,8 +142,8 @@ PinVi 서버(직접 호출)이고 Map은 쓰지 않는다 — [공항 상세 계
 transport 앱이 `/v1/service/exports/*`에서 내는 모든 503(T1·T2·T3·T4·공공 주차장)은 지금까지의 RFC 7807 problem
 본문(`type`/`title`/`status`/`detail`/`instance`, 한국어 `detail` 문장 그대로)에 **가산 확장 멤버 `code`**
 (UPPER_SNAKE 문자열)를 싣고 HTTP **`Retry-After: <정수 초>`**를 함께 준다. 앞단 프록시·로드밸런서가 만든 503은
-이 계약 밖이다(code 없음 → 아래 하위 호환 규칙). 2026-12-25부터 모든 오류 본문에 `request_id`와 `errors[]`가 더해진다.
-있던 필드와 `code`의 뜻은 그대로다. 단, transport 배포에 속한 export gateway(12301)가 동시 요청 상한으로
+이 계약 밖이다(code 없음 → 아래 하위 호환 규칙). 2026-12-25부터 모든 오류 본문에 `request_id`와 `errors[]`가 더해지고,
+고유한 사유가 없는 오류에는 상태별 공통 `code`가 들어간다(아래 하위 호환 규칙대로 없는 것과 같다). 있던 필드와 `code`의 뜻은 그대로다. 단, transport 배포에 속한 export gateway(12301)가 동시 요청 상한으로
 거절한 503은 `EXPORT_BUSY`를 싣는다. 결정 기록은
 [ADR-013 개정 2026-11-24](adr/013-internal-service-exports-for-map.md)과
 [ADR-005 사실 갱신](adr/005-versioned-rest-api-contract.md)이다(공통 표준 openapi M3, Common T-482).
