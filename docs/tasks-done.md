@@ -1,3 +1,9 @@
+## 2026-12-25 — 내부 API의 명세와 웹 이미지 확인
+
+- [x] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2** — `/v1/service/transport/*`의 404, 409, 503을 한곳에서 선언했다
+  ([#481](https://github.com/digitie/kor-travel-transport/pull/481), [계약](architecture/architecture.md#에러-응답-계약problemjson)).
+- [x] **WEB-IMAGE-CI-SMOKE-20261223 / P2** — CI가 웹 이미지 두 개를 만들어 네트워크 없이 띄우고 실행 파일과 첫 화면을 확인한다(#481).
+
 ## 2026-12-24 — 여객선 운항상태의 같은 행 기준과 gateway 422 제목
 
 - [x] **FERRY-STATUS-KEY-20261224 / P2** — 한 행은 상태가 한 번 바뀐 기록이다. 항차, 항구, 상태, 바뀐 시각이 같으면 같은 행으로 본다

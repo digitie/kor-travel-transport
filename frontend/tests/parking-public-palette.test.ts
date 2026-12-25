@@ -22,6 +22,8 @@ describe("공개 parking-radar 토큰 = transport 관리자 토큰", () => {
     "--surface-page", "--surface-subtle", "--surface-muted", "--card", "--text-primary", "--text-secondary", "--text-tertiary",
     "--control-line", "--brand", "--brand-hover", "--brand-tint", "--brand-foreground", "--success", "--success-tint",
     "--warning", "--warning-tint", "--destructive", "--destructive-tint", "--focus",
+    "--parking-ink", "--parking-paper", "--parking-white", "--parking-red", "--parking-night", "--parking-night-critical",
+    "--parking-night-warning", "--parking-night-busy", "--parking-night-stable", "--parking-night-holiday", "--parking-night-saturday", "--parking-night-sunday",
   ];
   test.each(colorNames)("%s 값이 transport-palette.css와 같다", (name) => {
     expect(adminPalette.get(name)).toBeDefined();

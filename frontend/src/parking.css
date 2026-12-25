@@ -5,19 +5,7 @@
    특이도를 지켜, 관리자 `.parking-admin` override(0,2,0)가 `.lot-card p` 같은 규칙에 계속 이긴다
    (`parking-css.test.ts`가 재도입을 막는다). */
 :where(.parking-radar) {
-/* 이 파일의 색은 여기서 한 번만 정한다. 옅은 색은 `color-mix`로 투명도만 준다. `night-`는 어두운 화면의 색이다. */
-  --parking-ink: #1f2530;
-  --parking-paper: #fffcf7;
-  --parking-white: #ffffff;
-  --parking-red: #bc3a2d;
-  --parking-night: #1f242e;
-  --parking-night-critical: #ff8b80;
-  --parking-night-warning: #f0c45a;
-  --parking-night-busy: #f19a48;
-  --parking-night-stable: #39d1bf;
-  --parking-night-holiday: #8ab4ff;
-  --parking-night-saturday: #5eead4;
-  --parking-night-sunday: #fda4af;
+/* 색은 두 앱의 토큰 파일이 같은 값으로 정한 `--parking-*`를 쓴다. 옅은 색은 `color-mix`로 투명도만 준다. */
 [data-slot="tabs-content"][hidden] { display: none !important; }
 button,
 input,

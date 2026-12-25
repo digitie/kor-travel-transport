@@ -96,6 +96,20 @@
   --color-tone-critical-solid: var(--destructive);
   --color-tone-warning-solid: var(--warning);
   --color-tone-stable-solid: var(--success);
+
+  /* 주차 화면(frontend/src/parking.css)의 색. 두 앱이 같은 값을 둔다. `night-`는 어두운 화면의 색이다. */
+  --parking-ink: #1f2530;
+  --parking-paper: #fffcf7;
+  --parking-white: #ffffff;
+  --parking-red: #bc3a2d;
+  --parking-night: #1f242e;
+  --parking-night-critical: #ff8b80;
+  --parking-night-warning: #f0c45a;
+  --parking-night-busy: #f19a48;
+  --parking-night-stable: #39d1bf;
+  --parking-night-holiday: #8ab4ff;
+  --parking-night-saturday: #5eead4;
+  --parking-night-sunday: #fda4af;
 }
 
 /* 관리자는 다크 프로필이 없다. 공개 앱은 OS 다크 설정을 계속 따르되, 값은 @kor-travel/tokens의
