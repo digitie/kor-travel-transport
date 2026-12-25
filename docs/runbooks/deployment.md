@@ -184,6 +184,21 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 - **되돌리면** 옛 시각(00:00, 08:00, 16:00)으로 돌아간다. 06:40 회차가 이미 돌았으면 그날 08:00은 건너뛴다.
 - 유가 수집이 도는 동안에는 교체하지 않는다. 첫 06:40 회차가 끝나면 걸린 시간과 저장 건수를 확인한다.
 
+### 유가 수집 라이브러리만 되돌리기(2026-12-25, PR #481)
+
+이 release는 `python-opinet-api`를 `10847f47`(그림을 브라우저 시작 옵션으로 끔)로 올린다. 배포 뒤 첫 유가 수집에서 다음을 앞 회차와 견준다.
+
+- Dagster 로그의 `Opinet browser tab finished`를 `kind=station`과 `kind=lpg`로 나눠 본다. 조회한 지역 수(`query_regions`)와 주유소 수(`stations`)가 같은 수준인가.
+- `Opinet browser collection finished`의 `retries`가 늘지 않았는가. `Opinet browser action failed`나 `region search timed out`이 없는가.
+
+시간 초과나 빠진 지역이 늘었으면 이 라이브러리만 되돌린다. DB와 수집 시각은 그대로 둔다.
+
+1. `backend/pyproject.toml`과 `backend/uv.lock`의 `python-opinet-api` 커밋을 앞 값 `bcda7afe75c8cab47f7897de232c98e59d0ad882`로 바꾸고 `uv lock --check`를 통과시킨다. 다른 줄은 바꾸지 않는다.
+2. 유가 시험을 돌리고 PR로 병합한 뒤 backend 이미지를 새로 만든다.
+3. 유가 수집이 돌지 않을 때 core(backend와 Dagster)를 교체한다. 화면은 바꾸지 않는다. 받다 만 저장본은 형식이 같아 그대로 이어받는다.
+
+값이 틀린 것이 의심되면 기다리지 않고 앞 release의 이미지로 core를 되돌린다. 그때는 위 `/readyz` 절의 순서대로 화면을 먼저 되돌린다.
+
 ### 유가 재시도 시각 — Manager 먼저(2026-12-23, PR #471)
 
 PR #471이 든 release는 odroid에 Manager `e0888f71`(kor-travel-docker-manager #768) 이상을 설치한 뒤 배포한다. 그 전의 Manager는 재시도 시각 때문에
