@@ -210,7 +210,7 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 - 공개 화면과 장소 조회가 정상이고 캐시가 붙어 있다.
 
 **3. 새 판으로 올린다.** 운영 Compose를 이 release의 것으로 바꾸고 [일정을 멈춘 뒤](#odroid-배포-전후-일정과-감지기-멈추기되살리기) `apply-core-candidate`를 평소대로
-실행한다. `--enable-transport-metrics`는 쓰지 않는다. 끝나면 2의 확인을 되풀이하고 `/version`의 커밋이 새 release인지 본다. 1과 3 사이에는 이 값이 옛 커밋이다.
+실행한다. `--enable-transport-metrics`는 쓰지 않는다. 끝나면 2의 확인을 되풀이하고 `/version`의 커밋이 새 release인지 본다. 앞 release에는 `/version`이 없어 1과 3 사이에는 404다. 그동안은 `/health`의 release 값을 본다.
 
 **4. 수집을 켠다.** Prometheus의 수집 항목과 토큰 마운트는 Manager가 앱 배포 뒤에 켠다. 그 전에는 위의 확인을 서버에서 직접 불러 한다. 켠 뒤에는 수집 대상이
 `up`인지 보고 경보 규칙을 확인한다.
@@ -1252,7 +1252,7 @@ docker exec kor-travel-transport-backend-1 python scripts/backfill-fuel-latest-p
 ```
 
 `--apply`는 전 이력 upsert를 한 트랜잭션으로 돌려(statement timeout 15분) `fuel_latest_prices` 행 잠금을
-끝날 때까지 쥔다. **오피넷 수집 시각(KST 00·08·16시, 약 35분 소요)을 피해서** 돌린다 — 겹치면 수집기의
+끝날 때까지 쥔다. **오피넷 수집 시각(KST 00:00·06:40·16:00, 약 35분 소요)을 피해서** 돌린다 — 겹치면 수집기의
 증분 upsert가 같은 행 잠금을 기다리다 앱 `statement_timeout`(60초)에 걸려 그 수집이 실패할 수 있다(다음 수집이
 회복한다). 읽기 전용 점검은 잠금을 잡지 않는다.
 
@@ -2171,7 +2171,7 @@ curl -X POST http://localhost:8000/v1/admin/collect
 
 - **DB:** `0077_ev_live_status`가 표 네 개를 더한다. 기존 표는 바꾸지 않는다.
 - **환경변수:** `EV_STATUS_POLL_ENABLED`(기본 false). 켜면 API가 하루 840회까지 상태를 부른다. 같은 키로 다른 곳에서 함께 켜지 않는다.
-- **순서:** migration, API와 코드 서버(상태 받기는 켠 채로), 전기차 충전소 전량 한 번, 공개 게이트웨이, 공개 화면이다. 전량은 15분쯤이고 유가 수집(00·08·16시와 그 뒤의 재시도)과 겹치지 않게 한다. 전량이 끝나기 전에는 상태를 부르지 않고 새 지도는 503 `EXPORT_NO_HISTORY`다.
+- **순서:** migration, API와 코드 서버(상태 받기는 켠 채로), 전기차 충전소 전량 한 번, 공개 게이트웨이, 공개 화면이다. 전량은 15분쯤이고 유가 수집(00:00·06:40·16:00과 그 뒤의 재시도)과 겹치지 않게 한다. 전량이 끝나기 전에는 상태를 부르지 않고 새 지도는 503 `EXPORT_NO_HISTORY`다.
 - **일정:** 새 일정은 없다. `mobility_ev_collection_job_schedule`이 매시 22분에 확인한다. 실제로 받는 때는 매월 8일 02:22와, 상태가 끊겼을 때 하루 한 번이다.
 - **확인:** 10분 뒤 `/v1/transport/ev/stations?limit=1`의 `status_received_at`이 앞으로 가는지, `ev_status_runs`의 마지막 회차가 `ok`인지 본다. API의 최고 메모리를 배포 전과 견준다. 20MB 넘게 늘었으면 끄고 별도 프로세스로 옮긴다.
 - **되돌리기:** 받기만 멈추려면 환경변수를 끄고 API를 다시 만든다. 이전 이미지로 가려면 새 migrate 이미지로 `alembic downgrade 0076_collection_schedules`를 먼저 실행한다.

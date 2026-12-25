@@ -294,6 +294,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   팝오버 자동 닫힘, dark-mode 차트 팔레트, `transition-all` 3곳, 980–1024px 경계 시험, 320px 새로고침 tap target 등). 목록은 보관본 끝 절과
   tasks-done T-035~T-039.
 
+- [ ] **EV-REFILL-TIME-TEXT / P3** — `backend/app/services/collection_catalog.py`의 전기차 전량 설명 "7분이면 끝난다"를 실제 시간으로 고친다(주석과
+  화면에 나오는 설명 두 곳).
+- [ ] **UI-REQUEST-ID-SMALL / P3** — 좌표 수동 보정(`place-inspector.tsx`)은 JSON이 아닌 오류에서도 요청 번호를 남기고, 주차 요금 계산
+  (`frontend/src/components/fee-calculator.tsx`)은 계산 중에 조건을 바꿨다 되돌려도 단추가 처리 중에 머물지 않게 한다.
+
 ## 참고 — 운영 제약 및 미해결 위험
 
 - Odroid 작업은 [배포 런북](runbooks/deployment.md)·[ADR-014](adr/014-odroid-host-and-deploy-host-flag.md)를 따른다. 재생성은 Manager 경로가 기본이다.
