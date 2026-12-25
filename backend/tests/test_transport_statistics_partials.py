@@ -757,3 +757,55 @@ def test_short_request_interleaves_with_a_long_refill(test_settings: Settings, m
             await engine.dispose()
 
     asyncio.run(scenario())
+
+
+def test_short_fuel_request_interleaves_with_a_long_load(test_settings: Settings, monkeypatch) -> None:
+    """유가도 같다. 긴 기간을 읽는 동안 짧은 요청은 묶음 하나만 기다리고 끝난다."""
+    _postgres(test_settings)
+    from app.services import transport_statistics as module
+
+    async def scenario() -> None:
+        engine, session_factory = create_engine_and_session_factory(test_settings.database_url)
+        original = module._load_fuel_partials
+        long_started, short_waiting, short_done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        steps: list[str] = []
+
+        class ObservedPartials(TransportStatisticsPartials):
+            def lock(self, kind: str) -> asyncio.Lock:
+                if (asyncio.current_task().get_name(), kind) == ("short", "fuel"):
+                    short_waiting.set()
+                return super().lock(kind)
+
+        async def gated(session, generation, values):
+            name = asyncio.current_task().get_name()
+            steps.append(f"{name} 묶음")
+            if name == "long":
+                long_started.set()
+                await (short_waiting if steps.count("long 묶음") == 1 else short_done).wait()
+            await original(session, generation, values)
+
+        async def request(partials, name: str, days: int) -> None:
+            if name == "short":
+                await long_started.wait()
+            async with session_factory() as session:
+                await fuel_price_statistics_rows(session, partials, cutoff=NOW - timedelta(days=days))
+            steps.append(f"{name} 끝")
+            if name == "short":
+                short_done.set()
+
+        try:
+            await _seed(session_factory)
+            monkeypatch.setattr(module, "_load_fuel_partials", gated)
+            partials = ObservedPartials()
+            tasks = [asyncio.create_task(request(partials, name, days), name=name) for name, days in (("long", 4), ("short", 1))]
+            _done, pending = await asyncio.wait(tasks, timeout=60)
+            for task in pending:
+                task.cancel()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            assert not pending, f"짧은 요청이 긴 읽기 뒤에서 기다렸다: {steps}"
+            assert results == [None, None]
+            assert steps.count("long 묶음") >= 2 and steps.index("short 끝") < steps.index("long 끝"), steps
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
