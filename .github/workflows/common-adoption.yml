@@ -42,6 +42,7 @@ jobs:
           --lock uv backend/uv.lock backend \
           --palette frontend/src/app/tokens.css both text-primary text-secondary surface-page \
           --palette packages/kor-travel-transport-admin/frontend/app/transport-palette.css light text-primary text-secondary surface-page \
+          --token-file packages/kor-travel-transport-admin/frontend/app/transport-palette.css \
           --ux frontend \
           --ux packages/kor-travel-transport-admin/frontend \
           --ux packages/kor-travel-fuel-mcp-ui

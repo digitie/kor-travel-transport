@@ -1236,7 +1236,7 @@ def _place_collection_partial(result: dict[str, Any]) -> bool:
 def _place_metadata(result: dict[str, Any]) -> dict[str, Any]:
     return {key: result.get(key, default) for key, default in (
         ("run_id", ""), ("status", ""), ("provider_calls", 0), ("deferred", 0), ("provider_failed", 0),
-        ("provider_blocked", 0), ("incomplete", 0), ("unmatched", 0), ("bus_locations", 0), ("port_locations", 0),
+        ("provider_blocked", 0), ("provider_error", ""), ("incomplete", 0), ("unmatched", 0), ("bus_locations", 0), ("port_locations", 0),
         ("rail_locations", 0), ("backoff_skipped", 0))}
 
 
@@ -1412,7 +1412,8 @@ def enrich_new_reference_locations(context, reference_result: dict[str, Any]) ->
                              f"{name}_deferred": result.get("deferred", 0),
                              f"{name}_provider_calls": result.get("provider_calls", 0),
                              f"{name}_provider_failed": result.get("provider_failed", 0),
-                             f"{name}_provider_blocked": result.get("provider_blocked", 0)})
+                             f"{name}_provider_blocked": result.get("provider_blocked", 0),
+                             f"{name}_provider_error": result.get("provider_error", "")})
         # 실제 오류만 실패로 올린다(`_place_collection_error`: 예외로 끝난 수집, 인증·쿼터·연속 실패로 멈춤, 호출 전량
         # 실패, 실패가 많고 비율도 높은 호출, 설명 없는 부분 성공 / `_reference_error`: 이번 실행의 기항지 위치 조회 실패).
         # 유예(일일 호출 예산, 429 유예, 검색 결과가 페이지 상한을 넘어 확정할 수 없는 `incomplete`, 항구 기항지
