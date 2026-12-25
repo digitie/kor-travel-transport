@@ -296,6 +296,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 - [ ] **EV-REFILL-TIME-TEXT / P3** — `backend/app/services/collection_catalog.py`의 전기차 전량 설명 "7분이면 끝난다"를 실제 시간으로 고친다(주석과
   화면에 나오는 설명 두 곳).
+- [ ] **HOLIDAY-SENTENCE-UNKNOWN / P3** — 공휴일 API가 실패했거나 키가 없어 받은 공휴일이 하나도 없으면 주차 현황이 "공휴일이 없습니다"라고 보인다.
+  `backend/app/services/holidays.py`의 `format_holiday_sentence`가 조회 상태를 보고 "확인하지 못했습니다"로 나눠 말하게 한다.
+- [ ] **FUEL-FILTER-EARLY-CLICK / P3** — 공개 유가 e2e `public-fuel-ui-polish.spec.ts`의 필터 시험 하나가 부하가 높은 PC에서 한 번 실패했다. 필터 창이 열리지
+  않은 것으로 보이고 원인은 확정하지 못했다. 같은 빌드로 20번 되풀이했을 때는 모두 통과했다. 화면이 준비되기 전에 누른 단추가 무시되는지 확인한다.
+  그렇다면 실제 사용자도 겪을 수 있으니, 준비될 때까지 단추를 막거나 누른 것을 기억해 연다.
 - [ ] **UI-REQUEST-ID-SMALL / P3** — 좌표 수동 보정(`place-inspector.tsx`)은 JSON이 아닌 오류에서도 요청 번호를 남기고, 주차 요금 계산
   (`frontend/src/components/fee-calculator.tsx`)은 계산 중에 조건을 바꿨다 되돌려도 단추가 처리 중에 머물지 않게 한다.
 
