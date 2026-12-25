@@ -66,7 +66,7 @@ function GeneralRailControls({ state }: { state: JourneyState }) {
       <Button variant="outline" aria-label="출발역 도착역 바꾸기" onClick={swap}><ArrowLeftRight aria-hidden="true" />바꾸기</Button>
       <MapFilterField label="출발일" htmlFor={id + "-date"}><Input id={id + "-date"} type="date" min={today} max={seoulDate(9)} value={effectiveDate} onChange={event => { clearRequest(); setDate(event.target.value); }} /></MapFilterField>
       <MapFilterField label="열차 종류" htmlFor={id + "-grade"}><Select value={grade || "all"} onValueChange={value => { clearRequest(); setGrade(value === "all" ? "" : value); }}><SelectTrigger id={id + "-grade"} aria-label="열차 종류"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">모든 열차</SelectItem>{reference?.catalog.train_classes.map(row => <SelectItem key={row.code} value={row.code}>{row.name}</SelectItem>)}</SelectContent></Select></MapFilterField>
-      <Button disabled={!departure || !arrival || departure.station_id === arrival.station_id || !effectiveDate || loading} onClick={load}><RefreshCw aria-hidden="true" />{loading ? "조회 중…" : "예정 시간표 조회"}</Button>
+      <Button disabled={!departure || !arrival || departure.station_id === arrival.station_id || !effectiveDate} loading={loading} onClick={load}><RefreshCw aria-hidden="true" />예정 시간표 조회</Button>
     </MapFilterBar>
   </>;
 }

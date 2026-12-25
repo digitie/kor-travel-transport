@@ -143,7 +143,7 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
 function ReferenceFilters({ rail, today, effectiveDate, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, setView }: Pick<ReturnType<typeof useTransportReferenceList>, "rail" | "today" | "effectiveDate" | "setServiceDate" | "line" | "setLine" | "lines" | "loading" | "reloadReady" | "setReload" | "setView">) {
   return (<MapFilterBar>
       {!rail ? <MapFilterField label="운항일" htmlFor="ferry-service-date"><input id="ferry-service-date" type="date" min={today} max={seoulDate(9)} value={effectiveDate} onChange={(event) => { if (event.target.value) setServiceDate(event.target.value); }} /></MapFilterField> : <MapFilterField label="노선"><select value={line} onChange={(event) => setLine(event.target.value)}><option value="">모든 노선</option>{lines.map((name) => <option key={name}>{name}</option>)}</select></MapFilterField>}
-      <Button type="button" variant="outline" disabled={loading || !reloadReady} onClick={() => setReload((value) => value + 1)}>{reloadReady ? "저장 정보 새로고침" : "잠시 후 새로고침"}</Button>
+      <Button type="button" variant="outline" disabled={!reloadReady} loading={loading} onClick={() => setReload((value) => value + 1)}>{reloadReady ? "저장 정보 새로고침" : "잠시 후 새로고침"}</Button>
       <Button type="button" variant="outline" onClick={() => setView("list")}>항구 검색·선택</Button><a className="inline-link" href="#ferry-comparison">운항편 비교</a>
       </MapFilterBar>);
 }

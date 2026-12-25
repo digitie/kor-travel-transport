@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ConfirmDialogProvider } from "./confirm-dialog";
 import { RailStationMapping } from "./rail-station-mapping";
 
 const revision = "a".repeat(64), candidate = "b".repeat(64);
@@ -23,7 +24,7 @@ beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REA
   fetchMock = vi.fn().mockResolvedValueOnce(json(initial)); vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-const render = async () => { await act(async () => root.render(<RailStationMapping />)); };
+const render = async () => { await act(async () => root.render(<ConfirmDialogProvider><RailStationMapping /></ConfirmDialogProvider>)); };
 function button(label: string) { const node = [...document.querySelectorAll<HTMLButtonElement>("button")].find(x => x.textContent?.trim() === label); expect(node, label).toBeDefined(); return node!; }
 async function click(label: string) { await act(async () => button(label).click()); }
 async function input(selector: string, value: string) { const node = document.querySelector<HTMLInputElement>(selector)!; await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(node, value); node.dispatchEvent(new Event("input", { bubbles: true })); }); }
@@ -91,7 +92,7 @@ test("note만 수정한 기존 수동 초안도 보호한다", async () => {
 });
 test("적용 중 돌아가기와 중복 적용을 막고 실패 후에는 새 미리보기만 허용한다", async () => {
   const wait = deferred<Response>(); fetchMock.mockResolvedValueOnce(json(preview)).mockReturnValueOnce(wait.promise);
-  await render(); await click("자동 연결 미리보기"); await click("적용"); expect(button("적용 중…").disabled).toBe(true); expect(button("돌아가기").disabled).toBe(true);
+  await render(); await click("자동 연결 미리보기"); await click("적용"); expect(button("적용").getAttribute("aria-busy")).toBe("true"); expect(button("돌아가기").disabled).toBe(true);
   await act(async () => document.querySelector('[role=dialog]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(document.querySelector('[role=dialog]')).not.toBeNull(); expect(posts()).toHaveLength(1);
   await act(async () => wait.resolve(json({ detail: "카탈로그 갱신 중" }, 503))); expect(button("적용").disabled).toBe(true); expect(button("새 미리보기").disabled).toBe(false);
@@ -139,4 +140,25 @@ test("후속 목록GET 실패는 옛revision 편집을 계속 막고 사용자 �
   fetchMock.mockResolvedValueOnce(json(preview)).mockResolvedValueOnce(json(applied)).mockResolvedValueOnce(json({ detail: "목록 조회 실패" }, 503)).mockResolvedValueOnce(json({ ...initial, revision: candidate }));
   await render(); await click("자동 연결 미리보기"); await click("적용"); expect((document.querySelector('#rail-place-search') as HTMLInputElement).disabled).toBe(true); expect(button("자동 연결 미리보기").disabled).toBe(true); expect(host.textContent).toContain("최신 역 목록"); expect(button("새로고침").disabled).toBe(false);
   await click("새로고침"); expect((document.querySelector('#rail-place-search') as HTMLInputElement).disabled).toBe(false); expect(button("자동 연결 미리보기").disabled).toBe(false); expect(posts()).toHaveLength(1);
+});
+
+const linked = { ...initial, mapped_count: 1, manual_mapped_count: 1, unmatched_count: 0,
+  stations: [{ ...initial.stations[0], rail_station_id: 1, rail_station_identity_key: "rail|seoul", match_method: "manual" }],
+  mappings: [{ ...code, rail_station_identity_key: "rail|seoul", note: "확인한 근거" }] };
+test("수동 연결 해제는 먼저 묻고, 취소하면 보내지 않는다", async () => {
+  fetchMock.mockReset().mockResolvedValueOnce(json(linked));
+  await render(); await act(async () => document.querySelector<HTMLInputElement>(".rail-map-checkbox input")!.click());
+  await click("수동 연결 해제");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("서울역의 수동 연결을 해제할까요?");
+  await click("취소"); expect(posts()).toHaveLength(0);
+});
+test("해제를 고르면 한 번만 보내고, 진행 표시는 누른 단추에만 둔다", async () => {
+  const wait = deferred<Response>(); fetchMock.mockReset().mockResolvedValueOnce(json(linked)).mockReturnValueOnce(wait.promise);
+  await render(); await act(async () => document.querySelector<HTMLInputElement>(".rail-map-checkbox input")!.click());
+  await click("수동 연결 해제"); await click("연결 해제");
+  expect(button("수동 연결 해제").getAttribute("aria-busy")).toBe("true"); expect(button("수동 연결 해제").disabled).toBe(false);
+  expect(button("수동 매핑 저장").getAttribute("aria-busy")).not.toBe("true"); expect(button("수동 매핑 저장").disabled).toBe(true);
+  await click("수동 연결 해제"); expect(posts()).toHaveLength(1);
+  expect(JSON.parse(posts()[0][1].body).mappings).toEqual([]);
+  await act(async () => wait.resolve(json(initial)));
 });

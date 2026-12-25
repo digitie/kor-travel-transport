@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { ConfirmDialogProvider } from "./confirm-dialog";
 import { RailStationMapping } from "./rail-station-mapping";
 
 const initial = {
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(async () => { if (root) await act(async () => root!.unmount()); container.remove(); vi.unstubAllGlobals(); });
-async function render() { await act(async () => { root!.render(<RailStationMapping />); }); }
+async function render() { await act(async () => { root!.render(<ConfirmDialogProvider><RailStationMapping /></ConfirmDialogProvider>); }); }
 async function click(node: HTMLElement | null) { expect(node).not.toBeNull(); await act(async () => node!.click()); }
 function button(label: string) { return [...container.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === label); }
 

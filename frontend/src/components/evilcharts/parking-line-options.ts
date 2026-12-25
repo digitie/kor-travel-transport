@@ -24,7 +24,7 @@ export function historyLineOptions({ points, width, bands, activeIndex }: { poin
       symbolSize: (_value: unknown, params: { dataIndex: number }) => values[params.dataIndex] !== null && (params.dataIndex === 0 || values[params.dataIndex - 1] === null) && (params.dataIndex === values.length - 1 || values[params.dataIndex + 1] === null) ? 8 : 0,
       lineStyle: { color: "var(--teal)", width: 3 }, itemStyle: { color: "var(--teal)" },
       areaStyle: { color: "var(--teal)", opacity: 0.12 },
-      markArea: { silent: true, label: { show: true, color: "var(--muted-foreground)", fontSize: 11 }, data: bands.map((band) => [{ name: band.name, xAxis: band.x, itemStyle: { color: `var(--color-chart-${band.day_type}-fill)` } }, { xAxis: band.x + band.width }]) },
+      markArea: { silent: true, label: { show: true, color: "var(--muted-foreground)", fontSize: 12 }, data: bands.map((band) => [{ name: band.name, xAxis: band.x, itemStyle: { color: `var(--color-chart-${band.day_type}-fill)` } }, { xAxis: band.x + band.width }]) },
       markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: "var(--color-accent)", type: "dashed" }, data: active ? [{ xAxis: active.x }] : [] },
       markPoint: { silent: true, symbol: "circle", symbolSize: 10, label: { show: false }, data: [latest, active?.lot_observations > 0 ? active : undefined].filter((point): point is HistoryPoint => Boolean(point)).map((point) => ({ coord: [point.x, point.available_spaces], itemStyle: { color: "var(--surface-strong)", borderColor: "var(--teal)", borderWidth: 3 } })) },
     }],

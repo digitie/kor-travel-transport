@@ -107,10 +107,9 @@ function AirportFlightResults({ rows, result, loading, place }: Pick<ReturnType<
 
 function AirportFlightControls({ place, loading, load, directionId, direction, setDirection }: Pick<ReturnType<typeof useAirportDetails>, "loading" | "load" | "directionId" | "direction" | "setDirection"> & Pick<NonNullable<Parameters<typeof AirportDetails>[0]>, "place">) {
   return (<FieldGroup className="gap-3">
-      <Field data-disabled={!place.provider_id || loading}>
-        <Button className="w-fit" variant="outline" type="button" disabled={!place.provider_id || loading} onClick={() => void load()}>
-          {loading ? <Spinner data-icon="inline-start" aria-hidden="true" /> : null}
-          {loading ? "항공편 확인 중…" : "오늘 출도착 조회"}
+      <Field data-disabled={!place.provider_id}>
+        <Button className="w-fit" variant="outline" type="button" disabled={!place.provider_id} loading={loading} onClick={() => void load()}>
+          오늘 출도착 조회
         </Button>
       </Field>
       <Field>

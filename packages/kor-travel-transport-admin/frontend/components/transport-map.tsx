@@ -334,8 +334,8 @@ function usePublicFuelRefresh(enabled: boolean | undefined, setReload: ReturnTyp
       }
       setReload(value => value + 1);
       if (successful.length !== results.length) toast.warning(`주유소 ${successful.length}곳 업데이트 완료 · 일부 실패`);
-      else if (successful.every(({ status }) => status === "unchanged")) toast.success("유가 업데이트 완료 · 가격 변화 없음");
-      else toast.success("유가 업데이트 완료");
+      else if (successful.every(({ status }) => status === "unchanged")) toast.info("새로 받은 가격이 앞의 가격과 같습니다.");
+      // 값이 바뀌었으면 지도와 목록이 새 가격을 보이므로 따로 알리지 않는다.
     } catch (error) {
       toast.error(error instanceof TransportError ? error.message : "유가를 업데이트하지 못했습니다.");
     } finally {
@@ -413,7 +413,7 @@ function mapPlaceSearch({
     limit: String(Math.min(900, perKindLimit * kinds.length)),
     zoom: String(Math.floor(zoom)),
     include_sources: String(includeSources),
-    ...viewport,
+    ...viewportQuery(viewport),
   });
   if (sources) search.set("sources", sources);
   if (query.trim()) search.set("query", query.trim());
@@ -430,13 +430,21 @@ function mapPlaceSearch({
     // 묻지 않는다. 그동안(또는 지도를 그리지 못하면 계속) 칩은 "화면에서 주유소가 가장 많은 시군구"로 대신한다.
     if (viewport !== DEFAULT_VIEWPORT) {
       const center = viewportCenter(viewport);
-      search.set("center_longitude", center.longitude);
-      search.set("center_latitude", center.latitude);
+      search.set("center_lon", center.longitude);
+      search.set("center_lat", center.latitude);
     }
   }
   // 공개 유가 서버 필터: 마커·묶음·통계·지역 카드·시군구 칩이 같은 조건으로 계산된다.
   if (publicFuel && filterQuery) for (const [key, value] of new URLSearchParams(filterQuery)) search.set(key, value);
   return search;
+}
+
+/** 지도 범위의 질의 이름은 API 규약의 `min_lon`…`max_lat`이다. */
+function viewportQuery(viewport: Viewport) {
+  return {
+    min_lon: viewport.min_longitude, min_lat: viewport.min_latitude,
+    max_lon: viewport.max_longitude, max_lat: viewport.max_latitude,
+  };
 }
 
 function viewportCenter(viewport: Viewport) {
@@ -875,7 +883,7 @@ function useTransportMapResults({
       // 좌표 없는 항구·터미널도 목록에서 코드/이름으로 찾되 지도에는 검증된 위치만 놓는다.
       const referenceList = view === "list" && REFERENCE_LIST_KINDS.has(kind);
       const search = new URLSearchParams({ kind, limit: String(referenceList && searchQuery.trim() ? 5000 : perKindLimit),
-        ...(referenceList ? { include_unlocated: "true" } : viewport) });
+        ...(referenceList ? { include_unlocated: "true" } : viewportQuery(viewport)) });
       if (!knownSourcesReady.current) search.set("include_sources", "true");
       else search.set("include_sources", "false");
       if (sourcesKey) search.set("sources", sourcesKey);

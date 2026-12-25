@@ -24,7 +24,7 @@ export function MetroStationSummary({ station, data, loading = false, failed = f
   const canShowNext = !failed && data?.basis === "calendar" && !table?.day_fallback && !table?.stale && (!table?.collection_status || table.collection_status === "stored");
   return <section className="metro-station-sheet" aria-label={station.name + " 역 정보"} aria-busy={loading}>
     <header className="metro-station-heading"><span>{station.line_names.join(" · ")}</span><strong>{station.name}</strong><small>{station.subtitle}</small></header>
-    <div className="metro-station-toolbar"><span className="metro-mode">예정 시간표</span><small>실시간 도착 정보가 아닙니다.</small><Button type="button" className="inline-link" disabled={loading} aria-label="역 시간표 새로고침" onClick={refresh}><RefreshCw aria-hidden="true" /></Button></div>
+    <div className="metro-station-toolbar"><span className="metro-mode">예정 시간표</span><small>실시간 도착 정보가 아닙니다.</small><Button type="button" variant="outline" loading={loading} aria-label="역 시간표 새로고침" onClick={refresh}><RefreshCw aria-hidden="true" /></Button></div>
     <MetroDayControl period={period} onPeriod={onPeriod} dayCode={table?.served_day_code ?? data?.day_code} />
     <MetroNotices loading={loading} failed={failed} data={data} table={table} />
     <div className="metro-destination-grid">{groups.map(group => <MetroDestinationCard key={group.name} group={group} canShowNext={canShowNext} seconds={seconds} />)}</div>

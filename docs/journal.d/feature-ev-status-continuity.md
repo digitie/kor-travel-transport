@@ -10,4 +10,8 @@
 - 필수 검사를 [`gate` 하나](runbooks/branch-protection.md#required-status-checks)로 모았다.
 - CORS가 `ETag`, `Retry-After`, `X-Request-ID`를 노출하고, 교통 통계와 수동 수집의 429가 `Retry-After`를 준다. 명세는 `request_id`와 `errors`를 필수로 적는다.
 - 유가 지도는 주소의 좌표에서 바로 열린다. 전국에서 열어 옮기는 사이에 "지역 이동"을 누르면 다른 구가 골라졌다.
+- [API 계약](architecture/architecture.md#분석-api)을 공용 규약과 마저 맞췄다. 모든 오류에 `code`가 있고, `/health`는 DB를 읽지 않으며 준비 확인은 `/readyz`로 옮겼다.
+- 지도의 범위와 중심을 `min_lon`…`max_lat`, `center_lon`, `center_lat`로도 받는다. 관리 헤더는 `X-Kor-Travel-Transport-*`로도 받는다. 옛 이름도 그대로 된다.
+- 진행 중인 단추를 공용 `loading`으로 바꿨다. 초점이 사라지지 않고 Enter로 두 번 보내지지 않는다. 역 연결 해제는 먼저 묻는다.
+- 공개 주차 화면에 오류 화면을 두고 제목을 한국어로 고쳤다. 공개 화면은 휴대폰의 안전영역을 쓰고, 글자는 12px 이상, 입력 칸은 16px이다.
 - 다음: 공용 1.16을 채택한다. 배포 뒤 합치는 시간을 기록에서 확인한다.

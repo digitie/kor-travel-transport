@@ -8,6 +8,7 @@ test.beforeEach(() => {
 });
 
 const ROUTES = ["/", "/analytics", "/history", "/fees"] as const;
+const TITLES = { "/": "현황", "/analytics": "분석", "/history": "과거조회", "/fees": "요금계산" };
 
 async function box(locator: Locator) {
   const value = await locator.boundingBox();
@@ -33,6 +34,7 @@ for (const width of [320, 390]) {
     for (const route of ROUTES) {
       if (route !== "/") await page.goto(route);
       await expect(page.getByRole("combobox", { name: "공항 선택" })).toBeVisible();
+      await expect(page).toHaveTitle(`공항 주차 - ${TITLES[route]}`);
       expect(await horizontalOverflow(page), `${route} 가로 넘침`).toBeLessThanOrEqual(0);
     }
     await page.goto("/");

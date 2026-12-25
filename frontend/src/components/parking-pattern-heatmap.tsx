@@ -11,7 +11,7 @@ export function ParkingPatternHeatmap({ rows }: { rows: ParkingPatternRow[] }) {
   const [selection, setSelection] = useState<string | null>(null);
   const selectedCell = cells.find((cell) => `${rows[cell.row].key}/${cell.hour}` === selection);
   return <section className="parking-pattern-chart" aria-label="시간대별 잔여면 히트맵">
-    <div className="parking-pattern-scroll"><HeatmapCanvas rows={rows} cells={cells} onSelect={(index) => { const cell = cells[index]; if (cell) setSelection(`${rows[cell.row].key}/${cell.hour}`); }} /></div>
+    <div className="parking-pattern-scroll" role="region" aria-label="시간대별 잔여면 그래프, 좌우로 밀어 보기" tabIndex={0}><HeatmapCanvas rows={rows} cells={cells} onSelect={(index) => { const cell = cells[index]; if (cell) setSelection(`${rows[cell.row].key}/${cell.hour}`); }} /></div>
     <p aria-live="polite">{selectedCell ? heatCellDescription(selectedCell) : "셀에 마우스를 올리거나 눌러 평균·최저·최고 잔여면과 관측 수를 확인하세요. 아래 수치 표에서도 키보드로 같은 상세를 열 수 있습니다. 빈 칸은 관측 없음입니다."}</p>
   </section>;
 }

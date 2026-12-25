@@ -94,7 +94,7 @@
   --map-marker-ink: #111827;
   --map-marker-shade: #000000;
   --map-marker-fallback: #3b82f6;
-  --map-marker-kind-size: 10px;
+  --map-marker-kind-size: 12px;
   --fuel-grade-ink: oklch(22% 0.02 60);
 
   /* 유가 통계 차트 높이 */

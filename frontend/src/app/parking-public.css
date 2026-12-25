@@ -12,7 +12,23 @@
 }
 
 .parking-public .page-shell {
+  container: parking-page / inline-size;
   width: min(1200px, 100% - 48px);
+}
+
+/* 화면이 둥근 모서리와 노치까지 닿는다(layout.tsx의 viewport-fit=cover). 하단 탭바와 본문의 아래쪽은 app-shell.tsx가 비운다. */
+.parking-public > :is(header, div, main, nav) {
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+}
+
+.parking-public > header {
+  padding-top: env(safe-area-inset-top);
+}
+
+.parking-public > a:focus {
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
 }
 
 /* ── 필터 바(공용 kt-map-filter) ── */
@@ -371,7 +387,13 @@
 
   .parking-public .kt-map-filter-field select {
     padding-inline: 8px;
-    font-size: var(--text-xs);
+  }
+}
+
+/* 아이폰은 16px보다 작은 입력 칸을 누르면 화면을 키운다. */
+@media (max-width: 63.9375rem), (pointer: coarse) {
+  .parking-public :is(.kt-map-filter-field select, .input) {
+    font-size: 1rem;
   }
 }
 
@@ -412,8 +434,8 @@
   }
 }
 
-/* 아주 좁은 폭(320px): 반 칸에 긴 주차장 이름이 두 줄로 꺾이므로 요약을 한 열로, 도넛은 조금 줄인다. */
-@media (max-width: 22.5rem) {
+/* 본문 칸이 328px 이하인 폭(360px 이하의 휴대폰): 반 칸에 긴 주차장 이름이 두 줄로 꺾이므로 요약을 한 열로, 도넛은 조금 줄인다. */
+@container parking-page (width <= 20.5rem) {
   .parking-public .detail-ribbon {
     grid-template-columns: minmax(0, 1fr);
   }

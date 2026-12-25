@@ -15,9 +15,12 @@ import { StatStrip } from "@/components/stat-strip";
 import { SectionCard } from "@/components/section-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/confirm-dialog";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Input } from "@/components/ui/input";
 
+/** 저장 중인 동작. 누른 단추에만 진행 표시를 둔다. */
+type SavingAction = false | "link" | "unlink";
 type StationDraft = { key: string; target: string; note: string };
 
 const dateFormatter = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
@@ -35,7 +38,7 @@ function StationEditor({
   station, currentPlace, manualMapping, places, saving, readOnly, busy, onSave, draft, onDraftChange, dirty, onDiscard,
 }: {
   station: Station; currentPlace: Place | undefined; manualMapping: ManualMapping | undefined;
-  places: Place[]; saving: boolean; readOnly: boolean; busy: boolean;
+  places: Place[]; saving: SavingAction; readOnly: boolean; busy: boolean;
   onSave: (target: string | null, note: string) => Promise<void>; draft: StationDraft; onDraftChange: (draft: StationDraft) => void; dirty: boolean; onDiscard: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -102,7 +105,7 @@ function AutomaticPreviewContent({ preview }: { preview: AutomaticMappingPreview
 
 export function RailStationMapping() {
   const { loading, saving, applying, workbenchRef, data, dirty, reloadDocument, automaticOpen, changeAutomaticOpen, automaticTrigger, documentReady, noticeRef, previewLoading, automaticError, preview, loadPreview, applyAutomatic, exportJson, error, notice, editorBlocked, query, setQuery, unmatchedOnly, setUnmatchedOnly, filtered, visibleStations, selected, setSelectedKey, editorReset, currentPlace, manualMapping, save, draft, setDraft, discardAndReload } = useRailStationMapping();
-  return <section className="rail-map-workbench flex flex-col gap-6" data-slot="rail-station-mapping" aria-busy={loading || saving || applying} ref={workbenchRef} tabIndex={-1}>
+  return <section className="rail-map-workbench flex flex-col gap-6" data-slot="rail-station-mapping" aria-busy={loading || Boolean(saving) || applying} ref={workbenchRef} tabIndex={-1}>
     <StationMappingToolbar data={data} loading={loading} saving={saving} applying={applying} dirty={dirty} reloadDocument={reloadDocument} automaticOpen={automaticOpen} changeAutomaticOpen={changeAutomaticOpen} automaticTrigger={automaticTrigger} documentReady={documentReady} noticeRef={noticeRef} previewLoading={previewLoading} automaticError={automaticError} preview={preview} loadPreview={loadPreview} applyAutomatic={applyAutomatic} exportJson={exportJson} />
     {data ? <div className="rail-map-metrics rounded-panel border border-border bg-card p-4">
       <StatStrip ariaLabel="역 매핑 요약" items={[
@@ -119,7 +122,7 @@ export function RailStationMapping() {
     {data ? <div className="rail-map-layout grid items-start gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
       <StationMappingList editorBlocked={editorBlocked} query={query} setQuery={setQuery} unmatchedOnly={unmatchedOnly} setUnmatchedOnly={setUnmatchedOnly} filtered={filtered} visibleStations={visibleStations} selected={selected} setSelectedKey={setSelectedKey} />
       {selected ? <StationEditor key={`${stationKey(selected)}:${editorReset}`} station={selected} currentPlace={currentPlace}
-        manualMapping={manualMapping} places={data.places} saving={saving || applying} readOnly={editorBlocked} busy={loading || saving || applying} onSave={save} draft={draft} onDraftChange={setDraft} dirty={dirty} onDiscard={discardAndReload} /> : <div className="rail-map-editor rounded-panel border border-border bg-card p-4"><p className="text-sm text-text-secondary">연결할 역을 선택해 주세요.</p></div>}
+        manualMapping={manualMapping} places={data.places} saving={saving} readOnly={editorBlocked} busy={loading || Boolean(saving) || applying} onSave={save} draft={draft} onDraftChange={setDraft} dirty={dirty} onDiscard={discardAndReload} /> : <div className="rail-map-editor rounded-panel border border-border bg-card p-4"><p className="text-sm text-text-secondary">연결할 역을 선택해 주세요.</p></div>}
     </div> : null}
   </section>;
 }
@@ -131,7 +134,7 @@ function useRailStationMapping() {
   const [loading, setLoading] = useState(true);
   const [documentReady, setDocumentReady] = useState(false);
   const [editorReset, setEditorReset] = useState(0);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<SavingAction>(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
@@ -201,7 +204,7 @@ function useRailStationMapping() {
   const baseline = { key: draftKey, target: selected?.rail_station_identity_key ?? "", note: manualMapping?.note ?? "" };
   const draft = storedDraft.key === draftKey ? storedDraft : baseline;
   const dirty = draft.target !== baseline.target || draft.note !== baseline.note;
-  const editorBlocked = loading || !documentReady || saving || applying;
+  const editorBlocked = loading || !documentReady || Boolean(saving) || applying;
 
   function reloadDocument() {
     requestSequence.current++; documentRequest.current?.abort();
@@ -222,7 +225,7 @@ function useRailStationMapping() {
     documentRequest.current?.abort();
     const controller = new AbortController(); mutationRequest.current = controller;
     setLoading(false);
-    setSaving(true); setError(""); setNotice("");
+    setSaving(target ? "link" : "unlink"); setError(""); setNotice("");
     const mappings = data.mappings.filter((item) => stationKey(item) !== stationKey(selected));
     if (target) mappings.push({ operator_code: selected.operator_code, line_code: selected.line_code,
       station_code: selected.station_code, rail_station_identity_key: target, note });
@@ -293,7 +296,7 @@ function useRailStationMapping() {
 
 function AutomaticMappingDialog({ automaticOpen, changeAutomaticOpen, automaticTrigger, data, documentReady, loading, saving, applying, dirty, noticeRef, previewLoading, automaticError, preview, loadPreview, applyAutomatic }: Pick<ReturnType<typeof useRailStationMapping>, "automaticOpen" | "changeAutomaticOpen" | "automaticTrigger" | "data" | "documentReady" | "loading" | "saving" | "applying" | "dirty" | "noticeRef" | "previewLoading" | "automaticError" | "preview" | "loadPreview" | "applyAutomatic">) {
   return (<Dialog open={automaticOpen} onOpenChange={changeAutomaticOpen}>
-          <DialogTrigger ref={automaticTrigger} className={buttonVariants({ variant: "outline" })} disabled={!data || !documentReady || loading || saving || applying || dirty} title={dirty ? "수동 편집을 저장하거나 초안을 취소한 뒤 미리보기를 확인하세요." : undefined}>자동 연결 미리보기</DialogTrigger>
+          <DialogTrigger ref={automaticTrigger} className={buttonVariants({ variant: "outline" })} disabled={!data || !documentReady || loading || Boolean(saving) || applying || dirty} title={dirty ? "수동 편집을 저장하거나 초안을 취소한 뒤 미리보기를 확인하세요." : undefined}>자동 연결 미리보기</DialogTrigger>
 
               <DialogContent className="info-popup flex min-h-0 flex-col gap-3" style={{ width: "min(42rem, calc(100vw - 24px))", maxHeight: "calc(100dvh - 24px)" }} showCloseButton={false} onCloseAutoFocus={(event) => { event.preventDefault(); (noticeRef.current ?? automaticTrigger.current)?.focus(); }}>
                 <div className="info-popup-heading"><DialogTitle>자동 연결 미리보기</DialogTitle><InfoButton label="자동 연결 기준"><p>저장된 공식 역 코드와 기준 역을 대조합니다. 수동 연결과 근거는 보존하며, 수동 편집 초안은 먼저 저장하거나 취소해 주세요.</p><p>건수는 장소 수가 아닌 공식 역 코드 기준입니다. 수동 연결로 억제된 후보 갱신이나 연결 기준만 바뀌면 실제 역 연결 변경은 0건일 수 있습니다. 적용은 시간표 수집을 실행하지 않습니다.</p></InfoButton></div>
@@ -345,10 +348,14 @@ function StationTargetCandidates({ candidates, target, readOnly, setTarget }: { 
 
 
 function StationEditorActions({ target, readOnly, station, manualMapping, note, noteForm, noteSchema, onSave, saving, dirty, busy, onDiscard }: { target: string; note: string; noteForm: import("react-hook-form").UseFormReturn<{ note: string }>; noteSchema: z.ZodString } & Pick<NonNullable<Parameters<typeof StationEditor>[0]>, "readOnly" | "station" | "manualMapping" | "onSave" | "saving" | "dirty" | "busy" | "onDiscard">) {
+  const confirm = useConfirm();
+  async function unlink() {
+    if (await confirm({ title: `${station.station_name}의 수동 연결을 해제할까요?`, description: "적어 둔 근거도 함께 지웁니다. 자동 기준에 맞는 역이 있으면 그 역으로 다시 이어집니다.", confirmLabel: "연결 해제", destructive: true })) await onSave(null, "");
+  }
   return (<div className="rail-map-actions flex flex-wrap gap-2">
-      <Button type="button" disabled={!target || readOnly || (target === station.rail_station_identity_key && manualMapping?.note === note)}
-        onClick={noteForm.handleSubmit(({ note }) => { const result = noteSchema.safeParse(note); if (result.success) void onSave(target, result.data); })}>{saving ? "저장 중…" : manualMapping ? "수동 매핑 저장" : "수동으로 연결"}</Button>
-      {manualMapping ? <Button type="button" variant="outline" disabled={readOnly} onClick={() => void onSave(null, "")}>수동 연결 해제</Button> : null}
+      <Button type="button" disabled={!target || readOnly || (target === station.rail_station_identity_key && manualMapping?.note === note)} loading={saving === "link"}
+        onClick={noteForm.handleSubmit(({ note }) => { const result = noteSchema.safeParse(note); if (result.success) void onSave(target, result.data); })}>{manualMapping ? "수동 매핑 저장" : "수동으로 연결"}</Button>
+      {manualMapping ? <Button type="button" variant="outline" disabled={readOnly} loading={saving === "unlink"} onClick={() => void unlink()}>수동 연결 해제</Button> : null}
       {dirty ? <Button type="button" variant="outline" disabled={busy} onClick={onDiscard}>초안 취소 후 새로고침</Button> : null}
     </div>);
 }
@@ -358,7 +365,7 @@ function StationMappingToolbar({ data, loading, saving, applying, dirty, reloadD
   return (<div className="rail-map-toolbar flex flex-wrap items-start justify-between gap-3">
       <div className="flex flex-col gap-1"><p className="text-xs font-medium text-text-secondary">KRIC · 역 코드 카탈로그</p><p className="text-sm text-text-secondary">최근 확인 {formatDate(data?.catalog_updated_at ?? null)} · 지문 {data?.catalog_sha256?.slice(0, 12) ?? "—"}</p></div>
       <div className="rail-map-toolbar-actions flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={loading || saving || applying || dirty} onClick={reloadDocument}>새로고침</Button>
+        <Button type="button" variant="outline" disabled={Boolean(saving) || applying || dirty} loading={loading} onClick={reloadDocument}>새로고침</Button>
         <AutomaticMappingDialog automaticOpen={automaticOpen} changeAutomaticOpen={changeAutomaticOpen} automaticTrigger={automaticTrigger} data={data} documentReady={documentReady} loading={loading} saving={saving} applying={applying} dirty={dirty} noticeRef={noticeRef} previewLoading={previewLoading} automaticError={automaticError} preview={preview} loadPreview={loadPreview} applyAutomatic={applyAutomatic} />
         <Button type="button" variant="outline" disabled={!data || !documentReady} onClick={exportJson}>JSON 내보내기</Button>
       </div>
@@ -369,7 +376,7 @@ function StationMappingToolbar({ data, loading, saving, applying, dirty, reloadD
 function AutomaticMappingActions({ applying, automaticError, previewLoading, loadPreview, preview, dirty, saving, applyAutomatic }: Pick<NonNullable<Parameters<typeof AutomaticMappingDialog>[0]>, "applying" | "automaticError" | "previewLoading" | "loadPreview" | "preview" | "dirty" | "saving" | "applyAutomatic">) {
   return (<div className="flex shrink-0 flex-wrap justify-end gap-2">
                   <DialogClose className={buttonVariants({ variant: "outline" })} disabled={applying}>돌아가기</DialogClose>
-                  {automaticError ? <Button type="button" variant="outline" disabled={previewLoading || applying} onClick={() => void loadPreview()}>새 미리보기</Button> : null}
-                  <Button type="button" disabled={!preview?.can_apply || !preview?.has_changes || previewLoading || applying || dirty || saving} onClick={() => void applyAutomatic()}>{applying ? "적용 중…" : "적용"}</Button>
+                  {automaticError ? <Button type="button" variant="outline" disabled={applying} loading={previewLoading} onClick={() => void loadPreview()}>새 미리보기</Button> : null}
+                  <Button type="button" disabled={!preview?.can_apply || !preview?.has_changes || previewLoading || dirty || Boolean(saving)} loading={applying} onClick={() => void applyAutomatic()}>적용</Button>
                 </div>);
 }

@@ -20,12 +20,12 @@ describe("배편 기준자료", () => {
   });
   it("아직 수집하지 못한 원천을 항로 없음으로 표시하지 않는다", () => {
     const html = renderToStaticMarkup(<ReferenceDataset state={{ ...state, data: null }} query="" />);
-    expect(html).toContain("수집 대기");
+    expect(html).toContain("아직 받은 자료가 없습니다.");
     expect(html).toContain("항로나 시설이 없다는 뜻이 아닙니다");
   });
   it("이름이 없는 항로도 원천 ID로 검색한다", () => {
     expect(renderToStaticMarkup(<ReferenceDataset state={state} query="001" />)).toContain("원천 항로 001");
-    expect(renderToStaticMarkup(<ReferenceDataset state={state} query="없는 항로" />)).toContain("검색 결과 없음");
+    expect(renderToStaticMarkup(<ReferenceDataset state={state} query="없는 항로" />)).toContain("검색 결과가 없습니다.");
   });
   it.each(["15995985", "2014"])("전화번호와 조사연도로 시설을 검색한다: %s", (query) => {
     const facility = { ...state, data: { ...state.data!, items: [{ ...state.data!.items[0],

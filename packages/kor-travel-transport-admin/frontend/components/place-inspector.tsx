@@ -13,7 +13,7 @@ import { NativeSelectOption } from "@/components/ui/native-select-option";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { EmptyState } from "@/components/empty-state";
-import { dateTime, transportGet, type Place, type StoredFerry } from "@/lib/journey";
+import { dateTime, errorRequestId, TransportError, transportGet, type Place, type StoredFerry } from "@/lib/journey";
 import { useSeoulToday } from "@/lib/journey-hooks";
 import { collectionSourceLabel, placeKindLabel } from "@/lib/transport-presentation";
 import { FerryDepartures, PlaceDetails, PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
@@ -86,6 +86,7 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
   const [conflict, setConflict] = useState(false);
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
     const lat = Number(latitude); const lon = Number(longitude);
     if (!latitude.trim() || !longitude.trim() || !Number.isFinite(lat) || !Number.isFinite(lon) || lat < 32 || lat > 39.5 || lon < 124 || lon > 132 || note.trim().length < 5) {
       setMessage("위도 32~39.5, 경도 124~132와 5자 이상의 확인 근거를 입력해 주세요."); return;
@@ -99,7 +100,7 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
           expected_location_source: place.location_source ?? null, expected_manual_revision: place.manual_location_revision ?? null,
           latitude: lat, longitude: lon, note: note.trim() }) });
       const result = await response.json() as Partial<Place> & { detail?: string };
-      if (!response.ok) { if (response.status === 409) setConflict(true); throw new Error(result.detail || "좌표를 저장하지 못했습니다."); }
+      if (!response.ok) { if (response.status === 409) setConflict(true); throw new TransportError(result.detail || "좌표를 저장하지 못했습니다.", response.status, 0, undefined, errorRequestId(response, result)); }
       onSaved({ ...place, ...result, latitude: lat, longitude: lon, location_source: "admin_manual" });
       setMessage("좌표를 저장했습니다. 지도에서 위치를 확인해 주세요."); setNote("");
     } catch (error) { setMessage(error instanceof Error ? error.message : "좌표를 저장하지 못했습니다."); }
@@ -112,7 +113,7 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
       <Field><FieldLabel htmlFor={`${id}-lat`}>위도</FieldLabel><Input id={`${id}-lat`} type="number" min="32" max="39.5" step="any" required value={latitude} onChange={(event) => setLatitude(event.target.value)} /></Field>
       <Field><FieldLabel htmlFor={`${id}-lon`}>경도</FieldLabel><Input id={`${id}-lon`} type="number" min="124" max="132" step="any" required value={longitude} onChange={(event) => setLongitude(event.target.value)} /></Field>
       <Field><FieldLabel htmlFor={`${id}-note`}>확인 근거</FieldLabel><Input id={`${id}-note`} maxLength={500} minLength={5} required value={note} onChange={(event) => setNote(event.target.value)} placeholder="예: 공식 터미널 주소와 지도 시설점 대조" /></Field>
-      <Button type="submit" className="w-fit" disabled={saving}>{saving ? "저장 중…" : "좌표 저장"}</Button>
+      <Button type="submit" className="w-fit" loading={saving}>좌표 저장</Button>
   </FieldGroup></form><p className="text-xs text-text-secondary" role="status" aria-live="polite">{message}</p>
     {conflict ? <Button type="button" variant="outline" className="w-fit" onClick={onReload}>목록 새로 조회</Button> : null}
   </section>;

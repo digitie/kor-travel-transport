@@ -50,16 +50,16 @@ export function distributionOption({ distribution, nationwide, productLabel, per
     },
     xAxis: [
       { type: "category", data: distribution.histogram.map(bin => Math.round(bin.start).toLocaleString("ko-KR")),
-        axisLabel: { color: muted, hideOverlap: true, fontSize: 10 }, axisTick: { alignWithLabel: false }, axisLine: { lineStyle: { color: muted } } },
+        axisLabel: { color: muted, hideOverlap: true, fontSize: 12 }, axisTick: { alignWithLabel: false }, axisLine: { lineStyle: { color: muted } } },
       // 가격 곡선은 "낮은 가격부터의 위치(0~100%)"를 가로축으로 쓴다. 막대의 가격 구간 축과 겹쳐 그리되 눈금은 숨긴다.
       { type: "value", min: 0, max: 100, show: false },
     ],
     yAxis: [
       { type: "value", min: range.min, max: range.max, interval: range.interval,
-        axisLabel: { color: muted, fontSize: 10, formatter: (value: number) => `${value.toLocaleString("ko-KR")}원` },
+        axisLabel: { color: muted, fontSize: 12, formatter: (value: number) => `${value.toLocaleString("ko-KR")}원` },
         splitLine: { lineStyle: { color: withAlpha(muted, .25) } } },
       { type: "value", min: 0, position: "right", minInterval: 1, splitLine: { show: false },
-        axisLabel: { color: muted, fontSize: 10, formatter: (value: number) => percent ? `${value}%` : `${value}개` } },
+        axisLabel: { color: muted, fontSize: 12, formatter: (value: number) => percent ? `${value}%` : `${value}개` } },
     ],
     series: [
       { type: "bar", name: "가격 분포", xAxisIndex: 0, yAxisIndex: 1, data: counts, barCategoryGap: "4%",

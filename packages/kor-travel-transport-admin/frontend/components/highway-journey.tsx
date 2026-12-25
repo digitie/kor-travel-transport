@@ -21,7 +21,7 @@ const incidentRow = "flex w-full min-w-0 flex-col items-start gap-1 rounded-cont
 type Traffic = { identity_key: string; route_no: string | null; route_name: string | null; conzone_name: string | null; direction: string | null; speed: number | null; observed_at: string };
 type Incident = { identity_key: string; source: string; route_no: string | null; route_name: string | null; point_name: string | null; message: string | null; incident_type: string | null; process_status: string | null; longitude: number | null; latitude: number | null; observed_at: string };
 export function HighwayJourney() {
-  const { mapTarget, places, selected, selectIncident, view, setView, catalog, roadId, direction, changeRoad, setDirection, setSelected, setSelectedIndex, setCameraIndex, setVisibleLinks, setReload, errors, lookup, queryKey, pending, data, visibleLinks, lineList, link, selectedIndex, selectionRevision, cameraIndex, selectLink, incidents, traffic } = useHighwayJourney();
+  const { trafficLoaded, incidentsLoaded, mapTarget, places, selected, selectIncident, view, setView, catalog, roadId, direction, changeRoad, setDirection, setSelected, setSelectedIndex, setCameraIndex, setVisibleLinks, setReload, errors, lookup, queryKey, pending, data, visibleLinks, lineList, link, selectedIndex, selectionRevision, cameraIndex, selectLink, incidents, traffic } = useHighwayJourney();
   return <section className="journey-workbench highway-journey map-route">
     <div ref={mapTarget} className="journey-map-target map-route-primary"><TransportMap places={places} selectedPlace={selected} onSelectPlace={selectIncident} view={view} onViewChange={setView}
       filterSummary={`${catalog?.items.find((road) => road.road_id === roadId)?.name ?? "도로 선택"} · ${direction === "1" ? "기본 방향" : "반대 방향"}`}
@@ -36,12 +36,12 @@ export function HighwayJourney() {
     <div className="map-route-followup flex flex-col gap-6">
     {!pending && data && !data.items.length ? <EmptyState size="sm" title="선택 도로·방향의 소통 정보가 제공되지 않았습니다." /> : null}
     <div className="journey-data-grid grid gap-6 lg:grid-cols-2">
-      {view === "map" ? <SectionCard title={`선택 도로 소통 ${data?.items.length ?? 0}구간`}>{lineList}</SectionCard> : null}
-      <SectionCard title={`저장된 도로 돌발·통제 ${incidents.length}건`} actions={<InfoButton label="저장 돌발 범위">선택 ITS 노선과 무관한 최근 24시간의 저장 관측 최대 1,000행입니다. 상세의 처리 상태와 관측 시각을 확인하세요. 목록은 처음 30건을 표시합니다.</InfoButton>}>
+      {view === "map" ? <SectionCard title={data ? `선택 도로 소통 ${data.items.length}구간` : "선택 도로 소통"}>{lineList}</SectionCard> : null}
+      <SectionCard title={incidentsLoaded ? `저장된 도로 돌발·통제 ${incidents.length}건` : "저장된 도로 돌발·통제"} actions={<InfoButton label="저장 돌발 범위">선택 ITS 노선과 무관한 최근 24시간의 저장 관측 최대 1,000행입니다. 상세의 처리 상태와 관측 시각을 확인하세요. 목록은 처음 30건을 표시합니다.</InfoButton>}>
         <div className="grid gap-2">{incidents.slice(0, 30).map((row, index) => <button type="button" className={incidentRow} key={row.identity_key} onClick={() => selectIncident(places[index])}><strong className="text-sm">{row.point_name ?? highwayRouteLabel(row.route_no, row.route_name)}</strong><span className="text-sm text-text-secondary">{row.message ?? row.incident_type ?? "상세 내용 미제공"}</span><small className="text-xs text-text-secondary">{row.process_status ?? "처리 상태 미제공"} · {dateTime(row.observed_at)}</small></button>)}</div>
       </SectionCard>
     </div>
-    <details className="rounded-panel border border-border bg-card p-4"><summary className="cursor-pointer text-sm font-medium text-text-primary">별도 저장 소통 관측 {traffic.length}곳</summary><div className="mt-4 overflow-x-auto"><VirtualTable ariaLabel="조회 결과" containerClassName="operations-table" data={traffic.slice(0, 60)} getRowId={(row) => String(row.identity_key)} virtualized={false} columns={[{ id: 'column0', header: '구간', cell: ({ row: { original: row } }) => <>{row.conzone_name ?? highwayRouteLabel(row.route_no, row.route_name)}</> },
+    <details className="rounded-panel border border-border bg-card p-4"><summary className="cursor-pointer text-sm font-medium text-text-primary">별도 저장 소통 관측{trafficLoaded ? ` ${traffic.length}곳` : ""}</summary><div className="mt-4 overflow-x-auto"><VirtualTable ariaLabel="조회 결과" containerClassName="operations-table" data={traffic.slice(0, 60)} getRowId={(row) => String(row.identity_key)} virtualized={false} columns={[{ id: 'column0', header: '구간', cell: ({ row: { original: row } }) => <>{row.conzone_name ?? highwayRouteLabel(row.route_no, row.route_name)}</> },
 { id: 'column1', header: '노선·방향', cell: ({ row: { original: row } }) => <>{highwayRouteLabel(row.route_no, row.route_name)} · {row.direction ?? "방향 미제공"}</> },
 { id: 'column2', header: '속도', cell: ({ row: { original: row } }) => <>{row.speed == null ? "미제공" : `${row.speed} km/h`}</> },
 { id: 'column3', header: '관측', cell: ({ row: { original: row } }) => <>{dateTime(row.observed_at)}</> }]} /></div>{traffic.length > 60 ? <p className="mt-2 text-xs text-text-secondary">최근 관측 {traffic.length}곳 중 60곳만 표시합니다.</p> : null}
@@ -54,7 +54,9 @@ export function HighwayJourney() {
 
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
 function useHighwayJourney() {
-  const [traffic, setTraffic] = useState<Traffic[]>([]), [incidents, setIncidents] = useState<Incident[]>([]);
+  const [storedTraffic, setTraffic] = useState<Traffic[] | null>(null), [storedIncidents, setIncidents] = useState<Incident[] | null>(null);
+  // 받지 못한 목록은 비어 있는 목록과 다르다. 받기 전과 실패한 뒤에는 건수를 적지 않는다.
+  const traffic = storedTraffic ?? [], incidents = storedIncidents ?? [], trafficLoaded = storedTraffic !== null, incidentsLoaded = storedIncidents !== null;
   const [catalog, setCatalog] = useState<HighwayRoadCatalog | null>(null), [roadId, setRoadId] = useState("");
   const [direction, setDirection] = useState("1"), [reload, setReload] = useState(0);
   const [lookup, setLookup] = useState<{ key: string; data?: HighwayRoadTraffic; error?: string }>({ key: "" });
@@ -98,7 +100,7 @@ function useHighwayJourney() {
     <strong className="text-sm">{row.section_name}</strong><span className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary"><i className="inline-block size-2.5 rounded-full" style={{ backgroundColor: highwaySpeedColor(row.speed_kmh) }} />{row.speed_kmh == null ? "속도 미제공" : `${row.speed_kmh} km/h`} · {row.length_m == null ? "길이 미제공" : `${(row.length_m / 1000).toFixed(1)} km`}{row.path.length < 2 ? " · 경로 미제공" : ""}</span>
   </button>)}</div>;
 
-  return { mapTarget, places, selected, selectIncident, view, setView, catalog, roadId, direction, changeRoad, setDirection, setSelected, setSelectedIndex, setCameraIndex, setVisibleLinks, setReload, errors, lookup, queryKey, pending, data, visibleLinks, lineList, link, selectedIndex, selectionRevision, cameraIndex, selectLink, incidents, traffic };
+  return { trafficLoaded, incidentsLoaded, mapTarget, places, selected, selectIncident, view, setView, catalog, roadId, direction, changeRoad, setDirection, setSelected, setSelectedIndex, setCameraIndex, setVisibleLinks, setReload, errors, lookup, queryKey, pending, data, visibleLinks, lineList, link, selectedIndex, selectionRevision, cameraIndex, selectLink, incidents, traffic };
 }
 
 

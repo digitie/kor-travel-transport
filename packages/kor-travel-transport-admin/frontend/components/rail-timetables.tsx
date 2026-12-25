@@ -54,7 +54,7 @@ export function RailTimetables({ placeIds }: { placeIds: number[] }) {
       <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-text-primary">예정 시간표</h3><InfoButton label="예정 시간표">KRIC 제공 예정 시각입니다. 실시간 도착·변경·지연 정보는 반영되지 않을 수 있습니다. 오늘 기준으로 확인 가능한 이후 출발부터 표시합니다.</InfoButton></div>
       <FilterBar>
         <FilterField label="시간표 기준"><NativeSelect value={period} onChange={(event) => setPeriod(event.target.value)}><NativeSelectOption value="">오늘 · 공휴일 확인</NativeSelectOption><NativeSelectOption value="8">평일</NativeSelectOption><NativeSelectOption value="7">토요일</NativeSelectOption><NativeSelectOption value="9">휴일</NativeSelectOption></NativeSelect></FilterField>
-        <FilterActions><Button type="button" variant="outline" disabled={pending} onClick={() => setReload((value) => value + 1)}>시간표 새로고침</Button></FilterActions>
+        <FilterActions><Button type="button" variant="outline" loading={pending} onClick={() => setReload((value) => value + 1)}>시간표 새로고침</Button></FilterActions>
       </FilterBar>
     </div>
     {pending ? <p role="status" className="text-sm text-text-secondary">{data ? "최신 예정 시각을 확인하는 중입니다…" : "저장된 예정 시간표를 확인하는 중입니다…"}</p> : null}

@@ -8,7 +8,7 @@
     --kt-map-label: var(--text-primary);
     --kt-map-grip: color-mix(in oklch, var(--control-line) 64%, var(--card));
     --kt-map-row-mark: 34px;
-    background: var(--card); color: var(--text-primary); font-size: .9375rem; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere;
+    background: var(--card); color: var(--text-primary); font-size: 1rem; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere;
   }
   .ev-view button { cursor: pointer; }
   .ev-canvas { position: absolute !important; inset: 0; }
@@ -39,7 +39,7 @@
   .ev-view .kt-map-shell-foot { padding-block: 9px max(9px, env(safe-area-inset-bottom, 0px)); }
   .ev-view .kt-map-shell-list .kt-map-shell-foot { padding-block: 10px max(10px, env(safe-area-inset-bottom, 0px)); }
 
-  .ev-toast-viewport { position: fixed; z-index: 80; left: 50%; bottom: 24px; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; list-style: none; }
+  .ev-toast-viewport { position: fixed; z-index: 80; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; list-style: none; }
   .ev-toast { padding: 12px 16px; border-radius: 10px; background: var(--text-primary); color: var(--card); font-size: .875rem; }
 }
 

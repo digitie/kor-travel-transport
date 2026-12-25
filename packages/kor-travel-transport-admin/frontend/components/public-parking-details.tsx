@@ -34,8 +34,8 @@ export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?
   if (!current.data) return <section tabIndex={-1} aria-label="주차장 상세" aria-busy={busy} className="inspector-section">
     <Alert variant="destructive"><AlertDescription>
       <p>{busy ? "주차장 기준정보 확인 중…" : current.error}</p>
-      <Button ref={detailControlFocus} variant="outline" type="button" aria-disabled={busy}
-        onClick={() => { if (!busy) setReload(value => value + 1); }}>주차장 정보 다시 조회</Button>
+      <Button ref={detailControlFocus} variant="outline" type="button" loading={busy}
+        onClick={() => setReload(value => value + 1)}>주차장 정보 다시 조회</Button>
     </AlertDescription></Alert>
   </section>;
   const item = current.data;

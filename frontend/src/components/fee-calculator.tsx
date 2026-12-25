@@ -67,7 +67,7 @@ export function FeeCalculator({ airports, initialAirportCode, initialParkingLotI
           <input className="input" type="datetime-local" {...timeForm.register("exitAt")} />
         </label>
 
-        <Button className="button" disabled={pending || !parkingLotId} type="submit">
+        <Button className="button" disabled={!parkingLotId} loading={pending} type="submit">
           {pending ? "계산 중..." : "요금 계산"}
         </Button>
       </form>
@@ -124,6 +124,8 @@ function FeeQuote({ result }: { result: FeeCalculationResponse }) {
 type FeeQuoteInput = { airportCode: string; parkingLotId: number | null; vehicleSize: "small" | "large"; entryAt?: string; exitAt?: string; onCalculate: FeeCalculatorProps["onCalculate"] };
 function useFeeQuote({ airportCode, parkingLotId, vehicleSize, entryAt, exitAt, onCalculate }: FeeQuoteInput) {
   const requestId = useRef(0);
+  // 같은 조건을 이미 묻고 있으면 다시 보내지 않는다. 폼 검증이 비동기라 pending 표시보다 먼저 두 번째 제출이 올 수 있다.
+  const sending = useRef<string | null>(null);
   const inputKey = JSON.stringify([airportCode, parkingLotId, vehicleSize, entryAt, exitAt]);
   const [quoteStore] = useState(() => createStore<{
     scope: string; result: FeeCalculationResponse | null; error: string | null; pending: boolean;
@@ -147,7 +149,7 @@ function useFeeQuote({ airportCode, parkingLotId, vehicleSize, entryAt, exitAt, 
   useEffect(() => () => { requestId.current += 1; }, []);
 
   async function handleSubmit() {
-
+    if (sending.current === inputKey) return;
     if (!z.object({ entryAt: z.string().min(1), exitAt: z.string().min(1) }).safeParse({ entryAt, exitAt }).success || !entryAt || !exitAt) {
       setError("입차와 출차 시각을 모두 입력해 주세요.");
       return;
@@ -159,6 +161,7 @@ function useFeeQuote({ airportCode, parkingLotId, vehicleSize, entryAt, exitAt, 
     }
 
     const currentRequest = ++requestId.current;
+    sending.current = inputKey;
     setPending(true);
     setResult(null);
     setError(null);
@@ -175,6 +178,7 @@ function useFeeQuote({ airportCode, parkingLotId, vehicleSize, entryAt, exitAt, 
     } catch (caughtError) {
       if (currentRequest === requestId.current) setError(caughtError instanceof Error ? caughtError.message : "요금 계산에 실패했습니다.");
     } finally {
+      if (sending.current === inputKey) sending.current = null;
       if (currentRequest === requestId.current) setPending(false);
     }
   }

@@ -56,10 +56,10 @@ test("실제 로그인·통계 API·지도 범위·모바일/데스크톱 화면
       expect((await changed).status()).toBe(200);
       await expect(viewport).toHaveAttribute("aria-busy", "false");
     }
-    const beforePan = observation.latest?.searchParams.get("min_longitude");
+    const beforePan = observation.latest?.searchParams.get("min_lon");
     const panned = page.waitForResponse((response) => {
       const url = new URL(response.url());
-      return url.pathname === endpoint && url.searchParams.get("min_longitude") !== beforePan;
+      return url.pathname === endpoint && url.searchParams.get("min_lon") !== beforePan;
     });
     await canvas.focus(); await page.keyboard.press("ArrowRight");
     const response = await panned;

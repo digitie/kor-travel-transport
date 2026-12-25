@@ -133,7 +133,7 @@ function WeekdayPanel({ data, active }: AnalyticsPanelProps) {
 
                 <ParkingPatternHeatmap rows={weekdayHourlyPatterns.map((row) => ({ key: String(row.weekday), label: row.weekday_name, hourly_buckets: row.hourly_buckets }))} />
                 <details><summary>시간대별 수치 표</summary>
-                <div className="heatmap-scroll" data-testid="weekday-hour-heatmap">
+                <div data-testid="weekday-hour-heatmap">
                   <VirtualTable ariaLabel="요일별 시간대 잔여 주차면" containerClassName="heatmap-table" data={weekdayHourlyPatterns} getRowId={(pattern) => String(pattern.weekday)} virtualized={false} columns={[
                     { id: 'label', header: '요일', cell: ({ row: { original: pattern } }) => <>{pattern.weekday_name}</> },
                     ...HOURS.map((hour) => ({ id: `hour-${hour}`, header: String(hour).padStart(2, '0'),
@@ -174,7 +174,7 @@ function HolidayPanel({ data, active }: AnalyticsPanelProps) {
                 {holidayPatterns?.error_message ? <p className="notice error">{holidayPatterns.error_message}</p> : null}
                 <ParkingPatternHeatmap rows={holidayPatternItems.map((row) => ({ key: `${row.local_date}-${row.name}`, label: `${row.local_date} ${row.name}`, hourly_buckets: row.hourly_buckets }))} />
                 <details><summary>특수일별 수치 표</summary>
-                <div className="heatmap-scroll" data-testid="holiday-pattern-heatmap">
+                <div data-testid="holiday-pattern-heatmap">
                   <VirtualTable ariaLabel="특수일별 시간대 잔여 주차면" containerClassName="heatmap-table holiday-heatmap-table" data={holidayPatternItems} getRowId={(pattern) => `${pattern.local_date}-${pattern.name}`} virtualized={false} columns={[
                     { id: 'label', header: '특수일', cell: ({ row: { original: pattern } }) => <><strong>{formatHolidayDate(pattern.local_date, pattern.weekday_name)}</strong><small>{pattern.name}</small></> },
                     ...HOURS.map((hour) => ({ id: `hour-${hour}`, header: String(hour).padStart(2, '0'),
@@ -207,7 +207,7 @@ function ThresholdPanel({ data, active }: AnalyticsPanelProps) {
               <h3>요일별 임계 달성 시간</h3>
             </div>
             {showThresholdInsights ? (
-              <div className="threshold-table-wrap" data-testid="threshold-weekday-grid">
+              <div data-testid="threshold-weekday-grid">
                 <VirtualTable ariaLabel="요일별 임계 달성 시간" containerClassName="threshold-table" data={THRESHOLDS.map((threshold) => ({ threshold }))} getRowId={(row) => String(row.threshold)} virtualized={false} columns={[
                   { id: 'threshold', header: '기준', cell: ({ row }) => formatThresholdLabel(row.original.threshold) },
                   ...WEEKDAYS.map((label, weekday) => ({ id: `day-${weekday}`, header: label,
@@ -227,8 +227,8 @@ function ThresholdPanel({ data, active }: AnalyticsPanelProps) {
               <h3>날짜별 임계 달성 시간</h3>
             </div>
             {thresholdHistoryItems.length > 0 ? (
-              <div className="threshold-scroll" data-testid="threshold-history-scroll">
-                <VirtualTable ariaLabel="날짜별 임계 달성 시간" containerClassName="threshold-history-table" data={thresholdHistoryItems}
+              <div data-testid="threshold-history-scroll">
+                <VirtualTable ariaLabel="날짜별 임계 달성 시간" containerClassName="threshold-history-table threshold-scroll" data={thresholdHistoryItems}
                   getRowId={(item) => `${item.threshold}-${item.local_date}-${item.crossed_at}`} virtualized={false} columns={[
                     { id: 'date', header: '날짜', cell: ({ row }) => formatDateCell(row.original.local_date, row.original.weekday_name) },
                     { id: 'threshold', header: '기준', cell: ({ row }) => formatThresholdLabel(row.original.threshold) },
@@ -247,7 +247,7 @@ function ThresholdPanel({ data, active }: AnalyticsPanelProps) {
             {thresholdEvents.length === 0 ? (
               !loading && !error ? <p className="notice">선택한 기준에서 최근 임계치 이벤트가 없습니다.</p> : null
             ) : (
-              <div className="threshold-scroll" data-testid="threshold-events-scroll">
+              <div className="threshold-scroll" role="region" aria-label="임계치 이벤트 목록" tabIndex={0} data-testid="threshold-events-scroll">
                 <ul className="threshold-list">
                   {thresholdEvents.map((event) => (
                     <li key={`${event.parking_lot_id}-${event.threshold}-${event.crossed_at}-${event.direction}`}>

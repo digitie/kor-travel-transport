@@ -46,6 +46,20 @@ describe("FeeCalculator", () => {
     expect(screen.queryByText("₩9,999")).toBeNull(); expect(screen.getByRole("button", { name: "요금 계산" })).not.toBeDisabled();
   });
 
+  test("sends one request while the same quote is pending, by Enter, click or form submit", async () => {
+    const user = userEvent.setup();
+    const onCalculate = vi.fn(() => new Promise<FeeCalculationResponse>(() => {}));
+    render(<FeeCalculator airports={airports} initialAirportCode="GMP" onCalculate={onCalculate} />);
+    const button = screen.getByRole("button", { name: "요금 계산" }); const form = button.closest("form")!;
+    // 검증이 비동기라 진행 표시가 붙기 전에 연달아 제출된다.
+    fireEvent.submit(form); fireEvent.submit(form);
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    expect(button).not.toBeDisabled();
+    button.focus(); await user.keyboard("{Enter}"); await user.click(button); fireEvent.submit(form);
+    await act(async () => {});
+    expect(onCalculate).toHaveBeenCalledTimes(1);
+  });
+
   test("keeps the chosen second active parking lot after other fields change", async () => {
     const onCalculate = vi.fn(async () => ({ supported: true, airport_code: "GMP", vehicle_size: "small", total_fee: 1000, currency: "KRW", message: null, breakdown: [] }) as FeeCalculationResponse);
     render(<FeeCalculator airports={[{ ...airports[0], parking_lots: [...airports[0].parking_lots, { ...airports[0].parking_lots[0], id: 3, name: "국내선 제2주차장" }] }]} initialAirportCode="GMP" onCalculate={onCalculate} />);

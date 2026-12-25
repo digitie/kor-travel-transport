@@ -103,7 +103,7 @@ function Results({ dataset }: { dataset: Dataset }) {
       active.current?.abort();
       setRequest({ offset: 0, q: query.trim() });
     }}>
-      <input className="w-full min-w-0 rounded-control border border-border px-3" name="q" value={query} onChange={e => setQuery(e.target.value)} maxLength={100}
+      <input className="w-full min-w-0 rounded-control border border-control-line px-3" name="q" value={query} onChange={e => setQuery(e.target.value)} maxLength={100}
         aria-label={titles[dataset] + " 검색"} placeholder="이름 또는 지역 검색" />
       <Button type="submit" variant="outline">검색</Button>
     </form>

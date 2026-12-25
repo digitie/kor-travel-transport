@@ -16,6 +16,7 @@
   }
 }
 
+.public-fuel-surface .maplibregl-ctrl-bottom-right { right: env(safe-area-inset-right); }
 /* 축척은 오른쪽 아래 ⓘ의 왼쪽 같은 줄. 출처를 펼치면 그 위로 비킨다. */
 .public-fuel-surface .maplibregl-ctrl-bottom-right > .maplibregl-ctrl-scale {
   position: absolute;
@@ -128,13 +129,13 @@
 .public-fuel-info ul { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .public-fuel-info li:not(.fuel-cert-badge) { padding: 2px 8px; border: 1px solid var(--line); border-radius: 9999px; background: var(--card); font-size: var(--text-xs); }
 
-/* 좁은 휴대폰에서도 세 버튼을 한 줄에 둔다. */
-@media (max-width: 359px) {
+/* 상세 칸이 336px보다 좁아도(360px 미만의 휴대폰) 세 버튼을 한 줄에 둔다. */
+@container fuel-detail (width < 21rem) {
   .public-fuel-detail-layer [aria-label$="주소와 길찾기"] { gap: 4px; }
   .public-fuel-detail-layer [aria-label$="주소와 길찾기"] :is(button, a[class*="border"]) { padding-inline: 6px; }
 }
 /* 320px대에서도 가격이 닫기 버튼에 닿지 않게 한다. */
-@media (max-width: 359px) {
+@container fuel-detail (width < 21rem) {
   .public-fuel-detail-layer .fuel-popup-price-summary { font-size: 1rem; }
   .public-fuel-detail-layer .public-fuel-center-detail { margin-inline: -6px; }
   .public-fuel-detail-layer .fuel-current-prices[data-graded] > div { grid-template-columns: 2.5rem minmax(0, 1fr); }

@@ -112,7 +112,7 @@ function RankedResults({ ranking, product, selectedId, onSelect, onCenter, hasVi
     {error && <div role="alert">{error} <Button variant="outline" size="sm" onClick={retry}>다시 조회</Button></div>}
     {pending && <p role="status">주유소 가격을 불러오는 중…</p>}
     {!hasViewport && <p role="status">지도 범위를 기다리는 중입니다.</p>}
-    {data && !data.exhausted && !error && <Button type="button" variant="outline" disabled={pending} onClick={more}>100곳 더 보기</Button>}
+    {data && !data.exhausted && !error && <Button type="button" variant="outline" loading={pending} onClick={more}>100곳 더 보기</Button>}
   </>;
 }
 

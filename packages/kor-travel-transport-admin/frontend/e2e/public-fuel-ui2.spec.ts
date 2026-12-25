@@ -78,7 +78,7 @@ async function mockFuel(page: Page, { stale = false, stations = false, statistic
       fuel_prices_stale: stale, fuel_prices_last_refreshed_at: generated,
       fuel_viewport_sigungu: [{ sido_value: "서울", sido_name: "서울", sigungu_value: "중구", sigungu_name: "중구", station_count: 1 }],
       fuel_viewport_sigungu_total: 1,
-      ...(url.searchParams.has("center_longitude") ? { fuel_center_sigungu: CENTER_CHIP } : {}),
+      ...(url.searchParams.has("center_lon") ? { fuel_center_sigungu: CENTER_CHIP } : {}),
     } });
   });
   await page.route("**/api/public/fuel/area-catalog", (route: Route) => route.fulfill({ json: catalog }));

@@ -47,7 +47,7 @@ test.describe("live parking-radar dashboard", () => {
     context,
   }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page).toHaveTitle(/parking-radar/i);
+    await expect(page).toHaveTitle("공항 주차 - 현황");
     await expect(
       page.getByRole("combobox", { name: "공항 선택" }),
     ).toBeVisible();

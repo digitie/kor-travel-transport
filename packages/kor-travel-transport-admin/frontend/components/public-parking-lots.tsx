@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
+import { EmptyState } from "@/components/empty-state";
 import { FieldGroup } from "@/components/ui/field";
 import { FormField } from "@/components/ui/form-field-shared";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -46,11 +46,11 @@ export function PublicParkingLots() {
 }
 
 function PublicParkingSearch({ state, viewport = false }: { state: ParkingState; viewport?: boolean }) {
-  const { register, handleSubmit, errors, search, loading, reset } = state;
+  const { register, handleSubmit, errors, search, loading, loadingMore, reset } = state;
   return <form onSubmit={handleSubmit(search)} aria-label="일반 주차장 검색"><FieldGroup className="public-parking-search">
     <FormField label="주차장 이름·주소" type="search" maxLength={100} {...register("query")}
       error={errors.query?.message} reserveMessage={false} placeholder="예: 수지구, 중앙공영주차장" />
-    <Button type="submit">검색</Button>{viewport ? null : <Button type="button" variant="outline" disabled={loading} onClick={reset}>첫 페이지 새로고침</Button>}
+    <Button type="submit">검색</Button>{viewport ? null : <Button type="button" variant="outline" disabled={loadingMore} loading={loading && !loadingMore} onClick={reset}>첫 페이지 새로고침</Button>}
   </FieldGroup></form>;
 }
 
@@ -79,7 +79,7 @@ function PublicParkingFeedback({ state, viewport = false }: { state: ParkingStat
 }
 
 function PublicParkingList({ state }: { state: ParkingState }) {
-  const { data, items, loading, error, selected, inspect, setRequest } = state;
+  const { data, items, loading, loadingMore, error, selected, inspect, setRequest } = state;
   return <div className="public-parking-list" aria-label="일반 주차장 목록" aria-busy={loading}>
       {items?.map(item => <button key={item.id} type="button" className="place-row" aria-pressed={selected?.id === item.id} onClick={() => inspect(item)}>
         <PlaceIcon kind="public_parking_lot" /><span><strong>{item.name}</strong>
@@ -88,8 +88,10 @@ function PublicParkingList({ state }: { state: ParkingState }) {
           {!hasCoordinates(item) ? <small>좌표 미등록 · 목록에서 상세 확인</small> : null}
         </span>
       </button>)}
-      {!loading && !error && !items?.length ? <Empty><EmptyHeader><EmptyDescription>{data?.collection.last_success_at ? "조건에 맞는 저장 주차장이 없습니다. 이름이나 주소를 바꿔 검색해 주세요." : "완료된 주차장 기준정보가 아직 없습니다. 수집 상태에서 마지막 완료 여부를 확인해 주세요."}</EmptyDescription></EmptyHeader></Empty> : null}
-      {data?.has_more && data.next_cursor ? <Button type="button" variant="outline" disabled={loading} onClick={() => setRequest(value => ({ ...value, cursor: data.next_cursor!, revision: value.revision + 1 }))}>주차장 100곳 더 불러오기</Button> : null}
+      {!loading && !error && !items?.length ? (data?.collection.last_success_at
+        ? <EmptyState title="조건에 맞는 저장 주차장이 없습니다." description="이름이나 주소를 바꿔 검색해 주세요." />
+        : <EmptyState title="완료된 주차장 기준정보가 아직 없습니다." description="수집 상태에서 마지막 완료 여부를 확인해 주세요." />) : null}
+      {data?.has_more && data.next_cursor ? <Button type="button" variant="outline" disabled={loading && !loadingMore} loading={loadingMore} onClick={() => setRequest(value => ({ ...value, cursor: data.next_cursor!, revision: value.revision + 1 }))}>주차장 100곳 더 불러오기</Button> : null}
     </div>;
 }
 
@@ -126,6 +128,8 @@ function usePublicParkingLots() {
   const data = result?.query === request.query ? result.data : undefined;
   const error = result?.key === key ? result.error : undefined;
   const loading = result?.key !== key;
+  // 이어 받는 중인지(커서 있음)와 첫 쪽을 다시 받는 중인지를 나눠, 누른 단추에만 진행 표시를 둔다.
+  const loadingMore = loading && Boolean(request.cursor);
   const items = data?.items;
   const places = useMemo(() => (items ?? []).map(publicParkingPlace), [items]);
   const reset = () => { setSelected(null); setRequest(value => ({ query: value.query, cursor: "", revision: value.revision + 1 })); };
@@ -134,5 +138,5 @@ function usePublicParkingLots() {
     setRequest(value => ({ query: query.trim(), cursor: "", revision: value.revision + 1 }));
   };
   const inspect = (item: PublicParkingItem) => { setSelected(item); setFocusRevision(value => value + 1); };
-  return { register, handleSubmit, errors, request, data, error, loading, items, places, reset, search, inspect, selected, setSelected, view, setView, focusRevision, setFocusRevision, setRequest };
+  return { register, handleSubmit, errors, request, data, error, loading, loadingMore, items, places, reset, search, inspect, selected, setSelected, view, setView, focusRevision, setFocusRevision, setRequest };
 }

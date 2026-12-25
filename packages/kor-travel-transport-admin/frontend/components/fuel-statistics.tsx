@@ -356,7 +356,7 @@ export function FuelPriceTrend({ rows }: { rows: History[] }) {
   return <><p className="fuel-stat-chart-key">선: 평균 · 세로선 양 끝: 최저·최고 (원/L)</p>
     {rows.some(row => row.minimum_price == null || row.maximum_price == null) ? <p className="fuel-stat-extremes-note text-xs text-text-secondary">일부 날짜의 최저·최고가는 미제공입니다. 평균가로 대신 채우지 않습니다.</p> : null}
     <FuelPriceChart label="최근 30일 유종별 평균·최저·최고 유가" series={products.map(product => ({ product, points: rows.filter(row => (row.product_code ?? "B027") === product).map(row => ({ time: row.day, average: row.average_price, minimum: row.minimum_price, maximum: row.maximum_price, cheapest: row.cheapest_station, generated_at: row.generated_at })) }))} />
-    <details className="fuel-stat-table overflow-x-auto"><summary className="flex min-h-11 cursor-pointer items-center text-sm text-text-secondary">일별 가격 표</summary><VirtualTable ariaLabel="30일 유가 관측값" data={rows} getRowId={row => `${row.product_code ?? "B027"}:${row.day}`} virtualized={false} columns={[
+    <details className="fuel-stat-table"><summary className="flex min-h-11 cursor-pointer items-center text-sm text-text-secondary">일별 가격 표</summary><VirtualTable ariaLabel="30일 유가 관측값" data={rows} getRowId={row => `${row.product_code ?? "B027"}:${row.day}`} virtualized={false} columns={[
       { id: "date", header: "날짜(KST)", cell: ({ row: { original: row } }) => row.day },
       { id: "product", header: "유종", cell: ({ row: { original: row } }) => fuelProductLabel(row.product_code ?? "B027") },
       { id: "average", header: "평균(원/L)", cell: ({ row: { original: row } }) => money(row.average_price) },
@@ -418,7 +418,7 @@ function FuelTrendTable({ unit, label, points, columns }: { unit: string; label:
       <p className="sr-only" role="status">{`${unit} 가격 표 ${current}/${pages}쪽 · ${count(start + 1)}–${count(start + shown.length)}번째 / 총 ${count(ordered.length)}건`}</p>
       <OffsetPager ariaPrefix={`${unit} 가격 표`} page={current} totalPages={pages} totalCount={ordered.length} currentCount={shown.length} onPageChange={next => { const target = Math.max(1, Math.min(pages, next)); paged.current = target !== current; setPage(target); }} />
     </div> : null}
-    <div className="fuel-stat-table overflow-x-auto">
+    <div className="fuel-stat-table">
       <VirtualTable ariaLabel={pages > 1 ? `${label} ${current}/${pages}쪽` : label} data={shown} getRowId={point => `${point.product_code}:${point.day}`} virtualized={false} columns={columns} />
     </div>
   </details>;
@@ -474,7 +474,7 @@ export function FuelStatisticsPage() {
       <Button className="fuel-stat-refresh" type="button" variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>새로고침</Button>
     </div>
     <FuelStatisticsResult pending={pending} error={error} shownData={shownData} selected={selected} product={product} comparisonRows={comparisonRows} period={period} trend={trend} />
-    {shownData?.items.length ? <div className="fuel-stat-table overflow-x-auto"><FuelCategoryTable shownData={shownData} setScopeKey={setScopeKey} /></div> : null}
+    {shownData?.items.length ? <div className="fuel-stat-table"><FuelCategoryTable shownData={shownData} setScopeKey={setScopeKey} /></div> : null}
     {!pending && !error && selected ? <details className="fuel-driving-details"><summary>차량 운영비 비교 · {fuelProductLabel(selected.product_code ?? "B027")}</summary><FuelDriverStatistics metrics={selected} /></details> : null}
   </section>;
 }

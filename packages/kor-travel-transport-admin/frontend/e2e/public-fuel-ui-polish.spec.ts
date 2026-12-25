@@ -97,7 +97,7 @@ test("4b 지역 칩이 있으면 그 칩(서버 지도 중심 시군구)을 고�
     return route.fulfill({ json: fuelPayload({
       fuel_viewport_sigungu: [{ sido_value: "서울특별시", sido_name: "서울", sigungu_value: "종로구", sigungu_name: "종로구", station_count: 9 }],
       fuel_viewport_sigungu_total: 1,
-      ...(url.searchParams.has("center_longitude") ? { fuel_center_sigungu: { sido_value: "경기도", sido_name: "경기", sigungu_value: "고양시 덕양구", sigungu_name: "고양시 덕양구", method: "nearest_station", distance_m: 300 } } : {}),
+      ...(url.searchParams.has("center_lon") ? { fuel_center_sigungu: { sido_value: "경기도", sido_name: "경기", sigungu_value: "고양시 덕양구", sigungu_name: "고양시 덕양구", method: "nearest_station", distance_m: 300 } } : {}),
     }) });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
