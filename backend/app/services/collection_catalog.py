@@ -17,12 +17,14 @@ from kortravelcommon.collection_spec import (
     CollectionCatalog,
     CollectionSpec,
     EditRule,
+    LoopCollection,
     Quota,
     Recommendation,
     SensorCollection,
 )
 
 from app.core.config import get_settings
+from app.services.ev_status import INTERVAL as EV_STATUS_INTERVAL
 
 #: 사건 돌발·소통·주차를 5분마다 받는다. 정각의 다른 작업을 피해 1분에 시작한다.
 REALTIME_INTERVAL_MINUTES = 5
@@ -197,9 +199,17 @@ ADDRESS_REFRESH = SensorCollection(
     apply_url="https://www.vworld.kr/dev/v4apiRefer.do", docs_url="https://www.vworld.kr/dev/v4apiRefer.do",
 )
 
+EV_STATUS = LoopCollection(
+    name="ev_status", interval=EV_STATUS_INTERVAL, label="전기차 충전기 상태", kind="realtime",
+    provides="충전기마다 충전 대기, 충전 중 같은 지금 상태. 하루 호출 수에 따라 5~8분마다 받는다",
+    source="한국환경공단", source_update="실시간(포털 표시)", terms="공공저작물 출처표시(제1유형)", quota=Quota(daily_limit=1000),
+    apply_url=_portal("15076352"), docs_url=_portal("15076352"),
+)
+
 CATALOG = CollectionCatalog(
     specs=tuple(spec for _, spec in _ENTRIES), schedules=DEFAULT_CRONS,
     to_confirm=frozenset((f"{name}_job_schedule", field) for field, names in _TO_CONFIRM.items() for name in names)
     | {(ADDRESS_REFRESH.name, field) for field in _TO_CONFIRM},
     sensors=(ADDRESS_REFRESH,), sensor_names=frozenset({ADDRESS_REFRESH.sensor}), jobs=frozenset({ADDRESS_REFRESH.job}),
+    loops=(EV_STATUS,),
 )

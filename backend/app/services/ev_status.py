@@ -16,6 +16,7 @@ from uuid import uuid4
 from xml.etree import ElementTree
 
 import httpx
+from kortravelcommon.collection_spec import LoopRun, LoopState
 from sqlalchemy import text
 
 from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc
@@ -48,6 +49,10 @@ CHECK_SECONDS = 10
 #: 앱의 하루 상한 900회(`ev_collection.reserve`)에서 전량 수집의 몫 60회를 남긴다.
 DAILY_CALLS = 840
 RUNS_KEPT = timedelta(days=7)
+
+_RESULTS = {"ok": "success", "running": "running", "budget": "skipped", "interrupted": "skipped", "failed": "failure"}
+_NOTES = {"budget": "하루 호출 몫을 다 써 자정까지 멈춤", "interrupted": "프로세스가 바뀌어 다시 받음",
+          "failed": "제공처나 DB 오류로 다시 받음"}
 
 _RECOUNT = """
     UPDATE ev_stations s SET slow_available = a.slow, fast_available = a.fast,
@@ -427,6 +432,22 @@ async def recent_runs(session, limit: int = 30) -> list:
     return list((await session.execute(text(
         "SELECT started_at, finished_at, outcome, calls, received, changed, error FROM ev_status_runs"
         " ORDER BY started_at DESC, id DESC LIMIT :limit"), {"limit": limit})).all())
+
+
+async def loop_state(session, enabled: bool) -> LoopState:
+    """공용 수집 목록과 시간표가 읽는 지금 상태."""
+    if session.get_bind().dialect.name != "postgresql":
+        return LoopState(enabled=False)
+    feed = (await session.execute(text(
+        "SELECT due_at, last_round_at, failures FROM ev_status_feed WHERE id = 1"))).one_or_none()
+    _, calls = await freshness(session)
+    waits = feed.due_at - feed.last_round_at if feed and feed.due_at and feed.last_round_at and not feed.failures else None
+    return LoopState(
+        enabled=enabled, interval=waits if waits and INTERVAL < waits <= MAX_INTERVAL else None,
+        next_run_at=feed.due_at if enabled and feed else None, calls_today=calls, calls_limit=DAILY_CALLS,
+        runs=[LoopRun(started_at=r.started_at, result=_RESULTS[r.outcome], note=_NOTES.get(r.outcome),
+                      seconds=(r.finished_at - r.started_at).total_seconds() if r.finished_at else None)
+              for r in await recent_runs(session)])
 
 
 async def freshness(session) -> tuple[int | None, int]:

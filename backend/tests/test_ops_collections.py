@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -202,6 +203,53 @@ def test_address_refresh_is_listed_but_cannot_be_moved(client) -> None:
     assert (item["targets"]["count"], item["targets"]["due"]) == (0, 0)
     moved = _change(client, "address_refresh", cron="0 3 * * *", expected_revision=0, expected_cron="0 3 * * *")
     assert moved.status_code == 404 and _database(select(schedule_settings)) == []
+
+
+@needs_pg
+def test_charger_status_is_listed_with_its_runs(client, monkeypatch) -> None:
+    """API 안에서 도는 수집도 목록과 상세, 시간표에 보인다. 늘어난 간격과 하루 호출 수는 DB에서 읽는다."""
+    tables = ("ev_status_runs", "ev_status_feed", "ev_daily_budget")
+    clean = [text(f"DELETE FROM {name}") for name in tables]
+    _database(
+        *clean,
+        text("INSERT INTO ev_status_feed (id, last_round_at, due_at) VALUES (1, now() - interval '2 minutes', now() + interval '4 minutes')"),
+        text("INSERT INTO ev_daily_budget (day, calls) VALUES ((now() AT TIME ZONE 'Asia/Seoul')::date, 321)"),
+        text("INSERT INTO ev_status_runs (started_at, finished_at, outcome, calls, error) VALUES"
+             " (now() - interval '9 minutes', now() - interval '8 minutes', 'failed', 1, 'ReadTimeout'),"
+             " (now() - interval '2 minutes', now() - interval '1 minute', 'ok', 3, NULL)"))
+    try:
+        listed = client.http.get("/v1/ops/collections", headers=_headers("viewer")).json()["data"]["items"]
+        [item] = [item for item in listed if item["schedule"] == "ev_status"]
+        assert (item["enabled"], item["next_run_at"]) == (False, None)  # 켜지 않은 서버
+        assert item["loop"]["interval_seconds"] == 360
+        detail = client.http.get("/v1/ops/collections/ev_status", headers=_headers("viewer"))
+        assert detail.status_code == 200 and "ReadTimeout" not in detail.text
+        body = detail.json()["data"]
+        assert (body["collection"]["loop"]["calls_today"], body["collection"]["loop"]["calls_limit"]) == (321, 840)
+        assert [run["result"] for run in body["loop_runs"]] == ["success", "failure"]
+        day = client.http.get("/v1/ops/collections/timeline", headers=_headers("viewer")).json()["data"]
+        assert [row["schedule"] for row in day["loops"]] == ["ev_status"]
+    finally:
+        _database(*clean)
+
+
+@needs_pg
+def test_collections_are_read_before_the_first_screen(monkeypatch) -> None:
+    """API가 뜰 때 미리 읽는다. Dagster가 답하지 않아도 뜨는 것을 막지 않고, 끝날 때 남지 않는다."""
+    asked = []
+
+    async def send(_client, name, *_args, **_limits):
+        asked.append(name)
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(OpsDagster, "_send", send)
+    with TestClient(create_app(_settings())) as found:
+        assert found.get("/health").status_code == 200
+        for _ in range(50):
+            if asked:
+                break
+            time.sleep(0.05)
+        assert "OpsServerSchedules" in asked
 
 
 @needs_pg

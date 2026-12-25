@@ -62,7 +62,7 @@ def test_actions_keep_the_name_of_each_account() -> None:
         for name, headers in ((first, owner), (second, operator)):
             ids[name] = str(uuid4())
             done = acknowledge(client, headers, signatures[name], ids[name])
-            assert done.json()["data"]["effect"]["actor_name"] == name, done.text
+            assert done.json()["data"]["effect"] is None, done.text
             seen = client.get(f"/v1/ops/failures/{signatures[name]}", headers=headers).json()["data"]["signature"]
             assert seen["ack"]["by"] == name
 

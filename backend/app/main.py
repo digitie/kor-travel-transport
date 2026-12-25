@@ -669,7 +669,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.info("in-process scheduler disabled; Dagster owns collection execution")
 
         freeze_startup_objects()
-        startup_warmup_task = transport_index_task = ev_status_task = None
+        startup_warmup_task = transport_index_task = ev_status_task = collections_task = None
         app.state.transport_index = transport_index
         app.state.provider_key_task = asyncio.create_task(key_store.watch())
         try:
@@ -700,6 +700,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         start_history_cache=start_history_cache if history_read_cache is not None else None,
                     ))
+                if ops_api.enabled:
+                    # 수집 화면의 첫 응답이 Dagster를 읽는 동안 기다리지 않게 미리 읽는다. 실패해도 화면을 열 때 다시 읽는다.
+                    collections_task = asyncio.create_task(ops_api.collections.warm())
                 yield
         finally:
             app.state.provider_key_task.cancel()
@@ -710,7 +713,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 task.cancel()
                 with suppress(Exception):
                     await close()
-            for task in (startup_warmup_task, transport_index_task, ev_status_task):
+            for task in (startup_warmup_task, transport_index_task, ev_status_task, collections_task):
                 if task is not None:
                     task.cancel()
                     with suppress(asyncio.CancelledError):

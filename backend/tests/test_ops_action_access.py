@@ -151,7 +151,7 @@ async def test_foreign_record_and_revocation_during_observation(api):
     rest.actions.observed.assert_not_awaited()
     rest.actions.store.get.return_value = record
 
-    async def revoke(_record, _actor_name):
+    async def revoke(_record):
         settings.transport_ops_action_grants = {}
         return ops_actions.Decision("unchanged")
 
@@ -181,7 +181,7 @@ async def test_admin_reads_others_action_but_never_settles_it(api, result, expir
     data = response.json()["data"]
     assert (data["action_id"], data["result"], data["actor_name"], data["read_only"]) == (
         action_id, result or "unknown", "다른 관리자", True)
-    assert data["effect"] == {"actor_name": "다른 관리자"}
+    assert data["effect"] is None
     assert data["reason_code"] == ("IDEMPOTENCY_IN_PROGRESS" if expired is False else None)
     params = rest.reads.rows.await_args.args[1]
     assert (params["action_id"], params["self"]) == (action_id, sub)
