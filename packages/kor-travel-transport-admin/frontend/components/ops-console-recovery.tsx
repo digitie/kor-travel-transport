@@ -79,6 +79,7 @@ export function ActionRecovery({ id }: { id: string }) {
       <h2>동작 결과</h2>
       <p role="status">{status[action.result]}</p>
       <p>동작 ID <code>{id}</code></p>
+      {action.actor_name && <p>{action.actor_name} 계정이 한 동작입니다. 읽기만 할 수 있습니다.</p>}
       {action.result !== "blocked" && retry}
     </section>;
   }

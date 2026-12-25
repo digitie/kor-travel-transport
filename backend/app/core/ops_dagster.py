@@ -14,6 +14,7 @@ from kortravelcommon.dagster_diagnostics import (
     ACTIVE_RUN_STATUSES,
     TERMINAL_RUN_STATUSES,
     TICK_STATUSES,
+    UNFINISHED_RUN_STATUSES,
 )
 from kortravelcommon.dagster_ops import RunAction, execute_run_action, supports_full_reexecution
 from kortravelcommon.dagster_run_scope import matches_run, matches_run_events
@@ -22,7 +23,9 @@ from kortravelcommon.ops.dagster_bridge import DagsterUnavailable
 
 from app.core.ops_bridge import REPOSITORY, _graphql_url
 
+#: 조회 조건에 쓴다. 받아 온 상태를 가를 때는 외부 작업을 기다리는 실행까지 든 `UNFINISHED`를 쓴다.
 ACTIVE = ACTIVE_RUN_STATUSES
+UNFINISHED = UNFINISHED_RUN_STATUSES
 TERMINAL = TERMINAL_RUN_STATUSES
 LAUNCHABLE = frozenset({
     "realtime_collection_job", "fuel_collection_job", "address_refresh_job",

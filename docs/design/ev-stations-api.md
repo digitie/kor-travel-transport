@@ -1,6 +1,7 @@
 # 전기차 충전소 조회와 Map 공급
 
 Transport는 [월간 전량 수집과 상태 증분](2026-12-20-mobility.md)이 게시한 충전소만 읽는다.
+상태를 짧은 주기로 받고 지도용 조회를 더하는 다음 단계는 [충전기 상태와 지도 조회](ev-live-status.md)에 설계했다.
 조회는 공급자를 호출하거나 요청 예산을 차감하지 않는다. 관리자와 [공개 웹](../plans/public-ev-12310.md)이 같은 조회 계약을 사용한다.
 Map 수신기·Valkey 게시·Pinvi 표시는 후속 작업이다.
 응답의 이름과 주소 등은 일반 문자열로 표시한다. HTML이나 링크로 해석하지 않는다.
@@ -9,6 +10,7 @@ Map 수신기·Valkey 게시·Pinvi 표시는 후속 작업이다.
 
 | GET 경로 | 용도 | 응답 |
 |---|---|---|
+| `/v1/transport/ev/map`, `/v1/transport/ev/search` | 지도 범위의 묶음과 가까운 곳, 이름 검색 | [충전기 상태 받기와 지도 조회](ev-live-status.md) |
 | `/v1/transport/ev/stations` | 목록·검색·지도 범위 | `{collected_at, generation, items, has_more}` |
 | `/v1/transport/ev/stations/{station_id}` | 충전소 한 곳 | `{collected_at, generation, item}` |
 

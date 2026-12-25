@@ -62,7 +62,7 @@ def test_actions_keep_the_name_of_each_account() -> None:
         for name, headers in ((first, owner), (second, operator)):
             ids[name] = str(uuid4())
             done = acknowledge(client, headers, signatures[name], ids[name])
-            assert done.json()["data"]["effect"]["actor_name"] == name, done.text
+            assert done.json()["data"]["effect"] is None, done.text
             seen = client.get(f"/v1/ops/failures/{signatures[name]}", headers=headers).json()["data"]["signature"]
             assert seen["ack"]["by"] == name
 
@@ -83,6 +83,22 @@ def test_actions_keep_the_name_of_each_account() -> None:
         assert (seen.json()["data"]["actor_name"], seen.json()["data"]["read_only"]) == (second, True)
         assert client.post(f"/v1/ops/actions/{ids[second]}/recover", headers=owner, json={}).status_code == 404
         assert client.get(f"/v1/ops/actions/{ids[first]}", headers=operator).status_code == 404
+
+
+@needs_pg
+def test_overview_tells_abandoned_actions_from_running_ones() -> None:
+    """처리하던 프로세스가 끝을 남기지 못한 동작은 "결과 미확정", 아직 처리하는 동작은 "처리 중"(null)이다."""
+    owner = account(f"owner-{uuid4().hex[:8]}", "admin")
+    abandoned, running = str(uuid4()), str(uuid4())
+    with TestClient(create_app(settings(PG_URL))) as client:
+        for action_id, lease in ((abandoned, "now() - interval '1 minute'"), (running, "now() + interval '1 minute'")):
+            database("INSERT INTO ops_console.ops_action (actor, action_id, action, target_kind, target_id, tier, "
+                     "request_fingerprint, state, lease_until, attempt_token) VALUES (:actor, CAST(:id AS uuid), 'failure.ack', "
+                     f"'signature', 'sig', 1, 'test', 'in_progress', {lease}, gen_random_uuid())",
+                     {"actor": owner["X-Transport-Admin-Actor"], "id": action_id})
+        recent = client.get("/v1/ops/overview", headers=owner).json()["data"]["recent_actions"]
+        found = {row["action_id"]: row["result"] for row in recent}
+    assert (found[abandoned], found[running]) == ("unknown", None)
 
 
 @needs_pg

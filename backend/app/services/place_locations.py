@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, timedelta
@@ -28,10 +29,13 @@ from app.models import BusTerminalReference, CollectionRun, FerryPort, RawApiRes
 LOCATION_SOURCE = "vworld_place"
 TRIGGER = "dagster_place_locations"
 #: 대상 하나의 호출 실패(서버 오류·응답 형식·네트워크)는 그 대상만 실패로 남기고 다음 대상으로 넘어간다.
-#: 연속으로 이만큼 실패하면 제공기관 전체 장애로 보고 이번 실행을 멈춘다(`provider_blocked=1`). 인증·쿼터
-#: 오류는 첫 번째에 멈춘다. 예전에는 네트워크가 아닌 실패 하나에 바로 멈춰, 매일 같은 오류를 내는 대상 하나가
+#: 연속으로 이만큼 실패하면 제공기관 전체 장애로 보고 이번 실행을 멈춘다(`provider_blocked=1`). 호출 한도
+#: 오류는 첫 번째에 멈추고, 인증 오류는 아래 `MAX_AUTH_FAILURES`를 따른다. 예전에는 네트워크가 아닌 실패 하나에 바로 멈춰, 매일 같은 오류를 내는 대상 하나가
 #: 그 뒤 대상 전부를 막고 job을 매일 실패시켰다(운영 2026-11: 주소 칸에 줄바꿈이 섞인 철도역 1곳).
 MAX_CONSECUTIVE_PROVIDER_FAILURES = 3
+#: 이번 실행에서 답을 받은 뒤의 인증 오류 하나는 키가 아니라 제공처의 일시 오류로 보고 계속한다(운영 2026-12-25: 156번
+#: 성공 뒤 한 번 나고 다시 됐다). 첫 답을 받기 전에 나거나, 답 없이 두 번 이어지거나, 한 실행에서 모두 이만큼이면 멈춘다.
+MAX_AUTH_FAILURES = 3
 #: 실패한 대상의 재호출 간격. 연속 실패 n번째 뒤 2^(n-1)일, 최대 30일(성공 영수증의 재확인 주기와 같다).
 #: 결정적으로 실패하는 대상이 매일 호출 1회·부분 완료 1회를 만들지 않게 한다.
 FAILED_TARGET_MAX_BACKOFF_DAYS = 30
@@ -48,6 +52,17 @@ FAILED_TARGET_BACKOFF_SLACK = timedelta(hours=2)
 #: 원천 형식 변경을 원천 전체 문제로 보는 서로 다른 대상 수. 한 대상의 특이 응답(예: 세종 주소의 `level2` 부재)이
 #: 하루 실행 전체를 멈추고 뒤 대상을 굶기지 않게, 대상 하나의 drift는 그 대상의 실패로만 남긴다(대상별 대기에 센다).
 SOURCE_WIDE_DRIFT_TARGETS = 2
+#: 키 전체의 문제가 아닌 것으로 끝난 인증 오류의 표시. 그 대상의 실패로 세어 대기를 늘린다.
+TARGET_AUTH_PREFIX = "target:"
+#: 기록에 남길 제공처 오류 코드. 원문에는 키나 주소가 섞일 수 있어 아는 코드와 HTTP 번호만 뽑는다.
+_ERROR_CODE = re.compile(r"(INVALID_KEY|INCORRECT_KEY|UNAVAILABLE_KEY|OVER_REQUEST_LIMIT|HTTP \d{3})\b")
+
+
+def _key_failure_name(exc: BaseException) -> str | None:
+    """인증·호출 한도 오류의 이름과 제공처 코드(`VworldAuthError:INVALID_KEY`). 다른 오류는 None."""
+    name = classified_error_name(exc, (VworldAuthError, VworldRateLimitError))
+    code = _ERROR_CODE.match(str(exc))
+    return f"{name}:{code[1]}" if name and code else name
 
 # VWorld 응답은 라이브러리(`vworld`)가 dict 그대로 넘긴다 — 필드 해석은 이 모듈(과 `rail_locations`)이 한다.
 # 아래 키가 응답 전체에서 사라지면(형식 변경) 모든 후보가 조용히 "불일치"로 빠지므로 실행 실패로 드러낸다.
@@ -111,7 +126,7 @@ def _target_failure(status: str | None, error: str | None) -> bool | None:
     """
     if status != "failed":
         return False
-    if error in KEY_WIDE_FAILURES or is_source_wide_drift_record(error):
+    if (error or "").partition(":")[0] in KEY_WIDE_FAILURES or is_source_wide_drift_record(error):
         return None
     return True
 
@@ -269,8 +284,11 @@ class PlaceLocationCollectionService:
         session.add(run)
         await session.commit()
         summary = {"provider_calls": 0, "bus_locations": 0, "port_locations": 0, "rail_locations": 0, "unmatched": 0,
-                   "deferred": 0, "provider_failed": 0, "provider_blocked": 0, "backoff_skipped": 0}
-        consecutive_failures = 0
+                   "deferred": 0, "provider_failed": 0, "provider_blocked": 0, "backoff_skipped": 0, "provider_error": ""}
+        consecutive_failures = auth_streak = 0
+        answered = False
+        #: 이번 실행에서 인증 오류가 난 영수증 id.
+        auth_failures: list[int] = []
         #: 이번 실행에서 형식 변경이 난 대상(영수증 endpoint → (영수증 id, 예외)).
         drift: dict[str, tuple[int, BaseException]] = {}
         try:
@@ -377,7 +395,7 @@ class PlaceLocationCollectionService:
                                 else:
                                     summary["deferred"] += 1
                             await session.commit()
-                            consecutive_failures = 0
+                            consecutive_failures, auth_streak, answered = 0, 0, True
                             await asyncio.sleep(self.settings.place_location_request_interval_seconds)
                             continue
                         try:
@@ -419,14 +437,16 @@ class PlaceLocationCollectionService:
                                 row.raw_item_json = {**(row.raw_item_json or {}), "_vworld_place": selected}
                                 summary["bus_locations" if kind == "bus" else "port_locations"] += 1
                         await session.commit()
-                        consecutive_failures = 0
+                        consecutive_failures, auth_streak, answered = 0, 0, True
                     except Exception as exc:
                         await session.rollback()
                         stored = await session.get(RawApiResponse, receipt.id)
                         assert stored is not None
                         stored.parse_status = "failed"
                         # 키 전체 실패(`KEY_WIDE_FAILURES`)는 하위 클래스여도 기반 이름으로 남겨 대기 분류가 놓치지 않게 한다.
-                        stored.parse_error = (classified_error_name(exc, (VworldAuthError, VworldRateLimitError))
+                        key_failure = _key_failure_name(exc)
+                        summary["provider_error"] = key_failure or summary["provider_error"]
+                        stored.parse_error = (key_failure
                                               or run_error_message(exc, secrets=provider_secrets(self.settings)))
                         await session.commit()
                         if is_schema_drift_error(exc):
@@ -442,9 +462,14 @@ class PlaceLocationCollectionService:
                         summary["deferred"] += 1
                         summary["provider_failed"] += 1
                         consecutive_failures += 1
-                        # 인증·쿼터는 키 전체의 문제라 바로 멈춘다. 그 밖의 실패는 대상 하나의 문제일 수 있어
+                        if isinstance(exc, VworldAuthError):
+                            auth_streak += 1
+                            auth_failures.append(stored.id)
+                        # 호출 한도는 키 전체의 문제라 바로 멈춘다. 그 밖의 실패는 대상 하나의 문제일 수 있어
                         # 다음 대상으로 넘어가되, 연속 실패가 이어지면 제공기관 장애로 보고 멈춘다.
-                        if (isinstance(exc, (VworldAuthError, VworldRateLimitError))
+                        if (isinstance(exc, VworldRateLimitError)
+                                or (isinstance(exc, VworldAuthError)
+                                    and (not answered or auth_streak >= 2 or len(auth_failures) >= MAX_AUTH_FAILURES))
                                 or consecutive_failures >= MAX_CONSECUTIVE_PROVIDER_FAILURES):
                             summary["provider_blocked"] = 1
                             break
@@ -460,6 +485,11 @@ class PlaceLocationCollectionService:
                         stored.parse_error = SOURCE_WIDE_DRIFT_PREFIX + (stored.parse_error or "")
                 await session.commit()
                 raise next(iter(drift.values()))[1]
+            if not summary["provider_blocked"]:
+                for receipt_id in auth_failures:
+                    stored = await session.get(RawApiResponse, receipt_id)
+                    if stored is not None:
+                        stored.parse_error = TARGET_AUTH_PREFIX + (stored.parse_error or "")
             run.status = "partial_success" if summary["deferred"] else "success"
             run.finished_at = now_utc()
             await session.commit()

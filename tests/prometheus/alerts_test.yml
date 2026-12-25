@@ -333,3 +333,20 @@ tests:
       - eval_time: 35m
         alertname: KorTravelTransportFuelDataAging
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: transport_ev_status_age_seconds{job="kor-travel-transport-backend"}
+        values: '1740+60x5'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: KorTravelTransportEvStatusStale
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: KorTravelTransportEvStatusStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: EV charger status is not being received
+              description: EV charger status was last received completely 32m 0s ago; screens hide available counts. Check ev_status_runs and the daily call budget. A full collection repairs a gap once a day.

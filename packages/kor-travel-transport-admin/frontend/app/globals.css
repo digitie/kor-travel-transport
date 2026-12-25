@@ -1072,13 +1072,14 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 /* 낮은 화면에서 도구를 펼치면 머리글이 평균·최저를 덮으므로 고정을 푼다. */
 .public-fuel-workbench[data-station-centered] .public-fuel-summary-header:has(> .public-fuel-disclosure > .public-fuel-disclosure-actions:not([hidden])) { position: static; }
 .public-fuel-workbench[data-station-centered] .public-fuel-summary-body { max-height: none; overflow: visible; }
-/* 맨 위 한 줄: 지도 도구 · 유종·필터(남은 폭) · 가격 상태/업데이트 아이콘. */
+/* 맨 위 한 줄: 지도 도구 · 유종·필터(남은 폭) · 가격 상태/업데이트 아이콘 · 지역 이동. */
 .public-fuel-summary .public-fuel-summary-header {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 .public-fuel-summary-products { grid-column: 2; grid-row: 1; min-width: 0; }
 .public-fuel-summary-header > .public-fuel-price-button { grid-column: 3; grid-row: 1; }
+.public-fuel-summary-header > .public-fuel-region-button { grid-column: 4; grid-row: 1; }
 .public-fuel-summary-stale { display: inline-flex; align-items: center; gap: .25rem; }
 .public-fuel-summary-refresh { min-height: 44px; }
 /* 가격 상태 아이콘 하나: 오래됨은 빨간 시계(!), 최신은 회색 시계. 누를 수 없을 때도 포커스·툴팁으로 이유를 알린다(aria-disabled). */
@@ -1107,8 +1108,8 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 /* 공개 유가: 범위 요약 맨 위 줄 — 지도 도구(44px) + 유종·필터 선택(남은 폭)을 한 줄 44px 높이에 맞춘다. 제목 글자는 없다. */
 .public-fuel-summary { gap: 6px; padding: 6px; }
 .public-fuel-summary .public-fuel-summary-header { align-items: center; column-gap: 6px; row-gap: 6px; }
-.public-fuel-region-button { width: 44px; min-width: 44px; height: 44px; }
-.public-fuel-region-button svg { color: var(--brand); }
+/* 글자를 키우면 단추가 함께 커진다. */
+.public-fuel-region-button { min-width: 44px; height: auto; min-height: 44px; padding: 2px 6px; font-size: var(--text-xs); font-weight: 600; line-height: 1.25; text-align: center; }
 .public-fuel-filter-trigger {
   display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 44px; padding: 0 10px;
   border: 1px solid var(--control-line); border-radius: var(--radius-control); background: var(--card); color: var(--text-primary);
@@ -1120,6 +1121,11 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 .public-fuel-filter-trigger-icon { flex: none; color: var(--brand); }
 .public-fuel-filter-trigger-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .public-fuel-filter-trigger-chevron { flex: none; color: var(--text-secondary); }
+/* 글자를 크게 키운 좁은 화면에서는 유종 이름을 자르지 않고 두 줄로 적는다. */
+.public-fuel-summary-products { container-type: inline-size; }
+@container (width < 6.5rem) { .public-fuel-filter-trigger-value { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.25; } }
+/* 좁은 화면에서 "통계" 표시와 조건 수가 함께 붙어도 유종 이름이 들어가게 여백을 줄인다. */
+@container (width < 10rem) { .public-fuel-filter-trigger[data-linked] { padding-inline: 5px; } .public-fuel-filter-linked-mark { padding-inline: 4px; } }
 .public-fuel-summary .public-fuel-summary-body { padding-inline: 4px; }
 
 /* 주유소 상세의 30일 추이는 지도 위 패널에서 기존 높이의 절반만 쓴다. */

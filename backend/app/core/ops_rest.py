@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from kortravelcommon.ops.action_handler import ActionAccess
+from kortravelcommon.ops.action_handler import ActionAccess, shown_effect
 from kortravelcommon.ops.action_store import ACTION_VISIBLE_SQL, REPLAY_HEADERS, ActionRecord
 from kortravelcommon.ops.actions import action_problem, parse_idempotency_key, result_http_status
 from kortravelcommon.ops.collection_console import COLLECTION_ACTIONS
@@ -188,7 +188,7 @@ def action_outcome(record: ActionRecord, observed: Decision | None = None) -> Op
     return OpsActionOutcome(action_id=record.action_id, action=record.action,
                          target=OpsActionTarget(kind=record.target_kind, id=record.target_id),
                          result=observed.result if observed else record.result or "unknown",
-                         effect=observed.effect if observed else record.effect,
+                         effect=observed.effect if observed else shown_effect(record),
                          reason_code=observed.reason_code if observed else record.reason_code)
 
 
@@ -445,8 +445,9 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         names = access.visible(TIERS)
         if not access.all_actors or not can_read_audit(caller.scopes) or not names:
             return None
+        # ops-action: 위에서 관리자인지 확인했다. 관리자는 모두의 기록을 읽는다.
         rows = await rest.reads.rows(
-            "SELECT action, target_kind, target_id, result, effect, reason_code, "
+            "SELECT action, target_kind, target_id, result, effect, reason_code, lease_until < now() AS expired, "
             "coalesce(effect->>'actor_name', actor) AS actor_name FROM ops_console.ops_action "
             "WHERE action_id = CAST(:action_id AS uuid) AND actor <> :self "
             "AND action = ANY(CAST(:names AS text[])) LIMIT 2",
@@ -456,11 +457,14 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         if len(rows) != 1 or TARGETS.get(rows[0]["action"]) != rows[0]["target_kind"]:
             return None
         row = rows[0]
-        code = row["reason_code"] if row["result"] else "IDEMPOTENCY_IN_PROGRESS"
+        # 처리하던 프로세스가 끝을 남기지 못했으면 처리 중이 아니라 결과를 모르는 동작이다.
+        code = row["reason_code"] if row["result"] or row["expired"] else "IDEMPOTENCY_IN_PROGRESS"
         effect = json.loads(row["effect"]) if isinstance(row["effect"], str) else row["effect"]
         return ActionState(action_id=action_id, action=row["action"],
                            target=OpsActionTarget(kind=row["target_kind"], id=row["target_id"]),
-                           result=row["result"] or "unknown", effect=effect, reason_code=code,
+                           # 이름만 든 결과는 결과가 없는 것이다.
+                           result=row["result"] or "unknown", reason_code=code,
+                           effect=effect if set(effect or ()) - {"actor_name"} else None,
                            actor_name=row["actor_name"], read_only=True)
 
     action_responses = {202: {"model": OpsEnvelope[ActionState]}, **ACTION_ERRORS}
@@ -474,7 +478,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         body = validate(body, action_id)
         if body.action in COLLECTION_ACTIONS and (error := rest.collections.validate(body)):
             raise OpsError(422, error, result="rejected", action_id=action_id)
-        begin = await rest.actions.begin(caller.sub, action_id, body, request_id())
+        begin = await rest.actions.begin(caller.sub, action_id, body, request_id(), access_for(caller).actor_name)
         if begin.kind == "replay":
             return action_response(request, checked(caller, begin.record), replay=True)
         if begin.kind in {"in_progress", "mismatch"}:
@@ -497,7 +501,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                 raise
             return envelope(request, state)
         if record.result == "unknown":
-            observation = await rest.actions.observed(record, access_for(caller).actor_name)
+            observation = await rest.actions.observed(record)
             if observation is not None and observation.result in {"accepted", "unchanged", "blocked"}:
                 checked(caller, record)
                 resolved = await rest.actions.store.resolve_unknown(
@@ -526,7 +530,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
                                         target=OpsActionTarget(kind=record.target_kind, id=record.target_id),
                                         reason=body.reason, confirm_text=body.confirm_text, params=record.params,
                                         dry_run=record.dry_run), action_id)
-        observed = await rest.actions.observed(record, access_for(caller).actor_name)
+        observed = await rest.actions.observed(record)
         checked(caller, record)
         if observed is None or observed.result == "unknown":
             if not can_resend(record):
@@ -569,7 +573,9 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         if not can_read_audit(caller.scopes) or not names:
             return []
         return await rest.reads.rows(
-            "SELECT action_id::text, action, target_kind, target_id, result, "
+            "SELECT action_id::text, action, target_kind, target_id, "
+            # 처리하던 프로세스가 끝을 남기지 못한 동작은 처리 중이 아니다.
+            "CASE WHEN result IS NULL AND lease_until < now() THEN 'unknown' ELSE result END AS result, "
             "coalesce(effect->>'actor_name', actor) AS actor, created_at AS at "
             f"FROM ops_console.ops_action WHERE {ACTION_VISIBLE_SQL} AND action = ANY(CAST(:names AS text[])) "
             "ORDER BY created_at DESC LIMIT 10",

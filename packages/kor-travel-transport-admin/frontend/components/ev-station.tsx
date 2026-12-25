@@ -13,20 +13,20 @@ function stamp(value: string | null) {
     : "미제공";
 }
 
-function ChargerRow({ charger }: { charger: EvStation["chargers"][number] }) {
+function ChargerRow({ charger, fresh }: { charger: EvStation["chargers"][number]; fresh: boolean }) {
   return <li className="grid grid-cols-1 items-center gap-x-4 gap-y-1 py-3 @sm:grid-cols-2">
     <div>
       <strong>{charger.id}번</strong> · {power(charger.kw)}
-      <p className="text-text-secondary">유형 코드 {charger.kind || "미제공"}</p>
+      <p className="text-text-secondary">{charger.kind_name ?? (charger.kind ? "알 수 없는 유형 " + charger.kind : "유형 미제공")}</p>
     </div>
     <div>
-      {charger.status === "2" ? "충전 대기" : charger.status ? "상태 코드 " + charger.status : "상태 미확인"}
+      {!fresh ? "상태 확인 안 됨" : charger.status_name ?? (charger.status ? "알 수 없는 상태 " + charger.status : "상태 미확인")}
       <p className="text-text-secondary">상태 갱신 {stamp(charger.updated)}</p>
     </div>
   </li>;
 }
 
-export function EvStationCard({ station }: { station: EvStation }) {
+export function EvStationCard({ station, fresh }: { station: EvStation; fresh: boolean }) {
   const { latitude, longitude, station_id, address } = station;
   const name = station.name || station_id;
   const located = typeof latitude === "number" && latitude >= 32 && latitude <= 40
@@ -43,7 +43,7 @@ export function EvStationCard({ station }: { station: EvStation }) {
       </a> : <span className="text-text-secondary">좌표 미제공</span>}
     </div>
     <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control bg-surface-subtle px-3 py-2">
-      <strong className="inline-flex items-center gap-1 text-brand"><ZapIcon size={16} aria-hidden="true" />대기 {station.available}대 / 총 {station.total}대</strong>
+      <strong className="inline-flex items-center gap-1 text-brand"><ZapIcon size={16} aria-hidden="true" />{fresh ? "대기 " + station.available + "대 / 총 " : "대기 확인 불가 / 총 "}{station.total}대</strong>
       <span>최대 출력 {power(station.max_kw)}</span>
     </div>
     <p>{station.operator || "운영사 미제공"} · {station.hours || "이용 시간 미제공"}</p>
@@ -53,7 +53,7 @@ export function EvStationCard({ station }: { station: EvStation }) {
       </summary>
       <p className="text-text-secondary">충전소 ID {station_id}</p>
       <ul className="divide-y divide-border">
-        {station.chargers.map(charger => <ChargerRow key={charger.id} charger={charger} />)}
+        {station.chargers.map(charger => <ChargerRow key={charger.id} charger={charger} fresh={fresh} />)}
       </ul>
     </details>
   </article>;

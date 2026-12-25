@@ -8,21 +8,22 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
 import httpx
-from kortravelcommon.collection_spec import CollectionTargets
+from kortravelcommon.collection_spec import CollectionTargets, LoopState
 from kortravelcommon.ops.action_store import ActionStore
 from kortravelcommon.ops.collection_console import CollectionConsole
 from kortravelcommon.ops.resources import read_available_memory
 from kortravelcommon.schedule_apply import ScheduleApplier
 from kortravelcommon.schedule_settings import ScheduleSetting, mark_applied, read_settings
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
 from app.core.ops_bridge import TelegramAlertSender
 from app.core.ops_dagster import OpsDagster
 from app.core.ops_resources import ResourceReader
 from app.models import collection_loads, schedule_settings
+from app.services import ev_status
 from app.services.address_refresh import address_targets
-from app.services.collection_catalog import ADDRESS_REFRESH, CATALOG
+from app.services.collection_catalog import ADDRESS_REFRESH, CATALOG, EV_STATUS
 
 HOST = "odroid"
 #: 같은 Dagster를 쓰는 다른 앱의 코드 위치와 화면에 보일 이름.
@@ -63,9 +64,14 @@ def build_collections(
     async def addresses() -> CollectionTargets:
         return await asyncio.to_thread(address_targets, settings)
 
+    async def charger_status() -> LoopState:
+        async with AsyncSession(engine()) as session:
+            return await ev_status.loop_state(session, settings.ev_status_poll_enabled)
+
     applier = ScheduleApplier(dagster.common, location=dagster.location, read=read, mark=mark, on_failure=alert)
     return CollectionConsole(
         CATALOG, location=dagster.location, graphql=dagster.common, engine=engine, settings_table=schedule_settings,
         load_tables=collection_loads, applier=applier, audit=audit, resources=resources, host=HOST,
         app_labels=APP_LABELS, memory_history=memory_history, targets={ADDRESS_REFRESH.name: addresses},
+        loops={EV_STATUS.name: charger_status},
     ), applier

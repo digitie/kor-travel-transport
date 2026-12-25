@@ -2464,13 +2464,67 @@ class EvGeneration(BaseModel):
     generation: str
 
 
+EvSpeed = Literal["slow", "fast", "rapid"]
+_STATUS_RECEIVED = Field(description="이 시각까지 바뀐 충전기 상태를 모두 받았다. 30분이 지났거나 없으면 대기 수를 믿지 않는다")
+
+
+class EvLiveCharger(EvCharger):
+    speed: EvSpeed | None = Field(description="slow 40kW 미만, fast 100kW 미만, rapid 100kW 이상. 출력을 모르면 null")
+    kind_name: str | None = Field(description="충전기 종류의 공식 이름. 모르는 코드면 null")
+    status_name: str | None = Field(description="상태의 공식 이름. 모르는 코드면 null")
+
+
+class EvLiveStation(EvStation):
+    chargers: list[EvLiveCharger]
+
+
 class EvStationPage(EvGeneration):
-    items: list[EvStation]
+    status_received_at: datetime | None = _STATUS_RECEIVED
+    items: list[EvLiveStation]
     has_more: bool
 
 
 class EvStationDetail(EvGeneration):
-    item: EvStation
+    status_received_at: datetime | None = _STATUS_RECEIVED
+    item: EvLiveStation
+
+
+class EvMapStation(BaseModel):
+    station_id: str
+    name: str
+    address: str | None
+    longitude: FiniteFloat | None
+    latitude: FiniteFloat | None
+    speed: EvSpeed | None = Field(description="가장 빠른 충전기의 속도")
+    max_kw: FiniteFloat | None
+    available: int = Field(description="상태가 충전 대기인 충전기 수. 속도를 골랐으면 그 속도만 센다")
+    total: int = Field(description="충전기 수. 속도를 골랐으면 그 속도만 센다")
+
+
+class EvMapCluster(BaseModel):
+    longitude: FiniteFloat
+    latitude: FiniteFloat
+    count: int
+
+
+class EvMapCounts(BaseModel):
+    stations: int
+    chargers: int
+    available: int
+
+
+class EvMap(EvGeneration):
+    status_received_at: datetime | None = _STATUS_RECEIVED
+    counts: EvMapCounts = Field(description="범위 전체의 합")
+    clusters: list[EvMapCluster] = Field(description="300곳을 넘을 때만 준다. 최대 300개")
+    items: list[EvMapStation] = Field(description="300곳 이하일 때만 준다")
+    nearest: list[EvMapStation] = Field(description="가운데에서 가까운 순서로 20곳까지")
+
+
+class EvSearch(EvGeneration):
+    status_received_at: datetime | None = _STATUS_RECEIVED
+    items: list[EvMapStation]
+    truncated: bool = Field(description="20곳보다 더 있다")
 
 
 class EvExportCollection(BaseModel):

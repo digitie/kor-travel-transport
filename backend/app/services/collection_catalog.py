@@ -17,12 +17,14 @@ from kortravelcommon.collection_spec import (
     CollectionCatalog,
     CollectionSpec,
     EditRule,
+    LoopCollection,
     Quota,
     Recommendation,
     SensorCollection,
 )
 
 from app.core.config import get_settings
+from app.services.ev_status import INTERVAL as EV_STATUS_INTERVAL
 
 #: 사건 돌발·소통·주차를 5분마다 받는다. 정각의 다른 작업을 피해 1분에 시작한다.
 REALTIME_INTERVAL_MINUTES = 5
@@ -32,13 +34,17 @@ REALTIME_PHASE_MINUTES = 1
 FUEL_CRON = "0,15 0,1,3,8,9,11,16,17,19 * * *"
 HIGHWAY_RETENTION_SCHEDULE_CRON = "20 4 * * *"
 PARKING_ARCHIVE_SCHEDULE_CRON = "10 5 * * *"
+#: 전기차 충전소의 정기 시각.
+EV_REGULAR_CRON = "22 2 8 * *"
 #: 날짜 범위의 마지막 날을 `definitions._mobility_last_day`가 읽는다.
 MOBILITY_CRONS = {
     "parking": "10 2 5 * *",
     # 이어받는 두 자료는 며칠 동안 매일 부른다. 이달 자료가 게시됐으면 공급자를 부르지 않고 끝낸다.
     "parking-live": "20 19 6-9 * *",
     "shelters": "10 2 7 * *",
-    "ev": "10 2 8 * *",
+    # 정기는 매월 8일 02:22 한 번이다. 나머지 시각은 충전기 상태가 끊겼을 때만 하루 한 번 받는다(`definitions._ev_tick_should_run`).
+    # 유가 수집은 정각과 15분에 시작하고, 이 수집은 7분이면 끝난다.
+    "ev": "22 * * * *",
     # 운항상태에는 떠난 배만 나오는 것으로 보여 마지막 배가 떠난 뒤에 받는다(2026-12-24 소유자 승인).
     "ferry": "20 22 9-15 * *",
     # 날마다 두 척씩 돈다.
@@ -148,7 +154,8 @@ _ENTRIES = (
           "원천이 한 해에 한 번 바뀐다.", source="한국도로공사(전국졸음쉼터표준데이터)", source_update="연간", quota=_NO_QUOTA,
           apply_url=NOT_REQUIRED, docs_url=_portal("15028203", "standard"), edit=_MONTHLY_LOCK),
     _spec("mobility_ev_collection", "전기차 충전소", "place", "충전소의 위치, 충전기 종류, 이용 시간", MOBILITY_CRONS["ev"],
-          "7분이면 끝난다.", api="15076352", source="한국환경공단", terms="공공저작물 출처표시(제1유형)", edit=_MONTHLY_LOCK),
+          "7분이면 끝난다. 충전기 상태가 끊기면 하루 한 번까지 다시 받는다(소유자 결정).", owner=True, regular_cron=EV_REGULAR_CRON,
+          api="15076352", source="한국환경공단", terms="공공저작물 출처표시(제1유형)"),
     _spec("mobility_ferry_collection", "여객선 운항", "timetable", "여객선의 운항 일정과 상태", MOBILITY_CRONS["ferry"],
           "그날 배가 모두 떠난 뒤에 받는다(소유자 결정). 호출 한도가 작아 나눠 받는다.", owner=True, api="15142302", source="한국해양교통안전공단", quota=_KOMSA_QUOTA,
           cadence=Cadence(every="한 달에 한 번", mode="resume"), edit=_MONTHLY_LOCK),
@@ -192,9 +199,17 @@ ADDRESS_REFRESH = SensorCollection(
     apply_url="https://www.vworld.kr/dev/v4apiRefer.do", docs_url="https://www.vworld.kr/dev/v4apiRefer.do",
 )
 
+EV_STATUS = LoopCollection(
+    name="ev_status", interval=EV_STATUS_INTERVAL, label="전기차 충전기 상태", kind="realtime",
+    provides="충전기마다 충전 대기, 충전 중 같은 지금 상태. 하루 호출 수에 따라 5~8분마다 받는다",
+    source="한국환경공단", source_update="실시간(포털 표시)", terms="공공저작물 출처표시(제1유형)", quota=Quota(daily_limit=1000),
+    apply_url=_portal("15076352"), docs_url=_portal("15076352"),
+)
+
 CATALOG = CollectionCatalog(
     specs=tuple(spec for _, spec in _ENTRIES), schedules=DEFAULT_CRONS,
     to_confirm=frozenset((f"{name}_job_schedule", field) for field, names in _TO_CONFIRM.items() for name in names)
     | {(ADDRESS_REFRESH.name, field) for field in _TO_CONFIRM},
     sensors=(ADDRESS_REFRESH,), sensor_names=frozenset({ADDRESS_REFRESH.sensor}), jobs=frozenset({ADDRESS_REFRESH.job}),
+    loops=(EV_STATUS,),
 )

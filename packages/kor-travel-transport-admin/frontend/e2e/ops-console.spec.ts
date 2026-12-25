@@ -161,6 +161,8 @@ test("tier three requires the exact phrase and recovery rechecks the same action
   await dialog.getByRole("textbox").nth(1).fill(confirmation);
   await execute.click();
   await page.getByRole("link", { name: "동작 복구" }).click();
+  // 앞 화면의 안내와 단추에도 같은 글자가 있다. 복구 화면으로 넘어간 뒤에 본다.
+  await expect(page.getByLabel("복구 사유")).toBeVisible();
   await expect(page.getByText("결과 미확정", { exact: false })).toBeVisible();
   await page.getByLabel("복구 사유").fill(reason);
   await page.getByLabel("강제 종료 확인 문구", { exact: false }).fill(confirmation);

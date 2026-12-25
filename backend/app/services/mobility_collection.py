@@ -883,7 +883,7 @@ async def collected_this_month(factory, dataset) -> bool:
 
 
 async def collect(
-    factory, dataset, key=None, vessel=None, incremental=False, *,
+    factory, dataset, key=None, vessel=None, *,
     forecast_today=False, check_owner=None, maritime_log=None, parking_log=None, komsa_daily_limit=100,
     specs_per_day=2, report=None,
 ):
@@ -919,9 +919,7 @@ async def collect(
     elif dataset == "ev":
         from app.services.ev_collection import stations
 
-        items = await stations(factory, key, incremental, at)
-        if incremental:
-            return items
+        items, tail = await stations(factory, key, at)
     else:
         from kric import DataGoKrMaritimeClient
 
@@ -949,6 +947,10 @@ async def collect(
         await progress.discard()
     async with factory.begin() as session:
         await publish(session, dataset, items, at)
+        if dataset == "ev":
+            from app.services.ev_status import publish_stations
+
+            await publish_stations(session, items, at, tail)
         if progress is not None:
             await progress.clear(session)
         # 잠금 대기나 대량 삽입 중 종료된 실행도 commit 전에 되돌린다.
@@ -961,7 +963,6 @@ async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("dataset", choices=get_args(Dataset))
     parser.add_argument("--vessel", help="제원 건수만 확인하고 저장하지 않음")
-    parser.add_argument("--incremental", action="store_true")
     args = parser.parse_args()
     settings = get_settings()
     engine, factory = create_engine_and_session_factory(settings.database_url, collector=True)
@@ -969,7 +970,7 @@ async def main():
         print(
             "specs preview" if args.vessel is not None else args.dataset,
             await collect(
-                factory, args.dataset, settings.data_go_kr_service_key, args.vessel, args.incremental,
+                factory, args.dataset, settings.data_go_kr_service_key, args.vessel,
                 komsa_daily_limit=settings.komsa_daily_call_limit, specs_per_day=settings.komsa_specs_vessels_per_day,
             ),
         )

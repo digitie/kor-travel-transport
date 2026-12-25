@@ -909,10 +909,15 @@ def probe_ev(gw: Gateway) -> None:
     gen = "a" * 64
     query = ("q=%EC%84%9C%EC%9A%B8+probe-ev&limit=1000&offset=10000000&generation=" + gen
              + "&min_longitude=126.912345&max_latitude=38&min_latitude=37&max_longitude=127")
+    box = "min_longitude=126.912345&min_latitude=37&max_longitude=127.5&max_latitude=38"
+    area = "/v1/transport/ev/map?" + box + "&zoom="
+    find = "/v1/transport/ev/search?q="
     headers = [("Origin", origin), ("Authorization", "Bearer probe"), ("Cookie", "probe=1"),
                ("X-Transport-Admin-Token", "probe"), ("X-Transport-Listener", "internal"),
                ("X-Forwarded-For", "127.0.0.1"), ("X-Service-Token", "probe")]
-    for path in (base, base + "?limit=010&offset=00", base + "?" + query, detail + "?generation=" + gen, base + "/" + "x" * 64):
+    for path in (base, base + "?limit=010&offset=00", base + "?" + query, detail + "?generation=" + gen, base + "/" + "x" * 64,
+                 area + "4", area + "20&speed=slow%2Crapid&center_longitude=127&center_latitude=37.2",
+                 find + "%EC%84%9C%EC%9A%B8+probe-ev", find + "ab&speed=fast"):
         status, h, body, seen = upstream_after(port, path, headers)
         check("ev: 원문 조회와 응답 본문 보존", status == 200 and seen and json.loads(body) == {"stub": True, **seen}
               and seen["path"] == path.partition("?")[0] and seen["query"] == path.partition("?")[2])
@@ -935,22 +940,26 @@ def probe_ev(gw: Gateway) -> None:
     for method in ("POST", "PUT", "DELETE", "PATCH"):
         check(f"ev: {method} 거부", request(port, base, method=method)[0] == 405)
     for path in ("/v1/service/exports/ev-stations", "/v1/admin", "/metrics", "/docs", "/openapi.json",
-                 "/v1/transport/mobility/ev", "/v1/transport/fuel/places", base + "/", base + "/a%2Fb",
+                 "/v1/transport/mobility/ev", "/v1/transport/fuel/places", "/v1/transport/ev/map/", "/v1/transport/ev/search/x", base + "/", base + "/a%2Fb",
                  base + "/../stations", base + "//abc", base + "/" + "x" * 65, detail + "/more"):
         check(f"ev: 경로 차단 {path}", request(port, path, headers)[0] == 404)
     for path in (detail + "?q=x", detail + "?generation=bad", base + "?limit=0", base + "?limit=1001",
                  base + "?limit=1&q=x&limit=2", base + "?%6cimit=2", base + "?offset=10000001",
-                 base + "?q=%00", base + "?min_longitude=127", base + "?admin=1", base + "?generation=" + "A" * 64):
+                 base + "?q=%00", base + "?min_longitude=127", base + "?admin=1", base + "?generation=" + "A" * 64,
+                 "/v1/transport/ev/map", "/v1/transport/ev/map?zoom=7", area + "3", area + "21", area + "7&speed=all",
+                 area + "7&zoom=8", area + "7&q=x", area + "7&speed=slow,slow,slow,slow", "/v1/transport/ev/search",
+                 find, find + "%00a", find + "ab&zoom=7", find + "ab&speed="):
         check(f"ev: 잘못된 질의 차단 {path}", request(port, path)[0] == 422)
     check("ev: 차단·사전 요청이 backend에 닿지 않음", RECORDER.count() == before)
     # 직접 호출과 BFF 모두 성공·오류 로그를 남기되 검색어·지도 범위·상세 ID는 남기지 않는다.
     for source in (BFF_ADDR, "127.0.0.2"):
         for target, expected in ((base + "?" + query, 200), (detail, 200),
+                                 (area + "7", 200), (find + "probe-ev", 200),
                                  (base + "?q=probe-ev&limit=0", 422), (base + "/backend-busy", 503)):
             check(f"ev: 합성 접근 {source} {expected}", request(port, target, source=source)[0] == expected)
     stdout, stderr = gw.logs()
     check("ev: 정상·오류 접근 기록 확인", all(f"GET {entry} " in stdout for entry in
-          ("list 200", "detail 200", "list 422", "detail 503")))
+          ("list 200", "detail 200", "map 200", "search 200", "list 422", "detail 503")))
     check("ev: 로그에 검색어·좌표·상세 ID 없음", not any(value in stdout + stderr for value in
           ("probe-ev", "%EC%84%9C", "서울", "126.912345", "AB-_09", "backend-busy")))
 

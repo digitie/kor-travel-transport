@@ -59,6 +59,12 @@
   --color-airport: oklch(40% .11 305);
   --color-rest: oklch(40% .1 135);
 
+  /* 공개 전기차 지도의 충전 속도 색(2026-12-25 소유자 승인). 밝기도 서로 다르고 번개 수를 함께 쓴다. */
+  --ev-slow: oklch(60% .12 238);
+  --ev-fast: oklch(50% .11 149);
+  --ev-rapid: oklch(38% .13 28);
+  --ev-unknown: var(--text-tertiary);
+
   /* 도메인 legacy 규칙이 쓰는 옛 별칭. 새 값이 아니라 위 토큰을 가리킨다.
    * shadcn이 배경색으로 쓰는 --muted/--accent는 여기서 다시 정의하지 않는다. */
   --paper: var(--surface-page);

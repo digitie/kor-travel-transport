@@ -101,9 +101,9 @@ for (const width of [375, 1440]) {
   });
 }
 
-for (const width of [375, 1440]) {
+for (const [width, height] of [[320, 568], [375, 812], [844, 390], [1440, 900]] as const) {
   test(`${width}px 배경지도를 못 그리면 요약 위에 한 줄로 알리고 없는 목록 보기로 안내하지 않는다`, async ({ page }) => {
-    await page.setViewportSize({ width, height: width < 1000 ? 812 : 900 });
+    await page.setViewportSize({ width, height });
     // isolatePublicFuel이 성공시키는 타일을 이 시험에서만 모두 실패시킨다(나중에 등록한 route가 먼저).
     await page.route("https://api.vworld.kr/req/wmts/**", route => route.abort());
     await page.goto("/");
@@ -114,7 +114,15 @@ for (const width of [375, 1440]) {
     await expect(notice.getByRole("status")).toContainText("바탕지도 서비스가 일시 중단되었습니다", { timeout: 15_000 });
     await expect(page.getByLabel("바탕지도", { exact: true })).toHaveCount(0);
     const [noticeBox, summaryBox] = [(await notice.boundingBox())!, (await summary.boundingBox())!];
-    expect(noticeBox.y + noticeBox.height <= summaryBox.y || summaryBox.y + summaryBox.height <= noticeBox.y).toBe(true);
+    expect(summaryBox.y + summaryBox.height <= noticeBox.y || summaryBox.x + summaryBox.width <= noticeBox.x).toBe(true);
+    // 현재 위치나 확대 단추가 안내를 덮지 않고, 다시 불러오기가 눌린다.
+    expect(await notice.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [[.5, .5], [.04, .15], [.96, .15], [.04, .85], [.96, .85]].every(([x, y]) => node.contains(document.elementFromPoint(box.x + box.width * x, box.y + box.height * y)));
+    })).toBe(true);
+    const locateBox = (await locateButton(page).boundingBox())!;
+    expect(noticeBox.y + noticeBox.height <= locateBox.y || locateBox.x + locateBox.width <= noticeBox.x).toBe(true);
+    await notice.getByRole("button", { name: "바탕지도 다시 불러오기" }).click();
     expect(summaryBox.x + summaryBox.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
@@ -262,7 +270,9 @@ for (const width of [320, 1440]) {
     const region = page.getByRole("button", { name: "지역 이동", exact: true });
     const sort = page.getByRole("button", { name: "최저가순", exact: true });
     await expect(tools).toHaveAttribute("aria-expanded", "false");
-    for (const action of [stats, region, sort]) await expect(action).toBeHidden();
+    for (const action of [stats, sort]) await expect(action).toBeHidden();
+    // 지역 이동은 도구를 열지 않아도 보인다.
+    await expect(region).toBeVisible();
     const toolsBox = (await tools.boundingBox())!;
     expect(toolsBox.x).toBeLessThan(35);
     expect(toolsBox.y).toBeLessThan(70);
@@ -270,7 +280,7 @@ for (const width of [320, 1440]) {
     await tools.focus();
     await page.keyboard.press("Enter");
     await expect(tools).toHaveAttribute("aria-expanded", "true");
-    for (const action of [stats, region, sort]) {
+    for (const action of [stats, sort]) {
       await expect(action).toBeVisible();
       await expect(action.locator("svg")).toBeVisible();
       expect((await action.innerText()).trim()).toBe("");

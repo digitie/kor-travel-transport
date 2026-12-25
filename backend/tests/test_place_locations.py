@@ -493,6 +493,71 @@ def test_systemic_failures_stop_the_run_and_mark_it_blocked(tmp_path: Path, monk
     assert len(DownVworld.calls) == expected_calls
 
 
+KEY_ERROR = "INVALID_KEY: 등록되지 않은 인증키입니다. key=SECRET-KEY address=서울 어딘가"
+
+
+@pytest.mark.parametrize("answers,calls,blocked,recorded", [
+    # 답을 받은 뒤의 한 번은 그 대상의 실패로 적고 계속한다.
+    ("oaoooo", 6, 0, ["target:VworldAuthError:INVALID_KEY"]),
+    # 답을 받은 뒤라도 두 번 이어지면 멈춘다. 사이에 다른 실패가 끼어도 답이 없었으면 이어진 것이다.
+    ("oaaooo", 3, 1, ["VworldAuthError:INVALID_KEY"] * 2),
+    ("oasaoo", 4, 1, ["VworldAuthError:INVALID_KEY", "VworldServerError", "VworldAuthError:INVALID_KEY"]),
+    # 첫 답을 받기 전이면 바로 멈춘다.
+    ("aooooo", 1, 1, ["VworldAuthError:INVALID_KEY"]),
+    ("saoooo", 2, 1, ["VworldServerError", "VworldAuthError:INVALID_KEY"]),
+    # 띄엄띄엄 나도 한 실행에서 세 번이면 멈춘다. 두 번까지는 끝까지 간다.
+    ("oaoaoaoo", 6, 1, ["VworldAuthError:INVALID_KEY"] * 3),
+    ("oaoaoo", 6, 0, ["target:VworldAuthError:INVALID_KEY"] * 2),
+    # 호출 한도는 답을 받은 뒤라도 바로 멈춘다.
+    ("ooqooo", 3, 1, ["VworldRateLimitError:OVER_REQUEST_LIMIT"]),
+])
+def test_key_errors_stop_the_run_only_when_they_look_key_wide(tmp_path: Path, monkeypatch, answers, calls, blocked, recorded):
+    """o=답, a=인증 오류, s=서버 오류, q=호출 한도. 기록에는 오류 이름과 코드만 남는다."""
+    import vworld
+    from app.services.place_locations import _target_failure
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    errors = {"a": vworld.VworldAuthError(KEY_ERROR), "s": vworld.VworldServerError("down"),
+              "q": vworld.VworldRateLimitError("OVER_REQUEST_LIMIT: key=SECRET-KEY")}
+
+    class Flaky(FakeVworld):
+        async def search_place(self, query: str, *, size: int):
+            self.calls.append(query)
+            if error := errors.get(answers[len(self.calls) - 1]):
+                raise error
+            raise vworld.VworldNoDataError("없음")
+
+    monkeypatch.setattr("app.services.place_locations.asyncio.sleep", no_sleep)
+    Flaky.calls = []
+    settings = _settings(tmp_path, "key-errors.sqlite3")
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+
+    async def run() -> None:
+        await init_database(engine)
+        now = now_utc()
+        async with factory() as session:
+            for index in range(len(answers)):
+                session.add(FerryPort(source="data_go_kr_maritime", port_id=f"P{index}", port_name=f"항구{index}",
+                    first_seen_at=now, last_seen_at=now, raw_item_json={}))
+            await session.commit()
+            result = await PlaceLocationCollectionService(settings, client_factory=Flaky).collect(session)
+            assert (result["provider_calls"], result["provider_blocked"]) == (calls, blocked)
+            assert result["provider_failed"] == len(recorded)
+            assert result["provider_error"] in {name.removeprefix("target:") for name in recorded}
+            failed = list(await session.scalars(select(RawApiResponse).where(
+                RawApiResponse.parse_status == "failed").order_by(RawApiResponse.id)))
+            assert [row.parse_error for row in failed] == recorded
+            assert "SECRET" not in repr([row.parse_error for row in failed] + [result])
+            # 멈춘 실행의 인증 오류는 키의 문제라 대상의 대기를 늘리지 않는다. 계속한 실행의 것은 대상의 실패다.
+            own = [_target_failure("failed", row.parse_error) for row in failed if "Auth" in (row.parse_error or "")]
+            assert set(own) <= {None if blocked else True}
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("failures,age_days,called", [
     (1, 1.5, True),   # 1회 실패 → 1일 대기
     (2, 1.5, False),  # 2회 연속 실패 → 2일 대기

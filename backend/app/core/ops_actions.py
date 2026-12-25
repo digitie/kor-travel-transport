@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.ops_console import LEDGER, scrub
 from app.core.ops_dagster import (
-    ACTIVE, LAUNCHABLE, SOURCE_RUN_TAG, SUBMISSION_TAG, TERMINAL, OpsDagster, instigator_state,
+    ACTIVE, LAUNCHABLE, SOURCE_RUN_TAG, SUBMISSION_TAG, TERMINAL, UNFINISHED, OpsDagster, instigator_state,
     instigator_status, reexecution_possible, tags_for, uuid_text, valid_name,
 )
 
@@ -109,7 +109,7 @@ def run_disabled(action: str, node: dict[str, Any]) -> str | None:
         return None if reexecution_possible(node) else "REEXECUTION_UNAVAILABLE"
     if action == "run.force_terminate" and status != "CANCELING":
         return "RUN_NOT_CANCELING"
-    if action == "run.cancel" and status not in ACTIVE - {"CANCELING"}:
+    if action == "run.cancel" and status not in UNFINISHED - {"CANCELING"}:
         return "RUN_NOT_ACTIVE"
     # Dagster canTerminate is false for CANCELING; the separate immediate policy can still terminate it.
     if node.get("hasTerminatePermission") is not True or (action == "run.cancel" and node.get("canTerminate") is not True):
@@ -163,11 +163,6 @@ def validate(request: OpsActionRequest, action_id: str) -> OpsActionRequest:
     return normalized
 
 
-def named(decision: Decision, actor_name: str | None) -> Decision:
-    """누가 했는지 화면에 보일 계정 이름을 결과에 붙인다. `actor`는 이름을 알 수 없는 값이다."""
-    return replace(decision, effect={**(decision.effect or {}), "actor_name": actor_name}) if actor_name else decision
-
-
 def collection_decision(found: ActionDecision) -> Decision:
     if found.result == "rejected":
         raise OpsError(found.rejected_status, found.code or "ACTION_REJECTED", result="rejected")
@@ -185,7 +180,8 @@ class TransportActions:
         self.key = key
         self.begin_slot = asyncio.Lock()
 
-    async def begin(self, actor: str, action_id: str, request: OpsActionRequest, request_id: str | None):
+    async def begin(self, actor: str, action_id: str, request: OpsActionRequest, request_id: str | None,
+                    actor_name: str | None = None):
         body = request.model_dump(mode="json")
         # 설정 비밀 가림을 추가하되 서로 다른 원문은 같은 요청으로 취급하지 않는다.
         body["transport_digest"] = hmac.new(self.key, request_fingerprint(body).encode("ascii"),
@@ -202,13 +198,14 @@ class TransportActions:
                 {"id": action_id})
             if not locked:
                 raise OpsError(409, "IDEMPOTENCY_IN_PROGRESS", action_id=action_id, result="blocked")
+            # ops-action: 남이 쓴 번호인지만 보고 "없음"으로 답한다. 내용은 내보내지 않는다.
             foreign = await conn.scalar(text(
                 "SELECT 1 FROM ops_console.ops_action WHERE action_id = CAST(:id AS uuid) AND actor <> :actor LIMIT 1"),
                 {"id": action_id, "actor": actor})
             if foreign:
                 raise OpsError(404, "ACTION_NOT_FOUND", result="rejected")
             return await self.store.begin(actor=actor, action_id=action_id, body=body,
-                                          tier=TIERS[request.action], request_id=request_id)
+                                          tier=TIERS[request.action], request_id=request_id, actor_name=actor_name)
 
     async def dispatch(self, req: OpsActionRequest, actor: str, action_id: str, request_id: str | None,
                        actor_name: str | None = None) -> Decision:
@@ -374,12 +371,7 @@ class TransportActions:
                              kind=f"signature.{verb}", data={"signature": signature, "state": state})
         return Decision("accepted")
 
-    async def observed(self, record: ActionRecord, actor_name: str | None = None) -> Decision | None:
-        # 자기 요청만 다시 확인하므로 지금 이름이 그때 이름이다.
-        found = await self._observe(record)
-        return named(found, actor_name) if found else None
-
-    async def _observe(self, record: ActionRecord) -> Decision | None:
+    async def observed(self, record: ActionRecord) -> Decision | None:
         try:
             if record.action in COLLECTION_ACTIONS:
                 found = await self.collections.observe(record)
@@ -419,7 +411,6 @@ class TransportActions:
             raise OpsError(exc.status, exc.code, result="rejected", action_id=action_id) from exc
         except (DagsterUnavailable, TimeoutError):
             decision = Decision("unknown", "DAGSTER_UNAVAILABLE")
-        decision = named(decision, actor_name)
         try:
             return await self.store.complete(
                 actor=actor, action_id=action_id, token=token, result=decision.result,

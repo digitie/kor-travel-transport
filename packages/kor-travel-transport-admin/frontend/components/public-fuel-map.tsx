@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LocateFixed } from "lucide-react";
 import { useSearchParams } from "next/navigation";
+import { requestUserPosition } from "@kor-travel/ui/user-position";
 import { CameraRequest, FitBoundsRequest, UserLocationMarker, type BoundsTarget, type CameraTarget } from "@/components/map-overlays";
 import { FuelRegionBoundary } from "./fuel-region-boundary";
 import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "@/components/public-fuel-controls";
@@ -14,7 +15,7 @@ import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
 import { FROM_MAP_PARAM, MAP_PRODUCT_PARAM, mapProductFromSearch } from "@/lib/public-fuel-statistics";
 import { publicFuelGet } from "@/lib/public-fuel";
 import {
-  LOCATE_MESSAGES, LOCATE_WATCHDOG_MS, RETRYABLE_LOCATE_FAILURES, isLocateFailure, requestUserPosition, type LocateFailure,
+  LOCATE_MESSAGES, LOCATE_WATCHDOG_MS, RETRYABLE_LOCATE_FAILURES, type LocateFailure,
 } from "@/lib/locate-user";
 import { FUEL_PRODUCT_LABELS } from "@/lib/transport-presentation";
 import { parsePublicFuelFilters, publicFuelFilterQuery, type PublicFuelFilters } from "@/lib/public-fuel-filters";
@@ -197,9 +198,6 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
     if (inFlight.current) return;
     const id = ++request.current;
     clearTimeout(timeout.current);
-    if (window.isSecureContext === false) { setLocationError("insecure"); return; }
-    const geolocation = navigator.geolocation;
-    if (!geolocation) { setLocationError("unsupported"); return; }
     inFlight.current = true;
     setLocationError(undefined);
     setLocating(true);
@@ -211,9 +209,10 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       setLocating(false);
       setLocationError("timeout");
     }, LOCATE_WATCHDOG_MS);
-    requestUserPosition(geolocation).then(position => {
+    void requestUserPosition({ limitMs: Infinity }).then(result => {
       if (request.current !== id) return;
-      const { longitude, latitude } = position.coords;
+      if (!result.ok) { if (result.reason !== "cancelled") fail(id, result.reason); return; }
+      const { longitude, latitude } = result.position.coords;
       if (!inKorea(longitude, latitude)) { fail(id, "outside"); return; }
       clearTimeout(timeout.current);
       inFlight.current = false;
@@ -221,8 +220,8 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       setLocationError(undefined);
       setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}` });
       setUserPosition([longitude, latitude]);
-      startWatching(geolocation);
-    }, (failure: unknown) => fail(id, isLocateFailure(failure) ? failure : "unavailable"));
+      startWatching(navigator.geolocation);
+    });
   }
   const locationButton = <Button type="button" variant="outline" size="icon" className="public-fuel-locate-button"
     disabled={!hydrated} disabledReason="버튼을 준비하고 있습니다." onClick={locate} loading={locating} aria-label="내 위치 주변 유가 보기" title="내 위치 주변 유가 보기">

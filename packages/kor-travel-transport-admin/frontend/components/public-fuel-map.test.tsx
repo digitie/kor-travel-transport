@@ -353,12 +353,13 @@ it("keeps the tools collapsed initially and toggles price order without requesti
   expect(sort.getAttribute("aria-pressed")).toBe("false");
   expect(state.props.publicFuel).toMatchObject({ priceOrder: false });
   expect(document.activeElement).toBe(sort);
-  const region = group.querySelector<HTMLButtonElement>('button[aria-label="지역 이동"]')!;
+  const region = host.querySelector<HTMLButtonElement>('button[aria-label="지역 이동"]')!;
+  expect(group.contains(region)).toBe(false);
   await act(async () => region.click());
   expect(state.picker.open).toBe(true);
   expect((state.picker.returnFocus as { current: HTMLElement | null }).current).toBe(region);
   await act(async () => (state.picker.onOpenChange as (open: boolean) => void)(false));
-  await act(async () => region.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await act(async () => sort.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(group.hidden).toBe(true);
   expect(document.activeElement).toBe(trigger);
   expect(getLocation).not.toHaveBeenCalled();

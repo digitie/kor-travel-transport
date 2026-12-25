@@ -1,17 +1,17 @@
-"""환경공단 충전기 원장과 최근 10분 상태 반영."""
+"""환경공단 충전기 전량 수집. 상태만 짧게 받는 회차는 `ev_status`에 있다."""
 
+import logging
 import re
+from contextlib import suppress
 from xml.etree import ElementTree
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.time_utils import SEOUL_TZ, now_utc
-from app.ev_stations import full_time
-from app.mobility import lock_generation
-from app.models import EvDailyBudget, MobilityRecord
+from app.models import EvDailyBudget
+from app.services.ev_status import fetch_pages, merge
 from app.services.ev_values import CHARGER_KIND, CHARGER_STATUS, STATION_ID, summary, valid_stamp
 from app.services.mobility_collection import coordinate, number
 
@@ -33,18 +33,15 @@ async def reserve(factory):
             raise RuntimeError("전기차 일일 수집 예산 소진")
 
 
-async def fetch(factory, client, key, incremental):
-    endpoint = "getChargerStatus" if incremental else "getChargerInfo"
+async def fetch(factory, client, key):
     params = {"serviceKey": key, "numOfRows": 9999}
-    if incremental:
-        params["period"] = 10
     count = 0
     expected = None
     seen = set()
     for page in range(1, 901):
         await reserve(factory)
         response = await client.get(
-            f"https://apis.data.go.kr/B552584/EvCharger/{endpoint}", params={**params, "pageNo": page}
+            "https://apis.data.go.kr/B552584/EvCharger/getChargerInfo", params={**params, "pageNo": page}
         )
         response.raise_for_status()
         root = ElementTree.fromstring(response.content)
@@ -57,11 +54,10 @@ async def fetch(factory, client, key, incremental):
         items = root.findall(".//item")
         for item in items:
             row = {c.tag: (c.text or "").strip() for c in item}
-            if not incremental:
-                pair = row.get("statId"), row.get("chgerId")
-                if pair in seen:
-                    raise ValueError("전량 응답 충전기 중복")
-                seen.add(pair)
+            pair = row.get("statId"), row.get("chgerId")
+            if pair in seen:
+                raise ValueError("전량 응답 충전기 중복")
+            seen.add(pair)
             yield row
         count += len(items)
         if count == total:
@@ -86,20 +82,29 @@ def merge_status(charger, stamp, status):
     return True
 
 
-async def stations(factory, key, incremental, at):
+async def latest_status(factory, client, key):
+    """전량을 받는 7분 동안 바뀐 상태. (부르기 시작한 때, 충전기마다 마지막 상태)를 준다. 못 받으면 전량만 쓴다."""
+    begun, found = now_utc(), {}
+    try:
+        async for changes in fetch_pages(client, key, lambda: reserve(factory)):
+            for pair, (stamp, status) in changes.items():
+                merge(found, pair, stamp, status)
+    except Exception as error:  # noqa: BLE001 - 주소에 키가 있어 종류만 남긴다.
+        logging.getLogger(__name__).warning("전량 뒤의 상태를 받지 못함 %s", type(error).__name__)
+        return None, {}
+    return begun, found
+
+
+async def stations(factory, key, at):
+    """(충전소 목록, 마지막 상태를 받기 시작한 때)"""
     indexed = {}
     async with httpx.AsyncClient(timeout=60) as client:
-        async for row in fetch(factory, client, key, incremental):
+        async for row in fetch(factory, client, key):
             sid, cid = row["statId"], row["chgerId"]
-            if not incremental and row.get("delYn") == "Y":
+            if row.get("delYn") == "Y":
                 continue
             if not re.fullmatch(STATION_ID, sid) or not re.fullmatch(STATION_ID, cid):
                 raise ValueError("충전기 식별자 오류")
-            if incremental:
-                stamp = valid_stamp(row.get("statUpdDt"))
-                if stamp:
-                    merge_status(indexed.setdefault(sid, {}).setdefault(cid, {}), stamp, row["stat"])
-                continue
             if row.get("chgerType") and not re.fullmatch(CHARGER_KIND, row["chgerType"]):
                 raise ValueError("충전기 종류 코드 오류")
             station = indexed.setdefault(
@@ -119,43 +124,14 @@ async def stations(factory, key, incremental, at):
                 cid,
                 dict(id=cid, kind=row.get("chgerType"), kw=number(row.get("output")), status=None, updated=None),
             )
-            stamp = valid_stamp(row.get("statUpdDt"))
-            if merge_status(charger, stamp, row.get("stat")) and charger["status"] is not None:
-                charger.update(kind=row.get("chgerType"), kw=number(row.get("output")))
-    if incremental:
-        return await apply_delta(factory, indexed, at)
+            merge_status(charger, valid_stamp(row.get("statUpdDt")), row.get("stat"))
+        tail, changes = await latest_status(factory, client, key)
+    for (sid, cid), (stamp, status) in changes.items():
+        with suppress(KeyError):
+            merge_status(indexed[sid]["chargers"][cid], stamp, status)
     for station in indexed.values():
         station["chargers"] = list(station["chargers"].values())
     items = [summary(s) for s in indexed.values()]
     if items:
         items[0].update(full_collected_at=at.isoformat(), full_count=len(items))
-    return items
-
-
-async def apply_delta(factory, indexed, at):
-    changed = 0
-    async with factory.begin() as session:
-        condition = MobilityRecord.dataset == "ev"
-        if await lock_generation(session, "ev", at) is None:
-            raise ValueError("충전기 원장 필요")
-        head = await session.get(MobilityRecord, ("ev", 0), with_for_update=True)
-        if "full_collected_at" not in head.payload:
-            full_at = await full_time(session, head.payload, head.collected_at)
-            if full_at is not None:
-                head.payload = dict(head.payload, full_collected_at=full_at.isoformat())
-        keys = list(indexed)
-        for start in range(0, len(keys), 500):
-            stmt = select(MobilityRecord).where(
-                condition, MobilityRecord.match_key.in_(keys[start : start + 500])
-            )
-            for record in await session.scalars(stmt.with_for_update()):
-                station = record.payload.copy()
-                chargers = [dict(c) for c in station["chargers"]]
-                for charger in chargers:
-                    row = indexed[record.match_key].get(charger["id"])
-                    if row and merge_status(charger, row["updated"], row["status"]):
-                        changed += 1
-                station["chargers"] = chargers
-                record.payload = summary(station)
-        head.collected_at = at
-    return changed
+    return items, tail

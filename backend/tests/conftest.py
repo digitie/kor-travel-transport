@@ -27,6 +27,15 @@ def _no_background_key_reading(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def no_status_tail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """전기차 전량 뒤에 상태를 한 번 더 받는 외부 호출을 하지 않는다. `tests/test_ev_status.py`가 따로 본다."""
+    async def nothing(*_args):
+        return None, {}
+
+    monkeypatch.setattr("app.services.ev_collection.latest_status", nothing)
+
+
+@pytest.fixture
 def fixtures_dir() -> Path:
     return Path(__file__).parent / "fixtures"
 
@@ -55,7 +64,7 @@ def test_settings(tmp_path: Path) -> Settings:
             async with engine.begin() as connection:
                 await connection.execute(
                     text(
-                        "TRUNCATE TABLE dagster_schedule_settings, collection_run_load, collection_run_load_watch, rail_amenity_stations, rail_amenity_files, ferry_vessel_specs, mobility_checkpoints, provider_daily_calls, kric_route_snapshots, mobility_records, ev_daily_budget, reference_export_artifact_heads, reference_export_artifact_items, reference_export_artifacts, public_parking_lots, fuel_region_summaries, kric_timetable_attempts, parking_archive_issues, parking_global_statistics_buckets, parking_latest_states, parking_statistics_buckets, ferry_reference_snapshots, general_rail_query_snapshots, parking_current, reference_export_states, reference_export_revision_memos, service_export_snapshot_items, service_export_snapshots, highway_traffic_current, highway_traffic_current_states, reverse_address_entries, reverse_address_control, fuel_statistics_states, fuel_statistics_points, fuel_statistics_daily, fuel_statistics_history, bus_timetable_snapshots, rail_service_days, kric_timetable_snapshots, kric_station_codes, kric_station_mapping_registry, bus_terminal_references, ferry_timetable_snapshots, ferry_ship_type_references, ferry_terminal_references, "
+                        "TRUNCATE TABLE ev_stations, ev_charger_status, ev_status_feed, ev_status_runs, dagster_schedule_settings, collection_run_load, collection_run_load_watch, rail_amenity_stations, rail_amenity_files, ferry_vessel_specs, mobility_checkpoints, provider_daily_calls, kric_route_snapshots, mobility_records, ev_daily_budget, reference_export_artifact_heads, reference_export_artifact_items, reference_export_artifacts, public_parking_lots, fuel_region_summaries, kric_timetable_attempts, parking_archive_issues, parking_global_statistics_buckets, parking_latest_states, parking_statistics_buckets, ferry_reference_snapshots, general_rail_query_snapshots, parking_current, reference_export_states, reference_export_revision_memos, service_export_snapshot_items, service_export_snapshots, highway_traffic_current, highway_traffic_current_states, reverse_address_entries, reverse_address_control, fuel_statistics_states, fuel_statistics_points, fuel_statistics_daily, fuel_statistics_history, bus_timetable_snapshots, rail_service_days, kric_timetable_snapshots, kric_station_codes, kric_station_mapping_registry, bus_terminal_references, ferry_timetable_snapshots, ferry_ship_type_references, ferry_terminal_references, "
                         "ferry_ports, rail_station_references, rest_area_references, rest_area_fuel_prices, "
                         "fuel_refresh_prices, fuel_refresh_station_gates, fuel_refresh_budget, fuel_latest_prices, fuel_price_snapshots, highway_incident_snapshots, highway_incidents, "
                         "highway_traffic_five_minute_statistics, highway_traffic_snapshots, "

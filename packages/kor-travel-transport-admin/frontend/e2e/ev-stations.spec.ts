@@ -40,7 +40,7 @@ for (const width of [320, 390, 1440]) {
       }
       if (q === "준비") return route.fulfill({ status: 503, json: { code: "EXPORT_NO_HISTORY" } });
       return route.fulfill({ json: {
-        collected_at: "2026-11-19T01:00:00Z", generation: "a".repeat(64), has_more: false,
+        collected_at: "2026-11-19T01:00:00Z", status_received_at: new Date().toISOString(), generation: "a".repeat(64), has_more: false,
         items: q === "빈 검색" ? [] : [station, { ...station, station_id: "EV002", provider_id: "EV002",
           name: "긴이름".repeat(30), address: "LongAddress".repeat(12), longitude: null }],
       } });
@@ -52,7 +52,7 @@ for (const width of [320, 390, 1440]) {
     await expect(link).toHaveAttribute("aria-current", "page");
     if (width < 1024) await page.keyboard.press("Escape");
     const main = page.getByRole("main");
-    await expect(main.getByText(/실시간과 다를 수/)).toBeVisible();
+    await expect(main.getByText(/실제와 다를 수/)).toBeVisible();
     const detail = main.locator("summary").first();
     await detail.focus();
     await detail.press("Enter");
@@ -88,6 +88,7 @@ for (const width of [320, 390, 1440]) {
     await box.fill("빈 검색");
     await box.press("Enter");
     await expect(main.getByText(/검색 결과가 없습니다/)).toBeVisible();
-    await expect(main.locator("time")).toHaveAttribute("datetime", "2026-11-19T01:00:00Z");
+    await expect(main.getByText(/^상태 수신/).locator("time")).toHaveCount(1);
+    await expect(main.getByText(/^충전소 수집/).locator("time")).toHaveAttribute("datetime", "2026-11-19T01:00:00Z");
   });
 }

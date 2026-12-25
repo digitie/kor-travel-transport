@@ -151,7 +151,7 @@ async def test_foreign_record_and_revocation_during_observation(api):
     rest.actions.observed.assert_not_awaited()
     rest.actions.store.get.return_value = record
 
-    async def revoke(_record, _actor_name):
+    async def revoke(_record):
         settings.transport_ops_action_grants = {}
         return ops_actions.Decision("unchanged")
 
@@ -164,8 +164,9 @@ async def test_foreign_record_and_revocation_during_observation(api):
     rest.actions.finalize.assert_not_awaited()
 
 
-@pytest.mark.parametrize("result", ["accepted", "blocked", "unknown", None])
-async def test_admin_reads_others_action_but_never_settles_it(api, result):
+@pytest.mark.parametrize("result,expired", [
+    ("accepted", None), ("blocked", None), ("unknown", None), (None, False), (None, True)])
+async def test_admin_reads_others_action_but_never_settles_it(api, result, expired):
     """관리자는 남의 동작을 읽기만 한다. 결과가 미확정이어도 확인하거나 확정하지 않는다."""
     client, _, sub, rest = api
     action_id = str(uuid4())
@@ -173,14 +174,15 @@ async def test_admin_reads_others_action_but_never_settles_it(api, result):
     rest.reads.rows.return_value = [{
         "action": "failure.ack", "target_kind": "signature", "target_id": "sig", "result": result,
         "effect": '{"actor_name": "다른 관리자"}', "reason_code": None, "actor_name": "다른 관리자",
+        "expired": expired,
     }]
     response = await client.get("/actions/" + action_id)
     assert response.status_code == 200
     data = response.json()["data"]
     assert (data["action_id"], data["result"], data["actor_name"], data["read_only"]) == (
         action_id, result or "unknown", "다른 관리자", True)
-    assert data["effect"] == {"actor_name": "다른 관리자"}
-    assert data["reason_code"] == (None if result else "IDEMPOTENCY_IN_PROGRESS")
+    assert data["effect"] is None
+    assert data["reason_code"] == ("IDEMPOTENCY_IN_PROGRESS" if expired is False else None)
     params = rest.reads.rows.await_args.args[1]
     assert (params["action_id"], params["self"]) == (action_id, sub)
     # 결과를 되돌리는 요청의 권한은 그대로다.

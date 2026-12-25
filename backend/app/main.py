@@ -67,7 +67,7 @@ from app.services.ferry_service import FOREIGN_PORTS, saved_departures
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
 from app.services.rest_area_collection import rest_area_hours
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
-from app.services import provider_keys
+from app.services import ev_status, provider_keys
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
@@ -112,6 +112,7 @@ from app.models import (
     RailStationReference,
     RestAreaReference,
 )
+from app.ev_map import ev_map_router
 from app.ev_stations import ev_router
 from app.mobility import mobility_router
 from app.public_parking_routes import build_public_parking_router, current_parking_conditions
@@ -343,7 +344,7 @@ def _ev_log_target(target: str) -> str:
     if path.startswith(stations + "/"):
         return stations + "/{station_id}"
     if path in (
-        stations, "/v1/transport/mobility/ev", "/v1/service/exports/mobility/ev", "/v1/service/exports/ev-stations",
+        stations, "/v1/transport/ev/map", "/v1/transport/ev/search", "/v1/transport/mobility/ev", "/v1/service/exports/mobility/ev", "/v1/service/exports/ev-stations",
     ):
         return path
     return target
@@ -668,7 +669,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.info("in-process scheduler disabled; Dagster owns collection execution")
 
         freeze_startup_objects()
-        startup_warmup_task = transport_index_task = None
+        startup_warmup_task = transport_index_task = ev_status_task = collections_task = None
         app.state.transport_index = transport_index
         app.state.provider_key_task = asyncio.create_task(key_store.watch())
         try:
@@ -686,6 +687,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             and service_keys.export_key(resolved_settings).configured):
                         # 첫 준비가 끝나기 전의 요청은 같은 색인을 기다린다.
                         transport_index_task = asyncio.create_task(transport_index.keep_warm(session_factory))
+                    if resolved_settings.ev_status_poll_enabled:
+                        ev_status_task = asyncio.create_task(ev_status.keep_polling(
+                            session_factory, lambda: resolved_settings.data_go_kr_service_key))
                     reference_identity = (resolved_settings.transport_map_current_enabled
                                           and export_references.REFERENCE_PAYLOAD_FINGERPRINT is not None)
                     startup_warmup_task = asyncio.create_task(run_startup_warmup(
@@ -696,6 +700,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         start_history_cache=start_history_cache if history_read_cache is not None else None,
                     ))
+                if ops_api.enabled:
+                    # 수집 화면의 첫 응답이 Dagster를 읽는 동안 기다리지 않게 미리 읽는다. 실패해도 화면을 열 때 다시 읽는다.
+                    collections_task = asyncio.create_task(ops_api.collections.warm())
                 yield
         finally:
             app.state.provider_key_task.cancel()
@@ -706,7 +713,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 task.cancel()
                 with suppress(Exception):
                     await close()
-            for task in (startup_warmup_task, transport_index_task):
+            for task in (startup_warmup_task, transport_index_task, ev_status_task, collections_task):
                 if task is not None:
                     task.cancel()
                     with suppress(asyncio.CancelledError):
@@ -956,9 +963,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "장소 지도 시한(기본 25초) 초과. 계산을 취소했다. 범위를 좁히거나 Retry-After 초 뒤 다시 조회한다.",
         }
         for code in ("429", "504"):
-            retry_after_errors[("/v1/transport/ev/stations", "get", code)] = retry_after_errors[
-                ("/v1/transport/features/places", "get", code)
-            ]
+            for name in ("stations", "map", "search"):
+                retry_after_errors[(f"/v1/transport/ev/{name}", "get", code)] = retry_after_errors[
+                    ("/v1/transport/features/places", "get", code)
+                ]
         retry_after_header = {
             "description": "다시 조회하기 전에 기다릴 초",
             "schema": {"type": "integer", "minimum": 0},
@@ -989,6 +997,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/admin/rail-station-mappings/automatic", "get"): (404, 409, 503),
             ("/v1/transport/admin/rail-station-mappings/automatic", "post"): (404, 409, 503),
             ("/v1/transport/ev/stations", "get"): (409, 429, 503, 504),
+            ("/v1/transport/ev/map", "get"): (429, 503, 504),
+            ("/v1/transport/ev/search", "get"): (429, 503, 504),
             ("/v1/transport/ev/stations/{station_id}", "get"): (404, 409, 503),
             # 내부 서비스 export는 토큰·접속 주소가 맞지 않으면 경로를 숨기고(404), 근거 수집이
             # 이력 없음·실패·stale이면 503이다(ADR-013).
@@ -4105,6 +4115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved_settings, get_db, require_admin_token, key_store,
     ), prefix="/v1")
     app.include_router(ev_router(get_db), prefix="/v1/transport")
+    app.include_router(ev_map_router(get_db), prefix="/v1/transport")
     app.include_router(mobility_router(get_db), prefix="/v1/transport")
     app.include_router(build_public_parking_router(get_db), prefix="/v1")
     app.include_router(build_general_rail_router(get_db), prefix="/v1")
