@@ -185,14 +185,39 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 | `RELEASE_SHA` | Manager가 새 이미지의 값으로 바꾼다 |
 | 새 환경값 | 없다 |
 
-지표를 처음 켤 때는 `PROMETHEUS_METRICS_ENABLED`, `TRANSPORT_METRICS_TOKEN`, `TRUSTED_HOSTS_CSV` 셋이 필요하다. `--enable-transport-metrics`만 이 셋을
-`.env.prod`에서 읽어 backend에 넣는다. 조건은 다음과 같고, 하나라도 어긋나면 교체하지 않는다.
+### 지표를 처음 켜는 배포 — 지금 판의 API를 먼저 다시 만든다(2026-12-26, PR #481)
 
-- 세 이름이 `.env.prod`에 한 번씩, 따옴표와 보간 없이 있다. `PROMETHEUS_METRICS_ENABLED`는 `true`다.
-- `TRUSTED_HOSTS_CSV`는 지금 컨테이너의 목록에 이 서버의 주소를 더한 것이다. 이미 들어 있으면 목록 그대로다.
-- 이 옵션은 처음 한 번만 쓴다. 그 뒤의 교체는 물려받는다. 서버를 다시 올릴 때 읽는 `transport.env`에도 같은 값을 둔다.
+지표에는 `PROMETHEUS_METRICS_ENABLED`, `TRANSPORT_METRICS_TOKEN`, `TRUSTED_HOSTS_CSV` 셋이 필요하다. 위에 적은 대로 core 교체는 새 환경값을 넣지 않는다.
+`service-release recreate`는 환경을 `.env.prod`와 Compose에서 읽으므로, **지금 판의 backend를 이 명령으로 먼저 다시 만들어 값을 넣고, 그다음 새 판으로 올려
+물려받게 한다.** Valkey 주소와 비밀번호는 `recreate`가 지금 값을 이어 준다. 값은 화면과 기록에 남기지 않고 이름만 다룬다.
 
-교체한 뒤 `docker inspect`로 메모리 한도와 healthcheck를 보고, `/v1/ops/metrics`가 토큰 없이는 거절되고 토큰이 있으면 답하는지 본다. 값은 출력하지 않는다.
+**0. 시작 전.** 하나라도 다르면 멈춘다.
+- 도는 수집, 백업, 다른 교체가 없다. `check-host-package-window`가 0이다.
+- `compose-args`로 만든 설정과 지금 backend의 환경을 이름만 견준다. 달라지는 것은 `TRANSPORT_METRICS_TOKEN`, `PROMETHEUS_METRICS_ENABLED`, `RELEASE_SHA`,
+  `TRANSPORT_VALKEY_URL`, `TRANSPORT_VALKEY_PASSWORD`뿐이고 없어지는 이름은 없어야 한다. `recreate`에는 dry-run이 없어 이 비교가 대신한다.
+- 운영 폴더의 `docker-compose.shared.yml`과 `.env.prod`를 배포 폴더에 권한 600으로 복사하고 SHA-256을 배포 기록에 적는다. 돌려놓을 때는 사본의 해시를 먼저
+  확인하고 덮어쓴 뒤 원래 해시와 같은지 본다. 사본에는 비밀값이 있으므로 배포가 안정되면 지운다.
+
+**1. 지금 판의 backend를 다시 만든다.**
+- `.env.prod`에 `PROMETHEUS_METRICS_ENABLED=true`를 따옴표 없이 한 줄로 더한다. `TRUSTED_HOSTS_CSV`에는 이 서버의 주소가 있어야 한다.
+- 운영 Compose에서는 backend의 `mem_limit`과 `memswap_limit` **두 줄만** 이 release의 값으로 고친다. 새 Compose를 통째로 넣지 않는다. 새 healthcheck가 보는
+  `/readyz`가 앞 release에 없어 컨테이너가 `unhealthy`가 된다.
+- `ktdctl service-release recreate transport --group core --only backend --confirm`
+
+**2. 확인한다.** 하나라도 틀리면 새 판을 올리지 않고 아래 "되돌리기"를 따른다.
+- 컨테이너가 `healthy`이고 메모리 한도가 640 MiB다. code-server와 공개 웹의 컨테이너 ID는 그대로다.
+- `/v1/ops/metrics`가 틀린 토큰이면 401, 맞는 토큰이면 200이다. **`Authorization`이 아예 없으면 404다**(다른 운영 경로와 같은 답이다).
+- 공개 화면과 장소 조회가 정상이고 캐시가 붙어 있다.
+
+**3. 새 판으로 올린다.** 운영 Compose를 이 release의 것으로 바꾸고 [일정을 멈춘 뒤](#odroid-배포-전후-일정과-감지기-멈추기되살리기) `apply-core-candidate`를 평소대로
+실행한다. `--enable-transport-metrics`는 쓰지 않는다. 끝나면 2의 확인을 되풀이하고 `/version`의 커밋이 새 release인지 본다. 1과 3 사이에는 이 값이 옛 커밋이다.
+
+**되돌리기**
+- **1이나 2에서 멈출 때:** 두 파일을 사본으로 돌리고 같은 `recreate` 명령으로 다시 만든다. 사본의 메모리 한도가 이 release보다 작으면 두 줄은 고친 채로 둔다.
+- **3 뒤에 되돌릴 때:** 관리, 유가, 전기차의 화면과 게이트웨이를 먼저 되돌린다. 그다음 운영 Compose를 1에서 쓴 것(앞 release의 Compose에 메모리 두 줄만 고친 것)으로
+  바꾸고 나서 앞 release의 core를 올린다. 새 Compose를 둔 채 되돌리면 앞 release에 `/readyz`가 없어 실패한다. 지표 설정은 물려받아 그대로 켜져 있다.
+
+교체 뒤 `docker inspect`로 메모리 한도와 healthcheck를 본다. 서버를 다시 올릴 때 읽는 `transport.env`에도 같은 값이 있어야 그때 지표가 꺼지지 않는다.
 
 ### 유가 06:40 — 바꾸는 날의 아침 회차(2026-12-25, PR #481)
 
