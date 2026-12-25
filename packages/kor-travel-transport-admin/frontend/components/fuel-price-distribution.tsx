@@ -102,7 +102,7 @@ export function FuelDistributionDialog({ target, onClose, initialProduct, load, 
   onRelease?: () => void;
 }) {
   const focus = useDialogFocusReturn({ finalFocus: returnFocus });
-  return <Dialog open={target !== null} onOpenChange={open => { if (!open) onClose(); }}>
+  return <Dialog backDismiss open={target !== null} onOpenChange={open => { if (!open) onClose(); }}>
     {target ? <DialogContent className="fuel-distribution-dialog" showCloseButton={false}
       {...focus}>
       <FuelDistributionBody key={JSON.stringify(target)} target={target} initialProduct={initialProduct} load={load} productChoices={productChoices} filterQuery={filterQuery} />

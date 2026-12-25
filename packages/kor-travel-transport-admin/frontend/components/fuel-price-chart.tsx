@@ -1,18 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CustomChart, type CustomSeriesOption } from "echarts/charts";
 import * as echarts from "echarts/core";
 import { EChartsLineChart, escapeTooltipHtml as escapeHtml } from "@kor-travel/ui/echarts-line-chart";
 import Link from "next/link";
 import { Button } from "./ui/button";
-import { nextChartTime } from "@kor-travel/ui/chart-time-selector";
-import { normalizeColor } from "@kor-travel/ui/chart-runtime";
+import { useChartColors } from "@kor-travel/ui/chart-colors";
+import { useChartTimeKeys } from "@kor-travel/ui/chart-time-selector";
 import { fuelProductLabel } from "@/lib/transport-presentation";
 import { FUEL_CHART_ORDER, fuelChartTime, fuelInstant, fuelLineValues, fuelSpanText, fuelStationHref, type FuelChartPoint, type FuelChartSeries } from "@/lib/fuel-chart-model";
 
 echarts.use([CustomChart]);
 const tokens = ["--brand", "--success", "--warning", "--danger", "--text-secondary"];
+const colorNames = [...tokens, "--card", "--text-primary", "--control-line"];
 const amount = (value?: number | null) => value == null ? "미제공" : value.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
 const price = (value?: number | null) => value == null ? "미제공" : `${amount(value)}원/L`;
 type TooltipParam = { seriesId?: string; value?: unknown };
@@ -22,21 +23,8 @@ export default function FuelPriceChart({ series, label, window, showExtremes = t
   /** 몇 달 이상: x축 눈금을 연.월(26.10)로 쓴다. */ longRange?: boolean;
   /** 점이 많을 때: 최저·최고를 세로선 대신 가는 점선으로 그리고 평균 점 표시를 끈다(수백 개 세로선이 면처럼 겹치지 않게). */ rangeAsLines?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const [palette, setPalette] = useState<string[]>([]);
-  const [active, setActive] = useState<number | null>(null);
-  useEffect(() => {
-    const read = () => {
-      if (!host.current) return;
-      const style = getComputedStyle(host.current);
-      const next = [...tokens, "--card", "--text-primary", "--control-line"].map(token => normalizeColor(style.getPropertyValue(token).trim()));
-      setPalette(previous => previous.join("|") === next.join("|") ? previous : next);
-    };
-    read();
-    const observer = new MutationObserver(read);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
-    if (document.body) observer.observe(document.body, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
-    return () => observer.disconnect();
-  }, []);
+  const palette = useChartColors(host, colorNames);
+  const [selected, select] = useState<number | null>(null);
   const times = useMemo(() => [...new Set(series.flatMap(row => row.points.map(point => fuelInstant(point.time)).filter(Number.isFinite)))].sort((a, b) => a - b), [series]);
   const chartData = useMemo(() => times.map(time => ({ time, value: 0 })), [times]);
   const options = useMemo(() => {
@@ -97,28 +85,14 @@ export default function FuelPriceChart({ series, label, window, showExtremes = t
       series: charts,
     };
   }, [series, palette, window, showExtremes, compact, maxGapDays, longRange, rangeAsLines]);
-  const selected = active === null ? null : times[Math.min(active, times.length - 1)];
+  const keys = useChartTimeKeys({ times, selected, onChange: select, clearOnEscape: true });
   return <div ref={host} className="fuel-echarts-block">
     <div className="fuel-echarts" role="group" aria-label={label}>
       {palette.length ? <EChartsLineChart data={chartData} config={{}} xDataKey="time" animation={false} className="h-full" chartOptions={options} /> : <p role="status">차트 준비 중…</p>}
     </div>
-    <Button type="button" variant="outline" size="sm" className="sr-only fuel-chart-keyboard" aria-label={`${label} 날짜 선택`} onClick={() => setActive(Math.max(0, times.length - 1))} onKeyDown={event => {
-      const { key } = event;
-      if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End" && key !== "Escape") return;
-      event.preventDefault();
-      if (key === "Escape") {
-        setActive(null);
-        return;
-      }
-      setActive(index => {
-        // 목록이 줄어 선택 인덱스가 범위를 벗어나면 첫 왼쪽 이동은 마지막 점에 멈춘다.
-        const move = key === "ArrowLeft" && index !== null && index >= times.length ? "End" : key;
-        const next = nextChartTime(times, index === null ? null : times[index] ?? null, move);
-        return next === null ? 0 : times.indexOf(next);
-      });
-    }}>날짜별 가격 확인 · 좌우 방향키 / Home / End</Button>
+    <Button type="button" variant="outline" size="sm" className="sr-only fuel-chart-keyboard" aria-label={`${label} 날짜 선택`} onClick={() => keys.select(times.at(-1) ?? null)} onKeyDown={keys.onKeyDown}>날짜별 가격 확인 · 좌우 방향키 / Home / End</Button>
     <p className="sr-only">터치 또는 마우스로 날짜와 최저·최고·평균을 확인합니다. 좌우 방향키로 날짜를 선택할 수 있습니다.</p>
     <div className="fuel-chart-legend">{series.map((row, index) => <span key={row.product} style={{ borderLeft: `3px solid var(${tokens[(FUEL_CHART_ORDER.indexOf(row.product) < 0 ? index : FUEL_CHART_ORDER.indexOf(row.product)) % tokens.length]})`, paddingInlineStart: ".35rem" }}>{fuelProductLabel(row.product)}</span>)}</div>
-    {selected !== null ? <div role="status">{series.flatMap(row => row.points.filter(point => fuelInstant(point.time) === selected).map(point => <p key={row.product}>{fuelProductLabel(row.product)} · {fuelSpanText(point.span) ?? fuelChartTime(point.time)} · {showExtremes ? "평균" : "가격"} {price(point.average)}{showExtremes ? <> · 최저 {price(point.minimum)} · 최고 {price(point.maximum)}</> : null} {fuelStationHref(point.cheapest) ? <Link className="inline-link" href={fuelStationHref(point.cheapest)!}>{point.cheapest!.name} · 지도</Link> : point.cheapest?.name}</p>))}</div> : null}
+    {keys.active !== null ? <div role="status">{series.flatMap(row => row.points.filter(point => fuelInstant(point.time) === keys.active).map(point => <p key={row.product}>{fuelProductLabel(row.product)} · {fuelSpanText(point.span) ?? fuelChartTime(point.time)} · {showExtremes ? "평균" : "가격"} {price(point.average)}{showExtremes ? <> · 최저 {price(point.minimum)} · 최고 {price(point.maximum)}</> : null} {fuelStationHref(point.cheapest) ? <Link className="inline-link" href={fuelStationHref(point.cheapest)!}>{point.cheapest!.name} · 지도</Link> : point.cheapest?.name}</p>))}</div> : null}
   </div>;
 }

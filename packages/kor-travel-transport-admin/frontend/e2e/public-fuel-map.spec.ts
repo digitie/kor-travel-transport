@@ -262,7 +262,9 @@ for (const width of [320, 1440]) {
     const region = page.getByRole("button", { name: "지역 이동", exact: true });
     const sort = page.getByRole("button", { name: "최저가순", exact: true });
     await expect(tools).toHaveAttribute("aria-expanded", "false");
-    for (const action of [stats, region, sort]) await expect(action).toBeHidden();
+    for (const action of [stats, sort]) await expect(action).toBeHidden();
+    // 지역 이동은 도구를 열지 않아도 보인다.
+    await expect(region).toBeVisible();
     const toolsBox = (await tools.boundingBox())!;
     expect(toolsBox.x).toBeLessThan(35);
     expect(toolsBox.y).toBeLessThan(70);
@@ -270,7 +272,7 @@ for (const width of [320, 1440]) {
     await tools.focus();
     await page.keyboard.press("Enter");
     await expect(tools).toHaveAttribute("aria-expanded", "true");
-    for (const action of [stats, region, sort]) {
+    for (const action of [stats, sort]) {
       await expect(action).toBeVisible();
       await expect(action.locator("svg")).toBeVisible();
       expect((await action.innerText()).trim()).toBe("");

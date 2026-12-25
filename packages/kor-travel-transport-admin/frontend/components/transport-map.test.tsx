@@ -19,12 +19,16 @@ vi.mock("vworld-map-web", async () => {
   const { default: Supercluster } = await import("supercluster");
   return {
     VWorldMapView: ({ children, onLoad, onMoveEnd, center, zoom, errorFallback, onBasemapStatus }: { onBasemapStatus: typeof basemapHealth.emit; children: React.ReactNode; onLoad: (map: unknown) => void; onMoveEnd: (event: unknown) => void; center: number[]; zoom: number; errorFallback?: (state: { code: string }) => React.ReactNode }) => {
-      const map = React.useMemo(() => ({ isMoving: () => false, getBounds: () => ({ getWest: () => 124, getSouth: () => 32, getEast: () => 132, getNorth: () => 39 }), getZoom: () => mapState.zoom, getCenter: () => ({ lng: mapState.longitude, lat: mapState.latitude }) }), []);
+      const listeners = React.useMemo(() => new Map<string, Set<() => void>>(), []);
+      const map = React.useMemo(() => ({ stop: () => {}, getContainer: () => document.querySelector(".map-primary"),
+        on: (type: string, listener: () => void) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)); },
+        off: (type: string, listener: () => void) => { listeners.get(type)?.delete(listener); },
+        isMoving: () => false, getBounds: () => ({ getWest: () => 124, getSouth: () => 32, getEast: () => 132, getNorth: () => 39 }), getZoom: () => mapState.zoom, getCenter: () => ({ lng: mapState.longitude, lat: mapState.latitude }) }), [listeners]);
       basemapHealth.emit = onBasemapStatus;
       const unavailable = mapState.unavailable && errorFallback;
       React.useEffect(() => { if (!unavailable) onLoad(map); }, [map, onLoad, unavailable]);
       if (unavailable) return <>{errorFallback({ code: "missing-api-key" })}</>;
-      return <div data-testid="fixture-map" data-center={center.join(",")} data-zoom={zoom}>{mapState.useIndex && <canvas className="maplibregl-canvas" tabIndex={0} />}<button onClick={() => onMoveEnd({ target: map })}>지도 이동 모의</button>{children}</div>;
+      return <div data-testid="fixture-map" data-center={center.join(",")} data-zoom={zoom}>{mapState.useIndex && <canvas className="maplibregl-canvas" tabIndex={0} />}<button onClick={() => { onMoveEnd({ target: map }); for (const listener of [...listeners.get("moveend") ?? []]) listener(); }}>지도 이동 모의</button>{children}</div>;
     },
     ClusterLayer: ({ points, radius, maxZoom, renderMarker, renderCluster }: ClusterLayerProps) => {
       if (!mapState.useIndex) return <>{points.map(point =>

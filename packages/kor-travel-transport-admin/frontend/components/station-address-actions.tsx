@@ -1,6 +1,7 @@
 "use client";
 
 import { CarFront, Copy, Navigation, Share2 } from "lucide-react";
+import { copyText, shareText } from "@kor-travel/ui/share-text";
 import { useCallback, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -51,15 +52,12 @@ function StationActions({ station, address, myHyundai }: { station: FuelStationD
 
   async function copy() {
     setPending("copy");
-    try {
-      await navigator.clipboard.writeText(address);
-      inform("주소를 복사했습니다.");
-    } catch {
+    if (await copyText(address)) inform("주소를 복사했습니다.");
+    else {
       selectAddress(addressInput.current);
       inform("아래 주소를 선택해서 복사해 주세요.", true);
-    } finally {
-      setPending(null);
     }
+    setPending(null);
   }
 
   async function share(kind: "share" | "myHyundai") {
@@ -68,20 +66,15 @@ function StationActions({ station, address, myHyundai }: { station: FuelStationD
     const advice = address ? "주소 복사를 이용해 주세요." : "길찾기 목록의 지도를 이용해 주세요.";
     inform(kind === "myHyundai" ? "공유창에서 마이현대를 선택해 주세요." : "");
     setPending(kind);
-    try {
-      if (!navigator.share || (navigator.canShare && !navigator.canShare(data))) {
-        inform(`이 브라우저는 ${kind === "share" ? "주소 공유" : "앱 공유"}를 지원하지 않습니다. ${advice}`);
-        return;
-      }
-      await navigator.share(data);
-      inform(kind === "share" ? "주소를 공유했습니다." : "공유창에 위치를 전달했습니다.");
-    } catch (error) {
-      inform(error && typeof error === "object" && "name" in error && error.name === "AbortError"
-        ? "공유를 취소했습니다."
-        : `공유창을 열지 못했습니다. ${advice}`);
-    } finally {
-      setPending(null);
-    }
+    const result = await shareText(data);
+    inform({
+      shared: kind === "share" ? "주소를 공유했습니다." : "공유창에 위치를 전달했습니다.",
+      copied: "",
+      cancelled: "공유를 취소했습니다.",
+      unsupported: `이 브라우저는 ${kind === "share" ? "주소 공유" : "앱 공유"}를 지원하지 않습니다. ${advice}`,
+      failed: `공유창을 열지 못했습니다. ${advice}`,
+    }[result]);
+    setPending(null);
   }
 
   return <>

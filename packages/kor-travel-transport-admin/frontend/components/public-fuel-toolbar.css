@@ -148,11 +148,11 @@
   border-color: color-mix(in srgb, var(--brand) 45%, var(--card)); background: var(--brand-tint); color: var(--brand);
 }
 .public-fuel-disclosure-actions > a { border-color: color-mix(in srgb, var(--success) 45%, var(--card)); background: var(--success-tint); color: var(--success); }
-.public-fuel-disclosure-actions > .public-fuel-region-button { border-color: color-mix(in srgb, var(--warning) 45%, var(--card)); background: var(--warning-tint); color: var(--warning); }
-.public-fuel-disclosure-actions > .public-fuel-region-button svg { color: inherit; }
+.public-fuel-surface .public-fuel-region-button { border-color: color-mix(in srgb, var(--warning) 45%, var(--card)); background: var(--warning-tint); color: var(--warning); }
 .public-fuel-surface .fuel-sigungu-chip:not([data-selected], .fuel-sigungu-clear) { border-color: color-mix(in srgb, var(--brand) 45%, var(--card)); color: var(--brand); }
 .public-fuel-disclosure > button:hover,
-.public-fuel-disclosure-actions > :is(a, button[aria-pressed="false"], .public-fuel-region-button):hover,
+.public-fuel-disclosure-actions > :is(a, button[aria-pressed="false"]):hover,
+.public-fuel-surface .public-fuel-region-button:hover,
 .public-fuel-surface .fuel-station-scroll > button:hover,
 .public-fuel-surface .public-fuel-filter-trigger:is(:hover, [data-state="open"]),
 .public-fuel-surface .fuel-sigungu-chip:not([data-selected], .fuel-sigungu-clear):hover,

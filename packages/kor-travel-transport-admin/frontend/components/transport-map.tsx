@@ -13,7 +13,11 @@ import { ClusterLayer, VWorldMapView, type ClusterPoint, type MapLibreMap } from
 import { focusClusterCanvas, MapOverlapPicker, sumClusterCounts } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS, clusterCountLabel, clusterFlyZoom } from "@kor-travel/ui/map-markers";
 import { MapStatusOverlay, useMapBasemap } from "@kor-travel/ui/map-engine";
-import { MapMarkerSkipLink, MapMarkerSkipTarget, useClusterZoomAnnouncement } from "@kor-travel/ui/map-marker-skip";
+import { useBackDismiss } from "@kor-travel/ui/back-dismiss";
+import { useClusterZoom, type ClusterZoomToken } from "@kor-travel/ui/cluster-zoom";
+import { useSheetSwipe } from "@kor-travel/ui/sheet-swipe";
+import { useMediaQuery } from "@kor-travel/ui/use-media-query";
+import { MapMarkerSkipLink, MapMarkerSkipTarget } from "@kor-travel/ui/map-marker-skip";
 import { mapErrorFallback, mapUnavailableNotice } from "@/lib/map-error-fallback";
 import { setWorkerUrl } from "maplibre-gl";
 import { clusterAtScale, dateTime, hasCoordinates, hasFuelPrice, TransportError, transportGet, type Place, type PlaceKind } from "@/lib/journey";
@@ -175,6 +179,17 @@ function usePublicDetailEscape(open: boolean, workbench: RefObject<HTMLElement |
   }, [open, workbench]);
 }
 
+/** 공개 상세는 Escape, 뒤로 가기, 아래로 밀기로 닫는다. 돌려주는 ref는 상세를 담은 층에 단다. */
+function usePublicDetailClose(open: boolean, workbench: RefObject<HTMLElement | null>, close: () => void) {
+  usePublicDetailEscape(open, workbench, close);
+  useBackDismiss({ open, onDismiss: close });
+  const narrow = useMediaQuery("(width < 1024px)");
+  const [sheet, setSheet] = useState<HTMLElement | null>(null);
+  // 좁은 화면에서만 아래에 붙은 시트다. 머리나 내용의 맨 위에서 아래로 민다.
+  useSheetSwipe({ sheet, scrollSelector: ".kt-map-detail-body", enabled: open && narrow, onClose: close });
+  return useCallback((layer: HTMLElement | null) => setSheet(layer?.querySelector<HTMLElement>(".kt-map-detail") ?? null), []);
+}
+
 function keepCoveredControlVisible(event: React.FocusEvent<HTMLElement>, panel: HTMLElement | null) {
   const target = event.target;
   if (!panel || panel.contains(target) || !event.currentTarget.contains(target) || target.closest(nestedPopup)) return;
@@ -197,7 +212,7 @@ export function TransportMap(props: TransportMapProps) {
   }
   const { publicDetailOpen } = map;
   const workbench = useRef<HTMLElement>(null);
-  usePublicDetailEscape(publicDetailOpen, workbench, map.closeDetail);
+  const mountSheet = usePublicDetailClose(publicDetailOpen, workbench, map.closeDetail);
   return <section ref={workbench} className={cn("map-workbench", publicFuel && "public-fuel-workbench", publicFuel?.priceOrder !== undefined && "public-fuel-map-layout")}
     data-station-centered={map.centeredStation || undefined}
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}
@@ -212,7 +227,7 @@ export function TransportMap(props: TransportMapProps) {
     {publicFuel?.priceOrder !== undefined && <FuelStationList rankingProduct={rankingProduct} sorted={publicFuel.priceOrder} viewport={map.rankingViewport}
       products={map.products} filters={publicFuel.filters} items={map.visiblePoints.map(point => point.place)} clustered={map.serverClustered}
       selectedId={map.current?.id} onCenter={map.centerStation} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
-    {publicDetailOpen && <div className="public-fuel-detail-layer">{inspector(map.view)}</div>}
+    {publicDetailOpen && <div className="public-fuel-detail-layer" ref={mountSheet}>{inspector(map.view)}</div>}
   </section>;
 }
 
@@ -1102,54 +1117,24 @@ function markerGrouping(points: MapPoint[], zoom: number, cluster: boolean, rail
   return { radius: transport ? 60 : MAP_MARKERS.clusterRadius, maxZoom };
 }
 
+const CLUSTER_ZOOM = { markers: ".transport-map-marker, .map-cluster", isCluster: (marker: HTMLElement) => marker.classList.contains("map-cluster") };
+
 function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedded, mapContainer, mapViewport, basemap, setMapFailureCode, moved, camera, layers, serverClustered, serverClusters, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, products, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, publicDetailOpen, regionMarkers, railOnly, fuelOnly, publicFuel, listAvailable }: { fuelOnly: boolean; publicFuel: boolean; listAvailable: boolean } & Pick<ReturnType<typeof useTransportMap>, "zoomScope" | "loadedMapScope" | "pending" | "failed" | "embedded" | "mapContainer" | "mapViewport" | "basemap" | "setMapFailureCode" | "moved" | "camera" | "serverClustered" | "serverClusters" | "setClusterPlaces" | "setCameraTarget" | "zoom" | "setCameraRequest" | "groupedPoints" | "cluster" | "products" | "overlapOpener" | "setClusterAnchor" | "clusterList" | "selectPlace" | "selectedPoint" | "clusterPlaces" | "clusterAnchor" | "closeOverlap" | "publicDetailOpen" | "regionMarkers" | "railOnly"> & Pick<NonNullable<Parameters<typeof TransportMap>[0]>, "layers">) {
   const skipId = useId();
-  const { begin, status } = useClusterZoomAnnouncement(zoomScope);
-  const flight = useRef<{ task: ReturnType<typeof begin>; center: Coordinates; zoom: number } | null>(null);
-  const [arrival, arrive] = useState<{ task: ReturnType<typeof begin>; range: string; map: MapLibreMap } | null>(null);
+  const { begin, token, settle, status } = useClusterZoom(zoomScope, CLUSTER_ZOOM);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  // 옮긴 자리의 조회가 끝나기를 기다리는 확대. 조회한 범위와 함께 둔다.
+  const [arrival, arrive] = useState<{ zoomed: ClusterZoomToken; range: string } | null>(null);
   const finishMove = (map: MapLibreMap) => {
     const range = moved(map);
-    const request = flight.current;
-    if (!request) return;
-    const { lng, lat } = map.getCenter();
-    if (Math.abs(lng - request.center[0]) > 1e-5 || Math.abs(lat - request.center[1]) > 1e-5 ||
-        Math.abs(map.getZoom() - request.zoom) > 1e-6) {
-      if (arrival?.task === request.task) {
-        request.task.cancel();
-        flight.current = null;
-        arrive(null);
-      }
-      return;
-    }
-    request.task.moved(range);
-    arrive({ task: request.task, range, map });
+    const zoomed = token(map);
+    arrive(zoomed && { zoomed, range });
   };
-  // 이동 중에는 직전 자료가 남는다. 최종 범위 조회와 표식 렌더가 모두 끝난 뒤만 읽는다.
+  // 이동 중에는 직전 자료가 남는다. 최종 범위 조회가 끝난 뒤에만 센다.
   useEffect(() => {
-    if (!arrival || (!embedded && (pending.length || failed.length || arrival.range !== loadedMapScope))) return;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        const root = mapContainer.current;
-        if (!root || flight.current?.task !== arrival.task || arrival.map.isMoving()) return;
-        const view = root.getBoundingClientRect();
-        if (!view.width || !view.height) return;
-        let points = 0;
-        let clusters = 0;
-        for (const marker of root.querySelectorAll<HTMLElement>(".transport-map-marker, .map-cluster")) {
-          const box = marker.getBoundingClientRect();
-          if (!box.width || !box.height || box.right <= view.left || box.left >= view.right ||
-              box.bottom <= view.top || box.top >= view.bottom ||
-              marker.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
-          if (marker.classList.contains("map-cluster")) clusters++;
-          else points++;
-        }
-        arrival.task.displayed(arrival.range, { points, clusters });
-        flight.current = null;
-        arrive(null);
-      });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [arrival, embedded, failed.length, loadedMapScope, mapContainer, pending.length]);
+    if (arrival && (embedded || (!pending.length && !failed.length && arrival.range === loadedMapScope))) settle(arrival.zoomed);
+  }, [arrival, embedded, failed.length, loadedMapScope, pending.length, settle]);
+  useBackDismiss({ open: publicFuel && clusterPlaces.length > 0, onDismiss: closeOverlap });
   const regionProducts = publicFuel && products.length ? products : FUEL_PRODUCTS;
   const showProductName = !publicFuel || products.length !== 1;
   // 서버 재조회용 zoom은 지연되므로 클릭 시점의 마지막 지도 확대 수준을 우선한다.
@@ -1159,17 +1144,14 @@ function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedd
     focusClusterCanvas(trigger, mapContainer.current?.querySelector<HTMLCanvasElement>("canvas.maplibregl-canvas") ?? null);
     setClusterPlaces([]);
     const target = { center, zoom: clusterFlyZoom(currentZoom, expansion) };
-    if (!publicFuel) {
-      arrive(null);
-      flight.current = { task: begin(), ...target };
-    }
+    if (!publicFuel && mapRef.current) begin(mapRef.current, target);
     setCameraTarget(target);
     setCameraRequest(value => value + 1);
   };
   const grouping = markerGrouping(groupedPoints, currentZoom, cluster, railOnly, fuelOnly);
   const errorFallback = useMemo(() => mapErrorFallback(listAvailable, setMapFailureCode), [listAvailable, setMapFailureCode]);
   // onLoad는 안정적인 참조여야 한다(엔진·시험 대역이 onLoad 변화에 다시 반응한다 — 매 렌더 새 함수면 moved→렌더→onLoad 반복).
-  const onMapLoad = useCallback((map: MapLibreMap) => { setMapFailureCode(null); moved(map); }, [setMapFailureCode, moved]);
+  const onMapLoad = useCallback((map: MapLibreMap) => { mapRef.current = map; setMapFailureCode(null); moved(map); }, [setMapFailureCode, moved]);
   return (<div className="map-primary relative" ref={mapContainer} role="region" aria-label="지도" tabIndex={-1}>
       <MapMarkerSkipLink targetId={skipId} label="지도 건너뛰기" />
       <MountCamera camera={mapViewport ? { center: [mapViewport.longitude, mapViewport.latitude], zoom: mapViewport.zoom } : DEFAULT_CAMERA}>{(initialCamera) => <VWorldMapView apiKey={VWORLD_KEY} center={initialCamera.center} zoom={initialCamera.zoom} minZoom={5}
@@ -1252,7 +1234,7 @@ function MapInspectorHeading({ current, priceSummaryRef, locate }: { locate?: Re
   // 로고 이미지가 있으면 브랜드는 로고가 보여 준다(접근 이름은 로고 alt). 로고가 없는 상표(자가상표·미등록)만 글자로 남긴다.
   const brand = current.kind === "fuel_station" ? fuelBrand(current.brand_code, current.brand_name) : null;
   if (current.kind === "fuel_station") {
-    return <div className="fuel-detail-heading">
+    return <div className="fuel-detail-heading" data-sheet-grab={priceSummaryRef ? "" : undefined}>
       {locate}
       <PlaceIcon kind={current.kind} brandCode={current.brand_code} brandName={current.brand_name} />
       {priceSummaryRef

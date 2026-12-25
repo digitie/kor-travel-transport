@@ -7,6 +7,9 @@ export type FuelStationDestination = {
 export type FuelStationLinkTarget = FuelStationDestination & { station_key: string };
 export type MapLink = {label:string;url:string;fallback?:string};
 const located=(s:FuelStationDestination)=>typeof s.latitude==="number"&&Number.isFinite(s.latitude)&&Math.abs(s.latitude)<=90&&typeof s.longitude==="number"&&Number.isFinite(s.longitude)&&Math.abs(s.longitude)<=180;
+// MCP 위젯도 이 파일을 묶어 쓰므로 패키지를 가져오지 않는다. 규칙은 `@kor-travel/ui/map-directions`와 같다.
+/** 카카오맵은 쉼표로 이름과 좌표를 나눈다. */
+const kakaoName=(name:string)=>encodeURIComponent(name.replaceAll(","," "));
 const search=(s:FuelStationDestination)=>[s.name,s.address].filter(Boolean).join(" ");
 /** 출발 위치·검색 반경·가격·인증 정보는 공유 주소에 넣지 않는다. */
 export function stationShareUrl(station:FuelStationLinkTarget,product:string){
@@ -15,7 +18,7 @@ export function stationShareUrl(station:FuelStationLinkTarget,product:string){
  return `https://fuel.digitie.mywire.org/?${query}`;
 }
 export function stationMapLinks(station:FuelStationDestination):MapLink[]{
- const name=encodeURIComponent(station.name),query=encodeURIComponent(search(station));
+ const name=kakaoName(station.name),query=encodeURIComponent(search(station));
  const naver=`https://map.naver.com/p/search/${query}`;
  const google=`https://www.google.com/maps/search/?api=1&query=${query}`;
  if(!located(station))return [{label:"네이버지도 검색",url:naver},{label:"Google 지도 검색",url:google}];
@@ -28,6 +31,6 @@ export function stationMapLinks(station:FuelStationDestination):MapLink[]{
  ];
 }
 export function stationAppShare(station:FuelStationDestination){
- const url=located(station)?`https://map.kakao.com/link/map/${encodeURIComponent(station.name)},${station.latitude},${station.longitude}`:stationMapLinks(station)[0]?.url;
+ const url=located(station)?`https://map.kakao.com/link/map/${kakaoName(station.name)},${station.latitude},${station.longitude}`:stationMapLinks(station)[0]?.url;
  return {title:station.name,text:search(station),url};
 }
