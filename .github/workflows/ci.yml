@@ -313,6 +313,23 @@ jobs:
       - run: npm run test
       - run: npm run build
 
+  web-images:
+    # 두 웹 이미지를 만들어 네트워크 없이 띄우고, 실행 파일과 첫 화면을 확인한다. 올리지는 않는다.
+    needs: common-policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [frontend, transport-admin-web]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/ci/web-image-smoke.sh "${{ matrix.role }}" "$GITHUB_SHA"
+
   live-e2e:
     needs: common-policy
     if: github.event_name == 'workflow_dispatch'
