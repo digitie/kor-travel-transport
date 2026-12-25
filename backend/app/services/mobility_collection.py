@@ -919,7 +919,7 @@ async def collect(
     elif dataset == "ev":
         from app.services.ev_collection import stations
 
-        items, tail = await stations(factory, key, at)
+        items, received = await stations(factory, key, at)
     else:
         from kric import DataGoKrMaritimeClient
 
@@ -950,7 +950,7 @@ async def collect(
         if dataset == "ev":
             from app.services.ev_status import publish_stations
 
-            await publish_stations(session, items, at, tail)
+            await publish_stations(session, items, at, received)
         if progress is not None:
             await progress.clear(session)
         # 잠금 대기나 대량 삽입 중 종료된 실행도 commit 전에 되돌린다.
