@@ -172,19 +172,23 @@ def test_map_reads_take_either_set_of_names_but_not_both(client, path, extra):
     assert new.status_code == old.status_code != 422
     if new.status_code == 200:
         assert new.json().get("items") == old.json().get("items")
-    for wrong in ({**NEW, **OLD}, {**NEW, "min_longitude": "126"}, {"min_lon": "126"}, {"min_longitude": "126"},
-                  {"min_lon": "126", "min_latitude": "37", "max_lon": "128", "max_latitude": "38"},
+    for mixed in ({**NEW, **OLD}, {**NEW, "min_longitude": "126"}, {**NEW, "center_longitude": "127", "center_latitude": "37"},
+                  {"min_lon": "126", "min_latitude": "37", "max_lon": "128", "max_latitude": "38"}):
+        response = client.get(path, params={**extra, **mixed})
+        assert response.status_code == 400 and response.json()["code"] == "HTTP_ERROR", mixed
+    for wrong in ({"min_lon": "126"}, {"min_longitude": "126"},
                   {**NEW, "min_lon": "129"}, {**NEW, "max_lat": "91"}, {**NEW, "min_lat": "nan"}):
         assert client.get(path, params={**extra, **wrong}).status_code == 422, wrong
 
 
 def test_map_center_takes_either_set_of_names(client):
-    path, area = "/v1/transport/features/places", {"kind": "fuel_station", "zoom": "13", **NEW}
-    for center in ({"center_lon": "127", "center_lat": "37.5"}, {"center_longitude": "127", "center_latitude": "37.5"}):
-        assert "fuel_center_sigungu" in client.get(path, params={**area, **center}).json()
-    for wrong in ({"center_lon": "127"}, {"center_lon": "127", "center_latitude": "37.5"},
-                  {"center_lon": "127", "center_lat": "37.5", "center_longitude": "127", "center_latitude": "37.5"}):
-        assert client.get(path, params={**area, **wrong}).status_code == 422, wrong
+    path, area = "/v1/transport/features/places", {"kind": "fuel_station", "zoom": "13"}
+    new, old = {"center_lon": "127", "center_lat": "37.5"}, {"center_longitude": "127", "center_latitude": "37.5"}
+    for query in ({**NEW, **new}, {**OLD, **old}):
+        assert "fuel_center_sigungu" in client.get(path, params={**area, **query}).json()
+    assert client.get(path, params={**area, **NEW, "center_lon": "127"}).status_code == 422
+    for mixed in ({**NEW, **old}, {**NEW, **new, **old}, {**NEW, "center_lon": "127", "center_latitude": "37.5"}):
+        assert client.get(path, params={**area, **mixed}).status_code == 400, mixed
 
 
 def test_the_map_bounds_are_required_for_the_ev_map(client):
@@ -194,5 +198,6 @@ def test_the_map_bounds_are_required_for_the_ev_map(client):
 def test_readable_names_come_first_in_the_schema(test_settings):
     paths = create_app(test_settings).openapi()["paths"]
     for path in ("/v1/transport/ev/stations", "/v1/transport/ev/map", "/v1/transport/features/places"):
+        assert "400" in paths[path]["get"]["responses"]
         found = {item["name"]: item.get("deprecated", False) for item in paths[path]["get"]["parameters"]}
         assert [found[name] for name in NEW] == [False] * 4 and [found[name] for name in OLD] == [True] * 4

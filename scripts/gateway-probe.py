@@ -948,12 +948,14 @@ def probe_ev(gw: Gateway) -> None:
         check(f"ev: 경로 차단 {path}", request(port, path, headers)[0] == 404)
     for path in (detail + "?q=x", detail + "?generation=bad", base + "?limit=0", base + "?limit=1001",
                  base + "?limit=1&q=x&limit=2", base + "?%6cimit=2", base + "?offset=10000001",
-                 base + "?q=%00", base + "?min_longitude=127", base + "?min_lon=127", base + "?" + box + "&" + old_box,
-                 "/v1/transport/ev/map?min_lon=126&min_latitude=37&max_lon=127&max_latitude=38&zoom=7", base + "?admin=1", base + "?generation=" + "A" * 64,
+                 base + "?q=%00", base + "?min_longitude=127", base + "?min_lon=127", base + "?admin=1", base + "?generation=" + "A" * 64,
                  "/v1/transport/ev/map", "/v1/transport/ev/map?zoom=7", area + "3", area + "21", area + "7&speed=all",
                  area + "7&zoom=8", area + "7&q=x", area + "7&speed=slow,slow,slow,slow", "/v1/transport/ev/search",
                  find, find + "%00a", find + "ab&zoom=7", find + "ab&speed="):
         check(f"ev: 잘못된 질의 차단 {path}", request(port, path)[0] == 422)
+    for path in (base + "?" + box + "&" + old_box, base + "?" + old_box + "&" + box, area + "7&center_longitude=127&center_latitude=37",
+                 "/v1/transport/ev/map?min_lon=126&min_latitude=37&max_lon=127&max_latitude=38&zoom=7"):
+        check(f"ev: 섞인 이름 차단 {path}", request(port, path)[0] == 400)
     check("ev: 차단·사전 요청이 backend에 닿지 않음", RECORDER.count() == before)
     # 직접 호출과 BFF 모두 성공·오류 로그를 남기되 검색어·지도 범위·상세 ID는 남기지 않는다.
     for source in (BFF_ADDR, "127.0.0.2"):
