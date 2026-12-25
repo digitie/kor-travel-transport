@@ -1,13 +1,10 @@
-import { resolveMarkerColor } from "./vendor/map-marker-react";
-
 export type HighwayRoad = { road_id: string; road_number: string; name: string };
 export type HighwayRoadCatalog = { fetched_at: string; source_url: string; stale: boolean; items: HighwayRoad[] };
 export type HighwayTrafficLink = { link_id: string; section_id: string; section_name: string; direction: string | null; speed_kmh: number | null; length_m: number | null; path: [number, number][] };
 export type HighwayRoadTraffic = { fetched_at: string; source_url: string; stale: boolean; road_id: string; road_number: string; road_name: string; direction: string; complete: false; items: HighwayTrafficLink[] };
 
-export const HIGHWAY_SPEED_COLORS = {
-  slow: resolveMarkerColor("P-04"), moderate: resolveMarkerColor("P-02"), fast: resolveMarkerColor("P-03"), unknown: resolveMarkerColor("P-08"),
-};
+/** 소통 속도의 색. 장소 마커 색표와 따로 둔다 — 색표가 바뀌어도 느림은 빨강, 원활은 초록이다. */
+export const HIGHWAY_SPEED_COLORS = { slow: "#d62728", moderate: "#ff7f0e", fast: "#2ca02c", unknown: "#7f7f7f" };
 export function highwaySpeedColor(speed: number | null) {
   return speed == null ? HIGHWAY_SPEED_COLORS.unknown : speed <= 40 ? HIGHWAY_SPEED_COLORS.slow : speed < 80 ? HIGHWAY_SPEED_COLORS.moderate : HIGHWAY_SPEED_COLORS.fast;
 }

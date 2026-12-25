@@ -182,7 +182,7 @@ test.describe("인증된 관리 proxy 행렬과 UI", () => {
     // 합계 상한은 종류별 상한 × 종류 수(최대 900, 공개 gateway 상한). 7종이면 896이다.
     expect(Number(mapRequest.searchParams.get("limit"))).toBeGreaterThan(0);
     expect(Number(mapRequest.searchParams.get("limit"))).toBeLessThanOrEqual(900);
-    expect(["min_longitude", "min_latitude", "max_longitude", "max_latitude"].every((key) => mapRequest.searchParams.has(key))).toBe(true);
+    expect(["min_lon", "min_lat", "max_lon", "max_lat"].every((key) => mapRequest.searchParams.has(key))).toBe(true);
     await mapPage.waitForTimeout(2_000);
     // 배경지도 타일이 모두 실패하면(국외 러너 등) 지도 대신 목록 보기로 안내해야 한다(transport-map basemapNotices).
     const tileError = mapPage.getByRole("status").filter({ hasText: "바탕지도 서비스가 일시 중단되었습니다" }).first();

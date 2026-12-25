@@ -1,10 +1,12 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { dateTime, hasCoordinates, TransportError, transportGet } from "@/lib/journey";
+import { dateTime, hasCoordinates, transportGet } from "@/lib/journey";
 import { ParkingOpeningHours } from "./place-opening-hours";
 import { parkingNumber, type PublicParkingItem } from "@/lib/public-parking";
 import { collectionSourceLabel } from "@/lib/transport-presentation";
@@ -25,7 +27,7 @@ export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?
     transportGet<PublicParkingItem>(`transport/parking-lots/${id}`,
       AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]))
       .then(data => { if (!controller.signal.aborted) setState({ id, reload, data }); })
-      .catch(error => { if (!controller.signal.aborted) setState({ id, reload, error: error instanceof TransportError ? error.message : "주차장 정보를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요." }); });
+      .catch(error => { if (!controller.signal.aborted) setState({ id, reload, error: failureText(error, "주차장 정보를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요.") }); });
     return () => controller.abort();
   }, [id, reload]);
   const current = state?.id === id ? state : undefined;
@@ -33,9 +35,9 @@ export function PublicParkingDetails({ id, onShowMap }: { id: number; onShowMap?
   if (!current) return <section tabIndex={-1} className="inspector-section" aria-label="주차장 상세" aria-busy="true"><p role="status">주차장 기준정보 확인 중…</p><Skeleton className="h-24 w-full" aria-hidden="true" /></section>;
   if (!current.data) return <section tabIndex={-1} aria-label="주차장 상세" aria-busy={busy} className="inspector-section">
     <Alert variant="destructive"><AlertDescription>
-      <p>{busy ? "주차장 기준정보 확인 중…" : current.error}</p>
-      <Button ref={detailControlFocus} variant="outline" type="button" aria-disabled={busy}
-        onClick={() => { if (!busy) setReload(value => value + 1); }}>주차장 정보 다시 조회</Button>
+      <p>{busy ? "주차장 기준정보 확인 중…" : <ErrorText>{current.error ?? ""}</ErrorText>}</p>
+      <Button ref={detailControlFocus} variant="outline" type="button" loading={busy}
+        onClick={() => setReload(value => value + 1)}>주차장 정보 다시 조회</Button>
     </AlertDescription></Alert>
   </section>;
   const item = current.data;

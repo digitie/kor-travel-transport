@@ -1,6 +1,7 @@
 {
   "name": "@kor-travel/parking-ui",
   "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "sideEffects": [
     "*.css"
@@ -26,6 +27,7 @@
     "hooks/use-analytics-data.ts",
     "lib/api.ts",
     "lib/analytics-basis.ts",
+    "lib/failure-text.ts",
     "lib/types.ts",
     "lib/format.ts",
     "lib/dashboard-context.tsx",
@@ -49,8 +51,8 @@
     "date-fns": "4.4.0",
     "lucide-react": "1.95.0",
     "react-day-picker": "10.0.2",
-    "@kor-travel/ui": "1.13.1",
-    "@kor-travel/tokens": "1.13.1",
+    "@kor-travel/ui": "1.14.0",
+    "@kor-travel/tokens": "1.14.0",
     "react-hook-form": "7.94.0",
     "zod": "4.6.7",
     "zustand": "5.1.1",

@@ -125,6 +125,12 @@ body {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+
+  /* 진행 표시는 멈추면 아무 일도 하지 않는 것으로 보인다. 느리게 계속 돈다. */
+  .animate-spin {
+    animation-duration: 1.6s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 @theme inline {
@@ -189,6 +195,9 @@ body {
 }
 
 @layer base {
+  /* 브라우저 기본값은 부모의 5/6이라 12px 글 안에서 10px가 된다. */
+  small { font-size: max(0.75rem, 0.8333em); }
+
   * {
     @apply border-border;
   }

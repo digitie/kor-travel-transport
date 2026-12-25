@@ -1,6 +1,7 @@
 """PinVi가 직접 읽는 여객선 항구 목록과 항구별 계획 시간표. 저장된 자료만 읽는다.
 
-시간표는 계획일 뿐 운항 여부가 아니다. 결항·통제는 이 원천에 없어 `operation_status_basis`로 그 사실을 알린다.
+시간표는 계획일 뿐 운항 여부가 아니다. 결항·통제는 이 원천에 없어 `operation_status_basis`로 그 사실을 알린다. 따로 받는 운항예보는
+같은 편이 확실할 때만 출발편에 붙인다(`ferry_forecast`).
 도착 시각은 내보내지 않는다. 원천은 목적지가 여럿인 출발편에 목적지와 상관없이 도착 시각 하나를 준다(2026-12-23 운영 1,004편 전부).
 """
 
@@ -15,10 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc, to_seoul
 from app.models import FerryPort, FerryTimetableSnapshot
+from app.services import ferry_forecast
 from app.services.rail_maritime_collection import (
     MARITIME_SOURCE,
     PORT_BUILDING_SOURCE,
-    PORT_GUIDELINE_SOURCE,
+    PORT_UNCONFIRMED_SOURCES,
     port_table,
 )
 from app.transport_index import Index, NearBatch
@@ -64,8 +66,8 @@ async def saved_departures(session: AsyncSession) -> dict[str, int]:
 
 
 def _row(row, departures: int | None, retired: bool) -> dict:
-    # 항만 가이드라인 좌표는 항로 안내 점이라 승선 위치가 아니다.
-    point = None if row.location_source == PORT_GUIDELINE_SOURCE else coordinate(row)
+    # 항만 가이드라인 좌표는 항로 안내 점이고, 추정 위치는 관리 화면에서만 추정이라고 밝혀 보인다.
+    point = None if row.location_source in PORT_UNCONFIRMED_SOURCES else coordinate(row)
     place = next((found for name in ("_vworld_place", "_kakao_place")
                   if row.location_source == name[1:] and isinstance(found := (row.raw_item_json or {}).get(name), dict)), {})
     building = (row.raw_item_json or {}).get("_juso_building") if row.location_source == PORT_BUILDING_SOURCE else None
@@ -165,10 +167,11 @@ async def timetable(session: AsyncSession, key: str, day: date, *, now: datetime
         FerryTimetableSnapshot.service_date == day))
     rows = departures(saved.items_json) if saved else []
     collected = serialize_utc(saved.collected_at) if saved else None
+    forecast = await ferry_forecast.attach(session, source, port_id, day, rows)
     limit = TODAY_MAX_AGE if day <= to_seoul(now).date() else LATER_MAX_AGE
     return dict(
         port_key=port_key(source, port_id), **feature_ids(source, port_id), port_name=port.port_name or port_id, service_date=day,
         status="not_collected" if saved is None else "available" if rows else "no_departures",
         collected_at=collected, stale=collected is not None and now - collected > limit,
-        source_name=SOURCE_NAME, operation_status_basis="timetable_only", departures=rows,
+        source_name=SOURCE_NAME, operation_status_basis="timetable_only", **forecast, departures=rows,
     )

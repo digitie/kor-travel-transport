@@ -3,6 +3,8 @@ import { highwayFeatures, highwaySpeedColor, HIGHWAY_SPEED_COLORS } from "./high
 
 describe("ITS 경로와 소통 속도", () => {
   it("미제공과 0을 구분하고 범례의 경계를 지킨다", () => {
+    // 장소 마커 색표가 바뀌어도 느림은 빨강, 원활은 초록이다.
+    expect(HIGHWAY_SPEED_COLORS).toEqual({ slow: "#d62728", moderate: "#ff7f0e", fast: "#2ca02c", unknown: "#7f7f7f" });
     expect(highwaySpeedColor(null)).toBe(HIGHWAY_SPEED_COLORS.unknown);
     for (const speed of [0, 40]) expect(highwaySpeedColor(speed)).toBe(HIGHWAY_SPEED_COLORS.slow);
     for (const speed of [40.1, 79.9]) expect(highwaySpeedColor(speed)).toBe(HIGHWAY_SPEED_COLORS.moderate);

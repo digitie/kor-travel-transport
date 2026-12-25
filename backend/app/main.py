@@ -45,8 +45,9 @@ from kortravelcommon.service_tokens import require_usable_service_keys
 from kortravelcommon.validation import safe_validation_errors
 from kortravelcommon.web.security_headers import apply_security_headers
 from pydantic_core import to_json
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from sqlalchemy import DateTime, Integer, and_, bindparam, case, exists, func, or_, select, text as sql_text, true, union_all
+from sqlalchemy import DateTime, Integer, and_, bindparam, case, func, or_, select, text as sql_text, true, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -58,9 +59,11 @@ from krairport import get_airport_or_none
 from app.core import admin_roles, ops_console, ops_live, ops_rest, service_keys
 from app.admin_settings_routes import build_admin_settings_router
 from app.core.conditional import matches_export_etag
+from app.core.admin_headers import PROXY_SECRET_HEADER
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
+from app.core.problem_fields import COMMON_CODES
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
 from kortravelcommon.web.problems import ProblemException
 from app.services.ferry_service import FOREIGN_PORTS, saved_departures
@@ -74,7 +77,7 @@ from app.db.ops_console_restore import reset_restored_ledger
 from app.services.current_projection import active, effective_rows, fuel_rows, price_version, projected_rows
 from app.services.transport_valkey import open_store
 from app.db.session import ALEMBIC_HEAD, create_engine_and_session_factory, init_database
-from app.service_exports import build_service_export_router
+from app.service_exports import SERVICE_TOKEN_HEADER, build_service_export_router
 from app.service_transport import build_transport_router
 from app.transport_state import Cache as TransportStateCache
 from app.general_rail_routes import build_general_rail_router
@@ -148,6 +151,8 @@ from app.schemas import (
     FuelStationItem,
     FuelStationResponse,
     HealthResponse,
+    ReadyResponse,
+    VersionResponse,
     HighwayIncidentItem,
     HighwayIncidentResponse,
     HighwayIncidentStatistics,
@@ -195,6 +200,7 @@ from app.schemas import (
 from app.services.fuel_map import FUEL_FACILITY_LABELS, fuel_map_items_statement
 from app.services import export_references, place_map_cache
 from app.core.read_timing import observe_page_build
+from app.core.viewport import Bounds, Center, map_bounds, map_center
 from app.services.fuel_map_validation import validated_fuel_map_items, validated_place_map_items
 from app.services.place_map_admission import PlaceMapGate, place_map_admission, run_in_thread_holding
 from app.services.rail_catalog import metro_station_catalog
@@ -420,6 +426,11 @@ class DashboardSourceMetrics:
     generated_at: datetime
 
 
+def _seconds_until(moment: datetime) -> str:
+    """`Retry-After`에 넣을 초. 이미 지났으면 1이다."""
+    return str(max(1, int((serialize_utc(moment) - now_utc()).total_seconds())))
+
+
 def cached_transport_statistics(handler):
     @wraps(handler)
     async def wrapped(
@@ -436,7 +447,8 @@ def cached_transport_statistics(handler):
             # asyncio.Semaphore는 값이 남아 있을 때 acquire가 suspend하지 않는다.
             # 따라서 이 admission check는 요청을 대기열에 쌓지 않고 포화 시 즉시 거절한다.
             if semaphore.locked():
-                raise HTTPException(status_code=429, detail="교통 통계 집계가 혼잡합니다. 잠시 후 다시 시도하세요.")
+                raise HTTPException(status_code=429, detail="교통 통계 집계가 혼잡합니다. 잠시 후 다시 시도하세요.",
+                                    headers={"Retry-After": "2"})
             await semaphore.acquire()
             try:
                 # 프록시가 포기한 뒤에도 집계가 계속 슬롯과 DB 연결을 점유하지 않게 한다.
@@ -757,8 +769,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 장기 유가 추이 동시 실행 수(PR #302). 기다리지 않고 넘치면 429 + Retry-After 2다. gateway(12301·12307) 상한과 같은 값이며
     # gateway를 지나지 않는 관리 BFF·공개 BFF가 한꺼번에 불러도 DB 풀을 이 경로가 다 쓰지 않는다.
     app.state.fuel_history_running = {lane: 0 for lane in FUEL_HISTORY_MAX_RUNNING}
-    @app.exception_handler(HTTPException)
-    async def problem_json_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    # 없는 경로와 메서드의 404·405는 Starlette의 예외다. FastAPI의 HTTPException은 그 하위 클래스다.
+    @app.exception_handler(StarletteHTTPException)
+    async def problem_json_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         # RFC 7807 (ADR-005): every error response uses the same shape,
         # regardless of which route raised it. `detail` is kept so existing
         # clients reading `payload.detail` (frontend/src/lib/api.ts) still work.
@@ -830,6 +843,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
+        expose_headers=["ETag", "Retry-After", "X-Request-ID"],
     )
 
     # 2026-10-02 사고(ADR-012): /v1/admin/backups*가 인증 없이 공개됐다. collector-status(공개
@@ -925,7 +939,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         components = schema.setdefault("components", {}).setdefault("schemas", {})
         components["ProblemDetails"] = {
             "type": "object",
-            "required": ["type", "title", "status", "detail", "instance"],
+            "required": ["type", "title", "status", "detail", "instance", "code", "request_id", "errors"],
+            "description": "backend가 만드는 오류 본문. 게이트웨이가 만든 오류에는 `request_id`와 `errors`가 없다.",
             "properties": {
                 "type": {"type": "string", "format": "uri-reference"},
                 "title": {"type": "string"},
@@ -939,12 +954,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ],
                 },
                 "instance": {"type": "string"},
+                "request_id": {
+                    "type": "string",
+                    "description": "응답 헤더 X-Request-ID와 같은 값.",
+                },
+                "errors": {
+                    "type": "array",
+                    "description": "검증 오류의 자리와 문구. 다른 오류에서는 비어 있다.",
+                    "items": {
+                        "type": "object", "required": ["field", "message"],
+                        "properties": {"field": {"type": "string"}, "message": {"type": "string"}},
+                    },
+                },
                 "code": {
                     "type": "string",
                     "pattern": "^[A-Z][A-Z0-9_]*$",
                     "description": (
-                        "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 "
-                        "예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·"
+                        "기계 판독 사유(UPPER_SNAKE). 고유한 사유가 없으면 상태별 공통 값(" + ", ".join(COMMON_CODES.values())
+                        + ", HTTP_ERROR)이다. 공통 값과 모르는 값은 사유가 없는 것으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·"
                         "EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·"
                         "EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·"
                         "EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·"
@@ -961,6 +988,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "장소 지도 혼잡(입장 거절). 계산을 시작하지 않았으며 Retry-After 초 뒤 같은 조건으로 다시 조회할 수 있다.",
             ("/v1/transport/features/places", "get", "504"):
                 "장소 지도 시한(기본 25초) 초과. 계산을 취소했다. 범위를 좁히거나 Retry-After 초 뒤 다시 조회한다.",
+            ("/v1/transport/statistics", "get", "429"): "다른 집계가 돌고 있다. Retry-After 초 뒤 다시 조회한다.",
+            ("/v1/admin/collect", "post", "429"): "제공기관의 호출 제한이 풀리지 않았다. Retry-After 초 뒤 다시 실행한다.",
         }
         for code in ("429", "504"):
             for name in ("stations", "map", "search"):
@@ -975,6 +1004,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/fuel/nearby", "post"): (400, 429),
             ("/v1/parking/analytics/timeseries", "get"): (400,),
             ("/v1/holidays/summary", "get"): (400,),
+            # 저장된 자료가 없을 때 제공기관을 부르는 조회와, 혼잡하거나 늦으면 거절하는 집계.
+            ("/v1/transport/rail/general/catalog", "get"): (429, 502, 503),
+            ("/v1/transport/rail/general/stations", "get"): (429, 502, 503),
+            ("/v1/transport/rail/general/timetable", "get"): (404, 429, 502, 503),
+            ("/v1/transport/rail/general/guide", "get"): (429, 502),
+            ("/v1/transport/highways/road-traffic", "get"): (429, 502, 504),
+            ("/v1/transport/statistics", "get"): (429, 504),
+            ("/v1/transport/ports/{port_id}/timetable", "get"): (503,),
             ("/v1/flights/status", "get"): (400,),
             ("/v1/fees/calculate", "post"): (404,),
             ("/v1/admin/collect", "post"): (404, 409, 429, 502),
@@ -988,7 +1025,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/admin/auth-events", "get"): (404,),
             ("/v1/admin/auth-events", "post"): (404,),
             # 장소 지도는 혼잡(입장 거절)을 429, 25초 시한 초과를 504로 알린다(둘 다 Retry-After).
-            ("/v1/transport/features/places", "get"): (429, 504),
+            ("/v1/transport/features/places", "get"): (400, 429, 504),
             # 실시간 TAGO 시간표는 설정·참조 데이터·상류 provider 상태를 함께 반영한다.
             ("/v1/transport/bus/timetable", "get"): (404, 429, 502, 503),
             ("/v1/transport/rail/timetables", "get"): (404,),
@@ -996,8 +1033,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/rail/departures", "get"): (404,),
             ("/v1/transport/admin/rail-station-mappings/automatic", "get"): (404, 409, 503),
             ("/v1/transport/admin/rail-station-mappings/automatic", "post"): (404, 409, 503),
-            ("/v1/transport/ev/stations", "get"): (409, 429, 503, 504),
-            ("/v1/transport/ev/map", "get"): (429, 503, 504),
+            ("/v1/transport/ev/stations", "get"): (400, 409, 429, 503, 504),
+            ("/v1/transport/ev/map", "get"): (400, 429, 503, 504),
             ("/v1/transport/ev/search", "get"): (429, 503, 504),
             ("/v1/transport/ev/stations/{station_id}", "get"): (404, 409, 503),
             # 내부 서비스 export는 토큰·접속 주소가 맞지 않으면 경로를 숨기고(404), 근거 수집이
@@ -1032,6 +1069,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 codes = [code for code in operation["responses"] if str(code).startswith(("4", "5"))]
                 codes.extend(str(code) for code in documented_errors.get((path, method), ()))
+                if path.startswith("/v1/service/transport/"):
+                    # 토큰이나 접속 주소가 맞지 않거나 대상이 없으면 404, 자료가 바뀌면 409, 읽지 못하면 503이다.
+                    codes += ["404", "409", "503"]
+                if path == "/readyz":
+                    codes.append("503")
+                if path.startswith("/v1/service/"):
+                    operation["security"] = [{"TransportServiceToken": []}]
+                elif path.startswith(ADMIN_PATH_PREFIXES) and path not in PUBLIC_ADMIN_PATHS:
+                    operation["security"] = [{"TransportAdminToken": []}]
                 if (path.startswith(("/v1/admin/", "/v1/transport/admin/")) and path not in PUBLIC_ADMIN_PATHS
                         and admin_roles.required_role(method, path) is not None):
                     codes.append("403")  # 관리 역할 부족(`app/core/admin_roles.py`)
@@ -1087,6 +1133,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 "schema": {"type": "integer", "minimum": 1, "maximum": 5000},
             }
+        # 어떤 응답도 쓰지 않는 FastAPI의 기본 검증 오류 모양을 뺀다. 실제 본문은 ProblemDetails다.
+        for name in ("HTTPValidationError", "ValidationError"):
+            components.pop(name, None)
+        schema["components"]["securitySchemes"] = {
+            "TransportServiceToken": {
+                "type": "apiKey", "in": "header", "name": SERVICE_TOKEN_HEADER,
+                "description": "내부 서비스가 쓰는 토큰. 맞지 않으면 404다.",
+            },
+            "TransportAdminToken": {
+                "type": "apiKey", "in": "header", "name": PROXY_SECRET_HEADER,
+                "description": f"관리 화면의 서버가 쓰는 토큰. 맞지 않으면 404다. 옛 이름 `{ops_live.ADMIN_TOKEN_HEADER}`도 받는다.",
+            },
+        }
         document_history_retry_after(schema)
         app.openapi_schema = schema
         return schema
@@ -1123,25 +1182,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail=ADMIN_FORBIDDEN_DETAIL)
 
     @app.get("/health", response_model=HealthResponse)
-    async def health(session: AsyncSession = Depends(get_db)) -> HealthResponse:
-        probe = await bounded_probe(
-            lambda: session.scalar(select(exists().select_from(ParkingSnapshot)))
-        )
-        if isinstance(probe, ProbeFailure):
-            # 기존 500 problem 응답을 유지하고 DB 원문은 전달하지 않는다.
-            if ops_console.active():
-                logger.error("처리되지 않은 요청 오류 (%s)", probe.error_type)
-            raise HTTPException(
-                status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="서버 내부 오류가 발생했습니다."
-            )
+    async def health() -> HealthResponse:
+        """프로세스가 살아 있는가. DB는 `/readyz`가 본다."""
         return HealthResponse(
             status="ok",
-            database="ready",
-            seeded=bool(probe.value),
             release_sha=resolved_settings.release_sha,
             reference_payload_fingerprint=export_references.REFERENCE_PAYLOAD_FINGERPRINT,
             reference_artifacts="enabled" if export_references.REFERENCE_PAYLOAD_FINGERPRINT else "disabled",
         )
+
+    @app.get("/readyz", response_model=ReadyResponse)
+    async def readyz(session: AsyncSession = Depends(get_db)) -> ReadyResponse:
+        """요청을 받을 수 있는가. 지금은 DB만 본다."""
+        if isinstance(await bounded_probe(lambda: session.scalar(select(1))), ProbeFailure):
+            raise HTTPException(status_code=503, detail="DB에 연결할 수 없습니다.")
+        return ReadyResponse(status="ok", ready=True)
+
+    @app.get("/version", response_model=VersionResponse)
+    async def version() -> VersionResponse:
+        return VersionResponse(service=app.title, version=app.version, commit=resolved_settings.release_sha)
 
     router = APIRouter()
 
@@ -1709,21 +1768,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         include_fuel_statistics: bool = Query(default=False, description="현재 지도 범위 전체의 유종별 통계 포함"),
         include_viewport_sigungu: bool = Query(default=False, description="현재 지도 범위 안 주유소의 시군구 목록 포함(공개 유가 화면 전용, 추가 필드)"),
         include_unlocated: bool = Query(default=False, description="좌표 없는 기준정보도 검색 목록에 포함"),
-        center_longitude: float | None = Query(default=None, ge=-180, le=180, description="지도 중심 경도. center_latitude와 함께 주면 fuel_center_sigungu 포함(공개 유가 화면 전용, 추가 필드)"),
-        center_latitude: float | None = Query(default=None, ge=-90, le=90, description="지도 중심 위도. center_longitude와 함께 지정"),
         source: str | None = Query(default=None, max_length=80),
         sources: str | None = Query(default=None, max_length=809, description="쉼표로 구분한 출처 최대 10개. source와 동시 지정 불가"),
         query: str | None = Query(default=None, max_length=100),
         product_code: str | None = Query(default=None, max_length=20),
         product_codes: str | None = Query(default=None, max_length=104, description="쉼표로 구분한 유종 최대 5개. product_code와 동시 지정 불가"),
-        min_longitude: float | None = Query(default=None, ge=-180, le=180),
-        min_latitude: float | None = Query(default=None, ge=-90, le=90),
-        max_longitude: float | None = Query(default=None, ge=-180, le=180),
-        max_latitude: float | None = Query(default=None, ge=-90, le=90),
+        bounds: Bounds | None = Depends(map_bounds),
+        center: Center | None = Depends(map_center),
         station_filters: FuelStationFilters = Depends(fuel_station_filter_params),
         session: AsyncSession = Depends(get_db),
     ) -> TransportPlaceMapResponse:
-        """저장된 장소만 지도 marker 계약으로 반환한다. provider 원문이나 비밀값은 노출하지 않는다."""
+        """저장된 장소만 지도 marker 계약으로 반환한다. provider 원문이나 비밀값은 노출하지 않는다.
+
+        지도 중심을 주면 `fuel_center_sigungu`를 포함한다(공개 유가 화면 전용, 추가 필드).
+        """
         selected_kind = kind.strip() if kind else None
         # 이 응답에 실제로 쓴 limit(합계 상한, 종류별로 나눠 읽는다). 공개 gateway가 생략·초과 값을 900으로 바꿔 query 끝에
         # 붙이므로 backend가 받은 값이 곧 적용 값이다. 클라이언트는 요청한 값과 비교해 상한에 묶였는지 안다.
@@ -1747,16 +1805,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         selected_kinds = filter_values(None, kinds, 8, 32)
         if any(value not in supported for value in selected_kinds):
             raise HTTPException(status_code=422, detail="지원하지 않는 교통 장소 종류입니다.")
-        bounds = (min_longitude, min_latitude, max_longitude, max_latitude)
-        if any(value is not None for value in bounds) and any(value is None for value in bounds):
-            raise HTTPException(status_code=422, detail="지도 범위는 최소·최대 경도와 위도를 모두 지정해야 합니다.")
+        min_longitude, min_latitude, max_longitude, max_latitude = bounds or (None,) * 4
         if min_longitude is not None and (min_longitude >= max_longitude or min_latitude >= max_latitude):
             raise HTTPException(status_code=422, detail="지도 범위의 최소 좌표는 최대 좌표보다 작아야 합니다.")
         if zoom is not None and min_longitude is None:
             raise HTTPException(status_code=422, detail="축척별 지도 조회에는 지도 범위가 필요합니다.")
-        if (center_longitude is None) != (center_latitude is None):
-            raise HTTPException(status_code=422, detail="지도 중심은 경도와 위도를 함께 지정해야 합니다.")
-        include_center = center_longitude is not None
+        include_center = center is not None
         requested_kinds = tuple(sorted(selected_kinds)) if selected_kinds else (selected_kind,) if selected_kind else tuple(sorted(supported))
         if station_filters.active and requested_kinds != ("fuel_station",):
             raise HTTPException(status_code=422, detail="주유소 필터는 주유소만 조회할 때 사용할 수 있습니다.")
@@ -1765,7 +1819,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if share_fuel and session.bind.dialect.name == "postgresql":
             await session.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
         station_filters = await resolve_price_ceiling(
-            session, station_filters, bounds if min_longitude is not None else None, selected_products,
+            session, station_filters, bounds, selected_products,
             selected_sources, query)
         # 전용 유가 지도는 실제 10부터 가격을 공개한다. 혼합/다른 종류는 기존 경계다.
         detail_zoom = 10 if requested_kinds == ("fuel_station",) else 12
@@ -1804,7 +1858,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not include_center or "fuel_station" not in requested_kinds:
             sigungu_exclude.add("fuel_center_sigungu")
         else:
-            sigungu_fields["fuel_center_sigungu"] = await center_sigungu(session, center_longitude, center_latitude)
+            sigungu_fields["fuel_center_sigungu"] = await center_sigungu(session, center.longitude, center.latitude)
         # 전체 지도는 한 종류가 limit을 모두 소모하지 않도록 균등하게 읽는다. 프런트가
         # 수천 개의 DOM marker를 만들지 않게 하는 API 경계이기도 하다.
         per_kind_limit = (limit + len(requested_kinds) - 1) // len(requested_kinds)
@@ -2116,6 +2170,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     subtitle=("관리자가 검증한 위치" if port.location_source == "admin_manual"
                               else "공식 기항지 위치" if port.location_source == "komsa_port_call"
                               else "도로명주소의 터미널·대합실 위치" if port.location_source == "juso_building"
+                              else "공공 자료의 선착장 위치" if port.location_source == "public_pier"
+                              else "추정 위치 · 승선 장소 확인 필요" if port.location_source == "public_pier_estimate"
                               else "지도 시설 위치 · 승선 장소 확인 필요" if port.location_source in ("vworld_place", "kakao_place")
                               else "외국 항구" if port.port_name in FOREIGN_PORTS
                               else "위치 확인 필요"),
@@ -3446,6 +3502,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "공공데이터 API 요청 한도에 도달해 현재 수집을 잠시 멈췄습니다. "
                     f"{blocked_until_kst} 이후에 다시 시도해 주세요."
                 ),
+                headers={"Retry-After": _seconds_until(rate_limit_state.blocked_until)},
             )
 
         latest_snapshot = await _load_latest_snapshot_metadata(session)
@@ -3479,6 +3536,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "공공데이터 API 요청 한도에 도달해 현재 수집을 잠시 멈췄습니다. "
                         f"{blocked_until_kst} 이후에 다시 시도해 주세요."
                     ),
+                    headers={"Retry-After": _seconds_until(rate_limit_state.blocked_until)},
                 )
             raise HTTPException(
                 status_code=502,
@@ -4107,7 +4165,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             conditions.append(Airport.code == airport_code.upper())
         return await load_compact_analytics_rows(session, conditions)
 
-    # `/health` stays unversioned (kor-travel-map convention: health/version are
+    # `/health`, `/readyz`, `/version` stay unversioned (kor-travel-map convention: health/version are
     # fixed, everything else is versioned). All other routes live under `/v1`
     # (ADR-005) -- a clean-cut, no legacy unprefixed alias.
     app.include_router(router, prefix="/v1")

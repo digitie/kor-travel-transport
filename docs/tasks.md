@@ -55,12 +55,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   고친 뒤 운영 자료로 짝을 다시 재서 전후를 비교한다. 규칙은 [휴게소 연결 규칙](architecture/rest-area-links.md#알려진-한계).
 - [ ] **REST-LINK-PREFIX-PAIR-20261222 / P2 / Transport** — 앞부분만 같은 이름의 자동 짝(예: 밀양주유소와 밀양영남루(함양), 서울주유소와 서울만남(부산), 모두 0.85)이
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
-- [ ] **SERVICE-TRANSPORT-OPENAPI-ERRORS-20261223 / P2 / Transport** — `/v1/service/transport/*` 전체의 OpenAPI에 404(인증 실패·없는 대상)와 503이 없다.
-  경로마다 따로 적지 말고 router에서 한 번에 선언하고 `docs/openapi.json`을 다시 만든다.
-- [ ] **FERRY-CANCELLATION-20261223 / P2 / Transport** — 항구 시간표에 운항예보의 비운항을 붙인다. 두 원천은 번호가 다르지만 `ferry_port_codes.csv`로
-  이을 수 있다. 12-23 예보의 출발 기항지 코드 116개가 모두 KOMSA 목록에 있었다. 배 이름과 시각까지 맞을 때만 표시하고, 예보가 없으면 "모름"으로 둔다.
-- [ ] **FERRY-PORT-LINKS-20261223 / P2 / Transport** — 출발편이 있는데 좌표가 없는 국내 항구 42곳의 위치를 확인한다. 관리 화면 `/ferry`의
-  "위치 확인 필요"가 시간표가 많은 순서로 보여 준다. 규칙은 [좌표 운영 규칙](runbooks/port-coordinates.md#짝-표를-만든-방법-2026-12-23).
+- [ ] **FERRY-CANCELLATION-PINVI-20261225 / P2 / PinVi** — PinVi의 항구 시간표에 비운항을 보인다. 시간표 응답의 `forecast_status`와 `forecast_reason`을 읽는다.
+  `unknown`은 정상 운항으로 표시하지 않는다. 규칙은 [계약](architecture/service-exports.md#11-여객선-항구와-계획-시간표-2026-12-23).
+- [ ] **FERRY-PORT-LINKS-REST-20261225 / P3 / Transport** — 좌표를 정하지 못한 국내 항구 5곳(`고성-용암포`, `동해국제`, `목포삼학`, `당사_등대`, `서도/동도`)의
+  위치를 확인하고, 추정으로 넣은 3곳(`여수_신월`, `장도`, `대둔_오리`)을 확정한다. 까닭은 [좌표 운영 규칙](runbooks/port-coordinates.md#남은-42곳을-확인한-결과-2026-12-25).
 - [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
   손으로 다시 돌렸을 때 이미 받은 수를 빼고 받을지 정한다.
 - [ ] **FUEL-RERUN-ALERT-20261223 / P3 / Transport** — 유가 재시도 run을 사람이 다시 실행하면 회차 태그가 함께 복사돼, 그 회차를 이미 알렸으면 새 실패를 Telegram으로 알리지
@@ -93,14 +91,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
-- [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/dagster-transport-quiesce.py`의
-  snapshot→pause-long→drain-long→pause→drain→apply-core-candidate→restore(2단계 drain, 2026-12-03)를 처음 실제로 쓰고 결과(1단계에
-  남은 짧은 주기 schedule, drain-long·drain 시간, 5분 주기 tick 공백, restore 뒤 `status`)를 기록.
-  2026-11-30에는 읽기 전용 `status`만 확인(Transport schedule 17·sensor 6, 모두 명시 RUNNING). 절차는 [deployment.md](runbooks/deployment.md).
+- [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/_common/dagster_quiesce.py`의 pause→check→교체→restore를
+  처음 쓰고 결과(먼저 기다린 긴 수집, 모두 멈춘 시간, 5분 주기의 공백, 되살린 뒤 `status`)를 기록한다. 절차는 [deployment.md](runbooks/deployment.md).
 - [ ] **WEB-IMAGE-OLD-COMMAND-20261223 / P3** — 네 웹(공개, 관리, 유가, 충전소)이 모두 실행 파일만 담은 새 이미지로 돌고 옛 이미지로 되돌릴 일이
   없어지면 네 Compose 시작 명령의 옛 갈래(`server.js`가 없을 때)와 그 시험을 지운다. [절차](runbooks/deployment.md).
-- [ ] **WEB-IMAGE-CI-SMOKE-20261223 / P2** — CI가 웹 이미지 두 개를 만들어 띄우고 `verify-web-runtime.cjs`, 공용 `check-web-image.cjs`(ui 1.9.0부터),
-  첫 화면 응답을 확인하게 한다. 지금은 만든 사람이 손으로 확인한다.
 - [ ] **PUBLIC-PARKING-MONTHLY-CHECK-20270104 / P2** — 전국주차장 월 1회 수집(매월 4일 04:45 KST)이 2027-01-04 KST 안에
   `transport_collection_states.source='datagokr_parking_lots'`의 `last_success_at`을 옮기는지. 2026-12-11 점검에서 장애 아님 확인
   ([journal](journal.md) 2026-12-11 전국주차장 점검).
@@ -251,6 +245,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).
 - [ ] **T-OPINET-30 / P2** — 전국 오피넷 수집 약 62분(2026-10-25)의 추가 병목 확인과 30분 목표 검증. [원장](reports/2026-10-24-vadahub-ferry.md).
 - [ ] **T-RAIL-04 / P3** — 퇴역한 `rail_station_references` 행의 현재 집합 정의·수동 매핑 의미·FK 재계산·Map 철도 export 정합(별도 PR).
+- [ ] **HEALTH-NO-DB / P2 / Manager** — `/health`는 이제 DB를 읽지 않는다(공용 규약 N8). 이 저장소가 배포된 뒤 Manager의 상태 확인을 `/readyz`로 옮긴다.
+- [ ] **OLD-API-NAMES / P3** — 관리 헤더 `x-transport-admin-*`와 지도 질의 `min_longitude` 등 옛 이름을 받는 일을 끝낸다. 부르는 곳이 모두 새 이름을 쓴 뒤에 한다.
 - [ ] **METRO-NEW-STATION / P1** — 매일 받는 역 코드 파일에서 역이 새로 생기거나 없어진 노선만 노선 순서와 시간표를 한 번 다시 받는다. 새 역에 시간표가 없으면 다음 분기까지 그
   노선 전체의 앞뒤 역이 미확인으로 남기 때문이다. 이름만 바뀌거나 파일이 일부만 온 날에는 받지 않고, 실패하면 다음 날 몇 번까지만 다시 한다. 노선마다 지난 역 목록을 저장할 표가 필요하다.
 - [ ] **CADENCE-TEMP-IMAGE / P0 / 배포 담당** — 운영 백엔드는 수집 주기와 시각만 바꾼 임시 이미지다. 다음 배포에 PR #476이 들어 있지 않으면 예전 주기로 돌아가므로,
@@ -297,6 +293,11 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 - [ ] **PARKING-RADAR-UI-LEFTOVERS / P3** — T-035~T-039가 남긴 사소한 UI 후속(analytics 라우트 간 캐시 없음, 백업 진행 상태 소실, 날짜범위
   팝오버 자동 닫힘, dark-mode 차트 팔레트, `transition-all` 3곳, 980–1024px 경계 시험, 320px 새로고침 tap target 등). 목록은 보관본 끝 절과
   tasks-done T-035~T-039.
+
+- [ ] **EV-REFILL-TIME-TEXT / P3** — `backend/app/services/collection_catalog.py`의 전기차 전량 설명 "7분이면 끝난다"를 실제 시간으로 고친다(주석과
+  화면에 나오는 설명 두 곳).
+- [ ] **UI-REQUEST-ID-SMALL / P3** — 좌표 수동 보정(`place-inspector.tsx`)은 JSON이 아닌 오류에서도 요청 번호를 남기고, 주차 요금 계산
+  (`frontend/src/components/fee-calculator.tsx`)은 계산 중에 조건을 바꿨다 되돌려도 단추가 처리 중에 머물지 않게 한다.
 
 ## 참고 — 운영 제약 및 미해결 위험
 

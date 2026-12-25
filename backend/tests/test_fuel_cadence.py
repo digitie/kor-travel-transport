@@ -48,13 +48,12 @@ def test_pending_store_failure_has_scheduler_backoff(tmp_path, monkeypatch, stat
 @pytest.mark.parametrize("mode", ["in_process", "dagster"])
 @pytest.mark.parametrize("reservation", ["success", "replayed_success", "failure", "claim", "legacy_success"])
 def test_fuel_entry_and_sleep_share_the_effective_due(tmp_path, monkeypatch, mode, reservation):
-    start = datetime(2026, 10, 23, tzinfo=timezone.utc)
+    start = datetime(2026, 10, 23, 7, tzinfo=timezone.utc)  # 16:00 KST, 다음 정기 시각은 8시간 뒤 자정이다
     clock = {"now": start + timedelta(hours=7, minutes=50)}
     monkeypatch.setattr(transport_collection, "now_utc", lambda: clock["now"])
     settings = build_settings(tmp_path)
     settings.scheduler_mode = mode
     provider = FakeTransportProvider()
-    provider.next_fuel_interval = lambda: timedelta(hours=8)
     success = start + timedelta(hours=1)
     due = start + timedelta(hours=7, minutes=45)
     error = None
@@ -63,7 +62,7 @@ def test_fuel_entry_and_sleep_share_the_effective_due(tmp_path, monkeypatch, mod
         success = start - timedelta(hours=1)  # 검증한 원천 수집 시각은 이번 재생 시작보다 이를 수 있다.
     elif reservation == "failure":
         success = start - timedelta(days=1)
-        due = start + timedelta(hours=10)  # 02시 실패 + 8시간
+        due = start + timedelta(hours=10)  # 옛 규칙의 예약(실패 시각 + 8시간)
         error = "TimeoutError"
         clock["now"] = start + timedelta(hours=2)
         expected = due
@@ -103,11 +102,10 @@ def test_fuel_entry_and_sleep_share_the_effective_due(tmp_path, monkeypatch, mod
 
 @pytest.mark.parametrize("mode", ["dagster", "in_process"])
 def test_failure_allows_earlier_next_dagster_tick_but_in_process_waits_full_interval(tmp_path, monkeypatch, mode):
-    start = datetime(2026, 10, 24, 8, 2, tzinfo=timezone.utc)
+    start = datetime(2026, 10, 24, 7, tzinfo=timezone.utc)  # 16:00 KST
     clock = {"now": start}
     monkeypatch.setattr(transport_collection, "now_utc", lambda: clock["now"])
     provider = FakeTransportProvider()
-    provider.next_fuel_interval = lambda: timedelta(hours=8)
     provider.collect_fuel = AsyncMock(side_effect=RuntimeError("provider unavailable"))
     settings = build_settings(tmp_path)
     settings.scheduler_mode = mode

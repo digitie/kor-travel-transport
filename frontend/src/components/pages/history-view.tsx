@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { differenceInCalendarDays } from "date-fns";
 import { ko } from "date-fns/locale";
 import { useEffect, useRef, useState } from "react";
@@ -13,6 +14,7 @@ import { Card } from "../ui/card";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { useDashboard } from "../../lib/dashboard-context";
 import { historyLabel, summarizeTimeSeriesAvailability } from "../../lib/dashboard-view-helpers";
+import { failureText } from "../../lib/failure-text";
 import { seoulDateBoundary, toDateKey } from "../../lib/format";
 import type { ParkingTimeSeriesResponse } from "../../lib/types";
 
@@ -60,7 +62,7 @@ export function HistoryView({ active = true }: { active?: boolean }) {
 
       {error ? (
         <Alert className="notice error" variant="destructive">
-          {error}
+          <ErrorText>{error}</ErrorText>
         </Alert>
       ) : null}
       {loading ? (
@@ -134,7 +136,7 @@ function useHistorySeries({ api, active, dashboardLoading, selectedAirportCode, 
         if (!requestActive) {
           return;
         }
-        setError(caughtError instanceof Error ? caughtError.message : "과거 자료를 불러오지 못했습니다.");
+        setError(failureText(caughtError, "과거 자료를 불러오지 못했습니다."));
         setLoading(false);
       });
 

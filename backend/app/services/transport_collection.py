@@ -17,7 +17,8 @@ import traceback
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from datetime import time as day_time
 from decimal import Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
@@ -43,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.services import provider_keys
 from app.core.problems import START_RECORD_TOLERANCE
-from app.core.time_utils import now_utc, serialize_utc
+from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc
 from app.models import (
     COLLECTION_RUN_RUNNING,
     CollectionRun,
@@ -122,13 +123,33 @@ CURRENT_CARRY_FORWARD_MAX_AGE = timedelta(hours=1)
 #: 올린다. 저장·정리 여유를 두고 job 전체 상한(`definitions.MAX_RUNTIME_SECONDS - 60` = 14,340초)과
 #: Dagster run 상한(14,400초) 안에 들어야 한다 — `test_fuel_fetch_timeout_fits_inside_job_budget`이 지킨다.
 FUEL_FETCH_TIMEOUT_SECONDS = 12_600
-#: 성공한 유가 수집의 다음 예정은 수집 **시작** + 주기(8시간)에서 이만큼 당긴다. 정기 schedule은 8시간 정각마다
-#: tick하고 run의 실제 시작은 tick보다 큐·기동 지연만큼 늦는데, 그 지연은 run마다 다르다. 시작 + 8시간을 그대로
-#: 쓰면 다음 run의 지연이 조금만 짧아도 다음 tick이 "아직 이르다"로 건너뛰어 실제 주기가 16시간이 된다
-#: (2026-10-23 소유자 결정, ADR-013 개정). 당기는 폭은 지연의 흔들림만 덮는 크기라, Dagster 정기 실행은 여전히
-#: 8시간 tick마다다(KST 00·08·16시, 하루 3 tick). tick 없이 예정 시각까지 자는 in-process scheduler는 이 폭을
-#: 되돌려 기다린다(`next_collection_delay`) — 그렇지 않으면 7시간 45분마다 돈다.
+#: 유가 정기 시각(KST). 간격은 6시간 40분, 9시간 20분, 8시간이다(소유자 결정 2026-12-25). `collection_catalog.FUEL_CRON`과 같아야 한다
+#: (`test_calendar_is_three_regular_runs_and_three_retries_for_each`).
+FUEL_REGULAR_TIMES = (day_time(0, 0), day_time(6, 40), day_time(16, 0))
+FUEL_SHORTEST_GAP = timedelta(hours=6, minutes=40)
+#: 다음 예정은 다음 정기 시각에서 이만큼 당긴다. run의 실제 시작은 tick보다 큐·기동 지연만큼 늦고 그 지연은 run마다 달라서,
+#: 당기지 않으면 다음 tick이 "아직 이르다"로 건너뛴다(2026-10-23 소유자 결정, ADR-013 개정). tick 없이 예정 시각까지 자는
+#: in-process scheduler는 이 폭을 되돌려 기다려 정기 시각에 돈다(`next_collection_delay`).
 FUEL_NEXT_DUE_START_SLACK = timedelta(minutes=15)
+
+
+def fuel_regular_at(at: datetime) -> datetime:
+    """`at`이 속한 회차의 정기 시각(KST)."""
+    local = at.astimezone(SEOUL_TZ)
+    return max(moment for days in (0, 1) for regular in FUEL_REGULAR_TIMES
+               if (moment := datetime.combine(local.date() - timedelta(days=days), regular, SEOUL_TZ)) <= local)
+
+
+def next_fuel_due(started_at: datetime) -> datetime:
+    """`started_at`에 시작한 유가 수집 다음의 예정 시각.
+
+    시작에서 가장 짧은 간격이 지난 뒤의 첫 정기 시각이다. 정기 시각 직전에 손으로 돌린 수집 뒤에는 그 시각을 건너뛰어 전국 수집이 두 번 되지
+    않는다. 간격이 고르지 않아 시작 + 고정 간격으로는 아침 회차가 빠지거나 하루 3회를 넘는다.
+    """
+    earliest = (started_at + FUEL_SHORTEST_GAP - FUEL_NEXT_DUE_START_SLACK).astimezone(SEOUL_TZ)
+    regular = min(moment for days in (0, 1) for at in FUEL_REGULAR_TIMES
+                  if (moment := datetime.combine(earliest.date() + timedelta(days=days), at, SEOUL_TZ)) >= earliest)
+    return (regular - FUEL_NEXT_DUE_START_SLACK).astimezone(timezone.utc)
 #: 정기 tick이 띄운 고속도로 run의 성공 뒤 다음 예정 = 그 run의 **tick 시각**(`dagster/scheduled_execution_time`) + 주기 −
 #: 이 여유. 5분 schedule의 run은 tick보다 큐·기동 지연만큼 늦게 시작하고 그 지연은 run마다 달라서, 시작 + 5분을 쓰면 다음 run의
 #: 지연이 조금만 짧아도 "아직 이르다"로 건너뛰었다(운영 14일 498건 `skipped`, 실효 주기 약 9분 — 감사 §2.5 P1 #11). tick 시각은
@@ -427,9 +448,6 @@ class TransportProvider(Protocol):
     async def collect_fuel(self) -> OpinetBrowserSnapshot | None:
         """오피넷 공개 화면을 조회한다."""
 
-    def next_fuel_interval(self) -> timedelta:
-        """다음 오피넷 브라우저 수집까지의 지연을 반환한다."""
-
     async def aclose(self) -> None:
         """내부 HTTP/브라우저 자원을 닫는다."""
 
@@ -443,9 +461,6 @@ class DisabledTransportProvider:
 
     async def collect_fuel(self) -> OpinetBrowserSnapshot | None:
         return None
-
-    def next_fuel_interval(self) -> timedelta:
-        return timedelta(hours=12)
 
     async def aclose(self) -> None:
         return None
@@ -462,9 +477,6 @@ class FixtureTransportProvider:
 
     async def collect_fuel(self) -> OpinetBrowserSnapshot | None:
         return None
-
-    def next_fuel_interval(self) -> timedelta:
-        return timedelta(hours=10)
 
     async def aclose(self) -> None:
         return None
@@ -582,11 +594,6 @@ class LiveTransportProvider:
     def acknowledge_fuel_snapshot(self, snapshot: OpinetBrowserSnapshot) -> None:
         if self.opinet is not None:
             self.opinet.acknowledge_snapshot(snapshot)
-
-    def next_fuel_interval(self) -> timedelta:
-        if self.opinet is None:
-            return timedelta(hours=12)
-        return self.opinet.throttle.sample_run_interval(self.opinet.rng)
 
     async def aclose(self) -> None:
         await self.krex.aclose()
@@ -799,7 +806,7 @@ class TransportCollectionService:
                 pending_fuel_error = exc
         fuel_storage_only = pending_fuel is not None or pending_fuel_error is not None
         # 실패한 시도의 재시도는 정기 예약을 앞당겨 실행하되 예약 자체(다음 정기 tick)는 옮기지 않는다.
-        # 옮기면 재시도 시각 + 8시간이 다음 정기 tick을 지나쳐 한 주기를 건너뛴다.
+        # 옮기면 재시도 시각에서 잰 예정이 다음 정기 tick을 지나쳐 한 회차를 건너뛴다.
         fuel_retry = False
         if fuel_enabled and not fuel_checkpoint_busy and not fuel_storage_only:
             regular_due = await self._fuel_is_due(session)
@@ -838,26 +845,22 @@ class TransportCollectionService:
                 # 이미 완료된 브라우저 결과의 저장만 재개한다. 외부 요청 예약은 유지한다.
                 if state.last_started_at is None:
                     state.last_started_at = started_at
-                    state.next_due_at = (started_at + self.provider.next_fuel_interval()
-                                         - FUEL_NEXT_DUE_START_SLACK)
+                    state.next_due_at = next_fuel_due(started_at)
                 continue
             await self._mark_source_started(session, source)
             # 외부 요청 전에 예약을 확정한다. 재시작/취소도 provider 호출 예산을 되돌리지 않는다.
-            reservation = (
-                self.provider.next_fuel_interval() if source == OPINET_SOURCE
-                else timedelta(seconds=(FUEL_FETCH_TIMEOUT_SECONDS if fuel_due else 0) + 2 * HIGHWAY_FETCH_TIMEOUT_SECONDS + 900)
-            )
             # 완료 checkpoint를 다른 실행이 먼저 저장해도 같은 정규 예약을 보존한다.
             # in-process는 이 tick 여유를 되돌려 실제 최소 수집 간격을 지킨다.
             if source == OPINET_SOURCE and fuel_retry and state.next_due_at is not None:
                 # 재시도는 원래 정기 예약(다음 tick)을 그대로 둔다. 미래 시각이므로 다른 실행은 여전히 건너뛴다.
                 fuel_claim_after = fuel_state_version(state)
                 continue
-            state.next_due_at = (scheduled_at if source == OPINET_SOURCE and scheduled_at is not None
-                                 else serialize_utc(state.last_started_at)) + reservation
             if source == OPINET_SOURCE:
-                state.next_due_at -= FUEL_NEXT_DUE_START_SLACK
+                state.next_due_at = next_fuel_due(scheduled_at or serialize_utc(state.last_started_at))
                 fuel_claim_after = fuel_state_version(state)
+            else:
+                state.next_due_at = serialize_utc(state.last_started_at) + timedelta(
+                    seconds=(FUEL_FETCH_TIMEOUT_SECONDS if fuel_due else 0) + 2 * HIGHWAY_FETCH_TIMEOUT_SECONDS + 900)
         await session.commit()
         run_id = run.id
 
@@ -2191,15 +2194,14 @@ class TransportCollectionService:
             return None
         due = serialize_utc(state.next_due_at)
         if (self.settings.scheduler_mode == "in_process" and state.last_started_at is not None
-                and due == (serialize_utc(state.last_started_at) + self.provider.next_fuel_interval()
-                            - FUEL_NEXT_DUE_START_SLACK)):
+                and due == next_fuel_due(serialize_utc(state.last_started_at))):
             due += FUEL_NEXT_DUE_START_SLACK
         return due
 
     async def _mark_fuel_success(self, session: AsyncSession, collected_at: datetime, *, preserve_due: bool = False) -> None:
         """다음 예정은 수집 완료가 아니라 이번 수집의 **시작**(`last_started_at`)에서 잰다.
 
-        완료 + 8시간은 수집이 1~2시간 걸리는 동안 다음 8시간 tick을 늘 건너뛰게 해 실제 주기가 16시간이었다.
+        완료에서 재면 수집이 1~2시간 걸리는 동안 다음 정기 tick을 늘 건너뛴다.
         실패 경로도 claim 때 확정한 시작 기준 예약을 보존한다.
         """
         state = await self._get_or_create_state(session, OPINET_SOURCE)
@@ -2207,21 +2209,19 @@ class TransportCollectionService:
             raise RuntimeError("fuel success recorded without a claimed start")
         state.last_success_at = collected_at
         if not preserve_due:
-            state.next_due_at = (serialize_utc(state.last_started_at) + self.provider.next_fuel_interval()
-                                 - FUEL_NEXT_DUE_START_SLACK)
+            state.next_due_at = next_fuel_due(serialize_utc(state.last_started_at))
         state.last_error = None
         state.updated_at = now_utc()
         await session.flush()
 
     async def _mark_fuel_failure(self, session: AsyncSession, message: str, *, preserve_due: bool = False) -> None:
         state = await self._get_or_create_state(session, OPINET_SOURCE)
-        # 비싼 수집·저장 뒤 실패한 시각에서 8시간을 다시 더하면 다음 정기 tick까지
+        # 비싼 수집·저장 뒤 실패한 시각에서 다시 재면 다음 정기 tick까지
         # 건너뛴다. 외부 조회 전에 확정한 예약은 실패·재시작에도 늘리지 않는다.
         if not preserve_due and state.last_started_at is not None:
-            state.next_due_at = (serialize_utc(state.last_started_at) + self.provider.next_fuel_interval()
-                                 - FUEL_NEXT_DUE_START_SLACK)
+            state.next_due_at = next_fuel_due(serialize_utc(state.last_started_at))
         elif state.next_due_at is None:
-            state.next_due_at = serialize_utc(state.last_started_at or now_utc()) + self.provider.next_fuel_interval()
+            state.next_due_at = next_fuel_due(serialize_utc(state.last_started_at or now_utc()))
         state.last_error = message
         state.updated_at = now_utc()
         await session.flush()

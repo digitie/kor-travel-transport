@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { ParkingAvailabilityCharts } from "../parking-availability-charts";
 import { Alert } from "../ui/alert";
 import { Card } from "../ui/card";
@@ -61,7 +62,7 @@ export function CurrentStatusView() {
 
       {error ? (
         <Alert className="notice error" variant="destructive">
-          {error}
+          <ErrorText>{error}</ErrorText>
         </Alert>
       ) : null}
       {loading ? (

@@ -1,5 +1,7 @@
 "use client";
 
+import { failureText } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { ChevronDown, ChevronUp, Crosshair } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type UIEvent } from "react";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
@@ -40,8 +42,7 @@ function useRankedStations(query: Query | null) {
         const stations = previous ? [...previous.stations, ...result.stations] : result.stations;
         setState({ request, data: { ...result, stations, nextOffset, exhausted: !result.stations.length || nextOffset >= result.total } });
       } catch (err) {
-        if (!controller.signal.aborted) setState({ request, data: previous, error: err instanceof Error && /[가-힣]/.test(err.message)
-          ? err.message : "주유소 가격을 불러오지 못했습니다." });
+        if (!controller.signal.aborted) setState({ request, data: previous, error: failureText(err, "주유소 가격을 불러오지 못했습니다.") });
       }
     }, offset ? 0 : 220);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -109,10 +110,10 @@ function RankedResults({ ranking, product, selectedId, onSelect, onCenter, hasVi
     {data?.stale && <p role="status">가격 갱신이 지연되고 있습니다.</p>}
     {data && <RankRows data={data} product={product} selectedId={selectedId} onSelect={onSelect} onCenter={onCenter} />}
     {data?.total === 0 && <p role="status">이 범위에 조건에 맞는 주유소가 없습니다.</p>}
-    {error && <div role="alert">{error} <Button variant="outline" size="sm" onClick={retry}>다시 조회</Button></div>}
+    {error && <div role="alert"><ErrorText>{error}</ErrorText> <Button variant="outline" size="sm" onClick={retry}>다시 조회</Button></div>}
     {pending && <p role="status">주유소 가격을 불러오는 중…</p>}
     {!hasViewport && <p role="status">지도 범위를 기다리는 중입니다.</p>}
-    {data && !data.exhausted && !error && <Button type="button" variant="outline" disabled={pending} onClick={more}>100곳 더 보기</Button>}
+    {data && !data.exhausted && !error && <Button type="button" variant="outline" loading={pending} onClick={more}>100곳 더 보기</Button>}
   </>;
 }
 

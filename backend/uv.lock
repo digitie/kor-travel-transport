@@ -1059,8 +1059,8 @@ wheels = [
 
 [[package]]
 name = "kor-travel-common"
-version = "1.15.0"
-source = { git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=7f6f163744504348d6eaf96652534814764de77f#7f6f163744504348d6eaf96652534814764de77f" }
+version = "1.16.0"
+source = { git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=5c0c9b51655e06290fd283132fae2468b701a2de#5c0c9b51655e06290fd283132fae2468b701a2de" }
 
 [package.optional-dependencies]
 dagster = [
@@ -1143,7 +1143,7 @@ requires-dist = [
     { name = "dagster-webserver", specifier = "==1.13.35" },
     { name = "fastapi", specifier = "==0.168.4" },
     { name = "httpx", specifier = "==0.29.0" },
-    { name = "kor-travel-common", extras = ["dagster", "ops", "reverse-address", "secrets", "web"], git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=7f6f163744504348d6eaf96652534814764de77f" },
+    { name = "kor-travel-common", extras = ["dagster", "ops", "reverse-address", "secrets", "web"], git = "https://github.com/digitie/kor-travel-common.git?subdirectory=packages%2Fpy%2Fkor-travel-common&rev=5c0c9b51655e06290fd283132fae2468b701a2de" },
     { name = "mcp", specifier = "==2.4.0" },
     { name = "psycopg2-binary", specifier = ">=2.9,<3.0" },
     { name = "pydantic", specifier = "==2.14.4" },
@@ -1159,7 +1159,7 @@ requires-dist = [
     { name = "python-kric-api", git = "https://github.com/digitie/python-kric-api?rev=5aa6c2ff9fe10aa4011048b7b8207b3e447d1ca0" },
     { name = "python-krits-api", git = "https://github.com/digitie/python-krits-api?rev=417e3d5dc1a897f770e9c832eb39d8ff9c40e92a" },
     { name = "python-multipart", specifier = ">=0.0.32,<1.0" },
-    { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=bcda7afe75c8cab47f7897de232c98e59d0ad882" },
+    { name = "python-opinet-api", extras = ["browser"], git = "https://github.com/digitie/python-opinet-api?rev=10847f47893142f52c454621b6e8968f334339f6" },
     { name = "python-places-api", git = "https://github.com/digitie/python-places-api?rev=2863c2bc379b7b3995358b823161ae22706dc89c" },
     { name = "python-vadahub-api", git = "https://github.com/digitie/python-vadahub-api?rev=f4dbb0e754467d2f132b7aacdc8fe7c4dd6ffad7" },
     { name = "python-vworld-api", git = "https://github.com/digitie/python-vworld-api?rev=f38411a5ef5e7ad72090d3bc74ef04d34f56cc20" },
@@ -1947,7 +1947,7 @@ wheels = [
 [[package]]
 name = "python-opinet-api"
 version = "0.2.0"
-source = { git = "https://github.com/digitie/python-opinet-api?rev=bcda7afe75c8cab47f7897de232c98e59d0ad882#bcda7afe75c8cab47f7897de232c98e59d0ad882" }
+source = { git = "https://github.com/digitie/python-opinet-api?rev=10847f47893142f52c454621b6e8968f334339f6#10847f47893142f52c454621b6e8968f334339f6" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },

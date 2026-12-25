@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+
 import { AnalyticsView } from "@/components/pages/analytics-view";
+
+export const metadata: Metadata = { title: "분석" };
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;

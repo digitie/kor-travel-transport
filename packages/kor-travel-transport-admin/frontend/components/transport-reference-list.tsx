@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MapFilterBar, MapFilterField } from "@kor-travel/ui/map-controls";
@@ -33,7 +35,7 @@ export function TransportReferenceList({ kind, children }: { kind: "rail_station
       </> : undefined}
       filterSummary={`${effectiveDate} · ${selected.length}/5곳 선택`}
       toolbar={<ReferenceFilters rail={rail} today={today} effectiveDate={effectiveDate} setServiceDate={setServiceDate} line={line} setLine={setLine} lines={lines} loading={loading} reloadReady={reloadReady} setReload={setReload} setView={setView} />}
-      feedback={<>{message ? <p className="text-xs text-text-secondary" role="status">{message}</p> : null}{error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}</>}
+      feedback={<>{message ? <p className="text-xs text-text-secondary" role="status">{message}</p> : null}{error ? <Alert variant="destructive"><AlertDescription><ErrorText>{error}</ErrorText></AlertDescription></Alert> : null}</>}
       listPlaces={false} listCount={Math.min(filtered.length, 60)} listContent={<>
       <p className="text-xs text-text-secondary">저장된 {rail ? "역" : "항구"} {items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {items.filter(hasCoordinates).length}곳</p>
         {needed.length || neededOnly ? <Button type="button" variant="outline" size="sm" className="w-fit" aria-pressed={neededOnly} onClick={() => setNeededOnly((value) => !value)}>위치 확인 필요 {needed.length}곳{neededOnly ? " · 전체 보기" : ""}</Button> : null}
@@ -86,7 +88,7 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
       if (controller.signal.aborted) return;
       const notice = retryNotice(reason);
       setMessage(""); setCatalogNotice(notice);
-      setError(notice ? `기준정보를 불러오지 못했습니다. ${notice.message}` : "기준정보를 불러오지 못했습니다. 다시 조회해 주세요.");
+      setError(failureNote(notice ? `기준정보를 불러오지 못했습니다. ${notice.message}` : "기준정보를 불러오지 못했습니다. 다시 조회해 주세요.", reason));
     });
     return () => controller.abort();
   }, [kind, reload]);
@@ -116,7 +118,7 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
     setLoading(true); setError(""); setStored(null);
     transportGet<StoredFerry>(`transport/ports/timetables?${new URLSearchParams({ port_ids: selectedKey, date })}`, controller.signal)
       .then((payload) => { if (!controller.signal.aborted) setStored(payload); })
-      .catch(() => { if (!controller.signal.aborted) setError("저장된 운항 정보를 불러오지 못했습니다. 다시 조회해 주세요."); })
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(failureNote("저장된 운항 정보를 불러오지 못했습니다. 다시 조회해 주세요.", reason)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [rail, selectedKey, effectiveDate, reload]);
@@ -143,7 +145,7 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
 function ReferenceFilters({ rail, today, effectiveDate, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, setView }: Pick<ReturnType<typeof useTransportReferenceList>, "rail" | "today" | "effectiveDate" | "setServiceDate" | "line" | "setLine" | "lines" | "loading" | "reloadReady" | "setReload" | "setView">) {
   return (<MapFilterBar>
       {!rail ? <MapFilterField label="운항일" htmlFor="ferry-service-date"><input id="ferry-service-date" type="date" min={today} max={seoulDate(9)} value={effectiveDate} onChange={(event) => { if (event.target.value) setServiceDate(event.target.value); }} /></MapFilterField> : <MapFilterField label="노선"><select value={line} onChange={(event) => setLine(event.target.value)}><option value="">모든 노선</option>{lines.map((name) => <option key={name}>{name}</option>)}</select></MapFilterField>}
-      <Button type="button" variant="outline" disabled={loading || !reloadReady} onClick={() => setReload((value) => value + 1)}>{reloadReady ? "저장 정보 새로고침" : "잠시 후 새로고침"}</Button>
+      <Button type="button" variant="outline" disabled={!reloadReady} loading={loading} onClick={() => setReload((value) => value + 1)}>{reloadReady ? "저장 정보 새로고침" : "잠시 후 새로고침"}</Button>
       <Button type="button" variant="outline" onClick={() => setView("list")}>항구 검색·선택</Button><a className="inline-link" href="#ferry-comparison">운항편 비교</a>
       </MapFilterBar>);
 }

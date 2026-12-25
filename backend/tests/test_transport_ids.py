@@ -38,7 +38,7 @@ def test_marker_projections_keep_public_fields():
     for value, spec, key, icon, color in [
         (station(row), FUEL_STATION, "A0000001", "fuel", "P-08"),
         (airport(row), AIRPORT, "ICN", "airport", "P-10"),
-        (incident(row), HIGHWAY_INCIDENT, "부산방향::03", "roadblock", "P-13"),
+        (incident(row), HIGHWAY_INCIDENT, "부산방향::03", "roadblock", "P-01"),
     ]:
         assert spec.matches(key, value)
         assert (value["marker_icon"], value["marker_color"]) == (icon, color)

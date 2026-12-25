@@ -210,7 +210,7 @@ Searches 461·공유 버퍼 3,494(B027), 921·8,421(ALL), 응답 없는 유종�
 ## 지도 중심 시군구 (공개 유가 화면 전용, 2026-11-22)
 
 - 소유자 지시: 지역 칩의 기본값은 "화면에서 주유소가 가장 많은 시군구"가 아니라 **지도 중심의 시군구**.
-- **API(추가 전용)**: places에 `center_longitude`·`center_latitude`(둘 다 주거나 둘 다 생략, 하나만이면 422)를 주면
+- **API(추가 전용)**: places에 `center_lon`·`center_lat`(옛 이름 `center_longitude`·`center_latitude`. 둘 다 주거나 둘 다 생략, 하나만이면 422)를 주면
   `fuel_center_sigungu: {sido_value, sido_name, sigungu_value, sigungu_name, method:"nearest_station", distance_m} | null`을 더한다.
   주지 않은 소비자(관리 지도 등)의 응답에는 필드가 없다(바이트 불변, `test_fuel_center_sigungu.py`). 공개 gateway·BFF는
   places query를 그대로 넘기므로 **새 공개 경로·gateway 변경 없음**. migration 없음.

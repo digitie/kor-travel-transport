@@ -1,4 +1,6 @@
 "use client";
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { transportGet, type Place } from "@/lib/journey";
@@ -23,18 +25,18 @@ function MetroWorkbench({ state, initialView }: { state: ReturnType<typeof useRa
   const { id, stations, selected, setSelectedId, failed, setRevision } = state;
   return <>
     <RailStationPicker id={id + "-station"} label="역·노선" stations={(stations ?? []).map(row => ({station_id: String(row.id), station_name: [row.name, row.line_names.join(" · "), row.subtitle ?? ""].join(" · ")}))} value={selected ? {station_id: String(selected.id), station_name: selected.name} : null} onChange={station => setSelectedId(station?.station_id ?? "")} disabled={!stations} />
-    {failed ? <p role="alert">역 목록 조회 실패 <Button variant="outline" onClick={() => setRevision(v => v + 1)}>다시 조회</Button></p> : !stations ? <p role="status">역 목록 조회 중…</p> : selected ? <MetroStationDetail key={selected.id} station={selected} timetablePage initialView={initialView} /> : <p className="quiet">역을 선택해 저장 시간표를 확인하세요.</p>}
+    {failed ? <p role="alert"><ErrorText>{failed}</ErrorText> <Button variant="outline" onClick={() => setRevision(v => v + 1)}>다시 조회</Button></p> : !stations ? <p role="status">역 목록 조회 중…</p> : selected ? <MetroStationDetail key={selected.id} station={selected} timetablePage initialView={initialView} /> : <p className="quiet">역을 선택해 저장 시간표를 확인하세요.</p>}
   </>;
 }
 
 function useRailWorkbench({ mode, stationId }: WorkbenchProps) {
   const id=useId();
-  const [stations,setStations]=useState<Place[]|null>(null),[failed,setFailed]=useState(false),[revision,setRevision]=useState(0);
+  const [stations,setStations]=useState<Place[]|null>(null),[failed,setFailed]=useState(""),[revision,setRevision]=useState(0);
   const [selectedId,setSelectedId]=useState(stationId??"");
   useEffect(()=>{
     if(mode!=="metro")return;
     const controller=new AbortController();
-    transportGet<{items:Place[]}>("transport/rail/stations",controller.signal).then(data=>{if(!controller.signal.aborted){setStations(data.items);setFailed(false);}}).catch(()=>{if(!controller.signal.aborted)setFailed(true);});
+    transportGet<{items:Place[]}>("transport/rail/stations",controller.signal).then(data=>{if(!controller.signal.aborted){setStations(data.items);setFailed("");}}).catch((reason:unknown)=>{if(!controller.signal.aborted)setFailed(failureNote("역 목록 조회 실패",reason));});
     return()=>controller.abort();
   },[mode,revision]);
   const selected=stations?.find(row=>String(row.id)===selectedId);

@@ -231,17 +231,18 @@ def test_transient_db_errors_are_503_only_on_export_routes(raising_client, kind)
     # 공개·관리 경로는 일시 DB 오류도 예전과 같은 500 본문이다(관리 유가 화면은 모든 503을 "이력 없음"으로 읽는다).
     assert public.status_code == 500 and "retry-after" not in public.headers
     assert public.json() == {"type": "about:blank", "title": "Internal Server Error", "status": 500,
-                             "detail": "서버 내부 오류가 발생했습니다.", "instance": "/v1/transport/__synthetic-error"}
+                             "detail": "서버 내부 오류가 발생했습니다.", "instance": "/v1/transport/__synthetic-error",
+                             "code": "INTERNAL_ERROR", "request_id": public.headers["x-request-id"], "errors": []}
     if kind in _TRANSIENT:
         assert export.status_code == 503
         assert export.json() == {
             "type": "about:blank", "title": "Service Unavailable", "status": 503,
             "detail": problems.TRANSIENT_DB_DETAIL, "instance": "/v1/service/exports/__synthetic-error",
-            "code": "TRANSIENT_DB",
+            "code": "TRANSIENT_DB", "request_id": export.headers["x-request-id"], "errors": [],
         }
         assert export.headers["retry-after"] == "15"
     else:
-        assert export.status_code == 500 and "code" not in export.json() and "retry-after" not in export.headers
+        assert export.status_code == 500 and export.json()["code"] == "INTERNAL_ERROR" and "retry-after" not in export.headers
 
 
 def test_non_export_database_errors_keep_their_original_exception(test_settings) -> None:
@@ -306,10 +307,11 @@ def test_export_outage_is_logged_as_error_once_per_window(raising_client, caplog
 
 
 def test_plain_http_exception_body_is_unchanged(raising_client) -> None:
-    # code 없는 오류는 예전과 바이트 단위로 같은 키 집합이다(가산 확장).
+    # 고유한 사유가 없는 404의 `code`는 공통 값이다. 인증 실패와 없는 경로가 같은 값이다.
     response = raising_client.get(FUEL_PATH)  # 토큰 없음 → 404로 경로를 숨긴다
     assert response.status_code == 404
-    assert set(response.json()) == {"type", "title", "status", "detail", "instance"}
+    assert set(response.json()) == {"type", "title", "status", "detail", "instance", "request_id", "errors", "code"}
+    assert response.json()["code"] == "ROUTE_NOT_FOUND"
     assert "retry-after" not in response.headers
 
 
@@ -322,21 +324,22 @@ def refused_database_url():
 
 
 def test_unreachable_database_is_503_transient_on_export_and_500_elsewhere(export_client, refused_database_url) -> None:
-    """실제 asyncpg 접속 거부: export는 503 TRANSIENT_DB, /health는 예전처럼 500."""
+    """실제 asyncpg 접속 거부: export는 503 TRANSIENT_DB, /readyz는 503."""
     engine, factory = create_engine_and_session_factory(refused_database_url)
     original = export_client.app.state.session_factory
     export_client.app.state.session_factory = factory
     lenient = TestClient(export_client.app, client=LOOPBACK_CLIENT, raise_server_exceptions=False)
     try:
         exported = export_client.get(FUEL_PATH, headers=HEADERS)
-        health = lenient.get("/health")
+        health = lenient.get("/readyz")
     finally:
         export_client.app.state.session_factory = original
         asyncio.run(engine.dispose())
     assert exported.status_code == 503, exported.text
     assert _problem(exported) == ("TRANSIENT_DB", "15")
     assert "127.0.0.1" not in exported.text and "unreachable" not in exported.text
-    assert health.status_code == 500 and "code" not in health.json()
+    assert health.status_code == 503 and health.json()["code"] == "SERVICE_UNAVAILABLE"
+    assert lenient.get("/health").status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -577,7 +580,7 @@ def test_other_database_errors_in_snapshot_stay_500(export_client, monkeypatch) 
     client = TestClient(export_client.app, client=LOOPBACK_CLIENT, raise_server_exceptions=False)
     _failing_freeze(monkeypatch, [_db_error("23505")])
     response = client.get(TRAFFIC_PATH, headers=HEADERS)
-    assert response.status_code == 500 and "code" not in response.json()
+    assert response.status_code == 500 and response.json()["code"] == "INTERNAL_ERROR"
 
 
 def test_contention_retry_needs_room_for_delay_lock_timeout_and_margin(export_client, monkeypatch) -> None:
@@ -987,7 +990,7 @@ def test_price_history_no_history_code_only_on_export_route(export_client) -> No
     native = export_client.get(f"/v1/transport/fuel/stations/{native_id}/price-history",
                                params={"source": OPINET_SOURCE})
     assert native.status_code == 503
-    assert "code" not in native.json() and "retry-after" not in native.headers
+    assert native.json()["code"] == "SERVICE_UNAVAILABLE" and "retry-after" not in native.headers
     assert native.json()["meta"]["source_status"] == "failed"
 
 
@@ -995,13 +998,13 @@ def test_price_history_no_history_code_only_on_export_route(export_client) -> No
 # OpenAPI 계약
 
 
-def test_openapi_declares_optional_code_and_export_retry_after(tmp_path) -> None:
+def test_openapi_declares_code_and_export_retry_after(tmp_path) -> None:
     from app.core.config import Settings
     settings = Settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'openapi.sqlite3'}",
                         data_go_kr_service_key=None, use_sample_client_when_no_key=True, enable_api_docs=True)
     schema = create_app(settings).openapi()
     problem = schema["components"]["schemas"]["ProblemDetails"]
-    assert "code" in problem["properties"] and "code" not in problem["required"]
+    assert "code" in problem["properties"] and "code" in problem["required"]
     assert problem["properties"]["code"]["pattern"] == "^[A-Z][A-Z0-9_]*$"
     export_paths = [path for path in schema["paths"] if path.startswith("/v1/service/exports/")]
     assert export_paths
@@ -1047,7 +1050,7 @@ def test_every_export_503_carries_a_code_at_runtime(export_client, refused_datab
         response = lenient.get(target, headers=HEADERS)
         if response.status_code == 503:
             body = response.json()
-            assert re.fullmatch(r"[A-Z][A-Z0-9_]*", str(body.get("code"))), (path, body)
+            assert body["code"] in set(ProblemCode), (path, body)  # 공통 값이 아니라 고유한 사유다
             assert int(response.headers["retry-after"]) >= 1, path
             assert body["status"] == 503 and body["instance"].startswith("/v1/service/exports/")
             seen.setdefault(path, set()).add(body["code"])

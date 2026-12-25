@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 // Derived-From: kor-travel-map@974e2d025 home-client.tsx 운영 요약·실행·상태 배치
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import { OpsStatusBadge } from "@kor-travel/ui/ops";
 import type { ColumnDef } from "@kor-travel/ui/virtual-table";
 import { ExternalLink, RefreshCw } from "lucide-react";
@@ -116,7 +118,7 @@ function useOperationsOverview() {
       value => { if (!signal.aborted) setProviders(value); },
       reason => {
         if (signal.aborted) return;
-        setErrors(previous => ({ ...previous, "수집 상태": reason instanceof Error ? reason.message : "조회 실패" }));
+        setErrors(previous => ({ ...previous, "수집 상태": failureText(reason, "조회 실패") }));
       },
     ).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -144,7 +146,7 @@ function OperationsSummary({ errors, activeProviders, providers, attention, acti
       {Object.keys(errors).length ? <Alert variant="destructive">
         <AlertTitle>운영 요약 확인 필요</AlertTitle>
         <AlertDescription>
-          {Object.entries(errors).map(([name, message]) => <p key={name}>{name} · {message}</p>)}
+          {Object.entries(errors).map(([name, message]) => <p key={name}>{name} · <ErrorText>{message}</ErrorText></p>)}
           <p>확인하지 못한 값은 —로 표시됩니다.</p>
         </AlertDescription>
         <AlertActions>

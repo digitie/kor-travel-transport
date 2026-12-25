@@ -28,11 +28,12 @@ def _no_background_key_reading(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def no_status_tail(monkeypatch: pytest.MonkeyPatch) -> None:
-    """전기차 전량 뒤에 상태를 한 번 더 받는 외부 호출을 하지 않는다. `tests/test_ev_status.py`가 따로 본다."""
+    """전기차 전량과 함께 상태를 이어 받는 외부 호출을 하지 않는다. `tests/test_ev_status.py`가 따로 본다."""
     async def nothing(*_args):
-        return None, {}
+        return None
 
-    monkeypatch.setattr("app.services.ev_collection.latest_status", nothing)
+    monkeypatch.setattr("app.services.ev_collection.RecentChanges.follow", nothing)
+    monkeypatch.setattr("app.services.ev_collection.RecentChanges.finish", nothing)
 
 
 @pytest.fixture

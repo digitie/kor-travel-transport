@@ -24,7 +24,7 @@ services:
       - ./deploy/transport-admin/api-gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./deploy/transport-admin/19-export-allowlist.sh:/docker-entrypoint.d/19-export-allowlist.sh:ro
     healthcheck:
-      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${TRANSPORT_PUBLIC_API_PORT:-12301}/health"]
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${TRANSPORT_PUBLIC_API_PORT:-12301}/readyz"]
       interval: 45s
       timeout: 5s
       retries: 5

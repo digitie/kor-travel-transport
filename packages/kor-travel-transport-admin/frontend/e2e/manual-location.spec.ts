@@ -21,8 +21,10 @@ for (const width of [375, 1440]) for (const entry of sample) {
       const kind = new URL(route.request().url()).searchParams.get("kind");
       return route.fulfill({ json: { items: kind === entry.kind ? [place()] : [], total: kind === entry.kind ? 1 : 0, truncated: false } });
     });
-    let submitted: Record<string, unknown> | undefined;
-    await page.route("**/api/admin/place-locations", (route) => {
+    let submitted: Record<string, unknown> | undefined; let sent = 0;
+    let release = () => {}; const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/admin/place-locations", async (route) => {
+      sent++; await held;
       submitted = route.request().postDataJSON() as Record<string, unknown>;
       latitude = Number(submitted.latitude); longitude = Number(submitted.longitude);
       return route.fulfill({ json: place() });
@@ -37,8 +39,14 @@ for (const width of [375, 1440]) for (const entry of sample) {
     await editor.getByRole("button", { name: "좌표 저장" }).click();
     expect(submitted).toBeUndefined();
     await editor.getByLabel("확인 근거").fill("공식 주소와 시설점 대조");
-    await editor.getByRole("button", { name: "좌표 저장" }).click();
+    // 응답을 늦춰 두고 단추와 입력 칸에서 거듭 보내도 한 번만 간다. 초점은 누른 단추에 남는다.
+    const save = editor.getByRole("button", { name: "좌표 저장" });
+    await save.focus(); await page.keyboard.press("Enter"); await expect(save).toHaveAttribute("aria-busy", "true");
+    await page.keyboard.press("Enter"); await page.keyboard.press("Space"); await expect(save).toBeFocused();
+    await editor.getByLabel("확인 근거").press("Enter"); await save.click({ force: true });
+    expect(sent).toBe(1); release();
     await expect(editor).toContainText("좌표를 저장했습니다.");
+    expect(sent).toBe(1);
     expect(submitted).toMatchObject({ kind: entry.kind, id: entry.id, source: entry.source,
       provider_id: entry.provider_id, expected_latitude: null, expected_longitude: null,
       expected_name: entry.name, expected_manual_revision: null,

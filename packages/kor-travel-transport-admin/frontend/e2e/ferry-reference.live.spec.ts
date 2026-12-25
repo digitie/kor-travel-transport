@@ -22,7 +22,7 @@ for (const width of [375, 1440]) test(`실제 저장 배편 기준자료를 검�
   await references.getByLabel("항로·시설 검색").fill("제주");
   await expect(references.getByText("제주", { exact: false }).first()).toBeVisible();
   await references.getByLabel("항로·시설 검색").fill("없는검증항로_492");
-  await expect(references.getByText("검색 결과 없음", { exact: true })).toHaveCount(4);
+  await expect(references.getByText("검색 결과가 없습니다.", { exact: true })).toHaveCount(4);
   await references.getByLabel("항로·시설 검색").clear();
   await expect(references.getByRole("link", { name: /원문 출처/ })).toHaveCount(4);
   if (process.env.E2E_FERRY_TIMETABLE_PORT) {

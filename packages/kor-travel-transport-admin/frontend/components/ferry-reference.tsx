@@ -1,12 +1,14 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useEffect, useState } from "react";
 import { transportGet, dateTime } from "@/lib/journey";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { EmptyState } from "@/components/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
@@ -25,13 +27,13 @@ export type FerryReferencePayload = { items: ReferenceState[] };
 export function FerryReference() {
   const [payload, setPayload] = useState<FerryReferencePayload | null>(null);
   const [query, setQuery] = useState("");
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     transportGet<FerryReferencePayload>("transport/ferry/reference", controller.signal)
-      .then((data) => { if (!controller.signal.aborted) { setPayload(data); setError(false); } })
-      .catch(() => { if (!controller.signal.aborted) setError(true); });
+      .then((data) => { if (!controller.signal.aborted) { setPayload(data); setError(""); } })
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(failureNote("기준자료를 불러오지 못했습니다. 다시 조회해 주세요.", reason)); });
     return () => controller.abort();
   }, [reload]);
   return <section aria-labelledby="ferry-reference-title" className="flex min-w-0 flex-col gap-4">
@@ -41,7 +43,7 @@ export function FerryReference() {
       <Input id="ferry-reference-search" type="search" placeholder="예: 제주, 목포, 터미널" value={query} onChange={(event) => setQuery(event.target.value)} />
     </Field></FieldGroup>
     <div><Button variant="outline" onClick={() => setReload((value) => value + 1)}>기준자료 다시 조회</Button></div>
-    {error ? <Alert variant="destructive"><AlertDescription>기준자료를 불러오지 못했습니다. 다시 조회해 주세요.</AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertDescription><ErrorText>{error}</ErrorText></AlertDescription></Alert> : null}
     {!payload && !error ? <Skeleton className="h-32 w-full" aria-label="배편 기준자료를 읽는 중" /> : null}
     {payload?.items.map((state) => <ReferenceDataset key={state.dataset} state={state} query={query} />)}
   </section>;
@@ -59,7 +61,7 @@ export function ReferenceDataset({ state, query }: { state: ReferenceState; quer
     </CardDescription></CardHeader>
     <CardContent className="min-w-0">
       {state.last_error ? <Alert><AlertDescription>최근 수집에 실패했습니다. {state.data ? "마지막 정상 저장본을 표시합니다." : "다음 정기 수집에서 다시 확인합니다."}</AlertDescription></Alert> : null}
-      {state.data ? <DatasetRows key={query} rows={rows} /> : <Empty><EmptyHeader><EmptyTitle>수집 대기</EmptyTitle><EmptyDescription>자료 미확보는 항로나 시설이 없다는 뜻이 아닙니다.</EmptyDescription></EmptyHeader></Empty>}
+      {state.data ? <DatasetRows key={query} rows={rows} /> : <EmptyState title="아직 받은 자료가 없습니다." description="항로나 시설이 없다는 뜻이 아닙니다." />}
     </CardContent>
     <CardFooter className="flex-wrap gap-2">
       {state.data ? <a href={state.data.source_url} target="_blank" rel="noreferrer">원문 출처 · {state.data.source}</a> : <span>출처별 수집 상태를 확인 중입니다.</span>}
@@ -72,7 +74,7 @@ function DatasetRows({ rows }: { rows: ReferenceRow[] }) {
   const [page, setPage] = useState(0);
   const last = Math.max(0, Math.ceil(rows.length / 20) - 1);
   const current = Math.min(page, last);
-  if (!rows.length) return <Empty><EmptyHeader><EmptyTitle>검색 결과 없음</EmptyTitle><EmptyDescription>다른 항로명이나 시설명으로 검색해 주세요.</EmptyDescription></EmptyHeader></Empty>;
+  if (!rows.length) return <EmptyState title="검색 결과가 없습니다." description="다른 항로명이나 시설명으로 검색해 주세요." />;
   return <div className="flex min-w-0 flex-col gap-4">
     <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
       {rows.slice(current * 20, current * 20 + 20).map((row) => <li key={row.record_id} className="flex min-w-0 flex-col gap-0.5 border-b border-border py-2.5 break-words [&>p]:m-0 [&>p]:text-xs [&>p]:text-text-secondary [&>small]:text-2xs [&>small]:text-text-tertiary">

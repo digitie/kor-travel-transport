@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import { buildApiClient } from "./api";
+import { failureText } from "./failure-text";
 import {
   type StoredDashboardSelection,
   readStoredDashboardSelection,
@@ -127,7 +128,7 @@ export function DashboardProvider({
         if (!mountedRef.current || loadRequestIdRef.current !== requestId) {
           return;
         }
-        setError(caughtError instanceof Error ? caughtError.message : "대시보드 데이터를 불러오지 못했습니다.");
+        setError(failureText(caughtError, "대시보드 데이터를 불러오지 못했습니다."));
       } finally {
         // 현재 요청/마운트일 때만 finally에서 해제한다. 취소된 옛 요청이 새 요청의 loading을 해제하면 안 된다.
         // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally
@@ -181,7 +182,7 @@ export function DashboardProvider({
         if (!active) {
           return;
         }
-        setError(caughtError instanceof Error ? caughtError.message : "공항 목록을 불러오지 못했습니다.");
+        setError(failureText(caughtError, "공항 목록을 불러오지 못했습니다."));
         setLoading(false);
       }
     }

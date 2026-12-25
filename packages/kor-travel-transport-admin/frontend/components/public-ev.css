@@ -8,7 +8,7 @@
     --kt-map-label: var(--text-primary);
     --kt-map-grip: color-mix(in oklch, var(--control-line) 64%, var(--card));
     --kt-map-row-mark: 34px;
-    background: var(--card); color: var(--text-primary); font-size: .9375rem; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere;
+    background: var(--card); color: var(--text-primary); font-size: 1rem; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere;
   }
   .ev-view button { cursor: pointer; }
   .ev-canvas { position: absolute !important; inset: 0; }
@@ -35,36 +35,10 @@
 
   .ev-view .ev-retry-box:focus { outline: none; }
   .ev-view .ev-retry { min-height: 44px; margin: 8px 0 0; padding-inline: 14px; }
-  .kt-map-shell-results .ev-retry { margin-left: 18px; }
+  .kt-map-shell-results :is(.ev-retry, [data-slot="request-id-note"]) { margin-left: 18px; }
   .ev-view .kt-map-shell-foot { padding-block: 9px max(9px, env(safe-area-inset-bottom, 0px)); }
   .ev-view .kt-map-shell-list .kt-map-shell-foot { padding-block: 10px max(10px, env(safe-area-inset-bottom, 0px)); }
 
-  .ev-toast-viewport { position: fixed; z-index: 80; left: 50%; bottom: 24px; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; list-style: none; }
+  .ev-toast-viewport { position: fixed; z-index: 80; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; list-style: none; }
   .ev-toast { padding: 12px 16px; border-radius: 10px; background: var(--text-primary); color: var(--card); font-size: .875rem; }
-}
-
-/*
- * 바탕지도 중단 안내: 시트와 지도 출처 바로 위, 내 위치 단추와 8px 띄운 자리. 안내의 공용 CSS가 레이어 밖에 있어 여기도 밖에 둔다.
- * common #348의 map-shell.css와 같은 규칙이다. 그 버전을 채택하면(common T-533) 이 아래를 지운다.
- */
-.ev-view { --kt-basemap-bottom: calc(var(--kt-map-sheet) + 2.5rem); --kt-map-notice-top: 116px; }
-.ev-view[data-detail] { --kt-basemap-bottom: calc(var(--kt-detail-peek) + 2.5rem); --kt-map-notice-top: 68px; }
-@media (max-width: 37.49rem) and (max-height: 20rem) {
-  .ev-view:not([data-detail]) { --kt-basemap-bottom: calc(min(var(--kt-map-sheet), 64px) + 2.5rem); }
-}
-.ev-view [data-slot="basemap-notice"] {
-  inline-size: min(26rem, calc(100% - .75rem - 64px - env(safe-area-inset-right, 0px)));
-  max-block-size: calc(100% - var(--kt-basemap-bottom) - var(--kt-map-notice-top) - var(--kt-map-safe-top)); overflow-y: auto;
-}
-/* 낮은 휴대폰에서는 시트와 칩 사이가 좁아 안내를 칩 위에 올린다. 펼친 목록과 검색 결과는 가리지 않는다. */
-@media (max-width: 37.49rem) and (max-height: 35rem) {
-  .ev-view:not([data-detail], :has(.kt-map-shell-list[data-expanded="true"], .kt-map-shell-results:not([inert], [data-closed]))) [data-slot="basemap-notice"] { --kt-map-notice-top: 68px; z-index: 21; }
-}
-/* 펼친 시트가 지도를 덮는 동안에는 그 뒤에 가린 안내의 단추에 초점이 가지 않게 한다. */
-.ev-view:not([data-detail]):has(.kt-map-shell-list[data-expanded="true"]) [data-slot="basemap-notice"],
-.ev-view:has(.kt-map-shell-detail[data-docked="false"][data-expanded="true"]) [data-slot="basemap-notice"] { visibility: hidden; }
-/* 옆 패널 배치(MAP_SHELL_WIDE)는 지도를 덮는 시트가 없다. */
-@media (min-width: 64rem), (min-width: 37.5rem) and (max-height: 30rem) {
-  .ev-view, .ev-view[data-detail] { --kt-basemap-bottom: 2.5rem; --kt-map-notice-top: .5rem; }
-  .ev-view:not([data-detail]):has(.kt-map-shell-list) [data-slot="basemap-notice"][data-slot] { visibility: visible; }
 }

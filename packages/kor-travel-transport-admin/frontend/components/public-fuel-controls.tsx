@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -60,11 +62,13 @@ export function FuelRegionPicker({ open, onOpenChange, load, current, center, on
   </Dialog>;
 }
 
+const AREAS_FAILED = "지역 목록을 불러오지 못했습니다.";
+
 function FuelRegionPickerBody({ load, current, center, onCancel, onConfirm, onRelease }: {
   load: Loader; current?: FuelAreaChoice; center?: readonly [number, number]; onCancel: () => void; onConfirm: ConfirmRegion;
   onRelease?: () => void;
 }) {
-  const [state, setState] = useState<{ catalog?: FuelAreaCatalog; error?: boolean }>();
+  const [state, setState] = useState<{ catalog?: FuelAreaCatalog; error?: string }>();
   const [retry, setRetry] = useState(0);
   // 사용자가 고르기 전(undefined)에는 목록이 온 뒤 지역 칩 → 지도 중심 순으로 정한 기본값을 쓴다.
   const [picked, setPicked] = useState<{ sido?: string; sigungu?: string }>();
@@ -72,7 +76,7 @@ function FuelRegionPickerBody({ load, current, center, onCancel, onConfirm, onRe
     const controller = new AbortController();
     load<unknown>("transport/fuel/area-catalog", controller.signal)
       .then(value => { if (!controller.signal.aborted) setState({ catalog: catalogSchema.parse(value) }); })
-      .catch(() => { if (!controller.signal.aborted) setState({ error: true }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setState({ error: failureNote(AREAS_FAILED, reason) }); });
     return () => controller.abort();
   }, [load, retry]);
   const catalog = state?.catalog;
@@ -92,7 +96,7 @@ function FuelRegionPickerBody({ load, current, center, onCancel, onConfirm, onRe
     <DialogTitle>지역 이동</DialogTitle>
     <DialogDescription className="sr-only">시/도와 구/군/시를 고르면 그 지역 주유소가 보이도록 지도를 옮깁니다.</DialogDescription>
     {!state ? <p role="status">지역 목록 불러오는 중…</p>
-      : state.error || !catalog ? <div role="alert"><p>지역 목록을 불러오지 못했습니다.</p><Button type="button" variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>다시 시도</Button></div>
+      : state.error || !catalog ? <div role="alert"><p><ErrorText>{state.error ?? AREAS_FAILED}</ErrorText></p><Button type="button" variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>다시 시도</Button></div>
       : <div ref={columns} className="fuel-region-columns">
         <fieldset>
           <legend>시/도</legend>

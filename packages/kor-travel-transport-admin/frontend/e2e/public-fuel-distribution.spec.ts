@@ -50,7 +50,7 @@ test.beforeEach(async ({ page }) => {
     expect(url.searchParams.get("include_viewport_sigungu")).toBe("true");
     // 지도 중심 시군구도 묻는다(첫 이동 알림 전 기본 범위 요청은 제외). 이 격리 응답은 그 필드를 주지 않는 옛 API를 흉내 내
     // 칩이 대체 경로(화면 1순위)를 쓴다. route 처리기 안의 expect는 요청을 멈추게 하므로 기록만 하고 테스트에서 확인한다.
-    centerRequests.push(url.searchParams.has("center_longitude") && url.searchParams.has("center_latitude"));
+    centerRequests.push(url.searchParams.has("center_lon") && url.searchParams.has("center_lat"));
     const zoom = Number(url.searchParams.get("zoom"));
     return route.fulfill({ json: {
       items: zoom >= 10 ? [station] : [], total: zoom >= 10 ? 1 : 0, truncated: false, clustered: false, available_sources: [],

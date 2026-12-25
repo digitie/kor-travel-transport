@@ -1,5 +1,6 @@
 "use client";
 
+import { withRequestId } from "@kor-travel/ui/request-id";
 import { useEffect, useState } from "react";
 
 import { getDagsterOverview, type DagsterOverview } from "@/lib/dagster";
@@ -18,8 +19,8 @@ export function useDagsterDiagnostics(reload: number, keepPrevious = false) {
       data => { if (!signal.aborted) setResult({ accessKey, reload, data }); },
       reason => {
         if (signal.aborted) return;
-        const id = reason instanceof Error && "requestId" in reason && reason.requestId;
-        const error = "Dagster에서 실행 상태를 가져오지 못했습니다." + (id ? ` 요청 ID ${id}` : "");
+        const id = reason instanceof Error && "requestId" in reason && typeof reason.requestId === "string" ? reason.requestId : null;
+        const error = withRequestId("Dagster에서 실행 상태를 가져오지 못했습니다.", id);
         setResult(previous => ({ accessKey, reload, error, data: keepPrevious && previous?.accessKey === accessKey ? previous?.data : undefined }));
       },
     );

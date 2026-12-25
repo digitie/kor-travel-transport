@@ -36,7 +36,7 @@ it("관리자·유가 모드, 잘못된 경로·쿼리와 백엔드 직접 연�
   vi.stubEnv("TRANSPORT_UI_MODE", "ev");
   for (const path of ["admin", "stations/..", "stations/1/x", "stations/A.B"]) expect((await call(path)).status).toBe(404);
   for (const query of ["limit=1001", "offset=-1", "q=a&q=b", "q=%00", "generation=x", "admin=true",
-    "min_latitude=31", "min_longitude=128&max_longitude=127&min_latitude=32&max_latitude=39"]) {
+    "min_lat=31", "min_lon=128&max_lon=127&min_lat=32&max_lat=39"]) {
     expect((await call("stations", "?" + query)).status).toBe(422);
   }
   expect((await call("stations/A", "?limit=1")).status).toBe(422);
@@ -53,7 +53,7 @@ it("409·429·미게시 503을 구분하고 내부 오류의 본문을 숨긴다
   for (const status of [409, 429, 503]) {
     fetcher.mockResolvedValueOnce(Response.json({ detail: "숨김", code: "EXPORT_NO_HISTORY" },
       { status, headers: { "retry-after": "60", "set-cookie": "private" } }));
-    const result = await call("stations", "?q=서울&min_longitude=124&max_longitude=132&min_latitude=32&max_latitude=40&limit=1000");
+    const result = await call("stations", "?q=서울&min_lon=124&max_lon=132&min_lat=32&max_lat=40&limit=1000");
     expect(result.status).toBe(status);
     expect(result.headers.has("set-cookie")).toBe(false);
     expect(await result.text()).toBe(status === 503 ? '{"code":"EXPORT_NO_HISTORY"}' : "");
@@ -61,14 +61,33 @@ it("409·429·미게시 503을 구분하고 내부 오류의 본문을 숨긴다
   }
 });
 
+it("옛 좌표 이름만 온 질의는 새 이름으로 바꿔 보내고, 섞인 질의는 거절한다", async () => {
+  vi.stubEnv("TRANSPORT_UI_MODE", "ev");
+  vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12309");
+  const fetcher = vi.fn().mockImplementation(async () => Response.json({ items: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  const old = "?min_longitude=126.9&min_latitude=37&max_longitude=127&max_latitude=38";
+  const box = "?min_lon=126.9&min_lat=37&max_lon=127&max_lat=38";
+  expect((await call("map", old + "&zoom=12&center_longitude=127&center_latitude=37.5")).status).toBe(200);
+  expect((await call("stations", old + "&limit=10")).status).toBe(200);
+  expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+    "http://127.0.0.1:12309/v1/transport/ev/map" + box + "&zoom=12&center_lon=127&center_lat=37.5",
+    "http://127.0.0.1:12309/v1/transport/ev/stations" + box + "&limit=10",
+  ]);
+  for (const query of [old + "&zoom=12&center_lon=127&center_lat=37.5", old + "&zoom=12&min_lon=126.9", old + "&zoom=12&min_longitude=126.9"]) {
+    expect((await call("map", query)).status).toBe(422);
+  }
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
 it("지도와 검색은 정한 질의만 보내고 1분 동안 다시 쓰게 한다", async () => {
   vi.stubEnv("TRANSPORT_UI_MODE", "ev");
   vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12309");
   const fetcher = vi.fn().mockImplementation(async () => Response.json({ items: [] }));
   vi.stubGlobal("fetch", fetcher);
-  const box = "?min_longitude=126.9&min_latitude=37&max_longitude=127&max_latitude=38";
+  const box = "?min_lon=126.9&min_lat=37&max_lon=127&max_lat=38";
   for (const [path, query] of [["map", box + "&zoom=12"],
-    ["map", box + "&zoom=4&speed=slow%2Crapid&center_longitude=127&center_latitude=37.5"], ["search", "?q=%EC%8B%9C%EC%B2%AD&speed=fast"]]) {
+    ["map", box + "&zoom=4&speed=slow%2Crapid&center_lon=127&center_lat=37.5"], ["search", "?q=%EC%8B%9C%EC%B2%AD&speed=fast"]]) {
     const result = await call(path, query);
     expect(result.status).toBe(200);
     expect(result.headers.get("cache-control")).toBe("public, max-age=60");
@@ -76,7 +95,7 @@ it("지도와 검색은 정한 질의만 보내고 1분 동안 다시 쓰게 한
   }
   fetcher.mockClear();
   for (const query of ["", "?zoom=7", box, box + "&zoom=3", box + "&zoom=21", box + "&zoom=7&speed=all", box + "&zoom=7&zoom=8",
-    box + "&zoom=7&center_longitude=127", box + "&zoom=7&q=x"]) expect((await call("map", query)).status).toBe(422);
+    box + "&zoom=7&center_lon=127", box + "&zoom=7&q=x"]) expect((await call("map", query)).status).toBe(422);
   for (const query of ["", "?q=a", "?q=%20a%20", "?q=ab&zoom=7", "?q=ab%00", "?q=" + "a".repeat(101)]) {
     expect((await call("search", query)).status).toBe(422);
   }

@@ -43,6 +43,11 @@ for (const width of [320, 375, 414, 768, 1440])
         await expect(app.locator(".station").first()).toBeFocused();
         const overflow = await app.locator("body").evaluate(node => node.scrollWidth > window.innerWidth + 1);
         expect(overflow).toBe(false);
+        // 글자는 12px보다 작지 않고, 좁은 폭에서도 단추와 표식의 글이 상자 밖으로 넘치지 않는다.
+        expect(await app.locator("body").evaluate(body => [...body.querySelectorAll<HTMLElement>("*")].filter(node => node.checkVisibility()
+            && !node.closest(".sr-only") && [...node.childNodes].some(child => child.nodeType === 3 && child.textContent!.trim())
+            && (parseFloat(getComputedStyle(node).fontSize) < 12 || (node.matches("button, .lowest, .fuel-marker") && node.scrollWidth > node.clientWidth + 1)))
+            .map(node => `${node.tagName}.${node.className} ${getComputedStyle(node).fontSize}`))).toEqual([]);
         expect(errors).toEqual([]);
         await page.screenshot({ path: `test-results/fuel-mcp-${width}.png`, fullPage: true });
     });

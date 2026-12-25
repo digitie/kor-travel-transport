@@ -1,8 +1,10 @@
 """환경공단 충전기 전량 수집. 상태만 짧게 받는 회차는 `ev_status`에 있다."""
 
+import asyncio
 import logging
 import re
 from contextlib import suppress
+from datetime import datetime, timedelta
 from xml.etree import ElementTree
 
 import httpx
@@ -11,9 +13,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.time_utils import SEOUL_TZ, now_utc
 from app.models import EvDailyBudget
-from app.services.ev_status import fetch_pages, merge
+from app.services.ev_status import CONTIGUOUS, RETRY, ROUND_SECONDS, BudgetSpent, fetch_pages, merge, reserve_call
 from app.services.ev_values import CHARGER_KIND, CHARGER_STATUS, STATION_ID, summary, valid_stamp
 from app.services.mobility_collection import coordinate, number
+
+#: 전량을 받는 동안 이만큼 지나면 최근 변경을 받는다. 한 쪽이 늦어도 9분 안에 다시 부르게 2분을 남긴다.
+FOLLOW_EVERY = timedelta(minutes=7)
 
 
 async def reserve(factory):
@@ -33,7 +38,7 @@ async def reserve(factory):
             raise RuntimeError("전기차 일일 수집 예산 소진")
 
 
-async def fetch(factory, client, key):
+async def fetch(factory, client, key, after_page):
     params = {"serviceKey": key, "numOfRows": 9999}
     count = 0
     expected = None
@@ -64,6 +69,7 @@ async def fetch(factory, client, key):
             return
         if not items or count > total:
             break
+        await after_page()
     raise ValueError("충전기 응답 누락")
 
 
@@ -82,24 +88,63 @@ def merge_status(charger, stamp, status):
     return True
 
 
-async def latest_status(factory, client, key):
-    """전량을 받는 7분 동안 바뀐 상태. (부르기 시작한 때, 충전기마다 마지막 상태)를 준다. 못 받으면 전량만 쓴다."""
-    begun, found = now_utc(), {}
-    try:
-        async for changes in fetch_pages(client, key, lambda: reserve(factory)):
-            for pair, (stamp, status) in changes.items():
-                merge(found, pair, stamp, status)
-    except Exception as error:  # noqa: BLE001 - 주소에 키가 있어 종류만 남긴다.
-        logging.getLogger(__name__).warning("전량 뒤의 상태를 받지 못함 %s", type(error).__name__)
-        return None, {}
-    return begun, found
+class RecentChanges:
+    """전량을 받는 동안 바뀐 상태를 이어 받는다. 전량이 9분을 넘겨도 `received`까지의 변경이 빠지지 않는다.
+
+    호출은 상태 조회의 하루 몫(840회)에서 쓴다. 몫을 다 쓰면 여기만 멈추고, 남겨 둔 60회로 전량을 마친다.
+    """
+
+    def __init__(self, factory, client, key, at: datetime) -> None:
+        self._factory, self._client, self._key = factory, client, key
+        #: 이 시각까지의 변경을 모두 받았다. 전량의 첫 쪽보다 앞선 변경은 전량에 들어 있다.
+        self.received = at
+        self.found: dict = {}
+        self._retry_at = at
+        self._stopped = False
+
+    async def follow(self) -> None:
+        """쪽 사이에서 부른다. 때가 됐을 때만 받는다."""
+        if (now := now_utc()) - self.received >= FOLLOW_EVERY and now >= self._retry_at:
+            await self._receive()
+
+    async def finish(self) -> None:
+        """전량을 다 받은 뒤 마지막으로 받는다. 여기서 놓치면 이어질 틈이 거의 없어 한 번 더 부른다."""
+        if not await self._receive():
+            await self._receive()
+
+    async def _receive(self) -> bool:
+        begun = now_utc()
+        if self._stopped:
+            return False
+        if begun - self.received > CONTIGUOUS:
+            self._stop("9분을 넘겨 끊김")
+            return False
+        try:
+            async with asyncio.timeout(ROUND_SECONDS):
+                async for changes in fetch_pages(self._client, self._key, lambda: reserve_call(self._factory)):
+                    for pair, (stamp, status) in changes.items():
+                        merge(self.found, pair, stamp, status)
+        except BudgetSpent:
+            self._stop("하루 호출 몫을 다 씀")
+            return False
+        except Exception as error:  # noqa: BLE001 - 주소에 키가 있어 종류만 남긴다.
+            logging.getLogger(__name__).warning("전량 중의 상태를 받지 못함 %s", type(error).__name__)
+            self._retry_at = now_utc() + RETRY[0]
+            return False
+        self.received = begun
+        return True
+
+    def _stop(self, reason: str) -> None:
+        self._stopped = True
+        logging.getLogger(__name__).warning("전량 중의 상태 받기를 멈춤: %s", reason)
 
 
-async def stations(factory, key, at):
-    """(충전소 목록, 마지막 상태를 받기 시작한 때)"""
+async def stations(factory, key, at, *, client: httpx.AsyncClient | None = None):
+    """(충전소 목록, 이 시각까지의 변경을 모두 받은 때)"""
     indexed = {}
-    async with httpx.AsyncClient(timeout=60) as client:
-        async for row in fetch(factory, client, key):
+    async with client or httpx.AsyncClient(timeout=60) as client:
+        recent = RecentChanges(factory, client, key, at)
+        async for row in fetch(factory, client, key, recent.follow):
             sid, cid = row["statId"], row["chgerId"]
             if row.get("delYn") == "Y":
                 continue
@@ -125,8 +170,8 @@ async def stations(factory, key, at):
                 dict(id=cid, kind=row.get("chgerType"), kw=number(row.get("output")), status=None, updated=None),
             )
             merge_status(charger, valid_stamp(row.get("statUpdDt")), row.get("stat"))
-        tail, changes = await latest_status(factory, client, key)
-    for (sid, cid), (stamp, status) in changes.items():
+        await recent.finish()
+    for (sid, cid), (stamp, status) in recent.found.items():
         with suppress(KeyError):
             merge_status(indexed[sid]["chargers"][cid], stamp, status)
     for station in indexed.values():
@@ -134,4 +179,4 @@ async def stations(factory, key, at):
     items = [summary(s) for s in indexed.values()]
     if items:
         items[0].update(full_collected_at=at.isoformat(), full_count=len(items))
-    return items, tail
+    return items, recent.received

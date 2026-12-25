@@ -1,5 +1,8 @@
 "use client";
 
+import { errorRequestId } from "@/lib/journey";
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useSettingsSession } from "@/components/settings-session";
 import {
   AuthEventSection, SettingsBoundary, useSettingsQuery, SecretSettingsForm, AdminPasswordSection, SettingsWorkspace, SettingsSection, providerKeyField, type AuthEventRow, type ProviderKeyItem,
@@ -30,13 +33,13 @@ const KEY_ERRORS: Record<string, string> = {
 };
 
 class HttpError extends Error {
-  constructor(readonly status: number, readonly code?: unknown) { super(String(status)); }
+  constructor(readonly status: number, readonly code?: unknown, readonly requestId?: string) { super(String(status)); }
 }
 
 async function readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const problem = await response.json().catch(() => null) as { code?: unknown } | null;
-    throw new HttpError(response.status, problem?.code);
+    throw new HttpError(response.status, problem?.code, errorRequestId(response, problem));
   }
   return (await response.json()) as T;
 }
@@ -48,15 +51,15 @@ async function readJsonFrom<T>(url: string, signal?: AbortSignal): Promise<T> {
 /** 권한이 없는 것(403)은 일반 실패와 구분해 알린다. */
 function failureMessage(error: unknown, what: string) {
   const status = error instanceof Error ? (error as { status?: unknown }).status : undefined;
-  return status === 403
+  return failureNote(status === 403
     ? `${what}을(를) 볼 권한이 없습니다. 관리자에게 이 계정의 권한을 확인해 달라고 하세요.`
-    : `${what}을(를) 불러오지 못했습니다.`;
+    : `${what}을(를) 불러오지 못했습니다.`, error);
 }
 
 function FailureNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div role="alert" className="grid justify-items-start gap-2 text-sm">
-      <p className="m-0">{message}</p>
+      <p className="m-0"><ErrorText>{message}</ErrorText></p>
       <Button type="button" variant="outline" size="sm" onClick={onRetry}>다시 시도</Button>
     </div>
   );
@@ -66,6 +69,7 @@ function FailureNotice({ message, onRetry }: { message: string; onRetry: () => v
 function useOlderEvents(first: AuthEventPage | undefined) {
   const [more, setMore] = useState<{ base: AuthEventPage; rows: AuthEventRow[]; next: number | null } | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+  const [error, setError] = useState("");
   const extra = more && more.base === first ? more : null;
   const next = extra ? extra.next : first?.next_before_id ?? null;
 
@@ -76,21 +80,22 @@ function useOlderEvents(first: AuthEventPage | undefined) {
       const page = await readJsonFrom<AuthEventPage>(`/api/admin/auth-events?limit=${PAGE}&before_id=${next}`);
       setMore({ base: first, rows: [...(extra?.rows ?? []), ...page.items], next: page.next_before_id });
       setState("idle");
-    } catch {
+    } catch (reason) {
+      setError(failureNote("이전 기록을 불러오지 못했습니다. 다시 시도하세요.", reason));
       setState("error");
     }
   }
-  return { rows: extra?.rows ?? [], next, state, loadMore };
+  return { rows: extra?.rows ?? [], next, state, error, loadMore };
 }
 
-function LoadMoreEvents({ state, onLoad }: { state: "idle" | "loading" | "error"; onLoad: () => void }) {
+function LoadMoreEvents({ state, error, onLoad }: { state: "idle" | "loading" | "error"; error: string; onLoad: () => void }) {
   const loading = state === "loading";
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
-      <Button type="button" variant="outline" size="sm" disabled={loading} aria-busy={loading} onClick={onLoad}>
-        {loading ? "이전 기록 불러오는 중" : "이전 기록 더 보기"}
+      <Button type="button" variant="outline" size="sm" loading={loading} onClick={onLoad}>
+        이전 기록 더 보기
       </Button>
-      {state === "error" ? <p role="alert" className="m-0 text-sm">이전 기록을 불러오지 못했습니다. 다시 시도하세요.</p> : null}
+      {state === "error" ? <p role="alert" className="m-0 text-sm"><ErrorText>{error}</ErrorText></p> : null}
     </div>
   );
 }
@@ -113,7 +118,7 @@ function AuthEventsSection({ sessionKey }: { sessionKey: string }) {
     <AuthEventSection sessionKey={sessionKey} rowsSessionKey={first.data?.sessionKey ?? null}
       title="로그인 기록" description="관리 화면 로그인·로그아웃 결과입니다(최신순, KST)."
       rows={first.data ? [...first.data.page.items, ...older.rows] : null} loading={first.loading}>
-      {first.data && older.next !== null ? <LoadMoreEvents state={older.state} onLoad={() => void older.loadMore()} /> : null}
+      {first.data && older.next !== null ? <LoadMoreEvents state={older.state} error={older.error} onLoad={() => void older.loadMore()} /> : null}
     </AuthEventSection>
   );
 }

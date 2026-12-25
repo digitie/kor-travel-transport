@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureNote, failureText } from "@/lib/failure-text";
 import { useEffect, useId, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -32,7 +34,7 @@ export function AirportDetails({ place }: { place: Place }) {
     <h3 className={SECTION_TITLE}>오늘 출발·도착</h3>
     <AirportFlightControls place={place} loading={loading} load={load} directionId={directionId} direction={direction} setDirection={setDirection} />
     {!place.provider_id ? <EmptyState title="공항 코드가 없어 출도착을 조회할 수 없습니다." /> : null}
-    {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertDescription><ErrorText>{error}</ErrorText></AlertDescription></Alert> : null}
     {data?.status === "sample" ? <Alert><AlertDescription>예시 항공편입니다. 실제 운항 정보가 아닙니다.</AlertDescription></Alert> : null}
     {loading ? <div className="flex flex-col gap-3" role="status"><p>제공기관 항공편 확인 중…</p><Skeleton className="h-16 w-full" aria-hidden="true" /></div> : null}
     <AirportFlightResults rows={rows} result={result} loading={loading} place={place} />
@@ -40,7 +42,7 @@ export function AirportDetails({ place }: { place: Place }) {
     {!place.provider_id ? (
       <EmptyState title="공항 코드가 없어 주차 현황을 조회할 수 없습니다." />
     ) : parking.error ? (
-      <Alert variant="destructive"><AlertDescription>주차 현황 조회에 실패했습니다.</AlertDescription></Alert>
+      <Alert variant="destructive"><AlertDescription><ErrorText>{parking.error}</ErrorText></AlertDescription></Alert>
     ) : !parking.items ? (
       <div className="flex flex-col gap-3" role="status">
         <p className="flex items-center gap-2"><Spinner aria-hidden="true" />주차 현황 확인 중…</p>
@@ -57,7 +59,7 @@ export function AirportDetails({ place }: { place: Place }) {
 function useAirportDetails({ place }: { place: Place }) {
   const directionId = useId();
   const today = useSeoulToday();
-  const [parking, setParking] = useState<{ items?: Parking[]; error?: boolean }>({});
+  const [parking, setParking] = useState<{ items?: Parking[]; error?: string }>({});
   const [result, setResult] = useState<{ date: string; data: FlightResult }>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -68,7 +70,7 @@ function useAirportDetails({ place }: { place: Place }) {
     const controller = new AbortController();
     if (place.provider_id) transportGet<{ items: Parking[] }>(`parking/current?airport_code=${encodeURIComponent(place.provider_id)}`, AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]))
       .then((value) => { if (!controller.signal.aborted) setParking(value); })
-      .catch(() => { if (!controller.signal.aborted) setParking({ error: true }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setParking({ error: failureNote("주차 현황 조회에 실패했습니다.", reason) }); });
     return () => { controller.abort(); request.current?.abort(); };
   }, [place.provider_id]);
   async function load() {
@@ -88,7 +90,7 @@ function useAirportDetails({ place }: { place: Place }) {
     } catch (reason) {
       if (!controller.signal.aborted) {
         if (reason instanceof TransportError && reason.status === 429) flightRetryAt = Date.now() + Math.max(30, reason.retryAfter) * 1000;
-        setError(reason instanceof TransportError ? reason.message : "항공편 조회가 완료되지 않았습니다. 잠시 후 다시 확인해 주세요.");
+        setError(failureText(reason, "항공편 조회가 완료되지 않았습니다. 잠시 후 다시 확인해 주세요."));
       }
     // finally 안에서 현재 요청만 해제한다. abort된 옛 요청은 새 항공편 조회 상태를 건드리지 않는다.
     // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally
@@ -107,10 +109,9 @@ function AirportFlightResults({ rows, result, loading, place }: Pick<ReturnType<
 
 function AirportFlightControls({ place, loading, load, directionId, direction, setDirection }: Pick<ReturnType<typeof useAirportDetails>, "loading" | "load" | "directionId" | "direction" | "setDirection"> & Pick<NonNullable<Parameters<typeof AirportDetails>[0]>, "place">) {
   return (<FieldGroup className="gap-3">
-      <Field data-disabled={!place.provider_id || loading}>
-        <Button className="w-fit" variant="outline" type="button" disabled={!place.provider_id || loading} onClick={() => void load()}>
-          {loading ? <Spinner data-icon="inline-start" aria-hidden="true" /> : null}
-          {loading ? "항공편 확인 중…" : "오늘 출도착 조회"}
+      <Field data-disabled={!place.provider_id}>
+        <Button className="w-fit" variant="outline" type="button" disabled={!place.provider_id} loading={loading} onClick={() => void load()}>
+          오늘 출도착 조회
         </Button>
       </Field>
       <Field>

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Iterable
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -61,10 +62,12 @@ _RECOUNT = """
                  count(*) FILTER (WHERE status = '2' AND speed = 2) AS fast,
                  count(*) FILTER (WHERE status = '2' AND speed = 3) AS rapid,
                  count(*) FILTER (WHERE status = '2' AND speed = 0) AS unknown
-          FROM ev_charger_status WHERE station_id = ANY(CAST(:ids AS text[])) GROUP BY station_id) a
+          FROM ev_charger_status {where} GROUP BY station_id) a
     WHERE s.station_id = a.station_id
       AND (s.slow_available, s.fast_available, s.rapid_available, s.unknown_available)
           IS DISTINCT FROM (a.slow, a.fast, a.rapid, a.unknown)"""
+_RECOUNT_CHANGED = _RECOUNT.format(where="WHERE station_id IN (SELECT station_id FROM changed_ev_chargers)")
+_RECOUNT_SOME = _RECOUNT.format(where="WHERE station_id = ANY(CAST(:ids AS text[]))")
 
 
 class LeaseLost(RuntimeError):
@@ -220,7 +223,7 @@ async def _store(session, changes: dict) -> int:
         {"stations": [k[0] for k in changes], "chargers": [k[1] for k in changes],
          "stamps": [v[0] for v in changes.values()], "statuses": [v[1] for v in changes.values()]})).all()
     if stations:
-        await session.execute(text(_RECOUNT), {"ids": sorted(set(stations))})
+        await session.execute(text(_RECOUNT_SOME), {"ids": sorted(set(stations))})
     return len(stations)
 
 
@@ -337,54 +340,108 @@ def _hide_status_url(record: logging.LogRecord) -> bool:
     return "EvCharger" not in record.getMessage()
 
 
-async def publish_stations(session, items: list[dict], at: datetime, tail: datetime | None = None) -> None:
+#: 게시 전에 새 전량을 담아 두는 임시 표. 이 transaction에서만 보인다.
+_STAGE = (
+    "CREATE TEMP TABLE new_ev_stations (LIKE ev_stations INCLUDING DEFAULTS) ON COMMIT DROP",
+    "CREATE TEMP TABLE new_ev_chargers (LIKE ev_charger_status) ON COMMIT DROP",
+)
+_STATION_COLUMNS = {
+    "name": "text", "address": "text", "longitude": "float8", "latitude": "float8", "max_kw": "float8",
+    "search_text": "text", "slow_total": "smallint", "fast_total": "smallint", "rapid_total": "smallint",
+    "unknown_total": "smallint",
+}
+_CHARGER_CHANGED = """(n.speed <> c.speed OR n.updated > c.updated
+             OR (c.updated IS NULL AND (n.updated, n.status) IS DISTINCT FROM (c.updated, c.status))
+             OR (n.updated = c.updated AND n.status IS DISTINCT FROM c.status AND c.status IS NOT NULL))"""
+#: 잠그기 전에 바뀐 행을 골라 둔다. 그사이 회차는 더 늦은 상태로만 바꾸므로, 여기서 빠진 행은 다시 볼 필요가 없다.
+#: 행을 더하고 지우는 곳은 게시뿐이고, 게시끼리는 `lock_generation`이 한 줄로 세운다.
+_COMPARE = (
+    "CREATE UNIQUE INDEX ON new_ev_stations (station_id)",
+    "CREATE UNIQUE INDEX ON new_ev_chargers (station_id, charger_id)",
+    "ANALYZE new_ev_stations",
+    "ANALYZE new_ev_chargers",
+    """CREATE TEMP TABLE changed_ev_chargers ON COMMIT DROP AS
+       SELECT n.*, c.station_id IS NULL AS added FROM new_ev_chargers n
+       LEFT JOIN ev_charger_status c ON c.station_id = n.station_id AND c.charger_id = n.charger_id
+       WHERE c.station_id IS NULL OR """ + _CHARGER_CHANGED,
+    """CREATE TEMP TABLE gone_ev_chargers ON COMMIT DROP AS
+       SELECT c.station_id, c.charger_id FROM ev_charger_status c WHERE NOT EXISTS (
+         SELECT 1 FROM new_ev_chargers n WHERE n.station_id = c.station_id AND n.charger_id = c.charger_id)""",
+    # 충전기만 빠진 충전소의 대기 수도 다시 센다.
+    "INSERT INTO changed_ev_chargers (station_id, charger_id, speed, added)"
+    " SELECT DISTINCT ON (station_id) station_id, '', 0, false FROM gone_ev_chargers",
+    "CREATE TEMP TABLE changed_ev_stations ON COMMIT DROP AS"
+    " SELECT n.*, s.station_id IS NULL AS added FROM new_ev_stations n"
+    " LEFT JOIN ev_stations s ON s.station_id = n.station_id WHERE s.station_id IS NULL OR ("
+    + ", ".join("s." + name for name in _STATION_COLUMNS) + ") IS DISTINCT FROM ("
+    + ", ".join("n." + name for name in _STATION_COLUMNS) + ")",
+    "ANALYZE changed_ev_chargers",
+    "ANALYZE gone_ev_chargers",
+    "ANALYZE changed_ev_stations",
+)
+#: 잠근 뒤에는 고른 행만 쓴다.
+_MERGE = (
+    "DELETE FROM ev_charger_status c USING gone_ev_chargers g"
+    " WHERE g.station_id = c.station_id AND g.charger_id = c.charger_id",
+    "DELETE FROM ev_stations s WHERE NOT EXISTS (SELECT 1 FROM new_ev_stations n WHERE n.station_id = s.station_id)",
+    # 더 늦은 상태를 남긴다. 같은 시각에 상태가 다르면 `merge`처럼 어느 쪽도 믿지 않는다.
+    """UPDATE ev_charger_status c SET speed = n.speed, updated = greatest(c.updated, n.updated),
+              status = CASE WHEN c.updated IS NULL OR n.updated > c.updated THEN n.status
+                            WHEN n.updated = c.updated AND n.status IS DISTINCT FROM c.status THEN NULL
+                            ELSE c.status END
+       FROM changed_ev_chargers n WHERE NOT n.added AND n.station_id = c.station_id AND n.charger_id = c.charger_id
+        AND """ + _CHARGER_CHANGED,
+    "INSERT INTO ev_charger_status (station_id, charger_id, speed, status, updated)"
+    " SELECT station_id, charger_id, speed, status, updated FROM changed_ev_chargers WHERE added",
+    "UPDATE ev_stations s SET " + ", ".join(f"{name} = n.{name}" for name in _STATION_COLUMNS)
+    + " FROM changed_ev_stations n WHERE NOT n.added AND n.station_id = s.station_id",
+    f"INSERT INTO ev_stations (station_id, {', '.join(_STATION_COLUMNS)})"
+    f" SELECT station_id, {', '.join(_STATION_COLUMNS)} FROM changed_ev_stations WHERE added",
+    _RECOUNT_CHANGED,
+)
+
+
+async def publish_stations(session, items: list[dict], at: datetime, received: datetime | None = None) -> None:
     """전량을 게시하는 transaction에서 지도용 표를 맞춘다. 이미 받은 더 늦은 상태는 남긴다.
 
-    `at`은 전량을 부르기 시작한 때, `tail`은 전량을 다 받은 뒤 상태를 한 번 더 받기 시작한 때다.
+    `at`은 전량을 부르기 시작한 때, `received`는 전량과 함께 이어 받은 변경의 끝이다.
+    새 자료를 임시 표에 담고 바뀐 행을 고른 뒤에 `ev_status_feed`를 잠근다. 5분 회차는 그 행을 쓰는 동안만 기다린다.
     """
     if session.get_bind().dialect.name != "postgresql":
         return
+    for statement in _STAGE:
+        await session.execute(text(statement))
+    for start in range(0, len(items), 1000):
+        await _stage_chunk(session, items[start:start + 1000])
+    for statement in _COMPARE:
+        await session.execute(text(statement))
     await session.execute(text("SET LOCAL lock_timeout = '90s'"))
     await session.execute(text("INSERT INTO ev_status_feed (id) VALUES (1) ON CONFLICT DO NOTHING"))
     feed = (await session.execute(text(
         "SELECT status_received_at, contiguous_since, last_round_at FROM ev_status_feed WHERE id = 1 FOR UPDATE"))).one()
-    ids = [item["provider_id"] for item in items]
-    for table in ("ev_charger_status", "ev_stations"):
-        await session.execute(text(
-            f"DELETE FROM {table} t WHERE NOT EXISTS ("
-            "SELECT 1 FROM unnest(CAST(:ids AS text[])) AS i(id) WHERE i.id = t.station_id)"), {"ids": ids})
-    for start in range(0, len(items), 1000):
-        await _publish_chunk(session, items[start:start + 1000])
-    received = [at]
+    held = time.monotonic()
+    for statement in _MERGE:
+        await session.execute(text(statement))
+    until = max(at, received or at)
+    # 회차가 이어지기 시작한 때의 앞 9분은 그 첫 회차가 받았다. 전량이 그때까지 이었으면 빈틈이 없다.
+    if feed.last_round_at is not None and feed.contiguous_since is not None \
+            and feed.contiguous_since - until <= CONTIGUOUS:
+        until = max(until, feed.last_round_at)
     if feed.status_received_at is not None:
-        received.append(feed.status_received_at)
-    if feed.last_round_at is not None and feed.contiguous_since is not None and feed.contiguous_since <= at:
-        received.append(feed.last_round_at)
-    if tail is not None and tail - at <= CONTIGUOUS:
-        received.append(tail)
+        until = max(until, feed.status_received_at)
     await session.execute(text(
-        "UPDATE ev_status_feed SET revision = revision + 1, status_received_at = :received WHERE id = 1"),
-        {"received": max(received)})
+        "UPDATE ev_status_feed SET revision = revision + 1, status_received_at = :until WHERE id = 1"), {"until": until})
+    logger.info("ev_status 전량 합치기 %.1f초", time.monotonic() - held)
 
 
-async def _publish_chunk(session, items: list[dict]) -> None:
-    ids = [item["provider_id"] for item in items]
+async def _stage_chunk(session, items: list[dict]) -> None:
     chargers = [(item["provider_id"], c) for item in items for c in item["chargers"]]
-    keys = {"stations": [sid for sid, _ in chargers], "chargers": [c["id"] for _, c in chargers]}
     await session.execute(text(
-        """DELETE FROM ev_charger_status c WHERE c.station_id = ANY(CAST(:ids AS text[])) AND NOT EXISTS (
-             SELECT 1 FROM unnest(CAST(:stations AS text[]), CAST(:chargers AS text[])) AS i(sid, cid)
-             WHERE i.sid = c.station_id AND i.cid = c.charger_id)"""), {"ids": ids, **keys})
-    await session.execute(text(
-        """INSERT INTO ev_charger_status AS c (station_id, charger_id, speed, status, updated)
+        """INSERT INTO new_ev_chargers (station_id, charger_id, speed, status, updated)
            SELECT * FROM unnest(CAST(:stations AS text[]), CAST(:chargers AS text[]), CAST(:speeds AS smallint[]),
-                                CAST(:statuses AS text[]), CAST(:stamps AS text[]))
-           ON CONFLICT (station_id, charger_id) DO UPDATE SET speed = excluded.speed,
-             status = CASE WHEN c.updated > coalesce(excluded.updated, '') THEN c.status ELSE excluded.status END,
-             updated = greatest(c.updated, excluded.updated)
-           WHERE c.speed <> excluded.speed OR c.updated IS NULL OR excluded.updated > c.updated
-              OR (excluded.updated = c.updated AND excluded.status IS DISTINCT FROM c.status)"""),
-        {**keys, "speeds": [speed_level(c.get("kw")) for _, c in chargers],
+                                CAST(:statuses AS text[]), CAST(:stamps AS text[]))"""),
+        {"stations": [sid for sid, _ in chargers], "chargers": [c["id"] for _, c in chargers],
+         "speeds": [speed_level(c.get("kw")) for _, c in chargers],
          "statuses": [c.get("status") or None for _, c in chargers],
          "stamps": [valid_stamp(c.get("updated")) or None for _, c in chargers]})
     rows = []
@@ -400,18 +457,10 @@ async def _publish_chunk(session, items: list[dict]) -> None:
             "search_text": "\n".join(part for part in parts if part).lower(),
             "slow_total": slow, "fast_total": fast, "rapid_total": rapid, "unknown_total": unknown,
         })
-    columns = list(rows[0])
-    types = {"longitude": "float8", "latitude": "float8", "max_kw": "float8",
-             **{name: "smallint" for name in columns if name.endswith("_total")}}
-    arrays = ", ".join(f"CAST(:{name} AS {types.get(name, 'text')}[])" for name in columns)
-    changing = columns[1:]
-    await session.execute(text(
-        f"INSERT INTO ev_stations AS s ({', '.join(columns)}) SELECT * FROM unnest({arrays})"
-        f" ON CONFLICT (station_id) DO UPDATE SET {', '.join(f'{name} = excluded.{name}' for name in changing)}"
-        f" WHERE ({', '.join('s.' + name for name in changing)})"
-        f" IS DISTINCT FROM ({', '.join('excluded.' + name for name in changing)})"),
-        {name: [row[name] for row in rows] for name in columns})
-    await session.execute(text(_RECOUNT), {"ids": ids})
+    columns = {"station_id": "text", **_STATION_COLUMNS}
+    arrays = ", ".join(f"CAST(:{name} AS {kind}[])" for name, kind in columns.items())
+    await session.execute(text(f"INSERT INTO new_ev_stations ({', '.join(columns)}) SELECT * FROM unnest({arrays})"),
+                          {name: [row[name] for row in rows] for name in columns})
 
 
 async def needs_full(session, *, now: datetime | None = None) -> bool:

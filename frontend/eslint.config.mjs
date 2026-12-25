@@ -16,6 +16,8 @@ export default [
       ...nextPlugin.configs["core-web-vitals"].rules,
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
+      // 이름을 붙인 스크롤 영역(`role="region"`)은 키보드로 밀 수 있게 초점을 받는다. 그 밖의 정적 요소는 계속 막는다.
+      "jsx-a11y-x/no-noninteractive-tabindex": ["error", { tags: [], roles: ["tabpanel", "region"], allowExpressionValues: true }],
     },
     settings: { next: { rootDir: "." } },
   },

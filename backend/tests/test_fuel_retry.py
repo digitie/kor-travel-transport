@@ -20,13 +20,13 @@ from app.core.time_utils import now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory, init_database
 from app.models import FuelLatestPrice, HighwayIncident, TransportCollectionState
 from app.services.transport_collection import (
-    FUEL_NEXT_DUE_START_SLACK,
     INCIDENT_SOURCE,
     OPINET_SOURCE,
     TRAFFIC_SOURCE,
     LiveTransportProvider,
     TransportCollectionService,
     _fuel_last_attempt_failed,
+    next_fuel_due,
 )
 from test_transport_collection import FakeTransportProvider, build_settings
 
@@ -101,7 +101,7 @@ def test_regular_run_does_not_bypass_the_reservation_after_a_failure(tmp_path: P
     first, before, second, after, calls = _run_twice(tmp_path, provider, first_fails=True, retry=False)
     assert (first["status"], second["status"], calls) == ("failed", "skipped", 1)
     due = serialize_utc(after.next_due_at)
-    assert due == serialize_utc(before["last_started_at"]) + provider.next_fuel_interval() - FUEL_NEXT_DUE_START_SLACK
+    assert due == next_fuel_due(serialize_utc(before["last_started_at"]))
 
 
 def test_incomplete_regions_keep_the_previous_nationwide_prices(tmp_path: Path) -> None:

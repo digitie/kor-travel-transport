@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.problem_fields import COMMON_CODES
 from app.core.problems import RETRY_AFTER_SECONDS, ProblemCode
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -92,7 +93,8 @@ def test_places_limit_is_the_last_upstream_query_value_and_invalid_is_problem_js
     assert "default_type application/problem+json;" in block
     # ADR-005: 다섯 항목 모두, backend의 query 검증 오류와 같은 422, instance는 클라이언트가 부른 경로.
     problem = _returned_json(block, 422)
-    assert set(problem) == {"type", "title", "status", "detail", "instance"}
+    assert set(problem) == {"type", "title", "status", "detail", "instance", "code"}
+    assert problem["code"] == COMMON_CODES[422]
     assert problem["type"] == "about:blank" and problem["title"] == HTTPStatus(422).phrase
     assert problem["status"] == 422 and problem["instance"] == location
     assert "900" in problem["detail"] and re.search(r"[가-힣]", problem["detail"])
@@ -118,6 +120,9 @@ def test_ops_live_is_the_only_public_ops_location():
         "proxy_set_header Upgrade $http_upgrade;",
         "proxy_set_header Connection $transport_ops_connection;",
         'proxy_set_header X-Transport-Admin-Token "";',
+        'proxy_set_header X-Transport-Admin-Actor "";',
+        'proxy_set_header X-Kor-Travel-Transport-Admin-Proxy-Secret "";',
+        'proxy_set_header X-Kor-Travel-Transport-Actor "";',
         "proxy_read_timeout 75s;",
         "proxy_send_timeout 75s;",
         "proxy_buffering off;",
@@ -230,7 +235,7 @@ def test_detail_exports_have_their_own_connection_share():
 
 
 @pytest.mark.parametrize("location", [
-    "location = /health", "location = /v1/transport/features/places", "location ~ ^/v1/transport/(",
+    "location = /health", "location = /readyz", "location = /v1/transport/features/places", "location ~ ^/v1/transport/(",
     "location ~ ^/v1/transport/rail/general/", "location = /mcp", "location = /v1/transport/fuel/statistics/history",
 ])
 def test_public_transport_locations_hide_server_timing(location):
@@ -307,7 +312,7 @@ def test_public_fuel_places_never_buffers_to_temp_files_and_bounds_total_memory(
     assert "add_header Retry-After 2 always;" in busy
     assert "default_type application/problem+json;" in busy
     problem = _returned_json(busy, 429)
-    assert set(problem) == {"type", "title", "status", "detail", "instance"}
+    assert set(problem) == {"type", "title", "status", "detail", "instance", "code"} and problem["code"] == COMMON_CODES[429]
     assert problem["status"] == 429 and problem["instance"] == "/v1/transport/fuel/places"
     # location의 add_header는 server 목록 상속을 끊으므로 CORS 줄을 모두 다시 적어야 한다.
     server = text.split("server {", 1)[1].split("    location", 1)[0]
@@ -364,7 +369,7 @@ def test_public_fuel_history_has_its_own_concurrency_cap_on_both_gateways():
     busy = _block(fuel, "    location @fuel_history_busy")
     assert f"add_header Retry-After {FUEL_HISTORY_RETRY_AFTER_SECONDS} always;" in busy and "default_type application/problem+json;" in busy
     problem = _returned_json(busy, 429)
-    assert set(problem) == {"type", "title", "status", "detail", "instance"}
+    assert set(problem) == {"type", "title", "status", "detail", "instance", "code"} and problem["code"] == COMMON_CODES[429]
     assert problem["status"] == 429 and problem["instance"] == HISTORY and re.search(r"[가-힣]", problem["detail"])
     server = fuel.split("server {", 1)[1].split("    location", 1)[0]
     cors = re.findall(r"^    (add_header [^\n]+;)$", server, re.M)
@@ -392,7 +397,7 @@ def test_public_fuel_history_has_its_own_concurrency_cap_on_both_gateways():
     busy = _block(admin, "    location @transport_fuel_history_busy")
     assert "add_header Retry-After 2 always;" in busy and "default_type application/problem+json;" in busy
     problem = _returned_json(busy, 429)
-    assert set(problem) == {"type", "title", "status", "detail", "instance"}
+    assert set(problem) == {"type", "title", "status", "detail", "instance", "code"} and problem["code"] == COMMON_CODES[429]
     assert problem["status"] == 429 and problem["instance"] == HISTORY
     # 정규식 공개 읽기에서는 뺐다(정확 일치가 먼저 선택되지만 두 곳에 두지 않는다).
     regex = next(line.strip() for line in admin.splitlines() if line.strip().startswith("location ~ ^/v1/transport/("))

@@ -1,4 +1,6 @@
 "use client";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeftRight, RefreshCw } from "lucide-react";
@@ -49,7 +51,7 @@ function GeneralRailGuideToggle({ state }: { state: JourneyState }) {
 function GeneralRailReference({ state }: { state: JourneyState }) {
   const { referenceError, reference, setRevision, stationSearch } = state;
   return <>
-    {referenceError ? <Alert variant="destructive"><AlertDescription>{referenceError} <Button variant="outline" size="sm" onClick={() => setRevision(v => v + 1)}>다시 조회</Button></AlertDescription></Alert> : !reference ? <p role="status" className="text-sm text-text-secondary">전체 역 목록을 불러오는 중…</p> : null}
+    {referenceError ? <Alert variant="destructive"><AlertDescription><ErrorText>{referenceError}</ErrorText> <Button variant="outline" size="sm" onClick={() => setRevision(v => v + 1)}>다시 조회</Button></AlertDescription></Alert> : !reference ? <p role="status" className="text-sm text-text-secondary">전체 역 목록을 불러오는 중…</p> : null}
     {reference?.stale ? <p className="text-sm text-text-secondary">이전 저장 역 목록입니다.</p> : null}
     {reference?.incomplete ? <p role="status" className="text-sm text-text-secondary">일부 지역 역 목록을 불러오지 못했습니다. 확인된 역만 표시합니다.</p> : null}
     {stationSearch.departure || stationSearch.arrival ? <p className="text-sm text-text-secondary">역 안내의 이름을 검색어로 전달했습니다. 지역과 시간표 역 후보를 직접 확인해 선택하세요.</p> : null}
@@ -66,7 +68,7 @@ function GeneralRailControls({ state }: { state: JourneyState }) {
       <Button variant="outline" aria-label="출발역 도착역 바꾸기" onClick={swap}><ArrowLeftRight aria-hidden="true" />바꾸기</Button>
       <MapFilterField label="출발일" htmlFor={id + "-date"}><Input id={id + "-date"} type="date" min={today} max={seoulDate(9)} value={effectiveDate} onChange={event => { clearRequest(); setDate(event.target.value); }} /></MapFilterField>
       <MapFilterField label="열차 종류" htmlFor={id + "-grade"}><Select value={grade || "all"} onValueChange={value => { clearRequest(); setGrade(value === "all" ? "" : value); }}><SelectTrigger id={id + "-grade"} aria-label="열차 종류"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">모든 열차</SelectItem>{reference?.catalog.train_classes.map(row => <SelectItem key={row.code} value={row.code}>{row.name}</SelectItem>)}</SelectContent></Select></MapFilterField>
-      <Button disabled={!departure || !arrival || departure.station_id === arrival.station_id || !effectiveDate || loading} onClick={load}><RefreshCw aria-hidden="true" />{loading ? "조회 중…" : "예정 시간표 조회"}</Button>
+      <Button disabled={!departure || !arrival || departure.station_id === arrival.station_id || !effectiveDate} loading={loading} onClick={load}><RefreshCw aria-hidden="true" />예정 시간표 조회</Button>
     </MapFilterBar>
   </>;
 }
@@ -74,7 +76,7 @@ function GeneralRailControls({ state }: { state: JourneyState }) {
 function GeneralRailResults({ state }: { state: JourneyState }) {
   const { loading, current, view, setView, futureOnly, setFutureOnly, trips } = state;
   return <>
-    {loading ? <p role="status" className="text-sm text-text-secondary">시간표를 조회하는 중입니다…</p> : current?.error ? <Alert variant="destructive"><AlertDescription>{current.error}</AlertDescription></Alert> : null}
+    {loading ? <p role="status" className="text-sm text-text-secondary">시간표를 조회하는 중입니다…</p> : current?.error ? <Alert variant="destructive"><AlertDescription><ErrorText>{current.error}</ErrorText></AlertDescription></Alert> : null}
     <div className="metro-timetable-actions"><Button variant="ghost" aria-pressed={view === "all"} onClick={() => setView("all")}>전체 시간표</Button><Button variant="ghost" aria-pressed={view === "ends"} onClick={() => setView("ends")}>첫차·막차</Button></div>
     {view === "all" ? <label className="inline-checkbox flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={futureOnly} onChange={event => setFutureOnly(event.target.checked)} />지금 이후만</label> : null}
     {trips ? <GeneralRailTripList state={state} trips={trips} /> : !loading ? <p className="text-sm text-text-secondary">출발·도착역을 선택해 시간표를 조회하세요.</p> : null}
@@ -119,14 +121,14 @@ function useGeneralRailJourney({ initialDepartureName, initialStationIntent }: {
   const key=JSON.stringify([departure?.station_id,arrival?.station_id,effectiveDate,grade]);
   useEffect(()=>{
     const controller=new AbortController();
-    generalRailStations(controller.signal).then(data=>{if(!controller.signal.aborted){setReference(data);setReferenceError("");}}).catch(reason=>{if(!controller.signal.aborted)setReferenceError(reason instanceof Error?reason.message:"역 목록 조회 실패");});
+    generalRailStations(controller.signal).then(data=>{if(!controller.signal.aborted){setReference(data);setReferenceError("");}}).catch(reason=>{if(!controller.signal.aborted)setReferenceError(failureText(reason,"역 목록 조회 실패"));});
     return()=>controller.abort();
   },[revision,initialDepartureName]);
   useEffect(()=>{
     if(!request||request.key!==key||!departure||!arrival)return;
     const controller=new AbortController();
     const params=new URLSearchParams({departure_station_id:departure.station_id,arrival_station_id:arrival.station_id,date:effectiveDate,...(grade?{train_grade_code:grade}:{})});
-    transportGet<Trips>(`transport/rail/general/timetable?${params}`,controller.signal).then(data=>{if(!controller.signal.aborted)setResult({key,data});}).catch(reason=>{if(!controller.signal.aborted)setResult({key,error:reason instanceof Error?reason.message:"시간표 조회 실패"});});
+    transportGet<Trips>(`transport/rail/general/timetable?${params}`,controller.signal).then(data=>{if(!controller.signal.aborted)setResult({key,data});}).catch(reason=>{if(!controller.signal.aborted)setResult({key,error:failureText(reason,"시간표 조회 실패")});});
     return()=>controller.abort();
   },[request,key,departure,arrival,effectiveDate,grade]);
   useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),30_000);return()=>clearInterval(timer);},[]);

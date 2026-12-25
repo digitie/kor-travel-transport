@@ -1,5 +1,6 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { knownRegionLabel, statisticsGet } from "@/lib/public-fuel-statistics-client";
@@ -61,7 +62,9 @@ function useStatisticsResource<T>(path: string | null, reload: number, schema: S
       forcedReload.current = reload;
       setState({ key, path, data, at: Date.now(), last: data, lastPath: path });
     }, (reason: unknown) => {
-      if (!controller.signal.aborted) setState(previous => ({ key, path, error: describeStatisticsError(reason), ...keep(previous) }));
+      if (controller.signal.aborted) return;
+      const error = describeStatisticsError(reason);
+      setState(previous => ({ key, path, error: { ...error, message: failureNote(error.message, reason) }, ...keep(previous) }));
     }).finally(() => { if (!controller.signal.aborted) settled.current?.(); });
     return () => controller.abort();
   }, [key, path, reload, schema]);

@@ -34,8 +34,8 @@ REST_AREA, METRO = "rest_area_reference_collection_job_schedule", "kric_timetabl
 MENU = "rest_area_menu_recommendations_job_schedule"
 #: 소유자가 정한 주기. 기본값이 바뀌면 여기도 소유자의 결정으로 고친다.
 OWNER_DECIDED = {
-    "fuel_collection": "0,15 0,1,3,8,9,11,16,17,19 * * *", "kric_timetable_collection": "0 * * * *",
-    "kric_route_collection": "50 21 12-16 1,4,7,10 *", "ferry_timetable_collection": "45 2-22/4 * * *",
+    "fuel_collection": "0,15,40,55 0,1,3,6,7,9,16,17,19 * * *", "kric_timetable_collection": "0 * * * *",
+    "kric_route_collection": "50 21 12-16 1,4,7,10 *", "ferry_timetable_collection": "15 2-22/4 * * *",
     "maritime_reference_collection": "12 4 */3 * *", "rail_amenity_collection": "20 4 2-8 1,7 *",
     "mobility_parking_live_collection": "20 19 6-9 * *", "mobility_specs_collection": "30 5 * * *",
     # 매시 확인만 한다. 받는 때는 매월 8일과, 상태가 끊긴 날의 한 번이다.

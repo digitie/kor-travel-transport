@@ -26,7 +26,7 @@ async function shot(page: Page, name: string, testInfo: { outputPath: (name: str
 // 화면 1순위(옥천군)·지역 이동에서 고르는 곳(서울 종로구)과 일부러 다르게 둬 칩의 근거를 구별한다.
 const CENTER_WEST = { sido_value: "01", sido_name: "서울", sigungu_value: "0102", sigungu_name: "중구", method: "nearest_station", distance_m: 400 };
 const CENTER_EAST = { sido_value: "15", sido_name: "충북", sigungu_value: "1501", sigungu_name: "영동군", method: "nearest_station", distance_m: 900 };
-const centerFor = (url: URL) => Number(url.searchParams.get("center_longitude")) < 127.3 ? CENTER_WEST : CENTER_EAST;
+const centerFor = (url: URL) => Number(url.searchParams.get("center_lon")) < 127.3 ? CENTER_WEST : CENTER_EAST;
 
 const placeRequests: URL[] = [];
 test.beforeEach(async ({ page }) => {
@@ -44,7 +44,7 @@ test.beforeEach(async ({ page }) => {
       fuel_prices_stale: false, fuel_prices_last_refreshed_at: generated,
       fuel_viewport_sigungu: [{ sido_value: "15", sido_name: "충북", sigungu_value: "1502", sigungu_name: "옥천군", station_count: 12 - active }],
       fuel_viewport_sigungu_total: 1,
-      ...(url.searchParams.has("center_longitude") ? { fuel_center_sigungu: centerFor(url) } : {}),
+      ...(url.searchParams.has("center_lon") ? { fuel_center_sigungu: centerFor(url) } : {}),
     } });
   });
   await page.route("**/api/public/fuel/area-catalog", (route: Route) => route.fulfill({ json: catalog }));
@@ -113,7 +113,7 @@ for (const width of [320, 390, 1440]) {
     await expect(dialog.getByRole("button", { name: "구/군/시 선택" })).toBeDisabled();
     await dialog.getByRole("radio", { name: "종로구" }).check();
     const moved = waitPlaces(page, url => {
-      const [west, south, east, north] = ["min_longitude", "min_latitude", "max_longitude", "max_latitude"].map(key => Number(url.searchParams.get(key)));
+      const [west, south, east, north] = ["min_lon", "min_lat", "max_lon", "max_lat"].map(key => Number(url.searchParams.get(key)));
       return west <= 126.985 && east >= 126.985 && south <= 37.58 && north >= 37.58;
     });
     await dialog.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
@@ -152,11 +152,11 @@ for (const width of [320, 390, 1440]) {
     await expect(regionChips(page)).toHaveText("충북 영동군");
     await expect(group).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     // 중심은 조회 범위의 가운데다(범위에서만 나오므로 요청 수가 늘지 않는다). 첫 이동 알림 전 기본 범위 요청에는 없다.
-    expect(placeRequests[0].searchParams.has("center_longitude")).toBe(false);
-    const first = placeRequests.filter(url => url.searchParams.has("center_longitude")).at(-1)!;
+    expect(placeRequests[0].searchParams.has("center_lon")).toBe(false);
+    const first = placeRequests.filter(url => url.searchParams.has("center_lon")).at(-1)!;
     const middle = (low: string, high: string) => (Number(first.searchParams.get(low)) + Number(first.searchParams.get(high))) / 2;
-    expect(Number(first.searchParams.get("center_longitude"))).toBeCloseTo(middle("min_longitude", "max_longitude"), 4);
-    expect(Number(first.searchParams.get("center_latitude"))).toBeCloseTo(middle("min_latitude", "max_latitude"), 4);
+    expect(Number(first.searchParams.get("center_lon"))).toBeCloseTo(middle("min_lon", "max_lon"), 4);
+    expect(Number(first.searchParams.get("center_lat"))).toBeCloseTo(middle("min_lat", "max_lat"), 4);
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `fuel-ui4-center-east-${width}.png`, testInfo);
     // 지도를 오른쪽으로 끌면(중심이 서쪽으로) 중심 시군구가 서울 중구로 바뀐다.
@@ -171,7 +171,7 @@ for (const width of [320, 390, 1440]) {
       await page.waitForTimeout(300);
       await page.mouse.up();
     };
-    const moved = waitPlaces(page, url => Number(url.searchParams.get("center_longitude")) < 127.3);
+    const moved = waitPlaces(page, url => Number(url.searchParams.get("center_lon")) < 127.3);
     await drag(Math.round(box.width * .6));
     await moved;
     await expect(regionChips(page)).toHaveText("서울 중구");
@@ -182,7 +182,7 @@ for (const width of [320, 390, 1440]) {
     const before = placeRequests.length;
     await drag(-Math.round(box.width * .6));
     await expect(regionChips(page)).toHaveText("충북 영동군");
-    expect(placeRequests.slice(before).every(url => Number(url.searchParams.get("center_longitude")) >= 127.3)).toBe(true);
+    expect(placeRequests.slice(before).every(url => Number(url.searchParams.get("center_lon")) >= 127.3)).toBe(true);
   });
 
   test(`${width}px 중심을 정하지 못하면(null·옛 API) 화면에서 주유소가 가장 많은 시군구로 되돌아간다`, async ({ page }) => {

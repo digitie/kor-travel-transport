@@ -493,6 +493,10 @@ class FerryDeparture(_StateModel):
     departure_time: AwareDatetime
     vessel_name: str | None
     destinations: list[FerryDestination] = Field(description="이름순이다. 기항 순서가 아니다.")
+    forecast_status: Literal["not_operating", "operating", "unknown"] = Field(
+        description="그날 운항예보가 말한 이 편의 운항 여부. 항구·배 이름·출발 시각이 모두 같은 예보가 하나일 때만 값이 있고, 그 밖에는 모두 "
+                    "`unknown`이다. `unknown`은 정상 운항이라는 뜻이 아니다. 실제 운항 결과도 아니다.")
+    forecast_reason: str | None = Field(description="예보가 준 비운항·통제 사유(원문). `not_operating`일 때만 있다.")
 
 
 class FerryTimetableData(_StateModel):
@@ -510,6 +514,9 @@ class FerryTimetableData(_StateModel):
     source_name: str | None
     operation_status_basis: Literal["timetable_only"] = Field(
         description="계획 시간표뿐이고 실제 운항·결항은 모른다. '운항 중'으로 표시하지 않는다.")
+    forecast_collected_at: AwareDatetime | None = Field(
+        description="`service_date`의 운항예보를 받은 시각. 예보는 아침에 그날 것만 받는다. null이면 그날 예보가 없고 모든 출발편이 `unknown`이다.")
+    forecast_source_name: str | None
     departures: list[FerryDeparture]
 
 

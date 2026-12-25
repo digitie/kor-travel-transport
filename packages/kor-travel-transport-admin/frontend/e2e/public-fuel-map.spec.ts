@@ -101,7 +101,7 @@ for (const width of [375, 1440]) {
   });
 }
 
-for (const [width, height] of [[320, 568], [375, 812], [844, 390], [1440, 900]] as const) {
+for (const [width, height] of [[320, 568], [375, 812], [568, 320], [620, 360], [667, 375], [740, 360], [768, 360], [844, 390], [1440, 900]] as const) {
   test(`${width}px 배경지도를 못 그리면 요약 위에 한 줄로 알리고 없는 목록 보기로 안내하지 않는다`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     // isolatePublicFuel이 성공시키는 타일을 이 시험에서만 모두 실패시킨다(나중에 등록한 route가 먼저).
@@ -125,6 +125,27 @@ for (const [width, height] of [[320, 568], [375, 812], [844, 390], [1440, 900]] 
     await notice.getByRole("button", { name: "바탕지도 다시 불러오기" }).click();
     expect(summaryBox.x + summaryBox.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
+// 노치가 있는 휴대폰을 눕히면 요약과 단추가 노치만큼 밀린다. 안내도 같이 밀려야 요약 뒤에 깔리지 않는다.
+for (const [width, height] of [[740, 360], [812, 375], [844, 390], [932, 430]] as const) {
+  test(`${width}px 노치가 있는 눕힌 휴대폰에서도 바탕지도 안내가 요약과 노치를 피한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const client = await page.context().newCDPSession(page);
+    await client.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, left: 47, right: 47, bottom: 21 } });
+    await page.route("https://api.vworld.kr/req/wmts/**", route => route.abort());
+    await page.goto("/");
+    const summary = summaryOf(page);
+    await expect(summary.locator('dl[aria-label="휘발유"]')).toContainText("1,700");
+    const notice = page.locator('[data-slot="basemap-notice"]');
+    await expect(notice.getByRole("status")).toContainText("바탕지도 서비스가 일시 중단되었습니다", { timeout: 15_000 });
+    const [noticeBox, summaryBox, locateBox] = [(await notice.boundingBox())!, (await summary.boundingBox())!, (await locateButton(page).boundingBox())!];
+    expect(summaryBox.x).toBeGreaterThanOrEqual(47);
+    expect(summaryBox.y + summaryBox.height <= noticeBox.y || summaryBox.x + summaryBox.width <= noticeBox.x).toBe(true);
+    expect(locateBox.x + locateBox.width <= noticeBox.x || noticeBox.y + noticeBox.height <= locateBox.y).toBe(true);
+    expect(noticeBox.x + noticeBox.width).toBeLessThanOrEqual(width - 47);
+    await notice.getByRole("button", { name: "바탕지도 다시 불러오기" }).click();
   });
 }
 

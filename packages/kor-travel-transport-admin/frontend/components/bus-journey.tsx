@@ -1,4 +1,6 @@
 "use client";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureNote, failureText } from "@/lib/failure-text";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { dateTime, money, seoulDate, serviceInstant, serviceTime, TransportError, transportGet, type Place } from "@/lib/journey";
@@ -38,7 +40,7 @@ export function BusJourney({ type }: { type: "express" | "intercity" }) {
     <TransportMap places={places} selectedPlace={focused ? asPlace(focused) : null} onSelectPlace={(place) => setFocused(terminals.find((row) => row.terminal_id === place.provider_id) ?? null)} onCloseDetails={() => setFocused(null)} view={view} onViewChange={setView}
     filterSummary={departure || arrival ? `${departure?.terminal_name ?? "출발지"} → ${arrival?.terminal_name ?? "도착지"}` : "버스 필터"}
     toolbar={<BusFilters today={today} type={type} effectiveDate={effectiveDate} invalidate={invalidate} setDate={setDate} locating={locating} locate={locate} setView={setView} departure={departure} arrival={arrival} setDeparture={setDeparture} setArrival={setArrival} />}
-    feedback={<>{catalogError ? <Alert variant="destructive"><AlertDescription>{catalogError}</AlertDescription></Alert> : null}{positionError ? <Alert variant="destructive"><AlertDescription>{positionError}</AlertDescription></Alert> : null}</>}
+    feedback={<>{catalogError ? <Alert variant="destructive"><AlertDescription><ErrorText>{catalogError}</ErrorText></AlertDescription></Alert> : null}{positionError ? <Alert variant="destructive"><AlertDescription>{positionError}</AlertDescription></Alert> : null}</>}
     listPlaces={false} listCount={nearby.length + departureSearch.visible.length + arrivalSearch.visible.length} listContent={<BusTerminalList position={position} nearby={nearby} setFocused={setFocused} type={type} departure={departure} arrival={arrival} terminals={terminals} catalogLoaded={catalogLoaded} catalogError={catalogError} effectiveDate={effectiveDate} departureSearch={departureSearch} invalidate={invalidate} setDeparture={setDeparture} arrivalSearch={arrivalSearch} setArrival={setArrival} />}
     details={focused ? <BusTerminalDetails focused={focused} invalidate={invalidate} setDeparture={setDeparture} setArrival={setArrival} /> : undefined} />
     </div>
@@ -51,14 +53,14 @@ export function BusJourney({ type }: { type: "express" | "intercity" }) {
 function useTerminalSearch({ type, other, terminals, catalogReady, date, direction }: Pick<TerminalSearchProps, "type" | "other" | "terminals" | "catalogReady" | "date" | "direction">) {
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
-  const [response, setResponse] = useState<{ key: string; items?: Terminal[]; error?: boolean }>({ key: "" });
+  const [response, setResponse] = useState<{ key: string; items?: Terminal[]; error?: string }>({ key: "" });
   const key = `${type}/${other?.terminal_id}/${date}/${direction}`;
   useEffect(() => {
     if (!other || !date) return;
     const controller = new AbortController();
     transportGet<{ items: Terminal[] }>(`transport/bus/connections?${new URLSearchParams({ service_type: type, terminal_id: other.terminal_id, date, direction })}`, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setResponse({ key, items: data.items }); })
-      .catch(() => { if (!controller.signal.aborted) setResponse({ key, error: true }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setResponse({ key, error: failureNote("연결 정보를 확인하지 못했습니다. 전체 터미널 검색을 이용해 주세요.", reason) }); });
     return () => controller.abort();
   }, [key, other, date, type, direction]);
   const current = response.key === key ? response : undefined;
@@ -105,7 +107,7 @@ function useBusJourney({ type }: { type: "express" | "intercity" }) {
       }
       if (!controller.signal.aborted) { setTerminals(items); setCatalogLoaded(true); if (offset !== null) setCatalogError("터미널 목록의 일부를 표시합니다."); }
     }
-    void load().catch(() => { if (!controller.signal.aborted) setCatalogError("터미널 목록을 불러오지 못했습니다."); });
+    void load().catch((reason: unknown) => { if (!controller.signal.aborted) setCatalogError(failureNote("터미널 목록을 불러오지 못했습니다.", reason)); });
     return () => controller.abort();
   }, [type]);
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 30_000); return () => clearInterval(timer); }, []);
@@ -129,8 +131,8 @@ function useBusJourney({ type }: { type: "express" | "intercity" }) {
       if (!controller.signal.aborted) setTrip((previous) => ({ ...previous, result: data }));
     } catch (reason) {
       if (!controller.signal.aborted) {
-        if (reason instanceof TransportError && reason.status === 429) { retryAt.current = Date.now() + reason.retryAfter * 1000; setTrip((previous) => ({ ...previous, error: `제공기관 호출 보호 중입니다. 신규 갱신은 ${Math.ceil(reason.retryAfter / 60)}분 뒤 가능합니다. 다른 노선의 DB 저장본은 운행편 조회로 계속 확인할 수 있습니다.` })); }
-        else setTrip((previous) => ({ ...previous, error: reason instanceof Error ? reason.message : "운행편 조회에 실패했습니다." }));
+        if (reason instanceof TransportError && reason.status === 429) { retryAt.current = Date.now() + reason.retryAfter * 1000; setTrip((previous) => ({ ...previous, error: failureNote(`제공기관 호출 보호 중입니다. 신규 갱신은 ${Math.ceil(reason.retryAfter / 60)}분 뒤 가능합니다. 다른 노선의 DB 저장본은 운행편 조회로 계속 확인할 수 있습니다.`, reason) })); }
+        else setTrip((previous) => ({ ...previous, error: failureText(reason, "운행편 조회에 실패했습니다.") }));
       }
     // finally 해제와 AbortSignal 검사를 모두 갖춘다. 날짜 변경/새 요청의 상태를 옛 응답이 지우지 않도록 한다.
     } finally { if (!controller.signal.aborted) setTrip((previous) => ({ ...previous, loading: false })); }
@@ -146,7 +148,7 @@ function useBusJourney({ type }: { type: "express" | "intercity" }) {
 
 
 function BusFilters({ today, type, effectiveDate, invalidate, setDate, locating, locate, setView, departure, arrival, setDeparture, setArrival }: Pick<ReturnType<typeof useBusJourney>, "today" | "effectiveDate" | "invalidate" | "setDate" | "locating" | "locate" | "setView" | "departure" | "arrival" | "setDeparture" | "setArrival"> & Pick<NonNullable<Parameters<typeof BusJourney>[0]>, "type">) {
-  return (<MapFilterBar><MapFilterField label="출발일" htmlFor="bus-service-date"><Input id="bus-service-date" type="date" min={today} max={type === "intercity" ? today : seoulDate(9)} value={effectiveDate} disabled={type === "intercity"} onChange={(event) => { invalidate(); setDate(event.target.value); }} /></MapFilterField><Button type="button" variant="outline" disabled={locating} onClick={() => { locate(); setView("list"); }}>{locating ? "위치 확인 중…" : "내 근처 터미널"}</Button><Button type="button" variant="outline" disabled={!departure && !arrival} onClick={() => { invalidate(); setDeparture(arrival); setArrival(departure); }}>출발·도착 바꾸기</Button><Button type="button" variant="outline" onClick={() => setView("list")}>출발·도착 검색</Button><a className={inlineLink} href="#bus-departures">시간표 보기</a><InfoButton label="버스 시간표">시외버스는 오늘 운행편을 제공합니다. 목록에서 출발·도착 터미널을 검색한 뒤 운행편을 조회하면 예정 시각과 요금을 확인할 수 있습니다.</InfoButton></MapFilterBar>);
+  return (<MapFilterBar><MapFilterField label="출발일" htmlFor="bus-service-date"><Input id="bus-service-date" type="date" min={today} max={type === "intercity" ? today : seoulDate(9)} value={effectiveDate} disabled={type === "intercity"} onChange={(event) => { invalidate(); setDate(event.target.value); }} /></MapFilterField><Button type="button" variant="outline" loading={locating} onClick={() => { locate(); setView("list"); }}>내 근처 터미널</Button><Button type="button" variant="outline" disabled={!departure && !arrival} onClick={() => { invalidate(); setDeparture(arrival); setArrival(departure); }}>출발·도착 바꾸기</Button><Button type="button" variant="outline" onClick={() => setView("list")}>출발·도착 검색</Button><a className={inlineLink} href="#bus-departures">시간표 보기</a><InfoButton label="버스 시간표">시외버스는 오늘 운행편을 제공합니다. 목록에서 출발·도착 터미널을 검색한 뒤 운행편을 조회하면 예정 시각과 요금을 확인할 수 있습니다.</InfoButton></MapFilterBar>);
 }
 
 
@@ -184,10 +186,10 @@ function TerminalMatches({ visible, selected, onSelect }: Pick<ReturnType<typeof
 function BusTripResult({ departure, arrival, effectiveDate, loading, search, result, error, futureOnly, setFutureOnly, shown }: Pick<ReturnType<typeof useBusJourney>, "departure" | "arrival" | "effectiveDate" | "loading" | "search" | "result" | "error" | "futureOnly" | "setFutureOnly" | "shown">) {
   return (<div className="map-route-followup flex flex-col gap-4">
     {departure && arrival && departure.terminal_id === arrival.terminal_id ? <Alert variant="destructive"><AlertDescription>출발과 도착 터미널을 다르게 선택해 주세요.</AlertDescription></Alert> : null}
-    <div><Button type="button" disabled={!departure || !arrival || departure.terminal_id === arrival.terminal_id || !effectiveDate || loading} onClick={() => void search()}>{loading ? "운행편 확인 중…" : "운행편 조회"}</Button></div>
+    <div><Button type="button" disabled={!departure || !arrival || departure.terminal_id === arrival.terminal_id || !effectiveDate} loading={loading} onClick={() => void search()}>운행편 조회</Button></div>
     {result?.stored ? <p className="text-sm text-text-secondary">저장된 시간표입니다.{result.stale ? " 갱신 전 저장본입니다." : ""}</p> : null}
     {result?.refresh_status ? <p className="text-sm text-text-secondary">{{ stored_only: "제공기관을 호출하지 않고 저장본만 조회했습니다.", rate_limited: "제공기관 호출 보호로 저장본을 표시합니다.", not_configured: "제공기관 연결 설정이 없어 저장본을 표시합니다.", upstream_error: "제공기관 갱신에 실패하여 이전 저장본을 표시합니다." }[result.refresh_status]}</p> : null}
-    {error ? <p className={errorText} role="alert">{error}</p> : null}
+    {error ? <p className={errorText} role="alert"><ErrorText>{error}</ErrorText></p> : null}
     <BusTimetable departure={departure} arrival={arrival} futureOnly={futureOnly} setFutureOnly={setFutureOnly} result={result} shown={shown} />
     </div>);
 }
@@ -202,6 +204,6 @@ function TerminalSearchStatus({ other, catalogReady, catalogFailed, model }: Pic
   return <>
     {(!other || showAll) && !catalogReady && !catalogFailed ? <p role="status" className="text-sm text-text-secondary">터미널 목록 조회 중…</p> : null}
     {other && !showAll && !current ? <p role="status" className="text-sm text-text-secondary">연결된 터미널 확인 중…</p> : null}
-    {current?.error && !showAll ? <Alert variant="destructive"><AlertDescription>연결 정보를 확인하지 못했습니다. 전체 터미널 검색을 이용해 주세요.</AlertDescription></Alert> : null}
+    {current?.error && !showAll ? <Alert variant="destructive"><AlertDescription><ErrorText>{current.error}</ErrorText></AlertDescription></Alert> : null}
   </>;
 }

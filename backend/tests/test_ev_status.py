@@ -35,11 +35,11 @@ def station(sid, *kws, lng=127.0, lat=37.5, status="2", at="20261225000000", nam
     ))
 
 
-async def ledger(factory, *items, at=None, tail=None):
+async def ledger(factory, *items, at=None, received=None):
     at = at or now_utc()
     async with factory.begin() as session:
         await publish(session, "ev", list(items), at)
-        await ev_status.publish_stations(session, list(items), at, tail)
+        await ev_status.publish_stations(session, list(items), at, received)
 
 
 class Source:
@@ -166,7 +166,7 @@ async def test_full_publication_keeps_later_status(client, factory):
     revision = (await feed(factory))["revision"]
     full = now_utc()
     tail = full + timedelta(minutes=7)
-    await ledger(factory, station("A", 100, 50, at="20261225010000"), station("C", 7), at=full, tail=tail)
+    await ledger(factory, station("A", 100, 50, at="20261225010000"), station("C", 7), at=full, received=tail)
     row = await feed(factory)
     assert row["status_received_at"] == tail and row["revision"] == revision + 1
     async with factory() as session:
@@ -179,10 +179,156 @@ async def test_full_publication_keeps_later_status(client, factory):
             ("A", 0, 1, 0), ("C", 1, 0, 0)]
 
 
-async def test_long_full_does_not_claim_the_tail(factory):
-    at = now_utc()
-    await ledger(factory, station("A"), at=at, tail=at + timedelta(minutes=9, seconds=1))
-    assert (await feed(factory))["status_received_at"] == at
+class Whole:
+    """전량과 상태 조회의 응답. 전량 한 쪽마다 시계를 `seconds`만큼 돌린다."""
+
+    def __init__(self, monkeypatch, *, ago, pages=54, seconds=15):
+        self.now = self.at = now_utc() - ago
+        self.pages, self.seconds, self.recent, self.asked, self.errors = pages, seconds, {}, [], []
+        self.old = (self.at - timedelta(hours=1)).astimezone(SEOUL_TZ).strftime("%Y%m%d%H%M%S")
+        monkeypatch.setattr("app.services.ev_collection.now_utc", lambda: self.now)
+
+    async def __call__(self, request):
+        page = int(request.url.params["pageNo"])
+        head = f"<resultCode>00</resultCode><pageNo>{page}</pageNo>"
+        if request.url.path.endswith("getChargerStatus"):
+            self.asked.append(self.now - self.at)
+            if self.errors:
+                raise self.errors.pop(0)
+            rows = self.recent.get(len(self.asked), ())
+            body = "".join(f"<item><statId>{s}</statId><chgerId>01</chgerId><stat>{v}</stat><statUpdDt>{t}</statUpdDt></item>"
+                           for s, v, t in rows)
+            return httpx.Response(200, text=f"<r>{head}<totalCount>{len(rows)}</totalCount><items>{body}</items></r>")
+        self.now += timedelta(seconds=self.seconds)
+        return httpx.Response(200, text=(
+            f"<r>{head}<totalCount>{self.pages}</totalCount><items><item><statId>S{page}</statId><chgerId>01</chgerId>"
+            f"<statNm>충전소</statNm><output>100</output><stat>2</stat><statUpdDt>{self.old}</statUpdDt></item></items></r>"))
+
+    async def collect(self, factory):
+        from app.services.ev_collection import stations
+
+        return await stations(factory, KEY, self.at, client=httpx.AsyncClient(transport=httpx.MockTransport(self)))
+
+
+async def spent(factory):
+    async with factory() as session:
+        return await session.scalar(text("SELECT coalesce(sum(calls), 0) FROM ev_daily_budget"))
+
+
+async def shown(factory):
+    async with factory() as session:
+        return {r[0]: (r[1], r[2]) for r in await session.execute(text(
+            "SELECT station_id, status, updated FROM ev_charger_status"))}
+
+
+async def test_slow_first_full_connects_to_the_rounds_by_itself(factory, monkeypatch):
+    """처음 켤 때는 회차가 없다. 전량이 13분 30초, 게시가 4분 걸려도 다음 회차가 바로 이어진다."""
+    whole = Whole(monkeypatch, ago=timedelta(minutes=17, seconds=30))
+    changed = stamp(whole.at + timedelta(minutes=3))
+    whole.recent[1] = [("S1", "3", changed)]
+    items, received = await whole.collect(factory)
+    assert whole.asked == [timedelta(minutes=7), timedelta(minutes=13, seconds=30)]
+    assert received == whole.at + timedelta(minutes=13, seconds=30)
+    # 상태를 이어 받은 두 번도 앱의 하루 호출 수에 들어간다.
+    assert await spent(factory) == 54 + 2
+    await ledger(factory, *items, at=whole.at, received=received)
+    assert (await feed(factory))["status_received_at"] == received
+    assert (await shown(factory))["S1"] == ("3", changed)
+    assert await poll(factory, Source()) == "ok"
+    row = await feed(factory)
+    assert row["status_received_at"] == row["last_round_at"] > received
+
+
+async def test_broken_rounds_during_a_full_are_joined(factory, monkeypatch):
+    """전량 도중에 회차가 끊겼다가 다시 이어져도, 전량이 그 앞까지 받았으면 빈틈이 없다."""
+    await ledger(factory, station("S1"), at=now_utc() - timedelta(days=1))
+    whole = Whole(monkeypatch, ago=timedelta(minutes=15))
+    items, received = await whole.collect(factory)
+    late = received + timedelta(minutes=1)
+    gone = whole.at - timedelta(minutes=30)
+    await set_feed(factory, status_received_at=gone, contiguous_since=received - timedelta(minutes=2), last_round_at=late)
+    await ledger(factory, *items, at=whole.at, received=received)
+    assert (await feed(factory))["status_received_at"] == late
+    # 회차가 9분 넘게 뒤에 시작했으면 그 사이를 받은 곳이 없다.
+    await set_feed(factory, status_received_at=gone, contiguous_since=received + timedelta(minutes=9, seconds=1),
+                   last_round_at=received + timedelta(minutes=10))
+    await ledger(factory, *items, at=whole.at + timedelta(seconds=1), received=received)
+    assert (await feed(factory))["status_received_at"] == received
+
+
+@pytest.mark.parametrize("before,asked,minutes", [(840, 0, 0), (812, 0, 0), (811, 1, 7), (785, 1, 7), (784, 2, 13.5)])
+async def test_full_finishes_when_the_status_share_is_spent(factory, monkeypatch, before, asked, minutes):
+    """상태의 몫 840회를 다 쓰면 전량 중의 상태만 멈춘다. 전량은 남겨 둔 60회로 끝난다."""
+    whole = Whole(monkeypatch, ago=timedelta(minutes=14))
+    async with factory.begin() as session:
+        await session.execute(text("INSERT INTO ev_daily_budget VALUES (:day, :calls)"),
+                              {"day": now_utc().astimezone(SEOUL_TZ).date(), "calls": before})
+    items, received = await whole.collect(factory)
+    assert len(items) == 54 and await spent(factory) <= 900
+    assert received - whole.at == timedelta(minutes=minutes)
+    assert len(whole.asked) == asked
+    await ledger(factory, *items, at=whole.at, received=received)
+    assert (await feed(factory))["status_received_at"] == received
+
+
+async def test_failed_status_during_a_full_is_retried_in_time(factory, monkeypatch):
+    whole = Whole(monkeypatch, ago=timedelta(minutes=14))
+    whole.errors = [httpx.ConnectError("x"), httpx.ConnectError("x")]
+    _, received = await whole.collect(factory)
+    assert whole.asked == [timedelta(seconds=s) for s in (420, 450, 480, 810)]
+    assert received == whole.at + timedelta(minutes=13, seconds=30)
+    # 9분 안에 한 번도 받지 못하면 이어졌다고 하지 않고 더 부르지도 않는다.
+    whole = Whole(monkeypatch, ago=timedelta(minutes=14))
+    whole.errors = [httpx.ConnectError("x")] * 9
+    items, received = await whole.collect(factory)
+    assert received == whole.at and len(items) == 54 and len(whole.asked) == 5
+
+
+async def test_older_status_never_replaces_newer(factory, monkeypatch):
+    """전량, 전량 중의 상태, 5분 회차가 같은 충전기를 다른 때에 본다. 순서와 상관없이 가장 늦은 상태가 남는다."""
+    whole = Whole(monkeypatch, ago=timedelta(minutes=14))
+    t = [stamp(whole.at + timedelta(minutes=m)) for m in range(10)]
+    await ledger(factory, *(station(f"S{i}", at=whole.old) for i in range(1, 6)), at=whole.at - timedelta(days=1))
+    # S1: 회차가 더 늦다. S2: 전량 중의 상태가 더 늦다. S3: 같은 시각에 다르다. S4: 뒤에 받은 응답에 옛 상태가 왔다.
+    whole.recent = {1: [("S1", "2", t[2]), ("S2", "3", t[5]), ("S3", "2", t[4]), ("S4", "3", t[6])],
+                    2: [("S4", "2", t[1])]}
+    assert await poll(factory, Source(("S1", "01", "3", t[6]), ("S2", "01", "2", t[3]), ("S3", "01", "3", t[4]))) == "ok"
+    items, received = await whole.collect(factory)
+    await ledger(factory, *items, at=whole.at, received=received)
+    expected = {"S1": ("3", t[6]), "S2": ("3", t[5]), "S3": (None, t[4]), "S4": ("3", t[6]), "S5": ("2", whole.old)}
+    found = await shown(factory)
+    assert {k: found[k] for k in expected} == expected
+    # 게시 뒤의 회차가 옛 상태를 가져와도 그대로다.
+    assert await again(factory, Source(*((s, "01", "2", t[1]) for s in ("S1", "S2", "S3", "S4")))) == "ok"
+    found = await shown(factory)
+    assert {k: found[k] for k in expected} == expected
+    async with factory() as session:
+        assert (await session.execute(text(
+            "SELECT station_id, rapid_available FROM ev_stations WHERE station_id < 'S6' AND length(station_id) = 2"
+            " ORDER BY 1"))).all() == [("S1", 0), ("S2", 0), ("S3", 0), ("S4", 0), ("S5", 1)]
+
+
+async def test_rounds_run_while_a_full_is_loaded(factory, monkeypatch):
+    """전량을 옮겨 담는 긴 시간에는 회차를 막지 않는다. 그 회차의 상태는 뒤이은 게시에도 남는다."""
+    await ledger(factory, station("A"), station("B"))
+    loaded, go = asyncio.Event(), asyncio.Event()
+    load = ev_status._stage_chunk
+
+    async def slow(session, items):
+        await load(session, items)
+        loaded.set()
+        await go.wait()
+
+    monkeypatch.setattr(ev_status, "_stage_chunk", slow)
+    publishing = asyncio.create_task(ledger(factory, station("A"), station("B")))
+    await asyncio.wait_for(loaded.wait(), 30)
+    try:
+        assert await asyncio.wait_for(poll(factory, Source(("A", "01", "3", "20261225010000"))), 30) == "ok"
+        assert not publishing.done()
+    finally:
+        go.set()
+    await publishing
+    assert (await shown(factory))["A"] == ("3", "20261225010000")
 
 
 async def test_nothing_is_called_before_the_first_full(factory):

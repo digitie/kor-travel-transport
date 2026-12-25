@@ -83,8 +83,8 @@ from app.services.reference_export_preparation import (
 )
 from app.services.reference_export_preparation import prepare_reference_exports as prepare_reference_export_bodies
 from app.services.transport_collection import (
-    DATABASE_FAILURE_REASONS, FUEL_NEXT_DUE_START_SLACK, OPINET_SOURCE, TRAFFIC_STORE_STEPS, CollectionScope, TransportCollectionService,
-    _is_transient_database_error, OPINET_REGIONS_INCOMPLETE_MARKER, fuel_retry_due,
+    DATABASE_FAILURE_REASONS, OPINET_SOURCE, TRAFFIC_STORE_STEPS, CollectionScope, TransportCollectionService,
+    _is_transient_database_error, OPINET_REGIONS_INCOMPLETE_MARKER, fuel_regular_at, fuel_retry_due, next_fuel_due,
 )
 from app.services.traffic_statistics import REPAIR_DEFER_REASONS, REPAIR_STATUSES
 
@@ -165,8 +165,9 @@ MIN_RETRY_BUDGET_SECONDS = 2 * 60 * 60
 AUTO_RETRY_ERROR_CODES = frozenset({
     "OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "DATABASE_RETRYABLE",
 })
-#: 유가 정기 시각은 KST 0·8·16시다. 아래는 지역 목록이 모자라 실패한 회차를 그 시각에서 다시 시도하는 간격이다(소유자 승인 2026-12-23, ADR-013 개정).
-#: 마지막 재시도(3시간 15분 뒤)가 run 상한 4시간을 다 써도 다음 정기 시각 45분 전에 끝난다.
+#: 유가 정기 시각은 `FUEL_REGULAR_TIMES`(KST 00:00, 06:40, 16:00)다. 아래는 지역 목록이 모자라 실패한 회차를 그 시각에서 다시 시도하는 간격이다(소유자 승인 2026-12-23, ADR-013 개정).
+#: 자정 회차의 마지막 재시도(03:15)가 상한 가까이 걸리면 06:40까지 끝나지 않을 수 있다. 그러면 06:40 tick은 합쳐지고, 아침 회차는
+#: 자기 재시도 시각(06:55, 07:55, 09:55)이 시작한다(`fuel_retry_due`). 겹치지도 빠지지도 않는다.
 FUEL_RETRY_OFFSETS = (timedelta(minutes=15), timedelta(hours=1, minutes=15), timedelta(hours=3, minutes=15))
 #: 재시도 시각보다 이만큼 늦게 평가된 tick은 버린다. 늦게 시작한 재시도가 다음 정기 회차와 겹치지 않게 한다.
 FUEL_RETRY_MAX_LATENESS = timedelta(minutes=30)
@@ -1146,7 +1147,7 @@ def _fuel_missed_tick(context: Any) -> datetime | None:
     """
     try:
         tick = datetime.fromisoformat((context.run.tags or {})[FUEL_RETRY_TAG])
-        return tick if timedelta(0) <= now_utc() - tick < timedelta(hours=8) - FUEL_NEXT_DUE_START_SLACK else None
+        return tick if tick <= now_utc() < next_fuel_due(tick) else None
     except Exception:  # noqa: BLE001 — 정기 run에는 태그가 없다. 못 읽으면 시작 기준으로 잰다.
         return None
 
@@ -2317,7 +2318,7 @@ def _collection_schedule(job: Any, factory: Callable[..., Any] = transport_sched
 def _fuel_regular_tick(tick: datetime) -> datetime | None:
     """유가 cron tick이 속한 회차의 정기 시각. 정기 시각이면 자신이고, 재시도 시각이 아닌 tick이면 None이다."""
     local = tick.astimezone(KST)
-    regular = local.replace(hour=local.hour - local.hour % 8, minute=0, second=0, microsecond=0)
+    regular = fuel_regular_at(local)
     return regular if local == regular or local - regular in FUEL_RETRY_OFFSETS else None
 
 

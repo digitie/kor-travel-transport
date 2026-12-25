@@ -30,7 +30,7 @@ from app.core.time_utils import now_utc, serialize_utc
 from app.models import BusTerminalReference, FerryPort, RailStationReference, ParkingCurrent, ReferenceExportState, ReferenceExportArtifact, ReferenceExportArtifactItem, ServiceExportSnapshot, ServiceExportSnapshotItem
 from app.schemas import BusTerminalExportPage, FerryPortExportPage, RailStationExportPage, ParkingCurrentExportPage, ServiceExportMeta
 from app.services.bus_collection import TAGO_BUS_SOURCE
-from app.services.rail_maritime_collection import KRIC_FILE_SOURCE, MARITIME_SOURCE, PORT_GUIDELINE_SOURCE
+from app.services.rail_maritime_collection import KRIC_FILE_SOURCE, MARITIME_SOURCE, PORT_UNCONFIRMED_SOURCES
 from app.services.general_rail_reference import KRIC_GENERAL_SOURCE, KRIC_GENERAL_SCOPE
 from app.core import time_utils as _time_utils_module
 from app.services import export_addresses as _export_addresses_module
@@ -157,7 +157,7 @@ async def _ferry_payload_batches(session, heads):
         for row in rows:
             item = dict(row)
             lon, lat = item["longitude"], item["latitude"]
-            valid = (item["location_source"] != PORT_GUIDELINE_SOURCE and lon is not None and lat is not None
+            valid = (item["location_source"] not in PORT_UNCONFIRMED_SOURCES and lon is not None and lat is not None
                      and math.isfinite(lon) and math.isfinite(lat) and -180 <= lon <= 180 and -90 <= lat <= 90)
             if not valid:
                 item.update(longitude=None, latitude=None, location_point_count=0)

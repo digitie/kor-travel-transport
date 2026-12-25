@@ -1,13 +1,23 @@
 import { readBoundedText } from "@kor-travel/ui/admin-request";
 import { NextResponse, type NextRequest } from "next/server";
 
-const bounds = ["min_longitude", "min_latitude", "max_longitude", "max_latitude"];
+const bounds = ["min_lon", "min_lat", "max_lon", "max_lat"];
 const listKeys = new Set(["q", "limit", "offset", "generation", ...bounds]);
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
-const mapKeys = new Set(["zoom", "speed", "center_longitude", "center_latitude", ...bounds]);
+const mapKeys = new Set(["zoom", "speed", "center_lon", "center_lat", ...bounds]);
 const number = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const speeds = /^(?:slow|fast|rapid)(?:,(?:slow|fast|rapid)){0,2}$/;
+
+const oldNames = /^(min|max|center)_(lon|lat)(?:gitude|itude)$/;
+
+/** 배포 전에 열어 둔 화면은 옛 이름(`min_longitude` 등)으로 묻는다. 옛 이름만 오면 새 이름으로 바꾸고, 섞여 오면 null이다. */
+function currentNames(search: URLSearchParams) {
+  const keys = [...search.keys()];
+  if (!keys.some(key => oldNames.test(key))) return search;
+  if (keys.some(key => /_(?:lon|lat)$/.test(key))) return null;
+  return new URLSearchParams([...search].map(([key, value]) => [key.replace(oldNames, "$1_$2"), value]));
+}
 
 /** 지도와 검색의 질의. 범위의 순서와 값은 뒤에서 한 번 더 확인한다. */
 function validRead(search: URLSearchParams, map: boolean) {
@@ -21,8 +31,8 @@ function validRead(search: URLSearchParams, map: boolean) {
   }
   return [...search.keys()].every(key => mapKeys.has(key)) && /^(?:[4-9]|1\d|20)$/.test(search.get("zoom") ?? "")
     && bounds.every(key => number.test(search.get(key) ?? ""))
-    && search.has("center_longitude") === search.has("center_latitude")
-    && ["center_longitude", "center_latitude"].every(key => !search.has(key) || number.test(search.get(key)!));
+    && search.has("center_lon") === search.has("center_lat")
+    && ["center_lon", "center_lat"].every(key => !search.has(key) || number.test(search.get(key)!));
 }
 
 function validQuery(search: URLSearchParams, list: boolean) {
@@ -54,8 +64,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   const map = path.length === 1 && path[0] === "map";
   const found = path.length === 1 && path[0] === "search";
   if (!health && !list && !detail && !map && !found) return new NextResponse(null, { status: 404 });
-  const search = request.nextUrl.searchParams;
-  if (health ? search.size !== 0 : map || found ? !validRead(search, map) : !validQuery(search, list)) {
+  const search = currentNames(request.nextUrl.searchParams);
+  if (!search || (health ? search.size !== 0 : map || found ? !validRead(search, map) : !validQuery(search, list))) {
     return new NextResponse(null, { status: 422, headers });
   }
 
@@ -63,7 +73,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     // 관리자 백엔드로 직접 우회하지 않는다. 공개 게이트웨이로만 새 요청을 보낸다.
     const base = process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:12309";
     if (!/^http:\/\/127\.0\.0\.1:12309\/?$/.test(base)) throw new Error("충전소 게이트웨이 주소 오류");
-    const target = new URL(health ? "/health" : "/v1/transport/ev/" + path.join("/"), base);
+    const target = new URL(health ? "/readyz" : "/v1/transport/ev/" + path.join("/"), base);
     target.search = search.toString();
     const response = await fetch(target, {
       headers: { accept: "application/json", "accept-encoding": "identity" },
@@ -71,13 +81,15 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
     });
     if (!response.ok) {
+      const output = new Headers(headers);
+      const requestId = response.headers.get("x-request-id");
+      if (requestId) output.set("x-request-id", requestId);
       if (response.status === 503) {
         const text = await readBoundedText(response, 64 * 1024);
         if (text && text.trimStart().startsWith("{") && JSON.parse(text)?.code === "EXPORT_NO_HISTORY") {
-          return NextResponse.json({ code: "EXPORT_NO_HISTORY" }, { status: 503, headers });
+          return NextResponse.json({ code: "EXPORT_NO_HISTORY" }, { status: 503, headers: output });
         }
       } else await response.body?.cancel();
-      const output = new Headers(headers);
       const retry = response.headers.get("retry-after");
       if (retry && /^\d+$/.test(retry)) output.set("retry-after", retry);
       return new NextResponse(null, { status: response.status, headers: output });

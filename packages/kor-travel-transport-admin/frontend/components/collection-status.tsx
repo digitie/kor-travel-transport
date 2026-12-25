@@ -1,5 +1,7 @@
 "use client";
 // weather Dagster의 요약 → 최근 실행 → 접을 수 있는 스케줄 구조를 transport에 적용한다.
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import { OpsStatusBadge } from "@kor-travel/ui/ops";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -51,7 +53,7 @@ export function CollectionStatus() {
         {canDagster && <a className={cn(buttonVariants({ variant: "outline" }))} href={dagsterLocationUrl()} rel="noreferrer" target="_blank">Dagster 열기</a>}
       </FilterActions>
     </FilterBar>
-    {errors.map((error) => <p className="text-xs text-destructive" key={error} role="alert">{error} 이전 결과가 있으면 마지막 성공 조회 내용을 유지합니다.</p>)}
+    {errors.map((error) => <p className="text-xs text-destructive" key={error} role="alert"><ErrorText>{error}</ErrorText> 이전 결과가 있으면 마지막 성공 조회 내용을 유지합니다.</p>)}
     <CollectionMetrics providers={providers} dagster={dagster} />
     {providers ? <p className="text-xs text-text-secondary">마지막 확인 {dateTime(providers.generated_at)} · 배편 {providers.ferry_window_start}~{providers.ferry_window_end}. 작업 성공과 전국 적재 완료는 다릅니다.</p> : null}
     {fuelReadModel?.error_code ? <FuelReadModelWarning fuelReadModel={fuelReadModel} /> : null}
@@ -107,7 +109,7 @@ function useCollectionStatus() {
       value => { if (!signal.aborted) setProviders(value); },
       reason => {
         if (signal.aborted) return;
-        setErrors([reason instanceof Error ? reason.message : "상태 조회 실패"]);
+        setErrors([failureText(reason, "상태 조회 실패")]);
       },
     ).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();

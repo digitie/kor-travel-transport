@@ -348,7 +348,7 @@ _STATUS_PAIRS = tuple(
 )
 
 
-def _forecast_decision(row):
+def forecast_decision(row):
     # 숫자 코드, 사유, 지연·검토 여부 또는 부정 플래그만으로 운항·결항을 추정하지 않는다.
     label = text(row.get("operation_type_name")).replace(" ", "")
     operating = label in {"운항", "정상운항"} or row.get("operation_flag") == "Y"
@@ -379,7 +379,7 @@ def _record_forecast(feed, row):
             raise ValueError("예보 운항 정보가 중복 행에서 다릅니다.")
         if value or field not in evidence:
             evidence[field] = value or None
-    _forecast_decision(evidence)
+    forecast_decision(evidence)
     aliases.add(tuple(text(row.get(field)) for field in _ROUTE_NAMES))
 
 
@@ -411,7 +411,7 @@ def _merge_status_pairs(merged, preferred, other, *, fill_empty_pairs):
 
 
 def _merge_forecast_pair(detail, basic):
-    primary, fallback = _forecast_decision(detail), _forecast_decision(basic)
+    primary, fallback = forecast_decision(detail), forecast_decision(basic)
     if primary is not None and fallback is not None and primary != fallback:
         raise ValueError("예보 운항 여부가 모순됩니다.")
     merged = detail.copy()
@@ -919,7 +919,7 @@ async def collect(
     elif dataset == "ev":
         from app.services.ev_collection import stations
 
-        items, tail = await stations(factory, key, at)
+        items, received = await stations(factory, key, at)
     else:
         from kric import DataGoKrMaritimeClient
 
@@ -950,7 +950,7 @@ async def collect(
         if dataset == "ev":
             from app.services.ev_status import publish_stations
 
-            await publish_stations(session, items, at, tail)
+            await publish_stations(session, items, at, received)
         if progress is not None:
             await progress.clear(session)
         # 잠금 대기나 대량 삽입 중 종료된 실행도 commit 전에 되돌린다.

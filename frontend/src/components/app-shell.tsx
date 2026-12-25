@@ -44,7 +44,7 @@ function isActivePath(pathname: string, href: string): boolean {
 
 // 상단 바·탭·버튼은 transport 관리자(@kor-travel/ui AdminShell 상단 바, TabsList line 변형)와 같은 모양이다.
 const desktopTabClass = (active: boolean) =>
-  `relative inline-flex shrink-0 items-center gap-1.5 px-2 text-sm font-medium transition-colors after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:bg-foreground ${
+  `relative inline-flex shrink-0 items-center gap-1.5 px-2 text-sm font-medium transition-[color] after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:bg-foreground ${
     active ? "text-foreground after:opacity-100" : "text-muted-foreground after:opacity-0 hover:text-foreground"
   }`;
 

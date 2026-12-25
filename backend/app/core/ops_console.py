@@ -64,6 +64,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from app.core.admin_headers import AdminHeaderNamesMiddleware
+from app.core.problem_fields import ProblemFieldsMiddleware
 from app.models import collection_loads
 
 APP_NAME = "transport"
@@ -211,7 +213,7 @@ def _scrub_value(value: Any) -> Any:
 #: 역주소 `coord2address?x=&y=`, VWorld `point=` 등) — 30일 호출 로그에 사용자 위치를 남기지 않는다(§10 PII).
 LOCATION_QUERY_PARAMS = frozenset({
     "x", "y", "lat", "lon", "lng", "latitude", "longitude", "point", "coords", "coord", "q", "query", "keyword",
-    "address", "addr", "bbox", "radius", "psnshpnm",
+    "address", "addr", "bbox", "radius", "psnshpnm", "min_lon", "min_lat", "max_lon", "max_lat", "center_lon", "center_lat",
 })
 
 
@@ -752,7 +754,10 @@ class TransportRequestLogMiddleware:
 
 
 def install_request_middleware(app: Any, settings: Any) -> None:
-    """요청 로그(안쪽)와 요청 ID(가장 바깥, `ServerErrorMiddleware`보다 바깥)를 단다. 관측이 꺼져도 요청 ID는 단다."""
+    """요청 로그(안쪽)와 요청 ID(가장 바깥, `ServerErrorMiddleware`보다 바깥)를 단다. 관측이 꺼져도 요청 ID는 단다.
+
+    오류 본문의 `code`, `request_id`, `errors[]`는 요청 ID의 바로 안쪽에서 더하고, 관리 헤더의 새 이름은 맨 바깥에서 옮긴다.
+    """
     if enabled_for(settings):
         app.add_middleware(TransportRequestLogMiddleware, sink=request_sink, client_key=request_client_key(settings),
                            sample_rate=float(settings.ops_request_log_sample_rate),
@@ -761,7 +766,8 @@ def install_request_middleware(app: Any, settings: Any) -> None:
     trusted = trust_request_id(settings)
 
     def build_middleware_stack() -> Any:
-        return RequestIdMiddleware(original(), trust_incoming=trusted)
+        return AdminHeaderNamesMiddleware(
+            RequestIdMiddleware(ProblemFieldsMiddleware(original()), trust_incoming=trusted))
 
     app.build_middleware_stack = build_middleware_stack
 

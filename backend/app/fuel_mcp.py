@@ -10,6 +10,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.responses import JSONResponse
 
+from app.core.problems import problem_body
 from app.schemas import FuelSearchResponse, NearbyFuelQuery, RegionalFuelQuery, NearbyFuelListQuery, FuelRankedSearchResponse, FuelSearchCollection, FuelWidgetQuery
 from app.service_exports import require_service_access
 from app.services.fuel_search import begin_fuel_search, nearby_fuel, regional_fuel
@@ -36,7 +37,8 @@ class ServiceTokenGate:
             try:
                 require_service_access(Request(scope), self.settings)
             except HTTPException:
-                await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+                body = problem_body(status=404, title="Not Found", detail="Not Found", instance=scope["path"])
+                await JSONResponse(body, status_code=404, media_type="application/problem+json")(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 

@@ -20,6 +20,7 @@ import {
   Marker, Popup, useMap,
 } from "vworld-map-web";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { markerColors } from "@/lib/place-marker-style";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
 import { MapClusterBubble } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
@@ -89,7 +90,10 @@ export function MarkerBadge({ markerIcon, markerColor, incident, selected = fals
     const host = hostRef.current;
     if (host === null) return;
     const size = incident ? MAP_MARKERS.transportSize : MAP_MARKERS.placeSize;
-    const element = createMarkerElement({ markerIcon, markerColor, size });
+    const { hex, labelColor } = markerColors(markerColor);
+    const element = createMarkerElement({ markerIcon, markerColor: hex, size });
+    // 원본 팩토리는 글자를 늘 흰색으로 둔다. 공용 색표가 정한 글자색을 쓴다.
+    element.style.color = labelColor;
     // 원본 팩토리의 글리프는 텍스트이므로 지름과 별도로 크기를 맞춘다.
     element.style.fontSize = `${incident ? MAP_MARKERS.transportIconSize : MAP_MARKERS.placeIconSize}px`;
     // 접근 이름은 바깥 마커 버튼이 갖는다. 배지는 장식이다.

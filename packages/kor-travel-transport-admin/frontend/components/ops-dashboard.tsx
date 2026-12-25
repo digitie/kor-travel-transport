@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useEffect, useEffectEvent, useState } from "react";
 import Link from "next/link";
 import {
@@ -33,7 +34,7 @@ function useOverviewResources(capabilities: readonly string[]) {
     return () => window.clearInterval(timer);
   }, [loading]);
 
-  const errors = resources.flatMap((resource, index) => resource.error ? [["개요", "Dagster 진단", "실패 원인", "데이터셋"][index]] : []);
+  const errors = resources.flatMap((resource, index) => resource.error ? [`${["개요", "Dagster 진단", "실패 원인", "데이터셋"][index]} ${resource.error}`] : []);
   return { overview, pipeline, failures, datasets, loading, refresh, errors };
 }
 
@@ -85,20 +86,25 @@ function dashboardData(state: Snapshot, capabilities: readonly string[], search:
   return { ...props, summary };
 }
 
+/** 개요 전체를 못 읽었을 때 보일 오류 하나. */
+function resourcesError({ overview, pipeline, failures, datasets }: Snapshot) {
+  return overview.error ?? pipeline.error ?? failures.error ?? datasets.error ?? "운영 개요를 확인할 수 없습니다.";
+}
+
 export function Overview({ capabilities }: { capabilities: readonly string[] }) {
   const [search, setSearch] = useState("");
   const state = useOverviewResources(capabilities);
   const { overview, pipeline, failures, datasets, errors, loading, refresh } = state;
   const meta = overview.meta ?? pipeline.meta ?? failures.meta ?? datasets.meta;
   if (!meta) return <OpsScreenFallback slot="transport-overview" loading={loading}
-    error={loading ? null : "운영 개요를 확인할 수 없습니다."} onRetry={refresh} />;
+    error={loading ? null : resourcesError(state)} onRetry={refresh} />;
 
   return <>
     <OpsDashboard {...dashboardMeta(meta, state)} {...dashboardData(state, capabilities, search)}
       live="polling" search={capabilities.includes("dagster") ? { label: "활성 실행에서 job · run ID 검색", submit: setSearch } : undefined} />
     {overview.data && <OverviewDetails data={overview.data} meta={overview.meta} capabilities={capabilities} />}
     <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-text-secondary">
-      {errors.length > 0 && <p role="status">{errors.join(" · ")} 조회 실패</p>}
+      {errors.length > 0 && <div role="status">{errors.map(error => <p key={error}><ErrorText>{error}</ErrorText></p>)}</div>}
       <span>화면을 보는 동안 30초마다 조회</span>
       <Button variant="outline" size="sm" loading={loading} onClick={refresh}>개요 새로고침</Button>
     </div>

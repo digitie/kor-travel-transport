@@ -297,7 +297,7 @@ export function HistoryChart({ holidays, series, scopeLabel }: HistoryChartProps
       </div>
 
       <div className="history-chart-shell" data-testid="history-chart">
-        <div className="history-chart-scroll" ref={scrollRef}>
+        <div className="history-chart-scroll" ref={scrollRef} role="region" aria-label="주차 이력 그래프, 좌우로 밀어 보기" tabIndex={0}>
           <div className="history-chart-stage" style={{ width: `${chartWidth}px` }}>
               <div
                 className="history-tooltip"

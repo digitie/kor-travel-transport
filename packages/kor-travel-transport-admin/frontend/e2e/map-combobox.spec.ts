@@ -103,7 +103,7 @@ test("교통 지도와 유가 지도는 각각 허용된 종류만 조회한다"
   await page.goto("/map");
   await expect.poll(() => mapQueries.at(-1)?.get("kinds")).toBe("rail_station,ferry_port,bus_terminal,airport,rest_area,highway_incident,public_parking_lot");
   expect(mapQueries.at(-1)?.get("zoom")).toBeTruthy();
-  expect(["min_longitude", "min_latitude", "max_longitude", "max_latitude"].every((key) => mapQueries.at(-1)?.has(key))).toBe(true);
+  expect(["min_lon", "min_lat", "max_lon", "max_lat"].every((key) => mapQueries.at(-1)?.has(key))).toBe(true);
   await expect(page.getByLabel("표시 유종")).toHaveCount(0);
 
   await page.goto("/fuel");

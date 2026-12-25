@@ -40,7 +40,6 @@
  "tests/test_dagster_resilient_outcomes.py": 0.23,
  "tests/test_dagster_runtime.py": 1.25,
  "tests/test_dagster_runtime_dependencies.py": 0.0,
- "tests/test_dagster_transport_quiesce.py": 1.66,
  "tests/test_db_session_jit.py": 0.19,
  "tests/test_deploy_host_guard.py": 4.56,
  "tests/test_deploy_prebuilt_handoff.py": 0.32,

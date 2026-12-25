@@ -1,5 +1,7 @@
 "use client";
 
+import { failureRequestId } from "@/lib/failure-text";
+import { RequestIdNote } from "@kor-travel/ui/request-id-note";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ZapIcon } from "lucide-react";
@@ -119,8 +121,10 @@ function useQuery() {
 function Retry({ of }: { of: Pick<Loaded<unknown>, "error" | "retry"> }) {
   const box = useRef<HTMLDivElement>(null);
   const again = () => { box.current?.focus({ preventScroll: true }); of.retry(); };
+  const requestId = failureRequestId(of.error);
   return <div ref={box} tabIndex={-1} className="ev-retry-box">
     {of.error ? <button type="button" className="kt-map-tag ev-retry" onClick={again}>다시 시도</button> : null}
+    {requestId ? <RequestIdNote id={requestId} /> : null}
   </div>;
 }
 

@@ -66,10 +66,10 @@ test("운행일 변경은 진행 요청을 취소하고 늦은 옛 시간표가 
     return json({ items: terminals, next_offset: null });
   });
   await chooseRoute(); await click("운행편 조회");
-  expect(host.textContent).toContain("운행편 확인 중…");
+  expect(host.querySelector('button[aria-busy="true"]')?.textContent).toContain("운행편 조회");
   await input("#bus-service-date", "2026-11-12");
   expect(signal?.aborted).toBe(true);
-  expect(host.textContent).not.toContain("운행편 확인 중…");
+  expect(host.querySelector('button[aria-busy="true"]')).toBeNull();
   await act(async () => old.resolve(json(timetable("옛 날짜 응답"))));
   expect(host.textContent).not.toContain("옛 날짜 응답");
   expect(host.textContent).toContain("출발·도착지를 선택하고 운행편을 조회하세요.");

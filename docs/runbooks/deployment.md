@@ -165,6 +165,89 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
 3. 되돌릴 때는 이미지를 먼저 옛것으로 바꾸고 Compose를 되돌린다.
 
+### `/readyz`와 새 API 이름 — backend 먼저(2026-12-25, PR #481)
+
+이 release부터 컨테이너 healthcheck와 공개 화면이 `/readyz`를 보고, 화면은 지도 질의와 관리 헤더의 새 이름을 쓴다. 앞 release의 backend에는
+`/readyz`와 새 질의 이름이 없다.
+
+- **올릴 때:** backend(core)를 먼저 바꾸고 관리, 유가, 전기차의 화면과 게이트웨이를 바꾼다.
+- **되돌릴 때:** 관리, 유가, 전기차의 화면과 게이트웨이를 이미지와 Compose까지 먼저 되돌리고 backend를 되돌린다.
+- 공용 1.16 앞뒤의 화면과 API가 섞이면 수집의 미리 보기가 422다. 위 순서를 지키면 새 화면이 옛 API를 부르는 때가 없다.
+
+### 설정값 — core 교체는 지금 컨테이너의 환경을 물려받는다(2026-12-26, PR #481)
+
+`apply-core-candidate`는 Compose로 만든 설정에서 `environment`를 지금 컨테이너의 값으로 바꿔 넣는다. 그래서 `.env.prod`나 Compose에 새로 적은
+환경값은 새 컨테이너에 들어가지 않는다. 환경이 아닌 메모리 한도와 healthcheck는 운영 폴더의 Compose에서 읽는다.
+
+| 이 release에서 바뀐 것 | 들어가는 길 |
+|---|---|
+| backend 메모리 한도 640 MiB, healthcheck의 `/readyz` | core를 바꾸기 **전에** 운영 폴더의 `docker-compose.shared.yml`을 이 release의 것으로 바꾼다. 빠뜨리면 한도가 앞의 값으로 돌아간다 |
+| `RELEASE_SHA` | Manager가 새 이미지의 값으로 바꾼다 |
+| 새 환경값 | 없다 |
+
+### 지표를 처음 켜는 배포 — 지금 판의 API를 먼저 다시 만든다(2026-12-26, PR #481)
+
+지표에는 `PROMETHEUS_METRICS_ENABLED`, `TRANSPORT_METRICS_TOKEN`, `TRUSTED_HOSTS_CSV` 셋이 필요하다. 위에 적은 대로 core 교체는 새 환경값을 넣지 않는다.
+`service-release recreate`는 환경을 `.env.prod`와 Compose에서 읽으므로, **지금 판의 backend를 이 명령으로 먼저 다시 만들어 값을 넣고, 그다음 새 판으로 올려
+물려받게 한다.** Valkey 주소와 비밀번호는 `recreate`가 지금 값을 이어 준다. 값은 화면과 기록에 남기지 않고 이름만 다룬다.
+
+**0. 시작 전.** 하나라도 다르면 멈춘다.
+- 도는 수집, 백업, 다른 교체가 없다. `check-host-package-window`가 0이다.
+- `compose-args`로 만든 설정과 지금 backend의 환경을 이름만 견준다. 달라지는 것은 `TRANSPORT_METRICS_TOKEN`, `PROMETHEUS_METRICS_ENABLED`, `RELEASE_SHA`,
+  `TRANSPORT_VALKEY_URL`, `TRANSPORT_VALKEY_PASSWORD`뿐이고 없어지는 이름은 없어야 한다. `recreate`에는 dry-run이 없어 이 비교가 대신한다.
+- 운영 폴더의 `docker-compose.shared.yml`과 `.env.prod`를 배포 폴더에 권한 600으로 복사하고 SHA-256을 배포 기록에 적는다. 돌려놓을 때는 사본의 해시를 먼저
+  확인하고 덮어쓴 뒤 원래 해시와 같은지 본다. 사본에는 비밀값이 있으므로 배포가 안정되면 지운다.
+
+**1. 지금 판의 backend를 다시 만든다.**
+- `.env.prod`에 `PROMETHEUS_METRICS_ENABLED=true`를 따옴표 없이 한 줄로 더한다. `TRUSTED_HOSTS_CSV`에는 이 서버의 주소가 있어야 한다.
+- 운영 Compose에서는 backend의 `mem_limit`과 `memswap_limit` **두 줄만** 이 release의 값으로 고친다. 새 Compose를 통째로 넣지 않는다. 새 healthcheck가 보는
+  `/readyz`가 앞 release에 없어 컨테이너가 `unhealthy`가 된다.
+- `ktdctl service-release recreate transport --group core --only backend --confirm`
+
+**2. 확인한다.** 하나라도 틀리면 새 판을 올리지 않고 아래 "되돌리기"를 따른다.
+- 컨테이너가 `healthy`이고 메모리 한도가 640 MiB다. code-server와 공개 웹의 컨테이너 ID는 그대로다.
+- `/v1/ops/metrics`가 틀린 토큰이면 401, 맞는 토큰이면 200이다. **`Authorization`이 아예 없으면 404다**(다른 운영 경로와 같은 답이다).
+- 공개 화면과 장소 조회가 정상이고 캐시가 붙어 있다.
+
+**3. 새 판으로 올린다.** 운영 Compose를 이 release의 것으로 바꾸고 [일정을 멈춘 뒤](#odroid-배포-전후-일정과-감지기-멈추기되살리기) `apply-core-candidate`를 평소대로
+실행한다. `--enable-transport-metrics`는 쓰지 않는다. 끝나면 2의 확인을 되풀이하고 `/version`의 커밋이 새 release인지 본다. 앞 release에는 `/version`이 없어 1과 3 사이에는 404다. 그동안은 `/health`의 release 값을 본다.
+
+**4. 수집을 켠다.** Prometheus의 수집 항목과 토큰 마운트는 Manager가 앱 배포 뒤에 켠다. 그 전에는 위의 확인을 서버에서 직접 불러 한다. 켠 뒤에는 수집 대상이
+`up`인지 보고 경보 규칙을 확인한다.
+
+**되돌리기**
+- **1이나 2에서 멈출 때:** 두 파일을 사본으로 돌리고 같은 `recreate` 명령으로 다시 만든다. 사본의 메모리 한도가 이 release보다 작으면 두 줄은 고친 채로 둔다.
+- **3 뒤에 되돌릴 때:** 관리, 유가, 전기차의 화면과 게이트웨이를 먼저 되돌린다. 그다음 운영 Compose를 1에서 쓴 것(앞 release의 Compose에 메모리 두 줄만 고친 것)으로
+  바꾸고 나서 앞 release의 core를 올린다. 새 Compose를 둔 채 되돌리면 앞 release에 `/readyz`가 없어 실패한다. 지표 설정은 물려받아 그대로 켜져 있다.
+
+교체 뒤 `docker inspect`로 메모리 한도와 healthcheck를 본다. 서버를 다시 올릴 때 읽는 `transport.env`에도 같은 값이 있어야 그때 지표가 꺼지지 않는다.
+
+### 유가 06:40 — 바꾸는 날의 아침 회차(2026-12-25, PR #481)
+
+이 release부터 유가 정기 시각은 00:00, 06:40, 16:00이다. 상태 행을 손으로 고치거나 수동으로 다시 돌리지 않는다.
+
+- **자정 회차가 끝난 뒤 아침 회차 전에 배포하면** 옛 코드가 남긴 예약(07:45)이 06:40을 막는다. 그날만 07:55에 한 번 돌고, 16:00부터는 새 시각이다.
+- **옛 08:00 회차가 돈 뒤에 배포하면** 그날은 16:00부터, **저녁에 배포하면** 다음 날부터 새 시각이다. 어느 때든 회차가 빠지거나 두 번 돌지 않는다
+  (`test_deploy_day_neither_skips_nor_repeats_a_collection`).
+- **자정 회차의 재시도가 길어져 06:40을 넘기면** 06:40은 합쳐지고, 아침 회차는 06:55, 07:55, 09:55 가운데 비는 때에 한 번 돈다. 실패가 아니다.
+- **되돌리면** 옛 시각(00:00, 08:00, 16:00)으로 돌아간다. 06:40 회차가 이미 돌았으면 그날 08:00은 건너뛴다.
+- 유가 수집이 도는 동안에는 교체하지 않는다. 첫 06:40 회차가 끝나면 걸린 시간과 저장 건수를 확인한다.
+
+### 유가 수집 라이브러리만 되돌리기(2026-12-25, PR #481)
+
+이 release는 `python-opinet-api`를 `10847f47`(그림을 브라우저 시작 옵션으로 끔)로 올린다. 배포 뒤 첫 유가 수집에서 다음을 앞 회차와 견준다.
+
+- Dagster 로그의 `Opinet browser tab finished`를 `kind=station`과 `kind=lpg`로 나눠 본다. 조회한 지역 수(`query_regions`)와 주유소 수(`stations`)가 같은 수준인가.
+- `Opinet browser collection finished`의 `retries`가 늘지 않았는가. `Opinet browser action failed`나 `region search timed out`이 없는가.
+
+시간 초과나 빠진 지역이 늘었으면 이 라이브러리만 되돌린다. DB와 수집 시각은 그대로 둔다.
+
+1. `backend/pyproject.toml`과 `backend/uv.lock`의 `python-opinet-api` 커밋을 앞 값 `bcda7afe75c8cab47f7897de232c98e59d0ad882`로 바꾸고 `uv lock --check`를 통과시킨다. 다른 줄은 바꾸지 않는다.
+2. 유가 시험을 돌리고 PR로 병합한 뒤 backend 이미지를 새로 만든다.
+3. 유가 수집이 돌지 않을 때 core(backend와 Dagster)를 교체한다. 화면은 바꾸지 않는다. 받다 만 저장본은 형식이 같아 그대로 이어받는다.
+
+값이 틀린 것이 의심되면 기다리지 않고 앞 release의 이미지로 core를 되돌린다. 그때는 위 `/readyz` 절의 순서대로 화면을 먼저 되돌린다.
+
 ### 유가 재시도 시각 — Manager 먼저(2026-12-23, PR #471)
 
 PR #471이 든 release는 odroid에 Manager `e0888f71`(kor-travel-docker-manager #768) 이상을 설치한 뒤 배포한다. 그 전의 Manager는 재시도 시각 때문에
@@ -271,94 +354,43 @@ ADR accepted 여부는 별도 증거 정산 후 표시한다.
 - 키가 없거나 틀리면: 없음 → 키 저장 503 + 저장된 키는 비어 있음(env·표본으로 대신하지 않음), 틀린 목록 → 기동 실패.
   교체는 common AC-16 4단계(`python -m app.services.provider_keys rotate`).
 
-## Odroid 배포 전후 Transport pause·drain·restore(T-DEPLOY-02, 2026-11-30)
+## Odroid 배포 전후 일정과 감지기 멈추기·되살리기
 
-Manager `apply-core-candidate transport`는 receipt의 `instigators`와 비교해 Transport schedule·sensor가 모두 STOPPED이고
-나머지 테넌트는 그대로인지, Transport active run(`NOT_STARTED`·`QUEUED`·`STARTING`·`STARTED`·`CANCELING`, 출처 불명 포함)과
-code-server worker가 0인지 **검사만** 한다(교체 전과 새 code-server 기동 뒤 두 번). 멈추고 되돌리는 일은 배포 담당이
-[`scripts/dagster-transport-quiesce.py`](../../scripts/dagster-transport-quiesce.py)로 한다(소유자 결정 2026-11-30).
-운영 호스트에서 `digitie`로(빌드 폴더 0700·`docker exec` 필요, 권한을 넓히지 않는다) `python3`(표준 라이브러리)로 돌리고 공용
-webserver loopback GraphQL(`127.0.0.1:11002`)만 쓴다. 공용 daemon은 RUNNING 그대로 둔다. 스크립트는 승인된 release source
-clone(`apply-core-candidate --source-clone`에 넘기는 디렉터리)의 것을 쓴다.
+Manager `apply-core-candidate transport`는 receipt의 `instigators`와 견줘 Transport의 일정과 감지기가 모두 멈췄는지, 다른 앱의 상태가
+그대로인지, Transport의 실행과 코드 서버 worker가 0인지 **검사만** 한다(교체 전과 새 코드 서버가 뜬 뒤 두 번). 멈추고 되살리는 일은
+배포 담당이 common의 도구 사본 [`scripts/_common/dagster_quiesce.py`](../../scripts/_common/dagster_quiesce.py)로 한다. 옵션과 종료 코드,
+실패했을 때 할 일은 common `docs/runbooks/dagster-quiesce.md`가 정본이다. 여기에는 Transport에서 정한 것만 적는다.
 
-**쓸 수 있는 조건**: 새 release의 Transport schedule·sensor **집합이 운영과 같아야** 한다. Manager 사후 검사는 receipt와 키 집합을
-그대로 비교하므로, 추가·삭제가 있으면 교체 뒤 검사에서 거절된다. 새로 생긴 기본값 RUNNING instigator는 restore 전에 돌기
-시작한다. 집합이 바뀌는 release는 이 절차로 배포하지 않고 따로 정산한다.
-예외는 Manager가 이름을 정해 허용한 새 schedule뿐이다(`mobility_*` 7개, `kric_route_collection_job_schedule`, `rail_amenity_collection_job_schedule`). 묶음 전부가 `STOPPED`로 새로
-생긴 교체만 통과한다. 교체와 사후 검사는 한 명령 안에서 이어져 그 사이에 손으로 멈출 수 없으므로 **코드 기본값이 `STOPPED`여야 한다**.
-이때 `restore`에는 `--expect-added NAME`(여러 번)으로 새 이름을 모두 준다. 없어지는 일정은 `--expect-removed NAME`으로 준다. 실제로 달라진 이름이 준 것과
-정확히 같으면 0으로 끝난다. 하나라도 다르거나, 켜져 있던 일정이 사라졌거나, 새 schedule이 켜진 채 생겼으면 2다. 배포 스크립트에서 2를 성공으로 넘기지 않는다.
-새 schedule은 그 뒤에 따로 시작한다.
-
-**2단계 drain(2026-12-03부터 기본).** 전에는 `pause`(전부 정지) 뒤 긴 run을 기다려, 2시간짜리 run 하나가 남으면
-5분 주기 공항·고속도로 수집이 30~90분 끊겼다(2026-12-03 실측: 5분 주기 schedule 공백 11/11이 배포 교체와 겹침). 이제
-긴 run을 기다리는 동안에는 짧은 주기 schedule을 멈추지 않는다. code-server 교체가 run worker(컨테이너 안 프로세스)를
-죽이므로 마지막에 모두 멈추고 비우는 것은 그대로다 — 모두 멈춘 시간만 짧아진다.
+운영 서버에서 `digitie`로 돌린다. 승인된 release source clone의 `scripts/_common/`에서 두 파일을 **저장소 밖의 배포 폴더로 복사한 뒤** 그것으로 멈추고
+되살린다. 저장소를 앞 커밋으로 되돌리면 도구가 사라져 `restore`를 부를 수 없다.
 
 ```bash
+set -o pipefail
 SRC=<승인된 release source clone>
-Q="python3 $SRC/scripts/dagster-transport-quiesce.py"
-S=/mnt/media/kor-travel/build/transport/quiesce-$(date -u +%Y%m%dT%H%M%SZ).json   # NVMe, 배포마다 새 파일
-ls /mnt/media/kor-travel/build/transport/quiesce-*.json   # 앞선 배포가 남긴 snapshot이 있으면 그것으로 restore부터
-# 0. 다른 배포 도구와 겹치지 않는다(스크립트도 snapshot·pause-long·pause에서 같은 검사로 거절한다).
-pgrep -af 'apply-when-ready|rollout\.py' && echo "중단: 다른 배포 도구가 돈다"
-systemctl list-units --no-legend --plain 'codex-*'      # 출력이 있으면 중단
-$Q status
-$Q snapshot --out "$S"          # 원래 상태. $S 경로를 배포 기록에 바로 적는다. 원래 STOPPED가 있으면 --expect-stopped NAME
-# 1단계 — 긴 것만 멈추고 긴 run을 기다린다. 5분 주기(연속 tick 간격 15분 이하) schedule은 계속 돈다.
-$Q pause-long --snapshot "$S"   # 멈춘 것·계속 도는 것을 출력한다
-$Q drain-long --snapshot "$S"   # 기본 상한 3시간, 30초 간격. 상한을 넘어도 짧은 주기는 돌고 있다(종료 3)
-# 2단계 — 나머지까지 멈추고 짧은 run을 비운다. 여기부터 교체·restore까지가 "모두 멈춘" 창이다.
-$Q pause --snapshot "$S"
-$Q drain --snapshot "$S" --timeout 600
+S=/mnt/media/kor-travel/build/transport/quiesce-<배포 이름>.json      # 배포마다 새 이름. 경로를 배포 기록에 적는다
+Q=/mnt/media/kor-travel/build/transport/quiesce-tool-<배포 이름>       # 저장소 밖. 되살린 뒤에도 남겨 둔다
+mkdir "$Q" && cp "$SRC"/scripts/_common/{dagster_quiesce,dagster_deploy_runs}.py "$Q"/
+q() { python3 "$Q/dagster_quiesce.py" --location kor-travel-transport \
+  --code-server kor-travel-transport-dagster-code-server-1 "$@"; }
+ls /mnt/media/kor-travel/build/transport/quiesce-*.json                # 앞 배포가 남긴 파일이 있으면 먼저 확인한다
+q status
+q pause --state "$S" --long-first --timeout 600                       # 원래 꺼 둔 이름은 없다. 있으면 --expect-stopped로 적는다
+q check --state "$S"
 #   receipt의 instigators 값: python3 -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["instigators"]))' "$S"
-#   apply-core-candidate --dry-run → --confirm   (빌드·이미지 적재는 1단계 전에 끝내 둔다)
-$Q restore --snapshot "$S"
+#   apply-core-candidate --dry-run → --confirm
+q restore --state "$S"
 ```
 
-- `pause-long`은 이 location의 RUNNING instigator 중 다음만 남기고 멈춘다(출력에 남긴 것·멈춘 것이 나온다).
-  - **연속 tick 간격이 `--short-max-minutes`(기본 15) 이하인 schedule** — transport에서는 5분 실시간 수집(`realtime_collection_job`, 공항·고속도로).
-  - **그 schedule들의 job만 겨누는 sensor, run을 내지 않는 sensor** — 5분 수집을 지키는 `transport_worker_recovery`(회수, 겨누는
-    job 없음)·`transport_infra_retry_realtime_collection_job`가 자동으로 남는다.
-    긴 job을 하나라도 겨누는 sensor(`transport_infra_retry_rest_area_*`, address refresh)는 멈춘다 — 1단계 동안 긴 run을 다시
-    띄우면 대기가 끝나지 않는다.
-  - `--keep NAME`(여러 번). 없는 이름·schedule과 sensor에 같은 이름이 있는 경우는 거절(종료 2), 이미 STOPPED면 경고만 한다.
-  다른 테넌트는 건드리지 않고, snapshot 뒤 바뀐 것이 있으면 아무것도 바꾸지 않고 거절한다.
-- `drain-long`은 이 location(또는 출처 불명)의 active run 중 **짧은 job**(지금 RUNNING인 schedule의 job)이 아닌 run이 0이
-  되기를 기다린다. instigator가 아니라 job으로 가른다 — 남겨 둔 sensor가 낸 run이라도 긴 job이면 기다린다. job을 모르는 run,
-  손으로 띄운 긴 job run도 기다린다. 상한을 넘으면 종료 3 — 짧은 주기는 계속 돌고 있으므로 급할 것이 없다. 다시 `drain-long`
-  하거나 배포를 접고 `restore`한다.
-- **종료 코드 2는 멈춤 신호다**(snapshot 뒤 instigator drift, 잘못된 `--keep`, code-server 불일치, GraphQL 오류). 다음 단계로 가지
-  말고 원인을 본 뒤 `restore`로 되돌린다(1단계 중이면 멈춘 긴 instigator가 그대로 멈춰 있다).
-- 2단계 `drain` 상한은 짧게(600초) 둔다. 짧은 run이 그 안에 끝나지 않으면(걸린 run) 모두 멈춘 채 오래 기다리지 말고 `restore`로
-  되돌린 뒤 원인을 본다.
-- **빌드·이미지 적재·dry-run은 1단계 전에 끝낸다.** 모두 멈춘 창에 넣으면 그만큼 5분 주기 공백이 길어진다.
-- 같은 스크립트를 같은 공용 plane의 weather location에도 쓴다(`--location kortravelweather_dagster.definitions
-  --code-server kor-travel-weather-dagster-code-server-latest`) — 절차는 weather 저장소 `docs/runbooks/odroid-deploy-drain.md`.
-  기본 location이 아니면 `--code-server`가 **필수**다(기본 transport 컨테이너로 worker를 보면 drain이 거짓 통과한다). snapshot이
-  code-server를 적어 두고, 다른 값으로 부른 drain·check·restore는 거절한다.
-- 옛 순서(`pause` → `drain`)도 그대로 동작한다. 긴 run이 없음을 `status`로 확인했다면 1단계를 건너뛰어도 된다.
-
-- `snapshot`은 이미 파일이 있거나, STOPPED 집합이 `--expect-stopped NAME`(여러 번) 목록과 **정확히** 같지 않으면 거절한다
-  (옛 `--allow-stopped`는 없앴다 — 무엇이든 받으면 앞선 pause 잔재를 원래 상태로 굳힌다). 2026-12-03 transport는 원래 STOPPED가
-  없다(옵션 없이). 명시 STOPPED는 앞선 배포의 pause 잔재일 수 있고, 기본값 STOPPED는 새 release가 기본값을 바꾸면 교체 직후 돈다.
-- **다른 배포 도구와 절대 함께 돌리지 않는다.** Codex의 `apply-when-ready.sh`·`rollout.py`(와 `codex-*` systemd unit)는 자체
-  pause→drain→restore를 한다. 둘이 겹치면 한쪽이 다른 쪽의 pause를 "원래 상태"로 저장하거나 상대가 멈춘 것을 되살린다.
-  `snapshot`·`pause-long`·`pause`는 `pgrep -af 'apply-when-ready|rollout\.py'`·`systemctl list-units 'codex-*'`에 무엇이 있거나
-  확인할 수 없으면 거절한다(종료 2). `drain`·`check`·`restore`는 막지 않는다(사고 중에도 되돌릴 수 있게).
-- `drain-long`이 drift·오류로 끝나면 `RESTORE REQUIRED`를 출력한다 — 1단계 pause가 남아 있으니 원인을 본 뒤 `restore`.
-- `pause`는 snapshot 뒤 다른 테넌트나 Transport 상태가 바뀌었으면 아무것도 바꾸지 않고 멈춘다(Manager 검사도 거절한다).
-  일부만 멈춘 뒤 다시 실행해도 된다. 끝나면 다시 읽어 기대 상태인지 확인한다.
-- `drain`은 webserver·docker 일시 실패를 상한 안에서 다시 시도한다. 상한을 넘으면 종료 코드 3으로 끝나고 **pause를 유지한다** —
-  원인을 본 뒤 다시 `drain`하거나 배포를 접고 `restore`한다. QUEUED run도 기다린다(공용 daemon이 꺼내 실행하고 끝낸다).
-- `restore`는 원래 코드 기본값을 따르던 instigator는 reset으로 기본값 추종에 돌리고, 명시 RUNNING은 start, 명시 STOPPED는 그대로
-  둔다. 하나가 실패해도 나머지를 끝까지 되돌린 뒤 종료 코드 2로 알린다. 집합이 snapshot과 다르면 되돌릴 수 있는 것은 되돌리고,
-  다른 이름이 `--expect-removed`·`--expect-added`로 준 것과 정확히 같을 때만 0으로 끝난다. 다시 실행해도 안전하다.
-- **실패 처리**: `--confirm`까지 간 apply는 성공이든 rollback이든 끝난 뒤 반드시 `restore`한다. Manager가
-  `rollbackDeferredForQuiet=true`로 rollback을 미뤘으면 run·worker가 스스로 끝나 rollback이 마무리될 때까지 pause를 유지하고,
-  그 뒤 `restore`한다. 배포를 시작하지 않고 접을 때도 `restore`한다.
-- `check`는 Manager와 같은 조건을 한 번 본다(0 통과, 1 미통과, 2 오류).
-- snapshot 파일에는 비밀이 없다(instigator 이름·상태). 배포 기록과 함께 두고 git에는 넣지 않는다.
+- **빌드와 이미지 적재는 `pause` 전에 끝낸다.** `--long-first`는 5분 주기 수집을 돌게 두고 긴 수집이 끝나기를 먼저 기다린다. 모두 멈춘
+  시간은 짧은 수집이 끝나기를 기다리는 시간과 교체, 되살리기뿐이다. 유가처럼 오래 걸리는 수집은 끊지 않고 기다린다.
+- **`pause`가 0으로 끝났을 때만 교체한다.** 시간을 넘기면(3) 도구가 이미 되살렸다. 4는 꺼진 것이 남았다는 뜻이니 적힌 이름을 먼저 본다.
+- `--confirm`까지 간 교체는 성공이든 되돌리기든 끝난 뒤 반드시 `restore`한다. Manager가 `rollbackDeferredForQuiet=true`로 되돌리기를
+  미뤘으면, 되돌리기가 끝날 때까지 멈춘 채로 두고 그 뒤 `restore`한다.
+- **이름이 달라지는 release**: Manager의 사후 검사는 receipt와 이름의 집합을 그대로 견주므로, 추가나 삭제가 있으면 교체 뒤에 거절된다.
+  예외는 Manager가 이름을 정해 허용한 새 일정뿐이고(`mobility_*` 7개, `kric_route_collection_job_schedule`,
+  `rail_amenity_collection_job_schedule`), 코드의 기본값이 `STOPPED`여야 한다. 이때 `restore`에 `--expect-added`로 새 이름을 모두 적는다.
+  새 일정은 그 뒤에 따로 켠다.
+- 같은 공용 Dagster를 쓰는 다른 앱의 배포와 동시에 하지 않는다.
 
 ## 고속도로 이력 유일 키·원본 열·하루 분할 배포(창 B·C0·C1·C2, 2026-12, PR #349·#350·#351)
 
@@ -1209,7 +1241,7 @@ REMOTE_APP_DIR=/home/digitie/apps/kor-travel-transport \
 0022는 `fuel_latest_prices` materialized view를 증분 테이블로 바꾸고 migration 안에서 한 번 채운다.
 `deploy-server14.sh`는 daemon을 멈추고 활성 실행을 비운 뒤 교체하므로 보통은 빈틈이 없다. 그래도 드레인을
 건너뛴 수동 반영이나 혼합 릴리스 창에서는 옛 Dagster 코드가 (1) 지워진 view를 refresh하려다 실패하고
-(2) 그 전에 커밋한 유가 행이 새 테이블에 반영되지 않아 다음 오피넷 수집(최대 약 8시간)까지 빠질 수 있다.
+(2) 그 전에 커밋한 유가 행이 새 테이블에 반영되지 않아 다음 오피넷 수집(최대 약 9시간 20분)까지 빠질 수 있다.
 배포가 health를 통과한 뒤 아래를 실행한다. 단조 upsert라 수집과 겹쳐도 안전하고 다시 실행해도 같다.
 
 ```bash
@@ -1220,7 +1252,7 @@ docker exec kor-travel-transport-backend-1 python scripts/backfill-fuel-latest-p
 ```
 
 `--apply`는 전 이력 upsert를 한 트랜잭션으로 돌려(statement timeout 15분) `fuel_latest_prices` 행 잠금을
-끝날 때까지 쥔다. **오피넷 수집 시각(KST 00·08·16시, 약 35분 소요)을 피해서** 돌린다 — 겹치면 수집기의
+끝날 때까지 쥔다. **오피넷 수집 시각(KST 00:00·06:40·16:00, 약 35분 소요)을 피해서** 돌린다 — 겹치면 수집기의
 증분 upsert가 같은 행 잠금을 기다리다 앱 `statement_timeout`(60초)에 걸려 그 수집이 실패할 수 있다(다음 수집이
 회복한다). 읽기 전용 점검은 잠금을 잡지 않는다.
 
@@ -1580,7 +1612,7 @@ Dockerfile은 #129부터 `uv.lock`을 따른다. 그래도 lock과 운영 `:code
 수 없을 때도 `--no-drain`이 필요하다. 이렇게 끊긴 유가 run은 결과를 남기지 못하므로 회수 sensor가 오피넷 상태에
 `실행 소실`을 기록하고 `transport_fuel_freshness.lost_attempt` 한 줄을 남긴다(`docs/runbooks/dagster-recovery.md`). 복구가
 끝나면 관리 화면에서 그 run을 "재시도"해 같은 회차를 체크포인트에서 이어 한다(정기 예약은 옮기지 않는다). 재시도하지
-않으면 다음 정기 tick(최대 8시간)까지 유가가 갱신되지 않는다.
+않으면 다음 정기 tick(최대 9시간 20분)까지 유가가 갱신되지 않는다.
 
 그다음 나머지 새 project를 멈추고, 옛 env를 되돌리고, 옛 스택을 rollback 태그로 재생성한다
 (code-server·webserver → backend·gateway·frontend → daemon 마지막, `--no-deps --no-build
@@ -1751,7 +1783,7 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
    `TRANSPORT_COLLECTION_ENABLED=false`는 고속도로 수집까지 끄므로 쓰지 않는다 — ADR-014 결정 7·[B9](../audits/2026-10-13-odroid-transition-design.md#컨텍스트)).
 3. **참조 로드(쿼터 창)**: fresh DB이므로 KRIC 시간표(≤500회/48 h — `.env.server14.example:55-57`), 해상 기준정보(3일마다 03:00,
    run당 data.go.kr 요청 3건 — `backend/app/dagster/definitions.py:599`, `docs/architecture/shared-db-dagster.md` 수집 일정 표),
-   휴게소 기준정보·유가(ADR-013), Opinet 유가(8시간 주기; 4b의 Chromium smoke가 통과한 경우만)가 각 schedule의 다음 tick에서
+   휴게소 기준정보·유가(ADR-013), Opinet 유가(하루 3번; 4b의 Chromium smoke가 통과한 경우만)가 각 schedule의 다음 tick에서
    채워진다. 1~2일 걸린다; 수동으로 앞당기지 않는다(한도).
 4. **5(consumer 전환 — 공개 경로 먼저, 그 뒤 n150 stop → Map 게이트)**: n150 `ensure map`(transport URL `.13:14001` 기본값 반영,
    code-server 재생성 — Map은 HAProxy가 아니라 이 주소로 직접 부른다) → odroid `/health` 200·첫 5분 스냅샷 SUCCESS 확인 뒤
@@ -2012,7 +2044,7 @@ curl http://localhost:8000/v1/admin/collector-status
 - 첫 실패부터 다음 성공까지 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
   (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다). 공개 지도와 공개 주유소 화면은 마지막 성공 뒤 24시간이 넘어야
   "가격 오래됨"과 지연 안내를 보인다.
-- 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
+- 마지막 성공에서 17시간 20분이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
   `KorTravelTransportFuelDataStale`(위험)이 울린다. **27.5시간이 지나면 Map용 주유소 export가 503이 된다**
   ([service-exports §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예)). PinVi가 읽는 상태 API는
   503이 되지 않고 마지막 전국 가격을 수집 시각과 함께 계속 준다.
@@ -2139,7 +2171,7 @@ curl -X POST http://localhost:8000/v1/admin/collect
 
 - **DB:** `0077_ev_live_status`가 표 네 개를 더한다. 기존 표는 바꾸지 않는다.
 - **환경변수:** `EV_STATUS_POLL_ENABLED`(기본 false). 켜면 API가 하루 840회까지 상태를 부른다. 같은 키로 다른 곳에서 함께 켜지 않는다.
-- **순서:** migration, API와 코드 서버(상태 받기는 켠 채로), 전기차 충전소 전량 한 번, 공개 게이트웨이, 공개 화면이다. 전량은 7분쯤이고 유가 수집(00·08·16시와 그 뒤의 재시도)과 겹치지 않게 한다. 전량이 끝나기 전에는 상태를 부르지 않고 새 지도는 503 `EXPORT_NO_HISTORY`다.
+- **순서:** migration, API와 코드 서버(상태 받기는 켠 채로), 전기차 충전소 전량 한 번, 공개 게이트웨이, 공개 화면이다. 전량은 15분쯤이고 유가 수집(00:00·06:40·16:00과 그 뒤의 재시도)과 겹치지 않게 한다. 전량이 끝나기 전에는 상태를 부르지 않고 새 지도는 503 `EXPORT_NO_HISTORY`다.
 - **일정:** 새 일정은 없다. `mobility_ev_collection_job_schedule`이 매시 22분에 확인한다. 실제로 받는 때는 매월 8일 02:22와, 상태가 끊겼을 때 하루 한 번이다.
 - **확인:** 10분 뒤 `/v1/transport/ev/stations?limit=1`의 `status_received_at`이 앞으로 가는지, `ev_status_runs`의 마지막 회차가 `ok`인지 본다. API의 최고 메모리를 배포 전과 견준다. 20MB 넘게 늘었으면 끄고 별도 프로세스로 옮긴다.
 - **되돌리기:** 받기만 멈추려면 환경변수를 끄고 API를 다시 만든다. 이전 이미지로 가려면 새 migrate 이미지로 `alembic downgrade 0076_collection_schedules`를 먼저 실행한다.

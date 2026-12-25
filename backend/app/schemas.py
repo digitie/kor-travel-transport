@@ -803,7 +803,7 @@ class TransportPlaceMapResponse(BaseModel):
     fuel_statistics: list[FuelViewportStatistics] = Field(default_factory=list)
     fuel_viewport_sigungu: list[FuelViewportSigungu] = Field(default_factory=list, description="include_viewport_sigungu=true일 때만 포함. 주유소 수 내림차순 최대 40곳")
     fuel_viewport_sigungu_total: int = Field(default=0, description="include_viewport_sigungu=true일 때만 포함. 화면 안 전체 시군구 수")
-    fuel_center_sigungu: FuelCenterSigungu | None = Field(default=None, description="center_longitude·center_latitude를 줄 때만 포함. 지도 중심에서 가장 가까운 오피넷 주유소의 시군구(근사). 반경 약 33 km 안에 주유소가 없으면 null")
+    fuel_center_sigungu: FuelCenterSigungu | None = Field(default=None, description="center_lon·center_lat을 줄 때만 포함. 지도 중심에서 가장 가까운 오피넷 주유소의 시군구(근사). 반경 약 33 km 안에 주유소가 없으면 null")
     kind_totals: dict[str, int] = Field(default_factory=dict)
     clusters: list[TransportPlaceMapCluster] = Field(default_factory=list)
     fuel_prices_stale: bool = Field(default=False, description="확인된 최신 유가 읽기 모델 지연 여부. false는 직후 발생한 늦은 원본 커밋까지 보증하지 않습니다.")
@@ -1623,10 +1623,20 @@ class CollectorStatusResponse(BaseModel):
     recent_runs: list[CollectionRunStatus]
 
 
+class ReadyResponse(BaseModel):
+    status: Literal["ok"]
+    ready: Literal[True]
+
+
+class VersionResponse(BaseModel):
+    service: str
+    version: str
+    #: 이미지를 만든 커밋.
+    commit: str
+
+
 class HealthResponse(BaseModel):
     status: str
-    database: str
-    seeded: bool
     release_sha: str
     #: T3 기준정보 본문 코드 지문(ADR-016). 배포 직후 준비가 code-server와 API의 본문 namespace를 대조한다.
     reference_payload_fingerprint: str | None = None

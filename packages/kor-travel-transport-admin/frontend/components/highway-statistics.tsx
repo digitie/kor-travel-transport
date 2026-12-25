@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -27,7 +29,7 @@ export function HighwayStatistics() {
         <Link className={inlineLink} href="/highways">지도에서 확인</Link>
       </FilterActions>
     </FilterBar>
-    {state.error ? <Alert variant="destructive"><AlertDescription>고속도로 통계를 불러오지 못했습니다.</AlertDescription></Alert> : !state.rows ? <p role="status" className="text-sm text-text-secondary">최근 구간 관측을 확인하는 중입니다…</p> : null}
+    {state.error ? <Alert variant="destructive"><AlertDescription><ErrorText>{state.error}</ErrorText></AlertDescription></Alert> : !state.rows ? <p role="status" className="text-sm text-text-secondary">최근 구간 관측을 확인하는 중입니다…</p> : null}
     <HighwaySpeedMetrics stats={stats} route={route} sampleSegments={sampleSegments} state={state} />
     <HighwaySpeedTable stats={stats} />
   </div>;
@@ -36,7 +38,7 @@ export function HighwayStatistics() {
 
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
 function useHighwayStatistics() {
-  const [state, setState] = useState<{ rows?: SpeedObservation[]; checked?: string; error?: boolean }>({});
+  const [state, setState] = useState<{ rows?: SpeedObservation[]; checked?: string; error?: string }>({});
   const [route, setRoute] = useState("");
   // 노선 선택지: 1일 통계(서버 캐시 60초)의 교통 노선과 조회 표본의 합집합이다. 표본에 없는 노선도 고를 수 있다.
   const [routeLabels, setRouteLabels] = useState<Record<string, string>>({});
@@ -64,7 +66,7 @@ function useHighwayStatistics() {
         setRouteLabels((labels) => ({ ...labels, ...Object.fromEntries(data.items.filter((row) => row.route_no)
           .map((row) => [row.route_no!, highwayRouteLabel(row.route_no, row.route_name)])) }));
       })
-      .catch(() => { if (!controller.signal.aborted) setState((current) => ({ ...current, error: true })); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setState((current) => ({ ...current, error: failureNote("고속도로 통계를 불러오지 못했습니다.", reason) })); });
     return () => controller.abort();
   }, [revision, route, trafficRevision]);
   useEffect(() => {
@@ -100,7 +102,7 @@ function HighwaySpeedMetrics({ stats, route, sampleSegments, state }: Pick<Retur
 
 function HighwaySpeedTable({ stats }: Pick<ReturnType<typeof useHighwayStatistics>, "stats">) {
   return (<SectionCard title="속도가 낮은 구간부터" description="출발 전 관심 노선의 정체 위치와 방향을 확인하세요.">
-      <div className="overflow-x-auto [&_:is(th,td):nth-child(4)]:text-right"><VirtualTable ariaLabel="조회 결과" data={[...(stats?.rows ?? [])].sort((a, b) => a.speed! - b.speed!).slice(0, 100)} getRowId={(row) => String(row.identity_key)} virtualized={false} columns={[{ id: 'column0', header: '노선', cell: ({ row: { original: row } }) => <>{highwayRouteLabel(row.route_no, row.route_name)}</> },
+      <div className="[&_:is(th,td):nth-child(4)]:text-right"><VirtualTable ariaLabel="조회 결과" data={[...(stats?.rows ?? [])].sort((a, b) => a.speed! - b.speed!).slice(0, 100)} getRowId={(row) => String(row.identity_key)} virtualized={false} columns={[{ id: 'column0', header: '노선', cell: ({ row: { original: row } }) => <>{highwayRouteLabel(row.route_no, row.route_name)}</> },
 { id: 'column1', header: '구간', cell: ({ row: { original: row } }) => <>{(row as SpeedObservation & { conzone_name?: string }).conzone_name ?? "구간명 미제공"}</> },
 { id: 'column2', header: '방향', cell: ({ row: { original: row } }) => <>{(row as SpeedObservation & { direction?: string }).direction ?? "—"}</> },
 { id: 'column3', header: '속도(km/h)', cell: ({ row: { original: row } }) => <span className="tabular-nums">{decimal(row.speed)}</span> },

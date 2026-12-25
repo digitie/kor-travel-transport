@@ -184,7 +184,7 @@ test("직접 링크의 요청 ID를 검증하고 확정된 HTTP 요약만 표시
   const calls = await fixtures(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/ops?view=logs&id=invalid");
-  await expect(page.getByText("요청 ID 형식을 확인해 주세요.")).toBeVisible();
+  await expect(page.getByText("요청 번호 형식을 확인해 주세요.")).toBeVisible();
   expect(calls).toEqual([]);
   await page.route("**/api/ops/timeline/" + id, route => route.fulfill({ json: {
     data: { request_id: id, items: [{ app: "transport", at, kind: "request", ref: id, summary: "조회 완료" }],

@@ -240,7 +240,7 @@ def test_held_failure_serves_a_cache_refilled_by_the_public_route(detail_client,
 def test_flights_export_requires_service_token_and_allowed_peer(detail_client):
     path = FLIGHTS.format(iata="GMP")
     assert detail_client.get(path).status_code == 404
-    assert "code" not in detail_client.get(path).json()
+    assert detail_client.get(path).json()["code"] == "ROUTE_NOT_FOUND"
     assert detail_client.get(path, headers={"X-Kor-Travel-Transport-Service-Token": "x" * 40}).status_code == 404
     remote = TestClient(detail_client.app, client=("192.168.1.50", 40000))
     assert remote.get(path, headers=HEADERS).status_code == 404

@@ -81,9 +81,8 @@
 
 고속도로 소통·돌발은 `python-krex-api`의 `traffic.flow`/`traffic.incident`를 사용하고,
 오피넷 지역별 공개 화면은 `python-opinet-api`의 `OpinetBrowserCollector`를 사용한다.
-Playwright 수집은 공식 Open API 대체가 아니라 공개 화면의 실험적 수집이며, 현재 pin된
-provider의 기본 전체 실행 간격은 8시간이다. provider 정책상 허용 범위는 8~12시간이고
-24시간 내 최대 3회다.
+Playwright 수집은 공식 Open API 대체가 아니라 공개 화면의 실험적 수집이며, 전국 수집은
+하루 3번(KST 00:00, 06:40, 16:00)이다.
 
 현재 실시간 기본 수집원은 `15056803`이며, 인천 주차/요금 API는 별도 플래그로 분리되어 있다.
 비행편 정보는 주차 현황 수집과 분리된 조회용 API이며, 하루 흐름 오버레이 차트의 마커 표시 용도로만 사용한다.
@@ -165,7 +164,7 @@ n150 배포와 상태 확인은 [n150 배포 런북](docs/runbooks/deployment.md
 - `TRUSTED_HOSTS_CSV`는 운영 도메인/내부 호스트만 허용한다.
 - `ENABLE_API_DOCS=false`로 공개 API 문서를 닫는다.
 - 백업/복원·수동 수집·좌표 보정 API(`/v1/admin/*`·`/v1/transport/admin/*`, `collector-status` 제외)는
-  `x-transport-admin-token` 관리자 토큰이 있어야 열리고, 공개 웹 앱에는 백업·수동 수집 UI가 없다(ADR-012).
+  `X-Kor-Travel-Transport-Admin-Proxy-Secret` 관리자 토큰(옛 이름 `x-transport-admin-token`)이 있어야 열리고, 공개 웹 앱에는 백업·수동 수집 UI가 없다(ADR-012).
   수동 수집은 운영자가 호스트에서 토큰과 함께 직접 호출한다.
 
 ## 실데이터 수집
@@ -216,8 +215,7 @@ OPINET_BROWSER_TIMEOUT_MS=60000
   `collection_runs.trigger=transport_scheduler`로 분리한다.
 - 고속도로 소통·돌발은 기본 5분 주기(`TRANSPORT_COLLECT_INTERVAL_SECONDS`)로 저장한다.
   소통 행과 돌발 행은 각각 `(source, identity_key, observed_at)` unique로 중복을 막는다.
-- 오피넷 Playwright 수집은 pin된 provider의 기본 8시간 throttle(허용 범위 8~12시간,
-  24시간 내 최대 3회)을 따른다. 화면 자동화가 실패하면 오류를 숨기지 않고
+- 오피넷 Playwright 수집은 하루 3번(KST 00:00, 06:40, 16:00)이다. 화면 자동화가 실패하면 오류를 숨기지 않고
   `transport_collection_states`와 `raw_api_responses`에 남긴다.
 
 동작 방식:
@@ -237,7 +235,7 @@ OPINET_BROWSER_TIMEOUT_MS=60000
 현재 데이터 즉시 갱신:
 
 ```bash
-curl -X POST -H "x-transport-admin-token: $TRANSPORT_ADMIN_WRITE_TOKEN" http://localhost:8000/v1/admin/collect
+curl -X POST -H "X-Kor-Travel-Transport-Admin-Proxy-Secret: $TRANSPORT_ADMIN_WRITE_TOKEN" http://localhost:8000/v1/admin/collect
 ```
 
 상태 확인:

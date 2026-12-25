@@ -1,13 +1,15 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 
 import "./globals.css";
 import { AppShell } from "@/components/app-shell";
 import { DashboardProvider } from "@/lib/dashboard-context";
 
 export const metadata: Metadata = {
-  title: "parking-radar",
+  title: { default: "공항 주차 - 현황", template: "공항 주차 - %s" },
   description: "국내 공항 주차 현황과 요금 계산을 위한 반응형 대시보드"
 };
+
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (

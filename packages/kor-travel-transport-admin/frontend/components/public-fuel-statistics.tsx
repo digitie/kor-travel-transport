@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { ArrowLeft, MapPin } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
@@ -42,7 +44,7 @@ export function PublicFuelStatisticsPage() {
     <section className="public-fuel-stats-controls" aria-label="조회 조건">
       <Segmented legend="범위" name="area" options={PUBLIC_FUEL_AREAS} value={view.area}
         onChange={area => update({ area: area as PublicFuelArea, region: "" })} />
-      <RegionPicker area={view.area} list={list} region={state.region ?? view.region} onChange={region => update({ region })} />
+      <RegionPicker area={view.area} list={list} shownError={current.error} region={state.region ?? view.region} onChange={region => update({ region })} />
       <Segmented legend="유종" name="product" value={view.product} onChange={code => update({ product: code })}
         options={PUBLIC_FUEL_PRODUCTS.map(code => [code, fuelProductLabel(code)])}
         disabled={view.area === "highway" ? PUBLIC_FUEL_PRODUCTS.filter(code => !HIGHWAY_PRODUCTS.includes(code)) : []}
@@ -84,13 +86,17 @@ function SubstitutionNotices({ replacedProduct, substitution, product, shown }: 
   </div>;
 }
 
-function RegionPicker({ area, list, region, onChange }: { area: PublicFuelArea; list: ResourceView<PublicFuelStatistics>; region: string; onChange: (region: string) => void }) {
+function RegionPicker({ area, list, shownError, region, onChange }: { area: PublicFuelArea; list: ResourceView<PublicFuelStatistics>; shownError: ResourceView<PublicFuelStatistics>["error"]; region: string; onChange: (region: string) => void }) {
   // 유종을 바꿔 새 목록을 기다리는 동안에는 같은 범위의 직전 목록을 그대로 보인다(선택이 깜박이지 않게).
   const items = list.data?.items ?? (list.previous?.scope === listScope(area) ? list.previous.items : undefined);
   if (area === "nationwide") return null;
   const props = { items, pending: list.pending && !items, failed: Boolean(list.error) && !items, region, onChange };
-  if (area === "sigungu") return <SigunguPicker {...props} />;
-  return <SingleRegionPicker highway={area === "highway"} {...props} />;
+  // 선택 칸의 글에는 요청 번호를 넣을 수 없어 칸 아래에 둔다. 아래 통계가 같은 실패를 이미 알리면 되풀이하지 않는다.
+  const error = props.failed && list.error?.message !== shownError?.message ? list.error : undefined;
+  return <>
+    {area === "sigungu" ? <SigunguPicker {...props} /> : <SingleRegionPicker highway={area === "highway"} {...props} />}
+    {error ? <p className="public-fuel-stats-meta" role="alert"><ErrorText>{error.message}</ErrorText></p> : null}
+  </>;
 }
 
 type PickerProps = { items?: PublicFuelMetrics[]; pending: boolean; failed: boolean; region: string; onChange: (region: string) => void };
@@ -204,7 +210,7 @@ type Tie = NonNullable<PublicFuelMetrics["cheapest_stations"]>[number];
 function TiedStations({ selected, scope, count, product }: { selected: PublicFuelMetrics; scope: string; count: number; product: string }) {
   const [open, setOpen] = useState(false);
   const inline = (selected.cheapest_stations ?? []).length > 0;
-  const [loaded, setLoaded] = useState<{ key: string; rows?: Tie[]; failed?: boolean }>({ key: "" });
+  const [loaded, setLoaded] = useState<{ key: string; rows?: Tie[]; failed?: string }>({ key: "" });
   const key = `${scope}:${selected.product_code ?? ""}:${selected.scope_key}`;
   useEffect(() => {
     if (!open || inline) return;
@@ -213,7 +219,7 @@ function TiedStations({ selected, scope, count, product }: { selected: PublicFue
     statisticsGet(path, controller.signal, { maxAgeMs: 60_000 }).then(value => {
       const items = (value as { items?: PublicFuelMetrics[] }).items ?? [];
       if (!controller.signal.aborted) setLoaded({ key, rows: items.find(item => item.scope_key === selected.scope_key)?.cheapest_stations ?? [] });
-    }, () => { if (!controller.signal.aborted) setLoaded({ key, failed: true }); });
+    }, (reason: unknown) => { if (!controller.signal.aborted) setLoaded({ key, failed: failureNote("목록을 불러오지 못했습니다. 닫았다 다시 펼쳐 보세요.", reason) }); });
     return () => controller.abort();
   }, [open, inline, key, scope, selected.product_code, selected.scope_key]);
   const rows = (inline ? selected.cheapest_stations ?? [] : loaded.key === key ? loaded.rows ?? [] : []).filter(row => row.price === selected.minimum_price);
@@ -221,7 +227,7 @@ function TiedStations({ selected, scope, count, product }: { selected: PublicFue
   return <details className="public-fuel-stats-ties" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>같은 최저가 {count}곳 보기</summary>
     {waiting ? <p className="public-fuel-stats-pending">불러오는 중…</p>
-      : loaded.key === key && loaded.failed ? <p>목록을 불러오지 못했습니다. 닫았다 다시 펼쳐 보세요.</p>
+      : loaded.key === key && loaded.failed ? <p role="alert"><ErrorText>{loaded.failed}</ErrorText></p>
       : <><ul>{rows.map(row => { const link = publicMapHref(row, product); return <li key={row.station_key}>
           <strong>{row.name}</strong>{row.address ? ` · ${row.address}` : ""}{link ? <> · <a className="public-fuel-stats-link" href={link}>지도</a></> : null}
         </li>; })}</ul>

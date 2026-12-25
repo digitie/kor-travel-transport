@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote, failureText } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { VirtualTable, type ColumnDef } from "@kor-travel/ui/virtual-table";
 
 import { CircleHelp, Clock, ClockAlert, LoaderCircle } from "lucide-react";
@@ -356,7 +358,7 @@ export function FuelPriceTrend({ rows }: { rows: History[] }) {
   return <><p className="fuel-stat-chart-key">선: 평균 · 세로선 양 끝: 최저·최고 (원/L)</p>
     {rows.some(row => row.minimum_price == null || row.maximum_price == null) ? <p className="fuel-stat-extremes-note text-xs text-text-secondary">일부 날짜의 최저·최고가는 미제공입니다. 평균가로 대신 채우지 않습니다.</p> : null}
     <FuelPriceChart label="최근 30일 유종별 평균·최저·최고 유가" series={products.map(product => ({ product, points: rows.filter(row => (row.product_code ?? "B027") === product).map(row => ({ time: row.day, average: row.average_price, minimum: row.minimum_price, maximum: row.maximum_price, cheapest: row.cheapest_station, generated_at: row.generated_at })) }))} />
-    <details className="fuel-stat-table overflow-x-auto"><summary className="flex min-h-11 cursor-pointer items-center text-sm text-text-secondary">일별 가격 표</summary><VirtualTable ariaLabel="30일 유가 관측값" data={rows} getRowId={row => `${row.product_code ?? "B027"}:${row.day}`} virtualized={false} columns={[
+    <details className="fuel-stat-table"><summary className="flex min-h-11 cursor-pointer items-center text-sm text-text-secondary">일별 가격 표</summary><VirtualTable ariaLabel="30일 유가 관측값" data={rows} getRowId={row => `${row.product_code ?? "B027"}:${row.day}`} virtualized={false} columns={[
       { id: "date", header: "날짜(KST)", cell: ({ row: { original: row } }) => row.day },
       { id: "product", header: "유종", cell: ({ row: { original: row } }) => fuelProductLabel(row.product_code ?? "B027") },
       { id: "average", header: "평균(원/L)", cell: ({ row: { original: row } }) => money(row.average_price) },
@@ -418,7 +420,7 @@ function FuelTrendTable({ unit, label, points, columns }: { unit: string; label:
       <p className="sr-only" role="status">{`${unit} 가격 표 ${current}/${pages}쪽 · ${count(start + 1)}–${count(start + shown.length)}번째 / 총 ${count(ordered.length)}건`}</p>
       <OffsetPager ariaPrefix={`${unit} 가격 표`} page={current} totalPages={pages} totalCount={ordered.length} currentCount={shown.length} onPageChange={next => { const target = Math.max(1, Math.min(pages, next)); paged.current = target !== current; setPage(target); }} />
     </div> : null}
-    <div className="fuel-stat-table overflow-x-auto">
+    <div className="fuel-stat-table">
       <VirtualTable ariaLabel={pages > 1 ? `${label} ${current}/${pages}쪽` : label} data={shown} getRowId={point => `${point.product_code}:${point.day}`} virtualized={false} columns={columns} />
     </div>
   </details>;
@@ -434,10 +436,10 @@ function FuelLongTrendSection({ period, trend }: { period: Exclude<Period, "30">
     if (trend.error && document.activeElement === section.current) section.current?.querySelector<HTMLButtonElement>(".fuel-long-trend-retry")?.focus();
   }, [trend.pending, trend.error]);
   const body = trend.pending ? <p role="status" className="text-sm text-text-secondary">추이 조회 중…</p>
-    : trend.error ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive">{trend.error}</p>
+    : trend.error ? <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-sm text-destructive"><ErrorText>{trend.error}</ErrorText></p>
       <Button type="button" variant="outline" size="sm" className="fuel-long-trend-retry" onClick={() => { retried.current = true; section.current?.focus(); trend.retry(); }}>추이 다시 조회</Button></div>
     : trend.data ? <FuelLongTrend trend={trend.data} period={period} /> : null;
-  return <div ref={section} tabIndex={-1} className="fuel-long-trend outline-none" aria-busy={trend.pending}>{body}</div>;
+  return <div ref={section} tabIndex={-1} className="fuel-long-trend outline-hidden" aria-busy={trend.pending}>{body}</div>;
 }
 const productOrder = (code: string) => FUEL_CHART_ORDER.includes(code) ? FUEL_CHART_ORDER.indexOf(code) : FUEL_CHART_ORDER.length;
 function StationAddress({ station }: { station?: FuelChartStation | null }) {
@@ -474,7 +476,7 @@ export function FuelStatisticsPage() {
       <Button className="fuel-stat-refresh" type="button" variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>새로고침</Button>
     </div>
     <FuelStatisticsResult pending={pending} error={error} shownData={shownData} selected={selected} product={product} comparisonRows={comparisonRows} period={period} trend={trend} />
-    {shownData?.items.length ? <div className="fuel-stat-table overflow-x-auto"><FuelCategoryTable shownData={shownData} setScopeKey={setScopeKey} /></div> : null}
+    {shownData?.items.length ? <div className="fuel-stat-table"><FuelCategoryTable shownData={shownData} setScopeKey={setScopeKey} /></div> : null}
     {!pending && !error && selected ? <details className="fuel-driving-details"><summary>차량 운영비 비교 · {fuelProductLabel(selected.product_code ?? "B027")}</summary><FuelDriverStatistics metrics={selected} /></details> : null}
   </section>;
 }
@@ -491,16 +493,16 @@ function useFuelStatistics() {
   const [data, setData] = useState<Statistics | null>(null);
   // 페이지 응답이 새로 올 때마다 올린다. 장기 추이는 이 값으로 다시 읽는다(새로고침 직후 옛 응답으로 한 번 더 읽지 않는다).
   const [dataVersion, setDataVersion] = useState(0);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [pending, setPending] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    setPending(true); setError(false);
+    setPending(true); setError("");
     const search = new URLSearchParams({ scope, product_code: product });
     if (scopeKey) search.set("scope_key", scopeKey);
     transportGet<Statistics>(`transport/fuel/statistics?${search}`, controller.signal).then((value) => {
       if (!controller.signal.aborted) { setData(value); setDataVersion(version => version + 1); setDataContext(`${scope}/${product}`); setPending(false); }
-    }).catch(() => { if (!controller.signal.aborted) { setError(true); setPending(false); } });
+    }).catch((reason: unknown) => { if (!controller.signal.aborted) { setError(failureNote("통계를 불러오지 못했습니다. 새로고침해 주세요.", reason)); setPending(false); } });
     return () => controller.abort();
   }, [scope, product, scopeKey, reload]);
   const shownData = dataContext === `${scope}/${product}` ? data : null;
@@ -535,7 +537,7 @@ function useFuelLongTrend(period: Period, scope: string, product: string, shownD
     transportGet<Trend>(`transport/fuel/statistics/history?${search}`, controller.signal).then(data => {
       if (!controller.signal.aborted) setState({ pending: false, error: null, data, context });
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setState({ pending: false, error: error instanceof Error && /[가-힣]/.test(error.message) ? error.message : "장기 추이를 불러오지 못했습니다.", data: null, context });
+      if (!controller.signal.aborted) setState({ pending: false, error: failureText(error, "장기 추이를 불러오지 못했습니다."), data: null, context });
     });
     return () => controller.abort();
   }, [context, key, to, scope, product, period]);
@@ -620,7 +622,7 @@ function FuelPriceComparison({ metrics, history }: Pick<Parameters<typeof FuelSt
 
 function FuelStatisticsResult({ pending, error, shownData, selected, product, comparisonRows, period, trend }: Pick<ReturnType<typeof useFuelStatistics>, "pending" | "error" | "shownData" | "selected" | "product" | "comparisonRows" | "period" | "trend">) {
   if (pending) return <p role="status" className="text-sm text-text-secondary">통계 조회 중…</p>;
-  if (error) return <p role="alert" className="text-sm text-destructive">통계를 불러오지 못했습니다. 새로고침해 주세요.</p>;
+  if (error) return <p role="alert" className="text-sm text-destructive"><ErrorText>{error}</ErrorText></p>;
   if (!shownData) return null;
   return <>
       <p className="fuel-collection-basis">{shownData.generated_at ? `수집 기준 ${dateTime(shownData.generated_at)}` : "첫 수집 완료 후 통계가 생성됩니다."}{shownData.update_pending ? " · 최신 수집 통계 반영 대기" : ""}</p>

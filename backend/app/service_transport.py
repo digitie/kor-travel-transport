@@ -236,7 +236,7 @@ def build_transport_router(settings, get_db, cache):
         service_date: date | None = Query(None, alias="date", description="운항일(KST). 비우면 오늘이다."),
         session=Depends(reading),
     ):
-        """그날의 계획 출발편. 실제 운항·결항 정보가 아니다. 저장된 자료만 읽고 원천을 부르지 않는다."""
+        """그날의 계획 출발편과 확실한 편의 운항예보. 실제 운항·결항 결과가 아니다. 저장된 자료만 읽고 원천을 부르지 않는다."""
         today = to_seoul(now_utc()).date()
         day = service_date or today
         if not today <= day < today + timedelta(days=settings.ferry_timetable_storage_days):

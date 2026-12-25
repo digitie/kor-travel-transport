@@ -15,10 +15,10 @@ import yaml
 _BACKEND = Path(__file__).resolve().parents[1]
 _ROOT = _BACKEND / "compose-contract" if (_BACKEND / "compose-contract").is_dir() else _BACKEND.parent
 _ROLES = {
-    "docker-compose.shared.yml": {"backend": 512, "dagster-code-server": 2560, "frontend": 384},
+    "docker-compose.shared.yml": {"backend": 640, "dagster-code-server": 2560, "frontend": 384},
     "docker-compose.transport-admin.yml": {"transport-admin-web": 512, "transport-api-gateway": 64},
 }
-# 공개 fuel 쌍은 별도 project이며 위 4032MiB 예산 합계에 들어가지 않는다.
+# 공개 fuel 쌍은 별도 project이며 위 4160MiB 예산 합계에 들어가지 않는다.
 _FUEL_ROLES = {"docker-compose.fuel.yml": {"fuel-api-gateway": 64, "fuel-web": 512}}
 _SWAP_MARGIN_MIB = 1
 
@@ -88,7 +88,7 @@ def test_valid_patch_is_accepted():
 
 
 def test_total_budget_is_explicit():
-    assert sum(mib for roles in _ROLES.values() for mib in roles.values()) == 4032
+    assert sum(mib for roles in _ROLES.values() for mib in roles.values()) == 4160
 
 
 def test_batch_code_server_is_cpu_capped_and_not_weighted_up():

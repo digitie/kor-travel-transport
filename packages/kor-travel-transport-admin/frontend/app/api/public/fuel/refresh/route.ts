@@ -73,14 +73,16 @@ async function fetchRefresh(
       signal,
     });
     if (response.ok) return NextResponse.json(await response.json(), { headers: NO_STORE });
+    const headers = new Headers(NO_STORE);
+    const requestId = response.headers.get("x-request-id");
+    if (requestId) headers.set("x-request-id", requestId);
     if (response.status === 429) {
-      const headers = new Headers(NO_STORE);
       const retryAfter = response.headers.get("retry-after");
       if (retryAfter) headers.set("retry-after", retryAfter);
       return NextResponse.json({ detail: "잠시 뒤 다시 시도해 주세요." }, { status: 429, headers });
     }
     if ([400, 404, 409, 422, 503].includes(response.status)) {
-      return NextResponse.json({ detail: "이 범위의 유가를 갱신할 수 없습니다." }, { status: response.status, headers: NO_STORE });
+      return NextResponse.json({ detail: "이 범위의 유가를 갱신할 수 없습니다." }, { status: response.status, headers });
     }
   } catch { /* 업스트림 상세 오류를 공개 응답에 포함하지 않는다. */ }
   return NextResponse.json({ detail: "유가 업데이트에 실패했습니다." }, { status: 502, headers: NO_STORE });
@@ -104,7 +106,9 @@ function streamRefresh(upstream: Promise<NextResponse>, abort: AbortController) 
       stream.enqueue(heartbeat);
       timer = setInterval(() => stream.enqueue(heartbeat), HEARTBEAT_INTERVAL_MS);
       void upstream.then(async response => {
-        finish(response.ok ? await response.text() : JSON.stringify({ error_status: response.status }));
+        finish(response.ok ? await response.text() : JSON.stringify({
+          error_status: response.status, request_id: response.headers.get("x-request-id") ?? undefined,
+        }));
       }).catch(() => finish(JSON.stringify({ error_status: 502 })));
     },
     cancel() {

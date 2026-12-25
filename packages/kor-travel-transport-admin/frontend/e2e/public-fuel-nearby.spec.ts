@@ -78,6 +78,8 @@ async function setup(page: Page, product = "B027") {
   await page.goto(`/?latitude=${center.latitude}&longitude=${center.longitude}&product=${product}`);
   await expect(page.getByRole("button", { name: "지도 도구" })).toHaveAttribute("aria-expanded", "false");
   await expect(rankRows(page)).toHaveCount(100);
+  // 목록은 지도의 첫 크기 맞춤에서도 채워진다. 지도를 읽는 시험은 지도가 다 열린 뒤에 시작한다.
+  await expect.poll(() => canvasOf(page).evaluate(el => Boolean((el as Partial<MapElement>)._maplibreMap))).toBe(true);
   return queries;
 }
 

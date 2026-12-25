@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
+import { MARKER_PALETTE, type MarkerColorCode } from "@kor-travel/ui/map-markers";
 import { hasFuelPrice, type FuelPrice, type PlaceKind } from "./journey";
 import { fuelProductLabel, shortFuelProductLabel } from "./transport-presentation";
-import { resolveMarkerColor, type PaletteCode } from "./vendor/map-marker-react";
+import { DEFAULT_MARKER_COLOR } from "./vendor/map-marker-react";
 
 // 장소 종류 → Map 마커(maki 이름 + P-01~P-16 팔레트 코드).
 // Map이 같은 데이터를 그릴 때 쓰는 값을 그대로 가져온다(kor-travel-map origin/main 399d6b6a):
@@ -12,13 +13,13 @@ import { resolveMarkerColor, type PaletteCode } from "./vendor/map-marker-react"
 // - airport: providers.krairport (category maki "airport", AIRPORT_MARKER_COLOR)
 // 철도역·항구·버스터미널은 Map provider가 없다. maki 이름은 Map category catalog
 // (TRANSPORT_STOP_TRAIN "rail", TOURISM_ACTIVITY_CRUISE "ferry", TRANSPORT_STOP_BUS "bus")에서,
-// 색은 위 넷과 겹치지 않는 팔레트 코드에서 골랐다.
-export const PLACE_MARKER_STYLE: Readonly<Record<PlaceKind, { markerIcon: string; markerColor: PaletteCode }>> = Object.freeze({
+// 색은 위 넷과 겹치지 않는 번호에서 골랐다. 번호가 뜻하는 색은 공용 `MARKER_PALETTE`가 정한다. 돌발이 빨강(P-01)이라 역은 남색(P-09)이다(소유자 결정 2026-12-25).
+export const PLACE_MARKER_STYLE: Readonly<Record<PlaceKind, { markerIcon: string; markerColor: MarkerColorCode }>> = Object.freeze({
   fuel_station: { markerIcon: "fuel", markerColor: "P-08" },
   rest_area: { markerIcon: "fast-food", markerColor: "P-06" },
-  highway_incident: { markerIcon: "roadblock", markerColor: "P-13" },
+  highway_incident: { markerIcon: "roadblock", markerColor: "P-01" },
   airport: { markerIcon: "airport", markerColor: "P-10" },
-  rail_station: { markerIcon: "rail", markerColor: "P-01" },
+  rail_station: { markerIcon: "rail", markerColor: "P-09" },
   ferry_port: { markerIcon: "ferry", markerColor: "P-15" },
   bus_terminal: { markerIcon: "bus", markerColor: "P-03" },
   public_parking_lot: { markerIcon: "parking", markerColor: "P-04" },
@@ -28,9 +29,14 @@ export function placeMarkerStyle(kind: string) {
   return PLACE_MARKER_STYLE[kind as PlaceKind] ?? { markerIcon: "marker", markerColor: null };
 }
 
-/** 겹친 지점 팝업의 색 점·종류 배지에 쓰는 hex. Map `coincidentEntryColor`와 같은 해석이다. */
+/** 색 번호의 배지 색과 그 위에 얹는 글자의 색. 모르는 번호는 기본 파랑에 흰 글자다. */
+export function markerColors(code: string | null): { hex: string; labelColor: string } {
+  return MARKER_PALETTE[code as MarkerColorCode] ?? { hex: DEFAULT_MARKER_COLOR, labelColor: "#FFFFFF" };
+}
+
+/** 겹친 지점 팝업의 색 점·종류 배지에 쓰는 hex. */
 export function placeMarkerColor(kind: string): string {
-  return resolveMarkerColor(placeMarkerStyle(kind).markerColor);
+  return markerColors(placeMarkerStyle(kind).markerColor).hex;
 }
 
 // Map `lib/price-marker-label.ts`와 같은 짧은 표기·순서(휘발유 → 경유 → 고급유).

@@ -225,6 +225,14 @@ describe("api client", () => {
     );
   });
 
+  test.each([
+    ["머리말", new Response("{}", { status: 503, headers: { "x-request-id": "req-1" } })],
+    ["본문", Response.json({ detail: "혼잡", request_id: "req-1" }, { status: 503 })],
+  ])("keeps the request id of a failed response from the %s", async (_, response) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response));
+    await expect(buildApiClient("http://localhost:8000").getAirports()).rejects.toMatchObject({ status: 503, requestId: "req-1" });
+  });
+
   test("requests the collector status endpoint", async () => {
     const fetchMock = vi
       .fn()

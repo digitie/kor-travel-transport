@@ -1,5 +1,7 @@
 "use client";
 
+import { failureNote } from "@/lib/failure-text";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useEffect, useState } from "react";
 import { dateTime, serviceTime, transportGet } from "@/lib/journey";
 import { dayNames, holidayNotice, type MetroTimetable } from "@/lib/metro-timetable";
@@ -26,7 +28,7 @@ export function RailTimetables({ placeIds }: { placeIds: number[] }) {
   const ids = placeIds.join(",");
   const [period, setPeriod] = useState("");
   const [reload, setReload] = useState(0);
-  const [state, setState] = useState<{ key: string; selection: string; data?: Response; error?: boolean }>({ key: "", selection: "" });
+  const [state, setState] = useState<{ key: string; selection: string; data?: Response; error?: Error }>({ key: "", selection: "" });
   const selection = `${ids}/${period}`;
   const key = `${selection}/${reload}`;
   useEffect(() => {
@@ -37,7 +39,7 @@ export function RailTimetables({ placeIds }: { placeIds: number[] }) {
     else params.set("allow_holiday_fallback", "true");
     transportGet<Response>(`transport/rail/timetables?${params}`, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setState({ key, selection, data }); })
-      .catch(() => { if (!controller.signal.aborted) setState((previous) => ({ key, selection, error: true, data: previous.selection === selection ? previous.data : undefined })); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setState((previous) => ({ key, selection, error: reason instanceof Error ? reason : new Error(String(reason)), data: previous.selection === selection ? previous.data : undefined })); });
     return () => controller.abort();
   }, [ids, period, selection, key]);
   // 다음 예정은 저장 시간표를 현재 시각과 비교한 값이다. 외부 KRIC 호출은 발생하지 않는다.
@@ -54,11 +56,11 @@ export function RailTimetables({ placeIds }: { placeIds: number[] }) {
       <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-text-primary">예정 시간표</h3><InfoButton label="예정 시간표">KRIC 제공 예정 시각입니다. 실시간 도착·변경·지연 정보는 반영되지 않을 수 있습니다. 오늘 기준으로 확인 가능한 이후 출발부터 표시합니다.</InfoButton></div>
       <FilterBar>
         <FilterField label="시간표 기준"><NativeSelect value={period} onChange={(event) => setPeriod(event.target.value)}><NativeSelectOption value="">오늘 · 공휴일 확인</NativeSelectOption><NativeSelectOption value="8">평일</NativeSelectOption><NativeSelectOption value="7">토요일</NativeSelectOption><NativeSelectOption value="9">휴일</NativeSelectOption></NativeSelect></FilterField>
-        <FilterActions><Button type="button" variant="outline" disabled={pending} onClick={() => setReload((value) => value + 1)}>시간표 새로고침</Button></FilterActions>
+        <FilterActions><Button type="button" variant="outline" loading={pending} onClick={() => setReload((value) => value + 1)}>시간표 새로고침</Button></FilterActions>
       </FilterBar>
     </div>
     {pending ? <p role="status" className="text-sm text-text-secondary">{data ? "최신 예정 시각을 확인하는 중입니다…" : "저장된 예정 시간표를 확인하는 중입니다…"}</p> : null}
-    {current?.error && !pending ? <Alert variant="destructive"><AlertDescription>{data ? "최신 조회에 실패해 이전 저장 조회 결과를 표시합니다. 다음 예정 시각은 다시 확인해 주세요." : "시간표를 불러오지 못했습니다. 시간표 새로고침으로 다시 확인해 주세요."}</AlertDescription></Alert> : null}
+    {current?.error && !pending ? <Alert variant="destructive"><AlertDescription><ErrorText>{failureNote(data ? "최신 조회에 실패해 이전 저장 조회 결과를 표시합니다. 다음 예정 시각은 다시 확인해 주세요." : "시간표를 불러오지 못했습니다. 시간표 새로고침으로 다시 확인해 주세요.", current.error)}</ErrorText></AlertDescription></Alert> : null}
     {data?.basis === "calendar_unavailable" ? <p className={caveat}>공휴일을 확인하지 못했습니다. 평일·토요일·휴일을 직접 선택해 저장 시간표를 확인해 주세요.</p> : null}
     {data?.basis === "overnight_unresolved" ? <p className={caveat}>새벽 운행일은 확인이 필요합니다. 평일·토요일·휴일 시간표를 선택해 참고해 주세요.</p> : null}
     {data?.items.map((table) => <section key={table.place_id} aria-label={`${table.station_name} 예정 출발`}>

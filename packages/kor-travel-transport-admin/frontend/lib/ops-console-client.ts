@@ -1,3 +1,4 @@
+import { withRequestId } from "@kor-travel/ui/request-id";
 import {
   createOpsActionAdapter, isOpsAccessDenied, opsCapabilitiesKey, type OpsCapabilities,
   type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsLivePollData, type OpsMeta, type OpsPage,
@@ -33,7 +34,8 @@ function denied(response: Response, path: string, problem?: Problem | null) {
   if (isOpsAccessDenied(response)) return true;
   if (response.status !== 404) return false;
   // 사라진 개별 대상과 관리자 토큰을 거부한 은폐 응답을 구분한다. 볼 수 없는 동작은 찾을 수 없다고만 한다.
-  return !problem?.code || problem.code === "OPS_UNAVAILABLE"
+  // ROUTE_NOT_FOUND는 고유한 사유가 없다는 공통 값이라 `code`가 없는 것과 같다.
+  return !problem?.code || problem.code === "ROUTE_NOT_FOUND" || problem.code === "OPS_UNAVAILABLE"
     || path === "resources" || path === "capabilities" || path.startsWith("live/");
 }
 
@@ -44,7 +46,7 @@ export async function readOps<T>(path: string, signal?: AbortSignal): Promise<En
     const hidden = denied(response, path, problem);
     if (hidden && !signal?.aborted) discardAdminView();
     const id = response.headers.get("x-request-id") ?? problem?.request_id;
-    const error = new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 ID ${id}` : ""}`);
+    const error = new Error(withRequestId(`조회 실패 (${problem?.code ?? response.status})`, id));
     throw Object.assign(error, { status: hidden && response.status === 404 ? 403 : response.status, requestId: id });
   }
   const envelope = await response.json();
@@ -65,7 +67,7 @@ async function actionRequest(path: string, init: RequestInit) {
     const problem = response.status === 404 ? await response.clone().json().catch(() => null) : null;
     if (denied(response, path, problem) && !init.signal?.aborted) discardAdminView();
   }
-  if (response.status >= 500) throw new Error("동작 결과 확인 불가");
+  if (response.status >= 500) throw Object.assign(new Error("동작 결과 확인 불가"), { requestId: response.headers.get("x-request-id") ?? undefined });
   return response;
 }
 
@@ -103,7 +105,7 @@ export async function readActionDetail(id: string, signal: AbortSignal): Promise
       return { data: { result: problem.code === "IDEMPOTENCY_IN_PROGRESS" ? "processing" : "blocked" } };
     }
     if (response.status === 404 && problem?.code === "ACTION_NOT_FOUND") return { data: { result: "missing" } };
-    throw new Error("동작 조회 실패 (" + response.status + ")");
+    throw new Error(withRequestId("동작 조회 실패 (" + response.status + ")", response.headers.get("x-request-id") ?? problem?.request_id));
   }
   const { data } = await response.json() as Envelope<ActionState>;
   if (data.result == null || data.reason_code === "IDEMPOTENCY_IN_PROGRESS") {

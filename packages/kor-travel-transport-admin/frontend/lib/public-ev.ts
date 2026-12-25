@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { statusIsFresh } from "./ev-stations";
-import { TransportError } from "./journey";
+import { errorRequestId, TransportError } from "./journey";
 
 /** 충전 속도. 서버가 최대 출력으로 정한다(40kW 미만, 40kW 이상 100kW 미만, 100kW 이상). 출력을 모르면 null이다. */
 const speed = z.enum(["slow", "fast", "rapid"]);
@@ -56,7 +56,7 @@ export const readDetail = (value: unknown): EvDetail => detail.parse(value);
 class NotPublished extends Error {}
 /** 혼잡. 상태와 `Retry-After`를 담아 `loadWithTransientRetry`가 다시 물을 때를 정한다. */
 class Busy extends TransportError {
-  constructor(response: Response) { super("조회 혼잡", response.status, Number(response.headers.get("retry-after")) || 0); }
+  constructor(response: Response) { super("조회 혼잡", response.status, Number(response.headers.get("retry-after")) || 0, undefined, errorRequestId(response)); }
 }
 class Missing extends Error {}
 export const isMissing = (error: unknown) => error instanceof Missing;
@@ -76,7 +76,7 @@ export async function loadPublicEv<T = unknown>(path: string, signal?: AbortSign
     const body = await response.json().catch(() => null) as { code?: unknown } | null;
     throw body?.code === "EXPORT_NO_HISTORY" ? new NotPublished() : new Busy(response);
   }
-  if (!response.ok) throw new Error("조회 실패");
+  if (!response.ok) throw new TransportError("조회 실패", response.status, 0, undefined, errorRequestId(response));
   return response.json();
 }
 
@@ -87,8 +87,8 @@ export type EvView = { west: number; south: number; east: number; north: number;
 export function mapPath(view: EvView | null, speeds: readonly EvSpeed[]) {
   if (!view || !speeds.length) return null;
   const params = new URLSearchParams({
-    min_longitude: view.west.toFixed(5), min_latitude: view.south.toFixed(5),
-    max_longitude: view.east.toFixed(5), max_latitude: view.north.toFixed(5),
+    min_lon: view.west.toFixed(5), min_lat: view.south.toFixed(5),
+    max_lon: view.east.toFixed(5), max_lat: view.north.toFixed(5),
     zoom: String(Math.min(20, Math.max(4, Math.floor(view.zoom)))),
   });
   if (speeds.length < EV_SPEEDS.length) params.set("speed", speeds.join(","));
