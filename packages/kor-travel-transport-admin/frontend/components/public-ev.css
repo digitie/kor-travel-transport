@@ -6,7 +6,7 @@
     --kt-map-cluster: var(--text-primary);
     --kt-map-chosen: var(--brand);
     --kt-map-label: var(--text-primary);
-    --kt-map-grip: oklch(75% .02 255);
+    --kt-map-grip: color-mix(in oklch, var(--control-line) 64%, var(--card));
     --kt-map-row-mark: 34px;
     background: var(--card); color: var(--text-primary); font-size: .9375rem; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere;
   }
@@ -14,7 +14,7 @@
   .ev-canvas { position: absolute !important; inset: 0; }
 
   /* 충전 속도 표시. 번개 수와 길이가 색과 함께 다르다. */
-  .ev-speed { display: inline-flex; flex: none; align-items: center; justify-content: center; align-self: center; width: 34px; height: 18px; border-radius: 9px; background: var(--ev-unknown); color: #fff; }
+  .ev-speed { display: inline-flex; flex: none; align-items: center; justify-content: center; align-self: center; width: 34px; height: 18px; border-radius: 9px; background: var(--ev-unknown); color: var(--card); }
   .ev-speed[data-speed="slow"] { background: var(--ev-slow); }
   .ev-speed[data-speed="fast"] { background: var(--ev-fast); }
   .ev-speed[data-speed="rapid"] { background: var(--ev-rapid); }
