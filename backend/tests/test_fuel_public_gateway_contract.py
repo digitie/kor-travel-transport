@@ -1,5 +1,6 @@
 """fuel 공개 쌍의 좁은 경로·method·고정 upstream과 compose 분리를 검증한다."""
 
+import re
 from pathlib import Path
 
 import yaml
@@ -21,6 +22,27 @@ KIND_QUERY_CASES = [
     ("KiNd=rail_station", 200),
     ("kind=rail_station;kind=ferry_port", 200),
 ]
+
+
+FUEL_TABLES = ("location ~ ^/v1/transport/fuel/(stations|statistics|price-distribution|area-catalog"
+               "|region-boundary|stations/[1-9][0-9]*/price-history)$")
+# backend로 넘기는 경로는 이것뿐이다. 값은 그 경로가 쓰는 사전 요청 판정 변수다.
+PROXIED_LOCATIONS = {
+    "location = /health": "$fuel_preflight",
+    "location = /readyz": "$fuel_preflight",
+    "location = /v1/transport/fuel/places": "$fuel_preflight",
+    "location = /v1/transport/fuel/statistics/history": "$fuel_preflight",
+    "location = /v1/transport/fuel/nearby": "$fuel_nearby_preflight",
+    FUEL_TABLES: "$fuel_preflight",
+}
+
+
+def _proxied_locations(text):
+    """`proxy_pass`가 있는 location의 머리와 본문. 블록 밖의 `proxy_pass`는 놓치지 않게 따로 센다."""
+    blocks = re.findall(r"^    (location [^\n]*?) \{\n(.*?)^    \}$", text, flags=re.M | re.S)
+    found = {head: body for head, body in blocks if "proxy_pass " in body}
+    assert sum(body.count("proxy_pass ") for body in found.values()) == text.count("proxy_pass ")
+    return found
 
 
 def test_fuel_compose_is_separate_two_role_reader_without_database_or_secrets():
@@ -60,7 +82,7 @@ def test_gateway_uses_fixed_fuel_alias_and_rejects_other_readers_and_credentials
     assert "proxy_hide_header Set-Cookie;" in text
     assert "location / { return 404; }" in text
     assert "if ($fuel_read_method = 0) { return 405; }" in text
-    assert text.count("proxy_pass ") == 5
+    assert set(_proxied_locations(text)) == set(PROXIED_LOCATIONS)
     assert "stations/[1-9][0-9]*/price-history" in text
     assert "|price-distribution|" in text
     assert "|statistics|price-distribution|" in text
@@ -78,8 +100,11 @@ def test_public_cors_is_exact_and_preflight_never_reaches_upstream():
     assert '"OPTIONS:https://fuel.digitie.mywire.org:GET" 1;' in text
     assert '"OPTIONS:https://fuel.digitie.mywire.org:HEAD" 1;' in text
     assert "~^OPTIONS: 2;" in text
-    assert text.count("if ($fuel_preflight = 1) { return 204; }") == 4
-    assert text.count("if ($fuel_preflight = 2) { return 403; }") == 4
+    for head, body in _proxied_locations(text).items():
+        variable = PROXIED_LOCATIONS[head]
+        refused = body.index(f"if ({variable} = 2) {{ return 403; }}")
+        allowed = body.index(f"if ({variable} = 1) {{ return 204; }}")
+        assert refused < allowed < body.index("proxy_pass "), head
     assert "add_header Access-Control-Allow-Credentials" not in text
     assert 'add_header Access-Control-Allow-Origin "*"' not in text
     # 장소 지도 429·504의 Retry-After를 다른 출처 화면도 읽어 재조회 시각을 정한다.

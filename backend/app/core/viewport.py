@@ -1,13 +1,14 @@
 """지도 범위와 중심의 질의(공용 OpenAPI 규약 M6).
 
-`min_lon`…`max_lat`과 `center_lon`, `center_lat`이 정본이고, 옛 이름(`min_longitude` 등)도 받는다. 한 요청에는 한 벌만 쓴다.
+`min_lon`…`max_lat`과 `center_lon`, `center_lat`이 정본이고, 옛 이름(`min_longitude` 등)도 받는다. 한 요청에는 한 벌만 쓴다. 섞으면
+400이고, 일부만 주거나 값이 틀리면 422다.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, NamedTuple
 
-from fastapi import HTTPException, Query
+from fastapi import HTTPException, Query, Request
 from pydantic import FiniteFloat
 
 Bounds = tuple[float, float, float, float]
@@ -27,29 +28,38 @@ class Center(NamedTuple):
     latitude: float
 
 
-def _one(new: tuple, old: tuple, detail: str) -> tuple | None:
-    """완전한 한 벌. 둘 다 비면 None이고, 일부만 있거나 두 벌이 섞이면 422다."""
-    given = [group for group in (new, old) if any(value is not None for value in group)]
-    if not given:
-        return None
-    if len(given) > 1 or None in given[0]:
+_NEW_NAMES = {"min_lon", "min_lat", "max_lon", "max_lat", "center_lon", "center_lat"}
+_OLD_NAMES = {"min_longitude", "min_latitude", "max_longitude", "max_latitude", "center_longitude", "center_latitude"}
+
+
+def _one(request: Request, new: tuple, old: tuple, detail: str) -> tuple | None:
+    """완전한 한 벌. 둘 다 비면 None이다."""
+    names = request.query_params.keys()
+    if names & _NEW_NAMES and names & _OLD_NAMES:
+        raise HTTPException(400, "지도 범위와 중심은 새 이름(min_lon 등)과 옛 이름(min_longitude 등)을 섞어 보낼 수 없습니다.")
+    given = new if any(value is not None for value in new) else old
+    if None not in given:
+        return given
+    if any(value is not None for value in given):
         raise HTTPException(422, detail)
-    return given[0]
+    return None
 
 
 def map_bounds(
+    request: Request,
     min_lon: Longitude = None, min_lat: Latitude = None, max_lon: Longitude = None, max_lat: Latitude = None,
     min_longitude: OldLongitude = None, min_latitude: OldLatitude = None,
     max_longitude: OldLongitude = None, max_latitude: OldLatitude = None,
 ) -> Bounds | None:
-    return _one((min_lon, min_lat, max_lon, max_lat), (min_longitude, min_latitude, max_longitude, max_latitude),
-                "지도 범위는 최소·최대 경도와 위도를 모두, 한 가지 이름으로 지정해야 합니다.")
+    return _one(request, (min_lon, min_lat, max_lon, max_lat), (min_longitude, min_latitude, max_longitude, max_latitude),
+                "지도 범위는 최소·최대 경도와 위도를 모두 지정해야 합니다.")
 
 
 def map_center(
+    request: Request,
     center_lon: CenterLongitude = None, center_lat: CenterLatitude = None,
     center_longitude: OldLongitude = None, center_latitude: OldLatitude = None,
 ) -> Center | None:
-    found = _one((center_lon, center_lat), (center_longitude, center_latitude),
-                 "지도 중심은 경도와 위도를 함께, 한 가지 이름으로 지정해야 합니다.")
+    found = _one(request, (center_lon, center_lat), (center_longitude, center_latitude),
+                 "지도 중심은 경도와 위도를 함께 지정해야 합니다.")
     return Center(*found) if found else None

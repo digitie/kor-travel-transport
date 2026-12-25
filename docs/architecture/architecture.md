@@ -228,7 +228,7 @@ PostgreSQL이며 provider의 재생 가능한 로컬 체크포인트를 API·통
   - `/readyz`는 DB에 닿지 않으면 503이다. 컨테이너 healthcheck, 배포의 기다리기, 공개 화면의 상태 확인이 이것을 본다.
   - `/version`은 이미지를 만든 커밋을 준다. 공개 게이트웨이는 열지 않는다.
 - 지도 범위와 중심의 질의는 `min_lon,min_lat,max_lon,max_lat`과 `center_lon,center_lat`이다(장소 지도, 전기차 지도와 목록).
-  옛 이름(`min_longitude` 등)도 받는다. 한 요청에 두 벌을 섞거나 일부만 주면 422다.
+  옛 이름(`min_longitude` 등)도 받는다. 한 요청에 두 벌을 섞으면 400, 일부만 주면 422다.
 - `GET /v1/parking/current`
   - 현재 주차 현황
 - `GET /v1/parking/analytics/timeseries`

@@ -1025,7 +1025,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/admin/auth-events", "get"): (404,),
             ("/v1/admin/auth-events", "post"): (404,),
             # 장소 지도는 혼잡(입장 거절)을 429, 25초 시한 초과를 504로 알린다(둘 다 Retry-After).
-            ("/v1/transport/features/places", "get"): (429, 504),
+            ("/v1/transport/features/places", "get"): (400, 429, 504),
             # 실시간 TAGO 시간표는 설정·참조 데이터·상류 provider 상태를 함께 반영한다.
             ("/v1/transport/bus/timetable", "get"): (404, 429, 502, 503),
             ("/v1/transport/rail/timetables", "get"): (404,),
@@ -1033,8 +1033,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/transport/rail/departures", "get"): (404,),
             ("/v1/transport/admin/rail-station-mappings/automatic", "get"): (404, 409, 503),
             ("/v1/transport/admin/rail-station-mappings/automatic", "post"): (404, 409, 503),
-            ("/v1/transport/ev/stations", "get"): (409, 429, 503, 504),
-            ("/v1/transport/ev/map", "get"): (429, 503, 504),
+            ("/v1/transport/ev/stations", "get"): (400, 409, 429, 503, 504),
+            ("/v1/transport/ev/map", "get"): (400, 429, 503, 504),
             ("/v1/transport/ev/search", "get"): (429, 503, 504),
             ("/v1/transport/ev/stations/{station_id}", "get"): (404, 409, 503),
             # 내부 서비스 export는 토큰·접속 주소가 맞지 않으면 경로를 숨기고(404), 근거 수집이
