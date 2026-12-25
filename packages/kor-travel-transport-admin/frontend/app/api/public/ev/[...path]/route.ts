@@ -9,6 +9,16 @@ const mapKeys = new Set(["zoom", "speed", "center_lon", "center_lat", ...bounds]
 const number = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const speeds = /^(?:slow|fast|rapid)(?:,(?:slow|fast|rapid)){0,2}$/;
 
+const oldNames = /^(min|max|center)_(lon|lat)(?:gitude|itude)$/;
+
+/** 배포 전에 열어 둔 화면은 옛 이름(`min_longitude` 등)으로 묻는다. 옛 이름만 오면 새 이름으로 바꾸고, 섞여 오면 null이다. */
+function currentNames(search: URLSearchParams) {
+  const keys = [...search.keys()];
+  if (!keys.some(key => oldNames.test(key))) return search;
+  if (keys.some(key => /_(?:lon|lat)$/.test(key))) return null;
+  return new URLSearchParams([...search].map(([key, value]) => [key.replace(oldNames, "$1_$2"), value]));
+}
+
 /** 지도와 검색의 질의. 범위의 순서와 값은 뒤에서 한 번 더 확인한다. */
 function validRead(search: URLSearchParams, map: boolean) {
   if (search.size !== new Set(search.keys()).size) return false;
@@ -54,8 +64,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   const map = path.length === 1 && path[0] === "map";
   const found = path.length === 1 && path[0] === "search";
   if (!health && !list && !detail && !map && !found) return new NextResponse(null, { status: 404 });
-  const search = request.nextUrl.searchParams;
-  if (health ? search.size !== 0 : map || found ? !validRead(search, map) : !validQuery(search, list)) {
+  const search = currentNames(request.nextUrl.searchParams);
+  if (!search || (health ? search.size !== 0 : map || found ? !validRead(search, map) : !validQuery(search, list))) {
     return new NextResponse(null, { status: 422, headers });
   }
 

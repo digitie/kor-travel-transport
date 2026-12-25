@@ -61,6 +61,25 @@ it("409·429·미게시 503을 구분하고 내부 오류의 본문을 숨긴다
   }
 });
 
+it("옛 좌표 이름만 온 질의는 새 이름으로 바꿔 보내고, 섞인 질의는 거절한다", async () => {
+  vi.stubEnv("TRANSPORT_UI_MODE", "ev");
+  vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12309");
+  const fetcher = vi.fn().mockImplementation(async () => Response.json({ items: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  const old = "?min_longitude=126.9&min_latitude=37&max_longitude=127&max_latitude=38";
+  const box = "?min_lon=126.9&min_lat=37&max_lon=127&max_lat=38";
+  expect((await call("map", old + "&zoom=12&center_longitude=127&center_latitude=37.5")).status).toBe(200);
+  expect((await call("stations", old + "&limit=10")).status).toBe(200);
+  expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+    "http://127.0.0.1:12309/v1/transport/ev/map" + box + "&zoom=12&center_lon=127&center_lat=37.5",
+    "http://127.0.0.1:12309/v1/transport/ev/stations" + box + "&limit=10",
+  ]);
+  for (const query of [old + "&zoom=12&center_lon=127&center_lat=37.5", old + "&zoom=12&min_lon=126.9", old + "&zoom=12&min_longitude=126.9"]) {
+    expect((await call("map", query)).status).toBe(422);
+  }
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
 it("지도와 검색은 정한 질의만 보내고 1분 동안 다시 쓰게 한다", async () => {
   vi.stubEnv("TRANSPORT_UI_MODE", "ev");
   vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12309");
