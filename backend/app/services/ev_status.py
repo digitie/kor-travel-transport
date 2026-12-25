@@ -66,7 +66,7 @@ _RECOUNT = """
     WHERE s.station_id = a.station_id
       AND (s.slow_available, s.fast_available, s.rapid_available, s.unknown_available)
           IS DISTINCT FROM (a.slow, a.fast, a.rapid, a.unknown)"""
-_RECOUNT_ALL = _RECOUNT.format(where="")
+_RECOUNT_CHANGED = _RECOUNT.format(where="WHERE station_id IN (SELECT station_id FROM changed_ev_chargers)")
 _RECOUNT_SOME = _RECOUNT.format(where="WHERE station_id = ANY(CAST(:ids AS text[]))")
 
 
@@ -345,42 +345,59 @@ _STAGE = (
     "CREATE TEMP TABLE new_ev_stations (LIKE ev_stations INCLUDING DEFAULTS) ON COMMIT DROP",
     "CREATE TEMP TABLE new_ev_chargers (LIKE ev_charger_status) ON COMMIT DROP",
 )
-_STAGE_READY = (
-    "CREATE UNIQUE INDEX ON new_ev_stations (station_id)",
-    "CREATE UNIQUE INDEX ON new_ev_chargers (station_id, charger_id)",
-    "ANALYZE new_ev_stations",
-    "ANALYZE new_ev_chargers",
-)
 _STATION_COLUMNS = {
     "name": "text", "address": "text", "longitude": "float8", "latitude": "float8", "max_kw": "float8",
     "search_text": "text", "slow_total": "smallint", "fast_total": "smallint", "rapid_total": "smallint",
     "unknown_total": "smallint",
 }
-#: 바뀐 행만 고친다. `ON CONFLICT`는 그대로인 행도 모두 잠가 회차를 오래 막는다.
+_CHARGER_CHANGED = """(n.speed <> c.speed OR n.updated > c.updated
+             OR (c.updated IS NULL AND (n.updated, n.status) IS DISTINCT FROM (c.updated, c.status))
+             OR (n.updated = c.updated AND n.status IS DISTINCT FROM c.status AND c.status IS NOT NULL))"""
+#: 잠그기 전에 바뀐 행을 골라 둔다. 그사이 회차는 더 늦은 상태로만 바꾸므로, 여기서 빠진 행은 다시 볼 필요가 없다.
+#: 행을 더하고 지우는 곳은 게시뿐이고, 게시끼리는 `lock_generation`이 한 줄로 세운다.
+_COMPARE = (
+    "CREATE UNIQUE INDEX ON new_ev_stations (station_id)",
+    "CREATE UNIQUE INDEX ON new_ev_chargers (station_id, charger_id)",
+    "ANALYZE new_ev_stations",
+    "ANALYZE new_ev_chargers",
+    """CREATE TEMP TABLE changed_ev_chargers ON COMMIT DROP AS
+       SELECT n.*, c.station_id IS NULL AS added FROM new_ev_chargers n
+       LEFT JOIN ev_charger_status c ON c.station_id = n.station_id AND c.charger_id = n.charger_id
+       WHERE c.station_id IS NULL OR """ + _CHARGER_CHANGED,
+    """CREATE TEMP TABLE gone_ev_chargers ON COMMIT DROP AS
+       SELECT c.station_id, c.charger_id FROM ev_charger_status c WHERE NOT EXISTS (
+         SELECT 1 FROM new_ev_chargers n WHERE n.station_id = c.station_id AND n.charger_id = c.charger_id)""",
+    # 충전기만 빠진 충전소의 대기 수도 다시 센다.
+    "INSERT INTO changed_ev_chargers (station_id, charger_id, speed, added)"
+    " SELECT DISTINCT ON (station_id) station_id, '', 0, false FROM gone_ev_chargers",
+    "CREATE TEMP TABLE changed_ev_stations ON COMMIT DROP AS"
+    " SELECT n.*, s.station_id IS NULL AS added FROM new_ev_stations n"
+    " LEFT JOIN ev_stations s ON s.station_id = n.station_id WHERE s.station_id IS NULL OR ("
+    + ", ".join("s." + name for name in _STATION_COLUMNS) + ") IS DISTINCT FROM ("
+    + ", ".join("n." + name for name in _STATION_COLUMNS) + ")",
+    "ANALYZE changed_ev_chargers",
+    "ANALYZE gone_ev_chargers",
+    "ANALYZE changed_ev_stations",
+)
+#: 잠근 뒤에는 고른 행만 쓴다.
 _MERGE = (
-    "DELETE FROM ev_charger_status c WHERE NOT EXISTS (SELECT 1 FROM new_ev_chargers n"
-    " WHERE n.station_id = c.station_id AND n.charger_id = c.charger_id)",
+    "DELETE FROM ev_charger_status c USING gone_ev_chargers g"
+    " WHERE g.station_id = c.station_id AND g.charger_id = c.charger_id",
     "DELETE FROM ev_stations s WHERE NOT EXISTS (SELECT 1 FROM new_ev_stations n WHERE n.station_id = s.station_id)",
     # 더 늦은 상태를 남긴다. 같은 시각에 상태가 다르면 `merge`처럼 어느 쪽도 믿지 않는다.
     """UPDATE ev_charger_status c SET speed = n.speed, updated = greatest(c.updated, n.updated),
               status = CASE WHEN c.updated IS NULL OR n.updated > c.updated THEN n.status
                             WHEN n.updated = c.updated AND n.status IS DISTINCT FROM c.status THEN NULL
                             ELSE c.status END
-       FROM new_ev_chargers n WHERE n.station_id = c.station_id AND n.charger_id = c.charger_id
-        AND (n.speed <> c.speed OR n.updated > c.updated
-             OR (c.updated IS NULL AND (n.updated, n.status) IS DISTINCT FROM (c.updated, c.status))
-             OR (n.updated = c.updated AND n.status IS DISTINCT FROM c.status AND c.status IS NOT NULL))""",
-    """INSERT INTO ev_charger_status (station_id, charger_id, speed, status, updated)
-       SELECT station_id, charger_id, speed, status, updated FROM new_ev_chargers n
-       WHERE NOT EXISTS (SELECT 1 FROM ev_charger_status c
-                         WHERE c.station_id = n.station_id AND c.charger_id = n.charger_id)""",
+       FROM changed_ev_chargers n WHERE NOT n.added AND n.station_id = c.station_id AND n.charger_id = c.charger_id
+        AND """ + _CHARGER_CHANGED,
+    "INSERT INTO ev_charger_status (station_id, charger_id, speed, status, updated)"
+    " SELECT station_id, charger_id, speed, status, updated FROM changed_ev_chargers WHERE added",
     "UPDATE ev_stations s SET " + ", ".join(f"{name} = n.{name}" for name in _STATION_COLUMNS)
-    + " FROM new_ev_stations n WHERE n.station_id = s.station_id AND ("
-    + ", ".join("s." + name for name in _STATION_COLUMNS) + ") IS DISTINCT FROM ("
-    + ", ".join("n." + name for name in _STATION_COLUMNS) + ")",
-    "INSERT INTO ev_stations SELECT * FROM new_ev_stations n"
-    " WHERE NOT EXISTS (SELECT 1 FROM ev_stations s WHERE s.station_id = n.station_id)",
-    _RECOUNT_ALL,
+    + " FROM changed_ev_stations n WHERE NOT n.added AND n.station_id = s.station_id",
+    f"INSERT INTO ev_stations (station_id, {', '.join(_STATION_COLUMNS)})"
+    f" SELECT station_id, {', '.join(_STATION_COLUMNS)} FROM changed_ev_stations WHERE added",
+    _RECOUNT_CHANGED,
 )
 
 
@@ -388,7 +405,7 @@ async def publish_stations(session, items: list[dict], at: datetime, received: d
     """전량을 게시하는 transaction에서 지도용 표를 맞춘다. 이미 받은 더 늦은 상태는 남긴다.
 
     `at`은 전량을 부르기 시작한 때, `received`는 전량과 함께 이어 받은 변경의 끝이다.
-    새 자료를 임시 표에 모두 담은 뒤에 `ev_status_feed`를 잠근다. 5분 회차는 표를 합치는 동안만 기다린다.
+    새 자료를 임시 표에 담고 바뀐 행을 고른 뒤에 `ev_status_feed`를 잠근다. 5분 회차는 그 행을 쓰는 동안만 기다린다.
     """
     if session.get_bind().dialect.name != "postgresql":
         return
@@ -396,7 +413,7 @@ async def publish_stations(session, items: list[dict], at: datetime, received: d
         await session.execute(text(statement))
     for start in range(0, len(items), 1000):
         await _stage_chunk(session, items[start:start + 1000])
-    for statement in _STAGE_READY:
+    for statement in _COMPARE:
         await session.execute(text(statement))
     await session.execute(text("SET LOCAL lock_timeout = '90s'"))
     await session.execute(text("INSERT INTO ev_status_feed (id) VALUES (1) ON CONFLICT DO NOTHING"))
