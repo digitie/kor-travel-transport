@@ -2170,6 +2170,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     subtitle=("관리자가 검증한 위치" if port.location_source == "admin_manual"
                               else "공식 기항지 위치" if port.location_source == "komsa_port_call"
                               else "도로명주소의 터미널·대합실 위치" if port.location_source == "juso_building"
+                              else "공공 자료의 선착장 위치" if port.location_source == "public_pier"
+                              else "추정 위치 · 승선 장소 확인 필요" if port.location_source == "public_pier_estimate"
                               else "지도 시설 위치 · 승선 장소 확인 필요" if port.location_source in ("vworld_place", "kakao_place")
                               else "외국 항구" if port.port_name in FOREIGN_PORTS
                               else "위치 확인 필요"),

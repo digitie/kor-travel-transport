@@ -55,10 +55,10 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   고친 뒤 운영 자료로 짝을 다시 재서 전후를 비교한다. 규칙은 [휴게소 연결 규칙](architecture/rest-area-links.md#알려진-한계).
 - [ ] **REST-LINK-PREFIX-PAIR-20261222 / P2 / Transport** — 앞부분만 같은 이름의 자동 짝(예: 밀양주유소와 밀양영남루(함양), 서울주유소와 서울만남(부산), 모두 0.85)이
   실제 자료에서 틀린 연결을 만드는지 확인한다. 운영의 자동 짝 가운데 이름이 앞부분만 같은 것을 모두 뽑아 사람이 본다. 틀린 짝이 있으면 규칙을 고친다.
-- [ ] **FERRY-CANCELLATION-20261223 / P2 / Transport** — 항구 시간표에 운항예보의 비운항을 붙인다. 두 원천은 번호가 다르지만 `ferry_port_codes.csv`로
-  이을 수 있다. 12-23 예보의 출발 기항지 코드 116개가 모두 KOMSA 목록에 있었다. 배 이름과 시각까지 맞을 때만 표시하고, 예보가 없으면 "모름"으로 둔다.
-- [ ] **FERRY-PORT-LINKS-20261223 / P2 / Transport** — 출발편이 있는데 좌표가 없는 국내 항구 42곳의 위치를 확인한다. 관리 화면 `/ferry`의
-  "위치 확인 필요"가 시간표가 많은 순서로 보여 준다. 규칙은 [좌표 운영 규칙](runbooks/port-coordinates.md#짝-표를-만든-방법-2026-12-23).
+- [ ] **FERRY-CANCELLATION-PINVI-20261225 / P2 / PinVi** — PinVi의 항구 시간표에 비운항을 보인다. 시간표 응답의 `forecast_status`와 `forecast_reason`을 읽는다.
+  `unknown`은 정상 운항으로 표시하지 않는다. 규칙은 [계약](architecture/service-exports.md#11-여객선-항구와-계획-시간표-2026-12-23).
+- [ ] **FERRY-PORT-LINKS-REST-20261225 / P3 / Transport** — 좌표를 정하지 못한 국내 항구 5곳(`고성-용암포`, `동해국제`, `목포삼학`, `당사_등대`, `서도/동도`)의
+  위치를 확인하고, 추정으로 넣은 3곳(`여수_신월`, `장도`, `대둔_오리`)을 확정한다. 까닭은 [좌표 운영 규칙](runbooks/port-coordinates.md#남은-42곳을-확인한-결과-2026-12-25).
 - [ ] **MOBILITY-SPECS-SAME-DAY-20261223 / P3 / Transport** — 여객선 제원 작업을 같은 날 두 번 돌리면 그날 두 척을 더 받는다. 하루 호출 한도 안이라 해는 없지만,
   손으로 다시 돌렸을 때 이미 받은 수를 빼고 받을지 정한다.
 - [ ] **FUEL-RERUN-ALERT-20261223 / P3 / Transport** — 유가 재시도 run을 사람이 다시 실행하면 회차 태그가 함께 복사돼, 그 회차를 이미 알렸으면 새 실패를 Telegram으로 알리지

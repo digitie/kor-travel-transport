@@ -17,10 +17,10 @@ from test_service_exports import HEADERS, _run, export_client  # noqa: F401
 PATH = "/v1/service/exports/ferry-ports"
 
 
-async def seed(s):
+async def seed(s, hidden="data_go_kr_port_guideline"):
     now = now_utc()
     ids = []
-    for i, source in enumerate(("admin_manual", "data_go_kr_port_guideline")):
+    for i, source in enumerate(("admin_manual", hidden)):
         row = FerryPort(source=MARITIME_SOURCE, port_id=f"P{i:03}", port_name=f"시험항-{i}",
                         latitude=37, longitude=127, location_source=source, location_point_count=1,
                         first_seen_at=now, last_seen_at=now)
@@ -30,6 +30,14 @@ async def seed(s):
     s.add(ReferenceExportState(kind="ferry-port", scope_key="ports", generation=str(uuid4()),
                               attempt_order=1, confirmed_at=now, member_ids=ids,
                               proof={"complete": True, "item_count": 2}, last_attempt_at=now))
+
+
+def test_estimated_pier_is_not_exported_as_a_location(export_client):
+    export_client.app.state.settings.transport_map_current_enabled = True
+    _run(export_client, lambda s: seed(s, "public_pier_estimate"))
+    known, estimate = export_client.get(PATH, headers=HEADERS).json()["items"]
+    assert known["latitude"] == 37 and known["location_point_count"] == 1
+    assert (estimate["latitude"], estimate["longitude"], estimate["location_point_count"]) == (None, None, 0)
 
 
 def test_port_projection_blocks_guideline_and_keeps_pages_fixed(export_client):
