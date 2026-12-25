@@ -71,6 +71,10 @@ class LeaseLost(RuntimeError):
     """다른 프로세스가 이어받았다. 이 회차는 더 쓰지 않는다."""
 
 
+class IncompletePages(ValueError):
+    """전체 건수보다 덜 받았는데 빈 쪽이 왔다. 바뀐 것이 없는 회차(전체 0건)와 다르다."""
+
+
 class BudgetSpent(RuntimeError):
     """상태 조회의 하루 몫을 다 썼다."""
 
@@ -149,8 +153,10 @@ async def fetch_pages(client: httpx.AsyncClient, key: str, reserve) -> AsyncIter
         del page
         count += rows
         yield changes
-        if count >= total or not rows:
+        if count >= total:
             return
+        if not rows:
+            raise IncompletePages
     raise ValueError("충전기 상태가 너무 많음")
 
 
@@ -264,7 +270,10 @@ async def poll(factory, key: str, *, client: httpx.AsyncClient | None = None) ->
                 async for changes in fetch_pages(http, key, reserve):
                     async with factory.begin() as session:
                         failures = (await _hold(session, owner)).failures
-                        counts["changed"] += await _store(session, changes)
+                        if changed := await _store(session, changes):
+                            # 뒤의 쪽이 실패해도 이 쪽은 남는다. 번호가 그대로면 ETag와 Valkey가 옛 답을 준다.
+                            await session.execute(text("UPDATE ev_status_feed SET revision = revision + 1 WHERE id = 1"))
+                            counts["changed"] += changed
                     counts["received"] += len(changes)
             async with factory.begin() as session:
                 feed = await _hold(session, owner)

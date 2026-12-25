@@ -459,6 +459,45 @@ async def test_valkey_answers_match_postgres(client, factory, shared):
     assert bodies(client) == again_on != replaced
 
 
+async def test_a_kept_page_of_a_failed_round_is_visible_everywhere(client, factory, shared):
+    """첫 쪽을 저장한 뒤 둘째 쪽이 실패해도 Valkey와 ETag가 옛 답을 주지 않는다."""
+    _, _, switch = shared
+    await ledger(factory, *scattered())
+    switch(True)
+    before = bodies(client)
+    params = dict(KOREA, zoom=6)
+    etag = client.get(MAP, params=params).headers["etag"]
+    rows = [(f"S{i:04}", "01", "3", "20261225010000") for i in range(400)]
+    # 둘째 쪽은 비어 온다. 전체 건수보다 덜 받았으니 끝난 것이 아니다.
+    source = Source(*rows, size=400, total=700)
+    received = (await feed(factory))["status_received_at"]
+    assert await poll(factory, source) == "failed" and len(source.seen) == 2
+    assert (await feed(factory))["status_received_at"] == received
+    kept = bodies(client)
+    again_ = client.get(MAP, params=params, headers={"If-None-Match": etag})
+    switch(False)
+    assert bodies(client) == kept != before
+    assert again_.status_code == 200 and again_.json()["counts"] == client.get(MAP, params=params).json()["counts"]
+    run, = await runs(factory)
+    assert (run.outcome, run.calls, run.received, run.error) == ("failed", 2, 400, "IncompletePages") and run.changed > 0
+    # 바뀐 것이 없는 회차는 성공이다.
+    assert await again(factory, Source()) == "ok"
+    run = (await runs(factory))[0]
+    assert (run.outcome, run.calls, run.received, run.error) == ("ok", 1, 0, None)
+    assert (await feed(factory))["status_received_at"] > received
+
+
+async def test_a_future_stamp_does_not_freeze_the_charger(client, factory):
+    """앞날의 시각은 상태 회차와 전량에서 모두 버린다. 몇 분의 시계 차이는 받는다."""
+    await ledger(factory, station("A", 100), station("B", 100, status="3", at="20991231235959"))
+    assert await poll(factory, Source(("A", "01", "3", "20991231235959"))) == "ok"
+    assert client.get("/v1/transport/ev/stations/A").json()["item"]["available"] == 1
+    soon = stamp(now_utc() + timedelta(minutes=2))
+    assert await again(factory, Source(("A", "01", "3", soon), ("B", "01", "2", "20261225010000"))) == "ok"
+    a, b = client.get("/v1/transport/ev/stations").json()["items"]
+    assert (a["available"], a["chargers"][0]["updated"], b["available"]) == (0, soon, 1)
+
+
 async def test_valkey_failures_only_slow_the_answer(client, factory, shared, monkeypatch):
     memory, store, switch = shared
     await ledger(factory, *scattered())

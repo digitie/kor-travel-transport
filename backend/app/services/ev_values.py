@@ -1,10 +1,14 @@
 """충전소 게시와 조회에서 공유하는 충전기 집계·시각 검증."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
+
+from app.core.time_utils import SEOUL_TZ
 
 STATION_ID = r"^[A-Za-z0-9_-]{1,64}$"
 CHARGER_KIND = r"^[0-9]{1,3}$"
 CHARGER_STATUS = r"^[0-9]{1,2}$"
+#: 원천과 우리 시계의 차이로 봐줄 만큼. 더 앞선 시각은 버린다.
+CLOCK_SKEW = timedelta(minutes=5)
 
 
 def summary(station):
@@ -18,10 +22,11 @@ def summary(station):
 
 
 def valid_stamp(value):
+    """한국 시각 14자리. 틀리거나 앞날이면 빈 글이다. 더 늦은 시각을 남기므로 앞날을 받으면 그 충전기의 상태가 굳는다."""
     if value and len(value) == 14 and value.isascii() and value.isdigit():
         try:
-            datetime.strptime(value, "%Y%m%d%H%M%S")
-            return value
+            if datetime.strptime(value, "%Y%m%d%H%M%S") <= datetime.now(SEOUL_TZ).replace(tzinfo=None) + CLOCK_SKEW:
+                return value
         except ValueError:
             pass
     return ""
