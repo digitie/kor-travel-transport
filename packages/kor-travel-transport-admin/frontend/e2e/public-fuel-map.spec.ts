@@ -101,7 +101,7 @@ for (const width of [375, 1440]) {
   });
 }
 
-for (const [width, height] of [[320, 568], [375, 812], [844, 390], [1440, 900]] as const) {
+for (const [width, height] of [[320, 568], [375, 812], [568, 320], [620, 360], [667, 375], [740, 360], [768, 360], [844, 390], [1440, 900]] as const) {
   test(`${width}px 배경지도를 못 그리면 요약 위에 한 줄로 알리고 없는 목록 보기로 안내하지 않는다`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     // isolatePublicFuel이 성공시키는 타일을 이 시험에서만 모두 실패시킨다(나중에 등록한 route가 먼저).

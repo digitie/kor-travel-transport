@@ -9,11 +9,20 @@
 
 /* 바탕지도 중단 안내는 현재 위치 단추(아래 10px, 높이 44px)보다 8px 위에 둔다. 눕힌 휴대폰은 위아래가 좁아 요약의 오른쪽에 둔다. */
 .public-fuel-surface { --kt-basemap-bottom: 62px; }
-@media (min-width: 37.5rem) and (max-height: 30rem) {
+@media (min-width: 48rem) and (max-height: 30rem) {
   .public-fuel-surface { --kt-basemap-bottom: 2.5rem; }
   .public-fuel-surface [data-slot="basemap-notice"] {
     inset-inline-start: 404px; inline-size: min(26rem, calc(100% - 404px - 56px)); max-block-size: calc(100% - 2.5rem - .5rem); overflow-y: auto;
   }
+}
+
+/* 768px보다 좁은 눕힌 휴대폰은 요약 옆에 글을 읽을 폭이 없다. 요약 아래, 현재 위치 단추의 오른쪽에 둔다. */
+@media (max-width: 47.9375rem) and (max-height: 30rem) and (orientation: landscape) {
+  .public-fuel-surface { --kt-basemap-bottom: 10px; }
+  .public-fuel-surface [data-slot="basemap-notice"] {
+    inset-inline-start: 64px; inline-size: calc(100% - 64px - 56px); max-block-size: calc(100% - 9rem); overflow-y: auto;
+  }
+  .public-fuel-surface:has([data-slot="basemap-notice"]) .maplibregl-ctrl-scale { display: none; }
 }
 
 .public-fuel-surface .maplibregl-ctrl-bottom-right { right: env(safe-area-inset-right); }
