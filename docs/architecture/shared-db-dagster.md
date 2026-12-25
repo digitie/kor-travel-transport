@@ -102,11 +102,11 @@ accepted)에서는 odroid의 PG에 이 DB를 **만들지 않는다**(Manager db-
 | job | KST schedule | 저장 대상 | 호출량 경계 |
 | --- | --- | --- | --- |
 | `realtime_collection_job` | 5분 | 공항 주차·요금(→ 기준정보 본문 준비) + 고속도로 소통·돌발 snapshot, 한 run에서 독립 사슬 | 기존 rate-limit/backoff, KREX quota/backoff |
-| `fuel_collection_job` | 8시간 | 주유소·유가 snapshot | Playwright provider throttle |
+| `fuel_collection_job` | 매일 00:00, 06:40, 16:00 | 주유소·유가 snapshot | Playwright provider throttle |
 | `rail_reference_collection_job` | 매일 03:00 due 평가 | KRIC 공개 XLSX 역사 기준정보 | 마지막 성공 뒤 48시간이 지난 경우만 1회 |
 | `maritime_reference_collection_job` | 매월 1·4·7…일 04:12 | 항구·터미널·선박종류 기준정보 | data.go.kr 요청 세 건을 순차 실행 |
 | `public_parking_reference_job` | 매월 4일 04:45 | 전국주차장 기준정보(`public_parking_lots`, 원천 `datagokr_parking_lots`) | data.go.kr 공식 파일 다운로드 페이지 순회(서비스키 미사용), run group `reference`. 다음 성공까지 직전 세대가 현재 집합이라 성공 간격은 정상이어도 28~31일(+run group 대기·같은 날 재실행)이다. 시스템은 90일(`public_parking_routes.STALE_AFTER`) 뒤에 stale로 표시한다. 운영 확인 기준: 이번 달 4일 04:45 KST 실행 뒤의 성공이 있는지(대략 마지막 성공 35일 이내) |
-| `ferry_timetable_collection_job` | 02:45부터 4시간마다 | 항구별 운항일 시간표 snapshot | run당 최대 280건, 배치 전용 2초 간격, 다음 run 재개 |
+| `ferry_timetable_collection_job` | 02:15부터 4시간마다 | 항구별 운항일 시간표 snapshot | run당 최대 280건, 배치 전용 2초 간격, 다음 run 재개 |
 
 [신규 교통 원천 7개](../design/2026-12-20-mobility.md)는 `mobility_*_collection_job`에서 수집한다. 매월 02:10에 주차 5일, 졸음쉼터 7일, 전기차 8일에, 19:20에 연계 주차 6~9일에, 22:20에 여객선 9~15일에 실행한다(여러 날인 자료는 이어받으며 끝나면 건너뛴다). 여객선 제원은 매일 05:30에 두 척씩, 운항예보는 매일 07:00에 당일분을 수집한다. 7개 모두 운영자 시작 전까지 기본 정지다.
 

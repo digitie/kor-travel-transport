@@ -204,7 +204,7 @@ transport 앱이 `/v1/service/exports/*`에서 내는 모든 503(T1·T2·T3·T4�
   15초 예산 하나를 나눠 쓴다. 보장하는 것은 **T2/T3/T4 응답이 handler 상한 25초 안에 200이거나 code 있는 503**이라는
   것이다(재시도의 pool 대기는 15초 예산이 아니라 이 상한이 덮는다). T1의 상한은 T1 export 작업이 따로 둔다.
 - **유가 stale 기준 변경**: 주유소 export는 마지막 성공 뒤 24시간이 아니라 **27.5시간**까지 200(`collection.last_attempt_failed=true`)이다.
-  시작 기준 8시간 tick에서 연속 두 번 실패까지 200이고 세 번째 연속 실패부터 503이다.
+  하루 3번의 정기 tick에서 연속 두 번 실패까지 200이고 세 번째 연속 실패부터 503이다.
 - **로그**: code가 있는 응답은 `problem response status=… code=… path=…`(WARNING)로, T4 이력 없음 503도 같은 줄을
   남긴다. 일시 DB 불가와 handler 상한 초과는 `app.core.export_guard`가 예외 종류·원인 종류/errno·SQLSTATE만
   남긴다(처음 한 번과 그 뒤 60초마다 ERROR, 그 사이 WARNING, 원문 SQL·DSN은 남기지 않는다).

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -51,10 +51,12 @@ from app.models import Base, CollectionRun, TransportCollectionState
 from app.service_exports import REFERENCE_STALE_AFTER
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, REST_AREA_FUEL_TRIGGER
 from app.services.transport_collection import (
+    FUEL_REGULAR_TIMES,
     OPINET_SOURCE,
     TRANSPORT_COLLECTION_ADVISORY_LOCK_KEY,
     TransportCollectionService,
     _fuel_last_attempt_failed,
+    next_fuel_due,
 )
 from test_recovery_sensor_stall import T0, TerminalInstance, sensor_env  # noqa: F401 — pytest fixture 재사용
 from test_service_exports import HEADERS, _run, _seed_fuel_station, _set_state, export_client  # noqa: F401
@@ -110,7 +112,7 @@ def test_thresholds_are_two_cycles_eighty_percent_and_the_export_stale_threshold
         export = REFERENCE_STALE_AFTER[source]
         assert fuel_freshness_thresholds(source) == (2 * cycle, 0.8 * export, export)
     # 현재 운영 값(런북 표의 기준). export 기준을 바꾸면 위험·만료가 같이 바뀐다(아래 테스트).
-    assert fuel_freshness_thresholds(OPINET_SOURCE)[0] == timedelta(hours=16)
+    assert fuel_freshness_thresholds(OPINET_SOURCE)[0] == timedelta(hours=17, minutes=20)
     assert fuel_freshness_thresholds(REST_AREA_FUEL_SOURCE)[:2] == (timedelta(hours=8), timedelta(hours=9, minutes=36))
 
 
@@ -133,20 +135,23 @@ def test_recovery_module_does_not_import_the_export_routers():
 def test_fuel_freshness_cycles_and_schedules_follow_the_definitions():
     """경고 기준(2주기)은 정기 schedule 주기에서 온다. cron이 바뀌면 `FUEL_FRESHNESS_CYCLES`도 고쳐야 한다."""
     schedules = {schedule.job_name: schedule for schedule in dagster_definitions.definitions.schedules}
-    # 유가 정기 시각이 8시간 간격인 것은 `test_fuel_region_retry.py`의 달력 시험이 고정한다. 재시도 시각은 주기에 넣지 않는다.
+    # 유가 정기 시각은 `test_fuel_region_retry.py`의 달력 시험이 고정한다. 재시도 시각은 주기에 넣지 않는다.
+    day = datetime(2026, 12, 25)
+    regular = [datetime.combine(day + timedelta(days=days), at) for days in (0, 1) for at in FUEL_REGULAR_TIMES]
+    longest_two = max(later - first for first, later in zip(regular, regular[2:]))
     assert schedules["rest_area_fuel_price_collection_job"].cron_schedule == "25 */4 * * *"
-    assert FUEL_FRESHNESS_CYCLES == {OPINET_SOURCE: timedelta(hours=8), REST_AREA_FUEL_SOURCE: timedelta(hours=4)}
+    assert FUEL_FRESHNESS_CYCLES == {OPINET_SOURCE: longest_two / 2, REST_AREA_FUEL_SOURCE: timedelta(hours=4)}
     # STOPPED 판정이 보는 schedule 이름이 실제 이름과 같다(다르면 STOPPED여도 계속 경보한다).
     names = {schedule.name for schedule in dagster_definitions.definitions.schedules}
     assert set(dagster_definitions._FUEL_SCHEDULES.values()) <= names
 
 
 @pytest.mark.parametrize(("source", "age", "failed", "in_flight", "level", "cause"), [
-    (OPINET_SOURCE, timedelta(hours=15), True, False, "ok", "failed"),  # 실패 1회(8h 남짓)는 경보하지 않는다
-    (OPINET_SOURCE, timedelta(hours=17), True, False, "warning", "failed"),  # 연속 2회 실패 — 다음 실패면 export 503
+    (OPINET_SOURCE, timedelta(hours=15), True, False, "ok", "failed"),  # 실패 1회는 경보하지 않는다
+    (OPINET_SOURCE, timedelta(hours=18), True, False, "warning", "failed"),  # 연속 2회 실패 — 다음 실패면 export 503
     # 실패 1회 뒤 다음 정기 실행이 수집 중: claim은 이전 오류를 지우지 않지만 진행 중이면 실패로 세지 않는다(P2-1).
-    (OPINET_SOURCE, timedelta(hours=17), True, True, "ok", "running"),
-    (OPINET_SOURCE, timedelta(hours=17), False, False, "ok", "none"),
+    (OPINET_SOURCE, timedelta(hours=18), True, True, "ok", "running"),
+    (OPINET_SOURCE, timedelta(hours=18), False, False, "ok", "none"),
     # 위험·만료 나이는 export 기준(24h, 503 틈을 닫으려 27.5h로 늘려도)의 80%~100% 사이·바깥에 둔다.
     (OPINET_SOURCE, timedelta(hours=23), False, False, "critical", "none"),  # 수집이 멈춰도(실패 기록 없음) 잡는다
     (OPINET_SOURCE, timedelta(hours=23), True, True, "critical", "running"),  # 위험은 진행 중이어도 남긴다
@@ -170,7 +175,7 @@ def test_fuel_freshness_levels(source, age, failed, in_flight, level, cause):
 
 def test_lost_cause_is_reported_as_lost():
     now = now_utc()
-    state = _state(last_success_at=now - timedelta(hours=17), last_started_at=now - timedelta(hours=1),
+    state = _state(last_success_at=now - timedelta(hours=18), last_started_at=now - timedelta(hours=1),
                    last_error=LOST_FUEL_ATTEMPT_ERROR)
     assert evaluate_fuel_freshness(OPINET_SOURCE, state, now=now).cause == "lost"
 
@@ -188,7 +193,7 @@ async def test_freshness_levels_read_both_fuel_sources_and_their_running_runs(te
         assert await fuel_freshness_levels(factory, now=now) == []  # 새 DB는 판단하지 않는다
         await _add(
             factory,
-            _state(OPINET_SOURCE, last_success_at=now - timedelta(hours=17), last_started_at=now - timedelta(hours=1),
+            _state(OPINET_SOURCE, last_success_at=now - timedelta(hours=18), last_started_at=now - timedelta(hours=1),
                    last_error="Opinet browser resource policy failed"),
             _state(REST_AREA_FUEL_SOURCE, last_success_at=now - timedelta(hours=9),
                    last_started_at=now - timedelta(minutes=5), last_error="TimeoutError"),
@@ -322,7 +327,7 @@ async def test_a_later_claim_moves_ownership_to_the_later_run(test_settings):
         second = now - timedelta(minutes=20)
         await _add(
             factory,
-            _state(last_success_at=now - timedelta(hours=17), last_started_at=second),
+            _state(last_success_at=now - timedelta(hours=18), last_started_at=second),
             _fuel_run(first - timedelta(seconds=1), status="failed"),
             _fuel_run(second - timedelta(seconds=1)),
         )
@@ -347,7 +352,7 @@ async def _service_with_lost_claim(settings, factory, *, owner_status: str):
         first = await service.collect(session, trigger="dagster_fuel", scope="fuel")
     assert first["status"] == "success" and calls["count"] == 1
     claimed = now_utc()
-    reservation = claimed + provider.next_fuel_interval()
+    reservation = next_fuel_due(claimed)
     async with factory() as session:
         state = await session.scalar(select(TransportCollectionState).where(
             TransportCollectionState.source == OPINET_SOURCE))
@@ -556,7 +561,7 @@ def test_alert_lines_dedupe_same_level_and_report_changes_immediately():
     assert line.startswith(f"{FUEL_FRESHNESS_EVENT}.warning source={OPINET_SOURCE} age_seconds=61200 ")
     expired = int(REFERENCE_STALE_AFTER[OPINET_SOURCE].total_seconds())
     assert line.endswith(
-        f"cause=failed last_attempt_failed=true warning_after_seconds=57600 "
+        f"cause=failed last_attempt_failed=true warning_after_seconds=62400 "
         f"critical_after_seconds={int(0.8 * expired)} expired_after_seconds={expired}")
     alerts.commit(lines[0])
     # 같은 단계는 재경보 간격 전에는 다시 남기지 않는다.
@@ -694,7 +699,7 @@ async def test_sensor_records_lost_attempt_in_the_same_tick_and_warns_without_ne
             factory,
             *[CollectionRun(started_at=now, status="success", trigger=trigger) for trigger in FIVE_MINUTE_TRIGGERS],
             # 연속 실패 1회 뒤의 시도가 run 소실로 끝났다(Dagster run 기록도 없음 → 5시간 grace 뒤 회수).
-            _state(last_success_at=now - timedelta(hours=17), last_started_at=claimed),
+            _state(last_success_at=now - timedelta(hours=18), last_started_at=claimed),
             _fuel_run(claimed - timedelta(seconds=1), heartbeat_at=claimed, orchestrator_run_id="gone"),
         )
 

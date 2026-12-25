@@ -1217,7 +1217,7 @@ REMOTE_APP_DIR=/home/digitie/apps/kor-travel-transport \
 0022는 `fuel_latest_prices` materialized view를 증분 테이블로 바꾸고 migration 안에서 한 번 채운다.
 `deploy-server14.sh`는 daemon을 멈추고 활성 실행을 비운 뒤 교체하므로 보통은 빈틈이 없다. 그래도 드레인을
 건너뛴 수동 반영이나 혼합 릴리스 창에서는 옛 Dagster 코드가 (1) 지워진 view를 refresh하려다 실패하고
-(2) 그 전에 커밋한 유가 행이 새 테이블에 반영되지 않아 다음 오피넷 수집(최대 약 8시간)까지 빠질 수 있다.
+(2) 그 전에 커밋한 유가 행이 새 테이블에 반영되지 않아 다음 오피넷 수집(최대 약 9시간 20분)까지 빠질 수 있다.
 배포가 health를 통과한 뒤 아래를 실행한다. 단조 upsert라 수집과 겹쳐도 안전하고 다시 실행해도 같다.
 
 ```bash
@@ -1588,7 +1588,7 @@ Dockerfile은 #129부터 `uv.lock`을 따른다. 그래도 lock과 운영 `:code
 수 없을 때도 `--no-drain`이 필요하다. 이렇게 끊긴 유가 run은 결과를 남기지 못하므로 회수 sensor가 오피넷 상태에
 `실행 소실`을 기록하고 `transport_fuel_freshness.lost_attempt` 한 줄을 남긴다(`docs/runbooks/dagster-recovery.md`). 복구가
 끝나면 관리 화면에서 그 run을 "재시도"해 같은 회차를 체크포인트에서 이어 한다(정기 예약은 옮기지 않는다). 재시도하지
-않으면 다음 정기 tick(최대 8시간)까지 유가가 갱신되지 않는다.
+않으면 다음 정기 tick(최대 9시간 20분)까지 유가가 갱신되지 않는다.
 
 그다음 나머지 새 project를 멈추고, 옛 env를 되돌리고, 옛 스택을 rollback 태그로 재생성한다
 (code-server·webserver → backend·gateway·frontend → daemon 마지막, `--no-deps --no-build
@@ -1759,7 +1759,7 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
    `TRANSPORT_COLLECTION_ENABLED=false`는 고속도로 수집까지 끄므로 쓰지 않는다 — ADR-014 결정 7·[B9](../audits/2026-10-13-odroid-transition-design.md#컨텍스트)).
 3. **참조 로드(쿼터 창)**: fresh DB이므로 KRIC 시간표(≤500회/48 h — `.env.server14.example:55-57`), 해상 기준정보(3일마다 03:00,
    run당 data.go.kr 요청 3건 — `backend/app/dagster/definitions.py:599`, `docs/architecture/shared-db-dagster.md` 수집 일정 표),
-   휴게소 기준정보·유가(ADR-013), Opinet 유가(8시간 주기; 4b의 Chromium smoke가 통과한 경우만)가 각 schedule의 다음 tick에서
+   휴게소 기준정보·유가(ADR-013), Opinet 유가(하루 3번; 4b의 Chromium smoke가 통과한 경우만)가 각 schedule의 다음 tick에서
    채워진다. 1~2일 걸린다; 수동으로 앞당기지 않는다(한도).
 4. **5(consumer 전환 — 공개 경로 먼저, 그 뒤 n150 stop → Map 게이트)**: n150 `ensure map`(transport URL `.13:14001` 기본값 반영,
    code-server 재생성 — Map은 HAProxy가 아니라 이 주소로 직접 부른다) → odroid `/health` 200·첫 5분 스냅샷 SUCCESS 확인 뒤
@@ -2020,7 +2020,7 @@ curl http://localhost:8000/v1/admin/collector-status
 - 첫 실패부터 다음 성공까지 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
   (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다). 공개 지도와 공개 주유소 화면은 마지막 성공 뒤 24시간이 넘어야
   "가격 오래됨"과 지연 안내를 보인다.
-- 마지막 성공에서 16시간이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
+- 마지막 성공에서 17시간 20분이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
   `KorTravelTransportFuelDataStale`(위험)이 울린다. **27.5시간이 지나면 Map용 주유소 export가 503이 된다**
   ([service-exports §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예)). PinVi가 읽는 상태 API는
   503이 되지 않고 마지막 전국 가격을 수집 시각과 함께 계속 준다.

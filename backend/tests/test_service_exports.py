@@ -290,9 +290,6 @@ class _TimingOutFuelProvider:
     async def collect_fuel(self):
         raise TimeoutError()
 
-    def next_fuel_interval(self) -> timedelta:
-        return timedelta(hours=8)
-
     async def aclose(self) -> None:
         return None
 
@@ -544,9 +541,6 @@ class IncidentProvider:
 
     async def collect_fuel(self):
         return None
-
-    def next_fuel_interval(self) -> timedelta:
-        return timedelta(hours=8)
 
     async def aclose(self) -> None:
         return None

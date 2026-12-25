@@ -106,7 +106,7 @@
   수집한다(두 사슬은 독립이라 한쪽의 예외가 다른 쪽을 막지 않지만, 느림·프로세스 장애는 두 원천이 함께 겪는다 —
   [run 기동 비용 보고서](../reports/2026-12-11-dagster-run-overhead.md)). transport job은 `in_process` executor다(step마다 자식
   프로세스를 띄우지 않는다). 재시도 대기가 있는 유가 두 job만 multiprocess다(대기 중 종료 요청을 바로 처리). `fuel_collection_job`은
-  8시간마다 실행한다. KRIC 공개 XLSX를 읽는 `rail_reference_collection_job`은 제공기관
+  매일 00:00, 06:40, 16:00에 실행한다. KRIC 공개 XLSX를 읽는 `rail_reference_collection_job`은 제공기관
   요청에 맞춰 마지막 성공 후 실제 48시간 간격, `maritime_reference_collection_job`은 3일
   주기로 실행한다. `ferry_timetable_collection_job`은 4시간마다 오늘을 포함한 10일 운항일
   DB 범위를 보충한다. 한 run의 provider 호출은 280건으로 제한하고, 배치 전용 2초 간격과 최대 15초
@@ -125,17 +125,16 @@ Dagster 실패로 전파한다. 성공분과 호출 유예를 보존하며 자�
 트랜잭션에 사용하며 완료 체크포인트 재개도 최신 source 확인 뒤 직렬 저장한다. 외부 조회 중에는 DB 연결과
 트랜잭션을 점유하지 않는다. 전체 수동 실행은 두 잠금을 같은 순서로 잡는다.
 고속도로 조회는 소스별 최대 120초(전체 안전 상한 240초), 전국 유가 조회는 최대 3.5시간(12,600초, 2026-10-23 상향) 후 취소한다. 예약 기간은 조회
-제한보다 길게 두며, 취소·재시작에도 유가의 최소 8시간 예약을 유지한다. 고속도로 다음
+제한보다 길게 두며, 취소·재시작에도 유가의 예약(다음 정기 시각)을 유지한다. 고속도로 다음
 예정 시각은 성공 시 시작 시각에 설정 주기를 더해 계산하고(정기 schedule tick이 띄운 Dagster run은 시작 대신 tick 시각 +
 주기 − 30초 — 기동 지연의 흔들림으로 다음 tick을 건너뛰지 않게, 2026-11-24),
 scheduler는 DB의 남은 대기 시간을 사용해 미세한 tick 차이로 한 주기를 건너뛰지 않는다.
-유가도 성공 시 다음 예정을 수집 **시작** 시각 + 주기 - 15분으로 잡아(2026-10-23) 수집이 1~2시간 걸려도
-다음 8시간 tick을 건너뛰지 않는다. 실패 시에도 외부 조회 전 확정한 시작 기준 예약을 유지하며
-실패 완료 시각에서 주기를 다시 더하지 않는다. 정상 실패에도 같은 15분 tick 여유를 두며
-in-process는 이를 되돌려 실제 시작 간격을 보존한다. 주기는 pin된 provider의 기본값(8시간,
-`sample_run_interval`)을 쓰지만 transport는 `collect_once`를 직접 부르므로 provider의 24시간 3회 throttle은
-적용되지 않는다. 하루 3회는 Dagster의 8시간 tick이 지키고(실패 뒤 자동·관리자 재시도는 더할 수 있다 — [수집](collection.md); 연속 24시간 창으로는 최대 45분 안쪽 네 번째 시작
-가능, [service export 계약 §4](service-exports.md#4-유가-수집-주기와-export-유예)), in-process scheduler는 15분을 되돌려 기다려 시작 간격 8시간 이상을 지킨다.
+유가도 다음 예정을 수집 **시작**에서 잰 다음 정기 시각 - 15분으로 잡아(2026-10-23, 2026-12-25) 수집이 1~2시간 걸려도
+다음 정기 tick을 건너뛰지 않는다. 실패 시에도 외부 조회 전 확정한 시작 기준 예약을 유지하며
+실패 완료 시각에서 다시 재지 않는다. 정상 실패에도 같은 15분 tick 여유를 두며
+in-process는 이를 되돌려 정기 시각에 돈다. 정기 시각은 `FUEL_REGULAR_TIMES`가 정하고, transport는 `collect_once`를
+직접 부르므로 provider의 실행 간격 설정은 적용되지 않는다. 하루 3회는 Dagster의 정기 tick이 지키고(실패 뒤 자동·관리자 재시도는 더할 수 있다 — [수집](collection.md); 연속 24시간 창으로는 네 번째 시작이
+조금 안쪽으로 들어올 수 있다, [service export 계약 §4](service-exports.md#4-유가-수집-주기와-export-유예)), in-process scheduler는 15분을 되돌려 기다린다.
 유가 scheduler는 다음 예정 시각까지 기다리므로 5분마다 불필요한 skipped 실행을 만들지 않는다.
 결과(성공·실패)를 남기지 못하고 끝난 Dagster 유가 시도(op 밖 프로세스 종료·실패 기록 commit 실패)는 회수 sensor가
 회수 직후 상태 행에 `실행 소실` `last_error`만 남긴다(성공 시각·예약 불변, 2026-11-24 감사 G1-F5). 관리자 재시도는 같은

@@ -159,9 +159,6 @@ class FakeTransportProvider:
             stations=(station,),
         )
 
-    def next_fuel_interval(self) -> timedelta:
-        return timedelta(hours=10)
-
     async def aclose(self) -> None:
         return None
 
@@ -1506,24 +1503,24 @@ def _fuel_state(tmp_path: Path, provider):
 
 
 def test_fuel_next_due_is_measured_from_the_collection_start(tmp_path: Path) -> None:
-    """2026-10-23 소유자 결정: 성공한 유가 수집의 다음 예정은 시작 + 주기(조금 당김)다. 수집이 1~2시간 걸려도
-    다음 8시간 tick을 건너뛰지 않는다(옛 규칙은 완료 + 주기라 실제 주기가 16시간이었다)."""
-    from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK
+    """2026-10-23 소유자 결정: 성공한 유가 수집의 다음 예정은 완료가 아니라 시작에서 잰다. 수집이 1~2시간 걸려도
+    다음 정기 tick을 건너뛰지 않는다."""
+    from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK, next_fuel_due
 
     provider = FakeTransportProvider()
     result, state, started = _fuel_state(tmp_path, provider)
     assert result["status"] == "success"
-    interval = provider.next_fuel_interval()
     started_at = serialize_utc(state.last_started_at)
     assert started <= started_at <= now_utc()
-    assert serialize_utc(state.next_due_at) == started_at + interval - FUEL_NEXT_DUE_START_SLACK
+    assert serialize_utc(state.next_due_at) == next_fuel_due(started_at)
     assert timedelta(0) < FUEL_NEXT_DUE_START_SLACK <= timedelta(minutes=30)
 
 
-def test_in_process_fuel_scheduler_still_waits_a_full_interval(tmp_path: Path) -> None:
-    """tick 없는 in-process scheduler는 당긴 폭을 되돌려 기다린다 — 시작 간격 8시간 이상(하루 3회 이하)."""
+def test_in_process_fuel_scheduler_wakes_at_a_regular_time(tmp_path: Path) -> None:
+    """tick 없는 in-process scheduler는 당긴 폭을 되돌려 정기 시각까지 기다린다(하루 3회 이하)."""
+    from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK, FUEL_REGULAR_TIMES
+
     provider = FakeTransportProvider()
-    provider.next_fuel_interval = lambda: timedelta(hours=8)
     settings = build_settings(tmp_path)
 
     async def run():
@@ -1536,7 +1533,9 @@ def test_in_process_fuel_scheduler_still_waits_a_full_interval(tmp_path: Path) -
                 TransportCollectionState.source == OPINET_SOURCE))
             delay = await service.next_collection_delay(session, "fuel")
             next_start = now_utc() + timedelta(seconds=delay)
-            assert next_start - serialize_utc(state.last_started_at) >= timedelta(hours=8)
+            regular = serialize_utc(state.next_due_at) + FUEL_NEXT_DUE_START_SLACK
+            assert abs(next_start - regular) < timedelta(seconds=5)
+            assert (regular + timedelta(hours=9)).time() in FUEL_REGULAR_TIMES
         await service.close()
         await engine.dispose()
 
@@ -1544,22 +1543,21 @@ def test_in_process_fuel_scheduler_still_waits_a_full_interval(tmp_path: Path) -
 
 
 def test_fuel_failure_keeps_the_claimed_start_reservation(tmp_path: Path) -> None:
-    """실패 후 시작 기준 예약을 보존해 다음 8시간 tick을 건너뛰지 않는다."""
+    """실패 후 시작 기준 예약을 보존해 다음 정기 tick을 건너뛰지 않는다."""
     provider = FakeTransportProvider()
     provider.collect_fuel = AsyncMock(side_effect=RuntimeError("opinet down"))
     result, state, _started = _fuel_state(tmp_path, provider)
     assert result["status"] == "failed"
     due = serialize_utc(state.next_due_at)
-    interval = provider.next_fuel_interval()
-    from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK
-    assert due == serialize_utc(state.last_started_at) + interval - FUEL_NEXT_DUE_START_SLACK
+    from app.services.transport_collection import next_fuel_due
+    assert due == next_fuel_due(serialize_utc(state.last_started_at))
 
 
-def test_eight_hourly_ticks_keep_one_failure_inside_the_export_grace(tmp_path: Path, monkeypatch) -> None:
-    """8시간 tick 타임라인: 00:00 tick 성공(완료 01:40) → 08:00 tick이 건너뛰지 않고 돈다 → 시간 초과 실패 →
-    16:00 tick은 실패 + 8시간 예약으로 건너뜀 → 다음 00:00 tick이 마지막 성공에서 24시간 안에 다시 돈다.
+def test_regular_ticks_keep_one_failure_inside_the_export_grace(tmp_path: Path, monkeypatch) -> None:
+    """정기 tick 타임라인: 00:00 tick 성공(완료 01:40) → 06:40 tick이 건너뛰지 않고 돈다 → 시간 초과 실패 →
+    16:00 tick도 돈다 → 다음 00:00 tick이 마지막 성공에서 24시간 안에 다시 돈다.
 
-    시작 지연은 run마다 다르다(00:00 tick은 5분, 08:00 tick은 30초). 그래도 08:00 tick이 due여야 한다.
+    시작 지연은 run마다 다르다(00:00 tick은 5분, 06:40 tick은 30초). 그래도 06:40 tick이 due여야 한다.
     """
     from app.service_exports import REFERENCE_STALE_AFTER
     from app.services import transport_collection
@@ -1570,7 +1568,6 @@ def test_eight_hourly_ticks_keep_one_failure_inside_the_export_grace(tmp_path: P
     settings = build_settings(tmp_path)
     settings.scheduler_mode = "dagster"
     provider = FakeTransportProvider()
-    provider.next_fuel_interval = lambda: timedelta(hours=8)  # 운영 provider 기본값
 
     async def run():
         engine, factory = create_engine_and_session_factory(settings.database_url)
@@ -1588,17 +1585,17 @@ def test_eight_hourly_ticks_keep_one_failure_inside_the_export_grace(tmp_path: P
             assert (await service.collect(session, trigger="test", scope="fuel"))["status"] == "success"
             success_at = serialize_utc((await state(session)).last_success_at)
 
-            # 08:00 tick, 30초 늦게 시작 → due여야 한다(옛 규칙이면 09:40까지 건너뜀).
-            clock["now"] = day + timedelta(hours=8, seconds=30)
+            # 06:40 tick, 30초 늦게 시작 → due여야 한다(시작 + 8시간으로 재면 건너뛴다).
+            clock["now"] = day + timedelta(hours=6, minutes=40, seconds=30)
             assert await service._fuel_is_due(session)
 
-            async def timeout_at_1130():
-                clock["now"] = day + timedelta(hours=11, minutes=30)
+            async def timeout_at_1010():
+                clock["now"] = day + timedelta(hours=10, minutes=10)
                 raise TimeoutError()
-            provider.collect_fuel = timeout_at_1130
+            provider.collect_fuel = timeout_at_1010
             assert (await service.collect(session, trigger="test", scope="fuel"))["status"] == "failed"
 
-            # 16:00 tick은 원래 시작 + 8시간 예약으로 재시도할 수 있다.
+            # 실패해도 예약은 시작에서 잰 그대로라 16:00 tick이 돈다.
             clock["now"] = day + timedelta(hours=16, seconds=30)
             assert await service._fuel_is_due(session)
             # 다음 00:00 tick은 due이고, 그때 마지막 성공은 아직 export 유예(24시간) 안이다.

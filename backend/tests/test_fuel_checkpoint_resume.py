@@ -482,12 +482,11 @@ def test_all_scope_cancel_before_fuel_step_preserves_newer_fuel_success(tmp_path
 @pytest.mark.parametrize("scheduler_mode", ["dagster", "in_process"])
 def test_pending_store_winning_fresh_collection_keeps_next_tick(tmp_path, scheduler_mode):
     async def exercise():
-        from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK
+        from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK, next_fuel_due
 
         settings = build_settings(tmp_path)
         settings.scheduler_mode = scheduler_mode
         provider = FakeTransportProvider()
-        provider.next_fuel_interval = lambda: timedelta(hours=8)
         pending = {"snapshot": None}
         async def read_pending():
             return pending["snapshot"]
@@ -525,10 +524,10 @@ def test_pending_store_winning_fresh_collection_keeps_next_tick(tmp_path, schedu
                 state = await session.scalar(select(TransportCollectionState).where(
                     TransportCollectionState.source == OPINET_SOURCE))
                 start = serialize_utc(state.last_started_at)
-                due = start + timedelta(hours=8) - FUEL_NEXT_DUE_START_SLACK
+                due = next_fuel_due(start)
                 assert serialize_utc(state.next_due_at) == due
                 assert fresh._effective_fuel_due_at(state) == (
-                    start + timedelta(hours=8) if scheduler_mode == "in_process" else due)
+                    due + FUEL_NEXT_DUE_START_SLACK if scheduler_mode == "in_process" else due)
             provider.collect_fuel.assert_awaited_once()
         finally:
             release.set()

@@ -346,7 +346,7 @@ SQLite dialect를 허용한다.
 
 - `krex_traffic_flow`, `krex_traffic_incident`, `opinet_browser`별 수집 시작/성공/다음
   예정/마지막 오류를 저장
-- 브라우저 수집의 기본 8시간(허용 8~12시간, 24시간 내 최대 3회) 재실행 정책과 고속도로 scheduler 상태를 운영 API에서
+- 브라우저 수집의 다음 예정(하루 3번의 정기 시각)과 고속도로 scheduler 상태를 운영 API에서
   구분해 확인하는 기준 테이블
 - 원천이 아닌 원장 행 두 개를 같은 표에 둔다(수집 상태 API의 `sources`에서는 뺀다): 공항 KAC 할당량(`airport_kac_quota`),
   소통 5분 통계 장기 복구 진행 위치(`krex_traffic_statistics_repair` — `next_due_at` = 다음 재대조 구간의 끝, NULL이면
