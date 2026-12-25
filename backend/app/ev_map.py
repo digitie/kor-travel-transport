@@ -8,13 +8,13 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import FiniteFloat
 from pydantic_core import from_json, to_json
 from sqlalchemy import text
 
 from app.core.conditional import matches_export_etag
 from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import serialize_utc
+from app.core.viewport import Bounds, Center, map_bounds, map_center
 from app.ev_stations import snapshot
 from app.schemas import EvMap, EvMapCluster, EvMapCounts, EvMapStation, EvSearch
 from app.services.current_projection import active
@@ -240,27 +240,19 @@ def ev_map_router(get_db):
     @place_map_admission
     async def ev_map(
         request: Request,
-        min_longitude: Annotated[FiniteFloat, Query(ge=-180, le=180)],
-        min_latitude: Annotated[FiniteFloat, Query(ge=-90, le=90)],
-        max_longitude: Annotated[FiniteFloat, Query(ge=-180, le=180)],
-        max_latitude: Annotated[FiniteFloat, Query(ge=-90, le=90)],
         zoom: Annotated[int, Query(ge=4, le=20)],
         speed: Speeds = None,
-        center_longitude: Annotated[FiniteFloat | None, Query(ge=-180, le=180)] = None,
-        center_latitude: Annotated[FiniteFloat | None, Query(ge=-90, le=90)] = None,
+        bounds: Bounds | None = Depends(map_bounds),
+        point: Center | None = Depends(map_center),
         session=Depends(get_db),
     ):
         """범위 안의 충전소. 300곳까지는 낱개로, 넘으면 묶음으로 준다. 수는 늘 범위 전체의 합이다."""
-        if min_longitude > max_longitude or min_latitude > max_latitude:
+        if bounds is None or bounds[0] > bounds[2] or bounds[1] > bounds[3]:
             raise HTTPException(422, "지도 범위의 네 경계와 순서를 확인하세요.")
-        if (center_longitude is None) != (center_latitude is None):
-            raise HTTPException(422, "가운데의 경도와 위도를 함께 지정하세요.")
+        min_longitude, min_latitude, max_longitude, max_latitude = bounds
         box = dict(west=max(WEST, min_longitude), south=max(SOUTH, min_latitude),
                    east=min(EAST, max_longitude), north=min(NORTH, max_latitude))
-        if center_longitude is None:
-            center = ((min_longitude + max_longitude) / 2, (min_latitude + max_latitude) / 2)
-        else:
-            center = (center_longitude, center_latitude)
+        center = tuple(point) if point else ((min_longitude + max_longitude) / 2, (min_latitude + max_latitude) / 2)
         speeds = _speeds(speed)
         head, revision, received = await _head(session)
         key = repr((tuple(box.values()), zoom, speeds, center))

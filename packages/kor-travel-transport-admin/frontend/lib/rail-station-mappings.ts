@@ -1,3 +1,5 @@
+import { errorRequestId } from "./journey";
+
 export type MappingCode = { operator_code: string; line_code: string; station_code: string };
 export type MappingTarget = { rail_station_id: number | null; rail_station_identity_key: string | null; match_method: "manual" | "exact_identity" | "station_number_and_name" | "line_and_name" | "unmatched" };
 export type MappingStation = MappingCode & MappingTarget & { operator_name: string; line_name: string; station_name: string };
@@ -12,13 +14,13 @@ export type AutomaticMappingPreview = { schema_version: 1; generated_at: string;
   blockers: { code: string; message: string; operator_code: string | null; line_code: string | null; station_code: string | null }[];
 };
 export type AutomaticMappingApply = { schema_version: 1; status: "applied" | "unchanged"; previous_revision: string; revision: string; changed_link_count: number; summary: MappingCounts };
-export class MappingRequestError extends Error { constructor(message: string, public status: number) { super(message); } }
+export class MappingRequestError extends Error { constructor(message: string, public status: number, public requestId?: string) { super(message); } }
 const path = "/api/admin/rail-station-mappings";
 async function request<T>(url: string, signal: AbortSignal, payload?: unknown): Promise<T> {
   const response = await fetch(url, { cache: "no-store", signal, ...(payload ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) } : {}) });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: unknown } | null;
-    throw new MappingRequestError(typeof body?.detail === "string" ? body.detail : `요청에 실패했습니다 (${response.status}).`, response.status);
+    throw new MappingRequestError(typeof body?.detail === "string" ? body.detail : `요청에 실패했습니다 (${response.status}).`, response.status, errorRequestId(response, body));
   }
   return response.json() as Promise<T>;
 }

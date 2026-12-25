@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
   try {
     const target = new URL("/v1/transport/admin/place-locations", process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302");
     const response = await fetchNoStore(target, { method: "POST", headers: { "content-type": "application/json", ...adminHeaders(admin, token) }, body: raw });
-    return new NextResponse(response.body, { status: response.status, headers: { "cache-control": "no-store, private", "content-type": response.headers.get("content-type") ?? "application/json" } });
+    return new NextResponse(response.body, { status: response.status, headers: { "cache-control": "no-store, private", "content-type": response.headers.get("content-type") ?? "application/json", "x-request-id": response.headers.get("x-request-id") ?? "" } });
   } catch {
     return NextResponse.json({ detail: "좌표 보정 API에 연결하지 못했습니다." }, { status: 502 });
   }

@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("조회 주소는 계약을 지키고, 모두 고르면 속도를 빼고, 안 고르면 묻지 않는다", () => {
   const all = new URLSearchParams(mapPath(view, ["slow", "fast", "rapid"])!.slice(4));
   expect(all.get("zoom")).toBe("14");
-  expect(all.get("min_longitude")).toBe("126.90000");
+  expect(all.get("min_lon")).toBe("126.90000");
   expect(all.has("speed")).toBe(false);
   expect(mapPath(view, ["slow", "rapid"])).toContain("speed=slow%2Crapid");
   expect(mapPath(view, [])).toBeNull();

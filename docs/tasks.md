@@ -245,8 +245,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   [현행 감사](reports/2026-10-28-parking-retention-resume.md), [0037 격리](reports/2026-10-28-parking-0037-isolation-guard.md).
 - [ ] **T-OPINET-30 / P2** — 전국 오피넷 수집 약 62분(2026-10-25)의 추가 병목 확인과 30분 목표 검증. [원장](reports/2026-10-24-vadahub-ferry.md).
 - [ ] **T-RAIL-04 / P3** — 퇴역한 `rail_station_references` 행의 현재 집합 정의·수동 매핑 의미·FK 재계산·Map 철도 export 정합(별도 PR).
-- [ ] **HEALTH-NO-DB / P2 / Transport·Manager** — `/health`가 아직 DB를 읽는다(공용 규약 N8). 컨테이너 상태 검사, 배포 스크립트,
-  게이트웨이와 Manager처럼 `/health`로 준비 여부를 보는 곳을 먼저 `/readyz`로 옮긴다. 그다음 `/health`에서 DB 조회를 빼고 예외를 지운다.
+- [ ] **HEALTH-NO-DB / P2 / Manager** — `/health`는 이제 DB를 읽지 않는다(공용 규약 N8). 이 저장소가 배포된 뒤 Manager의 상태 확인을 `/readyz`로 옮긴다.
+- [ ] **OLD-API-NAMES / P3** — 관리 헤더 `x-transport-admin-*`와 지도 질의 `min_longitude` 등 옛 이름을 받는 일을 끝낸다. 부르는 곳이 모두 새 이름을 쓴 뒤에 한다.
 - [ ] **METRO-NEW-STATION / P1** — 매일 받는 역 코드 파일에서 역이 새로 생기거나 없어진 노선만 노선 순서와 시간표를 한 번 다시 받는다. 새 역에 시간표가 없으면 다음 분기까지 그
   노선 전체의 앞뒤 역이 미확인으로 남기 때문이다. 이름만 바뀌거나 파일이 일부만 온 날에는 받지 않고, 실패하면 다음 날 몇 번까지만 다시 한다. 노선마다 지난 역 목록을 저장할 표가 필요하다.
 - [ ] **CADENCE-TEMP-IMAGE / P0 / 배포 담당** — 운영 백엔드는 수집 주기와 시각만 바꾼 임시 이미지다. 다음 배포에 PR #476이 들어 있지 않으면 예전 주기로 돌아가므로,

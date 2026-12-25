@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorRequestId, TransportError } from "./journey";
 import { distanceKm } from "./nearby";
 import { FLAG_FILTERS, type PublicFuelFilters } from "./public-fuel-filters";
 
@@ -53,8 +54,8 @@ export async function loadFuelRanking(
     }),
     credentials: "omit", cache: "no-store", signal,
   });
-  if (!upstream.ok) throw new Error(upstream.status === 429 || upstream.status === 503
-    ? "최저가 조회가 혼잡합니다. 잠시 후 다시 시도해 주세요." : "주유소 가격을 불러오지 못했습니다.");
+  if (!upstream.ok) throw new TransportError(upstream.status === 429 || upstream.status === 503
+    ? "최저가 조회가 혼잡합니다. 잠시 후 다시 시도해 주세요." : "주유소 가격을 불러오지 못했습니다.", upstream.status, 0, undefined, errorRequestId(upstream));
   const response = responseSchema.parse(await upstream.json());
   const group = response.products.find(row => row.product_code === productCode);
   if (response.collection.status !== "ready" || group?.station_count == null) {

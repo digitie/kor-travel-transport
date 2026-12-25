@@ -165,6 +165,14 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 2. 새 이미지로 바꾸고 첫 화면, 로그인, 지도를 확인한다.
 3. 되돌릴 때는 이미지를 먼저 옛것으로 바꾸고 Compose를 되돌린다.
 
+### `/readyz`와 새 API 이름 — backend 먼저(2026-12-25, PR #481)
+
+이 release부터 컨테이너 healthcheck와 공개 화면이 `/readyz`를 보고, 화면은 지도 질의와 관리 헤더의 새 이름을 쓴다. 앞 release의 backend에는
+`/readyz`와 새 질의 이름이 없다.
+
+- **올릴 때:** backend(core)를 먼저 바꾸고 관리, 유가, 전기차의 화면과 게이트웨이를 바꾼다.
+- **되돌릴 때:** 관리, 유가, 전기차의 화면과 게이트웨이를 이미지와 Compose까지 먼저 되돌리고 backend를 되돌린다.
+
 ### 유가 재시도 시각 — Manager 먼저(2026-12-23, PR #471)
 
 PR #471이 든 release는 odroid에 Manager `e0888f71`(kor-travel-docker-manager #768) 이상을 설치한 뒤 배포한다. 그 전의 Manager는 재시도 시각 때문에

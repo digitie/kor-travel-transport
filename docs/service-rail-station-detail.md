@@ -8,7 +8,7 @@ service export다. [주유소 상세 계약](service-fuel-station-detail.md)·[�
 ## 소비자·인증·키
 
 - **PinVi 서버**(첫 소비자, 2026-12-02 소유자 결정 — Map ADR-135 / PinVi ADR-086)가 서버 대 서버로 직접 부른다. 인증·allowlist·
-  code 없는 인증 404·ETag/304·gzip·`Cache-Control: private, no-cache`는 [공항 상세 계약](service-airport-detail.md#소비자와-인증)과 같다.
+  인증 404(`ROUTE_NOT_FOUND`)·ETag/304·gzip·`Cache-Control: private, no-cache`는 [공항 상세 계약](service-airport-detail.md#소비자와-인증)과 같다.
 - 키는 Map이 준 transport 철도역 키 **`identity_key`**다(= `/v1/service/exports/rail-stations` item의 `natural_key` 값,
   `rail_station_references.identity_key`). 응답도 같은 이름 `identity_key`로 되돌려 준다.
   - 도시철도(KRIC 공개 파일 `kric_public_file`): `운영기관|노선|역번호|역명`, 예: `서울교통공사|2호선|222|강남`.

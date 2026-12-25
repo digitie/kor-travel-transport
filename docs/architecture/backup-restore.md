@@ -2,7 +2,7 @@
 
 ## 계약
 
-모든 경로는 `x-transport-admin-token: $TRANSPORT_ADMIN_WRITE_TOKEN`(32자 이상) 헤더가 있어야 열린다.
+모든 경로는 `X-Kor-Travel-Transport-Admin-Proxy-Secret: $TRANSPORT_ADMIN_WRITE_TOKEN`(32자 이상, 옛 이름 `x-transport-admin-token`) 헤더가 있어야 열린다.
 불일치·미설정은 404다([ADR-012](../adr/012-admin-token-for-backup-and-admin-routes.md)). 공개 웹 앱은 이 경로를
 중계하지 않고 백업 화면도 없다. 관리자 앱 gateway도 `/admin/backups`를 숨긴다.
 

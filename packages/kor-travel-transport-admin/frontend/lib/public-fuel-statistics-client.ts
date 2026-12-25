@@ -1,4 +1,4 @@
-import { TransportError } from "./journey";
+import { errorRequestId, TransportError } from "./journey";
 import { parseRetryAfter } from "./public-fuel";
 import { GENERIC_FUEL_ERROR } from "./public-fuel-statistics";
 
@@ -42,7 +42,7 @@ export async function statisticsGet(path: string, signal: AbortSignal, { maxAgeM
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: unknown } | null;
     const detail = typeof body?.detail === "string" && /[가-힣]/.test(body.detail) ? body.detail : GENERIC_FUEL_ERROR;
-    throw new TransportError(detail, response.status, parseRetryAfter(response.headers.get("retry-after")));
+    throw new TransportError(detail, response.status, parseRetryAfter(response.headers.get("retry-after")), undefined, errorRequestId(response, body));
   }
   const data: unknown = await response.json();
   remember(path, { data, etag: response.headers.get("etag"), at: now() });

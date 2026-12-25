@@ -47,7 +47,7 @@ from kortravelcommon.web.security_headers import apply_security_headers
 from pydantic_core import to_json
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from sqlalchemy import DateTime, Integer, and_, bindparam, case, exists, func, or_, select, text as sql_text, true, union_all
+from sqlalchemy import DateTime, Integer, and_, bindparam, case, func, or_, select, text as sql_text, true, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -59,9 +59,11 @@ from krairport import get_airport_or_none
 from app.core import admin_roles, ops_console, ops_live, ops_rest, service_keys
 from app.admin_settings_routes import build_admin_settings_router
 from app.core.conditional import matches_export_etag
+from app.core.admin_headers import PROXY_SECRET_HEADER
 from app.core.config import Settings, get_settings
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
+from app.core.problem_fields import COMMON_CODES
 from app.core.problems import SERVICE_EXPORT_PATH_PREFIX, CodedHTTPException, problem_body
 from kortravelcommon.web.problems import ProblemException
 from app.services.ferry_service import FOREIGN_PORTS, saved_departures
@@ -198,6 +200,7 @@ from app.schemas import (
 from app.services.fuel_map import FUEL_FACILITY_LABELS, fuel_map_items_statement
 from app.services import export_references, place_map_cache
 from app.core.read_timing import observe_page_build
+from app.core.viewport import Bounds, Center, map_bounds, map_center
 from app.services.fuel_map_validation import validated_fuel_map_items, validated_place_map_items
 from app.services.place_map_admission import PlaceMapGate, place_map_admission, run_in_thread_holding
 from app.services.rail_catalog import metro_station_catalog
@@ -936,7 +939,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         components = schema.setdefault("components", {}).setdefault("schemas", {})
         components["ProblemDetails"] = {
             "type": "object",
-            "required": ["type", "title", "status", "detail", "instance", "request_id", "errors"],
+            "required": ["type", "title", "status", "detail", "instance", "code", "request_id", "errors"],
             "description": "backend가 만드는 오류 본문. 게이트웨이가 만든 오류에는 `request_id`와 `errors`가 없다.",
             "properties": {
                 "type": {"type": "string", "format": "uri-reference"},
@@ -967,8 +970,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "type": "string",
                     "pattern": "^[A-Z][A-Z0-9_]*$",
                     "description": (
-                        "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 "
-                        "예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·"
+                        "기계 판독 사유(UPPER_SNAKE). 고유한 사유가 없으면 상태별 공통 값(" + ", ".join(COMMON_CODES.values())
+                        + ", HTTP_ERROR)이다. 공통 값과 모르는 값은 사유가 없는 것으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·"
                         "EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·"
                         "EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·"
                         "EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·"
@@ -1139,8 +1142,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "description": "내부 서비스가 쓰는 토큰. 맞지 않으면 404다.",
             },
             "TransportAdminToken": {
-                "type": "apiKey", "in": "header", "name": ops_live.ADMIN_TOKEN_HEADER,
-                "description": "관리 화면의 서버가 쓰는 토큰. 맞지 않으면 404다.",
+                "type": "apiKey", "in": "header", "name": PROXY_SECRET_HEADER,
+                "description": f"관리 화면의 서버가 쓰는 토큰. 맞지 않으면 404다. 옛 이름 `{ops_live.ADMIN_TOKEN_HEADER}`도 받는다.",
             },
         }
         document_history_retry_after(schema)
@@ -1179,21 +1182,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail=ADMIN_FORBIDDEN_DETAIL)
 
     @app.get("/health", response_model=HealthResponse)
-    async def health(session: AsyncSession = Depends(get_db)) -> HealthResponse:
-        probe = await bounded_probe(
-            lambda: session.scalar(select(exists().select_from(ParkingSnapshot)))
-        )
-        if isinstance(probe, ProbeFailure):
-            # 기존 500 problem 응답을 유지하고 DB 원문은 전달하지 않는다.
-            if ops_console.active():
-                logger.error("처리되지 않은 요청 오류 (%s)", probe.error_type)
-            raise HTTPException(
-                status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="서버 내부 오류가 발생했습니다."
-            )
+    async def health() -> HealthResponse:
+        """프로세스가 살아 있는가. DB는 `/readyz`가 본다."""
         return HealthResponse(
             status="ok",
-            database="ready",
-            seeded=bool(probe.value),
             release_sha=resolved_settings.release_sha,
             reference_payload_fingerprint=export_references.REFERENCE_PAYLOAD_FINGERPRINT,
             reference_artifacts="enabled" if export_references.REFERENCE_PAYLOAD_FINGERPRINT else "disabled",
@@ -1776,21 +1768,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         include_fuel_statistics: bool = Query(default=False, description="현재 지도 범위 전체의 유종별 통계 포함"),
         include_viewport_sigungu: bool = Query(default=False, description="현재 지도 범위 안 주유소의 시군구 목록 포함(공개 유가 화면 전용, 추가 필드)"),
         include_unlocated: bool = Query(default=False, description="좌표 없는 기준정보도 검색 목록에 포함"),
-        center_longitude: float | None = Query(default=None, ge=-180, le=180, description="지도 중심 경도. center_latitude와 함께 주면 fuel_center_sigungu 포함(공개 유가 화면 전용, 추가 필드)"),
-        center_latitude: float | None = Query(default=None, ge=-90, le=90, description="지도 중심 위도. center_longitude와 함께 지정"),
         source: str | None = Query(default=None, max_length=80),
         sources: str | None = Query(default=None, max_length=809, description="쉼표로 구분한 출처 최대 10개. source와 동시 지정 불가"),
         query: str | None = Query(default=None, max_length=100),
         product_code: str | None = Query(default=None, max_length=20),
         product_codes: str | None = Query(default=None, max_length=104, description="쉼표로 구분한 유종 최대 5개. product_code와 동시 지정 불가"),
-        min_longitude: float | None = Query(default=None, ge=-180, le=180),
-        min_latitude: float | None = Query(default=None, ge=-90, le=90),
-        max_longitude: float | None = Query(default=None, ge=-180, le=180),
-        max_latitude: float | None = Query(default=None, ge=-90, le=90),
+        bounds: Bounds | None = Depends(map_bounds),
+        center: Center | None = Depends(map_center),
         station_filters: FuelStationFilters = Depends(fuel_station_filter_params),
         session: AsyncSession = Depends(get_db),
     ) -> TransportPlaceMapResponse:
-        """저장된 장소만 지도 marker 계약으로 반환한다. provider 원문이나 비밀값은 노출하지 않는다."""
+        """저장된 장소만 지도 marker 계약으로 반환한다. provider 원문이나 비밀값은 노출하지 않는다.
+
+        지도 중심을 주면 `fuel_center_sigungu`를 포함한다(공개 유가 화면 전용, 추가 필드).
+        """
         selected_kind = kind.strip() if kind else None
         # 이 응답에 실제로 쓴 limit(합계 상한, 종류별로 나눠 읽는다). 공개 gateway가 생략·초과 값을 900으로 바꿔 query 끝에
         # 붙이므로 backend가 받은 값이 곧 적용 값이다. 클라이언트는 요청한 값과 비교해 상한에 묶였는지 안다.
@@ -1814,16 +1805,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         selected_kinds = filter_values(None, kinds, 8, 32)
         if any(value not in supported for value in selected_kinds):
             raise HTTPException(status_code=422, detail="지원하지 않는 교통 장소 종류입니다.")
-        bounds = (min_longitude, min_latitude, max_longitude, max_latitude)
-        if any(value is not None for value in bounds) and any(value is None for value in bounds):
-            raise HTTPException(status_code=422, detail="지도 범위는 최소·최대 경도와 위도를 모두 지정해야 합니다.")
+        min_longitude, min_latitude, max_longitude, max_latitude = bounds or (None,) * 4
         if min_longitude is not None and (min_longitude >= max_longitude or min_latitude >= max_latitude):
             raise HTTPException(status_code=422, detail="지도 범위의 최소 좌표는 최대 좌표보다 작아야 합니다.")
         if zoom is not None and min_longitude is None:
             raise HTTPException(status_code=422, detail="축척별 지도 조회에는 지도 범위가 필요합니다.")
-        if (center_longitude is None) != (center_latitude is None):
-            raise HTTPException(status_code=422, detail="지도 중심은 경도와 위도를 함께 지정해야 합니다.")
-        include_center = center_longitude is not None
+        include_center = center is not None
         requested_kinds = tuple(sorted(selected_kinds)) if selected_kinds else (selected_kind,) if selected_kind else tuple(sorted(supported))
         if station_filters.active and requested_kinds != ("fuel_station",):
             raise HTTPException(status_code=422, detail="주유소 필터는 주유소만 조회할 때 사용할 수 있습니다.")
@@ -1832,7 +1819,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if share_fuel and session.bind.dialect.name == "postgresql":
             await session.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
         station_filters = await resolve_price_ceiling(
-            session, station_filters, bounds if min_longitude is not None else None, selected_products,
+            session, station_filters, bounds, selected_products,
             selected_sources, query)
         # 전용 유가 지도는 실제 10부터 가격을 공개한다. 혼합/다른 종류는 기존 경계다.
         detail_zoom = 10 if requested_kinds == ("fuel_station",) else 12
@@ -1871,7 +1858,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not include_center or "fuel_station" not in requested_kinds:
             sigungu_exclude.add("fuel_center_sigungu")
         else:
-            sigungu_fields["fuel_center_sigungu"] = await center_sigungu(session, center_longitude, center_latitude)
+            sigungu_fields["fuel_center_sigungu"] = await center_sigungu(session, center.longitude, center.latitude)
         # 전체 지도는 한 종류가 limit을 모두 소모하지 않도록 균등하게 읽는다. 프런트가
         # 수천 개의 DOM marker를 만들지 않게 하는 API 경계이기도 하다.
         per_kind_limit = (limit + len(requested_kinds) - 1) // len(requested_kinds)

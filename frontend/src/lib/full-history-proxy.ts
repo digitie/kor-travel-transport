@@ -26,9 +26,11 @@ export const FORWARDED_RESPONSE_HEADERS = new Set([
   "pragma",
   "permissions-policy",
   "referrer-policy",
+  "retry-after",
   "strict-transport-security",
   "x-content-type-options",
   "x-frame-options",
+  "x-request-id",
 ]);
 
 export const NO_STORE = "no-store, max-age=0, must-revalidate";

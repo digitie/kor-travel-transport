@@ -16,7 +16,7 @@ service export 토큰(`X-Kor-Travel-Transport-Service-Token`)을 가진 내부 �
 - **Map**도 같은 토큰으로 같은 경로를 부를 수 있다(요청 때 프록시, 저장하지 않음). 지금 Map은 이 경로를 쓰지 않는다.
 
 인증·경계는 다른 export와 같다([생산자 운영 계약](architecture/service-exports.md) §1): 토큰이 맞고 접속 주소가 허용 대역
-안이어야 하며, 하나라도 어긋나면 code 없는 404다. 운영(odroid)에서는 API gateway(12301)의 export location이 앞단이고
+안이어야 하며, 하나라도 어긋나면 404 `ROUTE_NOT_FOUND`(공통 값)다. 운영(odroid)에서는 API gateway(12301)의 export location이 앞단이고
 `TRANSPORT_EXPORT_CONSUMER_CIDR` allowlist 밖이면 403이다 — **PinVi가 직접 부르려면 PinVi 호스트(서버)가 그 allowlist에
 있어야 하고 토큰을 서버 쪽에만 둔다**(브라우저·앱에 토큰을 싣지 않는다). allowlist·토큰 배포는 이 PR이 바꾸지 않는
 운영 작업이다. gateway 동시 상한 초과는 503 problem `code=EXPORT_BUSY`, `Retry-After: 10`이다(backend에 닿지 않는다). 몫은 경로마다 다르다
@@ -37,7 +37,7 @@ service export 토큰(`X-Kor-Travel-Transport-Service-Token`)을 가진 내부 �
 
 - `station_key`는 주유소 export의 `natural_key`(오피넷 uni_id, 선행 0 유지)이고 가격 이력 export와 같은 키·같은 조회다
   (`identity_key = 'station:' + station_key`, 유니크 인덱스 1행). 인증은 상위 service router(토큰 + peer CIDR)를 상속한다.
-  미인증·허용 대역 밖은 code 없는 404(경로를 숨긴다)다. 그 밖의 404 problem은 가산 `code`로 가른다
+  미인증·허용 대역 밖은 404 `ROUTE_NOT_FOUND`(경로를 숨긴다)다. 그 밖의 404 problem은 고유한 `code`로 가른다
   (모두 `Cache-Control: private, no-cache`):
 
   | code | 뜻 | 소비자 처리 |
@@ -114,7 +114,7 @@ service export 토큰(`X-Kor-Travel-Transport-Service-Token`)을 가진 내부 �
 
 `GET /v1/service/exports/fuel-stations/{station_key}/price-history?product=&from=&to=&limit=&cursor=`
 (정본: [가격 이력 계약](map-service-price-history.md)). price-distribution과 **같은 uni_id를 경로에 그대로** 넣는다
-(같은 `identity_key` 조회, 모르는 키는 404 — 이 경로의 404에는 code가 없다).
+(같은 `identity_key` 조회, 모르는 키는 404 — 이 경로의 404는 공통 값이다).
 
 - `items[]`는 `{product_code, observed_at, price}`이고 **최신순**(`observed_at` 내림차순, 같은 시각은 행 id 내림차순)이다.
   차트는 뒤집어 오래된 것부터 그린다. `price`는 null일 수 있다(그대로 둔다).

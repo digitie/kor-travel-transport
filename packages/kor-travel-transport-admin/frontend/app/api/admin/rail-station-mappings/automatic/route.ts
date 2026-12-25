@@ -12,7 +12,7 @@ async function forward(admin: Admin, method: "GET" | "POST", body?: string) {
   try {
     const target = new URL("/v1/transport/admin/rail-station-mappings/automatic", process.env.TRANSPORT_API_INTERNAL_URL ?? "http://127.0.0.1:12302");
     const response = await fetchNoStore(target, { method, headers: { ...adminHeaders(admin, token), ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body } : {}) });
-    return new NextResponse(response.body, { status: response.status, headers: { ...headers, "content-type": response.headers.get("content-type") ?? "application/json" } });
+    return new NextResponse(response.body, { status: response.status, headers: { ...headers, "content-type": response.headers.get("content-type") ?? "application/json", "x-request-id": response.headers.get("x-request-id") ?? "" } });
   } catch { return denied("역 매핑 API에 연결하지 못했습니다.", 502); }
 }
 export async function GET(request: NextRequest) {

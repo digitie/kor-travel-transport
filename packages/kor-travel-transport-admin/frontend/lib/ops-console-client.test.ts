@@ -33,6 +33,14 @@ test("취소된 조회는 무시하고 실패 상세의 은폐 404도 세션을 
   expect(discardAdminView).not.toHaveBeenCalled();
   await expect(readOps("failures/missing")).rejects.toThrow("404");
   expect(discardAdminView).toHaveBeenCalledOnce();
+  // 고유한 사유가 없다는 공통 값도 같다. 대상 없음은 사유가 따로 있다.
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ code: "ROUTE_NOT_FOUND" }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ code: "FAILURE_NOT_FOUND" }, { status: 404 })));
+  await expect(readOps("failures/missing")).rejects.toMatchObject({ status: 403 });
+  expect(discardAdminView).toHaveBeenCalledTimes(2);
+  await expect(readOps("failures/missing")).rejects.toMatchObject({ status: 404 });
+  expect(discardAdminView).toHaveBeenCalledTimes(2);
 });
 
 test("처리 중인 동작은 같은 키로 확인하고 실제 차단과 구별한다", async () => {

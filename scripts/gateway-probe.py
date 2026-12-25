@@ -164,7 +164,7 @@ class Stub(BaseHTTPRequestHandler):
                 "connection": self.headers.get("Connection"),
                 "origin": self.headers.get("Origin"),
                 "subprotocol": self.headers.get("Sec-WebSocket-Protocol"),
-                "admin_header_present": "X-Transport-Admin-Token" in self.headers,
+                "admin_header_present": any("admin" in name.lower() or name.lower().startswith("x-kor-travel-transport-") for name in self.headers),
             })
             RECORDER.add(seen)
             self.send_response(101)
@@ -383,9 +383,9 @@ def check_limit_cap(gw: Gateway, path: str, extra: dict[str, str] | None = None)
         problem = problem_of(body)
         ok = (status == 422 and seen is None and "x-limit-applied" not in headers
               and headers.get("content-type", [""])[0].startswith("application/problem+json")
-              and set(problem) == {"type", "title", "status", "detail", "instance"}
-              and problem.get("status") == 422 and problem.get("instance") == path)
-        check(f"{gw.name}: {path}{query} → 422 problem+json 다섯 항목, upstream 미호출", ok,
+              and set(problem) == {"type", "title", "status", "detail", "instance", "code"}
+              and problem.get("status") == 422 and problem["code"] == "VALIDATION_ERROR" and problem.get("instance") == path)
+        check(f"{gw.name}: {path}{query} → 422 problem+json 여섯 항목, upstream 미호출", ok,
               (status, headers.get("content-type"), body[:200], seen))
 
 
@@ -425,7 +425,7 @@ def check_access_log(gw: Gateway, with_gz: bool) -> None:
     check(f"{gw.name}: access log 모든 줄이 timing 형식", bool(lines) and not bad, bad[:3] or "로그 없음")
     check(f"{gw.name}: access log에 query·cursor 값 없음", not any("SECRET" in line or "?" in line for line in lines),
           [line for line in lines if "SECRET" in line][:2])
-    check(f"{gw.name}: /health는 access log에 남지 않음", not any('"GET /health"' in line for line in lines))
+    check(f"{gw.name}: /health와 /readyz는 access log에 남지 않음", not any('"GET /health"' in line or '"GET /readyz"' in line for line in lines))
     rejected = [line for line in lines if '" 422 ' in line]
     check(f"{gw.name}: 422 거절 줄은 uct=- (upstream 미호출)",
           bool(rejected) and all(" uct=- " in line for line in rejected), rejected[:2])
@@ -435,12 +435,12 @@ def history_busy_ok(gw: Gateway, label: str, headers: dict, body: bytes, cors: b
     problem = problem_of(body)
     ok = (headers.get("retry-after") == ["2"]
           and headers.get("content-type", [""])[0].startswith("application/problem+json")
-          and set(problem) == {"type", "title", "status", "detail", "instance"}
-          and problem.get("status") == 429 and problem.get("instance") == HISTORY)
+          and set(problem) == {"type", "title", "status", "detail", "instance", "code"}
+          and problem.get("status") == 429 and problem["code"] == "RATE_LIMITED" and problem.get("instance") == HISTORY)
     if cors:
         ok = ok and (headers.get("access-control-allow-origin") == [FUEL_ORIGIN]
                      and "Retry-After" in (headers.get("access-control-expose-headers") or [""])[0])
-    check(f"{gw.name}: {label} 429는 Retry-After 2 + problem+json 다섯 항목" + (" + CORS" if cors else ""), ok,
+    check(f"{gw.name}: {label} 429는 Retry-After 2 + problem+json 여섯 항목" + (" + CORS" if cors else ""), ok,
           (headers, body[:300]))
 
 
@@ -505,7 +505,7 @@ def probe_admin(gw: Gateway) -> None:
     places = "/v1/transport/features/places"
     check_limit_cap(gw, places)
     check_listener(gw, [places, "/v1/transport/parking-lots", "/v1/transport/fuel/stations", HISTORY])
-    check_server_timing(gw, hidden=["/health", places, "/v1/transport/parking-lots",
+    check_server_timing(gw, hidden=["/health", "/readyz", places, "/v1/transport/parking-lots",
                                     "/v1/transport/rail/general/catalog", "/mcp", HISTORY],
                         kept=["/v1/service/exports/airports"])
 
@@ -522,7 +522,8 @@ def probe_admin(gw: Gateway) -> None:
     ws_headers = [("Connection", "Upgrade"), ("Upgrade", "websocket"),
                   ("Origin", "https://transport-admin.example.test"),
                   ("Sec-WebSocket-Protocol", "kt-ops-live.v1, test-ticket"),
-                  ("X-Transport-Admin-Token", "stub-value")]
+                  ("X-Transport-Admin-Token", "stub-value"),
+                  ("X-Kor-Travel-Transport-Admin-Proxy-Secret", "stub-value"), ("X-Kor-Travel-Transport-Actor", "stub-value")]
     status, headers, _, seen = upstream_after(gw.port, ws_path, ws_headers)
     check("admin: WebSocket Upgrade·Origin·protocol 전달, 관리자 토큰 제거",
           status == 101 and seen is not None and seen["upgrade"] == "websocket"
@@ -662,7 +663,7 @@ def probe_fuel(gw: Gateway) -> None:
     places = "/v1/transport/fuel/places"
     check_limit_cap(gw, places, extra={"path": "/v1/transport/features/places", "kind": "fuel_station"})
     check_listener(gw, [places, "/v1/transport/fuel/stations", "/v1/transport/fuel/statistics", HISTORY])
-    check_server_timing(gw, hidden=["/health", places, "/v1/transport/fuel/stations", HISTORY], kept=[])
+    check_server_timing(gw, hidden=["/health", "/readyz", places, "/v1/transport/fuel/stations", HISTORY], kept=[])
 
     check_nearby(gw)
 
@@ -787,11 +788,11 @@ def probe_fuel(gw: Gateway) -> None:
 
     def busy_ok(label: str, headers: dict, body: bytes) -> None:
         problem = problem_of(body)
-        check(f"fuel: {label} 429는 Retry-After 2 + problem+json 다섯 항목 + CORS",
+        check(f"fuel: {label} 429는 Retry-After 2 + problem+json 여섯 항목 + CORS",
               headers.get("retry-after") == ["2"]
               and headers.get("content-type", [""])[0].startswith("application/problem+json")
-              and set(problem) == {"type", "title", "status", "detail", "instance"}
-              and problem.get("status") == 429 and problem.get("instance") == places
+              and set(problem) == {"type", "title", "status", "detail", "instance", "code"}
+              and problem.get("status") == 429 and problem["code"] == "RATE_LIMITED" and problem.get("instance") == places
               and headers.get("access-control-allow-origin") == [FUEL_ORIGIN]
               and "Retry-After" in (headers.get("access-control-expose-headers") or [""])[0]
               and "x-limit-applied" not in headers,
@@ -908,15 +909,17 @@ def probe_ev(gw: Gateway) -> None:
     origin = "https://ev.digitie.mywire.org"
     gen = "a" * 64
     query = ("q=%EC%84%9C%EC%9A%B8+probe-ev&limit=1000&offset=10000000&generation=" + gen
-             + "&min_longitude=126.912345&max_latitude=38&min_latitude=37&max_longitude=127")
-    box = "min_longitude=126.912345&min_latitude=37&max_longitude=127.5&max_latitude=38"
+             + "&min_lon=126.912345&max_lat=38&min_lat=37&max_lon=127")
+    box = "min_lon=126.912345&min_lat=37&max_lon=127.5&max_lat=38"
+    old_box = "min_longitude=126.912345&min_latitude=37&max_longitude=127.5&max_latitude=38"
     area = "/v1/transport/ev/map?" + box + "&zoom="
     find = "/v1/transport/ev/search?q="
     headers = [("Origin", origin), ("Authorization", "Bearer probe"), ("Cookie", "probe=1"),
-               ("X-Transport-Admin-Token", "probe"), ("X-Transport-Listener", "internal"),
+               ("X-Transport-Admin-Token", "probe"), ("X-Kor-Travel-Transport-Admin-Proxy-Secret", "probe"), ("X-Transport-Listener", "internal"),
                ("X-Forwarded-For", "127.0.0.1"), ("X-Service-Token", "probe")]
     for path in (base, base + "?limit=010&offset=00", base + "?" + query, detail + "?generation=" + gen, base + "/" + "x" * 64,
-                 area + "4", area + "20&speed=slow%2Crapid&center_longitude=127&center_latitude=37.2",
+                 area + "4", area + "20&speed=slow%2Crapid&center_lon=127&center_lat=37.2",
+                 base + "?" + old_box, "/v1/transport/ev/map?" + old_box + "&zoom=20&center_longitude=127&center_latitude=37.2",
                  find + "%EC%84%9C%EC%9A%B8+probe-ev", find + "ab&speed=fast"):
         status, h, body, seen = upstream_after(port, path, headers)
         check("ev: 원문 조회와 응답 본문 보존", status == 200 and seen and json.loads(body) == {"stub": True, **seen}
@@ -930,7 +933,7 @@ def probe_ev(gw: Gateway) -> None:
     status, h, _ = request(port, base + "/backend-busy")
     check("ev: 장애 상태 보존", status == 503 and h.get("retry-after") == ["60"])
     before = RECORDER.count()
-    for path in ("/health", base, detail):
+    for path in ("/health", "/readyz", base, detail):
         for method, source, expected in (("GET", origin, 204), ("HEAD", origin, 204),
                                          ("POST", origin, 403), ("GET", "null", 403)):
             status, h, _ = request(port, path, [("Origin", source), ("Access-Control-Request-Method", method)],
@@ -945,7 +948,8 @@ def probe_ev(gw: Gateway) -> None:
         check(f"ev: 경로 차단 {path}", request(port, path, headers)[0] == 404)
     for path in (detail + "?q=x", detail + "?generation=bad", base + "?limit=0", base + "?limit=1001",
                  base + "?limit=1&q=x&limit=2", base + "?%6cimit=2", base + "?offset=10000001",
-                 base + "?q=%00", base + "?min_longitude=127", base + "?admin=1", base + "?generation=" + "A" * 64,
+                 base + "?q=%00", base + "?min_longitude=127", base + "?min_lon=127", base + "?" + box + "&" + old_box,
+                 "/v1/transport/ev/map?min_lon=126&min_latitude=37&max_lon=127&max_latitude=38&zoom=7", base + "?admin=1", base + "?generation=" + "A" * 64,
                  "/v1/transport/ev/map", "/v1/transport/ev/map?zoom=7", area + "3", area + "21", area + "7&speed=all",
                  area + "7&zoom=8", area + "7&q=x", area + "7&speed=slow,slow,slow,slow", "/v1/transport/ev/search",
                  find, find + "%00a", find + "ab&zoom=7", find + "ab&speed="):

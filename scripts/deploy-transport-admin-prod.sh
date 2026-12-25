@@ -58,6 +58,8 @@ unset dagster_url
 write_token="$(grep -E '^TRANSPORT_ADMIN_WRITE_TOKEN=' "${REMOTE_APP_DIR}/${REMOTE_ENV_FILE}" | tail -n 1 | cut -d= -f2-)"
 [[ ${#write_token} -ge 32 ]] || { echo "TRANSPORT_ADMIN_WRITE_TOKEN은 32자 이상이어야 합니다." >&2; exit 2; }
 capability="$(curl --fail --silent --show-error --max-time 5 -H @- http://127.0.0.1:12302/v1/transport/admin/place-locations/capability <<<"X-Transport-Admin-Token: ${write_token}
+X-Kor-Travel-Transport-Admin-Proxy-Secret: ${write_token}
+X-Kor-Travel-Transport-Roles: viewer
 X-Transport-Admin-Roles: viewer")" || {
   echo "좌표 보정 기능이 있는 backend를 먼저 배포해야 합니다." >&2; exit 2;
 }
@@ -181,7 +183,7 @@ fi
 # END admin replacement gate
 api_port="$(port_from_env TRANSPORT_PUBLIC_API_PORT 12301)"
 web_port="$(port_from_env TRANSPORT_PUBLIC_WEB_PORT 12305)"
-for url in "http://127.0.0.1:${api_port}/health" "http://127.0.0.1:${web_port}/login"; do
+for url in "http://127.0.0.1:${api_port}/readyz" "http://127.0.0.1:${web_port}/login"; do
   ready=false
   for attempt in $(seq 1 20); do
     if curl --fail --silent --show-error --max-time 5 "${url}" >/dev/null; then

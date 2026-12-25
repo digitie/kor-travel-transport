@@ -314,7 +314,7 @@ with open(os.environ["FAKE_LOG"], "a") as log:
 if os.environ.get("FAKE_API_DOWN"):
     sys.exit(7)
 assert sys.argv[-1] == "http://127.0.0.1:12302/health", sys.argv
-body = {"status": "ok", "database": "ready", "seeded": True, "release_sha": "unknown"}
+body = {"status": "ok", "release_sha": "unknown"}
 if os.environ.get("FAKE_API_FINGERPRINT") == "null":
     body["reference_payload_fingerprint"] = None
 elif os.environ.get("FAKE_API_FINGERPRINT") != "absent":

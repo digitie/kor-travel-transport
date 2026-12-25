@@ -52,6 +52,8 @@ export async function POST(request: NextRequest) {
     const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
     const retry = response.headers.get("retry-after");
     if (retry) headers.set("retry-after", retry);
+    const requestId = response.headers.get("x-request-id");
+    if (requestId) headers.set("x-request-id", requestId);
     if (!response.ok) {
       await response.body?.cancel();
       return new NextResponse(null, { status: response.status, headers });

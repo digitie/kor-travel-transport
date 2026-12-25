@@ -10220,10 +10220,6 @@
       },
       "HealthResponse": {
         "properties": {
-          "database": {
-            "title": "Database",
-            "type": "string"
-          },
           "reference_artifacts": {
             "default": "disabled",
             "enum": [
@@ -10248,10 +10244,6 @@
             "title": "Release Sha",
             "type": "string"
           },
-          "seeded": {
-            "title": "Seeded",
-            "type": "boolean"
-          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -10259,8 +10251,6 @@
         },
         "required": [
           "status",
-          "database",
-          "seeded",
           "release_sha"
         ],
         "title": "HealthResponse",
@@ -19517,7 +19507,7 @@
         "description": "backend가 만드는 오류 본문. 게이트웨이가 만든 오류에는 `request_id`와 `errors`가 없다.",
         "properties": {
           "code": {
-            "description": "가산 확장: 기계 판독 사유(UPPER_SNAKE, ADR-005·ADR-013 개정 2026-11-24). 없거나 모르는 값이면 예전과 같은 뜻으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·TRANSIENT_DB이며 Retry-After(초) 헤더를 함께 준다.",
+            "description": "기계 판독 사유(UPPER_SNAKE). 고유한 사유가 없으면 상태별 공통 값(UNAUTHORIZED, FORBIDDEN, ROUTE_NOT_FOUND, METHOD_NOT_ALLOWED, CONFLICT, VALIDATION_ERROR, RATE_LIMITED, INTERNAL_ERROR, BAD_GATEWAY, SERVICE_UNAVAILABLE, GATEWAY_TIMEOUT, HTTP_ERROR)이다. 공통 값과 모르는 값은 사유가 없는 것으로 다룬다. /v1/service/exports/* 503은 EXPORT_SOURCE_NOT_CURRENT·EXPORT_NO_HISTORY·EXPORT_NO_PUBLISHED_STATISTICS·EXPORT_INCIDENTS_NOT_CURRENT·EXPORT_EMPTY_SET·EXPORT_BUSY·EXPORT_PREPARE_TIMEOUT·EXPORT_QUERY_TIMEOUT·EXPORT_DISABLED·EXPORT_SOURCE_INCONSISTENT·EXPORT_TOO_LARGE·TRANSIENT_DB이며 Retry-After(초) 헤더를 함께 준다.",
             "pattern": "^[A-Z][A-Z0-9_]*$",
             "type": "string"
           },
@@ -19580,6 +19570,7 @@
           "status",
           "detail",
           "instance",
+          "code",
           "request_id",
           "errors"
         ],
@@ -24340,7 +24331,7 @@
                 "type": "null"
               }
             ],
-            "description": "center_longitude·center_latitude를 줄 때만 포함. 지도 중심에서 가장 가까운 오피넷 주유소의 시군구(근사). 반경 약 33 km 안에 주유소가 없으면 null"
+            "description": "center_lon·center_lat을 줄 때만 포함. 지도 중심에서 가장 가까운 오피넷 주유소의 시군구(근사). 반경 약 33 km 안에 주유소가 없으면 null"
           },
           "fuel_prices_last_refreshed_at": {
             "anyOf": [
@@ -24964,9 +24955,9 @@
     },
     "securitySchemes": {
       "TransportAdminToken": {
-        "description": "관리 화면의 서버가 쓰는 토큰. 맞지 않으면 404다.",
+        "description": "관리 화면의 서버가 쓰는 토큰. 맞지 않으면 404다. 옛 이름 `x-transport-admin-token`도 받는다.",
         "in": "header",
-        "name": "x-transport-admin-token",
+        "name": "X-Kor-Travel-Transport-Admin-Proxy-Secret",
         "type": "apiKey"
       },
       "TransportServiceToken": {
@@ -24985,6 +24976,7 @@
   "paths": {
     "/health": {
       "get": {
+        "description": "프로세스가 살아 있는가. DB는 `/readyz`가 본다.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -35730,50 +35722,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "min_longitude",
-            "required": true,
-            "schema": {
-              "maximum": 180,
-              "minimum": -180,
-              "title": "Min Longitude",
-              "type": "number"
-            }
-          },
-          {
-            "in": "query",
-            "name": "min_latitude",
-            "required": true,
-            "schema": {
-              "maximum": 90,
-              "minimum": -90,
-              "title": "Min Latitude",
-              "type": "number"
-            }
-          },
-          {
-            "in": "query",
-            "name": "max_longitude",
-            "required": true,
-            "schema": {
-              "maximum": 180,
-              "minimum": -180,
-              "title": "Max Longitude",
-              "type": "number"
-            }
-          },
-          {
-            "in": "query",
-            "name": "max_latitude",
-            "required": true,
-            "schema": {
-              "maximum": 90,
-              "minimum": -90,
-              "title": "Max Latitude",
-              "type": "number"
-            }
-          },
-          {
-            "in": "query",
             "name": "zoom",
             "required": true,
             "schema": {
@@ -35803,6 +35751,216 @@
             }
           },
           {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Min Lon"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Min Lat"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Max Lon"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Max Lat"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+            "in": "query",
+            "name": "min_longitude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+              "title": "Min Longitude"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+            "in": "query",
+            "name": "min_latitude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+              "title": "Min Latitude"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+            "in": "query",
+            "name": "max_longitude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+              "title": "Max Longitude"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+            "in": "query",
+            "name": "max_latitude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+              "title": "Max Latitude"
+            }
+          },
+          {
+            "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+            "in": "query",
+            "name": "center_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+              "title": "Center Lon"
+            }
+          },
+          {
+            "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+            "in": "query",
+            "name": "center_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+              "title": "Center Lat"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "center_longitude",
             "required": false,
@@ -35817,10 +35975,14 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Center Longitude"
             }
           },
           {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "center_latitude",
             "required": false,
@@ -35835,6 +35997,8 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Center Latitude"
             }
           }
@@ -36104,6 +36268,88 @@
             }
           },
           {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Min Lon"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Min Lat"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Max Lon"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Max Lat"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "min_longitude",
             "required": false,
@@ -36118,10 +36364,14 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Min Longitude"
             }
           },
           {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "min_latitude",
             "required": false,
@@ -36136,10 +36386,14 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Min Latitude"
             }
           },
           {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "max_longitude",
             "required": false,
@@ -36154,10 +36408,14 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Max Longitude"
             }
           },
           {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "max_latitude",
             "required": false,
@@ -36172,6 +36430,8 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Max Latitude"
             }
           }
@@ -36369,7 +36629,7 @@
     },
     "/v1/transport/features/places": {
       "get": {
-        "description": "저장된 장소만 지도 marker 계약으로 반환한다. provider 원문이나 비밀값은 노출하지 않는다.",
+        "description": "저장된 장소만 지도 marker 계약으로 반환한다. provider 원문이나 비밀값은 노출하지 않는다.\n\n지도 중심을 주면 `fuel_center_sigungu`를 포함한다(공개 유가 화면 전용, 추가 필드).",
         "operationId": "transport_place_features_v1_transport_features_places_get",
         "parameters": [
           {
@@ -36492,46 +36752,6 @@
             }
           },
           {
-            "description": "지도 중심 경도. center_latitude와 함께 주면 fuel_center_sigungu 포함(공개 유가 화면 전용, 추가 필드)",
-            "in": "query",
-            "name": "center_longitude",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maximum": 180,
-                  "minimum": -180,
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "지도 중심 경도. center_latitude와 함께 주면 fuel_center_sigungu 포함(공개 유가 화면 전용, 추가 필드)",
-              "title": "Center Longitude"
-            }
-          },
-          {
-            "description": "지도 중심 위도. center_longitude와 함께 지정",
-            "in": "query",
-            "name": "center_latitude",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maximum": 90,
-                  "minimum": -90,
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "지도 중심 위도. center_longitude와 함께 지정",
-              "title": "Center Latitude"
-            }
-          },
-          {
             "in": "query",
             "name": "source",
             "required": false,
@@ -36621,6 +36841,88 @@
             }
           },
           {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "min_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Min Lon"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "min_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Min Lat"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "max_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Max Lon"
+            }
+          },
+          {
+            "description": "지도 범위. 네 경계를 모두 지정한다.",
+            "in": "query",
+            "name": "max_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 범위. 네 경계를 모두 지정한다.",
+              "title": "Max Lat"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "min_longitude",
             "required": false,
@@ -36635,10 +36937,14 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Min Longitude"
             }
           },
           {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "min_latitude",
             "required": false,
@@ -36653,10 +36959,14 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Min Latitude"
             }
           },
           {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "max_longitude",
             "required": false,
@@ -36671,10 +36981,14 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Max Longitude"
             }
           },
           {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
             "in": "query",
             "name": "max_latitude",
             "required": false,
@@ -36689,7 +37003,93 @@
                   "type": "null"
                 }
               ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
               "title": "Max Latitude"
+            }
+          },
+          {
+            "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+            "in": "query",
+            "name": "center_lon",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+              "title": "Center Lon"
+            }
+          },
+          {
+            "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+            "in": "query",
+            "name": "center_lat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "지도 중심. 경도와 위도를 함께 지정한다.",
+              "title": "Center Lat"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+            "in": "query",
+            "name": "center_longitude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 180,
+                  "minimum": -180,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+              "title": "Center Longitude"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+            "in": "query",
+            "name": "center_latitude",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": -90,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "옛 이름. 새 이름과 함께 보내지 않는다.",
+              "title": "Center Latitude"
             }
           },
           {
