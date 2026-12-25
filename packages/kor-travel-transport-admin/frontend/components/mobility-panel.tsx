@@ -1,7 +1,9 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dateTime, serviceTime, transportGet, TransportError } from "@/lib/journey";
+import { dateTime, serviceTime, transportGet } from "@/lib/journey";
 import { Button } from "./ui/button";
 
 const titles = {
@@ -73,6 +75,13 @@ function paginationFocus(node: HTMLButtonElement | null) {
   };
 }
 
+function ResultStatus({ dataset, current }: { dataset: Dataset; current?: { data?: Page; error?: string } }) {
+  if (!current) return "조회 중…";
+  if (current.error) return <ErrorText>{current.error}</ErrorText>;
+  if (!current.data?.items.length) return "검색 결과가 없습니다.";
+  return (dataset === "specs" ? "가장 최근 수집 " : "저장 기준 ") + dateTime(current.data.collected_at);
+}
+
 function Results({ dataset }: { dataset: Dataset }) {
   const [query, setQuery] = useState("");
   const [request, setRequest] = useState<{ offset: number; q: string; snapshot?: string; reset?: boolean }>({ offset: 0, q: "" });
@@ -91,7 +100,7 @@ function Results({ dataset }: { dataset: Dataset }) {
         }
         setResult({ request, data });
       })
-      .catch(error => { if (!controller.signal.aborted) setResult({ request, error: error instanceof TransportError ? error.message : "자료 조회 실패" }); });
+      .catch(error => { if (!controller.signal.aborted) setResult({ request, error: failureText(error, "자료 조회 실패") }); });
     return () => controller.abort();
   }, [request, dataset]);
   const current = result?.request === request ? result : undefined;
@@ -108,8 +117,7 @@ function Results({ dataset }: { dataset: Dataset }) {
       <Button type="submit" variant="outline">검색</Button>
     </form>
     <p role="status" className="text-text-secondary">
-      {request.reset && "자료가 갱신되어 첫 페이지로 이동했습니다. "}{busy ? "조회 중…" : current?.error ||
-      (data?.items.length ? (dataset === "specs" ? "가장 최근 수집 " : "저장 기준 ") + dateTime(data.collected_at) : "검색 결과가 없습니다.")}</p>
+      {request.reset && "자료가 갱신되어 첫 페이지로 이동했습니다. "}<ResultStatus dataset={dataset} current={current} /></p>
     {data?.items.map((item, i) => <article key={request.offset + i} className="td-record min-w-0 border-t border-border pt-3 wrap-anywhere">
       <strong>{item.name || item.vessel_name || item.provider_id || "이름 미제공"}</strong>
       <p className="mt-1 text-text-secondary">{record(dataset, item).filter(Boolean).join(" · ")}</p>

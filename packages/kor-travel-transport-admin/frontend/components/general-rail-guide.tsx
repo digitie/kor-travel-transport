@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { MapFilterBar, MapFilterField } from "@kor-travel/ui/map-controls";
@@ -41,7 +43,7 @@ export function GeneralRailGuide({ onStationIntent, timetableAnchor = false }: {
       <Button type="button" variant="outline" loading={locating} onClick={locate}>내 근처 역</Button>
       {timetableAnchor ? <a className={inlineLink} href="#general-rail-timetable">시간표 조회</a> : <Link className={inlineLink} href="/rail/timetable?mode=general">시간표 조회</Link>}<InfoButton label="철도 역 안내">노선 선택 전에도 전체 역을 표시합니다. 역을 누르면 예정 시간표를 조회할 수 있습니다. 출발·도착 지정 후 지역과 실제 시간표 역 후보를 확인해 선택하세요. 지도는 역 위치를 표시하며 선로 경로나 정차 순서를 뜻하지 않습니다.</InfoButton>
     </MapFilterBar>}
-    feedback={<>{current?.error ? <Alert variant="destructive"><AlertDescription>{current.error} <Button type="button" variant="link" size="sm" onClick={() => setReload((value) => value + 1)}>다시 조회</Button></AlertDescription></Alert> : !current?.data ? <p role="status" className="text-sm text-text-secondary">공개 역 안내 조회 중…</p> : null}
+    feedback={<>{current?.error ? <Alert variant="destructive"><AlertDescription><ErrorText>{current.error}</ErrorText> <Button type="button" variant="link" size="sm" onClick={() => setReload((value) => value + 1)}>다시 조회</Button></AlertDescription></Alert> : !current?.data ? <p role="status" className="text-sm text-text-secondary">공개 역 안내 조회 중…</p> : null}
     {current?.data?.stale ? <p role="status" className="text-sm text-text-secondary">갱신에 실패한 이전 역 안내입니다.</p> : null}
     {positionError ? <Alert variant="destructive"><AlertDescription>{positionError}</AlertDescription></Alert> : null}</>}
     detailTitle={selected?.name} details={selected ? <><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" size="sm" disabled={!selected.provider_id?.trim()} onClick={() => requestStation("departure")}>출발로 지정</Button><Button type="button" variant="outline" size="sm" disabled={!selected.provider_id?.trim()} onClick={() => requestStation("arrival")}>도착으로 지정</Button></div><GeneralRailStationDetail key={selected.provider_id} station={selected} onShowMap={() => { setView("map"); choose(selected); }}/></> : undefined} /></div>
@@ -77,7 +79,7 @@ function useGeneralRailGuide() {
         });
         setResponse({ key, data, places });
       })
-      .catch((reason: unknown) => { if (!controller.signal.aborted) setResponse({ key, error: reason instanceof Error ? reason.message : "역 안내 조회 실패" }); });
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setResponse({ key, error: failureText(reason, "역 안내 조회 실패") }); });
     return () => controller.abort();
   }, [kind, category, key]);
   const current = response.key === key ? response : undefined;

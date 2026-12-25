@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
@@ -117,7 +119,7 @@ export function RailStationMapping() {
     </div> : null}
     {loading && !data ? <p role="status" className="text-sm text-text-secondary">KRIC 역 코드와 매핑을 불러오는 중입니다…</p> : null}
     {loading && data ? <p className="text-sm text-text-secondary" role="status">최신 역 목록을 확인하는 중…</p> : null}
-    {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
+    {error ? <p className="text-sm text-destructive" role="alert"><ErrorText>{error}</ErrorText></p> : null}
     {notice ? <p className="rail-map-notice text-sm text-text-primary" role="status" tabIndex={-1} ref={noticeRef}>{notice}</p> : null}
     {data ? <div className="rail-map-layout grid items-start gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
       <StationMappingList editorBlocked={editorBlocked} query={query} setQuery={setQuery} unmatchedOnly={unmatchedOnly} setUnmatchedOnly={setUnmatchedOnly} filtered={filtered} visibleStations={visibleStations} selected={selected} setSelectedKey={setSelectedKey} />
@@ -170,7 +172,7 @@ function useRailStationMapping() {
     setLoading(true); setDocumentReady(false); setError("");
     readMappings(controller.signal)
       .then((value) => { if (!controller.signal.aborted && requestSequence.current === requestId) { setData(value); setDocumentReady(true); setError(""); } })
-      .catch((reason: unknown) => { if (!controller.signal.aborted && requestSequence.current === requestId) setError(`${reason instanceof Error ? reason.message : "역 목록을 불러오지 못했습니다."} 최신 역 목록을 확인한 뒤 편집할 수 있습니다. 새로고침해 주세요.`); })
+      .catch((reason: unknown) => { if (!controller.signal.aborted && requestSequence.current === requestId) setError(failureText(reason, "역 목록을 불러오지 못했습니다.", " 최신 역 목록을 확인한 뒤 편집할 수 있습니다. 새로고침해 주세요.")); })
       .finally(() => { if (!controller.signal.aborted && requestSequence.current === requestId) setLoading(false); });
     return () => controller.abort();
   }, [reload]);
@@ -234,7 +236,7 @@ function useRailStationMapping() {
       if (controller.signal.aborted) return;
       setData(updated);
       setNotice(target ? "수동 매핑을 저장했습니다." : "수동 매핑을 해제했습니다. 자동 기준과 다시 대조합니다.");
-    } catch (reason) { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "역 매핑을 저장하지 못했습니다."); }
+    } catch (reason) { if (!controller.signal.aborted) setError(failureText(reason, "역 매핑을 저장하지 못했습니다.")); }
     // 현재 mutation의 finally에서만 saving을 해제한다. 저장/자동 미리보기 취소·경합 단위회귀로 검증한다.
     // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally
     finally { if (!controller.signal.aborted) setSaving(false); }
@@ -250,7 +252,7 @@ function useRailStationMapping() {
       const value = await previewAutomaticMappings(controller.signal);
       if (!controller.signal.aborted && sequence === previewSequence.current) setPreview(value);
     } catch (reason) {
-      if (!controller.signal.aborted && sequence === previewSequence.current) setAutomaticError(reason instanceof Error ? reason.message : "미리보기를 불러오지 못했습니다.");
+      if (!controller.signal.aborted && sequence === previewSequence.current) setAutomaticError(failureText(reason, "미리보기를 불러오지 못했습니다."));
     // 현재 sequence의 finally만 previewLoading을 해제한다. 닫힌/교체된 미리보기 응답은 새 요청 상태를 지우지 않는다.
     // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally
     } finally { if (!controller.signal.aborted && sequence === previewSequence.current) setPreviewLoading(false); }
@@ -275,8 +277,8 @@ function useRailStationMapping() {
       reloadDocument();
     } catch (reason) {
       if (controller.signal.aborted) return;
-      const message = reason instanceof Error ? reason.message : "자동 연결의 적용 결과를 확인하지 못했습니다.";
-      setAutomaticError(reason instanceof MappingRequestError && reason.status === 409 ? `${message} 새 미리보기를 확인해 주세요.` : `${message} 새 미리보기에서 현재 연결 상태를 확인해 주세요.`);
+      setAutomaticError(failureText(reason, "자동 연결의 적용 결과를 확인하지 못했습니다.",
+        reason instanceof MappingRequestError && reason.status === 409 ? " 새 미리보기를 확인해 주세요." : " 새 미리보기에서 현재 연결 상태를 확인해 주세요."));
       // 실패한 후보를 재사용하지 않는다. 자동 재시도·POST 재실행은 없다.
       setPreview(null);
     } finally { if (!controller.signal.aborted) setApplying(false); }
@@ -303,7 +305,7 @@ function AutomaticMappingDialog({ automaticOpen, changeAutomaticOpen, automaticT
                 <DialogDescription className="sr-only">연결 건수와 변경행을 확인한 뒤 적용하거나 돌아갑니다.</DialogDescription>
                 <div className="min-h-0 overflow-auto" aria-busy={previewLoading || applying}>
                   {previewLoading ? <p role="status" className="text-sm text-text-secondary">자동 연결을 확인하는 중…</p> : null}
-                  {automaticError ? <p className="error text-sm text-destructive" role="alert">{automaticError}</p> : null}
+                  {automaticError ? <p className="error text-sm text-destructive" role="alert"><ErrorText>{automaticError}</ErrorText></p> : null}
                   {preview ? <AutomaticPreviewContent preview={preview} /> : null}
                 </div>
                 <AutomaticMappingActions applying={applying} automaticError={automaticError} previewLoading={previewLoading} loadPreview={loadPreview} preview={preview} dirty={dirty} saving={saving} applyAutomatic={applyAutomatic} />

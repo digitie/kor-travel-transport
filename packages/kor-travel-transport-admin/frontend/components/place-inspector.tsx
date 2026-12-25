@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import Link from "next/link";
 import { X } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
@@ -103,7 +105,7 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
       if (!response.ok) { if (response.status === 409) setConflict(true); throw new TransportError(result.detail || "좌표를 저장하지 못했습니다.", response.status, 0, undefined, errorRequestId(response, result)); }
       onSaved({ ...place, ...result, latitude: lat, longitude: lon, location_source: "admin_manual" });
       setMessage("좌표를 저장했습니다. 지도에서 위치를 확인해 주세요."); setNote("");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "좌표를 저장하지 못했습니다."); }
+    } catch (error) { setMessage(failureText(error, "좌표를 저장하지 못했습니다.")); }
     finally { setSaving(false); }
   };
   return <section className={SECTION} aria-label="좌표 수동 보정">
@@ -114,7 +116,7 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
       <Field><FieldLabel htmlFor={`${id}-lon`}>경도</FieldLabel><Input id={`${id}-lon`} type="number" min="124" max="132" step="any" required value={longitude} onChange={(event) => setLongitude(event.target.value)} /></Field>
       <Field><FieldLabel htmlFor={`${id}-note`}>확인 근거</FieldLabel><Input id={`${id}-note`} maxLength={500} minLength={5} required value={note} onChange={(event) => setNote(event.target.value)} placeholder="예: 공식 터미널 주소와 지도 시설점 대조" /></Field>
       <Button type="submit" className="w-fit" loading={saving}>좌표 저장</Button>
-  </FieldGroup></form><p className="text-xs text-text-secondary" role="status" aria-live="polite">{message}</p>
+  </FieldGroup></form><p className="text-xs text-text-secondary" role="status" aria-live="polite"><ErrorText>{message}</ErrorText></p>
     {conflict ? <Button type="button" variant="outline" className="w-fit" onClick={onReload}>목록 새로 조회</Button> : null}
   </section>;
 }

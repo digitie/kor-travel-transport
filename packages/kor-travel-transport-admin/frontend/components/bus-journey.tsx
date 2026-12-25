@@ -1,4 +1,6 @@
 "use client";
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { dateTime, money, seoulDate, serviceInstant, serviceTime, TransportError, transportGet, type Place } from "@/lib/journey";
@@ -130,7 +132,7 @@ function useBusJourney({ type }: { type: "express" | "intercity" }) {
     } catch (reason) {
       if (!controller.signal.aborted) {
         if (reason instanceof TransportError && reason.status === 429) { retryAt.current = Date.now() + reason.retryAfter * 1000; setTrip((previous) => ({ ...previous, error: `제공기관 호출 보호 중입니다. 신규 갱신은 ${Math.ceil(reason.retryAfter / 60)}분 뒤 가능합니다. 다른 노선의 DB 저장본은 운행편 조회로 계속 확인할 수 있습니다.` })); }
-        else setTrip((previous) => ({ ...previous, error: reason instanceof Error ? reason.message : "운행편 조회에 실패했습니다." }));
+        else setTrip((previous) => ({ ...previous, error: failureText(reason, "운행편 조회에 실패했습니다.") }));
       }
     // finally 해제와 AbortSignal 검사를 모두 갖춘다. 날짜 변경/새 요청의 상태를 옛 응답이 지우지 않도록 한다.
     } finally { if (!controller.signal.aborted) setTrip((previous) => ({ ...previous, loading: false })); }
@@ -187,7 +189,7 @@ function BusTripResult({ departure, arrival, effectiveDate, loading, search, res
     <div><Button type="button" disabled={!departure || !arrival || departure.terminal_id === arrival.terminal_id || !effectiveDate} loading={loading} onClick={() => void search()}>운행편 조회</Button></div>
     {result?.stored ? <p className="text-sm text-text-secondary">저장된 시간표입니다.{result.stale ? " 갱신 전 저장본입니다." : ""}</p> : null}
     {result?.refresh_status ? <p className="text-sm text-text-secondary">{{ stored_only: "제공기관을 호출하지 않고 저장본만 조회했습니다.", rate_limited: "제공기관 호출 보호로 저장본을 표시합니다.", not_configured: "제공기관 연결 설정이 없어 저장본을 표시합니다.", upstream_error: "제공기관 갱신에 실패하여 이전 저장본을 표시합니다." }[result.refresh_status]}</p> : null}
-    {error ? <p className={errorText} role="alert">{error}</p> : null}
+    {error ? <p className={errorText} role="alert"><ErrorText>{error}</ErrorText></p> : null}
     <BusTimetable departure={departure} arrival={arrival} futureOnly={futureOnly} setFutureOnly={setFutureOnly} result={result} shown={shown} />
     </div>);
 }

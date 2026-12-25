@@ -1,3 +1,4 @@
+import { withRequestId } from "@kor-travel/ui/request-id";
 import {
   createOpsActionAdapter, isOpsAccessDenied, opsCapabilitiesKey, type OpsCapabilities,
   type OpsActionHandlers, type OpsActionOutcome, type OpsActionRunResponse, type OpsLivePollData, type OpsMeta, type OpsPage,
@@ -45,7 +46,7 @@ export async function readOps<T>(path: string, signal?: AbortSignal): Promise<En
     const hidden = denied(response, path, problem);
     if (hidden && !signal?.aborted) discardAdminView();
     const id = response.headers.get("x-request-id") ?? problem?.request_id;
-    const error = new Error(`조회 실패 (${problem?.code ?? response.status})${id ? ` · 요청 번호 ${id}` : ""}`);
+    const error = new Error(withRequestId(`조회 실패 (${problem?.code ?? response.status})`, id));
     throw Object.assign(error, { status: hidden && response.status === 404 ? 403 : response.status, requestId: id });
   }
   const envelope = await response.json();

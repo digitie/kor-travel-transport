@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import { useEffect, useId, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -32,7 +34,7 @@ export function AirportDetails({ place }: { place: Place }) {
     <h3 className={SECTION_TITLE}>오늘 출발·도착</h3>
     <AirportFlightControls place={place} loading={loading} load={load} directionId={directionId} direction={direction} setDirection={setDirection} />
     {!place.provider_id ? <EmptyState title="공항 코드가 없어 출도착을 조회할 수 없습니다." /> : null}
-    {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+    {error ? <Alert variant="destructive"><AlertDescription><ErrorText>{error}</ErrorText></AlertDescription></Alert> : null}
     {data?.status === "sample" ? <Alert><AlertDescription>예시 항공편입니다. 실제 운항 정보가 아닙니다.</AlertDescription></Alert> : null}
     {loading ? <div className="flex flex-col gap-3" role="status"><p>제공기관 항공편 확인 중…</p><Skeleton className="h-16 w-full" aria-hidden="true" /></div> : null}
     <AirportFlightResults rows={rows} result={result} loading={loading} place={place} />
@@ -88,7 +90,7 @@ function useAirportDetails({ place }: { place: Place }) {
     } catch (reason) {
       if (!controller.signal.aborted) {
         if (reason instanceof TransportError && reason.status === 429) flightRetryAt = Date.now() + Math.max(30, reason.retryAfter) * 1000;
-        setError(reason instanceof TransportError ? reason.message : "항공편 조회가 완료되지 않았습니다. 잠시 후 다시 확인해 주세요.");
+        setError(failureText(reason, "항공편 조회가 완료되지 않았습니다. 잠시 후 다시 확인해 주세요."));
       }
     // finally 안에서 현재 요청만 해제한다. abort된 옛 요청은 새 항공편 조회 상태를 건드리지 않는다.
     // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally

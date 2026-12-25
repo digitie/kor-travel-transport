@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorText } from "@kor-travel/ui/request-id-note";
+import { failureText } from "@/lib/failure-text";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -10,7 +12,7 @@ import { EmptyState } from "@/components/empty-state";
 import { FieldGroup } from "@/components/ui/field";
 import { FormField } from "@/components/ui/form-field-shared";
 import { Skeleton } from "@/components/ui/skeleton";
-import { dateTime, hasCoordinates, TransportError, transportGet } from "@/lib/journey";
+import { dateTime, hasCoordinates, transportGet } from "@/lib/journey";
 import { parkingNumber, parkingPagePath, publicParkingPlace, type PublicParkingItem, type PublicParkingPage } from "@/lib/public-parking";
 import { PlaceIcon } from "./journey-controls";
 import { PublicParkingDetails } from "./public-parking-details";
@@ -73,7 +75,7 @@ function PublicParkingFeedback({ state, viewport = false }: { state: ParkingStat
         : "최근 수집 시도가 실패했습니다. 아직 완료된 저장 정보가 없습니다."}</AlertDescription></Alert> : null}
       {data?.collection.stale && data.collection.last_success_at ? <Alert><AlertDescription>마지막 완료 수집이 오래된 기준정보입니다. 자료 기준일과 관리기관 안내를 확인해 주세요.</AlertDescription></Alert> : null}
       {/* 첫 지도에서 목록 요청은 수집 상태 확인용이다. 지도 자체의 실패·로딩은 지도가 따로 알린다. */}
-      {error && !viewport ? <Alert variant="destructive"><AlertDescription><p>{error}</p><Button type="button" variant="outline" onClick={() => setRequest(value => ({ ...value, revision: value.revision + 1 }))}>목록 다시 조회</Button><Button type="button" variant="outline" onClick={reset}>첫 페이지부터 조회</Button></AlertDescription></Alert> : null}
+      {error && !viewport ? <Alert variant="destructive"><AlertDescription><p><ErrorText>{error}</ErrorText></p><Button type="button" variant="outline" onClick={() => setRequest(value => ({ ...value, revision: value.revision + 1 }))}>목록 다시 조회</Button><Button type="button" variant="outline" onClick={reset}>첫 페이지부터 조회</Button></AlertDescription></Alert> : null}
       {loading && !viewport ? <div role="status"><p>저장된 주차장 목록 확인 중…</p><Skeleton className="h-10 w-full" aria-hidden="true" /></div> : null}
     </div>;
 }
@@ -120,7 +122,7 @@ function usePublicParkingLots() {
         if (controller.signal.aborted) return;
         setResult(previous => ({ key, query: request.query,
           data: previous?.query === request.query ? previous.data : undefined,
-          error: error instanceof TransportError ? error.message : "주차장 목록을 불러오지 못했습니다. 잠시 후 다시 조회해 주세요.",
+          error: failureText(error, "주차장 목록을 불러오지 못했습니다. 잠시 후 다시 조회해 주세요."),
         }));
       });
     return () => controller.abort();
