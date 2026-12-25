@@ -101,12 +101,13 @@ describe("Ops BFF", () => {
     expect(upstream.mock.calls[0][1].headers.get("x-transport-admin-token")).toBe(token);
   });
 
-  it("forwards a cron with spaces to the collection preview and nothing else", async () => {
+  it("forwards the cron and window of a collection preview and nothing else", async () => {
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
     vi.stubGlobal("fetch", upstream);
     const path = "collections/rest_area_reference_collection_job_schedule";
-    expect((await GET(await adminRequest(`${path}/preview?cron=40+4+*+*+*`), context(`${path}/preview`))).status).toBe(200);
+    expect((await GET(await adminRequest(`${path}/preview?cron=40+4+*+*+*&window=w-1`), context(`${path}/preview`))).status).toBe(200);
     expect(upstream.mock.calls[0][0].searchParams.get("cron")).toBe("40 4 * * *");
+    expect(upstream.mock.calls[0][0].searchParams.get("window")).toBe("w-1");
     expect((await GET(await adminRequest(`${path}?cron=x`), context(path))).status).toBe(422);
     expect((await GET(await adminRequest(`${path}/edit`), context(`${path}/edit`))).status).toBe(404);
     expect(upstream).toHaveBeenCalledTimes(1);

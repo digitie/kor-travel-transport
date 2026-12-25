@@ -59,6 +59,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
         area={BRAND}
         title={heading?.title ?? active?.label ?? "관리"}
         description={heading?.description}
+        // 공개 화면은 고른 곳의 이름으로 탭 제목을 스스로 정한다.
+        documentTitle={pathname?.startsWith("/public") ? false : undefined}
         navigationKey={navigationKey ?? pathname}
         collapsedStorageKey={SIDEBAR_COLLAPSED_KEY}
         labels={{ collapseRail: "좌측 메뉴 접기", expandRail: "좌측 메뉴 펼치기" }}

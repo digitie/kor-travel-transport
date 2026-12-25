@@ -88,6 +88,6 @@ test("홈의 오류 안내는 오류 코드 없이 설명과 요청 번호를 �
   vi.mocked(getDagsterOverview).mockRejectedValue(Object.assign(new Error("조회 실패 (DAGSTER_UNAVAILABLE)"), { status: 503, requestId: "req-1" }));
   await act(async () => root.render(<OpsMenuProvider scope="/"><OperationsHome /></OpsMenuProvider>));
   const alert = host.querySelector('[data-slot="alert"]')?.textContent;
-  expect(alert).toContain("Dagster에서 실행 상태를 가져오지 못했습니다. 요청 ID req-1");
+  expect(alert).toContain("Dagster에서 실행 상태를 가져오지 못했습니다. 요청 번호 req-1");
   expect(alert).not.toContain("DAGSTER_UNAVAILABLE");
 });
