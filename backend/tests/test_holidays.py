@@ -186,3 +186,13 @@ def test_format_holiday_sentence_collapses_same_date_names() -> None:
     )
 
     assert format_holiday_sentence(items) == "5/5 (화) 부처님오신 날 / 어린이날 입니다."
+
+
+@pytest.mark.parametrize(("status", "expected"), [
+    ("success", "지난주, 이번주, 다음주에는 공휴일이 없습니다."),
+    ("sample", "지난주, 이번주, 다음주에는 공휴일이 없습니다."),
+    ("upstream_error", "지난주, 이번주, 다음주의 공휴일을 확인하지 못했습니다."),
+    ("config_error", "지난주, 이번주, 다음주의 공휴일을 확인하지 못했습니다."),
+])
+def test_holiday_sentence_does_not_deny_holidays_it_could_not_read(status: str, expected: str) -> None:
+    assert format_holiday_sentence([], status) == expected

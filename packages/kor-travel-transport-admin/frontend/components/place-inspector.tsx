@@ -101,8 +101,9 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
           expected_latitude: place.latitude, expected_longitude: place.longitude,
           expected_location_source: place.location_source ?? null, expected_manual_revision: place.manual_location_revision ?? null,
           latitude: lat, longitude: lon, note: note.trim() }) });
-      const result = await response.json() as Partial<Place> & { detail?: string };
-      if (!response.ok) { if (response.status === 409) setConflict(true); throw new TransportError(result.detail || "좌표를 저장하지 못했습니다.", response.status, 0, undefined, errorRequestId(response, result)); }
+      // 본문이 JSON이 아니어도 요청 번호를 남긴다. 성공인데 본문을 읽지 못하면 저장됐다고 말하지 않는다.
+      const result = await response.json().catch(() => null) as Partial<Place> & { detail?: string } | null;
+      if (!response.ok || !result) { if (response.status === 409) setConflict(true); throw new TransportError(result?.detail || "좌표를 저장하지 못했습니다.", response.status, 0, undefined, errorRequestId(response, result)); }
       onSaved({ ...place, ...result, latitude: lat, longitude: lon, location_source: "admin_manual" });
       setMessage("좌표를 저장했습니다. 지도에서 위치를 확인해 주세요."); setNote("");
     } catch (error) { setMessage(failureText(error, "좌표를 저장하지 못했습니다.")); }

@@ -184,7 +184,10 @@ def collapse_holidays_by_date(items: list[HolidayItem]) -> list[HolidayItem]:
     ]
 
 
-def format_holiday_sentence(items: list[HolidayItem]) -> str:
+def format_holiday_sentence(items: list[HolidayItem], status: str = "success") -> str:
+    if not items and status in ("upstream_error", "config_error"):
+        # 못 받은 달이 있으면 공휴일이 없다고 말하지 않는다.
+        return "지난주, 이번주, 다음주의 공휴일을 확인하지 못했습니다."
     if not items:
         return "지난주, 이번주, 다음주에는 공휴일이 없습니다."
     labels = [

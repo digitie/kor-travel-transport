@@ -210,13 +210,15 @@ export function PublicFuelFilterMenu({ products, onProductsChange, filters = DEF
   filters?: PublicFuelFilters; onFiltersChange?: (filters: PublicFuelFilters) => void;
   linked?: PublicFuelLinkedProduct;
 }) {
+  // 서버가 그린 단추는 이벤트가 붙기 전에 눌러도 열리지 않는다. 준비될 때까지 막는다.
+  const hydrated = useHydrated();
   const [open, setOpen] = useState(false);
   const count = onFiltersChange ? activeFilterCount(filters, products) : 0;
   const productText = productListText(products);
   const noteId = useId();
   return <Popover backDismiss open={open} onOpenChange={setOpen} modal>
     <PopoverTrigger asChild>
-      <button type="button" className="public-fuel-filter-trigger"
+      <button type="button" className="public-fuel-filter-trigger" disabled={!hydrated}
         aria-label={`유종·필터: ${productText}${linked ? " (통계 화면에서 연 유종)" : ""}${count ? `, 조건 ${count}개 적용 중` : ""}`}
         data-linked={linked ? "true" : undefined}>
         {/* 통계에서 연 유종이면 맨 앞 필터 아이콘 자리에 "통계" 표시를 둔다(320px에서도 유종 이름이 잘리지 않게 폭을 늘리지 않는다). */}

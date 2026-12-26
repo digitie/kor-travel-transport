@@ -60,6 +60,18 @@ describe("FeeCalculator", () => {
     expect(onCalculate).toHaveBeenCalledTimes(1);
   });
 
+  test("does not stay busy when the input returns to the quote that was in flight", async () => {
+    const onCalculate = vi.fn(() => new Promise<FeeCalculationResponse>(() => {}));
+    render(<FeeCalculator airports={airports} initialAirportCode="GMP" onCalculate={onCalculate} />);
+    const button = screen.getByRole("button", { name: "요금 계산" }); const form = button.closest("form")!; const size = screen.getByLabelText("차량 크기");
+    fireEvent.submit(form);
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    fireEvent.change(size, { target: { value: "large" } }); fireEvent.change(size, { target: { value: "small" } });
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-busy", "true"));
+    fireEvent.submit(form);
+    await waitFor(() => expect(onCalculate).toHaveBeenCalledTimes(2));
+  });
+
   test("keeps the chosen second active parking lot after other fields change", async () => {
     const onCalculate = vi.fn(async () => ({ supported: true, airport_code: "GMP", vehicle_size: "small", total_fee: 1000, currency: "KRW", message: null, breakdown: [] }) as FeeCalculationResponse);
     render(<FeeCalculator airports={[{ ...airports[0], parking_lots: [...airports[0].parking_lots, { ...airports[0].parking_lots[0], id: 3, name: "국내선 제2주차장" }] }]} initialAirportCode="GMP" onCalculate={onCalculate} />);

@@ -3289,7 +3289,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             source=result.source,
             status=result.status,
             error_message=result.error_message,
-            sentence=format_holiday_sentence(collapsed_items),
+            sentence=format_holiday_sentence(collapsed_items, result.status),
             items=summary_items,
         )
 

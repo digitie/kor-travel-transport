@@ -43,7 +43,7 @@ MOBILITY_CRONS = {
     "parking-live": "20 19 6-9 * *",
     "shelters": "10 2 7 * *",
     # 정기는 매월 8일 02:22 한 번이다. 나머지 시각은 충전기 상태가 끊겼을 때만 하루 한 번 받는다(`definitions._ev_tick_should_run`).
-    # 유가 수집은 0분, 15분, 40분, 55분에 시작하고, 이 수집은 7분이면 끝난다.
+    # 유가 수집은 0분, 15분, 40분, 55분에 시작하고, 이 수집은 15분 안에 끝난다(2026-12 세 번은 7~14분).
     "ev": "22 * * * *",
     # 운항상태에는 떠난 배만 나오는 것으로 보여 마지막 배가 떠난 뒤에 받는다(2026-12-24 소유자 승인).
     "ferry": "20 22 9-15 * *",
@@ -154,7 +154,7 @@ _ENTRIES = (
           "원천이 한 해에 한 번 바뀐다.", source="한국도로공사(전국졸음쉼터표준데이터)", source_update="연간", quota=_NO_QUOTA,
           apply_url=NOT_REQUIRED, docs_url=_portal("15028203", "standard"), edit=_MONTHLY_LOCK),
     _spec("mobility_ev_collection", "전기차 충전소", "place", "충전소의 위치, 충전기 종류, 이용 시간", MOBILITY_CRONS["ev"],
-          "7분이면 끝난다. 충전기 상태가 끊기면 하루 한 번까지 다시 받는다(소유자 결정).", owner=True, regular_cron=EV_REGULAR_CRON,
+          "15분 안에 끝난다. 충전기 상태가 끊기면 하루 한 번까지 다시 받는다(소유자 결정).", owner=True, regular_cron=EV_REGULAR_CRON,
           api="15076352", source="한국환경공단", terms="공공저작물 출처표시(제1유형)"),
     _spec("mobility_ferry_collection", "여객선 운항", "timetable", "여객선의 운항 일정과 상태", MOBILITY_CRONS["ferry"],
           "그날 배가 모두 떠난 뒤에 받는다(소유자 결정). 호출 한도가 작아 나눠 받는다.", owner=True, api="15142302", source="한국해양교통안전공단", quota=_KOMSA_QUOTA,

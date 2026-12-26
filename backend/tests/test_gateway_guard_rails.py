@@ -123,6 +123,7 @@ def test_ops_live_is_the_only_public_ops_location():
         'proxy_set_header X-Transport-Admin-Actor "";',
         'proxy_set_header X-Kor-Travel-Transport-Admin-Proxy-Secret "";',
         'proxy_set_header X-Kor-Travel-Transport-Actor "";',
+        'proxy_set_header X-Forwarded-For "";',
         "proxy_read_timeout 75s;",
         "proxy_send_timeout 75s;",
         "proxy_buffering off;",

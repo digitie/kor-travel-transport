@@ -293,6 +293,7 @@ server {
         proxy_set_header X-Transport-Admin-Actor "";
         proxy_set_header X-Kor-Travel-Transport-Admin-Proxy-Secret "";
         proxy_set_header X-Kor-Travel-Transport-Actor "";
+        proxy_set_header X-Forwarded-For "";
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_hide_header Server-Timing;
         proxy_buffering off;

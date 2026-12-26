@@ -51,3 +51,17 @@ test("복구 요청을 보내는 동안에는 Enter로도, 폼을 바로 제출�
   await enter(reason); await submit(reason);
   expect(fetchMock).toHaveBeenCalledTimes(before + 1);
 });
+
+test("좌표 저장이 JSON이 아닌 답을 받으면 요청 번호를 남기고, 성공했다고 말하지 않는다", async () => {
+  const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock); const saved = vi.fn();
+  const place = { id: 7, kind: "ferry_port", source: "komsa", provider_id: "P1", name: "시험항", latitude: 34.5, longitude: 126.5 } as unknown as Place;
+  render(<ManualLocationEditor place={place} onSaved={saved} onReload={() => {}} />);
+  const note = screen.getByLabelText("확인 근거"); type(note, "공식 지도와 대조");
+  for (const [status, id] of [[502, "req-html-1"], [200, "req-html-2"]] as const) {
+    fetchMock.mockResolvedValueOnce(new Response("<html></html>", { status, headers: { "x-request-id": id } }));
+    await submit(note);
+    const message = screen.getByRole("status");
+    expect(message.textContent).toContain("좌표를 저장하지 못했습니다."); expect(message.textContent).toContain(id);
+  }
+  expect(saved).not.toHaveBeenCalled();
+});
