@@ -523,12 +523,14 @@ def probe_admin(gw: Gateway) -> None:
                   ("Origin", "https://transport-admin.example.test"),
                   ("Sec-WebSocket-Protocol", "kt-ops-live.v1, test-ticket"),
                   ("X-Transport-Admin-Token", "stub-value"),
-                  ("X-Kor-Travel-Transport-Admin-Proxy-Secret", "stub-value"), ("X-Kor-Travel-Transport-Actor", "stub-value")]
+                  ("X-Kor-Travel-Transport-Admin-Proxy-Secret", "stub-value"), ("X-Kor-Travel-Transport-Actor", "stub-value"),
+                  ("X-Forwarded-For", "10.0.0.1")]
     status, headers, _, seen = upstream_after(gw.port, ws_path, ws_headers)
     check("admin: WebSocket Upgrade·Origin·protocol 전달, 관리자 토큰 제거",
           status == 101 and seen is not None and seen["upgrade"] == "websocket"
           and seen["connection"].lower() == "upgrade" and seen["origin"] == ws_headers[2][1]
           and seen["subprotocol"] == ws_headers[3][1] and not seen["admin_header_present"]
+          and seen["xff"] in ([], [""])
           and "server-timing" not in headers)
     for path in (ws_path, ws_path + "/", ws_path + "/events", "/v1/ops/capabilities", "/v1/ops/actions"):
         status, _, _, seen = upstream_after(gw.port, path)

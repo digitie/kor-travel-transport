@@ -154,7 +154,7 @@ function useDetailDrag(enabled: boolean, close: () => void) {
   const [sheet, ref] = useState<HTMLElement | null>(null);
   const [expanded, setExpanded] = useState(false);
   const swiping = useSheetSwipe({
-    sheet, scrollSelector: '[data-slot="detail-sheet-body"]', enabled, onClose: close, ignore: ".ev-close",
+    sheet, scrollSelector: '[data-slot="detail-sheet-body"]', enabled, onClose: close,
     expanded, fullHeight: () => sheet ? parseFloat(getComputedStyle(sheet).maxHeight) : window.innerHeight, onExpand: () => setExpanded(true),
   });
   return {
@@ -168,18 +168,16 @@ function useDetailDrag(enabled: boolean, close: () => void) {
 }
 
 /** 닫은 뒤 초점이 갈 곳. 목록에서 열었으면 그 줄이고, 줄이 사라졌거나 지도와 주소로 열었으면 지도다. */
-function useFocusReturn(searching: boolean, close: () => void) {
+function useFocusReturn(searching: boolean) {
   const row = useRef<string>(undefined);
-  const target = useRef<HTMLElement>(null);
-  const closeDetail = () => {
+  const target = () => {
     const mark = row.current && document.querySelector(`${searching ? ".kt-map-shell-results" : ".kt-map-shell-list"} [data-station="${CSS.escape(row.current)}"]`);
     const button = mark ? mark.closest("button") : null;
     // 상세를 보는 동안 지도가 옮겨져 순서가 바뀌었을 수 있다. 그 줄이 보이게 한다.
     button?.scrollIntoView({ block: "nearest" });
-    target.current = button ?? document.querySelector<HTMLElement>(".kt-map-shell-map");
-    close();
+    return button ?? document.querySelector<HTMLElement>(".kt-map-shell-map");
   };
-  return { target, closeDetail, from: (id?: string) => { row.current = id; } };
+  return { target, from: (id?: string) => { row.current = id; } };
 }
 
 /** 연 충전소의 상세와 지도를 옮길 자리. 상세가 오기 전에는 눌렀던 자료를 쓴다. */
@@ -220,8 +218,8 @@ export function PublicEv() {
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
   useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
   useBackDismiss({ open: searching, onDismiss: clear });
-  const { target, closeDetail, from } = useFocusReturn(searching, close);
-  const drag = useDetailDrag(opened !== undefined && !wide, closeDetail);
+  const { target, from } = useFocusReturn(searching);
+  const drag = useDetailDrag(opened !== undefined && !wide, close);
 
   const { sheet, cover, onFrameChange } = useMapSheet({ wide, listed: speeds.length > 0 && !map.error, detailOpen: opened !== undefined });
   // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.

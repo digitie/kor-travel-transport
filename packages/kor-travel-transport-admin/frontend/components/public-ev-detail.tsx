@@ -3,7 +3,6 @@
 import { failureNote } from "@/lib/failure-text";
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { MouseEvent } from "react";
-import { XIcon } from "lucide-react";
 import { DetailSheetBody, DetailSheetClose, DetailSheetHeader, DetailSheetTitle } from "@kor-travel/ui/detail-sheet";
 import { directionsLinks, kakaoPlaceLink } from "@kor-travel/ui/map-directions";
 import { MapFacts, MapRow, MapRows } from "@kor-travel/ui/map-shell";
@@ -22,15 +21,14 @@ function ChargerRow({ charger, stale, now }: { charger: EvCharger; stale: boolea
     lines={[`${charger.kind_name ?? "충전 방식 알 수 없음"}${changed ? `, 상태가 바뀐 시각 ${changed}` : ""}`]} />;
 }
 
+const stationName = ({ item }: EvDetail) => item.name || item.station_id;
+
 function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare: (name: string) => void }) {
   const { item: station, status_received_at } = data;
   const stale = isStale(status_received_at, now);
   const place = itemOf(data);
-  const name = station.name || station.station_id;
+  const name = stationName(data);
   return <>
-    <DetailSheetHeader>
-      <div><span className="kt-map-tag">{speedLabel(place?.speed ?? null)}</span><DetailSheetTitle>{name}</DetailSheetTitle></div>
-    </DetailSheetHeader>
     <DetailSheetBody>
       <div className="kt-map-actions">
         {place ? <>
@@ -55,31 +53,33 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
   </>;
 }
 
-/** 아직 못 받았거나 받지 못한 상세. 제목은 늘 있어야 초점을 받은 창이 무엇인지 읽힌다. */
-function Pending({ loaded, name }: { loaded: Loaded<EvDetail>; name?: string }) {
+/** 아직 못 받았거나 받지 못한 상세. */
+function Pending({ loaded }: { loaded: Loaded<EvDetail> }) {
   const missing = isMissing(loaded.error);
   // 다시 묻는 동안 단추가 사라지므로 초점을 상세 창으로 먼저 옮긴다.
   const again = (event: MouseEvent<HTMLElement>) => {
     event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
     loaded.retry();
   };
-  return <>
-    <DetailSheetHeader>
-      <div><DetailSheetTitle>{missing ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle></div>
-    </DetailSheetHeader>
-    <DetailSheetBody>
-      <div className="kt-map-state" role={loaded.error ? "alert" : "status"}>
-        <p>{missing ? "주소가 바뀌었거나 없는 충전소입니다." : loaded.error ? <ErrorText>{failureNote(publicEvError(loaded.error), loaded.error)}</ErrorText> : "불러오는 중입니다."}</p>
-        {loaded.error && !missing ? <button type="button" className={BUTTON} onClick={again}>다시 시도</button> : null}
-      </div>
-    </DetailSheetBody>
-  </>;
+  return <DetailSheetBody>
+    <div className="kt-map-state" role={loaded.error ? "alert" : "status"}>
+      <p>{missing ? "주소가 바뀌었거나 없는 충전소입니다." : loaded.error ? <ErrorText>{failureNote(publicEvError(loaded.error), loaded.error)}</ErrorText> : "불러오는 중입니다."}</p>
+      {loaded.error && !missing ? <button type="button" className={BUTTON} onClick={again}>다시 시도</button> : null}
+    </div>
+  </DetailSheetBody>;
 }
 
 export function StationDetail({ loaded, name, now, onShare }: { loaded: Loaded<EvDetail>; name?: string; now: number; onShare: (name: string) => void }) {
+  const data = loaded.fresh ? loaded.data : null;
+  // 머리글은 하나만 둔다. 기다리는 동안 닫기에 둔 초점이 상세가 도착해도 남고, 제목은 늘 있어 초점을 받은 창이 무엇인지 읽힌다.
   return <>
-    {/* 머리글은 8px만 움직여도 끌기로 보고 누름을 버린다. 닫기는 그 밖에 두어 손가락이 흔들려도 닫히게 한다. */}
-    <DetailSheetClose className={BUTTON + " ev-close"}><XIcon aria-hidden="true" />닫기</DetailSheetClose>
-    {loaded.fresh && loaded.data ? <Station data={loaded.data} now={now} onShare={onShare} /> : <Pending loaded={loaded} name={name} />}
+    <DetailSheetHeader>
+      <div>
+        {data ? <span className="kt-map-tag">{speedLabel(itemOf(data)?.speed ?? null)}</span> : null}
+        <DetailSheetTitle>{data ? stationName(data) : isMissing(loaded.error) ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle>
+      </div>
+      <DetailSheetClose labeled />
+    </DetailSheetHeader>
+    {data ? <Station data={data} now={now} onShare={onShare} /> : <Pending loaded={loaded} />}
   </>;
 }

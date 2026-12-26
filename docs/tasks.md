@@ -91,8 +91,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## 배포 뒤 확인(배포 담당·읽기 전용 검증)
 
-- [ ] **T-DEPLOY-02-FIRST-USE / P2 / 배포 담당** — 다음 Odroid 배포에서 `scripts/_common/dagster_quiesce.py`의 pause→check→교체→restore를
-  처음 쓰고 결과(먼저 기다린 긴 수집, 모두 멈춘 시간, 5분 주기의 공백, 되살린 뒤 `status`)를 기록한다. 절차는 [deployment.md](runbooks/deployment.md).
 - [ ] **WEB-IMAGE-OLD-COMMAND-20261223 / P3** — 네 웹(공개, 관리, 유가, 충전소)이 모두 실행 파일만 담은 새 이미지로 돌고 옛 이미지로 되돌릴 일이
   없어지면 네 Compose 시작 명령의 옛 갈래(`server.js`가 없을 때)와 그 시험을 지운다. [절차](runbooks/deployment.md).
 - [ ] **PUBLIC-PARKING-MONTHLY-CHECK-20270104 / P2** — 전국주차장 월 1회 수집(매월 4일 04:45 KST)이 2027-01-04 KST 안에
@@ -220,6 +218,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## P2·백로그
 
+- [ ] **EV-SEARCH-COMMON-TERM-20261226 / P3 / Transport** — 전기차 검색에서 일치하는 충전소가 5,000곳이 넘는 낱말(운영 기관 이름 등)은 #484의
+  개선이 돕지 못한다. 어디서 시간을 쓰는지 실행 계획부터 본다. `backend/app/ev_stations.py`의 `narrow`.
 - [ ] **CRED-KEY-NAMING-ALIGN-20261218 / P3 / 저장소 구현됨(#422), 호스트 작업 남음** — **결정(2026-12-18, 소유자 결정): 1번** —
   컨테이너 안 이름 `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY` 유지, compose가 새 호스트 이름 `KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`에서
   매핑(concierge 방식). 위치는 `transport.env`에서 weather 키와 같은 odroid 공용 `/opt/kor-travel-odroid/.env`로. **키 하나만 옮긴다**
@@ -294,15 +294,6 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   팝오버 자동 닫힘, dark-mode 차트 팔레트, `transition-all` 3곳, 980–1024px 경계 시험, 320px 새로고침 tap target 등). 목록은 보관본 끝 절과
   tasks-done T-035~T-039.
 
-- [ ] **EV-REFILL-TIME-TEXT / P3** — `backend/app/services/collection_catalog.py`의 전기차 전량 설명 "7분이면 끝난다"를 실제 시간으로 고친다(주석과
-  화면에 나오는 설명 두 곳).
-- [ ] **HOLIDAY-SENTENCE-UNKNOWN / P3** — 공휴일 API가 실패했거나 키가 없어 받은 공휴일이 하나도 없으면 주차 현황이 "공휴일이 없습니다"라고 보인다.
-  `backend/app/services/holidays.py`의 `format_holiday_sentence`가 조회 상태를 보고 "확인하지 못했습니다"로 나눠 말하게 한다.
-- [ ] **FUEL-FILTER-EARLY-CLICK / P3** — 공개 유가 e2e `public-fuel-ui-polish.spec.ts`의 필터 시험 하나가 부하가 높은 PC에서 한 번 실패했다. 필터 창이 열리지
-  않은 것으로 보이고 원인은 확정하지 못했다. 같은 빌드로 20번 되풀이했을 때는 모두 통과했다. 화면이 준비되기 전에 누른 단추가 무시되는지 확인한다.
-  그렇다면 실제 사용자도 겪을 수 있으니, 준비될 때까지 단추를 막거나 누른 것을 기억해 연다.
-- [ ] **UI-REQUEST-ID-SMALL / P3** — 좌표 수동 보정(`place-inspector.tsx`)은 JSON이 아닌 오류에서도 요청 번호를 남기고, 주차 요금 계산
-  (`frontend/src/components/fee-calculator.tsx`)은 계산 중에 조건을 바꿨다 되돌려도 단추가 처리 중에 머물지 않게 한다.
 
 ## 참고 — 운영 제약 및 미해결 위험
 

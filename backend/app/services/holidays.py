@@ -10,6 +10,9 @@ from app.core.config import Settings
 from app.services import provider_keys
 from app.core.time_utils import now_utc
 
+# 받지 못한 달은 이 시간만 기억한다. 곧 다시 시도하되 그사이에는 원천을 다시 부르지 않는다.
+FAILED_MONTH_CACHE_SECONDS = 600
+
 WEEKDAY_LABELS = ["월", "화", "수", "목", "금", "토", "일"]
 
 SAMPLE_HOLIDAYS = [
@@ -169,7 +172,10 @@ class HolidayService:
                 items=[],
             )
 
-        expires_at = current_time + timedelta(seconds=max(self.settings.holiday_cache_seconds, 0))
+        cache_seconds = max(self.settings.holiday_cache_seconds, 0)
+        if result.status != "success":
+            cache_seconds = min(cache_seconds, FAILED_MONTH_CACHE_SECONDS)
+        expires_at = current_time + timedelta(seconds=cache_seconds)
         self._cache[cache_key] = (expires_at, result)
         return result
 
@@ -184,14 +190,21 @@ def collapse_holidays_by_date(items: list[HolidayItem]) -> list[HolidayItem]:
     ]
 
 
-def format_holiday_sentence(items: list[HolidayItem]) -> str:
+def format_holiday_sentence(items: list[HolidayItem], status: str = "success") -> str:
+    if not items and status in ("upstream_error", "config_error"):
+        # 못 받은 달이 있으면 공휴일이 없다고 말하지 않는다.
+        return "지난주, 이번주, 다음주의 공휴일을 확인하지 못했습니다."
     if not items:
         return "지난주, 이번주, 다음주에는 공휴일이 없습니다."
     labels = [
         f"{item.local_date.month}/{item.local_date.day} ({WEEKDAY_LABELS[item.local_date.weekday()]}) {item.name}"
         for item in items
     ]
-    return f"{', '.join(labels)} 입니다."
+    sentence = f"{', '.join(labels)} 입니다."
+    if status == "upstream_error":
+        # 두 달 가운데 한 달만 받으면 빠진 날이 있을 수 있다.
+        sentence += " 일부 날짜는 확인하지 못했습니다."
+    return sentence
 
 
 def _iter_months(start_date: date, end_date: date) -> list[tuple[int, int]]:

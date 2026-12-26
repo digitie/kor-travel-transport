@@ -85,7 +85,8 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  const [conflict, setConflict] = useState(false);
+  // 지금 저장된 값을 다시 봐야 한다: 다른 사람이 먼저 바꿨거나, 저장됐는지 알 수 없다.
+  const [recheck, setRecheck] = useState(false);
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saving) return;
@@ -93,7 +94,7 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
     if (!latitude.trim() || !longitude.trim() || !Number.isFinite(lat) || !Number.isFinite(lon) || lat < 32 || lat > 39.5 || lon < 124 || lon > 132 || note.trim().length < 5) {
       setMessage("위도 32~39.5, 경도 124~132와 5자 이상의 확인 근거를 입력해 주세요."); return;
     }
-    setSaving(true); setMessage(""); setConflict(false);
+    setSaving(true); setMessage(""); setRecheck(false);
     try {
       const response = await fetch("/api/admin/place-locations", { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: place.kind, id: place.id, source: place.source, provider_id: place.provider_id,
@@ -101,8 +102,10 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
           expected_latitude: place.latitude, expected_longitude: place.longitude,
           expected_location_source: place.location_source ?? null, expected_manual_revision: place.manual_location_revision ?? null,
           latitude: lat, longitude: lon, note: note.trim() }) });
-      const result = await response.json() as Partial<Place> & { detail?: string };
-      if (!response.ok) { if (response.status === 409) setConflict(true); throw new TransportError(result.detail || "좌표를 저장하지 못했습니다.", response.status, 0, undefined, errorRequestId(response, result)); }
+      // 본문이 JSON이 아니어도 요청 번호를 남긴다. 성공인데 본문을 읽지 못하면 저장됐는지 알 수 없으므로 다시 불러오게 한다.
+      const failed = (body: { detail?: string } | null, message = "좌표를 저장하지 못했습니다.") => new TransportError(body?.detail || message, response.status, 0, undefined, errorRequestId(response, body));
+      if (!response.ok) { if (response.status === 409) setRecheck(true); throw failed(await response.json().catch(() => null)); }
+      const result = await response.json().catch(() => { setRecheck(true); throw failed(null, "좌표가 저장됐는지 확인하지 못했습니다. 다시 불러와 확인해 주세요."); }) as Partial<Place>;
       onSaved({ ...place, ...result, latitude: lat, longitude: lon, location_source: "admin_manual" });
       setMessage("좌표를 저장했습니다. 지도에서 위치를 확인해 주세요."); setNote("");
     } catch (error) { setMessage(failureText(error, "좌표를 저장하지 못했습니다.")); }
@@ -117,7 +120,7 @@ export function ManualLocationEditor({ place, onSaved, onReload }: { place: Plac
       <Field><FieldLabel htmlFor={`${id}-note`}>확인 근거</FieldLabel><Input id={`${id}-note`} maxLength={500} minLength={5} required value={note} onChange={(event) => setNote(event.target.value)} placeholder="예: 공식 터미널 주소와 지도 시설점 대조" /></Field>
       <Button type="submit" className="w-fit" loading={saving}>좌표 저장</Button>
   </FieldGroup></form><p className="text-xs text-text-secondary" role="status" aria-live="polite"><ErrorText>{message}</ErrorText></p>
-    {conflict ? <Button type="button" variant="outline" className="w-fit" onClick={onReload}>목록 새로 조회</Button> : null}
+    {recheck ? <Button type="button" variant="outline" className="w-fit" onClick={onReload}>목록 새로 조회</Button> : null}
   </section>;
 }
 

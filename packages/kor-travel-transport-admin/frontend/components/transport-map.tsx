@@ -189,8 +189,8 @@ function usePublicDetailClose(open: boolean, workbench: RefObject<HTMLElement | 
   useBackDismiss({ open, onDismiss: close });
   const narrow = useMediaQuery("(width < 1024px)");
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
-  // 좁은 화면에서만 아래에 붙은 시트다. 머리나 내용의 맨 위에서 아래로 민다. 머리글의 단추는 손가락이 흔들려도 눌리게 뺀다.
-  useSheetSwipe({ sheet, scrollSelector: ".kt-map-detail-body", enabled: open && narrow, onClose: close, ignore: ".kt-map-detail-header button" });
+  // 좁은 화면에서만 아래에 붙은 시트다. 머리나 내용의 맨 위에서 아래로 민다.
+  useSheetSwipe({ sheet, scrollSelector: ".kt-map-detail-body", enabled: open && narrow, onClose: close });
   return useCallback((layer: HTMLElement | null) => setSheet(layer?.querySelector<HTMLElement>(".kt-map-detail") ?? null), []);
 }
 
@@ -1018,7 +1018,7 @@ function MapInspector({ panelView, embedded, details, mapDetail, listDetail, det
     {details}
   </MapDetailOverlay> : null;
   if (!current) return null;
-  return <MapDetailOverlay onKeyDown={publicFuel ? cycleFuelDetailTab : undefined} className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} locate={<FuelCenterDetailButton publicFuel={publicFuel} place={current} onClick={showCurrentOnMap} />} />} collapsible={current.kind !== "fuel_station"} onDismiss={closeDetail}>
+  return <MapDetailOverlay onKeyDown={publicFuel ? cycleFuelDetailTab : undefined} className={cn("transport-map-detail weather-inspector", current.kind === "fuel_station" && "fuel-inspector")} ref={panelView === "map" ? mapDetail : listDetail} aria-label="선택 장소 상세" header={<MapInspectorHeading current={current} priceSummaryRef={publicFuel ? setPriceSummaryTarget : undefined} locate={<FuelCenterDetailButton publicFuel={publicFuel} place={current} onClick={showCurrentOnMap} />} />} collapsible={current.kind !== "fuel_station"} labeledClose={Boolean(publicFuel)} onDismiss={closeDetail}>
     {!publicFuel && current.kind === "fuel_station" && loaded.fuel_station?.fuel_prices_stale ? <div className="inspector-section fuel-price-status"><FuelPriceStatus stale lastRefreshedAt={loaded.fuel_station.fuel_prices_last_refreshed_at} /></div> : null}
     <PlaceInspector key={keyOf(current)} load={load} place={current} showHeader={false} publicFuel={publicFuel && { ...publicFuel, priceSummaryTarget }} onShowMap={showCurrentOnMap} onClose={closeDetail} onSaved={(updated) => { setSelected(updated); setReload((value) => value + 1); }} onReload={() => { setSelected(null); setReload((value) => value + 1); focusFilters(); }} />
   </MapDetailOverlay>;

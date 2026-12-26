@@ -131,6 +131,17 @@ test("지역 목록을 못 읽으면 다시 시도", async () => {
   expect(labelInput("서울").checked).toBe(true);
 });
 
+test("유종·필터 단추는 화면이 준비되기 전에는 막혀 있고, 준비되면 눌린다", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const node = <PublicFuelFilterMenu products={[]} onProductsChange={vi.fn()} />;
+  const server = document.createElement("div"); server.innerHTML = renderToStaticMarkup(node);
+  expect(server.querySelector<HTMLButtonElement>(".public-fuel-filter-trigger")!.disabled).toBe(true);
+  const { container } = await mount(node); const trigger = container.querySelector<HTMLButtonElement>(".public-fuel-filter-trigger")!;
+  expect(trigger.disabled).toBe(false);
+  await act(async () => trigger.click());
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
 test("맨 위 유종·필터 선택: 유종(여럿)·최저가·조건·품질인증·상표·전체 선택·초기화가 한 팝오버에서 값을 바꾼다", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const onFiltersChange = vi.fn(); const onProductsChange = vi.fn();

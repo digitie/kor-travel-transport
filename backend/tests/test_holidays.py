@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -168,6 +168,39 @@ async def test_month_result_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_failed_month_is_retried_after_ten_minutes_but_not_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [datetime(2026, 12, 26, tzinfo=timezone.utc)]
+    monkeypatch.setattr("app.services.holidays.now_utc", lambda: now[0])
+    december = [{"dateKind": "01", "dateName": "기독탄신일", "isHoliday": "Y", "locdate": 20261225, "seq": 1}]
+    january = [{"dateKind": "01", "dateName": "1월1일", "isHoliday": "Y", "locdate": 20270101, "seq": 1}]
+    mock = _kasi_http(
+        monkeypatch, _body(december), KasiRateLimitError("LIMITED"), KasiRateLimitError("LIMITED"), _body(january),
+    )
+    service = _service()
+
+    async def lookup() -> str:
+        result = await service.get_holidays(date(2026, 12, 14), date(2027, 1, 3))
+        return format_holiday_sentence(result.items, result.status)
+
+    partial = "12/25 (금) 기독탄신일 입니다. 일부 날짜는 확인하지 못했습니다."
+    # 실패한 뒤 10분 동안은 몇 번을 물어도 원천을 다시 부르지 않는다.
+    for seconds in (0, 1, 300, 599):
+        now[0] = datetime(2026, 12, 26, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+        assert await lookup() == partial
+    assert mock.await_count == 2
+    # 10분이 지나면 못 받은 달만 한 번 다시 부르고, 또 실패하면 다시 10분을 기다린다.
+    for seconds in (600, 601, 1199):
+        now[0] = datetime(2026, 12, 26, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+        assert await lookup() == partial
+    assert mock.await_count == 3
+    # 받은 뒤에는 하루 동안 그대로 쓴다.
+    for seconds in (1200, 1801, 80000):
+        now[0] = datetime(2026, 12, 26, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+        assert await lookup() == "12/25 (금) 기독탄신일, 1/1 (금) 1월1일 입니다."
+    assert mock.await_count == 4
+
+
+@pytest.mark.asyncio
 async def test_sample_client_without_key() -> None:
     service = HolidayService(Settings(data_go_kr_service_key=None, use_sample_client_when_no_key=True))
 
@@ -186,3 +219,13 @@ def test_format_holiday_sentence_collapses_same_date_names() -> None:
     )
 
     assert format_holiday_sentence(items) == "5/5 (화) 부처님오신 날 / 어린이날 입니다."
+
+
+@pytest.mark.parametrize(("status", "expected"), [
+    ("success", "지난주, 이번주, 다음주에는 공휴일이 없습니다."),
+    ("sample", "지난주, 이번주, 다음주에는 공휴일이 없습니다."),
+    ("upstream_error", "지난주, 이번주, 다음주의 공휴일을 확인하지 못했습니다."),
+    ("config_error", "지난주, 이번주, 다음주의 공휴일을 확인하지 못했습니다."),
+])
+def test_holiday_sentence_does_not_deny_holidays_it_could_not_read(status: str, expected: str) -> None:
+    assert format_holiday_sentence([], status) == expected

@@ -4,6 +4,17 @@
   ([#481](https://github.com/digitie/kor-travel-transport/pull/481), [계약](architecture/architecture.md#에러-응답-계약problemjson)).
 - [x] **WEB-IMAGE-CI-SMOKE-20261223 / P2** — CI가 웹 이미지 두 개를 만들어 네트워크 없이 띄우고 실행 파일과 첫 화면을 확인한다(#481).
 
+## 2026-12-26 — 작은 결함 정리와 배포 도구 첫 사용
+
+- [x] **HOLIDAY-SENTENCE-UNKNOWN / P3** — 공휴일을 받지 못했으면 "공휴일이 없습니다"가 아니라 "확인하지 못했습니다"라고 보인다
+  ([#485](https://github.com/digitie/kor-travel-transport/pull/485)).
+- [x] **FUEL-FILTER-EARLY-CLICK / P3** — 공개 유가의 유종·필터 단추를 화면이 준비될 때까지 막는다(#485). 서버가 그린 단추는 이벤트가 붙기 전에 눌러도
+  열리지 않았다. 옆의 "지역 이동"은 이미 같은 방식이다.
+- [x] **UI-REQUEST-ID-SMALL / P3** — 좌표 수동 보정이 JSON이 아닌 오류에서도 요청 번호를 남기고, 주차 요금 계산이 조건을 바꿨다 되돌려도 처리 중에
+  머물지 않는다(#485).
+- [x] **EV-REFILL-TIME-TEXT / P3** — 전기차 전량 수집의 설명을 "15분 안에 끝난다"로 고쳤다(#485).
+- [x] **T-DEPLOY-02-FIRST-USE / P2** — `scripts/_common/dagster_quiesce.py`로 2026-12-26에 두 번 배포했다. 결과는 [기록](journal.d/feat-adopt-common-1.17.md).
+
 ## 2026-12-25 — 여객선 비운항과 항구 위치
 
 - [x] **FERRY-CANCELLATION-20261223 / P2** — 항구 시간표의 출발편에 운항예보의 비운항을 붙인다. 같은 편이 확실하지 않으면 `unknown`이다

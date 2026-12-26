@@ -297,6 +297,7 @@ test("유종·필터는 키보드로 열고 닫으며 초점이 팝오버 안에
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const trigger = filterTrigger(page);
+  await expect(trigger).toBeEnabled(); // 화면이 준비되기 전에는 막혀 있어 초점을 받지 않는다.
   await trigger.focus();
   await page.keyboard.press("Enter");
   const menu = filterMenu(page);

@@ -146,7 +146,11 @@ function useFeeQuote({ airportCode, parkingLotId, vehicleSize, entryAt, exitAt, 
   const setError = (error: string | null) => updateQuote({ error });
   const setPending = (pending: boolean) => updateQuote({ pending });
   // 입력 정체가 달라지면 이전 요청의 결과를 버린다. 화면 초기화는 위의 scope 비교에서 파생한다.
-  useEffect(() => { requestId.current += 1; }, [inputKey]);
+  // 계산 중이던 조건으로 돌아와도 버린 요청을 기다리지 않도록 처리 중 표시와 보내는 중 표시도 지운다.
+  useEffect(() => {
+    requestId.current += 1; sending.current = null;
+    quoteStore.setState((current) => current.pending ? { scope: "", result: null, error: null, pending: false } : current);
+  }, [inputKey, quoteStore]);
 
   useEffect(() => () => { requestId.current += 1; }, []);
 
@@ -180,8 +184,7 @@ function useFeeQuote({ airportCode, parkingLotId, vehicleSize, entryAt, exitAt, 
     } catch (caughtError) {
       if (currentRequest === requestId.current) setError(failureText(caughtError, "요금 계산에 실패했습니다."));
     } finally {
-      if (sending.current === inputKey) sending.current = null;
-      if (currentRequest === requestId.current) setPending(false);
+      if (currentRequest === requestId.current) { sending.current = null; setPending(false); }
     }
   }
 

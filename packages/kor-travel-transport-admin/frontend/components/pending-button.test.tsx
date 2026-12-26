@@ -51,3 +51,22 @@ test("복구 요청을 보내는 동안에는 Enter로도, 폼을 바로 제출�
   await enter(reason); await submit(reason);
   expect(fetchMock).toHaveBeenCalledTimes(before + 1);
 });
+
+test("좌표 저장이 JSON이 아닌 답을 받으면 요청 번호를 남기고, 성공이었다면 다시 불러와 확인하게 한다", async () => {
+  const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock); const saved = vi.fn(); const reload = vi.fn();
+  const place = { id: 7, kind: "ferry_port", source: "komsa", provider_id: "P1", name: "시험항", latitude: 34.5, longitude: 126.5 } as unknown as Place;
+  render(<ManualLocationEditor place={place} onSaved={saved} onReload={reload} />);
+  const note = screen.getByLabelText("확인 근거"); type(note, "공식 지도와 대조");
+  for (const [status, id, text, unsure] of [
+    [502, "req-html-1", "좌표를 저장하지 못했습니다.", false],
+    [200, "req-html-2", "좌표가 저장됐는지 확인하지 못했습니다. 다시 불러와 확인해 주세요.", true],
+  ] as const) {
+    fetchMock.mockResolvedValueOnce(new Response("<html></html>", { status, headers: { "x-request-id": id } }));
+    await submit(note);
+    const message = screen.getByRole("region", { name: "좌표 수동 보정" });
+    expect(message.textContent).toContain(text); expect(message.textContent).toContain(id);
+    expect(screen.queryByRole("button", { name: "목록 새로 조회" }) !== null).toBe(unsure);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "목록 새로 조회" })); expect(reload).toHaveBeenCalledOnce();
+  expect(saved).not.toHaveBeenCalled();
+});
