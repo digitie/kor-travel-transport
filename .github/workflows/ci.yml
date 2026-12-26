@@ -26,7 +26,7 @@ jobs:
     # 공통 정책 검사를 한 번에 돌린다. 무엇을 볼지는 `kor-travel-common.policy.toml`이 정한다.
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@b021bf742e74e126792864dd6e6c938caea79df2
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
 
   fuel-mcp-ui:
     runs-on: ubuntu-24.04
@@ -44,7 +44,7 @@ jobs:
         with:
           repository: digitie/kor-travel-common
           # Fuel MCP UI의 도구 검사는 프런트엔드 정책과 같은 Common 커밋을 쓴다.
-          ref: b021bf742e74e126792864dd6e6c938caea79df2
+          ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
           path: .common-ui-policy
           persist-credentials: false
       - run: npm install --global npm@12.2.3
@@ -357,7 +357,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: digitie/kor-travel-common/.github/actions/gate@b021bf742e74e126792864dd6e6c938caea79df2
+      - uses: digitie/kor-travel-common/.github/actions/gate@265d47d2120295f576ae13cfbdffefcd3d78fd9a
         with:
           needs: ${{ toJSON(needs) }}
           skippable: |
