@@ -224,7 +224,8 @@ export function PublicEv() {
   const drag = useDetailDrag(opened !== undefined && !wide, closeDetail);
 
   const { sheet, cover, onFrameChange } = useMapSheet({ wide, listed: speeds.length > 0 && !map.error, detailOpen: opened !== undefined });
-  const select = (item: EvItem) => { drag.fold(); from(); open(item); };
+  // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.
+  const select = (item: EvItem) => { drag.fold(); if (item.station_id !== opened?.id) from(); open(item); };
   const selectRow = (item: EvItem) => { select(item); from(item.station_id); };
   // 상세를 연 채 다른 말로 찾으면 상세를 닫고 결과를 보인다.
   const onQuery = (next: string) => { if (next) close(); change(next); };

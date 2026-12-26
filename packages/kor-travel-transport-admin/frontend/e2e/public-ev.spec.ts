@@ -159,6 +159,27 @@ for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024]
   });
 }
 
+test("펼친 상세는 뒤로 가기로 접고 닫고, 닫은 뒤 새로 고쳐도 열리지 않는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await open(page);
+  await expect(pin(page, /가온 공영주차장/)).toBeAttached({ timeout: 15_000 });
+  await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+  await detail(page).getByRole("button", { name: "상세 크게 보기" }).click();
+  await expect(detail(page)).toHaveAttribute("data-expanded", "true");
+  await page.goBack();
+  await expect(detail(page)).toHaveAttribute("data-expanded", "false");
+  await expect(page).toHaveURL(/\?station=A01$/);
+  await page.goBack();
+  await expect(detail(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+  const again = page.waitForResponse(response => response.url().includes("/api/public/ev/map"));
+  await page.clock.fastForward("05:30");
+  await again;
+  await expect(detail(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+});
+
 test("상태를 30분 넘게 받지 못하면 대기 수를 숨긴다", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, { received: minutesAgo(31) });
