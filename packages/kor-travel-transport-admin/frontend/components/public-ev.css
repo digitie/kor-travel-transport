@@ -48,7 +48,7 @@
   .ev-info { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; color: var(--text-secondary); }
   .ev-info svg { width: 20px; height: 20px; }
   .ev-list-bar svg, .ev-show-list svg { width: 20px; height: 20px; }
-  .ev-show-list { position: absolute; z-index: 12; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); gap: 6px; padding-inline: 14px; border-radius: 24px; background: var(--card); white-space: nowrap; box-shadow: 0 2px 8px #0003; }
+  .ev-show-list { position: absolute; z-index: 12; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); gap: 6px; padding-inline: 14px; border-radius: 24px; background: var(--card); white-space: nowrap; box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 20%, transparent); }
   .ev-view .kt-map-shell-detail .kt-detail-sheet-header { align-items: center; }
   .ev-view .kt-map-shell-detail .kt-detail-sheet-close { margin: 0 -10px 0 0; }
   .ev-station-title { gap: 8px; }

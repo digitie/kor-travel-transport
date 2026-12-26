@@ -208,6 +208,24 @@ function useStation(opened: Opened | undefined, ask: Ask, beat: number) {
   return { detail, loaded, chosen: opened ? chosen : null, name, camera };
 }
 
+function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
+  const [mode, setMode] = useState<"open" | "folded" | "closed">("open");
+  const [expanded, setExpanded] = useState(false);
+  const { sheet: normalHeight, cover, onFrameChange } = useMapSheet({ wide, listed, detailOpen });
+  const folded = mode === "folded";
+  const closed = mode === "closed";
+  const sheet = wide || closed ? 0 : folded ? 68 : normalHeight;
+  const show = () => setMode("open");
+  const hide = (next: "closed" | "folded") => { setExpanded(false); setMode(next); };
+  useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
+  return {
+    sheet, cover: detailOpen ? cover : sheet, onFrameChange, folded, closed, expanded, show,
+    onExpandedChange: (next: boolean) => { if (next) show(); setExpanded(next); },
+    toggle: () => folded ? show() : hide("folded"),
+    dismiss: () => hide("closed"),
+  };
+}
+
 export function PublicEv() {
   const wide = useMediaQuery(MAP_SHELL_WIDE);
   const now = useNow();
@@ -216,8 +234,6 @@ export function PublicEv() {
   const [speeds, setSpeeds] = useState(ALL);
   const [view, setView] = useState<EvView | null>(null);
   const [me, setMe] = useState<[number, number] | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [listMode, setListMode] = useState<"open" | "folded" | "closed">("open");
   const { query, queryKey, change, clear } = useQuery();
   const { opened, ask, move, open, close } = useOpened();
   const { element: notice, say } = useNotice();
@@ -231,16 +247,12 @@ export function PublicEv() {
   const rows = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
 
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
-  useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
+  const list = useEvList(wide, speeds.length > 0 && !map.error, opened !== undefined);
   useBackDismiss({ open: searching, onDismiss: clear });
   const { target, from } = useFocusReturn(searching);
   const drag = useDetailDrag(opened !== undefined && !wide, close);
 
-  const { sheet: normalHeight, cover, onFrameChange } = useMapSheet({ wide, listed: speeds.length > 0 && !map.error, detailOpen: opened !== undefined });
-  const folded = listMode === "folded";
-  const closed = listMode === "closed";
-  const sheet = wide || closed ? 0 : folded ? 68 : normalHeight;
-  const hideRows = (mode: "closed" | "folded") => { setExpanded(false); setListMode(mode); };
+  const { sheet, cover, onFrameChange, folded, closed, expanded } = list;
   // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.
   const select = (item: EvItem) => { drag.fold(); if (item.station_id !== opened?.id) from(); open(item); };
   const selectRow = (item: EvItem) => { select(item); from(item.station_id); };
@@ -254,10 +266,10 @@ export function PublicEv() {
         {!opened && (wide || !searching) ? <SpeedChips speeds={speeds} onChange={setSpeeds} /> : null}
       </MapShellTop>
       <MapShellBody>
-        {closed && !opened && !searching && <button type="button" className="ev-show-list" onClick={() => setListMode("open")}><List aria-hidden />충전소 목록</button>}
-        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={next => { if (next) setListMode("open"); setExpanded(next); }} hidden={closed || opened !== undefined || searching} stale={map.late} onFrameChange={onFrameChange}
+        {closed && !opened && !searching && <button type="button" className="ev-show-list" onClick={list.show}><List aria-hidden />충전소 목록</button>}
+        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={list.onExpandedChange} hidden={closed || opened !== undefined || searching} stale={map.late} onFrameChange={onFrameChange}
           head={<ListHead now={now} map={map} speeds={speeds} stale={stale} folded={folded}
-            toggle={() => folded ? setListMode("open") : hideRows("folded")} dismiss={() => hideRows("closed")} />}>
+            toggle={list.toggle} dismiss={list.dismiss} />}>
           {!folded && <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={selectRow} />}
         </MapListSheet>
         <Results query={query} hidden={opened !== undefined} now={now} onSelect={selectRow} />
@@ -268,7 +280,7 @@ export function PublicEv() {
       </MapShellBody>
     </>}>
       <EvMapView data={map.data} path={path} answer={answerOf(map)} chosen={chosen} chosenId={opened?.id}
-        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={opened ? cover : sheet} camera={camera} onView={setView} onSelect={select}
+        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} camera={camera} onView={setView} onSelect={select}
         onLocate={center => { setMe(center); move(center, ME_ZOOM); }} say={say} />
     </MapShell>
     {notice}
