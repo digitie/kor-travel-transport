@@ -75,7 +75,7 @@ export function StationDetail({ loaded, name, now, onShare }: { loaded: Loaded<E
     <DetailSheetHeader>
       <div className="ev-station-title">
         {data ? <SpeedMark speed={itemOf(data)?.speed ?? null} /> : null}
-        <DetailSheetTitle tabIndex={0}>{data ? stationName(data) : isMissing(loaded.error) ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle>
+        <DetailSheetTitle tabIndex={data ? 0 : undefined}>{data ? stationName(data) : isMissing(loaded.error) ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle>
       </div>
       {data && <UpdateInfo note={statusNote(data.status_received_at, now)} />}
       <DetailSheetClose />
