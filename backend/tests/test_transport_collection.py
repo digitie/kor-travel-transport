@@ -391,6 +391,8 @@ def test_postgres_slow_fuel_releases_transaction_and_reservation_excludes_duplic
 
 
 def test_cancelled_fuel_keeps_durable_reservation_and_has_no_open_transaction(tmp_path: Path) -> None:
+    from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK, next_fuel_due
+
     settings = build_settings(tmp_path)
     engine, factory = create_engine_and_session_factory(settings.database_url)
 
@@ -415,9 +417,13 @@ def test_cancelled_fuel_keeps_durable_reservation_and_has_no_open_transaction(tm
             replacement = TransportCollectionService(settings, provider)
             result = await replacement.collect(session, scope="fuel")
             assert result["status"] == "skipped"
-            assert await replacement.next_collection_delay(session, "fuel") > 7 * 3600
+            delay = await replacement.next_collection_delay(session, "fuel")
             state = await session.scalar(select(TransportCollectionState).where(TransportCollectionState.source == OPINET_SOURCE))
             assert state.last_error == "collection cancelled"
+            due = next_fuel_due(serialize_utc(state.last_started_at))
+            assert serialize_utc(state.next_due_at) == due
+            # in-process scheduler는 앞당긴 15분을 되돌려 정기 시각까지 기다린다.
+            assert delay == pytest.approx((due + FUEL_NEXT_DUE_START_SLACK - now_utc()).total_seconds(), abs=5)
         provider.collect_fuel.assert_awaited_once()
         await engine.dispose()
 
