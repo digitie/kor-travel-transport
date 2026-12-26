@@ -43,7 +43,7 @@ test("상태가 바뀐 시각은 오늘이면 시각만 적고, 잘못된 값은
 });
 
 test("속도별 대수, 가까운 순서, 공유 주소", () => {
-  expect(speedMix([{ speed: "slow" }, { speed: "rapid" }, { speed: null }, { speed: "rapid" }])).toBe("아주 빠른 2대, 느린 1대, 알 수 없음 1대");
+  expect(speedMix([{ speed: "slow" }, { speed: "rapid" }, { speed: null }, { speed: "rapid" }])).toBe("초급속 2대, 완속 1대, 알 수 없음 1대");
   const far = { ...item, station_id: "B02", latitude: 37.6 };
   const [first, second] = byDistance([far, item], [126.978, 37.5665]);
   expect([first.item.station_id, second.item.station_id]).toEqual(["A01", "B02"]);

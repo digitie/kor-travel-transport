@@ -5,11 +5,11 @@ import { errorRequestId, TransportError } from "./journey";
 /** 충전 속도. 서버가 최대 출력으로 정한다(40kW 미만, 40kW 이상 100kW 미만, 100kW 이상). 출력을 모르면 null이다. */
 const speed = z.enum(["slow", "fast", "rapid"]);
 export type EvSpeed = z.infer<typeof speed>;
-/** 느린 것부터 적는다. 번개 수는 이 차례(하나, 둘, 셋)다. */
+/** 낮은 속도부터 적는다. 번개 수는 이 차례(하나, 둘, 셋)다. */
 export const EV_SPEEDS: readonly { speed: EvSpeed; name: string }[] = [
-  { speed: "slow", name: "느린" },
-  { speed: "fast", name: "빠른" },
-  { speed: "rapid", name: "아주 빠른" },
+  { speed: "slow", name: "완속" },
+  { speed: "fast", name: "급속" },
+  { speed: "rapid", name: "초급속" },
 ];
 const speedOf = (value: EvSpeed | null) => EV_SPEEDS.find(item => item.speed === value);
 export const speedLabel = (value: EvSpeed | null) => value ? `${speedOf(value)?.name} 충전` : "충전 속도를 알 수 없음";
@@ -130,7 +130,7 @@ export function countsText({ stations, chargers, available }: EvMap["counts"], s
   const parts = [`충전소 ${stations.toLocaleString("ko-KR")}곳`, `충전기 ${chargers.toLocaleString("ko-KR")}대`];
   return [...parts, ...stale ? [] : [`대기 ${available.toLocaleString("ko-KR")}대`]].join(", ");
 }
-/** 빠른 것부터 "아주 빠른 2대, 느린 1대". */
+/** 높은 속도부터 "초급속 2대, 완속 1대". */
 export function speedMix(chargers: readonly Pick<EvCharger, "speed">[]) {
   const parts = [...EV_SPEEDS].reverse().map(({ speed: value, name }) => [name, chargers.filter(item => item.speed === value).length] as const);
   return [...parts, ["알 수 없음", chargers.filter(item => item.speed === null).length] as const]

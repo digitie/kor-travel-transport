@@ -69,15 +69,17 @@ for (const [name, width, height] of [["휴대폰", 390, 844], ["PC", 1440, 900],
     await page.setViewportSize({ width, height });
     await open(page);
     await expect(list(page).getByRole("status")).toHaveText("충전소 4곳, 충전기 10대, 대기 4대");
-    await expect(list(page)).toContainText(/대기 상태 \d+월 \d+일 (오전|오후) \d+:\d\d에 받음/);
-    await expect(pin(page, /가온 공영주차장, 아주 빠른 충전, 대기 2 \/ 5대/)).toBeVisible({ timeout: 15_000 });
+    await list(page).getByLabel("대기 상태 업데이트 시각").click();
+    await expect(page.getByRole("dialog")).toContainText(/대기 상태 \d+월 \d+일 (오전|오후) \d+:\d\d에 받음/);
+    await page.keyboard.press("Escape");
+    await expect(pin(page, /가온 공영주차장, 초급속 충전, 대기 2 \/ 5대/)).toBeVisible({ timeout: 15_000 });
     const row = list(page).getByRole("button", { name: /가온 공영주차장/ });
     await row.focus();
     await page.keyboard.press("Enter");
     await expect(detail(page)).toBeFocused();
     await expect(page).toHaveURL(/\?station=A01$/);
     await expect(page).toHaveTitle("가온 공영주차장 | 전기차 충전소 지도");
-    await expect(detail(page)).toContainText("아주 빠른 2대, 느린 2대, 알 수 없음 1대");
+    await expect(detail(page)).toContainText("초급속 2대, 완속 2대, 알 수 없음 1대");
     await expect(detail(page)).toContainText("01번, 충전 대기");
     await expect(detail(page)).toContainText("02번, 충전 중");
     await expect(detail(page)).toContainText("03번, 알 수 없음");
@@ -115,7 +117,7 @@ for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024]
       for (const dy of [0, 9, 12, -10]) {
         await row.click();
         await expect(close).toBeInViewport({ ratio: 1 });
-        await expect(close).toHaveText("닫기");
+        await expect(close).toHaveAccessibleName("닫기");
         await page.locator('[data-slot="detail-sheet-body"]').evaluate(body => { body.scrollTop = 1e4; body.parentElement!.scrollTop = 1e4; });
         await expect(close).toBeInViewport({ ratio: 1 });
         const box = (await close.boundingBox())!;
@@ -171,7 +173,7 @@ for (const [width, height, text] of [[320, 300, 100], [320, 300, 150], [320, 300
     const heading = sheet.getByRole("heading", { name: LONG_NAME });
     const body = sheet.locator('[data-slot="detail-sheet-body"]');
     const bodyHeight = () => body.evaluate(node => Math.min(node.getBoundingClientRect().bottom, innerHeight) - node.getBoundingClientRect().top);
-    await expect(close.getByText("닫기")).toBeVisible({ visible: text === 100 });
+    await expect(close).toBeVisible();
     await expect(close).toBeInViewport({ ratio: 1 });
     const box = (await close.boundingBox())!;
     expect(Math.round(Math.min(box.width, box.height))).toBeGreaterThanOrEqual(44);
@@ -181,13 +183,11 @@ for (const [width, height, text] of [[320, 300, 100], [320, 300, 150], [320, 300
     await page.screenshot({ path: testInfo.outputPath("detail.png") });
     await sheet.getByRole("button", { name: "상세 크게 보기" }).click();
     await expect(sheet).toHaveAttribute("data-expanded", "true");
-    // 펼치면 이름의 끝까지 읽을 수 있다. 시트의 절반을 넘으면 이름만 스크롤한다.
-    await heading.evaluate(node => { node.scrollTop = node.scrollHeight; });
-    const last = () => heading.evaluate(node => {
-      const range = document.createRange(); range.setStart(node.firstChild!, node.textContent!.length - 1); range.setEnd(node.firstChild!, node.textContent!.length);
-      return Math.round(node.getBoundingClientRect().bottom - range.getBoundingClientRect().bottom);
-    });
-    await expect.poll(last).toBeGreaterThanOrEqual(-1);
+    // 한 줄을 유지하고 긴 이름은 가로로 끝까지 읽는다.
+    await expect(heading).toHaveCSS("white-space", "nowrap");
+    await heading.focus();
+    await heading.press("ArrowRight");
+    await expect.poll(() => heading.evaluate(node => node.scrollWidth <= node.clientWidth || node.scrollLeft > 0)).toBe(true);
     await expect.poll(bodyHeight).toBeGreaterThanOrEqual(44);
     await expect(close).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: testInfo.outputPath("expanded.png") });
@@ -245,9 +245,11 @@ test("상태를 30분 넘게 받지 못하면 대기 수를 숨긴다", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, { received: minutesAgo(31) });
   await expect(list(page).getByRole("status")).toHaveText("충전소 4곳, 충전기 10대");
-  await expect(list(page)).toContainText("대기 상태를 30분 넘게 받지 못해 대기 수를 숨겼습니다");
+  await list(page).getByLabel("대기 상태 업데이트 시각").click();
+  await expect(page.getByRole("dialog")).toContainText("대기 상태를 30분 넘게 받지 못해 대기 수를 숨겼습니다");
+  await page.keyboard.press("Escape");
   await expect(list(page).getByRole("button", { name: /가온/ })).toContainText("총 5대");
-  await pin(page, /가온 공영주차장, 아주 빠른 충전, 총 5대/).click({ timeout: 15_000 });
+  await pin(page, /가온 공영주차장, 초급속 충전, 총 5대/).click({ timeout: 15_000 });
   await expect(detail(page)).toContainText("01번, 상태 확인 안 됨");
   await expect(detail(page)).not.toContainText("충전 대기");
 });
@@ -258,11 +260,11 @@ test("속도 칩은 그 속도만 다시 묻고, 모두 끄면 묻지 않는다"
   const chip = (name: string) => page.getByRole("group", { name: "충전 속도" }).getByRole("button", { name, exact: true });
   await expect(list(page).getByRole("status")).toContainText("4곳");
   expect(asked.at(-1)).toBeNull();
-  await chip("느린").click();
+  await chip("완속").click();
   await expect(list(page).getByRole("status")).toContainText("충전소 2곳");
   expect(asked.at(-1)).toBe("fast,rapid");
-  await chip("빠른").click();
-  await chip("아주 빠른").click();
+  await chip("급속").click();
+  await chip("초급속").click();
   await expect(list(page).getByRole("status")).toHaveText("충전 속도를 골라 주세요.");
   await expect(page.locator(".ev-pin")).toHaveCount(0);
 });
@@ -295,7 +297,9 @@ test("많으면 묶음과 가까운 곳만 보이고, 누르면 확대해 다시
   await open(page, { map: params => Number(params.get("zoom")) < 16
     ? { counts: { stations: 420, chargers: 900, available: 300 }, items: [], clusters: [{ longitude: 126.9775, latitude: 37.5685, count: 420 }] } : undefined });
   await expect(list(page).getByRole("status")).toHaveText("충전소 420곳, 충전기 900대, 대기 300대");
-  await expect(list(page)).toContainText("가까운 4곳만 보입니다");
+  await list(page).getByLabel("대기 상태 업데이트 시각").click();
+  await expect(page.getByRole("dialog")).toContainText("가까운 4곳만 보입니다");
+  await page.keyboard.press("Escape");
   const cluster = page.getByRole("button", { name: /420.* 묶음, 눌러 확대/ });
   await expect(cluster).toBeVisible({ timeout: 15_000 });
   await cluster.focus();
@@ -370,7 +374,7 @@ test("혼잡하면 보이던 표식과 목록을 두고 Retry-After 뒤 한 번�
   // 다시 물어 답이 오면 이어서 보인다.
   busy = true;
   let from = asked.length;
-  await chip("느린").click();
+  await chip("완속").click();
   await expect.poll(() => asked.length).toBe(from + 1);
   await page.waitForTimeout(600);
   await kept();
@@ -383,11 +387,11 @@ test("혼잡하면 보이던 표식과 목록을 두고 Retry-After 뒤 한 번�
   // 기다리는 동안 조건이 바뀌면 예약한 요청은 보내지 않는다.
   busy = true;
   from = asked.length;
-  await chip("빠른").click();
+  await chip("급속").click();
   await expect.poll(() => asked.length).toBe(from + 1);
   await kept();
   busy = false;
-  await chip("느린").click();
+  await chip("완속").click();
   await expect(status).toContainText("충전소 2곳");
   await page.waitForTimeout(3_500);
   expect(asked).toHaveLength(from + 2);
@@ -396,7 +400,7 @@ test("혼잡하면 보이던 표식과 목록을 두고 Retry-After 뒤 한 번�
   // 또 실패하면 그만두고 단추를 보인다.
   busy = true;
   from = asked.length;
-  await chip("빠른").click();
+  await chip("급속").click();
   await expect(again).toBeVisible({ timeout: 6_000 });
   await page.waitForTimeout(3_500);
   expect(asked).toHaveLength(from + 2);
@@ -594,4 +598,29 @@ test("관리자·유가 및 내부 API는 도달할 수 없다", async ({ reques
   }
   expect((await request.post("/api/public/ev/stations")).status()).toBe(405);
   expect((await request.get("/api/public/ev/stations?limit=1001")).status()).toBe(422);
+});
+
+test("목록을 요약만 남기거나 닫고 다시 연다", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await open(page);
+  const panel = list(page);
+  await expect(panel.getByRole("status")).toContainText("충전소 4곳");
+  await panel.getByLabel("충전소 목록 접기").click();
+  await expect(panel.getByRole("status")).toBeVisible();
+  await expect(panel.getByRole("button", { name: /가온/ })).toHaveCount(0);
+  await panel.getByLabel("충전소 목록 펼치기").click();
+  await panel.getByLabel("충전소 목록 닫기").click();
+  await expect(panel).toBeHidden();
+  await page.getByRole("button", { name: "충전소 목록", exact: true }).click();
+  await expect(panel.getByRole("button", { name: /가온/ })).toBeVisible();
+});
+
+test("충전소 상세에서 업데이트 시각을 열고 상세로 돌아온다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, {}, "/?station=A01");
+  const info = detail(page).getByLabel("대기 상태 업데이트 시각");
+  await info.click();
+  await expect(page.getByText(/대기 상태 .*에 받음/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(info).toBeFocused();
 });
