@@ -294,6 +294,10 @@ for (const width of [320, 390, 1440]) {
       return result;
     });
     expect(fits).toEqual({ price: true, pill: true });
+    const close = detail.getByRole("button", { name: "상세 닫기" });
+    await expect(close.getByText("닫기", { exact: true })).toBeVisible({ visible: width > 320 });
+    const closeBox = (await close.boundingBox())!;
+    expect(Math.round(Math.min(closeBox.width, closeBox.height))).toBeGreaterThanOrEqual(44);
     // 실제로 겹치는 픽셀에서 상세가 지도의 확대 단추와 목록보다 앞에 그려지고 입력을 받는다.
     // PC 상세는 내용 높이만큼이라, 낮은 창에서 실제로 겹치게 한 뒤 확인한다.
     if (width >= 1024) await page.setViewportSize({ width, height: 600 });

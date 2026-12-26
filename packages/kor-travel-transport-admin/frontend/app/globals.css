@@ -778,7 +778,7 @@
 .fuel-chart-tooltip { max-height: 60vh; overflow: auto; font-size: .75rem; line-height: 1.5; }
 .fuel-chart-tooltip-row { margin-top: .35rem; padding-top: .35rem; border-top: 1px solid var(--control-line); }
 .fuel-chart-keyboard:focus { position: static; width: auto; height: auto; margin: .25rem 0; clip: auto; white-space: normal; }
-.transport-map-detail .kt-map-detail-header > button,
+.transport-map-detail .kt-map-detail-header > button:not([data-labeled]),
 .transport-map-detail .info-button,
 .transport-map-detail .inspector-heading > button,
 .info-popup .info-popup-heading > .info-button {
@@ -792,7 +792,7 @@
   max-height: 32px;
   padding: 0;
 }
-.transport-map-detail .kt-map-detail-header > button svg,
+.transport-map-detail .kt-map-detail-header > button:not([data-labeled]) svg,
 .transport-map-detail .info-button svg,
 .transport-map-detail .inspector-heading > button svg,
 .info-popup .info-popup-heading > .info-button svg {
@@ -1321,9 +1321,6 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
 }
 .public-fuel-detail-title { flex: 1 1 0%; min-width: 0; }
 .public-fuel-detail-layer .kt-map-detail-heading { max-height: none; overflow: visible; }
-.public-fuel-detail-layer .kt-map-detail-header > button {
-  flex: 0 0 44px; width: 44px; height: 44px; min-width: 44px; min-height: 44px;
-}
 @media (width < 1024px) {
   .public-fuel-detail-layer { padding-top: max(4rem, env(safe-area-inset-top)); }
   .public-fuel-detail-layer > .kt-map-detail { align-self: end; width: 100%; }

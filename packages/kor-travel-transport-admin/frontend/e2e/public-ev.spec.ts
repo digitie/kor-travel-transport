@@ -27,8 +27,8 @@ const counts = (items: typeof stations) => ({
   stations: items.length, chargers: items.reduce((sum, item) => sum + item.total, 0), available: items.reduce((sum, item) => sum + item.available, 0),
 });
 
-type Mock = { received?: string | null; map?: (params: URLSearchParams, route: Route) => unknown; onQuery?: (path: string, params: URLSearchParams) => void };
-async function open(page: Page, { received = minutesAgo(3), map, onQuery }: Mock = {}, path = "/") {
+type Mock = { received?: string | null; name?: string; map?: (params: URLSearchParams, route: Route) => unknown; onQuery?: (path: string, params: URLSearchParams) => void };
+async function open(page: Page, { received = minutesAgo(3), name: title, map, onQuery }: Mock = {}, path = "/") {
   await page.route(url => url.hostname !== "127.0.0.1" && url.hostname !== "localhost", route => route.abort());
   await page.route("https://api.vworld.kr/req/wmts/**", route => route.fulfill({
     contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: Buffer.from(MAP_FALLBACK_IMAGE.split(",")[1], "base64"),
@@ -51,7 +51,7 @@ async function open(page: Page, { received = minutesAgo(3), map, onQuery }: Mock
     }
     const station = stations.find(item => name === "stations/" + item.station_id);
     if (!station) return route.fulfill({ status: 404 });
-    return route.fulfill({ json: { ...common, item: { ...station, provider_id: station.station_id, operator: "시험충전", hours: null, chargers } } });
+    return route.fulfill({ json: { ...common, item: { ...station, name: title ?? station.name, provider_id: station.station_id, operator: "시험충전", hours: null, chargers } } });
   });
   await page.goto(path);
 }
@@ -156,6 +156,44 @@ for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024]
       await expect(detail(page)).toHaveCount(0);
       await expect(page).toHaveURL(/\/$/);
     });
+  });
+}
+
+const LONG_NAME = "서울특별시 강남구 영동대로 복합환승센터 지하주차장 전기차 공용 급속충전소 제2구역";
+for (const [width, height, text] of [[320, 300, 100], [320, 640, 100], [320, 640, 200], [320, 844, 200], [390, 844, 200]] as const) {
+  test(`${width}x${height} 글자 ${text}%에서 긴 이름이 닫기와 본문을 밀어내지 않는다`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await open(page, { name: LONG_NAME }, "/?station=A01");
+    const sheet = detail(page, LONG_NAME);
+    await expect(sheet).toContainText("01번, 충전 대기");
+    await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, text);
+    const close = sheet.getByRole("button", { name: "닫기", exact: true });
+    const heading = sheet.getByRole("heading", { name: LONG_NAME });
+    const body = sheet.locator('[data-slot="detail-sheet-body"]');
+    const bodyHeight = () => body.evaluate(node => Math.min(node.getBoundingClientRect().bottom, innerHeight) - node.getBoundingClientRect().top);
+    await expect(close.getByText("닫기")).toBeVisible({ visible: text === 100 });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    const box = (await close.boundingBox())!;
+    expect(Math.round(Math.min(box.width, box.height))).toBeGreaterThanOrEqual(44);
+    expect(Math.round((await heading.boundingBox())!.x + (await heading.boundingBox())!.width)).toBeLessThanOrEqual(Math.round(box.x));
+    // 접힌 시트에서도 이름 아래에 본문이 이어지는 것이 보여야 한다.
+    await expect.poll(bodyHeight).toBeGreaterThanOrEqual(32);
+    await page.screenshot({ path: testInfo.outputPath("detail.png") });
+    await sheet.getByRole("button", { name: "상세 크게 보기" }).click();
+    await expect(sheet).toHaveAttribute("data-expanded", "true");
+    // 펼치면 이름의 끝까지 읽을 수 있다. 시트의 절반을 넘으면 이름만 스크롤한다.
+    await heading.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    const last = () => heading.evaluate(node => {
+      const range = document.createRange(); range.setStart(node.firstChild!, node.textContent!.length - 1); range.setEnd(node.firstChild!, node.textContent!.length);
+      return Math.round(node.getBoundingClientRect().bottom - range.getBoundingClientRect().bottom);
+    });
+    await expect.poll(last).toBeGreaterThanOrEqual(-1);
+    await expect.poll(bodyHeight).toBeGreaterThanOrEqual(44);
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath("expanded.png") });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await close.click();
+    await expect(sheet).toHaveCount(0);
   });
 }
 
