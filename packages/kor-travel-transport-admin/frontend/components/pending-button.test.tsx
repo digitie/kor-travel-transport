@@ -60,7 +60,7 @@ test("좌표 저장이 JSON이 아닌 답을 받으면 요청 번호를 남기�
   for (const [status, id] of [[502, "req-html-1"], [200, "req-html-2"]] as const) {
     fetchMock.mockResolvedValueOnce(new Response("<html></html>", { status, headers: { "x-request-id": id } }));
     await submit(note);
-    const message = screen.getByRole("status");
+    const message = screen.getByRole("region", { name: "좌표 수동 보정" });
     expect(message.textContent).toContain("좌표를 저장하지 못했습니다."); expect(message.textContent).toContain(id);
   }
   expect(saved).not.toHaveBeenCalled();

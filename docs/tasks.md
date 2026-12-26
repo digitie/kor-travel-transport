@@ -218,6 +218,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
 
 ## P2·백로그
 
+- [ ] **EV-SEARCH-COMMON-TERM-20261226 / P3 / Transport** — 전기차 검색에서 일치하는 충전소가 5,000곳이 넘는 낱말(운영 기관 이름 등)은 #484의
+  개선이 돕지 못한다. 어디서 시간을 쓰는지 실행 계획부터 본다. `backend/app/ev_stations.py`의 `narrow`.
 - [ ] **CRED-KEY-NAMING-ALIGN-20261218 / P3 / 저장소 구현됨(#422), 호스트 작업 남음** — **결정(2026-12-18, 소유자 결정): 1번** —
   컨테이너 안 이름 `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY` 유지, compose가 새 호스트 이름 `KOR_TRAVEL_TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`에서
   매핑(concierge 방식). 위치는 `transport.env`에서 weather 키와 같은 odroid 공용 `/opt/kor-travel-odroid/.env`로. **키 하나만 옮긴다**
