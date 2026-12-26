@@ -30,7 +30,7 @@ EV = Record.dataset == "ev"
 #: 색인과 같은 식이라야 색인을 쓴다.
 POSITION = "point(longitude * 0.8, latitude)"
 INSIDE = f"{POSITION} <@ box(point(CAST(:west AS float8) * 0.8, :south), point(CAST(:east AS float8) * 0.8, :north))"
-#: 이보다 많이 맞으면 후보를 좁히지 않는다. 그때는 원장을 순서대로 읽어도 한 쪽이 금방 찬다.
+#: 이보다 많이 맞으면 후보를 좁히지 않고 원장을 그대로 읽는다. 관리 화면은 범위를 쓰지 않고, 흔한 검색어는 원장을 앞에서부터 읽어도 한 쪽이 금방 찬다.
 NARROW = 5000
 
 
