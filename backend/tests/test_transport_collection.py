@@ -346,6 +346,8 @@ def test_transport_database_locks_are_scoped() -> None:
 
 
 def test_postgres_slow_fuel_releases_transaction_and_reservation_excludes_duplicate(client) -> None:
+    from app.services.transport_collection import next_fuel_due
+
     if client.app.state.engine.dialect.name != "postgresql":
         pytest.skip("실제 PostgreSQL advisory lock 검증")
 
@@ -378,7 +380,8 @@ def test_postgres_slow_fuel_releases_transaction_and_reservation_excludes_duplic
             async with client.app.state.session_factory() as session:
                 state = await session.scalar(select(TransportCollectionState).where(TransportCollectionState.source == OPINET_SOURCE))
                 assert state.last_started_at is not None
-                assert serialize_utc(state.next_due_at) > now_utc() + timedelta(hours=7)
+                # 정기 시각의 간격이 고르지 않아 몇 시간 뒤인지는 시험을 돌린 시각에 따라 다르다.
+                assert serialize_utc(state.next_due_at) == next_fuel_due(serialize_utc(state.last_started_at))
         finally:
             release_fuel.set()
             await fuel
