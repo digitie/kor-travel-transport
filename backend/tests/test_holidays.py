@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -165,6 +165,39 @@ async def test_month_result_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert mock.await_count == 1
     assert len(first.items) == 4 and len(second.items) == 2
+
+
+@pytest.mark.asyncio
+async def test_failed_month_is_retried_after_ten_minutes_but_not_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [datetime(2026, 12, 26, tzinfo=timezone.utc)]
+    monkeypatch.setattr("app.services.holidays.now_utc", lambda: now[0])
+    december = [{"dateKind": "01", "dateName": "기독탄신일", "isHoliday": "Y", "locdate": 20261225, "seq": 1}]
+    january = [{"dateKind": "01", "dateName": "1월1일", "isHoliday": "Y", "locdate": 20270101, "seq": 1}]
+    mock = _kasi_http(
+        monkeypatch, _body(december), KasiRateLimitError("LIMITED"), KasiRateLimitError("LIMITED"), _body(january),
+    )
+    service = _service()
+
+    async def lookup() -> str:
+        result = await service.get_holidays(date(2026, 12, 14), date(2027, 1, 3))
+        return format_holiday_sentence(result.items, result.status)
+
+    partial = "12/25 (금) 기독탄신일 입니다. 일부 날짜는 확인하지 못했습니다."
+    # 실패한 뒤 10분 동안은 몇 번을 물어도 원천을 다시 부르지 않는다.
+    for seconds in (0, 1, 300, 599):
+        now[0] = datetime(2026, 12, 26, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+        assert await lookup() == partial
+    assert mock.await_count == 2
+    # 10분이 지나면 못 받은 달만 한 번 다시 부르고, 또 실패하면 다시 10분을 기다린다.
+    for seconds in (600, 601, 1199):
+        now[0] = datetime(2026, 12, 26, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+        assert await lookup() == partial
+    assert mock.await_count == 3
+    # 받은 뒤에는 하루 동안 그대로 쓴다.
+    for seconds in (1200, 1801, 80000):
+        now[0] = datetime(2026, 12, 26, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+        assert await lookup() == "12/25 (금) 기독탄신일, 1/1 (금) 1월1일 입니다."
+    assert mock.await_count == 4
 
 
 @pytest.mark.asyncio
