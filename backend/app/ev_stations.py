@@ -27,6 +27,11 @@ from app.services.ev_values import KIND_NAMES, STATION_ID, STATUS_NAMES, speed_n
 from app.services.place_map_admission import place_map_admission
 
 EV = Record.dataset == "ev"
+#: 색인과 같은 식이라야 색인을 쓴다.
+POSITION = "point(longitude * 0.8, latitude)"
+INSIDE = f"{POSITION} <@ box(point(CAST(:west AS float8) * 0.8, :south), point(CAST(:east AS float8) * 0.8, :north))"
+#: 이보다 많이 맞으면 후보를 좁히지 않는다. 그때는 원장을 순서대로 읽어도 한 쪽이 금방 찬다.
+NARROW = 5000
 
 
 def inconsistent():
@@ -157,6 +162,28 @@ async def snapshot(session, expected):
     return head
 
 
+async def narrow(session, query, box, term):
+    """지도용 표의 색인으로 후보를 먼저 고른다. 원장의 JSON을 모두 풀어 보지 않게 할 뿐이고, 결과는 `query`의 조건이 정한다."""
+    if session.bind.dialect.name != "postgresql" or not (box or term):
+        return query
+    wanted, values = [], {}
+    if box:
+        wanted.append(INSIDE)
+        values.update(zip(("west", "south", "east", "north"), box, strict=True))
+    if term:
+        # 표의 검색 글은 소문자다. 대소문자를 가리는 원장의 조건보다 넓게 고른다.
+        wanted.append("strpos(search_text, CAST(:term AS text)) > 0")
+        values["term"] = term.lower()
+    ids = (await session.scalars(text(
+        f"SELECT station_id FROM ev_stations WHERE {' AND '.join(wanted)} LIMIT {NARROW + 1}"), values)).all()
+    if len(ids) > NARROW:
+        return query
+    # 이 표를 채우기 전에 받은 원장만 있을 수 있다.
+    if not ids and not await session.scalar(text("SELECT EXISTS (SELECT 1 FROM ev_stations)")):
+        return query
+    return query.where(Record.match_key.in_(ids))
+
+
 def search(query, term, *, include_hours=False):
     if "\x00" in term:
         raise HTTPException(422, "검색어를 확인하세요.")
@@ -207,17 +234,20 @@ def ev_router(get_db):
     ):
         """이름·주소·운영사·충전소 ID 검색. 지도 범위는 네 경계를 모두 지정한다."""
         query = select(Record.match_key, Record.payload).where(EV)
+        box = None
         if bounds:
             min_longitude, min_latitude, max_longitude, max_latitude = bounds
             if min_longitude > max_longitude or min_latitude > max_latitude:
                 raise HTTPException(422, "지도 범위의 네 경계와 순서를 확인하세요.")
+            box = max(124, min_longitude), max(32, min_latitude), min(132, max_longitude), min(40, max_latitude)
             query = query.where(
-                Record.payload["longitude"].as_float().between(max(124, min_longitude), min(132, max_longitude)),
-                Record.payload["latitude"].as_float().between(max(32, min_latitude), min(40, max_latitude)),
+                Record.payload["longitude"].as_float().between(box[0], box[2]),
+                Record.payload["latitude"].as_float().between(box[1], box[3]),
             )
         if term := q.strip():
             query = search(query, term)
         head = await snapshot(session, generation)
+        query = await narrow(session, query, box, term)
         rows = await station_rows(session, query.order_by(Record.ordinal).offset(offset).limit(limit + 1), head)
         await require_unique(session, [r.match_key for r in rows[:limit]])
         received, items = await live(session, [station(r.match_key, r.payload) for r in rows[:limit]])

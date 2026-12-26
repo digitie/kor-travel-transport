@@ -12,7 +12,7 @@ from sqlalchemy import text
 from test_transport_valkey import Memory
 
 from app.core.time_utils import SEOUL_TZ, now_utc
-from app import ev_map
+from app import ev_map, ev_stations
 from app.mobility import publish
 from app.services import ev_status, transport_valkey as vk
 from app.services.ev_values import summary
@@ -642,6 +642,43 @@ async def test_a_future_stamp_does_not_freeze_the_charger(client, factory):
     assert await again(factory, Source(("A", "01", "3", soon), ("B", "01", "2", "20261225010000"))) == "ok"
     a, b = client.get("/v1/transport/ev/stations").json()["items"]
     assert (a["available"], a["chargers"][0]["updated"], b["available"]) == (0, soon, 1)
+
+
+async def test_station_list_narrows_without_changing_the_answer(client, factory, monkeypatch):
+    """지도용 표로 후보를 좁혀도 원장만 읽을 때와 답이 같다. 좁힌 때는 원장을 다 읽지 않는다."""
+    await ledger(factory, *scattered(), station("Big", 50, lng=127.5, lat=37.5, name="Mixed 100% _역"))
+    box = dict(min_longitude=127.2, min_latitude=37.2, max_longitude=127.6, max_latitude=37.6)
+    edge = dict(min_longitude=127.5, min_latitude=37.5, max_longitude=127.5, max_latitude=37.5)
+    asked = [box, edge, dict(box, limit=7, offset=5), dict(q="Mixed"), dict(q="mixed"), dict(q="100% _"), dict(q="S01"),
+             dict(q="S01", **box), dict(q="없는 곳"), KOREA, dict(q="서울", limit=1000), {}]
+    url = "/v1/transport/ev/stations"
+    seen = []
+
+    async def spy(session, query, box, term, real=ev_stations.narrow):
+        seen.append((result := await real(session, query, box, term)) is not query)
+        return result
+
+    monkeypatch.setattr(ev_stations, "narrow", spy)
+    narrowed = [client.get(url, params=params) for params in asked]
+    assert {r.status_code for r in narrowed} == {200}
+    assert seen == [True] * 11 + [False]
+    monkeypatch.setattr(ev_stations, "NARROW", 100)
+    wide = [client.get(url, params=params).json() for params in asked]
+    assert seen[12:].count(False) > 1
+
+    async def off(session, query, box, term):
+        return query
+
+    monkeypatch.setattr(ev_stations, "narrow", off)
+    assert [r.json() for r in narrowed] == wide == [client.get(url, params=params).json() for params in asked]
+    assert [len(page["items"]) for page in wide[1:6]] == [1, 7, 1, 0, 1]
+
+
+async def test_station_list_reads_an_old_ledger(client, factory):
+    """지도용 표를 채우기 전에 받은 원장만 있어도 찾는다."""
+    async with factory.begin() as session:
+        await publish(session, "ev", [station("A")], now_utc())
+    assert client.get("/v1/transport/ev/stations", params=dict(q="충전소 A", **KOREA)).json()["items"][0]["station_id"] == "A"
 
 
 async def test_valkey_failures_only_slow_the_answer(client, factory, shared, monkeypatch):

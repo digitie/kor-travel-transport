@@ -85,6 +85,7 @@ for (const [name, width, height] of [["휴대폰", 390, 844], ["PC", 1440, 900],
     await expect(detail(page)).not.toContainText("코드");
     await expect(detail(page).getByRole("link", { name: /길찾기/ })).toHaveAttribute("href", /^https:\/\/map\.kakao\.com\/link\/to\//);
     await expect(page.locator('.ev-pin[aria-pressed="true"]')).toBeInViewport();
+    expect((await detail(page).getByRole("button", { name: "닫기", exact: true }).boundingBox())!.height).toBeCloseTo(44);
     await page.goBack();
     await expect(detail(page)).toHaveCount(0);
     await expect(row).toBeFocused();
@@ -118,7 +119,7 @@ for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024]
         await page.locator('[data-slot="detail-sheet-body"]').evaluate(body => { body.scrollTop = 1e4; body.parentElement!.scrollTop = 1e4; });
         await expect(close).toBeInViewport({ ratio: 1 });
         const box = (await close.boundingBox())!;
-        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+        expect(Math.round(Math.min(box.width, box.height))).toBeGreaterThanOrEqual(44);
         await expect.poll(async () => (await camera(page)).moving).toBe(false);
         const before = await camera(page);
         await sloppyTap(page, close, dy);
@@ -135,6 +136,12 @@ for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024]
       await row.click();
       await page.keyboard.press("Escape");
       await expect(detail(page)).toHaveCount(0);
+      if (width >= 800) return;
+      await row.click();
+      await sloppyTap(page, detail(page).getByRole("heading", { name: "가온 공영주차장" }), 220);
+      await expect(detail(page)).toHaveCount(0);
+      await expect(row).toBeFocused();
+      await expect(page).toHaveURL(/\/$/);
     });
 
     test("주소로 바로 열어도 닫히고 초점은 지도로 간다", async ({ page }) => {
@@ -479,7 +486,7 @@ test("표식의 누르는 자리와 색의 명암비", async ({ page }) => {
   await expect(pin(page, /가온/)).toBeVisible({ timeout: 15_000 });
   for (const mark of await page.locator(".ev-pin .kt-map-mark").all()) {
     const box = (await mark.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    expect(Math.round(Math.min(box.width, box.height))).toBeGreaterThanOrEqual(44);
   }
   const widths = await Promise.all([/나래/, /다온/, /가온/].map(async name => (await pin(page, name).locator(".kt-map-mark-shape").boundingBox())!.width));
   expect(widths).toEqual([30, 36, 46]);

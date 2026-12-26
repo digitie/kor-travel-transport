@@ -15,7 +15,7 @@ from app.core.conditional import matches_export_etag
 from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import serialize_utc
 from app.core.viewport import Bounds, Center, map_bounds, map_center
-from app.ev_stations import snapshot
+from app.ev_stations import INSIDE, POSITION, snapshot
 from app.schemas import EvMap, EvMapCluster, EvMapCounts, EvMapStation, EvSearch
 from app.services.current_projection import active
 from app.services.ev_values import SPEEDS, speed_name
@@ -37,9 +37,6 @@ SHARED_WRITES = 1000
 CACHE_CONTROL = "public, max-age=60"
 #: 한국의 경도와 위도. 수집이 받는 좌표의 범위와 같다.
 WEST, SOUTH, EAST, NORTH = 124.0, 32.0, 132.0, 40.0
-#: 색인과 같은 식이라야 색인을 쓴다.
-POSITION = "point(longitude * 0.8, latitude)"
-INSIDE = f"{POSITION} <@ box(point(CAST(:west AS float8) * 0.8, :south), point(CAST(:east AS float8) * 0.8, :north))"
 
 #: 게이트웨이가 같은 키를 두 번 받지 않아 쉼표로 잇는다.
 Speeds = Annotated[str | None, Query(pattern=r"^(slow|fast|rapid)(,(slow|fast|rapid)){0,2}$",
