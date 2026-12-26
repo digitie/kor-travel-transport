@@ -39,6 +39,17 @@
   .ev-view .kt-map-shell-foot { padding-block: 9px max(9px, env(safe-area-inset-bottom, 0px)); }
   .ev-view .kt-map-shell-list .kt-map-shell-foot { padding-block: 10px max(10px, env(safe-area-inset-bottom, 0px)); }
 
+  /* 상세의 닫기. 본문을 스크롤해도 시트의 오른쪽 위에 남는다. 이름은 단추 아래로 들어가지 않게 자리를 비운다. */
+  .ev-view .ev-close { position: absolute; z-index: 2; top: 24px; right: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: auto; height: 44px; margin: 0; padding: 0 14px 0 10px; border: 1px solid var(--control-line); background: var(--card); color: var(--text-primary); font-weight: 600; touch-action: none; }
+  .ev-view [data-docked="true"] > .ev-close { top: 4px; }
+  .ev-view .ev-close svg { width: 18px; height: 18px; }
+  .ev-view .kt-detail-sheet-header { min-height: 52px; padding-right: calc(36px + 4.75rem); }
+  .ev-view [data-docked="true"] > .kt-detail-sheet-header { min-height: 56px; }
+  /* 아주 낮은 화면은 시트가 통째로 스크롤되므로 단추를 위에 붙여 둔다. */
+  @media (max-width: 37.49rem) and (max-height: 20rem) {
+    .ev-view .ev-close { position: sticky; flex: none; align-self: flex-end; top: 4px; margin: -24px 14px -20px 0; }
+  }
+
   .ev-toast-viewport { position: fixed; z-index: 80; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; list-style: none; }
   .ev-toast { padding: 12px 16px; border-radius: 10px; background: var(--text-primary); color: var(--card); font-size: .875rem; }
 }

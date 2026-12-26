@@ -154,7 +154,7 @@ function useDetailDrag(enabled: boolean, close: () => void) {
   const [sheet, ref] = useState<HTMLElement | null>(null);
   const [expanded, setExpanded] = useState(false);
   const swiping = useSheetSwipe({
-    sheet, scrollSelector: '[data-slot="detail-sheet-body"]', enabled, onClose: close,
+    sheet, scrollSelector: '[data-slot="detail-sheet-body"]', enabled, onClose: close, ignore: ".ev-close",
     expanded, fullHeight: () => sheet ? parseFloat(getComputedStyle(sheet).maxHeight) : window.innerHeight, onExpand: () => setExpanded(true),
   });
   return {
@@ -165,6 +165,21 @@ function useDetailDrag(enabled: boolean, close: () => void) {
       onClose: () => { if (!swiping.current) close(); },
     },
   };
+}
+
+/** 닫은 뒤 초점이 갈 곳. 목록에서 열었으면 그 줄이고, 줄이 사라졌거나 지도와 주소로 열었으면 지도다. */
+function useFocusReturn(searching: boolean, close: () => void) {
+  const row = useRef<string>(undefined);
+  const target = useRef<HTMLElement>(null);
+  const closeDetail = () => {
+    const mark = row.current && document.querySelector(`${searching ? ".kt-map-shell-results" : ".kt-map-shell-list"} [data-station="${CSS.escape(row.current)}"]`);
+    const button = mark ? mark.closest("button") : null;
+    // 상세를 보는 동안 지도가 옮겨져 순서가 바뀌었을 수 있다. 그 줄이 보이게 한다.
+    button?.scrollIntoView({ block: "nearest" });
+    target.current = button ?? document.querySelector<HTMLElement>(".kt-map-shell-map");
+    close();
+  };
+  return { target, closeDetail, from: (id?: string) => { row.current = id; } };
 }
 
 /** 연 충전소의 상세와 지도를 옮길 자리. 상세가 오기 전에는 눌렀던 자료를 쓴다. */
@@ -205,10 +220,13 @@ export function PublicEv() {
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
   useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
   useBackDismiss({ open: searching, onDismiss: clear });
-  const drag = useDetailDrag(opened !== undefined && !wide, close);
+  const { target, closeDetail, from } = useFocusReturn(searching, close);
+  const drag = useDetailDrag(opened !== undefined && !wide, closeDetail);
 
   const { sheet, cover, onFrameChange } = useMapSheet({ wide, listed: speeds.length > 0 && !map.error, detailOpen: opened !== undefined });
-  const select = (item: EvItem) => { drag.fold(); open(item); };
+  // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.
+  const select = (item: EvItem) => { drag.fold(); if (item.station_id !== opened?.id) from(); open(item); };
+  const selectRow = (item: EvItem) => { select(item); from(item.station_id); };
   // 상세를 연 채 다른 말로 찾으면 상세를 닫고 결과를 보인다.
   const onQuery = (next: string) => { if (next) close(); change(next); };
 
@@ -222,10 +240,10 @@ export function PublicEv() {
         <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={setExpanded} hidden={opened !== undefined || searching} stale={map.late} onFrameChange={onFrameChange}
           head={<ListHead map={map} speeds={speeds} stale={stale} />}
           foot={map.data ? <span>{statusNote(map.data.status_received_at, now)}</span> : null}>
-          <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={select} />
+          <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={selectRow} />
         </MapListSheet>
-        <Results query={query} hidden={opened !== undefined} now={now} onSelect={select} />
-        <DetailSheet {...drag.props} open={opened !== undefined} contentKey={opened?.id} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
+        <Results query={query} hidden={opened !== undefined} now={now} onSelect={selectRow} />
+        <DetailSheet {...drag.props} open={opened !== undefined} contentKey={opened?.id} finalFocus={target} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
           <DetailSheetHandle><span /></DetailSheetHandle>
           <StationDetail loaded={detail} name={name} now={now} onShare={title => void share(title, say)} />
         </DetailSheet>

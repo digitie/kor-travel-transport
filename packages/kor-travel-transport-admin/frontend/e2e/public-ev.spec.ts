@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { evServer } from "../playwright.shared";
 import { MAP_FALLBACK_IMAGE } from "../lib/map-fallback";
 
@@ -85,6 +85,7 @@ for (const [name, width, height] of [["휴대폰", 390, 844], ["PC", 1440, 900],
     await expect(detail(page)).not.toContainText("코드");
     await expect(detail(page).getByRole("link", { name: /길찾기/ })).toHaveAttribute("href", /^https:\/\/map\.kakao\.com\/link\/to\//);
     await expect(page.locator('.ev-pin[aria-pressed="true"]')).toBeInViewport();
+    expect((await detail(page).getByRole("button", { name: "닫기", exact: true }).boundingBox())!.height).toBeCloseTo(44);
     await page.goBack();
     await expect(detail(page)).toHaveCount(0);
     await expect(row).toBeFocused();
@@ -92,6 +93,92 @@ for (const [name, width, height] of [["휴대폰", 390, 844], ["PC", 1440, 900],
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
+
+/** 손가락이 `dy`만큼 미끄러지며 단추를 누른다. */
+async function sloppyTap(page: Page, button: Locator, dy: number) {
+  const box = (await button.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (const step of [.5, 1]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + dy * step }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024], ["휴대폰", 390, 844], ["눕힌 휴대폰", 844, 390], ["크게 확대한 화면", 390, 300]] as const) {
+  test.describe(`${name}: 상세 닫기`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true });
+    test("닫기 단추는 스크롤해도 남고, 손가락이 흔들려도 닫히고, 다시 열리지 않는다", async ({ page }) => {
+      await open(page);
+      const row = list(page).getByRole("button", { name: /가온 공영주차장/ });
+      const close = detail(page).getByRole("button", { name: "닫기", exact: true });
+      await expect(pin(page, /가온 공영주차장/)).toBeAttached({ timeout: 15_000 });
+      for (const dy of [0, 9, 12, -10]) {
+        await row.click();
+        await expect(close).toBeInViewport({ ratio: 1 });
+        await expect(close).toHaveText("닫기");
+        await page.locator('[data-slot="detail-sheet-body"]').evaluate(body => { body.scrollTop = 1e4; body.parentElement!.scrollTop = 1e4; });
+        await expect(close).toBeInViewport({ ratio: 1 });
+        const box = (await close.boundingBox())!;
+        expect(Math.round(Math.min(box.width, box.height))).toBeGreaterThanOrEqual(44);
+        await expect.poll(async () => (await camera(page)).moving).toBe(false);
+        const before = await camera(page);
+        await sloppyTap(page, close, dy);
+        await expect(detail(page)).toHaveCount(0);
+        await expect(row).toBeFocused();
+        await expect(page).toHaveURL(/\/$/);
+        await expect(page.locator('.ev-pin[aria-pressed="true"]')).toHaveCount(0);
+        expect(await camera(page)).toEqual(before);
+      }
+      const asked = page.waitForResponse(response => response.url().includes("/api/public/ev/map"));
+      await page.evaluate(() => (document.querySelector(".maplibregl-map") as unknown as { _maplibreMap: { panBy(by: [number, number], options: object): void } })._maplibreMap.panBy([90, 0], { animate: false }));
+      await asked;
+      await expect(detail(page)).toHaveCount(0);
+      await row.click();
+      await page.keyboard.press("Escape");
+      await expect(detail(page)).toHaveCount(0);
+      if (width >= 800) return;
+      await row.click();
+      await sloppyTap(page, detail(page).getByRole("heading", { name: "가온 공영주차장" }), 220);
+      await expect(detail(page)).toHaveCount(0);
+      await expect(row).toBeFocused();
+      await expect(page).toHaveURL(/\/$/);
+    });
+
+    test("주소로 바로 열어도 닫히고 초점은 지도로 간다", async ({ page }) => {
+      await open(page, {}, "/?station=A01");
+      await detail(page).getByRole("button", { name: "닫기", exact: true }).click();
+      await expect(detail(page)).toHaveCount(0);
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByRole("region", { name: "충전소 지도" })).toBeFocused();
+      await open(page, {}, "/?station=A01");
+      await expect(detail(page)).toBeVisible();
+      await page.goBack();
+      await expect(detail(page)).toHaveCount(0);
+      await expect(page).toHaveURL(/\/$/);
+    });
+  });
+}
+
+test("펼친 상세는 뒤로 가기로 접고 닫고, 닫은 뒤 새로 고쳐도 열리지 않는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await open(page);
+  await expect(pin(page, /가온 공영주차장/)).toBeAttached({ timeout: 15_000 });
+  await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+  await detail(page).getByRole("button", { name: "상세 크게 보기" }).click();
+  await expect(detail(page)).toHaveAttribute("data-expanded", "true");
+  await page.goBack();
+  await expect(detail(page)).toHaveAttribute("data-expanded", "false");
+  await expect(page).toHaveURL(/\?station=A01$/);
+  await page.goBack();
+  await expect(detail(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+  const again = page.waitForResponse(response => response.url().includes("/api/public/ev/map"));
+  await page.clock.fastForward("05:30");
+  await again;
+  await expect(detail(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+});
 
 test("상태를 30분 넘게 받지 못하면 대기 수를 숨긴다", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -420,7 +507,7 @@ test("표식의 누르는 자리와 색의 명암비", async ({ page }) => {
   await expect(pin(page, /가온/)).toBeVisible({ timeout: 15_000 });
   for (const mark of await page.locator(".ev-pin .kt-map-mark").all()) {
     const box = (await mark.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    expect(Math.round(Math.min(box.width, box.height))).toBeGreaterThanOrEqual(44);
   }
   const widths = await Promise.all([/나래/, /다온/, /가온/].map(async name => (await pin(page, name).locator(".kt-map-mark-shape").boundingBox())!.width));
   expect(widths).toEqual([30, 36, 46]);

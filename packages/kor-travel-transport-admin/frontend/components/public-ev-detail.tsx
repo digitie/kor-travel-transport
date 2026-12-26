@@ -3,6 +3,7 @@
 import { failureNote } from "@/lib/failure-text";
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import type { MouseEvent } from "react";
+import { XIcon } from "lucide-react";
 import { DetailSheetBody, DetailSheetClose, DetailSheetHeader, DetailSheetTitle } from "@kor-travel/ui/detail-sheet";
 import { directionsLinks, kakaoPlaceLink } from "@kor-travel/ui/map-directions";
 import { MapFacts, MapRow, MapRows } from "@kor-travel/ui/map-shell";
@@ -29,7 +30,6 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
   return <>
     <DetailSheetHeader>
       <div><span className="kt-map-tag">{speedLabel(place?.speed ?? null)}</span><DetailSheetTitle>{name}</DetailSheetTitle></div>
-      <DetailSheetClose />
     </DetailSheetHeader>
     <DetailSheetBody>
       <div className="kt-map-actions">
@@ -66,7 +66,6 @@ function Pending({ loaded, name }: { loaded: Loaded<EvDetail>; name?: string }) 
   return <>
     <DetailSheetHeader>
       <div><DetailSheetTitle>{missing ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle></div>
-      <DetailSheetClose />
     </DetailSheetHeader>
     <DetailSheetBody>
       <div className="kt-map-state" role={loaded.error ? "alert" : "status"}>
@@ -78,5 +77,9 @@ function Pending({ loaded, name }: { loaded: Loaded<EvDetail>; name?: string }) 
 }
 
 export function StationDetail({ loaded, name, now, onShare }: { loaded: Loaded<EvDetail>; name?: string; now: number; onShare: (name: string) => void }) {
-  return loaded.fresh && loaded.data ? <Station data={loaded.data} now={now} onShare={onShare} /> : <Pending loaded={loaded} name={name} />;
+  return <>
+    {/* 머리글은 8px만 움직여도 끌기로 보고 누름을 버린다. 닫기는 그 밖에 두어 손가락이 흔들려도 닫히게 한다. */}
+    <DetailSheetClose className={BUTTON + " ev-close"}><XIcon aria-hidden="true" />닫기</DetailSheetClose>
+    {loaded.fresh && loaded.data ? <Station data={loaded.data} now={now} onShare={onShare} /> : <Pending loaded={loaded} name={name} />}
+  </>;
 }
