@@ -652,16 +652,19 @@ async def test_station_list_narrows_without_changing_the_answer(client, factory,
     asked = [box, edge, dict(box, limit=7, offset=5), dict(q="Mixed"), dict(q="mixed"), dict(q="100% _"), dict(q="S01"),
              dict(q="S01", **box), dict(q="없는 곳"), KOREA, dict(q="서울", limit=1000), {}]
     url = "/v1/transport/ev/stations"
-    seen = []
+    seen, sent = [], set()
 
     async def spy(session, query, box, term, real=ev_stations.narrow):
         seen.append((result := await real(session, query, box, term)) is not query)
+        if box and not term:
+            sent.add(str(result.compile(dialect=session.bind.dialect)))
         return result
 
     monkeypatch.setattr(ev_stations, "narrow", spy)
     narrowed = [client.get(url, params=params) for params in asked]
     assert {r.status_code for r in narrowed} == {200}
     assert seen == [True] * 11 + [False]
+    assert len(sent) == 1  # 후보 수가 달라도 같은 문장이라야 연결에 준비된 문장이 쌓이지 않는다.
     monkeypatch.setattr(ev_stations, "NARROW", 100)
     wide = [client.get(url, params=params).json() for params in asked]
     assert seen[12:].count(False) > 1

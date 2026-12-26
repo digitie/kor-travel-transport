@@ -190,7 +190,7 @@ function usePublicDetailClose(open: boolean, workbench: RefObject<HTMLElement | 
   const narrow = useMediaQuery("(width < 1024px)");
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
   // 좁은 화면에서만 아래에 붙은 시트다. 머리나 내용의 맨 위에서 아래로 민다. 머리글의 단추는 손가락이 흔들려도 눌리게 뺀다.
-  useSheetSwipe({ sheet, scrollSelector: ".kt-map-detail-body", enabled: open && narrow, onClose: close, ignore: ".kt-map-detail-header > button" });
+  useSheetSwipe({ sheet, scrollSelector: ".kt-map-detail-body", enabled: open && narrow, onClose: close, ignore: ".kt-map-detail-header button" });
   return useCallback((layer: HTMLElement | null) => setSheet(layer?.querySelector<HTMLElement>(".kt-map-detail") ?? null), []);
 }
 

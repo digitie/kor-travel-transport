@@ -7,7 +7,8 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import Text, any_, cast, func, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import serialize_utc
@@ -181,7 +182,8 @@ async def narrow(session, query, box, term):
     # 이 표를 채우기 전에 받은 원장만 있을 수 있다.
     if not ids and not await session.scalar(text("SELECT EXISTS (SELECT 1 FROM ev_stations)")):
         return query
-    return query.where(Record.match_key.in_(ids))
+    # `in_`은 후보 수마다 다른 문장이 되어 연결에 준비된 문장이 쌓인다. 배열 하나로 넘긴다.
+    return query.where(Record.match_key == any_(cast(ids, ARRAY(Text))))
 
 
 def search(query, term, *, include_hours=False):
@@ -239,7 +241,7 @@ def ev_router(get_db):
             min_longitude, min_latitude, max_longitude, max_latitude = bounds
             if min_longitude > max_longitude or min_latitude > max_latitude:
                 raise HTTPException(422, "지도 범위의 네 경계와 순서를 확인하세요.")
-            box = max(124, min_longitude), max(32, min_latitude), min(132, max_longitude), min(40, max_latitude)
+            box = max(124.0, min_longitude), max(32.0, min_latitude), min(132.0, max_longitude), min(40.0, max_latitude)
             query = query.where(
                 Record.payload["longitude"].as_float().between(box[0], box[2]),
                 Record.payload["latitude"].as_float().between(box[1], box[3]),
