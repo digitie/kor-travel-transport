@@ -6,10 +6,10 @@ import type { MouseEvent } from "react";
 import { DetailSheetBody, DetailSheetClose, DetailSheetHeader, DetailSheetTitle } from "@kor-travel/ui/detail-sheet";
 import { directionsLinks, kakaoPlaceLink } from "@kor-travel/ui/map-directions";
 import { MapFacts, MapRow, MapRows } from "@kor-travel/ui/map-shell";
-import { changedAt, isMissing, isStale, itemOf, kilowatts, publicEvError, speedLabel, speedMix, statusNote, type EvCharger, type EvDetail } from "@/lib/public-ev";
+import { changedAt, isMissing, isStale, itemOf, kilowatts, publicEvError, speedMix, statusNote, type EvCharger, type EvDetail } from "@/lib/public-ev";
 import type { Loaded } from "@/lib/use-public-ev";
 import { buttonVariants } from "./ui/button-variants";
-import { SpeedMark } from "./public-ev-parts";
+import { SpeedMark, UpdateInfo } from "./public-ev-parts";
 
 const BUTTON = buttonVariants({ variant: "outline" }) + " h-11 px-4 font-semibold";
 const UNKNOWN = "알 수 없음";
@@ -49,7 +49,6 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
       <h3 className="kt-map-section">충전기 {station.total}대</h3>
       <MapRows>{station.chargers.map(charger => <ChargerRow key={charger.id} charger={charger} stale={stale} now={now} />)}</MapRows>
     </DetailSheetBody>
-    <p className="kt-map-shell-foot"><span>{statusNote(status_received_at, now)}</span></p>
   </>;
 }
 
@@ -74,11 +73,12 @@ export function StationDetail({ loaded, name, now, onShare }: { loaded: Loaded<E
   // 머리글은 하나만 둔다. 기다리는 동안 닫기에 둔 초점이 상세가 도착해도 남고, 제목은 늘 있어 초점을 받은 창이 무엇인지 읽힌다.
   return <>
     <DetailSheetHeader>
-      <div>
-        {data ? <span className="kt-map-tag">{speedLabel(itemOf(data)?.speed ?? null)}</span> : null}
-        <DetailSheetTitle>{data ? stationName(data) : isMissing(loaded.error) ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle>
+      <div className="ev-station-title">
+        {data ? <SpeedMark speed={itemOf(data)?.speed ?? null} /> : null}
+        <DetailSheetTitle tabIndex={data ? 0 : undefined}>{data ? stationName(data) : isMissing(loaded.error) ? "찾을 수 없습니다" : name ?? "충전소"}</DetailSheetTitle>
       </div>
-      <DetailSheetClose labeled />
+      {data && <UpdateInfo note={statusNote(data.status_received_at, now)} />}
+      <DetailSheetClose />
     </DetailSheetHeader>
     {data ? <Station data={data} now={now} onShare={onShare} /> : <Pending loaded={loaded} />}
   </>;

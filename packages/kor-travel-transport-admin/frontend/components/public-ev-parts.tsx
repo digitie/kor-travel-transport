@@ -1,4 +1,5 @@
-import { CircleHelpIcon } from "lucide-react";
+import { Popover, PopoverTrigger, PopoverContent } from "./ui/popover";
+import { Info, CircleHelpIcon } from "lucide-react";
 import { MapRow } from "@kor-travel/ui/map-shell";
 import { distanceText, EV_SPEEDS, kilowatts, waitingText, type EvItem, type EvSpeed } from "@/lib/public-ev";
 
@@ -19,4 +20,11 @@ export function SpeedMark({ speed, station }: { speed: EvSpeed | null; station?:
 export function StationRow({ item, meters, stale, onSelect }: { item: EvItem; meters?: number; stale: boolean; onSelect: (item: EvItem) => void }) {
   return <MapRow mark={<SpeedMark speed={item.speed} station={item.station_id} />} title={item.name || item.station_id} aside={meters === undefined ? null : distanceText(meters)}
     lines={[<><b>{waitingText(item, stale)}</b>, 최대 {kilowatts(item.max_kw)}</>, item.address]} onSelect={() => onSelect(item)} />;
+}
+
+export function UpdateInfo({ note }: { note: string }) {
+  return <Popover>
+    <PopoverTrigger asChild><button type="button" className="ev-info" aria-label="대기 상태 업데이트 시각"><Info aria-hidden /></button></PopoverTrigger>
+    <PopoverContent aria-label="대기 상태 업데이트 시각" side="top" collisionPadding={12} className="w-auto max-w-[90vw] text-sm">{note}</PopoverContent>
+  </Popover>;
 }

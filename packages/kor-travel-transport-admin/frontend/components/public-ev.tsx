@@ -4,7 +4,7 @@ import { failureRequestId } from "@/lib/failure-text";
 import { RequestIdNote } from "@kor-travel/ui/request-id-note";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ZapIcon } from "lucide-react";
+import { ChevronDown, ChevronUp, List, X, ZapIcon } from "lucide-react";
 import { Toast } from "@kor-travel/toast";
 import { useBackDismiss } from "@kor-travel/ui/back-dismiss";
 import { DetailSheet, DetailSheetHandle } from "@kor-travel/ui/detail-sheet";
@@ -22,7 +22,7 @@ import {
 import { useNow, usePublicEv, type Loaded } from "@/lib/use-public-ev";
 import { StationDetail } from "./public-ev-detail";
 import type { Camera } from "./public-ev-map";
-import { SpeedMark, StationRow } from "./public-ev-parts";
+import { SpeedMark, StationRow, UpdateInfo } from "./public-ev-parts";
 import "./public-ev.css";
 
 const EvMapView = dynamic(() => import("./public-ev-map"), { ssr: false, loading: () => <div className="kt-map-shell-map"><MapStatusOverlay state="loading" /></div> });
@@ -69,7 +69,13 @@ function useOpened() {
 function summaryOf(map: Loaded<EvMap>, speeds: readonly EvSpeed[], stale: boolean) {
   if (!speeds.length) return "충전 속도를 골라 주세요.";
   if (map.error) return publicEvError(map.error);
-  return map.data && !map.late ? countsText(map.data.counts, stale) : "불러오는 중입니다.";
+  if (!map.data || map.late) return "불러오는 중입니다.";
+  const { stations, chargers, available } = map.data.counts;
+  if (!stations) return countsText(map.data.counts, stale);
+  return <>
+    <span className="sr-only">충전소 </span><strong>{stations.toLocaleString("ko-KR")}</strong>곳, 충전기 <strong>{chargers.toLocaleString("ko-KR")}</strong><span className="sr-only">대</span>
+    {!stale && <>, 대기 <strong>{available.toLocaleString("ko-KR")}</strong><span className="sr-only">대</span></>}
+  </>;
 }
 
 const answerOf = ({ fresh, error }: Loaded<EvMap>) => !fresh ? "waiting" : error ? "failed" : "ready";
@@ -128,10 +134,18 @@ function Retry({ of }: { of: Pick<Loaded<unknown>, "error" | "retry"> }) {
   </div>;
 }
 
-function ListHead({ map, speeds, stale }: { map: Loaded<EvMap>; speeds: readonly EvSpeed[]; stale: boolean }) {
-  return <><h2>이 화면</h2><p className="kt-map-quiet" role="status">{summaryOf(map, speeds, stale)}</p>
-    {map.data?.clusters.length ? <p className="kt-map-quiet">지도 가운데에서 가까운 {map.data.nearest.length}곳만 보입니다. 확대하면 모두 나옵니다.</p> : null}
-    <Retry of={map} /></>;
+function ListHead({ map, speeds, stale, folded, toggle, dismiss, now }: { now: number; folded: boolean; toggle: () => void; dismiss: () => void; map: Loaded<EvMap>; speeds: readonly EvSpeed[]; stale: boolean }) {
+  return <>
+    <div className="ev-list-bar">
+      <p className="kt-map-quiet" role="status">{summaryOf(map, speeds, stale)}</p>
+      {map.data && <UpdateInfo note={statusNote(map.data.status_received_at, now) + (map.data.clusters.length ? ` 지도 가운데에서 가까운 ${map.data.nearest.length}곳만 보입니다. 확대하면 모두 나옵니다.` : "")} />}
+      <button type="button" aria-label={folded ? "충전소 목록 펼치기" : "충전소 목록 접기"} aria-expanded={!folded} onClick={toggle}>
+        {folded ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+      </button>
+      <button type="button" aria-label="충전소 목록 닫기" onClick={dismiss}><X aria-hidden /></button>
+    </div>
+    {!folded && <Retry of={map} />}
+  </>;
 }
 
 function NearRows({ rows, from, stale, onSelect }: { rows: ReturnType<typeof rowsOf>; from: string; stale: boolean; onSelect: (item: EvItem) => void }) {
@@ -194,6 +208,24 @@ function useStation(opened: Opened | undefined, ask: Ask, beat: number) {
   return { detail, loaded, chosen: opened ? chosen : null, name, camera };
 }
 
+function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
+  const [mode, setMode] = useState<"open" | "folded" | "closed">("open");
+  const [expanded, setExpanded] = useState(false);
+  const { sheet: normalHeight, cover, onFrameChange } = useMapSheet({ wide, listed, detailOpen });
+  const folded = mode === "folded";
+  const closed = mode === "closed";
+  const sheet = wide || closed ? 0 : folded ? 68 : normalHeight;
+  const show = () => setMode("open");
+  const hide = (next: "closed" | "folded") => { setExpanded(false); setMode(next); };
+  useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
+  return {
+    sheet, cover: detailOpen ? cover : sheet, onFrameChange, folded, closed, expanded, show,
+    onExpandedChange: (next: boolean) => { if (next) show(); setExpanded(next); },
+    toggle: () => folded ? show() : hide("folded"),
+    dismiss: () => hide("closed"),
+  };
+}
+
 export function PublicEv() {
   const wide = useMediaQuery(MAP_SHELL_WIDE);
   const now = useNow();
@@ -202,7 +234,6 @@ export function PublicEv() {
   const [speeds, setSpeeds] = useState(ALL);
   const [view, setView] = useState<EvView | null>(null);
   const [me, setMe] = useState<[number, number] | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const { query, queryKey, change, clear } = useQuery();
   const { opened, ask, move, open, close } = useOpened();
   const { element: notice, say } = useNotice();
@@ -216,12 +247,12 @@ export function PublicEv() {
   const rows = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
 
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
-  useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
+  const list = useEvList(wide, speeds.length > 0 && !map.error, opened !== undefined);
   useBackDismiss({ open: searching, onDismiss: clear });
   const { target, from } = useFocusReturn(searching);
   const drag = useDetailDrag(opened !== undefined && !wide, close);
 
-  const { sheet, cover, onFrameChange } = useMapSheet({ wide, listed: speeds.length > 0 && !map.error, detailOpen: opened !== undefined });
+  const { sheet, cover, onFrameChange, folded, closed, expanded } = list;
   // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.
   const select = (item: EvItem) => { drag.fold(); if (item.station_id !== opened?.id) from(); open(item); };
   const selectRow = (item: EvItem) => { select(item); from(item.station_id); };
@@ -235,10 +266,11 @@ export function PublicEv() {
         {!opened && (wide || !searching) ? <SpeedChips speeds={speeds} onChange={setSpeeds} /> : null}
       </MapShellTop>
       <MapShellBody>
-        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={setExpanded} hidden={opened !== undefined || searching} stale={map.late} onFrameChange={onFrameChange}
-          head={<ListHead map={map} speeds={speeds} stale={stale} />}
-          foot={map.data ? <span>{statusNote(map.data.status_received_at, now)}</span> : null}>
-          <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={selectRow} />
+        {closed && !opened && !searching && <button type="button" className="ev-show-list" onClick={list.show}><List aria-hidden />충전소 목록</button>}
+        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={list.onExpandedChange} hidden={closed || opened !== undefined || searching} stale={map.late} onFrameChange={onFrameChange}
+          head={<ListHead now={now} map={map} speeds={speeds} stale={stale} folded={folded}
+            toggle={list.toggle} dismiss={list.dismiss} />}>
+          {!folded && <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={selectRow} />}
         </MapListSheet>
         <Results query={query} hidden={opened !== undefined} now={now} onSelect={selectRow} />
         <DetailSheet {...drag.props} open={opened !== undefined} contentKey={opened?.id} finalFocus={target} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
