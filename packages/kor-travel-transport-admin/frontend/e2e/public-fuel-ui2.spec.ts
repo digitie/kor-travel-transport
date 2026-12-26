@@ -500,6 +500,32 @@ for (const width of [320, 360, 390, 768, 1440]) for (const text of [100, 200]) {
   });
 }
 
+test("320~414px 어느 폭에서도 주유소 상세의 가장 긴 가격이 닫기와 겹치거나 줄이 바뀌지 않는다", async ({ page }) => {
+  await mockFuel(page, { stations: true });
+  await page.setViewportSize(at(390));
+  await page.goto(STATION_VIEW);
+  await page.getByRole("button", { name: /중구시험주유소.*상세 보기/ }).click({ timeout: 20_000 });
+  const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
+  await expect(detail.locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+  for (const width of [320, 332, 344, 354, 360, 368, 375, 384, 389, 390, 402, 414]) {
+    await page.setViewportSize(at(width));
+    const measured = await detail.evaluate(async panel => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const price = panel.querySelector<HTMLElement>(".fuel-popup-price-summary")!, before = price.innerHTML;
+      price.textContent = "LPG 1099원 (A+)";
+      const range = document.createRange(); range.selectNodeContents(price);
+      const close = panel.querySelector('button[aria-label="상세 닫기"]')!, box = close.getBoundingClientRect();
+      const result = { gap: Math.floor(box.left - range.getBoundingClientRect().right), lines: new Set(Array.from(range.getClientRects(), rect => Math.round(rect.y))).size,
+        word: (close.querySelector("[data-word]") as HTMLElement).checkVisibility(), inside: Math.round(box.right) <= Math.round(panel.getBoundingClientRect().right) };
+      price.innerHTML = before;
+      return result;
+    });
+    test.info().annotations.push({ type: `${width}px`, description: JSON.stringify(measured) });
+    expect(measured, `${width}px`).toMatchObject({ lines: 1, inside: true });
+    expect(measured.gap, `${width}px 가격과 닫기 사이`).toBeGreaterThanOrEqual(0);
+  }
+});
+
 test.describe("휴대폰에서 닫기", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

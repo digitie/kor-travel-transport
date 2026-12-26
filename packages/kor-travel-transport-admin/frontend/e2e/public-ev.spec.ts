@@ -160,7 +160,7 @@ for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024]
 }
 
 const LONG_NAME = "서울특별시 강남구 영동대로 복합환승센터 지하주차장 전기차 공용 급속충전소 제2구역";
-for (const [width, height, text] of [[320, 300, 100], [320, 640, 100], [320, 640, 200], [320, 844, 200], [390, 844, 200]] as const) {
+for (const [width, height, text] of [[320, 300, 100], [320, 300, 150], [320, 300, 200], [320, 640, 100], [320, 640, 200], [320, 844, 200], [390, 844, 200]] as const) {
   test(`${width}x${height} 글자 ${text}%에서 긴 이름이 닫기와 본문을 밀어내지 않는다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await open(page, { name: LONG_NAME }, "/?station=A01");
@@ -191,11 +191,34 @@ for (const [width, height, text] of [[320, 300, 100], [320, 640, 100], [320, 640
     await expect.poll(bodyHeight).toBeGreaterThanOrEqual(44);
     await expect(close).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: testInfo.outputPath("expanded.png") });
+    // 아주 낮은 화면은 시트가 통째로 스크롤된다. 끝까지 내려도 위에 붙은 머리글 아래에 읽을 자리가 남는다.
+    await sheet.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    expect(await sheet.locator('[data-slot="detail-sheet-header"]').evaluate(node => innerHeight - node.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(80);
+    await expect(close).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await close.click();
     await expect(sheet).toHaveCount(0);
   });
 }
+
+test("상세를 기다리는 동안 닫기에 둔 초점이 상세가 도착해도 남는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  let arrive = () => {};
+  const arrived = new Promise<void>(resolve => { arrive = resolve; });
+  await page.route("**/api/public/ev/stations/**", async route => { await arrived; await route.fallback(); });
+  await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+  await expect(detail(page).getByRole("status")).toHaveText("불러오는 중입니다.");
+  const close = detail(page).getByRole("button", { name: "닫기", exact: true });
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  arrive();
+  await expect(detail(page)).toContainText("01번, 충전 대기");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(detail(page)).toHaveCount(0);
+});
 
 test("펼친 상세는 뒤로 가기로 접고 닫고, 닫은 뒤 새로 고쳐도 열리지 않는다", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

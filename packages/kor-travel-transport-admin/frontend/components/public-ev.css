@@ -39,12 +39,14 @@
   .ev-view .kt-map-shell-foot { padding-block: 9px max(9px, env(safe-area-inset-bottom, 0px)); }
   .ev-view .kt-map-shell-list .kt-map-shell-foot { padding-block: 10px max(10px, env(safe-area-inset-bottom, 0px)); }
 
-  /* 아주 낮은 화면은 시트가 통째로 스크롤되므로 머리글을 위에 붙여 닫기를 남긴다. 긴 이름은 펼쳤을 때 다 보인다. 공용 UI 다음 판에 같은 규칙이 들어오면 지운다. */
+  /* 아주 낮은 화면은 시트가 통째로 스크롤되므로 머리글을 위에 붙여 닫기를 남긴다. 펼친 긴 이름은 화면의 40%까지만 차지하고 그 안에서 스크롤해, 본문의 자리를 남긴다. 공용 UI 다음 판에 같은 규칙이 들어오면 지운다. */
   @media (max-width: 37.49rem) and (max-height: 20rem) {
     .ev-view .kt-map-shell-detail .kt-detail-sheet-handle { height: 44px; min-height: 44px; }
     .ev-view .kt-map-shell-detail .kt-detail-sheet-handle::after { bottom: 0; }
     .ev-view .kt-detail-sheet-header { position: sticky; z-index: 2; top: 0; padding-top: 8px; background: var(--card); }
     .ev-view [data-expanded="false"] .kt-detail-sheet-title { display: -webkit-box; overflow: clip; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+    .ev-view [data-expanded="true"] .kt-detail-sheet-title { max-height: 40dvh; overflow: hidden auto; touch-action: none; }
+    .ev-view [data-expanded="true"] .kt-detail-sheet-title[data-scrolls] { touch-action: pan-y; }
   }
 
   .ev-toast-viewport { position: fixed; z-index: 80; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; list-style: none; }
