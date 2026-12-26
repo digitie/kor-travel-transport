@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { evServer } from "../playwright.shared";
 import { MAP_FALLBACK_IMAGE } from "../lib/map-fallback";
 
@@ -90,6 +90,65 @@ for (const [name, width, height] of [["휴대폰", 390, 844], ["PC", 1440, 900],
     await expect(row).toBeFocused();
     await expect(page).toHaveURL(/\/$/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+}
+
+/** 손가락이 `dy`만큼 미끄러지며 단추를 누른다. */
+async function sloppyTap(page: Page, button: Locator, dy: number) {
+  const box = (await button.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (const step of [.5, 1]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + dy * step }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+for (const [name, width, height] of [["PC", 1440, 900], ["태블릿", 768, 1024], ["휴대폰", 390, 844], ["눕힌 휴대폰", 844, 390], ["크게 확대한 화면", 390, 300]] as const) {
+  test.describe(`${name}: 상세 닫기`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true });
+    test("닫기 단추는 스크롤해도 남고, 손가락이 흔들려도 닫히고, 다시 열리지 않는다", async ({ page }) => {
+      await open(page);
+      const row = list(page).getByRole("button", { name: /가온 공영주차장/ });
+      const close = detail(page).getByRole("button", { name: "닫기", exact: true });
+      await expect(pin(page, /가온 공영주차장/)).toBeAttached({ timeout: 15_000 });
+      for (const dy of [0, 9, 12, -10]) {
+        await row.click();
+        await expect(close).toBeInViewport({ ratio: 1 });
+        await expect(close).toHaveText("닫기");
+        await page.locator('[data-slot="detail-sheet-body"]').evaluate(body => { body.scrollTop = 1e4; body.parentElement!.scrollTop = 1e4; });
+        await expect(close).toBeInViewport({ ratio: 1 });
+        const box = (await close.boundingBox())!;
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+        await expect.poll(async () => (await camera(page)).moving).toBe(false);
+        const before = await camera(page);
+        await sloppyTap(page, close, dy);
+        await expect(detail(page)).toHaveCount(0);
+        await expect(row).toBeFocused();
+        await expect(page).toHaveURL(/\/$/);
+        await expect(page.locator('.ev-pin[aria-pressed="true"]')).toHaveCount(0);
+        expect(await camera(page)).toEqual(before);
+      }
+      const asked = page.waitForResponse(response => response.url().includes("/api/public/ev/map"));
+      await page.evaluate(() => (document.querySelector(".maplibregl-map") as unknown as { _maplibreMap: { panBy(by: [number, number], options: object): void } })._maplibreMap.panBy([90, 0], { animate: false }));
+      await asked;
+      await expect(detail(page)).toHaveCount(0);
+      await row.click();
+      await page.keyboard.press("Escape");
+      await expect(detail(page)).toHaveCount(0);
+    });
+
+    test("주소로 바로 열어도 닫히고 초점은 지도로 간다", async ({ page }) => {
+      await open(page, {}, "/?station=A01");
+      await detail(page).getByRole("button", { name: "닫기", exact: true }).click();
+      await expect(detail(page)).toHaveCount(0);
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByRole("region", { name: "충전소 지도" })).toBeFocused();
+      await open(page, {}, "/?station=A01");
+      await expect(detail(page)).toBeVisible();
+      await page.goBack();
+      await expect(detail(page)).toHaveCount(0);
+      await expect(page).toHaveURL(/\/$/);
+    });
   });
 }
 
