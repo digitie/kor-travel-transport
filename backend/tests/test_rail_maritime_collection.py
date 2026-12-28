@@ -105,7 +105,7 @@ def test_rail_reference_collection_upserts_public_file_rows(tmp_path: Path) -> N
         assert first["status"] == "success"
         assert first["station_count"] == 1
         assert (first["field_completeness_status"], first["field_completeness_degraded"]) == ("ok", [])  # 채움률 게이트
-        assert second == {"status": "skipped", "reason": "KRIC rail reference is not due for 48 hours"}
+        assert second == {"status": "skipped", "reason": "KRIC rail reference is not due yet"}
         await engine.dispose()
 
     asyncio.run(run())

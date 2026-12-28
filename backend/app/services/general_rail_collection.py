@@ -1,16 +1,17 @@
-"""조회된 일반철도 경로의 예정 시간표를 하루 한 번 갱신한다."""
+"""조회된 일반철도 경로의 예정 시간표를 한국 날짜 기준 3일마다 갱신한다."""
 import json
 from asyncio import sleep
 from datetime import date, timedelta
 
 from datagokr import DataGoKrClient
 from datagokr.exceptions import ApiErrorResponse
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.core.time_utils import now_utc, serialize_utc, to_seoul
 from app.models import CollectionRun, GeneralRailQuerySnapshot
 from app.schemas import GeneralRailTimetableResponse, GeneralRailTrip
 from app.services.general_rail_storage import save_general_rail
+from app.services.rail_cadence import GENERAL_TIMETABLE_INTERVAL, next_rail_due_at, next_timetable_due_at
 from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error, provider_secrets, run_error_message
 
 TRIGGER = "dagster_general_rail_timetable"
@@ -42,13 +43,19 @@ class GeneralRailCollectionService:
 
     async def _collect(self, session):
         now = now_utc()
-        latest = await session.scalar(select(CollectionRun.started_at).where(CollectionRun.trigger == TRIGGER)
-                                      .order_by(CollectionRun.started_at.desc()).limit(1))
-        if latest and now - serialize_utc(latest) < timedelta(hours=24):
-            return {"status": "skipped", "reason": "daily rail refresh is not due"}
+        today = to_seoul(now).date()
+        latest, success = (await session.execute(
+            select(
+                func.max(CollectionRun.started_at),
+                func.max(func.coalesce(CollectionRun.finished_at, CollectionRun.started_at)).filter(
+                    CollectionRun.status == "success"
+                ),
+            ).where(CollectionRun.trigger == TRIGGER, CollectionRun.status != "skipped")
+        )).one()
+        if latest and now < next_timetable_due_at(latest, success):
+            return {"status": "skipped", "reason": "general rail timetable is not due"}
         saved = list((await session.scalars(select(GeneralRailQuerySnapshot).where(
             GeneralRailQuerySnapshot.operation == "timetable").order_by(GeneralRailQuerySnapshot.fetched_at))).all())
-        today = to_seoul(now).date()
         routes = {}
         for row in saved:
             departure, arrival, day, grade = json.loads(row.request_key)
@@ -64,7 +71,7 @@ class GeneralRailCollectionService:
         due = []
         for key, route in routes.items():
             previous = await session.get(GeneralRailQuerySnapshot, ("timetable", key))
-            if previous is None or now - serialize_utc(previous.fetched_at) >= timedelta(hours=24):
+            if previous is None or now >= next_rail_due_at(previous.fetched_at, GENERAL_TIMETABLE_INTERVAL):
                 due.append((serialize_utc(previous.fetched_at) if previous else now - timedelta(days=100), key, route))
         due.sort(key=lambda item: (item[0], item[1]))
         count = 0

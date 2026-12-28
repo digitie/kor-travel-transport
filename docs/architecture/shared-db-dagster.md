@@ -103,19 +103,18 @@ accepted)에서는 odroid의 PG에 이 DB를 **만들지 않는다**(Manager db-
 | --- | --- | --- | --- |
 | `realtime_collection_job` | 5분 | 공항 주차·요금(→ 기준정보 본문 준비) + 고속도로 소통·돌발 snapshot, 한 run에서 독립 사슬 | 기존 rate-limit/backoff, KREX quota/backoff |
 | `fuel_collection_job` | 매일 00:00, 06:40, 16:00 | 주유소·유가 snapshot | Playwright provider throttle |
-| `rail_reference_collection_job` | 매일 03:00 due 평가 | KRIC 공개 XLSX 역사 기준정보 | 마지막 성공 뒤 48시간이 지난 경우만 1회 |
+| `rail_reference_collection_job` | 매일 03:00 due 평가 | KRIC 공개 XLSX와 일반철도·KTX 역 목록 | 원천별 마지막 성공일부터 한국 날짜로 15일 뒤 |
+| `general_rail_timetable_collection_job` | 매일 02:30 due 평가 | TAGO 일반철도 시간표 | 마지막 성공일부터 한국 날짜로 3일 뒤, 실패 시 다음 날 재시도 |
 | `maritime_reference_collection_job` | 매월 1·4·7…일 04:12 | 항구·터미널·선박종류 기준정보 | data.go.kr 요청 세 건을 순차 실행 |
 | `public_parking_reference_job` | 매월 4일 04:45 | 전국주차장 기준정보(`public_parking_lots`, 원천 `datagokr_parking_lots`) | data.go.kr 공식 파일 다운로드 페이지 순회(서비스키 미사용), run group `reference`. 다음 성공까지 직전 세대가 현재 집합이라 성공 간격은 정상이어도 28~31일(+run group 대기·같은 날 재실행)이다. 시스템은 90일(`public_parking_routes.STALE_AFTER`) 뒤에 stale로 표시한다. 운영 확인 기준: 이번 달 4일 04:45 KST 실행 뒤의 성공이 있는지(대략 마지막 성공 35일 이내) |
 | `ferry_timetable_collection_job` | 02:15부터 4시간마다 | 항구별 운항일 시간표 snapshot | run당 최대 280건, 배치 전용 2초 간격, 다음 run 재개 |
 
 [신규 교통 원천 7개](../design/2026-12-20-mobility.md)는 `mobility_*_collection_job`에서 수집한다. 매월 02:10에 주차 5일, 졸음쉼터 7일, 전기차 8일에, 19:20에 연계 주차 6~9일에, 22:20에 여객선 9~15일에 실행한다(여러 날인 자료는 이어받으며 끝나면 건너뛴다). 여객선 제원은 매일 05:30에 두 척씩, 운항예보는 매일 07:00에 당일분을 수집한다. 7개 모두 운영자 시작 전까지 기본 정지다.
 
-KRIC는 인증 OpenAPI도 과도한 GET 대신 하루 한 번 이하의 batch 호출을 요청한다. 철도
-기준정보 job은 매일 due만 평가하지만 마지막 성공 수집 뒤 **48시간**이 지나기 전에는
-provider를 호출하지 않는다. 따라서 월 경계도 실제 수집 간격은 2일 이상이다. 한 run은 공개
-XLSX를 한 번만 읽고, 인증 OpenAPI를 전국 역·열차 단위로 순회하지 않는다.
-인증 OpenAPI의 역 상세·시간표는 이용자 요청에 필요한 단건 조회로 분리하고, 별도 cache
-정책을 구현하기 전에는 Dagster batch에 포함하지 않는다. 여객선 기준정보는 저변동 기준으로
+철도역 기준정보는 두 원천의 마지막 성공일을 따로 계산한다. 실패한 원천은 다음 날 다시 확인한다.
+월 경계나 실행 시각의 초 단위 차이는 주기에 영향을 주지 않는다. 지도 연동을 처음 켰을 때 게시본이 없으면 즉시 준비한다.
+일반철도 시간표는 실행과 경로별 저장일을 모두 확인한다. 사용자 조회 캐시(24시간)와 KRIC 도시철도
+시간표(매시 확인, 노선별 7일 주기)는 별도다. 여객선 기준정보는 저변동 기준으로
 수집하고, 운항계획은 아래의 호출 예산을 가진 전용 job에서만 보충한다.
 
 항구 운항시간표는 `ferry_timetable_snapshots`에 오늘 포함 10일만 저장한다.

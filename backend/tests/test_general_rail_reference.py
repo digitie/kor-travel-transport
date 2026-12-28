@@ -89,7 +89,12 @@ def test_union_preserves_kric_zeroes_nulls_and_existing_cursor(export_client):
     assert c.get(PATH, headers={**HEADERS, "If-None-Match": response.headers["etag"]}, params={"limit": 10}).status_code == 304
     previous = c.get(PATH, headers=HEADERS, params={"limit": 1, "cursor": old["next_cursor"]}).json()
     assert previous["snapshot_id"] == old["snapshot_id"] and previous["total_count"] == 2
-    assert _run(c, collector.collect)["status"] == "skipped" and len(train.calls) == 2
+    async def not_due(s):
+        head = await s.get(ReferenceExportState, ("rail-station", "kric-general"))
+        head.confirmed_at = now_utc() - timedelta(days=14)
+        await s.flush()
+        return await collector.collect(s)
+    assert _run(c, not_due)["status"] == "skipped" and len(train.calls) == 2
 
 
 @pytest.mark.parametrize("problem", ["partial", "empty", "duplicate", "conflicting_name", "provider_error"])
@@ -102,7 +107,7 @@ def test_incomplete_nationwide_walk_never_changes_published_rows(export_client, 
         head = await s.get(ReferenceExportState, ("rail-station", "kric-general"))
         before = head.generation
         # 원본 row 시각도 같이 과거로 맞춰 stale 입력의 membership 계약을 유지한다.
-        when = now_utc() - timedelta(days=3)
+        when = now_utc() - timedelta(days=15) + timedelta(seconds=17)
         head.confirmed_at = when
         await s.execute(update(RailStationReference).where(RailStationReference.source == KRIC_GENERAL_SOURCE).values(last_seen_at=when))
         return before

@@ -103,7 +103,7 @@ def test_empty_file_retry_retains_success_and_fetch_has_no_db_connection(export_
         return head.generation
     before = _run(c, first)
     async def due(s):
-        await s.execute(update(CollectionRun).values(finished_at=now_utc() - timedelta(days=3)))
+        await s.execute(update(CollectionRun).values(finished_at=now_utc() - timedelta(days=15) + timedelta(seconds=17)))
     _run(c, due)
     values[0] = ()
     async def failed(s):
@@ -123,7 +123,7 @@ def test_empty_file_retry_retains_success_and_fetch_has_no_db_connection(export_
     (True, False, "success"), (False, False, "skipped"), (True, True, "skipped"),
 ])
 def test_flag_on_without_a_head_bootstraps_despite_a_recent_success(export_client, flag, head, expected):
-    """플래그를 켠 직후 최근(플래그 OFF) 성공 때문에 48시간 동안 head 없이 503이 되지 않는다."""
+    """플래그를 켠 직후 최근(플래그 OFF) 성공 때문에 다음 수집일까지 head 없이 503이 되지 않는다."""
     c = export_client
     settings = c.app.state.settings
     settings.rail_reference_collection_enabled = True
@@ -160,3 +160,36 @@ def test_duplicate_file_identity_never_gets_a_success_head(export_client):
         assert await s.get(ReferenceExportState, ("rail-station", "nationwide")) is None
     _run(c, collect)
     assert c.get(PATH, headers=HEADERS).status_code == 503
+
+
+def test_station_reference_calendar_and_export_freshness(export_client, monkeypatch):
+    from app.core.time_utils import serialize_utc, to_seoul
+    from app.services import rail_maritime_collection as rail
+    from app.services.export_references import reference_specs
+    from app.services.provider_status import provider_status
+
+    c = export_client
+    settings = c.app.state.settings
+    settings.transport_map_current_enabled = settings.rail_reference_collection_enabled = True
+    spec = next(spec for spec in reference_specs(settings) if spec.kind == "rail-stations-v1")
+    assert spec.max_age == timedelta(days=45)
+    _run(c, seed)
+    midnight = to_seoul(now_utc()).replace(hour=0, minute=0, second=0, microsecond=0)
+    previous = midnight - timedelta(days=15) + timedelta(hours=3, seconds=17)
+
+    async def fetch():
+        return (_station(),)
+
+    async def check(s):
+        s.add(CollectionRun(trigger="dagster_rail", status="success", started_at=previous, finished_at=previous))
+        await s.commit()
+        service = RailMaritimeCollectionService(settings, rail_fetcher=fetch)
+        monkeypatch.setattr(rail, "now_utc", lambda: serialize_utc(midnight) - timedelta(seconds=1))
+        assert (await service.collect_rail_reference(s))["status"] == "skipped"
+        status = await provider_status(s, settings)
+        item = next(item for item in status.items if item.source == "kric_public_file")
+        assert item.interval_seconds == 15 * 86400 and item.next_due_at == midnight
+        monkeypatch.setattr(rail, "now_utc", lambda: serialize_utc(midnight) + timedelta(hours=3))
+        assert (await service.collect_rail_reference(s))["status"] == "success"
+
+    _run(c, check)

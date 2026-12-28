@@ -34,6 +34,7 @@ REST_AREA, METRO = "rest_area_reference_collection_job_schedule", "kric_timetabl
 MENU = "rest_area_menu_recommendations_job_schedule"
 #: 소유자가 정한 주기. 기본값이 바뀌면 여기도 소유자의 결정으로 고친다.
 OWNER_DECIDED = {
+    "general_rail_timetable_collection": "30 2 * * *",
     "fuel_collection": "0,15,40,55 0,1,3,6,7,9,16,17,19 * * *", "kric_timetable_collection": "0 * * * *",
     "kric_route_collection": "50 21 12-16 1,4,7,10 *", "ferry_timetable_collection": "15 2-22/4 * * *",
     "maritime_reference_collection": "12 4 */3 * *", "rail_amenity_collection": "20 4 2-8 1,7 *",
@@ -51,6 +52,15 @@ def test_catalog_describes_every_schedule() -> None:
     assert CATALOG.schedules.keys() - registered.keys() <= {MENU}
     sensors = {s.name: s for s in dagster_definitions.definitions.sensors}
     assert {s.name: sensors[s.sensor].job_name for s in CATALOG.sensors} == {s.name: s.job for s in CATALOG.sensors}
+
+
+def test_rail_checks_stay_daily_but_collect_on_calendar_intervals() -> None:
+    specs = {spec.schedule: spec for spec in CATALOG.specs}
+    for name, cron, days in [("rail_reference", "0 3 * * *", 15), ("general_rail_timetable", "30 2 * * *", 3)]:
+        spec = specs[f"{name}_collection_job_schedule"]
+        assert CATALOG.schedules[spec.schedule] == cron
+        assert spec.cadence.mode == "check"
+        assert spec.cadence.every == f"{days}일에 한 번"
 
 
 def test_owner_decided_schedules_are_locked() -> None:
