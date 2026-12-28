@@ -85,7 +85,8 @@ def test_editable_collections_cannot_run_more_often(spec) -> None:
 
 
 def _settings(**values: Any) -> Settings:
-    return Settings(_env_file=None, database_url=PG_URL, seed_sample_data=False, enable_scheduler=False, ops_telemetry_enabled=True,
+    return Settings(_env_file=None, database_url=PG_URL, seed_sample_data=False, enable_scheduler=False,
+                    ev_status_poll_enabled=False, ops_telemetry_enabled=True,
                     ops_purge_interval_seconds=0, transport_admin_write_token=TOKEN, **values)
 
 
@@ -228,8 +229,11 @@ def test_charger_status_is_listed_with_its_runs(client, monkeypatch) -> None:
              " (now() - interval '9 minutes', now() - interval '8 minutes', 'failed', 1, 'ReadTimeout'),"
              " (now() - interval '2 minutes', now() - interval '1 minute', 'ok', 3, NULL)"))
     try:
+        # 응답 속도와 별개로 DB에서 읽은 값을 검증한다. 이 시험에서만 조회 완료까지 기다릴 시간을 준다.
+        monkeypatch.setattr("kortravelcommon.ops.collection_console._ANSWER_SECONDS", 10)
         listed = client.http.get("/v1/ops/collections", headers=_headers("viewer")).json()["data"]["items"]
         [item] = [item for item in listed if item["schedule"] == "ev_status"]
+        assert not item["overlap_pending"]
         assert (item["enabled"], item["next_run_at"]) == (False, None)  # 켜지 않은 서버
         assert item["loop"]["interval_seconds"] == 360
         detail = client.http.get("/v1/ops/collections/ev_status", headers=_headers("viewer"))
