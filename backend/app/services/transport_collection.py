@@ -150,7 +150,7 @@ def next_fuel_due(started_at: datetime) -> datetime:
     regular = min(moment for days in (0, 1) for at in FUEL_REGULAR_TIMES
                   if (moment := datetime.combine(earliest.date() + timedelta(days=days), at, SEOUL_TZ)) >= earliest)
     return (regular - FUEL_NEXT_DUE_START_SLACK).astimezone(timezone.utc)
-#: 정기 tick이 띄운 고속도로 run의 성공 뒤 다음 예정 = 그 run의 **tick 시각**(`dagster/scheduled_execution_time`) + 주기 −
+#: 정기 tick이 띄운 고속도로 run의 성공 뒤 다음 예정 = 그 run의 **tick 시각**(`.dagster/scheduled_execution_time`) + 주기 −
 #: 이 여유. 5분 schedule의 run은 tick보다 큐·기동 지연만큼 늦게 시작하고 그 지연은 run마다 달라서, 시작 + 5분을 쓰면 다음 run의
 #: 지연이 조금만 짧아도 "아직 이르다"로 건너뛰었다(운영 14일 498건 `skipped`, 실효 주기 약 9분 — 감사 §2.5 P1 #11). tick 시각은
 #: 흔들리지 않으므로 여유는 시계 오차만 덮으면 된다. 다음 정기 실행은 여전히 다음 tick이라 호출 빈도는 늘지 않는다. tick이 없는
@@ -512,6 +512,19 @@ class LiveTransportProvider:
         self.enabled_sources = tuple(sources)
 
     async def collect_highway(self, *, sources: tuple[str, ...] = (TRAFFIC_SOURCE, INCIDENT_SOURCE)) -> HighwayPayload:
+        return await self._collect_highway(self.krex, sources)
+
+    async def recheck_highway(self, *, sources: tuple[str, ...]) -> HighwayPayload:
+        """첫 조회의 연결 풀을 재사용하지 않는다. 원천 호출 한도는 두 조회가 공유한다."""
+        async with KrexClient(
+            ex_api_key=self.settings.kex_ex_api_key,
+            go_api_key=self.settings.data_go_kr_service_key,
+            timeout=self.settings.api_timeout_seconds,
+            rate_limiter=self.krex.rate_limiter,
+        ) as client:
+            return await self._collect_highway(client, sources)
+
+    async def _collect_highway(self, client: KrexClient, sources: tuple[str, ...]) -> HighwayPayload:
         route_nos = self.settings.transport_route_nos
         conzone_ids = self.settings.transport_conzone_ids
         if len(route_nos) > KREX_MAX_FILTER_VALUES or len(conzone_ids) > KREX_MAX_FILTER_VALUES:
@@ -529,7 +542,7 @@ class LiveTransportProvider:
             pages: list[dict[str, int]] = []
             try:
                 return await _collect_krex_pages(
-                    lambda page_no: self.krex.traffic.incident(
+                    lambda page_no: client.traffic.incident(
                         num_of_rows=KREX_PAGE_SIZE, page_no=page_no,
                     ), "traffic.incident",
                     on_complete=lambda _count: complete_sources.add(INCIDENT_SOURCE),
@@ -549,7 +562,7 @@ class LiveTransportProvider:
                     if source == TRAFFIC_SOURCE:
                         # 0405는 서버 페이지/필터가 없다. 전체 응답 한 번만 읽는다.
                         try:
-                            page = await self.krex.traffic.flow_all()
+                            page = await client.traffic.flow_all()
                         except KrexPartialParseError as exc:
                             # SDK가 완결 목록(count 일치)을 확인한 뒤 일부 행만 거부했다. 비율 안이면 유효 행만
                             # 쓰고 건수를 남긴다(부분 성공). 넘으면 지금처럼 원천 실패다.
@@ -1463,7 +1476,10 @@ class TransportCollectionService:
         try:
             # source별 timeout이 gather 결과로 돌아오게 최초조회와 같은 여유를 둔다.
             async with asyncio.timeout(2 * HIGHWAY_FETCH_TIMEOUT_SECONDS):
-                retried = await self.provider.collect_highway(sources=suspicious)
+                if isinstance(self.provider, LiveTransportProvider):
+                    retried = await self.provider.recheck_highway(sources=suspicious)
+                else:
+                    retried = await self.provider.collect_highway(sources=suspicious)
         except Exception as exc:
             retried = exc
         updates: dict[str, Any] = {}

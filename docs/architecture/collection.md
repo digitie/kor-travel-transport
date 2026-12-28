@@ -89,7 +89,7 @@ ADR-013 개정 — 한 번 다시 조회해도 비면 실패, 마지막 성공 �
   (`next_fuel_due`). 간격이 6시간 40분, 9시간 20분, 8시간으로 고르지 않아 시작 + 고정 간격으로 잡으면 아침 회차가 빠진다. 정기 시각이
   시작에서 6시간 25분(가장 짧은 간격 − 15분) 안이면 그 다음 시각을 쓴다. 정기 시각 직전에 손으로 돌린 수집 뒤에 전국 수집이 두 번 되지 않는다.
   15분은 run 시작이 tick보다 매번 다르게 늦어 다음 tick이 "아직 이르다"로 건너뛰는 것을 막는 여유다. tick 없이 예정 시각까지 자는 in-process scheduler는 이 여유를 되돌려 기다린다(`next_collection_delay`).
-- **고속도로 성공 뒤 다음 예정**: 정기 tick이 띄운 실행이면 그 tick 시각(`dagster/scheduled_execution_time`) + 주기 − 30초
+- **고속도로 성공 뒤 다음 예정**: 정기 tick이 띄운 실행이면 그 tick 시각(`.dagster/scheduled_execution_time`) + 주기 − 30초
   (`HIGHWAY_TICK_SLACK`), tick이 없는 실행(수동·in-process scheduler·관리자 재시도)은 시작 + 주기다(`_highway_next_due`).
 - **유가 실패 재시도**: `collect(retry_failed_fuel=True)`는 직전 유가 시도가 **실패**였을 때만 예정 전이라도 실행하고, 정기
   예약(다음 tick)은 옮기지 않는다. 이 경로는 유가 op의 자동 재시도(`FUEL_RETRY_POLICY` — 같은 run 안 step 재시도 1회, 지터 없이
@@ -111,6 +111,13 @@ ADR-013 개정 — 한 번 다시 조회해도 비면 실패, 마지막 성공 �
 - **quota backoff**: KREX quota 초과는 해당 소스의 다음 예정을 `transport_quota_backoff_seconds` 뒤로 미루고, 다른 고속도로
   소스가 due여도 backoff 중인 소스는 호출하지 않는다(due는 소스별로 판정).
 - **상태 API**: `last_run`은 `skipped`를 제외해 재시작·경합의 무호출 기록이 실제 실패/실행 기록을 가리지 않게 한다.
+
+### 고속도로 소통·돌발 재조회
+
+빈 응답·급감·시간 초과·일시적 해석 오류로 재확인이 필요한 원천만 한 번 더 조회한다.
+최초 조회와 같은 연결을 다시 쓰지 않도록 별도 KREX 클라이언트를 열고 재조회 직후 닫는다.
+호출 속도 제한기는 공유한다. 기준 건수 조회 트랜잭션은 재조회 전에 끝낸다.
+인증·한도 오류는 재조회하지 않으며 정상 원천의 결과를 유지한다.
 
 ### 고속도로 돌발 응답 급감 보류(INCIDENT-RESPONSE-TRUNCATION)
 

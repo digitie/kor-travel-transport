@@ -1962,7 +1962,7 @@ def test_highway_comparison_does_not_reuse_another_filter_scope(client):
     client.portal.call(run)
 
 
-def test_flow_not_found_converted_to_empty_is_not_complete_evidence(tmp_path):
+def test_flow_not_found_converted_to_empty_is_not_complete_evidence(tmp_path, monkeypatch):
     async def run():
         provider = LiveTransportProvider(build_settings(tmp_path))
         await provider.krex.aclose()
@@ -1970,6 +1970,7 @@ def test_flow_not_found_converted_to_empty_is_not_complete_evidence(tmp_path):
             return_value=SimpleNamespace(items=(), total_count=0, raw=None))), aclose=AsyncMock())
         payload = await provider.collect_highway(sources=(TRAFFIC_SOURCE,))
         assert payload.complete_sources == ()
+        monkeypatch.setattr(provider, "recheck_highway", provider.collect_highway)
         service = TransportCollectionService(build_settings(tmp_path), provider)
         confirmed = await service._confirm_highway_payload(payload, (TRAFFIC_SOURCE,),
                                                             {TRAFFIC_SOURCE: None})
@@ -1993,6 +1994,7 @@ def test_highway_retry_source_timeout_does_not_discard_recovered_peer(tmp_path, 
             flow_all=AsyncMock(return_value=SimpleNamespace(items=original.traffic)),
             incident=stall,
         ), aclose=AsyncMock())
+        monkeypatch.setattr(provider, "recheck_highway", provider.collect_highway)
         service = TransportCollectionService(build_settings(tmp_path), provider)
         result = await service._confirm_highway_payload(
             HighwayPayload(traffic=(), incidents=()), (TRAFFIC_SOURCE, INCIDENT_SOURCE),

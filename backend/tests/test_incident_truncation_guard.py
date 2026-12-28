@@ -26,6 +26,7 @@ def collector(export_client, monkeypatch):
     provider.settings = service.settings
     provider.enabled_sources = (INCIDENT_SOURCE,)
     provider.krex = SimpleNamespace(traffic=SimpleNamespace(), aclose=AsyncMock())
+    monkeypatch.setattr(provider, "recheck_highway", provider.collect_highway)
     service.provider = provider
     incidents = tuple(_incident(i, f"시험 {i}") for i in range(350))
 

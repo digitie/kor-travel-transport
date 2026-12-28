@@ -984,9 +984,12 @@ def _collection_output_metadata(result: dict[str, Any], scope: str) -> dict[str,
 
 
 def _scheduled_execution_time(context: Any) -> datetime | None:
-    """정기 schedule tick이 띄운 run의 tick 시각(`dagster/scheduled_execution_time`). 수동·재시도 run은 None."""
+    """정기 schedule tick이 띄운 run의 tick 시각(`.dagster/scheduled_execution_time`). 수동·재시도 run은 None."""
     try:
-        value = (context.run.tags or {}).get("dagster/scheduled_execution_time")
+        tags = context.run.tags or {}
+        if tags.get(ADMIN_RETRY_TAG) or tags.get("dagster/parent_run_id") or tags.get("dagster/retry_number"):
+            return None
+        value = tags.get(".dagster/scheduled_execution_time", tags.get("dagster/scheduled_execution_time"))
         if not value:
             return None
         parsed = datetime.fromisoformat(value)
