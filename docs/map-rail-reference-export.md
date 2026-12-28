@@ -26,7 +26,7 @@ source reference rows/head/memberPK/native terminal은 같은 transaction에서 
 native scalar ID를 먼저 보존해 rollback 뒤 만료ORM run.id를 읽지 않는다. 실패 상태는 DB
 조건부 UPDATE로 옛worker가 새성공을 stale로 덮지 못한다. network fetch 동안 DB 연결은 없다.
 테스트 전용 rail_fetcher 주입은 별도fixture proof로 기록하며 운영경로는 검증된 archive receipt가
-필수다. 수집48시간 due 정책은 유지한다. source 실패/6일 초과는 이전 성공+stale다.
+필수다. 두 원천은 각각 마지막 성공일부터 한국 날짜로 15일 뒤 다시 수집한다. 원천 수집에 실패하거나 마지막 성공 후 45일(세 주기)을 넘기면 이전 성공본을 제공하고 `stale`로 표시한다.
 
 ## 코드와 매핑
 

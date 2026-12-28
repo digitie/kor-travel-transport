@@ -219,6 +219,19 @@ def test_ferry_partial_result_is_a_dagster_failure_without_retry(monkeypatch, st
         assert failure.user_failure_data.metadata["failed_provider_calls"].value == 1
 
 
+def test_general_rail_provider_code_is_visible_without_retry(monkeypatch):
+    async def failed(*args):
+        return {"status": "failed", "provider_result_code": "22"}
+
+    monkeypatch.setattr(dagster_definitions, "_settings", lambda: None)
+    monkeypatch.setattr(dagster_definitions, "_run_with_session", failed)
+    result = dagster_definitions.general_rail_timetable_collection_job.execute_in_process(raise_on_error=False)
+    assert not result.success
+    assert not any(event.is_step_up_for_retry for event in result.all_events)
+    failure = result.failure_data_for_node("collect_general_rail_timetable")
+    assert failure.user_failure_data.metadata["provider_result_code"].value == "22"
+
+
 _PLACE_JOBS = {
     "vworld": ("place_location_collection_job", "collect_place_locations", "PlaceLocationCollectionService"),
     "kakao": ("kakao_place_location_collection_job", "collect_kakao_place_locations", "KakaoPlaceCollectionService"),

@@ -1,13 +1,13 @@
 """KRIC 일반철도·KTX 공개 역 목록을 별도 source로 완결 게시한다."""
 
 from dataclasses import asdict
-from datetime import timedelta
 
 from kric import KricGeneralStationClient
 from sqlalchemy import select
 
-from app.core.time_utils import now_utc, serialize_utc
+from app.core.time_utils import now_utc
 from app.models import CollectionRun, RailStationReference, ReferenceExportState
+from app.services.rail_cadence import STATION_REFERENCE_INTERVAL, next_rail_due_at
 from app.services.rail_locations import preserve_rail_address_location
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
 from app.services.reference_exports import (
@@ -34,8 +34,8 @@ class GeneralRailReferenceCollectionService:
         if not self.settings.rail_reference_collection_enabled or not self.settings.transport_map_current_enabled:
             return {"status": "skipped", "reason": "rail reference export is disabled"}
         head = await session.get(ReferenceExportState, ("rail-station", KRIC_GENERAL_SCOPE))
-        if head and now_utc() - serialize_utc(head.confirmed_at) < timedelta(hours=48):
-            return {"status": "skipped", "reason": "KRIC general rail reference is not due for 48 hours"}
+        if head and now_utc() < next_rail_due_at(head.confirmed_at, STATION_REFERENCE_INTERVAL):
+            return {"status": "skipped", "reason": "KRIC general rail reference is not due yet"}
         previous_count = len(head.member_ids) if head else 0
         await session.rollback()
         run = CollectionRun(trigger=TRIGGER, status="running", started_at=now_utc())

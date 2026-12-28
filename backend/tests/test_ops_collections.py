@@ -34,6 +34,7 @@ REST_AREA, METRO = "rest_area_reference_collection_job_schedule", "kric_timetabl
 MENU = "rest_area_menu_recommendations_job_schedule"
 #: 소유자가 정한 주기. 기본값이 바뀌면 여기도 소유자의 결정으로 고친다.
 OWNER_DECIDED = {
+    "general_rail_timetable_collection": "30 2 * * *",
     "fuel_collection": "0,15,40,55 0,1,3,6,7,9,16,17,19 * * *", "kric_timetable_collection": "0 * * * *",
     "kric_route_collection": "50 21 12-16 1,4,7,10 *", "ferry_timetable_collection": "15 2-22/4 * * *",
     "maritime_reference_collection": "12 4 */3 * *", "rail_amenity_collection": "20 4 2-8 1,7 *",
@@ -51,6 +52,15 @@ def test_catalog_describes_every_schedule() -> None:
     assert CATALOG.schedules.keys() - registered.keys() <= {MENU}
     sensors = {s.name: s for s in dagster_definitions.definitions.sensors}
     assert {s.name: sensors[s.sensor].job_name for s in CATALOG.sensors} == {s.name: s.job for s in CATALOG.sensors}
+
+
+def test_rail_checks_stay_daily_but_collect_on_calendar_intervals() -> None:
+    specs = {spec.schedule: spec for spec in CATALOG.specs}
+    for name, cron, days in [("rail_reference", "0 3 * * *", 15), ("general_rail_timetable", "30 2 * * *", 3)]:
+        spec = specs[f"{name}_collection_job_schedule"]
+        assert CATALOG.schedules[spec.schedule] == cron
+        assert spec.cadence.mode == "check"
+        assert spec.cadence.every == f"{days}일에 한 번"
 
 
 def test_owner_decided_schedules_are_locked() -> None:
@@ -75,7 +85,8 @@ def test_editable_collections_cannot_run_more_often(spec) -> None:
 
 
 def _settings(**values: Any) -> Settings:
-    return Settings(_env_file=None, database_url=PG_URL, seed_sample_data=False, enable_scheduler=False, ops_telemetry_enabled=True,
+    return Settings(_env_file=None, database_url=PG_URL, seed_sample_data=False, enable_scheduler=False,
+                    ev_status_poll_enabled=False, ops_telemetry_enabled=True,
                     ops_purge_interval_seconds=0, transport_admin_write_token=TOKEN, **values)
 
 
@@ -218,8 +229,11 @@ def test_charger_status_is_listed_with_its_runs(client, monkeypatch) -> None:
              " (now() - interval '9 minutes', now() - interval '8 minutes', 'failed', 1, 'ReadTimeout'),"
              " (now() - interval '2 minutes', now() - interval '1 minute', 'ok', 3, NULL)"))
     try:
+        # 응답 속도와 별개로 DB에서 읽은 값을 검증한다. 이 시험에서만 조회 완료까지 기다릴 시간을 준다.
+        monkeypatch.setattr("kortravelcommon.ops.collection_console._ANSWER_SECONDS", 10)
         listed = client.http.get("/v1/ops/collections", headers=_headers("viewer")).json()["data"]["items"]
         [item] = [item for item in listed if item["schedule"] == "ev_status"]
+        assert not item["overlap_pending"]
         assert (item["enabled"], item["next_run_at"]) == (False, None)  # 켜지 않은 서버
         assert item["loop"]["interval_seconds"] == 360
         detail = client.http.get("/v1/ops/collections/ev_status", headers=_headers("viewer"))

@@ -45,6 +45,7 @@ from app.models import (
     ReferenceExportState,
 )
 from app.services.field_completeness import CompletenessSpec, record_field_completeness
+from app.services.rail_cadence import STATION_REFERENCE_INTERVAL, next_rail_due_at
 from app.services.rail_station_mapping import lock_rail_station_reference_catalog
 from app.services.schema_drift import classified_error_name, is_schema_drift_error, provider_secrets, run_error_message
 from app.services.reference_exports import (
@@ -143,13 +144,11 @@ class RailMaritimeCollectionService:
         )
         previous = await session.get(ReferenceExportState, ("rail-station", "nationwide"))
         if latest_success is not None:
-            if latest_success.tzinfo is None:
-                latest_success = latest_success.replace(tzinfo=UTC)
             # Map 플래그를 켰는데 head가 없으면 최근 성공(플래그 OFF 수집)이 있어도 due다 — rail-stations export가
-            # 최대 2일 동안 503으로 남지 않게 첫 head를 바로 만든다.
+            # 다음 수집일까지 503으로 남지 않게 첫 head를 바로 만든다.
             bootstrap = self.settings.transport_map_current_enabled and previous is None
-            if not bootstrap and now_utc() - latest_success < timedelta(days=2):
-                return {"status": "skipped", "reason": "KRIC rail reference is not due for 48 hours"}
+            if not bootstrap and now_utc() < next_rail_due_at(latest_success, STATION_REFERENCE_INTERVAL):
+                return {"status": "skipped", "reason": "KRIC rail reference is not due yet"}
         previous_count = len(previous.member_ids) if previous else await session.scalar(
             select(func.count()).select_from(RailStationReference).where(RailStationReference.source == KRIC_FILE_SOURCE),
         )

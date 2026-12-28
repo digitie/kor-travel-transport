@@ -984,9 +984,12 @@ def _collection_output_metadata(result: dict[str, Any], scope: str) -> dict[str,
 
 
 def _scheduled_execution_time(context: Any) -> datetime | None:
-    """정기 schedule tick이 띄운 run의 tick 시각(`dagster/scheduled_execution_time`). 수동·재시도 run은 None."""
+    """정기 schedule tick이 띄운 run의 tick 시각(`.dagster/scheduled_execution_time`). 수동·재시도 run은 None."""
     try:
-        value = (context.run.tags or {}).get("dagster/scheduled_execution_time")
+        tags = context.run.tags or {}
+        if tags.get(ADMIN_RETRY_TAG) or tags.get("dagster/parent_run_id") or tags.get("dagster/retry_number"):
+            return None
+        value = tags.get(".dagster/scheduled_execution_time", tags.get("dagster/scheduled_execution_time"))
         if not value:
             return None
         parsed = datetime.fromisoformat(value)
@@ -1528,11 +1531,14 @@ def collect_general_rail_timetable(context) -> dict[str, Any]:
         settings = _settings()
         result = asyncio.run(_run_with_session(settings, GeneralRailCollectionService(settings).collect))
         if result.get("status") == "failed":
+            metadata = {}
+            if result.get("error_code") == SOURCE_SCHEMA_DRIFT:
+                metadata = {"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                            "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
+            elif "provider_result_code" in result:
+                metadata = {"provider_result_code": result["provider_result_code"], "stage": "provider_result"}
             raise Failure(description="일반철도 시간표 갱신 실패. 이전 정상 저장본은 유지했습니다.",
-                          metadata=({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
-                                     "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
-                                    if result.get("error_code") == SOURCE_SCHEMA_DRIFT else {}),
-                          allow_retries=False)
+                          metadata=metadata, allow_retries=False)
         return result
 
 

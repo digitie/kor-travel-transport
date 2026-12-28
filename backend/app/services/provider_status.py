@@ -12,6 +12,7 @@ from app.schemas import AnalyticsRefreshStatus, KricCoverage, ProviderCollection
 from app.services.analytics_cache import ANALYTICS_REFRESH_WARN_AFTER, DASHBOARD_REFRESH_GRACE, analytics_refresh_health
 from app.services.field_completeness import latest_reports
 from app.services.kric_collection import TIMETABLE_STALE_AFTER
+from app.services.rail_cadence import GENERAL_TIMETABLE_INTERVAL, STATION_REFERENCE_INTERVAL, next_rail_due_at, next_timetable_due_at
 from app.services.transport_collection import LOST_FUEL_ATTEMPT_ERROR, parse_isolated_rows
 
 logger = logging.getLogger(__name__)
@@ -28,11 +29,11 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
         ("krex_traffic_flow", "고속도로 소통", "realtime_collection_job", "transport_dagster_highway", transport and bool(settings.kex_ex_api_key), settings.transport_collect_interval_seconds),
         ("krex_traffic_incident", "고속도로 돌발", "realtime_collection_job", "transport_dagster_highway", transport and bool(settings.kex_ex_api_key), settings.transport_collect_interval_seconds),
         ("opinet_browser", "오피넷 주유소·유가", "fuel_collection_job", "transport_dagster_fuel", transport and settings.opinet_browser_enabled, 28800),
-        ("kric_public_file", "KRIC 역·노선 파일", "rail_reference_collection_job", "dagster_rail", settings.rail_reference_collection_enabled, 172800),
+        ("kric_public_file", "KRIC 역·노선 파일", "rail_reference_collection_job", "dagster_rail", settings.rail_reference_collection_enabled, int(STATION_REFERENCE_INTERVAL.total_seconds())),
         ("kric_timetable", "KRIC 예정 시간표", "kric_timetable_collection_job", "dagster_kric_timetable", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 604800),
         ("kric_routes", "KRIC 노선별 역 순서", "kric_route_collection_job", "dagster_kric_routes", settings.kric_timetable_collection_enabled and bool(settings.kric_service_key), 7776000),
         ("kric_station_amenities", "KRIC 편의시설 파일", "rail_amenity_collection_job", "dagster_rail_amenities", settings.rail_reference_collection_enabled, 15897600),
-        ("general_rail_timetable", "일반철도 예정 시간표", "general_rail_timetable_collection_job", "dagster_general_rail_timetable", bool(settings.data_go_kr_service_key), 86400),
+        ("general_rail_timetable", "일반철도 예정 시간표", "general_rail_timetable_collection_job", "dagster_general_rail_timetable", bool(settings.data_go_kr_service_key), int(GENERAL_TIMETABLE_INTERVAL.total_seconds())),
         ("data_go_kr_maritime", "여객항구·선종", "maritime_reference_collection_job", "dagster_maritime", keyed and settings.maritime_reference_collection_enabled, 259200),
         ("ferry_timetable", "여객선 10일 운항시간표", "ferry_timetable_collection_job", "dagster_ferry_timetable", keyed and settings.ferry_timetable_collection_enabled, 14400),
         ("data_go_kr_tago", "TAGO 고속·시외버스 터미널", "bus_reference_collection_job", "dagster_bus_reference", keyed and settings.bus_reference_collection_enabled, 259200),
@@ -75,7 +76,9 @@ async def provider_status(session: AsyncSession, settings: Settings) -> Provider
             status = "success"  # 같은 job의 다른 원천만 행을 격리했다
         next_due = state.next_due_at if state else None
         if source == "general_rail_timetable" and last_started:
-            next_due = serialize_utc(last_started) + timedelta(hours=24)
+            next_due = next_timetable_due_at(last_started, last_success)
+        if source == "kric_public_file" and last_success:
+            next_due = next_rail_due_at(last_success, STATION_REFERENCE_INTERVAL)
         if source == "kric_timetable" and kric_attempt:
             if kric_attempt.tzinfo is None:
                 kric_attempt = kric_attempt.replace(tzinfo=now_utc().tzinfo)

@@ -158,9 +158,19 @@ def test_run_with_session_uses_the_run_deadline(tmp_path: Path, monkeypatch) -> 
 
 
 def test_scheduled_execution_time_tag_is_read_only_for_tick_runs() -> None:
-    tick = "2026-11-24T09:03:00+09:00"
-    context = SimpleNamespace(run=SimpleNamespace(tags={"dagster/scheduled_execution_time": tick}))
-    assert defs._scheduled_execution_time(context) == datetime.fromisoformat(tick)
+    from dagster._core.storage.tags import SCHEDULED_EXECUTION_TIME_TAG
+
+    tick = "2026-12-28T21:11:00+00:00"
+    for key in (SCHEDULED_EXECUTION_TIME_TAG, "dagster/scheduled_execution_time"):
+        tags = {key: tick}
+        context = SimpleNamespace(run=SimpleNamespace(tags=tags))
+        assert defs._scheduled_execution_time(context) == datetime.fromisoformat(tick)
+        for marker in ("dagster/parent_run_id", "dagster/retry_number", defs.ADMIN_RETRY_TAG):
+            context.run.tags = {key: tick, marker: "1"}
+            assert defs._scheduled_execution_time(context) is None
+    for value in ("invalid", "2026-12-28T21:11:00"):
+        context = SimpleNamespace(run=SimpleNamespace(tags={SCHEDULED_EXECUTION_TIME_TAG: value}))
+        assert defs._scheduled_execution_time(context) is None
     assert defs._scheduled_execution_time(SimpleNamespace(run=SimpleNamespace(tags={}))) is None
     assert defs._scheduled_execution_time(SimpleNamespace()) is None
 

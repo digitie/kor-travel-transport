@@ -106,8 +106,9 @@
   수집한다(두 사슬은 독립이라 한쪽의 예외가 다른 쪽을 막지 않지만, 느림·프로세스 장애는 두 원천이 함께 겪는다 —
   [run 기동 비용 보고서](../reports/2026-12-11-dagster-run-overhead.md)). transport job은 `in_process` executor다(step마다 자식
   프로세스를 띄우지 않는다). 재시도 대기가 있는 유가 두 job만 multiprocess다(대기 중 종료 요청을 바로 처리). `fuel_collection_job`은
-  매일 00:00, 06:40, 16:00에 실행한다. KRIC 공개 XLSX를 읽는 `rail_reference_collection_job`은 제공기관
-  요청에 맞춰 마지막 성공 후 실제 48시간 간격, `maritime_reference_collection_job`은 3일
+  매일 00:00, 06:40, 16:00에 실행한다. 한국 날짜로 마지막 성공일부터 `rail_reference_collection_job`은 원천별 15일 뒤,
+  `general_rail_timetable_collection_job`은 3일 뒤에 다시 수집한다. 시간표 실패 시 다음 날 재시도한다.
+  `maritime_reference_collection_job`은 3일
   주기로 실행한다. `ferry_timetable_collection_job`은 4시간마다 오늘을 포함한 10일 운항일
   DB 범위를 보충한다. 한 run의 provider 호출은 280건으로 제한하고, 배치 전용 2초 간격과 최대 15초
   요청 timeout을 포함해 3시간 30분 예산 안에서 Dagster 4시간 상한보다 여유 있게 중단 없이
