@@ -1,8 +1,10 @@
 """조회된 일반철도 경로의 예정 시간표를 하루 한 번 갱신한다."""
 import json
+from asyncio import sleep
 from datetime import date, timedelta
 
 from datagokr import DataGoKrClient
+from datagokr.exceptions import ApiErrorResponse
 from sqlalchemy import select, text
 
 from app.core.time_utils import now_utc, serialize_utc, to_seoul
@@ -12,6 +14,11 @@ from app.services.general_rail_storage import save_general_rail
 from app.services.schema_drift import SOURCE_SCHEMA_DRIFT, is_schema_drift_error, provider_secrets, run_error_message
 
 TRIGGER = "dagster_general_rail_timetable"
+
+
+# 공공데이터포털의 응용·DB·시간 초과 오류만 재시도한다. 미등록 코드는 공유 실행 기록에 싣지 않는다.
+_TRANSIENT_CODES = {"01", "02", "04"}
+_PUBLIC_CODES = _TRANSIENT_CODES | {"10", "11", "12", "20", "21", "22", "30", "31", "32", "33", "99"}
 
 
 class GeneralRailCollectionService:
@@ -62,12 +69,25 @@ class GeneralRailCollectionService:
         due.sort(key=lambda item: (item[0], item[1]))
         count = 0
         drift = False
+        provider_code = None
+        retry_available = True
         try:
             async with self.client_factory(api_key=self.settings.data_go_kr_service_key,
                     timeout=self.settings.api_timeout_seconds, max_rps=1) as client:
                 for _, key, (departure, arrival, day, grade) in due[:64]:
-                    page = await client.train.timetable_list(departure_station_id=departure,
-                        arrival_station_id=arrival, departure_date=day, train_grade_code=grade, num_of_rows=1000)
+                    params = {
+                        "departure_station_id": departure, "arrival_station_id": arrival,
+                        "departure_date": day, "train_grade_code": grade, "num_of_rows": 1000,
+                    }
+                    try:
+                        page = await client.train.timetable_list(**params)
+                    except ApiErrorResponse as exc:
+                        # 전체 실행에서 추가 호출은 한 번만 허용한다. 이미 저장한 경로는 다시 조회하지 않는다.
+                        if not retry_available or exc.code not in _TRANSIENT_CODES:
+                            raise
+                        retry_available = False
+                        await sleep(2)
+                        page = await client.train.timetable_list(**params)
                     response = GeneralRailTimetableResponse(fetched_at=now_utc(), service_date=day,
                         departure_station_id=departure, arrival_station_id=arrival, total=page.total_count,
                         truncated=page.total_count is None or page.total_count > len(page.items),
@@ -83,8 +103,11 @@ class GeneralRailCollectionService:
             run = await session.get(CollectionRun, run_id)
             run.status, run.error_message = "failed", run_error_message(exc, secrets=provider_secrets(self.settings))
             drift = is_schema_drift_error(exc)
+            if isinstance(exc, ApiErrorResponse):
+                provider_code = exc.code if exc.code in _PUBLIC_CODES else "unknown"
             # 이미 정상 저장한 시간표는 보존하고 URL·키를 예외에 포함하지 않는다.
         run.finished_at = now_utc()
         await session.commit()
         return {"status": run.status, "stored_route_count": count, "deferred_route_count": max(0, len(due)-64),
+                **({"provider_result_code": provider_code} if provider_code else {}),
                 **({"error_code": SOURCE_SCHEMA_DRIFT} if run.status == "failed" and drift else {})}

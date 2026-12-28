@@ -42,3 +42,58 @@ async def test_daily_refresh_persists_and_keeps_last_good_on_failure(test_settin
         run = await session.scalar(select(CollectionRun).where(CollectionRun.trigger == TRIGGER))
         assert "private-provider-error" not in (run.error_message or "")
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("codes", "expected"), [
+    (["04"], None),
+    (["01", "02"], "02"),
+    (["22"], "22"),
+    (["30"], "30"),
+    (["private-result"], "unknown"),
+])
+async def test_provider_retry_and_safe_diagnostics(test_settings, monkeypatch, codes, expected):
+    from unittest.mock import AsyncMock
+
+    from datagokr.exceptions import ApiErrorResponse
+
+    from app.services import general_rail_collection as rail
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(rail, "sleep", sleep, raising=False)
+    train = FakeTrain()
+    original = train.timetable_list
+    calls = []
+
+    async def fetch(**params):
+        calls.append(params)
+        if len(calls) <= len(codes):
+            raise ApiErrorResponse(codes[len(calls) - 1], "private-message", {"key": "private-key"})
+        return await original(**params)
+
+    train.timetable_list = fetch
+    service = GeneralRailCollectionService(
+        test_settings.model_copy(update={"data_go_kr_service_key": "fake"}), client_factory=fake_client(train),
+    )
+    engine, factory = create_engine_and_session_factory(test_settings.database_url)
+    await init_database(engine)
+    now = now_utc()
+    day = to_seoul(now).date()
+    key = json.dumps(["NAT010000", "NAT014445", day.isoformat(), None], separators=(",", ":"))
+    async with factory() as session:
+        await save_general_rail(session, "timetable", key, GeneralRailTimetableResponse(
+            fetched_at=now - timedelta(hours=25), service_date=day, departure_station_id="NAT010000",
+            arrival_station_id="NAT014445", total=0, items=[],
+        ))
+        result = await service.collect(session)
+        run = await session.scalar(select(CollectionRun).where(CollectionRun.trigger == TRIGGER))
+        stored = await session.get(GeneralRailQuerySnapshot, ("timetable", key), populate_existing=True)
+        assert result["status"] == ("failed" if expected else "success")
+        assert result.get("provider_result_code") == expected
+        assert len(stored.response_json["items"]) == (0 if expected else 1)
+        assert "private" not in str(result) + str(run.error_message)
+        assert run.error_message == ("ApiErrorResponse" if expected else None)
+        retried = codes[0] in ("01", "04")
+        assert calls == [calls[0]] * (2 if retried else 1)
+        assert sleep.await_count == int(retried)
+    await engine.dispose()

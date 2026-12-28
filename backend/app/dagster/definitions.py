@@ -1528,11 +1528,14 @@ def collect_general_rail_timetable(context) -> dict[str, Any]:
         settings = _settings()
         result = asyncio.run(_run_with_session(settings, GeneralRailCollectionService(settings).collect))
         if result.get("status") == "failed":
+            metadata = {}
+            if result.get("error_code") == SOURCE_SCHEMA_DRIFT:
+                metadata = {"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
+                            "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
+            elif "provider_result_code" in result:
+                metadata = {"provider_result_code": result["provider_result_code"], "stage": "provider_result"}
             raise Failure(description="일반철도 시간표 갱신 실패. 이전 정상 저장본은 유지했습니다.",
-                          metadata=({"error_code": SOURCE_SCHEMA_DRIFT, "stage": "provider_parse",
-                                     "recovery_hint": "CHECK_RESPONSE_CONTRACT"}
-                                    if result.get("error_code") == SOURCE_SCHEMA_DRIFT else {}),
-                          allow_retries=False)
+                          metadata=metadata, allow_retries=False)
         return result
 
 
