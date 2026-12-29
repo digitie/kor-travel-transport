@@ -1,0 +1,356 @@
+import { useEffect, useRef } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  Share,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import {
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
+  Share2,
+  BadgeCheck,
+  ArrowDownWideNarrow,
+} from "lucide-react-native";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  loadFuelRanking,
+  fuelRankingScope,
+} from "@web/lib/fuel-viewport-ranking";
+import {
+  sentBrands,
+  type PublicFuelFilters,
+} from "@web/lib/public-fuel-filters";
+import { fuelProductLabel } from "@web/lib/transport-presentation";
+import { hasFuelPrice, hasCoordinates } from "@web/lib/journey";
+import { stationAppShare } from "@web/lib/fuel-station-links";
+import { distanceKm } from "@web/lib/nearby";
+import { request } from "./api";
+import { Action, Tool, useColors } from "./ui";
+import type { Camera, Result, StationRef, Coord } from "./model";
+type Row = StationRef & {
+  name: string;
+  address?: string | null;
+  price: number | null;
+  distance: number;
+  cert?: boolean | null;
+};
+type Props = {
+  pending: boolean;
+  failed: boolean;
+  retry: () => void;
+  data?: Result;
+  camera: Camera;
+  product: string;
+  products: string[];
+  filters: PublicFuelFilters;
+  sorted: boolean;
+  toggle: () => void;
+  choose: () => void;
+  open: (s: StationRef) => void;
+  center: (p: Coord) => void;
+  bottom: number;
+  expanded: boolean;
+  fold: () => void;
+};
+export function Board({
+  pending,
+  failed,
+  retry,
+  data,
+  camera,
+  product,
+  products,
+  filters,
+  sorted,
+  toggle,
+  choose,
+  open,
+  center,
+  bottom,
+  expanded,
+  fold,
+}: Props) {
+  const c = useColors(),
+    size = useWindowDimensions();
+  const list = useRef<FlatList<Row>>(null);
+  const f = {
+    ...filters,
+    brands: sentBrands(filters, products),
+    near_min: products.length === 1 ? filters.near_min : null,
+  };
+  const query = useInfiniteQuery({
+    queryKey: ["ranking", camera, product, f],
+    enabled: sorted,
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) =>
+      loadFuelRanking(camera, product, pageParam, signal, f, request),
+    getNextPageParam: (last, _all, offset) => {
+      const next = offset + last.stations.length;
+      return last.stations.length && next < last.total ? next : undefined;
+    },
+  });
+  const pages = query.data?.pages,
+    first = pages?.[0];
+  const mixed = pages?.some(
+    (p) =>
+      p.generation !== first?.generation ||
+      p.cohortRevision !== first?.cohortRevision,
+  );
+  const scope = JSON.stringify([camera, product, filters, sorted]);
+  useEffect(() => {
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [scope]);
+  const rows: Row[] = sorted
+    ? mixed
+      ? []
+      : (pages?.flatMap((p) =>
+          p.stations.map((s) => ({
+            id: Number(s.station_key),
+            coordinate: [s.longitude, s.latitude] as Coord,
+            name: s.name,
+            address: s.address,
+            price: s.price,
+            distance: s.distance_m,
+            cert: s.is_kpetro,
+          })),
+        ) ?? [])
+    : (data?.items ?? [])
+        .filter(hasCoordinates)
+        .map((s) => ({
+          id: s.id,
+          coordinate: [s.longitude!, s.latitude!],
+          name: s.name,
+          address: s.address,
+          price:
+            s.prices.find((x) => x.product_code === product && hasFuelPrice(x))
+              ?.price ?? null,
+          distance:
+            distanceKm(
+              { longitude: camera.center[0], latitude: camera.center[1] },
+              { longitude: s.longitude!, latitude: s.latitude! },
+            ) * 1000,
+          cert: s.is_kpetro,
+        }));
+  const total = sorted ? first?.total : data?.total;
+  const more = () => {
+    if (
+      sorted &&
+      query.hasNextPage &&
+      !mixed &&
+      !query.isFetching &&
+      !query.isError
+    )
+      void query.fetchNextPage();
+  };
+  const scopeName =
+    sorted && fuelRankingScope(camera) === "radius_5km"
+      ? "반경 5km"
+      : "지도 범위";
+  return (
+    <View
+      style={{
+        paddingBottom: bottom,
+        backgroundColor: c.surface,
+        borderTopLeftRadius: 30,
+        borderTopRightRadius: 30,
+        elevation: 7,
+      }}
+    >
+      <View
+        style={{
+          height: 5,
+          width: 40,
+          marginTop: 9,
+          alignSelf: "center",
+          backgroundColor: c.line,
+          borderRadius: 4,
+        }}
+      />
+      <View
+        style={{
+          paddingHorizontal: 14,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+          paddingVertical: 5,
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="목록 접기 또는 펼치기"
+          onPress={fold}
+          style={{ flex: 1, minHeight: 48, justifyContent: "center" }}
+        >
+          <Text
+            numberOfLines={1}
+            style={{ fontSize: 19, fontWeight: "800", color: c.text }}
+          >
+            {sorted ? "최저가순" : "주유소"}{" "}
+            {total != null ? total.toLocaleString("ko-KR") + "곳" : ""}
+          </Text>
+          <Text style={{ fontSize: 12, color: c.muted }}>
+            {scopeName}
+            {sorted ? " · 같은 가격은 가까운 순" : ""}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="정렬 기준 유종"
+          onPress={choose}
+          style={{ minHeight: 48, justifyContent: "center" }}
+        >
+          <Text style={{ color: c.primary, fontWeight: "700" }}>
+            {fuelProductLabel(product)} ▾
+          </Text>
+        </Pressable>
+        <Tool
+          icon={ArrowDownWideNarrow}
+          label={sorted ? "최저가순 끄기" : "최저가순 켜기"}
+          on={sorted}
+          onPress={toggle}
+        />
+        <Tool
+          icon={expanded ? ChevronDown : ChevronUp}
+          label={expanded ? "목록 접기" : "목록 펼치기"}
+          onPress={fold}
+        />
+      </View>
+      {expanded && (
+        <FlatList
+          ref={list}
+          style={{ height: Math.min(302, size.height * 0.27) }}
+          data={rows}
+          keyExtractor={(r) => String(r.id)}
+          onEndReachedThreshold={0.65}
+          onEndReached={more}
+          ListHeaderComponent={
+            sorted && first?.stale ? (
+              <Text style={{ paddingHorizontal: 18, color: c.danger }}>
+                가격 갱신 지연
+              </Text>
+            ) : undefined
+          }
+          renderItem={({ item: r, index }) => (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                paddingHorizontal: 12,
+                borderTopWidth: 1,
+                borderColor: c.line,
+                paddingVertical: 7,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => open(r)}
+                style={{
+                  flex: 1,
+                  minHeight: 58,
+                  gap: 4,
+                  justifyContent: "center",
+                }}
+              >
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+                >
+                  {sorted && (
+                    <Text style={{ fontWeight: "900", color: c.primary }}>
+                      {index + 1}
+                    </Text>
+                  )}
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      flexShrink: 1,
+                      fontSize: 16,
+                      color: c.text,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {r.name}
+                  </Text>
+                  {r.cert && <BadgeCheck size={17} color={c.primary} />}
+                </View>
+                <Text
+                  style={{ fontSize: 12, color: c.muted }}
+                  numberOfLines={1}
+                >
+                  {r.distance < 1000
+                    ? Math.round(r.distance) + "m"
+                    : (r.distance / 1000).toFixed(1) + "km"}{" "}
+                  · {r.address || "주소 미제공"}
+                </Text>
+              </Pressable>
+              <Text
+                style={{
+                  fontWeight: "900",
+                  fontSize: 19,
+                  color: sorted && index === 0 ? c.primary : c.text,
+                  paddingHorizontal: 4,
+                }}
+              >
+                {r.price?.toLocaleString("ko-KR") ?? "—"}
+              </Text>
+              <Tool
+                label={r.name + " 지도 중심으로"}
+                icon={Crosshair}
+                onPress={() => center(r.coordinate)}
+              />
+              <Tool
+                label={r.name + " 주소 공유"}
+                icon={Share2}
+                onPress={() => {
+                  const s = stationAppShare({
+                    ...r,
+                    longitude: r.coordinate[0],
+                    latitude: r.coordinate[1],
+                  });
+                  void Share.share({
+                    message: [r.name, s.text, s.url].join("\n"),
+                  }).catch(() => {});
+                }}
+              />
+            </View>
+          )}
+          ListEmptyComponent={
+            <View style={{ padding: 20, alignItems: "center" }}>
+              {(sorted ? query.isFetching : pending) ? (
+                <ActivityIndicator color={c.primary} />
+              ) : (
+                <Text style={{ color: c.muted }}>
+                  {mixed
+                    ? "가격이 갱신됐습니다. 다시 조회해 주세요."
+                    : sorted && query.isError
+                      ? "최저가 조회 실패"
+                      : !sorted && failed
+                        ? "주유소 조회 실패"
+                        : !sorted && data?.clustered
+                          ? "지도를 확대해 주세요."
+                          : "조건에 맞는 주유소가 없습니다."}
+                </Text>
+              )}
+            </View>
+          }
+          ListFooterComponent={
+            !sorted && failed ? (
+              <Action label="다시 조회" onPress={retry} />
+            ) : sorted && (mixed || query.isError) ? (
+              <Action label="다시 조회" onPress={() => void query.refetch()} />
+            ) : sorted && query.hasNextPage ? (
+              <Action
+                label={query.isFetching ? "조회 중…" : "더 보기"}
+                onPress={more}
+              />
+            ) : undefined
+          }
+        />
+      )}
+    </View>
+  );
+}

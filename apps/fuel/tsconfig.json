@@ -1,0 +1,13 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "paths": {
+      "@web/*": ["../../packages/kor-travel-transport-admin/frontend/*"],
+      "@/*": ["../../packages/kor-travel-transport-admin/frontend/*"],
+      "zod": ["./node_modules/zod"]
+    }
+  },
+  "include": ["index.ts", "src/**/*.ts", "src/**/*.tsx"]
+}
