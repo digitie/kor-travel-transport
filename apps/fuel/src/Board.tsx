@@ -39,7 +39,40 @@ type Row = StationRef & {
   distance: number;
   cert?: boolean | null;
 };
+import { rankingArea, retryRead, readDelay } from "./model";
+export function useRanking(
+  camera: Camera,
+  product: string,
+  products: string[],
+  filters: PublicFuelFilters,
+  sorted: boolean,
+) {
+  const f = {
+    ...filters,
+    brands: sentBrands(filters, products),
+    near_min: products.length === 1 ? filters.near_min : null,
+  };
+  return useInfiniteQuery({
+    queryKey: [
+      "ranking",
+      rankingArea(camera, fuelRankingScope(camera)),
+      product,
+      f,
+    ],
+    enabled: sorted,
+    retry: retryRead,
+    retryDelay: readDelay,
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) =>
+      loadFuelRanking(camera, product, pageParam, signal, f, request),
+    getNextPageParam: (last, _all, offset) => {
+      const next = offset + last.stations.length;
+      return last.stations.length && next < last.total ? next : undefined;
+    },
+  });
+}
 type Props = {
+  query: ReturnType<typeof useRanking>;
   pending: boolean;
   failed: boolean;
   retry: () => void;
@@ -58,6 +91,7 @@ type Props = {
   fold: () => void;
 };
 export function Board({
+  query,
   pending,
   failed,
   retry,
@@ -78,22 +112,6 @@ export function Board({
   const c = useColors(),
     size = useWindowDimensions();
   const list = useRef<FlatList<Row>>(null);
-  const f = {
-    ...filters,
-    brands: sentBrands(filters, products),
-    near_min: products.length === 1 ? filters.near_min : null,
-  };
-  const query = useInfiniteQuery({
-    queryKey: ["ranking", camera, product, f],
-    enabled: sorted,
-    initialPageParam: 0,
-    queryFn: ({ signal, pageParam }) =>
-      loadFuelRanking(camera, product, pageParam, signal, f, request),
-    getNextPageParam: (last, _all, offset) => {
-      const next = offset + last.stations.length;
-      return last.stations.length && next < last.total ? next : undefined;
-    },
-  });
   const pages = query.data?.pages,
     first = pages?.[0];
   const mixed = pages?.some(
@@ -119,23 +137,21 @@ export function Board({
             cert: s.is_kpetro,
           })),
         ) ?? [])
-    : (data?.items ?? [])
-        .filter(hasCoordinates)
-        .map((s) => ({
-          id: s.id,
-          coordinate: [s.longitude!, s.latitude!],
-          name: s.name,
-          address: s.address,
-          price:
-            s.prices.find((x) => x.product_code === product && hasFuelPrice(x))
-              ?.price ?? null,
-          distance:
-            distanceKm(
-              { longitude: camera.center[0], latitude: camera.center[1] },
-              { longitude: s.longitude!, latitude: s.latitude! },
-            ) * 1000,
-          cert: s.is_kpetro,
-        }));
+    : (data?.items ?? []).filter(hasCoordinates).map((s) => ({
+        id: s.id,
+        coordinate: [s.longitude!, s.latitude!],
+        name: s.name,
+        address: s.address,
+        price:
+          s.prices.find((x) => x.product_code === product && hasFuelPrice(x))
+            ?.price ?? null,
+        distance:
+          distanceKm(
+            { longitude: camera.center[0], latitude: camera.center[1] },
+            { longitude: s.longitude!, latitude: s.latitude! },
+          ) * 1000,
+        cert: s.is_kpetro,
+      }));
   const total = sorted ? first?.total : data?.total;
   const more = () => {
     if (

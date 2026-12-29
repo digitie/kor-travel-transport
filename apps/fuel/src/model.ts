@@ -15,7 +15,7 @@ import type { ViewportData } from "./ViewportStats";
 import type { RegionPrice } from "./viewport/model";
 export type Coord = [number, number];
 export type Camera = FuelRankingViewport & { zoom: number };
-export type StationRef = { id: number; coordinate: Coord };
+export type StationRef = { name?: string; id: number; coordinate: Coord };
 export type Result = ViewportData & {
   items: Place[];
   total: number;
@@ -111,4 +111,49 @@ export function placesPath(
   if (products.length) p.set("product_codes", products.join(","));
   const query = publicFuelFilterQuery(filters, products);
   return "features/places?" + p.toString() + (query ? "&" + query : "");
+}
+
+import type { NearbyStation } from "@web/lib/fuel-viewport-ranking";
+export function visibleRanked(stations: NearbyStation[], camera: Camera) {
+  const { west, east, north, south } = camera.bounds;
+  return stations.filter(
+    (s) =>
+      s.longitude >= west &&
+      s.longitude <= east &&
+      s.latitude >= south &&
+      s.latitude <= north &&
+      Number.isSafeInteger(Number(s.station_key)) &&
+      Number(s.station_key) > 0,
+  );
+}
+export function rankingArea(camera: Camera, scope: string) {
+  const center: Coord = [
+    +camera.center[0].toFixed(5),
+    +camera.center[1].toFixed(5),
+  ];
+  return scope === "radius_5km"
+    ? { center }
+    : { center, bounds: camera.bounds };
+}
+export function retryRead(attempt: number, err: unknown) {
+  const status = (err as { status?: number } | null)?.status;
+  return (
+    attempt < (status === 503 ? 1 : 2) &&
+    (!status || status >= 500 || status === 408)
+  );
+}
+export function readDelay(attempt: number, err: unknown) {
+  const hint = (err as { retryAfter?: number } | null)?.retryAfter ?? 0;
+  return (
+    Math.max(attempt === 0 ? 3200 : 12600, hint * 1000) +
+    Math.floor(Math.random() * 1500)
+  );
+}
+export function overlapping(markers: StationRef[], coord: Coord, zoom: number) {
+  const scale = 360 / (512 * 2 ** zoom);
+  return markers.filter(
+    ({ coordinate: [x, y] }) =>
+      Math.abs(x - coord[0]) < scale * 52 &&
+      Math.abs(y - coord[1]) < scale * 31,
+  );
 }

@@ -49,3 +49,55 @@ it("starts in Suji when the device cannot locate the user", () => {
     "center_lon=127.09770",
   );
 });
+import { visibleRanked, rankingArea, retryRead } from "./model";
+it("keeps the same nearby request when collapsing the list within 5 km", () => {
+  const folded = {
+    ...defaultCamera,
+    bounds: { ...defaultCamera.bounds, north: 37.36 },
+  };
+  expect(rankingArea(folded, "radius_5km")).toEqual(
+    rankingArea(defaultCamera, "radius_5km"),
+  );
+  expect(rankingArea(folded, "viewport")).not.toEqual(
+    rankingArea(defaultCamera, "viewport"),
+  );
+});
+it("only previews ranked stations inside the map", () => {
+  const station = {
+    station_key: "11",
+    name: "수지",
+    latitude: 37.32,
+    longitude: 127.098,
+    address: null,
+    price: 1700,
+    distance_m: 200,
+  };
+  expect(
+    visibleRanked(
+      [
+        station,
+        { ...station, longitude: 127.4 },
+        { ...station, station_key: "oops" },
+      ],
+      defaultCamera,
+    ),
+  ).toEqual([station]);
+});
+it("retries temporary outages with a limit", () => {
+  expect(retryRead(1, { status: 502 })).toBe(true);
+  expect(retryRead(3, { status: 502 })).toBe(false);
+  expect(retryRead(0, { status: 429 })).toBe(false);
+});
+
+import { overlapping, readDelay } from "./model";
+it("honors provider backoff and caps overload retries", () => {
+  expect(readDelay(0, { retryAfter: 60 })).toBeGreaterThanOrEqual(60000);
+  expect(retryRead(1, { status: 503 })).toBe(false);
+});
+it("keeps overlapping ranked and last known markers selectable", () => {
+  const points = [
+    { name: "가", id: 1, coordinate: [127, 37] as [number, number] },
+    { name: "나", id: 2, coordinate: [127.00001, 37] as [number, number] },
+  ];
+  expect(overlapping(points, [127, 37], 14)).toEqual(points);
+});

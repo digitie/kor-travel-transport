@@ -1,4 +1,6 @@
+import { TransportError } from "@web/lib/journey";
 import {
+  parseRetryAfter,
   publicFuelGet,
   refreshPublicFuel,
   type FuelRefreshRequest,
@@ -15,12 +17,19 @@ export const request: typeof fetch = async (input, init) => {
   init?.signal?.addEventListener("abort", abort);
   const timer = setTimeout(abort, init?.method === "POST" ? 120000 : 30000);
   try {
-    return await fetch(ORIGIN + input, {
+    const response = await fetch(ORIGIN + input, {
       ...init,
       headers,
       credentials: "omit",
       signal: controller.signal,
     });
+    if (input.endsWith("/nearby") && response.status === 503)
+      throw new TransportError(
+        "최저가 조회가 혼잡합니다.",
+        503,
+        parseRetryAfter(response.headers.get("retry-after")),
+      );
+    return response;
   } finally {
     clearTimeout(timer);
     init?.signal?.removeEventListener("abort", abort);

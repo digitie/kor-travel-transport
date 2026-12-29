@@ -1,6 +1,6 @@
 # Fuel Android
 
-로그인 없이 공개 유가 지도를 연다. Pinvi의 Expo 58, React Native 0.88, MapLibre Native, VWorld 1.2 계열을 사용한다. 지도 버튼은 48dp, 아이콘 24dp, 카메라 이동 200ms, 조회 대기 100ms다. 현재 위치와 지도 종류는 왼쪽 아래, 통계는 오른쪽에 둔다.
+로그인 없이 공개 유가 지도를 연다. Pinvi의 Expo 58, React Native 0.88, MapLibre Native, VWorld 1.2 계열을 사용한다. 지도 버튼은 48dp, 아이콘 24dp, 카메라 이동 200ms, 조회 대기 240ms다. 현재 위치와 지도 종류는 왼쪽 아래, 통계는 오른쪽에 둔다.
 
 | 흐름 | 구현 |
 | --- | --- |

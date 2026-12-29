@@ -48,13 +48,16 @@ import type { PublicFuelStatisticsView } from "@web/lib/public-fuel-statistics";
 import { useColors, Action, Sheet, Tool } from "./ui";
 import { get, refresh } from "./api";
 import { MapCanvas, type MapKind } from "./Map";
-import { Board } from "./Board";
+import { Board, useRanking } from "./Board";
 import { Filters, Regions, type Region } from "./Filters";
 import { Station } from "./Station";
 import { ViewportStats } from "./ViewportStats";
 import { Statistics } from "./Statistics";
 import {
   defaultCamera,
+  visibleRanked,
+  retryRead,
+  readDelay,
   preferences,
   parseLink,
   placesPath,
@@ -204,12 +207,51 @@ function Home({
   const product = choices.includes(order) ? order : (choices[0] ?? "B027");
   const filterQuery = publicFuelFilterQuery(filters, products);
   const path = placesPath(camera, products, filters);
+  const ranking = useRanking(camera, product, products, filters, prefs.sorted);
+  const markerScope = JSON.stringify([products, filterQuery]);
+  const [previous, setPrevious] = useState<{
+    scope: string;
+    result: Result;
+    at: number;
+  }>();
   const query = useQuery({
+    retry: retryRead,
+    retryDelay: readDelay,
     queryKey: ["places", path],
     queryFn: ({ signal }) => get<Result>(path, signal),
   });
-  const data = query.data,
-    stale = data && publicFuelPricesStale(data);
+  const data = query.data;
+  useEffect(() => {
+    if (data)
+      setPrevious({
+        scope: markerScope,
+        result: data,
+        at: query.dataUpdatedAt,
+      });
+  }, [markerScope, data, query.dataUpdatedAt]);
+  useEffect(() => {
+    if (!previous) return;
+    const timer = setTimeout(
+      () => setPrevious(undefined),
+      Math.max(0, previous.at + 120000 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [previous]);
+  const retained =
+    !data &&
+    previous?.scope === markerScope &&
+    Date.now() - previous.at < 120000
+      ? previous.result.items
+      : undefined;
+  const stale = data
+    ? publicFuelPricesStale(data)
+    : retained && previous
+      ? publicFuelPricesStale(previous.result)
+      : false;
+  const ranked =
+    !data && prefs.sorted && !ranking.data?.pages[0]?.stale
+      ? visibleRanked(ranking.data?.pages[0]?.stations ?? [], camera)
+      : [];
   const active = displayedRegion(
     region ?? undefined,
     data?.fuel_viewport_sigungu ?? [],
@@ -382,6 +424,9 @@ function Home({
           key={mapKey}
           map={map}
           initial={camera}
+          retained={retained}
+          ranked={ranked}
+          rankingProduct={product}
           data={data}
           current={pos}
           type={style}
@@ -529,8 +574,18 @@ function Home({
                     ).toLocaleString("ko-KR") +
                     "원"
                   : query.isFetching
-                    ? "가격 조회 중"
-                    : "가격 정보"}
+                    ? query.failureCount
+                      ? "서버 재연결 중"
+                      : ranked.length
+                        ? "최저가 먼저 표시"
+                        : retained?.length
+                          ? "이전 가격 · 갱신 중"
+                          : "가격 조회 중"
+                    : query.isError
+                      ? "가격 조회 실패"
+                      : data?.total === 0
+                        ? "범위 내 주유소 없음"
+                        : "가격 정보"}
               </Text>
             </Pressable>
             {showRefresh ? (
@@ -605,6 +660,7 @@ function Home({
         </View>
       </View>
       <Board
+        query={ranking}
         pending={query.isFetching}
         failed={query.isError}
         retry={() => void query.refetch()}
@@ -711,7 +767,9 @@ function Home({
             <Action
               key={r.id}
               label={
-                data?.items.find((p) => p.id === r.id)?.name ?? "주유소 " + r.id
+                r.name ??
+                data?.items.find((p) => p.id === r.id)?.name ??
+                "주유소 " + r.id
               }
               onPress={() => open(r)}
             />

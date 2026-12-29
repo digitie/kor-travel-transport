@@ -1,3 +1,4 @@
+import { overlapping } from "./model";
 import { memo, useRef, useEffect, useState, type RefObject } from "react";
 import { View, Text, useColorScheme } from "react-native";
 import {
@@ -12,6 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { shortFuelProductLabel } from "@web/lib/transport-presentation";
 import { hasCoordinates, hasFuelPrice } from "@web/lib/journey";
 import { fuelBrand } from "@web/lib/fuel-brands";
+import type { NearbyStation } from "@web/lib/fuel-viewport-ranking";
 import type { Camera, StationRef, Result, Coord } from "./model";
 import type { Region } from "./Filters";
 import { get } from "./api";
@@ -25,6 +27,9 @@ type Props = {
   map: RefObject<VWorldMapHandle | null>;
   initial: Camera;
   data?: Result;
+  retained?: Result["items"];
+  ranked: NearbyStation[];
+  rankingProduct: string;
   products: string[];
   current?: Coord;
   type: MapKind;
@@ -63,6 +68,9 @@ export const MapCanvas = memo(function MapCanvas({
   map,
   initial,
   data,
+  retained,
+  ranked,
+  rankingProduct,
   products,
   current,
   type,
@@ -92,12 +100,30 @@ export const MapCanvas = memo(function MapCanvas({
     };
     camera.current = next;
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => onChange(next), 100);
+    timer.current = setTimeout(() => onChange(next), 240);
   }
   function zoom(center: Coord, z: number) {
     map.current?.flyTo({ center, zoom: Math.min(z, 19), durationMs: 200 });
   }
-  const points = (data?.items ?? []).filter(hasCoordinates);
+  const ids = new Set(ranked.map((p) => Number(p.station_key)));
+  const points = (data?.items ?? retained ?? [])
+    .filter(hasCoordinates)
+    .filter((p) => !ids.has(p.id));
+  const markers: StationRef[] = [
+    ...points.map((p) => ({
+      id: p.id,
+      name: p.name,
+      coordinate: [p.longitude!, p.latitude!] as Coord,
+    })),
+    ...ranked.map((p) => ({
+      id: Number(p.station_key),
+      name: p.name,
+      coordinate: [p.longitude, p.latitude] as Coord,
+    })),
+  ];
+  function choose(coord: Coord) {
+    onPress(overlapping(markers, coord, camera.current.zoom));
+  }
   const best = new Map(
     data?.fuel_statistics?.map((row) => [row.product_code, row.minimum_price]),
   );
@@ -211,6 +237,31 @@ export const MapCanvas = memo(function MapCanvas({
             </View>
           </Marker>
         ))}
+      {ranked.map((p) => (
+        <Marker
+          key={"rank" + p.station_key}
+          id={"rank" + p.station_key}
+          lngLat={[p.longitude, p.latitude]}
+          ariaLabel={p.name + " " + p.price + "원"}
+          onPress={() => choose([p.longitude, p.latitude])}
+        >
+          <View
+            style={{
+              borderRadius: 12,
+              padding: 7,
+              elevation: 3,
+              backgroundColor: c.surface,
+            }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: "800", color: c.text }}>
+              {products.length !== 1
+                ? shortFuelProductLabel(rankingProduct) + " "
+                : ""}
+              {p.price.toLocaleString("ko-KR")}
+            </Text>
+          </View>
+        </Marker>
+      ))}
       {points.map((p) => {
         const prices = p.prices.filter(
           (row) =>
@@ -240,20 +291,7 @@ export const MapCanvas = memo(function MapCanvas({
             lngLat={coord}
             zIndex={focus ? 50 : hot ? 12 : 2}
             ariaLabel={p.name + " " + label}
-            onPress={() => {
-              const scale = 360 / (512 * 2 ** camera.current.zoom);
-              const near = points.filter(
-                (a) =>
-                  Math.abs(a.longitude! - coord[0]) < scale * 52 &&
-                  Math.abs(a.latitude! - coord[1]) < scale * 31,
-              );
-              onPress(
-                near.map((s) => ({
-                  id: s.id,
-                  coordinate: [s.longitude!, s.latitude!] as Coord,
-                })),
-              );
-            }}
+            onPress={() => choose(coord)}
           >
             <View
               style={{
