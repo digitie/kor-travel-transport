@@ -21,7 +21,7 @@ import {
   focusManager,
 } from "@tanstack/react-query";
 import { StatusBar } from "expo-status-bar";
-import * as Location from "expo-location";
+import { usePosition } from "./usePosition";
 import storage from "@react-native-async-storage/async-storage";
 import {
   ChartColumn,
@@ -179,8 +179,7 @@ function Home({
   const c = useColors(),
     safe = useSafeAreaInsets(),
     map = useRef<VWorldMapHandle>(null);
-  const [camera, setCamera] = useState(initial),
-    [pos, setPos] = useState<Coord>();
+  const [camera, setCamera] = useState(initial);
   const [prefs, setPrefs] = useState(saved),
     [linkProduct, setLinkProduct] = useState<string | null>(linked);
   const [style, setStyle] = useState<MapKind>("auto"),
@@ -195,10 +194,9 @@ function Home({
     ),
     [order, setOrder] = useState(linked ?? "B027");
   const [region, setRegion] = useState<Region | null>(null),
-    [error, setError] = useState(false),
-    [locating, setLocating] = useState(false);
+    [error, setError] = useState(false);
   const [mapKey, setMapKey] = useState(0);
-  const watch = useRef<Location.LocationSubscription | null>(null);
+
   const products = linkProduct ? [linkProduct] : prefs.products,
     filters = prefs.filters;
   const choices = FUEL_CHART_ORDER.filter(
@@ -280,14 +278,45 @@ function Home({
     },
     onError: (e) => toast(e.message),
   });
-  const center = useCallback(
-    (p: Coord) => map.current?.flyTo({ center: p, zoom: 16, durationMs: 200 }),
-    [],
-  );
-  const open = useCallback((item: StationRef) => {
-    setStation(item);
-    setPage("station");
+  const moveToFix = useCallback((point?: Coord) => {
+    if (!point) {
+      setCamera(defaultCamera);
+      setMapKey((k) => k + 1);
+      return;
+    }
+    const [x, y] = point;
+    setRegion(null);
+    setCamera({
+      center: [x, y],
+      zoom: 14,
+      bounds: {
+        west: x - 0.011,
+        east: x + 0.011,
+        south: y - 0.014,
+        north: y + 0.014,
+      },
+    });
+    setMapKey((k) => k + 1);
   }, []);
+  const { pos, locate, locating, cancelFollow } = usePosition(
+    !route || route.kind === "map",
+    moveToFix,
+  );
+  const center = useCallback(
+    (p: Coord) => {
+      cancelFollow();
+      map.current?.flyTo({ center: p, zoom: 16, durationMs: 200 });
+    },
+    [cancelFollow],
+  );
+  const open = useCallback(
+    (item: StationRef) => {
+      cancelFollow();
+      setStation(item);
+      setPage("station");
+    },
+    [cancelFollow],
+  );
   const showStats = (code: string) => {
     setStats(undefined);
     setOrder(code);
@@ -309,89 +338,8 @@ function Home({
       })
       .catch(() => {});
   }, []);
-  const mounted = useRef(false);
-  const locate = useCallback(async (automatic = false) => {
-    setLocating(true);
-    try {
-      const prior = await Location.getForegroundPermissionsAsync();
-      if (automatic && prior.status === "denied") return;
-      const perm = prior.granted
-        ? prior
-        : await Location.requestForegroundPermissionsAsync();
-      if (!mounted.current || (automatic && !perm.granted)) return;
-      if (!perm.granted) {
-        Alert.alert(
-          "현재 위치 사용",
-          "위치 권한을 허용하면 내 주변의 주유소를 찾을 수 있어요.",
-          [
-            { text: "닫기" },
-            {
-              text: "설정",
-              onPress: () => {
-                void Linking.openSettings();
-              },
-            },
-          ],
-        );
-        return;
-      }
-      if (!(await Location.hasServicesEnabledAsync())) {
-        toast("기기의 위치 기능을 켜 주세요.");
-        return;
-      }
-      const {
-        coords: { longitude: x, latitude: y },
-      } = await Promise.race([
-        Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(Error()), 15000),
-        ),
-      ]);
-      if (!mounted.current) return;
-      if (x < 124 || x > 132 || y < 32 || y > 39.5) {
-        toast("국내에서만 주변 유가를 확인할 수 있습니다.");
-        return;
-      }
-      setRegion(null);
-      setPos([x, y]);
-      if (automatic) {
-        setCamera({
-          center: [x, y],
-          zoom: 14,
-          bounds: {
-            west: x - 0.011,
-            east: x + 0.011,
-            south: y - 0.014,
-            north: y + 0.014,
-          },
-        });
-        setMapKey((k) => k + 1);
-      } else map.current?.flyTo({ center: [x, y], zoom: 14, durationMs: 200 });
-
-      watch.current?.remove();
-      const watcher = await Location.watchPositionAsync(
-        { distanceInterval: 20, accuracy: Location.Accuracy.Balanced },
-        ({ coords }) => setPos([coords.longitude, coords.latitude]),
-      );
-      if (mounted.current) watch.current = watcher;
-      else watcher.remove();
-    } catch {
-      toast("위치를 확인할 수 없습니다. 다시 시도해 주세요.");
-    } finally {
-      setLocating(false);
-    }
-  }, []);
-  useEffect(() => {
-    mounted.current = true;
-    if (!route || route.kind === "map") void locate(true);
-    return () => {
-      mounted.current = false;
-      watch.current?.remove();
-    };
-  }, [locate, route]);
   function pick(r: Region | null) {
+    cancelFollow();
     setRegion(r);
     if (r) {
       const { west, east, north, south } = r.bounds;
@@ -406,6 +354,7 @@ function Home({
     close();
   }
   function choose(list: StationRef[]) {
+    cancelFollow();
     if (list.length === 1) open(list[0]);
     else if (list.length) {
       setNear(list);
@@ -420,23 +369,26 @@ function Home({
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }}>
-        <MapCanvas
-          key={mapKey}
-          map={map}
-          initial={camera}
-          retained={retained}
-          ranked={ranked}
-          rankingProduct={product}
-          data={data}
-          current={pos}
-          type={style}
-          region={region}
-          products={products}
-          onPress={choose}
-          onChange={setCamera}
-          onError={() => setError(true)}
-          selected={station}
-        />
+        <View style={{ flex: 1 }} onTouchMove={cancelFollow}>
+          <MapCanvas
+            key={mapKey}
+            map={map}
+            initial={camera}
+            retained={retained}
+            ranked={ranked}
+            rankingProduct={product}
+            data={data}
+            current={pos}
+            type={style}
+            region={region}
+            products={products}
+            onPress={choose}
+            onNavigate={cancelFollow}
+            onChange={setCamera}
+            onError={() => setError(true)}
+            selected={station}
+          />
+        </View>
         <View
           pointerEvents="box-none"
           style={{
@@ -642,7 +594,7 @@ function Home({
             on={locating}
             label="내 위치"
             onPress={() => {
-              if (!locating) void locate();
+              void locate();
             }}
           />
           <Tool

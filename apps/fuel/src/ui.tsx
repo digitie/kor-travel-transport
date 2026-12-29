@@ -1,4 +1,9 @@
-import { useState, type ReactNode } from "react";
+import {
+  GestureHandlerRootView,
+  GestureDetector,
+  Gesture,
+} from "react-native-gesture-handler";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Modal,
   Pressable,
@@ -7,7 +12,7 @@ import {
   ScrollView,
   useColorScheme,
   useWindowDimensions,
-  PanResponder,
+  Animated,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { X, type LucideIcon } from "lucide-react-native";
@@ -151,10 +156,12 @@ export function Tool({
   );
 }
 export function Sheet({
+  dragBody = false,
   title,
   onClose,
   children,
 }: {
+  dragBody?: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
@@ -163,14 +170,51 @@ export function Sheet({
     insets = useSafeAreaInsets(),
     { height } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
-  const drag = PanResponder.create({
-    onMoveShouldSetPanResponder: (_, g) =>
-      Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx),
-    onPanResponderRelease: (_, g) => {
-      if (g.dy > 45) expanded ? setExpanded(false) : onClose();
-      if (g.dy < -32) setExpanded(true);
-    },
-  });
+  const [atTop, setAtTop] = useState(true);
+  const dy = useRef(new Animated.Value(0)).current;
+  const reset = () =>
+    Animated.spring(dy, {
+      toValue: 0,
+      useNativeDriver: true,
+      overshootClamping: true,
+    }).start();
+  const latest = useRef({ height, expanded, onClose });
+  useLayoutEffect(() => {
+    latest.current = { height, expanded, onClose };
+  }, [height, expanded, onClose]);
+  const makePan = (body: boolean) => {
+    const gesture = Gesture.Pan().runOnJS(true).failOffsetX([-18, 18]);
+    if (body) gesture.activeOffsetY(8).failOffsetY(-6);
+    else gesture.activeOffsetY([-8, 8]);
+    return gesture
+      .onStart(() => dy.stopAnimation())
+      .onUpdate((e) => dy.setValue(Math.max(0, e.translationY)))
+      .onEnd((e, success) => {
+        if (!success) {
+          reset();
+          return;
+        }
+        const { height, expanded, onClose } = latest.current;
+        if (
+          e.translationY > Math.min(90, height * 0.1) ||
+          (e.translationY > 24 && e.velocityY > 650)
+        ) {
+          if (expanded && e.translationY < height * 0.3) {
+            setExpanded(false);
+            reset();
+          } else onClose();
+        } else {
+          if (e.translationY < -32) setExpanded(true);
+          reset();
+        }
+      })
+      .onFinalize((_, success) => {
+        if (!success) reset();
+      });
+  };
+  const [drag] = useState(() => makePan(false));
+  const [body] = useState(() => makePan(true));
+  body.enabled(dragBody && atTop);
   return (
     <Modal
       transparent
@@ -179,75 +223,91 @@ export function Sheet({
       navigationBarTranslucent
       onRequestClose={onClose}
     >
-      <View
-        style={{
-          flex: 1,
-          justifyContent: "flex-end",
-          backgroundColor: "#001d1747",
-        }}
-      >
-        <Pressable
-          accessibilityLabel="바깥 영역 닫기"
-          style={{ flex: 1 }}
-          onPress={onClose}
-        />
+      <GestureHandlerRootView style={{ flex: 1 }}>
         <View
           style={{
-            maxHeight: expanded
-              ? height - insets.top
-              : Math.min(height - insets.top, height * 0.84),
-            backgroundColor: c.surface,
-            borderTopLeftRadius: 32,
-            borderTopRightRadius: 32,
-            paddingHorizontal: 20,
+            flex: 1,
+            justifyContent: "flex-end",
+            backgroundColor: "#001d1747",
           }}
         >
-          <View {...drag.panHandlers}>
-            <View
-              style={{
-                alignSelf: "center",
-                width: 40,
-                height: 5,
-                borderRadius: 4,
-                marginVertical: 10,
-                backgroundColor: c.line,
-              }}
-            />
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 10,
-                paddingBottom: 10,
-              }}
-            >
-              <Text
-                accessibilityRole="header"
-                numberOfLines={2}
-                style={{
-                  flex: 1,
-                  fontSize: 23,
-                  fontWeight: "800",
-                  letterSpacing: -0.6,
-                  color: c.text,
-                }}
-              >
-                {title}
-              </Text>
-              <Tool label="닫기" icon={X} onPress={onClose} />
-            </View>
-          </View>
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{
-              gap: 14,
-              paddingBottom: Math.max(28, insets.bottom + 16),
+          <Pressable
+            accessibilityLabel="바깥 영역 닫기"
+            style={{ flex: 1 }}
+            onPress={onClose}
+          />
+          <Animated.View
+            style={{
+              transform: [{ translateY: dy }],
+              maxHeight: expanded
+                ? height - insets.top
+                : Math.min(height - insets.top, height * 0.84),
+              backgroundColor: c.surface,
+              borderTopLeftRadius: 32,
+              borderTopRightRadius: 32,
+              paddingHorizontal: 20,
             }}
           >
-            {children}
-          </ScrollView>
+            <GestureDetector gesture={drag}>
+              <View collapsable={false}>
+                <View
+                  style={{
+                    alignSelf: "center",
+                    width: 40,
+                    height: 5,
+                    borderRadius: 4,
+                    marginVertical: 10,
+                    backgroundColor: c.line,
+                  }}
+                />
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingBottom: 10,
+                  }}
+                >
+                  <Text
+                    accessibilityRole="header"
+                    numberOfLines={2}
+                    style={{
+                      flex: 1,
+                      fontSize: 23,
+                      fontWeight: "800",
+                      letterSpacing: -0.6,
+                      color: c.text,
+                    }}
+                  >
+                    {title}
+                  </Text>
+                  <Tool label="닫기" icon={X} onPress={onClose} />
+                </View>
+              </View>
+            </GestureDetector>
+            <View style={{ flexShrink: 1 }}>
+              <GestureDetector gesture={body}>
+                <View collapsable={false} style={{ flexShrink: 1 }}>
+                  <ScrollView
+                    onScroll={(e) => {
+                      setAtTop(e.nativeEvent.contentOffset.y <= 1);
+                    }}
+                    scrollEventThrottle={16}
+                    overScrollMode="never"
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{
+                      gap: 14,
+                      paddingBottom: Math.max(28, insets.bottom + 16),
+                    }}
+                  >
+                    {children}
+                  </ScrollView>
+                </View>
+              </GestureDetector>
+            </View>
+          </Animated.View>
         </View>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

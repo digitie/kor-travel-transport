@@ -1,6 +1,6 @@
 {
   "name": "@kor-travel/fuel",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -23,6 +23,7 @@
     "lucide-react-native": "1.95.0",
     "react": "19.3.1",
     "react-native": "0.88.1",
+    "react-native-gesture-handler": "3.3.0",
     "react-native-safe-area-context": "5.11.1",
     "react-native-svg": "15.16.0",
     "vworld-map-core": "file:vendor/vworld-map-core-1.2.0.tgz",

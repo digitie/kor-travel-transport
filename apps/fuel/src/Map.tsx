@@ -1,6 +1,7 @@
 import { overlapping } from "./model";
 import { memo, useRef, useEffect, useState, type RefObject } from "react";
-import { View, Text, useColorScheme } from "react-native";
+import { logos } from "./logos";
+import { Image, View, Text, useColorScheme } from "react-native";
 import {
   AdminBoundaryLayer,
   Marker,
@@ -36,6 +37,7 @@ type Props = {
   region: Region | null;
   onChange: (v: Camera) => void;
   onPress: (s: StationRef[]) => void;
+  onNavigate: () => void;
   onError: () => void;
   selected?: StationRef;
 };
@@ -76,6 +78,7 @@ export const MapCanvas = memo(function MapCanvas({
   type,
   region,
   onChange,
+  onNavigate,
   onPress,
   onError,
   selected,
@@ -103,6 +106,7 @@ export const MapCanvas = memo(function MapCanvas({
     timer.current = setTimeout(() => onChange(next), 240);
   }
   function zoom(center: Coord, z: number) {
+    onNavigate();
     map.current?.flyTo({ center, zoom: Math.min(z, 19), durationMs: 200 });
   }
   const ids = new Set(ranked.map((p) => Number(p.station_key)));
@@ -279,8 +283,10 @@ export const MapCanvas = memo(function MapCanvas({
           )
           .join("\n");
         const coord: Coord = [p.longitude!, p.latitude!];
-        const brand = fuelBrand(p.brand_code, p.brand_name)
-          .name.replace("현대오일뱅크", "현대")
+        const info = fuelBrand(p.brand_code, p.brand_name);
+        const logo = logos[info.code === "RTE" ? "RTO" : info.code];
+        const brand = info.name
+          .replace("현대오일뱅크", "현대")
           .replace("SK에너지", "SK")
           .replace("GS칼텍스", "GS");
         const focus = selected?.id === p.id;
@@ -290,7 +296,7 @@ export const MapCanvas = memo(function MapCanvas({
             key={p.id}
             lngLat={coord}
             zIndex={focus ? 50 : hot ? 12 : 2}
-            ariaLabel={p.name + " " + label}
+            ariaLabel={info.name + " " + p.name + " " + label}
             onPress={() => choose(coord)}
           >
             <View
@@ -308,18 +314,34 @@ export const MapCanvas = memo(function MapCanvas({
                     : c.surface,
               }}
             >
-              <Text
-                numberOfLines={1}
-                style={{
-                  color: focus || hot ? "#004c40" : c.muted,
-                  fontSize: 10,
-                  fontWeight: "800",
-                  maxWidth: 78,
-                }}
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 3 }}
               >
-                {hot ? "★ " : ""}
-                {brand}
-              </Text>
+                {logo != null && (
+                  <Image
+                    source={logo}
+                    resizeMode="contain"
+                    style={{
+                      width: 21,
+                      height: 15,
+                      borderRadius: 4,
+                      backgroundColor: "white",
+                    }}
+                  />
+                )}
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: focus || hot ? "#004c40" : c.muted,
+                    fontSize: 10,
+                    fontWeight: "800",
+                    maxWidth: 78,
+                  }}
+                >
+                  {hot ? "★ " : ""}
+                  {brand}
+                </Text>
+              </View>
               <Text
                 style={{
                   color: focus || hot ? "#102b20" : c.text,

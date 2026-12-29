@@ -44,7 +44,7 @@ type Props = {
 
 export function Station(props: Props) {
   return (
-    <Sheet title="주유소 상세" onClose={props.onClose}>
+    <Sheet dragBody title="주유소 상세" onClose={props.onClose}>
       <StationReader
         key={[props.id, ...(props.coordinate ?? [])].join("/")}
         {...props}
