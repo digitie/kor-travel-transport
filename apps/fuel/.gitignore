@@ -1,0 +1,9 @@
+android/
+ios/
+node_modules/
+.expo/
+dist/
+.env*
+*.apk
+*.jks
+*.p12

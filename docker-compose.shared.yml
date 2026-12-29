@@ -138,8 +138,8 @@ x-dagster-execution-environment: &dagster-execution-environment
 services:
   backend:
     # 상주 peak와 worker 여유를 둔 한도; 실제 Opinet 수용은 별도 기록한다.
-    mem_limit: 640m
-    memswap_limit: 641m
+    mem_limit: 768m
+    memswap_limit: 769m
     image: "${BACKEND_RUNTIME_IMAGE:-kor-travel-transport-backend:latest}"
     network_mode: host
     networks: !reset []

@@ -181,7 +181,7 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 
 | 이 release에서 바뀐 것 | 들어가는 길 |
 |---|---|
-| backend 메모리 한도 640 MiB, healthcheck의 `/readyz` | core를 바꾸기 **전에** 운영 폴더의 `docker-compose.shared.yml`을 이 release의 것으로 바꾼다. 빠뜨리면 한도가 앞의 값으로 돌아간다 |
+| backend 메모리 한도 768 MiB, healthcheck의 `/readyz` | core를 바꾸기 **전에** 운영 폴더의 `docker-compose.shared.yml`을 이 release의 것으로 바꾼다. 빠뜨리면 한도가 앞의 값으로 돌아간다 |
 | `RELEASE_SHA` | Manager가 새 이미지의 값으로 바꾼다 |
 | 새 환경값 | 없다 |
 
@@ -205,7 +205,7 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 - `ktdctl service-release recreate transport --group core --only backend --confirm`
 
 **2. 확인한다.** 하나라도 틀리면 새 판을 올리지 않고 아래 "되돌리기"를 따른다.
-- 컨테이너가 `healthy`이고 메모리 한도가 640 MiB다. code-server와 공개 웹의 컨테이너 ID는 그대로다.
+- 컨테이너가 `healthy`이고 메모리 한도가 768 MiB다. code-server와 공개 웹의 컨테이너 ID는 그대로다.
 - `/v1/ops/metrics`가 틀린 토큰이면 401, 맞는 토큰이면 200이다. **`Authorization`이 아예 없으면 404다**(다른 운영 경로와 같은 답이다).
 - 공개 화면과 장소 조회가 정상이고 캐시가 붙어 있다.
 

@@ -38,12 +38,12 @@ const responseSchema = z.object({
 
 export async function loadFuelRanking(
   viewport: FuelRankingViewport, productCode: string, offset: number, signal: AbortSignal,
-  filters: Partial<PublicFuelFilters> = {},
+  filters: Partial<PublicFuelFilters> = {}, request: typeof fetch = fetch,
 ) {
   const scope = fuelRankingScope(viewport);
   const [longitude, latitude] = viewport.center;
   const enabledFlags = FLAG_FILTERS.filter(({ key }) => filters[key]).map(({ key }) => [key, true]);
-  const upstream = await fetch("/api/public/fuel/nearby", {
+  const upstream = await request("/api/public/fuel/nearby", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({
       longitude, latitude, product_code: productCode, search_area: scope, offset,

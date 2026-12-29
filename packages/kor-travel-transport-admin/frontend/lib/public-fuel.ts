@@ -14,14 +14,14 @@ export function parseRetryAfter(value: string | null | undefined, now: number = 
 }
 
 /** 기존 지도 reader의 경로를 공개 유가 BFF의 한정된 연산으로 바꾼다. */
-export async function publicFuelGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+export async function publicFuelGet<T>(path: string, signal?: AbortSignal, request: typeof fetch = fetch): Promise<T> {
   const [pathname, query] = path.split("?", 2);
   const operation = pathname === "features/places" ? "places"
     : pathname.startsWith("fuel/") ? pathname.slice(5) : pathname;
   if (!/^(places|stations|statistics|statistics\/history|price-distribution|area-catalog|region-boundary|health|stations\/[1-9][0-9]*\/price-history)$/.test(operation)) {
     throw new TransportError("허용되지 않은 유가 조회입니다.", 404, 0);
   }
-  const response = await fetch(`/api/public/fuel/${operation}${query ? `?${query}` : ""}`, {
+  const response = await request(`/api/public/fuel/${operation}${query ? `?${query}` : ""}`, {
     cache: "no-store", credentials: "omit", signal,
   });
   if (!response.ok) {
@@ -53,8 +53,8 @@ const fuelRefreshResponse = z.object({
   })).max(9),
 });
 
-export async function refreshPublicFuel(target: FuelRefreshRequest) {
-  const response = await fetch("/api/public/fuel/refresh", {
+export async function refreshPublicFuel(target: FuelRefreshRequest, request: typeof fetch = fetch) {
+  const response = await request("/api/public/fuel/refresh", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(target),
