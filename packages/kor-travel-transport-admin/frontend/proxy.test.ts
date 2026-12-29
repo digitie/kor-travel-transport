@@ -92,3 +92,17 @@ describe("공개 전기차 지도", () => {
     for (const path of ["/", "/api/public/ev/stations"]) expect((await proxy(request(path, "POST"))).status).toBe(405);
   });
 });
+
+it("Fuel은 Android 앱 링크 인증 문서 하나만 공개한다", async () => {
+  vi.stubEnv("TRANSPORT_UI_MODE", "fuel");
+  const path = "/.well-known/assetlinks.json";
+  const response = await proxy(request(path));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("application/json");
+  expect(await response.json()).toEqual([{
+    relation: ["delegate_permission/common.handle_all_urls"],
+    target: { namespace: "android_app", package_name: "org.digitie.fuel", sha256_cert_fingerprints: [expect.stringMatching(/^([A-F0-9]{2}:){31}[A-F0-9]{2}$/)] },
+  }]);
+  expect((await proxy(request(path, "POST"))).status).toBe(405);
+  expect((await proxy(request("/.well-known/other"))).status).toBe(404);
+});
