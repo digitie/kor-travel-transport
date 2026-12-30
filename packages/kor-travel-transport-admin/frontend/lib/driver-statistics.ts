@@ -3,7 +3,11 @@ export type SpeedObservation = { identity_key: string; route_no: string | null; 
 /** 마지막 구간 관측만 사용한다. 오래된 속도와 결측치를 현재 속도에 섞지 않는다. */
 export function currentSpeeds(rows: SpeedObservation[], now = Date.now()) {
   const latest = new Map<string, SpeedObservation>();
+  const segments = new Set<string>();
   for (const row of rows) {
+    segments.add(row.identity_key);
+    const at = Date.parse(row.observed_at);
+    if (!Number.isFinite(at) || at > now) continue;
     if (!latest.has(row.identity_key) || Date.parse(row.observed_at) > Date.parse(latest.get(row.identity_key)!.observed_at)) latest.set(row.identity_key, row);
   }
   const current = [...latest.values()].filter((row) => {
@@ -19,7 +23,7 @@ export function currentSpeeds(rows: SpeedObservation[], now = Date.now()) {
   };
   const ratio = (test: (speed: number) => boolean) => values.length ? values.filter(test).length / values.length * 100 : null;
   return {
-    rows: current, excluded: latest.size - current.length,
+    rows: current, excluded: segments.size - current.length,
     mean: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null,
     median: percentile(.5), p10: percentile(.1), p90: percentile(.9),
     minimum: values[0] ?? null, maximum: values.at(-1) ?? null,
@@ -28,6 +32,21 @@ export function currentSpeeds(rows: SpeedObservation[], now = Date.now()) {
     slowRatio: ratio((v) => v <= 40), mediumRatio: ratio((v) => v > 40 && v < 80), fastRatio: ratio((v) => v >= 80),
     routes: new Set(current.map((row) => row.route_no).filter(Boolean)).size,
   };
+}
+
+/** 현재 관측이 끊긴 경우에만 마지막 관측 시각을 기준으로 별도 집계한다. */
+export function highwaySpeedReport(rows: SpeedObservation[], now = Date.now()) {
+  const current = currentSpeeds(rows, now);
+  if (current.rows.length) return { ...current, delayedAt: null };
+  const last = rows.reduce((time, row) => {
+    const at = Date.parse(row.observed_at);
+    return at <= now && at > time ? at : time;
+  }, -Infinity);
+  if (now - last <= 15 * 60_000 || now - last > 24 * 60 * 60_000) {
+    return { ...current, delayedAt: null };
+  }
+  const snapshot = currentSpeeds(rows.filter((row) => Date.parse(row.observed_at) === last), last);
+  return { ...snapshot, delayedAt: new Date(last).toISOString() };
 }
 
 export function fuelDrivingCosts(metrics: { average_price: number; minimum_price: number; maximum_price: number }, liters: number, kmPerLiter: number) {

@@ -1,4 +1,5 @@
 "use client";
+import { EndpointActions } from "./transit-map-ui";
 
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { failureText } from "@/lib/failure-text";
@@ -39,14 +40,15 @@ export function GeneralRailGuide({ onStationIntent, timetableAnchor = false }: {
     toolbar={<MapFilterBar>
       <MapFilterField label="역 안내 구분" htmlFor={`${id}-kind`}><select id={`${id}-kind`} value={kind} onChange={(event) => { setKind(event.target.value as "ktx" | "main"); setCategory(""); setQuery(""); setSelectedKey(null); }}><option value="ktx">KTX 노선</option><option value="main">일반철도 권역</option></select></MapFilterField>
       <MapFilterField label={kind === "ktx" ? "노선" : "권역"} htmlFor={`${id}-category`}><select id={`${id}-category`} value={category} onChange={(event) => { setCategory(event.target.value); setSelectedKey(null); }}><option value="">{kind === "ktx" ? "노선 선택" : "권역 선택"}</option>{categories.map((row) => <option key={row.code} value={row.code}>{row.name}</option>)}</select></MapFilterField>
-      <MapFilterField label="역 이름" htmlFor={`${id}-query`}><Input id={`${id}-query`} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="선택 범위에서 검색" /></MapFilterField>
+      <MapFilterField label="역 이름" htmlFor={`${id}-query`}><Input id={`${id}-query`} type="search" value={query} onChange={(event) => { setQuery(event.target.value); setSelectedKey(null); }} placeholder="선택 범위에서 검색" /></MapFilterField>
       <Button type="button" variant="outline" loading={locating} onClick={locate}>내 근처 역</Button>
       {timetableAnchor ? <a className={inlineLink} href="#general-rail-timetable">시간표 조회</a> : <Link className={inlineLink} href="/rail/timetable?mode=general">시간표 조회</Link>}<InfoButton label="철도 역 안내">노선 선택 전에도 전체 역을 표시합니다. 역을 누르면 예정 시간표를 조회할 수 있습니다. 출발·도착 지정 후 지역과 실제 시간표 역 후보를 확인해 선택하세요. 지도는 역 위치를 표시하며 선로 경로나 정차 순서를 뜻하지 않습니다.</InfoButton>
     </MapFilterBar>}
     feedback={<>{current?.error ? <Alert variant="destructive"><AlertDescription><ErrorText>{current.error}</ErrorText> <Button type="button" variant="link" size="sm" onClick={() => setReload((value) => value + 1)}>다시 조회</Button></AlertDescription></Alert> : !current?.data ? <p role="status" className="text-sm text-text-secondary">공개 역 안내 조회 중…</p> : null}
     {current?.data?.stale ? <p role="status" className="text-sm text-text-secondary">갱신에 실패한 이전 역 안내입니다.</p> : null}
     {positionError ? <Alert variant="destructive"><AlertDescription>{positionError}</AlertDescription></Alert> : null}</>}
-    detailTitle={selected?.name} details={selected ? <><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" size="sm" disabled={!selected.provider_id?.trim()} onClick={() => requestStation("departure")}>출발로 지정</Button><Button type="button" variant="outline" size="sm" disabled={!selected.provider_id?.trim()} onClick={() => requestStation("arrival")}>도착으로 지정</Button></div><GeneralRailStationDetail key={selected.provider_id} station={selected} onShowMap={() => { setView("map"); choose(selected); }}/></> : undefined} /></div>
+    detailTitle={selected?.name} details={selected ? <><EndpointActions rail disabled={!selected.provider_id?.trim()}
+      onDeparture={() => requestStation("departure")} onArrival={() => requestStation("arrival")} /><GeneralRailStationDetail key={selected.provider_id} station={selected} standalone={!onStationIntent} onShowMap={() => { setView("map"); choose(selected); }}/></> : undefined} /></div>
   </section>;
 }
 
@@ -86,10 +88,10 @@ function useGeneralRailGuide() {
   // 조회 도중에도 같은 구분의 선택 목록은 유지한다. 다른 구분의 노선·권역은 섞지 않는다.
   const categories = response.data?.kind === kind ? response.data.categories : [];
   const places = current?.places ?? [];
-  const selected = places.find((place) => stationKey(place.provider_id ?? "") === selectedKey) ?? null;
   const filtered = places.filter((place) => !query.trim() || place.name.includes(query.trim()));
   const nearby = position ? nearestPlaces(filtered, position).slice(0, 10) : [];
   const displayedPlaces = position ? nearby.map((row) => row.place) : filtered;
+  const selected = displayedPlaces.find((place) => stationKey(place.provider_id ?? "") === selectedKey) ?? null;
   const listMessage = current?.data && !displayedPlaces.length ? !category && !query.trim() ? "노선이나 권역을 선택해 역을 찾으세요." : "조건에 맞는 역이 없습니다. 다른 이름이나 노선·권역을 선택해 주세요." : "";
   function choose(place: Place) { setSelectedKey(stationKey(place.provider_id ?? "")); setFocusRevision((value) => value + 1); }
 

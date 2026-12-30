@@ -118,6 +118,38 @@ async def test_each_line_is_called_once_a_quarter(world):
     assert (await world.collect(world.session))["stored_route_count"] == 3
 
 
+async def test_every_quarter_uses_the_registered_ticks_and_keeps_routes_fresh(world):
+    from zoneinfo import ZoneInfo
+
+    from dagster._utils.schedules import schedule_execution_time_iterator
+
+    from app.dagster.definitions import definitions
+    from app.services.kric_route_collection import route_age_stale
+
+    schedule = definitions.get_schedule_def("kric_route_collection_job_schedule")
+    assert schedule.execution_timezone == "Asia/Seoul"
+    zone = ZoneInfo(schedule.execution_timezone)
+    start = datetime(2027, 1, 1, tzinfo=zone)
+    ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, schedule.execution_timezone)
+    expected = {("01", "2"), ("02", "K6"), ("02", "1")}
+    for year, month in ((2027, 1), (2027, 4), (2027, 7), (2027, 10), (2028, 1)):
+        calls = Counter()
+        for day in range(12, 17):
+            tick = next(ticks)
+            assert tick == datetime(year, month, day, 21, 50, tzinfo=zone)
+            world.now = tick.astimezone(UTC)
+            if day == 12 and (year, month) != (2027, 1):
+                # 전 분기 첫날 성공본은 이번 분기 마지막 재시도 시각까지 쓸 수 있어야 한다.
+                saved = await _saved(world.session)
+                assert set(saved) == expected
+                assert not any(route_age_stale(row.collected_at, world.now + timedelta(days=4)) for row in saved.values())
+            await world.collect(world.session)
+            calls.update(world.calls)
+            if day != 12:
+                assert world.calls == []
+        assert calls == Counter({key: 1 for key in expected})
+
+
 async def test_nothing_is_called_outside_the_window_unless_a_person_starts_it(world):
     world.now = START - timedelta(days=1)
     assert (await world.collect(world.session))["status"] == "skipped" and world.calls == []

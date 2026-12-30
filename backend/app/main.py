@@ -410,6 +410,7 @@ ADMIN_PATH_PREFIXES = ("/v1/admin", "/v1/transport/admin", ops_live.OPS_PREFIX)
 ADMIN_NOT_FOUND_DETAIL = "사용할 수 없는 관리자 경로입니다."
 ADMIN_FORBIDDEN_DETAIL = "이 작업을 할 수 있는 관리 역할이 없습니다."
 MAX_TRANSPORT_STATISTICS_CACHE_ENTRIES = 128
+MAX_BUS_CONNECTIONS = 2000
 #: 관리자 설정의 키 교체로 다시 만든 서비스의 옛 인스턴스를 닫기 전 기다리는 시간(진행 중 요청 몫).
 RETIRED_SERVICE_GRACE_SECONDS = 120
 
@@ -2610,23 +2611,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> BusConnectionsResponse:
         # TAGO 시간표의 양 끝이 확인된 정상 저장본만 연결 근거로 사용한다. 미조회 노선을
         # 미운행으로 판정하지 않으며 전국 완전한 노선 카탈로그라고 표시하지 않는다.
-        anchor = BusTimetableSnapshot.departure_terminal_id if direction == "departure" else BusTimetableSnapshot.arrival_terminal_id
-        rows = (await session.scalars(select(BusTimetableSnapshot).where(
-            BusTimetableSnapshot.service_type == service_type, BusTimetableSnapshot.service_date == service_date,
+        anchor, opposite = (BusTimetableSnapshot.departure_terminal_id, BusTimetableSnapshot.arrival_terminal_id)
+        if direction == "arrival":
+            anchor, opposite = opposite, anchor
+        # 빈 시간표와 중복 등급이 연결 한도를 차지하지 않게 터미널을 찾은 뒤 제한한다.
+        # 운행편 전체를 메모리로 가져오지 않고 저장된 운행편이 하나라도 있는지 확인한다.
+        connected = select(opposite).where(
+            BusTimetableSnapshot.service_type == service_type,
+            BusTimetableSnapshot.service_date == service_date,
             anchor == terminal_id,
-        ).order_by(BusTimetableSnapshot.fetched_at.desc()).limit(2001))).all()
-        connected = {row.arrival_terminal_id if direction == "departure" else row.departure_terminal_id
-            for row in rows[:2000] if BusTimetableResponse.model_validate(row.response_json).items}
+            opposite != terminal_id,
+            BusTimetableSnapshot.response_json["items"][0].as_string().is_not(None),
+        )
         terminals = (await session.scalars(select(BusTerminalReference).where(
             BusTerminalReference.source == "data_go_kr_tago", BusTerminalReference.service_type == service_type,
             BusTerminalReference.terminal_id.in_(connected),
-        ).order_by(BusTerminalReference.terminal_name, BusTerminalReference.terminal_id))).all()
+        ).order_by(BusTerminalReference.terminal_name, BusTerminalReference.terminal_id).limit(MAX_BUS_CONNECTIONS + 1))).all()
         return BusConnectionsResponse(service_type=service_type, terminal_id=terminal_id, direction=direction,
-            service_date=service_date, truncated=len(rows) > 2000, items=[BusTerminalItem(
+            service_date=service_date, truncated=len(terminals) > MAX_BUS_CONNECTIONS, items=[BusTerminalItem(
                 id=row.id, service_type=row.service_type, terminal_id=row.terminal_id, terminal_name=row.terminal_name,
                 city_name=row.city_name, longitude=row.longitude, latitude=row.latitude, location_source=row.location_source,
                 updated_at=row.last_seen_at,
-            ) for row in terminals])
+            ) for row in terminals[:MAX_BUS_CONNECTIONS]])
 
     @router.get("/transport/bus/timetable", response_model=BusTimetableResponse)
     async def transport_bus_timetable(

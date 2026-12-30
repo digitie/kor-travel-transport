@@ -1,0 +1,244 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
+ * 교통 상세와 역 마커에만 적용한다. 지도 바탕의 명암과 무관하게 불투명한 면에 글자를 놓는다.
+ */
+:is(.transit-detail, .rail-map-label) {
+  color-scheme: light dark;
+  --card: light-dark(var(--kt-surface-card), var(--map-marker-ink));
+  --text-primary: light-dark(var(--kt-text-primary), var(--map-marker-paper));
+  --text-secondary: light-dark(var(--kt-text-secondary), color-mix(in srgb, var(--map-marker-paper) 75%, var(--card)));
+  --surface-subtle: light-dark(var(--kt-surface-subtle), color-mix(in srgb, var(--text-primary) 7%, var(--card)));
+  --border: light-dark(var(--kt-border), color-mix(in srgb, var(--text-primary) 22%, var(--card)));
+  --control-line: light-dark(var(--kt-control-line), color-mix(in srgb, var(--text-primary) 50%, var(--card)));
+  --brand: light-dark(var(--kt-brand), color-mix(in srgb, var(--kt-brand) 44%, var(--map-marker-paper)));
+  --brand-foreground: light-dark(var(--kt-brand-foreground), var(--map-marker-ink));
+  --brand-tint: color-mix(in srgb, var(--brand) 10%, var(--card));
+  --focus: light-dark(var(--kt-focus), var(--brand));
+  --color-rule: var(--border);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --background: var(--card);
+  --foreground: var(--text-primary);
+  --input: var(--control-line);
+  --muted: var(--surface-subtle);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--brand-tint);
+  --accent-foreground: var(--text-primary);
+}
+.dark :is(.transit-detail, .rail-map-label) { color-scheme: dark; }
+
+/* 지도 좌표와 터치 영역은 라이브러리가 유지한다. 일반철도는 사각 표지, 도시철도는 원형 표지다. */
+.rail_station .rail-map-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 3px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-map);
+  font: 650 .8125rem/1.25 var(--kt-font-sans);
+  white-space: nowrap;
+}
+.rail-map-label[data-mode="metro"], .rail-map-label[data-mode="metro"] .rail-map-symbol { border-radius: 999px; }
+.rail-map-symbol {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border-radius: var(--radius-control);
+  background: var(--color-rail);
+  color: var(--map-marker-paper);
+}
+.rail-map-label .rail-map-name {
+  padding: 0;
+  background: none;
+  color: inherit;
+  border: 0;
+  font-size: inherit;
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail-map-label .rail-map-lines { align-items: center; gap: 3px; font-size: .75rem; }
+.rail-map-label .rail-line-badge {
+  display: block;
+  min-width: 1.25rem;
+  max-width: 4.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 2px solid var(--rail-line-color, var(--color-rail));
+  border-radius: 4px;
+  height: auto;
+  text-align: center;
+  font: inherit;
+  line-height: 1.6;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.rail_station:is(:hover, :focus-visible, .is-selected) .rail-map-label {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 5px var(--card), var(--shadow-map);
+}
+.rail_station.is-selected .rail-map-label { background: var(--brand); color: var(--brand-foreground); }
+
+/* 공용 상세의 접기·닫기와 본문 스크롤은 유지한다. */
+.kt-map-stage-detail:has(> .transit-detail) { width: min(25rem, 100%); }
+.kt-map-detail.transit-detail {
+  --kt-map-detail-row: 62px;
+  padding: 0;
+  gap: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  box-shadow: var(--kt-shadow-elevated);
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  font-variant-numeric: tabular-nums;
+}
+.kt-map-detail.transit-detail .kt-map-detail-header {
+  padding: .625rem .75rem;
+  border-color: var(--border);
+  background: var(--surface-subtle);
+}
+.kt-map-detail.transit-detail .kt-map-detail-header > button:not([data-labeled]) {
+  flex-basis: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  min-height: 44px;
+  max-height: 44px;
+}
+.kt-map-detail.transit-detail .kt-map-detail-header > button,
+.kt-map-detail.transit-detail .kt-map-detail-header > button[data-labeled] {
+  background: var(--card);
+  color: var(--text-primary);
+  border-color: var(--control-line);
+}
+.transit-heading .transit-kind {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  color: var(--brand);
+  font-size: .8125rem;
+  font-weight: 650;
+}
+.transit-kind svg { flex: none; }
+.kt-map-detail.transit-detail .transit-heading h2 {
+  margin: .125rem 0 0;
+  font-size: 1.1875rem;
+  font-weight: 720;
+  line-height: 1.25;
+  letter-spacing: -.025em;
+}
+.transit-heading small { display: block; margin-top: .25rem; font-size: .8125rem; }
+.transit-detail .kt-map-detail-body {
+  --kt-surface-card: var(--card);
+  --kt-text-primary: var(--text-primary);
+  --kt-text-secondary: var(--text-secondary);
+  --kt-border: var(--border);
+  --kt-focus: var(--focus);
+  container: transit / inline-size;
+  padding: .875rem;
+  scroll-padding-block: .875rem;
+}
+.transit-detail .kt-map-detail-body > * + * { margin-top: .875rem; }
+.transit-detail .kt-map-detail-body > section:first-child { padding-top: 0; border-top: 0; }
+.transit-detail .transit-meta { font-size: .8125rem; color: var(--text-secondary); }
+.transit-actions, .transit-route { display: grid; gap: .625rem; min-width: 0; }
+.transit-actions, .transit-detail .metro-timetable-links {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+}
+.transit-detail :is(.transit-actions, .metro-timetable-links, .kt-map-filter-bar) > :is(button, a),
+.transit-detail .transit-timetable-link {
+  min-width: 0;
+  height: auto;
+  min-height: 44px;
+  padding: .5rem;
+  white-space: normal;
+  line-height: 1.35;
+  text-align: center;
+}
+.transit-detail .transit-timetable-link { width: 100%; justify-content: center; color: var(--brand); border-color: var(--border); background: var(--brand-tint); }
+.transit-detail .transit-route dl {
+  display: grid;
+  gap: .875rem;
+  margin: 0;
+  padding: .875rem;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+.transit-route dl > div { position: relative; display: grid; grid-template-columns: auto 1fr; gap: .625rem; }
+.transit-route dt { display: flex; gap: .5rem; align-items: baseline; color: var(--text-secondary); }
+.transit-route dt::before {
+  content: "";
+  width: .625rem;
+  height: .625rem;
+  border: 2px solid var(--brand);
+  border-radius: 50%;
+}
+.transit-route div:first-child dt::after {
+  content: "";
+  position: absolute;
+  top: 1rem;
+  bottom: -1.125rem;
+  left: .25rem;
+  border-left: 2px dotted var(--control-line);
+}
+.transit-route div:last-child dt::before { background: var(--brand); border-radius: 2px; }
+.transit-route dd { margin: 0; font-weight: 650; }
+.transit-timetable-link + .place-details { padding-top: .875rem; border-top: 1px solid var(--border); }
+
+/* 역 이름과 운영기관은 고정 머리글에서 읽고, 본문에는 경유 노선과 시각을 먼저 둔다. */
+.transit-detail .metro-station-heading { padding: 0; border: 0; justify-content: flex-start; }
+.transit-detail .metro-station-heading strong,
+.transit-detail .metro-station-heading:has(+ .metro-station-toolbar) small { display: none; }
+.transit-detail .metro-station-heading > span:not(:empty) {
+  font-size: .8125rem;
+  font-weight: 650;
+  color: var(--brand);
+  background: var(--brand-tint);
+  padding: .25rem .5rem;
+  border-radius: var(--radius-control);
+}
+.transit-detail .metro-station-toolbar { display: grid; grid-template-columns: 1fr auto; gap: .125rem .5rem; }
+.transit-detail .metro-mode { font-size: 1rem; }
+.transit-detail .metro-station-toolbar button { grid-column: 2; grid-row: 1 / 3; }
+.transit-detail .metro-day-select { flex-wrap: wrap; gap: .5rem; margin: .625rem 0; }
+.transit-detail .metro-day-select button { min-height: 44px; max-width: 100%; }
+.transit-detail .metro-destination-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+.transit-detail .metro-destination { background: var(--surface-subtle); border: 0; }
+.transit-detail .metro-destination h4 { color: var(--text-primary); }
+.transit-detail .metro-destination > div { align-items: baseline; }
+.transit-detail .metro-destination > div > span { font-weight: 650; font-size: 1rem; }
+.transit-detail .metro-station-contact > div { grid-template-columns: minmax(0, 5rem) minmax(0, 1fr); }
+.transit-detail .metro-information { line-height: 1.6; }
+.transit-detail .metro-amenities li { width: auto; background: var(--surface-subtle); border-radius: var(--radius-control); }
+.transit-detail .metro-source summary { padding-block: .75rem; }
+.transit-detail .rail-timetable-page { margin-top: .875rem; }
+.transit-detail .rail-timetable-page .journey-data-grid { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.transit-detail .rail-timetable-page .kt-map-filter-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.transit-detail .rail-timetable-page .kt-map-filter-field { width: 100%; min-width: 0; gap: .375rem; }
+.transit-detail .rail-timetable-page .kt-map-filter-field > :is(button, input) { width: 100%; min-width: 0; min-height: 44px; }
+.transit-detail .departure-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: .5rem; }
+.transit-detail .departures article { background: var(--surface-subtle); padding: .75rem; border-radius: var(--radius-control); }
+.transit-detail .departures article > div:first-child > strong { font-size: 1.125rem; }
+.transit-detail .departures article > div:nth-child(2) { position: relative; padding-left: 1.25rem; }
+.transit-detail .departures article > div:nth-child(2) > [aria-hidden] { position: absolute; top: 0; left: 0; color: var(--brand); }
+.transit-detail .departures article > div:last-child { padding-top: .5rem; border-top: 1px solid var(--border); }
+
+@container transit (min-width: 21rem) {
+  .transit-detail .rail-timetable-page .kt-map-filter-bar { grid-template-columns: 1.2fr 1fr; }
+  .transit-detail .rail-timetable-page .kt-map-filter-bar > button { grid-column: 1 / -1; }
+}
+@container kt-detail-head (max-width: 17rem) {
+  .kt-map-detail.transit-detail .kt-map-detail-header > button[data-labeled] { min-width: 44px; padding: 0; }
+  .transit-detail .kt-map-detail-header [data-word] { display: none; }
+}
+@media (max-width: 40rem) {
+  .kt-map-stage-overlays:has(.transit-detail) { right: 8px; }
+  .kt-map-stage-detail:has(> .transit-detail) { justify-content: flex-end; max-height: 78%; margin-top: auto; }
+}

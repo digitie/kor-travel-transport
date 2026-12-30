@@ -3,10 +3,11 @@ import { hasCoordinates, type Place } from "@/lib/journey";
 import { Button } from "@kor-travel/ui/button";
 import { GeneralRailJourney } from "./general-rail-journey";
 
-export function GeneralRailStationDetail({ station, onShowMap }: { station: Place; onShowMap?: () => void }) {
+export function GeneralRailStationDetail({ station, onShowMap, standalone = true }: { station: Place; standalone?: boolean; onShowMap?: () => void }) {
   return <section className="metro-station-sheet" aria-label={station.name + " 역 정보"}>
     <header className="metro-station-heading"><span>{station.line_names.join(" · ")}</span><strong>{station.name}</strong><small>코레일</small></header>
-    <GeneralRailJourney initialDepartureName={station.name} compact />
+    {/* 지도 아래에 조회 조건이 있으면 출발·도착 지정과 별개인 두 번째 시간표를 만들지 않는다. */}
+    {standalone ? <GeneralRailJourney initialDepartureName={station.name} compact /> : null}
     <section className="metro-information"><h3>역 편의정보</h3><p className="quiet">제공기관의 편의시설 등록 정보가 없습니다. 코레일 공개 역 안내에서 확인해 주세요.</p>
       <dl className="metro-station-contact"><div><dt>역 주소</dt><dd>{station.address && onShowMap
         ? <Button type="button" variant="link" className="inline-link station-address" disabled={!hasCoordinates(station)} onClick={onShowMap}>{station.address}{hasCoordinates(station) ? " · 지도에서 보기" : ""}</Button>

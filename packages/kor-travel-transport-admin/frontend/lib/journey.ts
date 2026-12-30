@@ -11,6 +11,13 @@ export type FerryOperation = { vessel_name: string | null; departure_port_name: 
 export type FerryTimetable = { port_id: string; port_name?: string | null; service_date: string; fetched_at: string; items: FerryOperation[] };
 export type StoredFerry = { service_date: string; items: FerryTimetable[]; missing_port_ids: string[] };
 
+export function transitMode(place: Place) {
+  if (place.kind === "rail_station") return place.source === "korail_public_guide" ? "rail" : "metro";
+  if (place.kind === "bus_terminal") return "bus";
+  if (place.kind === "ferry_port") return "ferry";
+  return null;
+}
+
 export function seoulDate(offset = 0, now = Date.now()) {
   const date = new Date(now + 9 * 3600_000);
   date.setUTCDate(date.getUTCDate() + offset);

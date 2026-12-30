@@ -54,7 +54,7 @@ from app.core.ops_actions import (
 )
 from app.core.ops_bridge import run_trigger
 from app.core.ops_collections import build_collections
-from app.core.ops_dagster import ACTIVE, LAUNCHABLE, OpsDagster, instigator_state, instigator_status, tags_for, uuid_text, valid_name
+from app.core.ops_dagster import ACTIVE, LAUNCHABLE, UNFINISHED, OpsDagster, instigator_state, instigator_status, tags_for, uuid_text, valid_name
 from app.core.ops_log_console import PERIODS, LogLevel, Source, stored_logs, stored_timeline
 from app.core.ops_models import (
     ConsoleLogs,
@@ -736,7 +736,7 @@ def build_router(rest: OpsRest, runtime: ops_live.OpsRuntime, *, not_found_detai
         snap = await rest.reads.snapshot()
         row = await owned_run(run_id)
         updated = timestamp(row.get("updateTime"))
-        active = row.get("status") in ACTIVE
+        active = row.get("status") in UNFINISHED
         observed_ms = max(0, int((datetime.now(UTC) - updated).total_seconds() * 1000)) if updated else None
         stalled = active and observed_ms > STALE_SECONDS * 1000 if observed_ms is not None else None
         return envelope(request, OpsStall(

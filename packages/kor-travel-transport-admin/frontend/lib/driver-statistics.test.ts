@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentSpeeds, fuelDrivingCosts } from "./driver-statistics";
+import { highwaySpeedReport, currentSpeeds, fuelDrivingCosts } from "./driver-statistics";
 import { serviceInstant } from "./journey";
 import { nearestPlaces } from "./nearby";
 
@@ -28,5 +28,25 @@ describe("운전자 통계와 예정 시각", () => {
     const rows = nearestPlaces([{ id: 1, longitude: 128, latitude: 37 }, { id: 2, longitude: null, latitude: null }, { id: 3, longitude: 127, latitude: 37.01 }], position);
     expect(rows.map((row) => row.place.id)).toEqual([3, 1]);
     expect(rows[0].distance).toBeCloseTo(1.112, 2);
+  });
+});
+
+describe("고속도로 지연 관측", () => {
+  const now = Date.parse("2026-12-30T12:36:00+09:00");
+  const row = (id: string, speed: number | null, minutes: number) => ({
+    identity_key: id, route_no: "0010", speed,
+    observed_at: new Date(now - minutes * 60_000).toISOString(),
+  });
+  it("원천이 한 시간 멈춰도 마지막 회차만 별도 표시한다", () => {
+    const first = row("a", 0, 62);
+    const report = highwaySpeedReport([first, row("b", 60, 62), row("c", 120, 67), row("d", null, 62), row("a", 30, -1)], now);
+    expect(report).toMatchObject({ delayedAt: first.observed_at, mean: 30, stopped: 1, excluded: 1 });
+  });
+  it("15분 경계와 새 관측, 결측, 빈 응답, 하루 지난 자료를 구분한다", () => {
+    expect(highwaySpeedReport([row("a", 15, 15), row("b", 80, 16)], now)).toMatchObject({ delayedAt: null, mean: 15 });
+    expect(highwaySpeedReport([row("a", null, 16), row("a", 80, 21)], now).mean).toBeNull();
+    for (const rows of [[], [row("a", 70, 1441)], [row("a", 75, -3)]]) {
+      expect(highwaySpeedReport(rows, now)).toMatchObject({ delayedAt: null, mean: null });
+    }
   });
 });

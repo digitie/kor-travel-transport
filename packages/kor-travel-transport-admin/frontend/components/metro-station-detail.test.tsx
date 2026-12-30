@@ -195,3 +195,57 @@ test("토요일에 대체한 휴일표는 두 조회 화면에서 참고용으�
     await act(async () => root.unmount());
   }
 });
+
+test("지도에서 직접 고른 토요일을 전체 및 첫차·막차 링크에 함께 넘긴다", () => {
+  const doc = new DOMParser().parseFromString(summary({period: "7", timetablePage: false}), "text/html");
+  const links = [...doc.querySelectorAll<HTMLAnchorElement>('a[href^="/rail/timetable"]')];
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    const params = new URL(link.href, "http://fixture").searchParams;
+    expect(params.get("station")).toBe("17");
+    expect(params.get("day_code")).toBe("7");
+  }
+});
+
+test("최근 갱신 오류가 있어도 기한 안의 정상 저장본은 API와 같은 다음 출발을 보여 준다", () => {
+  expect(summary({data: withTable({collection_status: "error"})})).toContain("3분 후 예정");
+});
+
+test("같은 행선지의 종착 도착과 반대편 출발을 첫차·막차에 섞지 않는다", () => {
+  const items = [
+    {...row("052000","중앙"), departure_time: null, arrival_time: "052000"},
+    row("081000","중앙"), row("090000","중앙"), row("093000","광교"),
+  ];
+  const html = summary({data: withTable({items}), initialView: "ends"});
+  expect(html).toContain("05:20 ~ 05:20");
+  expect(html).toContain("08:10 ~ 09:00");
+  expect(html).toContain("09:30 ~ 09:30");
+});
+
+test("직접 선택한 요일과 공식 역 코드가 일치하는 응답만 표시하고 재선택 때는 오늘로 돌아간다", async () => {
+  const saturday = {...data, basis: "selected_period", day_code: "7"};
+  api.get.mockResolvedValueOnce({...saturday, day_code: "8"})
+    .mockResolvedValueOnce(saturday)
+    .mockResolvedValueOnce(data)
+    .mockResolvedValueOnce(data);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = async (id: number) => act(async () => {
+    root.render(<MetroStationDetail station={{...station,id}} timetablePage initialPeriod="7" />);
+  });
+  try {
+    await render(17);
+    expect(api.get.mock.calls[0][0]).toBe("transport/rail/stations/17/timetable?day_code=7");
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("광교");
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="역 시간표 새로고침"]')!.click());
+    expect(container.textContent).toContain("광교");
+    await render(18);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("광교");
+    await render(17);
+    expect(api.get.mock.calls.at(-1)?.[0]).toBe("transport/rail/stations/17/timetable?allow_holiday_fallback=true");
+    expect(container.textContent).toContain("광교");
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

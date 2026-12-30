@@ -71,3 +71,25 @@ test("열린 화면은 표시 중에만 저장 자료를 다시 읽어 새 수�
     expect(api.get.mock.calls.length).toBe(ended);
   } finally { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); }
 });
+
+test("지연된 관측은 기준 시각을 밝히고 다음 유효 응답부터 실시간으로 복귀한다", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const old = new Date(Date.now() - 62 * 60_000).toISOString();
+  api.get.mockImplementationOnce(async () => ({
+    items: [{ ...row("a", "0010", "경부선", 37), observed_at: old }],
+    generated_at: observed(),
+  }));
+  try {
+    await act(async () => root.render(<HighwayStatistics />));
+    expect(container.textContent).toContain("관측 지연");
+    expect(container.textContent).toContain("마지막 관측 구간 속도");
+    expect(container.textContent).toContain("37");
+    expect(container.textContent).not.toContain("최근 15분 구간 속도");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(container.textContent).not.toContain("관측 지연");
+    expect(container.textContent).toContain("최근 15분 구간 속도");
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

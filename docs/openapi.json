@@ -39258,7 +39258,7 @@
             "name": "city_code",
             "required": true,
             "schema": {
-              "pattern": "^\\d{1,4}$",
+              "pattern": "^[0-9]{1,4}$",
               "title": "City Code",
               "type": "string"
             }
@@ -39324,6 +39324,16 @@
               }
             },
             "description": "애플리케이션 오류"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           }
         },
         "summary": "Stations"
@@ -39361,6 +39371,40 @@
               "format": "date",
               "title": "Date",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "departure_city_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{1,4}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Departure City Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "arrival_city_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{1,4}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Arrival City Code"
             }
           },
           {
@@ -39443,6 +39487,16 @@
             "description": "애플리케이션 오류"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "504": {
             "content": {
               "application/problem+json": {
                 "schema": {

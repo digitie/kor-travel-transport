@@ -14,10 +14,21 @@ type Props = {
 export function RailStationPicker({ id, label, stations, value, onChange, disabled = false, searchRequest }: Props) {
   const revision = searchRequest?.revision ?? 0;
   const selectedId = value?.station_id ?? "";
-  const labels = new Map(stations.map(station => [station.station_id, [station.station_name, station.city_name].filter(Boolean).join(" · ")]));
+  const labels = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const station of stations) {
+    const label = [station.station_name, station.city_name].filter(Boolean).join(" · ");
+    labels.set(station.station_id, label);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  // 같은 지역·같은 역명까지 겹칠 때만 원문 코드로 후보를 구분한다.
+  for (const [key, label] of labels) {
+    if ((counts.get(label) ?? 0) > 1) labels.set(key, label + " · " + key);
+  }
+  const hint = searchRequest?.text.trim().replace(/(.+)역$/, "$1").trim() ?? "";
   const [search, setSearch] = useState({ revision: -1, selectedId: "", text: "" });
   const input = search.revision === revision && search.selectedId === selectedId
-    ? search.text : (value ? labels.get(selectedId) ?? value.station_name : searchRequest?.text ?? "");
+    ? search.text : (value ? labels.get(selectedId) ?? value.station_name : hint);
   useEffect(() => {
     if (revision && !disabled) document.getElementById(id)?.focus();
   }, [revision, disabled, id]);

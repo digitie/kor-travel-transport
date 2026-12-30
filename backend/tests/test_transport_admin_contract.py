@@ -95,7 +95,15 @@ def test_transport_gateway_contract_has_bounded_upstreams() -> None:
     assert "proxy_pass http://127.0.0.1:12302" in api_gateway
     assert "location ~ ^/v1/transport/" in api_gateway
     assert "features/places" in api_gateway
-    assert "bus/(terminals|timetable)" in api_gateway
+    # Next.js 허용 목록과 FastAPI에만 등록하면 gateway에서는 404로 끝난다.
+    bus_location = re.search(r"location ~ (\^/v1/transport/[^ ]*bus/[^ ]*) \{([^}]+)", api_gateway)
+    assert bus_location is not None
+    allowed = re.compile(bus_location[1])
+    for leaf in ("terminals", "connections", "timetable"):
+        assert allowed.fullmatch(f"/v1/transport/bus/{leaf}")
+    for leaf in ("", "connection", "connections/extra", "terminals-private", "admin"):
+        assert not allowed.search(f"/v1/transport/bus/{leaf}")
+    assert "limit_except GET { deny all;" in bus_location[2]
     assert "ports/[^/]+/timetable" in api_gateway
     assert "limit_except GET" in api_gateway
     assert "location / { return 404; }" in api_gateway

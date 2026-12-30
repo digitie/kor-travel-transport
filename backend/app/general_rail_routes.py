@@ -2,12 +2,13 @@
 import asyncio
 import json
 import logging
-from typing import Literal
-from kric import KorailPublicClient
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
+from typing import Literal
 
 from datagokr import AsyncTokenBucket, DataGoKrClient
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from kric import KorailPublicClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +23,19 @@ from app.services.schema_drift import provider_secrets, run_error_message
 
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _lookup_budget(request: Request):
+    """참조 준비와 시간표가 잠금 대기·재시도까지 하나의 요청 시간을 나눠 쓴다."""
+    budget = asyncio.timeout(request.app.state.settings.api_timeout_seconds)
+    try:
+        async with budget:
+            yield
+    except TimeoutError:
+        if not budget.expired():
+            raise
+        raise HTTPException(status_code=504, detail="철도 조회 시간이 초과되었습니다. 다시 조회해 주세요.") from None
 
 
 def build_general_rail_router(get_db) -> APIRouter:
@@ -87,6 +101,9 @@ def build_general_rail_router(get_db) -> APIRouter:
 
     @router.get("/catalog", response_model=GeneralRailCatalogResponse)
     async def catalog(request: Request, session: AsyncSession = Depends(get_db)):
+        return await load_catalog(request, session)
+
+    async def load_catalog(request, session):
         async def fetch(client):
             cities = await client.train.city_list()
             classes = await client.train.class_list()
@@ -95,36 +112,82 @@ def build_general_rail_router(get_db) -> APIRouter:
                 train_classes=[GeneralRailCode(code=row.grade_id, name=row.grade_name) for row in classes.items])
         return await query(request, session, "catalog", "all", GeneralRailCatalogResponse, fetch, ttl_hours=24)
 
-    @router.get("/stations", response_model=GeneralRailStationsResponse)
-    async def stations(request: Request, city_code: str = Query(pattern=r"^\d{1,4}$"), session: AsyncSession = Depends(get_db)):
-        saved_catalog = await session.get(GeneralRailQuerySnapshot, ("catalog", "all"))
-        cities = GeneralRailCatalogResponse.model_validate(saved_catalog.response_json).cities if saved_catalog else []
-        if city_code not in {row.code for row in cities}:
+    @router.get("/stations", response_model=GeneralRailStationsResponse, responses={504: {"description": "역 목록 조회 시간 초과"}})
+    async def stations(request: Request, city_code: str = Query(pattern=r"^[0-9]{1,4}$"), session: AsyncSession = Depends(get_db)):
+        # 기존 도시 목록이 있으면 도시별 요청마다 목록을 다시 갱신하지 않는다.
+        saved = await session.get(GeneralRailQuerySnapshot, ("catalog", "all"))
+        if saved:
+            check_catalog(GeneralRailCatalogResponse.model_validate(saved.response_json), {city_code}, None)
+            return await station_page(request, session, city_code)
+        async with _lookup_budget(request):
+            catalog = await load_catalog(request, session)
+            check_catalog(catalog, {city_code}, None)
+            return await station_page(request, session, city_code)
+
+    def check_catalog(catalog, cities, grade):
+        if cities - {row.code for row in catalog.cities}:
             raise HTTPException(status_code=422, detail="일반철도 지역 목록에서 지역을 다시 선택해 주세요.")
+        if grade is not None and grade not in {row.code for row in catalog.train_classes}:
+            raise HTTPException(status_code=422, detail="열차 종류 목록에서 차량을 다시 선택해 주세요.")
+
+    async def station_page(request, session, city_code):
         async def fetch(client):
             page = await client.train.station_list(city_code=city_code, num_of_rows=1000)
             if page.total_count is None or page.total_count > len(page.items):
                 raise ValueError("general rail station catalog is incomplete")
             return GeneralRailStationsResponse(fetched_at=now_utc(), city_code=city_code,
                 items=[GeneralRailStation(station_id=row.station_id, station_name=row.station_name) for row in page.items])
-        return await query(request, session, "stations", city_code, GeneralRailStationsResponse, fetch, ttl_hours=24)
+        page = await query(request, session, "stations", city_code, GeneralRailStationsResponse, fetch, ttl_hours=24)
+        if page.city_code != city_code:
+            raise HTTPException(status_code=502, detail="저장된 역 목록의 지역이 선택과 다릅니다.")
+        return page
 
-    @router.get("/timetable", response_model=GeneralRailTimetableResponse)
+    async def verify_stations(request, session, endpoints, grade):
+        # query가 쓰는 잠금은 재진입할 수 없다. 시간표 잠금을 잡기 전에 도시별로 한 번씩 준비한다.
+        cities = {city for _, city in endpoints if city is not None}
+        if cities:
+            catalog = await load_catalog(request, session)
+            check_catalog(catalog, cities, grade)
+            pages = {}
+            for city in sorted(cities):
+                pages[city] = await station_page(request, session, city)
+            for station, city in endpoints:
+                if city is not None and station not in {row.station_id for row in pages[city].items}:
+                    raise HTTPException(status_code=404, detail="선택한 지역의 역 목록에서 출발·도착역을 다시 선택해 주세요.")
+        elif grade is not None:
+            saved = await session.get(GeneralRailQuerySnapshot, ("catalog", "all"))
+            if not saved:
+                raise HTTPException(status_code=422, detail="열차 종류 목록을 먼저 조회해 주세요.")
+            check_catalog(GeneralRailCatalogResponse.model_validate(saved.response_json), set(), grade)
+
+        # 기존 ID 전용 요청은 저장된 목록만 확인한다. 역명·지도 ID로 TAGO 역을 추정하지 않는다.
+        required = {station for station, city in endpoints if city is None}
+        if not required:
+            return
+        saved_pages = (await session.scalars(select(GeneralRailQuerySnapshot).where(
+            GeneralRailQuerySnapshot.operation == "stations"))).all()
+        if not saved_pages:
+            raise HTTPException(status_code=404, detail="일반철도 역 목록이 준비되지 않았습니다. 지역별 역 목록을 먼저 조회해 주세요.")
+        known = {row.station_id for saved in saved_pages
+                 for row in GeneralRailStationsResponse.model_validate(saved.response_json).items}
+        if required - known:
+            raise HTTPException(status_code=404, detail="저장된 일반철도 역 목록에서 출발·도착역을 다시 선택해 주세요.")
+
+    @router.get("/timetable", response_model=GeneralRailTimetableResponse, responses={504: {"description": "시간표 조회 시간 초과"}})
     async def timetable(request: Request, departure_station_id: str = Query(pattern=r"^[A-Za-z0-9]{1,40}$"),
         arrival_station_id: str = Query(pattern=r"^[A-Za-z0-9]{1,40}$"), service_date: date = Query(alias="date"),
+        departure_city_code: str | None = Query(default=None, pattern=r"^[0-9]{1,4}$"),
+        arrival_city_code: str | None = Query(default=None, pattern=r"^[0-9]{1,4}$"),
         train_grade_code: str | None = Query(default=None, pattern=r"^[A-Za-z0-9]{1,4}$"), session: AsyncSession = Depends(get_db)):
         today = to_seoul(now_utc()).date()
         if departure_station_id == arrival_station_id or not today <= service_date <= today + timedelta(days=9):
             raise HTTPException(status_code=422, detail="서로 다른 출발·도착역과 오늘부터 9일 이내 출발일을 선택해 주세요.")
-        station_catalogs = (await session.scalars(select(GeneralRailQuerySnapshot).where(GeneralRailQuerySnapshot.operation == "stations"))).all()
-        station_ids = {row.station_id for saved in station_catalogs for row in GeneralRailStationsResponse.model_validate(saved.response_json).items}
-        if {departure_station_id, arrival_station_id} - station_ids:
-            raise HTTPException(status_code=404, detail="저장된 일반철도 역 목록에서 출발·도착역을 다시 선택해 주세요.")
-        if train_grade_code is not None:
-            saved_catalog = await session.get(GeneralRailQuerySnapshot, ("catalog", "all"))
-            grades = GeneralRailCatalogResponse.model_validate(saved_catalog.response_json).train_classes if saved_catalog else []
-            if train_grade_code not in {row.code for row in grades}:
-                raise HTTPException(status_code=422, detail="열차 종류 목록에서 차량을 다시 선택해 주세요.")
+        async with _lookup_budget(request):
+            endpoints = ((departure_station_id, departure_city_code), (arrival_station_id, arrival_city_code))
+            await verify_stations(request, session, endpoints, train_grade_code)
+            return await load_timetable(request, session, departure_station_id, arrival_station_id, service_date, train_grade_code)
+
+    async def load_timetable(request, session, departure_station_id, arrival_station_id, service_date, train_grade_code):
         key = json.dumps([departure_station_id, arrival_station_id, service_date.isoformat(), train_grade_code], separators=(",", ":"))
         async def fetch(client):
             page = await client.train.timetable_list(departure_station_id=departure_station_id,
@@ -136,7 +199,12 @@ def build_general_rail_router(get_db) -> APIRouter:
                     departure_station_name=row.dep_place_name, arrival_station_name=row.arr_place_name,
                     departure_planned_time=row.dep_planned_time, arrival_planned_time=row.arr_planned_time,
                     adult_fare=row.adult_charge) for row in page.items])
-        return await query(request, session, "timetable", key, GeneralRailTimetableResponse, fetch, ttl_hours=24)
+        result = await query(request, session, "timetable", key, GeneralRailTimetableResponse, fetch, ttl_hours=24)
+        if (result.departure_station_id, result.arrival_station_id, result.service_date) != (
+                departure_station_id, arrival_station_id, service_date):
+            raise HTTPException(status_code=502, detail="저장된 시간표의 구간이나 출발일이 선택과 다릅니다.")
+        return result
+
     @router.get("/guide", response_model=GeneralRailGuideResponse)
     async def guide(request: Request, kind: Literal["ktx", "main"] = "ktx",
         category_code: str = Query(default="", pattern=r"^[A-Za-z0-9_]{0,40}$"), session: AsyncSession = Depends(get_db)):

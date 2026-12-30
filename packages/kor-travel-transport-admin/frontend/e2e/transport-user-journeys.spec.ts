@@ -97,7 +97,12 @@ for (const width of [375, 1440]) test(`일반철도 종류·역 검색과 실제
     requestCount += 1;
     if (requestCount === 1) await firstGate;
     expect(new URL(route.request().url()).searchParams.get("train_grade_code")).toBe("0A");
-    return route.fulfill({ json: { fetched_at: now(), service_date: day(), total: 2, truncated: false, items: [{ train_number: "001", grade_name: "KTX-산천", departure_station_name: "서울", arrival_station_name: "부산", departure_planned_time: stamp(3600_000), arrival_planned_time: stamp(3 * 3600_000), adult_fare: 59800 }, { train_number: "PAST", grade_name: "KTX", departure_planned_time: stamp(-3600_000), arrival_planned_time: stamp(0) }] } });
+    const params = new URL(route.request().url()).searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({
+      departure_station_id: "NAT010000", arrival_station_id: "NAT014445",
+      departure_city_code: "11", arrival_city_code: "21", date: day(),
+    });
+    return route.fulfill({ json: { fetched_at: now(), departure_station_id: "NAT010000", arrival_station_id: "NAT014445", service_date: day(), total: 2, truncated: false, items: [{ train_number: "001", grade_name: "KTX-산천", departure_station_name: "서울", arrival_station_name: "부산", departure_planned_time: stamp(3600_000), arrival_planned_time: stamp(3 * 3600_000), adult_fare: 59800 }, { train_number: "PAST", grade_name: "KTX", departure_planned_time: stamp(-3600_000), arrival_planned_time: stamp(0) }] } });
   });
   await page.goto("/rail");
   await openMapFilters(page);
@@ -149,6 +154,9 @@ test("터미널 목록 대기와 연결 조회 실패를 정상 빈 목록으로
   const to = page.locator(".terminal-search").nth(1);
   await expect(to.getByRole("alert")).toContainText("연결 정보를 확인하지 못했습니다");
   await expect(to.getByText("조건에 맞는 터미널이 없습니다.")).toHaveCount(0);
+  await to.getByLabel("도착 터미널", { exact: true }).fill("부산");
+  await to.getByRole("button", { name: /부산 시험터미널/ }).click();
+  await expect(page.locator("#bus-departures").getByRole("button", { name: "운행편 조회" })).toBeEnabled();
 });
 
 test("버스 출발·도착 양방향 저장 연결과 이후 출발", async ({ page }) => {

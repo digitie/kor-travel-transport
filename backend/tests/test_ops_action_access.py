@@ -443,3 +443,21 @@ async def test_malformed_event_page_never_becomes_empty_success(event_page):
         response = await client.get(path)
         assert response.status_code == 503 and response.json()["code"] == "DAGSTER_UNAVAILABLE"
         assert response.headers["cache-control"] == "no-store" and "canary" not in response.text
+
+
+@pytest.mark.parametrize("status, expected", [("SUSPENDED", True), ("STARTED", True), ("SUCCESS", False)])
+async def test_stall_classifies_returned_status_without_extending_graphql_filter(api, status, expected):
+    client, _, _, rest = api
+    run_id = str(uuid4())
+    rest.dagster.run = AsyncMock(return_value={"runId": run_id, "status": status, "updateTime": 1})
+    response = await client.get(f"/dagster/runs/{run_id}/stall")
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["stalled"] is expected
+    assert data.get("reason") == ("NO_RECENT_DAGSTER_UPDATE" if expected else None)
+
+    rest.dagster.runs = AsyncMock(return_value=([], 0))
+    assert (await client.get("/dagster/diagnostics")).status_code == 200
+    filtered = [c.kwargs["statuses"] for c in rest.dagster.runs.await_args_list if "statuses" in c.kwargs]
+    assert len(filtered) == 1
+    assert set(filtered[0]) == {"QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING"}

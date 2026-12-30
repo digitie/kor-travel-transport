@@ -51,18 +51,18 @@ def test_real_unavailable_fuel_service_reports_deferred_without_false_ready(tmp_
     assert not any(event.is_step_up_for_retry for event in result.all_events)
 
 
-def test_single_retry_sensor_targets_only_idempotent_jobs():
+def test_split_retry_sensors_target_only_idempotent_jobs():
     from dagster import Definitions
 
     Definitions.validate_loadable(definitions)
     sensors = definitions.get_repository_def().sensor_defs
-    (retry,) = [item for item in sensors if item.name.startswith("transport_infra_retry")]
-    assert retry.name == "transport_infra_retry"
-    assert retry.default_status.name == "STOPPED"
-    assert retry.minimum_interval_seconds == 60
-    assert {target.job_name for target in retry.targets} == {
-        "realtime_collection_job", "rest_area_reference_collection_job", "rest_area_food_collection_job",
-    }
+    retries = [item for item in sensors if item.name.startswith("transport_infra_retry")]
+    expected = {"realtime_collection_job", "rest_area_reference_collection_job", "rest_area_food_collection_job"}
+    assert {item.name for item in retries} == {"transport_infra_retry_" + job for job in expected}
+    for item in retries:
+        assert item.default_status.name == "STOPPED"
+        assert item.minimum_interval_seconds == 60
+        assert item.name == "transport_infra_retry_" + item.job.name
 
 
 @pytest.mark.parametrize("scope", ["fuel", "highway"])

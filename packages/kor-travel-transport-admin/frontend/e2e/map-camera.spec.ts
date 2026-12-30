@@ -128,3 +128,54 @@ for (const width of [375, 1440]) for (const path of ["/map", "/rail/metro"]) tes
     expect((await readCamera())!.zoom).toBeCloseTo(before.zoom, 2);
   }
 });
+
+test("배편 지도에서 같은 이름의 항구를 연속 선택해도 마커, 비교 순서와 항구별 시간표가 유지된다", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 920 });
+  const codes = ["SEA10070", "SEA96540"];
+  const requests: string[] = [];
+  await page.route("**/transport/features/places?kind=ferry_port**", route => route.fulfill({ json: {
+    items: codes.map((code, index) => ({
+      id: index + 81, kind: "ferry_port", source: "data_go_kr_maritime", provider_id: code, name: "육도",
+      longitude: index === 0 ? 126.16 : 125.84, latitude: 36.3, line_names: [], prices: [], facilities: [],
+      updated_at: "2026-12-23T00:00:00Z",
+    })),
+  } }));
+  await page.route("**/transport/ports/timetables?**", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const ids = params.get("port_ids")!, date = params.get("date");
+    requests.push(ids);
+    return route.fulfill({ json: { service_date: date, missing_port_ids: [],
+      items: ids.split(",").reverse().map(code => ({
+        port_id: code, port_name: "육도", service_date: date, fetched_at: "2026-12-23T00:00:00Z",
+        items: [{ vessel_name: code === codes[0] ? "첫째호" : "둘째호", departure_planned_time: "0900" }],
+      })),
+    } });
+  });
+  await page.goto("/ferry");
+  await expect(page.locator(".kt-map-coordinates")).toContainText("center");
+  const canvas = page.locator(".maplibregl-map");
+  await expect.poll(() => canvas.evaluate(element => (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap.loaded())).toBe(true);
+  await canvas.evaluate(element => { (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap.jumpTo({ center: [126, 36.3], zoom: 9 }); });
+  const markers = page.locator(".transport-map-marker.ferry_port");
+  await expect(markers).toHaveCount(2);
+  await markers.and(page.getByLabel(/SEA10070 상세 보기/)).click();
+  const details = page.getByRole("complementary", { name: "선택 장소 상세" });
+  await expect(details).toContainText("첫째호");
+  await expect(details).toContainText("SEA10070");
+  await expect(markers).toHaveCount(2);
+  await expect.poll(() => canvas.evaluate(element => {
+    const map = (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap;
+    return map.isMoving() ? -1 : map.getZoom();
+  })).toBeCloseTo(9, 1);
+  await markers.and(page.getByLabel(/SEA96540 상세 보기/)).click();
+  await expect(details).toContainText("둘째호");
+  await expect(details).toContainText("SEA96540");
+  await expect(details).not.toContainText("첫째호");
+  await expect(page.locator("#ferry-comparison .departures")).toHaveCount(2);
+  await expect(page.locator("#ferry-comparison .departures")).toContainText(["첫째호", "둘째호"]);
+  expect(requests).toEqual([codes[0], codes.join(",")]);
+  await details.press("Escape");
+  await expect(details).toHaveCount(0);
+  await page.getByRole("tab", { name: "목록", exact: true }).click();
+  for (const code of codes) await expect(page.getByRole("checkbox", { name: new RegExp(code) })).toBeChecked();
+});

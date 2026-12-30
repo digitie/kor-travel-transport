@@ -130,3 +130,31 @@ def test_catalog_includes_only_sdk_confirmed_station_facilities(client, test_set
     assert target["facilities"] == ["환승 가능", "유실물 취급", "스크린도어"]
     assert target["address"] == "시험시 시험로 1" and target["phone"] == "02-1234-5678"
     assert next(row for row in rows if row["id"] == ids[1])["facilities"] == []
+
+
+def test_same_station_name_does_not_mix_lines_days_or_arrivals(client, test_settings):
+    first, _, other, _ = seed(test_settings)
+
+    async def add_other_line():
+        engine, factory = create_engine_and_session_factory(test_settings.database_url)
+        async with factory() as session:
+            session.add(KricTimetableSnapshot(station_id=other, day_code="9", collected_at=now_utc(),
+                items_json=[{"departure_time": "120000", "terminal_station_code": "002"},
+                            {"arrival_time": "09:03"}, {"departure_time": "080000"}]))
+            await session.commit()
+        await engine.dispose()
+    asyncio.run(add_other_line())
+
+    def table(code, day):
+        response = client.get(f"/v1/transport/rail/stations/{code}/timetable", params={"day_code": day})
+        assert response.status_code == 200
+        assert response.json()["basis"] == "selected_period"
+        return response.json()["items"][0]
+
+    assert table(first, "8")["items"][0]["destination_name"] == "광교"
+    assert table(other, "8")["status"] == "not_collected"
+    result = table(other, "9")
+    assert result["code_id"] == other and result["served_day_code"] == "9"
+    assert [row["departure_time"] or row["arrival_time"] for row in result["items"]] == ["080000", "09:03", "120000"]
+    assert result["items"][-1]["destination_name"] is None
+    assert result["next_departure"] is None

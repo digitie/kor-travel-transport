@@ -84,6 +84,36 @@ for (const width of [375, 1440]) {
     await to.clear(); await expect(count).toHaveText("0건 표시");
   });
 
+  test(`시외버스 내 근처 10곳에서 지도로 돌아오면 전체 좌표를 유지한다 ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "geolocation", { configurable: true, value: {
+        getCurrentPosition: (success: (position: unknown) => void) =>
+          success({ coords: { longitude: 127.1, latitude: 37.3, accuracy: 10 } }),
+      } });
+    });
+    const terminals = Array.from({ length: 11 }, (_, i) => ({
+      id: i + 1, terminal_id: `T${i}`, terminal_name: `터미널${i}`, city_name: "시험도시",
+      longitude: 127.1 + i / 1000, latitude: 37.3, updated_at: at,
+    }));
+    await page.route("**/api/**", withAdminIdentity((route) => {
+      const url = new URL(route.request().url());
+      if (!url.pathname.endsWith("/bus/terminals")) return route.fulfill({ json: { items: [] } });
+      if (url.searchParams.get("offset") === "11") return route.fulfill({ status: 502, json: {} });
+      return route.fulfill({ json: { items: terminals, next_offset: 11 } });
+    }));
+    await page.goto("/bus/intercity");
+    const count = page.locator(".kt-map-count");
+    await expect(count).toHaveText("11건 표시");
+    await expect(page.getByText("터미널 목록의 일부만 불러왔습니다.").first()).toBeVisible();
+    await openFilters(page);
+    await page.getByRole("button", { name: "내 근처 터미널" }).click();
+    await expect(page.locator('[aria-label="가까운 터미널"] button')).toHaveCount(10);
+    await expect(count).toHaveText("10건 표시");
+    await page.getByRole("tab", { name: "지도", exact: true }).click();
+    await expect(count).toHaveText("11건 표시");
+  });
+
   test(`항구 목록 건수는 상위 60개 표시 제한과 검색을 따른다 ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const ports = Array.from({ length: 61 }, (_, index) => ({ ...port, id: index + 1, provider_id: `U${index + 1}`, name: `항구${index + 1}` }));
@@ -154,9 +184,13 @@ for (const width of [375, 1440]) {
     await page.getByRole("tab", { name: "지도", exact: true }).click(); await expect(count).toHaveText("3건 표시");
     await page.getByRole("tab", { name: "목록", exact: true }).click();
     await page.getByRole("checkbox", { name: /좌표없는항구/ }).check(); await expect(count).toHaveText("6건 표시");
-    await page.getByRole("tab", { name: "지도", exact: true }).click(); await expect(count).toHaveText("0건 표시");
+    // 비교에 좌표 없는 항구를 넣어도 좌표가 있는 세 항구는 계속 고를 수 있다.
+    await page.getByRole("tab", { name: "지도", exact: true }).click(); await expect(count).toHaveText("3건 표시");
     await page.getByRole("tab", { name: "목록", exact: true }).click(); await expect(count).toHaveText("6건 표시");
     await page.getByLabel("항구 검색", { exact: true }).fill("시험항구2"); await expect(count).toHaveText("1건 표시");
+    await page.getByRole("tab", { name: "지도", exact: true }).click(); await expect(count).toHaveText("1건 표시");
+    await page.getByRole("tab", { name: "목록", exact: true }).click();
+    await expect(page.getByRole("button", { name: "좌표없는항구 선택 해제" })).toBeVisible();
     await page.getByLabel("항구 검색", { exact: true }).fill("미등록검색XYZ"); await expect(count).toHaveText("0건 표시");
   });
 
@@ -195,5 +229,32 @@ for (const width of [375, 1440]) {
       const row = list.getByRole("button", { name: /시험역/ }); await expect(row).toBeVisible();
       const r = (await row.boundingBox())!, l = (await list.boundingBox())!; expect(r.y).toBeGreaterThanOrEqual(l.y);
     } finally { release(); }
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`고속도로 통계는 지연 기준 시각을 밝히고 새로고침 때 복귀한다 ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 880 });
+    let age = 62;
+    await page.route("**/api/**", withAdminIdentity((route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/transport/statistics")) {
+        return route.fulfill({ json: { traffic: [{ route_no: "0010" }] } });
+      }
+      if (!url.pathname.endsWith("/highways/traffic")) return route.fulfill({ status: 404 });
+      const observed = new Date(Date.now() - age * 60_000).toISOString();
+      return route.fulfill({ json: {
+        generated_at: new Date().toISOString(),
+        items: [{ identity_key: "a", route_no: "0010", route_name: "경부선", speed: 37, observed_at: observed, conzone_name: "안성 분기점" }],
+      } });
+    }));
+    await page.goto("/highways/statistics");
+    await expect(page.getByText(/관측 지연 ·/)).toBeVisible();
+    await expect(page.getByText("안성 분기점", { exact: true })).toBeVisible();
+    age = 2;
+    await page.getByRole("button", { name: "새로고침", exact: true }).click();
+    await expect(page.getByText("최근 15분 구간 속도", { exact: true })).toBeVisible();
+    await expect(page.getByText("안성 분기점", { exact: true })).toBeVisible();
+    await expect(page.getByText(/관측 지연 ·/)).toHaveCount(0);
   });
 }
