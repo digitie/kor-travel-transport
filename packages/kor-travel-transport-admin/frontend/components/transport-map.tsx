@@ -205,7 +205,7 @@ function keepCoveredControlVisible(event: React.FocusEvent<HTMLElement>, panel: 
 }
 
 export function TransportMap(props: TransportMapProps) {
-  const { mode = "all", load = transportGet, publicFuel, toolbar, mapOnly = false } = props;
+  const { mode = "all", load = transportGet, publicFuel } = props;
   const map = useTransportMap({ ...props, fuelProducts: publicFuel?.products, fuelFilterQuery: publicFuel?.filterQuery, userPosition: publicFuel?.userPosition });
   const actions = useFuelMapActions(publicFuel, map);
   const rankingProduct = useFuelRankingProduct(map.products);
@@ -221,13 +221,7 @@ export function TransportMap(props: TransportMapProps) {
     data-station-centered={map.centeredStation || undefined}
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}
     onFocus={publicDetailOpen ? event => keepCoveredControlVisible(event, map.detail.current) : undefined}>
-    <MapWorkspace expandable={!mapOnly} ref={map.workspace} className={map.embedded ? "embedded-map" : "transport-map-workspace"}
-      onClickCapture={publicFuel ? undefined : event => captureDetailOpener(event, map.detail, map.detailOpener)}>
-      {!publicFuel && (toolbar || !map.embedded) && <MapSearchFilters {...map} mode={mode} toolbar={toolbar} filterSummary={props.filterSummary} />}
-      <TransportMapTabs map={map} options={props} mode={mode} load={load} fuelSummary={actions.summary}
-        inspector={publicFuel ? undefined : inspector} />
-      {publicFuel && toolbar}
-    </MapWorkspace>
+    <TransportMapWorkspace map={map} options={props} mode={mode} load={load} fuelSummary={actions.summary} inspector={inspector} />
     {publicFuel?.priceOrder !== undefined && <FuelStationList rankingProduct={rankingProduct} sorted={publicFuel.priceOrder} viewport={map.rankingViewport}
       products={map.products} filters={publicFuel.filters} items={map.visiblePoints.map(point => point.place)} clustered={map.serverClustered}
       selectedId={map.current?.id} onCenter={map.centerStation} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
@@ -235,10 +229,23 @@ export function TransportMap(props: TransportMapProps) {
   </section>;
 }
 
-function TransportMapTabs({ map, options, mode, load, fuelSummary, inspector }: {
+type MapPanelProps = {
   map: TransportMapState; options: TransportMapProps; mode: NonNullable<TransportMapProps["mode"]>; load: typeof transportGet;
   fuelSummary?: PublicFuelSummary; inspector?: (panelView: "map" | "list") => ReactNode;
-}) {
+};
+
+function TransportMapWorkspace({ map, options, mode, load, fuelSummary, inspector }: MapPanelProps) {
+  const { publicFuel, toolbar, mapOnly = false } = options;
+  return <MapWorkspace expandable={!mapOnly} ref={map.workspace} className={map.embedded ? "embedded-map" : "transport-map-workspace"}
+    onClickCapture={publicFuel ? undefined : event => captureDetailOpener(event, map.detail, map.detailOpener)}>
+    {!publicFuel && (toolbar || !map.embedded) && <MapSearchFilters {...map} mode={mode} toolbar={toolbar} filterSummary={options.filterSummary} />}
+    <TransportMapTabs map={map} options={options} mode={mode} load={load} fuelSummary={fuelSummary}
+      inspector={publicFuel ? undefined : inspector} />
+    {publicFuel && toolbar}
+  </MapWorkspace>;
+}
+
+function TransportMapTabs({ map, options, mode, load, fuelSummary, inspector }: MapPanelProps) {
   const { publicFuel, mapOnly, feedback, listPlaces = true, listContent } = options;
   const retrying = map.retrying.length > 0 && map.pending.length > 0;
   const status = <MapQueryStatus {...map} feedback={feedback} fuelStatistics={!map.embedded && mode === "fuel"} listAvailable={!mapOnly} />;
