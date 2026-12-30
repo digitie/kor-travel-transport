@@ -47,15 +47,34 @@ map "$request_method:$ev_origin:$http_access_control_request_method" $ev_preflig
 # 직접 호출과 웹 BFF가 같은 backend를 공유한다.
 limit_conn_zone $server_port zone=ev_reads:1m;
 log_format ev_timing '$time_iso8601 $request_method $ev_route $status rt=$request_time urt=$upstream_response_time';
-# 로그인 확인 서브요청의 결과만 사용한다. auth_request가 없거나 204가 아니면 증명을 보내지 않는다.
-map $upstream_status $ev_confirmed_reader {
+# 웹은 같은 호스트의 BFF가 보낸 전용 쿠키 하나만 받는다. 전달 헤더로 발신지를 판정하지 않는다.
+map "$remote_addr:$http_cookie:$http_authorization" $ev_credential {
+    default 0;
+    "~^127[.]0[.]0[.]1:__Host-kt-ev=[A-Za-z0-9._~-]+:$" 1;
+}
+# auth_request는 모든 2xx를 허용하지만 이 계약에서 읽기 주소를 열어 주는 응답은 204뿐이다.
+map $ev_check_status $ev_map_proof {
     default "";
     204 "${TRANSPORT_EV_MAP_TOKEN}";
 }
+# 확인 성공과 전용 서버 증명이 모두 있어야 한다. 미설정이면 upstream에 접근하지 않는다.
+map $ev_map_proof $ev_reader {
+    "" "";
+    default http://127.0.0.1:12302;
+}
 server {
-    auth_request_set $ev_map_proof $ev_confirmed_reader;
     listen 0.0.0.0:${TRANSPORT_EV_API_PORT} sndbuf=256k;
     server_name _;
+    # 공식 nginx 진입점이 컨테이너의 DNS 설정을 읽는다. DNS·인증 장애 중에도 상태 경로는 동작한다.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=60s ipv6=off;
+    resolver_timeout 3s;
+    auth_request /_map_check;
+    auth_request_set $ev_check_status $upstream_status;
+    proxy_ignore_headers X-Accel-Redirect;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header Expires;
+    add_header Cache-Control "private, no-store" always;
+
     access_log /dev/stdout ev_timing;
     # nginx의 오류 문맥에는 검색어와 좌표를 포함한 원문이 붙는다.
     error_log /dev/stderr crit;
@@ -74,6 +93,62 @@ server {
     proxy_hide_header Set-Cookie;
     proxy_hide_header Server-Timing;
 
+    # 관리자·서비스 인증, 쿠키, 위조한 전달 헤더와 요청 본문은 넘기지 않는다.
+    proxy_pass_request_headers off;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host 127.0.0.1;
+    proxy_set_header X-Transport-Listener public;
+    proxy_set_header X-Transport-Map-Client ev;
+    proxy_set_header X-Transport-Read-Proof $ev_map_proof;
+    proxy_http_version 1.1;
+    proxy_method GET;
+
+    location = /health {
+        auth_request off;
+        if ($ev_route != health) { return 404; }
+        if ($request_method !~ ^(GET|HEAD|OPTIONS)$) { return 405; }
+        if ($ev_preflight) { return 204; }
+        if ($request_method = OPTIONS) { return 403; }
+        proxy_pass http://127.0.0.1:12302/health;
+    }
+
+    location = /readyz {
+        auth_request off;
+        if ($ev_route != ready) { return 404; }
+        if ($request_method !~ ^(GET|HEAD|OPTIONS)$) { return 405; }
+        if ($ev_preflight) { return 204; }
+        if ($request_method = OPTIONS) { return 403; }
+        proxy_pass http://127.0.0.1:12302/readyz;
+    }
+
+    location = /_map_check {
+        internal;
+        auth_request off;
+        access_log off;
+        if ($ev_credential = 0) { return 401; }
+        if ($http_origin !~ "^$|^https://ev[.]digitie[.]mywire[.]org$") { return 401; }
+
+        # 고정된 확인 경로에 자격 정보만 보낸다. 원래 경로, 질의, 요청 본문은 보내지 않는다.
+        set $ev_auth_host pinvi-api.digitie.mywire.org;
+        proxy_method GET;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $ev_auth_host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Origin $http_origin;
+        proxy_ssl_server_name on;
+        proxy_ssl_name $ev_auth_host;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 5s;
+        proxy_next_upstream off;
+        proxy_pass https://$ev_auth_host/map-auth/ev/check;
+    }
+
     location / {
         if ($ev_route = "") { return 404; }
         if ($request_method !~ ^(GET|HEAD|OPTIONS)$) { return 405; }
@@ -84,16 +159,6 @@ server {
         if ($ev_preflight) { return 204; }
         if ($request_method = OPTIONS) { return 403; }
 
-        # 관리자·서비스 인증, 쿠키, 위조한 전달 헤더와 요청 본문은 넘기지 않는다.
-        proxy_pass_request_headers off;
-        proxy_pass_request_body off;
-        proxy_set_header Content-Length "";
-        proxy_set_header Host 127.0.0.1;
-        proxy_set_header X-Transport-Listener public;
-        proxy_set_header X-Transport-Map-Client ev;
-        proxy_set_header X-Transport-Read-Proof $ev_map_proof;
-        proxy_http_version 1.1;
-        proxy_method GET;
         proxy_connect_timeout 5s;
         proxy_read_timeout 30s;
         proxy_max_temp_file_size 0;
@@ -106,6 +171,6 @@ server {
         gzip_vary on;
         limit_conn ev_reads 8;
         limit_conn_status 429;
-        proxy_pass http://127.0.0.1:12302;
+        proxy_pass $ev_reader;
     }
 }

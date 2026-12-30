@@ -1,5 +1,6 @@
 "use client";
 
+import { MapLogout } from "./map-session";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LocateFixed } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -234,7 +235,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
   return <main className="public-fuel-surface" aria-label="주변 주유소 유가 지도">
     <TransportMap mode="fuel" load={loadFuel} mapOnly publicFuel={{
       priceOrder, userPosition,
-      mapTools: { locationButton, locationStatus, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
+      mapTools: { locationButton: <>{locationButton}<MapLogout /></>, locationStatus, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
       products, onProductsChange, refreshEnabled, filterQuery, filters, onFiltersChange,
       selectedRegion, onClearRegion: () => setSelectedRegion(undefined),
       linkedProduct: linkedProduct && !temporaryProducts

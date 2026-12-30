@@ -29,6 +29,7 @@ const counts = (items: typeof stations) => ({
 
 type Mock = { received?: string | null; name?: string; map?: (params: URLSearchParams, route: Route) => unknown; onQuery?: (path: string, params: URLSearchParams) => void };
 async function open(page: Page, { received = minutesAgo(3), name: title, map, onQuery }: Mock = {}, path = "/") {
+  await page.route("**/map-auth/ev/session", route => route.fulfill({ json: { authenticated: true, remember_me: true } }));
   await page.route(url => url.hostname !== "127.0.0.1" && url.hostname !== "localhost", route => route.abort());
   await page.route("https://api.vworld.kr/req/wmts/**", route => route.fulfill({
     contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: Buffer.from(MAP_FALLBACK_IMAGE.split(",")[1], "base64"),

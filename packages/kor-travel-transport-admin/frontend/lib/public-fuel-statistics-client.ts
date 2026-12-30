@@ -1,3 +1,4 @@
+import { checkMapSession } from "./map-session-client";
 import { errorRequestId, TransportError } from "./journey";
 import { parseRetryAfter } from "./public-fuel";
 import { GENERIC_FUEL_ERROR } from "./public-fuel-statistics";
@@ -34,7 +35,8 @@ export async function statisticsGet(path: string, signal: AbortSignal, { maxAgeM
   if (stored && !force && now() - stored.at < maxAgeMs) return stored.data;
   const headers: Record<string, string> = { accept: "application/json" };
   if (stored?.etag) headers["if-none-match"] = stored.etag;
-  const response = await fetch(`/api/public/fuel/${path.slice("fuel/".length)}`, { cache: "no-store", credentials: "omit", headers, signal });
+  const response = await fetch(`/api/public/fuel/${path.slice("fuel/".length)}`, { cache: "no-store", credentials: "same-origin", redirect: "error", headers, signal });
+  checkMapSession(response);
   if (response.status === 304 && stored) {
     remember(path, { ...stored, at: now() });
     return stored.data;

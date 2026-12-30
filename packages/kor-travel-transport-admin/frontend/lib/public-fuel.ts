@@ -1,3 +1,4 @@
+import { checkMapSession } from "./map-session-client";
 import { z } from "zod";
 import { errorRequestId, TransportError } from "./journey";
 
@@ -22,8 +23,9 @@ export async function publicFuelGet<T>(path: string, signal?: AbortSignal, reque
     throw new TransportError("허용되지 않은 유가 조회입니다.", 404, 0);
   }
   const response = await request(`/api/public/fuel/${operation}${query ? `?${query}` : ""}`, {
-    cache: "no-store", credentials: "omit", signal,
+    cache: "no-store", credentials: "same-origin", redirect: "error", signal,
   });
+  checkMapSession(response);
   if (!response.ok) {
     const seconds = parseRetryAfter(response.headers.get("retry-after"));
     // backend가 준 한국어 안내(혼잡·시한 초과)는 그대로 보여 준다. 그 밖의 본문은 내부 표현일 수 있어 쓰지 않는다.
@@ -59,8 +61,9 @@ export async function refreshPublicFuel(target: FuelRefreshRequest, request: typ
     headers: { "content-type": "application/json" },
     body: JSON.stringify(target),
     cache: "no-store",
-    credentials: "omit",
+    credentials: "same-origin", redirect: "error",
   });
+  checkMapSession(response);
   if (!response.ok) throw refreshError(response.status, errorRequestId(response));
   const payload: unknown = await response.json();
   const streamedError = streamedRefreshError.safeParse(payload);

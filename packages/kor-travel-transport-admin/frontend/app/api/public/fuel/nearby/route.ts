@@ -1,3 +1,4 @@
+import { authError, mapCookie } from "@/lib/map-session-server";
 import { z } from "zod";
 import { ALL_BRAND_KEYS, NEAR_MIN_STEPS } from "@/lib/public-fuel-filters";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
@@ -44,8 +45,11 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return new NextResponse(null, { status: 422 });
   try {
     const target = new URL("/v1/transport/fuel/nearby", process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:12307");
+    if (target.origin !== "http://127.0.0.1:12307") return authError(503);
+    const cookie = mapCookie(request, "fuel");
+    if (!cookie) return authError(401);
     const response = await fetch(target, {
-      method: "POST", body: JSON.stringify(parsed.data), headers: { "content-type": "application/json", accept: "application/json" },
+      method: "POST", body: JSON.stringify(parsed.data), headers: { cookie, "content-type": "application/json", accept: "application/json" },
       credentials: "omit", cache: "no-store", redirect: "error",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
     });

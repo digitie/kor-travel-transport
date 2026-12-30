@@ -42,10 +42,14 @@ def _proxied_locations(text):
     blocks = re.findall(r"^    (location [^\n]*?) \{\n(.*?)^    \}$", text, flags=re.M | re.S)
     found = {head: body for head, body in blocks if "proxy_pass " in body}
     assert sum(body.count("proxy_pass ") for body in found.values()) == text.count("proxy_pass ")
+    # 내부 확인 경로를 제외한 데이터 프록시 집합은 기존과 같아야 한다.
+    auth = found.pop("location = /_map_check")
+    assert "internal;" in auth and "auth_request off;" in auth
+    assert "proxy_pass https://$fuel_auth_host/map-auth/fuel/check;" in auth
     return found
 
 
-def test_fuel_compose_is_separate_two_role_reader_without_database_or_secrets():
+def test_fuel_compose_is_separate_two_role_reader_with_only_its_map_proof():
     config = yaml.safe_load((ROOT / "docker-compose.fuel.yml").read_text())
     assert config["name"] == "kor-travel-transport-fuel"
     services = config["services"]
@@ -53,7 +57,9 @@ def test_fuel_compose_is_separate_two_role_reader_without_database_or_secrets():
     assert all(service["network_mode"] == "host" for service in services.values())
     assert all("env_file" not in service and "volumes" not in service for service in services.values())
     gateway, web = services["fuel-api-gateway"], services["fuel-web"]
-    assert set(gateway["environment"]) == {"TRANSPORT_FUEL_API_PORT"}
+    assert set(gateway["environment"]) == {"TRANSPORT_FUEL_API_PORT", "TRANSPORT_FUEL_MAP_TOKEN"}
+    assert gateway["environment"]["TRANSPORT_FUEL_MAP_TOKEN"] == "${TRANSPORT_FUEL_MAP_TOKEN:-}"
+    assert "TRANSPORT_FUEL_MAP_TOKEN" not in web["environment"]
     assert gateway["environment"]["TRANSPORT_FUEL_API_PORT"].endswith(":-12307}")
     assert web["environment"]["TRANSPORT_UI_MODE"] == "fuel"
     assert web["environment"]["BACKEND_INTERNAL_URL"].startswith("http://127.0.0.1:")
@@ -72,7 +78,7 @@ def test_gateway_uses_fixed_fuel_alias_and_rejects_other_readers_and_credentials
     text = (ROOT / "deploy/transport-fuel/api-gateway.conf.template").read_text()
     assert "location = /v1/transport/fuel/places" in text
     # kind와 판정한 limit을 마지막에 붙여 Starlette의 마지막 값 규칙으로 고정한다.
-    assert ("http://127.0.0.1:12302/v1/transport/features/places?$args&kind=fuel_station"
+    assert ("$fuel_reader/v1/transport/features/places?$args&kind=fuel_station"
             "&limit=$fuel_places_limit;") in text
     assert "proxy_method GET;" in text
     assert "proxy_set_header Host 127.0.0.1;" in text
@@ -87,8 +93,9 @@ def test_gateway_uses_fixed_fuel_alias_and_rejects_other_readers_and_credentials
     assert "|price-distribution|" in text
     assert "|statistics|price-distribution|" in text
     # 장기 추이는 동시 상한이 있는 정확 일치 location이다(정규식에서 뺐다).
-    assert "location = /v1/transport/fuel/statistics/history {" in text and "statistics/history|" not in text
-    assert "|nearby|" not in text
+    assert "location = /v1/transport/fuel/statistics/history {" in text
+    assert not any("statistics/history" in head for head in _proxied_locations(text) if head.startswith("location ~"))
+    assert not any("nearby" in head for head in _proxied_locations(text) if head.startswith("location ~"))
     assert "|area-catalog|" in text
     assert "regions" not in text and "/mcp" not in text and "/exports/" not in text
     assert "$arg_zoom" not in text and "zoom=" not in text
@@ -130,6 +137,38 @@ def test_nearby_gateway_accepts_only_the_bounded_body_reader():
     for directive in ('if ($request_method != POST) { return 405; }', 'if ($args != "") { return 400; }',
                       'client_max_body_size 1k;', 'proxy_method POST;', 'limit_conn fuel_nearby 2;',
                       'limit_conn_status 429;', 'error_page 429 = @fuel_nearby_busy;',
-                      'proxy_pass http://127.0.0.1:12302/v1/transport/fuel/nearby;'):
+                      'proxy_pass $fuel_reader/v1/transport/fuel/nearby;'):
         assert directive in block
     assert "limit_conn_zone $server_port zone=fuel_nearby:1m;" in text
+
+
+def test_only_verified_sessions_reach_fuel_and_ev_readers():
+    for app in ("ev", "fuel"):
+        root = ROOT / "deploy" / f"transport-{app}"
+        text = (root / "api-gateway.conf.template").read_text()
+        assert "ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1" in (root / "Dockerfile.gateway").read_text()
+        server = text.split("server {", 1)[1].split("    location", 1)[0]
+        assert "auth_request /_map_check;" in server
+        assert f"auth_request_set ${app}_check_status $upstream_status;" in server
+        assert "proxy_pass_request_headers off;" in server
+        assert 'add_header Cache-Control "private, no-store" always;' in server
+        token = "TRANSPORT_" + app.upper() + "_MAP_TOKEN"
+        assert f'map ${app}_check_status ${app}_map_proof {{\n    default "";\n    204 "${{{token}}}";\n}}' in text
+        assert f'map ${app}_map_proof ${app}_reader {{\n    "" "";\n    default http://127.0.0.1:12302;\n}}' in text
+        assert f"proxy_set_header X-Transport-Map-Client {app};" in server
+        assert f"proxy_set_header X-Transport-Read-Proof ${app}_map_proof;" in server
+        assert text.count("auth_request off;") == 3
+        for path in ("health", "readyz"):
+            block = text.split(f"    location = /{path} {{", 1)[1].split("\n    }", 1)[0]
+            assert "auth_request off;" in block
+            assert f"proxy_pass http://127.0.0.1:12302/{path};" in block
+        block = text.split("    location = /_map_check {", 1)[1].split("\n    }", 1)[0]
+        assert "auth_request off;" in block
+        assert "internal;" in block and "proxy_pass_request_body off;" in block
+        assert "proxy_method GET;" in block and "proxy_pass_request_headers off;" in block
+        assert f"set ${app}_auth_host pinvi-api.digitie.mywire.org;" in block
+        assert f"proxy_pass https://${app}_auth_host/map-auth/{app}/check;" in block
+        assert "proxy_ssl_verify on;" in block and "proxy_ssl_server_name on;" in block
+        assert "proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;" in block
+        assert ("proxy_set_header Authorization $http_authorization;" in block) == (app == "fuel")
+        assert text.count("proxy_set_header Cookie $http_cookie;") == 1

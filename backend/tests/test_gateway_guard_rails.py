@@ -81,7 +81,7 @@ def _returned_json(block: str, status: int) -> dict:
     ("admin", "/v1/transport/features/places",
      "proxy_pass http://127.0.0.1:12302/v1/transport/features/places?$args&limit=$transport_places_limit;"),
     ("fuel", "/v1/transport/fuel/places",
-     "proxy_pass http://127.0.0.1:12302/v1/transport/features/places?$args&kind=fuel_station"
+     "proxy_pass $fuel_reader/v1/transport/features/places?$args&kind=fuel_station"
      "&limit=$fuel_places_limit;"),
 ])
 def test_places_limit_is_the_last_upstream_query_value_and_invalid_is_problem_json(name, location, upstream):
@@ -150,7 +150,12 @@ def test_timing_access_log_has_durations_but_no_query_or_request_line(name, form
         assert forbidden not in fmt, forbidden
     # 경로 변수는 디코드 전 요청 경로에서 query(? 뒤)를 뗀 값이다.
     path_map = text.split(f"map $request_uri {path_variable} {{", 1)[1].split("\n}", 1)[0]
-    assert "~^([^?]*) $1;" in path_map
+    if name == "fuel":
+        assert "~^([^?]*) $1;" not in path_map
+        assert "/v1/transport/fuel/stations/id/price-history;" in path_map
+        assert 'default "-";' in path_map
+    else:
+        assert "~^([^?]*) $1;" in path_map
     assert re.match(r"^([^?]*)", "/v1/service/exports/fuel-stations?cursor=SECRET").group(1) == (
         "/v1/service/exports/fuel-stations")
     server = text.split("server {", 1)[1]
@@ -318,7 +323,7 @@ def test_public_fuel_places_never_buffers_to_temp_files_and_bounds_total_memory(
     # location의 add_header는 server 목록 상속을 끊으므로 CORS 줄을 모두 다시 적어야 한다.
     server = text.split("server {", 1)[1].split("    location", 1)[0]
     cors = re.findall(r"^    (add_header [^\n]+;)$", server, re.M)
-    assert len(cors) == 5
+    assert len(cors) == 6 and 'add_header Cache-Control "private, no-store" always;' in cors
     for line in cors:
         assert "        " + line in busy, line
 
@@ -352,7 +357,7 @@ def test_public_fuel_history_has_its_own_concurrency_cap_on_both_gateways():
                       "keepalive_timeout 5s;", "reset_timedout_connection on;",
                       "limit_conn_log_level warn;", "error_page 429 = @fuel_history_busy;",
                       "if ($fuel_preflight = 2) { return 403; }", "if ($fuel_preflight = 1) { return 204; }",
-                      "proxy_pass http://127.0.0.1:12302;"):
+                      "proxy_pass $fuel_reader;"):
         assert directive in block, directive
     assert "proxy_hide_header" not in block and "add_header" not in block  # server 단위 CORS·숨김 상속 유지
     identity = _per_request(block) + 4 * 1024
@@ -374,7 +379,7 @@ def test_public_fuel_history_has_its_own_concurrency_cap_on_both_gateways():
     assert problem["status"] == 429 and problem["instance"] == HISTORY and re.search(r"[가-힣]", problem["detail"])
     server = fuel.split("server {", 1)[1].split("    location", 1)[0]
     cors = re.findall(r"^    (add_header [^\n]+;)$", server, re.M)
-    assert len(cors) == 5
+    assert len(cors) == 6 and 'add_header Cache-Control "private, no-store" always;' in cors
     for line in cors:
         assert "        " + line in busy, line
 

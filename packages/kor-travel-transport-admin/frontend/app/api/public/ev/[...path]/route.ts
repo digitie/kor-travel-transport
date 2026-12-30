@@ -1,3 +1,4 @@
+import { authError, mapCookie } from "@/lib/map-session-server";
 import { readBoundedText } from "@kor-travel/ui/admin-request";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -75,8 +76,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     if (!/^http:\/\/127\.0\.0\.1:12309\/?$/.test(base)) throw new Error("충전소 게이트웨이 주소 오류");
     const target = new URL(health ? "/readyz" : "/v1/transport/ev/" + path.join("/"), base);
     target.search = search.toString();
+    const cookie = health ? undefined : mapCookie(request, "ev");
+    if (!health && !cookie) return authError(401);
     const response = await fetch(target, {
-      headers: { accept: "application/json", "accept-encoding": "identity" },
+      headers: { ...(cookie ? { cookie } : {}), accept: "application/json", "accept-encoding": "identity" },
       credentials: "omit", redirect: "error", cache: "no-store",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
     });
@@ -98,9 +101,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     if (body === null || !response.headers.get("content-type")?.startsWith("application/json")) {
       throw new Error("충전소 응답 오류");
     }
-    // 지도와 검색은 상태를 받는 간격보다 짧게 다시 쓴다.
-    const cache = map || found ? { "cache-control": "public, max-age=60" } : {};
-    return new NextResponse(body, { headers: { ...headers, ...cache, "content-type": "application/json" } });
+    return new NextResponse(body, { headers: { ...headers, "content-type": "application/json" } });
   } catch {
     return new NextResponse(null, { status: 502, headers });
   }

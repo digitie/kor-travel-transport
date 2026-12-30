@@ -12,7 +12,7 @@ const fetchUpstream = vi.fn();
 function post({ from = origin, body = '{"station_id":12}', contentType = "application/json" } = {}) {
   return new NextRequest(endpoint, {
     method: "POST",
-    headers: { origin: from, "content-type": contentType, authorization: "Bearer untrusted", cookie: "browser=untrusted" },
+    headers: { origin: from, "content-type": contentType, cookie: "__Host-kt-fuel=example-fixture-session-123; browser=untrusted" },
     body,
   });
 }
@@ -23,7 +23,9 @@ beforeEach(() => {
   vi.stubEnv("FUEL_REFRESH_INTERNAL_TOKEN", "fixture-only-fuel-manual-refresh-token");
   vi.stubEnv("FUEL_REFRESH_PUBLIC_ORIGIN", origin);
   fetchUpstream.mockReset();
-  vi.stubGlobal("fetch", fetchUpstream);
+  vi.stubGlobal("fetch", (url: URL | string, init?: RequestInit) =>
+    String(url) === "https://pinvi-api.digitie.mywire.org/map-auth/fuel/check"
+      ? Promise.resolve(new Response(null, { status: 204 })) : fetchUpstream(url, init));
 });
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
