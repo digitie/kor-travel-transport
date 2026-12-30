@@ -30,7 +30,7 @@ import { hasFuelPrice, hasCoordinates } from "@web/lib/journey";
 import { stationAppShare } from "@web/lib/fuel-station-links";
 import { distanceKm } from "@web/lib/nearby";
 import { request } from "./api";
-import { Action, Tool, useColors } from "./ui";
+import { Action, rowShape, Tool, useColors } from "./ui";
 import type { Camera, Result, StationRef, Coord } from "./model";
 type Row = StationRef & {
   name: string;
@@ -179,12 +179,12 @@ export function Board({
     >
       <View
         style={{
-          height: 5,
-          width: 40,
-          marginTop: 9,
+          height: 4,
+          width: 36,
+          marginTop: 10,
           alignSelf: "center",
-          backgroundColor: c.line,
-          borderRadius: 4,
+          backgroundColor: c.outline,
+          borderRadius: 2,
         }}
       />
       <View
@@ -199,12 +199,13 @@ export function Board({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="목록 접기 또는 펼치기"
+          accessibilityState={{ expanded }}
           onPress={fold}
           style={{ flex: 1, minHeight: 48, justifyContent: "center" }}
         >
           <Text
             numberOfLines={1}
-            style={{ fontSize: 19, fontWeight: "800", color: c.text }}
+            style={{ fontSize: 20, fontWeight: "800", color: c.text }}
           >
             {sorted ? "최저가순" : "주유소"}{" "}
             {total != null ? total.toLocaleString("ko-KR") + "곳" : ""}
@@ -216,21 +217,34 @@ export function Board({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="정렬 기준 유종"
+          accessibilityLabel={"정렬 기준 유종, " + fuelProductLabel(product)}
           onPress={choose}
-          style={{ minHeight: 48, justifyContent: "center" }}
+          style={({ pressed }) => ({
+            minHeight: 48,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingLeft: 14,
+            paddingRight: 10,
+            borderRadius: pressed ? 14 : 24,
+            backgroundColor: pressed ? c.pressed : c.tonal,
+          })}
         >
-          <Text style={{ color: c.primary, fontWeight: "700" }}>
-            {fuelProductLabel(product)} ▾
+          <Text style={{ color: c.text, fontWeight: "700" }}>
+            {fuelProductLabel(product)}
           </Text>
+          <ChevronDown size={18} color={c.text} />
         </Pressable>
         <Tool
+          tonal
           icon={ArrowDownWideNarrow}
-          label={sorted ? "최저가순 끄기" : "최저가순 켜기"}
+          label="최저가순"
+          checked={sorted}
           on={sorted}
           onPress={toggle}
         />
         <Tool
+          flat
           icon={expanded ? ChevronDown : ChevronUp}
           label={expanded ? "목록 접기" : "목록 펼치기"}
           onPress={fold}
@@ -256,21 +270,25 @@ export function Board({
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                paddingHorizontal: 12,
-                borderTopWidth: 1,
-                borderColor: c.line,
-                paddingVertical: 7,
+                marginHorizontal: 12,
+                marginBottom: 2,
+                backgroundColor: c.soft,
+                overflow: "hidden",
+                ...rowShape(index === 0, index === rows.length - 1),
               }}
             >
               <Pressable
                 accessibilityRole="button"
                 onPress={() => open(r)}
-                style={{
+                style={({ pressed }) => ({
                   flex: 1,
-                  minHeight: 58,
+                  minHeight: 68,
                   gap: 4,
+                  paddingLeft: 14,
+                  paddingVertical: 8,
                   justifyContent: "center",
-                }}
+                  backgroundColor: pressed ? c.pressed : "transparent",
+                })}
               >
                 <View
                   style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
@@ -306,7 +324,8 @@ export function Board({
               <Text
                 style={{
                   fontWeight: "900",
-                  fontSize: 19,
+                  fontSize: 20,
+                  fontVariant: ["tabular-nums"],
                   color: sorted && index === 0 ? c.primary : c.text,
                   paddingHorizontal: 4,
                 }}
@@ -314,11 +333,13 @@ export function Board({
                 {r.price?.toLocaleString("ko-KR") ?? "—"}
               </Text>
               <Tool
+                flat
                 label={r.name + " 지도 중심으로"}
                 icon={Crosshair}
                 onPress={() => center(r.coordinate)}
               />
               <Tool
+                flat
                 label={r.name + " 주소 공유"}
                 icon={Share2}
                 onPress={() => {

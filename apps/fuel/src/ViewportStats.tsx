@@ -10,7 +10,8 @@ import {
   type FuelCenterSigungu,
   type FuelViewportSigungu,
 } from "@web/lib/fuel-price-distribution";
-import { Sheet, Action, Chip, useColors } from "./ui";
+import { ChartNoAxesCombined, ChevronRight } from "lucide-react-native";
+import { Sheet, Action, Group, Rows, useColors } from "./ui";
 import {
   productRows,
   rankedRegions,
@@ -166,7 +167,9 @@ export function ViewportStats({
                   }
                   onPress={() => setOpen(true)}
                 />
-                {clear && <Action label="지역 선택 해제" onPress={clear} />}
+                {clear && (
+                  <Action outline label="지역 선택 해제" onPress={clear} />
+                )}
               </View>
             )}
             {!rows.length && (
@@ -231,19 +234,15 @@ export function ViewportStats({
             {!!codes.length && (
               <>
                 <Text style={heading}>지역별 평균가</Text>
-                <View
-                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
-                >
-                  {codes.map((code) => (
-                    <View key={code} style={{ minHeight: 48 }}>
-                      <Chip
-                        selected={product === code}
-                        label={fuelProductLabel(code)}
-                        onPress={() => setChoice(code)}
-                      />
-                    </View>
-                  ))}
-                </View>
+                <Group
+                  label="유종"
+                  value={product}
+                  options={codes.map((code) => ({
+                    value: code,
+                    label: fuelProductLabel(code),
+                  }))}
+                  onPick={setChoice}
+                />
                 {average != null && (
                   <Text style={{ color: c.muted }}>
                     지도 범위 평균 {won(average)}/L 대비 · 낮은 가격순
@@ -290,9 +289,16 @@ export function ViewportStats({
             )}
           </>
         )}
-        <Action
-          label={fuelProductLabel(product) + " 지역·기간별 전체 통계"}
-          onPress={() => onStats(product)}
+        <Rows
+          items={[
+            {
+              key: "stats",
+              label: fuelProductLabel(product) + " 지역·기간별 전체 통계",
+              icon: ChartNoAxesCombined,
+              trailing: ChevronRight,
+              onPress: () => onStats(product),
+            },
+          ]}
         />
       </View>
     </Sheet>

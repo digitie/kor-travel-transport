@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Alert, Linking, Text, View } from "react-native";
+import { Linking, Text, ToastAndroid, View } from "react-native";
+import { MapPin } from "lucide-react-native";
 import {
   STALE_STATISTICS_HOURS,
   formatPrice as money,
@@ -9,7 +10,7 @@ import {
   type PublicFuelMetrics as Metrics,
 } from "@web/lib/public-fuel-statistics";
 import { fuelChartTime } from "@web/lib/fuel-chart-model";
-import { Action, useColors } from "../ui";
+import { Action, Disclosure, useColors } from "../ui";
 import { Grid, Note, Status, origin, styles, useCurrent } from "./common";
 
 function Station({
@@ -38,10 +39,14 @@ function Station({
       )}
       {href ? (
         <Action
+          icon={MapPin}
           label="지도에서 보기"
           onPress={() =>
             void Linking.openURL(origin + href).catch(() =>
-              Alert.alert("유가 지도를 열 수 없습니다."),
+              ToastAndroid.show(
+                "유가 지도를 열 수 없습니다.",
+                ToastAndroid.LONG,
+              ),
             )
           }
         />
@@ -84,8 +89,9 @@ function Ties({
     list?.filter((s) => s.price === item.minimum_price).slice(0, 10) ?? [];
   return (
     <>
-      <Action
-        label={"같은 최저가 " + count + "곳 " + (open ? "접기" : "보기")}
+      <Disclosure
+        label={"같은 최저가 " + count + "곳"}
+        open={open}
         onPress={() => toggle(!open)}
       />
       {open && (

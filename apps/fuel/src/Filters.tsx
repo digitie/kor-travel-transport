@@ -28,7 +28,7 @@ import {
   fuelRegionDefault,
   type FuelRegionDefault,
 } from "@web/lib/public-fuel-region";
-import { Action, Chip, Sheet, useColors } from "./ui";
+import { Action, Chip, Group, rowShape, Sheet, useColors } from "./ui";
 import { get } from "./api";
 import {
   parseCatalog,
@@ -107,21 +107,23 @@ export function Filters({
             : "유종을 하나만 선택하면 가격 범위를 정할 수 있어요."}
         </Text>
         {single && (
-          <View style={styles.wrap}>
-            <Chip
-              label="전체"
-              selected={filters.near_min == null}
-              onPress={() => update({ near_min: null })}
-            />
-            {NEAR_MIN_STEPS.map((step) => (
-              <Chip
-                key={step}
-                label={`+${step}원`}
-                selected={filters.near_min === step}
-                onPress={() => update({ near_min: step })}
-              />
-            ))}
-          </View>
+          <Group
+            label="지도 최저가 범위"
+            value={String(filters.near_min ?? "")}
+            options={[
+              { value: "", label: "전체" },
+              ...NEAR_MIN_STEPS.map((step) => ({
+                value: String(step),
+                label: `+${step}원`,
+              })),
+            ]}
+            onPick={(value) =>
+              update({
+                near_min:
+                  NEAR_MIN_STEPS.find((step) => String(step) === value) ?? null,
+              })
+            }
+          />
         )}
       </View>
 
@@ -140,14 +142,19 @@ export function Filters({
       </View>
 
       <View style={styles.section}>
-        <Heading>브랜드</Heading>
-        <Chip
-          label="브랜드 전체 선택"
-          selected={!filters.brands.length}
-          onPress={() => update({ brands: [] })}
-        />
-        <View style={[styles.group, { backgroundColor: c.soft }]}>
-          {BRAND_FILTERS.map((brand) => {
+        <View style={styles.title}>
+          <View style={styles.flex}>
+            <Heading>브랜드</Heading>
+          </View>
+          <Action
+            text
+            label="브랜드 전체 선택"
+            disabled={!filters.brands.length}
+            onPress={() => update({ brands: [] })}
+          />
+        </View>
+        <View style={styles.group}>
+          {BRAND_FILTERS.map((brand, i) => {
             const relevant = brandRelevant(brand, products);
             const checked = isBrandChecked(filters, brand.key);
             const next = toggleBrand(filters, brand.key, !checked, products);
@@ -162,7 +169,8 @@ export function Filters({
                 onPress={() => onChange(products, next)}
                 style={({ pressed }) => [
                   styles.row,
-                  { backgroundColor: pressed ? c.tint : c.soft },
+                  { backgroundColor: pressed ? c.pressed : c.soft },
+                  rowShape(i === 0, i === BRAND_FILTERS.length - 1),
                 ]}
               >
                 <View
@@ -199,14 +207,25 @@ export function Filters({
                   style={[
                     styles.box,
                     {
-                      borderColor: checked ? c.primary : c.muted,
-                      backgroundColor: checked ? c.primary : c.surface,
-                      opacity: relevant ? 1 : 0.45,
+                      borderColor: !relevant
+                        ? c.line
+                        : checked
+                          ? c.primary
+                          : c.outline,
+                      backgroundColor: !relevant
+                        ? c.disabled
+                        : checked
+                          ? c.primary
+                          : c.surface,
                     },
                   ]}
                 >
                   {checked && (
-                    <Check size={16} color={c.onPrimary} strokeWidth={3} />
+                    <Check
+                      size={16}
+                      color={relevant ? c.onPrimary : c.muted}
+                      strokeWidth={3}
+                    />
                   )}
                 </View>
               </Pressable>
@@ -216,6 +235,7 @@ export function Filters({
       </View>
       <View style={styles.actions}>
         <Action
+          outline
           label="초기화"
           disabled={!dirty}
           onPress={() => onChange([], DEFAULT_PUBLIC_FUEL_FILTERS)}
@@ -275,11 +295,11 @@ function AreaColumn({
                 styles.row,
                 {
                   backgroundColor: active
-                    ? c.primary
+                    ? c.tint
                     : pressed
-                      ? c.tint
+                      ? c.pressed
                       : c.soft,
-                  borderRadius: active ? 18 : 0,
+                  borderRadius: active || pressed ? 18 : 0,
                 },
               ]}
             >
@@ -287,7 +307,7 @@ function AreaColumn({
                 style={[
                   styles.flex,
                   {
-                    color: active ? c.onPrimary : c.text,
+                    color: active ? c.onTint : c.text,
                     fontWeight: active ? "700" : "400",
                     fontSize: 15,
                   },
@@ -295,7 +315,7 @@ function AreaColumn({
               >
                 {label}
               </Text>
-              {active && <Check size={18} color={c.onPrimary} />}
+              {active && <Check size={18} color={c.onTint} />}
             </Pressable>
           );
         })}
@@ -398,8 +418,10 @@ export function Regions({
         </View>
       )}
       <View style={styles.actions}>
-        <Action label="취소" onPress={onClose} />
-        {selected && <Action label="해제" onPress={() => confirm(null)} />}
+        <Action text label="취소" onPress={onClose} />
+        {selected && (
+          <Action outline label="해제" onPress={() => confirm(null)} />
+        )}
         <Action
           primary
           label="이동"
@@ -426,12 +448,13 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   columns: { flexDirection: "row", gap: 10 },
-  group: { borderRadius: 22, overflow: "hidden" },
+  group: { gap: 2 },
+  title: { flexDirection: "row", alignItems: "center", gap: 8 },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    minHeight: 52,
+    minHeight: 56,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },

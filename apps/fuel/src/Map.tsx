@@ -333,9 +333,9 @@ export const MapCanvas = memo(function MapCanvas({
                   numberOfLines={1}
                   style={{
                     color: focus || hot ? "#004c40" : c.muted,
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: "800",
-                    maxWidth: 78,
+                    maxWidth: 84,
                   }}
                 >
                   {hot ? "★ " : ""}

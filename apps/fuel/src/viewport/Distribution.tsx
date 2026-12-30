@@ -12,7 +12,8 @@ import {
   type FuelPriceDistribution,
 } from "@web/lib/fuel-price-distribution";
 import { get } from "../api";
-import { Action, Chip, useColors } from "../ui";
+import { ChartNoAxesCombined, ChevronRight } from "lucide-react-native";
+import { Action, Chip, Group, Rows, useColors } from "../ui";
 import { PriceChart } from "./PriceChart";
 
 type Props = {
@@ -78,17 +79,15 @@ export function Distribution({
       >
         {label}
       </Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {FUEL_CHART_ORDER.map((code) => (
-          <View key={code} style={{ minHeight: 48 }}>
-            <Chip
-              label={fuelProductLabel(code)}
-              selected={product === code}
-              onPress={() => setProduct(code)}
-            />
-          </View>
-        ))}
-      </View>
+      <Group
+        label="유종"
+        value={product}
+        options={FUEL_CHART_ORDER.map((code) => ({
+          value: code,
+          label: fuelProductLabel(code),
+        }))}
+        onPick={setProduct}
+      />
       {isError && !isFetching ? (
         unavailable(error) ? (
           <Text style={note}>이 지역은 가격 분포를 제공하지 않습니다.</Text>
@@ -188,11 +187,18 @@ export function Distribution({
           )}
         </>
       )}
-      <Action
-        label={productName + " 지역·기간별 전체 통계"}
-        onPress={() => onStats(product)}
+      <Rows
+        items={[
+          {
+            key: "stats",
+            label: productName + " 지역·기간별 전체 통계",
+            icon: ChartNoAxesCombined,
+            trailing: ChevronRight,
+            onPress: () => onStats(product),
+          },
+        ]}
       />
-      {onClear && <Action label="지역 선택 해제" onPress={onClear} />}
+      {onClear && <Action outline label="지역 선택 해제" onPress={onClear} />}
     </View>
   );
 }

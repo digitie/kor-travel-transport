@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, AppState, View } from "react-native";
+import { AppState, ToastAndroid, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import {
   ALL_ROUTES,
@@ -24,7 +24,8 @@ import {
   type RegionOption,
 } from "@web/lib/public-fuel-statistics";
 import { fuelProductLabel } from "@web/lib/transport-presentation";
-import { Action, Chip, Sheet, useColors } from "./ui";
+import { Copy, Map as MapIcon } from "lucide-react-native";
+import { Action, Chip, Disclosure, Group, Sheet, useColors } from "./ui";
 import { Card, Note, Status, origin, styles, useCurrent } from "./stats/common";
 import { Current } from "./stats/Current";
 import { Trend } from "./stats/Trend";
@@ -45,15 +46,16 @@ function Picker({
   const label = options.find((o) => o.key === value)?.label;
   return (
     <View style={{ gap: 6 }}>
-      <Action
-        label={title + " · " + (label || "선택") + (open ? "  ▴" : "  ▾")}
+      <Disclosure
+        label={title + " · " + (label || "선택")}
+        open={open}
         onPress={() => setOpen(!open)}
       />
       {open && (
         <View
           style={[
             styles.row,
-            { backgroundColor: c.soft, borderRadius: 18, padding: 8 },
+            { backgroundColor: c.soft, borderRadius: 18, padding: 10 },
           ]}
         >
           {options.map((o) => (
@@ -195,25 +197,29 @@ export function Statistics({
       statisticsViewQuery(resolved, { keepProduct: true });
     try {
       if (await Clipboard.setStringAsync(url)) {
-        Alert.alert("통계 링크를 복사했습니다.");
+        ToastAndroid.show("통계 링크를 복사했습니다.", ToastAndroid.LONG);
         return;
       }
     } catch {}
-    Alert.alert("링크를 복사할 수 없습니다.");
+    ToastAndroid.show("링크를 복사할 수 없습니다.", ToastAndroid.LONG);
   }
   return (
     <Sheet title="지역별 유가 통계" onClose={onClose}>
       <View style={{ gap: 14, paddingBottom: 18 }}>
-        <View style={styles.row}>
-          {PUBLIC_FUEL_AREAS.map(([key, title]) => (
-            <Chip
-              key={key}
-              label={title}
-              selected={area === key}
-              onPress={() => update({ area: key, region: "" })}
-            />
-          ))}
-        </View>
+        <Group
+          label="지역 단위"
+          value={area}
+          options={PUBLIC_FUEL_AREAS.map(([value, label]) => ({
+            value,
+            label,
+          }))}
+          onPick={(key) =>
+            update({
+              area: key as PublicFuelStatisticsView["area"],
+              region: "",
+            })
+          }
+        />
         {area !== "nationwide" && (
           <>
             {scope === "highways" && !(wantsAll && routes.isPending) && (
@@ -229,17 +235,16 @@ export function Statistics({
             )}
           </>
         )}
-        <View style={styles.row}>
-          {PUBLIC_FUEL_PRODUCTS.map((code) => (
-            <Chip
-              key={code}
-              label={fuelProductLabel(code)}
-              selected={view.product === code}
-              disabled={highway && !HIGHWAY_PRODUCTS.includes(code)}
-              onPress={() => update({ product: code })}
-            />
-          ))}
-        </View>
+        <Group
+          label="유종"
+          value={view.product}
+          options={PUBLIC_FUEL_PRODUCTS.map((code) => ({
+            value: code,
+            label: fuelProductLabel(code),
+            disabled: highway && !HIGHWAY_PRODUCTS.includes(code),
+          }))}
+          onPick={(product) => update({ product })}
+        />
         {highway && (
           <Note>고속도로 휴게소는 휘발유·경유·LPG 가격만 제공합니다.</Note>
         )}
@@ -287,9 +292,10 @@ export function Statistics({
           />
         )}
         <View style={styles.row}>
-          <Action label="통계 링크 복사" onPress={copy} />
+          <Action icon={Copy} label="통계 링크 복사" onPress={copy} />
           <Action
             primary
+            icon={MapIcon}
             label={name + " 지도"}
             onPress={() => onMap(view.product)}
           />

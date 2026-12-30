@@ -19,7 +19,7 @@ import {
   type FuelSigunguDistribution,
 } from "@web/lib/fuel-price-distribution";
 import { fuelProductLabel } from "@web/lib/transport-presentation";
-import { Action, Chip, useColors } from "../ui";
+import { Chip, Disclosure, useColors } from "../ui";
 import { styles as s } from "./common";
 
 export function Distribution({ data }: { data: FuelPriceDistribution }) {
@@ -83,8 +83,9 @@ export function Distribution({ data }: { data: FuelPriceDistribution }) {
         </Text>
       ) : (
         <>
-          <Action
-            label={expanded ? "가격 분포 접기" : "지역 가격 분포 보기"}
+          <Disclosure
+            label="지역 가격 분포"
+            open={expanded}
             onPress={() => setExpanded(!expanded)}
           />
           {expanded && <Chart local={local} data={data} />}
@@ -162,7 +163,7 @@ function Chart({
           { length: 1 + Math.round((max - min) / interval) },
           (_, i) => min + interval * i,
         ).map((p) => (
-          <Label key={p} x={0} y={y(p) + 4} fill={c.muted} fontSize={11}>
+          <Label key={p} x={0} y={y(p) + 4} fill={c.muted} fontSize={12}>
             {won(p)}
           </Label>
         ))}
@@ -204,6 +205,7 @@ function Chart({
             y={165}
             textAnchor={p === 100 ? "end" : "middle"}
             fill={c.muted}
+            fontSize={12}
           >
             {p + "%"}
           </Label>
@@ -255,8 +257,9 @@ function Chart({
           percent,
         )}
       </Text>
-      <Action
-        label={table ? "구간별 표 접기" : "구간별 표 보기"}
+      <Disclosure
+        label="구간별 표"
+        open={table}
         onPress={() => setTable(!table)}
       />
       {table &&

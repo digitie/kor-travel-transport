@@ -32,10 +32,21 @@ export function Login({ phase, message }: ReturnType<typeof snapshot>) {
         <View
           style={{ maxWidth: 380, width: "100%", alignSelf: "center", gap: 16 }}
         >
-          <Fuel color={c.primary} size={40} />
+          <View
+            style={{
+              width: 80,
+              height: 80,
+              borderRadius: 28,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: c.tint,
+            }}
+          >
+            <Fuel color={c.onTint} size={40} />
+          </View>
           <Text
             accessibilityRole="header"
-            style={{ color: c.text, fontSize: 26, fontWeight: "700" }}
+            style={{ color: c.text, fontSize: 32, fontWeight: "800" }}
           >
             유가 지도
           </Text>
@@ -46,38 +57,46 @@ export function Login({ phase, message }: ReturnType<typeof snapshot>) {
           )}
           {phase === "guest" ? (
             <>
-              <Text style={{ color: c.muted }}>
+              <Text style={{ color: c.muted, fontSize: 16, lineHeight: 24 }}>
                 주유소와 가격 정보를 보려면 Google 계정으로 로그인해 주세요.
               </Text>
               <Pressable
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: remember }}
                 onPress={() => setRemember((v) => !v)}
-                style={{
+                style={({ pressed }) => ({
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 10,
-                  minHeight: 48,
-                }}
+                  gap: 14,
+                  minHeight: 56,
+                  paddingHorizontal: 18,
+                  borderRadius: pressed ? 12 : 20,
+                  backgroundColor: pressed ? c.pressed : c.soft,
+                })}
               >
                 <View
                   style={{
                     width: 24,
                     height: 24,
-                    borderRadius: 5,
+                    borderRadius: 7,
                     borderWidth: 2,
-                    borderColor: c.primary,
-                    backgroundColor: remember ? c.primary : c.bg,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderColor: remember ? c.primary : c.outline,
+                    backgroundColor: remember ? c.primary : c.surface,
                   }}
                 >
-                  {remember && <Check color={c.onPrimary} size={20} />}
+                  {remember && (
+                    <Check color={c.onPrimary} size={16} strokeWidth={3} />
+                  )}
                 </View>
-                <Text style={{ color: c.text, flexShrink: 1 }}>
+                <Text style={{ color: c.text, fontSize: 16, flexShrink: 1 }}>
                   로그인 상태 유지 (30일)
                 </Text>
               </Pressable>
               <Action
                 primary
+                large
                 label="Google로 로그인"
                 onPress={() => void signIn(remember)}
               />
@@ -86,14 +105,21 @@ export function Login({ phase, message }: ReturnType<typeof snapshot>) {
             <>
               <Action
                 primary
+                large
                 label="다시 확인"
                 onPress={() => void verifySession()}
               />
-              <Action label="로그아웃" onPress={() => void signOut()} />
+              <Action
+                large
+                outline
+                label="로그아웃"
+                onPress={() => void signOut()}
+              />
             </>
           ) : phase === "cleanup" ? (
             <Action
               primary
+              large
               label="다시 삭제"
               onPress={() => void retryCleanup()}
             />

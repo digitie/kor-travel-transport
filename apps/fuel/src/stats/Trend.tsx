@@ -11,7 +11,7 @@ import {
   type PublicFuelTrendPoint as Point,
   type PublicFuelStatisticsView,
 } from "@web/lib/public-fuel-statistics";
-import { Action, Chip, useColors } from "../ui";
+import { Action, Chip, Disclosure, Group, useColors } from "../ui";
 import { Card, Grid, Note, Status, signed, styles, useTrend } from "./common";
 import { Chart, span, price } from "./Chart";
 
@@ -143,16 +143,15 @@ export function Trend({
   const daily = data?.bucket === "day";
   return (
     <Card title={label + " 가격 추이"}>
-      <View style={styles.row}>
-        {PUBLIC_FUEL_PERIODS.map(([p, name]) => (
-          <Chip
-            key={p}
-            label={name}
-            selected={period === p}
-            onPress={() => onPeriod(p)}
-          />
-        ))}
-      </View>
+      <Group
+        label="기간"
+        value={period}
+        options={PUBLIC_FUEL_PERIODS.map(([value, label]) => ({
+          value,
+          label,
+        }))}
+        onPick={(value) => onPeriod(value as PublicFuelPeriod)}
+      />
       <Status query={query} what="추이" />
       {data && !summary && (
         <Note>이 기간에는 가격 기록이 없습니다. 더 긴 기간을 골라 보세요.</Note>
@@ -245,14 +244,11 @@ export function Trend({
             range={range}
             comparison={comparison}
           />
-          <Action
+          <Disclosure
             label={
-              (daily ? "날짜별" : "기간별") +
-              " 가격 표 " +
-              points.length +
-              "건 " +
-              (table ? "접기" : "보기")
+              (daily ? "날짜별" : "기간별") + " 가격 표 " + points.length + "건"
             }
+            open={table}
             onPress={() => setTable(!table)}
           />
           {table && <Table key={path} points={points} daily={daily} />}

@@ -113,7 +113,7 @@ export function Chart({
                 key={i}
                 x={left - 6}
                 y={16 + (i * height) / 4}
-                fontSize={11}
+                fontSize={12}
                 fill={c.muted}
                 textAnchor="end"
               >
@@ -127,7 +127,7 @@ export function Chart({
                   x={left + f * inner}
                   y={height + 34}
                   fill={c.muted}
-                  fontSize={11}
+                  fontSize={12}
                   textAnchor={f === 0 ? "start" : f === 1 ? "end" : "middle"}
                 >
                   {axis(start + (end - start) * f)}
@@ -233,6 +233,7 @@ export function Chart({
         <Note>{fuelChartTime(point.generated_at)} 수집 (KST)</Note>
         <View style={[styles.row, { justifyContent: "space-between" }]}>
           <Action
+            outline
             label="이전"
             onPress={() => move(index - 1)}
             disabled={!index}
@@ -241,6 +242,7 @@ export function Chart({
             {index + 1} / {dots.length}
           </Note>
           <Action
+            outline
             label="다음"
             onPress={() => move(index + 1)}
             disabled={index === dots.length - 1}

@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Share, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { BadgeCheck, ReceiptText } from "lucide-react-native";
+import {
+  BadgeCheck,
+  Copy,
+  ExternalLink,
+  Link,
+  MapPin,
+  Navigation,
+  Phone,
+  ReceiptText,
+  RefreshCw,
+  Share2,
+  Smartphone,
+} from "lucide-react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { hasCoordinates, hasFuelPrice, type Place } from "@web/lib/journey";
 import { fuelChartTime, FUEL_CHART_ORDER } from "@web/lib/fuel-chart-model";
@@ -24,7 +36,7 @@ import {
   loadFuelPriceDistribution,
   signedWon,
 } from "@web/lib/fuel-price-distribution";
-import { Action, Chip, Sheet, useColors } from "./ui";
+import { Action, Group, Rows, Sheet, Shortcut, useColors } from "./ui";
 import { get } from "./api";
 import { History } from "./station/History";
 import { Distribution } from "./station/Distribution";
@@ -200,8 +212,9 @@ function Details({
       <View style={[s.row, { justifyContent: "space-between" }]}>
         <Text style={[s.heading, { color: c.text }]}>최근 저장 가격</Text>
         <Action
+          icon={RefreshCw}
           label={refreshing ? "업데이트 중…" : "업데이트"}
-          disabled={refreshing}
+          busy={refreshing}
           onPress={onRefresh}
         />
       </View>
@@ -235,8 +248,9 @@ function Details({
               <Text style={{ color: c.muted }}>{fuelProductLabel(code)}</Text>
               <Text
                 style={{
-                  fontSize: 21,
-                  fontWeight: "800",
+                  fontSize: row ? 22 : 16,
+                  fontWeight: row ? "800" : "600",
+                  fontVariant: ["tabular-nums"],
                   color: row ? c.text : c.muted,
                 }}
               >
@@ -269,16 +283,15 @@ function Details({
       {supported && !!product && (
         <View style={[s.card, { backgroundColor: c.soft }]}>
           <Text style={[s.heading, { color: c.text }]}>주변 대비 가격</Text>
-          <View style={s.row}>
-            {sold.map((code) => (
-              <Chip
-                key={code}
-                label={fuelProductLabel(code)}
-                selected={code === product}
-                onPress={() => choose(code)}
-              />
-            ))}
-          </View>
+          <Group
+            label="비교할 유종"
+            value={product}
+            options={sold.map((code) => ({
+              value: code,
+              label: fuelProductLabel(code),
+            }))}
+            onPick={choose}
+          />
           {dist.isPending && <ActivityIndicator color={c.primary} />}
           {dist.error && (
             <Retry
@@ -374,97 +387,116 @@ function Directions({
       tell("공유창을 열 수 없습니다. 복사를 이용하세요.");
     }
   }
+  const hyundaiRow = {
+    key: "hyundai",
+    label: "마이현대로 위치 공유",
+    note: "공유창에서 마이현대를 선택하세요. 목록에 없으면 주소를 복사해 앱 지도에서 검색하세요.",
+    icon: Smartphone,
+    onPress: () =>
+      void share([hyundai.text, hyundai.url].filter(Boolean).join("\n")),
+  };
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 10 }}>
       <View style={s.row}>
-        <Action
+        <Shortcut
           primary
+          icon={Navigation}
           label="길찾기"
+          expanded={panel === "route"}
           onPress={() => setPanel(panel === "route" ? "" : "route")}
         />
-        <Action
+        {!!place.phone && !!tel && (
+          <Shortcut
+            icon={Phone}
+            label="전화"
+            hint={"전화 " + place.phone}
+            onPress={() => void open(tel)}
+          />
+        )}
+        <Shortcut
+          icon={Share2}
           label="공유"
+          expanded={panel === "share"}
           onPress={() => setPanel(panel === "share" ? "" : "share")}
         />
         {hasCoordinates(place) && (
-          <Action
-            label="지도에서 보기"
+          <Shortcut
+            icon={MapPin}
+            label="지도"
+            hint="지도에서 보기"
             onPress={() => onCenter(place.longitude!, place.latitude!)}
           />
         )}
       </View>
       {panel === "route" && (
-        <View style={s.row}>
-          {stationMapLinks(place)
-            .filter((link) => link.label !== "Apple 지도")
-            .map((link) => (
-              <Action
-                key={link.label}
-                label={link.label}
-                onPress={() => void open(link.url, link.fallback)}
-              />
-            ))}
-        </View>
+        <Rows
+          items={[
+            ...stationMapLinks(place)
+              .filter((link) => link.label !== "Apple 지도")
+              .map((link) => ({
+                key: link.label,
+                label: link.label,
+                icon: Navigation,
+                trailing: ExternalLink,
+                onPress: () => void open(link.url, link.fallback),
+              })),
+            hyundaiRow,
+          ]}
+        />
       )}
       {panel === "share" && (
         <>
-          <View style={s.row}>
-            <Action
-              label="주소 공유"
-              disabled={!address}
-              onPress={() => void share(address)}
-            />
-            <Action
-              label="주소 복사"
-              disabled={!address}
-              onPress={() => void copy(address)}
-            />
-          </View>
-          {url && (
-            <>
-              <Text selectable style={[s.note, { color: c.muted }]}>
-                {url}
-              </Text>
-              <View style={s.row}>
-                <Action label="링크 복사" onPress={() => void copy(url)} />
-                <Action
-                  label="다른 앱으로 공유"
-                  onPress={() =>
-                    void share(
-                      [place.name, address, url].filter(Boolean).join("\n"),
-                    )
-                  }
-                />
-              </View>
-            </>
+          <Rows
+            items={[
+              {
+                key: "address-share",
+                label: "주소 공유",
+                icon: Share2,
+                disabled: !address,
+                onPress: () => void share(address),
+              },
+              {
+                key: "address-copy",
+                label: "주소 복사",
+                icon: Copy,
+                disabled: !address,
+                onPress: () => void copy(address),
+              },
+              ...(url
+                ? [
+                    {
+                      key: "link-share",
+                      label: "다른 앱으로 공유",
+                      note: "이름, 주소, 링크를 함께 보냅니다.",
+                      icon: Share2,
+                      onPress: () =>
+                        void share(
+                          [place.name, address, url].filter(Boolean).join("\n"),
+                        ),
+                    },
+                    {
+                      key: "link-copy",
+                      label: "링크 복사",
+                      icon: Link,
+                      onPress: () => void copy(url),
+                    },
+                  ]
+                : []),
+              hyundaiRow,
+            ]}
+          />
+          {!!url && (
+            <Text selectable style={[s.note, { color: c.muted }]}>
+              {url}
+            </Text>
           )}
         </>
       )}
-      {!!panel && (
-        <>
-          <Action
-            label="마이현대로 위치 공유"
-            onPress={() =>
-              void share([hyundai.text, hyundai.url].filter(Boolean).join("\n"))
-            }
-          />
-          <Text style={[s.note, { color: c.muted }]}>
-            공유창에서 마이현대를 선택하세요. 목록에 없으면 주소를 복사해 앱
-            지도에서 검색하세요.
-          </Text>
-        </>
+      {!!place.phone && (
+        <Text selectable style={{ color: c.muted }}>
+          전화번호 {place.phone}
+        </Text>
       )}
-      {!!place.phone &&
-        (tel ? (
-          <Action
-            label={"전화 " + place.phone}
-            onPress={() => void open(tel)}
-          />
-        ) : (
-          <Text selectable style={{ color: c.text }}>
-            {place.phone}
-          </Text>
-        ))}
       {!!notice && (
         <Text accessibilityLiveRegion="polite" style={{ color: c.primary }}>
           {notice}

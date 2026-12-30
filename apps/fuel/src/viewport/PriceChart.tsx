@@ -9,7 +9,7 @@ import {
   type FuelPriceScope,
   type FuelSigunguDistribution,
 } from "@web/lib/fuel-price-distribution";
-import { Action, useColors } from "../ui";
+import { Disclosure, useColors } from "../ui";
 import { intervalLabel } from "./model";
 
 type Props = {
@@ -68,7 +68,7 @@ export function PriceChart({ local, national, productName, percent }: Props) {
             x={43}
             y={y(price) + 4}
             textAnchor="end"
-            fontSize={11}
+            fontSize={12}
             fill={c.muted}
           >
             {price.toLocaleString("ko-KR")}
@@ -108,7 +108,7 @@ export function PriceChart({ local, national, productName, percent }: Props) {
             key={value}
             x={48 + (value * plot) / 100}
             y={174}
-            fontSize={11}
+            fontSize={12}
             textAnchor="middle"
             fill={c.muted}
           >
@@ -215,8 +215,9 @@ export function PriceChart({ local, national, productName, percent }: Props) {
             {unit}
           </Text>
           <Text style={{ color: c.muted, lineHeight: 21 }}>{summary}</Text>
-          <Action
-            label={showTable ? "가격 구간 표 접기" : "가격 구간 표 보기"}
+          <Disclosure
+            label="가격 구간 표"
+            open={showTable}
             onPress={() => setShowTable(!showTable)}
           />
           {showTable &&
