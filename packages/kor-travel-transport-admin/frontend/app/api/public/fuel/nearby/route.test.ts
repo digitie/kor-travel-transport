@@ -4,22 +4,22 @@ import { POST } from "./route";
 
 const body = JSON.stringify({ latitude: 37.5, longitude: 127, product_code: "D047" });
 const request = (payload: string, suffix = "") => new NextRequest("http://fuel.test/api/public/fuel/nearby" + suffix, {
-  method: "POST", headers: { "content-type": "application/json", cookie: "local-only=1", authorization: "Bearer test-only" }, body: payload,
+  method: "POST", headers: { "content-type": "application/json", cookie: "__Host-kt-fuel=example-fixture-session-123; local-only=1", authorization: "Bearer test-only" }, body: payload,
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-it("좌표는 POST 본문에만 전달하고 브라우저 쿠키를 전달하지 않는다", async () => {
+it("좌표는 POST 본문에만 전달하고 지도 세션만 전달한다", async () => {
   vi.stubEnv("TRANSPORT_UI_MODE", "fuel");
-  vi.stubEnv("BACKEND_INTERNAL_URL", "http://gateway.test");
+  vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12307");
   const fetcher = vi.fn().mockResolvedValue(Response.json({ products: [] }));
   vi.stubGlobal("fetch", fetcher);
   const response = await POST(request(body));
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   const [target, options] = fetcher.mock.calls[0];
-  expect(String(target)).toBe("http://gateway.test/v1/transport/fuel/nearby");
+  expect(String(target)).toBe("http://127.0.0.1:12307/v1/transport/fuel/nearby");
   expect(options).toMatchObject({ method: "POST", body, credentials: "omit" });
-  expect(Object.fromEntries(new Headers(options.headers))).toEqual({ accept: "application/json", "content-type": "application/json" });
+  expect(Object.fromEntries(new Headers(options.headers))).toEqual({ cookie: "__Host-kt-fuel=example-fixture-session-123", accept: "application/json", "content-type": "application/json" });
 });
 
 it("공개 Fuel 이외의 모드, 쿼리 주소, 큰 본문은 전달하지 않는다", async () => {

@@ -1,3 +1,4 @@
+import { authError, mapCookie } from "@/lib/map-session-server";
 import { Buffer } from "node:buffer";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -14,6 +15,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     if (!target) return new NextResponse(null, { status: 404 });
     // 같은 호스트 loopback gateway에서 압축했다가 여기서 다시 푸는 CPU를 쓰지 않는다(gateway gzip은 외부 직접 호출용).
     const headers = new Headers({ accept: "application/json", "accept-encoding": "identity" });
+    if (target.origin !== "http://127.0.0.1:12307") return authError(503);
+    if (target.pathname !== "/readyz") {
+      const cookie = mapCookie(request, "fuel");
+      if (!cookie) return authError(401);
+      headers.set("cookie", cookie);
+    }
     const etag = request.headers.get("if-none-match");
     if (etag) headers.set("if-none-match", etag);
     const response = await fetch(target, { method: "GET", headers, cache: "no-store", credentials: "omit",

@@ -1,5 +1,6 @@
 "use client";
 
+import { MapLogout } from "./map-session";
 import { failureRequestId } from "@/lib/failure-text";
 import { RequestIdNote } from "@kor-travel/ui/request-id-note";
 import dynamic from "next/dynamic";
@@ -249,7 +250,7 @@ export function PublicEv() {
   return <Toast.Provider swipeDirection="down" duration={4000}>
     <MapShell className="ev-view" sheet={sheet} detailOpen={opened !== undefined} panel={<>
       <MapShellTop title={<><ZapIcon fill="currentColor" aria-hidden="true" />{TITLE}</>}>
-        <MapShellSearch label="충전소 찾기" placeholder="충전소명, 주소, 운영사 또는 ID" value={query} resetKey={queryKey} maxLength={100} onCommit={onQuery} onClear={clear} />
+        <div className="ev-search-session"><MapShellSearch label="충전소 찾기" placeholder="충전소명, 주소, 운영사 또는 ID" value={query} resetKey={queryKey} maxLength={100} onCommit={onQuery} onClear={clear} /><MapLogout /></div>
         {!opened && (wide || !searching) ? <SpeedChips speeds={speeds} onChange={setSpeeds} /> : null}
       </MapShellTop>
       <MapShellBody>

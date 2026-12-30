@@ -58,25 +58,48 @@ map $server_port $fuel_history_slot {
     default history;
 }
 limit_conn_zone $fuel_history_slot zone=fuel_history:1m;
-# 소요 시간 access log 형식. 요청 줄($request)·query($args) 대신 클라이언트가 보낸 경로(디코드 전,
-# query 제외)만 남긴다. 경로 안의 공개 식별자(주유소 id)는 남는다. 디코드 전 경로에는 공백이 없다.
+# 소요 시간 access log 형식. 요청 줄($request)·query($args) 대신 허용된 경로만 남긴다.
+# 주유소 번호와 알 수 없는 경로는 기록하지 않는다.
 # rt=gateway 전체, uct=upstream 연결, uht=upstream 첫 응답 header, urt=upstream 응답 끝까지(초),
 # gz=gzip 압축비(압축하지 않으면 -). 공개 UI BFF(127.0.0.1)는 identity를 요청하므로 gz=-다.
 # 읽는 법: docs/runbooks/request-timing-logs.md
 map $request_uri $fuel_log_path {
     default "-";
-    ~^([^?]*) $1;
+    ~^(/v1/transport/fuel/(?:places|stations|statistics|statistics/history|nearby|price-distribution|area-catalog|region-boundary))(?:[?]|$) $1;
+    ~^/v1/transport/fuel/stations/[1-9][0-9]*/price-history(?:[?]|$) /v1/transport/fuel/stations/id/price-history;
 }
 log_format fuel_timing '$time_iso8601 $remote_addr "$request_method $fuel_log_path" $status $body_bytes_sent '
                        'rt=$request_time uct=$upstream_connect_time uht=$upstream_header_time '
                        'urt=$upstream_response_time ust=$upstream_status gz=$gzip_ratio';
+# 웹은 같은 호스트의 BFF가 보낸 전용 쿠키 하나만 받는다. 전달 헤더로 발신지를 판정하지 않는다.
+map "$remote_addr:$http_cookie:$http_authorization" $fuel_credential {
+    default 0;
+    "~^127[.]0[.]0[.]1:__Host-kt-fuel=[A-Za-z0-9._~-]+:$" 1;
+    "~^[0-9.]+::Bearer [A-Za-z0-9._~-]+$" 1;
+}
+# auth_request는 모든 2xx를 허용하지만 이 계약에서 읽기 주소를 열어 주는 응답은 204뿐이다.
+map $fuel_check_status $fuel_reader {
+    default "";
+    204 http://127.0.0.1:12302;
+}
 server {
     # 클라이언트 송신 socket 버퍼를 256KiB(커널이 두 배로 잡아 약 512KiB)로 고정한다. 기본 자동 조정은 연결마다
     # 수 MiB(tcp_wmem 최대)까지 커질 수 있고 cgroup v2에서는 그 커널 버퍼도 64MiB 컨테이너 한도에 들어간다.
     # 256KiB는 RTT 50ms에서도 약 5MB/s라 공개 응답(약 1.2MB 이하)에는 충분하다.
     listen 0.0.0.0:${TRANSPORT_FUEL_API_PORT} sndbuf=256k;
     server_name _;
+    # 공식 nginx 진입점이 컨테이너의 DNS 설정을 읽는다. DNS·인증 장애 중에도 상태 경로는 동작한다.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=60s ipv6=off;
+    resolver_timeout 3s;
+    auth_request /_map_check;
+    auth_request_set $fuel_check_status $upstream_status;
+    proxy_ignore_headers X-Accel-Redirect;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header Expires;
+    add_header Cache-Control "private, no-store" always;
+
     access_log /dev/stdout fuel_timing;
+    error_log /dev/stderr crit;
     if ($fuel_read_method = 0) { return 405; }
 
     add_header Access-Control-Allow-Origin $fuel_cors_origin always;
@@ -94,6 +117,11 @@ server {
     proxy_hide_header Set-Cookie;
     # 내부 계측(app·sql·pool·cpu)은 익명 공개 호출자에게 보내지 않는다.
     proxy_hide_header Server-Timing;
+    proxy_pass_request_headers off;
+    proxy_set_header Accept $http_accept;
+    proxy_set_header Accept-Encoding $http_accept_encoding;
+    proxy_set_header If-None-Match $http_if_none_match;
+    proxy_set_header Content-Type $http_content_type;
     proxy_set_header Host 127.0.0.1;
     proxy_set_header Authorization "";
     proxy_set_header Cookie "";
@@ -117,19 +145,49 @@ server {
     gzip_types application/json;
     gzip_vary on;
 
+    location = /_map_check {
+        internal;
+        auth_request off;
+        access_log off;
+        if ($fuel_credential = 0) { return 401; }
+        if ($http_origin !~ "^$|^https://fuel[.]digitie[.]mywire[.]org$") { return 401; }
+
+        # 고정된 확인 경로에 자격 정보만 보낸다. 원래 경로, 질의, 요청 본문은 보내지 않는다.
+        set $fuel_auth_host pinvi-api.digitie.mywire.org;
+        proxy_method GET;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $fuel_auth_host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Origin $http_origin;
+        proxy_ssl_server_name on;
+        proxy_ssl_name $fuel_auth_host;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 5s;
+        proxy_next_upstream off;
+        proxy_pass https://$fuel_auth_host/map-auth/fuel/check;
+    }
+
     location = /health {
+        auth_request off;
         access_log off;
         if ($fuel_preflight = 2) { return 403; }
         if ($fuel_preflight = 1) { return 204; }
-        proxy_pass http://127.0.0.1:12302;
+        proxy_pass http://127.0.0.1:12302/health;
     }
 
     # DB까지 본다. Docker healthcheck와 공개 화면의 상태 확인이 부른다.
     location = /readyz {
+        auth_request off;
         access_log off;
         if ($fuel_preflight = 2) { return 403; }
         if ($fuel_preflight = 1) { return 204; }
-        proxy_pass http://127.0.0.1:12302;
+        proxy_pass http://127.0.0.1:12302/readyz;
     }
 
     location = /v1/transport/fuel/places {
@@ -142,7 +200,7 @@ server {
         }
         # Starlette/FastAPI는 반복 query의 마지막 값을 사용한다.
         # kinds 혼용은 기존 reader가 422로 거절한다. 실제 zoom/bbox는 변경하지 않는다.
-        proxy_pass http://127.0.0.1:12302/v1/transport/features/places?$args&kind=fuel_station&limit=$fuel_places_limit;
+        proxy_pass $fuel_reader/v1/transport/features/places?$args&kind=fuel_station&limit=$fuel_places_limit;
         # 팬·줌마다 오는 places 본문(공개 UI 300곳 약 0.40MB, 상한 900곳 약 1.18MB, 비압축 실측)은 기본 버퍼(8×4k)를
         # 넘어 컨테이너 쓰기 계층의 proxy_temp 파일로 내려갔다. 요청당 최대 512KiB 메모리 버퍼로 받고 임시 파일은 쓰지 않는다.
         # 공개 UI 크기(약 0.40MB)는 다 들어가 backend 연결을 바로 돌려준다. 그보다 큰 본문(limit 300 초과 직접 호출)은
@@ -176,6 +234,7 @@ server {
         add_header Access-Control-Allow-Headers "Accept, If-None-Match, Content-Type" always;
         add_header Access-Control-Expose-Headers "ETag, Retry-After, X-Limit-Applied" always;
         add_header Vary "Origin" always;
+        add_header Cache-Control "private, no-store" always;
         add_header Retry-After 2 always;
         return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"code":"RATE_LIMITED","detail":"장소 지도 조회가 혼잡합니다. 잠시 후 다시 시도하세요.","instance":"/v1/transport/fuel/places"}';
     }
@@ -191,7 +250,7 @@ server {
     location = /v1/transport/fuel/statistics/history {
         if ($fuel_preflight = 2) { return 403; }
         if ($fuel_preflight = 1) { return 204; }
-        proxy_pass http://127.0.0.1:12302;
+        proxy_pass $fuel_reader;
         proxy_buffers 8 32k;
         proxy_max_temp_file_size 0;
         send_timeout 10s;
@@ -211,6 +270,7 @@ server {
         add_header Access-Control-Allow-Headers "Accept, If-None-Match, Content-Type" always;
         add_header Access-Control-Expose-Headers "ETag, Retry-After, X-Limit-Applied" always;
         add_header Vary "Origin" always;
+        add_header Cache-Control "private, no-store" always;
         add_header Retry-After 2 always;
         return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"code":"RATE_LIMITED","detail":"유가 추이 조회가 혼잡합니다. 잠시 후 다시 시도하세요.","instance":"/v1/transport/fuel/statistics/history"}';
     }
@@ -224,7 +284,7 @@ server {
         client_max_body_size 1k;
         client_body_buffer_size 1k;
         proxy_method POST;
-        proxy_pass http://127.0.0.1:12302/v1/transport/fuel/nearby;
+        proxy_pass $fuel_reader/v1/transport/fuel/nearby;
         proxy_max_temp_file_size 0;
         send_timeout 10s;
         limit_conn fuel_nearby 2;
@@ -240,6 +300,7 @@ server {
         add_header Access-Control-Allow-Headers "Accept, If-None-Match, Content-Type" always;
         add_header Access-Control-Expose-Headers "ETag, Retry-After, X-Limit-Applied" always;
         add_header Vary "Origin" always;
+        add_header Cache-Control "private, no-store" always;
         add_header Retry-After 2 always;
         return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"code":"RATE_LIMITED","detail":"주변 유가 조회가 혼잡합니다. 잠시 후 다시 시도하세요.","instance":"/v1/transport/fuel/nearby"}';
     }
@@ -247,7 +308,7 @@ server {
     location ~ ^/v1/transport/fuel/(stations|statistics|price-distribution|area-catalog|region-boundary|stations/[1-9][0-9]*/price-history)$ {
         if ($fuel_preflight = 2) { return 403; }
         if ($fuel_preflight = 1) { return 204; }
-        proxy_pass http://127.0.0.1:12302;
+        proxy_pass $fuel_reader;
     }
 
     location / { return 404; }

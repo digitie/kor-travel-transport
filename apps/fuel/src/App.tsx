@@ -1,4 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   View,
   Text,
@@ -18,6 +25,7 @@ import {
   QueryClientProvider,
   useQuery,
   useMutation,
+  useQueryClient,
   focusManager,
 } from "@tanstack/react-query";
 import { StatusBar } from "expo-status-bar";
@@ -47,6 +55,15 @@ import { displayedRegion } from "@web/lib/fuel-price-distribution";
 import type { PublicFuelStatisticsView } from "@web/lib/public-fuel-statistics";
 import { useColors, Action, Sheet, Tool } from "./ui";
 import { get, refresh } from "./api";
+import { Login } from "./Login";
+import { listenForLinks, type Entry } from "./links";
+import {
+  lockSession,
+  signOut,
+  snapshot,
+  subscribe,
+  verifySession,
+} from "./auth";
 import { MapCanvas, type MapKind } from "./Map";
 import { Board, useRanking } from "./Board";
 import { Filters, Regions, type Region } from "./Filters";
@@ -66,9 +83,16 @@ import {
   type StationRef,
   type Result,
 } from "./model";
-const client = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 30000 } },
-});
+function SessionQueries({ children }: { children: ReactNode }) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { queries: { retry: 1, staleTime: 30000 } },
+      }),
+  );
+  useEffect(() => () => client.clear(), [client]);
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
 const prefKey = "fuel.v1";
 const toast = (message: string) =>
   ToastAndroid.show(message, ToastAndroid.LONG);
@@ -91,64 +115,50 @@ type Page =
   | "overlap";
 type Prefs = ReturnType<typeof preferences>;
 export default function App() {
+  const auth = useSyncExternalStore(subscribe, snapshot);
   const [saved, setSaved] = useState<Prefs>();
-  const [entry, setEntry] = useState<{
-    route: ReturnType<typeof parseLink>;
-    sequence: number;
-  }>();
-  useEffect(() => {
-    let live = true,
-      incoming = false;
-    function receive(url: string | null) {
-      if (!live) return;
-      const route = url ? parseLink(url) : null;
-      if (url && !route) toast("유효하지 않은 유가 지도 링크입니다.");
-      setEntry((old) =>
-        url && !route && old
-          ? old
-          : { route, sequence: (old?.sequence ?? 0) + 1 },
-      );
-    }
-    const sub = Linking.addEventListener("url", ({ url }) => {
-      incoming = true;
-      receive(url ?? null);
-    });
-    void Linking.getInitialURL()
-      .catch(() => null)
-      .then((url) => {
-        if (!incoming) receive(url ?? null);
-      });
-    return () => {
-      live = false;
-      sub.remove();
-    };
-  }, []);
+  const [entry, setEntry] = useState<Entry>();
+  useEffect(() => listenForLinks(Linking, setEntry, toast), []);
   useEffect(() => {
     storage
       .getItem(prefKey)
       .then((v) => setSaved(preferences(v)))
       .catch(() => setSaved(preferences(null)));
-    const sub = AppState.addEventListener("change", (s) =>
-      focusManager.setFocused(s === "active"),
-    );
+    const update = (state: string) => {
+      if (state === "active") void verifySession();
+      else if (state === "background") lockSession();
+      focusManager.setFocused(
+        state === "active" && snapshot().phase === "ready",
+      );
+    };
+    const sub = AppState.addEventListener("change", update);
+    update(AppState.currentState ?? "active");
     return () => sub.remove();
   }, []);
+  useEffect(() => {
+    if (auth.phase === "ready") {
+      if (AppState.currentState === "background") lockSession();
+      else focusManager.setFocused(true);
+    }
+  }, [auth]);
   return (
-    <QueryClientProvider client={client}>
-      <SafeAreaProvider>
-        <StatusBar style="auto" />
-        {saved && entry ? (
+    <SafeAreaProvider>
+      <StatusBar style="auto" />
+      {auth.phase !== "ready" ? (
+        <Login {...auth} />
+      ) : saved && entry ? (
+        <SessionQueries>
           <Home
             key={entry.sequence}
             route={entry.route}
             saved={saved}
             persist={setSaved}
           />
-        ) : (
-          <ActivityIndicator />
-        )}
-      </SafeAreaProvider>
-    </QueryClientProvider>
+        </SessionQueries>
+      ) : (
+        <ActivityIndicator />
+      )}
+    </SafeAreaProvider>
   );
 }
 function Home({
@@ -160,6 +170,7 @@ function Home({
   route: ReturnType<typeof parseLink>;
   persist: (p: Prefs) => void;
 }) {
+  const client = useQueryClient();
   const target = route?.kind === "station" ? route.station : undefined;
   const initial = useRef(
     target
@@ -276,7 +287,9 @@ function Home({
       );
       void client.invalidateQueries();
     },
-    onError: (e) => toast(e.message),
+    onError: (e) => {
+      if (snapshot().phase === "ready") toast(e.message);
+    },
   });
   const moveToFix = useCallback((point?: Coord) => {
     if (!point) {
@@ -601,6 +614,15 @@ function Home({
             icon={Layers}
             label="지도 종류"
             onPress={() => setPage("style")}
+          />
+          <Action
+            label="로그아웃"
+            onPress={() =>
+              Alert.alert("로그아웃", "유가 지도에서 로그아웃할까요?", [
+                { text: "취소", style: "cancel" },
+                { text: "로그아웃", onPress: () => void signOut() },
+              ])
+            }
           />
         </View>
         <View style={{ position: "absolute", right: 12, bottom: 38 }}>

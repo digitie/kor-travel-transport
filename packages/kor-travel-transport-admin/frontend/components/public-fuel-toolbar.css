@@ -22,7 +22,8 @@
 @media (max-width: 47.9375rem) and (max-height: 30rem) and (orientation: landscape) {
   .public-fuel-surface { --kt-basemap-bottom: 10px; }
   .public-fuel-surface [data-slot="basemap-notice"] {
-    --notice-start: calc(54px + max(10px, env(safe-area-inset-left)));
+    /* 현재 위치와 로그아웃 두 버튼(44 + 8 + 44) 뒤 10px를 남긴다. */
+    --notice-start: calc(106px + max(10px, env(safe-area-inset-left)));
     inset-inline-start: var(--notice-start); inline-size: calc(100% - var(--notice-start) - 56px - env(safe-area-inset-right)); max-block-size: calc(100% - 9rem); overflow-y: auto;
   }
   .public-fuel-surface:has([data-slot="basemap-notice"]) .maplibregl-ctrl-scale { display: none; }

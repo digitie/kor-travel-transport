@@ -8,6 +8,8 @@ const gate = createAdminPageGate({ ...adminAuth, sanitizeNext: sanitizeLocalPath
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const mode = process.env.TRANSPORT_UI_MODE;
+  if ((mode === "ev" || mode === "fuel") && pathname.startsWith("/map-auth/" + mode + "/")) return NextResponse.next();
   if (process.env.TRANSPORT_UI_MODE === "ev") {
     const api = /^\/api\/public\/ev\/(?:health|map|search|stations(?:\/[A-Za-z0-9_-]{1,64})?)$/.test(pathname);
     const asset = pathname.startsWith("/_next/static/") || pathname.startsWith("/maplibre/")
@@ -27,7 +29,7 @@ export async function proxy(request: NextRequest) {
       if (!["GET", "HEAD"].includes(request.method)) return new NextResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } });
       return NextResponse.json([{
         relation: ["delegate_permission/common.handle_all_urls"],
-        target: { namespace: "android_app", package_name: "org.digitie.fuel", sha256_cert_fingerprints: ["A4:C6:EA:58:7A:2B:F5:46:FF:FB:0F:62:97:FE:64:C3:87:0E:84:5B:B2:04:30:ED:D7:CF:16:77:69:7F:0D:93"] },
+        target: { namespace: "android_app", package_name: "fuel.digitie.org", sha256_cert_fingerprints: ["A4:C6:EA:58:7A:2B:F5:46:FF:FB:0F:62:97:FE:64:C3:87:0E:84:5B:B2:04:30:ED:D7:CF:16:77:69:7F:0D:93"] },
       }]);
     }
     const api = pathname.startsWith("/api/public/fuel/");

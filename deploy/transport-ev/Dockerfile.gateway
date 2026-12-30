@@ -7,6 +7,7 @@ RUN sed -i 's/^worker_processes .*;/worker_processes 4;/' /etc/nginx/nginx.conf 
     && grep -qx 'worker_processes 4;' /etc/nginx/nginx.conf
 
 # Python/DB/수집기 없이 이미 검증된 ev reader 경로만 전달한다.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 ENV TRANSPORT_EV_API_PORT=12309
 COPY --chmod=0644 deploy/transport-ev/api-gateway.conf.template /etc/nginx/templates/default.conf.template
 
