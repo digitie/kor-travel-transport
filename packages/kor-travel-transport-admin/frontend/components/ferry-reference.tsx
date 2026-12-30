@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { EmptyState } from "@/components/empty-state";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@kor-travel/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
 type ReferenceRow = {

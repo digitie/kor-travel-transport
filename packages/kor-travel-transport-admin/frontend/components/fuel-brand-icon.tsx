@@ -3,7 +3,7 @@
 import { Fuel } from "lucide-react";
 import { useState } from "react";
 import { fuelBrand } from "@/lib/fuel-brands";
-import { cn } from "@/lib/utils";
+import { cn } from "@kor-travel/ui/utils";
 
 /**
  * decorative: 옆에 상표 이름 글자가 이미 있는 자리(공개 유가 필터의 브랜드 행)에서는 아이콘이 이름을 다시 싣지 않는다

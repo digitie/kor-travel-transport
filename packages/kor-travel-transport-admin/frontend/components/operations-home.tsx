@@ -6,7 +6,7 @@
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { failureText } from "@/lib/failure-text";
 import { OpsStatusBadge } from "@kor-travel/ui/ops";
-import type { ColumnDef } from "@kor-travel/ui/virtual-table";
+import { type ColumnDef, VirtualTable } from "@kor-travel/ui/virtual-table";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -21,7 +21,6 @@ import { Alert, AlertActions, AlertDescription, AlertTitle } from "@/components/
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardContent } from "@/components/ui/card";
-import { DataTable } from "@/components/ui/data-table";
 import { activeRunCounts, JOB_LABELS, statusLabel, type DagsterOverview } from "@/lib/dagster";
 import { dagsterLocationUrl, dagsterJobRunsUrl } from "@/lib/dagster-scope";
 import { opsHref } from "@/lib/ops-console-client";
@@ -30,7 +29,7 @@ import { analyticsRefreshView, type AnalyticsRefreshStatus } from "@/lib/analyti
 import { dateTime, transportGet } from "@/lib/journey";
 import { useDagsterDiagnostics } from "./use-dagster-diagnostics";
 import { HomeOpsMenu, useOpsAccess } from "./ops-navigation";
-import { cn } from "@/lib/utils";
+import { cn } from "@kor-travel/ui/utils";
 
 type Provider = {
   source: string; name: string; enabled: boolean; mode: string; status: string;
@@ -209,7 +208,7 @@ function RecentOperations({ recentRuns, dagster, loading }: Pick<SummaryProps, "
     ? loading ? "최근 실행을 확인하는 중입니다…" : "최근 실행을 확인하지 못했습니다."
     : "최근 실행 기록이 없습니다.";
   return (<SectionCard title="최근 실행" ariaLabel="최근 실행" description="이 Transport 코드 위치의 최근 실행입니다." actions={<Link className={cn(buttonVariants({ variant: "ghost", size: "sm" }))} href={opsHref("dagster")}>전체 실행</Link>}>
-            <DataTable
+            <VirtualTable
               ariaLabel="조회 결과"
               columns={RUN_COLUMNS}
               data={recentRuns.slice(0, 8)}

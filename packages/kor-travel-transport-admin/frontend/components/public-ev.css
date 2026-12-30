@@ -33,7 +33,6 @@
   .ev-mark[data-size="chosen"] .ev-bolts[data-speed="rapid"] { min-width: 52px; }
   .ev-mark[data-size="chosen"] .kt-map-mark-label { top: 46px; }
 
-  .ev-view .ev-retry-box:focus { outline: none; }
   .ev-view .ev-retry { min-height: 44px; margin: 8px 0 0; padding-inline: 14px; }
   .kt-map-shell-results :is(.ev-retry, [data-slot="request-id-note"]) { margin-left: 18px; }
 

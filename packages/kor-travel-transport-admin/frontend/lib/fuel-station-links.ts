@@ -11,12 +11,29 @@ const located=(s:FuelStationDestination)=>typeof s.latitude==="number"&&Number.i
 /** 카카오맵은 쉼표로 이름과 좌표를 나눈다. */
 const kakaoName=(name:string)=>encodeURIComponent(name.replaceAll(","," "));
 const search=(s:FuelStationDestination)=>[s.name,s.address].filter(Boolean).join(" ");
-/** 출발 위치·검색 반경·가격·인증 정보는 공유 주소에 넣지 않는다. */
-export function stationShareUrl(station:FuelStationLinkTarget,product:string){
- if(!located(station)||!/^([1-9][0-9]*)$/.test(station.station_key)||!Number.isSafeInteger(Number(station.station_key))||!["B027","D047","B034","K015"].includes(product))return null;
- const query=new URLSearchParams({latitude:String(station.latitude),longitude:String(station.longitude),product,station:station.station_key});
- return `https://fuel.digitie.mywire.org/?${query}`;
+/** 유가 지도가 받는 범위. 일반 지도 앱의 길찾기에는 적용하지 않는다. */
+export function isFuelMapPoint(longitude: number | null | undefined, latitude: number | null | undefined) {
+  return typeof longitude === "number" && Number.isFinite(longitude) && longitude >= 124 && longitude <= 132
+    && typeof latitude === "number" && Number.isFinite(latitude) && latitude >= 32 && latitude <= 39.5;
 }
+
+/** 출발 위치·검색 반경·가격·인증 정보는 공유 주소에 넣지 않는다. */
+export function stationShareUrl(station: FuelStationLinkTarget, product: string) {
+  if (
+    !isFuelMapPoint(station.longitude, station.latitude) ||
+    !/^[1-9][0-9]*$/.test(station.station_key) ||
+    !Number.isSafeInteger(Number(station.station_key)) ||
+    !["B027", "D047", "B034", "K015"].includes(product)
+  ) return null;
+  const query = new URLSearchParams({
+    latitude: String(station.latitude),
+    longitude: String(station.longitude),
+    product,
+    station: station.station_key,
+  });
+  return `https://fuel.digitie.mywire.org/?${query}`;
+}
+
 export function stationMapLinks(station:FuelStationDestination):MapLink[]{
  const name=kakaoName(station.name),query=encodeURIComponent(search(station));
  const naver=`https://map.naver.com/p/search/${query}`;

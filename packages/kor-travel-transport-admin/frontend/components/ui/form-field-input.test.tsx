@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FormField } from "./form-field-input";
 import { FormSelect } from "./form-select";
 import { FormTextArea } from "./form-textarea";
-import { NativeSelectOption } from "./native-select-option";
+import { NativeSelectOption } from "@kor-travel/ui/native-select";
 
 afterEach(() => cleanup());
 

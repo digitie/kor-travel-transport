@@ -25,7 +25,7 @@ import { DAGSTER_LOCATION_NAME, dagsterLocationUrl } from "@/lib/dagster-scope";
 import { useOpsAccess } from "./ops-navigation";
 import { useDagsterDiagnostics } from "./use-dagster-diagnostics";
 import { opsHref } from "@/lib/ops-console-client";
-import { cn } from "@/lib/utils";
+import { cn } from "@kor-travel/ui/utils";
 
 type Provider = { source: string; job_status?: string | null; name: string; job_name: string | null; enabled: boolean; mode: string; status: string; interval_seconds: number | null; last_started_at: string | null; last_success_at: string | null; next_due_at: string | null; error_code: string | null; isolated_rows?: number | null; job_isolated_rows?: number | null; field_completeness_status?: "ok" | "degraded" | null; degraded_fields?: string[] | null };
 type Providers = { generated_at: string; items: Provider[]; ferry_window_start: string; ferry_window_end: string; ferry_expected_snapshots: number; ferry_stored_snapshots: number; kric_coverage?: { station_count: number; linked_station_count: number; expected_snapshots: number; stored_snapshots: number; fresh_snapshots: number; oldest_collected_at: string | null } };

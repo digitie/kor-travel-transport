@@ -181,3 +181,49 @@ test("최대 확대 중첩에서 팝업과 선택 가격 마커를 유지한다"
   expect(layers.selected).toBeGreaterThan(layers.other);await expect(choices).toHaveCount(0);
  }
 });
+
+test("모바일에서 경계 안팎의 주유소를 바꾸면 공유 링크만 제한하고 길찾기는 유지한다", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  const app = page.frameLocator("#widget");
+  await expect(app.locator(".station")).toHaveCount(20);
+  await page.evaluate(() => {
+    type Row = { station_key: string; latitude: number; longitude: number; name: string };
+    type Result = { products: { ranked_stations: Row[]; cheapest_stations: Row[] }[] };
+    const host = window as unknown as { sample(): Result; sendResult(result: Result): void };
+    const result = host.sample();
+    for (const product of result.products) {
+      for (const row of [...product.ranked_stations, ...product.cheapest_stations]) {
+        if (row.station_key === "1") Object.assign(row, { name: "지도경계", latitude: 39.5, longitude: 132 });
+        if (row.station_key === "2") Object.assign(row, { name: "경계바깥", latitude: 39.5001, longitude: 132 });
+      }
+    }
+    host.sendResult(result);
+  });
+  const panel = app.locator("#detail");
+  const link = panel.getByRole("textbox", { name: "주유소 공유 링크" });
+  const outside = app.locator(".station").filter({ hasText: "경계바깥" });
+  const inside = app.locator(".station").filter({ hasText: "지도경계" });
+  await inside.click();
+  await panel.locator(".station-sharing > summary").click();
+  await expect(link).toHaveValue("https://fuel.digitie.mywire.org/?latitude=39.5&longitude=132&product=B027&station=1");
+  await panel.locator(".close").click();
+  await expect(inside).toBeFocused();
+
+  await outside.press("Enter");
+  await expect(panel.getByRole("heading", { name: "경계바깥" })).toBeVisible();
+  await panel.locator(".station-sharing > summary").click();
+  await expect(link).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /링크 복사|다른 앱으로 공유/ })).toHaveCount(0);
+  await panel.getByRole("button", { name: "네이버지도", exact: true }).click();
+  const destination = () => page.evaluate(() => (window as unknown as { opened: string[] }).opened.at(-1));
+  await expect.poll(destination).toMatch(/^nmap:/);
+  const url = new URL((await destination())!);
+  expect(url.searchParams.get("dlat")).toBe("39.5001");
+  expect(url.searchParams.get("dlng")).toBe("132");
+  await panel.locator(".close").click();
+  await expect(outside).toBeFocused();
+  await inside.press("Enter");
+  await panel.locator(".station-sharing > summary").click();
+  await expect(link).toHaveValue(/product=B027&station=1$/);
+});

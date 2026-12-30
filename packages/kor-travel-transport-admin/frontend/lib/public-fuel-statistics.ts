@@ -4,6 +4,7 @@
  * 응답에서 지역 선택지·기간 요약을 계산한다. 가격을 보간하거나 빠진 값을 다른 값으로 채우지 않는다.
  */
 import { ZodError, z } from "zod";
+import { isFuelMapPoint } from "./fuel-station-links";
 import { TransportError } from "./journey";
 import { FUEL_CHART_ORDER, type FuelChartStation } from "./fuel-chart-model";
 import { FUEL_PRODUCT_LABELS } from "./transport-presentation";
@@ -274,8 +275,7 @@ export function publicMapHomeHref(product?: string | null) {
 }
 
 export function publicMapHref(station?: FuelChartStation | null, product?: string | null) {
-  return station && Number.isFinite(station.longitude) && Number.isFinite(station.latitude)
-    && station.longitude! >= 124 && station.longitude! <= 132 && station.latitude! >= 32 && station.latitude! <= 39.5
+  return station && isFuelMapPoint(station.longitude, station.latitude)
     ? `/?${withMapProduct(new URLSearchParams({ longitude: String(station.longitude), latitude: String(station.latitude) }), product)}` : null;
 }
 

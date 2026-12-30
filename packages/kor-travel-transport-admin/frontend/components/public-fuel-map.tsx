@@ -11,6 +11,7 @@ import { TransportMap } from "@/components/transport-map";
 import { Button } from "@/components/ui/button";
 import "./public-fuel-toolbar.css";
 import { useHydrated } from "@/lib/use-hydrated";
+import { isFuelMapPoint } from "@/lib/fuel-station-links";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
 import { FROM_MAP_PARAM, MAP_PRODUCT_PARAM, mapProductFromSearch } from "@/lib/public-fuel-statistics";
 import { publicFuelGet } from "@/lib/public-fuel";
@@ -167,8 +168,6 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
     }
   }
 
-  const inKorea = (longitude: number, latitude: number) => Number.isFinite(longitude) && Number.isFinite(latitude)
-    && longitude >= 124 && longitude <= 132 && latitude >= 32 && latitude <= 39.5;
   // 추적을 멈추면 점도 지운다. 오래된 위치를 현재 위치처럼 남기지 않는다.
   function stopWatching() {
     if (watch.current !== undefined) navigator.geolocation?.clearWatch(watch.current);
@@ -178,7 +177,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
     if (watch.current !== undefined || typeof geolocation.watchPosition !== "function") return;
     watch.current = geolocation.watchPosition(next => {
       const { longitude: x, latitude: y } = next.coords;
-      if (inKorea(x, y)) setUserPosition([x, y]);
+      if (isFuelMapPoint(x, y)) setUserPosition([x, y]);
     }, error => {
       // 권한 철회만 추적을 끝낸다. 신호 끊김·시간 초과는 일시적이라 마지막 점을 유지하고 계속 기다린다.
       if (error?.code !== 1) return;
@@ -213,7 +212,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       if (request.current !== id) return;
       if (!result.ok) { if (result.reason !== "cancelled") fail(id, result.reason); return; }
       const { longitude, latitude } = result.position.coords;
-      if (!inKorea(longitude, latitude)) { fail(id, "outside"); return; }
+      if (!isFuelMapPoint(longitude, latitude)) { fail(id, "outside"); return; }
       clearTimeout(timeout.current);
       inFlight.current = false;
       setLocating(false);

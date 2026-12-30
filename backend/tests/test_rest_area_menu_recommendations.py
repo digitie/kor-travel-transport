@@ -65,11 +65,12 @@ async def test_monthly_search_to_json_without_network(sessions, monkeypatch, pai
     async def respond(self, request):
         body = json.loads(request.content)
         calls.append(body)
-        assert request.url.host == "api.openai.com"
+        assert request.method == "POST" and request.url == "https://api.openai.com/v1/responses"
+        assert [tool["type"] for tool in body["tools"]] == ["web_search"]
+        assert body["include"] == ["web_search_call.action.sources"]
         assert "ex.co.kr" in body["tools"][0]["filters"]["allowed_domains"]
         assert body["service_tier"] == "flex"
         assert body["model"] == "gpt-6-luna" and body["reasoning"]["effort"] == "medium"
-        assert request.url.path == "/v1/responses"
         assert body["max_tool_calls"] == 1
         assert int(request.headers["content-length"]) == len(request.content)
         assert body["tool_choice"] == "required" and body["store"] is False
@@ -114,6 +115,31 @@ async def test_monthly_search_to_json_without_network(sessions, monkeypatch, pai
     monkeypatch.setattr(jobs, "now_utc", lambda: NOW + timedelta(days=31))
     assert (await jobs._refresh(sessions, KEY))["updated"] == 1
     assert len(calls) == 4
+
+
+@pytest.mark.parametrize("failure", ["redirect", "too_many_calls", "unapproved_source"])
+async def test_claim_does_not_retry_or_accept_invalid_tool_evidence(sessions, monkeypatch, failure):
+    sent = []
+
+    async def respond(self, request):
+        fields = json.loads(request.content)["text"]["format"]["schema"]["properties"]
+        (code,) = fields
+        sent.append(code)
+        if failure == "redirect":
+            return httpx.Response(307, headers={"location": "https://example.org/"})
+        url = "https://example.org/" if failure == "unapproved_source" else "https://www.ex.co.kr/"
+        search = {"type": "web_search_call", "status": "completed", "action": {
+            "type": "search", "sources": [{"type": "url", "url": url}],
+        }}
+        answer = {"type": "message", "status": "completed", "role": "assistant", "content": [
+            {"type": "output_text", "text": json.dumps({code: []})},
+        ]}
+        output = [search, search, answer] if failure == "too_many_calls" else [search, answer]
+        return httpx.Response(200, json={"status": "completed", "output": output})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    assert (await jobs._refresh(sessions, KEY))["failed"] == len(AREAS)
+    assert sorted(sent) == [area.std_rest_code for area in AREAS]
 
 
 @pytest.mark.parametrize("invalid", [

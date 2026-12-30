@@ -3,7 +3,7 @@
 import type { ComponentProps } from "react";
 import { Loader2Icon } from "lucide-react";
 
-import { cn } from "@/lib/utils";
+import { cn } from "@kor-travel/ui/utils";
 
 /**
  * 공용 UI 패키지에는 spinner가 없어 Map Button의 로딩 표시와 같은 아이콘을 쓴다.

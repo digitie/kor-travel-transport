@@ -14,7 +14,7 @@ import { RailTimetables } from "./rail-timetables";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Checkbox } from "@kor-travel/ui/checkbox";
 import { Tabs, TabsList, TabsTrigger } from "@kor-travel/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/empty-state";

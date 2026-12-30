@@ -12,7 +12,7 @@ import { fuelProductLabel } from "@/lib/transport-presentation";
 import { FuelQualityIcon } from "./fuel-certification";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
-import { NativeSelectOption } from "./ui/native-select-option";
+import { NativeSelectOption } from "@kor-travel/ui/native-select";
 
 type Query = { viewport: FuelRankingViewport; product: string; filters: PublicFuelFilters };
 type Ranking = Awaited<ReturnType<typeof loadFuelRanking>> & { nextOffset: number; exhausted: boolean };

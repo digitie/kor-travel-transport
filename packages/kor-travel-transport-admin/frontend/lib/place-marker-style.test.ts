@@ -28,6 +28,12 @@ describe("Map 마커 매핑", () => {
     expect(new Set(colors).size).toBe(colors.length);
     expect(placeMarkerColor("rail_station")).toBe(MARKER_PALETTE["P-09"].hex);
   });
+  it("16개 장소 색 번호 모두 공용 배경색과 글자색을 쓴다", () => {
+    expect(Object.keys(MARKER_PALETTE)).toHaveLength(16);
+    for (const [code, { hex, labelColor }] of Object.entries(MARKER_PALETTE)) {
+      expect(markerColors(code)).toMatchObject({ hex, labelColor });
+    }
+  });
   it("돌발은 공용 색표의 빨강이고, 밝은 색 위에는 어두운 글자를 쓴다", () => {
     expect(MARKER_PALETTE[PLACE_MARKER_STYLE.highway_incident.markerColor].name).toBe("빨강");
     expect(markerColors("P-03").labelColor).not.toBe(markerColors("P-09").labelColor);

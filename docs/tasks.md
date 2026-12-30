@@ -193,8 +193,8 @@ tasks-done "2026-11-30 — tasks.md 정리"에 있다. 운영은 Odroid(n150 퇴
   transport 고유: Next `/api/dagster/{graphql,console}` 프록시 삭제(weather와 중복된 dagster-console), stdout 감사 → `ops_action`, `raw_api_responses`를
   호출 로그 원천으로 쓰지 않고 `ops_call_log`가 참조만. 요약 [transport-admin.md](architecture/transport-admin.md#공용-운영-콘솔-채택-kor-travel-common-ops-console-2026-12-12).
 - [ ] **COMMON-PLAN-20261117 / P2 / Common** — kor-travel-common 공통화 계획(`docs/plan/commonization-plan-2026-11-17.md`)
-  중 Transport 몫. 선행 없음: `T-437`(`components/ui/*` 재수출 shim → 직접 import), `T-434`(`lib/navigation.ts` → 공통 `sanitizeLocalPath`,
-  `%20` 경로 차이 먼저 결정), `T-482b`(인프라 재시도 sensor 3개 → 1개). Common 뒤: `T-435`(admin-kit, `T-221` 뒤), `T-482a`(`T-313` 뒤).
+  중 Transport 몫. 선행 없음: `T-437`(공용 UI를 직접 쓰도록 수정, 검증 중), `T-434`(`lib/navigation.ts` → 공통 `sanitizeLocalPath`,
+  `%20` 경로 차이 먼저 결정), `T-482b`(재시도 센서 3개를 하나로 통합, Manager와 정지 상태 복원 확인 필요). Common 뒤: `T-435`(admin-kit, `T-221` 뒤), `T-482a`(`T-313` 뒤).
   `T-436`(guard 호출 SHA)은 #209로 반영. 범위·수용 기준 정본은 Common `docs/tasks/`.
 - [ ] **C-MAP-01 / P2 / Common** — Map 기준 외곽/가용 높이·상세 슬롯·프로젝트 테마 계약과 Map 회귀·패키지 인계(원래 P0, 2026-10-25 설계).
   우선순위 조정(근거: 공통 작업면·상세 슬롯은 PR131·PR132로 Transport에 적용됐고 남은 것은 Common 쪽 계약·인계라 지금 막힌 일이 없다), 착수 전 소유자 재평가.

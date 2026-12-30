@@ -10,7 +10,7 @@ import { z } from "zod";
 import Link from "next/link";
 import { buttonVariants } from "./ui/button-variants";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@kor-travel/ui/popover";
 import { Button } from "./ui/button";
 import { FuelBrandIcon } from "./fuel-brand-icon";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";

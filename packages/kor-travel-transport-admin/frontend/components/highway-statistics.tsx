@@ -14,7 +14,7 @@ import { StatStrip } from "./stat-strip";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
-import { NativeSelectOption } from "./ui/native-select-option";
+import { NativeSelectOption } from "@kor-travel/ui/native-select";
 
 const inlineLink = "rounded-control text-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 const decimal = (n: number | null) => n === null ? null : n.toLocaleString("ko-KR", { maximumFractionDigits: 1 });

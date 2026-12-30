@@ -14,7 +14,7 @@ root.innerHTML = `<header class="heading"><h1>내 주변 유가</h1><button id="
 <div id="results" hidden><fieldset class="products"><legend class="sr-only">유종 선택</legend><div id="products"></div></fieldset>
 <div class="view-heading"><h2 id="list-title" tabindex="-1">주유소</h2><div class="views" role="group" aria-label="표시 방식"><button id="list-view" type="button" aria-pressed="true">목록</button><button id="map-view" type="button" aria-pressed="false">지도</button></div></div>
 <p id="result-caption" class="muted"></p>
-<section id="map-pane" aria-label="주유소 지도" hidden><div id="map"></div><p id="map-message" class="muted" role="status"></p><button id="tile-retry" type="button" hidden>배경지도 다시 불러오기</button></section>
+<section id="map-pane" aria-label="주유소 지도" hidden><div id="map-root"></div><p id="map-message" class="muted" role="status"></p></section>
 <div class="results-layout"><section id="stations" aria-label="주유소 목록"></section><aside id="detail" aria-label="선택한 주유소 상세" hidden tabindex="-1"></aside></div>
 <section id="summary" aria-label="유가 요약"></section>
 <details class="comparison"><summary>목록 검색·지역 비교</summary><label class="filter-label">이름·주소 찾기<input id="filter" type="search" autocomplete="off"></label><div class="compare-heading"><h2>지역 가격과 비교</h2><div><button id="district" type="button" disabled>현재 위치 시군구</button><button id="national" type="button" disabled>전국</button></div></div><div id="comparison" role="status" aria-live="polite">범위 선택 시 저장된 지역 통계를 조회합니다.</div></details>
@@ -74,8 +74,8 @@ function accept(data: FuelResponse) {
         controller.invalidate();comparisonEpoch++;locationEpoch++;result=null;query=null;comparison=null;selected=null;
         requestedProducts=data.requested_product_codes;setRadius(data.radius_m??5000);
         el<HTMLInputElement>("latitude").value="";el<HTMLInputElement>("longitude").value="";
-        preferMap=true;map?.destroy();map=null;el("map").replaceChildren();el("map-pane").hidden=true;
-        el("map-message").textContent="";el("tile-retry").hidden=true;
+        preferMap=true;map?.destroy();map=null;el("map-root").replaceChildren();el("map-pane").hidden=true;
+        el("map-message").textContent="";
         el("list-view").setAttribute("aria-pressed","true");el("map-view").setAttribute("aria-pressed","false");
         el("timestamp").textContent="수집 시각 미제공";
         setBusy(false);message("현재 위치로 검색을 누르고 위치 권한을 허용하거나, 검색 위치에 좌표를 입력해 주세요.");render();return;
@@ -243,7 +243,7 @@ function renderMap() {
     if (el("map-pane").hidden || !query)
         return;
     try {
-        map ??= new FuelMap(el("map"), () => { el("map-message").textContent = "배경지도를 불러오지 못했습니다. 가격·주소 목록은 계속 볼 수 있습니다."; el("tile-retry").hidden = false; }, query);
+        map ??= new FuelMap(el("map-root"), query);
         map.update(query, displayedRows(), selected?.station_key ?? null, select);
     }
     catch {
@@ -282,7 +282,6 @@ el("district").onclick = () => { void compare("sigungu"); };
 el("national").onclick = () => { void compare("nationwide"); };
 for (const view of ["list", "map"] as const)
     el(`${view}-view`).onclick = () => { preferMap=view==="map";syncView();renderMap(); };
-el("tile-retry").onclick = () => { el("tile-retry").hidden = true; el("map-message").textContent = "배경지도를 다시 불러옵니다."; map?.retry(); };
 el("full-fuel").onclick = () => { void openExternal(`https://fuel.digitie.mywire.org/?product=${product}`); };
 el("locate").onclick = () => {
     if (!navigator.geolocation) {

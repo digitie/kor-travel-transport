@@ -13,7 +13,7 @@ import {
   MAP_SHELL_WIDE, MapListSheet, MapRows, MapSearchResults, MapShell, MapShellBody, MapShellChip, MapShellChips, MapShellSearch, MapShellTop, useMapSheet,
 } from "@kor-travel/ui/map-shell";
 import { shareText } from "@kor-travel/ui/share-text";
-import { useSheetSwipe } from "@kor-travel/ui/sheet-swipe";
+import { useDetailSheetSwipe } from "@kor-travel/ui/sheet-swipe";
 import { useMediaQuery } from "@kor-travel/ui/use-media-query";
 import {
   byDistance, countsText, detailPath, EV_SPEEDS, isStale, itemOf, mapPath, MIN_QUERY, publicEvError, readDetail, readMap, readSearch, searchPath,
@@ -163,24 +163,6 @@ function Results({ query, hidden, now, onSelect }: { query: string; hidden: bool
   </MapSearchResults>;
 }
 
-/** 상세 시트의 높이와 밀기. */
-function useDetailDrag(enabled: boolean, close: () => void) {
-  const [sheet, ref] = useState<HTMLElement | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const swiping = useSheetSwipe({
-    sheet, scrollSelector: '[data-slot="detail-sheet-body"]', enabled, onClose: close,
-    expanded, fullHeight: () => sheet ? parseFloat(getComputedStyle(sheet).maxHeight) : window.innerHeight, onExpand: () => setExpanded(true),
-  });
-  return {
-    fold: () => setExpanded(false),
-    props: {
-      ref, expanded,
-      onExpandedChange: (next: boolean) => { if (!swiping.current) setExpanded(next); },
-      onClose: () => { if (!swiping.current) close(); },
-    },
-  };
-}
-
 /** 닫은 뒤 초점이 갈 곳. 목록에서 열었으면 그 줄이고, 줄이 사라졌거나 지도와 주소로 열었으면 지도다. */
 function useFocusReturn(searching: boolean) {
   const row = useRef<string>(undefined);
@@ -250,11 +232,16 @@ export function PublicEv() {
   const list = useEvList(wide, speeds.length > 0 && !map.error, opened !== undefined);
   useBackDismiss({ open: searching, onDismiss: clear });
   const { target, from } = useFocusReturn(searching);
-  const drag = useDetailDrag(opened !== undefined && !wide, close);
+  const [detailExpanded, setDetailExpanded] = useState(false);
+  const swipe = useDetailSheetSwipe({
+    contentKey: opened?.id,
+    enabled: opened !== undefined && !wide, onClose: close, expanded: detailExpanded, onExpandedChange: setDetailExpanded,
+    fullHeight: sheet => parseFloat(getComputedStyle(sheet).maxHeight),
+  });
 
   const { sheet, cover, onFrameChange, folded, closed, expanded } = list;
   // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.
-  const select = (item: EvItem) => { drag.fold(); if (item.station_id !== opened?.id) from(); open(item); };
+  const select = (item: EvItem) => { setDetailExpanded(false); if (item.station_id !== opened?.id) from(); open(item); };
   const selectRow = (item: EvItem) => { select(item); from(item.station_id); };
   // 상세를 연 채 다른 말로 찾으면 상세를 닫고 결과를 보인다.
   const onQuery = (next: string) => { if (next) close(); change(next); };
@@ -273,7 +260,7 @@ export function PublicEv() {
           {!folded && <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={selectRow} />}
         </MapListSheet>
         <Results query={query} hidden={opened !== undefined} now={now} onSelect={selectRow} />
-        <DetailSheet {...drag.props} open={opened !== undefined} contentKey={opened?.id} finalFocus={target} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
+        <DetailSheet {...swipe} open={opened !== undefined} finalFocus={target} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
           <DetailSheetHandle><span /></DetailSheetHandle>
           <StationDetail loaded={detail} name={name} now={now} onShare={title => void share(title, say)} />
         </DetailSheet>

@@ -10,7 +10,7 @@ import { CurrentStatusView } from "@kor-travel/parking-ui/current";
 import { AnalyticsView } from "@kor-travel/parking-ui/analytics";
 import { HistoryView } from "@kor-travel/parking-ui/history";
 import { FeesView } from "@kor-travel/parking-ui/fees";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@kor-travel/ui/tabs";
 import { Button } from "./ui/button";
 import { InfoButton } from "./info-button";
 import { dagsterJobRunsUrl } from "@/lib/dagster-scope";

@@ -422,13 +422,16 @@ test("다시 시도를 키보드로 눌러도 초점이 그 자리에 남는다"
   await expect(again).toBeVisible();
   await press();
   await expect(again).toBeVisible();
-  expect(await inside(".kt-map-shell-list")).toBe(true);
+  const retryBox = list(page).locator(".ev-retry-box");
+  await expect(retryBox).toBeFocused();
+  await expect(retryBox).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("Tab");
   await expect(again).toBeFocused();
   failing = false;
   await press();
   await expect(list(page).getByRole("status")).toContainText("충전소 4곳");
-  expect(await inside(".kt-map-shell-list")).toBe(true);
+  await expect(retryBox).toBeFocused();
+  await expect(again).toHaveCount(0);
   await page.keyboard.press("Tab");
   expect(await inside(".kt-map-shell-list .kt-map-shell-scroll")).toBe(true);
 
@@ -453,12 +456,16 @@ test("다시 시도를 키보드로 눌러도 초점이 그 자리에 남는다"
   await retry.focus();
   await page.keyboard.press("Enter");
   await expect(retry).toBeVisible();
-  expect(await inside(".kt-map-shell-results")).toBe(true);
+  const searchRetry = found.locator(".ev-retry-box");
+  await expect(searchRetry).toBeFocused();
+  await expect(searchRetry).toHaveCSS("outline-style", "solid");
+  expect(await searchRetry.evaluate(node => parseFloat(getComputedStyle(node).outlineWidth))).toBeGreaterThan(0);
   failing = false;
   await retry.focus();
   await page.keyboard.press("Enter");
   await expect(found.getByRole("button", { name: /가온/ })).toBeVisible();
-  expect(await inside(".kt-map-shell-results")).toBe(true);
+  await expect(searchRetry).toBeFocused();
+  await expect(retry).toHaveCount(0);
 });
 
 /** 안내의 모서리와 단추를 실제로 누를 수 있는지. 안내의 안쪽 스크롤 밖에 있는 단추는 먼저 보이게 옮긴다. */
@@ -623,4 +630,48 @@ test("충전소 상세에서 업데이트 시각을 열고 상세로 돌아온�
   await expect(page.getByText(/대기 상태 .*에 받음/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(info).toBeFocused();
+});
+
+test.describe("휴대폰에서 충전소 상세를 연달아 조작", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "no-preference" });
+
+  test("첫 상세를 밀어 닫는 도중 다른 표식을 선택하면 새 상세와 주소가 남는다", async ({ page }) => {
+    await page.clock.install();
+    await open(page);
+    await expect(pin(page, /나래호텔 주차장/)).toBeAttached({ timeout: 15_000 });
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    await expect(detail(page)).toContainText("시험충전");
+    await expect(page).toHaveURL(/\?station=A01$/);
+    const next = pin(page, /나래호텔 주차장/);
+    await expect(next).toBeAttached();
+    // 같은 브라우저 작업 안에서 두 번째 표식을 눌러 닫기 타이머보다 앞서 선택한다.
+    const closing = await detail(page).evaluate(sheet => {
+      const marker = document.querySelector<HTMLElement>('.ev-pin[aria-label*="나래호텔 주차장"]');
+      if (!marker) throw new Error("두 번째 충전소 표식 없음");
+      const touch = (type: string, y: number) => {
+        const point = new Touch({ identifier: 1, target: sheet, clientX: 150, clientY: y });
+        sheet.dispatchEvent(new TouchEvent(type, {
+          bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [point], changedTouches: [point],
+        }));
+      };
+      touch("touchstart", 410);
+      touch("touchmove", 570);
+      touch("touchend", 570);
+      const transform = sheet.style.transform;
+      marker.click();
+      return transform;
+    });
+    expect(closing).toBe("translateY(100%)");
+    await page.clock.runFor(400);
+    const second = detail(page, "나래호텔 주차장");
+    await expect(second).toBeVisible();
+    await expect(second).toContainText("시험충전");
+    await expect(second).toHaveAttribute("data-expanded", "false");
+    expect(await second.evaluate(sheet => sheet.style.transform)).toBe("");
+    await expect(page).toHaveURL(/\?station=B02$/);
+    await expect(next).toHaveAttribute("aria-pressed", "true");
+    await page.goBack();
+    await expect(second).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+  });
 });

@@ -30,7 +30,7 @@ import { FuelPriceStatus, FuelViewportSummary, type FuelViewportStatistics } fro
 import type { FuelAreaChoice } from "@/components/public-fuel-controls";
 import type { FuelCenterSigungu, FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
-import { cn } from "@/lib/utils";
+import { cn } from "@kor-travel/ui/utils";
 import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, CollapsedAttribution, ZoomButtons, type CameraTarget } from "./map-overlays";
 import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { FuelCertificationMarks, FuelQualityButton } from "./fuel-certification";
@@ -184,13 +184,13 @@ function usePublicDetailEscape(open: boolean, workbench: RefObject<HTMLElement |
 }
 
 /** 공개 상세는 Escape, 뒤로 가기, 아래로 밀기로 닫는다. 돌려주는 ref는 상세를 담은 층에 단다. */
-function usePublicDetailClose(open: boolean, workbench: RefObject<HTMLElement | null>, close: () => void) {
+function usePublicDetailClose(open: boolean, contentKey: string | undefined, workbench: RefObject<HTMLElement | null>, close: () => void) {
   usePublicDetailEscape(open, workbench, close);
   useBackDismiss({ open, onDismiss: close });
   const narrow = useMediaQuery("(width < 1024px)");
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
   // 좁은 화면에서만 아래에 붙은 시트다. 머리나 내용의 맨 위에서 아래로 민다.
-  useSheetSwipe({ sheet, scrollSelector: ".kt-map-detail-body", enabled: open && narrow, onClose: close });
+  useSheetSwipe({ sheet, contentKey, scrollSelector: ".kt-map-detail-body", enabled: open && narrow, onClose: close });
   return useCallback((layer: HTMLElement | null) => setSheet(layer?.querySelector<HTMLElement>(".kt-map-detail") ?? null), []);
 }
 
@@ -216,7 +216,7 @@ export function TransportMap(props: TransportMapProps) {
   }
   const { publicDetailOpen } = map;
   const workbench = useRef<HTMLElement>(null);
-  const mountSheet = usePublicDetailClose(publicDetailOpen, workbench, map.closeDetail);
+  const mountSheet = usePublicDetailClose(publicDetailOpen, map.current ? keyOf(map.current) : undefined, workbench, map.closeDetail);
   return <section ref={workbench} className={cn("map-workbench", publicFuel && "public-fuel-workbench", publicFuel?.priceOrder !== undefined && "public-fuel-map-layout")}
     data-station-centered={map.centeredStation || undefined}
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}

@@ -1,8 +1,8 @@
-import {createElement} from "react";
+import {createElement,Fragment} from "react";
 import {createRoot,type Root} from "react-dom/client";
-import {VWorldMapView,type MapLibreMap} from "vworld-map-web";
+import {VWorldMapView,type VWorldMapViewProps,type MapLibreMap} from "vworld-map-web";
 import {Marker,Popup,setWorkerUrl,type GeoJSONSource} from "maplibre-gl";
-import {MapStatusOverlay,createMapStatusFallback} from "@kor-travel/ui/map-engine";
+import {MapStatusOverlay,createMapStatusFallback,useMapBasemap} from "@kor-travel/ui/map-engine";
 import "@kor-travel/tokens/tokens.css";
 import "@kor-travel/ui/map-engine.css";
 import type {Station,Query} from "./model";
@@ -16,6 +16,17 @@ const FUEL_MAP_FALLBACK=createMapStatusFallback({copy:{
  "missing-api-key":{hint:LIST_HINT},
  "webgl-unsupported":{hint:`브라우저의 하드웨어(그래픽) 가속을 켜거나 다른 브라우저를 써 주세요. ${LIST_HINT}`},
 }});
+// 개별 타일 오류 대신 엔진이 판정한 장애와 복구를 같은 지도 인스턴스에서 처리한다.
+function FuelMapView(props: VWorldMapViewProps) {
+    const { onBasemapStatus, notice } = useMapBasemap({
+        copy: { detail: "가격·주소 목록은 계속 볼 수 있습니다. 잠시 뒤 자동으로 다시 시도합니다." },
+    });
+    return createElement(Fragment, null,
+        createElement("div", { id: "map" }, createElement(VWorldMapView, { ...props, onBasemapStatus })),
+        notice,
+    );
+}
+
 let workerReady=false;
 export function mapKey(document:Document):string{
  try{const value=JSON.parse(document.getElementById("fuel-map-config")?.textContent??"{}");return typeof value.apiKey==="string"?value.apiKey.trim():"";}catch{return "";}
@@ -26,7 +37,7 @@ export class FuelMap{
  private query:Query;private rows:Station[]=[];private selected:string|null=null;private camera="";private disposed=false;
  private onSelect:(station:Station)=>void=()=>{};
  private markerFocusAfterZoom:string|null=null;
- constructor(container:HTMLElement,onTileError:()=>void,query:Query){
+ constructor(container:HTMLElement,query:Query){
   this.query=query;this.root=createRoot(container);
   if(!workerReady){
    // MapLibre는 .cjs 접미사로 classic worker를 선택한다. fragment는 Blob 바이트에 영향을 주지 않는다.
@@ -34,9 +45,9 @@ export class FuelMap{
    setWorkerUrl(url+"#maplibre-worker.cjs");
    workerReady=true;
   }
-  this.root.render(createElement(VWorldMapView,{apiKey:mapKey(document),center:[query.longitude,query.latitude],zoom:12,minZoom:5,maxZoom:19,geolocate:false,scale:false,animateCameraChanges:false,
+  this.root.render(createElement(FuelMapView,{apiKey:mapKey(document),center:[query.longitude,query.latitude],zoom:12,minZoom:5,maxZoom:19,geolocate:false,scale:false,animateCameraChanges:false,
    loadTimeoutMs:15_000,loadingSkeleton:createElement(MapStatusOverlay,{state:"loading"}),errorFallback:FUEL_MAP_FALLBACK,
-   onError:()=>{if(!this.disposed)onTileError();},onLoad:map=>{if(this.disposed)return;this.map=map;this.paint();},onMoveEnd:()=>this.draw()}));
+   onLoad:map=>{if(this.disposed)return;this.map=map;this.paint();},onMoveEnd:()=>this.draw()}));
  }
  private draw(){
   const map=this.map;if(!map||this.disposed)return;
@@ -90,6 +101,5 @@ export class FuelMap{
  }
  update(query:Query,rows:Station[],selected:string|null,onSelect:(station:Station)=>void){this.query=query;this.rows=rows;this.selected=selected;this.onSelect=onSelect;this.paint();}
  focus(station:Station){if(this.map&&station.latitude!=null&&station.longitude!=null)this.map.jumpTo({center:[station.longitude,station.latitude],zoom:Math.max(15,this.map.getZoom())});}
- retry(){const map=this.map;if(!map)return;for(const[id,style]of Object.entries(map.getStyle().sources)){if(style.type==="raster"&&style.tiles){const source=map.getSource(id);if(source&&"setTiles"in source&&typeof source.setTiles==="function")source.setTiles([...style.tiles]);}}}
  destroy(){this.disposed=true;this.markers.forEach(marker=>marker.remove());this.popup?.remove();this.root.unmount();this.map=null;}
 }

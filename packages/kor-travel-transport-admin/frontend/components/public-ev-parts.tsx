@@ -1,4 +1,4 @@
-import { Popover, PopoverTrigger, PopoverContent } from "./ui/popover";
+import { Popover, PopoverTrigger, PopoverContent } from "@kor-travel/ui/popover";
 import { Info, CircleHelpIcon } from "lucide-react";
 import { MapRow } from "@kor-travel/ui/map-shell";
 import { distanceText, EV_SPEEDS, kilowatts, waitingText, type EvItem, type EvSpeed } from "@/lib/public-ev";
