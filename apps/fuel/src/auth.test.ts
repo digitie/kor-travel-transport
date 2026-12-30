@@ -38,7 +38,7 @@ vi.mock("expo-crypto", () => ({
 }));
 
 const google = "https://accounts.google.com/o/oauth2/v2/auth?test=1";
-const api = "https://pinvi-api.digitie.mywire.org/map-auth/fuel-android/";
+const api = "https://fuel-api.digitie.mywire.org/map-auth/fuel-android/";
 const gateway = "https://fuel-api.digitie.mywire.org/v1/transport/fuel/";
 const callback = "digitie-fuel://oauth";
 const bearer = "synthetic-test-session";
@@ -58,7 +58,7 @@ beforeEach(async () => {
   mock.get.mockResolvedValue(null);
   mock.open.mockResolvedValue({
     type: "success",
-    url: callback + "?map_code=one-use",
+    url: callback + "?map_code=" + "c".repeat(43),
   });
   auth = await import("./auth");
   data = await import("./api");
@@ -93,7 +93,7 @@ it("로그인 전 지도 요청을 막고 S256 교환 결과만 기억하며 로
     remember_me: true,
   });
   expect(JSON.parse(mock.request.mock.calls[1][1].body)).toEqual({
-    code: "one-use",
+    code: "c".repeat(43),
     code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
   });
   expect(mock.save).toHaveBeenCalledExactlyOnceWith(
@@ -320,7 +320,7 @@ it("로그인 전 도착한 지도 링크를 콜백·초기 URL이 덮지 않고
   send({
     url: data.ORIGIN + "/?station=101&latitude=37.4&longitude=127&product=D047",
   });
-  send({ url: callback + "?map_code=one-use" });
+  send({ url: callback + "?map_code=" + "c".repeat(43) });
   await login();
   expect(emit).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({

@@ -13,7 +13,7 @@ Google 계정으로 로그인한 뒤 유가 지도를 연다. Pinvi의 Expo 58, 
 ## 로그인과 데이터 접근
 
 - 시작하거나 백그라운드에서 돌아오면 세션을 확인한다. 인증 전에는 지도·검색·상세·통계와 위치 권한 요청을 시작하지 않는다. 인증 중 받은 주유소·통계 링크는 마지막으로 확인한 경로와 매개변수만 메모리에 보관한다.
-- 시스템 브라우저로 Google에 로그인한다. 인증 API는 `https://pinvi-api.digitie.mywire.org/map-auth/fuel-android/` 아래의 `start`, `exchange`, `session`, `logout`만 쓴다. `digitie-fuel://oauth` 콜백은 진행 중인 로그인에만 적용한다. 프로세스가 종료되면 PKCE 검증 문자열이 사라지므로 로그인을 다시 시작한다.
+- 시스템 브라우저로 Google에 로그인한다. 인증 API는 `https://fuel-api.digitie.mywire.org/map-auth/fuel-android/` 아래의 `start`, `exchange`, `session`, `logout`만 쓴다. `digitie-fuel://oauth` 콜백은 진행 중인 로그인에만 적용한다. 프로세스가 종료되면 PKCE 검증 문자열이 사라지므로 로그인을 다시 시작한다.
 - 로그인 상태 유지(기본 선택)는 Android SecureStore에 토큰을 저장하며 서버 유효기간은 30일이다. 해제하면 메모리에만 보관하며 최대 12시간이다. 로그인 취소 시 자동 재시도하지 않는다. 왼쪽 아래 로그아웃과 인증 만료(401)는 위치 구독과 데이터 요청을 중단하고 로그인 화면으로 돌아간다.
 - 유가 조회와 최저가 검색은 `https://fuel-api.digitie.mywire.org/v1/transport/fuel/`에 Android Bearer만 전달한다. 리디렉션과 쿠키를 허용하지 않는다. 공유 링크에는 기존 웹 주소를 쓴다.
 - 수동 가격 갱신은 지도 범위와 개별 주유소 모두 기존 웹 BFF의 고정 경로 `POST https://fuel.digitie.mywire.org/api/public/fuel/refresh`만 쓴다. 이 요청에만 웹 출처를 Origin으로 지정하고 Android Bearer로 인증한다. 쿠키와 리디렉션을 차단하며 앱에 수집용 내부 키를 보관하지 않는다.

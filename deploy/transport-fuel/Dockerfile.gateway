@@ -2,8 +2,7 @@
 # scripts/gateway-probe.py의 NGINX_IMAGE와 같은 값이어야 한다.
 FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
-# Python/DB/수집기 없이 이미 검증된 fuel reader 경로만 전달한다.
-ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+# Python/DB/수집기 없이 Fuel 읽기와 허용된 로그인 경로만 전달한다.
 ENV TRANSPORT_FUEL_MAP_TOKEN=""
 ENV TRANSPORT_FUEL_API_PORT=12307
 COPY --chmod=0644 deploy/transport-fuel/api-gateway.conf.template /etc/nginx/templates/default.conf.template

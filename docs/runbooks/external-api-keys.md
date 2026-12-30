@@ -56,8 +56,19 @@
 
 ## 로그인 통합 검증
 
-웹은 같은 호스트의 BFF가 해당 앱의 쿠키만 골라 게이트웨이에 보낸다. Fuel Android의 직접 호출은 Bearer를 받는다. 두 경우 모두 게이트웨이의 내부 확인 경로가 TLS로 고정된 PinVi `/map-auth/{client}/check`에 매 요청마다 확인한다. IP와 요청자가 넣은 앱 이름은 로그인 근거가 될 수 없다. 확인 요청에 데이터 쿼리·본문·지도 증명을 넣지 않고, 데이터 요청에는 쿠키, Bearer, 외부 키 헤더를 넣지 않는다. 12303에는 이 증명을 전달하지 않는다.
+웹은 같은 호스트의 BFF가 해당 앱의 쿠키만 골라 게이트웨이에 보낸다. Fuel Android의 직접 호출은 Bearer를 받는다. 두 경우 모두 게이트웨이의 내부 확인 경로가 같은 호스트의 Transport API(127.0.0.1:12302) `/map-auth/{client}/check`에 매 요청마다 확인한다. IP와 요청자가 넣은 앱 이름은 로그인 근거가 될 수 없다. 확인 요청에 데이터 쿼리·본문·지도 증명을 넣지 않고, 데이터 요청에는 쿠키, Bearer, 외부 키 헤더를 넣지 않는다. 12303에는 이 증명을 전달하지 않는다.
 
 - `python scripts/probe-map-read-proof.py`는 로컬에 고정 nginx 이미지가 있는 상태에서 네트워크를 끄고 두 앱의 204·200·206·401과 증명 유무를 조합한다.
 - `python scripts/gateway-probe.py`는 12301·12302·12307·12309가 비어 있는 격리 환경에서 실행한다. 원본의 문법을 검사하고, 동작 시험용 사본은 수신과 로그인 확인 대상을 loopback으로 제한한다. Google 계정, 운영 호스트, 실제 키는 사용하지 않는다.
 - 관리 frontend에서 `npm run build`를 먼저 마쳤다면 루트에서 `python scripts/gateway-probe.py --with-map-web`을 실행한다. 실제 Next 서버를 임시 loopback 포트로 띄워 세션 부재·위조 증명·로그인 성공·동일 쿠키 폐기 직후를 확인한다. 인증 확인 서버와 데이터 API는 합성 대역이다. Google 콜백·원래 주소 복귀·다중 탭 로그아웃은 별도 `e2e/map-session.spec.ts`에서 모의한다. 실제 제공자 계정 연동과 운영 키의 일치 여부는 이 시험으로 증명되지 않는다.
+
+## Fuel·EV 로그인 전환
+
+두 지도와 Fuel Android는 Transport API 한 곳의 공용 로그인 모듈과 전용 사용자 DB를 함께 사용한다. 공항주차 웹, 관리자 인증, 외부 읽기 키, 기존 서버 간 내보내기 자격은 바꾸지 않는다.
+
+1. Common 핀을 반영할 때 백엔드에 `kor-travel-common[service-login]` 추가 기능을 포함해 잠금을 갱신한다. 웹과 Fuel 앱에 `@kor-travel/ui/login-client`를 제공하는 같은 UI 패키지를 설치한다. 웹은 `@kor-travel/ui/login`도 사용한다.
+2. 별도 승인된 DB 준비 단계에서 Common의 `kortravelcommon/service_login/sql` 디렉터리에서 소유자 권한으로 `psql -X -d postgres -v auth_store=fuel_ev_auth -f provision.sql`을 실행한다. 이 파일이 schema.sql도 적용한다. 전용 역할의 암호는 별도로 설정한다. 앱 데이터 DB, Forest와 PinVi의 역할·사용자·세션은 공유하지 않는다.
+3. backend 컨테이너에만 `TRANSPORT_MAP_AUTH_DATABASE_URL`(postgresql+asyncpg, 사용자와 DB 모두 fuel_ev_auth), `TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_ID`, `TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_SECRET`, `TRANSPORT_MAP_AUTH_PKCE_SECRET`(독립 난수 32자 이상)을 주입한다. `TRANSPORT_MAP_AUTH_DOMAIN` 기본값은 digitie.mywire.org이다. 다른 서비스와 환경 파일을 공유하지 않는다. ASGI 종료 시 공용 모듈이 로그인 풀을 닫는다.
+4. Google 웹 클라이언트에 세 클라이언트 공통 콜백 `https://fuel-api.digitie.mywire.org/auth/oauth/google/callback`을 등록한다. 웹 두 곳의 동일 출처 BFF는 각자의 `/map-auth/{client}/` 아래 start·exchange·session·logout만 127.0.0.1:12302로 보낸다. 데이터는 Fuel 12307, EV 12309 게이트웨이를 거친다. Fuel 수동 갱신 BFF는 로컬 세션을 확인한 뒤 기존 내부 토큰만 사용한다.
+5. 12302 직접 외부 접근을 차단하고 앞단에서 로그인·콜백 요청 빈도를 사용자별로 제한한다. 쿼리·본문·쿠키·Authorization·Location은 기록하지 않는다. Uvicorn 접근 로그는 전체 API에서 끈다. Fuel 게이트웨이만 콜백 GET과 `/map-auth/fuel-android/`의 session GET 및 start·exchange·logout POST를 연다. 앱 복귀 주소는 `digitie-fuel://oauth`이다.
+6. API, 게이트웨이, 웹, 앱을 함께 전환한다. 기존 로그인 저장소의 세션은 새 DB에서 유효하지 않아 재로그인이 필요하다. 이전 앱은 업데이트가 필요하다. 웹별 __Host-kt-fuel·__Host-kt-ev 쿠키와 Android Bearer를 구분하고 유지 선택 시 30일, 해제 시 최대 12시간과 재시작 여부를 확인한다. 로그아웃 직후 조회 거절, 다른 앱 세션 유지, 인증 설정 누락 시 503 및 일반 상태 경로 정상 동작을 확인한다. 장애 시 연동 서비스 버전을 함께 되돌리고 인증 우회 경로는 열지 않는다.

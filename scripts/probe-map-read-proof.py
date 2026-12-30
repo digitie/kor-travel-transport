@@ -16,10 +16,16 @@ server {
         if ($http_x_ktt_api_key != "") { return 403; }
         return 200 "$http_x_transport_map_client:$http_x_transport_read_proof";
     }
-}
-server {
-    listen 127.0.0.1:12999;
-    location / {
+    location = /auth/oauth/google/callback {
+        access_log off;
+        if ($http_authorization$http_cookie$http_x_transport_read_proof != "") { return 400; }
+        return 200 "$request_method:$args";
+    }
+    location /map-auth/fuel-android/ {
+        if ($http_cookie$http_x_transport_read_proof$http_x_transport_map_client != "") { return 400; }
+        return 200 "$request_method:$uri:$http_authorization";
+    }
+    location ~ ^/map-auth/(fuel|ev)/check$ {
         if ($http_x_transport_read_proof != "") { return 400; }
         if ($http_x_transport_map_client != "") { return 400; }
         if ($http_cookie ~ "=valid") { return 204; }
@@ -43,10 +49,25 @@ def main():
             port = 13200 + n * 10 + i
             rendered = template.replace("${" + name + "_API_PORT}", str(port)).replace(
                 "${" + name + "_MAP_TOKEN}", proof,
-            ).replace("${NGINX_LOCAL_RESOLVERS}", "127.0.0.1")
-            target = f"https://${service}_auth_host/map-auth/{service}/check"
+            )
+            target = f"http://127.0.0.1:12302/map-auth/{service}/check"
             assert rendered.count(target) == 1
-            rendered = rendered.replace(target, "http://127.0.0.1:12999")
+            base = f"http://127.0.0.1:{port}"
+            callback = "/auth/oauth/google/callback?code=example&state=probe"
+            mobile = "/map-auth/fuel-android/"
+            if service == "fuel":
+                for action in ("start", "exchange", "session", "logout"):
+                    method = "GET" if action == "session" else "POST"
+                    post = "" if method == "GET" else "--post-data='{}'"
+                    cmd = (f"wget -qO- {post} --header='Authorization: Bearer probe' "
+                           f"--header='X-Transport-Read-Proof: forged' {base}{mobile}{action}")
+                    checks.append(f'test "$({cmd})" = "{method}:{mobile}{action}:Bearer probe"')
+                checks.append(f"""test "$(wget -qO- --header='Cookie: ignored=yes' --header='Authorization: ignored' '{base}{callback}')" = "GET:code=example&state=probe" """)
+            blocked = ["/map-auth/ev/session", "/map-auth/fuel/check", mobile + "start", mobile + "check"]
+            if service == "ev":
+                blocked += [callback, mobile + "session"]
+            for path in blocked:
+                checks.append(f"if wget -qO- '{base}{path}' >/dev/null 2>&1; then exit 1; fi")
             # 합친 시험 설정에서 변수·동시 처리 영역 이름을 서버별로 분리한다.
             conf += rendered.replace(service + "_", f"{service}{i}_")
             for cookie in ("valid", "wrong", "partial", "expired"):

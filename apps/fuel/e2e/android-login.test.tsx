@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react/pure";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const auth = "https://pinvi-api.digitie.mywire.org/map-auth/fuel-android/";
+const auth = "https://fuel-api.digitie.mywire.org/map-auth/fuel-android/";
 const places = "https://fuel-api.digitie.mywire.org/v1/transport/fuel/places";
 const google = "https://accounts.google.com/o/oauth2/v2/auth?state=test";
 const callback = "digitie-fuel://oauth";
@@ -235,7 +235,7 @@ beforeEach(() => {
   send.mockImplementation(endpoint);
   browser.mockImplementation(async () => {
     state("background");
-    code = "one-use-" + ++next;
+    code = String(++next).padStart(43, "c");
     return finish(callback + "?map_code=" + code);
   });
 });

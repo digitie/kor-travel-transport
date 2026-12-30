@@ -141,7 +141,7 @@ class SessionStub(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         allowed = {"host", "connection", "cookie", "authorization", "origin"}
         valid = (set(k.lower() for k in self.headers) <= allowed
-                 and self.headers.get("Host") == "pinvi-api.digitie.mywire.org")
+                 and self.headers.get("Host") == "127.0.0.1")
         status = 401
         for app in ("ev", "fuel"):
             if self.path != f"/map-auth/{app}/check":
@@ -351,7 +351,7 @@ grep -Fq 'listen 127.0.0.1:' "$file"
         if self.name in ("fuel", "ev"):
             AUTH_PORTS[self.port] = self.name
             local = f"http://127.0.0.1:{auth_port}/map-auth/{self.name}/check"
-            old = f"https://[$]{self.name}_auth_host/map-auth/{self.name}/check"
+            old = f"http://127[.]0[.]0[.]1:12302/map-auth/{self.name}/check"
             self.local_check = local
             setup += (f"sed -i 's#{old}#{local}#' $file\n"
                       f"grep -Fq 'proxy_pass {local};' $file\n")
@@ -453,12 +453,9 @@ def check_render(gw: Gateway) -> None:
     expected = expected.replace("listen 0.0.0.0:", "listen 127.0.0.1:")
     rendered = gw.rendered()
     if gw.name in ("fuel", "ev"):
-        resolvers = re.search(r"    resolver (.+) valid=60s ipv6=off;", rendered)
-        check(f"{gw.name}: 컨테이너 DNS 설정", bool(resolvers and "$" not in resolvers[1]))
-        expected = expected.replace("${NGINX_LOCAL_RESOLVERS}", resolvers[1] if resolvers else "")
-        expected = expected.replace(f"https://${gw.name}_auth_host/map-auth/{gw.name}/check", gw.local_check)
+        expected = expected.replace(f"http://127.0.0.1:12302/map-auth/{gw.name}/check", gw.local_check)
     diff = "".join(difflib.unified_diff(expected.splitlines(True), rendered.splitlines(True),
-                                        "template(포트·DNS·시험 확인 주소)", "entrypoint 렌더링"))
+                                        "template(포트·시험 확인 주소)", "entrypoint 렌더링"))
     check(f"{gw.name}: entrypoint 렌더링 = template에서 ${{{gw.port_var}}} 및 시험 설정 치환", rendered == expected,
           "\n" + diff[:4000])
     check(f"{gw.name}: 렌더링에 남은 ${{...}} 없음", "${" not in rendered)

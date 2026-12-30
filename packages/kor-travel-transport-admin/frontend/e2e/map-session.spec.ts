@@ -52,7 +52,7 @@ for (const remember of [true, false]) {
     await context.route(auth + "exchange", async route => {
       const { createHash } = await import("node:crypto");
       const { code, code_verifier: verifier } = route.request().postDataJSON();
-      expect(code).toBe("offline-fixture");
+      expect(code).toBe("c".repeat(43));
       expect(createHash("sha256").update(verifier).digest("base64url")).toBe(pending);
       authenticated = true;
       exchanges++;
@@ -68,7 +68,7 @@ for (const remember of [true, false]) {
     if (!remember) await page.getByRole("checkbox", { name: "로그인 유지" }).click();
     await login.click();
     await expect(page).toHaveURL(/^https:\/\/accounts\.google\.com\//);
-    await page.goto(origin + "/#map_code=offline-fixture");
+    await page.goto(origin + "/#map_code=" + "c".repeat(43));
     await expect(page).toHaveURL(origin + path);
     await expect(logout).toBeVisible();
     expect(await page.evaluate(key => sessionStorage.getItem(key), "kt-map-login-" + client)).toBeNull();

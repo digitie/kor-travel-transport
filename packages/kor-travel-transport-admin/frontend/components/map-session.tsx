@@ -2,7 +2,8 @@
 
 import { Fuel, LogOut, Zap } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Checkbox } from "@kor-travel/ui/checkbox";
+import { GoogleLogin } from "@kor-travel/ui/login";
+import { defaultRemember } from "@kor-travel/ui/login-client";
 
 import { Button } from "@/components/ui/button";
 import { beginLogin, endLogin, expired, finishLogin, signedIn, type MapClient } from "@/lib/map-session-client";
@@ -27,7 +28,7 @@ const notices = {
 
 export function MapSession({ client, children }: { client: MapClient; children: ReactNode }) {
   const [stage, setStage] = useState<Stage>("checking");
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(defaultRemember("google"));
   const first = useRef<Promise<boolean> | null>(null);
   const revision = useRef(0);
   useEffect(() => {
@@ -78,9 +79,9 @@ export function MapSession({ client, children }: { client: MapClient; children: 
       if (revision.current === n) setStage("guest");
     }, () => { if (revision.current === n) setStage("logoutFailed"); });
   }, [client]);
-  function login() {
+  function login(keep: boolean) {
     setStage("starting");
-    void beginLogin(client, remember).catch(() => setStage("failed"));
+    void beginLogin(client, keep).catch(() => setStage("failed"));
   }
   if (stage === "signedIn") return <LogOutAction.Provider value={logout}>{children}</LogOutAction.Provider>;
   const Icon = client === "fuel" ? Fuel : Zap;
@@ -88,10 +89,9 @@ export function MapSession({ client, children }: { client: MapClient; children: 
     <Icon size={32} aria-hidden="true" />
     <h1>{client === "fuel" ? "주변 유가 지도" : "전기차 충전소 지도"}</h1>
     <p role="status">{notices[stage]}</p>
-    {(stage === "guest" || stage === "failed") && <>
-      <label htmlFor="map-remember"><Checkbox id="map-remember" checked={remember} onCheckedChange={v => setRemember(v === true)} />로그인 유지</label>
-      <Button type="button" onClick={login}>Google로 로그인</Button>
-    </>}
+    {(stage === "guest" || stage === "failed") && (
+      <GoogleLogin id="map-remember" checked={remember} onChange={setRemember} onLogin={login} />
+    )}
     {stage === "logoutFailed" && <Button type="button" onClick={logout}>로그아웃 다시 시도</Button>}
   </section></main>;
 }

@@ -40,6 +40,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, Response
+from kortravelcommon import service_login
 from kortravelcommon.health import ProbeFailure, bounded_probe
 from kortravelcommon.service_tokens import require_usable_service_keys
 from kortravelcommon.validation import safe_validation_errors
@@ -4241,6 +4242,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 마지막 fallback mount의 실제 경로는 /mcp 하나다. API와 같은 process/port/lifespan.
         app.mount("/", fuel_mcp_gate)
 
+    # 공용 인증이 요청 기록·CORS보다 먼저 처리하고 ASGI 종료 시 풀을 정리한다.
+    service_login.install(app, group="transport")
     return app
 
 
