@@ -378,7 +378,7 @@ q pause --state "$S" --long-first --timeout 600                       # 원래 �
 q check --state "$S"
 #   receipt의 instigators 값: python3 -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["instigators"]))' "$S"
 #   apply-core-candidate --dry-run → --confirm
-q restore --state "$S"
+q restore --state "$S"  # 이름이 그대로일 때만 실행한다. 재시도 센서 교체는 아래 방향별 명령을 쓴다.
 ```
 
 - **빌드와 이미지 적재는 `pause` 전에 끝낸다.** `--long-first`는 5분 주기 수집을 돌게 두고 긴 수집이 끝나기를 먼저 기다린다. 모두 멈춘
@@ -387,10 +387,60 @@ q restore --state "$S"
 - `--confirm`까지 간 교체는 성공이든 되돌리기든 끝난 뒤 반드시 `restore`한다. Manager가 `rollbackDeferredForQuiet=true`로 되돌리기를
   미뤘으면, 되돌리기가 끝날 때까지 멈춘 채로 두고 그 뒤 `restore`한다.
 - **이름이 달라지는 release**: Manager의 사후 검사는 receipt와 이름의 집합을 그대로 견주므로, 추가나 삭제가 있으면 교체 뒤에 거절된다.
-  예외는 Manager가 이름을 정해 허용한 새 일정뿐이고(`mobility_*` 7개, `kric_route_collection_job_schedule`,
-  `rail_amenity_collection_job_schedule`), 코드의 기본값이 `STOPPED`여야 한다. 이때 `restore`에 `--expect-added`로 새 이름을 모두 적는다.
+  아래 재시도 센서 전환 외에 Manager가 허용한 새 일정도 있다(`mobility_*` 7개, `kric_route_collection_job_schedule`,
+  `rail_amenity_collection_job_schedule`). 코드의 기본값이 `STOPPED`여야 한다. 이때 `restore`에 `--expect-added`로 새 이름을 모두 적는다.
   새 일정은 그 뒤에 따로 켠다.
 - 같은 공용 Dagster를 쓰는 다른 앱의 배포와 동시에 하지 않는다.
+
+### Transport 재시도 센서 통합과 분리 복귀
+
+**통합 전에 분리 복귀 후보까지 사전 빌드하고 적재한다.** 기존 세 센서는 기본값이 `RUNNING`이라 그대로 되돌리면 Manager가 거절한다.
+양방향 교체를 지원하는 Manager와 `retry_migration`이 있는 Common 정지 도구를 먼저 준비한다.
+[분리 패치](transport-retry-split.patch)는 통합본의 새 Common 버전과 잠금 파일을 유지하고 센서 정의와 관련 시험 네 파일만 바꾼다.
+별도 준비용 소스의 루트에서 실행한다. 운영 체크아웃에는 패치를 적용하지 않는다.
+
+```bash
+set -e
+P=docs/runbooks/transport-retry-split.patch
+git apply --check "$P"
+git apply "$P"
+git diff --check
+git diff --exit-code -- backend/pyproject.toml backend/uv.lock
+(cd backend && uv run --frozen --extra dev pytest -q tests/test_retry_rollback.py tests/test_common_recovery_adoption.py \
+  tests/test_dagster_definitions.py tests/test_dagster_runtime.py tests/test_job_runtime_priority.py)
+```
+
+1. 분리본을 먼저 별도 PR로 검증해 main에 병합하고 해당 SHA를 복귀용으로 보관한다. 분리본에서
+   `git apply -R --check "$P"`와 `git apply -R "$P"`로 통합본을 복원해 별도 PR로 검증·병합한다.
+   Manager는 main에 병합된 승인 SHA의 깨끗한 소스만 받는다. 각 SHA의 전용 clone과 이미지 ID, 인계 자료를 구분한다.
+   두 후보 모두 로컬 Ubuntu-26.04 WSL2의 ext4에서 Odroid용 `linux/arm64`로 준비한다. 복귀 후보가 없으면 통합을 중단한다.
+2. 방향마다 새 상태 파일로 위의 `q status`, `pause`, `check`와 Manager 검사를 진행한다. 기존 세 센서의 상태가 섞였으면 통합하지 않는다.
+   꺼 둔 센서는 각각 `pause --expect-stopped`에 적는다. 다른 일정 변경과 묶지 않는다.
+3. 교체 성공 뒤 Manager의 `instigators_removed`, `instigators_added`가 아래 방향과 정확히 일치하고
+   `transport_retry_restore`가 정지 전 상태와 일치할 때만 해당 명령 하나를 실행한다. 불일치하면 멈춘 상태에서 조사한다.
+
+**세 개에서 한 개로 통합**
+
+```bash
+q restore --state "$S" \
+  --expect-removed transport_infra_retry_realtime_collection_job \
+  --expect-removed transport_infra_retry_rest_area_reference_collection_job \
+  --expect-removed transport_infra_retry_rest_area_food_collection_job \
+  --expect-added transport_infra_retry
+```
+
+**한 개에서 세 개로 복귀**할 때는 준비해 둔 분리 후보로 교체한 뒤 실행한다.
+
+```bash
+q restore --state "$S" \
+  --expect-removed transport_infra_retry \
+  --expect-added transport_infra_retry_realtime_collection_job \
+  --expect-added transport_infra_retry_rest_area_reference_collection_job \
+  --expect-added transport_infra_retry_rest_area_food_collection_job
+```
+
+`q status`로 새 이름만 남고 정지 전 상태가 복원됐는지 확인한다. Dagster에서 세 작업의 연결도 대조한다. 정지 전부터 꺼져 있던 센서는 그대로 둔다.
+교체 실패로 원래 목록까지 복구됐다면 이름 변경 옵션 없이 원래 상태 파일로 복원한다.
 
 ## 고속도로 이력 유일 키·원본 열·하루 분할 배포(창 B·C0·C1·C2, 2026-12, PR #349·#350·#351)
 

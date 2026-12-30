@@ -30,11 +30,13 @@ for (const width of [320, 390, 1440]) {
         const offset = url.searchParams.get("offset");
         pages.push(offset + "/" + (url.searchParams.get("generation") ?? "-"));
         if (pages.length === 2) return route.fulfill({ status: 503, json: {} });
+        if (pages.length === 5) return route.fulfill({ status: 409, json: {} });
+        const refreshed = pages.length >= 6;
         return route.fulfill({ json: {
-          collected_at: "2026-11-19T01:00:00Z", generation: "a".repeat(64), has_more: offset === "0",
+          collected_at: "2026-11-19T01:00:00Z", generation: (refreshed ? "b" : "a").repeat(64), has_more: offset === "0",
           items: Array.from({ length: offset === "0" ? 10 : 1 }, (_, i) => {
             const id = "EV" + (Number(offset) + i);
-            return { ...station, name: station.name + id, station_id: id, provider_id: id };
+            return { ...station, name: (refreshed ? "새자료" : "") + station.name + id, station_id: id, provider_id: id };
           }),
         } });
       }
@@ -81,6 +83,17 @@ for (const width of [320, 390, 1440]) {
     await expect(next).toBeVisible();
     const generation = "a".repeat(64);
     expect(pages).toEqual(["0/-", "10/" + generation, "10/" + generation, "0/" + generation]);
+    // 입력이 남아 있는 상태에서 세대가 만료되면 제출했던 검색어로만 처음부터 읽는다.
+    await next.press("Enter");
+    await expect(main.getByText(/자료가 갱신되어 첫 페이지로 이동했습니다/)).toBeVisible();
+    await expect(heading).toHaveText("‘도서관’ 검색 결과 · 1페이지");
+    await expect(box).toHaveValue("작성 중인 새 검색어");
+    await expect(main.getByRole("article").first()).toContainText("새자료한빛도서관EV0");
+    await next.click();
+    await expect(main.getByRole("article")).toHaveCount(1);
+    await expect(main.getByRole("article")).toContainText("새자료한빛도서관EV10");
+    await expect(main.getByText(/자료가 갱신되어 첫 페이지로 이동했습니다/)).toHaveCount(0);
+    expect(pages.slice(4)).toEqual(["10/" + generation, "0/-", "10/" + "b".repeat(64)]);
     await box.fill("준비");
     await box.press("Enter");
     await expect(main.getByText("아직 공개된 충전소 자료가 없습니다.")).toBeVisible();

@@ -1,0 +1,133 @@
+diff --git a/backend/app/dagster/definitions.py b/backend/app/dagster/definitions.py
+--- a/backend/app/dagster/definitions.py
++++ b/backend/app/dagster/definitions.py
+@@ -31,5 +31,5 @@
+ from kortravelcommon.dagster_schedules import schedule_factory
+ from kortravelcommon.deadline import call_with_deadline
+-from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor_for_jobs, reconciliation_sensor
++from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor, reconciliation_sensor
+ from kortravelcommon.dagster_jobs import JobFactory
+ from kortravelcommon.dagster_runtime import consolidated_job, escalate_run_tag
+@@ -2515,16 +2515,15 @@
+         address_refresh_sensor,
+         worker_recovery,
+-        infrastructure_retry_sensor_for_jobs(
+-            name="transport_infra_retry",
+-            # 교체 직후 이전 센서의 정지 전 상태를 복원할 때까지 실행하지 않는다.
+-            default_status=DefaultSensorStatus.STOPPED,
+-            project="transport",
+-            location_name="kor-travel-transport",
+-            # 재시도는 한 tick에 한 건만 요청하고 각 job의 실행 상한을 유지한다.
+-            jobs={
+-                job.name: (job, _recovery_policy(job.name))
+-                for job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
+-            },
+-        ),
++        *[
++            infrastructure_retry_sensor(
++                name=f"transport_infra_retry_{job.name}",
++                default_status=DefaultSensorStatus.STOPPED,
++                project="transport",
++                location_name="kor-travel-transport",
++                job=job,
++                policy=_recovery_policy(job.name),
++            )
++            for job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
++        ],
+     ],
+     jobs=[
+diff --git a/backend/tests/test_common_recovery_adoption.py b/backend/tests/test_common_recovery_adoption.py
+--- a/backend/tests/test_common_recovery_adoption.py
++++ b/backend/tests/test_common_recovery_adoption.py
+@@ -28,5 +28,5 @@
+     monkeypatch.setattr(common_dagster, "FAILURE_SETTLE_SECONDS", 0)
+     job = definitions.get_job_def(name)
+-    sensor = definitions.get_sensor_def("transport_infra_retry")
++    sensor = definitions.get_sensor_def("transport_infra_retry_" + name)
+     with DagsterInstance.local_temp() as instance:
+         run = instance.create_run_for_job(
+@@ -56,5 +56,5 @@
+         if result.run_requests:
+             request = result.run_requests[0]
+-            assert request.job_name == name
++            assert sensor.job.name == name
+             assert request.tags["dagster/max_runtime"] == job.tags["dagster/max_runtime"]
+             assert request.tags["kortravelcommon/job"] == "transport/" + name
+@@ -82,5 +82,5 @@
+     name = "realtime_collection_job"
+     job = definitions.get_job_def(name)
+-    sensor = definitions.get_sensor_def("transport_infra_retry")
++    sensor = definitions.get_sensor_def("transport_infra_retry_" + name)
+     clock = [0.0]
+     monkeypatch.setattr(common, "monotonic", lambda: clock[0])
+diff --git a/backend/tests/test_dagster_definitions.py b/backend/tests/test_dagster_definitions.py
+--- a/backend/tests/test_dagster_definitions.py
++++ b/backend/tests/test_dagster_definitions.py
+@@ -52,16 +52,16 @@
+
+
+-def test_single_retry_sensor_targets_only_idempotent_jobs():
++def test_split_retry_sensors_target_only_idempotent_jobs():
+     from dagster import Definitions
+
+     Definitions.validate_loadable(definitions)
+     sensors = definitions.get_repository_def().sensor_defs
+-    (retry,) = [item for item in sensors if item.name.startswith("transport_infra_retry")]
+-    assert retry.name == "transport_infra_retry"
+-    assert retry.default_status.name == "STOPPED"
+-    assert retry.minimum_interval_seconds == 60
+-    assert {target.job_name for target in retry.targets} == {
+-        "realtime_collection_job", "rest_area_reference_collection_job", "rest_area_food_collection_job",
+-    }
++    retries = [item for item in sensors if item.name.startswith("transport_infra_retry")]
++    expected = {"realtime_collection_job", "rest_area_reference_collection_job", "rest_area_food_collection_job"}
++    assert {item.name for item in retries} == {"transport_infra_retry_" + job for job in expected}
++    for item in retries:
++        assert item.default_status.name == "STOPPED"
++        assert item.minimum_interval_seconds == 60
++        assert item.name == "transport_infra_retry_" + item.job.name
+
+
+diff --git a/backend/tests/test_dagster_runtime.py b/backend/tests/test_dagster_runtime.py
+--- a/backend/tests/test_dagster_runtime.py
++++ b/backend/tests/test_dagster_runtime.py
+@@ -104,5 +104,5 @@
+
+
+-def test_worker_crashes_share_one_retry_request_per_tick(monkeypatch):
++def test_worker_crashes_are_retried_once_per_job(monkeypatch):
+     """in-process run worker가 죽은 경로(OOM SIGKILL): code-server `_check_for_orphaned_runs`가 엔진 event를 남기고
+     `report_run_failed`로 끝낸다. step 자식 프로세스가 없어도 infra 재시도 sensor가 그 run을 한 번 다시 띄운다."""
+@@ -114,5 +114,4 @@
+     monkeypatch.setattr(common_dagster, "FAILURE_SETTLE_SECONDS", 0)
+     names = sorted(dagster_definitions.IDEMPOTENT_JOBS)
+-    sensor = dagster_definitions.definitions.get_sensor_def("transport_infra_retry")
+     with DagsterInstance.local_temp() as instance:
+         for name in names:
+@@ -127,9 +126,9 @@
+             instance.report_run_failed(instance.get_run_by_id(run.run_id))
+
+-        cursor = None
+         for name in names:
+-            result = sensor.evaluate_tick(build_sensor_context(instance=instance, cursor=cursor))
++            sensor = dagster_definitions.definitions.get_sensor_def("transport_infra_retry_" + name)
++            result = sensor.evaluate_tick(build_sensor_context(instance=instance))
+             (request,) = result.run_requests
+-            assert request.job_name == name
+-            cursor = result.cursor
+-        assert not sensor.evaluate_tick(build_sensor_context(instance=instance, cursor=cursor)).run_requests
++            assert request.tags["kortravelcommon/job"] == "transport/" + name
++            again = sensor.evaluate_tick(build_sensor_context(instance=instance, cursor=result.cursor))
++            assert not again.run_requests
+diff --git a/backend/tests/test_job_runtime_priority.py b/backend/tests/test_job_runtime_priority.py
+--- a/backend/tests/test_job_runtime_priority.py
++++ b/backend/tests/test_job_runtime_priority.py
+@@ -97,6 +97,6 @@
+ def test_infrastructure_retry_runs_get_the_same_runtime_as_the_job() -> None:
+     """common 재시도 sensor는 새 run의 태그를 정책으로 덮는다(정책이 4시간이면 재시도 run만 다시 4시간이 된다)."""
+-    sensor = defs.definitions.get_sensor_def("transport_infra_retry")
+-    assert {target.job_name for target in sensor.targets} == defs.IDEMPOTENT_JOBS
+     for name in defs.IDEMPOTENT_JOBS:
++        sensor = defs.definitions.get_sensor_def("transport_infra_retry_" + name)
++        assert sensor.job.name == name
+         assert defs._recovery_policy(name).max_runtime_seconds == defs.job_max_runtime_seconds(name)

@@ -96,8 +96,8 @@ def test_priorities_put_realtime_first_and_never_push_transport_behind_other_ten
 
 def test_infrastructure_retry_runs_get_the_same_runtime_as_the_job() -> None:
     """common 재시도 sensor는 새 run의 태그를 정책으로 덮는다(정책이 4시간이면 재시도 run만 다시 4시간이 된다)."""
-    retry_sensors = [sensor for sensor in defs.definitions.sensors if sensor.name.startswith("transport_infra_retry_")]
-    assert {sensor.name.removeprefix("transport_infra_retry_") for sensor in retry_sensors} == set(defs.IDEMPOTENT_JOBS)
+    sensor = defs.definitions.get_sensor_def("transport_infra_retry")
+    assert {target.job_name for target in sensor.targets} == defs.IDEMPOTENT_JOBS
     for name in defs.IDEMPOTENT_JOBS:
         assert defs._recovery_policy(name).max_runtime_seconds == defs.job_max_runtime_seconds(name)
 

@@ -3,7 +3,6 @@
 import asyncio
 import json
 
-import httpx
 from kortravelcommon.ai_search import ChoiceMatch, SearchError, search_choice_matches
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -29,27 +28,6 @@ _DOMAINS = (
     "jjan.kr", "kjdaily.com", "kwangju.co.kr", "imaeil.com", "yeongnam.com", "knnews.co.kr",
     "kookje.co.kr", "busan.com", "ulsanpress.net",
 )
-
-
-class _OneSearchTransport(httpx.AsyncHTTPTransport):
-    """Common 1.6.0은 도구를 최대 세 번 허용하므로 전송 직전에 지점별 한도를 적용한다."""
-
-    def __init__(self) -> None:
-        super().__init__(trust_env=False, retries=0)
-        self._sent = False
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if self._sent or request.method != "POST" or request.url != "https://api.openai.com/v1/responses":
-            raise SearchError("허용하지 않은 검색 요청입니다.")
-        self._sent = True
-        body = json.loads(request.content)
-        if body["service_tier"] != "flex" or [tool["type"] for tool in body["tools"]] != ["web_search"]:
-            raise SearchError("검색 요금제 또는 도구가 다릅니다.")
-        body["max_tool_calls"] = 1
-        headers = request.headers.copy()
-        del headers["content-length"]
-        limited = httpx.Request(request.method, request.url, headers=headers, json=body, extensions=request.extensions)
-        return await super().handle_async_request(limited)
 
 
 def _prompt(area: MenuCandidate) -> str:
@@ -145,7 +123,7 @@ async def _refresh(sessions: async_sessionmaker[AsyncSession], api_key: str) -> 
         try:
             selections = await search_choice_matches(
                 api_key=api_key, prompt=_prompt(area), groups={code: options}, allowed_domains=_DOMAINS,
-                transport=_OneSearchTransport(),
+                max_tool_calls=1,
             )
             matches = _validate_matches(selections, area, by_code[opposite[code]] if code in opposite else None)
         except SearchError:

@@ -10,7 +10,7 @@ import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@kor-travel/ui/skeleton";
 import { publicFuelGet } from "@/lib/public-fuel";
 import { dateTime } from "@/lib/journey";
 import { copyText, shareText } from "@kor-travel/ui/share-text";

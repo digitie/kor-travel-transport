@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
 import { FieldGroup } from "@/components/ui/field";
 import { FormField } from "@/components/ui/form-field-shared";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@kor-travel/ui/skeleton";
 import { dateTime, hasCoordinates, transportGet } from "@/lib/journey";
 import { parkingNumber, parkingPagePath, publicParkingPlace, type PublicParkingItem, type PublicParkingPage } from "@/lib/public-parking";
 import { PlaceIcon } from "./journey-controls";

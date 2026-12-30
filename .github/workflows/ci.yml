@@ -26,7 +26,7 @@ jobs:
     # 공통 정책 검사를 한 번에 돌린다. 무엇을 볼지는 `kor-travel-common.policy.toml`이 정한다.
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@27b878aba72911037e67d093e4f17a7f1b2ff7be
 
   fuel-mcp-ui:
     runs-on: ubuntu-24.04
@@ -44,7 +44,7 @@ jobs:
         with:
           repository: digitie/kor-travel-common
           # Fuel MCP UI의 도구 검사는 프런트엔드 정책과 같은 Common 커밋을 쓴다.
-          ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
+          ref: 27b878aba72911037e67d093e4f17a7f1b2ff7be
           path: .common-ui-policy
           persist-credentials: false
       - run: npm install --global npm@12.2.3
@@ -215,7 +215,9 @@ jobs:
       - if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            scripts/ci
+            scripts/_common
           persist-credentials: false
       - if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.backend == 'false') }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -357,7 +359,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: digitie/kor-travel-common/.github/actions/gate@265d47d2120295f576ae13cfbdffefcd3d78fd9a
+      - uses: digitie/kor-travel-common/.github/actions/gate@27b878aba72911037e67d093e4f17a7f1b2ff7be
         with:
           needs: ${{ toJSON(needs) }}
           skippable: |

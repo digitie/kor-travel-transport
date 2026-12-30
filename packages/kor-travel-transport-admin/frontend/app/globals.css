@@ -21,38 +21,9 @@
 @source "../node_modules/@kor-travel/ui/dist";
 @source "../node_modules/@kor-travel/parking-ui";
 
-@custom-variant data-checked {
-  &:where([data-state="checked"]),
-  &:where([data-checked]:not([data-checked="false"])) {
-    @slot;
-  }
-}
-
-@custom-variant data-active {
-  &:where([data-state="active"]),
-  &:where([data-active]:not([data-active="false"])) {
-    @slot;
-  }
-}
-
-/* Card의 `data-interactive` opt-in(실제로 클릭되는 카드만) — 이름 있는 data variant는
-   shadcn 스타일시트를 import하지 않으므로 이 파일이 직접 소유한다
-   (`tests/unit/test_frontend_dependency_security.py::test_frontend_owns_every_named_shadcn_css_token_it_uses`).
-   `data-interactive="false"`는 opt-out으로 취급한다 — data-checked/data-active와 같은 규약. */
+/* checked·active·horizontal·vertical은 tokens/radix.css에서 가져온다. 카드의 클릭 가능 여부만 앱에서 정의한다. */
 @custom-variant data-interactive {
   &:where([data-interactive]:not([data-interactive="false"])) {
-    @slot;
-  }
-}
-
-@custom-variant data-horizontal {
-  &:where([data-orientation="horizontal"]) {
-    @slot;
-  }
-}
-
-@custom-variant data-vertical {
-  &:where([data-orientation="vertical"]) {
     @slot;
   }
 }
@@ -975,6 +946,13 @@ html:not(:has(:target:not(.map-route-primary, .map-route-primary *, #main-conten
 .map-workbench:has([data-slot="map-workspace"][data-expanded="true"]) [data-slot="map-workspace"] { container: kt-expanded-workspace / size; }
 @container kt-expanded-workspace (max-height: 20rem) {
   .kt-map-readout { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* 낮은 확장 지도에서 상세를 열면 요약 높이는 40%로 제한된다. 접힌 유가 요약과 안내의
+   위아래 여백만 줄여 경고문과 44px 터치 버튼이 스크롤 없이 함께 보이게 한다. */
+@container kt-expanded-workspace (max-height: 26rem) {
+  .fuel-map-stage .kt-map-stage-summary:has(.fuel-summary-toggle[aria-expanded="false"]) > :is(.map-feedback, .fuel-viewport-summary) {
+    padding-block: 2px;
+  }
 }
 /* 문서 흐름에서도 고정 레이어와 같은 폭을 쓰도록 공용 셸 본문(main px-6)의 좌우 여백을 넘어선다 — 폭이 줄면 필터가 더 접혀
    지도 높이가 달라진다. */

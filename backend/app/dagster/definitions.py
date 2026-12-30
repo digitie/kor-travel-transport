@@ -19,8 +19,8 @@ from urllib.parse import quote, unquote
 from .address_refresh import address_refresh_job, address_refresh_sensor
 
 from dagster import (
-    Backoff, DagsterExecutionInterruptedError, DefaultScheduleStatus, Definitions, Failure, Field, Jitter, RetryPolicy,
-    op,
+    Backoff, DagsterExecutionInterruptedError, DefaultScheduleStatus, DefaultSensorStatus, Definitions, Failure, Field,
+    Jitter, RetryPolicy, op,
 )
 from sqlalchemy import select, text
 from sqlalchemy.engine import Engine, make_url
@@ -30,7 +30,7 @@ from kortravelcommon.dagster_deadline import remaining_run_seconds
 from kortravelcommon.dagster_schedule_settings import load_schedule_settings
 from kortravelcommon.dagster_schedules import schedule_factory
 from kortravelcommon.deadline import call_with_deadline
-from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor, reconciliation_sensor
+from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor_for_jobs, reconciliation_sensor
 from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.dagster_runtime import consolidated_job, escalate_run_tag
 from kortravelcommon.ops.context import bind_call_context
@@ -2511,15 +2511,22 @@ def _menu_schedules():
 start_collection_sampler(_sync_engine, collection_loads)
 
 definitions = Definitions(
-    sensors=[address_refresh_sensor, worker_recovery, *[
-        infrastructure_retry_sensor(
-            name=f"transport_infra_retry_{retry_job.name}",
-            project="transport", location_name="kor-travel-transport", job=retry_job,
-            # 재시도 run의 태그는 이 정책이 덮는다(common `infrastructure_retry_sensor`). job과 같은 상한을 쓴다.
-            policy=_recovery_policy(retry_job.name),
-        )
-        for retry_job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
-    ]],
+    sensors=[
+        address_refresh_sensor,
+        worker_recovery,
+        infrastructure_retry_sensor_for_jobs(
+            name="transport_infra_retry",
+            # 교체 직후 이전 센서의 정지 전 상태를 복원할 때까지 실행하지 않는다.
+            default_status=DefaultSensorStatus.STOPPED,
+            project="transport",
+            location_name="kor-travel-transport",
+            # 재시도는 한 tick에 한 건만 요청하고 각 job의 실행 상한을 유지한다.
+            jobs={
+                job.name: (job, _recovery_policy(job.name))
+                for job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
+            },
+        ),
+    ],
     jobs=[
         *MOBILITY_JOBS.values(),
         public_parking_reference_job,

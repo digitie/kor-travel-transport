@@ -24,3 +24,5 @@
 /* 공용 지도 상태 판(@kor-travel/ui/map-engine.css)은 --kt-* 토큰을 읽는다. Transport 색조를 따르게 잇는다. */
 :root{--kt-brand:var(--brand);--kt-brand-tint:var(--brand-tint);--kt-focus:var(--focus)}
 #map{position:relative}
+/* 작은 위젯에서도 주유소 마커를 가리지 않도록 지도 아래에 안내한다. */
+#map-root > [data-slot="basemap-notice"]{position:relative;inset:auto;inline-size:100%;margin-block-start:var(--space-2)}

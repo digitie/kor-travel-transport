@@ -10,7 +10,7 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
-} from "@/components/ui/breadcrumb";
+} from "@kor-travel/ui/breadcrumb";
 import { withOccurrenceKeys } from "@/lib/occurrence-key";
 
 export type AdminBreadcrumb = { label: string; href?: string };

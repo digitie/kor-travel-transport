@@ -27,7 +27,7 @@ def test_transport_retry_requires_proven_child_crash_and_keeps_one_retry(name, c
     # common은 방금 기록된 실패 event를 settle(기본 120초) 뒤에 판정한다. 시험은 바로 판정한다.
     monkeypatch.setattr(common_dagster, "FAILURE_SETTLE_SECONDS", 0)
     job = definitions.get_job_def(name)
-    sensor = definitions.get_sensor_def("transport_infra_retry_" + name)
+    sensor = definitions.get_sensor_def("transport_infra_retry")
     with DagsterInstance.local_temp() as instance:
         run = instance.create_run_for_job(
             job, status=DagsterRunStatus.FAILURE, tags=job.tags, remote_job_origin=origin(name),
@@ -55,7 +55,8 @@ def test_transport_retry_requires_proven_child_crash_and_keeps_one_retry(name, c
         assert len(result.run_requests) == (1 if case == "crash" else 0)
         if result.run_requests:
             request = result.run_requests[0]
-            assert sensor.job.name == name
+            assert request.job_name == name
+            assert request.tags["dagster/max_runtime"] == job.tags["dagster/max_runtime"]
             assert request.tags["kortravelcommon/job"] == "transport/" + name
             assert request.run_config == run.run_config
             assert request.tags["kortravelcommon/infra_retry_attempt"] == "1"
@@ -80,7 +81,7 @@ def test_transport_retry_resumes_step_history_and_rejects_a_late_provider_failur
 
     name = "realtime_collection_job"
     job = definitions.get_job_def(name)
-    sensor = definitions.get_sensor_def("transport_infra_retry_" + name)
+    sensor = definitions.get_sensor_def("transport_infra_retry")
     clock = [0.0]
     monkeypatch.setattr(common, "monotonic", lambda: clock[0])
     monkeypatch.setattr(common, "FAILURE_SETTLE_SECONDS", 0)

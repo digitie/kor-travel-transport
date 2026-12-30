@@ -12,7 +12,7 @@ import { SectionCard } from "./section-card";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
 import { NativeSelect } from "./ui/native-select";
-import { NativeSelectOption } from "./ui/native-select-option";
+import { NativeSelectOption } from "@kor-travel/ui/native-select";
 
 type Departure = { train_number: string | null; departure_time: string | null; arrival_time: string | null; origin_name: string | null; destination_name: string | null };
 type Table = Pick<MetroTimetable, "day_fallback" | "served_day_code"> & { place_id: number; station_name: string; line_name: string | null; status: "unlinked" | "day_unresolved" | "not_collected" | "stored"; collected_at: string | null; stale: boolean; next_departure: Departure | null; upcoming_departures?: Departure[]; items: Departure[] };

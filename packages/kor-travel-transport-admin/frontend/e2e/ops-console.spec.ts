@@ -21,7 +21,7 @@ function event(sub: string, seq: string, message: string) {
 type Spec = { sub_id: string; topic: string; since: string };
 type Frame = { type: "subscribe"; id: string; subs: Spec[] };
 
-async function session(page: Page, capabilities = ["overview", "dagster", "logs", "live"]) {
+async function session(page: Page, capabilities = ["overview", "dagster", "logs", "live"], topics = ["log.tail"]) {
   await page.context().addCookies([{
     name: "kor_travel_transport_admin_session", value: await adminSessionValue(), url: origin, httpOnly: true, sameSite: "Strict",
   }]);
@@ -29,15 +29,15 @@ async function session(page: Page, capabilities = ["overview", "dagster", "logs"
     json: envelope({ items: [], first_cursor: "p1" }, { page: { page_size: 9 } }),
   }));
   await page.route("**/api/ops/capabilities", route => route.fulfill({ json: envelope({
-    capabilities, topics: ["log.tail"], actions: ["run.force_terminate"],
+    capabilities, topics, actions: ["run.force_terminate"],
   }) }));
 }
 
-function greeting(socket: WebSocketRoute) {
+function greeting(socket: WebSocketRoute, topics = ["log.tail"]) {
   socket.send(JSON.stringify({
     type: "hello", conn_id: "test", ledger_id: ledger, server_time: at,
     lease_expires_at: at, hb_interval_ms: 15_000, max_frame_bytes: 16_384,
-    topics_allowed: ["log.tail"], replay: { purged_through: "0", max_events: 500 },
+    topics_allowed: topics, replay: { purged_through: "0", max_events: 500 },
   }));
 }
 
@@ -375,3 +375,106 @@ for (const code of ["FORBIDDEN", "SCOPE_DENIED"] as const) {
     expect(live.counts()).toEqual({ reads: 1, subscriptions: 1 });
   });
 }
+
+function holdResponse() {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  return { ready, release };
+}
+
+async function failureStream(page: Page) {
+  const topic = "failure.signature";
+  await session(page, ["failures", "live"], [topic]);
+  const subscriptions: { socket: WebSocketRoute; spec: Spec; id: string }[] = [];
+  const requests: string[] = [];
+  const snapshot = holdResponse();
+  let tickets = 0;
+  await page.route("**/api/ops/live-ticket", route =>
+    route.fulfill({ json: { ticket: `failure-fixture-${++tickets}` } }));
+  await page.route("**/api/ops/failures?**", async route => {
+    const cursor = String(10 * (requests.length + 1));
+    requests.push(cursor);
+    if (cursor === "20") await snapshot.ready;
+    await route.fulfill({ json: envelope({ items: [{
+      signature: "CANCELED:max_runtime:job-" + cursor, state: "open", job_keys: ["job"],
+      first_seen_at: at, last_seen_at: at, count_total: 1, count_24h: 1, reason: "CANCELED",
+      allowed_actions: [], ack: null, delivery: null, mute_until: null,
+    }] }, { ledger_id: ledger, live_cursor: cursor, page: { page_size: 25 } }) });
+  });
+  await page.routeWebSocket(socketUrl, socket => {
+    socket.onMessage(message => {
+      const frame = JSON.parse(String(message)) as Frame;
+      if (frame.type !== "subscribe") return;
+      const spec = frame.subs[0];
+      subscriptions.push({ socket, spec, id: frame.id });
+      if (subscriptions.length > 1) {
+        socket.send(JSON.stringify({ type: "subscribed", id: frame.id, subs: [{ sub_id: spec.sub_id }] }));
+      }
+    });
+    greeting(socket, [topic]);
+  });
+  await page.goto("/ops?view=failures");
+  const row = (cursor: string) => page.getByText("CANCELED:max_runtime:job-" + cursor, { exact: true });
+  await expect(row("10")).toBeVisible();
+  await expect.poll(() => subscriptions.map(({ spec }) => [spec.topic, spec.since])).toEqual([[topic, "10"]]);
+  const first = subscriptions[0];
+  first.socket.send(JSON.stringify({ type: "error", id: first.id, code: "UNAVAILABLE", message: "private-error" }));
+  await expect(page.getByText(/실시간 구독 거절.*UNAVAILABLE/)).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("private-error");
+  const reconnect = page.getByRole("button", { name: "실시간 다시 연결" });
+  await expect(reconnect).toBeEnabled();
+  return { reconnect, subscriptions, row, requests, snapshot, tickets: () => tickets };
+}
+
+test("실패함은 권한 확인과 새 목록을 모두 기다린 뒤 새 위치로만 구독하고 만료 시 다시 읽는다", async ({ page }) => {
+  const live = await failureStream(page);
+  const approval = holdResponse();
+  let checks = 0;
+  await page.route("**/api/ops/capabilities", async route => {
+    checks++;
+    await approval.ready;
+    await route.fallback();
+  });
+  try {
+    await live.reconnect.press("Enter");
+    await expect(live.reconnect).toHaveAttribute("aria-busy", "true");
+    await expect(live.reconnect).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => checks).toBe(1);
+    expect(live.requests).toEqual(["10"]);
+    expect(live.tickets()).toBe(1);
+    approval.release();
+    await expect.poll(() => live.requests).toEqual(["10", "20"]);
+    await expect(live.row("10")).toHaveCount(0);
+    expect(live.tickets()).toBe(1);
+    live.snapshot.release();
+    await expect(live.row("20")).toBeVisible();
+    await expect(live.reconnect).toHaveCount(0);
+    const positions = () => live.subscriptions.map(({ spec }) => spec.since);
+    await expect.poll(positions).toEqual(["10", "20"]);
+    expect(checks).toBe(1);
+    const current = live.subscriptions[1];
+    current.socket.send(JSON.stringify({ type: "reset", reason: "window_exceeded", sub_id: current.spec.sub_id }));
+    await expect(live.row("30")).toBeVisible();
+    await expect(live.row("20")).toHaveCount(0);
+    await expect.poll(positions).toEqual(["10", "20", "30"]);
+  } finally {
+    approval.release();
+    live.snapshot.release();
+  }
+});
+
+test("모바일 실패함에서 재연결 권한이 거부되면 이전 행을 폐기하고 새 티켓을 받지 않는다", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const live = await failureStream(page);
+  await page.route("**/api/ops/capabilities", route =>
+    route.fulfill({ status: 403, json: { detail: "private-permission-error" } }));
+  await live.reconnect.click();
+  await expect(page.getByText("세션 또는 권한을 확인할 수 없습니다.")).toBeVisible();
+  await expect(live.row("10")).toHaveCount(0);
+  await expect(live.reconnect).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("private-permission-error");
+  expect(live.requests).toEqual(["10"]);
+  expect(live.tickets()).toBe(1);
+  expect(live.subscriptions).toHaveLength(1);
+});

@@ -103,8 +103,7 @@ def test_realtime_ops_use_their_own_runtime_caps(monkeypatch):
                     "dagster_highway": dagster_definitions.OP_MAX_RUNTIME_SECONDS["collect_highway_transport"]}
 
 
-@pytest.mark.parametrize("name", ["realtime_collection_job", "rest_area_reference_collection_job"])
-def test_in_process_run_worker_crash_is_retried_once(name, monkeypatch):
+def test_worker_crashes_share_one_retry_request_per_tick(monkeypatch):
     """in-process run worker가 죽은 경로(OOM SIGKILL): code-server `_check_for_orphaned_runs`가 엔진 event를 남기고
     `report_run_failed`로 끝낸다. step 자식 프로세스가 없어도 infra 재시도 sensor가 그 run을 한 번 다시 띄운다."""
     import kortravelcommon.dagster as common_dagster
@@ -113,16 +112,24 @@ def test_in_process_run_worker_crash_is_retried_once(name, monkeypatch):
     from test_common_recovery_adoption import origin
 
     monkeypatch.setattr(common_dagster, "FAILURE_SETTLE_SECONDS", 0)
-    job = dagster_definitions.definitions.get_job_def(name)
-    sensor = dagster_definitions.definitions.get_sensor_def("transport_infra_retry_" + name)
+    names = sorted(dagster_definitions.IDEMPOTENT_JOBS)
+    sensor = dagster_definitions.definitions.get_sensor_def("transport_infra_retry")
     with DagsterInstance.local_temp() as instance:
-        run = instance.create_run_for_job(job, status=DagsterRunStatus.STARTED, tags=job.tags,
-                                          remote_job_origin=origin(name))
-        instance.report_dagster_event(DagsterEvent(event_type_value=DagsterEventType.RUN_START.value, job_name=name),
-                                      run.run_id)
-        instance.report_dagster_event(DagsterEvent(event_type_value=DagsterEventType.STEP_START.value, job_name=name,
-                                                   step_key=job.graph.node_names()[0]), run.run_id)
-        instance.report_engine_event(f"Run execution process for {run.run_id} unexpectedly exited with code -9", run)
-        instance.report_run_failed(instance.get_run_by_id(run.run_id))
-        result = sensor.evaluate_tick(build_sensor_context(instance=instance))
-        assert len(result.run_requests) == 1
+        for name in names:
+            job = dagster_definitions.definitions.get_job_def(name)
+            run = instance.create_run_for_job(job, status=DagsterRunStatus.STARTED, tags=job.tags,
+                                              remote_job_origin=origin(name))
+            instance.report_dagster_event(DagsterEvent(event_type_value=DagsterEventType.RUN_START.value, job_name=name),
+                                          run.run_id)
+            instance.report_dagster_event(DagsterEvent(event_type_value=DagsterEventType.STEP_START.value, job_name=name,
+                                                       step_key=job.graph.node_names()[0]), run.run_id)
+            instance.report_engine_event(f"Run execution process for {run.run_id} unexpectedly exited with code -9", run)
+            instance.report_run_failed(instance.get_run_by_id(run.run_id))
+
+        cursor = None
+        for name in names:
+            result = sensor.evaluate_tick(build_sensor_context(instance=instance, cursor=cursor))
+            (request,) = result.run_requests
+            assert request.job_name == name
+            cursor = result.cursor
+        assert not sensor.evaluate_tick(build_sensor_context(instance=instance, cursor=cursor)).run_requests

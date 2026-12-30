@@ -73,7 +73,15 @@ for (const width of [320, 390, 414, 768, 1100, 1440]) {
     const detail = explorer.getByRole("link", { name: "호출 c_1 상세" });
     await expect(detail).toHaveAttribute("href", "/ops?view=call&id=c_1");
     const json = explorer.getByRole("button", { name: "호출 c_1 JSON 보기" });
-    expect((await json.boundingBox())!.height).toBe((await detail.boundingBox())!.height);
+    for (const control of [detail, json]) {
+      await control.click({ trial: true });
+      await expect(control).toBeInViewport({ ratio: 0.99 });
+    }
+    const linkHeight = (await detail.boundingBox())!.height;
+    const buttonHeight = (await json.boundingBox())!.height;
+    expect(Math.min(linkHeight, buttonHeight)).toBeGreaterThanOrEqual(24);
+    // 글꼴 13.5px에서 버튼은 1.5em + 4px(24.25px), 링크는 24px이다.
+    expect(Math.abs(buttonHeight - linkHeight)).toBeLessThan(0.5);
     expect(reads.at(-1)?.searchParams.get("target")).toBe(target);
     await fits(page);
     await explorer.getByRole("button", { name: "호출 c_1 JSON 보기" }).click();

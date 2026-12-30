@@ -1,9 +1,15 @@
 import { z } from "zod";
 
+import { isFuelMapPoint } from "./fuel-station-links";
 import { publicFuelPricesStale } from "./public-fuel-freshness";
 
 const product=z.enum(["B027","D047","B034","K015"]);
-const requestSchema=z.object({station:z.string().regex(/^[1-9][0-9]{0,15}$/).refine(v=>Number.isSafeInteger(Number(v))),latitude:z.coerce.number().finite().min(32).max(39.5),longitude:z.coerce.number().finite().min(124).max(132),product});
+const requestSchema = z.object({
+  station: z.string().regex(/^[1-9][0-9]{0,15}$/).refine(v => Number.isSafeInteger(Number(v))),
+  latitude: z.coerce.number(),
+  longitude: z.coerce.number(),
+  product,
+}).refine(point => isFuelMapPoint(point.longitude, point.latitude));
 export type SharedStationRequest=z.infer<typeof requestSchema>;
 export function parseSharedStation(search:Pick<URLSearchParams,"get">):SharedStationRequest|null{
  const parsed=requestSchema.safeParse({station:search.get("station"),latitude:search.get("latitude"),longitude:search.get("longitude"),product:product.safeParse(search.get("product")).success?search.get("product"):"B027"});return parsed.success?parsed.data:null;

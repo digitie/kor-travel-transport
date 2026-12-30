@@ -2,7 +2,7 @@ import { BadgeCheck } from "lucide-react";
 import { InfoButton } from "./info-button";
 import { QUALITY_CERTIFICATION, fuelCertifications } from "@/lib/fuel-certification";
 import type { Place } from "@/lib/journey";
-import { cn } from "@/lib/utils";
+import { cn } from "@kor-travel/ui/utils";
 
 type Certified = Pick<Place, "is_kpetro" | "is_electronic">;
 

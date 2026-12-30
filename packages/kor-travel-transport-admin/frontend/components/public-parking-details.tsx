@@ -5,7 +5,7 @@ import { failureText } from "@/lib/failure-text";
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@kor-travel/ui/skeleton";
 import { dateTime, hasCoordinates, transportGet } from "@/lib/journey";
 import { ParkingOpeningHours } from "./place-opening-hours";
 import { parkingNumber, type PublicParkingItem } from "@/lib/public-parking";

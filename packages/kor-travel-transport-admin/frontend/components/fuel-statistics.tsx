@@ -22,7 +22,7 @@ import { displayedRegion, type FuelCenterSigungu, type FuelRegionChip, type Fuel
 import type { PublicFuelFilters } from "@/lib/public-fuel-filters";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@kor-travel/ui/tooltip";
 import { OffsetPager } from "./pagination-bar";
 
 export type FuelMetrics = {
