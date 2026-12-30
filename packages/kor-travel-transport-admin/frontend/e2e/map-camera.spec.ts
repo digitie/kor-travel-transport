@@ -103,7 +103,7 @@ for (const width of [375, 1440]) for (const path of ["/map", "/rail/metro"]) tes
   });
   await expect.poll(readCamera).not.toBeNull();
   await expect(page.locator(".kt-map-coordinates")).toContainText("center");
-  await expect.poll(() => page.locator(".maplibregl-map").evaluate((element) => (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap.loaded())).toBe(true);
+  await expect.poll(() => page.locator(".maplibregl-map").evaluate((element) => (element as HTMLElement & { _maplibreMap?: MapLibreMap })._maplibreMap?.loaded())).toBe(true);
   await page.locator(".maplibregl-map").evaluate((element) => (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap.jumpTo({ center: [128.5316, 37.6031], zoom: 12.5 }));
   await expect.poll(async () => (await readCamera())?.longitude).toBeCloseTo(128.5316, 4);
   await expect.poll(async () => (await readCamera())?.latitude).toBeCloseTo(37.6031, 4);
@@ -154,7 +154,7 @@ test("배편 지도에서 같은 이름의 항구를 연속 선택해도 마커,
   await page.goto("/ferry");
   await expect(page.locator(".kt-map-coordinates")).toContainText("center");
   const canvas = page.locator(".maplibregl-map");
-  await expect.poll(() => canvas.evaluate(element => (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap.loaded())).toBe(true);
+  await expect.poll(() => canvas.evaluate(element => (element as HTMLElement & { _maplibreMap?: MapLibreMap })._maplibreMap?.loaded())).toBe(true);
   await canvas.evaluate(element => { (element as HTMLElement & { _maplibreMap: MapLibreMap })._maplibreMap.jumpTo({ center: [126, 36.3], zoom: 9 }); });
   const markers = page.locator(".transport-map-marker.ferry_port");
   await expect(markers).toHaveCount(2);
