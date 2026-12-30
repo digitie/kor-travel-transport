@@ -12,8 +12,11 @@ async function openMap(page: Page, failure: "single" | "outage" | "missing" | "h
     let failures = 0;
     let loaded = 0;
     let recovered = false;
+    let retryClick: Promise<void> | undefined;
     const headers = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
     await page.route("https://api.vworld.kr/**", async route => {
+        // 목록 선택으로 추가 요청된 타일이 클릭 전에 복구되어 버튼을 없애지 않게 한다.
+        if (retryClick) await retryClick;
         if (recovered || (failure === "single" && failures > 0)) {
             await route.fulfill({ headers, contentType: "image/png", body: png });
             loaded++;
@@ -31,9 +34,13 @@ async function openMap(page: Page, failure: "single" | "outage" | "missing" | "h
     await firstFailure;
     await expect(app.locator(".fuel-marker").first()).toBeVisible();
     const pane = app.locator("#map-pane");
+    const retry = pane.getByRole("button", { name: /지도 다시 불러오기/ });
     return {
-        app, transitions,
-        retry: pane.getByRole("button", { name: /지도 다시 불러오기/ }),
+        app, transitions, retry,
+        retryAndRecover: () => {
+            retryClick = retry.click().then(() => { recovered = true; });
+            return retryClick;
+        },
         status: pane.getByRole("status").filter({ hasText: /\S/ }),
         failures: () => failures,
         loaded: () => loaded,
@@ -57,8 +64,7 @@ test("지도 장애 중 목록 선택을 유지하고 재시도 성공 시 안�
     await map.app.locator(".station").first().click();
     const detail = map.app.locator("#detail");
     await expect(detail).toContainText("금남주유소");
-    map.recover();
-    await map.retry.click();
+    await map.retryAndRecover();
     await expect.poll(map.loaded).toBeGreaterThanOrEqual(3);
     await expect(map.status).toHaveCount(0);
     await expect(map.retry).toHaveCount(0);
