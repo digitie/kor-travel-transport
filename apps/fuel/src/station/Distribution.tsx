@@ -19,7 +19,7 @@ import {
   type FuelSigunguDistribution,
 } from "@web/lib/fuel-price-distribution";
 import { fuelProductLabel } from "@web/lib/transport-presentation";
-import { Action, Chip, useColors } from "../ui";
+import { Chip, Disclosure, useColors } from "../ui";
 import { styles as s } from "./common";
 
 export function Distribution({ data }: { data: FuelPriceDistribution }) {
@@ -83,8 +83,9 @@ export function Distribution({ data }: { data: FuelPriceDistribution }) {
         </Text>
       ) : (
         <>
-          <Action
-            label={expanded ? "가격 분포 접기" : "지역 가격 분포 보기"}
+          <Disclosure
+            label="지역 가격 분포"
+            open={expanded}
             onPress={() => setExpanded(!expanded)}
           />
           {expanded && <Chart local={local} data={data} />}
@@ -162,7 +163,7 @@ function Chart({
           { length: 1 + Math.round((max - min) / interval) },
           (_, i) => min + interval * i,
         ).map((p) => (
-          <Label key={p} x={0} y={y(p) + 4} fill={c.muted} fontSize={11}>
+          <Label key={p} x={0} y={y(p) + 4} fill={c.muted} fontSize={12}>
             {won(p)}
           </Label>
         ))}
@@ -192,7 +193,7 @@ function Chart({
             cx={x(pinnedPercent(local, price))}
             cy={y(price)}
             r={6}
-            fill={c.danger}
+            fill={c.series[1]}
             stroke={c.surface}
             strokeWidth={2}
           />
@@ -204,13 +205,16 @@ function Chart({
             y={165}
             textAnchor={p === 100 ? "end" : "middle"}
             fill={c.muted}
+            fontSize={12}
           >
             {p + "%"}
           </Label>
         ))}
       </Svg>
       {price != null && (
-        <Text style={{ color: c.danger }}>● 이 주유소 {won(price)}/L</Text>
+        <Text style={[s.strong, { color: c.text }]}>
+          <Text style={{ color: c.series[1] }}>●</Text> 이 주유소 {won(price)}/L
+        </Text>
       )}
       {national && (
         <Text style={note}>
@@ -235,7 +239,7 @@ function Chart({
               height={h}
               width={step * 0.88}
               rx={Math.min(3, step / 4)}
-              fill={here ? c.danger : c.primary}
+              fill={here ? c.series[1] : c.primary}
             />
           );
         })}
@@ -255,8 +259,9 @@ function Chart({
           percent,
         )}
       </Text>
-      <Action
-        label={table ? "구간별 표 접기" : "구간별 표 보기"}
+      <Disclosure
+        label="구간별 표"
+        open={table}
         onPress={() => setTable(!table)}
       />
       {table &&

@@ -10,7 +10,6 @@ import {
   View,
   Text,
   Pressable,
-  Alert,
   ToastAndroid,
   ActivityIndicator,
   Linking,
@@ -42,6 +41,15 @@ import {
   ChartNoAxesCombined,
   X,
   ClockAlert,
+  Fuel,
+  Grid3x3,
+  LogOut,
+  Map as MapIcon,
+  Moon,
+  Satellite,
+  Smartphone,
+  Contrast,
+  ChevronRight,
 } from "lucide-react-native";
 import type { VWorldMapHandle } from "vworld-map-rn";
 import {
@@ -53,7 +61,7 @@ import { FUEL_CHART_ORDER } from "@web/lib/fuel-chart-model";
 import { publicFuelPricesStale } from "@web/lib/public-fuel-freshness";
 import { displayedRegion } from "@web/lib/fuel-price-distribution";
 import type { PublicFuelStatisticsView } from "@web/lib/public-fuel-statistics";
-import { useColors, Action, Sheet, Tool } from "./ui";
+import { useColors, Action, Dialog, Rows, Sheet, Tool } from "./ui";
 import { get, refresh } from "./api";
 import { Login } from "./Login";
 import { listenForLinks, type Entry } from "./links";
@@ -103,6 +111,14 @@ const modes = {
   gray: "회색",
   satellite: "위성",
   hybrid: "위성 + 지명",
+};
+const modeIcons = {
+  auto: Smartphone,
+  base: MapIcon,
+  midnight: Moon,
+  gray: Contrast,
+  satellite: Satellite,
+  hybrid: Grid3x3,
 };
 type Page =
   | "filters"
@@ -207,6 +223,7 @@ function Home({
   const [region, setRegion] = useState<Region | null>(null),
     [error, setError] = useState(false);
   const [mapKey, setMapKey] = useState(0);
+  const [dialog, setDialog] = useState<"price" | "logout">();
 
   const products = linkProduct ? [linkProduct] : prefs.products,
     filters = prefs.filters;
@@ -421,22 +438,27 @@ function Home({
                 elevation: 5,
                 flexDirection: "row",
                 alignItems: "center",
-                paddingHorizontal: 12,
+                paddingRight: 4,
               }}
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="지역 이동"
-                style={{
+                accessibilityLabel={
+                  active?.label ? "지역 이동, " + active.label : "지역 이동"
+                }
+                style={({ pressed }) => ({
                   flex: 1,
-                  minHeight: 54,
+                  minHeight: 56,
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 5,
-                }}
+                  gap: 6,
+                  paddingLeft: 16,
+                  borderRadius: 28,
+                  backgroundColor: pressed ? c.pressed : "transparent",
+                })}
                 onPress={() => setPage("region")}
               >
-                <MapPin size={19} color={c.primary} />
+                {!region && <MapPin size={19} color={c.primary} />}
                 <Text
                   numberOfLines={1}
                   style={{
@@ -448,40 +470,60 @@ function Home({
                 >
                   {active?.label || "지역 이동"}
                 </Text>
-                <ChevronDown color={c.muted} size={16} />
+                {!region && <ChevronDown color={c.muted} size={16} />}
               </Pressable>
               {region && (
-                <Pressable
-                  accessibilityLabel="지역 해제"
-                  hitSlop={6}
+                <Tool
+                  flat
+                  icon={X}
+                  label="지역 해제"
                   onPress={() => setRegion(null)}
-                >
-                  <X color={c.primary} size={18} />
-                </Pressable>
+                />
               )}
               <Pressable
-                accessibilityLabel="유종과 필터"
+                accessibilityLabel={
+                  "유종과 필터, " +
+                  productName +
+                  (count ? ", 필터 " + count + "개" : "")
+                }
                 accessibilityRole="button"
                 onPress={() => setPage("filters")}
-                style={{
+                style={({ pressed }) => ({
                   minHeight: 48,
+                  maxWidth: region ? "42%" : "52%",
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 6,
-                  paddingLeft: 10,
-                }}
+                  paddingHorizontal: 14,
+                  borderRadius: pressed ? 14 : 24,
+                  backgroundColor: pressed
+                    ? c.pressed
+                    : count
+                      ? c.tint
+                      : c.tonal,
+                })}
               >
-                <SlidersHorizontal size={17} color={c.primary} />
-                <Text style={{ fontWeight: "700", color: c.primary }}>
+                <SlidersHorizontal
+                  size={18}
+                  color={count ? c.onTint : c.text}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flexShrink: 1,
+                    fontWeight: "700",
+                    color: count ? c.onTint : c.text,
+                  }}
+                >
                   {productName}
                   {count ? " · " + count : ""}
                 </Text>
               </Pressable>
             </View>
             <Tool
-              label="지도 범위 통계"
-              icon={ChartColumn}
-              onPress={() => setPage("area")}
+              icon={LogOut}
+              label="로그아웃"
+              onPress={() => setDialog("logout")}
             />
           </View>
           <View
@@ -493,27 +535,20 @@ function Home({
             }}
           >
             <Pressable
-              onPress={() =>
-                data &&
-                Alert.alert(
-                  "가격 정보",
-                  data.fuel_prices_last_refreshed_at
-                    ? new Date(
-                        data.fuel_prices_last_refreshed_at,
-                      ).toLocaleString("ko-KR") + " 갱신"
-                    : "갱신 시각 미확인",
-                )
-              }
-              style={{
-                borderRadius: 20,
-                backgroundColor: c.surface,
-                paddingHorizontal: 12,
+              accessibilityRole="button"
+              accessibilityHint="가격 갱신 시각을 봅니다."
+              onPress={() => data && setDialog("price")}
+              style={({ pressed }) => ({
+                minHeight: 48,
+                borderRadius: pressed ? 14 : 24,
+                backgroundColor: pressed ? c.pressed : c.surface,
+                paddingHorizontal: 14,
                 paddingVertical: 8,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 6,
                 elevation: 3,
-              }}
+              })}
             >
               {query.isFetching ? (
                 <ActivityIndicator color={c.primary} size="small" />
@@ -524,7 +559,7 @@ function Home({
                 style={{
                   color: stale ? c.danger : c.text,
                   fontWeight: "700",
-                  fontSize: 13,
+                  fontSize: 14,
                 }}
               >
                 {stale ? "갱신 지연 · " : ""}
@@ -605,6 +640,7 @@ function Home({
           <Tool
             icon={LocateFixed}
             on={locating}
+            busy={locating}
             label="내 위치"
             onPress={() => {
               void locate();
@@ -615,14 +651,10 @@ function Home({
             label="지도 종류"
             onPress={() => setPage("style")}
           />
-          <Action
-            label="로그아웃"
-            onPress={() =>
-              Alert.alert("로그아웃", "유가 지도에서 로그아웃할까요?", [
-                { text: "취소", style: "cancel" },
-                { text: "로그아웃", onPress: () => void signOut() },
-              ])
-            }
+          <Tool
+            label="지도 범위 통계"
+            icon={ChartColumn}
+            onPress={() => setPage("area")}
           />
         </View>
         <View style={{ position: "absolute", right: 12, bottom: 38 }}>
@@ -677,35 +709,38 @@ function Home({
       )}
       {page === "order" && (
         <Sheet title="목록 기준 유종" onClose={close}>
-          {choices.map((k) => (
-            <Action
-              key={k}
-              primary={product === k}
-              label={fuelProductLabel(k)}
-              onPress={() => {
+          <Rows
+            label="목록 기준 유종"
+            items={choices.map((k) => ({
+              key: k,
+              label: fuelProductLabel(k),
+              checked: product === k,
+              onPress: () => {
                 setOrder(k);
                 close();
-              }}
-            />
-          ))}
+              },
+            }))}
+          />
         </Sheet>
       )}
       {page === "style" && (
         <Sheet title="지도 종류" onClose={close}>
-          {(Object.keys(modes) as MapKind[]).map((k) => (
-            <Action
-              key={k}
-              label={modes[k]}
-              primary={k === style}
-              onPress={() => {
+          <Rows
+            label="지도 종류"
+            items={(Object.keys(modes) as MapKind[]).map((k) => ({
+              key: k,
+              label: modes[k],
+              icon: modeIcons[k],
+              checked: k === style,
+              onPress: () => {
                 setStyle(k);
                 void storage
                   .setItem("fuel.map", k)
                   .catch(() => toast("지도 설정 저장 실패"));
                 close();
-              }}
-            />
-          ))}
+              },
+            }))}
+          />
         </Sheet>
       )}
       {page === "area" && (
@@ -737,18 +772,50 @@ function Home({
       )}
       {page === "overlap" && (
         <Sheet title="겹친 주유소" onClose={close}>
-          {near.map((r) => (
-            <Action
-              key={r.id}
-              label={
-                r.name ??
-                data?.items.find((p) => p.id === r.id)?.name ??
-                "주유소 " + r.id
-              }
-              onPress={() => open(r)}
-            />
-          ))}
+          <Rows
+            items={near.map((r) => {
+              const item = data?.items.find((p) => p.id === r.id);
+              const price = item?.prices.find(
+                (x) => x.product_code === product,
+              )?.price;
+              return {
+                key: String(r.id),
+                label: r.name ?? item?.name ?? "주유소 " + r.id,
+                note: price
+                  ? fuelProductLabel(product) +
+                    " " +
+                    price.toLocaleString("ko-KR") +
+                    "원"
+                  : undefined,
+                icon: Fuel,
+                trailing: ChevronRight,
+                onPress: () => open(r),
+              };
+            })}
+          />
         </Sheet>
+      )}
+      {dialog === "price" && (
+        <Dialog
+          title="가격 정보"
+          message={
+            data?.fuel_prices_last_refreshed_at
+              ? new Date(data.fuel_prices_last_refreshed_at).toLocaleString(
+                  "ko-KR",
+                ) + " 갱신"
+              : "갱신 시각 미확인"
+          }
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === "logout" && (
+        <Dialog
+          title="로그아웃"
+          message="유가 지도에서 로그아웃할까요?"
+          confirm="로그아웃"
+          onConfirm={() => void signOut()}
+          onClose={() => setDialog(undefined)}
+        />
       )}
       {page === "station" && station && (
         <Station

@@ -8,9 +8,9 @@ import {
   fuelHistorySeries,
   type FuelStationHistory,
 } from "@web/lib/fuel-station-history";
-import { fuelChartTime } from "@web/lib/fuel-chart-model";
+import { fuelChartTime, FUEL_CHART_ORDER } from "@web/lib/fuel-chart-model";
 import { fuelProductLabel } from "@web/lib/transport-presentation";
-import { Action, Chip, useColors } from "../ui";
+import { Action, Disclosure, Group, useColors } from "../ui";
 import { amount, Retry, styles as s } from "./common";
 import { trendPath } from "./model";
 
@@ -24,7 +24,9 @@ export function History({ id }: { id: number }) {
   });
   return (
     <View style={{ gap: 12 }}>
-      <Text style={[s.heading, { color: c.text }]}>최근 30일 유가</Text>
+      <Text accessibilityRole="header" style={[s.heading, { color: c.text }]}>
+        최근 30일 유가
+      </Text>
       {query.isPending && (
         <ActivityIndicator
           accessibilityLabel="가격 이력 조회 중"
@@ -77,9 +79,8 @@ function Observations({ data }: { data: FuelStationHistory }) {
   const x = (t: number) => 6 + ((width - 12) * (t - from)) / (to - from);
   const y = (price: number) =>
     max === min ? 80 : 150 - (140 * (price - min)) / (max - min);
-  const colors = [c.primary, c.danger, c.text, c.muted, c.primary];
   const color = (code: string) =>
-    colors[series.findIndex((row) => row.product === code) % colors.length];
+    c.series[FUEL_CHART_ORDER.indexOf(code)] ?? c.muted;
   const selected =
     cursor === undefined
       ? undefined
@@ -89,20 +90,19 @@ function Observations({ data }: { data: FuelStationHistory }) {
   const size = 25;
   return (
     <>
-      <View style={s.row}>
-        {["", ...series.map((row) => row.product)].map((code) => (
-          <Chip
-            key={code}
-            label={code ? fuelProductLabel(code) : "전체"}
-            selected={filter === code}
-            onPress={() => {
-              setFilter(code);
-              setCursor(undefined);
-              setPage(-1);
-            }}
-          />
-        ))}
-      </View>
+      <Group
+        label="그래프에 표시할 유종"
+        value={filter}
+        options={["", ...series.map((row) => row.product)].map((code) => ({
+          value: code,
+          label: code ? fuelProductLabel(code) : "전체",
+        }))}
+        onPick={(code) => {
+          setFilter(code);
+          setCursor(undefined);
+          setPage(-1);
+        }}
+      />
       <View style={[s.card, { backgroundColor: c.soft }]}>
         <Text style={{ color: c.muted }}>
           최저 {amount(min)} · 최고 {amount(max)} / L
@@ -136,7 +136,7 @@ function Observations({ data }: { data: FuelStationHistory }) {
                 d={trendPath(row.points, x, y)}
                 stroke={color(row.product)}
                 fill="none"
-                strokeWidth={2.5}
+                strokeWidth={2}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
@@ -215,13 +215,9 @@ function Observations({ data }: { data: FuelStationHistory }) {
         {"\n"}관측이 없는 날은 선이 끊깁니다. 최근 관측값과 현재 가격의 기준
         시각은 다를 수 있습니다.
       </Text>
-      <Action
-        label={
-          "관측값 표 " +
-          points.length.toLocaleString("ko-KR") +
-          "건 " +
-          (page < 0 ? "보기" : "접기")
-        }
+      <Disclosure
+        label={"관측값 표 " + points.length.toLocaleString("ko-KR") + "건"}
+        open={page >= 0}
         onPress={() => setPage(page < 0 ? 0 : -1)}
       />
       {page >= 0 && (

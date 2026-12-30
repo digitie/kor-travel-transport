@@ -23,7 +23,6 @@ const states = new Set<(state: string) => void>();
 const links = new Set<(event: { url: string }) => void>();
 const store = new Map<string, string>();
 const browser = vi.fn();
-const alert = vi.fn();
 const send = vi.fn();
 const save = vi.fn(async (name: string, value: string) => {
   store.set(name, value);
@@ -77,7 +76,6 @@ const appState = {
 const initialLink = vi.fn();
 vi.mock("react-native", () => ({
   AppState: appState,
-  Alert: { alert },
   Linking: {
     getInitialURL: initialLink,
     addEventListener(_: string, fn: (event: { url: string }) => void) {
@@ -86,6 +84,7 @@ vi.mock("react-native", () => ({
     },
   },
   useColorScheme: () => "light",
+  Modal: container,
   View: container,
   Text: container,
   ScrollView: container,
@@ -124,6 +123,15 @@ vi.mock("lucide-react-native", () => ({
   ChartNoAxesCombined: icon,
   X: icon,
   ClockAlert: icon,
+  LogOut: icon,
+  Map: icon,
+  Moon: icon,
+  Grid3x3: icon,
+  Contrast: icon,
+  Satellite: icon,
+  Smartphone: icon,
+  ChevronRight: icon,
+  ChevronUp: icon,
 }));
 const permission = vi.fn(async () => ({ granted: true }));
 // Expo는 중단과 화면 해제로 같은 구독을 두 번 해제해도 한 번만 제거한다.
@@ -265,7 +273,7 @@ const press = async (name: string) =>
 async function guest() {
   await screen.findByRole("button", { name: login });
   expect(screen.queryByTestId("map")).toBeNull();
-  expect(screen.queryByText("로그아웃")).toBeNull();
+  expect(screen.queryByRole("button", { name: "로그아웃" })).toBeNull();
 }
 async function home() {
   await screen.findByText(/범위 내 주유소 없음/);
@@ -275,11 +283,16 @@ async function home() {
 
 async function logout() {
   await press("로그아웃");
-  const buttons = alert.mock.lastCall![2];
-  expect(buttons[0]).toMatchObject({ text: "취소", style: "cancel" });
-  expect(buttons[1].text).toBe("로그아웃");
+  expect(screen.getByText("유가 지도에서 로그아웃할까요?")).toBeTruthy();
+  await press("취소");
+  expect(screen.queryByText("유가 지도에서 로그아웃할까요?")).toBeNull();
+  expect(screen.getByTestId("map")).toBeTruthy();
   expect(calls.at(-1)).not.toBe("logout");
-  act(() => buttons[1].onPress());
+  await press("로그아웃");
+  // 지도 위 단추 다음에 확인 창의 단추가 온다.
+  const buttons = screen.getAllByRole("button", { name: "로그아웃" });
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[1]);
 }
 
 it("기본 유지로 로그인하고 재기동 후 서버 확인을 거쳐 로그아웃한다", async () => {
