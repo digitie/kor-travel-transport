@@ -120,6 +120,8 @@ for (const [width, height] of [[320, 568], [375, 812], [568, 320], [620, 360], [
       const box = node.getBoundingClientRect();
       return [[.5, .5], [.04, .15], [.96, .15], [.04, .85], [.96, .85]].every(([x, y]) => node.contains(document.elementFromPoint(box.x + box.width * x, box.y + box.height * y)));
     })).toBe(true);
+    const logoutBox = (await page.getByRole("button", { name: "로그아웃" }).boundingBox())!;
+    expect(noticeBox.y + noticeBox.height <= logoutBox.y || logoutBox.x + logoutBox.width <= noticeBox.x).toBe(true);
     const locateBox = (await locateButton(page).boundingBox())!;
     expect(noticeBox.y + noticeBox.height <= locateBox.y || locateBox.x + locateBox.width <= noticeBox.x).toBe(true);
     await notice.getByRole("button", { name: "바탕지도 다시 불러오기" }).click();
@@ -151,7 +153,7 @@ for (const [width, height] of [[740, 360], [812, 375], [844, 390], [932, 430]] a
 
 test.describe("내 위치 · 권한 허용", () => {
   test.use({ permissions: ["geolocation"], geolocation: SEOUL });
-  test("콜드 SSR에서 내 위치는 비활성이고, 첫 활성 클릭은 순위 응답 전에 위치를 찾는다", async ({ page }) => {
+  test("세션 확인 전에는 지도와 내 위치를 숨기고, 첫 활성 클릭은 순위 응답 전에 위치를 찾는다", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => {
       const calls: string[] = [];
@@ -181,8 +183,9 @@ test.describe("내 위치 · 권한 허용", () => {
     try {
       await page.goto("/", { waitUntil: "commit" });
       const locate = locateButton(page);
-      await expect(locate).toBeVisible();
-      expect(await locate.evaluate(button => button.matches(":disabled"))).toBe(true);
+      await expect(page.locator(".map-login")).toBeVisible();
+      await expect(locate).toHaveCount(0);
+      await expect(page.locator("canvas")).toHaveCount(0);
       expect(await locationRequests()).toEqual([]);
 
       releaseScripts();

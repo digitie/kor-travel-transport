@@ -70,14 +70,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     return new NextResponse(null, { status: 422, headers });
   }
 
+  const cookie = health ? undefined : mapCookie(request, "ev");
+  if (!health && !cookie) return authError(401);
   try {
     // 관리자 백엔드로 직접 우회하지 않는다. 공개 게이트웨이로만 새 요청을 보낸다.
     const base = process.env.BACKEND_INTERNAL_URL ?? "http://127.0.0.1:12309";
     if (!/^http:\/\/127\.0\.0\.1:12309\/?$/.test(base)) throw new Error("충전소 게이트웨이 주소 오류");
     const target = new URL(health ? "/readyz" : "/v1/transport/ev/" + path.join("/"), base);
     target.search = search.toString();
-    const cookie = health ? undefined : mapCookie(request, "ev");
-    if (!health && !cookie) return authError(401);
     const response = await fetch(target, {
       headers: { ...(cookie ? { cookie } : {}), accept: "application/json", "accept-encoding": "identity" },
       credentials: "omit", redirect: "error", cache: "no-store",
