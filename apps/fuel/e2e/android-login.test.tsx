@@ -1,4 +1,4 @@
-// 실제 App → Login → 브라우저 복귀 → 교환 → 지도 조회를 구동한다.
+// 실제 App → Login → 네이티브 또는 브라우저 인증 → 교환 → 지도 조회를 구동한다.
 // 네이티브 기능·지도·비인증 패널·외부 통신은 대체하고 기기 저장소는 앱 재기동 사이에 유지한다.
 import { createHash, randomBytes } from "node:crypto";
 import type { ReactNode } from "react";
@@ -23,6 +23,13 @@ const states = new Set<(state: string) => void>();
 const links = new Set<(event: { url: string }) => void>();
 const store = new Map<string, string>();
 const browser = vi.fn();
+const nativeModule = vi.fn();
+const signIn = vi.fn();
+const clear = vi.fn();
+const clientId = "fuel.example.test";
+let nonce: string | undefined;
+let idToken: string | undefined;
+let nativeSupported = false;
 const send = vi.fn();
 const save = vi.fn(async (name: string, value: string) => {
   store.set(name, value);
@@ -34,6 +41,9 @@ const network = vi.fn(() => {
   throw Error("외부 요청 금지");
 });
 
+vi.mock("expo-modules-core", () => ({
+  requireOptionalNativeModule: nativeModule,
+}));
 vi.mock("expo/fetch", () => ({ fetch: send }));
 vi.mock("expo-web-browser", () => ({ openAuthSessionAsync: browser }));
 vi.mock("expo-secure-store", () => ({
@@ -166,6 +176,7 @@ let code: string | undefined;
 let next = 0;
 let fail: "session" | "places" | "logout" | undefined;
 const calls: string[] = [];
+const webStart = ["native-start", "start"];
 
 // 순서대로 응답을 나열하지 않고, 발급한 일회용 코드·S256·세션이 맞을 때만 다음 단계로 간다.
 async function endpoint(url: string, init: RequestInit) {
@@ -177,6 +188,13 @@ async function endpoint(url: string, init: RequestInit) {
   calls.push(path);
   const body = init.body && JSON.parse(String(init.body));
   const header = new Headers(init.headers).get("authorization");
+  if (path === "native-start") {
+    if (!nativeSupported) return empty(404);
+    if (typeof body.remember_me !== "boolean") return empty(400);
+    remembered = body.remember_me;
+    nonce = randomBytes(32).toString("base64url");
+    return Response.json({ client_id: clientId, nonce });
+  }
   if (path === "start") {
     if (
       !/^[A-Za-z0-9_-]{43}$/.test(body.code_challenge) ||
@@ -187,7 +205,11 @@ async function endpoint(url: string, init: RequestInit) {
     remembered = body.remember_me;
     return Response.json({ authorize_url: google });
   }
-  if (path === "exchange") {
+  if (path === "native-exchange") {
+    if (!idToken || !nonce || body.id_token !== idToken || body.nonce !== nonce)
+      return empty(400);
+    nonce = idToken = undefined;
+  } else if (path === "exchange") {
     if (
       !code ||
       body.code !== code ||
@@ -196,6 +218,8 @@ async function endpoint(url: string, init: RequestInit) {
     )
       return empty(400);
     code = undefined;
+  }
+  if (path === "exchange" || path === "native-exchange") {
     session = "synthetic-session-" + ++next;
     return Response.json({
       authenticated: true,
@@ -229,7 +253,14 @@ beforeEach(() => {
   vi.stubGlobal("fetch", network);
   store.clear();
   calls.length = 0;
-  code = session = fail = undefined;
+  code = session = fail = nonce = idToken = undefined;
+  nativeSupported = false;
+  nativeModule.mockReturnValue({ signIn, clear });
+  signIn.mockImplementation(async (client, value) => {
+    if (!nonce || client !== clientId || value !== nonce) throw Error();
+    idToken = randomBytes(48).toString("base64url");
+    return idToken;
+  });
   appState.currentState = "active";
   initialLink.mockResolvedValue(null);
   send.mockImplementation(endpoint);
@@ -255,7 +286,9 @@ afterEach(() => {
       url === auth + "session" || url.startsWith(places + "?") ? "GET" : "POST",
     );
     expect(headers.has("authorization")).toBe(
-      url !== auth + "start" && url !== auth + "exchange",
+      url === auth + "session" ||
+        url === auth + "logout" ||
+        url.startsWith(places + "?"),
     );
   }
   expect(calls).not.toContain("unknown");
@@ -295,6 +328,64 @@ async function logout() {
   fireEvent.click(buttons[1]);
 }
 
+it("네이티브 로그인 뒤 앱 세션만 복원하고 로그아웃 시 기기 계정 선택을 초기화한다", async () => {
+  nativeSupported = true;
+  await launch();
+  await guest();
+  await press(login);
+  await home();
+  expect(calls).toEqual(["native-start", "native-exchange", "places"]);
+  expect(nativeModule).toHaveBeenCalledWith("KTGoogleSignIn");
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(store.get(key)).toBe(session);
+  expect(remembered).toBe(true);
+  await launch();
+  await home();
+  expect(calls.slice(3)).toEqual(["session", "places"]);
+  expect(signIn).toHaveBeenCalledOnce();
+  await logout();
+  await guest();
+  expect(clear).toHaveBeenCalledOnce();
+  expect(session).toBeUndefined();
+  expect(store.size).toBe(0);
+  expect(browser).not.toHaveBeenCalled();
+});
+
+it("계정 선택 취소 뒤 자동으로 브라우저를 열지 않고 직접 재시도하면 유지 해제를 지킨다", async () => {
+  nativeSupported = true;
+  signIn.mockRejectedValueOnce({ code: "CANCELLED" });
+  await launch();
+  await guest();
+  await press(login);
+  await screen.findByText("로그인이 취소되었습니다.");
+  await guest();
+  expect(calls).toEqual(["native-start"]);
+  expect(permission).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  await press(login);
+  await home();
+  expect(remembered).toBe(false);
+  expect(save).not.toHaveBeenCalled();
+  expect(browser).not.toHaveBeenCalled();
+  await logout();
+  await guest();
+  expect(clear).toHaveBeenCalledOnce();
+});
+
+it("네이티브 모듈이 없는 앱에서는 브라우저 PKCE로 로그인하고 로그아웃한다", async () => {
+  nativeSupported = true;
+  nativeModule.mockReturnValue(null);
+  await launch();
+  await press(login);
+  await home();
+  expect(calls).toEqual([...webStart, "exchange", "places"]);
+  expect(browser).toHaveBeenCalledOnce();
+  expect(signIn).not.toHaveBeenCalled();
+  await logout();
+  await guest();
+  expect(clear).not.toHaveBeenCalled();
+});
+
 it("기본 유지로 로그인하고 재기동 후 서버 확인을 거쳐 로그아웃한다", async () => {
   await launch();
   await guest();
@@ -303,13 +394,13 @@ it("기본 유지로 로그인하고 재기동 후 서버 확인을 거쳐 로�
   expect(permission).not.toHaveBeenCalled();
   await press(login);
   await home();
-  expect(calls).toEqual(["start", "exchange", "places"]);
+  expect(calls).toEqual([...webStart, "exchange", "places"]);
   expect(remembered).toBe(true);
   expect(store.get(key)).toBe(session);
   expect(watches.size).toBe(1);
   await launch();
   await home();
-  expect(calls.slice(3)).toEqual(["session", "places"]);
+  expect(calls.slice(4)).toEqual(["session", "places"]);
   expect(browser).toHaveBeenCalledOnce();
   await logout();
   await guest();
@@ -337,14 +428,14 @@ it("유지 해제 시 복귀 오류 동안 지도를 잠그고 재확인하되 �
   act(() => state("active"));
   await screen.findByText(/로그인 상태를 확인할 수 없습니다/);
   expect(screen.queryByTestId("map")).toBeNull();
-  expect(calls).toEqual(["start", "exchange", "places", "session"]);
+  expect(calls).toEqual([...webStart, "exchange", "places", "session"]);
   fail = undefined;
   await press("다시 확인");
   await home();
   expect(calls.slice(-2)).toEqual(["session", "places"]);
   await launch();
   await guest();
-  expect(calls).toHaveLength(6);
+  expect(calls).toHaveLength(7);
   expect(browser).toHaveBeenCalledOnce();
   expect(store.size).toBe(0);
 });
@@ -363,12 +454,18 @@ it("브라우저 거절·취소 후에도 원래 지점 링크를 지키고 교�
   await press(login);
   await guest();
   expect(screen.queryByText("지점 101")).toBeNull();
-  expect(calls).toEqual(["start", "start"]);
+  expect(calls).toEqual([...webStart, ...webStart]);
   expect(store.size).toBe(0);
   await press(login);
   await home();
   expect(screen.getByText("지점 101")).toBeTruthy();
-  expect(calls).toEqual(["start", "start", "start", "exchange", "places"]);
+  expect(calls).toEqual([
+    ...webStart,
+    ...webStart,
+    ...webStart,
+    "exchange",
+    "places",
+  ]);
   const query = new URL(send.mock.lastCall![0]).searchParams;
   expect(query.get("product_codes")).toBe("D047");
   expect(query.get("center_lon")).toBe("127.00000");
@@ -382,10 +479,12 @@ it("잘못된 콜백과 사용한 코드의 재교환은 지도나 자동 재로
   });
   await press(login);
   await guest();
-  expect(calls).toEqual(["start"]);
+  expect(calls).toEqual(webStart);
   await press(login);
   await home();
-  const used = JSON.parse(send.mock.calls[2][1].body).code;
+  const used = JSON.parse(
+    send.mock.calls.find(([url]) => url === auth + "exchange")![1].body,
+  ).code;
   await logout();
   await guest();
   browser.mockImplementationOnce(async () =>
@@ -394,7 +493,7 @@ it("잘못된 콜백과 사용한 코드의 재교환은 지도나 자동 재로
   await press(login);
   await screen.findByText(/Google 로그인에 실패했습니다/);
   await guest();
-  expect(calls.slice(-3)).toEqual(["logout", "start", "exchange"]);
+  expect(calls.slice(-4)).toEqual(["logout", ...webStart, "exchange"]);
   expect(store.size).toBe(0);
   expect(session).toBeUndefined();
   expect(browser).toHaveBeenCalledTimes(3);
@@ -433,7 +532,7 @@ it("저장 실패 시 발급 세션을 폐기하고 기기 삭제에 성공할 �
   await screen.findByText(/저장된 로그인을 삭제하지 못했습니다/);
   expect(screen.queryByText(login)).toBeNull();
   expect(screen.queryByTestId("map")).toBeNull();
-  expect(calls).toEqual(["start", "exchange", "logout"]);
+  expect(calls).toEqual([...webStart, "exchange", "logout"]);
   expect(session).toBeUndefined();
   await press("다시 삭제");
   await guest();
@@ -454,7 +553,7 @@ it("서버 로그아웃 오류를 알리고 앱 재기동 후에도 기기 세�
   expect(session).toBeDefined();
   await launch();
   await guest();
-  expect(calls).toEqual(["start", "exchange", "places", "logout"]);
+  expect(calls).toEqual([...webStart, "exchange", "places", "logout"]);
 });
 
 it("기기 세션을 읽어도 확인 응답이 오기 전에는 지도·위치 조회와 재로그인을 열지 않는다", async () => {
@@ -490,13 +589,14 @@ it("브라우저에서 돌아와도 교환 응답 전에는 잠그고 유지 해
   const gate = Promise.withResolvers<void>();
   send
     .mockImplementationOnce(endpoint)
+    .mockImplementationOnce(endpoint)
     .mockImplementationOnce(async (url, init) => {
       await gate.promise;
       return endpoint(url, init);
     });
   await press(login);
-  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-  expect(send.mock.calls[1][0]).toBe(auth + "exchange");
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  expect(send.mock.calls[2][0]).toBe(auth + "exchange");
   expect(screen.getByText("로그인 확인 중")).toBeTruthy();
   expect(screen.queryByTestId("map")).toBeNull();
   expect(permission).not.toHaveBeenCalled();
@@ -505,7 +605,7 @@ it("브라우저에서 돌아와도 교환 응답 전에는 잠그고 유지 해
   expect(remembered).toBe(false);
   await logout();
   await guest();
-  expect(calls).toEqual(["start", "exchange", "places", "logout"]);
+  expect(calls).toEqual([...webStart, "exchange", "places", "logout"]);
   expect(session).toBeUndefined();
   expect(save).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();

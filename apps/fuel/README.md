@@ -13,7 +13,7 @@ Google 계정으로 로그인한 뒤 유가 지도를 연다. Pinvi의 Expo 58, 
 ## 로그인과 데이터 접근
 
 - 시작하거나 백그라운드에서 돌아오면 세션을 확인한다. 인증 전에는 지도·검색·상세·통계와 위치 권한 요청을 시작하지 않는다. 인증 중 받은 주유소·통계 링크는 마지막으로 확인한 경로와 매개변수만 메모리에 보관한다.
-- 시스템 브라우저로 Google에 로그인한다. 인증 API는 `https://fuel-api.digitie.mywire.org/map-auth/fuel-android/` 아래의 `start`, `exchange`, `session`, `logout`만 쓴다. `digitie-fuel://oauth` 콜백은 진행 중인 로그인에만 적용한다. 프로세스가 종료되면 PKCE 검증 문자열이 사라지므로 로그인을 다시 시작한다.
+- Android Credential Manager로 Google 계정을 선택한다. native-start에서 받은 일회용 nonce를 사용하며 native-exchange에서 서버가 검증한다. 기기 미지원 또는 구버전 서버인 경우에만 시스템 브라우저로 돌아간다. 취소나 교환 실패 시에는 브라우저를 열지 않는다. 인증 API는 `https://fuel-api.digitie.mywire.org/map-auth/fuel-android/` 아래의 `native-start`, `native-exchange`, `start`, `exchange`, `session`, `logout`만 쓴다. `digitie-fuel://oauth` 콜백은 진행 중인 로그인에만 적용한다. 프로세스가 종료되면 PKCE 검증 문자열이 사라지므로 로그인을 다시 시작한다.
 - 로그인 상태 유지(기본 선택)는 Android SecureStore에 토큰을 저장하며 서버 유효기간은 30일이다. 해제하면 메모리에만 보관하며 최대 12시간이다. 로그인 취소 시 자동 재시도하지 않는다. 왼쪽 아래 로그아웃과 인증 만료(401)는 위치 구독과 데이터 요청을 중단하고 로그인 화면으로 돌아간다.
 - 유가 조회와 최저가 검색은 `https://fuel-api.digitie.mywire.org/v1/transport/fuel/`에 Android Bearer만 전달한다. 리디렉션과 쿠키를 허용하지 않는다. 공유 링크에는 기존 웹 주소를 쓴다.
 - 수동 가격 갱신은 지도 범위와 개별 주유소 모두 기존 웹 BFF의 고정 경로 `POST https://fuel.digitie.mywire.org/api/public/fuel/refresh`만 쓴다. 이 요청에만 웹 출처를 Origin으로 지정하고 Android Bearer로 인증한다. 쿠키와 리디렉션을 차단하며 앱에 수집용 내부 키를 보관하지 않는다.
@@ -43,7 +43,7 @@ node scripts/check-android-package.mjs
 
 기존 `fuel.digitie.org` 설치본과는 서명 인증서가 같아도 서로 다른 앱이다. 새 앱을 설치해도 기존 앱은 업데이트되지 않고 두 앱이 함께 남을 수 있다. 위치 권한과 필터·지도 설정은 자동 이전되지 않는다. 두 앱이 같은 링크와 `digitie-fuel` 스킴을 처리할 수 있으므로 전환 시 기본 앱 설정과 링크 열기를 확인한다.
 
-Firebase Android 클라이언트 파일을 보관할 로컬 경로는 저장소 루트 기준 `apps/fuel/google-services.json`이다. 해당 파일과 중복 다운로드본은 Git·Docker·EAS에서 제외한다. 내용은 공유하거나 로그에 남기지 않는다. 현재 Expo 설정은 이 파일을 사용하지 않는다. Google 로그인은 시스템 브라우저에서 진행하며 Firebase와 FCM은 사용하지 않는다.
+Firebase Android 클라이언트 파일을 보관할 로컬 경로는 저장소 루트 기준 `apps/fuel/google-services.json`이다. 해당 파일과 중복 다운로드본은 Git·Docker·EAS에서 제외한다. 내용은 공유하거나 로그에 남기지 않는다. 현재 Expo 설정은 이 파일을 사용하지 않는다. Google 로그인은 서버의 웹 클라이언트 ID와 앱 패키지·서명 등록을 사용한다. Firebase 파일은 필요하지 않다.
 
 ## 배포
 
