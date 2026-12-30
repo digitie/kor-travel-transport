@@ -8,6 +8,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 from dagster import Definitions
+from dagster._core.storage.defs_state.base import set_defs_state_storage
 
 ROOT = Path(__file__).resolve().parents[2]
 PATCH = ROOT / "docs/runbooks/transport-retry-split.patch"
@@ -16,6 +17,8 @@ PREFIX = "transport_infra_retry"
 JOBS = {"realtime_collection_job", "rest_area_reference_collection_job", "rest_area_food_collection_job"}
 
 
+# 별도 코드 서버에서 로드할 후보가 이전 시험에서 이미 폐기한 runs.db를 참조하지 않게 한다.
+@set_defs_state_storage(None)
 def _check_candidate(path, split, monkeypatch):
     spec = spec_from_file_location("app.dagster._retry_candidate", path)
     assert spec and spec.loader
