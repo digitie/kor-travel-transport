@@ -110,6 +110,27 @@ def test_key_roles_limits_refresh_and_revocation(guarded):
     assert client.portal.call(audit) == [("change", "tester"), ("issue", "tester"), ("revoke", "tester")]
 
 
+def test_history_etag_cannot_bypass_quota_or_revocation(guarded):
+    url = "/v1/transport/fuel/statistics/history"
+    token, key_id = issue(guarded, per_minute=2)
+    auth = {POLICY.header: token}
+    first = guarded.get(url, headers=auth)
+    assert first.status_code == 200
+    assert first.headers.get_list("cache-control") == ["private, no-store"]
+    conditional = auth | {"If-None-Match": first.headers["etag"]}
+    cached = guarded.get(url, headers=conditional)
+    assert cached.status_code == 304 and cached.content == b""
+    assert cached.headers.get_list("cache-control") == ["private, no-store"]
+
+    limited = guarded.get(url, headers=conditional)
+    assert limited.status_code == 429 and "etag" not in limited.headers
+    assert limited.headers.get_list("cache-control") == ["private, no-store"]
+    assert guarded.delete(f"{KEYS}/{key_id}", headers=OWNER).status_code == 200
+    revoked = guarded.get(url, headers=conditional)
+    assert revoked.status_code == 401 and "etag" not in revoked.headers
+    assert revoked.headers.get_list("cache-control") == ["private, no-store"]
+
+
 def test_browser_scope_duplicates_and_mixed_auth(guarded):
     client = guarded
     token, _ = issue(client, sites=[SITE], per_minute=None)

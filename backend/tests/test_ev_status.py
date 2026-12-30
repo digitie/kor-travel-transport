@@ -774,13 +774,19 @@ async def test_map_etag_and_inputs(client, factory):
     assert client.get("/v1/transport/ev/stations").status_code == 200
     await ledger(factory, station("A"))
     first = client.get(MAP, params=url)
-    assert first.headers["cache-control"] == "public, max-age=60"
+    assert first.status_code == 200
+    assert first.headers.get_list("cache-control") == ["private, no-store"]
     tag = {"If-None-Match": first.headers["etag"]}
-    assert client.get(MAP, params=url, headers=tag).status_code == 304
+    cached = client.get(MAP, params=url, headers=tag)
+    assert cached.status_code == 304 and cached.content == b""
+    assert cached.headers["etag"] == first.headers["etag"]
+    assert cached.headers.get_list("cache-control") == ["private, no-store"]
     assert client.get(MAP, params=url).content == first.content
     assert await poll(factory, Source(("A", "01", "3", "20261225010000"))) == "ok"
     second = client.get(MAP, params=url, headers=tag)
     assert second.status_code == 200 and second.json()["counts"]["available"] == 0
+    assert second.headers["etag"] != first.headers["etag"]
+    assert second.headers.get_list("cache-control") == ["private, no-store"]
     for bad in (dict(zoom=3), dict(zoom=21), dict(speed="빠름"), dict(speed="slow,"), dict(min_longitude=133), dict(min_longitude="nan"),
                 dict(center_longitude=127), dict(max_latitude=91)):
         assert client.get(MAP, params={**url, **bad}).status_code == 422, bad

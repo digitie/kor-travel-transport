@@ -51,7 +51,7 @@ def test_nearby_ranks_full_published_circle_before_limiting(client):
     client.portal.call(seed)
     response = client.post(PATH, json=QUERY)
     assert response.status_code == 200, response.text
-    assert response.headers["cache-control"] == "no-store"
+    assert response.headers.get_list("cache-control") == ["private, no-store"]
     result = response.json()
     assert result["collection"]["status"] == "ready"
     assert result["radius_m"] == 10_000 and result["sort_by"] == "price"
