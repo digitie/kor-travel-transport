@@ -27,8 +27,14 @@ def admin_read_proof(settings: Settings) -> str | None:
     return hmac.new(token.encode(), b"transport-admin-read-v1", sha256).hexdigest() if token else None
 
 
+def parking_proof(token: str | None) -> str | None:
+    return hmac.new(token.encode(), b"transport-parking-web-v1", sha256).hexdigest() if token else None
+
+
 def read_secrets(settings: Settings) -> tuple[str, ...]:
-    values = (admin_read_proof(settings), *(getattr(settings, name, None) for name in (
+    parking = (getattr(settings, "transport_parking_web_token", None),
+               getattr(settings, "transport_parking_web_token_next", None))
+    values = (*parking, *(parking_proof(key) for key in parking), admin_read_proof(settings), *(getattr(settings, name, None) for name in (
         "transport_fuel_map_token", "transport_fuel_map_token_next",
         "transport_ev_map_token", "transport_ev_map_token_next",
     )))

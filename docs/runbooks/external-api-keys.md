@@ -1,6 +1,6 @@
 # Transport 외부 읽기 키와 기존 호출자 전환
 
-이 변경은 Common의 `kortravelcommon.web.external_keys`가 포함된 버전과 함께 배포한다. Google 로그인은 #496의 46ebd1a1 기준으로 연결했다. Common 핀, 로그인 제공자 연동, 기존 호출자의 인증 준비가 끝나기 전에는 배포하지 않는다. 아래의 호출자는 저장소의 코드와 Compose 기준이다. 운영 트래픽이나 사용자 수는 조사하지 않았다.
+이 변경은 Common의 `kortravelcommon.web.external_keys`가 포함된 버전과 함께 배포한다. Google 로그인은 #496과 통합했다. Common 핀, 로그인 제공자 연동, 기존 호출자의 인증 준비가 끝나기 전에는 배포하지 않는다. 아래의 호출자는 저장소의 코드와 Compose 기준이다. 운영 트래픽이나 사용자 수는 조사하지 않았다.
 
 ## 키 관리자와 호출 방법
 
@@ -22,7 +22,7 @@
 | 일반 12301 조회·외부 자동화 | 무인증 호출을 조사하고 전환 전에 용도별 외부 키를 발급한다. URL에 서버용 키를 넣지 않는다. |
 | 수집 확인·성능 진단 | `verify-dagster-workers-server14.py`, `observe-read-baseline.py`, `benchmark-db-reads.py`는 전용 검증 환경에서 이미 준비한 `TRANSPORT_ADMIN_READ_PROOF`로 12302 loopback에만 조회한다. 리다이렉트에 증명을 넘기지 않는다. 쓰기 토큰을 명령행으로 전달하지 않는다. 합성 `benchmark-read-performance.py`는 시험용 증명만 쓴다. |
 
-## parking-radar의 범위와 무중단 전환 조건
+## parking-radar 공개 화면과 서버 간 인증
 
 `docker-compose.shared.yml`의 `frontend`(12303)는 관리 웹의 `/parking`과 독립적이다. 배포 런북의 core 대상이며 GET / 상태 확인은 API 사용 가능 여부를 보증하지 않는다. `frontend/src/lib/api.ts:20,101-212`의 기본 호출은 같은 출처의 `/api/backend/v1`이다. 브라우저에서 backend로 직결하는 `NEXT_PUBLIC_API_BASE_URL` 재정의는 전환 전에 제거한다. 현 소스 기준 네 화면의 직접 호출은 아래 여섯 개다.
 
@@ -33,13 +33,18 @@
 | `/history` | GET `/v1/parking/analytics/timeseries`로 기간·주차장별 시계열 | `frontend/src/components/pages/history-view.tsx:118-124` |
 | `/fees` | POST `/v1/fees/calculate`로 요금 계산 | `frontend/src/components/pages/fees-view.tsx:45`, `frontend/src/lib/api.ts:206` |
 
-별도 호환 경로도 남아 있다. `frontend/next.config.ts:33-35`는 limit 없는 GET `/api/backend/v1/parking/history`를 `/api/full-history`로 바꾼다. `src/pages/api/full-history.ts:36-48`의 직접 진입과 App Router의 대체 분기를 함께 보호해야 한다. 공항 목록·현재 주차·공휴일·단일 분석 API는 클라이언트 함수가 있어도 이 네 화면에서 직접 부르는 근거가 없다. `src/app/api/backend/[...path]/route.ts:23-56,78-92,264-275`의 기존 프록시 허용 범위에는 훨씬 넓은 `transport/*` 등도 포함된다. 이 프록시는 세션을 검증하지 않고 accept·content-type과 공개 listener 표지만 전달한다. 이 상태에서 일괄적으로 서비스 토큰을 추가하면 모든 익명 사용자가 조회 권한을 얻는다.
+공개 주차 화면은 로그인 없이 유지한다. 웹 서버의 전용 자격은 이 여섯 기능에만 쓴다. 일반 외부 읽기 키, 관리자 로그인, Fuel·EV Google 로그인, 수집·내보내기·MCP의 권한은 그대로다. 상태 확인용 GET `/api/backend/health`는 증명을 붙이지 않는다.
 
-**출시 차단 조건** — #496의 API를 #497로 바꾸면 12303의 무인증 요청이 위 여섯 경로와 원본 이력(페이지·전체·직접 URL) 모두에서 200에서 401로 바뀐다. 격리 PostgreSQL과 같은 프록시로 비교했다. 관리 웹 `/parking`은 별도 BFF에서 세션 검증 뒤 위 여섯 요청에 200을 반환한다. 이 결과나 12303의 HTML 상태 확인만으로 공개 앱 전환을 승인하지 않는다. 공개 앱을 계속 제공해야 하는 환경은 기존 API와 웹을 한 쌍으로 유지한다. 12303 사용을 계속하려면 아래 전환을 먼저 완료한다.
+- `frontend/src/proxy.ts`가 rewrite 전에 경로와 메서드를 확인한다. `/api/full-history` 직접 접근, `/api/backend/v1/parking/history`의 전체·페이지 이력, 일반 교통·지도·관리 경로는 공개하지 않는다. 화면 이력은 집계 시계열만 쓴다.
+- `frontend/src/app/api/backend/[...path]/parking.server.ts`는 경로·메서드·조회 필드와 중복을 확인하고, 요금 계산은 허용한 출처의 JSON으로만 받고 실제 읽은 본문을 4 KiB로 제한한다. 요청의 인증·전달 헤더나 쿠키를 증명으로 쓰지 않는다. 고정된 내부 API로만 요청하며 리다이렉트는 따르지 않는다.
+- 서버는 전용 원문에서 HMAC-SHA256으로 파생한 증명만 내부 헤더로 보낸다. API는 원문을 받지 않으며 메서드, 경로, 조회 필드와 증명을 독립적으로 확인한다. 파생값도 재사용 가능한 자격이다. 원문과 함께 로그, 명령행, 브라우저, URL, 이미지와 빌드 인자에 넣지 않는다. TLS가 끝나는 장비와 API의 디버그 헤더·쿼리 기록도 끈다.
 
-1. 기존 화면 URL을 유지하고, 앞단에서 검증한 사용자 세션을 12303 서버도 요청마다 검증한다. 직접 포트·대체 URL에서도 같은 검사를 거친다. 쿠키 없는 요청, 만료, 검증 장애, 위조 인증 헤더에는 backend 증명을 발급하지 않는다. 익명 공개 유지가 필요하면 공개 범위를 별도로 승인받을 때까지 기존 배포를 유지한다.
-2. 전용 서버 자격과 위 여섯 경로의 메서드별 정확한 허용 목록을 API와 두 프록시에 함께 적용한다. 관리자 증명 재사용, 브라우저에 서버 키 삽입, 전체 경로 포워딩을 금지한다. POST는 같은 출처·JSON·본문 상한을 확인한다. 원본 이력은 실제 소비자 확인 후 필요한 경우에만 별도 권한으로 추가하고 gzip·ETag를 보존한다.
-3. 새 인증과 BFF를 먼저 격리 환경에서 연결한다. 새 API로 전환하기 전에 로그인한 네 화면의 첫 로드, 공항 전환, 수집 상태 갱신, 만료·재로그인, 시계열, 요금 계산, 이력 직접 경로와 권한 외 경로 차단을 확인한다. 관리자 E2E `e2e/parking-admin.spec.ts:289-299`는 응답을 모의하므로 이 확인을 대신할 수 없다. `backend/tests/test_external_keys.py`는 실제 PG에서 현재 인증 경계를 검증한다.
+### 운영 연결과 교체
+
+1. Common 1.19.3 이상에서 계약과 실제 잠금 파일을 확인한다. 승인된 비밀 저장소에서 다른 용도로 쓴 적 없는 32바이트 이상의 난수로 만든 안전한 인쇄용 ASCII 값을 준비한다. `TRANSPORT_PARKING_WEB_TOKEN`으로 **frontend와 backend에만** 런타임 주입한다. 설정이 없으면 주차 화면의 데이터 요청은 닫힌다.
+2. frontend의 `TRANSPORT_PARKING_WEB_ORIGINS`에 실제 공개 HTTPS origin을 경로와 끝 슬래시 없이 쉼표로 구분해 넣는다. 와일드카드·임의 전달 호스트는 허용하지 않는다. 설정이 없으면 요금 계산이 403이다. `NEXT_PUBLIC_API_BASE_URL`은 비운다. shared의 내부 목적지는 127.0.0.1의 API 포트, 일반 Compose는 backend:8000이다. 두 설정에서 공개 웹에 관리자·지도 토큰을 주지 않는다.
+3. 교체 전에 후보 API와 웹을 한 쌍으로 검사한다. 구 API와 새 웹을 섞으면 구 API가 잘못된 자격도 받아들이므로 인증 검증을 대신할 수 없다. 새 API와 구 웹의 조합은 401이다. 양쪽이 준비된 뒤 함께 전환한다. 공개 네 화면·공항 전환·상태 갱신·요금 결과, 원본 이력 및 교통 조회 차단과 API 무인증 401을 모두 확인한다. `frontend/e2e/live-dashboard.spec.ts`의 주차 공개 화면·위조 증명 시험과 `full-history-encoding.spec.ts`를 사용한다. 관리자 모의 E2E나 첫 HTML만으로 판정하지 않는다.
+4. 교체용 `TRANSPORT_PARKING_WEB_TOKEN_NEXT`는 backend만 읽는다. 새 값을 NEXT에 먼저 적용하고 웹의 현재 값을 바꾼 뒤 정상 조회와 요금을 확인한다. 마지막에 backend의 현재 값을 새 값으로 옮기고 NEXT를 비운다. 실패하면 두 값이 유효한 동안 웹을 전 값으로 돌린다. 유출된 값은 재사용하지 않는다. API의 현재·다음 키와 웹의 현재 키는 재생성 시 반영한다. 공용 Compose 변수의 동시 변경을 피하도록 단계별 적용 대상을 명시한다.
 
 ## 통합 및 복구
 

@@ -3,6 +3,8 @@ import { Readable } from "node:stream";
 
 import { FORWARDED_RESPONSE_HEADERS, openFullHistory, problemBody } from "@/lib/full-history-proxy";
 
+import { parkingRequest } from "./parking.server";
+
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -129,7 +131,7 @@ async function proxyFullHistory(request: NextRequest, targetUrl: string, timeout
   });
 }
 
-function buildProxyErrorResponse(request: NextRequest, status: 404 | 502 | 503 | 504, detail: string): Response {
+function buildProxyErrorResponse(request: NextRequest, status: 400 | 403 | 404 | 502 | 503 | 504, detail: string): Response {
   return Response.json(problemBody(status, detail, request.nextUrl.pathname), {
     status,
     headers: {
@@ -265,6 +267,11 @@ async function proxyToBackend(request: NextRequest, context: RouteContext): Prom
     return buildProxyErrorResponse(request, 404, "Not found");
   }
 
+  const parking = await parkingRequest(request, backendPath, BACKEND_INTERNAL_URL);
+  if (parking && "status" in parking) {
+    return buildProxyErrorResponse(request, parking.status, "주차 웹 요청을 확인해 주세요.");
+  }
+
   // Backend routes live under `/v1` (ADR-005) except `/health`, which stays
   // unversioned. `api.ts` already includes `v1/` in every path it builds (so
   // that direct-to-backend usage, bypassing this proxy, also gets the
@@ -277,14 +284,14 @@ async function proxyToBackend(request: NextRequest, context: RouteContext): Prom
   }
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
-  const requestBody = method === "GET" || method === "HEAD" ? undefined : request.body;
+  const requestBody = parking ? parking.body : request.body;
 
   try {
     // 검증된 backend 경로만 허용하고 아래 redirect:manual로 후속 URL을 따라가지 않는다. backend-proxy-route 19회귀로 고정한다.
     // react-doctor-disable-next-line react-doctor/untrusted-redirect-following
     const upstreamResponse = await fetch(targetUrl, {
       method,
-      headers: buildForwardHeaders(request),
+      headers: parking?.headers ?? buildForwardHeaders(request),
       body: requestBody,
       cache: "no-store",
       redirect: "manual",

@@ -1,0 +1,102 @@
+import { createHmac } from "node:crypto";
+import { NextRequest } from "next/server";
+
+const origin = "https://parking.example.test";
+const base = "http://127.0.0.1:12302";
+const token = "synthetic-parking-only-".repeat(2);
+const proof = createHmac("sha256", token).update("transport-parking-web-v1").digest("hex");
+const bootstrap = "v1/dashboard/bootstrap";
+const fees = "v1/fees/calculate";
+const getPaths = [bootstrap, "v1/dashboard/analytics", "v1/flights/status", "v1/parking/analytics/timeseries"];
+const mock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
+  Response.json({ ok: true }, { headers: { "x-transport-read-proof": proof, "set-cookie": "ignored=1" } }));
+
+async function send(path: string, options: NonNullable<ConstructorParameters<typeof NextRequest>[1]> = {}, route = path.split("?")[0]) {
+  const { GET, POST } = await import("@/app/api/backend/[...path]/route");
+  const handler = options.method === "POST" ? POST : GET;
+  return handler(new NextRequest(origin + "/api/backend/" + path, options),
+    { params: Promise.resolve({ path: route.split("/") }) });
+}
+
+describe("주차 웹 서버 전용 증명", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    mock.mockClear();
+    vi.stubGlobal("fetch", mock);
+    vi.stubEnv("BACKEND_INTERNAL_URL", base);
+    vi.stubEnv("TRANSPORT_PARKING_WEB_TOKEN", token);
+    vi.stubEnv("TRANSPORT_PARKING_WEB_ORIGINS", origin);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("공항 화면 다섯 조회만 서버 증명을 받고 요청자 쿠키·전달 호스트는 버린다", async () => {
+    for (const path of [...getPaths.map(p => p + "?airport_code=GMP"), "v1/admin/collector-status"]) {
+      const response = await send(path, { headers: { cookie: "unused=1", "x-forwarded-host": "untrusted.example" } });
+      expect(response.status).toBe(200);
+      expect(response.headers.has("x-transport-read-proof")).toBe(false);
+      expect(response.headers.has("set-cookie")).toBe(false);
+      const [url, init] = mock.mock.calls.at(-1)!;
+      expect(url).toBe(base + "/" + path);
+      expect(init.redirect).toBe("manual");
+      const headers = new Headers(init.headers);
+      expect(headers.get("x-transport-read-proof") === proof).toBe(true);
+      expect([...headers.keys()].sort()).toEqual(["accept", "x-transport-listener", "x-transport-read-proof"]);
+    }
+    await send("health");
+    expect(new Headers(mock.mock.calls.at(-1)![1].headers).has("x-transport-read-proof")).toBe(false);
+  });
+
+  test("경로 치환·다른 발급자·지도·이력·관리 요청은 서버 호출 전에 차단한다", async () => {
+    for (const path of ["v1/transport/ev/map", "v1/transport/fuel/stations", "v1/admin/backups",
+      "v1/parking/history", "v1/parking/history?limit=1", "v1/airports", fees,
+      bootstrap + "?key=fake", bootstrap + "?airport_code=A&airport_code=B"]) {
+      expect((await send(path)).status).toBeGreaterThanOrEqual(400);
+    }
+    for (const name of ["x-transport-read-proof", "x-transport-map-client", "x-ktt-api-key", "authorization",
+      "x-transport-admin-token", "x-http-method-override"]) {
+      expect((await send(bootstrap, { headers: { [name]: "fake" } })).status).toBe(403);
+    }
+    expect((await send("v1/other", {}, bootstrap)).status).toBe(404);
+    expect((await send(bootstrap, { method: "HEAD" })).status).toBe(404);
+    vi.stubEnv("TRANSPORT_PARKING_WEB_TOKEN", "");
+    expect((await send(bootstrap)).status).toBe(503);
+    vi.stubEnv("TRANSPORT_PARKING_WEB_TOKEN", token);
+    vi.stubEnv("BACKEND_INTERNAL_URL", "https://foreign.example");
+    vi.resetModules();
+    expect((await send(bootstrap)).status).toBe(503);
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  test("같은 출처의 작은 JSON 요금 계산만 허용하고 전송량과 실제 필드를 검사한다", async () => {
+    const headers = { origin, "content-type": "application/json" };
+    const post = { method: "POST", headers, body: JSON.stringify({ airport_code: "GMP" }) };
+    for (const options of [
+      { ...post, headers: { ...headers, origin: "https://other.example" } },
+      { ...post, headers: { ...headers, origin: "" } },
+      { ...post, headers: { ...headers, "content-type": "text/plain" } },
+      { ...post, body: " ".repeat(4100) + post.body }, { ...post, body: '{"key":"fake"}' },
+    ]) {
+      expect((await send(fees, options)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(mock).not.toHaveBeenCalled();
+    expect((await send(fees, post)).status).toBe(200);
+    const [, init] = mock.mock.calls[0];
+    expect(init.body).toBe(post.body);
+    expect(new Headers(init.headers).get("x-transport-read-proof") === proof).toBe(true);
+  });
+});
+
+test("웹 서버의 앞단은 설정과 무관하게 원본 이력과 다른 앱·메서드를 rewrite 전에 거부한다", async () => {
+  const { proxy } = await import("@/proxy");
+  for (const path of ["/api/full-history", "/api/backend/v1/parking/history", "/api/backend/v1/transport/ev/map",
+    "/api/backend/v1/admin/api-keys", "/api/backend/v1/dashboard/%62ootstrap"]) {
+    expect(proxy(new NextRequest(origin + path)).status).toBe(404);
+  }
+  for (const method of ["HEAD", "OPTIONS", "POST"]) {
+    expect(proxy(new NextRequest(origin + "/api/backend/" + bootstrap, { method })).status).toBe(404);
+  }
+  expect(proxy(new NextRequest(origin + "/api/backend/health")).status).toBe(200);
+});

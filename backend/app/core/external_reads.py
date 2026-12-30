@@ -84,12 +84,37 @@ _OTHER_AUTH = (
 )
 
 
-def reader_keys(settings) -> tuple[ServiceKey, ServiceKey, ServiceKey]:
+# 공개 공항 주차 웹만 사용한다. 원본 이력, 지도, 관리 및 외부 키 권한과 독립적이다.
+_PARKING_WEB = {
+    ("GET", "/v1/dashboard/bootstrap"): {"airport_code"},
+    ("GET", "/v1/admin/collector-status"): set(),
+    ("GET", "/v1/dashboard/analytics"): {"airport_code", "parking_lot_id"},
+    ("GET", "/v1/flights/status"): {"airport_code"},
+    ("GET", "/v1/parking/analytics/timeseries"): {
+        "airport_code", "parking_lot_id", "days", "interval_minutes", "future_hours", "start_date", "end_date",
+    },
+    ("POST", "/v1/fees/calculate"): set(),
+}
+
+
+def _parking_request(request: Request, path: str) -> bool:
+    fields = _PARKING_WEB.get((request.method, path))
+    if fields is None or request.scope.get("raw_path") != path.encode():
+        return False
+    query = request.query_params
+    return all(name in fields and len(query.getlist(name)) == 1 for name in query)
+
+
+def reader_keys(settings) -> tuple[ServiceKey, ...]:
+    current, following = settings.transport_parking_web_token, settings.transport_parking_web_token_next
     metrics = settings.transport_metrics_token
     if metrics and metrics.get_secret_value().strip() in service_keys.read_secrets(settings):
         raise ValueError("조회 증명과 지표 토큰을 분리해야 합니다.")
     return (
         ServiceKey("admin-read", service_keys.admin_read_proof(settings)),
+        ServiceKey("parking-web", service_keys.parking_proof(current), service_keys.parking_proof(following)),
+        # 원문은 중복·강도 검사에만 사용하며 요청 인증에는 허용하지 않는다.
+        ServiceKey("parking-source", current, following),
         ServiceKey("fuel-map", settings.transport_fuel_map_token, settings.transport_fuel_map_token_next),
         ServiceKey("ev-map", settings.transport_ev_map_token, settings.transport_ev_map_token_next),
     )
@@ -98,9 +123,10 @@ def reader_keys(settings) -> tuple[ServiceKey, ServiceKey, ServiceKey]:
 class ExternalReads:
     def __init__(self, engine, settings):
         self.engine = engine
-        self.admin, self.fuel, self.ev = reader_keys(settings)
+        readers = reader_keys(settings)
+        self.admin, self.parking, _, self.fuel, self.ev = readers
         self.keys = PublicApiKeys(engine, TABLES, server_keys=[
-            self.admin, self.fuel, self.ev, service_keys.admin_key(settings),
+            *readers, service_keys.admin_key(settings),
             service_keys.export_key(settings), service_keys.fuel_refresh_key(settings),
         ])
         self.writing = asyncio.Lock()
@@ -161,6 +187,8 @@ class ExternalReads:
                 allowed.append(self.fuel)
             elif request.method == "POST" and path == "/v1/fees/calculate":
                 allowed.append(self.admin)
+            if _parking_request(request, path):
+                allowed.append(self.parking)
             if gateway:
                 expected = self.ev if gateway == ["ev"] else self.fuel
                 allowed = [key for key in allowed if key is expected]

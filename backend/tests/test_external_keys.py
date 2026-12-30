@@ -11,7 +11,6 @@ from pydantic import SecretStr
 from sqlalchemy import text
 
 from app.core.external_reads import POLICY, READ_PROOF
-from app.core.time_utils import SEOUL_TZ, now_utc
 from app.main import create_app
 
 ADMIN = "a7" * 24
@@ -30,6 +29,8 @@ def guarded(test_settings):
     test_settings.transport_admin_roles_required = True
     test_settings.transport_fuel_map_token = FUEL
     test_settings.transport_ev_map_token = EV
+    test_settings.transport_parking_web_token = PARKING
+    test_settings.transport_parking_web_token_next = PARKING_NEXT
     with TestClient(create_app(test_settings)) as client:
         fixed = time.time()
         client.app.state.external_reads.keys._clock = lambda: fixed
@@ -150,12 +151,19 @@ def test_map_credential_cannot_also_read_metrics(test_settings):
     assert EV not in str(exc.value)
 
 
+PARKING = "parking-only-test-" * 3
+PARKING_NEXT = "next-parking-only-test-" * 2
+
+
+def parking_headers(value):
+    return {READ_PROOF: hmac.new(value.encode(), b"transport-parking-web-v1", hashlib.sha256).hexdigest()}
+
+
 def test_parking_radar_calls_need_a_trusted_reader(guarded):
     """화면의 실제 조회 5종과 계산, 별도 원본 이력을 지도용·외부용 키에 열지 않는다."""
     client = guarded
     token, _ = issue(client, per_minute=None, per_day=None)
     proof = hmac.new(ADMIN.encode(), b"transport-admin-read-v1", hashlib.sha256).hexdigest()
-    today = now_utc().astimezone(SEOUL_TZ).date().isoformat()
     # 관리 BFF와 동일한 증명으로 합성 공항을 읽고, 실제 주차장 ID로 요금까지 계산한다.
     reader = {READ_PROOF: proof}
     bootstrap = client.get("/v1/dashboard/bootstrap", headers=reader)
@@ -173,7 +181,7 @@ def test_parking_radar_calls_need_a_trusted_reader(guarded):
         ("GET", "dashboard/bootstrap?airport_code=GMP"),
         ("GET", "admin/collector-status"),
         ("GET", "dashboard/analytics?airport_code=GMP"),
-        ("GET", f"flights/status?airport_code=GMP&local_date={today}"),
+        ("GET", "flights/status?airport_code=GMP"),
         ("GET", "parking/analytics/timeseries?airport_code=GMP&days=7"),
         ("GET", "parking/history?airport_code=GMP"),
         ("GET", "parking/history?airport_code=GMP&limit=3"),
@@ -185,7 +193,44 @@ def test_parking_radar_calls_need_a_trusted_reader(guarded):
         assert client.request(method, url, json=body, headers={POLICY.header: token}).status_code == 403
         for other in (FUEL, EV):
             assert client.request(method, url, json=body, headers={READ_PROOF: other}).status_code == 401
+        for value in (PARKING, PARKING_NEXT):
+            web = client.request(method, url, json=body, headers=parking_headers(value))
+            if path.startswith("parking/history"):
+                assert web.status_code == 401
+            else:
+                assert web.status_code == 200
+                if method == "POST":
+                    assert web.json()["total_fee"] == 5700
         response = client.request(method, url, json=body, headers=reader)
         assert response.status_code == 200
         if method == "POST":
             assert response.json()["total_fee"] == 5700
+
+
+def test_parking_reader_cannot_be_reused(guarded):
+    header = parking_headers(PARKING)
+    url = "/v1/dashboard/bootstrap"
+    for extra in (
+        {READ_PROOF: PARKING}, {"x-transport-map-client": "fuel"}, {"authorization": "invalid"},
+        {"x-transport-admin-token": "invalid"}, {POLICY.header: "invalid"},
+    ):
+        assert guarded.get(url, headers=header | extra).status_code == 401
+    assert guarded.get(url, headers=[*header.items(), *header.items()]).status_code == 401
+    for path in (
+        "dashboard/bootstrap?airport_code=GMP&airport_code=CJU",
+        "dashboard/bootstrap?extra=1", "dashboard/%62ootstrap",
+        "airports", "parking/current", "transport/features/places", "transport/ev/stations",
+        "transport/fuel/stations", "transport/parking-lots",
+    ):
+        assert guarded.get("/v1/" + path, headers=header).status_code == 401
+    assert guarded.post("/v1/transport/fuel/nearby", json={}, headers=header).status_code == 401
+    assert guarded.get("/v1/admin/api-keys", headers=header).status_code in (401, 403, 404)
+    assert guarded.head(url, headers=header).status_code == 405
+
+
+def test_parking_web_secret_must_be_independent(test_settings):
+    test_settings.transport_parking_web_token = PARKING
+    test_settings.transport_fuel_map_token = PARKING
+    with pytest.raises(ValueError) as exc:
+        create_app(test_settings)
+    assert PARKING not in str(exc.value)
