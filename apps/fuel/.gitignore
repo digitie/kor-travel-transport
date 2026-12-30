@@ -7,3 +7,6 @@ dist/
 *.apk
 *.jks
 *.p12
+
+# 로컬 Android Firebase 설정과 브라우저 중복 다운로드본
+[Gg]oogle-services*.json

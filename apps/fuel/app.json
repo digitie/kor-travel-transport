@@ -7,7 +7,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
-      "package": "org.digitie.fuel",
+      "package": "fuel.digitie.org",
       "versionCode": 3,
       "adaptiveIcon": {
         "foregroundImage": "./assets/foreground.png",
