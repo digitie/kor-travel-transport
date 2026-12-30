@@ -193,7 +193,7 @@ function Chart({
             cx={x(pinnedPercent(local, price))}
             cy={y(price)}
             r={6}
-            fill={c.danger}
+            fill={c.series[1]}
             stroke={c.surface}
             strokeWidth={2}
           />
@@ -212,7 +212,9 @@ function Chart({
         ))}
       </Svg>
       {price != null && (
-        <Text style={{ color: c.danger }}>● 이 주유소 {won(price)}/L</Text>
+        <Text style={[s.strong, { color: c.text }]}>
+          <Text style={{ color: c.series[1] }}>●</Text> 이 주유소 {won(price)}/L
+        </Text>
       )}
       {national && (
         <Text style={note}>
@@ -237,7 +239,7 @@ function Chart({
               height={h}
               width={step * 0.88}
               rx={Math.min(3, step / 4)}
-              fill={here ? c.danger : c.primary}
+              fill={here ? c.series[1] : c.primary}
             />
           );
         })}

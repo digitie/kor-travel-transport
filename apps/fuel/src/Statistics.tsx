@@ -60,6 +60,7 @@ function Picker({
         >
           {options.map((o) => (
             <Chip
+              single
               key={o.key}
               label={o.label}
               selected={value === o.key}

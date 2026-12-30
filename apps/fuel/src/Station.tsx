@@ -428,6 +428,11 @@ function Directions({
           />
         )}
       </View>
+      {!!place.phone && (
+        <Text selectable style={{ color: c.muted }}>
+          전화번호 {place.phone}
+        </Text>
+      )}
       {panel === "route" && (
         <Rows
           items={[
@@ -491,11 +496,6 @@ function Directions({
             </Text>
           )}
         </>
-      )}
-      {!!place.phone && (
-        <Text selectable style={{ color: c.muted }}>
-          전화번호 {place.phone}
-        </Text>
       )}
       {!!notice && (
         <Text accessibilityLiveRegion="polite" style={{ color: c.primary }}>

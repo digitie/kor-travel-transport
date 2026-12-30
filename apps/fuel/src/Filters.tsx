@@ -28,7 +28,7 @@ import {
   fuelRegionDefault,
   type FuelRegionDefault,
 } from "@web/lib/public-fuel-region";
-import { Action, Chip, Group, rowShape, Sheet, useColors } from "./ui";
+import { Action, Chip, rowShape, Sheet, useColors } from "./ui";
 import { get } from "./api";
 import {
   parseCatalog,
@@ -107,23 +107,21 @@ export function Filters({
             : "유종을 하나만 선택하면 가격 범위를 정할 수 있어요."}
         </Text>
         {single && (
-          <Group
-            label="지도 최저가 범위"
-            value={String(filters.near_min ?? "")}
-            options={[
-              { value: "", label: "전체" },
-              ...NEAR_MIN_STEPS.map((step) => ({
-                value: String(step),
-                label: `+${step}원`,
-              })),
-            ]}
-            onPick={(value) =>
-              update({
-                near_min:
-                  NEAR_MIN_STEPS.find((step) => String(step) === value) ?? null,
-              })
-            }
-          />
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel="지도 최저가 범위"
+            style={styles.wrap}
+          >
+            {[null, ...NEAR_MIN_STEPS].map((step) => (
+              <Chip
+                single
+                key={String(step)}
+                label={step == null ? "전체" : `+${step}원`}
+                selected={filters.near_min === step}
+                onPress={() => update({ near_min: step })}
+              />
+            ))}
+          </View>
         )}
       </View>
 
@@ -437,8 +435,8 @@ export function Regions({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  section: { gap: 10, marginBottom: 22 },
-  card: { gap: 10, marginBottom: 22, padding: 16, borderRadius: 24 },
+  section: { gap: 10, marginBottom: 10 },
+  card: { gap: 10, marginBottom: 10, padding: 16, borderRadius: 24 },
   heading: { fontSize: 17, fontWeight: "700" },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   actions: {

@@ -86,7 +86,7 @@ export function PriceChart({ local, national, productName, percent }: Props) {
               x2={48 + plot}
               y1={y(price)}
               y2={y(price)}
-              stroke={i === 1 ? c.danger : c.muted}
+              stroke={i === 1 ? c.series[1] : c.muted}
               strokeDasharray="5 4"
               strokeWidth={1.5}
             />
@@ -118,8 +118,8 @@ export function PriceChart({ local, national, productName, percent }: Props) {
       </Svg>
       {national && (
         <View style={{ gap: 4 }}>
-          <Text style={{ color: c.danger }}>
-            전국 평균 {won(national.average_price)} · 붉은 점선
+          <Text style={{ color: c.text }}>
+            전국 평균 {won(national.average_price)} · 주황 점선
           </Text>
           <Text style={{ color: c.muted }}>
             전국 최저 {won(national.minimum_price)} · 최고{" "}

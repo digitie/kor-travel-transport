@@ -160,23 +160,25 @@ export function Action({
   );
 }
 
-/** 켜고 끄는 조건. 여러 개를 함께 고를 수 있다. */
+/** 켜고 끄는 조건. 선택지가 많아 이어진 단추로 둘 수 없으면 `single`로 하나만 고르게 한다. */
 export function Chip({
   label,
   onPress,
   selected = false,
   disabled = false,
+  single = false,
 }: {
   label: string;
   onPress: () => void;
   selected?: boolean;
+  single?: boolean;
   disabled?: boolean;
 }) {
   const c = useColors();
   return (
     <Pressable
       accessibilityState={{ checked: selected, disabled }}
-      accessibilityRole="checkbox"
+      accessibilityRole={single ? "radio" : "checkbox"}
       disabled={disabled}
       onPress={onPress}
       style={{ minHeight: 48, justifyContent: "center" }}
