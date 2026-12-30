@@ -3,8 +3,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Place } from "@/lib/journey";
-import { BusRouteSummary, EndpointActions, RailMapLabel, TransitHeading, transitMode } from "./transit-map-ui";
+import { transitMode, type Place } from "@/lib/journey";
+import { BusRouteSummary, EndpointActions, RailMapLabel, TransitHeading } from "./transit-map-ui";
 
 afterEach(cleanup);
 

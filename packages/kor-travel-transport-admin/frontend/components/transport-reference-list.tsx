@@ -23,7 +23,8 @@ const TransportMap = dynamic(() => import("./transport-map").then((module) => mo
 import { effectiveFerryServiceDate, portsNeedingLocation, referenceDescription } from "@/lib/reference-places";
 
 export function TransportReferenceList({ kind, children }: { kind: "rail_station" | "ferry_port"; children?: ReactNode }) {
-  const { mapItems, activePlace, view, setView, focusRevision, inspect, selectMarker, keyOf, detailResult, displayName, setActivePlace, effectiveDate, selected, rail, today, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, message, error, filtered, items, query, setQuery, toggle, routeQuery, setRouteQuery, comparison, needed, neededOnly, setNeededOnly, saveLocation } = useTransportReferenceList({ kind, children });
+  const state = useTransportReferenceList({ kind, children });
+  const { mapItems, activePlace, view, setView, focusRevision, selectMarker, detailResult, displayName, setActivePlace, effectiveDate, selected, rail, today, setServiceDate, line, setLine, lines, loading, reloadReady, setReload, message, error, filtered, routeQuery, setRouteQuery, comparison, saveLocation } = state;
   return <section className="journey-workbench map-route">
     <div id="ferry-map" className="map-route-primary" tabIndex={-1}><TransportMap places={mapItems} selectedPlace={activePlace} view={view} onViewChange={setView} focusRevision={focusRevision}
       onSelectPlace={selectMarker}
@@ -37,18 +38,30 @@ export function TransportReferenceList({ kind, children }: { kind: "rail_station
       filterSummary={`${effectiveDate} · ${selected.length}/5곳 선택`}
       toolbar={<ReferenceFilters rail={rail} today={today} effectiveDate={effectiveDate} setServiceDate={setServiceDate} line={line} setLine={setLine} lines={lines} loading={loading} reloadReady={reloadReady} setReload={setReload} setView={setView} />}
       feedback={<>{message ? <p className="text-xs text-text-secondary" role="status">{message}</p> : null}{error ? <Alert variant="destructive"><AlertDescription><ErrorText>{error}</ErrorText></AlertDescription></Alert> : null}</>}
-      listPlaces={false} listCount={Math.min(filtered.length, 60)} listContent={<>
-      <p className="text-xs text-text-secondary">저장된 {rail ? "역" : "항구"} {items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {items.filter(hasCoordinates).length}곳</p>
-        {needed.length || neededOnly ? <Button type="button" variant="outline" size="sm" className="w-fit" aria-pressed={neededOnly} onClick={() => setNeededOnly((value) => !value)}>위치 확인 필요 {needed.length}곳{neededOnly ? " · 전체 보기" : ""}</Button> : null}
-        <MultiSearch label={rail ? "역 또는 노선 검색" : "항구 검색"} query={query} onQuery={setQuery}
-          options={filtered.map((item) => ({ id: keyOf(item), name: displayName(item), description: referenceDescription(item, rail) }))}
-          selected={selected.map((item) => ({ id: keyOf(item), name: displayName(item) }))} onSelect={toggle} onInspect={(id) => { const place = items.find((item) => keyOf(item) === id); if (place) inspect(place); }} scrollable={false} />
-      <a className="inline-link" href="#ferry-comparison">선택한 항구 운항편 비교</a>
-      </>} /></div>
+      listPlaces={false} listCount={Math.min(filtered.length, 60)} listContent={<ReferenceSearch state={state} />} /></div>
       <ReferenceComparisons selected={selected} rail={rail} effectiveDate={effectiveDate} today={today} routeQuery={routeQuery} setRouteQuery={setRouteQuery} comparison={comparison} displayName={displayName} children={children} />
   </section>;
 }
 
+
+function ReferenceSearch({ state }: { state: ReturnType<typeof useTransportReferenceList> }) {
+  const { rail, items, needed, neededOnly, setNeededOnly, query, setQuery, filtered, keyOf, displayName, selected, toggle, inspect } = state;
+  return <>
+    <p className="text-xs text-text-secondary">저장된 {rail ? "역" : "항구"} {items.length.toLocaleString("ko-KR")}곳 · 지도 좌표 {items.filter(hasCoordinates).length}곳</p>
+    {needed.length || neededOnly ? <Button type="button" variant="outline" size="sm" className="w-fit" aria-pressed={neededOnly} onClick={() => setNeededOnly(value => !value)}>위치 확인 필요 {needed.length}곳{neededOnly ? " · 전체 보기" : ""}</Button> : null}
+    <MultiSearch label={rail ? "역 또는 노선 검색" : "항구 검색"} query={query} onQuery={setQuery}
+      options={filtered.map(item => ({ id: keyOf(item), name: displayName(item), description: referenceDescription(item, rail) }))}
+      selected={selected.map(item => ({ id: keyOf(item), name: displayName(item) }))}
+      onSelect={toggle}
+      onInspect={id => {
+        const place = items.find(item => keyOf(item) === id);
+        if (place) inspect(place);
+      }}
+      scrollable={false}
+    />
+    <a className="inline-link" href="#ferry-comparison">선택한 항구 운항편 비교</a>
+  </>;
+}
 
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
 function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_port"; children?: ReactNode }) {
@@ -101,7 +114,9 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
   const reloadReady = useRetryReady(catalogNotice?.retryAt);
 
   const keyOf = (place: Place) => rail ? String(place.id) : place.provider_id ?? String(place.id);
-  const selected = rail ? items.filter(item => selectedIds.includes(keyOf(item)))
+  const selectedKeys = new Set(selectedIds);
+  // 역은 목록 순서, 항구는 사용자가 고른 순서를 유지한다.
+  const selected = rail ? items.filter(item => selectedKeys.has(keyOf(item)))
     : selectedIds.flatMap(id => items.find(item => item.provider_id === id) ?? []);
   const nameCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -113,8 +128,8 @@ function useTransportReferenceList({ kind }: { kind: "rail_station" | "ferry_por
   // 비교에 포함된 항구는 같은 응답을 쓴다. 목록 상세나 여섯째 마커는 비교를 바꾸지 않는다.
   const activeId = !rail && activePlace?.provider_id;
   const comparison = useStoredFerry(rail ? "" : selectedIds.join(","), effectiveDate, reload);
-  const extra = useStoredFerry(activeId && !selectedIds.includes(activeId) ? activeId : "", effectiveDate, reload);
-  const detailResult = activeId && selectedIds.includes(activeId) ? comparison : extra;
+  const extra = useStoredFerry(activeId && !selectedKeys.has(activeId) ? activeId : "", effectiveDate, reload);
+  const detailResult = activeId && selectedKeys.has(activeId) ? comparison : extra;
   const { loading } = comparison;
 
   const lines = useMemo(() => [...new Set(items.flatMap((item) => item.line_names))].sort(), [items]);

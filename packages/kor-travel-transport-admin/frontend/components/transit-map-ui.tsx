@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { BusFront, CircleDot, Clock3, MapPin, Ship, TrainFront, TrainFrontTunnel } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import type { Place } from "@/lib/journey";
+import { transitMode, type Place } from "@/lib/journey";
 import { railLines } from "@/lib/rail-line-style";
 import { Button } from "./ui/button";
 import { buttonVariants } from "./ui/button-variants";
@@ -13,13 +13,6 @@ const modes = {
   bus: { label: "버스터미널", Icon: BusFront },
   ferry: { label: "여객선 항구", Icon: Ship },
 };
-
-export function transitMode(place: Place) {
-  if (place.kind === "rail_station") return place.source === "korail_public_guide" ? "rail" : "metro";
-  if (place.kind === "bus_terminal") return "bus";
-  if (place.kind === "ferry_port") return "ferry";
-  return null;
-}
 
 /** 마커의 접근 이름과 제목에는 모든 노선명이 있다. 긴 환승역도 지도에서 차지하는 폭은 제한한다. */
 export function RailMapLabel({ place }: { place: Place }) {
