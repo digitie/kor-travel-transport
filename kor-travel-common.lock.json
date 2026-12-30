@@ -3,14 +3,14 @@
   "repo": "kor-travel-transport",
   "app": "frontend",
   "tokens": {
-    "version": "1.18.2",
+    "version": "1.19.0",
     "override": null
   },
   "ui": {
-    "version": "1.18.2"
+    "version": "1.19.0"
   },
   "python": {
-    "version": "1.19.3"
+    "version": "1.20.0"
   },
   "lockfiles": [
     {
@@ -26,6 +26,11 @@
     {
       "kind": "npm",
       "path": "packages/kor-travel-fuel-mcp-ui/package-lock.json",
+      "scope": "root"
+    },
+    {
+      "kind": "npm",
+      "path": "apps/fuel/package-lock.json",
       "scope": "root"
     },
     {

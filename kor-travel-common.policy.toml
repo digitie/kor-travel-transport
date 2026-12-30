@@ -13,6 +13,7 @@ lock = [
   ["npm", "frontend/package-lock.json", "root"],
   ["npm", "packages/kor-travel-transport-admin/frontend/package-lock.json", "root"],
   ["npm", "packages/kor-travel-fuel-mcp-ui/package-lock.json", "root"],
+  ["npm", "apps/fuel/package-lock.json", "root"],
   ["uv", "backend/uv.lock", "backend"],
 ]
 palette = [

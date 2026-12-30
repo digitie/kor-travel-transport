@@ -1,6 +1,6 @@
 {
   "name": "@kor-travel/fuel",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -10,6 +10,8 @@
     "test": "node --test src/*/*.test.mjs && vitest run"
   },
   "dependencies": {
+    "@kor-travel/tokens": "file:../../packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.19.0.tgz",
+    "@kor-travel/ui": "file:../../packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.19.0.tgz",
     "@maplibre/maplibre-react-native": "11.5.1",
     "@react-native-async-storage/async-storage": "3.1.1",
     "@tanstack/react-query": "5.108.9",
@@ -20,6 +22,7 @@
     "expo-crypto": "58.0.9",
     "expo-linking": "58.0.18",
     "expo-location": "58.0.24",
+    "expo-modules-core": "58.2.4",
     "expo-secure-store": "58.0.4",
     "expo-status-bar": "58.0.6",
     "expo-system-ui": "58.0.7",
@@ -45,5 +48,10 @@
     "react-native": "0.88.1",
     "@types/react": "19.3.4",
     "vworld-map-core": "$vworld-map-core"
-  }
+  },
+  "engines": {
+    "node": "26.15.1",
+    "npm": "12.2.3"
+  },
+  "packageManager": "npm@12.2.3"
 }
