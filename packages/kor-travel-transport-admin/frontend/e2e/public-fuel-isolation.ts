@@ -14,6 +14,8 @@ const TILE = Buffer.from(MAP_FALLBACK_IMAGE.split(",")[1], "base64");
  */
 export async function isolatePublicFuel(page: Page) {
   await page.route("**/map-auth/fuel/session", route => route.fulfill({ json: { authenticated: true, remember_me: true } }));
+  // 지역 경계도 인증된 세션의 응답으로 모의한다. 실제 BFF의 401은 세션 만료를 뜻한다.
+  await page.route("**/api/public/fuel/region-boundary?*", route => route.fulfill({ json: { boundary: null } }));
   await page.route((url) => /^https?:$/.test(url.protocol) && !["127.0.0.1", "localhost"].includes(url.hostname), (route) => route.abort());
   // 나중에 등록한 route가 먼저 처리된다.
   await page.route("https://api.vworld.kr/req/wmts/**", (route) => route.fulfill({
