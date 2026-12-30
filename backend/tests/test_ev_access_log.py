@@ -56,7 +56,8 @@ def test_ev_access_log(protocol, status, path, expected, monkeypatch):
     finally:
         logger.setLevel(old_level)
     line = output.getvalue()
-    target = expected or path + "?" + query.decode()
+    target = expected or path
+    assert "?" not in line and "sentinel" not in line
     assert f'127.0.0.1:1234 "GET {target} HTTP/1.1" {status}' in line
     if expected:
         assert not any(value in line for value in ("sentinel", "127.001234", "SAMPLE_01", "서울", "%EC", "?"))

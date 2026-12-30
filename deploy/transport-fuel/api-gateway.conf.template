@@ -70,13 +70,21 @@ map $request_uri $fuel_log_path {
 log_format fuel_timing '$time_iso8601 $remote_addr "$request_method $fuel_log_path" $status $body_bytes_sent '
                        'rt=$request_time uct=$upstream_connect_time uht=$upstream_header_time '
                        'urt=$upstream_response_time ust=$upstream_status gz=$gzip_ratio';
+# 로그인 확인 서브요청의 결과만 사용한다. auth_request가 없거나 204가 아니면 증명을 보내지 않는다.
+map $upstream_status $fuel_confirmed_reader {
+    default "";
+    204 "${TRANSPORT_FUEL_MAP_TOKEN}";
+}
 server {
+    auth_request_set $fuel_map_proof $fuel_confirmed_reader;
     # 클라이언트 송신 socket 버퍼를 256KiB(커널이 두 배로 잡아 약 512KiB)로 고정한다. 기본 자동 조정은 연결마다
     # 수 MiB(tcp_wmem 최대)까지 커질 수 있고 cgroup v2에서는 그 커널 버퍼도 64MiB 컨테이너 한도에 들어간다.
     # 256KiB는 RTT 50ms에서도 약 5MB/s라 공개 응답(약 1.2MB 이하)에는 충분하다.
     listen 0.0.0.0:${TRANSPORT_FUEL_API_PORT} sndbuf=256k;
     server_name _;
     access_log /dev/stdout fuel_timing;
+    # nginx의 연결 상한 경고 등에는 원본 요청 줄이 포함된다. 429는 query 없는 access log로 구분한다.
+    error_log /dev/stderr crit;
     if ($fuel_read_method = 0) { return 405; }
 
     add_header Access-Control-Allow-Origin $fuel_cors_origin always;
@@ -101,6 +109,8 @@ server {
     proxy_set_header X-Forwarded-Proto $scheme;
     # 공개 listener 표지(클라이언트 값을 덮어쓴다). backend 장소 지도는 이 요청을 공개 몫으로 센다.
     proxy_set_header X-Transport-Listener public;
+    proxy_set_header X-Transport-Map-Client fuel;
+    proxy_set_header X-Transport-Read-Proof $fuel_map_proof;
     proxy_http_version 1.1;
     # HEAD도 기존 GET reader를 사용하며 nginx가 응답 body를 생략한다.
     proxy_method GET;

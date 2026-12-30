@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from sqlalchemy import select
 
 from app.main import create_app

@@ -7,6 +7,7 @@ GraphQL 상태만 STARTED로 남고 worker가 사라진 고아 실행을 실패 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -84,7 +85,13 @@ def untracked_workers(runs: list[dict[str, str]], process_table: str) -> list[st
 
 
 def running_app_runs() -> list[dict[str, object]]:
-    with urlopen(COLLECTOR_URL, timeout=20) as response:
+    # 검증 호스트에 조회 전용 증명만 전달한다. 쓰기 키·인증 값을 인자나 로그에 두지 않는다.
+    proof = os.environ.get("TRANSPORT_ADMIN_READ_PROOF", "")
+    if not re.fullmatch("[0-9a-f]{64}", proof):
+        raise RuntimeError("수집 조회 증명이 설정되지 않았습니다.")
+    request = Request(COLLECTOR_URL)
+    request.add_unredirected_header("X-Transport-Read-Proof", proof)
+    with urlopen(request, timeout=20) as response:
         status = json.load(response)
     rows = status["running_runs"]
     if status["running_run_count"] != len(rows):

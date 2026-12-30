@@ -5,6 +5,7 @@ import { GET } from "./route";
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 async function authenticated(path: string) {
  vi.stubEnv("TRANSPORT_UI_USER", "fixture-admin");
+ vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", "internal-fixture-".repeat(3));
  vi.stubEnv("TRANSPORT_UI_PASSWORD", "fixture-only-password");
  vi.stubEnv("TRANSPORT_UI_SESSION_SECRET", "fixture-session-secret-32-characters-long");
  const session = await createSessionValue("fixture-admin");

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 "use client";
 
-import { AdminIdentity, adminIdentityRoles } from "@kor-travel/ui/admin-identity";
+import { AdminIdentity, adminIdentityRoles, hasAdminRole } from "@kor-travel/ui/admin-identity";
 import { AdminRolesNotice } from "@kor-travel/ui/admin-roles-notice";
 import { AdminBrandLink, AdminLogoutButton, AdminShell as CommonAdminShell } from "@kor-travel/ui/admin-shell";
 import { AppMenu } from "@kor-travel/ui/app-menu";
@@ -20,10 +20,10 @@ import { notifyAdminLogout } from "@/lib/admin-logout";
 export { PageHeader } from "@/components/page-header";
 export type { PageHeaderProps, AdminBreadcrumb } from "@/components/page-header";
 
-function AdminMenu({ pathname, view }: { pathname: string; view?: string | null }) {
+function AdminMenu({ pathname, view, canManageKeys }: { canManageKeys: boolean; pathname: string; view?: string | null }) {
   const groups = useOpsGroups();
   const selected = activeOpsItem(groups, pathname, view) ?? getActiveAdminItem(pathname)?.href;
-  return <AppMenu selection="solid" groups={transportMenuGroups(groups)} activeItemId={selected ?? null}
+  return <AppMenu selection="solid" groups={transportMenuGroups(groups, canManageKeys)} activeItemId={selected ?? null}
     label="주요 메뉴" linkComponent={AdminMenuLink} testId="transport-common-menu" />;
 }
 
@@ -72,7 +72,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         // Concierge식 브랜드 rail(common AC-7). rail 안에는 kt- 토큰만 쓴다.
         railTone="brand"
         railService={RAIL_SERVICE}
-        menu={<AdminMenu pathname={pathname} view={view} />}
+        menu={<AdminMenu pathname={pathname} view={view} canManageKeys={hasAdminRole(identity.roles, "admin")} />}
         brand={({ collapsed }) => (
           <AdminBrandLink collapsed={collapsed} href="/" brand={BRAND} compact={BRAND[0]} ariaLabel={`${BRAND} 홈`} title={`${BRAND} 홈`}
             linkComponent={Link} />

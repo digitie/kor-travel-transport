@@ -2,7 +2,7 @@
 
 import asyncio
 
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from datagokr import TagoBusTerminal
 from kric import DomesticFerryPort
 from sqlalchemy import select

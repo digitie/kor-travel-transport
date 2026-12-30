@@ -358,6 +358,8 @@ def problem_of(body: bytes) -> dict:
 
 def check_render(gw: Gateway) -> None:
     expected = gw.template.read_text(encoding="utf-8").replace("${" + gw.port_var + "}", str(gw.port))
+    if gw.name in ("fuel", "ev"):
+        expected = expected.replace("${TRANSPORT_" + gw.name.upper() + "_MAP_TOKEN}", "")
     rendered = gw.rendered()
     diff = "".join(difflib.unified_diff(expected.splitlines(True), rendered.splitlines(True),
                                         "template(port만 치환)", "entrypoint 렌더링"))
@@ -485,9 +487,7 @@ def check_history_log(gw: Gateway, minimum: int) -> None:
     check(f"{gw.name}: 추이 429 줄은 gateway 상한(uct=- ust=-) {minimum}건 이상 + backend 전달(ust=429) 1건",
           len(gateway_busy) >= minimum and len(backend_busy) == 1
           and len(rejected) == len(gateway_busy) + len(backend_busy), rejected[:3])
-    check(f"{gw.name}: 추이 상한 거절은 error log에 [warn] limiting connections 줄",
-          any("[warn]" in line and "limiting connections by zone" in line and "history" in line
-              for line in stderr.splitlines()), stderr[-600:])
+    check(f"{gw.name}: 오류 로그에 추이 요청 원문을 쓰지 않는다", HISTORY not in stderr)
 
 
 def check_no_temp_file(gw: Gateway) -> None:
@@ -853,10 +853,7 @@ def probe_fuel(gw: Gateway) -> None:
         sock.close()
 
     _, stderr = gw.logs()
-    limited = [line for line in stderr.splitlines() if "limiting connections by zone" in line]
-    check("fuel: 상한 거절은 error log에 [warn] limiting connections by zone 줄(두 zone)",
-          any("[warn]" in line and '"fuel_places_direct"' in line for line in limited)
-          and any("[warn]" in line and '"fuel_places_bff"' in line for line in limited), limited[:2])
+    check("fuel: 상한 거절을 오류 로그에 원문으로 쓰지 않는다", "/v1/transport/fuel/places" not in stderr)
     stdout, _ = gw.logs()
     rejected = [line for line in stdout.splitlines() if '"GET /v1/transport/fuel/places" 429 ' in line]
     gateway_busy = [line for line in rejected if " uct=- " in line]

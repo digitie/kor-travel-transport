@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
+from read_client import TEST_ADMIN, ReadClient as TestClient
 from krex import CongestionLevel, Direction, Incident, KrexQuotaExceededError, TrafficFlow
 from opinet import ProductCode, StationType
 from opinet.experimental import (
@@ -165,6 +165,7 @@ class FakeTransportProvider:
 
 def build_settings(tmp_path: Path) -> Settings:
     return Settings(
+        transport_admin_write_token=TEST_ADMIN,
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'transport.sqlite3'}",
         seed_sample_data=False,
         enable_scheduler=False,

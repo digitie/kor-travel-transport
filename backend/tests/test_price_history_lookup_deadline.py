@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from opinet import ProductCode
 from sqlalchemy import event, insert, select, text
 from sqlalchemy.exc import DBAPIError

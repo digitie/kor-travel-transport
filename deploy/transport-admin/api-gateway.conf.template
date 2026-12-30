@@ -69,6 +69,11 @@ server {
     server_name _;
     # http 문맥 기본 형식(main, query 포함)을 대체한다. 공식 이미지는 stdout을 docker 로그로 모은다.
     access_log /dev/stdout transport_timing;
+    # 경고의 원래 요청 줄에는 브라우저 키와 질의가 들어 있으므로 상태별 집계는 access log에서 한다.
+    error_log /dev/stderr crit;
+    # 로그인 관리 BFF와 전용 지도는 이 외부 listener를 거치지 않는다.
+    if ($http_x_transport_read_proof != "") { return 403; }
+    if ($http_x_transport_map_client != "") { return 403; }
 
     location = /health {
         # 프로세스가 살아 있는지만 본다.

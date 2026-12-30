@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hmac
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,19 @@ FUEL_REFRESH = "fuel-refresh"
 ADMIN = "admin-write"
 #: 어느 키로 들어왔는지 세는 지표. 프로세스마다 하나다.
 USAGE = ServiceTokenUsage("transport", [EXPORTS])
+
+
+def admin_read_proof(settings: Settings) -> str | None:
+    token = getattr(settings, "transport_admin_write_token", None)
+    return hmac.new(token.encode(), b"transport-admin-read-v1", sha256).hexdigest() if token else None
+
+
+def read_secrets(settings: Settings) -> tuple[str, ...]:
+    values = (admin_read_proof(settings), *(getattr(settings, name, None) for name in (
+        "transport_fuel_map_token", "transport_fuel_map_token_next",
+        "transport_ev_map_token", "transport_ev_map_token_next",
+    )))
+    return tuple(value for value in values if value)
 
 
 def export_key(settings: Settings) -> ServiceKey:

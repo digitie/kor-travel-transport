@@ -47,7 +47,13 @@ map "$request_method:$ev_origin:$http_access_control_request_method" $ev_preflig
 # 직접 호출과 웹 BFF가 같은 backend를 공유한다.
 limit_conn_zone $server_port zone=ev_reads:1m;
 log_format ev_timing '$time_iso8601 $request_method $ev_route $status rt=$request_time urt=$upstream_response_time';
+# 로그인 확인 서브요청의 결과만 사용한다. auth_request가 없거나 204가 아니면 증명을 보내지 않는다.
+map $upstream_status $ev_confirmed_reader {
+    default "";
+    204 "${TRANSPORT_EV_MAP_TOKEN}";
+}
 server {
+    auth_request_set $ev_map_proof $ev_confirmed_reader;
     listen 0.0.0.0:${TRANSPORT_EV_API_PORT} sndbuf=256k;
     server_name _;
     access_log /dev/stdout ev_timing;
@@ -84,6 +90,8 @@ server {
         proxy_set_header Content-Length "";
         proxy_set_header Host 127.0.0.1;
         proxy_set_header X-Transport-Listener public;
+        proxy_set_header X-Transport-Map-Client ev;
+        proxy_set_header X-Transport-Read-Proof $ev_map_proof;
         proxy_http_version 1.1;
         proxy_method GET;
         proxy_connect_timeout 5s;

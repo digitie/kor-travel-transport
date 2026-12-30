@@ -8,8 +8,9 @@ import sys
 import time
 from datetime import datetime, timedelta
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 from zoneinfo import ZoneInfo
+from transport_read_probe import read_request
 
 
 DEFAULT_PATHS = (
@@ -69,7 +70,7 @@ def main() -> int:
         status = 0
         timing = "-"
         for _ in range(args.samples):
-            request = Request(args.base_url.rstrip("/") + path, headers={"Accept": "application/json"})
+            request = read_request(args.base_url, path)
             started = time.perf_counter()
             try:
                 with urlopen(request, timeout=30) as response:

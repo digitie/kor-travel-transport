@@ -108,7 +108,7 @@ def exported(item, key):
 
 @pytest.fixture
 def map_client(test_settings):
-    from fastapi.testclient import TestClient
+    from read_client import ReadClient as TestClient
 
     from app.main import create_app
 

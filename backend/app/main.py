@@ -56,11 +56,12 @@ from datagokr.exceptions import ApiErrorResponse
 from kric import DataGoKrMaritimeClient, KricRateLimitError, parse_station_file_facilities
 from krairport import get_airport_or_none
 
-from app.core import admin_roles, ops_console, ops_live, ops_rest, service_keys
+from app.core import admin_roles, external_reads, ops_console, ops_live, ops_rest, service_keys
 from app.admin_settings_routes import build_admin_settings_router
 from app.core.conditional import matches_export_etag
 from app.core.admin_headers import PROXY_SECRET_HEADER
 from app.core.config import Settings, get_settings
+from app.external_key_routes import build_external_key_router
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problem_fields import COMMON_CODES
@@ -361,7 +362,7 @@ def _redact_ev_access_target(record: logging.LogRecord) -> bool:
     args = record.args
     if not isinstance(args, tuple) or len(args) != 5 or not isinstance(args[2], str):
         return True
-    target = _ev_log_target(args[2])
+    target = _ev_log_target(args[2].partition("?")[0])
     if target != args[2]:
         record.args = (*args[:2], target, *args[3:])
     return True
@@ -372,7 +373,8 @@ def _install_exception_log_redaction(settings: Settings) -> None:
         secret
         for secret in (settings.data_go_kr_service_key, settings.kric_service_key, settings.kex_ex_api_key,
                        settings.fuel_refresh_internal_token, settings.transport_service_export_token,
-                       settings.transport_service_export_token_next,
+                       settings.transport_service_export_token_next, settings.transport_admin_write_token,
+                       *service_keys.read_secrets(settings),
                        *(v.get_secret_value() for v in (settings.transport_valkey_url,
                                                         settings.transport_valkey_password) if v),
                        # 관리 화면에서 저장한 키와 환경 설정의 키.
@@ -401,7 +403,7 @@ DASHBOARD_SOURCE_WINDOW = max(
     timedelta(days=DEFAULT_WEEKDAY_HOUR_DAYS),
     timedelta(days=DEFAULT_TIMESERIES_DAYS, minutes=DEFAULT_TIMESERIES_INTERVAL_MINUTES),
 )
-# /v1/admin/* 중 관리자 토큰 없이 열린 경로(공개 대시보드 읽기 전용 상태). 나머지는 모두 토큰 필요.
+# 관리 경로 중 기존 조회 증명으로만 접근하는 경로. 익명 요청은 허용하지 않는다.
 PUBLIC_ADMIN_PATHS = frozenset({"/v1/admin/collector-status"})
 # 관리자 토큰 미들웨어가 닫는 경로 접두어. /v1/transport/admin/*은 관리자 BFF 전용 좌표 보정 경로다.
 # /v1/ops/*는 공용 운영 콘솔(`app/core/ops_live.py`) — HTTP는 관리 BFF 전용이다. WS `/v1/ops/live`는 HTTP 미들웨어를
@@ -519,9 +521,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 짧거나 예시 값인 접근 키와, 용도가 다른 키가 같은 값인 설정은 요청을 받기 전에 막는다.
     require_usable_service_keys([service_keys.export_key(resolved_settings),
                                  service_keys.fuel_refresh_key(resolved_settings),
-                                 service_keys.admin_key(resolved_settings)])
+                                 service_keys.admin_key(resolved_settings),
+                                 *external_reads.reader_keys(resolved_settings)])
     logging.getLogger("uvicorn.access").addFilter(_redact_ev_access_target)
     engine, session_factory = create_engine_and_session_factory(resolved_settings.database_url)
+    reads = external_reads.ExternalReads(engine, resolved_settings)
     key_store = provider_keys.api_keys(engine, resolved_settings, on_change=lambda changed: apply_provider_keys(changed))
     _install_exception_log_redaction(resolved_settings)
     fuel_mcp_http = fuel_mcp_gate = None
@@ -548,7 +552,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 운영 콘솔 관측 기록(요청·호출·로그)을 가장 먼저 열고 가장 나중에 닫는다 — 기동·종료 중 경고도 남는다.
         # 실시간 hub·브리지는 그 안쪽 — 종료 때 앱보다 나중, 관측 기록보다 먼저 닫는다.
         async with (ops_console.api_lifespan(resolved_settings), ops_live.ops_lifespan(ops_runtime),
-                    aclosing(ops_api), _app_lifespan(app)):
+                    aclosing(ops_api), _app_lifespan(app), reads.lifespan()):
+            app.state.external_reads = reads
             yield
 
     def client_mode() -> tuple[bool, bool]:
@@ -836,19 +841,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 가장 먼저 등록해 가장 안쪽(라우팅 바로 바깥)에 둔다. export 경로에서만 응답 시작 전 일시 DB 오류를
     # 503 TRANSIENT_DB로 바꾸고, 다른 경로는 손대지 않는다(ADR-013 개정 2026-11-24, app/core/export_guard.py).
     app.add_middleware(ExportTransientDbMiddleware)
+    app.add_middleware(external_reads.DataHeadMiddleware)
     if resolved_settings.trusted_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=resolved_settings.trusted_hosts)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "HEAD", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
         expose_headers=["ETag", "Retry-After", "X-Request-ID"],
     )
 
-    # 2026-10-02 사고(ADR-012): /v1/admin/backups*가 인증 없이 공개됐다. collector-status(공개
-    # 대시보드 읽기 전용)를 뺀 모든 /v1/admin/*·/v1/transport/admin/* 경로는 관리자 토큰을 요구한다.
+    # 2026-10-02 사고(ADR-012): /v1/admin/backups*가 인증 없이 공개됐다. collector-status(내부
+    # 증명 기반 대시보드 읽기 전용)를 뺀 모든 /v1/admin/*·/v1/transport/admin/* 경로는 관리자 토큰을 요구한다.
     # 라우트 의존성이 정본이고, 이 미들웨어는 본문 검증(422)·복원 업로드 spool·DB 세션보다 먼저 같은
     # 판정으로 닫는다. scope path는 라우팅이 쓰는 것과 같은 디코드된 경로다.
     def admin_token_valid(request: Request) -> bool:
@@ -868,6 +874,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def guard_admin_routes(request: Request, call_next):
         path = request.scope.get("path", "")
+        if (path.startswith(("/v1/admin/", "/v1/transport/admin/", "/v1/ops/", "/v1/service/", "/v1/internal/", "/mcp"))
+                and (external_reads.POLICY.presented(request) or "x-transport-map-client" in request.headers
+                     or (external_reads.READ_PROOF in request.headers and path not in PUBLIC_ADMIN_PATHS))):
+            return JSONResponse(status_code=403, content={
+                "type": "about:blank", "title": HTTPStatus.FORBIDDEN.phrase, "status": 403,
+                "detail": "인증 방법을 확인해 주세요.", "instance": path,
+            }, media_type="application/problem+json")
         # 수집 전용 GET 하나만 라우트의 Bearer 인증으로 보낸다. 다른 경로·메서드는 기존 관리자 검사 유지.
         if (resolved_settings.prometheus_metrics_enabled and request.method == "GET"
                 and path == f"{ops_live.OPS_PREFIX}/metrics" and "authorization" in request.headers):
@@ -907,7 +920,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
+        private = (external_reads.POLICY.presented(request) or external_reads.READ_PROOF in request.headers
+                   or request.url.path.startswith("/v1/admin/api-keys"))
         response = await call_next(request)
+        if getattr(request.state, "external_browser", False) and "origin" in request.headers:
+            # 사이트를 실제로 대조한 읽기만 허용한다. 서비스·브라우저 쿠키는 쓰지 않는다.
+            response.headers["Access-Control-Allow-Origin"] = request.headers["origin"]
+            response.headers["Access-Control-Expose-Headers"] = "ETag, Retry-After, X-Request-ID, X-Limit-Applied"
+            response.headers.add_vary_header("Origin")
+        if private:
+            response.headers["Cache-Control"] = "private, no-store"
+            if response.status_code in {301, 302, 303, 307, 308} and "location" in response.headers:
+                # 잘못 붙인 끝 슬래시 등으로 키가 Location에 복사되지 않게 한다.
+                return JSONResponse(status_code=404, content={"detail": "정확한 경로를 사용해 주세요."},
+                                    headers={"Cache-Control": "private, no-store"})
         apply_security_headers(
             response,
             path=request.url.path,
@@ -1075,10 +1101,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     codes += ["404", "409", "503"]
                 if path == "/readyz":
                     codes.append("503")
-                if path.startswith("/v1/service/"):
+                if path in external_reads.POLICY.paths and method.lower() in {"get", "head"}:
+                    operation["security"] = [{"TransportExternalKey": []}, {"TransportBrowserKey": []}]
+                    codes.extend(["401", "403", "429", "503"])
+                elif path.startswith("/v1/service/"):
                     operation["security"] = [{"TransportServiceToken": []}]
                 elif path.startswith(ADMIN_PATH_PREFIXES) and path not in PUBLIC_ADMIN_PATHS:
                     operation["security"] = [{"TransportAdminToken": []}]
+                elif path.startswith("/v1/"):
+                    operation["security"] = [{"TransportReadProof": []}]
                 if (path.startswith(("/v1/admin/", "/v1/transport/admin/")) and path not in PUBLIC_ADMIN_PATHS
                         and admin_roles.required_role(method, path) is not None):
                     codes.append("403")  # 관리 역할 부족(`app/core/admin_roles.py`)
@@ -1130,7 +1161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "900으로 바꿔 전달하므로(생략=기본, 900 초과=상한) 요청한 값보다 작으면 상한에 묶인 것이다. "
                     "생략하면 기본값(gateway 900, backend 직접 1000)이다. 실제로 잘렸는지는 본문 truncated·kind_totals로 본다. "
                     "fuel-api(12307)의 /v1/transport/fuel/places도 같은 header를 주고 CORS Access-Control-Expose-Headers로 "
-                    "노출한다. transport-api(12301)에는 CORS가 없어 다른 출처 브라우저는 읽을 수 없다."
+                    "노출한다. transport-api(12301)는 허용 사이트의 브라우저 키로 확인한 경우에만 이 헤더를 다른 출처에도 노출한다."
                 ),
                 "schema": {"type": "integer", "minimum": 1, "maximum": 5000},
             }
@@ -1138,6 +1169,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for name in ("HTTPValidationError", "ValidationError"):
             components.pop(name, None)
         schema["components"]["securitySchemes"] = {
+            "TransportReadProof": {"type": "apiKey", "in": "header", "name": "X-Transport-Read-Proof"},
+            "TransportExternalKey": {"type": "apiKey", "in": "header", "name": external_reads.POLICY.header},
+            "TransportBrowserKey": {"type": "apiKey", "in": "query", "name": "key"},
             "TransportServiceToken": {
                 "type": "apiKey", "in": "header", "name": SERVICE_TOKEN_HEADER,
                 "description": "내부 서비스가 쓰는 토큰. 맞지 않으면 404다.",
@@ -4174,20 +4208,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # `/health`, `/readyz`, `/version` stay unversioned (kor-travel-map convention: health/version are
     # fixed, everything else is versioned). All other routes live under `/v1`
     # (ADR-005) -- a clean-cut, no legacy unprefixed alias.
-    app.include_router(router, prefix="/v1")
+    read_guard = [Depends(reads.authorize)]
+    app.include_router(router, prefix="/v1", dependencies=read_guard)
+    app.include_router(build_external_key_router(reads, require_admin_token), prefix="/v1")
     app.include_router(build_admin_settings_router(
         resolved_settings, get_db, require_admin_token, key_store,
     ), prefix="/v1")
-    app.include_router(ev_router(get_db), prefix="/v1/transport")
-    app.include_router(ev_map_router(get_db), prefix="/v1/transport")
-    app.include_router(mobility_router(get_db), prefix="/v1/transport")
-    app.include_router(build_public_parking_router(get_db), prefix="/v1")
-    app.include_router(build_general_rail_router(get_db), prefix="/v1")
-    app.include_router(build_ferry_reference_router(get_db), prefix="/v1")
-    app.include_router(build_highway_map_router(), prefix="/v1")
-    app.include_router(build_fuel_price_history_router(resolved_settings, get_db), prefix="/v1")
-    app.include_router(build_fuel_price_distribution_router(get_db), prefix="/v1")
-    app.include_router(build_fuel_area_catalog_router(get_db), prefix="/v1")
+    app.include_router(ev_router(get_db), prefix="/v1/transport", dependencies=read_guard)
+    app.include_router(ev_map_router(get_db), prefix="/v1/transport", dependencies=read_guard)
+    app.include_router(mobility_router(get_db), prefix="/v1/transport", dependencies=read_guard)
+    app.include_router(build_public_parking_router(get_db), prefix="/v1", dependencies=read_guard)
+    app.include_router(build_general_rail_router(get_db), prefix="/v1", dependencies=read_guard)
+    app.include_router(build_ferry_reference_router(get_db), prefix="/v1", dependencies=read_guard)
+    app.include_router(build_highway_map_router(), prefix="/v1", dependencies=read_guard)
+    app.include_router(build_fuel_price_history_router(resolved_settings, get_db), prefix="/v1", dependencies=read_guard)
+    app.include_router(build_fuel_price_distribution_router(get_db), prefix="/v1", dependencies=read_guard)
+    app.include_router(build_fuel_area_catalog_router(get_db), prefix="/v1", dependencies=read_guard)
     app.include_router(build_fuel_manual_refresh_router(resolved_settings, get_session_factory), prefix="/v1")
     # 내부 서비스 일괄 export(ADR-013) — 서비스 토큰과 접속한 쪽의 주소(peer, 기본 loopback)로 닫힌다.
     app.include_router(build_service_export_router(resolved_settings, get_db), prefix="/v1")

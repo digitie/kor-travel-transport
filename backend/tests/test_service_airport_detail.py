@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from krairport.exceptions import KrairportRateLimitError
 from sqlalchemy import select
 

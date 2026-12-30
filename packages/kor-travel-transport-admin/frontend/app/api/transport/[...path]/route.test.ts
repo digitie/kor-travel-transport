@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSessionValue } from "@/lib/session";
 import { GET, POST } from "./route";
@@ -7,6 +7,7 @@ import { GET, POST } from "./route";
 const saved = { password: process.env.TRANSPORT_UI_PASSWORD, secret: process.env.TRANSPORT_UI_SESSION_SECRET };
 async function protectedRequest(path: string) { process.env.TRANSPORT_UI_PASSWORD = "password"; process.env.TRANSPORT_UI_SESSION_SECRET = "s".repeat(32); const cookie = await createSessionValue("admin"); return new NextRequest(`http://transport.test/api/transport/${path}`, { headers: { cookie: `kor_travel_transport_admin_session=${cookie}` } }); }
 
+beforeEach(() => { vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", "m".repeat(40)); });
 afterEach(() => { process.env.TRANSPORT_UI_PASSWORD = saved.password; process.env.TRANSPORT_UI_SESSION_SECRET = saved.secret; vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("GET /api/transport/[...path]", () => {
@@ -55,8 +56,10 @@ describe("GET /api/transport/[...path]", () => {
     expect([...places.headers.values()].join(" ")).not.toContain(createHmac("sha256", token).update("places-admin-lane").digest("hex"));
     for (const short of ["", "s".repeat(31)]) {
       vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", short);
-      await GET(await protectedRequest("transport/features/places?kinds=rail_station"), { params: Promise.resolve({ path: ["transport", "features", "places"] }) });
-      expect(new Headers((fetchMock.mock.calls.at(-1)![1] as RequestInit).headers).has("x-transport-places-lane")).toBe(false);
+      const count = fetchMock.mock.calls.length;
+      const denied = await GET(await protectedRequest("transport/features/places?kinds=rail_station"), { params: Promise.resolve({ path: ["transport", "features", "places"] }) });
+      expect(denied.status).toBe(503);
+      expect(fetchMock.mock.calls).toHaveLength(count);
     }
   });
   it("브라우저가 취소한 지도 조회는 upstream fetch도 끊고, 상한 timer는 그대로 둔다", async () => {

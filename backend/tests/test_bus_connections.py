@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from datagokr.models import TagoBusTimetable
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 
 from app.core.time_utils import now_utc, to_seoul
 from app.main import create_app
