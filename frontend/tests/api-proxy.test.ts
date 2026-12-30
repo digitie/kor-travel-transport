@@ -1,3 +1,4 @@
+import "./authenticated-proxy";
 import { NextRequest } from "next/server";
 
 describe("프록시 응답 본문 계약", () => {

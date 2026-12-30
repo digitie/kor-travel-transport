@@ -95,6 +95,9 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
+    if (response.status === 401 && url.startsWith("/api/backend/") && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("parking-session-expired"));
+    }
     throw await readError(response);
   }
 

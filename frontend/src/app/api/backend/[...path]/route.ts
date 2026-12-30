@@ -131,7 +131,7 @@ async function proxyFullHistory(request: NextRequest, targetUrl: string, timeout
   });
 }
 
-function buildProxyErrorResponse(request: NextRequest, status: 400 | 403 | 404 | 502 | 503 | 504, detail: string): Response {
+function buildProxyErrorResponse(request: NextRequest, status: 400 | 401 | 403 | 404 | 502 | 503 | 504, detail: string): Response {
   return Response.json(problemBody(status, detail, request.nextUrl.pathname), {
     status,
     headers: {

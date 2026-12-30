@@ -5,6 +5,7 @@ import {
 } from "@playwright/test";
 
 const ROUTES = ["/", "/analytics", "/history", "/fees"] as const;
+if (process.env.E2E_PARKING_STORAGE_STATE) test.use({ trace: "off", video: "off", screenshot: "off" });
 
 /**
  * A click right after a client-side route change can land before React has finished
@@ -23,7 +24,37 @@ async function clickUntilEffective(
   }).toPass({ timeout: 15_000 });
 }
 
+test("주차 웹은 교통 통계·지도·원본 페이지·관리 작업에 권한을 부여하지 않는다", async ({ request }) => {
+  for (const path of [
+    "transport/collector-status", "transport/highways/traffic", "transport/highways/incidents",
+    "transport/fuel/stations", "transport/ev/map", "transport/features/places", "transport/statistics",
+    "parking/history?days=30&limit=2", "admin/api-keys", "service/exports/airports", "airports",
+  ]) {
+    const result = await request.get("/api/backend/v1/" + path, { maxRedirects: 0 });
+    expect(result.status(), path).toBe(404);
+    expect(result.headers()["x-transport-read-proof"]).toBeUndefined();
+  }
+});
+
+test("세션 없이 직접 조회하거나 요금을 계산할 수 없다", async ({ request }) => {
+  for (const path of ["dashboard/bootstrap", "admin/collector-status", "dashboard/analytics",
+    "flights/status", "parking/analytics/timeseries"]) {
+    const result = await request.get("/api/backend/v1/" + path, { maxRedirects: 0 });
+    expect(result.status(), path).toBe(401);
+    expect(result.headers()["x-transport-read-proof"]).toBeUndefined();
+  }
+  const fee = await request.post("/api/backend/v1/fees/calculate", {
+    headers: { origin: "https://pr.digitie.mywire.org" }, data: { airport_code: "GMP" },
+  });
+  expect(fee.status()).toBe(401);
+});
+
 test.describe("live parking-radar dashboard", () => {
+  // 로그인된 실서버 검증은 외부에서 제공한 Playwright 상태만 사용한다.
+  const state = process.env.E2E_PARKING_STORAGE_STATE;
+  test.skip(!state, "실데이터 확인은 로그인된 E2E_PARKING_STORAGE_STATE가 필요합니다.");
+  test.use({ storageState: state });
+
   test("paints current data, remembers selection, and exposes no backup route (ADR-012)", async ({
     page,
     context,
@@ -161,18 +192,6 @@ test.describe("live parking-radar dashboard", () => {
           { timeout: 1_000 },
         ),
     );
-  });
-
-  test("주차 웹은 교통 통계·지도·원본 페이지·관리 작업에 권한을 부여하지 않는다", async ({ request }) => {
-    for (const path of [
-      "transport/collector-status", "transport/highways/traffic", "transport/highways/incidents",
-      "transport/fuel/stations", "transport/ev/map", "transport/features/places", "transport/statistics",
-      "parking/history?days=30&limit=2", "admin/api-keys", "service/exports/airports", "airports",
-    ]) {
-      const result = await request.get("/api/backend/v1/" + path, { maxRedirects: 0 });
-      expect(result.status(), path).toBe(404);
-      expect(result.headers()["x-transport-read-proof"]).toBeUndefined();
-    }
   });
 
   test("주차 공개 화면이 실제 서버에서 공항 전환·분석·시계열·요금 계산을 완료한다", async ({ page }) => {

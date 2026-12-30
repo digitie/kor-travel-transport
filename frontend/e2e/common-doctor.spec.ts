@@ -10,6 +10,8 @@ async function storedData(page: Page) {
     holidays: { generated_at: now, start_date: "2026-11-01", end_date: "2026-11-30", source: "fixture", status: "success", error_message: null, sentence: "", items: [] },
   };
   const requests: URL[] = [];
+  await page.route("**/map-auth/parking/session", route =>
+    route.fulfill({ json: { authenticated: true, remember_me: true } }));
   await page.route("**/api/backend/**", async route => {
     const url = new URL(route.request().url()); requests.push(url);
     const body = url.pathname.endsWith("dashboard/bootstrap") ? bootstrap

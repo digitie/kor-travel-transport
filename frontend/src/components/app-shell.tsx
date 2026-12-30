@@ -7,6 +7,7 @@ import {
   Calculator,
   History,
   LayoutDashboard,
+  LogOut,
   RefreshCw,
 } from "lucide-react";
 import { useId, type ComponentType } from "react";
@@ -53,7 +54,7 @@ const tabbarLinkClass = (active: boolean) =>
     active ? "text-brand underline underline-offset-4" : "text-muted-foreground"
   }`;
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children, onLogout }: { children: React.ReactNode; onLogout?: () => void }) {
   // pages API(`src/pages/api/full-history.ts`)가 있으면 usePathname 타입이 nullable이 된다. App Router 화면에서는 항상 값이 있다.
   const pathname = usePathname() ?? "/";
   const fieldId = useId();
@@ -107,6 +108,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <RefreshCw data-icon="inline-start" aria-hidden="true" />
             <span className="hidden sm:inline">새로고침</span>
           </Button>
+          {onLogout && (
+            <Button type="button" variant="outline" size="icon" aria-label="로그아웃" title="로그아웃" onClick={onLogout}>
+              <LogOut aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </header>
 

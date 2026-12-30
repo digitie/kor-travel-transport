@@ -1,8 +1,7 @@
 import type { Metadata, Viewport } from "next";
 
 import "./globals.css";
-import { AppShell } from "@/components/app-shell";
-import { DashboardProvider } from "@/lib/dashboard-context";
+import { ParkingSession } from "@/components/parking-session";
 
 export const metadata: Metadata = {
   title: { default: "공항 주차 - 현황", template: "공항 주차 - %s" },
@@ -15,9 +14,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="ko">
       <body>
-        <DashboardProvider>
-          <AppShell>{children}</AppShell>
-        </DashboardProvider>
+        <ParkingSession>{children}</ParkingSession>
       </body>
     </html>
   );
