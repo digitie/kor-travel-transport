@@ -521,9 +521,9 @@ function Home({
               </Pressable>
             </View>
             <Tool
-              label="지도 범위 통계"
-              icon={ChartColumn}
-              onPress={() => setPage("area")}
+              icon={LogOut}
+              label="로그아웃"
+              onPress={() => setDialog("logout")}
             />
           </View>
           <View
@@ -652,9 +652,9 @@ function Home({
             onPress={() => setPage("style")}
           />
           <Tool
-            icon={LogOut}
-            label="로그아웃"
-            onPress={() => setDialog("logout")}
+            label="지도 범위 통계"
+            icon={ChartColumn}
+            onPress={() => setPage("area")}
           />
         </View>
         <View style={{ position: "absolute", right: 12, bottom: 38 }}>
