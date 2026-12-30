@@ -170,7 +170,26 @@ server {
         proxy_pass http://127.0.0.1:12302/auth/oauth/google/callback;
     }
 
-    location ~ ^/map-auth/fuel-android/(start|exchange|native-start|native-exchange|session|logout)$ {
+    location = /map-auth/fuel-android/native-exchange {
+        auth_request off;
+        access_log off;
+        if ($request_method != POST) { return 405; }
+        if ($args != "") { return 400; }
+        if ($http_origin != "") { return 403; }
+        if ($http_cookie != "") { return 403; }
+        limit_req zone=fuel_login burst=30 nodelay;
+        limit_req_status 429;
+        # ID 토큰 최대 8192자와 nonce, JSON 구조를 포함한다.
+        client_max_body_size 9k;
+        client_body_buffer_size 10k;
+        proxy_method POST;
+        proxy_set_header Host 127.0.0.1;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Authorization $http_authorization;
+        proxy_pass http://127.0.0.1:12302$uri;
+    }
+
+    location ~ ^/map-auth/fuel-android/(start|exchange|native-start|session|logout)$ {
         auth_request off;
         access_log off;
         if ($request_method !~ ^(GET|POST)$) { return 405; }

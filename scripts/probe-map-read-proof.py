@@ -57,6 +57,7 @@ def main():
                  "/v1/dashboard/bootstrap", "/v1/transport/providers", "/auth/oauth/google/callback/"):
         checks.append(f"if wget -qO- '{parking}{path}' >/dev/null 2>&1; then exit 1; fi")
 
+    checks.append("printf '%08260d' 0 >/tmp/token-body; printf '%09217d' 0 >/tmp/oversize")
     for n, service in enumerate(("ev", "fuel")):
         name = "TRANSPORT_" + service.upper()
         route = "/v1/transport/" + service + "/stations"
@@ -85,6 +86,12 @@ def main():
                                 f"{post} --header='Origin: https://invalid.example' {url}"):
                     checks.append(f"if {request} >/dev/null 2>&1; then exit 1; fi")
             if service == "fuel":
+                large = "wget -qO- --header='Content-Type: application/json' --post-file=/tmp/token-body"
+                cmd = f"{large} {base}{mobile}native-exchange"
+                checks.append(f'test "$({cmd})" = "POST:{mobile}native-exchange::application/json:8260"')
+                checks.append(f"if {large} {base}{mobile}native-start >/dev/null 2>&1; then exit 1; fi")
+                checks.append(f"if wget -qO- --post-file=/tmp/oversize {base}{mobile}native-exchange "
+                              ">/dev/null 2>&1; then exit 1; fi")
                 for action in ("start", "exchange", "session", "logout"):
                     method = "GET" if action == "session" else "POST"
                     post = "" if method == "GET" else "--post-data='{}' --header='Content-Type: application/json'"
