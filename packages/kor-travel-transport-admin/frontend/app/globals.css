@@ -947,6 +947,13 @@ html:not(:has(:target:not(.map-route-primary, .map-route-primary *, #main-conten
 @container kt-expanded-workspace (max-height: 20rem) {
   .kt-map-readout { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+/* 낮은 확장 지도에서 상세를 열면 요약 높이는 40%로 제한된다. 접힌 유가 요약과 안내의
+   위아래 여백만 줄여 경고문과 44px 터치 버튼이 스크롤 없이 함께 보이게 한다. */
+@container kt-expanded-workspace (max-height: 26rem) {
+  .fuel-map-stage .kt-map-stage-summary:has(.fuel-summary-toggle[aria-expanded="false"]) > :is(.map-feedback, .fuel-viewport-summary) {
+    padding-block: 2px;
+  }
+}
 /* 문서 흐름에서도 고정 레이어와 같은 폭을 쓰도록 공용 셸 본문(main px-6)의 좌우 여백을 넘어선다 — 폭이 줄면 필터가 더 접혀
    지도 높이가 달라진다. */
 html:has(:target:not(.map-route-primary, .map-route-primary *, #main-content)) .map-workbench:has([data-slot="map-workspace"][data-expanded="true"]) { margin-inline: -1.5rem; }
