@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useCallback } from "react";
 import { Alert, AppState, Linking, ToastAndroid } from "react-native";
 import * as Location from "expo-location";
+import { activeSession } from "./auth";
 import { localFix } from "./locationFix";
 import type { Coord } from "./model";
 
@@ -13,6 +14,8 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
   const stop = useRef(() => {});
   const locate = useCallback(
     async (automatic = false) => {
+      const session = activeSession();
+      if (!session) return;
       stop.current();
       active.current = true;
       let live = true,
@@ -24,11 +27,14 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
       follow.current = true;
       resume.current = false;
       setLocating(true);
+      const signal = session.controller.signal;
       stop.current = () => {
+        signal.removeEventListener("abort", stop.current);
         live = false;
         clearTimeout(timer);
         watch?.remove();
       };
+      signal.addEventListener("abort", stop.current);
       function settings(gps: boolean) {
         active.current = false;
         const open = () => {
@@ -157,7 +163,7 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
   useEffect(() => {
     if (auto) void locate(true);
     const sub = AppState.addEventListener("change", (s) => {
-      if (s !== "active") return;
+      if (s !== "active" || !activeSession()) return;
       if (resume.current && follow.current) {
         void locate(true);
         return;

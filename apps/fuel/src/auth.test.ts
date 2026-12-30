@@ -1,0 +1,489 @@
+import { fromByteArray, toByteArray } from "base64-js";
+import { beforeEach, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({
+  request: vi.fn(),
+  open: vi.fn(),
+  get: vi.fn(),
+  save: vi.fn(),
+  remove: vi.fn(),
+}));
+vi.mock("expo/fetch", () => ({ fetch: mock.request }));
+vi.mock("expo-web-browser", () => ({ openAuthSessionAsync: mock.open }));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: mock.get,
+  setItemAsync: mock.save,
+  deleteItemAsync: mock.remove,
+}));
+vi.mock("expo-crypto", () => ({
+  CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+  CryptoEncoding: { BASE64: "base64" },
+  // RFC 7636 부록 B
+  getRandomBytesAsync: async (length: number) => {
+    expect(length).toBe(32);
+    return toByteArray("dBjftJeZ4CVP+mB92K27uhbUJU1p1r/wW1gFWFOEjXk=");
+  },
+  digestStringAsync: async (
+    algorithm: string,
+    value: string,
+    options: { encoding: "base64" },
+  ) => {
+    expect(options.encoding).toBe("base64");
+    const digest = await crypto.subtle.digest(
+      algorithm,
+      new TextEncoder().encode(value),
+    );
+    return fromByteArray(new Uint8Array(digest));
+  },
+}));
+
+const google = "https://accounts.google.com/o/oauth2/v2/auth?test=1";
+const api = "https://pinvi-api.digitie.mywire.org/map-auth/fuel-android/";
+const gateway = "https://fuel-api.digitie.mywire.org/v1/transport/fuel/";
+const callback = "digitie-fuel://oauth";
+const bearer = "synthetic-test-session";
+const common = { credentials: "omit", redirect: "error" };
+const decision = (remember = true) => ({
+  authenticated: true,
+  remember_me: remember,
+});
+const json = (value: unknown) => Response.json(value);
+const empty = (status: number) => new Response(null, { status });
+let auth: typeof import("./auth");
+let data: typeof import("./api");
+
+beforeEach(async () => {
+  vi.resetModules();
+  vi.resetAllMocks();
+  mock.get.mockResolvedValue(null);
+  mock.open.mockResolvedValue({
+    type: "success",
+    url: callback + "?map_code=one-use",
+  });
+  auth = await import("./auth");
+  data = await import("./api");
+});
+
+async function login(remember = true) {
+  await auth.verifySession();
+  mock.request
+    .mockResolvedValueOnce(json({ authorize_url: google }))
+    .mockResolvedValueOnce(json({ ...decision(remember), token: bearer }));
+  await Promise.all([auth.signIn(remember), auth.signIn(remember)]);
+}
+
+it("로그인 전 지도 요청을 막고 S256 교환 결과만 기억하며 로그아웃한다", async () => {
+  await expect(data.get("fuel/stations")).rejects.toMatchObject({
+    status: 401,
+  });
+  expect(mock.request).not.toHaveBeenCalled();
+  await login();
+  expect(mock.open).toHaveBeenCalledExactlyOnceWith(google, callback);
+  expect(mock.request).toHaveBeenCalledTimes(2);
+  for (const [url, init] of mock.request.mock.calls) {
+    expect(init).toMatchObject({ ...common, method: "POST" });
+    expect(init.headers).toEqual({
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json",
+    });
+    expect([api + "start", api + "exchange"]).toContain(url);
+  }
+  expect(JSON.parse(mock.request.mock.calls[0][1].body)).toEqual({
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    remember_me: true,
+  });
+  expect(JSON.parse(mock.request.mock.calls[1][1].body)).toEqual({
+    code: "one-use",
+    code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+  });
+  expect(mock.save).toHaveBeenCalledExactlyOnceWith(
+    "fuel.android.session.v1",
+    bearer,
+  );
+  expect(auth.snapshot()).toEqual({ phase: "ready" });
+  mock.request.mockResolvedValueOnce(empty(204));
+  await auth.signOut();
+  expect(mock.request).toHaveBeenLastCalledWith(
+    api + "logout",
+    expect.objectContaining({
+      ...common,
+      method: "POST",
+      body: "{}",
+      headers: expect.objectContaining({ Authorization: "Bearer " + bearer }),
+    }),
+  );
+  expect(mock.remove).toHaveBeenCalledOnce();
+  expect(auth.snapshot().phase).toBe("guest");
+});
+
+it("유지 해제 시 메모리에만 두고 복귀 시 재확인이 끝날 때까지 차단한다", async () => {
+  await login(false);
+  expect(mock.save).not.toHaveBeenCalled();
+  expect(JSON.parse(mock.request.mock.calls[0][1].body).remember_me).toBe(
+    false,
+  );
+  const signal = auth.activeSession()!.controller.signal;
+  auth.lockSession();
+  expect(signal.aborted).toBe(true);
+  expect(auth.activeSession()).toBeUndefined();
+  mock.request.mockResolvedValueOnce(empty(503));
+  await auth.verifySession();
+  expect(auth.snapshot().phase).toBe("retry");
+  await expect(data.get("fuel/statistics")).rejects.toMatchObject({
+    status: 401,
+  });
+  mock.request.mockResolvedValueOnce(json(decision(false)));
+  await auth.verifySession();
+  expect(auth.snapshot().phase).toBe("ready");
+  expect(mock.get).toHaveBeenCalledOnce();
+  mock.request.mockRejectedValueOnce(Error(bearer));
+  await auth.signOut();
+  expect(auth.snapshot().phase).toBe("guest");
+  expect(auth.snapshot().message).not.toContain(bearer);
+  expect(mock.remove).not.toHaveBeenCalled();
+});
+
+it("저장된 토큰은 서버가 확인한 후만 사용하고 만료 시 삭제한다", async () => {
+  mock.get.mockResolvedValue(bearer);
+  mock.request.mockResolvedValueOnce(json(decision()));
+  const pending = auth.verifySession();
+  expect(auth.activeSession()).toBeUndefined();
+  await pending;
+  expect(mock.request).toHaveBeenCalledWith(
+    api + "session",
+    expect.objectContaining({
+      ...common,
+      method: "GET",
+      headers: {
+        Authorization: "Bearer " + bearer,
+        "Cache-Control": "no-store",
+      },
+    }),
+  );
+  expect(auth.snapshot().phase).toBe("ready");
+  auth.lockSession();
+  mock.request.mockResolvedValueOnce(empty(401));
+  await auth.verifySession();
+  expect(mock.remove).toHaveBeenCalledOnce();
+  expect(auth.snapshot().phase).toBe("guest");
+  expect(mock.open).not.toHaveBeenCalled();
+});
+
+it("저장 실패는 서버 세션을 폐기하고 삭제 실패는 재시도만 허용한다", async () => {
+  mock.save.mockRejectedValueOnce(Error(bearer));
+  mock.remove.mockRejectedValueOnce(Error(bearer));
+  await login();
+  expect(mock.request.mock.calls[2][0]).toBe(api + "logout");
+  expect(auth.snapshot().phase).toBe("cleanup");
+  await auth.signIn(true);
+  expect(mock.open).toHaveBeenCalledOnce();
+  expect(auth.activeSession()).toBeUndefined();
+  await auth.retryCleanup();
+  expect(auth.snapshot().phase).toBe("guest");
+});
+
+it("브라우저 위조 주소와 취소·거절·중복 또는 다른 대상의 콜백은 교환하지 않는다", async () => {
+  await auth.verifySession();
+  for (const url of [
+    "http://accounts.google.com/",
+    "https://accounts.google.com.evil.test/",
+    "https://accounts.google.com@evil.test/",
+    "https://accounts.google.com\\@evil.test/",
+  ]) {
+    mock.request.mockResolvedValueOnce(json({ authorize_url: url }));
+    await auth.signIn(true);
+    expect(auth.snapshot().phase).toBe("guest");
+  }
+  expect(mock.open).not.toHaveBeenCalled();
+  for (const suffix of [
+    "?map_error=denied",
+    "?map_code=a&map_code=b",
+    "?map_code=z#x",
+    ".evil?map_code=z",
+    "/other?map_code=z",
+    "?map_code=",
+    null,
+  ]) {
+    mock.request.mockResolvedValueOnce(json({ authorize_url: google }));
+    mock.open.mockResolvedValueOnce(
+      suffix ? { type: "success", url: callback + suffix } : { type: "cancel" },
+    );
+    await auth.signIn(true);
+    expect(auth.snapshot().phase).toBe("guest");
+  }
+  expect(mock.request.mock.calls.every(([url]) => url === api + "start")).toBe(
+    true,
+  );
+  expect(mock.save).not.toHaveBeenCalled();
+});
+
+it("토큰 누락·인증 실패·유지 설정 불일치는 통과하지 않는다", async () => {
+  await auth.verifySession();
+  for (const malformed of [
+    decision(),
+    { ...decision(false), token: bearer },
+    { authenticated: false, remember_me: true, token: bearer },
+    { ...decision(), token: "a\nb" },
+  ]) {
+    mock.request
+      .mockResolvedValueOnce(json({ authorize_url: google }))
+      .mockResolvedValueOnce(json(malformed));
+    await auth.signIn(true);
+    expect(auth.snapshot().phase).toBe("guest");
+  }
+  expect(mock.save).not.toHaveBeenCalled();
+});
+
+it("조회와 최저가 검색은 전용 게이트웨이에만 보내며 쿠키·Origin·사용자 헤더를 전달하지 않는다", async () => {
+  await login();
+  mock.request.mockClear().mockImplementation(async () => json({ items: [] }));
+  await data.get("features/places?limit=900");
+  await data.get("fuel/stations/101/price-history");
+  await data.get("fuel/statistics/history");
+  await data.request("/api/public/fuel/nearby", {
+    method: "POST",
+    body: "{}",
+    headers: { Cookie: "ignored", Origin: "ignored", Authorization: "ignored" },
+  });
+  expect(mock.request.mock.calls.map(([url]) => url)).toEqual([
+    gateway + "places?limit=900",
+    gateway + "stations/101/price-history",
+    gateway + "statistics/history",
+    gateway + "nearby",
+  ]);
+  for (const [, init] of mock.request.mock.calls) {
+    expect(init).toMatchObject(common);
+    expect(init.headers).toEqual({
+      Authorization: "Bearer " + bearer,
+      "Cache-Control": "no-store",
+      ...(init.method === "POST" && { "Content-Type": "application/json" }),
+    });
+  }
+  for (const url of [
+    "https://example.test/",
+    "/api/public/fuel/../admin",
+    "/api/public/fuel/places%2f..",
+    "/api/public/fuel/places#fragment",
+    "/api/public/fuel/nearby",
+  ]) {
+    await expect(data.request(url)).rejects.toThrow();
+  }
+  expect(mock.request).toHaveBeenCalledTimes(4);
+  mock.request.mockResolvedValueOnce(
+    new Response(null, { status: 503, headers: { "retry-after": "5" } }),
+  );
+  await expect(
+    data.request("/api/public/fuel/nearby", { method: "POST", body: "{}" }),
+  ).rejects.toMatchObject({ status: 503, retryAfter: 5 });
+});
+
+it("동시 401은 한 번만 로그아웃하고 이전 요청으로 다음 세션을 해제하지 않는다", async () => {
+  await login();
+  let finish!: (response: Response) => void;
+  mock.request
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(empty(401));
+  const late = data.get("fuel/statistics");
+  await expect(data.get("fuel/stations")).rejects.toMatchObject({
+    status: 401,
+  });
+  expect(auth.snapshot().phase).toBe("guest");
+  expect(mock.request.mock.calls[2][1].signal.aborted).toBe(true);
+  await login(false);
+  finish(empty(401));
+  await expect(late).rejects.toMatchObject({ status: 401 });
+  expect(auth.snapshot().phase).toBe("ready");
+  expect(mock.remove).toHaveBeenCalledOnce();
+});
+
+it("로그인 전 도착한 지도 링크를 콜백·초기 URL이 덮지 않고 다음 링크도 처리한다", async () => {
+  const { listenForLinks } = await import("./links");
+  const emit = vi.fn(),
+    notify = vi.fn(),
+    remove = vi.fn();
+  let send!: (event: { url: string }) => void;
+  const dispose = listenForLinks(
+    {
+      addEventListener: (_, listener) => {
+        send = listener;
+        return { remove };
+      },
+      getInitialURL: async () => data.ORIGIN + "/",
+    },
+    emit,
+    notify,
+  );
+  send({
+    url: data.ORIGIN + "/?station=101&latitude=37.4&longitude=127&product=D047",
+  });
+  send({ url: callback + "?map_code=one-use" });
+  await login();
+  expect(emit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      sequence: 1,
+      route: expect.objectContaining({ kind: "station", product: "D047" }),
+    }),
+  );
+  send({ url: data.ORIGIN + "/public/fuel/statistics" });
+  send({ url: callback + "?map_error=denied" });
+  expect(emit).toHaveBeenLastCalledWith({
+    sequence: 2,
+    route: expect.objectContaining({ kind: "stats" }),
+  });
+  expect(notify).not.toHaveBeenCalled();
+  dispose();
+  expect(remove).toHaveBeenCalledOnce();
+});
+
+it("종료 후 콜백만으로 시작하면 검증 문자열을 복원하거나 자동 로그인하지 않는다", async () => {
+  const { listenForLinks } = await import("./links");
+  const emit = vi.fn(),
+    notify = vi.fn();
+  const dispose = listenForLinks(
+    {
+      addEventListener: () => ({ remove: vi.fn() }),
+      getInitialURL: async () => callback + "?map_code=stale",
+    },
+    emit,
+    notify,
+  );
+  await auth.verifySession();
+  expect(emit).toHaveBeenCalledExactlyOnceWith({ sequence: 0, route: null });
+  expect(mock.request).not.toHaveBeenCalled();
+  expect(auth.snapshot().phase).toBe("guest");
+  dispose();
+});
+
+it("권한 요청과 위치 구독은 인증 뒤에만 시작하고 로그아웃 즉시 중지한다", async () => {
+  const permission = vi.fn().mockResolvedValue({ granted: true });
+  const services = vi.fn().mockResolvedValue(true);
+  const remove = vi.fn();
+  const watch = vi.fn().mockResolvedValue({ remove });
+  let resume!: (value: string) => void;
+  let unmount!: () => void;
+  vi.doMock("react", () => ({
+    useRef: (current: unknown) => ({ current }),
+    useState: () => [undefined, vi.fn()],
+    useCallback: (fn: unknown) => fn,
+    useEffect: (effect: () => () => void) => {
+      unmount = effect();
+    },
+  }));
+  vi.doMock("react-native", () => ({
+    AppState: {
+      addEventListener: (_: string, fn: typeof resume) => {
+        resume = fn;
+        return { remove: vi.fn() };
+      },
+    },
+  }));
+  vi.doMock("expo-location", () => ({
+    getForegroundPermissionsAsync: permission,
+    hasServicesEnabledAsync: services,
+    getLastKnownPositionAsync: async () => null,
+    getCurrentPositionAsync: async () => null,
+    Accuracy: { High: 1 },
+    watchPositionAsync: watch,
+  }));
+  try {
+    const { usePosition } = await import("./usePosition");
+    const { locate } = usePosition(true, vi.fn());
+    await locate();
+    resume("active");
+    expect(permission).not.toHaveBeenCalled();
+    expect(services).not.toHaveBeenCalled();
+    expect(watch).not.toHaveBeenCalled();
+    await login();
+    await locate();
+    expect(watch).toHaveBeenCalledOnce();
+    mock.request.mockResolvedValueOnce(empty(204));
+    const pending = auth.signOut();
+    expect(remove).toHaveBeenCalledOnce();
+    await pending;
+    resume("active");
+    await locate();
+    expect(permission).toHaveBeenCalledOnce();
+    expect(services).toHaveBeenCalledOnce();
+    unmount();
+  } finally {
+    vi.doUnmock("react");
+    vi.doUnmock("react-native");
+    vi.doUnmock("expo-location");
+  }
+});
+
+it("지점·범위 수동 갱신은 고정 웹 BFF에만 Origin과 Android Bearer를 보낸다", async () => {
+  await expect(data.refresh({ station_id: 101 })).rejects.toMatchObject({
+    status: 401,
+  });
+  expect(mock.request).not.toHaveBeenCalled();
+  await login();
+  mock.request.mockClear();
+  const result = { results: [{ station_id: 101, status: "updated" }] };
+  const origin = "https://fuel.digitie.mywire.org";
+  for (const target of [
+    { station_id: 101 },
+    {
+      viewport: {
+        min_longitude: 127,
+        max_longitude: 127.01,
+        min_latitude: 37,
+        max_latitude: 37.01,
+        product_codes: ["B027"],
+      },
+    },
+  ]) {
+    mock.request.mockResolvedValueOnce(json(result));
+    await expect(data.refresh(target)).resolves.toEqual(result);
+    expect(mock.request).toHaveBeenLastCalledWith(
+      origin + "/api/public/fuel/refresh",
+      expect.objectContaining({
+        ...common,
+        method: "POST",
+        body: JSON.stringify(target),
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json",
+          Origin: origin,
+          Authorization: "Bearer " + bearer,
+        },
+      }),
+    );
+  }
+  expect(mock.request).toHaveBeenCalledTimes(2);
+});
+
+it("갱신의 다른 주소·쿼리·메서드를 차단하며 갱신 중 401에도 로그인으로 복귀한다", async () => {
+  await login(false);
+  mock.request.mockClear();
+  const path = "/api/public/fuel/refresh";
+  for (const url of [
+    "https://example.test" + path,
+    data.ORIGIN + path,
+    "//example.test" + path,
+    path + "/",
+    path + "?next=evil",
+    path + "#extra",
+    path + "/../places",
+    path + "%2f",
+  ]) {
+    await expect(
+      data.request(url, { method: "POST", body: "{}" }),
+    ).rejects.toThrow();
+  }
+  await expect(data.request(path)).rejects.toThrow();
+  await expect(
+    data.request(path, { method: "PUT", body: "{}" }),
+  ).rejects.toThrow();
+  expect(mock.request).not.toHaveBeenCalled();
+  mock.request.mockResolvedValueOnce(empty(401));
+  await expect(data.refresh({ station_id: 101 })).rejects.toMatchObject({
+    status: 401,
+  });
+  expect(auth.snapshot().phase).toBe("guest");
+  expect(mock.request).toHaveBeenCalledOnce();
+});
