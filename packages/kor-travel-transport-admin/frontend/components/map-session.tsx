@@ -28,7 +28,7 @@ const notices = {
 
 export function MapSession({ client, children }: { client: MapClient; children: ReactNode }) {
   const [stage, setStage] = useState<Stage>("checking");
-  const [remember, setRemember] = useState(defaultRemember("google"));
+  const [remember, setRemember] = useState(() => defaultRemember("google"));
   const first = useRef<Promise<boolean> | null>(null);
   const revision = useRef(0);
   useEffect(() => {

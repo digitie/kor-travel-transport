@@ -38,7 +38,16 @@ async function resume() {
   const saved = sessionStorage.getItem(storage);
   sessionStorage.removeItem(storage);
   if (!saved || params.has("map_error") || params.getAll("map_code").length !== 1) return null;
-  const { verifier, saved: time, pathname, search } = JSON.parse(saved);
+  let state: unknown;
+  try {
+    state = JSON.parse(saved);
+  } catch {
+    return null;
+  }
+  if (!state || typeof state !== "object" || !("verifier" in state) || typeof state.verifier !== "string"
+      || !("saved" in state) || typeof state.saved !== "number" || !("pathname" in state)
+      || typeof state.pathname !== "string" || !("search" in state)) return null;
+  const { verifier, saved: time, pathname, search } = state;
   if (!Number.isFinite(time) || Date.now() - time > 600000) return null;
   await client.exchange(params.get("map_code")!, verifier);
   // 발급된 HttpOnly 쿠키가 실제 브라우저에서 확인된 뒤에만 원래 화면을 연다.
@@ -54,18 +63,17 @@ async function resume() {
 
 export function ParkingSession({ children }: { children: ReactNode }) {
   const [stage, setStage] = useState<Stage>("checking");
-  const [remember, setRemember] = useState(defaultRemember("google"));
+  const [remember, setRemember] = useState(() => defaultRemember("google"));
   const initial = useRef<ReturnType<typeof resume> | null>(null);
   const revision = useRef(0);
 
   useEffect(() => {
-    let mounted = true;
-    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(channelName) : null;
+    const abort = new AbortController();
     function check(promise: ReturnType<typeof resume>) {
       const id = ++revision.current;
       void promise.then(session => {
-        if (mounted && id === revision.current) setStage(session ? "ready" : "guest");
-      }, () => { if (mounted && id === revision.current) setStage("failed"); });
+        if (!abort.signal.aborted && id === revision.current) setStage(session ? "ready" : "guest");
+      }, () => { if (!abort.signal.aborted && id === revision.current) setStage("failed"); });
     }
     function close() {
       revision.current++;
@@ -77,15 +85,18 @@ export function ParkingSession({ children }: { children: ReactNode }) {
       check(createMapAuthClient("parking").session());
     }
     check(initial.current ??= resume());
-    channel?.addEventListener("message", close);
-    window.addEventListener("parking-session-expired", close);
-    window.addEventListener("pageshow", restore);
+    window.addEventListener("parking-session-expired", close, { signal: abort.signal });
+    window.addEventListener("pageshow", restore, { signal: abort.signal });
     return () => {
-      mounted = false;
-      channel?.close();
-      window.removeEventListener("parking-session-expired", close);
-      window.removeEventListener("pageshow", restore);
+      abort.abort();
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel !== "function") return;
+    const channel = new BroadcastChannel(channelName);
+    channel.onmessage = () => window.dispatchEvent(new Event("parking-session-expired"));
+    return () => channel.close();
   }, []);
 
   function logout() {

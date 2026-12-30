@@ -69,3 +69,33 @@ test("공유 화면 복귀는 교환과 쿠키 세션 확인 뒤에만 진행한
   await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
   expect(actions).toEqual(["exchange", "session", "session"]);
 });
+
+test("저장 정보가 깨진 콜백은 코드를 교환하지 않는다", async ({ page }) => {
+  let exchanges = 0;
+  await page.route("**/map-auth/parking/exchange", route => {
+    exchanges++;
+    return route.abort();
+  });
+  for (const saved of ["{", "null", '{"verifier":42}']) {
+    await page.goto("/fees");
+    await page.evaluate(value => sessionStorage.setItem("kt-parking-login", value), saved);
+    await page.goto("/#map_code=" + "b".repeat(43));
+    await expect(page.getByRole("button", { name: "Google로 로그인" })).toBeVisible();
+    await expect(page).not.toHaveURL(/#map_code/);
+    expect(await page.evaluate(() => sessionStorage.getItem("kt-parking-login"))).toBeNull();
+  }
+  expect(exchanges).toBe(0);
+});
+
+test("다른 탭의 로그아웃 알림을 받으면 주차 화면을 닫는다", async ({ page }) => {
+  await installParkingFixture(page);
+  await page.goto("/fees");
+  await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
+  await page.evaluate(() => {
+    const peer = new BroadcastChannel("kt-map-parking");
+    peer.postMessage("logout");
+    peer.close();
+  });
+  await expect(page.getByRole("button", { name: "Google로 로그인" })).toBeVisible();
+  await expect(page.locator("#parking-content")).toHaveCount(0);
+});
