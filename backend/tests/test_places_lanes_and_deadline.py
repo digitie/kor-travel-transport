@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from read_client import proof
 from anyio import CapacityLimiter
 from fastapi import HTTPException
 from starlette.datastructures import Headers
@@ -281,7 +282,8 @@ def test_places_route_classifies_admin_bff_and_public_requests(test_settings):
             await settle()
             # ASGI 시험 client의 peer는 127.0.0.1이다(관리 BFF가 loopback backend를 직접 부르는 것과 같다).
             transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 50000))
-            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver",
+                                         headers={"x-transport-read-proof": proof(TOKEN)}) as http:
                 path = f"{PLACES}?kinds=rail_station,airport&limit=5"
                 admin = await http.get(path, headers={LANE: PROOF})
                 rejected = [
@@ -292,12 +294,13 @@ def test_places_route_classifies_admin_bff_and_public_requests(test_settings):
                     await http.get(path, headers={LANE: "b" * 64}),
                 ]
             remote = httpx.ASGITransport(app=app, client=("192.168.1.50", 50000))
-            async with httpx.AsyncClient(transport=remote, base_url="http://testserver") as http:
+            async with httpx.AsyncClient(transport=remote, base_url="http://testserver",
+                                         headers={"x-transport-read-proof": proof(TOKEN)}) as http:
                 rejected.append(await http.get(f"{PLACES}?kinds=rail_station,airport&limit=5", headers={LANE: PROOF}))
             release.set()
             await holder
         assert admin.status_code == 200, admin.text
-        assert [response.status_code for response in rejected] == [429] * 6
+        assert [response.status_code for response in rejected] == [429, 429, 429, 401, 429, 429]
         assert gate.running == gate.waiting == 0
 
     asyncio.run(exercise())

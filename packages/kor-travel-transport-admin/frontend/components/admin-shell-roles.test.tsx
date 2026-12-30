@@ -36,6 +36,7 @@ test("역할 형식 오류면 셸·본문은 그대로 두고 공용 안내와 '
   expect(container.querySelector('[data-testid="page-body"]')).not.toBeNull();
   expect(container.querySelector('[data-testid="admin-identity"]')?.textContent).toContain("권한 확인 불가");
   expect(container.querySelector('[data-testid="admin-identity"]')?.textContent).not.toContain("관리자");
+  expect(container.querySelector('a[href="/settings/api-keys"]')).toBeNull();
   // 응답 내용(역할 값)은 경고에 싣지 않는다.
   expect(JSON.stringify(warn.mock.calls)).not.toContain("운영자");
 });
@@ -43,6 +44,7 @@ test("역할 형식 오류면 셸·본문은 그대로 두고 공용 안내와 '
 test("정상 역할이면 안내 없이 공용 라벨로 표시한다", async () => {
   const container = await mount(() => Response.json({ actor: "운영자", roles: [{ key: "viewer", label: "조회자" }, { key: "admin", label: "관리자" }] }));
   await waitFor(() => expect(container.querySelector('[data-testid="admin-identity"]')?.textContent).toContain("관리자"));
+  expect(container.querySelector('a[href="/settings/api-keys"]')).not.toBeNull();
   expect(container.querySelector('[data-testid="admin-roles-notice"]')).toBeNull();
 });
 

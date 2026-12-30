@@ -4,6 +4,8 @@
 `parking-radar` 웹앱을 함께 담는다. 저장소/패키지 식별자는 `kor-travel-transport`이며,
 웹앱의 사용자 노출 브랜드/화면 표시 이름은 호환성을 위해 계속 `parking-radar`다.
 
+[외부 API 키·기존 호출자와 parking-radar 전환 조건](docs/runbooks/external-api-keys.md)
+
 `kor-travel-transport`의 목표는 공항·열차·고속도로·도시철도·여객항구·배편 등 여행에
 필요한 데이터를 provider 라이브러리로 수집하고, 주기적으로 PostgreSQL에 원본/정규화
 스냅샷을 저장한 뒤, 외부 OpenAPI와 저장 데이터 기반 내부 통계 API로 즉시 제공하는

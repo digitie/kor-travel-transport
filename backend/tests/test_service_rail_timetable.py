@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import pytest
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from sqlalchemy import delete, select, update
 
 from app.main import create_app

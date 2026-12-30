@@ -63,6 +63,8 @@ def test_cursors_survive_every_step_of_a_key_change(test_settings, namespace):
     {"transport_service_export_token": OLD, "transport_admin_write_token": OLD},
     {"fuel_refresh_internal_token": OLD, "transport_admin_write_token": OLD},
     {"transport_service_export_token": OLD, "fuel_refresh_internal_token": OLD},
+    {"transport_ev_map_token": OLD, "transport_fuel_map_token_next": OLD},
+    {"transport_service_export_token": OLD, "transport_ev_map_token_next": OLD},
     {"transport_service_export_token": OLD, "transport_service_export_token_next": NEW,
      "fuel_refresh_internal_token": NEW},
 ])
@@ -74,6 +76,9 @@ def test_unusable_or_shared_keys_stop_the_app_without_showing_them(test_settings
 
 def test_next_key_is_hidden_from_operator_screens(test_settings):
     assert NEW in configured_secrets(_rotating(test_settings, OLD, NEW))
+    settings = test_settings.model_copy(update={"transport_ev_map_token_next": NEW})
+    assert NEW in configured_secrets(settings)
+    assert NEW not in repr(settings)
 
 
 class _RefusalClient:

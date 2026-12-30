@@ -40,10 +40,10 @@ def main():
     from app.main import create_app
     from app.models import FuelPriceSnapshot, FuelStation
     from app.services.transport_collection import upsert_latest_fuel_prices
-    from fastapi.testclient import TestClient
+    from read_client import ReadClient as TestClient, TEST_ADMIN
     from sqlalchemy import event, insert
     from test_read_performance import seed_places
-    settings = Settings(database_url=url, seed_sample_data=True, enable_scheduler=False,
+    settings = Settings(transport_admin_write_token=TEST_ADMIN, database_url=url, seed_sample_data=True, enable_scheduler=False,
                         data_go_kr_service_key=None, use_sample_client_when_no_key=True)
     app = create_app(settings)
     with TestClient(app) as candidate:

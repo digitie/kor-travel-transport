@@ -228,11 +228,8 @@ location(Map)과 backend 직접(loopback 12302, 관리 BFF·측정 스크립트)
   - 넘으면 gateway가 backend 입장 거절과 같은 `429` + `Retry-After: 2` problem+json(다섯 항목, CORS header 포함)으로
     거절하고, 공개 지도는 한 번 자동 재조회한다(`lib/place-retry.ts`). `instance`는 클라이언트가 부른 gateway 경로
     `/v1/transport/fuel/places`다(backend 입장 거절의 `instance`는 `/v1/transport/features/places`). access log는
-    `uct=- ust=-`, error log는 `limit_conn_log_level warn`으로 다음 한 줄을 남긴다(요청 줄에 query가 들어간다).
-
-    ```text
-    2026/11/25 08:30:01 [warn] 22#22: *1234 limiting connections by zone "fuel_places_direct", client: 192.168.1.1, server: _, request: "GET /v1/transport/fuel/places?... HTTP/1.1", host: "fuel-api.digitie.mywire.org"
-    ```
+    `uct=- ust=-`로 식별한다. 외부 키 도입 이후 12301·12307은 원문 요청 줄이 담기는 경고를 남기지 않는다.
+    로그에서 본문 임시 파일 경고도 보이지 않으므로 버퍼 회귀는 설정 검사와 격리 probe에서 확인한다.
 
     상한은 places location에만 있어 stations·statistics 등 다른 경로는 막히지 않는다. backend의 429·504는
     가로채지 않고 그대로 전달한다(`ust=429`·`ust=504`).
@@ -295,7 +292,7 @@ template에서 port 변수만 바꾼 문자열과 같은지 먼저 본다(다르
 - 12307 places: 0.42MB·1.25MB 본문(identity·gzip), BFF 동시 17건 → 200 16건·429 1건, 직접 호출 동시 9건 → 200 8건·429 1건
   (`Retry-After: 2`, problem+json, CORS). 읽지 않는 직접 호출 8건이 몫을 채운 동안 다음 직접 호출은 429, BFF places는 200.
   BFF 몫까지 채우면 17번째 BFF 429, 그동안 stations 200. 멈춘 직접 호출은 `send_timeout` 뒤 끊겨 8~16초 안에 자리가 풀린다.
-  backend 429는 그대로 전달(`ust=429`), gateway 429 줄은 `uct=- ust=-`, error log에 두 zone의 `[warn] limiting connections`.
+  backend 429는 그대로 전달(`ust=429`), gateway 429 줄은 `uct=- ust=-`, 외부 키 도입 후에는 원문 경고 생략.
   64MiB 한도에서 OOM 없음(memory.peak 출력).
 - 주변 유가 검색은 JSON 본문과 query 없는 POST를 upstream에서 확인한다. GET·HEAD, query가 있는 POST와 1 KiB 초과 요청은
   upstream 호출 없이 끝난다. BFF·직접 동시 3건 중 2건은 200, 1건은 429이고 로그에서 시험 좌표가 검출되지 않아야 한다.
@@ -305,7 +302,7 @@ template에서 port 변수만 바꾼 문자열과 같은지 먼저 본다(다르
   200 4건·429 1건(CORS 포함), 직접 호출이 상한을 채우면 BFF 추이도 429, 그동안 places(BFF·직접)·statistics 200, places 두 몫이
   찬 동안 추이 200. 읽지 않는 직접 호출 4건(3MB)이 상한을 채우면 다음 추이 429, `send_timeout` 뒤 8~16초 안에 풀림(메모리 INFO).
   실제 크기 본문(0.47MB)을 읽지 않는 연결 32건을 열어도(자리는 곧 풀린다) 64MiB 안이다(메모리 INFO·peak).
-  backend 429 전달(`ust=429`)과 gateway 429(`uct=- ust=-`) 구분, error log의 `[warn]` 줄. PR #300 template(상한 없음)으로 돌리면
+  backend 429 전달(`ust=429`)과 gateway 429(`uct=- ust=-`) 구분, 외부 키 도입 후에는 원문 경고 생략. PR #300 template(상한 없음)으로 돌리면
   로컬 실측 11건 FAIL이었다.
 - access log: 모든 줄이 timing 형식(12307은 `gz=` 포함), query·cursor 값 없음, `/health` 없음.
 - error log에 `buffered to a temporary file` 경고 없음. `proxy_max_temp_file_size 0`이 있으면 날 수 없는 경고라 이 검사는

@@ -37,7 +37,7 @@ export default async function fullHistory(req: NextApiRequest, res: NextApiRespo
   const method = (req.method ?? "GET").toUpperCase();
   // 같은 backend 경로의 GET만 중계한다. `?limit=`(빈 값)은 rewrite의 `missing`을 통과하므로 여기 온다 — backend의
   // 응답(422)을 그대로 넘긴다(App Router 경로와 같은 결과).
-  if (method !== "GET" && method !== "HEAD") {
+  if (process.env.TRANSPORT_PARKING_WEB_TOKEN || (method !== "GET" && method !== "HEAD")) {
     sendProblem(res, 404, "Not found");
     return;
   }

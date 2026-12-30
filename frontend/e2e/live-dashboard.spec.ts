@@ -1,10 +1,8 @@
 import {
   expect,
   test,
-  type APIRequestContext,
   type Locator,
 } from "@playwright/test";
-import { isFreshHighwayObservation } from "./transport-freshness";
 
 const ROUTES = ["/", "/analytics", "/history", "/fees"] as const;
 
@@ -23,22 +21,6 @@ async function clickUntilEffective(
     await trigger.click();
     await check();
   }).toPass({ timeout: 15_000 });
-}
-
-async function getJsonWithTransientRetry(
-  request: APIRequestContext,
-  path: string,
-) {
-  let response = await request.get(path);
-  for (
-    let attempt = 0;
-    attempt < 3 && [502, 503, 504].includes(response.status());
-    attempt += 1
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    response = await request.get(path);
-  }
-  return response;
 }
 
 test.describe("live parking-radar dashboard", () => {
@@ -181,168 +163,43 @@ test.describe("live parking-radar dashboard", () => {
     );
   });
 
-  test("pages 30-day parking history without repeating a parking lot observation", async ({ page }) => {
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    const first = await getJsonWithTransientRetry(
-      page.request, "/api/backend/v1/parking/history?days=30&limit=2",
-    );
-    expect(first.status()).toBe(200);
-    const firstPage = await first.json();
-    expect(firstPage.items).toHaveLength(2);
-    expect(typeof firstPage.next_cursor).toBe("string");
-    expect(firstPage.items[0].airport_code).toBeTruthy();
-    expect(firstPage.items[0].parking_lot_id).toBeGreaterThan(0);
-
-    const second = await getJsonWithTransientRetry(
-      page.request,
-      `/api/backend/v1/parking/history?days=30&limit=2&cursor=${encodeURIComponent(firstPage.next_cursor)}`,
-    );
-    expect(second.status()).toBe(200);
-    const secondPage = await second.json();
-    expect(secondPage.items).toHaveLength(2);
-    expect(typeof secondPage.next_cursor).toBe("string");
-    const third = await getJsonWithTransientRetry(
-      page.request,
-      `/api/backend/v1/parking/history?days=30&limit=2&cursor=${encodeURIComponent(secondPage.next_cursor)}`,
-    );
-    expect(third.status()).toBe(200);
-    const thirdPage = await third.json();
-    expect(thirdPage.items).toHaveLength(2);
-    const keys = [...firstPage.items, ...secondPage.items, ...thirdPage.items].map(
-      (item: { observed_at: string; parking_lot_id: number }) =>
-        `${item.observed_at}:${item.parking_lot_id}`,
-    );
-    expect(new Set(keys).size).toBe(6);
-    const secondAgain = await getJsonWithTransientRetry(
-      page.request,
-      `/api/backend/v1/parking/history?days=30&limit=2&cursor=${encodeURIComponent(firstPage.next_cursor)}`,
-    );
-    expect(secondAgain.status()).toBe(200);
-    expect((await secondAgain.json()).items).toEqual(secondPage.items);
+  test("주차 웹은 교통 통계·지도·원본 페이지·관리 작업에 권한을 부여하지 않는다", async ({ request }) => {
+    for (const path of [
+      "transport/collector-status", "transport/highways/traffic", "transport/highways/incidents",
+      "transport/fuel/stations", "transport/ev/map", "transport/features/places", "transport/statistics",
+      "parking/history?days=30&limit=2", "admin/api-keys", "service/exports/airports", "airports",
+    ]) {
+      const result = await request.get("/api/backend/v1/" + path, { maxRedirects: 0 });
+      expect(result.status(), path).toBe(404);
+      expect(result.headers()["x-transport-read-proof"]).toBeUndefined();
+    }
   });
 
-  test("exposes the integrated transport API through the frontend proxy", async ({
-    page,
-  }) => {
-    test.setTimeout(1_200_000);
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    let runningHighwayRunIds: number[] = [];
-    // 다른 소스의 후속 성공이 아직 진행 중인 fuel 실행을 가리지 못하게 한다.
-    // last_started는 조회 전, last_success는 데이터 저장 transaction과 함께 확정된다.
-    await expect(async () => {
-      const response = await getJsonWithTransientRetry(page.request, "/api/backend/v1/transport/collector-status");
-      expect(response.status()).toBe(200);
-      const status = await response.json();
-      expect(status.collection_enabled).toBe(true);
-      expect(status.scheduler_enabled).toBe(true);
-      expect(status.client_mode).toBe("live");
-      expect(status.last_run?.trigger).toMatch(/^transport_dagster_(highway|fuel)$/);
-      // 5분 주기 작업과 검사 시점이 겹치면 가장 최근 실행은 정상적으로 진행 중이다.
-      // 오래 멈춘 실행은 아래 시작 시각 검증으로 계속 실패 처리한다.
-      // `partial_success`(격리·일부 원천 실패, 저장분 있음 — #263·#269)는 정상 종료로 받는다(2026-12-01 소유자 결정).
-      // 이 상태는 항상 오류 문구를 가지므로 오류 없음은 success·running에만 요구한다.
-      expect(["success", "running", "partial_success"]).toContain(status.last_run?.status);
-      if (status.last_run?.status !== "partial_success") expect(status.last_run?.error ?? null).toBeNull();
-      const latestHighwayRun = status.recent_runs.find(
-        (run: { trigger: string }) => run.trigger === "transport_dagster_highway",
-      );
-      expect(latestHighwayRun, "최근 고속도로 수집 실행이 없음").toBeTruthy();
-      expect(["success", "running", "partial_success"], "최근 고속도로 수집 실패").toContain(latestHighwayRun.status);
-      if (latestHighwayRun.status !== "partial_success") expect(latestHighwayRun.error ?? null).toBeNull();
-      expect(Array.isArray(status.running_runs)).toBe(true);
-      // 최근 10건 밖으로 밀린 고아 실행도 별도 활성 목록에서 확인한다.
-      expect(status.running_run_count).toBe(status.running_runs.length);
-      for (const run of status.running_runs as Array<{ id: number; trigger: string; started_at: string }>) {
-        const age = Date.now() - Date.parse(run.started_at);
-        const maxAge = run.trigger === "transport_dagster_fuel" ? 135 * 60_000 : 15 * 60_000;
-        expect(Number.isFinite(age), `수집 실행 ${run.id}`).toBe(true);
-        expect(age, `수집 실행 ${run.id} 허용 시간을 초과`).toBeLessThanOrEqual(maxAge);
-      }
-      runningHighwayRunIds = [...new Set(
-        [...status.recent_runs, ...status.running_runs]
-          .filter((run: { trigger: string; status: string }) =>
-            run.trigger === "transport_dagster_highway" && run.status === "running")
-          .map((run: { id: number }) => run.id),
-      )];
-      const runAt = Date.parse(status.last_run?.status === "running"
-        ? status.last_run?.started_at : status.last_run?.finished_at);
-      expect(Number.isFinite(runAt)).toBe(true);
-      expect(Date.now() - runAt).toBeLessThanOrEqual(
-        status.last_run?.status === "running" && status.last_run?.trigger === "transport_dagster_fuel"
-          ? 135 * 60_000 : 900_000,
-      );
-      expect(Array.isArray(status.sources)).toBe(true);
-      for (const name of ["krex_traffic_flow", "krex_traffic_incident", "opinet_browser"]) {
-        expect(status.enabled_sources).toContain(name);
-        const source = status.sources.find((item: { source: string }) => item.source === name);
-        expect(source, name).toBeTruthy();
-        const succeededAt = Date.parse(source.last_success_at);
-        expect(Number.isFinite(succeededAt), name).toBe(true);
-        // OPINET은 기본 8시간 throttle을 쓰며, 재시작 중 취소된 실행도 다음 8시간
-        // 예약을 보존한다. 정상 저장본은 한 예약을 건너뛴 최대 16시간과 작은 여유를
-        // 허용하되, provider quota를 우회해 재호출하지 않는다.
-        const maxAge = name === "opinet_browser" ? 17 * 3_600_000 : 900_000;
-        expect(Date.now() - succeededAt, name).toBeGreaterThanOrEqual(-60_000);
-        expect(Date.now() - succeededAt, name).toBeLessThanOrEqual(maxAge);
-        // 배포·작업자 재시작 중 취소된 시도는 provider quota 보호를 위해 다음 실행을
-        // 예약한다. 마지막 저장 성공의 최신성은 계속 확인하되, 이 예약 상태 자체를
-        // live E2E 실패로 간주하지 않는다.
-        if (source.last_error !== null) {
-          const nextDueAt = Date.parse(source.next_due_at);
-          expect(Number.isFinite(nextDueAt), `${name}: 재시도 예약`).toBe(true);
-          expect(nextDueAt, `${name}: 재시도 예약이 현재 이후`).toBeGreaterThan(Date.now());
-        }
-      }
-    }).toPass({ timeout: 120_000, intervals: [2_000, 5_000] });
-
-    // 고속도로 작업은 정상 상한이 짧다. 처음 관측한 각 실행이 실패 없이 끝나야 한다 — 격리·일부 원천 실패로 저장분이 있는
-    // `partial_success`(#263·#269)는 정상 종료로 받는다(2026-12-01 소유자 결정). 정상 유가 작업은 최대 2시간이므로 여기서 강제 종료를 기다리지 않는다.
-    if (runningHighwayRunIds.length > 0) {
-      await expect(async () => {
-        const response = await getJsonWithTransientRetry(page.request, "/api/backend/v1/transport/collector-status");
-        expect(response.status()).toBe(200);
-        const status = await response.json();
-        for (const id of runningHighwayRunIds) {
-          const run = status.recent_runs.find((item: { id: number }) => item.id === id);
-          expect(run, `수집 실행 ${id}이 완료 전 목록에서 사라짐`).toBeTruthy();
-          expect(["success", "partial_success"], `수집 실행 ${id}이 정상 종료되지 않음`).toContain(run.status);
-        }
-      }).toPass({ timeout: 900_000, intervals: [5_000] });
-    }
-
-    // 모든 소스의 저장 완료를 확인한 뒤 API를 새로 조회한다.
-    for (const path of [
-      "/api/backend/v1/transport/highways/traffic?days=1&limit=1",
-      "/api/backend/v1/transport/highways/incidents?days=1&limit=1",
-      "/api/backend/v1/transport/fuel/stations?days=1&limit=1",
-      "/api/backend/v1/transport/statistics?days=1",
-    ]) {
-      const response = await getJsonWithTransientRetry(page.request, path);
-      expect(response.status(), path).toBe(200);
-        const payload = await response.json();
-        expect(payload.generated_at, path).toBeTruthy();
-        if (path.includes("/highways/traffic")) {
-          expect(payload.items.length).toBeGreaterThan(0);
-          expect(payload.items[0].source).toBe("krex_traffic_flow");
-          expect(
-            payload.items.some((item: Record<string, unknown>) => isFreshHighwayObservation(item)),
-            "소통 관측·저장 시각의 최신성",
-          ).toBe(true);
-        } else if (path.includes("/fuel/stations")) {
-          expect(payload.items.length).toBeGreaterThan(0);
-          expect(payload.items[0].source).toBe("opinet_browser");
-          expect(payload.items[0].prices.length).toBeGreaterThan(0);
-          expect(payload.items[0].prices.some((price: { price: number | null; collected_at: string }) =>
-            price.price !== null && price.price > 0 &&
-            Date.parse(price.collected_at) >= Date.now() - 17 * 3_600_000 &&
-            Date.parse(price.collected_at) <= Date.now() + 60_000,
-          )).toBe(true);
-        } else if (path.includes("/statistics")) {
-          expect(payload.traffic.length).toBeGreaterThan(0);
-          expect(payload.fuel_prices.length).toBeGreaterThan(0);
-        }
-    }
-
+  test("주차 공개 화면이 실제 서버에서 공항 전환·분석·시계열·요금 계산을 완료한다", async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const exposed: string[] = [];
+    page.on("request", req => { if (req.headers()["x-transport-read-proof"]) exposed.push("요청"); });
+    page.on("response", res => { if (res.headers()["x-transport-read-proof"]) exposed.push("응답"); });
+    const wait = (path: string) => page.waitForResponse(res =>
+      new URL(res.url()).pathname === "/api/backend/v1/" + path && res.status() === 200,
+    );
+    await Promise.all([wait("dashboard/bootstrap"), page.goto("/")]);
+    await expect(page.locator('[data-testid="mobile-lot-grid"] article').first()).toBeVisible();
+    const airport = page.locator("select").filter({ has: page.locator('option[value="GMP"]') }).first();
+    const next = await airport.inputValue() === "GMP" ? "CJU" : "GMP";
+    const [changed] = await Promise.all([wait("dashboard/bootstrap"), airport.selectOption(next)]);
+    expect(new URL(changed.url()).searchParams.get("airport_code")).toBe(next);
+    await Promise.all([wait("dashboard/analytics"), wait("flights/status"), page.goto("/analytics")]);
+    await Promise.all([wait("parking/analytics/timeseries"), page.goto("/history")]);
+    await Promise.all([wait("dashboard/bootstrap"), page.goto("/fees")]);
+    const [fee] = await Promise.all([
+      wait("fees/calculate"), page.getByRole("button", { name: "요금 계산", exact: true }).first().click(),
+    ]);
+    expect(fee.request().method()).toBe("POST");
+    expect((await fee.json()).supported).toBe(true);
+    await wait("admin/collector-status");
+    expect(exposed).toEqual([]);
   });
 
   test("mobile bottom tabbar navigates routes and tucks 백업 behind 더보기", async ({
@@ -403,4 +260,32 @@ test.describe("live parking-radar dashboard", () => {
       });
     }
   }
+});
+
+test("주차 웹은 위조 증명·다른 출처·경로 변형으로 조회 범위를 넓히지 않는다", async ({ request }) => {
+  const bootstrap = "/api/backend/v1/dashboard/bootstrap";
+  for (const name of ["x-transport-read-proof", "x-transport-admin-token", "x-transport-map-client", "x-ktt-api-key"]) {
+    expect((await request.get(bootstrap, { headers: { [name]: "invalid" } })).status()).toBe(403);
+  }
+  expect((await request.head(bootstrap)).status()).toBe(404);
+  expect((await request.get(bootstrap + "?airport_code=GMP&airport_code=CJU")).status()).toBe(403);
+  expect((await request.get("/api/backend/v1/dashboard/%62ootstrap", { maxRedirects: 0 })).status()).toBe(404);
+  expect((await request.post("/api/backend/v1/fees/calculate", {
+    headers: { origin: "https://other.example" }, data: { airport_code: "GMP" },
+  })).status()).toBe(403);
+});
+
+test("배포 확인용 health는 인증 없이 공개 메타데이터만 반환한다", async ({ request }) => {
+  const path = "/api/backend/health";
+  const response = await request.get(path, { maxRedirects: 0 });
+  expect(response.status()).toBe(200);
+  expect(response.headers()["x-transport-read-proof"]).toBeUndefined();
+  const body = await response.json();
+  expect(Object.keys(body).sort()).toEqual(["reference_artifacts", "reference_payload_fingerprint", "release_sha", "status"]);
+  expect(body.status).toBe("ok");
+  expect(body.reference_artifacts).toBe(body.reference_payload_fingerprint === null ? "disabled" : "enabled");
+  if (body.reference_payload_fingerprint !== null) expect(body.reference_payload_fingerprint).toMatch(/^[0-9a-f]{64}$/);
+  if (process.env.EXPECTED_RELEASE_SHA) expect(body.release_sha).toBe(process.env.EXPECTED_RELEASE_SHA);
+  expect((await request.post(path, { maxRedirects: 0 })).status()).toBe(404);
+  expect((await request.get("/api/backend/readyz", { maxRedirects: 0 })).status()).toBe(404);
 });

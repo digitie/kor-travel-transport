@@ -113,19 +113,30 @@ def test_readyz_follows_the_database(client, monkeypatch):
 
 
 def test_declared_security_matches_what_is_enforced(test_settings):
-    """토큰이 필요하다고 적은 경로는 토큰 없이 404이고, 적지 않은 경로는 토큰을 이유로 막지 않는다."""
+    """서비스와 관리 경로를 숨기고 나머지 데이터는 지정한 읽기 인증 없이는 열지 않는다."""
+    from app.core.external_reads import POLICY
     app = create_app(test_settings)
     schema = app.openapi()
-    assert set(schema["components"]["securitySchemes"]) == {"TransportServiceToken", "TransportAdminToken"}
+    assert set(schema["components"]["securitySchemes"]) == {
+        "TransportServiceToken", "TransportAdminToken", "TransportExternalKey", "TransportBrowserKey", "TransportReadProof",
+    }
     assert not {"HTTPValidationError", "ValidationError"} & set(schema["components"]["schemas"])
     with TestClient(app, raise_server_exceptions=False) as client:
         for path, methods in schema["paths"].items():
             for method, operation in methods.items():
-                guarded = "security" in operation
-                assert guarded == (path.startswith(("/v1/service/", "/v1/admin/", "/v1/transport/admin/", "/v1/ops/"))
-                                   and path != "/v1/admin/collector-status"), path
-                if guarded:
-                    assert client.request(method, path.replace("{", "").replace("}", "")).status_code == 404, path
+                if not path.startswith("/v1/"):
+                    assert not operation.get("security")
+                    continue
+                response = client.request(method, path.replace("{", "").replace("}", ""))
+                if path in POLICY.paths:
+                    assert operation["security"] == [{"TransportExternalKey": []}, {"TransportBrowserKey": []}]
+                    assert response.status_code == 401, path
+                elif (path.startswith(("/v1/service/", "/v1/admin/", "/v1/transport/admin/", "/v1/ops/"))
+                      and path != "/v1/admin/collector-status"):
+                    assert operation["security"] and response.status_code == 404, path
+                else:
+                    assert operation["security"] == [{"TransportReadProof": []}]
+                    assert response.status_code == 401, path
 
 
 @pytest.mark.parametrize("path,codes", [

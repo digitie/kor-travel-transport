@@ -40,7 +40,7 @@ async def test_ev_full_budget(client, monkeypatch, no_status_tail):
 
 
 def test_mobility_export_boundary(test_settings):
-    from fastapi.testclient import TestClient
+    from read_client import ReadClient as TestClient
 
     from app.main import create_app
 

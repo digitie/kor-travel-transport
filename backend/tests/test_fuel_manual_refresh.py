@@ -6,7 +6,7 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from opinet import OpinetRateLimitError
 from sqlalchemy import func, select
 

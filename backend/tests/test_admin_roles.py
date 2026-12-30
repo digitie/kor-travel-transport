@@ -79,6 +79,9 @@ OPERATOR_WRITES = {
 }
 #: 관리자(admin)만 하는 쓰기 — 키, 백업, DB 점검.
 ADMIN_WRITES = {
+    ("POST", "/v1/admin/api-keys"),
+    ("PATCH", "/v1/admin/api-keys/{key_id}"),
+    ("DELETE", "/v1/admin/api-keys/{key_id}"),
     ("POST", "/v1/admin/backups"),
     ("PATCH", "/v1/admin/settings"),
     ("POST", "/v1/admin/api-checks/{check_id}"),

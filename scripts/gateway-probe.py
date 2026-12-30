@@ -9,7 +9,7 @@
   `--memory 64m --memory-swap 65m`(swap 1MiB — systemd cgroup driver에서 `==`은 swap 무제한으로 풀린다)으로 띄우고
   유가 시험 끝에 cgroup memory.peak를 잰다.
 세 경우 모두 공식 entrypoint로 원본을 렌더링해 `nginx -t`를 실행하고, loopback 127.0.0.1:12302의 데이터 대역으로 동작을 확인한다.
-인증 확인 주소만 별도 loopback 대역으로 바꾼다. 포트·DNS·확인 주소 외의 치환은 허용하지 않는다.
+인증 확인 주소만 별도 loopback 대역으로 바꾼다. loopback 수신 주소·포트·DNS·확인 주소·합성 지도 증명 외의 치환은 허용하지 않는다.
 
 stub과 gateway는 운영처럼 host network를 쓴다(Linux Docker 엔진 필요: CI runner·WSL). 네트워크는
 이미지 pull만 쓴다. 실행: `python3 scripts/gateway-probe.py` (12301·12302·12307·12309가 비어 있어야 한다).
@@ -124,7 +124,12 @@ REVOKED = threading.Event()
 def credentials(app: str, source: str) -> tuple[str, str]:
     if app == "fuel" and source == DIRECT_ADDR:
         return "Authorization", "Bearer probe-android"
-    return "Cookie", f"__Host-kt-{app}=probe-{app}-session"
+    return "Cookie", f"__Host-kt-{app}=probe-{app}-session-0123456789abcdef"
+
+
+def map_proof(app: str) -> str:
+    # 고정된 시험 대역 값이다. 호스트의 서버 설정을 사용하지 않는다.
+    return f"synthetic-{app}-read-proof-" + "a" * 32
 
 
 class SessionStub(BaseHTTPRequestHandler):
@@ -144,7 +149,7 @@ class SessionStub(BaseHTTPRequestHandler):
             cookie = self.headers.get_all("Cookie") or []
             bearer = self.headers.get_all("Authorization") or []
             if cookie and not bearer:
-                for value, code in ((f"probe-{app}-session", 204), ("wrong", 200), ("outage", 503), ("redirect", 302)):
+                for value, code in ((f"probe-{app}-session-0123456789abcdef", 204), ("wrong", 200), ("created", 201), ("partial", 206), ("outage", 503), ("redirect", 302)):
                     if cookie == [f"__Host-kt-{app}={value}"]:
                         status = code
             if not cookie and app == "fuel" and bearer == ["Bearer probe-android"]:
@@ -174,13 +179,17 @@ class Stub(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
+    def verified_map(self, app: str) -> bool:
+        return (self.headers.get_all("X-Transport-Map-Client") == [app]
+                and self.headers.get_all("X-Transport-Read-Proof") == [map_proof(app)])
+
     def has_credentials(self) -> bool:
-        return any(k.lower() in {"authorization", "cookie", "x-service-token", "x-transport-admin-token",
+        return any(k.lower() in {"authorization", "cookie", "x-service-token", "x-transport-admin-token", "x-ktt-api-key",
                                  "x-kor-travel-transport-admin-proxy-secret", "proxy-authorization"}
                    for k in self.headers)
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.has_credentials():
+        if self.has_credentials() or (self.path == "/v1/transport/fuel/nearby" and not self.verified_map("fuel")):
             self.send_error(400)
             return
         payload = self.rfile.read(int(self.headers.get("Content-Length", "0")))
@@ -199,6 +208,12 @@ class Stub(BaseHTTPRequestHandler):
                 and self.has_credentials()):
             self.send_error(400)
             return
+        # 12301도 같은 조회를 사용한다. 지도 증명·표지가 제시되면 둘을 경로와 대조한다.
+        if "X-Transport-Map-Client" in self.headers or "X-Transport-Read-Proof" in self.headers:
+            if parts.path not in ("/health", "/readyz") and not self.verified_map(
+                    "ev" if parts.path.startswith("/v1/transport/ev/") else "fuel"):
+                self.send_error(403)
+                return
         params = dict(parse_qsl(parts.query, keep_blank_values=True))  # 같은 이름은 마지막 값(Starlette와 같다)
         seen = {
             "path": parts.path,
@@ -206,6 +221,7 @@ class Stub(BaseHTTPRequestHandler):
             "limit": params.get("limit"),
             "kind": params.get("kind"),
             "listener": self.headers.get_all("X-Transport-Listener") or [],
+            "map_client": self.headers.get_all("X-Transport-Map-Client") or [],
             "xff": self.headers.get_all("X-Forwarded-For") or [],
         }
         if parts.path.startswith("/v1/transport/ev/"):
@@ -300,7 +316,7 @@ def pull(image: str) -> None:
     if not run(["docker", "image", "inspect", image]).returncode:
         return
     for attempt in (1, 2):
-        result = run(["docker", "pull", "-q", image])
+        result = run(["docker", "pull", "--platform", "linux/amd64", "-q", image])
         if not result.returncode:
             return
         if attempt == 1:
@@ -316,25 +332,31 @@ class Gateway:
         self.container = f"gateway-probe-{name}-{uuid.uuid4().hex[:12]}"
 
     def base_args(self) -> list[str]:
-        return ["--platform", "linux/amd64", "--network", "host", "-e", f"{self.port_var}={self.port}", *self.run_args]
+        credentials = []
+        if self.name in ("ev", "fuel"):
+            credentials = ["-e", f"TRANSPORT_{self.name.upper()}_MAP_TOKEN={map_proof(self.name)}"]
+        return ["--pull=never", "--platform", "linux/amd64", "--network", "host", *credentials, "-e", f"{self.port_var}={self.port}", *self.run_args]
 
     def nginx_t(self) -> subprocess.CompletedProcess:
         return run(["docker", "run", "--rm", *self.base_args(), self.image, "nginx", "-t"])
 
     def start(self, auth_port: int) -> None:
-        args = [self.image]
+        # nginx -t는 원본을 검사하고, 실행 사본의 수신 주소와 인증 대역은 loopback으로 한정한다.
+        setup = """export NGINX_ENVSUBST_TEMPLATE_DIR=/tmp/probe-templates
+mkdir "$NGINX_ENVSUBST_TEMPLATE_DIR"
+file=$NGINX_ENVSUBST_TEMPLATE_DIR/default.conf.template
+sed 's/listen 0[.]0[.]0[.]0:/listen 127.0.0.1:/' /etc/nginx/templates/default.conf.template > "$file"
+grep -Fq 'listen 127.0.0.1:' "$file"
+"""
         if self.name in ("fuel", "ev"):
-            # nginx -t는 원본에서 실행한다. 동작 시험은 컨테이너 사본에서 확인 주소만 바꾼다.
             AUTH_PORTS[self.port] = self.name
             local = f"http://127.0.0.1:{auth_port}/map-auth/{self.name}/check"
             old = f"https://[$]{self.name}_auth_host/map-auth/{self.name}/check"
             self.local_check = local
-            args = ["--entrypoint", "/bin/sh", self.image, "-ec",
-                    'file=/etc/nginx/templates/default.conf.template\n'
-                    f"sed -i 's#{old}#{local}#' $file\n"
-                    f"grep -Fq 'proxy_pass {local};' $file\n"
-                    "! grep -q 'proxy_pass https:' $file || exit 1\n"
-                    "exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+            setup += (f"sed -i 's#{old}#{local}#' $file\n"
+                      f"grep -Fq 'proxy_pass {local};' $file\n")
+        setup += "! grep -q 'proxy_pass https:' $file || exit 1\nexec /docker-entrypoint.sh nginx -g 'daemon off;'"
+        args = ["--entrypoint", "/bin/sh", self.image, "-ec", setup]
         result = run(["docker", "run", "-d", "--name", self.container, *self.base_args(), *args])
         if result.returncode:
             raise SetupFailure(f"{self.name} 시작 실패: {result.stderr}")
@@ -426,6 +448,9 @@ def problem_of(body: bytes) -> dict:
 
 def check_render(gw: Gateway) -> None:
     expected = gw.template.read_text(encoding="utf-8").replace("${" + gw.port_var + "}", str(gw.port))
+    if gw.name in ("fuel", "ev"):
+        expected = expected.replace("${TRANSPORT_" + gw.name.upper() + "_MAP_TOKEN}", map_proof(gw.name))
+    expected = expected.replace("listen 0.0.0.0:", "listen 127.0.0.1:")
     rendered = gw.rendered()
     if gw.name in ("fuel", "ev"):
         resolvers = re.search(r"    resolver (.+) valid=60s ipv6=off;", rendered)
@@ -558,12 +583,7 @@ def check_history_log(gw: Gateway, minimum: int) -> None:
     check(f"{gw.name}: 추이 429 줄은 gateway 상한(uct=- ust=-) {minimum}건 이상 + backend 전달(ust=429) 1건",
           len(gateway_busy) >= minimum and len(backend_busy) == 1
           and len(rejected) == len(gateway_busy) + len(backend_busy), rejected[:3])
-    if gw.name == "fuel":
-        check("fuel: 거절한 추이 요청 원문을 오류 로그에 쓰지 않음", HISTORY not in stderr)
-        return
-    check(f"{gw.name}: 추이 상한 거절은 error log에 [warn] limiting connections 줄",
-          any("[warn]" in line and "limiting connections by zone" in line and "history" in line
-              for line in stderr.splitlines()), stderr[-600:])
+    check(f"{gw.name}: 오류 로그에 추이 요청 원문을 쓰지 않는다", HISTORY not in stderr)
 
 
 def check_no_temp_file(gw: Gateway) -> None:
@@ -771,7 +791,7 @@ def check_sessions(gw: Gateway) -> None:
     for i, (sent, source) in enumerate(invalid):
         status, headers, _ = request(port, path, sent, source=source, login=False)
         check(f"{app}: 잘못된 세션 또는 경계 {i} 거부", status == 401 and "set-cookie" not in headers, status)
-    for value in ("outage", "redirect", "wrong"):
+    for value in ("outage", "redirect", "wrong", "created", "partial"):
         status, headers, _ = request(port, path, [("Cookie", f"__Host-kt-{app}={value}")], login=False)
         check(f"{app}: 확인 결과 {value} 거부", 500 <= status < 600 and "set-cookie" not in headers, status)
     for url in ("/_map_check", f"/map-auth/{app}/check"):
@@ -785,9 +805,12 @@ def check_sessions(gw: Gateway) -> None:
           and CHECKS.count() == checks)
     for url in data:
         for source in ((BFF_ADDR, DIRECT_ADDR) if app == "fuel" else (BFF_ADDR,)):
-            status, headers, _ = request(port, url, [("X-Service-Token", "probe"), ("Proxy-Authorization", "probe")],
-                                         source=source)
+            before = RECORDER.count()
+            status, headers, _ = request(port, url, [("X-Service-Token", "probe"), ("Proxy-Authorization", "probe"),
+                                          ("X-Transport-Read-Proof", "forged"), ("X-Transport-Map-Client", "other"),
+                                          ("X-KTT-API-Key", "external")], source=source)
             check(f"{app}: 인증 후 {source} {url} 조회, 쿠키 미노출", status == 200
+                  and RECORDER.count() == before + 1 and RECORDER.last()["map_client"] == [app]
                   and "set-cookie" not in headers and headers.get("cache-control") == ["private, no-store"], status)
     for source in ((BFF_ADDR, DIRECT_ADDR) if app == "fuel" else (BFF_ADDR,)):
         previous = CHECKS.count()
@@ -804,7 +827,7 @@ def check_sessions(gw: Gateway) -> None:
     check(f"{app}: 확인 경로·헤더·본문 격리", all(r["valid"] for r in CHECKS.requests))
     logs = "".join(gw.logs())
     check(f"{app}: 자격 정보와 임의 경로를 로그에 남기지 않음",
-          all(v not in logs for v in (cookie[1], "probe-android", "extra=probe", "map-auth/", "q=probe")))
+          all(v not in logs for v in (cookie[1], map_proof(app), "probe-android", "extra=probe", "map-auth/", "q=probe")))
 
 
 def probe_fuel(gw: Gateway) -> None:
@@ -1001,7 +1024,7 @@ def probe_fuel(gw: Gateway) -> None:
         sock.close()
 
     _, stderr = gw.logs()
-    check("fuel: 상한 거절 요청 원문을 오류 로그에 쓰지 않음", places not in stderr)
+    check("fuel: 상한 거절을 오류 로그에 원문으로 쓰지 않는다", "/v1/transport/fuel/places" not in stderr)
     stdout, _ = gw.logs()
     rejected = [line for line in stdout.splitlines() if '"GET /v1/transport/fuel/places" 429 ' in line]
     gateway_busy = [line for line in rejected if " uct=- " in line]
@@ -1023,7 +1046,7 @@ def probe_fuel(gw: Gateway) -> None:
 
 def check_ev_compose() -> None:
     env = dict(os.environ, TRANSPORT_EV_RELEASE_SHA="a" * 40, TRANSPORT_EV_GATEWAY_IMAGE="probe:gateway",
-               TRANSPORT_EV_WEB_IMAGE="probe:web", NEXT_PUBLIC_VWORLD_API_KEY="probe")
+               TRANSPORT_EV_WEB_IMAGE="probe:web", NEXT_PUBLIC_VWORLD_API_KEY="probe", TRANSPORT_EV_MAP_TOKEN="probe")
     for key in ("TRANSPORT_EV_API_PORT", "TRANSPORT_EV_WEB_PORT", "COMPOSE_PROJECT_NAME"):
         env.pop(key, None)
     result = run(["docker", "compose", "--env-file", os.devnull, "-f", str(ROOT / "docker-compose.ev.yml"),
@@ -1035,7 +1058,7 @@ def check_ev_compose() -> None:
     check("ev: 공개 두 역할만 분리", config["name"] == "kor-travel-transport-ev"
           and set(services) == {"ev-api-gateway", "ev-web"})
     expected = {
-        "ev-api-gateway": {"TRANSPORT_EV_API_PORT": "12309"},
+        "ev-api-gateway": {"TRANSPORT_EV_API_PORT": "12309", "TRANSPORT_EV_MAP_TOKEN": "probe"},
         "ev-web": {"TRANSPORT_UI_MODE": "ev", "TRANSPORT_UI_PUBLIC_ORIGIN": "https://ev.digitie.mywire.org",
                    "TRANSPORT_EV_WEB_PORT": "12310", "BACKEND_INTERNAL_URL": "http://127.0.0.1:12309"},
     }
@@ -1072,7 +1095,12 @@ def probe_ev(gw: Gateway) -> None:
         check("ev: 원문 조회와 응답 본문 보존", status == 200 and seen and json.loads(body) == {"stub": True, **seen}
               and seen["path"] == path.partition("?")[0] and seen["query"] == path.partition("?")[2])
         check("ev: 공개 읽기만 전달", seen and seen["method"] == "GET" and seen["listener"] == ["public"]
-              and set(seen["headers"]) <= {"host", "connection", "x-transport-listener"})
+              and seen["map_client"] == ["ev"]
+              and [key for key in seen["headers"] if key != "connection"] == [
+                  "host", "x-transport-listener", "x-transport-map-client", "x-transport-read-proof",
+              ], seen and seen["headers"])
+        if path == base and seen:
+            print("INFO ev: upstream header names", seen["headers"])
         check("ev: 공개 출처 하나만 허용", h.get("access-control-allow-origin") == [origin]
               and not {"set-cookie", "access-control-allow-credentials", "server-timing"} & h.keys())
     status, h, body = request(port, detail, [("Origin", origin + ".invalid")], "HEAD")
@@ -1119,12 +1147,70 @@ def probe_ev(gw: Gateway) -> None:
           ("probe-ev", "%EC%84%9C", "서울", "126.912345", "AB-_09", "backend-busy")))
 
 
+def check_map_web(gw: Gateway) -> None:
+    """빌드한 Next 중계 → 실제 gateway → 합성 인증·데이터. 외부 로그인 주소는 호출하지 않는다."""
+    frontend = ROOT / "packages/kor-travel-transport-admin/frontend"
+    if not (frontend / ".next/standalone/server.js").is_file():
+        raise SetupFailure("관리 frontend의 npm run build가 먼저 필요합니다.")
+    app = gw.name
+    if gw.port != {"ev": 12309, "fuel": 12307}[app]:
+        raise SetupFailure("지도 웹은 고정 loopback 포트만 사용합니다.")
+    with socket.socket() as sock:
+        sock.bind((BFF_ADDR, 0))
+        port = sock.getsockname()[1]
+    env = {
+        "PATH": os.environ["PATH"], "NEXT_TELEMETRY_DISABLED": "1",
+        "TRANSPORT_UI_MODE": app, "TRANSPORT_UI_PUBLIC_ORIGIN": f"http://{BFF_ADDR}:{port}",
+        "BACKEND_INTERNAL_URL": f"http://{BFF_ADDR}:{gw.port}",
+    }
+    path = f"/api/public/{app}/stations"
+    cmd = ["node", str(ROOT / "scripts/start-standalone-web.mjs"), "--hostname", BFF_ADDR, "--port", str(port)]
+    with subprocess.Popen(cmd, cwd=frontend, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as web:
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and web.poll() is None:
+                try:
+                    status = request(port, path)[0]
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                raise SetupFailure(f"{app}: 격리 웹 기동 실패")
+            check(f"{app}: 웹 비로그인 거절", status == 401)
+            forged = [("X-Transport-Read-Proof", "forged"), ("X-Transport-Map-Client", app),
+                      ("Authorization", "Bearer probe-android"), ("X-KTT-API-Key", "external")]
+            before = RECORDER.count()
+            check(f"{app}: 클라이언트가 제출한 증명은 로그인 대체 불가",
+                  request(port, path, forged)[0] == 401 and RECORDER.count() == before)
+            cookie = credentials(app, BFF_ADDR)
+            sent = [cookie, *forged]
+            previous = CHECKS.count()
+            status, headers, body = request(port, path, sent)
+            check(f"{app}: 웹 세션을 확인한 뒤에만 지도별 증명 전달",
+                  status == 200 and CHECKS.count() == previous + 1 and RECORDER.count() == before + 1
+                  and RECORDER.last()["map_client"] == [app] and "set-cookie" not in headers
+                  and "no-store" in headers.get("cache-control", [""])[0]
+                  and map_proof(app).encode() not in body and cookie[1].encode() not in body, status)
+            REVOKED.set()
+            status = request(port, path, sent)[0]
+            check(f"{app}: 동일 쿠키 폐기 직후 웹 재조회 차단",
+                  status == 401 and CHECKS.count() == previous + 2 and RECORDER.count() == before + 1, status)
+        finally:
+            REVOKED.clear()
+            web.terminate()
+            try:
+                web.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                web.kill()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--admin-port", type=int, default=12301)
     parser.add_argument("--fuel-port", type=int, default=12307)
     parser.add_argument("--ev-port", type=int, default=12309)
     parser.add_argument("--keep", action="store_true", help="끝난 뒤 컨테이너를 지우지 않는다(디버그)")
+    parser.add_argument("--with-map-web", action="store_true", help="미리 빌드한 Next 중계와 세션 폐기까지 확인")
     args = parser.parse_args()
 
     started = time.time()
@@ -1152,7 +1238,7 @@ def main() -> int:
                 target = Path(context) / template.relative_to(ROOT)
                 target.parent.mkdir(parents=True)
                 shutil.copy(template, target)
-                built = run(["docker", "buildx", "build", "--platform", "linux/amd64", "--load", "-q", "-t", tag, "-f", str(dockerfile), context])
+                built = run(["docker", "buildx", "build", "--network", "none", "--platform", "linux/amd64", "--load", "-q", "-t", tag, "-f", str(dockerfile), context])
                 if built.returncode:
                     raise SetupFailure(f"{tag} gateway build: {built.stderr[-1500:]}")
 
@@ -1183,6 +1269,9 @@ def main() -> int:
             check_sessions(fuel)
             probe_ev(ev)
             probe_fuel(fuel)
+            if args.with_map_web:
+                check_map_web(ev)
+                check_map_web(fuel)
     except SetupFailure as error:
         print(f"SETUP FAIL {error}", flush=True)
         return 1

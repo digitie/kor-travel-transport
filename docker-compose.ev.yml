@@ -15,6 +15,7 @@ services:
     mem_limit: 64m
     memswap_limit: 65m
     environment:
+      TRANSPORT_EV_MAP_TOKEN: "${TRANSPORT_EV_MAP_TOKEN:-}"
       TRANSPORT_EV_API_PORT: "12309"
     healthcheck:
       test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:12309/readyz"]

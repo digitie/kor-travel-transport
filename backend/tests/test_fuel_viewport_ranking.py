@@ -19,7 +19,7 @@ VIEWPORT = {**CENTER, "search_area": "viewport", "bounds": BOUNDS}
 def group(client, body):
     response = client.post(PATH, json=body)
     assert response.status_code == 200, response.text
-    assert response.headers["cache-control"] == "no-store"
+    assert response.headers.get_list("cache-control") == ["private, no-store"]
     result = response.json()
     assert result["search_area"] == body["search_area"]
     product, = result["products"]

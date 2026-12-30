@@ -11,6 +11,7 @@ from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
+from transport_read_probe import read_request
 
 
 def main():
@@ -35,7 +36,7 @@ def main():
         started = monotonic()
         record = {"at": datetime.now(UTC).isoformat(), "route": urlsplit(path).path}
         try:
-            with urlopen(args.base_url.rstrip("/")+path, timeout=5) as response:
+            with urlopen(read_request(args.base_url, path), timeout=5) as response:
                 body = response.read()
                 record.update(status=response.status, bytes=len(body),
                               server_timing=response.headers.get("Server-Timing"))

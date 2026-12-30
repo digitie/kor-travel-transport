@@ -135,13 +135,13 @@ def test_admin_backups_work_with_valid_token(tmp_path: Path) -> None:
     assert download.content == b"PGDMP-secret-data"
 
 
-def test_collector_status_stays_public(tmp_path: Path) -> None:
+def test_dashboard_and_collector_require_read_proof(tmp_path: Path) -> None:
     with _client(tmp_path, TOKEN) as client:
         response = client.get("/v1/admin/collector-status")
         bootstrap = client.get("/v1/dashboard/bootstrap")
 
-    assert response.status_code == 200
-    assert bootstrap.status_code == 200
+    assert response.status_code == 401
+    assert bootstrap.status_code == 401
 
 
 def test_transport_admin_routes_work_with_valid_token(tmp_path: Path) -> None:

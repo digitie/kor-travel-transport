@@ -49,7 +49,7 @@ def _proxied_locations(text):
     return found
 
 
-def test_fuel_compose_is_separate_two_role_reader_without_database_or_secrets():
+def test_fuel_compose_is_separate_two_role_reader_with_only_its_map_proof():
     config = yaml.safe_load((ROOT / "docker-compose.fuel.yml").read_text())
     assert config["name"] == "kor-travel-transport-fuel"
     services = config["services"]
@@ -57,7 +57,9 @@ def test_fuel_compose_is_separate_two_role_reader_without_database_or_secrets():
     assert all(service["network_mode"] == "host" for service in services.values())
     assert all("env_file" not in service and "volumes" not in service for service in services.values())
     gateway, web = services["fuel-api-gateway"], services["fuel-web"]
-    assert set(gateway["environment"]) == {"TRANSPORT_FUEL_API_PORT"}
+    assert set(gateway["environment"]) == {"TRANSPORT_FUEL_API_PORT", "TRANSPORT_FUEL_MAP_TOKEN"}
+    assert gateway["environment"]["TRANSPORT_FUEL_MAP_TOKEN"] == "${TRANSPORT_FUEL_MAP_TOKEN:-}"
+    assert "TRANSPORT_FUEL_MAP_TOKEN" not in web["environment"]
     assert gateway["environment"]["TRANSPORT_FUEL_API_PORT"].endswith(":-12307}")
     assert web["environment"]["TRANSPORT_UI_MODE"] == "fuel"
     assert web["environment"]["BACKEND_INTERNAL_URL"].startswith("http://127.0.0.1:")
@@ -150,7 +152,11 @@ def test_only_verified_sessions_reach_fuel_and_ev_readers():
         assert f"auth_request_set ${app}_check_status $upstream_status;" in server
         assert "proxy_pass_request_headers off;" in server
         assert 'add_header Cache-Control "private, no-store" always;' in server
-        assert 'default "";\n    204 http://127.0.0.1:12302;' in text
+        token = "TRANSPORT_" + app.upper() + "_MAP_TOKEN"
+        assert f'map ${app}_check_status ${app}_map_proof {{\n    default "";\n    204 "${{{token}}}";\n}}' in text
+        assert f'map ${app}_map_proof ${app}_reader {{\n    "" "";\n    default http://127.0.0.1:12302;\n}}' in text
+        assert f"proxy_set_header X-Transport-Map-Client {app};" in server
+        assert f"proxy_set_header X-Transport-Read-Proof ${app}_map_proof;" in server
         assert text.count("auth_request off;") == 3
         for path in ("health", "readyz"):
             block = text.split(f"    location = /{path} {{", 1)[1].split("\n    }", 1)[0]

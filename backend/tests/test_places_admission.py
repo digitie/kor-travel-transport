@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from read_client import TEST_ADMIN, proof
 from anyio import CapacityLimiter
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -261,7 +262,8 @@ def test_places_route_coalesces_identical_waiting_requests_and_rejects_overflow(
             holder = asyncio.create_task(gate.run(("other",), other_reader))
             await settle()
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver",
+                                         headers={"x-transport-read-proof": proof(TEST_ADMIN)}) as http:
                 path = f"{PLACES}?kinds=rail_station,airport&limit=20"
                 same = [asyncio.create_task(http.get(path)) for _ in range(3)]
                 await wait_until(lambda: gate.stats["coalesced"] == 2)
@@ -329,7 +331,8 @@ def test_fuel_detail_waits_for_validation_limiter_without_holding_a_connection(t
             limiter = app.state.fuel_map_limiter = CapacityLimiter(1)
             await limiter.acquire()
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver",
+                                         headers={"x-transport-read-proof": proof(TEST_ADMIN)}) as http:
                 pending = asyncio.create_task(http.get(f"{PLACES}?kind=fuel_station&limit=10"))
                 try:
                     await wait_until(lambda: limiter.statistics().tasks_waiting == 1)
@@ -432,7 +435,7 @@ def test_real_server_socket_close_frees_the_waiting_slot(test_settings):
         serving = asyncio.create_task(server.serve(sockets=[listener]))
         holder = None
         release = asyncio.Event()
-        request = f"GET {PLACES}?kinds=rail_station&limit=5 HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        request = f"GET {PLACES}?kinds=rail_station&limit=5 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Transport-Read-Proof: {proof(TEST_ADMIN)}\r\n"
         try:
             await wait_until(lambda: server.started, timeout=30)
             gate = app.state.place_map_gate = PlaceMapGate(max_running=1, max_waiting=1)

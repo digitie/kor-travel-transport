@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 
 from app.main import create_app
 from app.models import FuelPriceSnapshot, FuelStation

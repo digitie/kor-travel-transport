@@ -122,3 +122,28 @@ def test_audit_fails_when_canceling_run_lost_worker_but_app_is_running(monkeypat
 
     assert verifier.main() == 1
     assert "앱 고아 수집 실행 의심: 17" in capsys.readouterr().err
+
+
+def test_collector_probe_requires_non_redirectable_read_proof(monkeypatch):
+    import io
+
+    import pytest
+
+    verifier = _verifier()
+    seen = []
+
+    def receive(request, timeout):
+        seen.append(request)
+        return io.BytesIO(b'{"running_runs":[],"running_run_count":0}')
+
+    monkeypatch.setattr(verifier, "urlopen", receive)
+    monkeypatch.delenv("TRANSPORT_ADMIN_READ_PROOF", raising=False)
+    with pytest.raises(RuntimeError, match="증명"):
+        verifier.running_app_runs()
+    assert not seen
+    monkeypatch.setenv("TRANSPORT_ADMIN_READ_PROOF", "a" * 64)
+    assert verifier.running_app_runs() == []
+    request, = seen
+    assert request.full_url == "http://127.0.0.1:12302/v1/transport/collector-status"
+    assert request.unredirected_hdrs["X-transport-read-proof"] == "a" * 64
+    assert not request.headers

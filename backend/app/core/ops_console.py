@@ -64,6 +64,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from app.core import service_keys
 from app.core.admin_headers import AdminHeaderNamesMiddleware
 from app.core.problem_fields import ProblemFieldsMiddleware
 from app.models import collection_loads
@@ -160,6 +161,7 @@ def configured_secrets(settings: Any) -> tuple[str, ...]:
         "transport_fuel_mcp_vworld_browser_key",
     )
     raw = {str(getattr(settings, name, None) or "").strip() for name in names}
+    raw.update(service_keys.read_secrets(settings))
     raw.add(str(getattr(settings, "kt_ops_telegram_bot_token", None) or "").strip())
     for name in ("openai_api_key", "transport_metrics_token"):
         secret = getattr(settings, name, None)

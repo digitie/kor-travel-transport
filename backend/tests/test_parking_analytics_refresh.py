@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from sqlalchemy import select, text
 
 from app.core.time_utils import now_utc, serialize_utc, to_seoul

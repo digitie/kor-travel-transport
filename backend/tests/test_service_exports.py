@@ -27,7 +27,7 @@ from app.services.transport_collection import (
     HighwayPayload,
     upsert_latest_fuel_prices,
 )
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from krex import Incident, RestArea, RestAreaFuelPrice
 from sqlalchemy import select
 

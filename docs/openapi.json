@@ -20015,6 +20015,359 @@
         "title": "ProviderStatusResponse",
         "type": "object"
       },
+      "PublicApiKeyIssue": {
+        "additionalProperties": false,
+        "description": "발급 요청. 한도는 반드시 보내며 ``null``은 제한 없음이다.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Day"
+          },
+          "per_minute": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Minute"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Scopes",
+            "type": "array"
+          },
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "per_minute",
+          "per_day"
+        ],
+        "title": "PublicApiKeyIssue",
+        "type": "object"
+      },
+      "PublicApiKeyIssued": {
+        "properties": {
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/PublicApiKeyItem"
+          }
+        },
+        "required": [
+          "api_key",
+          "item"
+        ],
+        "title": "PublicApiKeyIssued",
+        "type": "object"
+      },
+      "PublicApiKeyItem": {
+        "description": "목록의 한 줄. ``sites``가 ``null``이면 받는 방법에 제한이 없는 예전 키다.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key_hint": {
+            "title": "Key Hint",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Day"
+          },
+          "per_minute": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Minute"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sites"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "expired",
+              "revoked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "today_limited": {
+            "title": "Today Limited",
+            "type": "integer"
+          },
+          "today_requests": {
+            "title": "Today Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "key_hint",
+          "status",
+          "scopes",
+          "created_at",
+          "created_by",
+          "expires_at",
+          "revoked_at",
+          "revoked_by",
+          "per_minute",
+          "per_day",
+          "sites",
+          "last_used_at",
+          "today_requests",
+          "today_limited"
+        ],
+        "title": "PublicApiKeyItem",
+        "type": "object"
+      },
+      "PublicApiKeyUpdate": {
+        "additionalProperties": false,
+        "description": "발급한 뒤 바꾸는 요청. 보낸 항목만 바꾼다. ``null``은 제한 없음이나 만료 없음이다.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "per_day": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Day"
+          },
+          "per_minute": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Minute"
+          },
+          "sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sites"
+          }
+        },
+        "title": "PublicApiKeyUpdate",
+        "type": "object"
+      },
+      "PublicApiKeyUsageItem": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "integer"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key_id",
+          "day",
+          "operation",
+          "requests",
+          "limited"
+        ],
+        "title": "PublicApiKeyUsageItem",
+        "type": "object"
+      },
       "PublicFuelPageProduct": {
         "properties": {
           "cohort_revision": {
@@ -25000,6 +25353,21 @@
         "name": "X-Kor-Travel-Transport-Admin-Proxy-Secret",
         "type": "apiKey"
       },
+      "TransportBrowserKey": {
+        "in": "query",
+        "name": "key",
+        "type": "apiKey"
+      },
+      "TransportExternalKey": {
+        "in": "header",
+        "name": "X-KTT-API-Key",
+        "type": "apiKey"
+      },
+      "TransportReadProof": {
+        "in": "header",
+        "name": "X-Transport-Read-Proof",
+        "type": "apiKey"
+      },
       "TransportServiceToken": {
         "description": "내부 서비스가 쓰는 토큰. 맞지 않으면 404다.",
         "in": "header",
@@ -25145,6 +25513,321 @@
           }
         ],
         "summary": "Run Admin Check"
+      }
+    },
+    "/v1/admin/api-keys": {
+      "get": {
+        "operationId": "listing_v1_admin_api_keys_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PublicApiKeyItem"
+                  },
+                  "title": "Response Listing V1 Admin Api Keys Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "TransportAdminToken": []
+          }
+        ],
+        "summary": "Listing"
+      },
+      "post": {
+        "operationId": "issue_v1_admin_api_keys_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicApiKeyIssue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicApiKeyIssued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "TransportAdminToken": []
+          }
+        ],
+        "summary": "Issue"
+      }
+    },
+    "/v1/admin/api-keys/{key_id}": {
+      "delete": {
+        "operationId": "revoke_v1_admin_api_keys__key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicApiKeyItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "TransportAdminToken": []
+          }
+        ],
+        "summary": "Revoke"
+      },
+      "patch": {
+        "operationId": "change_v1_admin_api_keys__key_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicApiKeyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicApiKeyItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "TransportAdminToken": []
+          }
+        ],
+        "summary": "Change"
+      }
+    },
+    "/v1/admin/api-keys/{key_id}/usage": {
+      "get": {
+        "operationId": "usage_v1_admin_api_keys__key_id__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PublicApiKeyUsageItem"
+                  },
+                  "title": "Response Usage V1 Admin Api Keys  Key Id  Usage Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "TransportAdminToken": []
+          }
+        ],
+        "summary": "Usage"
       }
     },
     "/v1/admin/auth-events": {
@@ -25720,6 +26403,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Admin Collector Status"
       }
     },
@@ -25941,6 +26629,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Airports"
       }
     },
@@ -26009,6 +26702,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Dashboard Analytics"
       }
     },
@@ -26066,6 +26764,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Dashboard Bootstrap"
       }
     },
@@ -26124,6 +26827,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Calculate Fees"
       }
     },
@@ -26201,6 +26909,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Flight Status"
       }
     },
@@ -26283,6 +26996,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Holiday Summary"
       }
     },
@@ -29604,6 +30322,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Parking By Hour"
       }
     },
@@ -29692,6 +30415,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Parking By Weekday"
       }
     },
@@ -29780,6 +30508,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Parking By Weekday Hour"
       }
     },
@@ -29864,6 +30597,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Holiday Patterns"
       }
     },
@@ -29964,6 +30702,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Threshold Events"
       }
     },
@@ -30060,6 +30803,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Threshold Insights"
       }
     },
@@ -30217,6 +30965,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Parking Time Series"
       }
     },
@@ -30273,6 +31026,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Parking Current"
       }
     },
@@ -30392,6 +31150,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Parking History"
       }
     },
@@ -30472,6 +31235,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Parking Arrival Outlook"
       }
     },
@@ -35514,6 +36282,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -35524,7 +36312,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -35535,6 +36343,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Bus Connections"
       }
     },
@@ -35608,6 +36424,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -35618,7 +36454,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -35629,6 +36485,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Bus Terminals"
       }
     },
@@ -35723,6 +36587,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -35784,6 +36668,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Bus Timetable"
       }
     },
@@ -35801,7 +36693,47 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -35812,6 +36744,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Collector Status"
       }
     },
@@ -36196,6 +37136,11 @@
             }
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Ev Map"
       }
     },
@@ -36317,6 +37262,11 @@
             }
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Ev Search"
       }
     },
@@ -36646,6 +37596,11 @@
             }
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Ev Stations"
       }
     },
@@ -36744,6 +37699,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Ev Station"
       }
     },
@@ -37334,7 +38294,7 @@
             "description": "Successful Response",
             "headers": {
               "X-Limit-Applied": {
-                "description": "이 응답의 장소 목록에 실제로 적용된 limit(합계 상한, 정수. 여러 종류면 종류마다 나눠 읽는다). 목록 응답(clustered=false)에만 있고 낮은 축척 요약(clustered=true)에는 없다. 공개 gateway는 limit을 900으로 바꿔 전달하므로(생략=기본, 900 초과=상한) 요청한 값보다 작으면 상한에 묶인 것이다. 생략하면 기본값(gateway 900, backend 직접 1000)이다. 실제로 잘렸는지는 본문 truncated·kind_totals로 본다. fuel-api(12307)의 /v1/transport/fuel/places도 같은 header를 주고 CORS Access-Control-Expose-Headers로 노출한다. transport-api(12301)에는 CORS가 없어 다른 출처 브라우저는 읽을 수 없다.",
+                "description": "이 응답의 장소 목록에 실제로 적용된 limit(합계 상한, 정수. 여러 종류면 종류마다 나눠 읽는다). 목록 응답(clustered=false)에만 있고 낮은 축척 요약(clustered=true)에는 없다. 공개 gateway는 limit을 900으로 바꿔 전달하므로(생략=기본, 900 초과=상한) 요청한 값보다 작으면 상한에 묶인 것이다. 생략하면 기본값(gateway 900, backend 직접 1000)이다. 실제로 잘렸는지는 본문 truncated·kind_totals로 본다. fuel-api(12307)의 /v1/transport/fuel/places도 같은 header를 주고 CORS Access-Control-Expose-Headers로 노출한다. transport-api(12301)는 허용 사이트의 브라우저 키로 확인한 경우에만 이 헤더를 다른 출처에도 노출한다.",
                 "schema": {
                   "maximum": 5000,
                   "minimum": 1,
@@ -37344,6 +38304,26 @@
             }
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37392,6 +38372,16 @@
             },
             "description": "애플리케이션 오류"
           },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "504": {
             "content": {
               "application/problem+json": {
@@ -37412,6 +38402,14 @@
             }
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Place Features"
       }
     },
@@ -37440,6 +38438,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Ferry Reference"
       }
     },
@@ -37469,6 +38472,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Area Catalog"
       }
     },
@@ -37566,6 +38574,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Transport Nearby Fuel"
       }
     },
@@ -37800,6 +38813,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Fuel Price Distribution"
       }
     },
@@ -37895,6 +38913,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -37905,7 +38943,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37916,6 +38974,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Fuel Stations"
       }
     },
@@ -38030,6 +39096,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -38059,6 +39145,16 @@
               }
             },
             "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "500": {
             "content": {
@@ -38110,6 +39206,14 @@
             }
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Station Price History"
       }
     },
@@ -38183,6 +39287,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38193,7 +39317,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -38204,6 +39348,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Fuel Statistics"
       }
     },
@@ -38322,6 +39474,26 @@
           "304": {
             "description": "If-None-Match와 같은 ETag"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38351,8 +39523,26 @@
               }
             },
             "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Fuel Statistics History"
       }
     },
@@ -38412,6 +39602,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38422,7 +39632,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -38433,6 +39663,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Highway Incidents"
       }
     },
@@ -38527,6 +39765,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Road Traffic"
       }
     },
@@ -38555,6 +39798,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Roads"
       }
     },
@@ -38614,6 +39862,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38624,7 +39892,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -38635,6 +39923,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Highway Traffic"
       }
     },
@@ -38726,6 +40022,11 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportReadProof": []
+          }
+        ],
         "summary": "Page"
       }
     },
@@ -38791,6 +40092,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38801,7 +40122,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -38812,6 +40153,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "List Parking",
         "tags": [
           "parking-reference"
@@ -38845,6 +40194,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38855,7 +40224,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -38866,6 +40255,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Detail Parking",
         "tags": [
           "parking-reference"
@@ -38910,6 +40307,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38920,7 +40337,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -38931,6 +40368,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Stored Port Timetables"
       }
     },
@@ -38970,6 +40415,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -38979,6 +40444,16 @@
               }
             },
             "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "500": {
             "content": {
@@ -39001,6 +40476,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Port Timetable"
       }
     },
@@ -39018,7 +40501,47 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39029,6 +40552,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Providers"
       }
     },
@@ -39072,6 +40603,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -39092,7 +40643,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39103,6 +40674,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Rail Departures"
       }
     },
@@ -39119,6 +40698,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "429": {
             "content": {
@@ -39161,6 +40760,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Catalog"
       }
     },
@@ -39205,6 +40812,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -39244,8 +40871,26 @@
               }
             },
             "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Guide"
       }
     },
@@ -39274,6 +40919,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
           },
           "422": {
             "content": {
@@ -39336,6 +41001,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Stations"
       }
     },
@@ -39436,6 +41109,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -39507,6 +41200,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Timetable"
       }
     },
@@ -39525,7 +41226,47 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39536,6 +41277,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Metro Stations"
       }
     },
@@ -39599,6 +41348,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -39619,7 +41388,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39630,6 +41419,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Coded Rail Timetable"
       }
     },
@@ -39693,6 +41490,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -39713,7 +41530,27 @@
             },
             "description": "요청 검증 오류"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39724,6 +41561,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Rail Timetables"
       }
     },
@@ -39771,6 +41616,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -39810,6 +41675,16 @@
             },
             "description": "애플리케이션 오류"
           },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "504": {
             "content": {
               "application/problem+json": {
@@ -39821,6 +41696,14 @@
             "description": "애플리케이션 오류"
           }
         },
+        "security": [
+          {
+            "TransportExternalKey": []
+          },
+          {
+            "TransportBrowserKey": []
+          }
+        ],
         "summary": "Transport Statistics"
       }
     },

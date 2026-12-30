@@ -169,11 +169,13 @@ def test_all_products_order_scope_key_requirement_and_validation(client):
 def test_etag_and_cache_control(client):
     _publish_days(client, 2)
     first = _history(client)
-    assert first.headers["cache-control"] == "private, no-cache"
+    assert first.status_code == 200
+    assert first.headers.get_list("cache-control") == ["private, no-store"]
     etag = first.headers["etag"]
     assert etag.startswith('W/"')
     cached = client.get("/v1/transport/fuel/statistics/history", headers={"If-None-Match": etag})
     assert cached.status_code == 304 and cached.content == b"" and cached.headers["etag"] == etag
+    assert cached.headers.get_list("cache-control") == ["private, no-store"]
     assert _history(client, bucket="week").headers["etag"] != etag
 
 

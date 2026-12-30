@@ -12,7 +12,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.testclient import TestClient
+from read_client import ReadClient as TestClient
 from sqlalchemy import delete, event, select, text, update
 
 from app.core.time_utils import ensure_tz

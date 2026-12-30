@@ -58,6 +58,8 @@ describe("public backend proxy refuses admin operations", () => {
   }
 
   test("still proxies the public read-only collector status", async () => {
+    vi.stubEnv("BACKEND_INTERNAL_URL", "http://backend:8000");
+    vi.stubEnv("TRANSPORT_PARKING_WEB_TOKEN", "parking-only-synthetic-".repeat(2));
     const fetchMock = vi.fn(async () => Response.json({ scheduler_enabled: true }));
     vi.stubGlobal("fetch", fetchMock);
     const { GET } = await import("@/app/api/backend/[...path]/route");
@@ -67,7 +69,7 @@ describe("public backend proxy refuses admin operations", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledWith("http://test-backend:8000/v1/admin/collector-status", expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith("http://backend:8000/v1/admin/collector-status", expect.anything());
   });
 
   test("encodes forwarded segments so a decoded separator cannot change the upstream path", async () => {
