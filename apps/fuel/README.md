@@ -34,14 +34,14 @@ npm run android
 
 ## Android 패키지와 로컬 설정
 
-Android 패키지 이름은 `fuel.digitie.org`다. `app.json`의 `expo.android.package`에서 Expo가 Gradle의 `applicationId`·`namespace`와 Kotlin 진입점의 패키지를 생성한다. 생성한 `android/`는 커밋하지 않는다. 기존 네이티브 프로젝트가 남아 있다면 직접 수정한 내용을 먼저 보존하고 깨끗한 작업 사본에서 다음과 같이 확인한다.
+Android 패키지 이름은 `org.digitie.fuel`다. `app.json`의 `expo.android.package`에서 Expo가 Gradle의 `applicationId`·`namespace`와 Kotlin 진입점의 패키지를 생성한다. 생성한 `android/`는 커밋하지 않는다. 기존 네이티브 프로젝트가 남아 있다면 직접 수정한 내용을 먼저 보존하고 깨끗한 작업 사본에서 다음과 같이 확인한다.
 
 ```sh
 npx --no-install expo prebuild --platform android --no-install
 node scripts/check-android-package.mjs
 ```
 
-기존 `org.digitie.fuel` 설치본과는 서명 인증서가 같아도 서로 다른 앱이다. 새 앱을 설치해도 기존 앱은 업데이트되지 않고 두 앱이 함께 남을 수 있다. 위치 권한과 필터·지도 설정은 자동 이전되지 않는다. 두 앱이 같은 링크와 `digitie-fuel` 스킴을 처리할 수 있으므로 전환 시 기본 앱 설정과 링크 열기를 확인한다.
+기존 `fuel.digitie.org` 설치본과는 서명 인증서가 같아도 서로 다른 앱이다. 새 앱을 설치해도 기존 앱은 업데이트되지 않고 두 앱이 함께 남을 수 있다. 위치 권한과 필터·지도 설정은 자동 이전되지 않는다. 두 앱이 같은 링크와 `digitie-fuel` 스킴을 처리할 수 있으므로 전환 시 기본 앱 설정과 링크 열기를 확인한다.
 
 Firebase Android 클라이언트 파일을 보관할 로컬 경로는 저장소 루트 기준 `apps/fuel/google-services.json`이다. 해당 파일과 중복 다운로드본은 Git·Docker·EAS에서 제외한다. 내용은 공유하거나 로그에 남기지 않는다. 현재 Expo 설정은 이 파일을 사용하지 않는다. Google 로그인은 시스템 브라우저에서 진행하며 Firebase와 FCM은 사용하지 않는다.
 
@@ -49,11 +49,11 @@ Firebase Android 클라이언트 파일을 보관할 로컬 경로는 저장소 
 
 FUEL_SIGN_DIR은 체크아웃 밖의 보호된 서명 디렉터리(signing.p12, alias fuel, pass 파일), FUEL_OUTPUT_DIR은 ext4 출력 디렉터리로 지정하고 ./release.sh를 실행한다. 배포물은 인증서 검증을 통과한 Fuel.apk만 사용한다. 새 버전은 app.json의 versionCode를 올린다.
 
-Fuel 웹의 `/.well-known/assetlinks.json`은 `fuel.digitie.org`와 기존 릴리스 인증서의 SHA-256 지문을 연결한다. 웹 반영 후 기존 패키지의 재검증은 실패할 수 있다. 새 패키지의 자동 연결도 웹 반영과 기기 재검증이 끝난 뒤 확인한다. 앱 링크 대상은 https://fuel.digitie.mywire.org 의 /, /statistics, /public/fuel, /public/fuel/statistics다. API와 정적 파일은 제외한다.
+Fuel 웹의 `/.well-known/assetlinks.json`은 `org.digitie.fuel`와 기존 릴리스 인증서의 SHA-256 지문을 연결한다. 웹 반영 후 기존 패키지의 재검증은 실패할 수 있다. 새 패키지의 자동 연결도 웹 반영과 기기 재검증이 끝난 뒤 확인한다. 앱 링크 대상은 https://fuel.digitie.mywire.org 의 /, /statistics, /public/fuel, /public/fuel/statistics다. API와 정적 파일은 제외한다.
 
 ```sh
-adb shell pm verify-app-links --re-verify fuel.digitie.org
-adb shell pm get-app-links fuel.digitie.org
+adb shell pm verify-app-links --re-verify org.digitie.fuel
+adb shell pm get-app-links org.digitie.fuel
 adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://fuel.digitie.mywire.org/statistics
 ```
 

@@ -101,7 +101,7 @@ it("Fuel은 Android 앱 링크 인증 문서 하나만 공개한다", async () =
   expect(response.headers.get("content-type")).toContain("application/json");
   expect(await response.json()).toEqual([{
     relation: ["delegate_permission/common.handle_all_urls"],
-    target: { namespace: "android_app", package_name: "fuel.digitie.org", sha256_cert_fingerprints: [expect.stringMatching(/^([A-F0-9]{2}:){31}[A-F0-9]{2}$/)] },
+    target: { namespace: "android_app", package_name: "org.digitie.fuel", sha256_cert_fingerprints: [expect.stringMatching(/^([A-F0-9]{2}:){31}[A-F0-9]{2}$/)] },
   }]);
   const head = await proxy(request(path, "HEAD"));
   expect(head.status).toBe(200);
