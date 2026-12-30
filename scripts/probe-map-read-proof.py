@@ -23,7 +23,8 @@ server {
     }
     location /map-auth/fuel-android/ {
         if ($http_cookie$http_x_transport_read_proof$http_x_transport_map_client != "") { return 400; }
-        return 200 "$request_method:$uri:$http_authorization";
+        if ($http_x_kt_login_callback$http_x_ktt_api_key != "") { return 400; }
+        return 200 "$request_method:$uri:$http_authorization:$http_content_type:$content_length";
     }
     location ~ ^/map-auth/(fuel|ev)/check$ {
         if ($http_x_transport_read_proof != "") { return 400; }
@@ -70,13 +71,27 @@ def main():
             base = f"http://127.0.0.1:{port}"
             check_callback(base, service)
             mobile = "/map-auth/fuel-android/"
+            for action in ("native-start", "native-exchange"):
+                url = base + mobile + action
+                post = "wget -qO- --post-data='{}' --header='Content-Type: application/json'"
+                if service == "fuel":
+                    cmd = (f"{post} --header='X-KT-Login-Callback: forged' --header='X-KTT-API-Key: forged' "
+                           f"--header='X-Transport-Read-Proof: forged' {url}")
+                    checks.append(f'test "$({cmd})" = "POST:{mobile}{action}::application/json:2"')
+                else:
+                    checks.append(f"if {post} {url} >/dev/null 2>&1; then exit 1; fi")
+                for request in (f"wget -qO- {url}", f"{post} {url}?x=1", f"{post} {url}/",
+                                f"{post} --header='Cookie: invalid=yes' {url}",
+                                f"{post} --header='Origin: https://invalid.example' {url}"):
+                    checks.append(f"if {request} >/dev/null 2>&1; then exit 1; fi")
             if service == "fuel":
                 for action in ("start", "exchange", "session", "logout"):
                     method = "GET" if action == "session" else "POST"
-                    post = "" if method == "GET" else "--post-data='{}'"
+                    post = "" if method == "GET" else "--post-data='{}' --header='Content-Type: application/json'"
+                    body = ":" if method == "GET" else "application/json:2"
                     cmd = (f"wget -qO- {post} --header='Authorization: Bearer probe' "
                            f"--header='X-Transport-Read-Proof: forged' {base}{mobile}{action}")
-                    checks.append(f'test "$({cmd})" = "{method}:{mobile}{action}:Bearer probe"')
+                    checks.append(f'test "$({cmd})" = "{method}:{mobile}{action}:Bearer probe:{body}"')
             blocked = ["/map-auth/ev/session", "/map-auth/fuel/check", mobile + "start", mobile + "check"]
             if service == "ev":
                 blocked.append(mobile + "session")

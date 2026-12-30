@@ -47,13 +47,16 @@ def _proxied_locations(text):
     assert "internal;" in auth and "auth_request off;" in auth
     assert "proxy_pass http://127.0.0.1:12302/map-auth/fuel/check;" in auth
     callback = found.pop("location = /auth/oauth/google/callback")
-    android = found.pop("location ~ ^/map-auth/fuel-android/(start|exchange|session|logout)$")
+    android = found.pop("location ~ ^/map-auth/fuel-android/(start|exchange|native-start|native-exchange|session|logout)$")
     for block in (callback, android):
         assert "auth_request off;" in block and "access_log off;" in block
         assert "limit_req zone=fuel_login " in block
         assert "X-Transport-" not in block and "$http_cookie;" not in block
     assert "proxy_pass http://127.0.0.1:12302/auth/oauth/google/callback;" in callback
     assert "Authorization" not in callback and "proxy_pass_request_body off;" in callback
+    assert "~^POST:/map-auth/fuel-android/(start|exchange|native-start|native-exchange|logout)$ 1;" in text
+    assert "~^GET:/map-auth/fuel-android/session$ 1;" in text
+    assert "proxy_method $request_method;" in android
     assert "proxy_pass http://127.0.0.1:12302$uri;" in android
     assert "proxy_set_header Authorization $http_authorization;" in android
     return found

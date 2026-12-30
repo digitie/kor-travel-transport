@@ -6,7 +6,7 @@ map $http_origin $fuel_cors_origin {
 map "$request_method:$uri" $fuel_read_method {
     default 0;
     ~^GET:/map-auth/fuel-android/session$ 1;
-    ~^POST:/map-auth/fuel-android/(start|exchange|logout)$ 1;
+    ~^POST:/map-auth/fuel-android/(start|exchange|native-start|native-exchange|logout)$ 1;
     ~^[A-Z]+:/map-auth/fuel-android/ 0;
     ~^(GET|HEAD|OPTIONS): 1;
     "POST:/v1/transport/fuel/nearby" 1;
@@ -170,7 +170,7 @@ server {
         proxy_pass http://127.0.0.1:12302/auth/oauth/google/callback;
     }
 
-    location ~ ^/map-auth/fuel-android/(start|exchange|session|logout)$ {
+    location ~ ^/map-auth/fuel-android/(start|exchange|native-start|native-exchange|session|logout)$ {
         auth_request off;
         access_log off;
         if ($request_method !~ ^(GET|POST)$) { return 405; }
