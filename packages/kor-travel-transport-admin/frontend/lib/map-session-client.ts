@@ -49,7 +49,17 @@ export async function finishLogin(client: MapClient) {
   const value = sessionStorage.getItem(key);
   sessionStorage.removeItem(key);
   if (!value || params.has("map_error") || params.getAll("map_code").length !== 1) return false;
-  const { saved, verifier, target } = JSON.parse(value);
+  let savedLogin: unknown;
+  try {
+    savedLogin = JSON.parse(value);
+  } catch {
+    return false;
+  }
+  if (!savedLogin || typeof savedLogin !== "object" ||
+      !("saved" in savedLogin) || typeof savedLogin.saved !== "number" ||
+      !("verifier" in savedLogin) || typeof savedLogin.verifier !== "string" ||
+      !("target" in savedLogin) || typeof savedLogin.target !== "string") return false;
+  const { saved, verifier, target } = savedLogin;
   if (!Number.isFinite(saved) || Date.now() - saved > 600000 || !/^[\w-]{43}$/.test(verifier)) return false;
   const result = await request(client, "exchange", { code: params.get("map_code"), code_verifier: verifier });
   if (result?.authenticated !== true || !await signedIn(client)) return false;

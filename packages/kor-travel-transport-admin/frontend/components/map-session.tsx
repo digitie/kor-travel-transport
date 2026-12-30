@@ -1,7 +1,7 @@
 "use client";
 
 import { Fuel, LogOut, Zap } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Checkbox } from "@kor-travel/ui/checkbox";
 
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,6 @@ export function MapSession({ client, children }: { client: MapClient; children: 
   useEffect(() => {
     let mounted = true;
     const initial = first.current ??= finishLogin(client);
-    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("kt-map-" + client) : null;
     function invalidate() {
       revision.current++;
       setStage("guest");
@@ -48,24 +47,37 @@ export function MapSession({ client, children }: { client: MapClient; children: 
     function restore(event: PageTransitionEvent) {
       if (event.persisted) { setStage("checking"); check(signedIn(client)); }
     }
-    if (channel) channel.onmessage = e => { if (e.data === "logout") invalidate(); };
     window.addEventListener(expired, invalidate);
     window.addEventListener("pageshow", restore);
     return () => {
       mounted = false;
-      channel?.close();
       window.removeEventListener(expired, invalidate);
       window.removeEventListener("pageshow", restore);
     };
   }, [client]);
 
-  function logout() {
+  useEffect(() => {
+    if (typeof BroadcastChannel !== "function") return;
+    const channel = new BroadcastChannel("kt-map-" + client);
+    function onMessage(event: MessageEvent<unknown>) {
+      if (event.data !== "logout") return;
+      revision.current++;
+      setStage("guest");
+    }
+    channel.addEventListener("message", onMessage);
+    return () => {
+      channel.removeEventListener("message", onMessage);
+      channel.close();
+    };
+  }, [client]);
+
+  const logout = useCallback(() => {
     const n = ++revision.current;
     setStage("leaving");
     void endLogin(client).then(() => {
       if (revision.current === n) setStage("guest");
     }, () => { if (revision.current === n) setStage("logoutFailed"); });
-  }
+  }, [client]);
   function login() {
     setStage("starting");
     void beginLogin(client, remember).catch(() => setStage("failed"));
