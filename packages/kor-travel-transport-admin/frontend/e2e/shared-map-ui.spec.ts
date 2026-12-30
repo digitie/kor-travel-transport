@@ -74,13 +74,26 @@ for (const width of [375, 1440]) test(`공통 지도 필터·좌표·상세 오�
   expect(readable.label.right).toBeLessThanOrEqual(readable.panel.right + 1);
   expect(readable.label.top).toBeGreaterThanOrEqual(readable.panel.top);
   expect(readable.label.bottom).toBeLessThanOrEqual(readable.panel.bottom + 1);
-  for (const button of await detail.locator(".kt-map-detail-header > button, .info-button").all()) {
+  // 항구는 교통 상세를 쓴다. 닫기 글자가 보이면 버튼이 아이콘보다 넓어진다.
+  const collapse = detail.getByRole("button", { name: "상세 접기", exact: true });
+  const close = detail.getByRole("button", { name: "상세 닫기", exact: true });
+  await expect(collapse).toHaveCSS("width", "44px");
+  await expect(collapse).toHaveCSS("height", "44px");
+  await expect(close).toHaveAttribute("data-labeled", "");
+  for (const [button, iconSize] of [[collapse, "16px"], [close, "20px"]] as const) {
+    await button.click({ trial: true });
+    const box = (await button.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await expect(button.locator("svg")).toHaveCSS("width", iconSize);
+    await expect(button.locator("svg")).toHaveCSS("height", iconSize);
+  }
+  for (const button of await detail.locator(".info-button").all()) {
     await expect(button).toHaveCSS("width", "32px");
     await expect(button).toHaveCSS("height", "32px");
     await expect(button.locator("svg")).toHaveCSS("width", "16px");
     await expect(button.locator("svg")).toHaveCSS("height", "16px");
   }
-  const collapse = detail.getByRole("button", { name: "상세 접기", exact: true });
   await collapse.focus();
   await page.keyboard.press("Enter");
   await expect(detail.locator(".kt-map-detail-body")).toBeHidden();

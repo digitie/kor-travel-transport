@@ -188,6 +188,33 @@ def test_timetable_unknown_and_general_rail_keys(rail_client):
     _not_found(rail_client.get(_url(UNPUBLISHED_KEY), headers=HEADERS), "RAIL_STATION_NOT_FOUND")
 
 
+def test_next_train_cache_expires_with_the_table_and_recovers_after_refresh(rail_client, monkeypatch):
+    """주간 갱신 유예가 끝나면 저장본이 같아도 다음 열차와 ETag가 함께 바뀐다."""
+    async def store(session, collected_at, rows):
+        await session.execute(update(KricTimetableSnapshot).where(KricTimetableSnapshot.day_code == "8")
+                              .values(collected_at=collected_at, items_json=rows))
+
+    _run(rail_client, lambda session: store(session, NOW - timedelta(days=8), ITEMS))
+    last = rail_client.get(_url(KEY), headers=HEADERS)
+    assert last.status_code == 200 and last.json()["next_departures_available"] is True
+
+    later = NOW + timedelta(seconds=1)
+    monkeypatch.setattr("app.services.rail_timetable.now_utc", lambda: later)
+    monkeypatch.setattr("app.services.export_rail_timetable.now_utc", lambda: later)
+    expired = rail_client.get(_url(KEY), headers={**HEADERS, "If-None-Match": last.headers["etag"]})
+    assert expired.status_code == 200 and expired.headers["etag"] != last.headers["etag"]
+    body = expired.json()
+    assert body["stale"] is True and body["next_departures_available"] is False
+    assert body["groups"] and all(not group["next_departures"] for group in body["groups"])
+
+    _run(rail_client, lambda session: store(session, later, [dict(ITEMS[1], train_number="NEW")]))
+    fresh = rail_client.get(_url(KEY), headers={**HEADERS, "If-None-Match": expired.headers["etag"]})
+    assert fresh.status_code == 200 and fresh.headers["etag"] != expired.headers["etag"]
+    body = fresh.json()
+    assert body["stale"] is False and body["next_departures_available"] is True
+    assert [row["train_number"] for group in body["groups"] for row in group["next_departures"]] == ["NEW"]
+
+
 def test_timetable_etag_and_auth(rail_client):
     first = rail_client.get(_url(KEY), headers=HEADERS)
     assert first.headers["etag"].startswith('W/"') and first.headers["cache-control"] == "private, no-cache"

@@ -204,3 +204,52 @@ def test_separate_cache_misses_share_one_provider_rate_limiter(test_settings, mo
             assert client.get("/v1/transport/rail/general/stations", params={"city_code": city}).status_code == 200
     assert len(limiters) == 3 and all(value is limiters[0] for value in limiters)
     assert timestamps[1] - timestamps[0] >= .95
+
+
+class CityTrain(FakeTrain):
+    async def timetable_list(self, **params):
+        self.calls.append(params)
+        return SimpleNamespace(total_count=0, items=[])
+
+    async def station_list(self, **params):
+        self.calls.append(params)
+        ids = {"11": ["NAT11A", "NAT11B"], "21": ["NAT21A"]}
+        rows = [SimpleNamespace(station_id=code, station_name="중앙") for code in ids[params["city_code"]]]
+        return SimpleNamespace(total_count=len(rows), items=rows)
+
+
+def test_cold_timetable_validates_city_and_direction_before_using_cache(test_settings, monkeypatch):
+    train = CityTrain()
+    monkeypatch.setattr("app.general_rail_routes.DataGoKrClient", fake_client(train))
+    settings = test_settings.model_copy(update={"data_go_kr_service_key": "fake", "seed_sample_data": False})
+    with TestClient(create_app(settings)) as client:
+        path = "/v1/transport/rail/general/timetable"
+        day = to_seoul(now_utc()).date()
+        route = {"departure_station_id": "NAT21A", "arrival_station_id": "NAT11A", "date": day.isoformat()}
+        assert client.get(path, params=route).status_code == 404
+        assert not train.calls
+        route.update(departure_city_code="21", arrival_city_code="11")
+        for change in ({"date": (day - timedelta(days=1)).isoformat()},
+                       {"date": (day + timedelta(days=10)).isoformat()},
+                       {"arrival_station_id": "NAT21A"}, {"departure_city_code": "abc"}):
+            assert client.get(path, params=route | change).status_code == 422
+        assert not train.calls
+        first = client.get(path, params=route)
+        assert first.status_code == 200, first.text
+        assert train.calls[:2] == ["cities", "classes"]
+        assert [call["city_code"] for call in train.calls[2:4]] == ["11", "21"]
+        assert train.calls[4]["departure_station_id"] == "NAT21A"
+        assert train.calls[4]["arrival_station_id"] == "NAT11A"
+        assert train.calls[4]["departure_date"] == day
+        assert client.get(path, params=route).json() == first.json()
+        assert client.get(path, params=route | {"departure_city_code": "11"}).status_code == 404
+        assert client.get(path, params=route | {"arrival_city_code": "99"}).status_code == 422
+        assert len(train.calls) == 5
+        reverse = {
+            "departure_city_code": "11", "arrival_city_code": "21",
+            "departure_station_id": "NAT11A", "arrival_station_id": "NAT21A",
+        }
+        assert client.get(path, params=route | reverse).status_code == 200
+        assert train.calls[-1]["departure_station_id"] == "NAT11A"
+        assert train.calls[-1]["arrival_station_id"] == "NAT21A"
+        assert len(train.calls) == 6

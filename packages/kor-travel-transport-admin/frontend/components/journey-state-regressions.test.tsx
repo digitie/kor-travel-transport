@@ -6,13 +6,13 @@ import { BusJourney } from "./bus-journey";
 import { FlightJourney } from "./flight-journey";
 import { seoulDate } from "@/lib/journey";
 
-const calendar = vi.hoisted(() => ({ today: "" }));
+const calendar = vi.hoisted(() => ({ today: "", nearby: false }));
 vi.mock("@/lib/journey-hooks", () => ({
   useSeoulToday: () => calendar.today,
-  useNearbyPosition: () => ({ position: null, positionError: "", locating: false, locate: () => {} }),
+  useNearbyPosition: () => ({ position: calendar.nearby ? { latitude: 37.5, longitude: 127, accuracy: 15 } : null, positionError: "", locating: false, locate: () => {} }),
 }));
-vi.mock("next/dynamic", () => ({ default: () => function MapFixture({ toolbar, feedback, listContent, listCount, details }: { details?: ReactNode; toolbar?: ReactNode; feedback?: ReactNode; listContent?: ReactNode; listCount?: number }) {
-  return <div data-testid="map" data-list-count={listCount} data-has-detail={Boolean(details)}>{toolbar}{feedback}{listContent}</div>;
+vi.mock("next/dynamic", () => ({ default: () => function MapFixture({ toolbar, feedback, listContent, listCount, details, places }: { places?: { provider_id?: string }[]; details?: ReactNode; toolbar?: ReactNode; feedback?: ReactNode; listContent?: ReactNode; listCount?: number }) {
+  return <div data-testid="map" data-providers={places?.map((item) => item.provider_id).join(",")} data-list-count={listCount} data-has-detail={Boolean(details)}>{toolbar}{feedback}{listContent}</div>;
 } }));
 vi.mock("./journey-controls", () => ({ PlaceDetails: () => null }));
 const terminals = [
@@ -27,6 +27,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-11T14:59:00Z"));
   calendar.today = seoulDate();
+  calendar.nearby = false;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   fetchMock = vi.fn(async () => json({ items: terminals, next_offset: null })); vi.stubGlobal("fetch", fetchMock);
 });
@@ -57,6 +58,63 @@ test("터미널 필터의 실제 표시 행 수를 같은 검색 모델에서 �
   await input('[id="bus-도착 터미널"]', "부산");
   expect(host.querySelectorAll(".station-results button")).toHaveLength(2);
   expect(host.querySelector('[data-testid="map"]')?.getAttribute("data-list-count")).toBe("2");
+});
+
+test("가까운 터미널 열 곳을 보아도 지도에는 다음 페이지의 먼 터미널까지 남는다", async () => {
+  const rows = Array.from({ length: 11 }, (_, i) => ({
+    ...terminals[0], id: i + 1, terminal_id: `T${i}`, latitude: 37.5, longitude: 127 + i / 10,
+  }));
+  fetchMock.mockImplementation(async (url: string) => {
+    const offset = new URL(url, "https://local.test").searchParams.get("offset");
+    return offset === "0" ? json({ items: rows.slice(0, 10), next_offset: 10 })
+      : json({ items: rows.slice(10), next_offset: null });
+  });
+  await act(async () => root.render(<BusJourney type="express" />));
+  calendar.nearby = true;
+  await click("내 근처 터미널");
+  expect(host.querySelectorAll('[aria-label="가까운 터미널"] button')).toHaveLength(10);
+  expect(host.querySelector('[data-testid="map"]')?.getAttribute("data-providers")).toBe(rows.map(row => row.terminal_id).join(","));
+});
+
+test.each(["express", "intercity"] as const)("%s 저장 연결이 없어도 첫 조회가 가능하고 양방향 연결이 갱신된다", async (type) => {
+  const trips: URLSearchParams[] = [];
+  const updated: string[] = [];
+  fetchMock.mockImplementation(async (url: string) => {
+    const { pathname, searchParams } = new URL(url, "https://local.test");
+    if (pathname.endsWith("/timetable")) {
+      trips.push(searchParams);
+      return json({ ...timetable("부산"), stored: true });
+    }
+    if (pathname.endsWith("/connections")) {
+      if (!trips.length) return json({ items: [] });
+      const direction = searchParams.get("direction");
+      updated.push(`${direction}:${searchParams.get("terminal_id")}`);
+      return json({ items: [terminals[direction === "departure" ? 1 : 0]] });
+    }
+    return json({ items: terminals, next_offset: null });
+  });
+  await chooseRoute(type);
+  expect(host.textContent).toContain("이 날짜에 저장된 연결이 없어");
+  const target = host.querySelector("#bus-departures")!;
+  await click("운행편 조회", target);
+  expect(trips).toHaveLength(1);
+  expect(Object.fromEntries(trips[0])).toEqual({
+    service_type: type, date: calendar.today, departure_terminal_id: "SEO", arrival_terminal_id: "BUS",
+  });
+  expect(updated.sort()).toEqual(["arrival:BUS", "departure:SEO"]);
+  expect(host.textContent).not.toContain("이 날짜에 저장된 연결이 없어");
+});
+
+test("연결 조회 실패를 알리면서 전체 터미널을 검색하고 종류 변경 시 이전 선택을 지운다", async () => {
+  fetchMock.mockImplementation(async (url: string) => url.includes("/connections?")
+    ? json({ detail: "연결 조회 실패" }, 502) : json({ items: terminals, next_offset: null }));
+  await chooseRoute();
+  expect(host.textContent).toContain("연결 정보를 확인하지 못했습니다.");
+  expect(host.querySelector<HTMLButtonElement>("#bus-departures button")?.disabled).toBe(false);
+  await act(async () => root.render(<BusJourney type="intercity" />));
+  expect(host.querySelector<HTMLButtonElement>("#bus-departures button")?.disabled).toBe(true);
+  expect(host.textContent).toContain("좌표가 확인된 터미널이 없습니다.");
+  expect(host.textContent).not.toContain("선택 해제");
 });
 
 test("운행일 변경은 진행 요청을 취소하고 늦은 옛 시간표가 새 날짜를 덮지 않는다", async () => {

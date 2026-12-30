@@ -788,6 +788,33 @@ def test_slot_started_is_the_latest_turn_in_korean_time(now, slot, expected):
 
 
 @pytest.mark.asyncio
+async def test_weekly_deadline_is_per_station_and_day_even_before_the_next_slot(test_settings, monkeypatch):
+    # 월요일 0시 차례보다 한 시간 일찍 받은 표다. 다음 차례 전에도 7일이 된 요일만 받는다.
+    now = datetime(2027, 1, 3, 23, tzinfo=SEOUL_TZ).astimezone(UTC)
+    monkeypatch.setattr("app.services.kric_collection.now_utc", lambda: now)
+    settings = test_settings.model_copy(update={"kric_timetable_collection_enabled": True, "kric_service_key": "fake"})
+    engine, factory = create_engine_and_session_factory(settings.database_url)
+    await init_database(engine)
+    client = FakeClient()
+    service = KricTimetableCollectionService(settings, client_factory=lambda *a, **kw: client, sleep=AsyncMock(),
+                                              code_fetcher=AsyncMock(return_value=((code(),), None)))
+    try:
+        async with factory() as session:
+            station = KricStationCode(operator_code="S1", line_code="03", station_code="0312", operator_name="운영기관",
+                                      line_name="3호선", station_name="테스트역", active=True, last_seen_at=now)
+            session.add(station)
+            await session.flush()
+            for day, seconds in (("7", -1), ("8", 0), ("9", 1)):
+                at = now - timedelta(days=7) + timedelta(seconds=seconds)
+                session.add(KricTimetableSnapshot(station_id=station.id, day_code=day, collected_at=at, items_json=[]))
+            await session.commit()
+            await service.collect(session)
+            assert Counter(call["day_code"] for call in client.calls) == {"7": 1, "8": 1}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_switching_to_weekly_refresh_spreads_calls_and_never_lets_a_table_expire(test_settings, monkeypatch):
     # 하루에 한 번 받던 저장본이 모두 새것인 상태에서 바꾼 뒤 3주를 돌린다. 노선 14개에 역이 하나씩이다.
     start = datetime(2026, 12, 23, 13, tzinfo=UTC)

@@ -20,6 +20,20 @@ describe("GET /api/transport/[...path]", () => {
     const response = await GET(request, { params: Promise.resolve({ path: ["transport", "highways", "traffic"] }) });
     expect(response.status).toBe(429); expect(response.headers.get("retry-after")).toBe("30"); expect(String(fetchMock.mock.calls[0][0])).toContain("/v1/transport/highways/traffic?route_no=1&route_no=10");
   });
+  it.each(["terminals", "connections", "timetable"] as const)("버스 %s의 터미널 코드·운행일·방향을 그대로 전달한다", async (leaf) => {
+    const query = {
+      terminals: "service_type=intercity&limit=1000&offset=0",
+      connections: "service_type=intercity&terminal_id=001&date=2026-12-30&direction=arrival",
+      timetable: "service_type=intercity&departure_terminal_id=002&arrival_terminal_id=001&date=2026-12-30",
+    }[leaf];
+    const upstream = vi.fn().mockResolvedValue(Response.json({ items: [] }));
+    vi.stubGlobal("fetch", upstream);
+    const request = await protectedRequest(`transport/bus/${leaf}?${query}`);
+    const response = await GET(request, { params: Promise.resolve({ path: ["transport", "bus", leaf] }) });
+    expect(response.status).toBe(200);
+    const target = new URL(String(upstream.mock.calls[0][0]));
+    expect(target.pathname + target.search).toBe(`/v1/transport/bus/${leaf}?${query}`);
+  });
   it("장소 지도와 충전소 조회에만 쓰기 토큰이 아닌 파생 증명을 붙이고, 짧은 토큰이면 아무것도 보내지 않는다", async () => {
     const token = "t".repeat(40);
     vi.stubEnv("TRANSPORT_ADMIN_WRITE_TOKEN", token);

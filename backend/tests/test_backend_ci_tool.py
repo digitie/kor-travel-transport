@@ -167,3 +167,13 @@ def test_workflow_verifies_exactly_the_pieces_it_runs() -> None:
     runners, workers = (int(workflow.split(f'{key}: "', 1)[1].split('"', 1)[0]) for key in ("SHARD_COUNT", "WORKERS"))
     assert f"shard: {list(range(1, runners + 1))}\n" in workflow
     assert f"verify --records .backend-ci-records --shards {runners * workers}\n" in workflow
+
+
+def test_workflow_limits_changed_paths_to_default_branch_pull_requests() -> None:
+    workflow = (_PATH.parents[2] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    step = workflow.split("      - id: classify\n", 1)[1].split("\n  backend-tests:", 1)[0]
+    assert "BASE_REF: ${{ github.base_ref }}" in step
+    assert "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}" in step
+    assert 'if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ] &&' in step
+    assert "changes --base HEAD^1 --head HEAD" in step
+    assert r"printf 'backend=true\ne2e=true\n'" in step

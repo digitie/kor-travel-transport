@@ -1,9 +1,10 @@
 "use client";
+import { BusRouteSummary, EndpointActions } from "./transit-map-ui";
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { failureNote, failureText } from "@/lib/failure-text";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { dateTime, money, seoulDate, serviceInstant, serviceTime, TransportError, transportGet, type Place } from "@/lib/journey";
+import { dateTime, hasCoordinates, money, seoulDate, serviceInstant, serviceTime, TransportError, transportGet, type Place } from "@/lib/journey";
 import { useNearbyPosition, useSeoulToday } from "@/lib/journey-hooks";
 import { nearestPlaces } from "@/lib/nearby";
 import { MapFilterBar, MapFilterField } from "@kor-travel/ui/map-controls";
@@ -27,22 +28,32 @@ function TerminalSearch({ label, selected, other, catalogReady, catalogFailed, o
   const { query, setQuery, showAll, setShowAll, visible, ready } = model;
   return <section className="terminal-search flex flex-col gap-3"><MapFilterBar><MapFilterField htmlFor={`bus-${label}`} label={label}><Input id={`bus-${label}`} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="터미널 이름·지역·코드" /></MapFilterField></MapFilterBar>
     {selected ? <p className="text-sm"><strong>{selected.terminal_name ?? selected.terminal_id}</strong> <Button type="button" variant="link" size="sm" onClick={() => onSelect(null)}>선택 해제</Button></p> : null}
-    {other ? <div className="flex flex-wrap items-center gap-2"><label className="inline-checkbox flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={!showAll} onChange={(event) => setShowAll(!event.target.checked)} />{other.terminal_name}와 연결 확인된 터미널</label><InfoButton label="연결된 터미널">해당 운행일의 저장된 시간표로 확인된 연결입니다. 미조회 노선도 찾으려면 연결 확인 필터를 해제하고 전체 터미널을 검색하세요.</InfoButton></div> : null}
+    {other ? <div className="flex flex-wrap items-center gap-2"><label className="inline-checkbox flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={!showAll} disabled={model.fallback} onChange={(event) => setShowAll(!event.target.checked)} />{other.terminal_name}와 연결 확인된 터미널</label><InfoButton label="연결된 터미널">해당 운행일의 저장된 시간표로 확인된 연결입니다. 미조회 노선도 찾으려면 연결 확인 필터를 해제하고 전체 터미널을 검색하세요.</InfoButton></div> : null}
     <TerminalSearchStatus other={other} catalogReady={catalogReady} catalogFailed={catalogFailed} model={model} />
     {visible.length ? <TerminalMatches visible={visible} selected={selected} onSelect={onSelect} /> : ready && (query || other) ? <p className="text-sm text-text-secondary">조건에 맞는 터미널이 없습니다.</p> : null}
   </section>;
 }
 
 export function BusJourney({ type }: { type: "express" | "intercity" }) {
+  // 같은 터미널 코드라도 교통수단이 바뀌면 선택·연결·진행 요청의 범위가 다르다.
+  return <BusJourneyContent key={type} type={type} />;
+}
+
+function BusJourneyContent({ type }: { type: "express" | "intercity" }) {
   const { places, focused, asPlace, setFocused, terminals, view, setView, departure, arrival, today, effectiveDate, invalidate, setDate, locating, locate, setDeparture, setArrival, catalogError, positionError, nearby, departureSearch, arrivalSearch, position, catalogLoaded, loading, search, result, error, futureOnly, setFutureOnly, shown } = useBusJourney({ type });
   return <section className="journey-workbench bus-journey map-route">
     <div id="bus-map" className="journey-map-target map-route-primary" tabIndex={-1}>
     <TransportMap places={places} selectedPlace={focused ? asPlace(focused) : null} onSelectPlace={(place) => setFocused(terminals.find((row) => row.terminal_id === place.provider_id) ?? null)} onCloseDetails={() => setFocused(null)} view={view} onViewChange={setView}
     filterSummary={departure || arrival ? `${departure?.terminal_name ?? "출발지"} → ${arrival?.terminal_name ?? "도착지"}` : "버스 필터"}
     toolbar={<BusFilters today={today} type={type} effectiveDate={effectiveDate} invalidate={invalidate} setDate={setDate} locating={locating} locate={locate} setView={setView} departure={departure} arrival={arrival} setDeparture={setDeparture} setArrival={setArrival} />}
-    feedback={<>{catalogError ? <Alert variant="destructive"><AlertDescription><ErrorText>{catalogError}</ErrorText></AlertDescription></Alert> : null}{positionError ? <Alert variant="destructive"><AlertDescription>{positionError}</AlertDescription></Alert> : null}</>}
+    feedback={<>
+      {catalogLoaded && view === "map" && !places.some(hasCoordinates) ? <p role="status">
+        {terminals.length ? "좌표가 확인된 터미널이 없습니다." : "등록된 터미널이 없습니다."}
+        {terminals.length ? <Button type="button" variant="link" size="sm" onClick={() => setView("list")}>이름으로 터미널 찾기</Button> : null}
+      </p> : null}
+      {catalogError ? <Alert variant="destructive"><AlertDescription><ErrorText>{catalogError}</ErrorText></AlertDescription></Alert> : null}{positionError ? <Alert variant="destructive"><AlertDescription>{positionError}</AlertDescription></Alert> : null}</>}
     listPlaces={false} listCount={nearby.length + departureSearch.visible.length + arrivalSearch.visible.length} listContent={<BusTerminalList position={position} nearby={nearby} setFocused={setFocused} type={type} departure={departure} arrival={arrival} terminals={terminals} catalogLoaded={catalogLoaded} catalogError={catalogError} effectiveDate={effectiveDate} departureSearch={departureSearch} invalidate={invalidate} setDeparture={setDeparture} arrivalSearch={arrivalSearch} setArrival={setArrival} />}
-    details={focused ? <BusTerminalDetails focused={focused} invalidate={invalidate} setDeparture={setDeparture} setArrival={setArrival} /> : undefined} />
+    details={focused ? <BusTerminalDetails focused={focused} departure={departure} arrival={arrival} effectiveDate={effectiveDate} invalidate={invalidate} setDeparture={setDeparture} setArrival={setArrival} /> : undefined} />
     </div>
     <BusTripResult departure={departure} arrival={arrival} effectiveDate={effectiveDate} loading={loading} search={search} result={result} error={error} futureOnly={futureOnly} setFutureOnly={setFutureOnly} shown={shown} />
   </section>;
@@ -50,11 +61,11 @@ export function BusJourney({ type }: { type: "express" | "intercity" }) {
 
 
 // 조회·선택·요청 수명은 이 도메인 훅이, 아래 컴포넌트는 표현을 소유한다.
-function useTerminalSearch({ type, other, terminals, catalogReady, date, direction }: Pick<TerminalSearchProps, "type" | "other" | "terminals" | "catalogReady" | "date" | "direction">) {
+function useTerminalSearch({ type, other, terminals, catalogReady, date, direction }: Pick<TerminalSearchProps, "type" | "other" | "terminals" | "catalogReady" | "date" | "direction">, revision: string) {
   const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
+  const [includeAll, setShowAll] = useState(false);
   const [response, setResponse] = useState<{ key: string; items?: Terminal[]; error?: string }>({ key: "" });
-  const key = `${type}/${other?.terminal_id}/${date}/${direction}`;
+  const key = JSON.stringify([type, other?.terminal_id, date, direction, revision]);
   useEffect(() => {
     if (!other || !date) return;
     const controller = new AbortController();
@@ -64,11 +75,14 @@ function useTerminalSearch({ type, other, terminals, catalogReady, date, directi
     return () => controller.abort();
   }, [key, other, date, type, direction]);
   const current = response.key === key ? response : undefined;
+  // 연결 목록은 해당 일자의 저장본만 포함한다. 첫 조회와 연결 API 장애 때도 전체 목록을 쓸 수 있다.
+  const fallback = Boolean(current?.error) || current?.items?.length === 0;
+  const showAll = includeAll || fallback;
   const options = other && !showAll ? current?.items ?? [] : terminals;
   const rows = options.filter((item) => item.terminal_id !== other?.terminal_id && (!query.trim() || [item.terminal_name, item.city_name, item.terminal_id].join(" ").includes(query.trim())));
   const ready = other && !showAll ? current?.items !== undefined : catalogReady;
   const visible = query.trim() || other ? rows.slice(0, 20) : [];
-  return { query, setQuery, showAll, setShowAll, current, visible, ready };
+  return { query, setQuery, showAll, setShowAll, fallback, current, visible, ready };
 }
 
 
@@ -86,28 +100,37 @@ function useBusJourney({ type }: { type: "express" | "intercity" }) {
   const today = useSeoulToday();
   const [date, setDate] = useState(seoulDate);
   const effectiveDate = type === "intercity" || (date !== "" && date < today) ? today : date;
-  const scope = `${type}/${departure?.terminal_id}/${arrival?.terminal_id}/${effectiveDate}`;
+  const scope = JSON.stringify([type, departure?.terminal_id, arrival?.terminal_id, effectiveDate]);
   const [trip, setTrip] = useState<{ scope: string; result: Timetable | null; error: string; loading: boolean }>({ scope: "", result: null, error: "", loading: false });
   const { result, error, loading } = trip.scope === scope ? trip : { result: null, error: "", loading: false };
   const retryAt = useRef(0);
+  const [connectionRevision, setConnectionRevision] = useState("");
   const [futureOnly, setFutureOnly] = useState(true);
   const [clock, setClock] = useState(() => Date.now());
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     const controller = new AbortController();
+    const items: Terminal[] = [];
     async function load() {
-      const items: Terminal[] = [];
       let offset: number | null = 0;
       while (offset !== null && items.length < 10000) {
         const data: { items: Terminal[]; next_offset: number | null } = await transportGet(`transport/bus/terminals?${new URLSearchParams({ service_type: type, limit: "1000", offset: String(offset) })}`, controller.signal);
+        if (controller.signal.aborted) return;
         items.push(...data.items);
         if (data.next_offset !== null && data.next_offset <= offset) throw new Error("터미널 목록 페이지를 확인하지 못했습니다.");
         offset = data.next_offset;
       }
       if (!controller.signal.aborted) { setTerminals(items); setCatalogLoaded(true); if (offset !== null) setCatalogError("터미널 목록의 일부를 표시합니다."); }
     }
-    void load().catch((reason: unknown) => { if (!controller.signal.aborted) setCatalogError(failureNote("터미널 목록을 불러오지 못했습니다.", reason)); });
+    void load().catch((reason: unknown) => {
+      if (controller.signal.aborted) return;
+      if (items.length) {
+        setTerminals(items);
+        setCatalogLoaded(true);
+      }
+      setCatalogError(failureNote(items.length ? "터미널 목록의 일부만 불러왔습니다." : "터미널 목록을 불러오지 못했습니다.", reason));
+    });
     return () => controller.abort();
   }, [type]);
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 30_000); return () => clearInterval(timer); }, []);
@@ -128,7 +151,11 @@ function useBusJourney({ type }: { type: "express" | "intercity" }) {
     setTrip({ scope, result: null, error: "", loading: true });
     try {
       const data = await transportGet<Timetable>(`transport/bus/timetable?${new URLSearchParams({ service_type: type, departure_terminal_id: departure.terminal_id, arrival_terminal_id: arrival.terminal_id, date: requestDate, ...(retryAt.current > Date.now() ? { stored_only: "true" } : {}) })}`, controller.signal);
-      if (!controller.signal.aborted) setTrip((previous) => ({ ...previous, result: data }));
+      if (!controller.signal.aborted) {
+        setTrip((previous) => ({ ...previous, result: data }));
+        // 시간표를 새로 저장한 뒤 양방향 연결 후보도 갱신한다. 연결 조회 자체는 TAGO를 호출하지 않는다.
+        setConnectionRevision(data.fetched_at);
+      }
     } catch (reason) {
       if (!controller.signal.aborted) {
         if (reason instanceof TransportError && reason.status === 429) { retryAt.current = Date.now() + reason.retryAfter * 1000; setTrip((previous) => ({ ...previous, error: failureNote(`제공기관 호출 보호 중입니다. 신규 갱신은 ${Math.ceil(reason.retryAfter / 60)}분 뒤 가능합니다. 다른 노선의 DB 저장본은 운행편 조회로 계속 확인할 수 있습니다.`, reason) })); }
@@ -139,10 +166,11 @@ function useBusJourney({ type }: { type: "express" | "intercity" }) {
   }
   const nearby = position ? nearestPlaces(terminals, position).slice(0, 10) : [];
   const asPlace = (terminal: Terminal): Place => ({ id: terminal.id, kind: "bus_terminal", source: "data_go_kr_tago", provider_id: terminal.terminal_id, name: terminal.terminal_name ?? terminal.terminal_id, city_name: terminal.city_name, latitude: terminal.latitude, longitude: terminal.longitude, updated_at: terminal.updated_at, location_source: terminal.location_source, facilities: [], prices: [], line_names: [] });
-  const places = (position ? nearby.map((row) => row.place) : terminals).map(asPlace);
+  // 가까운 10곳은 목록용이다. 지도로 돌아가 이동하면 다른 지역의 터미널도 보여야 한다.
+  const places = terminals.map(asPlace);
   const shown = result?.items.filter((row) => !futureOnly || (serviceInstant(row.departure_planned_time, result.service_date) ?? -Infinity) >= clock).sort((a, b) => (serviceInstant(a.departure_planned_time, result!.service_date) ?? Infinity) - (serviceInstant(b.departure_planned_time, result!.service_date) ?? Infinity));
-  const departureSearch = useTerminalSearch({ type, other: arrival, direction: "arrival", terminals, catalogReady: catalogLoaded, date: effectiveDate });
-  const arrivalSearch = useTerminalSearch({ type, other: departure, direction: "departure", terminals, catalogReady: catalogLoaded, date: effectiveDate });
+  const departureSearch = useTerminalSearch({ type, other: arrival, direction: "arrival", terminals, catalogReady: catalogLoaded, date: effectiveDate }, connectionRevision);
+  const arrivalSearch = useTerminalSearch({ type, other: departure, direction: "departure", terminals, catalogReady: catalogLoaded, date: effectiveDate }, connectionRevision);
   return { places, focused, asPlace, setFocused, terminals, view, setView, departure, arrival, today, effectiveDate, invalidate, setDate, locating, locate, setDeparture, setArrival, catalogError, positionError, nearby, departureSearch, arrivalSearch, position, catalogLoaded, loading, search, result, error, futureOnly, setFutureOnly, shown };
 }
 
@@ -161,7 +189,7 @@ function BusTerminalList({ position, nearby, setFocused, type, departure, arriva
 
 
 function BusTimetable({ departure, arrival, futureOnly, setFutureOnly, result, shown }: Pick<ReturnType<typeof useBusJourney>, "departure" | "arrival" | "futureOnly" | "setFutureOnly" | "result" | "shown">) {
-  return (<section id="bus-departures" aria-live="polite" className="scroll-mt-6 flex flex-col gap-3"><a className={inlineLink} href="#bus-map">지도 작업면으로</a>
+  return (<section aria-live="polite" className="flex flex-col gap-3"><a className={inlineLink} href="#bus-map">지도 작업면으로</a>
     <SectionCard title={`${departure?.terminal_name ?? "출발지"} → ${arrival?.terminal_name ?? "도착지"}`}>
       <label className="inline-checkbox flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={futureOnly} onChange={(event) => setFutureOnly(event.target.checked)} />지금 이후만</label>
       {result ? <>
@@ -184,7 +212,7 @@ function TerminalMatches({ visible, selected, onSelect }: Pick<ReturnType<typeof
 
 
 function BusTripResult({ departure, arrival, effectiveDate, loading, search, result, error, futureOnly, setFutureOnly, shown }: Pick<ReturnType<typeof useBusJourney>, "departure" | "arrival" | "effectiveDate" | "loading" | "search" | "result" | "error" | "futureOnly" | "setFutureOnly" | "shown">) {
-  return (<div className="map-route-followup flex flex-col gap-4">
+  return (<div id="bus-departures" tabIndex={-1} className="map-route-followup scroll-mt-6 flex flex-col gap-4">
     {departure && arrival && departure.terminal_id === arrival.terminal_id ? <Alert variant="destructive"><AlertDescription>출발과 도착 터미널을 다르게 선택해 주세요.</AlertDescription></Alert> : null}
     <div><Button type="button" disabled={!departure || !arrival || departure.terminal_id === arrival.terminal_id || !effectiveDate} loading={loading} onClick={() => void search()}>운행편 조회</Button></div>
     {result?.stored ? <p className="text-sm text-text-secondary">저장된 시간표입니다.{result.stale ? " 갱신 전 저장본입니다." : ""}</p> : null}
@@ -195,8 +223,16 @@ function BusTripResult({ departure, arrival, effectiveDate, loading, search, res
 }
 
 
-function BusTerminalDetails({ focused, invalidate, setDeparture, setArrival }: Pick<ReturnType<typeof useBusJourney>, "focused" | "invalidate" | "setDeparture" | "setArrival">) {
-  return (focused ? <div className="grid gap-2"><p className="text-sm text-text-secondary">{focused.city_name} · {focused.terminal_id}</p><div className="flex flex-wrap gap-2"><Button type="button" onClick={() => { invalidate(); setDeparture(focused); }}>출발지로 선택</Button><Button type="button" variant="outline" onClick={() => { invalidate(); setArrival(focused); }}>도착지로 선택</Button></div></div> : undefined);
+function BusTerminalDetails({ focused, departure, arrival, effectiveDate, invalidate, setDeparture, setArrival }: Pick<ReturnType<typeof useBusJourney>, "focused" | "departure" | "arrival" | "effectiveDate" | "invalidate" | "setDeparture" | "setArrival">) {
+  if (!focused) return null;
+  return <>
+    <p className="transit-meta">{focused.city_name && `${focused.city_name} · `}터미널 코드 {focused.terminal_id}</p>
+    <EndpointActions changeDeparture={!!departure && departure.terminal_id !== focused.terminal_id}
+      changeArrival={!!arrival && arrival.terminal_id !== focused.terminal_id}
+      onDeparture={() => { invalidate(); setDeparture(focused); }} onArrival={() => { invalidate(); setArrival(focused); }} />
+    <BusRouteSummary departure={departure?.terminal_name ?? departure?.terminal_id}
+      arrival={arrival?.terminal_name ?? arrival?.terminal_id} date={effectiveDate} />
+  </>;
 }
 
 function TerminalSearchStatus({ other, catalogReady, catalogFailed, model }: Pick<TerminalSearchProps, "other" | "catalogReady" | "catalogFailed"> & { model: ReturnType<typeof useTerminalSearch> }) {
@@ -204,6 +240,7 @@ function TerminalSearchStatus({ other, catalogReady, catalogFailed, model }: Pic
   return <>
     {(!other || showAll) && !catalogReady && !catalogFailed ? <p role="status" className="text-sm text-text-secondary">터미널 목록 조회 중…</p> : null}
     {other && !showAll && !current ? <p role="status" className="text-sm text-text-secondary">연결된 터미널 확인 중…</p> : null}
-    {current?.error && !showAll ? <Alert variant="destructive"><AlertDescription><ErrorText>{current.error}</ErrorText></AlertDescription></Alert> : null}
+    {current?.items?.length === 0 ? <p role="status" className="text-sm text-text-secondary">이 날짜에 저장된 연결이 없어 전체 터미널에서 찾습니다. 운행 여부는 시간표를 조회해 확인하세요.</p> : null}
+    {current?.error ? <Alert variant="destructive"><AlertDescription><ErrorText>{current.error}</ErrorText></AlertDescription></Alert> : null}
   </>;
 }

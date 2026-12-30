@@ -9,13 +9,17 @@ export function clockSeconds(value: string | null) {
   return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0) : null;
 }
 export function metroDestinationGroups(table: MetroTimetable) {
-  const groups = new Map<string, MetroDeparture[]>();
+  const groups = new Map<string, {name: string; arrivalOnly: boolean; rows: MetroDeparture[]}>();
   for (const row of table.items) {
     const name = row.destination_name || "행선지 미제공";
-    const group = groups.get(name) ?? []; group.push(row); groups.set(name, group);
+    // 종착 열차가 같은 행선지의 첫 출발·막차를 바꾸지 않도록 구분한다.
+    const arrivalOnly = !row.departure_time && Boolean(row.arrival_time);
+    const key = JSON.stringify([name, arrivalOnly]);
+    const group = groups.get(key);
+    if (group) group.rows.push(row);
+    else groups.set(key, {name, arrivalOnly, rows: [row]});
   }
-  return [...groups].map(([name, rows]) => ({name,
-    arrivalOnly: rows.every(row=>!row.departure_time) && rows.some(row=>Boolean(row.arrival_time)),
+  return [...groups].map(([key, {name, arrivalOnly, rows}]) => ({key, name, arrivalOnly,
     rows: rows.sort((a,b) => (clockSeconds(a.departure_time || a.arrival_time) ?? Infinity) - (clockSeconds(b.departure_time || b.arrival_time) ?? Infinity))}));
 }
 

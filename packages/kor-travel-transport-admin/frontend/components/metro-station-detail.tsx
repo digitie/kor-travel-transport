@@ -24,14 +24,14 @@ export function MetroStationSummary({ station, data, loading = false, failed = f
   const local = data ? new Date(Date.parse(data.generated_at) + 9 * 3600000) : null;
   const seconds = local && Number.isFinite(local.getTime()) ? local.getUTCHours() * 3600 + local.getUTCMinutes() * 60 + local.getUTCSeconds() : 0;
   // 새로고침 중에는 같은 역·운행 기준의 마지막 결과를 그대로 보여 준다(카드가 깜빡이지 않는다). 실패 뒤에는 예정 분을 숨긴다.
-  const canShowNext = !failed && data?.basis === "calendar" && !table?.day_fallback && !table?.stale && (!table?.collection_status || table.collection_status === "stored");
+  const canShowNext = !failed && data?.basis === "calendar" && table?.status === "stored" && !table.day_fallback && !table.stale && table.collection_status !== "no_data";
   return <section className="metro-station-sheet" aria-label={station.name + " 역 정보"} aria-busy={loading}>
     <header className="metro-station-heading"><span>{station.line_names.join(" · ")}</span><strong>{station.name}</strong><small>{station.subtitle}</small></header>
     <div className="metro-station-toolbar"><span className="metro-mode">예정 시간표</span><small>실시간 도착 정보가 아닙니다.</small><Button type="button" variant="outline" loading={loading} aria-label="역 시간표 새로고침" onClick={refresh}><RefreshCw aria-hidden="true" /></Button></div>
     <MetroDayControl period={period} onPeriod={onPeriod} dayCode={table?.served_day_code ?? data?.day_code} />
     <MetroNotices loading={loading} failed={failed} requestId={requestId} data={data} table={table} />
-    <div className="metro-destination-grid">{groups.map(group => <MetroDestinationCard key={group.name} group={group} canShowNext={canShowNext} seconds={seconds} />)}</div>
-    <MetroScheduleActions station={station} timetablePage={timetablePage} expanded={expanded} setExpanded={setExpanded} />
+    <div className="metro-destination-grid">{groups.map(group => <MetroDestinationCard key={group.key} group={group} canShowNext={canShowNext} seconds={seconds} />)}</div>
+    <MetroScheduleActions station={station} period={period} timetablePage={timetablePage} expanded={expanded} setExpanded={setExpanded} />
     {expanded === "all" ? <MetroAllSchedule table={table} groups={groups} /> : null}
     {expanded === "ends" ? <MetroEndsSchedule groups={groups} table={table} /> : null}
     <MetroAmenities station={station} />
@@ -73,20 +73,23 @@ function MetroDestinationCard({ group, canShowNext, seconds }: { group: Destinat
   </section>;
 }
 
-function MetroScheduleActions({ station, timetablePage, expanded, setExpanded }: Pick<SummaryProps, "station" | "timetablePage"> & { expanded: "all" | "ends" | null; setExpanded: (value: "all" | "ends") => void }) {
+function MetroScheduleActions({ station, period, timetablePage, expanded, setExpanded }: Pick<SummaryProps, "station" | "period" | "timetablePage"> & { expanded: "all" | "ends" | null; setExpanded: (value: "all" | "ends") => void }) {
+  const query = new URLSearchParams({mode: "metro", station: String(station.id)});
+  if (period) query.set("day_code", period);
+  const href = "/rail/timetable?" + query;
   // 시간표 화면 안에서는 보기 전환(segmented), 지도 상세에서는 시간표 화면으로 가는 링크 버튼 줄이다(현재 상태 없음).
   return timetablePage ? <div className="metro-timetable-actions"><Button type="button" aria-expanded={expanded === "all"} onClick={() => setExpanded("all")}>전체 시간표</Button><Button type="button" aria-expanded={expanded === "ends"} onClick={() => setExpanded("ends")}>첫차·막차</Button></div>
-    : <div className="metro-timetable-links"><a className={buttonVariants({ variant: "outline" })} href={"/rail/timetable?mode=metro&station=" + station.id}>전체 시간표</a><a className={buttonVariants({ variant: "outline" })} href={"/rail/timetable?mode=metro&station=" + station.id + "&view=ends"}>첫차·막차</a></div>;
+    : <div className="metro-timetable-links"><a className={buttonVariants({ variant: "outline" })} href={href}>전체 시간표</a><a className={buttonVariants({ variant: "outline" })} href={href + "&view=ends"}>첫차·막차</a></div>;
 }
 
 function MetroAllSchedule({ table, groups }: { table?: MetroTimetable; groups: DestinationGroup[] }) {
-  return <section className="metro-expanded" aria-label="전체 예정 시간표"><h4>{table?.day_fallback ? "휴일 전체 시간표 (참고용)" : "전체 예정 시간표"}</h4>{table?.items.length ? <div className="metro-all-timetable">{groups.map(group => <section key={group.name}><h5>{group.name}{group.arrivalOnly ? " 도착" : ""}</h5>{group.rows.map(row => <div className="metro-schedule-row" key={JSON.stringify(row)}><strong>{serviceTime(row.departure_time || row.arrival_time)}</strong><span>{row.departure_time ? "출발 · " : row.arrival_time ? "도착 · " : ""}{row.train_number ?? "열차번호 미제공"}</span></div>)}</section>)}</div> : <p className="quiet">표시할 저장 시간표가 없습니다.</p>}</section>;
+  return <section className="metro-expanded" aria-label="전체 예정 시간표"><h4>{table?.day_fallback ? "휴일 전체 시간표 (참고용)" : "전체 예정 시간표"}</h4>{table?.items.length ? <div className="metro-all-timetable">{groups.map(group => <section key={group.key}><h5>{group.name}{group.arrivalOnly ? " 도착" : ""}</h5>{group.rows.map(row => <div className="metro-schedule-row" key={JSON.stringify(row)}><strong>{serviceTime(row.departure_time || row.arrival_time)}</strong><span>{row.departure_time ? "출발 · " : row.arrival_time ? "도착 · " : ""}{row.train_number ?? "열차번호 미제공"}</span></div>)}</section>)}</div> : <p className="quiet">표시할 저장 시간표가 없습니다.</p>}</section>;
 }
 
 function MetroEndsSchedule({ groups, table }: { groups: DestinationGroup[]; table?: MetroTimetable }) {
   return <section className="metro-expanded" aria-label="저장표 첫차 막차"><h4>{table?.day_fallback ? "휴일 첫차·막차 (참고용)" : "첫차·막차"}</h4><p className="quiet">저장표의 시각 순서입니다. 자정 이후 운행일 연장은 운영기관에 확인해 주세요.</p>{groups.map(group => {
     const valid = group.rows.filter(row => clockSeconds(row.departure_time || row.arrival_time) !== null);
-    return <div className="metro-schedule-row" key={group.name}><span>{group.name}{group.arrivalOnly ? " · 도착 시각 범위" : ""}</span><strong>{valid.length ? serviceTime(valid[0].departure_time || valid[0].arrival_time) + " ~ " + serviceTime(valid.at(-1)?.departure_time || valid.at(-1)?.arrival_time) : "시각 미제공"}</strong></div>;
+    return <div className="metro-schedule-row" key={group.key}><span>{group.name}{group.arrivalOnly ? " · 도착 시각 범위" : ""}</span><strong>{valid.length ? serviceTime(valid[0].departure_time || valid[0].arrival_time) + " ~ " + serviceTime(valid.at(-1)?.departure_time || valid.at(-1)?.arrival_time) : "시각 미제공"}</strong></div>;
   })}</section>;
 }
 
@@ -108,9 +111,9 @@ type TimetableResult = { scope: string; revision: number; data?: MetroTimetableR
  * — 새로고침마다 결과를 비우면 행선지 카드가 사라지고 펼친 전체 시간표가 "표시할 저장 시간표가 없습니다"로 깜빡인다.
  * 역이나 운행 기준이 바뀌면 이전 결과는 다른 질의의 답이라 버린다. 역이 바뀌면 운행 기준도 "오늘"로 돌아간다.
  */
-export function useMetroStationTimetable(stationId: Place["id"] | undefined) {
-  const [periodState, setPeriodState] = useState<{ stationId?: Place["id"]; period: string }>({ period: "" });
-  const period = periodState.stationId === stationId ? periodState.period : "";
+export function useMetroStationTimetable(stationId: Place["id"] | undefined, initialPeriod = "") {
+  const [periodState, setPeriodState] = useState<{ stationId?: Place["id"]; period: string }>({ stationId, period: initialPeriod });
+  const period = periodState.period;
   const [revision, setRevision] = useState(0);
   const scope = stationId === undefined ? "" : `${stationId}/${period}`;
   const [result, setResult] = useState<TimetableResult>({ scope: "", revision: -1, failed: false });
@@ -119,7 +122,19 @@ export function useMetroStationTimetable(stationId: Place["id"] | undefined) {
     const controller = new AbortController();
     const params = new URLSearchParams(period ? { day_code: period } : { allow_holiday_fallback: "true" });
     transportGet<MetroTimetableResponse>(`transport/rail/stations/${stationId}/timetable?${params}`, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setResult({ scope, revision, data, failed: false }); })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        const table = data.items[0];
+        const wrongPeriod = period
+          ? data.basis !== "selected_period" || data.day_code !== period || Boolean(table?.day_fallback)
+            || (table?.served_day_code != null && table.served_day_code !== period)
+          : data.basis === "selected_period";
+        if (data.items.length !== 1 || table?.code_id !== stationId || wrongPeriod) {
+          setResult({scope, revision, failed: true});
+          return;
+        }
+        setResult({ scope, revision, data, failed: false });
+      })
       .catch((reason: unknown) => { if (!controller.signal.aborted) setResult(previous => ({ scope, revision, data: previous.scope === scope ? previous.data : undefined, failed: true, requestId: failureRequestId(reason) })); });
     return () => controller.abort();
   }, [stationId, period, revision, scope]);
@@ -128,6 +143,11 @@ export function useMetroStationTimetable(stationId: Place["id"] | undefined) {
     const timer = setInterval(() => { if (document.visibilityState === "visible") setRevision(v => v + 1); }, 60_000);
     return () => clearInterval(timer);
   }, [stationId]);
+  // A → B → A로 돌아와도 이전 역의 수동 요일과 응답을 되살리지 않는다.
+  if (periodState.stationId !== stationId) {
+    setPeriodState({stationId, period: ""});
+    setResult({scope: "", revision: -1, failed: false});
+  }
   const current = result.scope === scope && stationId !== undefined ? result : undefined;
   const settled = current?.revision === revision;
   return {
@@ -136,7 +156,7 @@ export function useMetroStationTimetable(stationId: Place["id"] | undefined) {
   };
 }
 
-export function MetroStationDetail({station,timetablePage=false,initialView="all"}: {station:Place;timetablePage?:boolean;initialView?:"all"|"ends"}) {
-  const { data, failed, requestId, loading, refresh, period, setPeriod } = useMetroStationTimetable(station.id);
+export function MetroStationDetail({station,timetablePage=false,initialView="all",initialPeriod=""}: {station:Place;timetablePage?:boolean;initialView?:"all"|"ends";initialPeriod?:string}) {
+  const { data, failed, requestId, loading, refresh, period, setPeriod } = useMetroStationTimetable(station.id,initialPeriod);
   return <MetroStationSummary station={station} data={data} failed={failed} requestId={requestId} loading={loading} refresh={refresh} period={period} onPeriod={setPeriod} timetablePage={timetablePage} initialView={initialView}/>;
 }

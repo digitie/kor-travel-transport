@@ -28,7 +28,10 @@ for (const width of [375, 1440]) test(`범위 밖 원본 좌표 역도 검색·�
   // 위경도가 뒤바뀐 원본 좌표(한국 범위 밖)도 지도 엔진을 깨지 않고 목록·상세로 고를 수 있어야 한다.
   await page.route("**/transport/rail/stations", (route) => route.fulfill({ json: { items: [{ ...place, name: "용유", longitude: 37.424805, latitude: 126.423637 }] } }));
   let timetables = 0;
-  await page.route("**/transport/rail/stations/71/timetable?**", (route) => { timetables++; return route.fulfill({ json: { generated_at: new Date().toISOString(), day_code: "9", basis: "calendar", items: [] } }); });
+  await page.route("**/transport/rail/stations/71/timetable?**", (route) => { timetables++; return route.fulfill({ json: { generated_at: new Date().toISOString(), day_code: "9", basis: "calendar",
+    items: [{ code_id: 71, place_id: null, station_name: "용유", line_name: "3호선",
+      status: "stored", served_day_code: "9", stale: false, collected_at: new Date().toISOString(),
+      items: [{ departure_time: "084500", train_number: "A1", destination_name: "시험종점" }] }] } }); });
   await page.goto("/rail/metro");
   await expect(page.locator("canvas.maplibregl-canvas")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(".maplibregl-ctrl-zoom-in")).toBeVisible({ timeout: 15_000 });
@@ -44,7 +47,10 @@ for (const width of [375, 1440]) test(`범위 밖 원본 좌표 역도 검색·�
   // 지도 상세와 아래 시간표 구획은 같은 역을 그리지만 조회는 한 번만 한다(60초 자동 새로고침 타이머도 하나).
   const regions = page.getByRole("region", { name: "용유 역 정보" });
   await expect(regions).toHaveCount(2);
-  for (const region of await regions.all()) await expect(region).toHaveAttribute("aria-busy", "false");
+  for (const region of await regions.all()) {
+    await expect(region).toHaveAttribute("aria-busy", "false");
+    await expect(region).toContainText("시험종점");
+  }
   expect(timetables).toBe(1);
   // 목록 보기에서는 지도 canvas를 내린다. 지도 보기로 돌아가면 엔진이 다시 그린다.
   await page.getByRole("tab", { name: "지도", exact: true }).click();
@@ -87,4 +93,35 @@ test("수집 화면에서 KRIC 부분 적재와 노후 범위를 구분한다", 
   await expect(region.getByText("500 / 1,108역", { exact: true })).toBeVisible();
   await expect(region.getByText("1,000 / 3,324개", { exact: true })).toBeVisible();
   await expect(region.getByText("300개", { exact: true })).toBeVisible();
+});
+
+test("동명 환승역의 코드·요일·첫차 막차를 링크에서 복원하고 다른 노선으로 바꾸면 오늘을 조회한다", async ({page}) => {
+  const stations = [
+    {...place, source: "kric_station_codes", provider_id: "S/03/0312"},
+    {...place, id: 87, source: "kric_station_codes", provider_id: "S/06/0612", line_names: ["6호선"]},
+  ];
+  await page.route("**/transport/rail/stations", route => route.fulfill({json:{items:stations}}));
+  const requests: string[] = [];
+  await page.route("**/transport/rail/stations/*/timetable?**", route => {
+    const url = new URL(route.request().url());
+    const code = Number(url.pathname.split("/").at(-2));
+    const day = url.searchParams.get("day_code");
+    requests.push(code + "/" + (day ?? "today"));
+    const time = code === 87 ? "061500" : "070000";
+    return route.fulfill({json:{
+      generated_at: new Date().toISOString(), basis: day ? "selected_period" : "calendar", day_code: day ?? "8",
+      items:[{place_id:null,code_id:code,station_name:"불광",line_name:code===87?"6호선":"3호선",
+        status:"stored",stale:false,served_day_code:day??"8",collected_at:new Date().toISOString(),
+        items:[{departure_time:time,train_number:"T1",destination_name:"시험역"}]}],
+    }});
+  });
+  await page.goto("/rail/timetable?mode=metro&station=87&day_code=7&view=ends");
+  const ends = page.getByRole("region",{name:"저장표 첫차 막차"});
+  await expect(ends).toContainText("06:15 ~ 06:15");
+  expect(requests).toEqual(["87/7"]);
+  await page.getByRole("combobox",{name:"역·노선",exact:true}).fill("불광");
+  await page.getByRole("option",{name:/불광 · 3호선/}).click();
+  await expect(ends).toContainText("07:00 ~ 07:00");
+  await expect(ends).not.toContainText("06:15");
+  expect(requests).toEqual(["87/7", "71/today"]);
 });

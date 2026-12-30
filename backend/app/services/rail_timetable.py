@@ -149,7 +149,9 @@ async def stored_rail_timetables(
                     origin_name=names.get((code.operator_code, code.line_code, row.get("origin_station_code"))),
                     destination_name=names.get((code.operator_code, code.line_code, row.get("terminal_station_code"))) or (row.get("destination_name") if humetro else None))
             if not summary_only:
-                item.items = sorted((departure(row) for row in snapshot.items_json), key=lambda row: row.departure_time or "999999")
+                item.items = sorted((departure(row) for row in snapshot.items_json), key=lambda row: (
+                    _clock_key(row.departure_time or row.arrival_time) or "999999"
+                ))
             if can_show_next(basis, item):
                 current_clock = local.strftime("%H%M%S")
                 upcoming = sorted((row for row in snapshot.items_json

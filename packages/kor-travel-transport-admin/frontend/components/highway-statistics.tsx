@@ -6,7 +6,7 @@ import { VirtualTable } from "@kor-travel/ui/virtual-table";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { transportGet, dateTime } from "@/lib/journey";
-import { currentSpeeds, type SpeedObservation } from "@/lib/driver-statistics";
+import { highwaySpeedReport, type SpeedObservation } from "@/lib/driver-statistics";
 import { highwayRouteLabel } from "@/lib/transport-presentation";
 import { FilterActions, FilterBar, FilterField } from "@/components/filter-bar";
 import { SectionCard } from "./section-card";
@@ -62,6 +62,7 @@ function useHighwayStatistics() {
     transportGet<{ items: SpeedObservation[]; generated_at: string }>(`transport/highways/traffic?${query}`, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
+        setClock(Date.now());
         setState({ rows: data.items, checked: data.generated_at });
         setRouteLabels((labels) => ({ ...labels, ...Object.fromEntries(data.items.filter((row) => row.route_no)
           .map((row) => [row.route_no!, highwayRouteLabel(row.route_no, row.route_name)])) }));
@@ -82,7 +83,7 @@ function useHighwayStatistics() {
     return () => controller.abort();
   }, [revision]);
   const options = Object.entries(routeLabels).sort(([a], [b]) => a.localeCompare(b, "ko", { numeric: true }));
-  const stats = state.rows ? currentSpeeds(state.rows.filter((row) => !route || row.route_no === route), clock) : null;
+  const stats = state.rows ? highwaySpeedReport(state.rows.filter((row) => !route || row.route_no === route), clock) : null;
   const sampleSegments = state.rows ? new Set(state.rows.map((row) => row.identity_key)).size : null;
 
   return { route, setState, setRoute, options, setRevision, state, stats, sampleSegments };
@@ -90,24 +91,27 @@ function useHighwayStatistics() {
 
 
 function HighwaySpeedMetrics({ stats, route, sampleSegments, state }: Pick<ReturnType<typeof useHighwayStatistics>, "stats" | "route" | "sampleSegments" | "state">) {
-  return (<SectionCard title="최근 15분 구간 속도" description="구간별 마지막 관측을 같은 비중으로 비교합니다. 실제 경로 소요시간이나 교통량 가중 평균이 아닙니다.">
+  return (<SectionCard title={stats?.delayedAt ? "마지막 관측 구간 속도" : "최근 15분 구간 속도"} description="구간별 마지막 관측을 같은 비중으로 비교합니다. 실제 경로 소요시간이나 교통량 가중 평균이 아닙니다.">
+      {stats?.delayedAt ? <Alert role="status"><AlertDescription>
+        관측 지연 · {dateTime(stats.delayedAt)} 기준입니다. 현재 도로 상황과 다를 수 있습니다.
+      </AlertDescription></Alert> : null}
       <StatStrip ariaLabel="고속도로 운전 지표" items={speedMetrics(stats)} />
       <p className="text-sm text-text-secondary">{route
         ? `선택 노선의 최근 관측(최대 ${SAMPLE_LIMIT.toLocaleString("ko-KR")}행)에서 구간별 최신 관측을 추립니다. `
         : `전체 노선은 최근 관측 ${SAMPLE_LIMIT.toLocaleString("ko-KR")}행 표본${sampleSegments !== null ? `(표본 구간 ${sampleSegments.toLocaleString("ko-KR")}곳)` : ""}으로 계산하므로 전체 구간 집계가 아닙니다. 노선을 고르면 그 노선의 최신 관측을 다시 조회합니다. `}
-        {stats ? `15분 초과·결측 등 ${stats.excluded}구간 제외 · ` : ""}조회 {dateTime(state.checked)}. 속도 구간은 이 화면의 비교 기준입니다.</p>
+        {stats?.delayedAt ? `마지막 관측 중 결측 등 ${stats.excluded}구간 제외 · ` : stats ? `15분 초과·결측 등 ${stats.excluded}구간 제외 · ` : ""}조회 {dateTime(state.checked)}. 속도 구간은 이 화면의 비교 기준입니다.</p>
     </SectionCard>);
 }
 
 
 function HighwaySpeedTable({ stats }: Pick<ReturnType<typeof useHighwayStatistics>, "stats">) {
-  return (<SectionCard title="속도가 낮은 구간부터" description="출발 전 관심 노선의 정체 위치와 방향을 확인하세요.">
+  return (<SectionCard title="속도가 낮은 구간부터" description={stats?.delayedAt ? `${dateTime(stats.delayedAt)} 관측 기준` : "출발 전 관심 노선의 정체 위치와 방향을 확인하세요."}>
       <div className="[&_:is(th,td):nth-child(4)]:text-right"><VirtualTable ariaLabel="조회 결과" data={[...(stats?.rows ?? [])].sort((a, b) => a.speed! - b.speed!).slice(0, 100)} getRowId={(row) => String(row.identity_key)} virtualized={false} columns={[{ id: 'column0', header: '노선', cell: ({ row: { original: row } }) => <>{highwayRouteLabel(row.route_no, row.route_name)}</> },
 { id: 'column1', header: '구간', cell: ({ row: { original: row } }) => <>{(row as SpeedObservation & { conzone_name?: string }).conzone_name ?? "구간명 미제공"}</> },
 { id: 'column2', header: '방향', cell: ({ row: { original: row } }) => <>{(row as SpeedObservation & { direction?: string }).direction ?? "—"}</> },
 { id: 'column3', header: '속도(km/h)', cell: ({ row: { original: row } }) => <span className="tabular-nums">{decimal(row.speed)}</span> },
 { id: 'column4', header: '관측', cell: ({ row: { original: row } }) => <>{dateTime(row.observed_at)}</> }]} /></div>
-      {stats && !stats.rows.length ? <p className="text-sm text-text-secondary">최근 15분 이내의 유효 속도 관측이 없습니다.</p> : null}
+      {stats && !stats.rows.length ? <p className="text-sm text-text-secondary">{stats.delayedAt ? "마지막 관측에 유효한 속도가 없습니다." : "최근 15분 이내의 유효 속도 관측이 없습니다."}</p> : null}
     </SectionCard>);
 }
 

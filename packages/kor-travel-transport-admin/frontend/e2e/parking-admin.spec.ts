@@ -197,6 +197,8 @@ test("375px 달력 Portal·범위·자동 집계 간격·Escape·200% 글자", a
 });
 
 test("375px 달력 빠른 날짜 연속 선택은 응답 지연과 관계없이 범위를 유지한다", async ({ page }) => {
+  // 한 시험에서 10개 조합마다 분석 화면을 다시 연다. 개별 응답과 단언의 제한은 유지한다.
+  test.setTimeout(90_000);
   await page.clock.install({ time: new Date("2026-10-25T02:00:00Z") });
   await page.setViewportSize({ width: 375, height: 812 });
   const state: FixtureState = {}; const { historyQueries } = await fixture(page, state);

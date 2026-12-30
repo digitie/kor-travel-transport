@@ -30,7 +30,7 @@ from kortravelcommon.dagster_deadline import remaining_run_seconds
 from kortravelcommon.dagster_schedule_settings import load_schedule_settings
 from kortravelcommon.dagster_schedules import schedule_factory
 from kortravelcommon.deadline import call_with_deadline
-from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor_for_jobs, reconciliation_sensor
+from kortravelcommon.dagster import RecoveryPolicy, infrastructure_retry_sensor, reconciliation_sensor
 from kortravelcommon.dagster_jobs import JobFactory
 from kortravelcommon.dagster_runtime import consolidated_job, escalate_run_tag
 from kortravelcommon.ops.context import bind_call_context
@@ -2514,18 +2514,17 @@ definitions = Definitions(
     sensors=[
         address_refresh_sensor,
         worker_recovery,
-        infrastructure_retry_sensor_for_jobs(
-            name="transport_infra_retry",
-            # 교체 직후 이전 센서의 정지 전 상태를 복원할 때까지 실행하지 않는다.
-            default_status=DefaultSensorStatus.STOPPED,
-            project="transport",
-            location_name="kor-travel-transport",
-            # 재시도는 한 tick에 한 건만 요청하고 각 job의 실행 상한을 유지한다.
-            jobs={
-                job.name: (job, _recovery_policy(job.name))
-                for job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
-            },
-        ),
+        *[
+            infrastructure_retry_sensor(
+                name=f"transport_infra_retry_{job.name}",
+                default_status=DefaultSensorStatus.STOPPED,
+                project="transport",
+                location_name="kor-travel-transport",
+                job=job,
+                policy=_recovery_policy(job.name),
+            )
+            for job in (realtime_collection_job, rest_area_reference_collection_job, rest_area_food_collection_job)
+        ],
     ],
     jobs=[
         *MOBILITY_JOBS.values(),

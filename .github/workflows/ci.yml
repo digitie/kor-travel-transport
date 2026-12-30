@@ -26,7 +26,7 @@ jobs:
     # 공통 정책 검사를 한 번에 돌린다. 무엇을 볼지는 `kor-travel-common.policy.toml`이 정한다.
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@27b878aba72911037e67d093e4f17a7f1b2ff7be
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@a92853879305820c0739c729551750001382193d
 
   fuel-mcp-ui:
     runs-on: ubuntu-24.04
@@ -38,13 +38,16 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
-          cache: npm
-          cache-dependency-path: packages/kor-travel-fuel-mcp-ui/package-lock.json
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: npm_archive
+        with:
+          path: ~/.npm
+          key: ci-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/kor-travel-fuel-mcp-ui/package-lock.json') }}
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: digitie/kor-travel-common
           # Fuel MCP UI의 도구 검사는 프런트엔드 정책과 같은 Common 커밋을 쓴다.
-          ref: 27b878aba72911037e67d093e4f17a7f1b2ff7be
+          ref: a92853879305820c0739c729551750001382193d
           path: .common-ui-policy
           persist-credentials: false
       - run: npm install --global npm@12.2.3
@@ -65,6 +68,11 @@ jobs:
           name: fuel-mcp-ui
           path: backend/app/fuel_widget/index.html
           retention-days: 3
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_archive.outputs.cache-hit != 'true' && steps.npm_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm_archive.outputs.cache-primary-key }}
 
   changes:
     # PR이 backend 결과에 영향을 줄 수 있는 경로를 바꿨는지 판정한다(scripts/ci/backend_ci.py changes).
@@ -86,8 +94,12 @@ jobs:
       - id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "3" ]; then
+          # 다른 PR 위에 쌓은 변경은 기본 브랜치와의 차이가 더 크므로 전체 검사를 유지한다.
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ] && \
+             [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = "3" ]; then
             python3 scripts/ci/backend_ci.py changes --base HEAD^1 --head HEAD
           else
             printf 'backend=true\ne2e=true\n' >> "$GITHUB_OUTPUT"
@@ -155,6 +167,7 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.14.0"
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: uv sync --extra dev --locked
       - run: uv run alembic -c alembic.ini upgrade head
       # 스키마·계약 검사는 shard 1에서 한 번만 한다.
@@ -258,8 +271,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: npm_archive
+        with:
+          path: ~/.npm
+          key: ci-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json') }}
       - run: node --test ../scripts/verify-web-runtime.test.cjs
       - run: |
           npm install --global npm@12.2.3
@@ -270,6 +286,11 @@ jobs:
       - run: npm run type-check
       - run: npm test
       - run: npm run build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_archive.outputs.cache-hit != 'true' && steps.npm_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm_archive.outputs.cache-primary-key }}
 
   transport-admin:
     runs-on: ubuntu-latest
@@ -281,8 +302,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
-          cache: npm
-          cache-dependency-path: packages/kor-travel-transport-admin/frontend/package-lock.json
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: npm_archive
+        with:
+          path: ~/.npm
+          key: ci-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/kor-travel-transport-admin/frontend/package-lock.json') }}
       - run: |
           npm install --global npm@12.2.3
           npm ci --engine-strict
@@ -293,6 +317,11 @@ jobs:
       - run: npm run type-check
       - run: npm run test
       - run: npm run build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_archive.outputs.cache-hit != 'true' && steps.npm_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm_archive.outputs.cache-primary-key }}
 
   isolated-e2e:
     needs: changes
@@ -330,8 +359,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: npm_archive
+        with:
+          path: ~/.npm
+          key: ci-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json') }}
       - run: |
           npm install --global npm@12.2.3
           npm ci --engine-strict
@@ -339,6 +371,11 @@ jobs:
       - run: npm run doctor
       - run: npm run e2e:install
       - run: npm run test:e2e
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_archive.outputs.cache-hit != 'true' && steps.npm_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm_archive.outputs.cache-primary-key }}
 
   gate:
     # 필수 검사를 하나로 모은다. 다른 job이 모두 성공해야 통과한다. 건너뛴 job은 `changes`가 필요 없다고
@@ -359,7 +396,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: digitie/kor-travel-common/.github/actions/gate@27b878aba72911037e67d093e4f17a7f1b2ff7be
+      - uses: digitie/kor-travel-common/.github/actions/gate@a92853879305820c0739c729551750001382193d
         with:
           needs: ${{ toJSON(needs) }}
           skippable: |

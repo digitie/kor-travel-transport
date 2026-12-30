@@ -18,7 +18,7 @@ import { Alert, AlertDescription } from "./ui/alert";
 const inlineLink = "rounded-control text-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 const departureRow = "departure-row grid gap-3 border-b border-border py-3 last:border-b-0 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:items-center";
 
-type Trips = { fetched_at:string; stale:boolean; service_date:string; total:number|null; truncated:boolean; items:{train_number:string|null;grade_name:string|null;departure_station_name:string|null;arrival_station_name:string|null;departure_planned_time:string|null;arrival_planned_time:string|null;adult_fare:number|null}[] };
+type Trips = { departure_station_id:string; arrival_station_id:string; fetched_at:string; stale:boolean; service_date:string; total:number|null; truncated:boolean; items:{train_number:string|null;grade_name:string|null;departure_station_name:string|null;arrival_station_name:string|null;departure_planned_time:string|null;arrival_planned_time:string|null;adult_fare:number|null}[] };
 
 type JourneyState = ReturnType<typeof useGeneralRailJourney>;
 type JourneyProps = { initialDepartureName?: string; initialStationIntent?: GeneralRailStationIntent; compact?: boolean; mapWorkspace?: boolean };
@@ -54,7 +54,7 @@ function GeneralRailReference({ state }: { state: JourneyState }) {
     {referenceError ? <Alert variant="destructive"><AlertDescription><ErrorText>{referenceError}</ErrorText> <Button variant="outline" size="sm" onClick={() => setRevision(v => v + 1)}>다시 조회</Button></AlertDescription></Alert> : !reference ? <p role="status" className="text-sm text-text-secondary">전체 역 목록을 불러오는 중…</p> : null}
     {reference?.stale ? <p className="text-sm text-text-secondary">이전 저장 역 목록입니다.</p> : null}
     {reference?.incomplete ? <p role="status" className="text-sm text-text-secondary">일부 지역 역 목록을 불러오지 못했습니다. 확인된 역만 표시합니다.</p> : null}
-    {stationSearch.departure || stationSearch.arrival ? <p className="text-sm text-text-secondary">역 안내의 이름을 검색어로 전달했습니다. 지역과 시간표 역 후보를 직접 확인해 선택하세요.</p> : null}
+    {(stationSearch.departure && !state.departure) || (stationSearch.arrival && !state.arrival) ? <p className="text-sm text-text-secondary">역 안내의 이름을 검색어로 전달했습니다. 지역과 시간표 역 후보를 직접 확인해 선택하세요.</p> : null}
   </>;
 }
 
@@ -68,7 +68,7 @@ function GeneralRailControls({ state }: { state: JourneyState }) {
       <Button variant="outline" aria-label="출발역 도착역 바꾸기" onClick={swap}><ArrowLeftRight aria-hidden="true" />바꾸기</Button>
       <MapFilterField label="출발일" htmlFor={id + "-date"}><Input id={id + "-date"} type="date" min={today} max={seoulDate(9)} value={effectiveDate} onChange={event => { clearRequest(); setDate(event.target.value); }} /></MapFilterField>
       <MapFilterField label="열차 종류" htmlFor={id + "-grade"}><Select value={grade || "all"} onValueChange={value => { clearRequest(); setGrade(value === "all" ? "" : value); }}><SelectTrigger id={id + "-grade"} aria-label="열차 종류"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">모든 열차</SelectItem>{reference?.catalog.train_classes.map(row => <SelectItem key={row.code} value={row.code}>{row.name}</SelectItem>)}</SelectContent></Select></MapFilterField>
-      <Button disabled={!departure || !arrival || departure.station_id === arrival.station_id || !effectiveDate} loading={loading} onClick={load}><RefreshCw aria-hidden="true" />예정 시간표 조회</Button>
+      <Button disabled={!departure || !arrival || departure.station_id === arrival.station_id || !state.validDay} loading={loading} onClick={load}><RefreshCw aria-hidden="true" />예정 시간표 조회</Button>
     </MapFilterBar>
   </>;
 }
@@ -79,7 +79,8 @@ function GeneralRailResults({ state }: { state: JourneyState }) {
     {loading ? <p role="status" className="text-sm text-text-secondary">시간표를 조회하는 중입니다…</p> : current?.error ? <Alert variant="destructive"><AlertDescription><ErrorText>{current.error}</ErrorText></AlertDescription></Alert> : null}
     <div className="metro-timetable-actions"><Button variant="ghost" aria-pressed={view === "all"} onClick={() => setView("all")}>전체 시간표</Button><Button variant="ghost" aria-pressed={view === "ends"} onClick={() => setView("ends")}>첫차·막차</Button></div>
     {view === "all" ? <label className="inline-checkbox flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand" checked={futureOnly} onChange={event => setFutureOnly(event.target.checked)} />지금 이후만</label> : null}
-    {trips ? <GeneralRailTripList state={state} trips={trips} /> : !loading ? <p className="text-sm text-text-secondary">출발·도착역을 선택해 시간표를 조회하세요.</p> : null}
+    {!state.validDay ? <p role="alert">한국 날짜로 오늘부터 9일 이내의 출발일을 선택해 주세요.</p> : null}
+    {trips ? <GeneralRailTripList state={state} trips={trips} /> : !loading && !current?.error && state.validDay ? <p className="text-sm text-text-secondary">출발·도착역을 선택해 시간표를 조회하세요.</p> : null}
   </>;
 }
 
@@ -103,7 +104,7 @@ function useGeneralRailJourney({ initialDepartureName, initialStationIntent }: {
   const [referenceError,setReferenceError]=useState("");
   const [revision,setRevision]=useState(0);
   const [departure,setDeparture]=useState<RailStation|null>(null), [arrival,setArrival]=useState<RailStation|null>(null);
-  const [date,setDate]=useState(seoulDate), [grade,setGrade]=useState("");
+  const [date,setDate]=useState<string | null>(null), [grade,setGrade]=useState("");
   const [futureOnly,setFutureOnly]=useState(true),[view,setView]=useState<"all"|"ends">("all");
   const [clock,setClock]=useState(()=>Date.now());
   const [request,setRequest]=useState<{key:string;revision:number}|null>(null);
@@ -117,28 +118,42 @@ function useGeneralRailJourney({ initialDepartureName, initialStationIntent }: {
     const revision = ++intentRevision.current;
     setStationSearch(previous=>({...previous,[intent.role]:{revision,text:intent.station.name}}));
   }
-  const effectiveDate=date&&date<today?today:date;
-  const key=JSON.stringify([departure?.station_id,arrival?.station_id,effectiveDate,grade]);
+  const effectiveDate=date ?? today;
+  const validDay = effectiveDate >= today && effectiveDate <= seoulDate(9);
+  const key=JSON.stringify([departure?.station_id,departure?.city_code,arrival?.station_id,arrival?.city_code,effectiveDate,grade]);
   useEffect(()=>{
     const controller=new AbortController();
     generalRailStations(controller.signal).then(data=>{if(!controller.signal.aborted){setReference(data);setReferenceError("");}}).catch(reason=>{if(!controller.signal.aborted)setReferenceError(failureText(reason,"역 목록 조회 실패"));});
     return()=>controller.abort();
   },[revision,initialDepartureName]);
   useEffect(()=>{
-    if(!request||request.key!==key||!departure||!arrival)return;
+    if(!request||request.key!==key||!departure||!arrival||!validDay)return;
     const controller=new AbortController();
-    const params=new URLSearchParams({departure_station_id:departure.station_id,arrival_station_id:arrival.station_id,date:effectiveDate,...(grade?{train_grade_code:grade}:{})});
-    transportGet<Trips>(`transport/rail/general/timetable?${params}`,controller.signal).then(data=>{if(!controller.signal.aborted)setResult({key,data});}).catch(reason=>{if(!controller.signal.aborted)setResult({key,error:failureText(reason,"시간표 조회 실패")});});
+    const params = new URLSearchParams({
+      departure_station_id: departure.station_id, arrival_station_id: arrival.station_id, date: effectiveDate,
+      ...(departure.city_code ? {departure_city_code: departure.city_code} : {}),
+      ...(arrival.city_code ? {arrival_city_code: arrival.city_code} : {}),
+      ...(grade ? {train_grade_code: grade} : {}),
+    });
+    transportGet<Trips>(`transport/rail/general/timetable?${params}`,controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      if (data.service_date !== effectiveDate || data.departure_station_id !== departure.station_id ||
+          data.arrival_station_id !== arrival.station_id) {
+        setResult({key, error: "선택한 출발역·도착역 또는 출발일과 다른 시간표입니다. 다시 조회해 주세요."});
+        return;
+      }
+      setResult({key,data});
+    }).catch(reason=>{if(!controller.signal.aborted)setResult({key,error:failureText(reason,"시간표 조회 실패")});});
     return()=>controller.abort();
-  },[request,key,departure,arrival,effectiveDate,grade]);
+  },[request,key,departure,arrival,effectiveDate,grade,validDay]);
   useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),30_000);return()=>clearInterval(timer);},[]);
-  const current=result.key===key?result:undefined;
-  const loading=Boolean(request?.key===key&&!current);
+  const current=result.key===key && validDay ? result : undefined;
+  const loading=Boolean(request?.key===key && validDay && !current);
   const trips=current?.data;
   const sorted=[...(trips?.items??[])].sort((a,b)=>(serviceInstant(a.departure_planned_time,trips!.service_date)??Infinity)-(serviceInstant(b.departure_planned_time,trips!.service_date)??Infinity));
   const filtered=sorted.filter(row=>!futureOnly||(serviceInstant(row.departure_planned_time,trips!.service_date)??-Infinity)>=clock);
   const timed=sorted.filter(row=>serviceInstant(row.departure_planned_time,trips!.service_date)!==null);
   const rows=view==="ends"?(timed.length>1?[timed[0],timed[timed.length-1]]:timed):filtered;
 
-  return { id, today, reference, referenceError, setRevision, stationSearch, departure, arrival, chooseDeparture, chooseArrival, effectiveDate, setDate, grade, setGrade, loading, clearRequest, setDeparture, setArrival, setStationSearch, setResult, setRequest, key, view, setView, futureOnly, setFutureOnly, current, trips, rows, guideOpen, setGuideOpen, requestStation };
+  return { id, today, validDay, reference, referenceError, setRevision, stationSearch, departure, arrival, chooseDeparture, chooseArrival, effectiveDate, setDate, grade, setGrade, loading, clearRequest, setDeparture, setArrival, setStationSearch, setResult, setRequest, key, view, setView, futureOnly, setFutureOnly, current, trips, rows, guideOpen, setGuideOpen, requestStation };
 }

@@ -47,8 +47,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
-          cache: npm
-          cache-dependency-path: packages/kor-travel-transport-admin/frontend/package-lock.json
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: npm_archive
+        with:
+          path: ~/.npm
+          key: ci-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/kor-travel-transport-admin/frontend/package-lock.json') }}
       - run: |
           npm install --global npm@12.2.3
           npm ci --engine-strict
@@ -66,7 +69,7 @@ jobs:
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         id: browser-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -160,6 +163,7 @@ jobs:
         if: ${{ matrix.shard == 1 && !cancelled() }}
         with:
           version: "0.14.0"
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Ops Console cutover E2E (local PostgreSQL and API)
         if: ${{ matrix.shard == 1 && !cancelled() }}
         run: bash scripts/test-ops-cutover.sh
@@ -175,6 +179,16 @@ jobs:
           name: transport-admin-isolated-e2e-${{ matrix.shard }}
           path: packages/kor-travel-transport-admin/frontend/test-results/
           retention-days: 3
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_archive.outputs.cache-hit != 'true' && steps.npm_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm_archive.outputs.cache-primary-key }}
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.browser-cache.outputs.cache-hit != 'true' && steps.browser-cache.outputs.cache-primary-key != ''
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
 
   # 공항 주차장 전체 조회(e2e/parking-admin.spec.ts, E2E_PARKING_ADMIN): 자체 설정 playwright.parking.config.ts의 Chromium·Firefox·
   # 터치 두 project. 응답은 spec의 page.route가 모의한다. "공개 parking-radar 네 경로" 시험(2건 × project)은 루트 frontend/의 공개
@@ -202,10 +216,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "26.15.1"
-          cache: npm
-          cache-dependency-path: |
-            packages/kor-travel-transport-admin/frontend/package-lock.json
-            frontend/package-lock.json
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: npm_archive
+        with:
+          path: ~/.npm
+          key: ci-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/kor-travel-transport-admin/frontend/package-lock.json', 'frontend/package-lock.json') }}
       - run: |
           npm install --global npm@12.2.3
           npm ci --engine-strict
@@ -226,7 +241,7 @@ jobs:
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         id: browser-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-firefox-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -264,3 +279,13 @@ jobs:
           name: transport-parking-admin-isolated-e2e
           path: packages/kor-travel-transport-admin/frontend/test-results/
           retention-days: 3
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_archive.outputs.cache-hit != 'true' && steps.npm_archive.outputs.cache-primary-key != ''
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm_archive.outputs.cache-primary-key }}
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.browser-cache.outputs.cache-hit != 'true' && steps.browser-cache.outputs.cache-primary-key != ''
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}

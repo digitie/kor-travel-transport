@@ -46,7 +46,7 @@ function defaultGet(path: string) {
       items: category === "ktx2" ? [...guideStations].reverse() : category ? guideStations : [] });
   }
   if (url.pathname.endsWith("/stations")) return Promise.resolve(stationPage(url.searchParams.get("city_code")!));
-  if (url.pathname.endsWith("/timetable")) return Promise.resolve({ fetched_at: at, stale: false, service_date: "2026-10-29", total: 0, truncated: false, items: [] });
+  if (url.pathname.endsWith("/timetable")) return Promise.resolve({ fetched_at: at, stale: false, service_date: url.searchParams.get("date"), departure_station_id: url.searchParams.get("departure_station_id"), arrival_station_id: url.searchParams.get("arrival_station_id"), total: 0, truncated: false, items: [] });
   throw new Error("예상하지 않은 fixture 요청");
 }
 const originalScrollIntoView=Object.getOwnPropertyDescriptor(HTMLElement.prototype,"scrollIntoView");
@@ -119,7 +119,7 @@ test("지도 지정은 검색어만 전달하고 반대역·날짜·차종을 �
   expect(button("예정 시간표 조회").disabled).toBe(true);
   expect(timetableCalls()).toHaveLength(0);
   await pick("출발역","NAT-SEOUL-2");await click(button("예정 시간표 조회"));
-  expect(Object.fromEntries(new URL(timetableCalls()[0][0],"http://fixture").searchParams)).toEqual({departure_station_id:"NAT-SEOUL-2",arrival_station_id:"NAT-BUSAN",date:"2026-10-29",train_grade_code:"00"});
+  expect(Object.fromEntries(new URL(timetableCalls()[0][0],"http://fixture").searchParams)).toEqual({departure_station_id:"NAT-SEOUL-2",arrival_station_id:"NAT-BUSAN",departure_city_code:"11",arrival_city_code:"21",date:"2026-10-29",train_grade_code:"00"});
 });
 
 test("지도 재지정은 진행 중 응답을 취소하며 옛 조건으로 돌아와도 자동 재조회하지 않는다",async()=>{
@@ -144,4 +144,31 @@ test("딥링크 이름이 유일해도 실제 시간표 코드를 자동 확정�
   expect(group("도착역").querySelector("select")!.value).toBe("");
   expect(timetableCalls()).toHaveLength(0);
   expect(button("예정 시간표 조회").disabled).toBe(true);
+});
+
+test("반대 방향·다른 출발일 응답을 거부하고 재조회 때 지역과 출발일을 보존한다", async () => {
+  await act(async () => root.render(<GeneralRailJourney/>));
+  await pick("출발역", "NAT-SEOUL-2");
+  await pick("도착역", "NAT-BUSAN");
+  const date = host.querySelector<HTMLInputElement>('input[type="date"]')!;
+  await change(date, "2026-11-07");
+  expect(button("예정 시간표 조회").disabled).toBe(true);
+  await change(date, "2026-10-29");
+  await click(button("바꾸기"));
+  const response = {fetched_at: at, service_date: "2026-10-29", departure_station_id: "NAT-BUSAN",
+    arrival_station_id: "NAT-SEOUL-2", items: [], total: 0, stale: false, truncated: false};
+  for (const wrong of [{departure_station_id:"NAT-SEOUL-2", arrival_station_id:"NAT-BUSAN"}, {service_date:"2026-10-28"}]) {
+    api.get.mockResolvedValueOnce({...response,...wrong});
+    await click(button("예정 시간표 조회"));
+    expect(host.textContent).toContain("다른 시간표입니다");
+    expect(host.textContent).not.toContain("정상 응답에 운행편이 없습니다");
+  }
+  api.get.mockResolvedValueOnce(response);
+  await click(button("예정 시간표 조회"));
+  const url = new URL(timetableCalls().at(-1)![0], "http://fixture");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    date:"2026-10-29", departure_station_id:"NAT-BUSAN", departure_city_code:"21",
+    arrival_station_id:"NAT-SEOUL-2", arrival_city_code:"11",
+  });
+  expect(host.textContent).toContain("정상 응답에 운행편이 없습니다");
 });

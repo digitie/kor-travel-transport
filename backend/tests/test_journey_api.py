@@ -286,7 +286,8 @@ def test_same_name_ferry_ports_keep_distinct_codes_and_timetables(client):
         async with client.app.state.session_factory() as session:
             for code, vessel in [("SEA10070", "첫째호"), ("SEA96540", "둘째호")]:
                 session.add(FerryPort(source="data_go_kr_maritime", port_id=code,
-                    port_name="육도", first_seen_at=now, last_seen_at=now))
+                    port_name="육도", longitude=126.1 if code == "SEA10070" else 126.5,
+                    latitude=36.3, location_source="public_pier", first_seen_at=now, last_seen_at=now))
                 session.add(FerryTimetableSnapshot(source="data_go_kr_maritime",
                     departure_port_id=code, service_date=today, collected_at=now,
                     items_json=[{"vessel_name": vessel, "departure_port_name": "육도"}]))
@@ -297,6 +298,19 @@ def test_same_name_ferry_ports_keep_distinct_codes_and_timetables(client):
         places = client.get("/v1/transport/features/places", params={
             "kind": "ferry_port", "include_unlocated": True, "query": "육도"}).json()
         assert {row["provider_id"] for row in places["items"]} == {"SEA10070", "SEA96540"}
+        # 지도에서 동명 항구를 반대 순서로 골라도 장소 PK나 이름으로 시간표를 연결하지 않는다.
+        by_position = {row["longitude"]: row["provider_id"] for row in places["items"]}
+        assert by_position == {126.1: "SEA10070", 126.5: "SEA96540"}
+        response = client.get("/v1/transport/ports/timetables", params={
+            "port_ids": ",".join([by_position[126.5], by_position[126.1]]), "date": today.isoformat()})
+        assert response.status_code == 200
+        comparison = response.json()
+        assert comparison["missing_port_ids"] == []
+        assert len(comparison["items"]) == 2
+        assert {row["port_id"]: (row["service_date"], row["items"][0]["vessel_name"])
+                for row in comparison["items"]} == {
+            "SEA10070": (today.isoformat(), "첫째호"), "SEA96540": (today.isoformat(), "둘째호")}
+
         for code, vessel in [("SEA10070", "첫째호"), ("SEA96540", "둘째호")]:
             for path, params in [
                 ("/v1/transport/ports/timetables", {"port_ids": code}),
