@@ -111,6 +111,8 @@ export function Board({
 }: Props) {
   const c = useColors(),
     size = useWindowDimensions();
+  // 글자가 크면 제목과 단추를 두 줄로 나눈다.
+  const large = size.fontScale >= 1.3;
   const list = useRef<FlatList<Row>>(null);
   const pages = query.data?.pages,
     first = pages?.[0];
@@ -191,6 +193,7 @@ export function Board({
         style={{
           paddingHorizontal: 14,
           flexDirection: "row",
+          flexWrap: large ? "wrap" : "nowrap",
           alignItems: "center",
           gap: 5,
           paddingVertical: 5,
@@ -198,13 +201,16 @@ export function Board({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="목록 접기 또는 펼치기"
           accessibilityState={{ expanded }}
           onPress={fold}
-          style={{ flex: 1, minHeight: 48, justifyContent: "center" }}
+          style={{
+            ...(large ? { width: "100%" } : { flex: 1 }),
+            minHeight: 48,
+            justifyContent: "center",
+          }}
         >
           <Text
-            numberOfLines={1}
+            numberOfLines={large ? 2 : 1}
             style={{ fontSize: 20, fontWeight: "800", color: c.text }}
           >
             {sorted ? "최저가순" : "주유소"}{" "}

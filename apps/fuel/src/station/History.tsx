@@ -24,7 +24,9 @@ export function History({ id }: { id: number }) {
   });
   return (
     <View style={{ gap: 12 }}>
-      <Text style={[s.heading, { color: c.text }]}>최근 30일 유가</Text>
+      <Text accessibilityRole="header" style={[s.heading, { color: c.text }]}>
+        최근 30일 유가
+      </Text>
       {query.isPending && (
         <ActivityIndicator
           accessibilityLabel="가격 이력 조회 중"

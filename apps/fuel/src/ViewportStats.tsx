@@ -153,7 +153,9 @@ export function ViewportStats({
                     }[region.basis]
                   }
                 </Text>
-                <Text style={heading}>{region.label}</Text>
+                <Text accessibilityRole="header" style={heading}>
+                  {region.label}
+                </Text>
                 {region.station_count != null && (
                   <Text style={{ color: c.text }}>
                     지도 안 주유소{" "}
@@ -187,7 +189,7 @@ export function ViewportStats({
                   gap: 10,
                 }}
               >
-                <Text style={heading}>
+                <Text accessibilityRole="header" style={heading}>
                   {fuelProductLabel(row.product_code)}{" "}
                   <Text style={{ fontSize: 14, color: c.muted }}>
                     주유소 {row.station_count.toLocaleString("ko-KR")}곳
@@ -233,7 +235,9 @@ export function ViewportStats({
             )}
             {!!codes.length && (
               <>
-                <Text style={heading}>지역별 평균가</Text>
+                <Text accessibilityRole="header" style={heading}>
+                  지역별 평균가
+                </Text>
                 <Group
                   label="유종"
                   value={product}

@@ -210,7 +210,9 @@ function Details({
         onCenter={onCenter}
       />
       <View style={[s.row, { justifyContent: "space-between" }]}>
-        <Text style={[s.heading, { color: c.text }]}>최근 저장 가격</Text>
+        <Text accessibilityRole="header" style={[s.heading, { color: c.text }]}>
+          최근 저장 가격
+        </Text>
         <Action
           icon={RefreshCw}
           label={refreshing ? "업데이트 중…" : "업데이트"}
@@ -282,7 +284,12 @@ function Details({
       </Text>
       {supported && !!product && (
         <View style={[s.card, { backgroundColor: c.soft }]}>
-          <Text style={[s.heading, { color: c.text }]}>주변 대비 가격</Text>
+          <Text
+            accessibilityRole="header"
+            style={[s.heading, { color: c.text }]}
+          >
+            주변 대비 가격
+          </Text>
           <Group
             label="비교할 유종"
             value={product}
@@ -312,7 +319,9 @@ function Details({
         </Text>
       )}
       <View style={[s.card, { backgroundColor: c.soft }]}>
-        <Text style={[s.heading, { color: c.text }]}>주유소 정보</Text>
+        <Text accessibilityRole="header" style={[s.heading, { color: c.text }]}>
+          주유소 정보
+        </Text>
         {!!place.facilities?.length && (
           <Text style={{ color: c.text }}>
             편의시설 · {place.facilities.join(" · ")}

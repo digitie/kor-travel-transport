@@ -209,7 +209,10 @@ function ScopeComparison({ data }: { data: FuelPriceDistribution }) {
   if (!local || (!data.sido && !data.nationwide)) return null;
   return (
     <View style={{ gap: 10 }}>
-      <Text style={{ color: c.text, fontWeight: "700", fontSize: 17 }}>
+      <Text
+        accessibilityRole="header"
+        style={{ color: c.text, fontWeight: "700", fontSize: 17 }}
+      >
         시군구 평균가 비교
       </Text>
       {[data.sido, data.nationwide].map((scope) => {

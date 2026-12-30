@@ -187,7 +187,9 @@ export function Chip({
         <View
           style={{
             minHeight: 40,
-            justifyContent: "center",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
             paddingHorizontal: 14,
             paddingVertical: 8,
             borderWidth: 1,
@@ -208,8 +210,16 @@ export function Chip({
                 : "transparent",
           }}
         >
+          {selected && !single && (
+            <Check
+              size={16}
+              strokeWidth={3}
+              color={disabled ? c.muted : c.onPrimary}
+            />
+          )}
           <Text
             style={{
+              flexShrink: 1,
               color: disabled ? c.muted : selected ? c.onPrimary : c.text,
               fontSize: 14,
               fontWeight: "700",
@@ -452,7 +462,7 @@ export function Shortcut({
       onPress={onPress}
       style={({ pressed }) => ({
         flexGrow: 1,
-        flexBasis: 74,
+        minWidth: 74,
         minHeight: 68,
         gap: 5,
         padding: 8,
@@ -485,6 +495,7 @@ export function Tool({
   on = false,
   flat = false,
   tonal = false,
+  busy = false,
   checked,
 }: {
   icon: LucideIcon;
@@ -494,6 +505,7 @@ export function Tool({
   /** 지도 위가 아니면 그림자를 쓰지 않는다. */
   flat?: boolean;
   tonal?: boolean;
+  busy?: boolean;
   /** 켜고 끄는 단추일 때만 준다. */
   checked?: boolean;
 }) {
@@ -502,7 +514,7 @@ export function Tool({
     <Pressable
       accessibilityLabel={label}
       accessibilityRole={checked === undefined ? "button" : "switch"}
-      accessibilityState={checked === undefined ? {} : { checked }}
+      accessibilityState={checked === undefined ? { busy } : { checked, busy }}
       onPress={onPress}
       style={({ pressed }) => ({
         width: 48,

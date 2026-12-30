@@ -53,6 +53,8 @@ function Picker({
       />
       {open && (
         <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel={title}
           style={[
             styles.row,
             { backgroundColor: c.soft, borderRadius: 18, padding: 10 },

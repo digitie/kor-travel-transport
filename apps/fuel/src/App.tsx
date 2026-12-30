@@ -443,7 +443,9 @@ function Home({
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="지역 이동"
+                accessibilityLabel={
+                  active?.label ? "지역 이동, " + active.label : "지역 이동"
+                }
                 style={({ pressed }) => ({
                   flex: 1,
                   minHeight: 56,
@@ -456,7 +458,7 @@ function Home({
                 })}
                 onPress={() => setPage("region")}
               >
-                <MapPin size={19} color={c.primary} />
+                {!region && <MapPin size={19} color={c.primary} />}
                 <Text
                   numberOfLines={1}
                   style={{
@@ -468,7 +470,7 @@ function Home({
                 >
                   {active?.label || "지역 이동"}
                 </Text>
-                <ChevronDown color={c.muted} size={16} />
+                {!region && <ChevronDown color={c.muted} size={16} />}
               </Pressable>
               {region && (
                 <Tool
@@ -479,12 +481,16 @@ function Home({
                 />
               )}
               <Pressable
-                accessibilityLabel="유종과 필터"
+                accessibilityLabel={
+                  "유종과 필터, " +
+                  productName +
+                  (count ? ", 필터 " + count + "개" : "")
+                }
                 accessibilityRole="button"
                 onPress={() => setPage("filters")}
                 style={({ pressed }) => ({
                   minHeight: 48,
-                  maxWidth: "52%",
+                  maxWidth: region ? "42%" : "52%",
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 6,
@@ -531,11 +537,10 @@ function Home({
             <Pressable
               accessibilityRole="button"
               accessibilityHint="가격 갱신 시각을 봅니다."
-              hitSlop={4}
               onPress={() => data && setDialog("price")}
               style={({ pressed }) => ({
-                minHeight: 40,
-                borderRadius: pressed ? 12 : 20,
+                minHeight: 48,
+                borderRadius: pressed ? 14 : 24,
                 backgroundColor: pressed ? c.pressed : c.surface,
                 paddingHorizontal: 14,
                 paddingVertical: 8,
@@ -635,6 +640,7 @@ function Home({
           <Tool
             icon={LocateFixed}
             on={locating}
+            busy={locating}
             label="내 위치"
             onPress={() => {
               void locate();

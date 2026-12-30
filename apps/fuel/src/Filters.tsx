@@ -267,6 +267,8 @@ function AreaColumn({
       <ScrollView
         ref={scroll}
         nestedScrollEnabled
+        accessibilityRole="radiogroup"
+        accessibilityLabel={title}
         style={{ height: viewport, backgroundColor: c.soft, borderRadius: 20 }}
         persistentScrollbar
       >

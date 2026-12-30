@@ -145,7 +145,7 @@ export function Chart({
                     y1={12 + d.y}
                     y2={12 + high.y}
                     stroke={c.primary}
-                    strokeOpacity={0.48}
+                    strokeOpacity={0.65}
                     strokeWidth={2}
                   />
                 ) : null;

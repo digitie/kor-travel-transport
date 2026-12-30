@@ -223,7 +223,9 @@ export const MapCanvas = memo(function MapCanvas({
               style={{
                 padding: 11,
                 borderRadius: 28,
-                minWidth: 44,
+                minWidth: 48,
+                minHeight: 48,
+                justifyContent: "center",
                 backgroundColor: c.primary,
                 borderWidth: 2,
                 borderColor: c.surface,
@@ -250,19 +252,23 @@ export const MapCanvas = memo(function MapCanvas({
           onPress={() => choose([p.longitude, p.latitude])}
         >
           <View
-            style={{
-              borderRadius: 12,
-              padding: 7,
-              elevation: 3,
-              backgroundColor: c.surface,
-            }}
+            style={{ minWidth: 48, minHeight: 48, justifyContent: "center" }}
           >
-            <Text style={{ fontSize: 13, fontWeight: "800", color: c.text }}>
-              {products.length !== 1
-                ? shortFuelProductLabel(rankingProduct) + " "
-                : ""}
-              {p.price.toLocaleString("ko-KR")}
-            </Text>
+            <View
+              style={{
+                borderRadius: 12,
+                padding: 7,
+                elevation: 3,
+                backgroundColor: c.surface,
+              }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: "800", color: c.text }}>
+                {products.length !== 1
+                  ? shortFuelProductLabel(rankingProduct) + " "
+                  : ""}
+                {p.price.toLocaleString("ko-KR")}
+              </Text>
+            </View>
           </View>
         </Marker>
       ))}

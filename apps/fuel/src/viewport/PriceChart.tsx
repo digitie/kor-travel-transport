@@ -190,7 +190,7 @@ export function PriceChart({ local, national, productName, percent }: Props) {
                     width={step * 0.88}
                     height={height}
                     rx={Math.min(4, step / 4)}
-                    opacity={i === index ? 1 : 0.5}
+                    opacity={i === index ? 1 : 0.65}
                     fill={c.primary}
                   />
                 );
