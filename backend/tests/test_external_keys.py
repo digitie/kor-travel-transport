@@ -11,6 +11,7 @@ from pydantic import SecretStr
 from sqlalchemy import text
 
 from app.core.external_reads import POLICY, READ_PROOF
+from app.core.time_utils import SEOUL_TZ, now_utc
 from app.main import create_app
 
 ADMIN = "a7" * 24
@@ -154,19 +155,37 @@ def test_parking_radar_calls_need_a_trusted_reader(guarded):
     client = guarded
     token, _ = issue(client, per_minute=None, per_day=None)
     proof = hmac.new(ADMIN.encode(), b"transport-admin-read-v1", hashlib.sha256).hexdigest()
+    today = now_utc().astimezone(SEOUL_TZ).date().isoformat()
+    # 관리 BFF와 동일한 증명으로 합성 공항을 읽고, 실제 주차장 ID로 요금까지 계산한다.
+    reader = {READ_PROOF: proof}
+    bootstrap = client.get("/v1/dashboard/bootstrap", headers=reader)
+    assert bootstrap.status_code == 200
+    airport = next(row for row in bootstrap.json()["airports"] if row["code"] == "GMP")
+    fee = {
+        "airport_code": "GMP",
+        "parking_lot_id": airport["parking_lots"][0]["id"],
+        "vehicle_size": "small",
+        "entry_at": "2026-04-24T09:00:00+09:00",
+        "exit_at": "2026-04-24T11:00:00+09:00",
+    }
     for method, path in (
         ("GET", "dashboard/bootstrap"),
+        ("GET", "dashboard/bootstrap?airport_code=GMP"),
         ("GET", "admin/collector-status"),
-        ("GET", "dashboard/analytics"),
-        ("GET", "flights/status"),
-        ("GET", "parking/analytics/timeseries"),
-        ("GET", "parking/history"),
+        ("GET", "dashboard/analytics?airport_code=GMP"),
+        ("GET", f"flights/status?airport_code=GMP&local_date={today}"),
+        ("GET", "parking/analytics/timeseries?airport_code=GMP&days=7"),
+        ("GET", "parking/history?airport_code=GMP"),
+        ("GET", "parking/history?airport_code=GMP&limit=3"),
         ("POST", "fees/calculate"),
     ):
         url = "/v1/" + path
-        assert client.request(method, url, headers={"x-transport-listener": "public"}).status_code == 401
-        assert client.request(method, url, headers={POLICY.header: token}).status_code == 403
+        body = fee if method == "POST" else None
+        assert client.request(method, url, json=body, headers={"x-transport-listener": "public"}).status_code == 401
+        assert client.request(method, url, json=body, headers={POLICY.header: token}).status_code == 403
         for other in (FUEL, EV):
-            assert client.request(method, url, headers={READ_PROOF: other}).status_code == 401
-        # 본문과 필수 필터는 의도적으로 생략한다. 배포·외부 호출 없이 인증 뒤 업무 검증까지 확인한다.
-        assert client.request(method, url, headers={READ_PROOF: proof}).status_code in {200, 422}
+            assert client.request(method, url, json=body, headers={READ_PROOF: other}).status_code == 401
+        response = client.request(method, url, json=body, headers=reader)
+        assert response.status_code == 200
+        if method == "POST":
+            assert response.json()["total_fee"] == 5700
