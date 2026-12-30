@@ -25,4 +25,5 @@ data/*.sqlite3
 /backend/app/fuel_widget/index.html
 
 # Fuel의 로컬 Android Firebase 설정과 다운로드본은 빌드 컨텍스트에서 제외한다.
-apps/fuel/**/[Gg]oogle-services*.json
+apps/fuel/**/google-services*.json
+apps/fuel/**/Google-services*.json
