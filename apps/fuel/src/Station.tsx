@@ -240,6 +240,7 @@ function Details({
               key={code}
               style={{
                 flexBasis: 135,
+                alignSelf: "stretch",
                 flexGrow: 1,
                 padding: 13,
                 gap: 4,
