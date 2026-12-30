@@ -9,7 +9,7 @@
   `--memory 64m --memory-swap 65m`(swap 1MiB — systemd cgroup driver에서 `==`은 swap 무제한으로 풀린다)으로 띄우고
   유가 시험 끝에 cgroup memory.peak를 잰다.
 세 경우 모두 공식 entrypoint(20-envsubst-on-templates.sh)가 template을 렌더링하고, 렌더링 결과가
-template에서 port 변수만 바꾼 문자열과 같은지 확인한다(nginx 변수가 env로 치환되지 않았는지).
+template에서 port 변수와 빈 지도 증명만 바꾼 문자열과 같은지 확인한다(nginx 변수가 env로 치환되지 않았는지).
 그 뒤 `nginx -t`를 실행하고, loopback 127.0.0.1:12302에 띄운 stub upstream으로 동작을 확인한다.
 
 stub과 gateway는 운영처럼 host network를 쓴다(Linux Docker 엔진 필요: CI runner·WSL). 네트워크는
@@ -156,6 +156,7 @@ class Stub(BaseHTTPRequestHandler):
             "xff": self.headers.get_all("X-Forwarded-For") or [],
         }
         if parts.path.startswith("/v1/transport/ev/"):
+            seen["map_client"] = self.headers.get_all("X-Transport-Map-Client") or []
             seen["headers"] = sorted(k.lower() for k in self.headers)
             seen["method"] = self.command
         if parts.path == "/v1/ops/live":
@@ -362,8 +363,8 @@ def check_render(gw: Gateway) -> None:
         expected = expected.replace("${TRANSPORT_" + gw.name.upper() + "_MAP_TOKEN}", "")
     rendered = gw.rendered()
     diff = "".join(difflib.unified_diff(expected.splitlines(True), rendered.splitlines(True),
-                                        "template(port만 치환)", "entrypoint 렌더링"))
-    check(f"{gw.name}: entrypoint 렌더링 = template에서 ${{{gw.port_var}}}만 치환", rendered == expected,
+                                        "template(port와 빈 지도 증명만 치환)", "entrypoint 렌더링"))
+    check(f"{gw.name}: entrypoint 렌더링 = template에서 ${{{gw.port_var}}}와 빈 지도 증명만 치환", rendered == expected,
           "\n" + diff[:4000])
     check(f"{gw.name}: 렌더링에 남은 ${{...}} 없음", "${" not in rendered)
 
@@ -875,7 +876,7 @@ def probe_fuel(gw: Gateway) -> None:
 
 def check_ev_compose() -> None:
     env = dict(os.environ, TRANSPORT_EV_RELEASE_SHA="a" * 40, TRANSPORT_EV_GATEWAY_IMAGE="probe:gateway",
-               TRANSPORT_EV_WEB_IMAGE="probe:web", NEXT_PUBLIC_VWORLD_API_KEY="probe")
+               TRANSPORT_EV_WEB_IMAGE="probe:web", NEXT_PUBLIC_VWORLD_API_KEY="probe", TRANSPORT_EV_MAP_TOKEN="probe")
     for key in ("TRANSPORT_EV_API_PORT", "TRANSPORT_EV_WEB_PORT", "COMPOSE_PROJECT_NAME"):
         env.pop(key, None)
     result = run(["docker", "compose", "--env-file", os.devnull, "-f", str(ROOT / "docker-compose.ev.yml"),
@@ -887,7 +888,7 @@ def check_ev_compose() -> None:
     check("ev: 공개 두 역할만 분리", config["name"] == "kor-travel-transport-ev"
           and set(services) == {"ev-api-gateway", "ev-web"})
     expected = {
-        "ev-api-gateway": {"TRANSPORT_EV_API_PORT": "12309"},
+        "ev-api-gateway": {"TRANSPORT_EV_API_PORT": "12309", "TRANSPORT_EV_MAP_TOKEN": "probe"},
         "ev-web": {"TRANSPORT_UI_MODE": "ev", "TRANSPORT_UI_PUBLIC_ORIGIN": "https://ev.digitie.mywire.org",
                    "TRANSPORT_EV_WEB_PORT": "12310", "BACKEND_INTERNAL_URL": "http://127.0.0.1:12309"},
     }
@@ -914,6 +915,7 @@ def probe_ev(gw: Gateway) -> None:
     area = "/v1/transport/ev/map?" + box + "&zoom="
     find = "/v1/transport/ev/search?q="
     headers = [("Origin", origin), ("Authorization", "Bearer probe"), ("Cookie", "probe=1"),
+               ("X-Transport-Map-Client", "fuel"), ("X-Transport-Read-Proof", "probe"),
                ("X-Transport-Admin-Token", "probe"), ("X-Kor-Travel-Transport-Admin-Proxy-Secret", "probe"), ("X-Transport-Listener", "internal"),
                ("X-Forwarded-For", "127.0.0.1"), ("X-Service-Token", "probe")]
     for path in (base, base + "?limit=010&offset=00", base + "?" + query, detail + "?generation=" + gen, base + "/" + "x" * 64,
@@ -924,7 +926,8 @@ def probe_ev(gw: Gateway) -> None:
         check("ev: 원문 조회와 응답 본문 보존", status == 200 and seen and json.loads(body) == {"stub": True, **seen}
               and seen["path"] == path.partition("?")[0] and seen["query"] == path.partition("?")[2])
         check("ev: 공개 읽기만 전달", seen and seen["method"] == "GET" and seen["listener"] == ["public"]
-              and set(seen["headers"]) <= {"host", "connection", "x-transport-listener"})
+              and seen["map_client"] == ["ev"]
+              and set(seen["headers"]) <= {"host", "connection", "x-transport-listener", "x-transport-map-client"})
         check("ev: 공개 출처 하나만 허용", h.get("access-control-allow-origin") == [origin]
               and not {"set-cookie", "access-control-allow-credentials", "server-timing"} & h.keys())
     status, h, body = request(port, detail, [("Origin", origin + ".invalid")], "HEAD")

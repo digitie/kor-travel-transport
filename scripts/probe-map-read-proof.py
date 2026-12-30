@@ -11,16 +11,12 @@ server {
     listen 127.0.0.1:12302;
     location / { return 200 "$http_x_transport_map_client:$http_x_transport_read_proof"; }
 }
-server {
-    listen 127.0.0.1:12303;
-    location / { return $STATUS; }
-}
 """
 
 
 def main():
     image = (ROOT / "deploy/transport-ev/Dockerfile.gateway").read_text().split("FROM ")[1].split()[0]
-    conf = STUB.replace("$STATUS", "204")
+    conf = STUB
     checks = []
     for n, service in enumerate(("ev", "fuel")):
         name = "TRANSPORT_" + service.upper()
@@ -49,7 +45,7 @@ def main():
             # map 이름과 limit_conn 영역은 서버 간에 공유하지 않는다.
             rendered = rendered.replace(service + "_", f"{service}{i}_")
             conf += rendered
-            read = f"wget -qO- --header='X-Transport-Read-Proof: forged' http://127.0.0.1:{port}{route}"
+            read = f"wget -qO- --header='X-Transport-Map-Client: forged' --header='X-Transport-Read-Proof: forged' http://127.0.0.1:{port}{route}"
             if status == 401:
                 checks.append(f"if {read} >/dev/null; then exit 1; fi")
             else:
@@ -57,7 +53,7 @@ def main():
                 checks.append(f'test "$({read})" = "{service}:{expected}"')
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "test.conf"
-        path.write_text("events {}\nhttp {\n" + conf + "\n}\n")
+        path.write_text("events {}\nhttp {\nvariables_hash_bucket_size 128;\n" + conf + "\n}\n")
         subprocess.run([
             "docker", "run", "--rm", "--pull=never", "--platform", "linux/amd64", "--network", "none",
             "--memory", "96m", "--memory-swap", "96m", "-v", f"{path}:/probe.conf:ro", "--entrypoint", "sh",

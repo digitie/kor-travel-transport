@@ -147,3 +147,26 @@ def test_map_credential_cannot_also_read_metrics(test_settings):
     with pytest.raises(ValueError, match="지표 토큰") as exc:
         create_app(test_settings)
     assert EV not in str(exc.value)
+
+
+def test_parking_radar_calls_need_a_trusted_reader(guarded):
+    """화면의 실제 조회 5종과 계산, 별도 원본 이력을 지도용·외부용 키에 열지 않는다."""
+    client = guarded
+    token, _ = issue(client, per_minute=None, per_day=None)
+    proof = hmac.new(ADMIN.encode(), b"transport-admin-read-v1", hashlib.sha256).hexdigest()
+    for method, path in (
+        ("GET", "dashboard/bootstrap"),
+        ("GET", "admin/collector-status"),
+        ("GET", "dashboard/analytics"),
+        ("GET", "flights/status"),
+        ("GET", "parking/analytics/timeseries"),
+        ("GET", "parking/history"),
+        ("POST", "fees/calculate"),
+    ):
+        url = "/v1/" + path
+        assert client.request(method, url, headers={"x-transport-listener": "public"}).status_code == 401
+        assert client.request(method, url, headers={POLICY.header: token}).status_code == 403
+        for other in (FUEL, EV):
+            assert client.request(method, url, headers={READ_PROOF: other}).status_code == 401
+        # 본문과 필수 필터는 의도적으로 생략한다. 배포·외부 호출 없이 인증 뒤 업무 검증까지 확인한다.
+        assert client.request(method, url, headers={READ_PROOF: proof}).status_code in {200, 422}
