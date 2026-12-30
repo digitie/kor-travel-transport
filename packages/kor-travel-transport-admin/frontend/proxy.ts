@@ -8,6 +8,8 @@ const gate = createAdminPageGate({ ...adminAuth, sanitizeNext: sanitizeLocalPath
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const mode = process.env.TRANSPORT_UI_MODE;
+  if ((mode === "ev" || mode === "fuel") && pathname.startsWith("/map-auth/" + mode + "/")) return NextResponse.next();
   if (process.env.TRANSPORT_UI_MODE === "ev") {
     const api = /^\/api\/public\/ev\/(?:health|map|search|stations(?:\/[A-Za-z0-9_-]{1,64})?)$/.test(pathname);
     const asset = pathname.startsWith("/_next/static/") || pathname.startsWith("/maplibre/")

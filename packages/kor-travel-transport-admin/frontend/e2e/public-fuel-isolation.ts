@@ -13,6 +13,7 @@ const TILE = Buffer.from(MAP_FALLBACK_IMAGE.split(",")[1], "base64");
  * "지도 키 없음" 알림이 처음부터 있어 이 차이가 숨는다 — 빌드 키에 따라 결과가 갈리지 않게 타일은 늘 성공시킨다.
  */
 export async function isolatePublicFuel(page: Page) {
+  await page.route("**/map-auth/fuel/session", route => route.fulfill({ json: { authenticated: true, remember_me: true } }));
   await page.route((url) => /^https?:$/.test(url.protocol) && !["127.0.0.1", "localhost"].includes(url.hostname), (route) => route.abort());
   // 나중에 등록한 route가 먼저 처리된다.
   await page.route("https://api.vworld.kr/req/wmts/**", (route) => route.fulfill({

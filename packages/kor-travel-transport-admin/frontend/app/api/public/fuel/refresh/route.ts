@@ -1,3 +1,4 @@
+import { verifyFuelSession } from "@/lib/map-session-server";
 import { NextRequest, NextResponse } from "next/server";
 
 import { isAllowedOrigin } from "@/lib/origin";
@@ -49,6 +50,8 @@ export async function POST(request: NextRequest) {
 
   const controller = new AbortController();
   const signal = AbortSignal.any([request.signal, controller.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]);
+  const failure = await verifyFuelSession(request);
+  if (failure) return failure;
   const upstream = fetchRefresh(config, body.toString("utf8"), signal);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const fastResponse = await Promise.race([

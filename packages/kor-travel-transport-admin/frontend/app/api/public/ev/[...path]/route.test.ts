@@ -4,14 +4,14 @@ import { GET } from "./route";
 
 function call(path: string, query = "") {
   const request = new NextRequest("https://ev.digitie.mywire.org/api/public/ev/" + path + query, {
-    headers: { cookie: "admin=test", authorization: "test", "x-transport-places-lane": "test" },
+    headers: { cookie: "__Host-kt-ev=example-fixture-session-123; admin=test", authorization: "test", "x-transport-places-lane": "test" },
   });
   return GET(request, { params: Promise.resolve({ path: path.split("/") }) });
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-it("허용된 조회만 게이트웨이로 보내며 쿠키·내부 증명·응답 헤더를 중계하지 않는다", async () => {
+it("허용된 조회만 게이트웨이로 보내며 다른 쿠키·내부 증명·응답 헤더를 중계하지 않는다", async () => {
   vi.stubEnv("TRANSPORT_UI_MODE", "ev");
   vi.stubEnv("BACKEND_INTERNAL_URL", "http://127.0.0.1:12309");
   const fetcher = vi.fn().mockResolvedValue(Response.json({ items: [] }, { headers: { "set-cookie": "private" } }));
@@ -23,7 +23,7 @@ it("허용된 조회만 게이트웨이로 보내며 쿠키·내부 증명·응�
   const [url, init] = fetcher.mock.calls[0];
   expect(String(url)).toBe("http://127.0.0.1:12309/v1/transport/ev/stations/Ab_01" + query);
   expect(init).toMatchObject({ credentials: "omit", redirect: "error", cache: "no-store" });
-  expect(init.headers).toEqual({ accept: "application/json", "accept-encoding": "identity" });
+  expect(init.headers).toEqual({ cookie: "__Host-kt-ev=example-fixture-session-123", accept: "application/json", "accept-encoding": "identity" });
 });
 
 it("관리자·유가 모드, 잘못된 경로·쿼리와 백엔드 직접 연결을 거절한다", async () => {
@@ -90,7 +90,7 @@ it("지도와 검색은 정한 질의만 보내고 1분 동안 다시 쓰게 한
     ["map", box + "&zoom=4&speed=slow%2Crapid&center_lon=127&center_lat=37.5"], ["search", "?q=%EC%8B%9C%EC%B2%AD&speed=fast"]]) {
     const result = await call(path, query);
     expect(result.status).toBe(200);
-    expect(result.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(result.headers.get("cache-control")).toBe("no-store");
     expect(String(fetcher.mock.lastCall![0])).toBe("http://127.0.0.1:12309/v1/transport/ev/" + path + query);
   }
   fetcher.mockClear();

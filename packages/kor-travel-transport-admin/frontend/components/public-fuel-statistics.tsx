@@ -1,5 +1,6 @@
 "use client";
 
+import { MapLogout } from "./map-session";
 import { failureNote } from "@/lib/failure-text";
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { ArrowLeft, MapPin } from "lucide-react";
@@ -40,6 +41,7 @@ export function PublicFuelStatisticsPage() {
         <h1 id="public-fuel-stats-title">지역별 유가 통계</h1>
         <p>전국·시도·시군구·고속도로의 평균·최저·최고 가격과 기간별 변화</p>
       </div>
+      <MapLogout />
     </header>
     <section className="public-fuel-stats-controls" aria-label="조회 조건">
       <Segmented legend="범위" name="area" options={PUBLIC_FUEL_AREAS} value={view.area}

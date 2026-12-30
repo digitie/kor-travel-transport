@@ -13,7 +13,7 @@ it("공개 BFF 두 경로만 읽고 1분 안의 같은 경로는 다시 받지 �
   const path = "fuel/statistics?scope=sigungu&product_code=B027&include_history=false";
   await statisticsGet(path, signal, { maxAgeMs: 60_000, now: () => now });
   expect(fetchMock.mock.calls[0][0]).toBe("/api/public/fuel/statistics?scope=sigungu&product_code=B027&include_history=false");
-  expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: "omit", cache: "no-store", signal });
+  expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: "same-origin", cache: "no-store", signal });
   now += 30_000; await statisticsGet(path, signal, { maxAgeMs: 60_000, now: () => now });
   expect(fetchMock).toHaveBeenCalledTimes(1);
   await statisticsGet(path, signal, { maxAgeMs: 60_000, force: true, now: () => now });

@@ -1,0 +1,85 @@
+"use client";
+
+import { Fuel, LogOut, Zap } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Checkbox } from "@kor-travel/ui/checkbox";
+
+import { Button } from "@/components/ui/button";
+import { beginLogin, endLogin, expired, finishLogin, signedIn, type MapClient } from "@/lib/map-session-client";
+
+const LogOutAction = createContext<(() => void) | null>(null);
+
+export function MapLogout() {
+  const logout = useContext(LogOutAction);
+  return logout ? <Button type="button" variant="outline" size="icon" className="map-logout"
+    onClick={logout} aria-label="로그아웃" title="로그아웃"><LogOut aria-hidden="true" size={19} /></Button> : null;
+}
+
+type Stage = "checking" | "signedIn" | "guest" | "starting" | "leaving" | "failed" | "logoutFailed";
+const notices = {
+  checking: "로그인 상태를 확인하고 있어요.",
+  starting: "Google로 이동하고 있어요.",
+  guest: "지도와 장소 정보를 보려면 Google로 로그인하세요.",
+  failed: "로그인을 완료하지 못했어요. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
+  leaving: "로그아웃하고 있어요.",
+  logoutFailed: "로그아웃을 확인하지 못했어요. 다시 시도해 주세요.",
+};
+
+export function MapSession({ client, children }: { client: MapClient; children: ReactNode }) {
+  const [stage, setStage] = useState<Stage>("checking");
+  const [remember, setRemember] = useState(true);
+  const first = useRef<Promise<boolean> | null>(null);
+  const revision = useRef(0);
+  useEffect(() => {
+    let mounted = true;
+    const initial = first.current ??= finishLogin(client);
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("kt-map-" + client) : null;
+    function invalidate() {
+      revision.current++;
+      setStage("guest");
+    }
+    function check(promise: Promise<boolean>) {
+      const n = ++revision.current;
+      void promise.then(ok => {
+        if (mounted && revision.current === n) setStage(ok ? "signedIn" : "guest");
+      }, () => { if (mounted && revision.current === n) setStage("failed"); });
+    }
+    check(initial);
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) { setStage("checking"); check(signedIn(client)); }
+    }
+    if (channel) channel.onmessage = e => { if (e.data === "logout") invalidate(); };
+    window.addEventListener(expired, invalidate);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      mounted = false;
+      channel?.close();
+      window.removeEventListener(expired, invalidate);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [client]);
+
+  function logout() {
+    const n = ++revision.current;
+    setStage("leaving");
+    void endLogin(client).then(() => {
+      if (revision.current === n) setStage("guest");
+    }, () => { if (revision.current === n) setStage("logoutFailed"); });
+  }
+  function login() {
+    setStage("starting");
+    void beginLogin(client, remember).catch(() => setStage("failed"));
+  }
+  if (stage === "signedIn") return <LogOutAction.Provider value={logout}>{children}</LogOutAction.Provider>;
+  const Icon = client === "fuel" ? Fuel : Zap;
+  return <main className="map-login"><section>
+    <Icon size={32} aria-hidden="true" />
+    <h1>{client === "fuel" ? "주변 유가 지도" : "전기차 충전소 지도"}</h1>
+    <p role="status">{notices[stage]}</p>
+    {(stage === "guest" || stage === "failed") && <>
+      <label htmlFor="map-remember"><Checkbox id="map-remember" checked={remember} onCheckedChange={v => setRemember(v === true)} />로그인 유지</label>
+      <Button type="button" onClick={login}>Google로 로그인</Button>
+    </>}
+    {stage === "logoutFailed" && <Button type="button" onClick={logout}>로그아웃 다시 시도</Button>}
+  </section></main>;
+}

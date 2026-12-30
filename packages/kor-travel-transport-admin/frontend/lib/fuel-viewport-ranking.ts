@@ -1,3 +1,4 @@
+import { checkMapSession } from "./map-session-client";
 import { z } from "zod";
 import { errorRequestId, TransportError } from "./journey";
 import { distanceKm } from "./nearby";
@@ -52,8 +53,9 @@ export async function loadFuelRanking(
       ...(filters.near_min != null && { near_min: filters.near_min }),
       ...Object.fromEntries(enabledFlags),
     }),
-    credentials: "omit", cache: "no-store", signal,
+    credentials: "same-origin", redirect: "error", cache: "no-store", signal,
   });
+  checkMapSession(upstream);
   if (!upstream.ok) throw new TransportError(upstream.status === 429 || upstream.status === 503
     ? "최저가 조회가 혼잡합니다. 잠시 후 다시 시도해 주세요." : "주유소 가격을 불러오지 못했습니다.", upstream.status, 0, undefined, errorRequestId(upstream));
   const response = responseSchema.parse(await upstream.json());

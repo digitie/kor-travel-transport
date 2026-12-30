@@ -1,3 +1,4 @@
+import { checkMapSession } from "./map-session-client";
 import { z } from "zod";
 import { statusIsFresh } from "./ev-stations";
 import { errorRequestId, TransportError } from "./journey";
@@ -68,8 +69,9 @@ export function publicEvError(error: unknown) {
 
 export async function loadPublicEv<T = unknown>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch("/api/public/ev/" + path, {
-    credentials: "omit", redirect: "error", signal: AbortSignal.any([...signal ? [signal] : [], AbortSignal.timeout(30_000)]),
+    credentials: "same-origin", redirect: "error", signal: AbortSignal.any([...signal ? [signal] : [], AbortSignal.timeout(30_000)]),
   });
+  checkMapSession(response);
   if (response.status === 404) throw new Missing();
   if (response.status === 429) throw new Busy(response);
   if (response.status === 503) {

@@ -4,7 +4,7 @@ import { GET } from "./route";
 
 const context = (path: string) => ({ params: Promise.resolve({ path: path.split("/") }) });
 const request = (path: string) => new NextRequest(`https://fuel.digitie.mywire.org/api/public/fuel/${path}`, {
-  headers: { cookie: "admin=secret", authorization: "Bearer private", "if-none-match": '"fuel-etag"', "x-forwarded-host": "other.test" },
+  headers: { cookie: "__Host-kt-fuel=example-fixture-session-123; admin=secret", authorization: "Bearer private", "if-none-match": '"fuel-etag"', "x-forwarded-host": "other.test" },
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 describe("공개 유가 BFF", () => {
@@ -25,7 +25,7 @@ describe("공개 유가 BFF", () => {
     const result = await GET(request("places?product_codes=B027&product_codes=D047&zoom=10"), context("places"));
     const [target, init] = fetchMock.mock.calls[0];
     expect(String(target)).toBe("http://127.0.0.1:12307/v1/transport/fuel/places?product_codes=B027&product_codes=D047&zoom=10");
-    expect([...init.headers]).toEqual([["accept", "application/json"], ["accept-encoding", "identity"], ["if-none-match", '"fuel-etag"']]);
+    expect([...init.headers]).toEqual([["accept", "application/json"], ["accept-encoding", "identity"], ["cookie", "__Host-kt-fuel=example-fixture-session-123"], ["if-none-match", '"fuel-etag"']]);
     expect(init.credentials).toBe("omit"); expect(init.redirect).toBe("error");
     expect(result.headers.get("set-cookie")).toBeNull(); expect(result.headers.get("etag")).toBe('"fuel-etag"');
     expect(result.headers.get("x-limit-applied")).toBe("900");
