@@ -305,58 +305,60 @@ export const MapCanvas = memo(function MapCanvas({
             ariaLabel={info.name + " " + p.name + " " + label}
             onPress={() => choose(coord)}
           >
-            <View
-              style={{
-                paddingHorizontal: 7,
-                paddingVertical: 4,
-                borderRadius: 12,
-                elevation: 4,
-                borderWidth: 1.5,
-                borderColor: hot ? "#008965" : c.line,
-                backgroundColor: focus
-                  ? "#ffd16f"
-                  : hot
-                    ? "#c2fa65"
-                    : c.surface,
-              }}
-            >
+            <View style={{ minHeight: 48, justifyContent: "center" }}>
               <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 3 }}
-              >
-                {logo != null && (
-                  <Image
-                    source={logo}
-                    resizeMode="contain"
-                    style={{
-                      width: 21,
-                      height: 15,
-                      borderRadius: 4,
-                      backgroundColor: "white",
-                    }}
-                  />
-                )}
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: focus || hot ? "#004c40" : c.muted,
-                    fontSize: 12,
-                    fontWeight: "800",
-                    maxWidth: 84,
-                  }}
-                >
-                  {hot ? "★ " : ""}
-                  {brand}
-                </Text>
-              </View>
-              <Text
                 style={{
-                  color: focus || hot ? "#102b20" : c.text,
-                  fontSize: 13,
-                  fontWeight: "800",
+                  paddingHorizontal: 7,
+                  paddingVertical: 4,
+                  borderRadius: 12,
+                  elevation: 4,
+                  borderWidth: 1.5,
+                  borderColor: hot ? "#008965" : c.line,
+                  backgroundColor: focus
+                    ? "#ffd16f"
+                    : hot
+                      ? "#c2fa65"
+                      : c.surface,
                 }}
               >
-                {label || "—"}
-              </Text>
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 3 }}
+                >
+                  {logo != null && (
+                    <Image
+                      source={logo}
+                      resizeMode="contain"
+                      style={{
+                        width: 21,
+                        height: 15,
+                        borderRadius: 4,
+                        backgroundColor: "white",
+                      }}
+                    />
+                  )}
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: focus || hot ? "#004c40" : c.muted,
+                      fontSize: 12,
+                      fontWeight: "800",
+                      maxWidth: 84,
+                    }}
+                  >
+                    {hot ? "★ " : ""}
+                    {brand}
+                  </Text>
+                </View>
+                <Text
+                  style={{
+                    color: focus || hot ? "#102b20" : c.text,
+                    fontSize: 13,
+                    fontWeight: "800",
+                  }}
+                >
+                  {label || "—"}
+                </Text>
+              </View>
             </View>
           </Marker>
         );

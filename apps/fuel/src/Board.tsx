@@ -305,7 +305,7 @@ export function Board({
                     </Text>
                   )}
                   <Text
-                    numberOfLines={1}
+                    numberOfLines={large ? 2 : 1}
                     style={{
                       flexShrink: 1,
                       fontSize: 16,
