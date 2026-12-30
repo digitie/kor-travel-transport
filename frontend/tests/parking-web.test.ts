@@ -45,8 +45,25 @@ describe("주차 웹 서버 전용 증명", () => {
       expect(headers.get("x-transport-read-proof") === proof).toBe(true);
       expect([...headers.keys()].sort()).toEqual(["accept", "x-transport-listener", "x-transport-read-proof"]);
     }
-    await send("health");
-    expect(new Headers(mock.mock.calls.at(-1)![1].headers).has("x-transport-read-proof")).toBe(false);
+  });
+
+  test.each(["미설정", "설정"])("주차 자격 %s 상태에서도 health는 인증·쿼리 없이 GET만 전달한다", async mode => {
+    if (mode === "미설정") vi.stubEnv("TRANSPORT_PARKING_WEB_TOKEN", "");
+    const response = await send("health?key=untrusted", { headers: {
+      "x-transport-read-proof": "untrusted", "x-ktt-api-key": "untrusted", authorization: "untrusted",
+      "x-transport-admin-token": "untrusted", cookie: "ignored=1", "x-forwarded-host": "untrusted.example",
+    } });
+    expect(response.status).toBe(200);
+    expect(response.headers.has("x-transport-read-proof")).toBe(false);
+    const [url, init] = mock.mock.calls[0];
+    expect(url).toBe(base + "/health");
+    expect(init.method).toBe("GET");
+    expect(Object.fromEntries(new Headers(init.headers))).toEqual({
+      accept: "application/json", "x-transport-listener": "public",
+    });
+    expect((await send("health", { method: "POST" })).status).toBe(404);
+    expect((await send("health", { method: "HEAD" })).status).toBe(404);
+    expect(mock).toHaveBeenCalledTimes(1);
   });
 
   test("경로 치환·다른 발급자·지도·이력·관리 요청은 서버 호출 전에 차단한다", async () => {

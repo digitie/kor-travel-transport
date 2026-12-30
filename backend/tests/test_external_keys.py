@@ -44,6 +44,18 @@ def issue(client, **changes):
     return reply.json()["api_key"], reply.json()["item"]["id"]
 
 
+def test_health_is_public_and_exposes_only_release_metadata(guarded):
+    response = guarded.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"status", "release_sha", "reference_payload_fingerprint", "reference_artifacts"}
+    assert body["status"] == "ok"
+    assert body["release_sha"] == guarded.app.state.settings.release_sha
+    fingerprint = body["reference_payload_fingerprint"]
+    assert fingerprint is None or (len(fingerprint) == 64 and all(c in "0123456789abcdef" for c in fingerprint))
+    assert body["reference_artifacts"] == ("enabled" if fingerprint else "disabled")
+
+
 def test_separate_service_and_app_credentials(guarded):
     client = guarded
     assert client.get(PATH).status_code == 401
@@ -57,7 +69,6 @@ def test_separate_service_and_app_credentials(guarded):
     assert client.get("/v1/transport/features/places?kind=fuel_station", headers={READ_PROOF: FUEL}).status_code == 200
     assert client.get("/v1/transport/ev/map", headers={READ_PROOF: EV}).status_code == 422
     assert client.post("/v1/transport/fuel/nearby", headers={READ_PROOF: FUEL}, json={}).status_code == 422
-    assert client.get("/health").status_code == 200
     assert client.get(KEYS, headers={READ_PROOF: proof}).status_code == 403
 
 

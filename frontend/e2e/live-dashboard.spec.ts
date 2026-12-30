@@ -274,3 +274,18 @@ test("주차 웹은 위조 증명·다른 출처·경로 변형으로 조회 범
     headers: { origin: "https://other.example" }, data: { airport_code: "GMP" },
   })).status()).toBe(403);
 });
+
+test("배포 확인용 health는 인증 없이 공개 메타데이터만 반환한다", async ({ request }) => {
+  const path = "/api/backend/health";
+  const response = await request.get(path, { maxRedirects: 0 });
+  expect(response.status()).toBe(200);
+  expect(response.headers()["x-transport-read-proof"]).toBeUndefined();
+  const body = await response.json();
+  expect(Object.keys(body).sort()).toEqual(["reference_artifacts", "reference_payload_fingerprint", "release_sha", "status"]);
+  expect(body.status).toBe("ok");
+  expect(body.reference_artifacts).toBe(body.reference_payload_fingerprint === null ? "disabled" : "enabled");
+  if (body.reference_payload_fingerprint !== null) expect(body.reference_payload_fingerprint).toMatch(/^[0-9a-f]{64}$/);
+  if (process.env.EXPECTED_RELEASE_SHA) expect(body.release_sha).toBe(process.env.EXPECTED_RELEASE_SHA);
+  expect((await request.post(path, { maxRedirects: 0 })).status()).toBe(404);
+  expect((await request.get("/api/backend/readyz", { maxRedirects: 0 })).status()).toBe(404);
+});

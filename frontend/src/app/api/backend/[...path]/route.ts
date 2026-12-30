@@ -276,7 +276,8 @@ async function proxyToBackend(request: NextRequest, context: RouteContext): Prom
   // unversioned. `api.ts` already includes `v1/` in every path it builds (so
   // that direct-to-backend usage, bypassing this proxy, also gets the
   // correct versioned path) -- this proxy just forwards the path as-is.
-  const targetUrl = `${BACKEND_INTERNAL_URL}/${segments.map(encodeURIComponent).join("/")}${request.nextUrl.search}`;
+  const search = backendPath === "health" ? "" : request.nextUrl.search;
+  const targetUrl = `${BACKEND_INTERNAL_URL}/${segments.map(encodeURIComponent).join("/")}${search}`;
   const requestTimeoutMs = BACKEND_PROXY_TIMEOUT_MS;
   const bodyTimeoutMs = BACKEND_PROXY_BODY_TIMEOUT_MS;
   if (backendPath === "v1/parking/history" && method === "GET" && !request.nextUrl.searchParams.has("limit")) {

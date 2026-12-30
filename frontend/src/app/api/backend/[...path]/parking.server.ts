@@ -67,12 +67,14 @@ function internalOrigin(base: string) {
 type ParkingRequest = { headers: Headers; body?: string } | { status: 400 | 403 | 404 | 503 };
 
 export async function parkingRequest(request: NextRequest, path: string, base: string): Promise<ParkingRequest | null> {
+  // 배포 확인은 주차 권한과 독립적이다. 자격을 읽거나 요청 헤더를 복사하지 않는다.
+  if (path === "health") {
+    if (request.method !== "GET" || request.nextUrl.pathname !== "/api/backend/health") return { status: 404 };
+    return { headers: new Headers({ accept: "application/json", "x-transport-listener": "public" }) };
+  }
   const fields = parkingQueries.get(path);
   const token = process.env.TRANSPORT_PARKING_WEB_TOKEN;
-  if (!fields) {
-    // 기존 비인증 프록시와 상태 점검에는 어떤 증명도 전달하지 않는다.
-    return token && path !== "health" ? { status: 404 } : null;
-  }
+  if (!fields) return token ? { status: 404 } : null;
   const fee = path === "v1/fees/calculate";
   if (request.method !== parkingMethod(path) || request.nextUrl.pathname !== "/api/backend/" + path) {
     return { status: 404 };
