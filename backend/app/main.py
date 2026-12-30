@@ -61,6 +61,7 @@ from app.core import admin_roles, external_reads, ops_console, ops_live, ops_res
 from app.admin_settings_routes import build_admin_settings_router
 from app.core.conditional import matches_export_etag
 from app.core.admin_headers import PROXY_SECRET_HEADER
+from app.core.login_peer import LocalLoginPeer
 from app.core.config import Settings, get_settings
 from app.external_key_routes import build_external_key_router
 from app.core.read_timing import ReadTimingMiddleware
@@ -4244,6 +4245,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 공용 인증이 요청 기록·CORS보다 먼저 처리하고 ASGI 종료 시 풀을 정리한다.
     service_login.install(app, group="transport")
+    # 외부 지표 수집은 유지하면서 호스트 네트워크의 로그인 입구만 제한한다.
+    if resolved_settings.transport_login_loopback_only:
+        app.add_middleware(LocalLoginPeer)
     return app
 
 

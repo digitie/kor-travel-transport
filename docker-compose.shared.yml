@@ -145,7 +145,7 @@ services:
     networks: !reset []
     ports: !reset []
     extra_hosts: !reset []
-    command: ["uvicorn", "app.main:app", "--no-access-log", "--host", "0.0.0.0", "--port", "${PUBLIC_API_PORT:-12302}", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--ws-max-size", "16384"]
+    command: ["uvicorn", "app.main:app", "--no-access-log", "--forwarded-allow-ips", "127.0.0.1", "--host", "0.0.0.0", "--port", "${PUBLIC_API_PORT:-12302}", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--ws-max-size", "16384"]
     environment:
       # Map current 플래그·수집 범위는 code-server와 같은 앵커를 읽는다(export 활성·scope hash 일치).
       <<: *transport-scope-environment
@@ -168,6 +168,7 @@ services:
       TRANSPORT_ADMIN_WRITE_TOKEN: "${TRANSPORT_ADMIN_WRITE_TOKEN:-}"
       TRANSPORT_PARKING_WEB_TOKEN: "${TRANSPORT_PARKING_WEB_TOKEN:-}"
       TRANSPORT_PARKING_WEB_TOKEN_NEXT: "${TRANSPORT_PARKING_WEB_TOKEN_NEXT:-}"
+      TRANSPORT_LOGIN_LOOPBACK_ONLY: "true"
       TRANSPORT_MAP_AUTH_DATABASE_URL: "${TRANSPORT_MAP_AUTH_DATABASE_URL:-}"
       TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_ID: "${TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_ID:-}"
       TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_SECRET: "${TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_SECRET:-}"

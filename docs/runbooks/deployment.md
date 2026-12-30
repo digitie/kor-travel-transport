@@ -91,6 +91,10 @@ DSN의 loopback11000/DB 이름, 공용 Dagster 버전, location absent 거절·P
 
 사용자 승인에 따라 현재 대상은 Manager가 지정한 Odroid다. project는
 `kor-travel-transport` 하나이며 API12302/web12303/gateway12301/admin12305/CS12306을 사용한다.
+Parking Radar 전환에서는 pr을 12303에 유지하고 pr-api를 [Google 콜백 전용 12311](external-api-keys.md)에 연결한다.
+12311은 관리자 스택의 transport-api-gateway가 별도 포트로 연다. core만 갱신하면 이 설정이 반영되지 않는다.
+기존 12301은 공용 키·내부 서비스용이다. 12302는 로그인에 한해 loopback만 허용한다.
+아래 14001·14002와 이전 pr-api 상태 확인은 과거 이전 기록이다. 실제 앞단 설정은 전환 전에 별도 확인한다.
 앱·이미지·빌드·DB·환경 파일의 실제 장치는 NVMe여야 한다. staging과 공유 checkout 잠금은
 `/mnt/media/kor-travel/build/transport` 아래에 두며 이 디렉터리는 digitie 소유0700이다.
 상위 디렉터리의 권한을 확대하지 않는다. 부팅 조건을 추가하지 않는다.
@@ -1611,7 +1615,7 @@ bash ~/rename-deploy-identity-server14.sh status
 8. `finish`: 어떤 컨테이너도 옛 디렉터리를 bind하거나 working_dir로 쓰지 않는지 본다. digitie
    crontab에서 옛 `n150-backup-cron.sh` 줄만 지우고(지운 줄은 `crontab.removed`에 남긴다) 옛
    디렉터리를 `mv -T`로 `kor-travel-airport.retired-<날짜>`로 옮긴다(대상이 있으면 STOP).
-9. 공개 확인: `https://pr-api.digitie.mywire.org/health`, `https://pr.digitie.mywire.org/api/backend/health`,
+9. 공개 확인: `https://pr-api.digitie.mywire.org/health`는 전환 후 404, `https://pr.digitie.mywire.org/api/backend/health`,
    `https://transport.digitie.mywire.org/login`, `https://transport-api.digitie.mywire.org/health`
    200, `https://transport-dagster.digitie.mywire.org/health` 204.
 

@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     transport_fuel_map_token_next: str | None = Field(default=None, repr=False, exclude=True)
     transport_ev_map_token: str | None = Field(default=None, repr=False, exclude=True)
     transport_ev_map_token_next: str | None = Field(default=None, repr=False, exclude=True)
+    transport_login_loopback_only: bool = False
     transport_parking_web_token: str | None = Field(default=None, repr=False, exclude=True)
     transport_parking_web_token_next: str | None = Field(default=None, repr=False, exclude=True)
     #: 관리자 경로에서 관리 BFF의 역할 헤더(`x-transport-admin-roles`)를 반드시 요구한다(`app/core/admin_roles.py`).

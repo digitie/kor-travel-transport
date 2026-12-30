@@ -167,7 +167,7 @@ def test_only_verified_sessions_reach_fuel_and_ev_readers():
         assert f'map ${app}_map_proof ${app}_reader {{\n    "" "";\n    default http://127.0.0.1:12302;\n}}' in text
         assert f"proxy_set_header X-Transport-Map-Client {app};" in server
         assert f"proxy_set_header X-Transport-Read-Proof ${app}_map_proof;" in server
-        assert text.count("auth_request off;") == (5 if app == "fuel" else 3)
+        assert text.count("auth_request off;") == (5 if app == "fuel" else 4)
         for path in ("health", "readyz"):
             block = text.split(f"    location = /{path} {{", 1)[1].split("\n    }", 1)[0]
             assert "auth_request off;" in block
@@ -181,3 +181,22 @@ def test_only_verified_sessions_reach_fuel_and_ev_readers():
         assert "proxy_pass https:" not in text
         assert ("proxy_set_header Authorization $http_authorization;" in block) == (app == "fuel")
         assert text.count("proxy_set_header Cookie $http_cookie;") == 1
+
+
+def test_google_callbacks_use_only_their_fixed_service_header():
+    for app in ("fuel", "ev", "parking"):
+        config = ("transport-admin/parking-callback.conf" if app == "parking"
+                  else f"transport-{app}/api-gateway.conf.template")
+        text = (ROOT / "deploy" / config).read_text()
+        callback = text.split("    location = /auth/oauth/google/callback {", 1)[1].split("\n    }", 1)[0]
+        assert "proxy_pass_request_headers off;" in text.split("    location", 1)[0]
+        assert "proxy_pass_request_body off;" in callback
+        assert "if ($request_method != GET) { return 405; }" in callback
+        assert f"proxy_set_header X-KT-Login-Callback {app};" in callback
+        assert text.count("X-KT-Login-Callback") == 1
+        assert "proxy_pass http://127.0.0.1:12302/auth/oauth/google/callback;" in callback
+        if app == "parking":
+            assert "location / { return 404; }" in text and text.count("proxy_pass ") == 1
+            assert "access_log off;" in text
+        else:
+            assert "access_log off;" in callback and "auth_request off;" in callback

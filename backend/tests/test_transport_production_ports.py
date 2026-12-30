@@ -135,3 +135,17 @@ def test_admin_deploy_uses_existing_project_without_removing_other_roles():
     assert commands[0].endswith("transport-api-gateway transport-admin-web")
     assert "--remove-orphans" not in commands[0]
     assert " down" not in commands[0]
+
+
+def test_parking_callback_has_a_separate_listener_and_login_is_local():
+    shared = yaml.load((ROOT / "docker-compose.shared.yml").read_text(), Loader=_ComposeLoader)["services"]
+    admin = yaml.load((ROOT / "docker-compose.transport-admin.yml").read_text(), Loader=_ComposeLoader)["services"]
+    backend = shared["backend"]
+    assert backend["environment"]["TRANSPORT_LOGIN_LOOPBACK_ONLY"] == "true"
+    assert backend["command"][backend["command"].index("--forwarded-allow-ips") + 1] == "127.0.0.1"
+    mount = "./deploy/transport-admin/parking-callback.conf:/etc/nginx/conf.d/parking-callback.conf:ro"
+    assert mount in admin["transport-api-gateway"]["volumes"]
+    assert "listen 0.0.0.0:12311;" in (ROOT / "deploy/transport-admin/parking-callback.conf").read_text()
+    for name in ("docker-compose.yml", "docker-compose.live.yml"):
+        config = yaml.load((ROOT / name).read_text(), Loader=_ComposeLoader)
+        assert all(port.startswith("127.0.0.1:") for port in config["services"]["backend"]["ports"])

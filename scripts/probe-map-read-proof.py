@@ -19,7 +19,7 @@ server {
     location = /auth/oauth/google/callback {
         access_log off;
         if ($http_authorization$http_cookie$http_x_transport_read_proof != "") { return 400; }
-        return 200 "$request_method:$args";
+        return 200 "$request_method:$http_x_kt_login_callback:$args";
     }
     location /map-auth/fuel-android/ {
         if ($http_cookie$http_x_transport_read_proof$http_x_transport_map_client != "") { return 400; }
@@ -39,8 +39,23 @@ server {
 
 def main():
     image = (ROOT / "deploy/transport-ev/Dockerfile.gateway").read_text().split("FROM ")[1].split()[0]
-    conf = STUB
+    conf = STUB + (ROOT / "deploy/transport-admin/parking-callback.conf").read_text()
     checks = []
+    callback = "/auth/oauth/google/callback?code=example&state=probe"
+
+    def check_callback(base, service):
+        forged = "fuel" if service != "fuel" else "ev"
+        cmd = (f"wget -qO- --header='X-KT-Login-Callback: {forged}' --header='Cookie: ignored=yes' "
+               f"--header='Authorization: ignored' --header='X-Transport-Read-Proof: forged' '{base}{callback}'")
+        checks.append(f'test "$({cmd})" = "GET:{service}:code=example&state=probe"')
+        checks.append(f"if wget -qO- --post-data=x '{base}{callback}' >/dev/null 2>&1; then exit 1; fi")
+
+    parking = "http://127.0.0.1:12311"
+    check_callback(parking, "parking")
+    for path in ("/health", "/readyz", "/map-auth/parking/session", "/map-auth/parking/check",
+                 "/v1/dashboard/bootstrap", "/v1/transport/providers", "/auth/oauth/google/callback/"):
+        checks.append(f"if wget -qO- '{parking}{path}' >/dev/null 2>&1; then exit 1; fi")
+
     for n, service in enumerate(("ev", "fuel")):
         name = "TRANSPORT_" + service.upper()
         route = "/v1/transport/" + service + "/stations"
@@ -53,7 +68,7 @@ def main():
             target = f"http://127.0.0.1:12302/map-auth/{service}/check"
             assert rendered.count(target) == 1
             base = f"http://127.0.0.1:{port}"
-            callback = "/auth/oauth/google/callback?code=example&state=probe"
+            check_callback(base, service)
             mobile = "/map-auth/fuel-android/"
             if service == "fuel":
                 for action in ("start", "exchange", "session", "logout"):
@@ -62,10 +77,9 @@ def main():
                     cmd = (f"wget -qO- {post} --header='Authorization: Bearer probe' "
                            f"--header='X-Transport-Read-Proof: forged' {base}{mobile}{action}")
                     checks.append(f'test "$({cmd})" = "{method}:{mobile}{action}:Bearer probe"')
-                checks.append(f"""test "$(wget -qO- --header='Cookie: ignored=yes' --header='Authorization: ignored' '{base}{callback}')" = "GET:code=example&state=probe" """)
             blocked = ["/map-auth/ev/session", "/map-auth/fuel/check", mobile + "start", mobile + "check"]
             if service == "ev":
-                blocked += [callback, mobile + "session"]
+                blocked.append(mobile + "session")
             for path in blocked:
                 checks.append(f"if wget -qO- '{base}{path}' >/dev/null 2>&1; then exit 1; fi")
             # 합친 시험 설정에서 변수·동시 처리 영역 이름을 서버별로 분리한다.

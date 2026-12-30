@@ -141,6 +141,7 @@ COPY transport.override.yml /app/compose-contract/transport.override.yml
 COPY deploy/transport-admin /app/compose-contract/deploy/transport-admin
 COPY docker-compose.fuel.yml /app/compose-contract/docker-compose.fuel.yml
 COPY deploy/transport-fuel /app/compose-contract/deploy/transport-fuel
+COPY deploy/transport-ev /app/compose-contract/deploy/transport-ev
 COPY packages/kor-travel-transport-admin/frontend /app/compose-contract/packages/kor-travel-transport-admin/frontend
 
 COPY backend/entrypoint.sh /entrypoint.sh
