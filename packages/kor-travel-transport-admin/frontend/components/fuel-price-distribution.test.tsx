@@ -216,7 +216,7 @@ test("관리(transport) 화면에는 지역 통계 단추·주변 대비 가격�
 
 test("지도를 다시 조회하는 동안 유종 칸이 사라져도 연 통계 대화상자는 남고, 닫으면 다시 생긴 칸으로 초점이 간다", async () => {
   const load = vi.fn().mockResolvedValue(sampleDistribution);
-  let setPending = (_value: boolean) => {};
+  let setPending: (value: boolean) => void = () => {};
   function Harness() {
     const [pending, set] = useState(false);
     setPending = set;

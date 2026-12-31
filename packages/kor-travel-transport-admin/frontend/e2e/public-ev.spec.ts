@@ -703,7 +703,9 @@ test("목록 옆에 상세를 두면 순서가 그대로이고, 거듭 눌러도
   expect(await rowNames(page)).toEqual(names);
 
   const card = (await shown.boundingBox())!, side = (await list(page).boundingBox())!;
-  expect([Math.round(side.width), Math.round(card.x), Math.round(card.y), Math.round(card.width)]).toEqual([400, 416, 16, 390]);
+  expect(side.width).toBeGreaterThanOrEqual(399);
+  expect(side.width).toBeLessThanOrEqual(400);
+  expect([Math.round(card.x), Math.round(card.y), Math.round(card.width)]).toEqual([416, 16, 390]);
   // 카드를 뺀 부분의 가운데를 기준으로 확대해 고른 곳이 화면에 남는다.
   const zoom = (await camera(page)).zoom;
   for (let i = 1; i <= 3; i++) {

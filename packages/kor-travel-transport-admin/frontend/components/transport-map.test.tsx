@@ -51,7 +51,7 @@ vi.mock("vworld-map-web", async () => {
 });
 const basemapHealth = vi.hoisted(() => ({ emit: vi.fn() }));
 vi.mock("./map-overlays", () => ({
-  ZoomButtons: () => null, SideInset: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, OverlapPopup: () => null,
+  ZoomButtons: () => null, movedByHand: () => false, SideInset: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, OverlapPopup: () => null,
   MapMarkerButton: ({ ariaLabel, interactionId, onClick, children, className }: { ariaLabel: string; interactionId?: string; onClick: (opener: HTMLElement) => void; children: React.ReactNode; className?: string }) => <button className={className} data-interaction-id={interactionId} aria-label={ariaLabel} onClick={event => onClick(event.currentTarget)}>{children}</button>,
 }));
 vi.mock("@/lib/map-error-fallback", () => ({

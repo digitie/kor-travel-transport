@@ -177,12 +177,13 @@ test("기본 최저가순은 묶음과 독립적으로 끝까지 읽고, 마지�
   await detail.getByRole("button", { name: "상세 닫기" }).click();
   await expect(detail).toHaveCount(0);
   await expect(rankRows(page).last()).toBeFocused();
-  expect(await camera(page)).toMatchObject({ latitude: initial.latitude, longitude: initial.longitude, zoom: initial.zoom });
+  // 상세 카드의 여백을 돌려놓은 뒤에도 같은 자리다.
+  await expect.poll(() => camera(page)).toMatchObject({ moving: false, latitude: expect.closeTo(initial.latitude, 7), longitude: expect.closeTo(initial.longitude, 7), zoom: initial.zoom });
   await expect(page.locator("html")).not.toHaveAttribute("data-location-requested", "true");
 });
 
 for (const width of [320, 390]) {
-  test(`${width}px 순위 행은 가격 아래 거리를 두고, 위치 이동은 24px 동그라미이며 터치 영역 48px을 지킨다`, async ({ page }) => {
+  test(`${width}px 순위 행은 가격 아래 거리를 두고, 위치 이동은 행 옆의 48px 원형 단추다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await setup(page);
     const row = rankRows(page).first();
@@ -191,15 +192,15 @@ for (const width of [320, 390]) {
     expect(Math.abs(distance.x + distance.width - price.x - price.width)).toBeLessThanOrEqual(1);
     expect(name.x + name.width).toBeLessThanOrEqual(price.x);
     const center = listOf(page).getByRole("button", { name: /지도 위치로 이동$/ }).first();
-    expect(await center.evaluate(node => getComputedStyle(node).borderTopColor)).toMatch(/, 0\)$|transparent/);
+    expect(await center.evaluate(node => getComputedStyle(node).borderTopWidth)).toBe("0px");
     const box = (await center.boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(48); expect(box.height).toBeGreaterThanOrEqual(48);
-    const circle = center.locator("svg");
-    expect(await circle.evaluate(node => getComputedStyle(node).borderRadius)).toBe("50%");
-    expect((await circle.boundingBox())!.width).toBeCloseTo(24, 0);
-    const round = (await circle.boundingBox())!, rank = (await row.locator(".rank").boundingBox())!;
-    expect(rank.x - round.x - round.width).toBeGreaterThanOrEqual(2);
-    expect(rank.x - round.x - round.width).toBeLessThanOrEqual(8);
+    expect(await center.evaluate(node => getComputedStyle(node).borderRadius)).toBe("50%");
+    expect((await center.locator("svg").boundingBox())!.width).toBeCloseTo(20, 0);
+    // 행 단추의 왼쪽에 겹치지 않게 따로 있다.
+    const whole = (await row.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(whole.x - box.x - box.width).toBeGreaterThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
