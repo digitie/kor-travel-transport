@@ -2,25 +2,27 @@
 
 import { Fuel, LogOut, Zap } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { GoogleLogin } from "@kor-travel/ui/login";
+import { RememberMe } from "@kor-travel/ui/login";
 import { defaultRemember } from "@kor-travel/ui/login-client";
 
+import { GoogleMark } from "@/components/google-mark";
 import { Button } from "@/components/ui/button";
 import { beginLogin, endLogin, expired, finishLogin, signedIn, type MapClient } from "@/lib/map-session-client";
+import "./public-map.css";
 
 const LogOutAction = createContext<(() => void) | null>(null);
 
 export function MapLogout() {
   const logout = useContext(LogOutAction);
   return logout ? <Button type="button" variant="outline" size="icon" className="map-logout"
-    onClick={logout} aria-label="로그아웃" title="로그아웃"><LogOut aria-hidden="true" size={19} /></Button> : null;
+    onClick={logout} aria-label="로그아웃" title="로그아웃"><LogOut aria-hidden="true" size={20} /></Button> : null;
 }
 
 type Stage = "checking" | "signedIn" | "guest" | "starting" | "leaving" | "failed" | "logoutFailed";
 const notices = {
   checking: "로그인 상태를 확인하고 있어요.",
   starting: "Google로 이동하고 있어요.",
-  guest: "지도와 장소 정보를 보려면 Google로 로그인하세요.",
+  guest: "지도와 장소 정보를 보려면 로그인하세요.",
   failed: "로그인을 완료하지 못했어요. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
   leaving: "로그아웃하고 있어요.",
   logoutFailed: "로그아웃을 확인하지 못했어요. 다시 시도해 주세요.",
@@ -86,12 +88,14 @@ export function MapSession({ client, children }: { client: MapClient; children: 
   if (stage === "signedIn") return <LogOutAction.Provider value={logout}>{children}</LogOutAction.Provider>;
   const Icon = client === "fuel" ? Fuel : Zap;
   return <main className="map-login"><section>
-    <Icon size={32} aria-hidden="true" />
+    <span className="map-login-mark"><Icon size={32} aria-hidden="true" /></span>
     <h1>{client === "fuel" ? "주변 유가 지도" : "전기차 충전소 지도"}</h1>
     <p role="status">{notices[stage]}</p>
-    {(stage === "guest" || stage === "failed") && (
-      <GoogleLogin id="map-remember" checked={remember} onChange={setRemember} onLogin={login} />
-    )}
+    {(stage === "guest" || stage === "failed") && <>
+      <Button type="button" className="map-login-google" onClick={() => login(remember)}><GoogleMark />Google로 로그인</Button>
+      <RememberMe id="map-remember" checked={remember} onChange={setRemember} describedBy="map-remember-hint" />
+      <p id="map-remember-hint" className="map-login-hint">공용 기기에서는 꺼 주세요.</p>
+    </>}
     {stage === "logoutFailed" && <Button type="button" onClick={logout}>로그아웃 다시 시도</Button>}
   </section></main>;
 }

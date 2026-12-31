@@ -1354,15 +1354,5 @@ html:has([data-slot="map-workspace"][data-expanded="true"]):not(:has(:target:not
   .fuel-station-scroll { height: 18dvh; }
 }
 
-/* 지도·충전소·통계 진입 단계에서 세션을 확인한다. */
-.map-login { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; background: var(--background); }
-.map-login section { width: min(100%, 22rem); padding: 1.5rem; display: grid; gap: .75rem; background: var(--card); border-radius: 1.5rem; box-shadow: var(--shadow-map); }
-.map-login section > svg { color: var(--brand); }
-.map-login h1 { font-size: 1.375rem; font-weight: 700; }
-.map-login p { line-height: 1.55; color: var(--text-secondary); word-break: keep-all; }
-.map-login label { display: flex; gap: .625rem; min-height: 48px; align-items: center; cursor: pointer; }
-.map-login section > button { min-height: 48px; }
-button.map-logout { width: 44px; height: 44px; flex: none; border-radius: 50%; background: var(--card); }
 .public-fuel-locate { display: flex; gap: 8px; }
-.ev-search-session { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .public-fuel-stats-header .map-logout { margin-inline-start: auto; }
