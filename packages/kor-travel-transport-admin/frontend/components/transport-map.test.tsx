@@ -51,7 +51,7 @@ vi.mock("vworld-map-web", async () => {
 });
 const basemapHealth = vi.hoisted(() => ({ emit: vi.fn() }));
 vi.mock("./map-overlays", () => ({
-  ZoomButtons: () => null, CollapsedAttribution: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, OverlapPopup: () => null,
+  ZoomButtons: () => null, SideInset: () => null, CameraRequest: ({ target }: { target?: unknown }) => <span data-camera-request={JSON.stringify(target)} />, MarkerBadge: () => null, ClusterBubble: () => null, OverlapPopup: () => null,
   MapMarkerButton: ({ ariaLabel, interactionId, onClick, children, className }: { ariaLabel: string; interactionId?: string; onClick: (opener: HTMLElement) => void; children: React.ReactNode; className?: string }) => <button className={className} data-interaction-id={interactionId} aria-label={ariaLabel} onClick={event => onClick(event.currentTarget)}>{children}</button>,
 }));
 vi.mock("@/lib/map-error-fallback", () => ({
@@ -915,7 +915,7 @@ const firstPlacesSucceeds = (retryAfter: string) => vi.mocked(fetch).mockImpleme
   // 첫 기본 범위 요청은 바로 성공시키고, 실제 범위 요청의 첫 응답만 혼잡으로 둔다.
   return url !== placesCalls()[0] && countOf(url) === 1 ? problem(429, BUSY, retryAfter) : Response.json({ items: [], total: 0, truncated: false });
 });
-const publicSummaryStatus = (host: HTMLElement) => host.querySelector('[aria-label="현재 지도 범위 유가 통계"] .public-fuel-summary-body [role="status"]')?.textContent ?? null;
+const publicSummaryStatus = (host: HTMLElement) => host.querySelector('[aria-label="현재 지도 범위 유가 통계"] [role="status"]')?.textContent ?? null;
 
 test("공개 유가 지도는 재조회를 기다리는 동안 범위 요약 줄에서 '다시 조회 중…'을 알린다", async () => {
   firstPlacesSucceeds("2");

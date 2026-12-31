@@ -102,3 +102,22 @@ test("거부되거나 저장 정보가 깨진 콜백으로는 지도가 열리�
   }
   expect(requests).toHaveLength(0);
 });
+
+for (const [width, size] of [[320, 32], [390, 32], [1440, 16]] as const) {
+  test(`${width}px 글자 ${size / 16 * 100}% 로그인 화면은 안쪽이 넘치지 않고 보이는 순서대로 초점이 간다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.addInitScript(value => { addEventListener("DOMContentLoaded", () => { document.documentElement.style.fontSize = `${value}px`; }); }, size);
+    await page.route("**/map-auth/*/session", route => route.fulfill({ status: 401 }));
+    await page.goto("/");
+    const login = page.getByRole("button", { name: "Google로 로그인" }), remember = page.getByRole("checkbox", { name: "로그인 유지" });
+    await expect(login).toBeVisible();
+    // 문서 폭은 넘친 것을 숨길 수 있어 안쪽 상자마다 잰다.
+    expect(await page.locator("main, main *:not(svg, svg *)").evaluateAll(nodes => nodes
+      .filter(node => node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1 || node.getBoundingClientRect().right > innerWidth + 1)
+      .map(node => `${node.tagName}.${node.className} ${node.scrollWidth}/${node.clientWidth}`))).toEqual([]);
+    await login.focus();
+    await page.keyboard.press("Tab");
+    await expect(remember).toBeFocused();
+    expect((await remember.boundingBox())!.y).toBeGreaterThan((await login.boundingBox())!.y);
+  });
+}

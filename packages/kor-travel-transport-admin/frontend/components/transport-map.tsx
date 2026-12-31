@@ -31,7 +31,7 @@ import type { FuelAreaChoice } from "@/components/public-fuel-controls";
 import type { FuelCenterSigungu, FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { cn } from "@kor-travel/ui/utils";
-import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, SideInset, ZoomButtons, type CameraTarget } from "./map-overlays";
+import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, SideInset, ZoomButtons, movedByHand, type CameraTarget } from "./map-overlays";
 import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { FuelCertificationMarks, FuelQualityButton } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";
@@ -42,6 +42,7 @@ import { sharedStationPath } from "@/lib/fuel-station-share";
 import type { FuelRankingViewport } from "@/lib/fuel-viewport-ranking";
 import { FuelBrandIcon } from "./fuel-brand-icon";
 import { fuelBrand } from "@/lib/fuel-brands";
+import { useSteady } from "@/lib/use-steady";
 import { FUEL_PANEL, SIDE_DETAIL } from "@/lib/side-detail";
 import { MapDetailOverlay, MapFilterBar, MapFilterField, MapFilterPanel, MapKindFilter, MapSearchFields, MapStage, MapWorkspace, MapTabs as Tabs, MapTabPanel as TabsContent, MapViewTabs, type MapViewportReadout } from "@kor-travel/ui/map-controls";
 import { Button } from "@/components/ui/button";
@@ -223,6 +224,11 @@ export function TransportMap(props: TransportMapProps) {
   const summary = actions.summary && { ...actions.summary, load, regionButton, sigungu: fuel?.fuel_viewport_sigungu ?? [], center: fuel?.fuel_center_sigungu };
   const [pending, failed] = [map.pending.length > 0, map.failed.length > 0];
   const workbench = useRef<HTMLElement>(null);
+  const side = useMediaQuery(SIDE_DETAIL);
+  const listed = useSteady({ viewport: map.rankingViewport, items: map.visiblePoints, clustered: map.serverClustered }, {
+    open: publicDetailOpen && side, keep: true, turn: map.cameraRequest, hand: map.handMoves,
+    scope: `${map.products.join()}|${publicFuel?.filterQuery ?? ""}|${publicFuel?.priceOrder}`, loading: !publicFuel?.priceOrder && pending,
+  });
   const mountSheet = usePublicDetailClose(publicDetailOpen, map.current ? keyOf(map.current) : undefined, workbench, map.closeDetail);
   return <section ref={workbench} className={cn("map-workbench", publicFuel && "public-fuel-workbench public-fuel-map-layout")}
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}
@@ -232,8 +238,8 @@ export function TransportMap(props: TransportMapProps) {
     {publicFuel && summary && <FuelStationList rankingProduct={rankingProduct} sorted={publicFuel.priceOrder ?? false}
       priceStatus={<PublicFuelPriceStatus controls={summary} pending={pending} failed={failed} />}
       summary={<FuelViewportSummary publicFuel={summary} items={fuel?.fuel_statistics ?? []} pending={pending} failed={failed}
-        retrying={map.retrying.length > 0 && pending} />} viewport={map.rankingViewport}
-      products={map.products} filters={publicFuel.filters} items={map.visiblePoints.map(point => point.place)} clustered={map.serverClustered}
+        retrying={map.retrying.length > 0 && pending} />} viewport={listed.viewport}
+      products={map.products} filters={publicFuel.filters} items={listed.items.map(point => point.place)} clustered={listed.clustered}
       selectedId={map.current?.id} onCenter={map.centerStation} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
     {publicDetailOpen && <div className="public-fuel-detail-layer" ref={mountSheet}>{inspector(map.view)}</div>}
   </section>;
@@ -530,7 +536,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   const view = controlledView ?? localView;
   const setView = (value: "map" | "list") => { setLocalView(value); onViewChange?.(value); };
   const [selected, setSelected] = useState<Place | null>(null);
-  const { viewport, zoom, mapViewport, visibleBounds, mapSize, mapContainer, moved } = useTransportMapViewport(initial, view, isPublicFuel);
+  const { viewport, zoom, mapViewport, visibleBounds, mapSize, mapContainer, moved, handMoves } = useTransportMapViewport(initial, view, isPublicFuel);
   const queryInput = useRef<HTMLInputElement | null>(null);
   const filterTrigger = useRef<HTMLButtonElement | null>(null);
   const workspace = useRef<HTMLDivElement | null>(null);
@@ -630,7 +636,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     setClusterPlaces([]);
     setStationCentered(true);
     setSelected(place);
-    setCameraTarget({ center: [place.longitude, place.latitude], withPrevious: { user: userPosition } });
+    setCameraTarget({ center: [place.longitude, place.latitude], withPrevious: { user: userPosition }, byHand: true });
     setCameraRequest(value => value + 1);
     requestAnimationFrame(focusMapControl);
   }
@@ -651,7 +657,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
     requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
   };
-  return { zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, failureId, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
+  return { cameraRequest, handMoves, zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, failureId, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
 }
 
 function useMarkerSelection(markerPoints: MapPoint[], points: MapPoint[], current: Place | null) {
@@ -762,6 +768,8 @@ function useTransportMapViewport(
   const [mapSize, setMapSize] = useState({ width: 800, height: 540 });
   const mapContainer = useRef<HTMLDivElement | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 지도를 직접 움직인 횟수. 상세를 옆에 두고 볼 때 목록을 새로 고칠지 정한다.
+  const [handMoves, setHandMoves] = useState(0);
 
   useEffect(() => {
     if (!mapContainer.current) return;
@@ -772,7 +780,8 @@ function useTransportMapViewport(
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  const moved = useCallback((map: MapLibreMap) => {
+  const moved = useCallback((map: MapLibreMap, byHand = false) => {
+    if (byHand) setHandMoves(count => count + 1);
     const bounds = map.getBounds();
     const nextZoom = map.getZoom();
     const center = map.getCenter();
@@ -799,7 +808,7 @@ function useTransportMapViewport(
     return JSON.stringify([next, nextZoom]);
   }, [isPublicFuel]);
 
-  return { viewport, zoom, mapViewport, visibleBounds, mapSize, mapContainer, moved };
+  return { viewport, zoom, mapViewport, visibleBounds, mapSize, mapContainer, moved, handMoves };
 }
 
 function useTransportMapResults({
@@ -1169,8 +1178,9 @@ function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedd
   const mapRef = useRef<MapLibreMap | null>(null);
   // 옮긴 자리의 조회가 끝나기를 기다리는 확대. 조회한 범위와 함께 둔다.
   const [arrival, arrive] = useState<{ zoomed: ClusterZoomToken; range: string } | null>(null);
-  const finishMove = (map: MapLibreMap) => {
-    const range = moved(map);
+  const finishMove = (event: { target: MapLibreMap }) => {
+    const map = event.target;
+    const range = moved(map, movedByHand(event));
     const zoomed = token(map);
     arrive(zoomed && { zoomed, range });
   };
@@ -1187,7 +1197,7 @@ function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedd
     // 확대하면 묶음 버튼이 사라지므로 카메라를 움직이기 전에 캔버스로 초점을 옮긴다.
     focusClusterCanvas(trigger, mapContainer.current?.querySelector<HTMLCanvasElement>("canvas.maplibregl-canvas") ?? null);
     setClusterPlaces([]);
-    const target = { center, zoom: clusterFlyZoom(currentZoom, expansion) };
+    const target = { center, zoom: clusterFlyZoom(currentZoom, expansion), ...(publicFuel && { byHand: true }) };
     if (!publicFuel && mapRef.current) begin(mapRef.current, target);
     setCameraTarget(target);
     setCameraRequest(value => value + 1);
@@ -1202,9 +1212,11 @@ function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedd
 
         className="transport-map-canvas" {...basemap.mapProps} navigation={false} geolocate={false} scale
         loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}
+        // 공개 지도는 작은 화면에서 받는 타일이 여덟 장보다 적다.
+        basemapFailureThreshold={publicFuel ? 4 : undefined}
         errorFallback={errorFallback}
         unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }}
-        onLoad={onMapLoad} onMoveEnd={(event) => finishMove(event.target)}>
+        onLoad={onMapLoad} onMoveEnd={finishMove}>
         <ZoomButtons position={publicFuel ? "bottom-right" : "top-right"} />
         {publicFuel && <SideInset place={side && publicDetailOpen && selectedPoint ? selectedPoint.lngLat : undefined} />}
         <CameraRequest target={camera} />

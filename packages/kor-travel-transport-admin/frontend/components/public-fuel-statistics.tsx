@@ -160,7 +160,7 @@ function CurrentStatistics({ resource, selected, product, productCode, area, sco
   const data = resource.data;
   let body: ReactNode;
   if (resource.error) body = <RetryAlert error={resource.error} onRetry={onRetry} what="통계" focusTarget={heading} />;
-  else if (resource.pending) body = <><Pending retrying={resource.retrying}>현재 통계를 불러오는 중…</Pending><StatStrip ariaLabel="현재 유가" isLoading items={[{ label: "평균 가격", value: null }, { label: "최저 가격", value: null }, { label: "최고 가격", value: null }, { label: "주유소", value: null }]} /></>;
+  else if (resource.pending) body = <><Pending retrying={resource.retrying}>현재 통계를 불러오는 중…</Pending><StatStrip ariaLabel="현재 유가" isLoading items={[{ label: "평균 가격", value: null }, { label: "최저 가격", value: null }, { label: "최고 가격", value: null }]} /></>;
   else if (!data?.generated_at) body = <EmptyState title="아직 공개된 유가 통계가 없습니다" description="첫 수집이 끝나면 통계가 생깁니다. 잠시 뒤 다시 확인해 주세요." />;
   else if (!selected) body = <EmptyState title={`이 범위에는 ${product} 통계가 없습니다`} description={area === "highway" ? "고속도로 휴게소는 휘발유·경유·LPG 가격만 있습니다. 다른 유종을 골라 보세요." : "다른 유종이나 지역을 골라 보세요."} />;
   else body = <CurrentValues data={data} selected={selected} highway={area === "highway"} scope={scope} productCode={productCode} />;
@@ -177,11 +177,10 @@ function CurrentValues({ data, selected, highway, scope, productCode }: { data: 
       { label: "평균 가격", value: money(selected.average_price), unit: "원/L" },
       { label: "최저 가격", value: money(selected.minimum_price), unit: "원/L", caption: suspicious ? "평균보다 30% 넘게 낮음 · 입력 오류일 수 있음" : undefined },
       { label: "최고 가격", value: money(selected.maximum_price), unit: "원/L" },
-      { label: "주유소", value: selected.station_count, unit: "곳", caption: highway ? "가격을 모은 휴게소" : "가격을 모은 곳" },
     ]} />
     {/* 지도 링크는 이 값의 유종으로 연다(응답 항목의 유종, 없으면 고른 유종). */}
     <CheapestStation selected={selected} highway={highway} scope={scope} product={selected.product_code ?? productCode} />
-    <Freshness generatedAt={selected.generated_at ?? data.generated_at} updatePending={data.update_pending} />
+    <Freshness stations={`가격을 모은 ${highway ? "휴게소" : "주유소"} ${selected.station_count.toLocaleString("ko-KR")}곳`} generatedAt={selected.generated_at ?? data.generated_at} updatePending={data.update_pending} />
   </>;
 }
 
@@ -240,11 +239,12 @@ function ageText(hours: number) {
   return hours >= 24 ? `${Math.floor(hours / 24)}일` : `${Math.floor(hours)}시간`;
 }
 
-function Freshness({ generatedAt, updatePending }: { generatedAt: string | null; updatePending: boolean }) {
+function Freshness({ stations, generatedAt, updatePending }: { stations: string; generatedAt: string | null; updatePending: boolean }) {
   const generated = kstTimestamp(generatedAt);
   const age = statisticsAgeHours(generatedAt);
   return <>
     <p className="public-fuel-stats-freshness">
+      {stations},{" "}
       {generated ? <><time dateTime={generatedAt ?? undefined}>{generated}</time> 기준</> : "기준 시각 미확인"}
     </p>
     {updatePending ? <p className="public-fuel-stats-notice">새로 모은 가격을 통계에 반영하는 중입니다. 잠시 뒤 다시 확인하면 최신 값이 보입니다.</p> : null}

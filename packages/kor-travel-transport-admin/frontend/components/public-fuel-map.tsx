@@ -218,7 +218,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       inFlight.current = false;
       setLocating(false);
       setLocationError(undefined);
-      setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}` });
+      setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}`, byHand: true });
       setUserPosition([longitude, latitude]);
       startWatching(navigator.geolocation);
     });

@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { isolatePublicFuel, openFuelMapTools } from "./public-fuel-isolation";
+import { isolatePublicFuel, tapHeight, topBarOf } from "./public-fuel-isolation";
 
 // 공개 유가 지역별 통계(/statistics, TRANSPORT_UI_MODE=fuel 서버)를 격리 응답으로 검사한다. 유가 BFF는 page.route가 대신한다.
 const generated = "2026-11-27T00:31:44Z";
@@ -59,8 +59,12 @@ for (const width of [390, 1440]) {
     await expect(page.getByRole("group", { name: /전국 휘발유 최근 30일 평균·최저·최고 가격/ })).toBeVisible();
     expect(requests[0].get("from")).toBe("2026-10-29");
     expect(await noHorizontalScroll(page)).toBe(true);
-    // 터치 목표: 분절 선택과 지역 선택은 44px 이상.
-    for (const box of await page.locator(".public-fuel-segmented label").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
+    // 터치 목표: 분절 선택과 지역 선택은 48px 이상.
+    for (const box of await page.locator(".public-fuel-segmented label").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(48);
+    // 넓은 화면은 현재 가격 옆에 가격 변화를 두고, 좁은 화면은 그 아래에 둔다.
+    const [now, change] = await Promise.all(["전국 · 휘발유 현재 가격", "최근 30일 휘발유 평균 가격 변화"].map(async name => (await page.getByRole("region", { name }).boundingBox())!));
+    if (width >= 1024) { expect(change.x).toBeGreaterThanOrEqual(now.x + now.width); expect(Math.abs(change.y - now.y)).toBeLessThanOrEqual(1); }
+    else expect(change.y).toBeGreaterThanOrEqual(now.y + now.height);
     await page.screenshot({ path: testInfo.outputPath(`public-fuel-statistics-${width}.png`), fullPage: true, animations: "disabled" });
 
     // 1년·전체: 장기 추이 API(일·auto). 점이 많으면 점선 범례.
@@ -143,11 +147,10 @@ test("공개 지도에서 지역별 통계로 가고 다시 지도로 돌아온�
     items: [], total: 0, truncated: false, clustered: false, available_sources: [], fuel_statistics: [],
     fuel_prices_stale: false, fuel_prices_last_refreshed_at: generated } }));
   await page.goto("/");
-  await openFuelMapTools(page);
-  const link = page.getByRole("link", { name: "지역별 유가 통계" });
+  const link = page.getByRole("link", { name: "지역별 통계" });
   await expect(link).toBeVisible();
   const box = (await link.boundingBox())!;
-  expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.width).toBeGreaterThanOrEqual(48); expect(await tapHeight(link)).toBeGreaterThanOrEqual(47);
   await link.click();
   await expect(page).toHaveURL(/\/statistics$/);
   await expect(page.getByRole("heading", { level: 1, name: "지역별 유가 통계" })).toBeVisible();
@@ -173,8 +176,7 @@ test("뒤로 가기로 돌아와도 고른 조건이 남고, 지도에서 왔으
   await expect(page).toHaveURL(/product=D047/);
   // 지도 → 통계 → "유가 지도"는 새 지도를 쌓지 않고 뒤로 간다.
   await page.goto("/");
-  await openFuelMapTools(page);
-  await page.getByRole("link", { name: "지역별 유가 통계" }).click();
+  await page.getByRole("link", { name: "지역별 통계" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "지역별 유가 통계" })).toBeVisible();
   const before = await page.evaluate(() => history.length);
   await page.getByRole("link", { name: "유가 지도" }).click();
@@ -212,13 +214,12 @@ test("통계에서 고른 유종으로 지도를 연다 — 저장한 유종 선
   await expect(page.getByRole("heading", { name: "전국 · LPG 현재 가격" })).toBeVisible();
   await page.getByRole("link", { name: "지도에서 보기" }).click();
   await expect(page).toHaveURL(/longitude=126.978.*product=K015/);
-  const combo = page.getByRole("region", { name: "현재 지도 범위 유가 통계" }).getByRole("button", { name: /^유종·필터/ });
+  const combo = topBarOf(page).getByRole("button", { name: /^유종·필터/ });
   await expect(combo).toHaveAccessibleName("유종·필터: LPG (통계 화면에서 연 유종)");
   await expect.poll(() => products.at(-1)).toBe("K015");
   expect(await page.evaluate(() => localStorage.getItem("transport.public-fuel.products"))).toBe(JSON.stringify(["B027"]));
   // 지도의 통계 단추도 그 유종으로 연다.
-  await openFuelMapTools(page);
-  await expect(page.getByRole("link", { name: "지역별 유가 통계" })).toHaveAttribute("href", "/statistics?product=K015&from=map");
+  await expect(page.getByRole("link", { name: "지역별 통계" })).toHaveAttribute("href", "/statistics?product=K015&from=map");
   // 유종·필터를 열면 링크 유종이라는 것과 저장한 유종(휘발유)을 알린다.
   await combo.click();
   await expect(page.getByRole("dialog", { name: "유종·필터" })).toContainText("통계 화면에서 고른 LPG로 열었습니다. 저장한 유종(휘발유)은 그대로");
@@ -269,7 +270,7 @@ test("320px 통계에서 연 유종 표시는 조건 수 표시와 함께 유종
     localStorage.setItem("transport.public-fuel.filters", JSON.stringify({ self_only: true, open_24h: true }));
   });
   await page.goto("/?product=B034");
-  const combo = page.getByRole("region", { name: "현재 지도 범위 유가 통계" }).getByRole("button", { name: /^유종·필터/ });
+  const combo = topBarOf(page).getByRole("button", { name: /^유종·필터/ });
   await expect(combo).toHaveAccessibleName(/^유종·필터: 고급유 \(통계 화면에서 연 유종\), 조건 \d+개 적용 중$/);
   const mark = combo.locator(".public-fuel-filter-linked-mark");
   await expect(mark).toHaveText("통계");

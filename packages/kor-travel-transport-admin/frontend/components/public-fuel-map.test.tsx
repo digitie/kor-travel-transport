@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps, type ReactElement } from "react";
-import { FuelViewportSummary } from "./fuel-statistics";
+import { FuelViewportSummary, PublicFuelTopBar } from "./fuel-statistics";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({ props: {} as Record<string, unknown>, picker: 
 vi.mock("./transport-map", () => ({ TransportMap: (props: Record<string, unknown>) => {
   state.props = props;
   const controls = props.publicFuel as ComponentProps<typeof FuelViewportSummary>["publicFuel"];
-  return <>{controls?.mapTools?.locationButton}<FuelViewportSummary publicFuel={controls} items={[]} pending={false} /></>;
+  return <>{controls?.mapTools?.locationButton}{controls && <PublicFuelTopBar controls={controls} />}<FuelViewportSummary publicFuel={controls} items={[]} pending={false} /></>;
 } }));
 vi.mock("@/components/map-overlays", () => ({ CameraRequest: () => null, FitBoundsRequest: () => null, UserLocationMarker: () => null }));
 vi.mock("@/lib/public-fuel", () => ({ publicFuelGet: state.get }));
@@ -25,6 +25,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); wi
 const layerProps = () => (state.props.layers as ReactElement<{ children: ReactElement<{ target?: unknown; position?: unknown }>[] }>).props.children.map(child => child.props);
 const cameraTarget = () => layerProps()[0].target;
 const userPosition = () => layerProps()[1].position;
+const priceOrder = () => [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(node => node.textContent === "최저가순")!;
 async function render() { await act(async () => root.render(<PublicFuelMap />)); }
 it("loads map and history through the public reader without admin path prefixes", async () => {
   await render();
@@ -35,29 +36,27 @@ it("loads map and history through the public reader without admin path prefixes"
   expect(state.get.mock.calls).toEqual([["features/places?zoom=10", signal], ["fuel/stations/12/price-history?cursor=abc", signal]]);
   expect(state.props.mode).toBe("fuel");
 });
-it("disables locate and map tools in the server HTML and handles the first enabled click on each", async () => {
+it("disables locate, region, filter and price order in the server HTML and handles the first enabled click on each", async () => {
   const watch = vi.fn();
   const locate = mockGeolocation({ watchPosition: watch });
   await act(async () => root.unmount());
   host.innerHTML = renderToString(<PublicFuelMap />);
   const buttonNamed = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
   const button = buttonNamed("내 위치 주변 유가 보기");
-  const tools = buttonNamed("지도 도구");
-  expect(button.disabled).toBe(true);
-  expect(tools.disabled).toBe(true);
-  button.click();
-  tools.click();
+  const others = () => ["지역 이동", "유종·필터: 전체 유종"].map(buttonNamed).concat(priceOrder());
+  const before = others();
+  expect([button, ...before].every(node => node.disabled)).toBe(true);
+  [button, ...before].forEach(node => node.click());
 
   await act(async () => { root = hydrateRoot(host, <PublicFuelMap />); });
   expect(buttonNamed("내 위치 주변 유가 보기")).toBe(button);
-  expect(buttonNamed("지도 도구")).toBe(tools);
-  expect(button.disabled).toBe(false);
-  expect(tools.disabled).toBe(false);
-  expect(tools.getAttribute("aria-expanded")).toBe("false");
-  tools.focus();
-  await act(async () => tools.click());
-  expect(tools.getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(tools);
+  expect(others()).toEqual(before);
+  expect([button, ...before].some(node => node.disabled)).toBe(false);
+  expect(priceOrder().getAttribute("aria-pressed")).toBe("true");
+  priceOrder().focus();
+  await act(async () => priceOrder().click());
+  expect(priceOrder().getAttribute("aria-pressed")).toBe("false");
+  expect(document.activeElement).toBe(priceOrder());
   expect(locate).not.toHaveBeenCalled();
   expect(watch).not.toHaveBeenCalled();
   button.focus();
@@ -264,7 +263,7 @@ it("opens with the fuel from the link (?product=) without overwriting the saved 
   const controls = () => state.props.publicFuel as { products: string[]; onProductsChange: (value: string[]) => void; filterQuery?: string };
   expect(controls().products).toEqual(["K015"]);
   // 지도의 통계 단추도 그 유종으로 연다.
-  expect(host.querySelector('a[aria-label="지역별 유가 통계"]')?.getAttribute("href")).toBe("/statistics?product=K015&from=map");
+  expect(host.querySelector('a[title="지역별 유가 통계"]')?.getAttribute("href")).toBe("/statistics?product=K015&from=map");
   // 링크로 연 유종은 저장하지 않는다.
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["B027", "D047"]);
   await act(async () => controls().onProductsChange(["D047"]));
@@ -335,32 +334,22 @@ it("tells the note when nothing was saved yet and when storage is blocked", asyn
 });
 
 
-it("keeps the tools collapsed initially and toggles price order without requesting location", async () => {
+it("shows price order, regional statistics and region move at once and toggles price order without requesting location", async () => {
   const getLocation = mockGeolocation();
   await render();
-  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="지도 도구"]')!;
-  const group = document.getElementById(trigger.getAttribute("aria-controls")!)!;
-  const sort = group.querySelector<HTMLButtonElement>('button[aria-label="최저가순"]')!;
-  expect(group.hidden).toBe(true);
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  expect(sort.getAttribute("aria-pressed")).toBe("true");
-  await act(async () => trigger.click());
-  expect(group.hidden).toBe(false);
-  expect(sort.previousElementSibling?.getAttribute("aria-label")).toBe("지역별 유가 통계");
-  expect(sort.textContent).toBe("");
+  const sort = priceOrder();
+  const group = sort.closest('[role="group"]')!;
+  expect(group.getAttribute("aria-label")).toBe("지도 동작");
+  expect([...group.children].map(node => node.textContent)).toEqual(["전체 유종", "최저가순", "지역별 통계"]);
   sort.focus();
   await act(async () => sort.click());
   expect(sort.getAttribute("aria-pressed")).toBe("false");
   expect(state.props.publicFuel).toMatchObject({ priceOrder: false });
   expect(document.activeElement).toBe(sort);
   const region = host.querySelector<HTMLButtonElement>('button[aria-label="지역 이동"]')!;
-  expect(group.contains(region)).toBe(false);
   await act(async () => region.click());
   expect(state.picker.open).toBe(true);
   expect((state.picker.returnFocus as { current: HTMLElement | null }).current).toBe(region);
   await act(async () => (state.picker.onOpenChange as (open: boolean) => void)(false));
-  await act(async () => sort.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(group.hidden).toBe(true);
-  expect(document.activeElement).toBe(trigger);
   expect(getLocation).not.toHaveBeenCalled();
 });

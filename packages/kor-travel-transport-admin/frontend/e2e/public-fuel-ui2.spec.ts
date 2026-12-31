@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
-import { isolatePublicFuel } from "./public-fuel-isolation";
+import { isolatePublicFuel, regionNameOf as chipName, regionStatsOf, tapHeight, topBarOf } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 소유자 요청 2026-11-23 묶음(격리 응답):
 // 1) "오래됨"·"업데이트"를 유종·필터 옆 아이콘 하나로(오래됨=빨간 ClockAlert·누르면 업데이트, 최신·불가=포커스 가능한 비활성+툴팁 이유·시각)
@@ -48,10 +48,9 @@ async function shot(page: Page, name: string, testInfo: { outputPath: (name: str
   if (process.env.E2E_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.E2E_SCREENSHOT_DIR}/${name}`, animations: "disabled" });
 }
 const summaryOf = (page: Page) => page.getByRole("region", { name: "현재 지도 범위 유가 통계" });
-const priceButton = (page: Page) => summaryOf(page).locator(".public-fuel-price-button");
-const chip = (page: Page) => summaryOf(page).locator(".fuel-sigungu-chips .fuel-sigungu-chip:not(.fuel-sigungu-clear)");
-// 칩 안에는 지역 이름과 주유소 수(small)가 있다. 이름만 본다.
-const chipName = (page: Page) => chip(page).locator("> span");
+const priceButton = (page: Page) => page.getByRole("region", { name: "주유소 목록", exact: true }).locator(".public-fuel-price-button");
+/** 유종 칸의 지역 통계 단추(첫 유종). */
+const chip = (page: Page) => regionStatsOf(page).getByRole("button").first();
 // 색 토큰(--danger·--text-secondary·--brand)이 지금 화면에서 계산되는 값. 계산 색은 lab()처럼 형식이 바뀔 수 있어 같은 방식으로 계산해 비교한다.
 const tokenColor = (page: Page, token: string) => page.evaluate(name => {
   const probe = document.createElement("span");
@@ -103,7 +102,7 @@ const at = (width: number) => ({ width, height: width < 1000 ? 844 : 900 });
 const STATION_VIEW = `/?longitude=${CENTER.longitude}&latitude=${CENTER.latitude}`;
 
 for (const width of [320, 390, 1440]) {
-  test(`${width}px 가격 아이콘 하나: 오래됨은 빨간 시계로 유종·필터 옆에서 눌러 업데이트한다`, async ({ page }, testInfo) => {
+  test(`${width}px 가격 아이콘 하나: 오래됨은 빨간 시계로 목록 머리에서 눌러 업데이트한다`, async ({ page }, testInfo) => {
     const refreshes = await mockFuel(page, { stale: true, stations: true });
     await page.setViewportSize(at(width));
     await page.goto(STATION_VIEW);
@@ -118,13 +117,13 @@ for (const width of [320, 390, 1440]) {
     await expect(button).toHaveAttribute("data-stale", "true");
     // 빨간(--danger) 아이콘.
     expect(await button.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor(page, "--danger"));
-    // 유종·필터와 같은 줄 오른쪽에 붙어 있다.
-    const [buttonBox, filterBox, summaryBox] = [(await button.boundingBox())!, (await summary.locator(".public-fuel-filter-trigger").boundingBox())!, (await summary.boundingBox())!];
-    expect(Math.abs((buttonBox.y + buttonBox.height / 2) - (filterBox.y + filterBox.height / 2))).toBeLessThanOrEqual(2);
-    expect(buttonBox.x).toBeGreaterThanOrEqual(filterBox.x + filterBox.width);
-    expect(buttonBox.x - (filterBox.x + filterBox.width)).toBeLessThanOrEqual(12);
-    expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(summaryBox.x + summaryBox.width);
-    expect(buttonBox.width).toBeGreaterThanOrEqual(44); expect(buttonBox.height).toBeGreaterThanOrEqual(44);
+    // 목록의 제목 줄 오른쪽, 접기 앞에 있다.
+    const list = page.getByRole("region", { name: "주유소 목록", exact: true });
+    const [buttonBox, titleBox, foldBox] = [(await button.boundingBox())!, (await list.getByRole("heading", { level: 2 }).boundingBox())!, (await list.getByRole("button", { name: "목록 접기" }).boundingBox())!];
+    expect(buttonBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+    expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(foldBox.x);
+    expect(Math.abs(buttonBox.y + buttonBox.height / 2 - foldBox.y - foldBox.height / 2)).toBeLessThanOrEqual(2);
+    expect(buttonBox.width).toBeGreaterThanOrEqual(48); expect(buttonBox.height).toBeGreaterThanOrEqual(48);
     expect(await noHorizontalScroll(page)).toBe(true);
     if (process.env.E2E_FUEL_REFRESH === "true") {
       await expect(button).toHaveAccessibleName("가격 오래됨 · 지도 범위 유가 업데이트");
@@ -167,14 +166,14 @@ for (const width of [320, 390, 1440]) {
     expect(refreshes).toHaveLength(0);
   });
 
-  test(`${width}px 장소 정보 영역은 낮고, 고른 지역 칩은 brand 색이며 통계·지역 이동 대화상자의 '해제'로 자동 지역으로 돌아간다`, async ({ page }, testInfo) => {
+  test(`${width}px 평균·최저 칸은 낮고, 고른 지역은 지역 칸에서 해제할 수 있으며 통계·지역 이동 대화상자의 '해제'로 자동 지역으로 돌아간다`, async ({ page }, testInfo) => {
     await mockFuel(page);
     await page.setViewportSize(at(width));
     await page.goto(STATION_VIEW);
     const summary = summaryOf(page);
-    await expect(chipName(page)).toHaveText("서울 중구");
-    await expect(summary.locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
-    // 유종마다 이름·평균·최저를 한 덩어리로: PC·390px은 한 줄, 더 좁은 화면도 두 줄을 넘지 않는다(예전: 이름 줄 + 값 줄 + 여백).
+    await expect(chipName(page)).toHaveText("서울 중구 1곳");
+    await expect(regionStatsOf(page)).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
+    // 유종마다 한 칸이고, 두 유종은 나란히 있어 요약이 목록을 밀어내지 않는다.
     // 지도가 첫 이동을 알리면 같은 화면을 다시 조회한다(그동안 "통계 조회 중"). 값이 그려진 한 순간에 행과 요약 높이를 함께 잰다.
     let measured = { rows: [] as number[], summary: 0 };
     await expect.poll(async () => {
@@ -184,10 +183,11 @@ for (const width of [320, 390, 1440]) {
       }));
       return measured.rows.length;
     }, { timeout: 15_000 }).toBe(2);
-    for (const height of measured.rows) expect(height).toBeLessThanOrEqual(width >= 1024 || width === 390 ? 28 : 48);
+    for (const height of measured.rows) expect(height).toBeLessThanOrEqual(width <= 320 ? 104 : 88);
     const summaryHeight = measured.summary;
-    expect(summaryHeight, `요약 높이 ${summaryHeight}`).toBeLessThanOrEqual(width <= 320 ? 230 : 190);
-    const autoBackground = await chip(page).evaluate(node => getComputedStyle(node).backgroundColor);
+    expect(summaryHeight, `요약 높이 ${summaryHeight}`).toBeLessThanOrEqual(width <= 320 ? 128 : 112);
+    const regionPill = topBarOf(page).locator(".public-fuel-region");
+    await expect(regionPill.getByRole("button", { name: /선택 해제/ })).toHaveCount(0);
     await shot(page, `ui2-summary-auto-chip-${width}.png`, testInfo);
     // 지역 이동: 고른 지역이 없으면 해제가 없다.
     const opener = page.getByRole("button", { name: "지역 이동" });
@@ -197,18 +197,13 @@ for (const width of [320, 390, 1440]) {
     await picker.getByRole("radio", { name: "종로구" }).check();
     await picker.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
     await expect(picker).toHaveCount(0);
-    // 고른 지역 칩은 brand 색(채움·테두리)으로 자동 칩과 다르다.
+    // 고른 지역에만 해제 단추(48px)가 붙는다.
     await expect(chipName(page)).toHaveText("서울 종로구");
-    await expect(chip(page)).toHaveAttribute("data-basis", "selected");
-    const [selectedBackground, selectedColor, selectedBorder] = await chip(page).evaluate(node => {
-      const style = getComputedStyle(node);
-      return [style.backgroundColor, style.color, style.borderTopColor];
-    });
-    expect(selectedBackground).not.toBe(autoBackground);
-    expect(selectedColor).toBe(await tokenColor(page, "--brand"));
-    expect(selectedBorder).toBe(selectedColor);
+    await expect(regionStatsOf(page)).toHaveAttribute("aria-label", "선택한 지역 가격 통계");
+    const clearBox = (await regionPill.getByRole("button", { name: "서울 종로구 선택 해제" }).boundingBox())!;
+    expect(Math.min(clearBox.width, clearBox.height)).toBeGreaterThanOrEqual(48);
     await shot(page, `ui2-summary-selected-chip-${width}.png`, testInfo);
-    // 통계 대화상자의 해제: 선택을 풀고 닫힌다(자동 지도 중심 칩으로).
+    // 통계 대화상자의 해제: 선택을 풀고 닫힌다(자동 지도 중심 지역으로).
     await chip(page).click();
     const stats = page.getByRole("dialog", { name: /서울 종로구/ });
     const release = stats.getByRole("button", { name: /해제/ });
@@ -216,8 +211,8 @@ for (const width of [320, 390, 1440]) {
     await shot(page, `ui2-stats-dialog-release-${width}.png`, testInfo);
     await release.click();
     await expect(stats).toHaveCount(0);
-    await expect(chipName(page)).toHaveText("서울 중구");
-    await expect(summary.locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
+    await expect(chipName(page)).toHaveText("서울 중구 1곳");
+    await expect(regionStatsOf(page)).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     // 지역 이동 대화상자의 해제: 고른 지역이 있을 때만 확인 버튼 바로 옆.
     await opener.click();
     await picker.getByRole("radio", { name: "종로구" }).check();
@@ -238,12 +233,12 @@ for (const width of [320, 390, 1440]) {
     await shot(page, `ui2-picker-release-${width}.png`, testInfo);
     await pickerRelease.click();
     await expect(picker).toHaveCount(0);
-    await expect(chipName(page)).toHaveText("서울 중구");
-    await expect(chip(page)).toHaveAttribute("data-basis", "center");
+    await expect(chipName(page)).toHaveText("서울 중구 1곳");
+    await expect(regionStatsOf(page)).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     expect(await noHorizontalScroll(page)).toBe(true);
   });
 
-  test(`${width}px 주유소 상세: 지도·목록·확대 버튼 위에 표시, 유종마다 가격과 시군구 등급 안내(요청 한 번)`, async ({ page }, testInfo) => {
+  test(`${width}px 주유소 상세: 지도 위에 표시, 유종마다 가격과 시군구 등급 안내(요청 한 번)`, async ({ page }, testInfo) => {
     await mockFuel(page, { stations: true });
     await page.setViewportSize(at(width));
     const distributionRequests: string[] = [];
@@ -295,13 +290,10 @@ for (const width of [320, 390, 1440]) {
     });
     expect(fits).toEqual({ price: true, pill: true });
     const close = detail.getByRole("button", { name: "상세 닫기" });
-    await expect(close.getByText("닫기", { exact: true })).toBeVisible({ visible: width > 320 });
     const closeBox = (await close.boundingBox())!;
-    expect(Math.round(Math.min(closeBox.width, closeBox.height))).toBeGreaterThanOrEqual(44);
-    // 실제로 겹치는 픽셀에서 상세가 지도의 확대 단추와 목록보다 앞에 그려지고 입력을 받는다.
-    // PC 상세는 내용 높이만큼이라, 낮은 창에서 실제로 겹치게 한 뒤 확인한다.
-    if (width >= 1024) await page.setViewportSize({ width, height: 600 });
-    for (const underneath of [".maplibregl-ctrl-zoom-in", ".fuel-station-panel"]) {
+    expect([Math.round(closeBox.width), Math.round(closeBox.height)]).toEqual([48, 48]);
+    // 실제로 겹치는 픽셀에서 상세가 지도(휴대폰은 목록)보다 앞에 그려지고 입력을 받는다.
+    for (const underneath of width >= 1024 ? [".maplibregl-canvas"] : [".maplibregl-canvas", ".fuel-station-panel"]) {
       await expect.poll(() => detail.evaluate((panel, selector) => {
         const rect = panel.getBoundingClientRect();
         const other = document.querySelector(selector)?.getBoundingClientRect();
@@ -454,7 +446,7 @@ test("390px 오래된 가격에서 유종을 바꿔 재조회하는 동안에도
   await page.exposeFunction("recordPriceState", (value: string | null) => { states.push(value); });
   await button.evaluate(node => new MutationObserver(() => (window as unknown as { recordPriceState: (value: string | null) => void })
     .recordPriceState(node.getAttribute("data-state-kind"))).observe(node, { attributes: true, attributeFilter: ["data-state-kind"] }));
-  await summaryOf(page).getByRole("button", { name: /^유종·필터/ }).click();
+  await topBarOf(page).getByRole("button", { name: /^유종·필터/ }).click();
   await page.getByRole("dialog", { name: "유종·필터" }).getByRole("checkbox", { name: "경유", exact: true }).check();
   await page.keyboard.press("Escape");
   await expect(summaryOf(page)).toHaveAttribute("aria-busy", "true");
@@ -468,33 +460,33 @@ test("390px 오래된 가격에서 유종을 바꿔 재조회하는 동안에도
 });
 
 for (const width of [320, 360, 390, 768, 1440]) for (const text of [100, 200]) {
-  test(`${width}px 글자 ${text}%: 지역 이동은 가격 상태 옆에 두 줄로 있고 맨 위 줄이 넘치거나 겹치지 않는다`, async ({ page }, testInfo) => {
+  test(`${width}px 글자 ${text}%: 지역 이동과 유종·필터, 목록 머리가 넘치거나 겹치지 않는다`, async ({ page }, testInfo) => {
     await mockFuel(page, { stale: true, stations: true });
     await page.setViewportSize(at(width));
     await page.goto(STATION_VIEW);
     await expect(summaryOf(page)).toContainText("1,883");
     if (text === 200) await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
-    const region = page.getByRole("button", { name: "지역 이동", exact: true });
+    const region = page.getByRole("button", { name: "지역 이동" });
     await expect(region).toBeEnabled();
-    // 글자는 "지역"과 "이동" 두 줄이고 단추 안에 다 들어간다.
-    const label = await region.evaluate(node => {
+    // 글자가 단추 안에 다 들어간다.
+    expect(await region.evaluate(node => {
       const range = document.createRange(); range.selectNodeContents(node);
-      const box = node.getBoundingClientRect(), rects = [...range.getClientRects()].filter(rect => rect.width);
-      return { lines: new Set(rects.map(rect => Math.round(rect.y))).size, text: (node as HTMLElement).innerText.split("\n"),
-        inside: rects.every(rect => rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom) };
-    });
-    expect(label).toEqual({ lines: 2, text: ["지역", "이동"], inside: true });
-    const summaryBox = (await summaryOf(page).boundingBox())!;
-    const controls = [page.getByRole("button", { name: "지도 도구", exact: true }), summaryOf(page).locator(".public-fuel-filter-trigger"), priceButton(page), region];
-    const boxes = await Promise.all(controls.map(async control => (await control.boundingBox())!));
-    boxes.forEach((box, index) => {
-      expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
-      if (index) expect(box.x).toBeGreaterThanOrEqual(boxes[index - 1].x + boxes[index - 1].width);
-    });
-    expect(boxes[3].x - (boxes[2].x + boxes[2].width)).toBeLessThanOrEqual(12);
-    expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(summaryBox.x + summaryBox.width);
+      const box = node.getBoundingClientRect();
+      return [...range.getClientRects()].filter(rect => rect.width).every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1);
+    })).toBe(true);
+    const list = page.getByRole("region", { name: "주유소 목록", exact: true });
+    const boxesOf = (controls: ReturnType<Page["locator"]>[]) => Promise.all(controls.map(async control => (await control.boundingBox())!));
+    const rows = [
+      await boxesOf([region, page.getByRole("button", { name: "로그아웃" })]),
+      await boxesOf([topBarOf(page).locator(".public-fuel-filter-trigger"), topBarOf(page).getByRole("button", { name: "최저가순" })]),
+      await boxesOf([priceButton(page), list.getByRole("button", { name: "목록 접기" })]),
+    ];
+    expect(await tapHeight(topBarOf(page).locator(".public-fuel-filter-trigger"))).toBeGreaterThanOrEqual(47);
+    for (const box of [...rows[0], ...rows[2]]) { expect(box.width).toBeGreaterThanOrEqual(48); expect(box.height).toBeGreaterThanOrEqual(48); }
+    const apart = ([a, b]: (typeof rows)[number]) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+    expect(rows.map(apart)).toEqual([true, true, true]);
     // 글자를 키워도 유종 이름이 잘리지 않는다.
-    expect(await summaryOf(page).locator(".public-fuel-filter-trigger-value").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await topBarOf(page).locator(".public-fuel-filter-trigger-value").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `ui2-region-button-${width}-${text}.png`, testInfo);
   });
@@ -516,7 +508,7 @@ test("320~414px 어느 폭에서도 주유소 상세의 가장 긴 가격이 닫
       const range = document.createRange(); range.selectNodeContents(price);
       const close = panel.querySelector('button[aria-label="상세 닫기"]')!, box = close.getBoundingClientRect();
       const result = { gap: Math.floor(box.left - range.getBoundingClientRect().right), lines: new Set(Array.from(range.getClientRects(), rect => Math.round(rect.y))).size,
-        word: (close.querySelector("[data-word]") as HTMLElement).checkVisibility(), inside: Math.round(box.right) <= Math.round(panel.getBoundingClientRect().right) };
+        inside: Math.round(box.right) <= Math.round(panel.getBoundingClientRect().right) };
       price.innerHTML = before;
       return result;
     });
@@ -564,7 +556,7 @@ test.describe("휴대폰에서 닫기", () => {
     await expect(detail).toHaveCount(0);
     await expect(marker).toBeFocused();
     // 유종·필터 풍선: 안에서 유종을 바꿔도 풍선만 닫히고 고른 유종은 남는다.
-    const trigger = summaryOf(page).locator(".public-fuel-filter-trigger");
+    const trigger = topBarOf(page).locator(".public-fuel-filter-trigger");
     await trigger.click();
     const menu = page.getByRole("dialog", { name: "유종·필터" });
     await menu.getByText("경유", { exact: true }).click();

@@ -131,15 +131,18 @@ export type CameraTarget = {
   center: [number, number]; zoom?: number; id: string | number;
   /** 있으면 center와 직전 위치를 함께 담는다. 직전 위치는 화면 안의 현위치(user), 없으면 옮기기 전 지도 중심이다. */
   withPrevious?: { user?: [number, number] };
+  /** 이용자가 볼 곳을 바꾼 이동(내 위치, 묶음 확대). 지도를 직접 움직인 것과 같이 다룬다. */
+  byHand?: boolean;
 };
 
 /** 직전 위치와 목표가 지도 위의 조작 아래에 함께 보이는 카메라. 지금보다 확대하지는 않는다. */
 function cameraWithPrevious(map: maplibregl.Map, target: [number, number], user?: [number, number]) {
   const previous = user && map.getBounds().contains(user) ? user : map.getCenter();
   // 휴대폰은 지역 칸과 칩이 지도 위 약 110px를 가린다. 왼쪽 칸이 있는 화면은 지도 위가 비어 있다.
-  const top = window.matchMedia(FUEL_PANEL).matches ? 64 : 136;
+  // 아래에는 축척과 출처가 있다.
+  const [top, bottom] = window.matchMedia(FUEL_PANEL).matches ? [64, 64] : [124, 104];
   return map.cameraForBounds(new maplibregl.LngLatBounds(target, target).extend(previous),
-    { padding: { top, bottom: 64, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
+    { padding: { top, bottom, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
 }
 
 /** 지도가 준비된 뒤 첫 요청은 바로 옮기고(초기 카메라), 그 뒤 요청은 부드럽게 옮긴다. */
@@ -152,6 +155,7 @@ export function CameraRequest({ target }: { target: CameraTarget | undefined }) 
   const zoom = target?.zoom;
   const id = target?.id;
   const withPrevious = target?.withPrevious;
+  const byHand = target?.byHand;
   useEffect(() => {
     if (map === null) return;
     const first = firstRef.current;
@@ -160,8 +164,8 @@ export function CameraRequest({ target }: { target: CameraTarget | undefined }) 
     appliedRef.current = id;
     const camera = { center: [lng, lat] as [number, number], zoom: zoom === undefined ? map.getZoom() : Math.min(zoom, map.getMaxZoom()) };
     if (first) map.jumpTo(camera);
-    else map.easeTo((withPrevious && cameraWithPrevious(map, camera.center, withPrevious.user)) || camera);
-  }, [map, lng, lat, zoom, id, withPrevious]);
+    else map.easeTo((withPrevious && cameraWithPrevious(map, camera.center, withPrevious.user)) || camera, { byHand });
+  }, [map, lng, lat, zoom, id, withPrevious, byHand]);
   return null;
 }
 
@@ -176,7 +180,7 @@ export function FitBoundsRequest({ target }: { target: BoundsTarget | undefined 
     appliedRef.current = target.id;
     const [west, south, east, north] = target.bounds;
     const pad = .01;
-    map.fitBounds([[west - pad, south - pad], [east + pad, north + pad]], { padding: 32, maxZoom: Math.min(14, map.getMaxZoom()) });
+    map.fitBounds([[west - pad, south - pad], [east + pad, north + pad]], { padding: 32, maxZoom: Math.min(14, map.getMaxZoom()) }, { byHand: true });
   }, [map, target]);
   return null;
 }
@@ -228,6 +232,31 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
   return null;
 }
 
+/** 지도를 직접 움직였는지. MapLibre는 손짓과 키보드 이동에 `originalEvent`를 담는다. */
+export const movedByHand = (event: object) => Boolean("originalEvent" in event && event.originalEvent || "byHand" in event && event.byHand);
+
+const SIDE_CARD = ".kt-map-shell-detail, .public-fuel-detail-layer > .kt-map-detail";
+
+/** 목록 옆의 상세 카드에 가린 표식에 키보드 초점이 가거나 겹친 곳을 고르는 창이 가리면, 카드 밖으로 지도를 옮긴다. */
+export function useUncover(map: maplibregl.Map | null, side: boolean) {
+  useEffect(() => {
+    if (!map || !side) return;
+    const container = map.getContainer();
+    const reveal = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLElement)) return;
+      const shown = target.closest(".maplibregl-popup") ?? (target.matches(".maplibregl-marker:focus-visible") ? target : null);
+      const card = document.querySelector(SIDE_CARD)?.getBoundingClientRect();
+      if (!shown || !card) return;
+      const box = shown.getBoundingClientRect();
+      if (box.left < card.right + 8 && box.right > card.left && box.top < card.bottom && box.bottom > card.top) {
+        map.panBy([box.left - card.right - 16, 0], { animate: false });
+      }
+    };
+    container.addEventListener("focusin", reveal);
+    return () => container.removeEventListener("focusin", reveal);
+  }, [map, side]);
+}
+
 /**
  * 목록 옆에 뜬 상세 카드가 가린 만큼 지도의 왼쪽을 비운다. 지도 중심과 그 뒤의 이동·범위 맞춤이 보이는 부분을 쓴다.
  * 고른 장소가 카드 뒤에 놓이면 그 장소를 가운데로 옮긴다.
@@ -235,6 +264,7 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
 export function SideInset({ place }: { place: [number, number] | undefined }) {
   const map = useMap();
   const open = place !== undefined;
+  useUncover(map, open);
   const target = useEffectEvent((of: maplibregl.Map) => {
     if (!place) return of.getCenter();
     const x = of.project(place).x + (SIDE_INSET - (of.getPadding().left ?? 0)) / 2;

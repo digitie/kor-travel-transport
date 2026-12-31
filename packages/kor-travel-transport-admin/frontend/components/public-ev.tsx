@@ -21,6 +21,7 @@ import {
   stationFromQuery, stationQuery, statusNote, type EvItem, type EvMap, type EvSearch, type EvSpeed, type EvView,
 } from "@/lib/public-ev";
 import { SIDE_DETAIL, SIDE_INSET } from "@/lib/side-detail";
+import { useSteady } from "@/lib/use-steady";
 import { useNow, usePublicEv, type Loaded } from "@/lib/use-public-ev";
 import { StationDetail } from "./public-ev-detail";
 import type { Camera } from "./public-ev-map";
@@ -38,7 +39,7 @@ const ALL: readonly EvSpeed[] = EV_SPEEDS.map(({ speed }) => speed);
 /** 연 곳. 목록이나 지도에서 눌렀으면 상세가 오기 전에도 이름과 자리를 안다. */
 type Opened = { id: string; item?: EvItem };
 /** 지도를 옮기는 부탁. `center`가 없으면 연 곳의 좌표가 올 때 옮긴다. */
-type Ask = { turn: number; minZoom: number; center?: [number, number] };
+type Ask = { turn: number; minZoom: number; center?: [number, number]; byHand?: boolean };
 const STATION_ZOOM = 14;
 const ME_ZOOM = 14;
 
@@ -56,7 +57,7 @@ function useAddress(id: string | undefined, name: string | undefined) {
 function useOpened() {
   const [opened, setOpened] = useState<Opened>();
   const [ask, setAsk] = useState<Ask>({ turn: 0, minZoom: STATION_ZOOM });
-  const move = useCallback((center: [number, number] | undefined, minZoom: number) => setAsk(({ turn }) => ({ turn: turn + 1, center, minZoom })), []);
+  const move = useCallback((center: [number, number] | undefined, minZoom: number, byHand = false) => setAsk(({ turn }) => ({ turn: turn + 1, center, minZoom, byHand })), []);
   const open = useCallback((item: EvItem) => {
     setOpened({ id: item.station_id, item });
     move([item.longitude, item.latitude], STATION_ZOOM);
@@ -189,7 +190,7 @@ function useStation(opened: Opened | undefined, ask: Ask, beat: number) {
   useAddress(opened?.id, name);
   const camera = useMemo((): Camera | null => {
     const center = ask.center ?? (chosen ? [chosen.longitude, chosen.latitude] as [number, number] : null);
-    return center && { turn: ask.turn, minZoom: ask.minZoom, center };
+    return center && { turn: ask.turn, minZoom: ask.minZoom, center, byHand: ask.byHand };
   }, [ask, chosen]);
   return { detail, loaded, chosen: opened ? chosen : null, name, camera };
 }
@@ -220,6 +221,8 @@ export function PublicEv() {
   const beat = Math.floor((now - startedAt) / REFRESH_MS);
   const [speeds, setSpeeds] = useState(ALL);
   const [view, setView] = useState<EvView | null>(null);
+  // 지도를 직접 움직인 횟수. 상세를 옆에 두고 볼 때 목록을 새로 고칠지 정한다.
+  const [hand, setHand] = useState(0);
   const [me, setMe] = useState<[number, number] | null>(null);
   const { query, queryKey, change, clear } = useQuery();
   const { opened, ask, move, open, close } = useOpened();
@@ -233,7 +236,10 @@ export function PublicEv() {
   const { detail, loaded, chosen, name, camera } = useStation(opened, ask, beat);
   const stale = isStale(map.data?.status_received_at, now);
   const chosenStale = isStale((loaded ?? map.data)?.status_received_at, now);
-  const rows = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
+  const near = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
+  const { rows, map: listed } = useSteady({ rows: near, map }, {
+    open: opened !== undefined && side, turn: opened, hand, scope: `${speeds.join()}|${beat}`, loading: map.late || !map.fresh,
+  });
 
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
   const list = useEvList(wide, speeds.length > 0 && !map.error, opened !== undefined);
@@ -261,8 +267,8 @@ export function PublicEv() {
       </MapShellTop>
       <MapShellBody>
         {closed && !covered && !searching && <button type="button" className="ev-show-list" onClick={list.show}><List aria-hidden />충전소 목록</button>}
-        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={list.onExpandedChange} hidden={closed || covered || searching} stale={map.late} onFrameChange={onFrameChange}
-          head={<ListHead now={now} map={map} speeds={speeds} stale={stale} folded={folded}
+        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={list.onExpandedChange} hidden={closed || covered || searching} stale={listed.late} onFrameChange={onFrameChange}
+          head={<ListHead now={now} map={listed} speeds={speeds} stale={stale} folded={folded}
             toggle={list.toggle} dismiss={list.dismiss} />}>
           {!folded && <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} chosenId={opened?.id} onSelect={selectRow} />}
         </MapListSheet>
@@ -274,8 +280,8 @@ export function PublicEv() {
       </MapShellBody>
     </>}>
       <EvMapView data={map.data} path={path} answer={answerOf(map)} chosen={chosen} chosenId={opened?.id}
-        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={opened && side ? SIDE_INSET : 0} camera={camera} onView={setView} onSelect={select}
-        onLocate={center => { setMe(center); move(center, ME_ZOOM); }} say={say} />
+        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={opened && side ? SIDE_INSET : 0} camera={camera} onView={(next, byHand) => { setView(next); if (byHand) setHand(count => count + 1); }} onSelect={select}
+        onLocate={center => { setMe(center); move(center, ME_ZOOM, true); }} say={say} />
     </MapShell>
     {notice}
     <Toast.Viewport className="ev-toast-viewport" label="알림 ({hotkey})" />

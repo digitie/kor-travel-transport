@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Locator } from "@playwright/test";
 import { FUEL_PRODUCT_LABELS } from "../lib/transport-presentation";
 import { MAP_FALLBACK_IMAGE } from "../lib/map-fallback";
 
@@ -30,7 +30,18 @@ export async function isolatePublicFuel(page: Page) {
   });
 }
 
-export async function openFuelMapTools(page: Page) {
-  const tools = page.getByRole("button", { name: "지도 도구", exact: true });
-  if (await tools.getAttribute("aria-expanded") !== "true") await tools.click();
-}
+/** 맨 위 줄: 지역 이동, 로그아웃, 유종·필터와 칩(휴대폰은 지도 위, 넓은 화면은 왼쪽 칸). */
+export const topBarOf = (page: Page) => page.locator(".public-fuel-top");
+/** 지금 보는 지역의 이름. 주유소 수를 알면 "서울 중구 4곳"처럼 붙는다. */
+export const regionNameOf = (page: Page) => topBarOf(page).locator(".public-fuel-region-name");
+/** 유종 칸. 묶음의 이름이 어느 지역의 통계인지 알린다. */
+export const regionStatsOf = (page: Page) => page.getByRole("region", { name: "현재 지도 범위 유가 통계" }).getByRole("group", { name: /지역 가격 통계$/ });
+/** 단추의 누르는 높이. 칩은 36px로 보이고 ::after가 위아래로 넓힌다. */
+export const tapHeight = (control: Locator) => control.evaluate(node => {
+  const box = node.getBoundingClientRect(), x = box.x + box.width / 2;
+  const hit = (y: number) => node.contains(document.elementFromPoint(x, y));
+  let top = box.y + 1, bottom = box.bottom - 1;
+  while (hit(top - 1)) top--;
+  while (hit(bottom + 1)) bottom++;
+  return Math.round(bottom - top + 1);
+});

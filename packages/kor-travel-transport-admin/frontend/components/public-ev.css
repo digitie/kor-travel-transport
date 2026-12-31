@@ -50,6 +50,11 @@
   .ev-view .kt-map-shell-detail .kt-detail-sheet-close { display: grid; place-items: center; width: 48px; height: 48px; margin: 0 -8px 0 0; border-radius: 50%; background: var(--surface-subtle); color: var(--text-primary); }
   .ev-view .kt-map-shell-detail .kt-detail-sheet-close:hover { background: var(--surface-muted); }
   .ev-view .kt-map-row:has([data-chosen]), .ev-view .kt-map-row:has([data-chosen]):hover { background: var(--brand-tint); }
+  /* 검색 결과는 시트와 같은 640px, 검색칸은 그 안쪽에 맞춘다. */
+  .ev-view .kt-map-shell-top { max-width: 616px; margin-inline: auto; }
+  .ev-view .kt-map-shell-results:not([data-closed]) { padding-inline: max(0px, 50% - 320px); }
+  .ev-view [data-slot="basemap-notice"] :is(button, a) { min-block-size: 48px; }
+  .ev-view [data-slot="basemap-notice"] > button { width: 48px; }
   .ev-speed-tag { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 2px 8px 2px 2px; border-radius: 11px; background: var(--brand-tint); color: var(--brand); font-size: .75rem; font-weight: 600; line-height: 1.3; }
   .ev-waiting { margin: 0; padding: 0 18px 12px; color: var(--text-secondary); }
   .ev-waiting b { color: var(--text-primary); font-weight: 600; }
@@ -59,6 +64,8 @@
 
   @media (min-width: 64rem), (min-width: 37.5rem) and (max-height: 30rem) {
     .ev-view .kt-map-shell-list { max-width: none; border-radius: 0; }
+    .ev-view .kt-map-shell-top { max-width: none; margin-inline: 0; }
+    .ev-view .kt-map-shell-results:not([data-closed]) { padding-inline: 0; }
     .ev-view .kt-map-shell-chips { margin-block: 0; padding-block: 0; }
   }
   /* 이름 줄이 보이는 넓은 화면은 로그아웃을 그 줄의 오른쪽 끝에 둔다. */
@@ -110,3 +117,6 @@
   .ev-toast { padding: 12px 16px; border-radius: 10px; background: var(--text-primary); color: var(--card); font-size: .875rem; }
 }
 @media (min-width: 64rem), (min-width: 37.5rem) and (max-height: 30rem) { .ev-view .map-logout { box-shadow: none; } }
+/* 바탕지도 안내도 목록 옆의 상세 카드를 피한다. 낮은 휴대폰에서는 축척 위까지 내려 읽을 자리를 넓힌다. */
+@media (min-width: 75rem) and (min-height: 30.01rem) { .ev-view:has(.kt-map-shell-detail[data-docked="true"]) [data-slot="basemap-notice"] { margin-inline-start: 406px; inline-size: min(26rem, calc(100% - 406px - 5.25rem)); } }
+@media (max-width: 37.49rem) and (max-height: 35rem) { .ev-view.kt-map-shell:not([data-detail]) { --kt-basemap-bottom: calc(var(--kt-map-sheet) + 2.5rem); } }
