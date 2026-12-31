@@ -517,6 +517,24 @@ for (const [width, height] of [[390, 844], [768, 1024]]) {
   });
 }
 
+test("390px 휠로 확대하자마자 목록에서 골라도 주유소가 상세 시트 위에 보인다", async ({ page }) => {
+  await open(page, 390);
+  await settled(page);
+  // 주유소를 상세 시트가 덮을 자리에 둔다.
+  await mapOf(page).evaluate(el => { (el as MapElement)._maplibreMap.panBy([0, -110], { animate: false }); });
+  const before = await settled(page), map = (await mapOf(page).boundingBox())!;
+  const row = listOf(page).locator('[data-place-key="fuel_station:7"]');
+  await expect(row).toBeVisible();
+  await page.mouse.move(map.x + before.x, map.y + before.y - 40);
+  await page.mouse.wheel(0, -200);
+  await row.dispatchEvent("click");
+  await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+  await settled(page);
+  const marker = (await markerOf(page).boundingBox())!, sheet = (await page.locator(".public-fuel-detail-layer > .kt-map-detail").boundingBox())!;
+  expect(before.y).toBeGreaterThan(sheet.y - map.y);
+  expect(marker.y + marker.height).toBeLessThanOrEqual(sheet.y);
+});
+
 test.describe(() => {
   test.use({ hasTouch: true, isMobile: true });
   test("320x640 글자 200%: 상세가 목록보다 낮아도 출처와 고른 주유소의 가격표를 덮지 않는다", async ({ page }) => {

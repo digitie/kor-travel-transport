@@ -310,9 +310,9 @@ export function SideInset({ place, side }: { place: [number, number] | undefined
     steered.current = false;
     if (map === null || at === undefined) return;
     const steer = (event: object) => { if (movedByHand(event)) steered.current = true; };
-    // 휠 확대는 moveend에만 손짓을 담는다.
-    map.on("movestart", steer); map.on("moveend", steer);
-    return () => { map.off("movestart", steer); map.off("moveend", steer); };
+    // 휠 확대는 movestart에 손짓을 담지 않는다. moveend로 보면 고르기 전에 굴린 휠까지 센다.
+    map.on("movestart", steer); map.on("wheel", steer);
+    return () => { map.off("movestart", steer); map.off("wheel", steer); };
   }, [map, at]);
   useUncover(map, open && side);
   const fit = useEffectEvent((of: maplibregl.Map) => {
