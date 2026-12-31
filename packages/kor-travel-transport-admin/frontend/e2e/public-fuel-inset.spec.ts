@@ -162,7 +162,8 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844], [600, 900], [
       expect(part.cut).toBe(false);
       expect(part.left).toBeGreaterThanOrEqual(0);
       expect(part.right).toBeLessThanOrEqual(width);
-      expect(part.top).toBeGreaterThanOrEqual(shown.bottom);
+      // 축척은 표식의 옆에 놓일 수 있다. 어느 쪽이든 표식, 가격표와 겹치지 않는다.
+      expect(part.top >= shown.bottom || part.right <= shown.left || part.left >= shown.right).toBe(true);
       expect(part.bottom).toBeLessThanOrEqual(shown.sheet);
     }
     expect(shown.bottom).toBeLessThanOrEqual(shown.sheet);
@@ -257,23 +258,30 @@ for (const [width, height] of [[320, 568], [320, 640], [360, 640], [390, 844], [
   });
 }
 
-for (const [width, height] of [[320, 640], [390, 844], [1440, 900]]) {
+for (const [width, height] of [[320, 568], [320, 640], [360, 640], [390, 844], [1440, 900]]) {
   test(`${width}x${height} 조회 실패의 다시 조회는 48px이고 알림이 내 위치 단추를 덮지 않는다`, async ({ page }) => {
     await open(page, width, height, { state: "failed" });
     await page.route("**/api/public/fuel/nearby", route => route.fulfill({ status: 503, json: {} }));
+    let asked = 0;
+    page.on("request", request => { if (request.url().includes("/api/public/fuel/places?")) asked++; });
     await page.reload();
     const buttons = page.getByRole("button", { name: "다시 조회", exact: true });
     await expect(buttons).toHaveCount(2, { timeout: 15_000 });
+    // 알림이 지도 범위를 바꿔 스스로 다시 조회하지 않는다.
+    const before = asked;
+    await page.waitForTimeout(4_000);
+    expect(asked).toBe(before);
+    await expect(buttons).toHaveCount(2);
     for (const button of await buttons.all()) {
       expect(Math.round((await button.boundingBox())!.height)).toBeGreaterThanOrEqual(48);
       expect(await button.evaluate(node => getComputedStyle(node).fontSize)).toBe("14px");
     }
     expect(apart((await page.locator(".map-feedback").filter({ has: buttons }).boundingBox())!, (await locateOf(page).boundingBox())!)).toBe(true);
     await locateOf(page).click({ trial: true });
-    // 목록 위로 잘리지 않아 네 귀퉁이를 다 누를 수 있고, 출처를 덮지 않는다.
+    // 목록 위로 잘리지 않아 둥근 단추의 네 변 끝까지 다 누를 수 있고, 출처를 덮지 않는다.
     for (const button of await buttons.all()) expect(await button.evaluate(node => {
       const box = node.getBoundingClientRect();
-      return [[3, 3], [box.width - 3, 3], [3, box.height - 3], [box.width - 3, box.height - 3]].every(([x, y]) => node.contains(document.elementFromPoint(box.x + x!, box.y + y!)));
+      return [[box.width / 2, 2], [box.width / 2, box.height - 2], [2, box.height / 2], [box.width - 2, box.height / 2]].every(([x, y]) => node.contains(document.elementFromPoint(box.x + x!, box.y + y!)));
     })).toBe(true);
     const failure = (await page.locator(".kt-map-stage-overlays").boundingBox())!;
     expect(failure.height).toBeGreaterThan(0);
@@ -453,17 +461,20 @@ for (const [width, height] of [[320, 640], [390, 844], [667, 375]]) test.describ
   });
 });
 
-test("390px 글자 200%: 고른 표식이 칩 아래에 다 보인다", async ({ page }) => {
+test("390px 글자 200%: 고른 표식과 가격표가 칩과 시트 사이에 다 보인다", async ({ page }) => {
   await open(page, 390);
   await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
   await settled(page);
   await markerOf(page).click();
   await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
   await settled(page);
-  const marker = (await page.locator('.maplibregl-marker [aria-pressed="true"], .maplibregl-marker[aria-pressed="true"]').first().boundingBox())!;
+  const marker = await page.locator('.maplibregl-marker [aria-pressed="true"], .maplibregl-marker[aria-pressed="true"]').first().evaluate(node => {
+    const boxes = [node, ...node.querySelectorAll("*")].map(part => part.getBoundingClientRect()).filter(box => box.width > 1 && box.height > 1);
+    return { top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom)) };
+  });
   const top = (await topBarOf(page).boundingBox())!, sheet = (await detailOf(page).boundingBox())!;
-  expect(marker.y).toBeGreaterThanOrEqual(top.y + top.height);
-  expect(marker.y + marker.height).toBeLessThanOrEqual(sheet.y);
+  expect(marker.top).toBeGreaterThanOrEqual(top.y + top.height);
+  expect(marker.bottom).toBeLessThanOrEqual(sheet.y);
 });
 
 test("320x256 바탕지도 안내는 칩과 목록 위에 다 보인다", async ({ page }) => {

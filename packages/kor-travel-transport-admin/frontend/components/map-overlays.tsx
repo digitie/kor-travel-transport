@@ -24,7 +24,7 @@ import { markerColors } from "@/lib/place-marker-style";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
 import { MapClusterBubble } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
-import { coveredBelow, movedByHand, FUEL_PANEL, listCover, SIDE_INSET } from "@/lib/side-detail";
+import { coveredBelow, FUEL_PANEL, listCover, movedByHand, SIDE_INSET } from "@/lib/side-detail";
 
 
 /** Map `SELECTED_OUTLINE` — 선택 강조는 불투명 focus 토큰 outline이다. */
@@ -287,6 +287,8 @@ function outOfSight(map: maplibregl.Map, at: [number, number], next: Inset, [dx,
   const { clientWidth: width, clientHeight: height } = map.getContainer(), now = map.project(at);
   const x = now.x + dx, y = now.y + dy;
   if (next.left) return x < next.left + 48 || (now.x <= width && x > width - 100);
+  // 시트 위의 왼쪽에는 축척이 있다.
+  if (next.top && x < 150 && y > height - next.bottom - 52) return true;
   return x < 40 || x > width - 100 || y < next.top + 28 || y > height - next.bottom - 28;
 }
 
