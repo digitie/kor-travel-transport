@@ -74,7 +74,7 @@ metadata 장애는 회수 사유가 아니다. legacy NULL owner 행은 자동 �
 경보가 없었다. 위 정체 경보는 5분 수집만 보기 때문이다. 또 유가 run이 op 밖에서 죽으면(code-server·run worker 재시작,
 SIGKILL, 배포 `--no-drain`) `_mark_fuel_failure`가 불리지 않아 직전 성공의 `last_error=None`이 남았다. 그러면 관리자
 "재시도"(`kortravel/admin-retry-of`, `retry_failed_fuel=True`)도 "직전 시도 성공"으로 보고 호출 유예로 건너뛰어, 한
-주기(8시간)를 잃었다. 둘 다 `transport_worker_recovery` tick 안에서, **회수 뒤에** 처리한다. 새 run·schedule을 만들지
+주기(당시 8시간)를 잃었다. 둘 다 `transport_worker_recovery` tick 안에서, **회수 뒤에** 처리한다. 새 run·schedule을 만들지
 않고 오피넷도 부르지 않는다.
 
 - **유가 시도 소실 기록**(`recovery.record_lost_fuel_attempt`, 판정 규칙은 서비스의 `lost_fuel_claim_owner`):
@@ -104,14 +104,14 @@ SIGKILL, 배포 `--no-drain`) `_mark_fuel_failure`가 불리지 않아 직전 �
 
   | 단계 | 조건 | 오피넷 | 휴게소 유가 |
   |---|---|---|---|
-  | `warning` | 나이 > 2주기 **이고** 마지막으로 **끝난** 시도가 실패 | 16시간 | 8시간 |
-  | `critical` | 나이 > export stale 기준(`REFERENCE_STALE_AFTER`)의 80% | 기준 × 0.8(24시간이면 19.2시간) | 9.6시간 |
-  | `expired` | 나이 > export stale 기준 — **export가 지금 503** | 기준(24시간이면 24시간) | 12시간 |
+  | `warning` | 나이 > 2주기 **이고** 마지막으로 **끝난** 시도가 실패 | 12시간 41분 | 8시간 |
+  | `critical` | 나이 > export stale 기준(`REFERENCE_STALE_AFTER`)의 80% | 22시간 | 9.6시간 |
+  | `expired` | 나이 > export stale 기준 — **export가 지금 503** | 27.5시간 | 12시간 |
 
   "마지막으로 끝난 시도가 실패": claim은 이전 오류를 지우지 않으므로 오류가 남아 있어도 그 원천의 정기 실행이 진행 중
   (running)이면 실패로 세지 않는다. 그래서 실패 **1회** 뒤 다음 정기 실행이 수집 중인 동안에는 경고하지 않는다. 다음
   실행이 큐에서 오래 기다려 시작 전이면 직전 실패가 그대로 "마지막 시도"다 — 그 사이 나이가 2주기를 넘으면 경고한다.
-  유가는 연속 2회 실패(17시간 20분)가 "다음 실패면 export 503"의 선행 신호다. 위험·만료는 실패 여부와 무관해 수집이 멈춰도
+  전국 유가의 경고 기준은 연속 두 간격의 최댓값이다. 위험·만료는 실패 여부와 무관해 수집이 멈춰도
   잡는다. 위험·만료 기준은 `REFERENCE_STALE_AFTER`를 그대로 따라가므로 export 기준을 바꾸면 같이 바뀐다. 주기는 schedule cron과 테스트로 묶었다.
 - **경보에서 빼는 원천**(`paused`): provider가 설정에서 꺼졌거나(오피넷 `transport_collection_enabled`·`opinet_browser_enabled`,
   휴게소 유가 `rest_area_collection_enabled`·`KEX_EX_API_KEY` — 관리 화면 `enabled`와 같은 조건) 그 schedule
@@ -148,7 +148,7 @@ SIGKILL, 배포 `--no-drain`) `_mark_fuel_failure`가 불리지 않아 직전 �
     문장 3~7개(밀리초)다. 회수가 metadata 장애로 실패해도 유가 점검은 하고 그 예외를 다시 올린다.
 
   대응: `warning`이면 마지막 실패의 원인(Dagster run의 `error_code`)을 확인하고, 일시 오류면 관리자 "재시도"를 쓴다.
-  `critical`이면 export 503까지 남은 시간이 기준의 20% 이하다(오피넷 24시간 기준이면 4.8시간). `expired`면 export가 이미
+  `critical`이면 export 503까지 남은 시간이 기준의 20% 이하다(오피넷 27.5시간 기준 5.5시간). `expired`면 export가 이미
   503이다(Map은 자기 `max_age` 안에서 직전 세대를 계속 낸다). `lost_attempt`·`cause=lost`는 실행이 결과 없이 끝났다는
   뜻이므로 code-server·run worker 재시작·배포 이력을 보고 관리자 "재시도"로 같은 회차를 이어 한다.
 - **휴게소 유가 run의 소실**(기록하지 않음): 휴게소 유가는 실패 여부로 다음 실행을 막지 않는다(4시간마다 정기 실행, 예약
@@ -156,12 +156,12 @@ SIGKILL, 배포 `--no-drain`) `_mark_fuel_failure`가 불리지 않아 직전 �
   (`last_error=None`)이라 관리 화면은 성공 배지인데 Dagster run은 실패다. T1 `rest-area-fuel-prices`의
   `last_attempt_failed`는 false다. 실패 기록이 없으므로 `warning`(실패 조건)은 뜨지 않고, 소실이 이어져 성공 나이가
   9.6시간·12시간을 넘으면 `critical`·`expired`(`cause=none`)로만 잡힌다.
-- **하지 않는 것**: 경보에 따른 자동 추가 유가 run은 만들지 않는다. 오피넷 호출 정책(하루 3회 — [service export 계약 §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예),
+- **하지 않는 것**: 경보에 따른 자동 추가 유가 run은 만들지 않는다. 오피넷 호출 정책(하루 4회 — [service export 계약 §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예),
   provider 호출 유예)은 소유자 결정이다. 경보 채널(Manager·운영 알림, Dagster plane 밖)도 아직 붙이지 않았다 — 지금은 위
   로그 줄이 유일한 신호다.
 - **제안(소유자 결정 대기) — 신선도 보호 재시도**(감사 G1-F4 (b)): 마지막 시도가 실패했고 마지막 성공 나이가 16시간
   이상이며 진행 중인 유가 run이 없으면, 이 sensor가 다음 tick 전에 체크포인트 재개 run(`retry_failed_fuel=True`, 예약
-  보존)을 한 번만 띄운다. 연속 2회 실패 뒤 세 번째 정기 시도까지 기다리는 동안 생기는 503 틈을 줄인다. 다만 하루 3회
+  보존)을 한 번만 띄운다. 연속 2회 실패 뒤 세 번째 정기 시도까지 기다리는 동안 생기는 503 틈을 줄인다. 다만 하루 4회
   상한을 넘는 오피넷 브라우저 세션이 생길 수 있어 ADR-013 개정과 소유자 승인 없이는 구현하지 않는다. 구현한다면
   `lost_attempt`와 `warning` 판정을 그대로 조건으로 쓰고, 같은 claim에는 한 번만 띄우며(claim 시각을 run 태그로),
   관리자 재시도와 같은 `kortravel/admin-retry-of` 경로를 쓴다.

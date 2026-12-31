@@ -89,7 +89,7 @@ service export 토큰(`X-Kor-Travel-Transport-Service-Token`)을 가진 내부 �
 - weak ETag(`meta.generated_at` 제외한 본문), `If-None-Match` 일치 시 304, 512바이트 이상 gzip(level 1), `Cache-Control: private, no-cache`,
   DB 연결 반납 뒤 JSON/gzip 구성 — 가격 이력과 같은 `_response`다. 계산은 같은 공개 세대 안에서는 결정적이라 세대가 바뀌기 전에는 304다
   (세대가 바뀌거나 `source_status`가 바뀌면 200·새 ETag). **304도 계산 비용은 같다** — ETag는 계산 결과에서 만들므로 서버는 매번
-  조회·계산하고 본문 직렬화·전송만 아낀다. 서버 부하를 줄이려면 Map이 공개 세대 주기(약 8시간) 안에서 짧게 캐시한다.
+  조회·계산하고 본문 직렬화·전송만 아낀다. 서버 부하를 줄이려면 Map이 정기 수집 간격(5시간 34분~6시간 34분) 안에서 짧게 캐시한다.
 
 ```json
 {"meta":{"generated_at":"2026-12-02T03:00:01Z","source_collected_at":"2026-12-02T01:10:00Z","source_status":"ok","item_count":2},

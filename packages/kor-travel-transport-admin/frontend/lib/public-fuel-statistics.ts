@@ -247,7 +247,7 @@ export function regionSubstitution(view: Pick<PublicFuelStatisticsView, "area" |
   return { name: knownLabel ? displayRegionLabel(knownLabel) : null };
 }
 
-/** 통계 세대가 이만큼 오래되면 "갱신 지연"을 알린다(오피넷 하루 3회·도로공사 매시 공개보다 넉넉히). */
+/** 통계 세대가 이만큼 오래되면 "갱신 지연"을 알린다(오피넷 하루 4회·도로공사 매시 공개보다 넉넉히). */
 export const STALE_STATISTICS_HOURS = 36;
 export function statisticsAgeHours(generatedAt: string | null | undefined, now = Date.now()) {
   const instant = generatedAt ? Date.parse(generatedAt) : Number.NaN;

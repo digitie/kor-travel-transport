@@ -226,16 +226,13 @@ backend와 관리 웹(transport-admin-web)을 **같은 배포에서**(관리 웹
 
 교체 뒤 `docker inspect`로 메모리 한도와 healthcheck를 본다. 서버를 다시 올릴 때 읽는 `transport.env`에도 같은 값이 있어야 그때 지표가 꺼지지 않는다.
 
-### 유가 06:40 — 바꾸는 날의 아침 회차(2026-12-25, PR #481)
+### 유가 하루 네 번으로 전환하는 날
 
-이 release부터 유가 정기 시각은 00:00, 06:40, 16:00이다. 상태 행을 손으로 고치거나 수동으로 다시 돌리지 않는다.
-
-- **자정 회차가 끝난 뒤 아침 회차 전에 배포하면** 옛 코드가 남긴 예약(07:45)이 06:40을 막는다. 그날만 07:55에 한 번 돌고, 16:00부터는 새 시각이다.
-- **옛 08:00 회차가 돈 뒤에 배포하면** 그날은 16:00부터, **저녁에 배포하면** 다음 날부터 새 시각이다. 어느 때든 회차가 빠지거나 두 번 돌지 않는다
-  (`test_deploy_day_neither_skips_nor_repeats_a_collection`).
-- **자정 회차의 재시도가 길어져 06:40을 넘기면** 06:40은 합쳐지고, 아침 회차는 06:55, 07:55, 09:55 가운데 비는 때에 한 번 돈다. 실패가 아니다.
-- **되돌리면** 옛 시각(00:00, 08:00, 16:00)으로 돌아간다. 06:40 회차가 이미 돌았으면 그날 08:00은 건너뛴다.
-- 유가 수집이 도는 동안에는 교체하지 않는다. 첫 06:40 회차가 끝나면 걸린 시간과 저장 건수를 확인한다.
+- 유가 실행이 끝난 뒤 교체하고, 같은 Dagster 일정에서 [정기 시각과 재시도](../architecture/collection.md)를 확인한다.
+  정기 수집은 매일 KST 00:33, 06:07, 12:14, 18:48이다. 다른 조합의 tick은 실행을 만들지 않는다.
+- 기존 `next_due_at`을 자동으로 덮지 않는다. 예를 들어 13:20 수동 실행이 옛 예약 23:45를 남기면 18:48 회차가 막힌다.
+  실행 완료 뒤 운영 담당자가 별도로 18:33으로 보정한 경우에만 그날 저녁 회차가 열린다. 배포 자체가 수집을 추가 실행하지 않는다.
+- 되돌리면 정기 시각은 00:00, 06:40, 16:00으로 돌아간다. 저장된 예약과 마지막 시작·성공 시각을 다음 tick과 함께 확인한다.
 
 ### 유가 수집 라이브러리만 되돌리기(2026-12-25, PR #481)
 
@@ -517,7 +514,7 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
 **옛 이미지와 섞이면 안 된다**: 옛 유가 저장은 지운 `raw_item_json`을 쓰므로 migrate 뒤 옛 이미지로 유가를 돌리면 실패한다. 옛 backend의
 시작 검사(`init_database`)도 head 0059를 거부한다. 그래서 migrate와 이미지 교체 사이에 수집이 돌지 않게 전부 멈춘다.
 
-1. 유가 수집(`transport_dagster_fuel`, 하루 2회·약 84분)이 돌고 있지 않은 시각을 고른다(`collection_runs`에 `status='running'`인 fuel 실행 0).
+1. 유가 수집(`transport_dagster_fuel`, 정기 하루 4회)이 돌고 있지 않은 시각을 고른다(`collection_runs`에 `status='running'`인 fuel 실행 0).
 2. **transport 전부 quiesce**: `pause`→`drain`(`pause-long`만으로는 안 된다 — #366 뒤 5분 `realtime_collection_job`이 돌발·영수증·실행 행을 쓴다).
    공항 주차·실시간 수집은 quiesce부터 restore까지 비며(보통 수 분, CLUSTER가 길면 그만큼), 다음 실행이 따라잡는다.
 3. 새 이미지 one-shot `migrate`(0059) → 곧바로 `deploy-prebuilt` → restore.
@@ -556,7 +553,7 @@ ACCESS EXCLUSIVE(가격 이력 export·통계 부분집계·유가 수집이 기
 
 절차:
 
-1. 유가 수집(`transport_dagster_fuel`, 하루 2회·약 84분)이 돌고 있지 않은 시각을 고른다(`collection_runs`에 `status='running'`인 fuel 실행 0).
+1. 유가 수집(`transport_dagster_fuel`, 정기 하루 4회)이 돌고 있지 않은 시각을 고른다(`collection_runs`에 `status='running'`인 fuel 실행 0).
 2. **transport 전부 quiesce**: `pause`→`drain`. head가 0062가 되고 새 이미지가 뜰 때까지 유지한다 — 0059 뒤 옛 이미지의 유가 저장은
    지운 `raw_item_json`을 쓰므로 실패하고, 옛 backend는 새 head에서 시작하지 못한다.
 3. 새 이미지 one-shot `migrate`(0059 → 0060 → 0061 → 0062) → 곧바로 `deploy-prebuilt` → restore.
@@ -1306,7 +1303,7 @@ docker exec kor-travel-transport-backend-1 python scripts/backfill-fuel-latest-p
 ```
 
 `--apply`는 전 이력 upsert를 한 트랜잭션으로 돌려(statement timeout 15분) `fuel_latest_prices` 행 잠금을
-끝날 때까지 쥔다. **오피넷 수집 시각(KST 00:00·06:40·16:00, 약 35분 소요)을 피해서** 돌린다 — 겹치면 수집기의
+끝날 때까지 쥔다. **오피넷 수집 시각(KST 00:33·06:07·12:14·18:48, 약 35분 소요)을 피해서** 돌린다 — 겹치면 수집기의
 증분 upsert가 같은 행 잠금을 기다리다 앱 `statement_timeout`(60초)에 걸려 그 수집이 실패할 수 있다(다음 수집이
 회복한다). 읽기 전용 점검은 잠금을 잡지 않는다.
 
@@ -1479,7 +1476,7 @@ n150 시계는 UTC이고 Dagster schedule은 `Asia/Seoul`이다(`backend/app/dag
 | 공항 주차·고속도로 수집 | 5분마다 | 5분마다 | 고속도로 run이 17분까지 걸린 적이 있다 |
 | KRIC 시간표 | 매시 정각 | 매시 정각 | 차례가 된 노선만 7일마다 받는다. 보통 몇 분, 긴 노선의 차례에는 40분쯤 걸린다 |
 | KRIC 노선별 역 순서 | 1·4·7·10월 12~16일 21:50 | 12:50 | 이번 기간에 받은 노선은 부르지 않는다 |
-| 유가 | 00:00·08:00·16:00 | 15:00·23:00·07:00 | 09-21~28 성공 run 0~52분(00:00·08:00 KST 회차가 길다), 09-25 16:00 KST 회차는 `max_runtime_seconds` 4시간에서 실패 |
+| 유가 | 00:33·06:07·12:14·18:48 | 15:33·21:07·03:14·09:48 | 09-21~28 성공 run 0~52분(00:00·08:00 KST 회차가 길다), 09-25 16:00 KST 회차는 `max_runtime_seconds` 4시간에서 실패 |
 | 배편 시간표 | 02:45부터 4시간마다 | 17:45부터 4시간마다 | #44 배포(09-28) 뒤 약 10분, 그 전 140분 |
 | 철도·항구 기준정보 | 03:00, 항구는 3일마다 04:12 | 18:00, 19:12 | |
 | 버스 기준정보 | 03:30 | 18:30 | |
@@ -1837,7 +1834,7 @@ PR에 수록, 머지 예정)다. Manager ADR-58 본문은 절차를 그 런북�
    `TRANSPORT_COLLECTION_ENABLED=false`는 고속도로 수집까지 끄므로 쓰지 않는다 — ADR-014 결정 7·[B9](../audits/2026-10-13-odroid-transition-design.md#컨텍스트)).
 3. **참조 로드(쿼터 창)**: fresh DB이므로 KRIC 시간표(≤500회/48 h — `.env.server14.example:55-57`), 해상 기준정보(3일마다 03:00,
    run당 data.go.kr 요청 3건 — `backend/app/dagster/definitions.py:599`, `docs/architecture/shared-db-dagster.md` 수집 일정 표),
-   휴게소 기준정보·유가(ADR-013), Opinet 유가(하루 3번; 4b의 Chromium smoke가 통과한 경우만)가 각 schedule의 다음 tick에서
+   휴게소 기준정보·유가(ADR-013), Opinet 유가(하루 4번; 4b의 Chromium smoke가 통과한 경우만)가 각 schedule의 다음 tick에서
    채워진다. 1~2일 걸린다; 수동으로 앞당기지 않는다(한도).
 4. **5(consumer 전환 — 공개 경로 먼저, 그 뒤 n150 stop → Map 게이트)**: n150 `ensure map`(transport URL `.13:14001` 기본값 반영,
    code-server 재생성 — Map은 HAProxy가 아니라 이 주소로 직접 부른다) → odroid `/health` 200·첫 5분 스냅샷 SUCCESS 확인 뒤
@@ -2098,7 +2095,7 @@ curl http://localhost:8000/v1/admin/collector-status
 - 첫 실패부터 다음 성공까지 관리자 지도에 "유가 갱신 지연"이 뜬다. 자료가 아직 새것이어도 그렇다
   (`fuel_read_model_freshness`는 `last_error`만 있어도 지연으로 본다). 공개 지도와 공개 주유소 화면은 마지막 성공 뒤 24시간이 넘어야
   "가격 오래됨"과 지연 안내를 보인다.
-- 마지막 성공에서 17시간 20분이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
+- 마지막 시도가 실패하고 마지막 성공에서 12시간 41분이 지나면 `KorTravelTransportFuelDataAging`(경고), 22시간이 지나면
   `KorTravelTransportFuelDataStale`(위험)이 울린다. **27.5시간이 지나면 Map용 주유소 export가 503이 된다**
   ([service-exports §4](../architecture/service-exports.md#4-유가-수집-주기와-export-유예)). PinVi가 읽는 상태 API는
   503이 되지 않고 마지막 전국 가격을 수집 시각과 함께 계속 준다.
@@ -2225,7 +2222,7 @@ curl -X POST http://localhost:8000/v1/admin/collect
 
 - **DB:** `0077_ev_live_status`가 표 네 개를 더한다. 기존 표는 바꾸지 않는다.
 - **환경변수:** `EV_STATUS_POLL_ENABLED`(기본 false). 켜면 API가 하루 840회까지 상태를 부른다. 같은 키로 다른 곳에서 함께 켜지 않는다.
-- **순서:** migration, API와 코드 서버(상태 받기는 켠 채로), 전기차 충전소 전량 한 번, 공개 게이트웨이, 공개 화면이다. 전량은 15분쯤이고 유가 수집(00:00·06:40·16:00과 그 뒤의 재시도)과 겹치지 않게 한다. 전량이 끝나기 전에는 상태를 부르지 않고 새 지도는 503 `EXPORT_NO_HISTORY`다.
+- **순서:** migration, API와 코드 서버(상태 받기는 켠 채로), 전기차 충전소 전량 한 번, 공개 게이트웨이, 공개 화면이다. 전량은 15분쯤이고 유가 수집(00:33·06:07·12:14·18:48과 그 뒤의 재시도)과 겹치지 않게 한다. 전량이 끝나기 전에는 상태를 부르지 않고 새 지도는 503 `EXPORT_NO_HISTORY`다.
 - **일정:** 새 일정은 없다. `mobility_ev_collection_job_schedule`이 매시 22분에 확인한다. 실제로 받는 때는 매월 8일 02:22와, 상태가 끊겼을 때 하루 한 번이다.
 - **확인:** 10분 뒤 `/v1/transport/ev/stations?limit=1`의 `status_received_at`이 앞으로 가는지, `ev_status_runs`의 마지막 회차가 `ok`인지 본다. API의 최고 메모리를 배포 전과 견준다. 20MB 넘게 늘었으면 끄고 별도 프로세스로 옮긴다.
 - **되돌리기:** 받기만 멈추려면 환경변수를 끄고 API를 다시 만든다. 이전 이미지로 가려면 새 migrate 이미지로 `alembic downgrade 0076_collection_schedules`를 먼저 실행한다.

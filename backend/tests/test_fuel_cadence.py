@@ -48,16 +48,16 @@ def test_pending_store_failure_has_scheduler_backoff(tmp_path, monkeypatch, stat
 @pytest.mark.parametrize("mode", ["in_process", "dagster"])
 @pytest.mark.parametrize("reservation", ["success", "replayed_success", "failure", "claim", "legacy_success"])
 def test_fuel_entry_and_sleep_share_the_effective_due(tmp_path, monkeypatch, mode, reservation):
-    start = datetime(2026, 10, 23, 7, tzinfo=timezone.utc)  # 16:00 KST, 다음 정기 시각은 8시간 뒤 자정이다
-    clock = {"now": start + timedelta(hours=7, minutes=50)}
+    start = datetime(2026, 10, 23, 9, 48, tzinfo=timezone.utc)  # 18:48 KST → 다음 날 00:33
+    clock = {"now": start + timedelta(hours=5, minutes=35)}
     monkeypatch.setattr(transport_collection, "now_utc", lambda: clock["now"])
     settings = build_settings(tmp_path)
     settings.scheduler_mode = mode
     provider = FakeTransportProvider()
     success = start + timedelta(hours=1)
-    due = start + timedelta(hours=7, minutes=45)
+    due = start + timedelta(hours=5, minutes=30)
     error = None
-    expected = start + timedelta(hours=8) if mode == "in_process" else due
+    expected = start + timedelta(hours=5, minutes=45) if mode == "in_process" else due
     if reservation == "replayed_success":
         success = start - timedelta(hours=1)  # 검증한 원천 수집 시각은 이번 재생 시작보다 이를 수 있다.
     elif reservation == "failure":
@@ -102,7 +102,7 @@ def test_fuel_entry_and_sleep_share_the_effective_due(tmp_path, monkeypatch, mod
 
 @pytest.mark.parametrize("mode", ["dagster", "in_process"])
 def test_failure_allows_earlier_next_dagster_tick_but_in_process_waits_full_interval(tmp_path, monkeypatch, mode):
-    start = datetime(2026, 10, 24, 7, tzinfo=timezone.utc)  # 16:00 KST
+    start = datetime(2026, 10, 24, 9, 48, tzinfo=timezone.utc)  # 18:48 KST
     clock = {"now": start}
     monkeypatch.setattr(transport_collection, "now_utc", lambda: clock["now"])
     provider = FakeTransportProvider()
@@ -116,9 +116,9 @@ def test_failure_allows_earlier_next_dagster_tick_but_in_process_waits_full_inte
             service = TransportCollectionService(settings, provider)
             async with factory() as session:
                 assert (await service.collect(session, scope="fuel"))["status"] == "failed"
-                clock["now"] = start + timedelta(hours=8, minutes=-1)
+                clock["now"] = start + timedelta(hours=5, minutes=44)
                 assert await service._fuel_is_due(session) is (mode == "dagster")
-                clock["now"] = start + timedelta(hours=8)
+                clock["now"] = start + timedelta(hours=5, minutes=45)
                 assert await service._fuel_is_due(session)
         finally:
             await engine.dispose()

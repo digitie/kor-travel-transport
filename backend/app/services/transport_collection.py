@@ -83,7 +83,7 @@ logger = logging.getLogger(__name__)
 TRAFFIC_SOURCE = "krex_traffic_flow"
 INCIDENT_SOURCE = "krex_traffic_incident"
 OPINET_SOURCE = "opinet_browser"
-# 정기 수집은 약 8시간 간격이다. 세 번 연속 성공하지 못하면 최신 유가를 오래됐다고 표시한다.
+# 정기 수집은 하루 네 번이다. 오래된 유가 표시는 기존 24시간 기준을 유지한다.
 FUEL_STALE_AFTER = timedelta(hours=24)
 #: 화면이 시도·시군구 일부만 보여 가격을 요청하기 전에 끝난 실패의 표지(`OpinetIncompleteRegionsError` 문장).
 OPINET_REGIONS_INCOMPLETE_MARKER = "Opinet browser region list is incomplete"
@@ -123,10 +123,12 @@ CURRENT_CARRY_FORWARD_MAX_AGE = timedelta(hours=1)
 #: 올린다. 저장·정리 여유를 두고 job 전체 상한(`definitions.MAX_RUNTIME_SECONDS - 60` = 14,340초)과
 #: Dagster run 상한(14,400초) 안에 들어야 한다 — `test_fuel_fetch_timeout_fits_inside_job_budget`이 지킨다.
 FUEL_FETCH_TIMEOUT_SECONDS = 12_600
-#: 유가 정기 시각(KST). 간격은 6시간 40분, 9시간 20분, 8시간이다(소유자 결정 2026-12-25). `collection_catalog.FUEL_CRON`과 같아야 한다
-#: (`test_calendar_is_three_regular_runs_and_three_retries_for_each`).
-FUEL_REGULAR_TIMES = (day_time(0, 0), day_time(6, 40), day_time(16, 0))
-FUEL_SHORTEST_GAP = timedelta(hours=6, minutes=40)
+#: 정기 시각(KST)과 자정을 넘는 간격까지 함께 계산한다. cron과의 일치는 달력 시험에서 확인한다.
+FUEL_REGULAR_TIMES = (day_time(0, 33), day_time(6, 7), day_time(12, 14), day_time(18, 48))
+_FUEL_MINUTES = tuple(t.hour * 60 + t.minute for t in FUEL_REGULAR_TIMES)
+FUEL_GAPS = tuple(timedelta(minutes=end - start) for start, end in
+                  zip(_FUEL_MINUTES, (*_FUEL_MINUTES[1:], _FUEL_MINUTES[0] + 1440)))
+FUEL_SHORTEST_GAP = min(FUEL_GAPS)
 #: 다음 예정은 다음 정기 시각에서 이만큼 당긴다. run의 실제 시작은 tick보다 큐·기동 지연만큼 늦고 그 지연은 run마다 달라서,
 #: 당기지 않으면 다음 tick이 "아직 이르다"로 건너뛴다(2026-10-23 소유자 결정, ADR-013 개정). tick 없이 예정 시각까지 자는
 #: in-process scheduler는 이 폭을 되돌려 기다려 정기 시각에 돈다(`next_collection_delay`).
@@ -144,7 +146,7 @@ def next_fuel_due(started_at: datetime) -> datetime:
     """`started_at`에 시작한 유가 수집 다음의 예정 시각.
 
     시작에서 가장 짧은 간격이 지난 뒤의 첫 정기 시각이다. 정기 시각 직전에 손으로 돌린 수집 뒤에는 그 시각을 건너뛰어 전국 수집이 두 번 되지
-    않는다. 간격이 고르지 않아 시작 + 고정 간격으로는 아침 회차가 빠지거나 하루 3회를 넘는다.
+    않는다. 간격이 고르지 않아 시작 + 고정 간격으로는 아침 회차가 빠지거나 하루 4회를 넘는다.
     """
     earliest = (started_at + FUEL_SHORTEST_GAP - FUEL_NEXT_DUE_START_SLACK).astimezone(SEOUL_TZ)
     regular = min(moment for days in (0, 1) for at in FUEL_REGULAR_TIMES
@@ -1162,7 +1164,7 @@ class TransportCollectionService:
                         break
                     except Exception as exc:
                         await session.rollback()
-                        # 브라우저 수집(odroid 실측 약 1.7시간 — 2026-10-23 성공 5,946~6,371초, 정기 하루 3회)은 이미 메모리에 있다. 저장 단계의 일시적
+                        # 브라우저 수집(odroid 실측 약 1.7시간 — 2026-10-23 성공 5,946~6,371초, 정기 하루 4회)은 이미 메모리에 있다. 저장 단계의 일시적
                         # DB 시간 초과·연결 끊김 한 번으로 그것을 버리지 않고, 공급자를 다시 부르지 않은 채
                         # 저장만 한 번 더 한다. 같은 오류가 반복되거나 다른 종류의 오류면 실패로 기록한다.
                         if attempt < FUEL_STORE_ATTEMPTS and _is_transient_database_error(exc):

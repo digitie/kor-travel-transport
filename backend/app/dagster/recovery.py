@@ -24,6 +24,7 @@ from app.models import COLLECTION_RUN_RUNNING, CollectionRun, TransportCollectio
 from app.services.rest_area_collection import REST_AREA_FUEL_SOURCE, REST_AREA_FUEL_TRIGGER
 from app.services.transport_collection import (
     DAGSTER_FUEL_TRIGGER,
+    FUEL_GAPS,
     FUEL_IN_FLIGHT_WINDOW,
     LOST_FUEL_ATTEMPT_ERROR,
     OPINET_SOURCE,
@@ -90,12 +91,12 @@ FUEL_LOST_STEP_SECONDS = 2 * RECOVERY_STATEMENT_TIMEOUT_SECONDS
 FUEL_LEVEL_STEP_SECONDS = 2 * RECOVERY_STATEMENT_TIMEOUT_SECONDS
 #: 유가 신선도 event 이름 접두(로그 검색·런북 기준). 형식은 `FuelFreshnessAlerts`·`format_fuel_freshness`가 정본이다.
 FUEL_FRESHNESS_EVENT = "transport_fuel_freshness"
-#: 정기 수집 주기. 경고 기준(2주기)에 쓴다. 휴게소 유가는 `25 */4 * * *`와 같다. 전국 유가는 간격이 고르지 않아, 이어진 두 간격 가운데
-#: 가장 긴 것(06:40→16:00→00:00, 17시간 20분)의 절반을 쓴다. 더 짧으면 한 번 실패로 경고한다
-#: (`test_fuel_freshness_cycles_follow_the_schedules`).
-FUEL_FRESHNESS_CYCLES = {OPINET_SOURCE: timedelta(hours=8, minutes=40), REST_AREA_FUEL_SOURCE: timedelta(hours=4)}
-#: 경고: 마지막 성공 나이 > 이만큼의 주기이고 마지막으로 **끝난** 시도가 실패(진행 중인 실행이 있으면 실패로 세지 않는다).
-#: 유가는 17시간 20분 = 연속 2회 실패로, 다음 실패가 곧 export 503(`REFERENCE_STALE_AFTER`)이 되는 선행 신호다.
+#: 전국 유가는 가장 긴 연속 두 간격(06:07→12:14→18:48)의 절반을 한 주기로 본다.
+#: 마지막 성공 후 12시간 41분을 넘기고 마지막으로 끝난 시도가 실패했을 때 경고한다.
+FUEL_FRESHNESS_CYCLES = {
+    OPINET_SOURCE: max(gap + FUEL_GAPS[i - 1] for i, gap in enumerate(FUEL_GAPS)) / 2,
+    REST_AREA_FUEL_SOURCE: timedelta(hours=4),
+}
 FUEL_FRESHNESS_WARNING_CYCLES = 2
 #: 위험: 마지막 성공 나이 > export stale 기준(`REFERENCE_STALE_AFTER`)의 이 비율. 실패 여부와 무관하다(수집이 멈춰도 잡는다).
 #: 기준 자체를 넘으면 `expired`(export가 지금 503)다.
@@ -372,7 +373,7 @@ def evaluate_fuel_freshness(
 
     - 만료: 나이 > export stale 기준(`REFERENCE_STALE_AFTER`). export가 지금 503이다.
     - 위험: 나이 > 그 기준의 80%. 실패 여부와 무관하다 — 수집이 멈춰도 잡는다.
-    - 경고: 나이 > 2주기(유가 16시간·휴게소 유가 8시간)이고 마지막으로 **끝난** 시도가 실패(`_fuel_last_attempt_failed`).
+    - 경고: 나이 > 2주기(유가 12시간 41분·휴게소 유가 8시간)이고 마지막으로 **끝난** 시도가 실패(`_fuel_last_attempt_failed`).
       claim은 이전 오류를 지우지 않으므로, 진행 중인 실행(`in_flight`)이 있으면 실패로 세지 않는다 — 실패 1회 뒤 다음
       정기 실행이 수집 중인 동안 경고하지 않는다.
     """

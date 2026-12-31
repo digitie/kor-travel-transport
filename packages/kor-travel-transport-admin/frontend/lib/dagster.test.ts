@@ -17,10 +17,16 @@ test("서버의 정제 단계 진단은 일반 RunFailure에 덮이지 않는다
 });
 
 test("유가 cron은 정기 시각과 재시도 시각을 나눠 설명한다", () => {
-  expect(scheduleDescription("0,15,40,55 0,1,3,6,7,9,16,17,19 * * *")).toBe(
-    "매일 00:00 · 06:40 · 16:00 (지역 목록이 모자라 실패하면 15분, 1시간 15분, 3시간 15분 뒤 다시 시도)");
+  expect(scheduleDescription("3,7,14,22,29,33,48 0,1,3,6,7,9,12,13,15,18,19,20,22 * * *")).toBe(
+    "매일 00:33 · 06:07 · 12:14 · 18:48 (지역 목록 부족 또는 회차 누락 시 15분, 1시간 15분, 3시간 15분 뒤 다시 확인)");
   expect(scheduleDescription("25 */4 * * *")).toBe("4시간마다 25분");
   expect(scheduleDescription("15 2-22/4 * * *")).toBe("02:15부터 4시간마다");
+});
+
+test("유가 실행에 상한 정보가 없을 때도 4시간까지는 정체로 표시하지 않는다", () => {
+  const run = { runId: "run", jobName: "fuel_collection_job", status: "STARTED", startTime: 0, endTime: null };
+  expect(runStalled(run, 14399_000)).toBe(false);
+  expect(runStalled(run, 14400_000)).toBe(true);
 });
 
 test("job 실행 상한 태그가 오래 걸리는 정상 작업의 오탐을 막는다", () => {
