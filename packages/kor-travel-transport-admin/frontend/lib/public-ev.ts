@@ -147,6 +147,14 @@ function meters([longitude, latitude]: [number, number], to: { longitude: number
 }
 export const byDistance = (items: readonly EvItem[], from: [number, number]) =>
   items.map(value => ({ item: value, meters: meters(from, value) })).sort((a, b) => a.meters - b.meters);
+type Plane = { getContainer(): { clientWidth: number; clientHeight: number }; getZoom(): number; project(at: [number, number]): { x: number; y: number } };
+/** 아래 `bottom`, 왼쪽 `left`가 가려진 지도의 보이는 가운데로 `center`를 옮기면 지도가 실제로 움직이는지. */
+export function wouldMove(map: Plane, center: [number, number], minZoom: number, bottom: number, left: number) {
+  const { clientWidth, clientHeight } = map.getContainer();
+  const zoom = map.getZoom(), shrink = 2 ** (Math.max(zoom, minZoom) - zoom);
+  const { x, y } = map.project(center);
+  return minZoom - zoom > .01 || Math.hypot(x - left / 2 / shrink - clientWidth / 2, y + bottom / 2 / shrink - clientHeight / 2) > 2;
+}
 export const distanceText = (value: number) => value < 100 ? "0.1km" : value < 10_000 ? `${(value / 1000).toFixed(1)}km` : `${Math.round(value / 1000)}km`;
 
 /** 상세의 응답을 지도 표식의 모양으로 바꾼다. 좌표가 없으면 표식이 없다. */

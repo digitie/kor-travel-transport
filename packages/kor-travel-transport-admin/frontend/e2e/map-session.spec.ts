@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { evServer } from "../playwright.shared";
 
 const client = process.env.E2E_PUBLIC_FUEL === "true" ? "fuel" : "ev";
@@ -121,3 +121,49 @@ for (const [width, size] of [[320, 32], [390, 32], [1440, 16]] as const) {
     expect((await remember.boundingBox())!.y).toBeGreaterThan((await login.boundingBox())!.y);
   });
 }
+
+test("로그인을 취소하면 열려던 주소의 로그인 화면으로 돌아온다", async ({ page }) => {
+  await page.route("**/map-auth/*/session", route => route.fulfill({ status: 401 }));
+  await page.route("**/map-auth/*/start", route => route.fulfill({ json: { authorize_url: "https://accounts.google.com/o/oauth2/v2/auth" } }));
+  await page.route("https://accounts.google.com/**", route => route.fulfill({ body: "인증 화면 대역" }));
+  const path = client === "ev" ? "/?station=A01" : "/statistics?product=B027";
+  await page.goto(path);
+  const origin = new URL(page.url()).origin;
+  const login = page.getByRole("button", { name: "Google로 로그인" });
+  await login.click();
+  await expect(page).toHaveURL(/^https:\/\/accounts\.google\.com\//);
+  await page.goto(origin + "/#map_error=denied");
+  await expect(page).toHaveURL(origin + path);
+  await expect(login).toBeVisible();
+});
+
+/** 시험 브라우저는 떠난 화면을 보관하지 않으므로 보관된 화면으로 돌아왔다는 신호만 보낸다. */
+const comeBack = (page: Page) => page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+
+test("보관된 화면으로 돌아오면 로그인을 확인하는 동안 가리기만 하고, 끝났으면 치운다", async ({ page }) => {
+  let status = 200, hold = Promise.resolve();
+  await page.route("**/api/public/**", route => route.fulfill({ status: 503, json: {} }));
+  await page.route("**/map-auth/*/session", async route => {
+    await hold;
+    await (status === 200 ? route.fulfill({ json: { authenticated: true, remember_me: true } }) : route.fulfill({ status }));
+  });
+  await page.goto("/");
+  const logout = page.getByRole("button", { name: "로그아웃", exact: true });
+  await expect(logout).toBeVisible();
+  await logout.evaluate(button => { button.dataset.kept = "yes"; });
+  const checking = page.getByText("로그인 상태를 확인하고 있어요.");
+  let release = () => {};
+  hold = new Promise(resolve => { release = resolve; });
+  await comeBack(page);
+  await expect(checking).toBeVisible();
+  // 가려진 지도는 누를 수도 초점을 줄 수도 없다.
+  await expect(page.locator(".map-session")).toHaveJSProperty("inert", true);
+  expect(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight - 10)!.closest(".map-login") !== null)).toBe(true);
+  release();
+  await expect(logout).toBeVisible();
+  await expect(logout).toHaveAttribute("data-kept", "yes");
+  status = 401;
+  await comeBack(page);
+  await expect(page.getByRole("button", { name: "Google로 로그인" })).toBeVisible();
+  await expect(page.locator("canvas")).toHaveCount(0);
+});

@@ -103,6 +103,15 @@
   .ev-info svg { width: 20px; height: 20px; }
   .ev-list-bar svg, .ev-show-list svg { width: 20px; height: 20px; }
   .ev-show-list { position: absolute; z-index: 12; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); gap: 6px; padding-inline: 14px; border-radius: 24px; background: var(--card); white-space: nowrap; box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 20%, transparent); }
+  /* 앱이 지도를 옮긴 뒤 직전 자리로 돌아가는 칩. 보이는 높이는 40px, 누르는 자리는 48px이다. */
+  .ev-trail-slot { position: absolute; z-index: 7; top: calc(116px + var(--kt-map-safe-top)); right: 12px; left: 12px; display: flex; justify-content: center; pointer-events: none; }
+  .ev-trail { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding-inline: 14px; border-radius: 20px; background: var(--card); color: var(--text-primary); font-size: .875rem; font-weight: 600; white-space: nowrap; pointer-events: auto; cursor: pointer; box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 24%, transparent); }
+  .ev-trail::after { content: ""; position: absolute; inset: -4px 0; }
+  .ev-trail:hover { background: var(--surface-subtle); }
+  .ev-trail svg { width: 18px; height: 18px; }
+  @media not all and (min-width: 64rem) { @media not all and (min-width: 37.5rem) and (max-height: 30rem) { .ev-view[data-detail] .ev-trail-slot { visibility: hidden; } } }
+  @media (min-width: 64rem), (min-width: 37.5rem) and (max-height: 30rem) { .ev-trail-slot { top: max(12px, env(safe-area-inset-top)); left: calc(var(--kt-map-edge) + 12px); } }
+  @media (min-width: 75rem) and (min-height: 30.01rem) { .ev-view[data-detail] .ev-trail-slot { left: calc(var(--kt-map-edge) + 418px); } }
   .ev-view .kt-map-shell-detail .kt-detail-sheet-header { align-items: center; }
   .ev-view .ev-station-title { flex-direction: column; align-items: flex-start; gap: 2px; }
   .ev-view .kt-map-shell-detail .ev-station-title .kt-detail-sheet-title { max-width: 100%; }
@@ -128,3 +137,5 @@
   .ev-view.kt-map-shell:not([data-detail], :has(.kt-map-shell-list[data-expanded="true"], .kt-map-shell-results:not([inert], [data-closed]))) [data-slot="basemap-notice"] { --kt-map-notice-top: 62px; z-index: 21; }
 }
 @media (max-width: 37.49rem) and (max-height: 20rem) { .ev-view.kt-map-shell:not([data-detail]) { --kt-basemap-bottom: calc(min(var(--kt-map-sheet), 64px) + 2.5rem); } }
+/* 움직임 줄이기에서 0.01ms로 남은 전환은 감췄던 목록을 한 프레임 늦게 보이게 해, 상세를 닫을 때 줄이 초점을 받지 못한다. */
+@media (prefers-reduced-motion: reduce) { .ev-view * { transition: none !important; } }

@@ -18,9 +18,10 @@ export function MapLogout() {
     onClick={logout} aria-label="로그아웃" title="로그아웃"><LogOut aria-hidden="true" size={20} /></Button> : null;
 }
 
-type Stage = "checking" | "signedIn" | "guest" | "starting" | "leaving" | "failed" | "logoutFailed";
+type Stage = "checking" | "rechecking" | "signedIn" | "guest" | "starting" | "leaving" | "failed" | "logoutFailed";
 const notices = {
   checking: "로그인 상태를 확인하고 있어요.",
+  rechecking: "로그인 상태를 확인하고 있어요.",
   starting: "Google로 이동하고 있어요.",
   guest: "지도와 장소 정보를 보려면 로그인하세요.",
   failed: "로그인을 완료하지 못했어요. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
@@ -48,7 +49,10 @@ export function MapSession({ client, children }: { client: MapClient; children: 
     }
     check(initial);
     function restore(event: PageTransitionEvent) {
-      if (event.persisted) { setStage("checking"); check(signedIn(client)); }
+      if (!event.persisted) return;
+      // 보던 지도와 창은 두고 가리기만 한다. 로그인이 끝났으면 `check`가 치운다.
+      setStage(last => last === "signedIn" || last === "rechecking" ? "rechecking" : "checking");
+      check(signedIn(client));
     }
     window.addEventListener(expired, invalidate);
     window.addEventListener("pageshow", restore);
@@ -85,9 +89,11 @@ export function MapSession({ client, children }: { client: MapClient; children: 
     setStage("starting");
     void beginLogin(client, keep).catch(() => setStage("failed"));
   }
-  if (stage === "signedIn") return <LogOutAction.Provider value={logout}>{children}</LogOutAction.Provider>;
+  const covered = stage === "rechecking";
   const Icon = client === "fuel" ? Fuel : Zap;
-  return <main className="map-login"><section>
+  return <>
+    {(stage === "signedIn" || covered) && <LogOutAction.Provider value={logout}><div className="map-session" inert={covered}>{children}</div></LogOutAction.Provider>}
+    {stage !== "signedIn" && <main className="map-login" data-cover={covered || undefined}><section>
     <span className="map-login-mark"><Icon size={32} aria-hidden="true" /></span>
     <h1>{client === "fuel" ? "주변 유가 지도" : "전기차 충전소 지도"}</h1>
     <p role="status">{notices[stage]}</p>
@@ -97,5 +103,6 @@ export function MapSession({ client, children }: { client: MapClient; children: 
       <p id="map-remember-hint" className="map-login-hint">공용 기기에서는 꺼 주세요.</p>
     </>}
     {stage === "logoutFailed" && <Button type="button" onClick={logout}>로그아웃 다시 시도</Button>}
-  </section></main>;
+  </section></main>}
+  </>;
 }

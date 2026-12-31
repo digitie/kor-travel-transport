@@ -919,3 +919,259 @@ for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]
     expect(asked).toBe(failed);
   });
 }
+
+const chip = (page: Page) => page.getByRole("button", { name: "이전 위치로" });
+const trailLayers = (page: Page) => page.evaluate(() => (history.state?.ktBack?.above ?? 0) as number);
+const still = async (page: Page) => { await expect.poll(async () => (await camera(page)).moving).toBe(false); return camera(page); };
+/** 지도가 `spot`의 중심과 확대로 돌아왔다. */
+const expectSpot = (page: Page, spot: { lng: number; lat: number; zoom: number }) => expect.poll(() => camera(page))
+  .toMatchObject({ moving: false, lng: expect.closeTo(spot.lng, 5), lat: expect.closeTo(spot.lat, 5), zoom: expect.closeTo(spot.zoom, 3) });
+async function openMap(page: Page, width: number, mock: Mock = {}) {
+  await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
+  await open(page, mock);
+  await expect(pin(page, /가온 공영주차장/)).toBeAttached({ timeout: 15_000 });
+  return still(page);
+}
+const searchResults = (page: Page) => page.getByRole("region", { name: "검색 결과" });
+
+test.describe("뒤로 가기: 앱이 옮긴 지도", () => {
+  test.use({ reducedMotion: "reduce" });
+
+  for (const width of [390, 1440]) {
+    for (const from of ["목록", "표식"] as const) test(`${width}px ${from}에서 연 상세를 닫고 나면 직전 지도로 돌아간다`, async ({ page }, testInfo) => {
+      const before = await openMap(page, width);
+      const opener = from === "목록" ? list(page).getByRole("button", { name: /다온빌딩/ }) : pin(page, /다온빌딩/);
+      await opener.click();
+      await expect(detail(page, "다온빌딩")).toBeVisible();
+      expect((await still(page)).lng).not.toBeCloseTo(before.lng, 4);
+      // 좁은 화면은 상세가 지도를 거의 다 가리므로 칩을 감춘다.
+      if (width < 1000) await expect(chip(page)).toBeHidden(); else await expect(chip(page)).toBeVisible();
+      await page.goBack();
+      await expect(detail(page, "다온빌딩")).toHaveCount(0);
+      await expect(page).toHaveURL(/\/$/);
+      await expect(chip(page)).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("chip.png") });
+      await page.goBack();
+      await expectSpot(page, before);
+      await expect(chip(page)).toHaveCount(0);
+      expect(await trailLayers(page)).toBe(0);
+    });
+
+    test(`${width}px X와 Escape로 닫아도 칩으로 직전 지도에 돌아가고 빈 단계가 남지 않는다`, async ({ page }) => {
+      const before = await openMap(page, width);
+      for (const by of ["X", "Escape"]) {
+        await list(page).getByRole("button", { name: /다온빌딩/ }).click();
+        await still(page);
+        if (by === "X") await detail(page, "다온빌딩").getByRole("button", { name: "닫기", exact: true }).click(); else await page.keyboard.press("Escape");
+        await expect(detail(page, "다온빌딩")).toHaveCount(0);
+        const box = (await chip(page).boundingBox())!;
+        await page.mouse.click(box.x + box.width / 2, box.y - 3);
+        await expectSpot(page, before);
+        await expect(chip(page)).toHaveCount(0);
+        await expect.poll(() => trailLayers(page)).toBe(0);
+      }
+    });
+
+    test(`${width}px 묶음 확대는 뒤로 가기로 하나씩 돌아간다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, { map: params => ({ counts: { stations: 420, chargers: 900, available: 300 }, items: [],
+        clusters: [{ longitude: 126.98, latitude: 37.57, count: Number(params.get("zoom")) < 15 ? 420 : 77 }] }) });
+      const group = (count: number) => page.getByRole("button", { name: new RegExp(`${count}.* 묶음, 눌러 확대`) });
+      await expect(group(420)).toBeVisible({ timeout: 15_000 });
+      const first = await still(page);
+      await group(420).click();
+      await expect(group(77)).toBeVisible();
+      const second = await still(page);
+      expect(second.zoom).toBeCloseTo(first.zoom + 2, 1);
+      await group(77).click();
+      await expect.poll(async () => (await camera(page)).zoom).toBeCloseTo(second.zoom + 2, 1);
+      await page.goBack();
+      await expectSpot(page, second);
+      await expect(chip(page)).toBeVisible();
+      await page.goBack();
+      await expectSpot(page, first);
+      await expect(chip(page)).toHaveCount(0);
+    });
+
+    test(`${width}px 내 위치로 옮긴 지도는 뒤로 가기로 직전 자리와 목록 기준까지 돌아간다`, async ({ page, context }) => {
+      await context.grantPermissions(["geolocation"]);
+      await context.setGeolocation({ longitude: 127.1, latitude: 37.5 });
+      const before = await openMap(page, width);
+      await expect(list(page).getByText("지도 가운데에서 가까운 순서입니다.")).toBeAttached();
+      await locate(page).click();
+      await expect(chip(page)).toBeVisible();
+      expect((await still(page)).lng).toBeCloseTo(127.1, 1);
+      await expect(list(page).getByText("내 위치에서 가까운 순서입니다.")).toBeAttached();
+      await page.goBack();
+      await expectSpot(page, before);
+      await expect(list(page).getByText("지도 가운데에서 가까운 순서입니다.")).toBeAttached();
+      await expect(chip(page)).toHaveCount(0);
+    });
+
+    test(`${width}px 겹친 충전소에서 고른 상세를 닫으면 고르던 풍선으로 돌아간다`, async ({ page }) => {
+      const twins = [stations[0], { ...stations[1], longitude: stations[0].longitude, latitude: stations[0].latitude }];
+      await page.setViewportSize({ width, height: 844 });
+      await open(page, { map: () => ({ counts: counts(twins), items: twins, nearest: twins }) });
+      const picker = page.getByRole("region", { name: "겹친 충전소 고르기" }), name = "나래호텔 주차장";
+      await page.getByRole("button", { name: /묶음, 눌러 고르기/ }).click({ timeout: 15_000 });
+      const before = await still(page);
+      for (const by of ["뒤로", "X"]) {
+        await picker.getByRole("button", { name }).click();
+        await expect(detail(page, name)).toBeVisible();
+        await expect(picker).toHaveCount(0);
+        if (by === "뒤로") await page.goBack(); else await detail(page, name).getByRole("button", { name: "닫기", exact: true }).click();
+        await expect(detail(page, name)).toHaveCount(0);
+        await expect(picker.getByRole("button", { name })).toBeFocused();
+      }
+      await page.goBack();
+      await expect(picker).toHaveCount(0);
+      await page.goBack();
+      await expectSpot(page, before);
+      expect(await trailLayers(page)).toBe(0);
+    });
+  }
+
+  test("휴대폰: 검색 결과에서 연 상세를 닫으면 결과와 직전 지도로 함께 돌아가고, 한 번 더 누르면 검색이 닫힌다", async ({ page }) => {
+    const before = await openMap(page, 390);
+    await page.getByRole("searchbox").fill("다온");
+    await searchResults(page).getByRole("button", { name: /다온빌딩/ }).click();
+    await expect(detail(page, "다온빌딩")).toBeVisible();
+    expect((await still(page)).lng).not.toBeCloseTo(before.lng, 4);
+    await page.goBack();
+    await expect(detail(page, "다온빌딩")).toHaveCount(0);
+    await expect(searchResults(page).getByRole("button", { name: /다온빌딩/ })).toBeFocused();
+    await expectSpot(page, before);
+    await page.keyboard.press("Enter");
+    await expect(detail(page, "다온빌딩")).toBeVisible();
+    await still(page);
+    await detail(page, "다온빌딩").getByRole("button", { name: "닫기", exact: true }).click();
+    await expect(detail(page, "다온빌딩")).toHaveCount(0);
+    await expectSpot(page, before);
+    await page.goBack();
+    await expect(searchResults(page)).toHaveCount(0);
+    await expect(chip(page)).toHaveCount(0);
+    await expect.poll(() => trailLayers(page)).toBe(0);
+    await expectSpot(page, before);
+  });
+
+  test("PC: 검색 결과에서 연 상세, 지도, 검색을 차례로 되돌린다", async ({ page }) => {
+    const before = await openMap(page, 1440);
+    await page.getByRole("searchbox").fill("다온");
+    await searchResults(page).getByRole("button", { name: /다온빌딩/ }).click();
+    await still(page);
+    await page.goBack();
+    await expect(detail(page, "다온빌딩")).toHaveCount(0);
+    await page.goBack();
+    await expectSpot(page, before);
+    await expect(searchResults(page)).toBeVisible();
+    await page.goBack();
+    await expect(searchResults(page)).toHaveCount(0);
+  });
+
+  test("휴대폰: 펼친 목록에서 연 상세를 닫으면 같은 줄과 직전 지도로, 다음에는 보통 목록으로 간다", async ({ page }) => {
+    const before = await openMap(page, 390);
+    const names = await rowNames(page);
+    await list(page).getByRole("button", { name: "목록 크게 보기" }).click();
+    const row = list(page).getByRole("button", { name: /라온문화회관/ });
+    await row.click();
+    await expect(detail(page, "라온문화회관")).toBeVisible();
+    await still(page);
+    await page.goBack();
+    await expect(detail(page, "라온문화회관")).toHaveCount(0);
+    await expect(list(page)).toHaveAttribute("data-expanded", "true");
+    await expect(row).toBeFocused();
+    await expectSpot(page, before);
+    await expect.poll(() => rowNames(page)).toEqual(names);
+    await page.goBack();
+    await expect(list(page)).toHaveAttribute("data-expanded", "false");
+    await expect.poll(() => trailLayers(page)).toBe(0);
+  });
+
+  test("손으로 옮긴 지도, 다시 누른 충전소, 주소로 연 충전소는 돌아갈 자리를 만들지 않는다", async ({ page }) => {
+    await openMap(page, 1440);
+    await page.getByRole("button", { name: "확대", exact: true }).click();
+    await still(page);
+    await expect(chip(page)).toHaveCount(0);
+    const row = list(page).getByRole("button", { name: /다온빌딩/ });
+    for (let i = 0; i < 3; i++) { await row.click(); await still(page); }
+    expect(await trailLayers(page)).toBe(2);
+    await page.goto("/?station=C03");
+    await expect(detail(page, "다온빌딩")).toBeVisible();
+    await expect(page.locator('.ev-pin[aria-pressed="true"]')).toBeVisible({ timeout: 15_000 });
+    await expect.poll(async () => Math.abs((await middle(page)).lng - 126.9822), { timeout: 15_000 }).toBeLessThan(1e-4);
+    await expect(chip(page)).toHaveCount(0);
+  });
+
+  test("상세를 연 채 다른 충전소를 골라도 뒤로 가기는 상세부터 닫고, 다음에 처음 자리로 간다", async ({ page }) => {
+    const before = await openMap(page, 1440);
+    await list(page).getByRole("button", { name: /다온빌딩/ }).click();
+    await still(page);
+    await list(page).getByRole("button", { name: /라온문화회관/ }).click();
+    await expect(detail(page, "라온문화회관")).toBeVisible();
+    await still(page);
+    await page.goBack();
+    await expect(page.locator('[data-slot="detail-sheet"]')).toHaveCount(0);
+    await page.goBack();
+    await expectSpot(page, before);
+    expect(await trailLayers(page)).toBe(0);
+  });
+
+  test("상세를 연 채 새로 고치면 돌아갈 자리는 버리고 상세만 닫는다", async ({ page }) => {
+    await openMap(page, 390);
+    await list(page).getByRole("button", { name: /다온빌딩/ }).click();
+    await still(page);
+    await page.reload();
+    await expect(detail(page, "다온빌딩")).toBeVisible();
+    await expect.poll(() => trailLayers(page)).toBe(1);
+    await page.goBack();
+    await expect(detail(page, "다온빌딩")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(chip(page)).toHaveCount(0);
+    expect(await trailLayers(page)).toBe(0);
+  });
+});
+
+for (const width of [390, 1440]) test(`${width}px 업데이트 시각 풍선은 뒤로 가기로 그것만 닫힌다`, async ({ page }) => {
+  await openMap(page, width);
+  const note = page.getByText(/대기 상태 .*에 받음/);
+  await list(page).getByLabel("대기 상태 업데이트 시각").click();
+  await expect(note).toBeVisible();
+  await page.goBack();
+  await expect(note).toHaveCount(0);
+  await expect(list(page)).toBeVisible();
+  await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+  await detail(page).getByLabel("대기 상태 업데이트 시각").click();
+  await expect(note).toBeVisible();
+  await page.goBack();
+  await expect(note).toHaveCount(0);
+  await expect(detail(page)).toBeVisible();
+});
+
+test("펼친 목록에서 상세를 열고 화면을 돌렸다 와도 뒤로 가기 한 번에 상세가 닫힌다", async ({ page }) => {
+  await openMap(page, 390);
+  await list(page).getByRole("button", { name: "목록 크게 보기" }).click();
+  await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+  await expect(detail(page)).toBeVisible();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(detail(page)).toHaveAttribute("data-docked", "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(detail(page)).toHaveAttribute("data-docked", "false");
+  await page.goBack();
+  await expect(detail(page)).toHaveCount(0);
+  await expect(list(page)).toHaveAttribute("data-expanded", "false");
+});
+
+test("Escape는 뒤로 가기처럼 검색 결과, 펼친 목록을 하나씩 닫는다", async ({ page }) => {
+  await openMap(page, 390);
+  await list(page).getByRole("button", { name: "목록 크게 보기" }).click();
+  await page.getByRole("searchbox").fill("다온");
+  const found = searchResults(page).getByRole("button", { name: /다온빌딩/ });
+  await found.focus();
+  await page.keyboard.press("Escape");
+  await expect(searchResults(page)).toHaveCount(0);
+  await expect(page.getByRole("searchbox")).toHaveValue("");
+  const shown = page.locator(".kt-map-shell-list");
+  await expect(shown).toHaveAttribute("data-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(shown).toHaveAttribute("data-expanded", "false");
+});

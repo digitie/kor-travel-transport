@@ -4,7 +4,7 @@ import { MapLogout } from "./map-session";
 import { failureRequestId } from "@/lib/failure-text";
 import { RequestIdNote } from "@kor-travel/ui/request-id-note";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, List, X, ZapIcon } from "lucide-react";
 import { Toast } from "@kor-travel/toast";
 import { dismissTopLayer, useBackDismiss } from "@kor-travel/ui/back-dismiss";
@@ -18,12 +18,13 @@ import { useDetailSheetSwipe } from "@kor-travel/ui/sheet-swipe";
 import { useMediaQuery } from "@kor-travel/ui/use-media-query";
 import {
   byDistance, countsText, detailPath, EV_SPEEDS, isStale, itemOf, mapPath, MIN_QUERY, publicEvError, readDetail, readMap, readSearch, searchPath,
-  stationFromQuery, stationQuery, statusNote, type EvItem, type EvMap, type EvSearch, type EvSpeed, type EvView,
+  stationFromQuery, stationQuery, statusNote, wouldMove, type EvItem, type EvMap, type EvSearch, type EvSpeed, type EvView,
 } from "@/lib/public-ev";
 import { SIDE_DETAIL, SIDE_INSET } from "@/lib/side-detail";
 import { useSteady } from "@/lib/use-steady";
 import { useNow, usePublicEv, type Loaded } from "@/lib/use-public-ev";
 import { StationDetail } from "./public-ev-detail";
+import { MapTrailChip, MapTrailLayers, useMapTrail } from "./map-trail";
 import type { Camera } from "./public-ev-map";
 import { SpeedMark, StationRow, UpdateInfo } from "./public-ev-parts";
 import "./public-ev.css";
@@ -169,15 +170,35 @@ function Results({ query, hidden, now, chosenId, onSelect }: { query: string; hi
 }
 
 /** 상세가 없을 때의 Escape. 뒤로 가기처럼 마지막에 연 것 하나를 닫는다. 상세의 Escape는 상세 시트가 받는다. */
-function useEscape(enabled: boolean) {
+function useEscape(enabled: boolean, searching: boolean) {
   useEffect(() => {
     if (!enabled) return;
     const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && dismissTopLayer()) event.preventDefault();
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      // 결과가 열리기 전의 검색칸에서는 적던 글자만 브라우저가 지운다.
+      if (!searching && event.target instanceof Element && event.target.closest("input")) return;
+      dismissTopLayer();
     };
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
-  }, [enabled]);
+  }, [enabled, searching]);
+}
+
+/** 지도와 함께 되돌릴 상태. `behind`는 떠날 때 검색 결과나 펼친 목록이 지도를 덮고 있었다는 뜻이다. */
+type Left = { me: [number, number] | null; behind: boolean };
+
+/** 앱이 지도를 옮기기 직전의 자리. 지도가 실제로 움직일 때만 남겨 눌러도 변화가 없는 단계를 만들지 않는다. */
+function useEvTrail(me: Left["me"], setMe: (me: Left["me"]) => void, behind: boolean, detailOpen: boolean) {
+  const state = useMemo((): Left => ({ me, behind }), [me, behind]);
+  const trail = useMapTrail(state, left => setMe(left.me));
+  const { spots, back, leave: keep, map } = trail;
+  // 검색 결과나 펼친 목록이 지도를 덮은 화면에서는 돌아간 지도가 보이지 않는다. 상세를 닫을 때 함께 되돌린다.
+  const hidden = behind && !detailOpen && spots.at(-1)?.with.behind === true;
+  useLayoutEffect(() => { if (hidden) back(); }, [hidden, spots]); // eslint-disable-line react-hooks/exhaustive-deps
+  const leave = (center: [number, number], minZoom: number, bottom: number, left: number) => {
+    if (map.current && wouldMove(map.current, center, minZoom, bottom, left)) keep();
+  };
+  return { trail, leave };
 }
 
 /** 닫은 뒤 초점이 갈 곳. 목록에서 열었으면 그 줄이고, 줄이 사라졌거나 지도와 주소로 열었으면 지도다. */
@@ -207,10 +228,10 @@ function useStation(opened: Opened | undefined, ask: Ask, beat: number) {
   return { detail, loaded, chosen: opened ? chosen : null, name, camera };
 }
 
-function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
+function useEvList(wide: boolean, listed: boolean, detailOpen: boolean, searching: boolean) {
   const [mode, setMode] = useState<"open" | "folded" | "closed">("open");
   const [expanded, setExpanded] = useState(false);
-  const { sheet: normalHeight, cover, onFrameChange } = useMapSheet({ wide, listed, detailOpen, height: LIST_HEIGHT });
+  const { sheet: normalHeight, cover, onFrameChange } = useMapSheet({ wide, listed, detailOpen: true, height: LIST_HEIGHT });
   const folded = mode === "folded";
   const closed = mode === "closed";
   const sheet = wide || closed ? 0 : folded ? 68 : normalHeight;
@@ -220,7 +241,7 @@ function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
   const hide = (next: "closed" | "folded") => { setExpanded(false); setMode(next); };
   useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
   return {
-    sheet, cover: detailOpen ? cover : sheet, onFrameChange, folded, closed, expanded, show,
+    sheet, cover: detailOpen ? cover : sheet, detailCover: cover, behind: !wide && (searching || expanded), onFrameChange, folded, closed, expanded, show,
     onExpandedChange: (next: boolean) => { if (next) show(); setExpanded(next); },
     toggle: () => folded ? show() : hide("folded"),
     dismiss: () => hide("closed"),
@@ -234,7 +255,7 @@ function useListed(live: { rows: ReturnType<typeof rowsOf>; map: Loaded<EvMap> }
   const [hand, setHand] = useState(0);
   const steady = useSteady(live, { open: beside, turn: opened, hand, scope, loading: live.map.late || !live.map.fresh });
   return {
-    ...steady, covered: opened !== undefined && !beside, leftInset: beside ? SIDE_INSET : 0,
+    ...steady, covered: opened !== undefined && !beside, leftInset: beside ? SIDE_INSET : 0, detailLeft: wide ? SIDE_INSET : 0,
     moved: (byHand: boolean) => { if (byHand) setHand(count => count + 1); },
   };
 }
@@ -258,13 +279,14 @@ export function PublicEv() {
   const stale = isStale(map.data?.status_received_at, now);
   const chosenStale = isStale((loaded ?? map.data)?.status_received_at, now);
   const near = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
-  const { rows, map: listed, covered, leftInset, moved } = useListed({ rows: near, map }, opened, `${speeds.join()}|${beat}`);
+  const { rows, map: listed, covered, leftInset, detailLeft, moved } = useListed({ rows: near, map }, opened, `${speeds.join()}|${beat}`);
 
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
   // 조회에 실패해도 목록 시트의 높이를 지킨다. 높이가 바뀌면 지도 범위가 바뀌어 다시 조회하고, 실패와 조회가 되풀이된다.
-  const list = useEvList(wide, speeds.length > 0, opened !== undefined);
+  const list = useEvList(wide, speeds.length > 0, opened !== undefined, searching);
   useBackDismiss({ open: searching, onDismiss: clear });
-  useEscape(opened === undefined);
+  useEscape(opened === undefined, searching);
+  const { trail, leave } = useEvTrail(me, setMe, list.behind, opened !== undefined);
   const { target, from } = useFocusReturn(searching);
   const [detailExpanded, setDetailExpanded] = useState(false);
   const swipe = useDetailSheetSwipe({
@@ -274,13 +296,15 @@ export function PublicEv() {
   });
 
   const { sheet, cover, onFrameChange, folded, closed, expanded } = list;
-  // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.
-  const select = (item: EvItem) => { setDetailExpanded(false); if (item.station_id !== opened?.id) from(); open(item); };
+  // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다. 상세를 연 채 다른 곳을 고르면 처음 연 때의 자리만 둔다. 더 남기면 뒤로 가기가 상세보다 지도를 먼저 되돌린다.
+  const select = (item: EvItem) => { setDetailExpanded(false); if (item.station_id !== opened?.id) from(); if (!opened) leave([item.longitude, item.latitude], STATION_ZOOM, list.detailCover, detailLeft); open(item); };
   const selectRow = (item: EvItem) => { select(item); from(item.station_id); };
   // 상세를 연 채 다른 말로 찾으면 상세를 닫고 결과를 보인다.
   const onQuery = (next: string) => { if (next) close(); change(next); };
 
   return <Toast.Provider swipeDirection="down" duration={4000}>
+    {/* 함께 여는 상세보다 먼저 두어 뒤로 가기가 상세부터 닫게 한다. */}
+    <MapTrailLayers spots={trail.spots} onBack={trail.back} />
     <MapShell className="ev-view" sheet={sheet} detailOpen={opened !== undefined} panel={<>
       <MapShellTop title={<><ZapIcon aria-hidden="true" />{TITLE}</>}>
         <div className="ev-search-session"><MapShellSearch label="충전소 찾기" placeholder="충전소명, 주소, 운영사 또는 ID" value={query} resetKey={queryKey} maxLength={100} onCommit={onQuery} onClear={clear} /><MapLogout /></div>
@@ -302,7 +326,9 @@ export function PublicEv() {
     </>}>
       <EvMapView data={map.data} path={path} answer={answerOf(map)} chosen={chosen} chosenId={opened?.id}
         stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={leftInset} camera={camera} onView={(next, byHand) => { setView(next); moved(byHand); }} onSelect={select}
-        onLocate={center => { setMe(center); move(center, ME_ZOOM, true); }} say={say} />
+        trail={trail} onLeave={trail.leave} searching={searching}
+        onLocate={center => { leave(center, ME_ZOOM, cover, leftInset); setMe(center); move(center, ME_ZOOM, true); }} say={say} />
+      {trail.spots.length > 0 && !list.behind && <div className="ev-trail-slot"><MapTrailChip className="ev-trail" onBack={trail.back} /></div>}
     </MapShell>
     {notice}
     <Toast.Viewport className="ev-toast-viewport" label="알림 ({hotkey})" />

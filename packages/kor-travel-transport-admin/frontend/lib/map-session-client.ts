@@ -25,28 +25,47 @@ export async function signedIn(client: MapClient) {
   return (await createMapAuthClient(client).session())?.authenticated === true;
 }
 
+type SavedLogin = { saved: number; verifier: string; target: string };
+
+/** 이 탭에서 시작한 로그인 정보를 한 번만 꺼낸다. */
+function takeLogin(client: MapClient): SavedLogin | null {
+  const key = "kt-map-login-" + client;
+  const value = sessionStorage.getItem(key);
+  sessionStorage.removeItem(key);
+  if (!value) return null;
+  try {
+    const login = JSON.parse(value) as Partial<SavedLogin> | null;
+    return typeof login?.saved === "number" && typeof login.verifier === "string" && typeof login.target === "string" ? login as SavedLogin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 로그인을 마치지 못하면 열려던 주소의 로그인 화면에 둔다. 다시 로그인하면 그 화면이 열린다. */
+function restoreTarget(client: MapClient, target: string) {
+  let path = "/";
+  try { path = returnPath(client, target); } catch { /* 주소가 아니면 첫 화면에 둔다. */ }
+  if (path.split("?")[0] === location.pathname) history.replaceState(history.state, "", path);
+  else location.replace(path);
+}
+
 export async function finishLogin(client: MapClient) {
   const params = new URLSearchParams(location.hash.slice(1));
   if (!params.has("map_code") && !params.has("map_error")) return signedIn(client);
   history.replaceState(history.state, "", location.pathname + location.search);
-  const key = "kt-map-login-" + client;
-  const value = sessionStorage.getItem(key);
-  sessionStorage.removeItem(key);
-  if (!value || params.has("map_error") || params.getAll("map_code").length !== 1) return false;
-  let savedLogin: unknown;
+  const login = takeLogin(client);
+  if (!login) return false;
+  const { saved, verifier, target } = login;
+  let done = false;
   try {
-    savedLogin = JSON.parse(value);
-  } catch {
-    return false;
+    if (params.has("map_error") || params.getAll("map_code").length !== 1) return false;
+    if (!Number.isFinite(saved) || Date.now() - saved > 600000 || !/^[\w-]{43}$/.test(verifier)) return false;
+    const result = await createMapAuthClient(client).exchange(params.get("map_code")!, verifier);
+    if (result?.authenticated !== true || !await signedIn(client)) return false;
+    done = true;
+  } finally {
+    if (!done) restoreTarget(client, target);
   }
-  if (!savedLogin || typeof savedLogin !== "object" ||
-      !("saved" in savedLogin) || typeof savedLogin.saved !== "number" ||
-      !("verifier" in savedLogin) || typeof savedLogin.verifier !== "string" ||
-      !("target" in savedLogin) || typeof savedLogin.target !== "string") return false;
-  const { saved, verifier, target } = savedLogin;
-  if (!Number.isFinite(saved) || Date.now() - saved > 600000 || !/^[\w-]{43}$/.test(verifier)) return false;
-  const result = await createMapAuthClient(client).exchange(params.get("map_code")!, verifier);
-  if (result?.authenticated !== true || !await signedIn(client)) return false;
   const path = returnPath(client, target);
   if (path !== location.pathname + location.search) {
     location.replace(path);

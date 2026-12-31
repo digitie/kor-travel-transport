@@ -16,6 +16,7 @@ import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { speedLabel, waitingText, type EvItem, type EvMap, type EvView } from "@/lib/public-ev";
 import { vworldApiKey } from "@/lib/vworld-presentation";
 import { movedByHand } from "@/lib/side-detail";
+import { MapTrailSource } from "./map-trail";
 import { MapMarkerButton, UserLocationMarker, useUncover } from "./map-overlays";
 import { Bolts } from "./public-ev-parts";
 
@@ -177,6 +178,10 @@ export type PublicEvMapProps = {
   camera: Camera | null;
   onView: (view: EvView, byHand: boolean) => void;
   onSelect: (item: EvItem) => void;
+  /** 직전 위치 기록과, 지도를 옮기기 직전에 부르는 함수. */
+  trail: Parameters<typeof MapTrailSource>[0]["trail"];
+  onLeave: () => void;
+  searching: boolean;
   onLocate: (center: [number, number]) => void;
   say: (text: string) => void;
 };
@@ -194,24 +199,50 @@ function useZoomResult(map: MapLibreMap | null, scope: string, path: string | nu
   return { status, begin };
 }
 
-export default function PublicEvMap({ data, path, answer, chosen, chosenId, stale, chosenStale, me, listInset, coverInset, leftInset, camera, onView, onSelect, onLocate, say }: PublicEvMapProps) {
+type Overlap = { center: [number, number]; items: EvItem[]; opener: HTMLElement; picked?: { id: string; searching: boolean } };
+
+/** 겹친 충전소를 고르는 풍선. 고른 곳의 상세를 보는 동안 숨겼다가 닫으면 다시 보인다. */
+function useOverlap(chosenId: string | undefined, searching: boolean) {
+  const picker = useRef<HTMLDivElement>(null);
+  const [overlap, setOverlap] = useState<Overlap | null>(null);
+  const picked = overlap?.picked;
+  // 다른 충전소를 고르거나 새로 검색하면 돌아갈 풍선이 아니다.
+  if (picked && (chosenId ? chosenId !== picked.id : searching && !picked.searching)) setOverlap(null);
+  const shown = overlap && !(picked && chosenId === picked.id) ? overlap : null;
+  const close = () => {
+    const opener = overlap?.opener;
+    (opener?.isConnected ? opener : document.querySelector<HTMLElement>(".kt-map-shell-map"))?.focus({ preventScroll: true });
+    setOverlap(null);
+  };
+  useBackDismiss({ open: shown !== null, onDismiss: close });
+  const back = shown?.picked?.id;
+  useEffect(() => {
+    if (!back) return;
+    const frame = requestAnimationFrame(() => picker.current?.querySelector<HTMLElement>(`[data-station="${CSS.escape(back)}"]`)?.closest("button")?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [back]);
+  return {
+    picker, shown, close, clear: () => setOverlap(null),
+    show: (next: Overlap) => { setOverlap(next); requestAnimationFrame(() => picker.current?.querySelector("button")?.focus()); },
+    pick: (item: EvItem) => setOverlap(last => last && { ...last, picked: { id: item.station_id, searching } }),
+  };
+}
+
+export default function PublicEvMap({ data, path, answer, chosen, chosenId, stale, chosenStale, me, listInset, coverInset, leftInset, camera, onView, onSelect, trail, onLeave, searching, onLocate, say }: PublicEvMapProps) {
   const basemap = useMapBasemap();
   const skipId = useId();
-  const picker = useRef<HTMLDivElement>(null);
-  const [overlap, setOverlap] = useState<{ center: [number, number]; items: EvItem[]; opener: HTMLElement } | null>(null);
-  const closeOverlap = () => { if (overlap?.opener.isConnected) overlap.opener.focus({ preventScroll: true }); setOverlap(null); };
-  useBackDismiss({ open: overlap !== null, onDismiss: closeOverlap });
+  const overlap = useOverlap(chosenId, searching);
   const { map, setMap } = useMapLink({ listInset, coverInset, leftInset, camera, onView });
   const { status, begin } = useZoomResult(map, chosenId ?? "", path, answer);
 
-  const pick = (item: EvItem) => { setOverlap(null); onSelect(item); };
+  const pick = (item: EvItem) => { overlap.clear(); onSelect(item); };
   const open = ({ center, zoom, items }: Bunch, element: HTMLElement) => {
     if (items) {
-      setOverlap({ center, items, opener: element });
-      requestAnimationFrame(() => picker.current?.querySelector("button")?.focus());
+      overlap.show({ center, items, opener: element });
       return;
     }
     if (!map) return;
+    onLeave();
     const target = { center: shifted(center, zoom, coverInset, leftInset), zoom };
     focusClusterCanvas(element, map.getCanvas());
     begin(map, target);
@@ -239,11 +270,12 @@ export default function PublicEvMap({ data, path, answer, chosen, chosenId, stal
       {data?.clusters.map(({ longitude, latitude, count }) => <BunchPin key={`${longitude},${latitude}`} id={`ev-cluster:${longitude},${latitude}`}
         bunch={{ center: [longitude, latitude], count, zoom: Math.min(MAX_ZOOM, (map?.getZoom() ?? 13) + 2) }} onOpen={open} />)}
       {chosen ? <Pin item={chosen} stale={chosenStale} chosen onSelect={pick} /> : null}
+      <MapTrailSource trail={trail} />
       <UserLocationMarker position={me ?? undefined} />
-      {overlap ? <Popup lngLat={overlap.center} closeButton closeOnClick={false} maxWidth="260px" className="map-overlap-popup" onClose={closeOverlap}>
+      {overlap.shown ? <Popup lngLat={overlap.shown.center} closeButton closeOnClick={false} maxWidth="260px" className="map-overlap-popup" onClose={overlap.close}>
         <section aria-label="겹친 충전소 고르기">
-          <MapOverlapPicker items={overlap.items} itemKey={item => item.station_id} onSelect={pick} onDismiss={closeOverlap} listRef={picker} title="겹친 충전소"
-            popupRoot={panel => panel.closest<HTMLElement>(".maplibregl-popup")} renderItem={item => item.name || item.station_id} />
+          <MapOverlapPicker items={overlap.shown.items} itemKey={item => item.station_id} onSelect={item => { overlap.pick(item); onSelect(item); }} onDismiss={overlap.close} listRef={overlap.picker} title="겹친 충전소"
+            popupRoot={panel => panel.closest<HTMLElement>(".maplibregl-popup")} renderItem={item => <span data-station={item.station_id}>{item.name || item.station_id}</span>} />
         </section>
       </Popup> : null}
     </VWorldMapView>
