@@ -1,3 +1,4 @@
+import "./authenticated-proxy";
 import { NextRequest } from "next/server";
 import { createServer } from "node:http";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";

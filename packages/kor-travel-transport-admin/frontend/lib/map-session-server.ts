@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 export type MapClient = "fuel" | "ev";
-const authOrigin = "https://pinvi-api.digitie.mywire.org";
+const authOrigin = "http://127.0.0.1:12302";
 const noStore = { "cache-control": "no-store" };
 
 export function mapCookie(req: NextRequest, client: MapClient): string | undefined {

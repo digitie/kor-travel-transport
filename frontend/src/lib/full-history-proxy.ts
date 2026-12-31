@@ -149,8 +149,8 @@ export function openFullHistory(target: URL, options: FullHistoryOptions): Promi
   });
 }
 
-export function problemBody(status: 400 | 403 | 404 | 502 | 503 | 504, detail: string, instance: string) {
-  const titles = { 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout" };
+export function problemBody(status: 400 | 401 | 403 | 404 | 502 | 503 | 504, detail: string, instance: string) {
+  const titles = { 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout" };
   // ADR-005의 오류 계약을 따르되 기존 클라이언트의 detail/code 호환성을 유지한다.
   return {
     type: "about:blank",

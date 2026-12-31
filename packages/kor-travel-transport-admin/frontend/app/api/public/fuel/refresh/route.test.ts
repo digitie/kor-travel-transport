@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.stubEnv("FUEL_REFRESH_PUBLIC_ORIGIN", origin);
   fetchUpstream.mockReset();
   vi.stubGlobal("fetch", (url: URL | string, init?: RequestInit) =>
-    String(url) === "https://pinvi-api.digitie.mywire.org/map-auth/fuel/check"
+    String(url) === "http://127.0.0.1:12302/map-auth/fuel/check"
       ? Promise.resolve(new Response(null, { status: 204 })) : fetchUpstream(url, init));
 });
 

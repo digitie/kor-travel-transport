@@ -84,7 +84,7 @@ _OTHER_AUTH = (
 )
 
 
-# 공개 공항 주차 웹만 사용한다. 원본 이력, 지도, 관리 및 외부 키 권한과 독립적이다.
+# Google 세션을 확인한 공항 주차 BFF만 사용한다. 원본 이력, 지도, 관리 및 외부 키 권한과 독립적이다.
 _PARKING_WEB = {
     ("GET", "/v1/dashboard/bootstrap"): {"airport_code"},
     ("GET", "/v1/admin/collector-status"): set(),
@@ -98,6 +98,8 @@ _PARKING_WEB = {
 
 
 def _parking_request(request: Request, path: str) -> bool:
+    if "cookie" in request.headers or "x-kt-login-callback" in request.headers:
+        return False
     fields = _PARKING_WEB.get((request.method, path))
     if fields is None or request.scope.get("raw_path") != path.encode():
         return False

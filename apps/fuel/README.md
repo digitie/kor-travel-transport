@@ -13,7 +13,7 @@ Google 계정으로 로그인한 뒤 유가 지도를 연다. Pinvi의 Expo 58, 
 ## 로그인과 데이터 접근
 
 - 시작하거나 백그라운드에서 돌아오면 세션을 확인한다. 인증 전에는 지도·검색·상세·통계와 위치 권한 요청을 시작하지 않는다. 인증 중 받은 주유소·통계 링크는 마지막으로 확인한 경로와 매개변수만 메모리에 보관한다.
-- 시스템 브라우저로 Google에 로그인한다. 인증 API는 `https://pinvi-api.digitie.mywire.org/map-auth/fuel-android/` 아래의 `start`, `exchange`, `session`, `logout`만 쓴다. `digitie-fuel://oauth` 콜백은 진행 중인 로그인에만 적용한다. 프로세스가 종료되면 PKCE 검증 문자열이 사라지므로 로그인을 다시 시작한다.
+- Android Credential Manager로 Google 계정을 선택한다. native-start에서 받은 일회용 nonce를 사용하며 native-exchange에서 서버가 검증한다. 기기 미지원 또는 구버전 서버인 경우에만 시스템 브라우저로 돌아간다. 취소나 교환 실패 시에는 브라우저를 열지 않는다. 인증 API는 `https://fuel-api.digitie.mywire.org/map-auth/fuel-android/` 아래의 `native-start`, `native-exchange`, `start`, `exchange`, `session`, `logout`만 쓴다. `digitie-fuel://oauth` 콜백은 진행 중인 로그인에만 적용한다. 프로세스가 종료되면 PKCE 검증 문자열이 사라지므로 로그인을 다시 시작한다.
 - 로그인 상태 유지(기본 선택)는 Android SecureStore에 토큰을 저장하며 서버 유효기간은 30일이다. 해제하면 메모리에만 보관하며 최대 12시간이다. 로그인 취소 시 자동 재시도하지 않는다. 왼쪽 아래 로그아웃과 인증 만료(401)는 위치 구독과 데이터 요청을 중단하고 로그인 화면으로 돌아간다.
 - 유가 조회와 최저가 검색은 `https://fuel-api.digitie.mywire.org/v1/transport/fuel/`에 Android Bearer만 전달한다. 리디렉션과 쿠키를 허용하지 않는다. 공유 링크에는 기존 웹 주소를 쓴다.
 - 수동 가격 갱신은 지도 범위와 개별 주유소 모두 기존 웹 BFF의 고정 경로 `POST https://fuel.digitie.mywire.org/api/public/fuel/refresh`만 쓴다. 이 요청에만 웹 출처를 Origin으로 지정하고 Android Bearer로 인증한다. 쿠키와 리디렉션을 차단하며 앱에 수집용 내부 키를 보관하지 않는다.
@@ -34,26 +34,26 @@ npm run android
 
 ## Android 패키지와 로컬 설정
 
-Android 패키지 이름은 `fuel.digitie.org`다. `app.json`의 `expo.android.package`에서 Expo가 Gradle의 `applicationId`·`namespace`와 Kotlin 진입점의 패키지를 생성한다. 생성한 `android/`는 커밋하지 않는다. 기존 네이티브 프로젝트가 남아 있다면 직접 수정한 내용을 먼저 보존하고 깨끗한 작업 사본에서 다음과 같이 확인한다.
+Android 패키지 이름은 `org.digitie.fuel`다. `app.json`의 `expo.android.package`에서 Expo가 Gradle의 `applicationId`·`namespace`와 Kotlin 진입점의 패키지를 생성한다. 생성한 `android/`는 커밋하지 않는다. 기존 네이티브 프로젝트가 남아 있다면 직접 수정한 내용을 먼저 보존하고 깨끗한 작업 사본에서 다음과 같이 확인한다.
 
 ```sh
 npx --no-install expo prebuild --platform android --no-install
 node scripts/check-android-package.mjs
 ```
 
-기존 `org.digitie.fuel` 설치본과는 서명 인증서가 같아도 서로 다른 앱이다. 새 앱을 설치해도 기존 앱은 업데이트되지 않고 두 앱이 함께 남을 수 있다. 위치 권한과 필터·지도 설정은 자동 이전되지 않는다. 두 앱이 같은 링크와 `digitie-fuel` 스킴을 처리할 수 있으므로 전환 시 기본 앱 설정과 링크 열기를 확인한다.
+기존 `fuel.digitie.org` 설치본과는 서명 인증서가 같아도 서로 다른 앱이다. 새 앱을 설치해도 기존 앱은 업데이트되지 않고 두 앱이 함께 남을 수 있다. 위치 권한과 필터·지도 설정은 자동 이전되지 않는다. 두 앱이 같은 링크와 `digitie-fuel` 스킴을 처리할 수 있으므로 전환 시 기본 앱 설정과 링크 열기를 확인한다.
 
-Firebase Android 클라이언트 파일을 보관할 로컬 경로는 저장소 루트 기준 `apps/fuel/google-services.json`이다. 해당 파일과 중복 다운로드본은 Git·Docker·EAS에서 제외한다. 내용은 공유하거나 로그에 남기지 않는다. 현재 Expo 설정은 이 파일을 사용하지 않는다. Google 로그인은 시스템 브라우저에서 진행하며 Firebase와 FCM은 사용하지 않는다.
+Firebase Android 클라이언트 파일을 보관할 로컬 경로는 저장소 루트 기준 `apps/fuel/google-services.json`이다. 해당 파일과 중복 다운로드본은 Git·Docker·EAS에서 제외한다. 내용은 공유하거나 로그에 남기지 않는다. 현재 Expo 설정은 이 파일을 사용하지 않는다. Google 로그인은 서버의 웹 클라이언트 ID와 앱 패키지·서명 등록을 사용한다. Firebase 파일은 필요하지 않다.
 
 ## 배포
 
 FUEL_SIGN_DIR은 체크아웃 밖의 보호된 서명 디렉터리(signing.p12, alias fuel, pass 파일), FUEL_OUTPUT_DIR은 ext4 출력 디렉터리로 지정하고 ./release.sh를 실행한다. 배포물은 인증서 검증을 통과한 Fuel.apk만 사용한다. 새 버전은 app.json의 versionCode를 올린다.
 
-Fuel 웹의 `/.well-known/assetlinks.json`은 `fuel.digitie.org`와 기존 릴리스 인증서의 SHA-256 지문을 연결한다. 웹 반영 후 기존 패키지의 재검증은 실패할 수 있다. 새 패키지의 자동 연결도 웹 반영과 기기 재검증이 끝난 뒤 확인한다. 앱 링크 대상은 https://fuel.digitie.mywire.org 의 /, /statistics, /public/fuel, /public/fuel/statistics다. API와 정적 파일은 제외한다.
+Fuel 웹의 `/.well-known/assetlinks.json`은 `org.digitie.fuel`와 기존 릴리스 인증서의 SHA-256 지문을 연결한다. 웹 반영 후 기존 패키지의 재검증은 실패할 수 있다. 새 패키지의 자동 연결도 웹 반영과 기기 재검증이 끝난 뒤 확인한다. 앱 링크 대상은 https://fuel.digitie.mywire.org 의 /, /statistics, /public/fuel, /public/fuel/statistics다. API와 정적 파일은 제외한다.
 
 ```sh
-adb shell pm verify-app-links --re-verify fuel.digitie.org
-adb shell pm get-app-links fuel.digitie.org
+adb shell pm verify-app-links --re-verify org.digitie.fuel
+adb shell pm get-app-links org.digitie.fuel
 adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://fuel.digitie.mywire.org/statistics
 ```
 

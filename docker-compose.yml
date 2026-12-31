@@ -48,6 +48,11 @@ services:
       TRANSPORT_ADMIN_WRITE_TOKEN: "${TRANSPORT_ADMIN_WRITE_TOKEN:-}"
       TRANSPORT_PARKING_WEB_TOKEN: "${TRANSPORT_PARKING_WEB_TOKEN:-}"
       TRANSPORT_PARKING_WEB_TOKEN_NEXT: "${TRANSPORT_PARKING_WEB_TOKEN_NEXT:-}"
+      TRANSPORT_MAP_AUTH_DATABASE_URL: "${TRANSPORT_MAP_AUTH_DATABASE_URL:-}"
+      TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_ID: "${TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_ID:-}"
+      TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_SECRET: "${TRANSPORT_MAP_AUTH_GOOGLE_CLIENT_SECRET:-}"
+      TRANSPORT_MAP_AUTH_PKCE_SECRET: "${TRANSPORT_MAP_AUTH_PKCE_SECRET:-}"
+      TRANSPORT_MAP_AUTH_DOMAIN: "${TRANSPORT_MAP_AUTH_DOMAIN:-digitie.mywire.org}"
       TRANSPORT_EV_MAP_TOKEN: "${TRANSPORT_EV_MAP_TOKEN:-}"
       TRANSPORT_EV_MAP_TOKEN_NEXT: "${TRANSPORT_EV_MAP_TOKEN_NEXT:-}"
       TRANSPORT_FUEL_MAP_TOKEN: "${TRANSPORT_FUEL_MAP_TOKEN:-}"
@@ -119,7 +124,7 @@ services:
     networks:
       - kor-travel-transport-net
     ports:
-      - "${PUBLIC_API_PORT:-14001}:8000"
+      - "127.0.0.1:${PUBLIC_API_PORT:-14001}:8000"
     healthcheck:
       test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:8000/readyz"]
       interval: 30s

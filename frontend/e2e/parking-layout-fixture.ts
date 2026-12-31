@@ -61,6 +61,8 @@ export async function installParkingFixture(page: Page, options: ParkingFixtureO
     analytics_generated_at: analyticsGeneratedAt,
     analytics_age_seconds: analyticsGeneratedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(analyticsGeneratedAt)) / 1000)) : null,
   });
+  await page.route("**/map-auth/parking/session", route =>
+    route.fulfill({ json: { authenticated: true, remember_me: true } }));
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace(/^\/api\/(?:transport\/|backend\/v1\/|backend\/)/, "");

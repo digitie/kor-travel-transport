@@ -1,3 +1,4 @@
+import { defaultRemember } from "@kor-travel/ui/login-client";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -18,7 +19,7 @@ import {
 import { Action, useColors } from "./ui";
 
 export function Login({ phase, message }: ReturnType<typeof snapshot>) {
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(defaultRemember("google"));
   const c = useColors();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>

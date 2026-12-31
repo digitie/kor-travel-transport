@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { NextRequest } from "next/server";
 
+import { checkParkingSession, internalOrigin } from "@/lib/parking-auth.server";
 import { parkingMethod, parkingQueries } from "@/lib/parking-web-paths";
 
 const feeFields = new Set(["airport_code", "parking_lot_id", "vehicle_size", "entry_at", "exit_at"]);
@@ -55,16 +56,7 @@ async function feeBody(request: NextRequest) {
   }
 }
 
-function internalOrigin(base: string) {
-  try {
-    const url = new URL(base);
-    return url.origin === base && url.protocol === "http:" && ["127.0.0.1", "backend", "localhost"].includes(url.hostname);
-  } catch {
-    return false;
-  }
-}
-
-type ParkingRequest = { headers: Headers; body?: string } | { status: 400 | 403 | 404 | 503 };
+type ParkingRequest = { headers: Headers; body?: string } | { status: 400 | 401 | 403 | 404 | 503 };
 
 export async function parkingRequest(request: NextRequest, path: string, base: string): Promise<ParkingRequest | null> {
   // 배포 확인은 주차 권한과 독립적이다. 자격을 읽거나 요청 헤더를 복사하지 않는다.
@@ -74,7 +66,11 @@ export async function parkingRequest(request: NextRequest, path: string, base: s
   }
   const fields = parkingQueries.get(path);
   const token = process.env.TRANSPORT_PARKING_WEB_TOKEN;
-  if (!fields) return token ? { status: 404 } : null;
+  if (!fields) {
+    if (token) return { status: 404 };
+    const denied = await checkParkingSession(base, request.headers);
+    return denied ? { status: denied } : null;
+  }
   const fee = path === "v1/fees/calculate";
   if (request.method !== parkingMethod(path) || request.nextUrl.pathname !== "/api/backend/" + path) {
     return { status: 404 };
@@ -87,6 +83,8 @@ export async function parkingRequest(request: NextRequest, path: string, base: s
   }
   const body = fee ? await feeBody(request) : undefined;
   if (body === null) return { status: 400 };
+  const denied = await checkParkingSession(base, request.headers);
+  if (denied) return { status: denied };
   // Host, 전달 헤더, 쿠키, 외부 키와 요청자가 지정한 응답 형식을 모두 버린다.
   const headers = new Headers({
     accept: "application/json",

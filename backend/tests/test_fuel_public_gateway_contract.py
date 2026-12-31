@@ -45,7 +45,28 @@ def _proxied_locations(text):
     # 내부 확인 경로를 제외한 데이터 프록시 집합은 기존과 같아야 한다.
     auth = found.pop("location = /_map_check")
     assert "internal;" in auth and "auth_request off;" in auth
-    assert "proxy_pass https://$fuel_auth_host/map-auth/fuel/check;" in auth
+    assert "proxy_pass http://127.0.0.1:12302/map-auth/fuel/check;" in auth
+    callback = found.pop("location = /auth/oauth/google/callback")
+    android = found.pop("location ~ ^/map-auth/fuel-android/(start|exchange|native-start|session|logout)$")
+    native = found.pop("location = /map-auth/fuel-android/native-exchange")
+    assert "client_max_body_size 9k;" in native and "client_body_buffer_size 10k;" in native
+    assert "client_max_body_size 2k;" in android
+    assert "proxy_method POST;" in native
+    for block in (native, android):
+        for field in ("args", "http_origin", "http_cookie"):
+            assert f'if (${field} != "")' in block
+        assert "proxy_pass http://127.0.0.1:12302$uri;" in block
+    for block in (callback, android, native):
+        assert "auth_request off;" in block and "access_log off;" in block
+        assert "limit_req zone=fuel_login " in block
+        assert "X-Transport-" not in block and "$http_cookie;" not in block
+    assert "proxy_pass http://127.0.0.1:12302/auth/oauth/google/callback;" in callback
+    assert "Authorization" not in callback and "proxy_pass_request_body off;" in callback
+    assert "~^POST:/map-auth/fuel-android/(start|exchange|native-start|native-exchange|logout)$ 1;" in text
+    assert "~^GET:/map-auth/fuel-android/session$ 1;" in text
+    assert "proxy_method $request_method;" in android
+    assert "proxy_pass http://127.0.0.1:12302$uri;" in android
+    assert "proxy_set_header Authorization $http_authorization;" in android
     return found
 
 
@@ -146,7 +167,7 @@ def test_only_verified_sessions_reach_fuel_and_ev_readers():
     for app in ("ev", "fuel"):
         root = ROOT / "deploy" / f"transport-{app}"
         text = (root / "api-gateway.conf.template").read_text()
-        assert "ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1" in (root / "Dockerfile.gateway").read_text()
+        assert "resolver " not in text
         server = text.split("server {", 1)[1].split("    location", 1)[0]
         assert "auth_request /_map_check;" in server
         assert f"auth_request_set ${app}_check_status $upstream_status;" in server
@@ -157,7 +178,7 @@ def test_only_verified_sessions_reach_fuel_and_ev_readers():
         assert f'map ${app}_map_proof ${app}_reader {{\n    "" "";\n    default http://127.0.0.1:12302;\n}}' in text
         assert f"proxy_set_header X-Transport-Map-Client {app};" in server
         assert f"proxy_set_header X-Transport-Read-Proof ${app}_map_proof;" in server
-        assert text.count("auth_request off;") == 3
+        assert text.count("auth_request off;") == (6 if app == "fuel" else 4)
         for path in ("health", "readyz"):
             block = text.split(f"    location = /{path} {{", 1)[1].split("\n    }", 1)[0]
             assert "auth_request off;" in block
@@ -166,9 +187,27 @@ def test_only_verified_sessions_reach_fuel_and_ev_readers():
         assert "auth_request off;" in block
         assert "internal;" in block and "proxy_pass_request_body off;" in block
         assert "proxy_method GET;" in block and "proxy_pass_request_headers off;" in block
-        assert f"set ${app}_auth_host pinvi-api.digitie.mywire.org;" in block
-        assert f"proxy_pass https://${app}_auth_host/map-auth/{app}/check;" in block
-        assert "proxy_ssl_verify on;" in block and "proxy_ssl_server_name on;" in block
-        assert "proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;" in block
+        assert "proxy_set_header Host 127.0.0.1;" in block
+        assert f"proxy_pass http://127.0.0.1:12302/map-auth/{app}/check;" in block
+        assert "proxy_pass https:" not in text
         assert ("proxy_set_header Authorization $http_authorization;" in block) == (app == "fuel")
         assert text.count("proxy_set_header Cookie $http_cookie;") == 1
+
+
+def test_google_callbacks_use_only_their_fixed_service_header():
+    for app in ("fuel", "ev", "parking"):
+        config = ("transport-admin/parking-callback.conf" if app == "parking"
+                  else f"transport-{app}/api-gateway.conf.template")
+        text = (ROOT / "deploy" / config).read_text()
+        callback = text.split("    location = /auth/oauth/google/callback {", 1)[1].split("\n    }", 1)[0]
+        assert "proxy_pass_request_headers off;" in text.split("    location", 1)[0]
+        assert "proxy_pass_request_body off;" in callback
+        assert "if ($request_method != GET) { return 405; }" in callback
+        assert f"proxy_set_header X-KT-Login-Callback {app};" in callback
+        assert text.count("X-KT-Login-Callback") == 1
+        assert "proxy_pass http://127.0.0.1:12302/auth/oauth/google/callback;" in callback
+        if app == "parking":
+            assert "location / { return 404; }" in text and text.count("proxy_pass ") == 1
+            assert "access_log off;" in text
+        else:
+            assert "access_log off;" in callback and "auth_request off;" in callback

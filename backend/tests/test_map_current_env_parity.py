@@ -81,3 +81,14 @@ def test_api_and_code_server_read_the_same_map_flag_and_scope() -> None:
 def test_local_backend_reads_the_map_flag_too() -> None:
     backend = _environment(_services("docker-compose.yml").get("backend"))
     assert backend.get("TRANSPORT_MAP_CURRENT_ENABLED") == "${TRANSPORT_MAP_CURRENT_ENABLED:-false}"
+
+
+def test_login_configuration_only_reaches_api() -> None:
+    keys = {"TRANSPORT_MAP_AUTH_" + key for key in (
+        "DATABASE_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "PKCE_SECRET", "DOMAIN",
+    )}
+    for file in ("docker-compose.yml", "docker-compose.shared.yml", "docker-compose.ev.yml", "docker-compose.fuel.yml"):
+        for name, service in _services(file).items():
+            env = _environment(service)
+            assert keys.intersection(env) == (keys if name == "backend" else set())
+    assert "--no-access-log" in _services("docker-compose.shared.yml")["backend"]["command"]

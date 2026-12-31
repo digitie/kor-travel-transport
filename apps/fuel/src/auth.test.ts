@@ -3,12 +3,24 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
   request: vi.fn(),
+  nativeStart: vi.fn(),
+  module: vi.fn(),
+  signIn: vi.fn(),
+  clear: vi.fn(),
   open: vi.fn(),
   get: vi.fn(),
   save: vi.fn(),
   remove: vi.fn(),
 }));
-vi.mock("expo/fetch", () => ({ fetch: mock.request }));
+vi.mock("expo-modules-core", () => ({
+  requireOptionalNativeModule: mock.module,
+}));
+vi.mock("expo/fetch", () => ({
+  fetch: (url: string, init: RequestInit) =>
+    url === api + "native-start"
+      ? mock.nativeStart(url, init)
+      : mock.request(url, init),
+}));
 vi.mock("expo-web-browser", () => ({ openAuthSessionAsync: mock.open }));
 vi.mock("expo-secure-store", () => ({
   getItemAsync: mock.get,
@@ -38,7 +50,7 @@ vi.mock("expo-crypto", () => ({
 }));
 
 const google = "https://accounts.google.com/o/oauth2/v2/auth?test=1";
-const api = "https://pinvi-api.digitie.mywire.org/map-auth/fuel-android/";
+const api = "https://fuel-api.digitie.mywire.org/map-auth/fuel-android/";
 const gateway = "https://fuel-api.digitie.mywire.org/v1/transport/fuel/";
 const callback = "digitie-fuel://oauth";
 const bearer = "synthetic-test-session";
@@ -55,10 +67,13 @@ let data: typeof import("./api");
 beforeEach(async () => {
   vi.resetModules();
   vi.resetAllMocks();
+  // 기존 브라우저 경로 시험은 네이티브 시작을 지원하지 않는 서버를 사용한다.
+  mock.nativeStart.mockImplementation(async () => empty(404));
+  mock.module.mockReturnValue({ signIn: mock.signIn, clear: mock.clear });
   mock.get.mockResolvedValue(null);
   mock.open.mockResolvedValue({
     type: "success",
-    url: callback + "?map_code=one-use",
+    url: callback + "?map_code=" + "c".repeat(43),
   });
   auth = await import("./auth");
   data = await import("./api");
@@ -72,11 +87,136 @@ async function login(remember = true) {
   await Promise.all([auth.signIn(remember), auth.signIn(remember)]);
 }
 
+const native = { client_id: "fuel.example.test", nonce: "n".repeat(43) };
+const idToken = "synthetic.google.identity";
+
+it.each([true, false])(
+  "네이티브 계정 선택과 세션 교환은 한 번만 하고 앱 세션만 보관한다 (유지 %s)",
+  async (remember) => {
+    await auth.verifySession();
+    mock.nativeStart.mockResolvedValueOnce(json(native));
+    mock.signIn.mockResolvedValueOnce(idToken);
+    mock.request.mockResolvedValueOnce(
+      json({ ...decision(remember), token: bearer }),
+    );
+    await Promise.all([auth.signIn(remember), auth.signIn(remember)]);
+    expect(mock.module).toHaveBeenCalledExactlyOnceWith("KTGoogleSignIn");
+    expect(mock.nativeStart).toHaveBeenCalledExactlyOnceWith(
+      api + "native-start",
+      expect.objectContaining({
+        ...common,
+        method: "POST",
+        body: JSON.stringify({ remember_me: remember }),
+      }),
+    );
+    expect(mock.signIn).toHaveBeenCalledExactlyOnceWith(
+      native.client_id,
+      native.nonce,
+    );
+    expect(mock.request).toHaveBeenCalledExactlyOnceWith(
+      api + "native-exchange",
+      expect.objectContaining({
+        ...common,
+        method: "POST",
+        body: JSON.stringify({ id_token: idToken, nonce: native.nonce }),
+      }),
+    );
+    expect(mock.open).not.toHaveBeenCalled();
+    expect(auth.activeSession()?.token).toBe(bearer);
+    if (remember)
+      expect(mock.save).toHaveBeenCalledExactlyOnceWith(
+        "fuel.android.session.v1",
+        bearer,
+      );
+    else expect(mock.save).not.toHaveBeenCalled();
+    mock.clear.mockRejectedValueOnce(Error());
+    mock.request.mockResolvedValueOnce(empty(204));
+    await auth.signOut();
+    expect(mock.clear).toHaveBeenCalledOnce();
+    expect(mock.remove).toHaveBeenCalledTimes(Number(remember));
+    expect(mock.request.mock.lastCall![0]).toBe(api + "logout");
+    expect(auth.snapshot()).toEqual({ phase: "guest", message: undefined });
+  },
+);
+
+it("계정 초기화 중에도 서버와 저장소를 비우고 완료 전까지 다시 로그인하지 않는다", async () => {
+  mock.get.mockResolvedValueOnce(bearer);
+  mock.request.mockResolvedValueOnce(json(decision()));
+  await auth.verifySession();
+  const gate = Promise.withResolvers<void>();
+  mock.clear.mockReturnValueOnce(gate.promise);
+  mock.request.mockResolvedValueOnce(empty(204));
+  const pending = auth.signOut();
+  expect(auth.activeSession()).toBeUndefined();
+  expect(mock.remove).toHaveBeenCalledOnce();
+  expect(mock.request.mock.lastCall![0]).toBe(api + "logout");
+  await auth.signIn(true);
+  expect(mock.nativeStart).not.toHaveBeenCalled();
+  gate.resolve();
+  await pending;
+  expect(auth.snapshot().phase).toBe("guest");
+});
+
+it.each(["CANCELLED", "FAILED", "OTHER"])(
+  "계정 선택 오류 %s 후 브라우저와 토큰 교환을 열지 않는다",
+  async (code) => {
+    await auth.verifySession();
+    mock.nativeStart.mockResolvedValueOnce(json(native));
+    mock.signIn.mockRejectedValueOnce(Object.assign(Error(idToken), { code }));
+    await auth.signIn(true);
+    expect(auth.snapshot().phase).toBe("guest");
+    expect(auth.snapshot().message).toContain(
+      code === "CANCELLED" ? "취소" : "실패",
+    );
+    expect(auth.snapshot().message).not.toContain(idToken);
+    expect(mock.open).not.toHaveBeenCalled();
+    expect(mock.request).not.toHaveBeenCalled();
+    expect(mock.save).not.toHaveBeenCalled();
+  },
+);
+
+it("시작 실패와 교환 404는 웹 폴백 대상이 아니다", async () => {
+  await auth.verifySession();
+  for (const response of [
+    empty(401),
+    empty(503),
+    json({ nonce: native.nonce }),
+  ]) {
+    mock.nativeStart.mockResolvedValueOnce(response);
+    await auth.signIn(true);
+    expect(auth.snapshot().phase).toBe("guest");
+  }
+  mock.nativeStart.mockRejectedValueOnce({ code: "UNAVAILABLE" });
+  await auth.signIn(true);
+  expect(mock.signIn).not.toHaveBeenCalled();
+  mock.nativeStart.mockResolvedValueOnce(json(native));
+  mock.signIn.mockResolvedValueOnce(idToken);
+  mock.request.mockResolvedValueOnce(empty(404));
+  await auth.signIn(true);
+  expect(mock.request).toHaveBeenCalledOnce();
+  expect(mock.request.mock.calls[0][0]).toBe(api + "native-exchange");
+  expect(auth.snapshot().phase).toBe("guest");
+  expect(mock.open).not.toHaveBeenCalled();
+  expect(mock.save).not.toHaveBeenCalled();
+});
+
+it("기기에서 네이티브 인증을 지원하지 않을 때만 같은 유지 설정으로 브라우저를 연다", async () => {
+  mock.nativeStart.mockResolvedValueOnce(json(native));
+  mock.signIn.mockRejectedValueOnce({ code: "UNAVAILABLE" });
+  await login(false);
+  expect(mock.open).toHaveBeenCalledExactlyOnceWith(google, callback);
+  expect(JSON.parse(mock.request.mock.calls[0][1].body).remember_me).toBe(
+    false,
+  );
+  expect(auth.activeSession()?.remember).toBe(false);
+});
+
 it("로그인 전 지도 요청을 막고 S256 교환 결과만 기억하며 로그아웃한다", async () => {
   await expect(data.get("fuel/stations")).rejects.toMatchObject({
     status: 401,
   });
   expect(mock.request).not.toHaveBeenCalled();
+  expect(mock.nativeStart).not.toHaveBeenCalled();
   await login();
   expect(mock.open).toHaveBeenCalledExactlyOnceWith(google, callback);
   expect(mock.request).toHaveBeenCalledTimes(2);
@@ -93,7 +233,7 @@ it("로그인 전 지도 요청을 막고 S256 교환 결과만 기억하며 로
     remember_me: true,
   });
   expect(JSON.parse(mock.request.mock.calls[1][1].body)).toEqual({
-    code: "one-use",
+    code: "c".repeat(43),
     code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
   });
   expect(mock.save).toHaveBeenCalledExactlyOnceWith(
@@ -320,7 +460,7 @@ it("로그인 전 도착한 지도 링크를 콜백·초기 URL이 덮지 않고
   send({
     url: data.ORIGIN + "/?station=101&latitude=37.4&longitude=127&product=D047",
   });
-  send({ url: callback + "?map_code=one-use" });
+  send({ url: callback + "?map_code=" + "c".repeat(43) });
   await login();
   expect(emit).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({

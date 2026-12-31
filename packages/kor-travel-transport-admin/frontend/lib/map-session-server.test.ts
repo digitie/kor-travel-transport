@@ -40,7 +40,7 @@ it("웹 교환은 해당 쿠키만 설정하고 본문에서 토큰과 다른 �
   expect(await response.json()).toEqual({ authenticated: true, remember_me: false });
   expect(response.headers.getSetCookie()).toEqual([session + "; Path=/; Secure; HttpOnly; SameSite=Lax"]);
   const [url, init] = fetcher.mock.calls[0];
-  expect(url).toBe("https://pinvi-api.digitie.mywire.org/map-auth/fuel/exchange");
+  expect(url).toBe("http://127.0.0.1:12302/map-auth/fuel/exchange");
   expect(init.headers.has("authorization")).toBe(false);
   expect(init.headers.get("cookie")).toBe(session);
 });

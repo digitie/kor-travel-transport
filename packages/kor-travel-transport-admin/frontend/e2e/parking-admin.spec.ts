@@ -290,6 +290,8 @@ for (const width of [375, 1440]) test(`공개 parking-radar 네 경로 회귀 ${
   test.skip(!process.env.E2E_PUBLIC_PARKING_BASE, "별도 공개 앱 로컬 미리보기 필요");
   await page.setViewportSize({ width, height: 900 }); await fixture(page);
   const base = process.env.E2E_PUBLIC_PARKING_BASE!;
+  await page.route(new URL("/map-auth/parking/session", base).href, route =>
+    route.fulfill({ json: { authenticated: true, remember_me: true } }));
   await page.goto(`${base}/`); await expect(page.getByText("현재 잔여 주차면", { exact: true })).toBeVisible();
   await expect(page.locator(".parking-pie-canvas canvas").first()).toBeVisible();
   await page.goto(`${base}/analytics`); await expect(visibleHeatmap(page)).toBeVisible();

@@ -1,34 +1,18 @@
+import { createMapAuthClient, createWebProof } from "@kor-travel/ui/login-client";
+
 export type MapClient = "ev" | "fuel";
 export const expired = "map-session-expired";
 export function checkMapSession(response: Pick<Response, "status">) {
   if (response.status === 401 && typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new Event(expired));
 }
 
-function base64url(bytes: Uint8Array) {
-  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-async function request(client: MapClient, action: string, data?: object) {
-  const response = await fetch("/map-auth/" + client + "/" + action, {
-    method: data ? "POST" : "GET", cache: "no-store", credentials: "same-origin", redirect: "error",
-    headers: data ? { "content-type": "application/json" } : undefined,
-    body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(12000),
-  });
-  if (response.status === 401 && action === "session") return null;
-  if (!response.ok) throw new Error("인증 요청 실패");
-  return response.status === 204 ? null : response.json();
-}
-
 export async function beginLogin(client: MapClient, remember: boolean) {
-  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  const start = await request(client, "start", { remember_me: remember, code_challenge: base64url(new Uint8Array(digest)) });
-  const target = new URL(start.authorize_url);
-  if (target.origin !== "https://accounts.google.com" || target.username || target.password) throw new Error("인증 주소 오류");
+  const { verifier, challenge } = await createWebProof();
+  const target = await createMapAuthClient(client).start(challenge, remember);
   sessionStorage.setItem("kt-map-login-" + client, JSON.stringify({
     verifier, saved: Date.now(), target: location.pathname + location.search,
   }));
-  location.assign(target.href);
+  location.assign(target);
 }
 
 export function returnPath(client: MapClient, raw: string) {
@@ -38,7 +22,7 @@ export function returnPath(client: MapClient, raw: string) {
 }
 
 export async function signedIn(client: MapClient) {
-  return (await request(client, "session"))?.authenticated === true;
+  return (await createMapAuthClient(client).session())?.authenticated === true;
 }
 
 export async function finishLogin(client: MapClient) {
@@ -61,7 +45,7 @@ export async function finishLogin(client: MapClient) {
       !("target" in savedLogin) || typeof savedLogin.target !== "string") return false;
   const { saved, verifier, target } = savedLogin;
   if (!Number.isFinite(saved) || Date.now() - saved > 600000 || !/^[\w-]{43}$/.test(verifier)) return false;
-  const result = await request(client, "exchange", { code: params.get("map_code"), code_verifier: verifier });
+  const result = await createMapAuthClient(client).exchange(params.get("map_code")!, verifier);
   if (result?.authenticated !== true || !await signedIn(client)) return false;
   const path = returnPath(client, target);
   if (path !== location.pathname + location.search) {
@@ -72,7 +56,7 @@ export async function finishLogin(client: MapClient) {
 }
 
 export async function endLogin(client: MapClient) {
-  await request(client, "logout", {});
+  await createMapAuthClient(client).logout();
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("kt-map-" + client) : null;
   channel?.postMessage("logout");
   channel?.close();

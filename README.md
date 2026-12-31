@@ -108,7 +108,7 @@ docker compose up -d
 
 현재 Transport는 Odroid의 NVMe에 배포한다. backend12302/web12303,
 gateway12301/admin12305/code-server12306이며 project는 `kor-travel-transport` 하나다.
-공개 주소는 기존 pr/pr-api 도메인을 사용한다. 배포 대상은 Manager 정본의 host로 검증한다.
+Parking Radar 웹은 pr에서 Google 로그인을 요구한다. pr-api는 전환 후 [콜백 전용 포트 12311](docs/runbooks/external-api-keys.md)에만 연결한다. 배포 대상은 Manager 정본의 host로 검증한다.
 
 앱은 `/home/digitie/apps/kor-travel-transport`, 환경 정본은
 `/opt/kor-travel-odroid/transport.env`와 동일 내용의 앱 `.env.prod`다.
@@ -128,7 +128,7 @@ Manager PR530의 검증 JSON에 있는 targets.transport.host → hosts.<key>.ad
 ```bash
 curl -fsS http://${TRANSPORT_HOST}:12302/health
 curl -fsS http://${TRANSPORT_HOST}:12303/
-curl -fsS https://pr-api.digitie.mywire.org/health
+test "$(curl -sS -o /dev/null -w '%{http_code}' https://pr-api.digitie.mywire.org/health)" = 404
 curl -fsS https://pr.digitie.mywire.org/api/backend/health
 ```
 

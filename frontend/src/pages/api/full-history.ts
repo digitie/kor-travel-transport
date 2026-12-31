@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { pipeline } from "node:stream";
 
+import { checkParkingSession } from "@/lib/parking-auth.server";
 import { NO_STORE, openFullHistory, problemBody } from "@/lib/full-history-proxy";
 
 /**
@@ -25,7 +26,7 @@ function header(req: NextApiRequest, name: string): string | null {
   return Array.isArray(value) ? value.join(", ") : value ?? null;
 }
 
-function sendProblem(res: NextApiResponse, status: 404 | 502 | 503 | 504, detail: string) {
+function sendProblem(res: NextApiResponse, status: 401 | 404 | 502 | 503 | 504, detail: string) {
   res.statusCode = status;
   res.setHeader("content-type", "application/problem+json");
   res.setHeader("cache-control", NO_STORE);
@@ -39,6 +40,16 @@ export default async function fullHistory(req: NextApiRequest, res: NextApiRespo
   // 응답(422)을 그대로 넘긴다(App Router 경로와 같은 결과).
   if (process.env.TRANSPORT_PARKING_WEB_TOKEN || (method !== "GET" && method !== "HEAD")) {
     sendProblem(res, 404, "Not found");
+    return;
+  }
+  const headers = new Headers();
+  for (const name of ["cookie", "origin", "authorization"]) {
+    const value = header(req, name);
+    if (value !== null) headers.set(name, value);
+  }
+  const denied = await checkParkingSession(BACKEND_INTERNAL_URL, headers);
+  if (denied) {
+    sendProblem(res, denied, "주차 웹 요청을 확인해 주세요.");
     return;
   }
   const controller = new AbortController();

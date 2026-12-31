@@ -244,6 +244,7 @@ def test_parking_reader_cannot_be_reused(guarded):
     url = "/v1/dashboard/bootstrap"
     for extra in (
         {READ_PROOF: PARKING}, {"x-transport-map-client": "fuel"}, {"authorization": "invalid"},
+        {"cookie": "__Host-kt-parking=ignored"}, {"x-kt-login-callback": "parking"},
         {"x-transport-admin-token": "invalid"}, {POLICY.header: "invalid"},
     ):
         assert guarded.get(url, headers=header | extra).status_code == 401

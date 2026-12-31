@@ -1,19 +1,25 @@
+import {
+  createMapAuthClient,
+  signInAndroidGoogle,
+  type AndroidGoogleBridge,
+} from "@kor-travel/ui/login-client";
 import { fromByteArray } from "base64-js";
 import * as Crypto from "expo-crypto";
+import { requireOptionalNativeModule } from "expo-modules-core";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import { fetch as nativeFetch } from "expo/fetch";
 import { z } from "zod";
 
-const endpoint = "https://pinvi-api.digitie.mywire.org/map-auth/fuel-android/";
+const bridge =
+  requireOptionalNativeModule<AndroidGoogleBridge>("KTGoogleSignIn");
+const auth = createMapAuthClient("fuel-android", {
+  origin: "https://fuel-api.digitie.mywire.org",
+  fetch: nativeFetch,
+});
 export const callback = "digitie-fuel://oauth";
 const key = "fuel.android.session.v1";
 const tokenFormat = z.string().regex(/^[A-Za-z0-9._~-]{1,1024}$/);
-const verified = z.object({
-  authenticated: z.literal(true),
-  remember_me: z.boolean(),
-});
-const exchange = verified.extend({ token: tokenFormat });
 type Access = { token: string; remember: boolean; controller: AbortController };
 type Phase =
   "initial" | "busy" | "guest" | "ready" | "locked" | "retry" | "cleanup";
@@ -37,38 +43,29 @@ function show(phase: Phase, message?: string) {
 const base64url = (value: string) =>
   value.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-async function authRequest(
-  path: "start" | "exchange" | "session" | "logout",
-  body?: object,
-  token?: string,
-) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+async function authorize(remember: boolean) {
+  let nonce: string;
+  let idToken: string;
   try {
-    const response = await nativeFetch(endpoint + path, {
-      method: body ? "POST" : "GET",
-      headers: {
-        "Cache-Control": "no-store",
-        ...(body && { "Content-Type": "application/json" }),
-        ...(token && { Authorization: "Bearer " + token }),
-      },
-      body: body && JSON.stringify(body),
-      signal: controller.signal,
-      credentials: "omit",
-      redirect: "error",
+    const start = await auth.nativeStart(remember);
+    nonce = start.nonce;
+    idToken = await signInAndroidGoogle({
+      clientId: start.client_id,
+      nonce,
+      bridge,
     });
-    if (response.status === 401 && token) return null;
-    if (path === "logout" && response.status === 204) return null;
-    if (response.status !== 200 || path === "logout") throw Error();
-    const result: unknown = await response.json();
-    if (!result) throw Error();
-    return result;
-  } finally {
-    clearTimeout(timer);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error) {
+      if (error.code === "CANCELLED") return null;
+      if (error.code === "UNAVAILABLE") return authorizeWeb(remember);
+    }
+    throw error;
   }
+  // ID 토큰 교환을 시작한 뒤에는 브라우저 로그인을 다시 열지 않는다.
+  return auth.nativeExchange(idToken, nonce);
 }
 
-async function authorize(remember: boolean) {
+async function authorizeWeb(remember: boolean) {
   // 검증 문자열과 일회용 코드는 이 브라우저 호출 동안에만 유지한다.
   const bytes = await Crypto.getRandomBytesAsync(32);
   const verifier = base64url(fromByteArray(bytes));
@@ -77,19 +74,7 @@ async function authorize(remember: boolean) {
     verifier,
     { encoding: Crypto.CryptoEncoding.BASE64 },
   );
-  const start = await authRequest("start", {
-    code_challenge: base64url(challenge),
-    remember_me: remember,
-  });
-  const { authorize_url: url } = z
-    .object({ authorize_url: z.string() })
-    .parse(start);
-  if (
-    !url.startsWith("https://accounts.google.com/") ||
-    /[\s\\]/.test(url) ||
-    new URL(url).origin !== "https://accounts.google.com"
-  )
-    throw Error();
+  const url = await auth.start(base64url(challenge), remember);
   const result = await WebBrowser.openAuthSessionAsync(url, callback);
   if (
     result.type !== "success" ||
@@ -101,9 +86,7 @@ async function authorize(remember: boolean) {
       result.url,
     )?.[1];
   if (!code) throw Error();
-  return exchange.parse(
-    await authRequest("exchange", { code, code_verifier: verifier }),
-  );
+  return auth.exchange(code, verifier);
 }
 
 const expired = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
@@ -113,21 +96,30 @@ export function retryCleanup() {
   if (view.phase === "cleanup") return clearSession();
 }
 
+async function clearGoogle() {
+  try {
+    await bridge?.clear();
+  } catch {
+    // 기기 계정 선택 기록을 지우지 못해도 앱 세션 삭제와 서버 폐기는 계속한다.
+  }
+}
+
 async function clearSession(
   message?: string,
   remember = true,
   revoke?: string,
+  clearing?: Promise<void>,
 ) {
   show("busy");
   // 서버 응답을 기다리는 동안 앱이 닫혀도 기기에 세션이 남지 않도록 동시에 지운다.
   const remote = revoke
-    ? authRequest("logout", {}, revoke).then(
+    ? auth.logout(revoke).then(
         () => true,
         () => false,
       )
     : true;
   try {
-    if (remember) await SecureStore.deleteItemAsync(key);
+    await Promise.all([remember && SecureStore.deleteItemAsync(key), clearing]);
     show(
       "guest",
       (await remote)
@@ -135,6 +127,7 @@ async function clearSession(
         : "이 기기에서 로그아웃했습니다. 서버의 세션 종료는 확인하지 못했습니다.",
     );
   } catch {
+    await clearing;
     show("cleanup", "저장된 로그인을 삭제하지 못했습니다. 다시 시도해 주세요.");
   }
 }
@@ -193,8 +186,8 @@ export async function verifySession() {
       return;
     }
     const remember = access?.remember ?? true;
-    const session = await authRequest("session", undefined, token);
-    if (session === null || verified.parse(session).remember_me !== remember) {
+    const session = await auth.session(token);
+    if (session === null || session.remember_me !== remember) {
       access = undefined;
       await clearSession(expired, remember);
       return;
@@ -218,17 +211,19 @@ export async function signOut() {
   const previous = access;
   access = undefined;
   previous?.controller.abort();
-  let token: string | null;
+  const clearing = clearGoogle();
+  let token: string | null = null;
+  let message: string | undefined;
   try {
     token = previous?.token ?? (await SecureStore.getItemAsync(key));
   } catch {
-    await clearSession("서버의 세션 종료는 확인하지 못했습니다.");
-    return;
+    message = "서버의 세션 종료는 확인하지 못했습니다.";
   }
   await clearSession(
-    undefined,
+    message,
     previous?.remember,
     tokenFormat.safeParse(token).data,
+    clearing,
   );
 }
 

@@ -62,12 +62,10 @@ map $ev_map_proof $ev_reader {
     "" "";
     default http://127.0.0.1:12302;
 }
+limit_req_zone $binary_remote_addr zone=ev_login:1m rate=10r/s;
 server {
     listen 0.0.0.0:${TRANSPORT_EV_API_PORT} sndbuf=256k;
     server_name _;
-    # 공식 nginx 진입점이 컨테이너의 DNS 설정을 읽는다. DNS·인증 장애 중에도 상태 경로는 동작한다.
-    resolver ${NGINX_LOCAL_RESOLVERS} valid=60s ipv6=off;
-    resolver_timeout 3s;
     auth_request /_map_check;
     auth_request_set $ev_check_status $upstream_status;
     proxy_ignore_headers X-Accel-Redirect;
@@ -122,6 +120,21 @@ server {
         proxy_pass http://127.0.0.1:12302/readyz;
     }
 
+    location = /auth/oauth/google/callback {
+        auth_request off;
+        access_log off;
+        if ($request_uri !~ "^/auth/oauth/google/callback(?:[?]|$)") { return 404; }
+        if ($request_method != GET) { return 405; }
+        limit_req zone=ev_login burst=30 nodelay;
+        limit_req_status 429;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host 127.0.0.1;
+        proxy_set_header X-KT-Login-Callback ev;
+        proxy_redirect off;
+        proxy_pass http://127.0.0.1:12302/auth/oauth/google/callback;
+    }
+
     location = /_map_check {
         internal;
         auth_request off;
@@ -130,23 +143,17 @@ server {
         if ($http_origin !~ "^$|^https://ev[.]digitie[.]mywire[.]org$") { return 401; }
 
         # 고정된 확인 경로에 자격 정보만 보낸다. 원래 경로, 질의, 요청 본문은 보내지 않는다.
-        set $ev_auth_host pinvi-api.digitie.mywire.org;
         proxy_method GET;
         proxy_pass_request_headers off;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
-        proxy_set_header Host $ev_auth_host;
+        proxy_set_header Host 127.0.0.1;
         proxy_set_header Cookie $http_cookie;
         proxy_set_header Origin $http_origin;
-        proxy_ssl_server_name on;
-        proxy_ssl_name $ev_auth_host;
-        proxy_ssl_verify on;
-        proxy_ssl_verify_depth 4;
-        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
         proxy_connect_timeout 3s;
         proxy_read_timeout 5s;
         proxy_next_upstream off;
-        proxy_pass https://$ev_auth_host/map-auth/ev/check;
+        proxy_pass http://127.0.0.1:12302/map-auth/ev/check;
     }
 
     location / {

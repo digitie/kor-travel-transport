@@ -9,7 +9,7 @@ description = "Integrated domestic travel transport data API"
 requires-python = ">=3.14"
 license = { text = "GPL-3.0-or-later" }
 dependencies = [
-  "kor-travel-common[dagster,ops,reverse-address,secrets,web] @ git+https://github.com/digitie/kor-travel-common.git@f7859f38624430f0a101bb69ff90ea9930060ec4#subdirectory=packages/py/kor-travel-common",
+  "kor-travel-common[dagster,ops,reverse-address,secrets,service-login,web] @ git+https://github.com/digitie/kor-travel-common.git@0f3f06167fe9ce615b285f4fdee28658be0128ca#subdirectory=packages/py/kor-travel-common",
   "aiosqlite>=0.22,<1.0",
   "alembic==1.20.1",
   "asyncpg==0.32.0",

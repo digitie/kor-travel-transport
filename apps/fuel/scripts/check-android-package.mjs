@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 // 이전 prebuild의 Android 소스가 남았으면 서명 전에 중단한다.
 export function checkAndroidPackage(read) {
   const id = JSON.parse(read("app.json")).expo.android.package;
-  if (id !== "fuel.digitie.org") {
+  if (id !== "org.digitie.fuel") {
     throw new Error("Fuel Android 패키지가 릴리스 대상과 다릅니다.");
   }
   const gradle = read("android/app/build.gradle");

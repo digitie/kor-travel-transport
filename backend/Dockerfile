@@ -6,8 +6,8 @@ FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5
 WORKDIR /ui/packages/kor-travel-fuel-mcp-ui
 COPY packages/kor-travel-fuel-mcp-ui/package.json packages/kor-travel-fuel-mcp-ui/package-lock.json packages/kor-travel-fuel-mcp-ui/.npmrc ./
 # 배포 입력 검사는 정적 COPY만 허용한다. 패키지 갱신 시 MCP UI 잠금 파일과 함께 아래 파일명을 바꾼다.
-COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.18.2.tgz \
-     packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.18.2.tgz \
+COPY packages/kor-travel-transport-admin/frontend/vendor/kor-travel-tokens-1.19.0.tgz \
+     packages/kor-travel-transport-admin/frontend/vendor/kor-travel-ui-1.19.0.tgz \
      packages/kor-travel-transport-admin/frontend/vendor/vworld-map-core-1.2.0.tgz \
      packages/kor-travel-transport-admin/frontend/vendor/vworld-map-web-1.2.0.tgz \
      /ui/packages/kor-travel-transport-admin/frontend/vendor/
@@ -141,6 +141,7 @@ COPY transport.override.yml /app/compose-contract/transport.override.yml
 COPY deploy/transport-admin /app/compose-contract/deploy/transport-admin
 COPY docker-compose.fuel.yml /app/compose-contract/docker-compose.fuel.yml
 COPY deploy/transport-fuel /app/compose-contract/deploy/transport-fuel
+COPY deploy/transport-ev /app/compose-contract/deploy/transport-ev
 COPY packages/kor-travel-transport-admin/frontend /app/compose-contract/packages/kor-travel-transport-admin/frontend
 
 COPY backend/entrypoint.sh /entrypoint.sh
@@ -162,4 +163,4 @@ EXPOSE 8000
 USER 10001:10001
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--ws-max-size", "16384"]
+CMD ["uvicorn", "app.main:app", "--no-access-log", "--host", "0.0.0.0", "--port", "8000", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--ws-max-size", "16384"]
