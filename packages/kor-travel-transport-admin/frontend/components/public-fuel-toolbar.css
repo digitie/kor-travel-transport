@@ -68,9 +68,11 @@
   position: relative; grid-area: 2 / 1; z-index: 1; width: 100%; min-width: 0; min-height: 0; margin: calc(0px - var(--fuel-sheet-lap)) 0 0; padding: 0 max(env(safe-area-inset-right), 50% - 320px) env(safe-area-inset-bottom) max(env(safe-area-inset-left), 50% - 320px);
   border-radius: 24px 24px 0 0; background: var(--card); box-shadow: 0 -2px 14px color-mix(in srgb, var(--text-primary) 14%, transparent);
 }
+/* 글자를 크게 키워도 지도와 위쪽 단추를 남긴다. 넘치면 목록 머리까지 함께 스크롤한다. */
+.fuel-station-panel { max-height: 60dvh; overflow: hidden auto; overscroll-behavior: contain; }
 .fuel-station-panel::before { content: ""; display: block; width: 32px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--control-line); translate: 0 8px; }
-.fuel-station-panel > header { display: flex; align-items: center; min-height: 48px; padding: 12px 8px 4px 20px; }
-.fuel-station-panel > header > div:first-child { flex: 1; min-width: 0; }
+.fuel-station-panel > header { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; min-height: 48px; padding: 12px 8px 4px 20px; }
+.fuel-station-panel > header > div:first-child { flex: 1 1 5.5rem; min-width: 0; }
 .fuel-station-panel h2 { font-size: 1rem; font-weight: 700; line-height: 1.35; }
 .fuel-station-panel header > span:not(.sr-only) { padding: 0 12px; font-size: .875rem; font-weight: 600; }
 .fuel-station-panel .fuel-station-scope { color: var(--text-secondary); font-size: .875rem; line-height: 1.35; word-break: keep-all; }
@@ -83,7 +85,7 @@
 /* 유종마다 한 칸: 최저가를 크게, 평균과 주유소 수를 그 아래에. 휴대폰은 옆으로 밀고, 왼쪽 칸에서는 줄을 바꾼다. */
 .public-fuel-summary { padding: 4px 0 12px; }
 .public-fuel-summary > p { padding: 8px 20px; color: var(--text-secondary); font-size: .875rem; }
-.public-fuel-summary-values { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(calc(50% - 4px), 1fr); gap: 8px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 16px; }
+.public-fuel-summary-values { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max(50% - 4px, 8.5rem), 1fr); gap: 8px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 16px; }
 .public-fuel-summary-product { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 4px; padding: 10px 14px; border-radius: 12px; background: var(--surface-subtle); scroll-snap-align: start; }
 .public-fuel-summary-count { white-space: nowrap; }
 /* 조회하는 동안에도 칸의 높이를 지켜 목록이 밀리지 않는다. 좁은 화면은 평균과 주유소 수가 두 줄이다. */
@@ -92,9 +94,9 @@
 .public-fuel-summary-product :is(h3, dt, dd) { color: var(--text-secondary); font-size: .875rem; font-weight: 400; line-height: 1.4; }
 .public-fuel-summary-product dl, .public-fuel-summary-product dl > div:first-child { display: contents; }
 .public-fuel-summary-product dl > div:first-child > dd { grid-column: 1 / -1; color: var(--text-primary); font-size: 1.25rem; font-weight: 700; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.public-fuel-summary-product dl > div:last-child { grid-column: 1 / -1; display: flex; gap: 4px; }
-.public-fuel-summary-product dl > div:last-child > * { font-size: .75rem; }
-.public-fuel-summary-product dl > div:last-child > dt { flex: none; }
+.public-fuel-summary-product dl > div:last-child { grid-column: 1 / -1; font-size: .75rem; line-height: 1.4; }
+.public-fuel-summary-product dl > div:last-child > * { display: inline; font-size: .75rem; }
+.public-fuel-summary-product dl > div:last-child > dt { margin-right: 4px; }
 .public-fuel-summary-empty { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); padding-right: 40px; }
 .public-fuel-summary-empty p { min-height: 28px; align-content: center; color: var(--text-secondary); font-size: .875rem; }
 .public-fuel-summary-product small { margin-left: 1px; font-size: .75rem; font-weight: 400; }
@@ -162,7 +164,7 @@
   .public-fuel-chip:not(.public-fuel-filter-trigger, [aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--line); }
   .public-fuel-location-status { border: 1px solid var(--line); }
   .public-fuel-surface .kt-map-stage-overlays { top: max(12px, env(safe-area-inset-top)); }
-  .fuel-station-panel { grid-area: 2 / 1; margin: 0; padding-inline: env(safe-area-inset-left) 0; border-radius: 0; box-shadow: none; overflow-y: auto; overscroll-behavior: contain; }
+  .fuel-station-panel { grid-area: 2 / 1; max-height: none; margin: 0; padding-inline: env(safe-area-inset-left) 0; border-radius: 0; box-shadow: none; overflow-y: auto; overscroll-behavior: contain; }
   .fuel-station-panel::before { display: none; }
   .fuel-station-panel > header { padding-top: 4px; }
   .fuel-station-scroll { height: auto; overflow: visible; }
@@ -181,7 +183,7 @@
   .public-fuel-brand svg { width: 20px; height: 20px; }
   .public-fuel-top .map-logout { grid-area: 1 / 2; margin-right: -8px; }
   .public-fuel-region { grid-column: 1 / -1; }
-  .public-fuel-summary-values { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
+  .public-fuel-summary-values { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); overflow: visible; }
   .fuel-station-panel { display: flex; flex-direction: column; overflow: hidden; }
   .fuel-station-scroll:not([hidden]) { flex: 1; min-height: 0; overflow-y: auto; }
   .public-fuel-surface .maplibregl-ctrl-bottom-right > .maplibregl-ctrl-group { position: absolute; right: 12px; bottom: 100px; display: grid; gap: 8px; margin: 0; border-radius: 0; background: none; box-shadow: none; }

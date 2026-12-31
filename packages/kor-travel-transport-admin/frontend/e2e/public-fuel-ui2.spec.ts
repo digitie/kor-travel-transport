@@ -485,6 +485,11 @@ for (const width of [320, 360, 390, 768, 1440]) for (const text of [100, 200]) {
     for (const box of [...rows[0], ...rows[2]]) { expect(box.width).toBeGreaterThanOrEqual(48); expect(box.height).toBeGreaterThanOrEqual(48); }
     const apart = ([a, b]: (typeof rows)[number]) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
     expect(rows.map(apart)).toEqual([true, true, true]);
+    // 목록이 커져도 위쪽 단추를 덮거나 그 밑으로 들어가지 않고, 목록 머리와 평균·최저 칸의 글자가 칸을 넘지 않는다.
+    const top = (await topBarOf(page).boundingBox())!, sheet = (await list.boundingBox())!;
+    expect(sheet.y).toBeGreaterThanOrEqual(top.y + top.height - 1);
+    expect(await list.locator("header > div, header p, .public-fuel-summary-product, .public-fuel-summary-product *").evaluateAll(nodes => nodes
+      .filter(node => node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1).map(node => node.outerHTML.slice(0, 80)))).toEqual([]);
     // 글자를 키워도 유종 이름이 잘리지 않는다.
     expect(await topBarOf(page).locator(".public-fuel-filter-trigger-value").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect(await noHorizontalScroll(page)).toBe(true);
