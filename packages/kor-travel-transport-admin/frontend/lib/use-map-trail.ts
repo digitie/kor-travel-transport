@@ -1,0 +1,102 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Map as MapLibreMap } from "maplibre-gl";
+
+type View = { center: [number, number]; zoom: number };
+/** 상세를 열기 직전의 자리. `after`보다 나중에 남긴 자리는 상세를 연 채 옮긴 것이다. */
+type Home = View & { after: number };
+/** 앱이 지도를 옮기기 직전에 보던 자리. `with`는 지도와 함께 되돌릴 화면 상태다(고른 지역 등). */
+export type MapSpot<T> = View & { id: number; with: T; undo?: () => void; home?: Home };
+/** `undo`는 옮기면서 바뀐 것을 되돌린다. `detail`은 옮기면서 상세를 닫는다는 뜻이고, 돌아오면 그 상세가 다시 열린다. */
+type Leaving = { undo?: () => void; detail?: boolean };
+const LIMIT = 20;
+
+function viewOf(map: MapLibreMap): View {
+  const { lng, lat } = map.getCenter();
+  return { center: [lng, lat], zoom: map.getZoom() };
+}
+const same = (a: View, b: View) => Math.abs(a.zoom - b.zoom) < .001 && a.center.every((value, axis) => Math.abs(value - b.center[axis]) < 1e-6);
+
+/**
+ * 직전 위치 기록. 뒤로 가기와 "이전 위치로"는 바로 앞 자리로 돌아가고(`back`), 자리마다 뒤로 가기 하나를 쓴다(`MapTrailLayers`).
+ *
+ * - `leave`: 목록에서 주유소로 가기, 지역 이동, 내 위치, 묶음 확대처럼 앱이 지도를 옮기기 직전에 부른다. 손으로 옮긴 것은 남기지 않는다.
+ * - `remember`: 상세를 처음 열기 직전에 부른다. 상세를 연 채 다른 곳으로 바꿔도 처음 자리 하나다.
+ * - `settle`: 상세가 열리거나 닫혀 지도의 여백이 정해진 뒤에 부른다. 상세를 닫았으면 그 상세를 열기 전 자리로 돌아간다.
+ *
+ * `state`는 지도와 함께 되돌릴 화면 상태다. 위치 요청처럼 늦게 끝나는 일에서 불러도 그때의 것을 남긴다.
+ */
+export function useMapTrail<T>(state: T, restore: (state: T) => void) {
+  const [spots, setSpots] = useState<MapSpot<T>[]>([]);
+  const map = useRef<MapLibreMap | null>(null);
+  /** 손으로 옮기는 중이다. */
+  const steering = useRef(false);
+  const next = useRef(0);
+  const home = useRef<Home>(undefined);
+  /** 상세를 다시 연 뒤에 돌아갈 자리. */
+  const arriving = useRef<View>(undefined);
+  /** 돌아가는 중인 자리. 그 사이에 다시 옮기면 지나가던 자리가 아니라 이 자리를 남긴다. */
+  const returning = useRef<View>(undefined);
+  const latest = useRef({ state, spots, restore });
+  useLayoutEffect(() => { latest.current = { state, spots, restore }; });
+
+  const here = useCallback((of: MapLibreMap) => !steering.current && of.isMoving() && returning.current || viewOf(of), []);
+  const go = useCallback((view: View, byHand: boolean) => {
+    const of = map.current;
+    if (!of || same(viewOf(of), view)) return;
+    of.easeTo({ center: view.center, zoom: view.zoom }, { byHand });
+    returning.current = view;
+    void of.once("moveend", () => { if (returning.current === view) returning.current = undefined; });
+  }, []);
+
+  const leave = useCallback(({ undo, detail = false }: Leaving = {}) => {
+    const of = map.current;
+    if (!of) return;
+    const { state, spots } = latest.current;
+    // 앞의 이동이 끝나기 전에 또 옮기면 지나가던 자리가 아니라 처음 보던 자리로 돌아간다.
+    if (!detail && spots.length && of.isMoving() && !steering.current && !returning.current) return;
+    const spot = { ...here(of), id: ++next.current, with: state, undo, home: detail ? home.current : undefined };
+    if (detail) home.current = undefined;
+    setSpots(previous => [...previous, spot].slice(-LIMIT));
+  }, [here]);
+
+  const remember = useCallback(() => {
+    if (map.current && !home.current) home.current = { ...here(map.current), after: next.current };
+  }, [here]);
+
+  const settle = useCallback((detail: boolean) => {
+    const target = arriving.current, from = home.current;
+    arriving.current = undefined;
+    if (target) { go(target, true); return; }
+    if (detail || !from) return;
+    home.current = undefined;
+    const { spots, restore } = latest.current;
+    // 닫은 상세에서 옮긴 자리는 버린다. 남기면 "이전 위치로"가 이미 없는 상세의 자리로 간다.
+    const dropped = spots.find(spot => spot.id > from.after);
+    if (dropped) {
+      setSpots(previous => previous.filter(spot => spot.id <= from.after));
+      restore(dropped.with);
+    }
+    // 이용자가 볼 곳을 바꾼 이동이 아니므로 붙들어 둔 목록과 초점을 지킨다.
+    go(from, false);
+  }, [go]);
+
+  const back = useCallback(() => {
+    const { spots, restore } = latest.current;
+    const spot = spots.at(-1);
+    if (!spot) return;
+    setSpots(previous => previous.filter(item => item !== spot));
+    restore(spot.with);
+    spot.undo?.();
+    // 상세를 다시 열면 지도의 여백이 바뀐다. 여백을 맞춘 뒤(`settle`) 옮긴다.
+    if (spot.home) { home.current = spot.home; arriving.current = spot; }
+    else go(spot, true);
+  }, [go]);
+
+  // 지도를 내리면 끝나지 않은 이동을 잊는다.
+  useEffect(() => () => { returning.current = arriving.current = undefined; }, []);
+  return { spots, leave, remember, settle, back, map, steering };
+}
+
+export type MapTrail = Pick<ReturnType<typeof useMapTrail>, "leave" | "remember" | "settle">;
