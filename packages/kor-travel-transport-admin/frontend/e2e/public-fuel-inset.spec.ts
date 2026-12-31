@@ -76,6 +76,15 @@ async function settled(page: Page, at = AT) {
   }, at);
 }
 
+async function toJongno(page: Page) {
+  await page.getByRole("button", { name: /지역 이동/ }).first().click();
+  const dialog = page.getByRole("dialog", { name: /지역 이동/ });
+  if (!await dialog.getByRole("radio", { name: "종로구" }).count()) await dialog.getByText("서울", { exact: true }).click();
+  await dialog.getByRole("radio", { name: "종로구" }).check();
+  await dialog.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
 for (const by of ["표식", "목록"] as const) {
   test(`1440px ${by}으로 연 주유소는 상세 카드 오른쪽 가운데에 놓이고, 이어 옮기면 여백이 남지 않는다`, async ({ page }) => {
     await open(page, 1440, 900);
@@ -120,12 +129,7 @@ test("1440px 표식으로 상세를 연 뒤 지역을 옮기면 그 지역이 �
   await markerOf(page).click();
   await expect(detailOf(page)).toBeVisible();
   expect((await settled(page)).left).toBe(CARD);
-  await page.getByRole("button", { name: /지역 이동/ }).first().click();
-  const dialog = page.getByRole("dialog", { name: /지역 이동/ });
-  if (!await dialog.getByRole("radio", { name: "종로구" }).count()) await dialog.getByText("서울", { exact: true }).click();
-  await dialog.getByRole("radio", { name: "종로구" }).check();
-  await dialog.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
-  await expect(dialog).toHaveCount(0);
+  await toJongno(page);
   await settled(page);
   const west = await settled(page, { longitude: 126.95, latitude: 37.585 }), east = await settled(page, { longitude: 127.02, latitude: 37.585 });
   const covered = await detailOf(page).count() ? CARD : 0;
@@ -147,8 +151,20 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844], [600, 900], [
       const marker = document.querySelector('.maplibregl-marker [aria-pressed="true"], .maplibregl-marker[aria-pressed="true"]')!;
       const boxes = [marker, ...marker.querySelectorAll("*")].map(node => node.getBoundingClientRect()).filter(box => box.width > 1 && box.height > 1);
       return { sheet: sheet.top, bar: bar.bottom, top: Math.min(...boxes.map(box => box.top)), bottom: Math.max(...boxes.map(box => box.bottom)),
-        left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)) };
+        left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)),
+        credits: [".maplibregl-ctrl-attrib", ".maplibregl-ctrl-scale"].map(name => {
+          const node = document.querySelector(name)!, box = node.getBoundingClientRect();
+          return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, cut: node.scrollWidth > node.clientWidth + 1 };
+        }) };
     });
+    // 출처와 축척은 상세를 열어도 시트 위에 다 보인다.
+    for (const part of shown.credits) {
+      expect(part.cut).toBe(false);
+      expect(part.left).toBeGreaterThanOrEqual(0);
+      expect(part.right).toBeLessThanOrEqual(width);
+      expect(part.top).toBeGreaterThanOrEqual(shown.bottom);
+      expect(part.bottom).toBeLessThanOrEqual(shown.sheet);
+    }
     expect(shown.bottom).toBeLessThanOrEqual(shown.sheet);
     expect(shown.top).toBeGreaterThanOrEqual(shown.bar);
     expect(shown.left).toBeGreaterThanOrEqual(0);
@@ -254,6 +270,19 @@ for (const [width, height] of [[320, 640], [390, 844], [1440, 900]]) {
     }
     expect(apart((await page.locator(".map-feedback").filter({ has: buttons }).boundingBox())!, (await locateOf(page).boundingBox())!)).toBe(true);
     await locateOf(page).click({ trial: true });
+    // 목록 위로 잘리지 않아 네 귀퉁이를 다 누를 수 있고, 출처를 덮지 않는다.
+    for (const button of await buttons.all()) expect(await button.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [[3, 3], [box.width - 3, 3], [3, box.height - 3], [box.width - 3, box.height - 3]].every(([x, y]) => node.contains(document.elementFromPoint(box.x + x!, box.y + y!)));
+    })).toBe(true);
+    const failure = (await page.locator(".kt-map-stage-overlays").boundingBox())!;
+    expect(failure.height).toBeGreaterThan(0);
+    for (const button of await page.locator(".map-failure > button").all())
+      expect(apart((await button.boundingBox())!, (await mapOf(page).locator(".maplibregl-ctrl-attrib").boundingBox())!)).toBe(true);
+    expect(await page.evaluate(() => {
+      const alert = document.querySelector(".map-failure"), credit = document.querySelector(".maplibregl-ctrl-attrib")!.getBoundingClientRect();
+      return !alert || alert.getBoundingClientRect().bottom <= credit.top || alert.getBoundingClientRect().right <= credit.left;
+    })).toBe(true);
   });
 }
 
@@ -291,11 +320,7 @@ for (const [width, height] of [[568, 320], [667, 375], [320, 568], [390, 844], [
 
 test("지역 이동과 선택 해제의 누르는 자리가 겹치지 않는다", async ({ page }) => {
   await open(page, 390);
-  await page.getByRole("button", { name: /지역 이동/ }).first().click();
-  const dialog = page.getByRole("dialog", { name: /지역 이동/ });
-  if (!await dialog.getByRole("radio", { name: "종로구" }).count()) await dialog.getByText("서울", { exact: true }).click();
-  await dialog.getByRole("radio", { name: "종로구" }).check();
-  await dialog.getByRole("button", { name: "서울 종로구 지역으로 이동" }).click();
+  await toJongno(page);
   const clear = topBarOf(page).getByRole("button", { name: "서울 종로구 선택 해제" });
   await expect(clear).toBeVisible();
   const box = (await clear.boundingBox())!;
@@ -350,4 +375,108 @@ for (const width of [320, 390, 1440]) test.describe(() => {
       .filter(node => node.checkVisibility() && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1).map(node => node.outerHTML.slice(0, 120)))).toEqual([]);
     expect(await dialog.evaluate(wide)).toEqual([]);
   });
+});
+
+/** 지도의 확대와 중심. */
+const viewOf = (page: Page) => mapOf(page).evaluate(el => {
+  const map = (el as MapElement)._maplibreMap, center = map.getCenter();
+  return { zoom: map.getZoom(), longitude: center.lng, latitude: center.lat };
+});
+
+for (const [width, height] of [[320, 568], [360, 640], [390, 844], [768, 1024]]) {
+  test(`${width}px 상세를 연 채 지역을 옮기면 상세를 닫고, 닫고 옮긴 때와 똑같이 맞춘다`, async ({ page }) => {
+    const west = { longitude: 126.95, latitude: 37.585 }, east = { longitude: 127.02, latitude: 37.585 };
+    const spread = async () => (await settled(page, east)).x - (await settled(page, west)).x;
+    await open(page, width, height);
+    await settled(page);
+    await toJongno(page);
+    await settled(page);
+    const plain = await viewOf(page), plainSpread = await spread();
+    await page.reload();
+    await expect(markerOf(page)).toBeVisible();
+    await markerOf(page).click();
+    await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+    await settled(page);
+    await toJongno(page);
+    await expect(detailOf(page)).toHaveCount(0);
+    await settled(page);
+    const moved = await viewOf(page);
+    expect(moved.zoom).toBeCloseTo(plain.zoom, 2);
+    expect(moved.longitude).toBeCloseTo(plain.longitude, 3);
+    expect(moved.latitude).toBeCloseTo(plain.latitude, 3);
+    expect(Math.abs(await spread() - plainSpread)).toBeLessThan(2);
+    // 초점은 연 단추로 돌아오고, 상세가 쌓은 뒤로 가기 기록은 남지 않는다.
+    await expect(page.getByRole("button", { name: /지역 이동/ }).first()).toBeFocused();
+    await page.goBack();
+    expect(page.url()).toBe("about:blank");
+  });
+}
+
+test("390px 지도를 직접 옮긴 뒤 시트의 높이가 바뀌어도 지도가 고른 주유소로 되돌아가지 않는다", async ({ page }) => {
+  await open(page, 390);
+  await markerOf(page).click();
+  await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+  const opened = await settled(page);
+  const map = (await mapOf(page).boundingBox())!, y = map.y + opened.y + 30;
+  await page.mouse.move(200, y);
+  await page.mouse.down();
+  await page.mouse.move(60, y, { steps: 8 });
+  await page.waitForTimeout(200);
+  await page.mouse.up();
+  const dragged = await settled(page);
+  expect(Math.abs(dragged.x - opened.x)).toBeGreaterThan(60);
+  for (const height of ["300px", "440px"]) {
+    await page.locator(".public-fuel-detail-layer > .kt-map-detail").evaluate((sheet, value) => { sheet.style.height = value; sheet.style.maxHeight = value; }, height);
+    await page.waitForTimeout(400);
+    const after = await settled(page);
+    expect(Math.abs(after.x - dragged.x)).toBeLessThan(2);
+    expect(Math.abs(after.y - dragged.y)).toBeLessThan(2);
+    expect(Math.abs(after.bottom - dragged.bottom)).toBeGreaterThan(5);
+  }
+});
+
+for (const [width, height] of [[320, 640], [390, 844], [667, 375]]) test.describe(() => {
+  test.use({ hasTouch: true, isMobile: true });
+  test(`${width}x${height} 글자 200%: 지역 이름을 두 줄 안에서 읽을 수 있고 위쪽이 시트를 덮지 않는다`, async ({ page }) => {
+    await open(page, width, height);
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    for (const moved of [false, true]) {
+      if (moved) await toJongno(page);
+      const button = topBarOf(page).locator(".public-fuel-region-button"), name = button.locator(".public-fuel-region-name");
+      await expect(button).toHaveAccessibleName(/지역 이동/);
+      const size = await name.evaluate(node => ({ width: node.clientWidth, height: node.clientHeight, line: parseFloat(getComputedStyle(node).lineHeight) }));
+      expect(size.width).toBeGreaterThanOrEqual(90);
+      expect(size.height).toBeLessThanOrEqual(size.line * 2 + 2);
+      const top = (await topBarOf(page).boundingBox())!, list = (await listOf(page).boundingBox())!;
+      expect(apart(top, list)).toBe(true);
+    }
+  });
+});
+
+test("390px 글자 200%: 고른 표식이 칩 아래에 다 보인다", async ({ page }) => {
+  await open(page, 390);
+  await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+  await settled(page);
+  await markerOf(page).click();
+  await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+  await settled(page);
+  const marker = (await page.locator('.maplibregl-marker [aria-pressed="true"], .maplibregl-marker[aria-pressed="true"]').first().boundingBox())!;
+  const top = (await topBarOf(page).boundingBox())!, sheet = (await detailOf(page).boundingBox())!;
+  expect(marker.y).toBeGreaterThanOrEqual(top.y + top.height);
+  expect(marker.y + marker.height).toBeLessThanOrEqual(sheet.y);
+});
+
+test("320x256 바탕지도 안내는 칩과 목록 위에 다 보인다", async ({ page }) => {
+  await open(page, 320, 256);
+  await page.route("https://api.vworld.kr/req/wmts/**", route => route.abort());
+  await page.reload();
+  const notice = page.locator('[data-slot="basemap-notice"]');
+  await expect(notice).toBeVisible({ timeout: 20_000 });
+  for (const button of await notice.getByRole("button").all()) {
+    const seen = await button.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight && node.contains(document.elementFromPoint(box.x + box.width / 2, box.bottom - 4)) && node.contains(document.elementFromPoint(box.x + box.width / 2, box.top + 4));
+    });
+    expect(seen).toBe(true);
+  }
 });

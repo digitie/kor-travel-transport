@@ -17,12 +17,14 @@
 .public-fuel-top > * { pointer-events: auto; }
 .public-fuel-brand { display: none; }
 .public-fuel-region { display: flex; min-width: 0; min-height: 48px; border-radius: 24px; background: var(--card); box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 18%, transparent); }
-.public-fuel-region-button { cursor: pointer; display: flex; align-items: center; flex: 1; min-width: 0; height: auto; min-height: 48px; gap: 10px; padding: 4px 16px; border: 0; border-radius: 24px; color: var(--text-primary); font-size: 1rem; font-weight: 500; line-height: 1.25; }
+.public-fuel-region-button { container: fuel-region / inline-size; cursor: pointer; display: flex; align-items: center; flex: 1; min-width: 0; height: auto; min-height: 48px; gap: 10px; padding: 4px 16px; border: 0; border-radius: 24px; color: var(--text-primary); font-size: 1rem; font-weight: 500; line-height: 1.25; }
 .public-fuel-region-button > svg { flex: none; width: 20px; height: 20px; color: var(--text-secondary); }
-.public-fuel-region-name { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; }
+.public-fuel-region-name { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-align: left; word-break: keep-all; overflow-wrap: anywhere; }
 .public-fuel-region-name small { color: var(--text-secondary); font-size: .75rem; }
 .public-fuel-region-move { display: flex; flex: none; align-items: center; gap: 2px; color: var(--brand); font-size: .875rem; font-weight: 600; }
 .public-fuel-region-move svg { width: 16px; height: 16px; }
+/* 칸이 좁거나 글자가 크면 화살표만 두고 지역 이름에 자리를 준다. 단추의 이름은 그대로다. */
+@container fuel-region (width < 11rem) { .public-fuel-region-move > span { display: none; } }
 .public-fuel-region-clear { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 50%; color: var(--text-secondary); cursor: pointer; }
 .public-fuel-region:has(.public-fuel-region-clear) .public-fuel-region-button { padding-right: 4px; }
 .public-fuel-region-clear:hover { background: var(--surface-subtle); }
@@ -54,7 +56,7 @@
 .public-fuel-surface [data-slot="basemap-notice"] > button { width: 48px; }
 
 /* 지도 위의 알림은 지역 칸과 칩 아래에 둔다. */
-.public-fuel-surface .kt-map-stage-overlays { top: calc(124px + env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); left: max(12px, env(safe-area-inset-left)); bottom: 64px; z-index: 9; }
+.public-fuel-surface .kt-map-stage-overlays { top: calc(var(--fuel-top-height, 104px) + 6px); right: max(12px, env(safe-area-inset-right)); left: max(12px, env(safe-area-inset-left)); bottom: calc(var(--fuel-sheet-lap) + 54px); z-index: 9; }
 
 /* 조회 실패 알림은 내 위치 단추의 자리를 비우고, 다시 조회는 48px로 둔다. */
 .public-fuel-surface .kt-map-stage-overlays { padding-right: 56px; }
@@ -70,6 +72,11 @@
 
 /* 터치 화면의 공용 단추는 최소 크기가 글자에 비례한다. 둥근 단추는 글자를 키워도 48px로 둔다. */
 .public-fuel-surface :is(.public-fuel-locate-button, .fuel-station-center, .public-fuel-center-detail, .fuel-station-panel header button), .public-fuel-detail-layer .kt-map-detail-header > button { min-width: 48px; min-height: 48px; }
+
+/* 상세 시트가 열리면 출처와 축척을 그 위로 올린다. 내 위치 단추가 시트에 가리므로 폭을 다 쓴다. */
+.public-fuel-surface[style*="--fuel-detail-cover"] .maplibregl-ctrl-bottom-right { bottom: var(--fuel-detail-cover); max-width: 100%; }
+.public-fuel-surface[style*="--fuel-detail-cover"] .maplibregl-ctrl-bottom-right > .maplibregl-ctrl { margin-bottom: 4px; }
+.public-fuel-surface[style*="--fuel-detail-cover"] [data-slot="basemap-notice"] { visibility: hidden; }
 
 /* 목록 시트. 휴대폰은 지도가 목록 위에서 끝나고, 지도 아랫부분에 24px 겹쳐 둥근 모서리를 드러낸다. */
 .fuel-station-panel {
@@ -131,13 +138,13 @@
 .fuel-station-rows [data-place-key] b { grid-area: 1 / 2; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .fuel-station-rows button:focus-visible { outline-offset: -2px; }
 
-/* 주유소 상세. 휴대폰은 아래에 붙은 시트이고, 칩과의 사이에 고른 표식의 자리(60px)를 남긴다. 빈 레이어는 아래 조작을 가로채지 않는다. */
+/* 주유소 상세. 휴대폰은 아래에 붙은 시트이고, 위쪽 단추와의 사이에 고른 표식과 출처의 자리(76px)를 남긴다. 빈 레이어는 아래 조작을 가로채지 않는다. */
 .public-fuel-detail-layer {
   container: fuel-detail / inline-size; position: absolute; inset: 0; z-index: 10; pointer-events: none;
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); justify-items: center; align-items: end; padding-top: max(4rem, env(safe-area-inset-top));
 }
 .public-fuel-detail-layer > .kt-map-detail {
-  position: relative; inset: auto; pointer-events: auto; width: min(640px, 100%); min-height: 0; max-height: min(100%, max(72dvh, 27rem), max(16rem, 100dvh - 164px));
+  position: relative; inset: auto; pointer-events: auto; width: min(640px, 100%); min-height: 0; max-height: min(100%, max(72dvh, 27rem), max(256px, 100dvh - var(--fuel-top-height, 104px) - 76px));
   padding: 12px 0 env(safe-area-inset-bottom); border: 0; border-radius: 24px 24px 0 0; overflow: hidden; gap: 0; align-content: stretch; background: var(--card); box-shadow: 0 -2px 14px color-mix(in srgb, var(--text-primary) 20%, transparent);
 }
 .public-fuel-detail-layer > .kt-map-detail::before { content: ""; position: absolute; top: 8px; left: calc(50% - 16px); width: 32px; height: 4px; border-radius: 2px; background: var(--control-line); }
@@ -160,16 +167,20 @@
   .public-fuel-filter-menu::before { content: ""; position: sticky; top: 8px; z-index: 2; display: block; width: 32px; height: 4px; margin: 8px auto -12px; border-radius: 2px; background: var(--control-line); }
 }
 
-/* 세로가 짧은 휴대폰에서는 바탕지도 안내가 있는 동안 목록을 줄여, 칩과 출처 사이에 안내가 다 들어가게 한다. */
+/* 세로가 짧은 휴대폰에서는 바탕지도 안내나 조회 실패를 알리는 동안 목록을 줄여, 칩과 출처 사이에 다 들어가게 한다. */
 @media (max-width: 29.99rem) and (max-height: 42.5rem), (min-width: 30rem) and (max-width: 63.99rem) and (min-height: 30.01rem) and (max-height: 42.5rem) {
   .public-fuel-surface { --fuel-notice-top: 108px; --kt-basemap-bottom: calc(var(--fuel-sheet-lap) + 54px); }
-  .public-fuel-map-layout:has([data-slot="basemap-notice"]) .fuel-station-scroll { height: calc(20dvh - 32px); }
+  .public-fuel-map-layout:has([data-slot="basemap-notice"], .map-failure) .fuel-station-scroll { height: calc(20dvh - 32px); }
   .public-fuel-surface [data-slot="basemap-notice"] { z-index: 6; }
 }
 /* 400%로 확대한 화면처럼 아주 낮으면 목록을 줄여 칩, 내 위치, 목록이 겹치지 않게 한다. */
 @media (max-width: 29.99rem) and (max-height: 20rem) {
   .public-fuel-surface { --fuel-map-foot: calc(var(--fuel-sheet-lap) + 8px); }
   .fuel-station-panel { max-height: calc(100dvh - 168px); }
+  /* 바탕지도 안내는 칩과 목록 위로 겹친다. */
+  .public-fuel-map-layout:has([data-slot="basemap-notice"]) .kt-map-stage-content { isolation: auto; z-index: auto; }
+  .public-fuel-map-layout:has([data-slot="basemap-notice"]) > :is(.public-fuel-top, .fuel-station-panel) { z-index: 8; }
+  .public-fuel-surface [data-slot="basemap-notice"] { --kt-basemap-bottom: 0px; --fuel-notice-top: 8px; z-index: 9; padding-top: 8px; }
 }
 
 /* 640px보다 넓으면 목록을 가운데의 640px 시트로 띄우고 지도는 그 뒤와 양옆까지 둔다. 높이는 지도(SideInset)가 잰다. */

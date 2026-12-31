@@ -72,7 +72,7 @@ type PublicFuelControls = {
   /** 공개 유가 서버 필터 query(lib/public-fuel-filters.ts `publicFuelFilterQuery`). */
   filterQuery?: string;
   /** 지역 이동 열기. center는 지금 지도 중심 [경도, 위도](지역 칩이 없을 때 대화상자가 미리 고를 시군구를 찾는다). */
-  onOpenRegion?: (current?: FuelAreaChoice, opener?: HTMLElement | null, center?: [number, number]) => void;
+  onOpenRegion?: (current?: FuelAreaChoice, opener?: HTMLElement | null, center?: [number, number], releaseDetail?: () => void) => void;
 } & Pick<PublicFuelSummary, "mapTools" | "filters" | "onFiltersChange" | "selectedRegion" | "onClearRegion" | "linkedProduct">;
 
 type PublicFuelSummary = NonNullable<Parameters<typeof FuelViewportSummary>[0]["publicFuel"]>;
@@ -163,7 +163,7 @@ function useFuelMapActions(controls: PublicFuelControls | undefined, map: Transp
   const { refreshing, refreshPrices } = usePublicFuelRefresh(controls?.refreshEnabled, map.setReload);
   return publicFuelActions({
     controls, bounds: map.refreshViewport, current: map.current, refreshing, refreshPrices, freshness: map.fuelFreshness,
-    loading: map.pending.length > 0, failed: map.failed.length > 0, clearSelection: () => map.setSelected(null),
+    loading: map.pending.length > 0, failed: map.failed.length > 0, clearSelection: () => map.setSelected(null), releaseDetail: map.releaseDetail,
     mapCenter: map.mapViewport ? [map.mapViewport.longitude, map.mapViewport.latitude] : map.linkedCamera?.center ?? DEFAULT_CAMERA.center,
   });
 }
@@ -302,12 +302,12 @@ function viewportRefreshBlock(enabled: boolean | undefined, filterQuery: string 
 }
 
 function publicFuelActions({
-  controls, bounds, current, refreshing, refreshPrices, freshness, loading, failed, clearSelection, mapCenter,
+  controls, bounds, current, refreshing, refreshPrices, freshness, loading, failed, clearSelection, releaseDetail, mapCenter,
 }: {
   controls?: PublicFuelControls; bounds?: FuelRefreshBounds; current?: Place | null;
   refreshing: boolean; refreshPrices: (target: FuelRefreshRequest) => Promise<void>;
   freshness?: { stale: boolean; lastRefreshedAt?: string | null }; loading: boolean; failed: boolean;
-  clearSelection: () => void; mapCenter: [number, number];
+  clearSelection: () => void; releaseDetail: () => void; mapCenter: [number, number];
 }) {
   if (!controls) return {};
   const { products, refreshEnabled } = controls;
@@ -334,7 +334,7 @@ function publicFuelActions({
     selectedRegion: controls.selectedRegion,
     onClearRegion: controls.onClearRegion,
     linkedProduct: controls.linkedProduct ? { ...controls.linkedProduct, onUseSaved: () => { clearSelection(); controls.linkedProduct?.onUseSaved(); } } : undefined,
-    onOpenRegion: controls.onOpenRegion ? (region, opener) => controls.onOpenRegion?.(region, opener, mapCenter) : undefined,
+    onOpenRegion: controls.onOpenRegion ? (region, opener) => controls.onOpenRegion?.(region, opener, mapCenter, releaseDetail) : undefined,
   };
   return { summary, detail: { onRefresh: refreshStation, refreshing, products, filterQuery: controls.filterQuery } };
 }
@@ -664,7 +664,9 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
     requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
   };
-  return { openedFromList: !focusStationCamera, cameraRequest, handMoves, zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, failureId, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
+  /** 초점을 옮기지 않고 상세만 닫는다. 지역 이동처럼 다른 대화상자가 초점을 돌려줄 때 쓴다. */
+  const releaseDetail = () => { detailOpener.current = null; setSelected(null); };
+  return { openedFromList: !focusStationCamera, releaseDetail, cameraRequest, handMoves, zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, failureId, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
 }
 
 function useMarkerSelection(markerPoints: MapPoint[], points: MapPoint[], current: Place | null) {

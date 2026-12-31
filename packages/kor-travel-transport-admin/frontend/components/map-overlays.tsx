@@ -24,7 +24,7 @@ import { markerColors } from "@/lib/place-marker-style";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
 import { MapClusterBubble } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
-import { coveredBelow, FUEL_PANEL, listCover, SIDE_INSET } from "@/lib/side-detail";
+import { coveredBelow, movedByHand, FUEL_PANEL, listCover, SIDE_INSET } from "@/lib/side-detail";
 
 
 /** Map `SELECTED_OUTLINE` — 선택 강조는 불투명 focus 토큰 outline이다. */
@@ -266,8 +266,20 @@ function insetOf(container: HTMLElement, open: boolean, side: boolean): Inset {
   const sheet = open ? coveredBelow(container, document.querySelector(SIDE_CARD)) : 0;
   if (!sheet) return { ...FREE, bottom: listCover(container) };
   const box = container.getBoundingClientRect(), bar = document.querySelector(".public-fuel-top")?.getBoundingClientRect();
-  // 낮은 화면에서도 표식과 가격표의 자리 56px은 시트 위에 남긴다.
-  return { ...FREE, bottom: sheet, top: Math.max(0, Math.min((bar?.bottom ?? box.top) - box.top, box.height - sheet - 56)) };
+  // 시트 바로 위의 한 줄은 출처의 자리다. 낮은 화면에서도 그 위에 표식과 가격표의 자리 40px을 남긴다.
+  const bottom = sheet + 32;
+  return { ...FREE, bottom, top: Math.max(0, Math.min((bar?.bottom ?? box.top) - box.top, box.height - bottom - 40)) };
+}
+
+/** 목록과 상세 시트가 지도를 가린 높이, 위쪽 단추의 높이를 CSS에 알린다. 출처와 축척, 시트의 최대 높이가 쓴다. */
+function measure(container: HTMLElement, sheet: boolean) {
+  const style = container.closest<HTMLElement>(".public-fuel-surface")?.style;
+  if (!style) return;
+  style.setProperty("--fuel-list-height", `${listCover(container)}px`);
+  style.setProperty("--fuel-top-height", `${document.querySelector(".public-fuel-top")?.getBoundingClientRect().height ?? 0}px`);
+  const covered = sheet ? coveredBelow(container, document.querySelector(SIDE_CARD)) : 0;
+  if (covered) style.setProperty("--fuel-detail-cover", `${covered}px`);
+  else style.removeProperty("--fuel-detail-cover");
 }
 
 /** 여백을 `next`로 바꾸고 `at`을 옮긴 뒤의 자리가 보이는 부분을 벗어나는지. 가격표는 표식의 오른쪽으로 뻗는다. */
@@ -282,24 +294,33 @@ function outOfSight(map: maplibregl.Map, at: [number, number], next: Inset, [dx,
  * 상세와 목록이 지도를 가린 만큼 여백을 둔다. 지도 중심과 그 뒤의 이동·범위 맞춤이 보이는 부분을 쓴다.
  * 여백은 보이는 화면을 그대로 둔 채 한 번에 바꾸고 이동만 부드럽게 한다. 뒤이은 이동(표식 고르기, 위치 이동,
  * 내 위치)이 앞의 이동을 끊어도 여백이 중간값에 멈추지 않는다. 고른 장소가 가려지면 그 장소를 가운데로 옮긴다.
+ * 상세를 연 채 지도를 직접 움직인 뒤에는 시트의 높이가 바뀌어도 여백만 고치고 보이는 지도는 그대로 둔다.
  */
 export function SideInset({ place, side }: { place: [number, number] | undefined; side: boolean }) {
   const map = useMap();
   const open = place !== undefined;
-  const placed = useRef(false);
+  const placed = useRef(false), steered = useRef(false);
+  const at = place?.join();
+  useEffect(() => {
+    steered.current = false;
+    if (map === null || at === undefined) return;
+    const steer = (event: object) => { if (movedByHand(event)) steered.current = true; };
+    map.on("movestart", steer);
+    return () => { map.off("movestart", steer); };
+  }, [map, at]);
   useUncover(map, open && side);
   const fit = useEffectEvent((of: maplibregl.Map) => {
     const container = of.getContainer();
-    container.closest<HTMLElement>(".public-fuel-surface")?.style.setProperty("--fuel-list-height", `${listCover(container)}px`);
+    measure(container, open && !side);
     const now = { ...FREE, ...of.getPadding() }, next = insetOf(container, open, side);
     const first = !placed.current;
     placed.current = true;
     if ((Object.keys(next) as (keyof Inset)[]).every(edge => Math.abs(next[edge] - now[edge]) < 1)) return;
     const center = of.getCenter(), point = of.project(center);
     const move: [number, number] = [(next.left - next.right - now.left + now.right) / 2, (next.top - next.bottom - now.top + now.bottom) / 2];
-    const target = place && outOfSight(of, place, next, move) ? place : center;
+    const target = place && !steered.current && outOfSight(of, place, next, move) ? place : center;
     of.jumpTo({ center: first ? target : of.unproject([point.x + move[0], point.y + move[1]]), padding: next });
-    if (first) return;
+    if (first || steered.current) return;
     heading.set(of, target);
     void of.once("moveend", () => heading.delete(of));
     of.easeTo({ center: target });
@@ -314,7 +335,7 @@ export function SideInset({ place, side }: { place: [number, number] | undefined
       if (!map.isMoving()) fit(map);
       else if (!waiting) { waiting = true; void map.once("moveend", settle); }
     });
-    for (const sheet of document.querySelectorAll(`${SIDE_CARD}, .fuel-station-panel`)) observer.observe(sheet);
+    for (const sheet of document.querySelectorAll(`${SIDE_CARD}, .fuel-station-panel, .public-fuel-top`)) observer.observe(sheet);
     observer.observe(map.getContainer());
     return () => { observer.disconnect(); map.off("moveend", settle); };
   }, [map, open, side]);

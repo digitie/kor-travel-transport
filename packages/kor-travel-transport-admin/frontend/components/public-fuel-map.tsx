@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import "./public-map.css";
 import "./public-fuel-toolbar.css";
 import { useHydrated } from "@/lib/use-hydrated";
+import { FUEL_PANEL } from "@/lib/side-detail";
 import { isFuelMapPoint } from "@/lib/fuel-station-links";
 import { FUEL_CHART_ORDER } from "@/lib/fuel-chart-model";
 import { FROM_MAP_PARAM, MAP_PRODUCT_PARAM, mapProductFromSearch } from "@/lib/public-fuel-statistics";
@@ -126,6 +127,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
   const [regionTarget, setRegionTarget] = useState<BoundsTarget>();
   // 지역 버튼은 요약 안에 있어 대화상자 트리거가 아니다. 연 버튼을 기억해 닫을 때 초점을 돌려준다.
   const opener = useRef<HTMLElement | null>(null);
+  const releaseDetail = useRef<(() => void) | undefined>(undefined);
   const rememberOpener = (element?: HTMLElement | null) => {
     opener.current = element ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   };
@@ -240,12 +242,14 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       selectedRegion, onClearRegion: () => setSelectedRegion(undefined),
       linkedProduct: linkedProduct && !temporaryProducts
         ? { code: linkedProduct, saved: storedProducts === null ? null : parseProductPreferences(storedProducts), canSave: storageWritable, onUseSaved: dropLinkedProduct } : undefined,
-      onOpenRegion: (current, element, center) => {
-        rememberOpener(element); setRegionCurrent(current); setRegionCenter(center); setRegionOpen(true);
+      onOpenRegion: (current, element, center, release) => {
+        rememberOpener(element); releaseDetail.current = release; setRegionCurrent(current); setRegionCenter(center); setRegionOpen(true);
       },
     }} layers={<><CameraRequest target={location} /><UserLocationMarker position={userPosition} /><FitBoundsRequest target={regionTarget} /><FuelRegionBoundary region={selectedRegion} /></>} />
     <FuelRegionPicker open={regionOpen} onOpenChange={setRegionOpen} load={loadFuel} current={regionCurrent} center={regionCenter}
       onConfirm={(bounds, region) => {
+        // 아래 시트로 열린 상세는 지도를 거의 다 가린다. 닫고 여백을 거둔 뒤 지역 전체를 맞춘다.
+        if (!window.matchMedia(FUEL_PANEL).matches) releaseDetail.current?.();
         setSelectedRegion(region);
         setRegionTarget({ bounds, id: `${region.label}:${Date.now()}` });
       }} onRelease={selectedRegion ? () => setSelectedRegion(undefined) : undefined} returnFocus={opener} />

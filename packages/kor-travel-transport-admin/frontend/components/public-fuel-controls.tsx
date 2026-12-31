@@ -162,7 +162,7 @@ export function PublicFuelRegionButton({ region, onOpen, onClear, buttonRef }: {
       disabled={!hydrated} onClick={event => onOpen(event.currentTarget)}>
       <MapPin aria-hidden="true" />
       <span className="public-fuel-region-name">{region ? <>{region.label}{region.station_count != null && <small> {region.station_count}곳</small>}</> : "지역"}</span>
-      <span className="public-fuel-region-move">지역 이동<ChevronRight aria-hidden="true" /></span>
+      <span className="public-fuel-region-move"><span>지역 이동</span><ChevronRight aria-hidden="true" /></span>
     </button>
     {region?.selected && onClear ? <button type="button" className="public-fuel-region-clear" aria-label={`${region.label} 선택 해제`}
       onClick={() => { onClear(); requestAnimationFrame(() => buttonRef?.current?.focus()); }}><X aria-hidden="true" size={18} /></button> : null}
