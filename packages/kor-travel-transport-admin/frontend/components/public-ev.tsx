@@ -185,30 +185,16 @@ function useEscape(enabled: boolean, searching: boolean) {
   }, [enabled, searching]);
 }
 
-/** 지도와 함께 되돌릴 상태. `detail`은 떠날 때 열려 있던 상세다. */
-type Left = { me: [number, number] | null; detail?: string };
-
 /** 앱이 지도를 옮기기 직전의 자리. 묶음 확대와 내 위치는 한 단계씩 남기고, 상세는 닫을 때 열기 전 자리로 함께 돌아간다. */
-function useEvTrail(me: Left["me"], setMe: (me: Left["me"]) => void, detail: string | undefined) {
-  const state = useMemo((): Left => ({ me, detail }), [me, detail]);
-  // 다른 상세로 바꾸면서 치우는 단계는 내 위치를 지우지 않는다.
-  const trail = useMapTrail(state, left => { if (!detail || detail === left.detail) setMe(left.me); });
-  const { spots, back, settle, remember, leave, map } = trail;
-  const left = spots.at(-1)?.with.detail;
-  useLayoutEffect(() => {
-    // 상세를 바꿨으면 앞 상세에서 옮긴 단계를 치운다. 남기면 뒤로 가기가 이미 없는 상세의 자리로 간다.
-    if (detail && left && left !== detail) back();
-    else settle(detail !== undefined);
-  }, [detail, left, spots, back, settle]);
-  // 주소로 연 상세는 열기 전 자리가 없다. 거기서 처음 옮기는 자리를 대신 삼아, 닫을 때 남긴 단계도 치워지게 한다.
-  const step = () => { if (detail) remember(); leave(); };
+function useEvTrail(me: [number, number] | null, setMe: (me: [number, number] | null) => void, detail: string | undefined) {
+  const trail = useMapTrail(me, setMe);
+  const { settle, leave, map } = trail;
+  useLayoutEffect(() => { settle(detail !== undefined); }, [detail, settle]);
   return {
     trail,
-    remember: () => { if (!detail) remember(); },
-    step,
     // 지도가 실제로 움직일 때만 남겨 눌러도 변화가 없는 단계를 만들지 않는다.
     stepTo: (center: [number, number], minZoom: number, bottom: number, left: number) => {
-      if (map.current && wouldMove(map.current, center, minZoom, bottom, left)) step();
+      if (map.current && wouldMove(map.current, center, minZoom, bottom, left)) leave();
     },
   };
 }
@@ -298,7 +284,7 @@ export function PublicEv() {
   const list = useEvList(wide, speeds.length > 0, opened !== undefined, searching);
   useBackDismiss({ open: searching, onDismiss: clear });
   useEscape(opened === undefined, searching);
-  const { trail, step, stepTo, remember } = useEvTrail(me, setMe, opened?.id);
+  const { trail, stepTo } = useEvTrail(me, setMe, opened?.id);
   const { target, from } = useFocusReturn(searching);
   const [detailExpanded, setDetailExpanded] = useState(false);
   const swipe = useDetailSheetSwipe({
@@ -309,7 +295,7 @@ export function PublicEv() {
 
   const { sheet, cover, onFrameChange, folded, closed, expanded } = list;
   // 이미 고른 표식을 다시 누르면 처음 연 줄을 잊지 않는다.
-  const select = (item: EvItem) => { setDetailExpanded(false); if (item.station_id !== opened?.id) from(); remember(); open(item); };
+  const select = (item: EvItem) => { setDetailExpanded(false); if (item.station_id !== opened?.id) from(); trail.remember(); open(item); };
   const selectRow = (item: EvItem) => { select(item); from(item.station_id); };
   // 상세를 연 채 다른 말로 찾으면 상세를 닫고 결과를 보인다.
   const onQuery = (next: string) => { if (next) close(); change(next); };
@@ -338,7 +324,7 @@ export function PublicEv() {
     </>}>
       <EvMapView data={map.data} path={path} answer={answerOf(map)} chosen={chosen} chosenId={opened?.id}
         stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={leftInset} camera={camera} onView={(next, byHand) => { setView(next); moved(byHand); }} onSelect={select}
-        trail={trail} onLeave={step} searching={searching}
+        trail={trail} onLeave={trail.leave} searching={searching}
         onLocate={center => { stepTo(center, ME_ZOOM, cover, leftInset); setMe(center); move(center, ME_ZOOM, true); }} say={say} />
       {trail.spots.length > 0 && !list.behind && <div className="ev-trail-slot"><MapTrailChip className="ev-trail" onBack={trail.back} /></div>}
     </MapShell>

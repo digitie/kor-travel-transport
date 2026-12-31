@@ -142,8 +142,8 @@ const heading = new WeakMap<maplibregl.Map, maplibregl.LngLatLike>();
 function cameraWithPrevious(map: maplibregl.Map, target: [number, number], user?: [number, number]) {
   const previous = user && map.getBounds().contains(user) ? user : heading.get(map) ?? map.getCenter();
   // 휴대폰은 지역 칸과 칩이 지도 위 약 110px를 가린다. 왼쪽 칸이 있는 화면은 지도 위가 비어 있다.
-  // 아래에는 축척과 출처가 있다.
-  const [top, bottom] = window.matchMedia(FUEL_PANEL).matches ? [64, 64] : [124, 104];
+  // 아래에는 축척과 출처가 있다. 높은 화면은 칩 아래의 "이전 위치로" 단추 자리도 비운다.
+  const [top, bottom] = window.matchMedia(FUEL_PANEL).matches ? [64, 64] : [map.getContainer().clientHeight < 480 ? 124 : 176, 104];
   return map.cameraForBounds(new maplibregl.LngLatBounds(target, target).extend(previous),
     { padding: { top, bottom, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
 }

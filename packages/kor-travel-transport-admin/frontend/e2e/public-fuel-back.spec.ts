@@ -65,8 +65,8 @@ async function open(page: Page, width: number, places = [near, far]) {
     if (zoom < 11) return route.fulfill({ json: { items: [], total: 213, clustered: true, truncated: false, available_sources: ["opinet_browser"], fuel_statistics: [], fuel_prices_stale: false,
       clusters: zoom < 9 ? [] : [{ ...start, count: 213, kind_counts: { fuel_station: 213 } }],
       fuel_regions: zoom < 9 ? [{ scope: "sido", region_key: "11", label: "서울", product_code: "B027", average_price: 1700, station_count: 213, longitude: 127.02, latitude: 37.55 }] : [] } });
-    const inside = places.filter(({ longitude, latitude }) => longitude >= Number(query.get("min_longitude")) && longitude <= Number(query.get("max_longitude"))
-      && latitude >= Number(query.get("min_latitude")) && latitude <= Number(query.get("max_latitude")));
+    const inside = places.filter(({ longitude, latitude }) => longitude >= Number(query.get("min_lon")) && longitude <= Number(query.get("max_lon"))
+      && latitude >= Number(query.get("min_lat")) && latitude <= Number(query.get("max_lat")));
     return route.fulfill({ json: { items: inside, total: inside.length, clustered: false, available_sources: ["opinet_browser"], clusters: [], fuel_statistics: [], fuel_prices_stale: false } });
   });
   await page.route("**/api/public/fuel/area-catalog", route => route.fulfill({ json: { items: [
@@ -117,6 +117,9 @@ for (const width of [390, 1440]) test.describe(`${width}px`, () => {
     const box = (await chipOf(page).boundingBox())!, top = (await topBarOf(page).boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     if (width < 700) expect(box.y).toBeGreaterThanOrEqual(top.y + top.height);
+    // 옮겨 간 주유소의 표식을 덮지 않는다.
+    const marker = (await markerOf(page, far.name).boundingBox())!;
+    expect(marker.x > box.x + box.width || marker.y > box.y + box.height).toBe(true);
     await page.goBack();
     await expectView(page, before);
     await expect(chipOf(page)).toHaveCount(0);
@@ -256,5 +259,22 @@ test("1440px 상세를 연 채 옮긴 지도는 상세보다 먼저 돌아오고
   await detailOf(page).getByRole("button", { name: "상세 닫기", exact: true }).click();
   await expectView(page, before);
   await expect(chipOf(page)).toHaveCount(0);
+  await leavesPage(page);
+});
+
+test("1440px 상세를 연 채 옮긴 뒤 다른 주유소를 고르면 남긴 자리는 버리고, 닫으면 처음 자리로 돌아간다", async ({ page }) => {
+  const before = await open(page, 1440);
+  await row(page, far.name).click();
+  const opened = await view(page);
+  await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).click();
+  await expect.poll(async () => differs(await view(page), opened)).toBe(true);
+  await expect(chipOf(page)).toBeVisible();
+  await row(page, near.name).click();
+  await expect(detailOf(page)).toContainText(near.name);
+  await expect(chipOf(page)).toHaveCount(0);
+  await view(page);
+  await page.goBack();
+  await expect(detailOf(page)).toHaveCount(0);
+  await expectView(page, before);
   await leavesPage(page);
 });

@@ -29,9 +29,9 @@ function SpotLayer({ onBack }: { onBack: () => void }) {
 
 /** 돌아갈 자리마다 뒤로 가기 하나. 그 뒤에 연 상세나 창이 먼저 닫힌다. */
 export function MapTrailLayers({ spots, onBack }: { spots: { id: number }[]; onBack: () => void }) {
-  return spots.map(({ id }) => <SpotLayer key={id} onBack={onBack} />);
+  return <>{spots.map(({ id }) => <SpotLayer key={id} onBack={onBack} />)}</>;
 }
 
 export function MapTrailChip({ onBack, className }: { onBack: () => void; className: string }) {
-  return <button type="button" className={className} onClick={onBack}><Undo2 aria-hidden="true" />이전 위치로</button>;
+  return <button type="button" className={className} onClick={onBack}><Undo2 aria-hidden="true" /><span>이전 위치로</span></button>;
 }

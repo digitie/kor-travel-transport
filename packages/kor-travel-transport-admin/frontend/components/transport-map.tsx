@@ -615,7 +615,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
   };
   const selectPlace = (place: Place, recenter = true, opener?: HTMLElement) => {
     if (isPublicFuel) {
-      if (!publicDetailOpen) trail?.remember();
+      trail?.remember();
       setStationCentered(false);
       detailOpener.current = opener ?? overlapOpener.current;
       setOverlapBehind(clusterPlaces.includes(place) ? clusterPlaces : []);
