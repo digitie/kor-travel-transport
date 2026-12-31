@@ -30,6 +30,9 @@ CI PostgreSQL은 버리는 데이터라 `fsync`·`synchronous_commit`·`full_pag
 - **UI 상호작용과 반응형**(모바일/데스크톱 분기, 토글, 툴팁, 접힘 섹션)은 frontend component
   test가 책임진다. `AGENTS.md`가 요구하는 "새 데이터 패널/상호작용 추가 시 모바일·데스크톱
   테스트 병행" 원칙이 여기 해당한다.
+- **뒤로 가기**는 [뒤로 가기 표](design/back-navigation.md)가 기준이다. 웹은 `e2e/public-fuel-back.spec.ts`와
+  `e2e/public-ev.spec.ts`, 앱은 `apps/fuel/e2e/navigation.test.tsx`가 확인한다. 새 화면이나 창, 지도를 옮기는
+  기능을 더하는 PR은 표와 이 시험을 함께 고친다.
 - **실제 배포 상태와의 drift**(배포된 SHA가 PR head와 일치하는지, 실제 캐시 헤더, 실제
   backup UI 경고 노출)는 live E2E만 검증할 수 있다. 로컬/Docker 테스트는 이 계층을 대체하지
   않는다.

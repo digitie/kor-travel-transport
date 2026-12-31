@@ -413,8 +413,12 @@ for (const [width, height] of [[320, 568], [360, 640], [390, 844], [768, 1024]])
     expect(moved.longitude).toBeCloseTo(plain.longitude, 3);
     expect(moved.latitude).toBeCloseTo(plain.latitude, 3);
     expect(Math.abs(await spread() - plainSpread)).toBeLessThan(2);
-    // 초점은 연 단추로 돌아오고, 상세가 쌓은 뒤로 가기 기록은 남지 않는다.
+    // 초점은 연 단추로 돌아온다. 뒤로 가면 지도와 상세가 함께 돌아오고, 상세를 닫으면 빈 기록이 남지 않는다.
     await expect(page.getByRole("button", { name: /지역 이동/ }).first()).toBeFocused();
+    await page.goBack();
+    await expect(detailOf(page)).toBeVisible();
+    await page.goBack();
+    await expect(detailOf(page)).toHaveCount(0);
     await page.goBack();
     expect(page.url()).toBe("about:blank");
   });

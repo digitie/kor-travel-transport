@@ -42,10 +42,10 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
   useLayoutEffect(() => { latest.current = { state, spots, restore }; });
 
   const here = useCallback((of: MapLibreMap) => !steering.current && of.isMoving() && returning.current || viewOf(of), []);
-  const go = useCallback((view: View, byHand: boolean) => {
+  const go = useCallback((view: View, how: object) => {
     const of = map.current;
     if (!of || same(viewOf(of), view)) return;
-    of.easeTo({ center: view.center, zoom: view.zoom }, { byHand });
+    of.easeTo({ center: view.center, zoom: view.zoom }, how);
     returning.current = view;
     void of.once("moveend", () => { if (returning.current === view) returning.current = undefined; });
   }, []);
@@ -68,7 +68,8 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
   const settle = useCallback((detail: boolean) => {
     const target = arriving.current, from = home.current;
     arriving.current = undefined;
-    if (target) { go(target, true); return; }
+    // 다시 연 상세의 높이가 늦게 정해져도 되돌린 가운데를 지킨다(`SideInset`).
+    if (target) { go(target, { byHand: true, reopened: true }); return; }
     if (detail || !from) return;
     home.current = undefined;
     const { spots, restore } = latest.current;
@@ -79,7 +80,7 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
       restore(dropped.with);
     }
     // 이용자가 볼 곳을 바꾼 이동이 아니므로 붙들어 둔 목록과 초점을 지킨다.
-    go(from, false);
+    go(from, {});
   }, [go]);
 
   const back = useCallback(() => {
@@ -91,7 +92,7 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
     spot.undo?.();
     // 상세를 다시 열면 지도의 여백이 바뀐다. 여백을 맞춘 뒤(`settle`) 옮긴다.
     if (spot.home) { home.current = spot.home; arriving.current = spot; }
-    else go(spot, true);
+    else go(spot, { byHand: true });
   }, [go]);
 
   // 지도를 내리면 끝나지 않은 이동을 잊는다.
