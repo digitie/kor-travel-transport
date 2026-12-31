@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { isolatePublicFuel } from "./public-fuel-isolation";
+import { isolatePublicFuel, regionNameOf, topBarOf } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 시군구 가격 분포: 범위 요약의 지역 칩(고른 곳 하나, 고르기 전에는 화면 대표 시군구 하나)
 // → 대화상자(토글), 주유소 상세 등급·핀.
@@ -73,25 +73,21 @@ const summaryOf = (page: Page) => page.getByRole("region", { name: "현재 지�
 const noHorizontalScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 for (const width of [320, 390, 1440]) {
-  test(`${width}px 지역 칩 하나 → 통계 대화상자 · 분포(%) · 전국 대비`, async ({ page }, testInfo) => {
+  test(`${width}px 유종 칸의 지역 통계 → 대화상자 · 분포(%) · 전국 대비`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
     const chips = summaryOf(page).getByRole("group", { name: "지도 대표 지역 가격 통계" });
     await expect(chips).toBeVisible();
-    // 화면에 시군구 8곳(전체 14곳)이 있어도 칩은 주유소가 가장 많은 첫 곳 하나뿐이고 더 보기(+N)도 없다.
-    await expect(chips.getByRole("button")).toHaveCount(1);
-    await expect(chips.getByRole("button", { name: /더 보기/ })).toHaveCount(0);
-    for (const other of ["보은군", "영동군", "금산군", "중구", "청주시"]) await expect(chips).not.toContainText(other);
+    // 화면에 시군구 8곳(전체 14곳)이 있어도 통계는 주유소가 가장 많은 첫 곳의 것이고, 단추는 유종마다 하나다.
+    await expect(chips.getByRole("button")).toHaveCount(2);
+    await expect(regionNameOf(page)).toHaveText("충북 옥천군 29곳");
     const chip = chips.getByRole("button", { name: /^충북 옥천군 휘발유 가격 통계 · 지도 안 29개 주유소$/ });
     await expect.poll(() => centerRequests.some(Boolean)).toBe(true);
-    // 보이는 칩은 32px로 낮추고(패널 세로 공간 절약), 누르는 영역은 위아래 투명 6px을 더해 44px를 지킨다.
+    // 유종 칸 전체를 누를 수 있다.
     const chipBox = (await chip.boundingBox())!;
-    expect(chipBox.height).toBeGreaterThanOrEqual(30);
-    expect(chipBox.height).toBeLessThanOrEqual(34);
-    const hitTop = { x: chipBox.x + chipBox.width / 2, y: chipBox.y - 5 };
-    const hitBottom = { x: hitTop.x, y: chipBox.y + chipBox.height + 5 };
-    for (const point of [hitTop, hitBottom]) {
-      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fuel-sigungu-chip:not(.fuel-sigungu-clear)") != null, point)).toBe(true);
+    expect(Math.min(chipBox.width, chipBox.height)).toBeGreaterThanOrEqual(48);
+    for (const [x, y] of [[4, 4], [chipBox.width - 4, chipBox.height - 4]]) {
+      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fuel-region-stats") != null, { x: chipBox.x + x, y: chipBox.y + y })).toBe(true);
     }
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `fuel-stats-chips-${width}.png`, testInfo);
@@ -126,7 +122,7 @@ for (const width of [320, 390, 1440]) {
     await expect(dialog).toContainText("전국 최저 1,765원, 평균 1,854원, 최고 2,549원.");
     await dialog.evaluate(node => { node.scrollTop = 0; });
     await shot(page, `fuel-stats-dialog-national-percent-${width}.png`, testInfo);
-    // 키보드: Escape로 닫으면 칩으로 초점이 돌아온다.
+    // 키보드: Escape로 닫으면 누른 칸으로 초점이 돌아온다.
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(chip).toBeFocused();
@@ -195,7 +191,7 @@ test.describe("주유소 상세", () => {
       const open = history.getByRole("button", { name: "옥천군 가격 분포" });
       await expect(position.getByRole("button", { name: "옥천군 가격 분포" })).toHaveCount(0);
       const [pill, heading, row] = [(await open.boundingBox())!, (await history.getByRole("heading", { name: "최근 30일 유가" }).boundingBox())!, (await history.boundingBox())!];
-      expect(pill.height).toBeCloseTo(24, 0);
+      expect(pill.height).toBeCloseTo(48, 0);
       expect(Math.abs(pill.y + pill.height / 2 - heading.y - heading.height / 2)).toBeLessThanOrEqual(3);
       expect(Math.abs(row.x + row.width - pill.x - pill.width)).toBeLessThanOrEqual(2);
       await open.click();
@@ -223,7 +219,7 @@ test.describe("주유소 상세", () => {
       const detail = page.getByRole("complementary", { name: "선택 장소 상세" });
       await expect(detail).toBeVisible();
       await expect(detail.getByRole("region", { name: "주변 대비 가격" })).toBeVisible();
-      const trigger = summaryOf(page).getByRole("button", { name: /^유종·필터/ });
+      const trigger = topBarOf(page).getByRole("button", { name: /^유종·필터/ });
       await trigger.click();
       const menu = page.getByRole("dialog", { name: "유종·필터" });
       const diesel = menu.getByRole("checkbox", { name: "경유", exact: true });
@@ -251,8 +247,8 @@ test.describe("주유소 상세", () => {
       await trigger.click();
       await menu.getByRole("button", { name: "초기화" }).click();
       await expect(detailNode).toHaveCount(0);
-      await expect(menu.getByRole("button", { name: "닫기" })).toBeFocused();
-      await menu.getByRole("button", { name: "닫기" }).click();
+      await expect(menu.getByRole("button", { name: "닫기", exact: true })).toBeFocused();
+      await menu.getByRole("button", { name: "닫기", exact: true }).click();
       await expect(trigger).toBeFocused();
       await expect(detailNode).toHaveCount(0);
       // 주유소 조건(셀프 등)을 바꿔도 같은 규칙: 그 주유소가 지도에서 빠질 수 있어 상세를 닫는다.

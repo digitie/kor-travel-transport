@@ -19,11 +19,12 @@ import * as maplibregl from "maplibre-gl";
 import {
   Marker, Popup, useMap,
 } from "vworld-map-web";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import { markerColors } from "@/lib/place-marker-style";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
 import { MapClusterBubble } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
+import { coveredBelow, FUEL_PANEL, listCover, movedByHand, SIDE_INSET } from "@/lib/side-detail";
 
 
 /** Map `SELECTED_OUTLINE` — 선택 강조는 불투명 focus 토큰 outline이다. */
@@ -130,15 +131,21 @@ export type CameraTarget = {
   center: [number, number]; zoom?: number; id: string | number;
   /** 있으면 center와 직전 위치를 함께 담는다. 직전 위치는 화면 안의 현위치(user), 없으면 옮기기 전 지도 중심이다. */
   withPrevious?: { user?: [number, number] };
+  /** 이용자가 볼 곳을 바꾼 이동(내 위치, 묶음 확대). 지도를 직접 움직인 것과 같이 다룬다. */
+  byHand?: boolean;
 };
 
-/** 직전 위치와 목표가 요약 패널 아래에 함께 보이는 카메라. 지금보다 확대하지는 않는다. */
+/** 여백을 바꾸면서 옮겨 가는 중인 지도의 가운데. 상세를 닫으며 옮길 때 닫기 전에 보던 가운데를 직전 위치로 쓴다. */
+const heading = new WeakMap<maplibregl.Map, maplibregl.LngLatLike>();
+
+/** 직전 위치와 목표가 지도 위의 조작 아래에 함께 보이는 카메라. 지금보다 확대하지는 않는다. */
 function cameraWithPrevious(map: maplibregl.Map, target: [number, number], user?: [number, number]) {
-  const previous = user && map.getBounds().contains(user) ? user : map.getCenter();
-  // 요약 패널은 통계가 도착하면 다섯 유종까지 커진다(최대 지도 절반 − 40px, globals.css data-station-centered). 지금 높이가 아닌 그 최대를 비운다.
-  const top = Math.min(map.getContainer().clientHeight / 2 + 8, 360);
+  const previous = user && map.getBounds().contains(user) ? user : heading.get(map) ?? map.getCenter();
+  // 휴대폰은 지역 칸과 칩이 지도 위 약 110px를 가린다. 왼쪽 칸이 있는 화면은 지도 위가 비어 있다.
+  // 아래에는 축척과 출처가 있다.
+  const [top, bottom] = window.matchMedia(FUEL_PANEL).matches ? [64, 64] : [124, 104];
   return map.cameraForBounds(new maplibregl.LngLatBounds(target, target).extend(previous),
-    { padding: { top, bottom: 64, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
+    { padding: { top, bottom, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
 }
 
 /** 지도가 준비된 뒤 첫 요청은 바로 옮기고(초기 카메라), 그 뒤 요청은 부드럽게 옮긴다. */
@@ -151,6 +158,7 @@ export function CameraRequest({ target }: { target: CameraTarget | undefined }) 
   const zoom = target?.zoom;
   const id = target?.id;
   const withPrevious = target?.withPrevious;
+  const byHand = target?.byHand;
   useEffect(() => {
     if (map === null) return;
     const first = firstRef.current;
@@ -159,8 +167,8 @@ export function CameraRequest({ target }: { target: CameraTarget | undefined }) 
     appliedRef.current = id;
     const camera = { center: [lng, lat] as [number, number], zoom: zoom === undefined ? map.getZoom() : Math.min(zoom, map.getMaxZoom()) };
     if (first) map.jumpTo(camera);
-    else map.easeTo((withPrevious && cameraWithPrevious(map, camera.center, withPrevious.user)) || camera);
-  }, [map, lng, lat, zoom, id, withPrevious]);
+    else map.easeTo((withPrevious && cameraWithPrevious(map, camera.center, withPrevious.user)) || camera, { byHand });
+  }, [map, lng, lat, zoom, id, withPrevious, byHand]);
   return null;
 }
 
@@ -175,7 +183,7 @@ export function FitBoundsRequest({ target }: { target: BoundsTarget | undefined 
     appliedRef.current = target.id;
     const [west, south, east, north] = target.bounds;
     const pad = .01;
-    map.fitBounds([[west - pad, south - pad], [east + pad, north + pad]], { padding: 32, maxZoom: Math.min(14, map.getMaxZoom()) });
+    map.fitBounds([[west - pad, south - pad], [east + pad, north + pad]], { padding: 32, maxZoom: Math.min(14, map.getMaxZoom()) }, { byHand: true });
   }, [map, target]);
   return null;
 }
@@ -212,6 +220,10 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
     if (map === null) return;
     const control = new maplibregl.NavigationControl({ showCompass: false });
     map.addControl(control, position);
+    if (position === "bottom-right") for (const [name, label] of [["in", "확대"], ["out", "축소"]]) {
+      const button = map.getContainer().querySelector<HTMLElement>(`.maplibregl-ctrl-zoom-${name}`);
+      if (button) { button.title = label; button.setAttribute("aria-label", label); }
+    }
     // e2e 훅(Map과 같다): 컨테이너 DOM에 지도 인스턴스를 매달아 Playwright가 카메라·bounds를 단언할 수 있게 한다.
     const container = map.getContainer() as HTMLElement & { _maplibreMap?: maplibregl.Map };
     container._maplibreMap = map;
@@ -223,11 +235,115 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
   return null;
 }
 
-/** 지도 출처를 ⓘ 하나로 접은 채 시작한다. MapLibre는 좁은 표시를 처음 한 번 펼치고, 접은 뒤에는 누를 때만 다시 펼친다. */
-export function CollapsedAttribution() {
-  const map = useMap();
+const SIDE_CARD = ".kt-map-shell-detail, .public-fuel-detail-layer > .kt-map-detail";
+
+/** 목록 옆의 상세 카드에 가린 표식에 키보드 초점이 가거나 겹친 곳을 고르는 창이 가리면, 카드 밖으로 지도를 옮긴다. */
+export function useUncover(map: maplibregl.Map | null, side: boolean) {
   useEffect(() => {
-    map?.getContainer().querySelector(".maplibregl-ctrl-attrib.maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
-  }, [map]);
+    if (!map || !side) return;
+    const container = map.getContainer();
+    const reveal = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLElement)) return;
+      const shown = target.closest(".maplibregl-popup") ?? (target.matches(".maplibregl-marker:focus-visible") ? target : null);
+      const card = document.querySelector(SIDE_CARD)?.getBoundingClientRect();
+      if (!shown || !card) return;
+      const box = shown.getBoundingClientRect();
+      if (box.left < card.right + 8 && box.right > card.left && box.top < card.bottom && box.bottom > card.top) {
+        map.panBy([box.left - card.right - 16, 0], { animate: false });
+      }
+    };
+    container.addEventListener("focusin", reveal);
+    return () => container.removeEventListener("focusin", reveal);
+  }, [map, side]);
+}
+
+type Inset = { top: number; right: number; bottom: number; left: number };
+const FREE: Inset = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/** 상세와 그 뒤의 목록 가운데 더 높은 시트가 지도를 가린 높이. 큰 글자에서는 상세가 목록보다 낮을 수 있다. */
+const sheetCover = (container: HTMLElement) => Math.max(...[SIDE_CARD, ".fuel-station-panel"].map(sheet => coveredBelow(container, document.querySelector(sheet))));
+
+/** 상세 카드, 상세 시트, 목록 시트가 가린 지도의 가장자리. 상세 시트가 열리면 위쪽 단추가 가린 곳도 뺀다. */
+function insetOf(container: HTMLElement, open: boolean, side: boolean): Inset {
+  if (open && side) return { ...FREE, left: SIDE_INSET };
+  const sheet = open ? sheetCover(container) : 0;
+  if (!sheet) return { ...FREE, bottom: listCover(container) };
+  const box = container.getBoundingClientRect(), bar = document.querySelector(".public-fuel-top")?.getBoundingClientRect();
+  // 시트 바로 위의 한 줄은 출처의 자리다. 낮은 화면에서도 그 위에 표식과 가격표의 자리 40px을 남긴다.
+  const bottom = sheet + 32;
+  return { ...FREE, bottom, top: Math.max(0, Math.min((bar?.bottom ?? box.top) - box.top, box.height - bottom - 40)) };
+}
+
+/** 목록과 상세 시트가 지도를 가린 높이, 위쪽 단추의 높이를 CSS에 알린다. 출처와 축척, 시트의 최대 높이가 쓴다. */
+function measure(container: HTMLElement, sheet: boolean) {
+  const style = container.closest<HTMLElement>(".public-fuel-surface")?.style;
+  if (!style) return;
+  style.setProperty("--fuel-list-height", `${listCover(container)}px`);
+  style.setProperty("--fuel-top-height", `${document.querySelector(".public-fuel-top")?.getBoundingClientRect().height ?? 0}px`);
+  const covered = sheet ? sheetCover(container) : 0;
+  if (covered) style.setProperty("--fuel-detail-cover", `${covered}px`);
+  else style.removeProperty("--fuel-detail-cover");
+}
+
+/** 여백을 `next`로 바꾸고 `at`을 옮긴 뒤의 자리가 보이는 부분을 벗어나는지. 가격표는 표식의 오른쪽으로 뻗는다. */
+function outOfSight(map: maplibregl.Map, at: [number, number], next: Inset, [dx, dy]: [number, number]) {
+  const { clientWidth: width, clientHeight: height } = map.getContainer(), now = map.project(at);
+  const x = now.x + dx, y = now.y + dy;
+  if (next.left) return x < next.left + 48 || (now.x <= width && x > width - 100);
+  // 시트 위의 왼쪽에는 축척이 있다.
+  if (next.top && x < 150 && y > height - next.bottom - 52) return true;
+  return x < 40 || x > width - 100 || y < next.top + 28 || y > height - next.bottom - 28;
+}
+
+/**
+ * 상세와 목록이 지도를 가린 만큼 여백을 둔다. 지도 중심과 그 뒤의 이동·범위 맞춤이 보이는 부분을 쓴다.
+ * 여백은 보이는 화면을 그대로 둔 채 한 번에 바꾸고 이동만 부드럽게 한다. 뒤이은 이동(표식 고르기, 위치 이동,
+ * 내 위치)이 앞의 이동을 끊어도 여백이 중간값에 멈추지 않는다. 고른 장소가 가려지면 그 장소를 가운데로 옮긴다.
+ * 상세를 연 채 지도를 직접 움직인 뒤에는 시트의 높이가 바뀌어도 여백만 고치고 보이는 지도는 그대로 둔다.
+ */
+export function SideInset({ place, side }: { place: [number, number] | undefined; side: boolean }) {
+  const map = useMap();
+  const open = place !== undefined;
+  const placed = useRef(false), steered = useRef(false);
+  const at = place?.join();
+  useEffect(() => {
+    steered.current = false;
+    if (map === null || at === undefined) return;
+    const steer = (event: object) => { if (movedByHand(event)) steered.current = true; };
+    // 휠 확대는 movestart에 손짓을 담지 않는다. moveend로 보면 고르기 전에 굴린 휠까지 센다.
+    map.on("movestart", steer); map.on("wheel", steer);
+    return () => { map.off("movestart", steer); map.off("wheel", steer); };
+  }, [map, at]);
+  useUncover(map, open && side);
+  const fit = useEffectEvent((of: maplibregl.Map) => {
+    const container = of.getContainer();
+    measure(container, open && !side);
+    const now = { ...FREE, ...of.getPadding() }, next = insetOf(container, open, side);
+    const first = !placed.current;
+    placed.current = true;
+    if ((Object.keys(next) as (keyof Inset)[]).every(edge => Math.abs(next[edge] - now[edge]) < 1)) return;
+    const center = of.getCenter(), point = of.project(center);
+    const move: [number, number] = [(next.left - next.right - now.left + now.right) / 2, (next.top - next.bottom - now.top + now.bottom) / 2];
+    const target = place && !steered.current && outOfSight(of, place, next, move) ? place : center;
+    of.jumpTo({ center: first ? target : of.unproject([point.x + move[0], point.y + move[1]]), padding: next });
+    if (first || steered.current) return;
+    heading.set(of, target);
+    void of.once("moveend", () => heading.delete(of));
+    of.easeTo({ center: target });
+  });
+  useEffect(() => {
+    if (map === null) return;
+    fit(map);
+    // 시트의 높이는 가격 비교를 받거나 목록을 접으면 바뀐다. 이동 중이면 끝난 뒤에 맞춘다.
+    let waiting = false;
+    const settle = () => { waiting = false; fit(map); };
+    const observer = new ResizeObserver(() => {
+      if (!map.isMoving()) fit(map);
+      else if (!waiting) { waiting = true; void map.once("moveend", settle); }
+    });
+    for (const sheet of document.querySelectorAll(`${SIDE_CARD}, .fuel-station-panel, .public-fuel-top`)) observer.observe(sheet);
+    observer.observe(map.getContainer());
+    return () => { observer.disconnect(); map.off("moveend", settle); };
+  }, [map, open, side]);
   return null;
 }

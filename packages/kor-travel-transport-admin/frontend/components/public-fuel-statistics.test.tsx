@@ -116,7 +116,7 @@ describe("공개 유가 지역별 통계", () => {
     expect(host.textContent).toContain("고속도로 휴게소에는 등유 가격이 없어 휘발유(으)로 바꿨습니다");
     // 바꾼 휘발유는 고른 유종이 아니다: 주소에 남기지 않고, 지도는 저장한 선택 그대로 연다.
     expect(new URLSearchParams(window.location.search).get("product")).toBeNull();
-    expect([...host.querySelectorAll("a")].find(node => node.textContent === "유가 지도")!.getAttribute("href")).toBe("/");
+    expect([...host.querySelectorAll("a")].find(node => node.getAttribute("aria-label") === "유가 지도")!.getAttribute("href")).toBe("/");
     expect(paths().some(path => path.includes("product_code=C004") && path.includes("highway"))).toBe(false);
   });
 
@@ -124,9 +124,9 @@ describe("공개 유가 지역별 통계", () => {
     state.get.mockImplementation(respond());
     await render("?scope=highway&product=C004");
     expect(host.textContent).toContain("고속도로 휴게소에는 등유 가격이 없어 휘발유(으)로 바꿨습니다");
-    expect([...host.querySelectorAll("a")].find(node => node.textContent === "유가 지도")!.getAttribute("href")).toBe("/");
+    expect([...host.querySelectorAll("a")].find(node => node.getAttribute("aria-label") === "유가 지도")!.getAttribute("href")).toBe("/");
     await act(async () => radio("LPG").click());
-    expect([...host.querySelectorAll("a")].find(node => node.textContent === "유가 지도")!.getAttribute("href")).toBe("/?product=K015");
+    expect([...host.querySelectorAll("a")].find(node => node.getAttribute("aria-label") === "유가 지도")!.getAttribute("href")).toBe("/?product=K015");
   });
 
   it("고속도로: 전체 노선은 전체 범주를 먼저, 끝난 뒤 노선 목록을 읽는다", async () => {
@@ -222,7 +222,7 @@ describe("공개 유가 지역별 통계", () => {
     const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
     await render();
     const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
-    const mapLink = () => [...host.querySelectorAll("a")].find(node => node.textContent === "유가 지도")!;
+    const mapLink = () => [...host.querySelectorAll("a")].find(node => node.getAttribute("aria-label") === "유가 지도")!;
     // 기본 휘발유만 본 화면은 유종을 싣지 않는다(지도는 저장한 선택 그대로). 유종을 고르면 그 유종으로 연다.
     expect(mapLink().getAttribute("href")).toBe("/");
     await act(async () => radio("경유").click());
@@ -237,9 +237,9 @@ describe("공개 유가 지역별 통계", () => {
     await render("?from=map&product=D047");
     expect(window.location.search).toBe("?product=D047");
     // 수정 키로 새 탭에 열 때의 주소는 링크가 정한 유종을 싣는다.
-    expect([...host.querySelectorAll("a")].find(node => node.textContent === "유가 지도")!.getAttribute("href")).toBe("/?product=D047");
+    expect([...host.querySelectorAll("a")].find(node => node.getAttribute("aria-label") === "유가 지도")!.getAttribute("href")).toBe("/?product=D047");
     const fromMap = new MouseEvent("click", { bubbles: true, cancelable: true });
-    [...host.querySelectorAll("a")].find(node => node.textContent === "유가 지도")!.dispatchEvent(fromMap);
+    [...host.querySelectorAll("a")].find(node => node.getAttribute("aria-label") === "유가 지도")!.dispatchEvent(fromMap);
     expect(fromMap.defaultPrevented).toBe(true); expect(back).toHaveBeenCalledOnce();
   });
 

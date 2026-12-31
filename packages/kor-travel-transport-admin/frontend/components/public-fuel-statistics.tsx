@@ -12,7 +12,6 @@ import { usePublicFuelStatistics, type ResourceView } from "./public-fuel-statis
 import { TrendSection } from "./public-fuel-statistics-trend";
 import { StatStrip } from "./stat-strip";
 import { Pending, RetryAlert, Segmented } from "./public-fuel-statistics-parts";
-import { buttonVariants } from "./ui/button-variants";
 import { NativeSelect } from "./ui/native-select";
 import {
   ALL_ROUTES, HIGHWAY_PRODUCTS, formatPrice as money, PUBLIC_FUEL_AREAS, PUBLIC_FUEL_PRODUCTS, STALE_STATISTICS_HOURS, isImplausibleMinimum, listScope, publicMapHomeHref, publicMapHref,
@@ -71,11 +70,11 @@ export function PublicFuelStatisticsPage() {
  * 본 화면이면 싣지 않는다(저장한 선택 그대로). 새 탭·수정 키 누름은 브라우저 기본 동작(새 지도)에 맡긴다.
  */
 function MapBackLink({ fromMap, product }: { fromMap: boolean; product: string | null }) {
-  return <Link className={buttonVariants({ variant: "outline", size: "sm" })} href={publicMapHomeHref(product)} onClick={event => {
+  return <Link className="public-fuel-stats-back" aria-label="유가 지도" title="유가 지도로 돌아가기" href={publicMapHomeHref(product)} onClick={event => {
     if (!fromMap || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     window.history.back();
-  }}><ArrowLeft aria-hidden="true" size={16} />유가 지도</Link>;
+  }}><ArrowLeft aria-hidden="true" size={20} /></Link>;
 }
 
 /** 조건을 화면이 바꾼 경우의 안내(화면 읽기 프로그램에도 한 번 읽힌다). URL의 글자는 넣지 않고 앞서 받은 응답의 이름만 쓴다. */
@@ -161,11 +160,11 @@ function CurrentStatistics({ resource, selected, product, productCode, area, sco
   const data = resource.data;
   let body: ReactNode;
   if (resource.error) body = <RetryAlert error={resource.error} onRetry={onRetry} what="통계" focusTarget={heading} />;
-  else if (resource.pending) body = <><Pending retrying={resource.retrying}>현재 통계를 불러오는 중…</Pending><StatStrip ariaLabel="현재 유가" isLoading items={[{ label: "평균 가격", value: null }, { label: "최저 가격", value: null }, { label: "최고 가격", value: null }, { label: "주유소", value: null }]} /></>;
+  else if (resource.pending) body = <><Pending retrying={resource.retrying}>현재 통계를 불러오는 중…</Pending><StatStrip ariaLabel="현재 유가" isLoading items={[{ label: "평균 가격", value: null }, { label: "최저 가격", value: null }, { label: "최고 가격", value: null }]} /></>;
   else if (!data?.generated_at) body = <EmptyState title="아직 공개된 유가 통계가 없습니다" description="첫 수집이 끝나면 통계가 생깁니다. 잠시 뒤 다시 확인해 주세요." />;
   else if (!selected) body = <EmptyState title={`이 범위에는 ${product} 통계가 없습니다`} description={area === "highway" ? "고속도로 휴게소는 휘발유·경유·LPG 가격만 있습니다. 다른 유종을 골라 보세요." : "다른 유종이나 지역을 골라 보세요."} />;
   else body = <CurrentValues data={data} selected={selected} highway={area === "highway"} scope={scope} productCode={productCode} />;
-  return <section className="public-fuel-stats-card" aria-labelledby={headingId} aria-busy={resource.pending}>
+  return <section className="public-fuel-stats-card public-fuel-stats-current" aria-labelledby={headingId} aria-busy={resource.pending}>
     <h2 id={headingId} ref={heading} tabIndex={-1}>{selected && !resource.pending && !resource.error ? `${selected.label} · ${product} 현재 가격` : `현재 ${product} 가격`}</h2>
     {body}
   </section>;
@@ -178,11 +177,10 @@ function CurrentValues({ data, selected, highway, scope, productCode }: { data: 
       { label: "평균 가격", value: money(selected.average_price), unit: "원/L" },
       { label: "최저 가격", value: money(selected.minimum_price), unit: "원/L", caption: suspicious ? "평균보다 30% 넘게 낮음 · 입력 오류일 수 있음" : undefined },
       { label: "최고 가격", value: money(selected.maximum_price), unit: "원/L" },
-      { label: "주유소", value: selected.station_count, unit: "곳", caption: highway ? "가격을 모은 휴게소" : "가격을 모은 곳" },
     ]} />
     {/* 지도 링크는 이 값의 유종으로 연다(응답 항목의 유종, 없으면 고른 유종). */}
     <CheapestStation selected={selected} highway={highway} scope={scope} product={selected.product_code ?? productCode} />
-    <Freshness generatedAt={selected.generated_at ?? data.generated_at} updatePending={data.update_pending} />
+    <Freshness stations={`가격을 모은 ${highway ? "휴게소" : "주유소"} ${selected.station_count.toLocaleString("ko-KR")}곳`} generatedAt={selected.generated_at ?? data.generated_at} updatePending={data.update_pending} />
   </>;
 }
 
@@ -196,7 +194,7 @@ function CheapestStation({ selected, highway, scope, product }: { selected: Publ
       <strong>{station.name}</strong>{others > 0 ? ` 외 같은 가격 ${others}곳` : ""} · {money(selected.minimum_price)}원/L
       {station.address ? <><br /><span className="public-fuel-stats-address">{station.address}</span></> : null}
       {/* 지도는 첫 렌더에 주소의 좌표를 읽는다. 앱 안 이동(next/link)은 그 전에 주소가 바뀌지 않아 전국 지도가 열리므로 새로 연다. */}
-      {href ? <><br /><a className="public-fuel-stats-link" href={href}><MapPin aria-hidden="true" size={14} />지도에서 보기</a></>
+      {href ? <><br /><a className="public-fuel-stats-link" href={href}><MapPin aria-hidden="true" size={18} />지도에서 보기</a></>
         : <><br /><span className="public-fuel-stats-address">{highway ? "휴게소 위치 좌표가 없어 지도 링크는 없습니다." : "위치 좌표가 없어 지도 링크는 없습니다."}</span></>}
     </p> : <p>최저가 주유소 정보가 없습니다.</p>}
     {station && isImplausibleMinimum(selected.minimum_price, selected.average_price) ? <p className="public-fuel-stats-notice" data-tone="warning">이 최저가는 평균보다 30% 넘게 낮아 원천 입력 오류일 수 있습니다. 실제 판매 가격을 확인하세요.</p> : null}
@@ -241,11 +239,12 @@ function ageText(hours: number) {
   return hours >= 24 ? `${Math.floor(hours / 24)}일` : `${Math.floor(hours)}시간`;
 }
 
-function Freshness({ generatedAt, updatePending }: { generatedAt: string | null; updatePending: boolean }) {
+function Freshness({ stations, generatedAt, updatePending }: { stations: string; generatedAt: string | null; updatePending: boolean }) {
   const generated = kstTimestamp(generatedAt);
   const age = statisticsAgeHours(generatedAt);
   return <>
     <p className="public-fuel-stats-freshness">
+      {stations},{" "}
       {generated ? <><time dateTime={generatedAt ?? undefined}>{generated}</time> 기준</> : "기준 시각 미확인"}
     </p>
     {updatePending ? <p className="public-fuel-stats-notice">새로 모은 가격을 통계에 반영하는 중입니다. 잠시 뒤 다시 확인하면 최신 값이 보입니다.</p> : null}

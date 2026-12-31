@@ -187,3 +187,7 @@ export function distributionTimestamp(value: string | null) {
   if (!Number.isFinite(instant.getTime())) return null;
   return `${(instant.getUTCMinutes() ? stampMinuteFormat : stampFormat).format(instant)} 기준`;
 }
+
+export const REGION_GROUP_LABEL: Record<FuelRegionChip["basis"], string> = {
+  selected: "선택한 지역 가격 통계", center: "지도 중심 지역 가격 통계", viewport: "지도 대표 지역 가격 통계",
+};

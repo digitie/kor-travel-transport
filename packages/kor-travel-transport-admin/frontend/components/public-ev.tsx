@@ -20,6 +20,8 @@ import {
   byDistance, countsText, detailPath, EV_SPEEDS, isStale, itemOf, mapPath, MIN_QUERY, publicEvError, readDetail, readMap, readSearch, searchPath,
   stationFromQuery, stationQuery, statusNote, type EvItem, type EvMap, type EvSearch, type EvSpeed, type EvView,
 } from "@/lib/public-ev";
+import { SIDE_DETAIL, SIDE_INSET } from "@/lib/side-detail";
+import { useSteady } from "@/lib/use-steady";
 import { useNow, usePublicEv, type Loaded } from "@/lib/use-public-ev";
 import { StationDetail } from "./public-ev-detail";
 import type { Camera } from "./public-ev-map";
@@ -30,12 +32,14 @@ const EvMapView = dynamic(() => import("./public-ev-map"), { ssr: false, loading
 const TITLE = "전기차 충전소 지도";
 /** 서버가 상태를 받는 간격과 같다. */
 const REFRESH_MS = 5 * 60_000;
+/** 휴대폰에서 목록 시트의 높이. */
+const LIST_HEIGHT = 320;
 const ALL: readonly EvSpeed[] = EV_SPEEDS.map(({ speed }) => speed);
 
 /** 연 곳. 목록이나 지도에서 눌렀으면 상세가 오기 전에도 이름과 자리를 안다. */
 type Opened = { id: string; item?: EvItem };
 /** 지도를 옮기는 부탁. `center`가 없으면 연 곳의 좌표가 올 때 옮긴다. */
-type Ask = { turn: number; minZoom: number; center?: [number, number] };
+type Ask = { turn: number; minZoom: number; center?: [number, number]; byHand?: boolean };
 const STATION_ZOOM = 14;
 const ME_ZOOM = 14;
 
@@ -53,7 +57,7 @@ function useAddress(id: string | undefined, name: string | undefined) {
 function useOpened() {
   const [opened, setOpened] = useState<Opened>();
   const [ask, setAsk] = useState<Ask>({ turn: 0, minZoom: STATION_ZOOM });
-  const move = useCallback((center: [number, number] | undefined, minZoom: number) => setAsk(({ turn }) => ({ turn: turn + 1, center, minZoom })), []);
+  const move = useCallback((center: [number, number] | undefined, minZoom: number, byHand = false) => setAsk(({ turn }) => ({ turn: turn + 1, center, minZoom, byHand })), []);
   const open = useCallback((item: EvItem) => {
     setOpened({ id: item.station_id, item });
     move([item.longitude, item.latitude], STATION_ZOOM);
@@ -149,18 +153,18 @@ function ListHead({ map, speeds, stale, folded, toggle, dismiss, now }: { now: n
   </>;
 }
 
-function NearRows({ rows, from, stale, onSelect }: { rows: ReturnType<typeof rowsOf>; from: string; stale: boolean; onSelect: (item: EvItem) => void }) {
+function NearRows({ rows, from, stale, chosenId, onSelect }: { rows: ReturnType<typeof rowsOf>; from: string; stale: boolean; chosenId?: string; onSelect: (item: EvItem) => void }) {
   if (!rows.length) return null;
   return <><p className="sr-only">{from}에서 가까운 순서입니다.</p>
-    <MapRows>{rows.map(({ item, meters }) => <StationRow key={item.station_id} item={item} meters={meters} stale={stale} onSelect={onSelect} />)}</MapRows></>;
+    <MapRows>{rows.map(({ item, meters }) => <StationRow key={item.station_id} item={item} meters={meters} stale={stale} chosen={item.station_id === chosenId} onSelect={onSelect} />)}</MapRows></>;
 }
 
-function Results({ query, hidden, now, onSelect }: { query: string; hidden: boolean; now: number; onSelect: (item: EvItem) => void }) {
+function Results({ query, hidden, now, chosenId, onSelect }: { query: string; hidden: boolean; now: number; chosenId?: string; onSelect: (item: EvItem) => void }) {
   const found = usePublicEv(searchPath(query), readSearch);
   const stale = isStale(found.data?.status_received_at, now);
   return <MapSearchResults open={query !== ""} label="검색 결과" status={resultText(found, query)} hidden={hidden}>
     <Retry of={found} />
-    <MapRows>{found.data?.items.map(item => <StationRow key={item.station_id} item={item} stale={stale} onSelect={onSelect} />)}</MapRows>
+    <MapRows>{found.data?.items.map(item => <StationRow key={item.station_id} item={item} stale={stale} chosen={item.station_id === chosenId} onSelect={onSelect} />)}</MapRows>
   </MapSearchResults>;
 }
 
@@ -186,7 +190,7 @@ function useStation(opened: Opened | undefined, ask: Ask, beat: number) {
   useAddress(opened?.id, name);
   const camera = useMemo((): Camera | null => {
     const center = ask.center ?? (chosen ? [chosen.longitude, chosen.latitude] as [number, number] : null);
-    return center && { turn: ask.turn, minZoom: ask.minZoom, center };
+    return center && { turn: ask.turn, minZoom: ask.minZoom, center, byHand: ask.byHand };
   }, [ask, chosen]);
   return { detail, loaded, chosen: opened ? chosen : null, name, camera };
 }
@@ -194,7 +198,7 @@ function useStation(opened: Opened | undefined, ask: Ask, beat: number) {
 function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
   const [mode, setMode] = useState<"open" | "folded" | "closed">("open");
   const [expanded, setExpanded] = useState(false);
-  const { sheet: normalHeight, cover, onFrameChange } = useMapSheet({ wide, listed, detailOpen });
+  const { sheet: normalHeight, cover, onFrameChange } = useMapSheet({ wide, listed, detailOpen, height: LIST_HEIGHT });
   const folded = mode === "folded";
   const closed = mode === "closed";
   const sheet = wide || closed ? 0 : folded ? 68 : normalHeight;
@@ -206,6 +210,18 @@ function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
     onExpandedChange: (next: boolean) => { if (next) show(); setExpanded(next); },
     toggle: () => folded ? show() : hide("folded"),
     dismiss: () => hide("closed"),
+  };
+}
+
+/** 목록에 보일 줄과 상태. 넓은 화면은 상세가 목록 옆에 뜨고, 그보다 좁으면 상세가 목록의 자리를 덮는다. */
+function useListed(live: { rows: ReturnType<typeof rowsOf>; map: Loaded<EvMap> }, opened: Opened | undefined, scope: string) {
+  const wide = useMediaQuery(SIDE_DETAIL), beside = opened !== undefined && wide;
+  // 지도를 직접 움직인 횟수. 상세를 옆에 두고 볼 때 목록을 새로 고칠지 정한다.
+  const [hand, setHand] = useState(0);
+  const steady = useSteady(live, { open: beside, turn: opened, hand, scope, loading: live.map.late || !live.map.fresh });
+  return {
+    ...steady, covered: opened !== undefined && !beside, leftInset: beside ? SIDE_INSET : 0,
+    moved: (byHand: boolean) => { if (byHand) setHand(count => count + 1); },
   };
 }
 
@@ -227,10 +243,12 @@ export function PublicEv() {
   const { detail, loaded, chosen, name, camera } = useStation(opened, ask, beat);
   const stale = isStale(map.data?.status_received_at, now);
   const chosenStale = isStale((loaded ?? map.data)?.status_received_at, now);
-  const rows = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
+  const near = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
+  const { rows, map: listed, covered, leftInset, moved } = useListed({ rows: near, map }, opened, `${speeds.join()}|${beat}`);
 
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
-  const list = useEvList(wide, speeds.length > 0 && !map.error, opened !== undefined);
+  // 조회에 실패해도 목록 시트의 높이를 지킨다. 높이가 바뀌면 지도 범위가 바뀌어 다시 조회하고, 실패와 조회가 되풀이된다.
+  const list = useEvList(wide, speeds.length > 0, opened !== undefined);
   useBackDismiss({ open: searching, onDismiss: clear });
   const { target, from } = useFocusReturn(searching);
   const [detailExpanded, setDetailExpanded] = useState(false);
@@ -249,18 +267,18 @@ export function PublicEv() {
 
   return <Toast.Provider swipeDirection="down" duration={4000}>
     <MapShell className="ev-view" sheet={sheet} detailOpen={opened !== undefined} panel={<>
-      <MapShellTop title={<><ZapIcon fill="currentColor" aria-hidden="true" />{TITLE}</>}>
+      <MapShellTop title={<><ZapIcon aria-hidden="true" />{TITLE}</>}>
         <div className="ev-search-session"><MapShellSearch label="충전소 찾기" placeholder="충전소명, 주소, 운영사 또는 ID" value={query} resetKey={queryKey} maxLength={100} onCommit={onQuery} onClear={clear} /><MapLogout /></div>
-        {!opened && (wide || !searching) ? <SpeedChips speeds={speeds} onChange={setSpeeds} /> : null}
+        {!covered && (wide || !searching) ? <SpeedChips speeds={speeds} onChange={setSpeeds} /> : null}
       </MapShellTop>
       <MapShellBody>
-        {closed && !opened && !searching && <button type="button" className="ev-show-list" onClick={list.show}><List aria-hidden />충전소 목록</button>}
-        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={list.onExpandedChange} hidden={closed || opened !== undefined || searching} stale={map.late} onFrameChange={onFrameChange}
-          head={<ListHead now={now} map={map} speeds={speeds} stale={stale} folded={folded}
+        {closed && !covered && !searching && <button type="button" className="ev-show-list" onClick={list.show}><List aria-hidden />충전소 목록</button>}
+        <MapListSheet label="이 화면의 충전소" expanded={expanded} onExpandedChange={list.onExpandedChange} hidden={closed || covered || searching} stale={listed.late} onFrameChange={onFrameChange}
+          head={<ListHead now={now} map={listed} speeds={speeds} stale={stale} folded={folded}
             toggle={list.toggle} dismiss={list.dismiss} />}>
-          {!folded && <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} onSelect={selectRow} />}
+          {!folded && <NearRows rows={rows} from={me ? "내 위치" : "지도 가운데"} stale={stale} chosenId={opened?.id} onSelect={selectRow} />}
         </MapListSheet>
-        <Results query={query} hidden={opened !== undefined} now={now} onSelect={selectRow} />
+        <Results query={query} hidden={covered} now={now} chosenId={opened?.id} onSelect={selectRow} />
         <DetailSheet {...swipe} open={opened !== undefined} finalFocus={target} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
           <DetailSheetHandle><span /></DetailSheetHandle>
           <StationDetail loaded={detail} name={name} now={now} onShare={title => void share(title, say)} />
@@ -268,8 +286,8 @@ export function PublicEv() {
       </MapShellBody>
     </>}>
       <EvMapView data={map.data} path={path} answer={answerOf(map)} chosen={chosen} chosenId={opened?.id}
-        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} camera={camera} onView={setView} onSelect={select}
-        onLocate={center => { setMe(center); move(center, ME_ZOOM); }} say={say} />
+        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={leftInset} camera={camera} onView={(next, byHand) => { setView(next); moved(byHand); }} onSelect={select}
+        onLocate={center => { setMe(center); move(center, ME_ZOOM, true); }} say={say} />
     </MapShell>
     {notice}
     <Toast.Viewport className="ev-toast-viewport" label="알림 ({hotkey})" />

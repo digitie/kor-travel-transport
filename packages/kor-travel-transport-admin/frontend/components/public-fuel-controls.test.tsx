@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { FuelRegionPicker, PublicFuelFilterMenu } from "./public-fuel-controls";
-import { FuelViewportSummary } from "./fuel-statistics";
+import { FuelViewportSummary, PublicFuelPriceStatus, PublicFuelTopBar } from "./fuel-statistics";
 import { DEFAULT_PUBLIC_FUEL_FILTERS } from "@/lib/public-fuel-filters";
 
 const catalog = { items: [
@@ -70,7 +70,7 @@ test("지역 목록이 아직 조회 중이어도 첫 Escape로 대화상자를 
     const [open, setOpen] = useState(false);
     const opener = useRef<HTMLElement | null>(null);
     return <>
-      <FuelViewportSummary items={[]} pending={false} publicFuel={{
+      <PublicFuelTopBar controls={{
         products: [], onProductsChange: () => {}, onOpenRegion: (_, element) => {
           opener.current = element ?? null;
           setOpen(true);
@@ -83,7 +83,7 @@ test("지역 목록이 아직 조회 중이어도 첫 Escape로 대화상자를 
   const { container } = await mount(<MapWithPicker />);
   const region = container.querySelector<HTMLButtonElement>('button[aria-label="지역 이동"]')!;
   await act(async () => region.focus());
-  expect(region.textContent).toBe("지역이동");
+  expect(region.textContent).toBe("지역지역 이동");
   await act(async () => region.click());
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog.contains(document.activeElement)).toBe(true);
@@ -210,23 +210,23 @@ test("맨 위 유종·필터 선택: 유종(여럿)·최저가·조건·품질�
   vi.unstubAllGlobals();
 });
 
-test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고, 공개 요약은 유종 필터와 가격 상태 옆의 지역 이동을 표시한다", () => {
+test("관리 화면 범위 요약에는 지역·유종·필터 선택이 없고, 공개 화면은 맨 위에 지역 이동·로그아웃과 유종 필터를, 목록 머리에 가격 상태를 둔다", () => {
   const items = [{ product_code: "B027", station_count: 3, average_price: 1700, minimum_price: 1600, maximum_price: 1800, price_spread: 200,
     standard_deviation: 10, saving_50l: 5000, cheapest_station_count: 1, cheapest_station: null, generated_at: "2026-11-21T22:00:00Z" }];
   const admin = renderToStaticMarkup(<FuelViewportSummary items={items} pending={false} />);
-  for (const name of ["public-fuel-filter-trigger", "public-fuel-region-button", "fuel-sigungu-chips", "public-fuel-tools"]) expect(admin).not.toContain(name);
-  const markup = renderToStaticMarkup(<FuelViewportSummary items={items} pending={false}
-    publicFuel={{ products: [], onProductsChange: () => {}, filters: { ...DEFAULT_PUBLIC_FUEL_FILTERS, cvs: true }, onFiltersChange: () => {}, onOpenRegion: () => {} }} />);
-  expect(markup).toContain('aria-label="유종·필터: 전체 유종, 조건 1개 적용 중"');
-  expect(markup).toContain('aria-label="지역 이동"');
+  for (const name of ["public-fuel-filter-trigger", "public-fuel-region-button", "fuel-region-stats", "public-fuel-chip"]) expect(admin).not.toContain(name);
+  const controls = { products: [], onProductsChange: () => {}, filters: { ...DEFAULT_PUBLIC_FUEL_FILTERS, cvs: true }, onFiltersChange: () => {}, onOpenRegion: () => {} };
+  const top = document.createElement("div");
+  top.innerHTML = renderToStaticMarkup(<PublicFuelTopBar controls={controls} />);
+  // 화면 이름, 지역 이동, 유종·필터 순서다.
+  expect([...top.querySelectorAll(".public-fuel-brand, .public-fuel-region-button, .public-fuel-filter-trigger")].map(node => node.getAttribute("aria-label") ?? node.textContent))
+    .toEqual(["주변 유가 지도", "지역 이동", "유종·필터: 전체 유종, 조건 1개 적용 중"]);
+  const summary = renderToStaticMarkup(<FuelViewportSummary items={items} pending={false} publicFuel={controls} />);
   // "지도 범위" 글씨는 화면에 없다(영역 이름은 aria-label에만).
-  expect(markup.replace(/aria-label="[^"]*"/g, "")).not.toContain("지도 범위");
-  expect(markup).not.toContain("<h2");
-  const summary = document.createElement("div");
-  summary.innerHTML = markup;
-  const region = summary.querySelector('button[aria-label="지역 이동"]')!;
-  expect(region.closest("[hidden]")).toBeNull();
-  expect(region.parentElement?.querySelector(":scope > .public-fuel-price-button")).not.toBeNull();
+  expect(summary).toContain('aria-label="현재 지도 범위 유가 통계"');
+  expect(summary.replace(/aria-label="[^"]*"/g, "")).not.toContain("지도 범위");
+  expect(summary).not.toContain("<h2");
+  expect(renderToStaticMarkup(<PublicFuelPriceStatus controls={controls} pending={false} failed={false} />)).toContain("public-fuel-price-button");
 });
 
 test("통계 링크로 연 유종은 트리거에 '통계'로 표시하고, 팝오버가 저장 안내와 '저장한 유종으로 보기'를 보인다", async () => {

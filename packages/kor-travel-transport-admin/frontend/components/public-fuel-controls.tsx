@@ -4,11 +4,10 @@ import { failureNote } from "@/lib/failure-text";
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowDownWideNarrow, ChartLine, ChevronDown, Menu, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ArrowDownWideNarrow, ChartLine, ChevronRight, MapPin, SlidersHorizontal, X } from "lucide-react";
 import { z } from "zod";
 import Link from "next/link";
-import { buttonVariants } from "./ui/button-variants";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@kor-travel/ui/popover";
 import { Button } from "./ui/button";
@@ -19,10 +18,11 @@ import {
   activeFilterCount, BRAND_FILTERS, brandRelevant, DEFAULT_PUBLIC_FUEL_FILTERS, FLAG_FILTERS, isBrandChecked,
   NEAR_MIN_STEPS, toggleBrand, type PublicFuelFilters,
 } from "@/lib/public-fuel-filters";
+import type { FuelRegionChip } from "@/lib/fuel-price-distribution";
 import { useHydrated } from "@/lib/use-hydrated";
 import { fuelRegionDefault } from "@/lib/public-fuel-region";
 
-// 공개 유가(TRANSPORT_UI_MODE=fuel) 전용: 지도 도구·"지역 이동" 대화상자, 유종·필터 한 곳 선택.
+// 공개 유가(TRANSPORT_UI_MODE=fuel) 전용: 맨 위 칩·"지역 이동" 대화상자, 유종·필터 한 곳 선택.
 // 관리 화면은 이 파일을 쓰지 않는다.
 type Loader = <T>(path: string, signal?: AbortSignal) => Promise<T>;
 
@@ -139,43 +139,34 @@ export type PublicFuelMapToolOptions = {
   onTogglePriceOrder: () => void;
 };
 
-export function PublicFuelMapDisclosure({ tools, triggerRef }: {
-  tools?: PublicFuelMapToolOptions;
-  triggerRef: RefObject<HTMLButtonElement | null>;
-}) {
+/** 유종·필터 옆의 두 칩: 최저가순(누르면 켜고 끈다)과 지역별 통계 화면. */
+export function PublicFuelMapChips({ tools }: { tools?: PublicFuelMapToolOptions }) {
   const hydrated = useHydrated();
-  const [open, setOpen] = useState(false);
-  const id = useId();
   if (!tools) return null;
-  function closeOnEscape(event: KeyboardEvent<HTMLElement>) {
-    if (event.key !== "Escape" || !open) return;
-    event.preventDefault();
-    event.stopPropagation();
-    setOpen(false);
-    triggerRef.current?.focus({ preventScroll: true });
-  }
-  return <div className="public-fuel-disclosure" role="group" aria-label="지도 동작">
-    <Button ref={triggerRef} type="button" variant="outline" size="icon" aria-label="지도 도구" title="지도 도구"
-      disabled={!hydrated} disabledReason="버튼을 준비하고 있습니다."
-      aria-expanded={open} aria-controls={id} onKeyDown={closeOnEscape} onClick={() => setOpen(value => !value)}>
-      {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
-    </Button>
-    <div id={id} className="public-fuel-disclosure-actions" hidden={!open}>
-      <Link className={buttonVariants({ variant: "outline", size: "icon" })} href={tools.statisticsHref}
-        onKeyDown={closeOnEscape} aria-label="지역별 유가 통계" title="지역별 유가 통계"><ChartLine aria-hidden="true" /></Link>
-      <Button type="button" size="icon" variant={tools.priceOrder ? "default" : "outline"} onClick={tools.onTogglePriceOrder}
-        onKeyDown={closeOnEscape} aria-label="최저가순" title="최저가순" aria-pressed={tools.priceOrder}><ArrowDownWideNarrow aria-hidden="true" /></Button>
-    </div>
-  </div>;
+  return <>
+    <button type="button" className="public-fuel-chip" disabled={!hydrated} aria-pressed={tools.priceOrder} onClick={tools.onTogglePriceOrder}>
+      <ArrowDownWideNarrow aria-hidden="true" />최저가순</button>
+    <Link className="public-fuel-chip" href={tools.statisticsHref} title="지역별 유가 통계"><ChartLine aria-hidden="true" />지역별 통계</Link>
+  </>;
 }
 
-/** 가격 상태 단추 옆의 "지역 이동". 좁은 화면에서 유종 칸을 덜 줄이도록 두 줄로 적는다. */
-export function PublicFuelRegionButton({ onOpen }: { onOpen: (opener: HTMLElement) => void }) {
+/** 맨 위의 지역 칸. 지금 보는 지역의 이름을 보이고, 누르면 "지역 이동"을 연다. 고른 지역은 옆의 단추로 해제한다. */
+export function PublicFuelRegionButton({ region, onOpen, onClear, buttonRef }: {
+  region: FuelRegionChip | null; onOpen: (opener: HTMLElement) => void; onClear?: () => void;
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+}) {
   const hydrated = useHydrated();
-  return <Button type="button" variant="outline" className="public-fuel-region-button" aria-haspopup="dialog" aria-label="지역 이동"
-    disabled={!hydrated} disabledReason="버튼을 준비하고 있습니다." onClick={event => onOpen(event.currentTarget)}>
-    <span aria-hidden="true">지역<br />이동</span>
-  </Button>;
+  return <div className="public-fuel-region" data-selected={region?.selected || undefined}>
+    <button ref={buttonRef} type="button" className="public-fuel-region-button" aria-haspopup="dialog"
+      aria-label={region ? `${region.label} 지역 이동` : "지역 이동"}
+      disabled={!hydrated} onClick={event => onOpen(event.currentTarget)}>
+      <MapPin aria-hidden="true" />
+      <span className="public-fuel-region-name">{region ? <>{region.label}{region.station_count != null && <small> {region.station_count}곳</small>}</> : "지역"}</span>
+      <span className="public-fuel-region-move"><span>지역 이동</span><ChevronRight aria-hidden="true" /></span>
+    </button>
+    {region?.selected && onClear ? <button type="button" className="public-fuel-region-clear" aria-label={`${region.label} 선택 해제`}
+      onClick={() => { onClear(); requestAnimationFrame(() => buttonRef?.current?.focus()); }}><X aria-hidden="true" size={18} /></button> : null}
+  </div>;
 }
 
 const PRODUCT_CHOICES = FUEL_CHART_ORDER.map(code => ({ code, label: fuelProductLabel(code) }));
@@ -218,7 +209,7 @@ export function PublicFuelFilterMenu({ products, onProductsChange, filters = DEF
   const noteId = useId();
   return <Popover backDismiss open={open} onOpenChange={setOpen} modal>
     <PopoverTrigger asChild>
-      <button type="button" className="public-fuel-filter-trigger" disabled={!hydrated}
+      <button type="button" className="public-fuel-chip public-fuel-filter-trigger" disabled={!hydrated}
         aria-label={`유종·필터: ${productText}${linked ? " (통계 화면에서 연 유종)" : ""}${count ? `, 조건 ${count}개 적용 중` : ""}`}
         data-linked={linked ? "true" : undefined}>
         {/* 통계에서 연 유종이면 맨 앞 필터 아이콘 자리에 "통계" 표시를 둔다(320px에서도 유종 이름이 잘리지 않게 폭을 늘리지 않는다). */}
@@ -226,16 +217,17 @@ export function PublicFuelFilterMenu({ products, onProductsChange, filters = DEF
           : <SlidersHorizontal aria-hidden="true" size={16} className="public-fuel-filter-trigger-icon" />}
         <span className="public-fuel-filter-trigger-value" aria-hidden="true">{productText}</span>
         {count ? <span className="public-fuel-filter-count" aria-hidden="true">{count}</span> : null}
-        <ChevronDown aria-hidden="true" size={16} className="public-fuel-filter-trigger-chevron" />
       </button>
     </PopoverTrigger>
-    {/* 링크 유종이면 안내를 대화상자 설명으로 읽히고, 첫 초점은 안내 단추가 아니라 첫 유종 선택에 둔다(연타로 잘못 누르지 않게). */}
+    {/* 휴대폰은 아래에서 올라오는 시트다(public-fuel-toolbar.css). 링크 유종이면 안내를 대화상자 설명으로 읽히고, 첫 초점은 닫기·안내 단추가 아니라 첫 유종 선택에 둔다(연타로 잘못 누르지 않게). */}
     <PopoverContent align="start" collisionPadding={8} aria-label="유종·필터" className="public-fuel-filter-menu"
       aria-describedby={linked ? noteId : undefined}
-      onOpenAutoFocus={linked ? event => {
+      onOpenAutoFocus={event => {
         event.preventDefault();
         (event.currentTarget as HTMLElement | null)?.querySelector<HTMLInputElement>(".fuel-filter-form input")?.focus();
-      } : undefined}>
+      }}>
+      <div className="fuel-filter-heading"><h2>유종·필터</h2>
+        <button type="button" aria-label="유종·필터 닫기" onClick={() => setOpen(false)}><X aria-hidden="true" size={20} /></button></div>
       {/* 돌아가면 안내가 사라지므로(누른 단추도 사라진다) 팝오버를 닫아 초점을 트리거로 돌린다. */}
       {linked ? <LinkedProductNote id={noteId} linked={linked} onDone={() => setOpen(false)} /> : null}
       <FuelFilterForm products={products} onProductsChange={onProductsChange} filters={filters} onFiltersChange={onFiltersChange}

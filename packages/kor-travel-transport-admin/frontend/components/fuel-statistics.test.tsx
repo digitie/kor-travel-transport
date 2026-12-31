@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
-import { FuelLongTrend, FuelPriceTrend, FuelStatisticsCard, FuelStatisticsPage, FuelViewportSummary, TREND_TABLE_PAGE_SIZE, type FuelViewportStatistics } from "./fuel-statistics";
+import { FuelLongTrend, FuelPriceTrend, FuelStatisticsCard, FuelStatisticsPage, FuelViewportSummary, PublicFuelPriceStatus, PublicFuelTopBar, TREND_TABLE_PAGE_SIZE, type FuelViewportStatistics } from "./fuel-statistics";
 import * as journey from "@/lib/journey";
 
 vi.mock("./fuel-price-chart-loader", async () => ({ default: (await import("./fuel-price-chart")).default }));
@@ -16,6 +16,13 @@ const metrics: FuelViewportStatistics = { product_code: "B027", station_count: 1
   minimum_price: 1600, maximum_price: 1800, price_spread: 200, standard_deviation: 50,
   saving_50l: 5000, cheapest_station_count: 2, generated_at: "2026-10-21T01:00:00Z",
   cheapest_station: { name: "최저가 주유소", address: "서울" } };
+
+/** 공개 유가 화면의 맨 위 줄, 목록 머리의 가격 상태, 범위 요약(지도 화면과 같은 값을 받는다). */
+function PublicFuelParts({ items, pending = false, failed = false, controls }: { items: FuelViewportStatistics[]; pending?: boolean; failed?: boolean;
+  controls: NonNullable<Parameters<typeof FuelViewportSummary>[0]["publicFuel"]> }) {
+  return <><PublicFuelTopBar controls={controls} /><PublicFuelPriceStatus controls={controls} pending={pending} failed={failed} />
+    <FuelViewportSummary items={items} pending={pending} failed={failed} publicFuel={controls} /></>;
+}
 
 async function withSummaryInfo(props: Parameters<typeof FuelViewportSummary>[0], check: (summary: HTMLElement, popup: HTMLElement) => void) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -167,8 +174,8 @@ test("공개 지도는 유종별 가격을 분리하고 같은 다중 선택 목
   const items = [metrics, { ...metrics, product_code: "D047", average_price: 1550, minimum_price: 1450 }];
   function Summary() {
     const [products, setProducts] = useState<string[]>([]);
-    return <FuelViewportSummary items={items} pending={false}
-      publicFuel={{ products, onProductsChange: value => { changed(value); setProducts(value); } }} />;
+    return <PublicFuelParts items={items}
+      controls={{ products, onProductsChange: value => { changed(value); setProducts(value); } }} />;
   }
   const stats = (label: string) => container.querySelector(`dl[aria-label="${label}"]`);
   const check = async (label: string) => {
@@ -208,37 +215,28 @@ test("공개 범위 요약은 접지 않고 유종 선택·평균가·가격 갱
   document.body.append(container);
   const root = createRoot(container);
   const onRefresh = vi.fn();
-  const props = { items: [metrics], pending: false, pricesStale: true, pricesLastRefreshedAt: "2026-10-20T03:10:00Z" };
-  const render = (refreshing = false, detailOpen = false) => root.render(<FuelViewportSummary {...props} detailOpen={detailOpen}
-    publicFuel={{ products: [], onProductsChange: vi.fn(), onRefresh, refreshing }} />);
+  const render = (refreshing = false) => root.render(<PublicFuelParts items={[metrics]}
+    controls={{ products: [], onProductsChange: vi.fn(), onRefresh, refreshing, priceFreshness: { stale: true, lastRefreshedAt: "2026-10-20T03:10:00Z" } }} />);
   try {
     await act(async () => render());
-    // "오래됨"·"업데이트"는 유종·필터 옆 아이콘 하나다(소유자 지시 2026-11-23).
+    // "오래됨"·"업데이트"는 아이콘 하나다(소유자 지시 2026-11-23).
     expect(container.querySelector(".public-fuel-summary-stale, .public-fuel-summary-refresh, .public-fuel-summary-actions")).toBeNull();
     const priceButton = container.querySelector<HTMLButtonElement>(".public-fuel-price-button")!;
     expect(priceButton.getAttribute("aria-label")).toBe("가격 오래됨 · 지도 범위 유가 업데이트");
     expect(priceButton.hasAttribute("data-stale")).toBe(true);
     expect(priceButton.getAttribute("aria-disabled")).toBeNull();
-    // 유종·필터 바로 다음(같은 머리줄)에 놓인다.
-    expect(container.querySelector(".public-fuel-summary-products")?.nextElementSibling).toBe(priceButton);
     // 접기 토글·닫기 버튼이 없고 제목은 일반 제목이다.
     expect(container.querySelector(".fuel-summary-toggle")).toBeNull();
     expect(container.querySelector('[aria-label="범위 요약 닫기"]')).toBeNull();
     // 펼침 상태를 가진 것은 유종·필터 팝오버 트리거 하나뿐이다(요약 자체는 접히지 않는다).
-    expect([...container.querySelectorAll("[aria-expanded]")].map(node => node.className)).toEqual(["public-fuel-filter-trigger"]);
+    expect([...container.querySelectorAll("[aria-expanded]")].map(node => node.classList.contains("public-fuel-filter-trigger"))).toEqual([true]);
     // "지도 범위" 제목 글씨는 없다.
     expect(container.querySelector("h2")).toBeNull();
     expect(container.textContent).not.toContain("지도 범위");
-    const body = () => container.querySelector<HTMLElement>(".public-fuel-summary-body")!;
-    expect(body().hidden).toBe(false);
-    expect(container.querySelector(".public-fuel-filter-trigger")).not.toBeNull();
-    expect(container.querySelector('dl[aria-label="휘발유"]')?.textContent).toContain("평균");
-    expect(container.querySelector('dl[aria-label="휘발유"]')?.textContent).toContain("1,700");
-    // 주유소 상세를 열어도 범위 요약을 접지 않는다.
-    await act(async () => render(false, true));
-    expect(body().hidden).toBe(false);
-    expect(container.querySelector(".public-fuel-filter-trigger")).not.toBeNull();
-    expect(body().textContent).toContain("1,700");
+    expect(container.querySelector(".public-fuel-summary")!.closest("[hidden]")).toBeNull();
+    const values = container.querySelector('dl[aria-label="휘발유"]')?.textContent;
+    expect(values).toContain("평균1,700원/L, 1,000개 주유소");
+    expect(values).toContain("최저1,600원/L");
     const refresh = () => container.querySelector<HTMLButtonElement>(".public-fuel-price-button")!;
     await act(async () => refresh().click());
     expect(onRefresh).toHaveBeenCalledTimes(1);
@@ -262,8 +260,8 @@ test.each([
   const root = createRoot(container);
   const onRefresh = vi.fn();
   try {
-    await act(async () => root.render(<FuelViewportSummary items={[metrics]} pending={false} pricesStale={stale} pricesLastRefreshedAt="2026-10-20T03:10:00Z"
-      publicFuel={{ products: [], onProductsChange: vi.fn(), onRefresh: undefined, refreshBlocked: blocked }} />));
+    await act(async () => root.render(<PublicFuelParts items={[metrics]}
+      controls={{ products: [], onProductsChange: vi.fn(), onRefresh: undefined, refreshBlocked: blocked, priceFreshness: { stale, lastRefreshedAt: "2026-10-20T03:10:00Z" } }} />));
     const button = container.querySelector<HTMLButtonElement>(".public-fuel-price-button")!;
     expect(button.getAttribute("aria-label")).toBe(label);
     expect(button.getAttribute("aria-disabled")).toBe("true");
@@ -287,8 +285,8 @@ test.each([
   { pending: true, failed: false, name: "가격 상태 확인 중 · 업데이트할 수 없음: 가격 상태를 확인하는 중입니다", kind: "checking" },
   { pending: false, failed: true, name: "가격 상태 확인 못 함 · 업데이트할 수 없음: 가격 상태를 확인하지 못했습니다", kind: "unknown" },
 ])("가격 아이콘: 신선도를 아직 모르면(pending=$pending, failed=$failed) '최신'이라 하지 않는다", ({ pending, failed, name, kind }) => {
-  const html = renderToStaticMarkup(<FuelViewportSummary items={[]} pending={pending} failed={failed}
-    publicFuel={{ products: [], onProductsChange: () => {}, refreshBlocked: pending ? "loading" : "failed" }} />);
+  const html = renderToStaticMarkup(<PublicFuelParts items={[]} pending={pending} failed={failed}
+    controls={{ products: [], onProductsChange: () => {}, refreshBlocked: pending ? "loading" : "failed" }} />);
   const container = document.createElement("div"); container.innerHTML = html;
   const button = container.querySelector(".public-fuel-price-button")!;
   expect(button.getAttribute("aria-label")).toBe(name);
@@ -303,8 +301,8 @@ test.each([
 });
 
 test("가격 아이콘: 마지막으로 받은 신선도(priceFreshness)를 재조회 중에도 유지하고, 오래되면 status로 알린다", () => {
-  const html = renderToStaticMarkup(<FuelViewportSummary items={[]} pending
-    publicFuel={{ products: [], onProductsChange: () => {}, priceFreshness: { stale: true, lastRefreshedAt: "2026-10-20T03:10:00Z" }, refreshBlocked: "loading" }} />);
+  const html = renderToStaticMarkup(<PublicFuelParts items={[]} pending
+    controls={{ products: [], onProductsChange: () => {}, priceFreshness: { stale: true, lastRefreshedAt: "2026-10-20T03:10:00Z" }, refreshBlocked: "loading" }} />);
   const container = document.createElement("div"); container.innerHTML = html;
   const button = container.querySelector(".public-fuel-price-button")!;
   expect(button.getAttribute("data-stale")).toBe("true");

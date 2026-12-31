@@ -99,7 +99,7 @@ describe("지도 카메라 요청", () => {
     expect(map.jumpTo).toHaveBeenCalledWith({ center: [127, 37], zoom: 11 });
     render(<CameraRequest target={camera("rail_station:3:2")} />);
     expect(map.easeTo).toHaveBeenCalledTimes(1);
-    expect(map.easeTo).toHaveBeenLastCalledWith({ center: [127, 37], zoom: 11 });
+    expect(map.easeTo).toHaveBeenLastCalledWith({ center: [127, 37], zoom: 11 }, { byHand: undefined });
   });
   it("같은 요청의 재렌더는 사용자가 옮긴 화면을 되돌리지 않는다", () => {
     render(<CameraRequest target={camera("a")} />);

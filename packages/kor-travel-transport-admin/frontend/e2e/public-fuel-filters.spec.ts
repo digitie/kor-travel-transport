@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
-import { isolatePublicFuel } from "./public-fuel-isolation";
+import { isolatePublicFuel, regionNameOf as regionChips, regionStatsOf, tapHeight, topBarOf } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 맨 위 줄(지역 이동 단추 + 유종·필터 한 곳 선택, 필터 버튼·서랍 없음)과 지역 칩 하나
 // (고른 지역, 고르기 전에는 지도 중심 시군구, 중심을 모르면 화면에서 주유소가 가장 많은 시군구).
@@ -58,12 +58,11 @@ const waitPlaces = (page: Page, check: (url: URL) => boolean) => page.waitForReq
 });
 const noHorizontalScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const FILTER_KEYS = ["self_only", "open_24h", "carwash", "maintenance", "cvs", "kpetro", "brands", "near_min"];
-const filterTrigger = (page: Page) => summaryOf(page).getByRole("button", { name: /^유종·필터/ });
+const filterTrigger = (page: Page) => topBarOf(page).getByRole("button", { name: /^유종·필터/ });
 const filterMenu = (page: Page) => page.getByRole("dialog", { name: "유종·필터" });
-const regionChips = (page: Page) => summaryOf(page).locator(".fuel-sigungu-chips .fuel-sigungu-chip:not(.fuel-sigungu-clear)");
 
 for (const width of [320, 390, 1440]) {
-  test(`${width}px 맨 위 줄: 지도 도구와 유종·필터 하나, '지도 범위' 글씨와 필터 버튼은 없다`, async ({ page }, testInfo) => {
+  test(`${width}px 맨 위: 지역 이동과 로그아웃, 그 아래 유종·필터 하나, '지도 범위' 글씨와 필터 버튼은 없다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
     const summary = summaryOf(page);
@@ -73,13 +72,14 @@ for (const width of [320, 390, 1440]) {
     await expect(summary.getByRole("heading", { level: 2 })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^필터/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "지역", exact: true })).toHaveCount(0);
-    const tools = summary.getByRole("button", { name: "지도 도구" });
-    const trigger = filterTrigger(page);
-    const [toolsBox, triggerBox] = [(await tools.boundingBox())!, (await trigger.boundingBox())!];
-    expect(toolsBox.width).toBeGreaterThanOrEqual(44);
-    expect(toolsBox.height).toBeGreaterThanOrEqual(44);
-    expect(toolsBox.x + toolsBox.width).toBeLessThanOrEqual(triggerBox.x);
-    expect(Math.abs(toolsBox.y - triggerBox.y)).toBeLessThanOrEqual(2);
+    const [region, logout, trigger] = await Promise.all([page.getByRole("button", { name: "지역 이동" }), page.getByRole("button", { name: "로그아웃" }), filterTrigger(page)]
+      .map(async control => (await control.boundingBox())!));
+    expect(await tapHeight(filterTrigger(page))).toBeGreaterThanOrEqual(47);
+    for (const box of [region, logout]) { expect(box.width).toBeGreaterThanOrEqual(48); expect(box.height).toBeGreaterThanOrEqual(48); }
+    // 로그아웃은 오른쪽 위다. 휴대폰은 지역 이동 옆, 넓은 화면은 화면 이름 옆.
+    if (width < 1024) expect(logout.x).toBeGreaterThanOrEqual(region.x + region.width);
+    else expect(logout.y + logout.height).toBeLessThanOrEqual(region.y);
+    expect(trigger.y).toBeGreaterThanOrEqual(region.y + region.height);
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `fuel-ui3-top-row-${width}.png`, testInfo);
   });
@@ -90,7 +90,7 @@ for (const width of [320, 390, 1440]) {
     // 고르기 전에는 지도 중심 시군구(서버 fuel_center_sigungu) 하나만 보인다. 화면 1순위(옥천군)가 아니다.
     await expect(regionChips(page)).toHaveCount(1);
     await expect(regionChips(page)).toHaveText("충북 영동군");
-    await expect(summaryOf(page).locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
+    await expect(regionStatsOf(page)).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     const opener = page.getByRole("button", { name: "지역 이동" });
     await opener.click();
     const dialog = page.getByRole("dialog", { name: "지역 이동" });
@@ -100,7 +100,7 @@ for (const width of [320, 390, 1440]) {
     await expect(dialog.getByRole("radio", { name: "영동군" })).toBeChecked();
     // 열림 확대 애니메이션(scale)이 끝난 뒤에 잰다.
     await dialog.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)));
-    for (const option of await dialog.locator(".fuel-region-option").all()) expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    for (const option of await dialog.locator(".fuel-region-option").all()) expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(48);
     const box = (await dialog.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width);
     await shot(page, `fuel-ui3-region-picker-${width}.png`, testInfo);
@@ -128,7 +128,7 @@ for (const width of [320, 390, 1440]) {
     await expect(regionChips(page)).toHaveText("서울 종로구");
     await expect(summaryOf(page)).not.toContainText("옥천군");
     await expect(summaryOf(page)).not.toContainText("영동군");
-    await expect(summaryOf(page).locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "선택한 지역 가격 통계");
+    await expect(regionStatsOf(page)).toHaveAttribute("aria-label", "선택한 지역 가격 통계");
     await expect(summaryOf(page).getByRole("button", { name: /^서울 종로구 휘발유 가격 통계/ })).toBeVisible();
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, `fuel-ui3-region-selected-${width}.png`, testInfo);
@@ -138,17 +138,17 @@ for (const width of [320, 390, 1440]) {
     await dialog.getByRole("button", { name: "취소" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0);
-    // 해제하면 다시 지도 중심 시군구(지금은 옮겨 간 서울 쪽, 모의 서버는 서울 중구) 하나로 돌아가고 초점은 그 칩에 남는다.
-    await summaryOf(page).getByRole("button", { name: "서울 종로구 선택 해제" }).click();
-    await expect(summaryOf(page).locator(".fuel-sigungu-chips")).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
+    // 해제하면 다시 지도 중심 시군구(지금은 옮겨 간 서울 쪽, 모의 서버는 서울 중구) 하나로 돌아가고 초점은 지역 이동 단추로 간다.
+    await topBarOf(page).getByRole("button", { name: "서울 종로구 선택 해제" }).click();
+    await expect(regionStatsOf(page)).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     await expect(regionChips(page)).toHaveText("서울 중구");
-    await expect(regionChips(page)).toBeFocused();
+    await expect(opener).toBeFocused();
   });
 
   test(`${width}px 지역 칩 기본값은 지도 중심 시군구이고 지도를 옮기면 따라간다`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
-    const group = summaryOf(page).locator(".fuel-sigungu-chips");
+    const group = regionStatsOf(page);
     await expect(regionChips(page)).toHaveText("충북 영동군");
     await expect(group).toHaveAttribute("aria-label", "지도 중심 지역 가격 통계");
     // 중심은 조회 범위의 가운데다(범위에서만 나오므로 요청 수가 늘지 않는다). 첫 이동 알림 전 기본 범위 요청에는 없다.
@@ -196,7 +196,7 @@ for (const width of [320, 390, 1440]) {
     } }));
     await page.setViewportSize({ width, height: width < 1000 ? 844 : 900 });
     await page.goto("/");
-    const group = summaryOf(page).locator(".fuel-sigungu-chips");
+    const group = regionStatsOf(page);
     await expect(regionChips(page)).toHaveText(/충북 옥천군/);
     await expect(group).toHaveAttribute("aria-label", "지도 대표 지역 가격 통계");
     center = "missing";
@@ -286,7 +286,7 @@ for (const width of [320, 390, 1440]) {
     await filterMenu(page).getByRole("button", { name: "초기화" }).click();
     await next;
     await expect(filterMenu(page).getByRole("checkbox", { name: "전체 유종" })).toBeChecked();
-    await filterMenu(page).getByRole("button", { name: "닫기" }).click();
+    await filterMenu(page).getByRole("button", { name: "닫기", exact: true }).click();
     await expect(filterTrigger(page)).toHaveAccessibleName("유종·필터: 전체 유종");
     await expect(filterTrigger(page)).toBeFocused();
     expect(await noHorizontalScroll(page)).toBe(true);

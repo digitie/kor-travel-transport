@@ -4,10 +4,11 @@ import { failureNote, failureText } from "@/lib/failure-text";
 import { ErrorText } from "@kor-travel/ui/request-id-note";
 import { VirtualTable, type ColumnDef } from "@kor-travel/ui/virtual-table";
 
-import { CircleHelp, Clock, ClockAlert, LoaderCircle } from "lucide-react";
+import { CircleHelp, Clock, ClockAlert, Fuel, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { InfoButton } from "./info-button";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { MapLogout } from "./map-session";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { dateTime, transportGet } from "@/lib/journey";
 import { fuelProductLabel } from "@/lib/transport-presentation";
 import { fuelDrivingCosts } from "@/lib/driver-statistics";
@@ -17,8 +18,8 @@ import FuelPriceChart from "./fuel-price-chart-loader";
 import { FUEL_CHART_ORDER, fuelStationHref, type FuelChartStation } from "@/lib/fuel-chart-model";
 import { StatStrip } from "./stat-strip";
 import { FuelRegionStats } from "./fuel-price-distribution";
-import { PublicFuelFilterMenu, PublicFuelMapDisclosure, PublicFuelRegionButton, type PublicFuelMapToolOptions, type FuelAreaChoice, type FuelSelectedRegion, type PublicFuelLinkedProduct } from "./public-fuel-controls";
-import { displayedRegion, type FuelCenterSigungu, type FuelRegionChip, type FuelViewportSigungu } from "@/lib/fuel-price-distribution";
+import { PublicFuelFilterMenu, PublicFuelMapChips, PublicFuelRegionButton, type PublicFuelMapToolOptions, type FuelAreaChoice, type FuelSelectedRegion, type PublicFuelLinkedProduct } from "./public-fuel-controls";
+import { displayedRegion, REGION_GROUP_LABEL, type FuelCenterSigungu, type FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import type { PublicFuelFilters } from "@/lib/public-fuel-filters";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -174,6 +175,8 @@ type FuelViewportSummaryProps = {
     selectedRegion?: FuelSelectedRegion;
     onClearRegion?: () => void;
     onOpenRegion?: (current?: FuelAreaChoice, opener?: HTMLElement | null) => void;
+    /** 지역 이동 단추. 지역을 해제해 누른 단추가 사라지면 초점을 여기로 옮긴다. */
+    regionButton?: RefObject<HTMLButtonElement | null>;
     /** 통계 화면 링크(`?product=`)로 연 유종. 유종·필터 선택이 안내와 "저장한 유종으로 보기"를 보인다. */
     linkedProduct?: PublicFuelLinkedProduct;
     load?: <T>(path: string, signal?: AbortSignal) => Promise<T>;
@@ -201,26 +204,36 @@ function FuelMapStatisticsFailed() {
   return <p className="fuel-statistics-failed">통계를 불러오지 못했습니다.</p>;
 }
 
-// 공개 유가는 범위 요약을 접지 않는다. 맨 위 줄은 내 위치 아이콘과 유종·필터 선택(제목 글자 없음 — 소유자 지시
-// 2026-11-22 "'지도 범위' 글씨 제거"; 영역 이름은 aria-label로 남는다), 그 아래 고른 지역 칩 하나와 평균·최저가.
-function PublicFuelViewportSummary({
-  items, pending, retrying = false, failed, pricesStale, pricesLastRefreshedAt, publicFuel,
-}: Omit<FuelViewportSummaryProps, "publicFuel"> & { publicFuel: NonNullable<FuelViewportSummaryProps["publicFuel"]> }) {
-  const toolsButton = useRef<HTMLButtonElement>(null);
+type PublicFuelSummaryControls = NonNullable<FuelViewportSummaryProps["publicFuel"]>;
+const publicRegion = (controls: PublicFuelSummaryControls) => displayedRegion(controls.selectedRegion, controls.sigungu ?? [], controls.center);
+
+/** 공개 유가 지도의 맨 위: 화면 이름(PC), 지역 이동, 로그아웃, 유종·필터와 칩. 휴대폰은 지도 위에, PC는 왼쪽 칸에 둔다. */
+export function PublicFuelTopBar({ controls }: { controls: PublicFuelSummaryControls }) {
+  const { products, onProductsChange, filters, onFiltersChange, onOpenRegion, onClearRegion, linkedProduct, mapTools, regionButton } = controls;
+  const region = publicRegion(controls);
+  return <div className="public-fuel-top">
+    <p className="public-fuel-brand"><Fuel aria-hidden="true" />주변 유가 지도</p>
+    {onOpenRegion && <PublicFuelRegionButton region={region} buttonRef={regionButton} onClear={onClearRegion} onOpen={opener => onOpenRegion(region ?? undefined, opener)} />}
+    <MapLogout />
+    <div className="public-fuel-chips" role="group" aria-label="지도 동작">
+      <PublicFuelFilterMenu products={products} onProductsChange={onProductsChange} filters={filters} onFiltersChange={onFiltersChange} linked={linkedProduct} />
+      <PublicFuelMapChips tools={mapTools} />
+    </div>
+    {mapTools?.locationStatus}
+  </div>;
+}
+
+// 공개 유가는 평균·최저를 접지 않고 목록 위에 둔다. 유종마다 한 칸이며, 칸을 누르면 그 지역의 가격 분포를 연다.
+function PublicFuelViewportSummary({ items, pending, retrying = false, failed, publicFuel }: Omit<FuelViewportSummaryProps, "publicFuel"> & { publicFuel: PublicFuelSummaryControls }) {
   const selectedProducts = new Set(publicFuel.products);
   const displayed = selectedProducts.size ? items.filter(item => selectedProducts.has(item.product_code)) : items;
-  const region = displayedRegion(publicFuel.selectedRegion, publicFuel.sigungu ?? [], publicFuel.center);
-  return <section className="fuel-viewport-summary public-fuel-summary" aria-label="현재 지도 범위 유가 통계" aria-busy={pending}>
-    <PublicFuelSummaryHeader controls={publicFuel} region={region} toolsButton={toolsButton}
-      priceState={publicPriceState(publicFuel.priceFreshness ?? (pricesStale === undefined ? undefined : { stale: pricesStale, lastRefreshedAt: pricesLastRefreshedAt }), pending, failed)}
-      lastRefreshedAt={publicFuel.priceFreshness?.lastRefreshedAt ?? pricesLastRefreshedAt} />
-    {publicFuel.load ? <FuelRegionStats region={region} product={FUEL_CHART_ORDER.find(code => selectedProducts.has(code)) ?? "B027"}
-      load={publicFuel.load} filterQuery={publicFuel.filterQuery} onClear={publicFuel.onClearRegion} focusFallback={toolsButton} /> : null}
-    <div className="fuel-summary-body public-fuel-summary-body">
-      {/* 공개 지도에는 결과 줄이 없어 자동 재조회 대기(Retry-After)를 이 줄에서 알린다(같은 자리라 화면이 밀리지 않는다). */}
-      {pending ? <p role="status">{retrying ? "다시 조회 중…" : "통계 조회 중…"}</p> : failed ? <FuelMapStatisticsFailed /> :
-        <PublicFuelRangeValues items={displayed} />}
-    </div>
+  return <section className="public-fuel-summary" aria-label="현재 지도 범위 유가 통계" aria-busy={pending}>
+    {/* 공개 지도에는 결과 줄이 없어 자동 재조회 대기(Retry-After)를 이 줄에서 알린다(같은 자리라 화면이 밀리지 않는다). */}
+    <FuelRegionStats region={publicRegion(publicFuel)} load={publicFuel.load} filterQuery={publicFuel.filterQuery} onClear={publicFuel.onClearRegion} focusFallback={publicFuel.regionButton}>{regionStats =>
+      pending || failed ? <PublicFuelRangeNote controls={publicFuel} regionStats={regionStats}>
+        {pending ? <p role="status">{retrying ? "다시 조회 중…" : "통계 조회 중…"}</p> : <FuelMapStatisticsFailed />}
+      </PublicFuelRangeNote> : <PublicFuelRangeValues items={displayed} controls={publicFuel} regionStats={regionStats} />}
+    </FuelRegionStats>
   </section>;
 }
 
@@ -231,24 +244,10 @@ function publicPriceState(freshness: { stale: boolean } | undefined, pending: bo
   return failed && !pending ? "unknown" : "checking";
 }
 
-function PublicFuelSummaryHeader({
-  priceState, lastRefreshedAt, controls, region, toolsButton,
-}: {
-  priceState: PublicPriceState; lastRefreshedAt?: string | null;
-  controls: NonNullable<FuelViewportSummaryProps["publicFuel"]>;
-  region: FuelRegionChip | null; toolsButton: RefObject<HTMLButtonElement | null>;
-}) {
-  const { products, onProductsChange, filters, onFiltersChange, onOpenRegion, linkedProduct } = controls;
-  return <header className="public-fuel-summary-header">
-    <PublicFuelMapDisclosure tools={controls.mapTools} triggerRef={toolsButton} />
-    <div className="public-fuel-summary-products">
-      <PublicFuelFilterMenu products={products} onProductsChange={onProductsChange} filters={filters} onFiltersChange={onFiltersChange} linked={linkedProduct} />
-    </div>
-    <PublicFuelPriceButton state={priceState} lastRefreshedAt={lastRefreshedAt} onRefresh={controls.onRefresh}
-      refreshing={controls.refreshing} blocked={controls.refreshBlocked} />
-    {onOpenRegion && <PublicFuelRegionButton onOpen={opener => onOpenRegion(region ?? undefined, opener)} />}
-    {controls.mapTools?.locationStatus}
-  </header>;
+/** 목록 머리의 가격 상태·업데이트 단추. 신선도와 업데이트 가능 여부는 지도 조회가 정한다. */
+export function PublicFuelPriceStatus({ controls, pending, failed }: { controls: PublicFuelSummaryControls; pending: boolean; failed: boolean }) {
+  return <PublicFuelPriceButton state={publicPriceState(controls.priceFreshness, pending, failed)} lastRefreshedAt={controls.priceFreshness?.lastRefreshedAt}
+    onRefresh={controls.onRefresh} refreshing={controls.refreshing} blocked={controls.refreshBlocked} />;
 }
 
 /**
@@ -265,7 +264,7 @@ const REFRESH_BLOCK_REASON: Record<PublicFuelRefreshBlock, string> = {
 };
 
 /**
- * 공개 유가 맨 위 줄의 가격 상태·업데이트 단추 하나(소유자 지시 2026-11-23: "오래됨"과 "업데이트"를 아이콘 하나로).
+ * 공개 유가 목록 머리의 가격 상태·업데이트 단추 하나(소유자 지시 2026-11-23: "오래됨"과 "업데이트"를 아이콘 하나로).
  * - 가격이 오래됨: 빨간 시계(!) 아이콘. 업데이트할 수 있으면 눌러 지도 범위 가격을 업데이트한다.
  * - 최신이거나 지금 업데이트할 수 없으면 회색(최신)·빨간(오래됨) 아이콘의 비활성 단추. 포커스는 받는다(aria-disabled) —
  *   키보드·스크린리더 사용자도 이유를 듣고, 툴팁(터치는 누르면 열림)에 이유와 마지막 가격 갱신 시각을 보인다.
@@ -335,21 +334,34 @@ function PublicFuelPriceButton({ state, lastRefreshedAt, onRefresh, refreshing =
   </>;
 }
 
-function PublicFuelRangeValues({ items }: { items: FuelViewportStatistics[] }) {
-  if (!items.length) return <p>선택한 범위의 유가 통계가 없습니다.</p>;
-  return <div className="public-fuel-summary-values">
-    {items.map(item => {
-      const label = fuelProductLabel(item.product_code);
-      return <div key={item.product_code} className="public-fuel-summary-product">
-        <h3>{label} <small>{money(item.station_count)}개 주유소</small></h3>
-        <dl aria-label={label}>
-          <div><dt>평균</dt><dd>{money(item.average_price)}<small>원/L</small></dd></div>
-          <div><dt>최저</dt><dd>{money(item.minimum_price)}<small>원/L</small></dd></div>
-        </dl>
-      </div>;
-    })}
-    {items.some(item => item.update_pending) ? <p role="status">최신 수집 통계 반영 대기</p> : null}
+/** 보일 통계가 없을 때(조회 중, 실패, 주유소 없음)의 한 칸. 그때도 지역의 가격 분포는 볼 수 있다. */
+function PublicFuelRangeNote({ controls, regionStats, children }: { controls: PublicFuelSummaryControls; regionStats: (product: string) => ReactNode; children: ReactNode }) {
+  const region = publicRegion(controls);
+  return <div className="public-fuel-summary-values" role="group" aria-label={region ? REGION_GROUP_LABEL[region.basis] : undefined}>
+    <div className="public-fuel-summary-product public-fuel-summary-empty">{children}
+      {regionStats(FUEL_CHART_ORDER.find(code => controls.products.includes(code)) ?? "B027")}</div>
   </div>;
+}
+
+function PublicFuelRangeValues({ items, controls, regionStats }: { items: FuelViewportStatistics[]; controls: PublicFuelSummaryControls; regionStats: (product: string) => ReactNode }) {
+  const region = publicRegion(controls);
+  if (!items.length) return <PublicFuelRangeNote controls={controls} regionStats={regionStats}><p>선택한 범위의 유가 통계가 없습니다.</p></PublicFuelRangeNote>;
+  return <>
+    <div className="public-fuel-summary-values" role="group" aria-label={region ? REGION_GROUP_LABEL[region.basis] : undefined}>
+      {items.map(item => {
+        const label = fuelProductLabel(item.product_code);
+        return <div key={item.product_code} className="public-fuel-summary-product">
+          <h3>{label}</h3>
+          <dl aria-label={label}>
+            <div><dt>최저</dt><dd>{money(item.minimum_price)}<small>원/L</small></dd></div>
+            <div><dt>평균</dt><dd>{money(item.average_price)}<small>원/L</small>, <span className="public-fuel-summary-count">{money(item.station_count)}개 주유소</span></dd></div>
+          </dl>
+          {regionStats(item.product_code)}
+        </div>;
+      })}
+    </div>
+    {items.some(item => item.update_pending) ? <p role="status">최신 수집 통계 반영 대기</p> : null}
+  </>;
 }
 
 export function FuelPriceTrend({ rows }: { rows: History[] }) {

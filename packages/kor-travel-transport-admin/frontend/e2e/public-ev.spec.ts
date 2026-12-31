@@ -60,6 +60,12 @@ const list = (page: Page) => page.getByRole("region", { name: "이 화면의 충
 const detail = (page: Page, name = "가온 공영주차장") => page.getByRole("dialog", { name });
 const pin = (page: Page, name: RegExp) => page.locator(".ev-pin").and(page.getByRole("button", { name }));
 const locate = (page: Page) => page.getByRole("button", { name: "내 위치로" });
+/** 상세 카드가 왼쪽 406px를 가릴 때 보이는 지도의 가운데. */
+const middle = (page: Page, inset = 406) => page.evaluate(left => {
+  const el = document.querySelector(".maplibregl-map")! as unknown as HTMLElement & { _maplibreMap: { unproject(at: [number, number]): { lng: number; lat: number } } };
+  const { lng, lat } = el._maplibreMap.unproject([(left + el.clientWidth) / 2, el.clientHeight / 2]);
+  return { lng, lat };
+}, inset);
 const camera = (page: Page) => page.evaluate(() => {
   const map = (document.querySelector(".maplibregl-map") as unknown as { _maplibreMap: { getZoom(): number; getCenter(): { lng: number; lat: number }; isMoving(): boolean } })._maplibreMap;
   return { zoom: map.getZoom(), ...map.getCenter(), moving: map.isMoving() };
@@ -88,7 +94,7 @@ for (const [name, width, height] of [["휴대폰", 390, 844], ["PC", 1440, 900],
     await expect(detail(page)).not.toContainText("코드");
     await expect(detail(page).getByRole("link", { name: /길찾기/ })).toHaveAttribute("href", /^https:\/\/map\.kakao\.com\/link\/to\//);
     await expect(page.locator('.ev-pin[aria-pressed="true"]')).toBeInViewport();
-    expect((await detail(page).getByRole("button", { name: "닫기", exact: true }).boundingBox())!.height).toBeCloseTo(44);
+    expect((await detail(page).getByRole("button", { name: "닫기", exact: true }).boundingBox())!.height).toBeCloseTo(48);
     await page.goBack();
     await expect(detail(page)).toHaveCount(0);
     await expect(row).toBeFocused();
@@ -330,7 +336,7 @@ test("공유 주소로 열고, 없는 충전소는 알린다", async ({ page }) 
   await open(page, {}, "/?station=C03");
   await expect(detail(page, "다온빌딩")).toBeVisible();
   await expect(page.locator('.ev-pin[aria-pressed="true"]')).toBeVisible({ timeout: 15_000 });
-  await expect.poll(async () => Math.abs((await camera(page)).lng - 126.9822), { timeout: 15_000 }).toBeLessThan(1e-4);
+  await expect.poll(async () => Math.abs((await middle(page)).lng - 126.9822), { timeout: 15_000 }).toBeLessThan(1e-4);
   await page.goto("/?station=Z99");
   await expect(page.getByRole("dialog", { name: "찾을 수 없습니다" }).getByRole("alert")).toContainText("없는 충전소");
 });
@@ -436,14 +442,16 @@ test("다시 시도를 키보드로 눌러도 초점이 그 자리에 남는다"
   await page.keyboard.press("Tab");
   expect(await inside(".kt-map-shell-list .kt-map-shell-scroll")).toBe(true);
 
-  // 상세: 창으로 초점이 간다.
+  // 상세: 창으로 초점이 간다. 목록이 옆에 남아 있어 상세의 단추를 따로 찾는다.
+  const retryDetail = detail(page).getByRole("button", { name: "다시 시도" });
+  const pressDetail = async () => { await retryDetail.focus(); await page.keyboard.press("Enter"); };
   failing = true;
   await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
-  await press();
-  await expect(again).toBeVisible();
+  await pressDetail();
+  await expect(retryDetail).toBeVisible();
   await expect(detail(page)).toBeFocused();
   failing = false;
-  await press();
+  await pressDetail();
   await expect(detail(page)).toContainText("시험충전");
   await expect(detail(page)).toBeFocused();
   await page.goBack();
@@ -495,7 +503,7 @@ const overlaps = (page: Page, selector: string) => page.evaluate(value => {
   }).map(element => element.className);
 }, selector);
 
-for (const [width, height] of [[390, 844], [390, 667], [320, 568], [390, 480], [768, 1024], [844, 390], [1440, 900]] as const) {
+for (const [width, height] of [[390, 844], [390, 667], [320, 568], [320, 640], [360, 640], [390, 480], [768, 1024], [844, 390], [1440, 900]] as const) {
   test(`${width}x${height} 바탕지도가 끊기면 목록과 상세에서 안내와 다시 불러오기가 보이고 눌린다`, async ({ page }, testInfo) => {
     const wide = width >= 1024 || (width >= 600 && height <= 480);
     await page.setViewportSize({ width, height });
@@ -514,6 +522,8 @@ for (const [width, height] of [[390, 844], [390, 667], [320, 568], [390, 480], [
     };
     await expect(list(page).getByRole("status")).toContainText("충전소 4곳");
     await clear("list");
+    // 안내가 줄어 안에서 스크롤하지 않고 단추까지 한 번에 보인다. 아주 낮은 화면(390x480)만 스크롤한다.
+    if (height >= 560 || wide) expect(await notice.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
     const before = tiles;
     await reload.click();
     await expect.poll(() => tiles).toBeGreaterThan(before);
@@ -572,7 +582,7 @@ test("늦게 온 위치는 고른 충전소를 덮지 않고, 거부하면 까�
   await locate(page).click();
   await respond(true);
   await expect(page.locator(".user-location-marker")).toBeVisible();
-  await expect.poll(async () => (await camera(page)).lng).toBeCloseTo(129, 3);
+  await expect.poll(async () => (await middle(page)).lng).toBeCloseTo(129, 3);
 });
 
 test("표식의 누르는 자리와 색의 명암비", async ({ page }) => {
@@ -676,3 +686,236 @@ test.describe("휴대폰에서 충전소 상세를 연달아 조작", () => {
     await expect(page).toHaveURL(/\/$/);
   });
 });
+
+const rowNames = (page: Page) => list(page).locator(".kt-map-row [data-station]").evaluateAll(marks => marks.map(mark => (mark as HTMLElement).dataset.station));
+
+test("목록 옆에 상세를 두면 순서가 그대로이고, 거듭 눌러도 상세는 하나이며, 지도를 움직이면 순서를 새로 고친다", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await expect(list(page).getByRole("status")).toContainText("충전소 4곳");
+  await expect(pin(page, /가온/)).toBeVisible({ timeout: 15_000 });
+  const names = await rowNames(page);
+  expect(names[0]).not.toBe("D04");
+  const row = list(page).getByRole("button", { name: /라온문화회관/ });
+  for (let i = 0; i < 3; i++) await row.click();
+  const shown = detail(page, "라온문화회관");
+  await expect(shown).toHaveCount(1);
+  await expect.poll(async () => Math.abs((await middle(page)).lat - 37.5641)).toBeLessThan(1e-4);
+  await page.waitForTimeout(800);
+  expect(await rowNames(page)).toEqual(names);
+
+  const card = (await shown.boundingBox())!, side = (await list(page).boundingBox())!;
+  expect(side.width).toBeGreaterThanOrEqual(399);
+  expect(side.width).toBeLessThanOrEqual(400);
+  expect([Math.round(card.x), Math.round(card.y), Math.round(card.width)]).toEqual([416, 16, 390]);
+  // 카드를 뺀 부분의 가운데를 기준으로 확대해 고른 곳이 화면에 남는다.
+  const zoom = (await camera(page)).zoom;
+  for (let i = 1; i <= 3; i++) {
+    await page.getByRole("button", { name: "확대", exact: true }).click();
+    await expect.poll(() => camera(page)).toMatchObject({ moving: false, zoom: expect.closeTo(zoom + i, 4) });
+  }
+  const chosen = (await page.locator('.ev-pin[aria-pressed="true"]').boundingBox())!;
+  expect(chosen.x).toBeGreaterThan(card.x + card.width);
+  expect(chosen.x + chosen.width).toBeLessThan(1440);
+  await expect.poll(async () => (await rowNames(page))[0]).toBe("D04");
+
+  await page.goBack();
+  await expect(shown).toHaveCount(0);
+  await expect(list(page)).toBeVisible();
+});
+
+test("상세 카드에 가린 표식에 초점이 가거나 겹친 곳을 고르는 창이 가리면 카드 밖으로 나온다", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const twins = [place("T01", "겹침 하나", 126.9728, 37.5702, "slow", 7, 0, 3), place("T02", "겹침 둘", 126.9728, 37.5702, "fast", 50, 1, 1)];
+  const items = [stations[0], stations[3], ...twins];
+  await open(page, { map: () => ({ counts: counts(items), items, nearest: items }) });
+  await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+  await expect(detail(page)).toBeVisible();
+  await expect.poll(async () => Math.abs((await middle(page)).lng - 126.9775)).toBeLessThan(1e-4);
+  const card = (await detail(page).boundingBox())!;
+  const put = (at: [number, number], x: number) => page.evaluate(({ at, x }) => {
+    const map = (document.querySelector(".maplibregl-map") as unknown as { _maplibreMap: { project(at: [number, number]): { x: number; y: number }; panBy(by: [number, number], options: object): void } })._maplibreMap;
+    const point = map.project(at);
+    map.panBy([point.x - x, point.y - 200], { animate: false });
+  }, { at, x });
+
+  await put([126.9745, 37.5641], 200);
+  const covered = pin(page, /라온문화회관/);
+  await page.keyboard.press("Shift");
+  await covered.focus();
+  await expect.poll(async () => (await covered.boundingBox())!.x).toBeGreaterThanOrEqual(card.x + card.width);
+
+  await put([126.9728, 37.5702], 440);
+  await page.getByRole("button", { name: /2곳 묶음/ }).click();
+  const picker = page.getByRole("region", { name: "겹친 충전소 고르기" });
+  await expect.poll(async () => (await picker.boundingBox())!.x).toBeGreaterThanOrEqual(card.x + card.width);
+  await picker.getByRole("button", { name: "겹침 하나" }).click();
+  await expect(detail(page)).toHaveCount(0);
+  await expect(picker).toHaveCount(0);
+});
+
+test("눕힌 휴대폰(667x375)은 왼쪽 칸이 화면의 절반을 넘지 않고 확대 단추가 없다", async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  await open(page);
+  expect((await list(page).boundingBox())!.width).toBeLessThanOrEqual(334);
+  await expect(locate(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "확대", exact: true })).toBeHidden();
+});
+
+for (const width of [700, 1023]) {
+  test(`${width}px 검색 결과는 목록과 같은 640px로 가운데에 있다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    const sheet = (await list(page).boundingBox())!;
+    expect(Math.round(sheet.width)).toBe(640);
+    expect(Math.abs(sheet.x - (width - 640) / 2)).toBeLessThanOrEqual(1);
+    await page.getByRole("searchbox").fill("가온");
+    const row = page.getByRole("region", { name: "검색 결과" }).getByRole("button", { name: /가온/ });
+    await expect(row).toBeVisible();
+    const box = (await row.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(sheet.x); expect(box.x + box.width).toBeLessThanOrEqual(sheet.x + 641);
+    const [search, logout, clear] = await Promise.all([page.getByRole("searchbox"), page.getByRole("button", { name: "로그아웃" }), page.locator(".kt-map-shell-search button")].map(async item => (await item.boundingBox())!));
+    expect(logout.x - search.x - search.width).toBeCloseTo(8, 0);
+    expect(Math.min(clear.width, clear.height)).toBeGreaterThanOrEqual(48);
+  });
+}
+
+for (const width of [320, 390, 768]) {
+  test(`${width}px 시트의 손잡이는 48px 높이로 눌리고 아래 줄의 단추를 가리지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    /** 손잡이 가운데에서 아래로 내려가며 손잡이가 눌리는 높이를 잰다. */
+    const reach = (selector: string) => page.locator(selector).evaluate(handle => {
+      const box = handle.getBoundingClientRect(), left = box.left + box.width / 2 - 10;
+      let height = 0;
+      while (height < 80 && handle.contains(document.elementFromPoint(left, box.top + height + 0.5))) height += 1;
+      return height;
+    });
+    const clear = (area: Locator) => area.locator("button:visible").evaluateAll(buttons => buttons.every(button => {
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 4));
+    }));
+    await expect(list(page)).toBeVisible();
+    expect(await reach(".kt-map-shell-list .kt-map-shell-handle")).toBeGreaterThanOrEqual(47);
+    expect(await clear(list(page).locator(".kt-map-shell-head"))).toBe(true);
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    await expect(detail(page)).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await reach(".kt-map-shell-detail .kt-detail-sheet-handle")).toBeGreaterThanOrEqual(47);
+    expect(await clear(detail(page).locator(".kt-detail-sheet-header"))).toBe(true);
+  });
+}
+
+for (const width of [1024, 1440]) {
+  test(`${width}px 검색칸의 양옆 여백이 같고 칩, 상세와 겹치지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    const side = (await list(page).boundingBox())!, search = (await page.getByRole("searchbox").boundingBox())!;
+    expect(Math.abs(search.x - side.x - (side.x + side.width - search.x - search.width))).toBeLessThanOrEqual(1);
+    const chip = (await page.locator(".kt-map-shell-chip").first().boundingBox())!;
+    expect(chip.y - search.y - search.height).toBeGreaterThanOrEqual(8);
+    if (width >= 1200) return;
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    await expect(detail(page)).toBeVisible();
+    await expect.poll(async () => (await detail(page).boundingBox())!.y - search.y - search.height).toBeGreaterThanOrEqual(8);
+  });
+}
+
+test("568x320 바탕지도 안내가 찌그러지지 않고 다시 불러오기가 눌린다", async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await open(page);
+  await page.route("https://api.vworld.kr/**", route => route.fulfill({ status: 503, body: "" }));
+  await page.reload();
+  const notice = page.locator('[data-slot="basemap-notice"]');
+  await expect(notice).toBeVisible({ timeout: 30_000 });
+  expect(await notice.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+  await expect.poll(() => coveredBy(page)).toEqual([]);
+});
+
+for (const [width, height, text] of [[320, 640, 100], [390, 844, 100], [390, 844, 200], [1440, 900, 100], [320, 256, 100]] as const) {
+  test(`${width}x${height} 글자 ${text}% 목록 머리의 개수, 빈 상태, 오류 문구가 잘리지 않는다`, async ({ page }) => {
+    let answer: "ok" | "empty" | "failed" = "ok";
+    await page.setViewportSize({ width, height });
+    await open(page, { map: async (_, route) => {
+      if (answer === "failed") { await route.fulfill({ status: 503, json: {} }); return "handled"; }
+      return answer === "empty" ? { counts: { stations: 0, chargers: 0, available: 0 }, items: [], nearest: [] } : {};
+    } });
+    if (text === 200) await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const status = list(page).getByRole("status");
+    const whole = () => status.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const box = node.getBoundingClientRect(), close = node.parentElement!.lastElementChild!.getBoundingClientRect();
+      const rects = [...range.getClientRects()].filter(rect => rect.width > 1);
+      return { cut: node.scrollWidth - node.clientWidth > 1 || rects.some(rect => rect.right > box.right + 1), button: Math.round(close.width), out: close.right > innerWidth };
+    });
+    for (const [next, words] of [["ok", "대기"], ["empty", "이 화면에는 없습니다"], ["failed", "조회가 몰리고 있습니다. 잠시 후 다시 시도해 주세요."]] as const) {
+      answer = next;
+      if (next !== "ok") await page.reload();
+      if (text === 200) await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+      await expect(status).toContainText(words, { timeout: 15_000 });
+      expect(await whole(), words).toEqual({ cut: false, button: 48, out: false });
+    }
+  });
+}
+
+for (const [width, height] of [[390, 844], [667, 375], [1440, 900]] as const) {
+  test(`${width}x${height} 속도 칩의 누르는 높이는 48px이다`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    const chips = page.locator(".kt-map-shell-chip");
+    await expect(chips.first()).toBeVisible();
+    for (const chip of await chips.all()) {
+      await chip.scrollIntoViewIfNeeded();
+      expect(await chip.evaluate(node => {
+        const box = node.getBoundingClientRect(), x = box.x + box.width / 2;
+        const hit = (y: number) => node.contains(document.elementFromPoint(x, y));
+        let top = box.y + 1, bottom = box.bottom - 1;
+        while (hit(top - 1)) top--;
+        while (hit(bottom + 1)) bottom++;
+        return Math.round(bottom - top + 1);
+      })).toBeGreaterThanOrEqual(47);
+    }
+  });
+}
+
+test.describe("터치 화면", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test("글자 200%에서도 로그아웃, 내 위치, 상세 닫기는 48px이다", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const size = async (control: Locator) => { const box = (await control.boundingBox())!; return [Math.round(box.width), Math.round(box.height)]; };
+    expect(await size(page.getByRole("button", { name: "로그아웃" }))).toEqual([48, 48]);
+    expect(await size(locate(page))).toEqual([48, 48]);
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    expect(await size(detail(page).getByRole("button", { name: "닫기", exact: true }))).toEqual([48, 48]);
+  });
+});
+
+for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]) for (const cause of ["503", "연결 끊김"]) {
+  test(`${width}px 지도 조회가 실패해도(${cause}) 스스로 되풀이해 조회하지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    let failing = false, asked = 0;
+    await open(page, { map: async (_, route) => {
+      asked += 1;
+      if (!failing) return {};
+      await (cause === "503" ? route.fulfill({ status: 503, json: {} }) : route.abort());
+      return "handled";
+    } });
+    await expect(list(page).getByText("가온 공영주차장")).toBeVisible();
+    await page.waitForTimeout(1_000);
+    failing = true;
+    // 지도를 손으로 옮겨 새 범위를 조회하게 한다.
+    const map = (await page.locator(".maplibregl-map").boundingBox())!;
+    const before = asked, x = map.x + map.width - 60, y = map.y + 160;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 120, y + 40, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    await expect(page.getByRole("button", { name: "다시 시도" }).first()).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(2_000);
+    const failed = asked;
+    await page.waitForTimeout(10_000);
+    expect(asked).toBe(failed);
+  });
+}

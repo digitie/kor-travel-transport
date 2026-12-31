@@ -9,10 +9,10 @@ import { Input } from "@/components/ui/input";
 import { stationAppShare, stationMapLinks, type FuelStationDestination } from "@/lib/fuel-station-links";
 
 /** 길찾기 앱 목록은 MCP 위젯과 함께 쓰며, 이 화면은 Apple 지도를 뺀다. myHyundai: 길찾기 목록에 마이현대도 둔다(따로 공유 카드가 있는 화면은 끈다). */
-export function StationAddressActions({ station, myHyundai = false }: { station: FuelStationDestination; myHyundai?: boolean }) {
+export function StationAddressActions({ station, myHyundai = false, directionsFirst = false }: { station: FuelStationDestination; myHyundai?: boolean; directionsFirst?: boolean }) {
   const address = station.address?.trim() ?? "";
   return <div className="flex min-w-0 flex-wrap items-start gap-2" role="group" aria-label={`${station.name} 주소와 길찾기`}>
-    <StationActions station={station} address={address} myHyundai={myHyundai} />
+    <StationActions station={station} address={address} myHyundai={myHyundai} directionsFirst={directionsFirst} />
   </div>;
 }
 
@@ -35,7 +35,7 @@ function selectAddress(input: HTMLInputElement | null) {
   input?.select();
 }
 
-function StationActions({ station, address, myHyundai }: { station: FuelStationDestination; address: string; myHyundai: boolean }) {
+function StationActions({ station, address, myHyundai, directionsFirst }: { station: FuelStationDestination; address: string; myHyundai: boolean; directionsFirst: boolean }) {
   const [routesOpen, setRoutesOpen] = useState(false);
   const routesId = useId();
   // 안내와 직접 복사 칸은 만든 주소에만 보인다. 상세가 늦게 도착해 주소가 바뀌어도 길찾기 목록과 초점은 유지한다.
@@ -77,10 +77,12 @@ function StationActions({ station, address, myHyundai }: { station: FuelStationD
     setPending(null);
   }
 
+  const directions = <Button type="button" size="sm" variant="outline" className="min-h-11" data-directions="" aria-expanded={routesOpen} aria-controls={routesId} onClick={() => setRoutesOpen(open => !open)}><Navigation aria-hidden="true" />길찾기</Button>;
   return <>
+    {directionsFirst && directions}
     <Button type="button" size="sm" className="min-h-11" loading={pending === "share"} disabled={!address || (pending !== null && pending !== "share")} disabledReason={!address ? "주소 미제공" : undefined} onClick={() => share("share")}><Share2 aria-hidden="true" />주소 공유</Button>
     <Button type="button" size="sm" className="min-h-11" variant="outline" loading={pending === "copy"} disabled={!address || (pending !== null && pending !== "copy")} disabledReason={!address ? "주소 미제공" : undefined} onClick={copy}><Copy aria-hidden="true" />주소 복사</Button>
-    <Button type="button" size="sm" variant="outline" className="min-h-11" aria-expanded={routesOpen} aria-controls={routesId} onClick={() => setRoutesOpen(open => !open)}><Navigation aria-hidden="true" />길찾기</Button>
+    {!directionsFirst && directions}
     <div id={routesId} hidden={!routesOpen} className="station-routes order-last w-full">
       <div className="flex flex-wrap gap-2">
         {routeLinks(station).map(link => <a key={link.label} className={buttonVariants({ variant: "outline", size: "sm", className: "min-h-11" })}

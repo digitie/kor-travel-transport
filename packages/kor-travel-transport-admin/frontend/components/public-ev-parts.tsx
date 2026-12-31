@@ -13,12 +13,12 @@ export function Bolts({ speed }: { speed: EvSpeed | null }) {
 }
 
 /** 칩과 목록에 쓰는 작은 표시. 지도 표식과 같은 색과 번개 수다. */
-export function SpeedMark({ speed, station }: { speed: EvSpeed | null; station?: string }) {
-  return <i className="ev-speed" data-speed={speed ?? "unknown"} data-station={station} aria-hidden="true"><Bolts speed={speed} /></i>;
+export function SpeedMark({ speed, station, chosen }: { speed: EvSpeed | null; station?: string; chosen?: boolean }) {
+  return <i className="ev-speed" data-speed={speed ?? "unknown"} data-station={station} data-chosen={chosen || undefined} aria-hidden="true"><Bolts speed={speed} /></i>;
 }
 
-export function StationRow({ item, meters, stale, onSelect }: { item: EvItem; meters?: number; stale: boolean; onSelect: (item: EvItem) => void }) {
-  return <MapRow mark={<SpeedMark speed={item.speed} station={item.station_id} />} title={item.name || item.station_id} aside={meters === undefined ? null : distanceText(meters)}
+export function StationRow({ item, meters, stale, chosen = false, onSelect }: { item: EvItem; meters?: number; stale: boolean; chosen?: boolean; onSelect: (item: EvItem) => void }) {
+  return <MapRow mark={<SpeedMark speed={item.speed} station={item.station_id} chosen={chosen} />} title={<>{item.name || item.station_id}{chosen && <span className="sr-only"> (고른 곳)</span>}</>} aside={meters === undefined ? null : distanceText(meters)}
     lines={[<><b>{waitingText(item, stale)}</b>, 최대 {kilowatts(item.max_kw)}</>, item.address]} onSelect={() => onSelect(item)} />;
 }
 

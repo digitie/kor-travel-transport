@@ -4,6 +4,7 @@ import { render } from "@testing-library/react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
+import { PublicFuelRegionButton } from "./public-fuel-controls";
 import { FuelRegionStats, FuelStationPricePosition } from "./fuel-price-distribution";
 import { distributionOption } from "./fuel-distribution-chart-option";
 import { FuelViewportSummary } from "./fuel-statistics";
@@ -44,15 +45,14 @@ const settle = () => act(async () => { for (let i = 0; i < 5; i++) await Promise
 const button = (name: string) => [...document.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent ?? "").includes(name))!;
 const checkbox = (name: string) => [...document.querySelectorAll("label")].find(node => node.textContent?.includes(name))!.querySelector("input")!;
 
+const summaryItems = [{ product_code: "B027", station_count: 3, average_price: 1700, minimum_price: 1600, maximum_price: 1800, price_spread: 200,
+  standard_deviation: 10, saving_50l: 5000, cheapest_station_count: 1, cheapest_station: null, generated_at: "2026-11-21T22:00:00Z" }];
 const okcheon = { sido_value: "15", sigungu_value: "1500", label: "옥천군", station_count: 29, selected: false, basis: "viewport" as const };
 
-test("지역 칩은 하나만 보이고, 누르면 그 시군구 통계 대화상자를 연다", async () => {
+test("범위 요약의 지역 통계 단추는 누르면 그 시군구 통계 대화상자를 연다", async () => {
   const load = vi.fn().mockResolvedValue(sampleDistribution);
-  const container = await mount(<FuelRegionStats region={okcheon} product="B027" load={load} />);
-  expect(container.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("지도 대표 지역 가격 통계");
-  expect(container.querySelectorAll(".fuel-sigungu-chip")).toHaveLength(1);
-  // 자동으로 보이는 지역은 해제할 것이 없다.
-  expect(container.querySelector(".fuel-sigungu-clear")).toBeNull();
+  const container = await mount(<FuelRegionStats region={okcheon} load={load}>{button => button("B027")}</FuelRegionStats>);
+  expect(container.querySelectorAll(".fuel-region-stats")).toHaveLength(1);
   expect(button("옥천군 휘발유 가격 통계").getAttribute("aria-label")).toBe("옥천군 휘발유 가격 통계 · 지도 안 29개 주유소");
   await act(async () => button("옥천군 휘발유 가격 통계").click());
   await settle();
@@ -79,39 +79,59 @@ test("지역 칩은 하나만 보이고, 누르면 그 시군구 통계 대화�
   expect(load).toHaveBeenLastCalledWith("transport/fuel/price-distribution?product_code=D047&sido_value=15&sigungu_value=1500", expect.anything());
 });
 
-test("지도 중심 시군구 칩은 그룹 이름으로 근거를 알리고 해제 버튼이 없다", async () => {
+test("화면 안 상위 목록에 없는 지역은 주유소 수 없이 이름만 알리고, 보일 지역이 없으면 단추도 없다", async () => {
   const load = vi.fn().mockResolvedValue(sampleDistribution);
-  const container = await mount(<FuelRegionStats region={{ ...okcheon, basis: "center", station_count: null }} product="B027" load={load} onClear={vi.fn()} />);
-  expect(container.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("지도 중심 지역 가격 통계");
-  expect(container.querySelector(".fuel-sigungu-clear")).toBeNull();
-  // 화면 안 상위 목록에 없는 중심 시군구는 주유소 수 없이 이름만.
-  expect(button("옥천군 휘발유 가격 통계").getAttribute("aria-label")).toBe("옥천군 휘발유 가격 통계");
-  expect(container.querySelector(".fuel-sigungu-chip small")).toBeNull();
+  await mount(<FuelRegionStats region={{ ...okcheon, basis: "center", station_count: null }} load={load} onClear={vi.fn()}>{button => button("D047")}</FuelRegionStats>);
+  expect(button("옥천군 경유 가격 통계").getAttribute("aria-label")).toBe("옥천군 경유 가격 통계");
+  await cleanup?.(); cleanup = undefined;
+  expect((await mount(<FuelRegionStats region={null} load={load}>{button => button("D047")}</FuelRegionStats>)).querySelector("button")).toBeNull();
 });
 
-test("고른 지역은 칩 하나와 해제 버튼, 화면 밖이면 주유소 수 없이 이름만, 해제하면 초점을 남는 칩으로", async () => {
-  const load = vi.fn().mockResolvedValue(sampleDistribution);
-  const onClear = vi.fn();
-  const fallback = { current: document.createElement("button") };
-  document.body.append(fallback.current);
+test.each([
+  [{ center: { sido_value: "15", sigungu_value: "1500", label: "옥천군", sido_name: "충북", sigungu_name: "옥천군", method: "contains" as const, distance_m: 0 } }, "지도 중심 지역 가격 통계"],
+  [{ selectedRegion: { sido_value: "26", sigungu_value: "2601", label: "부산 중구" } }, "선택한 지역 가격 통계"],
+  [{ sigungu: regions.slice(0, 1) }, "지도 대표 지역 가격 통계"],
+])("유종 칸의 묶음 이름은 어느 지역의 통계인지 근거를 알린다 %#", (controls, name) => {
+  const html = renderToStaticMarkup(<FuelViewportSummary items={summaryItems} pending={false} publicFuel={{ products: [], onProductsChange: () => {}, load: vi.fn(), ...controls }} />);
+  expect(html).toContain(`role="group" aria-label="${name}"`);
+});
+
+test("고른 지역은 맨 위 지역 칸에서 해제하고, 초점은 지역 이동 단추로 간다. 자동 지역에는 해제가 없다", async () => {
+  const onClear = vi.fn(); const onOpen = vi.fn();
+  const buttonRef = { current: null };
   const selected = { sido_value: "26", sigungu_value: "2601", label: "부산 중구", station_count: null, selected: true, basis: "selected" as const };
-  const container = await mount(<FuelRegionStats region={selected} product="D047" load={load} onClear={onClear} focusFallback={fallback} />);
-  expect(container.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("선택한 지역 가격 통계");
-  expect(container.querySelectorAll(".fuel-sigungu-chip:not(.fuel-sigungu-clear)")).toHaveLength(1);
-  expect(button("부산 중구 경유 가격 통계").getAttribute("aria-label")).toBe("부산 중구 경유 가격 통계");
-  expect(container.querySelector(".fuel-sigungu-chip small")).toBeNull();
+  const container = await mount(<PublicFuelRegionButton region={selected} onOpen={onOpen} onClear={onClear} buttonRef={buttonRef} />);
+  const region = button("부산 중구 지역 이동");
+  expect(container.querySelector(".public-fuel-region")?.hasAttribute("data-selected")).toBe(true);
+  expect(region.querySelector("small")).toBeNull();
+  await act(async () => region.click());
+  expect(onOpen).toHaveBeenCalledWith(region);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 0; });
   await act(async () => button("부산 중구 선택 해제").click());
   expect(onClear).toHaveBeenCalledTimes(1);
-  // 부모가 아직 다시 그리지 않았으면 칩이 남아 있으므로 칩으로 초점이 간다.
-  expect(document.activeElement).toBe(button("부산 중구 경유 가격 통계"));
+  expect(document.activeElement).toBe(region);
   vi.unstubAllGlobals();
+  await cleanup?.(); cleanup = undefined;
+  const auto = await mount(<PublicFuelRegionButton region={okcheon} onOpen={onOpen} onClear={onClear} />);
+  expect(auto.querySelector(".public-fuel-region")?.hasAttribute("data-selected")).toBe(false);
+  expect(auto.querySelector("small")?.textContent).toBe(" 29곳");
+  expect(auto.querySelector(".public-fuel-region-clear")).toBeNull();
+});
+
+test("화면에 통계가 없어도 지역의 가격 분포를 열 수 있다", async () => {
+  const load = vi.fn().mockResolvedValue(sampleDistribution);
+  const container = await mount(<FuelViewportSummary items={[]} pending={false} publicFuel={{ products: ["D047"], onProductsChange: () => {}, load,
+    selectedRegion: { sido_value: "26", sigungu_value: "2601", label: "부산 중구" } }} />);
+  expect(container.textContent).toContain("선택한 범위의 유가 통계가 없습니다.");
+  await act(async () => button("부산 중구 경유 가격 통계").click());
+  await settle();
+  expect(load).toHaveBeenCalledWith("transport/fuel/price-distribution?product_code=D047&sido_value=26&sigungu_value=2601", expect.anything());
 });
 
 test("표본이 3곳 미만이면 그래프 대신 안내 문구, 해당 유종이 없으면 없음 안내", async () => {
   const small = { ...sampleDistribution, sigungu: { ...sampleDistribution.sigungu, station_count: 2, sufficient: false } };
   const load = vi.fn().mockResolvedValueOnce(small).mockResolvedValueOnce({ ...sampleDistribution, sigungu: null });
-  await mount(<FuelRegionStats region={okcheon} product="B027" load={load} />);
+  await mount(<FuelRegionStats region={okcheon} load={load}>{button => button("B027")}</FuelRegionStats>);
   await act(async () => button("옥천군 휘발유 가격 통계").click());
   await settle();
   const dialog = document.querySelector('[role="dialog"]')!;
@@ -177,11 +197,9 @@ test("차트 옵션: 전국 비교선은 점선 3개, 핀은 곡선 위 같은 �
   expect(compared.yAxis[0].max).toBeGreaterThanOrEqual(2549);
 });
 
-test("관리(transport) 화면에는 시군구 칩·주변 대비 가격이 나오지 않는다", () => {
-  const items = [{ product_code: "B027", station_count: 3, average_price: 1700, minimum_price: 1600, maximum_price: 1800, price_spread: 200,
-    standard_deviation: 10, saving_50l: 5000, cheapest_station_count: 1, cheapest_station: null, generated_at: "2026-11-21T22:00:00Z" }];
-  const admin = renderToStaticMarkup(<FuelViewportSummary items={items} pending={false} />);
-  expect(admin).not.toContain("fuel-sigungu-chips");
+test("관리(transport) 화면에는 지역 통계 단추·주변 대비 가격이 나오지 않는다", () => {
+  const admin = renderToStaticMarkup(<FuelViewportSummary items={summaryItems} pending={false} />);
+  expect(admin).not.toContain("fuel-region-stats");
   const place = { id: 7, kind: "fuel_station", source: "opinet_browser", name: "옥천주유소", longitude: 127.6, latitude: 36.3,
     prices: [{ product_code: "B027", price: 1819, observed_at: "2026-11-21T22:00:00Z" }], line_names: [], facilities: [],
     updated_at: "2026-11-21T22:00:00Z" } as unknown as Place;
@@ -189,21 +207,39 @@ test("관리(transport) 화면에는 시군구 칩·주변 대비 가격이 나�
   const detail = renderToStaticMarkup(<PlaceDetails place={place} load={load} />);
   expect(detail).not.toContain("주변 대비 가격");
   expect(load).not.toHaveBeenCalled();
-  // 공개 유가 화면에서만 칩과 비교가 나온다.
-  const publicSummary = renderToStaticMarkup(<FuelViewportSummary items={items} pending={false}
+  // 공개 유가 화면에서만 단추와 비교가 나온다.
+  const publicSummary = renderToStaticMarkup(<FuelViewportSummary items={summaryItems} pending={false}
     publicFuel={{ products: [], onProductsChange: () => {}, sigungu: regions.slice(0, 1), load }} />);
-  expect(publicSummary).toContain("fuel-sigungu-chips");
+  expect(publicSummary).toContain("fuel-region-stats");
   expect(renderToStaticMarkup(<PlaceDetails place={place} load={load} publicFuel={{ refreshing: false }} />)).toContain("주변 대비 가격");
 });
 
-test("고른 지역(파란 칩)의 통계 대화상자에는 '해제'가 있어 누르면 선택을 풀고 닫힌다. 자동 칩에는 없다", async () => {
+test("지도를 다시 조회하는 동안 유종 칸이 사라져도 연 통계 대화상자는 남고, 닫으면 다시 생긴 칸으로 초점이 간다", async () => {
+  const load = vi.fn().mockResolvedValue(sampleDistribution);
+  let setPending: (value: boolean) => void = () => {};
+  function Harness() {
+    const [pending, set] = useState(false);
+    setPending = set;
+    return <FuelRegionStats region={okcheon} load={load}>{button => pending ? null : button("B027")}</FuelRegionStats>;
+  }
+  const container = await mount(<Harness />);
+  await act(async () => container.querySelector<HTMLButtonElement>(".fuel-region-stats")!.click());
+  await settle();
+  await act(async () => setPending(true));
+  expect(container.querySelector(".fuel-region-stats")).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  await act(async () => setPending(false));
+  await act(async () => document.querySelector<HTMLButtonElement>(".fuel-distribution-close")!.click());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(document.activeElement).toBe(container.querySelector(".fuel-region-stats"));
+});
+
+test("고른 지역의 통계 대화상자에는 '해제'가 있어 누르면 선택을 풀고 닫힌다. 자동 지역에는 없다", async () => {
   const load = vi.fn().mockResolvedValue(sampleDistribution);
   const onClear = vi.fn();
   const selected = { sido_value: "26", sigungu_value: "2601", label: "부산 중구", station_count: 3, selected: true, basis: "selected" as const };
-  const container = await mount(<FuelRegionStats region={selected} product="B027" load={load} onClear={onClear} />);
-  const chip = container.querySelector<HTMLButtonElement>(".fuel-sigungu-chip:not(.fuel-sigungu-clear)")!;
-  expect(chip.dataset.basis).toBe("selected");
-  expect(chip.hasAttribute("data-selected")).toBe(true);
+  const container = await mount(<FuelRegionStats region={selected} load={load} onClear={onClear}>{button => button("B027")}</FuelRegionStats>);
+  const chip = container.querySelector<HTMLButtonElement>(".fuel-region-stats")!;
   await act(async () => chip.click());
   await settle();
   const release = document.querySelector<HTMLButtonElement>('[role="dialog"] .fuel-distribution-release')!;
@@ -212,11 +248,9 @@ test("고른 지역(파란 칩)의 통계 대화상자에는 '해제'가 있어 
   expect(onClear).toHaveBeenCalledTimes(1);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await cleanup?.(); cleanup = undefined;
-  // 자동(지도 중심) 칩: 파란 칩이 아니고 대화상자에 해제가 없다.
-  const auto = await mount(<FuelRegionStats region={{ ...okcheon, basis: "center" }} product="B027" load={load} onClear={onClear} />);
-  const autoChip = auto.querySelector<HTMLButtonElement>(".fuel-sigungu-chip")!;
-  expect(autoChip.dataset.basis).toBe("center");
-  expect(autoChip.hasAttribute("data-selected")).toBe(false);
+  // 자동(지도 중심) 지역: 대화상자에 해제가 없다.
+  const auto = await mount(<FuelRegionStats region={{ ...okcheon, basis: "center" }} load={load} onClear={onClear}>{button => button("B027")}</FuelRegionStats>);
+  const autoChip = auto.querySelector<HTMLButtonElement>(".fuel-region-stats")!;
   await act(async () => autoChip.click());
   await settle();
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
@@ -316,31 +350,31 @@ test("옛 API(product_grades 없음)도 읽고, 한 유종만 파는 주유소�
   expect(document.querySelectorAll(".fuel-grade-row .fuel-grade[data-scope]")).toHaveLength(3);
 });
 
-test("통계 대화상자 '해제' 뒤 보일 자동 지역이 없어 칩이 사라지면 초점은 지역 이동 버튼(focusFallback)으로", async () => {
+test("통계 대화상자 '해제' 뒤 보일 자동 지역이 없어 단추가 사라지면 초점은 지역 이동 버튼(focusFallback)으로", async () => {
   const load = vi.fn().mockResolvedValue(sampleDistribution);
   const fallback = { current: document.createElement("button") };
   document.body.append(fallback.current);
   const selected = { sido_value: "26", sigungu_value: "2601", label: "부산 중구", station_count: 3, selected: true, basis: "selected" as const };
   function Harness() {
     const [region, setRegion] = useState<typeof selected | null>(selected);
-    return <FuelRegionStats region={region} product="B027" load={load} onClear={() => setRegion(null)} focusFallback={fallback} />;
+    return <FuelRegionStats region={region} load={load} onClear={() => setRegion(null)} focusFallback={fallback}>{button => button("B027")}</FuelRegionStats>;
   }
   const container = await mount(<Harness />);
-  await act(async () => container.querySelector<HTMLButtonElement>(".fuel-sigungu-chip")!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(".fuel-region-stats")!.click());
   await settle();
   const release = document.querySelector<HTMLButtonElement>(".fuel-distribution-release")!;
   expect(release.getAttribute("aria-label")).toBe("해제 — 지도 중심 지역으로");
   await act(async () => release.click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-  expect(container.querySelector(".fuel-sigungu-chip")).toBeNull();
+  expect(container.querySelector(".fuel-region-stats")).toBeNull();
   expect(document.activeElement).toBe(fallback.current);
   fallback.current.remove();
 });
 
-test("통계 닫기 지연 중 다른 곳으로 이동한 초점을 칩이 빼앗지 않는다", async () => {
+test("통계 닫기 지연 중 다른 곳으로 이동한 초점을 통계 단추가 빼앗지 않는다", async () => {
   const load = vi.fn().mockResolvedValue(sampleDistribution);
-  const container = await mount(<FuelRegionStats region={okcheon} product="B027" load={load} />);
-  const chip = container.querySelector<HTMLButtonElement>(".fuel-sigungu-chip")!;
+  const container = await mount(<FuelRegionStats region={okcheon} load={load}>{button => button("B027")}</FuelRegionStats>);
+  const chip = container.querySelector<HTMLButtonElement>(".fuel-region-stats")!;
   chip.focus();
   await act(async () => chip.click());
   await settle();

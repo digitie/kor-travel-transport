@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
-import { isolatePublicFuel } from "./public-fuel-isolation";
+import { isolatePublicFuel, regionNameOf, topBarOf } from "./public-fuel-isolation";
 
 // 공개 유가(TRANSPORT_UI_MODE=fuel) 작은 결함 묶음(소유자 목록 4a~4e)을 격리 응답으로 검사한다.
 // 4a favicon, 4b 지역 이동 기본 선택(칩이 없으면 지도 중심), 4c 대화상자 제목 "지역 이동",
@@ -76,7 +76,7 @@ for (const state of ["failed", "pending"] as const) {
     // 지도 중심을 서울 종로구 안(126.99, 37.585)으로 둔다. 목록 첫 항목(강원)이 아니라 종로구가 골라져야 한다.
     await page.goto("/?longitude=126.99&latitude=37.585");
     await expect(summaryOf(page)).toBeVisible();
-    await expect(summaryOf(page).locator(".fuel-sigungu-chips")).toHaveCount(0);
+    await expect(regionNameOf(page)).toHaveText("지역");
     await page.getByRole("button", { name: "지역 이동" }).click();
     const dialog = regionDialog(page);
     await expect(dialog).toBeVisible();
@@ -102,7 +102,7 @@ test("4b 지역 칩이 있으면 그 칩(서버 지도 중심 시군구)을 고�
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/?longitude=126.99&latitude=37.585");
-  await expect(summaryOf(page).locator(".fuel-sigungu-chips .fuel-sigungu-chip:not(.fuel-sigungu-clear)")).toHaveText("경기 고양시 덕양구");
+  await expect(regionNameOf(page)).toHaveText("경기 고양시 덕양구");
   await page.getByRole("button", { name: "지역 이동" }).click();
   const dialog = regionDialog(page);
   await expect(dialog.getByRole("radio", { name: "경기" })).toBeChecked();
@@ -115,7 +115,7 @@ test("4d 필터 브랜드의 '기타'(로고 없음)는 이름이 한 번만 나
   await page.route("**/api/public/fuel/places?*", (route: Route) => route.fulfill({ json: fuelPayload() }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await summaryOf(page).getByRole("button", { name: /^유종·필터/ }).click();
+  await topBarOf(page).getByRole("button", { name: /^유종·필터/ }).click();
   const menu = page.getByRole("dialog", { name: "유종·필터" });
   const etc = menu.locator(".fuel-filter-brand").filter({ has: page.getByRole("checkbox", { name: "기타", exact: true }) });
   await expect(etc).toHaveCount(1);

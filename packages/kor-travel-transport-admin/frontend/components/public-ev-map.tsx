@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { LocateFixedIcon } from "lucide-react";
+import { LocateFixedIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { MercatorCoordinate, setWorkerUrl } from "maplibre-gl";
 import { ClusterLayer, Marker, Popup, VWorldMapView, type MapLibreMap } from "vworld-map-web";
 import { useBackDismiss } from "@kor-travel/ui/back-dismiss";
@@ -15,7 +15,8 @@ import { requestUserPosition } from "@kor-travel/ui/user-position";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { speedLabel, waitingText, type EvItem, type EvMap, type EvView } from "@/lib/public-ev";
 import { vworldApiKey } from "@/lib/vworld-presentation";
-import { MapMarkerButton, UserLocationMarker } from "./map-overlays";
+import { movedByHand } from "@/lib/side-detail";
+import { MapMarkerButton, UserLocationMarker, useUncover } from "./map-overlays";
 import { Bolts } from "./public-ev-parts";
 
 setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
@@ -35,26 +36,27 @@ const MAX_ZOOM = 19;
 /** 이보다 가까운 표식은 겹쳐 보여 묶는다. */
 const OVERLAP_PX = 46;
 /** 지도를 한 번 옮기라는 부탁. 부탁할 때마다 `turn`이 오른다. */
-export type Camera = { turn: number; center: [number, number]; minZoom: number };
+export type Camera = { turn: number; center: [number, number]; minZoom: number; byHand?: boolean };
 
-/** 아래에서 `bottom`만큼 가린 지도의 보이는 부분 가운데에 `center`가 오도록, 지도의 가운데가 될 자리. */
-function shifted(center: [number, number], zoom: number, bottom: number): [number, number] {
+/** 아래에서 `bottom`, 왼쪽에서 `left`만큼 가린 지도의 보이는 부분 가운데에 `center`가 오도록, 지도의 가운데가 될 자리. */
+function shifted(center: [number, number], zoom: number, bottom: number, left: number): [number, number] {
   const point = MercatorCoordinate.fromLngLat(center);
-  const { lng, lat } = new MercatorCoordinate(point.x, point.y + bottom / 2 / (512 * 2 ** zoom)).toLngLat();
+  const pixel = 1 / (512 * 2 ** zoom);
+  const { lng, lat } = new MercatorCoordinate(point.x - left / 2 * pixel, point.y + bottom / 2 * pixel).toLngLat();
   return [lng, lat];
 }
 
-function viewOf(map: MapLibreMap, bottom: number): EvView {
+function viewOf(map: MapLibreMap, bottom: number, left: number): EvView {
   const { clientWidth: width, clientHeight: height } = map.getContainer();
   const shown = Math.max(80, height - bottom);
-  const from = map.unproject([0, 0]), to = map.unproject([width, shown]), center = map.unproject([width / 2, shown / 2]);
+  const from = map.unproject([0, 0]), to = map.unproject([width, shown]), center = map.unproject([(left + width) / 2, shown / 2]);
   return { west: from.lng, north: from.lat, east: to.lng, south: to.lat, zoom: map.getZoom(), center: [center.lng, center.lat] };
 }
 
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** 뜬 지도를 들고, 보이는 범위를 알리고 카메라 부탁을 처리한다. */
-function useMapLink({ listInset, coverInset, camera, onView }: Pick<PublicEvMapProps, "listInset" | "coverInset" | "camera" | "onView">) {
+function useMapLink({ listInset, coverInset, leftInset, camera, onView }: Pick<PublicEvMapProps, "listInset" | "coverInset" | "leftInset" | "camera" | "onView">) {
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const placed = useRef(false);
   const done = useRef<number>(undefined);
@@ -63,24 +65,24 @@ function useMapLink({ listInset, coverInset, camera, onView }: Pick<PublicEvMapP
     if (!map || placed.current) return;
     placed.current = true;
     const zoom = map.getContainer().clientWidth < 700 ? 13 : 14;
-    map.jumpTo({ center: shifted(START, zoom, listInset), zoom });
-  }, [map, listInset]);
+    map.jumpTo({ center: shifted(START, zoom, listInset, leftInset), zoom });
+  }, [map, listInset, leftInset]);
   useEffect(() => {
     if (!map || !camera || done.current === camera.turn) return;
     const first = done.current === undefined;
     done.current = camera.turn;
     const zoom = Math.max(map.getZoom(), camera.minZoom);
-    map.easeTo({ center: shifted(camera.center, zoom, coverInset), zoom, animate: !first && !calm() });
-  }, [map, camera, coverInset]);
-  const report = useEffectEvent((of: MapLibreMap, inset: number) => onView(viewOf(of, inset)));
+    map.easeTo({ center: shifted(camera.center, zoom, coverInset, leftInset), zoom, animate: !first && !calm() }, { byHand: camera.byHand });
+  }, [map, camera, coverInset, leftInset]);
+  const report = useEffectEvent((of: MapLibreMap, bottom: number, left: number, byHand: boolean) => onView(viewOf(of, bottom, left), byHand));
   useEffect(() => {
     if (!map) return;
-    const tell = () => report(map, listInset);
+    const tell = (event?: object) => report(map, listInset, leftInset, event !== undefined && movedByHand(event));
     // 시트 높이가 바뀌면 지도가 그대로여도 보이는 범위가 달라진다. 자리를 잡은 다음 프레임에 알린다.
-    const frame = requestAnimationFrame(tell);
+    const frame = requestAnimationFrame(() => tell());
     map.on("moveend", tell); map.on("resize", tell);
     return () => { cancelAnimationFrame(frame); map.off("moveend", tell); map.off("resize", tell); };
-  }, [map, listInset]);
+  }, [map, listInset, leftInset]);
   useEffect(() => {
     if (!map) return;
     // 배경의 채도를 낮춰 표식이 먼저 보이게 한다.
@@ -91,6 +93,7 @@ function useMapLink({ listInset, coverInset, camera, onView }: Pick<PublicEvMapP
     container._maplibreMap = map;
     return () => { map.off("style.load", soften); delete container._maplibreMap; };
   }, [map]);
+  useUncover(map, leftInset > 0);
   return { map, setMap };
 }
 
@@ -124,7 +127,21 @@ function Locate({ map, scope, onLocate, say }: { map: MapLibreMap; scope: string
     if (longitude < 124 || longitude > 132 || latitude < 32 || latitude > 40) return say("국내에서만 위치를 표시할 수 있습니다.");
     onLocate([longitude, latitude]);
   };
-  return <button type="button" className="kt-map-shell-locate" aria-label="내 위치로" aria-busy={busy} onClick={() => void locate()}><LocateFixedIcon aria-hidden="true" /></button>;
+  return <button type="button" className="map-round" aria-label="내 위치로" title="내 위치로" aria-busy={busy} onClick={() => void locate()}><LocateFixedIcon aria-hidden="true" /></button>;
+}
+
+/** 지도 단추. 휴대폰은 두 손가락으로 확대하므로 내 위치만 둔다(public-ev.css). */
+function Tools({ map, scope, onLocate, say, leftInset }: Parameters<typeof Locate>[0] & { leftInset: number }) {
+  // 상세 카드가 가리지 않은 부분의 가운데를 기준으로 확대한다.
+  const zoom = (step: 1 | -1) => {
+    const { clientWidth: width, clientHeight: height } = map.getContainer();
+    map.easeTo({ zoom: map.getZoom() + step, around: map.unproject([(leftInset + width) / 2, height / 2]), animate: !calm() }, { byHand: true });
+  };
+  return <div className="kt-map-shell-locate ev-tools">
+    <button type="button" className="map-round ev-zoom" aria-label="확대" title="확대" onClick={() => zoom(1)}><PlusIcon aria-hidden="true" /></button>
+    <button type="button" className="map-round ev-zoom" aria-label="축소" title="축소" onClick={() => zoom(-1)}><MinusIcon aria-hidden="true" /></button>
+    <Locate map={map} scope={scope} onLocate={onLocate} say={say} />
+  </div>;
 }
 
 function Pin({ item, stale, chosen = false, onSelect }: { item: EvItem; stale: boolean; chosen?: boolean; onSelect: (item: EvItem) => void }) {
@@ -155,8 +172,10 @@ export type PublicEvMapProps = {
   /** 아래에서 목록 시트와 상세 시트가 가린 높이. */
   listInset: number;
   coverInset: number;
+  /** 목록 옆의 상세 카드가 왼쪽에서 가린 폭. */
+  leftInset: number;
   camera: Camera | null;
-  onView: (view: EvView) => void;
+  onView: (view: EvView, byHand: boolean) => void;
   onSelect: (item: EvItem) => void;
   onLocate: (center: [number, number]) => void;
   say: (text: string) => void;
@@ -175,14 +194,14 @@ function useZoomResult(map: MapLibreMap | null, scope: string, path: string | nu
   return { status, begin };
 }
 
-export default function PublicEvMap({ data, path, answer, chosen, chosenId, stale, chosenStale, me, listInset, coverInset, camera, onView, onSelect, onLocate, say }: PublicEvMapProps) {
+export default function PublicEvMap({ data, path, answer, chosen, chosenId, stale, chosenStale, me, listInset, coverInset, leftInset, camera, onView, onSelect, onLocate, say }: PublicEvMapProps) {
   const basemap = useMapBasemap();
   const skipId = useId();
   const picker = useRef<HTMLDivElement>(null);
   const [overlap, setOverlap] = useState<{ center: [number, number]; items: EvItem[]; opener: HTMLElement } | null>(null);
   const closeOverlap = () => { if (overlap?.opener.isConnected) overlap.opener.focus({ preventScroll: true }); setOverlap(null); };
   useBackDismiss({ open: overlap !== null, onDismiss: closeOverlap });
-  const { map, setMap } = useMapLink({ listInset, coverInset, camera, onView });
+  const { map, setMap } = useMapLink({ listInset, coverInset, leftInset, camera, onView });
   const { status, begin } = useZoomResult(map, chosenId ?? "", path, answer);
 
   const pick = (item: EvItem) => { setOverlap(null); onSelect(item); };
@@ -193,10 +212,10 @@ export default function PublicEvMap({ data, path, answer, chosen, chosenId, stal
       return;
     }
     if (!map) return;
-    const target = { center: shifted(center, zoom, coverInset), zoom };
+    const target = { center: shifted(center, zoom, coverInset, leftInset), zoom };
     focusClusterCanvas(element, map.getCanvas());
     begin(map, target);
-    map.easeTo({ ...target, animate: !calm() });
+    map.easeTo({ ...target, animate: !calm() }, { byHand: true });
   };
 
   const points = useMemo(() => (data?.items ?? []).flatMap(item =>
@@ -205,7 +224,7 @@ export default function PublicEvMap({ data, path, answer, chosen, chosenId, stal
   return <div className="kt-map-shell-map" role="region" aria-label="충전소 지도" tabIndex={-1}>
     <MapMarkerSkipLink targetId={skipId} label="지도 건너뛰기" />
     <VWorldMapView apiKey={KEY} center={START} zoom={13} minZoom={5} maxZoom={MAX_ZOOM} className="ev-canvas" {...basemap.mapProps} onLoad={setMap}
-      navigation={false} geolocate={false} scale={false} loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}
+      navigation={false} geolocate={false} scale loadTimeoutMs={15_000} loadingSkeleton={<MapStatusOverlay state="loading" />}
       errorFallback={errorFallback} unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }}>
       <ClusterLayer points={points} radius={OVERLAP_PX} maxZoom={MAX_ZOOM}
         renderCluster={(group, count, index) => {
@@ -229,7 +248,7 @@ export default function PublicEvMap({ data, path, answer, chosen, chosenId, stal
       </Popup> : null}
     </VWorldMapView>
     <MapMarkerSkipTarget id={skipId} />
-    {map ? <Locate map={map} scope={chosenId ?? ""} onLocate={onLocate} say={say} /> : null}
+    {map ? <Tools map={map} leftInset={leftInset} scope={chosenId ?? ""} onLocate={onLocate} say={say} /> : null}
     {basemap.notice}
     {status}
   </div>;
