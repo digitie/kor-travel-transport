@@ -519,20 +519,26 @@ for (const [width, height] of [[390, 844], [768, 1024]]) {
 
 test("390px 휠로 확대하자마자 목록에서 골라도 주유소가 상세 시트 위에 보인다", async ({ page }) => {
   await open(page, 390);
+  // 휠 확대가 끝난 뒤에 상세 시트가 커지게 한다.
+  await page.route("**/api/public/fuel/price-distribution?*", async route => { await new Promise(done => setTimeout(done, 700)); await route.fallback(); });
   await settled(page);
-  // 주유소를 상세 시트가 덮을 자리에 둔다.
-  await mapOf(page).evaluate(el => { (el as MapElement)._maplibreMap.panBy([0, -110], { animate: false }); });
-  const before = await settled(page), map = (await mapOf(page).boundingBox())!;
-  const row = listOf(page).locator('[data-place-key="fuel_station:7"]');
-  await expect(row).toBeVisible();
-  await page.mouse.move(map.x + before.x, map.y + before.y - 40);
-  await page.mouse.wheel(0, -200);
-  await row.dispatchEvent("click");
+  // 주유소를 가격을 받기 전의 시트보다는 위, 받은 뒤의 시트보다는 아래에 둔다.
+  const y = 320, map = (await mapOf(page).boundingBox())!;
+  await mapOf(page).evaluate((el, { longitude, latitude, y }) => {
+    const map = (el as MapElement)._maplibreMap;
+    map.jumpTo({ center: [longitude, latitude], zoom: 15 });
+    map.panBy([0, map.project([longitude, latitude]).y - y], { animate: false });
+  }, { ...AT, y });
+  await settled(page);
+  await page.mouse.move(map.x + 195, map.y + y);
+  for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(40); }
+  await listOf(page).locator('[data-place-key="fuel_station:7"]').click();
   await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+  const sheet = page.locator(".public-fuel-detail-layer > .kt-map-detail");
+  await expect.poll(async () => (await sheet.boundingBox())!.y).toBeLessThan(map.y + y);
   await settled(page);
-  const marker = (await markerOf(page).boundingBox())!, sheet = (await page.locator(".public-fuel-detail-layer > .kt-map-detail").boundingBox())!;
-  expect(before.y).toBeGreaterThan(sheet.y - map.y);
-  expect(marker.y + marker.height).toBeLessThanOrEqual(sheet.y);
+  const marker = (await markerOf(page).boundingBox())!;
+  expect(marker.y + marker.height).toBeLessThanOrEqual((await sheet.boundingBox())!.y);
 });
 
 test.describe(() => {
