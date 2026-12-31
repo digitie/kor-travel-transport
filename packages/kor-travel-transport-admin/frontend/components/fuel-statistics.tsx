@@ -230,8 +230,9 @@ function PublicFuelViewportSummary({ items, pending, retrying = false, failed, p
   return <section className="public-fuel-summary" aria-label="현재 지도 범위 유가 통계" aria-busy={pending}>
     {/* 공개 지도에는 결과 줄이 없어 자동 재조회 대기(Retry-After)를 이 줄에서 알린다(같은 자리라 화면이 밀리지 않는다). */}
     <FuelRegionStats region={publicRegion(publicFuel)} load={publicFuel.load} filterQuery={publicFuel.filterQuery} onClear={publicFuel.onClearRegion} focusFallback={publicFuel.regionButton}>{regionStats =>
-      pending ? <p role="status">{retrying ? "다시 조회 중…" : "통계 조회 중…"}</p> : failed ? <FuelMapStatisticsFailed /> :
-      <PublicFuelRangeValues items={displayed} controls={publicFuel} regionStats={regionStats} />}
+      pending || failed ? <PublicFuelRangeNote controls={publicFuel} regionStats={regionStats}>
+        {pending ? <p role="status">{retrying ? "다시 조회 중…" : "통계 조회 중…"}</p> : <FuelMapStatisticsFailed />}
+      </PublicFuelRangeNote> : <PublicFuelRangeValues items={displayed} controls={publicFuel} regionStats={regionStats} />}
     </FuelRegionStats>
   </section>;
 }
@@ -333,13 +334,18 @@ function PublicFuelPriceButton({ state, lastRefreshedAt, onRefresh, refreshing =
   </>;
 }
 
-function PublicFuelRangeValues({ items, controls, regionStats }: { items: FuelViewportStatistics[]; controls: PublicFuelSummaryControls; regionStats: (product: string) => ReactNode }) {
+/** 보일 통계가 없을 때(조회 중, 실패, 주유소 없음)의 한 칸. 그때도 지역의 가격 분포는 볼 수 있다. */
+function PublicFuelRangeNote({ controls, regionStats, children }: { controls: PublicFuelSummaryControls; regionStats: (product: string) => ReactNode; children: ReactNode }) {
   const region = publicRegion(controls);
-  if (!items.length) return <div className="public-fuel-summary-values" role="group" aria-label={region ? REGION_GROUP_LABEL[region.basis] : undefined}>
-    {/* 화면에 주유소가 없어도 지역의 가격 분포는 볼 수 있다. */}
-    <div className="public-fuel-summary-product public-fuel-summary-empty"><p>선택한 범위의 유가 통계가 없습니다.</p>
+  return <div className="public-fuel-summary-values" role="group" aria-label={region ? REGION_GROUP_LABEL[region.basis] : undefined}>
+    <div className="public-fuel-summary-product public-fuel-summary-empty">{children}
       {regionStats(FUEL_CHART_ORDER.find(code => controls.products.includes(code)) ?? "B027")}</div>
   </div>;
+}
+
+function PublicFuelRangeValues({ items, controls, regionStats }: { items: FuelViewportStatistics[]; controls: PublicFuelSummaryControls; regionStats: (product: string) => ReactNode }) {
+  const region = publicRegion(controls);
+  if (!items.length) return <PublicFuelRangeNote controls={controls} regionStats={regionStats}><p>선택한 범위의 유가 통계가 없습니다.</p></PublicFuelRangeNote>;
   return <>
     <div className="public-fuel-summary-values" role="group" aria-label={region ? REGION_GROUP_LABEL[region.basis] : undefined}>
       {items.map(item => {

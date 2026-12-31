@@ -6,3 +6,16 @@ export const SIDE_INSET = 406;
 export const FUEL_PANEL = "(min-width: 64rem), (min-width: 30rem) and (max-height: 30rem)";
 /** 지도를 직접 움직였는지. MapLibre는 손짓과 키보드 이동에 `originalEvent`를 담는다. */
 export const movedByHand = (event: object) => Boolean("originalEvent" in event && event.originalEvent || "byHand" in event && event.byHand);
+
+/** `sheet`가 지도의 아래쪽에서 가린 높이. 옆 칸에 있으면 0이다. */
+export function coveredBelow(container: Element, sheet: Element | null) {
+  if (!sheet) return 0;
+  const map = container.getBoundingClientRect(), box = sheet.getBoundingClientRect();
+  return box.left < map.right - 1 && box.right > map.left + 1 ? Math.max(0, map.bottom - Math.max(box.top, map.top)) : 0;
+}
+
+/** 유가 목록 시트가 지도를 가린 높이. 휴대폰은 지도가 목록 위에서 끝나고 둥근 모서리만큼(24px)만 겹치므로 세지 않는다. */
+export function listCover(container: Element) {
+  const covered = coveredBelow(container, document.querySelector(".fuel-station-panel"));
+  return covered > 25 ? covered : 0;
+}

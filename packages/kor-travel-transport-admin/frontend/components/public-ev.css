@@ -66,7 +66,6 @@
     .ev-view .kt-map-shell-list { max-width: none; border-radius: 0; }
     .ev-view .kt-map-shell-top { max-width: none; margin-inline: 0; }
     .ev-view .kt-map-shell-results:not([data-closed]) { padding-inline: 0; }
-    .ev-view .kt-map-shell-chips { margin-block: 0; padding-block: 0; }
   }
   /* 이름 줄이 보이는 넓은 화면은 로그아웃을 그 줄의 오른쪽 끝에 둔다. */
   @media (min-width: 64rem) and (min-height: 30.01rem) {
@@ -98,7 +97,7 @@
   .ev-view .kt-map-shell-list .kt-map-row-line:last-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ev-list-bar strong { font-weight: inherit; }
   .ev-list-bar, .ev-station-title, .ev-show-list { display: flex; align-items: center; }
-  .ev-list-bar .kt-map-quiet { position: relative; flex: 1; min-width: 0; white-space: nowrap; overflow-x: auto; color: var(--text-primary); font-size: .875rem; font-weight: 700; letter-spacing: -.02em; }
+  .ev-list-bar .kt-map-quiet { position: relative; flex: 1; min-width: 0; color: var(--text-primary); font-size: .875rem; font-weight: 700; line-height: 1.3; letter-spacing: -.02em; }
   .ev-list-bar button, .ev-show-list { display: inline-flex; align-items: center; justify-content: center; min-width: 48px; min-height: 48px; }
   .ev-info { display: inline-grid; place-items: center; flex: none; width: 48px; height: 48px; color: var(--text-secondary); }
   .ev-info svg { width: 20px; height: 20px; }
@@ -123,4 +122,9 @@
 @media (min-width: 64rem), (min-width: 37.5rem) and (max-height: 30rem) { .ev-view .map-logout { box-shadow: none; } }
 /* 바탕지도 안내도 목록 옆의 상세 카드를 피한다. 낮은 휴대폰에서는 축척 위까지 내려 읽을 자리를 넓힌다. */
 @media (min-width: 75rem) and (min-height: 30.01rem) { .ev-view:has(.kt-map-shell-detail[data-docked="true"]) [data-slot="basemap-notice"] { margin-inline-start: 406px; inline-size: min(26rem, calc(100% - 406px - 5.25rem)); } }
-@media (max-width: 37.49rem) and (max-height: 35rem) { .ev-view.kt-map-shell:not([data-detail]) { --kt-basemap-bottom: calc(var(--kt-map-sheet) + 2.5rem); } }
+@media (max-width: 37.49rem) and (max-height: 42.5rem) {
+  /* 출처가 두 줄이 되는 폭까지 비운다. 낮은 화면(20rem 이하)의 목록은 64px까지만 지도를 가린다. */
+  .ev-view.kt-map-shell:not([data-detail]) { --kt-basemap-bottom: calc(var(--kt-map-sheet) + 54px); }
+  .ev-view.kt-map-shell:not([data-detail], :has(.kt-map-shell-list[data-expanded="true"], .kt-map-shell-results:not([inert], [data-closed]))) [data-slot="basemap-notice"] { --kt-map-notice-top: 62px; z-index: 21; }
+}
+@media (max-width: 37.49rem) and (max-height: 20rem) { .ev-view.kt-map-shell:not([data-detail]) { --kt-basemap-bottom: calc(min(var(--kt-map-sheet), 64px) + 2.5rem); } }

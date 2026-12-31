@@ -43,7 +43,7 @@ import type { FuelRankingViewport } from "@/lib/fuel-viewport-ranking";
 import { FuelBrandIcon } from "./fuel-brand-icon";
 import { fuelBrand } from "@/lib/fuel-brands";
 import { useSteady } from "@/lib/use-steady";
-import { FUEL_PANEL, movedByHand, SIDE_DETAIL } from "@/lib/side-detail";
+import { FUEL_PANEL, listCover, movedByHand, SIDE_DETAIL } from "@/lib/side-detail";
 import { MapDetailOverlay, MapFilterBar, MapFilterField, MapFilterPanel, MapKindFilter, MapSearchFields, MapStage, MapWorkspace, MapTabs as Tabs, MapTabPanel as TabsContent, MapViewTabs, type MapViewportReadout } from "@kor-travel/ui/map-controls";
 import { Button } from "@/components/ui/button";
 import { FilterCombobox } from "./filter-combobox";
@@ -212,7 +212,8 @@ function keepCoveredControlVisible(event: React.FocusEvent<HTMLElement>, panel: 
 function useListedStations(map: TransportMapState, publicFuel: TransportMapProps["publicFuel"]) {
   const side = useMediaQuery(SIDE_DETAIL);
   return useSteady({ viewport: map.rankingViewport, items: map.visiblePoints, clustered: map.serverClustered }, {
-    open: map.publicDetailOpen && side, keep: true, turn: map.cameraRequest, hand: map.handMoves,
+    // 휴대폰도 목록에서 고르면 상세 위로 지도가 옮겨 간다. 닫은 뒤의 목록과 초점을 지킨다.
+    open: map.publicDetailOpen && (side || map.openedFromList), keep: true, turn: map.cameraRequest, hand: map.handMoves,
     scope: `${map.products.join()}|${publicFuel?.filterQuery ?? ""}|${publicFuel?.priceOrder}`, loading: !publicFuel?.priceOrder && map.pending.length > 0,
   });
 }
@@ -239,14 +240,15 @@ export function TransportMap(props: TransportMapProps) {
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}
     onFocus={publicDetailOpen ? event => keepCoveredControlVisible(event, map.detail.current) : undefined}>
     {summary && <PublicFuelTopBar controls={summary} />}
-    <TransportMapWorkspace map={map} options={props} mode={mode} inspector={inspector} />
     {publicFuel && summary && <FuelStationList rankingProduct={rankingProduct} sorted={publicFuel.priceOrder ?? false}
       priceStatus={<PublicFuelPriceStatus controls={summary} pending={pending} failed={failed} />}
       summary={<FuelViewportSummary publicFuel={summary} items={fuel?.fuel_statistics ?? []} pending={pending} failed={failed}
         retrying={map.retrying.length > 0 && pending} />} viewport={listed.viewport}
       products={map.products} filters={publicFuel.filters} items={listed.items.map(point => point.place)} clustered={listed.clustered}
       selectedId={map.current?.id} onCenter={map.centerStation} onSelect={(place, opener) => map.selectPlace(place, false, opener)} />}
+    {/* 초점은 왼쪽 칸(위쪽 단추, 목록, 상세)을 지난 뒤 지도로 간다. */}
     {publicDetailOpen && <div className="public-fuel-detail-layer" ref={mountSheet}>{inspector(map.view)}</div>}
+    <TransportMapWorkspace map={map} options={props} mode={mode} inspector={inspector} />
   </section>;
 }
 
@@ -662,7 +664,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     const root = workspace.current?.closest<HTMLElement>(".map-workbench") ?? null;
     requestAnimationFrame(() => restoreDetailFocus(opener, root, focusFilters));
   };
-  return { cameraRequest, handMoves, zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, failureId, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
+  return { openedFromList: !focusStationCamera, cameraRequest, handMoves, zoomScope: JSON.stringify([overlapScope, embedded, query, reload, selectedEntry?.id, mapFailureCode]), loadedMapScope, workspace, embedded, detail, detailOpener, centerStation, publicDetailOpen, showCurrentOnMap, query, selectedSources, products, kinds, allowedKinds, filtersExpanded, setFiltersExpanded, filterTrigger, setKinds, setSelected, controlId, queryInput, setQuery, setSelectedSources, sources, setProducts, view, setView, mapViewport, items, serverClustered, serverTotal, serverClusters, visiblePoints, pending, mapContainer, basemap, mapFailureCode, setMapFailureCode, moved, camera, setClusterPlaces, setCameraTarget, zoom, setCameraRequest, groupedPoints, cluster, overlapOpener, setClusterAnchor, clusterList, selectPlace, selectedPoint, clusterPlaces, clusterAnchor, closeOverlap, current, loaded, mapDetail, listDetail, dismissEmbeddedDetail, closeDetail, setReload, focusFilters, failed, failureNotice, failureId, fuelDetailScopeExpanded, setFuelDetailScopeExpanded, regionMarkers, railOnly, partialListKinds, perKindLimit, searchQuery, refreshViewport, fuelFreshness, retrying, linkedCamera: initial.camera, rankingViewport: visibleBounds?.ranking };
 }
 
 function useMarkerSelection(markerPoints: MapPoint[], points: MapPoint[], current: Place | null) {
@@ -791,7 +793,10 @@ function useTransportMapViewport(
     const nextZoom = map.getZoom();
     const center = map.getCenter();
     setMapViewport({ longitude: center.lng, latitude: center.lat, zoom: nextZoom });
-    const exact = { min_longitude: bounds.getWest(), min_latitude: bounds.getSouth(), max_longitude: bounds.getEast(), max_latitude: bounds.getNorth() };
+    // 태블릿은 목록 시트가 지도 위에 뜬다. 시트에 가린 곳은 보이는 범위에 넣지 않는다.
+    const covered = mapContainer.current ? listCover(mapContainer.current) : 0;
+    const south = covered ? map.unproject([0, map.getContainer().clientHeight - covered]).lat : bounds.getSouth();
+    const exact = { min_longitude: bounds.getWest(), min_latitude: south, max_longitude: bounds.getEast(), max_latitude: bounds.getNorth() };
     const next = quantizeViewport(exact, nextZoom);
     if (isPublicFuel) setVisibleBounds(previous => {
       if (previous?.zoom === nextZoom && previous.ranking.center[0] === center.lng && previous.ranking.center[1] === center.lat
@@ -1223,7 +1228,7 @@ function TransportMapCanvas({ zoomScope, loadedMapScope, pending, failed, embedd
         unsupportedTileFallback={{ imageUrl: MAP_FALLBACK_IMAGE }}
         onLoad={onMapLoad} onMoveEnd={finishMove}>
         <ZoomButtons position={publicFuel ? "bottom-right" : "top-right"} />
-        {publicFuel && <SideInset place={side && publicDetailOpen && selectedPoint ? selectedPoint.lngLat : undefined} />}
+        {publicFuel && <SideInset side={side} place={publicDetailOpen && selectedPoint ? selectedPoint.lngLat : undefined} />}
         <CameraRequest target={camera} />
         {layers}
         {serverClustered && regionMarkers.map(r => <MapMarkerButton key={r.region_key} lngLat={[r.longitude, r.latitude]} passThrough

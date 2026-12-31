@@ -287,3 +287,21 @@ test("320px 통계에서 연 유종 표시는 조건 수 표시와 함께 유종
   await expect(dialog.getByRole("checkbox", { name: "전체 유종" })).toBeFocused();
   await expect(dialog).toHaveAccessibleDescription(/통계 화면에서 고른 고급유로 열었습니다\. 저장한 유종\(휘발유, 경유\)은 그대로/);
 });
+
+for (const width of [320, 390, 1024, 1440]) test.describe(() => {
+  test.use({ hasTouch: width < 1000, isMobile: width < 1000 });
+  test(`${width}px 글자 200%에서도 평균·최저·최고 가격이 말줄임 없이 다 보이고 원 단추는 48px이다`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await routeFuel(page);
+    await page.goto("/statistics");
+    await expect(page.getByLabel("현재 유가")).toContainText("1,853.72");
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    expect(await page.getByLabel("현재 유가").evaluate(strip => [...strip.querySelectorAll<HTMLElement>("dt, dd, dd *")]
+      .filter(node => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).display !== "inline").map(node => node.outerHTML.slice(0, 120)))).toEqual([]);
+    expect(await page.locator("body").evaluate(root => [...root.querySelectorAll<HTMLElement>("button, a")]
+      .filter(node => node.checkVisibility() && !node.textContent?.trim() && node.querySelector("svg"))
+      .map(node => [node.getAttribute("aria-label"), Math.round(node.getBoundingClientRect().width), Math.round(node.getBoundingClientRect().height)]).filter(([, w, h]) => Number(w) > 49 || Number(h) > 49))).toEqual([]);
+    expect(await noHorizontalScroll(page)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`stats-200-${width}.png`), fullPage: true });
+  });
+});

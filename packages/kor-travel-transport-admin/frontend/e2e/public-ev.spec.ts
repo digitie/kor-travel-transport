@@ -503,7 +503,7 @@ const overlaps = (page: Page, selector: string) => page.evaluate(value => {
   }).map(element => element.className);
 }, selector);
 
-for (const [width, height] of [[390, 844], [390, 667], [320, 568], [390, 480], [768, 1024], [844, 390], [1440, 900]] as const) {
+for (const [width, height] of [[390, 844], [390, 667], [320, 568], [320, 640], [360, 640], [390, 480], [768, 1024], [844, 390], [1440, 900]] as const) {
   test(`${width}x${height} 바탕지도가 끊기면 목록과 상세에서 안내와 다시 불러오기가 보이고 눌린다`, async ({ page }, testInfo) => {
     const wide = width >= 1024 || (width >= 600 && height <= 480);
     await page.setViewportSize({ width, height });
@@ -522,6 +522,8 @@ for (const [width, height] of [[390, 844], [390, 667], [320, 568], [390, 480], [
     };
     await expect(list(page).getByRole("status")).toContainText("충전소 4곳");
     await clear("list");
+    // 안내가 줄어 안에서 스크롤하지 않고 단추까지 한 번에 보인다. 아주 낮은 화면(390x480)만 스크롤한다.
+    if (height >= 560 || wide) expect(await notice.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
     const before = tiles;
     await reload.click();
     await expect.poll(() => tiles).toBeGreaterThan(before);
@@ -818,3 +820,73 @@ for (const width of [1024, 1440]) {
     await expect.poll(async () => (await detail(page).boundingBox())!.y - search.y - search.height).toBeGreaterThanOrEqual(8);
   });
 }
+
+test("568x320 바탕지도 안내가 찌그러지지 않고 다시 불러오기가 눌린다", async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await open(page);
+  await page.route("https://api.vworld.kr/**", route => route.fulfill({ status: 503, body: "" }));
+  await page.reload();
+  const notice = page.locator('[data-slot="basemap-notice"]');
+  await expect(notice).toBeVisible({ timeout: 30_000 });
+  expect(await notice.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+  await expect.poll(() => coveredBy(page)).toEqual([]);
+});
+
+for (const [width, height, text] of [[320, 640, 100], [390, 844, 100], [390, 844, 200], [1440, 900, 100], [320, 256, 100]] as const) {
+  test(`${width}x${height} 글자 ${text}% 목록 머리의 개수, 빈 상태, 오류 문구가 잘리지 않는다`, async ({ page }) => {
+    let answer: "ok" | "empty" | "failed" = "ok";
+    await page.setViewportSize({ width, height });
+    await open(page, { map: async (_, route) => {
+      if (answer === "failed") { await route.fulfill({ status: 503, json: {} }); return "handled"; }
+      return answer === "empty" ? { counts: { stations: 0, chargers: 0, available: 0 }, items: [], nearest: [] } : {};
+    } });
+    if (text === 200) await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const status = list(page).getByRole("status");
+    const whole = () => status.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const box = node.getBoundingClientRect(), close = node.parentElement!.lastElementChild!.getBoundingClientRect();
+      const rects = [...range.getClientRects()].filter(rect => rect.width > 1);
+      return { cut: node.scrollWidth - node.clientWidth > 1 || rects.some(rect => rect.right > box.right + 1), button: Math.round(close.width), out: close.right > innerWidth };
+    });
+    for (const [next, words] of [["ok", "대기"], ["empty", "이 화면에는 없습니다"], ["failed", "조회가 몰리고 있습니다. 잠시 후 다시 시도해 주세요."]] as const) {
+      answer = next;
+      if (next !== "ok") await page.reload();
+      if (text === 200) await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+      await expect(status).toContainText(words, { timeout: 15_000 });
+      expect(await whole(), words).toEqual({ cut: false, button: 48, out: false });
+    }
+  });
+}
+
+for (const [width, height] of [[390, 844], [667, 375], [1440, 900]] as const) {
+  test(`${width}x${height} 속도 칩의 누르는 높이는 48px이다`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    const chips = page.locator(".kt-map-shell-chip");
+    await expect(chips.first()).toBeVisible();
+    for (const chip of await chips.all()) {
+      await chip.scrollIntoViewIfNeeded();
+      expect(await chip.evaluate(node => {
+        const box = node.getBoundingClientRect(), x = box.x + box.width / 2;
+        const hit = (y: number) => node.contains(document.elementFromPoint(x, y));
+        let top = box.y + 1, bottom = box.bottom - 1;
+        while (hit(top - 1)) top--;
+        while (hit(bottom + 1)) bottom++;
+        return Math.round(bottom - top + 1);
+      })).toBeGreaterThanOrEqual(47);
+    }
+  });
+}
+
+test.describe("터치 화면", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test("글자 200%에서도 로그아웃, 내 위치, 상세 닫기는 48px이다", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const size = async (control: Locator) => { const box = (await control.boundingBox())!; return [Math.round(box.width), Math.round(box.height)]; };
+    expect(await size(page.getByRole("button", { name: "로그아웃" }))).toEqual([48, 48]);
+    expect(await size(locate(page))).toEqual([48, 48]);
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    expect(await size(detail(page).getByRole("button", { name: "닫기", exact: true }))).toEqual([48, 48]);
+  });
+});

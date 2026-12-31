@@ -32,5 +32,6 @@
 @media (min-width: 37.5rem) {
   .map-login section { padding: 32px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
 }
-button.map-logout { width: 48px; height: 48px; flex: none; border: 0; border-radius: 50%; background: var(--card); box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 18%, transparent); }
+/* 터치 화면의 공용 단추는 최소 크기가 글자에 비례하므로 48px로 묶는다. */
+button.map-logout { width: 48px; min-width: 48px; height: 48px; min-height: 48px; flex: none; border: 0; border-radius: 50%; background: var(--card); box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 18%, transparent); }
 button.map-logout:hover { background: var(--surface-subtle); }

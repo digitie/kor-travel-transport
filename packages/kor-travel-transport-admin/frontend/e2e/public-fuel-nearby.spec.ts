@@ -342,7 +342,13 @@ for (const width of [390, 1440]) {
     const [rowStation, detailStation] = stations.slice(-2);
     await rankRows(page).last().click();
     await expect(detail.getByRole("heading", { name: detailStation.name, exact: true })).toBeVisible();
-    await expect.poll(() => camera(page)).toMatchObject({ ...position(initial), moving: false, zoom: expect.closeTo(zoom, 6) });
+    // 휴대폰은 아래 시트가 표식을 가리므로 배율은 두고 시트 위로 옮긴다. 넓은 화면은 표식이 보이므로 그대로다.
+    await expect.poll(() => camera(page)).toMatchObject({ ...(width === 1440 && position(initial)), moving: false, zoom: expect.closeTo(zoom, 6) });
+    await expect.poll(() => canvasOf(page).evaluate((el, at) => {
+      const { x, y } = (el as MapElement)._maplibreMap.project([at.longitude, at.latitude]), box = el.getBoundingClientRect();
+      const sheet = document.querySelector(".public-fuel-detail-layer > .kt-map-detail")!.getBoundingClientRect();
+      return innerWidth < 1024 ? box.top + y < sheet.top : box.left + x > sheet.right;
+    }, detailStation)).toBe(true);
     const toMap = detail.getByRole("button", { name: "지도 위치로 이동", exact: true });
     const title = (await detail.getByRole("heading", { name: detailStation.name }).boundingBox())!, icon = (await toMap.boundingBox())!;
     const panel = (await detail.boundingBox())!, circle = (await toMap.locator("svg").boundingBox())!;
