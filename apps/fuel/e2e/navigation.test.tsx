@@ -31,6 +31,8 @@ let dragged: (
 ) => void;
 const drag = (translationY: number) =>
   act(async () => dragged({ translationY, velocityY: 0 }, true));
+/** 맨 위 시트가 실제로 차지한 높이를 알린다. */
+let measured: (height: number) => void = () => {};
 const pressed: (() => boolean)[] = [];
 /** 열린 Modal. Android는 맨 위의 Modal에 뒤로 가기를 준다. */
 const modals: { close: () => void }[] = [];
@@ -70,7 +72,15 @@ vi.mock("react-native", () => ({
   Animated: {
     Value: class {},
     spring: () => ({ start() {} }),
-    View: Box,
+    View: ({
+      children,
+      onLayout,
+    }: Control & { onLayout?: (event: unknown) => void }) => {
+      if (onLayout)
+        measured = (height) =>
+          onLayout({ nativeEvent: { layout: { height } } });
+      return <Box>{children}</Box>;
+    },
   },
   Modal,
   View: Box,
@@ -391,6 +401,21 @@ it("크게 펼친 상세는 뒤로 가기와 밀기로 먼저 줄고, X는 바�
   await press("목록에서 가 열기");
   await drag(-100);
   await press("닫기");
+  expect(text("상세 1")).toBeNull();
+});
+
+it("내용이 짧아 위로 밀어도 커지지 않은 시트는 뒤로 가기 한 번에 닫힌다", async () => {
+  for (const [height, open] of [
+    [500, false],
+    [800, true],
+  ] as const) {
+    await press("목록에서 가 열기");
+    await drag(-100);
+    measured(height);
+    await back();
+    expect(Boolean(text("상세 1"))).toBe(open);
+  }
+  await back();
   expect(text("상세 1")).toBeNull();
 });
 

@@ -656,10 +656,20 @@ export function Sheet({
       useNativeDriver: true,
       overshootClamping: true,
     }).start();
-  const latest = useRef({ height, expanded, onClose });
+  const cap = Math.min(height - insets.top, height * 0.84);
+  const shown = useRef<number>(undefined);
+  const dismiss = () => {
+    // 크게 펼친 시트는 먼저 줄인다. 내용이 짧아 커지지 않았으면 줄일 것이 없으므로 바로 닫는다.
+    if (expanded) setExpanded(false);
+    const grown =
+      expanded && (shown.current === undefined || shown.current > cap + 1);
+    if (!grown) onClose();
+    return grown;
+  };
+  const latest = useRef({ height, dismiss });
   useLayoutEffect(() => {
-    latest.current = { height, expanded, onClose };
-  }, [height, expanded, onClose]);
+    latest.current = { height, dismiss };
+  });
   const makePan = (body: boolean) => {
     const gesture = Gesture.Pan().runOnJS(true).failOffsetX([-18, 18]);
     if (body) gesture.activeOffsetY(8).failOffsetY(-6);
@@ -672,16 +682,12 @@ export function Sheet({
           reset();
           return;
         }
-        const { height, expanded, onClose } = latest.current;
+        const { height, dismiss } = latest.current;
         if (
           e.translationY > Math.min(90, height * 0.1) ||
           (e.translationY > 24 && e.velocityY > 650)
         ) {
-          // 크게 펼친 시트는 먼저 줄인다. 뒤로 가기도 같다.
-          if (expanded) {
-            setExpanded(false);
-            reset();
-          } else onClose();
+          if (dismiss()) reset();
         } else {
           if (e.translationY < -32) setExpanded(true);
           reset();
@@ -700,7 +706,7 @@ export function Sheet({
       animationType="slide"
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={() => (expanded ? setExpanded(false) : onClose())}
+      onRequestClose={() => void dismiss()}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
         <View
@@ -716,11 +722,12 @@ export function Sheet({
             onPress={onClose}
           />
           <Animated.View
+            onLayout={(e) => {
+              shown.current = e.nativeEvent.layout.height;
+            }}
             style={{
               transform: [{ translateY: dy }],
-              maxHeight: expanded
-                ? height - insets.top
-                : Math.min(height - insets.top, height * 0.84),
+              maxHeight: expanded ? height - insets.top : cap,
               backgroundColor: c.surface,
               borderTopLeftRadius: 32,
               borderTopRightRadius: 32,
