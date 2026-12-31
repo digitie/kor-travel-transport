@@ -777,3 +777,44 @@ for (const width of [700, 1023]) {
     expect(Math.min(clear.width, clear.height)).toBeGreaterThanOrEqual(48);
   });
 }
+
+for (const width of [320, 390, 768]) {
+  test(`${width}px 시트의 손잡이는 48px 높이로 눌리고 아래 줄의 단추를 가리지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    /** 손잡이 가운데에서 아래로 내려가며 손잡이가 눌리는 높이를 잰다. */
+    const reach = (selector: string) => page.locator(selector).evaluate(handle => {
+      const box = handle.getBoundingClientRect(), left = box.left + box.width / 2 - 10;
+      let height = 0;
+      while (height < 80 && handle.contains(document.elementFromPoint(left, box.top + height + 0.5))) height += 1;
+      return height;
+    });
+    const clear = (area: Locator) => area.locator("button:visible").evaluateAll(buttons => buttons.every(button => {
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 4));
+    }));
+    await expect(list(page)).toBeVisible();
+    expect(await reach(".kt-map-shell-list .kt-map-shell-handle")).toBeGreaterThanOrEqual(47);
+    expect(await clear(list(page).locator(".kt-map-shell-head"))).toBe(true);
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    await expect(detail(page)).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await reach(".kt-map-shell-detail .kt-detail-sheet-handle")).toBeGreaterThanOrEqual(47);
+    expect(await clear(detail(page).locator(".kt-detail-sheet-header"))).toBe(true);
+  });
+}
+
+for (const width of [1024, 1440]) {
+  test(`${width}px 검색칸의 양옆 여백이 같고 칩, 상세와 겹치지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    const side = (await list(page).boundingBox())!, search = (await page.getByRole("searchbox").boundingBox())!;
+    expect(Math.abs(search.x - side.x - (side.x + side.width - search.x - search.width))).toBeLessThanOrEqual(1);
+    const chip = (await page.locator(".kt-map-shell-chip").first().boundingBox())!;
+    expect(chip.y - search.y - search.height).toBeGreaterThanOrEqual(8);
+    if (width >= 1200) return;
+    await list(page).getByRole("button", { name: /가온 공영주차장/ }).click();
+    await expect(detail(page)).toBeVisible();
+    await expect.poll(async () => (await detail(page).boundingBox())!.y - search.y - search.height).toBeGreaterThanOrEqual(8);
+  });
+}

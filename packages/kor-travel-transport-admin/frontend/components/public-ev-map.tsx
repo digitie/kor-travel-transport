@@ -15,7 +15,8 @@ import { requestUserPosition } from "@kor-travel/ui/user-position";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { speedLabel, waitingText, type EvItem, type EvMap, type EvView } from "@/lib/public-ev";
 import { vworldApiKey } from "@/lib/vworld-presentation";
-import { MapMarkerButton, movedByHand, UserLocationMarker, useUncover } from "./map-overlays";
+import { movedByHand } from "@/lib/side-detail";
+import { MapMarkerButton, UserLocationMarker, useUncover } from "./map-overlays";
 import { Bolts } from "./public-ev-parts";
 
 setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");

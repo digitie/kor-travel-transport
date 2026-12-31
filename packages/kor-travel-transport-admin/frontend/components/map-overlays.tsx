@@ -232,9 +232,6 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
   return null;
 }
 
-/** 지도를 직접 움직였는지. MapLibre는 손짓과 키보드 이동에 `originalEvent`를 담는다. */
-export const movedByHand = (event: object) => Boolean("originalEvent" in event && event.originalEvent || "byHand" in event && event.byHand);
-
 const SIDE_CARD = ".kt-map-shell-detail, .public-fuel-detail-layer > .kt-map-detail";
 
 /** 목록 옆의 상세 카드에 가린 표식에 키보드 초점이 가거나 겹친 곳을 고르는 창이 가리면, 카드 밖으로 지도를 옮긴다. */

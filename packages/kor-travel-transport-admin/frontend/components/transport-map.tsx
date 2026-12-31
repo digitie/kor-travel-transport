@@ -31,7 +31,7 @@ import type { FuelAreaChoice } from "@/components/public-fuel-controls";
 import type { FuelCenterSigungu, FuelViewportSigungu } from "@/lib/fuel-price-distribution";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
 import { cn } from "@kor-travel/ui/utils";
-import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, SideInset, ZoomButtons, movedByHand, type CameraTarget } from "./map-overlays";
+import { CameraRequest, ClusterBubble, MapMarkerButton, MarkerBadge, OverlapPopup, SideInset, ZoomButtons, type CameraTarget } from "./map-overlays";
 import { PlaceIcon, type PublicFuelPriceControls } from "./journey-controls";
 import { FuelCertificationMarks, FuelQualityButton } from "./fuel-certification";
 import { fuelCertifications } from "@/lib/fuel-certification";
@@ -43,7 +43,7 @@ import type { FuelRankingViewport } from "@/lib/fuel-viewport-ranking";
 import { FuelBrandIcon } from "./fuel-brand-icon";
 import { fuelBrand } from "@/lib/fuel-brands";
 import { useSteady } from "@/lib/use-steady";
-import { FUEL_PANEL, SIDE_DETAIL } from "@/lib/side-detail";
+import { FUEL_PANEL, movedByHand, SIDE_DETAIL } from "@/lib/side-detail";
 import { MapDetailOverlay, MapFilterBar, MapFilterField, MapFilterPanel, MapKindFilter, MapSearchFields, MapStage, MapWorkspace, MapTabs as Tabs, MapTabPanel as TabsContent, MapViewTabs, type MapViewportReadout } from "@kor-travel/ui/map-controls";
 import { Button } from "@/components/ui/button";
 import { FilterCombobox } from "./filter-combobox";
@@ -208,6 +208,15 @@ function keepCoveredControlVisible(event: React.FocusEvent<HTMLElement>, panel: 
   }
 }
 
+/** 공개 유가 목록에 보일 주유소. 상세를 목록 옆에 두고 보는 동안에는 순서와 스크롤을 지킨다. */
+function useListedStations(map: TransportMapState, publicFuel: TransportMapProps["publicFuel"]) {
+  const side = useMediaQuery(SIDE_DETAIL);
+  return useSteady({ viewport: map.rankingViewport, items: map.visiblePoints, clustered: map.serverClustered }, {
+    open: map.publicDetailOpen && side, keep: true, turn: map.cameraRequest, hand: map.handMoves,
+    scope: `${map.products.join()}|${publicFuel?.filterQuery ?? ""}|${publicFuel?.priceOrder}`, loading: !publicFuel?.priceOrder && map.pending.length > 0,
+  });
+}
+
 export function TransportMap(props: TransportMapProps) {
   const { mode = "all", load = transportGet, publicFuel } = props;
   const map = useTransportMap({ ...props, fuelProducts: publicFuel?.products, fuelFilterQuery: publicFuel?.filterQuery, userPosition: publicFuel?.userPosition });
@@ -224,11 +233,7 @@ export function TransportMap(props: TransportMapProps) {
   const summary = actions.summary && { ...actions.summary, load, regionButton, sigungu: fuel?.fuel_viewport_sigungu ?? [], center: fuel?.fuel_center_sigungu };
   const [pending, failed] = [map.pending.length > 0, map.failed.length > 0];
   const workbench = useRef<HTMLElement>(null);
-  const side = useMediaQuery(SIDE_DETAIL);
-  const listed = useSteady({ viewport: map.rankingViewport, items: map.visiblePoints, clustered: map.serverClustered }, {
-    open: publicDetailOpen && side, keep: true, turn: map.cameraRequest, hand: map.handMoves,
-    scope: `${map.products.join()}|${publicFuel?.filterQuery ?? ""}|${publicFuel?.priceOrder}`, loading: !publicFuel?.priceOrder && pending,
-  });
+  const listed = useListedStations(map, publicFuel);
   const mountSheet = usePublicDetailClose(publicDetailOpen, map.current ? keyOf(map.current) : undefined, workbench, map.closeDetail);
   return <section ref={workbench} className={cn("map-workbench", publicFuel && "public-fuel-workbench public-fuel-map-layout")}
     aria-label={mode === "fuel" ? "유가 지도" : "교통 장소 지도"}

@@ -24,9 +24,6 @@ import {
 const Chart = lazy(() => import("./fuel-distribution-chart"));
 type Loader = <T>(path: string, signal?: AbortSignal) => Promise<T>;
 const scopeShort: Record<string, string> = { nationwide: "전국" };
-export const REGION_GROUP_LABEL: Record<FuelRegionChip["basis"], string> = {
-  selected: "선택한 지역 가격 통계", center: "지도 중심 지역 가격 통계", viewport: "지도 대표 지역 가격 통계",
-};
 
 // unavailable: 서버가 이 주유소·지역을 비교할 수 없다고 답했다(404·422). 재시도 대신 조용한 안내를 보인다.
 type LoadState = { key: string; data?: FuelPriceDistribution; error?: string; unavailable?: boolean };

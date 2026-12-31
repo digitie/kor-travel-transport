@@ -213,23 +213,30 @@ function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
   };
 }
 
+/** 목록에 보일 줄과 상태. 넓은 화면은 상세가 목록 옆에 뜨고, 그보다 좁으면 상세가 목록의 자리를 덮는다. */
+function useListed(live: { rows: ReturnType<typeof rowsOf>; map: Loaded<EvMap> }, opened: Opened | undefined, scope: string) {
+  const wide = useMediaQuery(SIDE_DETAIL), beside = opened !== undefined && wide;
+  // 지도를 직접 움직인 횟수. 상세를 옆에 두고 볼 때 목록을 새로 고칠지 정한다.
+  const [hand, setHand] = useState(0);
+  const steady = useSteady(live, { open: beside, turn: opened, hand, scope, loading: live.map.late || !live.map.fresh });
+  return {
+    ...steady, covered: opened !== undefined && !beside, leftInset: beside ? SIDE_INSET : 0,
+    moved: (byHand: boolean) => { if (byHand) setHand(count => count + 1); },
+  };
+}
+
 export function PublicEv() {
   const wide = useMediaQuery(MAP_SHELL_WIDE);
-  const side = useMediaQuery(SIDE_DETAIL);
   const now = useNow();
   const [startedAt] = useState(now);
   const beat = Math.floor((now - startedAt) / REFRESH_MS);
   const [speeds, setSpeeds] = useState(ALL);
   const [view, setView] = useState<EvView | null>(null);
-  // 지도를 직접 움직인 횟수. 상세를 옆에 두고 볼 때 목록을 새로 고칠지 정한다.
-  const [hand, setHand] = useState(0);
   const [me, setMe] = useState<[number, number] | null>(null);
   const { query, queryKey, change, clear } = useQuery();
   const { opened, ask, move, open, close } = useOpened();
   const { element: notice, say } = useNotice();
   const searching = query.length > 0;
-  // 넓은 화면은 상세가 목록 옆에 뜬다. 그보다 좁으면 상세가 목록의 자리를 덮는다.
-  const covered = opened !== undefined && !side;
 
   const path = mapPath(view, speeds);
   const map = usePublicEv(path, readMap, beat);
@@ -237,9 +244,7 @@ export function PublicEv() {
   const stale = isStale(map.data?.status_received_at, now);
   const chosenStale = isStale((loaded ?? map.data)?.status_received_at, now);
   const near = useMemo(() => rowsOf(map.data, view, me), [map.data, view, me]);
-  const { rows, map: listed } = useSteady({ rows: near, map }, {
-    open: opened !== undefined && side, turn: opened, hand, scope: `${speeds.join()}|${beat}`, loading: map.late || !map.fresh,
-  });
+  const { rows, map: listed, covered, leftInset, moved } = useListed({ rows: near, map }, opened, `${speeds.join()}|${beat}`);
 
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
   const list = useEvList(wide, speeds.length > 0 && !map.error, opened !== undefined);
@@ -280,7 +285,7 @@ export function PublicEv() {
       </MapShellBody>
     </>}>
       <EvMapView data={map.data} path={path} answer={answerOf(map)} chosen={chosen} chosenId={opened?.id}
-        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={opened && side ? SIDE_INSET : 0} camera={camera} onView={(next, byHand) => { setView(next); if (byHand) setHand(count => count + 1); }} onSelect={select}
+        stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={leftInset} camera={camera} onView={(next, byHand) => { setView(next); moved(byHand); }} onSelect={select}
         onLocate={center => { setMe(center); move(center, ME_ZOOM, true); }} say={say} />
     </MapShell>
     {notice}
