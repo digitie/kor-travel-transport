@@ -13,6 +13,8 @@
 /* 지도 위의 둥근 단추와 그 세로 묶음. */
 .map-round { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--card); color: var(--text-primary); box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 18%, transparent); cursor: pointer; }
 .map-round svg { width: 20px; height: 20px; }
+/* 확대·축소는 1024px부터 보인다. 휴대폰은 두 손가락으로 확대한다. */
+@media not all and (min-width: 64rem) { .map-round.ev-zoom { display: none; } }
 .map-round:hover { background: var(--surface-subtle); }
 
 /* 지도·충전소·통계 진입 단계의 로그인. 휴대폰은 바탕 위에 바로, 넓은 화면은 카드 하나로 둔다. */

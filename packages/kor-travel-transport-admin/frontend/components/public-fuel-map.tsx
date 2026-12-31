@@ -1,6 +1,5 @@
 "use client";
 
-import { MapLogout } from "./map-session";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LocateFixed } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -10,6 +9,7 @@ import { FuelRegionBoundary } from "./fuel-region-boundary";
 import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "@/components/public-fuel-controls";
 import { TransportMap } from "@/components/transport-map";
 import { Button } from "@/components/ui/button";
+import "./public-map.css";
 import "./public-fuel-toolbar.css";
 import { useHydrated } from "@/lib/use-hydrated";
 import { isFuelMapPoint } from "@/lib/fuel-station-links";
@@ -223,9 +223,9 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       startWatching(navigator.geolocation);
     });
   }
-  const locationButton = <Button type="button" variant="outline" size="icon" className="public-fuel-locate-button"
+  const locationButton = <Button type="button" variant="outline" size="icon" className="map-round public-fuel-locate-button"
     disabled={!hydrated} disabledReason="버튼을 준비하고 있습니다." onClick={locate} loading={locating} aria-label="내 위치 주변 유가 보기" title="내 위치 주변 유가 보기">
-    <LocateFixed aria-hidden="true" size={18} />
+    <LocateFixed aria-hidden="true" size={20} />
   </Button>;
   const locationStatus = locationError && <div className="public-fuel-location-status" data-failure={locationError}>
     <p role="status">{LOCATE_MESSAGES[locationError]}</p>
@@ -235,7 +235,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
   return <main className="public-fuel-surface" aria-label="주변 주유소 유가 지도">
     <TransportMap mode="fuel" load={loadFuel} mapOnly publicFuel={{
       priceOrder, userPosition,
-      mapTools: { locationButton: <>{locationButton}<MapLogout /></>, locationStatus, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
+      mapTools: { locationButton, locationStatus, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
       products, onProductsChange, refreshEnabled, filterQuery, filters, onFiltersChange,
       selectedRegion, onClearRegion: () => setSelectedRegion(undefined),
       linkedProduct: linkedProduct && !temporaryProducts

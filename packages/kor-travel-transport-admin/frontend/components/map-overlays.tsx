@@ -19,11 +19,12 @@ import * as maplibregl from "maplibre-gl";
 import {
   Marker, Popup, useMap,
 } from "vworld-map-web";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import { markerColors } from "@/lib/place-marker-style";
 import { createMarkerElement } from "@/lib/vendor/map-marker-react";
 import { MapClusterBubble } from "@kor-travel/ui/map-presentation";
 import { MAP_MARKERS } from "@kor-travel/ui/map-markers";
+import { FUEL_PANEL, SIDE_INSET } from "@/lib/side-detail";
 
 
 /** Map `SELECTED_OUTLINE` — 선택 강조는 불투명 focus 토큰 outline이다. */
@@ -132,11 +133,11 @@ export type CameraTarget = {
   withPrevious?: { user?: [number, number] };
 };
 
-/** 직전 위치와 목표가 요약 패널 아래에 함께 보이는 카메라. 지금보다 확대하지는 않는다. */
+/** 직전 위치와 목표가 지도 위의 조작 아래에 함께 보이는 카메라. 지금보다 확대하지는 않는다. */
 function cameraWithPrevious(map: maplibregl.Map, target: [number, number], user?: [number, number]) {
   const previous = user && map.getBounds().contains(user) ? user : map.getCenter();
-  // 요약 패널은 통계가 도착하면 다섯 유종까지 커진다(최대 지도 절반 − 40px, globals.css data-station-centered). 지금 높이가 아닌 그 최대를 비운다.
-  const top = Math.min(map.getContainer().clientHeight / 2 + 8, 360);
+  // 휴대폰은 지역 칸과 칩이 지도 위 약 110px를 가린다. 왼쪽 칸이 있는 화면은 지도 위가 비어 있다.
+  const top = window.matchMedia(FUEL_PANEL).matches ? 64 : 136;
   return map.cameraForBounds(new maplibregl.LngLatBounds(target, target).extend(previous),
     { padding: { top, bottom: 64, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
 }
@@ -212,6 +213,10 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
     if (map === null) return;
     const control = new maplibregl.NavigationControl({ showCompass: false });
     map.addControl(control, position);
+    if (position === "bottom-right") for (const [name, label] of [["in", "확대"], ["out", "축소"]]) {
+      const button = map.getContainer().querySelector<HTMLElement>(`.maplibregl-ctrl-zoom-${name}`);
+      if (button) { button.title = label; button.setAttribute("aria-label", label); }
+    }
     // e2e 훅(Map과 같다): 컨테이너 DOM에 지도 인스턴스를 매달아 Playwright가 카메라·bounds를 단언할 수 있게 한다.
     const container = map.getContainer() as HTMLElement & { _maplibreMap?: maplibregl.Map };
     container._maplibreMap = map;
@@ -223,11 +228,21 @@ export function ZoomButtons({ position = "top-right" }: { position?: maplibregl.
   return null;
 }
 
-/** 지도 출처를 ⓘ 하나로 접은 채 시작한다. MapLibre는 좁은 표시를 처음 한 번 펼치고, 접은 뒤에는 누를 때만 다시 펼친다. */
-export function CollapsedAttribution() {
+/**
+ * 목록 옆에 뜬 상세 카드가 가린 만큼 지도의 왼쪽을 비운다. 지도 중심과 그 뒤의 이동·범위 맞춤이 보이는 부분을 쓴다.
+ * 고른 장소가 카드 뒤에 놓이면 그 장소를 가운데로 옮긴다.
+ */
+export function SideInset({ place }: { place: [number, number] | undefined }) {
   const map = useMap();
+  const open = place !== undefined;
+  const target = useEffectEvent((of: maplibregl.Map) => {
+    if (!place) return of.getCenter();
+    const x = of.project(place).x + (SIDE_INSET - (of.getPadding().left ?? 0)) / 2;
+    return x < SIDE_INSET + 48 ? place : of.getCenter();
+  });
   useEffect(() => {
-    map?.getContainer().querySelector(".maplibregl-ctrl-attrib.maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
-  }, [map]);
+    if (map === null || (!open && !map.getPadding().left)) return;
+    map.easeTo({ center: target(map), padding: { top: 0, right: 0, bottom: 0, left: open ? SIDE_INSET : 0 } });
+  }, [map, open]);
   return null;
 }

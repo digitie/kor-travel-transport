@@ -6,7 +6,7 @@ import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ChartColumn, X } from "lucide-react";
+import { ChartColumn, ChevronRight } from "lucide-react";
 import { VirtualTable } from "@kor-travel/ui/virtual-table";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Button } from "./ui/button";
@@ -24,7 +24,7 @@ import {
 const Chart = lazy(() => import("./fuel-distribution-chart"));
 type Loader = <T>(path: string, signal?: AbortSignal) => Promise<T>;
 const scopeShort: Record<string, string> = { nationwide: "전국" };
-const REGION_GROUP_LABEL: Record<FuelRegionChip["basis"], string> = {
+export const REGION_GROUP_LABEL: Record<FuelRegionChip["basis"], string> = {
   selected: "선택한 지역 가격 통계", center: "지도 중심 지역 가격 통계", viewport: "지도 대표 지역 가격 통계",
 };
 
@@ -54,45 +54,31 @@ function useDistribution(load: Loader, target: FuelDistributionTarget | null, pr
 }
 
 /**
- * 범위 요약 안의 지역 칩 하나(고른 지역, 고르기 전에는 지도 중심 시군구, 중심을 모르면 화면 대표 시군구 — lib `displayedRegion`).
- * 누르면 그 시군구의 가격 분포 대화상자를 연다. 고른 지역은 해제 버튼으로 자동 표시로 되돌린다.
+ * 범위 요약의 유종 칸에 얹는 단추. 누르면 그 유종으로 지역(고른 지역, 고르기 전에는 지도 중심 시군구, 중심을 모르면 화면 대표
+ * 시군구 — lib `displayedRegion`)의 가격 분포 대화상자를 연다.
  */
 export function FuelRegionStats({ region, product, load, filterQuery, onClear, focusFallback }: {
   region: FuelRegionChip | null; product: string; load: Loader; filterQuery?: string; onClear?: () => void;
-  /** 해제 뒤 보일 지역이 없어 칩이 사라지면 초점을 둘 곳(지역 이동 버튼). */
+  /** 해제 뒤 보일 지역이 없어 단추가 사라지면 초점을 둘 곳(지역 이동 버튼). */
   focusFallback?: RefObject<HTMLElement | null>;
 }) {
   const [target, setTarget] = useState<FuelDistributionTarget | null>(null);
-  const chip = useRef<HTMLButtonElement | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
   if (!region) return null;
-  const productLabel = fuelProductLabel(product);
   const count = region.station_count;
-  return <div className="fuel-sigungu-chips" role="group" aria-label={REGION_GROUP_LABEL[region.basis]} data-basis={region.basis}>
-    <ul>
-      <li>
-        {/* 사용자가 고른 지역(basis selected)은 파란 칩으로 자동(지도 중심) 칩과 구별한다. */}
-        <button ref={chip} type="button" className="fuel-sigungu-chip" data-selected={region.selected || undefined} data-basis={region.basis} onClick={() => setTarget({
-          kind: "region", sido_value: region.sido_value, sigungu_value: region.sigungu_value, label: region.label,
-        })} aria-label={`${region.label} ${productLabel} 가격 통계${count != null ? ` · 지도 안 ${count}개 주유소` : ""}`}>
-          <span>{region.label}</span>{count != null ? <small aria-hidden="true">{count}</small> : null}
-        </button>
-      </li>
-      {region.selected && onClear ? <li>
-        {/* 해제하면 이 버튼이 사라지므로 남는 지역 칩으로 초점을 옮긴다. */}
-        <button type="button" className="fuel-sigungu-chip fuel-sigungu-clear" aria-label={`${region.label} 선택 해제`}
-          onClick={() => {
-            onClear();
-            requestAnimationFrame(() => (chip.current?.isConnected ? chip.current : focusFallback?.current)?.focus());
-          }}><X aria-hidden="true" size={16} /></button>
-      </li> : null}
-    </ul>
-    <FuelDistributionDialog target={target} onClose={() => setTarget(null)} initialProduct={product} load={load} returnFocus={chip} filterQuery={filterQuery}
+  return <>
+    <button ref={opener} type="button" className="fuel-region-stats" onClick={() => setTarget({
+      kind: "region", sido_value: region.sido_value, sigungu_value: region.sigungu_value, label: region.label,
+    })} aria-label={`${region.label} ${fuelProductLabel(product)} 가격 통계${count != null ? ` · 지도 안 ${count}개 주유소` : ""}`}>
+      <ChevronRight aria-hidden="true" size={18} />
+    </button>
+    <FuelDistributionDialog target={target} onClose={() => setTarget(null)} initialProduct={product} load={load} returnFocus={opener} filterQuery={filterQuery}
       onRelease={region.selected && onClear ? () => {
         onClear(); setTarget(null);
-        // 해제 뒤 보일 자동 지역이 없으면 칩·대화상자가 함께 사라진다. X 버튼과 같이 지역 이동 버튼으로 초점을 옮긴다.
-        requestAnimationFrame(() => { if (!chip.current?.isConnected) focusFallback?.current?.focus(); });
+        // 해제 뒤 보일 자동 지역이 없으면 단추·대화상자가 함께 사라진다. 지역 이동 버튼으로 초점을 옮긴다.
+        requestAnimationFrame(() => { if (!opener.current?.isConnected) focusFallback?.current?.focus(); });
       } : undefined} />
-  </div>;
+  </>;
 }
 
 /** 시군구·주유소 공용 대화상자. 주유소면 그 가격을 곡선 위에 핀으로 표시한다. */
