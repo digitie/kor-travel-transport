@@ -269,8 +269,24 @@ def test_public_fuel_gateway_compresses_json_cheaply_without_recompressing():
     assert re.search(r"gzip_types [^;]*application/json", server)
     # nginx gzip은 200·403·404만 압축하므로 오류 본문 형식은 대상에 넣지 않는다.
     assert "application/problem+json" not in re.search(r"gzip_types [^;]*;", server).group(0)
-    # 모바일 NAT 뒤의 정상 사용자를 막지 않도록 IP별 요청 제한은 두지 않는다(PR 설명 참고).
-    assert "limit_req" not in text
+
+
+def test_fuel_ip_rate_limits_apply_only_to_login():
+    # 모바일 NAT를 공유하는 지도 조회에는 로그인용 IP 제한이 상속되지 않아야 한다.
+    text = _text(FUEL)
+    zone = "limit_req_zone $binary_remote_addr zone=fuel_login:1m rate=10r/s;"
+    assert text.count(zone) == 1
+    assert "$binary_remote_addr" not in text.replace(zone, "")
+    locations = (
+        "    location = /auth/oauth/google/callback",
+        "    location = /map-auth/fuel-android/native-exchange",
+        "    location ~ ^/map-auth/fuel-android/(start|exchange|native-start|session|logout)$",
+    )
+    for header in locations:
+        block = _block(text, header)
+        assert block.count("limit_req zone=fuel_login burst=30 nodelay;") == 1
+        assert block.count("limit_req_status 429;") == 1
+    assert len(re.findall(r"\blimit_req\w*\s", text)) == 1 + 2 * len(locations)
 
 
 def test_public_fuel_places_never_buffers_to_temp_files_and_bounds_total_memory():
@@ -304,7 +320,7 @@ def test_public_fuel_places_never_buffers_to_temp_files_and_bounds_total_memory(
     assert "limit_conn_zone $fuel_places_bff_slot zone=fuel_places_bff:1m;" in text
     assert "limit_conn_zone $fuel_places_direct_slot zone=fuel_places_direct:1m;" in text
     # 주소별로 나누지 않는다(직접 호출은 HAProxy 한 주소·모바일 NAT를 공유한다). listen은 IPv4 하나다.
-    assert "$binary_remote_addr" not in text
+    assert all("$binary_remote_addr" not in part for part in (bff_map, direct_map, block))
     assert text.count("    listen ") == 1 and "listen 0.0.0.0:" in text
     # 읽지 않는 연결의 커널 송신 버퍼도 묶는다(cgroup v2에서는 컨테이너 한도에 들어간다).
     assert "    listen 0.0.0.0:${TRANSPORT_FUEL_API_PORT} sndbuf=256k;" in text
