@@ -677,7 +677,8 @@ export function Sheet({
           e.translationY > Math.min(90, height * 0.1) ||
           (e.translationY > 24 && e.velocityY > 650)
         ) {
-          if (expanded && e.translationY < height * 0.3) {
+          // 크게 펼친 시트는 먼저 줄인다. 뒤로 가기도 같다.
+          if (expanded) {
             setExpanded(false);
             reset();
           } else onClose();
@@ -699,7 +700,7 @@ export function Sheet({
       animationType="slide"
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={() => (expanded ? setExpanded(false) : onClose())}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
         <View

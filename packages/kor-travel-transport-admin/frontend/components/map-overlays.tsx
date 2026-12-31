@@ -301,7 +301,7 @@ function outOfSight(map: maplibregl.Map, at: [number, number], next: Inset, [dx,
  * 내 위치)이 앞의 이동을 끊어도 여백이 중간값에 멈추지 않는다. 고른 장소가 가려지면 그 장소를 가운데로 옮긴다.
  * 상세를 연 채 지도를 직접 움직인 뒤에는 시트의 높이가 바뀌어도 여백만 고치고 보이는 지도는 그대로 둔다.
  */
-export function SideInset({ place, side }: { place: [number, number] | undefined; side: boolean }) {
+export function SideInset({ place, side, onSettle }: { place: [number, number] | undefined; side: boolean; onSettle?: (open: boolean) => void }) {
   const map = useMap();
   const open = place !== undefined;
   const placed = useRef(false), steered = useRef(false);
@@ -331,9 +331,11 @@ export function SideInset({ place, side }: { place: [number, number] | undefined
     void of.once("moveend", () => heading.delete(of));
     of.easeTo({ center: target });
   });
+  const settled = useEffectEvent(() => onSettle?.(open));
   useEffect(() => {
     if (map === null) return;
     fit(map);
+    settled();
     // 시트의 높이는 가격 비교를 받거나 목록을 접으면 바뀐다. 이동 중이면 끝난 뒤에 맞춘다.
     let waiting = false;
     const settle = () => { waiting = false; fit(map); };

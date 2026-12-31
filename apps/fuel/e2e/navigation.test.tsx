@@ -25,6 +25,12 @@ const Press = (p: Control) => (
   </button>
 );
 const states = new Set<(state: string) => void>();
+let dragged: (
+  event: { translationY: number; velocityY: number },
+  success: boolean,
+) => void;
+const drag = (translationY: number) =>
+  act(async () => dragged({ translationY, velocityY: 0 }, true));
 const pressed: (() => boolean)[] = [];
 /** 열린 Modal. Android는 맨 위의 Modal에 뒤로 가기를 준다. */
 const modals: { close: () => void }[] = [];
@@ -80,7 +86,16 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 vi.mock("react-native-gesture-handler", () => {
-  const pan: object = new Proxy({}, { get: () => () => pan });
+  // 시트의 끌기만 흉내 낸다. 끝난 손짓을 마지막에 만든 시트에 준다.
+  const pan: object = new Proxy(
+    {},
+    {
+      get: (_, name) => (fn: typeof dragged) => {
+        if (name === "onEnd") dragged = fn;
+        return pan;
+      },
+    },
+  );
   return {
     GestureHandlerRootView: Box,
     GestureDetector: Box,
@@ -362,6 +377,21 @@ it.each([
   await back();
   expect(text(inside)).toBeNull();
   expect(at()).toEqual({ center: a.coordinate, zoom: 16 });
+});
+
+it("크게 펼친 상세는 뒤로 가기와 밀기로 먼저 줄고, X는 바로 닫는다", async () => {
+  await press("목록에서 가 열기");
+  for (const shrink of [back, () => drag(400)]) {
+    await drag(-100);
+    await shrink();
+    expect(text("상세 1")).toBeTruthy();
+  }
+  await back();
+  expect(text("상세 1")).toBeNull();
+  await press("목록에서 가 열기");
+  await drag(-100);
+  await press("닫기");
+  expect(text("상세 1")).toBeNull();
 });
 
 it("다른 앱에 다녀와도 보던 지도와 열린 창, 돌아갈 자리가 남는다", async () => {
