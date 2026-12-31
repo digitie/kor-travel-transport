@@ -260,10 +260,13 @@ export function useUncover(map: maplibregl.Map | null, side: boolean) {
 type Inset = { top: number; right: number; bottom: number; left: number };
 const FREE: Inset = { top: 0, right: 0, bottom: 0, left: 0 };
 
+/** 상세와 그 뒤의 목록 가운데 더 높은 시트가 지도를 가린 높이. 큰 글자에서는 상세가 목록보다 낮을 수 있다. */
+const sheetCover = (container: HTMLElement) => Math.max(...[SIDE_CARD, ".fuel-station-panel"].map(sheet => coveredBelow(container, document.querySelector(sheet))));
+
 /** 상세 카드, 상세 시트, 목록 시트가 가린 지도의 가장자리. 상세 시트가 열리면 위쪽 단추가 가린 곳도 뺀다. */
 function insetOf(container: HTMLElement, open: boolean, side: boolean): Inset {
   if (open && side) return { ...FREE, left: SIDE_INSET };
-  const sheet = open ? coveredBelow(container, document.querySelector(SIDE_CARD)) : 0;
+  const sheet = open ? sheetCover(container) : 0;
   if (!sheet) return { ...FREE, bottom: listCover(container) };
   const box = container.getBoundingClientRect(), bar = document.querySelector(".public-fuel-top")?.getBoundingClientRect();
   // 시트 바로 위의 한 줄은 출처의 자리다. 낮은 화면에서도 그 위에 표식과 가격표의 자리 40px을 남긴다.
@@ -277,7 +280,7 @@ function measure(container: HTMLElement, sheet: boolean) {
   if (!style) return;
   style.setProperty("--fuel-list-height", `${listCover(container)}px`);
   style.setProperty("--fuel-top-height", `${document.querySelector(".public-fuel-top")?.getBoundingClientRect().height ?? 0}px`);
-  const covered = sheet ? coveredBelow(container, document.querySelector(SIDE_CARD)) : 0;
+  const covered = sheet ? sheetCover(container) : 0;
   if (covered) style.setProperty("--fuel-detail-cover", `${covered}px`);
   else style.removeProperty("--fuel-detail-cover");
 }
@@ -307,8 +310,9 @@ export function SideInset({ place, side }: { place: [number, number] | undefined
     steered.current = false;
     if (map === null || at === undefined) return;
     const steer = (event: object) => { if (movedByHand(event)) steered.current = true; };
-    map.on("movestart", steer);
-    return () => { map.off("movestart", steer); };
+    // 휠 확대는 moveend에만 손짓을 담는다.
+    map.on("movestart", steer); map.on("moveend", steer);
+    return () => { map.off("movestart", steer); map.off("moveend", steer); };
   }, [map, at]);
   useUncover(map, open && side);
   const fit = useEffectEvent((of: maplibregl.Map) => {

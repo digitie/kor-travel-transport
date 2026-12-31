@@ -890,3 +890,32 @@ test.describe("터치 화면", () => {
     expect(await size(detail(page).getByRole("button", { name: "닫기", exact: true }))).toEqual([48, 48]);
   });
 });
+
+for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]) for (const cause of ["503", "연결 끊김"]) {
+  test(`${width}px 지도 조회가 실패해도(${cause}) 스스로 되풀이해 조회하지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    let failing = false, asked = 0;
+    await open(page, { map: async (_, route) => {
+      asked += 1;
+      if (!failing) return {};
+      await (cause === "503" ? route.fulfill({ status: 503, json: {} }) : route.abort());
+      return "handled";
+    } });
+    await expect(list(page).getByText("가온 공영주차장")).toBeVisible();
+    await page.waitForTimeout(1_000);
+    failing = true;
+    // 지도를 손으로 옮겨 새 범위를 조회하게 한다.
+    const map = (await page.locator(".maplibregl-map").boundingBox())!;
+    const before = asked, x = map.x + map.width - 60, y = map.y + 160;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 120, y + 40, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    await expect(page.getByRole("button", { name: "다시 시도" }).first()).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(2_000);
+    const failed = asked;
+    await page.waitForTimeout(10_000);
+    expect(asked).toBe(failed);
+  });
+}

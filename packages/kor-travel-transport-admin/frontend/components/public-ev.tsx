@@ -247,7 +247,8 @@ export function PublicEv() {
   const { rows, map: listed, covered, leftInset, moved } = useListed({ rows: near, map }, opened, `${speeds.join()}|${beat}`);
 
   // 뒤로 가기는 상세, 검색 결과, 펼친 목록, 지도 순서로 닫는다.
-  const list = useEvList(wide, speeds.length > 0 && !map.error, opened !== undefined);
+  // 조회에 실패해도 목록 시트의 높이를 지킨다. 높이가 바뀌면 지도 범위가 바뀌어 다시 조회하고, 실패와 조회가 되풀이된다.
+  const list = useEvList(wide, speeds.length > 0, opened !== undefined);
   useBackDismiss({ open: searching, onDismiss: clear });
   const { target, from } = useFocusReturn(searching);
   const [detailExpanded, setDetailExpanded] = useState(false);

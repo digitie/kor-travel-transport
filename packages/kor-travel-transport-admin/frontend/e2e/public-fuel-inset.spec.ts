@@ -491,3 +491,45 @@ test("320x256 바탕지도 안내는 칩과 목록 위에 다 보인다", async 
     expect(seen).toBe(true);
   }
 });
+
+for (const [width, height] of [[390, 844], [768, 1024]]) {
+  test(`${width}px 휠로 다른 곳을 확대한 뒤 길찾기를 눌러도 지도가 고른 주유소로 되돌아가지 않는다`, async ({ page }) => {
+    await open(page, width, height);
+    await markerOf(page).click();
+    await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+    await settled(page);
+    const map = (await mapOf(page).boundingBox())!, top = (await topBarOf(page).boundingBox())!;
+    // 고른 주유소가 화면 밖으로 나가도록 왼쪽 위에서 확대한다.
+    await page.mouse.move(map.x + 8, top.y + top.height + 12);
+    for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -400); await page.waitForTimeout(150); }
+    const zoomed = await settled(page);
+    expect(zoomed.x).toBeGreaterThan(width);
+    const sheet = page.locator(".public-fuel-detail-layer > .kt-map-detail");
+    await detailOf(page).getByRole("button", { name: /길찾기/ }).click();
+    await page.waitForTimeout(400);
+    // 길찾기 목록으로 높이가 이미 최대이면 그대로이므로, 줄어드는 때도 함께 본다.
+    await sheet.evaluate(node => { node.style.height = "300px"; });
+    await page.waitForTimeout(400);
+    const after = await settled(page);
+    expect(Math.abs(after.bottom - zoomed.bottom)).toBeGreaterThan(5);
+    expect(Math.abs(after.x - zoomed.x)).toBeLessThan(2);
+    expect(Math.abs(after.y - zoomed.y)).toBeLessThan(2);
+  });
+}
+
+test.describe(() => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("320x640 글자 200%: 상세가 목록보다 낮아도 출처와 고른 주유소의 가격표를 덮지 않는다", async ({ page }) => {
+    await open(page, 320, 640);
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await settled(page);
+    await markerOf(page).click();
+    await expect(detailOf(page).locator(".fuel-popup-price-summary")).toHaveText("휘 1819원 (A)");
+    await settled(page);
+    const credit = (await mapOf(page).locator(".maplibregl-ctrl-attrib").boundingBox())!;
+    for (const sheet of [listOf(page), page.locator(".public-fuel-detail-layer > .kt-map-detail"), topBarOf(page)]) expect(apart(credit, (await sheet.boundingBox())!)).toBe(true);
+    await expect(locateOf(page)).toBeHidden();
+    await detailOf(page).getByRole("button", { name: "상세 닫기" }).click();
+    await expect(locateOf(page)).toBeVisible();
+  });
+});
