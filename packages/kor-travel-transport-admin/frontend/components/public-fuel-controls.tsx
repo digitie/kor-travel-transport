@@ -134,6 +134,7 @@ function FuelRegionPickerBody({ load, current, center, onCancel, onConfirm, onRe
 export type PublicFuelMapToolOptions = {
   locationButton: ReactNode;
   locationStatus: ReactNode;
+  trailChip?: ReactNode;
   statisticsHref: string;
   priceOrder: boolean;
   onTogglePriceOrder: () => void;

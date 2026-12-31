@@ -76,6 +76,7 @@ export function Action({
   outline = false,
   text = false,
   large = false,
+  floating = false,
   disabled = false,
   busy = false,
   icon: Icon,
@@ -88,6 +89,8 @@ export function Action({
   /** 대화 상자의 취소처럼 가장 약한 동작 */
   text?: boolean;
   large?: boolean;
+  /** 지도 위에 띄우는 단추 */
+  floating?: boolean;
   disabled?: boolean;
   busy?: boolean;
   icon?: LucideIcon;
@@ -108,7 +111,7 @@ export function Action({
       ];
   const fill = {
     primary: c.primary,
-    tonal: c.tonal,
+    tonal: floating ? c.surface : c.tonal,
     outline: "transparent",
     text: "transparent",
   }[tone];
@@ -123,6 +126,7 @@ export function Action({
         flexDirection: "row",
         gap: 8,
         borderRadius: pressed ? 12 : height / 2,
+        elevation: floating ? 3 : 0,
         paddingHorizontal: large ? 24 : 18,
         minHeight: height,
         paddingVertical: 9,

@@ -1,10 +1,13 @@
 import {
+  Fragment,
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   View,
@@ -14,6 +17,7 @@ import {
   ActivityIndicator,
   Linking,
   AppState,
+  BackHandler,
 } from "react-native";
 import {
   SafeAreaProvider,
@@ -38,7 +42,7 @@ import {
   MapPin,
   RefreshCw,
   SlidersHorizontal,
-  ChartNoAxesCombined,
+  Undo2,
   X,
   ClockAlert,
   Fuel,
@@ -60,7 +64,6 @@ import { fuelProductLabel } from "@web/lib/transport-presentation";
 import { FUEL_CHART_ORDER } from "@web/lib/fuel-chart-model";
 import { publicFuelPricesStale } from "@web/lib/public-fuel-freshness";
 import { displayedRegion } from "@web/lib/fuel-price-distribution";
-import type { PublicFuelStatisticsView } from "@web/lib/public-fuel-statistics";
 import { useColors, Action, Dialog, Rows, Sheet, Tool } from "./ui";
 import { get, refresh } from "./api";
 import { Login } from "./Login";
@@ -79,6 +82,14 @@ import { Station } from "./Station";
 import { ViewportStats } from "./ViewportStats";
 import { Statistics } from "./Statistics";
 import {
+  closeLayer,
+  leaveSpot,
+  openLayer,
+  returnToSpot,
+  type Layer,
+  type Nav,
+} from "./navigation";
+import {
   defaultCamera,
   visibleRanked,
   retryRead,
@@ -87,6 +98,7 @@ import {
   parseLink,
   placesPath,
   boundsOf,
+  type Camera,
   type Coord,
   type StationRef,
   type Result,
@@ -120,20 +132,22 @@ const modeIcons = {
   satellite: Satellite,
   hybrid: Grid3x3,
 };
-type Page =
-  | "filters"
-  | "region"
-  | "order"
-  | "style"
-  | "stats"
-  | "area"
-  | "station"
-  | "overlap";
 type Prefs = ReturnType<typeof preferences>;
+/** 다른 앱에 다녀오면 로그인을 다시 확인하느라 지도를 내린다. 그동안 보던 자리와 창을 맡아 둔다. */
+type Kept = {
+  sequence: number;
+  camera: Camera;
+  nav: Nav;
+  region: Region | null;
+  linkProduct: string | null;
+  order: string;
+  expanded: boolean;
+};
 export default function App() {
   const auth = useSyncExternalStore(subscribe, snapshot);
   const [saved, setSaved] = useState<Prefs>();
   const [entry, setEntry] = useState<Entry>();
+  const kept = useRef<Kept | undefined>(undefined);
   useEffect(() => listenForLinks(Linking, setEntry, toast), []);
   useEffect(() => {
     storage
@@ -152,6 +166,7 @@ export default function App() {
     return () => sub.remove();
   }, []);
   useEffect(() => {
+    if (auth.phase === "guest") kept.current = undefined;
     if (auth.phase === "ready") {
       if (AppState.currentState === "background") lockSession();
       else focusManager.setFocused(true);
@@ -167,6 +182,8 @@ export default function App() {
           <Home
             key={entry.sequence}
             route={entry.route}
+            sequence={entry.sequence}
+            kept={kept}
             saved={saved}
             persist={setSaved}
           />
@@ -180,47 +197,61 @@ export default function App() {
 function Home({
   saved,
   route,
+  sequence,
+  kept,
   persist,
 }: {
+  sequence: number;
+  kept: RefObject<Kept | undefined>;
   saved: Prefs;
   route: ReturnType<typeof parseLink>;
   persist: (p: Prefs) => void;
 }) {
   const client = useQueryClient();
   const target = route?.kind === "station" ? route.station : undefined;
-  const initial = useRef(
-    target
-      ? {
-          center: target.coordinate,
-          zoom: 16,
-          bounds: {
-            west: target.coordinate[0] - 0.004,
-            east: target.coordinate[0] + 0.004,
-            south: target.coordinate[1] - 0.005,
-            north: target.coordinate[1] + 0.005,
-          },
-        }
-      : defaultCamera,
-  ).current;
+  const [restored] = useState(() =>
+    kept.current?.sequence === sequence ? kept.current : undefined,
+  );
+  const [initial] = useState<Camera>(() =>
+    restored
+      ? restored.camera
+      : target
+        ? {
+            center: target.coordinate,
+            zoom: 16,
+            bounds: {
+              west: target.coordinate[0] - 0.004,
+              east: target.coordinate[0] + 0.004,
+              south: target.coordinate[1] - 0.005,
+              north: target.coordinate[1] + 0.005,
+            },
+          }
+        : defaultCamera,
+  );
   const linked = route && route.kind !== "stats" ? route.product : null;
   const c = useColors(),
     safe = useSafeAreaInsets(),
     map = useRef<VWorldMapHandle>(null);
   const [camera, setCamera] = useState(initial);
   const [prefs, setPrefs] = useState(saved),
-    [linkProduct, setLinkProduct] = useState<string | null>(linked);
+    [linkProduct, setLinkProduct] = useState<string | null>(
+      restored ? restored.linkProduct : linked,
+    );
   const [style, setStyle] = useState<MapKind>("auto"),
-    [page, setPage] = useState<Page | undefined>(
-      target ? "station" : route?.kind === "stats" ? "stats" : undefined,
-    ),
-    [expanded, setExpanded] = useState(true);
-  const [station, setStation] = useState<StationRef | undefined>(target),
-    [near, setNear] = useState<StationRef[]>([]);
-  const [stats, setStats] = useState<PublicFuelStatisticsView | undefined>(
-      route?.kind === "stats" ? route.view : undefined,
-    ),
-    [order, setOrder] = useState(linked ?? "B027");
-  const [region, setRegion] = useState<Region | null>(null),
+    [expanded, setExpanded] = useState(restored?.expanded ?? true);
+  const [nav, setNav] = useState<Nav>(
+    () =>
+      restored?.nav ?? {
+        trail: [],
+        layers: target
+          ? [{ page: "station", station: target }]
+          : route?.kind === "stats"
+            ? [{ page: "stats", view: route.view }]
+            : [],
+      },
+  );
+  const [order, setOrder] = useState(restored?.order ?? linked ?? "B027");
+  const [region, setRegion] = useState<Region | null>(restored?.region ?? null),
     [error, setError] = useState(false);
   const [mapKey, setMapKey] = useState(0);
   const [dialog, setDialog] = useState<"price" | "logout">();
@@ -308,7 +339,34 @@ function Home({
       if (snapshot().phase === "ready") toast(e.message);
     },
   });
+  const latest = useRef({ camera, nav, region });
+  useLayoutEffect(() => {
+    latest.current = { camera, nav, region };
+    kept.current = {
+      sequence,
+      camera,
+      nav,
+      region,
+      linkProduct,
+      order,
+      expanded,
+    };
+  }, [kept, sequence, camera, nav, region, linkProduct, order, expanded]);
+  /** 앱이 지도를 옮기기 직전에 부른다. `from`은 고르고 닫히는 메뉴라 돌아와도 다시 열지 않는다. */
+  const leave = useCallback((from?: Layer) => {
+    const { camera, region } = latest.current;
+    setNav((nav) =>
+      leaveSpot(from ? closeLayer(nav, from) : nav, camera, region),
+    );
+  }, []);
+  const locatedFrom = useRef<Camera | undefined>(undefined);
   const moveToFix = useCallback((point?: Coord) => {
+    const from = locatedFrom.current;
+    locatedFrom.current = undefined;
+    if (point && from) {
+      const { region } = latest.current;
+      setNav((nav) => leaveSpot(nav, from, region));
+    }
     if (!point) {
       setCamera(defaultCamera);
       setMapKey((k) => k + 1);
@@ -329,30 +387,50 @@ function Home({
     setMapKey((k) => k + 1);
   }, []);
   const { pos, locate, locating, cancelFollow } = usePosition(
-    !route || route.kind === "map",
+    restored ? "watch" : !route || route.kind === "map",
     moveToFix,
   );
   const center = useCallback(
     (p: Coord) => {
       cancelFollow();
+      leave();
       map.current?.flyTo({ center: p, zoom: 16, durationMs: 200 });
     },
-    [cancelFollow],
+    [cancelFollow, leave],
+  );
+  const show = useCallback(
+    (layer: Layer) => setNav((nav) => openLayer(nav, layer)),
+    [],
   );
   const open = useCallback(
     (item: StationRef) => {
       cancelFollow();
-      setStation(item);
-      setPage("station");
+      show({ page: "station", station: item });
     },
-    [cancelFollow],
+    [cancelFollow, show],
   );
   const showStats = (code: string) => {
-    setStats(undefined);
     setOrder(code);
-    setPage("stats");
+    show({ page: "stats" });
   };
-  const close = () => setPage(undefined);
+  const goBack = useCallback(() => {
+    const back = returnToSpot(latest.current.nav);
+    if (!back) return false;
+    cancelFollow();
+    setNav(back.nav);
+    setRegion(back.spot.region);
+    map.current?.flyTo({
+      center: back.spot.center,
+      zoom: back.spot.zoom,
+      durationMs: 200,
+    });
+    return true;
+  }, [cancelFollow]);
+  // 창은 스스로 뒤로 가기를 받는다. 창이 없으면 앱이 옮긴 지도를 되돌리고, 그것도 없으면 앱을 나간다.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", goBack);
+    return () => sub.remove();
+  }, [goBack]);
   const save = (next: Prefs) => {
     setPrefs(next);
     persist(next);
@@ -368,8 +446,10 @@ function Home({
       })
       .catch(() => {});
   }, []);
-  function pick(r: Region | null) {
+  function pick(r: Region | null, from: Layer) {
     cancelFollow();
+    if (r) leave(from);
+    else setNav((nav) => closeLayer(nav, from));
     setRegion(r);
     if (r) {
       const { west, east, north, south } = r.bounds;
@@ -381,21 +461,160 @@ function Home({
         },
       );
     }
-    close();
   }
   function choose(list: StationRef[]) {
     cancelFollow();
     if (list.length === 1) open(list[0]);
-    else if (list.length) {
-      setNear(list);
-      setPage("overlap");
-    }
+    else if (list.length) show({ page: "overlap", near: list });
   }
   const productName = products.length
     ? fuelProductLabel(products[0]) +
       (products.length > 1 ? " 외 " + (products.length - 1) : "")
     : "전체 유종";
+  const top = nav.layers.at(-1);
+  const selected = top?.page === "station" ? top.station : undefined;
   const showRefresh = data && data.total > 0 && (data.total < 10 || stale);
+  /** 아래에 깔린 창도 그대로 두어, 위의 창을 닫으면 보던 자리가 나온다. */
+  function sheet(layer: Layer) {
+    const close = () => setNav((nav) => closeLayer(nav, layer));
+    switch (layer.page) {
+      case "filters":
+        return (
+          <Filters
+            products={products}
+            filters={filters}
+            onClose={close}
+            onChange={(p, f) => {
+              if (p === products) save({ ...prefs, filters: f });
+              else {
+                setLinkProduct(null);
+                save({ ...prefs, products: p, filters: f });
+              }
+            }}
+          />
+        );
+      case "region":
+        return (
+          <Regions
+            center={camera.center}
+            selected={region}
+            current={active ?? undefined}
+            onSelect={(r) => pick(r, layer)}
+            onClose={close}
+          />
+        );
+      case "order":
+        return (
+          <Sheet title="목록 기준 유종" onClose={close}>
+            <Rows
+              label="목록 기준 유종"
+              items={choices.map((k) => ({
+                key: k,
+                label: fuelProductLabel(k),
+                checked: product === k,
+                onPress: () => {
+                  setOrder(k);
+                  close();
+                },
+              }))}
+            />
+          </Sheet>
+        );
+      case "style":
+        return (
+          <Sheet title="지도 종류" onClose={close}>
+            <Rows
+              label="지도 종류"
+              items={(Object.keys(modes) as MapKind[]).map((k) => ({
+                key: k,
+                label: modes[k],
+                icon: modeIcons[k],
+                checked: k === style,
+                onPress: () => {
+                  setStyle(k);
+                  void storage
+                    .setItem("fuel.map", k)
+                    .catch(() => toast("지도 설정 저장 실패"));
+                  close();
+                },
+              }))}
+            />
+          </Sheet>
+        );
+      case "area":
+        return (
+          <ViewportStats
+            data={data}
+            products={products}
+            filterQuery={filterQuery}
+            selectedRegion={region}
+            onClearRegion={() => setRegion(null)}
+            pending={query.isFetching}
+            failed={query.isError}
+            onRetry={() => void query.refetch()}
+            onStats={showStats}
+            onClose={close}
+          />
+        );
+      case "stats":
+        return (
+          <Statistics
+            initial={layer.view}
+            product={product}
+            onClose={close}
+            onMap={(code) => {
+              setOrder(code);
+              setLinkProduct(code);
+              setNav((nav) => ({ ...nav, layers: [] }));
+            }}
+          />
+        );
+      case "overlap":
+        return (
+          <Sheet title="겹친 주유소" onClose={close}>
+            <Rows
+              items={layer.near.map((r) => {
+                const item = data?.items.find((p) => p.id === r.id);
+                const price = item?.prices.find(
+                  (x) => x.product_code === product,
+                )?.price;
+                return {
+                  key: String(r.id),
+                  label: r.name ?? item?.name ?? "주유소 " + r.id,
+                  note: price
+                    ? fuelProductLabel(product) +
+                      " " +
+                      price.toLocaleString("ko-KR") +
+                      "원"
+                    : undefined,
+                  icon: Fuel,
+                  trailing: ChevronRight,
+                  onPress: () => open(r),
+                };
+              })}
+            />
+          </Sheet>
+        );
+      case "station": {
+        const { station } = layer;
+        return (
+          <Station
+            id={station.id}
+            coordinate={station.coordinate}
+            products={[product, ...products]}
+            filterQuery={filterQuery}
+            refreshing={updating.isPending}
+            onClose={close}
+            onCenter={(lon, lat) => center([lon, lat])}
+            onRefresh={() => {
+              if (!updating.isPending)
+                updating.mutate({ station_id: station.id });
+            }}
+          />
+        );
+      }
+    }
+  }
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }}>
@@ -413,10 +632,13 @@ function Home({
             region={region}
             products={products}
             onPress={choose}
-            onNavigate={cancelFollow}
+            onNavigate={() => {
+              cancelFollow();
+              leave();
+            }}
             onChange={setCamera}
             onError={() => setError(true)}
-            selected={station}
+            selected={selected}
           />
         </View>
         <View
@@ -456,7 +678,7 @@ function Home({
                   borderRadius: 28,
                   backgroundColor: pressed ? c.pressed : "transparent",
                 })}
-                onPress={() => setPage("region")}
+                onPress={() => show({ page: "region" })}
               >
                 {!region && <MapPin size={19} color={c.primary} />}
                 <Text
@@ -487,7 +709,7 @@ function Home({
                   (count ? ", 필터 " + count + "개" : "")
                 }
                 accessibilityRole="button"
-                onPress={() => setPage("filters")}
+                onPress={() => show({ page: "filters" })}
                 style={({ pressed }) => ({
                   minHeight: 48,
                   maxWidth: region ? "42%" : "52%",
@@ -643,27 +865,31 @@ function Home({
             busy={locating}
             label="내 위치"
             onPress={() => {
+              locatedFrom.current = camera;
               void locate();
             }}
           />
           <Tool
             icon={Layers}
             label="지도 종류"
-            onPress={() => setPage("style")}
+            onPress={() => show({ page: "style" })}
           />
           <Tool
-            label="지도 범위 통계"
+            label="유가 통계"
             icon={ChartColumn}
-            onPress={() => setPage("area")}
+            onPress={() => show({ page: "area" })}
           />
         </View>
-        <View style={{ position: "absolute", right: 12, bottom: 38 }}>
-          <Tool
-            label="전국 유가 통계"
-            icon={ChartNoAxesCombined}
-            onPress={() => showStats(product)}
-          />
-        </View>
+        {nav.trail.length > 0 && (
+          <View style={{ position: "absolute", right: 12, bottom: 24 }}>
+            <Action
+              floating
+              icon={Undo2}
+              label="이전 위치로"
+              onPress={goBack}
+            />
+          </View>
+        )}
       </View>
       <Board
         query={ranking}
@@ -677,124 +903,16 @@ function Home({
         data={data}
         sorted={prefs.sorted}
         toggle={() => save({ ...prefs, sorted: !prefs.sorted })}
-        choose={() => setPage("order")}
+        choose={() => show({ page: "order" })}
         open={open}
         center={center}
         bottom={safe.bottom}
         expanded={expanded}
         fold={() => setExpanded((v) => !v)}
       />
-      {page === "filters" && (
-        <Filters
-          products={products}
-          filters={filters}
-          onClose={close}
-          onChange={(p, f) => {
-            if (p === products) save({ ...prefs, filters: f });
-            else {
-              setLinkProduct(null);
-              save({ ...prefs, products: p, filters: f });
-            }
-          }}
-        />
-      )}
-      {page === "region" && (
-        <Regions
-          center={camera.center}
-          selected={region}
-          current={active ?? undefined}
-          onSelect={pick}
-          onClose={close}
-        />
-      )}
-      {page === "order" && (
-        <Sheet title="목록 기준 유종" onClose={close}>
-          <Rows
-            label="목록 기준 유종"
-            items={choices.map((k) => ({
-              key: k,
-              label: fuelProductLabel(k),
-              checked: product === k,
-              onPress: () => {
-                setOrder(k);
-                close();
-              },
-            }))}
-          />
-        </Sheet>
-      )}
-      {page === "style" && (
-        <Sheet title="지도 종류" onClose={close}>
-          <Rows
-            label="지도 종류"
-            items={(Object.keys(modes) as MapKind[]).map((k) => ({
-              key: k,
-              label: modes[k],
-              icon: modeIcons[k],
-              checked: k === style,
-              onPress: () => {
-                setStyle(k);
-                void storage
-                  .setItem("fuel.map", k)
-                  .catch(() => toast("지도 설정 저장 실패"));
-                close();
-              },
-            }))}
-          />
-        </Sheet>
-      )}
-      {page === "area" && (
-        <ViewportStats
-          data={data}
-          products={products}
-          filterQuery={filterQuery}
-          selectedRegion={region}
-          onClearRegion={() => setRegion(null)}
-          pending={query.isFetching}
-          failed={query.isError}
-          onRetry={() => void query.refetch()}
-          onStats={showStats}
-          onClose={close}
-        />
-      )}
-      {page === "stats" && (
-        <Statistics
-          key={JSON.stringify(stats)}
-          initial={stats}
-          product={product}
-          onClose={close}
-          onMap={(code) => {
-            setOrder(code);
-            setLinkProduct(code);
-            close();
-          }}
-        />
-      )}
-      {page === "overlap" && (
-        <Sheet title="겹친 주유소" onClose={close}>
-          <Rows
-            items={near.map((r) => {
-              const item = data?.items.find((p) => p.id === r.id);
-              const price = item?.prices.find(
-                (x) => x.product_code === product,
-              )?.price;
-              return {
-                key: String(r.id),
-                label: r.name ?? item?.name ?? "주유소 " + r.id,
-                note: price
-                  ? fuelProductLabel(product) +
-                    " " +
-                    price.toLocaleString("ko-KR") +
-                    "원"
-                  : undefined,
-                icon: Fuel,
-                trailing: ChevronRight,
-                onPress: () => open(r),
-              };
-            })}
-          />
-        </Sheet>
-      )}
+      {nav.layers.map((layer, depth) => (
+        <Fragment key={depth + layer.page}>{sheet(layer)}</Fragment>
+      ))}
       {dialog === "price" && (
         <Dialog
           title="가격 정보"
@@ -815,28 +933,6 @@ function Home({
           confirm="로그아웃"
           onConfirm={() => void signOut()}
           onClose={() => setDialog(undefined)}
-        />
-      )}
-      {page === "station" && station && (
-        <Station
-          key={station.id}
-          id={station.id}
-          coordinate={station.coordinate}
-          products={[product, ...products]}
-          filterQuery={filterQuery}
-          refreshing={updating.isPending}
-          onClose={() => {
-            setStation(undefined);
-            close();
-          }}
-          onCenter={(lon, lat) => {
-            center([lon, lat]);
-            close();
-          }}
-          onRefresh={() => {
-            if (!updating.isPending)
-              updating.mutate({ station_id: station.id });
-          }}
         />
       )}
     </View>

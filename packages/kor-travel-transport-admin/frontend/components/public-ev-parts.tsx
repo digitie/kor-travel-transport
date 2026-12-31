@@ -23,7 +23,7 @@ export function StationRow({ item, meters, stale, chosen = false, onSelect }: { 
 }
 
 export function UpdateInfo({ note }: { note: string }) {
-  return <Popover>
+  return <Popover backDismiss>
     <PopoverTrigger asChild><button type="button" className="ev-info" aria-label="대기 상태 업데이트 시각"><Info aria-hidden /></button></PopoverTrigger>
     <PopoverContent aria-label="대기 상태 업데이트 시각" side="top" collisionPadding={12} className="w-auto max-w-[90vw] text-sm">{note}</PopoverContent>
   </Popover>;

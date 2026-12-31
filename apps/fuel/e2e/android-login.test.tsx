@@ -86,6 +86,7 @@ const appState = {
 const initialLink = vi.fn();
 vi.mock("react-native", () => ({
   AppState: appState,
+  BackHandler: { addEventListener: () => ({ remove() {} }) },
   Linking: {
     getInitialURL: initialLink,
     addEventListener(_: string, fn: (event: { url: string }) => void) {
@@ -130,7 +131,7 @@ vi.mock("lucide-react-native", () => ({
   MapPin: icon,
   RefreshCw: icon,
   SlidersHorizontal: icon,
-  ChartNoAxesCombined: icon,
+  Undo2: icon,
   X: icon,
   ClockAlert: icon,
   LogOut: icon,

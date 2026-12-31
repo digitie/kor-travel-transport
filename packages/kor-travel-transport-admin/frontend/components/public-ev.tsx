@@ -7,7 +7,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, List, X, ZapIcon } from "lucide-react";
 import { Toast } from "@kor-travel/toast";
-import { useBackDismiss } from "@kor-travel/ui/back-dismiss";
+import { dismissTopLayer, useBackDismiss } from "@kor-travel/ui/back-dismiss";
 import { DetailSheet, DetailSheetHandle } from "@kor-travel/ui/detail-sheet";
 import { MapStatusOverlay } from "@kor-travel/ui/map-engine";
 import {
@@ -168,6 +168,18 @@ function Results({ query, hidden, now, chosenId, onSelect }: { query: string; hi
   </MapSearchResults>;
 }
 
+/** 상세가 없을 때의 Escape. 뒤로 가기처럼 마지막에 연 것 하나를 닫는다. 상세의 Escape는 상세 시트가 받는다. */
+function useEscape(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && dismissTopLayer()) event.preventDefault();
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [enabled]);
+}
+
 /** 닫은 뒤 초점이 갈 곳. 목록에서 열었으면 그 줄이고, 줄이 사라졌거나 지도와 주소로 열었으면 지도다. */
 function useFocusReturn(searching: boolean) {
   const row = useRef<string>(undefined);
@@ -202,6 +214,8 @@ function useEvList(wide: boolean, listed: boolean, detailOpen: boolean) {
   const folded = mode === "folded";
   const closed = mode === "closed";
   const sheet = wide || closed ? 0 : folded ? 68 : normalHeight;
+  // 화면을 돌려 넓어지면 펼침을 끈다. 켜 두면 다시 좁아질 때 상세보다 나중에 연 것이 되어 뒤로 가기가 헛돈다.
+  if (wide && expanded) setExpanded(false);
   const show = () => setMode("open");
   const hide = (next: "closed" | "folded") => { setExpanded(false); setMode(next); };
   useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
@@ -250,6 +264,7 @@ export function PublicEv() {
   // 조회에 실패해도 목록 시트의 높이를 지킨다. 높이가 바뀌면 지도 범위가 바뀌어 다시 조회하고, 실패와 조회가 되풀이된다.
   const list = useEvList(wide, speeds.length > 0, opened !== undefined);
   useBackDismiss({ open: searching, onDismiss: clear });
+  useEscape(opened === undefined);
   const { target, from } = useFocusReturn(searching);
   const [detailExpanded, setDetailExpanded] = useState(false);
   const swipe = useDetailSheetSwipe({

@@ -5,7 +5,11 @@ import { activeSession } from "./auth";
 import { localFix } from "./locationFix";
 import type { Coord } from "./model";
 
-export function usePosition(auto: boolean, move: (p?: Coord) => void) {
+/** `auto`가 "watch"이면 위치 점만 다시 찾고 보던 지도는 옮기지 않는다. */
+export function usePosition(
+  auto: boolean | "watch",
+  move: (p?: Coord) => void,
+) {
   const [pos, setPos] = useState<Coord>();
   const [locating, setLocating] = useState(false);
   const follow = useRef(false);
@@ -13,7 +17,7 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
   const resume = useRef(false);
   const stop = useRef(() => {});
   const locate = useCallback(
-    async (automatic = false) => {
+    async (automatic = false, following = true) => {
       const session = activeSession();
       if (!session) return;
       stop.current();
@@ -24,7 +28,7 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
         latest = 0;
       let watch: Location.LocationSubscription | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      follow.current = true;
+      follow.current = following;
       resume.current = false;
       setLocating(true);
       const signal = session.controller.signal;
@@ -161,7 +165,7 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
     [move],
   );
   useEffect(() => {
-    if (auto) void locate(true);
+    if (auto) void locate(true, auto !== "watch");
     const sub = AppState.addEventListener("change", (s) => {
       if (s !== "active" || !activeSession()) return;
       if (resume.current && follow.current) {
