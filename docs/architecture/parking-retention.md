@@ -84,8 +84,8 @@ metadata는 이 scalar 필드만 허용하며 원문이나 provider 비밀값을
 
 정기 실행의 모양(`backend/app/dagster/definitions.py`의 `PARKING_ARCHIVE_*`):
 
-- 시각: 매일 05:10 KST(2026-12-01까지는 매주 월요일. `coalescing_schedule`, `default_status=RUNNING`). 유가 브라우저 수집(00:00 시작, 보통 1~2시간·
-  최대 3.5시간)과 새벽 기준정보 job(02:30~04:45)이 끝난 뒤다. 그 시각에도 5분 공항·고속도로와 매시 정각 KRIC 시간표는 돈다.
+- 시각: 매일 05:10 KST(2026-12-01까지는 매주 월요일. `coalescing_schedule`, `default_status=RUNNING`). 유가 브라우저 수집(정기 00:33 시작, 보통 1~2시간·
+  최대 3.5시간)과 새벽 기준정보 job(02:30~04:45)이 끝난 뒤다. 유가 조건부 재시도는 겹칠 수 있다. 그 시각에도 5분 공항·고속도로와 매시 정각 KRIC 시간표는 돈다.
 - `dagster/priority` 0(실시간 공항·고속도로 10 뒤), `dagster/max_runtime` 900초.
 - run group: 공항 수집과 같은 `parking`(상한 1, standalone·운영 Manager 공용 설정 모두)이다. Dagster가 둘을 직렬화하므로 보관 run
   동안 공항 run은 대기열에서 기다린다. 그래서 정기 실행은 **새 배치를 240초 안에서만** 시작한다(`time_budget_seconds`, 공항 5분

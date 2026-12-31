@@ -35,7 +35,7 @@ def test_daily_schedule_runs_the_scheduled_config_at_low_load_dawn() -> None:
     start = datetime(2026, 11, 23, tzinfo=KST)  # 월요일
     ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, "Asia/Seoul")
     first, second = next(ticks), next(ticks)
-    # 매일(2026-12-01 소유자 결정), KST 새벽(유가 00:00 시작·최대 3.5시간, 새벽 기준정보 02:30~04:45가 끝난 뒤).
+    # 매일(2026-12-01 소유자 결정), KST 새벽(유가 정기 00:33 시작·최대 3.5시간, 새벽 기준정보 02:30~04:45가 끝난 뒤).
     assert (second - first).days == 1
     assert (first.hour, first.minute) == (5, 10) and (second.hour, second.minute) == (5, 10)
     # 같은 시각에 시작하는 다른 transport schedule이 없다(5분 공항·고속도로, 매시 정각 KRIC는 늘 돈다).
