@@ -65,7 +65,7 @@ SEGMENT_SETTLED_TTL_SECONDS = 6 * 60 * 60
 MAX_SEGMENT_ENTRIES = 512
 #: 비어 있는 구간을 한 문장에서 읽는 최대 길이. 끊겨도 읽은 만큼은 남는다.
 MAX_SEGMENT_RUN = {DAY: 3, HOUR: 24}
-#: 유가 부분 집계 한 문장이 다루는 수집 시각 수. 하루 3회 수집 기준 하루치다.
+#: 유가 부분 집계 한 문장이 다루는 수집 시각 수. 수집 회차가 늘어도 문장당 메모리 상한을 유지한다.
 FUEL_COLLECTIONS_PER_QUERY = 3
 _SEGMENT_SQL = {HOUR: "INTERVAL '1 hour'", DAY: "INTERVAL '1 day'"}
 _SEGMENT_ORIGIN_SQL = "TIMESTAMPTZ '2000-01-01 00:00:00+00'"

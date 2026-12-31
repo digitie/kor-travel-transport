@@ -102,7 +102,7 @@ accepted)에서는 odroid의 PG에 이 DB를 **만들지 않는다**(Manager db-
 | job | KST schedule | 저장 대상 | 호출량 경계 |
 | --- | --- | --- | --- |
 | `realtime_collection_job` | 5분 | 공항 주차·요금(→ 기준정보 본문 준비) + 고속도로 소통·돌발 snapshot, 한 run에서 독립 사슬 | 기존 rate-limit/backoff, KREX quota/backoff |
-| `fuel_collection_job` | 매일 00:00, 06:40, 16:00 | 주유소·유가 snapshot | Playwright provider throttle |
+| `fuel_collection_job` | 매일 00:33, 06:07, 12:14, 18:48 | 주유소·유가 snapshot | Playwright provider throttle |
 | `rail_reference_collection_job` | 매일 03:00 due 평가 | KRIC 공개 XLSX와 일반철도·KTX 역 목록 | 원천별 마지막 성공일부터 한국 날짜로 15일 뒤 |
 | `general_rail_timetable_collection_job` | 매일 02:30 due 평가 | TAGO 일반철도 시간표 | 마지막 성공일부터 한국 날짜로 3일 뒤, 실패 시 다음 날 재시도 |
 | `maritime_reference_collection_job` | 매월 1·4·7…일 04:12 | 항구·터미널·선박종류 기준정보 | data.go.kr 요청 세 건을 순차 실행 |

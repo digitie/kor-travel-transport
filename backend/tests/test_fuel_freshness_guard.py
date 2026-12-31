@@ -112,7 +112,7 @@ def test_thresholds_are_two_cycles_eighty_percent_and_the_export_stale_threshold
         export = REFERENCE_STALE_AFTER[source]
         assert fuel_freshness_thresholds(source) == (2 * cycle, 0.8 * export, export)
     # 현재 운영 값(런북 표의 기준). export 기준을 바꾸면 위험·만료가 같이 바뀐다(아래 테스트).
-    assert fuel_freshness_thresholds(OPINET_SOURCE)[0] == timedelta(hours=17, minutes=20)
+    assert fuel_freshness_thresholds(OPINET_SOURCE)[0] == timedelta(hours=12, minutes=41)
     assert fuel_freshness_thresholds(REST_AREA_FUEL_SOURCE)[:2] == (timedelta(hours=8), timedelta(hours=9, minutes=36))
 
 
@@ -147,8 +147,8 @@ def test_fuel_freshness_cycles_and_schedules_follow_the_definitions():
 
 
 @pytest.mark.parametrize(("source", "age", "failed", "in_flight", "level", "cause"), [
-    (OPINET_SOURCE, timedelta(hours=15), True, False, "ok", "failed"),  # 실패 1회는 경보하지 않는다
-    (OPINET_SOURCE, timedelta(hours=18), True, False, "warning", "failed"),  # 연속 2회 실패 — 다음 실패면 export 503
+    (OPINET_SOURCE, timedelta(hours=12, minutes=41), True, False, "ok", "failed"),  # 실패 1회는 경보하지 않는다
+    (OPINET_SOURCE, timedelta(hours=12, minutes=41, seconds=1), True, False, "warning", "failed"),
     # 실패 1회 뒤 다음 정기 실행이 수집 중: claim은 이전 오류를 지우지 않지만 진행 중이면 실패로 세지 않는다(P2-1).
     (OPINET_SOURCE, timedelta(hours=18), True, True, "ok", "running"),
     (OPINET_SOURCE, timedelta(hours=18), False, False, "ok", "none"),
@@ -230,7 +230,7 @@ async def test_lost_run_closed_by_recovery_records_a_failed_attempt_without_touc
         now = now_utc()
         claimed = now - timedelta(hours=1)
         last_success = now - timedelta(hours=9)
-        next_due = claimed + timedelta(hours=7, minutes=45)
+        next_due = next_fuel_due(claimed)
         await _add(
             factory,
             _state(last_success_at=last_success, last_started_at=claimed, next_due_at=next_due),
@@ -561,7 +561,7 @@ def test_alert_lines_dedupe_same_level_and_report_changes_immediately():
     assert line.startswith(f"{FUEL_FRESHNESS_EVENT}.warning source={OPINET_SOURCE} age_seconds=61200 ")
     expired = int(REFERENCE_STALE_AFTER[OPINET_SOURCE].total_seconds())
     assert line.endswith(
-        f"cause=failed last_attempt_failed=true warning_after_seconds=62400 "
+        f"cause=failed last_attempt_failed=true warning_after_seconds=45660 "
         f"critical_after_seconds={int(0.8 * expired)} expired_after_seconds={expired}")
     alerts.commit(lines[0])
     # 같은 단계는 재경보 간격 전에는 다시 남기지 않는다.
@@ -794,7 +794,7 @@ def test_lost_record_reads_as_one_failed_attempt_across_t1_t4_public_and_admin(e
     async def seed(session) -> None:
         await _seed_fuel_station(session, seen_at=success_at)
         await _set_state(session, OPINET_SOURCE, last_success_at=success_at, last_started_at=claimed, last_error=None,
-                         next_due_at=claimed + timedelta(hours=7, minutes=45))
+                         next_due_at=next_fuel_due(claimed))
         session.add(_fuel_run(claimed - timedelta(seconds=1), status="failed", orchestrator_run_id="dead"))
 
     _run(export_client, seed)
@@ -815,6 +815,7 @@ def test_lost_record_reads_as_one_failed_attempt_across_t1_t4_public_and_admin(e
     assert LOST_FUEL_ATTEMPT_ERROR not in str(public)
     # 관리 상태: 실행 소실을 원인 미상 실패와 구분한다.
     providers = {row["source"]: row for row in export_client.get("/v1/transport/providers").json()["items"]}
+    assert providers[OPINET_SOURCE]["interval_seconds"] == 6 * 3600
     assert providers[OPINET_SOURCE]["error_code"] == "collection_lost"
 
 

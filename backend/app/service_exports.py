@@ -119,12 +119,8 @@ CURRENT_SET_WINDOW = timedelta(days=3)
 #: 돌발 활성 집합은 5분 수집이 이보다 오래 성공하지 못하면 내주지 않는다(소비자가 해소로 오판).
 INCIDENT_ACTIVE_SET_MAX_AGE = timedelta(minutes=30)
 #: 참조 데이터 stale 기준 — 마지막 **성공** 수집에서 이만큼 지나면 503(그 사이의 실패한 시도는 503 사유가
-#: 아니다). 정기 주기(유가 8시간·휴게소 1일·휴게소 유가 4시간)의 약 3배. 오피넷은 공개 API의 유가
-#: 신선도(`FUEL_STALE_AFTER`, 24시간)에 유가 수집 한 번의 상한(`FUEL_FETCH_TIMEOUT_SECONDS`, 3.5시간)을 더한다.
-#: 유예는 첫 성공의 **완료** 시각부터 재는데 다음 정기 시도는 시작 기준 8시간 tick이라, 세 번째 시도가 첫 성공보다
-#: 오래 걸리면 그 차이만큼 503이 났다(남은 틈 (1) — docs/architecture/service-exports.md §4, ADR-013 결정 3,
-#: 감사 G1-F4(a), 2026-11-24). 공개 화면의 유가
-#: 신선도 표시는 그대로 24시간이고, Map Valkey max_age(48시간)보다 작게 둔다.
+#: 아니다). 오피넷 정기 회차는 하루 네 번이다. 공개 API 신선도 24시간에 수집 상한 3.5시간을 더한
+#: export 유예를 유지한다(docs/architecture/service-exports.md §4). 휴게소와 휴게소 유가는 정기 주기의 3배다.
 REFERENCE_STALE_AFTER = {
     OPINET_SOURCE: FUEL_STALE_AFTER + timedelta(seconds=FUEL_FETCH_TIMEOUT_SECONDS),
     REST_AREA_SOURCE: timedelta(days=3),

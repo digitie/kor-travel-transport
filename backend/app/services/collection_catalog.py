@@ -29,9 +29,9 @@ from app.services.ev_status import INTERVAL as EV_STATUS_INTERVAL
 #: 사건 돌발·소통·주차를 5분마다 받는다. 정각의 다른 작업을 피해 1분에 시작한다.
 REALTIME_INTERVAL_MINUTES = 5
 REALTIME_PHASE_MINUTES = 1
-#: KST 00:00, 06:40, 16:00이 정기 회차다. 나머지 시각은 실패한 회차의 재시도다(`definitions.FUEL_RETRY_OFFSETS`).
-#: 조합에 딸려 온 시각(00:40, 01:00 등)은 `_fuel_tick_should_run`이 버린다. 새 schedule을 더하면 Manager의 배포 허용 목록도 바꿔야 한다.
-FUEL_CRON = "0,15,40,55 0,1,3,6,7,9,16,17,19 * * *"
+#: KST 00:33, 06:07, 12:14, 18:48이 정기 회차다. 각 회차 뒤에 조건부 재시도 시각을 둔다(`definitions.FUEL_RETRY_OFFSETS`).
+#: 조합에 딸려 온 시각(00:07, 01:03 등)은 `_fuel_tick_should_run`이 버린다. 새 schedule을 더하면 Manager의 배포 허용 목록도 바꿔야 한다.
+FUEL_CRON = "3,7,14,22,29,33,48 0,1,3,6,7,9,12,13,15,18,19,20,22 * * *"
 HIGHWAY_RETENTION_SCHEDULE_CRON = "20 4 * * *"
 PARKING_ARCHIVE_SCHEDULE_CRON = "10 5 * * *"
 #: 전기차 충전소의 정기 시각.
@@ -94,8 +94,9 @@ _ENTRIES = (
           api="15158681", source="한국공항공사, 인천국제공항공사, 한국도로공사",
           edit=EditRule(locked_reason="실시간 화면과 지연 판정이 5분 간격을 기준으로 한다")),
     _spec("fuel_collection", "전국 주유소 유가", "price", "주유소와 충전소의 위치, 유종별 가격", FUEL_CRON,
-          "하루 세 번 받고 다른 큰 작업과 겹치지 않는다(소유자 결정).",
-          regular_cron=("0 0,16 * * *", "40 6 * * *"), text="하루 3번 00:00, 06:40, 16:00, 실패하면 15분, 1시간 15분, 3시간 15분 뒤 다시", owner=True,
+          "하루 네 번 정해진 시각에 받는다(소유자 결정).",
+          regular_cron=("33 0 * * *", "7 6 * * *", "14 12 * * *", "48 18 * * *"),
+          text="하루 4번 00:33, 06:07, 12:14, 18:48, 지역 목록 부족 또는 회차 누락 시 15분, 1시간 15분, 3시간 15분 뒤 다시 확인", owner=True,
           source="한국석유공사 오피넷", quota=_NO_QUOTA, apply_url=NOT_REQUIRED,
           docs_url="https://www.opinet.co.kr/searRgSelect.do"),
     _spec("kric_timetable_collection", "도시철도 시간표", "timetable", "도시철도 역마다 요일별 열차 시각", "0 * * * *",
@@ -117,7 +118,7 @@ _ENTRIES = (
           quota=_NO_QUOTA, apply_url=NOT_REQUIRED, docs_url="https://data.kric.go.kr",
           cadence=Cadence(every="6개월에 한 번", mode="retry")),
     _spec("ferry_timetable_collection", "여객선 시간표", "timetable", "항로마다 출항 시각, 배 이름, 요금", "15 2-22/4 * * *",
-          "유가 수집(00:00, 06:40, 16:00)과 겹치지 않는다(소유자 결정).", owner=True, api="15098523", source="국토교통부 TAGO"),
+          "유가 정기 수집과 시작 시각을 달리한다(소유자 결정).", owner=True, api="15098523", source="국토교통부 TAGO"),
     _spec("maritime_reference_collection", "해운 기준정보", "reference", "여객선 터미널, 항구, 배 종류", "12 4 */3 * *",
           "03:00에 시작하던 다른 작업과 겹치지 않는다(소유자 결정).", owner=True, api="15098523", source="국토교통부 TAGO, 해양수산부"),
     _spec("vadahub_reference_collection", "도선과 여객터미널 위치", "reference", "여객터미널, 도선장과 도선 항로의 위치",

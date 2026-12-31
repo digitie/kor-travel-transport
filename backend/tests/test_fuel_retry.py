@@ -2,7 +2,7 @@
 
 운영(odroid, 2026-11-11~23) 유가 정기 run 36건 중 15건이 실패했다. 실패한 시도를 같은 run 안의 Dagster
 step 재시도나 관리자 "재시도"로 다시 할 때, 서비스는 (1) 직전 시도가 실패였을 때만 정기 예약을 앞당기고
-(2) 정기 예약 자체(다음 8시간 tick)는 옮기지 않아야 한다. 고속도로 저장은 상태 행 갱신을 commit 직전에 둬서
+(2) 정기 예약 자체(다음 정기 tick)는 옮기지 않아야 한다. 고속도로 저장은 상태 행 갱신을 commit 직전에 둬서
 places revision 행 잠금으로 다른 수집기의 상태 claim을 막지 않아야 한다.
 """
 
@@ -73,7 +73,7 @@ def test_retry_after_a_failed_attempt_runs_without_moving_the_regular_reservatio
     assert second["status"] == "success"
     assert calls == 2
     assert after.last_error is None
-    # 재시도는 실패한 시도의 예약(시작 + 주기 - 여유 = 다음 정기 tick)을 그대로 둔다.
+    # 재시도는 실패한 시도의 예약(다음 정기 tick - 여유)을 그대로 둔다.
     assert serialize_utc(after.next_due_at) == serialize_utc(before["next_due_at"])
     assert serialize_utc(after.last_started_at) > serialize_utc(before["last_started_at"])
     assert second["fuel_ready"] is True

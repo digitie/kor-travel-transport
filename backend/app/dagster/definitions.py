@@ -165,9 +165,8 @@ MIN_RETRY_BUDGET_SECONDS = 2 * 60 * 60
 AUTO_RETRY_ERROR_CODES = frozenset({
     "OPINET_BROWSER_TIMEOUT", "OPINET_BROWSER_RESOURCE_POLICY", "DATABASE_RETRYABLE",
 })
-#: 유가 정기 시각은 `FUEL_REGULAR_TIMES`(KST 00:00, 06:40, 16:00)다. 아래는 지역 목록이 모자라 실패한 회차를 그 시각에서 다시 시도하는 간격이다(소유자 승인 2026-12-23, ADR-013 개정).
-#: 자정 회차의 마지막 재시도(03:15)가 상한 가까이 걸리면 06:40까지 끝나지 않을 수 있다. 그러면 06:40 tick은 합쳐지고, 아침 회차는
-#: 자기 재시도 시각(06:55, 07:55, 09:55)이 시작한다(`fuel_retry_due`). 겹치지도 빠지지도 않는다.
+#: 지역 목록 부족으로 실패했거나 앞 run 때문에 놓친 회차만 다시 시도한다.
+#: 네 회차 모두 마지막 재시도가 다음 정기 시각을 넘길 수 있다. 겹친 tick을 합치고 다음 회차의 재시도 때 다시 판정한다.
 FUEL_RETRY_OFFSETS = (timedelta(minutes=15), timedelta(hours=1, minutes=15), timedelta(hours=3, minutes=15))
 #: 재시도 시각보다 이만큼 늦게 평가된 tick은 버린다. 늦게 시작한 재시도가 다음 정기 회차와 겹치지 않게 한다.
 FUEL_RETRY_MAX_LATENESS = timedelta(minutes=30)
@@ -1835,7 +1834,7 @@ def reference_export_prepare_job() -> None:
 #: 주차 통계 보관 적재의 정기 실행(소유자 결정 2026-11-24: **적재만** 자동, 정리·원본 삭제는 수동 유지 —
 #: `prune_parking_raw`는 계속 항상 거부). 2026-12-01 소유자 결정으로 주 1회 → **매일**: 첫 주간 run(11-30)이 240초 예산에 약 1.5일만
 #: 적재해 매주 약 5.5일씩 밀렸다. 하루 새 분량은 배치 하나(약 2~3분)라 매일이면 예산 안에서 따라간다. 밀린 분량은 수동 backfill 한 번으로
-#: 따라잡는다(docs/architecture/parking-retention.md). 매일 05:10 KST: 유가 브라우저 수집(00:00 시작, 보통 1~2시간·최대 3.5시간)과
+#: 따라잡는다(docs/architecture/parking-retention.md). 매일 05:10 KST: 유가 브라우저 수집(00:33 시작, 보통 1~2시간·최대 3.5시간)과
 #: 새벽 기준정보 job(02:30~04:45)이 끝난 뒤다. 늘 도는 것은 5분 공항·고속도로와 매시 정각 KRIC 시간표뿐이다.
 #: 수동 실행 기본값(예전 동작: 배치 1개, 공항 버킷 144, busy면 바로 끝냄).
 PARKING_ARCHIVE_DEFAULT_BUCKETS = 144
@@ -2063,7 +2062,7 @@ def highway_retention_job() -> None:
     prune_highway_traffic_history()
 
 
-# 재시도 대기(고정 300초)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 하루 3회라 step 프로세스 비용은 작다.
+# 재시도 대기(고정 300초)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 정기 하루 4회라 step 프로세스 비용은 작다.
 @_jobs.job(tags={"kortraveltransport/run_group": "fuel"})
 def fuel_collection_job() -> None:
     collect_fuel_transport()

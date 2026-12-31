@@ -1527,7 +1527,7 @@ def test_fuel_next_due_is_measured_from_the_collection_start(tmp_path: Path) -> 
 
 
 def test_in_process_fuel_scheduler_wakes_at_a_regular_time(tmp_path: Path) -> None:
-    """tick 없는 in-process scheduler는 당긴 폭을 되돌려 정기 시각까지 기다린다(하루 3회 이하)."""
+    """tick 없는 in-process scheduler는 당긴 폭을 되돌려 정기 시각까지 기다린다(하루 4회 이하)."""
     from app.services.transport_collection import FUEL_NEXT_DUE_START_SLACK, FUEL_REGULAR_TIMES
 
     provider = FakeTransportProvider()
@@ -1564,15 +1564,15 @@ def test_fuel_failure_keeps_the_claimed_start_reservation(tmp_path: Path) -> Non
 
 
 def test_regular_ticks_keep_one_failure_inside_the_export_grace(tmp_path: Path, monkeypatch) -> None:
-    """정기 tick 타임라인: 00:00 tick 성공(완료 01:40) → 06:40 tick이 건너뛰지 않고 돈다 → 시간 초과 실패 →
-    16:00 tick도 돈다 → 다음 00:00 tick이 마지막 성공에서 24시간 안에 다시 돈다.
+    """정기 tick 타임라인: 00:33 tick 성공(완료 02:13) → 06:07 tick이 건너뛰지 않고 돈다 → 시간 초과 실패 →
+    12:14 tick도 돈다 → 다음 날 00:33 tick이 마지막 성공에서 24시간 안에 다시 돈다.
 
-    시작 지연은 run마다 다르다(00:00 tick은 5분, 06:40 tick은 30초). 그래도 06:40 tick이 due여야 한다.
+    시작 지연은 run마다 다르다(00:33 tick은 5분, 06:07 tick은 30초). 그래도 06:07 tick이 due여야 한다.
     """
     from app.service_exports import REFERENCE_STALE_AFTER
     from app.services import transport_collection
 
-    day = datetime(2026, 10, 23, 15, 0, tzinfo=timezone.utc)  # 00:00 KST tick
+    day = datetime(2026, 10, 23, 15, 33, tzinfo=timezone.utc)  # 00:33 KST tick
     clock = {"now": day}
     monkeypatch.setattr(transport_collection, "now_utc", lambda: clock["now"])
     settings = build_settings(tmp_path)
@@ -1589,26 +1589,26 @@ def test_regular_ticks_keep_one_failure_inside_the_export_grace(tmp_path: Path, 
                 TransportCollectionState.source == OPINET_SOURCE))
 
         async with factory() as session:
-            # 00:00 tick, 5분 늦게 시작, 01:40에 수집 완료 → 성공.
+            # 00:33 tick, 5분 늦게 시작, 02:13에 수집 완료 → 성공.
             clock["now"] = day + timedelta(minutes=5)
             provider.observed_at = day + timedelta(hours=1, minutes=40)
             assert (await service.collect(session, trigger="test", scope="fuel"))["status"] == "success"
             success_at = serialize_utc((await state(session)).last_success_at)
 
-            # 06:40 tick, 30초 늦게 시작 → due여야 한다(시작 + 8시간으로 재면 건너뛴다).
-            clock["now"] = day + timedelta(hours=6, minutes=40, seconds=30)
+            # 06:07 tick, 30초 늦게 시작 → due여야 한다(시작 + 8시간으로 재면 건너뛴다).
+            clock["now"] = day + timedelta(hours=5, minutes=34, seconds=30)
             assert await service._fuel_is_due(session)
 
-            async def timeout_at_1010():
-                clock["now"] = day + timedelta(hours=10, minutes=10)
+            async def timeout_at_0937():
+                clock["now"] = day + timedelta(hours=9, minutes=4)
                 raise TimeoutError()
-            provider.collect_fuel = timeout_at_1010
+            provider.collect_fuel = timeout_at_0937
             assert (await service.collect(session, trigger="test", scope="fuel"))["status"] == "failed"
 
-            # 실패해도 예약은 시작에서 잰 그대로라 16:00 tick이 돈다.
-            clock["now"] = day + timedelta(hours=16, seconds=30)
+            # 실패해도 예약은 시작에서 잰 그대로라 12:14 tick이 돈다.
+            clock["now"] = day + timedelta(hours=11, minutes=41, seconds=30)
             assert await service._fuel_is_due(session)
-            # 다음 00:00 tick은 due이고, 그때 마지막 성공은 아직 export 유예(24시간) 안이다.
+            # 다음 날 00:33 tick은 due이고, 그때 마지막 성공은 아직 export 유예(24시간) 안이다.
             clock["now"] = day + timedelta(hours=24, seconds=30)
             assert await service._fuel_is_due(session)
             assert clock["now"] - success_at < REFERENCE_STALE_AFTER[OPINET_SOURCE]

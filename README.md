@@ -84,7 +84,7 @@
 고속도로 소통·돌발은 `python-krex-api`의 `traffic.flow`/`traffic.incident`를 사용하고,
 오피넷 지역별 공개 화면은 `python-opinet-api`의 `OpinetBrowserCollector`를 사용한다.
 Playwright 수집은 공식 Open API 대체가 아니라 공개 화면의 실험적 수집이며, 전국 수집은
-하루 3번(KST 00:00, 06:40, 16:00)이다.
+하루 4번(KST 00:33, 06:07, 12:14, 18:48)이다.
 
 현재 실시간 기본 수집원은 `15056803`이며, 인천 주차/요금 API는 별도 플래그로 분리되어 있다.
 비행편 정보는 주차 현황 수집과 분리된 조회용 API이며, 하루 흐름 오버레이 차트의 마커 표시 용도로만 사용한다.
@@ -217,7 +217,7 @@ OPINET_BROWSER_TIMEOUT_MS=60000
   `collection_runs.trigger=transport_scheduler`로 분리한다.
 - 고속도로 소통·돌발은 기본 5분 주기(`TRANSPORT_COLLECT_INTERVAL_SECONDS`)로 저장한다.
   소통 행과 돌발 행은 각각 `(source, identity_key, observed_at)` unique로 중복을 막는다.
-- 오피넷 Playwright 수집은 하루 3번(KST 00:00, 06:40, 16:00)이다. 화면 자동화가 실패하면 오류를 숨기지 않고
+- 오피넷 Playwright 수집은 하루 4번(KST 00:33, 06:07, 12:14, 18:48)이다. 화면 자동화가 실패하면 오류를 숨기지 않고
   `transport_collection_states`와 `raw_api_responses`에 남긴다.
 
 동작 방식:

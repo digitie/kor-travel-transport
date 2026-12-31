@@ -25,11 +25,12 @@ JOB_LABELS.rest_area_food_collection_job = "휴게소 먹거리";
 JOB_LABELS.vadahub_reference_collection_job = "배편 항로·시설 기준자료";
 JOB_LABELS.airport_collection_job = "공항 주차·요금 (옛 작업)";
 JOB_LABELS.highway_collection_job = "고속도로 소통·돌발 (옛 작업)";
-export function jobBudgetSeconds(job: string) { return ["ferry_timetable_collection_job", "kric_timetable_collection_job"].includes(job) ? 4 * 3600 : job === "fuel_collection_job" ? 2 * 3600 + 600 : job.includes("reference") ? 3600 : 600; }
-/** `FUEL_CRON`(backend `app/dagster/definitions.py`). 정기 시각과 재시도 시각을 한 cron에 담아 그대로 풀면 매시 도는 것처럼 보인다. */
-const FUEL_CRON = "0,15,40,55 0,1,3,6,7,9,16,17,19 * * *";
+export function jobBudgetSeconds(job: string) { return ["ferry_timetable_collection_job", "kric_timetable_collection_job", "fuel_collection_job"].includes(job) ? 4 * 3600 : job.includes("reference") ? 3600 : 600; }
+/** `FUEL_CRON`(backend `app/services/collection_catalog.py`). 정기 시각과 재시도 시각을 한 cron에 담아 그대로 풀면 매시 도는 것처럼 보인다. */
+export const FUEL_TIMES = "매일 00:33 · 06:07 · 12:14 · 18:48";
+const FUEL_CRON = "3,7,14,22,29,33,48 0,1,3,6,7,9,12,13,15,18,19,20,22 * * *";
 export function scheduleDescription(cron: string) {
-  if (cron === FUEL_CRON) return "매일 00:00 · 06:40 · 16:00 (지역 목록이 모자라 실패하면 15분, 1시간 15분, 3시간 15분 뒤 다시 시도)";
+  if (cron === FUEL_CRON) return `${FUEL_TIMES} (지역 목록 부족 또는 회차 누락 시 15분, 1시간 15분, 3시간 15분 뒤 다시 확인)`;
   const [minute, hour, day, month, weekday] = cron.split(" ");
   if (day !== "*" || month !== "*" || weekday !== "*") return "개별 실행 규칙 (상세 확인)";
   if (minute?.startsWith("*/") && hour === "*") return `${minute.slice(2)}분마다`;
