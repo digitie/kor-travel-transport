@@ -234,8 +234,8 @@ for (const text of [100, 200]) test(`낮은 휴대폰에서 글자 ${text}%여�
   const chip = (await chipOf(page).boundingBox())!, locate = (await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).boundingBox())!;
   expect(chip.x + chip.width).toBeLessThanOrEqual(locate.x);
   expect(Math.abs(chip.y - locate.y)).toBeLessThan(2);
-  const credit = await page.locator(".maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib").boundingBox();
-  if (credit) expect(credit.x + credit.width).toBeLessThanOrEqual(chip.x);
+  const credit = (await page.locator(".maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib").boundingBox())!;
+  expect(credit.x + credit.width).toBeLessThanOrEqual(chip.x);
 });
 
 for (const width of [390, 1440]) test.describe(`${width}px`, () => {

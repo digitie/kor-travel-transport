@@ -118,7 +118,11 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
         go(spot, { byHand: true });
       }, 500);
     }
-    else go(spot, { byHand: true });
+    else {
+      // 아직 열리지 않은 상세의 자리로 다시 끌려가지 않게 한다.
+      if (arriving.current) arriving.current = home.current = undefined;
+      go(spot, { byHand: true });
+    }
   }, [go]);
 
   // 지도를 내리면 끝나지 않은 이동을 잊는다.
