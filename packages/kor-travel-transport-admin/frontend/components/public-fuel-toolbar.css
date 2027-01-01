@@ -50,12 +50,12 @@
 .public-fuel-location-status > p { flex: 1 1 10rem; }
 .public-fuel-location-status > .public-fuel-location-retry { min-height: 48px; padding-inline: 18px; border: 0; border-radius: 24px; background: var(--surface-subtle); font-size: .875rem; }
 
-/* 앱이 지도를 옮긴 뒤 직전 자리로 돌아가는 칩. 위쪽 칩 아래의 가운데에 둔다. */
-.public-fuel-trail-slot { position: absolute; z-index: 7; top: calc(var(--fuel-top-height, 104px) + 10px); right: 12px; left: 12px; display: flex; justify-content: center; pointer-events: none; }
+/* 앱이 지도를 옮긴 뒤 직전 자리로 돌아가는 칩. 위쪽 칩 아래의 왼쪽에 둔다. 가운데에는 옮겨 간 주유소의 표식이 놓인다. */
+.public-fuel-trail-slot { position: absolute; z-index: 7; top: calc(var(--fuel-top-height, 104px) + 10px); right: 12px; left: 12px; display: flex; pointer-events: none; }
 .public-fuel-trail { min-height: 40px; pointer-events: auto; box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 24%, transparent); }
 .public-fuel-trail::after { inset: -4px 0; }
-/* 낮은 휴대폰에서는 옮겨 간 주유소가 지도 가운데 위쪽에 놓인다. 단추를 왼쪽에 두어 표식을 덮지 않는다. */
-@media (max-width: 1023px) { .public-fuel-trail-slot { justify-content: flex-start; } }
+/* 넓은 화면은 상세가 왼쪽에 카드로 뜨므로 그 오른쪽으로 비킨다. */
+@media (min-width: 75rem) and (min-height: 30.01rem) { .public-fuel-surface:has(.public-fuel-detail-layer) .public-fuel-trail-slot { left: 418px; } }
 /* 지도가 한 줄만 남는 낮은 화면에서는 그림만 남겨 내 위치 단추와 같은 줄에 둔다. */
 @media (max-width: 599px) and (max-height: 640px) {
   .public-fuel-trail-slot { justify-content: flex-end; }

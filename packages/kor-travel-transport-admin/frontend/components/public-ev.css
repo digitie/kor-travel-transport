@@ -111,7 +111,6 @@
   .ev-trail svg { width: 18px; height: 18px; }
   @media not all and (min-width: 64rem) { @media not all and (min-width: 37.5rem) and (max-height: 30rem) { .ev-view[data-detail] .ev-trail-slot { visibility: hidden; } } }
   @media (min-width: 64rem), (min-width: 37.5rem) and (max-height: 30rem) { .ev-trail-slot { top: max(12px, env(safe-area-inset-top)); left: calc(var(--kt-map-edge) + 12px); } }
-  @media (min-width: 64rem) { .ev-trail-slot { justify-content: center; } }
   @media (min-width: 75rem) and (min-height: 30.01rem) { .ev-view[data-detail] .ev-trail-slot { left: calc(var(--kt-map-edge) + 418px); } }
   .ev-view .kt-map-shell-detail .kt-detail-sheet-header { align-items: center; }
   .ev-view .ev-station-title { flex-direction: column; align-items: flex-start; gap: 2px; }
