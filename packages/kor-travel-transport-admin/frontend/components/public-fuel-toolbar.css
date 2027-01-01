@@ -50,6 +50,23 @@
 .public-fuel-location-status > p { flex: 1 1 10rem; }
 .public-fuel-location-status > .public-fuel-location-retry { min-height: 48px; padding-inline: 18px; border: 0; border-radius: 24px; background: var(--surface-subtle); font-size: .875rem; }
 
+/* 앱이 지도를 옮긴 뒤 직전 자리로 돌아가는 칩. 위쪽 칩 아래의 왼쪽에 둔다. 가운데에는 옮겨 간 주유소의 표식이 놓인다. */
+.public-fuel-trail-slot { position: absolute; z-index: 7; top: calc(var(--fuel-top-height, 104px) + 10px); right: 12px; left: 12px; display: flex; pointer-events: none; }
+.public-fuel-trail { min-height: 40px; pointer-events: auto; box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 24%, transparent); }
+.public-fuel-trail::after { inset: -4px 0; }
+/* 넓은 화면은 상세가 왼쪽에 카드로 뜨므로 그 오른쪽으로 비킨다. */
+@media (min-width: 75rem) and (min-height: 30.01rem) { .public-fuel-surface:has(.public-fuel-detail-layer) .public-fuel-trail-slot { left: 418px; } }
+/* 지도가 한 줄만 남는 낮은 화면에서는 그림만 남겨 내 위치 단추와 같은 줄에 둔다. */
+@media (max-width: 29.99rem) and (max-height: 640px) {
+  .public-fuel-surface:has(.public-fuel-trail) .maplibregl-ctrl-bottom-right { max-width: calc(100% - 124px); }
+  .public-fuel-trail-slot { top: auto; right: calc(68px + env(safe-area-inset-right)); bottom: var(--fuel-map-foot); justify-content: flex-end; }
+  .public-fuel-trail { width: 48px; min-height: 48px; padding: 0; justify-content: center; border-radius: 24px; }
+  .public-fuel-trail::after { inset: 0; }
+  .public-fuel-trail > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* 좁은 화면은 상세 시트가 열리면 지도가 얼마 남지 않는다. 뒤로 가기는 상세부터 닫는다. */
+@media (max-width: 1023px) { .public-fuel-surface[style*="--fuel-detail-cover"] .public-fuel-trail-slot { visibility: hidden; } }
+
 /* 바탕지도 안내는 내 위치 단추와 8px 띄운다. */
 .public-fuel-surface [data-slot="basemap-notice"] { inline-size: min(26rem, calc(100% - .75rem - 68px - env(safe-area-inset-right))); max-block-size: calc(100% - var(--kt-basemap-bottom) - var(--fuel-notice-top)); overflow-y: auto; }
 .public-fuel-surface [data-slot="basemap-notice"] :is(button, a) { min-block-size: 48px; }
@@ -209,7 +226,7 @@
   .public-fuel-region { box-shadow: inset 0 0 0 1px var(--control-line); }
   .public-fuel-chip:not(.public-fuel-filter-trigger, [aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--line); }
   .public-fuel-location-status { border: 1px solid var(--line); }
-  .public-fuel-surface .kt-map-stage-overlays { top: max(12px, env(safe-area-inset-top)); }
+  .public-fuel-surface .kt-map-stage-overlays, .public-fuel-trail-slot { top: max(12px, env(safe-area-inset-top)); }
   .fuel-station-panel { grid-area: 2 / 1; justify-self: stretch; max-width: none; max-height: none; margin: 0; padding-inline: env(safe-area-inset-left) 0; border-radius: 0; box-shadow: none; overflow-y: auto; overscroll-behavior: contain; }
   .fuel-station-panel::before { display: none; }
   .fuel-station-panel > header { padding-top: 4px; }

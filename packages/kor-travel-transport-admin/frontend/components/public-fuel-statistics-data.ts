@@ -76,17 +76,23 @@ function useStatisticsResource<T>(path: string | null, reload: number, schema: S
   return { pending: Boolean(path) && !current?.data && !current?.error, retrying: Boolean(current?.retrying), data: current?.data, error: current?.error, at: current?.at, previous: state.last };
 }
 
+const FROM_MAP_STATE = "fuelFromMap";
+/** 이 방문 기록이 지도의 통계 단추로 열렸는지. */
+export function openedFromMap() {
+  return new URLSearchParams(window.location.search).get(FROM_MAP_PARAM) === "map" || window.history.state?.[FROM_MAP_STATE] === true;
+}
+
 /**
  * 화면 상태를 URL에 남긴다(공유·새로고침 시 같은 화면). 뒤로 가기 기록은 늘리지 않는다. 지역은 실제로 보이는(응답에 맞춘)
  * 지역을 쓴다 — 유종을 바꿔 다른 지역으로 바뀌었으면 링크도 그 지역이다. Next가 `history.replaceState`를 라우터 상태와 맞춘다.
- * 지도에서 온 표시(`from=map`)는 첫 렌더에 읽고 여기서 지운다.
+ * 지도에서 온 표시(`from=map`)는 주소에서 지우고 이 방문 기록에 옮겨, 새로고침한 뒤에도 "유가 지도"가 앞의 지도로 돌아가게 한다.
  */
 function useViewInUrl(view: PublicFuelStatisticsView, keepProduct: boolean) {
   const query = statisticsViewQuery(view, { keepProduct });
   useEffect(() => {
     try {
       const next = `${window.location.pathname}${query ? `?${query}` : ""}`;
-      if (`${window.location.pathname}${window.location.search}` !== next) window.history.replaceState(null, "", next);
+      if (`${window.location.pathname}${window.location.search}` !== next) window.history.replaceState(openedFromMap() ? { [FROM_MAP_STATE]: true } : null, "", next);
     } catch { /* 주소를 바꿀 수 없는 환경에서도 화면은 그대로 쓴다. */ }
   }, [query]);
 }
@@ -108,7 +114,7 @@ function useRefreshWhenStale(loadedAt: number | undefined, refresh: () => void) 
 
 function initialState(search: URLSearchParams) {
   const fitted = fitProductToArea(parseStatisticsView(search));
-  return { view: fitted.view, replacedProduct: fitted.replaced, fromMap: search.get(FROM_MAP_PARAM) === "map",
+  return { view: fitted.view, replacedProduct: fitted.replaced,
     // 링크가 유종을 정했는가(`product`가 아는 코드). 기본값 휘발유나 고속도로라 바꾼 휘발유를 사용자가 고른 것처럼 지도에 넘기지 않는다.
     productChosen: mapProductFromSearch(search) !== null && !fitted.replaced };
 }
@@ -159,7 +165,7 @@ export function usePublicFuelStatistics() {
   };
   const substitution = selected && !current.pending ? regionSubstitution(view, region, knownRegionLabel(view.region)) : null;
   return {
-    view, update, list, current, selected, region, scope, trend, to, substitution, replacedProduct, fromMap: initial.fromMap, productChosen,
+    view, update, list, current, selected, region, scope, trend, to, substitution, replacedProduct, productChosen,
     retryCurrent: () => setListReload(value => value + 1), retryTrend: () => setTrendReload(value => value + 1),
   };
 }

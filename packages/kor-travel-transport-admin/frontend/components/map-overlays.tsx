@@ -142,8 +142,8 @@ const heading = new WeakMap<maplibregl.Map, maplibregl.LngLatLike>();
 function cameraWithPrevious(map: maplibregl.Map, target: [number, number], user?: [number, number]) {
   const previous = user && map.getBounds().contains(user) ? user : heading.get(map) ?? map.getCenter();
   // 휴대폰은 지역 칸과 칩이 지도 위 약 110px를 가린다. 왼쪽 칸이 있는 화면은 지도 위가 비어 있다.
-  // 아래에는 축척과 출처가 있다.
-  const [top, bottom] = window.matchMedia(FUEL_PANEL).matches ? [64, 64] : [124, 104];
+  // 아래에는 축척과 출처가 있다. 높은 화면은 칩 아래의 "이전 위치로" 단추 자리도 비운다.
+  const [top, bottom] = window.matchMedia(FUEL_PANEL).matches ? [64, 64] : [map.getContainer().clientHeight < 480 ? 124 : 176, 104];
   return map.cameraForBounds(new maplibregl.LngLatBounds(target, target).extend(previous),
     { padding: { top, bottom, left: 56, right: 56 }, maxZoom: map.getZoom(), bearing: map.getBearing() });
 }
@@ -301,7 +301,7 @@ function outOfSight(map: maplibregl.Map, at: [number, number], next: Inset, [dx,
  * 내 위치)이 앞의 이동을 끊어도 여백이 중간값에 멈추지 않는다. 고른 장소가 가려지면 그 장소를 가운데로 옮긴다.
  * 상세를 연 채 지도를 직접 움직인 뒤에는 시트의 높이가 바뀌어도 여백만 고치고 보이는 지도는 그대로 둔다.
  */
-export function SideInset({ place, side }: { place: [number, number] | undefined; side: boolean }) {
+export function SideInset({ place, side, onSettle }: { place: [number, number] | undefined; side: boolean; onSettle?: (open: boolean) => void }) {
   const map = useMap();
   const open = place !== undefined;
   const placed = useRef(false), steered = useRef(false);
@@ -309,7 +309,7 @@ export function SideInset({ place, side }: { place: [number, number] | undefined
   useEffect(() => {
     steered.current = false;
     if (map === null || at === undefined) return;
-    const steer = (event: object) => { if (movedByHand(event)) steered.current = true; };
+    const steer = (event: object) => { if (movedByHand(event) && !("reopened" in event)) steered.current = true; };
     // 휠 확대는 movestart에 손짓을 담지 않는다. moveend로 보면 고르기 전에 굴린 휠까지 센다.
     map.on("movestart", steer); map.on("wheel", steer);
     return () => { map.off("movestart", steer); map.off("wheel", steer); };
@@ -331,9 +331,11 @@ export function SideInset({ place, side }: { place: [number, number] | undefined
     void of.once("moveend", () => heading.delete(of));
     of.easeTo({ center: target });
   });
+  const settled = useEffectEvent(() => onSettle?.(open));
   useEffect(() => {
     if (map === null) return;
     fit(map);
+    settled();
     // 시트의 높이는 가격 비교를 받거나 목록을 접으면 바뀐다. 이동 중이면 끝난 뒤에 맞춘다.
     let waiting = false;
     const settle = () => { waiting = false; fit(map); };

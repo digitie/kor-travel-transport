@@ -1,11 +1,28 @@
-import { useRef, useState, useEffect, useCallback } from "react";
+import {
+  useRef,
+  useState,
+  useEffect,
+  useCallback,
+  type RefObject,
+} from "react";
 import { Alert, AppState, Linking, ToastAndroid } from "react-native";
 import * as Location from "expo-location";
 import { activeSession } from "./auth";
 import { localFix } from "./locationFix";
-import type { Coord } from "./model";
+import type { Camera, Coord } from "./model";
 
-export function usePosition(auto: boolean, move: (p?: Coord) => void) {
+/** 내 위치로 가는 중이다. `from`은 단추를 눌러 떠난 자리이고, 앱이 스스로 찾을 때는 없다. */
+export type Seek = { from?: Camera };
+
+/**
+ * `auto`가 "watch"이면 위치 점만 다시 찾고 보던 지도는 옮기지 않는다.
+ * 권한 창이나 설정에 다녀오면 화면이 새로 선다. `seek`는 그 뒤에도 가던 곳으로 마저 가게 부르는 쪽이 지닌다.
+ */
+export function usePosition(
+  auto: boolean | "watch",
+  move: (p?: Coord) => void,
+  seek: RefObject<Seek | undefined>,
+) {
   const [pos, setPos] = useState<Coord>();
   const [locating, setLocating] = useState(false);
   const follow = useRef(false);
@@ -13,7 +30,7 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
   const resume = useRef(false);
   const stop = useRef(() => {});
   const locate = useCallback(
-    async (automatic = false) => {
+    async (automatic = false, following = true) => {
       const session = activeSession();
       if (!session) return;
       stop.current();
@@ -24,7 +41,8 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
         latest = 0;
       let watch: Location.LocationSubscription | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      follow.current = true;
+      follow.current = following;
+      if (following) seek.current ??= {};
       resume.current = false;
       setLocating(true);
       const signal = session.controller.signal;
@@ -65,7 +83,15 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
           gps
             ? "휴대전화의 위치 기능을 켜 주세요."
             : "앱에 위치 권한을 허용해 주세요.",
-          [{ text: "취소" }, { text: "설정", onPress: open }],
+          [
+            {
+              text: "취소",
+              onPress: () => {
+                seek.current = undefined;
+              },
+            },
+            { text: "설정", onPress: open },
+          ],
         );
       }
       function accept(value: Location.LocationObject | null, cached = false) {
@@ -81,6 +107,7 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
           return;
         }
         fresh = true;
+        seek.current = undefined;
         clearTimeout(timer);
         setLocating(false);
       }
@@ -158,10 +185,10 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
         }
       }
     },
-    [move],
+    [move, seek],
   );
   useEffect(() => {
-    if (auto) void locate(true);
+    if (auto) void locate(true, auto !== "watch");
     const sub = AppState.addEventListener("change", (s) => {
       if (s !== "active" || !activeSession()) return;
       if (resume.current && follow.current) {
@@ -198,6 +225,7 @@ export function usePosition(auto: boolean, move: (p?: Coord) => void) {
   }, [auto, locate, move]);
   const cancelFollow = useCallback(() => {
     follow.current = false;
-  }, []);
+    seek.current = undefined;
+  }, [seek]);
   return { pos, locate, locating, cancelFollow };
 }

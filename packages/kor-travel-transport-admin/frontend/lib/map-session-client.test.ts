@@ -30,3 +30,16 @@ it("콜백은 이 탭에서 시작한 요청만 교환하고 URL과 일회용 �
   await endLogin("ev");
   expect(request.mock.calls.at(-1)?.[0]).toBe("/map-auth/ev/logout");
 });
+
+it("로그인을 마치지 못하면 열려던 주소만 되살리고 다른 곳으로는 보내지 않는다", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+  const finish = async (target: string, hash: string) => {
+    sessionStorage.setItem("kt-map-login-ev", JSON.stringify({ saved: Date.now(), verifier: "a".repeat(43), target }));
+    history.replaceState(null, "", "/#" + hash);
+    const result = await finishLogin("ev").catch(() => "error");
+    return [result === true, location.pathname + location.search + location.hash];
+  };
+  expect(await finish("/?station=A01", "map_error=denied")).toEqual([false, "/?station=A01"]);
+  expect(await finish("/?station=A01", "map_code=" + "c".repeat(43))).toEqual([false, "/?station=A01"]);
+  for (const bad of ["//external.test/", "/admin", "http://["]) expect(await finish(bad, "map_error=denied")).toEqual([false, "/"]);
+});

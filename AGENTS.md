@@ -311,6 +311,7 @@ GitHub 운영은 `docs/runbooks/branch-protection.md`, `docs/runbooks/cross-repo
 - [ ] `npm run test -- --run`, `npm run build` (frontend, WSL2 1차)
 - [ ] `docker compose run --rm --no-deps backend pytest -q`,
       `docker compose run --rm --no-deps frontend npm run test -- --run` (WSL2 2차)
+- [ ] 화면, 창, 메뉴, 지도를 옮기는 단추를 더하거나 바꿨으면 [뒤로 가기 표](docs/design/back-navigation.md)와 뒤로 가기 e2e를 같은 PR에서 고침
 - [ ] `docs/journal.d/<브랜치>.md` 추가
 - [ ] 조각의 `- 다음:` 줄에 후속 작업 기록
 - [ ] 완료 task는 `docs/tasks.md` → `docs/tasks-done.md`로 이동

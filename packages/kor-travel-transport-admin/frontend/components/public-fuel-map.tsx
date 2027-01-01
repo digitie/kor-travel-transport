@@ -7,6 +7,9 @@ import { requestUserPosition } from "@kor-travel/ui/user-position";
 import { CameraRequest, FitBoundsRequest, UserLocationMarker, type BoundsTarget, type CameraTarget } from "@/components/map-overlays";
 import { FuelRegionBoundary } from "./fuel-region-boundary";
 import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "@/components/public-fuel-controls";
+import { MapTrailChip, MapTrailLayers, MapTrailSource } from "./map-trail";
+import { useMapTrail } from "@/lib/use-map-trail";
+import { openedSince, openWindows } from "@/lib/open-windows";
 import { TransportMap } from "@/components/transport-map";
 import { Button } from "@/components/ui/button";
 import "./public-map.css";
@@ -123,11 +126,12 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
   const [regionCenter, setRegionCenter] = useState<[number, number]>();
   // 지역 이동에서 고른 시군구. 범위 요약의 지역 칩은 이것 하나만 보인다(새로고침하면 다시 화면 대표 시군구).
   const [selectedRegion, setSelectedRegion] = useState<FuelSelectedRegion>();
+  const trail = useMapTrail(selectedRegion, setSelectedRegion);
   const [regionOpen, setRegionOpen] = useState(false);
   const [regionTarget, setRegionTarget] = useState<BoundsTarget>();
   // 지역 버튼은 요약 안에 있어 대화상자 트리거가 아니다. 연 버튼을 기억해 닫을 때 초점을 돌려준다.
   const opener = useRef<HTMLElement | null>(null);
-  const releaseDetail = useRef<(() => void) | undefined>(undefined);
+  const releaseDetail = useRef<(() => boolean) | undefined>(undefined);
   const rememberOpener = (element?: HTMLElement | null) => {
     opener.current = element ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   };
@@ -198,7 +202,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
   }
   function locate() {
     if (inFlight.current) return;
-    const id = ++request.current;
+    const id = ++request.current, windows = openWindows();
     clearTimeout(timeout.current);
     inFlight.current = true;
     setLocationError(undefined);
@@ -220,7 +224,11 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       inFlight.current = false;
       setLocating(false);
       setLocationError(undefined);
-      setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}`, byHand: true });
+      // 찾는 동안 창이나 상세를 열었으면 점만 찍는다. 보던 창 뒤에서 지도가 옮겨지면 뒤로 가기가 창보다 지도를 먼저 되돌린다.
+      if (!openedSince(windows)) {
+        trail.leave({ to: [longitude, latitude] });
+        setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}`, byHand: true });
+      }
       setUserPosition([longitude, latitude]);
       startWatching(navigator.geolocation);
     });
@@ -235,9 +243,12 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       <Button type="button" variant="outline" size="sm" className="public-fuel-location-retry" onClick={locate}>다시 시도</Button>}
   </div>;
   return <main className="public-fuel-surface" aria-label="주변 주유소 유가 지도">
+    {/* 함께 여는 상세보다 먼저 두어 뒤로 가기가 상세부터 닫게 한다. */}
+    <MapTrailLayers spots={trail.spots} onBack={trail.back} />
     <TransportMap mode="fuel" load={loadFuel} mapOnly publicFuel={{
       priceOrder, userPosition,
-      mapTools: { locationButton, locationStatus, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
+      trail,
+      mapTools: { locationButton, locationStatus, trailChip: trail.canReturn && <MapTrailChip className="public-fuel-chip public-fuel-trail" onBack={trail.back} />, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
       products, onProductsChange, refreshEnabled, filterQuery, filters, onFiltersChange,
       selectedRegion, onClearRegion: () => setSelectedRegion(undefined),
       linkedProduct: linkedProduct && !temporaryProducts
@@ -245,11 +256,12 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       onOpenRegion: (current, element, center, release) => {
         rememberOpener(element); releaseDetail.current = release; setRegionCurrent(current); setRegionCenter(center); setRegionOpen(true);
       },
-    }} layers={<><CameraRequest target={location} /><UserLocationMarker position={userPosition} /><FitBoundsRequest target={regionTarget} /><FuelRegionBoundary region={selectedRegion} /></>} />
+    }} layers={<><CameraRequest target={location} /><UserLocationMarker position={userPosition} /><FitBoundsRequest target={regionTarget} /><FuelRegionBoundary region={selectedRegion} /><MapTrailSource trail={trail} /></>} />
     <FuelRegionPicker open={regionOpen} onOpenChange={setRegionOpen} load={loadFuel} current={regionCurrent} center={regionCenter}
       onConfirm={(bounds, region) => {
         // 아래 시트로 열린 상세는 지도를 거의 다 가린다. 닫고 여백을 거둔 뒤 지역 전체를 맞춘다.
-        if (!window.matchMedia(FUEL_PANEL).matches) releaseDetail.current?.();
+        const closed = !window.matchMedia(FUEL_PANEL).matches && releaseDetail.current?.();
+        if (!closed) trail.leave({ to: [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] });
         setSelectedRegion(region);
         setRegionTarget({ bounds, id: `${region.label}:${Date.now()}` });
       }} onRelease={selectedRegion ? () => setSelectedRegion(undefined) : undefined} returnFocus={opener} />

@@ -174,9 +174,12 @@ test("뒤로 가기로 돌아와도 고른 조건이 남고, 지도에서 왔으
   await page.goBack();
   await expect(page.getByRole("heading", { name: "서울 · 경유 현재 가격" })).toBeVisible();
   await expect(page).toHaveURL(/product=D047/);
-  // 지도 → 통계 → "유가 지도"는 새 지도를 쌓지 않고 뒤로 간다.
+  // 지도 → 통계 → "유가 지도"는 새 지도를 쌓지 않고 뒤로 간다. 통계를 새로고침해도 같다.
   await page.goto("/");
   await page.getByRole("link", { name: "지역별 통계" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "지역별 유가 통계" })).toBeVisible();
+  await expect(page).not.toHaveURL(/from=map/);
+  await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "지역별 유가 통계" })).toBeVisible();
   const before = await page.evaluate(() => history.length);
   await page.getByRole("link", { name: "유가 지도" }).click();

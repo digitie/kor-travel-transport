@@ -76,6 +76,7 @@ export function Action({
   outline = false,
   text = false,
   large = false,
+  floating = false,
   disabled = false,
   busy = false,
   icon: Icon,
@@ -88,6 +89,8 @@ export function Action({
   /** 대화 상자의 취소처럼 가장 약한 동작 */
   text?: boolean;
   large?: boolean;
+  /** 지도 위에 띄우는 단추 */
+  floating?: boolean;
   disabled?: boolean;
   busy?: boolean;
   icon?: LucideIcon;
@@ -108,7 +111,7 @@ export function Action({
       ];
   const fill = {
     primary: c.primary,
-    tonal: c.tonal,
+    tonal: floating ? c.surface : c.tonal,
     outline: "transparent",
     text: "transparent",
   }[tone];
@@ -123,6 +126,7 @@ export function Action({
         flexDirection: "row",
         gap: 8,
         borderRadius: pressed ? 12 : height / 2,
+        elevation: floating ? 3 : 0,
         paddingHorizontal: large ? 24 : 18,
         minHeight: height,
         paddingVertical: 9,
@@ -652,10 +656,20 @@ export function Sheet({
       useNativeDriver: true,
       overshootClamping: true,
     }).start();
-  const latest = useRef({ height, expanded, onClose });
+  const cap = Math.min(height - insets.top, height * 0.84);
+  const shown = useRef<number>(undefined);
+  const dismiss = () => {
+    // 크게 펼친 시트는 먼저 줄인다. 내용이 짧아 커지지 않았으면 줄일 것이 없으므로 바로 닫는다.
+    if (expanded) setExpanded(false);
+    const grown =
+      expanded && (shown.current === undefined || shown.current > cap + 1);
+    if (!grown) onClose();
+    return grown;
+  };
+  const latest = useRef({ height, dismiss });
   useLayoutEffect(() => {
-    latest.current = { height, expanded, onClose };
-  }, [height, expanded, onClose]);
+    latest.current = { height, dismiss };
+  });
   const makePan = (body: boolean) => {
     const gesture = Gesture.Pan().runOnJS(true).failOffsetX([-18, 18]);
     if (body) gesture.activeOffsetY(8).failOffsetY(-6);
@@ -668,15 +682,12 @@ export function Sheet({
           reset();
           return;
         }
-        const { height, expanded, onClose } = latest.current;
+        const { height, dismiss } = latest.current;
         if (
           e.translationY > Math.min(90, height * 0.1) ||
           (e.translationY > 24 && e.velocityY > 650)
         ) {
-          if (expanded && e.translationY < height * 0.3) {
-            setExpanded(false);
-            reset();
-          } else onClose();
+          if (dismiss()) reset();
         } else {
           if (e.translationY < -32) setExpanded(true);
           reset();
@@ -695,7 +706,7 @@ export function Sheet({
       animationType="slide"
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={() => void dismiss()}
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
         <View
@@ -711,11 +722,12 @@ export function Sheet({
             onPress={onClose}
           />
           <Animated.View
+            onLayout={(e) => {
+              shown.current = e.nativeEvent.layout.height;
+            }}
             style={{
               transform: [{ translateY: dy }],
-              maxHeight: expanded
-                ? height - insets.top
-                : Math.min(height - insets.top, height * 0.84),
+              maxHeight: expanded ? height - insets.top : cap,
               backgroundColor: c.surface,
               borderTopLeftRadius: 32,
               borderTopRightRadius: 32,
