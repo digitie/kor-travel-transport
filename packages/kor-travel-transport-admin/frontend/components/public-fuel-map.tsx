@@ -95,6 +95,9 @@ function statisticsHref(products: string[]) {
   return `/statistics?${new URLSearchParams({ ...(product && product !== "B027" ? { product } : {}), [FROM_MAP_PARAM]: "map" })}`;
 }
 
+/** 지금 열린 창과 상세의 수. */
+const openWindows = () => document.querySelectorAll('[role="dialog"], .maplibregl-popup, .public-fuel-detail-layer').length;
+
 export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boolean }) {
   const hydrated = useHydrated();
   const [priceOrder, setPriceOrder] = useState(true);
@@ -201,7 +204,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
   }
   function locate() {
     if (inFlight.current) return;
-    const id = ++request.current;
+    const id = ++request.current, windows = openWindows();
     clearTimeout(timeout.current);
     inFlight.current = true;
     setLocationError(undefined);
@@ -223,8 +226,11 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       inFlight.current = false;
       setLocating(false);
       setLocationError(undefined);
-      trail.leave();
-      setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}`, byHand: true });
+      // 찾는 동안 창이나 상세를 열었으면 점만 찍는다. 보던 창 뒤에서 지도가 옮겨지면 뒤로 가기가 창보다 지도를 먼저 되돌린다.
+      if (openWindows() <= windows) {
+        trail.leave({ to: [longitude, latitude] });
+        setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}`, byHand: true });
+      }
       setUserPosition([longitude, latitude]);
       startWatching(navigator.geolocation);
     });
@@ -244,7 +250,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
     <TransportMap mode="fuel" load={loadFuel} mapOnly publicFuel={{
       priceOrder, userPosition,
       trail,
-      mapTools: { locationButton, locationStatus, trailChip: trail.spots.length > 0 && <MapTrailChip className="public-fuel-chip public-fuel-trail" onBack={trail.back} />, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
+      mapTools: { locationButton, locationStatus, trailChip: trail.canReturn && <MapTrailChip className="public-fuel-chip public-fuel-trail" onBack={trail.back} />, statisticsHref: statisticsHref(products), priceOrder, onTogglePriceOrder: () => setPriceOrder(value => !value) },
       products, onProductsChange, refreshEnabled, filterQuery, filters, onFiltersChange,
       selectedRegion, onClearRegion: () => setSelectedRegion(undefined),
       linkedProduct: linkedProduct && !temporaryProducts
@@ -257,7 +263,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       onConfirm={(bounds, region) => {
         // 아래 시트로 열린 상세는 지도를 거의 다 가린다. 닫고 여백을 거둔 뒤 지역 전체를 맞춘다.
         const closed = !window.matchMedia(FUEL_PANEL).matches && releaseDetail.current?.();
-        if (!closed) trail.leave();
+        if (!closed) trail.leave({ to: [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] });
         setSelectedRegion(region);
         setRegionTarget({ bounds, id: `${region.label}:${Date.now()}` });
       }} onRelease={selectedRegion ? () => setSelectedRegion(undefined) : undefined} returnFocus={opener} />

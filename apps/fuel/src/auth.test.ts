@@ -531,7 +531,7 @@ it("권한 요청과 위치 구독은 인증 뒤에만 시작하고 로그아웃
   }));
   try {
     const { usePosition } = await import("./usePosition");
-    const { locate } = usePosition(true, vi.fn());
+    const { locate } = usePosition(true, vi.fn(), { current: undefined });
     await locate();
     resume("active");
     expect(permission).not.toHaveBeenCalled();

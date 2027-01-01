@@ -1,7 +1,7 @@
 "use client";
 
 import { Fuel, LogOut, Zap } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { RememberMe } from "@kor-travel/ui/login";
 import { defaultRemember } from "@kor-travel/ui/login-client";
 
@@ -90,10 +90,23 @@ export function MapSession({ client, children }: { client: MapClient; children: 
     void beginLogin(client, keep).catch(() => setStage("failed"));
   }
   const covered = stage === "rechecking";
+  const cover = useRef<HTMLElement>(null);
+  // 창과 풍선은 문서 끝에 그려져 지도의 `inert`가 닿지 않는다. 가리는 동안 함께 막고 초점을 되돌린다.
+  useLayoutEffect(() => {
+    if (!covered) return;
+    const focused = document.activeElement;
+    const others = [...document.body.children].filter((node): node is HTMLElement =>
+      node instanceof HTMLElement && !node.contains(cover.current) && !node.inert);
+    others.forEach(node => { node.inert = true; });
+    return () => {
+      others.forEach(node => { node.inert = false; });
+      if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true });
+    };
+  }, [covered]);
   const Icon = client === "fuel" ? Fuel : Zap;
   return <>
     {(stage === "signedIn" || covered) && <LogOutAction.Provider value={logout}><div className="map-session" inert={covered}>{children}</div></LogOutAction.Provider>}
-    {stage !== "signedIn" && <main className="map-login" data-cover={covered || undefined}><section>
+    {stage !== "signedIn" && <main ref={cover} className="map-login" data-cover={covered || undefined}><section>
     <span className="map-login-mark"><Icon size={32} aria-hidden="true" /></span>
     <h1>{client === "fuel" ? "주변 유가 지도" : "전기차 충전소 지도"}</h1>
     <p role="status">{notices[stage]}</p>

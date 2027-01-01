@@ -109,7 +109,7 @@ const NOTICES = {
 function Locate({ map, scope, onLocate, say }: { map: MapLibreMap; scope: string } & Pick<PublicEvMapProps, "onLocate" | "say">) {
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  // 지도를 옮기거나 다른 곳을 고르면 늦게 온 위치가 화면을 옮기지 않게 한다.
+  // 지도를 옮기거나 다른 곳을 고르면 늦게 온 위치가 화면을 옮기지 않게 한다. 그사이 연 창보다 나중에 자리를 남기면 뒤로 가기가 창보다 지도를 먼저 되돌린다.
   useLayoutEffect(() => {
     const cancel = () => { pending.current?.abort(); };
     map.on("movestart", cancel);
@@ -182,6 +182,7 @@ export type PublicEvMapProps = {
   trail: Parameters<typeof MapTrailSource>[0]["trail"];
   onLeave: () => void;
   searching: boolean;
+  listExpanded: boolean;
   onLocate: (center: [number, number]) => void;
   say: (text: string) => void;
 };
@@ -228,7 +229,7 @@ function useOverlap(chosenId: string | undefined, searching: boolean) {
   };
 }
 
-export default function PublicEvMap({ data, path, answer, chosen, chosenId, stale, chosenStale, me, listInset, coverInset, leftInset, camera, onView, onSelect, trail, onLeave, searching, onLocate, say }: PublicEvMapProps) {
+export default function PublicEvMap({ data, path, answer, chosen, chosenId, stale, chosenStale, me, listInset, coverInset, leftInset, camera, onView, onSelect, trail, onLeave, searching, listExpanded, onLocate, say }: PublicEvMapProps) {
   const basemap = useMapBasemap();
   const skipId = useId();
   const overlap = useOverlap(chosenId, searching);
@@ -280,7 +281,7 @@ export default function PublicEvMap({ data, path, answer, chosen, chosenId, stal
       </Popup> : null}
     </VWorldMapView>
     <MapMarkerSkipTarget id={skipId} />
-    {map ? <Tools map={map} leftInset={leftInset} scope={chosenId ?? ""} onLocate={onLocate} say={say} /> : null}
+    {map ? <Tools map={map} leftInset={leftInset} scope={[chosenId, searching, listExpanded, overlap.shown !== null].join()} onLocate={onLocate} say={say} /> : null}
     {basemap.notice}
     {status}
   </div>;

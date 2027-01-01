@@ -32,7 +32,7 @@ import {
   focusManager,
 } from "@tanstack/react-query";
 import { StatusBar } from "expo-status-bar";
-import { usePosition } from "./usePosition";
+import { usePosition, type Seek } from "./usePosition";
 import storage from "@react-native-async-storage/async-storage";
 import {
   ChartColumn,
@@ -88,6 +88,7 @@ import {
   returnToSpot,
   type Layer,
   type Nav,
+  type Target,
 } from "./navigation";
 import {
   defaultCamera,
@@ -142,6 +143,7 @@ type Kept = {
   linkProduct: string | null;
   order: string;
   expanded: boolean;
+  seek: RefObject<Seek | undefined>;
 };
 export default function App() {
   const auth = useSyncExternalStore(subscribe, snapshot);
@@ -339,6 +341,18 @@ function Home({
       if (snapshot().phase === "ready") toast(e.message);
     },
   });
+  const seek = useRef<Seek | undefined>(
+    restored
+      ? restored.seek.current
+      : !route || route.kind === "map"
+        ? {}
+        : undefined,
+  );
+  const [auto] = useState<boolean | "watch">(() =>
+    restored && !restored.seek.current
+      ? "watch"
+      : Boolean(restored) || !route || route.kind === "map",
+  );
   const latest = useRef({ camera, nav, region });
   useLayoutEffect(() => {
     latest.current = { camera, nav, region };
@@ -350,22 +364,29 @@ function Home({
       linkProduct,
       order,
       expanded,
+      seek,
     };
   }, [kept, sequence, camera, nav, region, linkProduct, order, expanded]);
   /** 앱이 지도를 옮기기 직전에 부른다. `from`은 고르고 닫히는 메뉴라 돌아와도 다시 열지 않는다. */
-  const leave = useCallback((from?: Layer) => {
+  const leave = useCallback((from?: Layer, to?: Target) => {
     const { camera, region } = latest.current;
     setNav((nav) =>
-      leaveSpot(from ? closeLayer(nav, from) : nav, camera, region),
+      leaveSpot(from ? closeLayer(nav, from) : nav, camera, region, to),
     );
   }, []);
-  const locatedFrom = useRef<Camera | undefined>(undefined);
   const moveToFix = useCallback((point?: Coord) => {
-    const from = locatedFrom.current;
-    locatedFrom.current = undefined;
+    const from = seek.current?.from;
     if (point && from) {
+      seek.current = {};
       const { region } = latest.current;
-      setNav((nav) => leaveSpot(nav, from, region));
+      // 찾는 동안 연 창은 그대로 둔다. 뒤로 가면 창을 닫고 나서 지도가 돌아간다.
+      setNav((nav) => ({
+        ...leaveSpot({ ...nav, layers: [] }, from, region, {
+          center: point,
+          zoom: 14,
+        }),
+        layers: nav.layers,
+      }));
     }
     if (!point) {
       setCamera(defaultCamera);
@@ -387,13 +408,14 @@ function Home({
     setMapKey((k) => k + 1);
   }, []);
   const { pos, locate, locating, cancelFollow } = usePosition(
-    restored ? "watch" : !route || route.kind === "map",
+    auto,
     moveToFix,
+    seek,
   );
   const center = useCallback(
     (p: Coord) => {
       cancelFollow();
-      leave();
+      leave(undefined, { center: p, zoom: 16 });
       map.current?.flyTo({ center: p, zoom: 16, durationMs: 200 });
     },
     [cancelFollow, leave],
@@ -851,11 +873,14 @@ function Home({
           ) : null}
         </View>
         <View
+          pointerEvents="box-none"
           style={{
             position: "absolute",
             bottom: 24,
             left: 12,
+            right: 12,
             flexDirection: "row",
+            flexWrap: "wrap-reverse",
             gap: 8,
           }}
         >
@@ -865,7 +890,7 @@ function Home({
             busy={locating}
             label="내 위치"
             onPress={() => {
-              locatedFrom.current = camera;
+              seek.current = { from: camera };
               void locate();
             }}
           />
@@ -879,17 +904,18 @@ function Home({
             icon={ChartColumn}
             onPress={() => show({ page: "area" })}
           />
+          {nav.trail.length > 0 && (
+            // 글자가 크거나 화면이 좁으면 윗줄로 올라간다.
+            <View style={{ marginLeft: "auto" }}>
+              <Action
+                floating
+                icon={Undo2}
+                label="이전 위치로"
+                onPress={goBack}
+              />
+            </View>
+          )}
         </View>
-        {nav.trail.length > 0 && (
-          <View style={{ position: "absolute", right: 12, bottom: 24 }}>
-            <Action
-              floating
-              icon={Undo2}
-              label="이전 위치로"
-              onPress={goBack}
-            />
-          </View>
-        )}
       </View>
       <Board
         query={ranking}

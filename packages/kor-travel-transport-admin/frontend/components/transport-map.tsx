@@ -645,17 +645,18 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     : focusStationCamera && current && hasCoordinates(current) ? { center: [current.longitude, current.latitude], zoom: embedded && current.kind === "ferry_port" ? undefined : Math.max(zoom, 11), id: `${keyOf(current)}:${cameraRequest}:${focusRevision}` } : undefined,
   [current, cameraTarget, cameraRequest, focusRevision, focusStationCamera, embedded]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 지금 고른 것과 상세까지 되살릴 수 있게 자리를 남긴다. */
-  function leaveSelection() {
+  function leaveSelection(to?: [number, number]) {
     const opener = detailOpener.current;
-    trail?.leave({ detail: publicDetailOpen, undo: () => {
+    trail?.leave({ to, detail: publicDetailOpen, undo: () => {
       detailOpener.current = opener;
       setFocusStationCamera(false); setCameraTarget(undefined);
-      setStationCentered(stationCentered); setSelected(selected);
+      setStationCentered(stationCentered); setSelected(selected); setOverlapBehind(overlapBehind);
     } });
+    setOverlapBehind([]);
   }
   function centerStation(place: Place) {
     if (!hasCoordinates(place)) return;
-    leaveSelection();
+    leaveSelection([place.longitude, place.latitude]);
     detailOpener.current = null;
     overlapOpener.current = null;
     setClusterPlaces([]);
@@ -682,6 +683,7 @@ function useTransportMap({ places, selectedPlace, onSelectPlace, mode = "all", d
     if (overlapBehind.length) {
       overlapOpener.current = opener;
       setClusterPlaces(overlapBehind);
+      setOverlapBehind([]);
       requestAnimationFrame(() => clusterList.current?.querySelector("button")?.focus({ preventScroll: true }));
       return;
     }

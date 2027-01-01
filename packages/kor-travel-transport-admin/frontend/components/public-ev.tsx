@@ -324,9 +324,9 @@ export function PublicEv() {
     </>}>
       <EvMapView data={map.data} path={path} answer={answerOf(map)} chosen={chosen} chosenId={opened?.id}
         stale={stale} chosenStale={chosenStale} me={me} listInset={sheet} coverInset={cover} leftInset={leftInset} camera={camera} onView={(next, byHand) => { setView(next); moved(byHand); }} onSelect={select}
-        trail={trail} onLeave={trail.leave} searching={searching}
+        trail={trail} onLeave={trail.leave} searching={searching} listExpanded={expanded}
         onLocate={center => { stepTo(center, ME_ZOOM, cover, leftInset); setMe(center); move(center, ME_ZOOM, true); }} say={say} />
-      {trail.spots.length > 0 && !list.behind && <div className="ev-trail-slot"><MapTrailChip className="ev-trail" onBack={trail.back} /></div>}
+      {trail.canReturn && !list.behind && <div className="ev-trail-slot"><MapTrailChip className="ev-trail" onBack={trail.back} /></div>}
     </MapShell>
     {notice}
     <Toast.Viewport className="ev-toast-viewport" label="알림 ({hotkey})" />

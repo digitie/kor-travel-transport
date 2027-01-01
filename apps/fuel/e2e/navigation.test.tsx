@@ -65,8 +65,15 @@ vi.mock("react-native", () => ({
   Linking: {
     getInitialURL: async () => null,
     addEventListener: () => ({ remove() {} }),
+    sendIntent: async () => {},
+    openSettings: async () => {},
   },
   ToastAndroid: { show() {}, LONG: 1, SHORT: 0 },
+  Alert: {
+    alert: (_: string, _message: string, buttons: typeof alerted) => {
+      alerted = buttons;
+    },
+  },
   useColorScheme: () => "light",
   useWindowDimensions: () => ({ width: 400, height: 800 }),
   Animated: {
@@ -141,21 +148,65 @@ vi.mock("../src/auth", () => ({
   },
   lockSession: () => setPhase("checking"),
   verifySession: () => {},
+  activeSession: () =>
+    phase.now.phase === "ready" ? { controller: new AbortController() } : undefined,
   signOut: () => {},
 }));
 vi.mock("../src/api", () => ({
-  get: async () => ({ items: [], total: 0, fuel_statistics: [] }),
+  get: async () => ({
+    items: [],
+    total: 0,
+    fuel_statistics: [],
+    fuel_center_sigungu: {
+      sido_value: "11",
+      sigungu_value: "11140",
+      label: "서울 중구",
+    },
+  }),
   refresh: vi.fn(),
 }));
 vi.mock("../src/Login", () => ({ Login: () => <p>로그인</p> }));
 
-let found: (point?: Coord) => void;
-vi.mock("../src/usePosition", () => ({
-  usePosition: (_: unknown, move: typeof found) => {
-    found = move;
-    return { locate() {}, locating: false, cancelFollow() {} };
+/** 휴대전화의 위치. `found`는 지금 듣고 있는 화면에 위치를 준다. */
+const gps = {
+  granted: true,
+  on: true,
+  last: undefined as Coord | undefined,
+};
+const fixAt = ([longitude, latitude]: Coord) => ({
+  timestamp: Date.now(),
+  coords: { longitude, latitude, accuracy: 10 },
+});
+const fixes = new Set<(fix: unknown) => void>();
+const found = (point: Coord) => fixes.forEach((fn) => fn(fixAt(point)));
+vi.mock("expo-location", () => ({
+  Accuracy: { High: 4 },
+  getForegroundPermissionsAsync: async () => ({
+    granted: gps.granted,
+    canAskAgain: false,
+    status: gps.granted ? "granted" : "denied",
+  }),
+  requestForegroundPermissionsAsync: async () => ({ granted: gps.granted }),
+  hasServicesEnabledAsync: async () => gps.on,
+  getLastKnownPositionAsync: async () => gps.last ? fixAt(gps.last) : null,
+  getCurrentPositionAsync: () => new Promise(() => {}),
+  watchPositionAsync: async (_: unknown, fn: (fix: unknown) => void) => {
+    fixes.add(fn);
+    return { remove: () => fixes.delete(fn) };
   },
 }));
+/** 마지막으로 뜬 알림의 단추. */
+let alerted: { text: string; onPress?: () => void }[] = [];
+const answer = (name: string) =>
+  act(async () => alerted.find(({ text }) => text === name)?.onPress?.());
+/** 설정이나 권한 창이 화면을 덮었다가 사라진다. */
+async function visit(change: () => void) {
+  await act(async () => states.forEach((fn) => fn("background")));
+  expect(text("로그인")).toBeTruthy();
+  change();
+  await act(async () => setPhase("ready"));
+  await act(async () => states.forEach((fn) => fn("active")));
+}
 
 const camera = (center: Coord, zoom: number): Camera => ({
   center,
@@ -239,17 +290,7 @@ vi.mock("../src/Station", async () => {
     ),
   };
 });
-vi.mock("../src/ViewportStats", async () => {
-  const { Sheet } = await import("../src/ui");
-  return {
-    ViewportStats: (p: Close & { onStats: (code: string) => void }) => (
-      <Sheet title="범위 통계" onClose={p.onClose}>
-        <p>범위 통계 창</p>
-        <button onClick={() => p.onStats("D047")}>전체 통계 열기</button>
-      </Sheet>
-    ),
-  };
-});
+vi.mock("../src/viewport/PriceChart", () => ({ PriceChart: () => null }));
 vi.mock("../src/Statistics", async () => {
   const { Sheet } = await import("../src/ui");
   return {
@@ -278,6 +319,8 @@ const at = () => ({ center: shown.center, zoom: shown.zoom });
 
 beforeEach(async () => {
   phase.now = { phase: "ready" };
+  gps.granted = gps.on = true;
+  gps.last = undefined;
   const { default: App } = await import("../src/App");
   await act(async () => void render(<App />));
   await act(async () => map.onChange(camera([127, 37], 12)));
@@ -285,6 +328,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   modals.length = pressed.length = 0;
+  fixes.clear();
 });
 const start = { center: [127, 37], zoom: 12 };
 
@@ -332,8 +376,8 @@ it("지역으로 옮긴 뒤에는 지도와 고른 지역이 함께 돌아온다
 it("내 위치로 옮긴 뒤 돌아온다. 처음 위치를 찾아 옮긴 것은 남기지 않는다", async () => {
   await act(async () => found([126.5, 36.5]));
   expect(await back()).toBe(false);
+  gps.last = [128, 36];
   await press("내 위치");
-  await act(async () => found([128, 36]));
   // 저장된 위치 뒤에 온 정확한 위치는 같은 이동이다.
   await act(async () => found([128.001, 36]));
   expect(shown.center).toEqual([128.001, 36]);
@@ -364,14 +408,26 @@ it("겹친 주유소에서 연 상세를 닫으면 겹친 목록으로 돌아간
   expect(await back()).toBe(false);
 });
 
-it("범위 통계에서 연 전체 통계를 닫으면 범위 통계로 돌아간다", async () => {
+it("범위 통계에서 연 분포와 전체 통계는 연 순서대로 하나씩 닫힌다", async () => {
   await press("유가 통계");
-  await press("전체 통계 열기");
+  await press(/가격 분포와 지역 평균 비교/);
+  expect(text("시군구 가격 분포")).toBeTruthy();
+  await act(
+    async () =>
+      void fireEvent.click(
+        screen.getAllByRole("button", { name: /지역·기간별 전체 통계/ }).at(-1)!,
+      ),
+  );
+  expect(text("전체 통계 창")).toBeTruthy();
   await back();
   expect(text("전체 통계 창")).toBeNull();
-  expect(text("범위 통계 창")).toBeTruthy();
+  expect(text("시군구 가격 분포")).toBeTruthy();
   await back();
-  expect(text("범위 통계 창")).toBeNull();
+  expect(text("시군구 가격 분포")).toBeNull();
+  expect(text("현재 지도 범위 통계")).toBeTruthy();
+  await back();
+  expect(text("현재 지도 범위 통계")).toBeNull();
+  expect(await back()).toBe(false);
 });
 
 it.each([
@@ -387,6 +443,59 @@ it.each([
   await back();
   expect(text(inside)).toBeNull();
   expect(at()).toEqual({ center: a.coordinate, zoom: 16 });
+});
+
+it("위치를 켜고 돌아오면 지도가 내 위치로 가고, 뒤로 가면 떠난 자리다", async () => {
+  await act(async () => found([126.5, 36.5]));
+  await act(async () => map.onChange(camera([127, 37], 12)));
+  gps.on = false;
+  await press("내 위치");
+  await answer("설정");
+  await visit(() => (gps.on = true));
+  await act(async () => found([128, 36]));
+  expect(shown.center).toEqual([128, 36]);
+  await back();
+  expect(at()).toEqual(start);
+  expect(await back()).toBe(false);
+});
+
+it("첫 권한 창에 답하고 돌아와도 처음 위치로 가고, 물음을 물리면 지도를 옮기지 않는다", async () => {
+  await visit(() => {});
+  await act(async () => found([126.5, 36.5]));
+  expect(shown.center).toEqual([126.5, 36.5]);
+  await act(async () => map.onChange(camera([127, 37], 12)));
+  gps.on = false;
+  await press("내 위치");
+  await answer("취소");
+  await visit(() => (gps.on = true));
+  await act(async () => found([128, 36]));
+  expect(at()).toEqual(start);
+});
+
+it("위치를 찾는 동안 연 창은 닫히지 않고, 뒤로 가면 창부터 닫힌다", async () => {
+  await press("내 위치");
+  await press(/^지역 이동/);
+  await act(async () => found([128, 36]));
+  expect(shown.center).toEqual([128, 36]);
+  expect(text("중구로")).toBeTruthy();
+  await back();
+  expect(text("중구로")).toBeNull();
+  expect(shown.center).toEqual([128, 36]);
+  await back();
+  expect(at()).toEqual(start);
+});
+
+it("이미 그 자리면 다시 눌러도 돌아갈 자리를 더 남기지 않는다", async () => {
+  await press("목록에서 가로 이동");
+  await press("목록에서 가로 이동");
+  await back();
+  expect(at()).toEqual(start);
+  for (let again = 2; again--; ) {
+    await press("내 위치");
+    await act(async () => found([128, 36]));
+  }
+  await back();
+  expect(at()).toEqual(start);
 });
 
 it("크게 펼친 상세는 뒤로 가기와 밀기로 먼저 줄고, X는 바로 닫는다", async () => {

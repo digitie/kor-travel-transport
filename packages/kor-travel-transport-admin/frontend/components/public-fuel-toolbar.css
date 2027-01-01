@@ -58,7 +58,7 @@
 @media (min-width: 75rem) and (min-height: 30.01rem) { .public-fuel-surface:has(.public-fuel-detail-layer) .public-fuel-trail-slot { left: 418px; } }
 /* 지도가 한 줄만 남는 낮은 화면에서는 그림만 남겨 내 위치 단추와 같은 줄에 둔다. */
 @media (max-width: 599px) and (max-height: 640px) {
-  .public-fuel-trail-slot { justify-content: flex-end; }
+  .public-fuel-trail-slot { top: auto; right: calc(68px + env(safe-area-inset-right)); bottom: var(--fuel-map-foot); justify-content: flex-end; }
   .public-fuel-trail { width: 48px; min-height: 48px; padding: 0; justify-content: center; border-radius: 24px; }
   .public-fuel-trail::after { inset: 0; }
   .public-fuel-trail > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

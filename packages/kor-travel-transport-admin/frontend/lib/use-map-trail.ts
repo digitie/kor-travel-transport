@@ -8,8 +8,8 @@ type View = { center: [number, number]; zoom: number };
 type Home = View & { after: number };
 /** 앱이 지도를 옮기기 직전에 보던 자리. `with`는 지도와 함께 되돌릴 화면 상태다(고른 지역 등). */
 export type MapSpot<T> = View & { id: number; with: T; undo?: () => void; detail: boolean; home?: Home };
-/** `undo`는 옮기면서 바뀐 것을 되돌린다. `detail`은 옮기면서 상세를 닫는다는 뜻이고, 돌아오면 그 상세가 다시 열린다. */
-type Leaving = { undo?: () => void; detail?: boolean };
+/** `undo`는 옮기면서 바뀐 것을 되돌린다. `detail`은 옮기면서 상세를 닫는다는 뜻이고, 돌아오면 그 상세가 다시 열린다. `to`는 갈 곳이다. 이미 그곳에 있으면 자리를 남기지 않는다. */
+type Leaving = { undo?: () => void; detail?: boolean; to?: [number, number] };
 const LIMIT = 20;
 
 function viewOf(map: MapLibreMap): View {
@@ -29,6 +29,8 @@ const same = (a: View, b: View) => Math.abs(a.zoom - b.zoom) < .001 && a.center.
  */
 export function useMapTrail<T>(state: T, restore: (state: T) => void) {
   const [spots, setSpots] = useState<MapSpot<T>[]>([]);
+  /** 상세를 연 때까지 남긴 자리의 마지막 번호. 이 뒤의 자리만 상세를 연 채 돌아갈 수 있다. */
+  const [floor, setFloor] = useState(0);
   const map = useRef<MapLibreMap | null>(null);
   /** 손으로 옮기는 중이다. */
   const steering = useRef(false);
@@ -40,6 +42,8 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
   const arriving = useRef<View>(undefined);
   /** 돌아가는 중인 자리. 그 사이에 다시 옮기면 지나가던 자리가 아니라 이 자리를 남긴다. */
   const returning = useRef<View>(undefined);
+  /** 마지막으로 옮겨 간 곳과 그때의 지도. */
+  const landed = useRef<{ to: [number, number]; view: View }>(undefined);
   const latest = useRef({ state, spots, restore });
   useLayoutEffect(() => { latest.current = { state, spots, restore }; });
 
@@ -52,9 +56,14 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
     void of.once("moveend", () => { if (returning.current === view) returning.current = undefined; });
   }, []);
 
-  const leave = useCallback(({ undo, detail = false }: Leaving = {}) => {
+  const leave = useCallback(({ undo, detail = false, to }: Leaving = {}) => {
     const of = map.current;
     if (!of) return;
+    const last = landed.current;
+    // 같은 곳으로 다시 옮기면 지도가 그대로다. 남기면 뒤로 가기가 한 번 헛돈다.
+    if (!detail && to && last && !of.isMoving() && same(viewOf(of), last.view) && of.project(to).dist(of.project(last.to)) <= 2) return;
+    landed.current = undefined;
+    if (to) void of.once("moveend", () => { landed.current = { to, view: viewOf(of) }; });
     const { state, spots } = latest.current;
     // 앞의 이동이 끝나기 전에 또 옮기면 지나가던 자리가 아니라 처음 보던 자리로 돌아간다.
     if (!detail && spots.length && of.isMoving() && !steering.current && !returning.current) return;
@@ -75,6 +84,7 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
     const target = arriving.current, from = home.current;
     arriving.current = undefined;
     opened.current = detail;
+    setFloor(detail ? from?.after ?? next.current : 0);
     // 다시 연 상세의 높이가 늦게 정해져도 되돌린 가운데를 지킨다(`SideInset`).
     if (target) { go(target, { byHand: true, reopened: true }); return; }
     if (detail || !from) return;
@@ -103,8 +113,10 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
   }, [go]);
 
   // 지도를 내리면 끝나지 않은 이동을 잊는다.
-  useEffect(() => () => { returning.current = arriving.current = undefined; }, []);
-  return { spots, leave, remember, settle, back, map, steering };
+  useEffect(() => () => { returning.current = arriving.current = landed.current = undefined; }, []);
+  // 상세가 열려 있으면 뒤로 가기는 상세부터 닫는다. 그보다 앞의 자리로는 단추로도 건너뛰지 않는다.
+  const canReturn = (spots.at(-1)?.id ?? 0) > floor;
+  return { spots, canReturn, leave, remember, settle, back, map, steering };
 }
 
 export type MapTrail = Pick<ReturnType<typeof useMapTrail>, "leave" | "remember" | "settle">;

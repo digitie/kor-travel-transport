@@ -151,6 +151,13 @@ test("보관된 화면으로 돌아오면 로그인을 확인하는 동안 가�
   const logout = page.getByRole("button", { name: "로그아웃", exact: true });
   await expect(logout).toBeVisible();
   await logout.evaluate(button => { button.dataset.kept = "yes"; });
+  // 창은 문서 끝에 그려지므로 지도와 따로 막아야 한다.
+  await page.evaluate(() => {
+    const button = Object.assign(document.createElement("button"), { textContent: "열린 창" });
+    document.body.append(button);
+    button.focus();
+  });
+  const portal = page.getByText("열린 창");
   const checking = page.getByText("로그인 상태를 확인하고 있어요.");
   let release = () => {};
   hold = new Promise(resolve => { release = resolve; });
@@ -159,8 +166,12 @@ test("보관된 화면으로 돌아오면 로그인을 확인하는 동안 가�
   // 가려진 지도는 누를 수도 초점을 줄 수도 없다.
   await expect(page.locator(".map-session")).toHaveJSProperty("inert", true);
   expect(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight - 10)!.closest(".map-login") !== null)).toBe(true);
+  await expect(portal).not.toBeFocused();
+  await expect(portal).toHaveJSProperty("inert", true);
   release();
   await expect(logout).toBeVisible();
+  await expect(portal).toBeFocused();
+  await expect(portal).toHaveJSProperty("inert", false);
   await expect(logout).toHaveAttribute("data-kept", "yes");
   status = 401;
   await comeBack(page);

@@ -15,6 +15,7 @@ export type Spot = {
   region: Region | null;
   layers: Layer[];
 };
+export type Target = Pick<Camera, "center" | "zoom">;
 export type Nav = { layers: Layer[]; trail: Spot[] };
 
 const limit = 20;
@@ -37,11 +38,22 @@ export function closeLayer(nav: Nav, layer: Layer): Nav {
   return at < 0 ? nav : { ...nav, layers: nav.layers.slice(0, at) };
 }
 
-/** 앱이 지도를 옮긴다. 창을 모두 닫고, 지금 자리를 돌아올 곳으로 남긴다. */
+/** 두 자리가 화면에서 2px 안에 있다. */
+const near = (a: Target, b: Target) => {
+  const limit = 720 / (512 * 2 ** b.zoom);
+  return (
+    Math.abs(a.zoom - b.zoom) < 0.01 &&
+    Math.abs(a.center[0] - b.center[0]) < limit &&
+    Math.abs(a.center[1] - b.center[1]) < limit
+  );
+};
+
+/** 앱이 지도를 옮긴다. 창을 모두 닫고, 지금 자리를 돌아올 곳으로 남긴다. 이미 `to`에 있으면 남기지 않는다. */
 export function leaveSpot(
   nav: Nav,
   { center, zoom }: Camera,
   region: Region | null = null,
+  to?: Target,
 ): Nav {
   const last = nav.trail.at(-1);
   const still =
@@ -50,7 +62,9 @@ export function leaveSpot(
     last.region === region &&
     last.center[0] === center[0] &&
     last.center[1] === center[1];
-  if (still) return nav;
+  const there =
+    !nav.layers.length && !region && to && near({ center, zoom }, to);
+  if (still || there) return nav;
   const spot = { center, zoom, region, layers: nav.layers };
   return { layers: [], trail: [...nav.trail, spot].slice(-limit) };
 }

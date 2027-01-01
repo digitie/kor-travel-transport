@@ -108,6 +108,84 @@ async function drag(page: Page) {
 }
 const leavesPage = async (page: Page) => { await page.goBack(); expect(page.url()).toBe("about:blank"); };
 
+test("이미 그 자리면 다시 눌러도 뒤로 가기가 헛돌지 않는다", async ({ page }) => {
+  const before = await open(page, 1440);
+  for (const name of [far.name, far.name]) { await goTo(page, name).click(); await view(page); }
+  await page.goBack();
+  await expectView(page, before);
+  await leavesPage(page);
+});
+
+test("상세를 연 동안 '이전 위치로'는 그 상세에서 옮긴 자리로만 돌아간다", async ({ page }) => {
+  const before = await open(page, 1440);
+  await row(page, near.name).click();
+  await expect(detailOf(page)).toContainText(near.name);
+  await detailOf(page).getByRole("button", { name: "지도 위치로 이동" }).click();
+  await view(page);
+  await row(page, far.name).click();
+  await expect(detailOf(page)).toContainText(far.name);
+  await expect(chipOf(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(detailOf(page)).toHaveCount(0);
+  await expect(chipOf(page)).toBeVisible();
+  await page.goBack();
+  await expect(detailOf(page)).toContainText(near.name);
+  await page.goBack();
+  await expectView(page, before);
+  await leavesPage(page);
+});
+
+test("겹친 목록을 지난 뒤 돌아온 다른 상세를 닫아도 그 목록이 다시 열리지 않는다", async ({ page }) => {
+  await open(page, 1440, [near, far, ...twins]);
+  await row(page, near.name).click();
+  await detailOf(page).getByRole("button", { name: "지도 위치로 이동" }).click();
+  await view(page);
+  const bunch = page.locator(".maplibregl-marker").and(page.getByRole("button", { name: /^(?!.*(가까운|먼)주유소)/ })).first();
+  await bunch.click();
+  const pick = page.getByRole("button", { name: new RegExp(twins[0].name) }).last();
+  await pick.click();
+  await expect(detailOf(page)).toContainText(twins[0].name);
+  await page.goBack();
+  await expect(page.locator(".maplibregl-popup")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator(".maplibregl-popup")).toHaveCount(0);
+  await page.goBack();
+  await expect(detailOf(page)).toContainText(near.name);
+  await page.goBack();
+  await expect(detailOf(page)).toHaveCount(0);
+  await expect(page.locator(".maplibregl-popup")).toHaveCount(0);
+  await leavesPage(page);
+});
+
+test("내 위치를 찾는 동안 연 창은 뒤로 가기 한 번에 닫히고 지도는 그대로다", async ({ page }) => {
+  const before = await open(page, 390);
+  await page.evaluate(() => {
+    const geolocation = navigator.geolocation as unknown as { getCurrentPosition: (done: (value: unknown) => void) => void };
+    geolocation.getCurrentPosition = done => { (window as unknown as { arrive: () => void }).arrive = () => done({ coords: { longitude: 127.03, latitude: 37.55, accuracy: 10 }, timestamp: Date.now() }); };
+  });
+  await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).click();
+  await topBarOf(page).getByRole("button", { name: /지역 이동/ }).click();
+  const dialog = page.getByRole("dialog", { name: /지역 이동/ });
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => (window as unknown as { arrive: () => void }).arrive());
+  await expect(page.locator(".user-location-marker, [class*='user-location']").first()).toBeAttached();
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await expectView(page, before);
+  await leavesPage(page);
+});
+
+for (const text of [100, 200]) test(`낮은 휴대폰에서 글자 ${text}%여도 '이전 위치로'와 '내 위치'가 겹치지 않는다`, async ({ page }) => {
+  await open(page, 320);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, text);
+  await goTo(page, far.name).click();
+  await view(page);
+  const chip = (await chipOf(page).boundingBox())!, locate = (await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).boundingBox())!;
+  expect(chip.x + chip.width).toBeLessThanOrEqual(locate.x);
+  expect(Math.abs(chip.y - locate.y)).toBeLessThan(2);
+});
+
 for (const width of [390, 1440]) test.describe(`${width}px`, () => {
   test("목록에서 주유소로 옮긴 지도는 뒤로 가기와 '이전 위치로'로 돌아간다", async ({ page }) => {
     const before = await open(page, width);

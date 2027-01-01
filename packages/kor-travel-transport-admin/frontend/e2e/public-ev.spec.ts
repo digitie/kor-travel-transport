@@ -1139,6 +1139,23 @@ test.describe("뒤로 가기: 앱이 옮긴 지도", () => {
     expect(await trailLayers(page)).toBe(0);
   });
 
+  test("내 위치를 찾는 동안 검색하면 지도를 옮기지 않아 뒤로 가기 한 번에 검색이 닫힌다", async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, "geolocation", { value: {
+      getCurrentPosition: (done: (value: unknown) => void) => { (window as unknown as { arrive: () => void }).arrive = () => done({ coords: { longitude: 127.1, latitude: 37.5, accuracy: 10 }, timestamp: Date.now() }); },
+      watchPosition: () => 1, clearWatch: () => {},
+    } }));
+    const before = await openMap(page, 390);
+    await locate(page).click();
+    await page.getByRole("searchbox", { name: "충전소 찾기" }).fill("가온");
+    await expect(searchResults(page)).toBeVisible();
+    await page.evaluate(() => (window as unknown as { arrive: () => void }).arrive());
+    await expectSpot(page, before);
+    await expect(chip(page)).toHaveCount(0);
+    await page.goBack();
+    await expect(searchResults(page)).toHaveCount(0);
+    expect(await trailLayers(page)).toBe(0);
+  });
+
   test("상세를 연 채 내 위치로 옮기면 지도부터 돌아가고, 다른 충전소로 바꾸면 그 단계를 치운다", async ({ page, context }) => {
     await context.grantPermissions(["geolocation"]);
     await context.setGeolocation({ longitude: 126.99, latitude: 37.565 });
