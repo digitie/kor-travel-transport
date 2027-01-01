@@ -13,6 +13,7 @@ import { focusClusterCanvas, MapOverlapPicker } from "@kor-travel/ui/map-present
 import { MapClusterMark, MapMark } from "@kor-travel/ui/map-shell";
 import { requestUserPosition } from "@kor-travel/ui/user-position";
 import { MAP_FALLBACK_IMAGE } from "@/lib/map-fallback";
+import { openedSince, openWindows } from "@/lib/open-windows";
 import { speedLabel, waitingText, type EvItem, type EvMap, type EvView } from "@/lib/public-ev";
 import { vworldApiKey } from "@/lib/vworld-presentation";
 import { movedByHand } from "@/lib/side-detail";
@@ -117,7 +118,7 @@ function Locate({ map, scope, onLocate, say }: { map: MapLibreMap; scope: string
   }, [map, scope]);
   const locate = async () => {
     if (pending.current) return;
-    const controller = pending.current = new AbortController();
+    const controller = pending.current = new AbortController(), windows = openWindows();
     setBusy(true);
     const result = await requestUserPosition({ signal: controller.signal }).finally(() => { pending.current = null; setBusy(false); });
     if (!result.ok) {
@@ -126,7 +127,7 @@ function Locate({ map, scope, onLocate, say }: { map: MapLibreMap; scope: string
     }
     const { longitude, latitude } = result.position.coords;
     if (longitude < 124 || longitude > 132 || latitude < 32 || latitude > 40) return say("국내에서만 위치를 표시할 수 있습니다.");
-    onLocate([longitude, latitude]);
+    if (!openedSince(windows)) onLocate([longitude, latitude]);
   };
   return <button type="button" className="map-round" aria-label="내 위치로" title="내 위치로" aria-busy={busy} onClick={() => void locate()}><LocateFixedIcon aria-hidden="true" /></button>;
 }

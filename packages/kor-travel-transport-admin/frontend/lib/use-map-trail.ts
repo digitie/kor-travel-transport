@@ -108,7 +108,16 @@ export function useMapTrail<T>(state: T, restore: (state: T) => void) {
     restore(spot.with);
     spot.undo?.();
     // 상세를 다시 열면 지도의 여백이 바뀐다. 여백을 맞춘 뒤(`settle`) 옮긴다.
-    if (spot.detail) { home.current = spot.home; arriving.current = spot; }
+    if (spot.detail) {
+      home.current = spot.home;
+      arriving.current = spot;
+      // 유종을 바꿔 그 주유소가 빠졌으면 상세가 열리지 않는다. 지도만 돌아간다.
+      setTimeout(() => {
+        if (arriving.current !== spot) return;
+        arriving.current = home.current = undefined;
+        go(spot, { byHand: true });
+      }, 500);
+    }
     else go(spot, { byHand: true });
   }, [go]);
 

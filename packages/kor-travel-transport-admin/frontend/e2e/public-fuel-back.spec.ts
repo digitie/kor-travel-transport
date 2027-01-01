@@ -106,6 +106,15 @@ async function drag(page: Page) {
   await page.waitForTimeout(200);
   await page.mouse.up();
 }
+/** 내 위치를 `arrive`까지 늦춘다. */
+const holdPosition = (page: Page) => page.evaluate(() => {
+  const geolocation = navigator.geolocation as unknown as { getCurrentPosition: (done: (value: unknown) => void) => void };
+  geolocation.getCurrentPosition = done => { (window as unknown as { arrive: () => void }).arrive = () => done({ coords: { longitude: 127.03, latitude: 37.55, accuracy: 10 }, timestamp: Date.now() }); };
+});
+async function arrive(page: Page) {
+  await page.evaluate(() => (window as unknown as { arrive: () => void }).arrive());
+  await expect(page.locator(".user-location-marker")).toBeAttached();
+}
 const leavesPage = async (page: Page) => { await page.goBack(); expect(page.url()).toBe("about:blank"); };
 
 test("이미 그 자리면 다시 눌러도 뒤로 가기가 헛돌지 않는다", async ({ page }) => {
@@ -159,20 +168,61 @@ test("겹친 목록을 지난 뒤 돌아온 다른 상세를 닫아도 그 목�
 
 test("내 위치를 찾는 동안 연 창은 뒤로 가기 한 번에 닫히고 지도는 그대로다", async ({ page }) => {
   const before = await open(page, 390);
-  await page.evaluate(() => {
-    const geolocation = navigator.geolocation as unknown as { getCurrentPosition: (done: (value: unknown) => void) => void };
-    geolocation.getCurrentPosition = done => { (window as unknown as { arrive: () => void }).arrive = () => done({ coords: { longitude: 127.03, latitude: 37.55, accuracy: 10 }, timestamp: Date.now() }); };
-  });
+  await holdPosition(page);
   await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).click();
   await topBarOf(page).getByRole("button", { name: /지역 이동/ }).click();
   const dialog = page.getByRole("dialog", { name: /지역 이동/ });
   await expect(dialog).toBeVisible();
-  await page.evaluate(() => (window as unknown as { arrive: () => void }).arrive());
-  await expect(page.locator(".user-location-marker, [class*='user-location']").first()).toBeAttached();
+  await arrive(page);
   await page.goBack();
   await expect(dialog).toHaveCount(0);
   await expectView(page, before);
   await leavesPage(page);
+});
+
+test("내 위치를 찾는 동안 다른 주유소로 바꾸면 지도는 그 주유소를 떠나지 않는다", async ({ page }) => {
+  const before = await open(page, 1440);
+  await holdPosition(page);
+  await row(page, near.name).click();
+  await expect(detailOf(page)).toContainText(near.name);
+  await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).click();
+  await row(page, far.name).click();
+  await expect(detailOf(page)).toContainText(far.name);
+  await arrive(page);
+  await expect(chipOf(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(detailOf(page)).toHaveCount(0);
+  await expectView(page, before);
+  await leavesPage(page);
+});
+
+test("고른 유종을 팔지 않아 상세가 다시 열리지 않아도 지도는 돌아간다", async ({ page }) => {
+  await open(page, 1440);
+  await row(page, far.name).click();
+  await expect(detailOf(page)).toContainText(far.name);
+  await drag(page);
+  const opened = await view(page);
+  await detailOf(page).getByRole("button", { name: "지도 위치로 이동" }).click();
+  await view(page);
+  await topBarOf(page).getByRole("button", { name: /^유종·필터/ }).click();
+  const menu = page.getByRole("dialog", { name: "유종·필터" });
+  await menu.getByRole("checkbox", { name: "LPG", exact: true }).check();
+  await menu.getByRole("checkbox", { name: "휘발유", exact: true }).uncheck();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await page.goBack();
+  await expect.poll(async () => differs(await view(page), opened)).toBe(false);
+  await expect(detailOf(page)).toHaveCount(0);
+});
+
+test("눕힌 작은 휴대폰에서 '이전 위치로'가 늘어나지 않는다", async ({ page }) => {
+  await open(page, 568);
+  await page.setViewportSize({ width: 568, height: 320 });
+  await goTo(page, far.name).click();
+  await view(page);
+  const chip = (await chipOf(page).boundingBox())!;
+  expect(chip.height).toBeLessThan(56);
+  expect(chip.width).toBeGreaterThan(80);
 });
 
 for (const text of [100, 200]) test(`낮은 휴대폰에서 글자 ${text}%여도 '이전 위치로'와 '내 위치'가 겹치지 않는다`, async ({ page }) => {
@@ -184,6 +234,8 @@ for (const text of [100, 200]) test(`낮은 휴대폰에서 글자 ${text}%여�
   const chip = (await chipOf(page).boundingBox())!, locate = (await page.getByRole("button", { name: "내 위치 주변 유가 보기" }).boundingBox())!;
   expect(chip.x + chip.width).toBeLessThanOrEqual(locate.x);
   expect(Math.abs(chip.y - locate.y)).toBeLessThan(2);
+  const credit = await page.locator(".maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib").boundingBox();
+  if (credit) expect(credit.x + credit.width).toBeLessThanOrEqual(chip.x);
 });
 
 for (const width of [390, 1440]) test.describe(`${width}px`, () => {

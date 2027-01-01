@@ -39,7 +39,7 @@ export function closeLayer(nav: Nav, layer: Layer): Nav {
 }
 
 /** 두 자리가 화면에서 2px 안에 있다. */
-const near = (a: Target, b: Target) => {
+export const near = (a: Target, b: Target) => {
   const limit = 720 / (512 * 2 ** b.zoom);
   return (
     Math.abs(a.zoom - b.zoom) < 0.01 &&
@@ -48,7 +48,7 @@ const near = (a: Target, b: Target) => {
   );
 };
 
-/** 앱이 지도를 옮긴다. 창을 모두 닫고, 지금 자리를 돌아올 곳으로 남긴다. 이미 `to`에 있으면 남기지 않는다. */
+/** 앱이 지도를 옮긴다. 창을 모두 닫고, 지금 자리를 돌아올 곳으로 남긴다. 이미 `to`에 있으면 남기지 않는다. 고른 지역이 바뀌면 `to`를 주지 않는다. */
 export function leaveSpot(
   nav: Nav,
   { center, zoom }: Camera,
@@ -62,8 +62,7 @@ export function leaveSpot(
     last.region === region &&
     last.center[0] === center[0] &&
     last.center[1] === center[1];
-  const there =
-    !nav.layers.length && !region && to && near({ center, zoom }, to);
+  const there = !nav.layers.length && to && near({ center, zoom }, to);
   if (still || there) return nav;
   const spot = { center, zoom, region, layers: nav.layers };
   return { layers: [], trail: [...nav.trail, spot].slice(-limit) };

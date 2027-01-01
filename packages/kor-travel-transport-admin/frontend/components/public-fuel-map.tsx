@@ -9,6 +9,7 @@ import { FuelRegionBoundary } from "./fuel-region-boundary";
 import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "@/components/public-fuel-controls";
 import { MapTrailChip, MapTrailLayers, MapTrailSource } from "./map-trail";
 import { useMapTrail } from "@/lib/use-map-trail";
+import { openedSince, openWindows } from "@/lib/open-windows";
 import { TransportMap } from "@/components/transport-map";
 import { Button } from "@/components/ui/button";
 import "./public-map.css";
@@ -94,9 +95,6 @@ function statisticsHref(products: string[]) {
   const product = FUEL_CHART_ORDER.find(code => products.includes(code));
   return `/statistics?${new URLSearchParams({ ...(product && product !== "B027" ? { product } : {}), [FROM_MAP_PARAM]: "map" })}`;
 }
-
-/** 지금 열린 창과 상세의 수. */
-const openWindows = () => document.querySelectorAll('[role="dialog"], .maplibregl-popup, .public-fuel-detail-layer').length;
 
 export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boolean }) {
   const hydrated = useHydrated();
@@ -227,7 +225,7 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
       setLocating(false);
       setLocationError(undefined);
       // 찾는 동안 창이나 상세를 열었으면 점만 찍는다. 보던 창 뒤에서 지도가 옮겨지면 뒤로 가기가 창보다 지도를 먼저 되돌린다.
-      if (openWindows() <= windows) {
+      if (!openedSince(windows)) {
         trail.leave({ to: [longitude, latitude] });
         setLocation({ center: [longitude, latitude], zoom: 14, id: `location:${id}`, byHand: true });
       }

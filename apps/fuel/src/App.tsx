@@ -84,6 +84,7 @@ import { Statistics } from "./Statistics";
 import {
   closeLayer,
   leaveSpot,
+  near,
   openLayer,
   returnToSpot,
   type Layer,
@@ -374,6 +375,8 @@ function Home({
       leaveSpot(from ? closeLayer(nav, from) : nav, camera, region, to),
     );
   }, []);
+  /** 고른 지역으로 옮겨 가 멈춘 자리. 옮기는 중이면 null이다. */
+  const arrived = useRef<Camera | null>(undefined);
   const moveToFix = useCallback((point?: Coord) => {
     const from = seek.current?.from;
     if (point && from) {
@@ -381,10 +384,12 @@ function Home({
       const { region } = latest.current;
       // 찾는 동안 연 창은 그대로 둔다. 뒤로 가면 창을 닫고 나서 지도가 돌아간다.
       setNav((nav) => ({
-        ...leaveSpot({ ...nav, layers: [] }, from, region, {
-          center: point,
-          zoom: 14,
-        }),
+        ...leaveSpot(
+          { ...nav, layers: [] },
+          from,
+          region,
+          region ? undefined : { center: point, zoom: 14 },
+        ),
         layers: nav.layers,
       }));
     }
@@ -470,7 +475,12 @@ function Home({
   }, []);
   function pick(r: Region | null, from: Layer) {
     cancelFollow();
-    if (r) leave(from);
+    const again =
+      r?.label === region?.label &&
+      arrived.current &&
+      near(camera, arrived.current);
+    if (!again) arrived.current = null;
+    if (r) leave(from, again ? camera : undefined);
     else setNav((nav) => closeLayer(nav, from));
     setRegion(r);
     if (r) {
@@ -658,7 +668,10 @@ function Home({
               cancelFollow();
               leave();
             }}
-            onChange={setCamera}
+            onChange={(camera) => {
+              if (arrived.current === null) arrived.current = camera;
+              setCamera(camera);
+            }}
             onError={() => setError(true)}
             selected={selected}
           />

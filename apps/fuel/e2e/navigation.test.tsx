@@ -361,6 +361,21 @@ it("여러 번 옮기면 옮긴 차례의 반대로 하나씩 돌아간다", asy
   expect(at()).toEqual(start);
 });
 
+it("고른 지역이 있어도 같은 곳을 다시 누르면 뒤로 가기가 헛돌지 않는다", async () => {
+  for (let again = 2; again--; ) {
+    await press(/^지역 이동/);
+    await press("중구로");
+  }
+  await press("목록에서 가로 이동");
+  await press("목록에서 가로 이동");
+  await back();
+  expect(shown.zoom).toBe(11);
+  expect(screen.getByRole("button", { name: "지역 해제" })).toBeTruthy();
+  await back();
+  expect(at()).toEqual(start);
+  expect(await back()).toBe(false);
+});
+
 it("지역으로 옮긴 뒤에는 지도와 고른 지역이 함께 돌아온다", async () => {
   await press(/^지역 이동/);
   await press("중구로");
