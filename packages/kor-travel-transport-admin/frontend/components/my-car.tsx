@@ -142,7 +142,7 @@ function NotConnected() {
     <h3>블루링크에 등록한 차를 연결하세요</h3>
     <DialogDescription>여행하는 날 주행 가능 거리를 보고, 충전소와 주유소를 바로 찾을 수 있습니다.</DialogDescription>
     <h4>읽는 정보</h4>
-    <ul>{READS.map(([Icon, text]) => <li key={text}><Icon aria-hidden="true" />{text}</li>)}</ul>
+    <ul className="my-car-reads">{READS.map(([Icon, text]) => <li key={text}><Icon aria-hidden="true" />{text}</li>)}</ul>
     <h4>읽지 않는 정보</h4>
     <ul><li><MapPinOff aria-hidden="true" />차의 위치와 운행 기록</li></ul>
     <p className="my-car-quiet">차가 시동을 끌 때 보낸 값입니다. 달리는 동안에는 바뀌지 않습니다.</p>
@@ -167,7 +167,7 @@ function CarCard({ car, waiting, onChange }: {
       <p className="my-car-quiet">주행 가능 거리, {basis(car.range_at)}</p>
     </>}
     {chargeable(car) && <div className="my-car-charge">
-      {car.battery_percent === null ? <span>배터리 확인 안 됨</span> : <><span>배터리 {car.battery_percent}%</span><Battery percent={car.battery_percent} />
+      {car.battery_percent === null ? <span>배터리 확인 안 됨</span> : <><span>배터리</span> <b>{car.battery_percent}%</b><Battery percent={car.battery_percent} />
         {car.battery_at !== car.range_at && <small>{basis(car.battery_at)}</small>}</>}
     </div>}
     <dl>
@@ -201,9 +201,9 @@ export function MyCarCard() {
   const shared = useMyCar();
   if (!shared) return null;
   const { title, note, battery, warn } = cardText(shared.app, shared.data);
-  const Icon = warn ? Fuel : CarFront;
+  const Icon = warn ? Fuel : battery !== null ? BatteryMedium : CarFront;
   return <button type="button" className="my-car-side" data-warning={warn || undefined} aria-haspopup="dialog" onClick={event => shared.open(event.currentTarget)}>
-    <Icon aria-hidden="true" />
+    <i className="my-car-icon" aria-hidden="true"><Icon /></i>
     <span><strong>{!title.startsWith("내 차") && <span className="sr-only">내 차 </span>}{title}</strong>{warn && <em>주유 경고등이 켜졌습니다</em>}<small>{note}</small>{battery !== null && <Battery percent={battery} />}</span>
     <ChevronRight aria-hidden="true" />
   </button>;

@@ -224,6 +224,31 @@ def test_blank_settings_turn_everything_off(test_settings, app, missing):
     assert client.get("/v1/my-car/callback?state=a&code=b").status_code == 404
 
 
+@pytest.mark.parametrize("blank", ["", None], ids=["compose가 넘기는 빈 값", "설정 없음"])
+@pytest.mark.parametrize("users", ["", str(OWNER)], ids=["허용 계정 없음", "허용 계정만 있음"])
+def test_deploying_without_a_project_changes_nothing(api, app, test_settings, provider, blank, users):
+    """현대자동차 프로젝트가 나오기 전에 배포한 상태. 시작과 종료까지 돌려 DB와 외부 호출이 그대로인지 본다."""
+    _connect(api)
+    tables = (MyCarConnection, MyCarVehicle, MyCarGrant)
+    before = [_db(app, select(table.__table__)) for table in tables]
+    provider.calls.clear()
+    closed = create_app(test_settings.model_copy(update={
+        "transport_my_car_client_id": blank, "transport_my_car_client_secret": blank if blank is None else _secret(blank),
+        "transport_my_car_allowed_users": users, "transport_credential_encryption_key": _secret(KEY)}))
+    with TestClient(closed) as client:
+        assert client.get("/health").status_code == 200
+        unknown = client.get("/v1/no-such-path")
+        for name in ("fuel", "ev", "fuel-android"):
+            for method, path in ROUTES:
+                response = client.request(method, f"/v1/my-car/{name}{path}", headers=_headers(name), content=b"{}")
+                assert (response.status_code, response.json()["detail"]) == (404, unknown.json()["detail"])
+        assert client.get("/v1/my-car/callback?state=a&code=b", follow_redirects=False).status_code == 404
+        service = closed.state.my_car
+        assert service._login_engine is None and not service._tasks and not hasattr(service, "hyundai")
+    assert provider.calls == []
+    assert [_db(app, select(table.__table__)) for table in tables] == before
+
+
 def test_login_settings_are_required(test_settings, monkeypatch):
     monkeypatch.delenv("TRANSPORT_MAP_AUTH_DATABASE_URL", raising=False)
     client = TestClient(create_app(_configured(test_settings)))

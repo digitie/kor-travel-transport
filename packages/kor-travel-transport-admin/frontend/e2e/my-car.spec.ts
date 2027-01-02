@@ -56,12 +56,14 @@ const entry = (page: Page) => page.locator(":is(.my-car-chip, .my-car-side):visi
 const sheet = (page: Page) => page.getByRole("dialog", { name: "내 차", exact: true });
 const card = (page: Page, name: string) => sheet(page).getByRole("region", { name });
 
-test("허용한 계정이 아니면 아무 표시도 없다", async ({ page }) => {
+test("꺼져 있거나 허용한 계정이 아니면 아무 표시도 없다", async ({ page }) => {
   const calls = await open(page, null);
   await expect.poll(() => calls).toEqual(["GET "]);
-  await expect(page.getByText("내 차")).toHaveCount(0);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(page.getByText("내 차")).toHaveCount(0);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByText("내 차")).toHaveCount(0);
+    await expect(page.locator('[class*="my-car"]')).toHaveCount(0);
+  }
 });
 
 for (const width of [390, 1440]) {
