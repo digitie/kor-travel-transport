@@ -13823,6 +13823,424 @@
         "title": "MetroStationCatalog",
         "type": "object"
       },
+      "MyCarAuthorization": {
+        "properties": {
+          "authorize_url": {
+            "description": "브라우저로 열 현대자동차 로그인 주소",
+            "title": "Authorize Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url"
+        ],
+        "title": "MyCarAuthorization",
+        "type": "object"
+      },
+      "MyCarChange": {
+        "additionalProperties": false,
+        "properties": {
+          "fuel": {
+            "anyOf": [
+              {
+                "enum": [
+                  "B027",
+                  "B034",
+                  "D047",
+                  "K015"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null이면 고른 값을 지운다",
+            "title": "Fuel"
+          },
+          "primary": {
+            "const": true,
+            "default": true,
+            "description": "대표 차로 바꾼다",
+            "title": "Primary",
+            "type": "boolean"
+          }
+        },
+        "title": "MyCarChange",
+        "type": "object"
+      },
+      "MyCarConnected": {
+        "properties": {
+          "cars": {
+            "items": {
+              "$ref": "#/components/schemas/MyCarItem"
+            },
+            "title": "Cars",
+            "type": "array"
+          },
+          "listed": {
+            "description": "차 목록을 받은 적이 있음. false이면 cars가 비어도 차가 없다는 뜻이 아니다",
+            "title": "Listed",
+            "type": "boolean"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "read_failed",
+                  "consent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "마지막 읽기의 문제. read_failed는 일시 오류, consent는 정보 제공에 동의하지 않음",
+            "title": "Notice"
+          },
+          "previous_revoked": {
+            "description": "앞 연결이 없었거나 그 토큰을 더 쓸 수 없음. false이면 현대자동차 쪽 해지를 확인하지 못했다",
+            "title": "Previous Revoked",
+            "type": "boolean"
+          },
+          "reading": {
+            "description": "새 값을 아직 읽는 중. 잠시 뒤 다시 조회하면 새 값이 있다",
+            "title": "Reading",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "none은 연결 전, expired는 현대자동차 로그인이 만료돼 다시 연결해야 함",
+            "enum": [
+              "none",
+              "connected",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "notice",
+          "listed",
+          "reading",
+          "cars",
+          "previous_revoked"
+        ],
+        "title": "MyCarConnected",
+        "type": "object"
+      },
+      "MyCarDisconnected": {
+        "properties": {
+          "revoked": {
+            "description": "현대자동차의 토큰도 지웠음. false여도 이 서비스에는 아무것도 남지 않는다",
+            "title": "Revoked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "title": "MyCarDisconnected",
+        "type": "object"
+      },
+      "MyCarFinish": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "돌아온 주소에 있던 일회용 교환권",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "MyCarFinish",
+        "type": "object"
+      },
+      "MyCarItem": {
+        "description": "내 차 하나. 값이 없으면 null이고, 시각은 차가 그 값을 보낸 때다(실시간이 아니다).",
+        "properties": {
+          "battery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Battery At"
+          },
+          "battery_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "전기차 배터리 잔량",
+            "title": "Battery Percent"
+          },
+          "charge_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge At"
+          },
+          "charging": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charging"
+          },
+          "failed": {
+            "description": "마지막 읽기에서 오류로 읽지 못한 값. 그 값이 남아 있으면 앞서 읽은 것이고, null이면 값이 없다는 뜻이 아니다",
+            "items": {
+              "enum": [
+                "range",
+                "battery",
+                "charge"
+              ],
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "fuel": {
+            "anyOf": [
+              {
+                "enum": [
+                  "B027",
+                  "B034",
+                  "D047",
+                  "K015"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "사용자가 고른 기름 종류. 현대자동차가 주지 않는 값이다",
+            "title": "Fuel"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "gasoline",
+              "hybrid",
+              "phev",
+              "ev",
+              "hydrogen",
+              "unknown"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "odometer_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Odometer At"
+          },
+          "odometer_km": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "누적 주행 거리",
+            "title": "Odometer Km"
+          },
+          "plug": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "fast",
+                  "slow"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "충전기 연결. none은 연결 안 됨",
+            "title": "Plug"
+          },
+          "primary": {
+            "description": "대표 차",
+            "title": "Primary",
+            "type": "boolean"
+          },
+          "range_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range At"
+          },
+          "range_km": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "주행 가능 거리",
+            "title": "Range Km"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "low_fuel",
+                    "tire_pressure",
+                    "lamp",
+                    "smart_key_battery",
+                    "washer_fluid",
+                    "brake_oil",
+                    "engine_oil"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "켜진 경고등. null은 하나도 확인하지 못함",
+            "title": "Warnings"
+          },
+          "warnings_unknown": {
+            "description": "답이 오지 않은 경고등이 있음. 이때 빈 목록은 모두 꺼짐이 아니다",
+            "title": "Warnings Unknown",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "primary",
+          "fuel",
+          "range_km",
+          "range_at",
+          "odometer_km",
+          "odometer_at",
+          "battery_percent",
+          "battery_at",
+          "plug",
+          "charging",
+          "charge_at",
+          "warnings",
+          "warnings_unknown",
+          "failed"
+        ],
+        "title": "MyCarItem",
+        "type": "object"
+      },
+      "MyCarState": {
+        "properties": {
+          "cars": {
+            "items": {
+              "$ref": "#/components/schemas/MyCarItem"
+            },
+            "title": "Cars",
+            "type": "array"
+          },
+          "listed": {
+            "description": "차 목록을 받은 적이 있음. false이면 cars가 비어도 차가 없다는 뜻이 아니다",
+            "title": "Listed",
+            "type": "boolean"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "read_failed",
+                  "consent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "마지막 읽기의 문제. read_failed는 일시 오류, consent는 정보 제공에 동의하지 않음",
+            "title": "Notice"
+          },
+          "reading": {
+            "description": "새 값을 아직 읽는 중. 잠시 뒤 다시 조회하면 새 값이 있다",
+            "title": "Reading",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "none은 연결 전, expired는 현대자동차 로그인이 만료돼 다시 연결해야 함",
+            "enum": [
+              "none",
+              "connected",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "notice",
+          "listed",
+          "reading",
+          "cars"
+        ],
+        "title": "MyCarState",
+        "type": "object"
+      },
       "NearBatch": {
         "additionalProperties": false,
         "properties": {
@@ -26607,6 +27025,20 @@
       }
     },
     "securitySchemes": {
+      "EvSession": {
+        "in": "cookie",
+        "name": "__Host-kt-ev",
+        "type": "apiKey"
+      },
+      "FuelAndroidSession": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "FuelSession": {
+        "in": "cookie",
+        "name": "__Host-kt-fuel",
+        "type": "apiKey"
+      },
       "TransportAdminToken": {
         "description": "관리 화면의 서버가 쓰는 토큰. 맞지 않으면 404다. 옛 이름 `x-transport-admin-token`도 받는다.",
         "in": "header",
@@ -28262,6 +28694,776 @@
           }
         ],
         "summary": "Holiday Summary"
+      }
+    },
+    "/v1/my-car/callback": {
+      "get": {
+        "operationId": "callback_v1_my_car_callback_get",
+        "responses": {
+          "303": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "summary": "현대자동차 로그인에서 돌아오는 주소",
+        "tags": [
+          "my-car"
+        ]
+      }
+    },
+    "/v1/my-car/{client}": {
+      "delete": {
+        "operationId": "disconnect_v1_my_car__client__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "fuel",
+                "ev",
+                "fuel-android"
+              ],
+              "title": "Client",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCarDisconnected"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "FuelSession": []
+          },
+          {
+            "EvSession": []
+          },
+          {
+            "FuelAndroidSession": []
+          }
+        ],
+        "summary": "연결을 끊고 토큰과 차 정보를 지운다. 허용에서 빠진 계정도 남은 연결을 끊을 수 있다",
+        "tags": [
+          "my-car"
+        ]
+      },
+      "get": {
+        "operationId": "read_v1_my_car__client__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "fuel",
+                "ev",
+                "fuel-android"
+              ],
+              "title": "Client",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCarState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "FuelSession": []
+          },
+          {
+            "EvSession": []
+          },
+          {
+            "FuelAndroidSession": []
+          }
+        ],
+        "summary": "내 차와 마지막 값. 10분이 지났으면 새로 읽는다",
+        "tags": [
+          "my-car"
+        ]
+      }
+    },
+    "/v1/my-car/{client}/cars/{car_id}": {
+      "patch": {
+        "operationId": "change_v1_my_car__client__cars__car_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "fuel",
+                "ev",
+                "fuel-android"
+              ],
+              "title": "Client",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "car_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Car Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MyCarChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCarState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "FuelSession": []
+          },
+          {
+            "EvSession": []
+          },
+          {
+            "FuelAndroidSession": []
+          }
+        ],
+        "summary": "대표 차와 기름 종류를 바꾼다",
+        "tags": [
+          "my-car"
+        ]
+      }
+    },
+    "/v1/my-car/{client}/connect": {
+      "post": {
+        "operationId": "connect_v1_my_car__client__connect_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "fuel",
+                "ev",
+                "fuel-android"
+              ],
+              "title": "Client",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCarAuthorization"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "FuelSession": []
+          },
+          {
+            "EvSession": []
+          },
+          {
+            "FuelAndroidSession": []
+          }
+        ],
+        "summary": "현대자동차 로그인 주소를 만든다",
+        "tags": [
+          "my-car"
+        ]
+      }
+    },
+    "/v1/my-car/{client}/finish": {
+      "post": {
+        "operationId": "finish_v1_my_car__client__finish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "fuel",
+                "ev",
+                "fuel-android"
+              ],
+              "title": "Client",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MyCarFinish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCarConnected"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "FuelSession": []
+          },
+          {
+            "EvSession": []
+          },
+          {
+            "FuelAndroidSession": []
+          }
+        ],
+        "summary": "돌아온 화면이 교환권을 내고 연결을 마친다",
+        "tags": [
+          "my-car"
+        ]
+      }
+    },
+    "/v1/my-car/{client}/refresh": {
+      "post": {
+        "operationId": "refresh_v1_my_car__client__refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "enum": [
+                "fuel",
+                "ev",
+                "fuel-android"
+              ],
+              "title": "Client",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCarState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "요청 검증 오류"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          }
+        },
+        "security": [
+          {
+            "FuelSession": []
+          },
+          {
+            "EvSession": []
+          },
+          {
+            "FuelAndroidSession": []
+          }
+        ],
+        "summary": "현대자동차에서 새로 읽는다. 1분에 한 번",
+        "tags": [
+          "my-car"
+        ]
       }
     },
     "/v1/ops/actions": {

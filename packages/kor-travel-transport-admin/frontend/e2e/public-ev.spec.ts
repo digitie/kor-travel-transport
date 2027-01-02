@@ -105,6 +105,8 @@ for (const [name, width, height] of [["휴대폰", 390, 844], ["PC", 1440, 900],
 
 /** 손가락이 `dy`만큼 미끄러지며 단추를 누른다. */
 async function sloppyTap(page: Page, button: Locator, dy: number) {
+  // 상세는 아래에서 올라온다. 올라오는 도중에 잰 자리를 누르면 상세 밖을 누르게 되므로, 멈추고 가려지지 않을 때까지 기다린다.
+  await button.click({ trial: true });
   const box = (await button.boundingBox())!;
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   const touch = await page.context().newCDPSession(page);

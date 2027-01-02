@@ -28,6 +28,16 @@ describe("공개 유가 전용 실행", () => {
     expect((await proxy(request("/api/public/fuel/places", "POST"))).status).toBe(405);
     expect((await proxy(request("/", "POST"))).status).toBe(405);
   });
+  it("내 차는 공개 Fuel·EV 웹에만 있고 관리 화면에서는 404다", async () => {
+    for (const mode of ["fuel", "ev"]) {
+      vi.stubEnv("TRANSPORT_UI_MODE", mode);
+      for (const method of ["GET", "POST", "DELETE"]) expect((await proxy(request("/api/my-car", method))).headers.get("x-middleware-next")).toBe("1");
+      expect((await proxy(request("/api/my-car/refresh", "POST"))).headers.get("x-middleware-next")).toBe("1");
+      expect((await proxy(request("/api/my-cars"))).status).toBe(404);
+    }
+    vi.stubEnv("TRANSPORT_UI_MODE", "");
+    expect((await proxy(request("/api/my-car"))).status).toBe(404);
+  });
   it("주변 유가 BFF는 POST와 OPTIONS만 허용한다", async () => {
     vi.stubEnv("TRANSPORT_UI_MODE", "fuel");
     const path = "/api/public/fuel/nearby";

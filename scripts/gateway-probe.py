@@ -176,6 +176,19 @@ class StubServer(ThreadingHTTPServer):
 class Stub(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def do_my_car(self) -> None:
+        """내 차는 지도 증명 없이 Bearer 하나만 전달돼야 한다."""
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        RECORDER.add({"path": self.path, "method": self.command, "body": body.decode(),
+                      "headers": sorted(k.lower() for k in self.headers),
+                      "bearer": self.headers.get_all("Authorization") or []})
+        self.send_response(200)
+        self.send_header("Set-Cookie", "never=reflect")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_PATCH = do_DELETE = do_my_car  # noqa: N815
+
     def log_message(self, *args) -> None:
         pass
 
@@ -189,6 +202,9 @@ class Stub(BaseHTTPRequestHandler):
                    for k in self.headers)
 
     def do_POST(self) -> None:  # noqa: N802
+        if self.path.startswith("/v1/my-car/"):
+            self.do_my_car()
+            return
         if self.has_credentials() or (self.path == "/v1/transport/fuel/nearby" and not self.verified_map("fuel")):
             self.send_error(400)
             return
@@ -203,6 +219,9 @@ class Stub(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
+        if self.path.startswith("/v1/my-car/"):
+            self.do_my_car()
+            return
         parts = urlsplit(self.path)
         if (parts.path.startswith(("/v1/transport/fuel/", "/v1/transport/ev/", "/v1/transport/features/"))
                 and self.has_credentials()):
@@ -514,7 +533,7 @@ def check_access_log(gw: Gateway, with_gz: bool) -> None:
     lines = [line for line in stdout.splitlines() if line and not line.startswith("/docker-entrypoint")
              and "Configuration complete" not in line and not re.match(r"^\d\d-", line)]
     pattern = re.compile(
-        r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d \S+ "(GET|HEAD|OPTIONS|POST) [^"? ]*" \d{3} \d+ '
+        r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d \S+ "(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE) [^"? ]*" \d{3} \d+ '
         r"rt=\d+\.\d{3} uct=\S+ uht=\S+ urt=\S+ ust=\S+" + (r" gz=\S+" if with_gz else "") + "$")
     bad = [line for line in lines if not pattern.match(line)]
     check(f"{gw.name}: access log 모든 줄이 timing 형식", bool(lines) and not bad, bad[:3] or "로그 없음")
@@ -827,8 +846,45 @@ def check_sessions(gw: Gateway) -> None:
           all(v not in logs for v in (cookie[1], map_proof(app), "probe-android", "extra=probe", "map-auth/", "q=probe")))
 
 
+def check_my_car(gw: Gateway) -> None:
+    """앱의 내 차와 현대자동차 콜백. 지도 로그인 확인을 거치지 않고 backend가 세션을 본다."""
+    base, car = "/v1/my-car/fuel-android", "/cars/00000000-0000-4000-8000-000000000001"
+    bearer = ("Authorization", "Bearer probe-android")
+    checks = CHECKS.count()
+    for method, path, payload in (("GET", "", None), ("DELETE", "", None), ("POST", "/connect", b"{}"),
+                                  ("POST", "/finish", b'{"code":"x"}'), ("POST", "/refresh", b"{}"),
+                                  ("PATCH", car, b'{"fuel":"B027"}')):
+        status, headers, _ = request(gw.port, base + path, [bearer, ("X-Forwarded-For", "198.51.100.1")], method,
+                                     DIRECT_ADDR, payload, login=False)
+        seen = RECORDER.last()
+        check(f"fuel: 내 차 {method} {path or '/'} 전달", status == 200 and "set-cookie" not in headers
+              and (seen["method"], seen["path"], seen["body"]) == (method, base + path, (payload or b"").decode())
+              and seen["bearer"] == [bearer[1]] and "x-transport-read-proof" not in seen["headers"], status)
+    status, _, _ = request(gw.port, "/v1/my-car/callback?state=probe-state&code=probe-code",
+                           [bearer, ("Cookie", "a=b")], login=False)
+    check("fuel: 내 차 콜백은 자격 없이 질의만 전달", status == 200 and RECORDER.last()["bearer"] == []
+          and "cookie" not in RECORDER.last()["headers"]
+          and RECORDER.last()["path"] == "/v1/my-car/callback?state=probe-state&code=probe-code", status)
+    check("fuel: 내 차는 지도 로그인 확인을 부르지 않음", CHECKS.count() == checks)
+    before = RECORDER.count()
+    for method, path, extra, expected in (
+            ("PUT", base, [], 405), ("DELETE", base + "/connect", [], 405), ("GET", base + "/connect", [], 405),
+            ("POST", "/v1/my-car/callback", [], 405), ("GET", "/v1/my-car/fuel", [], 404), ("GET", "/v1/my-car/ev", [], 404),
+            ("GET", base + "?x=1", [], 400), ("GET", base, [("Cookie", "a=b")], 403), ("GET", base, [("Origin", FUEL_ORIGIN)], 403)):
+        status, _, _ = request(gw.port, path, [bearer, *extra], method, DIRECT_ADDR, login=False)
+        # 웹의 주소는 열린 곳이 없어 지도 로그인 확인이나 404에서 끝난다.
+        check(f"fuel: 내 차 {method} {path} {expected}", status == expected or (expected == 404 and status == 401), status)
+    # 현대자동차의 알림 주소. 받는 기능을 만들 때까지 본문을 넘기지 않고 거절한다.
+    status, _, _ = request(gw.port, "/v1/my-car/events", [], "POST", DIRECT_ADDR, b'{"userId":"probe-event"}', login=False)
+    check("fuel: 내 차 알림 주소의 POST 405", status == 405, status)
+    check("fuel: 막은 내 차 요청은 upstream 미호출", RECORDER.count() == before)
+    check("fuel: 내 차 경로와 인증 값을 로그에 남기지 않음",
+          all(value not in "".join(gw.logs()) for value in ("probe-state", "probe-code", "probe-event", "my-car")))
+
+
 def probe_fuel(gw: Gateway) -> None:
     check_render(gw)
+    check_my_car(gw)
     print(f"INFO fuel: 기동 직후 memory {gw.memory_now()}", flush=True)
     places = "/v1/transport/fuel/places"
     check_limit_cap(gw, places, extra={"path": "/v1/transport/features/places", "kind": "fuel_station"})

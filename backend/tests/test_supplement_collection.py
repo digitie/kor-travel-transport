@@ -214,7 +214,8 @@ async def test_rows_that_moved_between_pages(client, monkeypatch, fast):
 
 async def test_spaces_stop_asking_when_the_source_is_down(client, monkeypatch, fast):
     factory, busy, report = client.app.state.session_factory, [0], {}
-    calls = _pages(monkeypatch, [_hundred(1), *[None] * 30, _hundred(32)], busy=busy)
+    # 시작하는 쪽은 시각마다 다르다. 첫 쪽 말고는 모두 실패하게 해 어느 시각에 돌려도 같은 결과가 나오게 한다.
+    calls = _pages(monkeypatch, [_hundred(1), *[None] * 31], total=3200, busy=busy)
     # 받은 쪽은 저장하되 실패로 끝내 운영자가 알게 한다.
     with pytest.raises(SavedWithProblem, match="20%"):
         await _spaces(factory, report)

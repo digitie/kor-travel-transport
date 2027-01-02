@@ -68,14 +68,17 @@ export function parseLink(url: string) {
 }
 export function preferences(raw: string | null) {
   let obj:
-    { products?: unknown; filters?: unknown; sorted?: unknown } | undefined;
+    { products?: unknown; picked?: unknown; filters?: unknown; sorted?: unknown } | undefined;
   try {
     obj = JSON.parse(raw ?? "{}");
   } catch {}
+  const products = FUEL_CHART_ORDER.filter(
+    (code) => Array.isArray(obj?.products) && obj.products.includes(code),
+  );
   return {
-    products: FUEL_CHART_ORDER.filter(
-      (code) => Array.isArray(obj?.products) && obj.products.includes(code),
-    ),
+    products,
+    /** 유종을 직접 고른 적이 있다. 없으면 내 차의 기름 종류로 시작한다. */
+    picked: obj?.picked === true || products.length > 0,
     filters: parsePublicFuelFilters(JSON.stringify(obj?.filters ?? {})),
     sorted: obj?.sorted !== false,
   };
@@ -157,3 +160,10 @@ export function overlapping(markers: StationRef[], coord: Coord, zoom: number) {
       Math.abs(y - coord[1]) < scale * 31,
   );
 }
+
+/**
+ * 낱말 가운데에서 줄이 바뀌지 않게 글자 사이를 보이지 않는 문자(U+2060)로 잇는다.
+ * Android의 React Native에는 한글을 낱말 단위로 넘기는 설정이 없다.
+ */
+export const keepWords = (text: string) =>
+  text.replace(/\S+/g, (word) => [...word].join("\u2060"));

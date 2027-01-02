@@ -8,6 +8,10 @@ map "$request_method:$uri" $fuel_read_method {
     ~^GET:/map-auth/fuel-android/session$ 1;
     ~^POST:/map-auth/fuel-android/(start|exchange|native-start|native-exchange|logout)$ 1;
     ~^[A-Z]+:/map-auth/fuel-android/ 0;
+    ~^(GET|DELETE):/v1/my-car/fuel-android$ 1;
+    ~^POST:/v1/my-car/fuel-android/(connect|finish|refresh)$ 1;
+    "~^PATCH:/v1/my-car/fuel-android/cars/[0-9a-f-]{36}$" 1;
+    ~^[A-Z]+:/v1/my-car/fuel-android 0;
     ~^(GET|HEAD|OPTIONS): 1;
     "POST:/v1/transport/fuel/nearby" 1;
 }
@@ -193,6 +197,38 @@ server {
         auth_request off;
         access_log off;
         if ($request_method !~ ^(GET|POST)$) { return 405; }
+        if ($args != "") { return 400; }
+        if ($http_origin != "") { return 403; }
+        if ($http_cookie != "") { return 403; }
+        limit_req zone=fuel_login burst=30 nodelay;
+        limit_req_status 429;
+        client_max_body_size 2k;
+        proxy_method $request_method;
+        proxy_set_header Host 127.0.0.1;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Authorization $http_authorization;
+        proxy_pass http://127.0.0.1:12302$uri;
+    }
+
+    # 현대자동차 로그인에서 돌아오는 주소. Fuel·EV 웹과 앱이 함께 쓴다. 질의의 state만 믿는다.
+    location = /v1/my-car/callback {
+        auth_request off;
+        access_log off;
+        if ($request_uri !~ "^/v1/my-car/callback(?:[?]|$)") { return 404; }
+        if ($request_method != GET) { return 405; }
+        limit_req zone=fuel_login burst=30 nodelay;
+        limit_req_status 429;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host 127.0.0.1;
+        proxy_redirect off;
+        proxy_pass http://127.0.0.1:12302/v1/my-car/callback;
+    }
+
+    # 앱의 내 차. 로그인 세션은 backend가 확인하고, 쓸 수 없는 계정에는 404를 준다.
+    location ~ ^/v1/my-car/fuel-android(/(connect|finish|refresh|cars/[0-9a-f-]+))?$ {
+        auth_request off;
+        access_log off;
         if ($args != "") { return 400; }
         if ($http_origin != "") { return 403; }
         if ($http_cookie != "") { return 403; }

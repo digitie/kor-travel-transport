@@ -8,6 +8,7 @@ import { CircleHelp, Clock, ClockAlert, Fuel, LoaderCircle } from "lucide-react"
 import Link from "next/link";
 import { InfoButton } from "./info-button";
 import { MapLogout } from "./map-session";
+import { MyCarCard, MyCarChip } from "./my-car";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { dateTime, transportGet } from "@/lib/journey";
 import { fuelProductLabel } from "@/lib/transport-presentation";
@@ -216,9 +217,11 @@ export function PublicFuelTopBar({ controls }: { controls: PublicFuelSummaryCont
     {onOpenRegion && <PublicFuelRegionButton region={region} buttonRef={regionButton} onClear={onClearRegion} onOpen={opener => onOpenRegion(region ?? undefined, opener)} />}
     <MapLogout />
     <div className="public-fuel-chips" role="group" aria-label="지도 동작">
+      <MyCarChip className="public-fuel-chip" />
       <PublicFuelFilterMenu products={products} onProductsChange={onProductsChange} filters={filters} onFiltersChange={onFiltersChange} linked={linkedProduct} />
       <PublicFuelMapChips tools={mapTools} />
     </div>
+    <MyCarCard />
     {mapTools?.locationStatus}
   </div>;
 }

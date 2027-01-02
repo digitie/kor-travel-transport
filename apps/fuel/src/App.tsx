@@ -62,6 +62,7 @@ import {
 } from "@web/lib/public-fuel-filters";
 import { fuelProductLabel } from "@web/lib/transport-presentation";
 import { FUEL_CHART_ORDER } from "@web/lib/fuel-chart-model";
+import { MY_CAR_FUELS } from "@web/lib/my-car";
 import { publicFuelPricesStale } from "@web/lib/public-fuel-freshness";
 import { displayedRegion } from "@web/lib/fuel-price-distribution";
 import { useColors, Action, Dialog, Rows, Sheet, Tool } from "./ui";
@@ -75,6 +76,8 @@ import {
   subscribe,
   verifySession,
 } from "./auth";
+import { CarNotice, CarPage, CarPill, useCar } from "./Car";
+import { drop as dropCar, subscribe as onCar, waiting } from "./carLink";
 import { MapCanvas, type MapKind } from "./Map";
 import { Board, useRanking } from "./Board";
 import { Filters, Regions, type Region } from "./Filters";
@@ -169,7 +172,10 @@ export default function App() {
     return () => sub.remove();
   }, []);
   useEffect(() => {
-    if (auth.phase === "guest") kept.current = undefined;
+    if (auth.phase === "guest") {
+      kept.current = undefined;
+      dropCar();
+    }
     if (auth.phase === "ready") {
       if (AppState.currentState === "background") lockSession();
       else focusManager.setFocused(true);
@@ -259,7 +265,15 @@ function Home({
   const [mapKey, setMapKey] = useState(0);
   const [dialog, setDialog] = useState<"price" | "logout">();
 
-  const products = linkProduct ? [linkProduct] : prefs.products,
+  const mine = useCar();
+  // 유종을 고른 적이 없으면 내 차의 기름 종류로 시작한다. 저장하지 않으므로 고른 값을 덮지 않는다.
+  const carFuel =
+    !linkProduct && !prefs.picked ? mine.car?.fuel : undefined;
+  const products = linkProduct
+      ? [linkProduct]
+      : carFuel
+        ? [carFuel]
+        : prefs.products,
     filters = prefs.filters;
   const choices = FUEL_CHART_ORDER.filter(
     (code) => !products.length || products.includes(code),
@@ -436,6 +450,23 @@ function Home({
     },
     [cancelFollow, show],
   );
+  const back = useSyncExternalStore(onCar, waiting);
+  const { finish } = mine;
+  useEffect(() => {
+    if (back)
+      void finish().then((shown) => {
+        if (shown) show({ page: "car" });
+      });
+  }, [back, finish, show]);
+  // 쓸 수 없는 계정이 되면 내 차의 창도 닫는다.
+  const hasCar = Boolean(mine.data);
+  useEffect(() => {
+    if (!hasCar)
+      setNav((nav) => {
+        const layer = nav.layers.find(({ page }) => page === "car");
+        return layer ? closeLayer(nav, layer) : nav;
+      });
+  }, [hasCar]);
   const showStats = (code: string) => {
     setOrder(code);
     show({ page: "stats" });
@@ -520,7 +551,7 @@ function Home({
               if (p === products) save({ ...prefs, filters: f });
               else {
                 setLinkProduct(null);
-                save({ ...prefs, products: p, filters: f });
+                save({ ...prefs, products: p, picked: true, filters: f });
               }
             }}
           />
@@ -601,6 +632,36 @@ function Home({
             }}
           />
         );
+      case "car":
+        return mine.data ? (
+          <CarPage
+            mine={mine}
+            data={mine.data}
+            onFuel={(car) => show({ page: "car-fuel", car })}
+            onClose={close}
+          />
+        ) : null;
+      case "car-fuel": {
+        const car = mine.data?.cars.find(({ id }) => id === layer.car);
+        return car ? (
+          <Sheet title="기름 종류" onClose={close}>
+            <Rows
+              label="기름 종류"
+              items={[{ code: null, label: "고르지 않음" }, ...MY_CAR_FUELS].map(
+                ({ code, label }) => ({
+                  key: code ?? "none",
+                  label,
+                  checked: car.fuel === code,
+                  onPress: () => {
+                    if (car.fuel !== code) mine.change(car.id, { fuel: code });
+                    close();
+                  },
+                }),
+              )}
+            />
+          </Sheet>
+        ) : null;
+      }
       case "overlap":
         return (
           <Sheet title="겹친 주유소" onClose={close}>
@@ -845,6 +906,7 @@ function Home({
                         : "가격 정보"}
               </Text>
             </Pressable>
+            <CarPill mine={mine} onPress={() => show({ page: "car" })} />
             {showRefresh ? (
               <Tool
                 icon={RefreshCw}
@@ -948,6 +1010,10 @@ function Home({
         bottom={safe.bottom}
         expanded={expanded}
         fold={() => setExpanded((v) => !v)}
+        mine={Boolean(carFuel)}
+        notice={
+          <CarNotice mine={mine} onPress={() => show({ page: "car" })} />
+        }
       />
       {nav.layers.map((layer, depth) => (
         <Fragment key={depth + layer.page}>{sheet(layer)}</Fragment>

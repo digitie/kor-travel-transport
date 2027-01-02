@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 export type MapClient = "fuel" | "ev";
-const authOrigin = "http://127.0.0.1:12302";
+export const authOrigin = "http://127.0.0.1:12302";
 const noStore = { "cache-control": "no-store" };
 
 export function mapCookie(req: NextRequest, client: MapClient): string | undefined {
@@ -38,7 +38,7 @@ export async function verifyFuelSession(req: NextRequest) {
   }
 }
 
-async function payload(req: NextRequest) {
+export async function payload(req: NextRequest) {
   if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return;
   const reader = req.body?.getReader();
   if (!reader) return;

@@ -81,3 +81,13 @@ def test_deploy_script_reads_only_the_key_line_from_the_shared_env() -> None:
     # 값은 runtime env 사본·출력에 쓰지 않는다.
     assert script.count("transport_credential_key") == 4
     assert "set -x" not in script
+
+
+def test_my_car_key_goes_only_to_the_backend() -> None:
+    """내 차 키는 provider 키와 나눠 쓴다. Dagster와 웹에는 주지 않는다."""
+    for filename in ("docker-compose.shared.yml", "docker-compose.yml"):
+        holders = [name for name, service in _services(filename).items()
+                   if "TRANSPORT_MY_CAR_" in str(service.get("environment", {}))]
+        assert holders == ["backend"], filename
+        assert _services(filename)["backend"]["environment"]["TRANSPORT_MY_CAR_ENCRYPTION_KEY"] == (
+            "${TRANSPORT_MY_CAR_ENCRYPTION_KEY:-}")

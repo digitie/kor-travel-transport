@@ -10,6 +10,7 @@ import {
   screen,
 } from "@testing-library/react/pure";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MyCar, MyCarState } from "@web/lib/my-car";
 import type { Camera, Coord, StationRef } from "../src/model";
 
 type Control = {
@@ -19,12 +20,21 @@ type Control = {
   onPress?: () => void;
 };
 const Box = ({ children }: Control) => <div>{children}</div>;
+/** 눈에 보이는 글. 낱말을 잇는 보이지 않는 문자는 뺀다. */
+const Words = ({ children }: Control) => (
+  <div>
+    {typeof children === "string"
+      ? children.replaceAll("\u2060", "")
+      : children}
+  </div>
+);
 const Press = (p: Control) => (
   <button aria-label={p.accessibilityLabel} onClick={p.onPress}>
     {p.children}
   </button>
 );
 const states = new Set<(state: string) => void>();
+const opened = new Set<(event: { url: string }) => void>();
 let dragged: (
   event: { translationY: number; velocityY: number },
   success: boolean,
@@ -36,16 +46,21 @@ let measured: (height: number) => void = () => {};
 const pressed: (() => boolean)[] = [];
 /** 열린 Modal. Android는 맨 위의 Modal에 뒤로 가기를 준다. */
 const modals: { close: () => void }[] = [];
-const { useEffect } = await import("react");
+const { useEffect, useRef } = await import("react");
 function Modal({
   children,
   onRequestClose,
 }: Control & { onRequestClose: () => void }) {
+  const close = useRef(onRequestClose);
   useEffect(() => {
-    const entry = { close: onRequestClose };
+    close.current = onRequestClose;
+  });
+  // 다시 그려도 연 차례는 그대로다.
+  useEffect(() => {
+    const entry = { close: () => close.current() };
     modals.push(entry);
     return () => void modals.splice(modals.indexOf(entry), 1);
-  });
+  }, []);
   return <div role="dialog">{children}</div>;
 }
 vi.mock("react-native", () => ({
@@ -64,7 +79,10 @@ vi.mock("react-native", () => ({
   },
   Linking: {
     getInitialURL: async () => null,
-    addEventListener: () => ({ remove() {} }),
+    addEventListener(_: string, fn: (event: { url: string }) => void) {
+      opened.add(fn);
+      return { remove: () => opened.delete(fn) };
+    },
     sendIntent: async () => {},
     openSettings: async () => {},
   },
@@ -91,7 +109,7 @@ vi.mock("react-native", () => ({
   },
   Modal,
   View: Box,
-  Text: Box,
+  Text: Words,
   ScrollView: Box,
   ActivityIndicator: () => null,
   Pressable: Press,
@@ -131,7 +149,12 @@ vi.mock(
     ),
 );
 vi.mock("@react-native-async-storage/async-storage", () => ({
-  default: { getItem: async () => null, setItem: async () => {} },
+  default: {
+    getItem: async (key: string) =>
+      key === "fuel.v1" ? saved : (stored.get(key) ?? null),
+    setItem: async (key: string, value: string) => void stored.set(key, value),
+    removeItem: async (key: string) => void stored.delete(key),
+  },
 }));
 
 const phase = { now: { phase: "ready" } };
@@ -141,6 +164,7 @@ const setPhase = (value: string) => {
   watchers.forEach((fn) => fn());
 };
 vi.mock("../src/auth", () => ({
+  callback: "digitie-fuel://oauth",
   snapshot: () => phase.now,
   subscribe(fn: () => void) {
     watchers.add(fn);
@@ -164,6 +188,76 @@ vi.mock("../src/api", () => ({
     },
   }),
   refresh: vi.fn(),
+  car: {
+    read: async () => {
+      const { MyCarError } = await import("@web/lib/my-car");
+      if (!mine.data) throw new MyCarError(404);
+      const answer = mine.data;
+      await mine.heldRead;
+      return answer;
+    },
+    connect: async () => "https://login.example.test/authorize",
+    finish: async (code: string) => {
+      const { MyCarError } = await import("@web/lib/my-car");
+      if (code !== "c".repeat(43)) throw new MyCarError(409);
+      return { data: (mine.data = connected()), message: mine.stuck ? "앞 연결 확인 못 함" : "" };
+    },
+    change: async (_: string, values: Partial<MyCar>) =>
+      (mine.data = {
+        ...mine.data!,
+        cars: mine.data!.cars.map((item) => ({ ...item, ...values })),
+      }),
+    refresh: async () => {
+      const { MyCarError } = await import("@web/lib/my-car");
+      if (!mine.data) throw new MyCarError(404);
+      if (mine.busy) throw new MyCarError(429);
+      const answer = mine.data;
+      await mine.held;
+      return answer;
+    },
+    disconnect: async () => {
+      mine.data = none;
+      return !mine.stuck;
+    },
+  },
+}));
+/** 내 차. 비어 있으면 허용하지 않은 계정이다. */
+const mine: {
+  data?: MyCarState;
+  busy?: boolean;
+  /** 다시 읽기의 답을 붙잡아 둔다. */
+  held?: Promise<void>;
+  /** 저장한 값을 묻는 조회의 답을 붙잡아 둔다. */
+  heldRead?: Promise<void>;
+  /** 현대자동차 쪽 해지가 안 된다. */
+  stuck?: boolean;
+} = {};
+const car = (values: Partial<MyCar> = {}): MyCar => ({
+  id: "1",
+  name: "초록 차",
+  kind: "gasoline",
+  primary: true,
+  fuel: "D047",
+  range_km: 312,
+  range_at: null,
+  odometer_km: null,
+  odometer_at: null,
+  battery_percent: null,
+  battery_at: null,
+  plug: null,
+  charging: null,
+  charge_at: null,
+  warnings: null,
+  warnings_unknown: true,
+  failed: [],
+  ...values,
+});
+const openBrowser = vi.fn(
+  async (_url: string, _callback: string, _options?: object) => ({}),
+);
+vi.mock("expo-web-browser", () => ({
+  openAuthSessionAsync: (url: string, callback: string, options?: object) =>
+    openBrowser(url, callback, options),
 }));
 vi.mock("../src/Login", () => ({ Login: () => <p>로그인</p> }));
 
@@ -173,6 +267,9 @@ const gps = {
   on: true,
   last: undefined as Coord | undefined,
 };
+/** 저장해 둔 필터. */
+let saved: string | null = null;
+const stored = new Map<string, string>();
 const fixAt = ([longitude, latitude]: Coord) => ({
   timestamp: Date.now(),
   coords: { longitude, latitude, accuracy: 10 },
@@ -248,8 +345,13 @@ vi.mock("../src/Board", () => ({
     open: (item: StationRef) => void;
     center: (point: Coord) => void;
     choose: () => void;
+    mine?: boolean;
+    product: string;
+    notice?: ReactNode;
   }) => (
     <>
+      {p.notice}
+      {p.mine && <p>내 차의 {p.product}</p>}
       <button onClick={() => p.open(a)}>목록에서 가 열기</button>
       <button onClick={() => p.center(a.coordinate)}>목록에서 가로 이동</button>
       <button onClick={p.choose}>기준 유종</button>
@@ -314,17 +416,46 @@ async function back() {
   });
   return handled;
 }
-const text = (value: string) => screen.queryByText(value);
+const text = (value: string | RegExp) => screen.queryByText(value);
 const at = () => ({ center: shown.center, zoom: shown.zoom });
 
 beforeEach(async () => {
   phase.now = { phase: "ready" };
   gps.granted = gps.on = true;
   gps.last = undefined;
+  mine.data = undefined;
+  await startApp();
+});
+async function startApp() {
   const { default: App } = await import("../src/App");
   await act(async () => void render(<App />));
   await act(async () => map.onChange(camera([127, 37], 12)));
+}
+/** 내 차가 있는 계정으로 다시 연다. */
+async function withCar(data: MyCarState, prefs: string | null = null) {
+  cleanup();
+  modals.length = pressed.length = 0;
+  stored.clear();
+  saved = prefs;
+  mine.busy = mine.stuck = false;
+  mine.held = mine.heldRead = undefined;
+  mine.data = data;
+  await startApp();
+}
+const connected = (values?: Partial<MyCar>): MyCarState => ({
+  state: "connected",
+  notice: null,
+  listed: true,
+  reading: false,
+  cars: [car(values)],
 });
+const none: MyCarState = {
+  state: "none",
+  notice: null,
+  listed: false,
+  reading: false,
+  cars: [],
+};
 afterEach(() => {
   cleanup();
   modals.length = pressed.length = 0;
@@ -562,4 +693,221 @@ it("로그아웃한 뒤 다시 로그인하면 앞 사람이 보던 화면을 �
   await act(async () => setPhase("guest"));
   await act(async () => setPhase("ready"));
   expect(text("상세 1")).toBeNull();
+});
+
+it("허용하지 않은 계정에는 내 차의 흔적이 없다", async () => {
+  expect(screen.queryByText(/내 차/)).toBeNull();
+});
+
+it("내 차 화면과 기름 종류, 연결 끊기 확인은 연 순서대로 하나씩 닫힌다", async () => {
+  await withCar(connected());
+  await press("내 차 312km");
+  await press("초록 차 기름 종류, 경유");
+  expect(text("고급유")).toBeTruthy();
+  expect(await back()).toBe(true);
+  expect(text("고급유")).toBeNull();
+  await press("연결 끊기");
+  expect(text("연결을 끊을까요?")).toBeTruthy();
+  await back();
+  expect(text("연결을 끊을까요?")).toBeNull();
+  expect(text("대표 차")).toBeTruthy();
+  await back();
+  expect(text("대표 차")).toBeNull();
+  expect(await back()).toBe(false);
+});
+
+it("보던 중에 쓸 수 없는 계정이 되면 차 정보와 화면을 바로 치운다", async () => {
+  await withCar(connected());
+  await press("내 차 312km");
+  mine.data = undefined;
+  await press("다시 읽기");
+  expect(text("초록 차")).toBeNull();
+  expect(screen.queryByText(/내 차/)).toBeNull();
+  expect(modals).toHaveLength(0);
+  expect(await back()).toBe(false);
+});
+
+it("쓸 수 없는 계정이 된 뒤에 늦게 온 답이 차를 다시 띄우지 않는다", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearInterval", "clearTimeout"] });
+  try {
+    // 첫 읽기를 마치는 중이라 5초마다 다시 읽는다.
+    await withCar({ ...connected(), reading: true });
+    await press("내 차 312km");
+    let answer = () => {};
+    mine.held = new Promise((done) => (answer = done));
+    await press("다시 읽기");
+    mine.data = undefined;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await vi.waitFor(() => expect(text("초록 차")).toBeNull());
+    await act(async () => {
+      answer();
+      await vi.dynamicImportSettled();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.queryByText(/내 차/)).toBeNull();
+    expect(modals).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("연결을 끊은 뒤에 늦게 온 조회가 차를 다시 띄우지 않고, 끝난 읽기는 새 값을 보인다", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearInterval", "clearTimeout"] });
+  try {
+    await withCar({ ...connected(), reading: true });
+    await press("내 차 312km");
+    expect(text("새 값을 읽는 중입니다. 끝나면 바로 보여 드립니다.")).toBeTruthy();
+    mine.data = { ...connected({ range_km: 48 }), reading: true };
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await vi.waitFor(() => expect(text("48km")).toBeTruthy());
+    let answer = () => {};
+    mine.heldRead = new Promise((done) => (answer = done));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await press("연결 끊기");
+    const [confirm] = screen.getAllByRole("button", { name: "연결 끊기" });
+    await act(async () => void fireEvent.click(confirm));
+    await vi.waitFor(() => expect(text("초록 차")).toBeNull());
+    await act(async () => {
+      answer();
+      await vi.dynamicImportSettled();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(text("초록 차")).toBeNull();
+    expect(text("블루링크에 등록한 차를 연결하세요")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("읽지 못한 값은 없는 값과 다르게 알린다", async () => {
+  await withCar({
+    ...connected({ range_km: null, failed: ["range"] }),
+    notice: "read_failed",
+  });
+  await press("내 차");
+  expect(text("주행 가능 거리를 읽지 못했습니다")).toBeTruthy();
+  expect(
+    text("일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요."),
+  ).toBeTruthy();
+  for (const wrong of [/마지막 값/, /주행 가능 거리 없음/, /운행한 뒤/])
+    expect(text(wrong)).toBeNull();
+});
+
+it("현대자동차 쪽 해지를 확인하지 못했으면 알린다", async () => {
+  await withCar(connected());
+  await press("내 차 312km");
+  mine.stuck = true;
+  await press("연결 끊기");
+  // 확인 창의 단추가 화면 아래의 단추보다 앞에 그려진다.
+  const [confirm] = screen.getAllByRole("button", { name: "연결 끊기" });
+  await act(async () => void fireEvent.click(confirm));
+  expect(text("초록 차")).toBeNull();
+  expect(text(/현대자동차 쪽 해지는 확인하지 못했습니다/)).toBeTruthy();
+});
+
+it("정보 제공에 동의하지 않았으면 안내만 보인다", async () => {
+  await withCar({
+    state: "connected",
+    notice: "consent",
+    listed: false,
+    reading: false,
+    cars: [],
+  });
+  await press("내 차");
+  expect(
+    text("현대자동차에서 차 정보 제공에 동의해야 값을 볼 수 있습니다."),
+  ).toBeTruthy();
+  expect(text("블루링크에 등록한 차가 없습니다.")).toBeNull();
+});
+
+it("첫 읽기가 길어지거나 실패하면 차가 없다고 하지 않는다", async () => {
+  const waiting: MyCarState = { ...connected(), listed: false, cars: [] };
+  for (const [data, message] of [
+    [{ ...waiting, reading: true }, "차 정보를 읽는 중입니다."],
+    [
+      { ...waiting, notice: "read_failed" },
+      "아직 차 정보를 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.",
+    ],
+  ] as [MyCarState, string][]) {
+    await withCar(data);
+    await press("내 차");
+    expect(text(message)).toBeTruthy();
+    expect(text("블루링크에 등록한 차가 없습니다.")).toBeNull();
+  }
+  await withCar({ ...waiting, listed: true });
+  await press("내 차");
+  expect(text("블루링크에 등록한 차가 없습니다.")).toBeTruthy();
+});
+
+it("방금 읽었다는 답이면 저장한 값으로 맞춘 뒤 알린다", async () => {
+  await withCar(connected());
+  await press("내 차 312km");
+  mine.data = connected({ range_km: 300 });
+  mine.busy = true;
+  await press("다시 읽기");
+  expect(text("300km")).toBeTruthy();
+  expect(text("방금 읽었습니다. 잠시 뒤 다시 읽어 주세요.")).toBeTruthy();
+});
+
+it("저장한 유종은 하나든 전체든 내 차의 기름이 덮지 않는다", async () => {
+  for (const products of [["B027"], []]) {
+    await withCar(connected(), JSON.stringify({ products, picked: true }));
+    expect(screen.getByRole("button", { name: "내 차 312km" })).toBeTruthy();
+    expect(screen.queryByText(/내 차의/)).toBeNull();
+  }
+});
+
+it("유종을 고른 적이 없으면 내 차의 기름으로 시작하고 차의 값을 바꾸면 따라간다", async () => {
+  await withCar(connected());
+  expect(text("내 차의 D047")).toBeTruthy();
+  expect(screen.queryByText("주유 경고등이 켜졌습니다")).toBeNull();
+  await press("내 차 312km");
+  await press("초록 차 기름 종류, 경유");
+  await press("고급유");
+  await back();
+  expect(text("내 차의 B034")).toBeTruthy();
+});
+
+it("주유 경고등이 켜졌을 때만 목록 위에 카드가 있다", async () => {
+  await withCar(connected({ range_km: 48, warnings: ["low_fuel"] }));
+  await press(/^주유 경고등이 켜졌습니다/);
+  expect(text("대표 차")).toBeTruthy();
+  await back();
+  expect(text("대표 차")).toBeNull();
+  await press("내 차 48km, 주유 경고등이 켜졌습니다");
+  expect(text("대표 차")).toBeTruthy();
+});
+
+it("현대자동차에 다녀오면 로그인을 확인한 뒤 이어서 연결하고, 실패하면 까닭을 알린다", async () => {
+  await withCar(none);
+  await press("내 차 연결");
+  await press("현대자동차 계정으로 연결");
+  expect(openBrowser).toHaveBeenCalledWith(
+    "https://login.example.test/authorize",
+    "digitie-fuel://car",
+    { createTask: false },
+  );
+  const comeBack = (query: string) =>
+    visit(() =>
+      opened.forEach((fn) => fn({ url: "digitie-fuel://car?" + query })),
+    );
+  await comeBack("car_error=denied");
+  expect(text("현대자동차 로그인을 마치지 않았습니다.")).toBeTruthy();
+  // 최근 앱에서 다시 열 때 또 오는 지난 링크는 받지 않는다.
+  await press("뒤로");
+  await comeBack("car_error=denied");
+  await screen.findByRole("button", { name: "내 차 연결" });
+  expect(modals).toHaveLength(0);
+  await press("내 차 연결");
+  await press("현대자동차 계정으로 연결");
+  await comeBack("car_code=" + "x".repeat(43));
+  expect(text("연결 시간이 지났습니다. 다시 연결해 주세요.")).toBeTruthy();
+  await press("현대자동차 계정으로 연결");
+  mine.stuck = true;
+  await comeBack("car_code=" + "c".repeat(43));
+  expect(text("대표 차")).toBeTruthy();
+  expect(text("앞 연결 확인 못 함")).toBeTruthy();
+  await press("뒤로");
+  expect(text("대표 차")).toBeNull();
+  expect(screen.getByRole("button", { name: "내 차 312km" })).toBeTruthy();
 });

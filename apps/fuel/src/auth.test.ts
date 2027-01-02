@@ -22,6 +22,9 @@ vi.mock("expo/fetch", () => ({
       : mock.request(url, init),
 }));
 vi.mock("expo-web-browser", () => ({ openAuthSessionAsync: mock.open }));
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: { getItem: async () => null },
+}));
 vi.mock("expo-secure-store", () => ({
   getItemAsync: mock.get,
   setItemAsync: mock.save,

@@ -26,6 +26,7 @@ import { useSteady } from "@/lib/use-steady";
 import { useNow, usePublicEv, type Loaded } from "@/lib/use-public-ev";
 import { StationDetail } from "./public-ev-detail";
 import { MapTrailChip, MapTrailLayers } from "./map-trail";
+import { MyCarCard, MyCarChip } from "./my-car";
 import type { Camera } from "./public-ev-map";
 import { SpeedMark, StationRow, UpdateInfo } from "./public-ev-parts";
 import "./public-ev.css";
@@ -101,9 +102,9 @@ function resultText({ data, error, fresh }: Loaded<EvSearch>, query: string) {
   return data.truncated ? `${data.items.length}곳까지 보여 줍니다. 이름을 더 적어 보세요.` : `${data.items.length}곳`;
 }
 
-function SpeedChips({ speeds, onChange }: { speeds: readonly EvSpeed[]; onChange: (speeds: readonly EvSpeed[]) => void }) {
+function SpeedChips({ speeds, listHidden, onChange }: { speeds: readonly EvSpeed[]; listHidden: boolean; onChange: (speeds: readonly EvSpeed[]) => void }) {
   const toggle = (speed: EvSpeed) => onChange(ALL.filter(value => (value === speed) !== speeds.includes(value)));
-  return <MapShellChips label="충전 속도">{EV_SPEEDS.map(({ speed, name }) =>
+  return <MapShellChips label="충전 속도"><MyCarChip className="kt-map-shell-chip" alone={listHidden} />{EV_SPEEDS.map(({ speed, name }) =>
     <MapShellChip key={speed} pressed={speeds.includes(speed)} mark={<SpeedMark speed={speed} />} onClick={() => toggle(speed)}>{name}</MapShellChip>)}</MapShellChips>;
 }
 
@@ -151,7 +152,7 @@ function ListHead({ map, speeds, stale, folded, toggle, dismiss, now }: { now: n
       </button>
       <button type="button" aria-label="충전소 목록 닫기" onClick={dismiss}><X aria-hidden /></button>
     </div>
-    {!folded && <Retry of={map} />}
+    {!folded && <><MyCarCard /><Retry of={map} /></>}
   </>;
 }
 
@@ -239,7 +240,7 @@ function useEvList(wide: boolean, listed: boolean, detailOpen: boolean, searchin
   const hide = (next: "closed" | "folded") => { setExpanded(false); setMode(next); };
   useBackDismiss({ open: expanded && !wide, onDismiss: () => setExpanded(false) });
   return {
-    sheet, cover: detailOpen ? cover : sheet, behind: !wide && (searching || expanded), onFrameChange, folded, closed, expanded, show,
+    sheet, cover: detailOpen ? cover : sheet, behind: !wide && (searching || expanded), onFrameChange, folded, closed, expanded, show, hidden: searching || mode !== "open",
     onExpandedChange: (next: boolean) => { if (next) show(); setExpanded(next); },
     toggle: () => folded ? show() : hide("folded"),
     dismiss: () => hide("closed"),
@@ -306,7 +307,7 @@ export function PublicEv() {
     <MapShell className="ev-view" sheet={sheet} detailOpen={opened !== undefined} panel={<>
       <MapShellTop title={<><ZapIcon aria-hidden="true" />{TITLE}</>}>
         <div className="ev-search-session"><MapShellSearch label="충전소 찾기" placeholder="충전소명, 주소, 운영사 또는 ID" value={query} resetKey={queryKey} maxLength={100} onCommit={onQuery} onClear={clear} /><MapLogout /></div>
-        {!covered && (wide || !searching) ? <SpeedChips speeds={speeds} onChange={setSpeeds} /> : null}
+        {!covered && (wide || !searching) ? <SpeedChips speeds={speeds} listHidden={list.hidden} onChange={setSpeeds} /> : null}
       </MapShellTop>
       <MapShellBody>
         {closed && !covered && !searching && <button type="button" className="ev-show-list" onClick={list.show}><List aria-hidden />충전소 목록</button>}
@@ -318,7 +319,7 @@ export function PublicEv() {
         <Results query={query} hidden={covered} now={now} chosenId={opened?.id} onSelect={selectRow} />
         <DetailSheet {...swipe} open={opened !== undefined} finalFocus={target} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
           <DetailSheetHandle><span /></DetailSheetHandle>
-          <StationDetail loaded={detail} name={name} now={now} onShare={title => void share(title, say)} />
+          <StationDetail loaded={detail} name={name} now={now} me={me} onShare={title => void share(title, say)} />
         </DetailSheet>
       </MapShellBody>
     </>}>

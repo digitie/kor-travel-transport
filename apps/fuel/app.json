@@ -3,12 +3,12 @@
     "name": "Fuel",
     "slug": "digitie-fuel",
     "scheme": "digitie-fuel",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "org.digitie.fuel",
-      "versionCode": 6,
+      "versionCode": 7,
       "adaptiveIcon": {
         "foregroundImage": "./assets/foreground.png",
         "backgroundColor": "#004c40"

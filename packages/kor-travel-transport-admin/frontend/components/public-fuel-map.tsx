@@ -8,6 +8,7 @@ import { CameraRequest, FitBoundsRequest, UserLocationMarker, type BoundsTarget,
 import { FuelRegionBoundary } from "./fuel-region-boundary";
 import { FuelRegionPicker, type FuelAreaChoice, type FuelSelectedRegion } from "@/components/public-fuel-controls";
 import { MapTrailChip, MapTrailLayers, MapTrailSource } from "./map-trail";
+import { useMyCarFor } from "./my-car";
 import { useMapTrail } from "@/lib/use-map-trail";
 import { openedSince, openWindows } from "@/lib/open-windows";
 import { TransportMap } from "@/components/transport-map";
@@ -114,8 +115,10 @@ export function PublicFuelMap({ refreshEnabled = false }: { refreshEnabled?: boo
   const linkedProduct = urlProduct && urlProduct !== dismissedUrlProduct ? urlProduct : null;
   // 링크 유종 안내가 "바꾸면 저장합니다"라고 말해도 되는지(저장이 막힌 브라우저면 이번 화면에서만 바뀐다). 안내는 팝오버를 연 뒤에만 그린다.
   const [storageWritable] = useState(canWriteStorage);
-  const products = useMemo(() => temporaryProducts ?? (linkedProduct ? [linkedProduct] : parseProductPreferences(storedProducts)),
-    [temporaryProducts, linkedProduct, storedProducts]);
+  // 유종을 고른 적이 없으면 내 차의 기름 종류로 시작한다. 저장하지 않으므로 사용자가 고른 값을 덮지 않는다.
+  const carFuel = useMyCarFor()?.fuel;
+  const products = useMemo(() => temporaryProducts ?? (linkedProduct ? [linkedProduct] : storedProducts === null && carFuel ? [carFuel] : parseProductPreferences(storedProducts)),
+    [temporaryProducts, linkedProduct, storedProducts, carFuel]);
   // 필터는 이 브라우저에 저장한다(저장이 막히면 이번 화면에서만 유지). 서버가 적용한다.
   const [temporaryFilters, setTemporaryFilters] = useState<PublicFuelFilters>();
   const storedFilters = useSyncExternalStore(subscribeToFilterPreferences, getStoredFilters, () => null);
