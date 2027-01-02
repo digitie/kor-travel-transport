@@ -54,6 +54,7 @@ from app.models import TransportCollectionState, collection_loads, schedule_sett
 from app.services import ev_status, mobility_collection, provider_keys
 from app.services.collection_catalog import CATALOG, DEFAULT_CRONS, EV_REGULAR_CRON, MOBILITY_CRONS
 from app.services.mobility_progress import CollectionIncomplete, CollectionRestart
+from app.services.supplement_collection import DATASETS as SUPPLEMENT_DATASETS, ApplicationRequired
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
     ANALYTICS_REFRESH_ALERT_STATUSES, analytics_refresh_health, refresh_default_analytics_cache,
@@ -109,6 +110,7 @@ MAX_RUNTIME_SECONDS = 14400
 #: op 안의 cancellation deadline은 run **시작** 기준 남은 예산과 op 상한 중 작은 값이다(`_run_deadline_seconds`) — step이
 #: 여럿이어도 run monitoring보다 먼저 끝나 실패를 직접 기록한다.
 #: - 기준정보 파생 본문 준비: 180초(기존 값).
+#: - 주차장의 남은 자리: 한 시간 주기다. 쪽을 새로 부르는 시간이 25분(`SPACES_RUN_SECONDS`)이고 저장까지 30분이면 끝난다.
 #: 그 밖의 job은 주기가 4시간 이상이거나(유가 브라우저 수집 3.5시간 포함) 이어 하기 backfill이라 `MAX_RUNTIME_SECONDS`를 둔다.
 #: - 주차 통계 보관: provider 호출 없는 DB 작업. 정기 실행은 새 배치를 `PARKING_ARCHIVE_SCHEDULED_TIME_BUDGET_SECONDS`(240초)
 #:   안에서만 시작한다. 배치 하나가 예상보다 길어도 공항 수집(같은 run group)을 오래 막지 않게 기본 900초에서 끊는다. 긴 수동
@@ -124,6 +126,7 @@ JOB_MAX_RUNTIME_SECONDS = {
     "reference_export_prepare_job": 180,
     "parking_statistics_archive_job": 900,
     "highway_retention_job": 900,
+    "mobility_parking_spaces_collection_job": 1800,
 }
 #: 한 run에 수집 op가 여럿인 job의 op별 상한(초, op 시작부터). 근거는 위 `JOB_MAX_RUNTIME_SECONDS` 주석.
 OP_MAX_RUNTIME_SECONDS = {
@@ -449,6 +452,8 @@ _jobs = JobFactory(
 )
 _REFERENCE_TAGS = {"kortraveltransport/run_group": "reference"}
 _REALTIME_TAGS = {"kortraveltransport/run_group": REALTIME_RUN_GROUP}
+#: 유가와 주차장의 남은 자리는 한 번에 하나만 돈다. 묶음이 셋(유가, 기준정보, 실시간)이라 location 상한 3에서 5분 실시간 수집의 자리가 남는다.
+_FUEL_TAGS = {"kortraveltransport/run_group": "fuel"}
 
 
 #: op deadline이 run monitoring보다 먼저 끝내는 여유(초)와 최소 예산.
@@ -2063,7 +2068,7 @@ def highway_retention_job() -> None:
 
 
 # 재시도 대기(고정 300초)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 정기 하루 4회라 step 프로세스 비용은 작다.
-@_jobs.job(tags={"kortraveltransport/run_group": "fuel"})
+@_jobs.job(tags=_FUEL_TAGS)
 def fuel_collection_job() -> None:
     collect_fuel_transport()
 
@@ -2421,7 +2426,7 @@ async def _run_mobility(
         try:
             if OWNER.get() is not None:
                 factory = owned_session_factory(engine, OWNER.get())
-            async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
+            async with asyncio.timeout(_run_deadline_seconds(job_max_runtime_seconds(_mobility_job_name(dataset)))):
                 if (scheduled and dataset in mobility_collection.RESUMABLE
                         and await mobility_collection.finished_this_month(factory, dataset)):
                     return None
@@ -2432,9 +2437,15 @@ async def _run_mobility(
                        if dataset in ("ferry", "specs") else {}),
                     **({"specs_per_day": settings.komsa_specs_vessels_per_day} if dataset == "specs" else {}),
                     **({"parking_log": parking_log} if dataset == "parking-live" else {}),
+                    **({"report": report} if dataset in SUPPLEMENT_DATASETS else {}),
+                    **({"komsa_daily_limit": settings.komsa_daily_call_limit} if dataset in ("ferry-stops", "ferry-monthly") else {}),
                 )
         finally:
             await engine.dispose()
+
+
+def _mobility_job_name(dataset: str) -> str:
+    return f"mobility_{dataset.replace('-', '_')}_collection_job"
 
 
 def _mobility_last_day(dataset: str) -> int:
@@ -2476,6 +2487,11 @@ def _mobility_job(dataset: str):
                                     progress.stage, progress.done, progress.total)
                 context.add_output_metadata(metadata)
                 return 0
+            except ApplicationRequired:
+                # 활용 신청 전에는 늘 같은 답이다. 실패로 쌓지 않는다. 공개 자료는 그대로다.
+                context.log.warning("%s: 공공데이터포털 활용 신청이 필요합니다.", dataset)
+                context.add_output_metadata({"dataset": dataset, "rows": 0, "complete": False, "skipped": "신청 필요"})
+                return 0
             except (Failure, *_PASSTHROUGH_ERRORS):
                 raise
             except Exception as error:
@@ -2490,7 +2506,8 @@ def _mobility_job(dataset: str):
                 return count
             raise failure
 
-    @_jobs.job(name=f"mobility_{slug}_collection_job", tags=_REFERENCE_TAGS)
+    # 남은 자리는 매시 십 분쯤 돌아 기준정보 묶음에 넣으면 다른 기준정보가 기다린다. 유가가 도는 동안은 남은 자리가 기다린다.
+    @_jobs.job(name=_mobility_job_name(dataset), tags=_FUEL_TAGS if dataset == "parking-spaces" else _REFERENCE_TAGS)
     def snapshot_job() -> None:
         collect_snapshot()
 

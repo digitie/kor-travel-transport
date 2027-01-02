@@ -25,7 +25,7 @@ from app.services.export_price_history import (
     history_statement_deadline,
     read_price_history_page,
 )
-from app.services.ferry_service import FerryPorts, page_size, timetable
+from app.services.ferry_service import FerryPorts, page_size, supplement, timetable
 from app.services.fuel_unobserved import unobserved_stations
 from app.transport_index import NearBatch, query
 from app.transport_records import PRODUCTS, PRODUCT_NAMES
@@ -242,6 +242,12 @@ def build_transport_router(settings, get_db, cache):
         if not today <= day < today + timedelta(days=settings.ferry_timetable_storage_days):
             raise HTTPException(422, "저장하는 날짜 범위가 아닙니다.")
         data = await timetable(session, port_key, day)
+        return response(request, data) if data else missing(request)
+
+    @router.get("/ferry-ports/{port_key}/supplement", response_model=dto.FerrySupplementResponse)
+    async def ferry_supplement(request: Request, port_key: PortKey, session=Depends(reading)):
+        """항구에 들르는 항로의 기항 순서, 월별 계획과 운항, 기항지 시설. 통계와 기준 자료이며 오늘의 운항 여부가 아니다."""
+        data = await supplement(session, port_key)
         return response(request, data) if data else missing(request)
 
     @router.get(

@@ -132,7 +132,7 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
     from app.core.time_utils import now_utc
     from app.dagster import recovery
     from app.models import RuntimeSetting, TransportCollectionState
-    from app.services import ev_status
+    from app.services import airport_departure, ev_status
 
     app = application(prometheus_metrics_enabled=True, transport_metrics_token=SCRAPE_TOKEN)
     now = now_utc()
@@ -167,7 +167,15 @@ def test_scrape_fuel_and_secret_state(monkeypatch):
             return 1900, 12
 
         monkeypatch.setattr(ev_status, "freshness", freshness)
+        assert "transport_airport_departure_enabled 0" in initial and "transport_airport_departure_age_seconds" not in initial
+        app.state.settings.airport_departure_poll_enabled = True
+
+        async def ages(_session):
+            return {"congestion": 300}
+
+        monkeypatch.setattr(airport_departure, "ages", ages)
         text = client.get(PATH, headers=BEARER).text
+        assert 'transport_airport_departure_age_seconds{source="congestion"} 300' in text
         assert "transport_ev_status_age_seconds 1900" in text and "transport_ev_daily_calls 12" in text
         root = Path(__file__).resolve().parents[2]
         if not (Path(__file__).resolve().parents[1] / "compose-contract").is_dir():  # backend 전용 이미지에는 저장소 루트가 없다.

@@ -1,7 +1,7 @@
 """원천별 완성본만 공개한다. 외부 호출은 수집 프로세스에 한정한다."""
 
 import hashlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -12,9 +12,14 @@ from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import now_utc, serialize_utc
 from app.ev_stations import search as ev_search, station as ev_station
 from app.models import MobilityRecord as Record
-from app.services import ferry_specs
+from app.services import airport_departure, ferry_specs
 
-Dataset = Literal["parking", "parking-live", "shelters", "ev", "ferry", "forecast", "specs"]
+Dataset = Literal["parking", "parking-live", "shelters", "ev", "ferry", "forecast", "specs",
+                  "airport-departure", "airport-bus", "park-parking", "parking-spaces",
+                  "ferry-stops", "ferry-monthly", "small-ferry", "ferry-license", "ferry-facility", "ferry-booking"]
+#: 주차장의 남은 자리는 원천이 기준 시각을 주지 않는다. 그 쪽을 받은 시각에서 이만큼 지나면 지금 값으로 보지 않는다.
+#: 한 시간마다 받고 회차가 끝날 때 한꺼번에 저장한다. 회차가 가장 길 때(25분)도 다음 저장까지 남는 길이다.
+SPACES_STALE_AFTER = timedelta(minutes=90)
 
 
 def attach(rows, extra, keys, label):
@@ -51,6 +56,15 @@ async def lock_generation(session, dataset, at):
     return current
 
 
+def record_key(dataset, item):
+    """다른 자료가 이 행을 찾는 열쇠. 번호나 코드가 있으면 그것이고, 없으면 이름과 주소다."""
+    if dataset in ("ev", "parking-spaces"):
+        return item["provider_id"]
+    if dataset == "ferry-monthly":
+        return f"{item['scope']}:{item['code']}"
+    return match_key(item.get("name"), item.get("address"))
+
+
 async def publish(session, dataset, items, at):
     if not items:
         raise ValueError("빈 수집 결과")
@@ -65,9 +79,7 @@ async def publish(session, dataset, items, at):
                     ordinal=i,
                     collected_at=at,
                     payload=item,
-                    match_key=item["provider_id"]
-                    if dataset == "ev"
-                    else match_key(item.get("name"), item.get("address")),
+                    match_key=record_key(dataset, item),
                     search_text=" ".join(v for v in item.values() if isinstance(v, str)),
                 )
             )
@@ -77,7 +89,13 @@ async def publish(session, dataset, items, at):
 def visible(row):
     if row.dataset == "ev":
         return ev_station(row.match_key, row.payload).model_dump(exclude={"station_id"})
+    if row.dataset == airport_departure.DATASET:
+        return airport_departure.view(row.payload, now_utc())
     item = row.payload.copy()
+    if row.dataset == "parking-spaces":
+        item["is_stale"] = now_utc() - datetime.fromisoformat(item["availability_collected_at"]) > SPACES_STALE_AFTER
+        if item["is_stale"]:
+            item["available_spaces"] = None
     if row.dataset == "parking-live" and now_utc() - serialize_utc(row.collected_at) > timedelta(minutes=10):
         item.update(available_spaces=None, availability_collected_at=None)
     return item
@@ -118,6 +136,10 @@ def mobility_router(get_db, *, export=False):
         items = [visible(r) for r in rows[:limit]]
         if dataset == "ferry" and items:
             attach(items, await ferry_specs.listed(session), ["vessel_code"], "spec")
+        if dataset == "ferry-license":
+            from app.services.ferry_supplement import mark_current
+
+            await mark_current(session, items)
         return dict(items=items, collected_at=serialize_utc(at), has_more=len(rows) > limit)
 
     return router

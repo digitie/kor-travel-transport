@@ -68,11 +68,19 @@ async def enrich(session, items):
         MobilityRecord.dataset.in_(["parking", "parking-live"]), MobilityRecord.match_key.in_(wanted)
     )):
         candidates.setdefault((row.dataset, row.match_key), []).append(row)
+    # 남은 자리는 같은 번호의 주차장에만 잇고, 오래됐거나 0이면(만차인지 미제공인지 모른다) 비워 둔다.
+    live_ids = {row.payload["provider_id"] for (dataset, _), rows in candidates.items() if dataset == "parking-live" for row in rows}
+    live_spaces = {} if not live_ids else {row.match_key: found for row in await session.scalars(select(MobilityRecord).where(
+        MobilityRecord.dataset == "parking-spaces", MobilityRecord.match_key.in_(live_ids),
+    )) if not (found := visible(row))["is_stale"] and found["available_spaces"]}
     for item in current:
         for dataset in ("parking-live", "parking"):
             rows = [r for k in keys(item) for r in candidates.get((dataset, k), [])]
             if len(rows) == 1:
                 data = visible(rows[0])
+                if dataset == "parking-live" and (spaces := live_spaces.get(data["provider_id"])):
+                    data.update(available_spaces=spaces["available_spaces"],
+                                availability_collected_at=spaces["availability_collected_at"])
                 item.enrichment = ParkingEnrichment(**data, entrance_latitude=data["latitude"],
                                                     entrance_longitude=data["longitude"])
                 break

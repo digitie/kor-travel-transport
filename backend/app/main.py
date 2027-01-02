@@ -73,7 +73,7 @@ from app.services.ferry_service import FOREIGN_PORTS, saved_departures
 from app.services.highway_incidents import MAP_INCIDENT_WINDOW, current_incidents, incident_history
 from app.services.rest_area_collection import rest_area_hours
 from app.services.place_map_reads import current_rest_area_conditions, place_queries, read_place_plans, place_sources
-from app.services import ev_status, provider_keys
+from app.services import airport_departure, ev_status, provider_keys
 from app.services.schema_drift import provider_secrets, run_error_message
 from app.core.time_utils import align_to_interval, ensure_tz, now_utc, serialize_utc, to_seoul
 from app.db.ops_console_restore import reset_restored_ledger
@@ -120,6 +120,7 @@ from app.models import (
 )
 from app.ev_map import ev_map_router
 from app.ev_stations import ev_router
+from app.airport_departure_routes import build_airport_departure_router
 from app.mobility import mobility_router
 from app.public_parking_routes import build_public_parking_router, current_parking_conditions
 from app.schemas import (
@@ -689,7 +690,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.info("in-process scheduler disabled; Dagster owns collection execution")
 
         freeze_startup_objects()
-        startup_warmup_task = transport_index_task = ev_status_task = collections_task = None
+        startup_warmup_task = transport_index_task = ev_status_task = collections_task = airport_departure_task = None
         app.state.transport_index = transport_index
         app.state.provider_key_task = asyncio.create_task(key_store.watch())
         try:
@@ -709,6 +710,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         transport_index_task = asyncio.create_task(transport_index.keep_warm(session_factory))
                     if resolved_settings.ev_status_poll_enabled:
                         ev_status_task = asyncio.create_task(ev_status.keep_polling(
+                            session_factory, lambda: resolved_settings.data_go_kr_service_key))
+                    if resolved_settings.airport_departure_poll_enabled:
+                        airport_departure_task = asyncio.create_task(airport_departure.keep_polling(
                             session_factory, lambda: resolved_settings.data_go_kr_service_key))
                     reference_identity = (resolved_settings.transport_map_current_enabled
                                           and export_references.REFERENCE_PAYLOAD_FINGERPRINT is not None)
@@ -733,7 +737,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 task.cancel()
                 with suppress(Exception):
                     await close()
-            for task in (startup_warmup_task, transport_index_task, ev_status_task, collections_task):
+            for task in (startup_warmup_task, transport_index_task, ev_status_task, airport_departure_task, collections_task):
                 if task is not None:
                     task.cancel()
                     with suppress(asyncio.CancelledError):
@@ -1078,6 +1082,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/service/exports/airports", "get"): (404, 503),
             ("/v1/service/exports/parking-lots", "get"): (404, 503),
             ("/v1/service/exports/mobility/{dataset}", "get"): (404, 503),
+            ("/v1/service/exports/airports/{airport_code}/departure", "get"): (404, 503),
+            ("/v1/service/exports/airports/{airport_code}/buses", "get"): (404, 503),
+            ("/v1/transport/airports/{airport_code}/departure", "get"): (404, 503),
+            ("/v1/transport/airports/{airport_code}/buses", "get"): (404, 503),
         }
         components["ServiceExportProblemDetails"] = {
             "allOf": [{"$ref": "#/components/schemas/ProblemDetails"}, {
@@ -4219,6 +4227,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ev_router(get_db), prefix="/v1/transport", dependencies=read_guard)
     app.include_router(ev_map_router(get_db), prefix="/v1/transport", dependencies=read_guard)
     app.include_router(mobility_router(get_db), prefix="/v1/transport", dependencies=read_guard)
+    app.include_router(build_airport_departure_router(get_db), prefix="/v1/transport", dependencies=read_guard)
     app.include_router(build_public_parking_router(get_db), prefix="/v1", dependencies=read_guard)
     app.include_router(build_general_rail_router(get_db), prefix="/v1", dependencies=read_guard)
     app.include_router(build_ferry_reference_router(get_db), prefix="/v1", dependencies=read_guard)

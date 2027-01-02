@@ -497,6 +497,16 @@ class FerryDeparture(_StateModel):
         description="그날 운항예보가 말한 이 편의 운항 여부. 항구·배 이름·출발 시각이 모두 같은 예보가 하나일 때만 값이 있고, 그 밖에는 모두 "
                     "`unknown`이다. `unknown`은 정상 운항이라는 뜻이 아니다. 실제 운항 결과도 아니다.")
     forecast_reason: str | None = Field(description="예보가 준 비운항·통제 사유(원문). `not_operating`일 때만 있다.")
+    vehicle_capacity: int | None = Field(
+        description="면허에 적힌 차량 적재 가능 대수. 그날 남은 자리가 아니다. 선박번호가 같은 면허가 없거나 값이 갈리면 null이다.")
+    booking_url: str | None = Field(description="울릉도·독도 편의 예약 사이트. 파일에 적힌 배일 때만 있다.")
+
+
+class FerryNotice(_StateModel):
+    title: str
+    provider: str
+    url: str
+    checked_on: date = Field(description="사람이 안내 페이지를 확인한 날. 금액과 자격은 해마다 바뀌므로 안내 페이지에서 확인한다.")
 
 
 class FerryTimetableData(_StateModel):
@@ -517,7 +527,99 @@ class FerryTimetableData(_StateModel):
     forecast_collected_at: AwareDatetime | None = Field(
         description="`service_date`의 운항예보를 받은 시각. 예보는 아침에 그날 것만 받는다. null이면 그날 예보가 없고 모든 출발편이 `unknown`이다.")
     forecast_source_name: str | None
+    notices: list[FerryNotice] = Field(description="이 시간표의 편에 해당할 수 있는 공식 안내 링크. 없으면 빈 목록이다.")
     departures: list[FerryDeparture]
+
+
+class FerryRouteStopOut(_StateModel):
+    order: int
+    port_code: str
+    port_name: str
+    stops_forward: bool | None = Field(description="갈 때 서는가. 원천이 적지 않으면 null.")
+    stops_reverse: bool | None = Field(description="올 때 서는가. 원천이 적지 않으면 null.")
+
+
+class FerryMonthlyOut(_StateModel):
+    provider_id: str
+    source: str
+    scope: Literal["port", "route"] = Field(description="출발 항구의 통계인가 면허항로의 통계인가.")
+    code: str = Field(
+        description="`scope`에 따라 KOMSA 기항지 코드나 면허항로 코드다. 한 항구의 코드가 둘이면 `+`로 이어 적고 값은 더한 것이다.")
+    month: str = Field(description="YYYYMM")
+    collected_at: AwareDatetime = Field(description="이 통계를 실제로 받은 시각. 이어 쓴 값이면 옛 시각이다.")
+    planned_sailings: int | None
+    operated_sailings: int | None
+    operated_ratio: float | None = Field(
+        description="계획한 편에 견준 운항한 편의 비율. Transport가 계산한다. 나머지가 모두 결항은 아니다. 계획이 적으면 크게 흔들리므로 편수와 "
+                    "함께 보여 준다. 계획이 없으면 null.")
+    weather_cancellations: int | None = Field(
+        description="원천이 적은 기상특보 취소 건수. 계획과 운항의 차이와 크게 다르고, 항구와 항로의 통계끼리도 다르다. 그 달의 모든 줄이 0이면 "
+                    "세지 않은 달로 보고 null로 준다(2025-08과 2025-09의 항구 통계). null은 취소가 없었다는 뜻이 아니다.")
+
+
+class FerryServiceOut(_StateModel):
+    name: str | None
+    operating_route_code: str | None = Field(description="면허항로 안에서만 구분된다. 임시 항로에는 없다.")
+    stops: list[FerryRouteStopOut] = Field(description="기항 순서대로다.")
+
+
+class FerryRouteOut(_StateModel):
+    source: str
+    licensed_route_code: str
+    licensed_route_name: str | None
+    recently_operated: Literal[True] | None = Field(
+        description="항로 통계의 최근 열두 달(`latest_month.route`까지)에 운항한 기록이 있으면 true. null은 모른다는 뜻이고 쉬는 항로라는 뜻이 아니다. "
+                    "항로 통계를 아직 받지 않았으면 모두 null이다.")
+    monthly: list[FerryMonthlyOut] = Field(description="이 면허항로의 월별 통계. 최근 달부터다.")
+    services: list[FerryServiceOut] = Field(
+        description="기항 순서에 이 항구가 적힌 운항항로. 원천 목록에는 지금 다니지 않는 것도 있다. 기항 순서가 같은 것은 하나만 준다.")
+
+
+class FerryStatisticsMonths(_StateModel):
+    port: str | None = Field(description="항구 통계가 있는 가장 최근 달(YYYYMM).")
+    route: str | None = Field(description="항로 통계가 있는 가장 최근 달(YYYYMM).")
+
+
+class FerryFacilityOut(_StateModel):
+    provider_id: str
+    source: str
+    reference_date: date | None = Field(description="자료의 기준일. 오래된 자료라 지금과 다를 수 있다.")
+    name: str
+    route_name: str
+    stop_order: int | None
+    branch_name: str | None
+    berth_type: str | None
+    residence_type: str | None
+    facility_type: str | None = Field(description="대합실, 여객터미널 등 원천의 글 그대로다.")
+    facility_capacity: int | None
+    ticket_office: str | None = Field(description="매표소 유무. 원천의 글 그대로이고 비어 있으면 null이다.")
+    vessel_names: list[str]
+
+
+class FerrySupplementTimes(_StateModel):
+    routes: AwareDatetime | None
+    port_monthly: AwareDatetime | None = Field(
+        description="항구 통계를 실제로 받은 시각. 원천이 비거나 거절해 직전 자료를 이어 쓰면 옛 시각이 남는다.")
+    route_monthly: AwareDatetime | None = Field(description="항로 통계를 실제로 받은 시각. 뜻은 항구 통계와 같다.")
+    facilities: AwareDatetime | None
+
+
+class FerrySupplementData(_StateModel):
+    port_key: str
+    port_name: str
+    routes: list[FerryRouteOut] = Field(
+        description="기항 순서에 이 항구가 적힌 면허항로. 지금 다닌다는 뜻은 아니다. 최근 운항 기록이 있는 항로(`recently_operated`)가 먼저다. "
+                    "KOMSA 기항지 코드가 확인된 항구에만 있다.")
+    monthly: list[FerryMonthlyOut] = Field(description="이 항구에서 떠난 편의 월별 통계. 최근 달부터다.")
+    latest_month: FerryStatisticsMonths = Field(description="통계의 기준 월. 원천이 몇 달씩 늦으므로 화면에 함께 적는다.")
+    facilities: list[FerryFacilityOut] = Field(description="항로와 항구 이름이 모두 같은 시설만 준다.")
+    collected_at: FerrySupplementTimes = Field(description="자료마다 받은 시각. 아직 받지 않았으면 null이다.")
+
+
+class FerrySupplementResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: FerrySupplementData
+    meta: Meta
 
 
 class FerryTimetableResponse(BaseModel):

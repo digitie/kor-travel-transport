@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc, to_seoul
 from app.models import FerryPort, FerryTimetableSnapshot
-from app.services import ferry_forecast
+from app.services import ferry_forecast, ferry_supplement
 from app.services.rail_maritime_collection import (
     MARITIME_SOURCE,
     PORT_BUILDING_SOURCE,
@@ -168,10 +168,21 @@ async def timetable(session: AsyncSession, key: str, day: date, *, now: datetime
     rows = departures(saved.items_json) if saved else []
     collected = serialize_utc(saved.collected_at) if saved else None
     forecast = await ferry_forecast.attach(session, source, port_id, day, rows)
+    notices = await ferry_supplement.annotate(session, source, port_id, port.port_name or port_id, rows)
     limit = TODAY_MAX_AGE if day <= to_seoul(now).date() else LATER_MAX_AGE
     return dict(
         port_key=port_key(source, port_id), **feature_ids(source, port_id), port_name=port.port_name or port_id, service_date=day,
         status="not_collected" if saved is None else "available" if rows else "no_departures",
         collected_at=collected, stale=collected is not None and now - collected > limit,
-        source_name=SOURCE_NAME, operation_status_basis="timetable_only", **forecast, departures=rows,
+        source_name=SOURCE_NAME, operation_status_basis="timetable_only", **forecast, **notices, departures=rows,
     )
+
+
+async def supplement(session: AsyncSession, key: str) -> dict | None:
+    """항구에 덧붙이는 기항 항로, 월별 운항, 시설. 항구가 없으면 None."""
+    source, _, port_id = key.partition(":")
+    port = await session.scalar(select(FerryPort).where(FerryPort.source == source, FerryPort.port_id == port_id))
+    if port is None:
+        return None
+    return dict(port_key=port_key(source, port_id), port_name=port.port_name or port_id,
+                **await ferry_supplement.port_supplement(session, source, port_id))

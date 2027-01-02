@@ -420,6 +420,20 @@ def test_enrichment_unique_only_and_expiry(client, monkeypatch):
     expired = client.get(path).json()["enrichment"]
     assert expired.get("available_spaces") is None
     assert expired["provider_id"] == "B"
+
+    async def spaces(available):
+        async with factory.begin() as session:
+            await publish(session, "parking-spaces", [
+                {"provider_id": "B", "available_spaces": available, "availability_collected_at": at.isoformat()}], at)
+
+    # 따로 받은 남은 자리는 같은 번호에만 붙고 90분이 지나면 숨긴다. 0은 만차인지 몰라 비운다.
+    asyncio.run(spaces(7))
+    live = client.get(path).json()["enrichment"]
+    assert live["available_spaces"] == 7 and live["availability_collected_at"]
+    at += timedelta(minutes=91)
+    assert client.get(path).json()["enrichment"].get("available_spaces") is None
+    asyncio.run(spaces(None))
+    assert client.get(path).json()["enrichment"].get("available_spaces") is None
     assert asyncio.run(refresh(count=2)) is None
     assert "enrichment" not in client.get(path).json()
 

@@ -22,7 +22,7 @@ from app.core import admin_roles, ops_live
 from app.core.config import Settings
 from app.core.service_keys import USAGE
 from app.dagster.recovery import fuel_freshness_levels
-from app.services import ev_status
+from app.services import airport_departure, ev_status
 
 _PATH = f"{ops_live.OPS_PREFIX}/metrics"
 _REQUESTS = "transport_http_requests_total"
@@ -62,7 +62,19 @@ async def _ev_status_gauges(session_factory, settings: Settings) -> list[str]:
     return lines
 
 
-_READS = {"fuel_freshness": _fuel_gauges, "ev_status": _ev_status_gauges}
+async def _airport_departure_gauges(session_factory, settings: Settings) -> list[str]:
+    # 공항이 쉬는 시간은 나이에 들지 않는다. 그래서 밤에도 경보 기준이 하나다.
+    enabled = settings.airport_departure_poll_enabled
+    lines = ["# TYPE transport_airport_departure_enabled gauge", f"transport_airport_departure_enabled {int(enabled)}"]
+    if enabled:
+        async with session_factory() as session:
+            ages = await airport_departure.ages(session)
+        metric = "transport_airport_departure_age_seconds"
+        lines += [f"# TYPE {metric} gauge", *(f'{metric}{{source="{key}"}} {age}' for key, age in ages.items())]
+    return lines
+
+
+_READS = {"fuel_freshness": _fuel_gauges, "ev_status": _ev_status_gauges, "airport_departure": _airport_departure_gauges}
 
 
 class HttpMetrics:

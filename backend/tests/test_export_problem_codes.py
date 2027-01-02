@@ -1045,7 +1045,7 @@ def test_every_export_503_carries_a_code_at_runtime(export_client, refused_datab
 
     def call(path):
         target = path.format(
-            station_key="A0000001", iata="GMP", dataset="shelters", identity_key="서울교통공사|2호선|222|강남"
+            station_key="A0000001", iata="GMP", airport_code="GMP", dataset="shelters", identity_key="서울교통공사|2호선|222|강남"
         )
         response = lenient.get(target, headers=HEADERS)
         if response.status_code == 503:

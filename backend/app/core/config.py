@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     transport_state_warm_enabled: bool = True
     #: 전기차 충전기 상태를 5분마다 받는다(`app.services.ev_status`). 하루 호출 한도가 있는 키를 쓰므로 운영에서만 켠다.
     ev_status_poll_enabled: bool = False
+    #: 공항 혼잡도, 소요시간, 출국장 대기를 5분마다 받는다(`app.services.airport_departure`). 활용 신청이 끝난 뒤 운영에서만 켠다.
+    airport_departure_poll_enabled: bool = False
     transport_fuel_mcp_enabled: bool = False
     transport_fuel_mcp_vworld_browser_key: str | None = None
     #: export에 접속할 수 있는 peer 주소 대역(CIDR). Host 헤더가 아니라 실제 접속 주소로 판정한다.
