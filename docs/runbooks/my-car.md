@@ -63,11 +63,26 @@ provider 키와 따로 바꾼다. `app.services.provider_keys rotate`는 내 차
 
 - 관리 API의 백업에는 내 차 표의 모양만 있고 자료는 없다. 그 백업으로 복원하면 사용자가 다시 연결한다.
 - 운영의 정기 백업은 이 저장소가 아니라 Manager가 DB 전체를 뜬다. Manager에서 `public.my_car_connections`, `public.my_car_vehicles`, `public.my_car_grants`의 자료만 뺀다. 표까지 빼면 안 된다. 이 변경이 배포된 뒤 기능을 켠다.
-- 내 차 자료가 든 백업으로 복원했으면 서비스를 열기 전에 아래를 돌려, 그사이 끊은 연결과 지운 차 정보가 되살아나지 않게 한다.
 
-```sql
-TRUNCATE my_car_connections, my_car_vehicles, my_car_grants;
-```
+복원은 지금의 표를 덮어쓴다. 먼저 해지하지 않으면 현대자동차에 남은 토큰을 지울 길이 없어진다. 어느 백업으로 복원하든 아래 순서로 한다.
+
+1. backend를 멈춘다.
+2. 모든 연결을 해지하고 지운다. backend와 같은 이미지와 설정으로 일회용 컨테이너를 띄워 돌린다.
+
+   ```bash
+   python -m app.services.my_car remove-all
+   python -m app.services.my_car remove-all --check   # pending=0이어야 한다
+   ```
+
+3. 복원한다.
+4. 내 차 자료가 든 백업이었으면 backend를 띄우기 전에 2번을 다시 돌린다. 그사이 끊은 연결과 지운 차 정보가 되살아나지 않게 하고, 백업에 있던 토큰도 해지한다.
+5. 명령을 돌릴 수 없거나 `pending`이 0이 아닐 때만 아래로 비운다. 비우고 나면 현대자동차의 토큰은 사용자가 현대자동차 계정에서 직접 해지해야 한다.
+
+   ```sql
+   TRUNCATE my_car_connections, my_car_vehicles, my_car_grants;
+   ```
+
+`remove-all`은 허용 목록과 상관없이 모두 지우고, 목록이 비어 있어도 돈다. Client ID, Secret, 암호화 키, 로그인 설정은 있어야 한다. 해지를 확인하지 못한 연결도 우리 쪽에서는 지우며 그 개수를 `unconfirmed`로 적고 1로 끝난다. 이미 해지한 토큰도 여기에 든다.
 
 ## 동작
 
@@ -110,7 +125,7 @@ python -m app.services.my_car remove-unlisted
 
 이전 이미지로 되돌릴 때는 DB를 먼저 내린다. 이전 이미지는 `0079_my_car`를 몰라 시작할 때 도는 `alembic upgrade head`에서 멈춘다.
 
-1. 연결한 사람이 있으면 화면에서 연결을 끊는다. 다음 단계가 토큰을 지우므로 그 뒤에는 현대자동차의 토큰을 지울 수 없다.
-2. 웹을 먼저 이전 이미지로 돌린다.
-3. backend를 멈추고, **지금 이미지**로 `alembic downgrade 0078_external_keys`를 돌린다. 내 차 표 셋만 지우고 다른 표는 그대로다.
+1. 웹을 먼저 이전 이미지로 돌린다.
+2. backend를 멈추고, **지금 이미지**로 `python -m app.services.my_car remove-all`을 돌린다. 다음 단계가 토큰을 지우므로 그 뒤에는 현대자동차의 토큰을 해지할 수 없다.
+3. **지금 이미지**로 `alembic downgrade 0078_external_keys`를 돌린다. 내 차 표 셋만 지우고 다른 표는 그대로다.
 4. `alembic current`가 `0078_external_keys`인지 보고 이전 이미지의 backend를 띄운다.

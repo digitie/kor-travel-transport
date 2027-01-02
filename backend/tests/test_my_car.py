@@ -840,15 +840,16 @@ def test_bad_input_is_neither_stored_nor_echoed(api):
     assert "RAW-TICKET" not in answer.text
 
 
-@pytest.mark.parametrize("users,left", [("", 0), (str(OWNER), 1)])
-def test_command_removes_only_unlisted_connections(api, app, provider, test_settings, capsys, users, left):
-    """기능을 끄면 저절로 도는 정리도 멈춘다. 그때 남은 연결을 이 명령으로 끊는다."""
+@pytest.mark.parametrize("command,users,left", [
+    ("remove-unlisted", "", 0), ("remove-unlisted", str(OWNER), 1), ("remove-all", str(OWNER), 0), ("remove-all", "", 0)])
+def test_command_ends_the_remaining_connections(api, app, provider, test_settings, capsys, command, users, left):
+    """기능을 끄면 저절로 도는 정리도 멈춘다. 그때와 복원하기 전에 남은 연결을 명령으로 끊는다."""
     _connect(api)
     provider.forms.clear()
     settings = _configured(test_settings).model_copy(update={"transport_my_car_allowed_users": users})
 
     def run(*argv: str) -> tuple[int, str]:
-        code = asyncio.run(my_car_service.main(settings, ["remove-unlisted", *argv],
+        code = asyncio.run(my_car_service.main(settings, [command, *argv],
                                                transport=httpx.MockTransport(provider.respond)))
         return code, capsys.readouterr().out.strip()
 

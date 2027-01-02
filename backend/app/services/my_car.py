@@ -4,7 +4,8 @@
 값은 차가 시동을 끌 때 보낸 것이다. 마지막 값을 저장해 두고 `REUSE` 안에는 다시 부르지 않는다.
 
 허용 목록에서 빠진 계정의 연결은 시작할 때와 하루 한 번 저절로 끊는다. 기능을 끈 뒤에는
-`python -m app.services.my_car remove-unlisted`로 끊고, `--check`로 남은 개수를 본다.
+`python -m app.services.my_car remove-unlisted`로 끊고, 복원하거나 되돌리기 전에는 `remove-all`로
+모두 끊는다. `--check`는 지울 개수만 본다.
 """
 
 from __future__ import annotations
@@ -531,10 +532,10 @@ class MyCar:
             for user_id in users - (known & self.allowed):
                 await self.disconnect(user_id)
 
-    async def remove_unlisted(self, *, check: bool = False) -> tuple[int, int]:
-        """허용 목록에 없는 계정의 연결만 해지하고 지운다. 그 개수와 현대자동차 쪽 해지를 확인하지 못한 개수."""
+    async def remove(self, *, everyone: bool, check: bool = False) -> tuple[int, int]:
+        """연결을 해지하고 지운다. 그 개수와 현대자동차 쪽 해지를 확인하지 못한 개수. `everyone`이 아니면 허용 목록은 둔다."""
         async with self._sessions() as db:
-            users = set(await db.scalars(select(MyCarConnection.user_id))) - self.allowed
+            users = set(await db.scalars(select(MyCarConnection.user_id))) - (frozenset() if everyone else self.allowed)
         failed = 0
         for user_id in () if check else users:
             revoke = await self._forget(user_id)
@@ -572,9 +573,10 @@ async def main(settings: Settings, argv: list[str] | None = None, *, transport: 
     from app.db.session import create_engine_and_session_factory
 
     parser = argparse.ArgumentParser(prog="my-car")
-    command = parser.add_subparsers(dest="command", required=True).add_parser(
-        "remove-unlisted", help="허용 목록에 없는 계정의 연결을 해지하고 지운다. 목록이 비었으면 모두다")
-    command.add_argument("--check", action="store_true", help="지우지 않고 개수만 본다")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, text in (("remove-unlisted", "허용 목록에 없는 계정의 연결을 해지하고 지운다. 목록이 비었으면 모두다"),
+                       ("remove-all", "허용 목록과 상관없이 모든 연결을 해지하고 지운다")):
+        commands.add_parser(name, help=text).add_argument("--check", action="store_true", help="지우지 않고 개수만 본다")
     args = parser.parse_args(argv)
     engine, sessions = create_engine_and_session_factory(settings.database_url)
     try:
@@ -583,7 +585,7 @@ async def main(settings: Settings, argv: list[str] | None = None, *, transport: 
             print("내 차 설정이 없습니다. Client ID, Secret, 암호화 키, 로그인 설정이 있어야 해지할 수 있습니다.", file=sys.stderr)
             return 1
         service.hyundai.transport = transport
-        found, failed = await service.remove_unlisted(check=args.check)
+        found, failed = await service.remove(everyone=args.command == "remove-all", check=args.check)
     finally:
         await engine.dispose()
     print(f"pending={found}" if args.check else f"removed={found} unconfirmed={failed}")
