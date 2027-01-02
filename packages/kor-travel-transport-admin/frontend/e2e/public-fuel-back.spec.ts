@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Map as MapLibreMap } from "maplibre-gl";
+import { trailLayers } from "./back-records";
 import { isolatePublicFuel, topBarOf } from "./public-fuel-isolation";
 
 /**
@@ -115,7 +116,7 @@ async function arrive(page: Page) {
   await page.evaluate(() => (window as unknown as { arrive: () => void }).arrive());
   await expect(page.locator(".user-location-marker")).toBeAttached();
 }
-const leavesPage = async (page: Page) => { await page.goBack(); expect(page.url()).toBe("about:blank"); };
+const leavesPage = async (page: Page) => { await expect.poll(() => trailLayers(page)).toBe(0); await page.goBack(); expect(page.url()).toBe("about:blank"); };
 
 test("이미 그 자리면 다시 눌러도 뒤로 가기가 헛돌지 않는다", async ({ page }) => {
   const before = await open(page, 1440);
@@ -204,12 +205,14 @@ test("고른 유종을 팔지 않아 상세가 다시 열리지 않아도 지도
   const opened = await view(page);
   await detailOf(page).getByRole("button", { name: "지도 위치로 이동" }).click();
   await view(page);
+  const layers = await trailLayers(page);
   await topBarOf(page).getByRole("button", { name: /^유종·필터/ }).click();
   const menu = page.getByRole("dialog", { name: "유종·필터" });
   await menu.getByRole("checkbox", { name: "LPG", exact: true }).check();
   await menu.getByRole("checkbox", { name: "휘발유", exact: true }).uncheck();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
+  await expect.poll(() => trailLayers(page)).toBe(layers);
   await page.goBack();
   await expect.poll(async () => differs(await view(page), opened)).toBe(false);
   await expect(detailOf(page)).toHaveCount(0);

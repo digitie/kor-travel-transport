@@ -60,7 +60,11 @@ vi.mock("expo-crypto", () => ({
     createHash("sha256").update(text).digest("base64"),
 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({
-  default: { getItem: async () => null, setItem: async () => {} },
+  default: {
+    getItem: async () => null,
+    setItem: async () => {},
+    removeItem: async () => {},
+  },
 }));
 
 type Control = {
@@ -283,6 +287,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   expect(network).not.toHaveBeenCalled();
   expect(states.size + links.size).toBe(0);
@@ -419,7 +424,7 @@ it("기본 유지로 로그인하고 재기동 후 서버 확인을 거쳐 로�
   expect(calls.at(-1)).toBe("logout");
 });
 
-it("유지 해제 시 복귀 오류 동안 지도를 잠그고 재확인하되 재기동 시 로그인으로 돌아간다", async () => {
+it("유지 해제 시 다른 앱에 다녀와도 로그인을 다시 묻지 않고 재기동 시 로그인으로 돌아간다", async () => {
   await launch();
   await guest();
   fireEvent.click(screen.getByRole("checkbox", { checked: true }));
@@ -428,21 +433,17 @@ it("유지 해제 시 복귀 오류 동안 지도를 잠그고 재확인하되 �
   await home();
   expect(remembered).toBe(false);
   expect(save).not.toHaveBeenCalled();
-  act(() => state("background"));
-  expect(screen.queryByTestId("map")).toBeNull();
-  expect(watches.size).toBe(0);
-  fail = "session";
-  act(() => state("active"));
-  await screen.findByText(/로그인 상태를 확인할 수 없습니다/);
-  expect(screen.queryByTestId("map")).toBeNull();
-  expect(calls).toEqual([...webStart, "exchange", "places", "session"]);
-  fail = undefined;
-  await press("다시 확인");
-  await home();
-  expect(calls.slice(-2)).toEqual(["session", "places"]);
+  const map = screen.getByTestId("map");
+  await act(async () => state("background"));
+  expect(screen.getByTestId("map")).toBe(map);
+  await act(async () => state("active"));
+  expect(screen.getByTestId("map")).toBe(map);
+  expect(screen.queryByText("로그인 확인 중")).toBeNull();
+  expect(watches.size).toBe(1);
+  expect(calls).toEqual([...webStart, "exchange", "places"]);
   await launch();
   await guest();
-  expect(calls).toHaveLength(7);
+  expect(calls).toHaveLength(4);
   expect(browser).toHaveBeenCalledOnce();
   expect(store.size).toBe(0);
 });
@@ -506,17 +507,26 @@ it("잘못된 콜백과 사용한 코드의 재교환은 지도나 자동 재로
   expect(browser).toHaveBeenCalledTimes(3);
 });
 
-it("복귀 중 세션 만료와 지도 401에서 저장값을 지우고 다른 로그인으로만 다시 연다", async () => {
+/** 다른 앱에 `seconds`초 다녀온다. */
+async function away(seconds: number, meanwhile = () => {}) {
+  await act(async () => state("background"));
+  meanwhile();
+  vi.setSystemTime(Date.now() + seconds * 1000);
+  await act(async () => state("active"));
+}
+
+it("복귀 뒤의 재조회와 첫 조회가 401이면 저장값을 지우고 다른 로그인으로만 다시 연다", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   await launch();
   await press(login);
   await home();
   const first = session;
-  act(() => state("background"));
-  session = undefined;
-  act(() => state("active"));
+  await away(60, () => (session = undefined));
   await screen.findByText(/로그인이 만료되었습니다/);
   await guest();
-  expect(calls.at(-1)).toBe("session");
+  expect(watches.size).toBe(0);
+  expect(calls.at(-1)).toBe("places");
+  expect(calls).not.toContain("session");
   expect(store.size).toBe(0);
   fail = "places";
   await press(login);
@@ -529,6 +539,71 @@ it("복귀 중 세션 만료와 지도 401에서 저장값을 지우고 다른 �
   await home();
   expect(session).not.toBe(first);
   expect(store.get(key)).toBe(session);
+});
+
+it("돌아오면 오래된 자료만 한 번 다시 읽고, 그동안과 실패한 뒤에도 보던 값을 둔다", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await launch();
+  await press(login);
+  await home();
+  const map = screen.getByTestId("map");
+  const places = () => calls.filter((call) => call === "places").length;
+  // 방금 읽은 값은 다시 묻지 않는다.
+  await away(10);
+  expect(places()).toBe(1);
+  const gate = Promise.withResolvers<void>();
+  send.mockImplementationOnce(async (url, init) => {
+    await gate.promise;
+    return endpoint(url, init);
+  });
+  const sent = send.mock.calls.length;
+  await away(60);
+  expect(screen.getByText("범위 내 주유소 없음")).toBeTruthy();
+  // 답을 기다리는 동안 빠르게 오가도 요청을 겹치지 않는다.
+  for (let again = 4; again--; ) await away(1);
+  expect(send).toHaveBeenCalledTimes(sent + 1);
+  await act(async () => gate.resolve());
+  await home();
+  expect(places()).toBe(2);
+  // 서버가 답하지 못하면 보던 화면을 두고 다시 부르는 단추를 보인다.
+  send.mockImplementationOnce(async () => empty(400));
+  await away(60);
+  await screen.findByRole("button", { name: "지도를 다시 불러오기" });
+  expect(screen.getByTestId("map")).toBe(map);
+  await press("지도를 다시 불러오기");
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "지도를 다시 불러오기" }),
+    ).toBeNull(),
+  );
+  expect(screen.getByTestId("map")).toBe(map);
+  expect(store.get(key)).toBe(session);
+  expect(calls).not.toContain("session");
+});
+
+it.each([200, 401])("다시 읽는 동안 로그아웃하면 늦게 온 %s 답이 아무것도 되살리지 않는다", async (status) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  await launch();
+  await press(login);
+  await home();
+  const gate = Promise.withResolvers<void>();
+  send.mockImplementationOnce(async () => {
+    await gate.promise;
+    return status === 200
+      ? Response.json({ items: [], total: 0 })
+      : empty(status);
+  });
+  await away(60);
+  await logout();
+  await guest();
+  await press(login);
+  await home();
+  const now = session;
+  await act(async () => gate.resolve());
+  await home();
+  expect(session).toBe(now);
+  expect(store.get(key)).toBe(now);
+  expect(remove).toHaveBeenCalledOnce();
 });
 
 it("저장 실패 시 발급 세션을 폐기하고 기기 삭제에 성공할 때까지 새 로그인을 차단한다", async () => {

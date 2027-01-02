@@ -135,6 +135,7 @@ export function useCar() {
   const data = query.data ?? undefined;
   return {
     data,
+    loading: query.isPending,
     car: data && data.state !== "none" ? carFor("fuel", data.cars) : undefined,
     message,
     busy,

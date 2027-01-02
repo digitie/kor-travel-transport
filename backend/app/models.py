@@ -1996,6 +1996,7 @@ class MyCarVehicle(Base):
     #: 마지막 읽기에서 답이 오지 않은 경고등이 있다. 켜져 있던 등은 답이 올 때까지 켜진 것으로 둔다.
     warnings_unknown: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: 마지막 읽기에서 오류로 읽지 못한 값: `range`, `battery`, `charge`. 값이 없다는 답은 넣지 않는다.
+    #: 현대자동차 개발자 콘솔에 등록하지 않은 차면 `unregistered`도 있다.
     failed: Mapped[list[str]] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql"), default=list, server_default=text("'[]'"))
 

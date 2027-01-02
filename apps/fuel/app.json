@@ -3,12 +3,12 @@
     "name": "Fuel",
     "slug": "digitie-fuel",
     "scheme": "digitie-fuel",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "org.digitie.fuel",
-      "versionCode": 7,
+      "versionCode": 8,
       "adaptiveIcon": {
         "foregroundImage": "./assets/foreground.png",
         "backgroundColor": "#004c40"
@@ -50,6 +50,6 @@
         }
       ]
     },
-    "plugins": ["@maplibre/maplibre-react-native", "expo-location", "expo-secure-store", "./plugins/with-googleid"]
+    "plugins": ["@maplibre/maplibre-react-native", "expo-location", "expo-secure-store", "./plugins/with-googleid", "./plugins/with-latest-link"]
   }
 }

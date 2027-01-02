@@ -21,8 +21,7 @@ export const callback = "digitie-fuel://oauth";
 const key = "fuel.android.session.v1";
 const tokenFormat = z.string().regex(/^[A-Za-z0-9._~-]{1,1024}$/);
 type Access = { token: string; remember: boolean; controller: AbortController };
-type Phase =
-  "initial" | "busy" | "guest" | "ready" | "locked" | "retry" | "cleanup";
+type Phase = "initial" | "busy" | "guest" | "ready" | "retry" | "cleanup";
 let view: { phase: Phase; message?: string } = { phase: "initial" };
 let access: Access | undefined;
 const listeners = new Set<() => void>();
@@ -89,7 +88,7 @@ async function authorizeWeb(remember: boolean) {
   return auth.exchange(code, verifier);
 }
 
-const expired = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
+export const expired = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
 
 // 삭제가 끝나기 전에는 새 로그인을 받지 않는다. 삭제 실패 시에도 지도는 잠근다.
 export function retryCleanup() {
@@ -172,11 +171,15 @@ export async function signIn(remember: boolean) {
   }
 }
 
+/**
+ * 앱을 새로 켤 때 저장된 로그인을 한 번 확인한다. 다른 앱에 다녀올 때는 부르지 않는다.
+ * 그 뒤에 로그인이 끝난 것은 평소 요청이 받는 401로 안다(`unauthorized`).
+ */
 export async function verifySession() {
-  if (!["initial", "locked", "retry"].includes(view.phase)) return;
+  if (view.phase !== "initial" && view.phase !== "retry") return;
   show("busy");
   try {
-    const token = access?.token ?? (await SecureStore.getItemAsync(key));
+    const token = await SecureStore.getItemAsync(key);
     if (token === null) {
       show("guest");
       return;
@@ -185,24 +188,17 @@ export async function verifySession() {
       await clearSession(expired);
       return;
     }
-    const remember = access?.remember ?? true;
     const session = await auth.session(token);
-    if (session === null || session.remember_me !== remember) {
-      access = undefined;
-      await clearSession(expired, remember);
+    // 저장한 로그인은 모두 유지를 고른 것이다.
+    if (!session?.remember_me) {
+      await clearSession(expired);
       return;
     }
-    access = { token, remember, controller: new AbortController() };
+    access = { token, remember: true, controller: new AbortController() };
     show("ready");
   } catch {
     show("retry", "로그인 상태를 확인할 수 없습니다. 연결을 확인해 주세요.");
   }
-}
-
-export function lockSession() {
-  if (view.phase !== "ready") return;
-  show("locked");
-  access?.controller.abort();
 }
 
 export async function signOut() {

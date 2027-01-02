@@ -98,15 +98,16 @@ export function ViewportStats({
     <>
       <Sheet title="현재 지도 범위 통계" onClose={onClose}>
         <View style={{ gap: 14 }}>
-          {failed ? (
+          {failed && (
             <>
               <Text accessibilityRole="alert" style={{ color: c.danger }}>
                 지도 범위 통계를 불러오지 못했습니다.
               </Text>
               {onRetry && <Action label="다시 조회" onPress={onRetry} />}
             </>
-          ) : pending || !data ? (
-            <Text style={{ color: c.muted }}>통계 조회 중…</Text>
+          )}
+          {!data ? (
+            pending && <Text style={{ color: c.muted }}>통계 조회 중…</Text>
           ) : (
             <>
               {(refreshed || data.fuel_prices_stale != null) && (

@@ -78,7 +78,7 @@ vi.mock("react-native", () => ({
     },
   },
   Linking: {
-    getInitialURL: async () => null,
+    getInitialURL: async () => launchUrl,
     addEventListener(_: string, fn: (event: { url: string }) => void) {
       opened.add(fn);
       return { remove: () => opened.delete(fn) };
@@ -157,20 +157,23 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
-const phase = { now: { phase: "ready" } };
+const expired = "만료";
+const phase: { now: { phase: string; message?: string } } = {
+  now: { phase: "ready" },
+};
 const watchers = new Set<() => void>();
-const setPhase = (value: string) => {
-  phase.now = { phase: value };
+const setPhase = (value: string, message?: string) => {
+  phase.now = { phase: value, message };
   watchers.forEach((fn) => fn());
 };
 vi.mock("../src/auth", () => ({
   callback: "digitie-fuel://oauth",
+  expired,
   snapshot: () => phase.now,
   subscribe(fn: () => void) {
     watchers.add(fn);
     return () => watchers.delete(fn);
   },
-  lockSession: () => setPhase("checking"),
   verifySession: () => {},
   activeSession: () =>
     phase.now.phase === "ready" ? { controller: new AbortController() } : undefined,
@@ -270,6 +273,8 @@ const gps = {
 /** 저장해 둔 필터. */
 let saved: string | null = null;
 const stored = new Map<string, string>();
+/** 앱을 연 주소. 화면만 새로 만들어지면 Android가 같은 주소를 또 준다. */
+let launchUrl: string | null = null;
 const fixAt = ([longitude, latitude]: Coord) => ({
   timestamp: Date.now(),
   coords: { longitude, latitude, accuracy: 10 },
@@ -296,12 +301,11 @@ vi.mock("expo-location", () => ({
 let alerted: { text: string; onPress?: () => void }[] = [];
 const answer = (name: string) =>
   act(async () => alerted.find(({ text }) => text === name)?.onPress?.());
-/** 설정이나 권한 창이 화면을 덮었다가 사라진다. */
+/** 다른 앱이나 설정, 권한 창이 화면을 덮었다가 사라진다. */
 async function visit(change: () => void) {
   await act(async () => states.forEach((fn) => fn("background")));
-  expect(text("로그인")).toBeTruthy();
+  expect(text("로그인")).toBeNull();
   change();
-  await act(async () => setPhase("ready"));
   await act(async () => states.forEach((fn) => fn("active")));
 }
 
@@ -421,6 +425,7 @@ const at = () => ({ center: shown.center, zoom: shown.zoom });
 
 beforeEach(async () => {
   phase.now = { phase: "ready" };
+  launchUrl = null;
   gps.granted = gps.on = true;
   gps.last = undefined;
   mine.data = undefined;
@@ -433,8 +438,8 @@ async function startApp() {
 }
 /** 내 차가 있는 계정으로 다시 연다. */
 async function withCar(data: MyCarState, prefs: string | null = null) {
-  cleanup();
-  modals.length = pressed.length = 0;
+  await close();
+  phase.now = { phase: "ready" };
   stored.clear();
   saved = prefs;
   mine.busy = mine.stuck = false;
@@ -456,10 +461,16 @@ const none: MyCarState = {
   reading: false,
   cars: [],
 };
-afterEach(() => {
+/** 로그아웃해 보던 자리와 받은 자료를 지우고 닫는다. */
+async function close() {
+  await act(async () => setPhase("guest"));
   cleanup();
   modals.length = pressed.length = 0;
+}
+afterEach(async () => {
+  await close();
   fixes.clear();
+  expect(stored.has("fuel.kept.v1")).toBe(false);
 });
 const start = { center: [127, 37], zoom: 12 };
 
@@ -677,15 +688,74 @@ it("내용이 짧아 위로 밀어도 커지지 않은 시트는 뒤로 가기 �
 it("다른 앱에 다녀와도 보던 지도와 열린 창, 돌아갈 자리가 남는다", async () => {
   await press("목록에서 가로 이동");
   await press("목록에서 가 열기");
-  await act(async () => states.forEach((fn) => fn("background")));
-  expect(text("로그인")).toBeTruthy();
-  expect(text("상세 1")).toBeNull();
-  await act(async () => setPhase("ready"));
-  expect(text("상세 1")).toBeTruthy();
+  const before = text("상세 1");
+  await visit(() => {});
+  // 화면을 내렸다 다시 만들지 않는다.
+  expect(before).toBeTruthy();
+  expect(text("상세 1")).toBe(before);
   expect(at()).toEqual({ center: a.coordinate, zoom: 16 });
   await back();
   await back();
   expect(at()).toEqual(start);
+});
+
+it.each([
+  ["Android가 화면만 새로 만들어도", false, 0, true],
+  ["앱이 꺼졌다 30분 안에 다시 켜져도", true, 29, true],
+  ["꺼진 지 30분이 넘었으면", true, 31, false],
+])("%s 보던 지도와 열린 창이 남는지 (%#)", async (_, killed, minutes, left) => {
+  await press("목록에서 가로 이동");
+  await press("목록에서 가 열기");
+  await act(async () => states.forEach((fn) => fn("background")));
+  cleanup();
+  modals.length = pressed.length = 0;
+  if (killed) vi.resetModules();
+  vi.useFakeTimers({
+    toFake: ["Date"],
+    now: Date.now() + minutes * 60_000,
+  });
+  try {
+    const { default: App } = await import("../src/App");
+    await act(async () => void render(<App />));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(Boolean(text("상세 1"))).toBe(left);
+  if (!left) return;
+  expect(at()).toEqual({ center: a.coordinate, zoom: 16 });
+  await back();
+  expect(text("상세 1")).toBeNull();
+  await back();
+  expect(at()).toEqual(start);
+});
+
+it("링크로 연 뒤 화면만 새로 만들어지면 보던 창을 두고, 앱을 나갔다가 같은 링크를 누르면 다시 연다", async () => {
+  const reopen = async () => {
+    cleanup();
+    modals.length = pressed.length = 0;
+    await startApp();
+  };
+  launchUrl =
+    "https://fuel.digitie.mywire.org/?station=1&latitude=37.4&longitude=127&product=D047";
+  await reopen();
+  expect(text("상세 1")).toBeTruthy();
+  await back();
+  expect(text("상세 1")).toBeNull();
+  await reopen();
+  expect(text("상세 1")).toBeNull();
+  expect(await back()).toBe(false);
+  await reopen();
+  expect(text("상세 1")).toBeTruthy();
+  // 로그인이 만료돼 다시 로그인하면 누른 링크를 연다.
+  await act(async () => setPhase("busy"));
+  await act(async () => setPhase("guest", expired));
+  await act(async () => setPhase("ready"));
+  expect(text("상세 1")).toBeTruthy();
+  // 로그아웃하면 앞 사람이 연 링크도 지운다.
+  await act(async () => setPhase("busy"));
+  await act(async () => setPhase("guest"));
+  await act(async () => setPhase("ready"));
+  expect(text("상세 1")).toBeNull();
 });
 
 it("로그아웃한 뒤 다시 로그인하면 앞 사람이 보던 화면을 되살리지 않는다", async () => {
@@ -777,6 +847,20 @@ it("연결을 끊은 뒤에 늦게 온 조회가 차를 다시 띄우지 않고,
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("개발자 콘솔에 등록하지 않은 차는 잠시 뒤 다시 하라고 하지 않는다", async () => {
+  await withCar({
+    ...connected({ range_km: null, failed: ["range", "unregistered"] }),
+    notice: "read_failed",
+  });
+  await press("내 차");
+  expect(
+    text(
+      "현대자동차 개발자 콘솔에 등록하지 않은 차입니다. 콘솔에 등록한 뒤 다시 읽어 주세요.",
+    ),
+  ).toBeTruthy();
+  expect(text(/잠시 뒤/)).toBeNull();
 });
 
 it("읽지 못한 값은 없는 값과 다르게 알린다", async () => {
@@ -878,7 +962,7 @@ it("주유 경고등이 켜졌을 때만 목록 위에 카드가 있다", async 
   expect(text("대표 차")).toBeTruthy();
 });
 
-it("현대자동차에 다녀오면 로그인을 확인한 뒤 이어서 연결하고, 실패하면 까닭을 알린다", async () => {
+it("현대자동차에 다녀오면 이어서 연결하고, 실패하면 까닭을 알린다", async () => {
   await withCar(none);
   await press("내 차 연결");
   await press("현대자동차 계정으로 연결");
