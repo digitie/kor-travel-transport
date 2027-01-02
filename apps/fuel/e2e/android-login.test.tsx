@@ -558,7 +558,7 @@ it("돌아오면 오래된 자료만 한 번 다시 읽고, 그동안과 실패�
   });
   const sent = send.mock.calls.length;
   await away(60);
-  expect(screen.getByText(/범위 내 주유소 없음|가격 조회 중/)).toBeTruthy();
+  expect(screen.getByText("범위 내 주유소 없음")).toBeTruthy();
   // 답을 기다리는 동안 빠르게 오가도 요청을 겹치지 않는다.
   for (let again = 4; again--; ) await away(1);
   expect(send).toHaveBeenCalledTimes(sent + 1);

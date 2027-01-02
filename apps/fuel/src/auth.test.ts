@@ -568,7 +568,10 @@ it("권한 요청과 위치 구독은 인증 뒤에만 시작하고 로그아웃
   }));
   try {
     const { usePosition } = await import("./usePosition");
-    const { locate } = usePosition(true, vi.fn(), { current: undefined });
+    const move = vi.fn();
+    const { locate, cancelFollow } = usePosition(true, move, {
+      current: undefined,
+    });
     await locate();
     resume("active");
     expect(permission).not.toHaveBeenCalled();
@@ -577,14 +580,26 @@ it("권한 요청과 위치 구독은 인증 뒤에만 시작하고 로그아웃
     await login();
     await locate();
     expect(watch).toHaveBeenCalledOnce();
+    // 지도를 옮긴 뒤 위치를 껐다 켜고 돌아오면 지도는 두고 위치만 다시 본다.
+    cancelFollow();
+    services.mockResolvedValueOnce(false);
+    resume("active");
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    move.mockClear();
+    resume("active");
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(2));
+    expect(move).not.toHaveBeenCalled();
+    remove.mockClear();
+    permission.mockClear();
+    services.mockClear();
     mock.request.mockResolvedValueOnce(empty(204));
     const pending = auth.signOut();
     expect(remove).toHaveBeenCalledOnce();
     await pending;
     resume("active");
     await locate();
-    expect(permission).toHaveBeenCalledOnce();
-    expect(services).toHaveBeenCalledOnce();
+    expect(permission).not.toHaveBeenCalled();
+    expect(services).not.toHaveBeenCalled();
     unmount();
   } finally {
     vi.doUnmock("react");

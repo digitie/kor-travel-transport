@@ -103,7 +103,10 @@ import {
 } from "./model";
 const newQueries = () =>
   new QueryClient({
-    defaultOptions: { queries: { retry: 1, staleTime: 30000 } },
+    // 오래 다녀온 뒤 화면이 새로 만들어져도 보던 값이 남게 보던 자리와 같이 30분 둔다.
+    defaultOptions: {
+      queries: { retry: 1, staleTime: 30000, gcTime: 30 * 60000 },
+    },
   });
 // 화면이 새로 만들어져도 받은 자료가 남도록 밖에 둔다.
 let queries = newQueries();
@@ -154,9 +157,16 @@ export default function App() {
     update(AppState.currentState ?? "active");
     return () => sub.remove();
   }, []);
+  const used = useRef(false);
   useEffect(() => {
-    if (auth.phase === "ready") return;
+    if (auth.phase === "ready") {
+      used.current = true;
+      return;
+    }
     dropQueries();
+    // 앞 사람이 쓰던 링크도 지운다. 로그인하기 전에 받은 링크는 로그인한 뒤에 연다.
+    if (used.current) setEntry((now) => now && { ...now, route: null });
+    used.current = false;
     if (auth.phase === "guest") {
       forgetSeen();
       dropCar();
@@ -423,15 +433,15 @@ function Home({
         if (shown) show({ page: "car" });
       });
   }, [back, finish, show]);
-  // 쓸 수 없는 계정이 되면 내 차의 창도 닫는다.
-  const hasCar = Boolean(mine.data);
+  // 쓸 수 없는 계정이 되면 내 차의 창도 닫는다. 앱을 다시 켜 읽는 중이면 기다린다.
+  const noCar = !mine.data && !mine.loading;
   useEffect(() => {
-    if (!hasCar)
+    if (noCar)
       setNav((nav) => {
         const layer = nav.layers.find(({ page }) => page === "car");
         return layer ? closeLayer(nav, layer) : nav;
       });
-  }, [hasCar]);
+  }, [noCar]);
   const showStats = (code: string) => {
     setOrder(code);
     show({ page: "stats" });
@@ -581,7 +591,7 @@ function Home({
             filterQuery={filterQuery}
             selectedRegion={region}
             onClearRegion={() => setRegion(null)}
-            pending={query.isFetching}
+            pending={query.isPending}
             failed={query.isError}
             onRetry={() => void query.refetch()}
             onStats={showStats}
@@ -860,6 +870,8 @@ function Home({
                       )!.average_price,
                     ).toLocaleString("ko-KR") +
                     "원"
+                  : data?.total === 0
+                  ? "범위 내 주유소 없음"
                   : query.isFetching
                     ? query.failureCount
                       ? "서버 재연결 중"
@@ -870,9 +882,7 @@ function Home({
                           : "가격 조회 중"
                     : query.isError
                       ? "가격 조회 실패"
-                      : data?.total === 0
-                        ? "범위 내 주유소 없음"
-                        : "가격 정보"}
+                      : "가격 정보"}
               </Text>
             </Pressable>
             <CarPill mine={mine} onPress={() => show({ page: "car" })} />

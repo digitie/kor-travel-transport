@@ -60,6 +60,10 @@ vi.mock("lucide-react-native", () => ({
   ChevronUp: nothing,
   X: nothing,
 }));
+vi.mock("../src/ui", async (actual) => ({
+  ...(await actual<object>()),
+  Sheet: box,
+}));
 vi.mock("../src/viewport/PriceChart", () => ({
   PriceChart: () => <p>분포 그래프</p>,
 }));
@@ -153,4 +157,36 @@ it("가격 분포는 다시 읽는 동안과 실패한 뒤에도 보던 값을 �
   await vi.waitFor(() =>
     expect(screen.queryByText("가격 분포를 불러오지 못했습니다.")).toBeNull(),
   );
+});
+
+it("지도 범위 통계 창은 다시 읽는 동안과 실패한 뒤에도 보던 값을 둔다", async () => {
+  const { ViewportStats } = await import("../src/ViewportStats");
+  const stats = (props: {
+    pending: boolean;
+    failed: boolean;
+    data?: object;
+  }) => (
+    <ViewportStats
+      products={["B027"]}
+      filterQuery=""
+      onStats={() => {}}
+      onClose={() => {}}
+      {...(props as object as { data: undefined })}
+    />
+  );
+  const data = {
+    fuel_statistics: [],
+    fuel_regions: [],
+    fuel_prices_stale: false,
+    fuel_prices_last_refreshed_at: day(0),
+  };
+  const view = render(stats({ pending: true, failed: false }));
+  expect(screen.getByText("통계 조회 중…")).toBeTruthy();
+  view.rerender(stats({ data, pending: false, failed: false }));
+  expect(screen.getByText(/^가격 갱신/)).toBeTruthy();
+  view.rerender(stats({ data, pending: false, failed: true }));
+  expect(screen.getByText(/^가격 갱신/)).toBeTruthy();
+  expect(
+    screen.getByText("지도 범위 통계를 불러오지 못했습니다."),
+  ).toBeTruthy();
 });

@@ -38,6 +38,7 @@ export async function loadSeen() {
     const saved = JSON.parse((await storage.getItem(key)) ?? "null");
     const age = Date.now() - saved?.at;
     if (age >= 0 && age < life) kept = saved.kept;
+    else if (saved) forgetSeen();
   } catch {
     // 읽지 못하면 처음 화면으로 연다.
   }

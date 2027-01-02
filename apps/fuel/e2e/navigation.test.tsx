@@ -742,6 +742,10 @@ it("링크로 연 뒤 화면만 새로 만들어지면 보던 창을 두고, 앱
   expect(await back()).toBe(false);
   await reopen();
   expect(text("상세 1")).toBeTruthy();
+  // 로그아웃하면 앞 사람이 연 링크도 지운다.
+  await act(async () => setPhase("guest"));
+  await act(async () => setPhase("ready"));
+  expect(text("상세 1")).toBeNull();
 });
 
 it("로그아웃한 뒤 다시 로그인하면 앞 사람이 보던 화면을 되살리지 않는다", async () => {

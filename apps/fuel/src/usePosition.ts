@@ -198,19 +198,20 @@ export function usePosition(
         void locate(true);
         return;
       }
-      if (!active.current) return;
+      if (!active.current && !resume.current) return;
       const session = stop.current;
       void Promise.all([
         Location.getForegroundPermissionsAsync(),
         Location.hasServicesEnabledAsync(),
       ])
         .then(([permission, enabled]) => {
-          if (
-            session !== stop.current ||
-            !active.current ||
-            (permission.granted && enabled)
-          )
+          if (session !== stop.current) return;
+          if (permission.granted && enabled) {
+            // 설정에서 켜고 돌아왔다. 보던 지도는 옮기지 않고 위치만 다시 보인다.
+            if (resume.current) void locate(true, false);
             return;
+          }
+          if (!active.current) return;
           session();
           active.current = false;
           resume.current = true;
