@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import socket
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
@@ -108,6 +109,20 @@ class FakeHyundai:
         if "/warning/" in path:
             return httpx.Response(200, json={"status": last in self.lit})
         return httpx.Response(200, json=self.body[last])
+
+
+@pytest.fixture(autouse=True)
+def never_call_the_real_service(monkeypatch):
+    """가짜 응답이 빠진 시험이 현대자동차를 실제로 부르지 못하게 이름 풀이부터 막는다."""
+    resolve = socket.getaddrinfo
+
+    def guard(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else str(host)
+        if name.endswith("hyundai.com"):
+            pytest.fail("시험이 현대자동차를 실제로 부르려고 했습니다.")
+        return resolve(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", guard)
 
 
 @pytest.fixture
@@ -370,8 +385,9 @@ def test_calls_are_not_written_to_the_call_log(monkeypatch, provider):
     async def handle(_transport, request):
         return await provider.respond(request)
 
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    # 앞선 시험이 설치한 기록기를 먼저 걷어야 한다. 나중에 걷으면 가짜 응답이 원래 전송으로 되돌아간다.
     ops_console.uninstall_http_call_log()
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     ops_console.install_http_call_log()
     try:
         provider.valid = {"T"}
