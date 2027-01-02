@@ -54,6 +54,7 @@ from app.models import TransportCollectionState, collection_loads, schedule_sett
 from app.services import ev_status, mobility_collection, provider_keys
 from app.services.collection_catalog import CATALOG, DEFAULT_CRONS, EV_REGULAR_CRON, MOBILITY_CRONS
 from app.services.mobility_progress import CollectionIncomplete, CollectionRestart
+from app.services.supplement_collection import DATASETS as SUPPLEMENT_DATASETS, ApplicationRequired
 from app.services.collection import CollectionService
 from app.services.analytics_cache import (
     ANALYTICS_REFRESH_ALERT_STATUSES, analytics_refresh_health, refresh_default_analytics_cache,
@@ -2432,6 +2433,7 @@ async def _run_mobility(
                        if dataset in ("ferry", "specs") else {}),
                     **({"specs_per_day": settings.komsa_specs_vessels_per_day} if dataset == "specs" else {}),
                     **({"parking_log": parking_log} if dataset == "parking-live" else {}),
+                    **({"report": report} if dataset in SUPPLEMENT_DATASETS else {}),
                 )
         finally:
             await engine.dispose()
@@ -2475,6 +2477,11 @@ def _mobility_job(dataset: str):
                                     "처음부터 다시 받습니다" if restart else "하루 호출 한도에서 멈췄습니다",
                                     progress.stage, progress.done, progress.total)
                 context.add_output_metadata(metadata)
+                return 0
+            except ApplicationRequired:
+                # 활용 신청 전에는 늘 같은 답이다. 실패로 쌓지 않는다. 공개 자료는 그대로다.
+                context.log.warning("%s: 공공데이터포털 활용 신청이 필요합니다.", dataset)
+                context.add_output_metadata({"dataset": dataset, "rows": 0, "complete": False, "skipped": "신청 필요"})
                 return 0
             except (Failure, *_PASSTHROUGH_ERRORS):
                 raise

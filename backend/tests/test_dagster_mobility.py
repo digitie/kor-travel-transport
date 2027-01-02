@@ -17,6 +17,7 @@ from test_common_recovery_adoption import origin
 
 MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry")
 DAILY = {"forecast": (7, 0), "specs": (5, 30)}
+SUPPLEMENT = {"airport-bus": 10}
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -24,9 +25,11 @@ def test_mobility_inventory_and_calendar():
     defs = dag.definitions
     Definitions.validate_loadable(defs)
     names = {s.name for s in defs.schedules}
-    assert len(defs.jobs) == 29
-    assert len(names) == len(defs.schedules) == 26 + int("rest_area_menu_recommendations_job_schedule" in names)
-    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, *DAILY}
+    assert len(defs.jobs) == 31
+    assert len(names) == len(defs.schedules) == 28 + int("rest_area_menu_recommendations_job_schedule" in names)
+    # 공항 출발 상태는 API의 반복 작업이 받는다. 국립공원 주차장은 라이브러리가 준비되면 일정을 더한다.
+    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) - {"airport-departure", "park-parking"} == {
+        *MONTHLY, *DAILY, *SUPPLEMENT, "parking-spaces"}
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
     }
@@ -47,6 +50,12 @@ def test_mobility_inventory_and_calendar():
         if dataset in DAILY:
             assert [next(ticks) for _ in range(29)] == [
                 datetime(2028, 2, day, *DAILY[dataset], tzinfo=KST) for day in range(1, 30)]
+        elif dataset in SUPPLEMENT:
+            assert [next(ticks) for _ in range(2)] == [
+                datetime(2028, month, SUPPLEMENT[dataset], 2, 10, tzinfo=KST) for month in (2, 3)]
+        elif dataset == "parking-spaces":
+            assert [next(ticks) for _ in range(3)] == [
+                datetime(2028, 2, 1, *at, tzinfo=KST) for at in ((6, 7), (6, 37), (7, 7))]
         elif dataset == "ev":
             # 매시 확인하고, 실제로 받는 때는 정기 시각과 회복뿐이다(test_mobility의 ev 일정 시험).
             assert [next(ticks) for _ in range(3)] == [datetime(2028, 2, 1, hour, 22, tzinfo=KST) for hour in range(3)]
@@ -60,7 +69,7 @@ def test_mobility_inventory_and_calendar():
                 datetime(2028, month, day + n, *at, tzinfo=KST) for month in (2, 3) for n in range(days)]
 
 
-@pytest.mark.parametrize("dataset", get_args(Dataset))
+@pytest.mark.parametrize("dataset", sorted(dag.MOBILITY_JOBS))
 def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture",
                                komsa_daily_call_limit=70, komsa_specs_vessels_per_day=3)
@@ -84,6 +93,8 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
         assert kwargs.pop("report") == {}
     if dataset == "specs":
         assert kwargs.pop("specs_per_day") == 3
+    if dataset in (*SUPPLEMENT, "parking-spaces"):
+        assert kwargs.pop("report") == {}
     if dataset == "parking-live":
         assert callable(kwargs.pop("parking_log").warning)
     assert kwargs == {
@@ -251,3 +262,13 @@ def test_parking_live_sdk_exhaustion_in_dagster(client, monkeypatch, capsys, cap
     assert f"{reason} retry=False" in output
     assert (f"{reason} retry=True" in output) == (count == 18)
     assert ("attempt=2" in output) == (count == 18)
+
+
+def test_missing_application_is_reported_without_a_failure(monkeypatch):
+    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture")
+    monkeypatch.setattr(dag, "_settings", lambda: settings)
+    monkeypatch.setattr(dag.mobility_collection, "collect", AsyncMock(side_effect=dag.ApplicationRequired("airport-bus")))
+    result = dag.MOBILITY_JOBS["airport-bus"].execute_in_process()
+    assert result.success and result.output_for_node("collect_mobility_airport_bus") == 0
+    metadata = [event.step_output_data.metadata for event in result.all_events if event.event_type_value == "STEP_OUTPUT"]
+    assert metadata[0]["skipped"].value == "신청 필요"

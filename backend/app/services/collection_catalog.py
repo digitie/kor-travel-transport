@@ -24,6 +24,7 @@ from kortravelcommon.collection_spec import (
 )
 
 from app.core.config import get_settings
+from app.services.airport_departure import INTERVAL as AIRPORT_DEPARTURE_INTERVAL
 from app.services.ev_status import INTERVAL as EV_STATUS_INTERVAL
 
 #: 사건 돌발·소통·주차를 5분마다 받는다. 정각의 다른 작업을 피해 1분에 시작한다.
@@ -50,6 +51,9 @@ MOBILITY_CRONS = {
     # 날마다 두 척씩 돈다.
     "specs": "30 5 * * *",
     "forecast": "0 7 * * *",
+    "airport-bus": "10 2 10 * *",
+    # 한 쪽에 몇 건까지 받을 수 있는지 아직 모른다(2027-01-02에는 100건도 실패했다). 확인하기 전에는 켜지 않는다.
+    "parking-spaces": "7,37 6-22 * * *",
 }
 
 _FREE = "이용허락범위 제한 없음"
@@ -165,6 +169,12 @@ _ENTRIES = (
     _spec("mobility_forecast_collection", "여객선 운항 예보", "forecast", "다음 날 여객선이 뜨는지의 예보", MOBILITY_CRONS["forecast"],
           "1분 안에 끝난다.", api="15144520", source="한국해양교통안전공단", quota=_KOMSA_QUOTA,
           edit=EditRule(locked_reason="다음 날 예보가 나온 뒤에 받아야 한다")),
+    _spec("mobility_airport_bus_collection", "공항버스 노선", "timetable", "공항마다 버스 노선, 타는 곳, 요금, 첫차와 막차",
+          MOBILITY_CRONS["airport-bus"], "노선은 드물게 바뀌고 한 번에 스무 번 안팎으로 부른다.", api="15158690",
+          source="한국공항공사", quota=Quota(daily_limit=5000), edit=_MONTHLY_LOCK),
+    _spec("mobility_parking_spaces_collection", "주차장의 남은 자리", "realtime", "주차장마다 지금 남은 주차면 수",
+          MOBILITY_CRONS["parking-spaces"], "원천이 느려 간격은 다시 재고 정한다.", api="15099883", source="한국교통안전공단",
+          quota=Quota(daily_limit=10000)),
     _spec("highway_retention", "고속도로 자료 정리", INTERNAL, "보존 기간이 지난 고속도로 소통과 돌발을 지운다",
           HIGHWAY_RETENTION_SCHEDULE_CRON, "실시간 수집과 겹치지 않는 새벽이다.", edit=EditRule(locked_reason="운영 작업")),
     _spec("parking_statistics_archive", "주차 통계 보관", INTERNAL, "지난 공항 주차 자료를 통계로 옮긴다",
@@ -207,10 +217,18 @@ EV_STATUS = LoopCollection(
     apply_url=_portal("15076352"), docs_url=_portal("15076352"),
 )
 
+#: 네 API의 한도가 서로 다르다. 앱은 API마다 따로 세어 멈춘다(`airport_departure.PARTS`).
+AIRPORT_DEPARTURE = LoopCollection(
+    name="airport_departure", interval=AIRPORT_DEPARTURE_INTERVAL, label="공항 출발 혼잡과 대기", kind="realtime",
+    provides="다섯 공항의 국내선 혼잡도와 구간별 소요시간, 인천공항 출국장 대기. 공항이 쉬는 시간에는 부르지 않는다",
+    source="한국공항공사, 인천국제공항공사", source_update=_REALTIME, terms=_FREE, quota=Quota(daily_limit=1000),
+    apply_url=_portal("15148225"), docs_url=_portal("15148225"),
+)
+
 CATALOG = CollectionCatalog(
     specs=tuple(spec for _, spec in _ENTRIES), schedules=DEFAULT_CRONS,
     to_confirm=frozenset((f"{name}_job_schedule", field) for field, names in _TO_CONFIRM.items() for name in names)
     | {(ADDRESS_REFRESH.name, field) for field in _TO_CONFIRM},
     sensors=(ADDRESS_REFRESH,), sensor_names=frozenset({ADDRESS_REFRESH.sensor}), jobs=frozenset({ADDRESS_REFRESH.job}),
-    loops=(EV_STATUS,),
+    loops=(EV_STATUS, AIRPORT_DEPARTURE),
 )

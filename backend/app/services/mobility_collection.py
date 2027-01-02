@@ -29,7 +29,7 @@ from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc
 from app.db.session import create_engine_and_session_factory
 from app.mobility import Dataset, attach, publish
 from app.models import MobilityRecord
-from app.services import ferry_specs
+from app.services import airport_departure, ferry_specs, supplement_collection
 from app.services.mobility_progress import ITEM_FAILURES, CollectionRestart, Progress, pending, reserve_call
 
 #: 단계별로 저장해 이어받는 자료. 주차는 약 1시간, 여객선은 하루 호출 한도 때문에 이틀 이상 걸린다.
@@ -906,6 +906,8 @@ async def collect(
 
         async with KrexClient() as client:
             items = await shelters(client)
+    elif dataset in supplement_collection.DATASETS:
+        items = await supplement_collection.collect(factory, dataset, key, at, {} if report is None else report)
     elif dataset.startswith("parking"):
         from datagokr import DataGoKrClient
 
@@ -961,7 +963,7 @@ async def collect(
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("dataset", choices=get_args(Dataset))
+    parser.add_argument("dataset", choices=[name for name in get_args(Dataset) if name not in (airport_departure.DATASET, "park-parking")])
     parser.add_argument("--vessel", help="제원 건수만 확인하고 저장하지 않음")
     args = parser.parse_args()
     settings = get_settings()

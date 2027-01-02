@@ -12,9 +12,12 @@ from app.core.problems import ProblemCode, unavailable
 from app.core.time_utils import now_utc, serialize_utc
 from app.ev_stations import search as ev_search, station as ev_station
 from app.models import MobilityRecord as Record
-from app.services import ferry_specs
+from app.services import airport_departure, ferry_specs
 
-Dataset = Literal["parking", "parking-live", "shelters", "ev", "ferry", "forecast", "specs"]
+Dataset = Literal["parking", "parking-live", "shelters", "ev", "ferry", "forecast", "specs",
+                  "airport-departure", "airport-bus", "park-parking", "parking-spaces"]
+#: 주차장의 남은 자리는 원천이 기준 시각을 주지 않는다. 받기 시작한 시각에서 이만큼 지나면 지금 값으로 보지 않는다.
+SPACES_STALE_AFTER = timedelta(minutes=45)
 
 
 def attach(rows, extra, keys, label):
@@ -66,7 +69,7 @@ async def publish(session, dataset, items, at):
                     collected_at=at,
                     payload=item,
                     match_key=item["provider_id"]
-                    if dataset == "ev"
+                    if dataset in ("ev", "parking-spaces")
                     else match_key(item.get("name"), item.get("address")),
                     search_text=" ".join(v for v in item.values() if isinstance(v, str)),
                 )
@@ -77,7 +80,11 @@ async def publish(session, dataset, items, at):
 def visible(row):
     if row.dataset == "ev":
         return ev_station(row.match_key, row.payload).model_dump(exclude={"station_id"})
+    if row.dataset == airport_departure.DATASET:
+        return airport_departure.view(row.payload, now_utc())
     item = row.payload.copy()
+    if row.dataset == "parking-spaces":
+        item["is_stale"] = now_utc() - serialize_utc(row.collected_at) > SPACES_STALE_AFTER
     if row.dataset == "parking-live" and now_utc() - serialize_utc(row.collected_at) > timedelta(minutes=10):
         item.update(available_spaces=None, availability_collected_at=None)
     return item
