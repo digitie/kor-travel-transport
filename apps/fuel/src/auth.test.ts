@@ -259,25 +259,17 @@ it("로그인 전 지도 요청을 막고 S256 교환 결과만 기억하며 로
   expect(auth.snapshot().phase).toBe("guest");
 });
 
-it("유지 해제 시 메모리에만 두고 복귀 시 재확인이 끝날 때까지 차단한다", async () => {
+it("유지 해제 시 메모리에만 두고, 로그인한 뒤에는 세션을 다시 묻지 않는다", async () => {
   await login(false);
   expect(mock.save).not.toHaveBeenCalled();
   expect(JSON.parse(mock.request.mock.calls[0][1].body).remember_me).toBe(
     false,
   );
-  const signal = auth.activeSession()!.controller.signal;
-  auth.lockSession();
-  expect(signal.aborted).toBe(true);
-  expect(auth.activeSession()).toBeUndefined();
-  mock.request.mockResolvedValueOnce(empty(503));
+  const session = auth.activeSession();
   await auth.verifySession();
-  expect(auth.snapshot().phase).toBe("retry");
-  await expect(data.get("fuel/statistics")).rejects.toMatchObject({
-    status: 401,
-  });
-  mock.request.mockResolvedValueOnce(json(decision(false)));
-  await auth.verifySession();
-  expect(auth.snapshot().phase).toBe("ready");
+  expect(auth.activeSession()).toBe(session);
+  expect(session!.controller.signal.aborted).toBe(false);
+  expect(mock.request).toHaveBeenCalledTimes(2);
   expect(mock.get).toHaveBeenCalledOnce();
   mock.request.mockRejectedValueOnce(Error(bearer));
   await auth.signOut();
@@ -304,12 +296,54 @@ it("저장된 토큰은 서버가 확인한 후만 사용하고 만료 시 삭�
     }),
   );
   expect(auth.snapshot().phase).toBe("ready");
-  auth.lockSession();
+  expect(mock.remove).not.toHaveBeenCalled();
+  // 앱을 새로 켠다.
+  vi.resetModules();
+  auth = await import("./auth");
   mock.request.mockResolvedValueOnce(empty(401));
   await auth.verifySession();
   expect(mock.remove).toHaveBeenCalledOnce();
   expect(auth.snapshot().phase).toBe("guest");
   expect(mock.open).not.toHaveBeenCalled();
+});
+
+it("앱을 켤 때 연결이 안 되면 저장한 로그인을 두고, 다시 확인하면 이어서 쓴다", async () => {
+  mock.get.mockResolvedValue(bearer);
+  mock.request.mockResolvedValueOnce(empty(503));
+  await auth.verifySession();
+  expect(auth.snapshot().phase).toBe("retry");
+  await expect(data.get("fuel/statistics")).rejects.toMatchObject({
+    status: 401,
+  });
+  expect(mock.request).toHaveBeenCalledOnce();
+  expect(mock.remove).not.toHaveBeenCalled();
+  mock.request.mockResolvedValueOnce(json(decision()));
+  await auth.verifySession();
+  expect(auth.activeSession()?.token).toBe(bearer);
+});
+
+it.each<[string, () => Promise<unknown>]>([
+  ["지도", () => data.get("features/places?limit=900")],
+  ["지역 경계", () => data.get("fuel/region-boundary?sido_value=11")],
+  ["최저가 목록", () => data.request("/api/public/fuel/nearby", { method: "POST", body: "{}" })],
+  ["가격 이력", () => data.get("fuel/stations/101/price-history")],
+  ["가격 분포", () => data.get("fuel/price-distribution?station_id=101")],
+  ["통계", () => data.get("fuel/statistics")],
+  ["통계 추이", () => data.get("fuel/statistics/history")],
+  ["가격 갱신", () => data.refresh({ station_id: 101 })],
+  ["내 차", () => data.car.read()],
+  ["내 차 연결", () => data.car.connect()],
+])("%s 요청이 401을 받으면 저장한 로그인을 지우고 로그인 화면으로 간다", async (_, ask) => {
+  await login();
+  const { signal } = auth.activeSession()!.controller;
+  mock.request.mockResolvedValueOnce(empty(401));
+  await expect(ask()).rejects.toMatchObject({ status: 401 });
+  expect(signal.aborted).toBe(true);
+  expect(mock.remove).toHaveBeenCalledOnce();
+  expect(auth.snapshot()).toEqual({
+    phase: "guest",
+    message: "로그인이 만료되었습니다. 다시 로그인해 주세요.",
+  });
 });
 
 it("저장 실패는 서버 세션을 폐기하고 삭제 실패는 재시도만 허용한다", async () => {

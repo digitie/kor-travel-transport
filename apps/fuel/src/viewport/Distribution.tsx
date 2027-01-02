@@ -67,6 +67,7 @@ export function Distribution({
       ),
     retry: false,
   });
+  const failed = isError && !isFetching;
   const local = data?.sigungu;
   const productName = fuelProductLabel(product);
   const note = { color: c.muted, lineHeight: 21 };
@@ -88,8 +89,8 @@ export function Distribution({
         }))}
         onPick={setProduct}
       />
-      {isError && !isFetching ? (
-        unavailable(error) ? (
+      {failed &&
+        (unavailable(error) ? (
           <Text style={note}>이 지역은 가격 분포를 제공하지 않습니다.</Text>
         ) : (
           <>
@@ -98,11 +99,13 @@ export function Distribution({
             </Text>
             <Action label="다시 시도" onPress={() => void refetch()} />
           </>
+        ))}
+      {!data ? (
+        !failed && (
+          <Text accessibilityLiveRegion="polite" style={note}>
+            가격 분포 불러오는 중…
+          </Text>
         )
-      ) : !data ? (
-        <Text accessibilityLiveRegion="polite" style={note}>
-          가격 분포 불러오는 중…
-        </Text>
       ) : (
         <>
           {data.generated_at && (

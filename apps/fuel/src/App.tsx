@@ -6,8 +6,6 @@ import {
   useRef,
   useCallback,
   useSyncExternalStore,
-  type ReactNode,
-  type RefObject,
 } from "react";
 import {
   View,
@@ -68,14 +66,9 @@ import { displayedRegion } from "@web/lib/fuel-price-distribution";
 import { useColors, Action, Dialog, Rows, Sheet, Tool } from "./ui";
 import { get, refresh } from "./api";
 import { Login } from "./Login";
-import { listenForLinks, type Entry } from "./links";
-import {
-  lockSession,
-  signOut,
-  snapshot,
-  subscribe,
-  verifySession,
-} from "./auth";
+import { leaveLink, listenForLinks, type Entry } from "./links";
+import { signOut, snapshot, subscribe, verifySession } from "./auth";
+import { forgetSeen, keep, lastSeen, loadSeen, saveSeen } from "./kept";
 import { CarNotice, CarPage, CarPill, useCar } from "./Car";
 import { drop as dropCar, subscribe as onCar, waiting } from "./carLink";
 import { MapCanvas, type MapKind } from "./Map";
@@ -108,15 +101,16 @@ import {
   type StationRef,
   type Result,
 } from "./model";
-function SessionQueries({ children }: { children: ReactNode }) {
-  const [client] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: { queries: { retry: 1, staleTime: 30000 } },
-      }),
-  );
-  useEffect(() => () => client.clear(), [client]);
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+const newQueries = () =>
+  new QueryClient({
+    defaultOptions: { queries: { retry: 1, staleTime: 30000 } },
+  });
+// 화면이 새로 만들어져도 받은 자료가 남도록 밖에 둔다.
+let queries = newQueries();
+/** 로그인이 끝나면 비우고 새로 만든다. 앞 사람의 늦은 답이 다음 사람의 자료에 섞이지 않는다. */
+function dropQueries() {
+  queries.clear();
+  queries = newQueries();
 }
 const prefKey = "fuel.v1";
 const toast = (message: string) =>
@@ -138,65 +132,50 @@ const modeIcons = {
   hybrid: Grid3x3,
 };
 type Prefs = ReturnType<typeof preferences>;
-/** 다른 앱에 다녀오면 로그인을 다시 확인하느라 지도를 내린다. 그동안 보던 자리와 창을 맡아 둔다. */
-type Kept = {
-  sequence: number;
-  camera: Camera;
-  nav: Nav;
-  region: Region | null;
-  linkProduct: string | null;
-  order: string;
-  expanded: boolean;
-  seek: RefObject<Seek | undefined>;
-};
 export default function App() {
   const auth = useSyncExternalStore(subscribe, snapshot);
   const [saved, setSaved] = useState<Prefs>();
   const [entry, setEntry] = useState<Entry>();
-  const kept = useRef<Kept | undefined>(undefined);
   useEffect(() => listenForLinks(Linking, setEntry, toast), []);
   useEffect(() => {
-    storage
-      .getItem(prefKey)
-      .then((v) => setSaved(preferences(v)))
-      .catch(() => setSaved(preferences(null)));
+    void (async () => {
+      const prefs = await storage.getItem(prefKey).catch(() => null);
+      // 로그인이 없다고 나오면 지우므로, 그 전에 읽는다.
+      await loadSeen();
+      setSaved(preferences(prefs));
+      void verifySession();
+    })();
+    // 뒤에 있는 동안은 조회를 쉬고, 돌아오면 보이는 것 가운데 오래된 것만 다시 읽는다.
     const update = (state: string) => {
-      if (state === "active") void verifySession();
-      else if (state === "background") lockSession();
-      focusManager.setFocused(
-        state === "active" && snapshot().phase === "ready",
-      );
+      focusManager.setFocused(state === "active");
+      if (state === "background") saveSeen();
     };
     const sub = AppState.addEventListener("change", update);
     update(AppState.currentState ?? "active");
     return () => sub.remove();
   }, []);
   useEffect(() => {
+    if (auth.phase === "ready") return;
+    dropQueries();
     if (auth.phase === "guest") {
-      kept.current = undefined;
+      forgetSeen();
       dropCar();
     }
-    if (auth.phase === "ready") {
-      if (AppState.currentState === "background") lockSession();
-      else focusManager.setFocused(true);
-    }
-  }, [auth]);
+  }, [auth.phase]);
   return (
     <SafeAreaProvider>
       <StatusBar style="auto" />
       {auth.phase !== "ready" ? (
         <Login {...auth} />
       ) : saved && entry ? (
-        <SessionQueries>
+        <QueryClientProvider client={queries}>
           <Home
             key={entry.sequence}
             route={entry.route}
-            sequence={entry.sequence}
-            kept={kept}
             saved={saved}
             persist={setSaved}
           />
-        </SessionQueries>
+        </QueryClientProvider>
       ) : (
         <ActivityIndicator />
       )}
@@ -206,21 +185,16 @@ export default function App() {
 function Home({
   saved,
   route,
-  sequence,
-  kept,
   persist,
 }: {
-  sequence: number;
-  kept: RefObject<Kept | undefined>;
   saved: Prefs;
   route: ReturnType<typeof parseLink>;
   persist: (p: Prefs) => void;
 }) {
   const client = useQueryClient();
   const target = route?.kind === "station" ? route.station : undefined;
-  const [restored] = useState(() =>
-    kept.current?.sequence === sequence ? kept.current : undefined,
-  );
+  // 새로 연 링크가 보던 자리보다 먼저다.
+  const [restored] = useState(() => (route ? undefined : lastSeen()));
   const [initial] = useState<Camera>(() =>
     restored
       ? restored.camera
@@ -371,17 +345,8 @@ function Home({
   const latest = useRef({ camera, nav, region });
   useLayoutEffect(() => {
     latest.current = { camera, nav, region };
-    kept.current = {
-      sequence,
-      camera,
-      nav,
-      region,
-      linkProduct,
-      order,
-      expanded,
-      seek,
-    };
-  }, [kept, sequence, camera, nav, region, linkProduct, order, expanded]);
+    keep({ camera, nav, region, linkProduct, order, expanded, seek });
+  }, [camera, nav, region, linkProduct, order, expanded]);
   /** 앱이 지도를 옮기기 직전에 부른다. `from`은 고르고 닫히는 메뉴라 돌아와도 다시 열지 않는다. */
   const leave = useCallback((from?: Layer, to?: Target) => {
     const { camera, region } = latest.current;
@@ -486,7 +451,11 @@ function Home({
   }, [cancelFollow]);
   // 창은 스스로 뒤로 가기를 받는다. 창이 없으면 앱이 옮긴 지도를 되돌리고, 그것도 없으면 앱을 나간다.
   useEffect(() => {
-    const sub = BackHandler.addEventListener("hardwareBackPress", goBack);
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      const handled = goBack();
+      if (!handled) leaveLink();
+      return handled;
+    });
     return () => sub.remove();
   }, [goBack]);
   const save = (next: Prefs) => {

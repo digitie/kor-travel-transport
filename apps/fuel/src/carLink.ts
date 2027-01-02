@@ -24,7 +24,7 @@ export function subscribe(listener: () => void) {
 export const waiting = () => arrival !== undefined;
 
 /**
- * 돌아온 값은 로그인 확인이 끝나 지도가 다시 나올 때까지 맡아 둔다. 한 번 쓰는 값이고
+ * 돌아온 값은 지도가 나올 때까지 맡아 둔다. 그동안 앱이 꺼졌으면 로그인 확인이 끝난 뒤다. 한 번 쓰는 값이고
  * 연결을 시작한 계정이 아니면 서버가 받지 않는다.
  */
 export function receive(url: string) {

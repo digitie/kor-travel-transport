@@ -170,7 +170,6 @@ vi.mock("../src/auth", () => ({
     watchers.add(fn);
     return () => watchers.delete(fn);
   },
-  lockSession: () => setPhase("checking"),
   verifySession: () => {},
   activeSession: () =>
     phase.now.phase === "ready" ? { controller: new AbortController() } : undefined,
@@ -296,12 +295,11 @@ vi.mock("expo-location", () => ({
 let alerted: { text: string; onPress?: () => void }[] = [];
 const answer = (name: string) =>
   act(async () => alerted.find(({ text }) => text === name)?.onPress?.());
-/** 설정이나 권한 창이 화면을 덮었다가 사라진다. */
+/** 다른 앱이나 설정, 권한 창이 화면을 덮었다가 사라진다. */
 async function visit(change: () => void) {
   await act(async () => states.forEach((fn) => fn("background")));
-  expect(text("로그인")).toBeTruthy();
+  expect(text("로그인")).toBeNull();
   change();
-  await act(async () => setPhase("ready"));
   await act(async () => states.forEach((fn) => fn("active")));
 }
 
@@ -433,8 +431,8 @@ async function startApp() {
 }
 /** 내 차가 있는 계정으로 다시 연다. */
 async function withCar(data: MyCarState, prefs: string | null = null) {
-  cleanup();
-  modals.length = pressed.length = 0;
+  await close();
+  phase.now = { phase: "ready" };
   stored.clear();
   saved = prefs;
   mine.busy = mine.stuck = false;
@@ -456,10 +454,16 @@ const none: MyCarState = {
   reading: false,
   cars: [],
 };
-afterEach(() => {
+/** 로그아웃해 보던 자리와 받은 자료를 지우고 닫는다. */
+async function close() {
+  await act(async () => setPhase("guest"));
   cleanup();
   modals.length = pressed.length = 0;
+}
+afterEach(async () => {
+  await close();
   fixes.clear();
+  expect(stored.has("fuel.kept.v1")).toBe(false);
 });
 const start = { center: [127, 37], zoom: 12 };
 
@@ -677,13 +681,43 @@ it("내용이 짧아 위로 밀어도 커지지 않은 시트는 뒤로 가기 �
 it("다른 앱에 다녀와도 보던 지도와 열린 창, 돌아갈 자리가 남는다", async () => {
   await press("목록에서 가로 이동");
   await press("목록에서 가 열기");
-  await act(async () => states.forEach((fn) => fn("background")));
-  expect(text("로그인")).toBeTruthy();
-  expect(text("상세 1")).toBeNull();
-  await act(async () => setPhase("ready"));
-  expect(text("상세 1")).toBeTruthy();
+  const before = text("상세 1");
+  await visit(() => {});
+  // 화면을 내렸다 다시 만들지 않는다.
+  expect(before).toBeTruthy();
+  expect(text("상세 1")).toBe(before);
   expect(at()).toEqual({ center: a.coordinate, zoom: 16 });
   await back();
+  await back();
+  expect(at()).toEqual(start);
+});
+
+it.each([
+  ["Android가 화면만 새로 만들어도", false, 0, true],
+  ["앱이 꺼졌다 30분 안에 다시 켜져도", true, 29, true],
+  ["꺼진 지 30분이 넘었으면", true, 31, false],
+])("%s 보던 지도와 열린 창이 남는지 (%#)", async (_, killed, minutes, left) => {
+  await press("목록에서 가로 이동");
+  await press("목록에서 가 열기");
+  await act(async () => states.forEach((fn) => fn("background")));
+  cleanup();
+  modals.length = pressed.length = 0;
+  if (killed) vi.resetModules();
+  vi.useFakeTimers({
+    toFake: ["Date"],
+    now: Date.now() + minutes * 60_000,
+  });
+  try {
+    const { default: App } = await import("../src/App");
+    await act(async () => void render(<App />));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(Boolean(text("상세 1"))).toBe(left);
+  if (!left) return;
+  expect(at()).toEqual({ center: a.coordinate, zoom: 16 });
+  await back();
+  expect(text("상세 1")).toBeNull();
   await back();
   expect(at()).toEqual(start);
 });
@@ -892,7 +926,7 @@ it("주유 경고등이 켜졌을 때만 목록 위에 카드가 있다", async 
   expect(text("대표 차")).toBeTruthy();
 });
 
-it("현대자동차에 다녀오면 로그인을 확인한 뒤 이어서 연결하고, 실패하면 까닭을 알린다", async () => {
+it("현대자동차에 다녀오면 이어서 연결하고, 실패하면 까닭을 알린다", async () => {
   await withCar(none);
   await press("내 차 연결");
   await press("현대자동차 계정으로 연결");

@@ -16,7 +16,7 @@ export type Seek = { from?: Camera };
 
 /**
  * `auto`가 "watch"이면 위치 점만 다시 찾고 보던 지도는 옮기지 않는다.
- * 권한 창이나 설정에 다녀오면 화면이 새로 선다. `seek`는 그 뒤에도 가던 곳으로 마저 가게 부르는 쪽이 지닌다.
+ * `seek`는 화면이 새로 만들어져도 가던 곳으로 마저 가게 부르는 쪽이 지닌다.
  */
 export function usePosition(
   auto: boolean | "watch",
@@ -34,7 +34,7 @@ export function usePosition(
       const session = activeSession();
       if (!session) return;
       stop.current();
-      active.current = true;
+      active.current = false;
       let live = true,
         fresh = false,
         preview = false,
@@ -54,7 +54,6 @@ export function usePosition(
       };
       signal.addEventListener("abort", stop.current);
       function settings(gps: boolean) {
-        active.current = false;
         const open = () => {
           resume.current = true;
           void (
@@ -135,6 +134,8 @@ export function usePosition(
           settings(true);
           return;
         }
+        // 권한 창에서 돌아온 것은 위의 물음이 처리한다. 그 뒤부터 돌아올 때마다 켜져 있는지 본다.
+        active.current = true;
         timer = setTimeout(() => {
           if (!live || fresh) return;
           setLocating(false);
@@ -142,6 +143,8 @@ export function usePosition(
             setPos(undefined);
             if (follow.current) move();
           }
+          // 다른 앱을 보는 중이면 알리지 않는다.
+          if (AppState.currentState === "background") return;
           ToastAndroid.show(
             "위치 신호를 기다리는 중입니다. 내 위치 버튼으로 다시 시도할 수 있어요.",
             ToastAndroid.LONG,

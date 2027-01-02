@@ -41,20 +41,20 @@ export function History({ id }: { id: number }) {
           retry={() => void query.refetch()}
         />
       )}
-      {query.data && (
-        <Observations key={query.dataUpdatedAt} data={query.data} />
-      )}
+      {query.data && <Observations data={query.data} />}
     </View>
   );
 }
 
 function Observations({ data }: { data: FuelStationHistory }) {
   const c = useColors();
-  const [filter, setFilter] = useState("");
-  const [page, setPage] = useState(-1);
+  const [picked, setFilter] = useState("");
+  const [opened, setPage] = useState(-1);
   const [width, setWidth] = useState(300);
   const [cursor, setCursor] = useState<number>();
   const series = useMemo(() => fuelHistorySeries(data), [data]);
+  // 다시 읽은 자료가 줄었으면 없는 유종과 쪽을 가리키지 않는다.
+  const filter = series.some((row) => row.product === picked) ? picked : "";
   const visible = useMemo(
     () => series.filter((row) => !filter || filter === row.product),
     [series, filter],
@@ -88,6 +88,7 @@ function Observations({ data }: { data: FuelStationHistory }) {
           Math.abs(a.instant - cursor) <= Math.abs(b.instant - cursor) ? a : b,
         );
   const size = 25;
+  const page = Math.min(opened, Math.ceil(points.length / size) - 1);
   return (
     <>
       <Group
