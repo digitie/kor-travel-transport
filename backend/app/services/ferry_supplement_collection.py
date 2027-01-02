@@ -1,4 +1,4 @@
-"""배편 보강 자료의 수집. 기항 순서와 월별 결항(KOMSA), 유도선 항로·여객선 면허·기항지 시설·울릉도 예약처(공개 파일).
+"""배편 보강 자료의 수집. 기항 순서와 월별 운항(KOMSA), 유도선 항로·여객선 면허·기항지 시설·울릉도 예약처(공개 파일).
 
 `supplement_collection.collect`가 부르고 전체를 한 번에 바꾼다. 시간표와 항구에 붙이는 일은 `ferry_supplement`가 읽을 때 한다.
 """
@@ -20,11 +20,14 @@ from app.services.mobility_progress import reserve_call
 STOPS, MONTHLY = "ferry-stops", "ferry-monthly"
 SMALL, LICENSE, FACILITY, BOOKING = "small-ferry", "ferry-license", "ferry-facility", "ferry-booking"
 DATASETS = (STOPS, MONTHLY, SMALL, LICENSE, FACILITY, BOOKING)
-#: 이 기관의 다른 조회에서 확인한 쪽 크기.
 PAGE_SIZE = 100
+#: 운항노선은 7,800줄쯤이라 크게 받는다. 2027-01-02에 이 크기로 모두 받았다.
+STOPS_PAGE_SIZE = 500
 MAX_PAGES = 30
-#: 결항을 보여 주는 달 수. 지난달까지 열두 달이라 어느 달로 여행하든 한 번은 들어 있다.
+#: 보여 줄 달 수. 자료가 있는 달만 세어 어느 달로 여행하든 견줄 값이 있게 한다.
 MONTHS = 12
+#: 거꾸로 찾아볼 달 수. 2027-01-02에 항구 통계는 2025-09까지만, 항로 통계는 2026-12까지 있었다.
+LOOKBACK_MONTHS = 24
 #: 일반인이 타는 배가 아닌 유도선 항로. 정유 부두와 연구소 배다.
 RESTRICTED = ("GS칼텍스", "국방과학연구소")
 #: 유도선은 짧은 뱃길이다. 이보다 길면 단위를 잘못 적은 값으로 보고 비운다(원천에 60Km로 적힌 수십 미터 갯배가 있다).
@@ -36,71 +39,75 @@ async def saved(session, dataset: str) -> list[tuple[dict[str, Any], datetime]]:
         select(Record.payload, Record.collected_at).where(Record.dataset == dataset).order_by(Record.ordinal))]
 
 
-async def _pages(factory, operation: str, limit: int, call, **params) -> list[Any]:
+async def _pages(factory, operation: str, limit: int, call, *, size: int = PAGE_SIZE, **params) -> list[Any]:
     pagination, rows = KomsaPagination(), []
     for page_no in range(1, MAX_PAGES + 1):
         await reserve_call(factory, operation, limit)
-        rows += await call(page_no=page_no, num_of_rows=PAGE_SIZE, pagination=pagination, **params)
+        rows += await call(page_no=page_no, num_of_rows=size, pagination=pagination, **params)
         if pagination.complete:
             return rows
     raise ValueError("KOMSA 쪽이 너무 많습니다.")
 
 
 async def route_stops(factory, client: DataGoKrMaritimeClient, limit: int) -> list[dict[str, Any]]:
-    """운항항로마다 기항지 순서와 방향별 정차 여부."""
+    """운항항로마다 기항지 순서와 방향별 정차 여부. 원천에는 똑같은 줄이 겹쳐 온다."""
     routes: dict[str, dict[str, Any]] = {}
-    for row in await _pages(factory, "komsa/oprt-line-info-v2", limit, client.get_ferry_route_stops):
-        if row.stop_order is None:
-            raise ValueError("기항지 순번을 읽지 못했습니다.")
-        key = f"{row.licensed_route_code or ''}:{row.operating_route_code}"
+    for row in await _pages(factory, "komsa/oprt-line-info-v2", limit, client.get_ferry_route_stops, size=STOPS_PAGE_SIZE):
+        # 운항항로 코드는 면허항로 안에서만 구분되고 임시 항로에는 없다. 그때는 이름으로 가른다.
+        key = f"{row.licensed_route_code}:{row.operating_route_code or row.operating_route_name}"
         route = routes.setdefault(key, dict(
-            provider_id=key, source="15157337", name=row.operating_route_name, licensed_route_name=row.licensed_route_name,
-            operating_route_code=row.operating_route_code, licensed_route_code=row.licensed_route_code, stops=[]))
-        route["stops"].append(dict(
-            order=row.stop_order, port_code=row.port_code, port_name=row.port_name,
-            stops_forward=row.stops_forward, stops_reverse=row.stops_reverse))
+            provider_id=key, source="15157337", name=row.operating_route_name, operating_route_code=row.operating_route_code,
+            licensed_route_code=row.licensed_route_code, licensed_route_name=row.licensed_route_name, stops=[]))
+        stop = dict(order=row.stop_order, port_code=row.port_code, port_name=row.port_name,
+                    stops_forward=row.stops_forward, stops_reverse=row.stops_reverse)
+        if stop not in route["stops"]:
+            route["stops"].append(stop)
     for route in routes.values():
         route["stops"].sort(key=lambda stop: stop["order"])
     return list(routes.values())
 
 
 def past_months(day: date) -> list[str]:
+    """지난달부터 거꾸로 찾아볼 달."""
     last = day.year * 12 + day.month - 2
-    return [f"{index // 12}{index % 12 + 1:02d}" for index in range(last, last - MONTHS, -1)]
+    return [f"{index // 12}{index % 12 + 1:02d}" for index in range(last, last - LOOKBACK_MONTHS, -1)]
 
 
-def cancellation_rate(planned: int | None, operated: int | None) -> float | None:
-    """계획한 편 가운데 뜨지 않은 비율. 증편으로 운항이 더 많거나 계획이 없으면 알 수 없다."""
-    if not planned or operated is None or operated > planned:
-        return None
-    return round((planned - operated) / planned, 4)
+def operated_ratio(planned: int | None, operated: int | None) -> float | None:
+    """계획한 편에 견준 운항한 편의 비율. 계획이 없으면 알 수 없다."""
+    return round(operated / planned, 4) if planned and operated is not None else None
 
 
 async def _months(factory, scope: str, api: str, operation: str, limit: int, call, months: list[str], read) -> tuple[list[dict[str, Any]], list[str]]:
-    """한쪽 통계의 모든 달과 행이 없던 달. `read`는 행에서 코드와 달을 꺼낸다."""
-    items, empty = [], []
+    """한쪽 통계의 최근 열두 달과 원천에 자료가 없던 달. `read`는 행에서 코드와 달을 꺼낸다."""
+    items, empty, held = [], [], 0
     for month in months:
+        if held == MONTHS:
+            break
         rows = await _pages(factory, operation, limit, call, month=month)
         if not rows:
             empty.append(month)
+            continue
+        held += 1
         for row in rows:
             code, found = read(row)
             if found != month:
                 raise ValueError("묻지 않은 달의 운항통계입니다.")
+            # 2026년 승객 수는 원천이 거의 0으로 채워 내보내지 않는다.
             items.append(dict(
                 provider_id=f"{scope}:{code}:{month}", source=api, scope=scope, code=code, month=month,
                 planned_sailings=row.planned_sailings, operated_sailings=row.operated_sailings,
-                cancellation_rate=cancellation_rate(row.planned_sailings, row.operated_sailings),
-                weather_cancellations=row.weather_cancellations, passengers=row.passengers))
+                operated_ratio=operated_ratio(row.planned_sailings, row.operated_sailings),
+                weather_cancellations=row.weather_cancellations))
     if len({item["provider_id"] for item in items}) != len(items):
         raise ValueError("같은 코드와 달이 두 번 있습니다.")
     return items, empty
 
 
 async def monthly(factory, client: DataGoKrMaritimeClient, at: datetime, limit: int, report: dict[str, Any]) -> list[dict[str, Any]]:
-    """출발기항지와 항로의 지난 열두 달 계획과 운항. 아직 나오지 않은 달은 비어 있을 수 있다.
+    """출발기항지와 면허항로의 월별 계획과 운항. 원천은 몇 달씩 늦거나 비어 있어 자료가 있는 달을 거꾸로 찾는다.
 
-    활용 신청이 둘로 나뉘어 있어 한쪽만 열려도 그쪽은 저장한다. 전에 받은 적이 있는 쪽이 거절되면 그 자료를 지우지 않도록 실패로 남긴다.
+    활용 신청이 둘로 나뉘어 있어 한쪽만 열려도 그쪽은 저장한다. 받아 오던 쪽이 거절되거나 통째로 비면 저장된 값을 지우지 않도록 실패로 남긴다.
     """
     async with factory() as session:
         before = {row["scope"] for row, _ in await saved(session, MONTHLY)}
@@ -119,9 +126,12 @@ async def monthly(factory, client: DataGoKrMaritimeClient, at: datetime, limit: 
             refused = error
             report[f"{scope}_statistics"] = "신청 필요"
             continue
+        if scope in before and not found:
+            raise ValueError("받아 오던 운항통계가 모두 비었습니다.")
         items += found
+        report[f"{scope}_latest_month"] = max((item["month"] for item in found), default="없음")
         if empty:
-            report[f"{scope}_empty_months"] = ", ".join(empty)
+            report[f"{scope}_months_not_in_source"] = ", ".join(empty)
     if refused is not None and not items:
         raise refused
     return items

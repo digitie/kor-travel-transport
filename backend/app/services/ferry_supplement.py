@@ -56,31 +56,32 @@ def _only(values: set | None) -> Any:
 
 
 async def port_supplement(session, source: str, port_id: str) -> dict[str, Any]:
-    """항구 하나의 기항 항로, 월별 결항, 시설. KOMSA 기항지 코드로 잇고, 코드가 없는 시설은 항로와 항구 이름이 모두 같을 때만 잇는다."""
+    """항구 하나의 기항 항로, 월별 운항, 시설. KOMSA 기항지 코드로 잇고, 코드가 없는 시설은 항로와 항구 이름이 모두 같을 때만 잇는다."""
     codes = port_codes(source, port_id)
-    every = await saved(session, STOPS)
-    routes = [(row, at) for row, at in every if any(stop["port_code"] in codes for stop in row["stops"])]
-    statistics = await saved(session, MONTHLY)
-    months = [(row, at) for row, at in statistics if row["scope"] == "port" and row["code"] in codes]
-    by_route: dict[str, list[dict[str, Any]]] = {}
+    stops, statistics = await saved(session, STOPS), await saved(session, MONTHLY)
+    by_code: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row, _ in statistics:
-        if row["scope"] == "route":
-            for provider_id in _route_ids(row["code"], [route for route, _ in every]):
-                by_route.setdefault(provider_id, []).append(row)
-    names = {(route, stop["port_name"]) for row, _ in routes for stop in row["stops"] if stop["port_code"] in codes
-             for route in (row["name"], row["licensed_route_name"])}
-    found = [(row, at) for row, at in await saved(session, FACILITY) if (row["route_name"], row["name"]) in names]
+        by_code.setdefault((row["scope"], row["code"]), []).append(row)
+    routes: dict[str, dict[str, Any]] = {}
+    names = set()
+    for row, _ in stops:
+        here = {stop["port_name"] for stop in row["stops"] if stop["port_code"] in codes}
+        if not here:
+            continue
+        names |= {(route, name) for route in (row["name"], row["licensed_route_name"]) for name in here}
+        # 통계의 항로코드는 면허항로 코드다. 면허 하나에 운항항로가 수십 개라 면허로 묶는다.
+        route = routes.setdefault(row["licensed_route_code"], dict(
+            source=row["source"], licensed_route_code=row["licensed_route_code"], licensed_route_name=row["licensed_route_name"],
+            monthly=by_code.get(("route", row["licensed_route_code"]), []), services=[]))
+        # 요일이나 시각만 달라 기항 순서가 같은 운항항로는 한 번만 준다.
+        if all(service["stops"] != row["stops"] for service in route["services"]):
+            route["services"].append(dict(name=row["name"], operating_route_code=row["operating_route_code"], stops=row["stops"]))
+    facilities = await saved(session, FACILITY)
     return dict(
-        routes=[{**row, "monthly": by_route.get(row["provider_id"], [])} for row, _ in routes],
-        monthly=[row for row, _ in months], facilities=[row for row, _ in found],
-        collected_at=dict(routes=_latest(routes), monthly=_latest(months), facilities=_latest(found)))
-
-
-def _route_ids(code: str, routes: list[dict[str, Any]]) -> set[str]:
-    """통계의 항로코드가 가리키는 항로. 운항항로인지 면허항로인지 명세에 없어 두 뜻이 다른 항로를 가리키면 잇지 않는다."""
-    operating, licensed = ({route["provider_id"] for route in routes if route[key] == code}
-                           for key in ("operating_route_code", "licensed_route_code"))
-    return operating | licensed if not operating or not licensed or operating == licensed else set()
+        routes=list(routes.values()), monthly=[row for code in codes for row in by_code.get(("port", code), [])],
+        latest_month={scope: max((row["month"] for row, _ in statistics if row["scope"] == scope), default=None) for scope in ("port", "route")},
+        facilities=[row for row, _ in facilities if (row["route_name"], row["name"]) in names],
+        collected_at=dict(routes=_latest(stops), monthly=_latest(statistics), facilities=_latest(facilities)))
 
 
 def _latest(rows: list[tuple[dict[str, Any], datetime]]) -> datetime | None:

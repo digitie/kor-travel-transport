@@ -28,7 +28,7 @@ dependencies = [
   "python-krairport-api @ git+https://github.com/digitie/python-krairport-api@37de7352f04a0a020cdad1b8e273e735ee8cbd18",
   "python-knps-api @ git+https://github.com/digitie/python-knps-api@22a9224bddf3b64f8050bcb9f9a454f47436e4ec",
   "python-krits-api @ git+https://github.com/digitie/python-krits-api@417e3d5dc1a897f770e9c832eb39d8ff9c40e92a",
-  "python-kric-api @ git+https://github.com/digitie/python-kric-api@9a47db0a92a0ec36100c1cb14f05733a31a80197",
+  "python-kric-api @ git+https://github.com/digitie/python-kric-api@5c89ce3da543dd5b87fe3c5f3f9c27ea2118f583",
   "python-krex-api @ git+https://github.com/digitie/python-krex-api@9ef46801ecff3009082bbddf4037130820a1ab94",
   "python-opinet-api[browser] @ git+https://github.com/digitie/python-opinet-api@10847f47893142f52c454621b6e8968f334339f6",
   # 카카오 로컬 키워드 검색(HTTP·파싱·형식 변경 감지). digitie/python-places-api#1 머지 뒤 main 커밋.

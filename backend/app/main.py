@@ -1082,6 +1082,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ("/v1/service/exports/airports", "get"): (404, 503),
             ("/v1/service/exports/parking-lots", "get"): (404, 503),
             ("/v1/service/exports/mobility/{dataset}", "get"): (404, 503),
+            ("/v1/service/exports/airports/{airport_code}/departure", "get"): (404, 503),
+            ("/v1/service/exports/airports/{airport_code}/buses", "get"): (404, 503),
+            ("/v1/transport/airports/{airport_code}/departure", "get"): (404, 503),
+            ("/v1/transport/airports/{airport_code}/buses", "get"): (404, 503),
         }
         components["ServiceExportProblemDetails"] = {
             "allOf": [{"$ref": "#/components/schemas/ProblemDetails"}, {

@@ -246,7 +246,7 @@ def build_transport_router(settings, get_db, cache):
 
     @router.get("/ferry-ports/{port_key}/supplement", response_model=dto.FerrySupplementResponse)
     async def ferry_supplement(request: Request, port_key: PortKey, session=Depends(reading)):
-        """항구에 들르는 항로의 기항 순서, 월별 결항, 기항지 시설. 통계와 기준 자료이며 오늘의 운항 여부가 아니다."""
+        """항구에 들르는 항로의 기항 순서, 월별 계획과 운항, 기항지 시설. 통계와 기준 자료이며 오늘의 운항 여부가 아니다."""
         data = await supplement(session, port_key)
         return response(request, data) if data else missing(request)
 

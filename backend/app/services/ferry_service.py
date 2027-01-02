@@ -179,7 +179,7 @@ async def timetable(session: AsyncSession, key: str, day: date, *, now: datetime
 
 
 async def supplement(session: AsyncSession, key: str) -> dict | None:
-    """항구에 덧붙이는 기항 항로, 월별 결항, 시설. 항구가 없으면 None."""
+    """항구에 덧붙이는 기항 항로, 월별 운항, 시설. 항구가 없으면 None."""
     source, _, port_id = key.partition(":")
     port = await session.scalar(select(FerryPort).where(FerryPort.source == source, FerryPort.port_id == port_id))
     if port is None:

@@ -1,4 +1,4 @@
-"""배편 보강 자료. 파일 네 가지의 글은 실제 파일에서 본 모양이고, 기항 순서와 월별 통계는 명세로 만든 값이다."""
+"""배편 보강 자료. 파일 네 가지의 글은 실제 파일에서, 기항 순서와 월별 통계의 모양은 2027-01-02 응답에서 봤다."""
 
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -48,24 +48,28 @@ def _route_month(month, code="N1"):
 
 
 async def test_stops_become_one_ordered_route(client):
-    source = _client(get_ferry_route_stops=lambda: [_stop(2, "F010", "비금"), _stop(1, "F000", "목포"), _stop(1, "F000", "목포", operating="N2")])
-    first, second = await ferry.route_stops(client.app.state.session_factory, source, 100)
-    assert [stop["port_name"] for stop in first["stops"]] == ["목포", "비금"] and second["operating_route_code"] == "N2"
+    """똑같은 줄이 겹쳐 오고, 임시 항로에는 운항항로 코드가 없다."""
+    source = _client(get_ferry_route_stops=lambda: [
+        _stop(2, "F010", "비금"), _stop(1, "F000", "목포"), _stop(2, "F010", "비금"), _stop(1, "F000", "목포", operating=None),
+        _stop(1, "F000", "목포", licensed="L2")])
+    first, unnamed, other = await ferry.route_stops(client.app.state.session_factory, source, 100)
+    assert [stop["port_name"] for stop in first["stops"]] == ["목포", "비금"]
+    assert unnamed["provider_id"] == "L1:목포-흑산" and other["provider_id"] == "L2:N1"
 
 
-@pytest.mark.parametrize(("planned", "operated", "expected"), [(100, 80, 0.2), (0, 0, None), (10, 12, None), (None, 1, None), (10, None, None)])
-def test_cancellation_rate_is_unknown_when_it_cannot_be_trusted(planned, operated, expected):
-    assert ferry.cancellation_rate(planned, operated) == expected
+@pytest.mark.parametrize(("planned", "operated", "expected"), [(229, 160, 0.6987), (0, 0, None), (None, 1, None), (10, None, None), (10, 0, 0)])
+def test_operated_ratio(planned, operated, expected):
+    assert ferry.operated_ratio(planned, operated) == expected
 
 
 def test_months_end_with_the_last_finished_one():
     months = ferry.past_months(date(2027, 1, 13))
-    assert months[0] == "202612" and months[-1] == "202601" and len(months) == 12
+    assert months[0] == "202612" and months[-1] == "202501" and len(months) == 24
 
 
 async def test_each_statistics_is_saved_even_when_the_other_is_not_approved(client):
     factory, refused = client.app.state.session_factory, KricAuthError("x")
-    ports, routes = (lambda month: [_port_month(month)]), (lambda month: [_route_month(month)] if month != "202612" else [])
+    ports, routes = (lambda month: [_port_month(month)]), (lambda month: [_route_month(month)])
     at = now_utc().replace(year=2027, month=1, day=13)
 
     async def read(port, route, report):
@@ -73,11 +77,9 @@ async def test_each_statistics_is_saved_even_when_the_other_is_not_approved(clie
 
     report = {}
     only_ports = await read(ports, lambda month: refused, report)
-    assert {item["scope"] for item in only_ports} == {"port"} and report == {"route_statistics": "신청 필요"}
+    assert {item["scope"] for item in only_ports} == {"port"}
+    assert report == {"route_statistics": "신청 필요", "port_latest_month": "202612"}
     assert {item["scope"] for item in await read(lambda month: refused, routes, {})} == {"route"}
-    report = {}
-    both = await read(ports, routes, report)
-    assert len(both) == 23 and report == {"route_empty_months": "202612"}
     with pytest.raises(KricAuthError):
         await read(lambda month: refused, lambda month: refused, {})
     # 받아 오던 쪽이 거절되면 저장된 값을 지우지 않는다.
@@ -85,6 +87,26 @@ async def test_each_statistics_is_saved_even_when_the_other_is_not_approved(clie
         await publish(session, ferry.MONTHLY, only_ports, at)
     with pytest.raises(ValueError, match="거절"):
         await read(lambda month: refused, routes, {})
+    with pytest.raises(ValueError, match="비었습니다"):
+        await read(lambda month: [], routes, {})
+
+
+async def test_months_missing_in_the_source_are_looked_past(client):
+    """2027-01-02에 항구 통계는 2025-09가 마지막이었다. 지난달이 없어도 실패가 아니다."""
+    calls, report = [], {}
+
+    def ports(month):
+        calls.append(month)
+        return [_port_month(month)] if month <= "202509" else []
+
+    source = _client(get_ferry_port_monthly_statistics=ports, get_ferry_route_monthly_statistics=lambda month: [_route_month(month)])
+    at = now_utc().replace(year=2027, month=1, day=13)
+    items = await ferry.monthly(client.app.state.session_factory, source, at, 100, report)
+    months = {scope: [item["month"] for item in items if item["scope"] == scope] for scope in ("port", "route")}
+    assert months["port"][0] == "202509" and months["port"][-1] == "202501" and len(calls) == 24
+    assert months["route"][0] == "202612" and len(months["route"]) == 12
+    assert report["port_latest_month"] == "202509" and report["port_months_not_in_source"].startswith("202612, 202611")
+    assert "passengers" not in items[0] and items[0]["operated_ratio"] == 0.8 and items[0]["weather_cancellations"] == 20
 
 
 async def test_daily_limit_counts_every_page(client):
@@ -204,19 +226,24 @@ def test_port_supplement_joins_by_code(ports):
     async def fill(session):
         factory = ports.app.state.session_factory
         routes = await ferry.route_stops(factory, _client(get_ferry_route_stops=lambda: [
-            _stop(1, "F000", "목포"), _stop(2, "D010", "소청"), _stop(1, "F000", "목포", operating="N2", licensed="N1")]), 100)
-        statistics = [
-            dict(provider_id=f"{scope}:{code}", source="x", scope=scope, code=code, month="202612", planned_sailings=10, operated_sailings=9,
-                 cancellation_rate=0.1, weather_cancellations=1, passengers=5)
-            for scope, code in (("port", "D010"), ("port", "F000"), ("route", "L1"), ("route", "N1"))]
+            # N2는 N1과 기항 순서가 같고, L2에는 이 항구가 없다.
+            *(_stop(order, code, name, operating=operating) for operating in ("N1", "N2") for order, code, name in
+              ((1, "F000", "목포"), (2, "D010", "소청"))), _stop(1, "F000", "목포", licensed="L2")]), 100)
+        statistics = await ferry.monthly(factory, _client(
+            get_ferry_port_monthly_statistics=lambda month: [_port_month(month, code) for code in ("D010", "F000")] if month == past else [],
+            get_ferry_route_monthly_statistics=lambda month: [_route_month(month, code) for code in ("L1", "L2", "N1")] if month == past else [],
+        ), now_utc(), 1000, {})
         for dataset, items in ((ferry.STOPS, routes), (ferry.MONTHLY, statistics), (ferry.FACILITY, await ferry.facilities(_files()))):
             await publish(session, dataset, items, now_utc())
+    past = ferry.past_months(to_seoul(now_utc()).date())[3]
+    assert read(KEY).json()["data"]["latest_month"] == {"port": None, "route": None}
     _run(ports, fill)
     data = read(MARITIME_SOURCE + ":SEA10010").json()["data"]
     (route,) = data["routes"]
-    # N1은 한 항로의 운항항로 코드이면서 다른 항로의 면허항로 코드다. 어느 쪽인지 모르므로 잇지 않는다.
-    assert route["operating_route_code"] == "N1" and [row["code"] for row in route["monthly"]] == ["L1"]
-    assert [(row["code"], row["cancellation_rate"], row["planned_sailings"]) for row in data["monthly"]] == [("D010", 0.1, 10)]
+    assert route["licensed_route_code"] == "L1" and [row["operating_route_code"] for row in route["services"]] == ["N1"]
+    assert [(row["code"], row["operated_ratio"], row["weather_cancellations"]) for row in route["monthly"]] == [("L1", 0.9, 1)]
+    assert [(row["code"], row["operated_ratio"], row["planned_sailings"]) for row in data["monthly"]] == [("D010", 0.8, 100)]
+    assert data["latest_month"] == {"port": past, "route": past} and "passengers" not in str(data)
     assert [(row["name"], row["route_name"], row["reference_date"]) for row in data["facilities"]] == [("소청", "목포-흑산", "2026-05-01")]
     assert data["collected_at"]["routes"]
     assert read(KEY).json()["data"]["routes"] == [] and read(MARITIME_SOURCE + ":SEA9").json()["code"] == "NOT_FOUND"

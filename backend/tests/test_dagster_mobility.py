@@ -90,8 +90,9 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     kwargs = collect.await_args.kwargs.copy()
     if dataset in ("ferry", "specs"):
         assert callable(kwargs.pop("maritime_log").warning)
-        assert kwargs.pop("komsa_daily_limit") == 70
         assert kwargs.pop("report") == {}
+    if dataset in ("ferry", "specs", "ferry-stops", "ferry-monthly"):
+        assert kwargs.pop("komsa_daily_limit") == 70
     if dataset == "specs":
         assert kwargs.pop("specs_per_day") == 3
     if dataset in (*SUPPLEMENT, "parking-spaces"):

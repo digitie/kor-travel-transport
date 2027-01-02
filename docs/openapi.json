@@ -6695,7 +6695,17 @@
       "FerryMonthlyOut": {
         "additionalProperties": false,
         "properties": {
-          "cancellation_rate": {
+          "code": {
+            "description": "`scope`에 따라 KOMSA 기항지 코드나 면허항로 코드다.",
+            "title": "Code",
+            "type": "string"
+          },
+          "month": {
+            "description": "YYYYMM",
+            "title": "Month",
+            "type": "string"
+          },
+          "operated_ratio": {
             "anyOf": [
               {
                 "type": "number"
@@ -6704,18 +6714,8 @@
                 "type": "null"
               }
             ],
-            "description": "계획한 편 가운데 뜨지 않은 비율(0~1). Transport가 계산한다. 계획이 없거나 운항이 계획보다 많으면 null.",
-            "title": "Cancellation Rate"
-          },
-          "code": {
-            "description": "`scope`에 따라 KOMSA 기항지 코드나 항로 코드다.",
-            "title": "Code",
-            "type": "string"
-          },
-          "month": {
-            "description": "YYYYMM",
-            "title": "Month",
-            "type": "string"
+            "description": "계획한 편에 견준 운항한 편의 비율. Transport가 계산한다. 나머지가 모두 결항은 아니다. 계획이 적으면 크게 흔들리므로 편수와 함께 보여 준다. 계획이 없으면 null.",
+            "title": "Operated Ratio"
           },
           "operated_sailings": {
             "anyOf": [
@@ -6728,17 +6728,6 @@
             ],
             "title": "Operated Sailings"
           },
-          "passengers": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Passengers"
-          },
           "planned_sailings": {
             "anyOf": [
               {
@@ -6748,7 +6737,6 @@
                 "type": "null"
               }
             ],
-            "description": "계획 편수. 적으면 결항률이 크게 흔들리므로 비율과 함께 보여 준다.",
             "title": "Planned Sailings"
           },
           "provider_id": {
@@ -6756,7 +6744,7 @@
             "type": "string"
           },
           "scope": {
-            "description": "출발 항구의 통계인가 항로의 통계인가.",
+            "description": "출발 항구의 통계인가 면허항로의 통계인가.",
             "enum": [
               "port",
               "route"
@@ -6777,6 +6765,7 @@
                 "type": "null"
               }
             ],
+            "description": "원천이 적은 기상특보 취소 건수. 계획과 운항의 차이와 크게 다르고, 항구와 항로의 통계끼리도 다르다.",
             "title": "Weather Cancellations"
           }
         },
@@ -6788,9 +6777,8 @@
           "month",
           "planned_sailings",
           "operated_sailings",
-          "cancellation_rate",
-          "weather_cancellations",
-          "passengers"
+          "operated_ratio",
+          "weather_cancellations"
         ],
         "title": "FerryMonthlyOut",
         "type": "object"
@@ -7390,15 +7378,8 @@
         "additionalProperties": false,
         "properties": {
           "licensed_route_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Licensed Route Code"
+            "title": "Licensed Route Code",
+            "type": "string"
           },
           "licensed_route_name": {
             "anyOf": [
@@ -7412,54 +7393,32 @@
             "title": "Licensed Route Name"
           },
           "monthly": {
-            "description": "이 항로의 월별 통계. 면허항로의 통계이면 그 면허로 다니는 운항항로 모두에 같은 값이 붙는다.",
+            "description": "이 면허항로의 월별 통계. 최근 달부터다.",
             "items": {
               "$ref": "#/components/schemas/FerryMonthlyOut"
             },
             "title": "Monthly",
             "type": "array"
           },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "operating_route_code": {
-            "title": "Operating Route Code",
-            "type": "string"
-          },
-          "provider_id": {
-            "title": "Provider Id",
-            "type": "string"
+          "services": {
+            "description": "이 항구에 들르는 운항항로. 기항 순서가 같은 것은 하나만 준다.",
+            "items": {
+              "$ref": "#/components/schemas/FerryServiceOut"
+            },
+            "title": "Services",
+            "type": "array"
           },
           "source": {
             "title": "Source",
             "type": "string"
-          },
-          "stops": {
-            "description": "기항 순서대로다.",
-            "items": {
-              "$ref": "#/components/schemas/FerryRouteStopOut"
-            },
-            "title": "Stops",
-            "type": "array"
           }
         },
         "required": [
-          "provider_id",
           "source",
-          "name",
-          "licensed_route_name",
-          "operating_route_code",
           "licensed_route_code",
-          "stops",
-          "monthly"
+          "licensed_route_name",
+          "monthly",
+          "services"
         ],
         "title": "FerryRouteOut",
         "type": "object"
@@ -7514,6 +7473,84 @@
         "title": "FerryRouteStopOut",
         "type": "object"
       },
+      "FerryServiceOut": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "operating_route_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "면허항로 안에서만 구분된다. 임시 항로에는 없다.",
+            "title": "Operating Route Code"
+          },
+          "stops": {
+            "description": "기항 순서대로다.",
+            "items": {
+              "$ref": "#/components/schemas/FerryRouteStopOut"
+            },
+            "title": "Stops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "operating_route_code",
+          "stops"
+        ],
+        "title": "FerryServiceOut",
+        "type": "object"
+      },
+      "FerryStatisticsMonths": {
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "항구 통계가 있는 가장 최근 달(YYYYMM).",
+            "title": "Port"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "항로 통계가 있는 가장 최근 달(YYYYMM).",
+            "title": "Route"
+          }
+        },
+        "required": [
+          "port",
+          "route"
+        ],
+        "title": "FerryStatisticsMonths",
+        "type": "object"
+      },
       "FerryStoredTimetableResponse": {
         "properties": {
           "items": {
@@ -7549,7 +7586,7 @@
         "properties": {
           "collected_at": {
             "$ref": "#/components/schemas/FerrySupplementTimes",
-            "description": "목록마다 받은 시각. 목록이 비어 있으면 null이다."
+            "description": "자료마다 받은 시각. 아직 받지 않았으면 null이다."
           },
           "facilities": {
             "description": "항로와 항구 이름이 모두 같은 시설만 준다.",
@@ -7558,6 +7595,10 @@
             },
             "title": "Facilities",
             "type": "array"
+          },
+          "latest_month": {
+            "$ref": "#/components/schemas/FerryStatisticsMonths",
+            "description": "통계의 기준 월. 원천이 몇 달씩 늦으므로 화면에 함께 적는다."
           },
           "monthly": {
             "description": "이 항구에서 떠난 편의 월별 통계. 최근 달부터다.",
@@ -7589,6 +7630,7 @@
           "port_name",
           "routes",
           "monthly",
+          "latest_month",
           "facilities",
           "collected_at"
         ],
@@ -32511,6 +32553,16 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -32530,6 +32582,25 @@
               }
             },
             "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "현재 집합을 낼 수 없거나 잠시 준비할 수 없음. 선택 확장 code와 Retry-After를 본다",
+            "headers": {
+              "Retry-After": {
+                "description": "다시 요청하기 전 기다릴 초. 본문 code가 있을 때 함께 준다.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -32574,6 +32645,16 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -32593,6 +32674,25 @@
               }
             },
             "description": "애플리케이션 오류"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "현재 집합을 낼 수 없거나 잠시 준비할 수 없음. 선택 확장 code와 Retry-After를 본다",
+            "headers": {
+              "Retry-After": {
+                "description": "다시 요청하기 전 기다릴 초. 본문 code가 있을 때 함께 준다.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -35546,7 +35646,7 @@
     },
     "/v1/service/transport/ferry-ports/{port_key}/supplement": {
       "get": {
-        "description": "항구에 들르는 항로의 기항 순서, 월별 결항, 기항지 시설. 통계와 기준 자료이며 오늘의 운항 여부가 아니다.",
+        "description": "항구에 들르는 항로의 기항 순서, 월별 계획과 운항, 기항지 시설. 통계와 기준 자료이며 오늘의 운항 여부가 아니다.",
         "operationId": "ferry_supplement_v1_service_transport_ferry_ports__port_key__supplement_get",
         "parameters": [
           {
@@ -37647,6 +37747,16 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -37658,6 +37768,16 @@
             "description": "요청 검증 오류"
           },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37707,6 +37827,16 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -37718,6 +37848,16 @@
             "description": "요청 검증 오류"
           },
           "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "애플리케이션 오류"
+          },
+          "503": {
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -542,27 +542,35 @@ class FerryRouteStopOut(_StateModel):
 class FerryMonthlyOut(_StateModel):
     provider_id: str
     source: str
-    scope: Literal["port", "route"] = Field(description="출발 항구의 통계인가 항로의 통계인가.")
-    code: str = Field(description="`scope`에 따라 KOMSA 기항지 코드나 항로 코드다.")
+    scope: Literal["port", "route"] = Field(description="출발 항구의 통계인가 면허항로의 통계인가.")
+    code: str = Field(description="`scope`에 따라 KOMSA 기항지 코드나 면허항로 코드다.")
     month: str = Field(description="YYYYMM")
-    planned_sailings: int | None = Field(description="계획 편수. 적으면 결항률이 크게 흔들리므로 비율과 함께 보여 준다.")
+    planned_sailings: int | None
     operated_sailings: int | None
-    cancellation_rate: float | None = Field(
-        description="계획한 편 가운데 뜨지 않은 비율(0~1). Transport가 계산한다. 계획이 없거나 운항이 계획보다 많으면 null.")
-    weather_cancellations: int | None
-    passengers: int | None
+    operated_ratio: float | None = Field(
+        description="계획한 편에 견준 운항한 편의 비율. Transport가 계산한다. 나머지가 모두 결항은 아니다. 계획이 적으면 크게 흔들리므로 편수와 "
+                    "함께 보여 준다. 계획이 없으면 null.")
+    weather_cancellations: int | None = Field(
+        description="원천이 적은 기상특보 취소 건수. 계획과 운항의 차이와 크게 다르고, 항구와 항로의 통계끼리도 다르다.")
+
+
+class FerryServiceOut(_StateModel):
+    name: str | None
+    operating_route_code: str | None = Field(description="면허항로 안에서만 구분된다. 임시 항로에는 없다.")
+    stops: list[FerryRouteStopOut] = Field(description="기항 순서대로다.")
 
 
 class FerryRouteOut(_StateModel):
-    provider_id: str
     source: str
-    name: str | None
+    licensed_route_code: str
     licensed_route_name: str | None
-    operating_route_code: str
-    licensed_route_code: str | None
-    stops: list[FerryRouteStopOut] = Field(description="기항 순서대로다.")
-    monthly: list[FerryMonthlyOut] = Field(
-        description="이 항로의 월별 통계. 면허항로의 통계이면 그 면허로 다니는 운항항로 모두에 같은 값이 붙는다.")
+    monthly: list[FerryMonthlyOut] = Field(description="이 면허항로의 월별 통계. 최근 달부터다.")
+    services: list[FerryServiceOut] = Field(description="이 항구에 들르는 운항항로. 기항 순서가 같은 것은 하나만 준다.")
+
+
+class FerryStatisticsMonths(_StateModel):
+    port: str | None = Field(description="항구 통계가 있는 가장 최근 달(YYYYMM).")
+    route: str | None = Field(description="항로 통계가 있는 가장 최근 달(YYYYMM).")
 
 
 class FerryFacilityOut(_StateModel):
@@ -592,8 +600,9 @@ class FerrySupplementData(_StateModel):
     port_name: str
     routes: list[FerryRouteOut] = Field(description="이 항구에 들르는 항로. KOMSA 기항지 코드가 확인된 항구에만 있다.")
     monthly: list[FerryMonthlyOut] = Field(description="이 항구에서 떠난 편의 월별 통계. 최근 달부터다.")
+    latest_month: FerryStatisticsMonths = Field(description="통계의 기준 월. 원천이 몇 달씩 늦으므로 화면에 함께 적는다.")
     facilities: list[FerryFacilityOut] = Field(description="항로와 항구 이름이 모두 같은 시설만 준다.")
-    collected_at: FerrySupplementTimes = Field(description="목록마다 받은 시각. 목록이 비어 있으면 null이다.")
+    collected_at: FerrySupplementTimes = Field(description="자료마다 받은 시각. 아직 받지 않았으면 null이다.")
 
 
 class FerrySupplementResponse(BaseModel):
