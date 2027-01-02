@@ -4,6 +4,8 @@
 .my-car-head .map-round { background: none; box-shadow: none; outline-offset: -4px; }
 .my-car-head .map-round:hover { background: var(--surface-subtle); }
 .my-car-head h2 { font-size: 1.25rem; font-weight: 700; line-height: 1.35; }
+/* 누를 수 없는 제목이다. 코드로만 초점을 받으므로 테두리를 그리지 않는다. */
+.my-car-head h2:focus-visible { outline: 0; }
 .my-car-head .my-car-x { display: none; }
 .my-car-body { flex: 1; min-height: 0; display: grid; align-content: start; gap: 16px; padding: 8px 20px 24px; overflow-y: auto; overscroll-behavior: contain; font-size: 1rem; line-height: 1.5; }
 .my-car-body > h3 { font-size: 1.25rem; font-weight: 700; line-height: 1.4; }
@@ -47,7 +49,7 @@
 .my-car-card dl { margin-top: 12px; border-top: 1px solid var(--line); font-size: .875rem; }
 .my-car-card dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }
 .my-car-card dl > div + div { border-top: 1px solid var(--line); }
-.my-car-card dt { color: var(--text-secondary); }
+.my-car-card dt { color: var(--text-secondary); overflow-wrap: break-word; }
 .my-car-card dd { text-align: right; font-weight: 600; }
 .my-car-card :is(dd, .my-car-charge) small { display: block; font-size: .75rem; font-weight: 400; color: var(--text-secondary); }
 .my-car-card dd[data-state="unknown"] { color: var(--text-tertiary); font-weight: 400; }
@@ -60,10 +62,10 @@
   .my-car-head .my-car-x { display: block; }
 }
 
-/* 지도 위 단추와 PC의 왼쪽 카드는 하나만 보인다. 낮은 화면은 왼쪽 칸이 좁아 단추를 쓴다. */
+/* 지도 위 단추와 PC의 왼쪽 카드는 하나만 보인다. 왼쪽 카드가 접힌 목록과 함께 사라지면 PC에도 단추가 나온다. 낮은 화면은 왼쪽 칸이 좁아 단추를 쓴다. */
 .my-car-chip { cursor: pointer; }
 .my-car-chip[data-warning], .my-car-chip[data-warning]:hover { background: var(--warning-tint); color: var(--warning); }
-.my-car-side { display: none; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 12px; border: 0; border-radius: 16px; background: var(--surface-subtle); color: var(--text-primary); text-align: left; line-height: 1.4; cursor: pointer; }
+.my-car-side { display: none; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 12px; border: 0; border-radius: 16px; background: var(--surface-subtle); color: var(--text-primary); text-align: left; line-height: 1.4; word-break: keep-all; overflow-wrap: break-word; cursor: pointer; }
 .my-car-side:hover { background: var(--surface-muted); }
 .my-car-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--card); color: var(--brand); }
 .my-car-icon svg { width: 22px; height: 22px; }
@@ -76,7 +78,7 @@
 .my-car-side[data-warning], .my-car-side[data-warning]:hover { background: var(--warning-tint); }
 .my-car-side[data-warning] :is(strong, em, svg, .my-car-icon) { color: var(--warning); }
 @media (min-width: 64rem) and (min-height: 30.01rem) {
-  .my-car-chip.my-car-chip { display: none; }
+  .my-car-chip.my-car-chip:not([data-alone]) { display: none; }
   .my-car-side { display: flex; }
 }
 .public-fuel-top .my-car-side { grid-column: 1 / -1; }

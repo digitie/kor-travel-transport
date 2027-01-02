@@ -7,7 +7,8 @@
 중계하지 않고 백업 화면도 없다. 관리자 앱 gateway도 `/admin/backups`를 숨긴다.
 
 - `GET /v1/admin/backups` — `/app/backups`의 PostgreSQL custom-format `.dump` 목록
-- `POST /v1/admin/backups` — `pg_dump --format=custom --no-owner --no-acl` 실행
+- `POST /v1/admin/backups` — `pg_dump --format=custom --no-owner --no-acl` 실행. 내 차 표(`my_car_*`)는 모양만 담고 자료는 뺀다.
+  Manager의 정기 백업은 뺄 수 없어 [예외](../runbooks/my-car.md#백업과-복원)다
 - `GET /v1/admin/backups/{filename}` — 안전한 파일명만 다운로드
 - `POST /v1/admin/backups/restore` — `.dump` 업로드 후 자동 사전 백업을 만든 다음 `pg_restore --clean --if-exists --exit-on-error` 실행
 

@@ -5,8 +5,8 @@ from functools import lru_cache
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
-from kortravelcommon.secrets import SecretCipher, SecretKeyInvalid, credential_key_env_name
+from pydantic import Field, PrivateAttr, SecretStr, ValidationInfo, field_validator, model_validator
+from kortravelcommon.secrets import SecretCipher, SecretKeyInvalid
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -61,11 +61,13 @@ class Settings(BaseSettings):
     transport_ev_map_token: str | None = Field(default=None, repr=False, exclude=True)
     transport_ev_map_token_next: str | None = Field(default=None, repr=False, exclude=True)
     transport_login_loopback_only: bool = False
-    #: "내 차"(현대자동차 블루링크) 연결. 세 값과 로그인 설정, 암호화 키가 모두 있어야 켜진다(`services/my_car.py`).
+    #: "내 차"(현대자동차 블루링크) 연결. 네 값과 로그인 설정이 모두 있어야 켜진다(`services/my_car.py`).
     transport_my_car_client_id: str | None = None
     transport_my_car_client_secret: SecretStr | None = Field(default=None, repr=False, exclude=True)
     #: 쓸 수 있는 계정. 로그인 DB의 `map_auth.users.id`를 쉼표로 적는다. 로그인 역할은 이메일을 읽지 못한다.
     transport_my_car_allowed_users: str = Field(default="", repr=False, exclude=True)
+    #: 토큰과 차 식별자의 암호화 키 목록. provider 키와 나눠 쓰며 backend만 받는다(`services/my_car_keys.py`).
+    transport_my_car_encryption_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
     transport_parking_web_token: str | None = Field(default=None, repr=False, exclude=True)
     transport_parking_web_token_next: str | None = Field(default=None, repr=False, exclude=True)
     #: 관리자 경로에서 관리 BFF의 역할 헤더(`x-transport-admin-roles`)를 반드시 요구한다(`app/core/admin_roles.py`).
@@ -255,15 +257,15 @@ class Settings(BaseSettings):
     #: 이 프로세스의 외부 API 키 저장소. `app.services.provider_keys`만 쓴다.
     _provider_keys: Any = PrivateAttr(default=None)
 
-    @field_validator("transport_credential_encryption_key")
+    @field_validator("transport_credential_encryption_key", "transport_my_car_encryption_key")
     @classmethod
-    def validate_credential_key(cls, value: SecretStr | None) -> SecretStr | None:
+    def validate_credential_key(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
         """틀린 key 목록은 기동에서 막는다(common AC-16 — "key 없음"으로 넘기지 않는다). 빈 값은 key 없음이다."""
         raw = value.get_secret_value().strip() if value else ""
         if not raw:
             return None
         try:
-            SecretCipher.from_value(raw, required=True, env_name=credential_key_env_name("TRANSPORT_"))
+            SecretCipher.from_value(raw, required=True, env_name=str(info.field_name).upper())
         except SecretKeyInvalid as exc:
             # 메시지에는 env 이름과 항목 순번만 있다(hide_input_in_errors로 입력값도 싣지 않는다).
             raise ValueError(str(exc)) from None

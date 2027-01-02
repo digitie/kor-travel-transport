@@ -12805,8 +12805,13 @@
                 "type": "null"
               }
             ],
-            "description": "켜진 경고등. 빈 목록은 모두 꺼짐, null은 확인하지 못함",
+            "description": "켜진 경고등. null은 하나도 확인하지 못함",
             "title": "Warnings"
+          },
+          "warnings_unknown": {
+            "description": "답이 오지 않은 경고등이 있음. 이때 빈 목록은 모두 꺼짐이 아니다",
+            "title": "Warnings Unknown",
+            "type": "boolean"
           }
         },
         "required": [
@@ -12824,7 +12829,8 @@
           "plug",
           "charging",
           "charge_at",
-          "warnings"
+          "warnings",
+          "warnings_unknown"
         ],
         "title": "MyCarItem",
         "type": "object"
@@ -12837,6 +12843,11 @@
             },
             "title": "Cars",
             "type": "array"
+          },
+          "listed": {
+            "description": "차 목록을 받은 적이 있음. false이면 cars가 비어도 차가 없다는 뜻이 아니다",
+            "title": "Listed",
+            "type": "boolean"
           },
           "notice": {
             "anyOf": [
@@ -12868,6 +12879,7 @@
         "required": [
           "state",
           "notice",
+          "listed",
           "cars"
         ],
         "title": "MyCarState",

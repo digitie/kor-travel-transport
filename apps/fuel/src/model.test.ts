@@ -1,5 +1,11 @@
 import { it, expect } from "vitest";
-import { parseLink, preferences, placesPath, defaultCamera } from "./model";
+import {
+  parseLink,
+  preferences,
+  placesPath,
+  defaultCamera,
+  keepWords,
+} from "./model";
 const site = "https://fuel.digitie.mywire.org";
 it("resolves station coordinates and selected grade", () => {
   expect(
@@ -103,4 +109,11 @@ it("keeps overlapping ranked and last known markers selectable", () => {
     { name: "나", id: 2, coordinate: [127.00001, 37] as [number, number] },
   ];
   expect(overlapping(points, [127, 37], 14)).toEqual(points);
+});
+it("joins letters inside a word and leaves spaces breakable", () => {
+  const text = "바로 찾을 수 있습니다.";
+  const joined = keepWords(text);
+  expect(joined.split(" ")).toHaveLength(4);
+  expect(joined.split(" ")[0]).toBe("바\u2060로");
+  expect(joined.replaceAll("\u2060", "")).toBe(text);
 });

@@ -248,6 +248,8 @@ async def create_backup(
                     "--format=custom",
                     "--no-owner",
                     "--no-acl",
+                    # 내 차의 토큰과 차 정보는 백업에 남기지 않는다. 표는 그대로 있고 복원 뒤에는 다시 연결한다.
+                    "--exclude-table-data=public.my_car_*",
                     "--file",
                     str(temporary_path),
                     safe_database_url,

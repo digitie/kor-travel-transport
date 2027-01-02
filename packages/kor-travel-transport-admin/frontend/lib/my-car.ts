@@ -10,13 +10,14 @@ const carSchema = z.object({
   fuel: z.enum(["B027", "B034", "D047", "K015"]).nullable(),
   range_km: number, range_at: at, odometer_km: number, odometer_at: at, battery_percent: number, battery_at: at,
   plug: z.enum(["none", "fast", "slow"]).nullable(), charging: z.boolean().nullable(), charge_at: at,
-  warnings: z.array(z.string()).nullable(),
+  warnings: z.array(z.string()).nullable(), warnings_unknown: z.boolean(),
 });
 const stateSchema = z.object({
-  state: z.enum(["none", "connected", "expired"]), notice: z.enum(["read_failed", "consent"]).nullable(), cars: z.array(carSchema),
+  state: z.enum(["none", "connected", "expired"]), notice: z.enum(["read_failed", "consent"]).nullable(), listed: z.boolean(), cars: z.array(carSchema),
 });
 export type MyCar = z.infer<typeof carSchema>;
 export type MyCarState = z.infer<typeof stateSchema>;
+export const NO_CAR: MyCarState = { state: "none", notice: null, listed: false, cars: [] };
 export type MyCarFuel = NonNullable<MyCar["fuel"]>;
 
 export const MY_CAR_FUELS = (["B027", "B034", "D047", "K015"] as const).map(code => ({ code, label: FUEL_PRODUCT_LABELS[code] }));
@@ -48,6 +49,17 @@ export const basis = (value: string | null, now?: number) => {
   const text = sentAt(value, now);
   return text ? `${text} 기준` : "기준 시각 확인 안 됨";
 };
+/** 거리와 다른 때에 보낸 값이면 그 값의 기준 시각. 같으면 거리 옆에 이미 있다. */
+export function otherBasis(at: string | null, { range_at }: Pick<MyCar, "range_at">, now?: number) {
+  const text = basis(at, now);
+  return text === basis(range_at, now) ? null : text;
+}
+/** 배터리와 거리를 함께 보일 때의 기준 시각. 서로 다르면 각각 적는다. */
+export function bothBasis(car: Pick<MyCar, "battery_percent" | "battery_at" | "range_km" | "range_at">, now?: number) {
+  if (car.battery_percent === null) return basis(car.range_at, now);
+  const battery = basis(car.battery_at, now);
+  return car.range_km === null || !otherBasis(car.battery_at, car, now) ? battery : `배터리 ${battery}, 거리 ${basis(car.range_at, now)}`;
+}
 export const km = (value: number) => `${value.toLocaleString("ko-KR")}km`;
 
 const WARNING_NAMES: Record<string, string> = {
@@ -55,13 +67,33 @@ const WARNING_NAMES: Record<string, string> = {
   washer_fluid: "워셔액", brake_oil: "브레이크 오일", engine_oil: "엔진 오일",
 };
 /** 답이 없으면 "없음"이 아니라 "확인 안 됨"이다. */
-export const warningText = (warnings: MyCar["warnings"]) => !warnings ? "확인 안 됨"
-  : warnings.length ? warnings.map(name => WARNING_NAMES[name] ?? "기타").join(", ") : "없음";
+export function warningText({ warnings, warnings_unknown }: Pick<MyCar, "warnings" | "warnings_unknown">) {
+  if (!warnings) return "확인 안 됨";
+  const names = warnings.map(name => WARNING_NAMES[name] ?? "기타");
+  if (warnings_unknown) names.push("일부 확인 안 됨");
+  return names.join(", ") || "없음";
+}
+/** 경고등 글의 색. */
+export const warningTone = ({ warnings, warnings_unknown }: Pick<MyCar, "warnings" | "warnings_unknown">) =>
+  warnings?.length ? "on" : !warnings || warnings_unknown ? "unknown" : undefined;
 export function chargeText({ plug, charging }: MyCar) {
   if (charging) return plug === "fast" ? "급속 충전 중" : plug === "slow" ? "완속 충전 중" : "충전 중";
   return plug === "none" ? "충전기 연결 안 됨" : plug ? "충전기 연결됨" : "확인 안 됨";
 }
+export const chargeKnown = ({ plug, charging }: MyCar) => plug !== null || charging !== null;
 export const lowFuel = (car: MyCar) => car.warnings?.includes("low_fuel") ?? false;
+
+/** 연결했지만 차 목록을 아직 받지 못했다. 읽기가 길어지면 서버가 뒤에서 마친다. */
+export const isReading = ({ state, notice, listed }: MyCarState) => state === "connected" && !listed && !notice;
+/** 차 목록을 실제로 받았는데 비어 있다. */
+export const hasNoCars = ({ listed, cars }: MyCarState) => listed && !cars.length;
+/** 마지막 읽기를 알리는 글. */
+export function noticeText({ state, notice, listed }: MyCarState) {
+  if (state !== "connected") return "";
+  if (notice === "consent") return "현대자동차에서 차 정보 제공에 동의해야 값을 볼 수 있습니다.";
+  if (!listed) return notice ? "아직 차 정보를 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요." : "차 정보를 읽는 중입니다.";
+  return notice ? "새 값을 읽지 못해 마지막 값을 보여 드립니다." : "";
+}
 
 /** 지도 위 단추의 글. */
 export function chipText(app: "fuel" | "ev", { state, cars }: MyCarState) {
@@ -73,16 +105,20 @@ export function chipText(app: "fuel" | "ev", { state, cars }: MyCarState) {
 }
 
 /** PC 왼쪽 카드의 글. */
-export function cardText(app: "fuel" | "ev", { state, cars }: MyCarState, now?: number) {
+export function cardText(app: "fuel" | "ev", data: MyCarState, now?: number) {
+  const { state, notice, cars } = data;
   const quiet = { battery: null, warn: false };
   if (state === "none") return { ...quiet, title: "내 차 연결", note: "블루링크에 등록한 차를 연결하세요" };
   if (state === "expired") return { ...quiet, title: "내 차 연결 끊김", note: "다시 연결하면 이어서 볼 수 있습니다" };
   const car = carFor(app, cars);
-  if (!car) return { ...quiet, title: "내 차", note: "블루링크에 등록한 차가 없습니다" };
+  if (!car) {
+    return { ...quiet, title: "내 차", note: hasNoCars(data) ? "블루링크에 등록한 차가 없습니다" : notice === "consent" ? "차 정보 제공에 동의해야 합니다"
+      : notice ? "아직 차 정보를 읽지 못했습니다" : "차 정보를 읽는 중입니다" };
+  }
   const warn = app === "fuel" && lowFuel(car);
   const range = car.range_km === null ? null : `주행 가능 ${km(car.range_km)}`;
   if (app === "ev" && car.battery_percent !== null) {
-    return { battery: car.battery_percent, warn, title: [`${car.battery_percent}%`, range].filter(Boolean).join(", "), note: `${car.name}, ${basis(car.battery_at, now)}` };
+    return { battery: car.battery_percent, warn, title: [`${car.battery_percent}%`, range].filter(Boolean).join(", "), note: `${car.name}, ${bothBasis(car, now)}` };
   }
   return { battery: null, warn, title: range ?? "주행 가능 거리 없음", note: range ? `${car.name}, ${basis(car.range_at, now)}` : car.name };
 }
@@ -90,6 +126,8 @@ export function cardText(app: "fuel" | "ev", { state, cars }: MyCarState, now?: 
 export class MyCarError extends Error {
   constructor(readonly status: number) { super(`my car ${status}`); }
 }
+/** 쓸 수 없는 계정이다(로그아웃, 다른 계정, 허용에서 빠짐). 보이던 차를 바로 지운다. */
+export const gone = (reason: unknown) => reason instanceof MyCarError && reason.status === 404;
 /** 짧고 쉬운 말로 적은 실패 이유. */
 export function failureOf(reason: unknown, fallback: string) {
   const status = reason instanceof MyCarError ? reason.status : 0;
@@ -121,6 +159,15 @@ export function myCarClient(send: Send) {
 export const myCar = myCarClient((path, { body, ...init }) => fetch(`/api/my-car${path}`, {
   ...init, cache: "no-store", ...(body ? { headers: { "content-type": "application/json" }, body } : {}),
 }));
+
+/** "다시 읽기". 방금 읽었다는 답(429)이면 그사이 저장한 값으로 맞춘 뒤 까닭을 알린다. */
+export async function reread(client: Pick<typeof myCar, "refresh" | "read">, show: (next: MyCarState) => void) {
+  try { show(await client.refresh()); } catch (reason) {
+    if (!(reason instanceof MyCarError) || reason.status !== 429) throw reason;
+    show(await client.read().catch((failed: unknown) => { throw gone(failed) ? failed : reason; }));
+    throw reason;
+  }
+}
 
 /** 현대자동차에서 돌아온 주소의 결과. 한 번 읽고 주소에서 지운다. */
 export function returned(hash: string): { code: string } | { error: string } | null {

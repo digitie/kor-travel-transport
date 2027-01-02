@@ -354,6 +354,7 @@ ADR accepted 여부는 별도 증거 정산 후 표시한다.
   절차·확인·다음 릴리스의 옛 이름 제거는 [계획](../plans/credential-key-naming-alignment.md).
 - 키가 없거나 틀리면: 없음 → 키 저장 503 + 저장된 키는 비어 있음(env·표본으로 대신하지 않음), 틀린 목록 → 기동 실패.
   교체는 common AC-16 4단계(`python -m app.services.provider_keys rotate`).
+- 내 차의 키 `TRANSPORT_MY_CAR_ENCRYPTION_KEY`는 이 키와 다르고 backend만 받는다. 교체도 [따로 한다](my-car.md#암호화-키-바꾸기).
 
 ## Odroid 배포 전후 일정과 감지기 멈추기·되살리기
 

@@ -19,21 +19,29 @@ import {
   burnsFuel,
   carFor,
   chargeable,
+  chargeKnown,
   chargeText,
   chipText,
   failureOf,
+  gone,
+  hasNoCars,
+  isReading,
   km,
   lowFuel,
   MY_CAR_FUELS,
-  MyCarError,
+  NO_CAR,
+  noticeText,
+  otherBasis,
+  reread,
   warningText,
+  warningTone,
   type MyCar,
   type MyCarChange,
   type MyCarState,
 } from "@web/lib/my-car";
 import { car as api } from "./api";
 import { connect, take } from "./carLink";
-import { Action, Dialog, Page, rowShape, useColors } from "./ui";
+import { Action, Dialog, Page, rowShape, Sentence, useColors } from "./ui";
 
 const key = ["car"];
 type Busy = "connect" | "refresh" | "disconnect" | "change";
@@ -48,11 +56,14 @@ export function useCar() {
     queryKey: key,
     // 서버가 값을 다시 쓰는 시간과 같다.
     staleTime: 600000,
+    // 첫 읽기가 길어지면 끝날 때까지 다시 확인한다.
+    refetchInterval: ({ state }) =>
+      state.data && isReading(state.data) ? 5000 : false,
     queryFn: async ({ signal }) => {
       try {
         return await api.read(signal);
       } catch (error) {
-        if (error instanceof MyCarError && error.status === 404) return null;
+        if (gone(error)) return null;
         throw error;
       }
     },
@@ -77,6 +88,7 @@ export function useCar() {
           "현대자동차에 연결하지 못했습니다. 다시 시도해 주세요.",
         ),
       );
+      if (gone(error)) client.setQueryData(key, null);
     }
     // 처음 읽기가 아직 끝나지 않았으면 함께 기다린다.
     const now = client.getQueryData(key);
@@ -97,6 +109,7 @@ export function useCar() {
       if (next) client.setQueryData(key, next);
     } catch (error) {
       setMessage(failureOf(error, fallback));
+      if (gone(error)) client.setQueryData(key, null);
     }
     setBusy(undefined);
   }
@@ -116,7 +129,7 @@ export function useCar() {
     refresh: () =>
       void run(
         "refresh",
-        api.refresh,
+        () => reread(api, (next) => client.setQueryData(key, next)),
         "새 값을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
       ),
     change: (id: string, values: MyCarChange) =>
@@ -130,7 +143,7 @@ export function useCar() {
         "disconnect",
         async () => {
           await api.disconnect();
-          return { state: "none", notice: null, cars: [] };
+          return NO_CAR;
         },
         "연결을 끊지 못했습니다. 다시 시도해 주세요.",
       ),
@@ -240,11 +253,6 @@ const reads: [LucideIcon, string][] = [
   [BatteryMedium, "배터리 잔량과 충전 상태(전기차)"],
   [TriangleAlert, "경고등"],
 ];
-const notices = {
-  read_failed: "새 값을 읽지 못해 마지막 값을 보여 드립니다.",
-  consent: "현대자동차에서 차 정보 제공에 동의해야 값을 볼 수 있습니다.",
-};
-
 export function CarPage({
   mine,
   data,
@@ -259,9 +267,7 @@ export function CarPage({
   const c = useColors();
   const { busy } = mine;
   const [asking, setAsking] = useState(false);
-  const message =
-    mine.message ||
-    (data.state === "connected" && data.notice ? notices[data.notice] : "");
+  const message = mine.message || noticeText(data);
   const quiet = { color: c.muted, fontSize: 14, lineHeight: 21 };
   return (
     <Page
@@ -278,9 +284,9 @@ export function CarPage({
               busy={busy === "connect"}
               onPress={mine.connect}
             />
-            <Text style={{ ...quiet, textAlign: "center" }}>
+            <Sentence style={{ ...quiet, textAlign: "center" }}>
               언제든 연결을 끊을 수 있습니다. 끊으면 차 정보도 지웁니다.
-            </Text>
+            </Sentence>
           </>
         ) : (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
@@ -312,16 +318,16 @@ export function CarPage({
       }
     >
       {!!message && (
-        <Text
+        <Sentence
           accessibilityLiveRegion="polite"
           style={{ color: c.text, fontSize: 15, fontWeight: "700" }}
         >
           {message}
-        </Text>
+        </Sentence>
       )}
       {data.state === "none" ? (
         <>
-          <Text
+          <Sentence
             style={{
               color: c.text,
               fontSize: 24,
@@ -330,11 +336,11 @@ export function CarPage({
             }}
           >
             블루링크에 등록한 차를 연결하세요
-          </Text>
-          <Text style={{ color: c.muted, fontSize: 16, lineHeight: 24 }}>
+          </Sentence>
+          <Sentence style={{ color: c.muted, fontSize: 16, lineHeight: 24 }}>
             여행하는 날 주행 가능 거리를 보고, 충전소와 주유소를 바로 찾을 수
             있습니다.
-          </Text>
+          </Sentence>
           <Facts title="읽는 정보" items={reads} />
           <Facts
             title="읽지 않는 정보"
@@ -355,10 +361,10 @@ export function CarPage({
               <Text style={{ color: c.warn, fontSize: 18, fontWeight: "800" }}>
                 연결이 끊겼습니다
               </Text>
-              <Text style={{ color: c.text, fontSize: 15, lineHeight: 22 }}>
+              <Sentence style={{ color: c.text, fontSize: 15, lineHeight: 22 }}>
                 현대자동차 로그인이 만료됐습니다. 다시 연결하면 이어서 볼 수
                 있습니다.
-              </Text>
+              </Sentence>
               <Action
                 primary
                 large
@@ -373,12 +379,13 @@ export function CarPage({
             <CarCard
               key={car.id}
               car={car}
+              denied={data.notice === "consent"}
               disabled={Boolean(busy)}
               onPrimary={() => mine.change(car.id, { primary: true })}
               onFuel={() => onFuel(car.id)}
             />
           ))}
-          {!data.cars.length && (
+          {hasNoCars(data) && (
             <Text style={{ color: c.text, fontSize: 16 }}>
               블루링크에 등록한 차가 없습니다.
             </Text>
@@ -386,9 +393,9 @@ export function CarPage({
         </>
       )}
       {(data.state === "none" || data.cars.length > 0) && (
-        <Text style={quiet}>
+        <Sentence style={quiet}>
           차가 시동을 끌 때 보낸 값입니다. 달리는 동안에는 바뀌지 않습니다.
-        </Text>
+        </Sentence>
       )}
       {asking && (
         <Dialog
@@ -454,8 +461,10 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
+        // 줄바꿈이 켜진 줄은 이것이 없으면 글자가 48 높이의 위쪽에 붙는다.
+        alignContent: "center",
         justifyContent: "space-between",
-        gap: 8,
+        columnGap: 8,
         minHeight: 48,
       }}
     >
@@ -467,11 +476,14 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
 
 function CarCard({
   car,
+  denied,
   disabled,
   onPrimary,
   onFuel,
 }: {
   car: MyCar;
+  /** 정보 제공에 동의하지 않았다. 까닭은 화면 위에 있다. */
+  denied: boolean;
   disabled: boolean;
   onPrimary: () => void;
   onFuel: () => void;
@@ -531,10 +543,12 @@ function CarCard({
           <Text style={{ color: c.text, fontSize: 24, fontWeight: "800" }}>
             주행 가능 거리 없음
           </Text>
-          <Text style={quiet}>
-            현대자동차가 값을 보내지 않았습니다. 오래 운행하지 않은 차는 값이
-            없을 수 있습니다. 차를 한 번 운행한 뒤 다시 읽어 주세요.
-          </Text>
+          {!denied && (
+            <Sentence style={quiet}>
+              현대자동차가 값을 보내지 않았습니다. 오래 운행하지 않은 차는 값이
+              없을 수 있습니다. 차를 한 번 운행한 뒤 다시 읽어 주세요.
+            </Sentence>
+          )}
         </>
       ) : (
         <>
@@ -587,15 +601,22 @@ function CarCard({
               />
             </View>
           )}
-          {car.battery_percent !== null && car.battery_at !== car.range_at && (
+          {car.battery_percent !== null && otherBasis(car.battery_at, car) && (
             <Text style={quiet}>{basis(car.battery_at)}</Text>
           )}
-          <Line label="충전">
-            <Text style={value}>{chargeText(car)}</Text>
-          </Line>
         </View>
       )}
       <View style={{ marginTop: 8 }}>
+        {chargeable(car) && (
+          <Line label="충전">
+            <View style={{ alignItems: "flex-end" }}>
+              <Text style={value}>{chargeText(car)}</Text>
+              {chargeKnown(car) && otherBasis(car.charge_at, car) && (
+                <Text style={quiet}>{basis(car.charge_at)}</Text>
+              )}
+            </View>
+          </Line>
+        )}
         {burnsFuel(car) && (
           <Line label="기름 종류">
             <Pressable
@@ -624,21 +645,20 @@ function CarCard({
           <Text
             style={{
               ...value,
-              color: car.warnings?.length
-                ? c.warn
-                : car.warnings
-                  ? c.text
-                  : c.muted,
+              flexShrink: 1,
+              color: { on: c.warn, unknown: c.muted, none: c.text }[
+                warningTone(car) ?? "none"
+              ],
             }}
           >
-            {warningText(car.warnings)}
+            {warningText(car)}
           </Text>
         </Line>
         {car.odometer_km !== null && (
           <Line label="누적 주행 거리">
             <View style={{ alignItems: "flex-end" }}>
               <Text style={value}>{km(car.odometer_km)}</Text>
-              {car.odometer_at !== car.range_at && (
+              {otherBasis(car.odometer_at, car) && (
                 <Text style={quiet}>{basis(car.odometer_at)}</Text>
               )}
             </View>

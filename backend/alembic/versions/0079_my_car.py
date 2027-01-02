@@ -23,6 +23,7 @@ def upgrade() -> None:
         sa.Column("refresh_token", sa.Text(), nullable=False),
         _at("access_expires_at", nullable=False),
         sa.Column("expired", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("listed", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         _at("read_at"),
         sa.Column("notice", sa.String(16)),
         _at("created_at", nullable=False),
@@ -47,6 +48,7 @@ def upgrade() -> None:
         sa.Column("charging", sa.Boolean()),
         _at("charge_at"),
         sa.Column("warnings", postgresql.JSONB()),
+        sa.Column("warnings_unknown", sa.Boolean(), server_default=sa.text("false"), nullable=False),
     )
     op.create_index("ix_my_car_vehicles_connection_id", "my_car_vehicles", ["connection_id"])
     op.create_table(

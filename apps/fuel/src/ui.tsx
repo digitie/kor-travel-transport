@@ -14,6 +14,7 @@ import {
   useColorScheme,
   useWindowDimensions,
   Animated,
+  type TextProps,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -24,6 +25,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react-native";
+import { keepWords } from "./model";
 
 const day = {
   bg: "#f4f8f6",
@@ -78,6 +80,18 @@ export const useColors = () => (useColorScheme() === "dark" ? night : day);
 
 /** 눌림은 투명도 대신 색과 모서리로 보인다. */
 type Tone = "tonal" | "primary" | "outline" | "text";
+/** 안내 문장. 좁은 화면에서 낱말 단위로 줄을 바꾸고, 화면 읽기에는 원문을 준다. */
+export function Sentence({
+  children,
+  ...props
+}: Omit<TextProps, "children"> & { children: string }) {
+  return (
+    <Text accessibilityLabel={children} {...props}>
+      {keepWords(children)}
+    </Text>
+  );
+}
+
 export function Action({
   label,
   onPress,

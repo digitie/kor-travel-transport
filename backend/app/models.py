@@ -1952,6 +1952,8 @@ class MyCarConnection(Base):
     access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     #: 갱신이 거절됐다. 다시 연결해야 한다.
     expired: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: 차 목록을 받은 적이 있다. 없으면 차가 없는 것이 아니라 아직 모르는 것이다. 동의가 없다고 하면 되돌린다.
+    listed: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: 마지막으로 읽기를 시작한 때. 짧은 간격으로 다시 부르지 않는 기준이다.
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     #: 마지막 읽기의 문제. `read_failed`(일시 오류) 또는 `consent`(정보 제공에 동의하지 않음).
@@ -1983,9 +1985,11 @@ class MyCarVehicle(Base):
     plug: Mapped[str | None] = mapped_column(String(8))
     charging: Mapped[bool | None] = mapped_column(Boolean)
     charge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    #: 켜진 경고등. 빈 목록은 모두 꺼짐, NULL은 확인하지 못함이다.
+    #: 켜진 경고등. NULL은 하나도 확인하지 못함이다.
     warnings: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"))
+    #: 마지막 읽기에서 답이 오지 않은 경고등이 있다. 켜져 있던 등은 답이 올 때까지 켜진 것으로 둔다.
+    warnings_unknown: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class MyCarGrant(Base):

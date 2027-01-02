@@ -458,6 +458,15 @@ function Home({
         if (shown) show({ page: "car" });
       });
   }, [back, finish, show]);
+  // 쓸 수 없는 계정이 되면 내 차의 창도 닫는다.
+  const hasCar = Boolean(mine.data);
+  useEffect(() => {
+    if (!hasCar)
+      setNav((nav) => {
+        const layer = nav.layers.find(({ page }) => page === "car");
+        return layer ? closeLayer(nav, layer) : nav;
+      });
+  }, [hasCar]);
   const showStats = (code: string) => {
     setOrder(code);
     show({ page: "stats" });

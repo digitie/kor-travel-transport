@@ -182,6 +182,8 @@ async def test_create_backup_checks_dump_size_before_moving_into_backup_dir(
     old_path.write_bytes(b"old")
 
     def fake_run(command: list[str], _timeout_seconds: int, _env: dict[str, str]) -> None:
+        # 내 차의 토큰과 차 정보는 백업에 남기지 않는다.
+        assert "--exclude-table-data=public.my_car_*" in command
         dump_path = Path(command[command.index("--file") + 1])
         dump_path.write_bytes(b"dump")
 

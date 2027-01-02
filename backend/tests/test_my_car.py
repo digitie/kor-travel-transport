@@ -13,6 +13,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from kortravelcommon.secrets import SecretDecryptError
 from kortravelcommon.service_login.models import MapBase, MapGrant, MapUser
 from pydantic import ValidationError
 from sqlalchemy import func, insert, select, text, update
@@ -20,15 +21,18 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings
+from app.db.session import create_sync_engine
 from app.main import create_app
 from app.models import MyCarConnection, MyCarGrant, MyCarVehicle
-from app.services.hyundai import Hyundai, HyundaiError
+from app.services import my_car_keys
+from app.services.hyundai import WARNINGS, Hyundai, HyundaiError
 from app.services.my_car import _digest
 
 OWNER, STRANGER = UUID(int=1), UUID(int=2)
 DOMAIN = "example.test"
 WEB = {"fuel": f"https://fuel.{DOMAIN}", "ev": f"https://ev.{DOMAIN}"}
 SECRET = "client-secret-value"
+NONE = {"state": "none", "notice": None, "listed": False, "cars": []}
 
 
 class FakeHyundai:
@@ -40,6 +44,7 @@ class FakeHyundai:
         self.issued = 0
         self.token_error: dict | None = None
         self.valid: set[str] = set()
+        self.rejected_revokes: dict[str, tuple[int, str]] = {}
         self.errors: dict[str, tuple[int, str]] = {}
         self.delay = 0.0
         self.cars = [
@@ -68,6 +73,9 @@ class FakeHyundai:
             assert request.headers["authorization"].startswith("Basic ")
             form = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
             self.forms.append(form)
+            if form["grant_type"] == "delete" and form["access_token"] in self.rejected_revokes:
+                status, code = self.rejected_revokes[form["access_token"]]
+                return httpx.Response(status, json={"errCode": code})
             if self.token_error:
                 return httpx.Response(400, json=self.token_error)
             if form["grant_type"] == "delete":
@@ -98,7 +106,7 @@ def provider() -> FakeHyundai:
 def _configured(settings: Settings) -> Settings:
     return settings.model_copy(update={
         "transport_my_car_client_id": "client-id", "transport_my_car_client_secret": _secret(SECRET),
-        "transport_my_car_allowed_users": str(OWNER), "transport_credential_encryption_key": _secret(KEY)})
+        "transport_my_car_allowed_users": str(OWNER), "transport_my_car_encryption_key": _secret(KEY)})
 
 
 def _secret(value: str):
@@ -214,10 +222,12 @@ def test_writes_need_the_web_origin(api):
 
 
 @pytest.mark.parametrize("missing", ["transport_my_car_client_id", "transport_my_car_client_secret",
-                                     "transport_my_car_allowed_users", "transport_credential_encryption_key"])
+                                     "transport_my_car_allowed_users", "transport_my_car_encryption_key"])
 def test_blank_settings_turn_everything_off(test_settings, app, missing):
     blank = "" if missing == "transport_my_car_allowed_users" else None
-    closed = create_app(_configured(test_settings).model_copy(update={missing: blank}))
+    # provider 키가 있어도 내 차 키를 대신하지 않는다.
+    closed = create_app(_configured(test_settings).model_copy(update={
+        "transport_credential_encryption_key": _secret(KEY), missing: blank}))
     client = TestClient(closed)
     for client_name in ("fuel", "ev", "fuel-android"):
         assert client.get(f"/v1/my-car/{client_name}", headers=_headers(client_name)).status_code == 404
@@ -234,7 +244,7 @@ def test_deploying_without_a_project_changes_nothing(api, app, test_settings, pr
     provider.calls.clear()
     closed = create_app(test_settings.model_copy(update={
         "transport_my_car_client_id": blank, "transport_my_car_client_secret": blank if blank is None else _secret(blank),
-        "transport_my_car_allowed_users": users, "transport_credential_encryption_key": _secret(KEY)}))
+        "transport_my_car_allowed_users": users, "transport_my_car_encryption_key": _secret(KEY)}))
     with TestClient(closed) as client:
         assert client.get("/health").status_code == 200
         unknown = client.get("/v1/no-such-path")
@@ -261,8 +271,15 @@ def test_wrong_allowed_users_do_not_leak_into_the_error():
     assert "someone-private" not in str(error.value)
 
 
+def test_wrong_encryption_key_stops_startup_without_leaking():
+    with pytest.raises(ValidationError) as error:
+        Settings(transport_my_car_encryption_key=KEY + ",private-key")
+    assert "TRANSPORT_MY_CAR_ENCRYPTION_KEY의 2번째 항목" in str(error.value)
+    assert "private-key" not in str(error.value) and KEY not in str(error.value)
+
+
 def test_connects_and_reads_each_value_with_its_time(api, app, provider):
-    assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"state": "none", "notice": None, "cars": []}
+    assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).json() == NONE
     state = _connect(api)
     gas, electric = state["cars"]
     assert state["state"] == "connected" and state["notice"] is None
@@ -346,12 +363,96 @@ def test_cancelled_login_returns_to_the_app(api):
     assert back.headers["cache-control"] == "private, no-store"
 
 
-def test_expired_state_is_refused(api, app):
-    started = api.post("/v1/my-car/ev/connect", headers=_headers("ev")).json()["authorize_url"]
+@pytest.mark.parametrize("client,home", [("fuel", WEB["fuel"] + "/#"), ("ev", WEB["ev"] + "/#"),
+                                         ("fuel-android", "digitie-fuel://car?")])
+def test_late_return_goes_back_to_the_app_that_started(api, app, provider, client, home):
+    started = api.post(f"/v1/my-car/{client}/connect", headers=_headers(client)).json()["authorize_url"]
     _db(app, update(MyCarGrant).values(expires_at=datetime.now(timezone.utc)))
+    # 그사이 다른 사용자가 연결을 시작하거나 정리가 돌아도 돌아갈 곳을 잊지 않는다.
+    app.state.my_car.allowed = frozenset({OWNER, STRANGER})
+    assert api.post("/v1/my-car/fuel/connect", headers=_headers("fuel", STRANGER)).status_code == 200
+    api.portal.call(app.state.my_car.sweep)
     state = parse_qs(urlsplit(started).query)["state"][0]
-    back = api.get("/v1/my-car/callback", params={"state": state, "code": "x"}, follow_redirects=False)
-    assert back.headers["location"].endswith("car_error=expired")
+
+    def back():
+        return api.get("/v1/my-car/callback", params={"state": state, "code": "x"}, follow_redirects=False).headers["location"]
+
+    assert back() == home + "car_error=expired"
+    assert _db(app, select(MyCarGrant.user_id)) == [(STRANGER,)]
+    # 행이 없으면 어디서 시작했는지 알 수 없어 Fuel로 간다.
+    assert back() == WEB["fuel"] + "/#car_error=expired"
+    assert provider.calls == []
+    _db(app, update(MyCarGrant).values(expires_at=datetime.now(timezone.utc) - timedelta(days=1)))
+    api.portal.call(app.state.my_car.sweep)
+    assert _db(app, select(func.count()).select_from(MyCarGrant))[0][0] == 0
+
+
+def test_failed_first_read_is_not_an_empty_garage(api, app, provider):
+    provider.errors = {"carlist": (500, "5001")}
+    state = _connect(api)
+    assert state == {"state": "connected", "notice": "read_failed", "listed": False, "cars": []}
+    _age(app, read_at=None)
+    provider.errors, provider.cars = {}, []
+    state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
+    assert state == {"state": "connected", "notice": None, "listed": True, "cars": []}
+
+
+def test_slow_first_read_finishes_behind_the_answer(api, app, provider, monkeypatch):
+    monkeypatch.setattr("app.services.my_car.WAIT_SECONDS", 0.05)
+    provider.delay = 0.2
+    assert _connect(api) == {"state": "connected", "notice": None, "listed": False, "cars": []}
+    service = app.state.my_car
+    assert api.post("/v1/my-car/fuel/refresh", headers=_headers("fuel")).status_code == 429
+
+    async def finished():
+        await asyncio.wait(service._tasks)
+
+    api.portal.call(finished)
+    before = len(provider.calls)
+    state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
+    assert state["listed"] and [car["range_km"] for car in state["cars"]] == [312, 312]
+    assert len(provider.calls) == before
+
+
+def test_disconnecting_while_reading_leaves_nothing(api, app, provider):
+    _connect(api)
+    _age(app, read_at=None)
+    service, provider.delay = app.state.my_car, 0.1
+    connection = _db(app, select(MyCarConnection.id))[0][0]
+
+    async def both():
+        reading = asyncio.create_task(service._load(connection))
+        await asyncio.sleep(0.05)
+        await service.disconnect(OWNER)
+        await reading
+
+    api.portal.call(both)
+    assert provider.forms[-1]["grant_type"] == "delete"
+    for table in (MyCarConnection, MyCarVehicle, MyCarGrant):
+        assert _db(app, select(func.count()).select_from(table))[0][0] == 0
+    assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).json() == NONE
+
+
+def test_unanswered_warning_keeps_its_last_state(api, app, provider):
+    def lights():
+        _age(app, read_at=None)
+        car = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()["cars"][0]
+        return car["warnings"], car["warnings_unknown"]
+
+    provider.lit = {"lowFuel", "washerFluid"}
+    _connect(api)
+    assert lights() == (["low_fuel", "washer_fluid"], False)
+    # 주유 경고등만 답이 없다. 워셔액은 꺼졌다고 답했다.
+    provider.lit, provider.errors = set(), {"lowFuel": (500, "5001")}
+    assert lights() == (["low_fuel"], True)
+    provider.errors = {name: (500, "5001") for name in WARNINGS.values()}
+    assert lights() == (["low_fuel"], True)
+    provider.errors = {}
+    assert lights() == ([], False)
+    provider.errors = {"tirePressure": (500, "5001")}
+    assert lights() == ([], True)
+    provider.errors = {name: (500, "5001") for name in WARNINGS.values()}
+    assert lights() == (None, True)
 
 
 def test_refresh_reads_again_but_not_twice_in_a_minute(api, app, provider):
@@ -373,7 +474,7 @@ def test_failed_read_keeps_the_last_value_but_missing_data_clears_it(api, app, p
     state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
     assert state["notice"] == "read_failed"
     assert state["cars"][0]["range_km"] == 312 and state["cars"][0]["range_at"]
-    assert state["cars"][0]["warnings"] is None  # 하나라도 모르면 "없음"이 아니다.
+    assert (state["cars"][0]["warnings"], state["cars"][0]["warnings_unknown"]) == ([], True)  # 하나라도 모르면 "없음"이 아니다.
     _age(app, read_at=old)
     provider.errors = {"dte": (404, "4045")}
     state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
@@ -382,7 +483,29 @@ def test_failed_read_keeps_the_last_value_but_missing_data_clears_it(api, app, p
     _age(app, read_at=old)
     provider.errors = {"carlist": (403, "5005")}
     state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
-    assert state["notice"] == "consent" and len(state["cars"]) == 2
+    assert state == {"state": "connected", "notice": "consent", "listed": False, "cars": []}
+    assert _db(app, select(func.count()).select_from(MyCarVehicle))[0][0] == 0
+    # 다시 동의하면 이어서 읽는다.
+    _age(app, read_at=old)
+    provider.errors = {}
+    state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
+    assert state["notice"] is None and [car["range_km"] for car in state["cars"]] == [312, 312]
+
+
+def test_withdrawn_consent_clears_the_stored_values_of_the_car(api, app, provider):
+    provider.lit = {"tirePressure"}
+    _connect(api)
+    _age(app, read_at=None)
+    # 동의가 없다는 답과 일시 오류가 섞여 와도 앞의 값을 두지 않는다.
+    provider.errors = {"dte": (403, "5005"), "odometer": (500, "5001"), "battery": (403, "5005"), "charging": (500, "5001"),
+                       "tirePressure": (403, "5005")}
+    state = api.get("/v1/my-car/ev", headers=_headers("ev")).json()
+    assert state["notice"] == "consent" and [car["name"] for car in state["cars"]] == ["초록 차", "하늘 차"]
+    for car in state["cars"]:
+        assert {name: value for name, value in car.items() if name not in ("id", "name", "kind", "primary")} == {
+            "fuel": None, "range_km": None, "range_at": None, "odometer_km": None, "odometer_at": None,
+            "battery_percent": None, "battery_at": None, "plug": None, "charging": None, "charge_at": None,
+            "warnings": [], "warnings_unknown": True}
 
 
 def test_token_is_renewed_once_for_parallel_reads(app, provider):
@@ -445,7 +568,7 @@ def test_change_primary_and_fuel(api, app):
     for car, body in ((electric, {"fuel": "B027"}), (gas, {"fuel": "C004"}), (gas, {}), (gas, {"primary": False}),
                       (gas, {"name": "x"})):
         assert change(car, body).status_code == 422
-    assert change({"id": uuid4()}, {"primary": True}).status_code == 404
+    assert change({"id": uuid4()}, {"primary": True}).status_code == 410
 
 
 def test_sold_car_disappears(api, app, provider):
@@ -461,11 +584,79 @@ def test_disconnect_deletes_everything_even_if_the_provider_fails(api, app, prov
     _connect(api)
     provider.token_error = error
     assert api.delete("/v1/my-car/ev", headers=_headers("ev")).status_code == 204
-    assert provider.forms[-1]["grant_type"] == "delete" and provider.forms[-1]["access_token"] == "ACCESS-1"
+    revoked = [form["access_token"] for form in provider.forms if form["grant_type"] == "delete"]
+    assert revoked == ["ACCESS-1"]
     for table in (MyCarConnection, MyCarVehicle, MyCarGrant):
         assert _db(app, select(func.count()).select_from(table))[0][0] == 0
     assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()["state"] == "none"
     assert api.delete("/v1/my-car/ev", headers=_headers("ev")).status_code == 204
+
+
+@pytest.mark.parametrize("status,code", [(401, "4011"), (400, "4011")])
+def test_disconnect_renews_a_token_rejected_before_its_time(api, app, provider, status, code):
+    _connect(api)
+    provider.rejected_revokes = {"ACCESS-1": (status, code)}
+    provider.forms.clear()
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).status_code == 204
+    assert [(form["grant_type"], form.get("access_token") or form.get("refresh_token")) for form in provider.forms] == [
+        ("delete", "ACCESS-1"), ("refresh_token", "REFRESH-1"), ("delete", "ACCESS-2")]
+
+
+def _run_keys(test_settings, keys: str | None, *argv: str) -> int:
+    settings = test_settings.model_copy(update={"transport_my_car_encryption_key": _secret(keys) if keys else None})
+    engine = create_sync_engine(settings.database_url)
+    try:
+        return my_car_keys.main(engine, my_car_keys.MyCarCipher.load(settings), ["rotate", *argv])
+    finally:
+        engine.dispose()
+
+
+def _reopen(test_settings, provider, keys: str):
+    settings = _configured(test_settings).model_copy(update={"transport_my_car_encryption_key": _secret(keys)})
+    opened = create_app(settings)
+    opened.state.my_car._login_engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    opened.state.my_car.hyundai.transport = httpx.MockTransport(provider.respond)
+    return opened
+
+
+def test_key_rotation_covers_tokens_and_cars(api, app, provider, test_settings, capsys):
+    """옛 키를 지운 뒤에도 차가 이어지고 현대자동차의 연결을 끊을 수 있어야 한다."""
+    before = _connect(api)
+    new = Fernet.generate_key().decode()
+    assert _run_keys(test_settings, None, "--check") == 1
+    assert "TRANSPORT_MY_CAR_ENCRYPTION_KEY" in capsys.readouterr().err
+    assert _run_keys(test_settings, f"{KEY},{new}", "--check") == 0
+    for argv, code, out in ((["--check"], 1, "pending=4 unreadable=0"), ([], 0, "rotated=4 unreadable=0"),
+                            (["--check"], 0, "pending=0 unreadable=0")):
+        capsys.readouterr()
+        assert _run_keys(test_settings, f"{new},{KEY}", *argv) == code
+        assert capsys.readouterr().out.strip() == out
+    assert _run_keys(test_settings, new, "--check") == 0
+    assert _run_keys(test_settings, KEY, "--check") == 1
+    with TestClient(_reopen(test_settings, provider, new)) as client:
+        _age(app, read_at=None)
+        provider.forms.clear()
+        after = client.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
+        assert [car["id"] for car in after["cars"]] == [car["id"] for car in before["cars"]]
+        assert client.delete("/v1/my-car/fuel", headers=_headers("fuel")).status_code == 204
+    assert [(form["grant_type"], form["access_token"]) for form in provider.forms] == [("delete", "ACCESS-1")]
+
+
+def test_ciphertext_moved_to_another_user_does_not_open(api, app, provider, test_settings):
+    _connect(api)
+    stranger = _db(app, select(MyCarConnection.__table__))[0]._asdict() | {"id": UUID(int=7), "user_id": STRANGER}
+    _db(app, insert(MyCarConnection).values(**stranger))
+    cipher = app.state.my_car._cipher
+    for name in ("access_token", "refresh_token"):
+        assert cipher.open(OWNER, stranger[name])
+        with pytest.raises(SecretDecryptError):
+            cipher.open(STRANGER, stranger[name])
+    app.state.my_car.allowed = frozenset({OWNER, STRANGER})
+    _age(app, read_at=None)
+    provider.calls.clear()
+    moved = api.get("/v1/my-car/fuel", headers=_headers("fuel", STRANGER)).json()
+    assert (moved["state"], moved["cars"], provider.calls) == ("expired", [], [])
+    assert _run_keys(test_settings, KEY, "--check") == 1
 
 
 @pytest.mark.parametrize("gone", ["user", "allowed"])

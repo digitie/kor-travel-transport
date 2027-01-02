@@ -1,9 +1,12 @@
+import storage from "@react-native-async-storage/async-storage";
 import * as WebBrowser from "expo-web-browser";
 import { returned } from "@web/lib/my-car";
 import { car } from "./api";
 
 /** 현대자동차 로그인을 마치고 앱으로 돌아오는 주소. */
 export const callback = "digitie-fuel://car";
+/** 이 앱이 연결을 시작해 돌아오기를 기다린다는 표시. */
+const startedKey = "fuel.car.started";
 type Arrival = NonNullable<ReturnType<typeof returned>>;
 let arrival: Arrival | undefined;
 const listeners = new Set<() => void>();
@@ -26,11 +29,17 @@ export const waiting = () => arrival !== undefined;
  */
 export function receive(url: string) {
   if (url !== callback && !url.startsWith(callback + "?")) return false;
-  put(
+  void accept(
     returned("#" + url.slice(callback.length + 1)) ??
       returned("#car_error=expired")!,
   );
   return true;
+}
+/** 시작한 연결 하나에 한 번만 받는다. 최근 앱에서 다시 열면 Android가 지난 링크를 또 주기 때문이다. */
+async function accept(next: Arrival) {
+  if (!(await storage.getItem(startedKey).catch(() => null))) return;
+  await storage.removeItem(startedKey).catch(() => {});
+  put(next);
 }
 /** 값을 꺼내 비운다. */
 export function take() {
@@ -43,5 +52,8 @@ export const drop = () => put(undefined);
 
 /** 브라우저에서 로그인한다. 결과는 앱 링크로 돌아온다. */
 export async function connect() {
-  await WebBrowser.openAuthSessionAsync(await car.connect(), callback);
+  const url = await car.connect();
+  await storage.setItem(startedKey, "1");
+  // 따로 연 작업에는 앱이 죽어도 지난 로그인 화면이 남아, 다시 눌렀을 때 그 화면이 나온다. 앱과 같은 작업에 연다.
+  await WebBrowser.openAuthSessionAsync(url, callback, { createTask: false });
 }

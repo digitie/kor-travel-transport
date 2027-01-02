@@ -160,3 +160,10 @@ export function overlapping(markers: StationRef[], coord: Coord, zoom: number) {
       Math.abs(y - coord[1]) < scale * 31,
   );
 }
+
+/**
+ * 낱말 가운데에서 줄이 바뀌지 않게 글자 사이를 보이지 않는 문자(U+2060)로 잇는다.
+ * Android의 React Native에는 한글을 낱말 단위로 넘기는 설정이 없다.
+ */
+export const keepWords = (text: string) =>
+  text.replace(/\S+/g, (word) => [...word].join("\u2060"));

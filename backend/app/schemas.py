@@ -2585,7 +2585,8 @@ class MyCarItem(BaseModel):
     charging: bool | None
     charge_at: datetime | None
     warnings: list[MyCarWarning] | None = Field(
-        description="켜진 경고등. 빈 목록은 모두 꺼짐, null은 확인하지 못함")
+        description="켜진 경고등. null은 하나도 확인하지 못함")
+    warnings_unknown: bool = Field(description="답이 오지 않은 경고등이 있음. 이때 빈 목록은 모두 꺼짐이 아니다")
 
 
 class MyCarState(BaseModel):
@@ -2593,6 +2594,7 @@ class MyCarState(BaseModel):
         description="none은 연결 전, expired는 현대자동차 로그인이 만료돼 다시 연결해야 함")
     notice: Literal["read_failed", "consent"] | None = Field(
         description="마지막 읽기의 문제. read_failed는 일시 오류, consent는 정보 제공에 동의하지 않음")
+    listed: bool = Field(description="차 목록을 받은 적이 있음. false이면 cars가 비어도 차가 없다는 뜻이 아니다")
     cars: list[MyCarItem]
 
 
