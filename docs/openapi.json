@@ -6711,6 +6711,12 @@
             "title": "Code",
             "type": "string"
           },
+          "collected_at": {
+            "description": "이 통계를 실제로 받은 시각. 이어 쓴 값이면 옛 시각이다.",
+            "format": "date-time",
+            "title": "Collected At",
+            "type": "string"
+          },
           "month": {
             "description": "YYYYMM",
             "title": "Month",
@@ -6786,6 +6792,7 @@
           "scope",
           "code",
           "month",
+          "collected_at",
           "planned_sailings",
           "operated_sailings",
           "operated_ratio",
@@ -7694,7 +7701,7 @@
             ],
             "title": "Facilities"
           },
-          "monthly": {
+          "port_monthly": {
             "anyOf": [
               {
                 "format": "date-time",
@@ -7704,7 +7711,21 @@
                 "type": "null"
               }
             ],
-            "title": "Monthly"
+            "description": "항구 통계를 실제로 받은 시각. 원천이 비거나 거절해 직전 자료를 이어 쓰면 옛 시각이 남는다.",
+            "title": "Port Monthly"
+          },
+          "route_monthly": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "항로 통계를 실제로 받은 시각. 뜻은 항구 통계와 같다.",
+            "title": "Route Monthly"
           },
           "routes": {
             "anyOf": [
@@ -7721,7 +7742,8 @@
         },
         "required": [
           "routes",
-          "monthly",
+          "port_monthly",
+          "route_monthly",
           "facilities"
         ],
         "title": "FerrySupplementTimes",

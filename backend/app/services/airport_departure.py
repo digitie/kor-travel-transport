@@ -72,7 +72,7 @@ PARTS = (
 )
 AIRPORTS = frozenset(code for part in PARTS for code in part.airports)
 #: 응답에 싣지 않는 값. 다음 호출을 정할 때만 쓴다.
-_PRIVATE = ("next_round_at", "next_call_at", "gate_hours", "gate_seen", "missing")
+_PRIVATE = ("next_round_at", "next_call_at", "gate_hours", "gate_seen", "missing", "failing_since")
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -279,10 +279,13 @@ async def _receive(factory, client: KrairportClient, part: Part, now: datetime, 
             changes = dict(status="failed")
         else:
             # 활용 신청 전에는 늘 이 답이다. 실패로 쌓지 않고 몇 시간 뒤에 다시 본다.
-            changes = dict(status="application_required", next_call_at=_iso(now + APPLICATION_RETRY))
+            changes = dict(status="application_required", next_call_at=_iso(now + APPLICATION_RETRY), failing_since=None)
     except Exception as error:  # noqa: BLE001 - 원문에 주소와 키가 있을 수 있어 종류만 남긴다.
         logger.warning("airport_departure %s failed error=%s", part.key, type(error).__name__)
         changes = dict(status="failed")
+        if not saved.get("collected_at"):
+            # 승인됐는데 처음부터 오류만 난다. 받은 적이 없어도 여기서부터 나이를 세어 경보가 울리게 한다.
+            changes["failing_since"] = saved.get("failing_since") or _iso(now)
     await _save(factory, part, now, changes)
     return changes["status"]
 
@@ -361,8 +364,11 @@ async def airport_status(session, airport_code: str) -> dict[str, Any] | None:
 
 
 def age_seconds(part: Part, state: dict[str, Any], now: datetime) -> int | None:
-    """마지막으로 받은 뒤 지난 초. 공항이 쉬거나 다시 묻기로 한 때를 기다린 시간은 빼고 한 회차 단위로 센다. 받은 적이 없으면 None이다."""
-    received = _time(state.get("collected_at"))
+    """마지막으로 받은 뒤 지난 초. 공항이 쉬거나 다시 묻기로 한 때를 기다린 시간은 빼고 한 회차 단위로 센다.
+
+    받은 적이 없으면 처음 실패한 때부터 센다. 활용 신청 전이거나 아직 부르지 않았으면 None이다.
+    """
+    received = _time(state.get("collected_at") or state.get("failing_since"))
     if received is None:
         return None
     start = max(received, _time(state.get("next_call_at")) or received, now - timedelta(days=1))

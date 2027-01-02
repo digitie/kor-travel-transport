@@ -70,10 +70,15 @@ async def _received(session, dataset: str) -> datetime | None:
     return serialize_utc(at) if at else None
 
 
-async def _latest_month(session, scope: str) -> str | None:
-    # 한쪽 통계는 최근 달부터 저장되어 있다.
-    return await session.scalar(select(Record.payload["month"].as_string()).where(
-        Record.dataset == MONTHLY, Record.match_key.startswith(f"{scope}:")).order_by(Record.ordinal).limit(1))
+async def _latest_statistics(session, scope: str) -> tuple[str | None, datetime | None]:
+    """한쪽 통계의 가장 최근 달과 실제로 받은 시각. 한쪽은 최근 달부터, 한 번에 받은 것끼리 저장되어 있다."""
+    found = (await session.execute(select(Record.payload, Record.collected_at).where(
+        Record.dataset == MONTHLY, Record.match_key.startswith(f"{scope}:")).order_by(Record.ordinal).limit(1))).first()
+    return (found[0]["month"], _monthly_at(*found)) if found else (None, None)
+
+
+def _monthly_at(row: dict[str, Any], stored: datetime) -> datetime:
+    return datetime.fromisoformat(row["collected_at"]) if row.get("collected_at") else serialize_utc(stored)
 
 
 def _sum(values: list[int | None]) -> int | None:
@@ -90,7 +95,7 @@ def _by_month(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if len(same) > 1:
             code = "+".join(sorted(row["code"] for row in same))
             counts = {name: _sum([row[name] for row in same]) for name in ("planned_sailings", "operated_sailings", "weather_cancellations")}
-            same = [{**same[0], "provider_id": f"{same[0]['scope']}:{code}:{month}", "code": code, **counts,
+            same = [{**same[0], "collected_at": min(row["collected_at"] for row in same), "provider_id": f"{same[0]['scope']}:{code}:{month}", "code": code, **counts,
                      "operated_ratio": operated_ratio(counts["planned_sailings"], counts["operated_sailings"])}]
         merged += same
     return merged
@@ -121,7 +126,9 @@ async def port_supplement(session, source: str, port_id: str) -> dict[str, Any]:
     monthly = []
     if codes:
         keys = [f"port:{code}" for code in codes] + [f"route:{code}" for code in routes]
-        for row in await _rows(session, MONTHLY, Record.match_key.in_(keys)):
+        for payload, stored in await session.execute(select(Record.payload, Record.collected_at).where(
+                Record.dataset == MONTHLY, Record.match_key.in_(keys)).order_by(Record.ordinal)):
+            row = {**payload, "collected_at": _monthly_at(payload, stored)}
             if row["scope"] == "port":
                 monthly.append(row)
                 continue
@@ -130,9 +137,10 @@ async def port_supplement(session, source: str, port_id: str) -> dict[str, Any]:
             # 통계에 없다고 쉬는 항로라고는 말할 수 없어 나머지는 비운다.
             route["recently_operated"] = route["recently_operated"] or bool(row["operated_sailings"]) or None
     facilities = await _rows(session, FACILITY, Record.payload["name"].as_string().in_({name for _, name in names})) if names else []
+    latest = {scope: await _latest_statistics(session, scope) for scope in ("port", "route")}
     return dict(
         routes=sorted(routes.values(), key=lambda route: not route["recently_operated"]), monthly=_by_month(monthly),
-        latest_month={scope: await _latest_month(session, scope) for scope in ("port", "route")},
+        latest_month={scope: month for scope, (month, _) in latest.items()},
         facilities=[row for row in facilities if (row["route_name"], row["name"]) in names],
-        collected_at=dict(routes=await _received(session, STOPS), monthly=await _received(session, MONTHLY),
+        collected_at=dict(routes=await _received(session, STOPS), port_monthly=latest["port"][1], route_monthly=latest["route"][1],
                           facilities=await _received(session, FACILITY)))

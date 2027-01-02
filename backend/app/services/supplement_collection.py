@@ -35,6 +35,8 @@ SPACES_CONCURRENCY = 2
 SPACES_RUN_SECONDS = 25 * 60
 #: 앱이 스스로 지키는 하루 호출 수. 정기 회차는 850번쯤이다. SDK가 한 쪽을 세 번까지 다시 불러도 원천 한도 10,000번 안이다.
 SPACES_DAILY_CALLS = 1500
+#: 한 회차에 이보다 많은 쪽을 받지 못하면 받은 것만 저장하고 실패로 알린다.
+SPACES_MAX_MISSING = 0.2
 #: 이만큼 이어서 실패하면 원천이 멈췄거나 한도를 넘은 것으로 보고 더 부르지 않는다.
 SPACES_MAX_FAILURES_IN_A_ROW = 5
 
@@ -138,7 +140,10 @@ async def _space_pages(factory, client) -> tuple[list[tuple[datetime, list[dict[
     at, first = await read(1)
     received, in_a_row = {1: (at, first)}, 0
     denied: Exception | None = None
-    waiting = iter(range(2, first.total_pages + 1))
+    rest = list(range(2, first.total_pages + 1))
+    # 중간에 멈춰도 늘 같은 뒤쪽 주차장이 빠지지 않게 회차마다 시작 쪽을 옮긴다. 황금비라 쪽수와 관계없이 고르게 흩어진다.
+    start = int(at.timestamp() // 3600 * 0.618034 % 1 * len(rest))
+    waiting = iter(rest[start:] + rest[:start])
 
     async def work() -> None:
         nonlocal denied, in_a_row
@@ -194,16 +199,17 @@ async def parking_spaces(factory, client, report: dict[str, Any]) -> list[dict[s
                 available_spaces=reported if usable else None,
                 observed_at=None, availability_collected_at=at.isoformat(), time_basis="received")
             other = fresh.get(identifier, item)
-            # 줄이 밀려 같은 주차장이 두 쪽에 나오면 나중 것을 쓴다. 번호만 같고 이름이나 주소가 다르면 어느 곳인지 알 수 없다.
-            same = other is not None and (other["name"], other["address"]) == (item["name"], item["address"])
+            # 줄이 밀려 같은 주차장이 두 쪽에 나오면 나중 것을 쓴다. 이름이나 주소가 다르거나, 같은 때 받은 값이 다르면 어느 것이 맞는지 알 수 없다.
+            same = other is not None and (other["name"], other["address"]) == (item["name"], item["address"]) and (
+                other == item or other["availability_collected_at"] != item["availability_collected_at"])
             fresh[identifier] = max(other, item, key=lambda found: found["availability_collected_at"]) if same else None
     items = [item for item in (before | fresh).values() if item is not None]
     updated = [item for item in fresh.values() if item is not None]
     report.update(complete=whole, pages=len(pages) + missing, failed_pages=missing, updated=len(updated), kept=len(items) - len(updated),
                   unmatched=sum(item["provider_id"] not in known for item in items),
                   with_spaces=sum(item["available_spaces"] is not None for item in updated))
-    if missing * 2 > len(pages) + missing:
-        report["problem"] = "주차장의 남은 자리를 절반도 받지 못했습니다."
+    if missing > SPACES_MAX_MISSING * (len(pages) + missing):
+        report["problem"] = "주차장의 남은 자리에서 받지 못한 쪽이 20%를 넘었습니다."
     return items
 
 

@@ -88,8 +88,11 @@ async def test_each_statistics_is_saved_even_when_the_other_is_not_approved(clie
     async with factory.begin() as session:
         await publish(session, ferry.MONTHLY, only_ports, at)
     # 받아 오던 쪽이 거절돼도 다른 쪽은 받고, 거절된 쪽은 저장된 행을 이어 쓴다. 저장한 뒤 실패로 알린다.
-    report = {}
+    report, first = {}, at
+    at += timedelta(days=31)
     both = await read(lambda month: refused, routes, report)
+    # 이어 쓴 행은 처음 받은 시각을 지킨다.
+    assert {(item["scope"], item["collected_at"]) for item in both} == {("port", first.isoformat()), ("route", at.isoformat())}
     assert [item for item in both if item["scope"] == "port"] == only_ports and {item["scope"] for item in both} == {"port", "route"}
     assert report["problem"] == "받아 오던 운항통계가 거절됐습니다."
     # 원천이 비운 것은 실패가 아니다. 항구 통계는 2025-09가 마지막이라 스물네 달이 지나면 실제로 빈다.
@@ -290,7 +293,7 @@ def test_port_supplement_joins_by_code(ports):
     assert [(row["code"], row["operated_ratio"], row["planned_sailings"]) for row in data["monthly"]] == [("D010", 0.8, 100)]
     assert data["latest_month"] == {"port": past, "route": past} and "passengers" not in str(data)
     assert [(row["name"], row["route_name"], row["reference_date"]) for row in data["facilities"]] == [("소청", "목포-흑산", "2026-05-01")]
-    assert data["collected_at"]["routes"]
+    assert data["collected_at"]["routes"] and data["collected_at"]["port_monthly"] == data["collected_at"]["route_monthly"] is not None
     assert read(KEY).json()["data"]["routes"] == [] and read(MARITIME_SOURCE + ":SEA9").json()["code"] == "NOT_FOUND"
 
 
@@ -300,9 +303,9 @@ def _route(code, *ports):
                                                          for order, port in enumerate(ports, 1)])
 
 
-def _month(scope, code, month, planned=10, operated=8, weather=1):
+def _month(scope, code, month, planned=10, operated=8, weather=1, **rest):
     return dict(provider_id=f"{scope}:{code}:{month}", source="x", scope=scope, code=code, month=month, planned_sailings=planned,
-                operated_sailings=operated, operated_ratio=ferry.operated_ratio(planned, operated), weather_cancellations=weather)
+                operated_sailings=operated, operated_ratio=ferry.operated_ratio(planned, operated), weather_cancellations=weather, **rest)
 
 
 def test_only_routes_with_recent_sailings_are_marked(ports):
@@ -317,6 +320,16 @@ def test_only_routes_with_recent_sailings_are_marked(ports):
     # 통계에 없거나(L1) 운항이 0인(L2) 면허는 쉰다고 말하지 않고 비운다. 다니는 항로가 먼저다.
     _publish(ports, ferry.MONTHLY, [_month("route", "L2", "202612", operated=0), _month("route", "L3", "202612"), _month("route", "L3", "202611")])
     assert routes() == [("L3", True), ("L1", None), ("L2", None)]
+
+
+def test_statistics_tell_when_they_were_really_received(ports):
+    """이어 쓴 항구 통계는 오늘 받은 것처럼 보이지 않는다."""
+    old, new = "2026-11-13T02:10:00+00:00", "2026-12-13T02:10:00+00:00"
+    _publish(ports, ferry.STOPS, [_route("L1", "D010", "F000")])
+    _publish(ports, ferry.MONTHLY, [_month("port", "D010", "202509", collected_at=old), _month("route", "L1", "202611", collected_at=new)])
+    data = ports.get(f"{PATH}/{MARITIME_SOURCE}:SEA10010/supplement", headers=HEADERS).json()["data"]
+    found = [data["collected_at"]["port_monthly"], data["monthly"][0]["collected_at"], data["collected_at"]["route_monthly"]]
+    assert [value[:10] for value in found] == ["2026-11-13", "2026-11-13", "2026-12-13"]
 
 
 def test_two_codes_of_one_port_become_one_row_a_month(ports, monkeypatch):

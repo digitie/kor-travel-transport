@@ -546,6 +546,7 @@ class FerryMonthlyOut(_StateModel):
     code: str = Field(
         description="`scope`에 따라 KOMSA 기항지 코드나 면허항로 코드다. 한 항구의 코드가 둘이면 `+`로 이어 적고 값은 더한 것이다.")
     month: str = Field(description="YYYYMM")
+    collected_at: AwareDatetime = Field(description="이 통계를 실제로 받은 시각. 이어 쓴 값이면 옛 시각이다.")
     planned_sailings: int | None
     operated_sailings: int | None
     operated_ratio: float | None = Field(
@@ -597,7 +598,9 @@ class FerryFacilityOut(_StateModel):
 
 class FerrySupplementTimes(_StateModel):
     routes: AwareDatetime | None
-    monthly: AwareDatetime | None
+    port_monthly: AwareDatetime | None = Field(
+        description="항구 통계를 실제로 받은 시각. 원천이 비거나 거절해 직전 자료를 이어 쓰면 옛 시각이 남는다.")
+    route_monthly: AwareDatetime | None = Field(description="항로 통계를 실제로 받은 시각. 뜻은 항구 통계와 같다.")
     facilities: AwareDatetime | None
 
 

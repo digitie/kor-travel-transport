@@ -114,12 +114,12 @@ async def monthly(factory, client: DataGoKrMaritimeClient, at: datetime, limit: 
     """출발기항지와 면허항로의 월별 계획과 운항. 원천은 몇 달씩 늦거나 비어 있어 자료가 있는 달을 거꾸로 찾는다.
 
     활용 신청이 둘로 나뉘어 있어 한쪽만 열려도 그쪽은 저장한다. 받아 오던 쪽이 거절되거나 통째로 비면 그쪽은 저장된 행을 이어 쓴다.
-    거절은 `report["problem"]`으로 남겨 저장한 뒤 실패로 알린다.
+    거절은 `report["problem"]`으로 남겨 저장한 뒤 실패로 알린다. 행의 `collected_at`은 실제로 받은 시각이라 이어 쓴 행은 옛 시각을 지킨다.
     """
     before: dict[str, list[dict[str, Any]]] = {}
     async with factory() as session:
-        for row, _ in await saved(session, MONTHLY):
-            before.setdefault(row["scope"], []).append(row)
+        for row, stored in await saved(session, MONTHLY):
+            before.setdefault(row["scope"], []).append({"collected_at": stored.isoformat(), **row})
     months, items, received, refused = past_months(at.astimezone(SEOUL_TZ).date()), [], False, None
     for scope, api, operation, call, read in (
         ("port", "15142310", "komsa/monthly-dpt-pt-stts", client.get_ferry_port_monthly_statistics,
@@ -143,7 +143,7 @@ async def monthly(factory, client: DataGoKrMaritimeClient, at: datetime, limit: 
             items += before[scope]
             report[f"{scope}_statistics"] = "원천이 비어 직전 자료를 둠"
             continue
-        items += found
+        items += [{**item, "collected_at": at.isoformat()} for item in found]
         report[f"{scope}_latest_month"] = max((item["month"] for item in found), default="없음")
         if empty:
             report[f"{scope}_months_not_in_source"] = ", ".join(empty)

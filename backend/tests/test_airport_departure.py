@@ -266,6 +266,27 @@ def test_the_same_clock_on_another_day_is_new_only_when_something_else_changed(c
     assert _congestion(factory) == first + timedelta(days=3)
 
 
+def test_a_source_that_only_fails_since_approval_gets_an_age(client):
+    factory = client.app.state.session_factory
+
+    def age(now):
+        return departure.age_seconds(departure.PARTS[0], _rows(factory)["congestion"], now)
+
+    # 승인 전에는 조용하다.
+    _poll(factory, Client({"congestion-v1": KrairportAuthError("no")}))
+    assert age(NOON + timedelta(hours=5)) is None
+    # 승인된 뒤 처음부터 오류만 난다. 첫 실패부터 센다.
+    first, broken = NOON + departure.APPLICATION_RETRY, {"congestion-v1": KrairportServerError("x")}
+    _poll(factory, Client(broken), first)
+    _poll(factory, Client(broken), first + timedelta(minutes=30))
+    assert age(first + timedelta(minutes=40)) == 2400
+    # 다시 미승인이라고 답하면 조용해지고, 한 번 받으면 받은 때부터 센다.
+    _poll(factory, Client({"congestion-v1": KrairportAuthError("no")}), first + timedelta(minutes=45))
+    assert age(first + timedelta(hours=2)) is None
+    _poll(factory, Client(), first + timedelta(days=1))
+    assert _rows(factory)["congestion"]["status"] == "ok"
+
+
 def test_a_time_far_ahead_of_now_is_not_trusted():
     def stale(minutes):
         return departure._with_freshness({"observed_at": (NOON + timedelta(minutes=minutes)).isoformat()}, None, NOON)["is_stale"]

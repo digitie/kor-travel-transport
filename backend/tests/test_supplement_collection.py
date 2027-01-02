@@ -177,6 +177,10 @@ async def _spaces(factory, report):
     from app.services.mobility_collection import collect
 
     await collect(factory, "parking-spaces", "fixture", report=report)
+    return await _saved_spaces(factory)
+
+
+async def _saved_spaces(factory):
     async with factory() as session:
         return {row["provider_id"]: row for row in await session.scalars(
             select(MobilityRecord.payload).where(MobilityRecord.dataset == "parking-spaces"))}
@@ -189,7 +193,9 @@ async def test_a_failed_page_keeps_only_its_own_old_spaces(client, monkeypatch, 
     assert len(first) == 240 and report["complete"] and report["kept"] == 0
     report = {}
     _pages(monkeypatch, [_hundred(1, "9"), None, _hundred(3, "9")[:40]])
-    second = await _spaces(factory, report)
+    with pytest.raises(SavedWithProblem, match="20%"):  # 세 쪽 가운데 하나라 기준을 넘는다.
+        await _spaces(factory, report)
+    second = await _saved_spaces(factory)
     assert (report["complete"], report["failed_pages"], report["updated"], report["kept"]) == (False, 1, 140, 100)
     assert second["1-0"]["available_spaces"] == second["3-0"]["available_spaces"] == 9
     assert second["2-0"] == first["2-0"]  # 값도 받은 시각도 그대로라 시간이 지나면 오래됨으로 표시된다.
@@ -210,7 +216,7 @@ async def test_spaces_stop_asking_when_the_source_is_down(client, monkeypatch, f
     factory, busy, report = client.app.state.session_factory, [0], {}
     calls = _pages(monkeypatch, [_hundred(1), *[None] * 30, _hundred(32)], busy=busy)
     # 받은 쪽은 저장하되 실패로 끝내 운영자가 알게 한다.
-    with pytest.raises(SavedWithProblem, match="절반"):
+    with pytest.raises(SavedWithProblem, match="20%"):
         await _spaces(factory, report)
     async with factory() as session:
         assert len(list(await session.scalars(select(MobilityRecord.ordinal).where(MobilityRecord.dataset == "parking-spaces")))) == 100
@@ -225,8 +231,9 @@ async def test_spaces_count_calls_and_stop_at_the_daily_limit(client, monkeypatc
     factory = client.app.state.session_factory
     monkeypatch.setattr(supplement, "SPACES_DAILY_CALLS", 3)
     calls, report = _pages(monkeypatch, [_hundred(1), _hundred(2), _hundred(3), _hundred(4), _hundred(5)[:1]]), {}
-    assert len(await _spaces(factory, report)) == 300
-    assert sorted(calls) == [1, 2, 3] and report["failed_pages"] == 2
+    with pytest.raises(SavedWithProblem):
+        await _spaces(factory, report)
+    assert len(await _saved_spaces(factory)) >= 201 and len(calls) == 3 and report["failed_pages"] == 2
     async with factory() as session:
         assert await session.scalar(select(ProviderDailyCalls.calls).where(ProviderDailyCalls.operation == "15099883")) == 3
     with pytest.raises(DailyLimitReached):
@@ -236,7 +243,45 @@ async def test_spaces_count_calls_and_stop_at_the_daily_limit(client, monkeypatc
 async def test_spaces_start_no_page_after_the_time_for_one_run(client, monkeypatch, fast):
     monkeypatch.setattr(supplement, "SPACES_RUN_SECONDS", -1)
     calls = _pages(monkeypatch, [_hundred(1), _hundred(2)[:50]])
-    assert len(await _spaces(client.app.state.session_factory, {})) == 100 and calls == [1]
+    with pytest.raises(SavedWithProblem):
+        await _spaces(client.app.state.session_factory, {})
+    assert len(await _saved_spaces(client.app.state.session_factory)) == 100 and calls == [1]
+
+
+async def test_one_missing_page_in_five_is_still_a_success(client, monkeypatch, fast):
+    factory, report = client.app.state.session_factory, {}
+    _pages(monkeypatch, [_hundred(1), _hundred(2), None, _hundred(4), _hundred(5)])
+    assert len(await _spaces(factory, report)) == 400 and report["failed_pages"] == 1 and "problem" not in report
+
+
+async def test_each_run_starts_at_another_page(client, monkeypatch, fast):
+    """늘 중간에 멈추는 날에도 모든 쪽이 차례로 먼저 불린다."""
+    clock, second = [now_utc()], set()
+    monkeypatch.setattr(supplement, "now_utc", lambda: clock[0])
+    monkeypatch.setattr(supplement, "SPACES_CONCURRENCY", 1)
+
+    class Api:
+        async def realtime(self, *, page_no, num_of_rows):
+            calls.append(page_no)
+            return SimpleNamespace(items=[], total_count=1000, total_pages=10)
+
+    async def free(*_args):
+        return 1
+
+    monkeypatch.setattr(supplement, "reserve_call", free)
+    for hour in range(17):
+        calls = []
+        clock[0] += timedelta(hours=1)
+        _, missing, whole = await supplement._space_pages(None, SimpleNamespace(parking_info=Api()))
+        assert sorted(calls) == list(range(1, 11)) and calls[0] == 1 and not missing and whole
+        second.add(calls[1])
+    assert second == set(range(2, 11))
+
+
+async def test_the_same_lot_twice_at_one_time_with_other_values_is_dropped(client, monkeypatch, fast):
+    _pages(monkeypatch, [[_spaces_row("A", "12"), _spaces_row("A", "30"), _spaces_row("B", "7"), _spaces_row("B", "7"), _spaces_row("C", "1")]])
+    saved = await _spaces(client.app.state.session_factory, {})
+    assert {number: row["available_spaces"] for number, row in saved.items()} == {"B": 7, "C": 1}
 
 
 def test_spaces_stay_valid_until_the_next_run_is_saved():
