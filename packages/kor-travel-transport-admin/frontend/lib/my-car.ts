@@ -97,6 +97,8 @@ export const lowFuel = (car: MyCar) => car.warnings?.includes("low_fuel") ?? fal
 export const isReading = ({ state, reading }: MyCarState) => state === "connected" && reading;
 /** 차 목록을 실제로 받았는데 비어 있다. */
 export const hasNoCars = ({ listed, cars }: MyCarState) => listed && !cars.length;
+/** 현대자동차 개발자 콘솔에 등록하지 않아 값이 거절됐다. 기다려도 읽히지 않는다. */
+const isUnregistered = (car: MyCar) => car.failed.includes("unregistered");
 /** 마지막 읽기를 알리는 글. */
 export function noticeText(data: MyCarState) {
   const { state, notice, listed, cars } = data;
@@ -105,8 +107,8 @@ export function noticeText(data: MyCarState) {
   if (notice === "consent") return "현대자동차에서 차 정보 제공에 동의해야 값을 볼 수 있습니다.";
   if (!listed) return "아직 차 정보를 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.";
   if (!notice) return "";
-  const unregistered = cars.filter(car => car.failed.includes("unregistered"));
-  const failed = cars.filter(car => car.failed.length && !unregistered.includes(car));
+  const unregistered = cars.filter(isUnregistered);
+  const failed = cars.filter(car => car.failed.length && !isUnregistered(car));
   // 일부 차만 읽지 못했으면 어느 차인지 적는다.
   const names = unregistered.length < cars.length ? unregistered.map(car => car.name).join(", ") + ": " : "";
   const notRegistered = unregistered.length ? `${names}현대자동차 개발자 콘솔에 등록하지 않은 차입니다. 콘솔에 등록한 뒤 다시 읽어 주세요.` : "";
