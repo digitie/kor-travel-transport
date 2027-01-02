@@ -110,12 +110,19 @@ class _CarValues:
     lights: dict[str, bool | None] = field(default_factory=dict)
     #: 정보 제공 동의가 없다고 답했다. 이번에 새로 읽은 값만 남기고 저장한 값을 지운다.
     denied: bool = False
+    #: 이 차를 읽다 받은 오류. 값이 없다는 답은 넣지 않는다.
+    errors: list[HyundaiError] = field(default_factory=list)
 
     def failed(self) -> list[str]:
-        """오류로 읽지 못한 값. 누적 거리는 곁들이는 값이고 경고등은 등마다 따로 알려 넣지 않는다."""
+        """오류로 읽지 못한 값. 누적 거리는 곁들이는 값이고 경고등은 등마다 따로 알려 넣지 않는다.
+
+        콘솔에 등록하지 않은 차면 그 까닭(`unregistered`)을 끝에 붙인다.
+        """
         items = {"range": self.range, "battery": self.battery, "charge": self.charge}
-        return [] if self.denied else [
-            name for name, item in items.items() if isinstance(item, HyundaiError) and item.kind != "no_data"]
+        if self.denied:
+            return []
+        names = [name for name, item in items.items() if isinstance(item, HyundaiError) and item.kind != "no_data"]
+        return names + ["unregistered"] * any(error.kind == "unregistered" for error in self.errors)
 
 
 class MyCar:
@@ -396,7 +403,7 @@ class MyCar:
     async def _load(self, connection_id: UUID) -> None:
         cars: list[_CarValues] | None = None
         notice: str | None = None
-        kinds: set[str] = set()
+        errors: list[HyundaiError] = []
         try:
             token = await self._access(connection_id)
             if token is None:
@@ -412,22 +419,24 @@ class MyCar:
                 found = await self.hyundai.cars(token)
             gate = asyncio.Semaphore(6)
             cars = list(await asyncio.gather(*(self._read_car(gate, token, car) for car in found)))
-            kinds = {cast(HyundaiError, getattr(item, name)).kind for item in cars for name in item.failed()}
-            notice = "consent" if any(item.denied for item in cars) else "read_failed" if kinds else None
+            errors = [error for item in cars for error in item.errors]
+            notice = ("consent" if any(item.denied for item in cars)
+                      else "read_failed" if any(item.failed() for item in cars) else None)
         except HyundaiError as error:
-            kinds = {error.kind}
+            errors = [error]
             notice = "consent" if error.kind == "consent" else "read_failed"
         async with self._sessions.begin() as db:
             row = await self._locked(db, MyCarConnection.id == connection_id)
             if row is None:
                 return  # 읽는 동안 연결을 끊었다.
-            stored = await self._stored(db, row) if cars is not None or kinds == {"no_data"} else None
-            if kinds == {"no_data"} and cars is None and stored is not None and (row.listed or not stored):
+            no_list = cars is None and errors[0].kind == "no_data"
+            stored = await self._stored(db, row) if cars is not None or no_list else None
+            if no_list and stored is not None and (row.listed or not stored):
                 # 목록에 줄 자료가 없다는 답이다. 차가 없어진 것은 아니므로 차와 고른 값은 두고 차의 값만 비운다.
                 cars = [_CarValues(Car(identifier, item.name, item.kind)) for identifier, item in stored.items()]
-                notice, kinds = None, set()
+                notice = None
             if stored is None and cars is not None:
-                cars, notice, kinds = None, "read_failed", {"decrypt"}
+                cars, notice, errors = None, "read_failed", [HyundaiError("decrypt")]
             row.notice, row.finished_at = notice, now_utc()
             if cars is not None and stored is not None:
                 row.listed = True
@@ -439,7 +448,8 @@ class MyCar:
                 for car in await db.scalars(select(MyCarVehicle).where(MyCarVehicle.connection_id == row.id)):
                     car.failed = ["range", "battery", "charge"] if car.kind in CHARGEABLE else ["range"]
         if notice:
-            logger.warning("my_car_read_failed kind=%s", ",".join(sorted(kinds)) or notice)
+            logger.warning("my_car_read_failed kind=%s code=%s", ",".join(sorted({error.kind for error in errors})),
+                           ",".join(sorted({error.code for error in errors if error.code})) or "-")
 
     async def _stored(self, db: AsyncSession, row: MyCarConnection) -> dict[str, MyCarVehicle] | None:
         """저장한 차. 풀 수 없는 차가 있으면 키를 잘못 넣은 것일 수 있어 None이다. 새 연결이면 앞 연결의 차라 지운다."""
@@ -472,8 +482,9 @@ class MyCar:
         if car.kind in CHARGEABLE:
             values.battery, values.charge = await asyncio.gather(
                 one(api.battery(token, identifier)), one(api.charge(token, identifier)))
-        values.denied = any(isinstance(item, HyundaiError) and item.kind == "consent" for item in (
-            values.range, values.odometer, values.battery, values.charge, *lights))
+        values.errors = [item for item in (values.range, values.odometer, values.battery, values.charge, *lights)
+                         if isinstance(item, HyundaiError) and item.kind != "no_data"]
+        values.denied = any(error.kind == "consent" for error in values.errors)
         values.lights = {name: light if isinstance(light, bool) else None for name, light in zip(names, lights, strict=True)}
         return values
 

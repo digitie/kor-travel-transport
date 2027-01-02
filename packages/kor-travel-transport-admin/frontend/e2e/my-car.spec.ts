@@ -230,6 +230,14 @@ test("연결을 끊은 뒤에 늦게 온 조회가 차를 다시 띄우지 않�
   await expect(page.getByText("초록 차")).toHaveCount(0);
 });
 
+test("개발자 콘솔에 등록하지 않은 차는 잠시 뒤 다시 하라고 하지 않는다", async ({ page }) => {
+  const unregistered = { ...(fuel ? gas : electric), range_km: null, range_at: null, battery_percent: null, battery_at: null, odometer_km: null, odometer_at: null, failed: ["range", "unregistered"] };
+  await open(page, { ...connected(unregistered), notice: "read_failed" });
+  await entry(page).click();
+  await expect(sheet(page).getByRole("status")).toHaveText("현대자동차 개발자 콘솔에 등록하지 않은 차입니다. 콘솔에 등록한 뒤 다시 읽어 주세요.");
+  await expect(sheet(page)).not.toContainText("잠시 뒤");
+});
+
 test("읽지 못한 값은 없는 값과 다르게 알린다", async ({ page }) => {
   const gasOnly = { ...gas, range_km: null, range_at: null, failed: ["range"] };
   await open(page, { ...connected(electric, gasOnly), notice: "read_failed" }, { width: 1440 });

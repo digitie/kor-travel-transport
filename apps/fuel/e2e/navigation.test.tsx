@@ -779,6 +779,20 @@ it("연결을 끊은 뒤에 늦게 온 조회가 차를 다시 띄우지 않고,
   }
 });
 
+it("개발자 콘솔에 등록하지 않은 차는 잠시 뒤 다시 하라고 하지 않는다", async () => {
+  await withCar({
+    ...connected({ range_km: null, failed: ["range", "unregistered"] }),
+    notice: "read_failed",
+  });
+  await press("내 차");
+  expect(
+    text(
+      "현대자동차 개발자 콘솔에 등록하지 않은 차입니다. 콘솔에 등록한 뒤 다시 읽어 주세요.",
+    ),
+  ).toBeTruthy();
+  expect(text(/잠시 뒤/)).toBeNull();
+});
+
 it("읽지 못한 값은 없는 값과 다르게 알린다", async () => {
   await withCar({
     ...connected({ range_km: null, failed: ["range"] }),
