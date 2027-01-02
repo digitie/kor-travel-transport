@@ -209,7 +209,11 @@ class Hyundai:
         rows = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
         last = max(rows, key=lambda item: str(item.get("timestamp") or ""), default={})
         # 같은 전송인데도 주행 가능 거리의 시각은 한국 시각이고 누적 거리의 시각은 UTC다.
-        return Reading(_km(last.get("value"), last.get("unit")), _time(last.get("timestamp"), UTC))
+        # 차 한 대의 응답으로 확인했다. 한국 시각으로 보내는 차가 있으면 앞날이 되므로 그때는 시각만 비운다.
+        at = _time(last.get("timestamp"), UTC)
+        if at is not None and at > datetime.now(UTC) + timedelta(minutes=5):
+            at = None
+        return Reading(_km(last.get("value"), last.get("unit")), at)
 
     # 배터리와 충전의 시각은 실제 값을 본 적이 없다. 한국 시각으로 읽지만 UTC일 수도 있다.
     async def battery(self, token: str, car: str) -> Reading:

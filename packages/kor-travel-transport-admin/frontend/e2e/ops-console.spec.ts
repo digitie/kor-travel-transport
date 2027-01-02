@@ -1,6 +1,7 @@
 import type { OpsResources } from "@kor-travel/ui/ops";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { adminSessionValue } from "./admin-session";
+import { trailLayers } from "./back-records";
 
 const origin = process.env.E2E_BASE_URL ?? "http://127.0.0.1:12305";
 const socketUrl = "ws://127.0.0.1:12552/v1/ops/live";
@@ -265,6 +266,7 @@ for (const width of [320, 390, 1440]) {
     const menu = page.getByRole("navigation", { name: "주요 메뉴" });
     await expect(menu.locator('[aria-current="page"]')).toHaveText("Dagster 카탈로그");
     if (width < 1024) await page.keyboard.press("Escape");
+    await expect.poll(() => trailLayers(page)).toBe(0);
     await page.goBack();
     await expect(dashboard).toBeVisible();
     if (width < 1024) await page.getByRole("button", { name: "메뉴 열기" }).click();

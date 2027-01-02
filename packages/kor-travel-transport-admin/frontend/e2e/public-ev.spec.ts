@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { evServer } from "../playwright.shared";
 import { MAP_FALLBACK_IMAGE } from "../lib/map-fallback";
+import { trailLayers } from "./back-records";
 
 if (evServer) test.use({ baseURL: evServer.origin });
 test.skip(!evServer && process.env.E2E_PUBLIC_EV !== "true", "공개 충전소 지도 격리 서버 전용");
@@ -923,7 +924,6 @@ for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]
 }
 
 const chip = (page: Page) => page.getByRole("button", { name: "이전 위치로" });
-const trailLayers = (page: Page) => page.evaluate(() => (history.state?.ktBack?.above ?? 0) as number);
 const still = async (page: Page) => { await expect.poll(async () => (await camera(page)).moving).toBe(false); return camera(page); };
 /** 지도가 `spot`의 중심과 확대로 돌아왔다. */
 const expectSpot = (page: Page, spot: { lng: number; lat: number; zoom: number }) => expect.poll(() => camera(page))
@@ -1048,6 +1048,7 @@ test.describe("뒤로 가기: 앱이 옮긴 지도", () => {
         await expect(detail(page, name)).toHaveCount(0);
         await expect(picker.getByRole("button", { name })).toBeFocused();
         await expectSpot(page, before);
+        await expect.poll(() => trailLayers(page)).toBe(1);
       }
       await page.goBack();
       await expect(picker).toHaveCount(0);
@@ -1072,6 +1073,7 @@ test.describe("뒤로 가기: 앱이 옮긴 지도", () => {
     await detail(page, "다온빌딩").getByRole("button", { name: "닫기", exact: true }).click();
     await expect(detail(page, "다온빌딩")).toHaveCount(0);
     await expectSpot(page, before);
+    await expect.poll(() => trailLayers(page)).toBe(1);
     await page.goBack();
     await expect(searchResults(page)).toHaveCount(0);
     await expect(chip(page)).toHaveCount(0);

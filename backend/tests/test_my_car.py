@@ -1015,10 +1015,10 @@ def test_distance_units(provider, unit, value, expected):
 
 
 @pytest.mark.parametrize("sent,expected", [
-    ("20270103020500", datetime(2027, 1, 3, 11, 5)),
-    ("20270103145959", datetime(2027, 1, 3, 23, 59, 59)),
-    ("20270103150000", datetime(2027, 1, 4, 0, 0)),
-    ("20271231213000", datetime(2028, 1, 1, 6, 30))])
+    ("20251203020500", datetime(2025, 12, 3, 11, 5)),
+    ("20251203145959", datetime(2025, 12, 3, 23, 59, 59)),
+    ("20251203150000", datetime(2025, 12, 4, 0, 0)),
+    ("20251231213000", datetime(2026, 1, 1, 6, 30))])
 def test_odometer_time_is_utc(provider, sent, expected):
     """UTC 저녁은 한국의 다음 날이다."""
     api = Hyundai("a", "b", "c")
@@ -1026,6 +1026,17 @@ def test_odometer_time_is_utc(provider, sent, expected):
     provider.body["odometer"] = {"odometers": [{"timestamp": sent, "value": 10, "unit": 1}]}
     at = asyncio.run(api.odometer("T", "id")).at
     assert at is not None and at.astimezone(KST).replace(tzinfo=None) == expected
+
+
+@pytest.mark.parametrize("ahead,kept", [(timedelta(minutes=4), True), (timedelta(minutes=6), False), (timedelta(hours=9), False)])
+def test_odometer_time_in_the_future_is_dropped(provider, ahead, kept):
+    """누적 거리의 시각도 한국 시각으로 보내는 차가 있으면 9시간 앞선다. 거리는 남긴다."""
+    api = Hyundai("a", "b", "c")
+    api.transport, provider.valid = httpx.MockTransport(provider.respond), {"T"}
+    at = datetime.now(timezone.utc).replace(microsecond=0) + ahead
+    provider.body["odometer"] = {"odometers": [{"timestamp": at.strftime("%Y%m%d%H%M%S"), "value": 10, "unit": 1}]}
+    reading = asyncio.run(api.odometer("T", "id"))
+    assert (reading.value, reading.at) == (10, at if kept else None)
 
 
 def test_plug_in_hybrid_uses_the_total_range(provider):
