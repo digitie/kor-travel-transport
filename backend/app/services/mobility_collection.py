@@ -882,6 +882,10 @@ async def collected_this_month(factory, dataset) -> bool:
     return at is not None and serialize_utc(at).astimezone(SEOUL_TZ).strftime("%Y%m") == now.strftime("%Y%m")
 
 
+class SavedWithProblem(RuntimeError):
+    """받은 것은 저장했지만 운영자가 알아야 할 일이 있다. 성공으로 남기면 자료가 조용히 낡는다."""
+
+
 async def collect(
     factory, dataset, key=None, vessel=None, *,
     forecast_today=False, check_owner=None, maritime_log=None, parking_log=None, komsa_daily_limit=100,
@@ -890,6 +894,7 @@ async def collect(
     if vessel is not None and (dataset != "specs" or not vessel.strip()):
         raise ValueError("선박명은 제원 미리보기에만 사용합니다.")
     at = now_utc()
+    report = {} if report is None else report
     if dataset not in ("shelters", "parking") and not key:
         raise ValueError("서비스 키 필요")
     if dataset == "specs" and vessel is None:
@@ -907,7 +912,7 @@ async def collect(
         async with KrexClient() as client:
             items = await shelters(client)
     elif dataset in supplement_collection.DATASETS:
-        items = await supplement_collection.collect(factory, dataset, key, at, {} if report is None else report, komsa_daily_limit)
+        items = await supplement_collection.collect(factory, dataset, key, at, report, komsa_daily_limit)
     elif dataset.startswith("parking"):
         from datagokr import DataGoKrClient
 
@@ -958,6 +963,8 @@ async def collect(
         # 잠금 대기나 대량 삽입 중 종료된 실행도 commit 전에 되돌린다.
         if check_owner is not None:
             check_owner()
+    if problem := report.get("problem"):
+        raise SavedWithProblem(problem)
     return len(items)
 
 

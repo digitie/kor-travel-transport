@@ -1,7 +1,7 @@
 """공항버스, 국립공원 주차장, 주차장의 남은 자리. 실응답이 아니라 명세로 만든 값이다."""
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -9,14 +9,17 @@ import pytest
 from datagokr import DataGoKrClient
 from datagokr.exceptions import ApiErrorResponse, ResponseParseError, TransportError
 from knps.exceptions import KnpsAuthError
+from kric import KricAuthError
 from krairport import AirportBusLine, PaginatedResult
 from krairport.exceptions import KrairportAuthError, KrairportServerError
 from sqlalchemy import select
 
 from app.core.time_utils import now_utc
 from app.mobility import SPACES_STALE_AFTER, publish
-from app.models import MobilityRecord
+from app.models import MobilityRecord, ProviderDailyCalls
 from app.services import supplement_collection as supplement
+from app.services.mobility_collection import SavedWithProblem
+from app.services.mobility_progress import DailyLimitReached
 
 
 def _line(code, number, **values):
@@ -45,6 +48,25 @@ async def test_bus_lines_are_read_for_every_airport_and_page():
     assert ("PUS", 1) in source.calls and not [code for code, _ in source.calls if code == "ICN"]
     with pytest.raises(ValueError, match="맞지 않습니다"):
         await supplement.airport_buses(Buses({"CJU": 222}, short=True))
+
+
+async def test_bus_lines_out_of_service_and_empty_fares():
+    """2027-01-02 김포공항 응답에서 본 모양이다. 경로 칸의 중단은 노선 전체의 중단이 아니다."""
+    class Lines:
+        async def airport_bus_lines(self, *, airport_code, page_no, num_of_rows):
+            rows = [] if airport_code != "GMP" else [
+                _line("GMP", "강릉", cash_fare=27200, interval_description="*코로나19로 인한 노선 운행중지*"),
+                _line("GMP", "원주행", interval_description="* 코로나19로 인하여 3/17(화)부터 운행중단 *\n\n*원주터미널 033)734-4114"),
+                _line("GMP", "50", cash_fare=0, card_fare=0, interval_description="약 6 ~ 7분 간격 운행"),
+                _line("GMP", "6101", route_description="`20.3.30(월)부터 국제선 운행중단\n김포공항 국내선 - 노원역")]
+            return PaginatedResult(total=len(rows), page=1, size=num_of_rows, items=rows)
+
+    east, wonju, city, nowon = await supplement.airport_buses(Lines())
+    for line in (east, wonju):
+        assert line["suspended"] is True and not any(line[name] for name in ("cash_fare", "card_fare", "first_time", "last_time"))
+    assert "운행중지" in east["interval"]
+    assert (city["suspended"], city["cash_fare"], city["card_fare"], city["first_time"]) == (False, None, None, "07:20")
+    assert (nowon["suspended"], nowon["cash_fare"]) == (False, 3000)
 
 
 def test_bus_api_per_airport(client):
@@ -113,8 +135,113 @@ async def test_spaces_use_the_received_time_and_never_trust_zero(client, monkeyp
     items = await supplement.collect(factory, "parking-spaces", "fixture", at, report)
     assert [(item["reported_spaces"], item["available_spaces"]) for item in items] == [(12, 12), (0, None), (50, None)]
     assert all(item["observed_at"] is None and item["time_basis"] == "received" for item in items)
-    assert items[0]["availability_collected_at"] == at.isoformat()
-    assert report == {"unmatched": 2, "with_spaces": 1}
+    assert datetime.fromisoformat(items[0]["availability_collected_at"]) >= at
+    assert report == {"complete": True, "pages": 1, "failed_pages": 0, "updated": 3, "kept": 0, "unmatched": 2, "with_spaces": 1}
+
+
+def _pages(monkeypatch, pages, total=None, busy=None):
+    """쪽 번호마다 다른 답. None은 2027-01-02에 본 실패 모양(HTTP 200이지만 JSON이 아니다)이고 숫자는 HTTP 상태다."""
+    calls = []
+    total = total or (len(pages) - 1) * 100 + len(pages[-1])
+
+    async def handle(self, request):
+        number = int(request.url.params["pageNo"])
+        calls.append(number)
+        if busy is not None:
+            busy.append(busy[-1] + 1)
+            await asyncio.sleep(0)
+            busy.append(busy[-1] - 1)
+        rows = pages[number - 1]
+        if isinstance(rows, int):
+            return httpx.Response(rows, request=request)
+        if rows is None:
+            return httpx.Response(200, text="{ result_desc:'fail', result_code:'-999', http_status:'200' }", request=request)
+        return httpx.Response(200, request=request, json={
+            "resultCode": "0", "resultMsg": "SUCCESS", "pageNo": str(number), "numOfRows": "100", "totalCount": str(total), "PrkRealtimeInfo": rows})
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    return calls
+
+
+def _hundred(page, available="5"):
+    return [_spaces_row(f"{page}-{n}", available) for n in range(100)]
+
+
+@pytest.fixture
+def fast(monkeypatch):
+    """초당 한 번의 간격을 기다리지 않는다."""
+    client = DataGoKrClient
+    monkeypatch.setattr("datagokr.DataGoKrClient", lambda **options: client(**{**options, "max_rps": 1000}))
+
+
+async def _spaces(factory, report):
+    from app.services.mobility_collection import collect
+
+    await collect(factory, "parking-spaces", "fixture", report=report)
+    async with factory() as session:
+        return {row["provider_id"]: row for row in await session.scalars(
+            select(MobilityRecord.payload).where(MobilityRecord.dataset == "parking-spaces"))}
+
+
+async def test_a_failed_page_keeps_only_its_own_old_spaces(client, monkeypatch, fast):
+    factory, report = client.app.state.session_factory, {}
+    _pages(monkeypatch, [_hundred(1), _hundred(2), _hundred(3)[:40]])
+    first = await _spaces(factory, report)
+    assert len(first) == 240 and report["complete"] and report["kept"] == 0
+    report = {}
+    _pages(monkeypatch, [_hundred(1, "9"), None, _hundred(3, "9")[:40]])
+    second = await _spaces(factory, report)
+    assert (report["complete"], report["failed_pages"], report["updated"], report["kept"]) == (False, 1, 140, 100)
+    assert second["1-0"]["available_spaces"] == second["3-0"]["available_spaces"] == 9
+    assert second["2-0"] == first["2-0"]  # 값도 받은 시각도 그대로라 시간이 지나면 오래됨으로 표시된다.
+    # 모두 받으면 원천에서 사라진 곳을 지운다.
+    _pages(monkeypatch, [_hundred(1)[:30]])
+    assert len(await _spaces(factory, {})) == 30
+
+
+async def test_rows_that_moved_between_pages(client, monkeypatch, fast):
+    """받는 사이에 줄이 밀리면 같은 곳이 두 번 온다. 번호만 같고 다른 곳이면 버린다."""
+    moved, other = _spaces_row("1-0", "7"), {**_spaces_row("1-1", "7"), "prk_plce_nm": "다른 곳"}
+    _pages(monkeypatch, [_hundred(1), [moved, other]])
+    saved = await _spaces(client.app.state.session_factory, {})
+    assert saved["1-0"]["available_spaces"] in (5, 7) and "1-1" not in saved and len(saved) == 99
+
+
+async def test_spaces_stop_asking_when_the_source_is_down(client, monkeypatch, fast):
+    factory, busy, report = client.app.state.session_factory, [0], {}
+    calls = _pages(monkeypatch, [_hundred(1), *[None] * 30, _hundred(32)], busy=busy)
+    # 받은 쪽은 저장하되 실패로 끝내 운영자가 알게 한다.
+    with pytest.raises(SavedWithProblem, match="절반"):
+        await _spaces(factory, report)
+    async with factory() as session:
+        assert len(list(await session.scalars(select(MobilityRecord.ordinal).where(MobilityRecord.dataset == "parking-spaces")))) == 100
+    assert len(calls) <= 1 + supplement.SPACES_MAX_FAILURES_IN_A_ROW + supplement.SPACES_CONCURRENCY and max(busy) <= 2
+    assert report["failed_pages"] == 31 and report["pages"] == 32
+    _pages(monkeypatch, [_hundred(1), 403, _hundred(3)])
+    with pytest.raises(TransportError):
+        await _spaces(factory, {})
+
+
+async def test_spaces_count_calls_and_stop_at_the_daily_limit(client, monkeypatch, fast):
+    factory = client.app.state.session_factory
+    monkeypatch.setattr(supplement, "SPACES_DAILY_CALLS", 3)
+    calls, report = _pages(monkeypatch, [_hundred(1), _hundred(2), _hundred(3), _hundred(4), _hundred(5)[:1]]), {}
+    assert len(await _spaces(factory, report)) == 300
+    assert sorted(calls) == [1, 2, 3] and report["failed_pages"] == 2
+    async with factory() as session:
+        assert await session.scalar(select(ProviderDailyCalls.calls).where(ProviderDailyCalls.operation == "15099883")) == 3
+    with pytest.raises(DailyLimitReached):
+        await _spaces(factory, {})
+
+
+async def test_spaces_start_no_page_after_the_time_for_one_run(client, monkeypatch, fast):
+    monkeypatch.setattr(supplement, "SPACES_RUN_SECONDS", -1)
+    calls = _pages(monkeypatch, [_hundred(1), _hundred(2)[:50]])
+    assert len(await _spaces(client.app.state.session_factory, {})) == 100 and calls == [1]
+
+
+def test_spaces_stay_valid_until_the_next_run_is_saved():
+    # 회차가 가장 길 때도 첫 쪽의 값이 다음 저장까지 남는다.
+    assert timedelta(hours=1, seconds=supplement.SPACES_RUN_SECONDS + supplement.SPACES_PAGE_SECONDS) < SPACES_STALE_AFTER
 
 
 async def test_a_failed_body_with_http_200_keeps_the_last_spaces(client, monkeypatch):
@@ -133,15 +260,18 @@ async def test_a_failed_body_with_http_200_keeps_the_last_spaces(client, monkeyp
 
 
 def test_old_spaces_are_marked_stale(client):
-    async def save(at):
+    async def save(received):
         async with client.app.state.session_factory.begin() as session:
-            await publish(session, "parking-spaces", [{"provider_id": "A", "available_spaces": 1}], at)
+            await publish(session, "parking-spaces", [
+                {"provider_id": "A", "available_spaces": 1, "availability_collected_at": received.isoformat()}], now_utc())
 
     path = "/v1/transport/mobility/parking-spaces"
     asyncio.run(save(now_utc() - SPACES_STALE_AFTER - timedelta(seconds=1)))
-    assert client.get(path).json()["items"][0]["is_stale"] is True
+    old = client.get(path).json()["items"][0]
+    assert old["is_stale"] is True and old["available_spaces"] is None
     asyncio.run(save(now_utc()))
-    assert client.get(path).json()["items"][0]["is_stale"] is False
+    new = client.get(path).json()["items"][0]
+    assert new["is_stale"] is False and new["available_spaces"] == 1
 
 
 @pytest.mark.parametrize(("error", "expected"), [
@@ -149,13 +279,29 @@ def test_old_spaces_are_marked_stale(client):
     (TransportError("x", 403), True), (ApiErrorResponse("30", "x"), True),
     (KrairportServerError("x"), False), (TransportError("x", 500), False), (ApiErrorResponse("22", "x"), False),
 ])
-async def test_only_missing_permission_becomes_application_required(monkeypatch, error, expected):
+async def test_only_missing_permission_becomes_application_required(client, monkeypatch, error, expected):
     async def fail(*_args, **_kwargs):
         raise error
 
     monkeypatch.setattr(supplement, "parking_spaces", fail)
+    factory = client.app.state.session_factory
     with pytest.raises(supplement.ApplicationRequired if expected else type(error)):
-        await supplement.collect(None, "parking-spaces", "fixture", now_utc(), {})
+        await supplement.collect(factory, "parking-spaces", "fixture", now_utc(), {})
+    # 받아 오던 자료가 거절되면 신청 전이 아니라 실패다.
+    async with factory.begin() as session:
+        await publish(session, "parking-spaces", [{"provider_id": "A"}], now_utc())
+    with pytest.raises(type(error)):
+        await supplement.collect(factory, "parking-spaces", "fixture", now_utc(), {})
+
+
+@pytest.mark.parametrize("dataset", ["small-ferry", "ferry-license", "ferry-facility", "ferry-booking"])
+async def test_public_files_never_wait_for_an_application(client, monkeypatch, dataset):
+    async def refuse(*_args):
+        raise KricAuthError("HTTP 403")
+
+    monkeypatch.setattr(supplement, "_ferry", refuse)
+    with pytest.raises(KricAuthError):
+        await supplement.collect(client.app.state.session_factory, dataset, "fixture", now_utc(), {})
 
 
 def test_sdk_reads_the_realtime_operation():

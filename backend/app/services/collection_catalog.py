@@ -25,7 +25,9 @@ from kortravelcommon.collection_spec import (
 
 from app.core.config import get_settings
 from app.services.airport_departure import INTERVAL as AIRPORT_DEPARTURE_INTERVAL
+from app.services.airport_departure import PARTS as AIRPORT_DEPARTURE_PARTS
 from app.services.ev_status import INTERVAL as EV_STATUS_INTERVAL
+from app.services.supplement_collection import SPACES_DAILY_CALLS
 
 #: 사건 돌발·소통·주차를 5분마다 받는다. 정각의 다른 작업을 피해 1분에 시작한다.
 REALTIME_INTERVAL_MINUTES = 5
@@ -59,8 +61,8 @@ MOBILITY_CRONS = {
     "ferry-license": "10 2 15 * *",
     "ferry-facility": "10 2 16 * *",
     "ferry-booking": "10 2 17 * *",
-    # 한 쪽에 몇 건까지 받을 수 있는지 아직 모른다(2027-01-02에는 100건도 실패했다). 확인하기 전에는 켜지 않는다.
-    "parking-spaces": "7,37 6-22 * * *",
+    # 쉰 쪽을 둘씩 받아 십 분쯤 걸린다. 하루 850번쯤이고 한도는 10,000번이다.
+    "parking-spaces": "7 6-22 * * *",
 }
 
 _FREE = "이용허락범위 제한 없음"
@@ -199,8 +201,8 @@ _ENTRIES = (
     _spec("mobility_ferry_booking_collection", "울릉도·독도 여객선 예약처", "reference", "선사의 전화와 예약 사이트",
           MOBILITY_CRONS["ferry-booking"], "원천이 한 해에 한 번 바뀐다.", api="15052157", source="경상북도", **_PUBLIC_FILE),
     _spec("mobility_parking_spaces_collection", "주차장의 남은 자리", "realtime", "주차장마다 지금 남은 주차면 수",
-          MOBILITY_CRONS["parking-spaces"], "원천이 느려 간격은 다시 재고 정한다.", api="15099883", source="한국교통안전공단",
-          quota=Quota(daily_limit=10000), edit=EditRule(locked_reason="한 번에 받을 수 있는 크기를 확인한 뒤 간격을 정한다")),
+          MOBILITY_CRONS["parking-spaces"], "원천이 느려 한 번에 십 분쯤 걸린다. 앞 회차가 돌고 있으면 건너뛴다.", api="15099883", source="한국교통안전공단",
+          quota=Quota(daily_limit=10000, daily_share=SPACES_DAILY_CALLS), edit=EditRule(locked_reason="받는 데 걸리는 시간과 오래됨 기준에 맞춘 간격이다")),
     _spec("highway_retention", "고속도로 자료 정리", INTERNAL, "보존 기간이 지난 고속도로 소통과 돌발을 지운다",
           HIGHWAY_RETENTION_SCHEDULE_CRON, "실시간 수집과 겹치지 않는 새벽이다.", edit=EditRule(locked_reason="운영 작업")),
     _spec("parking_statistics_archive", "주차 통계 보관", INTERNAL, "지난 공항 주차 자료를 통계로 옮긴다",
@@ -243,11 +245,12 @@ EV_STATUS = LoopCollection(
     apply_url=_portal("15076352"), docs_url=_portal("15076352"),
 )
 
-#: 네 API의 한도가 서로 다르다. 앱은 API마다 따로 세어 멈춘다(`airport_departure.PARTS`).
+#: 한도와 오늘 부른 수는 네 API를 더한 값이다. 앱은 API마다 따로 세어 멈춘다(`airport_departure.PARTS`).
 AIRPORT_DEPARTURE = LoopCollection(
     name="airport_departure", interval=AIRPORT_DEPARTURE_INTERVAL, label="공항 출발 혼잡과 대기", kind="realtime",
     provides="다섯 공항의 국내선 혼잡도와 구간별 소요시간, 인천공항 출국장 대기. 공항이 쉬는 시간에는 부르지 않는다",
-    source="한국공항공사, 인천국제공항공사", source_update=_REALTIME, terms=_FREE, quota=Quota(daily_limit=1000),
+    source="한국공항공사, 인천국제공항공사", source_update=_REALTIME, terms=_FREE,
+    quota=Quota(daily_limit=sum(part.daily_limit for part in AIRPORT_DEPARTURE_PARTS)),
     apply_url=_portal("15148225"), docs_url=_portal("15148225"),
 )
 

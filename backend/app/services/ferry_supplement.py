@@ -5,9 +5,13 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
+from sqlalchemy import Text, cast, or_, select
+
+from app.core.time_utils import serialize_utc
+from app.models import MobilityRecord as Record
 from app.services.ferry_forecast import port_codes, vessel_key
 from app.services.ferry_specs import listed as vessel_specs
-from app.services.ferry_supplement_collection import BOOKING, FACILITY, LICENSE, MONTHLY, STOPS, saved
+from app.services.ferry_supplement_collection import BOOKING, FACILITY, LICENSE, MONTHLY, STOPS, operated_ratio, saved
 from app.services.rail_maritime_collection import MARITIME_SOURCE, port_table
 
 #: 인천시 여객선 운임 지원(바다패스)의 공식 안내. 금액과 자격은 해마다 바뀌어 옮기지 않는다.
@@ -28,6 +32,9 @@ async def mark_current(session, items: list[dict[str, Any]]) -> None:
 
 async def annotate(session, source: str, port_id: str, port_name: str, departures: list[dict[str, Any]]) -> dict[str, Any]:
     """시간표의 출발편에 실을 수 있는 차량 대수와 예약처를 더하고, 이 시간표에 붙일 안내를 준다. 모르면 null이다."""
+    supported = source == MARITIME_SOURCE and port_id in SUPPORT_PORTS
+    if not departures:
+        return dict(notices=[SUPPORT_NOTICE] if supported else [])
     capacities: dict[str, set[int]] = {}
     for row, _ in await saved(session, LICENSE):
         if row["vehicle_capacity"] is not None:
@@ -40,7 +47,6 @@ async def annotate(session, source: str, port_id: str, port_name: str, departure
         if row["booking_url"]:
             sites.setdefault(vessel_key(row["name"]), set()).add(row["booking_url"])
 
-    supported = source == MARITIME_SOURCE and port_id in SUPPORT_PORTS
     for row in departures:
         key, places = vessel_key(row["vessel_name"]), [port_name, *(place["port_name"] for place in row["destinations"])]
         number = _only(numbers.get(key))
@@ -55,16 +61,52 @@ def _only(values: set | None) -> Any:
     return next(iter(values)) if values and len(values) == 1 else None
 
 
+async def _rows(session, dataset: str, *conditions) -> list[dict[str, Any]]:
+    return list(await session.scalars(select(Record.payload).where(Record.dataset == dataset, *conditions).order_by(Record.ordinal)))
+
+
+async def _received(session, dataset: str) -> datetime | None:
+    at = await session.scalar(select(Record.collected_at).where(Record.dataset == dataset, Record.ordinal == 0))
+    return serialize_utc(at) if at else None
+
+
+async def _latest_month(session, scope: str) -> str | None:
+    # 한쪽 통계는 최근 달부터 저장되어 있다.
+    return await session.scalar(select(Record.payload["month"].as_string()).where(
+        Record.dataset == MONTHLY, Record.match_key.startswith(f"{scope}:")).order_by(Record.ordinal).limit(1))
+
+
+def _sum(values: list[int | None]) -> int | None:
+    return None if None in values else sum(values)
+
+
+def _by_month(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """한 항구의 기항지 코드가 둘이면 같은 달을 더해 한 줄로 만든다. 한쪽 값을 모르면 합도 모른다."""
+    months: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        months.setdefault(row["month"], []).append(row)
+    merged = []
+    for month, same in sorted(months.items(), reverse=True):
+        if len(same) > 1:
+            code = "+".join(sorted(row["code"] for row in same))
+            counts = {name: _sum([row[name] for row in same]) for name in ("planned_sailings", "operated_sailings", "weather_cancellations")}
+            same = [{**same[0], "provider_id": f"{same[0]['scope']}:{code}:{month}", "code": code, **counts,
+                     "operated_ratio": operated_ratio(counts["planned_sailings"], counts["operated_sailings"])}]
+        merged += same
+    return merged
+
+
 async def port_supplement(session, source: str, port_id: str) -> dict[str, Any]:
-    """항구 하나의 기항 항로, 월별 운항, 시설. KOMSA 기항지 코드로 잇고, 코드가 없는 시설은 항로와 항구 이름이 모두 같을 때만 잇는다."""
+    """항구 하나의 기항 항로, 월별 운항, 시설. KOMSA 기항지 코드로 잇고, 코드가 없는 시설은 항로와 항구 이름이 모두 같을 때만 잇는다.
+
+    통계가 수천 줄이라 이 항구의 행만 DB에서 골라 읽는다.
+    """
     codes = port_codes(source, port_id)
-    stops, statistics = await saved(session, STOPS), await saved(session, MONTHLY)
-    by_code: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for row, _ in statistics:
-        by_code.setdefault((row["scope"], row["code"]), []).append(row)
+    text = cast(Record.payload, Text)
+    stops = await _rows(session, STOPS, or_(*(text.contains(f'"{code}"', autoescape=True) for code in codes))) if codes else []
     routes: dict[str, dict[str, Any]] = {}
     names = set()
-    for row, _ in stops:
+    for row in stops:
         here = {stop["port_name"] for stop in row["stops"] if stop["port_code"] in codes}
         if not here:
             continue
@@ -72,17 +114,25 @@ async def port_supplement(session, source: str, port_id: str) -> dict[str, Any]:
         # 통계의 항로코드는 면허항로 코드다. 면허 하나에 운항항로가 수십 개라 면허로 묶는다.
         route = routes.setdefault(row["licensed_route_code"], dict(
             source=row["source"], licensed_route_code=row["licensed_route_code"], licensed_route_name=row["licensed_route_name"],
-            monthly=by_code.get(("route", row["licensed_route_code"]), []), services=[]))
+            recently_operated=None, monthly=[], services=[]))
         # 요일이나 시각만 달라 기항 순서가 같은 운항항로는 한 번만 준다.
         if all(service["stops"] != row["stops"] for service in route["services"]):
             route["services"].append(dict(name=row["name"], operating_route_code=row["operating_route_code"], stops=row["stops"]))
-    facilities = await saved(session, FACILITY)
+    monthly = []
+    if codes:
+        keys = [f"port:{code}" for code in codes] + [f"route:{code}" for code in routes]
+        for row in await _rows(session, MONTHLY, Record.match_key.in_(keys)):
+            if row["scope"] == "port":
+                monthly.append(row)
+                continue
+            route = routes[row["code"]]
+            route["monthly"].append(row)
+            # 통계에 없다고 쉬는 항로라고는 말할 수 없어 나머지는 비운다.
+            route["recently_operated"] = route["recently_operated"] or bool(row["operated_sailings"]) or None
+    facilities = await _rows(session, FACILITY, Record.payload["name"].as_string().in_({name for _, name in names})) if names else []
     return dict(
-        routes=list(routes.values()), monthly=[row for code in codes for row in by_code.get(("port", code), [])],
-        latest_month={scope: max((row["month"] for row, _ in statistics if row["scope"] == scope), default=None) for scope in ("port", "route")},
-        facilities=[row for row, _ in facilities if (row["route_name"], row["name"]) in names],
-        collected_at=dict(routes=_latest(stops), monthly=_latest(statistics), facilities=_latest(facilities)))
-
-
-def _latest(rows: list[tuple[dict[str, Any], datetime]]) -> datetime | None:
-    return rows[0][1] if rows else None
+        routes=sorted(routes.values(), key=lambda route: not route["recently_operated"]), monthly=_by_month(monthly),
+        latest_month={scope: await _latest_month(session, scope) for scope in ("port", "route")},
+        facilities=[row for row in facilities if (row["route_name"], row["name"]) in names],
+        collected_at=dict(routes=await _received(session, STOPS), monthly=await _received(session, MONTHLY),
+                          facilities=await _received(session, FACILITY)))

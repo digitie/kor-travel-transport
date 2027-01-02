@@ -144,12 +144,157 @@ def test_a_gate_sent_twice_keeps_the_later_time(client):
     assert [gate["wait_minutes"] for gate in _rows(factory)["departure-wait-t1"]["items"]] == [60]
 
 
-def test_gates_that_closed_leave_an_empty_list(client):
+def test_gates_that_closed_leave_an_empty_list(client, monkeypatch):
+    """운영 시간이 지나면 부르지 않고, 닫기 전에 받은 대기 시간도 보이지 않는다."""
     factory = client.app.state.session_factory
     _poll(factory, Client())
-    _poll(factory, Client(gates=False), NOON + timedelta(minutes=5))
+    night, source = NOON.replace(hour=20, minute=30), Client(gates=False)
+    _poll(factory, source, night)
+    assert not [name for name in source.calls if name.startswith("departure-wait")]
+    monkeypatch.setattr(departure, "now_utc", lambda: night)
+    body = client.get("/v1/transport/airports/ICN/departure").json()
+    assert body["departure_gates"] == [] and {row["status"] for row in body["sources"]} == {"closed"}
+
+
+def test_empty_answer_while_a_gate_should_be_open_is_a_failure(client, monkeypatch):
+    factory = client.app.state.session_factory
+    _poll(factory, Client())
+    later = NOON + timedelta(minutes=5)
+    assert _poll(factory, Client(gates=False), later)["departure-wait-t1"] == "failed"
     row = _rows(factory)["departure-wait-t1"]
-    assert (row["status"], row["items"], row["gate_hours"]) == ("closed", [], {"DG2_E": "05:00~20:00"})
+    assert row["items"][0]["wait_minutes"] == 60 and datetime.fromisoformat(row["collected_at"]) == NOON
+    monkeypatch.setattr(departure, "now_utc", lambda: NOON + timedelta(minutes=20))
+    body = client.get("/v1/transport/airports/ICN/departure").json()
+    assert [gate["is_stale"] for gate in body["departure_gates"]] == [True, True]
+    assert {row["status"] for row in body["sources"]} == {"failed"}
+
+
+def test_first_empty_answer_is_closed_because_hours_are_unknown(client):
+    factory = client.app.state.session_factory
+    assert _poll(factory, Client(gates=False))["departure-wait-t1"] == "closed"
+
+
+def test_hours_of_a_gate_that_disappeared_are_forgotten():
+    hours = {"gate_hours": {"DG9_E": "00:00~24:00"}, "gate_seen": {}}
+    assert departure.resting(hours, NOON) is False and departure.resting({}, NOON) is False
+
+
+def test_a_gate_unseen_for_a_week_no_longer_keeps_the_airport_open(client):
+    class AllDay(Client):
+        async def departure_gate_waits(self, *, terminal):
+            (row,) = await super().departure_gate_waits(terminal=terminal)
+            return [row, row.model_copy(update={"gate_id": "DG9_E", "operating_hours": "00:00~24:00"})]
+
+    factory = client.app.state.session_factory
+    _poll(factory, AllDay())
+    _poll(factory, Client(), NOON + timedelta(days=6))
+    assert set(_rows(factory)["departure-wait-t1"]["gate_hours"]) == {"DG2_E", "DG9_E"}
+    _poll(factory, Client(), NOON + timedelta(days=8))
+    assert set(_rows(factory)["departure-wait-t1"]["gate_hours"]) == {"DG2_E"}
+
+
+def test_refusal_after_success_is_a_failure(client, caplog):
+    factory = client.app.state.session_factory
+    _poll(factory, Client())
+    later = NOON + timedelta(minutes=5)
+    source = Client({"congestion-v1": KrairportAuthError("DEADLINE HAS EXPIRED")})
+    assert _poll(factory, source, later)["congestion"] == "failed"
+    assert "congestion refused error=KrairportAuthError" in caplog.text and "EXPIRED" not in caplog.text
+    assert len(_rows(factory)["congestion"]["items"]) == 5
+    # 다음 회차에도 다시 묻는다. 여섯 시간을 쉬지 않는다.
+    _poll(factory, source, later + departure.INTERVAL)
+    assert source.calls.count("congestion-v1") == 2
+
+
+def test_airport_missing_in_both_operations_keeps_its_last_value(client, monkeypatch, caplog):
+    class Short(Client):
+        def _codes(self, operation):
+            return ("GMP", "PUS", "TAE", "CJU")
+
+    factory = client.app.state.session_factory
+    _poll(factory, Client())
+    later = NOON + timedelta(minutes=20)
+    assert _poll(factory, Short(clock="12:20"), later)["congestion"] == "ok"
+    assert "congestion airports missing=CJJ" in caplog.text
+    monkeypatch.setattr(departure, "now_utc", lambda: later)
+    kept = client.get("/v1/transport/airports/CJJ/departure").json()["congestion"]
+    assert kept["is_stale"] and datetime.fromisoformat(kept["collected_at"]) == NOON and kept["overall_level"] == 2
+    assert client.get("/v1/transport/airports/GMP/departure").json()["congestion"]["is_stale"] is False
+
+    async def note():
+        async with factory() as session:
+            return (await departure.loop_state(session, True)).runs[0].note
+    assert asyncio.run(note()) == "응답에 없어 직전 값을 둔 공항 CJJ"
+
+
+def test_second_operation_may_fail_without_losing_the_first(client):
+    factory = client.app.state.session_factory
+    source = Client({"congestion-v2": KrairportServerError("x")}, v1=("GMP", "CJU"))
+    assert _poll(factory, source)["congestion"] == "ok"
+    assert [item["airport_code"] for item in _rows(factory)["congestion"]["items"]] == ["GMP", "CJU"]
+
+
+def _congestion(factory):
+    return datetime.fromisoformat(_rows(factory)["congestion"]["items"][0]["observed_at"])
+
+
+def test_a_stopped_clock_never_becomes_today(client):
+    factory = client.app.state.session_factory
+    first = NOON.replace(minute=0)
+    _poll(factory, Client())
+    # 밤을 지나 다음 날에도 같은 시각을 준다. 그 시각 무렵에도 어제 값이다.
+    for hours in (6, 20, 23.9, 24, 48):
+        _poll(factory, Client(), NOON + timedelta(hours=hours))
+        assert _congestion(factory) == first
+
+
+def test_the_same_clock_on_another_day_is_new_only_when_something_else_changed(client):
+    class Busier(Client):
+        async def airport_congestion(self, *, operation):
+            return [row.model_copy(update={"overall_level": 4}) for row in await super().airport_congestion(operation=operation)]
+
+    factory, first = client.app.state.session_factory, NOON.replace(minute=0)
+    _poll(factory, Client())
+    # 하루 동안 한 번도 받지 못했다. 값까지 같으면 가를 수 없어 오래된 쪽으로 둔다.
+    _poll(factory, Client(), NOON + timedelta(days=1))
+    assert _congestion(factory) == first
+    _poll(factory, Busier(), NOON + timedelta(days=2))
+    assert _congestion(factory) == first + timedelta(days=2)
+    # 사이에 다른 시각이 한 번이라도 오면 다음 날의 같은 시각은 새 값이다.
+    _poll(factory, Busier(clock="12:10"), NOON + timedelta(days=2, minutes=10))
+    _poll(factory, Busier(), NOON + timedelta(days=3))
+    assert _congestion(factory) == first + timedelta(days=3)
+
+
+def test_a_time_far_ahead_of_now_is_not_trusted():
+    def stale(minutes):
+        return departure._with_freshness({"observed_at": (NOON + timedelta(minutes=minutes)).isoformat()}, None, NOON)["is_stale"]
+    assert [stale(minutes) for minutes in (-16, -15, 0, 10, 11)] == [True, False, False, False, True]
+
+
+def test_age_leaves_out_closing_hours(client):
+    congestion, gates = departure.PARTS[0], departure.PARTS[2]
+    last = NOON.replace(hour=22, minute=55)
+    state = {"collected_at": last.isoformat()}
+    assert departure.age_seconds(congestion, {}, NOON) is None
+    # 밤새 쉰 여섯 시간은 들지 않는다.
+    assert departure.age_seconds(congestion, state, last + timedelta(hours=6)) <= 600
+    assert departure.age_seconds(congestion, state, last + timedelta(hours=7)) > 3000
+    assert departure.age_seconds(congestion, {"collected_at": NOON.isoformat()}, NOON + timedelta(minutes=31)) == 1800
+    # 모두 비운영이라고 답해 30분 뒤에 다시 묻기로 한 동안도 들지 않는다.
+    waiting = {"collected_at": NOON.isoformat(), "next_call_at": (NOON + departure.CLOSED_RETRY).isoformat()}
+    assert departure.age_seconds(congestion, waiting, NOON + timedelta(minutes=40)) == 600
+    hours = {"collected_at": NOON.isoformat(), "gate_hours": {"DG2_E": "05:00~13:03"}}
+    assert departure.age_seconds(gates, hours, NOON + timedelta(hours=10)) <= 3600
+    assert departure.age_seconds(gates, {"collected_at": NOON.isoformat()}, NOON + timedelta(days=30)) == 86400
+
+    factory = client.app.state.session_factory
+    _poll(factory, Client({"process-time-v1": KrairportAuthError("no")}), now_utc())
+
+    async def ages():
+        async with factory() as session:
+            return await departure.ages(session)
+    assert "process-time" not in asyncio.run(ages())
 
 
 @pytest.mark.parametrize(("clock", "received", "expected"), [

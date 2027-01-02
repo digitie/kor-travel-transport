@@ -543,7 +543,8 @@ class FerryMonthlyOut(_StateModel):
     provider_id: str
     source: str
     scope: Literal["port", "route"] = Field(description="출발 항구의 통계인가 면허항로의 통계인가.")
-    code: str = Field(description="`scope`에 따라 KOMSA 기항지 코드나 면허항로 코드다.")
+    code: str = Field(
+        description="`scope`에 따라 KOMSA 기항지 코드나 면허항로 코드다. 한 항구의 코드가 둘이면 `+`로 이어 적고 값은 더한 것이다.")
     month: str = Field(description="YYYYMM")
     planned_sailings: int | None
     operated_sailings: int | None
@@ -551,7 +552,8 @@ class FerryMonthlyOut(_StateModel):
         description="계획한 편에 견준 운항한 편의 비율. Transport가 계산한다. 나머지가 모두 결항은 아니다. 계획이 적으면 크게 흔들리므로 편수와 "
                     "함께 보여 준다. 계획이 없으면 null.")
     weather_cancellations: int | None = Field(
-        description="원천이 적은 기상특보 취소 건수. 계획과 운항의 차이와 크게 다르고, 항구와 항로의 통계끼리도 다르다.")
+        description="원천이 적은 기상특보 취소 건수. 계획과 운항의 차이와 크게 다르고, 항구와 항로의 통계끼리도 다르다. 그 달의 모든 줄이 0이면 "
+                    "세지 않은 달로 보고 null로 준다(2025-08과 2025-09의 항구 통계). null은 취소가 없었다는 뜻이 아니다.")
 
 
 class FerryServiceOut(_StateModel):
@@ -564,8 +566,12 @@ class FerryRouteOut(_StateModel):
     source: str
     licensed_route_code: str
     licensed_route_name: str | None
+    recently_operated: Literal[True] | None = Field(
+        description="항로 통계의 최근 열두 달(`latest_month.route`까지)에 운항한 기록이 있으면 true. null은 모른다는 뜻이고 쉬는 항로라는 뜻이 아니다. "
+                    "항로 통계를 아직 받지 않았으면 모두 null이다.")
     monthly: list[FerryMonthlyOut] = Field(description="이 면허항로의 월별 통계. 최근 달부터다.")
-    services: list[FerryServiceOut] = Field(description="이 항구에 들르는 운항항로. 기항 순서가 같은 것은 하나만 준다.")
+    services: list[FerryServiceOut] = Field(
+        description="기항 순서에 이 항구가 적힌 운항항로. 원천 목록에는 지금 다니지 않는 것도 있다. 기항 순서가 같은 것은 하나만 준다.")
 
 
 class FerryStatisticsMonths(_StateModel):
@@ -598,7 +604,9 @@ class FerrySupplementTimes(_StateModel):
 class FerrySupplementData(_StateModel):
     port_key: str
     port_name: str
-    routes: list[FerryRouteOut] = Field(description="이 항구에 들르는 항로. KOMSA 기항지 코드가 확인된 항구에만 있다.")
+    routes: list[FerryRouteOut] = Field(
+        description="기항 순서에 이 항구가 적힌 면허항로. 지금 다닌다는 뜻은 아니다. 최근 운항 기록이 있는 항로(`recently_operated`)가 먼저다. "
+                    "KOMSA 기항지 코드가 확인된 항구에만 있다.")
     monthly: list[FerryMonthlyOut] = Field(description="이 항구에서 떠난 편의 월별 통계. 최근 달부터다.")
     latest_month: FerryStatisticsMonths = Field(description="통계의 기준 월. 원천이 몇 달씩 늦으므로 화면에 함께 적는다.")
     facilities: list[FerryFacilityOut] = Field(description="항로와 항구 이름이 모두 같은 시설만 준다.")

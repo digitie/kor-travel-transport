@@ -239,7 +239,7 @@ class AirportObserved(BaseModel):
 
     observed_at: datetime | None
     collected_at: datetime | None = Field(description="앱이 받은 시각")
-    is_stale: bool = Field(description="기준 시각(없으면 받은 시각)에서 15분이 지났다")
+    is_stale: bool = Field(description="기준 시각(없으면 받은 시각)에서 15분이 지났거나, 기준 시각이 지금보다 10분 넘게 앞선다")
 
 
 class AirportCongestionStatus(AirportObserved):
@@ -291,11 +291,13 @@ class AirportBusItem(BaseModel):
     category: str | None
     boarding_location: str | None
     route: str | None
-    cash_fare: int | None
-    card_fare: int | None
-    first_time: str | None
-    last_time: str | None
-    interval: str | None
+    suspended: bool = Field(
+        description="제공기관이 간격 칸에 운행 중지나 중단이라고 적었다. 2020년 안내가 남아 있을 수 있어 지금도 쉬는지는 운수사에 확인해야 한다")
+    cash_fare: int | None = Field(description="현금 요금(원). 원천이 0이거나 비어 있으면, 또는 중단된 노선이면 null이다. 무료라는 뜻이 아니다")
+    card_fare: int | None = Field(description="카드 요금(원). null의 뜻은 현금 요금과 같다")
+    first_time: str | None = Field(description="공항에서 떠나는 첫차. 제공기관의 글 그대로이고 중단된 노선이면 null이다")
+    last_time: str | None = Field(description="공항에서 떠나는 막차. 24시를 넘긴 시각(24:50)도 있다. 중단된 노선이면 null이다")
+    interval: str | None = Field(description="운행 간격이나 시간표, 중단 안내. 제공기관의 글 그대로라 오래된 안내가 섞여 있다")
     contact: str | None
 
 

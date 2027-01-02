@@ -110,6 +110,7 @@ MAX_RUNTIME_SECONDS = 14400
 #: op 안의 cancellation deadline은 run **시작** 기준 남은 예산과 op 상한 중 작은 값이다(`_run_deadline_seconds`) — step이
 #: 여럿이어도 run monitoring보다 먼저 끝나 실패를 직접 기록한다.
 #: - 기준정보 파생 본문 준비: 180초(기존 값).
+#: - 주차장의 남은 자리: 한 시간 주기다. 쪽을 새로 부르는 시간이 25분(`SPACES_RUN_SECONDS`)이고 저장까지 30분이면 끝난다.
 #: 그 밖의 job은 주기가 4시간 이상이거나(유가 브라우저 수집 3.5시간 포함) 이어 하기 backfill이라 `MAX_RUNTIME_SECONDS`를 둔다.
 #: - 주차 통계 보관: provider 호출 없는 DB 작업. 정기 실행은 새 배치를 `PARKING_ARCHIVE_SCHEDULED_TIME_BUDGET_SECONDS`(240초)
 #:   안에서만 시작한다. 배치 하나가 예상보다 길어도 공항 수집(같은 run group)을 오래 막지 않게 기본 900초에서 끊는다. 긴 수동
@@ -125,6 +126,7 @@ JOB_MAX_RUNTIME_SECONDS = {
     "reference_export_prepare_job": 180,
     "parking_statistics_archive_job": 900,
     "highway_retention_job": 900,
+    "mobility_parking_spaces_collection_job": 1800,
 }
 #: 한 run에 수집 op가 여럿인 job의 op별 상한(초, op 시작부터). 근거는 위 `JOB_MAX_RUNTIME_SECONDS` 주석.
 OP_MAX_RUNTIME_SECONDS = {
@@ -2422,7 +2424,7 @@ async def _run_mobility(
         try:
             if OWNER.get() is not None:
                 factory = owned_session_factory(engine, OWNER.get())
-            async with asyncio.timeout(_run_deadline_seconds(MAX_RUNTIME_SECONDS)):
+            async with asyncio.timeout(_run_deadline_seconds(job_max_runtime_seconds(_mobility_job_name(dataset)))):
                 if (scheduled and dataset in mobility_collection.RESUMABLE
                         and await mobility_collection.finished_this_month(factory, dataset)):
                     return None
@@ -2438,6 +2440,10 @@ async def _run_mobility(
                 )
         finally:
             await engine.dispose()
+
+
+def _mobility_job_name(dataset: str) -> str:
+    return f"mobility_{dataset.replace('-', '_')}_collection_job"
 
 
 def _mobility_last_day(dataset: str) -> int:
@@ -2498,7 +2504,8 @@ def _mobility_job(dataset: str):
                 return count
             raise failure
 
-    @_jobs.job(name=f"mobility_{slug}_collection_job", tags=_REFERENCE_TAGS)
+    # 남은 자리는 매시 십 분쯤 돈다. 한 번에 하나만 도는 기준정보 묶음에 넣으면 그동안 다른 기준정보가 기다린다.
+    @_jobs.job(name=_mobility_job_name(dataset), tags=None if dataset == "parking-spaces" else _REFERENCE_TAGS)
     def snapshot_job() -> None:
         collect_snapshot()
 

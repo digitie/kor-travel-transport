@@ -40,7 +40,9 @@ def test_mobility_inventory_and_calendar():
     } | {"kric_route_collection_job_schedule", "rail_amenity_collection_job_schedule"}
     for dataset, job in dag.MOBILITY_JOBS.items():
         assert job.name == f"mobility_{dataset.replace('-', '_')}_collection_job"
-        assert job.tags["kortraveltransport/run_group"] == "reference"
+        # 매시 도는 남은 자리는 기준정보 묶음(한 번에 하나) 밖에 있다.
+        assert job.tags.get("kortraveltransport/run_group") == (None if dataset == "parking-spaces" else "reference")
+        assert job.tags["dagster/max_runtime"] == ("1800" if dataset == "parking-spaces" else str(dag.MAX_RUNTIME_SECONDS))
         assert job.tags["dagster/max_retries"] == "0"
         schedule = defs.get_schedule_def(job.name + "_schedule")
         assert schedule.job.name == job.name
@@ -56,7 +58,7 @@ def test_mobility_inventory_and_calendar():
                 datetime(2028, month, SUPPLEMENT[dataset], 2, 10, tzinfo=KST) for month in (2, 3)]
         elif dataset == "parking-spaces":
             assert [next(ticks) for _ in range(3)] == [
-                datetime(2028, 2, 1, *at, tzinfo=KST) for at in ((6, 7), (6, 37), (7, 7))]
+                datetime(2028, 2, 1, *at, tzinfo=KST) for at in ((6, 7), (7, 7), (8, 7))]
         elif dataset == "ev":
             # 매시 확인하고, 실제로 받는 때는 정기 시각과 회복뿐이다(test_mobility의 ev 일정 시험).
             assert [next(ticks) for _ in range(3)] == [datetime(2028, 2, 1, hour, 22, tzinfo=KST) for hour in range(3)]

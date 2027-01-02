@@ -16,13 +16,13 @@ from typing import Any
 
 from kortravelcommon.collection_spec import LoopRun, LoopState
 from krairport import KrairportClient, get_airport_or_none
-from krairport.exceptions import KrairportAuthError
+from krairport.exceptions import KrairportAuthError, KrairportError
 from sqlalchemy import insert, select, text, update
 
 from app.core.time_utils import SEOUL_TZ, now_utc, serialize_utc
 from app.models import MobilityRecord as Record
 from app.models import ProviderDailyCalls
-from app.services.mobility_progress import reserve_call
+from app.services.mobility_progress import DailyLimitReached, reserve_call
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,10 @@ LEVELS = {1: "원활", 2: "보통", 3: "혼잡", 4: "매우 혼잡"}
 SECTIONS = ("체크인~신분확인", "신분확인~보안검색", "보안검색~탑승", "탑승~출발")
 #: 한국공항공사 시각(`HH:MM`)에는 날짜가 없다. 이보다 더 앞선 시각은 어제로 본다.
 CLOCK_SKEW = timedelta(minutes=10)
+#: 받은 지 이보다 오래된 뒤에 온 같은 시각은, 다른 값이 바뀌었을 때만 새날의 값으로 본다. 밤에 쉬는 여섯 시간보다 길다.
+SAME_CLOCK_GAP = timedelta(hours=12)
+#: 이만큼 보이지 않은 출국장의 운영 시간은 잊는다. 없어진 출국장 때문에 쉬는 시간에도 부르지 않게 한다.
+GATE_MEMORY = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -68,7 +72,7 @@ PARTS = (
 )
 AIRPORTS = frozenset(code for part in PARTS for code in part.airports)
 #: 응답에 싣지 않는 값. 다음 호출을 정할 때만 쓴다.
-_PRIVATE = ("next_round_at", "next_call_at", "gate_hours")
+_PRIVATE = ("next_round_at", "next_call_at", "gate_hours", "gate_seen", "missing")
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -87,6 +91,19 @@ def observed_at(clock: str | None, received: datetime) -> datetime | None:
     local = received.astimezone(SEOUL_TZ)
     at = local.replace(hour=int(found[1]), minute=int(found[2]), second=0, microsecond=0)
     return at - timedelta(days=1) if at > local + CLOCK_SKEW else at
+
+
+def _basis(row: dict[str, Any], clock: str | None, saved: dict[str, Any], now: datetime) -> datetime | None:
+    """`row`의 기준 시각. 원천이 멈춰 어제의 시각을 그대로 주면 먼저 붙인 날짜를 지킨다."""
+    at = observed_at(clock, now)
+    before = next((item for item in saved.get("items") or () if item["airport_code"] == row["airport_code"]), None)
+    first = _time(before.get("observed_at")) if before else None
+    if at is None or first is None or at <= first or (at - first) % timedelta(days=1):
+        return at
+    # 시각 글자가 같다. 이어서 받던 중이면 멈춘 값이다. 오래 받지 못한 뒤라면 다른 값이 바뀌었을 때만 새날로 본다.
+    received = _time(before.get("collected_at") or saved.get("collected_at"))
+    paused = received is not None and now - received > SAME_CLOCK_GAP
+    return at if paused and any(before.get(name) != value for name, value in row.items()) else first
 
 
 def gate_open(hours: str | None, at: datetime) -> bool:
@@ -115,24 +132,50 @@ def due(part: Part, state: dict[str, Any], now: datetime) -> bool:
     if part.airports != ("ICN",):
         return now.astimezone(SEOUL_TZ).hour in KAC_HOURS
     # 운영하지 않는 출국장은 응답에서 사라진다. 지금까지 본 운영 시간으로 모두 닫힌 때를 안다.
+    return not resting(state, now)
+
+
+def resting(state: dict[str, Any], at: datetime) -> bool:
+    """운영 시간을 아는 출국장이 모두 닫힌 때인가. 아는 것이 없으면 모르므로 아니다."""
     hours = state.get("gate_hours") or {}
-    return not hours or any(gate_open(value, now) for value in hours.values())
+    return bool(hours) and not any(gate_open(value, at) for value in hours.values())
 
 
 async def _airports(factory, part: Part, call) -> list[Any]:
     """다섯 공항의 행. 명세는 v1이 김포와 제주, v2가 나머지라고 적지만 실제로는 둘 다 다섯 공항을 준다.
 
-    그래서 v1만 부르고, 빠진 공항이 있을 때만 v2로 채운다.
+    그래서 v1만 부르고, 빠진 공항이 있을 때만 v2로 채운다. v2가 실패해도 v1로 받은 공항은 쓴다.
     """
     rows = {row.airport_code: row for row in await call(operation="v1")}
     if not rows.keys() >= set(part.airports):
-        await reserve_call(factory, part.source, part.daily_limit)
-        rows = {row.airport_code: row for row in await call(operation="v2")} | rows
+        try:
+            await reserve_call(factory, part.source, part.daily_limit)
+            rows = {row.airport_code: row for row in await call(operation="v2")} | rows
+        except (KrairportError, DailyLimitReached) as error:
+            if not rows:
+                raise
+            logger.warning("airport_departure %s v2 failed error=%s", part.key, type(error).__name__)
     return [rows[code] for code in part.airports if code in rows]
 
 
-async def fetch(factory, client: KrairportClient, part: Part, now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """받은 행과, 다음 호출을 정할 때 쓸 값."""
+def _with_missing(part: Part, items: list[dict[str, Any]], saved: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """응답에 없는 공항은 직전 값과 그때 받은 시각을 그대로 둔다. 시간이 지나면 오래됨으로 보인다."""
+    found = {item["airport_code"]: item for item in items}
+    missing = [code for code in part.airports if code not in found]
+    if missing and items:
+        logger.warning("airport_departure %s airports missing=%s", part.key, ",".join(missing))
+    for item in saved.get("items") or ():
+        if item["airport_code"] in missing:
+            found[item["airport_code"]] = {**item, "collected_at": item.get("collected_at") or saved.get("collected_at")}
+    return [found[code] for code in part.airports if code in found], missing
+
+
+def _dated(row: dict[str, Any], clock: str | None, saved: dict[str, Any], now: datetime) -> dict[str, Any]:
+    return {**row, "observed_at": _iso(_basis(row, clock, saved, now))}
+
+
+async def fetch(factory, client: KrairportClient, part: Part, now: datetime, saved: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """이번에 받은 행과, 다음 호출을 정할 때 쓸 값."""
     if part.airports == ("ICN",):
         # 닫힌 출국장은 행이 사라진다. 같은 출국장이 두 번 오면 나중 시각을 쓴다.
         latest: dict[str, Any] = {}
@@ -149,24 +192,23 @@ async def fetch(factory, client: KrairportClient, part: Part, now: datetime) -> 
             smart_pass_only=(gate.terminal, gate.gate_id) == ("T1", "DG2_E"),
             observed_at=_iso(gate.observed_at),
         ) for gate in gates]
-        return items, {"gate_hours": {gate.gate_id: gate.operating_hours for gate in gates if gate.operating_hours}}
+        hours = {gate.gate_id: gate.operating_hours for gate in gates if gate.operating_hours}
+        return items, {"gate_hours": hours, "gate_seen": dict.fromkeys(hours, _iso(now))}
     if part.key == "congestion":
         # 종합 단계는 원천 값 그대로다. 세 구간이 모두 원활인데 종합이 보통인 공항도 있다.
         levels = await _airports(factory, part, client.airport_congestion)
-        return [dict(
+        return [_dated(dict(
             airport_code=row.airport_code, overall_level=row.overall_level, overall_label=LEVELS.get(row.overall_level),
             sections=[dict(name=name, level=level, label=LEVELS.get(level)) for name, level in zip(
                 SECTIONS, (row.section1_level, row.section2_level, row.section3_level))],
-            observed_at=_iso(observed_at(row.process_time, now)),
-        ) for row in levels], {}
+        ), row.process_time, saved, now) for row in levels], {}
     times = await _airports(factory, part, client.airport_process_time)
     closed = bool(times) and all(row.operating is False for row in times)
-    return [dict(
+    return [_dated(dict(
         airport_code=row.airport_code, operating=row.operating, total_seconds=row.total_seconds,
         sections=[dict(name=name, seconds=seconds) for name, seconds in zip(
             SECTIONS, (row.section1_seconds, row.section2_seconds, row.section3_seconds, row.section4_seconds))],
-        observed_at=_iso(observed_at(row.process_time, now)),
-    ) for row in times], {"next_call_at": _iso(now + CLOSED_RETRY)} if closed else {}
+    ), row.process_time, saved, now) for row in times], {"next_call_at": _iso(now + CLOSED_RETRY)} if closed else {}
 
 
 async def _lock(session) -> dict[str, dict[str, Any]]:
@@ -212,22 +254,32 @@ async def _save(factory, part: Part, now: datetime, changes: dict[str, Any]) -> 
         if (checked := _time(saved.get("checked_at"))) and checked > now:
             return  # 더 늦게 시작한 회차가 이미 썼다.
         if "gate_hours" in changes:
-            changes["gate_hours"] = {**(saved.get("gate_hours") or {}), **changes["gate_hours"]}
+            seen = {**(saved.get("gate_seen") or {}), **changes["gate_seen"]}
+            changes["gate_seen"] = {gate: at for gate, at in seen.items() if now - _time(at) <= GATE_MEMORY}
+            hours = {**(saved.get("gate_hours") or {}), **changes["gate_hours"]}
+            changes["gate_hours"] = {gate: value for gate, value in hours.items() if gate in changes["gate_seen"]}
         await _write(session, part, {**saved, "next_call_at": None, **changes, "checked_at": _iso(now)},
                      now if "collected_at" in changes else None)
 
 
-async def _receive(factory, client: KrairportClient, part: Part, now: datetime) -> str:
+async def _receive(factory, client: KrairportClient, part: Part, now: datetime, saved: dict[str, Any]) -> str:
     """자료 하나를 받아 저장한다. 실패하면 직전 값과 받은 시각을 그대로 둔다."""
     try:
         await reserve_call(factory, part.source, part.daily_limit)
-        items, extra = await fetch(factory, client, part, now)
+        items, extra = await fetch(factory, client, part, now, saved)
+        if not items and (part.airports != ("ICN",) or saved.get("gate_hours") and not resting(saved, now)):
+            raise ValueError("열려 있어야 할 공항이나 출국장이 응답에 없습니다.")
+        if part.airports != ("ICN",):
+            items, extra["missing"] = _with_missing(part, items, saved)
         changes = dict(status="ok" if items else "closed", collected_at=_iso(now), items=items, **extra)
-        if not items and part.airports != ("ICN",):
-            raise ValueError("맡은 공항이 응답에 없습니다.")
-    except KrairportAuthError:
-        # 활용 신청 전에는 늘 이 답이다. 실패로 쌓지 않고 몇 시간 뒤에 다시 본다.
-        changes = dict(status="application_required", next_call_at=_iso(now + APPLICATION_RETRY))
+    except KrairportAuthError as error:
+        if saved.get("collected_at"):
+            # 받아 오던 자료가 거절됐다. 키가 만료됐거나 승인이 풀린 것이라 조용히 넘기지 않는다.
+            logger.warning("airport_departure %s refused error=%s", part.key, type(error).__name__)
+            changes = dict(status="failed")
+        else:
+            # 활용 신청 전에는 늘 이 답이다. 실패로 쌓지 않고 몇 시간 뒤에 다시 본다.
+            changes = dict(status="application_required", next_call_at=_iso(now + APPLICATION_RETRY))
     except Exception as error:  # noqa: BLE001 - 원문에 주소와 키가 있을 수 있어 종류만 남긴다.
         logger.warning("airport_departure %s failed error=%s", part.key, type(error).__name__)
         changes = dict(status="failed")
@@ -247,7 +299,7 @@ async def poll(factory, key: str, *, now: datetime | None = None, client: Krairp
     # SDK의 재시도는 끈다. 다음 회차가 5분 뒤라 하루 몫을 재시도에 쓰지 않는다.
     client = client or KrairportClient(key, key, timeout=15, retries=0, max_rps=2)
     async with client, asyncio.timeout(ROUND_SECONDS):
-        return {part.key: await _receive(factory, client, part, now) for part in parts}
+        return {part.key: await _receive(factory, client, part, now, rows[part.key]) for part in parts}
 
 
 def _hide_keys(record: logging.LogRecord) -> bool:
@@ -271,12 +323,17 @@ async def keep_polling(factory, read_key: Callable[[], str | None]) -> None:
 
 
 def _with_freshness(item: dict[str, Any], collected: str | None, now: datetime) -> dict[str, Any]:
+    collected = item.get("collected_at") or collected
     at = _time(item.get("observed_at") or collected)
-    return {**item, "collected_at": collected, "is_stale": at is None or now - at > STALE_AFTER}
+    # 지금보다 한참 앞선 시각은 원천의 시계가 틀린 것이라 믿지 않는다.
+    return {**item, "collected_at": collected, "is_stale": at is None or not -CLOCK_SKEW <= now - at <= STALE_AFTER}
 
 
 def view(payload: dict[str, Any], now: datetime) -> dict[str, Any]:
     """한 행을 밖에 보이는 모양으로 바꾼다. 값마다 기준 시각, 받은 시각, 오래됨을 함께 싣는다."""
+    if payload["status"] != "application_required" and resting(payload, now):
+        # 출국장이 모두 닫힌 시간에는 부르지 않는다. 닫기 전에 받은 대기 시간은 보이지 않는다.
+        payload = {**payload, "status": "closed", "items": []}
     return {**{name: value for name, value in payload.items() if name not in _PRIVATE},
             "items": [_with_freshness(item, payload["collected_at"], now) for item in payload["items"]]}
 
@@ -303,6 +360,25 @@ async def airport_status(session, airport_code: str) -> dict[str, Any] | None:
                  for part in mine])
 
 
+def age_seconds(part: Part, state: dict[str, Any], now: datetime) -> int | None:
+    """마지막으로 받은 뒤 지난 초. 공항이 쉬거나 다시 묻기로 한 때를 기다린 시간은 빼고 한 회차 단위로 센다. 받은 적이 없으면 None이다."""
+    received = _time(state.get("collected_at"))
+    if received is None:
+        return None
+    start = max(received, _time(state.get("next_call_at")) or received, now - timedelta(days=1))
+    rounds = max(0, int((now - start) / INTERVAL))
+    waited = sum(due(part, state, now - INTERVAL * step) for step in range(rounds))
+    return int((waited * INTERVAL).total_seconds())
+
+
+async def ages(session) -> dict[str, int]:
+    """자료마다의 나이(초). 지표와 경보가 쓴다."""
+    now = now_utc()
+    rows = {row["provider_id"]: row for row in await session.scalars(select(Record.payload).where(Record.dataset == DATASET))}
+    found = {part.key: age_seconds(part, rows[part.key], now) for part in PARTS if part.key in rows}
+    return {key: age for key, age in found.items() if age is not None}
+
+
 async def loop_state(session, enabled: bool) -> LoopState:
     """공용 수집 목록과 시간표가 읽는 지금 상태."""
     rows = list(await session.scalars(
@@ -316,8 +392,11 @@ async def loop_state(session, enabled: bool) -> LoopState:
         last = max(checked)
         states = [row["status"] for row in rows if _time(row["checked_at"]) == last]
         waiting = sum(row["status"] == "application_required" for row in rows)
+        notes = [f"이용 신청이 필요한 자료 {waiting}개"] if waiting else []
+        if missing := sorted({code for row in rows for code in row.get("missing") or ()}):
+            notes.append(f"응답에 없어 직전 값을 둔 공항 {', '.join(missing)}")
         result = "failure" if "failed" in states else "skipped" if set(states) == {"application_required"} else "success"
         runs = [LoopRun(started_at=last, result=result,
-                        note=f"이용 신청이 필요한 자료 {waiting}개" if waiting else None)]
+                        note=". ".join(notes) or None)]
     return LoopState(enabled=enabled, next_run_at=_time(rows[0].get("next_round_at")) if enabled and rows else None,
                      calls_today=int(calls or 0), runs=runs)

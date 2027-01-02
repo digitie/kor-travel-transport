@@ -37,22 +37,25 @@ def _stop(order, code, name, *, operating="N1", licensed="L1"):
         stop_order=order, port_code=code, port_name=name, stops_forward=True, stops_reverse=None)
 
 
-def _port_month(month, code="F000", planned=100, operated=80):
+def _port_month(month, code="F000", planned=100, operated=80, weather=20):
     return FerryPortMonthlyStatistics(departure_port_code=code, departure_month=month, planned_vessels=1, operated_vessels=1,
-                                      planned_sailings=planned, operated_sailings=operated, passengers=5, weather_cancellations=20)
+                                      planned_sailings=planned, operated_sailings=operated, passengers=5, weather_cancellations=weather)
 
 
-def _route_month(month, code="N1"):
+def _route_month(month, code="N1", operated=9):
     return FerryRouteMonthlyStatistics(route_code=code, month=month, planned_vessels=1, operated_vessels=1, planned_sailings=10,
-                                       operated_sailings=9, passengers=5, weather_cancellations=1)
+                                       operated_sailings=operated, passengers=5, weather_cancellations=1)
 
 
 async def test_stops_become_one_ordered_route(client):
-    """똑같은 줄이 겹쳐 오고, 임시 항로에는 운항항로 코드가 없다."""
-    source = _client(get_ferry_route_stops=lambda: [
-        _stop(2, "F010", "비금"), _stop(1, "F000", "목포"), _stop(2, "F010", "비금"), _stop(1, "F000", "목포", operating=None),
-        _stop(1, "F000", "목포", licensed="L2")])
-    first, unnamed, other = await ferry.route_stops(client.app.state.session_factory, source, 100)
+    """똑같은 줄이 겹쳐 오고, 임시 항로에는 운항항로 코드가 없다. 기항지가 하나뿐인 항로는 뺀다."""
+    source, report = _client(get_ferry_route_stops=lambda: [
+        _stop(2, "F010", "비금"), _stop(1, "F000", "목포"), _stop(2, "F010", "비금"),
+        *(_stop(order, code, name, **which) for which in (dict(operating=None), dict(licensed="L2"))
+          for order, code, name in ((1, "F000", "목포"), (2, "F010", "비금"))),
+        _stop(1, "F000", "목포", licensed="L3"), _stop(1, "F000", "목포", licensed="L4"), _stop(2, "F000", "목포", licensed="L4")]), {}
+    first, unnamed, other = await ferry.route_stops(client.app.state.session_factory, source, 100, report)
+    assert report == {"single_stop_routes": 2}
     assert [stop["port_name"] for stop in first["stops"]] == ["목포", "비금"]
     assert unnamed["provider_id"] == "L1:목포-흑산" and other["provider_id"] == "L2:N1"
 
@@ -82,13 +85,53 @@ async def test_each_statistics_is_saved_even_when_the_other_is_not_approved(clie
     assert {item["scope"] for item in await read(lambda month: refused, routes, {})} == {"route"}
     with pytest.raises(KricAuthError):
         await read(lambda month: refused, lambda month: refused, {})
-    # 받아 오던 쪽이 거절되면 저장된 값을 지우지 않는다.
     async with factory.begin() as session:
         await publish(session, ferry.MONTHLY, only_ports, at)
-    with pytest.raises(ValueError, match="거절"):
-        await read(lambda month: refused, routes, {})
-    with pytest.raises(ValueError, match="비었습니다"):
-        await read(lambda month: [], routes, {})
+    # 받아 오던 쪽이 거절돼도 다른 쪽은 받고, 거절된 쪽은 저장된 행을 이어 쓴다. 저장한 뒤 실패로 알린다.
+    report = {}
+    both = await read(lambda month: refused, routes, report)
+    assert [item for item in both if item["scope"] == "port"] == only_ports and {item["scope"] for item in both} == {"port", "route"}
+    assert report["problem"] == "받아 오던 운항통계가 거절됐습니다."
+    # 원천이 비운 것은 실패가 아니다. 항구 통계는 2025-09가 마지막이라 스물네 달이 지나면 실제로 빈다.
+    report = {}
+    both = await read(lambda month: [], routes, report)
+    assert [item for item in both if item["scope"] == "port"] == only_ports
+    assert report["port_statistics"] == "원천이 비어 직전 자료를 둠" and "problem" not in report
+    # 새로 받은 것이 없으면 옛 행을 새 시각으로 다시 저장하지 않는다.
+    with pytest.raises(KricAuthError):
+        await read(lambda month: refused, lambda month: refused, {})
+    with pytest.raises(ValueError, match="모두 비었습니다"):
+        await read(lambda month: [], lambda month: [], {})
+
+
+async def test_a_refused_side_is_saved_and_told_as_a_failure(client, monkeypatch):
+    """저장은 하되 실행은 실패로 끝난다. 그래야 자료가 조용히 낡지 않는다."""
+    from app.services import mobility_collection
+
+    async def monthly(factory, source, at, limit, report):
+        report["problem"] = "받아 오던 운항통계가 거절됐습니다."
+        return [{"scope": "route", "code": "L1", "month": "202612"}]
+
+    monkeypatch.setattr(ferry, "monthly", monthly)
+    factory = client.app.state.session_factory
+    with pytest.raises(mobility_collection.SavedWithProblem):
+        await mobility_collection.collect(factory, ferry.MONTHLY, "fixture")
+    async with factory() as session:
+        ((row, _),) = await ferry.saved(session, ferry.MONTHLY)
+    assert row["code"] == "L1"
+
+
+async def test_a_month_without_any_weather_count_is_unknown(client):
+    """2025-08과 2025-09의 항구 통계는 계획보다 운항이 적은데도 기상 취소가 모든 줄에서 0이었다."""
+    def ports(month):
+        zero = month == "202611"
+        return [_port_month(month, code, weather=0 if zero or code == "F001" else 3) for code in ("F000", "F001")]
+
+    source = _client(get_ferry_port_monthly_statistics=ports, get_ferry_route_monthly_statistics=lambda month: [_route_month(month)])
+    items = await ferry.monthly(client.app.state.session_factory, source, now_utc().replace(year=2027, month=1, day=13), 100, {})
+    found = {(item["month"], item["code"]): item["weather_cancellations"] for item in items if item["scope"] == "port"}
+    assert found["202611", "F000"] is found["202611", "F001"] is None
+    assert (found["202612", "F000"], found["202612", "F001"]) == (3, 0)
 
 
 async def test_months_missing_in_the_source_are_looked_past(client):
@@ -228,7 +271,8 @@ def test_port_supplement_joins_by_code(ports):
         routes = await ferry.route_stops(factory, _client(get_ferry_route_stops=lambda: [
             # N2는 N1과 기항 순서가 같고, L2에는 이 항구가 없다.
             *(_stop(order, code, name, operating=operating) for operating in ("N1", "N2") for order, code, name in
-              ((1, "F000", "목포"), (2, "D010", "소청"))), _stop(1, "F000", "목포", licensed="L2")]), 100)
+              ((1, "F000", "목포"), (2, "D010", "소청"))),
+            *(_stop(order, code, name, licensed="L2") for order, code, name in ((1, "F000", "목포"), (2, "F010", "비금")))]), 100, {})
         statistics = await ferry.monthly(factory, _client(
             get_ferry_port_monthly_statistics=lambda month: [_port_month(month, code) for code in ("D010", "F000")] if month == past else [],
             get_ferry_route_monthly_statistics=lambda month: [_route_month(month, code) for code in ("L1", "L2", "N1")] if month == past else [],
@@ -240,6 +284,7 @@ def test_port_supplement_joins_by_code(ports):
     _run(ports, fill)
     data = read(MARITIME_SOURCE + ":SEA10010").json()["data"]
     (route,) = data["routes"]
+    assert route["recently_operated"] is True
     assert route["licensed_route_code"] == "L1" and [row["operating_route_code"] for row in route["services"]] == ["N1"]
     assert [(row["code"], row["operated_ratio"], row["weather_cancellations"]) for row in route["monthly"]] == [("L1", 0.9, 1)]
     assert [(row["code"], row["operated_ratio"], row["planned_sailings"]) for row in data["monthly"]] == [("D010", 0.8, 100)]
@@ -247,6 +292,64 @@ def test_port_supplement_joins_by_code(ports):
     assert [(row["name"], row["route_name"], row["reference_date"]) for row in data["facilities"]] == [("소청", "목포-흑산", "2026-05-01")]
     assert data["collected_at"]["routes"]
     assert read(KEY).json()["data"]["routes"] == [] and read(MARITIME_SOURCE + ":SEA9").json()["code"] == "NOT_FOUND"
+
+
+def _route(code, *ports):
+    return dict(provider_id=f"{code}:N1", source="15157337", name=f"운항 {code}", operating_route_code="N1", licensed_route_code=code,
+                licensed_route_name=f"면허 {code}", stops=[dict(order=order, port_code=port, port_name=port, stops_forward=True, stops_reverse=None)
+                                                         for order, port in enumerate(ports, 1)])
+
+
+def _month(scope, code, month, planned=10, operated=8, weather=1):
+    return dict(provider_id=f"{scope}:{code}:{month}", source="x", scope=scope, code=code, month=month, planned_sailings=planned,
+                operated_sailings=operated, operated_ratio=ferry.operated_ratio(planned, operated), weather_cancellations=weather)
+
+
+def test_only_routes_with_recent_sailings_are_marked(ports):
+    def routes():
+        found = ports.get(f"{PATH}/{MARITIME_SOURCE}:SEA10010/supplement", headers=HEADERS).json()["data"]["routes"]
+        return [(route["licensed_route_code"], route["recently_operated"]) for route in found]
+
+    _publish(ports, ferry.STOPS, [_route("L1", "D010", "F000"), _route("L2", "D010", "F000"), _route("L3", "D010", "F000")])
+    # 항로 통계를 받기 전에는 아무것도 모른다. 항구 통계만 있어도 같다.
+    _publish(ports, ferry.MONTHLY, [_month("port", "D010", "202509")])
+    assert routes() == [("L1", None), ("L2", None), ("L3", None)]
+    # 통계에 없거나(L1) 운항이 0인(L2) 면허는 쉰다고 말하지 않고 비운다. 다니는 항로가 먼저다.
+    _publish(ports, ferry.MONTHLY, [_month("route", "L2", "202612", operated=0), _month("route", "L3", "202612"), _month("route", "L3", "202611")])
+    assert routes() == [("L3", True), ("L1", None), ("L2", None)]
+
+
+def test_two_codes_of_one_port_become_one_row_a_month(ports, monkeypatch):
+    """덕적도 진리는 기항지 코드가 둘이다."""
+    monkeypatch.setattr(ferry_supplement, "port_codes", lambda *_: ("D059", "D015"))
+    _publish(ports, ferry.STOPS, [_route("L1", "D059", "F000")])
+    _publish(ports, ferry.MONTHLY, [
+        _month("port", "D059", "202507", 10, 8, 1), _month("port", "D059", "202506", 10, 10, 2), _month("port", "D059", "202505"),
+        _month("port", "D015", "202507", 30, 12, None), _month("port", "D015", "202506", 10, 5, 3), _month("port", "F000", "202507")])
+    data = ports.get(f"{PATH}/{MARITIME_SOURCE}:SEA10010/supplement", headers=HEADERS).json()["data"]
+    assert [(row["month"], row["code"], row["planned_sailings"], row["operated_sailings"], row["operated_ratio"], row["weather_cancellations"])
+            for row in data["monthly"]] == [
+        ("202507", "D015+D059", 40, 20, 0.5, None), ("202506", "D015+D059", 20, 15, 0.75, 5), ("202505", "D059", 10, 8, 0.8, 1)]
+
+
+def test_an_empty_timetable_reads_nothing_more():
+    import asyncio
+
+    class NoReads:
+        def __getattr__(self, name):
+            raise AssertionError(name)
+
+    async def notices(port_id):
+        return (await ferry_supplement.annotate(NoReads(), MARITIME_SOURCE, port_id, "x", []))["notices"]
+    assert asyncio.run(notices("SEA-NONE")) == []
+    assert asyncio.run(notices(next(iter(ferry_supplement.SUPPORT_PORTS)))) == [ferry_supplement.SUPPORT_NOTICE]
+
+
+def test_port_codes_are_plain_text():
+    """저장된 JSON에서 코드를 글자로 찾는다. 한글이면 다르게 적혀 찾지 못한다."""
+    from app.services.ferry_forecast import EXTRA_CODES
+
+    assert all(code.isascii() for code in (*(link.komsa_code or "" for link in PORT_LINKS.values()), *(c for cs in EXTRA_CODES.values() for c in cs)))
 
 
 def test_notice_ports_are_known_ports():

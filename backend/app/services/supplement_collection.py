@@ -1,23 +1,42 @@
 """공항버스, 국립공원 주차장, 주차장의 남은 자리, 배편 보강 자료(`ferry_supplement_collection`). `mobility_collection.collect`가 부르고 전체를 한 번에 바꾼다.
 
-어느 한 쪽이라도 실패하면 게시하지 않는다. 공개 자료는 직전 완성본 그대로다.
+어느 한 쪽이라도 실패하면 게시하지 않고 직전 완성본을 그대로 둔다. 주차장의 남은 자리만 예외로, 받은 주차장만 고친다.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
+import re
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
 
+from app.core.time_utils import now_utc
 from app.mobility import match_key
 from app.models import MobilityRecord, PublicParkingLot
 from app.services import ferry_supplement_collection as ferry
+from app.services.mobility_progress import DailyLimitReached, reserve_call
+
+logger = logging.getLogger(__name__)
 
 DATASETS = ("airport-bus", "park-parking", "parking-spaces", *ferry.DATASETS)
 BUS_PAGE_SIZE = 100
 BUS_MAX_PAGES = 20
+#: 간격 칸에 적힌 중단 안내. 2027-01-02에 김포공항 노선 열네 개에 있었다.
+SUSPENDED = re.compile(r"운행\s*(?:중지|중단)")
+#: 주차장의 남은 자리. 2027-01-02에 100줄은 20초쯤 걸렸고 더 크게는 받지 못했다. 전체는 쉰 쪽쯤이다.
+SPACES_PAGE_SIZE = 100
+SPACES_PAGE_SECONDS = 60
+SPACES_CONCURRENCY = 2
+#: 한 회차가 쪽을 새로 부르는 시간. 다음 회차(한 시간 뒤)와 남은 자리를 숨기는 기준(`mobility.SPACES_STALE_AFTER`)보다 짧다.
+SPACES_RUN_SECONDS = 25 * 60
+#: 앱이 스스로 지키는 하루 호출 수. 정기 회차는 850번쯤이다. SDK가 한 쪽을 세 번까지 다시 불러도 원천 한도 10,000번 안이다.
+SPACES_DAILY_CALLS = 1500
+#: 이만큼 이어서 실패하면 원천이 멈췄거나 한도를 넘은 것으로 보고 더 부르지 않는다.
+SPACES_MAX_FAILURES_IN_A_ROW = 5
 
 
 class ApplicationRequired(RuntimeError):
@@ -49,11 +68,14 @@ async def airport_buses(client) -> list[dict[str, Any]]:
             for line in page.items:
                 if not line.route_name:
                     raise ValueError("노선명이 없는 공항버스입니다.")
+                # 경로 칸의 "국제선 운행중단" 같은 글은 노선 전체의 중단이 아니라서 간격 칸만 본다.
+                suspended = bool(SUSPENDED.search(line.interval_description or ""))
                 values = dict(
                     airport_code=code, airport_name=get_airport(code).name_korean, name=line.route_name,
                     category=line.category, boarding_location=line.boarding_location, route=line.route_description,
-                    cash_fare=line.cash_fare, card_fare=line.card_fare, first_time=line.first_time,
-                    last_time=line.last_time, interval=line.interval_description, contact=line.contact)
+                    suspended=suspended, **{name: None if suspended else getattr(line, name) or None
+                                            for name in ("cash_fare", "card_fare", "first_time", "last_time")},
+                    interval=line.interval_description, contact=line.contact)
                 # 원천에 노선 번호 밖의 ID가 없다. 같은 번호가 타는 곳과 경로마다 따로 있어 셋으로 가른다.
                 key = "\n".join((code, line.route_name, line.boarding_location or "", line.route_description or ""))
                 items.append({"provider_id": hashlib.sha256(key.encode()).hexdigest()[:24], **values,
@@ -100,27 +122,88 @@ async def park_parking(factory, client, report: dict[str, Any]) -> list[dict[str
     return items
 
 
-async def parking_spaces(factory, client, at: datetime, report: dict[str, Any]) -> list[dict[str, Any]]:
-    """주차장의 남은 자리. 원천이 기준 시각을 주지 않아 받기 시작한 시각을 쓴다."""
-    from app.services.mobility_collection import parking_index
+async def _space_pages(factory, client) -> tuple[list[tuple[datetime, list[dict[str, Any]]]], int, bool]:
+    """받은 쪽(받은 시각과 행), 받지 못한 쪽의 수, 목록 전체를 빠짐없이 받았는가.
 
+    원천이 100줄에 20초쯤 걸려 둘씩 나눠 받는다. 첫 쪽을 받지 못하면 전체 쪽수를 모르므로 실패다.
+    """
+    async def read(page_no: int):
+        await reserve_call(factory, "15099883", SPACES_DAILY_CALLS)
+        async with asyncio.timeout(SPACES_PAGE_SECONDS):
+            page = await client.parking_info.realtime(page_no=page_no, num_of_rows=SPACES_PAGE_SIZE)
+        return now_utc(), page
+
+    clock = asyncio.get_running_loop().time
+    until = clock() + SPACES_RUN_SECONDS
+    at, first = await read(1)
+    received, in_a_row = {1: (at, first)}, 0
+    denied: Exception | None = None
+    waiting = iter(range(2, first.total_pages + 1))
+
+    async def work() -> None:
+        nonlocal denied, in_a_row
+        for page_no in waiting:
+            if denied or in_a_row >= SPACES_MAX_FAILURES_IN_A_ROW or clock() > until:
+                return
+            try:
+                received[page_no] = await read(page_no)
+                in_a_row = 0
+            except DailyLimitReached:
+                logger.warning("parking-spaces stopped at page=%d: daily call limit", page_no)
+                return
+            except Exception as error:  # noqa: BLE001 - 한 쪽의 실패로 나머지를 버리지 않는다. 원문에 주소와 키가 있을 수 있어 종류만 남긴다.
+                if _needs_application(error):
+                    denied = error
+                in_a_row += 1
+                logger.warning("parking-spaces page=%d failed error=%s", page_no, type(error).__name__)
+
+    async with asyncio.TaskGroup() as group:
+        for _ in range(SPACES_CONCURRENCY):
+            group.create_task(work())
+    if denied:
+        raise denied
+    pages = [received[page_no] for page_no in sorted(received)]
+    # 받는 사이에 전체 수가 바뀌면 줄이 밀려 빠진 곳이 있을 수 있다.
+    whole = len(received) == first.total_pages and {page.total_count for _, page in pages} == {first.total_count}
+    return [(at, [item.raw for item in page.items]) for at, page in pages], first.total_pages - len(received), whole
+
+
+async def parking_spaces(factory, client, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """주차장의 남은 자리. 원천이 기준 시각을 주지 않아 쪽을 받은 시각을 쓴다.
+
+    받지 못한 쪽이 있으면 받은 주차장만 고치고 나머지는 전에 받은 값과 시각을 그대로 둔다.
+    """
+    pages, missing, whole = await _space_pages(factory, client)
     async with factory() as session:
         known = set(await session.scalars(select(MobilityRecord.payload["provider_id"].as_string()).where(
             MobilityRecord.dataset == "parking-live")))
-    items = []
-    for identifier, row in (await parking_index(client.parking_info.realtime)).items():
-        if row is None:
-            continue  # 같은 번호가 둘이면 어느 주차장인지 알 수 없다.
-        total, reported = _count(row.get("pkfc_ParkingLots_total")), _count(row.get("pkfc_Available_ParkingLots_total"))
-        # 0이 만차인지 값을 보내지 않은 것인지 원천이 구분하지 않는다. 전체보다 많은 값도 믿지 않는다.
-        usable = bool(reported) and (not total or reported <= total)
-        items.append(dict(
-            provider_id=identifier, source="15099883", name=_text(row.get("prk_plce_nm")),
-            address=_text(row.get("prk_plce_adres")), capacity=total, reported_spaces=reported,
-            available_spaces=reported if usable else None,
-            observed_at=None, availability_collected_at=at.isoformat(), time_basis="received"))
-    report["unmatched"] = sum(item["provider_id"] not in known for item in items)
-    report["with_spaces"] = sum(item["available_spaces"] is not None for item in items)
+        before = {} if whole else {row["provider_id"]: row for row in await session.scalars(
+            select(MobilityRecord.payload).where(MobilityRecord.dataset == "parking-spaces"))}
+    fresh: dict[str, dict[str, Any] | None] = {}
+    for at, rows in pages:
+        for row in rows:
+            identifier = _text(row.get("prk_center_id"))
+            if not identifier:
+                continue
+            total, reported = _count(row.get("pkfc_ParkingLots_total")), _count(row.get("pkfc_Available_ParkingLots_total"))
+            # 0이 만차인지 값을 보내지 않은 것인지 원천이 구분하지 않는다. 2027-01-02에는 열에 일곱이 0이었다. 전체보다 많은 값도 믿지 않는다.
+            usable = bool(reported) and (not total or reported <= total)
+            item = dict(
+                provider_id=identifier, source="15099883", name=_text(row.get("prk_plce_nm")),
+                address=_text(row.get("prk_plce_adres")), capacity=total, reported_spaces=reported,
+                available_spaces=reported if usable else None,
+                observed_at=None, availability_collected_at=at.isoformat(), time_basis="received")
+            other = fresh.get(identifier, item)
+            # 줄이 밀려 같은 주차장이 두 쪽에 나오면 나중 것을 쓴다. 번호만 같고 이름이나 주소가 다르면 어느 곳인지 알 수 없다.
+            same = other is not None and (other["name"], other["address"]) == (item["name"], item["address"])
+            fresh[identifier] = max(other, item, key=lambda found: found["availability_collected_at"]) if same else None
+    items = [item for item in (before | fresh).values() if item is not None]
+    updated = [item for item in fresh.values() if item is not None]
+    report.update(complete=whole, pages=len(pages) + missing, failed_pages=missing, updated=len(updated), kept=len(items) - len(updated),
+                  unmatched=sum(item["provider_id"] not in known for item in items),
+                  with_spaces=sum(item["available_spaces"] is not None for item in updated))
+    if missing * 2 > len(pages) + missing:
+        report["problem"] = "주차장의 남은 자리를 절반도 받지 못했습니다."
     return items
 
 
@@ -135,13 +218,18 @@ def _needs_application(error: Exception) -> bool:
             or isinstance(error, ApiErrorResponse) and error.code in ("20", "30"))
 
 
+async def _received_before(factory, dataset: str) -> bool:
+    async with factory() as session:
+        return await session.scalar(select(MobilityRecord.ordinal).where(MobilityRecord.dataset == dataset).limit(1)) is not None
+
+
 async def _ferry(factory, dataset: str, key: str, at: datetime, report: dict[str, Any], limit: int) -> list[dict[str, Any]]:
     from kric import DataGoKrMaritimeClient, FerryFileClient
 
     if dataset in (ferry.STOPS, ferry.MONTHLY):
         async with DataGoKrMaritimeClient(key) as client:
             if dataset == ferry.STOPS:
-                return await ferry.route_stops(factory, client, limit)
+                return await ferry.route_stops(factory, client, limit, report)
             return await ferry.monthly(factory, client, at, limit, report)
     async with FerryFileClient() as client:
         if dataset == ferry.SMALL:
@@ -170,8 +258,9 @@ async def collect(
         from datagokr import DataGoKrClient
 
         async with DataGoKrClient(api_key=key, timeout=60, max_rps=1) as client:
-            return await parking_spaces(factory, client, at, report)
+            return await parking_spaces(factory, client, report)
     except Exception as error:
-        if _needs_application(error):
+        # 받아 오던 자료가 거절된 것은 키 만료나 승인 취소라 실패다. 키 없이 받는 파일은 신청할 것이 없다.
+        if dataset not in ferry.FILES and _needs_application(error) and not await _received_before(factory, dataset):
             raise ApplicationRequired(dataset) from None
         raise

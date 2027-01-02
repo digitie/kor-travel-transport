@@ -19,7 +19,9 @@ from app.services.mobility_progress import reserve_call
 
 STOPS, MONTHLY = "ferry-stops", "ferry-monthly"
 SMALL, LICENSE, FACILITY, BOOKING = "small-ferry", "ferry-license", "ferry-facility", "ferry-booking"
-DATASETS = (STOPS, MONTHLY, SMALL, LICENSE, FACILITY, BOOKING)
+#: 서비스 키 없이 받는 공개 파일.
+FILES = (SMALL, LICENSE, FACILITY, BOOKING)
+DATASETS = (STOPS, MONTHLY, *FILES)
 PAGE_SIZE = 100
 #: 운항노선은 7,800줄쯤이라 크게 받는다. 2027-01-02에 이 크기로 모두 받았다.
 STOPS_PAGE_SIZE = 500
@@ -49,8 +51,8 @@ async def _pages(factory, operation: str, limit: int, call, *, size: int = PAGE_
     raise ValueError("KOMSA 쪽이 너무 많습니다.")
 
 
-async def route_stops(factory, client: DataGoKrMaritimeClient, limit: int) -> list[dict[str, Any]]:
-    """운항항로마다 기항지 순서와 방향별 정차 여부. 원천에는 똑같은 줄이 겹쳐 온다."""
+async def route_stops(factory, client: DataGoKrMaritimeClient, limit: int, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """운항항로마다 기항지 순서와 방향별 정차 여부. 원천에는 똑같은 줄이 겹쳐 온다. 기항지가 하나뿐이면 항로가 아니라 뺀다."""
     routes: dict[str, dict[str, Any]] = {}
     for row in await _pages(factory, "komsa/oprt-line-info-v2", limit, client.get_ferry_route_stops, size=STOPS_PAGE_SIZE):
         # 운항항로 코드는 면허항로 안에서만 구분되고 임시 항로에는 없다. 그때는 이름으로 가른다.
@@ -64,7 +66,9 @@ async def route_stops(factory, client: DataGoKrMaritimeClient, limit: int) -> li
             route["stops"].append(stop)
     for route in routes.values():
         route["stops"].sort(key=lambda stop: stop["order"])
-    return list(routes.values())
+    kept = [route for route in routes.values() if len({stop["port_code"] for stop in route["stops"]}) > 1]
+    report["single_stop_routes"] = len(routes) - len(kept)
+    return kept
 
 
 def past_months(day: date) -> list[str]:
@@ -89,6 +93,8 @@ async def _months(factory, scope: str, api: str, operation: str, limit: int, cal
             empty.append(month)
             continue
         held += 1
+        # 2025-08과 2025-09의 항구 통계는 계획보다 운항이 적은데도 기상 취소가 모든 줄에서 0이다. 세지 않은 값이라 비운다.
+        uncounted = not any(row.weather_cancellations for row in rows)
         for row in rows:
             code, found = read(row)
             if found != month:
@@ -98,7 +104,7 @@ async def _months(factory, scope: str, api: str, operation: str, limit: int, cal
                 provider_id=f"{scope}:{code}:{month}", source=api, scope=scope, code=code, month=month,
                 planned_sailings=row.planned_sailings, operated_sailings=row.operated_sailings,
                 operated_ratio=operated_ratio(row.planned_sailings, row.operated_sailings),
-                weather_cancellations=row.weather_cancellations))
+                weather_cancellations=None if uncounted else row.weather_cancellations))
     if len({item["provider_id"] for item in items}) != len(items):
         raise ValueError("같은 코드와 달이 두 번 있습니다.")
     return items, empty
@@ -107,11 +113,14 @@ async def _months(factory, scope: str, api: str, operation: str, limit: int, cal
 async def monthly(factory, client: DataGoKrMaritimeClient, at: datetime, limit: int, report: dict[str, Any]) -> list[dict[str, Any]]:
     """출발기항지와 면허항로의 월별 계획과 운항. 원천은 몇 달씩 늦거나 비어 있어 자료가 있는 달을 거꾸로 찾는다.
 
-    활용 신청이 둘로 나뉘어 있어 한쪽만 열려도 그쪽은 저장한다. 받아 오던 쪽이 거절되거나 통째로 비면 저장된 값을 지우지 않도록 실패로 남긴다.
+    활용 신청이 둘로 나뉘어 있어 한쪽만 열려도 그쪽은 저장한다. 받아 오던 쪽이 거절되거나 통째로 비면 그쪽은 저장된 행을 이어 쓴다.
+    거절은 `report["problem"]`으로 남겨 저장한 뒤 실패로 알린다.
     """
+    before: dict[str, list[dict[str, Any]]] = {}
     async with factory() as session:
-        before = {row["scope"] for row, _ in await saved(session, MONTHLY)}
-    months, items, refused = past_months(at.astimezone(SEOUL_TZ).date()), [], None
+        for row, _ in await saved(session, MONTHLY):
+            before.setdefault(row["scope"], []).append(row)
+    months, items, received, refused = past_months(at.astimezone(SEOUL_TZ).date()), [], False, None
     for scope, api, operation, call, read in (
         ("port", "15142310", "komsa/monthly-dpt-pt-stts", client.get_ferry_port_monthly_statistics,
          lambda row: (row.departure_port_code, row.departure_month)),
@@ -121,19 +130,25 @@ async def monthly(factory, client: DataGoKrMaritimeClient, at: datetime, limit: 
         try:
             found, empty = await _months(factory, scope, api, operation, limit, call, months, read)
         except KricAuthError as error:
-            if scope in before:
-                raise ValueError("받아 오던 운항통계가 거절됐습니다.") from None
             refused = error
-            report[f"{scope}_statistics"] = "신청 필요"
+            if scope in before:
+                items += before[scope]
+                report[f"{scope}_statistics"] = "거절되어 직전 자료를 둠"
+                report["problem"] = "받아 오던 운항통계가 거절됐습니다."
+            else:
+                report[f"{scope}_statistics"] = "신청 필요"
             continue
-        if scope in before and not found:
-            raise ValueError("받아 오던 운항통계가 모두 비었습니다.")
+        received = received or bool(found)
+        if not found and scope in before:
+            items += before[scope]
+            report[f"{scope}_statistics"] = "원천이 비어 직전 자료를 둠"
+            continue
         items += found
         report[f"{scope}_latest_month"] = max((item["month"] for item in found), default="없음")
         if empty:
             report[f"{scope}_months_not_in_source"] = ", ".join(empty)
-    if refused is not None and not items:
-        raise refused
+    if not received:
+        raise refused or ValueError("운항통계가 모두 비었습니다.")
     return items
 
 
