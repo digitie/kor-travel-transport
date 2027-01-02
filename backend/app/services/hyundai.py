@@ -1,6 +1,6 @@
 """현대자동차 계정과 데이터 API에서 내 차에 필요한 호출만 부른다.
 
-토큰과 차 식별자는 로그, 예외 문구, 호출 기록에 남기지 않는다. 오류는 사유(`kind`)만 알린다.
+토큰과 차 식별자는 로그, 예외 문구, 호출 기록에 남기지 않는다. 오류는 사유(`kind`)와 번호(`code`)만 알린다.
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from math import isfinite
 from typing import Any, Literal
 from urllib.parse import quote, urlencode
@@ -32,11 +32,12 @@ KINDS = {"GN": "gasoline", "HEV": "hybrid", "PHEV": "phev", "EV": "ev", "FCEV": 
 COMBUSTION = frozenset({"gasoline", "hybrid", "phev"})
 CHARGEABLE = frozenset({"ev", "phev"})
 
-#: auth는 사용자 토큰이 거절됨, client는 앱 인증(Client ID·Secret)이 거절됨, decrypt는 저장한 값을 풀지 못함이다.
-type ErrorKind = Literal["auth", "client", "consent", "decrypt", "no_data", "unavailable"]
+#: auth는 사용자 토큰이 거절됨, client는 앱 인증(Client ID·Secret)이 거절됨, decrypt는 저장한 값을 풀지 못함,
+#: unregistered는 개발자 콘솔의 프로젝트에 등록하지 않은 차다.
+type ErrorKind = Literal["auth", "client", "consent", "decrypt", "no_data", "unavailable", "unregistered"]
 _ERRORS: dict[str, ErrorKind] = {
     "4010": "auth", "4011": "auth", "4012": "auth",
-    "5005": "consent",
+    "5005": "consent", "4051": "unregistered",
     "4006": "no_data", "4041": "no_data", "4045": "no_data", "4046": "no_data", "5032": "no_data",
 }
 #: 거리 단위 번호를 km로 바꾸는 값. 피트, km, m, 마일 순서다.
@@ -99,11 +100,17 @@ def _km(value: Any, unit: Any) -> int | None:
     return None if number is None or factor is None else round(number * factor)
 
 
-def _time(value: Any) -> datetime | None:
+def _time(value: Any, zone: tzinfo = KST) -> datetime | None:
     try:
-        return datetime.strptime(str(value), "%Y%m%d%H%M%S").replace(tzinfo=KST)
+        return datetime.strptime(str(value), "%Y%m%d%H%M%S").replace(tzinfo=zone)
     except ValueError:
         return None
+
+
+def _code(status: int, body: Mapping[str, Any]) -> str:
+    """기록해도 되는 오류 번호. 숫자가 아닌 것은 응답 문구일 수 있어 HTTP 번호로 바꾼다."""
+    code = str(body.get("errCode") or "")
+    return code if code.isascii() and code.isdecimal() and len(code) <= 5 else f"http{status}"
 
 
 class Hyundai:
@@ -135,12 +142,12 @@ class Hyundai:
                                         data={**form, "redirect_uri": self.redirect_uri})
         if status == 200 and "errCode" not in body:
             return body
-        code = str(body.get("errCode", ""))
+        code = _code(status, body)
         # 사용자 토큰을 탓하는 코드가 없는 401은 앱 인증이 틀린 것으로 본다. 연결을 만료로 굳히지 않기 위해서다.
         if status == 401 and code not in {"4003", "4011", "4012"}:
-            raise HyundaiError("client")
+            raise HyundaiError("client", code)
         rejected = status in (400, 401, 403) or code in {"4002", "4003", "4010", "4011", "4012"}
-        raise HyundaiError("auth" if rejected else "unavailable")
+        raise HyundaiError("auth" if rejected else "unavailable", code)
 
     def _issued(self, body: Mapping[str, Any]) -> Tokens:
         access, refresh, seconds = body.get("access_token"), body.get("refresh_token"), _number(body.get("expires_in"))
@@ -160,9 +167,9 @@ class Hyundai:
 
     async def _get(self, token: str, path: str) -> Mapping[str, Any]:
         status, body = await self._send("GET", f"{DATA_URL}{path}", headers={"Authorization": f"Bearer {token}"})
-        code = str(body.get("errCode") or "")
-        if status == 200 and not code:
+        if status == 200 and not body.get("errCode"):
             return body
+        code = _code(status, body)
         raise HyundaiError("auth" if status == 401 else _ERRORS.get(code, "unavailable"), code)
 
     async def cars(self, token: str) -> list[Car]:
@@ -201,8 +208,10 @@ class Hyundai:
         items = (await self._status(token, car, "/odometer")).get("odometers")
         rows = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
         last = max(rows, key=lambda item: str(item.get("timestamp") or ""), default={})
-        return Reading(_km(last.get("value"), last.get("unit")), _time(last.get("timestamp")))
+        # 같은 전송인데도 주행 가능 거리의 시각은 한국 시각이고 누적 거리의 시각은 UTC다.
+        return Reading(_km(last.get("value"), last.get("unit")), _time(last.get("timestamp"), UTC))
 
+    # 배터리와 충전의 시각은 실제 값을 본 적이 없다. 한국 시각으로 읽지만 UTC일 수도 있다.
     async def battery(self, token: str, car: str) -> Reading:
         body = await self._status(token, car, "/ev/battery")
         percent = _number(body.get("soc"))

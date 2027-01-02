@@ -2673,8 +2673,9 @@ class MyCarItem(BaseModel):
     warnings: list[MyCarWarning] | None = Field(
         description="켜진 경고등. null은 하나도 확인하지 못함")
     warnings_unknown: bool = Field(description="답이 오지 않은 경고등이 있음. 이때 빈 목록은 모두 꺼짐이 아니다")
-    failed: list[Literal["range", "battery", "charge"]] = Field(
-        description="마지막 읽기에서 오류로 읽지 못한 값. 그 값이 남아 있으면 앞서 읽은 것이고, null이면 값이 없다는 뜻이 아니다")
+    failed: list[Literal["range", "battery", "charge", "unregistered"]] = Field(
+        description="마지막 읽기에서 오류로 읽지 못한 값. 그 값이 남아 있으면 앞서 읽은 것이고, null이면 값이 없다는 뜻이 아니다. "
+                    "unregistered는 값이 아니라 까닭으로, 현대자동차 개발자 콘솔에 등록하지 않은 차라 다시 읽어도 같다")
 
 
 class MyCarState(BaseModel):

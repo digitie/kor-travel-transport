@@ -28,7 +28,7 @@ from app.main import create_app
 from app.models import MyCarConnection, MyCarGrant, MyCarVehicle
 from app.services import my_car as my_car_service
 from app.services import my_car_keys
-from app.services.hyundai import WARNINGS, Hyundai, HyundaiError
+from app.services.hyundai import KST, WARNINGS, Hyundai, HyundaiError
 from app.services.my_car import Caller, _digest
 
 OWNER, STRANGER = UUID(int=1), UUID(int=2)
@@ -63,7 +63,7 @@ class FakeHyundai:
             "dte": {"timestamp": "20270102081200", "value": 312, "unit": 1},
             "odometer": {"odometers": [
                 {"timestamp": "20270101080000", "value": 100, "unit": 1},
-                {"timestamp": "20270102081200", "value": 24180, "unit": 1}]},
+                {"timestamp": "20270101231200", "value": 24180, "unit": 1}]},
             "battery": {"soc": 42, "timestamp": "20270102081200"},
             "charging": {"batteryPlugin": 0, "batteryCharge": False, "soc": 42, "timestamp": "20270102081200"},
         }
@@ -346,7 +346,9 @@ def test_connects_and_reads_each_value_with_its_time(api, app, provider):
     assert state["state"] == "connected" and state["notice"] is None
     assert (gas["name"], gas["kind"], gas["primary"], gas["range_km"], gas["odometer_km"], gas["warnings"]) == (
         "초록 차", "gasoline", True, 312, 24180, [])
+    # 같은 전송인데 거리의 시각은 한국 시각, 누적 거리의 시각은 UTC로 온다.
     assert datetime.fromisoformat(gas["range_at"]) == datetime(2027, 1, 1, 23, 12, tzinfo=timezone.utc)
+    assert gas["odometer_at"] == gas["range_at"]
     assert gas["battery_percent"] is gas["plug"] is None
     assert (electric["name"], electric["battery_percent"], electric["plug"], electric["charging"]) == (
         "하늘 차", 42, "none", False)
@@ -591,6 +593,50 @@ def test_refresh_reads_again_but_not_twice_in_a_minute(api, app, provider):
     assert (car["range_km"], car["warnings"]) == (48, ["low_fuel"])
 
 
+@pytest.mark.parametrize("only", [None, "odometer", "tirePressure"])
+def test_unregistered_car_is_told_apart_from_an_outage(api, app, provider, caplog, only):
+    """개발자 콘솔에 등록하지 않은 차는 목록에는 있고 값만 모두 거절된다."""
+    answer = provider.respond
+    _connect(api)
+    provider.errors = {"battery": (503, "5001")}
+
+    async def refuse_gas(request):
+        path = request.url.path
+        wanted = "RAW-GAS-1" in path and (only is None or path.endswith(only))
+        # 오류 번호 자리에 차 식별자가 와도 기록하지 않는다.
+        return httpx.Response(405, json={"errCode": "4051", "errMsg": "RAW-GAS-1"}) if wanted else (
+            httpx.Response(500, json={"errCode": "RAW-EV-2"}) if path.endswith("/ev/charging") else await answer(request))
+
+    app.state.my_car.hyundai.transport = httpx.MockTransport(refuse_gas)
+    caplog.clear()
+    state = _again(api, app)
+    gas, electric = state["cars"]
+    assert state["notice"] == "read_failed"
+    assert gas["failed"] == (["range", "unregistered"] if only is None else ["unregistered"])
+    assert electric["failed"] == ["battery", "charge"]
+    assert gas["range_km"] == 312  # 앞서 읽은 값은 둔다.
+    assert "my_car_read_failed kind=unavailable,unregistered code=4051,5001,http500" in caplog.text
+    assert "RAW-" not in "\n".join(line for line in caplog.text.splitlines() if "http://testserver" not in line)
+    # 등록하면 다음 읽기부터 사라진다.
+    provider.errors = {}
+    app.state.my_car.hyundai.transport = httpx.MockTransport(answer)
+    state = _again(api, app)
+    assert state["notice"] is None and [car["failed"] for car in state["cars"]] == [[], []]
+
+
+def test_warning_answer_without_a_status_is_unknown(api, app, provider):
+    """200으로 답하면서 켜짐 여부를 빼기도 한다. 꺼진 것으로 보지 않는다."""
+    answer = provider.respond
+
+    async def no_status(request):
+        return httpx.Response(200, json={"msgId": "1"}) if "/warning/" in request.url.path else await answer(request)
+
+    app.state.my_car.hyundai.transport = httpx.MockTransport(no_status)
+    state = _connect(api)
+    assert state["notice"] is None
+    assert [(car["warnings"], car["warnings_unknown"]) for car in state["cars"]] == [(None, True)] * 2
+
+
 def test_failed_read_keeps_the_last_value_but_missing_data_clears_it(api, app, provider):
     _connect(api)
     old = datetime.now(timezone.utc) - timedelta(minutes=11)
@@ -698,7 +744,7 @@ def test_wrong_client_secret_is_not_an_expired_login(api, app, provider, test_se
     provider.wrong_client = True
     state = _again(api, app)
     assert (state["state"], state["notice"], state["cars"][0]["range_km"]) == ("connected", "read_failed", 312)
-    assert "my_car_read_failed kind=client" in caplog.text
+    assert "my_car_read_failed kind=client code=4010" in caplog.text
     provider.wrong_client = False
     assert _again(api, app)["notice"] is None
     provider.wrong_client = True
@@ -968,6 +1014,20 @@ def test_distance_units(provider, unit, value, expected):
     assert provider.paths() == ["/api/v1/car/status/car/../id/dte"]
 
 
+@pytest.mark.parametrize("sent,expected", [
+    ("20270103020500", datetime(2027, 1, 3, 11, 5)),
+    ("20270103145959", datetime(2027, 1, 3, 23, 59, 59)),
+    ("20270103150000", datetime(2027, 1, 4, 0, 0)),
+    ("20271231213000", datetime(2028, 1, 1, 6, 30))])
+def test_odometer_time_is_utc(provider, sent, expected):
+    """UTC 저녁은 한국의 다음 날이다."""
+    api = Hyundai("a", "b", "c")
+    api.transport, provider.valid = httpx.MockTransport(provider.respond), {"T"}
+    provider.body["odometer"] = {"odometers": [{"timestamp": sent, "value": 10, "unit": 1}]}
+    at = asyncio.run(api.odometer("T", "id")).at
+    assert at is not None and at.astimezone(KST).replace(tzinfo=None) == expected
+
+
 def test_plug_in_hybrid_uses_the_total_range(provider):
     api = Hyundai("a", "b", "c")
     api.transport, provider.valid = httpx.MockTransport(provider.respond), {"T"}
@@ -979,7 +1039,8 @@ def test_provider_error_kinds(provider):
     api = Hyundai("a", "b", "c")
     api.transport, provider.valid = httpx.MockTransport(provider.respond), {"T"}
     for status, code, kind in ((401, "4011", "auth"), (403, "5005", "consent"), (404, "4045", "no_data"),
-                               (200, "4046", "no_data"), (500, "9999", "unavailable"), (302, "", "unavailable")):
+                               (200, "4046", "no_data"), (405, "4051", "unregistered"), (500, "9999", "unavailable"),
+                               (302, "", "unavailable")):
         provider.errors["dte"] = (status, code)
         with pytest.raises(HyundaiError) as error:
             asyncio.run(api.driving_range("T", "id"))

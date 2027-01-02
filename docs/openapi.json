@@ -14012,12 +14012,13 @@
             "title": "Charging"
           },
           "failed": {
-            "description": "마지막 읽기에서 오류로 읽지 못한 값. 그 값이 남아 있으면 앞서 읽은 것이고, null이면 값이 없다는 뜻이 아니다",
+            "description": "마지막 읽기에서 오류로 읽지 못한 값. 그 값이 남아 있으면 앞서 읽은 것이고, null이면 값이 없다는 뜻이 아니다. unregistered는 값이 아니라 까닭으로, 현대자동차 개발자 콘솔에 등록하지 않은 차라 다시 읽어도 같다",
             "items": {
               "enum": [
                 "range",
                 "battery",
-                "charge"
+                "charge",
+                "unregistered"
               ],
               "type": "string"
             },

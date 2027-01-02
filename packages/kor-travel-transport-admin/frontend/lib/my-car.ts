@@ -105,10 +105,14 @@ export function noticeText(data: MyCarState) {
   if (notice === "consent") return "현대자동차에서 차 정보 제공에 동의해야 값을 볼 수 있습니다.";
   if (!listed) return "아직 차 정보를 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.";
   if (!notice) return "";
-  const failed = cars.filter(car => car.failed.length);
+  const unregistered = cars.filter(car => car.failed.includes("unregistered"));
+  const failed = cars.filter(car => car.failed.length && !unregistered.includes(car));
   // 일부 차만 읽지 못했으면 어느 차인지 적는다.
+  const names = unregistered.length < cars.length ? unregistered.map(car => car.name).join(", ") + ": " : "";
+  const notRegistered = unregistered.length ? `${names}현대자동차 개발자 콘솔에 등록하지 않은 차입니다. 콘솔에 등록한 뒤 다시 읽어 주세요.` : "";
+  if (notRegistered && !failed.length) return notRegistered;
   const whose = failed.length < cars.length ? failed.map(car => car.name + "의 ").join("") : "";
-  return failed.some(shownBefore) ? `${whose}새 값을 읽지 못해 마지막 값을 보여 드립니다.` : `${whose}일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.`;
+  return (notRegistered && notRegistered + " ") + (failed.some(shownBefore) ? `${whose}새 값을 읽지 못해 마지막 값을 보여 드립니다.` : `${whose}일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.`);
 }
 
 /** 지도 위 단추의 글. */

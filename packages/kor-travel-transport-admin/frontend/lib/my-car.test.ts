@@ -84,6 +84,13 @@ describe("내 차", () => {
     expect(failed(car(), { ...sky, battery_percent: null, failed: ["battery"] })).toBe("하늘 차의 일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.");
     expect(failed(car(), { ...sky, failed: ["charge"] })).toBe("하늘 차의 일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.");
     expect(failed()).toBe("일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.");
+    // 콘솔에 등록하지 않은 차는 기다려도 읽히지 않는다.
+    const unregistered = car({ failed: ["range", "unregistered"] }), message = "현대자동차 개발자 콘솔에 등록하지 않은 차입니다. 콘솔에 등록한 뒤 다시 읽어 주세요.";
+    expect(failed(unregistered)).toBe(message);
+    expect(failed(car({ failed: ["unregistered"] }))).toBe(message);
+    expect(failed(unregistered, sky)).toBe(`초록 차: ${message}`);
+    expect(failed(unregistered, { ...sky, failed: ["range", "unregistered"] })).toBe(message);
+    expect(failed(unregistered, { ...sky, battery_percent: null, failed: ["battery"] })).toBe(`초록 차: ${message} 하늘 차의 일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.`);
     expect(noticeText({ ...connected(car()), reading: true, notice: "read_failed" })).toBe("새 값을 읽는 중입니다. 끝나면 바로 보여 드립니다.");
   });
   it("연결을 마치면 앞 연결의 해지를 확인하지 못했을 때만 알린다", async () => {
