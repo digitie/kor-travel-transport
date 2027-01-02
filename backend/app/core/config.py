@@ -3,6 +3,7 @@ from __future__ import annotations
 import ipaddress
 from functools import lru_cache
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
 from kortravelcommon.secrets import SecretCipher, SecretKeyInvalid, credential_key_env_name
@@ -60,6 +61,11 @@ class Settings(BaseSettings):
     transport_ev_map_token: str | None = Field(default=None, repr=False, exclude=True)
     transport_ev_map_token_next: str | None = Field(default=None, repr=False, exclude=True)
     transport_login_loopback_only: bool = False
+    #: "내 차"(현대자동차 블루링크) 연결. 세 값과 로그인 설정, 암호화 키가 모두 있어야 켜진다(`services/my_car.py`).
+    transport_my_car_client_id: str | None = None
+    transport_my_car_client_secret: SecretStr | None = Field(default=None, repr=False, exclude=True)
+    #: 쓸 수 있는 계정. 로그인 DB의 `map_auth.users.id`를 쉼표로 적는다. 로그인 역할은 이메일을 읽지 못한다.
+    transport_my_car_allowed_users: str = Field(default="", repr=False, exclude=True)
     transport_parking_web_token: str | None = Field(default=None, repr=False, exclude=True)
     transport_parking_web_token_next: str | None = Field(default=None, repr=False, exclude=True)
     #: 관리자 경로에서 관리 BFF의 역할 헤더(`x-transport-admin-roles`)를 반드시 요구한다(`app/core/admin_roles.py`).
@@ -262,6 +268,14 @@ class Settings(BaseSettings):
             # 메시지에는 env 이름과 항목 순번만 있다(hide_input_in_errors로 입력값도 싣지 않는다).
             raise ValueError(str(exc)) from None
         return SecretStr(raw)
+
+    @field_validator("transport_my_car_allowed_users")
+    @classmethod
+    def validate_my_car_users(cls, value: str) -> str:
+        try:
+            return ",".join(str(UUID(item.strip())) for item in value.split(",") if item.strip())
+        except ValueError:
+            raise ValueError("TRANSPORT_MY_CAR_ALLOWED_USERS는 로그인 사용자 UUID를 쉼표로 적어야 합니다.") from None
 
     @field_validator("openai_api_key")
     @classmethod

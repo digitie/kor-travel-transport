@@ -119,6 +119,7 @@ def test_declared_security_matches_what_is_enforced(test_settings):
     schema = app.openapi()
     assert set(schema["components"]["securitySchemes"]) == {
         "TransportServiceToken", "TransportAdminToken", "TransportExternalKey", "TransportBrowserKey", "TransportReadProof",
+        "FuelSession", "EvSession", "FuelAndroidSession",
     }
     assert not {"HTTPValidationError", "ValidationError"} & set(schema["components"]["schemas"])
     with TestClient(app, raise_server_exceptions=False) as client:
@@ -128,6 +129,11 @@ def test_declared_security_matches_what_is_enforced(test_settings):
                     assert not operation.get("security")
                     continue
                 response = client.request(method, path.replace("{", "").replace("}", ""))
+                if path.startswith("/v1/my-car/"):
+                    # 공개 로그인 세션을 본다. 설정이 없으면 언제나 404다(tests/test_my_car.py).
+                    assert bool(operation.get("security")) == (path != "/v1/my-car/callback")
+                    assert response.status_code == 404, path
+                    continue
                 if path in POLICY.paths:
                     assert operation["security"] == [{"TransportExternalKey": []}, {"TransportBrowserKey": []}]
                     assert response.status_code == 401, path

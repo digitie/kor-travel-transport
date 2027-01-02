@@ -11,7 +11,7 @@ class LocalLoginPeer:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             path = scope["path"]
-            if path.startswith("/map-auth/") or path == "/auth/oauth/google/callback":
+            if path.startswith(("/map-auth/", "/v1/my-car/")) or path == "/auth/oauth/google/callback":
                 peer = scope.get("client")
                 if not peer or peer[0] not in ("127.0.0.1", "::1"):
                     await Response(status_code=404, headers={"Cache-Control": "no-store"})(scope, receive, send)

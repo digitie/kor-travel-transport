@@ -64,6 +64,8 @@ from app.core.admin_headers import PROXY_SECRET_HEADER
 from app.core.login_peer import LocalLoginPeer
 from app.core.config import Settings, get_settings
 from app.external_key_routes import build_external_key_router
+from app.my_car_routes import build_my_car_router
+from app.services.my_car import CALLBACK as MY_CAR_CALLBACK, MyCar
 from app.core.read_timing import ReadTimingMiddleware
 from app.core.export_guard import ExportTransientDbMiddleware
 from app.core.problem_fields import COMMON_CODES
@@ -364,7 +366,9 @@ def _redact_ev_access_target(record: logging.LogRecord) -> bool:
     args = record.args
     if not isinstance(args, tuple) or len(args) != 5 or not isinstance(args[2], str):
         return True
-    target = _ev_log_target(args[2].partition("?")[0])
+    path = args[2].partition("?")[0]
+    # 내 차 콜백의 질의에는 한 번만 쓰는 인증 값이 있다.
+    target = "/v1/my-car" if path.startswith("/v1/my-car/") else _ev_log_target(path)
     if target != args[2]:
         record.args = (*args[:2], target, *args[3:])
     return True
@@ -544,6 +548,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ops_runtime = ops_live.OpsRuntime(resolved_settings, fallback_engine=engine)
     ops_api = ops_rest.OpsRest(ops_runtime)
     transport_index = TransportStateCache()
+    my_car = MyCar(resolved_settings, session_factory)
     history_cursor_secret = hmac.new(
         resolved_settings.database_url.encode(),
         b"kor-travel-transport/parking-history-cursor/v1", hashlib.sha256,
@@ -554,7 +559,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 운영 콘솔 관측 기록(요청·호출·로그)을 가장 먼저 열고 가장 나중에 닫는다 — 기동·종료 중 경고도 남는다.
         # 실시간 hub·브리지는 그 안쪽 — 종료 때 앱보다 나중, 관측 기록보다 먼저 닫는다.
         async with (ops_console.api_lifespan(resolved_settings), ops_live.ops_lifespan(ops_runtime),
-                    aclosing(ops_api), _app_lifespan(app), reads.lifespan()):
+                    aclosing(ops_api), _app_lifespan(app), reads.lifespan(), my_car.lifespan()):
             app.state.external_reads = reads
             yield
 
@@ -770,6 +775,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if resolved_settings.enable_api_docs else None,
     )
     app.state.provider_keys = key_store
+    app.state.my_car = my_car
     # 대량 marker JSON 변환은 두 건만 병행하고 event loop를 직접 막지 않는다.
     app.state.fuel_map_limiter = CapacityLimiter(2)
     # 12307과 같은 상한. 직접 API 호출도 같은 두 자리를 쓰며 DB 연결을 기다리는 줄을 만들지 않는다.
@@ -1110,6 +1116,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     operation["security"] = [{"TransportServiceToken": []}]
                 elif path.startswith(ADMIN_PATH_PREFIXES) and path not in PUBLIC_ADMIN_PATHS:
                     operation["security"] = [{"TransportAdminToken": []}]
+                elif path == MY_CAR_CALLBACK:
+                    codes += ["404"]  # 현대자동차에서 돌아오는 브라우저. 자격 대신 한 번만 쓰는 state를 본다.
+                elif path.startswith("/v1/my-car/"):
+                    operation["security"] = [{"FuelSession": []}, {"EvSession": []}, {"FuelAndroidSession": []}]
+                    codes += ["404", "409", "429", "502", "503"]
                 elif path.startswith("/v1/"):
                     operation["security"] = [{"TransportReadProof": []}]
                 if (path.startswith(("/v1/admin/", "/v1/transport/admin/")) and path not in PUBLIC_ADMIN_PATHS
@@ -1172,6 +1183,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             components.pop(name, None)
         schema["components"]["securitySchemes"] = {
             "TransportReadProof": {"type": "apiKey", "in": "header", "name": "X-Transport-Read-Proof"},
+            # 공개 로그인 세션. 쓸 수 없는 계정이면 404다.
+            "FuelSession": {"type": "apiKey", "in": "cookie", "name": "__Host-kt-fuel"},
+            "EvSession": {"type": "apiKey", "in": "cookie", "name": "__Host-kt-ev"},
+            "FuelAndroidSession": {"type": "http", "scheme": "bearer"},
             "TransportExternalKey": {"type": "apiKey", "in": "header", "name": external_reads.POLICY.header},
             "TransportBrowserKey": {"type": "apiKey", "in": "query", "name": "key"},
             "TransportServiceToken": {
@@ -4213,6 +4228,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     read_guard = [Depends(reads.authorize)]
     app.include_router(router, prefix="/v1", dependencies=read_guard)
     app.include_router(build_external_key_router(reads, require_admin_token), prefix="/v1")
+    # 지도 읽기 증명이 아니라 공개 로그인 세션을 직접 확인한다.
+    app.include_router(build_my_car_router(my_car), prefix="/v1")
     app.include_router(build_admin_settings_router(
         resolved_settings, get_db, require_admin_token, key_store,
     ), prefix="/v1")

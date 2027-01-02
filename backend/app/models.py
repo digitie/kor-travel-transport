@@ -7,7 +7,7 @@ from kortravelcommon.reverse_address import reverse_address_tables
 
 from datetime import date, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     JSON,
@@ -29,6 +29,7 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     UniqueConstraint,
+    Uuid,
     event,
     literal,
     text,
@@ -1937,6 +1938,67 @@ class EvStatusRun(Base):
     received: Mapped[int] = mapped_column(server_default="0")
     changed: Mapped[int] = mapped_column(server_default="0")
     error: Mapped[str | None] = mapped_column(String(64))
+
+
+class MyCarConnection(Base):
+    """공개 로그인 사용자 한 명의 현대자동차 연결. 토큰은 암호문이다. 사용자 표는 다른 DB에 있다."""
+
+    __tablename__ = "my_car_connections"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(Uuid, unique=True)
+    access_token: Mapped[str] = mapped_column(Text)
+    refresh_token: Mapped[str] = mapped_column(Text)
+    access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    #: 갱신이 거절됐다. 다시 연결해야 한다.
+    expired: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: 마지막으로 읽기를 시작한 때. 짧은 간격으로 다시 부르지 않는 기준이다.
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 마지막 읽기의 문제. `read_failed`(일시 오류) 또는 `consent`(정보 제공에 동의하지 않음).
+    notice: Mapped[str | None] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MyCarVehicle(Base):
+    """연결한 차와 마지막으로 읽은 값. 값마다 차가 보낸 시각을 함께 둔다."""
+
+    __tablename__ = "my_car_vehicles"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    connection_id: Mapped[UUID] = mapped_column(ForeignKey("my_car_connections.id", ondelete="CASCADE"), index=True)
+    #: 현대자동차의 차 식별자(암호문). 응답과 로그에는 위의 `id`만 쓴다.
+    provider_id: Mapped[str] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(SmallInteger)
+    name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(8))
+    is_primary: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: 사용자가 고른 기름 종류(유종 코드). 현대자동차가 주지 않는다.
+    fuel: Mapped[str | None] = mapped_column(String(4))
+    range_km: Mapped[int | None]
+    range_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    odometer_km: Mapped[int | None]
+    odometer_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    battery_percent: Mapped[int | None] = mapped_column(SmallInteger)
+    battery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plug: Mapped[str | None] = mapped_column(String(8))
+    charging: Mapped[bool | None] = mapped_column(Boolean)
+    charge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 켜진 경고등. 빈 목록은 모두 꺼짐, NULL은 확인하지 못함이다.
+    warnings: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"))
+
+
+class MyCarGrant(Base):
+    """연결하는 동안만 쓰는 일회용 값. 현대자동차로 보낸 state와, 돌아온 뒤 화면에 준 교환권이다."""
+
+    __tablename__ = "my_car_grants"
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    client: Mapped[str] = mapped_column(String(12))
+    #: 현대자동차가 준 인증 코드(암호문). state이면 비어 있다.
+    code: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 #: 관리 화면에서 바꾼 수집 주기, 수집 실행이 쓴 자원과 실시간 화면을 보는 중인지. 열은 공용이 정한다.

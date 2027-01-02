@@ -3,9 +3,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from math import isfinite
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from kortravelcommon.settings import AuthEventOutcome, AuthEventType
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -17,6 +19,10 @@ from pydantic import (
 from app.services.ev_values import CHARGER_KIND, CHARGER_STATUS
 
 FuelSearchProductCode = Literal["B027", "B034", "D047", "C004", "K015"]
+#: 내 차에 고를 수 있는 기름: 휘발유, 고급휘발유, 경유, LPG.
+MyCarFuel = Literal["B027", "B034", "D047", "K015"]
+MyCarWarning = Literal[
+    "low_fuel", "tire_pressure", "lamp", "smart_key_battery", "washer_fluid", "brake_oil", "engine_oil"]
 
 
 class PublicNearbyFuelRequest(BaseModel):
@@ -2558,3 +2564,54 @@ class EvStationExportPage(EvGeneration):
     items: list[ExportEvStation]
     next_cursor: str | None
     has_more: bool
+
+
+class MyCarItem(BaseModel):
+    """내 차 하나. 값이 없으면 null이고, 시각은 차가 그 값을 보낸 때다(실시간이 아니다)."""
+
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    name: str
+    kind: Literal["gasoline", "hybrid", "phev", "ev", "hydrogen", "unknown"]
+    primary: bool = Field(validation_alias=AliasChoices("is_primary", "primary"), description="대표 차")
+    fuel: MyCarFuel | None = Field(description="사용자가 고른 기름 종류. 현대자동차가 주지 않는 값이다")
+    range_km: int | None = Field(description="주행 가능 거리")
+    range_at: datetime | None
+    odometer_km: int | None = Field(description="누적 주행 거리")
+    odometer_at: datetime | None
+    battery_percent: int | None = Field(description="전기차 배터리 잔량")
+    battery_at: datetime | None
+    plug: Literal["none", "fast", "slow"] | None = Field(description="충전기 연결. none은 연결 안 됨")
+    charging: bool | None
+    charge_at: datetime | None
+    warnings: list[MyCarWarning] | None = Field(
+        description="켜진 경고등. 빈 목록은 모두 꺼짐, null은 확인하지 못함")
+
+
+class MyCarState(BaseModel):
+    state: Literal["none", "connected", "expired"] = Field(
+        description="none은 연결 전, expired는 현대자동차 로그인이 만료돼 다시 연결해야 함")
+    notice: Literal["read_failed", "consent"] | None = Field(
+        description="마지막 읽기의 문제. read_failed는 일시 오류, consent는 정보 제공에 동의하지 않음")
+    cars: list[MyCarItem]
+
+
+class MyCarAuthorization(BaseModel):
+    authorize_url: str = Field(description="브라우저로 열 현대자동차 로그인 주소")
+
+
+class MyCarFinish(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    code: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$", description="돌아온 주소에 있던 일회용 교환권")
+
+
+class MyCarChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    primary: Literal[True] = Field(default=True, description="대표 차로 바꾼다")
+    fuel: MyCarFuel | None = Field(default=None, description="null이면 고른 값을 지운다")
+
+    @model_validator(mode="after")
+    def not_empty(self):
+        if not self.model_fields_set:
+            raise ValueError("바꿀 값이 필요합니다.")
+        return self

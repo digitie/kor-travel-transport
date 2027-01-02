@@ -56,7 +56,16 @@ def _proxied_locations(text):
         for field in ("args", "http_origin", "http_cookie"):
             assert f'if (${field} != "")' in block
         assert "proxy_pass http://127.0.0.1:12302$uri;" in block
-    for block in (callback, android, native):
+    car_callback = found.pop("location = /v1/my-car/callback")
+    car = found.pop("location ~ ^/v1/my-car/fuel-android(/(connect|finish|refresh|cars/[0-9a-f-]+))?$")
+    assert "Authorization" not in car_callback and "proxy_pass_request_body off;" in car_callback
+    assert "proxy_pass http://127.0.0.1:12302/v1/my-car/callback;" in car_callback
+    assert "client_max_body_size 2k;" in car and "proxy_method $request_method;" in car
+    assert "proxy_pass http://127.0.0.1:12302$uri;" in car
+    for field in ("args", "http_origin", "http_cookie"):
+        assert f'if (${field} != "")' in car
+    assert "~^[A-Z]+:/v1/my-car/fuel-android 0;" in text
+    for block in (callback, android, native, car_callback, car):
         assert "auth_request off;" in block and "access_log off;" in block
         assert "limit_req zone=fuel_login " in block
         assert "X-Transport-" not in block and "$http_cookie;" not in block
