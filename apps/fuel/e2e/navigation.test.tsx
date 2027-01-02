@@ -78,7 +78,7 @@ vi.mock("react-native", () => ({
     },
   },
   Linking: {
-    getInitialURL: async () => null,
+    getInitialURL: async () => launchUrl,
     addEventListener(_: string, fn: (event: { url: string }) => void) {
       opened.add(fn);
       return { remove: () => opened.delete(fn) };
@@ -269,6 +269,8 @@ const gps = {
 /** 저장해 둔 필터. */
 let saved: string | null = null;
 const stored = new Map<string, string>();
+/** 앱을 연 주소. 화면만 새로 만들어지면 Android가 같은 주소를 또 준다. */
+let launchUrl: string | null = null;
 const fixAt = ([longitude, latitude]: Coord) => ({
   timestamp: Date.now(),
   coords: { longitude, latitude, accuracy: 10 },
@@ -419,6 +421,7 @@ const at = () => ({ center: shown.center, zoom: shown.zoom });
 
 beforeEach(async () => {
   phase.now = { phase: "ready" };
+  launchUrl = null;
   gps.granted = gps.on = true;
   gps.last = undefined;
   mine.data = undefined;
@@ -720,6 +723,25 @@ it.each([
   expect(text("상세 1")).toBeNull();
   await back();
   expect(at()).toEqual(start);
+});
+
+it("링크로 연 뒤 화면만 새로 만들어지면 보던 창을 두고, 앱을 나갔다가 같은 링크를 누르면 다시 연다", async () => {
+  const reopen = async () => {
+    cleanup();
+    modals.length = pressed.length = 0;
+    await startApp();
+  };
+  launchUrl =
+    "https://fuel.digitie.mywire.org/?station=1&latitude=37.4&longitude=127&product=D047";
+  await reopen();
+  expect(text("상세 1")).toBeTruthy();
+  await back();
+  expect(text("상세 1")).toBeNull();
+  await reopen();
+  expect(text("상세 1")).toBeNull();
+  expect(await back()).toBe(false);
+  await reopen();
+  expect(text("상세 1")).toBeTruthy();
 });
 
 it("로그아웃한 뒤 다시 로그인하면 앞 사람이 보던 화면을 되살리지 않는다", async () => {
