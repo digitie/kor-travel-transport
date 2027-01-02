@@ -67,7 +67,13 @@ import { useColors, Action, Dialog, Rows, Sheet, Tool } from "./ui";
 import { get, refresh } from "./api";
 import { Login } from "./Login";
 import { leaveLink, listenForLinks, type Entry } from "./links";
-import { signOut, snapshot, subscribe, verifySession } from "./auth";
+import {
+  expired,
+  signOut,
+  snapshot,
+  subscribe,
+  verifySession,
+} from "./auth";
 import { forgetSeen, keep, lastSeen, loadSeen, saveSeen } from "./kept";
 import { CarNotice, CarPage, CarPill, useCar } from "./Car";
 import { drop as dropCar, subscribe as onCar, waiting } from "./carLink";
@@ -164,14 +170,15 @@ export default function App() {
       return;
     }
     dropQueries();
-    // 앞 사람이 쓰던 링크도 지운다. 로그인하기 전에 받은 링크는 로그인한 뒤에 연다.
-    if (used.current) setEntry((now) => now && { ...now, route: null });
-    used.current = false;
     if (auth.phase === "guest") {
+      // 로그아웃하면 쓰던 링크도 지운다. 로그인이 만료됐거나 로그인하기 전에 누른 링크는 로그인한 뒤에 연다.
+      if (used.current && auth.message !== expired)
+        setEntry((now) => now && { ...now, route: null });
+      used.current = false;
       forgetSeen();
       dropCar();
     }
-  }, [auth.phase]);
+  }, [auth.phase, auth.message]);
   return (
     <SafeAreaProvider>
       <StatusBar style="auto" />

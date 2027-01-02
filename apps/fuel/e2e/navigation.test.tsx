@@ -157,14 +157,18 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
-const phase = { now: { phase: "ready" } };
+const expired = "만료";
+const phase: { now: { phase: string; message?: string } } = {
+  now: { phase: "ready" },
+};
 const watchers = new Set<() => void>();
-const setPhase = (value: string) => {
-  phase.now = { phase: value };
+const setPhase = (value: string, message?: string) => {
+  phase.now = { phase: value, message };
   watchers.forEach((fn) => fn());
 };
 vi.mock("../src/auth", () => ({
   callback: "digitie-fuel://oauth",
+  expired,
   snapshot: () => phase.now,
   subscribe(fn: () => void) {
     watchers.add(fn);
@@ -742,7 +746,13 @@ it("링크로 연 뒤 화면만 새로 만들어지면 보던 창을 두고, 앱
   expect(await back()).toBe(false);
   await reopen();
   expect(text("상세 1")).toBeTruthy();
+  // 로그인이 만료돼 다시 로그인하면 누른 링크를 연다.
+  await act(async () => setPhase("busy"));
+  await act(async () => setPhase("guest", expired));
+  await act(async () => setPhase("ready"));
+  expect(text("상세 1")).toBeTruthy();
   // 로그아웃하면 앞 사람이 연 링크도 지운다.
+  await act(async () => setPhase("busy"));
   await act(async () => setPhase("guest"));
   await act(async () => setPhase("ready"));
   expect(text("상세 1")).toBeNull();

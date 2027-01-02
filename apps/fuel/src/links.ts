@@ -22,8 +22,9 @@ export function listenForLinks(
   let live = true,
     sequence = 0;
   function receive(url: string | null) {
-    if (!live || !url || url.startsWith(callback) || receiveCar(url)) return;
+    if (!live || !url || url.startsWith(callback)) return;
     taken.add(url);
+    if (receiveCar(url)) return;
     const route = parseLink(url);
     if (route) update({ route, sequence: ++sequence });
     else notify("유효하지 않은 유가 지도 링크입니다.");

@@ -88,7 +88,7 @@ async function authorizeWeb(remember: boolean) {
   return auth.exchange(code, verifier);
 }
 
-const expired = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
+export const expired = "로그인이 만료되었습니다. 다시 로그인해 주세요.";
 
 // 삭제가 끝나기 전에는 새 로그인을 받지 않는다. 삭제 실패 시에도 지도는 잠근다.
 export function retryCleanup() {
