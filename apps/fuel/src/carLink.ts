@@ -35,7 +35,7 @@ export function receive(url: string) {
 /** 값을 꺼내 비운다. */
 export function take() {
   const value = arrival;
-  arrival = undefined;
+  put(undefined);
   return value;
 }
 /** 로그아웃하면 앞 사람의 값을 버린다. */

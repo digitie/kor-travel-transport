@@ -281,6 +281,9 @@ def test_fuel_ip_rate_limits_apply_only_to_login():
         "    location = /auth/oauth/google/callback",
         "    location = /map-auth/fuel-android/native-exchange",
         "    location ~ ^/map-auth/fuel-android/(start|exchange|native-start|session|logout)$",
+        # 내 차는 지도 조회가 아니라 사용자별 연결이다.
+        "    location = /v1/my-car/callback",
+        "    location ~ ^/v1/my-car/fuel-android(/(connect|finish|refresh|cars/[0-9a-f-]+))?$",
     )
     for header in locations:
         block = _block(text, header)

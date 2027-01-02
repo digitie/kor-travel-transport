@@ -187,7 +187,7 @@ def test_only_verified_sessions_reach_fuel_and_ev_readers():
         assert f'map ${app}_map_proof ${app}_reader {{\n    "" "";\n    default http://127.0.0.1:12302;\n}}' in text
         assert f"proxy_set_header X-Transport-Map-Client {app};" in server
         assert f"proxy_set_header X-Transport-Read-Proof ${app}_map_proof;" in server
-        assert text.count("auth_request off;") == (6 if app == "fuel" else 4)
+        assert text.count("auth_request off;") == (8 if app == "fuel" else 4)
         for path in ("health", "readyz"):
             block = text.split(f"    location = /{path} {{", 1)[1].split("\n    }", 1)[0]
             assert "auth_request off;" in block
