@@ -117,6 +117,16 @@ def test_rail_only_stores_and_reuses_receipt_without_bus_calls(tmp_path, monkeyp
     assert calls == [(ADDRESS, "road")]
 
 
+@pytest.fixture
+def no_usage_purge(monkeypatch):
+    """앱이 뜰 때 뒤에서 도는 외부 읽기 키의 사용 기록 정리를 끈다. DB 연결의 수를 세는 시험과 겹친다."""
+    async def idle(_reads):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("app.core.external_reads.ExternalReads.purge", idle)
+
+
+@pytest.mark.usefixtures("no_usage_purge")
 def test_coordinate_enrichment_invalidates_new_export_and_preserves_old_cursor(export_client, monkeypatch):
     from dataclasses import replace
 
