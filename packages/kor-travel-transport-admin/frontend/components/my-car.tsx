@@ -8,8 +8,8 @@ import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  basis, bothBasis, burnsFuel, cardText, carFor, chargeable, chargeKnown, chargeText, chipText, failureOf, gone, hasNoCars, isReading, km, lowFuel,
-  MY_CAR_FUELS, myCar, NO_CAR, NOT_REVOKED, noticeText, otherBasis, reread, returned, warningText, warningTone,
+  basis, batteryText, bothBasis, burnsFuel, cardText, carFor, chargeable, chargeKnown, chargeText, chipText, failureOf, gone, hasNoCars, isReading, km, lowFuel,
+  MY_CAR_FUELS, myCar, NO_CAR, noRange, NOT_REVOKED, noticeText, otherBasis, rangeFailed, reread, returned, warningText, warningTone,
   type MyCar, type MyCarChange, type MyCarFuel, type MyCarState,
 } from "@/lib/my-car";
 import "./public-map.css";
@@ -85,7 +85,7 @@ export function MyCarProvider({ app, children }: { app: App; children: ReactNode
   const [message, setMessage] = useState("");
   // 지도가 주소를 고치기 전에 현대자동차에서 돌아온 값을 읽는다.
   const [back] = useState(() => typeof window === "undefined" ? null : returned(window.location.hash));
-  const finishing = useRef<Promise<MyCarState> | null>(null);
+  const finishing = useRef<ReturnType<typeof myCar.finish> | null>(null);
   useEffect(() => {
     let live = true;
     const tell = (text: string) => { if (live) { setMessage(text); setOpen(true); } };
@@ -94,7 +94,7 @@ export function MyCarProvider({ app, children }: { app: App; children: ReactNode
       if ("code" in back) {
         const settle = begin();
         finishing.current ??= myCar.finish(back.code);
-        void finishing.current.then(async next => { if (live) { await settle(next); setOpen(true); } }, async reason => {
+        void finishing.current.then(async next => { if (live) { await settle(next.data); tell(next.message); } }, async reason => {
           await read();
           tell(failureOf(reason, "현대자동차에 연결하지 못했습니다. 다시 시도해 주세요."));
         });
@@ -217,15 +217,15 @@ function CarCard({ car, denied, waiting, onChange }: {
         : <button type="button" className="my-car-link" aria-disabled={waiting || undefined} aria-label={`${car.name}, 대표 차로`} onClick={() => onChange(car.id, { primary: true })}>대표 차로</button>}
     </div>
     {car.range_km === null ? <>
-      <p className="my-car-empty">주행 가능 거리 없음</p>
-      {!denied && <p className="my-car-quiet">현대자동차가 값을 보내지 않았습니다. 오래 운행하지 않은 차는 값이 없을 수 있습니다. 차를 한 번 운행한 뒤 다시 읽어 주세요.</p>}
+      <p className="my-car-empty">{noRange(car)}</p>
+      {!denied && !rangeFailed(car) && <p className="my-car-quiet">현대자동차가 값을 보내지 않았습니다. 오래 운행하지 않은 차는 값이 없을 수 있습니다. 차를 한 번 운행한 뒤 다시 읽어 주세요.</p>}
     </> : <>
       <p className="my-car-range">{km(car.range_km)}</p>
       <p className="my-car-quiet">주행 가능 거리, {basis(car.range_at)}</p>
     </>}
     {chargeable(car) && <div className="my-car-charge">
-      {car.battery_percent === null ? <><span>배터리</span> <b>확인 안 됨</b></> : <><span>배터리</span> <b>{car.battery_percent}%</b><Battery percent={car.battery_percent} />
-        <Other at={car.battery_at} car={car} /></>}
+      <span>배터리</span> <b>{batteryText(car)}</b>
+      {car.battery_percent !== null && <><Battery percent={car.battery_percent} /><Other at={car.battery_at} car={car} /></>}
     </div>}
     <dl>
       {chargeable(car) && <div><dt>충전</dt><dd>{chargeText(car)}{chargeKnown(car) && <Other at={car.charge_at} car={car} />}</dd></div>}

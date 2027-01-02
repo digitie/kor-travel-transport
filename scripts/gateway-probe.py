@@ -874,9 +874,12 @@ def check_my_car(gw: Gateway) -> None:
         status, _, _ = request(gw.port, path, [bearer, *extra], method, DIRECT_ADDR, login=False)
         # 웹의 주소는 열린 곳이 없어 지도 로그인 확인이나 404에서 끝난다.
         check(f"fuel: 내 차 {method} {path} {expected}", status == expected or (expected == 404 and status == 401), status)
+    # 현대자동차의 알림 주소. 받는 기능을 만들 때까지 본문을 넘기지 않고 거절한다.
+    status, _, _ = request(gw.port, "/v1/my-car/events", [], "POST", DIRECT_ADDR, b'{"userId":"probe-event"}', login=False)
+    check("fuel: 내 차 알림 주소의 POST 405", status == 405, status)
     check("fuel: 막은 내 차 요청은 upstream 미호출", RECORDER.count() == before)
     check("fuel: 내 차 경로와 인증 값을 로그에 남기지 않음",
-          all(value not in "".join(gw.logs()) for value in ("probe-state", "probe-code", "my-car")))
+          all(value not in "".join(gw.logs()) for value in ("probe-state", "probe-code", "probe-event", "my-car")))
 
 
 def probe_fuel(gw: Gateway) -> None:

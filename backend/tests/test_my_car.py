@@ -34,7 +34,8 @@ OWNER, STRANGER = UUID(int=1), UUID(int=2)
 DOMAIN = "example.test"
 WEB = {"fuel": f"https://fuel.{DOMAIN}", "ev": f"https://ev.{DOMAIN}"}
 SECRET = "client-secret-value"
-NONE = {"state": "none", "notice": None, "listed": False, "cars": []}
+NONE = {"state": "none", "notice": None, "listed": False, "reading": False, "cars": []}
+FIRST = {"state": "connected", "notice": None, "listed": False, "reading": False, "cars": [], "previous_revoked": True}
 
 
 class FakeHyundai:
@@ -49,6 +50,8 @@ class FakeHyundai:
         self.rejected_revokes: dict[str, tuple[int, str]] = {}
         #: 해지가 잠시 안 되는 횟수.
         self.revoke_outages = 0
+        #: Client ID나 Secret이 틀렸다.
+        self.wrong_client = False
         self.errors: dict[str, tuple[int, str]] = {}
         self.delay = 0.0
         self.cars = [
@@ -77,6 +80,8 @@ class FakeHyundai:
             assert request.headers["authorization"].startswith("Basic ")
             form = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
             self.forms.append(form)
+            if self.wrong_client:
+                return httpx.Response(401, json={"errCode": "4010"})
             if form["grant_type"] == "delete" and self.revoke_outages:
                 self.revoke_outages -= 1
                 return httpx.Response(503, json={"errCode": "5031"})
@@ -187,10 +192,24 @@ def _ticket(api: TestClient, client: str = "fuel") -> str:
     return back.headers["location"].partition("car_code=")[2]
 
 
-def _connect(api: TestClient, client: str = "fuel") -> dict:
+def _finish(api: TestClient, client: str = "fuel") -> dict:
     done = api.post(f"/v1/my-car/{client}/finish", headers=_headers(client), json={"code": _ticket(api, client)})
     assert done.status_code == 200, done.text
     return done.json()
+
+
+def _connect(api: TestClient, client: str = "fuel") -> dict:
+    state = _finish(api, client)
+    assert state.pop("previous_revoked") is True
+    return state
+
+
+def _again(api: TestClient, app, client: str = "fuel") -> dict:
+    """10분이 지나 새로 읽은 값."""
+    _age(app, read_at=None)
+    answer = api.get(f"/v1/my-car/{client}", headers=_headers(client))
+    assert answer.status_code == 200, answer.text
+    return answer.json()
 
 
 def _db(app, statement):
@@ -268,6 +287,22 @@ def test_deploying_without_a_project_changes_nothing(api, app, test_settings, pr
         assert service._login_engine is None and not service._tasks and not hasattr(service, "hyundai")
     assert provider.calls == []
     assert [_db(app, select(table.__table__)) for table in tables] == before
+
+
+@pytest.mark.parametrize("users", ["", str(OWNER)], ids=["꺼짐", "켜짐"])
+def test_provider_events_are_refused_without_a_trace(api, app, test_settings, provider, caplog, users):
+    """콘솔에 적는 알림 주소. 받는 기능을 만들 때까지 아무 일도 하지 않고 거절하며 본문을 남기지 않는다."""
+    _connect(api)
+    tables = (MyCarConnection, MyCarVehicle, MyCarGrant)
+    before = [_db(app, select(table.__table__)) for table in tables]
+    provider.calls.clear()
+    caplog.clear()
+    caplog.set_level(logging.DEBUG)
+    client = TestClient(create_app(_configured(test_settings).model_copy(update={"transport_my_car_allowed_users": users})))
+    answer = client.post("/v1/my-car/events", json={"userId": "RAW-USER", "carId": "RAW-GAS-1"})
+    assert answer.status_code in (404, 405)
+    assert "RAW-" not in answer.text + caplog.text
+    assert provider.calls == [] and [_db(app, select(table.__table__)) for table in tables] == before
 
 
 def test_login_settings_are_required(test_settings, monkeypatch):
@@ -401,17 +436,68 @@ def test_late_return_goes_back_to_the_app_that_started(api, app, provider, clien
 def test_failed_first_read_is_not_an_empty_garage(api, app, provider):
     provider.errors = {"carlist": (500, "5001")}
     state = _connect(api)
-    assert state == {"state": "connected", "notice": "read_failed", "listed": False, "cars": []}
-    _age(app, read_at=None)
+    first = {"state": "connected", "notice": "read_failed", "listed": False, "reading": False, "cars": []}
+    assert state == first
+    # 지원하지 않는 차나 서비스 해지 같은 답은 차가 없다는 뜻이 아니다. 차가 없다는 답과 자료가 없다는 답만 빈 목록이다.
+    for status, code in ((400, "4006"), (404, "4041"), (503, "5032")):
+        provider.errors = {"carlist": (status, code)}
+        assert _again(api, app) == first
+    for code in ("4045", "4046"):
+        provider.errors = {"carlist": (404, code)}
+        assert _again(api, app) == first | {"notice": None, "listed": True}
+        _age(app, listed=False)
     provider.errors, provider.cars = {}, []
-    state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
-    assert state == {"state": "connected", "notice": None, "listed": True, "cars": []}
+    assert _again(api, app) == first | {"notice": None, "listed": True}
+
+
+def test_missing_list_data_keeps_the_cars_and_choices(api, app, provider):
+    gas, electric = _connect(api)["cars"]
+    api.patch(f"/v1/my-car/fuel/cars/{gas['id']}", headers=_headers("fuel"), json={"fuel": "D047"})
+    api.patch(f"/v1/my-car/fuel/cars/{electric['id']}", headers=_headers("fuel"), json={"primary": True})
+    choices = [(gas["id"], "D047", False), (electric["id"], None, True)]
+    provider.errors = {"carlist": (404, "4045")}
+    state = _again(api, app)
+    assert (state["notice"], state["listed"]) == (None, True)
+    assert [(car["id"], car["fuel"], car["primary"]) for car in state["cars"]] == choices
+    assert [(car["range_km"], car["battery_percent"], car["warnings"], car["failed"]) for car in state["cars"]] == [
+        (None, None, None, [])] * 2
+    # 다시 연결한 뒤라면 앞 연결의 차를 새 연결의 것처럼 보이지 않는다.
+    hidden = _connect(api)
+    assert (hidden["notice"], hidden["listed"], hidden["cars"]) == ("read_failed", False, [])
+    provider.errors = {}
+    assert [(car["id"], car["fuel"], car["primary"]) for car in _again(api, app)["cars"]] == choices
+
+
+@pytest.mark.parametrize("path,car,name", [("dte", 0, "range"), ("battery", 1, "battery"), ("charging", 1, "charge")])
+def test_each_car_tells_which_value_could_not_be_read(api, app, provider, path, car, name):
+    """첫 읽기에서 못 읽은 값은 값이 없는 것과 나눠 알린다."""
+    answer = provider.respond
+
+    async def one_car(request):
+        response = await answer(request)
+        wanted = request.url.path.endswith(provider.cars[car]["carId"] + {"dte": "/dte"}.get(path, f"/ev/{path}"))
+        return httpx.Response(503, json={"errCode": "5001"}) if wanted else response
+
+    app.state.my_car.hyundai.transport = httpx.MockTransport(one_car)
+    state = _connect(api)
+    assert state["notice"] == "read_failed"
+    assert [item["failed"] for item in state["cars"]] == [[name] if index == car else [] for index in range(2)]
+    column = {"range": "range_km", "battery": "battery_percent", "charge": "plug"}[name]
+    assert state["cars"][car][column] is None and state["cars"][1 - car]["range_km"] == 312
+    # 다음에 읽히면 표시가 사라지고, 목록부터 안 되면 모든 차에 남는다.
+    app.state.my_car.hyundai.transport = httpx.MockTransport(provider.respond)
+    state = _again(api, app)
+    assert state["notice"] is None and [item["failed"] for item in state["cars"]] == [[], []]
+    provider.errors = {"carlist": (503, "5001")}
+    state = _again(api, app)
+    assert [item["failed"] for item in state["cars"]] == [["range"], ["range", "battery", "charge"]]
+    assert [item["range_km"] for item in state["cars"]] == [312, 312]
 
 
 def test_slow_first_read_finishes_behind_the_answer(api, app, provider, monkeypatch):
     monkeypatch.setattr("app.services.my_car.WAIT_SECONDS", 0.05)
     provider.delay = 0.2
-    assert _connect(api) == {"state": "connected", "notice": None, "listed": False, "cars": []}
+    assert _finish(api) == FIRST | {"reading": True}
     service = app.state.my_car
     assert api.post("/v1/my-car/fuel/refresh", headers=_headers("fuel")).status_code == 429
 
@@ -421,8 +507,20 @@ def test_slow_first_read_finishes_behind_the_answer(api, app, provider, monkeypa
     api.portal.call(finished)
     before = len(provider.calls)
     state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
-    assert state["listed"] and [car["range_km"] for car in state["cars"]] == [312, 312]
+    assert state["listed"] and not state["reading"] and [car["range_km"] for car in state["cars"]] == [312, 312]
     assert len(provider.calls) == before
+    # 저장한 값이 있을 때도 읽는 중임을 알리고, 다 읽으면 새 값을 준다.
+    provider.body["dte"]["value"] = 48
+    _age(app, read_at=datetime.now(timezone.utc) - timedelta(minutes=2))
+    state = api.post("/v1/my-car/fuel/refresh", headers=_headers("fuel")).json()
+    assert (state["reading"], state["notice"], state["cars"][0]["range_km"]) == (True, None, 312)
+    assert api.get("/v1/my-car/ev", headers=_headers("ev")).json()["reading"] is True
+    api.portal.call(finished)
+    state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
+    assert (state["reading"], state["cars"][0]["range_km"]) == (False, 48)
+    # 읽다가 서버가 죽었으면 끝없이 읽는 중이라고 하지 않는다.
+    _age(app, read_at=datetime.now(timezone.utc) - timedelta(minutes=3), finished_at=None)
+    assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()["reading"] is False
 
 
 def test_disconnecting_while_reading_leaves_nothing(api, app, provider):
@@ -494,7 +592,7 @@ def test_failed_read_keeps_the_last_value_but_missing_data_clears_it(api, app, p
     _age(app, read_at=old)
     provider.errors = {"carlist": (403, "5005")}
     state = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
-    assert state == {"state": "connected", "notice": "consent", "listed": False, "cars": []}
+    assert state == {"state": "connected", "notice": "consent", "listed": False, "reading": False, "cars": []}
     assert _db(app, select(func.count()).select_from(MyCarVehicle))[0][0] == 0
     # 다시 동의하면 이어서 읽는다.
     _age(app, read_at=old)
@@ -516,7 +614,7 @@ def test_withdrawn_consent_clears_the_stored_values_of_the_car(api, app, provide
         assert {name: value for name, value in car.items() if name not in ("id", "name", "kind", "primary")} == {
             "fuel": None, "range_km": None, "range_at": None, "odometer_km": None, "odometer_at": None,
             "battery_percent": None, "battery_at": None, "plug": None, "charging": None, "charge_at": None,
-            "warnings": [], "warnings_unknown": True}
+            "warnings": [], "warnings_unknown": True, "failed": []}
 
 
 def test_token_is_renewed_once_for_parallel_reads(app, provider):
@@ -550,9 +648,71 @@ def test_rejected_token_is_renewed_and_then_reported_as_expired(api, app, provid
     # 다시 연결하면 차와 고른 값이 이어진다.
     car = state["cars"][0]["id"]
     api.patch(f"/v1/my-car/fuel/cars/{car}", headers=_headers("fuel"), json={"fuel": "D047"})
-    provider.token_error = None
+    # 만료된 연결도 끊거나 다시 연결할 때 한 번 더 지워 본다. 더 쓸 수 없는 연결이면 다시 연결할 때는 알리지 않는다.
+    provider.token_error, provider.forms, answer = None, [], provider.respond
+
+    async def dead(request):
+        if b"refresh_token" in request.content and b"grant_type=refresh_token" in request.content:
+            return httpx.Response(400, json={"errCode": "4003"})
+        return await answer(request)
+
+    provider.rejected_revokes = {"ACCESS-2": (401, "4011")}
+    app.state.my_car.hyundai.transport = httpx.MockTransport(dead)
     again = _connect(api)
     assert again["state"] == "connected" and (again["cars"][0]["id"], again["cars"][0]["fuel"]) == (car, "D047")
+
+
+def test_ending_an_expired_connection_is_tried_and_told(api, app, provider):
+    _connect(api)
+    _age(app, expired=True)
+    provider.forms.clear()
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"revoked": True}
+    assert [form["grant_type"] for form in provider.forms] == ["delete"]
+    _connect(api)
+    _age(app, expired=True, access_expires_at=datetime.now(timezone.utc))
+    provider.token_error = {"errCode": "4003"}
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"revoked": False}
+    assert _nothing_left(app)
+
+
+def test_wrong_client_secret_is_not_an_expired_login(api, app, provider, test_settings, caplog, capsys):
+    """Secret이 틀리면 갱신도 해지도 401이다. 사용자의 연결을 만료로 굳히거나 해지했다고 답하지 않는다."""
+    _connect(api)
+    _age(app, access_expires_at=datetime.now(timezone.utc))
+    provider.wrong_client = True
+    state = _again(api, app)
+    assert (state["state"], state["notice"], state["cars"][0]["range_km"]) == ("connected", "read_failed", 312)
+    assert "my_car_read_failed kind=client" in caplog.text
+    provider.wrong_client = False
+    assert _again(api, app)["notice"] is None
+    provider.wrong_client = True
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"revoked": False}
+    provider.wrong_client = False
+    _connect(api)
+    provider.wrong_client = True
+    settings = _configured(test_settings).model_copy(update={"transport_my_car_allowed_users": ""})
+    assert asyncio.run(my_car_service.main(settings, ["remove-unlisted"],
+                                           transport=httpx.MockTransport(provider.respond))) == 1
+    assert capsys.readouterr().out.strip() == "removed=1 unconfirmed=1"
+
+
+def test_wrong_encryption_key_does_not_end_the_connection(api, app, provider, test_settings):
+    before = _connect(api)
+    provider.forms.clear()
+    with TestClient(_reopen(test_settings, provider, Fernet.generate_key().decode())) as wrong:
+        state = _again(wrong, app)
+        assert (state["state"], state["notice"]) == ("connected", "read_failed")
+        assert [car["range_km"] for car in state["cars"]] == [312, 312]
+    # 토큰은 풀리는데 차만 풀리지 않아도 차와 고른 값을 지우지 않는다.
+    sealed = _db(app, select(MyCarVehicle.id, MyCarVehicle.provider_id))
+    _db(app, update(MyCarVehicle).values(provider_id="broken"))
+    assert [car["id"] for car in _again(api, app)["cars"]] == [car["id"] for car in before["cars"]]
+    for key, value in sealed:
+        _db(app, update(MyCarVehicle).where(MyCarVehicle.id == key).values(provider_id=value))
+    state = _again(api, app)
+    assert state["notice"] is None and [car["id"] for car in state["cars"]] == [car["id"] for car in before["cars"]]
+    assert provider.forms == []
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"revoked": True}
 
 
 def test_outage_while_renewing_does_not_end_the_connection(api, app, provider, monkeypatch):
@@ -653,7 +813,7 @@ def test_connecting_again_revokes_the_old_token_and_hides_the_old_cars(api, app,
     old = _db(app, select(MyCarConnection.id))[0][0]
     provider.forms.clear()
     provider.errors["carlist"] = (500, "9999")
-    assert _connect(api) == {"state": "connected", "notice": "read_failed", "listed": False, "cars": []}
+    assert _finish(api) == FIRST | {"notice": "read_failed"}
     assert [(form["grant_type"], form.get("access_token")) for form in provider.forms] == [
         ("delete", "ACCESS-1"), ("authorization_code", None)]
     assert api.patch(f"/v1/my-car/fuel/cars/{car}", headers=_headers("fuel"), json={"fuel": "B027"}).status_code == 410
@@ -665,6 +825,13 @@ def test_connecting_again_revokes_the_old_token_and_hides_the_old_cars(api, app,
     _age(app, read_at=None)
     cars = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()["cars"]
     assert (cars[0]["id"], cars[0]["fuel"], len(cars)) == (car, "D047", 2)
+
+
+def test_connecting_again_tells_when_the_old_token_was_not_revoked(api, provider):
+    _connect(api)
+    provider.revoke_outages = 9
+    state = _finish(api)
+    assert state["previous_revoked"] is False and state["state"] == "connected" and len(state["cars"]) == 2
 
 
 def test_bad_input_is_neither_stored_nor_echoed(api):
@@ -746,7 +913,7 @@ def test_ciphertext_moved_to_another_user_does_not_open(api, app, provider, test
     _age(app, read_at=None)
     provider.calls.clear()
     moved = api.get("/v1/my-car/fuel", headers=_headers("fuel", STRANGER)).json()
-    assert (moved["state"], moved["cars"], provider.calls) == ("expired", [], [])
+    assert (moved["state"], moved["notice"], moved["cars"], provider.calls) == ("connected", "read_failed", [], [])
     assert _run_keys(test_settings, KEY, "--check") == 1
 
 
@@ -800,3 +967,15 @@ def test_provider_error_kinds(provider):
         with pytest.raises(HyundaiError) as error:
             asyncio.run(api.driving_range("T", "id"))
         assert error.value.kind == kind
+
+
+@pytest.mark.parametrize("status,body,kind", [
+    (401, {"errCode": "4010"}, "client"), (401, {}, "client"), (401, {"error": "invalid_client"}, "client"),
+    (401, {"errCode": "4011"}, "auth"), (401, {"errCode": "4012"}, "auth"), (400, {"errCode": "4003"}, "auth"),
+    (400, {}, "auth"), (503, {"errCode": "5001"}, "unavailable")])
+def test_token_error_kinds(status, body, kind):
+    api = Hyundai("a", "b", "c")
+    api.transport = httpx.MockTransport(lambda _: httpx.Response(status, json=body))
+    with pytest.raises(HyundaiError) as error:
+        asyncio.run(api.refresh("R"))
+    assert error.value.kind == kind

@@ -16,6 +16,7 @@ import {
 } from "lucide-react-native";
 import {
   basis,
+  batteryText,
   burnsFuel,
   carFor,
   chargeable,
@@ -30,9 +31,11 @@ import {
   lowFuel,
   MY_CAR_FUELS,
   NO_CAR,
+  noRange,
   NOT_REVOKED,
   noticeText,
   otherBasis,
+  rangeFailed,
   reread,
   warningText,
   warningTone,
@@ -92,7 +95,9 @@ export function useCar() {
     try {
       if ("error" in back) setMessage(back.error);
       else {
-        await show(await api.finish(back.code));
+        const next = await api.finish(back.code);
+        await show(next.data);
+        setMessage(next.message);
         return Boolean(client.getQueryData(key));
       }
     } catch (error) {
@@ -254,7 +259,7 @@ export function CarNotice({
         <Text style={{ color: c.text, fontSize: 13 }}>
           {car.name}{" "}
           {car.range_km === null
-            ? "주행 가능 거리 없음"
+            ? noRange(car)
             : `주행 가능 ${km(car.range_km)}, ${basis(car.range_at)}`}
         </Text>
       </View>
@@ -556,9 +561,9 @@ function CarCard({
       {car.range_km === null ? (
         <>
           <Text style={{ color: c.text, fontSize: 24, fontWeight: "800" }}>
-            주행 가능 거리 없음
+            {noRange(car)}
           </Text>
-          {!denied && (
+          {!denied && !rangeFailed(car) && (
             <Sentence style={quiet}>
               현대자동차가 값을 보내지 않았습니다. 오래 운행하지 않은 차는 값이
               없을 수 있습니다. 차를 한 번 운행한 뒤 다시 읽어 주세요.
@@ -592,9 +597,7 @@ function CarCard({
                 color: car.battery_percent === null ? c.muted : c.text,
               }}
             >
-              {car.battery_percent === null
-                ? "확인 안 됨"
-                : `${car.battery_percent}%`}
+              {batteryText(car)}
             </Text>
           </View>
           {car.battery_percent !== null && (

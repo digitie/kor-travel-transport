@@ -2587,6 +2587,8 @@ class MyCarItem(BaseModel):
     warnings: list[MyCarWarning] | None = Field(
         description="켜진 경고등. null은 하나도 확인하지 못함")
     warnings_unknown: bool = Field(description="답이 오지 않은 경고등이 있음. 이때 빈 목록은 모두 꺼짐이 아니다")
+    failed: list[Literal["range", "battery", "charge"]] = Field(
+        description="마지막 읽기에서 오류로 읽지 못한 값. 그 값이 남아 있으면 앞서 읽은 것이고, null이면 값이 없다는 뜻이 아니다")
 
 
 class MyCarState(BaseModel):
@@ -2595,7 +2597,13 @@ class MyCarState(BaseModel):
     notice: Literal["read_failed", "consent"] | None = Field(
         description="마지막 읽기의 문제. read_failed는 일시 오류, consent는 정보 제공에 동의하지 않음")
     listed: bool = Field(description="차 목록을 받은 적이 있음. false이면 cars가 비어도 차가 없다는 뜻이 아니다")
+    reading: bool = Field(description="새 값을 아직 읽는 중. 잠시 뒤 다시 조회하면 새 값이 있다")
     cars: list[MyCarItem]
+
+
+class MyCarConnected(MyCarState):
+    previous_revoked: bool = Field(
+        description="앞 연결이 없었거나 그 토큰을 더 쓸 수 없음. false이면 현대자동차 쪽 해지를 확인하지 못했다")
 
 
 class MyCarAuthorization(BaseModel):

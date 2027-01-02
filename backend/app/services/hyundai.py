@@ -32,7 +32,8 @@ KINDS = {"GN": "gasoline", "HEV": "hybrid", "PHEV": "phev", "EV": "ev", "FCEV": 
 COMBUSTION = frozenset({"gasoline", "hybrid", "phev"})
 CHARGEABLE = frozenset({"ev", "phev"})
 
-type ErrorKind = Literal["auth", "consent", "no_data", "unavailable"]
+#: auth는 사용자 토큰이 거절됨, client는 앱 인증(Client ID·Secret)이 거절됨, decrypt는 저장한 값을 풀지 못함이다.
+type ErrorKind = Literal["auth", "client", "consent", "decrypt", "no_data", "unavailable"]
 _ERRORS: dict[str, ErrorKind] = {
     "4010": "auth", "4011": "auth", "4012": "auth",
     "5005": "consent",
@@ -43,9 +44,9 @@ _TO_KM = {0: 0.0003048, 1: 1.0, 2: 0.001, 3: 1.609344}
 
 
 class HyundaiError(Exception):
-    def __init__(self, kind: ErrorKind) -> None:
+    def __init__(self, kind: ErrorKind, code: str = "") -> None:
         super().__init__(kind)
-        self.kind = kind
+        self.kind, self.code = kind, code
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +136,9 @@ class Hyundai:
         if status == 200 and "errCode" not in body:
             return body
         code = str(body.get("errCode", ""))
+        # 사용자 토큰을 탓하는 코드가 없는 401은 앱 인증이 틀린 것으로 본다. 연결을 만료로 굳히지 않기 위해서다.
+        if status == 401 and code not in {"4003", "4011", "4012"}:
+            raise HyundaiError("client")
         rejected = status in (400, 401, 403) or code in {"4002", "4003", "4010", "4011", "4012"}
         raise HyundaiError("auth" if rejected else "unavailable")
 
@@ -159,14 +163,18 @@ class Hyundai:
         code = str(body.get("errCode") or "")
         if status == 200 and not code:
             return body
-        raise HyundaiError("auth" if status == 401 else _ERRORS.get(code, "unavailable"))
+        raise HyundaiError("auth" if status == 401 else _ERRORS.get(code, "unavailable"), code)
 
     async def cars(self, token: str) -> list[Car]:
+        """등록한 차. 차가 없다는 답(4046)만 빈 목록이다. 줄 자료가 없다는 답(4045)은 `no_data`로 알린다."""
         try:
             items = (await self._get(token, "/profile/carlist")).get("cars")
         except HyundaiError as error:
-            if error.kind == "no_data":
+            if error.code == "4046":
                 return []
+            # 지원하지 않는 차나 서비스 해지 같은 답은 목록에서는 차가 없다는 뜻이 아니다.
+            if error.kind == "no_data" and error.code != "4045":
+                raise HyundaiError("unavailable", error.code) from None
             raise
         if not isinstance(items, list):
             raise HyundaiError("unavailable")

@@ -11,13 +11,14 @@ const carSchema = z.object({
   range_km: number, range_at: at, odometer_km: number, odometer_at: at, battery_percent: number, battery_at: at,
   plug: z.enum(["none", "fast", "slow"]).nullable(), charging: z.boolean().nullable(), charge_at: at,
   warnings: z.array(z.string()).nullable(), warnings_unknown: z.boolean(),
+  failed: z.array(z.string()),
 });
 const stateSchema = z.object({
-  state: z.enum(["none", "connected", "expired"]), notice: z.enum(["read_failed", "consent"]).nullable(), listed: z.boolean(), cars: z.array(carSchema),
+  state: z.enum(["none", "connected", "expired"]), notice: z.enum(["read_failed", "consent"]).nullable(), listed: z.boolean(), reading: z.boolean(), cars: z.array(carSchema),
 });
 export type MyCar = z.infer<typeof carSchema>;
 export type MyCarState = z.infer<typeof stateSchema>;
-export const NO_CAR: MyCarState = { state: "none", notice: null, listed: false, cars: [] };
+export const NO_CAR: MyCarState = { state: "none", notice: null, listed: false, reading: false, cars: [] };
 export type MyCarFuel = NonNullable<MyCar["fuel"]>;
 
 export const MY_CAR_FUELS = (["B027", "B034", "D047", "K015"] as const).map(code => ({ code, label: FUEL_PRODUCT_LABELS[code] }));
@@ -81,18 +82,33 @@ export function chargeText({ plug, charging }: MyCar) {
   return plug === "none" ? "충전기 연결 안 됨" : plug ? "충전기 연결됨" : "확인 안 됨";
 }
 export const chargeKnown = ({ plug, charging }: MyCar) => plug !== null || charging !== null;
+/** 거리가 없을 때의 글. 읽지 못한 것과 차가 값을 보내지 않은 것은 다르다. */
+export const rangeFailed = (car: MyCar) => car.range_km === null && car.failed.includes("range");
+export const noRange = (car: MyCar) => rangeFailed(car) ? "주행 가능 거리를 읽지 못했습니다" : "주행 가능 거리 없음";
+const batteryFailed = (car: MyCar) => car.battery_percent === null && car.failed.includes("battery");
+export const batteryText = (car: MyCar) => car.battery_percent !== null ? `${car.battery_percent}%` : batteryFailed(car) ? "읽지 못함" : "확인 안 됨";
+/** 이번에는 읽지 못해 앞서 읽은 값을 보이고 있다. */
+const shownBefore = (car: MyCar) => car.failed.some(name =>
+  name === "range" ? car.range_km !== null : name === "battery" ? car.battery_percent !== null : chargeKnown(car));
+
 export const lowFuel = (car: MyCar) => car.warnings?.includes("low_fuel") ?? false;
 
-/** 연결했지만 차 목록을 아직 받지 못했다. 읽기가 길어지면 서버가 뒤에서 마친다. */
-export const isReading = ({ state, notice, listed }: MyCarState) => state === "connected" && !listed && !notice;
+/** 읽기가 길어져 서버가 뒤에서 마치는 중이다. 끝날 때까지 다시 확인한다. */
+export const isReading = ({ state, reading }: MyCarState) => state === "connected" && reading;
 /** 차 목록을 실제로 받았는데 비어 있다. */
 export const hasNoCars = ({ listed, cars }: MyCarState) => listed && !cars.length;
 /** 마지막 읽기를 알리는 글. */
-export function noticeText({ state, notice, listed }: MyCarState) {
+export function noticeText(data: MyCarState) {
+  const { state, notice, listed, cars } = data;
   if (state !== "connected") return "";
+  if (isReading(data)) return listed ? "새 값을 읽는 중입니다. 끝나면 바로 보여 드립니다." : "차 정보를 읽는 중입니다.";
   if (notice === "consent") return "현대자동차에서 차 정보 제공에 동의해야 값을 볼 수 있습니다.";
-  if (!listed) return notice ? "아직 차 정보를 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요." : "차 정보를 읽는 중입니다.";
-  return notice ? "새 값을 읽지 못해 마지막 값을 보여 드립니다." : "";
+  if (!listed) return "아직 차 정보를 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.";
+  if (!notice) return "";
+  const failed = cars.filter(car => car.failed.length);
+  // 일부 차만 읽지 못했으면 어느 차인지 적는다.
+  const whose = failed.length < cars.length ? failed.map(car => car.name + "의 ").join("") : "";
+  return failed.some(shownBefore) ? `${whose}새 값을 읽지 못해 마지막 값을 보여 드립니다.` : `${whose}일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.`;
 }
 
 /** 지도 위 단추의 글. */
@@ -113,14 +129,17 @@ export function cardText(app: "fuel" | "ev", data: MyCarState, now?: number) {
   const car = carFor(app, cars);
   if (!car) {
     return { ...quiet, title: "내 차", note: hasNoCars(data) ? "블루링크에 등록한 차가 없습니다" : notice === "consent" ? "차 정보 제공에 동의해야 합니다"
-      : notice ? "아직 차 정보를 읽지 못했습니다" : "차 정보를 읽는 중입니다" };
+      : isReading(data) ? "차 정보를 읽는 중입니다" : "아직 차 정보를 읽지 못했습니다" };
   }
   const warn = app === "fuel" && lowFuel(car);
   const range = car.range_km === null ? null : `주행 가능 ${km(car.range_km)}`;
   if (app === "ev" && car.battery_percent !== null) {
     return { battery: car.battery_percent, warn, title: [`${car.battery_percent}%`, range].filter(Boolean).join(", "), note: `${car.name}, ${bothBasis(car, now)}` };
   }
-  return { battery: null, warn, title: range ?? "주행 가능 거리 없음", note: range ? `${car.name}, ${basis(car.range_at, now)}` : car.name };
+  if (app === "ev" && batteryFailed(car)) {
+    return { battery: null, warn, title: "배터리를 읽지 못했습니다", note: range ? `${car.name}, ${range}, ${basis(car.range_at, now)}` : car.name };
+  }
+  return { battery: null, warn, title: range ?? noRange(car), note: range ? `${car.name}, ${basis(car.range_at, now)}` : car.name };
 }
 
 export class MyCarError extends Error {
@@ -138,6 +157,8 @@ export function failureOf(reason: unknown, fallback: string) {
 
 export const NOT_REVOKED = "연결을 끊고 차 정보를 지웠습니다. 현대자동차 쪽 해지는 확인하지 못했습니다. 현대자동차 계정에서도 연결된 서비스를 확인해 주세요.";
 
+const OLD_NOT_REVOKED = "다시 연결했습니다. 앞 연결은 현대자동차 쪽 해지를 확인하지 못했습니다. 연결을 끊을 때 현대자동차 계정에서도 연결된 서비스를 확인해 주세요.";
+
 export type MyCarChange = { primary: true } | { fuel: MyCarFuel | null };
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 type Send = (path: string, init: { method: Method; body?: string; signal?: AbortSignal }) => Promise<Pick<Response, "ok" | "status" | "json">>;
@@ -152,7 +173,11 @@ export function myCarClient(send: Send) {
   return {
     read: async (signal?: AbortSignal) => stateSchema.parse(await call("", "GET", undefined, signal)),
     refresh: async () => stateSchema.parse(await call("/refresh", "POST")),
-    finish: async (code: string) => stateSchema.parse(await call("/finish", "POST", { code })),
+    /** 연결한 값과 함께 알릴 글. 앞 연결의 해지를 확인하지 못했을 때만 있다. */
+    finish: async (code: string) => {
+      const { previous_revoked, ...data } = stateSchema.extend({ previous_revoked: z.boolean() }).parse(await call("/finish", "POST", { code }));
+      return { data, message: previous_revoked ? "" : OLD_NOT_REVOKED };
+    },
     change: async (id: string, values: MyCarChange) => stateSchema.parse(await call(`/cars/${id}`, "PATCH", values)),
     /** 우리 쪽은 모두 지웠다. 현대자동차 쪽 해지까지 확인했는지 답한다. */
     disconnect: async () => z.object({ revoked: z.boolean() }).parse(await call("", "DELETE")).revoked,

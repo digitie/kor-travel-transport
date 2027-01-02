@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.time_utils import now_utc
 from app.models import MyCarConnection, MyCarGrant, MyCarVehicle
-from app.schemas import MyCarItem, MyCarState
+from app.schemas import MyCarConnected, MyCarItem, MyCarState
 from app.services.hyundai import (
     CHARGEABLE,
     COMBUSTION,
@@ -62,12 +62,16 @@ STATE_LIFETIME = timedelta(minutes=10)
 TICKET_LIFETIME = timedelta(minutes=2)
 #: 화면이 읽기를 기다리는 시간(초). 넘으면 저장한 값을 주고 읽기는 뒤에서 마친다.
 WAIT_SECONDS = 12.0
+#: 이보다 오래 마치지 못한 읽기는 멈춘 것으로 본다.
+READING_LIMIT = timedelta(minutes=2)
 #: 다시 연결할 때 앞 토큰의 해지를 기다리는 시간(초). 화면의 30초 안에 연결과 첫 읽기까지 마쳐야 한다.
 RECONNECT_WAIT_SECONDS = 6.0
 #: 해지를 부르기 전에 쉬는 시간(초). 부르는 횟수이기도 하다.
 REVOKE_WAITS = (0.0, 0.5, 1.5)
 SWEEP_SECONDS = 86400.0
 
+#: done은 현대자동차가 지웠다고 답함, dead는 갱신 토큰도 받지 않아 더 쓸 수 없는 연결, failed는 확인하지 못함이다.
+type Revocation = Literal["done", "dead", "failed"]
 type Client = Literal["fuel", "ev", "fuel-android"]
 CLIENTS = ("fuel", "ev", "fuel-android")
 
@@ -105,6 +109,12 @@ class _CarValues:
     lights: dict[str, bool | None] = field(default_factory=dict)
     #: 정보 제공 동의가 없다고 답했다. 이번에 새로 읽은 값만 남기고 저장한 값을 지운다.
     denied: bool = False
+
+    def failed(self) -> list[str]:
+        """오류로 읽지 못한 값. 누적 거리는 곁들이는 값이고 경고등은 등마다 따로 알려 넣지 않는다."""
+        items = {"range": self.range, "battery": self.battery, "charge": self.charge}
+        return [] if self.denied else [
+            name for name, item in items.items() if isinstance(item, HyundaiError) and item.kind != "no_data"]
 
 
 class MyCar:
@@ -210,7 +220,7 @@ class MyCar:
                               code=self._cipher.seal(row.user_id, code), expires_at=now_utc() + TICKET_LIFETIME))
         return target + "car_code=" + ticket
 
-    async def finish(self, caller: Caller, ticket: str) -> MyCarState:
+    async def finish(self, caller: Caller, ticket: str) -> MyCarConnected:
         pending = _digest(secrets.token_urlsafe(32))
         stale = HTTPException(409, "연결 시간이 지났습니다. 다시 연결해 주세요.")
         async with self._sessions.begin() as db:
@@ -225,12 +235,11 @@ class MyCar:
                               expires_at=now_utc() + TICKET_LIFETIME))
             old = await self._locked(db, MyCarConnection.user_id == caller.user_id)
             # 앞 토큰은 새 토큰을 받기 전에 해지한다. 해지가 새 토큰까지 지울 수도 있기 때문이다.
-            revoke = None if old is None or old.expired else self._revoke(
+            revoke = None if old is None else self._revoke(
                 caller.user_id, old.access_token, old.refresh_token, old.access_expires_at)
             if old is not None:
                 old.expired = True
-        if revoke is not None:
-            await self._wait(revoke, RECONNECT_WAIT_SECONDS)
+        previous = "dead" if revoke is None else await self._wait(revoke, RECONNECT_WAIT_SECONDS)
         try:
             tokens = await self.hyundai.exchange(self._cipher.open(caller.user_id, code))
         except (HyundaiError, SecretDecryptError):
@@ -255,14 +264,15 @@ class MyCar:
                                           self._cipher.seal(caller.user_id, tokens.refresh), tokens.expires_at))
             raise stale
         await self._wait(self._load(connection_id))
-        return await self._state(caller.user_id)
+        state = await self._state(caller.user_id)
+        return MyCarConnected(**dict(state), previous_revoked=previous in ("done", "dead"))
 
     async def disconnect(self, user_id: UUID) -> bool:
-        """연결을 끊는다. 현대자동차의 토큰까지 지웠는지 답한다. 못 지웠어도 우리 쪽에는 남지 않는다."""
+        """연결을 끊는다. 현대자동차가 토큰을 지웠다고 답했는지 알린다. 못 지웠어도 우리 쪽에는 남지 않는다."""
         revoke = await self._forget(user_id)
-        return revoke is None or bool(await self._wait(revoke))
+        return revoke is None or await self._wait(revoke) == "done"
 
-    async def _forget(self, user_id: UUID) -> Coroutine[Any, Any, bool] | None:
+    async def _forget(self, user_id: UUID) -> Coroutine[Any, Any, Revocation] | None:
         """우리 쪽 토큰과 차 정보를 지우고, 이어서 할 현대자동차의 해지를 준다."""
         async with self._sessions.begin() as db:
             # `finish`와 같은 차례로 잠근다. 막 생긴 연결도 여기서 보인다.
@@ -270,13 +280,13 @@ class MyCar:
             row = await self._locked(db, MyCarConnection.user_id == user_id)
             if row is None:
                 return None
-            revoke = None if row.expired else self._revoke(
-                user_id, row.access_token, row.refresh_token, row.access_expires_at)
+            # 만료로 적힌 연결도 한 번 더 지워 본다. 만료라고 잘못 적었을 수 있다.
+            revoke = self._revoke(user_id, row.access_token, row.refresh_token, row.access_expires_at)
             await db.execute(delete(MyCarVehicle).where(MyCarVehicle.connection_id == row.id))
             await db.execute(delete(MyCarConnection).where(MyCarConnection.id == row.id))
         return revoke
 
-    async def _revoke(self, user_id: UUID, access: str, refresh: str, expires_at: datetime) -> bool:
+    async def _revoke(self, user_id: UUID, access: str, refresh: str, expires_at: datetime) -> Revocation:
         """현대자동차의 토큰을 지운다. 일시 오류면 다시 부르고, 거절되면 한 번만 갱신해 새 토큰으로 지운다."""
         kind = "decrypt"
         with suppress(SecretDecryptError):
@@ -288,18 +298,18 @@ class MyCar:
                     if renew:
                         token, renew, renewed = (await self.hyundai.refresh(spare)).access, False, True
                     await self.hyundai.revoke(token)
-                    return True
+                    return "done"
                 except HyundaiError as error:
                     kind = error.kind
-                if kind != "auth":
+                if kind == "unavailable":
                     continue
-                if renew:
-                    return True  # 갱신 토큰도 받지 않는다. 이미 쓸 수 없는 연결이다.
-                if renewed:
+                if kind == "auth" and renew:
+                    return "dead"
+                if kind != "auth" or renewed:
                     break
                 renew = True  # 만료 전이라도 거절될 수 있다.
         logger.warning("my_car_revoke_failed kind=%s", kind)
-        return False
+        return "failed"
 
     # --- 조회 -------------------------------------------------------------------------------------
 
@@ -323,11 +333,13 @@ class MyCar:
         async with self._sessions() as db:
             row = await db.scalar(select(MyCarConnection).where(MyCarConnection.user_id == user_id))
             if row is None:
-                return MyCarState(state="none", notice=None, listed=False, cars=[])
+                return MyCarState(state="none", notice=None, listed=False, reading=False, cars=[])
             cars = await db.scalars(select(MyCarVehicle).where(MyCarVehicle.connection_id == row.id)
                                     .order_by(MyCarVehicle.position, MyCarVehicle.id))
+            reading = not row.expired and row.read_at is not None and row.read_at > now_utc() - READING_LIMIT and (
+                row.finished_at is None or row.finished_at < row.read_at)
             return MyCarState(state="expired" if row.expired else "connected", notice=cast(Any, row.notice),
-                              listed=row.listed, cars=[MyCarItem.model_validate(car) for car in cars if row.listed])
+                              listed=row.listed, reading=reading, cars=[MyCarItem.model_validate(car) for car in cars if row.listed])
 
     async def change(self, caller: Caller, car_id: UUID, values: dict[str, Any]) -> MyCarState:
         async with self._sessions.begin() as db:
@@ -370,8 +382,8 @@ class MyCar:
                     return access
                 tokens = await self.hyundai.refresh(self._cipher.open(row.user_id, row.refresh_token))
             except SecretDecryptError:
-                row.expired = True
-                return None
+                # 키를 잘못 넣고 띄웠을 수 있다. 바른 키로 되돌리면 이어지도록 연결을 그대로 둔다.
+                raise HyundaiError("decrypt") from None
             except HyundaiError as error:
                 if error.kind != "auth":
                     raise
@@ -383,6 +395,7 @@ class MyCar:
     async def _load(self, connection_id: UUID) -> None:
         cars: list[_CarValues] | None = None
         notice: str | None = None
+        kinds: set[str] = set()
         try:
             token = await self._access(connection_id)
             if token is None:
@@ -398,24 +411,47 @@ class MyCar:
                 found = await self.hyundai.cars(token)
             gate = asyncio.Semaphore(6)
             cars = list(await asyncio.gather(*(self._read_car(gate, token, car) for car in found)))
-            # 거리는 모든 차가 보내는 값이라, 이 값으로 읽기가 됐는지 본다.
-            failed = any(isinstance(item.range, HyundaiError) and item.range.kind != "no_data" for item in cars)
-            notice = "consent" if any(item.denied for item in cars) else "read_failed" if failed else None
+            kinds = {cast(HyundaiError, getattr(item, name)).kind for item in cars for name in item.failed()}
+            notice = "consent" if any(item.denied for item in cars) else "read_failed" if kinds else None
         except HyundaiError as error:
+            kinds = {error.kind}
             notice = "consent" if error.kind == "consent" else "read_failed"
-        if notice:
-            logger.warning("my_car_read_failed kind=%s", notice)
         async with self._sessions.begin() as db:
             row = await self._locked(db, MyCarConnection.id == connection_id)
             if row is None:
                 return  # 읽는 동안 연결을 끊었다.
-            row.notice = notice
-            if cars is not None:
+            stored = await self._stored(db, row) if cars is not None or kinds == {"no_data"} else None
+            if kinds == {"no_data"} and cars is None and stored is not None and (row.listed or not stored):
+                # 목록에 줄 자료가 없다는 답이다. 차가 없어진 것은 아니므로 차와 고른 값은 두고 차의 값만 비운다.
+                cars = [_CarValues(Car(identifier, item.name, item.kind)) for identifier, item in stored.items()]
+                notice, kinds = None, set()
+            if stored is None and cars is not None:
+                cars, notice, kinds = None, "read_failed", {"decrypt"}
+            row.notice, row.finished_at = notice, now_utc()
+            if cars is not None and stored is not None:
                 row.listed = True
-                await self._save(db, row, cars)
+                await self._save(db, row, stored, cars)
             elif notice == "consent":  # 목록부터 거절됐다. 일시 오류와 달리 앞의 값을 두지 않는다.
                 row.listed = False
                 await db.execute(delete(MyCarVehicle).where(MyCarVehicle.connection_id == row.id))
+            else:
+                for car in await db.scalars(select(MyCarVehicle).where(MyCarVehicle.connection_id == row.id)):
+                    car.failed = ["range", "battery", "charge"] if car.kind in CHARGEABLE else ["range"]
+        if notice:
+            logger.warning("my_car_read_failed kind=%s", ",".join(sorted(kinds)) or notice)
+
+    async def _stored(self, db: AsyncSession, row: MyCarConnection) -> dict[str, MyCarVehicle] | None:
+        """저장한 차. 풀 수 없는 차가 있으면 키를 잘못 넣은 것일 수 있어 None이다. 새 연결이면 앞 연결의 차라 지운다."""
+        found: dict[str, MyCarVehicle] = {}
+        for item in await db.scalars(select(MyCarVehicle).where(MyCarVehicle.connection_id == row.id)
+                                     .order_by(MyCarVehicle.position)):
+            try:
+                found[self._cipher.open(row.user_id, item.provider_id)] = item
+            except SecretDecryptError:
+                if row.listed:
+                    return None
+                await db.delete(item)
+        return found
 
     async def _read_car(self, gate: asyncio.Semaphore, token: str, car: Car) -> _CarValues:
         async def one[T](call: Coroutine[Any, Any, T]) -> T | HyundaiError:
@@ -440,13 +476,8 @@ class MyCar:
         values.lights = {name: light if isinstance(light, bool) else None for name, light in zip(names, lights, strict=True)}
         return values
 
-    async def _save(self, db: AsyncSession, row: MyCarConnection, cars: list[_CarValues]) -> None:
-        stored: dict[str, MyCarVehicle] = {}
-        for item in await db.scalars(select(MyCarVehicle).where(MyCarVehicle.connection_id == row.id)):
-            with suppress(SecretDecryptError):
-                stored[self._cipher.open(row.user_id, item.provider_id)] = item
-                continue
-            await db.delete(item)
+    async def _save(self, db: AsyncSession, row: MyCarConnection, stored: dict[str, MyCarVehicle],
+                    cars: list[_CarValues]) -> None:
         kept: list[MyCarVehicle] = []
         for position, values in enumerate(cars):
             car = stored.pop(values.car.provider_id, None)
@@ -461,6 +492,7 @@ class MyCar:
             known = any(light is not None for light in values.lights.values())
             car.warnings = lit if lit or known else None
             car.warnings_unknown = None in values.lights.values()
+            car.failed = values.failed()
             for name, column, at in (("range", "range_km", "range_at"), ("odometer", "odometer_km", "odometer_at"),
                                     ("battery", "battery_percent", "battery_at")):
                 reading = getattr(values, name)
@@ -506,7 +538,7 @@ class MyCar:
         failed = 0
         for user_id in () if check else users:
             revoke = await self._forget(user_id)
-            failed += revoke is not None and not await revoke
+            failed += revoke is not None and await revoke != "done"
         return len(users), failed
 
     async def _keep_sweeping(self) -> None:

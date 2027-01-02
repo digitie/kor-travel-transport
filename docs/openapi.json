@@ -12609,6 +12609,68 @@
         "title": "MyCarChange",
         "type": "object"
       },
+      "MyCarConnected": {
+        "properties": {
+          "cars": {
+            "items": {
+              "$ref": "#/components/schemas/MyCarItem"
+            },
+            "title": "Cars",
+            "type": "array"
+          },
+          "listed": {
+            "description": "차 목록을 받은 적이 있음. false이면 cars가 비어도 차가 없다는 뜻이 아니다",
+            "title": "Listed",
+            "type": "boolean"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "read_failed",
+                  "consent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "마지막 읽기의 문제. read_failed는 일시 오류, consent는 정보 제공에 동의하지 않음",
+            "title": "Notice"
+          },
+          "previous_revoked": {
+            "description": "앞 연결이 없었거나 그 토큰을 더 쓸 수 없음. false이면 현대자동차 쪽 해지를 확인하지 못했다",
+            "title": "Previous Revoked",
+            "type": "boolean"
+          },
+          "reading": {
+            "description": "새 값을 아직 읽는 중. 잠시 뒤 다시 조회하면 새 값이 있다",
+            "title": "Reading",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "none은 연결 전, expired는 현대자동차 로그인이 만료돼 다시 연결해야 함",
+            "enum": [
+              "none",
+              "connected",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "notice",
+          "listed",
+          "reading",
+          "cars",
+          "previous_revoked"
+        ],
+        "title": "MyCarConnected",
+        "type": "object"
+      },
       "MyCarDisconnected": {
         "properties": {
           "revoked": {
@@ -12688,6 +12750,19 @@
               }
             ],
             "title": "Charging"
+          },
+          "failed": {
+            "description": "마지막 읽기에서 오류로 읽지 못한 값. 그 값이 남아 있으면 앞서 읽은 것이고, null이면 값이 없다는 뜻이 아니다",
+            "items": {
+              "enum": [
+                "range",
+                "battery",
+                "charge"
+              ],
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
           },
           "fuel": {
             "anyOf": [
@@ -12844,7 +12919,8 @@
           "charging",
           "charge_at",
           "warnings",
-          "warnings_unknown"
+          "warnings_unknown",
+          "failed"
         ],
         "title": "MyCarItem",
         "type": "object"
@@ -12879,6 +12955,11 @@
             "description": "마지막 읽기의 문제. read_failed는 일시 오류, consent는 정보 제공에 동의하지 않음",
             "title": "Notice"
           },
+          "reading": {
+            "description": "새 값을 아직 읽는 중. 잠시 뒤 다시 조회하면 새 값이 있다",
+            "title": "Reading",
+            "type": "boolean"
+          },
           "state": {
             "description": "none은 연결 전, expired는 현대자동차 로그인이 만료돼 다시 연결해야 함",
             "enum": [
@@ -12894,6 +12975,7 @@
           "state",
           "notice",
           "listed",
+          "reading",
           "cars"
         ],
         "title": "MyCarState",
@@ -27912,7 +27994,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MyCarState"
+                  "$ref": "#/components/schemas/MyCarConnected"
                 }
               }
             },

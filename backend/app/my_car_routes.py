@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from fastapi.routing import APIRoute
 
-from app.schemas import MyCarAuthorization, MyCarChange, MyCarDisconnected, MyCarFinish, MyCarState
+from app.schemas import MyCarAuthorization, MyCarChange, MyCarConnected, MyCarDisconnected, MyCarFinish, MyCarState
 from app.services.my_car import Caller, Client, MyCar
 
 _NO_STORE = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
@@ -63,7 +63,7 @@ def build_my_car_router(service: MyCar) -> APIRouter:
         return MyCarAuthorization(authorize_url=await service.connect(caller(request)))
 
     @user.post("/finish", summary="돌아온 화면이 교환권을 내고 연결을 마친다")
-    async def finish(request: Request, client: Client, body: MyCarFinish) -> MyCarState:
+    async def finish(request: Request, client: Client, body: MyCarFinish) -> MyCarConnected:
         return await service.finish(caller(request), body.code)
 
     @user.post("/refresh", summary="현대자동차에서 새로 읽는다. 1분에 한 번")

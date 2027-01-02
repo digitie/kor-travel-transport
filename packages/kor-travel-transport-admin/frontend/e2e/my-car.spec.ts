@@ -11,14 +11,14 @@ const kst = (days: number, clock: string) => {
   const date = new Date(Date.now() + 9 * 3_600_000 - days * 86_400_000).toISOString().slice(0, 10);
   return new Date(`${date}T${clock}:00+09:00`).toISOString();
 };
-const empty = { odometer_km: null, odometer_at: null, battery_percent: null, battery_at: null, plug: null, charging: null, charge_at: null, warnings: null, warnings_unknown: true, range_km: null, range_at: null, fuel: null };
+const empty = { odometer_km: null, odometer_at: null, battery_percent: null, battery_at: null, plug: null, charging: null, charge_at: null, warnings: null, warnings_unknown: true, failed: [] as string[], range_km: null, range_at: null, fuel: null };
 // 한국 시각 자정 직후에도 "오늘"이 앞날이 되지 않게 0시로 둔다.
 const electric = { ...empty, id: "00000000-0000-4000-8000-000000000001", name: "하늘 차", kind: "ev", primary: !fuel, range_km: 168, range_at: kst(0, "00:00"), battery_percent: 42, battery_at: kst(0, "00:00"), plug: "none", charging: false, charge_at: kst(1, "19:40"), warnings: [], warnings_unknown: false };
 const gas = { ...empty, id: "00000000-0000-4000-8000-000000000002", name: "초록 차", kind: "gasoline", primary: fuel, fuel: "D047", range_km: 312, range_at: kst(1, "19:40"), odometer_km: 24180, odometer_at: kst(1, "19:40") };
 type Car = { id: string; name: string; primary: boolean; fuel: string | null } & Record<string, unknown>;
-type State = { state: string; notice: string | null; listed: boolean; cars: Car[] };
-const connected = (...cars: Car[]): State => ({ state: "connected", notice: null, listed: true, cars });
-const none: State = { state: "none", notice: null, listed: false, cars: [] };
+type State = { state: string; notice: string | null; listed: boolean; reading: boolean; cars: Car[] };
+const connected = (...cars: Car[]): State => ({ state: "connected", notice: null, listed: true, reading: false, cars });
+const none: State = { state: "none", notice: null, listed: false, reading: false, cars: [] };
 
 const station = { station_id: "A01", name: "가온 공영주차장", address: "서울 중구 시험로 5", longitude: 126.9775, latitude: 37.5672, speed: "rapid", max_kw: 200, available: 2, total: 5 };
 async function open(page: Page, initial: State | null, { width = 390, path = "/" } = {}) {
@@ -39,7 +39,7 @@ async function open(page: Page, initial: State | null, { width = 390, path = "/"
     calls.push(`${method} ${name}`);
     if (!state) return route.fulfill({ status: 404 });
     if (name === "/connect") return route.fulfill({ json: { authorize_url: "https://login.example.test/authorize" } });
-    if (name === "/finish") { state = connected(electric, gas); return route.fulfill({ json: state }); }
+    if (name === "/finish") { state = connected(electric, gas); return route.fulfill({ json: { ...state, previous_revoked: true } }); }
     if (method === "DELETE") { state = none; return route.fulfill({ json: { revoked: true } }); }
     if (name === "/refresh" && calls.filter(item => item === "POST /refresh").length > 1) return route.fulfill({ status: 429, headers: { "retry-after": "60" } });
     if (method === "PATCH") {
@@ -207,6 +207,67 @@ for (const [name, now, shown] of [["쓸 수 없는 계정이 된", null, 0], ["�
   });
 }
 
+test("연결을 끊은 뒤에 늦게 온 조회가 차를 다시 띄우지 않는다", async ({ page }) => {
+  await open(page, connected(electric, gas));
+  await entry(page).click();
+  let answer = () => {}, reads = 0;
+  const held = new Promise<void>(done => { answer = done; });
+  await page.route(url => url.pathname === "/api/my-car", async route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    reads += 1;
+    if (reads > 1) return route.fulfill({ json: none });
+    await held;
+    await route.fulfill({ json: connected(electric, gas) });
+  });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => reads).toBe(1);
+  await sheet(page).getByRole("button", { name: "연결 끊기" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "연결 끊기" }).click();
+  await expect(page.getByText("초록 차")).toHaveCount(0);
+  answer();
+  await expect.poll(() => reads).toBe(2);
+  await expect(sheet(page).getByRole("heading", { name: "블루링크에 등록한 차를 연결하세요" })).toBeVisible();
+  await expect(page.getByText("초록 차")).toHaveCount(0);
+});
+
+test("읽지 못한 값은 없는 값과 다르게 알린다", async ({ page }) => {
+  const gasOnly = { ...gas, range_km: null, range_at: null, failed: ["range"] };
+  await open(page, { ...connected(electric, gasOnly), notice: "read_failed" }, { width: 1440 });
+  if (fuel) await expect(entry(page)).toContainText("주행 가능 거리를 읽지 못했습니다");
+  await entry(page).click();
+  await expect(sheet(page).getByRole("status")).toHaveText("초록 차의 일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.");
+  await expect(card(page, "초록 차")).toContainText("주행 가능 거리를 읽지 못했습니다");
+  await expect(sheet(page)).not.toContainText("마지막 값");
+  await expect(sheet(page)).not.toContainText("주행 가능 거리 없음");
+  await expect(sheet(page)).not.toContainText("운행한 뒤");
+  await page.route("**/api/my-car/refresh", route => route.fulfill({ json: { ...connected({ ...electric, battery_percent: null, battery_at: null, failed: ["battery"] }, gas), notice: "read_failed" } }));
+  await sheet(page).getByRole("button", { name: "다시 읽기" }).click();
+  await expect(sheet(page).getByRole("status")).toHaveText("하늘 차의 일부 값을 읽지 못했습니다. 잠시 뒤 다시 읽어 주세요.");
+  await expect(card(page, "하늘 차")).toContainText("배터리 읽지 못함");
+  await page.goBack();
+  if (!fuel) await expect(entry(page)).toContainText("배터리를 읽지 못했습니다하늘 차, 주행 가능 168km, 오늘 00:00 기준");
+});
+
+test("다시 읽기가 길어지면 읽는 중임을 알리고 끝나면 새 값을 보인다", async ({ page }) => {
+  await page.clock.install();
+  await open(page, { ...connected(electric, gas), reading: true });
+  await entry(page).click();
+  await expect(sheet(page).getByRole("status")).toHaveText("새 값을 읽는 중입니다. 끝나면 바로 보여 드립니다.");
+  await expect(card(page, "초록 차")).toContainText("312km");
+  await page.route(url => url.pathname === "/api/my-car", route => route.fulfill({ json: connected(electric, { ...gas, range_km: 48 }) }));
+  await page.clock.runFor(5_000);
+  await expect(card(page, "초록 차")).toContainText("48km");
+  await expect(sheet(page).getByRole("status")).toBeEmpty();
+});
+
+test("다시 연결할 때 앞 연결의 해지를 확인하지 못했으면 알린다", async ({ page }) => {
+  await open(page, none, { path: "about:blank" });
+  await page.route("**/api/my-car/finish", route => route.fulfill({ json: { ...connected(electric, gas), previous_revoked: false } }));
+  await page.goto("/#car_code=" + "c".repeat(43));
+  await expect(sheet(page).getByRole("status")).toContainText("앞 연결은 현대자동차 쪽 해지를 확인하지 못했습니다.");
+  await expect(card(page, "하늘 차")).toBeVisible();
+});
+
 test("현대자동차 쪽 해지를 확인하지 못했으면 알린다", async ({ page }) => {
   await open(page, connected(electric, gas));
   await page.route(url => url.pathname === "/api/my-car", route => route.fulfill({ json: { revoked: false } }));
@@ -219,7 +280,7 @@ test("현대자동차 쪽 해지를 확인하지 못했으면 알린다", async 
 
 test("첫 읽기가 길어지거나 실패하면 차가 없다고 하지 않는다", async ({ page }) => {
   await page.clock.install();
-  await open(page, { ...connected(), listed: false });
+  await open(page, { ...connected(), listed: false, reading: true });
   const answer = (json: State | null) => page.route(url => url.pathname === "/api/my-car", route => route.fulfill(json ? { json } : { status: 503 }));
   const status = sheet(page).getByRole("status"), nothing = sheet(page).getByText("블루링크에 등록한 차가 없습니다.");
   await entry(page).click();
@@ -247,7 +308,7 @@ test("첫 읽기가 잠시 안 되면 화면으로 돌아올 때 다시 읽는�
 });
 
 test("정보 제공에 동의하지 않았으면 안내만 보인다", async ({ page }) => {
-  await open(page, { state: "connected", notice: "consent", listed: false, cars: [] });
+  await open(page, { state: "connected", notice: "consent", listed: false, reading: false, cars: [] });
   await entry(page).click();
   await expect(sheet(page).getByRole("status")).toHaveText("현대자동차에서 차 정보 제공에 동의해야 값을 볼 수 있습니다.");
   await expect(sheet(page).getByText("블루링크에 등록한 차가 없습니다.")).toHaveCount(0);

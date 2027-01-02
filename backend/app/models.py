@@ -1957,6 +1957,8 @@ class MyCarConnection(Base):
     listed: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: 마지막으로 읽기를 시작한 때. 짧은 간격으로 다시 부르지 않는 기준이다.
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: 마지막으로 읽기를 마친 때. `read_at`보다 앞이면 아직 읽는 중이다.
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     #: 마지막 읽기의 문제. `read_failed`(일시 오류) 또는 `consent`(정보 제공에 동의하지 않음).
     notice: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -1993,6 +1995,9 @@ class MyCarVehicle(Base):
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"))
     #: 마지막 읽기에서 답이 오지 않은 경고등이 있다. 켜져 있던 등은 답이 올 때까지 켜진 것으로 둔다.
     warnings_unknown: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: 마지막 읽기에서 오류로 읽지 못한 값: `range`, `battery`, `charge`. 값이 없다는 답은 넣지 않는다.
+    failed: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), default=list, server_default=text("'[]'"))
 
 
 class MyCarGrant(Base):
