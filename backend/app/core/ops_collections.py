@@ -21,9 +21,9 @@ from app.core.ops_bridge import TelegramAlertSender
 from app.core.ops_dagster import OpsDagster
 from app.core.ops_resources import ResourceReader
 from app.models import collection_loads, schedule_settings
-from app.services import ev_status
+from app.services import airport_departure, ev_status
 from app.services.address_refresh import address_targets
-from app.services.collection_catalog import ADDRESS_REFRESH, CATALOG, EV_STATUS
+from app.services.collection_catalog import ADDRESS_REFRESH, AIRPORT_DEPARTURE, CATALOG, EV_STATUS
 
 HOST = "odroid"
 #: 같은 Dagster를 쓰는 다른 앱의 코드 위치와 화면에 보일 이름.
@@ -68,10 +68,14 @@ def build_collections(
         async with AsyncSession(engine()) as session:
             return await ev_status.loop_state(session, settings.ev_status_poll_enabled)
 
+    async def airport_departures() -> LoopState:
+        async with AsyncSession(engine()) as session:
+            return await airport_departure.loop_state(session, settings.airport_departure_poll_enabled)
+
     applier = ScheduleApplier(dagster.common, location=dagster.location, read=read, mark=mark, on_failure=alert)
     return CollectionConsole(
         CATALOG, location=dagster.location, graphql=dagster.common, engine=engine, settings_table=schedule_settings,
         load_tables=collection_loads, applier=applier, audit=audit, resources=resources, host=HOST,
         app_labels=APP_LABELS, memory_history=memory_history, targets={ADDRESS_REFRESH.name: addresses},
-        loops={EV_STATUS.name: charger_status},
+        loops={EV_STATUS.name: charger_status, AIRPORT_DEPARTURE.name: airport_departures},
     ), applier

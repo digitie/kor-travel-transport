@@ -338,6 +338,26 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: transport_airport_departure_age_seconds{job="kor-travel-transport-backend",source="congestion"}
+        values: '0x5'
+      - series: transport_airport_departure_age_seconds{job="kor-travel-transport-backend",source="departure-wait-t1"}
+        values: '1800 2100x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: KorTravelTransportAirportDepartureStale
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: KorTravelTransportAirportDepartureStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: departure-wait-t1
+            exp_annotations:
+              summary: Airport departure status is not being received
+              description: departure-wait-t1 has not been received for 35m 0s, not counting airport closing hours; screens mark it stale after 15 minutes. Check the airport_departure warnings in the backend log, the data.go.kr approval and key expiry, and the daily call counts.
+
+  - interval: 1m
+    input_series:
       - series: transport_ev_status_age_seconds{job="kor-travel-transport-backend"}
         values: '1740+60x5'
     alert_rule_test:

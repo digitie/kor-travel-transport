@@ -564,6 +564,11 @@ fuel_region_summaries는 성공 수집 세대별 시도·시군구·유종의 �
 `stops_json`(JSONB)은 마지막 정상본이다. 둘은 함께 비거나 함께 찬다(CHECK). 실패와 빈 응답은 정상본을 바꾸지 않는다. 다른 표를 참조하지
 않으며 역은 읽을 때 `kric_station_codes`와 잇는다. 각 역의 `next_verified`는 다음 순번의 역이 실제 이웃인지 저장된 시간표로 확인한 결과다. downgrade는 표를 지우고 다음 수집이 다시 채운다.
 
+## `mobility_records`에 더한 자료 (2027-01-02)
+
+공항 출발 상태, 공항버스, 국립공원 주차장, 주차장의 남은 자리, 배편 보강 자료 여섯 가지는 새 표 없이 `dataset` 값만 더했다. `airport-departure`는 네 행이며
+행마다 따로 고치고, 나머지는 전량을 한 번에 바꾼다. 자료 이름과 잇는 기준은 [설계](../design/2027-01-02-supplement-data.md)에 있다.
+
 ## 0074 교통 자료 이어받기
 
 `mobility_checkpoints`는 아직 게시하지 않은 회차의 끝난 단계다(자료·단계·항목 PK, `started_at`은 회차 시작 시각). 게시와 같은 트랜잭션에서 지운다.

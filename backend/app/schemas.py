@@ -229,6 +229,92 @@ class ParkingHoursSummary(BaseModel):
     week: list[ParkingWeekRow]
 
 
+class AirportSectionLevel(BaseModel):
+    name: str
+    level: int | None = Field(description="1 원활, 2 보통, 3 혼잡, 4 매우 혼잡")
+    label: str | None
+
+
+class AirportSectionTime(BaseModel):
+    name: str
+    seconds: int | None
+
+
+class AirportObserved(BaseModel):
+    """실시간 값의 기준. `observed_at`은 제공기관이 적은 시각이고 없으면 비운다."""
+
+    observed_at: datetime | None
+    collected_at: datetime | None = Field(description="앱이 받은 시각")
+    is_stale: bool = Field(description="기준 시각(없으면 받은 시각)에서 15분이 지났거나, 기준 시각이 지금보다 10분 넘게 앞선다")
+
+
+class AirportCongestionStatus(AirportObserved):
+    overall_level: int | None = Field(description="1 원활, 2 보통, 3 혼잡, 4 매우 혼잡")
+    overall_label: str | None
+    sections: list[AirportSectionLevel]
+
+
+class AirportProcessTimeStatus(AirportObserved):
+    operating: bool | None
+    total_seconds: int | None = Field(description="제공기관이 준 총 소요시간. 탑승~출발 구간은 들어 있지 않다")
+    sections: list[AirportSectionTime]
+
+
+class AirportDepartureGate(AirportObserved):
+    terminal: Literal["T1", "T2"]
+    gate_id: str
+    name: str
+    wait_minutes: int | None = Field(description="출국장, 보안검색, 법무부 대기의 합. 법무부 몫은 공사의 추정치다")
+    wait_over_limit: bool = Field(description="제공기관이 60분 넘음(60+)으로 주었다")
+    queue_length: int | None
+    operating_hours: str | None
+    smart_pass_only: bool
+
+
+class AirportDepartureSource(BaseModel):
+    name: str
+    source: str = Field(description="공공데이터포털 번호")
+    provider: str
+    status: Literal["ok", "closed", "failed", "application_required", "not_collected"]
+    checked_at: datetime | None
+    collected_at: datetime | None
+
+
+class AirportDepartureResponse(BaseModel):
+    airport_code: str
+    airport_name: str | None
+    generated_at: datetime
+    congestion: AirportCongestionStatus | None = Field(description="국내선. 한국공항공사 다섯 공항만")
+    process_time: AirportProcessTimeStatus | None = Field(description="국내선. 한국공항공사 다섯 공항만")
+    departure_gates: list[AirportDepartureGate] = Field(description="인천공항만. 운영하지 않는 출국장은 빠진다")
+    sources: list[AirportDepartureSource]
+
+
+class AirportBusItem(BaseModel):
+    provider_id: str
+    airport_code: str
+    name: str
+    category: str | None
+    boarding_location: str | None
+    route: str | None
+    suspended: bool = Field(
+        description="제공기관이 간격 칸에 운행 중지나 중단이라고 적었다. 2020년 안내가 남아 있을 수 있어 지금도 쉬는지는 운수사에 확인해야 한다")
+    cash_fare: int | None = Field(description="현금 요금(원). 원천이 0이거나 비어 있으면, 또는 중단된 노선이면 null이다. 무료라는 뜻이 아니다")
+    card_fare: int | None = Field(description="카드 요금(원). null의 뜻은 현금 요금과 같다")
+    first_time: str | None = Field(description="공항에서 떠나는 첫차. 제공기관의 글 그대로이고 중단된 노선이면 null이다")
+    last_time: str | None = Field(description="공항에서 떠나는 막차. 24시를 넘긴 시각(24:50)도 있다. 중단된 노선이면 null이다")
+    interval: str | None = Field(description="운행 간격이나 시간표, 중단 안내. 제공기관의 글 그대로라 오래된 안내가 섞여 있다")
+    contact: str | None
+
+
+class AirportBusResponse(BaseModel):
+    airport_code: str
+    source: str
+    provider: str
+    collected_at: datetime
+    items: list[AirportBusItem]
+
+
 class ParkingEnrichment(BaseModel):
     source: Literal["15134478", "15099883"]
     provider_id: str

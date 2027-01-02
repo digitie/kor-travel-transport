@@ -582,7 +582,9 @@ def test_warm_limit5000_keeps_full_body_with_one_statement_and_no_assembly(
     engine = client.app.state.engine.sync_engine
     statements = []
     def seen(conn, cursor, sql, parameters, context, many):
-        statements.append(sql)
+        # 공개 API 키를 2.5초마다 다시 읽는 작업이 같은 엔진을 쓴다. 이 요청의 문장이 아니므로 세지 않는다.
+        if "public_api_keys" not in sql and "set_config('statement_timeout', '3000'" not in sql:
+            statements.append(sql)
     event.listen(engine, "before_cursor_execute", seen)
     elapsed, cpu = [], []
     try:

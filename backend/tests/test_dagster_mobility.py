@@ -13,10 +13,13 @@ from dagster._utils.schedules import schedule_execution_time_iterator
 
 from app.dagster import definitions as dag
 from app.mobility import Dataset
+from app.services.transport_collection import fuel_regular_at
 from test_common_recovery_adoption import origin
 
 MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry")
 DAILY = {"forecast": (7, 0), "specs": (5, 30)}
+SUPPLEMENT = {"airport-bus": 10, "park-parking": 11, "ferry-stops": 12, "ferry-monthly": 13, "small-ferry": 14,
+              "ferry-license": 15, "ferry-facility": 16, "ferry-booking": 17}
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -24,9 +27,11 @@ def test_mobility_inventory_and_calendar():
     defs = dag.definitions
     Definitions.validate_loadable(defs)
     names = {s.name for s in defs.schedules}
-    assert len(defs.jobs) == 29
-    assert len(names) == len(defs.schedules) == 26 + int("rest_area_menu_recommendations_job_schedule" in names)
-    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) == {*MONTHLY, *DAILY}
+    assert len(defs.jobs) == 38
+    assert len(names) == len(defs.schedules) == 35 + int("rest_area_menu_recommendations_job_schedule" in names)
+    # 공항 출발 상태는 Dagster가 아니라 API의 반복 작업이 받는다.
+    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) - {"airport-departure"} == {
+        *MONTHLY, *DAILY, *SUPPLEMENT, "parking-spaces"}
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()
     }
@@ -36,7 +41,9 @@ def test_mobility_inventory_and_calendar():
     } | {"kric_route_collection_job_schedule", "rail_amenity_collection_job_schedule"}
     for dataset, job in dag.MOBILITY_JOBS.items():
         assert job.name == f"mobility_{dataset.replace('-', '_')}_collection_job"
-        assert job.tags["kortraveltransport/run_group"] == "reference"
+        # 남은 자리는 유가와 한 번에 하나만 돈다(동시에 도는 묶음은 셋).
+        assert job.tags.get("kortraveltransport/run_group") == ("fuel" if dataset == "parking-spaces" else "reference")
+        assert job.tags["dagster/max_runtime"] == ("1800" if dataset == "parking-spaces" else str(dag.MAX_RUNTIME_SECONDS))
         assert job.tags["dagster/max_retries"] == "0"
         schedule = defs.get_schedule_def(job.name + "_schedule")
         assert schedule.job.name == job.name
@@ -47,6 +54,12 @@ def test_mobility_inventory_and_calendar():
         if dataset in DAILY:
             assert [next(ticks) for _ in range(29)] == [
                 datetime(2028, 2, day, *DAILY[dataset], tzinfo=KST) for day in range(1, 30)]
+        elif dataset in SUPPLEMENT:
+            assert [next(ticks) for _ in range(2)] == [
+                datetime(2028, month, SUPPLEMENT[dataset], 2, 10, tzinfo=KST) for month in (2, 3)]
+        elif dataset == "parking-spaces":
+            assert [next(ticks) for _ in range(3)] == [
+                datetime(2028, 2, 1, *at, tzinfo=KST) for at in ((6, 37), (7, 37), (8, 37))]
         elif dataset == "ev":
             # 매시 확인하고, 실제로 받는 때는 정기 시각과 회복뿐이다(test_mobility의 ev 일정 시험).
             assert [next(ticks) for _ in range(3)] == [datetime(2028, 2, 1, hour, 22, tzinfo=KST) for hour in range(3)]
@@ -60,7 +73,7 @@ def test_mobility_inventory_and_calendar():
                 datetime(2028, month, day + n, *at, tzinfo=KST) for month in (2, 3) for n in range(days)]
 
 
-@pytest.mark.parametrize("dataset", get_args(Dataset))
+@pytest.mark.parametrize("dataset", sorted(dag.MOBILITY_JOBS))
 def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture",
                                komsa_daily_call_limit=70, komsa_specs_vessels_per_day=3)
@@ -80,10 +93,13 @@ def test_mobility_op_uses_full_collect_once(monkeypatch, dataset):
     kwargs = collect.await_args.kwargs.copy()
     if dataset in ("ferry", "specs"):
         assert callable(kwargs.pop("maritime_log").warning)
-        assert kwargs.pop("komsa_daily_limit") == 70
         assert kwargs.pop("report") == {}
+    if dataset in ("ferry", "specs", "ferry-stops", "ferry-monthly"):
+        assert kwargs.pop("komsa_daily_limit") == 70
     if dataset == "specs":
         assert kwargs.pop("specs_per_day") == 3
+    if dataset in (*SUPPLEMENT, "parking-spaces"):
+        assert kwargs.pop("report") == {}
     if dataset == "parking-live":
         assert callable(kwargs.pop("parking_log").warning)
     assert kwargs == {
@@ -123,6 +139,43 @@ def test_mobility_tick_coalesces_only_the_active_dataset():
         assert schedule.evaluate_tick(context).skip_message
         specs = dag.definitions.get_schedule_def("mobility_specs_collection_job_schedule")
         assert len(specs.evaluate_tick(context).run_requests) == 1
+
+
+def test_parking_spaces_share_the_fuel_slot_without_delaying_its_regular_rounds():
+    job = dag.MOBILITY_JOBS["parking-spaces"]
+    group = "kortraveltransport/run_group"
+    assert job.tags[group] == dag.fuel_collection_job.tags[group]
+    # 같은 때 기다리면 유가가 먼저다.
+    assert int(job.tags["dagster/priority"]) < int(dag.fuel_collection_job.tags["dagster/priority"])
+    schedule = dag.definitions.get_schedule_def(job.name + "_schedule")
+    start = datetime(2027, 1, 2, tzinfo=KST)
+    ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, "Asia/Seoul", ascending=True)
+    limit = timedelta(seconds=int(job.tags["dagster/max_runtime"]))
+    count = 0
+    for tick in ticks:
+        if tick >= start + timedelta(days=1):
+            break
+        count += 1
+        # 제때 시작한 회차는 상한까지 돌아도 그 사이에 유가 정기 시각이 없다.
+        assert fuel_regular_at(tick + limit) == fuel_regular_at(tick), tick
+    assert count == 16
+
+
+def test_only_one_parking_spaces_run_waits_behind_fuel():
+    job = dag.MOBILITY_JOBS["parking-spaces"]
+    schedule = dag.definitions.get_schedule_def(job.name + "_schedule")
+    with DagsterInstance.local_temp() as instance:
+        context = build_schedule_context(instance=instance)
+        fuel = dag.fuel_collection_job
+        instance.create_run_for_job(fuel, status=DagsterRunStatus.STARTED, tags=fuel.tags,
+                                    remote_job_origin=origin(fuel.name))
+        # 유가가 도는 동안 첫 회차는 줄을 서고, 그 회차가 남아 있는 동안의 시각은 건너뛴다.
+        assert len(schedule.evaluate_tick(context).run_requests) == 1
+        waiting = instance.create_run_for_job(job, status=DagsterRunStatus.QUEUED, tags=job.tags,
+                                              remote_job_origin=origin(job.name))
+        assert all(schedule.evaluate_tick(context).skip_message for _ in range(3))
+        instance.delete_run(waiting.run_id)
+        assert len(schedule.evaluate_tick(context).run_requests) == 1
 
 
 def test_ev_runs_monthly_or_when_status_broke(monkeypatch):
@@ -251,3 +304,13 @@ def test_parking_live_sdk_exhaustion_in_dagster(client, monkeypatch, capsys, cap
     assert f"{reason} retry=False" in output
     assert (f"{reason} retry=True" in output) == (count == 18)
     assert ("attempt=2" in output) == (count == 18)
+
+
+def test_missing_application_is_reported_without_a_failure(monkeypatch):
+    settings = SimpleNamespace(database_url="sqlite+aiosqlite:///:memory:", data_go_kr_service_key="fixture")
+    monkeypatch.setattr(dag, "_settings", lambda: settings)
+    monkeypatch.setattr(dag.mobility_collection, "collect", AsyncMock(side_effect=dag.ApplicationRequired("airport-bus")))
+    result = dag.MOBILITY_JOBS["airport-bus"].execute_in_process()
+    assert result.success and result.output_for_node("collect_mobility_airport_bus") == 0
+    metadata = [event.step_output_data.metadata for event in result.all_events if event.event_type_value == "STEP_OUTPUT"]
+    assert metadata[0]["skipped"].value == "신청 필요"

@@ -114,7 +114,7 @@ def test_timetable_groups_destinations_and_says_it_is_only_a_plan(seeded):
     assert data.pop("collected_at")
     assert data == {"port_key": KEY, "feature_id": NEW_ID, "previous_feature_ids": [], "port_name": "항구1", "service_date": today.isoformat(), "status": "available",
                     "stale": False, "source_name": "국내선박운항정보", "operation_status_basis": "timetable_only",
-                    "forecast_collected_at": None, "forecast_source_name": None}
+                    "forecast_collected_at": None, "forecast_source_name": None, "notices": []}
     assert (departure["forecast_status"], departure["forecast_reason"]) == ("unknown", None)
 
 
