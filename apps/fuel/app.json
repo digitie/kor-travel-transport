@@ -50,6 +50,6 @@
         }
       ]
     },
-    "plugins": ["@maplibre/maplibre-react-native", "expo-location", "expo-secure-store", "./plugins/with-googleid"]
+    "plugins": ["@maplibre/maplibre-react-native", "expo-location", "expo-secure-store", "./plugins/with-googleid", "./plugins/with-stable-activity"]
   }
 }
