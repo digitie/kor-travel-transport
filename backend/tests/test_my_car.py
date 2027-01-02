@@ -191,7 +191,7 @@ def _age(app, **values) -> None:
 
 
 ROUTES = [("GET", ""), ("POST", "/connect"), ("POST", "/finish"), ("POST", "/refresh"),
-          ("PATCH", f"/cars/{uuid4()}"), ("PATCH", "/cars/wrong"), ("DELETE", "")]
+          ("PATCH", f"/cars/{UUID(int=9)}"), ("PATCH", "/cars/wrong"), ("DELETE", "")]
 
 
 @pytest.mark.parametrize("method,path", ROUTES)
