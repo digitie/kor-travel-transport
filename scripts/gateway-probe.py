@@ -533,7 +533,7 @@ def check_access_log(gw: Gateway, with_gz: bool) -> None:
     lines = [line for line in stdout.splitlines() if line and not line.startswith("/docker-entrypoint")
              and "Configuration complete" not in line and not re.match(r"^\d\d-", line)]
     pattern = re.compile(
-        r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d \S+ "(GET|HEAD|OPTIONS|POST) [^"? ]*" \d{3} \d+ '
+        r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d \S+ "(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE) [^"? ]*" \d{3} \d+ '
         r"rt=\d+\.\d{3} uct=\S+ uht=\S+ urt=\S+ ust=\S+" + (r" gz=\S+" if with_gz else "") + "$")
     bad = [line for line in lines if not pattern.match(line)]
     check(f"{gw.name}: access log 모든 줄이 timing 형식", bool(lines) and not bad, bad[:3] or "로그 없음")

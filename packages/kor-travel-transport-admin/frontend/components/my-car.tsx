@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { usePanelConfirm } from "@kor-travel/ui/confirm-dialog";
 import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   basis, burnsFuel, cardText, carFor, chargeable, chargeText, chipText, failureOf, km, lowFuel, MY_CAR_FUELS, myCar, returned, warningText,
@@ -89,6 +90,7 @@ function MyCarPanel({ data, onChange, message, onMessage }: {
     window.addEventListener("pageshow", restore);
     return () => window.removeEventListener("pageshow", restore);
   }, []);
+  /** 한 번에 하나만 한다. 단추를 끄지 않아 초점이 사라지지 않는다. */
   async function run(kind: Exclude<Busy, null>, work: () => Promise<unknown>, fallback: string) {
     if (busy) return;
     setBusy(kind); onMessage("");
@@ -114,21 +116,21 @@ function MyCarPanel({ data, onChange, message, onMessage }: {
         {data.state === "expired" && <div className="my-car-expired">
           <strong>연결이 끊겼습니다</strong>
           <p>현대자동차 로그인이 만료됐습니다. 다시 연결하면 이어서 볼 수 있습니다.</p>
-          <button type="button" className="map-pill" data-primary="" disabled={busy !== null} onClick={() => void connect()}>다시 연결</button>
+          <Button className="map-pill" data-primary="" loading={busy === "connect"} onClick={() => void connect()}>다시 연결</Button>
         </div>}
-        {data.cars.map(car => <CarCard key={car.id} car={car} disabled={busy !== null} onChange={change} />)}
+        {data.cars.map(car => <CarCard key={car.id} car={car} waiting={busy !== null} onChange={change} />)}
         {!data.cars.length && <p>블루링크에 등록한 차가 없습니다.</p>}
         {data.cars.length > 0 && <p className="my-car-quiet">차가 시동을 끌 때 보낸 값입니다. 달리는 동안에는 바뀌지 않습니다.</p>}
       </>}
     </div>
     <footer className="my-car-foot">
       {data.state === "none" ? <>
-        <button type="button" className="map-pill" data-primary="" disabled={busy !== null} onClick={() => void connect()}>현대자동차 계정으로 연결</button>
+        <Button className="map-pill" data-primary="" loading={busy === "connect"} onClick={() => void connect()}>현대자동차 계정으로 연결</Button>
         <p className="my-car-quiet">언제든 연결을 끊을 수 있습니다. 끊으면 차 정보도 지웁니다.</p>
       </> : <div>
-        {data.state === "connected" && <button type="button" className="map-pill" disabled={busy !== null} data-busy={busy === "refresh" || undefined}
-          onClick={() => void run("refresh", async () => onChange(await myCar.refresh()), "새 값을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.")}><RefreshCw aria-hidden="true" />다시 읽기</button>}
-        <button type="button" className="map-pill" data-danger="" disabled={busy !== null} onClick={() => void disconnect()}><Unlink aria-hidden="true" />연결 끊기</button>
+        {data.state === "connected" && <Button className="map-pill" loading={busy === "refresh"}
+          onClick={() => void run("refresh", async () => onChange(await myCar.refresh()), "새 값을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.")}><RefreshCw aria-hidden="true" />다시 읽기</Button>}
+        <Button className="map-pill" data-danger="" loading={busy === "disconnect"} onClick={() => void disconnect()}><Unlink aria-hidden="true" />연결 끊기</Button>
       </div>}
     </footer>
     {confirmation}
@@ -149,13 +151,13 @@ function NotConnected() {
 
 const Battery = ({ percent }: { percent: number }) => <span className="my-car-battery" aria-hidden="true"><i style={{ width: `${percent}%` }} /></span>;
 
-function CarCard({ car, disabled, onChange }: {
-  car: MyCar; disabled: boolean; onChange: (id: string, values: MyCarChange) => void;
+function CarCard({ car, waiting, onChange }: {
+  car: MyCar; waiting: boolean; onChange: (id: string, values: MyCarChange) => void;
 }) {
   return <section className="my-car-card" aria-label={car.name}>
     <div className="my-car-name"><h3>{car.name}</h3>
       {car.primary ? <span className="my-car-tag">대표 차</span>
-        : <button type="button" className="my-car-link" disabled={disabled} aria-label={`${car.name}, 대표 차로`} onClick={() => onChange(car.id, { primary: true })}>대표 차로</button>}
+        : <button type="button" className="my-car-link" aria-disabled={waiting || undefined} aria-label={`${car.name}, 대표 차로`} onClick={() => onChange(car.id, { primary: true })}>대표 차로</button>}
     </div>
     {car.range_km === null ? <>
       <p className="my-car-empty">주행 가능 거리 없음</p>
@@ -171,7 +173,7 @@ function CarCard({ car, disabled, onChange }: {
     <dl>
       {chargeable(car) && <div><dt>충전</dt><dd>{chargeText(car)}</dd></div>}
       {burnsFuel(car) && <div><dt><label htmlFor={`my-car-fuel-${car.id}`}>기름 종류</label></dt><dd>
-        <select id={`my-car-fuel-${car.id}`} value={car.fuel ?? ""} disabled={disabled}
+        <select id={`my-car-fuel-${car.id}`} value={car.fuel ?? ""} aria-disabled={waiting || undefined}
           onChange={event => onChange(car.id, { fuel: (event.target.value || null) as MyCarFuel | null })}>
           <option value="">고르지 않음</option>
           {MY_CAR_FUELS.map(({ code, label }) => <option key={code} value={code}>{label}</option>)}

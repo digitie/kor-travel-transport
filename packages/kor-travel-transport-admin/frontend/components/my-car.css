@@ -20,12 +20,12 @@
 .my-car-foot > p { margin-top: 8px; }
 .my-car-foot > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .my-car-foot > div > button { flex: 1 1 8rem; }
-.my-car :is(.map-pill, .my-car-link, select):disabled { cursor: default; opacity: .6; }
+.my-car :is(.map-pill, .my-car-link, select)[aria-disabled] { cursor: default; opacity: .6; }
 .my-car .map-pill[data-danger] { background: none; color: var(--destructive); }
-.my-car .map-pill[data-danger]:hover:not(:disabled) { background: var(--destructive-tint); }
-.my-car .map-pill[data-busy] svg { animation: my-car-turn 1s linear infinite; }
+.my-car .map-pill[data-danger]:hover { background: var(--destructive-tint); }
+.my-car .map-pill[data-loading] svg { animation: my-car-turn 1s linear infinite; }
 @keyframes my-car-turn { to { rotate: 1turn; } }
-@media (prefers-reduced-motion: reduce) { .my-car .map-pill[data-busy] svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .my-car .map-pill[data-loading] svg { animation: none; } }
 
 .my-car-expired { display: grid; justify-items: start; gap: 4px; padding: 16px; border-radius: 16px; background: var(--warning-tint); font-size: .875rem; }
 .my-car-expired strong { color: var(--warning); font-size: 1rem; }
@@ -77,7 +77,7 @@
   .my-car-side { display: flex; }
 }
 .public-fuel-top .my-car-side { grid-column: 1 / -1; }
-.ev-view .my-car-side { width: auto; margin: 4px 12px 8px 0; }
+.ev-view .my-car-side { width: calc(100% - 10px); margin: 4px 0 8px; }
 
 .my-car-station { display: flex; gap: 12px; margin: 4px 18px 12px; padding: 12px 16px; border-radius: 16px; background: var(--surface-subtle); font-size: .875rem; line-height: 1.5; }
 .my-car-station svg { flex: none; width: 20px; height: 20px; }

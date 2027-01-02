@@ -31,7 +31,7 @@ async function open(page: Page, initial: State | null, { width = 390, path = "/"
     const name = new URL(route.request().url()).pathname.replace("/api/public/ev/", "");
     const common = { generation: "a".repeat(64), collected_at: new Date().toISOString(), status_received_at: new Date().toISOString() };
     return route.fulfill({ json: name === "map" ? { ...common, counts: { stations: 1, chargers: 5, available: 2 }, clusters: [], items: [station], nearest: [station] }
-      : { ...common, item: { ...station, provider_id: "A01", operator: "시험충전", hours: null, chargers: [] } } });
+      : { ...common, item: { ...station, provider_id: "A01", operator: "시험충전", hours: null, chargers: [{ id: "01", kind: "04", kw: 200, status: "2", updated: null, speed: "rapid", kind_name: "DC콤보", status_name: "충전 대기" }] } } });
   });
   await page.route("**/api/public/fuel/places?*", route => route.fulfill({ json: { items: [], total: 0, clustered: false, available_sources: ["opinet_browser"], clusters: [], fuel_statistics: [], fuel_prices_stale: false } }));
   await page.route(url => url.pathname.startsWith("/api/my-car"), route => {
@@ -116,7 +116,8 @@ test("차의 값과 기준 시각을 보이고 대표 차·기름 종류를 바�
   await green.getByRole("combobox", { name: "기름 종류" }).selectOption({ label: "고급유" });
   await expect(green.getByRole("combobox", { name: "기름 종류" })).toHaveValue("B034");
   await sheet(page).getByRole("button", { name: "다시 읽기" }).click();
-  await expect(sheet(page).getByRole("button", { name: "다시 읽기" })).toBeEnabled();
+  await expect.poll(() => calls.includes("POST /refresh")).toBe(true);
+  await expect(sheet(page).getByRole("button", { name: "다시 읽기" })).not.toHaveAttribute("aria-busy");
   await sheet(page).getByRole("button", { name: "다시 읽기" }).click();
   await expect(sheet(page).getByRole("status")).toHaveText("방금 읽었습니다. 잠시 뒤 다시 읽어 주세요.");
   await sheet(page).getByRole("button", { name: "연결 끊기" }).click();
