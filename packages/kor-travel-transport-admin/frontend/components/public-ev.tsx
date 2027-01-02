@@ -26,6 +26,7 @@ import { useSteady } from "@/lib/use-steady";
 import { useNow, usePublicEv, type Loaded } from "@/lib/use-public-ev";
 import { StationDetail } from "./public-ev-detail";
 import { MapTrailChip, MapTrailLayers } from "./map-trail";
+import { MyCarCard, MyCarChip } from "./my-car";
 import type { Camera } from "./public-ev-map";
 import { SpeedMark, StationRow, UpdateInfo } from "./public-ev-parts";
 import "./public-ev.css";
@@ -103,7 +104,7 @@ function resultText({ data, error, fresh }: Loaded<EvSearch>, query: string) {
 
 function SpeedChips({ speeds, onChange }: { speeds: readonly EvSpeed[]; onChange: (speeds: readonly EvSpeed[]) => void }) {
   const toggle = (speed: EvSpeed) => onChange(ALL.filter(value => (value === speed) !== speeds.includes(value)));
-  return <MapShellChips label="충전 속도">{EV_SPEEDS.map(({ speed, name }) =>
+  return <MapShellChips label="충전 속도"><MyCarChip className="kt-map-shell-chip" />{EV_SPEEDS.map(({ speed, name }) =>
     <MapShellChip key={speed} pressed={speeds.includes(speed)} mark={<SpeedMark speed={speed} />} onClick={() => toggle(speed)}>{name}</MapShellChip>)}</MapShellChips>;
 }
 
@@ -151,7 +152,7 @@ function ListHead({ map, speeds, stale, folded, toggle, dismiss, now }: { now: n
       </button>
       <button type="button" aria-label="충전소 목록 닫기" onClick={dismiss}><X aria-hidden /></button>
     </div>
-    {!folded && <Retry of={map} />}
+    {!folded && <><MyCarCard /><Retry of={map} /></>}
   </>;
 }
 
@@ -318,7 +319,7 @@ export function PublicEv() {
         <Results query={query} hidden={covered} now={now} chosenId={opened?.id} onSelect={selectRow} />
         <DetailSheet {...swipe} open={opened !== undefined} finalFocus={target} dockedQuery={MAP_SHELL_WIDE} className="kt-map-shell-detail">
           <DetailSheetHandle><span /></DetailSheetHandle>
-          <StationDetail loaded={detail} name={name} now={now} onShare={title => void share(title, say)} />
+          <StationDetail loaded={detail} name={name} now={now} me={me} onShare={title => void share(title, say)} />
         </DetailSheet>
       </MapShellBody>
     </>}>

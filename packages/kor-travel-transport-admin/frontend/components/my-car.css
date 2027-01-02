@@ -1,0 +1,86 @@
+/* 내 차(현대자동차 블루링크). 색은 토큰만 쓴다. 휴대폰은 화면 전체, 넓은 화면은 가운데 창이다. */
+.my-car.my-car { display: flex; flex-direction: column; gap: 0; inset: 0; translate: none; transform: none; width: 100%; max-width: none; height: 100dvh; max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: 0; background: var(--card); color: var(--text-primary); word-break: keep-all; overflow-wrap: anywhere; }
+.my-car-head { display: flex; align-items: center; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+.my-car-head .map-round { background: none; box-shadow: none; }
+.my-car-head .map-round:hover { background: var(--surface-subtle); }
+.my-car-head h2 { font-size: 1.25rem; font-weight: 700; line-height: 1.35; }
+.my-car-head .my-car-x { display: none; }
+.my-car-body { flex: 1; min-height: 0; display: grid; align-content: start; gap: 16px; padding: 8px 20px 24px; overflow-y: auto; overscroll-behavior: contain; font-size: 1rem; line-height: 1.5; }
+.my-car-body > h3 { font-size: 1.25rem; font-weight: 700; line-height: 1.4; }
+.my-car-body > p[data-slot="dialog-description"] { font-size: 1rem; color: var(--text-secondary); }
+.my-car-body h4 { margin-top: 8px; font-size: .875rem; font-weight: 600; color: var(--text-secondary); }
+.my-car-body ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.my-car-body li { display: flex; align-items: center; gap: 12px; }
+.my-car-body li svg { flex: none; width: 22px; height: 22px; color: var(--text-secondary); }
+.my-car-quiet { font-size: .875rem; color: var(--text-secondary); }
+.my-car-message { font-size: .875rem; font-weight: 600; }
+.my-car-message:empty { position: absolute; }
+.my-car-foot { padding: 12px 20px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); text-align: center; }
+.my-car-foot > button { width: 100%; }
+.my-car-foot > p { margin-top: 8px; }
+.my-car-foot > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.my-car-foot > div > button { flex: 1 1 8rem; }
+.my-car :is(.map-pill, .my-car-link, select):disabled { cursor: default; opacity: .6; }
+.my-car .map-pill[data-danger] { background: none; color: var(--destructive); }
+.my-car .map-pill[data-danger]:hover:not(:disabled) { background: var(--destructive-tint); }
+.my-car .map-pill[data-busy] svg { animation: my-car-turn 1s linear infinite; }
+@keyframes my-car-turn { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { .my-car .map-pill[data-busy] svg { animation: none; } }
+
+.my-car-expired { display: grid; justify-items: start; gap: 4px; padding: 16px; border-radius: 16px; background: var(--warning-tint); font-size: .875rem; }
+.my-car-expired strong { color: var(--warning); font-size: 1rem; }
+.my-car-expired button { margin-top: 8px; }
+.my-car-card { display: grid; padding: 16px; border: 1px solid var(--line); border-radius: 16px; }
+.my-car-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; margin-top: -8px; }
+.my-car-name h3 { min-width: 0; font-size: 1rem; font-weight: 600; }
+.my-car-tag { flex: none; padding: 2px 10px; border-radius: 12px; background: var(--brand-tint); color: var(--brand); font-size: .75rem; font-weight: 600; }
+.my-car-link { flex: none; min-height: 48px; padding-inline: 8px; margin-right: -8px; font-size: .875rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.my-car :is(.my-car-link, select):focus-visible, :is(.my-car-chip, .my-car-side):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.my-car-range { font-size: 2rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.my-car-empty { font-size: 1.25rem; font-weight: 700; }
+.my-car-charge { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 12px; margin-top: 12px; font-size: .875rem; font-weight: 600; }
+.my-car-charge small { grid-column: 1 / -1; }
+.my-car-battery { display: block; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-muted); }
+.my-car-battery i { display: block; height: 100%; border-radius: 4px; background: var(--success); }
+.my-car-card dl { margin-top: 12px; border-top: 1px solid var(--line); font-size: .875rem; }
+.my-car-card dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }
+.my-car-card dl > div + div { border-top: 1px solid var(--line); }
+.my-car-card dt { color: var(--text-secondary); }
+.my-car-card dd { text-align: right; font-weight: 600; }
+.my-car-card :is(dd, .my-car-charge) small { display: block; font-size: .75rem; font-weight: 400; color: var(--text-secondary); }
+.my-car-card dd[data-state="unknown"] { color: var(--text-tertiary); font-weight: 400; }
+.my-car-card dd[data-state="on"] { color: var(--warning); }
+.my-car select { min-height: 48px; margin-right: -4px; padding-left: 12px; background: none; font: inherit; text-align: right; cursor: pointer; }
+@media (min-width: 40rem) and (min-height: 30.01rem) {
+  .my-car.my-car { inset: 50% auto auto 50%; translate: -50% -50%; width: 440px; height: auto; max-height: calc(100dvh - 48px); border-radius: 16px; }
+  .my-car-head { justify-content: space-between; flex-direction: row-reverse; padding: 12px 12px 4px 20px; }
+  .my-car-head .my-car-back { display: none; }
+  .my-car-head .my-car-x { display: block; }
+}
+
+/* 지도 위 단추와 PC의 왼쪽 카드는 하나만 보인다. 낮은 화면은 왼쪽 칸이 좁아 단추를 쓴다. */
+.my-car-chip { cursor: pointer; }
+.my-car-chip[data-warning], .my-car-chip[data-warning]:hover { background: var(--warning-tint); color: var(--warning); }
+.my-car-side { display: none; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 12px 10px 16px; border: 0; border-radius: 16px; background: var(--surface-subtle); color: var(--text-primary); text-align: left; line-height: 1.4; cursor: pointer; }
+.my-car-side:hover { background: var(--surface-muted); }
+.my-car-side > svg { flex: none; width: 22px; height: 22px; }
+.my-car-side > svg:last-child { width: 18px; height: 18px; color: var(--text-tertiary); }
+.my-car-side > span { flex: 1; min-width: 0; display: grid; }
+.my-car-side strong { font-size: 1rem; font-weight: 700; }
+.my-car-side em { font-size: .875rem; font-style: normal; font-weight: 600; }
+.my-car-side small { font-size: .875rem; color: var(--text-secondary); }
+.my-car-side .my-car-battery { margin-top: 6px; }
+.my-car-side[data-warning], .my-car-side[data-warning]:hover { background: var(--warning-tint); }
+.my-car-side[data-warning] :is(strong, em), .my-car-side[data-warning] > svg { color: var(--warning); }
+@media (min-width: 64rem) and (min-height: 30.01rem) {
+  .my-car-chip.my-car-chip { display: none; }
+  .my-car-side { display: flex; }
+}
+.public-fuel-top .my-car-side { grid-column: 1 / -1; }
+.ev-view .my-car-side { width: auto; margin: 4px 12px 8px 0; }
+
+.my-car-station { display: flex; gap: 12px; margin: 4px 18px 12px; padding: 12px 16px; border-radius: 16px; background: var(--surface-subtle); font-size: .875rem; line-height: 1.5; }
+.my-car-station svg { flex: none; width: 20px; height: 20px; }
+.my-car-station p { display: grid; }
+.my-car-station strong { font-size: 1rem; }
+.my-car-station small { font-size: .75rem; color: var(--text-secondary); }

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
+import { MyCarProvider } from "@/components/my-car";
 import { PublicEv } from "@/components/public-ev";
 
 export const dynamic = "force-dynamic";
@@ -12,5 +13,5 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, view
 
 export default function PublicEvPage() {
   if (process.env.TRANSPORT_UI_MODE !== "ev") notFound();
-  return <PublicEv />;
+  return <MyCarProvider app="ev"><PublicEv /></MyCarProvider>;
 }

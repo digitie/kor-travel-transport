@@ -7,8 +7,9 @@ import { ExternalLink, Navigation, Share2 } from "lucide-react";
 import { DetailSheetBody, DetailSheetClose, DetailSheetHeader, DetailSheetTitle } from "@kor-travel/ui/detail-sheet";
 import { directionsLinks, kakaoPlaceLink } from "@kor-travel/ui/map-directions";
 import { MapFacts, MapRow, MapRows } from "@kor-travel/ui/map-shell";
-import { changedAt, EV_SPEEDS, isMissing, isStale, itemOf, kilowatts, publicEvError, speedMix, statusNote, type EvCharger, type EvDetail } from "@/lib/public-ev";
+import { byDistance, changedAt, distanceText, EV_SPEEDS, isMissing, isStale, itemOf, kilowatts, publicEvError, speedMix, statusNote, type EvCharger, type EvDetail } from "@/lib/public-ev";
 import type { Loaded } from "@/lib/use-public-ev";
+import { MyCarStation } from "./my-car";
 import { SpeedMark, UpdateInfo } from "./public-ev-parts";
 
 const UNKNOWN = "알 수 없음";
@@ -30,7 +31,7 @@ function SpeedTag({ data }: { data: EvDetail }) {
 
 const stationName = ({ item }: EvDetail) => item.name || item.station_id;
 
-function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare: (name: string) => void }) {
+function Station({ data, now, me, onShare }: { data: EvDetail; now: number; me: [number, number] | null; onShare: (name: string) => void }) {
   const { item: station, status_received_at } = data;
   const stale = isStale(status_received_at, now);
   const place = itemOf(data);
@@ -45,6 +46,7 @@ function Station({ data, now, onShare }: { data: EvDetail; now: number; onShare:
         </> : null}
         <button type="button" className="map-pill" onClick={() => onShare(name)}><Share2 aria-hidden="true" />공유</button>
       </div>
+      <MyCarStation distance={place && me ? distanceText(byDistance([place], me)[0].meters) : null} />
       <MapFacts items={[
         ["최대 출력", kilowatts(station.max_kw)],
         ["충전 속도", speedMix(station.chargers)],
@@ -75,7 +77,7 @@ function Pending({ loaded }: { loaded: Loaded<EvDetail> }) {
   </DetailSheetBody>;
 }
 
-export function StationDetail({ loaded, name, now, onShare }: { loaded: Loaded<EvDetail>; name?: string; now: number; onShare: (name: string) => void }) {
+export function StationDetail({ loaded, name, now, me = null, onShare }: { loaded: Loaded<EvDetail>; name?: string; now: number; me?: [number, number] | null; onShare: (name: string) => void }) {
   const data = loaded.fresh ? loaded.data : null;
   // 머리글은 하나만 둔다. 기다리는 동안 닫기에 둔 초점이 상세가 도착해도 남고, 제목은 늘 있어 초점을 받은 창이 무엇인지 읽힌다.
   return <>
@@ -87,6 +89,6 @@ export function StationDetail({ loaded, name, now, onShare }: { loaded: Loaded<E
       {data && <UpdateInfo note={statusNote(data.status_received_at, now)} />}
       <DetailSheetClose />
     </DetailSheetHeader>
-    {data ? <Station data={data} now={now} onShare={onShare} /> : <Pending loaded={loaded} />}
+    {data ? <Station data={data} now={now} me={me} onShare={onShare} /> : <Pending loaded={loaded} />}
   </>;
 }

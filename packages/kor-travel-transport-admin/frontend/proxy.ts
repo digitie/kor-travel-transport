@@ -10,6 +10,10 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const mode = process.env.TRANSPORT_UI_MODE;
   if ((mode === "ev" || mode === "fuel") && pathname.startsWith("/map-auth/" + mode + "/")) return NextResponse.next();
+  // 내 차는 공개 Fuel·EV 웹에만 있다. 관리 화면에는 없는 주소다.
+  if (pathname === "/api/my-car" || pathname.startsWith("/api/my-car/")) {
+    return mode === "ev" || mode === "fuel" ? NextResponse.next() : new NextResponse(null, { status: 404 });
+  }
   if (process.env.TRANSPORT_UI_MODE === "ev") {
     const api = /^\/api\/public\/ev\/(?:health|map|search|stations(?:\/[A-Za-z0-9_-]{1,64})?)$/.test(pathname);
     const asset = pathname.startsWith("/_next/static/") || pathname.startsWith("/maplibre/")
