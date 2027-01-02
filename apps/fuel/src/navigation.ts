@@ -4,7 +4,8 @@ import type { Camera, StationRef } from "./model";
 
 /** 지도 위에 여는 창. 연 순서대로 쌓고 뒤로 가기는 맨 위의 하나만 닫는다. */
 export type Layer =
-  | { page: "filters" | "region" | "order" | "style" | "area" }
+  | { page: "filters" | "region" | "order" | "style" | "area" | "car" }
+  | { page: "car-fuel"; car: string }
   | { page: "stats"; view?: PublicFuelStatisticsView }
   | { page: "station"; station: StationRef }
   | { page: "overlap"; near: StationRef[] };

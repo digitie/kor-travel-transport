@@ -72,6 +72,21 @@ export function chipText(app: "fuel" | "ev", { state, cars }: MyCarState) {
   return car && car.range_km !== null ? `내 차 ${km(car.range_km)}` : "내 차";
 }
 
+/** PC 왼쪽 카드의 글. */
+export function cardText(app: "fuel" | "ev", { state, cars }: MyCarState, now?: number) {
+  const quiet = { battery: null, warn: false };
+  if (state === "none") return { ...quiet, title: "내 차 연결", note: "블루링크에 등록한 차를 연결하세요" };
+  if (state === "expired") return { ...quiet, title: "내 차 연결 끊김", note: "다시 연결하면 이어서 볼 수 있습니다" };
+  const car = carFor(app, cars);
+  if (!car) return { ...quiet, title: "내 차", note: "블루링크에 등록한 차가 없습니다" };
+  const warn = app === "fuel" && lowFuel(car);
+  const range = car.range_km === null ? null : `주행 가능 ${km(car.range_km)}`;
+  if (app === "ev" && car.battery_percent !== null) {
+    return { battery: car.battery_percent, warn, title: [`${car.battery_percent}%`, range].filter(Boolean).join(", "), note: `${car.name}, ${basis(car.battery_at, now)}` };
+  }
+  return { battery: null, warn, title: range ?? "주행 가능 거리 없음", note: range ? `${car.name}, ${basis(car.range_at, now)}` : car.name };
+}
+
 export class MyCarError extends Error {
   constructor(readonly status: number) { super(`my car ${status}`); }
 }

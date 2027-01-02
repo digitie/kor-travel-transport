@@ -68,14 +68,17 @@ export function parseLink(url: string) {
 }
 export function preferences(raw: string | null) {
   let obj:
-    { products?: unknown; filters?: unknown; sorted?: unknown } | undefined;
+    { products?: unknown; picked?: unknown; filters?: unknown; sorted?: unknown } | undefined;
   try {
     obj = JSON.parse(raw ?? "{}");
   } catch {}
+  const products = FUEL_CHART_ORDER.filter(
+    (code) => Array.isArray(obj?.products) && obj.products.includes(code),
+  );
   return {
-    products: FUEL_CHART_ORDER.filter(
-      (code) => Array.isArray(obj?.products) && obj.products.includes(code),
-    ),
+    products,
+    /** 유종을 직접 고른 적이 있다. 없으면 내 차의 기름 종류로 시작한다. */
+    picked: obj?.picked === true || products.length > 0,
     filters: parsePublicFuelFilters(JSON.stringify(obj?.filters ?? {})),
     sorted: obj?.sorted !== false,
   };

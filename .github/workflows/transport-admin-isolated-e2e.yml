@@ -120,7 +120,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/public-fuel/transport-public-fuel-isolated-e2e.json
         # Playwright는 시작할 때 출력 폴더를 비운다. 관리 실행의 실패 기록을 지우지 않도록 하위 폴더에 쓴다.
         run: >-
-          npx playwright test e2e/public-fuel- --project=chromium --workers 2 --shard ${{ matrix.shard }}/2
+          npx playwright test e2e/public-fuel- e2e/my-car --project=chromium --workers 2 --shard ${{ matrix.shard }}/2
           --output test-results/public-fuel --reporter list,json
       # 주소 갱신(address-refresh*.spec.ts, 18건)은 BFF가 서버에서 관리 API·Dagster를 직접 부른다. page.route로는 못 막으므로
       # 같은 빌드를 24305에 한 번 더 띄우고 upstream을 loopback fixture로 돌린다(docs/runbooks/testing.md 주소 갱신 격리 e2e):

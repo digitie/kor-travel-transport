@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const auth = "https://fuel-api.digitie.mywire.org/map-auth/fuel-android/";
 const places = "https://fuel-api.digitie.mywire.org/v1/transport/fuel/places";
+const car = "https://fuel-api.digitie.mywire.org/v1/my-car/fuel-android";
 const google = "https://accounts.google.com/o/oauth2/v2/auth?state=test";
 const callback = "digitie-fuel://oauth";
 const key = "fuel.android.session.v1";
@@ -143,6 +144,13 @@ vi.mock("lucide-react-native", () => ({
   Smartphone: icon,
   ChevronRight: icon,
   ChevronUp: icon,
+  ArrowLeft: icon,
+  BatteryMedium: icon,
+  CarFront: icon,
+  Gauge: icon,
+  MapPinOff: icon,
+  TriangleAlert: icon,
+  Unlink: icon,
 }));
 const permission = vi.fn(async () => ({ granted: true }));
 // Expo는 중단과 화면 해제로 같은 구독을 두 번 해제해도 한 번만 제거한다.
@@ -181,6 +189,8 @@ const webStart = ["native-start", "start"];
 
 // 순서대로 응답을 나열하지 않고, 발급한 일회용 코드·S256·세션이 맞을 때만 다음 단계로 간다.
 async function endpoint(url: string, init: RequestInit) {
+  // 허용하지 않은 계정의 내 차. 화면에 흔적이 없다.
+  if (url === car) return empty(404);
   const path = url.startsWith(auth)
     ? url.slice(auth.length)
     : url.startsWith(places + "?")
@@ -283,14 +293,10 @@ afterEach(() => {
     expect(init).toMatchObject({ credentials: "omit", redirect: "error" });
     const headers = new Headers(init.headers);
     expect(headers.has("cookie") || headers.has("origin")).toBe(false);
-    expect(init.method).toBe(
-      url === auth + "session" || url.startsWith(places + "?") ? "GET" : "POST",
-    );
-    expect(headers.has("authorization")).toBe(
-      url === auth + "session" ||
-        url === auth + "logout" ||
-        url.startsWith(places + "?"),
-    );
+    const read =
+      url === auth + "session" || url === car || url.startsWith(places + "?");
+    expect(init.method).toBe(read ? "GET" : "POST");
+    expect(headers.has("authorization")).toBe(read || url === auth + "logout");
   }
   expect(calls).not.toContain("unknown");
   expect(document.cookie).toBe("");

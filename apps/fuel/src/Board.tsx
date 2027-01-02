@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -89,6 +89,10 @@ type Props = {
   bottom: number;
   expanded: boolean;
   fold: () => void;
+  /** 내 차의 기름 종류로 보고 있다. */
+  mine?: boolean;
+  /** 목록 위에 두는 알림 카드 */
+  notice?: ReactNode;
 };
 export function Board({
   query,
@@ -108,6 +112,8 @@ export function Board({
   bottom,
   expanded,
   fold,
+  mine = false,
+  notice,
 }: Props) {
   const c = useColors(),
     size = useWindowDimensions();
@@ -189,6 +195,7 @@ export function Board({
           borderRadius: 2,
         }}
       />
+      {notice}
       <View
         style={{
           paddingHorizontal: 14,
@@ -218,7 +225,11 @@ export function Board({
           </Text>
           <Text style={{ fontSize: 12, color: c.muted }}>
             {scopeName}
-            {sorted ? " · 같은 가격은 가까운 순" : ""}
+            {mine
+              ? ", 내 차의 " + fuelProductLabel(product)
+              : sorted
+                ? " · 같은 가격은 가까운 순"
+                : ""}
           </Text>
         </Pressable>
         <Pressable

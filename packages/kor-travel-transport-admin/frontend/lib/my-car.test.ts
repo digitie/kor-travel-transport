@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basis, carFor, chargeText, chipText, lowFuel, returned, sentAt, warningText, type MyCar } from "./my-car";
+import { basis, cardText, carFor, chargeText, chipText, lowFuel, returned, sentAt, warningText, type MyCar } from "./my-car";
 
 const car = (value: Partial<MyCar> = {}): MyCar => ({
   id: "1", name: "초록 차", kind: "gasoline", primary: true, fuel: null, range_km: 312, range_at: null, odometer_km: null, odometer_at: null,
@@ -38,6 +38,15 @@ describe("내 차", () => {
     expect(chipText("fuel", connected(car({ range_km: null })))).toBe("내 차");
     expect(chipText("fuel", { state: "none", notice: null, cars: [] })).toBe("내 차 연결");
     expect(chipText("ev", { ...connected(car()), state: "expired" })).toBe("내 차 연결 끊김");
+  });
+  it("PC 카드의 글", () => {
+    const now = Date.parse("2027-01-02T01:00:00Z"), at = "2027-01-01T23:12:00Z";
+    const sky = car({ name: "하늘 차", kind: "ev", range_km: 168, battery_percent: 42, battery_at: at });
+    expect(cardText("fuel", connected(car({ range_at: at, warnings: ["low_fuel"] })), now)).toEqual({ battery: null, warn: true, title: "주행 가능 312km", note: "초록 차, 오늘 08:12 기준" });
+    expect(cardText("ev", connected(sky), now)).toEqual({ battery: 42, warn: false, title: "42%, 주행 가능 168km", note: "하늘 차, 오늘 08:12 기준" });
+    expect(cardText("ev", connected({ ...sky, range_km: null }), now).title).toBe("42%");
+    expect(cardText("fuel", connected(car({ range_km: null })))).toMatchObject({ title: "주행 가능 거리 없음", note: "초록 차" });
+    expect(cardText("fuel", connected())).toMatchObject({ note: "블루링크에 등록한 차가 없습니다" });
   });
   it("돌아온 주소에서 내 차의 값만 읽는다", () => {
     expect(returned("#car_code=" + "a".repeat(43))).toEqual({ code: "a".repeat(43) });

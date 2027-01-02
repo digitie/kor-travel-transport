@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
@@ -35,6 +36,10 @@ const day = {
   tint: "#c9f6dc",
   line: "#d9e5de",
   danger: "#b72526",
+  warn: "#7c4a00",
+  warnTint: "#ffedd2",
+  warnPressed: "#fbd9a6",
+  ok: "#1b8a4b",
   tonal: "#d5e8dd",
   pressed: "#bcd8c9",
   primaryPressed: "#004d3e",
@@ -56,6 +61,10 @@ const night = {
   tint: "#265444",
   line: "#394f44",
   danger: "#ffaca6",
+  warn: "#ffcf87",
+  warnTint: "#4b3512",
+  warnPressed: "#614618",
+  ok: "#57c98a",
   tonal: "#355043",
   pressed: "#466656",
   primaryPressed: "#a3dc55",
@@ -75,6 +84,7 @@ export function Action({
   primary = false,
   outline = false,
   text = false,
+  danger = false,
   large = false,
   floating = false,
   disabled = false,
@@ -88,6 +98,8 @@ export function Action({
   outline?: boolean;
   /** 대화 상자의 취소처럼 가장 약한 동작 */
   text?: boolean;
+  /** 지우거나 끊는 동작의 글자색 */
+  danger?: boolean;
   large?: boolean;
   /** 지도 위에 띄우는 단추 */
   floating?: boolean;
@@ -106,6 +118,8 @@ export function Action({
   const off = disabled || busy;
   const ink = disabled
     ? c.muted
+    : danger
+      ? c.danger
     : { primary: c.onPrimary, tonal: c.text, outline: c.text, text: c.primary }[
         tone
       ];
@@ -629,6 +643,70 @@ export function Dialog({
             )}
           </View>
         </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** 화면 전체를 쓰는 창. 뒤로 가기와 화살표가 같은 일을 한다. */
+export function Page({
+  title,
+  onClose,
+  children,
+  footer,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  const c = useColors(),
+    insets = useSafeAreaInsets();
+  return (
+    <Modal
+      animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View
+        style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top + 8 }}
+      >
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingHorizontal: 8,
+            paddingBottom: 8,
+          }}
+        >
+          <Tool flat icon={ArrowLeft} label="뒤로" onPress={onClose} />
+          <Text
+            accessibilityRole="header"
+            style={{ flex: 1, color: c.text, fontSize: 24, fontWeight: "800" }}
+          >
+            {title}
+          </Text>
+        </View>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ gap: 12, padding: 16 }}
+        >
+          {children}
+        </ScrollView>
+        {footer ? (
+          <View
+            style={{
+              gap: 10,
+              paddingHorizontal: 16,
+              paddingTop: 12,
+              paddingBottom: Math.max(16, insets.bottom + 12),
+            }}
+          >
+            {footer}
+          </View>
+        ) : null}
       </View>
     </Modal>
   );

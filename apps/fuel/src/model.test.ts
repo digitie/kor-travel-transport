@@ -35,6 +35,9 @@ it("restores only known products and requests price and region data", () => {
   expect(p.products).toEqual(["B027"]);
   expect(p.sorted).toBe(false);
   expect(preferences("{").sorted).toBe(true);
+  expect(p.picked).toBe(true);
+  expect(preferences(null).picked).toBe(false);
+  expect(preferences('{"products":[],"picked":true}').picked).toBe(true);
   const path = placesPath(defaultCamera, p.products, p.filters);
   for (const param of [
     "product_codes=B027",

@@ -49,7 +49,7 @@ async function open(page: Page, initial: State | null, { width = 390, path = "/"
     return route.fulfill({ json: state });
   });
   await page.goto(path);
-  await expect(page.getByRole("button", { name: "로그아웃", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "로그아웃", exact: true, includeHidden: true })).toBeVisible();
   return calls;
 }
 const entry = (page: Page) => page.locator(":is(.my-car-chip, .my-car-side):visible");

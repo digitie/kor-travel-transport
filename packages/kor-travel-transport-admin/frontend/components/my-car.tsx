@@ -3,17 +3,18 @@
 import { ArrowLeft, BatteryMedium, CarFront, ChevronRight, Fuel, Gauge, MapPinOff, RefreshCw, TriangleAlert, Unlink, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePanelConfirm } from "@kor-travel/ui/confirm-dialog";
+import { useDialogFocusReturn } from "@kor-travel/ui/dialog-focus-return";
 
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  basis, burnsFuel, carFor, chargeable, chargeText, chipText, failureOf, km, lowFuel, MY_CAR_FUELS, myCar, returned, warningText,
+  basis, burnsFuel, cardText, carFor, chargeable, chargeText, chipText, failureOf, km, lowFuel, MY_CAR_FUELS, myCar, returned, warningText,
   type MyCar, type MyCarChange, type MyCarFuel, type MyCarState,
 } from "@/lib/my-car";
 import "./public-map.css";
 import "./my-car.css";
 
 type App = "fuel" | "ev";
-type Shared = { app: App; data: MyCarState; open: () => void };
+type Shared = { app: App; data: MyCarState; open: (from: HTMLElement) => void };
 const Context = createContext<Shared | null>(null);
 /** 허용한 계정이 아니면 null이다. 부르는 쪽은 아무것도 그리지 않는다. */
 export const useMyCar = () => useContext(Context);
@@ -56,12 +57,14 @@ export function MyCarProvider({ app, children }: { app: App; children: ReactNode
     document.addEventListener("visibilitychange", again);
     return () => { live = false; document.removeEventListener("visibilitychange", again); };
   }, [back]);
-  const show = useCallback(() => { setMessage(""); setOpen(true); }, []);
+  const from = useRef<HTMLElement | null>(null);
+  const focus = useDialogFocusReturn({ finalFocus: from });
+  const show = useCallback((button: HTMLElement) => { from.current = button; setMessage(""); setOpen(true); }, []);
   const shared = useMemo(() => data && { app, data, open: show }, [app, data, show]);
   return <Context.Provider value={shared}>
     {children}
     {data && <Dialog backDismiss open={open} onOpenChange={setOpen}>
-      {open ? <DialogContent className="my-car" aria-describedby={undefined}>
+      {open ? <DialogContent className="my-car" aria-describedby={undefined} {...focus}>
         <MyCarPanel data={data} onChange={setData} message={message} onMessage={setMessage} />
       </DialogContent> : null}
     </Dialog>}
@@ -187,28 +190,19 @@ export function MyCarChip({ className }: { className: string }) {
   const warn = shared.app === "fuel" && shared.data.state === "connected" && car !== undefined && lowFuel(car);
   const Icon = warn ? Fuel : shared.app === "ev" && car && car.battery_percent !== null && shared.data.state === "connected" ? BatteryMedium : CarFront;
   const text = chipText(shared.app, shared.data);
-  return <button type="button" className={`my-car-chip ${className}`} data-warning={warn || undefined} aria-haspopup="dialog" onClick={shared.open}>
+  return <button type="button" className={`my-car-chip ${className}`} data-warning={warn || undefined} aria-haspopup="dialog" onClick={event => shared.open(event.currentTarget)}>
     <Icon aria-hidden="true" />{text}{warn && <span className="sr-only">, 주유 경고등이 켜졌습니다</span>}</button>;
 }
 
 /** PC의 왼쪽 카드. */
 export function MyCarCard() {
   const shared = useMyCar();
-  const car = useMyCarFor();
   if (!shared) return null;
-  const { app, data } = shared;
-  const live = data.state === "connected" && car !== undefined;
-  const battery = app === "ev" && live ? car.battery_percent : null;
-  const warn = app === "fuel" && live && lowFuel(car);
-  const range = car?.range_km ?? null;
-  const title = !live ? (data.state === "connected" ? "내 차" : chipText(app, data))
-    : battery !== null ? `${battery}%${range === null ? "" : `, 주행 가능 ${km(range)}`}` : range === null ? "주행 가능 거리 없음" : `주행 가능 ${km(range)}`;
-  const at = battery !== null && car ? car.battery_at : car?.range_at ?? null;
-  const note = data.state === "none" ? "블루링크에 등록한 차를 연결하세요" : data.state === "expired" ? "다시 연결하면 이어서 볼 수 있습니다"
-    : !car ? "블루링크에 등록한 차가 없습니다" : battery === null && range === null ? car.name : `${car.name}, ${basis(at)}`;
-  return <button type="button" className="my-car-side" data-warning={warn || undefined} aria-haspopup="dialog" onClick={shared.open}>
-    {warn ? <Fuel aria-hidden="true" /> : <CarFront aria-hidden="true" />}
-    <span><strong><span className="sr-only">내 차 </span>{title}</strong>{warn && <em>주유 경고등이 켜졌습니다</em>}<small>{note}</small>{battery !== null && <Battery percent={battery} />}</span>
+  const { title, note, battery, warn } = cardText(shared.app, shared.data);
+  const Icon = warn ? Fuel : CarFront;
+  return <button type="button" className="my-car-side" data-warning={warn || undefined} aria-haspopup="dialog" onClick={event => shared.open(event.currentTarget)}>
+    <Icon aria-hidden="true" />
+    <span><strong>{!title.startsWith("내 차") && <span className="sr-only">내 차 </span>}{title}</strong>{warn && <em>주유 경고등이 켜졌습니다</em>}<small>{note}</small>{battery !== null && <Battery percent={battery} />}</span>
     <ChevronRight aria-hidden="true" />
   </button>;
 }
