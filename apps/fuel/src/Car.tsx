@@ -285,7 +285,7 @@ export function CarPage({
         ) : (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
             {data.state === "connected" && (
-              <View style={{ flexGrow: 1 }}>
+              <View style={{ flexGrow: 1, flexBasis: 140 }}>
                 <Action
                   large
                   icon={RefreshCw}
@@ -296,9 +296,8 @@ export function CarPage({
                 />
               </View>
             )}
-            <View style={{ flexGrow: 1 }}>
+            <View style={{ flexGrow: 1, flexBasis: 140 }}>
               <Action
-                text
                 danger
                 large
                 icon={Unlink}
@@ -545,7 +544,6 @@ function CarCard({
               fontSize: 44,
               fontWeight: "800",
               letterSpacing: -1,
-              fontVariant: ["tabular-nums"],
             }}
           >
             {km(car.range_km)}
@@ -555,11 +553,21 @@ function CarCard({
       )}
       {chargeable(car) && (
         <View style={{ gap: 8, marginTop: 10 }}>
-          <Text style={value}>
-            {car.battery_percent === null
-              ? "배터리 확인 안 됨"
-              : `배터리 ${car.battery_percent}%`}
-          </Text>
+          <View
+            style={{ flexDirection: "row", justifyContent: "space-between" }}
+          >
+            <Text style={{ color: c.muted, fontSize: 15 }}>배터리</Text>
+            <Text
+              style={{
+                ...value,
+                color: car.battery_percent === null ? c.muted : c.text,
+              }}
+            >
+              {car.battery_percent === null
+                ? "확인 안 됨"
+                : `${car.battery_percent}%`}
+            </Text>
+          </View>
           {car.battery_percent !== null && (
             <View
               style={{
@@ -628,7 +636,12 @@ function CarCard({
         </Line>
         {car.odometer_km !== null && (
           <Line label="누적 주행 거리">
-            <Text style={value}>{km(car.odometer_km)}</Text>
+            <View style={{ alignItems: "flex-end" }}>
+              <Text style={value}>{km(car.odometer_km)}</Text>
+              {car.odometer_at !== car.range_at && (
+                <Text style={quiet}>{basis(car.odometer_at)}</Text>
+              )}
+            </View>
           </Line>
         )}
       </View>

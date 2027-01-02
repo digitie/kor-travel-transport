@@ -167,7 +167,7 @@ function CarCard({ car, waiting, onChange }: {
       <p className="my-car-quiet">주행 가능 거리, {basis(car.range_at)}</p>
     </>}
     {chargeable(car) && <div className="my-car-charge">
-      {car.battery_percent === null ? <span>배터리 확인 안 됨</span> : <><span>배터리</span> <b>{car.battery_percent}%</b><Battery percent={car.battery_percent} />
+      {car.battery_percent === null ? <><span>배터리</span> <b>확인 안 됨</b></> : <><span>배터리</span> <b>{car.battery_percent}%</b><Battery percent={car.battery_percent} />
         {car.battery_at !== car.range_at && <small>{basis(car.battery_at)}</small>}</>}
     </div>}
     <dl>
