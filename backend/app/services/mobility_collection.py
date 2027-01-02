@@ -907,7 +907,7 @@ async def collect(
         async with KrexClient() as client:
             items = await shelters(client)
     elif dataset in supplement_collection.DATASETS:
-        items = await supplement_collection.collect(factory, dataset, key, at, {} if report is None else report)
+        items = await supplement_collection.collect(factory, dataset, key, at, {} if report is None else report, komsa_daily_limit)
     elif dataset.startswith("parking"):
         from datagokr import DataGoKrClient
 
@@ -963,7 +963,7 @@ async def collect(
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("dataset", choices=[name for name in get_args(Dataset) if name not in (airport_departure.DATASET, "park-parking")])
+    parser.add_argument("dataset", choices=[name for name in get_args(Dataset) if name != airport_departure.DATASET])
     parser.add_argument("--vessel", help="제원 건수만 확인하고 저장하지 않음")
     args = parser.parse_args()
     settings = get_settings()

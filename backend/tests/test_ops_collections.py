@@ -242,7 +242,7 @@ def test_charger_status_is_listed_with_its_runs(client, monkeypatch) -> None:
         assert (body["collection"]["loop"]["calls_today"], body["collection"]["loop"]["calls_limit"]) == (321, 840)
         assert [run["result"] for run in body["loop_runs"]] == ["success", "failure"]
         day = client.http.get("/v1/ops/collections/timeline", headers=_headers("viewer")).json()["data"]
-        assert [row["schedule"] for row in day["loops"]] == ["ev_status"]
+        assert [row["schedule"] for row in day["loops"]] == ["ev_status", "airport_departure"]
     finally:
         _database(*clean)
 

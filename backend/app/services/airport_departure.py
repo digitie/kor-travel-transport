@@ -1,7 +1,7 @@
 """공항 출발 쪽의 지금 상태. 국내선 혼잡도와 구간별 소요시간(한국공항공사), 인천공항 출국장 대기.
 
-API 프로세스의 반복 작업이 5분마다 받는다(`docs/design/2027-01-02-airport-departure.md`). 자료 여섯 가지를 `mobility_records`의
-`airport-departure`에 한 행씩 둔다. 하나가 실패해도 그 행의 직전 값과 나머지 다섯 행은 그대로다.
+API 프로세스의 반복 작업이 5분마다 받는다(`docs/design/2027-01-02-supplement-data.md`). 자료 네 가지를 `mobility_records`의
+`airport-departure`에 한 행씩 둔다. 하나가 실패해도 그 행의 직전 값과 나머지 세 행은 그대로다.
 """
 
 from __future__ import annotations
@@ -59,11 +59,10 @@ class Part:
     daily_limit: int
 
 
+KAC_AIRPORTS = ("GMP", "PUS", "CJU", "CJJ", "TAE")
 PARTS = (
-    Part("congestion-v1", "공항 혼잡도(김포, 제주)", "15159598", "한국공항공사", ("GMP", "CJU"), 4500),
-    Part("congestion-v2", "공항 혼잡도(김해, 청주, 대구)", "15159598", "한국공항공사", ("PUS", "CJJ", "TAE"), 4500),
-    Part("process-time-v1", "공항 소요시간(김포, 제주)", "15158950", "한국공항공사", ("GMP", "CJU"), 4500),
-    Part("process-time-v2", "공항 소요시간(김해, 청주, 대구)", "15158950", "한국공항공사", ("PUS", "CJJ", "TAE"), 4500),
+    Part("congestion", "공항 혼잡도", "15159598", "한국공항공사", KAC_AIRPORTS, 4500),
+    Part("process-time", "공항 소요시간", "15158950", "한국공항공사", KAC_AIRPORTS, 4500),
     Part("departure-wait-t1", "인천공항 출국장 대기(제1여객터미널)", "15148225", "인천국제공항공사", ("ICN",), 900),
     Part("departure-wait-t2", "인천공항 출국장 대기(제2여객터미널)", "15161098", "인천국제공항공사", ("ICN",), 900),
 )
@@ -120,11 +119,28 @@ def due(part: Part, state: dict[str, Any], now: datetime) -> bool:
     return not hours or any(gate_open(value, now) for value in hours.values())
 
 
-async def fetch(client: KrairportClient, part: Part, now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+async def _airports(factory, part: Part, call) -> list[Any]:
+    """다섯 공항의 행. 명세는 v1이 김포와 제주, v2가 나머지라고 적지만 실제로는 둘 다 다섯 공항을 준다.
+
+    그래서 v1만 부르고, 빠진 공항이 있을 때만 v2로 채운다.
+    """
+    rows = {row.airport_code: row for row in await call(operation="v1")}
+    if not rows.keys() >= set(part.airports):
+        await reserve_call(factory, part.source, part.daily_limit)
+        rows = {row.airport_code: row for row in await call(operation="v2")} | rows
+    return [rows[code] for code in part.airports if code in rows]
+
+
+async def fetch(factory, client: KrairportClient, part: Part, now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """받은 행과, 다음 호출을 정할 때 쓸 값."""
-    kind, _, operation = part.key.rpartition("-")
-    if kind == "departure-wait":
-        gates = await client.departure_gate_waits(terminal=operation.upper())
+    if part.airports == ("ICN",):
+        # 닫힌 출국장은 행이 사라진다. 같은 출국장이 두 번 오면 나중 시각을 쓴다.
+        latest: dict[str, Any] = {}
+        for gate in await client.departure_gate_waits(terminal=part.key[-2:].upper()):
+            known = latest.get(gate.gate_id)
+            if known is None or (gate.observed_at and (not known.observed_at or gate.observed_at > known.observed_at)):
+                latest[gate.gate_id] = gate
+        gates = list(latest.values())
         items = [dict(
             airport_code="ICN", terminal=gate.terminal, gate_id=gate.gate_id, name=gate_name(gate.gate_id),
             wait_minutes=gate.wait_minutes, wait_over_limit=gate.wait_over_limit, queue_length=gate.queue_length,
@@ -134,15 +150,16 @@ async def fetch(client: KrairportClient, part: Part, now: datetime) -> tuple[lis
             observed_at=_iso(gate.observed_at),
         ) for gate in gates]
         return items, {"gate_hours": {gate.gate_id: gate.operating_hours for gate in gates if gate.operating_hours}}
-    if kind == "congestion":
-        levels = [row for row in await client.airport_congestion(operation=operation) if row.airport_code in part.airports]
+    if part.key == "congestion":
+        # 종합 단계는 원천 값 그대로다. 세 구간이 모두 원활인데 종합이 보통인 공항도 있다.
+        levels = await _airports(factory, part, client.airport_congestion)
         return [dict(
             airport_code=row.airport_code, overall_level=row.overall_level, overall_label=LEVELS.get(row.overall_level),
             sections=[dict(name=name, level=level, label=LEVELS.get(level)) for name, level in zip(
                 SECTIONS, (row.section1_level, row.section2_level, row.section3_level))],
             observed_at=_iso(observed_at(row.process_time, now)),
         ) for row in levels], {}
-    times = [row for row in await client.airport_process_time(operation=operation) if row.airport_code in part.airports]
+    times = await _airports(factory, part, client.airport_process_time)
     closed = bool(times) and all(row.operating is False for row in times)
     return [dict(
         airport_code=row.airport_code, operating=row.operating, total_seconds=row.total_seconds,
@@ -204,7 +221,7 @@ async def _receive(factory, client: KrairportClient, part: Part, now: datetime) 
     """자료 하나를 받아 저장한다. 실패하면 직전 값과 받은 시각을 그대로 둔다."""
     try:
         await reserve_call(factory, part.source, part.daily_limit)
-        items, extra = await fetch(client, part, now)
+        items, extra = await fetch(factory, client, part, now)
         changes = dict(status="ok" if items else "closed", collected_at=_iso(now), items=items, **extra)
         if not items and part.airports != ("ICN",):
             raise ValueError("맡은 공항이 응답에 없습니다.")

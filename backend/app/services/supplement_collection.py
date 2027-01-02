@@ -1,4 +1,4 @@
-"""공항버스, 국립공원 주차장, 주차장의 남은 자리. `mobility_collection.collect`가 부르고 전체를 한 번에 바꾼다.
+"""공항버스, 국립공원 주차장, 주차장의 남은 자리, 배편 보강 자료(`ferry_supplement_collection`). `mobility_collection.collect`가 부르고 전체를 한 번에 바꾼다.
 
 어느 한 쪽이라도 실패하면 게시하지 않는다. 공개 자료는 직전 완성본 그대로다.
 """
@@ -13,8 +13,9 @@ from sqlalchemy import select
 
 from app.mobility import match_key
 from app.models import MobilityRecord, PublicParkingLot
+from app.services import ferry_supplement_collection as ferry
 
-DATASETS = ("airport-bus", "parking-spaces")
+DATASETS = ("airport-bus", "park-parking", "parking-spaces", *ferry.DATASETS)
 BUS_PAGE_SIZE = 100
 BUS_MAX_PAGES = 20
 
@@ -78,11 +79,9 @@ async def _public_lots(factory) -> dict[str, int | None]:
     return found
 
 
-async def park_parking(factory, rows, report: dict[str, Any]) -> list[dict[str, Any]]:
-    """국립공원 주차장(15179670). 이름과 주소가 모두 같은 공영주차장에만 잇는다.
-
-    `rows`는 명세의 필드 그대로다. 부르는 함수는 python-knps-api에 들어온 뒤 `collect`에 잇는다. 그때까지 일정도 없다.
-    """
+async def park_parking(factory, client, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """국립공원 주차장. 이름과 주소가 모두 같은 공영주차장에만 잇는다."""
+    rows = await client.openapi.read_rows("parking_lots")
     lots = await _public_lots(factory)
     items, seen = [], set()
     for row in rows:
@@ -127,20 +126,47 @@ async def parking_spaces(factory, client, at: datetime, report: dict[str, Any]) 
 
 def _needs_application(error: Exception) -> bool:
     from datagokr.exceptions import ApiErrorResponse, TransportError
+    from knps.exceptions import KnpsAuthError
+    from kric import KricAuthError
     from krairport import KrairportAuthError
 
-    return (isinstance(error, KrairportAuthError)
+    return (isinstance(error, (KnpsAuthError, KrairportAuthError, KricAuthError))
             or isinstance(error, TransportError) and error.status_code in (401, 403)
             or isinstance(error, ApiErrorResponse) and error.code in ("20", "30"))
 
 
-async def collect(factory, dataset: str, key: str, at: datetime, report: dict[str, Any]) -> list[dict[str, Any]]:
+async def _ferry(factory, dataset: str, key: str, at: datetime, report: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from kric import DataGoKrMaritimeClient, FerryFileClient
+
+    if dataset in (ferry.STOPS, ferry.MONTHLY):
+        async with DataGoKrMaritimeClient(key) as client:
+            if dataset == ferry.STOPS:
+                return await ferry.route_stops(factory, client, limit)
+            return await ferry.monthly(factory, client, at, limit, report)
+    async with FerryFileClient() as client:
+        if dataset == ferry.SMALL:
+            return await ferry.small_ferries(client, report)
+        read = {ferry.LICENSE: ferry.licenses, ferry.FACILITY: ferry.facilities,
+                ferry.BOOKING: ferry.bookings}[dataset]
+        return await read(client)
+
+
+async def collect(
+    factory, dataset: str, key: str, at: datetime, report: dict[str, Any], komsa_daily_limit: int = 100,
+) -> list[dict[str, Any]]:
     try:
+        if dataset in ferry.DATASETS:
+            return await _ferry(factory, dataset, key, at, report, komsa_daily_limit)
         if dataset == "airport-bus":
             from krairport import KrairportClient
 
             async with KrairportClient(key, None, timeout=30, max_rps=2) as client:
                 return await airport_buses(client)
+        if dataset == "park-parking":
+            from knps import KnpsClient
+
+            async with KnpsClient(api_key=key, timeout=30, max_rps=2) as client:
+                return await park_parking(factory, client, report)
         from datagokr import DataGoKrClient
 
         async with DataGoKrClient(api_key=key, timeout=60, max_rps=1) as client:

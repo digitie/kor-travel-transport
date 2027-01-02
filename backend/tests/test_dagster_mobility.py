@@ -17,7 +17,8 @@ from test_common_recovery_adoption import origin
 
 MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry")
 DAILY = {"forecast": (7, 0), "specs": (5, 30)}
-SUPPLEMENT = {"airport-bus": 10}
+SUPPLEMENT = {"airport-bus": 10, "park-parking": 11, "ferry-stops": 12, "ferry-monthly": 13, "small-ferry": 14,
+              "ferry-license": 15, "ferry-facility": 16, "ferry-booking": 17}
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -25,10 +26,10 @@ def test_mobility_inventory_and_calendar():
     defs = dag.definitions
     Definitions.validate_loadable(defs)
     names = {s.name for s in defs.schedules}
-    assert len(defs.jobs) == 31
-    assert len(names) == len(defs.schedules) == 28 + int("rest_area_menu_recommendations_job_schedule" in names)
-    # 공항 출발 상태는 API의 반복 작업이 받는다. 국립공원 주차장은 라이브러리가 준비되면 일정을 더한다.
-    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) - {"airport-departure", "park-parking"} == {
+    assert len(defs.jobs) == 38
+    assert len(names) == len(defs.schedules) == 35 + int("rest_area_menu_recommendations_job_schedule" in names)
+    # 공항 출발 상태는 Dagster가 아니라 API의 반복 작업이 받는다.
+    assert set(dag.MOBILITY_JOBS) == set(get_args(Dataset)) - {"airport-departure"} == {
         *MONTHLY, *DAILY, *SUPPLEMENT, "parking-spaces"}
     assert {n for n in names if n.startswith("mobility_")} == {
         job.name + "_schedule" for job in dag.MOBILITY_JOBS.values()

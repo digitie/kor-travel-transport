@@ -15,7 +15,8 @@ from app.models import MobilityRecord as Record
 from app.services import airport_departure, ferry_specs
 
 Dataset = Literal["parking", "parking-live", "shelters", "ev", "ferry", "forecast", "specs",
-                  "airport-departure", "airport-bus", "park-parking", "parking-spaces"]
+                  "airport-departure", "airport-bus", "park-parking", "parking-spaces",
+                  "ferry-stops", "ferry-monthly", "small-ferry", "ferry-license", "ferry-facility", "ferry-booking"]
 #: 주차장의 남은 자리는 원천이 기준 시각을 주지 않는다. 받기 시작한 시각에서 이만큼 지나면 지금 값으로 보지 않는다.
 SPACES_STALE_AFTER = timedelta(minutes=45)
 
@@ -125,6 +126,10 @@ def mobility_router(get_db, *, export=False):
         items = [visible(r) for r in rows[:limit]]
         if dataset == "ferry" and items:
             attach(items, await ferry_specs.listed(session), ["vessel_code"], "spec")
+        if dataset == "ferry-license":
+            from app.services.ferry_supplement import mark_current
+
+            await mark_current(session, items)
         return dict(items=items, collected_at=serialize_utc(at), has_more=len(rows) > limit)
 
     return router

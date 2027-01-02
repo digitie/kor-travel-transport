@@ -2433,7 +2433,8 @@ async def _run_mobility(
                        if dataset in ("ferry", "specs") else {}),
                     **({"specs_per_day": settings.komsa_specs_vessels_per_day} if dataset == "specs" else {}),
                     **({"parking_log": parking_log} if dataset == "parking-live" else {}),
-                    **({"report": report} if dataset in SUPPLEMENT_DATASETS else {}),
+                    **({"report": report, "komsa_daily_limit": settings.komsa_daily_call_limit}
+                       if dataset in SUPPLEMENT_DATASETS else {}),
                 )
         finally:
             await engine.dispose()

@@ -2,11 +2,13 @@
 
 import asyncio
 from datetime import timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from datagokr import DataGoKrClient
 from datagokr.exceptions import ApiErrorResponse, ResponseParseError, TransportError
+from knps.exceptions import KnpsAuthError
 from krairport import AirportBusLine, PaginatedResult
 from krairport.exceptions import KrairportAuthError, KrairportServerError
 from sqlalchemy import select
@@ -60,6 +62,13 @@ def test_bus_api_per_airport(client):
     assert client.get(path.format("PUS")).json()["code"] == "AIRPORT_BUS_NOT_FOUND"
 
 
+def _park_client(*rows):
+    async def read_rows(key):
+        assert key == "parking_lots"
+        return rows
+    return SimpleNamespace(openapi=SimpleNamespace(read_rows=read_rows))
+
+
 async def test_park_lots_join_only_on_name_and_address(monkeypatch):
     from app.mobility import match_key
 
@@ -70,13 +79,13 @@ async def test_park_lots_join_only_on_name_and_address(monkeypatch):
     row = {"recordId": "P1", "parkingName": "성삼재 주차장", "address": "구례군 1", "parkName": "지리산", "asOf": "2025-12-31",
            "totalSpaces": "1,000", "largeSpaces": 0}
     report = {}
-    items = await supplement.park_parking(None, (
+    items = await supplement.park_parking(None, _park_client(
         row, {**row, "recordId": "P2", "address": "남원시 1"}, {**row, "recordId": "P3", "parkingName": "겹친 주차장", "address": "구례군 2"},
     ), report)
     assert [item["public_parking_id"] for item in items] == [7, None, None] and report == {"unmatched": 2}
     assert (items[0]["capacity"], items[0]["large_spaces"], items[0]["reference_date"]) == (1000, 0, "2025-12-31")
     with pytest.raises(ValueError):
-        await supplement.park_parking(None, (row, row), {})
+        await supplement.park_parking(None, _park_client(row, row), {})
 
 
 def _spaces_body(rows, total=None):
@@ -136,7 +145,7 @@ def test_old_spaces_are_marked_stale(client):
 
 
 @pytest.mark.parametrize(("error", "expected"), [
-    (KrairportAuthError("x"), True),
+    (KrairportAuthError("x"), True), (KnpsAuthError("x", provider="p", endpoint="e"), True),
     (TransportError("x", 403), True), (ApiErrorResponse("30", "x"), True),
     (KrairportServerError("x"), False), (TransportError("x", 500), False), (ApiErrorResponse("22", "x"), False),
 ])

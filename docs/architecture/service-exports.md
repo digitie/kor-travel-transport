@@ -287,6 +287,9 @@ Map 호출 감사(T1-03·T1-04·T1-05·T1-06·T1-08·T1-09·RT-04)에 따른 T1�
 - 원천이 목적지마다 한 줄로 주는 것을 같은 배·같은 시각으로 묶는다. 기항 순서가 없어 목적지는 이름순이다. 운임 0은 뜻을 알 수 없어 null이다.
 - `status`는 출발편이 없는 날(`no_departures`)과 아직 받지 못한 날(`not_collected`)을 가른다. 저장하지 않는 날짜는 422다.
 - 오늘 자료는 30시간, 내일 이후는 8일이 지나면 `stale=true`다. 내일 이후는 처음 한 번만 받는다.
+- **보강 자료(2027-01-02):** 출발편에 `vehicle_capacity`(면허에 적힌 차량 적재 대수이며 그날 남은 자리가 아니다)와 `booking_url`, 시간표에 공식 안내 링크 `notices`가
+  더해졌다. 모르면 null이나 빈 목록이다. `GET /v1/service/transport/ferry-ports/{port_key}/supplement`는 기항 순서, 월별 결항, 기항지 시설을 준다.
+  잇는 기준은 [설계](../design/2027-01-02-supplement-data.md)에 있다.
 
 ## 개정 이력
 

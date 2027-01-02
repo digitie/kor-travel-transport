@@ -52,6 +52,13 @@ MOBILITY_CRONS = {
     "specs": "30 5 * * *",
     "forecast": "0 7 * * *",
     "airport-bus": "10 2 10 * *",
+    "park-parking": "10 2 11 * *",
+    "ferry-stops": "10 2 12 * *",
+    "ferry-monthly": "10 2 13 * *",
+    "small-ferry": "10 2 14 * *",
+    "ferry-license": "10 2 15 * *",
+    "ferry-facility": "10 2 16 * *",
+    "ferry-booking": "10 2 17 * *",
     # 한 쪽에 몇 건까지 받을 수 있는지 아직 모른다(2027-01-02에는 100건도 실패했다). 확인하기 전에는 켜지 않는다.
     "parking-spaces": "7,37 6-22 * * *",
 }
@@ -90,6 +97,8 @@ def _spec(schedule: str, label: str, kind: str, provides: str, cron: str, reason
 
 
 _NO_QUOTA = Quota(daily_limit=NOT_REQUIRED)
+#: 공공데이터포털에서 키 없이 받는 파일.
+_PUBLIC_FILE = dict(source_update="연간", quota=_NO_QUOTA, apply_url=NOT_REQUIRED, edit=_MONTHLY_LOCK)
 _KOMSA_QUOTA = Quota(daily_limit=lambda: get_settings().komsa_daily_call_limit)
 
 _ENTRIES = (
@@ -172,9 +181,26 @@ _ENTRIES = (
     _spec("mobility_airport_bus_collection", "공항버스 노선", "timetable", "공항마다 버스 노선, 타는 곳, 요금, 첫차와 막차",
           MOBILITY_CRONS["airport-bus"], "노선은 드물게 바뀌고 한 번에 스무 번 안팎으로 부른다.", api="15158690",
           source="한국공항공사", quota=Quota(daily_limit=5000), edit=_MONTHLY_LOCK),
+    _spec("mobility_park_parking_collection", "국립공원 주차장", "place", "국립공원 주차장의 주소와 주차면 수",
+          MOBILITY_CRONS["park-parking"], "두 번만 부르고 1분 안에 끝난다.", api="15179670", source="국립공원공단",
+          source_update="수시", quota=Quota(daily_limit=10000), edit=_MONTHLY_LOCK),
+    _spec("mobility_ferry_stops_collection", "여객선 기항 순서", "reference", "항로마다 들르는 항구의 순서와 방향별 정차 여부",
+          MOBILITY_CRONS["ferry-stops"], "1분 안에 끝난다.", api="15157337", source="한국해양교통안전공단", quota=_KOMSA_QUOTA,
+          edit=_MONTHLY_LOCK),
+    _spec("mobility_ferry_monthly_collection", "여객선 월별 결항", "reference", "출발 항구와 항로의 지난 열두 달 계획과 운항 편수",
+          MOBILITY_CRONS["ferry-monthly"], "지난달 통계가 나온 뒤에 달마다 나눠 부른다. 항로 통계는 15142313을 따로 신청해야 한다.", api="15142310",
+          source="한국해양교통안전공단", quota=_KOMSA_QUOTA, edit=_MONTHLY_LOCK),
+    _spec("mobility_small_ferry_collection", "유도선 항로", "reference", "여객선 시간표에 없는 짧은 뱃길의 출발과 도착",
+          MOBILITY_CRONS["small-ferry"], "원천이 한 해에 한 번 바뀐다.", api="15068276", source="해양경찰청", **_PUBLIC_FILE),
+    _spec("mobility_ferry_license_collection", "여객선 면허", "reference", "배에 실을 수 있는 차량 대수와 정원",
+          MOBILITY_CRONS["ferry-license"], "원천이 한 해에 한 번 바뀐다.", api="15134063", source="한국해양교통안전공단", **_PUBLIC_FILE),
+    _spec("mobility_ferry_facility_collection", "여객선 기항지 시설", "place", "기항지의 대합실과 매표소(2024년 자료)",
+          MOBILITY_CRONS["ferry-facility"], "원천이 2024년 뒤로 바뀌지 않았다.", api="15103143", source="한국해양수산개발원", **_PUBLIC_FILE),
+    _spec("mobility_ferry_booking_collection", "울릉도·독도 여객선 예약처", "reference", "선사의 전화와 예약 사이트",
+          MOBILITY_CRONS["ferry-booking"], "원천이 한 해에 한 번 바뀐다.", api="15052157", source="경상북도", **_PUBLIC_FILE),
     _spec("mobility_parking_spaces_collection", "주차장의 남은 자리", "realtime", "주차장마다 지금 남은 주차면 수",
           MOBILITY_CRONS["parking-spaces"], "원천이 느려 간격은 다시 재고 정한다.", api="15099883", source="한국교통안전공단",
-          quota=Quota(daily_limit=10000)),
+          quota=Quota(daily_limit=10000), edit=EditRule(locked_reason="한 번에 받을 수 있는 크기를 확인한 뒤 간격을 정한다")),
     _spec("highway_retention", "고속도로 자료 정리", INTERNAL, "보존 기간이 지난 고속도로 소통과 돌발을 지운다",
           HIGHWAY_RETENTION_SCHEDULE_CRON, "실시간 수집과 겹치지 않는 새벽이다.", edit=EditRule(locked_reason="운영 작업")),
     _spec("parking_statistics_archive", "주차 통계 보관", INTERNAL, "지난 공항 주차 자료를 통계로 옮긴다",

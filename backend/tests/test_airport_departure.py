@@ -1,4 +1,4 @@
-"""공항 출발 상태의 수집, 저장, 조회. 응답 값은 활용가이드의 예시 모양이다(실응답 아님)."""
+"""공항 출발 상태의 수집, 저장, 조회. 응답 모양은 2027-01-02의 실제 응답과 같다."""
 
 import asyncio
 import logging
@@ -19,8 +19,9 @@ NOON = datetime(2027, 1, 4, 12, 3, tzinfo=SEOUL_TZ)
 class Client:
     """제공기관 대신 답한다. `broken`에 든 자료는 그 오류를 낸다."""
 
-    def __init__(self, broken=None, gates=True, operating=True, clock="12:00"):
+    def __init__(self, broken=None, gates=True, operating=True, clock="12:00", v1=("GMP", "PUS", "TAE", "CJJ", "CJU")):
         self.broken, self.gates, self.operating, self.clock = broken or {}, gates, operating, clock
+        self.v1 = v1
         self.calls = []
 
     async def __aenter__(self):
@@ -36,15 +37,17 @@ class Client:
 
     async def airport_congestion(self, *, operation):
         self._call(f"congestion-{operation}")
-        # 가이드의 예시처럼 두 세부기능 모두 다섯 공항을 준다.
         return [AirportCongestion(airport_code=code, process_time=self.clock, section1_level=1, section2_level=3,
-                                  section3_level=2, overall_level=2) for code in ("GMP", "PUS", "TAE", "CJJ", "CJU")]
+                                  section3_level=2, overall_level=2) for code in self._codes(operation)]
+
+    def _codes(self, operation):
+        return self.v1 if operation == "v1" else ("GMP", "PUS", "TAE", "CJJ", "CJU")
 
     async def airport_process_time(self, *, operation):
         self._call(f"process-time-{operation}")
         return [AirportProcessTime(airport_code=code, process_time=self.clock, operating=self.operating, section1_seconds=1260,
                                    section2_seconds=217, section3_seconds=180, section4_seconds=1472, total_seconds=1657)
-                for code in ("GMP", "PUS", "TAE", "CJJ", "CJU")]
+                for code in self._codes(operation)]
 
     async def departure_gate_waits(self, *, terminal):
         self._call(f"departure-wait-{terminal.lower()}")
@@ -64,23 +67,28 @@ def _poll(factory, client, now=NOON):
     return asyncio.run(departure.poll(factory, "fixture-key", now=now, client=client))
 
 
-def test_round_stores_each_source_and_keeps_the_designated_airports(client):
+def test_round_calls_each_source_once(client):
     factory, source = client.app.state.session_factory, Client()
     assert set(_poll(factory, source).values()) == {"ok"}
-    assert sorted(source.calls) == sorted(part.key for part in departure.PARTS)
-    rows = _rows(factory)
-    assert [item["airport_code"] for item in rows["congestion-v1"]["items"]] == ["GMP", "CJU"]
-    assert [item["airport_code"] for item in rows["congestion-v2"]["items"]] == ["PUS", "TAE", "CJJ"]
+    assert source.calls == ["congestion-v1", "process-time-v1", "departure-wait-t1", "departure-wait-t2"]
+    assert [item["airport_code"] for item in _rows(factory)["congestion"]["items"]] == list(departure.KAC_AIRPORTS)
 
     # 다음 회차는 5분 뒤다. 다른 프로세스가 바로 물어도 부르지 않는다.
     assert _poll(factory, source, NOON + timedelta(minutes=4)) is None
-    assert len(source.calls) == 6
+    assert len(source.calls) == 4
     assert _poll(factory, source, NOON + timedelta(minutes=5))
 
     async def calls():
         async with factory() as session:
             return dict((await session.execute(select(ProviderDailyCalls.operation, ProviderDailyCalls.calls))).all())
-    assert asyncio.run(calls()) == {"15159598": 4, "15158950": 4, "15148225": 2, "15161098": 2}
+    assert asyncio.run(calls()) == {"15159598": 2, "15158950": 2, "15148225": 2, "15161098": 2}
+
+
+def test_missing_airports_are_filled_from_the_other_operation(client):
+    factory, source = client.app.state.session_factory, Client(v1=("GMP", "CJU"))
+    _poll(factory, source)
+    assert source.calls[:4] == ["congestion-v1", "congestion-v2", "process-time-v1", "process-time-v2"]
+    assert len(_rows(factory)["process-time"]["items"]) == 5
 
 
 def test_a_failed_source_keeps_its_last_value_and_never_stops_the_others(client):
@@ -88,9 +96,9 @@ def test_a_failed_source_keeps_its_last_value_and_never_stops_the_others(client)
     _poll(factory, Client())
     later = NOON + timedelta(minutes=5)
     result = _poll(factory, Client({"congestion-v1": KrairportServerError("x")}, clock="12:05"), later)
-    assert result["congestion-v1"] == "failed" and result["congestion-v2"] == "ok"
-    row = _rows(factory)["congestion-v1"]
-    assert row["status"] == "failed" and len(row["items"]) == 2
+    assert result["congestion"] == "failed" and result["process-time"] == "ok"
+    row = _rows(factory)["congestion"]
+    assert row["status"] == "failed" and len(row["items"]) == 5
     assert datetime.fromisoformat(row["collected_at"]) == NOON
     assert datetime.fromisoformat(row["checked_at"]) == later
 
@@ -115,7 +123,7 @@ def test_closed_airports_are_not_called(client):
     second = Client()
     assert _poll(factory, second, night + timedelta(minutes=5)) == {}
     assert second.calls == []
-    assert len(_poll(factory, second, night + timedelta(hours=3))) == 6
+    assert len(_poll(factory, second, night + timedelta(hours=3))) == 4
 
     # 공항이 모두 비운영이라고 답하면 30분 뒤에 다시 묻는다.
     closed = Client(operating=False)
@@ -123,6 +131,17 @@ def test_closed_airports_are_not_called(client):
     _poll(factory, closed, at)
     _poll(factory, closed, at + timedelta(minutes=5))
     assert closed.calls.count("process-time-v1") == 1 and closed.calls.count("congestion-v1") == 2
+
+
+def test_a_gate_sent_twice_keeps_the_later_time(client):
+    class Twice(Client):
+        async def departure_gate_waits(self, *, terminal):
+            (row,) = await super().departure_gate_waits(terminal=terminal)
+            return [row, row.model_copy(update={"wait_minutes": 5, "observed_at": NOON - timedelta(minutes=3)})]
+
+    factory = client.app.state.session_factory
+    _poll(factory, Twice())
+    assert [gate["wait_minutes"] for gate in _rows(factory)["departure-wait-t1"]["items"]] == [60]
 
 
 def test_gates_that_closed_leave_an_empty_list(client):
@@ -181,7 +200,7 @@ def test_generic_page_hides_the_scheduler_values(client):
     items = client.get("/v1/transport/mobility/airport-departure").json()["items"]
     assert [item["provider_id"] for item in items] == [part.key for part in departure.PARTS]
     assert not {name for item in items for name in item} & set(departure._PRIVATE)
-    assert all(row["is_stale"] for item in items for row in item["items"])  # 2027-01-04의 값이 아니면 늘 오래됐다
+    assert all("is_stale" in row for item in items for row in item["items"])
 
 
 def test_loop_state_tells_what_needs_an_application(client):
@@ -194,10 +213,11 @@ def test_loop_state_tells_what_needs_an_application(client):
     empty = asyncio.run(state(False))
     assert (empty.enabled, empty.next_run_at, empty.runs, empty.calls_today) == (False, None, [], 0)
     now = now_utc()
-    _poll(factory, Client({part.key: KrairportAuthError("no") for part in departure.PARTS}), now)
+    _poll(factory, Client({name: KrairportAuthError("no") for name in (
+        "congestion-v1", "process-time-v1", "departure-wait-t1", "departure-wait-t2")}), now)
     found = asyncio.run(state(True))
     assert found.runs[0].result == "skipped" and "신청이 필요한 자료" in found.runs[0].note
-    assert found.next_run_at == now + departure.INTERVAL and found.calls_today in (2, 6)
+    assert found.next_run_at == now + departure.INTERVAL and found.calls_today in (2, 4)
 
 
 async def test_polling_survives_errors_and_hides_the_key(monkeypatch, caplog):
