@@ -222,7 +222,7 @@ export function usePosition(
         .catch(() => {});
     });
     return () => {
-      active.current = false;
+      active.current = resume.current = false;
       sub.remove();
       stop.current();
     };
