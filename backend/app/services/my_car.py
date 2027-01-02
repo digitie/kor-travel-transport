@@ -2,20 +2,25 @@
 
 설정이 비어 있거나, 로그인하지 않았거나, 허용하지 않은 계정이면 없는 주소처럼 404다.
 값은 차가 시동을 끌 때 보낸 것이다. 마지막 값을 저장해 두고 `REUSE` 안에는 다시 부르지 않는다.
+
+허용 목록에서 빠진 계정의 연결은 시작할 때와 하루 한 번 저절로 끊는다. 기능을 끈 뒤에는
+`python -m app.services.my_car remove-unlisted`로 끊고, `--check`로 남은 개수를 본다.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
 import logging
 import secrets
+import sys
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException, Request
 from kortravelcommon.secrets import SecretDecryptError
@@ -57,6 +62,10 @@ STATE_LIFETIME = timedelta(minutes=10)
 TICKET_LIFETIME = timedelta(minutes=2)
 #: 화면이 읽기를 기다리는 시간(초). 넘으면 저장한 값을 주고 읽기는 뒤에서 마친다.
 WAIT_SECONDS = 12.0
+#: 다시 연결할 때 앞 토큰의 해지를 기다리는 시간(초). 화면의 30초 안에 연결과 첫 읽기까지 마쳐야 한다.
+RECONNECT_WAIT_SECONDS = 6.0
+#: 해지를 부르기 전에 쉬는 시간(초). 부르는 횟수이기도 하다.
+REVOKE_WAITS = (0.0, 0.5, 1.5)
 SWEEP_SECONDS = 86400.0
 
 type Client = Literal["fuel", "ev", "fuel-android"]
@@ -99,7 +108,8 @@ class _CarValues:
 
 
 class MyCar:
-    def __init__(self, settings: Settings, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, settings: Settings, sessions: async_sessionmaker[AsyncSession], *, cleanup: bool = False) -> None:
+        """`cleanup`이면 허용 목록이 비어 있어도 남은 연결을 지울 수 있게 준비한다."""
         self._sessions = sessions
         self._login: LoginSettings | None = None
         self._login_engine: AsyncEngine | None = None
@@ -109,7 +119,7 @@ class MyCar:
         client_id = (settings.transport_my_car_client_id or "").strip()
         client_secret = secret.get_secret_value().strip() if secret else ""
         cipher = MyCarCipher.load(settings)
-        if not (client_id and client_secret and self.allowed):
+        if not (client_id and client_secret and (self.allowed or cleanup)):
             return
         try:
             login = LoginSettings.load("transport")
@@ -153,9 +163,15 @@ class MyCar:
                     MapGrant.expires_at > func.now()))
         except (StoreUnavailable, SQLAlchemyError, OSError, TimeoutError):
             raise HTTPException(503, "로그인을 확인하지 못했습니다.") from None
-        if user_id not in self.allowed:
+        # 허용에서 빠졌어도 자기 연결은 끊을 수 있다. 연결이 없으면 기능이 있다는 표시를 하지 않는다.
+        if user_id is None or (user_id not in self.allowed
+                               and not (request.method == "DELETE" and await self._connected(user_id))):
             raise hidden()
         return Caller(cast(UUID, user_id), client)
+
+    async def _connected(self, user_id: UUID) -> bool:
+        async with self._sessions() as db:
+            return await db.scalar(select(MyCarConnection.id).where(MyCarConnection.user_id == user_id)) is not None
 
     # --- 연결 -------------------------------------------------------------------------------------
 
@@ -195,59 +211,95 @@ class MyCar:
         return target + "car_code=" + ticket
 
     async def finish(self, caller: Caller, ticket: str) -> MyCarState:
+        pending = _digest(secrets.token_urlsafe(32))
+        stale = HTTPException(409, "연결 시간이 지났습니다. 다시 연결해 주세요.")
         async with self._sessions.begin() as db:
             code = await db.scalar(delete(MyCarGrant).where(
                 MyCarGrant.digest == _digest(ticket), MyCarGrant.user_id == caller.user_id,
                 MyCarGrant.client == caller.client, MyCarGrant.code.is_not(None), MyCarGrant.expires_at > now_utc(),
             ).returning(MyCarGrant.code))
-        if code is None:
-            raise HTTPException(409, "연결 시간이 지났습니다. 다시 연결해 주세요.")
+            if code is None:
+                raise stale
+            # 연결하는 중이라는 표시. 그사이 다른 기기에서 끊으면 사라진다.
+            db.add(MyCarGrant(digest=pending, user_id=caller.user_id, client=caller.client,
+                              expires_at=now_utc() + TICKET_LIFETIME))
+            old = await self._locked(db, MyCarConnection.user_id == caller.user_id)
+            # 앞 토큰은 새 토큰을 받기 전에 해지한다. 해지가 새 토큰까지 지울 수도 있기 때문이다.
+            revoke = None if old is None or old.expired else self._revoke(
+                caller.user_id, old.access_token, old.refresh_token, old.access_expires_at)
+            if old is not None:
+                old.expired = True
+        if revoke is not None:
+            await self._wait(revoke, RECONNECT_WAIT_SECONDS)
         try:
             tokens = await self.hyundai.exchange(self._cipher.open(caller.user_id, code))
         except (HyundaiError, SecretDecryptError):
             raise HTTPException(502, "현대자동차에 연결하지 못했습니다. 다시 시도해 주세요.") from None
         if tokens.refresh is None:
             raise HTTPException(502, "현대자동차에 연결하지 못했습니다. 다시 시도해 주세요.")
+        connection_id = uuid4()
         async with self._sessions.begin() as db:
-            # 다시 연결하면 차와 고른 기름 종류를 그대로 둔다. 없어진 차는 아래 읽기가 지운다.
-            row = await self._locked(db, MyCarConnection.user_id == caller.user_id)
-            if row is None:
-                row = MyCarConnection(user_id=caller.user_id, created_at=now_utc())
-                db.add(row)
-            self._store(row, tokens)
-            row.expired, row.notice, row.read_at = False, None, now_utc()
-            await db.flush()
-            connection_id = row.id
+            wanted = await db.scalar(delete(MyCarGrant).where(MyCarGrant.digest == pending).returning(MyCarGrant.digest))
+            if wanted is not None:
+                row = await self._locked(db, MyCarConnection.user_id == caller.user_id)
+                if row is None:
+                    row = MyCarConnection(user_id=caller.user_id, created_at=now_utc())
+                    db.add(row)
+                # 번호를 바꿔 앞 연결로 하던 읽기가 여기에 쓰지 못하게 한다. 차와 고른 기름 종류는 남기되,
+                # 새 목록을 받을 때까지 보이지 않는다(`listed`). 없어진 차는 그때 지운다.
+                row.id = connection_id
+                self._store(row, tokens)
+                row.expired, row.listed, row.notice, row.read_at = False, False, None, now_utc()
+        if wanted is None:
+            await self._wait(self._revoke(caller.user_id, self._cipher.seal(caller.user_id, tokens.access),
+                                          self._cipher.seal(caller.user_id, tokens.refresh), tokens.expires_at))
+            raise stale
         await self._wait(self._load(connection_id))
         return await self._state(caller.user_id)
 
-    async def disconnect(self, user_id: UUID) -> None:
-        """우리 쪽 토큰과 차 정보를 먼저 지우고, 현대자동차의 토큰 삭제를 부른다. 그 호출이 실패해도 끝낸다."""
+    async def disconnect(self, user_id: UUID) -> bool:
+        """연결을 끊는다. 현대자동차의 토큰까지 지웠는지 답한다. 못 지웠어도 우리 쪽에는 남지 않는다."""
+        revoke = await self._forget(user_id)
+        return revoke is None or bool(await self._wait(revoke))
+
+    async def _forget(self, user_id: UUID) -> Coroutine[Any, Any, bool] | None:
+        """우리 쪽 토큰과 차 정보를 지우고, 이어서 할 현대자동차의 해지를 준다."""
         async with self._sessions.begin() as db:
-            row = await self._locked(db, MyCarConnection.user_id == user_id)
+            # `finish`와 같은 차례로 잠근다. 막 생긴 연결도 여기서 보인다.
             await db.execute(delete(MyCarGrant).where(MyCarGrant.user_id == user_id))
+            row = await self._locked(db, MyCarConnection.user_id == user_id)
             if row is None:
-                return
-            access, refresh, expires_at = row.access_token, row.refresh_token, row.access_expires_at
+                return None
+            revoke = None if row.expired else self._revoke(
+                user_id, row.access_token, row.refresh_token, row.access_expires_at)
             await db.execute(delete(MyCarVehicle).where(MyCarVehicle.connection_id == row.id))
             await db.execute(delete(MyCarConnection).where(MyCarConnection.id == row.id))
+        return revoke
 
-        async def revoke() -> None:
-            try:
+    async def _revoke(self, user_id: UUID, access: str, refresh: str, expires_at: datetime) -> bool:
+        """현대자동차의 토큰을 지운다. 일시 오류면 다시 부르고, 거절되면 한 번만 갱신해 새 토큰으로 지운다."""
+        kind = "decrypt"
+        with suppress(SecretDecryptError):
+            token, spare = self._cipher.open(user_id, access), self._cipher.open(user_id, refresh)
+            renew, renewed = expires_at <= now_utc(), False
+            for wait in REVOKE_WAITS:
+                await asyncio.sleep(wait)
                 try:
-                    if expires_at <= now_utc():
-                        raise HyundaiError("auth")
-                    await self.hyundai.revoke(self._cipher.open(user_id, access))
+                    if renew:
+                        token, renew, renewed = (await self.hyundai.refresh(spare)).access, False, True
+                    await self.hyundai.revoke(token)
+                    return True
                 except HyundaiError as error:
-                    if error.kind != "auth":
-                        raise
-                    # 만료 전이라도 거절될 수 있다. 한 번만 갱신해 다시 해지한다.
-                    tokens = await self.hyundai.refresh(self._cipher.open(user_id, refresh))
-                    await self.hyundai.revoke(tokens.access)
-            except (HyundaiError, SecretDecryptError) as error:
-                logger.warning("my_car_revoke_failed kind=%s", getattr(error, "kind", "decrypt"))
-
-        await self._wait(revoke())
+                    kind = error.kind
+                if kind != "auth":
+                    continue
+                if renew:
+                    return True  # 갱신 토큰도 받지 않는다. 이미 쓸 수 없는 연결이다.
+                if renewed:
+                    break
+                renew = True  # 만료 전이라도 거절될 수 있다.
+        logger.warning("my_car_revoke_failed kind=%s", kind)
+        return False
 
     # --- 조회 -------------------------------------------------------------------------------------
 
@@ -275,12 +327,12 @@ class MyCar:
             cars = await db.scalars(select(MyCarVehicle).where(MyCarVehicle.connection_id == row.id)
                                     .order_by(MyCarVehicle.position, MyCarVehicle.id))
             return MyCarState(state="expired" if row.expired else "connected", notice=cast(Any, row.notice),
-                              listed=row.listed, cars=[MyCarItem.model_validate(car) for car in cars])
+                              listed=row.listed, cars=[MyCarItem.model_validate(car) for car in cars if row.listed])
 
     async def change(self, caller: Caller, car_id: UUID, values: dict[str, Any]) -> MyCarState:
         async with self._sessions.begin() as db:
             row = await self._locked(db, MyCarConnection.user_id == caller.user_id)
-            cars = [] if row is None else list(await db.scalars(
+            cars = [] if row is None or not row.listed else list(await db.scalars(
                 select(MyCarVehicle).where(MyCarVehicle.connection_id == row.id)))
             car = next((item for item in cars if item.id == car_id), None)
             if car is None:
@@ -428,26 +480,34 @@ class MyCar:
 
     # --- 수명 -------------------------------------------------------------------------------------
 
-    async def _wait(self, call: Coroutine[Any, Any, None]) -> None:
-        """요청이 끊기거나 늦어도 읽기를 중간에 멈추지 않는다. 바뀐 갱신 토큰을 잃지 않기 위해서다."""
+    async def _wait[T](self, call: Coroutine[Any, Any, T], seconds: float | None = None) -> T | None:
+        """요청이 끊기거나 늦어도 하던 일을 중간에 멈추지 않는다. 바뀐 갱신 토큰을 잃지 않기 위해서다."""
         task = asyncio.create_task(call)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        done, _ = await asyncio.wait({task}, timeout=WAIT_SECONDS)
-        if done:
-            task.result()
+        done, _ = await asyncio.wait({task}, timeout=WAIT_SECONDS if seconds is None else seconds)
+        return task.result() if done else None
 
     async def sweep(self) -> None:
         """로그인 사용자가 사라졌거나 허용에서 빠진 연결을 끊는다. 이 서비스에는 따로 탈퇴 흐름이 없다."""
-        async with self._sessions() as db:
+        async with self._sessions.begin() as db:
+            await db.execute(delete(MyCarGrant).where(_useless()))
             users = set(await db.scalars(select(MyCarConnection.user_id)))
         if users:
             async with self._login_db() as login:
                 known = set(await login.scalars(select(MapUser.id).where(MapUser.id.in_(users))))
             for user_id in users - (known & self.allowed):
                 await self.disconnect(user_id)
-        async with self._sessions.begin() as db:
-            await db.execute(delete(MyCarGrant).where(_useless()))
+
+    async def remove_unlisted(self, *, check: bool = False) -> tuple[int, int]:
+        """허용 목록에 없는 계정의 연결만 해지하고 지운다. 그 개수와 현대자동차 쪽 해지를 확인하지 못한 개수."""
+        async with self._sessions() as db:
+            users = set(await db.scalars(select(MyCarConnection.user_id))) - self.allowed
+        failed = 0
+        for user_id in () if check else users:
+            revoke = await self._forget(user_id)
+            failed += revoke is not None and not await revoke
+        return len(users), failed
 
     async def _keep_sweeping(self) -> None:
         while True:
@@ -473,3 +533,32 @@ class MyCar:
                 await asyncio.wait(self._tasks, timeout=5)
             if self._login_engine is not None:
                 await self._login_engine.dispose()
+
+
+async def main(settings: Settings, argv: list[str] | None = None, *, transport: Any = None) -> int:
+    """개수만 출력한다. 남은 연결이 있거나(`--check`) 현대자동차 쪽 해지를 확인하지 못했으면 1이다."""
+    from app.db.session import create_engine_and_session_factory
+
+    parser = argparse.ArgumentParser(prog="my-car")
+    command = parser.add_subparsers(dest="command", required=True).add_parser(
+        "remove-unlisted", help="허용 목록에 없는 계정의 연결을 해지하고 지운다. 목록이 비었으면 모두다")
+    command.add_argument("--check", action="store_true", help="지우지 않고 개수만 본다")
+    args = parser.parse_args(argv)
+    engine, sessions = create_engine_and_session_factory(settings.database_url)
+    try:
+        service = MyCar(settings, sessions, cleanup=True)
+        if service._login is None:
+            print("내 차 설정이 없습니다. Client ID, Secret, 암호화 키, 로그인 설정이 있어야 해지할 수 있습니다.", file=sys.stderr)
+            return 1
+        service.hyundai.transport = transport
+        found, failed = await service.remove_unlisted(check=args.check)
+    finally:
+        await engine.dispose()
+    print(f"pending={found}" if args.check else f"removed={found} unconfirmed={failed}")
+    return int(bool(failed or (args.check and found)))
+
+
+if __name__ == "__main__":
+    from app.core.config import get_settings
+
+    raise SystemExit(asyncio.run(main(get_settings())))

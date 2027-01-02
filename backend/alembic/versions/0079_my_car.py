@@ -31,7 +31,8 @@ def upgrade() -> None:
     op.create_table(
         "my_car_vehicles",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("connection_id", sa.Uuid(), sa.ForeignKey("my_car_connections.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("connection_id", sa.Uuid(),
+                  sa.ForeignKey("my_car_connections.id", ondelete="CASCADE", onupdate="CASCADE"), nullable=False),
         sa.Column("provider_id", sa.Text(), nullable=False),
         sa.Column("position", sa.SmallInteger(), nullable=False),
         sa.Column("name", sa.Text(), nullable=False),

@@ -40,7 +40,7 @@ async function open(page: Page, initial: State | null, { width = 390, path = "/"
     if (!state) return route.fulfill({ status: 404 });
     if (name === "/connect") return route.fulfill({ json: { authorize_url: "https://login.example.test/authorize" } });
     if (name === "/finish") { state = connected(electric, gas); return route.fulfill({ json: state }); }
-    if (method === "DELETE") { state = none; return route.fulfill({ status: 204 }); }
+    if (method === "DELETE") { state = none; return route.fulfill({ json: { revoked: true } }); }
     if (name === "/refresh" && calls.filter(item => item === "POST /refresh").length > 1) return route.fulfill({ status: 429, headers: { "retry-after": "60" } });
     if (method === "PATCH") {
       const id = name.replace("/cars/", ""), body = route.request().postDataJSON() as { primary?: true; fuel?: string | null };
@@ -185,6 +185,36 @@ test("다른 탭에서 계정을 바꾸고 돌아오면 앞 사람의 차가 남
   await page.route(url => url.pathname === "/api/my-car", route => route.fulfill({ status: 404 }));
   await back();
   await expect(entry(page)).toHaveCount(0);
+});
+
+for (const [name, now, shown] of [["쓸 수 없는 계정이 된", null, 0], ["계정을 바꾼", none, 1]] as const) {
+  test(`${name} 뒤에 늦게 온 답이 앞 사람의 차를 다시 띄우지 않는다`, async ({ page }) => {
+    await open(page, connected(electric, gas));
+    await entry(page).click();
+    let answer = () => {};
+    const held = new Promise<void>(done => { answer = done; });
+    await page.route("**/api/my-car/refresh", async route => { await held; await route.fulfill({ json: connected(electric, gas) }); });
+    await sheet(page).getByRole("button", { name: "다시 읽기" }).click();
+    let reads = 0;
+    await page.route(url => url.pathname === "/api/my-car", route => { reads += 1; return route.fulfill(now ? { json: now } : { status: 404 }); });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByText("초록 차")).toHaveCount(0);
+    answer();
+    // 늦은 답을 버리고 지금 계정으로 다시 읽는다.
+    await expect.poll(() => reads).toBe(2);
+    await expect(sheet(page)).toHaveCount(shown);
+    await expect(page.getByText("초록 차")).toHaveCount(0);
+  });
+}
+
+test("현대자동차 쪽 해지를 확인하지 못했으면 알린다", async ({ page }) => {
+  await open(page, connected(electric, gas));
+  await page.route(url => url.pathname === "/api/my-car", route => route.fulfill({ json: { revoked: false } }));
+  await entry(page).click();
+  await sheet(page).getByRole("button", { name: "연결 끊기" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "연결 끊기" }).click();
+  await expect(sheet(page).getByRole("status")).toContainText("현대자동차 쪽 해지는 확인하지 못했습니다.");
+  await expect(sheet(page)).not.toContainText("초록 차");
 });
 
 test("첫 읽기가 길어지거나 실패하면 차가 없다고 하지 않는다", async ({ page }) => {

@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from kortravelcommon.secrets import SecretDecryptError
 from kortravelcommon.service_login.models import MapBase, MapGrant, MapUser
@@ -24,9 +25,10 @@ from app.core.config import Settings
 from app.db.session import create_sync_engine
 from app.main import create_app
 from app.models import MyCarConnection, MyCarGrant, MyCarVehicle
+from app.services import my_car as my_car_service
 from app.services import my_car_keys
 from app.services.hyundai import WARNINGS, Hyundai, HyundaiError
-from app.services.my_car import _digest
+from app.services.my_car import Caller, _digest
 
 OWNER, STRANGER = UUID(int=1), UUID(int=2)
 DOMAIN = "example.test"
@@ -45,6 +47,8 @@ class FakeHyundai:
         self.token_error: dict | None = None
         self.valid: set[str] = set()
         self.rejected_revokes: dict[str, tuple[int, str]] = {}
+        #: 해지가 잠시 안 되는 횟수.
+        self.revoke_outages = 0
         self.errors: dict[str, tuple[int, str]] = {}
         self.delay = 0.0
         self.cars = [
@@ -73,6 +77,9 @@ class FakeHyundai:
             assert request.headers["authorization"].startswith("Basic ")
             form = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
             self.forms.append(form)
+            if form["grant_type"] == "delete" and self.revoke_outages:
+                self.revoke_outages -= 1
+                return httpx.Response(503, json={"errCode": "5031"})
             if form["grant_type"] == "delete" and form["access_token"] in self.rejected_revokes:
                 status, code = self.rejected_revokes[form["access_token"]]
                 return httpx.Response(status, json={"errCode": code})
@@ -123,6 +130,7 @@ def app(test_settings, monkeypatch, provider):
     for name, value in {"DOMAIN": DOMAIN, "GOOGLE_CLIENT_ID": "google", "GOOGLE_CLIENT_SECRET": "google-secret",
                         "PKCE_SECRET": "p" * 40, "DATABASE_URL": "postgresql+asyncpg://unused/unused"}.items():
         monkeypatch.setenv("TRANSPORT_MAP_AUTH_" + name, value)
+    monkeypatch.setattr("app.services.my_car.REVOKE_WAITS", (0, 0, 0))
     url = test_settings.database_url
 
     async def prepare() -> None:
@@ -170,14 +178,17 @@ def _headers(client: str, user: UUID = OWNER) -> dict[str, str]:
     return {"Cookie": f"__Host-kt-{client}={token}", "Origin": WEB[client]}
 
 
-def _connect(api: TestClient, client: str = "fuel") -> dict:
+def _ticket(api: TestClient, client: str = "fuel") -> str:
     started = api.post(f"/v1/my-car/{client}/connect", headers=_headers(client))
     assert started.status_code == 200, started.text
     state = parse_qs(urlsplit(started.json()["authorize_url"]).query)["state"][0]
     back = api.get("/v1/my-car/callback", params={"state": state, "code": "AUTH-CODE"}, follow_redirects=False)
     assert back.status_code == 303
-    ticket = back.headers["location"].partition("car_code=")[2]
-    done = api.post(f"/v1/my-car/{client}/finish", headers=_headers(client), json={"code": ticket})
+    return back.headers["location"].partition("car_code=")[2]
+
+
+def _connect(api: TestClient, client: str = "fuel") -> dict:
+    done = api.post(f"/v1/my-car/{client}/finish", headers=_headers(client), json={"code": _ticket(api, client)})
     assert done.status_code == 200, done.text
     return done.json()
 
@@ -579,17 +590,22 @@ def test_sold_car_disappears(api, app, provider):
     assert [(car["name"], car["primary"]) for car in cars] == [("하늘 차", True)]
 
 
-@pytest.mark.parametrize("error", [None, {"errCode": "5001"}])
-def test_disconnect_deletes_everything_even_if_the_provider_fails(api, app, provider, error):
+def _nothing_left(app) -> bool:
+    return not any(_db(app, select(func.count()).select_from(table))[0][0]
+                   for table in (MyCarConnection, MyCarVehicle, MyCarGrant))
+
+
+@pytest.mark.parametrize("outages,revoked,calls", [(0, True, 1), (2, True, 3), (9, False, 3)])
+def test_disconnect_deletes_everything_and_tells_whether_it_was_revoked(api, app, provider, caplog, outages, revoked, calls):
     _connect(api)
-    provider.token_error = error
-    assert api.delete("/v1/my-car/ev", headers=_headers("ev")).status_code == 204
-    revoked = [form["access_token"] for form in provider.forms if form["grant_type"] == "delete"]
-    assert revoked == ["ACCESS-1"]
-    for table in (MyCarConnection, MyCarVehicle, MyCarGrant):
-        assert _db(app, select(func.count()).select_from(table))[0][0] == 0
+    provider.revoke_outages = outages
+    done = api.delete("/v1/my-car/ev", headers=_headers("ev"))
+    assert (done.status_code, done.json(), done.headers["cache-control"]) == (
+        200, {"revoked": revoked}, "private, no-store")
+    assert [form["access_token"] for form in provider.forms if form["grant_type"] == "delete"] == ["ACCESS-1"] * calls
+    assert _nothing_left(app) and "ACCESS-1" not in caplog.text
     assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()["state"] == "none"
-    assert api.delete("/v1/my-car/ev", headers=_headers("ev")).status_code == 204
+    assert api.delete("/v1/my-car/ev", headers=_headers("ev")).json() == {"revoked": True}
 
 
 @pytest.mark.parametrize("status,code", [(401, "4011"), (400, "4011")])
@@ -597,9 +613,84 @@ def test_disconnect_renews_a_token_rejected_before_its_time(api, app, provider, 
     _connect(api)
     provider.rejected_revokes = {"ACCESS-1": (status, code)}
     provider.forms.clear()
-    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).status_code == 204
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"revoked": True}
     assert [(form["grant_type"], form.get("access_token") or form.get("refresh_token")) for form in provider.forms] == [
         ("delete", "ACCESS-1"), ("refresh_token", "REFRESH-1"), ("delete", "ACCESS-2")]
+
+
+def test_removed_user_can_still_end_the_connection(api, app, provider):
+    _connect(api)
+    app.state.my_car.allowed = frozenset({STRANGER})
+    assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).status_code == 404
+    assert api.post("/v1/my-car/fuel/refresh", headers=_headers("fuel")).status_code == 404
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"revoked": True}
+    assert _nothing_left(app)
+    # 끊을 것이 없으면 기능이 있다는 표시도 없다.
+    assert api.delete("/v1/my-car/fuel", headers=_headers("fuel")).status_code == 404
+
+
+def test_disconnecting_while_connecting_leaves_nothing(api, app, provider):
+    service, ticket, provider.delay = app.state.my_car, _ticket(api), 0.1
+
+    async def both():
+        connecting = asyncio.create_task(service.finish(Caller(OWNER, "fuel"), ticket))
+        await asyncio.sleep(0.05)
+        await service.disconnect(OWNER)
+        with pytest.raises(HTTPException) as error:
+            await connecting
+        return error.value.status_code
+
+    assert api.portal.call(both) == 409
+    # 그사이 받은 토큰도 남기지 않는다.
+    assert [(form["grant_type"], form.get("access_token")) for form in provider.forms] == [
+        ("authorization_code", None), ("delete", "ACCESS-1")]
+    assert _nothing_left(app)
+
+
+def test_connecting_again_revokes_the_old_token_and_hides_the_old_cars(api, app, provider):
+    car = _connect(api)["cars"][0]["id"]
+    api.patch(f"/v1/my-car/fuel/cars/{car}", headers=_headers("fuel"), json={"fuel": "D047"})
+    old = _db(app, select(MyCarConnection.id))[0][0]
+    provider.forms.clear()
+    provider.errors["carlist"] = (500, "9999")
+    assert _connect(api) == {"state": "connected", "notice": "read_failed", "listed": False, "cars": []}
+    assert [(form["grant_type"], form.get("access_token")) for form in provider.forms] == [
+        ("delete", "ACCESS-1"), ("authorization_code", None)]
+    assert api.patch(f"/v1/my-car/fuel/cars/{car}", headers=_headers("fuel"), json={"fuel": "B027"}).status_code == 410
+    # 앞 연결로 하던 읽기가 늦게 끝나도 새 연결에 쓰지 않는다.
+    provider.errors.clear()
+    api.portal.call(app.state.my_car._load, old)
+    assert api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()["listed"] is False
+    # 같은 차가 오면 고른 값이 이어진다.
+    _age(app, read_at=None)
+    cars = api.get("/v1/my-car/fuel", headers=_headers("fuel")).json()["cars"]
+    assert (cars[0]["id"], cars[0]["fuel"], len(cars)) == (car, "D047", 2)
+
+
+def test_bad_input_is_neither_stored_nor_echoed(api):
+    answer = api.post("/v1/my-car/fuel/finish", headers=_headers("fuel"), json={"code": "RAW-TICKET"})
+    assert (answer.status_code, answer.headers["cache-control"]) == (422, "private, no-store")
+    assert "RAW-TICKET" not in answer.text
+
+
+@pytest.mark.parametrize("users,left", [("", 0), (str(OWNER), 1)])
+def test_command_removes_only_unlisted_connections(api, app, provider, test_settings, capsys, users, left):
+    """기능을 끄면 저절로 도는 정리도 멈춘다. 그때 남은 연결을 이 명령으로 끊는다."""
+    _connect(api)
+    provider.forms.clear()
+    settings = _configured(test_settings).model_copy(update={"transport_my_car_allowed_users": users})
+
+    def run(*argv: str) -> tuple[int, str]:
+        code = asyncio.run(my_car_service.main(settings, ["remove-unlisted", *argv],
+                                               transport=httpx.MockTransport(provider.respond)))
+        return code, capsys.readouterr().out.strip()
+
+    gone = 1 - left
+    assert run("--check") == (gone, f"pending={gone}") and not provider.forms
+    assert run() == (0, f"removed={gone} unconfirmed=0")
+    assert len(provider.forms) == gone
+    assert run("--check") == (0, "pending=0")
+    assert _db(app, select(func.count()).select_from(MyCarConnection))[0][0] == left
 
 
 def _run_keys(test_settings, keys: str | None, *argv: str) -> int:
@@ -638,7 +729,7 @@ def test_key_rotation_covers_tokens_and_cars(api, app, provider, test_settings, 
         provider.forms.clear()
         after = client.get("/v1/my-car/fuel", headers=_headers("fuel")).json()
         assert [car["id"] for car in after["cars"]] == [car["id"] for car in before["cars"]]
-        assert client.delete("/v1/my-car/fuel", headers=_headers("fuel")).status_code == 204
+        assert client.delete("/v1/my-car/fuel", headers=_headers("fuel")).json() == {"revoked": True}
     assert [(form["grant_type"], form["access_token"]) for form in provider.forms] == [("delete", "ACCESS-1")]
 
 

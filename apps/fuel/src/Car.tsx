@@ -30,6 +30,7 @@ import {
   lowFuel,
   MY_CAR_FUELS,
   NO_CAR,
+  NOT_REVOKED,
   noticeText,
   otherBasis,
   reread,
@@ -68,18 +69,31 @@ export function useCar() {
       }
     },
   });
+  /**
+   * 요청을 보내기 전에 부른다. 답을 기다리는 사이 다른 답을 보였으면(쓸 수 없는 계정이 됨,
+   * 연결을 끊음) 그 답을 버리고 다시 읽는다.
+   */
+  const begin = useCallback(() => {
+    const count = () => client.getQueryState(key)?.dataUpdateCount;
+    const started = count();
+    return async (next: MyCarState | null) => {
+      if (count() !== started)
+        return client.invalidateQueries({ queryKey: key });
+      await client.cancelQueries({ queryKey: key });
+      client.setQueryData(key, next);
+    };
+  }, [client]);
   /** 현대자동차에서 돌아온 값을 마무리한다. 보여 줄 것이 있으면 true다. */
   const finish = useCallback(async () => {
     const back = take();
     if (!back) return false;
     setMessage("");
+    const show = begin();
     try {
       if ("error" in back) setMessage(back.error);
       else {
-        const next = await api.finish(back.code);
-        await client.cancelQueries({ queryKey: key });
-        client.setQueryData(key, next);
-        return true;
+        await show(await api.finish(back.code));
+        return Boolean(client.getQueryData(key));
       }
     } catch (error) {
       setMessage(
@@ -88,28 +102,28 @@ export function useCar() {
           "현대자동차에 연결하지 못했습니다. 다시 시도해 주세요.",
         ),
       );
-      if (gone(error)) client.setQueryData(key, null);
+      if (gone(error)) await show(null);
     }
     // 처음 읽기가 아직 끝나지 않았으면 함께 기다린다.
     const now = client.getQueryData(key);
     const next =
       now === undefined ? (await query.refetch({ cancelRefetch: false })).data : now;
     return Boolean(next);
-  }, [client, query.refetch]);
+  }, [begin, client, query.refetch]);
   async function run(
     kind: Busy,
-    work: () => Promise<MyCarState | void>,
+    work: (show: ReturnType<typeof begin>) => Promise<void>,
     fallback: string,
   ) {
     if (busy) return;
     setBusy(kind);
     setMessage("");
+    const show = begin();
     try {
-      const next = await work();
-      if (next) client.setQueryData(key, next);
+      await work(show);
     } catch (error) {
       setMessage(failureOf(error, fallback));
-      if (gone(error)) client.setQueryData(key, null);
+      if (gone(error)) await show(null);
     }
     setBusy(undefined);
   }
@@ -129,21 +143,22 @@ export function useCar() {
     refresh: () =>
       void run(
         "refresh",
-        () => reread(api, (next) => client.setQueryData(key, next)),
+        (show) => reread(api, show),
         "새 값을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
       ),
     change: (id: string, values: MyCarChange) =>
       void run(
         "change",
-        () => api.change(id, values),
+        async (show) => show(await api.change(id, values)),
         "바꾸지 못했습니다. 다시 시도해 주세요.",
       ),
     disconnect: () =>
       void run(
         "disconnect",
-        async () => {
-          await api.disconnect();
-          return NO_CAR;
+        async (show) => {
+          const revoked = await api.disconnect();
+          await show(NO_CAR);
+          if (!revoked) setMessage(NOT_REVOKED);
         },
         "연결을 끊지 못했습니다. 다시 시도해 주세요.",
       ),

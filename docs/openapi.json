@@ -12609,6 +12609,20 @@
         "title": "MyCarChange",
         "type": "object"
       },
+      "MyCarDisconnected": {
+        "properties": {
+          "revoked": {
+            "description": "현대자동차의 토큰도 지웠음. false여도 이 서비스에는 아무것도 남지 않는다",
+            "title": "Revoked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "title": "MyCarDisconnected",
+        "type": "object"
+      },
       "MyCarFinish": {
         "additionalProperties": false,
         "properties": {
@@ -27394,7 +27408,14 @@
           }
         ],
         "responses": {
-          "204": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCarDisconnected"
+                }
+              }
+            },
             "description": "Successful Response"
           },
           "404": {
@@ -27479,7 +27500,7 @@
             "FuelAndroidSession": []
           }
         ],
-        "summary": "연결을 끊고 토큰과 차 정보를 지운다",
+        "summary": "연결을 끊고 토큰과 차 정보를 지운다. 허용에서 빠진 계정도 남은 연결을 끊을 수 있다",
         "tags": [
           "my-car"
         ]

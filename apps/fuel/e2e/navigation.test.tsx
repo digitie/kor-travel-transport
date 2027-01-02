@@ -209,13 +209,25 @@ vi.mock("../src/api", () => ({
       const { MyCarError } = await import("@web/lib/my-car");
       if (!mine.data) throw new MyCarError(404);
       if (mine.busy) throw new MyCarError(429);
-      return mine.data;
+      const answer = mine.data;
+      await mine.held;
+      return answer;
     },
-    disconnect: async () => {},
+    disconnect: async () => {
+      mine.data = { state: "none", notice: null, listed: false, cars: [] };
+      return !mine.stuck;
+    },
   },
 }));
 /** 내 차. 비어 있으면 허용하지 않은 계정이다. */
-const mine: { data?: MyCarState; busy?: boolean } = {};
+const mine: {
+  data?: MyCarState;
+  busy?: boolean;
+  /** 다시 읽기의 답을 붙잡아 둔다. */
+  held?: Promise<void>;
+  /** 현대자동차 쪽 해지가 안 된다. */
+  stuck?: boolean;
+} = {};
 const car = (values: Partial<MyCar> = {}): MyCar => ({
   id: "1",
   name: "초록 차",
@@ -399,7 +411,7 @@ async function back() {
   });
   return handled;
 }
-const text = (value: string) => screen.queryByText(value);
+const text = (value: string | RegExp) => screen.queryByText(value);
 const at = () => ({ center: shown.center, zoom: shown.zoom });
 
 beforeEach(async () => {
@@ -420,7 +432,8 @@ async function withCar(data: MyCarState, prefs: string | null = null) {
   modals.length = pressed.length = 0;
   stored.clear();
   saved = prefs;
-  mine.busy = false;
+  mine.busy = mine.stuck = false;
+  mine.held = undefined;
   mine.data = data;
   await startApp();
 }
@@ -699,6 +712,42 @@ it("보던 중에 쓸 수 없는 계정이 되면 차 정보와 화면을 바로
   expect(screen.queryByText(/내 차/)).toBeNull();
   expect(modals).toHaveLength(0);
   expect(await back()).toBe(false);
+});
+
+it("쓸 수 없는 계정이 된 뒤에 늦게 온 답이 차를 다시 띄우지 않는다", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearInterval", "clearTimeout"] });
+  try {
+    // 첫 읽기를 마치는 중이라 5초마다 다시 읽는다.
+    await withCar({ ...connected(), listed: false });
+    await press("내 차 312km");
+    let answer = () => {};
+    mine.held = new Promise((done) => (answer = done));
+    await press("다시 읽기");
+    mine.data = undefined;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await vi.waitFor(() => expect(text("초록 차")).toBeNull());
+    await act(async () => {
+      answer();
+      await vi.dynamicImportSettled();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.queryByText(/내 차/)).toBeNull();
+    expect(modals).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("현대자동차 쪽 해지를 확인하지 못했으면 알린다", async () => {
+  await withCar(connected());
+  await press("내 차 312km");
+  mine.stuck = true;
+  await press("연결 끊기");
+  // 확인 창의 단추가 화면 아래의 단추보다 앞에 그려진다.
+  const [confirm] = screen.getAllByRole("button", { name: "연결 끊기" });
+  await act(async () => void fireEvent.click(confirm));
+  expect(text("초록 차")).toBeNull();
+  expect(text(/현대자동차 쪽 해지는 확인하지 못했습니다/)).toBeTruthy();
 });
 
 it("정보 제공에 동의하지 않았으면 안내만 보인다", async () => {

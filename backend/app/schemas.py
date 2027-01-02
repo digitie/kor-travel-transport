@@ -2607,6 +2607,10 @@ class MyCarFinish(BaseModel):
     code: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$", description="돌아온 주소에 있던 일회용 교환권")
 
 
+class MyCarDisconnected(BaseModel):
+    revoked: bool = Field(description="현대자동차의 토큰도 지웠음. false여도 이 서비스에는 아무것도 남지 않는다")
+
+
 class MyCarChange(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     primary: Literal[True] = Field(default=True, description="대표 차로 바꾼다")

@@ -136,6 +136,8 @@ export function failureOf(reason: unknown, fallback: string) {
   return fallback;
 }
 
+export const NOT_REVOKED = "연결을 끊고 차 정보를 지웠습니다. 현대자동차 쪽 해지는 확인하지 못했습니다. 현대자동차 계정에서도 연결된 서비스를 확인해 주세요.";
+
 export type MyCarChange = { primary: true } | { fuel: MyCarFuel | null };
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 type Send = (path: string, init: { method: Method; body?: string; signal?: AbortSignal }) => Promise<Pick<Response, "ok" | "status" | "json">>;
@@ -145,14 +147,15 @@ export function myCarClient(send: Send) {
   async function call(path: string, method: Method, body?: unknown, signal?: AbortSignal) {
     const response = await send(path, { method, signal, body: method === "POST" || method === "PATCH" ? JSON.stringify(body ?? {}) : undefined });
     if (!response.ok) throw new MyCarError(response.status);
-    return response.status === 204 ? null : await response.json() as unknown;
+    return await response.json() as unknown;
   }
   return {
     read: async (signal?: AbortSignal) => stateSchema.parse(await call("", "GET", undefined, signal)),
     refresh: async () => stateSchema.parse(await call("/refresh", "POST")),
     finish: async (code: string) => stateSchema.parse(await call("/finish", "POST", { code })),
     change: async (id: string, values: MyCarChange) => stateSchema.parse(await call(`/cars/${id}`, "PATCH", values)),
-    disconnect: async () => { await call("", "DELETE"); },
+    /** 우리 쪽은 모두 지웠다. 현대자동차 쪽 해지까지 확인했는지 답한다. */
+    disconnect: async () => z.object({ revoked: z.boolean() }).parse(await call("", "DELETE")).revoked,
     connect: async () => z.object({ authorize_url: z.url() }).parse(await call("/connect", "POST")).authorize_url,
   };
 }
@@ -161,10 +164,10 @@ export const myCar = myCarClient((path, { body, ...init }) => fetch(`/api/my-car
 }));
 
 /** "다시 읽기". 방금 읽었다는 답(429)이면 그사이 저장한 값으로 맞춘 뒤 까닭을 알린다. */
-export async function reread(client: Pick<typeof myCar, "refresh" | "read">, show: (next: MyCarState) => void) {
-  try { show(await client.refresh()); } catch (reason) {
+export async function reread(client: Pick<typeof myCar, "refresh" | "read">, show: (next: MyCarState) => Promise<unknown>) {
+  try { await show(await client.refresh()); } catch (reason) {
     if (!(reason instanceof MyCarError) || reason.status !== 429) throw reason;
-    show(await client.read().catch((failed: unknown) => { throw gone(failed) ? failed : reason; }));
+    await show(await client.read().catch((failed: unknown) => { throw gone(failed) ? failed : reason; }));
     throw reason;
   }
 }

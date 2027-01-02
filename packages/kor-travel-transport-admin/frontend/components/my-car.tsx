@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   basis, bothBasis, burnsFuel, cardText, carFor, chargeable, chargeKnown, chargeText, chipText, failureOf, gone, hasNoCars, isReading, km, lowFuel,
-  MY_CAR_FUELS, myCar, NO_CAR, noticeText, otherBasis, reread, returned, warningText, warningTone,
+  MY_CAR_FUELS, myCar, NO_CAR, NOT_REVOKED, noticeText, otherBasis, reread, returned, warningText, warningTone,
   type MyCar, type MyCarChange, type MyCarFuel, type MyCarState,
 } from "@/lib/my-car";
 import "./public-map.css";
@@ -30,6 +30,10 @@ const shownEntry = () => [...document.querySelectorAll<HTMLElement>(".my-car-chi
 /** 첫 읽기가 길어질 때 다시 확인하는 간격. */
 const READING_MS = 5_000;
 
+type Settle = (next: MyCarState | null) => Promise<void>;
+/** 지금 로그인한 계정의 값. 쓸 수 없는 계정이면 null, 잠시 안 되면 undefined다. */
+const stored = () => myCar.read().catch((reason: unknown) => gone(reason) ? null : undefined);
+
 /** 저장한 값. 쓸 수 없는 계정이면(404) 비우고 더 묻지 않는다. 잠시 안 되는 것이면 앞의 값을 두고 화면에 돌아올 때 다시 읽는다. */
 function useStored(onGone: () => void) {
   const [data, setData] = useState<MyCarState | null>(null);
@@ -40,12 +44,24 @@ function useStored(onGone: () => void) {
     setData(next);
     if (!next) onGone();
   }, [onGone]);
-  const read = useCallback(async () => {
-    const started = turn.current;
-    const next = await myCar.read().catch((reason: unknown) => gone(reason) ? null : undefined);
-    // 읽는 사이 다시 읽거나 연결을 끊었으면 늦은 답으로 덮지 않는다.
-    if (next !== undefined && started === turn.current) show(next);
+  /** 요청을 보내기 전에 부른다. 답을 기다리는 사이 다른 답을 보였으면(계정이 바뀜, 연결을 끊음) 그 답을 버리고 다시 읽는다. */
+  const begin = useCallback((): Settle => {
+    let started = turn.current;
+    return async answer => {
+      let next = answer;
+      while (started !== turn.current) {
+        started = turn.current;
+        const latest = await stored();
+        if (latest === undefined) return;
+        next = latest;
+      }
+      show(next);
+    };
   }, [show]);
+  const read = useCallback(async () => {
+    const settle = begin(), next = await stored();
+    if (next !== undefined) await settle(next);
+  }, [begin]);
   // 읽어도 되는 때면 다시 읽는다.
   const again = useCallback(() => { if (document.visibilityState === "visible" && !off.current) void read(); }, [read]);
   useEffect(() => {
@@ -59,13 +75,13 @@ function useStored(onGone: () => void) {
     const timer = setInterval(again, READING_MS);
     return () => clearInterval(timer);
   }, [again, reading]);
-  return { data, show, read };
+  return { data, begin, read };
 }
 
 /** 값을 읽고 "내 차" 창을 맡는다. 없는 기능이면(404) 조용히 비워 둔다. */
 export function MyCarProvider({ app, children }: { app: App; children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const { data, show: setData, read } = useStored(useCallback(() => setOpen(false), []));
+  const { data, begin, read } = useStored(useCallback(() => setOpen(false), []));
   const [message, setMessage] = useState("");
   // 지도가 주소를 고치기 전에 현대자동차에서 돌아온 값을 읽는다.
   const [back] = useState(() => typeof window === "undefined" ? null : returned(window.location.hash));
@@ -76,8 +92,9 @@ export function MyCarProvider({ app, children }: { app: App; children: ReactNode
     if (back) {
       window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
       if ("code" in back) {
+        const settle = begin();
         finishing.current ??= myCar.finish(back.code);
-        void finishing.current.then(next => { if (live) { setData(next); setOpen(true); } }, async reason => {
+        void finishing.current.then(async next => { if (live) { await settle(next); setOpen(true); } }, async reason => {
           await read();
           tell(failureOf(reason, "현대자동차에 연결하지 못했습니다. 다시 시도해 주세요."));
         });
@@ -86,7 +103,7 @@ export function MyCarProvider({ app, children }: { app: App; children: ReactNode
       }
     } else void read();
     return () => { live = false; };
-  }, [back, read, setData]);
+  }, [back, begin, read]);
   const from = useRef<HTMLElement | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // 현대자동차에서 돌아와 저절로 열리면 제목으로 간다. 새 페이지라 브라우저가 손으로 왔는지 몰라 단추에 늘 테두리를 그린다.
@@ -98,7 +115,7 @@ export function MyCarProvider({ app, children }: { app: App; children: ReactNode
     {children}
     {data && <Dialog backDismiss open={open} onOpenChange={setOpen}>
       {open ? <DialogContent className="my-car" aria-describedby={undefined} {...focus}>
-        <MyCarPanel data={data} onChange={setData} message={message} onMessage={setMessage} title={title} />
+        <MyCarPanel data={data} begin={begin} message={message} onMessage={setMessage} title={title} />
       </DialogContent> : null}
     </Dialog>}
   </Context.Provider>;
@@ -107,8 +124,8 @@ export function MyCarProvider({ app, children }: { app: App; children: ReactNode
 const READS = [[Gauge, "주행 가능 거리와 누적 주행 거리"], [BatteryMedium, "배터리 잔량과 충전 상태(전기차)"], [TriangleAlert, "경고등"]] as const;
 type Busy = "connect" | "refresh" | "disconnect" | "change" | null;
 
-function MyCarPanel({ data, onChange, message, onMessage, title }: {
-  data: MyCarState; onChange: (next: MyCarState | null) => void; message: string; onMessage: (text: string) => void; title: RefObject<HTMLHeadingElement | null>;
+function MyCarPanel({ data, begin, message, onMessage, title }: {
+  data: MyCarState; begin: () => Settle; message: string; onMessage: (text: string) => void; title: RefObject<HTMLHeadingElement | null>;
 }) {
   const [busy, setBusy] = useState<Busy>(null);
   const { confirm, confirmation } = usePanelConfirm({ backDismiss: true });
@@ -119,18 +136,23 @@ function MyCarPanel({ data, onChange, message, onMessage, title }: {
     return () => window.removeEventListener("pageshow", restore);
   }, []);
   /** 한 번에 하나만 한다. 단추를 끄지 않아 초점이 사라지지 않는다. */
-  async function run(kind: Exclude<Busy, null>, work: () => Promise<unknown>, fallback: string) {
+  async function run(kind: Exclude<Busy, null>, work: (show: Settle) => Promise<unknown>, fallback: string) {
     if (busy) return;
     setBusy(kind); onMessage("");
-    try { await work(); } catch (reason) { onMessage(failureOf(reason, fallback)); setBusy(null); if (gone(reason)) onChange(null); return; }
+    const show = begin();
+    try { await work(show); } catch (reason) { onMessage(failureOf(reason, fallback)); setBusy(null); if (gone(reason)) await show(null); return; }
     if (kind !== "connect") setBusy(null);
   }
   const connect = () => run("connect", async () => { window.location.assign(await myCar.connect()); }, "연결을 시작하지 못했습니다. 다시 시도해 주세요.");
   const change = (id: string, values: MyCarChange) =>
-    void run("change", async () => onChange(await myCar.change(id, values)), "바꾸지 못했습니다. 다시 시도해 주세요.");
+    void run("change", async show => show(await myCar.change(id, values)), "바꾸지 못했습니다. 다시 시도해 주세요.");
   async function disconnect() {
     if (!await confirm({ title: "연결을 끊을까요?", description: "저장한 차 정보도 지웁니다.", confirmLabel: "연결 끊기", destructive: true })) return;
-    await run("disconnect", async () => { await myCar.disconnect(); onChange(NO_CAR); }, "연결을 끊지 못했습니다. 다시 시도해 주세요.");
+    await run("disconnect", async show => {
+      const revoked = await myCar.disconnect();
+      await show(NO_CAR);
+      if (!revoked) onMessage(NOT_REVOKED);
+    }, "연결을 끊지 못했습니다. 다시 시도해 주세요.");
   }
   return <>
     <header className="my-car-head">
@@ -158,7 +180,7 @@ function MyCarPanel({ data, onChange, message, onMessage, title }: {
         <p className="my-car-quiet">언제든 연결을 끊을 수 있습니다. 끊으면 차 정보도 지웁니다.</p>
       </> : <div>
         {data.state === "connected" && <Button className="map-pill" loading={busy === "refresh"}
-          onClick={() => void run("refresh", () => reread(myCar, onChange), "새 값을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.")}><RefreshCw aria-hidden="true" />다시 읽기</Button>}
+          onClick={() => void run("refresh", show => reread(myCar, show), "새 값을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.")}><RefreshCw aria-hidden="true" />다시 읽기</Button>}
         <Button className="map-pill" data-danger="" loading={busy === "disconnect"} onClick={() => void disconnect()}><Unlink aria-hidden="true" />연결 끊기</Button>
       </div>}
     </footer>

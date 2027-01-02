@@ -28,7 +28,7 @@ it("자기 서비스의 쿠키만 보내고 상태와 다시 시도할 때를 �
   vi.stubEnv("TRANSPORT_UI_MODE", "fuel");
   const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ state: "none" }))
     .mockResolvedValueOnce(Response.json({ detail: "숨길 말" }, { status: 429, headers: { "retry-after": "60" } }))
-    .mockResolvedValueOnce(new Response(null, { status: 204 })).mockRejectedValueOnce(new Error("연결 실패"));
+    .mockResolvedValueOnce(Response.json({ revoked: true })).mockRejectedValueOnce(new Error("연결 실패"));
   vi.stubGlobal("fetch", fetcher);
   expect(await (await proxyMyCar(request("PATCH"), car)).json()).toEqual({ state: "none" });
   const [url, init] = fetcher.mock.calls[0];
@@ -39,6 +39,7 @@ it("자기 서비스의 쿠키만 보내고 상태와 다시 시도할 때를 �
   expect(init.headers.has("authorization")).toBe(false);
   const limited = await proxyMyCar(request("POST"), "refresh");
   expect([limited.status, limited.headers.get("retry-after"), await limited.text()]).toEqual([429, "60", ""]);
-  expect((await proxyMyCar(request("DELETE"), "")).status).toBe(204);
+  const ended = await proxyMyCar(request("DELETE"), "");
+  expect([ended.headers.get("cache-control"), await ended.json()]).toEqual(["no-store", { revoked: true }]);
   expect((await proxyMyCar(request("GET", { origin: "" }), "")).status).toBe(503);
 });

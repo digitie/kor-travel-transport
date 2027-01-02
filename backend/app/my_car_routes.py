@@ -7,10 +7,11 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from fastapi.routing import APIRoute
 
-from app.schemas import MyCarAuthorization, MyCarChange, MyCarFinish, MyCarState
+from app.schemas import MyCarAuthorization, MyCarChange, MyCarDisconnected, MyCarFinish, MyCarState
 from app.services.my_car import Caller, Client, MyCar
 
 _NO_STORE = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
@@ -30,6 +31,9 @@ def build_my_car_router(service: MyCar) -> APIRouter:
                 except HTTPException as error:
                     error.headers = {**_NO_STORE, **(error.headers or {})}
                     raise
+                except RequestValidationError:
+                    # 공용 답은 받은 값(교환권)을 되돌려 적고 저장을 막지 않는다.
+                    raise HTTPException(422, "요청을 읽을 수 없습니다.", headers=_NO_STORE) from None
                 response.headers.update(_NO_STORE)
                 return response
 
@@ -70,10 +74,9 @@ def build_my_car_router(service: MyCar) -> APIRouter:
     async def change(request: Request, client: Client, car_id: UUID, body: MyCarChange) -> MyCarState:
         return await service.change(caller(request), car_id, body.model_dump(exclude_unset=True))
 
-    @user.delete("", status_code=204, summary="연결을 끊고 토큰과 차 정보를 지운다")
-    async def disconnect(request: Request, client: Client) -> Response:
-        await service.disconnect(caller(request).user_id)
-        return Response(status_code=204)
+    @user.delete("", summary="연결을 끊고 토큰과 차 정보를 지운다. 허용에서 빠진 계정도 남은 연결을 끊을 수 있다")
+    async def disconnect(request: Request, client: Client) -> MyCarDisconnected:
+        return MyCarDisconnected(revoked=await service.disconnect(caller(request).user_id))
 
     router.include_router(user)
     return router

@@ -1952,7 +1952,8 @@ class MyCarConnection(Base):
     access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     #: 갱신이 거절됐다. 다시 연결해야 한다.
     expired: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
-    #: 차 목록을 받은 적이 있다. 없으면 차가 없는 것이 아니라 아직 모르는 것이다. 동의가 없다고 하면 되돌린다.
+    #: 차 목록을 받은 적이 있다. 없으면 차가 없는 것이 아니라 아직 모르는 것이고, 남은 차는 앞 연결의 것이라
+    #: 보이지 않는다. 다시 연결하거나 동의가 없다고 하면 되돌린다.
     listed: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     #: 마지막으로 읽기를 시작한 때. 짧은 간격으로 다시 부르지 않는 기준이다.
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -1967,7 +1968,9 @@ class MyCarVehicle(Base):
     __tablename__ = "my_car_vehicles"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    connection_id: Mapped[UUID] = mapped_column(ForeignKey("my_car_connections.id", ondelete="CASCADE"), index=True)
+    #: 다시 연결하면 연결의 번호가 바뀌고 차가 따라간다.
+    connection_id: Mapped[UUID] = mapped_column(
+        ForeignKey("my_car_connections.id", ondelete="CASCADE", onupdate="CASCADE"), index=True)
     #: 현대자동차의 차 식별자(암호문). 응답과 로그에는 위의 `id`만 쓴다.
     provider_id: Mapped[str] = mapped_column(Text)
     position: Mapped[int] = mapped_column(SmallInteger)
