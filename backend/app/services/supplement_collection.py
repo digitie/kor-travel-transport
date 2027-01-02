@@ -33,7 +33,7 @@ SPACES_PAGE_SECONDS = 60
 SPACES_CONCURRENCY = 2
 #: 한 회차가 쪽을 새로 부르는 시간. 다음 회차(한 시간 뒤)와 남은 자리를 숨기는 기준(`mobility.SPACES_STALE_AFTER`)보다 짧다.
 SPACES_RUN_SECONDS = 25 * 60
-#: 앱이 스스로 지키는 하루 호출 수. 정기 회차는 850번쯤이다. SDK가 한 쪽을 세 번까지 다시 불러도 원천 한도 10,000번 안이다.
+#: 앱이 스스로 지키는 하루 호출 수. 정기 회차는 800번쯤이다. SDK가 한 쪽을 세 번까지 다시 불러도 원천 한도 10,000번 안이다.
 SPACES_DAILY_CALLS = 1500
 #: 한 회차에 이보다 많은 쪽을 받지 못하면 받은 것만 저장하고 실패로 알린다.
 SPACES_MAX_MISSING = 0.2

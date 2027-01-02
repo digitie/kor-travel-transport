@@ -452,6 +452,8 @@ _jobs = JobFactory(
 )
 _REFERENCE_TAGS = {"kortraveltransport/run_group": "reference"}
 _REALTIME_TAGS = {"kortraveltransport/run_group": REALTIME_RUN_GROUP}
+#: 유가와 주차장의 남은 자리는 한 번에 하나만 돈다. 묶음이 셋(유가, 기준정보, 실시간)이라 location 상한 3에서 5분 실시간 수집의 자리가 남는다.
+_FUEL_TAGS = {"kortraveltransport/run_group": "fuel"}
 
 
 #: op deadline이 run monitoring보다 먼저 끝내는 여유(초)와 최소 예산.
@@ -2066,7 +2068,7 @@ def highway_retention_job() -> None:
 
 
 # 재시도 대기(고정 300초)가 있어 multiprocess executor다(`kortravelcommon.dagster_runtime.RETRY_WAIT_EXECUTOR`). 정기 하루 4회라 step 프로세스 비용은 작다.
-@_jobs.job(tags={"kortraveltransport/run_group": "fuel"})
+@_jobs.job(tags=_FUEL_TAGS)
 def fuel_collection_job() -> None:
     collect_fuel_transport()
 
@@ -2504,8 +2506,8 @@ def _mobility_job(dataset: str):
                 return count
             raise failure
 
-    # 남은 자리는 매시 십 분쯤 돈다. 한 번에 하나만 도는 기준정보 묶음에 넣으면 그동안 다른 기준정보가 기다린다.
-    @_jobs.job(name=_mobility_job_name(dataset), tags=None if dataset == "parking-spaces" else _REFERENCE_TAGS)
+    # 남은 자리는 매시 십 분쯤 돌아 기준정보 묶음에 넣으면 다른 기준정보가 기다린다. 유가가 도는 동안은 남은 자리가 기다린다.
+    @_jobs.job(name=_mobility_job_name(dataset), tags=_FUEL_TAGS if dataset == "parking-spaces" else _REFERENCE_TAGS)
     def snapshot_job() -> None:
         collect_snapshot()
 

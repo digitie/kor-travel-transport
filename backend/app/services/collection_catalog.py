@@ -61,9 +61,9 @@ MOBILITY_CRONS = {
     "ferry-license": "10 2 15 * *",
     "ferry-facility": "10 2 16 * *",
     "ferry-booking": "10 2 17 * *",
-    # 쉰 쪽을 둘씩 받아 십 분쯤 걸린다. 하루 850번쯤이고 한도는 10,000번이다. 07분은 유가 정기 회차(06:07)와 겹쳐 피한다.
-    # 37분에 시작하는 다른 일정은 없다.
-    "parking-spaces": "37 6-22 * * *",
+    # 쉰 쪽을 둘씩 받아 십 분쯤 걸린다. 하루 800번쯤이고 한도는 10,000번이다. 유가와 한 번에 하나만 돌므로(`definitions._FUEL_TAGS`)
+    # 30분 상한까지 돌아도 유가 정기 회차 전에 끝나는 시각만 쓴다. 18:37은 18:48 회차를 미룰 수 있어 뺀다.
+    "parking-spaces": "37 6-17,19-22 * * *",
 }
 
 _FREE = "이용허락범위 제한 없음"
@@ -202,7 +202,7 @@ _ENTRIES = (
     _spec("mobility_ferry_booking_collection", "울릉도·독도 여객선 예약처", "reference", "선사의 전화와 예약 사이트",
           MOBILITY_CRONS["ferry-booking"], "원천이 한 해에 한 번 바뀐다.", api="15052157", source="경상북도", **_PUBLIC_FILE),
     _spec("mobility_parking_spaces_collection", "주차장의 남은 자리", "realtime", "주차장마다 지금 남은 주차면 수",
-          MOBILITY_CRONS["parking-spaces"], "원천이 느려 한 번에 십 분쯤 걸린다. 앞 회차가 돌고 있으면 건너뛴다.", api="15099883", source="한국교통안전공단",
+          MOBILITY_CRONS["parking-spaces"], "원천이 느려 한 번에 십 분쯤 걸린다. 유가를 받는 동안은 기다렸다가 한 번만 받는다.", api="15099883", source="한국교통안전공단",
           quota=Quota(daily_limit=10000, daily_share=SPACES_DAILY_CALLS), edit=EditRule(locked_reason="받는 데 걸리는 시간과 오래됨 기준에 맞춘 간격이다")),
     _spec("highway_retention", "고속도로 자료 정리", INTERNAL, "보존 기간이 지난 고속도로 소통과 돌발을 지운다",
           HIGHWAY_RETENTION_SCHEDULE_CRON, "실시간 수집과 겹치지 않는 새벽이다.", edit=EditRule(locked_reason="운영 작업")),

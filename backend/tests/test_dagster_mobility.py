@@ -13,6 +13,7 @@ from dagster._utils.schedules import schedule_execution_time_iterator
 
 from app.dagster import definitions as dag
 from app.mobility import Dataset
+from app.services.transport_collection import fuel_regular_at
 from test_common_recovery_adoption import origin
 
 MONTHLY = ("parking", "parking-live", "shelters", "ev", "ferry")
@@ -40,8 +41,8 @@ def test_mobility_inventory_and_calendar():
     } | {"kric_route_collection_job_schedule", "rail_amenity_collection_job_schedule"}
     for dataset, job in dag.MOBILITY_JOBS.items():
         assert job.name == f"mobility_{dataset.replace('-', '_')}_collection_job"
-        # 매시 도는 남은 자리는 기준정보 묶음(한 번에 하나) 밖에 있다.
-        assert job.tags.get("kortraveltransport/run_group") == (None if dataset == "parking-spaces" else "reference")
+        # 남은 자리는 유가와 한 번에 하나만 돈다(동시에 도는 묶음은 셋).
+        assert job.tags.get("kortraveltransport/run_group") == ("fuel" if dataset == "parking-spaces" else "reference")
         assert job.tags["dagster/max_runtime"] == ("1800" if dataset == "parking-spaces" else str(dag.MAX_RUNTIME_SECONDS))
         assert job.tags["dagster/max_retries"] == "0"
         schedule = defs.get_schedule_def(job.name + "_schedule")
@@ -138,6 +139,43 @@ def test_mobility_tick_coalesces_only_the_active_dataset():
         assert schedule.evaluate_tick(context).skip_message
         specs = dag.definitions.get_schedule_def("mobility_specs_collection_job_schedule")
         assert len(specs.evaluate_tick(context).run_requests) == 1
+
+
+def test_parking_spaces_share_the_fuel_slot_without_delaying_its_regular_rounds():
+    job = dag.MOBILITY_JOBS["parking-spaces"]
+    group = "kortraveltransport/run_group"
+    assert job.tags[group] == dag.fuel_collection_job.tags[group]
+    # 같은 때 기다리면 유가가 먼저다.
+    assert int(job.tags["dagster/priority"]) < int(dag.fuel_collection_job.tags["dagster/priority"])
+    schedule = dag.definitions.get_schedule_def(job.name + "_schedule")
+    start = datetime(2027, 1, 2, tzinfo=KST)
+    ticks = schedule_execution_time_iterator(start.timestamp(), schedule.cron_schedule, "Asia/Seoul", ascending=True)
+    limit = timedelta(seconds=int(job.tags["dagster/max_runtime"]))
+    count = 0
+    for tick in ticks:
+        if tick >= start + timedelta(days=1):
+            break
+        count += 1
+        # 제때 시작한 회차는 상한까지 돌아도 그 사이에 유가 정기 시각이 없다.
+        assert fuel_regular_at(tick + limit) == fuel_regular_at(tick), tick
+    assert count == 16
+
+
+def test_only_one_parking_spaces_run_waits_behind_fuel():
+    job = dag.MOBILITY_JOBS["parking-spaces"]
+    schedule = dag.definitions.get_schedule_def(job.name + "_schedule")
+    with DagsterInstance.local_temp() as instance:
+        context = build_schedule_context(instance=instance)
+        fuel = dag.fuel_collection_job
+        instance.create_run_for_job(fuel, status=DagsterRunStatus.STARTED, tags=fuel.tags,
+                                    remote_job_origin=origin(fuel.name))
+        # 유가가 도는 동안 첫 회차는 줄을 서고, 그 회차가 남아 있는 동안의 시각은 건너뛴다.
+        assert len(schedule.evaluate_tick(context).run_requests) == 1
+        waiting = instance.create_run_for_job(job, status=DagsterRunStatus.QUEUED, tags=job.tags,
+                                              remote_job_origin=origin(job.name))
+        assert all(schedule.evaluate_tick(context).skip_message for _ in range(3))
+        instance.delete_run(waiting.run_id)
+        assert len(schedule.evaluate_tick(context).run_requests) == 1
 
 
 def test_ev_runs_monthly_or_when_status_broke(monkeypatch):
