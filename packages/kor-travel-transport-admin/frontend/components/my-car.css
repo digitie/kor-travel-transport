@@ -4,8 +4,6 @@
 .my-car-head .map-round { background: none; box-shadow: none; outline-offset: -4px; }
 .my-car-head .map-round:hover { background: var(--surface-subtle); }
 .my-car-head h2 { font-size: 1.25rem; font-weight: 700; line-height: 1.35; }
-/* 누를 수 없는 제목이다. 코드로만 초점을 받으므로 테두리를 그리지 않는다. */
-.my-car-head h2:focus-visible { outline: 0; }
 .my-car-head .my-car-x { display: none; }
 .my-car-body { flex: 1; min-height: 0; display: grid; align-content: start; gap: 16px; padding: 8px 20px 24px; overflow-y: auto; overscroll-behavior: contain; font-size: 1rem; line-height: 1.5; }
 .my-car-body > h3 { font-size: 1.25rem; font-weight: 700; line-height: 1.4; }

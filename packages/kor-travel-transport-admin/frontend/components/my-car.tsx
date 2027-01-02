@@ -136,7 +136,8 @@ function MyCarPanel({ data, onChange, message, onMessage, title }: {
     <header className="my-car-head">
       <DialogClose asChild><button type="button" className="map-round" aria-label="내 차 닫기">
         <ArrowLeft className="my-car-back" aria-hidden="true" /><X className="my-car-x" aria-hidden="true" /></button></DialogClose>
-      <DialogTitle ref={title} tabIndex={-1}>내 차</DialogTitle>
+      {/* 누를 수 없는 제목이다. 코드로만 초점을 받으므로 테두리를 그리지 않는다. */}
+      <DialogTitle ref={title} tabIndex={-1} className="focus-visible:outline-0">내 차</DialogTitle>
     </header>
     <div className="my-car-body" aria-busy={busy !== null}>
       <p role="status" className="my-car-message">{message || noticeText(data)}</p>

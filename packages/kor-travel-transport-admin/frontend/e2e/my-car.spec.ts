@@ -241,8 +241,9 @@ for (const how of ["마우스", "손가락", "키보드"] as const) test.describ
     expect(await outline(close)).toBe(how === "키보드" ? "solid" : "none");
     await press(page, sheet(page).getByRole("button", { name: "현대자동차 계정으로 연결" }));
     await press(page, page.getByRole("link", { name: "취소" }));
-    await expect(sheet(page).getByRole("heading", { name: "내 차", exact: true })).toBeFocused();
-    expect(await outline(close)).toBe("none");
+    const title = sheet(page).getByRole("heading", { name: "내 차", exact: true });
+    await expect(title).toBeFocused();
+    await expect(title).toHaveCSS("outline-width", "0px");
     await page.keyboard.press("Shift+Tab");
     await expect(close).toBeFocused();
     expect(await outline(close)).toBe("solid");
